@@ -10,6 +10,7 @@ const DocumentLayout = Layout.DocumentLayout;
 const Renderer = @import("renderer.zig").Renderer;
 const CacheKey = @import("cache.zig").CacheKey;
 const ui = @import("gtk_util.zig");
+const draw = @import("draw.zig");
 const cast = ui.cast;
 const connect = ui.connect;
 
@@ -255,13 +256,13 @@ pub const Sidebar = struct {
     }
 
     /// Take ownership of a completed thumbnail render.
-    pub fn acceptRender(self: *Sidebar, key: CacheKey, tex: *anyopaque, byte_len: usize) void {
+    pub fn acceptRender(self: *Sidebar, key: CacheKey, tex: draw.Texture, byte_len: usize) void {
         if (self.thumb_layout.pageCount() == 0) {
-            c.tpz_texture_unref(tex);
+            draw.unref(tex);
             return;
         }
         self.thumb_cache.put(key, tex, byte_len) catch {
-            c.tpz_texture_unref(tex);
+            draw.unref(tex);
         };
         c.tpz_canvas_queue_draw(self.thumb_canvas);
     }
@@ -545,8 +546,9 @@ pub const Sidebar = struct {
         );
     }
 
-    fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: ?*anyopaque, width: c_int, height: c_int) callconv(.c) void {
+    fn onThumbSnapshot(userdata: ?*anyopaque, gtk_snapshot: ?*anyopaque, width: c_int, height: c_int) callconv(.c) void {
         const self: *Sidebar = cast(*Sidebar, userdata orelse return);
+        const snapshot = cast(draw.Snapshot, gtk_snapshot orelse return);
         if (self.thumb_layout.pageCount() == 0) return;
 
         const scroll = ui.getScroll(self.thumb_canvas);
@@ -565,19 +567,19 @@ pub const Sidebar = struct {
             const rw: f32 = @floatCast(rect.width);
             const rh: f32 = @floatCast(rect.height);
 
-            c.tpz_snapshot_draw_page_shadow(snapshot, rx, ry, rw, rh);
-            c.tpz_snapshot_draw_rect(snapshot, rx, ry, rw, rh, 1.0, 1.0, 1.0, 1.0);
+            draw.pageShadow(snapshot, rx, ry, rw, rh);
+            draw.rect(snapshot, rx, ry, rw, rh, .{ 1.0, 1.0, 1.0, 1.0 });
 
             const key: CacheKey = .{ .page_index = p, .scale_key = s_key };
             if (self.thumb_cache.get(key)) |tex| {
-                c.tpz_snapshot_draw_texture(snapshot, tex, rx, ry, rw, rh, 0);
+                draw.texture(snapshot, tex, rx, ry, rw, rh, false);
             } else if (self.thumb_cache.getBestFallback(key)) |fb| {
-                c.tpz_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
+                draw.texture(snapshot, fb.handle, rx, ry, rw, rh, true);
             }
 
             if (p == self.active_page) {
                 // Adwaita accent highlight border around current page thumbnail
-                c.tpz_snapshot_draw_border(snapshot, rx - 3.0, ry - 3.0, rw + 6.0, rh + 6.0, 3.0, 0.21, 0.52, 0.89, 1.0);
+                draw.border(snapshot, rx - 3.0, ry - 3.0, rw + 6.0, rh + 6.0, 3.0, .{ 0.21, 0.52, 0.89, 1.0 });
             }
         }
     }

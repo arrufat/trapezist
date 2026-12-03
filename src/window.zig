@@ -25,6 +25,7 @@ const InkSession = @import("ink.zig").InkSession;
 const inline_text = @import("inline_text.zig");
 const keymap = @import("keymap.zig");
 const ui = @import("gtk_util.zig");
+const draw = @import("draw.zig");
 const cast = ui.cast;
 const connect = ui.connect;
 
@@ -144,7 +145,7 @@ const AnnotTransform = struct {
     active: bool = false,
     /// Applied, and drawn until the page shows the result
     applied: bool = false,
-    texture: ?*anyopaque = null,
+    texture: ?draw.Texture = null,
 
     /// Where the annotation's rectangle is now (page points), before any rotation
     fn currentRect(t: AnnotTransform) SelectionRect {
@@ -1016,7 +1017,7 @@ pub const ViewerWindow = struct {
             .highlight => "text",
             .ink => "crosshair",
         };
-        c.tpz_canvas_set_cursor(self.canvas, cursor_name);
+        ui.setCursor(self.canvas, cursor_name);
     }
 
     fn setAnnotTool(self: *ViewerWindow, tool: AnnotTool) void {
@@ -1382,7 +1383,7 @@ pub const ViewerWindow = struct {
         const text = maybe_text orelse return;
         defer self.allocator.free(text);
 
-        c.tpz_clipboard_set_text(self.canvas, text.ptr);
+        ui.setClipboardText(self.canvas, text.ptr);
         self.showToast("Copied to clipboard");
     }
 
@@ -1591,10 +1592,10 @@ pub const ViewerWindow = struct {
                 self.deleteAnnot(.{ .page_index = ca.page_index, .obj_num = ca.obj_num });
             },
             .open_context_link => if (self.context_link_uri) |uri| {
-                c.tpz_launch_uri(cast(*c.GtkWindow, self.window), uri.ptr);
+                ui.launchUri(cast(*c.GtkWindow, self.window), uri.ptr);
             },
             .copy_context_link => if (self.context_link_uri) |uri| {
-                c.tpz_clipboard_set_text(self.canvas, uri.ptr);
+                ui.setClipboardText(self.canvas, uri.ptr);
                 self.showToast("Link copied to clipboard");
             },
             .about => c.tpz_show_about_dialog(cast(*c.GtkWidget, self.window)),
@@ -1646,7 +1647,7 @@ pub const ViewerWindow = struct {
 
     fn drawInkStroke(
         self: *ViewerWindow,
-        snapshot: ?*anyopaque,
+        snapshot: draw.Snapshot,
         page_index: usize,
         rx: f32,
         ry: f32,
@@ -1662,16 +1663,7 @@ pub const ViewerWindow = struct {
             self.ink_screen_scratch.append(self.allocator, ry + @as(f32, @floatCast(@as(f64, vp.y) * px_per_pt))) catch break;
         }
         if (self.ink_screen_scratch.items.len >= 2) {
-            c.tpz_snapshot_draw_polyline(
-                snapshot,
-                self.ink_screen_scratch.items.ptr,
-                self.ink_screen_scratch.items.len / 2,
-                line_w,
-                self.ink_color[0],
-                self.ink_color[1],
-                self.ink_color[2],
-                1.0,
-            );
+            draw.polyline(snapshot, self.ink_screen_scratch.items, line_w, .{ self.ink_color[0], self.ink_color[1], self.ink_color[2], 1.0 });
         }
     }
 
@@ -1688,13 +1680,14 @@ pub const ViewerWindow = struct {
         };
     }
 
-    fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: ?*anyopaque, width: c_int, height: c_int) callconv(.c) void {
+    fn onCanvasSnapshot(userdata: ?*anyopaque, gtk_snapshot: ?*anyopaque, width: c_int, height: c_int) callconv(.c) void {
+        const snapshot = cast(draw.Snapshot, gtk_snapshot orelse return);
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         const w: f32 = @floatFromInt(width);
         const h: f32 = @floatFromInt(height);
 
         // Neutral dark-ish backdrop behind PDF pages
-        c.tpz_snapshot_draw_rect(snapshot, 0, 0, w, h, 0.16, 0.16, 0.18, 1.0);
+        draw.rect(snapshot, 0, 0, w, h, .{ 0.16, 0.16, 0.18, 1.0 });
 
         if (self.layout.pageCount() == 0) return;
 
@@ -1719,20 +1712,20 @@ pub const ViewerWindow = struct {
             const rh: f32 = @floatCast(rect.height);
 
             // Drop shadow + paper placeholder
-            c.tpz_snapshot_draw_page_shadow(snapshot, rx, ry, rw, rh);
+            draw.pageShadow(snapshot, rx, ry, rw, rh);
             if (self.dark_mode) {
-                c.tpz_snapshot_draw_rect(snapshot, rx, ry, rw, rh, 0.118, 0.118, 0.133, 1.0);
+                draw.rect(snapshot, rx, ry, rw, rh, .{ 0.118, 0.118, 0.133, 1.0 });
             } else {
-                c.tpz_snapshot_draw_rect(snapshot, rx, ry, rw, rh, 1.0, 1.0, 1.0, 1.0);
+                draw.rect(snapshot, rx, ry, rw, rh, .{ 1.0, 1.0, 1.0, 1.0 });
             }
 
             const size = self.layout.pagePixelSize(p, self.surface_scale);
             const key = self.viewKey(p, s_key);
             if (!size.needsTiles()) {
                 if (self.cache.get(key)) |tex| {
-                    c.tpz_snapshot_draw_texture(snapshot, tex, rx, ry, rw, rh, 0);
+                    draw.texture(snapshot, tex, rx, ry, rw, rh, false);
                 } else if (self.cache.getBestFallback(key)) |fb| {
-                    c.tpz_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
+                    draw.texture(snapshot, fb.handle, rx, ry, rw, rh, true);
                 }
             } else {
                 const tiles = self.layout.visibleTiles(p, size, sx, sy);
@@ -1746,7 +1739,7 @@ pub const ViewerWindow = struct {
                 };
                 if (missing_tile) {
                     if (self.cache.getBestFallback(key)) |fb| {
-                        c.tpz_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
+                        draw.texture(snapshot, fb.handle, rx, ry, rw, rh, true);
                     }
                 }
                 var it = tiles;
@@ -1756,7 +1749,7 @@ pub const ViewerWindow = struct {
                     const dy0: f32 = ry + @as(f32, @floatCast(t.dest_y0));
                     const dx1: f32 = rx + @as(f32, @floatCast(t.dest_x1));
                     const dy1: f32 = ry + @as(f32, @floatCast(t.dest_y1));
-                    c.tpz_snapshot_draw_texture(snapshot, tile_tex, dx0, dy0, dx1 - dx0, dy1 - dy0, 0);
+                    draw.texture(snapshot, tile_tex, dx0, dy0, dx1 - dx0, dy1 - dy0, false);
                 }
             }
 
@@ -1764,9 +1757,9 @@ pub const ViewerWindow = struct {
             while (match_cursor < matches.len and matches[match_cursor].page_index == p) : (match_cursor += 1) {
                 const hr = self.pageRectToScreen(p, rx, ry, matches[match_cursor].rect, 2.0);
                 if (self.search.current == match_cursor) {
-                    c.tpz_snapshot_draw_rect(snapshot, hr.x, hr.y, hr.w, hr.h, 1.0, 0.48, 0.0, 0.55);
+                    draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ 1.0, 0.48, 0.0, 0.55 });
                 } else {
-                    c.tpz_snapshot_draw_rect(snapshot, hr.x, hr.y, hr.w, hr.h, 1.0, 0.85, 0.0, 0.35);
+                    draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ 1.0, 0.85, 0.0, 0.35 });
                 }
             }
 
@@ -1775,9 +1768,9 @@ pub const ViewerWindow = struct {
                 for (self.sel_rects) |r| {
                     const hr = self.pageRectToScreen(p, rx, ry, r, 1.0);
                     if (self.annot_tool == .highlight) {
-                        c.tpz_snapshot_draw_rect(snapshot, hr.x, hr.y, hr.w, hr.h, self.highlight_color[0], self.highlight_color[1], self.highlight_color[2], 0.45);
+                        draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ self.highlight_color[0], self.highlight_color[1], self.highlight_color[2], 0.45 });
                     } else {
-                        c.tpz_snapshot_draw_rect(snapshot, hr.x, hr.y, hr.w, hr.h, 0.21, 0.52, 0.89, 0.35);
+                        draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ 0.21, 0.52, 0.89, 0.35 });
                     }
                 }
             }
@@ -1794,36 +1787,36 @@ pub const ViewerWindow = struct {
 
     /// The selected annotation's outline and handles, or the picture of one being
     /// transformed, on top of the pages.
-    fn drawSelection(self: *ViewerWindow, snapshot: ?*anyopaque) void {
+    fn drawSelection(self: *ViewerWindow, snapshot: draw.Snapshot) void {
         const accent = [3]f32{ 0.21, 0.52, 0.89 };
         if (self.annot_xform) |t| if (t.active or t.applied) {
             const r = self.screenRect(t.ref.page_index, t.currentRect(), 0.0) orelse return;
             const turned = t.kind == .rotate and t.angle != 0.0;
-            if (turned) c.tpz_snapshot_push_rotation(snapshot, r.x + r.w / 2.0, r.y + r.h / 2.0, std.math.radiansToDegrees(t.angle));
-            defer if (turned) c.tpz_snapshot_pop(snapshot);
-            if (t.texture) |tex| c.tpz_snapshot_draw_texture(snapshot, tex, r.x, r.y, r.w, r.h, 1);
+            if (turned) draw.pushRotation(snapshot, r.x + r.w / 2.0, r.y + r.h / 2.0, std.math.radiansToDegrees(t.angle));
+            defer if (turned) draw.pop(snapshot);
+            if (t.texture) |tex| draw.texture(snapshot, tex, r.x, r.y, r.w, r.h, true);
             if (!t.applied) {
                 const pad = SELECTION_PAD;
-                c.tpz_snapshot_draw_border(snapshot, r.x - pad, r.y - pad, r.w + 2 * pad, r.h + 2 * pad, 1.5, accent[0], accent[1], accent[2], 0.9);
+                draw.border(snapshot, r.x - pad, r.y - pad, r.w + 2 * pad, r.h + 2 * pad, 1.5, .{ accent[0], accent[1], accent[2], 0.9 });
             }
             return;
         };
         const f = self.selectionFrame() orelse return;
         const r = f.outline;
-        c.tpz_snapshot_draw_border(snapshot, r.x, r.y, r.w, r.h, 1.5, accent[0], accent[1], accent[2], 0.9);
+        draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, .{ accent[0], accent[1], accent[2], 0.9 });
         if (!f.hit.annot.isMovable()) return;
         const half = HANDLE_SIZE / 2.0;
         // Drawings also stretch along one axis from the middle of a side
         const sides: usize = if (f.hit.annot.annot_type == .ink) 2 else 1;
         for (0..sides) |side| for (0..4) |i| {
             const p = if (side == 0) cornerPoint(r, @intCast(i)) else edgePoint(r, @intCast(i));
-            c.tpz_snapshot_draw_rect(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, 1.0, 1.0, 1.0, 1.0);
-            c.tpz_snapshot_draw_border(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, 1.5, accent[0], accent[1], accent[2], 1.0);
+            draw.rect(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, .{ 1.0, 1.0, 1.0, 1.0 });
+            draw.border(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, 1.5, .{ accent[0], accent[1], accent[2], 1.0 });
         };
         if (f.hit.annot.annot_type == .ink) {
             const k = rotateKnob(r);
-            c.tpz_snapshot_draw_rect(snapshot, k[0] - 0.75, r.y - ROTATE_KNOB_GAP + half, 1.5, ROTATE_KNOB_GAP - half, accent[0], accent[1], accent[2], 0.9);
-            c.tpz_snapshot_draw_rect(snapshot, k[0] - half, k[1] - half, HANDLE_SIZE, HANDLE_SIZE, accent[0], accent[1], accent[2], 1.0);
+            draw.rect(snapshot, k[0] - 0.75, r.y - ROTATE_KNOB_GAP + half, 1.5, ROTATE_KNOB_GAP - half, .{ accent[0], accent[1], accent[2], 0.9 });
+            draw.rect(snapshot, k[0] - half, k[1] - half, HANDLE_SIZE, HANDLE_SIZE, .{ accent[0], accent[1], accent[2], 1.0 });
         }
     }
 
@@ -1929,7 +1922,7 @@ pub const ViewerWindow = struct {
         const doc = self.doc orelse return;
         const scale: f32 = @floatCast(self.layout.zoom * Layout.PT_TO_CSS_PX * self.surface_scale);
         if (doc.renderAnnot(t.ref.page_index, t.ref.obj_num, scale, self.layout.rotation_deg, self.dark_mode)) |pix| {
-            t.texture = c.tpz_texture_from_premul_rgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, &c.tpz_samples_free);
+            t.texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &c.tpz_samples_free);
         }
         doc.setHiddenAnnot(t.ref);
         self.invalidateAndRerenderPage(t.ref.page_index);
@@ -2025,7 +2018,7 @@ pub const ViewerWindow = struct {
     fn dropAnnotTransform(self: *ViewerWindow) void {
         const t = self.annot_xform orelse return;
         self.annot_xform = null;
-        if (t.texture) |tex| c.tpz_texture_unref(tex);
+        if (t.texture) |tex| draw.unref(tex);
         if (t.active and !t.applied) {
             if (self.doc) |doc| doc.setHiddenAnnot(null);
             self.invalidateAndRerenderPage(t.ref.page_index);
@@ -2077,12 +2070,13 @@ pub const ViewerWindow = struct {
         const visible = self.layout.visibleRange(self.scrollPos().y, self.layout.viewport_height, 0);
         var redraw = false;
         for (self.completed_scratch.items) |item| {
-            const tex = c.tpz_texture_from_rgba(
+            const tex = draw.textureFromRgba(
                 item.pixmap.samples,
                 item.pixmap.len,
                 item.pixmap.width,
                 item.pixmap.height,
                 item.pixmap.stride,
+                false,
                 &c.tpz_samples_free,
             );
             const k = item.key;
@@ -2091,7 +2085,7 @@ pub const ViewerWindow = struct {
                 .view => {
                     const page = k.cache_key.page_index;
                     if (page >= visible.start and page < visible.end) redraw = true;
-                    self.cache.put(k.cache_key, t, item.pixmap.len) catch c.tpz_texture_unref(t);
+                    self.cache.put(k.cache_key, t, item.pixmap.len) catch draw.unref(t);
                     // The page now shows the moved, resized or turned annotation itself
                     if (self.annot_xform) |x| if (x.applied and x.ref.page_index == page) self.dropAnnotTransform();
                 },
@@ -2724,7 +2718,7 @@ pub const ViewerWindow = struct {
         if (self.linkAtViewport(x, y)) |lnk| {
             switch (lnk.target) {
                 .internal => |dest| self.jumpToLocation(dest.page, dest.y_pt, true),
-                .external => |uri| c.tpz_launch_uri(cast(*c.GtkWindow, self.window), uri.ptr),
+                .external => |uri| ui.launchUri(cast(*c.GtkWindow, self.window), uri.ptr),
             }
         }
     }

@@ -1,0 +1,98 @@
+//! Textures and GtkSnapshot drawing helpers.
+
+const c = @import("c");
+
+pub const Snapshot = *c.GtkSnapshot;
+pub const Texture = *c.GdkTexture;
+pub const Color = [4]f32;
+
+/// A texture over `samples`, which `free_fn` releases once GTK no longer needs them.
+pub fn textureFromRgba(samples: [*]u8, len: usize, width: c_int, height: c_int, stride: c_int, premultiplied: bool, free_fn: *const fn (?*anyopaque) callconv(.c) void) ?Texture {
+    const bytes = c.g_bytes_new_with_free_func(samples, len, free_fn, samples);
+    defer c.g_bytes_unref(bytes);
+    const format: c.GdkMemoryFormat = if (premultiplied) c.GDK_MEMORY_R8G8B8A8_PREMULTIPLIED else c.GDK_MEMORY_R8G8B8A8;
+    return @ptrCast(c.gdk_memory_texture_new(width, height, format, bytes, @intCast(stride)));
+}
+
+pub fn unref(tex: Texture) void {
+    c.g_object_unref(tex);
+}
+
+fn bounds(x: f32, y: f32, w: f32, h: f32) c.graphene_rect_t {
+    return .{ .origin = .{ .x = x, .y = y }, .size = .{ .width = w, .height = h } };
+}
+
+fn rgba(color: Color) c.GdkRGBA {
+    return .{ .red = color[0], .green = color[1], .blue = color[2], .alpha = color[3] };
+}
+
+fn roundedRect(x: f32, y: f32, w: f32, h: f32, radius: f32) c.GskRoundedRect {
+    var outline: c.GskRoundedRect = undefined;
+    const r = bounds(x, y, w, h);
+    _ = c.gsk_rounded_rect_init_from_rect(&outline, &r, radius);
+    return outline;
+}
+
+/// Draw what follows turned clockwise by `degrees` about (cx, cy), until `pop`.
+pub fn pushRotation(snap: Snapshot, cx: f32, cy: f32, degrees: f32) void {
+    c.gtk_snapshot_save(snap);
+    c.gtk_snapshot_translate(snap, &c.graphene_point_t{ .x = cx, .y = cy });
+    c.gtk_snapshot_rotate(snap, degrees);
+    c.gtk_snapshot_translate(snap, &c.graphene_point_t{ .x = -cx, .y = -cy });
+}
+
+pub fn pop(snap: Snapshot) void {
+    c.gtk_snapshot_restore(snap);
+}
+
+pub fn rect(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, color: Color) void {
+    const col = rgba(color);
+    const r = bounds(x, y, w, h);
+    c.gtk_snapshot_append_color(snap, &col, &r);
+}
+
+pub fn pageShadow(snap: Snapshot, x: f32, y: f32, w: f32, h: f32) void {
+    const outline = roundedRect(x, y, w, h, 0);
+    const col = rgba(.{ 0, 0, 0, 0.28 });
+    c.gtk_snapshot_append_outset_shadow(snap, &outline, &col, 0, 2, 1, 6);
+}
+
+/// `trilinear` smooths a texture drawn far from its own size, such as a fallback page.
+pub fn texture(snap: Snapshot, tex: Texture, x: f32, y: f32, w: f32, h: f32, trilinear: bool) void {
+    const r = bounds(x, y, w, h);
+    if (trilinear) {
+        c.gtk_snapshot_append_scaled_texture(snap, tex, c.GSK_SCALING_FILTER_TRILINEAR, &r);
+    } else {
+        c.gtk_snapshot_append_texture(snap, tex, &r);
+    }
+}
+
+/// A rounded frame of `thickness` drawn inside (x, y, w, h).
+pub fn border(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, thickness: f32, color: Color) void {
+    const outline = roundedRect(x, y, w, h, 3);
+    const widths = [4]f32{ thickness, thickness, thickness, thickness };
+    const col = rgba(color);
+    const colors = [4]c.GdkRGBA{ col, col, col, col };
+    c.gtk_snapshot_append_border(snap, &outline, &widths, &colors);
+}
+
+/// A round-capped line through `xy` (x0, y0, x1, y1, ...); a single point draws a dot.
+pub fn polyline(snap: Snapshot, xy: []const f32, line_width: f32, color: Color) void {
+    if (xy.len < 2) return;
+    const builder = c.gsk_path_builder_new();
+    c.gsk_path_builder_move_to(builder, xy[0], xy[1]);
+    if (xy.len < 4) {
+        c.gsk_path_builder_line_to(builder, xy[0] + 0.5, xy[1] + 0.5);
+    } else {
+        var i: usize = 2;
+        while (i + 1 < xy.len) : (i += 2) c.gsk_path_builder_line_to(builder, xy[i], xy[i + 1]);
+    }
+    const path = c.gsk_path_builder_free_to_path(builder);
+    defer c.gsk_path_unref(path);
+    const stroke = c.gsk_stroke_new(if (line_width > 0.5) line_width else 1.0);
+    defer c.gsk_stroke_free(stroke);
+    c.gsk_stroke_set_line_cap(stroke, c.GSK_LINE_CAP_ROUND);
+    c.gsk_stroke_set_line_join(stroke, c.GSK_LINE_JOIN_ROUND);
+    const col = rgba(color);
+    c.gtk_snapshot_append_stroke(snap, path, stroke, &col);
+}
