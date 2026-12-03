@@ -28,6 +28,8 @@ const ui = @import("gtk_util.zig");
 const draw = @import("draw.zig");
 const dialogs = @import("dialogs.zig");
 const menus = @import("menus.zig");
+const AnnotBar = @import("annot_bar.zig").AnnotBar;
+const AnnotBarEvent = @import("annot_bar.zig").Event;
 const cast = ui.cast;
 const connect = ui.connect;
 
@@ -67,12 +69,7 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "about", .about },
 });
 
-const AnnotTool = enum(u8) {
-    select = 0,
-    highlight = 1,
-    freetext = 2,
-    ink = 3,
-};
+const AnnotTool = @import("annot_bar.zig").Tool;
 
 /// Edits to the selected annotation that a quick repeat folds into the same undo step
 const AnnotEdit = enum { move, restyle };
@@ -88,14 +85,14 @@ const EDIT_MERGE_US = 2_000_000;
 /// (Sans, Serif, Mono). It draws any other font name in Helvetica.
 const FONT_NAMES = [_][]const u8{ "Helv", "TiRo", "Cour" };
 
-fn fontFamilyIndex(font_name: *const [16]u8) c_int {
+fn fontFamilyIndex(font_name: *const [16]u8) usize {
     const name = std.mem.sliceTo(font_name, 0);
-    for (FONT_NAMES, 0..) |n, i| if (std.mem.eql(u8, n, name)) return @intCast(i);
+    for (FONT_NAMES, 0..) |n, i| if (std.mem.eql(u8, n, name)) return i;
     return 0;
 }
 
-fn fontNameBuf(family: c_int) [16]u8 {
-    const name = FONT_NAMES[if (family >= 0 and family < FONT_NAMES.len) @intCast(family) else 0];
+fn fontNameBuf(family: usize) [16]u8 {
+    const name = FONT_NAMES[if (family < FONT_NAMES.len) family else 0];
     var buf: [16]u8 = @splat(0);
     @memcpy(buf[0..name.len], name);
     return buf;
@@ -184,7 +181,7 @@ pub const ViewerWindow = struct {
     search_entry: *c.GtkSearchEntry,
     search_label: *c.GtkLabel,
     annot_toggle_btn: *c.GtkToggleButton,
-    annot_bar: *c.TpzAnnotBar,
+    annot_bar: *AnnotBar,
     sidebar: *Sidebar,
 
     doc: ?*Document = null,
@@ -372,17 +369,9 @@ pub const ViewerWindow = struct {
         c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, search_bar));
 
         // Collapsible Annotation Toolbar (hidden by default)
-        const annot_bar_cb: c.TpzAnnotBarCallbacks = .{
-            .on_tool_changed = onAnnotToolChanged,
-            .on_color_changed = onAnnotColorChanged,
-            .on_font_changed = onAnnotFontChanged,
-            .on_stroke_width_changed = onAnnotStrokeWidthChanged,
-            .on_undo_clicked = actionCallback(.undo),
-            .on_redo_clicked = actionCallback(.redo),
-            .on_save_clicked = actionCallback(.save_file),
-        };
-        const annot_bar: *c.TpzAnnotBar = c.tpz_annot_bar_new(&annot_bar_cb, self) orelse return error.OutOfMemory;
-        c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, c.tpz_annot_bar_widget(annot_bar).?));
+        const annot_bar = try AnnotBar.create(&onAnnotBarEvent, self);
+        errdefer annot_bar.destroy();
+        c.adw_toolbar_view_add_top_bar(toolbar_view, annot_bar.widget());
 
         // Main stack: empty status page vs viewer canvas
         const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
@@ -662,8 +651,8 @@ pub const ViewerWindow = struct {
         self.dirty = false;
         if (update_ui) {
             c.adw_window_title_set_subtitle(self.window_title, "");
-            c.tpz_annot_bar_set_dirty(self.annot_bar, 0);
-            c.tpz_annot_bar_set_undo_redo(self.annot_bar, 0, 0);
+            self.annot_bar.setDirty(false);
+            self.annot_bar.setUndoRedo(false, false);
         }
         self.clearSelection();
         self.clearSearch(update_ui);
@@ -936,7 +925,7 @@ pub const ViewerWindow = struct {
     fn setDirty(self: *ViewerWindow, dirty: bool) void {
         self.dirty = dirty;
         c.adw_window_title_set_subtitle(self.window_title, if (dirty) "Unsaved changes" else "");
-        c.tpz_annot_bar_set_dirty(self.annot_bar, @intFromBool(dirty));
+        self.annot_bar.setDirty(dirty);
         self.updateUndoRedoState();
     }
 
@@ -951,11 +940,7 @@ pub const ViewerWindow = struct {
         const has_ink_strokes = self.ink.hasStrokes();
         const can_undo = has_ink_strokes or (if (self.doc) |d| d.canUndo() else false);
         const can_redo = !has_ink_strokes and (if (self.doc) |d| d.canRedo() else false);
-        c.tpz_annot_bar_set_undo_redo(
-            self.annot_bar,
-            if (can_undo) 1 else 0,
-            if (can_redo) 1 else 0,
-        );
+        self.annot_bar.setUndoRedo(can_undo, can_redo);
     }
 
     fn refreshAfterDocHistoryChange(self: *ViewerWindow, doc: *Document) void {
@@ -1029,7 +1014,7 @@ pub const ViewerWindow = struct {
         }
         self.annot_tool = tool;
         if (tool != .select) self.selected_annot = null;
-        c.tpz_annot_bar_set_tool(self.annot_bar, @backingInt(tool));
+        self.annot_bar.setTool(tool);
         self.syncAnnotBar();
         c.tpz_canvas_queue_draw(self.canvas);
         // What is clickable depends on the tool; the next pointer motion re-checks
@@ -1115,9 +1100,9 @@ pub const ViewerWindow = struct {
         const bar = self.annot_bar;
         if (self.inline_text.isActive()) {
             const t = self.inline_text.target;
-            c.tpz_annot_bar_show_options(bar, @backingInt(AnnotTool.freetext));
-            c.tpz_annot_bar_set_font(bar, fontFamilyIndex(&t.font_name), t.font_size);
-            c.tpz_annot_bar_set_color(bar, t.color[0], t.color[1], t.color[2]);
+            bar.showOptions(.freetext);
+            bar.setFont(fontFamilyIndex(&t.font_name), t.font_size);
+            bar.setColor(t.color);
             return;
         }
         if (self.selected_annot != null) {
@@ -1129,24 +1114,24 @@ pub const ViewerWindow = struct {
                     .ink => .ink,
                     else => .select,
                 };
-                c.tpz_annot_bar_show_options(bar, @backingInt(kind));
-                c.tpz_annot_bar_set_color(bar, a.color[0], a.color[1], a.color[2]);
-                if (kind == .freetext) c.tpz_annot_bar_set_font(bar, fontFamilyIndex(&a.font_name), a.font_size);
-                if (kind == .ink and a.border_width > 0.0) c.tpz_annot_bar_set_stroke_width(bar, a.border_width);
+                bar.showOptions(kind);
+                bar.setColor(a.color);
+                if (kind == .freetext) bar.setFont(fontFamilyIndex(&a.font_name), a.font_size);
+                if (kind == .ink and a.border_width > 0.0) bar.setStrokeWidth(a.border_width);
                 return;
             }
             // Deleted, or undone
             self.selected_annot = null;
         }
-        c.tpz_annot_bar_show_options(bar, @backingInt(self.annot_tool));
+        bar.showOptions(self.annot_tool);
         const col = switch (self.annot_tool) {
             .highlight, .select => self.highlight_color,
             .freetext => self.freetext_color,
             .ink => self.ink_color,
         };
-        c.tpz_annot_bar_set_color(bar, col[0], col[1], col[2]);
-        c.tpz_annot_bar_set_font(bar, fontFamilyIndex(&self.freetext_font_name), self.freetext_font_size);
-        c.tpz_annot_bar_set_stroke_width(bar, self.ink_stroke_width);
+        bar.setColor(col);
+        bar.setFont(fontFamilyIndex(&self.freetext_font_name), self.freetext_font_size);
+        bar.setStrokeWidth(self.ink_stroke_width);
     }
 
     /// Whether an edit of `kind` to `annot` should join the undo step of the previous one:
@@ -2109,15 +2094,6 @@ pub const ViewerWindow = struct {
         }.cb;
     }
 
-    /// `(userdata)` C callback that runs `action`.
-    fn actionCallback(comptime action: keymap.Action) *const fn (?*anyopaque) callconv(.c) void {
-        return &struct {
-            fn cb(userdata: ?*anyopaque) callconv(.c) void {
-                cast(*ViewerWindow, userdata orelse return).executeAction(action);
-            }
-        }.cb;
-    }
-
     fn onSplitViewShowSidebarNotify(sv: *c.AdwOverlaySplitView, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         self.sidebar.setVisible(c.adw_overlay_split_view_get_show_sidebar(sv) != 0);
@@ -2146,21 +2122,27 @@ pub const ViewerWindow = struct {
             self.updating_annot_toggle = false;
             return;
         }
-        c.tpz_annot_bar_set_revealed(self.annot_bar, if (active) 1 else 0);
+        self.annot_bar.setRevealed(active);
         if (!active) {
             self.setAnnotTool(.select);
         }
     }
 
-    fn onAnnotToolChanged(userdata: ?*anyopaque, tool_i: c_int) callconv(.c) void {
+    fn onAnnotBarEvent(userdata: ?*anyopaque, event: AnnotBarEvent) void {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-        self.setAnnotTool(std.enums.fromInt(AnnotTool, tool_i) orelse .select);
+        switch (event) {
+            .tool => |tool| self.setAnnotTool(tool),
+            .color => |rgb| self.onAnnotColorChanged(rgb),
+            .font => |f| self.onAnnotFontChanged(f.family, f.size),
+            .stroke_width => |w| self.onAnnotStrokeWidthChanged(w),
+            .undo => self.executeAction(.undo),
+            .redo => self.executeAction(.redo),
+            .save => self.executeAction(.save_file),
+        }
     }
 
-    fn onAnnotColorChanged(userdata: ?*anyopaque, r: f32, g: f32, b: f32) callconv(.c) void {
-        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    fn onAnnotColorChanged(self: *ViewerWindow, rgb: [3]f32) void {
         defer self.refocusAfterToolbar();
-        const rgb: [3]f32 = .{ r, g, b };
         if (self.inline_text.isActive()) {
             const t = self.inline_text.target;
             return self.restyleInlineText(t.font_name, t.font_size, rgb);
@@ -2177,8 +2159,7 @@ pub const ViewerWindow = struct {
         }
     }
 
-    fn onAnnotFontChanged(userdata: ?*anyopaque, family: c_int, size_pt: f32) callconv(.c) void {
-        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    fn onAnnotFontChanged(self: *ViewerWindow, family: usize, size_pt: f32) void {
         defer self.refocusAfterToolbar();
         const name = fontNameBuf(family);
         if (self.inline_text.isActive()) {
@@ -2192,8 +2173,7 @@ pub const ViewerWindow = struct {
         self.freetext_font_size = size_pt;
     }
 
-    fn onAnnotStrokeWidthChanged(userdata: ?*anyopaque, width_pt: f32) callconv(.c) void {
-        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    fn onAnnotStrokeWidthChanged(self: *ViewerWindow, width_pt: f32) void {
         defer self.refocusAfterToolbar();
         if (self.selectedAnnot()) |sel| {
             if (sel.annot.annot_type == .ink) self.restyleAnnot(sel, null, width_pt);
@@ -2467,7 +2447,7 @@ pub const ViewerWindow = struct {
                     return 1;
                 }
                 if ((state & keymap.Mod.CONTROL) == 0) return 0;
-            } else if (focused != self.canvas or c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, c.tpz_annot_bar_widget(self.annot_bar).?)) != 0) {
+            } else if (focused != self.canvas or c.gtk_widget_is_ancestor(focused, self.annot_bar.widget()) != 0) {
                 if ((state & keymap.Mod.CONTROL) == 0) return 0;
             }
         }
@@ -2929,7 +2909,7 @@ pub const ViewerWindow = struct {
             self.pending_pw_path = null;
         }
         self.closeDocument(false);
-        c.tpz_annot_bar_free(self.annot_bar);
+        self.annot_bar.destroy();
         self.ink.deinit(self.allocator);
         self.ink_screen_scratch.deinit(self.allocator);
         self.sidebar.deinit();

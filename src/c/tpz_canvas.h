@@ -54,36 +54,6 @@ void tpz_print_document(
     void *userdata
 );
 
-/* Collapsible GTK4/Libadwaita Annotation Toolbar */
-typedef struct TpzAnnotBar TpzAnnotBar;
-
-typedef struct TpzAnnotBarCallbacks {
-    void (*on_tool_changed)(void *userdata, int tool);
-    void (*on_color_changed)(void *userdata, float r, float g, float b);
-    /* family: 0 Sans, 1 Serif, 2 Mono */
-    void (*on_font_changed)(void *userdata, int family, float size_pt);
-    void (*on_stroke_width_changed)(void *userdata, float width_pt);
-    void (*on_undo_clicked)(void *userdata);
-    void (*on_redo_clicked)(void *userdata);
-    void (*on_save_clicked)(void *userdata);
-} TpzAnnotBarCallbacks;
-
-TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *userdata);
-void *tpz_annot_bar_widget(TpzAnnotBar *bar);
-void tpz_annot_bar_set_revealed(TpzAnnotBar *bar, int revealed);
-int tpz_annot_bar_get_revealed(TpzAnnotBar *bar);
-void tpz_annot_bar_set_tool(TpzAnnotBar *bar, int tool);
-void tpz_annot_bar_set_color(TpzAnnotBar *bar, float r, float g, float b);
-/* Show the options for `kind` (numbered like the tools: 0 none, 1 highlight, 2 text,
- * 3 ink) without changing the tool, e.g. for a selected annotation. Setters below do not
- * report back through the callbacks. */
-void tpz_annot_bar_show_options(TpzAnnotBar *bar, int kind);
-void tpz_annot_bar_set_font(TpzAnnotBar *bar, int family, float size_pt);
-void tpz_annot_bar_set_stroke_width(TpzAnnotBar *bar, float width_pt);
-void tpz_annot_bar_set_dirty(TpzAnnotBar *bar, int dirty);
-void tpz_annot_bar_set_undo_redo(TpzAnnotBar *bar, int can_undo, int can_redo);
-void tpz_annot_bar_free(TpzAnnotBar *bar);
-
 #ifdef __cplusplus
 }
 #endif
