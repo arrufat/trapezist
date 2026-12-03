@@ -98,6 +98,10 @@ fn fontNameBuf(family: c_int) [16]u8 {
     return buf;
 }
 
+/// What the pointer is over: something a click acts on (a link or annotation with the Select
+/// tool, text to edit with the Text tool), or an annotation that drags to move
+const Hover = enum { none, clickable, movable };
+
 /// What a drag on a selected annotation does
 const TransformKind = enum { move, resize, rotate };
 
@@ -238,9 +242,8 @@ pub const ViewerWindow = struct {
     is_fullscreen: bool = false,
     chrome_visible: bool = true,
     dark_mode: bool = false,
-    /// The pointer is over something a click acts on: a link in Select mode, or text to
-    /// edit with the Text tool
-    hovering_clickable: bool = false,
+    /// What the pointer is over, for the cursor
+    hover: Hover = .none,
     last_reported_page: usize = std.math.maxInt(usize),
 
     // Gesture & pointer tracking
@@ -663,8 +666,8 @@ pub const ViewerWindow = struct {
         self.clearSearch(update_ui);
         self.sidebar.clear(update_ui);
         self.history.clear();
-        if (self.hovering_clickable) {
-            self.hovering_clickable = false;
+        if (self.hover != .none) {
+            self.hover = .none;
             if (update_ui) {
                 self.updateCanvasCursor();
             }
@@ -1004,8 +1007,12 @@ pub const ViewerWindow = struct {
             .edge => |i| if (i % 2 == 0) "ns-resize" else "ew-resize",
             .rotate => "tpz-rotate",
         } else switch (self.annot_tool) {
-            .select => if (self.hovering_clickable) "pointer" else null,
-            .freetext => if (self.hovering_clickable) "pointer" else "text",
+            .select => switch (self.hover) {
+                .clickable => "pointer",
+                .movable => "all-resize",
+                .none => null,
+            },
+            .freetext => if (self.hover == .clickable) "pointer" else "text",
             .highlight => "text",
             .ink => "crosshair",
         };
@@ -1023,7 +1030,7 @@ pub const ViewerWindow = struct {
         self.syncAnnotBar();
         c.tpz_canvas_queue_draw(self.canvas);
         // What is clickable depends on the tool; the next pointer motion re-checks
-        self.hovering_clickable = false;
+        self.hover = .none;
         self.updateCanvasCursor();
     }
 
@@ -2568,13 +2575,16 @@ pub const ViewerWindow = struct {
             self.hover_handle = handle;
             self.updateCanvasCursor();
         }
-        const clickable = switch (self.annot_tool) {
-            .select => self.linkAtViewport(x, y) != null or self.annotAtViewport(x, y, false) != null,
-            .freetext => self.freeTextAtViewport(x, y) != null,
-            else => false,
+        if (dragging) return;
+        const hover: Hover = switch (self.annot_tool) {
+            .select => if (self.annotAtViewport(x, y, false)) |hit|
+                (if (hit.annot.isMovable()) .movable else .clickable)
+            else if (self.linkAtViewport(x, y) != null) .clickable else .none,
+            .freetext => if (self.freeTextAtViewport(x, y) != null) .clickable else .none,
+            else => .none,
         };
-        if (clickable != self.hovering_clickable) {
-            self.hovering_clickable = clickable;
+        if (hover != self.hover) {
+            self.hover = hover;
             self.updateCanvasCursor();
         }
     }
