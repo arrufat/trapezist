@@ -58,6 +58,16 @@ pub fn build(b: *std.Build) void {
         .file = b.path("src/c/tpz_canvas.c"),
         .flags = c_flags,
     });
+    // Bundled icons, compiled into a GResource that registers itself at startup
+    const gresource = b.addSystemCommand(&.{ "glib-compile-resources", "--generate-source", "--sourcedir" });
+    gresource.addDirectoryArg(b.path("data"));
+    gresource.addArg("--dependency-file");
+    _ = gresource.addDepFileOutputArg("resources.d");
+    gresource.addArg("--target");
+    const gresource_c = gresource.addOutputFileArg("resources.c");
+    gresource.addFileArg(b.path("data/trapezist.gresource.xml"));
+    root_mod.addCSourceFile(.{ .file = gresource_c, .flags = &.{"-std=c11"} });
+
     root_mod.linkSystemLibrary("adwaita-1", .{});
     root_mod.linkSystemLibrary("mupdf", .{});
 

@@ -376,7 +376,7 @@ pub const Sidebar = struct {
         c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, row_box), 6);
 
         const icon_name: [*:0]const u8 = switch (a.annot_type) {
-            .highlight => "format-text-underline-symbolic",
+            .highlight => "marker-symbolic",
             .free_text => "insert-text-symbolic",
             .ink => "document-edit-symbolic",
             else => "bookmark-new-symbolic",

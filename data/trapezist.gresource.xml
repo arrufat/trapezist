@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <!-- GtkApplication adds <resource base path>/icons to the icon theme -->
+  <gresource prefix="/io/arrufat/trapezist/icons/scalable/actions">
+    <file preprocess="xml-stripblanks" alias="pointer-symbolic.svg">icons/scalable/actions/pointer-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="marker-symbolic.svg">icons/scalable/actions/marker-symbolic.svg</file>
+  </gresource>
+</gresources>

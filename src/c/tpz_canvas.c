@@ -1083,8 +1083,8 @@ TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *user
 
     AdwToggleGroup *group = ADW_TOGGLE_GROUP(adw_toggle_group_new());
     const char *icons[4] = {
-        "edit-select-symbolic",
-        "format-text-underline-symbolic",
+        "pointer-symbolic",
+        "marker-symbolic",
         "insert-text-symbolic",
         "document-edit-symbolic"
     };
