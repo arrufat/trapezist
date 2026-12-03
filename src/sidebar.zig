@@ -362,12 +362,12 @@ pub const Sidebar = struct {
                 .obj_num = a.obj_num,
                 .is_freetext = (a.annot_type == .free_text),
             }) catch continue;
-            c.gtk_list_box_insert(self.annot_list, annotRow(page_idx, a), @intCast(at));
+            c.gtk_list_box_insert(self.annot_list, annotRow(doc, page_idx, a), @intCast(at));
             at += 1;
         }
     }
 
-    fn annotRow(page_idx: usize, a: PageAnnot) *c.GtkWidget {
+    fn annotRow(doc: *Document, page_idx: usize, a: PageAnnot) *c.GtkWidget {
         const row_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 8));
         c.gtk_widget_set_margin_start(cast(*c.GtkWidget, row_box), 8);
         c.gtk_widget_set_margin_end(cast(*c.GtkWidget, row_box), 8);
@@ -419,7 +419,7 @@ pub const Sidebar = struct {
         }
         c.gtk_box_append(row_box, cast(*c.GtkWidget, title_lbl));
 
-        appendPageLabel(row_box, page_idx);
+        appendPageLabel(row_box, doc, page_idx);
         return cast(*c.GtkWidget, row_box);
     }
 
@@ -458,9 +458,15 @@ pub const Sidebar = struct {
         return .{ .stack = inner_stack, .list = list };
     }
 
-    fn appendPageLabel(row_box: *c.GtkBox, page_idx: usize) void {
-        var pbuf: [16]u8 = undefined;
-        const ptxt = std.mem.printSentinel(&pbuf, "{d}", .{page_idx + 1}, 0) catch "";
+    /// The page's printed label, as in the page entry, or its number if the PDF has none
+    fn appendPageLabel(row_box: *c.GtkBox, doc: ?*Document, page_idx: usize) void {
+        var label_buf: [64]u8 = undefined;
+        const label = if (doc) |d| d.pageLabel(page_idx, &label_buf) else null;
+        var pbuf: [64]u8 = undefined;
+        const ptxt = if (label) |l|
+            std.mem.printSentinel(&pbuf, "{s}", .{l}, 0) catch ""
+        else
+            std.mem.printSentinel(&pbuf, "{d}", .{page_idx + 1}, 0) catch "";
         const page_lbl: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(ptxt.ptr));
         c.gtk_widget_add_css_class(cast(*c.GtkWidget, page_lbl), "dim-label");
         c.gtk_box_append(row_box, cast(*c.GtkWidget, page_lbl));
@@ -496,7 +502,7 @@ pub const Sidebar = struct {
             c.gtk_widget_set_hexpand(cast(*c.GtkWidget, title_lbl), 1);
             c.gtk_box_append(row_box, cast(*c.GtkWidget, title_lbl));
 
-            if (it.page) |p| appendPageLabel(row_box, p);
+            if (it.page) |p| appendPageLabel(row_box, self.doc, p);
 
             c.gtk_list_box_append(self.outline_list, cast(*c.GtkWidget, row_box));
         }
