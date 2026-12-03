@@ -36,6 +36,10 @@ TpzDoc *tpz_doc_open(
 );
 void tpz_doc_close(TpzContext *ctx, TpzDoc *doc);
 int tpz_doc_page_count(const TpzDoc *doc);
+/* The document's Title metadata into `buf`; returns 1 if it has a non-empty one, else 0 */
+int tpz_doc_title(TpzContext *ctx, TpzDoc *doc, char *buf, size_t size);
+/* Page `page`'s label (e.g. "iv") into `buf`; returns 1 if the PDF has page labels, else 0 */
+int tpz_doc_page_label(TpzContext *ctx, TpzDoc *doc, int page, char *buf, size_t size);
 int tpz_doc_load_page_sizes(
     TpzContext *ctx,
     TpzDoc *doc,

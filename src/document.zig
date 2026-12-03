@@ -288,6 +288,34 @@ pub const Document = struct {
         self.allocator.destroy(self);
     }
 
+    /// The document's own title from its metadata, trimmed, or null if it has none
+    pub fn title(self: *Document, buf: []u8) ?[]const u8 {
+        if (mc.tpz_doc_title(self.root_ctx, self.doc, buf.ptr, buf.len) == 0) return null;
+        const t = std.mem.trim(u8, std.mem.sliceTo(buf, 0), " \t\r\n");
+        return if (t.len > 0) t else null;
+    }
+
+    /// Page `index`'s label, such as "iv" or "A-3", or null when the PDF has no labels or
+    /// the label is just the page number
+    pub fn pageLabel(self: *Document, index: usize, buf: []u8) ?[]const u8 {
+        if (index >= self.pageCount()) return null;
+        if (mc.tpz_doc_page_label(self.root_ctx, self.doc, @intCast(index), buf.ptr, buf.len) == 0) return null;
+        const label = std.mem.sliceTo(buf, 0);
+        var num_buf: [24]u8 = undefined;
+        const num = std.fmt.bufPrint(&num_buf, "{d}", .{index + 1}) catch return label;
+        return if (std.mem.eql(u8, label, num)) null else label;
+    }
+
+    /// The first page labelled `label`, or null if none is
+    pub fn findPageLabel(self: *Document, label: []const u8) ?usize {
+        var buf: [64]u8 = undefined;
+        for (0..self.pageCount()) |i| {
+            if (mc.tpz_doc_page_label(self.root_ctx, self.doc, @intCast(i), &buf, buf.len) == 0) return null;
+            if (std.mem.eql(u8, std.mem.sliceTo(&buf, 0), label)) return i;
+        }
+        return null;
+    }
+
     /// Load and cache the document's Table of Contents (main thread).
     pub fn getOutline(self: *Document) []const OutlineItem {
         if (self.outline) |cached| return cached;
@@ -1211,5 +1239,64 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         }
         try std.testing.expect(found_ft);
         try std.testing.expect(found_ink);
+    }
+}
+
+test "title and page labels come from the PDF, or are absent" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    // Three pages labelled i, ii, 1, and a title padded with spaces
+    const path = "/tmp/trapezist_labels_test.pdf";
+    {
+        var buf: [2048]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&buf);
+        var offsets: [7]usize = undefined;
+        try w.writeAll("%PDF-1.4\n");
+        offsets[1] = w.end;
+        try w.writeAll("1 0 obj << /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 2 << /S /D >>] >> >> endobj\n");
+        offsets[2] = w.end;
+        try w.writeAll("2 0 obj << /Type /Pages /Kids [4 0 R 5 0 R 6 0 R] /Count 3 >> endobj\n");
+        offsets[3] = w.end;
+        try w.writeAll("3 0 obj << /Title ( Labelled Pages ) >> endobj\n");
+        for (4..7) |i| {
+            offsets[i] = w.end;
+            try w.print("{d} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >> endobj\n", .{i});
+        }
+        const xref_at = w.end;
+        try w.writeAll("xref\n0 7\n0000000000 65535 f \n");
+        for (1..7) |i| try w.print("{d:0>10} 00000 n \n", .{offsets[i]});
+        try w.print("trailer << /Size 7 /Root 1 0 R /Info 3 0 R >>\nstartxref\n{d}\n%%EOF\n", .{xref_at});
+        const file = try std.Io.Dir.createFileAbsolute(io, path, .{});
+        defer file.close(io);
+        try file.writeStreamingAll(io, w.buffered());
+    }
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        var buf: [64]u8 = undefined;
+        try std.testing.expectEqualStrings("Labelled Pages", doc.title(&buf).?);
+        try std.testing.expectEqualStrings("i", doc.pageLabel(0, &buf).?);
+        try std.testing.expectEqualStrings("ii", doc.pageLabel(1, &buf).?);
+        try std.testing.expectEqualStrings("1", doc.pageLabel(2, &buf).?);
+        try std.testing.expectEqual(@as(?usize, 2), doc.findPageLabel("1"));
+        try std.testing.expectEqual(@as(?usize, 1), doc.findPageLabel("ii"));
+        try std.testing.expectEqual(@as(?usize, null), doc.findPageLabel("iii"));
+    }
+
+    // A PDF without either
+    const blank_path = "/tmp/trapezist_labels_test_blank.pdf";
+    try std.testing.expectEqual(@as(c_int, 0), mc.tpz_create_blank_pdf(blank_path, 2, 612.0, 792.0, @ptrCast(&err_buf), err_buf.len));
+    defer std.Io.Dir.deleteFileAbsolute(io, blank_path) catch {};
+    {
+        const doc = try Document.open(alloc, io, blank_path, null, &err_buf);
+        defer doc.deinit();
+        var buf: [64]u8 = undefined;
+        try std.testing.expectEqual(@as(?[]const u8, null), doc.title(&buf));
+        try std.testing.expectEqual(@as(?[]const u8, null), doc.pageLabel(0, &buf));
+        try std.testing.expectEqual(@as(?usize, null), doc.findPageLabel("1"));
     }
 }

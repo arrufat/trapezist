@@ -200,6 +200,42 @@ int tpz_doc_page_count(const TpzDoc *doc) {
     return doc ? doc->page_count : 0;
 }
 
+int tpz_doc_title(TpzContext *ctx, TpzDoc *doc, char *buf, size_t size) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !buf || size == 0) return 0;
+    int found = 0;
+    pthread_mutex_lock(&doc->doc_mutex);
+    fz_try(ctx->fz) {
+        int n = fz_lookup_metadata(ctx->fz, doc->doc, FZ_META_INFO_TITLE, buf, size);
+        found = n > 1;
+    } fz_catch(ctx->fz) {
+        found = 0;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    if (!found) buf[0] = 0;
+    return found;
+}
+
+int tpz_doc_page_label(TpzContext *ctx, TpzDoc *doc, int page, char *buf, size_t size) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !buf || size == 0) return 0;
+    if (page < 0 || page >= doc->page_count) return 0;
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (!pdf) return 0;
+    int found = 0;
+    pthread_mutex_lock(&doc->doc_mutex);
+    fz_try(ctx->fz) {
+        /* Without /PageLabels MuPDF would number pages itself: report no labels instead */
+        if (pdf_dict_getp(ctx->fz, pdf_trailer(ctx->fz, pdf), "Root/PageLabels")) {
+            pdf_page_label(ctx->fz, pdf, page, buf, size);
+            found = buf[0] != 0;
+        }
+    } fz_catch(ctx->fz) {
+        found = 0;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    if (!found) buf[0] = 0;
+    return found;
+}
+
 int tpz_doc_load_page_sizes(
     TpzContext *ctx,
     TpzDoc *doc,

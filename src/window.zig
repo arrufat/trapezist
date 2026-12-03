@@ -189,6 +189,10 @@ pub const ViewerWindow = struct {
     canvas: *c.GtkWidget,
     page_entry: *c.GtkEntry,
     page_total_label: *c.GtkLabel,
+    /// The PDF labels its pages ("iv", "A-3") other than by their numbers
+    has_page_labels: bool = false,
+    /// The header shows the PDF's own title, with the file name below it
+    has_doc_title: bool = false,
     zoom_button: *c.GtkButton,
     /// Zoom buttons and annotation toolbar over the page, hidden with the header. They fade
     /// in when the pointer comes near and out once it leaves
@@ -616,8 +620,12 @@ pub const ViewerWindow = struct {
             return;
         };
 
-        self.setWindowTitleFromPath(path_z);
+        self.updateWindowTitle();
 
+        var label_buf: [64]u8 = undefined;
+        self.has_page_labels = for (0..new_doc.pageCount()) |i| {
+            if (new_doc.pageLabel(i, &label_buf) != null) break true;
+        } else false;
         var total_buf: [32]u8 = undefined;
         const total_z = std.mem.printSentinel(&total_buf, "/ {d}", .{new_doc.pageCount()}, 0) catch "/ ?";
         c.gtk_label_set_text(self.page_total_label, total_z.ptr);
@@ -674,6 +682,8 @@ pub const ViewerWindow = struct {
         self.last_edit = null;
         self.dirty = false;
         if (update_ui) {
+            self.has_doc_title = false;
+            self.has_page_labels = false;
             c.adw_window_title_set_subtitle(self.window_title, "");
             self.annot_bar.setDirty(false);
             self.annot_bar.setUndoRedo(false, false);
@@ -727,12 +737,35 @@ pub const ViewerWindow = struct {
         self.showToast(if (msg.len > 0) msg else fallback);
     }
 
-    fn setWindowTitleFromPath(self: *ViewerWindow, path: []const u8) void {
+    /// Title the window with the PDF's own title, as Papers does, and the file name below
+    /// it; or with the file name when the PDF has no title
+    fn updateWindowTitle(self: *ViewerWindow) void {
+        const path = self.current_path orelse return;
         const basename = std.Io.Dir.path.basename(path);
+        var meta_buf: [256]u8 = undefined;
+        const doc_title = if (self.doc) |d| d.title(&meta_buf) else null;
+        self.has_doc_title = doc_title != null;
         var title_buf: [256]u8 = undefined;
-        const title_z = std.mem.printSentinel(&title_buf, "{s}", .{basename}, 0) catch "Trapezist";
+        const title_z = std.mem.printSentinel(&title_buf, "{s}", .{doc_title orelse basename}, 0) catch "Trapezist";
         c.adw_window_title_set_title(self.window_title, title_z.ptr);
         c.gtk_window_set_title(cast(*c.GtkWindow, self.window), title_z.ptr);
+        self.updateSubtitle();
+    }
+
+    /// The file name under a PDF's own title, and whether there are unsaved changes
+    fn updateSubtitle(self: *ViewerWindow) void {
+        const name: []const u8 = if (self.has_doc_title)
+            std.Io.Dir.path.basename(self.current_path orelse "")
+        else
+            "";
+        var buf: [300]u8 = undefined;
+        const sub_z = if (!self.dirty)
+            std.mem.printSentinel(&buf, "{s}", .{name}, 0) catch ""
+        else if (name.len > 0)
+            std.mem.printSentinel(&buf, "{s} — Unsaved changes", .{name}, 0) catch "Unsaved changes"
+        else
+            "Unsaved changes";
+        c.adw_window_title_set_subtitle(self.window_title, sub_z.ptr);
     }
 
     fn ensureChromeVisible(self: *ViewerWindow) void {
@@ -784,9 +817,23 @@ pub const ViewerWindow = struct {
         self.last_reported_page = cur;
         self.sidebar.setActivePage(cur);
 
-        var buf: [24]u8 = undefined;
-        const txt = std.mem.printSentinel(&buf, "{d}", .{cur + 1}, 0) catch return;
-        c.gtk_editable_set_text(cast(*c.GtkEditable, self.page_entry), txt.ptr);
+        var buf: [64]u8 = undefined;
+        if (self.has_page_labels) {
+            // Papers' "iv (4 of 120)": the printed label to edit, the page number beside it
+            var label_buf: [64]u8 = undefined;
+            const label = if (self.doc) |d| d.pageLabel(cur, &label_buf) else null;
+            const txt = if (label) |l|
+                std.mem.printSentinel(&buf, "{s}", .{l}, 0) catch return
+            else
+                std.mem.printSentinel(&buf, "{d}", .{cur + 1}, 0) catch return;
+            c.gtk_editable_set_text(cast(*c.GtkEditable, self.page_entry), txt.ptr);
+            var total_buf: [48]u8 = undefined;
+            const total = std.mem.printSentinel(&total_buf, "({d} of {d})", .{ cur + 1, self.layout.pageCount() }, 0) catch return;
+            c.gtk_label_set_text(self.page_total_label, total.ptr);
+        } else {
+            const txt = std.mem.printSentinel(&buf, "{d}", .{cur + 1}, 0) catch return;
+            c.gtk_editable_set_text(cast(*c.GtkEditable, self.page_entry), txt.ptr);
+        }
     }
 
     fn applyZoom(self: *ViewerWindow, new_mode: ZoomMode, manual_zoom: f64, anchor_x: f64, anchor_y: f64) void {
@@ -963,7 +1010,7 @@ pub const ViewerWindow = struct {
 
     fn setDirty(self: *ViewerWindow, dirty: bool) void {
         self.dirty = dirty;
-        c.adw_window_title_set_subtitle(self.window_title, if (dirty) "Unsaved changes" else "");
+        self.updateSubtitle();
         self.annot_bar.setDirty(dirty);
         self.updateUndoRedoState();
     }
@@ -2432,7 +2479,7 @@ pub const ViewerWindow = struct {
         if (self.allocator.dupeSentinel(u8, dest, 0)) |dup| {
             self.current_path = dup;
             self.watchFile(dup);
-            self.setWindowTitleFromPath(dup);
+            self.updateWindowTitle();
         } else |_| {
             self.current_path = null;
         }
@@ -2488,8 +2535,16 @@ pub const ViewerWindow = struct {
 
     fn onPageEntryActivate(entry: *c.GtkEntry, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-        const txt = std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, entry)));
-        const page_1 = std.fmt.parseInt(usize, std.mem.trim(u8, txt, " \t"), 10) catch {
+        const txt = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, entry))), " \t");
+        // A printed label first, as in Papers: "1" is the page labelled 1, after the front matter
+        if (self.has_page_labels) {
+            if (self.doc) |d| if (d.findPageLabel(txt)) |page| {
+                self.jumpToPage(page);
+                _ = c.gtk_widget_grab_focus(self.canvas);
+                return;
+            };
+        }
+        const page_1 = std.fmt.parseInt(usize, txt, 10) catch {
             _ = c.gtk_widget_grab_focus(self.canvas);
             return;
         };
