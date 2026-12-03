@@ -4,6 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = @import("c");
 const ui = @import("gtk_util.zig");
+const Canvas = @import("canvas.zig");
 const keymap = @import("keymap.zig");
 const layout = @import("layout.zig");
 const RectPt = layout.RectPt;
@@ -134,7 +135,7 @@ pub const InlineTextEditor = struct {
         // Rebuild the style at the next placement, which the redraw below triggers
         self.font_px = 0.0;
         c.gtk_text_buffer_set_modified(c.gtk_text_view_get_buffer(ui.cast(*c.GtkTextView, view)), 1);
-        if (self.canvas) |canvas| c.tpz_canvas_queue_draw(canvas);
+        if (self.canvas) |canvas| Canvas.queueDraw(canvas);
     }
 
     /// Show an editor holding `initial_text` for `target`, drawn in `display_rgb`. The
@@ -146,7 +147,7 @@ pub const InlineTextEditor = struct {
         target: Target,
         initial_text: []const u8,
         display_rgb: [3]f32,
-        place: c.TpzOverlayPlaceFn,
+        place: Canvas.PlaceFn,
         on_finish: *const fn (?*anyopaque) void,
         owner: ?*anyopaque,
     ) void {
@@ -195,7 +196,7 @@ pub const InlineTextEditor = struct {
             .owner = owner,
         };
 
-        c.tpz_canvas_set_overlay(canvas, view, place, owner);
+        Canvas.setOverlay(canvas, view, place, owner);
         _ = c.gtk_widget_grab_focus(view);
     }
 
@@ -273,7 +274,7 @@ pub const InlineTextEditor = struct {
         }
         if (detach) if (self.canvas) |canvas| {
             if (c.gtk_widget_has_focus(view) != 0) _ = c.gtk_widget_grab_focus(canvas);
-            c.tpz_canvas_set_overlay(canvas, null, null, null);
+            Canvas.setOverlay(canvas, null, null, null);
         };
         // This can run inside the view's own key handler: release it once that returns
         _ = c.g_idle_add_once(&unrefIdle, view);
@@ -348,7 +349,7 @@ pub const InlineTextEditor = struct {
 
     fn onBufferChanged(_: *c.GtkTextBuffer, userdata: ?*anyopaque) callconv(.c) void {
         const self: *InlineTextEditor = ui.cast(*InlineTextEditor, userdata orelse return);
-        if (self.canvas) |canvas| c.tpz_canvas_queue_draw(canvas);
+        if (self.canvas) |canvas| Canvas.queueDraw(canvas);
     }
 
     fn onKeyPressed(

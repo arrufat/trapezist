@@ -14,7 +14,7 @@ pub fn build(b: *std.Build) void {
         "-Wno-unused-parameter",
     };
 
-    // Full C bindings module (GTK4 + Libadwaita + mupdf_shim + tpz_canvas)
+    // Full C bindings module (GTK4 + Libadwaita + mupdf_shim)
     const c_translator: Translator = .init(translate_c, .{
         .c_source_file = b.path("src/c/c.h"),
         .target = target,
@@ -52,10 +52,6 @@ pub fn build(b: *std.Build) void {
     root_mod.addIncludePath(b.path("src/c"));
     root_mod.addCSourceFile(.{
         .file = b.path("src/c/mupdf_shim.c"),
-        .flags = c_flags,
-    });
-    root_mod.addCSourceFile(.{
-        .file = b.path("src/c/tpz_canvas.c"),
         .flags = c_flags,
     });
     // Bundled icons, compiled into a GResource that registers itself at startup

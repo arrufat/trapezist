@@ -11,6 +11,7 @@ const Renderer = @import("renderer.zig").Renderer;
 const CacheKey = @import("cache.zig").CacheKey;
 const ui = @import("gtk_util.zig");
 const draw = @import("draw.zig");
+const Canvas = @import("canvas.zig");
 const cast = ui.cast;
 const connect = ui.connect;
 
@@ -109,14 +110,13 @@ pub const Sidebar = struct {
         );
 
         // --- Tab 2: Lazy GPU Thumbnails ---
-        const cb: c.TpzCanvasCallbacks = .{
+        const cb: Canvas.Callbacks = .{
             .on_snapshot = onThumbSnapshot,
             .on_resize = onThumbResize,
             .on_scroll = onThumbScroll,
             .on_scale_changed = onThumbScaleChanged,
         };
-        const thumb_canvas_ptr = c.tpz_canvas_new(&cb, self) orelse return error.OutOfMemory;
-        const thumb_canvas: *c.GtkWidget = cast(*c.GtkWidget, thumb_canvas_ptr);
+        const thumb_canvas = Canvas.create(cb, self);
 
         const thumb_scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
         c.gtk_scrolled_window_set_policy(thumb_scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
@@ -206,14 +206,12 @@ pub const Sidebar = struct {
 
         // Populate thumbnail layout
         self.thumb_layout.setPages(doc.page_sizes) catch {};
-        var vw: c_int = 220;
-        var vh: c_int = 600;
-        c.tpz_canvas_get_viewport(self.thumb_canvas, &vw, &vh);
-        if (vw > 40 and vh > 40) {
-            self.thumb_layout.setViewport(@floatFromInt(vw), @floatFromInt(vh));
+        const vp = Canvas.getViewport(self.thumb_canvas);
+        if (vp.w > 40 and vp.h > 40) {
+            self.thumb_layout.setViewport(@floatFromInt(vp.w), @floatFromInt(vp.h));
         }
-        c.tpz_canvas_set_virtual_size(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
-        c.tpz_canvas_set_scroll(self.thumb_canvas, 0.0, 0.0);
+        Canvas.setVirtualSize(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
+        Canvas.setScroll(self.thumb_canvas, 0.0, 0.0);
 
         // Populate outline list
         const outline = doc.getOutline();
@@ -232,13 +230,13 @@ pub const Sidebar = struct {
         if (self.visible) {
             self.scheduleVisibleThumbnails();
         }
-        c.tpz_canvas_queue_draw(self.thumb_canvas);
+        Canvas.queueDraw(self.thumb_canvas);
     }
 
     fn refreshThumbsIfVisible(self: *Sidebar) void {
         if (!self.visible) return;
         self.scheduleVisibleThumbnails();
-        c.tpz_canvas_queue_draw(self.thumb_canvas);
+        Canvas.queueDraw(self.thumb_canvas);
     }
 
     pub fn setVisible(self: *Sidebar, visible: bool) void {
@@ -251,7 +249,7 @@ pub const Sidebar = struct {
         if (self.active_page == page_index) return;
         self.active_page = page_index;
         if (self.visible) {
-            c.tpz_canvas_queue_draw(self.thumb_canvas);
+            Canvas.queueDraw(self.thumb_canvas);
         }
     }
 
@@ -264,7 +262,7 @@ pub const Sidebar = struct {
         self.thumb_cache.put(key, tex, byte_len) catch {
             draw.unref(tex);
         };
-        c.tpz_canvas_queue_draw(self.thumb_canvas);
+        Canvas.queueDraw(self.thumb_canvas);
     }
 
     pub fn scheduleVisibleThumbnails(self: *Sidebar) void {
@@ -272,7 +270,7 @@ pub const Sidebar = struct {
         const r = self.renderer orelse return;
         if (self.thumb_layout.pageCount() == 0) return;
 
-        const sy = ui.getScroll(self.thumb_canvas).y;
+        const sy = Canvas.getScroll(self.thumb_canvas).y;
 
         const eff_scale = self.thumb_layout.effectiveRenderScale(self.surface_scale);
         const s_key = self.thumb_layout.scaleKey(self.surface_scale);
@@ -546,12 +544,11 @@ pub const Sidebar = struct {
         );
     }
 
-    fn onThumbSnapshot(userdata: ?*anyopaque, gtk_snapshot: ?*anyopaque, width: c_int, height: c_int) callconv(.c) void {
+    fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int, height: c_int) void {
         const self: *Sidebar = cast(*Sidebar, userdata orelse return);
-        const snapshot = cast(draw.Snapshot, gtk_snapshot orelse return);
         if (self.thumb_layout.pageCount() == 0) return;
 
-        const scroll = ui.getScroll(self.thumb_canvas);
+        const scroll = Canvas.getScroll(self.thumb_canvas);
         const sx = scroll.x;
         const sy = scroll.y;
 
@@ -584,20 +581,20 @@ pub const Sidebar = struct {
         }
     }
 
-    fn onThumbResize(userdata: ?*anyopaque, width: c_int, height: c_int) callconv(.c) void {
+    fn onThumbResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
         const self: *Sidebar = cast(*Sidebar, userdata orelse return);
         if (width < 40 or height < 40) return;
         self.thumb_layout.setViewport(@floatFromInt(width), @floatFromInt(height));
-        c.tpz_canvas_set_virtual_size(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
+        Canvas.setVirtualSize(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
         self.scheduleVisibleThumbnails();
     }
 
-    fn onThumbScroll(userdata: ?*anyopaque, _: f64, _: f64) callconv(.c) void {
+    fn onThumbScroll(userdata: ?*anyopaque, _: f64, _: f64) void {
         const self: *Sidebar = cast(*Sidebar, userdata orelse return);
         self.scheduleVisibleThumbnails();
     }
 
-    fn onThumbScaleChanged(userdata: ?*anyopaque, scale: f64) callconv(.c) void {
+    fn onThumbScaleChanged(userdata: ?*anyopaque, scale: f64) void {
         const self: *Sidebar = cast(*Sidebar, userdata orelse return);
         if (@abs(self.surface_scale - scale) < 1e-4) return;
         self.surface_scale = scale;
@@ -608,7 +605,7 @@ pub const Sidebar = struct {
         const self: *Sidebar = cast(*Sidebar, userdata orelse return);
         if (self.thumb_layout.pageCount() == 0) return;
 
-        const scroll = ui.getScroll(self.thumb_canvas);
+        const scroll = Canvas.getScroll(self.thumb_canvas);
         if (self.thumb_layout.hitTest(x + scroll.x, y + scroll.y)) |hit| {
             self.on_jump(self.jump_userdata, hit.page_index, 0.0);
         }
