@@ -1699,6 +1699,9 @@ pub const ViewerWindow = struct {
         if (r.drainCompleted(&self.completed_scratch)) self.scheduleAllRenders();
         if (self.completed_scratch.items.len == 0) return;
 
+        // Only pages on screen need a redraw; thumbnails and prefetched pages don't
+        const visible = self.layout.visibleRange(self.scrollPos().y, self.layout.viewport_height, 0);
+        var redraw = false;
         for (self.completed_scratch.items) |item| {
             const tex = c.tpz_texture_from_rgba(
                 item.pixmap.samples,
@@ -1711,14 +1714,16 @@ pub const ViewerWindow = struct {
             const k = item.key;
             if (tex) |t| switch (k.target) {
                 .thumb => self.sidebar.acceptRender(k.cache_key, t, item.pixmap.len),
-                .view => self.cache.put(k.cache_key, t, item.pixmap.len) catch {
-                    c.tpz_texture_unref(t);
+                .view => {
+                    const page = k.cache_key.page_index;
+                    if (page >= visible.start and page < visible.end) redraw = true;
+                    self.cache.put(k.cache_key, t, item.pixmap.len) catch c.tpz_texture_unref(t);
                 },
             } else {
                 item.pixmap.deinit();
             }
         }
-        c.tpz_canvas_queue_draw(self.canvas);
+        if (redraw) c.tpz_canvas_queue_draw(self.canvas);
     }
 
     // ---------------- GTK Signal Callbacks ----------------
