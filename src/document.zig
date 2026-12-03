@@ -39,6 +39,41 @@ pub const LinkTarget = union(enum) {
 
 pub const SelectionRect = layout.RectPt;
 
+/// Affine map of page points, as MuPDF's fz_matrix: (x, y) -> (a x + c y + e, b x + d y + f)
+pub const Matrix = struct {
+    a: f32 = 1.0,
+    b: f32 = 0.0,
+    c: f32 = 0.0,
+    d: f32 = 1.0,
+    e: f32 = 0.0,
+    f: f32 = 0.0,
+
+    /// Scale by (sx, sy) about point (ox, oy)
+    pub fn scaleAbout(sx: f32, sy: f32, ox: f32, oy: f32) Matrix {
+        return .{ .a = sx, .d = sy, .e = ox - ox * sx, .f = oy - oy * sy };
+    }
+
+    /// Turn by `radians` about point (cx, cy): clockwise as seen, y pointing down
+    pub fn rotateAbout(radians: f32, cx: f32, cy: f32) Matrix {
+        const cs = @cos(radians);
+        const sn = @sin(radians);
+        return .{ .a = cs, .b = sn, .c = -sn, .d = cs, .e = cx - cx * cs + cy * sn, .f = cy - cx * sn - cy * cs };
+    }
+
+    pub fn apply(m: Matrix, x: f32, y: f32) [2]f32 {
+        return .{ m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f };
+    }
+};
+
+test "Matrix rotates and scales about a point" {
+    const r = Matrix.rotateAbout(std.math.pi / 2.0, 10.0, 10.0).apply(20.0, 10.0);
+    try std.testing.expectApproxEqAbs(@as(f32, 10.0), r[0], 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 20.0), r[1], 1e-4);
+    const s = Matrix.scaleAbout(2.0, 3.0, 10.0, 10.0).apply(20.0, 20.0);
+    try std.testing.expectApproxEqAbs(@as(f32, 30.0), s[0], 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 40.0), s[1], 1e-4);
+}
+
 fn rectFromC(r: mc.TpzRect) SelectionRect {
     return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
 }
@@ -721,6 +756,40 @@ pub const Document = struct {
         self.invalidatePage(page_index);
     }
 
+    /// Transform an annotation by `m` in page space: an Ink annotation's strokes point by
+    /// point, their width multiplied by `border_scale`, or else the bounds of its rectangle.
+    pub fn transformAnnot(
+        self: *Document,
+        page_index: usize,
+        obj_num: i32,
+        m: Matrix,
+        border_scale: f32,
+        err_buf: []u8,
+    ) !void {
+        const coeffs = [6]f32{ m.a, m.b, m.c, m.d, m.e, m.f };
+        const rc = mc.tpz_doc_transform_annot(
+            self.root_ctx,
+            self.doc,
+            @intCast(page_index),
+            obj_num,
+            &coeffs,
+            border_scale,
+            errBufPtr(err_buf),
+            err_buf.len,
+        );
+        if (rc != 0) return error.AnnotFailed;
+        self.invalidatePage(page_index);
+    }
+
+    /// Render annotation `obj_num` alone, as the page would draw it at `scale` and
+    /// `rotation_deg`: premultiplied RGBA over transparency, covering its bounds.
+    pub fn renderAnnot(self: *Document, page_index: usize, obj_num: i32, scale: f32, rotation_deg: i32, recolor_dark: bool) ?RenderedPixmap {
+        var pix: mc.TpzPixmap = .{};
+        const rc = mc.tpz_doc_render_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, scale, rotation_deg, @intFromBool(recolor_dark), &pix, null, 0);
+        if (rc != 0 or pix.samples == null) return null;
+        return .{ .samples = pix.samples, .len = pix.len, .width = pix.width, .height = pix.height, .stride = pix.stride };
+    }
+
     /// Recolour a Highlight or Ink annotation and set an Ink annotation's stroke width;
     /// null keeps either as it is.
     pub fn setAnnotStyle(
@@ -1043,6 +1112,21 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         try doc.moveAnnot(0, ink_id, 10.0, 10.0, true, &err_buf);
         try doc.setAnnotStyle(0, ink_id, .{ 0.8, 0.1, 0.1 }, 3.0, true, &err_buf);
         try std.testing.expectEqual(before_move.steps + 1, doc.undoState().steps);
+        // Scaling about a corner keeps that corner and scales the stroke width
+        const before_scale = for (doc.getPageAnnots(0)) |a| {
+            if (a.obj_num == ink_id) break a;
+        } else unreachable;
+        try doc.transformAnnot(0, ink_id, .scaleAbout(2.0, 2.0, before_scale.rect.x0, before_scale.rect.y0), 2.0, &err_buf);
+        // It renders alone, over transparency
+        const annot_pix = doc.renderAnnot(0, ink_id, 1.0, 0, false) orelse return error.TestUnexpectedResult;
+        defer annot_pix.deinit();
+        try std.testing.expect(annot_pix.width > 0 and annot_pix.height > 0);
+        try std.testing.expectEqual(@as(u8, 0), annot_pix.samples[3]);
+        for (doc.getPageAnnots(0)) |a| if (a.obj_num == ink_id) {
+            try std.testing.expectApproxEqAbs(@as(f32, 6.0), a.border_width, 0.01);
+            try std.testing.expect(a.rect.x1 - a.rect.x0 > 1.8 * (before_scale.rect.x1 - before_scale.rect.x0));
+        };
+        try doc.undo(&err_buf);
         for (doc.getPageAnnots(0)) |a| if (a.obj_num == ink_id) {
             try std.testing.expectApproxEqAbs(@as(f32, 3.0), a.border_width, 0.01);
         };

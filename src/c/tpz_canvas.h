@@ -43,7 +43,20 @@ void *tpz_texture_from_rgba(
     int stride,
     void (*destroy_fn)(void *)
 );
+/* Same, for premultiplied RGBA with transparency */
+void *tpz_texture_from_premul_rgba(
+    uint8_t *samples,
+    size_t len,
+    int width,
+    int height,
+    int stride,
+    void (*destroy_fn)(void *)
+);
 void tpz_texture_unref(void *texture);
+
+/* Draw what follows turned clockwise by `degrees` about (cx, cy), until tpz_snapshot_pop */
+void tpz_snapshot_push_rotation(void *gtk_snapshot, float cx, float cy, float degrees);
+void tpz_snapshot_pop(void *gtk_snapshot);
 
 void tpz_snapshot_draw_rect(
     void *gtk_snapshot,

@@ -518,6 +518,97 @@ int tpz_doc_render_page_bgra(
     return status;
 }
 
+static pdf_annot *find_annot_by_obj_num(fz_context *fz, pdf_page *page, int obj_num);
+
+int tpz_doc_render_annot(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    int obj_num,
+    float scale,
+    int rotation_deg,
+    int recolor_dark,
+    TpzPixmap *out_pix,
+    char *err_buf,
+    size_t err_len
+) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !out_pix || scale <= 0.0f || obj_num <= 0) {
+        write_err(err_buf, err_len, "invalid render arguments");
+        return -1;
+    }
+    if (page_num < 0 || page_num >= doc->page_count) {
+        write_err(err_buf, err_len, "page index out of range");
+        return -1;
+    }
+    memset(out_pix, 0, sizeof(*out_pix));
+
+    pdf_page *page = NULL;
+    fz_pixmap *pix = NULL;
+    fz_device *dev = NULL;
+    uint8_t *buf = NULL;
+    int status = 0;
+
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    fz_var(page);
+    fz_var(pix);
+    fz_var(dev);
+    fz_var(buf);
+    fz_try(ctx->fz) {
+        if (!pdf) fz_throw(ctx->fz, FZ_ERROR_GENERIC, "not a PDF document");
+        page = pdf_load_page(ctx->fz, pdf, page_num);
+        pdf_annot *annot = find_annot_by_obj_num(ctx->fz, page, obj_num);
+        if (!annot) fz_throw(ctx->fz, FZ_ERROR_GENERIC, "annotation not found");
+
+        fz_matrix ctm = fz_pre_rotate(fz_scale(scale, scale), (float)rotation_deg);
+        fz_irect bbox = fz_round_rect(fz_transform_rect(pdf_bound_annot(ctx->fz, annot), ctm));
+        int w = bbox.x1 - bbox.x0;
+        int h = bbox.y1 - bbox.y0;
+        if (w < 1 || h < 1 || w > 8192 || h > 8192) fz_throw(ctx->fz, FZ_ERROR_GENERIC, "annotation too small or large to render");
+        int stride = w * 4;
+        size_t total = (size_t)stride * (size_t)h;
+        buf = (uint8_t *)malloc(total);
+        if (!buf) fz_throw(ctx->fz, FZ_ERROR_SYSTEM, "failed to allocate pixmap buffer");
+
+        /* Premultiplied RGBA over transparency */
+        pix = fz_new_pixmap_with_bbox_and_data(ctx->fz, fz_device_rgb(ctx->fz), bbox, NULL, 1, buf);
+        fz_clear_pixmap(ctx->fz, pix);
+        dev = fz_new_draw_device(ctx->fz, fz_identity, pix);
+        pdf_run_annot(ctx->fz, annot, dev, ctm, NULL);
+        fz_close_device(ctx->fz, dev);
+
+        if (recolor_dark) {
+            for (int y = 0; y < h; y++) {
+                uint8_t *p = buf + (size_t)y * (size_t)stride;
+                for (int x = 0; x < w; x++, p += 4) {
+                    int a = p[3];
+                    if (a == 0) continue;
+                    for (int k = 0; k < 3; k++) p[k] = (uint8_t)((p[k] * 255 + a / 2) / a);
+                    dark_recolor_pixel(p);
+                    for (int k = 0; k < 3; k++) p[k] = (uint8_t)((p[k] * a + 127) / 255);
+                }
+            }
+        }
+
+        out_pix->samples = buf;
+        out_pix->len = total;
+        out_pix->width = w;
+        out_pix->height = h;
+        out_pix->stride = stride;
+        buf = NULL;
+    } fz_always(ctx->fz) {
+        if (dev) fz_drop_device(ctx->fz, dev);
+        if (pix) fz_drop_pixmap(ctx->fz, pix);
+        if (page) pdf_drop_page(ctx->fz, page);
+        if (buf) free(buf);
+    } fz_catch(ctx->fz) {
+        write_err(err_buf, err_len, fz_caught_message(ctx->fz));
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return status;
+}
+
 void tpz_samples_free(void *samples) {
     free(samples);
 }
@@ -1351,15 +1442,17 @@ int tpz_doc_add_ink(
     return status;
 }
 
-typedef struct MoveOp {
-    float dx_pt;
-    float dy_pt;
-} MoveOp;
+/* Ink strokes are transformed point by point, and their width multiplied by border_scale;
+ * any other annotation gets the bounds of its transformed rectangle. */
+typedef struct TransformOp {
+    fz_matrix m;
+    float border_scale;
+} TransformOp;
 
-static void op_move_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
+static void op_transform_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
     (void)pdf;
     (void)page;
-    MoveOp *op = (MoveOp *)ud;
+    TransformOp *op = (TransformOp *)ud;
     if (pdf_annot_type(fz, annot) == PDF_ANNOT_INK) {
         int nstrokes = pdf_annot_ink_list_count(fz, annot);
         if (nstrokes > 0) {
@@ -1382,10 +1475,13 @@ static void op_move_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf
                     for (int i = 0; i < nstrokes; i++) {
                         for (int k = 0; k < counts[i]; k++) {
                             fz_point p = pdf_annot_ink_list_stroke_vertex(fz, annot, i, k);
-                            pts[idx++] = fz_make_point(p.x + op->dx_pt, p.y + op->dy_pt);
+                            pts[idx++] = fz_transform_point(p, op->m);
                         }
                     }
                     pdf_set_annot_ink_list(fz, annot, nstrokes, counts, pts);
+                }
+                if (op->border_scale != 1.0f) {
+                    pdf_set_annot_border_width(fz, annot, pdf_annot_border_width(fz, annot) * op->border_scale);
                 }
             } fz_always(fz) {
                 free(pts);
@@ -1395,7 +1491,7 @@ static void op_move_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf
             }
         }
     } else {
-        pdf_set_annot_rect(fz, annot, fz_translate_rect(pdf_annot_rect(fz, annot), op->dx_pt, op->dy_pt));
+        pdf_set_annot_rect(fz, annot, fz_transform_rect(pdf_annot_rect(fz, annot), op->m));
     }
     pdf_update_annot(fz, annot);
 }
@@ -1415,8 +1511,26 @@ int tpz_doc_move_annot(
         write_err(err_buf, err_len, "invalid move arguments");
         return -1;
     }
-    MoveOp op = { dx_pt, dy_pt };
-    return run_pdf_page_op(ctx, doc, page_num, "Move Annotation", merge, obj_num, op_move_annot, &op, err_buf, err_len);
+    TransformOp op = { fz_translate(dx_pt, dy_pt), 1.0f };
+    return run_pdf_page_op(ctx, doc, page_num, "Move Annotation", merge, obj_num, op_transform_annot, &op, err_buf, err_len);
+}
+
+int tpz_doc_transform_annot(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    int obj_num,
+    const float matrix[6],
+    float border_scale,
+    char *err_buf,
+    size_t err_len
+) {
+    if (obj_num <= 0 || !matrix || !(border_scale > 0.0f)) {
+        write_err(err_buf, err_len, "invalid transform arguments");
+        return -1;
+    }
+    TransformOp op = { fz_make_matrix(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]), border_scale };
+    return run_pdf_page_op(ctx, doc, page_num, "Transform Annotation", 0, obj_num, op_transform_annot, &op, err_buf, err_len);
 }
 
 typedef struct StyleOp {

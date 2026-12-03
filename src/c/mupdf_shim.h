@@ -294,6 +294,36 @@ int tpz_doc_move_annot(
     size_t err_len
 );
 
+/* Transform an annotation by `matrix` (a b c d e f, as fz_matrix) in page space: an Ink
+ * annotation's strokes point by point, with their width multiplied by border_scale, or
+ * else the bounds of its rectangle. One undo step. */
+int tpz_doc_transform_annot(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    int obj_num,
+    const float matrix[6],
+    float border_scale,
+    char *err_buf,
+    size_t err_len
+);
+
+/* Render annotation `obj_num` alone, as the page render would draw it at `scale` and
+ * `rotation_deg`, into premultiplied RGBA over transparency. The pixmap covers the
+ * annotation's bounds; free its samples with tpz_samples_free. */
+int tpz_doc_render_annot(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    int obj_num,
+    float scale,
+    int rotation_deg,
+    int recolor_dark,
+    TpzPixmap *out_pix,
+    char *err_buf,
+    size_t err_len
+);
+
 /* Recolour a Highlight or Ink annotation (rgb NULL keeps it) and set an Ink annotation's
  * stroke width (border_width <= 0 keeps it). */
 int tpz_doc_set_annot_style(

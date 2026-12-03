@@ -2,6 +2,7 @@
 
 #include <adwaita.h>
 #include <gtk/gtk.h>
+#include <string.h>
 #include <math.h>
 #include <stdlib.h>
 
@@ -372,6 +373,32 @@ void *tpz_texture_from_rgba(
     return tex;
 }
 
+void *tpz_texture_from_premul_rgba(
+    uint8_t *samples,
+    size_t len,
+    int width,
+    int height,
+    int stride,
+    void (*destroy_fn)(void *)
+) {
+    GBytes *bytes = g_bytes_new_with_free_func(samples, len, destroy_fn, samples);
+    GdkTexture *tex = gdk_memory_texture_new(width, height, GDK_MEMORY_R8G8B8A8_PREMULTIPLIED, bytes, (gsize)stride);
+    g_bytes_unref(bytes);
+    return tex;
+}
+
+void tpz_snapshot_push_rotation(void *gtk_snapshot, float cx, float cy, float degrees) {
+    GtkSnapshot *s = GTK_SNAPSHOT(gtk_snapshot);
+    gtk_snapshot_save(s);
+    gtk_snapshot_translate(s, &GRAPHENE_POINT_INIT(cx, cy));
+    gtk_snapshot_rotate(s, degrees);
+    gtk_snapshot_translate(s, &GRAPHENE_POINT_INIT(-cx, -cy));
+}
+
+void tpz_snapshot_pop(void *gtk_snapshot) {
+    gtk_snapshot_restore(GTK_SNAPSHOT(gtk_snapshot));
+}
+
 void tpz_texture_unref(void *texture) {
     if (texture) {
         g_object_unref(texture);
@@ -482,9 +509,42 @@ void tpz_snapshot_draw_polyline(
     gsk_path_unref(path);
 }
 
+static GdkTexture *rotate_cursor_texture(
+    GdkCursor *cursor,
+    int cursor_size,
+    double scale,
+    int *width,
+    int *height,
+    int *hotspot_x,
+    int *hotspot_y,
+    gpointer data
+) {
+    (void)cursor;
+    (void)data;
+    /* Drawn at 24px, like Adwaita's cursors; pick the copy for the device scale */
+    double px = cursor_size * scale;
+    const char *res = px > 54.0 ? "/io/arrufat/trapezist/cursors/rotate-72.png"
+                    : px > 30.0 ? "/io/arrufat/trapezist/cursors/rotate-48.png"
+                                : "/io/arrufat/trapezist/cursors/rotate-24.png";
+    *width = cursor_size;
+    *height = cursor_size;
+    *hotspot_x = cursor_size / 2;
+    *hotspot_y = cursor_size / 2;
+    return gdk_texture_new_from_resource(res);
+}
+
+/* Cursor names: any CSS / cursor-theme name, or "tpz-rotate" for our rotation cursor */
 void tpz_canvas_set_cursor(void *canvas_widget, const char *cursor_name) {
     GtkWidget *w = GTK_WIDGET(canvas_widget);
-    if (cursor_name && cursor_name[0]) {
+    if (cursor_name && strcmp(cursor_name, "tpz-rotate") == 0) {
+        static GdkCursor *rotate = NULL;
+        if (!rotate) {
+            GdkCursor *fallback = gdk_cursor_new_from_name("grab", NULL);
+            rotate = gdk_cursor_new_from_callback(rotate_cursor_texture, NULL, NULL, fallback);
+            g_object_unref(fallback);
+        }
+        gtk_widget_set_cursor(w, rotate);
+    } else if (cursor_name && cursor_name[0]) {
         gtk_widget_set_cursor_from_name(w, cursor_name);
     } else {
         gtk_widget_set_cursor(w, NULL);

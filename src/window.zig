@@ -6,6 +6,8 @@ const c = @import("c");
 const Document = @import("document.zig").Document;
 const PageLink = @import("document.zig").PageLink;
 const PageAnnot = @import("document.zig").PageAnnot;
+const AnnotType = @import("document.zig").AnnotType;
+const Matrix = @import("document.zig").Matrix;
 const SearchMatch = @import("document.zig").SearchMatch;
 const SelectionRect = @import("document.zig").SelectionRect;
 const Layout = @import("layout.zig");
@@ -72,6 +74,10 @@ const AnnotTool = enum(u8) {
 /// Edits to the selected annotation that a quick repeat folds into the same undo step
 const AnnotEdit = enum { move, restyle };
 
+/// Font sizes a text annotation can be given (pt), as in the toolbar
+const MIN_FONT_PT = 6.0;
+const MAX_FONT_PT = 72.0;
+
 /// How long after one edit a like one still joins its undo step
 const EDIT_MERGE_US = 2_000_000;
 
@@ -92,15 +98,65 @@ fn fontNameBuf(family: c_int) [16]u8 {
     return buf;
 }
 
-const AnnotDrag = struct {
-    page_index: usize,
-    obj_num: i32,
-    orig_rect: SelectionRect,
-    start_pt: PointPt,
-    dx_pt: f32 = 0.0,
-    dy_pt: f32 = 0.0,
+/// What a drag on a selected annotation does
+const TransformKind = enum { move, resize, rotate };
+
+/// Where on the selection a press lands: one of its corners (clockwise on screen from the
+/// top-left), the middle of one of its sides (clockwise from the top), or the rotation knob
+const SelectionHandle = union(enum) { corner: u2, edge: u2, rotate };
+
+/// Selection handles' size and reach on screen (px)
+const HANDLE_SIZE = 7.0;
+const HANDLE_REACH = 7.0;
+/// Distance of the rotation knob above the selection (px)
+const ROTATE_KNOB_GAP = 22.0;
+/// Room between an annotation and its selection outline (px)
+const SELECTION_PAD = 3.0;
+
+/// An annotation being moved, resized or rotated with the pointer. A picture of it follows
+/// the pointer while the page is drawn without it; once applied, the picture stays where
+/// it landed until the page has been drawn again with the change.
+const AnnotTransform = struct {
+    ref: Document.AnnotRef,
+    annot_type: AnnotType,
+    kind: TransformKind,
+    /// The annotation's rectangle and font size when the drag began
+    rect: SelectionRect,
+    font_size: f32,
+    /// Pointer at the start: page points to move or resize, widget pixels to rotate
+    start: PointPt,
+    /// Resize: the corner staying put and the one dragged (page points), and the page axes
+    /// that scale: both from a corner, one from a side
+    anchor: PointPt = .{ .x = 0.0, .y = 0.0 },
+    corner: PointPt = .{ .x = 0.0, .y = 0.0 },
+    axes: enum { both, x, y } = .both,
+    dx: f32 = 0.0,
+    dy: f32 = 0.0,
+    sx: f32 = 1.0,
+    sy: f32 = 1.0,
+    /// Clockwise on screen
+    angle: f32 = 0.0,
     /// Set once the pointer moved past the drag threshold
     active: bool = false,
+    /// Applied, and drawn until the page shows the result
+    applied: bool = false,
+    texture: ?*anyopaque = null,
+
+    /// Where the annotation's rectangle is now (page points), before any rotation
+    fn currentRect(t: AnnotTransform) SelectionRect {
+        return switch (t.kind) {
+            .move => t.rect.offset(t.dx, t.dy),
+            .resize => blk: {
+                const a = t.anchor;
+                const x0 = a.x + (t.rect.x0 - a.x) * t.sx;
+                const x1 = a.x + (t.rect.x1 - a.x) * t.sx;
+                const y0 = a.y + (t.rect.y0 - a.y) * t.sy;
+                const y1 = a.y + (t.rect.y1 - a.y) * t.sy;
+                break :blk .{ .x0 = @min(x0, x1), .y0 = @min(y0, y1), .x1 = @max(x0, x1), .y1 = @max(y0, y1) };
+            },
+            .rotate => t.rect,
+        };
+    }
 };
 
 pub const ViewerWindow = struct {
@@ -169,7 +225,9 @@ pub const ViewerWindow = struct {
     ink_screen_scratch: std.ArrayList(f32) = .empty,
 
     // Drag-to-move existing FreeText / Ink annotation in Select mode
-    annot_drag: ?AnnotDrag = null,
+    annot_xform: ?AnnotTransform = null,
+    /// Selection handle under the pointer, for the cursor
+    hover_handle: ?SelectionHandle = null,
     /// Annotation clicked with the Select tool: outlined, restyled from the toolbar, moved
     /// with the arrow keys
     selected_annot: ?Document.AnnotRef = null,
@@ -592,7 +650,7 @@ pub const ViewerWindow = struct {
         self.pending_field_edit = null;
         self.inline_text.cancel(update_ui);
         self.ink.clear();
-        self.annot_drag = null;
+        self.dropAnnotTransform();
         self.selected_annot = null;
         self.last_edit = null;
         self.dirty = false;
@@ -895,6 +953,7 @@ pub const ViewerWindow = struct {
     }
 
     fn refreshAfterDocHistoryChange(self: *ViewerWindow, doc: *Document) void {
+        self.dropAnnotTransform();
         if (self.renderer) |r| r.invalidateContent();
         self.cache.invalidateAll();
         self.restartRenders();
@@ -940,7 +999,11 @@ pub const ViewerWindow = struct {
     }
 
     fn updateCanvasCursor(self: *ViewerWindow) void {
-        const cursor_name: ?[*:0]const u8 = switch (self.annot_tool) {
+        const cursor_name: ?[*:0]const u8 = if (self.hover_handle) |h| switch (h) {
+            .corner => |i| if (i % 2 == 0) "nwse-resize" else "nesw-resize",
+            .edge => |i| if (i % 2 == 0) "ns-resize" else "ew-resize",
+            .rotate => "tpz-rotate",
+        } else switch (self.annot_tool) {
             .select => if (self.hovering_clickable) "pointer" else null,
             .freetext => if (self.hovering_clickable) "pointer" else "text",
             .highlight => "text",
@@ -1097,6 +1160,12 @@ pub const ViewerWindow = struct {
     /// Redraw text annotation `sel` in another font, size or colour, refitting its
     /// rectangle to the text when the font changes.
     fn restyleFreeText(self: *ViewerWindow, sel: AnnotHit, font_name: [16]u8, font_size: f32, color: [3]f32) void {
+        self.restyleFreeTextAt(sel, font_name, font_size, color, .{ .x = sel.annot.rect.x0, .y = sel.annot.rect.y0 }, true);
+    }
+
+    /// Same, with the text's top-left corner at `origin`; `join` lets a quick repeat share
+    /// the undo step.
+    fn restyleFreeTextAt(self: *ViewerWindow, sel: AnnotHit, font_name: [16]u8, font_size: f32, color: [3]f32, origin: PointPt, join: bool) void {
         const doc = self.doc orelse return;
         const a = sel.annot;
         const page = sel.page_index;
@@ -1105,17 +1174,17 @@ pub const ViewerWindow = struct {
         const name_len = std.mem.indexOfScalar(u8, &font_name, 0) orelse return;
         const name_z: [:0]const u8 = font_name[0..name_len :0];
         const same_font = std.mem.eql(u8, std.mem.sliceTo(&a.font_name, 0), name_z) and a.font_size == font_size;
-        const rect = if (same_font)
+        const rect = if (same_font and origin.x == a.rect.x0 and origin.y == a.rect.y0)
             a.rect
         else
-            inline_text.fitTextRect(self.canvas, text, a.rect.x0, a.rect.y0, name_z, font_size, self.layout.page_sizes_pt[page]);
+            inline_text.fitTextRect(self.canvas, text, origin.x, origin.y, name_z, font_size, self.layout.page_sizes_pt[page]);
         const ref: Document.AnnotRef = .{ .page_index = page, .obj_num = a.obj_num };
         var err_buf: [256]u8 = @splat(0);
-        doc.updateFreeText(page, a.obj_num, rect, text, name_z, font_size, color, self.joinsLastEdit(.restyle, ref), &err_buf) catch {
+        doc.updateFreeText(page, a.obj_num, rect, text, name_z, font_size, color, join and self.joinsLastEdit(.restyle, ref), &err_buf) catch {
             self.showErrorToast(&err_buf, "Failed to restyle text annotation");
             return;
         };
-        self.noteEdit(.restyle, ref);
+        if (join) self.noteEdit(.restyle, ref);
         self.onPageEdited(page);
     }
 
@@ -1711,24 +1780,247 @@ pub const ViewerWindow = struct {
                 var strokes = self.ink.strokeIterator();
                 while (strokes.next()) |pts| self.drawInkStroke(snapshot, p, rx, ry, px_per_pt, line_w, pts);
             }
+        }
+        self.drawSelection(snapshot);
+    }
 
-            // Outline the selected annotation, unless it is being dragged or typed in
-            if (self.selected_annot) |ref| draw_sel: {
-                if (ref.page_index != p) break :draw_sel;
-                if (self.annot_drag) |drag| if (drag.active) break :draw_sel;
-                if (self.inline_text.isActive() and self.inline_text.target.obj_num == ref.obj_num) break :draw_sel;
-                const sel = self.findAnnot(ref) orelse break :draw_sel;
-                const br = self.pageRectToScreen(p, rx, ry, sel.annot.rect, 6.0);
-                const pad = 3.0;
-                c.tpz_snapshot_draw_border(snapshot, br.x - pad, br.y - pad, br.w + 2 * pad, br.h + 2 * pad, 1.5, 0.21, 0.52, 0.89, 0.9);
+    /// The selected annotation's outline and handles, or the picture of one being
+    /// transformed, on top of the pages.
+    fn drawSelection(self: *ViewerWindow, snapshot: ?*anyopaque) void {
+        const accent = [3]f32{ 0.21, 0.52, 0.89 };
+        if (self.annot_xform) |t| if (t.active or t.applied) {
+            const r = self.screenRect(t.ref.page_index, t.currentRect(), 0.0) orelse return;
+            const turned = t.kind == .rotate and t.angle != 0.0;
+            if (turned) c.tpz_snapshot_push_rotation(snapshot, r.x + r.w / 2.0, r.y + r.h / 2.0, std.math.radiansToDegrees(t.angle));
+            defer if (turned) c.tpz_snapshot_pop(snapshot);
+            if (t.texture) |tex| c.tpz_snapshot_draw_texture(snapshot, tex, r.x, r.y, r.w, r.h, 1);
+            if (!t.applied) {
+                const pad = SELECTION_PAD;
+                c.tpz_snapshot_draw_border(snapshot, r.x - pad, r.y - pad, r.w + 2 * pad, r.h + 2 * pad, 1.5, accent[0], accent[1], accent[2], 0.9);
             }
+            return;
+        };
+        const f = self.selectionFrame() orelse return;
+        const r = f.outline;
+        c.tpz_snapshot_draw_border(snapshot, r.x, r.y, r.w, r.h, 1.5, accent[0], accent[1], accent[2], 0.9);
+        if (!f.hit.annot.isMovable()) return;
+        const half = HANDLE_SIZE / 2.0;
+        // Drawings also stretch along one axis from the middle of a side
+        const sides: usize = if (f.hit.annot.annot_type == .ink) 2 else 1;
+        for (0..sides) |side| for (0..4) |i| {
+            const p = if (side == 0) cornerPoint(r, @intCast(i)) else edgePoint(r, @intCast(i));
+            c.tpz_snapshot_draw_rect(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, 1.0, 1.0, 1.0, 1.0);
+            c.tpz_snapshot_draw_border(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, 1.5, accent[0], accent[1], accent[2], 1.0);
+        };
+        if (f.hit.annot.annot_type == .ink) {
+            const k = rotateKnob(r);
+            c.tpz_snapshot_draw_rect(snapshot, k[0] - 0.75, r.y - ROTATE_KNOB_GAP + half, 1.5, ROTATE_KNOB_GAP - half, accent[0], accent[1], accent[2], 0.9);
+            c.tpz_snapshot_draw_rect(snapshot, k[0] - half, k[1] - half, HANDLE_SIZE, HANDLE_SIZE, accent[0], accent[1], accent[2], 1.0);
+        }
+    }
 
-            // Draw drag-to-move outline preview for an existing FreeText / Ink annotation
-            if (self.annot_drag) |drag| draw_drag: {
-                if (!drag.active or drag.page_index != p) break :draw_drag;
-                const br = self.pageRectToScreen(p, rx, ry, drag.orig_rect.offset(drag.dx_pt, drag.dy_pt), 6.0);
-                c.tpz_snapshot_draw_border(snapshot, br.x, br.y, br.w, br.h, 2.0, 0.21, 0.52, 0.89, 0.9);
+    /// Widget rectangle of page rect `r` on page `page`, each side at least `min_size_pt`
+    fn screenRect(self: *ViewerWindow, page: usize, r: SelectionRect, min_size_pt: f32) ?Layout.ViewRect {
+        if (page >= self.layout.pageCount()) return null;
+        const pr = self.layout.page_rects[page];
+        const scroll = self.scrollPos();
+        return self.pageRectToScreen(page, @floatCast(pr.x - scroll.x), @floatCast(pr.y - scroll.y), r, min_size_pt);
+    }
+
+    const SelectionFrame = struct { hit: AnnotHit, outline: Layout.ViewRect };
+
+    /// The selected annotation and its outline on screen, unless it is being typed in
+    fn selectionFrame(self: *ViewerWindow) ?SelectionFrame {
+        const sel = self.selectedAnnot() orelse return null;
+        if (self.inline_text.isActive()) return null;
+        const r = self.screenRect(sel.page_index, sel.annot.rect, 6.0) orelse return null;
+        const pad = SELECTION_PAD;
+        return .{ .hit = sel, .outline = .{ .x = r.x - pad, .y = r.y - pad, .w = r.w + 2 * pad, .h = r.h + 2 * pad } };
+    }
+
+    fn cornerPoint(r: Layout.ViewRect, i: u2) [2]f32 {
+        return switch (i) {
+            0 => .{ r.x, r.y },
+            1 => .{ r.x + r.w, r.y },
+            2 => .{ r.x + r.w, r.y + r.h },
+            3 => .{ r.x, r.y + r.h },
+        };
+    }
+
+    fn edgePoint(r: Layout.ViewRect, i: u2) [2]f32 {
+        return switch (i) {
+            0 => .{ r.x + r.w / 2.0, r.y },
+            1 => .{ r.x + r.w, r.y + r.h / 2.0 },
+            2 => .{ r.x + r.w / 2.0, r.y + r.h },
+            3 => .{ r.x, r.y + r.h / 2.0 },
+        };
+    }
+
+    fn rotateKnob(r: Layout.ViewRect) [2]f32 {
+        return .{ r.x + r.w / 2.0, r.y - ROTATE_KNOB_GAP };
+    }
+
+    /// The selection handle at widget point (x, y). Text and drawings resize; drawings turn.
+    fn handleAt(self: *ViewerWindow, x: f64, y: f64) ?SelectionHandle {
+        if (self.annot_xform) |t| if (!t.applied) return null;
+        const f = self.selectionFrame() orelse return null;
+        if (!f.hit.annot.isMovable()) return null;
+        const px: f32 = @floatCast(x);
+        const py: f32 = @floatCast(y);
+        const near = struct {
+            fn within(p: [2]f32, qx: f32, qy: f32) bool {
+                return @abs(p[0] - qx) <= HANDLE_REACH and @abs(p[1] - qy) <= HANDLE_REACH;
             }
+        }.within;
+        for (0..4) |i| {
+            if (near(cornerPoint(f.outline, @intCast(i)), px, py)) return .{ .corner = @intCast(i) };
+        }
+        if (f.hit.annot.annot_type != .ink) return null;
+        if (near(rotateKnob(f.outline), px, py)) return .rotate;
+        for (0..4) |i| {
+            if (near(edgePoint(f.outline, @intCast(i)), px, py)) return .{ .edge = @intCast(i) };
+        }
+        return null;
+    }
+
+    /// Start dragging annotation `hit` from widget point (x, y).
+    fn beginAnnotTransform(self: *ViewerWindow, hit: AnnotHit, kind: TransformKind, from_side: bool, x: f64, y: f64) void {
+        self.dropAnnotTransform();
+        const page = hit.page_index;
+        const scroll = self.scrollPos();
+        const pt = self.docToClampedPagePt(page, x + scroll.x, y + scroll.y);
+        var t: AnnotTransform = .{
+            .ref = .{ .page_index = page, .obj_num = hit.annot.obj_num },
+            .annot_type = hit.annot.annot_type,
+            .kind = kind,
+            .rect = hit.annot.rect,
+            .font_size = hit.annot.font_size,
+            .start = if (kind == .rotate) .{ .x = @floatCast(x), .y = @floatCast(y) } else pt,
+        };
+        if (kind == .resize) {
+            // The rectangle corner nearest the press is dragged, the opposite one stays
+            const r = hit.annot.rect;
+            const left = @abs(pt.x - r.x0) < @abs(pt.x - r.x1);
+            const top = @abs(pt.y - r.y0) < @abs(pt.y - r.y1);
+            t.corner = .{ .x = if (left) r.x0 else r.x1, .y = if (top) r.y0 else r.y1 };
+            t.anchor = .{ .x = if (left) r.x1 else r.x0, .y = if (top) r.y1 else r.y0 };
+            if (from_side) {
+                // A side scales the page axis across it: whichever edge is nearer the press
+                const dx = @min(@abs(pt.x - r.x0), @abs(pt.x - r.x1));
+                const dy = @min(@abs(pt.y - r.y0), @abs(pt.y - r.y1));
+                t.axes = if (dx < dy) .x else .y;
+            }
+        }
+        self.annot_xform = t;
+    }
+
+    /// Past the drag threshold: draw the annotation as a picture that follows the pointer,
+    /// and the page without it.
+    fn activateAnnotTransform(self: *ViewerWindow, t: *AnnotTransform) void {
+        t.active = true;
+        const doc = self.doc orelse return;
+        const scale: f32 = @floatCast(self.layout.zoom * Layout.PT_TO_CSS_PX * self.surface_scale);
+        if (doc.renderAnnot(t.ref.page_index, t.ref.obj_num, scale, self.layout.rotation_deg, self.dark_mode)) |pix| {
+            t.texture = c.tpz_texture_from_premul_rgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, &c.tpz_samples_free);
+        }
+        doc.setHiddenAnnot(t.ref);
+        self.invalidateAndRerenderPage(t.ref.page_index);
+    }
+
+    fn updateAnnotTransform(self: *ViewerWindow, t: *AnnotTransform, x: f64, y: f64, shift: bool) void {
+        const scroll = self.scrollPos();
+        const page = t.ref.page_index;
+        switch (t.kind) {
+            .move => {
+                const pt = self.docToClampedPagePt(page, x + scroll.x, y + scroll.y);
+                t.dx = pt.x - t.start.x;
+                t.dy = pt.y - t.start.y;
+            },
+            .resize => {
+                const pt = self.docToClampedPagePt(page, x + scroll.x, y + scroll.y);
+                const a = t.anchor;
+                const w = t.corner.x - a.x;
+                const h = t.corner.y - a.y;
+                if (w == 0.0 or h == 0.0) return;
+                // Never flip, nor shrink below a few points
+                var sx = @max((pt.x - a.x) / w, 4.0 / @abs(w));
+                var sy = @max((pt.y - a.y) / h, 4.0 / @abs(h));
+                // Text scales its font; drawings keep their proportions unless Shift is held
+                switch (t.axes) {
+                    .x => sy = 1.0,
+                    .y => sx = 1.0,
+                    .both => if (t.annot_type == .free_text or !shift) {
+                        sx = @max(sx, sy);
+                        sy = sx;
+                    },
+                }
+                if (t.annot_type == .free_text and t.font_size > 0.0) {
+                    const size = std.math.clamp(@round(t.font_size * sx * 2.0) / 2.0, MIN_FONT_PT, MAX_FONT_PT);
+                    sx = size / t.font_size;
+                    sy = sx;
+                }
+                t.sx = sx;
+                t.sy = sy;
+            },
+            .rotate => {
+                const r = self.screenRect(page, t.rect, 0.0) orelse return;
+                const cx = r.x + r.w / 2.0;
+                const cy = r.y + r.h / 2.0;
+                const px: f32 = @floatCast(x);
+                const py: f32 = @floatCast(y);
+                var angle = std.math.atan2(py - cy, px - cx) - std.math.atan2(t.start.y - cy, t.start.x - cx);
+                if (shift) {
+                    const step = std.math.degreesToRadians(15.0);
+                    angle = @round(angle / step) * step;
+                }
+                t.angle = angle;
+            },
+        }
+        c.tpz_canvas_queue_draw(self.canvas);
+    }
+
+    /// Apply the dragged change to the document, as one undo step.
+    fn applyAnnotTransform(self: *ViewerWindow, t: *AnnotTransform) void {
+        t.applied = true;
+        const doc = self.doc orelse return;
+        doc.setHiddenAnnot(null);
+        const page = t.ref.page_index;
+        var err_buf: [256]u8 = @splat(0);
+        const changed = switch (t.kind) {
+            .move => @abs(t.dx) >= 0.5 or @abs(t.dy) >= 0.5,
+            .resize => @abs(t.sx - 1.0) > 0.001 or @abs(t.sy - 1.0) > 0.001,
+            .rotate => @abs(t.angle) > 0.001,
+        };
+        if (!changed) return self.invalidateAndRerenderPage(page);
+
+        if (t.kind == .resize and t.annot_type == .free_text) {
+            // Text grows with its font, from where its top-left corner lands
+            const hit = self.findAnnot(t.ref) orelse return self.invalidateAndRerenderPage(page);
+            const r = t.currentRect();
+            self.restyleFreeTextAt(hit, hit.annot.font_name, t.font_size * t.sx, hit.annot.color, .{ .x = r.x0, .y = r.y0 }, false);
+            return;
+        }
+        const r = t.rect;
+        const m: Matrix = switch (t.kind) {
+            .move => .{ .e = t.dx, .f = t.dy },
+            .resize => .scaleAbout(t.sx, t.sy, t.anchor.x, t.anchor.y),
+            .rotate => .rotateAbout(t.angle, (r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0),
+        };
+        const border_scale = if (t.kind == .resize) @sqrt(t.sx * t.sy) else 1.0;
+        doc.transformAnnot(page, t.ref.obj_num, m, border_scale, &err_buf) catch {
+            self.showErrorToast(&err_buf, "Failed to change annotation");
+            return self.invalidateAndRerenderPage(page);
+        };
+        self.onPageEdited(page);
+    }
+
+    fn dropAnnotTransform(self: *ViewerWindow) void {
+        const t = self.annot_xform orelse return;
+        self.annot_xform = null;
+        if (t.texture) |tex| c.tpz_texture_unref(tex);
+        if (t.active and !t.applied) {
+            if (self.doc) |doc| doc.setHiddenAnnot(null);
+            self.invalidateAndRerenderPage(t.ref.page_index);
         }
     }
 
@@ -1792,6 +2084,8 @@ pub const ViewerWindow = struct {
                     const page = k.cache_key.page_index;
                     if (page >= visible.start and page < visible.end) redraw = true;
                     self.cache.put(k.cache_key, t, item.pixmap.len) catch c.tpz_texture_unref(t);
+                    // The page now shows the moved, resized or turned annotation itself
+                    if (self.annot_xform) |x| if (x.applied and x.ref.page_index == page) self.dropAnnotTransform();
                 },
             } else {
                 item.pixmap.deinit();
@@ -2267,6 +2561,13 @@ pub const ViewerWindow = struct {
         self.pointer_x = x;
         self.pointer_y = y;
 
+        // Mid-drag, the cursor stays what it was when the drag began
+        const dragging = if (self.annot_xform) |t| !t.applied else false;
+        const handle = if (dragging) self.hover_handle else self.handleAt(x, y);
+        if (!std.meta.eql(handle, self.hover_handle)) {
+            self.hover_handle = handle;
+            self.updateCanvasCursor();
+        }
         const clickable = switch (self.annot_tool) {
             .select => self.linkAtViewport(x, y) != null or self.annotAtViewport(x, y, false) != null,
             .freetext => self.freeTextAtViewport(x, y) != null,
@@ -2289,8 +2590,12 @@ pub const ViewerWindow = struct {
             self.executeAction(.history_forward);
             return;
         }
-        // Clicks on the inline editor are its own
+        // Clicks on the inline editor are its own, and the selection handles start a drag
         if (self.inline_text.contains(x, y)) return;
+        if (button == 1) {
+            if (self.handleAt(x, y) != null) return;
+            if (self.annot_xform) |t| if (!t.applied and t.kind != .move) return;
+        }
         // With the Text tool, clicking existing text edits it
         if (button == 1 and self.annot_tool == .freetext) {
             if (self.freeTextAtViewport(x, y)) |hit| {
@@ -2449,11 +2754,16 @@ pub const ViewerWindow = struct {
     fn onSelectDragBegin(_: *c.GtkGestureDrag, start_x: f64, start_y: f64, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         self.sel_dragging = false;
-        self.annot_drag = null;
         self.sel_start_vx = start_x;
         self.sel_start_vy = start_y;
 
         if (self.layout.pageCount() == 0) return;
+        // The selection's handles resize or turn it, whatever the tool
+        if (self.handleAt(start_x, start_y)) |h| {
+            const sel = self.selectedAnnot() orelse return;
+            self.beginAnnotTransform(sel, if (h == .rotate) .rotate else .resize, h == .edge, start_x, start_y);
+            return;
+        }
         if (self.annot_tool == .freetext) return;
 
         const hit = self.hitTestViewport(start_x, start_y) orelse {
@@ -2478,12 +2788,7 @@ pub const ViewerWindow = struct {
         if (self.annot_tool == .select) {
             if (self.annotAtViewport(start_x, start_y, false)) |hit_a| {
                 if (hit_a.annot.isMovable()) {
-                    self.annot_drag = .{
-                        .page_index = hit_a.page_index,
-                        .obj_num = hit_a.annot.obj_num,
-                        .orig_rect = hit_a.annot.rect,
-                        .start_pt = .{ .x = hit.x_pt, .y = hit.y_pt },
-                    };
+                    self.beginAnnotTransform(hit_a, .move, false, start_x, start_y);
                     return;
                 }
             }
@@ -2504,8 +2809,18 @@ pub const ViewerWindow = struct {
         return self.layout.viewPtToPagePt(page, vx, vy);
     }
 
-    fn onSelectDragUpdate(_: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
+    fn onSelectDragUpdate(gesture: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        // Move, resize or turn an annotation
+        if (self.annot_xform) |*t| if (!t.applied) {
+            if (!t.active) {
+                if (@abs(offset_x) < 4.0 and @abs(offset_y) < 4.0) return;
+                self.activateAnnotTransform(t);
+            }
+            const mods = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
+            self.updateAnnotTransform(t, self.sel_start_vx + offset_x, self.sel_start_vy + offset_y, (mods & keymap.Mod.SHIFT) != 0);
+            return;
+        };
         const doc = self.doc orelse return;
 
         const scroll = self.scrollPos();
@@ -2520,17 +2835,6 @@ pub const ViewerWindow = struct {
             const pt = self.docToClampedPagePt(page, doc_x, doc_y);
             const added = self.ink.addPoint(self.allocator, pt) catch return;
             if (added) c.tpz_canvas_queue_draw(self.canvas);
-            return;
-        }
-
-        // Move existing FreeText / Ink annotation in Select mode
-        if (self.annot_drag) |*drag| {
-            if (!drag.active and @abs(offset_x) < 4.0 and @abs(offset_y) < 4.0) return;
-            drag.active = true;
-            const pt = self.docToClampedPagePt(drag.page_index, doc_x, doc_y);
-            drag.dx_pt = pt.x - drag.start_pt.x;
-            drag.dy_pt = pt.y - drag.start_pt.y;
-            c.tpz_canvas_queue_draw(self.canvas);
             return;
         }
 
@@ -2567,24 +2871,16 @@ pub const ViewerWindow = struct {
             return;
         }
 
-        // Commit moved annotation
-        if (self.annot_drag) |drag| {
-            self.annot_drag = null;
-            if (drag.active and (@abs(drag.dx_pt) >= 2.0 or @abs(drag.dy_pt) >= 2.0)) {
-                if (self.doc) |doc| {
-                    var err_buf: [256]u8 = @splat(0);
-                    doc.moveAnnot(drag.page_index, drag.obj_num, drag.dx_pt, drag.dy_pt, false, &err_buf) catch {
-                        self.showErrorToast(&err_buf, "Failed to move annotation");
-                        c.tpz_canvas_queue_draw(self.canvas);
-                        return;
-                    };
-                    self.onPageEdited(drag.page_index);
-                    return;
-                }
+        // Apply the moved, resized or turned annotation
+        if (self.annot_xform) |*t| if (!t.applied) {
+            if (t.active) {
+                self.applyAnnotTransform(t);
+            } else {
+                self.dropAnnotTransform();
             }
             c.tpz_canvas_queue_draw(self.canvas);
             return;
-        }
+        };
 
         // In Highlight tool mode, immediately commit the selected text as a PDF Highlight annotation
         if (self.annot_tool == .highlight and self.sel_dragging and self.sel_rects.len > 0) {

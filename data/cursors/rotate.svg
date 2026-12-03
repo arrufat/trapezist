@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Rotation cursor in the style of the Adwaita cursor theme, which has none: black
+       with a white outline, hotspot at the centre. Outlines first, then the black. -->
+  <g stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 18 12 A 6 6 0 1 1 11.5 6" fill="none" stroke-width="5"/>
+    <path d="M 10.5 2.2 L 16.5 6 L 10.5 9.8 Z" fill="#fff" stroke-width="3"/>
+    <circle cx="12" cy="12" r="1.6" fill="#fff" stroke-width="2"/>
+  </g>
+  <path d="M 18 12 A 6 6 0 1 1 11.5 6" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round"/>
+  <path d="M 10.5 2.2 L 16.5 6 L 10.5 9.8 Z" fill="#000"/>
+  <circle cx="12" cy="12" r="1.6" fill="#000"/>
+</svg>
