@@ -59,12 +59,6 @@ fn cast(comptime T: type, ptr: anytype) T {
     return @ptrCast(@alignCast(ptr));
 }
 
-fn bufPrintZ(buf: []u8, comptime fmt: []const u8, args: anytype) ![:0]u8 {
-    const s = try std.fmt.bufPrint(buf[0 .. buf.len - 1], fmt, args);
-    buf[s.len] = 0;
-    return buf[0..s.len :0];
-}
-
 fn connect(obj: anytype, signal: [*:0]const u8, cb: anytype, data: ?*anyopaque) void {
     _ = c.g_signal_connect_data(
         @ptrCast(@alignCast(obj)),
@@ -533,14 +527,14 @@ pub const ViewerWindow = struct {
         };
 
         // Update window title to filename
-        const basename = std.fs.path.basename(path_z);
+        const basename = std.Io.Dir.path.basename(path_z);
         var title_buf: [256]u8 = undefined;
-        const title_z = bufPrintZ(&title_buf, "{s}", .{basename}) catch "Trapezist";
+        const title_z = std.mem.printSentinel(&title_buf, "{s}", .{basename}, 0) catch "Trapezist";
         c.adw_window_title_set_title(self.window_title, title_z.ptr);
         c.gtk_window_set_title(cast(*c.GtkWindow, self.window), title_z.ptr);
 
         var total_buf: [32]u8 = undefined;
-        const total_z = bufPrintZ(&total_buf, "/ {d}", .{new_doc.pageCount()}) catch "/ ?";
+        const total_z = std.mem.printSentinel(&total_buf, "/ {d}", .{new_doc.pageCount()}, 0) catch "/ ?";
         c.gtk_label_set_text(self.page_total_label, total_z.ptr);
 
         c.gtk_stack_set_visible_child_name(self.stack, "viewer");
@@ -617,7 +611,7 @@ pub const ViewerWindow = struct {
 
     fn showToast(self: *ViewerWindow, msg: []const u8) void {
         var buf: [300]u8 = undefined;
-        const msg_z = bufPrintZ(&buf, "{s}", .{msg}) catch "Error";
+        const msg_z = std.mem.printSentinel(&buf, "{s}", .{msg}, 0) catch "Error";
         const toast = c.adw_toast_new(msg_z.ptr);
         c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
     }
@@ -626,9 +620,9 @@ pub const ViewerWindow = struct {
         var buf: [32]u8 = undefined;
         const pct: u32 = @intFromFloat(@round(self.layout.zoom * 100.0));
         const label_z = switch (self.layout.zoom_mode) {
-            .fit_width => bufPrintZ(&buf, "Fit W ({d}%)", .{pct}) catch "Fit W",
-            .fit_page => bufPrintZ(&buf, "Fit P ({d}%)", .{pct}) catch "Fit P",
-            .manual => bufPrintZ(&buf, "{d}%", .{pct}) catch "100%",
+            .fit_width => std.mem.printSentinel(&buf, "Fit W ({d}%)", .{pct}, 0) catch "Fit W",
+            .fit_page => std.mem.printSentinel(&buf, "Fit P ({d}%)", .{pct}, 0) catch "Fit P",
+            .manual => std.mem.printSentinel(&buf, "{d}%", .{pct}, 0) catch "100%",
         };
         c.gtk_button_set_label(self.zoom_button, label_z.ptr);
     }
@@ -641,7 +635,7 @@ pub const ViewerWindow = struct {
         self.sidebar.setActivePage(cur);
 
         var buf: [24]u8 = undefined;
-        const txt = bufPrintZ(&buf, "{d}", .{cur + 1}) catch return;
+        const txt = std.mem.printSentinel(&buf, "{d}", .{cur + 1}, 0) catch return;
         self.updating_page_entry = true;
         c.gtk_editable_set_text(cast(*c.GtkEditable, self.page_entry), txt.ptr);
         self.updating_page_entry = false;
@@ -1063,7 +1057,7 @@ pub const ViewerWindow = struct {
 
         // Non-incremental fallback: write to sibling temp file, atomically rename, and reload
         var tmp_buf: [4096]u8 = undefined;
-        const tmp_path = bufPrintZ(&tmp_buf, "{s}.tpz.tmp", .{path}) catch {
+        const tmp_path = std.mem.printSentinel(&tmp_buf, "{s}.tpz.tmp", .{path}, 0) catch {
             self.file_monitor = c.zpdf_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
             self.showToast("Path too long to save");
             return;
@@ -1104,7 +1098,7 @@ pub const ViewerWindow = struct {
         }
         var name_buf: [256]u8 = undefined;
         const name_z: [:0]const u8 = if (self.current_path) |p|
-            bufPrintZ(&name_buf, "{s}", .{std.fs.path.basename(p)}) catch "document.pdf"
+            std.mem.printSentinel(&name_buf, "{s}", .{std.Io.Dir.path.basename(p)}, 0) catch "document.pdf"
         else
             "document.pdf";
         c.zpdf_show_save_dialog(cast(*c.GtkWindow, self.window), name_z.ptr, &onSaveAsDialogChosen, self);
@@ -1138,7 +1132,7 @@ pub const ViewerWindow = struct {
         }
         var buf: [32]u8 = undefined;
         const idx = (self.current_match orelse 0) + 1;
-        const txt = bufPrintZ(&buf, "{d} / {d}", .{ idx, self.search_matches.len }) catch "";
+        const txt = std.mem.printSentinel(&buf, "{d} / {d}", .{ idx, self.search_matches.len }, 0) catch "";
         c.gtk_label_set_text(self.search_label, txt.ptr);
     }
 
@@ -1836,7 +1830,7 @@ pub const ViewerWindow = struct {
 
         var font_buf: [16]u8 = undefined;
         const font_raw = std.mem.sliceTo(&edit.font_name, 0);
-        const font_z: [:0]const u8 = bufPrintZ(&font_buf, "{s}", .{if (font_raw.len > 0) font_raw else "Helv"}) catch "Helv";
+        const font_z: [:0]const u8 = std.mem.printSentinel(&font_buf, "{s}", .{if (font_raw.len > 0) font_raw else "Helv"}, 0) catch "Helv";
 
         switch (edit.kind) {
             .new_freetext => {
@@ -1920,9 +1914,9 @@ pub const ViewerWindow = struct {
             self.current_path = dup;
             self.file_monitor = c.zpdf_file_monitor_new(dup.ptr, &onFileChangedOnDisk, self);
 
-            const basename = std.fs.path.basename(dup);
+            const basename = std.Io.Dir.path.basename(dup);
             var title_buf: [256]u8 = undefined;
-            const title_z = bufPrintZ(&title_buf, "{s}", .{basename}) catch "Trapezist";
+            const title_z = std.mem.printSentinel(&title_buf, "{s}", .{basename}, 0) catch "Trapezist";
             c.adw_window_title_set_title(self.window_title, title_z.ptr);
             c.gtk_window_set_title(cast(*c.GtkWindow, self.window), title_z.ptr);
         } else |_| {

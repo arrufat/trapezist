@@ -35,12 +35,6 @@ fn connect(obj: anytype, signal: [*:0]const u8, cb: anytype, data: ?*anyopaque) 
     );
 }
 
-fn bufPrintZ(buf: []u8, comptime fmt: []const u8, args: anytype) ![:0]u8 {
-    const s = try std.fmt.bufPrint(buf[0 .. buf.len - 1], fmt, args);
-    buf[s.len] = 0;
-    return buf[0..s.len :0];
-}
-
 pub const JumpCallback = *const fn (userdata: ?*anyopaque, page_index: usize, y_pt: f32) void;
 
 /// Sidebar widget hosting both the Table of Contents (Outline) and
@@ -383,7 +377,7 @@ pub const Sidebar = struct {
                 c.gtk_box_append(row_box, cast(*c.GtkWidget, text_box));
 
                 var pbuf: [16]u8 = undefined;
-                const ptxt = bufPrintZ(&pbuf, "p. {d}", .{page_idx + 1}) catch "";
+                const ptxt = std.mem.printSentinel(&pbuf, "p. {d}", .{page_idx + 1}, 0) catch "";
                 const page_lbl: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(ptxt.ptr));
                 c.gtk_widget_add_css_class(cast(*c.GtkWidget, page_lbl), "dim-label");
                 c.gtk_widget_set_valign(cast(*c.GtkWidget, page_lbl), c.GTK_ALIGN_START);
@@ -429,7 +423,7 @@ pub const Sidebar = struct {
 
             if (it.page) |p| {
                 var pbuf: [16]u8 = undefined;
-                const ptxt = bufPrintZ(&pbuf, "{d}", .{p + 1}) catch "";
+                const ptxt = std.mem.printSentinel(&pbuf, "{d}", .{p + 1}, 0) catch "";
                 const page_lbl: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(ptxt.ptr));
                 c.gtk_widget_add_css_class(cast(*c.GtkWidget, page_lbl), "dim-label");
                 c.gtk_box_append(row_box, cast(*c.GtkWidget, page_lbl));
