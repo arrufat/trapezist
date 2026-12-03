@@ -1936,6 +1936,7 @@ pub const ViewerWindow = struct {
         const text = self.allocator.dupe(u8, initial_text) catch return;
         defer self.allocator.free(text);
         self.finishInlineText();
+        self.selected_annot = null;
         const doc = self.doc orelse return;
         if (target.obj_num != 0) {
             doc.setHiddenAnnot(.{ .page_index = target.page_index, .obj_num = target.obj_num });
@@ -1964,46 +1965,64 @@ pub const ViewerWindow = struct {
         );
     }
 
+    /// Esc or Ctrl+Enter in the editor: commit the text and select it, so the arrow keys
+    /// move it and Enter edits it again, whatever the tool.
     fn onInlineTextDone(userdata: ?*anyopaque) void {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-        self.finishInlineText();
+        self.selectAnnot(self.commitInlineText());
+    }
+
+    fn finishInlineText(self: *ViewerWindow) void {
+        _ = self.commitInlineText();
     }
 
     /// Apply the text typed on the page: add, update or (when emptied) delete the FreeText
     /// annotation.
-    fn finishInlineText(self: *ViewerWindow) void {
-        const done = self.inline_text.finish(self.allocator) orelse return;
+    /// Returns the text annotation now on the page, if any.
+    fn commitInlineText(self: *ViewerWindow) ?Document.AnnotRef {
+        const done = self.inline_text.finish(self.allocator) orelse return null;
         defer self.allocator.free(done.text);
         defer self.syncAnnotBar();
-        const doc = self.doc orelse return;
+        const doc = self.doc orelse return null;
         const t = done.target;
         const editing = t.obj_num != 0;
         if (editing) doc.setHiddenAnnot(null);
-        if (t.page_index >= self.layout.page_sizes_pt.len) return;
+        if (t.page_index >= self.layout.page_sizes_pt.len) return null;
+        var ref: Document.AnnotRef = .{ .page_index = t.page_index, .obj_num = t.obj_num };
 
         if (editing and !done.modified) {
             self.invalidateAndRerenderPage(t.page_index);
-            return;
+            return ref;
         }
-        if (!editing and done.isBlank()) return;
+        if (done.isBlank()) {
+            if (!editing) return null;
+            var err_buf: [256]u8 = @splat(0);
+            doc.deleteAnnot(t.page_index, t.obj_num, &err_buf) catch {
+                self.showErrorToast(&err_buf, "Failed to delete text annotation");
+                self.invalidateAndRerenderPage(t.page_index);
+                return ref;
+            };
+            self.onPageEdited(t.page_index);
+            return null;
+        }
 
         // An empty name makes the C side fall back to "Helv"
         const font_len = std.mem.indexOfScalar(u8, &t.font_name, 0) orelse 0;
         const font_z: [:0]const u8 = t.font_name[0..font_len :0];
         const rect = done.annotRect(self.layout.page_sizes_pt[t.page_index]);
         var err_buf: [256]u8 = @splat(0);
-        const result = if (!editing)
-            if (doc.addFreeText(t.page_index, rect, done.text, font_z, t.font_size, t.color, &err_buf)) |_| {} else |e| e
-        else if (done.isBlank())
-            doc.deleteAnnot(t.page_index, t.obj_num, &err_buf)
-        else
-            doc.updateFreeText(t.page_index, t.obj_num, rect, done.text, font_z, t.font_size, t.color, false, &err_buf);
+        const result = if (editing)
+            doc.updateFreeText(t.page_index, t.obj_num, rect, done.text, font_z, t.font_size, t.color, false, &err_buf)
+        else if (doc.addFreeText(t.page_index, rect, done.text, font_z, t.font_size, t.color, &err_buf)) |obj_num| {
+            ref.obj_num = obj_num;
+        } else |e| e;
         _ = result catch {
             self.showErrorToast(&err_buf, "Failed to save text annotation");
             self.invalidateAndRerenderPage(t.page_index);
-            return;
+            return if (editing) ref else null;
         };
         self.onPageEdited(t.page_index);
+        return ref;
     }
 
     fn beginFieldEdit(self: *ViewerWindow, field: Document.AnnotRef, vx: f64, vy: f64, initial_text: [*:0]const u8) void {
