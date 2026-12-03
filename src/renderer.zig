@@ -5,7 +5,12 @@ const c = @import("c");
 const Document = @import("document.zig").Document;
 const RenderedPixmap = @import("document.zig").RenderedPixmap;
 
+/// Which consumer a render belongs to: the main page view or the sidebar thumbnails.
+pub const Target = enum { view, thumb };
+
+/// Identity of a render; also the dedupe key for queued / in-flight jobs.
 pub const JobKey = struct {
+    target: Target = .view,
     page_index: usize,
     scale_key: u32,
     rotation_deg: i32 = 0,
@@ -15,42 +20,18 @@ pub const JobKey = struct {
     tile_y: u16 = 0,
 };
 
-pub const RenderJob = struct {
-    page_index: usize,
+pub const Clip = @import("document.zig").Clip;
+
+const RenderJob = struct {
+    key: JobKey,
     effective_scale: f32,
-    scale_key: u32,
     generation: u64,
     priority: u32, // lower = higher priority (distance from viewport center)
-    rotation_deg: i32 = 0,
-    recolor_dark: bool = false,
-    is_tile: bool = false,
-    tile_x: u16 = 0,
-    tile_y: u16 = 0,
-    clip_x: i32 = 0,
-    clip_y: i32 = 0,
-    clip_w: i32 = 0,
-    clip_h: i32 = 0,
-
-    fn key(self: RenderJob) JobKey {
-        return .{
-            .page_index = self.page_index,
-            .scale_key = self.scale_key,
-            .rotation_deg = self.rotation_deg,
-            .recolor_dark = self.recolor_dark,
-            .is_tile = self.is_tile,
-            .tile_x = self.tile_x,
-            .tile_y = self.tile_y,
-        };
-    }
+    clip: ?Clip,
 };
 
 pub const CompletedRender = struct {
-    page_index: usize,
-    scale_key: u32,
-    generation: u64,
-    is_tile: bool = false,
-    tile_x: u16 = 0,
-    tile_y: u16 = 0,
+    key: JobKey,
     pixmap: RenderedPixmap,
 };
 
@@ -136,89 +117,40 @@ pub const Renderer = struct {
         self.allocator.destroy(self);
     }
 
-    /// Invalidate all queued/in-flight work (e.g. on zoom change).
-    pub fn bumpGeneration(self: *Renderer) u64 {
-        const next = self.generation.fetchAdd(1, .acq_rel) + 1;
+    /// Drop all queued work (e.g. on zoom change); in-flight jobs still complete.
+    pub fn bumpGeneration(self: *Renderer) void {
+        _ = self.generation.fetchAdd(1, .acq_rel);
         self.mutex.lockUncancelable(self.io);
         self.pending.clearRetainingCapacity();
         self.mutex.unlock(self.io);
-        return next;
     }
 
-    /// Enqueue a full-page render if it is not already queued or in-flight.
-    pub fn enqueue(
-        self: *Renderer,
-        page_index: usize,
-        effective_scale: f32,
-        scale_key: u32,
-        priority: u32,
-        rotation_deg: i32,
-        recolor_dark: bool,
-    ) void {
-        self.enqueueInternal(.{
-            .page_index = page_index,
-            .effective_scale = effective_scale,
-            .scale_key = scale_key,
-            .generation = self.generation.load(.acquire),
-            .priority = priority,
-            .rotation_deg = rotation_deg,
-            .recolor_dark = recolor_dark,
-        });
-    }
-
-    /// Enqueue a single physical-pixel tile render if it is not already queued or in-flight.
-    pub fn enqueueTile(
-        self: *Renderer,
-        page_index: usize,
-        effective_scale: f32,
-        scale_key: u32,
-        priority: u32,
-        rotation_deg: i32,
-        recolor_dark: bool,
-        tile_x: u16,
-        tile_y: u16,
-        clip_x: i32,
-        clip_y: i32,
-        clip_w: i32,
-        clip_h: i32,
-    ) void {
-        self.enqueueInternal(.{
-            .page_index = page_index,
-            .effective_scale = effective_scale,
-            .scale_key = scale_key,
-            .generation = self.generation.load(.acquire),
-            .priority = priority,
-            .rotation_deg = rotation_deg,
-            .recolor_dark = recolor_dark,
-            .is_tile = true,
-            .tile_x = tile_x,
-            .tile_y = tile_y,
-            .clip_x = clip_x,
-            .clip_y = clip_y,
-            .clip_w = clip_w,
-            .clip_h = clip_h,
-        });
-    }
-
-    fn enqueueInternal(self: *Renderer, new_job: RenderJob) void {
+    /// Enqueue a render (a tile when `clip` is set) if it is not already queued or in-flight.
+    pub fn enqueue(self: *Renderer, key: JobKey, effective_scale: f32, priority: u32, clip: ?Clip) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
 
         if (self.stopping) return;
 
-        const target_key = new_job.key();
+        const generation = self.generation.load(.acquire);
         for (self.in_flight.items) |k| {
-            if (std.meta.eql(k, target_key)) return;
+            if (std.meta.eql(k, key)) return;
         }
         for (self.pending.items) |*job| {
-            if (std.meta.eql(job.key(), target_key)) {
-                if (new_job.priority < job.priority) job.priority = new_job.priority;
-                job.generation = new_job.generation;
+            if (std.meta.eql(job.key, key)) {
+                job.priority = @min(job.priority, priority);
+                job.generation = generation;
                 return;
             }
         }
 
-        self.pending.append(self.allocator, new_job) catch return;
+        self.pending.append(self.allocator, .{
+            .key = key,
+            .effective_scale = effective_scale,
+            .generation = generation,
+            .priority = priority,
+            .clip = clip,
+        }) catch return;
         self.cond.signal(self.io);
     }
 
@@ -273,7 +205,7 @@ pub const Renderer = struct {
 
                 while (!self.stopping) {
                     if (self.popBestJob()) |j| {
-                        self.in_flight.append(self.allocator, j.key()) catch {};
+                        self.in_flight.append(self.allocator, j.key) catch {};
                         break :blk j;
                     }
                     self.cond.waitUncancelable(self.io, &self.mutex);
@@ -282,26 +214,14 @@ pub const Renderer = struct {
             };
 
             // Render outside the lock (completely parallel across workers)
-            const maybe_pix = if (job.is_tile)
-                self.doc.renderPageTile(
-                    worker_ctx,
-                    job.page_index,
-                    job.effective_scale,
-                    job.rotation_deg,
-                    job.recolor_dark,
-                    job.clip_x,
-                    job.clip_y,
-                    job.clip_w,
-                    job.clip_h,
-                )
-            else
-                self.doc.renderPage(
-                    worker_ctx,
-                    job.page_index,
-                    job.effective_scale,
-                    job.rotation_deg,
-                    job.recolor_dark,
-                );
+            const maybe_pix = self.doc.renderPage(
+                worker_ctx,
+                job.key.page_index,
+                job.effective_scale,
+                job.key.rotation_deg,
+                job.key.recolor_dark,
+                job.clip,
+            );
 
             var should_notify = false;
             {
@@ -309,9 +229,8 @@ pub const Renderer = struct {
                 defer self.mutex.unlock(self.io);
 
                 // Remove from in_flight
-                const finished_key = job.key();
                 for (self.in_flight.items, 0..) |k, idx| {
-                    if (std.meta.eql(k, finished_key)) {
+                    if (std.meta.eql(k, job.key)) {
                         _ = self.in_flight.swapRemove(idx);
                         break;
                     }
@@ -319,15 +238,7 @@ pub const Renderer = struct {
 
                 if (maybe_pix) |pix| {
                     if (!self.stopping) {
-                        self.completed.append(self.allocator, .{
-                            .page_index = job.page_index,
-                            .scale_key = job.scale_key,
-                            .generation = job.generation,
-                            .is_tile = job.is_tile,
-                            .tile_x = job.tile_x,
-                            .tile_y = job.tile_y,
-                            .pixmap = pix,
-                        }) catch {
+                        self.completed.append(self.allocator, .{ .key = job.key, .pixmap = pix }) catch {
                             pix.deinit();
                         };
                         should_notify = true;
@@ -339,7 +250,7 @@ pub const Renderer = struct {
 
             if (should_notify) {
                 if (!self.idle_scheduled.swap(true, .acq_rel)) {
-                    c.tpz_idle_add_once(self.notify_fn, self.notify_userdata);
+                    _ = c.g_idle_add_once(self.notify_fn, self.notify_userdata);
                 }
             }
         }

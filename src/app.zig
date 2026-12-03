@@ -67,10 +67,7 @@ pub const App = struct {
                 std.log.err("Failed to create viewer window: {}", .{err});
                 continue;
             };
-            if (c.g_file_get_path(files[i])) |path_ptr| {
-                defer c.g_free(path_ptr);
-                win.openFile(std.mem.span(path_ptr));
-            }
+            _ = win.openGFile(files[i]);
         }
     }
 };

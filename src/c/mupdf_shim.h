@@ -57,29 +57,20 @@ TpzDisplayList *tpz_doc_new_display_list(
 TpzDisplayList *tpz_display_list_keep(TpzContext *ctx, TpzDisplayList *dl);
 void tpz_display_list_drop(TpzContext *ctx, TpzDisplayList *dl);
 
-/* Thread-safe rasterization from a display list using a worker's cloned TpzContext */
+/* Physical-pixel sub-rectangle of a rendered page */
+typedef struct TpzIRect {
+    int x, y, w, h;
+} TpzIRect;
+
+/* Thread-safe rasterization from a display list using a worker's cloned TpzContext.
+ * `clip` selects a physical-pixel tile; NULL renders the full page. */
 int tpz_render_display_list(
     TpzContext *ctx,
     TpzDisplayList *dl,
     float scale,
     int rotation_deg,
     int recolor_dark,
-    TpzPixmap *out_pix,
-    char *err_buf,
-    size_t err_len
-);
-
-/* Thread-safe tiled rasterization of a physical pixel sub-rect (clip_x, clip_y, clip_w, clip_h) */
-int tpz_render_display_list_tile(
-    TpzContext *ctx,
-    TpzDisplayList *dl,
-    float scale,
-    int rotation_deg,
-    int recolor_dark,
-    int clip_x,
-    int clip_y,
-    int clip_w,
-    int clip_h,
+    const TpzIRect *clip,
     TpzPixmap *out_pix,
     char *err_buf,
     size_t err_len
@@ -198,8 +189,6 @@ typedef struct TpzAnnotInfo {
     int is_readonly;
     TpzRect rect;             /* Bounding rectangle in MuPDF doc-space points */
     float color[3];            /* RGB 0..1 */
-    float opacity;
-    float border_width;
     float font_size;           /* For FreeText */
     char font_name[16];        /* PDF Base-14 font name for FreeText (e.g. "Helv", "TiRo", "Cour") */
     char *contents;            /* Heap-allocated UTF-8 contents / field value (NULL if empty) */

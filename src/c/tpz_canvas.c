@@ -49,19 +49,14 @@ G_DEFINE_TYPE_WITH_CODE(
 
 static void configure_adjustment(GtkAdjustment *adj, double virtual_size, double viewport_size, double step) {
     if (!adj) return;
+    /* gtk_adjustment_configure clamps the value to [lower, upper - page_size] */
     double upper = fmax(virtual_size, viewport_size);
-    double val = gtk_adjustment_get_value(adj);
-    double max_val = fmax(0.0, upper - viewport_size);
-    if (val > max_val) val = max_val;
-    gtk_adjustment_configure(adj, val, 0.0, upper, step, viewport_size * 0.9, viewport_size);
+    gtk_adjustment_configure(adj, gtk_adjustment_get_value(adj), 0.0, upper, step, viewport_size * 0.9, viewport_size);
 }
 
+/* gtk_adjustment_set_value clamps to [lower, upper - page_size] itself */
 static void set_clamped_adjustment(GtkAdjustment *adj, double val) {
-    if (!adj) return;
-    double max_val = fmax(0.0, gtk_adjustment_get_upper(adj) - gtk_adjustment_get_page_size(adj));
-    if (val < 0.0) val = 0.0;
-    if (val > max_val) val = max_val;
-    gtk_adjustment_set_value(adj, val);
+    if (adj) gtk_adjustment_set_value(adj, val);
 }
 
 static void disconnect_watched_surface(TpzCanvas *self) {
@@ -945,28 +940,6 @@ void tpz_show_annot_list_context_menu(
     show_popover_menu_at(GTK_WIDGET(anchor_parent), root, dst_pt.x, dst_pt.y);
 }
 
-typedef struct IdleOnceData {
-    void (*fn)(void *);
-    void *userdata;
-} IdleOnceData;
-
-static gboolean idle_once_trampoline(gpointer data) {
-    IdleOnceData *d = (IdleOnceData *)data;
-    void (*fn)(void *) = d->fn;
-    void *ud = d->userdata;
-    free(d);
-    if (fn) fn(ud);
-    return G_SOURCE_REMOVE;
-}
-
-void tpz_idle_add_once(void (*fn)(void *userdata), void *userdata) {
-    IdleOnceData *d = (IdleOnceData *)malloc(sizeof(IdleOnceData));
-    if (!d) return;
-    d->fn = fn;
-    d->userdata = userdata;
-    g_idle_add(idle_once_trampoline, d);
-}
-
 /* ---- Collapsible GTK4/Libadwaita Annotation Toolbar ---- */
 
 struct TpzAnnotBar {
@@ -1344,7 +1317,6 @@ void tpz_show_text_annot_popover(
     double y,
     const char *title,
     const char *initial_text,
-    int allow_delete,
     void (*on_apply)(void *userdata, const char *text),
     void (*on_delete)(void *userdata),
     void *userdata
@@ -1401,7 +1373,7 @@ void tpz_show_text_annot_popover(
     gtk_widget_add_controller(tv, key_ctrl);
 
     GtkWidget *btn_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    if (allow_delete && on_delete) {
+    if (on_delete) {
         GtkWidget *del_btn = gtk_button_new_with_label("Delete");
         gtk_widget_add_css_class(del_btn, "destructive-action");
         g_signal_connect(del_btn, "clicked", G_CALLBACK(on_text_annot_delete_clicked), d);

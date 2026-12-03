@@ -62,6 +62,18 @@ pub const SelectionRect = extern struct {
     y0: f32,
     x1: f32,
     y1: f32,
+
+    pub fn contains(self: SelectionRect, x_pt: f32, y_pt: f32, pad: f32) bool {
+        return x_pt >= self.x0 - pad and x_pt <= self.x1 + pad and y_pt >= self.y0 - pad and y_pt <= self.y1 + pad;
+    }
+
+    fn fromC(r: mc.TpzRect) SelectionRect {
+        return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
+    }
+
+    fn toC(self: SelectionRect) mc.TpzRect {
+        return .{ .x0 = self.x0, .y0 = self.y0, .x1 = self.x1, .y1 = self.y1 };
+    }
 };
 
 comptime {
@@ -90,21 +102,20 @@ pub const PageAnnot = struct {
     annot_type: AnnotType,
     widget_type: WidgetType,
     is_readonly: bool,
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
+    rect: SelectionRect,
     color: [3]f32,
-    opacity: f32,
-    border_width: f32,
     font_size: f32,
     font_name: [16]u8 = @splat(0),
     contents: ?[:0]u8,
 
-    pub fn contains(self: PageAnnot, x_pt: f32, y_pt: f32, pad: f32) bool {
-        return x_pt >= self.x0 - pad and x_pt <= self.x1 + pad and y_pt >= self.y0 - pad and y_pt <= self.y1 + pad;
+    /// FreeText and Ink annotations can be dragged to a new position in Select mode.
+    pub fn isMovable(self: PageAnnot) bool {
+        return self.annot_type == .free_text or self.annot_type == .ink;
     }
 };
+
+/// Physical-pixel tile clip rectangle for `Document.renderPage`.
+pub const Clip = mc.TpzIRect;
 
 pub fn freePageAnnots(allocator: Allocator, annots: []PageAnnot) void {
     for (annots) |a| {
@@ -128,6 +139,7 @@ pub const Document = struct {
     page_sizes: []layout.PageSizePt,
     outline: ?[]OutlineItem = null,
     page_links: []?[]PageLink,
+    is_pdf: bool,
 
     dl_mutex: Io.Mutex = .init,
     dl_cache: std.ArrayList(DisplayListEntry) = .empty,
@@ -204,6 +216,7 @@ pub const Document = struct {
             .doc = c_doc,
             .page_sizes = page_sizes,
             .page_links = page_links,
+            .is_pdf = mc.tpz_doc_is_pdf(root_ctx, c_doc) != 0,
         };
         return self;
     }
@@ -384,12 +397,8 @@ pub const Document = struct {
         defer mc.tpz_rects_free(&c_rects);
 
         if (c_rects.count == 0 or c_rects.items == null) return &.{};
-        const out = try allocator.alloc(SelectionRect, c_rects.count);
-        for (0..c_rects.count) |i| {
-            const r = c_rects.items[i];
-            out[i] = .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
-        }
-        return out;
+        const items: [*]const SelectionRect = @ptrCast(c_rects.items);
+        return allocator.dupe(SelectionRect, items[0..c_rects.count]);
     }
 
     /// Extract UTF-8 text for a selection on `page_index` (in PDF points).
@@ -423,8 +432,8 @@ pub const Document = struct {
         return self.page_sizes.len;
     }
 
-    pub fn isPdf(self: *Document) bool {
-        return mc.tpz_doc_is_pdf(self.root_ctx, self.doc) != 0;
+    pub fn isPdf(self: *const Document) bool {
+        return self.is_pdf;
     }
 
     pub fn hasUnsavedChanges(self: *Document) bool {
@@ -524,13 +533,8 @@ pub const Document = struct {
                 .annot_type = atype,
                 .widget_type = wtype,
                 .is_readonly = raw.is_readonly != 0,
-                .x0 = raw.rect.x0,
-                .y0 = raw.rect.y0,
-                .x1 = raw.rect.x1,
-                .y1 = raw.rect.y1,
+                .rect = .fromC(raw.rect),
                 .color = raw.color,
-                .opacity = raw.opacity,
-                .border_width = raw.border_width,
                 .font_size = raw.font_size,
                 .font_name = @bitCast(raw.font_name),
                 .contents = contents,
@@ -581,7 +585,7 @@ pub const Document = struct {
             self.root_ctx,
             self.doc,
             @intCast(page_index),
-            .{ .x0 = rect.x0, .y0 = rect.y0, .x1 = rect.x1, .y1 = rect.y1 },
+            rect.toC(),
             text_z.ptr,
             font_name_z.ptr,
             font_size,
@@ -611,7 +615,7 @@ pub const Document = struct {
             self.doc,
             @intCast(page_index),
             obj_num,
-            .{ .x0 = rect.x0, .y0 = rect.y0, .x1 = rect.x1, .y1 = rect.y1 },
+            rect.toC(),
             text_z.ptr,
             font_name_z.ptr,
             font_size,
@@ -830,7 +834,8 @@ pub const Document = struct {
         return created;
     }
 
-    /// Render a single page to an RGBA8888 buffer using `worker_ctx` (thread-safe).
+    /// Render a page (or, with `clip`, one physical-pixel tile of it) to an RGBA8888
+    /// buffer using `worker_ctx` (thread-safe).
     pub fn renderPage(
         self: *Document,
         worker_ctx: *mc.TpzContext,
@@ -838,6 +843,7 @@ pub const Document = struct {
         scale: f32,
         rotation_deg: i32,
         recolor_dark: bool,
+        clip: ?Clip,
     ) ?RenderedPixmap {
         const dl = self.acquireDisplayList(worker_ctx, page_index) orelse return null;
         defer mc.tpz_display_list_drop(worker_ctx, dl);
@@ -849,48 +855,7 @@ pub const Document = struct {
             scale,
             rotation_deg,
             if (recolor_dark) 1 else 0,
-            &pix,
-            null,
-            0,
-        );
-        if (rc != 0 or pix.samples == null) return null;
-
-        return .{
-            .samples = pix.samples,
-            .len = pix.len,
-            .width = pix.width,
-            .height = pix.height,
-            .stride = pix.stride,
-        };
-    }
-
-    /// Render a single tile sub-rectangle of a page to an RGBA8888 buffer (thread-safe).
-    pub fn renderPageTile(
-        self: *Document,
-        worker_ctx: *mc.TpzContext,
-        page_index: usize,
-        scale: f32,
-        rotation_deg: i32,
-        recolor_dark: bool,
-        clip_x: i32,
-        clip_y: i32,
-        clip_w: i32,
-        clip_h: i32,
-    ) ?RenderedPixmap {
-        const dl = self.acquireDisplayList(worker_ctx, page_index) orelse return null;
-        defer mc.tpz_display_list_drop(worker_ctx, dl);
-
-        var pix: mc.TpzPixmap = .{};
-        const rc = mc.tpz_render_display_list_tile(
-            worker_ctx,
-            dl,
-            scale,
-            rotation_deg,
-            if (recolor_dark) 1 else 0,
-            clip_x,
-            clip_y,
-            clip_w,
-            clip_h,
+            if (clip) |*r| r else null,
             &pix,
             null,
             0,
@@ -1005,13 +970,13 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         }
 
         // Render page to verify MuPDF appearance streams rasterize cleanly
-        const pix = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false).?;
+        const pix = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null).?;
         defer pix.deinit();
         try std.testing.expect(pix.width > 0 and pix.height > 0);
 
         // Verify high-zoom tiled rendering allocates only a 512x512 tile at 1200% scale
         // and actually rasterizes non-white content (FreeText at x=72..280, y=100..130 -> 864..3360, 1200..1560)
-        const tile = doc.renderPageTile(doc.root_ctx, 0, 12.0, 0, false, 1024, 1024, 512, 512).?;
+        const tile = doc.renderPage(doc.root_ctx, 0, 12.0, 0, false, .{ .x = 1024, .y = 1024, .w = 512, .h = 512 }).?;
         defer tile.deinit();
         try std.testing.expectEqual(@as(i32, 512), tile.width);
         try std.testing.expectEqual(@as(i32, 512), tile.height);
@@ -1047,7 +1012,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
             } else if (a.annot_type == .ink) {
                 found_ink = true;
                 // Ink vertices moved from x=100..180 by +20 -> 120..200, plus MuPDF's ~8pt stroke margin
-                try std.testing.expect(a.x0 >= 110.0 and a.x1 >= 200.0);
+                try std.testing.expect(a.rect.x0 >= 110.0 and a.rect.x1 >= 200.0);
             }
         }
         try std.testing.expect(found_ft);

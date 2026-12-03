@@ -106,6 +106,14 @@ pub const Action = enum {
     history_back,
     history_forward,
     quit,
+    // Menu-only actions (no key binding)
+    highlight_selection,
+    clear_selection,
+    edit_annot,
+    delete_annot,
+    open_context_link,
+    copy_context_link,
+    about,
 };
 
 /// Map a GDK keyval + modifier mask to a viewer Action.

@@ -246,21 +246,16 @@ pub const Sidebar = struct {
         }
     }
 
-    pub fn thumbScaleKey(self: *const Sidebar) u32 {
-        return self.thumb_layout.scaleKey(self.surface_scale);
-    }
-
-    /// Accept a completed render if its scale_key matches our thumbnail scale.
-    /// Returns true if consumed.
-    pub fn acceptRender(self: *Sidebar, page_index: usize, scale_key: u32, tex: *anyopaque, byte_len: usize) bool {
-        if (self.thumb_layout.pageCount() == 0) return false;
-        if (scale_key != self.thumbScaleKey()) return false;
-
+    /// Take ownership of a completed thumbnail render.
+    pub fn acceptRender(self: *Sidebar, page_index: usize, scale_key: u32, tex: *anyopaque, byte_len: usize) void {
+        if (self.thumb_layout.pageCount() == 0) {
+            c.tpz_texture_unref(tex);
+            return;
+        }
         self.thumb_cache.put(page_index, scale_key, tex, byte_len) catch {
             c.tpz_texture_unref(tex);
         };
         c.tpz_canvas_queue_draw(self.thumb_canvas);
-        return true;
     }
 
     pub fn scheduleVisibleThumbnails(self: *Sidebar) void {
@@ -268,9 +263,7 @@ pub const Sidebar = struct {
         const r = self.renderer orelse return;
         if (self.thumb_layout.pageCount() == 0) return;
 
-        var sx: f64 = 0.0;
-        var sy: f64 = 0.0;
-        c.tpz_canvas_get_scroll(self.thumb_canvas, &sx, &sy);
+        const sy = ui.getScroll(self.thumb_canvas).y;
 
         const eff_scale = self.thumb_layout.effectiveRenderScale(self.surface_scale);
         const s_key = self.thumb_layout.scaleKey(self.surface_scale);
@@ -281,7 +274,7 @@ pub const Sidebar = struct {
         while (p < range.end) : (p += 1) {
             if (self.thumb_cache.getExact(p, s_key) != null) continue;
             const dist: u32 = @intCast(if (p >= center) p - center else center - p);
-            r.enqueue(p, eff_scale, s_key, THUMB_PRIORITY_BASE + dist, 0, false);
+            r.enqueue(.{ .target = .thumb, .page_index = p, .scale_key = s_key }, eff_scale, THUMB_PRIORITY_BASE + dist, null);
         }
     }
 
@@ -309,7 +302,7 @@ pub const Sidebar = struct {
 
                 self.annot_targets.append(self.allocator, .{
                     .page = page_idx,
-                    .y_pt = @max(0.0, a.y0 - 24.0),
+                    .y_pt = @max(0.0, a.rect.y0 - 24.0),
                     .obj_num = a.obj_num,
                     .is_freetext = (a.annot_type == .free_text),
                 }) catch continue;
@@ -494,12 +487,12 @@ pub const Sidebar = struct {
     }
 
     fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: ?*anyopaque, width: c_int, height: c_int) callconv(.c) void {
-        const self: *Sidebar = @ptrCast(@alignCast(userdata orelse return));
+        const self: *Sidebar = cast(*Sidebar, userdata orelse return);
         if (self.thumb_layout.pageCount() == 0) return;
 
-        var sx: f64 = 0.0;
-        var sy: f64 = 0.0;
-        c.tpz_canvas_get_scroll(self.thumb_canvas, &sx, &sy);
+        const scroll = ui.getScroll(self.thumb_canvas);
+        const sx = scroll.x;
+        const sy = scroll.y;
 
         const s_key = self.thumb_layout.scaleKey(self.surface_scale);
         const vis = self.thumb_layout.visibleRange(sy, @floatFromInt(height), 0);
@@ -530,7 +523,7 @@ pub const Sidebar = struct {
     }
 
     fn onThumbResize(userdata: ?*anyopaque, width: c_int, height: c_int) callconv(.c) void {
-        const self: *Sidebar = @ptrCast(@alignCast(userdata orelse return));
+        const self: *Sidebar = cast(*Sidebar, userdata orelse return);
         if (width < 40 or height < 40) return;
         self.thumb_layout.setViewport(@floatFromInt(width), @floatFromInt(height));
         c.tpz_canvas_set_virtual_size(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
@@ -538,26 +531,23 @@ pub const Sidebar = struct {
     }
 
     fn onThumbScroll(userdata: ?*anyopaque, _: f64, _: f64) callconv(.c) void {
-        const self: *Sidebar = @ptrCast(@alignCast(userdata orelse return));
+        const self: *Sidebar = cast(*Sidebar, userdata orelse return);
         self.scheduleVisibleThumbnails();
     }
 
     fn onThumbScaleChanged(userdata: ?*anyopaque, scale: f64) callconv(.c) void {
-        const self: *Sidebar = @ptrCast(@alignCast(userdata orelse return));
+        const self: *Sidebar = cast(*Sidebar, userdata orelse return);
         if (@abs(self.surface_scale - scale) < 1e-4) return;
         self.surface_scale = scale;
         self.scheduleVisibleThumbnails();
     }
 
     fn onThumbClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
-        const self: *Sidebar = @ptrCast(@alignCast(userdata orelse return));
+        const self: *Sidebar = cast(*Sidebar, userdata orelse return);
         if (self.thumb_layout.pageCount() == 0) return;
 
-        var sx: f64 = 0.0;
-        var sy: f64 = 0.0;
-        c.tpz_canvas_get_scroll(self.thumb_canvas, &sx, &sy);
-
-        if (self.thumb_layout.hitTest(x + sx, y + sy)) |hit| {
+        const scroll = ui.getScroll(self.thumb_canvas);
+        if (self.thumb_layout.hitTest(x + scroll.x, y + scroll.y)) |hit| {
             self.on_jump(self.jump_userdata, hit.page_index, 0.0);
         }
     }

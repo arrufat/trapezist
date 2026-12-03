@@ -186,7 +186,6 @@ void tpz_show_text_annot_popover(
     double y,
     const char *title,
     const char *initial_text,
-    int allow_delete,
     void (*on_apply)(void *userdata, const char *text),
     void (*on_delete)(void *userdata),
     void *userdata
@@ -206,9 +205,6 @@ void tpz_prompt_unsaved_changes(
     void (*on_choice)(void *userdata, int choice),
     void *userdata
 );
-
-/* One-shot GLib main-loop wakeup */
-void tpz_idle_add_once(void (*fn)(void *userdata), void *userdata);
 
 /* Adaptive Nautilus-style sidebar: docked when wide, overlay when narrow (<760sp) */
 void tpz_setup_adaptive_sidebar(void *adw_window, void *overlay_split_view);

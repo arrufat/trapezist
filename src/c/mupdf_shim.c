@@ -424,32 +424,19 @@ int tpz_render_display_list(
     float scale,
     int rotation_deg,
     int recolor_dark,
+    const TpzIRect *clip,
     TpzPixmap *out_pix,
     char *err_buf,
     size_t err_len
 ) {
-    return render_display_list_impl(ctx, dl, scale, rotation_deg, recolor_dark, NULL, out_pix, err_buf, err_len);
-}
-
-int tpz_render_display_list_tile(
-    TpzContext *ctx,
-    TpzDisplayList *dl,
-    float scale,
-    int rotation_deg,
-    int recolor_dark,
-    int clip_x,
-    int clip_y,
-    int clip_w,
-    int clip_h,
-    TpzPixmap *out_pix,
-    char *err_buf,
-    size_t err_len
-) {
-    if (clip_w <= 0 || clip_h <= 0) {
+    if (!clip) {
+        return render_display_list_impl(ctx, dl, scale, rotation_deg, recolor_dark, NULL, out_pix, err_buf, err_len);
+    }
+    if (clip->w <= 0 || clip->h <= 0) {
         write_err(err_buf, err_len, "invalid tile dimensions");
         return -1;
     }
-    fz_irect clip_req = fz_make_irect(clip_x, clip_y, clip_x + clip_w, clip_y + clip_h);
+    fz_irect clip_req = fz_make_irect(clip->x, clip->y, clip->x + clip->w, clip->y + clip->h);
     return render_display_list_impl(ctx, dl, scale, rotation_deg, recolor_dark, &clip_req, out_pix, err_buf, err_len);
 }
 
@@ -927,8 +914,6 @@ int tpz_doc_list_page_annots(TpzContext *ctx, TpzDoc *doc, int page_num, TpzAnno
                 dst->type = map_annot_type(raw_type);
                 dst->widget_type = TPZ_WIDGET_NONE;
                 dst->is_readonly = 0;
-                dst->opacity = pdf_annot_opacity(ctx->fz, a);
-                dst->border_width = pdf_annot_has_border(ctx->fz, a) ? pdf_annot_border_width(ctx->fz, a) : 0.0f;
                 dst->font_size = 12.0f;
                 snprintf(dst->font_name, sizeof(dst->font_name), "Helv");
 
@@ -1274,18 +1259,9 @@ int tpz_doc_add_ink(
         return -1;
     }
 
-    fz_point *fz_pts = (fz_point *)malloc(total_pts * sizeof(fz_point));
-    if (!fz_pts) {
-        write_err(err_buf, err_len, "out of memory");
-        return -1;
-    }
-    for (size_t i = 0; i < total_pts; i++) {
-        fz_pts[i] = fz_make_point(points[i].x, points[i].y);
-    }
-
-    InkOp op = { stroke_counts, stroke_num, fz_pts, stroke_width, rgb, opacity, 0 };
+    _Static_assert(sizeof(TpzPoint) == sizeof(fz_point), "TpzPoint must match fz_point layout");
+    InkOp op = { stroke_counts, stroke_num, (const fz_point *)points, stroke_width, rgb, opacity, 0 };
     int status = run_pdf_page_op(ctx, doc, page_num, "Add Drawing", 0, op_add_ink, &op, err_buf, err_len);
-    free(fz_pts);
     if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
     return status;
 }
@@ -1334,12 +1310,7 @@ static void op_move_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf
             }
         }
     } else {
-        fz_rect r = pdf_annot_rect(fz, annot);
-        r.x0 += op->dx_pt;
-        r.y0 += op->dy_pt;
-        r.x1 += op->dx_pt;
-        r.y1 += op->dy_pt;
-        pdf_set_annot_rect(fz, annot, r);
+        pdf_set_annot_rect(fz, annot, fz_translate_rect(pdf_annot_rect(fz, annot), op->dx_pt, op->dy_pt));
     }
     pdf_update_annot(fz, annot);
 }

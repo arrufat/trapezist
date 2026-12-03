@@ -129,7 +129,7 @@ pub const DocumentLayout = struct {
         self.recompute();
     }
 
-    fn rotatedSizePt(self: *const DocumentLayout, sz: PageSizePt) PageSizePt {
+    pub fn rotatedSizePt(self: *const DocumentLayout, sz: PageSizePt) PageSizePt {
         if (self.rotation_deg == 90 or self.rotation_deg == 270) {
             return .{ .width = sz.height, .height = sz.width };
         }
@@ -220,18 +220,11 @@ pub const DocumentLayout = struct {
     }
 
     fn firstPageEndingAtOrAfter(self: *const DocumentLayout, y: f64) usize {
-        var lo: usize = 0;
-        var hi: usize = self.page_rects.len;
-        while (lo < hi) {
-            const mid = lo + (hi - lo) / 2;
-            const r = self.page_rects[mid];
-            if (r.y + r.height < y) {
-                lo = mid + 1;
-            } else {
-                hi = mid;
+        return std.sort.partitionPoint(PageRect, self.page_rects, y, struct {
+            fn endsBefore(target_y: f64, r: PageRect) bool {
+                return r.y + r.height < target_y;
             }
-        }
-        return lo;
+        }.endsBefore);
     }
 
     /// O(log N) binary search returning visible page range [start, end),
@@ -247,18 +240,11 @@ pub const DocumentLayout = struct {
         }
 
         // First page whose top > view_bottom
-        var lo = vis_start;
-        var hi = n;
-        while (lo < hi) {
-            const mid = lo + (hi - lo) / 2;
-            const r = self.page_rects[mid];
-            if (r.y <= view_bottom) {
-                lo = mid + 1;
-            } else {
-                hi = mid;
+        const vis_end = vis_start + std.sort.partitionPoint(PageRect, self.page_rects[vis_start..], view_bottom, struct {
+            fn startsAtOrAbove(bottom: f64, r: PageRect) bool {
+                return r.y <= bottom;
             }
-        }
-        const vis_end = lo;
+        }.startsAtOrAbove);
 
         const start = if (vis_start > prefetch) vis_start - prefetch else 0;
         const end = @min(n, vis_end + prefetch);
@@ -270,19 +256,13 @@ pub const DocumentLayout = struct {
         const n = self.page_rects.len;
         if (n == 0) return 0;
 
+        // The last page is the fallback when the center lies below every page
         const mid_y = scroll_y + viewport_h * 0.5;
-        var lo: usize = 0;
-        var hi: usize = n - 1;
-        while (lo < hi) {
-            const mid = lo + (hi - lo) / 2;
-            const r = self.page_rects[mid];
-            if (r.y + r.height + PAGE_GAP * 0.5 < mid_y) {
-                lo = mid + 1;
-            } else {
-                hi = mid;
+        return std.sort.partitionPoint(PageRect, self.page_rects[0 .. n - 1], mid_y, struct {
+            fn endsAbove(center_y: f64, r: PageRect) bool {
+                return r.y + r.height + PAGE_GAP * 0.5 < center_y;
             }
-        }
-        return lo;
+        }.endsAbove);
     }
 
     /// Scroll position to bring the top of `page_index` into view.
