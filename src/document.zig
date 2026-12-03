@@ -82,6 +82,7 @@ pub const Document = struct {
 
     pub const OpenError = error{
         ContextInitFailed,
+        NeedsPassword,
         OpenFailed,
         PageSizeFailed,
         OutOfMemory,
@@ -91,17 +92,24 @@ pub const Document = struct {
         allocator: Allocator,
         io: Io,
         path_z: [:0]const u8,
+        password_z: ?[:0]const u8,
         err_buf: []u8,
     ) OpenError!*Document {
         const root_ctx = mc.zpdf_context_new(256 * 1024 * 1024) orelse return error.ContextInitFailed;
         errdefer mc.zpdf_context_free(root_ctx);
 
+        var needs_pw: c_int = 0;
         const c_doc = mc.zpdf_doc_open(
             root_ctx,
             path_z.ptr,
+            if (password_z) |pw| pw.ptr else null,
+            &needs_pw,
             if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
             err_buf.len,
-        ) orelse return error.OpenFailed;
+        ) orelse {
+            if (needs_pw != 0) return error.NeedsPassword;
+            return error.OpenFailed;
+        };
         errdefer mc.zpdf_doc_close(root_ctx, c_doc);
 
         const count_i = mc.zpdf_doc_page_count(c_doc);
@@ -488,7 +496,7 @@ pub const Document = struct {
 test "mupdf_shim safely handles missing file without aborting" {
     var err_buf: [256]u8 = @splat(0);
     const io = std.Io.Threaded.global_single_threaded.io();
-    const res = Document.open(std.testing.allocator, io, "/nonexistent/zpdf_test_missing.pdf", &err_buf);
+    const res = Document.open(std.testing.allocator, io, "/nonexistent/zpdf_test_missing.pdf", null, &err_buf);
     try std.testing.expectError(Document.OpenError.OpenFailed, res);
     // Error message should be populated by fz_caught_message
     const err_msg = std.mem.sliceTo(&err_buf, 0);

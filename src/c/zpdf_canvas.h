@@ -90,6 +90,14 @@ void zpdf_clipboard_set_text(void *widget, const char *utf8);
 void *zpdf_file_monitor_new(const char *path, void (*on_changed)(void *userdata), void *userdata);
 void zpdf_file_monitor_free(void *monitor);
 
+/* AdwAlertDialog password prompt for encrypted PDFs */
+void zpdf_prompt_password(
+    void *parent_widget,
+    const char *body,
+    void (*on_submit)(void *userdata, const char *password),
+    void *userdata
+);
+
 /* One-shot GLib main-loop wakeup */
 void zpdf_idle_add_once(void (*fn)(void *userdata), void *userdata);
 

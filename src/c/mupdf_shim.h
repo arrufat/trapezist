@@ -26,7 +26,14 @@ ZpdfContext *zpdf_context_clone(ZpdfContext *root);
 void zpdf_context_free(ZpdfContext *ctx);
 
 /* Document lifecycle & metadata */
-ZpdfDoc *zpdf_doc_open(ZpdfContext *ctx, const char *path, char *err_buf, size_t err_len);
+ZpdfDoc *zpdf_doc_open(
+    ZpdfContext *ctx,
+    const char *path,
+    const char *password,
+    int *out_needs_password,
+    char *err_buf,
+    size_t err_len
+);
 void zpdf_doc_close(ZpdfContext *ctx, ZpdfDoc *doc);
 int zpdf_doc_page_count(const ZpdfDoc *doc);
 int zpdf_doc_load_page_sizes(

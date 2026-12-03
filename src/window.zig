@@ -73,6 +73,8 @@ pub const ViewerWindow = struct {
     doc: ?*Document = null,
     renderer: ?*Renderer = null,
     current_path: ?[:0]u8 = null,
+    current_password: ?[:0]u8 = null,
+    pending_pw_path: ?[:0]u8 = null,
     file_monitor: ?*anyopaque = null,
     layout: DocumentLayout,
     cache: TextureCache,
@@ -350,7 +352,7 @@ pub const ViewerWindow = struct {
     }
 
     pub fn openFile(self: *ViewerWindow, path_z: [:0]const u8) void {
-        self.loadFileInternal(path_z, false);
+        self.loadFileInternal(path_z, null, false);
     }
 
     fn reloadCurrentFile(self: *ViewerWindow) void {
@@ -358,10 +360,20 @@ pub const ViewerWindow = struct {
         const copy = self.allocator.allocSentinel(u8, path.len, 0) catch return;
         defer self.allocator.free(copy);
         @memcpy(copy, path);
-        self.loadFileInternal(copy, true);
+
+        var pw_copy: ?[:0]u8 = null;
+        if (self.current_password) |pw| {
+            if (self.allocator.allocSentinel(u8, pw.len, 0)) |buf| {
+                @memcpy(buf, pw);
+                pw_copy = buf;
+            } else |_| {}
+        }
+        defer if (pw_copy) |buf| self.allocator.free(buf);
+
+        self.loadFileInternal(copy, pw_copy, true);
     }
 
-    fn loadFileInternal(self: *ViewerWindow, path_z: [:0]const u8, preserve_view: bool) void {
+    fn loadFileInternal(self: *ViewerWindow, path_z: [:0]const u8, password_z: ?[:0]const u8, preserve_view: bool) void {
         var prev_sx: f64 = 0.0;
         var prev_sy: f64 = 0.0;
         if (preserve_view) {
@@ -369,7 +381,20 @@ pub const ViewerWindow = struct {
         }
 
         var err_buf: [256]u8 = @splat(0);
-        const new_doc = Document.open(self.allocator, self.io, path_z, &err_buf) catch {
+        const new_doc = Document.open(self.allocator, self.io, path_z, password_z, &err_buf) catch |err| {
+            if (err == Document.OpenError.NeedsPassword and !preserve_view) {
+                if (self.pending_pw_path) |old| self.allocator.free(old);
+                if (self.allocator.allocSentinel(u8, path_z.len, 0)) |buf| {
+                    @memcpy(buf, path_z);
+                    self.pending_pw_path = buf;
+                    const body: [*:0]const u8 = if (password_z != null)
+                        "Incorrect password. Please try again."
+                    else
+                        "This PDF is encrypted. Enter the password to unlock it.";
+                    c.zpdf_prompt_password(cast(*c.GtkWidget, self.window), body, &onPasswordSubmitted, self);
+                } else |_| {}
+                return;
+            }
             if (!preserve_view) {
                 const msg = std.mem.sliceTo(&err_buf, 0);
                 self.showToast(if (msg.len > 0) msg else "Failed to open PDF file");
@@ -381,10 +406,15 @@ pub const ViewerWindow = struct {
         self.closeDocument();
 
         self.doc = new_doc;
-        const dup_path = self.allocator.allocSentinel(u8, path_z.len, 0) catch null;
-        if (dup_path) |p| {
+        if (self.allocator.allocSentinel(u8, path_z.len, 0)) |p| {
             @memcpy(p, path_z);
             self.current_path = p;
+        } else |_| {}
+        if (password_z) |pw| {
+            if (self.allocator.allocSentinel(u8, pw.len, 0)) |p| {
+                @memcpy(p, pw);
+                self.current_password = p;
+            } else |_| {}
         }
         self.file_monitor = c.zpdf_file_monitor_new(path_z.ptr, &onFileChangedOnDisk, self);
 
@@ -453,6 +483,10 @@ pub const ViewerWindow = struct {
         if (self.current_path) |p| {
             self.allocator.free(p);
             self.current_path = null;
+        }
+        if (self.current_password) |pw| {
+            self.allocator.free(pw);
+            self.current_password = null;
         }
         self.clearSelection();
         self.clearSearch();
@@ -1162,6 +1196,16 @@ pub const ViewerWindow = struct {
         self.reloadCurrentFile();
     }
 
+    fn onPasswordSubmitted(userdata: ?*anyopaque, password_ptr: [*c]const u8) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const path = self.pending_pw_path orelse return;
+        self.pending_pw_path = null;
+        defer self.allocator.free(path);
+
+        const pw: [:0]const u8 = if (password_ptr != null) std.mem.span(password_ptr) else "";
+        self.loadFileInternal(path, pw, false);
+    }
+
     fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
         self.pointer_x = x;
@@ -1347,6 +1391,10 @@ pub const ViewerWindow = struct {
 
     fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        if (self.pending_pw_path) |p| {
+            self.allocator.free(p);
+            self.pending_pw_path = null;
+        }
         self.closeDocument();
         self.sidebar.deinit();
         self.history.deinit();

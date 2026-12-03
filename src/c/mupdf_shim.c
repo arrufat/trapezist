@@ -127,7 +127,15 @@ void zpdf_context_free(ZpdfContext *ctx) {
     free(ctx);
 }
 
-ZpdfDoc *zpdf_doc_open(ZpdfContext *ctx, const char *path, char *err_buf, size_t err_len) {
+ZpdfDoc *zpdf_doc_open(
+    ZpdfContext *ctx,
+    const char *path,
+    const char *password,
+    int *out_needs_password,
+    char *err_buf,
+    size_t err_len
+) {
+    if (out_needs_password) *out_needs_password = 0;
     if (!ctx || !ctx->fz || !path) {
         write_err(err_buf, err_len, "invalid arguments to zpdf_doc_open");
         return NULL;
@@ -136,12 +144,20 @@ ZpdfDoc *zpdf_doc_open(ZpdfContext *ctx, const char *path, char *err_buf, size_t
     fz_document *fz_doc = NULL;
     int page_count = 0;
     int needs_pw = 0;
+    int auth_ok = 1;
 
     fz_var(fz_doc);
     fz_try(ctx->fz) {
         fz_doc = fz_open_document(ctx->fz, path);
         needs_pw = fz_needs_password(ctx->fz, fz_doc);
-        if (!needs_pw) {
+        if (needs_pw) {
+            if (password && fz_authenticate_password(ctx->fz, fz_doc, password)) {
+                auth_ok = 1;
+                page_count = fz_count_pages(ctx->fz, fz_doc);
+            } else {
+                auth_ok = 0;
+            }
+        } else {
             page_count = fz_count_pages(ctx->fz, fz_doc);
         }
     } fz_catch(ctx->fz) {
@@ -152,9 +168,10 @@ ZpdfDoc *zpdf_doc_open(ZpdfContext *ctx, const char *path, char *err_buf, size_t
         return NULL;
     }
 
-    if (needs_pw) {
+    if (needs_pw && !auth_ok) {
         fz_drop_document(ctx->fz, fz_doc);
-        write_err(err_buf, err_len, "Document is password-protected");
+        if (out_needs_password) *out_needs_password = 1;
+        write_err(err_buf, err_len, password ? "Incorrect password" : "Document is password-protected");
         return NULL;
     }
 

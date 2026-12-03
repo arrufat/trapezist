@@ -1,5 +1,6 @@
 #include "zpdf_canvas.h"
 
+#include <adwaita.h>
 #include <gtk/gtk.h>
 #include <math.h>
 #include <stdlib.h>
@@ -549,6 +550,61 @@ void zpdf_file_monitor_free(void *monitor) {
         fm->monitor = NULL;
     }
     free(fm);
+}
+
+typedef struct PasswordPromptData {
+    GtkWidget *entry;
+    void (*on_submit)(void *, const char *);
+    void *userdata;
+} PasswordPromptData;
+
+static void password_dialog_response(AdwAlertDialog *dialog, const char *response, gpointer user_data) {
+    (void)dialog;
+    PasswordPromptData *d = (PasswordPromptData *)user_data;
+    if (g_strcmp0(response, "unlock") == 0 && d->on_submit) {
+        const char *pw = gtk_editable_get_text(GTK_EDITABLE(d->entry));
+        d->on_submit(d->userdata, pw ? pw : "");
+    }
+    free(d);
+}
+
+static void password_entry_activate(GtkEntry *entry, gpointer user_data) {
+    (void)entry;
+    AdwAlertDialog *dialog = ADW_ALERT_DIALOG(user_data);
+    g_signal_emit_by_name(dialog, "response", "unlock");
+    adw_dialog_force_close(ADW_DIALOG(dialog));
+}
+
+void zpdf_prompt_password(
+    void *parent_widget,
+    const char *body,
+    void (*on_submit)(void *userdata, const char *password),
+    void *userdata
+) {
+    AdwDialog *dialog = adw_alert_dialog_new("Password Required", body ? body : "Enter password to unlock this PDF.");
+    AdwAlertDialog *alert = ADW_ALERT_DIALOG(dialog);
+
+    adw_alert_dialog_add_response(alert, "cancel", "Cancel");
+    adw_alert_dialog_add_response(alert, "unlock", "Unlock");
+    adw_alert_dialog_set_response_appearance(alert, "unlock", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_default_response(alert, "unlock");
+    adw_alert_dialog_set_close_response(alert, "cancel");
+
+    GtkWidget *entry = gtk_password_entry_new();
+    gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(entry), TRUE);
+    adw_alert_dialog_set_extra_child(alert, entry);
+
+    PasswordPromptData *d = (PasswordPromptData *)calloc(1, sizeof(PasswordPromptData));
+    if (!d) return;
+    d->entry = entry;
+    d->on_submit = on_submit;
+    d->userdata = userdata;
+
+    g_signal_connect(alert, "response", G_CALLBACK(password_dialog_response), d);
+    g_signal_connect(entry, "activate", G_CALLBACK(password_entry_activate), alert);
+
+    adw_dialog_present(dialog, GTK_WIDGET(parent_widget));
+    gtk_widget_grab_focus(entry);
 }
 
 typedef struct IdleOnceData {
