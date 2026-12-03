@@ -414,6 +414,94 @@ int tpz_render_display_list(
     return status;
 }
 
+int tpz_render_display_list_tile(
+    TpzContext *ctx,
+    TpzDisplayList *dl,
+    float scale,
+    int rotation_deg,
+    int recolor_dark,
+    int clip_x,
+    int clip_y,
+    int clip_w,
+    int clip_h,
+    TpzPixmap *out_pix,
+    char *err_buf,
+    size_t err_len
+) {
+    if (!ctx || !ctx->fz || !dl || !out_pix || scale <= 0.0f || clip_w <= 0 || clip_h <= 0) {
+        write_err(err_buf, err_len, "invalid tile render arguments");
+        return -1;
+    }
+
+    memset(out_pix, 0, sizeof(*out_pix));
+
+    fz_pixmap *pix = NULL;
+    fz_device *dev = NULL;
+    uint8_t *buf = NULL;
+    int status = 0;
+
+    fz_var(pix);
+    fz_var(dev);
+    fz_var(buf);
+
+    fz_try(ctx->fz) {
+        fz_matrix ctm = fz_pre_rotate(fz_scale(scale, scale), (float)rotation_deg);
+        fz_rect bounds = fz_transform_rect(fz_bound_display_list(ctx->fz, dl), ctm);
+        fz_irect full_bbox = fz_round_rect(bounds);
+
+        fz_irect req = fz_make_irect(
+            full_bbox.x0 + clip_x,
+            full_bbox.y0 + clip_y,
+            full_bbox.x0 + clip_x + clip_w,
+            full_bbox.y0 + clip_y + clip_h
+        );
+        fz_irect tile_bbox = fz_intersect_irect(full_bbox, req);
+        if (fz_is_empty_irect(tile_bbox)) {
+            fz_throw(ctx->fz, FZ_ERROR_GENERIC, "tile outside page bounds");
+        }
+
+        pix = fz_new_pixmap_with_bbox(ctx->fz, fz_device_rgb(ctx->fz), tile_bbox, NULL, 1);
+        fz_clear_pixmap_with_value(ctx->fz, pix, 255);
+
+        fz_rect scissor = fz_transform_rect(fz_rect_from_irect(tile_bbox), fz_invert_matrix(ctm));
+        dev = fz_new_draw_device(ctx->fz, fz_identity, pix);
+        fz_run_display_list(ctx->fz, dl, dev, ctm, scissor, NULL);
+        fz_close_device(ctx->fz, dev);
+        fz_drop_device(ctx->fz, dev);
+        dev = NULL;
+
+        int pix_w = fz_pixmap_width(ctx->fz, pix);
+        int pix_h = fz_pixmap_height(ctx->fz, pix);
+        int stride = fz_pixmap_stride(ctx->fz, pix);
+        size_t total_bytes = (size_t)stride * (size_t)pix_h;
+
+        buf = (uint8_t *)malloc(total_bytes);
+        if (!buf) {
+            fz_throw(ctx->fz, FZ_ERROR_SYSTEM, "failed to allocate tile pixmap buffer");
+        }
+        memcpy(buf, fz_pixmap_samples(ctx->fz, pix), total_bytes);
+        if (recolor_dark) {
+            apply_dark_recolor(buf, pix_w, pix_h, stride);
+        }
+
+        out_pix->samples = buf;
+        out_pix->len = total_bytes;
+        out_pix->width = pix_w;
+        out_pix->height = pix_h;
+        out_pix->stride = stride;
+        buf = NULL;
+    } fz_always(ctx->fz) {
+        if (dev) fz_drop_device(ctx->fz, dev);
+        if (pix) fz_drop_pixmap(ctx->fz, pix);
+        if (buf) free(buf);
+    } fz_catch(ctx->fz) {
+        write_err(err_buf, err_len, fz_caught_message(ctx->fz));
+        status = -1;
+    }
+
+    return status;
+}
+
 void tpz_samples_free(void *samples) {
     free(samples);
 }

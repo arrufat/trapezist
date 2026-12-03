@@ -13,12 +13,22 @@ pub const RenderJob = struct {
     priority: u32, // lower = higher priority (distance from viewport center)
     rotation_deg: i32 = 0,
     recolor_dark: bool = false,
+    is_tile: bool = false,
+    tile_x: u16 = 0,
+    tile_y: u16 = 0,
+    clip_x: i32 = 0,
+    clip_y: i32 = 0,
+    clip_w: i32 = 0,
+    clip_h: i32 = 0,
 };
 
 pub const CompletedRender = struct {
     page_index: usize,
     scale_key: u32,
     generation: u64,
+    is_tile: bool = false,
+    tile_x: u16 = 0,
+    tile_y: u16 = 0,
     pixmap: RenderedPixmap,
 };
 
@@ -50,6 +60,9 @@ pub const Renderer = struct {
         scale_key: u32,
         rotation_deg: i32,
         recolor_dark: bool,
+        is_tile: bool,
+        tile_x: u16,
+        tile_y: u16,
     };
 
     pub fn init(
@@ -124,7 +137,7 @@ pub const Renderer = struct {
         return self.generation.load(.acquire);
     }
 
-    /// Enqueue a page render if it is not already queued or in-flight.
+    /// Enqueue a full-page render if it is not already queued or in-flight.
     pub fn enqueue(
         self: *Renderer,
         page_index: usize,
@@ -134,8 +147,52 @@ pub const Renderer = struct {
         rotation_deg: i32,
         recolor_dark: bool,
     ) void {
-        const gen = self.generation.load(.acquire);
+        self.enqueueInternal(.{
+            .page_index = page_index,
+            .effective_scale = effective_scale,
+            .scale_key = scale_key,
+            .generation = self.generation.load(.acquire),
+            .priority = priority,
+            .rotation_deg = rotation_deg,
+            .recolor_dark = recolor_dark,
+        });
+    }
 
+    /// Enqueue a single physical-pixel tile render if it is not already queued or in-flight.
+    pub fn enqueueTile(
+        self: *Renderer,
+        page_index: usize,
+        effective_scale: f32,
+        scale_key: u32,
+        priority: u32,
+        rotation_deg: i32,
+        recolor_dark: bool,
+        tile_x: u16,
+        tile_y: u16,
+        clip_x: i32,
+        clip_y: i32,
+        clip_w: i32,
+        clip_h: i32,
+    ) void {
+        self.enqueueInternal(.{
+            .page_index = page_index,
+            .effective_scale = effective_scale,
+            .scale_key = scale_key,
+            .generation = self.generation.load(.acquire),
+            .priority = priority,
+            .rotation_deg = rotation_deg,
+            .recolor_dark = recolor_dark,
+            .is_tile = true,
+            .tile_x = tile_x,
+            .tile_y = tile_y,
+            .clip_x = clip_x,
+            .clip_y = clip_y,
+            .clip_w = clip_w,
+            .clip_h = clip_h,
+        });
+    }
+
+    fn enqueueInternal(self: *Renderer, new_job: RenderJob) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
 
@@ -143,28 +200,32 @@ pub const Renderer = struct {
 
         // Deduplicate against in-flight renders
         for (self.in_flight.items) |k| {
-            if (k.page_index == page_index and k.scale_key == scale_key and k.rotation_deg == rotation_deg and k.recolor_dark == recolor_dark) return;
+            if (k.page_index == new_job.page_index and
+                k.scale_key == new_job.scale_key and
+                k.rotation_deg == new_job.rotation_deg and
+                k.recolor_dark == new_job.recolor_dark and
+                k.is_tile == new_job.is_tile and
+                k.tile_x == new_job.tile_x and
+                k.tile_y == new_job.tile_y) return;
         }
 
         // Deduplicate against pending jobs (update priority if improved)
         for (self.pending.items) |*job| {
-            if (job.page_index == page_index and job.scale_key == scale_key and job.rotation_deg == rotation_deg and job.recolor_dark == recolor_dark) {
-                if (priority < job.priority) job.priority = priority;
-                job.generation = gen;
+            if (job.page_index == new_job.page_index and
+                job.scale_key == new_job.scale_key and
+                job.rotation_deg == new_job.rotation_deg and
+                job.recolor_dark == new_job.recolor_dark and
+                job.is_tile == new_job.is_tile and
+                job.tile_x == new_job.tile_x and
+                job.tile_y == new_job.tile_y)
+            {
+                if (new_job.priority < job.priority) job.priority = new_job.priority;
+                job.generation = new_job.generation;
                 return;
             }
         }
 
-        self.pending.append(self.allocator, .{
-            .page_index = page_index,
-            .effective_scale = effective_scale,
-            .scale_key = scale_key,
-            .generation = gen,
-            .priority = priority,
-            .rotation_deg = rotation_deg,
-            .recolor_dark = recolor_dark,
-        }) catch return;
-
+        self.pending.append(self.allocator, new_job) catch return;
         self.cond.signal(self.io);
     }
 
@@ -224,6 +285,9 @@ pub const Renderer = struct {
                             .scale_key = j.scale_key,
                             .rotation_deg = j.rotation_deg,
                             .recolor_dark = j.recolor_dark,
+                            .is_tile = j.is_tile,
+                            .tile_x = j.tile_x,
+                            .tile_y = j.tile_y,
                         }) catch {};
                         break :blk j;
                     }
@@ -233,7 +297,26 @@ pub const Renderer = struct {
             };
 
             // Render outside the lock (completely parallel across workers)
-            const maybe_pix = self.doc.renderPage(worker_ctx, job.page_index, job.effective_scale, job.rotation_deg, job.recolor_dark);
+            const maybe_pix = if (job.is_tile)
+                self.doc.renderPageTile(
+                    worker_ctx,
+                    job.page_index,
+                    job.effective_scale,
+                    job.rotation_deg,
+                    job.recolor_dark,
+                    job.clip_x,
+                    job.clip_y,
+                    job.clip_w,
+                    job.clip_h,
+                )
+            else
+                self.doc.renderPage(
+                    worker_ctx,
+                    job.page_index,
+                    job.effective_scale,
+                    job.rotation_deg,
+                    job.recolor_dark,
+                );
 
             var should_notify = false;
             {
@@ -242,7 +325,14 @@ pub const Renderer = struct {
 
                 // Remove from in_flight
                 for (self.in_flight.items, 0..) |k, idx| {
-                    if (k.page_index == job.page_index and k.scale_key == job.scale_key and k.rotation_deg == job.rotation_deg and k.recolor_dark == job.recolor_dark) {
+                    if (k.page_index == job.page_index and
+                        k.scale_key == job.scale_key and
+                        k.rotation_deg == job.rotation_deg and
+                        k.recolor_dark == job.recolor_dark and
+                        k.is_tile == job.is_tile and
+                        k.tile_x == job.tile_x and
+                        k.tile_y == job.tile_y)
+                    {
                         _ = self.in_flight.swapRemove(idx);
                         break;
                     }
@@ -254,6 +344,9 @@ pub const Renderer = struct {
                             .page_index = job.page_index,
                             .scale_key = job.scale_key,
                             .generation = job.generation,
+                            .is_tile = job.is_tile,
+                            .tile_x = job.tile_x,
+                            .tile_y = job.tile_y,
                             .pixmap = pix,
                         }) catch {
                             pix.deinit();

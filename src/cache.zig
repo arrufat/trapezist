@@ -4,6 +4,9 @@ const Allocator = std.mem.Allocator;
 pub const CacheKey = struct {
     page_index: usize,
     scale_key: u32,
+    tile_x: u16 = 0,
+    tile_y: u16 = 0,
+    is_tile: bool = false,
 };
 
 /// Generic bounded LRU cache for rendered page textures.
@@ -69,10 +72,20 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             return self.entries.items.len;
         }
 
-        /// Exact cache hit for `(page_index, scale_key)`.
+        /// Exact full-page cache hit for `(page_index, scale_key)`.
         pub fn getExact(self: *Self, page_index: usize, scale_key: u32) ?Handle {
+            return self.getTile(page_index, scale_key, 0, 0, false);
+        }
+
+        /// Exact cache hit for a full page (`is_tile == false`) or a specific tile (`is_tile == true`).
+        pub fn getTile(self: *Self, page_index: usize, scale_key: u32, tile_x: u16, tile_y: u16, is_tile: bool) ?Handle {
             for (self.entries.items) |*entry| {
-                if (entry.key.page_index == page_index and entry.key.scale_key == scale_key) {
+                if (entry.key.page_index == page_index and
+                    entry.key.scale_key == scale_key and
+                    entry.key.is_tile == is_tile and
+                    entry.key.tile_x == tile_x and
+                    entry.key.tile_y == tile_y)
+                {
                     self.tick += 1;
                     entry.last_used = self.tick;
                     return entry.handle;
@@ -81,15 +94,15 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             return null;
         }
 
-        /// Returns the closest already-cached scale for `page_index` (preferring higher
+        /// Returns the closest already-cached full-page scale for `page_index` (preferring higher
         /// resolution over lower resolution when equally distant) so the UI can draw
-        /// a smooth GPU-scaled preview while the target resolution renders.
+        /// a smooth GPU-scaled preview while the target resolution or tiles render.
         pub fn getBestFallback(self: *Self, page_index: usize, target_scale_key: u32) ?FallbackResult {
             var best_idx: ?usize = null;
             var best_dist: u64 = std.math.maxInt(u64);
 
             for (self.entries.items, 0..) |entry, i| {
-                if (entry.key.page_index != page_index) continue;
+                if (entry.key.page_index != page_index or entry.key.is_tile) continue;
                 const dist: u64 = if (entry.key.scale_key >= target_scale_key)
                     entry.key.scale_key - target_scale_key
                 else
@@ -113,14 +126,33 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             return null;
         }
 
-        /// Insert or replace an entry, evicting least-recently-used entries if over budget.
+        /// Insert or replace a full-page entry, evicting least-recently-used entries if over budget.
         pub fn put(self: *Self, page_index: usize, scale_key: u32, handle: Handle, byte_size: usize) !void {
+            return self.putTile(page_index, scale_key, 0, 0, false, handle, byte_size);
+        }
+
+        /// Insert or replace a full-page or tiled entry.
+        pub fn putTile(
+            self: *Self,
+            page_index: usize,
+            scale_key: u32,
+            tile_x: u16,
+            tile_y: u16,
+            is_tile: bool,
+            handle: Handle,
+            byte_size: usize,
+        ) !void {
             self.tick += 1;
             const now = self.tick;
 
             // Replace existing entry with identical key
             for (self.entries.items) |*entry| {
-                if (entry.key.page_index == page_index and entry.key.scale_key == scale_key) {
+                if (entry.key.page_index == page_index and
+                    entry.key.scale_key == scale_key and
+                    entry.key.is_tile == is_tile and
+                    entry.key.tile_x == tile_x and
+                    entry.key.tile_y == tile_y)
+                {
                     releaseFn(entry.handle);
                     self.used_bytes -= entry.byte_size;
                     entry.handle = handle;
@@ -133,7 +165,13 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             }
 
             try self.entries.append(self.allocator, .{
-                .key = .{ .page_index = page_index, .scale_key = scale_key },
+                .key = .{
+                    .page_index = page_index,
+                    .scale_key = scale_key,
+                    .tile_x = tile_x,
+                    .tile_y = tile_y,
+                    .is_tile = is_tile,
+                },
                 .handle = handle,
                 .byte_size = byte_size,
                 .last_used = now,

@@ -884,6 +884,49 @@ pub const Document = struct {
             .stride = pix.stride,
         };
     }
+
+    /// Render a single tile sub-rectangle of a page to an RGBA8888 buffer (thread-safe).
+    pub fn renderPageTile(
+        self: *Document,
+        worker_ctx: *mc.TpzContext,
+        page_index: usize,
+        scale: f32,
+        rotation_deg: i32,
+        recolor_dark: bool,
+        clip_x: i32,
+        clip_y: i32,
+        clip_w: i32,
+        clip_h: i32,
+    ) ?RenderedPixmap {
+        const dl = self.acquireDisplayList(worker_ctx, page_index) orelse return null;
+        defer mc.tpz_display_list_drop(worker_ctx, dl);
+
+        var pix: mc.TpzPixmap = .{};
+        var err_buf: [256]u8 = undefined;
+        const rc = mc.tpz_render_display_list_tile(
+            worker_ctx,
+            dl,
+            scale,
+            rotation_deg,
+            if (recolor_dark) 1 else 0,
+            clip_x,
+            clip_y,
+            clip_w,
+            clip_h,
+            &pix,
+            @ptrCast(&err_buf),
+            err_buf.len,
+        );
+        if (rc != 0 or pix.samples == null) return null;
+
+        return .{
+            .samples = pix.samples,
+            .len = pix.len,
+            .width = pix.width,
+            .height = pix.height,
+            .stride = pix.stride,
+        };
+    }
 };
 
 // ---------------- Headless Smoke Test ----------------
@@ -987,6 +1030,12 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         const pix = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false).?;
         defer pix.deinit();
         try std.testing.expect(pix.width > 0 and pix.height > 0);
+
+        // Verify high-zoom tiled rendering allocates only a 512x512 tile at 1200% scale
+        const tile = doc.renderPageTile(doc.root_ctx, 0, 12.0, 0, false, 512, 512, 512, 512).?;
+        defer tile.deinit();
+        try std.testing.expectEqual(@as(i32, 512), tile.width);
+        try std.testing.expectEqual(@as(i32, 512), tile.height);
 
         // Save to destination PDF
         try doc.save(dst_path, false, &err_buf);

@@ -25,6 +25,8 @@ const PREFETCH_PAGES: usize = 2;
 const SCROLL_STEP_PX: f64 = 72.0;
 const ZOOM_STEP_FACTOR: f64 = 1.15;
 const INK_GROUP_PROXIMITY_PT: f32 = 80.0;
+const TILE_THRESHOLD_PX: i32 = 2048;
+const TILE_SIZE_PX: i32 = 512;
 
 const AnnotTool = enum(u8) {
     select = 0,
@@ -681,6 +683,16 @@ pub const ViewerWindow = struct {
         c.tpz_canvas_queue_draw(self.canvas);
     }
 
+    fn pagePhysicalSize(self: *const ViewerWindow, page_index: usize) struct { w: i32, h: i32 } {
+        const eff_scale: f64 = @floatCast(self.layout.effectiveRenderScale(self.surface_scale));
+        const raw = self.layout.page_sizes_pt[page_index];
+        const rot_w: f64 = if (self.layout.rotation_deg == 90 or self.layout.rotation_deg == 270) raw.height else raw.width;
+        const rot_h: f64 = if (self.layout.rotation_deg == 90 or self.layout.rotation_deg == 270) raw.width else raw.height;
+        const w: i32 = @max(1, @as(i32, @intFromFloat(@round(rot_w * eff_scale))));
+        const h: i32 = @max(1, @as(i32, @intFromFloat(@round(rot_h * eff_scale))));
+        return .{ .w = w, .h = h };
+    }
+
     fn scheduleVisibleRenders(self: *ViewerWindow) void {
         const r = self.renderer orelse return;
         if (self.layout.pageCount() == 0) return;
@@ -693,12 +705,53 @@ pub const ViewerWindow = struct {
         const s_key = self.layout.scaleKey(self.surface_scale);
         const range = self.layout.visibleRange(sy, self.layout.viewport_height, PREFETCH_PAGES);
         const center_page = self.layout.currentPage(sy, self.layout.viewport_height);
+        const vw = self.layout.viewport_width;
+        const vh = self.layout.viewport_height;
 
         var p = range.start;
         while (p < range.end) : (p += 1) {
-            if (self.cache.getExact(p, s_key) != null) continue;
             const dist: u32 = @intCast(if (p >= center_page) p - center_page else center_page - p);
-            r.enqueue(p, eff_scale, s_key, dist, self.layout.rotation_deg, self.dark_mode);
+            const phys = self.pagePhysicalSize(p);
+
+            if (phys.w <= TILE_THRESHOLD_PX and phys.h <= TILE_THRESHOLD_PX) {
+                if (self.cache.getExact(p, s_key) != null) continue;
+                r.enqueue(p, eff_scale, s_key, dist, self.layout.rotation_deg, self.dark_mode);
+                continue;
+            }
+
+            // Deep zoom: render only viewport-visible 512x512 tiles
+            const rect = self.layout.page_rects[p];
+            const vis_x0 = @max(0.0, sx - rect.x);
+            const vis_y0 = @max(0.0, sy - rect.y);
+            const vis_x1 = @min(rect.width, sx + vw - rect.x);
+            const vis_y1 = @min(rect.height, sy + vh - rect.y);
+            if (vis_x1 <= vis_x0 or vis_y1 <= vis_y0) continue;
+
+            const phys_per_css_x = @as(f64, @floatFromInt(phys.w)) / @max(1.0, rect.width);
+            const phys_per_css_y = @as(f64, @floatFromInt(phys.h)) / @max(1.0, rect.height);
+            const tiles_x: i32 = @divTrunc(phys.w + TILE_SIZE_PX - 1, TILE_SIZE_PX);
+            const tiles_y: i32 = @divTrunc(phys.h + TILE_SIZE_PX - 1, TILE_SIZE_PX);
+
+            const tx0: i32 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(vis_x0 * phys_per_css_x)), TILE_SIZE_PX), 0, tiles_x);
+            const ty0: i32 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(vis_y0 * phys_per_css_y)), TILE_SIZE_PX), 0, tiles_y);
+            const tx1: i32 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(@ceil(vis_x1 * phys_per_css_x))) + TILE_SIZE_PX - 1, TILE_SIZE_PX), 0, tiles_x);
+            const ty1: i32 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(@ceil(vis_y1 * phys_per_css_y))) + TILE_SIZE_PX - 1, TILE_SIZE_PX), 0, tiles_y);
+
+            var ty = ty0;
+            while (ty < ty1) : (ty += 1) {
+                var tx = tx0;
+                while (tx < tx1) : (tx += 1) {
+                    const utx: u16 = @intCast(tx);
+                    const uty: u16 = @intCast(ty);
+                    if (self.cache.getTile(p, s_key, utx, uty, true) != null) continue;
+                    const cx = tx * TILE_SIZE_PX;
+                    const cy = ty * TILE_SIZE_PX;
+                    const cw = @min(TILE_SIZE_PX, phys.w - cx);
+                    const ch = @min(TILE_SIZE_PX, phys.h - cy);
+                    if (cw <= 0 or ch <= 0) continue;
+                    r.enqueueTile(p, eff_scale, s_key, dist, self.layout.rotation_deg, self.dark_mode, utx, uty, cx, cy, cw, ch);
+                }
+            }
         }
     }
 
@@ -1433,10 +1486,53 @@ pub const ViewerWindow = struct {
                 c.tpz_snapshot_draw_rect(snapshot, rx, ry, rw, rh, 1.0, 1.0, 1.0, 1.0);
             }
 
-            if (self.cache.getExact(p, s_key)) |tex| {
-                c.tpz_snapshot_draw_texture(snapshot, tex, rx, ry, rw, rh, 0);
-            } else if (self.cache.getBestFallback(p, s_key)) |fb| {
-                c.tpz_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
+            const phys = self.pagePhysicalSize(p);
+            if (phys.w <= TILE_THRESHOLD_PX and phys.h <= TILE_THRESHOLD_PX) {
+                if (self.cache.getExact(p, s_key)) |tex| {
+                    c.tpz_snapshot_draw_texture(snapshot, tex, rx, ry, rw, rh, 0);
+                } else if (self.cache.getBestFallback(p, s_key)) |fb| {
+                    c.tpz_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
+                }
+            } else {
+                // Draw full-page fallback underneath while crisp 512x512 tiles stream in
+                if (self.cache.getBestFallback(p, s_key)) |fb| {
+                    c.tpz_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
+                }
+                const vis_x0 = @max(0.0, sx - rect.x);
+                const vis_y0 = @max(0.0, sy - rect.y);
+                const vis_x1 = @min(rect.width, sx + @as(f64, w) - rect.x);
+                const vis_y1 = @min(rect.height, sy + @as(f64, h) - rect.y);
+                if (vis_x1 > vis_x0 and vis_y1 > vis_y0) {
+                    const fw: f64 = @floatFromInt(phys.w);
+                    const fh: f64 = @floatFromInt(phys.h);
+                    const phys_per_css_x = fw / @max(1.0, rect.width);
+                    const phys_per_css_y = fh / @max(1.0, rect.height);
+                    const tiles_x: i32 = @divTrunc(phys.w + TILE_SIZE_PX - 1, TILE_SIZE_PX);
+                    const tiles_y: i32 = @divTrunc(phys.h + TILE_SIZE_PX - 1, TILE_SIZE_PX);
+
+                    const tx0: i32 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(vis_x0 * phys_per_css_x)), TILE_SIZE_PX), 0, tiles_x);
+                    const ty0: i32 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(vis_y0 * phys_per_css_y)), TILE_SIZE_PX), 0, tiles_y);
+                    const tx1: i32 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(@ceil(vis_x1 * phys_per_css_x))) + TILE_SIZE_PX - 1, TILE_SIZE_PX), 0, tiles_x);
+                    const ty1: i32 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(@ceil(vis_y1 * phys_per_css_y))) + TILE_SIZE_PX - 1, TILE_SIZE_PX), 0, tiles_y);
+
+                    var ty = ty0;
+                    while (ty < ty1) : (ty += 1) {
+                        var tx = tx0;
+                        while (tx < tx1) : (tx += 1) {
+                            if (self.cache.getTile(p, s_key, @intCast(tx), @intCast(ty), true)) |tile_tex| {
+                                const cx: f64 = @floatFromInt(tx * TILE_SIZE_PX);
+                                const cy: f64 = @floatFromInt(ty * TILE_SIZE_PX);
+                                const cw: f64 = @floatFromInt(@min(TILE_SIZE_PX, phys.w - tx * TILE_SIZE_PX));
+                                const ch: f64 = @floatFromInt(@min(TILE_SIZE_PX, phys.h - ty * TILE_SIZE_PX));
+                                const dx0: f32 = rx + @as(f32, @floatCast(rect.width * (cx / fw)));
+                                const dy0: f32 = ry + @as(f32, @floatCast(rect.height * (cy / fh)));
+                                const dx1: f32 = rx + @as(f32, @floatCast(rect.width * ((cx + cw) / fw)));
+                                const dy1: f32 = ry + @as(f32, @floatCast(rect.height * ((cy + ch) / fh)));
+                                c.tpz_snapshot_draw_texture(snapshot, tile_tex, dx0, dy0, dx1 - dx0, dy1 - dy0, 0);
+                            }
+                        }
+                    }
+                }
             }
 
             // Draw search match highlights on this page
@@ -1593,8 +1689,10 @@ pub const ViewerWindow = struct {
                 &c.tpz_samples_free,
             );
             if (tex) |t| {
-                if (!self.sidebar.acceptRender(item.page_index, item.scale_key, t, item.pixmap.len)) {
-                    self.cache.put(item.page_index, item.scale_key, t, item.pixmap.len) catch {
+                if (!item.is_tile and self.sidebar.acceptRender(item.page_index, item.scale_key, t, item.pixmap.len)) {
+                    // Consumed by sidebar thumbnail cache
+                } else {
+                    self.cache.putTile(item.page_index, item.scale_key, item.tile_x, item.tile_y, item.is_tile, t, item.pixmap.len) catch {
                         c.tpz_texture_unref(t);
                     };
                 }

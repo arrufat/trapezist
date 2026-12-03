@@ -69,6 +69,22 @@ int tpz_render_display_list(
     size_t err_len
 );
 
+/* Thread-safe tiled rasterization of a physical pixel sub-rect (clip_x, clip_y, clip_w, clip_h) */
+int tpz_render_display_list_tile(
+    TpzContext *ctx,
+    TpzDisplayList *dl,
+    float scale,
+    int rotation_deg,
+    int recolor_dark,
+    int clip_x,
+    int clip_y,
+    int clip_w,
+    int clip_h,
+    TpzPixmap *out_pix,
+    char *err_buf,
+    size_t err_len
+);
+
 /* Free a pixmap's samples buffer (also suitable as GDestroyNotify) */
 void tpz_samples_free(void *samples);
 

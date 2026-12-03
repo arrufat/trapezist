@@ -5,7 +5,7 @@ const Allocator = std.mem.Allocator;
 pub const PT_TO_CSS_PX: f64 = 96.0 / 72.0;
 
 pub const MIN_ZOOM: f64 = 0.10;
-pub const MAX_ZOOM: f64 = 8.00;
+pub const MAX_ZOOM: f64 = 16.00;
 pub const PAGE_GAP: f64 = 12.0;
 pub const OUTER_PADDING: f64 = 20.0;
 
