@@ -18,6 +18,11 @@ const connect = ui.connect;
 const THUMB_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const THUMB_PREFETCH: usize = 4;
 const THUMB_PRIORITY_BASE: u32 = 1000;
+/// Room under each thumbnail for its page label, and the space before the next one
+const THUMB_LABEL_GAP: f64 = 6.0;
+const THUMB_GAP: f64 = 42.0;
+/// How far the current page's highlight reaches around its thumbnail
+const THUMB_HIGHLIGHT_PAD: f32 = 8.0;
 
 pub const JumpCallback = *const fn (userdata: ?*anyopaque, page_index: usize, y_pt: f32) void;
 pub const AnnotContextCallback = *const fn (
@@ -32,17 +37,21 @@ pub const AnnotContextCallback = *const fn (
     y: f64,
 ) void;
 
-/// Sidebar widget hosting both the Table of Contents (Outline) and
-/// a lazy GPU-accelerated Page Thumbnails strip.
+/// The sidebar, as in GNOME Papers: a header bar of its own, page thumbnails, the outline
+/// and the annotations, switched between at the bottom.
 pub const Sidebar = struct {
     allocator: Allocator,
     root: *c.GtkWidget,
+    /// The window adds its search and main menu buttons here
+    header: *c.AdwHeaderBar,
     stack: *c.GtkStack,
     outline_stack: *c.GtkStack,
     outline_list: *c.GtkListBox,
     annot_stack: *c.GtkStack,
     annot_list: *c.GtkListBox,
     thumb_canvas: *c.GtkWidget,
+    /// Draws the page labels under the thumbnails
+    thumb_label: *c.PangoLayout,
 
     on_jump: JumpCallback,
     on_annot_context: AnnotContextCallback,
@@ -80,36 +89,27 @@ pub const Sidebar = struct {
         const self = try allocator.create(Sidebar);
         errdefer allocator.destroy(self);
 
-        const root_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0));
-        c.gtk_widget_set_size_request(cast(*c.GtkWidget, root_box), 240, -1);
+        const toolbar_view: *c.AdwToolbarView = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
+        const header: *c.AdwHeaderBar = cast(*c.AdwHeaderBar, c.adw_header_bar_new());
+        c.adw_header_bar_set_title_widget(header, c.adw_window_title_new("Trapezist", ""));
+        c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header));
 
         const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
         c.gtk_widget_set_vexpand(cast(*c.GtkWidget, stack), 1);
 
-        // Switcher bar at top of sidebar
-        const switcher_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0));
-        c.gtk_widget_set_halign(cast(*c.GtkWidget, switcher_box), c.GTK_ALIGN_CENTER);
-        c.gtk_widget_set_margin_top(cast(*c.GtkWidget, switcher_box), 8);
-        c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, switcher_box), 8);
+        // View switcher along the bottom, its buttons sharing the width
         const switcher: *c.GtkStackSwitcher = cast(*c.GtkStackSwitcher, c.gtk_stack_switcher_new());
         c.gtk_stack_switcher_set_stack(switcher, stack);
-        c.gtk_box_append(switcher_box, cast(*c.GtkWidget, switcher));
-        c.gtk_box_append(root_box, cast(*c.GtkWidget, switcher_box));
+        const switcher_w = cast(*c.GtkWidget, switcher);
+        c.gtk_widget_set_hexpand(switcher_w, 1);
+        c.gtk_widget_set_margin_start(switcher_w, 6);
+        c.gtk_widget_set_margin_end(switcher_w, 6);
+        c.gtk_widget_set_margin_top(switcher_w, 6);
+        c.gtk_widget_set_margin_bottom(switcher_w, 6);
+        c.adw_toolbar_view_add_bottom_bar(toolbar_view, switcher_w);
+        c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
 
-        const sep = c.gtk_separator_new(c.GTK_ORIENTATION_HORIZONTAL);
-        c.gtk_box_append(root_box, sep);
-
-        // --- Tab 1: Outline (TOC) ---
-        const outline_tab = createListTab(
-            stack,
-            "outline",
-            "Outline",
-            "view-list-symbolic",
-            "No Outline",
-            "This document has no table of contents.",
-        );
-
-        // --- Tab 2: Lazy GPU Thumbnails ---
+        // --- Tab 1: Lazy GPU Thumbnails ---
         const cb: Canvas.Callbacks = .{
             .on_snapshot = onThumbSnapshot,
             .on_resize = onThumbResize,
@@ -125,6 +125,16 @@ pub const Sidebar = struct {
         const pages_page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, thumb_scrolled), "pages", "Pages");
         c.gtk_stack_page_set_icon_name(pages_page, "view-grid-symbolic");
 
+        // --- Tab 2: Outline (TOC) ---
+        const outline_tab = createListTab(
+            stack,
+            "outline",
+            "Outline",
+            "view-list-symbolic",
+            "No Outline",
+            "This document has no table of contents.",
+        );
+
         // --- Tab 3: Annotations ---
         const annot_tab = createListTab(
             stack,
@@ -135,17 +145,19 @@ pub const Sidebar = struct {
             "Highlights, text notes, and drawings will appear here.",
         );
 
-        c.gtk_box_append(root_box, cast(*c.GtkWidget, stack));
+        c.adw_toolbar_view_set_content(toolbar_view, cast(*c.GtkWidget, stack));
 
         self.* = .{
             .allocator = allocator,
-            .root = cast(*c.GtkWidget, root_box),
+            .root = cast(*c.GtkWidget, toolbar_view),
+            .header = header,
             .stack = stack,
             .outline_stack = outline_tab.stack,
             .outline_list = outline_tab.list,
             .annot_stack = annot_tab.stack,
             .annot_list = annot_tab.list,
             .thumb_canvas = thumb_canvas,
+            .thumb_label = c.gtk_widget_create_pango_layout(thumb_canvas, null).?,
             .on_jump = on_jump,
             .on_annot_context = on_annot_context,
             .jump_userdata = jump_userdata,
@@ -154,6 +166,8 @@ pub const Sidebar = struct {
         };
         self.thumb_layout.setViewport(240.0, 600.0);
         self.thumb_layout.setZoomMode(.fit_width);
+        self.thumb_layout.page_gap = THUMB_GAP;
+        self.thumb_layout.fit_width_padding = 36.0;
 
         connect(outline_tab.list, "row-activated", &onOutlineRowActivated, self);
         connect(stack, "notify::visible-child", &onStackVisibleChildNotify, self);
@@ -175,6 +189,7 @@ pub const Sidebar = struct {
     }
 
     pub fn deinit(self: *Sidebar) void {
+        c.g_object_unref(self.thumb_label);
         self.outline_targets.deinit(self.allocator);
         self.annot_targets.deinit(self.allocator);
         self.thumb_cache.deinit();
@@ -460,8 +475,7 @@ pub const Sidebar = struct {
 
     /// The page's printed label, as in the page entry, or its number if the PDF has none
     fn appendPageLabel(row_box: *c.GtkBox, doc: ?*Document, page_idx: usize) void {
-        var label_buf: [64]u8 = undefined;
-        const label = if (doc) |d| d.pageLabel(page_idx, &label_buf) else null;
+        const label = if (doc) |d| d.pageLabel(page_idx) else null;
         var pbuf: [64]u8 = undefined;
         const ptxt = if (label) |l|
             std.mem.printSentinel(&pbuf, "{s}", .{l}, 0) catch ""
@@ -559,8 +573,16 @@ pub const Sidebar = struct {
         const sy = scroll.y;
 
         const s_key = self.thumb_layout.scaleKey(self.surface_scale);
-        const vis = self.thumb_layout.visibleRange(sy, @floatFromInt(height), 0);
+        // From one row above, so a label or highlight reaching into view is drawn
+        const vis = self.thumb_layout.visibleRange(@max(0.0, sy - THUMB_GAP), @as(f64, @floatFromInt(height)) + THUMB_GAP, 0);
         _ = width;
+        var fg: c.GdkRGBA = undefined;
+        c.gtk_widget_get_color(self.thumb_canvas, &fg);
+        c.pango_layout_set_text(self.thumb_label, "0", 1);
+        var label_w: c_int = 0;
+        var label_hi: c_int = 0;
+        c.pango_layout_get_pixel_size(self.thumb_label, &label_w, &label_hi);
+        const label_h: f32 = @floatFromInt(label_hi);
 
         var p = vis.start;
         while (p < vis.end) : (p += 1) {
@@ -569,6 +591,14 @@ pub const Sidebar = struct {
             const ry: f32 = @floatCast(rect.y - sy);
             const rw: f32 = @floatCast(rect.width);
             const rh: f32 = @floatCast(rect.height);
+
+            const label_y = ry + rh + @as(f32, @floatCast(THUMB_LABEL_GAP));
+            if (p == self.active_page) {
+                // A rounded card behind the current page and its label, as in Papers
+                const pad = THUMB_HIGHLIGHT_PAD;
+                const card_h = label_y + label_h + pad * 0.5 - (ry - pad);
+                draw.roundedRect(snapshot, rx - pad, ry - pad, rw + 2.0 * pad, card_h, 10.0, .{ fg.red, fg.green, fg.blue, 0.1 });
+            }
 
             draw.pageShadow(snapshot, rx, ry, rw, rh);
             draw.rect(snapshot, rx, ry, rw, rh, .{ 1.0, 1.0, 1.0, 1.0 });
@@ -580,10 +610,16 @@ pub const Sidebar = struct {
                 draw.texture(snapshot, fb.handle, rx, ry, rw, rh, true);
             }
 
-            if (p == self.active_page) {
-                // Adwaita accent highlight border around current page thumbnail
-                draw.border(snapshot, rx - 3.0, ry - 3.0, rw + 6.0, rh + 6.0, 3.0, .{ 0.21, 0.52, 0.89, 1.0 });
-            }
+            // The page's printed label, or its number
+            var num_buf: [24]u8 = undefined;
+            const label: [:0]const u8 = (if (self.doc) |d| d.pageLabel(p) else null) orelse
+                (std.fmt.bufPrintSentinel(&num_buf, "{d}", .{p + 1}, 0) catch "");
+            c.pango_layout_set_text(self.thumb_label, label.ptr, @intCast(label.len));
+            var lw: c_int = 0;
+            var lh: c_int = 0;
+            c.pango_layout_get_pixel_size(self.thumb_label, &lw, &lh);
+            const lx = rx + (rw - @as(f32, @floatFromInt(lw))) * 0.5;
+            draw.layout(snapshot, self.thumb_label, lx, label_y, .{ fg.red, fg.green, fg.blue, 0.7 });
         }
     }
 
@@ -612,8 +648,9 @@ pub const Sidebar = struct {
         if (self.thumb_layout.pageCount() == 0) return;
 
         const scroll = Canvas.getScroll(self.thumb_canvas);
-        if (self.thumb_layout.hitTest(x + scroll.x, y + scroll.y)) |hit| {
-            self.on_jump(self.jump_userdata, hit.page_index, 0.0);
-        }
+        // A click on a page's label, in the gap below it, picks that page too
+        const hit = self.thumb_layout.hitTest(x + scroll.x, y + scroll.y) orelse
+            self.thumb_layout.hitTest(x + scroll.x, y + scroll.y - THUMB_GAP * 0.75) orelse return;
+        self.on_jump(self.jump_userdata, hit.page_index, 0.0);
     }
 };

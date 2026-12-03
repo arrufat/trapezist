@@ -26,7 +26,7 @@ fn rgba(color: Color) c.GdkRGBA {
     return .{ .red = color[0], .green = color[1], .blue = color[2], .alpha = color[3] };
 }
 
-fn roundedRect(x: f32, y: f32, w: f32, h: f32, radius: f32) c.GskRoundedRect {
+fn roundedRectShape(x: f32, y: f32, w: f32, h: f32, radius: f32) c.GskRoundedRect {
     var outline: c.GskRoundedRect = undefined;
     const r = bounds(x, y, w, h);
     _ = c.gsk_rounded_rect_init_from_rect(&outline, &r, radius);
@@ -51,8 +51,25 @@ pub fn rect(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, color: Color) void {
     c.gtk_snapshot_append_color(snap, &col, &r);
 }
 
+/// A filled rectangle with rounded corners
+pub fn roundedRect(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) void {
+    const outline = roundedRectShape(x, y, w, h, radius);
+    c.gtk_snapshot_push_rounded_clip(snap, &outline);
+    rect(snap, x, y, w, h, color);
+    c.gtk_snapshot_pop(snap);
+}
+
+/// Text laid out by `pango_layout`, its top left corner at (x, y)
+pub fn layout(snap: Snapshot, pango_layout: *c.PangoLayout, x: f32, y: f32, color: Color) void {
+    c.gtk_snapshot_save(snap);
+    c.gtk_snapshot_translate(snap, &c.graphene_point_t{ .x = x, .y = y });
+    const col = rgba(color);
+    c.gtk_snapshot_append_layout(snap, pango_layout, &col);
+    c.gtk_snapshot_restore(snap);
+}
+
 pub fn pageShadow(snap: Snapshot, x: f32, y: f32, w: f32, h: f32) void {
-    const outline = roundedRect(x, y, w, h, 0);
+    const outline = roundedRectShape(x, y, w, h, 0);
     const col = rgba(.{ 0, 0, 0, 0.28 });
     c.gtk_snapshot_append_outset_shadow(snap, &outline, &col, 0, 2, 1, 6);
 }
@@ -69,7 +86,7 @@ pub fn texture(snap: Snapshot, tex: Texture, x: f32, y: f32, w: f32, h: f32, tri
 
 /// A rounded frame of `thickness` drawn inside (x, y, w, h).
 pub fn border(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, thickness: f32, color: Color) void {
-    const outline = roundedRect(x, y, w, h, 3);
+    const outline = roundedRectShape(x, y, w, h, 3);
     const widths = [4]f32{ thickness, thickness, thickness, thickness };
     const col = rgba(color);
     const colors = [4]c.GdkRGBA{ col, col, col, col };

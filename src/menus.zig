@@ -24,7 +24,7 @@ fn appendSection(root: *c.GMenu, entries: []const Entry) void {
 }
 
 /// Adds the `win.*` actions to `window`, each calling `onAction(target, name)`, and returns
-/// the header bar's main menu button.
+/// a main menu button.
 pub fn primaryMenuButton(
     window: *c.AdwApplicationWindow,
     comptime T: type,
@@ -44,7 +44,12 @@ pub fn primaryMenuButton(
         ui.connect(act, "activate", &Handler.activate, target);
         c.g_action_map_add_action(map, ui.cast(*c.GAction, act));
     }
+    return mainMenuButton();
+}
 
+/// Another main menu button, e.g. for the sidebar's header bar; its items are the `win.*`
+/// actions `primaryMenuButton` added
+pub fn mainMenuButton() *c.GtkWidget {
     const root = c.g_menu_new().?;
     defer c.g_object_unref(root);
     appendSection(root, &.{

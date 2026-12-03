@@ -156,6 +156,10 @@ pub const Document = struct {
     doc: *mc.TpzDoc,
     page_sizes: []layout.PageSizePt,
     outline: ?[]OutlineItem = null,
+    /// Each page's label, looked up once on first use (main thread); null when the PDF has
+    /// none. Drawing them shouldn't wait on the document lock the render workers hold.
+    page_labels: ?[]?[:0]u8 = null,
+    page_labels_loaded: bool = false,
     page_links: []?[]PageLink,
     /// Per-page annotation cache (GTK main thread only); dropped by invalidatePage/invalidateAllPages.
     page_annots: []?[]PageAnnot,
@@ -257,6 +261,10 @@ pub const Document = struct {
     }
 
     pub fn deinit(self: *Document) void {
+        if (self.page_labels) |labels| {
+            for (labels) |l| if (l) |s| self.allocator.free(s);
+            self.allocator.free(labels);
+        }
         if (self.outline) |items| {
             for (items) |it| self.allocator.free(it.title);
             self.allocator.free(items);
@@ -295,23 +303,52 @@ pub const Document = struct {
         return if (t.len > 0) t else null;
     }
 
-    /// Page `index`'s label, such as "iv" or "A-3", or null when the PDF has no labels or
-    /// the label is just the page number
-    pub fn pageLabel(self: *Document, index: usize, buf: []u8) ?[]const u8 {
-        if (index >= self.pageCount()) return null;
-        if (mc.tpz_doc_page_label(self.root_ctx, self.doc, @intCast(index), buf.ptr, buf.len) == 0) return null;
-        const label = std.mem.sliceTo(buf, 0);
-        var num_buf: [24]u8 = undefined;
-        const num = std.fmt.bufPrint(&num_buf, "{d}", .{index + 1}) catch return label;
-        return if (std.mem.eql(u8, label, num)) null else label;
+    fn loadPageLabels(self: *Document) void {
+        if (self.page_labels_loaded) return;
+        self.page_labels_loaded = true;
+        const labels = self.allocator.alloc(?[:0]u8, self.pageCount()) catch return;
+        var buf: [64]u8 = undefined;
+        for (labels, 0..) |*l, i| {
+            if (mc.tpz_doc_page_label(self.root_ctx, self.doc, @intCast(i), &buf, buf.len) == 0) {
+                l.* = null;
+                continue;
+            }
+            // Store only labels that differ from the page number
+            const label = std.mem.sliceTo(&buf, 0);
+            var num_buf: [24]u8 = undefined;
+            const num = std.fmt.bufPrint(&num_buf, "{d}", .{i + 1}) catch "";
+            l.* = if (std.mem.eql(u8, label, num)) null else self.allocator.dupeSentinel(u8, label, 0) catch null;
+        }
+        for (labels) |l| if (l != null) {
+            self.page_labels = labels;
+            return;
+        };
+        self.allocator.free(labels);
     }
 
-    /// The first page labelled `label`, or null if none is
+    /// Page `index`'s label, such as "iv" or "A-3", or null when the PDF has no labels or
+    /// the label is just the page number
+    pub fn pageLabel(self: *Document, index: usize) ?[:0]const u8 {
+        self.loadPageLabels();
+        const labels = self.page_labels orelse return null;
+        return if (index < labels.len) labels[index] else null;
+    }
+
+    /// Whether some page has a label other than its number
+    pub fn hasPageLabels(self: *Document) bool {
+        self.loadPageLabels();
+        return self.page_labels != null;
+    }
+
+    /// The first page labelled `label`, or null if none is. Pages whose label is their
+    /// number match it too.
     pub fn findPageLabel(self: *Document, label: []const u8) ?usize {
-        var buf: [64]u8 = undefined;
-        for (0..self.pageCount()) |i| {
-            if (mc.tpz_doc_page_label(self.root_ctx, self.doc, @intCast(i), &buf, buf.len) == 0) return null;
-            if (std.mem.eql(u8, std.mem.sliceTo(&buf, 0), label)) return i;
+        self.loadPageLabels();
+        const labels = self.page_labels orelse return null;
+        var num_buf: [24]u8 = undefined;
+        for (labels, 0..) |l, i| {
+            const name = l orelse (std.fmt.bufPrint(&num_buf, "{d}", .{i + 1}) catch continue);
+            if (std.mem.eql(u8, name, label)) return i;
         }
         return null;
     }
@@ -1279,9 +1316,10 @@ test "title and page labels come from the PDF, or are absent" {
         defer doc.deinit();
         var buf: [64]u8 = undefined;
         try std.testing.expectEqualStrings("Labelled Pages", doc.title(&buf).?);
-        try std.testing.expectEqualStrings("i", doc.pageLabel(0, &buf).?);
-        try std.testing.expectEqualStrings("ii", doc.pageLabel(1, &buf).?);
-        try std.testing.expectEqualStrings("1", doc.pageLabel(2, &buf).?);
+        try std.testing.expect(doc.hasPageLabels());
+        try std.testing.expectEqualStrings("i", doc.pageLabel(0).?);
+        try std.testing.expectEqualStrings("ii", doc.pageLabel(1).?);
+        try std.testing.expectEqualStrings("1", doc.pageLabel(2).?);
         try std.testing.expectEqual(@as(?usize, 2), doc.findPageLabel("1"));
         try std.testing.expectEqual(@as(?usize, 1), doc.findPageLabel("ii"));
         try std.testing.expectEqual(@as(?usize, null), doc.findPageLabel("iii"));
@@ -1296,7 +1334,8 @@ test "title and page labels come from the PDF, or are absent" {
         defer doc.deinit();
         var buf: [64]u8 = undefined;
         try std.testing.expectEqual(@as(?[]const u8, null), doc.title(&buf));
-        try std.testing.expectEqual(@as(?[]const u8, null), doc.pageLabel(0, &buf));
+        try std.testing.expect(!doc.hasPageLabels());
+        try std.testing.expectEqual(@as(?[:0]const u8, null), doc.pageLabel(0));
         try std.testing.expectEqual(@as(?usize, null), doc.findPageLabel("1"));
     }
 }

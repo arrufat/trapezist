@@ -189,6 +189,10 @@ pub const ViewerWindow = struct {
     canvas: *c.GtkWidget,
     page_entry: *c.GtkEntry,
     page_total_label: *c.GtkLabel,
+    /// The page header's search and main menu buttons, hidden while the sidebar shows its own
+    header_search_btn: *c.GtkWidget,
+    header_menu_btn: *c.GtkMenuButton,
+    side_menu_btn: *c.GtkMenuButton,
     /// The PDF labels its pages ("iv", "A-3") other than by their numbers
     has_page_labels: bool = false,
     /// The header shows the PDF's own title, with the file name below it
@@ -336,6 +340,14 @@ pub const ViewerWindow = struct {
 
         c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
 
+        // The sidebar's header has search and the main menu too, as in Papers: the page's
+        // header shows them only while the sidebar is hidden
+        const side_search_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("system-search-symbolic");
+        c.gtk_widget_set_tooltip_text(side_search_btn, "Search Document (/ or Ctrl+F)");
+        c.adw_header_bar_pack_start(sidebar.header, side_search_btn);
+        const side_menu_btn = menus.mainMenuButton();
+        c.adw_header_bar_pack_end(sidebar.header, side_menu_btn);
+
         // Search bar (hidden by default; toggled via / or Ctrl+F)
         const search_bar: *c.GtkSearchBar = cast(*c.GtkSearchBar, c.gtk_search_bar_new());
         c.gtk_search_bar_set_show_close_button(search_bar, 1);
@@ -455,6 +467,9 @@ pub const ViewerWindow = struct {
             .canvas = canvas,
             .page_entry = page_entry,
             .page_total_label = page_total_label,
+            .header_search_btn = search_btn,
+            .header_menu_btn = cast(*c.GtkMenuButton, menu_btn),
+            .side_menu_btn = cast(*c.GtkMenuButton, side_menu_btn),
             .zoom_button = zoom_button,
             .floating = cast(*c.GtkWidget, floating),
             .search_bar = search_bar,
@@ -479,6 +494,7 @@ pub const ViewerWindow = struct {
         connect(dark_btn, "clicked", actionSignal(.toggle_dark_mode), self);
         connect(annot_toggle_btn, "toggled", &onAnnotToggleChanged, self);
         connect(search_btn, "clicked", &onSearchBtnClicked, self);
+        connect(side_search_btn, "clicked", &onSearchBtnClicked, self);
         connect(search_entry, "search-changed", &onSearchChanged, self);
         connect(search_entry, "activate", actionSignal(.search_next), self);
         connect(search_entry, "stop-search", &onSearchStop, self);
@@ -627,10 +643,7 @@ pub const ViewerWindow = struct {
 
         self.updateWindowTitle();
 
-        var label_buf: [64]u8 = undefined;
-        self.has_page_labels = for (0..new_doc.pageCount()) |i| {
-            if (new_doc.pageLabel(i, &label_buf) != null) break true;
-        } else false;
+        self.has_page_labels = new_doc.hasPageLabels();
         var total_buf: [32]u8 = undefined;
         const total_z = std.mem.printSentinel(&total_buf, "/ {d}", .{new_doc.pageCount()}, 0) catch "/ ?";
         c.gtk_label_set_text(self.page_total_label, total_z.ptr);
@@ -825,8 +838,7 @@ pub const ViewerWindow = struct {
         var buf: [64]u8 = undefined;
         if (self.has_page_labels) {
             // Papers' "iv (4 of 120)": the printed label to edit, the page number beside it
-            var label_buf: [64]u8 = undefined;
-            const label = if (self.doc) |d| d.pageLabel(cur, &label_buf) else null;
+            const label = if (self.doc) |d| d.pageLabel(cur) else null;
             const txt = if (label) |l|
                 std.mem.printSentinel(&buf, "{s}", .{l}, 0) catch return
             else
@@ -1679,6 +1691,11 @@ pub const ViewerWindow = struct {
             },
             .about => dialogs.showAbout(cast(*c.GtkWidget, self.window)),
             .show_shortcuts => dialogs.showShortcuts(cast(*c.GtkWidget, self.window)),
+            .open_main_menu => {
+                // Whichever main menu button shows: the sidebar's while it's open
+                const sidebar_shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;
+                c.gtk_menu_button_popup(if (sidebar_shown) self.side_menu_btn else self.header_menu_btn);
+            },
         }
     }
 
@@ -2165,7 +2182,10 @@ pub const ViewerWindow = struct {
 
     fn onSplitViewShowSidebarNotify(sv: *c.AdwOverlaySplitView, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-        self.sidebar.setVisible(c.adw_overlay_split_view_get_show_sidebar(sv) != 0);
+        const shown = c.adw_overlay_split_view_get_show_sidebar(sv) != 0;
+        self.sidebar.setVisible(shown);
+        c.gtk_widget_set_visible(self.header_search_btn, @intFromBool(!shown));
+        c.gtk_widget_set_visible(cast(*c.GtkWidget, self.header_menu_btn), @intFromBool(!shown));
     }
 
     fn onZoomCycleClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {

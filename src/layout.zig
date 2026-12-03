@@ -194,6 +194,8 @@ pub const DocumentLayout = struct {
     viewport_height: f64 = 600.0,
     /// Space left and right of the pages at Fit Width; 0 puts them edge to edge
     fit_width_padding: f64 = OUTER_PADDING,
+    /// Space between pages, and below the last one when wider than the padding
+    page_gap: f64 = PAGE_GAP,
 
     total_width: f64 = 0.0,
     total_height: f64 = 0.0,
@@ -332,7 +334,7 @@ pub const DocumentLayout = struct {
         const avail_w = @max(64.0, self.viewport_width - 2.0 * side_pad);
         const avail_h = @max(64.0, self.viewport_height - 2.0 * OUTER_PADDING);
         const is_dual = (self.layout_mode == .dual and self.page_sizes_pt.len >= 2);
-        const fit_row_w_css = if (is_dual) max_w_css * 2.0 + PAGE_GAP else max_w_css;
+        const fit_row_w_css = if (is_dual) max_w_css * 2.0 + self.page_gap else max_w_css;
 
         const zw = avail_w / fit_row_w_css;
         const zh = avail_h / max_h_css;
@@ -351,7 +353,7 @@ pub const DocumentLayout = struct {
         }
 
         const px_per_pt = self.zoom * PT_TO_CSS_PX;
-        const max_row_w = if (is_dual) (max_w_css * self.zoom * 2.0 + PAGE_GAP) else (max_w_css * self.zoom);
+        const max_row_w = if (is_dual) (max_w_css * self.zoom * 2.0 + self.page_gap) else (max_w_css * self.zoom);
         // Rounded, so a row that fits exactly doesn't scroll sideways by a rounding error
         const canvas_w = @max(self.viewport_width, @round(max_row_w + 2.0 * side_pad));
 
@@ -368,19 +370,19 @@ pub const DocumentLayout = struct {
                 const wr = @ceil(@as(f64, sz_r.width) * px_per_pt);
                 const hr = @ceil(@as(f64, sz_r.height) * px_per_pt);
                 // Rounded-up widths can overshoot an edge-to-edge row by under a pixel
-                const start_x = @max(0.0, @floor((canvas_w - (wl + PAGE_GAP + wr)) * 0.5));
+                const start_x = @max(0.0, @floor((canvas_w - (wl + self.page_gap + wr)) * 0.5));
                 self.page_rects[i] = .{ .x = start_x, .y = @floor(y), .width = wl, .height = hl };
-                self.page_rects[i + 1] = .{ .x = start_x + wl + PAGE_GAP, .y = @floor(y), .width = wr, .height = hr };
-                y += @max(hl, hr) + PAGE_GAP;
+                self.page_rects[i + 1] = .{ .x = start_x + wl + self.page_gap, .y = @floor(y), .width = wr, .height = hr };
+                y += @max(hl, hr) + self.page_gap;
             } else {
                 const start_x = @max(0.0, @floor((canvas_w - wl) * 0.5));
                 self.page_rects[i] = .{ .x = start_x, .y = @floor(y), .width = wl, .height = hl };
-                y += hl + PAGE_GAP;
+                y += hl + self.page_gap;
             }
         }
 
-        // Replace trailing PAGE_GAP with bottom OUTER_PADDING
-        const total_h = (y - PAGE_GAP) + OUTER_PADDING;
+        // The last page keeps a wide gap (room for thumbnail labels), else the padding
+        const total_h = (y - self.page_gap) + @max(OUTER_PADDING, self.page_gap);
         self.total_width = canvas_w;
         self.total_height = @max(self.viewport_height, total_h);
     }
@@ -423,10 +425,11 @@ pub const DocumentLayout = struct {
         if (n == 0) return 0;
 
         // The last page is the fallback when the center lies below every page
-        const mid_y = scroll_y + viewport_h * 0.5;
+        // A page counts until halfway through the gap below it
+        const mid_y = scroll_y + viewport_h * 0.5 - self.page_gap * 0.5;
         return std.sort.partitionPoint(PageRect, self.page_rects[0 .. n - 1], mid_y, struct {
             fn endsAbove(center_y: f64, r: PageRect) bool {
-                return r.y + r.height + PAGE_GAP * 0.5 < center_y;
+                return r.y + r.height < center_y;
             }
         }.endsAbove);
     }
