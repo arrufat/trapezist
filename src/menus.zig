@@ -1,4 +1,6 @@
-//! The primary menu and the context menus. Menu items activate `win.*` actions.
+//! The main and document menus, and the context menus. Menu items activate `win.*` actions.
+//! As in GNOME Papers and Nautilus, the main menu (in the sidebar) holds what concerns the
+//! app, and the document menu (on the page's header bar) what concerns the open document.
 
 const std = @import("std");
 const c = @import("c");
@@ -24,7 +26,7 @@ fn appendSection(root: *c.GMenu, entries: []const Entry) void {
 }
 
 /// Adds the `win.*` actions to `window`, each calling `onAction(target, name)`, and returns
-/// a main menu button.
+/// the main menu button, for the sidebar's header bar.
 pub fn primaryMenuButton(
     window: *c.AdwApplicationWindow,
     comptime T: type,
@@ -44,16 +46,27 @@ pub fn primaryMenuButton(
         ui.connect(act, "activate", &Handler.activate, target);
         c.g_action_map_add_action(map, ui.cast(*c.GAction, act));
     }
-    return mainMenuButton();
-}
 
-/// Another main menu button, e.g. for the sidebar's header bar; its items are the `win.*`
-/// actions `primaryMenuButton` added
-pub fn mainMenuButton() *c.GtkWidget {
     const root = c.g_menu_new().?;
     defer c.g_object_unref(root);
     appendSection(root, &.{
         .{ "_Open…", "win.open" },
+    });
+    appendSection(root, &.{
+        .{ "_Keyboard Shortcuts", "win.shortcuts" },
+        .{ "_About Trapezist", "win.about" },
+    });
+    const btn = menuButton(root, "open-menu-symbolic", "Main Menu (F10)");
+    c.gtk_menu_button_set_primary(ui.cast(*c.GtkMenuButton, btn), 1);
+    return btn;
+}
+
+/// The document menu button, for the page's header bar; its items are `win.*` actions
+/// `primaryMenuButton` added
+pub fn documentMenuButton() *c.GtkWidget {
+    const root = c.g_menu_new().?;
+    defer c.g_object_unref(root);
+    appendSection(root, &.{
         .{ "_Save", "win.save" },
         .{ "Save _As…", "win.save-as" },
         .{ "_Print…", "win.print" },
@@ -63,20 +76,20 @@ pub fn mainMenuButton() *c.GtkWidget {
         .{ "Dark _Reading Mode", "win.dark-mode" },
         .{ "Rotate _Clockwise", "win.rotate-cw" },
         .{ "Rotate Counter-Clockwise", "win.rotate-ccw" },
+    });
+    appendSection(root, &.{
         .{ "_Fullscreen", "win.fullscreen" },
         .{ "Toggle _Headerbar", "win.toggle-chrome" },
     });
-    appendSection(root, &.{
-        .{ "_Keyboard Shortcuts", "win.shortcuts" },
-        .{ "_About Trapezist", "win.about" },
-    });
+    return menuButton(root, "view-more-symbolic", "Document Menu");
+}
 
+fn menuButton(menu: *c.GMenu, icon: [*:0]const u8, tooltip: [*:0]const u8) *c.GtkWidget {
     const btn = c.gtk_menu_button_new();
     const mb = ui.cast(*c.GtkMenuButton, btn);
-    c.gtk_menu_button_set_icon_name(mb, "open-menu-symbolic");
-    c.gtk_menu_button_set_primary(mb, 1);
-    c.gtk_menu_button_set_menu_model(mb, ui.cast(*c.GMenuModel, root));
-    c.gtk_widget_set_tooltip_text(btn, "Main Menu (F10)");
+    c.gtk_menu_button_set_icon_name(mb, icon);
+    c.gtk_menu_button_set_menu_model(mb, ui.cast(*c.GMenuModel, menu));
+    c.gtk_widget_set_tooltip_text(btn, tooltip);
     return btn;
 }
 

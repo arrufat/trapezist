@@ -189,10 +189,8 @@ pub const ViewerWindow = struct {
     canvas: *c.GtkWidget,
     page_entry: *c.GtkEntry,
     page_total_label: *c.GtkLabel,
-    /// The page header's search and main menu buttons, hidden while the sidebar shows its own
-    header_search_btn: *c.GtkWidget,
-    header_menu_btn: *c.GtkMenuButton,
-    side_menu_btn: *c.GtkMenuButton,
+    /// In the sidebar's header
+    main_menu_btn: *c.GtkMenuButton,
     /// The PDF labels its pages ("iv", "A-3") other than by their numbers
     has_page_labels: bool = false,
     /// The header shows the PDF's own title, with the file name below it
@@ -329,13 +327,10 @@ pub const ViewerWindow = struct {
         c.gtk_box_append(page_box, cast(*c.GtkWidget, page_total_label));
         c.adw_header_bar_pack_start(header_bar, cast(*c.GtkWidget, page_box));
 
-        // Right header controls: Primary Menu (rightmost per GNOME HIG), Search, Dark Mode
-        const menu_btn = menus.primaryMenuButton(win, ViewerWindow, self, onMenuAction);
-        c.adw_header_bar_pack_end(header_bar, menu_btn);
-
-        const search_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("system-search-symbolic");
-        c.gtk_widget_set_tooltip_text(search_btn, "Search Document (/ or Ctrl+F)");
-        c.adw_header_bar_pack_end(header_bar, search_btn);
+        // Right header controls: the document menu (rightmost) and Dark Mode. The main menu,
+        // for the app, and search are in the sidebar, as in Papers and Nautilus; Ctrl+F and /
+        // open it to search.
+        c.adw_header_bar_pack_end(header_bar, menus.documentMenuButton());
 
         const dark_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("weather-clear-night-symbolic");
         c.gtk_widget_set_tooltip_text(dark_btn, "Toggle Dark Reading Mode (i)");
@@ -343,11 +338,8 @@ pub const ViewerWindow = struct {
 
         c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
 
-        // The sidebar's header has the main menu too, as in Papers: the page's header shows
-        // its menu and search button only while the sidebar is hidden. Search itself lives in
-        // the sidebar, which lists the matches.
-        const side_menu_btn = menus.mainMenuButton();
-        c.adw_header_bar_pack_end(sidebar.header, side_menu_btn);
+        const main_menu_btn = menus.primaryMenuButton(win, ViewerWindow, self, onMenuAction);
+        c.adw_header_bar_pack_end(sidebar.header, main_menu_btn);
         const search_entry = sidebar.search_entry;
 
         // Narrow windows drop the controls the menu and keys also offer, so everything fits
@@ -437,9 +429,7 @@ pub const ViewerWindow = struct {
             .canvas = canvas,
             .page_entry = page_entry,
             .page_total_label = page_total_label,
-            .header_search_btn = search_btn,
-            .header_menu_btn = cast(*c.GtkMenuButton, menu_btn),
-            .side_menu_btn = cast(*c.GtkMenuButton, side_menu_btn),
+            .main_menu_btn = cast(*c.GtkMenuButton, main_menu_btn),
             .zoom_button = zoom_button,
             .floating = cast(*c.GtkWidget, floating),
             .search_entry = search_entry,
@@ -463,7 +453,6 @@ pub const ViewerWindow = struct {
         connect(zoom_button, "clicked", &onZoomCycleClicked, self);
         connect(dark_btn, "clicked", actionSignal(.toggle_dark_mode), self);
         connect(annot_toggle_btn, "toggled", &onAnnotToggleChanged, self);
-        connect(search_btn, "clicked", &onSearchBtnClicked, self);
         connect(sidebar.search_toggle, "toggled", &onSearchToggled, self);
         connect(search_entry, "search-changed", &onSearchChanged, self);
         connect(search_entry, "activate", actionSignal(.search_next), self);
@@ -1679,9 +1668,10 @@ pub const ViewerWindow = struct {
             .about => dialogs.showAbout(cast(*c.GtkWidget, self.window)),
             .show_shortcuts => dialogs.showShortcuts(cast(*c.GtkWidget, self.window)),
             .open_main_menu => {
-                // Whichever main menu button shows: the sidebar's while it's open
-                const sidebar_shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;
-                c.gtk_menu_button_popup(if (sidebar_shown) self.side_menu_btn else self.header_menu_btn);
+                // The main menu lives in the sidebar's header: bring the sidebar out first,
+                // and open the menu once its button is on screen
+                c.adw_overlay_split_view_set_show_sidebar(self.split_view, 1);
+                _ = c.gtk_widget_add_tick_callback(cast(*c.GtkWidget, self.main_menu_btn), &popupMenuWhenShown, null, null);
             },
         }
     }
@@ -2171,8 +2161,12 @@ pub const ViewerWindow = struct {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         const shown = c.adw_overlay_split_view_get_show_sidebar(sv) != 0;
         self.sidebar.setVisible(shown);
-        c.gtk_widget_set_visible(self.header_search_btn, @intFromBool(!shown));
-        c.gtk_widget_set_visible(cast(*c.GtkWidget, self.header_menu_btn), @intFromBool(!shown));
+    }
+
+    fn popupMenuWhenShown(widget: [*c]c.GtkWidget, _: ?*c.GdkFrameClock, _: ?*anyopaque) callconv(.c) c.gboolean {
+        if (c.gtk_widget_get_mapped(widget) == 0 or c.gtk_widget_get_width(widget) == 0) return 1; // G_SOURCE_CONTINUE
+        c.gtk_menu_button_popup(cast(*c.GtkMenuButton, widget));
+        return 0; // G_SOURCE_REMOVE
     }
 
     fn onZoomCycleClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
@@ -2523,11 +2517,6 @@ pub const ViewerWindow = struct {
             return 1;
         }
         return 0;
-    }
-
-    fn onSearchBtnClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-        self.enterSearch();
     }
 
     fn onSearchToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
