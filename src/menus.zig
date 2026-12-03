@@ -13,7 +13,7 @@ const action_names = [_][*:0]const u8{
     "copy-context-link", "zoom-in",         "zoom-out",     "fit-width",
     "fit-page",          "zoom-reset",      "dual-page",    "dark-mode",
     "rotate-cw",         "rotate-ccw",      "fullscreen",   "toggle-chrome",
-    "about",
+    "shortcuts",         "about",
 };
 
 fn appendSection(root: *c.GMenu, entries: []const Entry) void {
@@ -61,7 +61,10 @@ pub fn primaryMenuButton(
         .{ "_Fullscreen", "win.fullscreen" },
         .{ "Toggle _Headerbar", "win.toggle-chrome" },
     });
-    appendSection(root, &.{.{ "_About Trapezist", "win.about" }});
+    appendSection(root, &.{
+        .{ "_Keyboard Shortcuts", "win.shortcuts" },
+        .{ "_About Trapezist", "win.about" },
+    });
 
     const btn = c.gtk_menu_button_new();
     const mb = ui.cast(*c.GtkMenuButton, btn);

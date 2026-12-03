@@ -332,3 +332,78 @@ pub fn setupAdaptiveSidebar(window: *c.AdwApplicationWindow, split_view: *c.AdwO
     c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, split_view), "collapsed", &collapsed);
     c.adw_application_window_add_breakpoint(window, bp);
 }
+
+const Shortcut = struct {
+    title: [*:0]const u8,
+    /// gtk_accelerator_parse() format; alternatives separated by spaces
+    accel: [*:0]const u8,
+    subtitle: ?[*:0]const u8 = null,
+};
+
+const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
+    .{ "Document", &.{
+        .{ .title = "Open", .accel = "<Control>o" },
+        .{ .title = "Save", .accel = "<Control>s" },
+        .{ .title = "Save As", .accel = "<Control><Shift>s" },
+        .{ .title = "Print", .accel = "<Control>p" },
+        .{ .title = "Quit", .accel = "<Control>q <Control>w q" },
+        .{ .title = "Keyboard Shortcuts", .accel = "<Control>question" },
+    } },
+    .{ "Navigation", &.{
+        .{ .title = "Scroll", .accel = "Up Down Left Right", .subtitle = "Or h, j, k and l" },
+        .{ .title = "Half a Page Down", .accel = "d" },
+        .{ .title = "Half a Page Up", .accel = "u" },
+        .{ .title = "Screen Down", .accel = "Page_Down space f" },
+        .{ .title = "Screen Up", .accel = "Page_Up <Shift>space b" },
+        .{ .title = "Next Page", .accel = "n" },
+        .{ .title = "Previous Page", .accel = "p" },
+        .{ .title = "First Page", .accel = "Home g" },
+        .{ .title = "Last Page", .accel = "End <Shift>g" },
+        .{ .title = "Go to Page", .accel = "<Control>l" },
+        .{ .title = "Back", .accel = "<Alt>Left bracketleft" },
+        .{ .title = "Forward", .accel = "<Alt>Right bracketright" },
+    } },
+    .{ "Search", &.{
+        .{ .title = "Find", .accel = "<Control>f slash" },
+        .{ .title = "Next Match", .accel = "<Control>g F3" },
+        .{ .title = "Previous Match", .accel = "<Control><Shift>g <Shift>F3 <Shift>n" },
+    } },
+    .{ "View", &.{
+        .{ .title = "Zoom In", .accel = "<Control>plus plus" },
+        .{ .title = "Zoom Out", .accel = "<Control>minus minus" },
+        .{ .title = "Actual Size", .accel = "<Control>0 0" },
+        .{ .title = "Fit Width", .accel = "w s" },
+        .{ .title = "Fit Page", .accel = "a" },
+        .{ .title = "Dual-Page View", .accel = "<Control>d <Shift>d" },
+        .{ .title = "Dark Reading Mode", .accel = "i" },
+        .{ .title = "Rotate Clockwise", .accel = "r" },
+        .{ .title = "Rotate Counter-Clockwise", .accel = "<Shift>r" },
+        .{ .title = "Sidebar", .accel = "<Control>b Tab" },
+        .{ .title = "Headerbar", .accel = "<Control>h" },
+        .{ .title = "Fullscreen", .accel = "F11" },
+    } },
+    .{ "Annotations", &.{
+        .{ .title = "Annotation Toolbar", .accel = "e" },
+        .{ .title = "Undo", .accel = "<Control>z" },
+        .{ .title = "Redo", .accel = "<Control><Shift>z <Control>y" },
+        .{ .title = "Copy Selected Text", .accel = "<Control>c" },
+        .{ .title = "Move Selected Annotation", .accel = "Up Down Left Right", .subtitle = "Shift: faster; Ctrl or Alt: by a pixel" },
+        .{ .title = "Edit Selected Text", .accel = "Return" },
+        .{ .title = "Delete Selected Annotation", .accel = "Delete BackSpace" },
+        .{ .title = "Finish Typing or Drawing", .accel = "Escape <Control>Return" },
+    } },
+};
+
+pub fn showShortcuts(parent: *c.GtkWidget) void {
+    const dialog = c.adw_shortcuts_dialog_new();
+    for (shortcut_sections) |sec| {
+        const section = c.adw_shortcuts_section_new(sec[0]);
+        for (sec[1]) |s| {
+            const item = c.adw_shortcuts_item_new(s.title, s.accel);
+            if (s.subtitle) |sub| c.adw_shortcuts_item_set_subtitle(item, sub);
+            c.adw_shortcuts_section_add(section, item);
+        }
+        c.adw_shortcuts_dialog_add(ui.cast(*c.AdwShortcutsDialog, dialog), section);
+    }
+    present(dialog, parent);
+}

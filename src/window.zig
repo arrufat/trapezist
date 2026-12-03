@@ -69,6 +69,7 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "delete-annot", .delete_annot },
     .{ "open-context-link", .open_context_link },
     .{ "copy-context-link", .copy_context_link },
+    .{ "shortcuts", .show_shortcuts },
     .{ "about", .about },
 });
 
@@ -1582,6 +1583,7 @@ pub const ViewerWindow = struct {
                 self.showToast("Link copied to clipboard");
             },
             .about => dialogs.showAbout(cast(*c.GtkWidget, self.window)),
+            .show_shortcuts => dialogs.showShortcuts(cast(*c.GtkWidget, self.window)),
         }
     }
 

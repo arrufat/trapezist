@@ -23,6 +23,7 @@ pub const Key = struct {
     pub const plus: u32 = 0x002b;
     pub const minus: u32 = 0x002d;
     pub const slash: u32 = 0x002f;
+    pub const question: u32 = 0x003f;
     pub const @"0": u32 = 0x0030;
     pub const equal: u32 = 0x003d;
     pub const bracketleft: u32 = 0x005b;
@@ -109,6 +110,7 @@ pub const Action = enum {
     history_back,
     history_forward,
     quit,
+    show_shortcuts,
     // Menu-only actions (no key binding)
     highlight_selection,
     clear_selection,
@@ -151,6 +153,9 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
             Key.h => .toggle_chrome,
             Key.b => .toggle_sidebar,
             Key.q, Key.w => .quit,
+            // Ctrl+?, which some layouts report as Ctrl+Shift+/
+            Key.question => .show_shortcuts,
+            Key.slash => if (shift) .show_shortcuts else .none,
             Key.plus, Key.equal, Key.KP_Add => .zoom_in,
             Key.minus, Key.KP_Subtract => .zoom_out,
             Key.@"0", Key.KP_0 => .zoom_reset,
@@ -197,6 +202,8 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
 // ---------------- Unit Tests ----------------
 
 test "keymap vim and desktop bindings" {
+    try std.testing.expectEqual(Action.show_shortcuts, mapKey(Key.question, Mod.CONTROL | Mod.SHIFT));
+    try std.testing.expectEqual(Action.show_shortcuts, mapKey(Key.slash, Mod.CONTROL | Mod.SHIFT));
     try std.testing.expectEqual(Action.scroll_down, mapKey(Key.j, 0));
     try std.testing.expectEqual(Action.scroll_up, mapKey(Key.Up, 0));
     try std.testing.expectEqual(Action.page_down, mapKey(Key.space, 0));
