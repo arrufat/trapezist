@@ -47,6 +47,30 @@ pub const PointPt = extern struct {
     y: f32,
 };
 
+/// Rectangle in unrotated PDF page points (two opposite corners).
+pub const RectPt = extern struct {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+
+    pub fn contains(self: RectPt, x_pt: f32, y_pt: f32, pad: f32) bool {
+        return x_pt >= self.x0 - pad and x_pt <= self.x1 + pad and y_pt >= self.y0 - pad and y_pt <= self.y1 + pad;
+    }
+
+    pub fn offset(self: RectPt, dx: f32, dy: f32) RectPt {
+        return .{ .x0 = self.x0 + dx, .y0 = self.y0 + dy, .x1 = self.x1 + dx, .y1 = self.y1 + dy };
+    }
+};
+
+/// Axis-aligned rectangle in view space: rotated page points relative to the page's top-left.
+pub const ViewRect = struct {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+};
+
 pub const HitResult = struct {
     page_index: usize,
     x_pt: f32,
@@ -267,16 +291,40 @@ pub const DocumentLayout = struct {
 
     /// Scroll position to bring the top of `page_index` into view.
     pub fn pageTopScrollY(self: *const DocumentLayout, page_index: usize) f64 {
-        return self.pagePointScrollY(page_index, 0.0);
+        return self.viewYScrollY(page_index, 0.0);
     }
 
-    /// Scroll position to bring a specific vertical offset `y_pt` (in PDF points)
-    /// on `page_index` near the top of the viewport.
+    /// Scroll position to bring an unrotated y-only destination `y_pt` (link target,
+    /// outline entry) near the top of the viewport. On 90°/270° rotations that line
+    /// runs vertically on screen, so the page top is used.
     pub fn pagePointScrollY(self: *const DocumentLayout, page_index: usize, y_pt: f32) f64 {
+        const view_y: f32 = switch (self.rotation_deg) {
+            90, 270 => 0.0,
+            180 => if (page_index < self.page_sizes_pt.len) self.page_sizes_pt[page_index].height - y_pt else y_pt,
+            else => y_pt,
+        };
+        return self.viewYScrollY(page_index, view_y);
+    }
+
+    /// Scroll position to bring view-space offset `view_y_pt` (rotated page points
+    /// from the page top) near the top of the viewport.
+    pub fn viewYScrollY(self: *const DocumentLayout, page_index: usize, view_y_pt: f32) f64 {
         if (self.page_rects.len == 0) return 0.0;
         const idx = @min(page_index, self.page_rects.len - 1);
-        const offset_css = @as(f64, @max(0.0, y_pt)) * self.zoom * PT_TO_CSS_PX;
+        const offset_css = @as(f64, @max(0.0, view_y_pt)) * self.zoom * PT_TO_CSS_PX;
         return @max(0.0, self.page_rects[idx].y + offset_css - OUTER_PADDING * 0.5);
+    }
+
+    /// Axis-aligned view-space rectangle covering an unrotated page-space rectangle.
+    pub fn pageRectToView(self: *const DocumentLayout, page_index: usize, r: RectPt) ViewRect {
+        const p0 = self.pagePtToViewPt(page_index, r.x0, r.y0);
+        const p1 = self.pagePtToViewPt(page_index, r.x1, r.y1);
+        return .{
+            .x = @min(p0.x, p1.x),
+            .y = @min(p0.y, p1.y),
+            .w = @abs(p1.x - p0.x),
+            .h = @abs(p1.y - p0.y),
+        };
     }
 
     /// Convert a view-space point (relative to top-left of the rendered/rotated page, in points)
@@ -482,6 +530,30 @@ test "dual page layout pairs pages side by side and hitTests both" {
     try std.testing.expectEqual(@as(usize, 0), h0.page_index);
     const h1 = layout.hitTest(layout.page_rects[1].x + 10, layout.page_rects[1].y + 10).?;
     try std.testing.expectEqual(@as(usize, 1), h1.page_index);
+}
+
+test "pageRectToView and pagePointScrollY follow rotation" {
+    var layout = DocumentLayout.init(std.testing.allocator);
+    defer layout.deinit();
+
+    const pages = [_]PageSizePt{.{ .width = 600, .height = 800 }};
+    try layout.setPages(&pages);
+    layout.setViewport(1000, 1000);
+    const r = RectPt{ .x0 = 100, .y0 = 50, .x1 = 200, .y1 = 70 };
+
+    layout.rotateBy(0);
+    var v = layout.pageRectToView(0, r);
+    try std.testing.expectEqual(ViewRect{ .x = 100, .y = 50, .w = 100, .h = 20 }, v);
+
+    layout.rotateBy(90);
+    v = layout.pageRectToView(0, r);
+    try std.testing.expectEqual(ViewRect{ .x = 730, .y = 100, .w = 20, .h = 100 }, v);
+    try std.testing.expectEqual(layout.pageTopScrollY(0), layout.pagePointScrollY(0, 50));
+
+    layout.rotateBy(90);
+    v = layout.pageRectToView(0, r);
+    try std.testing.expectEqual(ViewRect{ .x = 400, .y = 730, .w = 100, .h = 20 }, v);
+    try std.testing.expectEqual(layout.viewYScrollY(0, 750), layout.pagePointScrollY(0, 50));
 }
 
 test "viewPtToPagePt and pagePtToViewPt round-trip across all rotations" {

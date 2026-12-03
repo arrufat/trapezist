@@ -858,7 +858,7 @@ pub const ViewerWindow = struct {
         const hit = self.hitTestViewport(vx, vy) orelse return null;
         const links = doc.getPageLinks(hit.page_index);
         for (links) |lnk| {
-            if (lnk.contains(hit.x_pt, hit.y_pt)) return lnk;
+            if (lnk.rect.contains(hit.x_pt, hit.y_pt, 0.0)) return lnk;
         }
         return null;
     }
@@ -1254,7 +1254,7 @@ pub const ViewerWindow = struct {
         self.current_match = target_idx;
         const m = self.search_matches[target_idx];
         // Center the match vertically in the viewport
-        const y_top = self.layout.pagePointScrollY(m.page_index, m.y0);
+        const y_top = self.layout.viewYScrollY(m.page_index, self.layout.pageRectToView(m.page_index, m.rect).y);
         const scroll_y = @max(0.0, y_top - self.layout.viewport_height * 0.35);
         const scroll = self.scrollPos();
         const sx = scroll.x;
@@ -1492,6 +1492,19 @@ pub const ViewerWindow = struct {
         }
     }
 
+    /// Screen rectangle for unrotated page rect `r` on page `page` drawn with its top-left at
+    /// `(origin_x, origin_y)`; each side is at least `min_size_pt` points.
+    fn pageRectToScreen(self: *const ViewerWindow, page: usize, origin_x: f32, origin_y: f32, r: SelectionRect, min_size_pt: f32) Layout.ViewRect {
+        const v = self.layout.pageRectToView(page, r);
+        const scale = self.layout.zoom * Layout.PT_TO_CSS_PX;
+        return .{
+            .x = origin_x + @as(f32, @floatCast(@as(f64, v.x) * scale)),
+            .y = origin_y + @as(f32, @floatCast(@as(f64, v.y) * scale)),
+            .w = @floatCast(@as(f64, @max(min_size_pt, v.w)) * scale),
+            .h = @floatCast(@as(f64, @max(min_size_pt, v.h)) * scale),
+        };
+    }
+
     fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: ?*anyopaque, width: c_int, height: c_int) callconv(.c) void {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         const w: f32 = @floatFromInt(width);
@@ -1576,35 +1589,22 @@ pub const ViewerWindow = struct {
 
             // Draw search match highlights on this page (O(matches on page))
             while (match_cursor < self.search_matches.len and self.search_matches[match_cursor].page_index == p) : (match_cursor += 1) {
-                const m = self.search_matches[match_cursor];
-                const hx: f32 = rx + @as(f32, @floatCast(@as(f64, m.x0) * px_per_pt));
-                const hy: f32 = ry + @as(f32, @floatCast(@as(f64, m.y0) * px_per_pt));
-                const hw: f32 = @floatCast(@as(f64, @max(2.0, m.x1 - m.x0)) * px_per_pt);
-                const hh: f32 = @floatCast(@as(f64, @max(2.0, m.y1 - m.y0)) * px_per_pt);
+                const hr = self.pageRectToScreen(p, rx, ry, self.search_matches[match_cursor].rect, 2.0);
                 if (self.current_match != null and self.current_match.? == match_cursor) {
-                    c.tpz_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 1.0, 0.48, 0.0, 0.55);
+                    c.tpz_snapshot_draw_rect(snapshot, hr.x, hr.y, hr.w, hr.h, 1.0, 0.48, 0.0, 0.55);
                 } else {
-                    c.tpz_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 1.0, 0.85, 0.0, 0.35);
+                    c.tpz_snapshot_draw_rect(snapshot, hr.x, hr.y, hr.w, hr.h, 1.0, 0.85, 0.0, 0.35);
                 }
             }
 
             // Draw text selection / highlight drag preview on this page
             if (self.sel_page != null and self.sel_page.? == p and self.sel_rects.len > 0) {
                 for (self.sel_rects) |r| {
-                    const p0 = self.layout.pagePtToViewPt(p, r.x0, r.y0);
-                    const p1 = self.layout.pagePtToViewPt(p, r.x1, r.y1);
-                    const vx0 = @min(p0.x, p1.x);
-                    const vy0 = @min(p0.y, p1.y);
-                    const vx1 = @max(p0.x, p1.x);
-                    const vy1 = @max(p0.y, p1.y);
-                    const hx: f32 = rx + @as(f32, @floatCast(@as(f64, vx0) * px_per_pt));
-                    const hy: f32 = ry + @as(f32, @floatCast(@as(f64, vy0) * px_per_pt));
-                    const hw: f32 = @floatCast(@as(f64, @max(1.0, vx1 - vx0)) * px_per_pt);
-                    const hh: f32 = @floatCast(@as(f64, @max(1.0, vy1 - vy0)) * px_per_pt);
+                    const hr = self.pageRectToScreen(p, rx, ry, r, 1.0);
                     if (self.annot_tool == .highlight) {
-                        c.tpz_snapshot_draw_rect(snapshot, hx, hy, hw, hh, self.highlight_color[0], self.highlight_color[1], self.highlight_color[2], 0.45);
+                        c.tpz_snapshot_draw_rect(snapshot, hr.x, hr.y, hr.w, hr.h, self.highlight_color[0], self.highlight_color[1], self.highlight_color[2], 0.45);
                     } else {
-                        c.tpz_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 0.21, 0.52, 0.89, 0.35);
+                        c.tpz_snapshot_draw_rect(snapshot, hr.x, hr.y, hr.w, hr.h, 0.21, 0.52, 0.89, 0.35);
                     }
                 }
             }
@@ -1628,14 +1628,8 @@ pub const ViewerWindow = struct {
             // Draw drag-to-move outline preview for an existing FreeText / Ink annotation
             if (self.annot_drag) |drag| draw_drag: {
                 if (!drag.active or drag.page_index != p) break :draw_drag;
-                const r = drag.orig_rect;
-                const p0 = self.layout.pagePtToViewPt(p, r.x0 + drag.dx_pt, r.y0 + drag.dy_pt);
-                const p1 = self.layout.pagePtToViewPt(p, r.x1 + drag.dx_pt, r.y1 + drag.dy_pt);
-                const bx: f32 = rx + @as(f32, @floatCast(@as(f64, @min(p0.x, p1.x)) * px_per_pt));
-                const by: f32 = ry + @as(f32, @floatCast(@as(f64, @min(p0.y, p1.y)) * px_per_pt));
-                const bw: f32 = @floatCast(@as(f64, @max(6.0, @abs(p1.x - p0.x))) * px_per_pt);
-                const bh: f32 = @floatCast(@as(f64, @max(6.0, @abs(p1.y - p0.y))) * px_per_pt);
-                c.tpz_snapshot_draw_border(snapshot, bx, by, bw, bh, 2.0, 0.21, 0.52, 0.89, 0.9);
+                const br = self.pageRectToScreen(p, rx, ry, drag.orig_rect.offset(drag.dx_pt, drag.dy_pt), 6.0);
+                c.tpz_snapshot_draw_border(snapshot, br.x, br.y, br.w, br.h, 2.0, 0.21, 0.52, 0.89, 0.9);
             }
         }
     }

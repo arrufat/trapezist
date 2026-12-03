@@ -37,43 +37,24 @@ pub const LinkTarget = union(enum) {
     external: [:0]u8,
 };
 
-pub const PageLink = struct {
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-    target: LinkTarget,
+pub const SelectionRect = layout.RectPt;
 
-    pub fn contains(self: PageLink, x_pt: f32, y_pt: f32) bool {
-        return x_pt >= self.x0 and x_pt <= self.x1 and y_pt >= self.y0 and y_pt <= self.y1;
-    }
+fn rectFromC(r: mc.TpzRect) SelectionRect {
+    return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
+}
+
+fn rectToC(r: SelectionRect) mc.TpzRect {
+    return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
+}
+
+pub const PageLink = struct {
+    rect: SelectionRect,
+    target: LinkTarget,
 };
 
 pub const SearchMatch = struct {
     page_index: usize,
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-};
-
-pub const SelectionRect = extern struct {
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-
-    pub fn contains(self: SelectionRect, x_pt: f32, y_pt: f32, pad: f32) bool {
-        return x_pt >= self.x0 - pad and x_pt <= self.x1 + pad and y_pt >= self.y0 - pad and y_pt <= self.y1 + pad;
-    }
-
-    fn fromC(r: mc.TpzRect) SelectionRect {
-        return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
-    }
-
-    fn toC(self: SelectionRect) mc.TpzRect {
-        return .{ .x0 = self.x0, .y0 = self.y0, .x1 = self.x1, .y1 = self.y1 };
-    }
+    rect: SelectionRect,
 };
 
 comptime {
@@ -309,20 +290,14 @@ pub const Document = struct {
                 if (raw.uri == null) continue;
                 const dup = self.allocator.dupeSentinel(u8, std.mem.span(raw.uri), 0) catch continue;
                 links.append(self.allocator, .{
-                    .x0 = raw.x0,
-                    .y0 = raw.y0,
-                    .x1 = raw.x1,
-                    .y1 = raw.y1,
+                    .rect = .{ .x0 = raw.x0, .y0 = raw.y0, .x1 = raw.x1, .y1 = raw.y1 },
                     .target = .{ .external = dup },
                 }) catch {
                     self.allocator.free(dup);
                 };
             } else if (raw.target_page >= 0) {
                 links.append(self.allocator, .{
-                    .x0 = raw.x0,
-                    .y0 = raw.y0,
-                    .x1 = raw.x1,
-                    .y1 = raw.y1,
+                    .rect = .{ .x0 = raw.x0, .y0 = raw.y0, .x1 = raw.x1, .y1 = raw.y1 },
                     .target = .{ .internal = .{
                         .page = @intCast(raw.target_page),
                         .y_pt = raw.target_y_pt,
@@ -356,14 +331,7 @@ pub const Document = struct {
 
             if (c_rects.count == 0 or c_rects.items == null) continue;
             for (0..c_rects.count) |i| {
-                const r = c_rects.items[i];
-                try matches.append(allocator, .{
-                    .page_index = page_idx,
-                    .x0 = r.x0,
-                    .y0 = r.y0,
-                    .x1 = r.x1,
-                    .y1 = r.y1,
-                });
+                try matches.append(allocator, .{ .page_index = page_idx, .rect = rectFromC(c_rects.items[i]) });
             }
         }
 
@@ -533,7 +501,7 @@ pub const Document = struct {
                 .annot_type = atype,
                 .widget_type = wtype,
                 .is_readonly = raw.is_readonly != 0,
-                .rect = .fromC(raw.rect),
+                .rect = rectFromC(raw.rect),
                 .color = raw.color,
                 .font_size = raw.font_size,
                 .font_name = @bitCast(raw.font_name),
@@ -585,7 +553,7 @@ pub const Document = struct {
             self.root_ctx,
             self.doc,
             @intCast(page_index),
-            rect.toC(),
+            rectToC(rect),
             text_z.ptr,
             font_name_z.ptr,
             font_size,
@@ -615,7 +583,7 @@ pub const Document = struct {
             self.doc,
             @intCast(page_index),
             obj_num,
-            rect.toC(),
+            rectToC(rect),
             text_z.ptr,
             font_name_z.ptr,
             font_size,
