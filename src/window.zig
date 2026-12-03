@@ -26,6 +26,8 @@ const inline_text = @import("inline_text.zig");
 const keymap = @import("keymap.zig");
 const ui = @import("gtk_util.zig");
 const draw = @import("draw.zig");
+const dialogs = @import("dialogs.zig");
+const menus = @import("menus.zig");
 const cast = ui.cast;
 const connect = ui.connect;
 
@@ -190,7 +192,7 @@ pub const ViewerWindow = struct {
     current_path: ?[:0]u8 = null,
     current_password: ?[:0]u8 = null,
     pending_pw_path: ?[:0]u8 = null,
-    file_monitor: ?*anyopaque = null,
+    file_monitor: ?*dialogs.FileMonitor = null,
     layout: DocumentLayout,
     cache: ui.TextureCache,
     history: JumpHistory,
@@ -266,7 +268,7 @@ pub const ViewerWindow = struct {
         const toast_overlay: *c.AdwToastOverlay = cast(*c.AdwToastOverlay, c.adw_toast_overlay_new());
         const split_view: *c.AdwOverlaySplitView = cast(*c.AdwOverlaySplitView, c.adw_overlay_split_view_new());
         c.adw_overlay_split_view_set_show_sidebar(split_view, 0);
-        c.tpz_setup_adaptive_sidebar(win, split_view);
+        dialogs.setupAdaptiveSidebar(win, split_view);
 
         // Sidebar (Outline TOC + lazy GPU Thumbnails + Annotations)
         const sidebar = try Sidebar.create(allocator, &onSidebarJump, &onSidebarAnnotContext, self);
@@ -303,7 +305,7 @@ pub const ViewerWindow = struct {
         c.adw_header_bar_pack_start(header_bar, cast(*c.GtkWidget, page_box));
 
         // Right header controls: Primary Menu (rightmost per GNOME HIG), Search, Dark Mode, Zoom
-        const menu_btn: *c.GtkWidget = cast(*c.GtkWidget, c.tpz_primary_menu_button_new(win, &onMenuAction, self).?);
+        const menu_btn = menus.primaryMenuButton(win, ViewerWindow, self, onMenuAction);
         c.adw_header_bar_pack_end(header_bar, menu_btn);
 
         const search_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("system-search-symbolic");
@@ -562,7 +564,7 @@ pub const ViewerWindow = struct {
                         "Incorrect password. Please try again."
                     else
                         "This PDF is encrypted. Enter the password to unlock it.";
-                    c.tpz_prompt_password(cast(*c.GtkWidget, self.window), body, &onPasswordSubmitted, self);
+                    dialogs.promptPassword(cast(*c.GtkWidget, self.window), body, ViewerWindow, self, onPasswordSubmitted);
                 } else |_| {}
                 return;
             }
@@ -632,8 +634,8 @@ pub const ViewerWindow = struct {
 
     /// Watch `path` for external changes (auto-reload), replacing any previous watch.
     fn watchFile(self: *ViewerWindow, path: ?[:0]const u8) void {
-        if (self.file_monitor) |fm| c.tpz_file_monitor_free(fm);
-        self.file_monitor = if (path) |p| c.tpz_file_monitor_new(p.ptr, &onFileChangedOnDisk, self) else null;
+        if (self.file_monitor) |fm| fm.destroy();
+        self.file_monitor = if (path) |p| dialogs.FileMonitor.create(p.ptr, &onFileChangedOnDisk, self) else null;
     }
 
     fn closeDocument(self: *ViewerWindow, update_ui: bool) void {
@@ -1364,7 +1366,7 @@ pub const ViewerWindow = struct {
             std.mem.printSentinel(&name_buf, "{s}", .{std.Io.Dir.path.basename(p)}, 0) catch "document.pdf"
         else
             "document.pdf";
-        c.tpz_show_save_dialog(cast(*c.GtkWindow, self.window), name_z.ptr, &onSaveAsDialogChosen, self);
+        dialogs.showSaveDialog(cast(*c.GtkWindow, self.window), name_z.ptr, ViewerWindow, self, onSaveAsDialogChosen);
     }
 
     fn copySelectionToClipboard(self: *ViewerWindow) void {
@@ -1598,7 +1600,7 @@ pub const ViewerWindow = struct {
                 ui.setClipboardText(self.canvas, uri.ptr);
                 self.showToast("Link copied to clipboard");
             },
-            .about => c.tpz_show_about_dialog(cast(*c.GtkWidget, self.window)),
+            .about => dialogs.showAbout(cast(*c.GtkWidget, self.window)),
         }
     }
 
@@ -1638,7 +1640,7 @@ pub const ViewerWindow = struct {
     }
 
     fn showOpenDialog(self: *ViewerWindow) void {
-        const dialog: *c.GtkFileDialog = @ptrCast(c.tpz_pdf_file_dialog_new("Open PDF Document"));
+        const dialog = dialogs.pdfFileDialog("Open PDF Document");
         c.gtk_file_dialog_open(dialog, cast(*c.GtkWindow, self.window), null, &onFileDialogFinished, self);
         c.g_object_unref(dialog);
     }
@@ -2130,10 +2132,7 @@ pub const ViewerWindow = struct {
         }
     }
 
-    fn onMenuAction(userdata: ?*anyopaque, name_ptr: [*c]const u8) callconv(.c) void {
-        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-        if (name_ptr == null) return;
-        const name = std.mem.span(name_ptr);
+    fn onMenuAction(self: *ViewerWindow, name: []const u8) void {
         if (menu_action_map.get(name)) |act| self.executeAction(act);
     }
 
@@ -2324,16 +2323,14 @@ pub const ViewerWindow = struct {
 
     fn beginFieldEdit(self: *ViewerWindow, field: Document.AnnotRef, vx: f64, vy: f64, initial_text: [*:0]const u8) void {
         self.pending_field_edit = field;
-        c.tpz_show_text_annot_popover(self.canvas, vx, vy, "Edit Form Field", initial_text, &onFieldEditApply, self);
+        dialogs.showTextPopover(self.canvas, vx, vy, "Edit Form Field", initial_text, ViewerWindow, self, onFieldEditApply);
     }
 
-    fn onFieldEditApply(userdata: ?*anyopaque, text_ptr: [*c]const u8) callconv(.c) void {
-        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    fn onFieldEditApply(self: *ViewerWindow, text: [:0]const u8) void {
         const field = self.pending_field_edit orelse return;
         self.pending_field_edit = null;
         const doc = self.doc orelse return;
 
-        const text: [:0]const u8 = if (text_ptr != null) std.mem.span(text_ptr) else "";
         var err_buf: [256]u8 = @splat(0);
         doc.setTextWidgetValue(field.page_index, field.obj_num, text, &err_buf) catch {
             self.showErrorToast(&err_buf, "Failed to update form field");
@@ -2359,11 +2356,8 @@ pub const ViewerWindow = struct {
         }, if (a.contents) |s| s else "");
     }
 
-    fn onSaveAsDialogChosen(userdata: ?*anyopaque, path_ptr: [*c]const u8) callconv(.c) void {
-        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    fn onSaveAsDialogChosen(self: *ViewerWindow, dest: [:0]const u8) void {
         const doc = self.doc orelse return;
-        if (path_ptr == null) return;
-        const dest = std.mem.span(path_ptr);
         if (dest.len == 0) return;
 
         self.watchFile(null);
@@ -2388,20 +2382,18 @@ pub const ViewerWindow = struct {
         self.showToast("Saved PDF");
     }
 
-    fn onUnsavedCloseChoice(userdata: ?*anyopaque, choice: c_int) callconv(.c) void {
-        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-        if (choice == 1) {
-            // Discard
-            self.force_close = true;
-            c.gtk_window_close(cast(*c.GtkWindow, self.window));
-        } else if (choice == 2) {
-            // Save, then close if save succeeded
-            self.saveCurrentFile();
-            if (!self.dirty) {
-                self.force_close = true;
-                c.gtk_window_close(cast(*c.GtkWindow, self.window));
-            }
+    fn onUnsavedCloseChoice(self: *ViewerWindow, choice: dialogs.UnsavedChoice) void {
+        switch (choice) {
+            .cancel => return,
+            .discard => {},
+            // Close only if the save succeeded
+            .save => {
+                self.saveCurrentFile();
+                if (self.dirty) return;
+            },
         }
+        self.force_close = true;
+        c.gtk_window_close(cast(*c.GtkWindow, self.window));
     }
 
     fn onWindowCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gboolean {
@@ -2409,7 +2401,7 @@ pub const ViewerWindow = struct {
         if (self.force_close) return 0;
         self.finishInlineText();
         if (self.dirty or self.ink.hasPoints()) {
-            c.tpz_prompt_unsaved_changes(cast(*c.GtkWidget, self.window), &onUnsavedCloseChoice, self);
+            dialogs.promptUnsavedChanges(cast(*c.GtkWidget, self.window), ViewerWindow, self, onUnsavedCloseChoice);
             return 1;
         }
         return 0;
@@ -2531,16 +2523,10 @@ pub const ViewerWindow = struct {
         self.pointer_x = self.layout.viewport_width * 0.5;
         self.pointer_y = 140.0;
         self.jumpToLocation(page_index, y_pt, false);
-        c.tpz_show_annot_list_context_menu(
-            list_widget,
-            anchor_parent,
-            x,
-            y,
-            if (is_freetext) 1 else 0,
-        );
+        menus.showAnnotListContextMenu(list_widget, anchor_parent, x, y, is_freetext);
     }
 
-    fn onFileChangedOnDisk(userdata: ?*anyopaque) callconv(.c) void {
+    fn onFileChangedOnDisk(userdata: ?*anyopaque) void {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         if (self.dirty) {
             self.showToast("File changed on disk (unsaved edits preserved)");
@@ -2549,13 +2535,10 @@ pub const ViewerWindow = struct {
         self.reloadCurrentFile();
     }
 
-    fn onPasswordSubmitted(userdata: ?*anyopaque, password_ptr: [*c]const u8) callconv(.c) void {
-        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    fn onPasswordSubmitted(self: *ViewerWindow, pw: [:0]const u8) void {
         const path = self.pending_pw_path orelse return;
         self.pending_pw_path = null;
         defer self.allocator.free(path);
-
-        const pw: [:0]const u8 = if (password_ptr != null) std.mem.span(password_ptr) else "";
         self.loadFileInternal(path, pw, false);
     }
 
@@ -2621,13 +2604,13 @@ pub const ViewerWindow = struct {
                 self.allocator.free(old);
                 self.context_link_uri = null;
             }
-            var has_ext_link: c_int = 0;
+            var has_ext_link = false;
             if (self.linkAtViewport(x, y)) |lnk| {
                 switch (lnk.target) {
                     .external => |uri| {
                         if (self.allocator.dupeSentinel(u8, uri, 0)) |dup| {
                             self.context_link_uri = dup;
-                            has_ext_link = 1;
+                            has_ext_link = true;
                         } else |_| {}
                     },
                     .internal => {},
@@ -2641,15 +2624,12 @@ pub const ViewerWindow = struct {
                 annot_is_freetext = (hit_a.annot.annot_type == .free_text);
             }
 
-            c.tpz_show_context_menu(
-                self.canvas,
-                x,
-                y,
-                if (self.sel_rects.len > 0) 1 else 0,
-                has_ext_link,
-                @intFromBool(self.context_annot != null),
-                if (annot_is_freetext) 1 else 0,
-            );
+            menus.showContextMenu(self.canvas, x, y, .{
+                .has_selection = self.sel_rects.len > 0,
+                .has_external_link = has_ext_link,
+                .has_annot = self.context_annot != null,
+                .annot_is_freetext = annot_is_freetext,
+            });
             return;
         }
         if (button != 1) return;

@@ -34,18 +34,6 @@ void tpz_canvas_queue_draw(void *canvas_widget);
 typedef void (*TpzOverlayPlaceFn)(void *userdata, void *child);
 void tpz_canvas_set_overlay(void *canvas_widget, void *child, TpzOverlayPlaceFn place, void *userdata);
 
-/* Debounced file-change monitor (for LaTeX/Typst auto-reload) */
-void *tpz_file_monitor_new(const char *path, void (*on_changed)(void *userdata), void *userdata);
-void tpz_file_monitor_free(void *monitor);
-
-/* AdwAlertDialog password prompt for encrypted PDFs */
-void tpz_prompt_password(
-    void *parent_widget,
-    const char *body,
-    void (*on_submit)(void *userdata, const char *password),
-    void *userdata
-);
-
 /* Native GTK4 printing via GtkPrintOperation. The render callback returns opaque
  * BGRA pixels (Cairo RGB24 layout) with stride == cairo_format_stride_for_width. */
 typedef int (*TpzPrintRenderFn)(
@@ -64,34 +52,6 @@ void tpz_print_document(
     TpzPrintRenderFn render_fn,
     void (*free_pixels_fn)(void *),
     void *userdata
-);
-
-/* GNOME primary menu button (open-menu-symbolic) & AdwAboutDialog */
-void *tpz_primary_menu_button_new(
-    void *adw_window,
-    void (*on_action)(void *userdata, const char *action_name),
-    void *userdata
-);
-void tpz_show_about_dialog(void *parent_widget);
-
-/* Right-click context menu anchored at (x, y) on canvas */
-void tpz_show_context_menu(
-    void *canvas_widget,
-    double x,
-    double y,
-    int has_selection,
-    int has_external_link,
-    int has_annot,
-    int annot_is_freetext
-);
-
-/* Right-click context menu for an annotation row in the sidebar */
-void tpz_show_annot_list_context_menu(
-    void *list_widget,
-    void *anchor_parent,
-    double x,
-    double y,
-    int is_freetext
 );
 
 /* Collapsible GTK4/Libadwaita Annotation Toolbar */
@@ -123,38 +83,6 @@ void tpz_annot_bar_set_stroke_width(TpzAnnotBar *bar, float width_pt);
 void tpz_annot_bar_set_dirty(TpzAnnotBar *bar, int dirty);
 void tpz_annot_bar_set_undo_redo(TpzAnnotBar *bar, int can_undo, int can_redo);
 void tpz_annot_bar_free(TpzAnnotBar *bar);
-
-/* AcroForm text field editor popover */
-void tpz_show_text_annot_popover(
-    void *canvas_widget,
-    double x,
-    double y,
-    const char *title,
-    const char *initial_text,
-    void (*on_apply)(void *userdata, const char *text),
-    void *userdata
-);
-
-/* Native Save As file dialog */
-/* A file dialog titled `title` that filters for PDF documents. Caller owns the reference. */
-void *tpz_pdf_file_dialog_new(const char *title);
-
-void tpz_show_save_dialog(
-    void *parent_window,
-    const char *initial_name,
-    void (*on_chosen)(void *userdata, const char *path),
-    void *userdata
-);
-
-/* AdwAlertDialog for unsaved changes (choice: 0 = cancel, 1 = discard, 2 = save) */
-void tpz_prompt_unsaved_changes(
-    void *parent_widget,
-    void (*on_choice)(void *userdata, int choice),
-    void *userdata
-);
-
-/* Adaptive Nautilus-style sidebar: docked when wide, overlay when narrow (<760sp) */
-void tpz_setup_adaptive_sidebar(void *adw_window, void *overlay_split_view);
 
 #ifdef __cplusplus
 }

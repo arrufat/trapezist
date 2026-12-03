@@ -1,0 +1,334 @@
+//! Dialogs, the form-field popover, the file monitor and the adaptive sidebar setup.
+
+const std = @import("std");
+const c = @import("c");
+const ui = @import("gtk_util.zig");
+const menus = @import("menus.zig");
+
+const gpa = std.heap.c_allocator;
+
+/// Watches a file and reports changes once they settle for 180 ms, e.g. while LaTeX or
+/// Typst rewrites it.
+pub const FileMonitor = struct {
+    monitor: *c.GFileMonitor,
+    timeout_id: c.guint = 0,
+    on_changed: *const fn (?*anyopaque) void,
+    userdata: ?*anyopaque,
+
+    pub fn create(path: [*:0]const u8, on_changed: *const fn (?*anyopaque) void, userdata: ?*anyopaque) ?*FileMonitor {
+        const file = c.g_file_new_for_path(path);
+        defer c.g_object_unref(file);
+        var err: ?*c.GError = null;
+        const mon = c.g_file_monitor_file(file, c.G_FILE_MONITOR_NONE, null, &err) orelse {
+            if (err) |e| c.g_error_free(e);
+            return null;
+        };
+        const self = gpa.create(FileMonitor) catch {
+            c.g_object_unref(mon);
+            return null;
+        };
+        self.* = .{ .monitor = mon, .on_changed = on_changed, .userdata = userdata };
+        ui.connect(mon, "changed", &onEvent, self);
+        return self;
+    }
+
+    pub fn destroy(self: *FileMonitor) void {
+        if (self.timeout_id != 0) _ = c.g_source_remove(self.timeout_id);
+        _ = c.g_signal_handlers_disconnect_matched(self.monitor, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
+        _ = c.g_file_monitor_cancel(self.monitor);
+        c.g_object_unref(self.monitor);
+        gpa.destroy(self);
+    }
+
+    fn onEvent(_: *c.GFileMonitor, _: ?*c.GFile, _: ?*c.GFile, event: c.GFileMonitorEvent, data: ?*anyopaque) callconv(.c) void {
+        const self = ui.cast(*FileMonitor, data.?);
+        switch (event) {
+            c.G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT, c.G_FILE_MONITOR_EVENT_CREATED, c.G_FILE_MONITOR_EVENT_MOVED_IN => {},
+            else => return,
+        }
+        if (self.timeout_id != 0) _ = c.g_source_remove(self.timeout_id);
+        self.timeout_id = c.g_timeout_add(180, &onSettled, self);
+    }
+
+    fn onSettled(data: ?*anyopaque) callconv(.c) c.gboolean {
+        const self = ui.cast(*FileMonitor, data.?);
+        self.timeout_id = 0;
+        self.on_changed(self.userdata);
+        return c.G_SOURCE_REMOVE;
+    }
+};
+
+fn alertDialog(heading: [*:0]const u8, body: [*:0]const u8) *c.AdwAlertDialog {
+    return ui.cast(*c.AdwAlertDialog, c.adw_alert_dialog_new(heading, body));
+}
+
+fn present(dialog: anytype, parent: *c.GtkWidget) void {
+    c.adw_dialog_present(ui.cast(*c.AdwDialog, dialog), parent);
+}
+
+/// Ask for the password of an encrypted PDF; `onSubmit` gets it unless the user cancels.
+pub fn promptPassword(
+    parent: *c.GtkWidget,
+    body: [*:0]const u8,
+    comptime T: type,
+    target: *T,
+    comptime onSubmit: fn (*T, [:0]const u8) void,
+) void {
+    const Prompt = struct {
+        entry: *c.GtkWidget,
+        target: *T,
+
+        fn response(_: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
+            const self = ui.cast(*@This(), data.?);
+            defer gpa.destroy(self);
+            if (std.mem.orderZ(u8, name, "unlock") == .eq) {
+                onSubmit(self.target, std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, self.entry))));
+            }
+        }
+
+        fn activate(_: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
+            const alert = ui.cast(*c.AdwAlertDialog, data.?);
+            c.g_signal_emit_by_name(alert, "response", "unlock");
+            _ = c.adw_dialog_force_close(ui.cast(*c.AdwDialog, alert));
+        }
+    };
+    const prompt = gpa.create(Prompt) catch return;
+    const alert = alertDialog("Password Required", body);
+    c.adw_alert_dialog_add_response(alert, "cancel", "Cancel");
+    c.adw_alert_dialog_add_response(alert, "unlock", "Unlock");
+    c.adw_alert_dialog_set_response_appearance(alert, "unlock", c.ADW_RESPONSE_SUGGESTED);
+    c.adw_alert_dialog_set_default_response(alert, "unlock");
+    c.adw_alert_dialog_set_close_response(alert, "cancel");
+
+    const entry = c.gtk_password_entry_new();
+    c.gtk_password_entry_set_show_peek_icon(ui.cast(*c.GtkPasswordEntry, entry), 1);
+    c.adw_alert_dialog_set_extra_child(alert, entry);
+    prompt.* = .{ .entry = entry, .target = target };
+
+    ui.connect(alert, "response", &Prompt.response, prompt);
+    ui.connect(entry, "activate", &Prompt.activate, alert);
+    present(alert, parent);
+    _ = c.gtk_widget_grab_focus(entry);
+}
+
+pub const UnsavedChoice = enum { cancel, discard, save };
+
+/// Ask whether to save the document's changes before it closes.
+pub fn promptUnsavedChanges(
+    parent: *c.GtkWidget,
+    comptime T: type,
+    target: *T,
+    comptime onChoice: fn (*T, UnsavedChoice) void,
+) void {
+    const Handler = struct {
+        fn response(_: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
+            const choice = std.meta.stringToEnum(UnsavedChoice, std.mem.span(name)) orelse .cancel;
+            onChoice(ui.cast(*T, data.?), choice);
+        }
+    };
+    const alert = alertDialog(
+        "Save Changes?",
+        "This PDF has unsaved annotations or form edits. Changes that are not saved will be permanently lost.",
+    );
+    c.adw_alert_dialog_add_response(alert, "discard", "Discard");
+    c.adw_alert_dialog_add_response(alert, "cancel", "Cancel");
+    c.adw_alert_dialog_add_response(alert, "save", "Save");
+    c.adw_alert_dialog_set_response_appearance(alert, "discard", c.ADW_RESPONSE_DESTRUCTIVE);
+    c.adw_alert_dialog_set_response_appearance(alert, "save", c.ADW_RESPONSE_SUGGESTED);
+    c.adw_alert_dialog_set_default_response(alert, "save");
+    c.adw_alert_dialog_set_close_response(alert, "cancel");
+    ui.connect(alert, "response", &Handler.response, target);
+    present(alert, parent);
+}
+
+pub fn showAbout(parent: *c.GtkWidget) void {
+    const about = ui.cast(*c.AdwAboutDialog, c.adw_about_dialog_new());
+    c.adw_about_dialog_set_application_name(about, "Trapezist");
+    c.adw_about_dialog_set_application_icon(about, "io.arrufat.trapezist");
+    c.adw_about_dialog_set_version(about, "0.1.0");
+    c.adw_about_dialog_set_comments(about, "A fast, accurate, Wayland-native PDF viewer built in Zig with GTK4, Libadwaita, and MuPDF.");
+    c.adw_about_dialog_set_license_type(about, c.GTK_LICENSE_AGPL_3_0);
+    c.adw_about_dialog_set_copyright(about, "© 2026 Trapezist contributors");
+    present(about, parent);
+}
+
+/// A file dialog titled `title` that filters for PDF documents. The caller owns it.
+pub fn pdfFileDialog(title: [*:0]const u8) *c.GtkFileDialog {
+    const dialog = c.gtk_file_dialog_new().?;
+    c.gtk_file_dialog_set_title(dialog, title);
+
+    const filter = c.gtk_file_filter_new();
+    defer c.g_object_unref(filter);
+    c.gtk_file_filter_set_name(filter, "PDF Documents");
+    c.gtk_file_filter_add_mime_type(filter, "application/pdf");
+    c.gtk_file_filter_add_suffix(filter, "pdf");
+
+    const filters = c.g_list_store_new(c.gtk_file_filter_get_type());
+    defer c.g_object_unref(filters);
+    c.g_list_store_append(filters, filter);
+    c.gtk_file_dialog_set_filters(dialog, ui.cast(*c.GListModel, filters));
+    return dialog;
+}
+
+/// Ask where to save the PDF; `onChosen` gets the path unless the user cancels.
+pub fn showSaveDialog(
+    parent: *c.GtkWindow,
+    initial_name: [*:0]const u8,
+    comptime T: type,
+    target: *T,
+    comptime onChosen: fn (*T, [:0]const u8) void,
+) void {
+    const Handler = struct {
+        fn finish(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
+            const file = c.gtk_file_dialog_save_finish(ui.cast(*c.GtkFileDialog, source.?), res, null) orelse return;
+            defer c.g_object_unref(file);
+            const path = c.g_file_get_path(file) orelse return;
+            defer c.g_free(path);
+            onChosen(ui.cast(*T, data.?), std.mem.span(path));
+        }
+    };
+    const dialog = pdfFileDialog("Save PDF As");
+    defer c.g_object_unref(dialog);
+    if (initial_name[0] != 0) c.gtk_file_dialog_set_initial_name(dialog, initial_name);
+    c.gtk_file_dialog_save(dialog, parent, null, &Handler.finish, target);
+}
+
+/// A popover at (x, y) on `parent` to edit a form field's text. `onApply` gets the text on
+/// Apply or Ctrl+Enter; Cancel and Esc close it.
+pub fn showTextPopover(
+    parent: *c.GtkWidget,
+    x: f64,
+    y: f64,
+    title: [*:0]const u8,
+    initial_text: [*:0]const u8,
+    comptime T: type,
+    target: *T,
+    comptime onApply: fn (*T, [:0]const u8) void,
+) void {
+    const Popover = struct {
+        popover: *c.GtkPopover,
+        buffer: *c.GtkTextBuffer,
+        target: *T,
+
+        fn apply(self: *@This()) void {
+            var start: c.GtkTextIter = undefined;
+            var end: c.GtkTextIter = undefined;
+            c.gtk_text_buffer_get_bounds(self.buffer, &start, &end);
+            const text = c.gtk_text_buffer_get_text(self.buffer, &start, &end, 0);
+            defer c.g_free(text);
+            onApply(self.target, std.mem.span(text));
+            c.gtk_popover_popdown(self.popover);
+        }
+
+        fn onApplyClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+            ui.cast(*@This(), data.?).apply();
+        }
+
+        fn onCancelClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+            c.gtk_popover_popdown(ui.cast(*@This(), data.?).popover);
+        }
+
+        fn onKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, data: ?*anyopaque) callconv(.c) c.gboolean {
+            const self = ui.cast(*@This(), data.?);
+            if (keyval == c.GDK_KEY_Escape) {
+                c.gtk_popover_popdown(self.popover);
+                return 1;
+            }
+            const enter = keyval == c.GDK_KEY_Return or keyval == c.GDK_KEY_KP_Enter;
+            if (enter and state & c.GDK_CONTROL_MASK != 0) {
+                self.apply();
+                return 1;
+            }
+            return 0;
+        }
+
+        fn onClosed(_: *c.GtkPopover, data: ?*anyopaque) callconv(.c) void {
+            gpa.destroy(ui.cast(*@This(), data.?));
+        }
+    };
+    const data = gpa.create(Popover) catch return;
+
+    const popover = c.gtk_popover_new();
+    const pop = ui.cast(*c.GtkPopover, popover);
+    c.gtk_widget_set_parent(popover, parent);
+    c.gtk_popover_set_position(pop, c.GTK_POS_BOTTOM);
+    menus.pointAt(pop, x, y);
+
+    const vbox = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 8);
+    c.gtk_widget_set_margin_top(vbox, 8);
+    c.gtk_widget_set_margin_bottom(vbox, 8);
+    c.gtk_widget_set_margin_start(vbox, 8);
+    c.gtk_widget_set_margin_end(vbox, 8);
+    const box = ui.cast(*c.GtkBox, vbox);
+
+    if (title[0] != 0) {
+        const hdr = c.gtk_label_new(title);
+        c.gtk_widget_add_css_class(hdr, "heading");
+        c.gtk_widget_set_halign(hdr, c.GTK_ALIGN_START);
+        c.gtk_box_append(box, hdr);
+    }
+
+    const scrolled = c.gtk_scrolled_window_new();
+    const sw = ui.cast(*c.GtkScrolledWindow, scrolled);
+    c.gtk_scrolled_window_set_has_frame(sw, 1);
+    c.gtk_scrolled_window_set_policy(sw, c.GTK_POLICY_AUTOMATIC, c.GTK_POLICY_AUTOMATIC);
+    c.gtk_widget_set_size_request(scrolled, 260, 84);
+
+    const tv = c.gtk_text_view_new();
+    const view = ui.cast(*c.GtkTextView, tv);
+    c.gtk_text_view_set_wrap_mode(view, c.GTK_WRAP_WORD_CHAR);
+    c.gtk_text_view_set_left_margin(view, 6);
+    c.gtk_text_view_set_right_margin(view, 6);
+    c.gtk_text_view_set_top_margin(view, 4);
+    c.gtk_text_view_set_bottom_margin(view, 4);
+    const buffer = c.gtk_text_view_get_buffer(view).?;
+    c.gtk_text_buffer_set_text(buffer, initial_text, -1);
+    c.gtk_scrolled_window_set_child(sw, tv);
+    c.gtk_box_append(box, scrolled);
+    data.* = .{ .popover = pop, .buffer = buffer, .target = target };
+
+    const key_ctrl = c.gtk_event_controller_key_new();
+    ui.connect(key_ctrl, "key-pressed", &Popover.onKey, data);
+    c.gtk_widget_add_controller(tv, key_ctrl);
+
+    const btn_row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
+    const row = ui.cast(*c.GtkBox, btn_row);
+    const spacer = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    c.gtk_widget_set_hexpand(spacer, 1);
+    c.gtk_box_append(row, spacer);
+
+    const cancel_btn = c.gtk_button_new_with_label("Cancel");
+    ui.connect(cancel_btn, "clicked", &Popover.onCancelClicked, data);
+    c.gtk_box_append(row, cancel_btn);
+
+    const apply_btn = c.gtk_button_new_with_label("Apply");
+    c.gtk_widget_add_css_class(apply_btn, "suggested-action");
+    c.gtk_widget_set_tooltip_text(apply_btn, "Apply (Ctrl+Enter)");
+    ui.connect(apply_btn, "clicked", &Popover.onApplyClicked, data);
+    c.gtk_box_append(row, apply_btn);
+
+    c.gtk_box_append(box, btn_row);
+    c.gtk_popover_set_child(pop, vbox);
+
+    ui.connect(popover, "closed", &Popover.onClosed, data);
+    menus.unparentWhenClosed(popover);
+    c.gtk_popover_popup(pop);
+    _ = c.gtk_widget_grab_focus(tv);
+}
+
+/// Dock the sidebar when the window is wide and overlay it when narrower than 760sp.
+pub fn setupAdaptiveSidebar(window: *c.AdwApplicationWindow, split_view: *c.AdwOverlaySplitView) void {
+    c.adw_overlay_split_view_set_collapsed(split_view, 0);
+    c.adw_overlay_split_view_set_min_sidebar_width(split_view, 260.0);
+    c.adw_overlay_split_view_set_max_sidebar_width(split_view, 340.0);
+    c.adw_overlay_split_view_set_sidebar_width_fraction(split_view, 0.25);
+
+    const cond = c.adw_breakpoint_condition_new_length(c.ADW_BREAKPOINT_CONDITION_MAX_WIDTH, 760.0, c.ADW_LENGTH_UNIT_SP);
+    const bp = c.adw_breakpoint_new(cond);
+    var collapsed = std.mem.zeroes(c.GValue);
+    _ = c.g_value_init(&collapsed, c.G_TYPE_BOOLEAN);
+    defer c.g_value_unset(&collapsed);
+    c.g_value_set_boolean(&collapsed, 1);
+    c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, split_view), "collapsed", &collapsed);
+    c.adw_application_window_add_breakpoint(window, bp);
+}
