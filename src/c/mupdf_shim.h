@@ -122,6 +122,28 @@ int zpdf_doc_search_page(
 );
 void zpdf_rects_free(ZpdfRectList *list);
 
+/* Text selection & extraction (PDF points; caches stext page for fast dragging) */
+int zpdf_doc_highlight_selection(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    float ax,
+    float ay,
+    float bx,
+    float by,
+    ZpdfRectList *out
+);
+char *zpdf_doc_copy_selection(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    float ax,
+    float ay,
+    float bx,
+    float by
+);
+void zpdf_string_free(char *str);
+
 #ifdef __cplusplus
 }
 #endif

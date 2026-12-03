@@ -460,6 +460,14 @@ void zpdf_launch_uri(void *gtk_window, const char *uri) {
     g_object_unref(launcher);
 }
 
+void zpdf_clipboard_set_text(void *widget, const char *utf8) {
+    if (!widget || !utf8) return;
+    GdkClipboard *clipboard = gtk_widget_get_clipboard(GTK_WIDGET(widget));
+    if (clipboard) {
+        gdk_clipboard_set_text(clipboard, utf8);
+    }
+}
+
 typedef struct IdleOnceData {
     void (*fn)(void *);
     void *userdata;

@@ -84,6 +84,7 @@ void zpdf_snapshot_draw_border(
 
 void zpdf_canvas_set_pointer_cursor(void *canvas_widget, int is_pointer);
 void zpdf_launch_uri(void *gtk_window, const char *uri);
+void zpdf_clipboard_set_text(void *widget, const char *utf8);
 
 /* One-shot GLib main-loop wakeup */
 void zpdf_idle_add_once(void (*fn)(void *userdata), void *userdata);

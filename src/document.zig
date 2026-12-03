@@ -53,6 +53,13 @@ pub const SearchMatch = struct {
     y1: f32,
 };
 
+pub const SelectionRect = struct {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+};
+
 const DisplayListEntry = struct {
     page_index: usize,
     dl: *mc.ZpdfDisplayList,
@@ -288,6 +295,70 @@ pub const Document = struct {
         }
 
         return matches.toOwnedSlice(allocator);
+    }
+
+    /// Compute highlight rectangles for a text selection on `page_index` (in PDF points).
+    /// Caller owns the returned slice and must free it with `allocator.free`.
+    pub fn highlightSelection(
+        self: *Document,
+        allocator: Allocator,
+        page_index: usize,
+        ax: f32,
+        ay: f32,
+        bx: f32,
+        by: f32,
+    ) ![]SelectionRect {
+        var c_rects: mc.ZpdfRectList = .{};
+        if (mc.zpdf_doc_highlight_selection(
+            self.root_ctx,
+            self.doc,
+            @intCast(page_index),
+            ax,
+            ay,
+            bx,
+            by,
+            &c_rects,
+        ) != 0) {
+            return &.{};
+        }
+        defer mc.zpdf_rects_free(&c_rects);
+
+        if (c_rects.count == 0 or c_rects.items == null) return &.{};
+        const out = try allocator.alloc(SelectionRect, c_rects.count);
+        for (0..c_rects.count) |i| {
+            const r = c_rects.items[i];
+            out[i] = .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
+        }
+        return out;
+    }
+
+    /// Extract UTF-8 text for a selection on `page_index` (in PDF points).
+    /// Caller owns the returned sentinel-terminated string and must free it with `allocator.free`.
+    pub fn copySelection(
+        self: *Document,
+        allocator: Allocator,
+        page_index: usize,
+        ax: f32,
+        ay: f32,
+        bx: f32,
+        by: f32,
+    ) !?[:0]u8 {
+        const raw = mc.zpdf_doc_copy_selection(
+            self.root_ctx,
+            self.doc,
+            @intCast(page_index),
+            ax,
+            ay,
+            bx,
+            by,
+        ) orelse return null;
+        defer mc.zpdf_string_free(raw);
+
+        const slice = std.mem.span(raw);
+        if (slice.len == 0) return null;
+        const dup = try allocator.allocSentinel(u8, slice.len, 0);
+        @memcpy(dup, slice);
+        return dup;
     }
 
     pub fn pageCount(self: *const Document) usize {

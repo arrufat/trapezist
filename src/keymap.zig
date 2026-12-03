@@ -32,6 +32,7 @@ pub const Key = struct {
     pub const N: u32 = 0x004e;
     pub const a: u32 = 0x0061;
     pub const b: u32 = 0x0062;
+    pub const c: u32 = 0x0063;
     pub const d: u32 = 0x0064;
     pub const f: u32 = 0x0066;
     pub const g: u32 = 0x0067;
@@ -78,6 +79,7 @@ pub const Action = enum {
     open_search,
     search_next,
     search_prev,
+    copy_selection,
     focus_page_entry,
     toggle_fullscreen,
     toggle_chrome,
@@ -105,6 +107,7 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
     if (ctrl) {
         return switch (keyval) {
             Key.o => .open_file,
+            Key.c => .copy_selection,
             Key.f => .open_search,
             Key.g => if (shift) .search_prev else .search_next,
             Key.G => .search_prev,

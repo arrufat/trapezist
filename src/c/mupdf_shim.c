@@ -20,6 +20,8 @@ struct ZpdfDoc {
     fz_document *doc;
     pthread_mutex_t doc_mutex;
     int page_count;
+    int cached_stext_page_num;
+    fz_stext_page *cached_stext;
 };
 
 static void lock_mutex(void *user, int lock) {
@@ -165,14 +167,22 @@ ZpdfDoc *zpdf_doc_open(ZpdfContext *ctx, const char *path, char *err_buf, size_t
 
     doc->doc = fz_doc;
     doc->page_count = page_count;
+    doc->cached_stext_page_num = -1;
+    doc->cached_stext = NULL;
     pthread_mutex_init(&doc->doc_mutex, NULL);
     return doc;
 }
 
 void zpdf_doc_close(ZpdfContext *ctx, ZpdfDoc *doc) {
     if (!doc) return;
-    if (ctx && ctx->fz && doc->doc) {
-        fz_drop_document(ctx->fz, doc->doc);
+    if (ctx && ctx->fz) {
+        if (doc->cached_stext) {
+            fz_drop_stext_page(ctx->fz, doc->cached_stext);
+            doc->cached_stext = NULL;
+        }
+        if (doc->doc) {
+            fz_drop_document(ctx->fz, doc->doc);
+        }
     }
     pthread_mutex_destroy(&doc->doc_mutex);
     free(doc);
@@ -606,4 +616,125 @@ void zpdf_rects_free(ZpdfRectList *list) {
     free(list->items);
     list->items = NULL;
     list->count = 0;
+}
+
+/* ---- Text Selection & Extraction ---- */
+
+/* Caller must hold doc->doc_mutex */
+static fz_stext_page *ensure_stext_page_locked(ZpdfContext *ctx, ZpdfDoc *doc, int page_num) {
+    if (doc->cached_stext && doc->cached_stext_page_num == page_num) {
+        return doc->cached_stext;
+    }
+    if (doc->cached_stext) {
+        fz_drop_stext_page(ctx->fz, doc->cached_stext);
+        doc->cached_stext = NULL;
+        doc->cached_stext_page_num = -1;
+    }
+    fz_stext_page *stext = NULL;
+    fz_var(stext);
+    fz_try(ctx->fz) {
+        stext = fz_new_stext_page_from_page_number(ctx->fz, doc->doc, page_num, NULL);
+    } fz_catch(ctx->fz) {
+        stext = NULL;
+    }
+    if (stext) {
+        doc->cached_stext = stext;
+        doc->cached_stext_page_num = page_num;
+    }
+    return stext;
+}
+
+int zpdf_doc_highlight_selection(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    float ax,
+    float ay,
+    float bx,
+    float by,
+    ZpdfRectList *out
+) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    if (page_num < 0 || page_num >= doc->page_count) return 0;
+
+    const int max_quads = 1024;
+    fz_quad *quads = (fz_quad *)malloc((size_t)max_quads * sizeof(fz_quad));
+    if (!quads) return -1;
+
+    int count = 0;
+    int status = 0;
+
+    pthread_mutex_lock(&doc->doc_mutex);
+    fz_stext_page *stext = ensure_stext_page_locked(ctx, doc, page_num);
+    if (stext) {
+        fz_try(ctx->fz) {
+            fz_point a = fz_make_point(ax, ay);
+            fz_point b = fz_make_point(bx, by);
+            count = fz_highlight_selection(ctx->fz, stext, a, b, quads, max_quads);
+        } fz_catch(ctx->fz) {
+            status = -1;
+        }
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+
+    if (status == 0 && count > 0) {
+        ZpdfRect *rects = (ZpdfRect *)malloc((size_t)count * sizeof(ZpdfRect));
+        if (!rects) {
+            free(quads);
+            return -1;
+        }
+        for (int i = 0; i < count; i++) {
+            fz_rect r = fz_rect_from_quad(quads[i]);
+            rects[i].x0 = r.x0;
+            rects[i].y0 = r.y0;
+            rects[i].x1 = r.x1;
+            rects[i].y1 = r.y1;
+        }
+        out->items = rects;
+        out->count = (size_t)count;
+    }
+
+    free(quads);
+    return status;
+}
+
+char *zpdf_doc_copy_selection(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    float ax,
+    float ay,
+    float bx,
+    float by
+) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc) return NULL;
+    if (page_num < 0 || page_num >= doc->page_count) return NULL;
+
+    char *result = NULL;
+    pthread_mutex_lock(&doc->doc_mutex);
+    fz_stext_page *stext = ensure_stext_page_locked(ctx, doc, page_num);
+    if (stext) {
+        char *fz_str = NULL;
+        fz_var(fz_str);
+        fz_try(ctx->fz) {
+            fz_point a = fz_make_point(ax, ay);
+            fz_point b = fz_make_point(bx, by);
+            fz_str = fz_copy_selection(ctx->fz, stext, a, b, 0);
+            if (fz_str) {
+                result = dup_cstr(fz_str);
+            }
+        } fz_always(ctx->fz) {
+            if (fz_str) fz_free(ctx->fz, fz_str);
+        } fz_catch(ctx->fz) {
+            free(result);
+            result = NULL;
+        }
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return result;
+}
+
+void zpdf_string_free(char *str) {
+    free(str);
 }

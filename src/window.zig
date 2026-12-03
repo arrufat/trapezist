@@ -6,6 +6,7 @@ const c = @import("c");
 const Document = @import("document.zig").Document;
 const PageLink = @import("document.zig").PageLink;
 const SearchMatch = @import("document.zig").SearchMatch;
+const SelectionRect = @import("document.zig").SelectionRect;
 const Layout = @import("layout.zig");
 const DocumentLayout = Layout.DocumentLayout;
 const ZoomMode = Layout.ZoomMode;
@@ -76,6 +77,15 @@ pub const ViewerWindow = struct {
     history: JumpHistory,
     search_matches: []SearchMatch = &.{},
     current_match: ?usize = null,
+    sel_page: ?usize = null,
+    sel_ax_pt: f32 = 0.0,
+    sel_ay_pt: f32 = 0.0,
+    sel_bx_pt: f32 = 0.0,
+    sel_by_pt: f32 = 0.0,
+    sel_rects: []SelectionRect = &.{},
+    sel_dragging: bool = false,
+    sel_start_vx: f64 = 0.0,
+    sel_start_vy: f64 = 0.0,
     completed_scratch: std.ArrayList(CompletedRender) = .empty,
 
     surface_scale: f64 = 1.0,
@@ -307,6 +317,14 @@ pub const ViewerWindow = struct {
         connect(click_gesture, "pressed", &onCanvasClick, self);
         c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, click_gesture));
 
+        // Primary-button drag for text selection
+        const select_drag: *c.GtkGesture = c.gtk_gesture_drag_new().?;
+        c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, select_drag), 1);
+        connect(select_drag, "drag-begin", &onSelectDragBegin, self);
+        connect(select_drag, "drag-update", &onSelectDragUpdate, self);
+        connect(select_drag, "drag-end", &onSelectDragEnd, self);
+        c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, select_drag));
+
         // Middle-click drag-to-pan gesture
         const drag_gesture: *c.GtkGesture = c.gtk_gesture_drag_new().?;
         c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, drag_gesture), 2); // Middle button
@@ -386,6 +404,7 @@ pub const ViewerWindow = struct {
     }
 
     fn closeDocument(self: *ViewerWindow) void {
+        self.clearSelection();
         self.clearSearch();
         self.sidebar.clear();
         self.history.clear();
@@ -542,6 +561,35 @@ pub const ViewerWindow = struct {
         c.gtk_label_set_text(self.search_label, "");
     }
 
+    fn clearSelection(self: *ViewerWindow) void {
+        if (self.sel_rects.len > 0) {
+            self.allocator.free(self.sel_rects);
+            self.sel_rects = &.{};
+        }
+        self.sel_page = null;
+        self.sel_dragging = false;
+    }
+
+    fn copySelectionToClipboard(self: *ViewerWindow) void {
+        const doc = self.doc orelse return;
+        const page = self.sel_page orelse return;
+        if (self.sel_rects.len == 0) return;
+
+        const maybe_text = doc.copySelection(
+            self.allocator,
+            page,
+            self.sel_ax_pt,
+            self.sel_ay_pt,
+            self.sel_bx_pt,
+            self.sel_by_pt,
+        ) catch return;
+        const text = maybe_text orelse return;
+        defer self.allocator.free(text);
+
+        c.zpdf_clipboard_set_text(self.canvas, text.ptr);
+        self.showToast("Copied to clipboard");
+    }
+
     fn updateSearchLabel(self: *ViewerWindow) void {
         if (self.search_matches.len == 0) {
             const q = std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry)));
@@ -664,6 +712,7 @@ pub const ViewerWindow = struct {
             },
             .search_next => self.stepSearchMatch(1),
             .search_prev => self.stepSearchMatch(-1),
+            .copy_selection => self.copySelectionToClipboard(),
             .focus_page_entry => {
                 if (!self.chrome_visible) {
                     self.chrome_visible = true;
@@ -782,6 +831,18 @@ pub const ViewerWindow = struct {
                     } else {
                         c.zpdf_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 1.0, 0.85, 0.0, 0.35);
                     }
+                }
+            }
+
+            // Draw text selection highlights on this page
+            if (self.sel_page != null and self.sel_page.? == p and self.sel_rects.len > 0) {
+                const px_per_pt = self.layout.zoom * Layout.PT_TO_CSS_PX;
+                for (self.sel_rects) |r| {
+                    const hx: f32 = rx + @as(f32, @floatCast(@as(f64, r.x0) * px_per_pt));
+                    const hy: f32 = ry + @as(f32, @floatCast(@as(f64, r.y0) * px_per_pt));
+                    const hw: f32 = @floatCast(@as(f64, @max(1.0, r.x1 - r.x0)) * px_per_pt);
+                    const hh: f32 = @floatCast(@as(f64, @max(1.0, r.y1 - r.y0)) * px_per_pt);
+                    c.zpdf_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 0.21, 0.52, 0.89, 0.35);
                 }
             }
         }
@@ -966,6 +1027,11 @@ pub const ViewerWindow = struct {
             }
             if ((state & keymap.Mod.CONTROL) == 0) return 0;
         }
+        if (keyval == keymap.Key.Escape and self.sel_rects.len > 0) {
+            self.clearSelection();
+            c.zpdf_canvas_queue_draw(self.canvas);
+            return 1;
+        }
         if (keyval == keymap.Key.Escape and c.gtk_search_bar_get_search_mode(self.search_bar) != 0) {
             c.gtk_search_bar_set_search_mode(self.search_bar, 0);
             self.clearSearch();
@@ -1051,6 +1117,74 @@ pub const ViewerWindow = struct {
     fn onDragBegin(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
         c.zpdf_canvas_get_scroll(self.canvas, &self.drag_start_scroll_x, &self.drag_start_scroll_y);
+    }
+
+    fn onSelectDragBegin(_: *c.GtkGestureDrag, start_x: f64, start_y: f64, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.sel_dragging = false;
+        self.sel_start_vx = start_x;
+        self.sel_start_vy = start_y;
+
+        if (self.layout.pageCount() == 0) return;
+        var sx: f64 = 0.0;
+        var sy: f64 = 0.0;
+        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+
+        if (self.layout.hitTest(start_x + sx, start_y + sy)) |hit| {
+            self.sel_page = hit.page_index;
+            self.sel_ax_pt = hit.x_pt;
+            self.sel_ay_pt = hit.y_pt;
+            self.sel_bx_pt = hit.x_pt;
+            self.sel_by_pt = hit.y_pt;
+        } else {
+            self.clearSelection();
+            c.zpdf_canvas_queue_draw(self.canvas);
+        }
+    }
+
+    fn onSelectDragUpdate(_: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const doc = self.doc orelse return;
+        const page = self.sel_page orelse return;
+
+        if (!self.sel_dragging and @abs(offset_x) < 4.0 and @abs(offset_y) < 4.0) return;
+        self.sel_dragging = true;
+
+        var sx: f64 = 0.0;
+        var sy: f64 = 0.0;
+        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+
+        const doc_x = self.sel_start_vx + offset_x + sx;
+        const doc_y = self.sel_start_vy + offset_y + sy;
+        const rect = self.layout.page_rects[page];
+        const inv_scale = 1.0 / (self.layout.zoom * Layout.PT_TO_CSS_PX);
+        const clamped_x = std.math.clamp(doc_x - rect.x, 0.0, rect.width);
+        const clamped_y = std.math.clamp(doc_y - rect.y, 0.0, rect.height);
+
+        self.sel_bx_pt = @floatCast(clamped_x * inv_scale);
+        self.sel_by_pt = @floatCast(clamped_y * inv_scale);
+
+        const rects = doc.highlightSelection(
+            self.allocator,
+            page,
+            self.sel_ax_pt,
+            self.sel_ay_pt,
+            self.sel_bx_pt,
+            self.sel_by_pt,
+        ) catch return;
+
+        if (self.sel_rects.len > 0) self.allocator.free(self.sel_rects);
+        self.sel_rects = rects;
+        c.zpdf_canvas_queue_draw(self.canvas);
+    }
+
+    fn onSelectDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        if (!self.sel_dragging and self.sel_rects.len > 0) {
+            self.clearSelection();
+            c.zpdf_canvas_queue_draw(self.canvas);
+        }
+        self.sel_dragging = false;
     }
 
     fn onDragUpdate(_: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
