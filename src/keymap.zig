@@ -32,10 +32,12 @@ pub const Key = struct {
     pub const G: u32 = 0x0047;
     pub const N: u32 = 0x004e;
     pub const R: u32 = 0x0052;
+    pub const S: u32 = 0x0053;
     pub const a: u32 = 0x0061;
     pub const b: u32 = 0x0062;
     pub const c: u32 = 0x0063;
     pub const d: u32 = 0x0064;
+    pub const e: u32 = 0x0065;
     pub const f: u32 = 0x0066;
     pub const g: u32 = 0x0067;
     pub const h: u32 = 0x0068;
@@ -80,7 +82,10 @@ pub const Action = enum {
     zoom_fit_width,
     zoom_fit_page,
     open_file,
+    save_file,
+    save_file_as,
     print_document,
+    toggle_annotate,
     open_search,
     search_next,
     search_prev,
@@ -116,6 +121,8 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
     if (ctrl) {
         return switch (keyval) {
             Key.o => .open_file,
+            Key.s => if (shift) .save_file_as else .save_file,
+            Key.S => .save_file_as,
             Key.p => .print_document,
             Key.c => .copy_selection,
             Key.d => .toggle_dual_page,
@@ -158,6 +165,7 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
         Key.F11 => .toggle_fullscreen,
         Key.Tab => .toggle_sidebar,
         Key.i => .toggle_dark_mode,
+        Key.e => .toggle_annotate,
         Key.D => .toggle_dual_page,
         Key.r => .rotate_cw,
         Key.R => .rotate_ccw,
@@ -180,6 +188,10 @@ test "keymap vim and desktop bindings" {
     try std.testing.expectEqual(Action.zoom_fit_width, mapKey(Key.s, 0));
     try std.testing.expectEqual(Action.zoom_fit_page, mapKey(Key.a, 0));
     try std.testing.expectEqual(Action.open_file, mapKey(Key.o, Mod.CONTROL));
+    try std.testing.expectEqual(Action.save_file, mapKey(Key.s, Mod.CONTROL));
+    try std.testing.expectEqual(Action.save_file_as, mapKey(Key.s, Mod.CONTROL | Mod.SHIFT));
+    try std.testing.expectEqual(Action.save_file_as, mapKey(Key.S, Mod.CONTROL | Mod.SHIFT));
+    try std.testing.expectEqual(Action.toggle_annotate, mapKey(Key.e, 0));
     try std.testing.expectEqual(Action.toggle_chrome, mapKey(Key.h, Mod.CONTROL));
     try std.testing.expectEqual(Action.quit, mapKey(Key.q, 0));
     try std.testing.expectEqual(Action.quit, mapKey(Key.w, Mod.CONTROL));

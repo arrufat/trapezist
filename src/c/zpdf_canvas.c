@@ -459,10 +459,45 @@ void zpdf_snapshot_draw_border(
     gtk_snapshot_append_border(snap, &outline, widths, colors);
 }
 
+void zpdf_snapshot_draw_polyline(
+    void *gtk_snapshot,
+    const float *xy_points,
+    size_t point_count,
+    float line_width,
+    float r,
+    float g,
+    float b,
+    float a
+) {
+    if (!gtk_snapshot || !xy_points || point_count == 0) return;
+    GtkSnapshot *snap = GTK_SNAPSHOT(gtk_snapshot);
+    GskPathBuilder *builder = gsk_path_builder_new();
+    gsk_path_builder_move_to(builder, xy_points[0], xy_points[1]);
+    if (point_count == 1) {
+        gsk_path_builder_line_to(builder, xy_points[0] + 0.5f, xy_points[1] + 0.5f);
+    } else {
+        for (size_t i = 1; i < point_count; i++) {
+            gsk_path_builder_line_to(builder, xy_points[i * 2], xy_points[i * 2 + 1]);
+        }
+    }
+    GskPath *path = gsk_path_builder_free_to_path(builder);
+    GskStroke *stroke = gsk_stroke_new(line_width > 0.5f ? line_width : 1.0f);
+    gsk_stroke_set_line_cap(stroke, GSK_LINE_CAP_ROUND);
+    gsk_stroke_set_line_join(stroke, GSK_LINE_JOIN_ROUND);
+    GdkRGBA color = { r, g, b, a };
+    gtk_snapshot_append_stroke(snap, path, stroke, &color);
+    gsk_stroke_free(stroke);
+    gsk_path_unref(path);
+}
+
 void zpdf_canvas_set_pointer_cursor(void *canvas_widget, int is_pointer) {
+    zpdf_canvas_set_cursor(canvas_widget, is_pointer ? "pointer" : NULL);
+}
+
+void zpdf_canvas_set_cursor(void *canvas_widget, const char *cursor_name) {
     GtkWidget *w = GTK_WIDGET(canvas_widget);
-    if (is_pointer) {
-        gtk_widget_set_cursor_from_name(w, "pointer");
+    if (cursor_name && cursor_name[0]) {
+        gtk_widget_set_cursor_from_name(w, cursor_name);
     } else {
         gtk_widget_set_cursor(w, NULL);
     }
@@ -752,10 +787,16 @@ void *zpdf_primary_menu_button_new(
 ) {
     static const char *const action_names[] = {
         "open",
+        "save",
+        "save-as",
         "print",
         "search",
+        "toggle-annotate",
         "copy",
+        "highlight-selection",
         "clear-selection",
+        "edit-annot",
+        "delete-annot",
         "open-context-link",
         "copy-context-link",
         "zoom-in",
@@ -796,6 +837,8 @@ void *zpdf_primary_menu_button_new(
 
     GMenu *doc_sec = g_menu_new();
     g_menu_append(doc_sec, "_Open…", "win.open");
+    g_menu_append(doc_sec, "_Save", "win.save");
+    g_menu_append(doc_sec, "Save _As…", "win.save-as");
     g_menu_append(doc_sec, "_Print…", "win.print");
     g_menu_append_section(root, NULL, G_MENU_MODEL(doc_sec));
     g_object_unref(doc_sec);
@@ -862,7 +905,9 @@ void zpdf_show_context_menu(
     double x,
     double y,
     int has_selection,
-    int has_external_link
+    int has_external_link,
+    int has_annot,
+    int annot_is_freetext
 ) {
     if (!canvas_widget) return;
 
@@ -871,9 +916,20 @@ void zpdf_show_context_menu(
     if (has_selection) {
         GMenu *sel_sec = g_menu_new();
         g_menu_append(sel_sec, "_Copy", "win.copy");
+        g_menu_append(sel_sec, "_Highlight Selection", "win.highlight-selection");
         g_menu_append(sel_sec, "Clear Selection", "win.clear-selection");
         g_menu_append_section(root, NULL, G_MENU_MODEL(sel_sec));
         g_object_unref(sel_sec);
+    }
+
+    if (has_annot) {
+        GMenu *annot_sec = g_menu_new();
+        if (annot_is_freetext) {
+            g_menu_append(annot_sec, "_Edit Text…", "win.edit-annot");
+        }
+        g_menu_append(annot_sec, "_Delete Annotation", "win.delete-annot");
+        g_menu_append_section(root, NULL, G_MENU_MODEL(annot_sec));
+        g_object_unref(annot_sec);
     }
 
     if (has_external_link) {
@@ -941,4 +997,489 @@ void zpdf_idle_add_once(void (*fn)(void *userdata), void *userdata) {
     d->fn = fn;
     d->userdata = userdata;
     g_idle_add(idle_once_trampoline, d);
+}
+
+/* ---- Collapsible GTK4/Libadwaita Annotation Toolbar ---- */
+
+struct ZpdfAnnotBar {
+    GtkWidget *revealer;
+    AdwToggleGroup *toggle_group;
+    GtkWidget *color_btn;
+    GtkWidget *font_box;
+    GtkWidget *font_spin;
+    GtkWidget *width_box;
+    GtkWidget *width_spin;
+    GtkWidget *save_btn;
+    int updating;
+    ZpdfAnnotBarCallbacks cb;
+    void *userdata;
+};
+
+static void annot_bar_update_option_visibility(ZpdfAnnotBar *bar, int tool) {
+    gtk_widget_set_visible(bar->color_btn, tool != 0);
+    gtk_widget_set_visible(bar->font_box, tool == 2);
+    gtk_widget_set_visible(bar->width_box, tool == 3);
+}
+
+static void on_annot_tool_notify(GObject *obj, GParamSpec *pspec, gpointer user_data) {
+    (void)pspec;
+    ZpdfAnnotBar *bar = (ZpdfAnnotBar *)user_data;
+    if (!bar || bar->updating) return;
+    guint active = adw_toggle_group_get_active(ADW_TOGGLE_GROUP(obj));
+    int tool = (active <= 3) ? (int)active : 0;
+    annot_bar_update_option_visibility(bar, tool);
+    if (bar->cb.on_tool_changed) {
+        bar->cb.on_tool_changed(bar->userdata, tool);
+    }
+}
+
+static void on_annot_color_notify(GObject *obj, GParamSpec *pspec, gpointer user_data) {
+    (void)pspec;
+    ZpdfAnnotBar *bar = (ZpdfAnnotBar *)user_data;
+    if (!bar || bar->updating) return;
+    const GdkRGBA *rgba = gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(obj));
+    if (rgba && bar->cb.on_color_changed) {
+        bar->cb.on_color_changed(bar->userdata, rgba->red, rgba->green, rgba->blue);
+    }
+}
+
+static void on_annot_font_size_changed(GtkSpinButton *spin, gpointer user_data) {
+    ZpdfAnnotBar *bar = (ZpdfAnnotBar *)user_data;
+    if (!bar || bar->updating) return;
+    if (bar->cb.on_font_size_changed) {
+        bar->cb.on_font_size_changed(bar->userdata, (float)gtk_spin_button_get_value(spin));
+    }
+}
+
+static void on_annot_stroke_width_changed(GtkSpinButton *spin, gpointer user_data) {
+    ZpdfAnnotBar *bar = (ZpdfAnnotBar *)user_data;
+    if (!bar || bar->updating) return;
+    if (bar->cb.on_stroke_width_changed) {
+        bar->cb.on_stroke_width_changed(bar->userdata, (float)gtk_spin_button_get_value(spin));
+    }
+}
+
+static void on_annot_save_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    ZpdfAnnotBar *bar = (ZpdfAnnotBar *)user_data;
+    if (bar && bar->cb.on_save_clicked) {
+        bar->cb.on_save_clicked(bar->userdata);
+    }
+}
+
+ZpdfAnnotBar *zpdf_annot_bar_new(const ZpdfAnnotBarCallbacks *callbacks, void *userdata) {
+    ZpdfAnnotBar *bar = (ZpdfAnnotBar *)calloc(1, sizeof(ZpdfAnnotBar));
+    if (!bar) return NULL;
+    if (callbacks) bar->cb = *callbacks;
+    bar->userdata = userdata;
+
+    GtkWidget *revealer = gtk_revealer_new();
+    gtk_revealer_set_transition_type(GTK_REVEALER(revealer), GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN);
+    gtk_revealer_set_reveal_child(GTK_REVEALER(revealer), FALSE);
+
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_add_css_class(box, "toolbar");
+    gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_top(box, 2);
+    gtk_widget_set_margin_bottom(box, 4);
+
+    AdwToggleGroup *group = ADW_TOGGLE_GROUP(adw_toggle_group_new());
+    const char *labels[4] = { "Select", "Highlight", "Text", "Draw" };
+    const char *names[4] = { "select", "highlight", "text", "draw" };
+    const char *tips[4] = {
+        "Select text, click links, or edit annotations",
+        "Drag over text to highlight",
+        "Click anywhere to add text",
+        "Freehand draw or sign (nearby strokes auto-group)"
+    };
+    for (int i = 0; i < 4; i++) {
+        AdwToggle *t = adw_toggle_new();
+        adw_toggle_set_label(t, labels[i]);
+        adw_toggle_set_name(t, names[i]);
+        adw_toggle_set_tooltip(t, tips[i]);
+        adw_toggle_group_add(group, t);
+    }
+    adw_toggle_group_set_active(group, 0);
+    gtk_box_append(GTK_BOX(box), GTK_WIDGET(group));
+
+    GtkColorDialog *cdlg = gtk_color_dialog_new();
+    gtk_color_dialog_set_with_alpha(cdlg, FALSE);
+    GtkWidget *color_btn = gtk_color_dialog_button_new(cdlg);
+    gtk_widget_set_tooltip_text(color_btn, "Annotation Color");
+    GdkRGBA init_col = { 1.0f, 0.92f, 0.25f, 1.0f };
+    gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(color_btn), &init_col);
+    gtk_box_append(GTK_BOX(box), color_btn);
+
+    GtkWidget *font_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    GtkWidget *font_lbl = gtk_label_new("Size");
+    gtk_widget_add_css_class(font_lbl, "dim-label");
+    GtkWidget *font_spin = gtk_spin_button_new_with_range(6.0, 72.0, 1.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(font_spin), 12.0);
+    gtk_spin_button_set_digits(GTK_SPIN_BUTTON(font_spin), 0);
+    gtk_widget_set_tooltip_text(font_spin, "Font Size (pt)");
+    gtk_box_append(GTK_BOX(font_box), font_lbl);
+    gtk_box_append(GTK_BOX(font_box), font_spin);
+    gtk_box_append(GTK_BOX(box), font_box);
+
+    GtkWidget *width_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    GtkWidget *width_lbl = gtk_label_new("Width");
+    gtk_widget_add_css_class(width_lbl, "dim-label");
+    GtkWidget *width_spin = gtk_spin_button_new_with_range(0.5, 12.0, 0.5);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(width_spin), 2.0);
+    gtk_spin_button_set_digits(GTK_SPIN_BUTTON(width_spin), 1);
+    gtk_widget_set_tooltip_text(width_spin, "Stroke Width (pt)");
+    gtk_box_append(GTK_BOX(width_box), width_lbl);
+    gtk_box_append(GTK_BOX(width_box), width_spin);
+    gtk_box_append(GTK_BOX(box), width_box);
+
+    GtkWidget *sep = gtk_separator_new(GTK_ORIENTATION_VERTICAL);
+    gtk_box_append(GTK_BOX(box), sep);
+
+    GtkWidget *save_btn = gtk_button_new_with_label("Save");
+    gtk_widget_set_tooltip_text(save_btn, "Save PDF (Ctrl+S)");
+    gtk_widget_set_sensitive(save_btn, FALSE);
+    gtk_box_append(GTK_BOX(box), save_btn);
+
+    gtk_revealer_set_child(GTK_REVEALER(revealer), box);
+
+    bar->revealer = revealer;
+    bar->toggle_group = group;
+    bar->color_btn = color_btn;
+    bar->font_box = font_box;
+    bar->font_spin = font_spin;
+    bar->width_box = width_box;
+    bar->width_spin = width_spin;
+    bar->save_btn = save_btn;
+
+    annot_bar_update_option_visibility(bar, 0);
+
+    g_signal_connect(group, "notify::active", G_CALLBACK(on_annot_tool_notify), bar);
+    g_signal_connect(color_btn, "notify::rgba", G_CALLBACK(on_annot_color_notify), bar);
+    g_signal_connect(font_spin, "value-changed", G_CALLBACK(on_annot_font_size_changed), bar);
+    g_signal_connect(width_spin, "value-changed", G_CALLBACK(on_annot_stroke_width_changed), bar);
+    g_signal_connect(save_btn, "clicked", G_CALLBACK(on_annot_save_clicked), bar);
+
+    return bar;
+}
+
+void *zpdf_annot_bar_widget(ZpdfAnnotBar *bar) {
+    return bar ? bar->revealer : NULL;
+}
+
+void zpdf_annot_bar_set_revealed(ZpdfAnnotBar *bar, int revealed) {
+    if (!bar || !bar->revealer) return;
+    gtk_revealer_set_reveal_child(GTK_REVEALER(bar->revealer), revealed ? TRUE : FALSE);
+}
+
+int zpdf_annot_bar_get_revealed(ZpdfAnnotBar *bar) {
+    if (!bar || !bar->revealer) return 0;
+    return gtk_revealer_get_reveal_child(GTK_REVEALER(bar->revealer)) ? 1 : 0;
+}
+
+void zpdf_annot_bar_set_tool(ZpdfAnnotBar *bar, int tool) {
+    if (!bar || !bar->toggle_group) return;
+    if (tool < 0 || tool > 3) tool = 0;
+    bar->updating = 1;
+    adw_toggle_group_set_active(bar->toggle_group, (guint)tool);
+    annot_bar_update_option_visibility(bar, tool);
+    bar->updating = 0;
+}
+
+void zpdf_annot_bar_set_color(ZpdfAnnotBar *bar, float r, float g, float b) {
+    if (!bar || !bar->color_btn) return;
+    bar->updating = 1;
+    GdkRGBA rgba = { r, g, b, 1.0f };
+    gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(bar->color_btn), &rgba);
+    bar->updating = 0;
+}
+
+void zpdf_annot_bar_set_dirty(ZpdfAnnotBar *bar, int dirty) {
+    if (!bar || !bar->save_btn) return;
+    gtk_widget_set_sensitive(bar->save_btn, dirty ? TRUE : FALSE);
+    if (dirty) {
+        gtk_widget_add_css_class(bar->save_btn, "suggested-action");
+    } else {
+        gtk_widget_remove_css_class(bar->save_btn, "suggested-action");
+    }
+}
+
+void zpdf_annot_bar_free(ZpdfAnnotBar *bar) {
+    free(bar);
+}
+
+/* ---- Inline FreeText / AcroForm Text Editor Popover ---- */
+
+typedef struct TextAnnotPopoverData {
+    GtkWidget *popover;
+    GtkTextBuffer *buffer;
+    void (*on_apply)(void *, const char *);
+    void (*on_delete)(void *);
+    void *userdata;
+    int handled;
+} TextAnnotPopoverData;
+
+static void text_annot_apply(TextAnnotPopoverData *d) {
+    if (!d || d->handled) return;
+    d->handled = 1;
+    GtkTextIter start, end;
+    gtk_text_buffer_get_bounds(d->buffer, &start, &end);
+    char *text = gtk_text_buffer_get_text(d->buffer, &start, &end, FALSE);
+    if (d->on_apply) {
+        d->on_apply(d->userdata, text ? text : "");
+    }
+    g_free(text);
+    gtk_popover_popdown(GTK_POPOVER(d->popover));
+}
+
+static void on_text_annot_apply_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    text_annot_apply((TextAnnotPopoverData *)user_data);
+}
+
+static void on_text_annot_cancel_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    TextAnnotPopoverData *d = (TextAnnotPopoverData *)user_data;
+    if (d) {
+        d->handled = 1;
+        gtk_popover_popdown(GTK_POPOVER(d->popover));
+    }
+}
+
+static void on_text_annot_delete_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    TextAnnotPopoverData *d = (TextAnnotPopoverData *)user_data;
+    if (!d || d->handled) return;
+    d->handled = 1;
+    if (d->on_delete) {
+        d->on_delete(d->userdata);
+    }
+    gtk_popover_popdown(GTK_POPOVER(d->popover));
+}
+
+static gboolean on_text_annot_key_pressed(
+    GtkEventControllerKey *ctrl,
+    guint keyval,
+    guint keycode,
+    GdkModifierType state,
+    gpointer user_data
+) {
+    (void)ctrl;
+    (void)keycode;
+    TextAnnotPopoverData *d = (TextAnnotPopoverData *)user_data;
+    if (keyval == GDK_KEY_Escape) {
+        d->handled = 1;
+        gtk_popover_popdown(GTK_POPOVER(d->popover));
+        return TRUE;
+    }
+    if ((keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter) && (state & GDK_CONTROL_MASK)) {
+        text_annot_apply(d);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void on_text_annot_popover_closed(GtkPopover *popover, gpointer user_data) {
+    TextAnnotPopoverData *d = (TextAnnotPopoverData *)user_data;
+    free(d);
+    g_idle_add(unparent_popover_idle, g_object_ref(popover));
+}
+
+void zpdf_show_text_annot_popover(
+    void *canvas_widget,
+    double x,
+    double y,
+    const char *title,
+    const char *initial_text,
+    int allow_delete,
+    void (*on_apply)(void *userdata, const char *text),
+    void (*on_delete)(void *userdata),
+    void *userdata
+) {
+    if (!canvas_widget) return;
+
+    TextAnnotPopoverData *d = (TextAnnotPopoverData *)calloc(1, sizeof(TextAnnotPopoverData));
+    if (!d) return;
+    d->on_apply = on_apply;
+    d->on_delete = on_delete;
+    d->userdata = userdata;
+
+    GtkWidget *popover = gtk_popover_new();
+    gtk_widget_set_parent(popover, GTK_WIDGET(canvas_widget));
+    gtk_popover_set_position(GTK_POPOVER(popover), GTK_POS_BOTTOM);
+    GdkRectangle rect = { (int)x, (int)y, 1, 1 };
+    gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
+    d->popover = popover;
+
+    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_margin_top(vbox, 8);
+    gtk_widget_set_margin_bottom(vbox, 8);
+    gtk_widget_set_margin_start(vbox, 8);
+    gtk_widget_set_margin_end(vbox, 8);
+
+    if (title && title[0]) {
+        GtkWidget *hdr = gtk_label_new(title);
+        gtk_widget_add_css_class(hdr, "heading");
+        gtk_widget_set_halign(hdr, GTK_ALIGN_START);
+        gtk_box_append(GTK_BOX(vbox), hdr);
+    }
+
+    GtkWidget *scrolled = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(scrolled), TRUE);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+    gtk_widget_set_size_request(scrolled, 260, 84);
+
+    GtkWidget *tv = gtk_text_view_new();
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(tv), GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(tv), 6);
+    gtk_text_view_set_right_margin(GTK_TEXT_VIEW(tv), 6);
+    gtk_text_view_set_top_margin(GTK_TEXT_VIEW(tv), 4);
+    gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(tv), 4);
+    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv));
+    d->buffer = buf;
+    if (initial_text && initial_text[0]) {
+        gtk_text_buffer_set_text(buf, initial_text, -1);
+    }
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), tv);
+    gtk_box_append(GTK_BOX(vbox), scrolled);
+
+    GtkEventController *key_ctrl = gtk_event_controller_key_new();
+    g_signal_connect(key_ctrl, "key-pressed", G_CALLBACK(on_text_annot_key_pressed), d);
+    gtk_widget_add_controller(tv, key_ctrl);
+
+    GtkWidget *btn_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    if (allow_delete && on_delete) {
+        GtkWidget *del_btn = gtk_button_new_with_label("Delete");
+        gtk_widget_add_css_class(del_btn, "destructive-action");
+        g_signal_connect(del_btn, "clicked", G_CALLBACK(on_text_annot_delete_clicked), d);
+        gtk_box_append(GTK_BOX(btn_row), del_btn);
+    }
+
+    GtkWidget *spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_hexpand(spacer, TRUE);
+    gtk_box_append(GTK_BOX(btn_row), spacer);
+
+    GtkWidget *cancel_btn = gtk_button_new_with_label("Cancel");
+    g_signal_connect(cancel_btn, "clicked", G_CALLBACK(on_text_annot_cancel_clicked), d);
+    gtk_box_append(GTK_BOX(btn_row), cancel_btn);
+
+    GtkWidget *apply_btn = gtk_button_new_with_label("Apply");
+    gtk_widget_add_css_class(apply_btn, "suggested-action");
+    gtk_widget_set_tooltip_text(apply_btn, "Apply (Ctrl+Enter)");
+    g_signal_connect(apply_btn, "clicked", G_CALLBACK(on_text_annot_apply_clicked), d);
+    gtk_box_append(GTK_BOX(btn_row), apply_btn);
+
+    gtk_box_append(GTK_BOX(vbox), btn_row);
+    gtk_popover_set_child(GTK_POPOVER(popover), vbox);
+
+    g_signal_connect(popover, "closed", G_CALLBACK(on_text_annot_popover_closed), d);
+    gtk_popover_popup(GTK_POPOVER(popover));
+    gtk_widget_grab_focus(tv);
+}
+
+/* ---- Native Save As Dialog ---- */
+
+typedef struct SaveDialogData {
+    void (*on_chosen)(void *, const char *);
+    void *userdata;
+} SaveDialogData;
+
+static void on_save_dialog_finish(GObject *source, GAsyncResult *res, gpointer user_data) {
+    SaveDialogData *d = (SaveDialogData *)user_data;
+    GError *err = NULL;
+    GFile *file = gtk_file_dialog_save_finish(GTK_FILE_DIALOG(source), res, &err);
+    if (err) {
+        g_error_free(err);
+    } else if (file) {
+        char *path = g_file_get_path(file);
+        if (path && d->on_chosen) {
+            d->on_chosen(d->userdata, path);
+        }
+        g_free(path);
+        g_object_unref(file);
+    }
+    free(d);
+}
+
+void zpdf_show_save_dialog(
+    void *parent_window,
+    const char *initial_name,
+    void (*on_chosen)(void *userdata, const char *path),
+    void *userdata
+) {
+    SaveDialogData *d = (SaveDialogData *)calloc(1, sizeof(SaveDialogData));
+    if (!d) return;
+    d->on_chosen = on_chosen;
+    d->userdata = userdata;
+
+    GtkFileDialog *dialog = gtk_file_dialog_new();
+    gtk_file_dialog_set_title(dialog, "Save PDF As");
+    if (initial_name && initial_name[0]) {
+        gtk_file_dialog_set_initial_name(dialog, initial_name);
+    }
+
+    GtkFileFilter *filter = gtk_file_filter_new();
+    gtk_file_filter_set_name(filter, "PDF Documents");
+    gtk_file_filter_add_mime_type(filter, "application/pdf");
+    gtk_file_filter_add_suffix(filter, "pdf");
+
+    GListStore *filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
+    g_list_store_append(filters, filter);
+    g_object_unref(filter);
+    gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
+    g_object_unref(filters);
+
+    gtk_file_dialog_save(
+        dialog,
+        parent_window ? GTK_WINDOW(parent_window) : NULL,
+        NULL,
+        on_save_dialog_finish,
+        d
+    );
+    g_object_unref(dialog);
+}
+
+/* ---- Unsaved Changes Confirmation Dialog ---- */
+
+typedef struct UnsavedPromptData {
+    void (*on_choice)(void *, int);
+    void *userdata;
+} UnsavedPromptData;
+
+static void on_unsaved_dialog_response(AdwAlertDialog *dialog, const char *response, gpointer user_data) {
+    (void)dialog;
+    UnsavedPromptData *d = (UnsavedPromptData *)user_data;
+    int choice = 0; /* cancel */
+    if (g_strcmp0(response, "discard") == 0) choice = 1;
+    else if (g_strcmp0(response, "save") == 0) choice = 2;
+    if (d->on_choice) {
+        d->on_choice(d->userdata, choice);
+    }
+    free(d);
+}
+
+void zpdf_prompt_unsaved_changes(
+    void *parent_widget,
+    void (*on_choice)(void *userdata, int choice),
+    void *userdata
+) {
+    UnsavedPromptData *d = (UnsavedPromptData *)calloc(1, sizeof(UnsavedPromptData));
+    if (!d) return;
+    d->on_choice = on_choice;
+    d->userdata = userdata;
+
+    AdwDialog *dialog = adw_alert_dialog_new(
+        "Save Changes?",
+        "This PDF has unsaved annotations or form edits. Changes that are not saved will be permanently lost."
+    );
+    AdwAlertDialog *alert = ADW_ALERT_DIALOG(dialog);
+    adw_alert_dialog_add_response(alert, "discard", "Discard");
+    adw_alert_dialog_add_response(alert, "cancel", "Cancel");
+    adw_alert_dialog_add_response(alert, "save", "Save");
+    adw_alert_dialog_set_response_appearance(alert, "discard", ADW_RESPONSE_DESTRUCTIVE);
+    adw_alert_dialog_set_response_appearance(alert, "save", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_default_response(alert, "save");
+    adw_alert_dialog_set_close_response(alert, "cancel");
+
+    g_signal_connect(alert, "response", G_CALLBACK(on_unsaved_dialog_response), d);
+    adw_dialog_present(dialog, GTK_WIDGET(parent_widget));
 }

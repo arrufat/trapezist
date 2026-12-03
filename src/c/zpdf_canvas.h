@@ -82,7 +82,19 @@ void zpdf_snapshot_draw_border(
     float a
 );
 
+void zpdf_snapshot_draw_polyline(
+    void *gtk_snapshot,
+    const float *xy_points,
+    size_t point_count,
+    float line_width,
+    float r,
+    float g,
+    float b,
+    float a
+);
+
 void zpdf_canvas_set_pointer_cursor(void *canvas_widget, int is_pointer);
+void zpdf_canvas_set_cursor(void *canvas_widget, const char *cursor_name);
 void zpdf_launch_uri(void *gtk_window, const char *uri);
 void zpdf_clipboard_set_text(void *widget, const char *utf8);
 
@@ -131,7 +143,57 @@ void zpdf_show_context_menu(
     double x,
     double y,
     int has_selection,
-    int has_external_link
+    int has_external_link,
+    int has_annot,
+    int annot_is_freetext
+);
+
+/* Collapsible GTK4/Libadwaita Annotation Toolbar */
+typedef struct ZpdfAnnotBar ZpdfAnnotBar;
+
+typedef struct ZpdfAnnotBarCallbacks {
+    void (*on_tool_changed)(void *userdata, int tool);
+    void (*on_color_changed)(void *userdata, float r, float g, float b);
+    void (*on_font_size_changed)(void *userdata, float size_pt);
+    void (*on_stroke_width_changed)(void *userdata, float width_pt);
+    void (*on_save_clicked)(void *userdata);
+} ZpdfAnnotBarCallbacks;
+
+ZpdfAnnotBar *zpdf_annot_bar_new(const ZpdfAnnotBarCallbacks *callbacks, void *userdata);
+void *zpdf_annot_bar_widget(ZpdfAnnotBar *bar);
+void zpdf_annot_bar_set_revealed(ZpdfAnnotBar *bar, int revealed);
+int zpdf_annot_bar_get_revealed(ZpdfAnnotBar *bar);
+void zpdf_annot_bar_set_tool(ZpdfAnnotBar *bar, int tool);
+void zpdf_annot_bar_set_color(ZpdfAnnotBar *bar, float r, float g, float b);
+void zpdf_annot_bar_set_dirty(ZpdfAnnotBar *bar, int dirty);
+void zpdf_annot_bar_free(ZpdfAnnotBar *bar);
+
+/* Inline FreeText / AcroForm Text Editor Popover */
+void zpdf_show_text_annot_popover(
+    void *canvas_widget,
+    double x,
+    double y,
+    const char *title,
+    const char *initial_text,
+    int allow_delete,
+    void (*on_apply)(void *userdata, const char *text),
+    void (*on_delete)(void *userdata),
+    void *userdata
+);
+
+/* Native Save As file dialog */
+void zpdf_show_save_dialog(
+    void *parent_window,
+    const char *initial_name,
+    void (*on_chosen)(void *userdata, const char *path),
+    void *userdata
+);
+
+/* AdwAlertDialog for unsaved changes (choice: 0 = cancel, 1 = discard, 2 = save) */
+void zpdf_prompt_unsaved_changes(
+    void *parent_widget,
+    void (*on_choice)(void *userdata, int choice),
+    void *userdata
 );
 
 /* One-shot GLib main-loop wakeup */
