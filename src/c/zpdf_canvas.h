@@ -156,6 +156,8 @@ typedef struct ZpdfAnnotBarCallbacks {
     void (*on_color_changed)(void *userdata, float r, float g, float b);
     void (*on_font_size_changed)(void *userdata, float size_pt);
     void (*on_stroke_width_changed)(void *userdata, float width_pt);
+    void (*on_undo_clicked)(void *userdata);
+    void (*on_redo_clicked)(void *userdata);
     void (*on_save_clicked)(void *userdata);
 } ZpdfAnnotBarCallbacks;
 
@@ -166,6 +168,7 @@ int zpdf_annot_bar_get_revealed(ZpdfAnnotBar *bar);
 void zpdf_annot_bar_set_tool(ZpdfAnnotBar *bar, int tool);
 void zpdf_annot_bar_set_color(ZpdfAnnotBar *bar, float r, float g, float b);
 void zpdf_annot_bar_set_dirty(ZpdfAnnotBar *bar, int dirty);
+void zpdf_annot_bar_set_undo_redo(ZpdfAnnotBar *bar, int can_undo, int can_redo);
 void zpdf_annot_bar_free(ZpdfAnnotBar *bar);
 
 /* Inline FreeText / AcroForm Text Editor Popover */

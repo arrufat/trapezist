@@ -33,6 +33,7 @@ pub const Key = struct {
     pub const N: u32 = 0x004e;
     pub const R: u32 = 0x0052;
     pub const S: u32 = 0x0053;
+    pub const Z: u32 = 0x005a;
     pub const a: u32 = 0x0061;
     pub const b: u32 = 0x0062;
     pub const c: u32 = 0x0063;
@@ -53,6 +54,8 @@ pub const Key = struct {
     pub const s: u32 = 0x0073;
     pub const u: u32 = 0x0075;
     pub const w: u32 = 0x0077;
+    pub const y: u32 = 0x0079;
+    pub const z: u32 = 0x007a;
 };
 
 /// GDK modifier mask bits (from gdkenums.h).
@@ -86,6 +89,8 @@ pub const Action = enum {
     save_file_as,
     print_document,
     toggle_annotate,
+    undo,
+    redo,
     open_search,
     search_next,
     search_prev,
@@ -123,6 +128,8 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
             Key.o => .open_file,
             Key.s => if (shift) .save_file_as else .save_file,
             Key.S => .save_file_as,
+            Key.z => if (shift) .redo else .undo,
+            Key.Z, Key.y => .redo,
             Key.p => .print_document,
             Key.c => .copy_selection,
             Key.d => .toggle_dual_page,
@@ -192,6 +199,10 @@ test "keymap vim and desktop bindings" {
     try std.testing.expectEqual(Action.save_file_as, mapKey(Key.s, Mod.CONTROL | Mod.SHIFT));
     try std.testing.expectEqual(Action.save_file_as, mapKey(Key.S, Mod.CONTROL | Mod.SHIFT));
     try std.testing.expectEqual(Action.toggle_annotate, mapKey(Key.e, 0));
+    try std.testing.expectEqual(Action.undo, mapKey(Key.z, Mod.CONTROL));
+    try std.testing.expectEqual(Action.redo, mapKey(Key.z, Mod.CONTROL | Mod.SHIFT));
+    try std.testing.expectEqual(Action.redo, mapKey(Key.Z, Mod.CONTROL | Mod.SHIFT));
+    try std.testing.expectEqual(Action.redo, mapKey(Key.y, Mod.CONTROL));
     try std.testing.expectEqual(Action.toggle_chrome, mapKey(Key.h, Mod.CONTROL));
     try std.testing.expectEqual(Action.quit, mapKey(Key.q, 0));
     try std.testing.expectEqual(Action.quit, mapKey(Key.w, Mod.CONTROL));

@@ -1009,6 +1009,8 @@ struct ZpdfAnnotBar {
     GtkWidget *font_spin;
     GtkWidget *width_box;
     GtkWidget *width_spin;
+    GtkWidget *undo_btn;
+    GtkWidget *redo_btn;
     GtkWidget *save_btn;
     int updating;
     ZpdfAnnotBarCallbacks cb;
@@ -1056,6 +1058,22 @@ static void on_annot_stroke_width_changed(GtkSpinButton *spin, gpointer user_dat
     if (!bar || bar->updating) return;
     if (bar->cb.on_stroke_width_changed) {
         bar->cb.on_stroke_width_changed(bar->userdata, (float)gtk_spin_button_get_value(spin));
+    }
+}
+
+static void on_annot_undo_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    ZpdfAnnotBar *bar = (ZpdfAnnotBar *)user_data;
+    if (bar && bar->cb.on_undo_clicked) {
+        bar->cb.on_undo_clicked(bar->userdata);
+    }
+}
+
+static void on_annot_redo_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    ZpdfAnnotBar *bar = (ZpdfAnnotBar *)user_data;
+    if (bar && bar->cb.on_redo_clicked) {
+        bar->cb.on_redo_clicked(bar->userdata);
     }
 }
 
@@ -1135,6 +1153,18 @@ ZpdfAnnotBar *zpdf_annot_bar_new(const ZpdfAnnotBarCallbacks *callbacks, void *u
     GtkWidget *sep = gtk_separator_new(GTK_ORIENTATION_VERTICAL);
     gtk_box_append(GTK_BOX(box), sep);
 
+    GtkWidget *undo_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(undo_box, "linked");
+    GtkWidget *undo_btn = gtk_button_new_from_icon_name("edit-undo-symbolic");
+    gtk_widget_set_tooltip_text(undo_btn, "Undo (Ctrl+Z)");
+    gtk_widget_set_sensitive(undo_btn, FALSE);
+    GtkWidget *redo_btn = gtk_button_new_from_icon_name("edit-redo-symbolic");
+    gtk_widget_set_tooltip_text(redo_btn, "Redo (Ctrl+Shift+Z)");
+    gtk_widget_set_sensitive(redo_btn, FALSE);
+    gtk_box_append(GTK_BOX(undo_box), undo_btn);
+    gtk_box_append(GTK_BOX(undo_box), redo_btn);
+    gtk_box_append(GTK_BOX(box), undo_box);
+
     GtkWidget *save_btn = gtk_button_new_with_label("Save");
     gtk_widget_set_tooltip_text(save_btn, "Save PDF (Ctrl+S)");
     gtk_widget_set_sensitive(save_btn, FALSE);
@@ -1149,6 +1179,8 @@ ZpdfAnnotBar *zpdf_annot_bar_new(const ZpdfAnnotBarCallbacks *callbacks, void *u
     bar->font_spin = font_spin;
     bar->width_box = width_box;
     bar->width_spin = width_spin;
+    bar->undo_btn = undo_btn;
+    bar->redo_btn = redo_btn;
     bar->save_btn = save_btn;
 
     annot_bar_update_option_visibility(bar, 0);
@@ -1157,6 +1189,8 @@ ZpdfAnnotBar *zpdf_annot_bar_new(const ZpdfAnnotBarCallbacks *callbacks, void *u
     g_signal_connect(color_btn, "notify::rgba", G_CALLBACK(on_annot_color_notify), bar);
     g_signal_connect(font_spin, "value-changed", G_CALLBACK(on_annot_font_size_changed), bar);
     g_signal_connect(width_spin, "value-changed", G_CALLBACK(on_annot_stroke_width_changed), bar);
+    g_signal_connect(undo_btn, "clicked", G_CALLBACK(on_annot_undo_clicked), bar);
+    g_signal_connect(redo_btn, "clicked", G_CALLBACK(on_annot_redo_clicked), bar);
     g_signal_connect(save_btn, "clicked", G_CALLBACK(on_annot_save_clicked), bar);
 
     return bar;
@@ -1201,6 +1235,12 @@ void zpdf_annot_bar_set_dirty(ZpdfAnnotBar *bar, int dirty) {
     } else {
         gtk_widget_remove_css_class(bar->save_btn, "suggested-action");
     }
+}
+
+void zpdf_annot_bar_set_undo_redo(ZpdfAnnotBar *bar, int can_undo, int can_redo) {
+    if (!bar) return;
+    if (bar->undo_btn) gtk_widget_set_sensitive(bar->undo_btn, can_undo ? TRUE : FALSE);
+    if (bar->redo_btn) gtk_widget_set_sensitive(bar->redo_btn, can_redo ? TRUE : FALSE);
 }
 
 void zpdf_annot_bar_free(ZpdfAnnotBar *bar) {

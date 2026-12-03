@@ -293,6 +293,12 @@ int zpdf_doc_set_text_widget_value(
     size_t err_len
 );
 
+/* Document-level Undo / Redo via MuPDF PDF journal */
+int zpdf_doc_can_undo(ZpdfContext *ctx, ZpdfDoc *doc);
+int zpdf_doc_can_redo(ZpdfContext *ctx, ZpdfDoc *doc);
+int zpdf_doc_undo(ZpdfContext *ctx, ZpdfDoc *doc, char *err_buf, size_t err_len);
+int zpdf_doc_redo(ZpdfContext *ctx, ZpdfDoc *doc, char *err_buf, size_t err_len);
+
 int zpdf_doc_save(
     ZpdfContext *ctx,
     ZpdfDoc *doc,

@@ -444,6 +444,47 @@ pub const Document = struct {
         }
     }
 
+    /// Evict all cached display lists (e.g. after document-level undo/redo).
+    pub fn invalidateAllPages(self: *Document) void {
+        self.dl_mutex.lockUncancelable(self.io);
+        defer self.dl_mutex.unlock(self.io);
+
+        for (self.dl_cache.items) |entry| {
+            mc.zpdf_display_list_drop(self.root_ctx, entry.dl);
+        }
+        self.dl_cache.clearRetainingCapacity();
+    }
+
+    pub fn canUndo(self: *Document) bool {
+        return mc.zpdf_doc_can_undo(self.root_ctx, self.doc) != 0;
+    }
+
+    pub fn canRedo(self: *Document) bool {
+        return mc.zpdf_doc_can_redo(self.root_ctx, self.doc) != 0;
+    }
+
+    pub fn undo(self: *Document, err_buf: []u8) !void {
+        const rc = mc.zpdf_doc_undo(
+            self.root_ctx,
+            self.doc,
+            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            err_buf.len,
+        );
+        if (rc != 0) return error.UndoFailed;
+        self.invalidateAllPages();
+    }
+
+    pub fn redo(self: *Document, err_buf: []u8) !void {
+        const rc = mc.zpdf_doc_redo(
+            self.root_ctx,
+            self.doc,
+            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            err_buf.len,
+        );
+        if (rc != 0) return error.RedoFailed;
+        self.invalidateAllPages();
+    }
+
     /// Enumerate annotations and AcroForm widgets on `page_index`.
     /// Caller owns the returned slice and must free it with `freePageAnnots`.
     pub fn listPageAnnots(self: *Document, allocator: Allocator, page_index: usize) ![]PageAnnot {
@@ -916,6 +957,23 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         );
         try doc.moveAnnot(0, ink_id, 20.0, 15.0, &err_buf);
         try doc.deleteAnnot(0, hl_id, &err_buf);
+
+        // Verify Undo / Redo restores deleted Highlight and re-applies deletion
+        try std.testing.expect(doc.canUndo());
+        try std.testing.expect(!doc.canRedo());
+        try doc.undo(&err_buf);
+        {
+            const after_undo = try doc.listPageAnnots(alloc, 0);
+            defer freePageAnnots(alloc, after_undo);
+            try std.testing.expectEqual(@as(usize, 3), after_undo.len);
+        }
+        try std.testing.expect(doc.canRedo());
+        try doc.redo(&err_buf);
+        {
+            const after_redo = try doc.listPageAnnots(alloc, 0);
+            defer freePageAnnots(alloc, after_redo);
+            try std.testing.expectEqual(@as(usize, 2), after_redo.len);
+        }
 
         // Render page to verify MuPDF appearance streams rasterize cleanly
         const pix = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false).?;

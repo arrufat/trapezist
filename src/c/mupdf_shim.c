@@ -794,6 +794,12 @@ void zpdf_string_free(char *str) {
 
 /* ---- PDF Annotations, AcroForm Widgets & Saving ---- */
 
+static void ensure_journal_locked(fz_context *fz, pdf_document *pdf) {
+    if (pdf && !pdf->journal) {
+        pdf_enable_journal(fz, pdf);
+    }
+}
+
 static pdf_annot *find_annot_by_obj_num(fz_context *fz, pdf_page *page, int obj_num) {
     for (pdf_annot *a = pdf_first_annot(fz, page); a != NULL; a = pdf_next_annot(fz, a)) {
         pdf_obj *obj = pdf_annot_obj(fz, a);
@@ -1038,7 +1044,11 @@ int zpdf_doc_add_highlight(
 
     fz_var(page);
     fz_var(annot);
+    int op_started = 0;
     fz_try(ctx->fz) {
+        ensure_journal_locked(ctx->fz, pdf);
+        pdf_begin_operation(ctx->fz, pdf, "Add Highlight");
+        op_started = 1;
         page = pdf_load_page(ctx->fz, pdf, page_num);
         annot = pdf_create_annot(ctx->fz, page, PDF_ANNOT_HIGHLIGHT);
         pdf_set_annot_quad_points(ctx->fz, annot, (int)count, quads);
@@ -1047,10 +1057,13 @@ int zpdf_doc_add_highlight(
         pdf_update_annot(ctx->fz, annot);
         pdf_obj *obj = pdf_annot_obj(ctx->fz, annot);
         if (obj) obj_num = pdf_to_num(ctx->fz, obj);
+        pdf_end_operation(ctx->fz, pdf);
+        op_started = 0;
     } fz_always(ctx->fz) {
         if (annot) pdf_drop_annot(ctx->fz, annot);
         if (page) pdf_drop_page(ctx->fz, page);
     } fz_catch(ctx->fz) {
+        if (op_started) pdf_abandon_operation(ctx->fz, pdf);
         write_err(err_buf, err_len, fz_caught_message(ctx->fz));
         status = -1;
     }
@@ -1098,7 +1111,11 @@ int zpdf_doc_add_freetext(
 
     fz_var(page);
     fz_var(annot);
+    int op_started = 0;
     fz_try(ctx->fz) {
+        ensure_journal_locked(ctx->fz, pdf);
+        pdf_begin_operation(ctx->fz, pdf, "Add Text");
+        op_started = 1;
         page = pdf_load_page(ctx->fz, pdf, page_num);
         annot = pdf_create_annot(ctx->fz, page, PDF_ANNOT_FREE_TEXT);
         pdf_set_annot_intent(ctx->fz, annot, PDF_ANNOT_IT_FREETEXT_TYPEWRITER);
@@ -1111,10 +1128,13 @@ int zpdf_doc_add_freetext(
         pdf_update_annot(ctx->fz, annot);
         pdf_obj *obj = pdf_annot_obj(ctx->fz, annot);
         if (obj) obj_num = pdf_to_num(ctx->fz, obj);
+        pdf_end_operation(ctx->fz, pdf);
+        op_started = 0;
     } fz_always(ctx->fz) {
         if (annot) pdf_drop_annot(ctx->fz, annot);
         if (page) pdf_drop_page(ctx->fz, page);
     } fz_catch(ctx->fz) {
+        if (op_started) pdf_abandon_operation(ctx->fz, pdf);
         write_err(err_buf, err_len, fz_caught_message(ctx->fz));
         status = -1;
     }
@@ -1157,7 +1177,11 @@ int zpdf_doc_update_freetext(
     }
 
     fz_var(page);
+    int op_started = 0;
     fz_try(ctx->fz) {
+        ensure_journal_locked(ctx->fz, pdf);
+        pdf_begin_operation(ctx->fz, pdf, "Edit Text");
+        op_started = 1;
         page = pdf_load_page(ctx->fz, pdf, page_num);
         pdf_annot *annot = find_annot_by_obj_num(ctx->fz, page, obj_num);
         if (!annot) {
@@ -1167,9 +1191,12 @@ int zpdf_doc_update_freetext(
         pdf_set_annot_default_appearance(ctx->fz, annot, "Helv", font_size > 1.0f ? font_size : 12.0f, 3, rgb);
         pdf_set_annot_contents(ctx->fz, annot, text);
         pdf_update_annot(ctx->fz, annot);
+        pdf_end_operation(ctx->fz, pdf);
+        op_started = 0;
     } fz_always(ctx->fz) {
         if (page) pdf_drop_page(ctx->fz, page);
     } fz_catch(ctx->fz) {
+        if (op_started) pdf_abandon_operation(ctx->fz, pdf);
         write_err(err_buf, err_len, fz_caught_message(ctx->fz));
         status = -1;
     }
@@ -1235,7 +1262,11 @@ int zpdf_doc_add_ink(
 
     fz_var(page);
     fz_var(annot);
+    int op_started = 0;
     fz_try(ctx->fz) {
+        ensure_journal_locked(ctx->fz, pdf);
+        pdf_begin_operation(ctx->fz, pdf, "Add Drawing");
+        op_started = 1;
         page = pdf_load_page(ctx->fz, pdf, page_num);
         annot = pdf_create_annot(ctx->fz, page, PDF_ANNOT_INK);
         pdf_set_annot_ink_list(ctx->fz, annot, stroke_num, stroke_counts, fz_pts);
@@ -1245,10 +1276,13 @@ int zpdf_doc_add_ink(
         pdf_update_annot(ctx->fz, annot);
         pdf_obj *obj = pdf_annot_obj(ctx->fz, annot);
         if (obj) obj_num = pdf_to_num(ctx->fz, obj);
+        pdf_end_operation(ctx->fz, pdf);
+        op_started = 0;
     } fz_always(ctx->fz) {
         if (annot) pdf_drop_annot(ctx->fz, annot);
         if (page) pdf_drop_page(ctx->fz, page);
     } fz_catch(ctx->fz) {
+        if (op_started) pdf_abandon_operation(ctx->fz, pdf);
         write_err(err_buf, err_len, fz_caught_message(ctx->fz));
         status = -1;
     }
@@ -1294,7 +1328,11 @@ int zpdf_doc_move_annot(
     fz_var(page);
     fz_var(counts);
     fz_var(pts);
+    int op_started = 0;
     fz_try(ctx->fz) {
+        ensure_journal_locked(ctx->fz, pdf);
+        pdf_begin_operation(ctx->fz, pdf, "Move Annotation");
+        op_started = 1;
         page = pdf_load_page(ctx->fz, pdf, page_num);
         pdf_annot *annot = find_annot_by_obj_num(ctx->fz, page, obj_num);
         if (!annot) {
@@ -1331,11 +1369,14 @@ int zpdf_doc_move_annot(
             pdf_set_annot_rect(ctx->fz, annot, r);
         }
         pdf_update_annot(ctx->fz, annot);
+        pdf_end_operation(ctx->fz, pdf);
+        op_started = 0;
     } fz_always(ctx->fz) {
         free(pts);
         free(counts);
         if (page) pdf_drop_page(ctx->fz, page);
     } fz_catch(ctx->fz) {
+        if (op_started) pdf_abandon_operation(ctx->fz, pdf);
         write_err(err_buf, err_len, fz_caught_message(ctx->fz));
         status = -1;
     }
@@ -1372,7 +1413,11 @@ int zpdf_doc_delete_annot(
     }
 
     fz_var(page);
+    int op_started = 0;
     fz_try(ctx->fz) {
+        ensure_journal_locked(ctx->fz, pdf);
+        pdf_begin_operation(ctx->fz, pdf, "Delete Annotation");
+        op_started = 1;
         page = pdf_load_page(ctx->fz, pdf, page_num);
         pdf_annot *annot = find_annot_by_obj_num(ctx->fz, page, obj_num);
         if (!annot) {
@@ -1380,9 +1425,12 @@ int zpdf_doc_delete_annot(
         }
         pdf_delete_annot(ctx->fz, page, annot);
         pdf_update_page(ctx->fz, page);
+        pdf_end_operation(ctx->fz, pdf);
+        op_started = 0;
     } fz_always(ctx->fz) {
         if (page) pdf_drop_page(ctx->fz, page);
     } fz_catch(ctx->fz) {
+        if (op_started) pdf_abandon_operation(ctx->fz, pdf);
         write_err(err_buf, err_len, fz_caught_message(ctx->fz));
         status = -1;
     }
@@ -1419,7 +1467,11 @@ int zpdf_doc_toggle_widget(
     }
 
     fz_var(page);
+    int op_started = 0;
     fz_try(ctx->fz) {
+        ensure_journal_locked(ctx->fz, pdf);
+        pdf_begin_operation(ctx->fz, pdf, "Toggle Field");
+        op_started = 1;
         page = pdf_load_page(ctx->fz, pdf, page_num);
         pdf_annot *widget = find_annot_by_obj_num(ctx->fz, page, obj_num);
         if (!widget) {
@@ -1427,9 +1479,12 @@ int zpdf_doc_toggle_widget(
         }
         pdf_toggle_widget(ctx->fz, widget);
         pdf_update_page(ctx->fz, page);
+        pdf_end_operation(ctx->fz, pdf);
+        op_started = 0;
     } fz_always(ctx->fz) {
         if (page) pdf_drop_page(ctx->fz, page);
     } fz_catch(ctx->fz) {
+        if (op_started) pdf_abandon_operation(ctx->fz, pdf);
         write_err(err_buf, err_len, fz_caught_message(ctx->fz));
         status = -1;
     }
@@ -1467,7 +1522,11 @@ int zpdf_doc_set_text_widget_value(
     }
 
     fz_var(page);
+    int op_started = 0;
     fz_try(ctx->fz) {
+        ensure_journal_locked(ctx->fz, pdf);
+        pdf_begin_operation(ctx->fz, pdf, "Edit Field");
+        op_started = 1;
         page = pdf_load_page(ctx->fz, pdf, page_num);
         pdf_annot *widget = find_annot_by_obj_num(ctx->fz, page, obj_num);
         if (!widget) {
@@ -1475,8 +1534,87 @@ int zpdf_doc_set_text_widget_value(
         }
         pdf_set_annot_field_value(ctx->fz, pdf, widget, text, 1);
         pdf_update_page(ctx->fz, page);
+        pdf_end_operation(ctx->fz, pdf);
+        op_started = 0;
     } fz_always(ctx->fz) {
         if (page) pdf_drop_page(ctx->fz, page);
+    } fz_catch(ctx->fz) {
+        if (op_started) pdf_abandon_operation(ctx->fz, pdf);
+        write_err(err_buf, err_len, fz_caught_message(ctx->fz));
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return status;
+}
+
+int zpdf_doc_can_undo(ZpdfContext *ctx, ZpdfDoc *doc) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
+    int can = 0;
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (pdf && pdf->journal) {
+        fz_try(ctx->fz) {
+            can = pdf_can_undo(ctx->fz, pdf) ? 1 : 0;
+        } fz_catch(ctx->fz) {
+            can = 0;
+        }
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return can;
+}
+
+int zpdf_doc_can_redo(ZpdfContext *ctx, ZpdfDoc *doc) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
+    int can = 0;
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (pdf && pdf->journal) {
+        fz_try(ctx->fz) {
+            can = pdf_can_redo(ctx->fz, pdf) ? 1 : 0;
+        } fz_catch(ctx->fz) {
+            can = 0;
+        }
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return can;
+}
+
+int zpdf_doc_undo(ZpdfContext *ctx, ZpdfDoc *doc, char *err_buf, size_t err_len) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc) {
+        write_err(err_buf, err_len, "invalid undo arguments");
+        return -1;
+    }
+    int status = 0;
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (!pdf || !pdf->journal || !pdf_can_undo(ctx->fz, pdf)) {
+        pthread_mutex_unlock(&doc->doc_mutex);
+        return -1;
+    }
+    fz_try(ctx->fz) {
+        pdf_undo(ctx->fz, pdf);
+    } fz_catch(ctx->fz) {
+        write_err(err_buf, err_len, fz_caught_message(ctx->fz));
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return status;
+}
+
+int zpdf_doc_redo(ZpdfContext *ctx, ZpdfDoc *doc, char *err_buf, size_t err_len) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc) {
+        write_err(err_buf, err_len, "invalid redo arguments");
+        return -1;
+    }
+    int status = 0;
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (!pdf || !pdf->journal || !pdf_can_redo(ctx->fz, pdf)) {
+        pthread_mutex_unlock(&doc->doc_mutex);
+        return -1;
+    }
+    fz_try(ctx->fz) {
+        pdf_redo(ctx->fz, pdf);
     } fz_catch(ctx->fz) {
         write_err(err_buf, err_len, fz_caught_message(ctx->fz));
         status = -1;

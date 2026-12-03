@@ -293,6 +293,8 @@ pub const ViewerWindow = struct {
             .on_color_changed = onAnnotColorChanged,
             .on_font_size_changed = onAnnotFontSizeChanged,
             .on_stroke_width_changed = onAnnotStrokeWidthChanged,
+            .on_undo_clicked = onAnnotUndoClicked,
+            .on_redo_clicked = onAnnotRedoClicked,
             .on_save_clicked = onAnnotSaveClicked,
         };
         const annot_bar: *c.ZpdfAnnotBar = c.zpdf_annot_bar_new(&annot_bar_cb, self) orelse return error.OutOfMemory;
@@ -587,6 +589,7 @@ pub const ViewerWindow = struct {
         if (update_ui) {
             c.adw_window_title_set_subtitle(self.window_title, "");
             c.zpdf_annot_bar_set_dirty(self.annot_bar, 0);
+            c.zpdf_annot_bar_set_undo_redo(self.annot_bar, 0, 0);
         }
         self.clearSelection();
         self.clearSearch(update_ui);
@@ -788,12 +791,86 @@ pub const ViewerWindow = struct {
         self.dirty = true;
         c.adw_window_title_set_subtitle(self.window_title, "Unsaved changes");
         c.zpdf_annot_bar_set_dirty(self.annot_bar, 1);
+        self.updateUndoRedoState();
     }
 
     fn clearDirty(self: *ViewerWindow) void {
         self.dirty = false;
         c.adw_window_title_set_subtitle(self.window_title, "");
         c.zpdf_annot_bar_set_dirty(self.annot_bar, 0);
+        self.updateUndoRedoState();
+    }
+
+    fn updateUndoRedoState(self: *ViewerWindow) void {
+        const has_ink_strokes = self.ink_strokes.items.len > 0;
+        const can_undo = has_ink_strokes or (if (self.doc) |d| d.canUndo() else false);
+        const can_redo = !has_ink_strokes and (if (self.doc) |d| d.canRedo() else false);
+        c.zpdf_annot_bar_set_undo_redo(
+            self.annot_bar,
+            if (can_undo) 1 else 0,
+            if (can_redo) 1 else 0,
+        );
+    }
+
+    fn performUndo(self: *ViewerWindow) void {
+        // If mid-signature in Draw mode, undo the last uncommitted stroke first
+        if (self.ink_strokes.items.len > 0) {
+            const last_cnt: usize = @intCast(self.ink_strokes.pop().?);
+            if (last_cnt <= self.ink_points.items.len) {
+                self.ink_points.shrinkRetainingCapacity(self.ink_points.items.len - last_cnt);
+            } else {
+                self.ink_points.clearRetainingCapacity();
+            }
+            if (self.ink_strokes.items.len == 0) {
+                self.clearInkSession();
+            }
+            self.updateUndoRedoState();
+            c.zpdf_canvas_queue_draw(self.canvas);
+            return;
+        }
+
+        const doc = self.doc orelse return;
+        if (!doc.canUndo()) return;
+
+        var err_buf: [256]u8 = @splat(0);
+        doc.undo(&err_buf) catch {
+            const msg = std.mem.sliceTo(&err_buf, 0);
+            self.showToast(if (msg.len > 0) msg else "Nothing to undo");
+            return;
+        };
+
+        self.cache.clear();
+        if (self.renderer) |r| _ = r.bumpGeneration();
+        self.scheduleVisibleRenders();
+        c.zpdf_canvas_queue_draw(self.canvas);
+        if (doc.hasUnsavedChanges()) {
+            self.markDirty();
+        } else {
+            self.clearDirty();
+        }
+    }
+
+    fn performRedo(self: *ViewerWindow) void {
+        if (self.ink_strokes.items.len > 0) return;
+        const doc = self.doc orelse return;
+        if (!doc.canRedo()) return;
+
+        var err_buf: [256]u8 = @splat(0);
+        doc.redo(&err_buf) catch {
+            const msg = std.mem.sliceTo(&err_buf, 0);
+            self.showToast(if (msg.len > 0) msg else "Nothing to redo");
+            return;
+        };
+
+        self.cache.clear();
+        if (self.renderer) |r| _ = r.bumpGeneration();
+        self.scheduleVisibleRenders();
+        c.zpdf_canvas_queue_draw(self.canvas);
+        if (doc.hasUnsavedChanges()) {
+            self.markDirty();
+        } else {
+            self.clearDirty();
+        }
     }
 
     fn updateCanvasCursor(self: *ViewerWindow) void {
@@ -1172,6 +1249,8 @@ pub const ViewerWindow = struct {
                     self.setAnnotTool(.select);
                 }
             },
+            .undo => self.performUndo(),
+            .redo => self.performRedo(),
             .open_search => {
                 if (!self.chrome_visible) {
                     self.chrome_visible = true;
@@ -1680,6 +1759,16 @@ pub const ViewerWindow = struct {
     fn onAnnotStrokeWidthChanged(userdata: ?*anyopaque, width_pt: f32) callconv(.c) void {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
         self.ink_stroke_width = width_pt;
+    }
+
+    fn onAnnotUndoClicked(userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.performUndo();
+    }
+
+    fn onAnnotRedoClicked(userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.performRedo();
     }
 
     fn onAnnotSaveClicked(userdata: ?*anyopaque) callconv(.c) void {
@@ -2363,6 +2452,7 @@ pub const ViewerWindow = struct {
             if (stroke_len > 0) {
                 self.ink_strokes.append(self.allocator, @intCast(stroke_len)) catch {};
             }
+            self.updateUndoRedoState();
             c.zpdf_canvas_queue_draw(self.canvas);
             return;
         }
