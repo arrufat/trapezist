@@ -29,8 +29,6 @@ const PREFETCH_PAGES: usize = 2;
 const SCROLL_STEP_PX: f64 = 72.0;
 const ZOOM_STEP_FACTOR: f64 = 1.15;
 const INK_GROUP_PROXIMITY_PT: f32 = 80.0;
-const TILE_THRESHOLD_PX: i32 = 2048;
-const TILE_SIZE_PX: i32 = 512;
 /// Main-thread time spent searching per idle callback before yielding to the UI
 const SEARCH_SLICE_US: i64 = 8_000;
 
@@ -61,13 +59,6 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "copy-context-link", .copy_context_link },
     .{ "about", .about },
 });
-
-const TileRange = struct {
-    tx0: i32,
-    ty0: i32,
-    tx1: i32,
-    ty1: i32,
-};
 
 const AnnotTool = enum(u8) {
     select = 0,
@@ -722,43 +713,6 @@ pub const ViewerWindow = struct {
         self.relayout(new_pos.x, new_pos.y);
     }
 
-    fn visibleTileRange(
-        rect: Layout.PageRect,
-        phys_w: i32,
-        phys_h: i32,
-        sx: f64,
-        sy: f64,
-        vw: f64,
-        vh: f64,
-    ) ?TileRange {
-        const vis_x0 = @max(0.0, sx - rect.x);
-        const vis_y0 = @max(0.0, sy - rect.y);
-        const vis_x1 = @min(rect.width, sx + vw - rect.x);
-        const vis_y1 = @min(rect.height, sy + vh - rect.y);
-        if (vis_x1 <= vis_x0 or vis_y1 <= vis_y0) return null;
-
-        const phys_per_css_x = @as(f64, @floatFromInt(phys_w)) / @max(1.0, rect.width);
-        const phys_per_css_y = @as(f64, @floatFromInt(phys_h)) / @max(1.0, rect.height);
-        const tiles_x: i32 = @divCeil(phys_w, TILE_SIZE_PX);
-        const tiles_y: i32 = @divCeil(phys_h, TILE_SIZE_PX);
-
-        return .{
-            .tx0 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(vis_x0 * phys_per_css_x)), TILE_SIZE_PX), 0, tiles_x),
-            .ty0 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(vis_y0 * phys_per_css_y)), TILE_SIZE_PX), 0, tiles_y),
-            .tx1 = std.math.clamp(@divCeil(@as(i32, @intFromFloat(@ceil(vis_x1 * phys_per_css_x))), TILE_SIZE_PX), 0, tiles_x),
-            .ty1 = std.math.clamp(@divCeil(@as(i32, @intFromFloat(@ceil(vis_y1 * phys_per_css_y))), TILE_SIZE_PX), 0, tiles_y),
-        };
-    }
-
-    fn pagePhysicalSize(self: *const ViewerWindow, page_index: usize) struct { w: i32, h: i32 } {
-        const eff_scale: f64 = @floatCast(self.layout.effectiveRenderScale(self.surface_scale));
-        const sz = self.layout.rotatedSizePt(self.layout.page_sizes_pt[page_index]);
-        return .{
-            .w = @max(1, @as(i32, @intFromFloat(@round(@as(f64, sz.width) * eff_scale)))),
-            .h = @max(1, @as(i32, @intFromFloat(@round(@as(f64, sz.height) * eff_scale)))),
-        };
-    }
-
     /// Cache key for page `page_index` as currently displayed (rotation, dark mode).
     fn viewKey(self: *const ViewerWindow, page_index: usize, scale_key: u32) CacheKey {
         return .{
@@ -785,40 +739,21 @@ pub const ViewerWindow = struct {
         var p = range.start;
         while (p < range.end) : (p += 1) {
             const dist: u32 = @intCast(if (p >= center_page) p - center_page else center_page - p);
-            const phys = self.pagePhysicalSize(p);
-
+            const size = self.layout.pagePixelSize(p, self.surface_scale);
             const key = self.viewKey(p, s_key);
 
-            if (phys.w <= TILE_THRESHOLD_PX and phys.h <= TILE_THRESHOLD_PX) {
+            if (!size.needsTiles()) {
                 if (self.cache.get(key) != null) continue;
                 r.enqueue(.{ .cache_key = key }, eff_scale, dist, null);
                 continue;
             }
 
-            // Deep zoom: render only viewport-visible 512x512 tiles
-            const tr = visibleTileRange(
-                self.layout.page_rects[p],
-                phys.w,
-                phys.h,
-                sx,
-                sy,
-                self.layout.viewport_width,
-                self.layout.viewport_height,
-            ) orelse continue;
-
-            var ty = tr.ty0;
-            while (ty < tr.ty1) : (ty += 1) {
-                var tx = tr.tx0;
-                while (tx < tr.tx1) : (tx += 1) {
-                    const tile_key = key.tile(@intCast(tx), @intCast(ty));
-                    if (self.cache.get(tile_key) != null) continue;
-                    const cx = tx * TILE_SIZE_PX;
-                    const cy = ty * TILE_SIZE_PX;
-                    const cw = @min(TILE_SIZE_PX, phys.w - cx);
-                    const ch = @min(TILE_SIZE_PX, phys.h - cy);
-                    if (cw <= 0 or ch <= 0) continue;
-                    r.enqueue(.{ .cache_key = tile_key }, eff_scale, dist, .{ .x = cx, .y = cy, .w = cw, .h = ch });
-                }
+            // Deep zoom: render only viewport-visible tiles
+            var tiles = self.layout.visibleTiles(p, size, sx, sy);
+            while (tiles.next()) |t| {
+                const tile_key = key.tile(t.x, t.y);
+                if (self.cache.get(tile_key) != null) continue;
+                r.enqueue(.{ .cache_key = tile_key }, eff_scale, dist, .{ .x = t.clip_x, .y = t.clip_y, .w = t.clip_w, .h = t.clip_h });
             }
         }
     }
@@ -1565,23 +1500,21 @@ pub const ViewerWindow = struct {
                 c.tpz_snapshot_draw_rect(snapshot, rx, ry, rw, rh, 1.0, 1.0, 1.0, 1.0);
             }
 
-            const phys = self.pagePhysicalSize(p);
+            const size = self.layout.pagePixelSize(p, self.surface_scale);
             const key = self.viewKey(p, s_key);
-            if (phys.w <= TILE_THRESHOLD_PX and phys.h <= TILE_THRESHOLD_PX) {
+            if (!size.needsTiles()) {
                 if (self.cache.get(key)) |tex| {
                     c.tpz_snapshot_draw_texture(snapshot, tex, rx, ry, rw, rh, 0);
                 } else if (self.cache.getBestFallback(key)) |fb| {
                     c.tpz_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
                 }
-            } else if (visibleTileRange(rect, phys.w, phys.h, sx, sy, @floatCast(w), @floatCast(h))) |tr| {
+            } else {
+                const tiles = self.layout.visibleTiles(p, size, sx, sy);
                 // Draw a full-page fallback underneath only while some visible tile is still streaming in
                 const missing_tile = blk: {
-                    var ty = tr.ty0;
-                    while (ty < tr.ty1) : (ty += 1) {
-                        var tx = tr.tx0;
-                        while (tx < tr.tx1) : (tx += 1) {
-                            if (self.cache.get(key.tile(@intCast(tx), @intCast(ty))) == null) break :blk true;
-                        }
+                    var it = tiles;
+                    while (it.next()) |t| {
+                        if (self.cache.get(key.tile(t.x, t.y)) == null) break :blk true;
                     }
                     break :blk false;
                 };
@@ -1590,24 +1523,14 @@ pub const ViewerWindow = struct {
                         c.tpz_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
                     }
                 }
-                const fw: f64 = @floatFromInt(phys.w);
-                const fh: f64 = @floatFromInt(phys.h);
-                var ty = tr.ty0;
-                while (ty < tr.ty1) : (ty += 1) {
-                    var tx = tr.tx0;
-                    while (tx < tr.tx1) : (tx += 1) {
-                        if (self.cache.get(key.tile(@intCast(tx), @intCast(ty)))) |tile_tex| {
-                            const cx: f64 = @floatFromInt(tx * TILE_SIZE_PX);
-                            const cy: f64 = @floatFromInt(ty * TILE_SIZE_PX);
-                            const cw: f64 = @floatFromInt(@min(TILE_SIZE_PX, phys.w - tx * TILE_SIZE_PX));
-                            const ch: f64 = @floatFromInt(@min(TILE_SIZE_PX, phys.h - ty * TILE_SIZE_PX));
-                            const dx0: f32 = rx + @as(f32, @floatCast(rect.width * (cx / fw)));
-                            const dy0: f32 = ry + @as(f32, @floatCast(rect.height * (cy / fh)));
-                            const dx1: f32 = rx + @as(f32, @floatCast(rect.width * ((cx + cw) / fw)));
-                            const dy1: f32 = ry + @as(f32, @floatCast(rect.height * ((cy + ch) / fh)));
-                            c.tpz_snapshot_draw_texture(snapshot, tile_tex, dx0, dy0, dx1 - dx0, dy1 - dy0, 0);
-                        }
-                    }
+                var it = tiles;
+                while (it.next()) |t| {
+                    const tile_tex = self.cache.get(key.tile(t.x, t.y)) orelse continue;
+                    const dx0: f32 = rx + @as(f32, @floatCast(t.dest_x0));
+                    const dy0: f32 = ry + @as(f32, @floatCast(t.dest_y0));
+                    const dx1: f32 = rx + @as(f32, @floatCast(t.dest_x1));
+                    const dy1: f32 = ry + @as(f32, @floatCast(t.dest_y1));
+                    c.tpz_snapshot_draw_texture(snapshot, tile_tex, dx0, dy0, dx1 - dx0, dy1 - dy0, 0);
                 }
             }
 

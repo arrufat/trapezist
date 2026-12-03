@@ -77,6 +77,82 @@ pub const HitResult = struct {
     y_pt: f32,
 };
 
+/// Pages rendered larger than this (physical px) on either axis are drawn as tiles.
+pub const TILE_THRESHOLD_PX: i32 = 2048;
+pub const TILE_SIZE_PX: i32 = 512;
+
+/// Size of a page rendering in physical device pixels.
+pub const PixelSize = struct {
+    w: i32,
+    h: i32,
+
+    pub fn needsTiles(self: PixelSize) bool {
+        return self.w > TILE_THRESHOLD_PX or self.h > TILE_THRESHOLD_PX;
+    }
+};
+
+/// One TILE_SIZE_PX square (clipped at the page edge) of a tiled page rendering.
+pub const Tile = struct {
+    x: u16,
+    y: u16,
+    /// Physical-pixel rectangle of this tile within the page rendering
+    clip_x: i32,
+    clip_y: i32,
+    clip_w: i32,
+    clip_h: i32,
+    /// Destination edges relative to the page's top-left corner, in CSS px
+    dest_x0: f64,
+    dest_y0: f64,
+    dest_x1: f64,
+    dest_y1: f64,
+};
+
+/// Iterates the tiles of one page that intersect the viewport, row by row.
+pub const TileIterator = struct {
+    page_w: f64,
+    page_h: f64,
+    size: PixelSize,
+    tx0: i32 = 0,
+    tx1: i32 = 0,
+    ty1: i32 = 0,
+    tx: i32 = 0,
+    ty: i32 = 0,
+
+    pub fn next(it: *TileIterator) ?Tile {
+        while (it.ty < it.ty1) {
+            if (it.tx >= it.tx1) {
+                it.tx = it.tx0;
+                it.ty += 1;
+                continue;
+            }
+            const tx = it.tx;
+            it.tx += 1;
+
+            const cx = tx * TILE_SIZE_PX;
+            const cy = it.ty * TILE_SIZE_PX;
+            const cw = @min(TILE_SIZE_PX, it.size.w - cx);
+            const ch = @min(TILE_SIZE_PX, it.size.h - cy);
+            if (cw <= 0 or ch <= 0) continue;
+
+            const fw: f64 = @floatFromInt(it.size.w);
+            const fh: f64 = @floatFromInt(it.size.h);
+            return .{
+                .x = @intCast(tx),
+                .y = @intCast(it.ty),
+                .clip_x = cx,
+                .clip_y = cy,
+                .clip_w = cw,
+                .clip_h = ch,
+                .dest_x0 = it.page_w * (@as(f64, @floatFromInt(cx)) / fw),
+                .dest_y0 = it.page_h * (@as(f64, @floatFromInt(cy)) / fh),
+                .dest_x1 = it.page_w * (@as(f64, @floatFromInt(cx + cw)) / fw),
+                .dest_y1 = it.page_h * (@as(f64, @floatFromInt(cy + ch)) / fh),
+            };
+        }
+        return null;
+    }
+};
+
 /// Pure-Zig continuous vertical document layout calculator.
 /// All coordinates are in logical GTK CSS pixels.
 pub const DocumentLayout = struct {
@@ -158,6 +234,41 @@ pub const DocumentLayout = struct {
             return .{ .width = sz.height, .height = sz.width };
         }
         return sz;
+    }
+
+    /// Size of `page_index` rendered at the current zoom and rotation, in physical pixels.
+    pub fn pagePixelSize(self: *const DocumentLayout, page_index: usize, surface_scale: f64) PixelSize {
+        const eff_scale: f64 = @floatCast(self.effectiveRenderScale(surface_scale));
+        const sz = self.rotatedSizePt(self.page_sizes_pt[page_index]);
+        return .{
+            .w = @max(1, @as(i32, @intFromFloat(@round(@as(f64, sz.width) * eff_scale)))),
+            .h = @max(1, @as(i32, @intFromFloat(@round(@as(f64, sz.height) * eff_scale)))),
+        };
+    }
+
+    /// Tiles of `page_index` (rendered at `size`) that intersect the viewport when
+    /// scrolled to `(scroll_x, scroll_y)`.
+    pub fn visibleTiles(self: *const DocumentLayout, page_index: usize, size: PixelSize, scroll_x: f64, scroll_y: f64) TileIterator {
+        const rect = self.page_rects[page_index];
+        var it: TileIterator = .{ .page_w = rect.width, .page_h = rect.height, .size = size };
+
+        const vis_x0 = @max(0.0, scroll_x - rect.x);
+        const vis_y0 = @max(0.0, scroll_y - rect.y);
+        const vis_x1 = @min(rect.width, scroll_x + self.viewport_width - rect.x);
+        const vis_y1 = @min(rect.height, scroll_y + self.viewport_height - rect.y);
+        if (vis_x1 <= vis_x0 or vis_y1 <= vis_y0) return it;
+
+        const px_per_css_x = @as(f64, @floatFromInt(size.w)) / @max(1.0, rect.width);
+        const px_per_css_y = @as(f64, @floatFromInt(size.h)) / @max(1.0, rect.height);
+        const tiles_x = @divCeil(size.w, TILE_SIZE_PX);
+        const tiles_y = @divCeil(size.h, TILE_SIZE_PX);
+
+        it.tx0 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(vis_x0 * px_per_css_x)), TILE_SIZE_PX), 0, tiles_x);
+        it.ty = std.math.clamp(@divFloor(@as(i32, @intFromFloat(vis_y0 * px_per_css_y)), TILE_SIZE_PX), 0, tiles_y);
+        it.tx1 = std.math.clamp(@divCeil(@as(i32, @intFromFloat(@ceil(vis_x1 * px_per_css_x))), TILE_SIZE_PX), 0, tiles_x);
+        it.ty1 = std.math.clamp(@divCeil(@as(i32, @intFromFloat(@ceil(vis_y1 * px_per_css_y))), TILE_SIZE_PX), 0, tiles_y);
+        it.tx = it.tx0;
+        return it;
     }
 
     /// Physical MuPDF render scale factor (PDF points -> physical device pixels).
@@ -554,6 +665,39 @@ test "pageRectToView and pagePointScrollY follow rotation" {
     v = layout.pageRectToView(0, r);
     try std.testing.expectEqual(ViewRect{ .x = 400, .y = 730, .w = 100, .h = 20 }, v);
     try std.testing.expectEqual(layout.viewYScrollY(0, 750), layout.pagePointScrollY(0, 50));
+}
+
+test "visibleTiles covers only the on-screen part of a deep-zoomed page" {
+    var layout = DocumentLayout.init(std.testing.allocator);
+    defer layout.deinit();
+
+    const pages = [_]PageSizePt{.{ .width = 600, .height = 800 }};
+    try layout.setPages(&pages);
+    layout.setViewport(800, 600);
+    layout.setManualZoom(4.0);
+
+    const size = layout.pagePixelSize(0, 1.0);
+    try std.testing.expect(size.needsTiles());
+
+    // Scrolled to the page's top-left corner: only the tiles under the 800x600 viewport
+    const rect = layout.page_rects[0];
+    var it = layout.visibleTiles(0, size, rect.x, rect.y);
+    var n: usize = 0;
+    var max_x: f64 = 0;
+    var max_y: f64 = 0;
+    while (it.next()) |t| : (n += 1) {
+        try std.testing.expect(t.clip_w > 0 and t.clip_w <= TILE_SIZE_PX);
+        try std.testing.expect(t.dest_x0 < 800 and t.dest_y0 < 600);
+        max_x = @max(max_x, t.dest_x1);
+        max_y = @max(max_y, t.dest_y1);
+    }
+    // At surface scale 1 one physical px is one CSS px: ceil(800/512) x ceil(600/512) tiles
+    try std.testing.expectEqual(@as(usize, 2 * 2), n);
+    try std.testing.expect(max_x >= 800 and max_y >= 600);
+
+    // Scrolled past the page: nothing
+    var none = layout.visibleTiles(0, size, rect.x, rect.y + rect.height + 10);
+    try std.testing.expectEqual(@as(?Tile, null), none.next());
 }
 
 test "viewPtToPagePt and pagePtToViewPt round-trip across all rotations" {
