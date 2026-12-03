@@ -4,7 +4,11 @@ const Io = std.Io;
 const mc = @import("mupdf_c");
 const layout = @import("layout.zig");
 
-pub const MAX_CACHED_DISPLAY_LISTS: usize = 32;
+const MAX_CACHED_DISPLAY_LISTS: usize = 32;
+
+fn errBufPtr(err_buf: []u8) [*c]u8 {
+    return if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null;
+}
 
 pub const RenderedPixmap = struct {
     samples: [*]u8,
@@ -53,12 +57,17 @@ pub const SearchMatch = struct {
     y1: f32,
 };
 
-pub const SelectionRect = struct {
+pub const SelectionRect = extern struct {
     x0: f32,
     y0: f32,
     x1: f32,
     y1: f32,
 };
+
+comptime {
+    if (@sizeOf(SelectionRect) != @sizeOf(mc.TpzRect)) @compileError("SelectionRect layout mismatch");
+    if (@sizeOf(layout.PointPt) != @sizeOf(mc.TpzPoint)) @compileError("PointPt layout mismatch");
+}
 
 pub const AnnotType = enum {
     other,
@@ -148,7 +157,7 @@ pub const Document = struct {
             path_z.ptr,
             if (password_z) |pw| pw.ptr else null,
             &needs_pw,
-            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            errBufPtr(err_buf),
             err_buf.len,
         ) orelse {
             if (needs_pw != 0) return error.NeedsPassword;
@@ -171,7 +180,7 @@ pub const Document = struct {
                 widths.ptr,
                 heights.ptr,
                 count_i,
-                if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+                errBufPtr(err_buf),
                 err_buf.len,
             );
             if (rc != 0) return error.PageSizeFailed;
@@ -243,11 +252,11 @@ pub const Document = struct {
         }
 
         var items: std.ArrayList(OutlineItem) = .empty;
+        items.ensureTotalCapacity(self.allocator, c_list.count) catch {};
         for (0..c_list.count) |i| {
             const raw = c_list.items[i];
             const src = if (raw.title != null) std.mem.span(raw.title) else "";
-            const dup = self.allocator.allocSentinel(u8, src.len, 0) catch continue;
-            @memcpy(dup, src);
+            const dup = self.allocator.dupeSentinel(u8, src, 0) catch continue;
             items.append(self.allocator, .{
                 .title = dup,
                 .page = if (raw.page >= 0) @intCast(raw.page) else null,
@@ -280,13 +289,12 @@ pub const Document = struct {
         }
 
         var links: std.ArrayList(PageLink) = .empty;
+        links.ensureTotalCapacity(self.allocator, c_list.count) catch {};
         for (0..c_list.count) |i| {
             const raw = c_list.items[i];
             if (raw.is_external != 0) {
                 if (raw.uri == null) continue;
-                const src = std.mem.span(raw.uri);
-                const dup = self.allocator.allocSentinel(u8, src.len, 0) catch continue;
-                @memcpy(dup, src);
+                const dup = self.allocator.dupeSentinel(u8, std.mem.span(raw.uri), 0) catch continue;
                 links.append(self.allocator, .{
                     .x0 = raw.x0,
                     .y0 = raw.y0,
@@ -408,9 +416,7 @@ pub const Document = struct {
 
         const slice = std.mem.span(raw);
         if (slice.len == 0) return null;
-        const dup = try allocator.allocSentinel(u8, slice.len, 0);
-        @memcpy(dup, slice);
-        return dup;
+        return try allocator.dupeSentinel(u8, slice, 0);
     }
 
     pub fn pageCount(self: *const Document) usize {
@@ -434,19 +440,17 @@ pub const Document = struct {
         self.dl_mutex.lockUncancelable(self.io);
         defer self.dl_mutex.unlock(self.io);
 
-        var i: usize = 0;
-        while (i < self.dl_cache.items.len) {
-            if (self.dl_cache.items[i].page_index == page_index) {
+        for (self.dl_cache.items, 0..) |entry, i| {
+            if (entry.page_index == page_index) {
                 const removed = self.dl_cache.swapRemove(i);
                 mc.tpz_display_list_drop(self.root_ctx, removed.dl);
-            } else {
-                i += 1;
+                break;
             }
         }
     }
 
     /// Evict all cached display lists (e.g. after document-level undo/redo).
-    pub fn invalidateAllPages(self: *Document) void {
+    fn invalidateAllPages(self: *Document) void {
         self.dl_mutex.lockUncancelable(self.io);
         defer self.dl_mutex.unlock(self.io);
 
@@ -465,23 +469,13 @@ pub const Document = struct {
     }
 
     pub fn undo(self: *Document, err_buf: []u8) !void {
-        const rc = mc.tpz_doc_undo(
-            self.root_ctx,
-            self.doc,
-            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
-            err_buf.len,
-        );
+        const rc = mc.tpz_doc_undo(self.root_ctx, self.doc, errBufPtr(err_buf), err_buf.len);
         if (rc != 0) return error.UndoFailed;
         self.invalidateAllPages();
     }
 
     pub fn redo(self: *Document, err_buf: []u8) !void {
-        const rc = mc.tpz_doc_redo(
-            self.root_ctx,
-            self.doc,
-            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
-            err_buf.len,
-        );
+        const rc = mc.tpz_doc_redo(self.root_ctx, self.doc, errBufPtr(err_buf), err_buf.len);
         if (rc != 0) return error.RedoFailed;
         self.invalidateAllPages();
     }
@@ -521,13 +515,10 @@ pub const Document = struct {
                 mc.TPZ_WIDGET_OTHER => .other,
                 else => .none,
             };
-            var contents: ?[:0]u8 = null;
-            if (raw.contents != null) {
-                const span = std.mem.span(raw.contents);
-                const dup = try allocator.allocSentinel(u8, span.len, 0);
-                @memcpy(dup, span);
-                contents = dup;
-            }
+            const contents: ?[:0]u8 = if (raw.contents != null)
+                try allocator.dupeSentinel(u8, std.mem.span(raw.contents), 0)
+            else
+                null;
             try items.append(allocator, .{
                 .obj_num = raw.obj_num,
                 .annot_type = atype,
@@ -557,22 +548,17 @@ pub const Document = struct {
         err_buf: []u8,
     ) !i32 {
         if (rects.len == 0) return error.InvalidArgument;
-        const c_rects = try self.allocator.alloc(mc.TpzRect, rects.len);
-        defer self.allocator.free(c_rects);
-        for (rects, 0..) |r, i| {
-            c_rects[i] = .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
-        }
         var obj_num: c_int = 0;
         const rc = mc.tpz_doc_add_highlight(
             self.root_ctx,
             self.doc,
             @intCast(page_index),
-            c_rects.ptr,
-            c_rects.len,
+            @ptrCast(rects.ptr),
+            rects.len,
             &rgb,
             opacity,
             &obj_num,
-            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            errBufPtr(err_buf),
             err_buf.len,
         );
         if (rc != 0) return error.AnnotFailed;
@@ -601,7 +587,7 @@ pub const Document = struct {
             font_size,
             &rgb,
             &obj_num,
-            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            errBufPtr(err_buf),
             err_buf.len,
         );
         if (rc != 0) return error.AnnotFailed;
@@ -630,7 +616,7 @@ pub const Document = struct {
             font_name_z.ptr,
             font_size,
             &rgb,
-            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            errBufPtr(err_buf),
             err_buf.len,
         );
         if (rc != 0) return error.AnnotFailed;
@@ -648,11 +634,6 @@ pub const Document = struct {
         err_buf: []u8,
     ) !i32 {
         if (stroke_counts.len == 0 or points.len == 0) return error.InvalidArgument;
-        const c_pts = try self.allocator.alloc(mc.TpzPoint, points.len);
-        defer self.allocator.free(c_pts);
-        for (points, 0..) |p, i| {
-            c_pts[i] = .{ .x = p.x, .y = p.y };
-        }
         var obj_num: c_int = 0;
         const rc = mc.tpz_doc_add_ink(
             self.root_ctx,
@@ -660,12 +641,12 @@ pub const Document = struct {
             @intCast(page_index),
             stroke_counts.ptr,
             @intCast(stroke_counts.len),
-            c_pts.ptr,
+            @ptrCast(points.ptr),
             stroke_width,
             &rgb,
             opacity,
             &obj_num,
-            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            errBufPtr(err_buf),
             err_buf.len,
         );
         if (rc != 0) return error.AnnotFailed;
@@ -688,7 +669,7 @@ pub const Document = struct {
             obj_num,
             dx_pt,
             dy_pt,
-            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            errBufPtr(err_buf),
             err_buf.len,
         );
         if (rc != 0) return error.AnnotFailed;
@@ -706,7 +687,7 @@ pub const Document = struct {
             self.doc,
             @intCast(page_index),
             obj_num,
-            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            errBufPtr(err_buf),
             err_buf.len,
         );
         if (rc != 0) return error.AnnotFailed;
@@ -724,7 +705,7 @@ pub const Document = struct {
             self.doc,
             @intCast(page_index),
             obj_num,
-            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            errBufPtr(err_buf),
             err_buf.len,
         );
         if (rc != 0) return error.AnnotFailed;
@@ -744,7 +725,7 @@ pub const Document = struct {
             @intCast(page_index),
             obj_num,
             text_z.ptr,
-            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            errBufPtr(err_buf),
             err_buf.len,
         );
         if (rc != 0) return error.AnnotFailed;
@@ -762,7 +743,7 @@ pub const Document = struct {
             self.doc,
             dest_path_z.ptr,
             if (incremental) 1 else 0,
-            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            errBufPtr(err_buf),
             err_buf.len,
         );
         if (rc != 0) return error.SaveFailed;
@@ -800,13 +781,12 @@ pub const Document = struct {
         self.dl_mutex.unlock(self.io);
 
         // 2. Build display list from document (mupdf_shim locks doc_mutex internally)
-        var err_buf: [256]u8 = undefined;
         const created = mc.tpz_doc_new_display_list(
             worker_ctx,
             self.doc,
             @intCast(page_index),
-            @ptrCast(&err_buf),
-            err_buf.len,
+            null,
+            0,
         ) orelse return null;
 
         // 3. Insert into cache (retaining one ref for the cache, returning one ref to caller)
@@ -863,7 +843,6 @@ pub const Document = struct {
         defer mc.tpz_display_list_drop(worker_ctx, dl);
 
         var pix: mc.TpzPixmap = .{};
-        var err_buf: [256]u8 = undefined;
         const rc = mc.tpz_render_display_list(
             worker_ctx,
             dl,
@@ -871,8 +850,8 @@ pub const Document = struct {
             rotation_deg,
             if (recolor_dark) 1 else 0,
             &pix,
-            @ptrCast(&err_buf),
-            err_buf.len,
+            null,
+            0,
         );
         if (rc != 0 or pix.samples == null) return null;
 
@@ -902,7 +881,6 @@ pub const Document = struct {
         defer mc.tpz_display_list_drop(worker_ctx, dl);
 
         var pix: mc.TpzPixmap = .{};
-        var err_buf: [256]u8 = undefined;
         const rc = mc.tpz_render_display_list_tile(
             worker_ctx,
             dl,
@@ -914,8 +892,8 @@ pub const Document = struct {
             clip_w,
             clip_h,
             &pix,
-            @ptrCast(&err_buf),
-            err_buf.len,
+            null,
+            0,
         );
         if (rc != 0 or pix.samples == null) return null;
 

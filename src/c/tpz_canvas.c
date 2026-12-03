@@ -47,43 +47,40 @@ G_DEFINE_TYPE_WITH_CODE(
     G_IMPLEMENT_INTERFACE(GTK_TYPE_SCROLLABLE, tpz_canvas_scrollable_init)
 )
 
+static void configure_adjustment(GtkAdjustment *adj, double virtual_size, double viewport_size, double step) {
+    if (!adj) return;
+    double upper = fmax(virtual_size, viewport_size);
+    double val = gtk_adjustment_get_value(adj);
+    double max_val = fmax(0.0, upper - viewport_size);
+    if (val > max_val) val = max_val;
+    gtk_adjustment_configure(adj, val, 0.0, upper, step, viewport_size * 0.9, viewport_size);
+}
+
+static void set_clamped_adjustment(GtkAdjustment *adj, double val) {
+    if (!adj) return;
+    double max_val = fmax(0.0, gtk_adjustment_get_upper(adj) - gtk_adjustment_get_page_size(adj));
+    if (val < 0.0) val = 0.0;
+    if (val > max_val) val = max_val;
+    gtk_adjustment_set_value(adj, val);
+}
+
+static void disconnect_watched_surface(TpzCanvas *self) {
+    if (!self->watched_surface) return;
+    if (self->scale_handler) {
+        g_signal_handler_disconnect(self->watched_surface, self->scale_handler);
+        self->scale_handler = 0;
+    }
+    g_object_unref(self->watched_surface);
+    self->watched_surface = NULL;
+}
+
 static void update_adjustments(TpzCanvas *self) {
     int w = gtk_widget_get_width(GTK_WIDGET(self));
     int h = gtk_widget_get_height(GTK_WIDGET(self));
     if (w < 1) w = 1;
     if (h < 1) h = 1;
-
-    if (self->hadjustment) {
-        double upper = fmax(self->virtual_width, (double)w);
-        double val = gtk_adjustment_get_value(self->hadjustment);
-        double max_val = fmax(0.0, upper - (double)w);
-        if (val > max_val) val = max_val;
-        gtk_adjustment_configure(
-            self->hadjustment,
-            val,
-            0.0,
-            upper,
-            40.0,
-            (double)w * 0.9,
-            (double)w
-        );
-    }
-
-    if (self->vadjustment) {
-        double upper = fmax(self->virtual_height, (double)h);
-        double val = gtk_adjustment_get_value(self->vadjustment);
-        double max_val = fmax(0.0, upper - (double)h);
-        if (val > max_val) val = max_val;
-        gtk_adjustment_configure(
-            self->vadjustment,
-            val,
-            0.0,
-            upper,
-            60.0,
-            (double)h * 0.9,
-            (double)h
-        );
-    }
+    configure_adjustment(self->hadjustment, self->virtual_width, (double)w, 40.0);
+    configure_adjustment(self->vadjustment, self->virtual_height, (double)h, 60.0);
 }
 
 static void on_adjustment_value_changed(GtkAdjustment *adj, gpointer user_data) {
@@ -154,15 +151,7 @@ static void tpz_canvas_realize(GtkWidget *widget) {
 }
 
 static void tpz_canvas_unrealize(GtkWidget *widget) {
-    TpzCanvas *self = TPZ_CANVAS(widget);
-    if (self->watched_surface) {
-        if (self->scale_handler) {
-            g_signal_handler_disconnect(self->watched_surface, self->scale_handler);
-            self->scale_handler = 0;
-        }
-        g_object_unref(self->watched_surface);
-        self->watched_surface = NULL;
-    }
+    disconnect_watched_surface(TPZ_CANVAS(widget));
     GTK_WIDGET_CLASS(tpz_canvas_parent_class)->unrealize(widget);
 }
 
@@ -251,14 +240,7 @@ static void tpz_canvas_dispose(GObject *object) {
     }
     set_adjustment(self, &self->hadjustment, &self->hadj_handler, NULL);
     set_adjustment(self, &self->vadjustment, &self->vadj_handler, NULL);
-    if (self->watched_surface) {
-        if (self->scale_handler) {
-            g_signal_handler_disconnect(self->watched_surface, self->scale_handler);
-            self->scale_handler = 0;
-        }
-        g_object_unref(self->watched_surface);
-        self->watched_surface = NULL;
-    }
+    disconnect_watched_surface(self);
     G_OBJECT_CLASS(tpz_canvas_parent_class)->dispose(object);
 }
 
@@ -316,18 +298,8 @@ void tpz_canvas_get_scroll(void *canvas_widget, double *out_x, double *out_y) {
 
 void tpz_canvas_set_scroll(void *canvas_widget, double x, double y) {
     TpzCanvas *self = TPZ_CANVAS(canvas_widget);
-    if (self->hadjustment) {
-        double max_x = fmax(0.0, gtk_adjustment_get_upper(self->hadjustment) - gtk_adjustment_get_page_size(self->hadjustment));
-        if (x < 0.0) x = 0.0;
-        if (x > max_x) x = max_x;
-        gtk_adjustment_set_value(self->hadjustment, x);
-    }
-    if (self->vadjustment) {
-        double max_y = fmax(0.0, gtk_adjustment_get_upper(self->vadjustment) - gtk_adjustment_get_page_size(self->vadjustment));
-        if (y < 0.0) y = 0.0;
-        if (y > max_y) y = max_y;
-        gtk_adjustment_set_value(self->vadjustment, y);
-    }
+    set_clamped_adjustment(self->hadjustment, x);
+    set_clamped_adjustment(self->vadjustment, y);
 }
 
 void tpz_canvas_scroll_by(void *canvas_widget, double dx, double dy) {
@@ -490,10 +462,6 @@ void tpz_snapshot_draw_polyline(
     gsk_path_unref(path);
 }
 
-void tpz_canvas_set_pointer_cursor(void *canvas_widget, int is_pointer) {
-    tpz_canvas_set_cursor(canvas_widget, is_pointer ? "pointer" : NULL);
-}
-
 void tpz_canvas_set_cursor(void *canvas_widget, const char *cursor_name) {
     GtkWidget *w = GTK_WIDGET(canvas_widget);
     if (cursor_name && cursor_name[0]) {
@@ -630,6 +598,9 @@ void tpz_prompt_password(
     void (*on_submit)(void *userdata, const char *password),
     void *userdata
 ) {
+    PasswordPromptData *d = (PasswordPromptData *)calloc(1, sizeof(PasswordPromptData));
+    if (!d) return;
+
     AdwDialog *dialog = adw_alert_dialog_new("Password Required", body ? body : "Enter password to unlock this PDF.");
     AdwAlertDialog *alert = ADW_ALERT_DIALOG(dialog);
 
@@ -643,8 +614,6 @@ void tpz_prompt_password(
     gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(entry), TRUE);
     adw_alert_dialog_set_extra_child(alert, entry);
 
-    PasswordPromptData *d = (PasswordPromptData *)calloc(1, sizeof(PasswordPromptData));
-    if (!d) return;
     d->entry = entry;
     d->on_submit = on_submit;
     d->userdata = userdata;
@@ -682,7 +651,8 @@ static void on_print_draw_page(
     }
 
     int cairo_stride = cairo_format_stride_for_width(CAIRO_FORMAT_RGB24, w);
-    uint8_t *bgra = (uint8_t *)malloc((size_t)cairo_stride * (size_t)h);
+    int in_place = (stride == cairo_stride);
+    uint8_t *bgra = in_place ? rgba : (uint8_t *)malloc((size_t)cairo_stride * (size_t)h);
     if (bgra) {
         for (int y = 0; y < h; y++) {
             const uint8_t *src = rgba + (size_t)y * (size_t)stride;
@@ -702,9 +672,7 @@ static void on_print_draw_page(
         double ctx_w = gtk_print_context_get_width(context);
         double ctx_h = gtk_print_context_get_height(context);
 
-        double sx = ctx_w / (double)w;
-        double sy = ctx_h / (double)h;
-        double s = fmin(sx, sy);
+        double s = fmin(ctx_w / (double)w, ctx_h / (double)h);
         double ox = (ctx_w - (double)w * s) * 0.5;
         double oy = (ctx_h - (double)h * s) * 0.5;
 
@@ -716,7 +684,7 @@ static void on_print_draw_page(
         cairo_restore(cr);
 
         cairo_surface_destroy(surface);
-        free(bgra);
+        if (!in_place) free(bgra);
     }
 
     if (pc->free_rgba_fn) {
@@ -775,10 +743,21 @@ static void on_win_action_activate(GSimpleAction *action, GVariant *param, gpoin
     }
 }
 
-static void on_menu_ctx_destroy(gpointer data, GClosure *closure) {
-    (void)closure;
-    free(data);
+typedef struct MenuEntry {
+    const char *label;
+    const char *action;
+} MenuEntry;
+
+static void append_menu_section(GMenu *root, const MenuEntry *entries, size_t count) {
+    GMenu *sec = g_menu_new();
+    for (size_t i = 0; i < count; i++) {
+        g_menu_append(sec, entries[i].label, entries[i].action);
+    }
+    g_menu_append_section(root, NULL, G_MENU_MODEL(sec));
+    g_object_unref(sec);
 }
+
+#define APPEND_MENU_SECTION(root, arr) append_menu_section((root), (arr), sizeof(arr) / sizeof((arr)[0]))
 
 void *tpz_primary_menu_button_new(
     void *adw_window,
@@ -786,77 +765,53 @@ void *tpz_primary_menu_button_new(
     void *userdata
 ) {
     static const char *const action_names[] = {
-        "open",
-        "save",
-        "save-as",
-        "print",
-        "search",
-        "toggle-annotate",
-        "copy",
-        "highlight-selection",
-        "clear-selection",
-        "edit-annot",
-        "delete-annot",
-        "open-context-link",
-        "copy-context-link",
-        "zoom-in",
-        "zoom-out",
-        "fit-width",
-        "fit-page",
-        "zoom-reset",
-        "dual-page",
-        "dark-mode",
-        "rotate-cw",
-        "rotate-ccw",
-        "fullscreen",
-        "toggle-chrome",
-        "about",
+        "open", "save", "save-as", "print", "search", "toggle-annotate",
+        "copy", "highlight-selection", "clear-selection", "edit-annot", "delete-annot",
+        "open-context-link", "copy-context-link",
+        "zoom-in", "zoom-out", "fit-width", "fit-page", "zoom-reset",
+        "dual-page", "dark-mode", "rotate-cw", "rotate-ccw",
+        "fullscreen", "toggle-chrome", "about",
     };
+
+    MenuActionCtx *ctx = (MenuActionCtx *)malloc(sizeof(MenuActionCtx));
+    if (ctx) {
+        ctx->on_action = on_action;
+        ctx->userdata = userdata;
+        g_object_set_data_full(G_OBJECT(adw_window), "tpz-menu-ctx", ctx, free);
+    }
 
     GActionMap *map = G_ACTION_MAP(adw_window);
     for (size_t i = 0; i < sizeof(action_names) / sizeof(action_names[0]); i++) {
         GSimpleAction *act = g_simple_action_new(action_names[i], NULL);
-        MenuActionCtx *ctx = (MenuActionCtx *)malloc(sizeof(MenuActionCtx));
         if (ctx) {
-            ctx->on_action = on_action;
-            ctx->userdata = userdata;
-            g_signal_connect_data(
-                act,
-                "activate",
-                G_CALLBACK(on_win_action_activate),
-                ctx,
-                on_menu_ctx_destroy,
-                0
-            );
+            g_signal_connect(act, "activate", G_CALLBACK(on_win_action_activate), ctx);
         }
         g_action_map_add_action(map, G_ACTION(act));
         g_object_unref(act);
     }
 
+    static const MenuEntry doc_items[] = {
+        { "_Open…", "win.open" },
+        { "_Save", "win.save" },
+        { "Save _As…", "win.save-as" },
+        { "_Print…", "win.print" },
+    };
+    static const MenuEntry view_items[] = {
+        { "_Dual-Page View", "win.dual-page" },
+        { "Dark _Reading Mode", "win.dark-mode" },
+        { "Rotate _Clockwise", "win.rotate-cw" },
+        { "Rotate Counter-Clockwise", "win.rotate-ccw" },
+        { "_Fullscreen", "win.fullscreen" },
+        { "Toggle _Headerbar", "win.toggle-chrome" },
+    };
+    static const MenuEntry app_items[] = {
+        { "_About Trapezist", "win.about" },
+    };
+
     GMenu *root = g_menu_new();
-
-    GMenu *doc_sec = g_menu_new();
-    g_menu_append(doc_sec, "_Open…", "win.open");
-    g_menu_append(doc_sec, "_Save", "win.save");
-    g_menu_append(doc_sec, "Save _As…", "win.save-as");
-    g_menu_append(doc_sec, "_Print…", "win.print");
-    g_menu_append_section(root, NULL, G_MENU_MODEL(doc_sec));
-    g_object_unref(doc_sec);
-
-    GMenu *view_sec = g_menu_new();
-    g_menu_append(view_sec, "_Dual-Page View", "win.dual-page");
-    g_menu_append(view_sec, "Dark _Reading Mode", "win.dark-mode");
-    g_menu_append(view_sec, "Rotate _Clockwise", "win.rotate-cw");
-    g_menu_append(view_sec, "Rotate Counter-Clockwise", "win.rotate-ccw");
-    g_menu_append(view_sec, "_Fullscreen", "win.fullscreen");
-    g_menu_append(view_sec, "Toggle _Headerbar", "win.toggle-chrome");
-    g_menu_append_section(root, NULL, G_MENU_MODEL(view_sec));
-    g_object_unref(view_sec);
-
-    GMenu *app_sec = g_menu_new();
-    g_menu_append(app_sec, "_About Trapezist", "win.about");
-    g_menu_append_section(root, NULL, G_MENU_MODEL(app_sec));
-    g_object_unref(app_sec);
+    APPEND_MENU_SECTION(root, doc_items);
+    APPEND_MENU_SECTION(root, view_items);
+    APPEND_MENU_SECTION(root, app_items);
 
     GtkWidget *btn = gtk_menu_button_new();
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(btn), "open-menu-symbolic");
@@ -900,6 +855,21 @@ static void on_context_popover_closed(GtkPopover *popover, gpointer user_data) {
     g_idle_add(unparent_popover_idle, g_object_ref(popover));
 }
 
+static void show_popover_menu_at(GtkWidget *parent, GMenu *menu, double x, double y) {
+    GtkWidget *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(menu));
+    g_object_unref(menu);
+
+    gtk_widget_set_parent(popover, parent);
+    gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
+    gtk_popover_set_position(GTK_POPOVER(popover), GTK_POS_BOTTOM);
+    gtk_widget_set_halign(popover, GTK_ALIGN_START);
+
+    GdkRectangle rect = { (int)x, (int)y, 1, 1 };
+    gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
+    g_signal_connect(popover, "closed", G_CALLBACK(on_context_popover_closed), NULL);
+    gtk_popover_popup(GTK_POPOVER(popover));
+}
+
 void tpz_show_context_menu(
     void *canvas_widget,
     double x,
@@ -911,70 +881,48 @@ void tpz_show_context_menu(
 ) {
     if (!canvas_widget) return;
 
+    static const MenuEntry sel_items[] = {
+        { "_Copy", "win.copy" },
+        { "_Highlight Selection", "win.highlight-selection" },
+        { "Clear Selection", "win.clear-selection" },
+    };
+    static const MenuEntry link_items[] = {
+        { "Open _Link", "win.open-context-link" },
+        { "Copy Link _Address", "win.copy-context-link" },
+    };
+    static const MenuEntry zoom_items[] = {
+        { "Zoom _In", "win.zoom-in" },
+        { "Zoom _Out", "win.zoom-out" },
+        { "Fit _Width", "win.fit-width" },
+        { "Fit _Page", "win.fit-page" },
+        { "Actual Size (100%)", "win.zoom-reset" },
+    };
+    static const MenuEntry view_items[] = {
+        { "Rotate _Clockwise", "win.rotate-cw" },
+        { "Rotate Counter-Clockwise", "win.rotate-ccw" },
+        { "_Dual-Page View", "win.dual-page" },
+        { "Dark _Reading Mode", "win.dark-mode" },
+    };
+    static const MenuEntry doc_items[] = {
+        { "_Find…", "win.search" },
+        { "_Print…", "win.print" },
+    };
+
     GMenu *root = g_menu_new();
-
-    if (has_selection) {
-        GMenu *sel_sec = g_menu_new();
-        g_menu_append(sel_sec, "_Copy", "win.copy");
-        g_menu_append(sel_sec, "_Highlight Selection", "win.highlight-selection");
-        g_menu_append(sel_sec, "Clear Selection", "win.clear-selection");
-        g_menu_append_section(root, NULL, G_MENU_MODEL(sel_sec));
-        g_object_unref(sel_sec);
-    }
-
+    if (has_selection) APPEND_MENU_SECTION(root, sel_items);
     if (has_annot) {
         GMenu *annot_sec = g_menu_new();
-        if (annot_is_freetext) {
-            g_menu_append(annot_sec, "_Edit Text…", "win.edit-annot");
-        }
+        if (annot_is_freetext) g_menu_append(annot_sec, "_Edit Text…", "win.edit-annot");
         g_menu_append(annot_sec, "_Delete Annotation", "win.delete-annot");
         g_menu_append_section(root, NULL, G_MENU_MODEL(annot_sec));
         g_object_unref(annot_sec);
     }
+    if (has_external_link) APPEND_MENU_SECTION(root, link_items);
+    APPEND_MENU_SECTION(root, zoom_items);
+    APPEND_MENU_SECTION(root, view_items);
+    APPEND_MENU_SECTION(root, doc_items);
 
-    if (has_external_link) {
-        GMenu *link_sec = g_menu_new();
-        g_menu_append(link_sec, "Open _Link", "win.open-context-link");
-        g_menu_append(link_sec, "Copy Link _Address", "win.copy-context-link");
-        g_menu_append_section(root, NULL, G_MENU_MODEL(link_sec));
-        g_object_unref(link_sec);
-    }
-
-    GMenu *zoom_sec = g_menu_new();
-    g_menu_append(zoom_sec, "Zoom _In", "win.zoom-in");
-    g_menu_append(zoom_sec, "Zoom _Out", "win.zoom-out");
-    g_menu_append(zoom_sec, "Fit _Width", "win.fit-width");
-    g_menu_append(zoom_sec, "Fit _Page", "win.fit-page");
-    g_menu_append(zoom_sec, "Actual Size (100%)", "win.zoom-reset");
-    g_menu_append_section(root, NULL, G_MENU_MODEL(zoom_sec));
-    g_object_unref(zoom_sec);
-
-    GMenu *view_sec = g_menu_new();
-    g_menu_append(view_sec, "Rotate _Clockwise", "win.rotate-cw");
-    g_menu_append(view_sec, "Rotate Counter-Clockwise", "win.rotate-ccw");
-    g_menu_append(view_sec, "_Dual-Page View", "win.dual-page");
-    g_menu_append(view_sec, "Dark _Reading Mode", "win.dark-mode");
-    g_menu_append_section(root, NULL, G_MENU_MODEL(view_sec));
-    g_object_unref(view_sec);
-
-    GMenu *doc_sec = g_menu_new();
-    g_menu_append(doc_sec, "_Find…", "win.search");
-    g_menu_append(doc_sec, "_Print…", "win.print");
-    g_menu_append_section(root, NULL, G_MENU_MODEL(doc_sec));
-    g_object_unref(doc_sec);
-
-    GtkWidget *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(root));
-    g_object_unref(root);
-
-    gtk_widget_set_parent(popover, GTK_WIDGET(canvas_widget));
-    gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
-    gtk_popover_set_position(GTK_POPOVER(popover), GTK_POS_BOTTOM);
-    gtk_widget_set_halign(popover, GTK_ALIGN_START);
-
-    GdkRectangle rect = { (int)x, (int)y, 1, 1 };
-    gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
-    g_signal_connect(popover, "closed", G_CALLBACK(on_context_popover_closed), NULL);
-    gtk_popover_popup(GTK_POPOVER(popover));
+    show_popover_menu_at(GTK_WIDGET(canvas_widget), root, x, y);
 }
 
 void tpz_show_annot_list_context_menu(
@@ -987,27 +935,14 @@ void tpz_show_annot_list_context_menu(
     if (!list_widget || !anchor_parent) return;
 
     GMenu *root = g_menu_new();
-    if (is_freetext) {
-        g_menu_append(root, "_Edit Text…", "win.edit-annot");
-    }
+    if (is_freetext) g_menu_append(root, "_Edit Text…", "win.edit-annot");
     g_menu_append(root, "_Delete Annotation", "win.delete-annot");
-
-    GtkWidget *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(root));
-    g_object_unref(root);
 
     graphene_point_t src_pt = GRAPHENE_POINT_INIT((float)x, (float)y);
     graphene_point_t dst_pt = GRAPHENE_POINT_INIT((float)x, (float)y);
     gtk_widget_compute_point(GTK_WIDGET(list_widget), GTK_WIDGET(anchor_parent), &src_pt, &dst_pt);
 
-    gtk_widget_set_parent(popover, GTK_WIDGET(anchor_parent));
-    gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
-    gtk_popover_set_position(GTK_POPOVER(popover), GTK_POS_BOTTOM);
-    gtk_widget_set_halign(popover, GTK_ALIGN_START);
-
-    GdkRectangle rect = { (int)dst_pt.x, (int)dst_pt.y, 1, 1 };
-    gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
-    g_signal_connect(popover, "closed", G_CALLBACK(on_context_popover_closed), NULL);
-    gtk_popover_popup(GTK_POPOVER(popover));
+    show_popover_menu_at(GTK_WIDGET(anchor_parent), root, dst_pt.x, dst_pt.y);
 }
 
 typedef struct IdleOnceData {
@@ -1040,7 +975,6 @@ struct TpzAnnotBar {
     GtkWidget *color_btn;
     GtkWidget *font_btn;
     GtkWidget *width_box;
-    GtkWidget *width_spin;
     GtkWidget *undo_btn;
     GtkWidget *redo_btn;
     GtkWidget *save_btn;
@@ -1259,7 +1193,6 @@ TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *user
     bar->color_btn = color_btn;
     bar->font_btn = font_btn;
     bar->width_box = width_box;
-    bar->width_spin = width_spin;
     bar->undo_btn = undo_btn;
     bar->redo_btn = redo_btn;
     bar->save_btn = save_btn;

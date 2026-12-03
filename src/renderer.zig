@@ -5,6 +5,16 @@ const c = @import("c");
 const Document = @import("document.zig").Document;
 const RenderedPixmap = @import("document.zig").RenderedPixmap;
 
+pub const JobKey = struct {
+    page_index: usize,
+    scale_key: u32,
+    rotation_deg: i32 = 0,
+    recolor_dark: bool = false,
+    is_tile: bool = false,
+    tile_x: u16 = 0,
+    tile_y: u16 = 0,
+};
+
 pub const RenderJob = struct {
     page_index: usize,
     effective_scale: f32,
@@ -20,6 +30,18 @@ pub const RenderJob = struct {
     clip_y: i32 = 0,
     clip_w: i32 = 0,
     clip_h: i32 = 0,
+
+    fn key(self: RenderJob) JobKey {
+        return .{
+            .page_index = self.page_index,
+            .scale_key = self.scale_key,
+            .rotation_deg = self.rotation_deg,
+            .recolor_dark = self.recolor_dark,
+            .is_tile = self.is_tile,
+            .tile_x = self.tile_x,
+            .tile_y = self.tile_y,
+        };
+    }
 };
 
 pub const CompletedRender = struct {
@@ -46,7 +68,7 @@ pub const Renderer = struct {
     mutex: Io.Mutex = .init,
     cond: Io.Condition = .init,
     pending: std.ArrayList(RenderJob) = .empty,
-    in_flight: std.ArrayList(InFlightKey) = .empty,
+    in_flight: std.ArrayList(JobKey) = .empty,
     completed: std.ArrayList(CompletedRender) = .empty,
 
     generation: std.atomic.Value(u64) = .init(1),
@@ -54,16 +76,6 @@ pub const Renderer = struct {
     stopping: bool = false,
 
     threads: []std.Thread = &.{},
-
-    const InFlightKey = struct {
-        page_index: usize,
-        scale_key: u32,
-        rotation_deg: i32,
-        recolor_dark: bool,
-        is_tile: bool,
-        tile_x: u16,
-        tile_y: u16,
-    };
 
     pub fn init(
         allocator: Allocator,
@@ -133,10 +145,6 @@ pub const Renderer = struct {
         return next;
     }
 
-    pub fn currentGeneration(self: *const Renderer) u64 {
-        return self.generation.load(.acquire);
-    }
-
     /// Enqueue a full-page render if it is not already queued or in-flight.
     pub fn enqueue(
         self: *Renderer,
@@ -198,27 +206,12 @@ pub const Renderer = struct {
 
         if (self.stopping) return;
 
-        // Deduplicate against in-flight renders
+        const target_key = new_job.key();
         for (self.in_flight.items) |k| {
-            if (k.page_index == new_job.page_index and
-                k.scale_key == new_job.scale_key and
-                k.rotation_deg == new_job.rotation_deg and
-                k.recolor_dark == new_job.recolor_dark and
-                k.is_tile == new_job.is_tile and
-                k.tile_x == new_job.tile_x and
-                k.tile_y == new_job.tile_y) return;
+            if (std.meta.eql(k, target_key)) return;
         }
-
-        // Deduplicate against pending jobs (update priority if improved)
         for (self.pending.items) |*job| {
-            if (job.page_index == new_job.page_index and
-                job.scale_key == new_job.scale_key and
-                job.rotation_deg == new_job.rotation_deg and
-                job.recolor_dark == new_job.recolor_dark and
-                job.is_tile == new_job.is_tile and
-                job.tile_x == new_job.tile_x and
-                job.tile_y == new_job.tile_y)
-            {
+            if (std.meta.eql(job.key(), target_key)) {
                 if (new_job.priority < job.priority) job.priority = new_job.priority;
                 job.generation = new_job.generation;
                 return;
@@ -280,15 +273,7 @@ pub const Renderer = struct {
 
                 while (!self.stopping) {
                     if (self.popBestJob()) |j| {
-                        self.in_flight.append(self.allocator, .{
-                            .page_index = j.page_index,
-                            .scale_key = j.scale_key,
-                            .rotation_deg = j.rotation_deg,
-                            .recolor_dark = j.recolor_dark,
-                            .is_tile = j.is_tile,
-                            .tile_x = j.tile_x,
-                            .tile_y = j.tile_y,
-                        }) catch {};
+                        self.in_flight.append(self.allocator, j.key()) catch {};
                         break :blk j;
                     }
                     self.cond.waitUncancelable(self.io, &self.mutex);
@@ -324,15 +309,9 @@ pub const Renderer = struct {
                 defer self.mutex.unlock(self.io);
 
                 // Remove from in_flight
+                const finished_key = job.key();
                 for (self.in_flight.items, 0..) |k, idx| {
-                    if (k.page_index == job.page_index and
-                        k.scale_key == job.scale_key and
-                        k.rotation_deg == job.rotation_deg and
-                        k.recolor_dark == job.recolor_dark and
-                        k.is_tile == job.is_tile and
-                        k.tile_x == job.tile_x and
-                        k.tile_y == job.tile_y)
-                    {
+                    if (std.meta.eql(k, finished_key)) {
                         _ = self.in_flight.swapRemove(idx);
                         break;
                     }

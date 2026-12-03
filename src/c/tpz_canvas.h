@@ -93,7 +93,6 @@ void tpz_snapshot_draw_polyline(
     float a
 );
 
-void tpz_canvas_set_pointer_cursor(void *canvas_widget, int is_pointer);
 void tpz_canvas_set_cursor(void *canvas_widget, const char *cursor_name);
 void tpz_launch_uri(void *gtk_window, const char *uri);
 void tpz_clipboard_set_text(void *widget, const char *utf8);

@@ -13,12 +13,14 @@ const Layout = @import("layout.zig");
 const DocumentLayout = Layout.DocumentLayout;
 const ZoomMode = Layout.ZoomMode;
 const PointPt = Layout.PointPt;
-const PageCache = @import("cache.zig").PageCache;
 const Renderer = @import("renderer.zig").Renderer;
 const CompletedRender = @import("renderer.zig").CompletedRender;
 const JumpHistory = @import("history.zig").JumpHistory;
 const Sidebar = @import("sidebar.zig").Sidebar;
 const keymap = @import("keymap.zig");
+const ui = @import("gtk_util.zig");
+const cast = ui.cast;
+const connect = ui.connect;
 
 const DEFAULT_CACHE_BYTES: usize = 256 * 1024 * 1024;
 const PREFETCH_PAGES: usize = 2;
@@ -27,6 +29,34 @@ const ZOOM_STEP_FACTOR: f64 = 1.15;
 const INK_GROUP_PROXIMITY_PT: f32 = 80.0;
 const TILE_THRESHOLD_PX: i32 = 2048;
 const TILE_SIZE_PX: i32 = 512;
+
+const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
+    .{ "open", .open_file },
+    .{ "save", .save_file },
+    .{ "save-as", .save_file_as },
+    .{ "print", .print_document },
+    .{ "search", .open_search },
+    .{ "toggle-annotate", .toggle_annotate },
+    .{ "copy", .copy_selection },
+    .{ "zoom-in", .zoom_in },
+    .{ "zoom-out", .zoom_out },
+    .{ "fit-width", .zoom_fit_width },
+    .{ "fit-page", .zoom_fit_page },
+    .{ "zoom-reset", .zoom_reset },
+    .{ "dual-page", .toggle_dual_page },
+    .{ "dark-mode", .toggle_dark_mode },
+    .{ "rotate-cw", .rotate_cw },
+    .{ "rotate-ccw", .rotate_ccw },
+    .{ "fullscreen", .toggle_fullscreen },
+    .{ "toggle-chrome", .toggle_chrome },
+});
+
+const TileRange = struct {
+    tx0: i32,
+    ty0: i32,
+    tx1: i32,
+    ty1: i32,
+};
 
 const AnnotTool = enum(u8) {
     select = 0,
@@ -50,27 +80,6 @@ const PendingTextEdit = struct {
     font_size: f32,
     color: [3]f32,
 };
-
-fn textureRelease(tex: *anyopaque) void {
-    c.tpz_texture_unref(tex);
-}
-
-const TextureCache = PageCache(*anyopaque, textureRelease);
-
-fn cast(comptime T: type, ptr: anytype) T {
-    return @ptrCast(@alignCast(ptr));
-}
-
-fn connect(obj: anytype, signal: [*:0]const u8, cb: anytype, data: ?*anyopaque) void {
-    _ = c.g_signal_connect_data(
-        @ptrCast(@alignCast(obj)),
-        signal,
-        @ptrCast(@alignCast(cb)),
-        data,
-        null,
-        0,
-    );
-}
 
 pub const ViewerWindow = struct {
     allocator: Allocator,
@@ -102,7 +111,7 @@ pub const ViewerWindow = struct {
     pending_pw_path: ?[:0]u8 = null,
     file_monitor: ?*anyopaque = null,
     layout: DocumentLayout,
-    cache: TextureCache,
+    cache: ui.TextureCache,
     history: JumpHistory,
     search_matches: []SearchMatch = &.{},
     current_match: ?usize = null,
@@ -118,7 +127,6 @@ pub const ViewerWindow = struct {
     context_link_uri: ?[:0]u8 = null,
     context_annot_page: ?usize = null,
     context_annot_obj: i32 = 0,
-    context_annot_is_freetext: bool = false,
     completed_scratch: std.ArrayList(CompletedRender) = .empty,
 
     // Annotation & form-filling state
@@ -159,7 +167,6 @@ pub const ViewerWindow = struct {
     is_fullscreen: bool = false,
     chrome_visible: bool = true,
     dark_mode: bool = false,
-    updating_page_entry: bool = false,
     hovering_link: bool = false,
     last_reported_page: usize = std.math.maxInt(usize),
 
@@ -357,7 +364,7 @@ pub const ViewerWindow = struct {
             .annot_bar = annot_bar,
             .sidebar = sidebar,
             .layout = DocumentLayout.init(allocator),
-            .cache = TextureCache.init(allocator, DEFAULT_CACHE_BYTES),
+            .cache = ui.TextureCache.init(allocator, DEFAULT_CACHE_BYTES),
             .history = JumpHistory.init(allocator),
         };
 
@@ -442,17 +449,13 @@ pub const ViewerWindow = struct {
 
     fn reloadCurrentFile(self: *ViewerWindow) void {
         const path = self.current_path orelse return;
-        const copy = self.allocator.allocSentinel(u8, path.len, 0) catch return;
+        const copy = self.allocator.dupeSentinel(u8, path, 0) catch return;
         defer self.allocator.free(copy);
-        @memcpy(copy, path);
 
-        var pw_copy: ?[:0]u8 = null;
-        if (self.current_password) |pw| {
-            if (self.allocator.allocSentinel(u8, pw.len, 0)) |buf| {
-                @memcpy(buf, pw);
-                pw_copy = buf;
-            } else |_| {}
-        }
+        const pw_copy: ?[:0]u8 = if (self.current_password) |pw|
+            self.allocator.dupeSentinel(u8, pw, 0) catch null
+        else
+            null;
         defer if (pw_copy) |buf| self.allocator.free(buf);
 
         self.loadFileInternal(copy, pw_copy, true);
@@ -469,8 +472,7 @@ pub const ViewerWindow = struct {
         const new_doc = Document.open(self.allocator, self.io, path_z, password_z, &err_buf) catch |err| {
             if (err == Document.OpenError.NeedsPassword and !preserve_view) {
                 if (self.pending_pw_path) |old| self.allocator.free(old);
-                if (self.allocator.allocSentinel(u8, path_z.len, 0)) |buf| {
-                    @memcpy(buf, path_z);
+                if (self.allocator.dupeSentinel(u8, path_z, 0)) |buf| {
                     self.pending_pw_path = buf;
                     const body: [*:0]const u8 = if (password_z != null)
                         "Incorrect password. Please try again."
@@ -480,10 +482,7 @@ pub const ViewerWindow = struct {
                 } else |_| {}
                 return;
             }
-            if (!preserve_view) {
-                const msg = std.mem.sliceTo(&err_buf, 0);
-                self.showToast(if (msg.len > 0) msg else "Failed to open PDF file");
-            }
+            if (!preserve_view) self.showErrorToast(&err_buf, "Failed to open PDF file");
             return;
         };
 
@@ -491,16 +490,8 @@ pub const ViewerWindow = struct {
         self.closeDocument(true);
 
         self.doc = new_doc;
-        if (self.allocator.allocSentinel(u8, path_z.len, 0)) |p| {
-            @memcpy(p, path_z);
-            self.current_path = p;
-        } else |_| {}
-        if (password_z) |pw| {
-            if (self.allocator.allocSentinel(u8, pw.len, 0)) |p| {
-                @memcpy(p, pw);
-                self.current_password = p;
-            } else |_| {}
-        }
+        self.current_path = self.allocator.dupeSentinel(u8, path_z, 0) catch null;
+        self.current_password = if (password_z) |pw| self.allocator.dupeSentinel(u8, pw, 0) catch null else null;
         self.file_monitor = c.tpz_file_monitor_new(path_z.ptr, &onFileChangedOnDisk, self);
 
         self.layout.setPages(new_doc.page_sizes) catch {
@@ -529,12 +520,7 @@ pub const ViewerWindow = struct {
             return;
         };
 
-        // Update window title to filename
-        const basename = std.Io.Dir.path.basename(path_z);
-        var title_buf: [256]u8 = undefined;
-        const title_z = std.mem.printSentinel(&title_buf, "{s}", .{basename}, 0) catch "Trapezist";
-        c.adw_window_title_set_title(self.window_title, title_z.ptr);
-        c.gtk_window_set_title(cast(*c.GtkWindow, self.window), title_z.ptr);
+        self.setWindowTitleFromPath(path_z);
 
         var total_buf: [32]u8 = undefined;
         const total_z = std.mem.printSentinel(&total_buf, "/ {d}", .{new_doc.pageCount()}, 0) catch "/ ?";
@@ -579,7 +565,6 @@ pub const ViewerWindow = struct {
         }
         self.context_annot_page = null;
         self.context_annot_obj = 0;
-        self.context_annot_is_freetext = false;
         self.pending_text_edit = null;
         self.clearInkSession();
         self.move_annot_page = null;
@@ -597,7 +582,7 @@ pub const ViewerWindow = struct {
         if (self.hovering_link) {
             self.hovering_link = false;
             if (update_ui) {
-                c.tpz_canvas_set_pointer_cursor(self.canvas, 0);
+                self.updateCanvasCursor();
             }
         }
         if (self.renderer) |r| {
@@ -617,6 +602,35 @@ pub const ViewerWindow = struct {
         const msg_z = std.mem.printSentinel(&buf, "{s}", .{msg}, 0) catch "Error";
         const toast = c.adw_toast_new(msg_z.ptr);
         c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
+    }
+
+    fn showErrorToast(self: *ViewerWindow, err_buf: *const [256]u8, fallback: []const u8) void {
+        const msg = std.mem.sliceTo(err_buf, 0);
+        self.showToast(if (msg.len > 0) msg else fallback);
+    }
+
+    fn setWindowTitleFromPath(self: *ViewerWindow, path: []const u8) void {
+        const basename = std.Io.Dir.path.basename(path);
+        var title_buf: [256]u8 = undefined;
+        const title_z = std.mem.printSentinel(&title_buf, "{s}", .{basename}, 0) catch "Trapezist";
+        c.adw_window_title_set_title(self.window_title, title_z.ptr);
+        c.gtk_window_set_title(cast(*c.GtkWindow, self.window), title_z.ptr);
+    }
+
+    fn ensureChromeVisible(self: *ViewerWindow) void {
+        if (!self.chrome_visible) {
+            self.chrome_visible = true;
+            c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, 1);
+        }
+    }
+
+    fn closeSearchBar(self: *ViewerWindow, focus_canvas: bool) void {
+        c.gtk_search_bar_set_search_mode(self.search_bar, 0);
+        self.clearSearch(true);
+        c.tpz_canvas_queue_draw(self.canvas);
+        if (focus_canvas) {
+            _ = c.gtk_widget_grab_focus(self.canvas);
+        }
     }
 
     fn updateZoomLabel(self: *ViewerWindow) void {
@@ -639,9 +653,7 @@ pub const ViewerWindow = struct {
 
         var buf: [24]u8 = undefined;
         const txt = std.mem.printSentinel(&buf, "{d}", .{cur + 1}, 0) catch return;
-        self.updating_page_entry = true;
         c.gtk_editable_set_text(cast(*c.GtkEditable, self.page_entry), txt.ptr);
-        self.updating_page_entry = false;
     }
 
     fn applyZoom(self: *ViewerWindow, new_mode: ZoomMode, manual_zoom: f64, anchor_x: f64, anchor_y: f64) void {
@@ -679,8 +691,35 @@ pub const ViewerWindow = struct {
         }
         self.updateZoomLabel();
         self.scheduleVisibleRenders();
-        self.sidebar.scheduleVisibleThumbnails();
         c.tpz_canvas_queue_draw(self.canvas);
+    }
+
+    fn visibleTileRange(
+        rect: Layout.PageRect,
+        phys_w: i32,
+        phys_h: i32,
+        sx: f64,
+        sy: f64,
+        vw: f64,
+        vh: f64,
+    ) ?TileRange {
+        const vis_x0 = @max(0.0, sx - rect.x);
+        const vis_y0 = @max(0.0, sy - rect.y);
+        const vis_x1 = @min(rect.width, sx + vw - rect.x);
+        const vis_y1 = @min(rect.height, sy + vh - rect.y);
+        if (vis_x1 <= vis_x0 or vis_y1 <= vis_y0) return null;
+
+        const phys_per_css_x = @as(f64, @floatFromInt(phys_w)) / @max(1.0, rect.width);
+        const phys_per_css_y = @as(f64, @floatFromInt(phys_h)) / @max(1.0, rect.height);
+        const tiles_x: i32 = @divTrunc(phys_w + TILE_SIZE_PX - 1, TILE_SIZE_PX);
+        const tiles_y: i32 = @divTrunc(phys_h + TILE_SIZE_PX - 1, TILE_SIZE_PX);
+
+        return .{
+            .tx0 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(vis_x0 * phys_per_css_x)), TILE_SIZE_PX), 0, tiles_x),
+            .ty0 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(vis_y0 * phys_per_css_y)), TILE_SIZE_PX), 0, tiles_y),
+            .tx1 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(@ceil(vis_x1 * phys_per_css_x))) + TILE_SIZE_PX - 1, TILE_SIZE_PX), 0, tiles_x),
+            .ty1 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(@ceil(vis_y1 * phys_per_css_y))) + TILE_SIZE_PX - 1, TILE_SIZE_PX), 0, tiles_y),
+        };
     }
 
     fn pagePhysicalSize(self: *const ViewerWindow, page_index: usize) struct { w: i32, h: i32 } {
@@ -688,9 +727,10 @@ pub const ViewerWindow = struct {
         const raw = self.layout.page_sizes_pt[page_index];
         const rot_w: f64 = if (self.layout.rotation_deg == 90 or self.layout.rotation_deg == 270) raw.height else raw.width;
         const rot_h: f64 = if (self.layout.rotation_deg == 90 or self.layout.rotation_deg == 270) raw.width else raw.height;
-        const w: i32 = @max(1, @as(i32, @intFromFloat(@round(rot_w * eff_scale))));
-        const h: i32 = @max(1, @as(i32, @intFromFloat(@round(rot_h * eff_scale))));
-        return .{ .w = w, .h = h };
+        return .{
+            .w = @max(1, @as(i32, @intFromFloat(@round(rot_w * eff_scale)))),
+            .h = @max(1, @as(i32, @intFromFloat(@round(rot_h * eff_scale)))),
+        };
     }
 
     fn scheduleVisibleRenders(self: *ViewerWindow) void {
@@ -705,8 +745,6 @@ pub const ViewerWindow = struct {
         const s_key = self.layout.scaleKey(self.surface_scale);
         const range = self.layout.visibleRange(sy, self.layout.viewport_height, PREFETCH_PAGES);
         const center_page = self.layout.currentPage(sy, self.layout.viewport_height);
-        const vw = self.layout.viewport_width;
-        const vh = self.layout.viewport_height;
 
         var p = range.start;
         while (p < range.end) : (p += 1) {
@@ -720,27 +758,20 @@ pub const ViewerWindow = struct {
             }
 
             // Deep zoom: render only viewport-visible 512x512 tiles
-            const rect = self.layout.page_rects[p];
-            const vis_x0 = @max(0.0, sx - rect.x);
-            const vis_y0 = @max(0.0, sy - rect.y);
-            const vis_x1 = @min(rect.width, sx + vw - rect.x);
-            const vis_y1 = @min(rect.height, sy + vh - rect.y);
-            if (vis_x1 <= vis_x0 or vis_y1 <= vis_y0) continue;
+            const tr = visibleTileRange(
+                self.layout.page_rects[p],
+                phys.w,
+                phys.h,
+                sx,
+                sy,
+                self.layout.viewport_width,
+                self.layout.viewport_height,
+            ) orelse continue;
 
-            const phys_per_css_x = @as(f64, @floatFromInt(phys.w)) / @max(1.0, rect.width);
-            const phys_per_css_y = @as(f64, @floatFromInt(phys.h)) / @max(1.0, rect.height);
-            const tiles_x: i32 = @divTrunc(phys.w + TILE_SIZE_PX - 1, TILE_SIZE_PX);
-            const tiles_y: i32 = @divTrunc(phys.h + TILE_SIZE_PX - 1, TILE_SIZE_PX);
-
-            const tx0: i32 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(vis_x0 * phys_per_css_x)), TILE_SIZE_PX), 0, tiles_x);
-            const ty0: i32 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(vis_y0 * phys_per_css_y)), TILE_SIZE_PX), 0, tiles_y);
-            const tx1: i32 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(@ceil(vis_x1 * phys_per_css_x))) + TILE_SIZE_PX - 1, TILE_SIZE_PX), 0, tiles_x);
-            const ty1: i32 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(@ceil(vis_y1 * phys_per_css_y))) + TILE_SIZE_PX - 1, TILE_SIZE_PX), 0, tiles_y);
-
-            var ty = ty0;
-            while (ty < ty1) : (ty += 1) {
-                var tx = tx0;
-                while (tx < tx1) : (tx += 1) {
+            var ty = tr.ty0;
+            while (ty < tr.ty1) : (ty += 1) {
+                var tx = tr.tx0;
+                while (tx < tr.tx1) : (tx += 1) {
                     const utx: u16 = @intCast(tx);
                     const uty: u16 = @intCast(ty);
                     if (self.cache.getTile(p, s_key, utx, uty, true) != null) continue;
@@ -866,6 +897,20 @@ pub const ViewerWindow = struct {
         );
     }
 
+    fn refreshAfterDocHistoryChange(self: *ViewerWindow, doc: *Document) void {
+        self.cache.clear();
+        if (self.renderer) |r| _ = r.bumpGeneration();
+        self.scheduleVisibleRenders();
+        self.sidebar.invalidateAllThumbs();
+        self.sidebar.refreshAnnotations(doc);
+        c.tpz_canvas_queue_draw(self.canvas);
+        if (doc.hasUnsavedChanges()) {
+            self.markDirty();
+        } else {
+            self.clearDirty();
+        }
+    }
+
     fn performUndo(self: *ViewerWindow) void {
         // If mid-signature in Draw mode, undo the last uncommitted stroke first
         if (self.ink_strokes.items.len > 0) {
@@ -888,22 +933,10 @@ pub const ViewerWindow = struct {
 
         var err_buf: [256]u8 = @splat(0);
         doc.undo(&err_buf) catch {
-            const msg = std.mem.sliceTo(&err_buf, 0);
-            self.showToast(if (msg.len > 0) msg else "Nothing to undo");
+            self.showErrorToast(&err_buf, "Nothing to undo");
             return;
         };
-
-        self.cache.clear();
-        if (self.renderer) |r| _ = r.bumpGeneration();
-        self.scheduleVisibleRenders();
-        self.sidebar.invalidateAllThumbs();
-        self.sidebar.refreshAnnotations(doc);
-        c.tpz_canvas_queue_draw(self.canvas);
-        if (doc.hasUnsavedChanges()) {
-            self.markDirty();
-        } else {
-            self.clearDirty();
-        }
+        self.refreshAfterDocHistoryChange(doc);
     }
 
     fn performRedo(self: *ViewerWindow) void {
@@ -913,29 +946,16 @@ pub const ViewerWindow = struct {
 
         var err_buf: [256]u8 = @splat(0);
         doc.redo(&err_buf) catch {
-            const msg = std.mem.sliceTo(&err_buf, 0);
-            self.showToast(if (msg.len > 0) msg else "Nothing to redo");
+            self.showErrorToast(&err_buf, "Nothing to redo");
             return;
         };
-
-        self.cache.clear();
-        if (self.renderer) |r| _ = r.bumpGeneration();
-        self.scheduleVisibleRenders();
-        self.sidebar.invalidateAllThumbs();
-        self.sidebar.refreshAnnotations(doc);
-        c.tpz_canvas_queue_draw(self.canvas);
-        if (doc.hasUnsavedChanges()) {
-            self.markDirty();
-        } else {
-            self.clearDirty();
-        }
+        self.refreshAfterDocHistoryChange(doc);
     }
 
     fn updateCanvasCursor(self: *ViewerWindow) void {
         const cursor_name: ?[*:0]const u8 = switch (self.annot_tool) {
             .select => if (self.hovering_link) "pointer" else null,
-            .highlight => "text",
-            .freetext => "text",
+            .highlight, .freetext => "text",
             .ink => "crosshair",
         };
         c.tpz_canvas_set_cursor(self.canvas, cursor_name);
@@ -948,10 +968,9 @@ pub const ViewerWindow = struct {
         self.annot_tool = tool;
         c.tpz_annot_bar_set_tool(self.annot_bar, @backingInt(tool));
         const col = switch (tool) {
-            .highlight => self.highlight_color,
+            .highlight, .select => self.highlight_color,
             .freetext => self.freetext_color,
             .ink => self.ink_color,
-            .select => self.highlight_color,
         };
         c.tpz_annot_bar_set_color(self.annot_bar, col[0], col[1], col[2]);
         self.updateCanvasCursor();
@@ -986,8 +1005,7 @@ pub const ViewerWindow = struct {
             1.0,
             &err_buf,
         ) catch {
-            const msg = std.mem.sliceTo(&err_buf, 0);
-            self.showToast(if (msg.len > 0) msg else "Failed to add ink annotation");
+            self.showErrorToast(&err_buf, "Failed to add ink annotation");
             self.clearInkSession();
             return;
         };
@@ -999,7 +1017,7 @@ pub const ViewerWindow = struct {
 
     fn annotAtViewport(self: *ViewerWindow, vx: f64, vy: f64, include_widgets: bool) ?struct { page_index: usize, annot: PageAnnot } {
         const doc = self.doc orelse return null;
-        if (self.layout.pageCount() == 0) return null;
+        if (self.layout.pageCount() == 0 or !doc.isPdf()) return null;
 
         var sx: f64 = 0.0;
         var sy: f64 = 0.0;
@@ -1009,23 +1027,17 @@ pub const ViewerWindow = struct {
         const annots = doc.listPageAnnots(self.allocator, hit.page_index) catch return null;
         defer freePageAnnots(self.allocator, annots);
 
-        // Iterate in reverse so top-most (most recently created) annotation wins
+        // Iterate in reverse so top-most (most recently created) annotation wins;
+        // steal ownership of `contents` to avoid a redundant allocation.
         var i: usize = annots.len;
         while (i > 0) {
             i -= 1;
-            const a = annots[i];
+            const a = &annots[i];
             if (a.annot_type == .widget and !include_widgets) continue;
             if (a.contains(hit.x_pt, hit.y_pt, 4.0)) {
-                var copy = a;
-                if (a.contents) |s| {
-                    if (self.allocator.allocSentinel(u8, s.len, 0)) |dup| {
-                        @memcpy(dup, s);
-                        copy.contents = dup;
-                    } else |_| {
-                        copy.contents = null;
-                    }
-                }
-                return .{ .page_index = hit.page_index, .annot = copy };
+                const owned = a.*;
+                a.contents = null;
+                return .{ .page_index = hit.page_index, .annot = owned };
             }
         }
         return null;
@@ -1042,8 +1054,7 @@ pub const ViewerWindow = struct {
 
         var err_buf: [256]u8 = @splat(0);
         _ = doc.addHighlight(page, self.sel_rects, self.highlight_color, 0.45, &err_buf) catch {
-            const msg = std.mem.sliceTo(&err_buf, 0);
-            self.showToast(if (msg.len > 0) msg else "Failed to create highlight");
+            self.showErrorToast(&err_buf, "Failed to create highlight");
             return;
         };
         self.clearSelection();
@@ -1094,16 +1105,17 @@ pub const ViewerWindow = struct {
             c.tpz_file_monitor_free(fm);
             self.file_monitor = null;
         }
+        var resume_monitor = true;
+        defer if (resume_monitor) {
+            self.file_monitor = c.tpz_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
+        };
 
         var err_buf: [256]u8 = @splat(0);
         if (doc.canSaveIncrementally()) {
             doc.save(path, true, &err_buf) catch {
-                self.file_monitor = c.tpz_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
-                const msg = std.mem.sliceTo(&err_buf, 0);
-                self.showToast(if (msg.len > 0) msg else "Failed to save PDF");
+                self.showErrorToast(&err_buf, "Failed to save PDF");
                 return;
             };
-            self.file_monitor = c.tpz_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
             self.clearDirty();
             self.showToast("Saved PDF");
             return;
@@ -1112,32 +1124,22 @@ pub const ViewerWindow = struct {
         // Non-incremental fallback: write to sibling temp file, atomically rename, and reload
         var tmp_buf: [4096]u8 = undefined;
         const tmp_path = std.mem.printSentinel(&tmp_buf, "{s}.tpz.tmp", .{path}, 0) catch {
-            self.file_monitor = c.tpz_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
             self.showToast("Path too long to save");
             return;
         };
 
         doc.save(tmp_path, false, &err_buf) catch {
-            self.file_monitor = c.tpz_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
-            const msg = std.mem.sliceTo(&err_buf, 0);
-            self.showToast(if (msg.len > 0) msg else "Failed to save PDF");
+            self.showErrorToast(&err_buf, "Failed to save PDF");
             return;
         };
 
-        const path_copy = self.allocator.allocSentinel(u8, path.len, 0) catch {
-            self.file_monitor = c.tpz_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
-            return;
-        };
-        defer self.allocator.free(path_copy);
-        @memcpy(path_copy, path);
-
-        std.Io.Dir.renameAbsolute(tmp_path, path_copy, self.io) catch {
+        std.Io.Dir.renameAbsolute(tmp_path, path, self.io) catch {
             std.Io.Dir.deleteFileAbsolute(self.io, tmp_path) catch {};
-            self.file_monitor = c.tpz_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
             self.showToast("Failed to replace PDF file");
             return;
         };
 
+        resume_monitor = false;
         self.clearDirty();
         self.reloadCurrentFile();
         self.showToast("Saved PDF");
@@ -1294,10 +1296,7 @@ pub const ViewerWindow = struct {
             .print_document => self.printDocument(),
             .toggle_annotate => {
                 if (self.doc == null) return;
-                if (!self.chrome_visible) {
-                    self.chrome_visible = true;
-                    c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, 1);
-                }
+                self.ensureChromeVisible();
                 const next = c.tpz_annot_bar_get_revealed(self.annot_bar) == 0;
                 c.tpz_annot_bar_set_revealed(self.annot_bar, if (next) 1 else 0);
                 self.updating_annot_toggle = true;
@@ -1310,10 +1309,7 @@ pub const ViewerWindow = struct {
             .undo => self.performUndo(),
             .redo => self.performRedo(),
             .open_search => {
-                if (!self.chrome_visible) {
-                    self.chrome_visible = true;
-                    c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, 1);
-                }
+                self.ensureChromeVisible();
                 c.gtk_search_bar_set_search_mode(self.search_bar, 1);
                 _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.search_entry));
                 c.gtk_editable_select_region(cast(*c.GtkEditable, self.search_entry), 0, -1);
@@ -1322,10 +1318,7 @@ pub const ViewerWindow = struct {
             .search_prev => self.stepSearchMatch(-1),
             .copy_selection => self.copySelectionToClipboard(),
             .focus_page_entry => {
-                if (!self.chrome_visible) {
-                    self.chrome_visible = true;
-                    c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, 1);
-                }
+                self.ensureChromeVisible();
                 _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.page_entry));
                 c.gtk_editable_select_region(cast(*c.GtkEditable, self.page_entry), 0, -1);
             },
@@ -1453,8 +1446,39 @@ pub const ViewerWindow = struct {
 
     // ---------------- Canvas Callbacks ----------------
 
+    fn drawInkStroke(
+        self: *ViewerWindow,
+        snapshot: ?*anyopaque,
+        page_index: usize,
+        rx: f32,
+        ry: f32,
+        px_per_pt: f64,
+        line_w: f32,
+        pts: []const PointPt,
+    ) void {
+        if (pts.len == 0) return;
+        self.ink_screen_scratch.clearRetainingCapacity();
+        for (pts) |pt| {
+            const vp = self.layout.pagePtToViewPt(page_index, pt.x, pt.y);
+            self.ink_screen_scratch.append(self.allocator, rx + @as(f32, @floatCast(@as(f64, vp.x) * px_per_pt))) catch break;
+            self.ink_screen_scratch.append(self.allocator, ry + @as(f32, @floatCast(@as(f64, vp.y) * px_per_pt))) catch break;
+        }
+        if (self.ink_screen_scratch.items.len >= 2) {
+            c.tpz_snapshot_draw_polyline(
+                snapshot,
+                self.ink_screen_scratch.items.ptr,
+                self.ink_screen_scratch.items.len / 2,
+                line_w,
+                self.ink_color[0],
+                self.ink_color[1],
+                self.ink_color[2],
+                1.0,
+            );
+        }
+    }
+
     fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: ?*anyopaque, width: c_int, height: c_int) callconv(.c) void {
-        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         const w: f32 = @floatFromInt(width);
         const h: f32 = @floatFromInt(height);
 
@@ -1469,6 +1493,23 @@ pub const ViewerWindow = struct {
 
         const s_key = self.layout.scaleKey(self.surface_scale);
         const vis = self.layout.visibleRange(sy, @floatFromInt(height), 0);
+        const px_per_pt = self.layout.zoom * Layout.PT_TO_CSS_PX;
+
+        // Binary search the first search match on or after vis.start once per frame
+        var match_cursor: usize = 0;
+        if (self.search_matches.len > 0) {
+            var lo: usize = 0;
+            var hi: usize = self.search_matches.len;
+            while (lo < hi) {
+                const mid = lo + (hi - lo) / 2;
+                if (self.search_matches[mid].page_index < vis.start) {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            match_cursor = lo;
+        }
 
         var p = vis.start;
         while (p < vis.end) : (p += 1) {
@@ -1498,27 +1539,13 @@ pub const ViewerWindow = struct {
                 if (self.cache.getBestFallback(p, s_key)) |fb| {
                     c.tpz_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
                 }
-                const vis_x0 = @max(0.0, sx - rect.x);
-                const vis_y0 = @max(0.0, sy - rect.y);
-                const vis_x1 = @min(rect.width, sx + @as(f64, w) - rect.x);
-                const vis_y1 = @min(rect.height, sy + @as(f64, h) - rect.y);
-                if (vis_x1 > vis_x0 and vis_y1 > vis_y0) {
+                if (visibleTileRange(rect, phys.w, phys.h, sx, sy, @floatCast(w), @floatCast(h))) |tr| {
                     const fw: f64 = @floatFromInt(phys.w);
                     const fh: f64 = @floatFromInt(phys.h);
-                    const phys_per_css_x = fw / @max(1.0, rect.width);
-                    const phys_per_css_y = fh / @max(1.0, rect.height);
-                    const tiles_x: i32 = @divTrunc(phys.w + TILE_SIZE_PX - 1, TILE_SIZE_PX);
-                    const tiles_y: i32 = @divTrunc(phys.h + TILE_SIZE_PX - 1, TILE_SIZE_PX);
-
-                    const tx0: i32 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(vis_x0 * phys_per_css_x)), TILE_SIZE_PX), 0, tiles_x);
-                    const ty0: i32 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(vis_y0 * phys_per_css_y)), TILE_SIZE_PX), 0, tiles_y);
-                    const tx1: i32 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(@ceil(vis_x1 * phys_per_css_x))) + TILE_SIZE_PX - 1, TILE_SIZE_PX), 0, tiles_x);
-                    const ty1: i32 = std.math.clamp(@divFloor(@as(i32, @intFromFloat(@ceil(vis_y1 * phys_per_css_y))) + TILE_SIZE_PX - 1, TILE_SIZE_PX), 0, tiles_y);
-
-                    var ty = ty0;
-                    while (ty < ty1) : (ty += 1) {
-                        var tx = tx0;
-                        while (tx < tx1) : (tx += 1) {
+                    var ty = tr.ty0;
+                    while (ty < tr.ty1) : (ty += 1) {
+                        var tx = tr.tx0;
+                        while (tx < tr.tx1) : (tx += 1) {
                             if (self.cache.getTile(p, s_key, @intCast(tx), @intCast(ty), true)) |tile_tex| {
                                 const cx: f64 = @floatFromInt(tx * TILE_SIZE_PX);
                                 const cy: f64 = @floatFromInt(ty * TILE_SIZE_PX);
@@ -1535,26 +1562,22 @@ pub const ViewerWindow = struct {
                 }
             }
 
-            // Draw search match highlights on this page
-            if (self.search_matches.len > 0) {
-                const px_per_pt = self.layout.zoom * Layout.PT_TO_CSS_PX;
-                for (self.search_matches, 0..) |m, idx| {
-                    if (m.page_index != p) continue;
-                    const hx: f32 = rx + @as(f32, @floatCast(@as(f64, m.x0) * px_per_pt));
-                    const hy: f32 = ry + @as(f32, @floatCast(@as(f64, m.y0) * px_per_pt));
-                    const hw: f32 = @floatCast(@as(f64, @max(2.0, m.x1 - m.x0)) * px_per_pt);
-                    const hh: f32 = @floatCast(@as(f64, @max(2.0, m.y1 - m.y0)) * px_per_pt);
-                    if (self.current_match != null and self.current_match.? == idx) {
-                        c.tpz_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 1.0, 0.48, 0.0, 0.55);
-                    } else {
-                        c.tpz_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 1.0, 0.85, 0.0, 0.35);
-                    }
+            // Draw search match highlights on this page (O(matches on page))
+            while (match_cursor < self.search_matches.len and self.search_matches[match_cursor].page_index == p) : (match_cursor += 1) {
+                const m = self.search_matches[match_cursor];
+                const hx: f32 = rx + @as(f32, @floatCast(@as(f64, m.x0) * px_per_pt));
+                const hy: f32 = ry + @as(f32, @floatCast(@as(f64, m.y0) * px_per_pt));
+                const hw: f32 = @floatCast(@as(f64, @max(2.0, m.x1 - m.x0)) * px_per_pt);
+                const hh: f32 = @floatCast(@as(f64, @max(2.0, m.y1 - m.y0)) * px_per_pt);
+                if (self.current_match != null and self.current_match.? == match_cursor) {
+                    c.tpz_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 1.0, 0.48, 0.0, 0.55);
+                } else {
+                    c.tpz_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 1.0, 0.85, 0.0, 0.35);
                 }
             }
 
             // Draw text selection / highlight drag preview on this page
             if (self.sel_page != null and self.sel_page.? == p and self.sel_rects.len > 0) {
-                const px_per_pt = self.layout.zoom * Layout.PT_TO_CSS_PX;
                 for (self.sel_rects) |r| {
                     const p0 = self.layout.pagePtToViewPt(p, r.x0, r.y0);
                     const p1 = self.layout.pagePtToViewPt(p, r.x1, r.y1);
@@ -1576,60 +1599,22 @@ pub const ViewerWindow = struct {
 
             // Draw live GPU ink strokes while signing / drawing on this page
             if (self.ink_session_page != null and self.ink_session_page.? == p and self.ink_points.items.len > 0) {
-                const px_per_pt = self.layout.zoom * Layout.PT_TO_CSS_PX;
                 const line_w: f32 = @floatCast(@max(1.0, @as(f64, self.ink_stroke_width) * px_per_pt));
-
                 var offset: usize = 0;
                 for (self.ink_strokes.items) |cnt| {
                     const n: usize = @intCast(cnt);
                     if (n > 0 and offset + n <= self.ink_points.items.len) {
-                        self.ink_screen_scratch.clearRetainingCapacity();
-                        for (self.ink_points.items[offset .. offset + n]) |pt| {
-                            const vp = self.layout.pagePtToViewPt(p, pt.x, pt.y);
-                            self.ink_screen_scratch.append(self.allocator, rx + @as(f32, @floatCast(@as(f64, vp.x) * px_per_pt))) catch break;
-                            self.ink_screen_scratch.append(self.allocator, ry + @as(f32, @floatCast(@as(f64, vp.y) * px_per_pt))) catch break;
-                        }
-                        if (self.ink_screen_scratch.items.len >= 2) {
-                            c.tpz_snapshot_draw_polyline(
-                                snapshot,
-                                self.ink_screen_scratch.items.ptr,
-                                self.ink_screen_scratch.items.len / 2,
-                                line_w,
-                                self.ink_color[0],
-                                self.ink_color[1],
-                                self.ink_color[2],
-                                1.0,
-                            );
-                        }
+                        self.drawInkStroke(snapshot, p, rx, ry, px_per_pt, line_w, self.ink_points.items[offset .. offset + n]);
                     }
                     offset += n;
                 }
-                // Active stroke currently being dragged
                 if (self.ink_dragging and self.ink_active_stroke_start < self.ink_points.items.len) {
-                    self.ink_screen_scratch.clearRetainingCapacity();
-                    for (self.ink_points.items[self.ink_active_stroke_start..]) |pt| {
-                        const vp = self.layout.pagePtToViewPt(p, pt.x, pt.y);
-                        self.ink_screen_scratch.append(self.allocator, rx + @as(f32, @floatCast(@as(f64, vp.x) * px_per_pt))) catch break;
-                        self.ink_screen_scratch.append(self.allocator, ry + @as(f32, @floatCast(@as(f64, vp.y) * px_per_pt))) catch break;
-                    }
-                    if (self.ink_screen_scratch.items.len >= 2) {
-                        c.tpz_snapshot_draw_polyline(
-                            snapshot,
-                            self.ink_screen_scratch.items.ptr,
-                            self.ink_screen_scratch.items.len / 2,
-                            line_w,
-                            self.ink_color[0],
-                            self.ink_color[1],
-                            self.ink_color[2],
-                            1.0,
-                        );
-                    }
+                    self.drawInkStroke(snapshot, p, rx, ry, px_per_pt, line_w, self.ink_points.items[self.ink_active_stroke_start..]);
                 }
             }
 
             // Draw drag-to-move outline preview for an existing FreeText / Ink annotation
             if (self.move_annot_active and self.move_annot_page != null and self.move_annot_page.? == p) {
-                const px_per_pt = self.layout.zoom * Layout.PT_TO_CSS_PX;
                 const r = self.move_annot_orig_rect;
                 const p0 = self.layout.pagePtToViewPt(p, r.x0 + self.move_annot_dx_pt, r.y0 + self.move_annot_dy_pt);
                 const p1 = self.layout.pagePtToViewPt(p, r.x1 + self.move_annot_dx_pt, r.y1 + self.move_annot_dy_pt);
@@ -1740,24 +1725,14 @@ pub const ViewerWindow = struct {
     }
 
     fn onMenuAction(userdata: ?*anyopaque, name_ptr: [*c]const u8) callconv(.c) void {
-        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         if (name_ptr == null) return;
         const name = std.mem.span(name_ptr);
-        if (std.mem.eql(u8, name, "open")) {
-            self.executeAction(.open_file);
-        } else if (std.mem.eql(u8, name, "save")) {
-            self.executeAction(.save_file);
-        } else if (std.mem.eql(u8, name, "save-as")) {
-            self.executeAction(.save_file_as);
-        } else if (std.mem.eql(u8, name, "print")) {
-            self.executeAction(.print_document);
-        } else if (std.mem.eql(u8, name, "search")) {
-            self.executeAction(.open_search);
-        } else if (std.mem.eql(u8, name, "toggle-annotate")) {
-            self.executeAction(.toggle_annotate);
-        } else if (std.mem.eql(u8, name, "copy")) {
-            self.executeAction(.copy_selection);
-        } else if (std.mem.eql(u8, name, "highlight-selection")) {
+        if (menu_action_map.get(name)) |act| {
+            self.executeAction(act);
+            return;
+        }
+        if (std.mem.eql(u8, name, "highlight-selection")) {
             self.highlightCurrentSelection();
         } else if (std.mem.eql(u8, name, "clear-selection")) {
             self.clearSelection();
@@ -1771,8 +1746,7 @@ pub const ViewerWindow = struct {
                 if (self.doc) |doc| {
                     var err_buf: [256]u8 = @splat(0);
                     doc.deleteAnnot(p, self.context_annot_obj, &err_buf) catch {
-                        const msg = std.mem.sliceTo(&err_buf, 0);
-                        self.showToast(if (msg.len > 0) msg else "Failed to delete annotation");
+                        self.showErrorToast(&err_buf, "Failed to delete annotation");
                         return;
                     };
                     self.context_annot_page = null;
@@ -1790,28 +1764,6 @@ pub const ViewerWindow = struct {
                 c.tpz_clipboard_set_text(self.canvas, uri.ptr);
                 self.showToast("Link copied to clipboard");
             }
-        } else if (std.mem.eql(u8, name, "zoom-in")) {
-            self.executeAction(.zoom_in);
-        } else if (std.mem.eql(u8, name, "zoom-out")) {
-            self.executeAction(.zoom_out);
-        } else if (std.mem.eql(u8, name, "fit-width")) {
-            self.executeAction(.zoom_fit_width);
-        } else if (std.mem.eql(u8, name, "fit-page")) {
-            self.executeAction(.zoom_fit_page);
-        } else if (std.mem.eql(u8, name, "zoom-reset")) {
-            self.executeAction(.zoom_reset);
-        } else if (std.mem.eql(u8, name, "dual-page")) {
-            self.executeAction(.toggle_dual_page);
-        } else if (std.mem.eql(u8, name, "dark-mode")) {
-            self.executeAction(.toggle_dark_mode);
-        } else if (std.mem.eql(u8, name, "rotate-cw")) {
-            self.executeAction(.rotate_cw);
-        } else if (std.mem.eql(u8, name, "rotate-ccw")) {
-            self.executeAction(.rotate_ccw);
-        } else if (std.mem.eql(u8, name, "fullscreen")) {
-            self.executeAction(.toggle_fullscreen);
-        } else if (std.mem.eql(u8, name, "toggle-chrome")) {
-            self.executeAction(.toggle_chrome);
         } else if (std.mem.eql(u8, name, "about")) {
             c.tpz_show_about_dialog(cast(*c.GtkWidget, self.window));
         }
@@ -1839,23 +1791,16 @@ pub const ViewerWindow = struct {
     }
 
     fn onAnnotToolChanged(userdata: ?*anyopaque, tool_i: c_int) callconv(.c) void {
-        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
-        const tool: AnnotTool = switch (tool_i) {
-            1 => .highlight,
-            2 => .freetext,
-            3 => .ink,
-            else => .select,
-        };
-        self.setAnnotTool(tool);
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        self.setAnnotTool(std.enums.fromInt(AnnotTool, tool_i) orelse .select);
     }
 
     fn onAnnotColorChanged(userdata: ?*anyopaque, r: f32, g: f32, b: f32) callconv(.c) void {
-        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         switch (self.annot_tool) {
-            .highlight => self.highlight_color = .{ r, g, b },
+            .highlight, .select => self.highlight_color = .{ r, g, b },
             .freetext => self.freetext_color = .{ r, g, b },
             .ink => self.ink_color = .{ r, g, b },
-            .select => self.highlight_color = .{ r, g, b },
         }
     }
 
@@ -1890,6 +1835,29 @@ pub const ViewerWindow = struct {
         self.saveCurrentFile();
     }
 
+    fn beginTextEdit(
+        self: *ViewerWindow,
+        edit: PendingTextEdit,
+        vx: f64,
+        vy: f64,
+        title: [*:0]const u8,
+        initial_text: [*:0]const u8,
+        allow_delete: bool,
+    ) void {
+        self.pending_text_edit = edit;
+        c.tpz_show_text_annot_popover(
+            self.canvas,
+            vx,
+            vy,
+            title,
+            initial_text,
+            if (allow_delete) 1 else 0,
+            &onTextAnnotApply,
+            if (allow_delete) &onTextAnnotDelete else null,
+            self,
+        );
+    }
+
     fn openEditFreeTextByObj(self: *ViewerWindow, page_index: usize, obj_num: i32, vx: f64, vy: f64) void {
         const doc = self.doc orelse return;
         const annots = doc.listPageAnnots(self.allocator, page_index) catch return;
@@ -1897,7 +1865,7 @@ pub const ViewerWindow = struct {
 
         for (annots) |a| {
             if (a.obj_num == obj_num and a.annot_type == .free_text) {
-                self.pending_text_edit = .{
+                self.beginTextEdit(.{
                     .kind = .existing_freetext,
                     .page_index = page_index,
                     .obj_num = a.obj_num,
@@ -1905,25 +1873,14 @@ pub const ViewerWindow = struct {
                     .font_name = a.font_name,
                     .font_size = a.font_size,
                     .color = a.color,
-                };
-                c.tpz_show_text_annot_popover(
-                    self.canvas,
-                    vx,
-                    vy,
-                    "Edit Text",
-                    if (a.contents) |s| s.ptr else "",
-                    1,
-                    &onTextAnnotApply,
-                    &onTextAnnotDelete,
-                    self,
-                );
+                }, vx, vy, "Edit Text", if (a.contents) |s| s.ptr else "", true);
                 return;
             }
         }
     }
 
     fn onTextAnnotApply(userdata: ?*anyopaque, text_ptr: [*c]const u8) callconv(.c) void {
-        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         const edit = self.pending_text_edit orelse return;
         self.pending_text_edit = null;
         const doc = self.doc orelse return;
@@ -1941,12 +1898,9 @@ pub const ViewerWindow = struct {
                 if (trimmed.len == 0) return;
                 const rect = self.computeFreeTextRect(edit.page_index, edit.rect.x0, edit.rect.y0, text_slice, edit.font_size);
                 _ = doc.addFreeText(edit.page_index, rect, text_slice, font_z, edit.font_size, edit.color, &err_buf) catch {
-                    const msg = std.mem.sliceTo(&err_buf, 0);
-                    self.showToast(if (msg.len > 0) msg else "Failed to add text annotation");
+                    self.showErrorToast(&err_buf, "Failed to add text annotation");
                     return;
                 };
-                self.markDirty();
-                self.invalidateAndRerenderPage(edit.page_index);
             },
             .existing_freetext => {
                 if (trimmed.len == 0) {
@@ -1954,36 +1908,31 @@ pub const ViewerWindow = struct {
                 } else {
                     const rect = self.computeFreeTextRect(edit.page_index, edit.rect.x0, edit.rect.y0, text_slice, edit.font_size);
                     doc.updateFreeText(edit.page_index, edit.obj_num, rect, text_slice, font_z, edit.font_size, edit.color, &err_buf) catch {
-                        const msg = std.mem.sliceTo(&err_buf, 0);
-                        self.showToast(if (msg.len > 0) msg else "Failed to update text annotation");
+                        self.showErrorToast(&err_buf, "Failed to update text annotation");
                         return;
                     };
                 }
-                self.markDirty();
-                self.invalidateAndRerenderPage(edit.page_index);
             },
             .text_widget => {
                 doc.setTextWidgetValue(edit.page_index, edit.obj_num, text_slice, &err_buf) catch {
-                    const msg = std.mem.sliceTo(&err_buf, 0);
-                    self.showToast(if (msg.len > 0) msg else "Failed to update form field");
+                    self.showErrorToast(&err_buf, "Failed to update form field");
                     return;
                 };
-                self.markDirty();
-                self.invalidateAndRerenderPage(edit.page_index);
             },
         }
+        self.markDirty();
+        self.invalidateAndRerenderPage(edit.page_index);
     }
 
     fn onTextAnnotDelete(userdata: ?*anyopaque) callconv(.c) void {
-        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         const edit = self.pending_text_edit orelse return;
         self.pending_text_edit = null;
         const doc = self.doc orelse return;
 
         var err_buf: [256]u8 = @splat(0);
         doc.deleteAnnot(edit.page_index, edit.obj_num, &err_buf) catch {
-            const msg = std.mem.sliceTo(&err_buf, 0);
-            self.showToast(if (msg.len > 0) msg else "Failed to delete annotation");
+            self.showErrorToast(&err_buf, "Failed to delete annotation");
             return;
         };
         self.markDirty();
@@ -1991,7 +1940,7 @@ pub const ViewerWindow = struct {
     }
 
     fn onSaveAsDialogChosen(userdata: ?*anyopaque, path_ptr: [*c]const u8) callconv(.c) void {
-        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         const doc = self.doc orelse return;
         if (path_ptr == null) return;
         const dest = std.mem.span(path_ptr);
@@ -2007,22 +1956,15 @@ pub const ViewerWindow = struct {
             if (self.current_path) |p| {
                 self.file_monitor = c.tpz_file_monitor_new(p.ptr, &onFileChangedOnDisk, self);
             }
-            const msg = std.mem.sliceTo(&err_buf, 0);
-            self.showToast(if (msg.len > 0) msg else "Failed to save PDF");
+            self.showErrorToast(&err_buf, "Failed to save PDF");
             return;
         };
 
         if (self.current_path) |old| self.allocator.free(old);
-        if (self.allocator.allocSentinel(u8, dest.len, 0)) |dup| {
-            @memcpy(dup, dest);
+        if (self.allocator.dupeSentinel(u8, dest, 0)) |dup| {
             self.current_path = dup;
             self.file_monitor = c.tpz_file_monitor_new(dup.ptr, &onFileChangedOnDisk, self);
-
-            const basename = std.Io.Dir.path.basename(dup);
-            var title_buf: [256]u8 = undefined;
-            const title_z = std.mem.printSentinel(&title_buf, "{s}", .{basename}, 0) catch "Trapezist";
-            c.adw_window_title_set_title(self.window_title, title_z.ptr);
-            c.gtk_window_set_title(cast(*c.GtkWindow, self.window), title_z.ptr);
+            self.setWindowTitleFromPath(dup);
         } else |_| {
             self.current_path = null;
         }
@@ -2058,47 +2000,38 @@ pub const ViewerWindow = struct {
     }
 
     fn onSearchBtnClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
-        const active = c.gtk_search_bar_get_search_mode(self.search_bar) != 0;
-        if (active) {
-            c.gtk_search_bar_set_search_mode(self.search_bar, 0);
-            self.clearSearch(true);
-            c.tpz_canvas_queue_draw(self.canvas);
-            _ = c.gtk_widget_grab_focus(self.canvas);
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        if (c.gtk_search_bar_get_search_mode(self.search_bar) != 0) {
+            self.closeSearchBar(true);
         } else {
             self.executeAction(.open_search);
         }
     }
 
     fn onSearchChanged(entry: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
-        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         const txt_ptr = c.gtk_editable_get_text(cast(*c.GtkEditable, entry));
         self.performSearch(std.mem.span(txt_ptr));
     }
 
     fn onSearchNextClicked(_: *anyopaque, userdata: ?*anyopaque) callconv(.c) void {
-        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         self.stepSearchMatch(1);
     }
 
     fn onSearchPrevClicked(_: *anyopaque, userdata: ?*anyopaque) callconv(.c) void {
-        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         self.stepSearchMatch(-1);
     }
 
     fn onSearchStop(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
-        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
-        c.gtk_search_bar_set_search_mode(self.search_bar, 0);
-        self.clearSearch(true);
-        c.tpz_canvas_queue_draw(self.canvas);
-        _ = c.gtk_widget_grab_focus(self.canvas);
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        self.closeSearchBar(true);
     }
 
     fn onPageEntryActivate(entry: *c.GtkEntry, userdata: ?*anyopaque) callconv(.c) void {
-        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
-        if (self.updating_page_entry) return;
-        const txt_ptr = c.gtk_editable_get_text(cast(*c.GtkEditable, entry));
-        const txt = std.mem.span(txt_ptr);
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        const txt = std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, entry)));
         const page_1 = std.fmt.parseInt(usize, std.mem.trim(u8, txt, " \t"), 10) catch {
             _ = c.gtk_widget_grab_focus(self.canvas);
             return;
@@ -2116,56 +2049,49 @@ pub const ViewerWindow = struct {
         state: c.GdkModifierType,
         userdata: ?*anyopaque,
     ) callconv(.c) c.gboolean {
-        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return 0));
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return 0);
 
         // If a text entry, text view, or spin button is focused, let text input pass through
-        const focused = c.gtk_window_get_focus(cast(*c.GtkWindow, self.window));
-        if (focused != null and c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.page_entry)) != 0) {
-            if (keyval == keymap.Key.Escape) {
-                _ = c.gtk_widget_grab_focus(self.canvas);
-                return 1;
+        if (c.gtk_window_get_focus(cast(*c.GtkWindow, self.window))) |focused| {
+            if (c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.page_entry)) != 0) {
+                if (keyval == keymap.Key.Escape) {
+                    _ = c.gtk_widget_grab_focus(self.canvas);
+                    return 1;
+                }
+                if ((state & keymap.Mod.CONTROL) == 0) return 0;
+            } else if (c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.search_entry)) != 0) {
+                if (keyval == keymap.Key.Escape) {
+                    self.closeSearchBar(true);
+                    return 1;
+                }
+                if (keyval == keymap.Key.Return and (state & keymap.Mod.SHIFT) != 0) {
+                    self.stepSearchMatch(-1);
+                    return 1;
+                }
+                if ((state & keymap.Mod.CONTROL) == 0) return 0;
+            } else if (focused != self.canvas or c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, c.tpz_annot_bar_widget(self.annot_bar).?)) != 0) {
+                if ((state & keymap.Mod.CONTROL) == 0) return 0;
             }
-            if ((state & keymap.Mod.CONTROL) == 0) return 0;
         }
-        if (focused != null and c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.search_entry)) != 0) {
-            if (keyval == keymap.Key.Escape) {
-                c.gtk_search_bar_set_search_mode(self.search_bar, 0);
-                self.clearSearch(true);
+
+        if ((keyval == keymap.Key.Return or keyval == keymap.Key.Escape) and self.ink_points.items.len > 0) {
+            self.commitInkSession();
+            return 1;
+        }
+        if (keyval == keymap.Key.Escape) {
+            if (self.sel_rects.len > 0) {
+                self.clearSelection();
                 c.tpz_canvas_queue_draw(self.canvas);
-                _ = c.gtk_widget_grab_focus(self.canvas);
                 return 1;
             }
-            if (keyval == keymap.Key.Return and (state & keymap.Mod.SHIFT) != 0) {
-                self.stepSearchMatch(-1);
+            if (c.gtk_search_bar_get_search_mode(self.search_bar) != 0) {
+                self.closeSearchBar(false);
                 return 1;
             }
-            if ((state & keymap.Mod.CONTROL) == 0) return 0;
-        }
-        if (focused != null and (c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, c.tpz_annot_bar_widget(self.annot_bar).?)) != 0 or focused != self.canvas)) {
-            if ((state & keymap.Mod.CONTROL) == 0) return 0;
-        }
-        if (keyval == keymap.Key.Return and self.ink_points.items.len > 0) {
-            self.commitInkSession();
-            return 1;
-        }
-        if (keyval == keymap.Key.Escape and self.ink_points.items.len > 0) {
-            self.commitInkSession();
-            return 1;
-        }
-        if (keyval == keymap.Key.Escape and self.sel_rects.len > 0) {
-            self.clearSelection();
-            c.tpz_canvas_queue_draw(self.canvas);
-            return 1;
-        }
-        if (keyval == keymap.Key.Escape and c.gtk_search_bar_get_search_mode(self.search_bar) != 0) {
-            c.gtk_search_bar_set_search_mode(self.search_bar, 0);
-            self.clearSearch(true);
-            c.tpz_canvas_queue_draw(self.canvas);
-            return 1;
-        }
-        if (keyval == keymap.Key.Escape and self.annot_tool != .select) {
-            self.setAnnotTool(.select);
-            return 1;
+            if (self.annot_tool != .select) {
+                self.setAnnotTool(.select);
+                return 1;
+            }
         }
 
         const action = keymap.mapKey(keyval, state);
@@ -2194,7 +2120,6 @@ pub const ViewerWindow = struct {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
         self.context_annot_page = page_index;
         self.context_annot_obj = obj_num;
-        self.context_annot_is_freetext = is_freetext;
         self.pointer_x = self.layout.viewport_width * 0.5;
         self.pointer_y = 140.0;
         self.jumpToLocation(page_index, y_pt, false);
@@ -2258,8 +2183,7 @@ pub const ViewerWindow = struct {
             if (self.linkAtViewport(x, y)) |lnk| {
                 switch (lnk.target) {
                     .external => |uri| {
-                        if (self.allocator.allocSentinel(u8, uri.len, 0)) |dup| {
-                            @memcpy(dup, uri);
+                        if (self.allocator.dupeSentinel(u8, uri, 0)) |dup| {
                             self.context_link_uri = dup;
                             has_ext_link = 1;
                         } else |_| {}
@@ -2270,12 +2194,12 @@ pub const ViewerWindow = struct {
 
             self.context_annot_page = null;
             self.context_annot_obj = 0;
-            self.context_annot_is_freetext = false;
+            var annot_is_freetext = false;
             if (self.annotAtViewport(x, y, false)) |hit_a| {
                 defer if (hit_a.annot.contents) |s| self.allocator.free(s);
                 self.context_annot_page = hit_a.page_index;
                 self.context_annot_obj = hit_a.annot.obj_num;
-                self.context_annot_is_freetext = (hit_a.annot.annot_type == .free_text);
+                annot_is_freetext = (hit_a.annot.annot_type == .free_text);
             }
 
             c.tpz_show_context_menu(
@@ -2285,7 +2209,7 @@ pub const ViewerWindow = struct {
                 if (self.sel_rects.len > 0) 1 else 0,
                 has_ext_link,
                 if (self.context_annot_page != null) 1 else 0,
-                if (self.context_annot_is_freetext) 1 else 0,
+                if (annot_is_freetext) 1 else 0,
             );
             return;
         }
@@ -2304,7 +2228,7 @@ pub const ViewerWindow = struct {
             var sy: f64 = 0.0;
             c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
             const hit = self.layout.hitTest(x + sx, y + sy) orelse return;
-            self.pending_text_edit = .{
+            self.beginTextEdit(.{
                 .kind = .new_freetext,
                 .page_index = hit.page_index,
                 .obj_num = 0,
@@ -2312,18 +2236,7 @@ pub const ViewerWindow = struct {
                 .font_name = self.freetext_font_name,
                 .font_size = self.freetext_font_size,
                 .color = self.freetext_color,
-            };
-            c.tpz_show_text_annot_popover(
-                self.canvas,
-                x,
-                y,
-                "Add Text",
-                "",
-                0,
-                &onTextAnnotApply,
-                null,
-                self,
-            );
+            }, x, y, "Add Text", "", false);
             return;
         }
 
@@ -2338,8 +2251,7 @@ pub const ViewerWindow = struct {
                     .checkbox, .radiobutton => {
                         var err_buf: [256]u8 = @splat(0);
                         doc.toggleWidget(hit_a.page_index, hit_a.annot.obj_num, &err_buf) catch {
-                            const msg = std.mem.sliceTo(&err_buf, 0);
-                            self.showToast(if (msg.len > 0) msg else "Failed to toggle form field");
+                            self.showErrorToast(&err_buf, "Failed to toggle form field");
                             return;
                         };
                         self.markDirty();
@@ -2347,7 +2259,7 @@ pub const ViewerWindow = struct {
                         return;
                     },
                     .text => {
-                        self.pending_text_edit = .{
+                        self.beginTextEdit(.{
                             .kind = .text_widget,
                             .page_index = hit_a.page_index,
                             .obj_num = hit_a.annot.obj_num,
@@ -2355,24 +2267,13 @@ pub const ViewerWindow = struct {
                             .font_name = self.freetext_font_name,
                             .font_size = 12.0,
                             .color = .{ 0.0, 0.0, 0.0 },
-                        };
-                        c.tpz_show_text_annot_popover(
-                            self.canvas,
-                            x,
-                            y,
-                            "Edit Form Field",
-                            if (hit_a.annot.contents) |s| s.ptr else "",
-                            0,
-                            &onTextAnnotApply,
-                            null,
-                            self,
-                        );
+                        }, x, y, "Edit Form Field", if (hit_a.annot.contents) |s| s.ptr else "", false);
                         return;
                     },
                     else => {},
                 }
             } else if (hit_a.annot.annot_type == .free_text and n_press == 2) {
-                self.pending_text_edit = .{
+                self.beginTextEdit(.{
                     .kind = .existing_freetext,
                     .page_index = hit_a.page_index,
                     .obj_num = hit_a.annot.obj_num,
@@ -2380,18 +2281,7 @@ pub const ViewerWindow = struct {
                     .font_name = hit_a.annot.font_name,
                     .font_size = hit_a.annot.font_size,
                     .color = hit_a.annot.color,
-                };
-                c.tpz_show_text_annot_popover(
-                    self.canvas,
-                    x,
-                    y,
-                    "Edit Text",
-                    if (hit_a.annot.contents) |s| s.ptr else "",
-                    1,
-                    &onTextAnnotApply,
-                    &onTextAnnotDelete,
-                    self,
-                );
+                }, x, y, "Edit Text", if (hit_a.annot.contents) |s| s.ptr else "", true);
                 return;
             }
         }
@@ -2518,8 +2408,16 @@ pub const ViewerWindow = struct {
         self.sel_by_pt = hit.y_pt;
     }
 
+    fn docToClampedPagePt(self: *const ViewerWindow, page: usize, doc_x: f64, doc_y: f64) PointPt {
+        const rect = self.layout.page_rects[page];
+        const inv_scale = 1.0 / (self.layout.zoom * Layout.PT_TO_CSS_PX);
+        const vx: f32 = @floatCast(std.math.clamp(doc_x - rect.x, 0.0, rect.width) * inv_scale);
+        const vy: f32 = @floatCast(std.math.clamp(doc_y - rect.y, 0.0, rect.height) * inv_scale);
+        return self.layout.viewPtToPagePt(page, vx, vy);
+    }
+
     fn onSelectDragUpdate(_: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
-        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         const doc = self.doc orelse return;
 
         var sx: f64 = 0.0;
@@ -2527,15 +2425,11 @@ pub const ViewerWindow = struct {
         c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
         const doc_x = self.sel_start_vx + offset_x + sx;
         const doc_y = self.sel_start_vy + offset_y + sy;
-        const inv_scale = 1.0 / (self.layout.zoom * Layout.PT_TO_CSS_PX);
 
         // Ink stroke drag
         if (self.annot_tool == .ink and self.ink_dragging) {
             const page = self.ink_session_page orelse return;
-            const rect = self.layout.page_rects[page];
-            const vx: f32 = @floatCast(std.math.clamp(doc_x - rect.x, 0.0, rect.width) * inv_scale);
-            const vy: f32 = @floatCast(std.math.clamp(doc_y - rect.y, 0.0, rect.height) * inv_scale);
-            const pt = self.layout.viewPtToPagePt(page, vx, vy);
+            const pt = self.docToClampedPagePt(page, doc_x, doc_y);
             if (self.ink_points.items.len > self.ink_active_stroke_start) {
                 const last = self.ink_points.items[self.ink_points.items.len - 1];
                 const dx = pt.x - last.x;
@@ -2555,10 +2449,7 @@ pub const ViewerWindow = struct {
         if (self.move_annot_page) |page| {
             if (!self.move_annot_active and @abs(offset_x) < 4.0 and @abs(offset_y) < 4.0) return;
             self.move_annot_active = true;
-            const rect = self.layout.page_rects[page];
-            const vx: f32 = @floatCast(std.math.clamp(doc_x - rect.x, 0.0, rect.width) * inv_scale);
-            const vy: f32 = @floatCast(std.math.clamp(doc_y - rect.y, 0.0, rect.height) * inv_scale);
-            const pt = self.layout.viewPtToPagePt(page, vx, vy);
+            const pt = self.docToClampedPagePt(page, doc_x, doc_y);
             self.move_annot_dx_pt = pt.x - self.move_annot_start_pt.x;
             self.move_annot_dy_pt = pt.y - self.move_annot_start_pt.y;
             c.tpz_canvas_queue_draw(self.canvas);
@@ -2569,11 +2460,7 @@ pub const ViewerWindow = struct {
         if (!self.sel_dragging and @abs(offset_x) < 4.0 and @abs(offset_y) < 4.0) return;
         self.sel_dragging = true;
 
-        const rect = self.layout.page_rects[page];
-        const vx: f32 = @floatCast(std.math.clamp(doc_x - rect.x, 0.0, rect.width) * inv_scale);
-        const vy: f32 = @floatCast(std.math.clamp(doc_y - rect.y, 0.0, rect.height) * inv_scale);
-        const pt = self.layout.viewPtToPagePt(page, vx, vy);
-
+        const pt = self.docToClampedPagePt(page, doc_x, doc_y);
         self.sel_bx_pt = pt.x;
         self.sel_by_pt = pt.y;
 
@@ -2618,8 +2505,7 @@ pub const ViewerWindow = struct {
                 if (self.doc) |doc| {
                     var err_buf: [256]u8 = @splat(0);
                     doc.moveAnnot(page, obj_num, dx, dy, &err_buf) catch {
-                        const msg = std.mem.sliceTo(&err_buf, 0);
-                        self.showToast(if (msg.len > 0) msg else "Failed to move annotation");
+                        self.showErrorToast(&err_buf, "Failed to move annotation");
                         c.tpz_canvas_queue_draw(self.canvas);
                         return;
                     };

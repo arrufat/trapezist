@@ -17,7 +17,6 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
         const Self = @This();
 
         pub const Entry = struct {
-            key: CacheKey,
             handle: Handle,
             byte_size: usize,
             last_used: u64,
@@ -29,7 +28,7 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
         };
 
         allocator: Allocator,
-        entries: std.ArrayList(Entry) = .empty,
+        entries: std.AutoArrayHashMapUnmanaged(CacheKey, Entry) = .empty,
         max_bytes: usize,
         used_bytes: usize = 0,
         tick: u64 = 0,
@@ -47,21 +46,22 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
         }
 
         pub fn clear(self: *Self) void {
-            for (self.entries.items) |entry| {
+            for (self.entries.values()) |entry| {
                 releaseFn(entry.handle);
             }
             self.entries.clearRetainingCapacity();
             self.used_bytes = 0;
         }
 
-        /// Evict all cached scale entries for a single page (e.g. after editing annotations).
+        /// Evict all cached scale/tile entries for a single page (e.g. after editing annotations).
         pub fn invalidatePage(self: *Self, page_index: usize) void {
             var i: usize = 0;
-            while (i < self.entries.items.len) {
-                if (self.entries.items[i].key.page_index == page_index) {
-                    const removed = self.entries.swapRemove(i);
-                    releaseFn(removed.handle);
-                    self.used_bytes -= removed.byte_size;
+            while (i < self.entries.count()) {
+                if (self.entries.keys()[i].page_index == page_index) {
+                    const entry = self.entries.values()[i];
+                    releaseFn(entry.handle);
+                    self.used_bytes -= entry.byte_size;
+                    self.entries.swapRemoveAt(i);
                 } else {
                     i += 1;
                 }
@@ -69,7 +69,7 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
         }
 
         pub fn count(self: *const Self) usize {
-            return self.entries.items.len;
+            return self.entries.count();
         }
 
         /// Exact full-page cache hit for `(page_index, scale_key)`.
@@ -77,21 +77,18 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             return self.getTile(page_index, scale_key, 0, 0, false);
         }
 
-        /// Exact cache hit for a full page (`is_tile == false`) or a specific tile (`is_tile == true`).
+        /// O(1) exact cache hit for a full page (`is_tile == false`) or a specific tile (`is_tile == true`).
         pub fn getTile(self: *Self, page_index: usize, scale_key: u32, tile_x: u16, tile_y: u16, is_tile: bool) ?Handle {
-            for (self.entries.items) |*entry| {
-                if (entry.key.page_index == page_index and
-                    entry.key.scale_key == scale_key and
-                    entry.key.is_tile == is_tile and
-                    entry.key.tile_x == tile_x and
-                    entry.key.tile_y == tile_y)
-                {
-                    self.tick += 1;
-                    entry.last_used = self.tick;
-                    return entry.handle;
-                }
-            }
-            return null;
+            const entry = self.entries.getPtr(.{
+                .page_index = page_index,
+                .scale_key = scale_key,
+                .tile_x = tile_x,
+                .tile_y = tile_y,
+                .is_tile = is_tile,
+            }) orelse return null;
+            self.tick += 1;
+            entry.last_used = self.tick;
+            return entry.handle;
         }
 
         /// Returns the closest already-cached full-page scale for `page_index` (preferring higher
@@ -101,13 +98,13 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             var best_idx: ?usize = null;
             var best_dist: u64 = std.math.maxInt(u64);
 
-            for (self.entries.items, 0..) |entry, i| {
-                if (entry.key.page_index != page_index or entry.key.is_tile) continue;
-                const dist: u64 = if (entry.key.scale_key >= target_scale_key)
-                    entry.key.scale_key - target_scale_key
+            const keys = self.entries.keys();
+            for (keys, 0..) |k, i| {
+                if (k.page_index != page_index or k.is_tile) continue;
+                const dist: u64 = if (k.scale_key >= target_scale_key)
+                    k.scale_key - target_scale_key
                 else
-                    // Slightly penalize downscaled previews compared to oversampled ones
-                    (@as(u64, target_scale_key - entry.key.scale_key) * 3) / 2;
+                    (@as(u64, target_scale_key - k.scale_key) * 3) / 2;
 
                 if (dist < best_dist) {
                     best_dist = dist;
@@ -117,10 +114,11 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
 
             if (best_idx) |idx| {
                 self.tick += 1;
-                self.entries.items[idx].last_used = self.tick;
+                const vals = self.entries.values();
+                vals[idx].last_used = self.tick;
                 return .{
-                    .handle = self.entries.items[idx].handle,
-                    .scale_key = self.entries.items[idx].key.scale_key,
+                    .handle = vals[idx].handle,
+                    .scale_key = keys[idx].scale_key,
                 };
             }
             return null;
@@ -131,7 +129,7 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             return self.putTile(page_index, scale_key, 0, 0, false, handle, byte_size);
         }
 
-        /// Insert or replace a full-page or tiled entry.
+        /// Insert or replace a full-page or tiled entry in O(1) amortized time.
         pub fn putTile(
             self: *Self,
             page_index: usize,
@@ -143,56 +141,41 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             byte_size: usize,
         ) !void {
             self.tick += 1;
-            const now = self.tick;
-
-            // Replace existing entry with identical key
-            for (self.entries.items) |*entry| {
-                if (entry.key.page_index == page_index and
-                    entry.key.scale_key == scale_key and
-                    entry.key.is_tile == is_tile and
-                    entry.key.tile_x == tile_x and
-                    entry.key.tile_y == tile_y)
-                {
-                    releaseFn(entry.handle);
-                    self.used_bytes -= entry.byte_size;
-                    entry.handle = handle;
-                    entry.byte_size = byte_size;
-                    entry.last_used = now;
-                    self.used_bytes += byte_size;
-                    self.evictIfNeeded();
-                    return;
-                }
+            const gop = try self.entries.getOrPut(self.allocator, .{
+                .page_index = page_index,
+                .scale_key = scale_key,
+                .tile_x = tile_x,
+                .tile_y = tile_y,
+                .is_tile = is_tile,
+            });
+            if (gop.found_existing) {
+                releaseFn(gop.value_ptr.handle);
+                self.used_bytes -= gop.value_ptr.byte_size;
             }
-
-            try self.entries.append(self.allocator, .{
-                .key = .{
-                    .page_index = page_index,
-                    .scale_key = scale_key,
-                    .tile_x = tile_x,
-                    .tile_y = tile_y,
-                    .is_tile = is_tile,
-                },
+            gop.value_ptr.* = .{
                 .handle = handle,
                 .byte_size = byte_size,
-                .last_used = now,
-            });
+                .last_used = self.tick,
+            };
             self.used_bytes += byte_size;
             self.evictIfNeeded();
         }
 
         fn evictIfNeeded(self: *Self) void {
-            while (self.used_bytes > self.max_bytes and self.entries.items.len > 1) {
+            while (self.used_bytes > self.max_bytes and self.entries.count() > 1) {
+                const vals = self.entries.values();
                 var oldest_idx: usize = 0;
-                var oldest_tick: u64 = self.entries.items[0].last_used;
-                for (self.entries.items[1..], 1..) |entry, i| {
+                var oldest_tick: u64 = vals[0].last_used;
+                for (vals[1..], 1..) |entry, i| {
                     if (entry.last_used < oldest_tick) {
                         oldest_tick = entry.last_used;
                         oldest_idx = i;
                     }
                 }
-                const removed = self.entries.swapRemove(oldest_idx);
+                const removed = vals[oldest_idx];
                 releaseFn(removed.handle);
                 self.used_bytes -= removed.byte_size;
+                self.entries.swapRemoveAt(oldest_idx);
             }
         }
     };

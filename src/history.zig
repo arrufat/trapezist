@@ -40,8 +40,7 @@ pub const JumpHistory = struct {
     /// Record the current location before jumping to a new destination.
     /// Avoids pushing near-duplicate consecutive positions.
     pub fn push(self: *JumpHistory, current: JumpEntry) void {
-        if (self.back_stack.items.len > 0) {
-            const top = self.back_stack.items[self.back_stack.items.len - 1];
+        if (self.back_stack.getLastOrNull()) |top| {
             if (@abs(top.scroll_y - current.scroll_y) < 16.0 and @abs(top.scroll_x - current.scroll_x) < 16.0) {
                 return;
             }
@@ -53,20 +52,25 @@ pub const JumpHistory = struct {
         self.forward_stack.clearRetainingCapacity();
     }
 
+    fn step(
+        self: *JumpHistory,
+        from: *std.ArrayList(JumpEntry),
+        to: *std.ArrayList(JumpEntry),
+        current: JumpEntry,
+    ) ?JumpEntry {
+        const target = from.pop() orelse return null;
+        to.append(self.allocator, current) catch {};
+        return target;
+    }
+
     /// Pop the most recent back destination and push `current` onto the forward stack.
     pub fn goBack(self: *JumpHistory, current: JumpEntry) ?JumpEntry {
-        if (self.back_stack.items.len == 0) return null;
-        const target = self.back_stack.pop().?;
-        self.forward_stack.append(self.allocator, current) catch {};
-        return target;
+        return self.step(&self.back_stack, &self.forward_stack, current);
     }
 
     /// Pop the most recent forward destination and push `current` onto the back stack.
     pub fn goForward(self: *JumpHistory, current: JumpEntry) ?JumpEntry {
-        if (self.forward_stack.items.len == 0) return null;
-        const target = self.forward_stack.pop().?;
-        self.back_stack.append(self.allocator, current) catch {};
-        return target;
+        return self.step(&self.forward_stack, &self.back_stack, current);
     }
 };
 

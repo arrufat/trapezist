@@ -7,33 +7,14 @@ const OutlineItem = @import("document.zig").OutlineItem;
 const freePageAnnots = @import("document.zig").freePageAnnots;
 const Layout = @import("layout.zig");
 const DocumentLayout = Layout.DocumentLayout;
-const PageCache = @import("cache.zig").PageCache;
 const Renderer = @import("renderer.zig").Renderer;
+const ui = @import("gtk_util.zig");
+const cast = ui.cast;
+const connect = ui.connect;
 
 const THUMB_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const THUMB_PREFETCH: usize = 4;
 const THUMB_PRIORITY_BASE: u32 = 1000;
-
-fn textureRelease(tex: *anyopaque) void {
-    c.tpz_texture_unref(tex);
-}
-
-const ThumbCache = PageCache(*anyopaque, textureRelease);
-
-fn cast(comptime T: type, ptr: anytype) T {
-    return @ptrCast(@alignCast(ptr));
-}
-
-fn connect(obj: anytype, signal: [*:0]const u8, cb: anytype, data: ?*anyopaque) void {
-    _ = c.g_signal_connect_data(
-        @ptrCast(@alignCast(obj)),
-        signal,
-        @ptrCast(@alignCast(cb)),
-        data,
-        null,
-        0,
-    );
-}
 
 pub const JumpCallback = *const fn (userdata: ?*anyopaque, page_index: usize, y_pt: f32) void;
 pub const AnnotContextCallback = *const fn (
@@ -67,7 +48,7 @@ pub const Sidebar = struct {
     outline_targets: std.ArrayList(OutlineTarget) = .empty,
     annot_targets: std.ArrayList(AnnotTarget) = .empty,
     thumb_layout: DocumentLayout,
-    thumb_cache: ThumbCache,
+    thumb_cache: ui.TextureCache,
     renderer: ?*Renderer = null,
     surface_scale: f64 = 1.0,
     active_page: usize = 0,
@@ -114,25 +95,14 @@ pub const Sidebar = struct {
         c.gtk_box_append(root_box, sep);
 
         // --- Tab 1: Outline (TOC) ---
-        const outline_stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
-        const outline_empty: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
-        c.adw_status_page_set_title(outline_empty, "No Outline");
-        c.adw_status_page_set_description(outline_empty, "This document has no table of contents.");
-        c.adw_status_page_set_icon_name(outline_empty, "view-list-symbolic");
-        _ = c.gtk_stack_add_named(outline_stack, cast(*c.GtkWidget, outline_empty), "empty");
-
-        const outline_list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
-        c.gtk_widget_add_css_class(cast(*c.GtkWidget, outline_list), "navigation-sidebar");
-        c.gtk_list_box_set_selection_mode(outline_list, c.GTK_SELECTION_SINGLE);
-
-        const outline_scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
-        c.gtk_scrolled_window_set_policy(outline_scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
-        c.gtk_scrolled_window_set_child(outline_scrolled, cast(*c.GtkWidget, outline_list));
-        _ = c.gtk_stack_add_named(outline_stack, cast(*c.GtkWidget, outline_scrolled), "list");
-        c.gtk_stack_set_visible_child_name(outline_stack, "empty");
-
-        const outline_page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, outline_stack), "outline", "Outline");
-        c.gtk_stack_page_set_icon_name(outline_page, "view-list-symbolic");
+        const outline_tab = createListTab(
+            stack,
+            "outline",
+            "Outline",
+            "view-list-symbolic",
+            "No Outline",
+            "This document has no table of contents.",
+        );
 
         // --- Tab 2: Lazy GPU Thumbnails ---
         const cb: c.TpzCanvasCallbacks = .{
@@ -152,25 +122,14 @@ pub const Sidebar = struct {
         c.gtk_stack_page_set_icon_name(pages_page, "view-grid-symbolic");
 
         // --- Tab 3: Annotations ---
-        const annot_stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
-        const annot_empty: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
-        c.adw_status_page_set_title(annot_empty, "No Annotations");
-        c.adw_status_page_set_description(annot_empty, "Highlights, text notes, and drawings will appear here.");
-        c.adw_status_page_set_icon_name(annot_empty, "document-edit-symbolic");
-        _ = c.gtk_stack_add_named(annot_stack, cast(*c.GtkWidget, annot_empty), "empty");
-
-        const annot_list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
-        c.gtk_widget_add_css_class(cast(*c.GtkWidget, annot_list), "navigation-sidebar");
-        c.gtk_list_box_set_selection_mode(annot_list, c.GTK_SELECTION_SINGLE);
-
-        const annot_scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
-        c.gtk_scrolled_window_set_policy(annot_scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
-        c.gtk_scrolled_window_set_child(annot_scrolled, cast(*c.GtkWidget, annot_list));
-        _ = c.gtk_stack_add_named(annot_stack, cast(*c.GtkWidget, annot_scrolled), "list");
-        c.gtk_stack_set_visible_child_name(annot_stack, "empty");
-
-        const annots_page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, annot_stack), "annots", "Annotations");
-        c.gtk_stack_page_set_icon_name(annots_page, "document-edit-symbolic");
+        const annot_tab = createListTab(
+            stack,
+            "annots",
+            "Annotations",
+            "document-edit-symbolic",
+            "No Annotations",
+            "Highlights, text notes, and drawings will appear here.",
+        );
 
         c.gtk_box_append(root_box, cast(*c.GtkWidget, stack));
 
@@ -178,28 +137,28 @@ pub const Sidebar = struct {
             .allocator = allocator,
             .root = cast(*c.GtkWidget, root_box),
             .stack = stack,
-            .outline_stack = outline_stack,
-            .outline_list = outline_list,
-            .annot_stack = annot_stack,
-            .annot_list = annot_list,
+            .outline_stack = outline_tab.stack,
+            .outline_list = outline_tab.list,
+            .annot_stack = annot_tab.stack,
+            .annot_list = annot_tab.list,
             .thumb_canvas = thumb_canvas,
             .on_jump = on_jump,
             .on_annot_context = on_annot_context,
             .jump_userdata = jump_userdata,
             .thumb_layout = DocumentLayout.init(allocator),
-            .thumb_cache = ThumbCache.init(allocator, THUMB_CACHE_BYTES),
+            .thumb_cache = ui.TextureCache.init(allocator, THUMB_CACHE_BYTES),
         };
         self.thumb_layout.setViewport(240.0, 600.0);
         self.thumb_layout.setZoomMode(.fit_width);
 
-        connect(outline_list, "row-activated", &onOutlineRowActivated, self);
-        connect(annot_list, "row-activated", &onAnnotRowActivated, self);
+        connect(outline_tab.list, "row-activated", &onOutlineRowActivated, self);
+        connect(annot_tab.list, "row-activated", &onAnnotRowActivated, self);
 
         // Right-click context menu on sidebar annotation rows
         const annot_rclick: *c.GtkGesture = c.gtk_gesture_click_new().?;
         c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, annot_rclick), 3);
         connect(annot_rclick, "pressed", &onAnnotListRightClick, self);
-        c.gtk_widget_add_controller(cast(*c.GtkWidget, annot_list), cast(*c.GtkEventController, annot_rclick));
+        c.gtk_widget_add_controller(cast(*c.GtkWidget, annot_tab.list), cast(*c.GtkEventController, annot_rclick));
 
         // Primary click on thumbnail canvas jumps to clicked page
         const click_gesture: *c.GtkGesture = c.gtk_gesture_click_new().?;
@@ -225,7 +184,7 @@ pub const Sidebar = struct {
         self.outline_targets.clearRetainingCapacity();
         self.annot_targets.clearRetainingCapacity();
         if (update_ui) {
-            self.clearOutlineRows();
+            c.gtk_list_box_remove_all(self.outline_list);
             c.gtk_stack_set_visible_child_name(self.outline_stack, "empty");
             c.gtk_list_box_remove_all(self.annot_list);
             c.gtk_stack_set_visible_child_name(self.annot_stack, "empty");
@@ -268,12 +227,15 @@ pub const Sidebar = struct {
         c.tpz_canvas_queue_draw(self.thumb_canvas);
     }
 
+    fn refreshThumbsIfVisible(self: *Sidebar) void {
+        if (!self.visible) return;
+        self.scheduleVisibleThumbnails();
+        c.tpz_canvas_queue_draw(self.thumb_canvas);
+    }
+
     pub fn setVisible(self: *Sidebar, visible: bool) void {
         self.visible = visible;
-        if (visible) {
-            self.scheduleVisibleThumbnails();
-            c.tpz_canvas_queue_draw(self.thumb_canvas);
-        }
+        self.refreshThumbsIfVisible();
     }
 
     pub fn setActivePage(self: *Sidebar, page_index: usize) void {
@@ -325,18 +287,12 @@ pub const Sidebar = struct {
 
     pub fn invalidateThumbPage(self: *Sidebar, page_index: usize) void {
         self.thumb_cache.invalidatePage(page_index);
-        if (self.visible) {
-            self.scheduleVisibleThumbnails();
-            c.tpz_canvas_queue_draw(self.thumb_canvas);
-        }
+        self.refreshThumbsIfVisible();
     }
 
     pub fn invalidateAllThumbs(self: *Sidebar) void {
         self.thumb_cache.clear();
-        if (self.visible) {
-            self.scheduleVisibleThumbnails();
-            c.tpz_canvas_queue_draw(self.thumb_canvas);
-        }
+        self.refreshThumbsIfVisible();
     }
 
     pub fn refreshAnnotations(self: *Sidebar, doc: *Document) void {
@@ -409,12 +365,7 @@ pub const Sidebar = struct {
                 }
                 c.gtk_box_append(row_box, cast(*c.GtkWidget, title_lbl));
 
-                var pbuf: [16]u8 = undefined;
-                const ptxt = std.mem.printSentinel(&pbuf, "{d}", .{page_idx + 1}, 0) catch "";
-                const page_lbl: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(ptxt.ptr));
-                c.gtk_widget_add_css_class(cast(*c.GtkWidget, page_lbl), "dim-label");
-                c.gtk_box_append(row_box, cast(*c.GtkWidget, page_lbl));
-
+                appendPageLabel(row_box, page_idx);
                 c.gtk_list_box_append(self.annot_list, cast(*c.GtkWidget, row_box));
             }
         }
@@ -426,12 +377,58 @@ pub const Sidebar = struct {
         }
     }
 
-    fn clearOutlineRows(self: *Sidebar) void {
-        c.gtk_list_box_remove_all(self.outline_list);
+    const ListTab = struct {
+        stack: *c.GtkStack,
+        list: *c.GtkListBox,
+    };
+
+    fn createListTab(
+        parent_stack: *c.GtkStack,
+        name: [*:0]const u8,
+        title: [*:0]const u8,
+        icon_name: [*:0]const u8,
+        empty_title: [*:0]const u8,
+        empty_desc: [*:0]const u8,
+    ) ListTab {
+        const inner_stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
+        const empty: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
+        c.adw_status_page_set_title(empty, empty_title);
+        c.adw_status_page_set_description(empty, empty_desc);
+        c.adw_status_page_set_icon_name(empty, icon_name);
+        _ = c.gtk_stack_add_named(inner_stack, cast(*c.GtkWidget, empty), "empty");
+
+        const list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
+        c.gtk_widget_add_css_class(cast(*c.GtkWidget, list), "navigation-sidebar");
+        c.gtk_list_box_set_selection_mode(list, c.GTK_SELECTION_SINGLE);
+
+        const scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
+        c.gtk_scrolled_window_set_policy(scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
+        c.gtk_scrolled_window_set_child(scrolled, cast(*c.GtkWidget, list));
+        _ = c.gtk_stack_add_named(inner_stack, cast(*c.GtkWidget, scrolled), "list");
+        c.gtk_stack_set_visible_child_name(inner_stack, "empty");
+
+        const page = c.gtk_stack_add_titled(parent_stack, cast(*c.GtkWidget, inner_stack), name, title);
+        c.gtk_stack_page_set_icon_name(page, icon_name);
+        return .{ .stack = inner_stack, .list = list };
+    }
+
+    fn appendPageLabel(row_box: *c.GtkBox, page_idx: usize) void {
+        var pbuf: [16]u8 = undefined;
+        const ptxt = std.mem.printSentinel(&pbuf, "{d}", .{page_idx + 1}, 0) catch "";
+        const page_lbl: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(ptxt.ptr));
+        c.gtk_widget_add_css_class(cast(*c.GtkWidget, page_lbl), "dim-label");
+        c.gtk_box_append(row_box, cast(*c.GtkWidget, page_lbl));
+    }
+
+    fn rowIndex(row: *c.GtkListBoxRow, len: usize) ?usize {
+        const idx_i = c.gtk_list_box_row_get_index(row);
+        if (idx_i < 0) return null;
+        const idx: usize = @intCast(idx_i);
+        return if (idx < len) idx else null;
     }
 
     fn populateOutline(self: *Sidebar, items: []const OutlineItem) void {
-        self.clearOutlineRows();
+        c.gtk_list_box_remove_all(self.outline_list);
         self.outline_targets.clearRetainingCapacity();
 
         for (items) |it| {
@@ -453,13 +450,7 @@ pub const Sidebar = struct {
             c.gtk_widget_set_hexpand(cast(*c.GtkWidget, title_lbl), 1);
             c.gtk_box_append(row_box, cast(*c.GtkWidget, title_lbl));
 
-            if (it.page) |p| {
-                var pbuf: [16]u8 = undefined;
-                const ptxt = std.mem.printSentinel(&pbuf, "{d}", .{p + 1}, 0) catch "";
-                const page_lbl: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(ptxt.ptr));
-                c.gtk_widget_add_css_class(cast(*c.GtkWidget, page_lbl), "dim-label");
-                c.gtk_box_append(row_box, cast(*c.GtkWidget, page_lbl));
-            }
+            if (it.page) |p| appendPageLabel(row_box, p);
 
             c.gtk_list_box_append(self.outline_list, cast(*c.GtkWidget, row_box));
         }
@@ -468,11 +459,8 @@ pub const Sidebar = struct {
     // ---------------- Callbacks ----------------
 
     fn onOutlineRowActivated(_: *c.GtkListBox, row: *c.GtkListBoxRow, userdata: ?*anyopaque) callconv(.c) void {
-        const self: *Sidebar = @ptrCast(@alignCast(userdata orelse return));
-        const idx_i = c.gtk_list_box_row_get_index(row);
-        if (idx_i < 0) return;
-        const idx: usize = @intCast(idx_i);
-        if (idx >= self.outline_targets.items.len) return;
+        const self: *Sidebar = cast(*Sidebar, userdata orelse return);
+        const idx = rowIndex(row, self.outline_targets.items.len) orelse return;
         const target = self.outline_targets.items[idx];
         if (target.page) |p| {
             self.on_jump(self.jump_userdata, p, target.y_pt);
@@ -480,22 +468,16 @@ pub const Sidebar = struct {
     }
 
     fn onAnnotRowActivated(_: *c.GtkListBox, row: *c.GtkListBoxRow, userdata: ?*anyopaque) callconv(.c) void {
-        const self: *Sidebar = @ptrCast(@alignCast(userdata orelse return));
-        const idx_i = c.gtk_list_box_row_get_index(row);
-        if (idx_i < 0) return;
-        const idx: usize = @intCast(idx_i);
-        if (idx >= self.annot_targets.items.len) return;
+        const self: *Sidebar = cast(*Sidebar, userdata orelse return);
+        const idx = rowIndex(row, self.annot_targets.items.len) orelse return;
         const target = self.annot_targets.items[idx];
         self.on_jump(self.jump_userdata, target.page, target.y_pt);
     }
 
     fn onAnnotListRightClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
-        const self: *Sidebar = @ptrCast(@alignCast(userdata orelse return));
+        const self: *Sidebar = cast(*Sidebar, userdata orelse return);
         const row = c.gtk_list_box_get_row_at_y(self.annot_list, @intFromFloat(y)) orelse return;
-        const idx_i = c.gtk_list_box_row_get_index(row);
-        if (idx_i < 0) return;
-        const idx: usize = @intCast(idx_i);
-        if (idx >= self.annot_targets.items.len) return;
+        const idx = rowIndex(row, self.annot_targets.items.len) orelse return;
         c.gtk_list_box_select_row(self.annot_list, row);
         const target = self.annot_targets.items[idx];
         self.on_annot_context(

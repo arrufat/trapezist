@@ -42,7 +42,7 @@ pub const ScrollPos = struct {
     y: f64,
 };
 
-pub const PointPt = struct {
+pub const PointPt = extern struct {
     x: f32,
     y: f32,
 };
@@ -84,8 +84,8 @@ pub const DocumentLayout = struct {
     }
 
     pub fn setPages(self: *DocumentLayout, sizes: []const PageSizePt) !void {
-        if (self.page_sizes_pt.len > 0) self.allocator.free(self.page_sizes_pt);
-        if (self.page_rects.len > 0) self.allocator.free(self.page_rects);
+        self.deinit();
+        errdefer self.deinit();
 
         self.page_sizes_pt = try self.allocator.dupe(PageSizePt, sizes);
         self.page_rects = try self.allocator.alloc(PageRect, sizes.len);
@@ -191,57 +191,25 @@ pub const DocumentLayout = struct {
         const canvas_w = @max(self.viewport_width, max_row_w + 2.0 * OUTER_PADDING);
 
         var y: f64 = OUTER_PADDING;
-        if (!is_dual) {
-            for (self.page_sizes_pt, 0..) |raw_sz, i| {
-                const sz = self.rotatedSizePt(raw_sz);
-                const w = @ceil(@as(f64, sz.width) * px_per_pt);
-                const h = @ceil(@as(f64, sz.height) * px_per_pt);
-                const x = @floor((canvas_w - w) * 0.5);
-                self.page_rects[i] = .{
-                    .x = x,
-                    .y = @floor(y),
-                    .width = w,
-                    .height = h,
-                };
-                y += h + PAGE_GAP;
-            }
-        } else {
-            var i: usize = 0;
-            while (i < self.page_sizes_pt.len) : (i += 2) {
-                const sz_l = self.rotatedSizePt(self.page_sizes_pt[i]);
-                const wl = @ceil(@as(f64, sz_l.width) * px_per_pt);
-                const hl = @ceil(@as(f64, sz_l.height) * px_per_pt);
+        const step: usize = if (is_dual) 2 else 1;
+        var i: usize = 0;
+        while (i < self.page_sizes_pt.len) : (i += step) {
+            const sz_l = self.rotatedSizePt(self.page_sizes_pt[i]);
+            const wl = @ceil(@as(f64, sz_l.width) * px_per_pt);
+            const hl = @ceil(@as(f64, sz_l.height) * px_per_pt);
 
-                if (i + 1 < self.page_sizes_pt.len) {
-                    const sz_r = self.rotatedSizePt(self.page_sizes_pt[i + 1]);
-                    const wr = @ceil(@as(f64, sz_r.width) * px_per_pt);
-                    const hr = @ceil(@as(f64, sz_r.height) * px_per_pt);
-                    const row_w = wl + PAGE_GAP + wr;
-                    const row_h = @max(hl, hr);
-                    const start_x = @floor((canvas_w - row_w) * 0.5);
-                    self.page_rects[i] = .{
-                        .x = start_x,
-                        .y = @floor(y),
-                        .width = wl,
-                        .height = hl,
-                    };
-                    self.page_rects[i + 1] = .{
-                        .x = start_x + wl + PAGE_GAP,
-                        .y = @floor(y),
-                        .width = wr,
-                        .height = hr,
-                    };
-                    y += row_h + PAGE_GAP;
-                } else {
-                    const start_x = @floor((canvas_w - wl) * 0.5);
-                    self.page_rects[i] = .{
-                        .x = start_x,
-                        .y = @floor(y),
-                        .width = wl,
-                        .height = hl,
-                    };
-                    y += hl + PAGE_GAP;
-                }
+            if (is_dual and i + 1 < self.page_sizes_pt.len) {
+                const sz_r = self.rotatedSizePt(self.page_sizes_pt[i + 1]);
+                const wr = @ceil(@as(f64, sz_r.width) * px_per_pt);
+                const hr = @ceil(@as(f64, sz_r.height) * px_per_pt);
+                const start_x = @floor((canvas_w - (wl + PAGE_GAP + wr)) * 0.5);
+                self.page_rects[i] = .{ .x = start_x, .y = @floor(y), .width = wl, .height = hl };
+                self.page_rects[i + 1] = .{ .x = start_x + wl + PAGE_GAP, .y = @floor(y), .width = wr, .height = hr };
+                y += @max(hl, hr) + PAGE_GAP;
+            } else {
+                const start_x = @floor((canvas_w - wl) * 0.5);
+                self.page_rects[i] = .{ .x = start_x, .y = @floor(y), .width = wl, .height = hl };
+                y += hl + PAGE_GAP;
             }
         }
 
@@ -251,35 +219,36 @@ pub const DocumentLayout = struct {
         self.total_height = @max(self.viewport_height, total_h);
     }
 
+    fn firstPageEndingAtOrAfter(self: *const DocumentLayout, y: f64) usize {
+        var lo: usize = 0;
+        var hi: usize = self.page_rects.len;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            const r = self.page_rects[mid];
+            if (r.y + r.height < y) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
     /// O(log N) binary search returning visible page range [start, end),
     /// optionally expanded by `prefetch` pages above and below.
     pub fn visibleRange(self: *const DocumentLayout, scroll_y: f64, viewport_h: f64, prefetch: usize) PageRange {
         const n = self.page_rects.len;
         if (n == 0) return .{ .start = 0, .end = 0 };
 
-        const view_top = scroll_y;
         const view_bottom = scroll_y + @max(1.0, viewport_h);
-
-        // First page whose bottom >= view_top
-        var lo: usize = 0;
-        var hi: usize = n;
-        while (lo < hi) {
-            const mid = lo + (hi - lo) / 2;
-            const r = self.page_rects[mid];
-            if (r.y + r.height < view_top) {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        var vis_start = lo;
+        var vis_start = self.firstPageEndingAtOrAfter(scroll_y);
         if (self.layout_mode == .dual and vis_start > 0 and (vis_start & 1) == 1) {
             vis_start -= 1;
         }
 
         // First page whose top > view_bottom
-        lo = vis_start;
-        hi = n;
+        var lo = vis_start;
+        var hi = n;
         while (lo < hi) {
             const mid = lo + (hi - lo) / 2;
             const r = self.page_rects[mid];
@@ -318,9 +287,7 @@ pub const DocumentLayout = struct {
 
     /// Scroll position to bring the top of `page_index` into view.
     pub fn pageTopScrollY(self: *const DocumentLayout, page_index: usize) f64 {
-        if (self.page_rects.len == 0) return 0.0;
-        const idx = @min(page_index, self.page_rects.len - 1);
-        return @max(0.0, self.page_rects[idx].y - OUTER_PADDING * 0.5);
+        return self.pagePointScrollY(page_index, 0.0);
     }
 
     /// Scroll position to bring a specific vertical offset `y_pt` (in PDF points)
@@ -364,18 +331,7 @@ pub const DocumentLayout = struct {
         const n = self.page_rects.len;
         if (n == 0 or self.zoom <= 0.0) return null;
 
-        // Binary search for the first page whose bottom >= doc_y
-        var lo: usize = 0;
-        var hi: usize = n;
-        while (lo < hi) {
-            const mid = lo + (hi - lo) / 2;
-            const r = self.page_rects[mid];
-            if (r.y + r.height < doc_y) {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
+        const lo = self.firstPageEndingAtOrAfter(doc_y);
         if (lo >= n) return null;
         const inv_scale = 1.0 / (self.zoom * PT_TO_CSS_PX);
 
