@@ -26,16 +26,17 @@ pub const Target = struct {
     obj_num: i32 = 0,
 };
 
-/// Annotation rectangle holding text of `width_pt` x `height_pt` at (x_pt, y_pt), kept
-/// inside a page of `page_size`. A little slack keeps MuPDF from wrapping lines the editor
-/// showed on one line.
-fn textRect(x_pt: f32, y_pt: f32, width_pt: f32, height_pt: f32, font_size: f32, page_size: layout.PageSizePt) RectPt {
+/// Annotation rectangle holding text of `width_pt` x `height_pt` at (x_pt, y_pt). It is as
+/// big as the text even past the page's edge, with a little slack, because MuPDF wraps
+/// lines that do not fit their rectangle and the editor never does: line breaks are the
+/// writer's.
+fn textRect(x_pt: f32, y_pt: f32, width_pt: f32, height_pt: f32, font_size: f32) RectPt {
     const h = @max(height_pt, font_size * LINE_HEIGHT_EM);
     return .{
         .x0 = x_pt,
         .y0 = y_pt,
-        .x1 = @min(page_size.width, x_pt + width_pt + font_size * 0.5),
-        .y1 = @min(page_size.height, y_pt + h + font_size * 0.2),
+        .x1 = x_pt + width_pt + font_size * 0.5,
+        .y1 = y_pt + h + font_size * 0.2,
     };
 }
 
@@ -49,7 +50,6 @@ pub fn fitTextRect(
     y_pt: f32,
     font_name: []const u8,
     font_size: f32,
-    page_size: layout.PageSizePt,
 ) RectPt {
     // Measure at 10x so hinting and rounding at small sizes do not skew the width
     const scale = 10.0;
@@ -65,7 +65,7 @@ pub fn fitTextRect(
     c.pango_layout_get_size(pl, &w, &h);
     const width_pt: f32 = @floatCast(@as(f64, @floatFromInt(w)) / c.PANGO_SCALE / scale);
     const lines: f32 = @floatFromInt(@max(1, c.pango_layout_get_line_count(pl)));
-    return textRect(x_pt, y_pt, width_pt, lines * font_size * LINE_HEIGHT_EM, font_size, page_size);
+    return textRect(x_pt, y_pt, width_pt, lines * font_size * LINE_HEIGHT_EM, font_size);
 }
 
 pub const Committed = struct {
@@ -78,9 +78,9 @@ pub const Committed = struct {
     width_pt: f32,
     height_pt: f32,
 
-    pub fn annotRect(self: Committed, page_size: layout.PageSizePt) RectPt {
+    pub fn annotRect(self: Committed) RectPt {
         const t = self.target;
-        return textRect(t.x_pt, t.y_pt, self.width_pt, self.height_pt, t.font_size, page_size);
+        return textRect(t.x_pt, t.y_pt, self.width_pt, self.height_pt, t.font_size);
     }
 
     pub fn isBlank(self: Committed) bool {

@@ -1184,7 +1184,8 @@ pub const ViewerWindow = struct {
         const rect = if (same_font and origin.x == a.rect.x0 and origin.y == a.rect.y0)
             a.rect
         else
-            inline_text.fitTextRect(self.canvas, text, origin.x, origin.y, name_z, font_size, self.layout.page_sizes_pt[page]);
+            // Text that grows past the page's edge moves back onto it
+            inline_text.fitTextRect(self.canvas, text, origin.x, origin.y, name_z, font_size).shiftedOnto(self.layout.page_sizes_pt[page]);
         const ref: Document.AnnotRef = .{ .page_index = page, .obj_num = a.obj_num };
         var err_buf: [256]u8 = @splat(0);
         doc.updateFreeText(page, a.obj_num, rect, text, name_z, font_size, color, join and self.joinsLastEdit(.restyle, ref), &err_buf) catch {
@@ -2310,7 +2311,8 @@ pub const ViewerWindow = struct {
         // An empty name makes the C side fall back to "Helv"
         const font_len = std.mem.indexOfScalar(u8, &t.font_name, 0) orelse 0;
         const font_z: [:0]const u8 = t.font_name[0..font_len :0];
-        const rect = done.annotRect(self.layout.page_sizes_pt[t.page_index]);
+        // Where it was typed, even if it runs off the page: the writer saw it do so
+        const rect = done.annotRect();
         var err_buf: [256]u8 = @splat(0);
         const result = if (editing)
             doc.updateFreeText(t.page_index, t.obj_num, rect, done.text, font_z, t.font_size, t.color, false, &err_buf)
