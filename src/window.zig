@@ -1174,13 +1174,16 @@ pub const ViewerWindow = struct {
             return false;
         };
         const ctrl = (state & keymap.Mod.CONTROL) != 0;
-        // Shift or Ctrl move in bigger steps; other Ctrl shortcuts (undo...) pass through
-        const step: f32 = if (ctrl or (state & keymap.Mod.SHIFT) != 0) 10.0 else 1.0;
+        const alt = (state & keymap.Mod.ALT) != 0;
+        // As in Inkscape: arrows move 1 pt, or a screen pixel with Alt, and Shift (or Ctrl)
+        // makes that 10x. Other Ctrl and Alt shortcuts (undo...) pass through.
+        const unit: f32 = if (alt) @floatCast(1.0 / (self.layout.zoom * Layout.PT_TO_CSS_PX)) else 1.0;
+        const step: f32 = unit * @as(f32, if (ctrl or (state & keymap.Mod.SHIFT) != 0) 10.0 else 1.0);
         const arrow = switch (keyval) {
             keymap.Key.Left, keymap.Key.Right, keymap.Key.Up, keymap.Key.Down => true,
             else => false,
         };
-        if (ctrl and !arrow) return false;
+        if ((ctrl or alt) and !arrow) return false;
         switch (keyval) {
             keymap.Key.Escape => self.selectAnnot(null),
             keymap.Key.Delete, keymap.Key.BackSpace => self.deleteAnnot(.{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num }),
@@ -2165,7 +2168,7 @@ pub const ViewerWindow = struct {
             self.commitInkSession();
             return 1;
         }
-        if (self.selected_annot != null and (state & keymap.Mod.ALT) == 0) {
+        if (self.selected_annot != null) {
             if (self.onSelectedAnnotKey(keyval, state)) return 1;
         }
         if (keyval == keymap.Key.Escape) {
