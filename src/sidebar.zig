@@ -259,7 +259,7 @@ pub const Sidebar = struct {
         while (p < range.end) : (p += 1) {
             if (self.thumb_cache.getExact(p, s_key) != null) continue;
             const dist: u32 = @intCast(if (p >= center) p - center else center - p);
-            r.enqueue(p, eff_scale, s_key, THUMB_PRIORITY_BASE + dist, false);
+            r.enqueue(p, eff_scale, s_key, THUMB_PRIORITY_BASE + dist, 0, false);
         }
     }
 

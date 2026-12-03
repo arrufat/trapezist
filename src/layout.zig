@@ -53,6 +53,8 @@ pub const DocumentLayout = struct {
     zoom_mode: ZoomMode = .fit_width,
     /// Current logical zoom factor (1.0 == 100% at 96 DPI).
     zoom: f64 = 1.0,
+    /// Page rotation in degrees (0, 90, 180, 270).
+    rotation_deg: i32 = 0,
     viewport_width: f64 = 800.0,
     viewport_height: f64 = 600.0,
 
@@ -106,6 +108,18 @@ pub const DocumentLayout = struct {
         self.recompute();
     }
 
+    pub fn rotateBy(self: *DocumentLayout, delta_deg: i32) void {
+        self.rotation_deg = @mod(self.rotation_deg + delta_deg, 360);
+        self.recompute();
+    }
+
+    fn rotatedSizePt(self: *const DocumentLayout, sz: PageSizePt) PageSizePt {
+        if (self.rotation_deg == 90 or self.rotation_deg == 270) {
+            return .{ .width = sz.height, .height = sz.width };
+        }
+        return sz;
+    }
+
     /// Physical MuPDF render scale factor (PDF points -> physical device pixels).
     pub fn effectiveRenderScale(self: *const DocumentLayout, surface_scale: f64) f32 {
         const s = @max(0.5, surface_scale);
@@ -129,7 +143,8 @@ pub const DocumentLayout = struct {
         // Compute max page dimensions (in CSS px at 100% zoom) for fit modes.
         var max_w_css: f64 = 1.0;
         var max_h_css: f64 = 1.0;
-        for (self.page_sizes_pt) |sz| {
+        for (self.page_sizes_pt) |raw_sz| {
+            const sz = self.rotatedSizePt(raw_sz);
             const w = @as(f64, sz.width) * PT_TO_CSS_PX;
             const h = @as(f64, sz.height) * PT_TO_CSS_PX;
             if (w > max_w_css) max_w_css = w;
@@ -158,7 +173,8 @@ pub const DocumentLayout = struct {
         const canvas_w = @max(self.viewport_width, max_scaled_w + 2.0 * OUTER_PADDING);
 
         var y: f64 = OUTER_PADDING;
-        for (self.page_sizes_pt, 0..) |sz, i| {
+        for (self.page_sizes_pt, 0..) |raw_sz, i| {
+            const sz = self.rotatedSizePt(raw_sz);
             const w = @as(f64, sz.width) * px_per_pt;
             const h = @as(f64, sz.height) * px_per_pt;
             const x = @floor((canvas_w - w) * 0.5);
@@ -386,4 +402,25 @@ test "zoomAnchorScroll preserves focal point" {
     try std.testing.expectApproxEqAbs(@as(f64, 2400.0), pos.y, 1e-6);
     // old rel_x = 0 -> new_center = 1000 -> new_x = 1000 - 500 = 500
     try std.testing.expectApproxEqAbs(@as(f64, 500.0), pos.x, 1e-6);
+}
+
+test "rotateBy swaps width and height at 90 and 270 degrees" {
+    var layout = DocumentLayout.init(std.testing.allocator);
+    defer layout.deinit();
+
+    const pages = [_]PageSizePt{.{ .width = 600, .height = 900 }};
+    layout.setViewport(1000, 1000);
+    layout.setManualZoom(1.0);
+    try layout.setPages(&pages);
+
+    const orig_w = layout.page_rects[0].width;
+    const orig_h = layout.page_rects[0].height;
+    layout.rotateBy(90);
+    try std.testing.expectEqual(@as(i32, 90), layout.rotation_deg);
+    try std.testing.expectApproxEqAbs(orig_h, layout.page_rects[0].width, 1e-6);
+    try std.testing.expectApproxEqAbs(orig_w, layout.page_rects[0].height, 1e-6);
+
+    layout.rotateBy(-90);
+    try std.testing.expectEqual(@as(i32, 0), layout.rotation_deg);
+    try std.testing.expectApproxEqAbs(orig_w, layout.page_rects[0].width, 1e-6);
 }

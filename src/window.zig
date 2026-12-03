@@ -562,7 +562,7 @@ pub const ViewerWindow = struct {
         while (p < range.end) : (p += 1) {
             if (self.cache.getExact(p, s_key) != null) continue;
             const dist: u32 = @intCast(if (p >= center_page) p - center_page else center_page - p);
-            r.enqueue(p, eff_scale, s_key, dist, self.dark_mode);
+            r.enqueue(p, eff_scale, s_key, dist, self.layout.rotation_deg, self.dark_mode);
         }
     }
 
@@ -584,6 +584,25 @@ pub const ViewerWindow = struct {
 
     fn jumpToPage(self: *ViewerWindow, page_index: usize) void {
         self.jumpToLocation(page_index, 0.0, true);
+    }
+
+    fn rotatePages(self: *ViewerWindow, delta_deg: i32) void {
+        if (self.layout.pageCount() == 0) return;
+        var sx: f64 = 0.0;
+        var sy: f64 = 0.0;
+        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+        const cur_page = self.layout.currentPage(sy, self.layout.viewport_height);
+
+        self.clearSelection();
+        self.layout.rotateBy(delta_deg);
+        self.cache.clear();
+        if (self.renderer) |r| _ = r.bumpGeneration();
+        c.zpdf_canvas_set_virtual_size(self.canvas, self.layout.total_width, self.layout.total_height);
+        c.zpdf_canvas_set_scroll(self.canvas, 0.0, self.layout.pageTopScrollY(cur_page));
+        self.updateZoomLabel();
+        self.scheduleVisibleRenders();
+        self.sidebar.scheduleVisibleThumbnails();
+        c.zpdf_canvas_queue_draw(self.canvas);
     }
 
     fn linkAtViewport(self: *ViewerWindow, vx: f64, vy: f64) ?PageLink {
@@ -797,6 +816,8 @@ pub const ViewerWindow = struct {
                 self.sidebar.scheduleVisibleThumbnails();
                 c.zpdf_canvas_queue_draw(self.canvas);
             },
+            .rotate_cw => self.rotatePages(90),
+            .rotate_ccw => self.rotatePages(-90),
             .history_back => {
                 var sx: f64 = 0.0;
                 var sy: f64 = 0.0;

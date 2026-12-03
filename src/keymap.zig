@@ -30,6 +30,7 @@ pub const Key = struct {
 
     pub const G: u32 = 0x0047;
     pub const N: u32 = 0x004e;
+    pub const R: u32 = 0x0052;
     pub const a: u32 = 0x0061;
     pub const b: u32 = 0x0062;
     pub const c: u32 = 0x0063;
@@ -45,6 +46,7 @@ pub const Key = struct {
     pub const o: u32 = 0x006f;
     pub const p: u32 = 0x0070;
     pub const q: u32 = 0x0071;
+    pub const r: u32 = 0x0072;
     pub const s: u32 = 0x0073;
     pub const u: u32 = 0x0075;
     pub const w: u32 = 0x0077;
@@ -86,6 +88,8 @@ pub const Action = enum {
     toggle_chrome,
     toggle_sidebar,
     toggle_dark_mode,
+    rotate_cw,
+    rotate_ccw,
     history_back,
     history_forward,
     quit,
@@ -149,6 +153,8 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
         Key.F11 => .toggle_fullscreen,
         Key.Tab => .toggle_sidebar,
         Key.i => .toggle_dark_mode,
+        Key.r => .rotate_cw,
+        Key.R => .rotate_ccw,
         Key.bracketleft => .history_back,
         Key.bracketright => .history_forward,
         Key.q => .quit,
