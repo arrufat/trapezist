@@ -454,6 +454,7 @@ pub const Document = struct {
         page_index: usize,
         scale: f32,
         rotation_deg: i32,
+        recolor_dark: bool,
     ) ?RenderedPixmap {
         const dl = self.acquireDisplayList(worker_ctx, page_index) orelse return null;
         defer mc.zpdf_display_list_drop(worker_ctx, dl);
@@ -465,6 +466,7 @@ pub const Document = struct {
             dl,
             scale,
             rotation_deg,
+            if (recolor_dark) 1 else 0,
             &pix,
             @ptrCast(&err_buf),
             err_buf.len,

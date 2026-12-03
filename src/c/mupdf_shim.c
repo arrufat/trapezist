@@ -274,11 +274,43 @@ void zpdf_display_list_drop(ZpdfContext *ctx, ZpdfDisplayList *dl) {
     fz_drop_display_list(ctx->fz, dl);
 }
 
+static void apply_dark_recolor(uint8_t *rgba, int width, int height, int stride) {
+    /* Soft dark charcoal paper (#1e1e22) and warm off-white ink (#e8e8e4) */
+    const int bg_r = 30, bg_g = 30, bg_b = 34;
+    const int span_r = 232 - bg_r;
+    const int span_g = 232 - bg_g;
+    const int span_b = 228 - bg_b;
+
+    for (int y = 0; y < height; y++) {
+        uint8_t *row = rgba + (size_t)y * (size_t)stride;
+        for (int x = 0; x < width; x++) {
+            uint8_t *p = row + (size_t)x * 4;
+            int r = p[0];
+            int g = p[1];
+            int b = p[2];
+            /* Hue-preserving luminance inversion */
+            int lum = (77 * r + 150 * g + 29 * b) >> 8;
+            int delta = (255 - lum) - lum;
+            int nr = r + delta;
+            int ng = g + delta;
+            int nb = b + delta;
+            if (nr < 0) nr = 0; else if (nr > 255) nr = 255;
+            if (ng < 0) ng = 0; else if (ng > 255) ng = 255;
+            if (nb < 0) nb = 0; else if (nb > 255) nb = 255;
+
+            p[0] = (uint8_t)(bg_r + ((nr * span_r) >> 8));
+            p[1] = (uint8_t)(bg_g + ((ng * span_g) >> 8));
+            p[2] = (uint8_t)(bg_b + ((nb * span_b) >> 8));
+        }
+    }
+}
+
 int zpdf_render_display_list(
     ZpdfContext *ctx,
     ZpdfDisplayList *dl,
     float scale,
     int rotation_deg,
+    int recolor_dark,
     ZpdfPixmap *out_pix,
     char *err_buf,
     size_t err_len
@@ -342,6 +374,9 @@ int zpdf_render_display_list(
             fz_throw(ctx->fz, FZ_ERROR_SYSTEM, "failed to allocate pixmap buffer");
         }
         memcpy(buf, fz_pixmap_samples(ctx->fz, pix), total_bytes);
+        if (recolor_dark) {
+            apply_dark_recolor(buf, pix_w, pix_h, stride);
+        }
 
         out_pix->samples = buf;
         out_pix->len = total_bytes;

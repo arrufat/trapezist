@@ -93,6 +93,7 @@ pub const ViewerWindow = struct {
     surface_scale: f64 = 1.0,
     is_fullscreen: bool = false,
     chrome_visible: bool = true,
+    dark_mode: bool = false,
     updating_page_entry: bool = false,
     hovering_link: bool = false,
     last_reported_page: usize = std.math.maxInt(usize),
@@ -160,6 +161,10 @@ pub const ViewerWindow = struct {
         const search_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("system-search-symbolic");
         c.gtk_widget_set_tooltip_text(search_btn, "Search Document (/ or Ctrl+F)");
         c.adw_header_bar_pack_end(header_bar, search_btn);
+
+        const dark_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("weather-clear-night-symbolic");
+        c.gtk_widget_set_tooltip_text(dark_btn, "Toggle Dark Reading Mode (i)");
+        c.adw_header_bar_pack_end(header_bar, dark_btn);
 
         const zoom_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0));
         c.gtk_widget_add_css_class(cast(*c.GtkWidget, zoom_box), "linked");
@@ -279,6 +284,7 @@ pub const ViewerWindow = struct {
         connect(zoom_out_btn, "clicked", &onZoomOutClicked, self);
         connect(zoom_button, "clicked", &onZoomCycleClicked, self);
         connect(fs_btn, "clicked", &onFullscreenClicked, self);
+        connect(dark_btn, "clicked", &onDarkModeClicked, self);
         connect(search_btn, "clicked", &onSearchBtnClicked, self);
         connect(search_entry, "search-changed", &onSearchChanged, self);
         connect(search_entry, "activate", &onSearchNextClicked, self);
@@ -556,7 +562,7 @@ pub const ViewerWindow = struct {
         while (p < range.end) : (p += 1) {
             if (self.cache.getExact(p, s_key) != null) continue;
             const dist: u32 = @intCast(if (p >= center_page) p - center_page else center_page - p);
-            r.enqueue(p, eff_scale, s_key, dist);
+            r.enqueue(p, eff_scale, s_key, dist, self.dark_mode);
         }
     }
 
@@ -783,6 +789,14 @@ pub const ViewerWindow = struct {
                 c.adw_overlay_split_view_set_show_sidebar(self.split_view, if (next) 1 else 0);
                 self.sidebar.setVisible(next);
             },
+            .toggle_dark_mode => {
+                self.dark_mode = !self.dark_mode;
+                self.cache.clear();
+                if (self.renderer) |r| _ = r.bumpGeneration();
+                self.scheduleVisibleRenders();
+                self.sidebar.scheduleVisibleThumbnails();
+                c.zpdf_canvas_queue_draw(self.canvas);
+            },
             .history_back => {
                 var sx: f64 = 0.0;
                 var sy: f64 = 0.0;
@@ -851,9 +865,13 @@ pub const ViewerWindow = struct {
             const rw: f32 = @floatCast(rect.width);
             const rh: f32 = @floatCast(rect.height);
 
-            // Drop shadow + white paper placeholder
+            // Drop shadow + paper placeholder
             c.zpdf_snapshot_draw_page_shadow(snapshot, rx, ry, rw, rh);
-            c.zpdf_snapshot_draw_rect(snapshot, rx, ry, rw, rh, 1.0, 1.0, 1.0, 1.0);
+            if (self.dark_mode) {
+                c.zpdf_snapshot_draw_rect(snapshot, rx, ry, rw, rh, 0.118, 0.118, 0.133, 1.0);
+            } else {
+                c.zpdf_snapshot_draw_rect(snapshot, rx, ry, rw, rh, 1.0, 1.0, 1.0, 1.0);
+            }
 
             if (self.cache.getExact(p, s_key)) |tex| {
                 c.zpdf_snapshot_draw_texture(snapshot, tex, rx, ry, rw, rh, 0);
@@ -985,6 +1003,11 @@ pub const ViewerWindow = struct {
     fn onFullscreenClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
         self.executeAction(.toggle_fullscreen);
+    }
+
+    fn onDarkModeClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.executeAction(.toggle_dark_mode);
     }
 
     fn onSearchBtnClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {

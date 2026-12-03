@@ -56,6 +56,7 @@ int zpdf_render_display_list(
     ZpdfDisplayList *dl,
     float scale,
     int rotation_deg,
+    int recolor_dark,
     ZpdfPixmap *out_pix,
     char *err_buf,
     size_t err_len

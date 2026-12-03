@@ -11,6 +11,7 @@ pub const RenderJob = struct {
     scale_key: u32,
     generation: u64,
     priority: u32, // lower = higher priority (distance from viewport center)
+    recolor_dark: bool = false,
 };
 
 pub const CompletedRender = struct {
@@ -46,6 +47,7 @@ pub const Renderer = struct {
     const InFlightKey = struct {
         page_index: usize,
         scale_key: u32,
+        recolor_dark: bool,
     };
 
     pub fn init(
@@ -127,6 +129,7 @@ pub const Renderer = struct {
         effective_scale: f32,
         scale_key: u32,
         priority: u32,
+        recolor_dark: bool,
     ) void {
         const gen = self.generation.load(.acquire);
 
@@ -137,12 +140,12 @@ pub const Renderer = struct {
 
         // Deduplicate against in-flight renders
         for (self.in_flight.items) |k| {
-            if (k.page_index == page_index and k.scale_key == scale_key) return;
+            if (k.page_index == page_index and k.scale_key == scale_key and k.recolor_dark == recolor_dark) return;
         }
 
         // Deduplicate against pending jobs (update priority if improved)
         for (self.pending.items) |*job| {
-            if (job.page_index == page_index and job.scale_key == scale_key) {
+            if (job.page_index == page_index and job.scale_key == scale_key and job.recolor_dark == recolor_dark) {
                 if (priority < job.priority) job.priority = priority;
                 job.generation = gen;
                 return;
@@ -155,6 +158,7 @@ pub const Renderer = struct {
             .scale_key = scale_key,
             .generation = gen,
             .priority = priority,
+            .recolor_dark = recolor_dark,
         }) catch return;
 
         self.cond.signal(self.io);
@@ -214,6 +218,7 @@ pub const Renderer = struct {
                         self.in_flight.append(self.allocator, .{
                             .page_index = j.page_index,
                             .scale_key = j.scale_key,
+                            .recolor_dark = j.recolor_dark,
                         }) catch {};
                         break :blk j;
                     }
@@ -223,7 +228,7 @@ pub const Renderer = struct {
             };
 
             // Render outside the lock (completely parallel across workers)
-            const maybe_pix = self.doc.renderPage(worker_ctx, job.page_index, job.effective_scale, 0);
+            const maybe_pix = self.doc.renderPage(worker_ctx, job.page_index, job.effective_scale, 0, job.recolor_dark);
 
             var should_notify = false;
             {
@@ -232,7 +237,7 @@ pub const Renderer = struct {
 
                 // Remove from in_flight
                 for (self.in_flight.items, 0..) |k, idx| {
-                    if (k.page_index == job.page_index and k.scale_key == job.scale_key) {
+                    if (k.page_index == job.page_index and k.scale_key == job.scale_key and k.recolor_dark == job.recolor_dark) {
                         _ = self.in_flight.swapRemove(idx);
                         break;
                     }
