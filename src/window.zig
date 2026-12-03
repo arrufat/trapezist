@@ -821,7 +821,8 @@ pub const ViewerWindow = struct {
         const now, const next, const icon = switch (self.layout.zoom_mode) {
             .fit_width => .{ "Fit Width", "Fit Page", "zoom-fit-best-symbolic" },
             .fit_page => .{ "Fit Page", "100%", "zoom-original-symbolic" },
-            .manual => .{ "Zoom", "Fit Width", "zoom-fit-best-symbolic" },
+            // Adwaita has no Fit Width icon: its double arrow says "as wide as it goes"
+            .manual => .{ "Zoom", "Fit Width", "object-flip-horizontal-symbolic" },
         };
         const tip_z = std.mem.printSentinel(&buf, "{s} {d}% — click for {s} (s / a / 0)", .{ now, pct, next }, 0) catch return c.G_SOURCE_REMOVE;
         c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, self.zoom_button), tip_z.ptr);
