@@ -842,9 +842,19 @@ void zpdf_show_about_dialog(void *parent_widget) {
     adw_dialog_present(dialog, GTK_WIDGET(parent_widget));
 }
 
+static gboolean unparent_popover_idle(gpointer data) {
+    GtkWidget *popover = GTK_WIDGET(data);
+    if (gtk_widget_get_parent(popover) != NULL) {
+        gtk_widget_unparent(popover);
+    }
+    g_object_unref(popover);
+    return G_SOURCE_REMOVE;
+}
+
 static void on_context_popover_closed(GtkPopover *popover, gpointer user_data) {
     (void)user_data;
-    gtk_widget_unparent(GTK_WIDGET(popover));
+    /* Defer unparenting so GTK4 can finish walking the parent chain to activate win.* actions */
+    g_idle_add(unparent_popover_idle, g_object_ref(popover));
 }
 
 void zpdf_show_context_menu(
