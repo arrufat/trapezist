@@ -86,6 +86,10 @@ void zpdf_canvas_set_pointer_cursor(void *canvas_widget, int is_pointer);
 void zpdf_launch_uri(void *gtk_window, const char *uri);
 void zpdf_clipboard_set_text(void *widget, const char *utf8);
 
+/* Debounced file-change monitor (for LaTeX/Typst auto-reload) */
+void *zpdf_file_monitor_new(const char *path, void (*on_changed)(void *userdata), void *userdata);
+void zpdf_file_monitor_free(void *monitor);
+
 /* One-shot GLib main-loop wakeup */
 void zpdf_idle_add_once(void (*fn)(void *userdata), void *userdata);
 

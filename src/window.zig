@@ -72,6 +72,8 @@ pub const ViewerWindow = struct {
 
     doc: ?*Document = null,
     renderer: ?*Renderer = null,
+    current_path: ?[:0]u8 = null,
+    file_monitor: ?*anyopaque = null,
     layout: DocumentLayout,
     cache: TextureCache,
     history: JumpHistory,
@@ -342,10 +344,30 @@ pub const ViewerWindow = struct {
     }
 
     pub fn openFile(self: *ViewerWindow, path_z: [:0]const u8) void {
+        self.loadFileInternal(path_z, false);
+    }
+
+    fn reloadCurrentFile(self: *ViewerWindow) void {
+        const path = self.current_path orelse return;
+        const copy = self.allocator.allocSentinel(u8, path.len, 0) catch return;
+        defer self.allocator.free(copy);
+        @memcpy(copy, path);
+        self.loadFileInternal(copy, true);
+    }
+
+    fn loadFileInternal(self: *ViewerWindow, path_z: [:0]const u8, preserve_view: bool) void {
+        var prev_sx: f64 = 0.0;
+        var prev_sy: f64 = 0.0;
+        if (preserve_view) {
+            c.zpdf_canvas_get_scroll(self.canvas, &prev_sx, &prev_sy);
+        }
+
         var err_buf: [256]u8 = @splat(0);
         const new_doc = Document.open(self.allocator, self.io, path_z, &err_buf) catch {
-            const msg = std.mem.sliceTo(&err_buf, 0);
-            self.showToast(if (msg.len > 0) msg else "Failed to open PDF file");
+            if (!preserve_view) {
+                const msg = std.mem.sliceTo(&err_buf, 0);
+                self.showToast(if (msg.len > 0) msg else "Failed to open PDF file");
+            }
             return;
         };
 
@@ -353,6 +375,13 @@ pub const ViewerWindow = struct {
         self.closeDocument();
 
         self.doc = new_doc;
+        const dup_path = self.allocator.allocSentinel(u8, path_z.len, 0) catch null;
+        if (dup_path) |p| {
+            @memcpy(p, path_z);
+            self.current_path = p;
+        }
+        self.file_monitor = c.zpdf_file_monitor_new(path_z.ptr, &onFileChangedOnDisk, self);
+
         self.layout.setPages(new_doc.page_sizes) catch {
             self.closeDocument();
             self.showToast("Out of memory loading document layout");
@@ -392,18 +421,33 @@ pub const ViewerWindow = struct {
 
         c.gtk_stack_set_visible_child_name(self.stack, "viewer");
         c.zpdf_canvas_set_virtual_size(self.canvas, self.layout.total_width, self.layout.total_height);
-        c.zpdf_canvas_set_scroll(self.canvas, 0.0, 0.0);
+        if (preserve_view) {
+            c.zpdf_canvas_set_scroll(self.canvas, prev_sx, prev_sy);
+            self.showToast("Reloaded document");
+        } else {
+            c.zpdf_canvas_set_scroll(self.canvas, 0.0, 0.0);
+        }
 
         self.last_reported_page = std.math.maxInt(usize);
         self.sidebar.loadDocument(new_doc, self.renderer.?, self.surface_scale);
-        self.updatePageIndicator(0.0);
+        self.updatePageIndicator(if (preserve_view) prev_sy else 0.0);
         self.updateZoomLabel();
         self.scheduleVisibleRenders();
         c.zpdf_canvas_queue_draw(self.canvas);
-        _ = c.gtk_widget_grab_focus(self.canvas);
+        if (!preserve_view) {
+            _ = c.gtk_widget_grab_focus(self.canvas);
+        }
     }
 
     fn closeDocument(self: *ViewerWindow) void {
+        if (self.file_monitor) |fm| {
+            c.zpdf_file_monitor_free(fm);
+            self.file_monitor = null;
+        }
+        if (self.current_path) |p| {
+            self.allocator.free(p);
+            self.current_path = null;
+        }
         self.clearSelection();
         self.clearSearch();
         self.sidebar.clear();
@@ -1049,6 +1093,11 @@ pub const ViewerWindow = struct {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
         self.jumpToLocation(page_index, y_pt, true);
         _ = c.gtk_widget_grab_focus(self.canvas);
+    }
+
+    fn onFileChangedOnDisk(userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.reloadCurrentFile();
     }
 
     fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {

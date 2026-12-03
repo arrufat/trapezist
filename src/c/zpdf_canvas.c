@@ -468,6 +468,89 @@ void zpdf_clipboard_set_text(void *widget, const char *utf8) {
     }
 }
 
+typedef struct ZpdfFileMonitor {
+    GFileMonitor *monitor;
+    gulong handler_id;
+    guint timeout_id;
+    void (*on_changed)(void *);
+    void *userdata;
+} ZpdfFileMonitor;
+
+static gboolean file_monitor_debounce_cb(gpointer data) {
+    ZpdfFileMonitor *fm = (ZpdfFileMonitor *)data;
+    fm->timeout_id = 0;
+    if (fm->on_changed) {
+        fm->on_changed(fm->userdata);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void file_monitor_event_cb(
+    GFileMonitor *monitor,
+    GFile *file,
+    GFile *other_file,
+    GFileMonitorEvent event_type,
+    gpointer data
+) {
+    (void)monitor;
+    (void)file;
+    (void)other_file;
+    ZpdfFileMonitor *fm = (ZpdfFileMonitor *)data;
+    if (event_type != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT &&
+        event_type != G_FILE_MONITOR_EVENT_CREATED &&
+        event_type != G_FILE_MONITOR_EVENT_MOVED_IN) {
+        return;
+    }
+    if (fm->timeout_id != 0) {
+        g_source_remove(fm->timeout_id);
+        fm->timeout_id = 0;
+    }
+    fm->timeout_id = g_timeout_add(180, file_monitor_debounce_cb, fm);
+}
+
+void *zpdf_file_monitor_new(const char *path, void (*on_changed)(void *userdata), void *userdata) {
+    if (!path) return NULL;
+    GFile *file = g_file_new_for_path(path);
+    GError *err = NULL;
+    GFileMonitor *mon = g_file_monitor_file(file, G_FILE_MONITOR_NONE, NULL, &err);
+    g_object_unref(file);
+    if (!mon) {
+        if (err) g_error_free(err);
+        return NULL;
+    }
+
+    ZpdfFileMonitor *fm = (ZpdfFileMonitor *)calloc(1, sizeof(ZpdfFileMonitor));
+    if (!fm) {
+        g_file_monitor_cancel(mon);
+        g_object_unref(mon);
+        return NULL;
+    }
+    fm->monitor = mon;
+    fm->on_changed = on_changed;
+    fm->userdata = userdata;
+    fm->handler_id = g_signal_connect(mon, "changed", G_CALLBACK(file_monitor_event_cb), fm);
+    return fm;
+}
+
+void zpdf_file_monitor_free(void *monitor) {
+    if (!monitor) return;
+    ZpdfFileMonitor *fm = (ZpdfFileMonitor *)monitor;
+    if (fm->timeout_id != 0) {
+        g_source_remove(fm->timeout_id);
+        fm->timeout_id = 0;
+    }
+    if (fm->monitor) {
+        if (fm->handler_id) {
+            g_signal_handler_disconnect(fm->monitor, fm->handler_id);
+            fm->handler_id = 0;
+        }
+        g_file_monitor_cancel(fm->monitor);
+        g_object_unref(fm->monitor);
+        fm->monitor = NULL;
+    }
+    free(fm);
+}
+
 typedef struct IdleOnceData {
     void (*fn)(void *);
     void *userdata;
