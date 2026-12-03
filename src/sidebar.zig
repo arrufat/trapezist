@@ -4,7 +4,7 @@ const c = @import("c");
 
 const Document = @import("document.zig").Document;
 const OutlineItem = @import("document.zig").OutlineItem;
-const freePageAnnots = @import("document.zig").freePageAnnots;
+const PageAnnot = @import("document.zig").PageAnnot;
 const Layout = @import("layout.zig");
 const DocumentLayout = Layout.DocumentLayout;
 const Renderer = @import("renderer.zig").Renderer;
@@ -50,6 +50,8 @@ pub const Sidebar = struct {
     thumb_layout: DocumentLayout,
     thumb_cache: ui.TextureCache,
     renderer: ?*Renderer = null,
+    doc: ?*Document = null,
+    annots_stale: bool = false,
     surface_scale: f64 = 1.0,
     active_page: usize = 0,
     visible: bool = false,
@@ -152,6 +154,7 @@ pub const Sidebar = struct {
         self.thumb_layout.setZoomMode(.fit_width);
 
         connect(outline_tab.list, "row-activated", &onOutlineRowActivated, self);
+        connect(stack, "notify::visible-child", &onStackVisibleChildNotify, self);
         connect(annot_tab.list, "row-activated", &onAnnotRowActivated, self);
 
         // Right-click context menu on sidebar annotation rows
@@ -179,6 +182,8 @@ pub const Sidebar = struct {
 
     pub fn clear(self: *Sidebar, update_ui: bool) void {
         self.renderer = null;
+        self.doc = null;
+        self.annots_stale = false;
         self.thumb_cache.clear();
         self.thumb_layout.clear();
         self.outline_targets.clearRetainingCapacity();
@@ -194,6 +199,7 @@ pub const Sidebar = struct {
     pub fn loadDocument(self: *Sidebar, doc: *Document, renderer: *Renderer, surface_scale: f64) void {
         self.clear(true);
         self.renderer = renderer;
+        self.doc = doc;
         self.surface_scale = surface_scale;
 
         // Populate thumbnail layout
@@ -218,8 +224,8 @@ pub const Sidebar = struct {
             c.gtk_stack_set_visible_child_name(self.stack, "pages");
         }
 
-        // Populate annotations list
-        self.refreshAnnotations(doc);
+        // Annotations list is built lazily, when its tab is first shown
+        self.refreshAnnotations();
 
         if (self.visible) {
             self.scheduleVisibleThumbnails();
@@ -236,6 +242,7 @@ pub const Sidebar = struct {
     pub fn setVisible(self: *Sidebar, visible: bool) void {
         self.visible = visible;
         self.refreshThumbsIfVisible();
+        self.rebuildAnnotationsIfShown();
     }
 
     pub fn setActivePage(self: *Sidebar, page_index: usize) void {
@@ -288,86 +295,131 @@ pub const Sidebar = struct {
         self.refreshThumbsIfVisible();
     }
 
-    pub fn refreshAnnotations(self: *Sidebar, doc: *Document) void {
+    /// Mark the annotations list out of date (document load, undo/redo). It is rebuilt
+    /// now if the Annotations tab is showing, otherwise the first time it is shown.
+    pub fn refreshAnnotations(self: *Sidebar) void {
+        self.annots_stale = true;
+        self.rebuildAnnotationsIfShown();
+    }
+
+    /// Replace only the rows of `page_index` after an edit on that page.
+    pub fn refreshPageAnnotations(self: *Sidebar, page_index: usize) void {
+        // A pending full rebuild will pick this page up as well
+        if (self.annots_stale) return;
+        const doc = self.doc orelse return;
+
+        const start = std.sort.partitionPoint(AnnotTarget, self.annot_targets.items, page_index, struct {
+            fn before(page: usize, t: AnnotTarget) bool {
+                return t.page < page;
+            }
+        }.before);
+        var end = start;
+        while (end < self.annot_targets.items.len and self.annot_targets.items[end].page == page_index) end += 1;
+
+        for (start..end) |_| {
+            const row = c.gtk_list_box_get_row_at_index(self.annot_list, @intCast(start)) orelse break;
+            c.gtk_list_box_remove(self.annot_list, cast(*c.GtkWidget, row));
+        }
+        self.annot_targets.replaceRange(self.allocator, start, end - start, &.{}) catch {};
+
+        self.insertPageRows(doc, page_index, start);
+        self.updateAnnotEmptyState();
+    }
+
+    fn annotationsShown(self: *const Sidebar) bool {
+        if (!self.visible) return false;
+        const name = c.gtk_stack_get_visible_child_name(self.stack) orelse return false;
+        return std.mem.eql(u8, std.mem.span(name), "annots");
+    }
+
+    fn rebuildAnnotationsIfShown(self: *Sidebar) void {
+        if (!self.annots_stale or !self.annotationsShown()) return;
+        const doc = self.doc orelse return;
+        self.annots_stale = false;
+
         c.gtk_list_box_remove_all(self.annot_list);
         self.annot_targets.clearRetainingCapacity();
+        for (0..doc.pageCount()) |page_idx| {
+            self.insertPageRows(doc, page_idx, self.annot_targets.items.len);
+        }
+        self.updateAnnotEmptyState();
+    }
 
-        const n_pages = doc.pageCount();
-        for (0..n_pages) |page_idx| {
-            const annots = doc.listPageAnnots(self.allocator, page_idx) catch continue;
-            defer freePageAnnots(self.allocator, annots);
+    fn updateAnnotEmptyState(self: *Sidebar) void {
+        c.gtk_stack_set_visible_child_name(self.annot_stack, if (self.annot_targets.items.len > 0) "list" else "empty");
+    }
 
-            for (annots) |a| {
-                if (a.annot_type == .widget) continue;
+    /// Insert rows (and targets) for every non-widget annotation on `page_idx` starting at row `pos`.
+    fn insertPageRows(self: *Sidebar, doc: *Document, page_idx: usize, pos: usize) void {
+        var at = pos;
+        for (doc.getPageAnnots(page_idx)) |a| {
+            if (a.annot_type == .widget) continue;
 
-                self.annot_targets.append(self.allocator, .{
-                    .page = page_idx,
-                    .y_pt = @max(0.0, a.rect.y0 - 24.0),
-                    .obj_num = a.obj_num,
-                    .is_freetext = (a.annot_type == .free_text),
-                }) catch continue;
+            self.annot_targets.insert(self.allocator, at, .{
+                .page = page_idx,
+                .y_pt = @max(0.0, a.rect.y0 - 24.0),
+                .obj_num = a.obj_num,
+                .is_freetext = (a.annot_type == .free_text),
+            }) catch continue;
+            c.gtk_list_box_insert(self.annot_list, annotRow(page_idx, a), @intCast(at));
+            at += 1;
+        }
+    }
 
-                const row_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 8));
-                c.gtk_widget_set_margin_start(cast(*c.GtkWidget, row_box), 8);
-                c.gtk_widget_set_margin_end(cast(*c.GtkWidget, row_box), 8);
-                c.gtk_widget_set_margin_top(cast(*c.GtkWidget, row_box), 6);
-                c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, row_box), 6);
+    fn annotRow(page_idx: usize, a: PageAnnot) *c.GtkWidget {
+        const row_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 8));
+        c.gtk_widget_set_margin_start(cast(*c.GtkWidget, row_box), 8);
+        c.gtk_widget_set_margin_end(cast(*c.GtkWidget, row_box), 8);
+        c.gtk_widget_set_margin_top(cast(*c.GtkWidget, row_box), 6);
+        c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, row_box), 6);
 
-                const icon_name: [*:0]const u8 = switch (a.annot_type) {
-                    .highlight => "format-text-underline-symbolic",
-                    .free_text => "insert-text-symbolic",
-                    .ink => "document-edit-symbolic",
-                    else => "bookmark-new-symbolic",
-                };
-                const kind_str: [*:0]const u8 = switch (a.annot_type) {
-                    .highlight => "Highlight",
-                    .free_text => "Text",
-                    .ink => "Drawing",
-                    else => "Annotation",
-                };
+        const icon_name: [*:0]const u8 = switch (a.annot_type) {
+            .highlight => "format-text-underline-symbolic",
+            .free_text => "insert-text-symbolic",
+            .ink => "document-edit-symbolic",
+            else => "bookmark-new-symbolic",
+        };
+        const kind_str: [*:0]const u8 = switch (a.annot_type) {
+            .highlight => "Highlight",
+            .free_text => "Text",
+            .ink => "Drawing",
+            else => "Annotation",
+        };
 
-                const icon_w: *c.GtkWidget = c.gtk_image_new_from_icon_name(icon_name);
-                c.gtk_widget_add_css_class(icon_w, "dim-label");
-                c.gtk_widget_set_tooltip_text(icon_w, kind_str);
-                c.gtk_box_append(row_box, icon_w);
+        const icon_w: *c.GtkWidget = c.gtk_image_new_from_icon_name(icon_name);
+        c.gtk_widget_add_css_class(icon_w, "dim-label");
+        c.gtk_widget_set_tooltip_text(icon_w, kind_str);
+        c.gtk_box_append(row_box, icon_w);
 
-                var preview_buf: [96]u8 = undefined;
-                var has_preview = false;
-                const primary_z: [:0]const u8 = blk: {
-                    if (a.contents) |txt| {
-                        const trimmed = std.mem.trim(u8, txt, " \t\r\n");
-                        if (trimmed.len > 0) {
-                            const max_len = @min(trimmed.len, preview_buf.len - 1);
-                            for (0..max_len) |k| {
-                                preview_buf[k] = if (trimmed[k] == '\n' or trimmed[k] == '\r') ' ' else trimmed[k];
-                            }
-                            preview_buf[max_len] = 0;
-                            has_preview = true;
-                            break :blk preview_buf[0..max_len :0];
-                        }
+        var preview_buf: [96]u8 = undefined;
+        var has_preview = false;
+        const primary_z: [:0]const u8 = blk: {
+            if (a.contents) |txt| {
+                const trimmed = std.mem.trim(u8, txt, " \t\r\n");
+                if (trimmed.len > 0) {
+                    const max_len = @min(trimmed.len, preview_buf.len - 1);
+                    for (0..max_len) |k| {
+                        preview_buf[k] = if (trimmed[k] == '\n' or trimmed[k] == '\r') ' ' else trimmed[k];
                     }
-                    break :blk "";
-                };
-
-                const title_lbl: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(primary_z.ptr));
-                c.gtk_label_set_xalign(title_lbl, 0.0);
-                c.gtk_label_set_ellipsize(title_lbl, c.PANGO_ELLIPSIZE_END);
-                c.gtk_widget_set_hexpand(cast(*c.GtkWidget, title_lbl), 1);
-                if (!has_preview) {
-                    c.gtk_widget_add_css_class(cast(*c.GtkWidget, title_lbl), "dim-label");
+                    preview_buf[max_len] = 0;
+                    has_preview = true;
+                    break :blk preview_buf[0..max_len :0];
                 }
-                c.gtk_box_append(row_box, cast(*c.GtkWidget, title_lbl));
-
-                appendPageLabel(row_box, page_idx);
-                c.gtk_list_box_append(self.annot_list, cast(*c.GtkWidget, row_box));
             }
-        }
+            break :blk "";
+        };
 
-        if (self.annot_targets.items.len > 0) {
-            c.gtk_stack_set_visible_child_name(self.annot_stack, "list");
-        } else {
-            c.gtk_stack_set_visible_child_name(self.annot_stack, "empty");
+        const title_lbl: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(primary_z.ptr));
+        c.gtk_label_set_xalign(title_lbl, 0.0);
+        c.gtk_label_set_ellipsize(title_lbl, c.PANGO_ELLIPSIZE_END);
+        c.gtk_widget_set_hexpand(cast(*c.GtkWidget, title_lbl), 1);
+        if (!has_preview) {
+            c.gtk_widget_add_css_class(cast(*c.GtkWidget, title_lbl), "dim-label");
         }
+        c.gtk_box_append(row_box, cast(*c.GtkWidget, title_lbl));
+
+        appendPageLabel(row_box, page_idx);
+        return cast(*c.GtkWidget, row_box);
     }
 
     const ListTab = struct {
@@ -450,6 +502,11 @@ pub const Sidebar = struct {
     }
 
     // ---------------- Callbacks ----------------
+
+    fn onStackVisibleChildNotify(_: *c.GtkStack, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *Sidebar = cast(*Sidebar, userdata orelse return);
+        self.rebuildAnnotationsIfShown();
+    }
 
     fn onOutlineRowActivated(_: *c.GtkListBox, row: *c.GtkListBoxRow, userdata: ?*anyopaque) callconv(.c) void {
         const self: *Sidebar = cast(*Sidebar, userdata orelse return);

@@ -6,7 +6,6 @@ const c = @import("c");
 const Document = @import("document.zig").Document;
 const PageLink = @import("document.zig").PageLink;
 const PageAnnot = @import("document.zig").PageAnnot;
-const freePageAnnots = @import("document.zig").freePageAnnots;
 const SearchMatch = @import("document.zig").SearchMatch;
 const SelectionRect = @import("document.zig").SelectionRect;
 const Layout = @import("layout.zig");
@@ -911,9 +910,7 @@ pub const ViewerWindow = struct {
         self.cache.invalidatePage(page_index);
         self.restartRenders();
         self.sidebar.invalidateThumbPage(page_index);
-        if (self.doc) |doc| {
-            self.sidebar.refreshAnnotations(doc);
-        }
+        self.sidebar.refreshPageAnnotations(page_index);
     }
 
     fn setDirty(self: *ViewerWindow, dirty: bool) void {
@@ -944,7 +941,7 @@ pub const ViewerWindow = struct {
         self.cache.clear();
         self.restartRenders();
         self.sidebar.invalidateAllThumbs();
-        self.sidebar.refreshAnnotations(doc);
+        self.sidebar.refreshAnnotations();
         self.setDirty(doc.hasUnsavedChanges());
     }
 
@@ -1051,26 +1048,21 @@ pub const ViewerWindow = struct {
         self.onPageEdited(page);
     }
 
+    /// Top-most annotation under a viewport point. `annot.contents` is borrowed from the
+    /// document's annotation cache and is invalidated by the next edit of that page.
     fn annotAtViewport(self: *ViewerWindow, vx: f64, vy: f64, include_widgets: bool) ?struct { page_index: usize, annot: PageAnnot } {
         const doc = self.doc orelse return null;
         if (self.layout.pageCount() == 0 or !doc.isPdf()) return null;
 
         const hit = self.hitTestViewport(vx, vy) orelse return null;
-        const annots = doc.listPageAnnots(self.allocator, hit.page_index) catch return null;
-        defer freePageAnnots(self.allocator, annots);
-
-        // Iterate in reverse so top-most (most recently created) annotation wins;
-        // steal ownership of `contents` to avoid a redundant allocation.
+        // Iterate in reverse so the top-most (most recently created) annotation wins
+        const annots = doc.getPageAnnots(hit.page_index);
         var i: usize = annots.len;
         while (i > 0) {
             i -= 1;
-            const a = &annots[i];
+            const a = annots[i];
             if (a.annot_type == .widget and !include_widgets) continue;
-            if (a.rect.contains(hit.x_pt, hit.y_pt, 4.0)) {
-                const owned = a.*;
-                a.contents = null;
-                return .{ .page_index = hit.page_index, .annot = owned };
-            }
+            if (a.rect.contains(hit.x_pt, hit.y_pt, 4.0)) return .{ .page_index = hit.page_index, .annot = a };
         }
         return null;
     }
@@ -1807,10 +1799,7 @@ pub const ViewerWindow = struct {
 
     fn openEditFreeTextByObj(self: *ViewerWindow, page_index: usize, obj_num: i32, vx: f64, vy: f64) void {
         const doc = self.doc orelse return;
-        const annots = doc.listPageAnnots(self.allocator, page_index) catch return;
-        defer freePageAnnots(self.allocator, annots);
-
-        for (annots) |a| {
+        for (doc.getPageAnnots(page_index)) |a| {
             if (a.obj_num == obj_num and a.annot_type == .free_text) {
                 self.beginFreeTextEdit(page_index, a, vx, vy);
                 return;
@@ -2128,7 +2117,6 @@ pub const ViewerWindow = struct {
             self.context_annot = null;
             var annot_is_freetext = false;
             if (self.annotAtViewport(x, y, false)) |hit_a| {
-                defer if (hit_a.annot.contents) |s| self.allocator.free(s);
                 self.context_annot = .{ .page_index = hit_a.page_index, .obj_num = hit_a.annot.obj_num };
                 annot_is_freetext = (hit_a.annot.annot_type == .free_text);
             }
@@ -2172,7 +2160,6 @@ pub const ViewerWindow = struct {
 
         // Interactive AcroForm widgets & double-click FreeText editing in Select mode
         if (self.annotAtViewport(x, y, true)) |hit_a| {
-            defer if (hit_a.annot.contents) |s| self.allocator.free(s);
             if (hit_a.annot.annot_type == .widget and !hit_a.annot.is_readonly) {
                 const doc = self.doc orelse return;
                 switch (hit_a.annot.widget_type) {
@@ -2298,7 +2285,6 @@ pub const ViewerWindow = struct {
         // In Select mode, check if user is starting a drag on an existing FreeText or Ink annotation
         if (self.annot_tool == .select) {
             if (self.annotAtViewport(start_x, start_y, false)) |hit_a| {
-                defer if (hit_a.annot.contents) |s| self.allocator.free(s);
                 if (hit_a.annot.isMovable()) {
                     self.annot_drag = .{
                         .page_index = hit_a.page_index,

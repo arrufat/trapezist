@@ -120,6 +120,8 @@ pub const Document = struct {
     page_sizes: []layout.PageSizePt,
     outline: ?[]OutlineItem = null,
     page_links: []?[]PageLink,
+    /// Per-page annotation cache (GTK main thread only); dropped by invalidatePage/invalidateAllPages.
+    page_annots: []?[]PageAnnot,
     is_pdf: bool,
 
     dl_mutex: Io.Mutex = .init,
@@ -189,6 +191,10 @@ pub const Document = struct {
         errdefer allocator.free(page_links);
         @memset(page_links, null);
 
+        const page_annots = try allocator.alloc(?[]PageAnnot, count);
+        errdefer allocator.free(page_annots);
+        @memset(page_annots, null);
+
         const self = try allocator.create(Document);
         self.* = .{
             .allocator = allocator,
@@ -197,6 +203,7 @@ pub const Document = struct {
             .doc = c_doc,
             .page_sizes = page_sizes,
             .page_links = page_links,
+            .page_annots = page_annots,
             .is_pdf = mc.tpz_doc_is_pdf(root_ctx, c_doc) != 0,
         };
         return self;
@@ -219,6 +226,10 @@ pub const Document = struct {
             }
         }
         self.allocator.free(self.page_links);
+        for (self.page_annots) |cached| {
+            if (cached) |annots| freePageAnnots(self.allocator, annots);
+        }
+        self.allocator.free(self.page_annots);
         for (self.dl_cache.items) |entry| {
             mc.tpz_display_list_drop(self.root_ctx, entry.dl);
         }
@@ -412,8 +423,16 @@ pub const Document = struct {
         return mc.tpz_doc_can_save_incrementally(self.root_ctx, self.doc) != 0;
     }
 
-    /// Evict cached display list for `page_index` so subsequent renders pick up modified annotations.
+    fn dropCachedAnnots(self: *Document, page_index: usize) void {
+        if (self.page_annots[page_index]) |annots| freePageAnnots(self.allocator, annots);
+        self.page_annots[page_index] = null;
+    }
+
+    /// Evict the cached display list and annotations for `page_index` so subsequent
+    /// renders and lookups pick up modified annotations.
     pub fn invalidatePage(self: *Document, page_index: usize) void {
+        self.dropCachedAnnots(page_index);
+
         self.dl_mutex.lockUncancelable(self.io);
         defer self.dl_mutex.unlock(self.io);
 
@@ -428,6 +447,8 @@ pub const Document = struct {
 
     /// Evict all cached display lists (e.g. after document-level undo/redo).
     fn invalidateAllPages(self: *Document) void {
+        for (0..self.page_annots.len) |i| self.dropCachedAnnots(i);
+
         self.dl_mutex.lockUncancelable(self.io);
         defer self.dl_mutex.unlock(self.io);
 
@@ -457,7 +478,18 @@ pub const Document = struct {
         self.invalidateAllPages();
     }
 
-    /// Enumerate annotations and AcroForm widgets on `page_index`.
+    /// Annotations and AcroForm widgets on `page_index`, cached until the page is next
+    /// modified. The slice (and each `contents`) is owned by the document and stays
+    /// valid until then. GTK main thread only.
+    pub fn getPageAnnots(self: *Document, page_index: usize) []const PageAnnot {
+        if (page_index >= self.page_annots.len) return &.{};
+        if (self.page_annots[page_index]) |cached| return cached;
+        const annots = self.listPageAnnots(self.allocator, page_index) catch return &.{};
+        self.page_annots[page_index] = annots;
+        return annots;
+    }
+
+    /// Enumerate annotations and AcroForm widgets on `page_index` (uncached).
     /// Caller owns the returned slice and must free it with `freePageAnnots`.
     pub fn listPageAnnots(self: *Document, allocator: Allocator, page_index: usize) ![]PageAnnot {
         var c_list: mc.TpzAnnotList = .{};
@@ -905,6 +937,8 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         const annots = try doc.listPageAnnots(alloc, 0);
         defer freePageAnnots(alloc, annots);
         try std.testing.expectEqual(@as(usize, 3), annots.len);
+        // The cached view agrees, and is refreshed by edits and undo/redo
+        try std.testing.expectEqual(@as(usize, 3), doc.getPageAnnots(0).len);
 
         // Update FreeText, move Ink, delete Highlight
         try doc.updateFreeText(
@@ -919,6 +953,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         );
         try doc.moveAnnot(0, ink_id, 20.0, 15.0, &err_buf);
         try doc.deleteAnnot(0, hl_id, &err_buf);
+        try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
 
         // Verify Undo / Redo restores deleted Highlight and re-applies deletion
         try std.testing.expect(doc.canUndo());
@@ -929,6 +964,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
             defer freePageAnnots(alloc, after_undo);
             try std.testing.expectEqual(@as(usize, 3), after_undo.len);
         }
+        try std.testing.expectEqual(@as(usize, 3), doc.getPageAnnots(0).len);
         try std.testing.expect(doc.canRedo());
         try doc.redo(&err_buf);
         {
@@ -936,6 +972,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
             defer freePageAnnots(alloc, after_redo);
             try std.testing.expectEqual(@as(usize, 2), after_redo.len);
         }
+        try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
 
         // Render page to verify MuPDF appearance streams rasterize cleanly
         const pix = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null).?;
