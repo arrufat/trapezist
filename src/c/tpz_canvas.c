@@ -1152,17 +1152,22 @@ TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *user
     gtk_widget_set_margin_bottom(box, 4);
 
     AdwToggleGroup *group = ADW_TOGGLE_GROUP(adw_toggle_group_new());
-    const char *labels[4] = { "Select", "Highlight", "Text", "Draw" };
+    const char *icons[4] = {
+        "edit-select-symbolic",
+        "format-text-underline-symbolic",
+        "insert-text-symbolic",
+        "document-edit-symbolic"
+    };
     const char *names[4] = { "select", "highlight", "text", "draw" };
     const char *tips[4] = {
-        "Select text, click links, or edit annotations",
-        "Drag over text to highlight",
-        "Click anywhere to add text",
-        "Freehand draw or sign (nearby strokes auto-group)"
+        "Select — select text, click links, or edit annotations",
+        "Highlight — drag over text to highlight",
+        "Text — click anywhere to add text",
+        "Draw — freehand draw or sign (nearby strokes auto-group)"
     };
     for (int i = 0; i < 4; i++) {
         AdwToggle *t = adw_toggle_new();
-        adw_toggle_set_label(t, labels[i]);
+        adw_toggle_set_icon_name(t, icons[i]);
         adw_toggle_set_name(t, names[i]);
         adw_toggle_set_tooltip(t, tips[i]);
         adw_toggle_group_add(group, t);
@@ -1187,13 +1192,10 @@ TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *user
     gtk_box_append(GTK_BOX(box), font_btn);
 
     GtkWidget *width_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-    GtkWidget *width_lbl = gtk_label_new("Width");
-    gtk_widget_add_css_class(width_lbl, "dim-label");
     GtkWidget *width_spin = gtk_spin_button_new_with_range(0.5, 12.0, 0.5);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(width_spin), 2.0);
     gtk_spin_button_set_digits(GTK_SPIN_BUTTON(width_spin), 1);
     gtk_widget_set_tooltip_text(width_spin, "Stroke Width (pt)");
-    gtk_box_append(GTK_BOX(width_box), width_lbl);
     gtk_box_append(GTK_BOX(width_box), width_spin);
     gtk_box_append(GTK_BOX(box), width_box);
 
@@ -1212,7 +1214,7 @@ TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *user
     gtk_box_append(GTK_BOX(undo_box), redo_btn);
     gtk_box_append(GTK_BOX(box), undo_box);
 
-    GtkWidget *save_btn = gtk_button_new_with_label("Save");
+    GtkWidget *save_btn = gtk_button_new_from_icon_name("document-save-symbolic");
     gtk_widget_set_tooltip_text(save_btn, "Save PDF (Ctrl+S)");
     gtk_widget_set_sensitive(save_btn, FALSE);
     gtk_box_append(GTK_BOX(box), save_btn);

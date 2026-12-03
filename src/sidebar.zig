@@ -337,12 +337,15 @@ pub const Sidebar = struct {
                 const row_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 8));
                 c.gtk_widget_set_margin_start(cast(*c.GtkWidget, row_box), 8);
                 c.gtk_widget_set_margin_end(cast(*c.GtkWidget, row_box), 8);
-                c.gtk_widget_set_margin_top(cast(*c.GtkWidget, row_box), 5);
-                c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, row_box), 5);
+                c.gtk_widget_set_margin_top(cast(*c.GtkWidget, row_box), 6);
+                c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, row_box), 6);
 
-                const text_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 2));
-                c.gtk_widget_set_hexpand(cast(*c.GtkWidget, text_box), 1);
-
+                const icon_name: [*:0]const u8 = switch (a.annot_type) {
+                    .highlight => "format-text-underline-symbolic",
+                    .free_text => "insert-text-symbolic",
+                    .ink => "document-edit-symbolic",
+                    else => "bookmark-new-symbolic",
+                };
                 const kind_str: [*:0]const u8 = switch (a.annot_type) {
                     .highlight => "Highlight",
                     .free_text => "Text",
@@ -350,7 +353,13 @@ pub const Sidebar = struct {
                     else => "Annotation",
                 };
 
+                const icon_w: *c.GtkWidget = c.gtk_image_new_from_icon_name(icon_name);
+                c.gtk_widget_add_css_class(icon_w, "dim-label");
+                c.gtk_widget_set_tooltip_text(icon_w, kind_str);
+                c.gtk_box_append(row_box, icon_w);
+
                 var preview_buf: [96]u8 = undefined;
+                var has_preview = false;
                 const primary_z: [:0]const u8 = blk: {
                     if (a.contents) |txt| {
                         const trimmed = std.mem.trim(u8, txt, " \t\r\n");
@@ -360,30 +369,26 @@ pub const Sidebar = struct {
                                 preview_buf[k] = if (trimmed[k] == '\n' or trimmed[k] == '\r') ' ' else trimmed[k];
                             }
                             preview_buf[max_len] = 0;
+                            has_preview = true;
                             break :blk preview_buf[0..max_len :0];
                         }
                     }
-                    break :blk std.mem.span(kind_str);
+                    break :blk "";
                 };
 
                 const title_lbl: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(primary_z.ptr));
                 c.gtk_label_set_xalign(title_lbl, 0.0);
                 c.gtk_label_set_ellipsize(title_lbl, c.PANGO_ELLIPSIZE_END);
-                c.gtk_box_append(text_box, cast(*c.GtkWidget, title_lbl));
-
-                const sub_lbl: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(kind_str));
-                c.gtk_label_set_xalign(sub_lbl, 0.0);
-                c.gtk_widget_add_css_class(cast(*c.GtkWidget, sub_lbl), "dim-label");
-                c.gtk_widget_add_css_class(cast(*c.GtkWidget, sub_lbl), "caption");
-                c.gtk_box_append(text_box, cast(*c.GtkWidget, sub_lbl));
-
-                c.gtk_box_append(row_box, cast(*c.GtkWidget, text_box));
+                c.gtk_widget_set_hexpand(cast(*c.GtkWidget, title_lbl), 1);
+                if (!has_preview) {
+                    c.gtk_widget_add_css_class(cast(*c.GtkWidget, title_lbl), "dim-label");
+                }
+                c.gtk_box_append(row_box, cast(*c.GtkWidget, title_lbl));
 
                 var pbuf: [16]u8 = undefined;
-                const ptxt = std.mem.printSentinel(&pbuf, "p. {d}", .{page_idx + 1}, 0) catch "";
+                const ptxt = std.mem.printSentinel(&pbuf, "{d}", .{page_idx + 1}, 0) catch "";
                 const page_lbl: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(ptxt.ptr));
                 c.gtk_widget_add_css_class(cast(*c.GtkWidget, page_lbl), "dim-label");
-                c.gtk_widget_set_valign(cast(*c.GtkWidget, page_lbl), c.GTK_ALIGN_START);
                 c.gtk_box_append(row_box, cast(*c.GtkWidget, page_lbl));
 
                 c.gtk_list_box_append(self.annot_list, cast(*c.GtkWidget, row_box));
