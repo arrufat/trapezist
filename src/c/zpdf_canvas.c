@@ -1569,3 +1569,27 @@ void zpdf_prompt_unsaved_changes(
     g_signal_connect(alert, "response", G_CALLBACK(on_unsaved_dialog_response), d);
     adw_dialog_present(dialog, GTK_WIDGET(parent_widget));
 }
+
+void zpdf_setup_adaptive_sidebar(void *adw_window, void *overlay_split_view) {
+    if (!adw_window || !overlay_split_view) return;
+    AdwOverlaySplitView *sv = ADW_OVERLAY_SPLIT_VIEW(overlay_split_view);
+
+    adw_overlay_split_view_set_collapsed(sv, FALSE);
+    adw_overlay_split_view_set_min_sidebar_width(sv, 260.0);
+    adw_overlay_split_view_set_max_sidebar_width(sv, 340.0);
+    adw_overlay_split_view_set_sidebar_width_fraction(sv, 0.25);
+
+    AdwBreakpointCondition *cond = adw_breakpoint_condition_new_length(
+        ADW_BREAKPOINT_CONDITION_MAX_WIDTH,
+        760.0,
+        ADW_LENGTH_UNIT_SP
+    );
+    AdwBreakpoint *bp = adw_breakpoint_new(cond);
+    GValue collapsed_true = G_VALUE_INIT;
+    g_value_init(&collapsed_true, G_TYPE_BOOLEAN);
+    g_value_set_boolean(&collapsed_true, TRUE);
+    adw_breakpoint_add_setter(bp, G_OBJECT(sv), "collapsed", &collapsed_true);
+    g_value_unset(&collapsed_true);
+
+    adw_application_window_add_breakpoint(ADW_APPLICATION_WINDOW(adw_window), bp);
+}

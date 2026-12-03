@@ -180,7 +180,7 @@ pub const ViewerWindow = struct {
         const toast_overlay: *c.AdwToastOverlay = cast(*c.AdwToastOverlay, c.adw_toast_overlay_new());
         const split_view: *c.AdwOverlaySplitView = cast(*c.AdwOverlaySplitView, c.adw_overlay_split_view_new());
         c.adw_overlay_split_view_set_show_sidebar(split_view, 0);
-        c.adw_overlay_split_view_set_collapsed(split_view, 1);
+        c.zpdf_setup_adaptive_sidebar(win, split_view);
 
         // Sidebar (Outline TOC + lazy GPU Thumbnails)
         const sidebar = try Sidebar.create(allocator, &onSidebarJump, self);
@@ -375,6 +375,7 @@ pub const ViewerWindow = struct {
         connect(search_prev_btn, "clicked", &onSearchPrevClicked, self);
         connect(search_next_btn, "clicked", &onSearchNextClicked, self);
         connect(page_entry, "activate", &onPageEntryActivate, self);
+        connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
         connect(win, "close-request", &onWindowCloseRequest, self);
         connect(win, "destroy", &onWindowDestroy, self);
 
@@ -1614,6 +1615,11 @@ pub const ViewerWindow = struct {
     fn onSidebarClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
         self.executeAction(.toggle_sidebar);
+    }
+
+    fn onSplitViewShowSidebarNotify(sv: *c.AdwOverlaySplitView, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.sidebar.setVisible(c.adw_overlay_split_view_get_show_sidebar(sv) != 0);
     }
 
     fn onZoomInClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {

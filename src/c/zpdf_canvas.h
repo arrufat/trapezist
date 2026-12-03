@@ -202,6 +202,9 @@ void zpdf_prompt_unsaved_changes(
 /* One-shot GLib main-loop wakeup */
 void zpdf_idle_add_once(void (*fn)(void *userdata), void *userdata);
 
+/* Adaptive Nautilus-style sidebar: docked when wide, overlay when narrow (<760sp) */
+void zpdf_setup_adaptive_sidebar(void *adw_window, void *overlay_split_view);
+
 #ifdef __cplusplus
 }
 #endif

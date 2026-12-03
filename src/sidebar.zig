@@ -80,7 +80,7 @@ pub const Sidebar = struct {
         errdefer allocator.destroy(self);
 
         const root_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0));
-        c.gtk_widget_set_size_request(cast(*c.GtkWidget, root_box), 280, -1);
+        c.gtk_widget_set_size_request(cast(*c.GtkWidget, root_box), 240, -1);
 
         const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
         c.gtk_widget_set_vexpand(cast(*c.GtkWidget, stack), 1);
@@ -116,7 +116,8 @@ pub const Sidebar = struct {
         _ = c.gtk_stack_add_named(outline_stack, cast(*c.GtkWidget, outline_scrolled), "list");
         c.gtk_stack_set_visible_child_name(outline_stack, "empty");
 
-        _ = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, outline_stack), "outline", "Outline");
+        const outline_page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, outline_stack), "outline", "Outline");
+        c.gtk_stack_page_set_icon_name(outline_page, "view-list-symbolic");
 
         // --- Tab 2: Lazy GPU Thumbnails ---
         const cb: c.ZpdfCanvasCallbacks = .{
@@ -132,7 +133,8 @@ pub const Sidebar = struct {
         c.gtk_scrolled_window_set_policy(thumb_scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
         c.gtk_scrolled_window_set_kinetic_scrolling(thumb_scrolled, 1);
         c.gtk_scrolled_window_set_child(thumb_scrolled, thumb_canvas);
-        _ = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, thumb_scrolled), "pages", "Pages");
+        const pages_page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, thumb_scrolled), "pages", "Pages");
+        c.gtk_stack_page_set_icon_name(pages_page, "view-grid-symbolic");
 
         // --- Tab 3: Annotations ---
         const annot_stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
@@ -152,7 +154,8 @@ pub const Sidebar = struct {
         _ = c.gtk_stack_add_named(annot_stack, cast(*c.GtkWidget, annot_scrolled), "list");
         c.gtk_stack_set_visible_child_name(annot_stack, "empty");
 
-        _ = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, annot_stack), "annots", "Notes");
+        const annots_page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, annot_stack), "annots", "Annotations");
+        c.gtk_stack_page_set_icon_name(annots_page, "document-edit-symbolic");
 
         c.gtk_box_append(root_box, cast(*c.GtkWidget, stack));
 
