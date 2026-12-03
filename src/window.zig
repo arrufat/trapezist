@@ -199,6 +199,8 @@ pub const ViewerWindow = struct {
     history: JumpHistory,
     search: Search,
     search_idle: c.guint = 0,
+    /// Pending zoom label update, see `updateZoomLabel`
+    zoom_label_idle: c.guint = 0,
     sel_page: ?usize = null,
     sel_ax_pt: f32 = 0.0,
     sel_ay_pt: f32 = 0.0,
@@ -269,7 +271,6 @@ pub const ViewerWindow = struct {
         const toast_overlay: *c.AdwToastOverlay = cast(*c.AdwToastOverlay, c.adw_toast_overlay_new());
         const split_view: *c.AdwOverlaySplitView = cast(*c.AdwOverlaySplitView, c.adw_overlay_split_view_new());
         c.adw_overlay_split_view_set_show_sidebar(split_view, 0);
-        dialogs.setupAdaptiveSidebar(win, split_view);
 
         // Sidebar (Outline TOC + lazy GPU Thumbnails + Annotations)
         const sidebar = try Sidebar.create(allocator, &onSidebarJump, &onSidebarAnnotContext, self);
@@ -371,6 +372,19 @@ pub const ViewerWindow = struct {
         c.gtk_search_bar_set_child(search_bar, cast(*c.GtkWidget, search_box));
         c.gtk_search_bar_connect_entry(search_bar, cast(*c.GtkEditable, search_entry));
         c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, search_bar));
+
+        // Narrow windows drop the controls the menu and keys also offer, so everything fits
+        // down to Adwaita's 360px minimum
+        dialogs.setupAdaptiveLayout(win, split_view, &.{
+            // The docked sidebar (260px at least) plus the full header (about 615px)
+            .{ .max_width_sp = 900.0 },
+            .{ .max_width_sp = 660.0, .hide = &.{ cast(*c.GtkWidget, zoom_box), dark_btn } },
+            .{
+                .max_width_sp = 500.0,
+                .hide = &.{cast(*c.GtkWidget, page_box)},
+                .shrink = &.{.{ cast(*c.GtkWidget, search_entry), 120 }},
+            },
+        });
 
         // Collapsible Annotation Toolbar (hidden by default)
         const annot_bar = try AnnotBar.create(&onAnnotBarEvent, self);
@@ -724,7 +738,16 @@ pub const ViewerWindow = struct {
         }
     }
 
+    /// Relabel the zoom button once the current layout pass is over: fitted zoom changes
+    /// while the window resizes, and a new label resizes the header bar, which GTK must not
+    /// be asked to do in the middle of allocating the window.
     fn updateZoomLabel(self: *ViewerWindow) void {
+        if (self.zoom_label_idle == 0) self.zoom_label_idle = c.g_idle_add(&onZoomLabelIdle, self);
+    }
+
+    fn onZoomLabelIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return c.G_SOURCE_REMOVE);
+        self.zoom_label_idle = 0;
         var buf: [32]u8 = undefined;
         const pct: u32 = @intFromFloat(@round(self.layout.zoom * 100.0));
         const label_z = switch (self.layout.zoom_mode) {
@@ -732,7 +755,11 @@ pub const ViewerWindow = struct {
             .fit_page => std.mem.printSentinel(&buf, "Fit P ({d}%)", .{pct}, 0) catch "Fit P",
             .manual => std.mem.printSentinel(&buf, "{d}%", .{pct}, 0) catch "100%",
         };
-        c.gtk_button_set_label(self.zoom_button, label_z.ptr);
+        const current = c.gtk_button_get_label(self.zoom_button);
+        if (current == null or !std.mem.eql(u8, std.mem.span(current), label_z)) {
+            c.gtk_button_set_label(self.zoom_button, label_z.ptr);
+        }
+        return c.G_SOURCE_REMOVE;
     }
 
     fn updatePageIndicator(self: *ViewerWindow, scroll_y: f64) void {
@@ -2880,6 +2907,8 @@ pub const ViewerWindow = struct {
 
     fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        if (self.zoom_label_idle != 0) _ = c.g_source_remove(self.zoom_label_idle);
+        self.zoom_label_idle = 0;
         if (self.pending_pw_path) |p| {
             self.allocator.free(p);
             self.pending_pw_path = null;

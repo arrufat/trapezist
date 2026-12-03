@@ -316,21 +316,48 @@ pub fn showTextPopover(
     _ = c.gtk_widget_grab_focus(tv);
 }
 
-/// Dock the sidebar when the window is wide and overlay it when narrower than 760sp.
-pub fn setupAdaptiveSidebar(window: *c.AdwApplicationWindow, split_view: *c.AdwOverlaySplitView) void {
+/// What a narrower window gives up, below `max_width_sp`
+pub const NarrowTier = struct {
+    max_width_sp: f64,
+    /// Hidden here and in every narrower tier
+    hide: []const *c.GtkWidget = &.{},
+    /// Widgets given a smaller width request, as (widget, width)
+    shrink: []const struct { *c.GtkWidget, c_int } = &.{},
+};
+
+/// Dock the sidebar when the window is wide and overlay it in every tier, and drop what
+/// each tier hides, so the content always fits the window. `tiers` go from wide to narrow.
+pub fn setupAdaptiveLayout(window: *c.AdwApplicationWindow, split_view: *c.AdwOverlaySplitView, tiers: []const NarrowTier) void {
     c.adw_overlay_split_view_set_collapsed(split_view, 0);
     c.adw_overlay_split_view_set_min_sidebar_width(split_view, 260.0);
     c.adw_overlay_split_view_set_max_sidebar_width(split_view, 340.0);
     c.adw_overlay_split_view_set_sidebar_width_fraction(split_view, 0.25);
 
-    const cond = c.adw_breakpoint_condition_new_length(c.ADW_BREAKPOINT_CONDITION_MAX_WIDTH, 760.0, c.ADW_LENGTH_UNIT_SP);
-    const bp = c.adw_breakpoint_new(cond);
-    var collapsed = std.mem.zeroes(c.GValue);
-    _ = c.g_value_init(&collapsed, c.G_TYPE_BOOLEAN);
-    defer c.g_value_unset(&collapsed);
-    c.g_value_set_boolean(&collapsed, 1);
-    c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, split_view), "collapsed", &collapsed);
-    c.adw_application_window_add_breakpoint(window, bp);
+    var yes = std.mem.zeroes(c.GValue);
+    _ = c.g_value_init(&yes, c.G_TYPE_BOOLEAN);
+    defer c.g_value_unset(&yes);
+    c.g_value_set_boolean(&yes, 1);
+    var no = std.mem.zeroes(c.GValue);
+    _ = c.g_value_init(&no, c.G_TYPE_BOOLEAN);
+    defer c.g_value_unset(&no);
+
+    // Only the last matching breakpoint applies, so each carries the wider tiers' setters
+    for (tiers, 0..) |tier, i| {
+        const cond = c.adw_breakpoint_condition_new_length(c.ADW_BREAKPOINT_CONDITION_MAX_WIDTH, tier.max_width_sp, c.ADW_LENGTH_UNIT_SP);
+        const bp = c.adw_breakpoint_new(cond);
+        c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, split_view), "collapsed", &yes);
+        for (tiers[0 .. i + 1]) |wider| {
+            for (wider.hide) |w| c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, w), "visible", &no);
+        }
+        for (tier.shrink) |s| {
+            var width = std.mem.zeroes(c.GValue);
+            _ = c.g_value_init(&width, c.G_TYPE_INT);
+            defer c.g_value_unset(&width);
+            c.g_value_set_int(&width, s[1]);
+            c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, s[0]), "width-request", &width);
+        }
+        c.adw_application_window_add_breakpoint(window, bp);
+    }
 }
 
 const Shortcut = struct {

@@ -108,7 +108,14 @@ pub const AnnotBar = struct {
         const save_btn = iconButton("document-save-symbolic", "Save PDF (Ctrl+S)");
         c.gtk_box_append(box, save_btn);
 
-        c.gtk_revealer_set_child(ui.cast(*c.GtkRevealer, revealer), box_w);
+        // Scrolls sideways when the window is narrower than the toolbar
+        const scroller = c.gtk_scrolled_window_new();
+        const sw = ui.cast(*c.GtkScrolledWindow, scroller);
+        c.gtk_scrolled_window_set_policy(sw, c.GTK_POLICY_AUTOMATIC, c.GTK_POLICY_NEVER);
+        c.gtk_scrolled_window_set_propagate_natural_width(sw, 1);
+        c.gtk_scrolled_window_set_propagate_natural_height(sw, 1);
+        c.gtk_scrolled_window_set_child(sw, box_w);
+        c.gtk_revealer_set_child(ui.cast(*c.GtkRevealer, revealer), scroller);
 
         self.* = .{
             .revealer = revealer,
