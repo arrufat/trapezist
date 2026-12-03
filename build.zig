@@ -4,6 +4,11 @@ const Translator = @import("translate_c").Translator;
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const icon_variant = b.option(
+        enum { document, square },
+        "icon",
+        "App icon variant to install (document or square, default: document)",
+    ) orelse .document;
 
     const translate_c = b.dependency("translate_c", .{ .optimize = optimize });
 
@@ -72,8 +77,12 @@ pub fn build(b: *std.Build) void {
         "data/io.arrufat.trapezist.desktop",
         "share/applications/io.arrufat.trapezist.desktop",
     );
+    const scalable_icon_src = switch (icon_variant) {
+        .document => "data/icons/hicolor/scalable/apps/io.arrufat.trapezist.svg",
+        .square => "data/icons/trapezist-square.svg",
+    };
     b.installFile(
-        "data/icons/hicolor/scalable/apps/io.arrufat.trapezist.svg",
+        scalable_icon_src,
         "share/icons/hicolor/scalable/apps/io.arrufat.trapezist.svg",
     );
     b.installFile(
