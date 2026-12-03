@@ -24,6 +24,8 @@ typedef struct TpzPixmap {
 TpzContext *tpz_context_new(size_t max_store_bytes);
 TpzContext *tpz_context_clone(TpzContext *root);
 void tpz_context_free(TpzContext *ctx);
+/* The MuPDF version built against, e.g. "1.28.7"; the library refuses a context for any other */
+const char *tpz_mupdf_version(void);
 
 /* Document lifecycle & metadata */
 TpzDoc *tpz_doc_open(

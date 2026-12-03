@@ -141,14 +141,45 @@ pub fn promptUnsavedChanges(
     present(alert, parent);
 }
 
+const app_version = "0.1.0";
+
 pub fn showAbout(parent: *c.GtkWidget) void {
     const about = ui.cast(*c.AdwAboutDialog, c.adw_about_dialog_new());
     c.adw_about_dialog_set_application_name(about, "Trapezist");
     c.adw_about_dialog_set_application_icon(about, "io.arrufat.trapezist");
-    c.adw_about_dialog_set_version(about, "0.1.0");
-    c.adw_about_dialog_set_comments(about, "A fast, accurate, Wayland-native PDF viewer built in Zig with GTK4, Libadwaita, and MuPDF.");
+    c.adw_about_dialog_set_developer_name(about, "Adrià Arrufat");
+    const mupdf_version = std.mem.span(c.tpz_mupdf_version());
+    var version_buf: [64]u8 = undefined;
+    const version = std.fmt.bufPrintSentinel(&version_buf, "{s} · MuPDF {s}", .{ app_version, mupdf_version }, 0) catch app_version;
+    c.adw_about_dialog_set_version(about, version.ptr);
+    // Library versions for bug reports, under Troubleshooting
+    var debug_buf: [256]u8 = undefined;
+    const debug_info = std.fmt.bufPrintSentinel(&debug_buf, "Trapezist {s}\nMuPDF {s}\nGTK {d}.{d}.{d}\nLibadwaita {d}.{d}.{d}\n", .{
+        app_version,
+        mupdf_version,
+        c.gtk_get_major_version(),
+        c.gtk_get_minor_version(),
+        c.gtk_get_micro_version(),
+        c.adw_get_major_version(),
+        c.adw_get_minor_version(),
+        c.adw_get_micro_version(),
+    }, 0) catch "";
+    c.adw_about_dialog_set_debug_info(about, debug_info.ptr);
+    c.adw_about_dialog_set_comments(about, "Read, fill in and annotate PDF documents.");
+    c.adw_about_dialog_set_website(about, "https://github.com/arrufat/trapezist");
+    c.adw_about_dialog_set_issue_url(about, "https://github.com/arrufat/trapezist/issues");
+    var developers = [_:null]?[*:0]const u8{"Adrià Arrufat https://github.com/arrufat"};
+    c.adw_about_dialog_set_developers(about, @ptrCast(&developers));
+    c.adw_about_dialog_set_copyright(about, "© 2026 Adrià Arrufat");
     c.adw_about_dialog_set_license_type(about, c.GTK_LICENSE_AGPL_3_0);
-    c.adw_about_dialog_set_copyright(about, "© 2026 Trapezist contributors");
+    var built_with = [_:null]?[*:0]const u8{
+        "MuPDF https://mupdf.com",
+        "GTK https://gtk.org",
+        "Libadwaita https://gnome.pages.gitlab.gnome.org/libadwaita/",
+        "Zig https://ziglang.org",
+    };
+    c.adw_about_dialog_add_acknowledgement_section(about, "Built With", @ptrCast(&built_with));
+    c.adw_about_dialog_add_legal_section(about, "MuPDF", "© Artifex Software, Inc.", c.GTK_LICENSE_AGPL_3_0, null);
     present(about, parent);
 }
 

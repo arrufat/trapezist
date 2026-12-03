@@ -104,6 +104,10 @@ TpzContext *tpz_context_clone(TpzContext *root) {
     return clone;
 }
 
+const char *tpz_mupdf_version(void) {
+    return FZ_VERSION;
+}
+
 void tpz_context_free(TpzContext *ctx) {
     if (!ctx) return;
     if (ctx->fz) {
