@@ -47,7 +47,17 @@ pub const App = struct {
         return if (status == 0) 0 else 1;
     }
 
+    fn setupIcons() void {
+        if (c.gdk_display_get_default()) |display| {
+            const theme = c.gtk_icon_theme_get_for_display(display);
+            c.gtk_icon_theme_add_search_path(theme, "data/icons");
+            c.gtk_icon_theme_add_search_path(theme, "zig-out/share/icons");
+        }
+        c.gtk_window_set_default_icon_name("io.github.zpdf.Zpdf");
+    }
+
     fn onActivate(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
+        setupIcons();
         const self: *App = @ptrCast(@alignCast(userdata orelse return));
         _ = ViewerWindow.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
             std.log.err("Failed to create viewer window: {}", .{err});
@@ -61,6 +71,7 @@ pub const App = struct {
         _: [*:0]const u8,
         userdata: ?*anyopaque,
     ) callconv(.c) void {
+        setupIcons();
         const self: *App = @ptrCast(@alignCast(userdata orelse return));
         const count: usize = if (n_files > 0) @intCast(n_files) else 0;
         for (0..count) |i| {

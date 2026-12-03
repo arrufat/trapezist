@@ -67,6 +67,16 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(exe);
 
+    // Install hicolor SVG app icons
+    b.installFile(
+        "data/icons/hicolor/scalable/apps/io.github.zpdf.Zpdf.svg",
+        "share/icons/hicolor/scalable/apps/io.github.zpdf.Zpdf.svg",
+    );
+    b.installFile(
+        "data/icons/hicolor/symbolic/apps/io.github.zpdf.Zpdf-symbolic.svg",
+        "share/icons/hicolor/symbolic/apps/io.github.zpdf.Zpdf-symbolic.svg",
+    );
+
     const run_step = b.step("run", "Run zpdf");
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
