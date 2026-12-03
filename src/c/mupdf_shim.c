@@ -217,13 +217,26 @@ int tpz_doc_load_page_sizes(
     int limit = count < doc->page_count ? count : doc->page_count;
     pthread_mutex_lock(&doc->doc_mutex);
 
+    /* For PDFs, read each page's crop box and /Rotate straight from the page object
+     * (what pdf_bound_page computes) instead of loading the page with its annotations
+     * and links: opening a large PDF no longer costs one full page load per page. */
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+
     int status = 0;
     for (int i = 0; i < limit; i++) {
         fz_page *page = NULL;
         fz_var(page);
         fz_try(ctx->fz) {
-            page = fz_load_page(ctx->fz, doc->doc, i);
-            fz_rect r = fz_bound_page(ctx->fz, page);
+            fz_rect r;
+            if (pdf) {
+                fz_rect box;
+                fz_matrix ctm;
+                pdf_page_obj_transform(ctx->fz, pdf_lookup_page_obj(ctx->fz, pdf, i), &box, &ctm);
+                r = fz_transform_rect(box, ctm);
+            } else {
+                page = fz_load_page(ctx->fz, doc->doc, i);
+                r = fz_bound_page(ctx->fz, page);
+            }
             float w = r.x1 - r.x0;
             float h = r.y1 - r.y0;
             out_widths_pt[i] = w > 1.0f ? w : 612.0f;
