@@ -127,6 +127,12 @@ pub const Document = struct {
     dl_mutex: Io.Mutex = .init,
     dl_cache: std.ArrayList(DisplayListEntry) = .empty,
     dl_tick: u64 = 0,
+    /// Pages whose display list a worker is currently building (guarded by dl_mutex)
+    dl_building: std.ArrayList(usize) = .empty,
+    /// Signalled when a build finishes, waking workers waiting on the same page
+    dl_built: Io.Condition = .init,
+    /// Bumped by every invalidation, so a build that started before one is not cached
+    dl_epoch: u64 = 0,
 
     pub const OpenError = error{
         ContextInitFailed,
@@ -234,6 +240,7 @@ pub const Document = struct {
             mc.tpz_display_list_drop(self.root_ctx, entry.dl);
         }
         self.dl_cache.deinit(self.allocator);
+        self.dl_building.deinit(self.allocator);
         self.allocator.free(self.page_sizes);
         mc.tpz_doc_close(self.root_ctx, self.doc);
         mc.tpz_context_free(self.root_ctx);
@@ -433,6 +440,7 @@ pub const Document = struct {
 
         self.dl_mutex.lockUncancelable(self.io);
         defer self.dl_mutex.unlock(self.io);
+        self.dl_epoch += 1;
 
         for (self.dl_cache.items, 0..) |entry, i| {
             if (entry.page_index == page_index) {
@@ -449,6 +457,7 @@ pub const Document = struct {
 
         self.dl_mutex.lockUncancelable(self.io);
         defer self.dl_mutex.unlock(self.io);
+        self.dl_epoch += 1;
 
         for (self.dl_cache.items) |entry| {
             mc.tpz_display_list_drop(self.root_ctx, entry.dl);
@@ -761,7 +770,8 @@ pub const Document = struct {
     }
 
     /// Obtain a retained display list for `page_index` (thread-safe).
-    /// Caller must call `dropDisplayList(worker_ctx, dl)` when done.
+    /// Caller must call `tpz_display_list_drop(worker_ctx, dl)` when done.
+    /// Concurrent requests for the same uncached page wait for a single build.
     pub fn acquireDisplayList(
         self: *Document,
         worker_ctx: *mc.TpzContext,
@@ -769,67 +779,68 @@ pub const Document = struct {
     ) ?*mc.TpzDisplayList {
         if (page_index >= self.page_sizes.len) return null;
 
-        // 1. Check display list LRU cache
+        // 1. Cache hit, or wait for another worker already building this page
         self.dl_mutex.lockUncancelable(self.io);
-        for (self.dl_cache.items) |*entry| {
-            if (entry.page_index == page_index) {
-                self.dl_tick += 1;
-                entry.last_used = self.dl_tick;
+        while (true) {
+            if (self.findCachedDisplayList(page_index)) |entry| {
                 const kept = mc.tpz_display_list_keep(worker_ctx, entry.dl);
                 self.dl_mutex.unlock(self.io);
                 return kept;
             }
+            if (std.mem.indexOfScalar(usize, self.dl_building.items, page_index) == null) break;
+            self.dl_built.waitUncancelable(self.io, &self.dl_mutex);
         }
+        const claimed = if (self.dl_building.append(self.allocator, page_index)) true else |_| false;
+        const epoch = self.dl_epoch;
         self.dl_mutex.unlock(self.io);
 
         // 2. Build display list from document (mupdf_shim locks doc_mutex internally)
-        const created = mc.tpz_doc_new_display_list(
-            worker_ctx,
-            self.doc,
-            @intCast(page_index),
-            null,
-            0,
-        ) orelse return null;
+        const created = mc.tpz_doc_new_display_list(worker_ctx, self.doc, @intCast(page_index), null, 0);
 
-        // 3. Insert into cache (retaining one ref for the cache, returning one ref to caller)
+        // 3. Publish: cache one ref (unless the page was invalidated meanwhile) and wake waiters
         self.dl_mutex.lockUncancelable(self.io);
         defer self.dl_mutex.unlock(self.io);
+        if (claimed) {
+            if (std.mem.indexOfScalar(usize, self.dl_building.items, page_index)) |i| _ = self.dl_building.swapRemove(i);
+            self.dl_built.broadcast(self.io);
+        }
+        const dl = created orelse return null;
+        if (epoch == self.dl_epoch and self.findCachedDisplayList(page_index) == null) {
+            self.cacheDisplayList(worker_ctx, page_index, dl);
+        }
+        return dl;
+    }
 
-        // Double-check if another worker inserted it concurrently
+    /// Cached entry for `page_index`, marked as most recently used. Requires dl_mutex.
+    fn findCachedDisplayList(self: *Document, page_index: usize) ?*DisplayListEntry {
         for (self.dl_cache.items) |*entry| {
             if (entry.page_index == page_index) {
                 self.dl_tick += 1;
                 entry.last_used = self.dl_tick;
-                // Caller already owns `created`; just return it
-                return created;
+                return entry;
             }
         }
+        return null;
+    }
 
+    /// Insert a new reference to `dl` into the LRU, evicting the oldest entry if full. Requires dl_mutex.
+    fn cacheDisplayList(self: *Document, worker_ctx: *mc.TpzContext, page_index: usize, dl: *mc.TpzDisplayList) void {
         if (self.dl_cache.items.len >= MAX_CACHED_DISPLAY_LISTS) {
-            var oldest_idx: usize = 0;
-            var oldest_tick: u64 = self.dl_cache.items[0].last_used;
-            for (self.dl_cache.items[1..], 1..) |entry, i| {
-                if (entry.last_used < oldest_tick) {
-                    oldest_tick = entry.last_used;
-                    oldest_idx = i;
+            const oldest = std.sort.argMin(DisplayListEntry, self.dl_cache.items, {}, struct {
+                fn lessThan(_: void, a: DisplayListEntry, b: DisplayListEntry) bool {
+                    return a.last_used < b.last_used;
                 }
-            }
-            const evicted = self.dl_cache.swapRemove(oldest_idx);
-            mc.tpz_display_list_drop(worker_ctx, evicted.dl);
+            }.lessThan).?;
+            mc.tpz_display_list_drop(worker_ctx, self.dl_cache.swapRemove(oldest).dl);
         }
 
+        const cached_ref = mc.tpz_display_list_keep(worker_ctx, dl) orelse return;
         self.dl_tick += 1;
-        if (mc.tpz_display_list_keep(worker_ctx, created)) |cached_ref| {
-            self.dl_cache.append(self.allocator, .{
-                .page_index = page_index,
-                .dl = cached_ref,
-                .last_used = self.dl_tick,
-            }) catch {
-                mc.tpz_display_list_drop(worker_ctx, cached_ref);
-            };
-        }
-
-        return created;
+        self.dl_cache.append(self.allocator, .{
+            .page_index = page_index,
+            .dl = cached_ref,
+            .last_used = self.dl_tick,
+        }) catch mc.tpz_display_list_drop(worker_ctx, cached_ref);
     }
 
     /// Render a page (or, with `clip`, one physical-pixel tile of it) to an RGBA8888
