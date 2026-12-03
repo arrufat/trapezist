@@ -15,6 +15,11 @@ pub const ZoomMode = enum {
     manual,
 };
 
+pub const LayoutMode = enum {
+    single,
+    dual,
+};
+
 pub const PageSizePt = struct {
     width: f32,
     height: f32,
@@ -51,6 +56,7 @@ pub const DocumentLayout = struct {
     page_rects: []PageRect = &.{},
 
     zoom_mode: ZoomMode = .fit_width,
+    layout_mode: LayoutMode = .single,
     /// Current logical zoom factor (1.0 == 100% at 96 DPI).
     zoom: f64 = 1.0,
     /// Page rotation in degrees (0, 90, 180, 270).
@@ -99,6 +105,11 @@ pub const DocumentLayout = struct {
 
     pub fn setZoomMode(self: *DocumentLayout, mode: ZoomMode) void {
         self.zoom_mode = mode;
+        self.recompute();
+    }
+
+    pub fn setLayoutMode(self: *DocumentLayout, mode: LayoutMode) void {
+        self.layout_mode = mode;
         self.recompute();
     }
 
@@ -153,13 +164,15 @@ pub const DocumentLayout = struct {
 
         const avail_w = @max(64.0, self.viewport_width - 2.0 * OUTER_PADDING);
         const avail_h = @max(64.0, self.viewport_height - 2.0 * OUTER_PADDING);
+        const is_dual = (self.layout_mode == .dual and self.page_sizes_pt.len >= 2);
+        const fit_row_w_css = if (is_dual) max_w_css * 2.0 + PAGE_GAP else max_w_css;
 
         switch (self.zoom_mode) {
             .fit_width => {
-                self.zoom = std.math.clamp(avail_w / max_w_css, MIN_ZOOM, MAX_ZOOM);
+                self.zoom = std.math.clamp(avail_w / fit_row_w_css, MIN_ZOOM, MAX_ZOOM);
             },
             .fit_page => {
-                const zw = avail_w / max_w_css;
+                const zw = avail_w / fit_row_w_css;
                 const zh = avail_h / max_h_css;
                 self.zoom = std.math.clamp(@min(zw, zh), MIN_ZOOM, MAX_ZOOM);
             },
@@ -169,22 +182,62 @@ pub const DocumentLayout = struct {
         }
 
         const px_per_pt = self.zoom * PT_TO_CSS_PX;
-        const max_scaled_w = max_w_css * self.zoom;
-        const canvas_w = @max(self.viewport_width, max_scaled_w + 2.0 * OUTER_PADDING);
+        const max_row_w = if (is_dual) (max_w_css * self.zoom * 2.0 + PAGE_GAP) else (max_w_css * self.zoom);
+        const canvas_w = @max(self.viewport_width, max_row_w + 2.0 * OUTER_PADDING);
 
         var y: f64 = OUTER_PADDING;
-        for (self.page_sizes_pt, 0..) |raw_sz, i| {
-            const sz = self.rotatedSizePt(raw_sz);
-            const w = @as(f64, sz.width) * px_per_pt;
-            const h = @as(f64, sz.height) * px_per_pt;
-            const x = @floor((canvas_w - w) * 0.5);
-            self.page_rects[i] = .{
-                .x = x,
-                .y = @floor(y),
-                .width = @ceil(w),
-                .height = @ceil(h),
-            };
-            y += @ceil(h) + PAGE_GAP;
+        if (!is_dual) {
+            for (self.page_sizes_pt, 0..) |raw_sz, i| {
+                const sz = self.rotatedSizePt(raw_sz);
+                const w = @ceil(@as(f64, sz.width) * px_per_pt);
+                const h = @ceil(@as(f64, sz.height) * px_per_pt);
+                const x = @floor((canvas_w - w) * 0.5);
+                self.page_rects[i] = .{
+                    .x = x,
+                    .y = @floor(y),
+                    .width = w,
+                    .height = h,
+                };
+                y += h + PAGE_GAP;
+            }
+        } else {
+            var i: usize = 0;
+            while (i < self.page_sizes_pt.len) : (i += 2) {
+                const sz_l = self.rotatedSizePt(self.page_sizes_pt[i]);
+                const wl = @ceil(@as(f64, sz_l.width) * px_per_pt);
+                const hl = @ceil(@as(f64, sz_l.height) * px_per_pt);
+
+                if (i + 1 < self.page_sizes_pt.len) {
+                    const sz_r = self.rotatedSizePt(self.page_sizes_pt[i + 1]);
+                    const wr = @ceil(@as(f64, sz_r.width) * px_per_pt);
+                    const hr = @ceil(@as(f64, sz_r.height) * px_per_pt);
+                    const row_w = wl + PAGE_GAP + wr;
+                    const row_h = @max(hl, hr);
+                    const start_x = @floor((canvas_w - row_w) * 0.5);
+                    self.page_rects[i] = .{
+                        .x = start_x,
+                        .y = @floor(y),
+                        .width = wl,
+                        .height = hl,
+                    };
+                    self.page_rects[i + 1] = .{
+                        .x = start_x + wl + PAGE_GAP,
+                        .y = @floor(y),
+                        .width = wr,
+                        .height = hr,
+                    };
+                    y += row_h + PAGE_GAP;
+                } else {
+                    const start_x = @floor((canvas_w - wl) * 0.5);
+                    self.page_rects[i] = .{
+                        .x = start_x,
+                        .y = @floor(y),
+                        .width = wl,
+                        .height = hl,
+                    };
+                    y += hl + PAGE_GAP;
+                }
+            }
         }
 
         // Replace trailing PAGE_GAP with bottom OUTER_PADDING
@@ -214,7 +267,10 @@ pub const DocumentLayout = struct {
                 hi = mid;
             }
         }
-        const vis_start = lo;
+        var vis_start = lo;
+        if (self.layout_mode == .dual and vis_start > 0 and (vis_start & 1) == 1) {
+            vis_start -= 1;
+        }
 
         // First page whose top > view_bottom
         lo = vis_start;
@@ -290,16 +346,22 @@ pub const DocumentLayout = struct {
             }
         }
         if (lo >= n) return null;
-        const r = self.page_rects[lo];
-        if (doc_y < r.y or doc_y > r.y + r.height) return null;
-        if (doc_x < r.x or doc_x > r.x + r.width) return null;
-
         const inv_scale = 1.0 / (self.zoom * PT_TO_CSS_PX);
-        return .{
-            .page_index = lo,
-            .x_pt = @floatCast((doc_x - r.x) * inv_scale),
-            .y_pt = @floatCast((doc_y - r.y) * inv_scale),
-        };
+
+        // Check candidate page and its dual-page sibling(s) sharing the same row
+        const check_start = if (lo > 0) lo - 1 else 0;
+        const check_end = @min(n, lo + 2);
+        for (check_start..check_end) |idx| {
+            const r = self.page_rects[idx];
+            if (doc_y >= r.y and doc_y <= r.y + r.height and doc_x >= r.x and doc_x <= r.x + r.width) {
+                return .{
+                    .page_index = idx,
+                    .x_pt = @floatCast((doc_x - r.x) * inv_scale),
+                    .y_pt = @floatCast((doc_y - r.y) * inv_scale),
+                };
+            }
+        }
+        return null;
     }
 
     /// Compute the new scroll position after a zoom change so the document point
@@ -423,4 +485,31 @@ test "rotateBy swaps width and height at 90 and 270 degrees" {
     layout.rotateBy(-90);
     try std.testing.expectEqual(@as(i32, 0), layout.rotation_deg);
     try std.testing.expectApproxEqAbs(orig_w, layout.page_rects[0].width, 1e-6);
+}
+
+test "dual page layout pairs pages side by side and hitTests both" {
+    var layout = DocumentLayout.init(std.testing.allocator);
+    defer layout.deinit();
+
+    const pages = [_]PageSizePt{
+        .{ .width = 600, .height = 800 },
+        .{ .width = 600, .height = 800 },
+        .{ .width = 600, .height = 800 },
+    };
+    layout.setViewport(1600, 1000);
+    layout.setManualZoom(0.5);
+    layout.setLayoutMode(.dual);
+    try layout.setPages(&pages);
+
+    // Pages 0 and 1 share row y, with page 1 to the right of page 0
+    try std.testing.expectApproxEqAbs(layout.page_rects[0].y, layout.page_rects[1].y, 1e-6);
+    try std.testing.expect(layout.page_rects[1].x > layout.page_rects[0].x + layout.page_rects[0].width);
+    // Page 2 is on the next row
+    try std.testing.expect(layout.page_rects[2].y > layout.page_rects[0].y + layout.page_rects[0].height);
+
+    // hitTest hits both page 0 and page 1 accurately
+    const h0 = layout.hitTest(layout.page_rects[0].x + 10, layout.page_rects[0].y + 10).?;
+    try std.testing.expectEqual(@as(usize, 0), h0.page_index);
+    const h1 = layout.hitTest(layout.page_rects[1].x + 10, layout.page_rects[1].y + 10).?;
+    try std.testing.expectEqual(@as(usize, 1), h1.page_index);
 }

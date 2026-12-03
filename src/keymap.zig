@@ -28,6 +28,7 @@ pub const Key = struct {
     pub const KP_Subtract: u32 = 0xffad;
     pub const KP_0: u32 = 0xffb0;
 
+    pub const D: u32 = 0x0044;
     pub const G: u32 = 0x0047;
     pub const N: u32 = 0x004e;
     pub const R: u32 = 0x0052;
@@ -88,6 +89,7 @@ pub const Action = enum {
     toggle_chrome,
     toggle_sidebar,
     toggle_dark_mode,
+    toggle_dual_page,
     rotate_cw,
     rotate_ccw,
     history_back,
@@ -114,6 +116,7 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
         return switch (keyval) {
             Key.o => .open_file,
             Key.c => .copy_selection,
+            Key.d => .toggle_dual_page,
             Key.f => .open_search,
             Key.g => if (shift) .search_prev else .search_next,
             Key.G => .search_prev,
@@ -153,6 +156,7 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
         Key.F11 => .toggle_fullscreen,
         Key.Tab => .toggle_sidebar,
         Key.i => .toggle_dark_mode,
+        Key.D => .toggle_dual_page,
         Key.r => .rotate_cw,
         Key.R => .rotate_ccw,
         Key.bracketleft => .history_back,

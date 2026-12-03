@@ -816,6 +816,24 @@ pub const ViewerWindow = struct {
                 self.sidebar.scheduleVisibleThumbnails();
                 c.zpdf_canvas_queue_draw(self.canvas);
             },
+            .toggle_dual_page => {
+                if (self.layout.pageCount() == 0) return;
+                var sx: f64 = 0.0;
+                var sy: f64 = 0.0;
+                c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+                const cur_page = self.layout.currentPage(sy, self.layout.viewport_height);
+
+                const next: Layout.LayoutMode = if (self.layout.layout_mode == .single) .dual else .single;
+                self.layout.setLayoutMode(next);
+                if (self.renderer) |r| _ = r.bumpGeneration();
+                c.zpdf_canvas_set_virtual_size(self.canvas, self.layout.total_width, self.layout.total_height);
+                c.zpdf_canvas_set_scroll(self.canvas, 0.0, self.layout.pageTopScrollY(cur_page));
+                self.updateZoomLabel();
+                self.scheduleVisibleRenders();
+                self.sidebar.scheduleVisibleThumbnails();
+                c.zpdf_canvas_queue_draw(self.canvas);
+                self.showToast(if (next == .dual) "Dual-page view" else "Single-page view");
+            },
             .rotate_cw => self.rotatePages(90),
             .rotate_ccw => self.rotatePages(-90),
             .history_back => {
