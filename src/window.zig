@@ -13,6 +13,7 @@ const DocumentLayout = Layout.DocumentLayout;
 const ZoomMode = Layout.ZoomMode;
 const PointPt = Layout.PointPt;
 const Renderer = @import("renderer.zig").Renderer;
+const CacheKey = @import("cache.zig").CacheKey;
 const CompletedRender = @import("renderer.zig").CompletedRender;
 const JumpHistory = @import("history.zig").JumpHistory;
 const JumpEntry = @import("history.zig").JumpEntry;
@@ -758,6 +759,16 @@ pub const ViewerWindow = struct {
         };
     }
 
+    /// Cache key for page `page_index` as currently displayed (rotation, dark mode).
+    fn viewKey(self: *const ViewerWindow, page_index: usize, scale_key: u32) CacheKey {
+        return .{
+            .page_index = page_index,
+            .scale_key = scale_key,
+            .rotation_deg = @intCast(self.layout.rotation_deg),
+            .dark = self.dark_mode,
+        };
+    }
+
     fn scheduleVisibleRenders(self: *ViewerWindow) void {
         const r = self.renderer orelse return;
         if (self.layout.pageCount() == 0) return;
@@ -776,14 +787,11 @@ pub const ViewerWindow = struct {
             const dist: u32 = @intCast(if (p >= center_page) p - center_page else center_page - p);
             const phys = self.pagePhysicalSize(p);
 
+            const key = self.viewKey(p, s_key);
+
             if (phys.w <= TILE_THRESHOLD_PX and phys.h <= TILE_THRESHOLD_PX) {
-                if (self.cache.getExact(p, s_key) != null) continue;
-                r.enqueue(.{
-                    .page_index = p,
-                    .scale_key = s_key,
-                    .rotation_deg = self.layout.rotation_deg,
-                    .recolor_dark = self.dark_mode,
-                }, eff_scale, dist, null);
+                if (self.cache.get(key) != null) continue;
+                r.enqueue(.{ .cache_key = key }, eff_scale, dist, null);
                 continue;
             }
 
@@ -802,23 +810,14 @@ pub const ViewerWindow = struct {
             while (ty < tr.ty1) : (ty += 1) {
                 var tx = tr.tx0;
                 while (tx < tr.tx1) : (tx += 1) {
-                    const utx: u16 = @intCast(tx);
-                    const uty: u16 = @intCast(ty);
-                    if (self.cache.getTile(p, s_key, utx, uty, true) != null) continue;
+                    const tile_key = key.tile(@intCast(tx), @intCast(ty));
+                    if (self.cache.get(tile_key) != null) continue;
                     const cx = tx * TILE_SIZE_PX;
                     const cy = ty * TILE_SIZE_PX;
                     const cw = @min(TILE_SIZE_PX, phys.w - cx);
                     const ch = @min(TILE_SIZE_PX, phys.h - cy);
                     if (cw <= 0 or ch <= 0) continue;
-                    r.enqueue(.{
-                        .page_index = p,
-                        .scale_key = s_key,
-                        .rotation_deg = self.layout.rotation_deg,
-                        .recolor_dark = self.dark_mode,
-                        .is_tile = true,
-                        .tile_x = utx,
-                        .tile_y = uty,
-                    }, eff_scale, dist, .{ .x = cx, .y = cy, .w = cw, .h = ch });
+                    r.enqueue(.{ .cache_key = tile_key }, eff_scale, dist, .{ .x = cx, .y = cy, .w = cw, .h = ch });
                 }
             }
         }
@@ -850,7 +849,6 @@ pub const ViewerWindow = struct {
 
         self.clearSelection();
         self.layout.rotateBy(delta_deg);
-        self.cache.clear();
         self.relayout(0.0, self.layout.pageTopScrollY(cur_page));
     }
 
@@ -1375,8 +1373,8 @@ pub const ViewerWindow = struct {
                 c.adw_overlay_split_view_set_show_sidebar(self.split_view, @intFromBool(!shown));
             },
             .toggle_dark_mode => {
+                // Dark mode is part of the cache key: toggling back reuses cached textures
                 self.dark_mode = !self.dark_mode;
-                self.cache.clear();
                 self.restartRenders();
             },
             .toggle_dual_page => {
@@ -1566,10 +1564,11 @@ pub const ViewerWindow = struct {
             }
 
             const phys = self.pagePhysicalSize(p);
+            const key = self.viewKey(p, s_key);
             if (phys.w <= TILE_THRESHOLD_PX and phys.h <= TILE_THRESHOLD_PX) {
-                if (self.cache.getExact(p, s_key)) |tex| {
+                if (self.cache.get(key)) |tex| {
                     c.tpz_snapshot_draw_texture(snapshot, tex, rx, ry, rw, rh, 0);
-                } else if (self.cache.getBestFallback(p, s_key)) |fb| {
+                } else if (self.cache.getBestFallback(key)) |fb| {
                     c.tpz_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
                 }
             } else if (visibleTileRange(rect, phys.w, phys.h, sx, sy, @floatCast(w), @floatCast(h))) |tr| {
@@ -1579,13 +1578,13 @@ pub const ViewerWindow = struct {
                     while (ty < tr.ty1) : (ty += 1) {
                         var tx = tr.tx0;
                         while (tx < tr.tx1) : (tx += 1) {
-                            if (self.cache.getTile(p, s_key, @intCast(tx), @intCast(ty), true) == null) break :blk true;
+                            if (self.cache.get(key.tile(@intCast(tx), @intCast(ty))) == null) break :blk true;
                         }
                     }
                     break :blk false;
                 };
                 if (missing_tile) {
-                    if (self.cache.getBestFallback(p, s_key)) |fb| {
+                    if (self.cache.getBestFallback(key)) |fb| {
                         c.tpz_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
                     }
                 }
@@ -1595,7 +1594,7 @@ pub const ViewerWindow = struct {
                 while (ty < tr.ty1) : (ty += 1) {
                     var tx = tr.tx0;
                     while (tx < tr.tx1) : (tx += 1) {
-                        if (self.cache.getTile(p, s_key, @intCast(tx), @intCast(ty), true)) |tile_tex| {
+                        if (self.cache.get(key.tile(@intCast(tx), @intCast(ty)))) |tile_tex| {
                             const cx: f64 = @floatFromInt(tx * TILE_SIZE_PX);
                             const cy: f64 = @floatFromInt(ty * TILE_SIZE_PX);
                             const cw: f64 = @floatFromInt(@min(TILE_SIZE_PX, phys.w - tx * TILE_SIZE_PX));
@@ -1708,8 +1707,8 @@ pub const ViewerWindow = struct {
             );
             const k = item.key;
             if (tex) |t| switch (k.target) {
-                .thumb => self.sidebar.acceptRender(k.page_index, k.scale_key, t, item.pixmap.len),
-                .view => self.cache.putTile(k.page_index, k.scale_key, k.tile_x, k.tile_y, k.is_tile, t, item.pixmap.len) catch {
+                .thumb => self.sidebar.acceptRender(k.cache_key, t, item.pixmap.len),
+                .view => self.cache.put(k.cache_key, t, item.pixmap.len) catch {
                     c.tpz_texture_unref(t);
                 },
             } else {

@@ -8,6 +8,7 @@ const PageAnnot = @import("document.zig").PageAnnot;
 const Layout = @import("layout.zig");
 const DocumentLayout = Layout.DocumentLayout;
 const Renderer = @import("renderer.zig").Renderer;
+const CacheKey = @import("cache.zig").CacheKey;
 const ui = @import("gtk_util.zig");
 const cast = ui.cast;
 const connect = ui.connect;
@@ -254,12 +255,12 @@ pub const Sidebar = struct {
     }
 
     /// Take ownership of a completed thumbnail render.
-    pub fn acceptRender(self: *Sidebar, page_index: usize, scale_key: u32, tex: *anyopaque, byte_len: usize) void {
+    pub fn acceptRender(self: *Sidebar, key: CacheKey, tex: *anyopaque, byte_len: usize) void {
         if (self.thumb_layout.pageCount() == 0) {
             c.tpz_texture_unref(tex);
             return;
         }
-        self.thumb_cache.put(page_index, scale_key, tex, byte_len) catch {
+        self.thumb_cache.put(key, tex, byte_len) catch {
             c.tpz_texture_unref(tex);
         };
         c.tpz_canvas_queue_draw(self.thumb_canvas);
@@ -279,9 +280,10 @@ pub const Sidebar = struct {
 
         var p = range.start;
         while (p < range.end) : (p += 1) {
-            if (self.thumb_cache.getExact(p, s_key) != null) continue;
+            const key: CacheKey = .{ .page_index = p, .scale_key = s_key };
+            if (self.thumb_cache.get(key) != null) continue;
             const dist: u32 = @intCast(if (p >= center) p - center else center - p);
-            r.enqueue(.{ .target = .thumb, .page_index = p, .scale_key = s_key }, eff_scale, THUMB_PRIORITY_BASE + dist, null);
+            r.enqueue(.{ .target = .thumb, .cache_key = key }, eff_scale, THUMB_PRIORITY_BASE + dist, null);
         }
     }
 
@@ -566,9 +568,10 @@ pub const Sidebar = struct {
             c.tpz_snapshot_draw_page_shadow(snapshot, rx, ry, rw, rh);
             c.tpz_snapshot_draw_rect(snapshot, rx, ry, rw, rh, 1.0, 1.0, 1.0, 1.0);
 
-            if (self.thumb_cache.getExact(p, s_key)) |tex| {
+            const key: CacheKey = .{ .page_index = p, .scale_key = s_key };
+            if (self.thumb_cache.get(key)) |tex| {
                 c.tpz_snapshot_draw_texture(snapshot, tex, rx, ry, rw, rh, 0);
-            } else if (self.thumb_cache.getBestFallback(p, s_key)) |fb| {
+            } else if (self.thumb_cache.getBestFallback(key)) |fb| {
                 c.tpz_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
             }
 

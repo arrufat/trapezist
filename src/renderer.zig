@@ -4,6 +4,7 @@ const Io = std.Io;
 const c = @import("c");
 const Document = @import("document.zig").Document;
 const RenderedPixmap = @import("document.zig").RenderedPixmap;
+const CacheKey = @import("cache.zig").CacheKey;
 
 /// Which consumer a render belongs to: the main page view or the sidebar thumbnails.
 pub const Target = enum { view, thumb };
@@ -11,13 +12,8 @@ pub const Target = enum { view, thumb };
 /// Identity of a render; also the dedupe key for queued / in-flight jobs.
 pub const JobKey = struct {
     target: Target = .view,
-    page_index: usize,
-    scale_key: u32,
-    rotation_deg: i32 = 0,
-    recolor_dark: bool = false,
-    is_tile: bool = false,
-    tile_x: u16 = 0,
-    tile_y: u16 = 0,
+    /// What to render, and where the result is cached
+    cache_key: CacheKey,
 };
 
 pub const Clip = @import("document.zig").Clip;
@@ -214,14 +210,8 @@ pub const Renderer = struct {
             };
 
             // Render outside the lock (completely parallel across workers)
-            const maybe_pix = self.doc.renderPage(
-                worker_ctx,
-                job.key.page_index,
-                job.effective_scale,
-                job.key.rotation_deg,
-                job.key.recolor_dark,
-                job.clip,
-            );
+            const ck = job.key.cache_key;
+            const maybe_pix = self.doc.renderPage(worker_ctx, ck.page_index, job.effective_scale, ck.rotation_deg, ck.dark, job.clip);
 
             var should_notify = false;
             {
