@@ -20,6 +20,8 @@ pub const Key = struct {
     pub const minus: u32 = 0x002d;
     pub const @"0": u32 = 0x0030;
     pub const equal: u32 = 0x003d;
+    pub const bracketleft: u32 = 0x005b;
+    pub const bracketright: u32 = 0x005d;
     pub const KP_Add: u32 = 0xffab;
     pub const KP_Subtract: u32 = 0xffad;
     pub const KP_0: u32 = 0xffb0;
@@ -74,6 +76,8 @@ pub const Action = enum {
     toggle_fullscreen,
     toggle_chrome,
     toggle_sidebar,
+    history_back,
+    history_forward,
     quit,
 };
 
@@ -84,7 +88,13 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
     const shift = (mods & Mod.SHIFT) != 0;
     const alt = (mods & Mod.ALT) != 0;
 
-    if (alt) return .none;
+    if (alt) {
+        return switch (keyval) {
+            Key.Left => .history_back,
+            Key.Right => .history_forward,
+            else => .none,
+        };
+    }
 
     if (ctrl) {
         return switch (keyval) {
@@ -121,6 +131,8 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
         Key.a => .zoom_fit_page,
         Key.F11 => .toggle_fullscreen,
         Key.Tab => .toggle_sidebar,
+        Key.bracketleft => .history_back,
+        Key.bracketright => .history_forward,
         Key.q => .quit,
         else => .none,
     };

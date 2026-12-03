@@ -4,12 +4,15 @@ const Io = std.Io;
 const c = @import("c");
 
 const Document = @import("document.zig").Document;
+const PageLink = @import("document.zig").PageLink;
 const Layout = @import("layout.zig");
 const DocumentLayout = Layout.DocumentLayout;
 const ZoomMode = Layout.ZoomMode;
 const PageCache = @import("cache.zig").PageCache;
 const Renderer = @import("renderer.zig").Renderer;
 const CompletedRender = @import("renderer.zig").CompletedRender;
+const JumpHistory = @import("history.zig").JumpHistory;
+const Sidebar = @import("sidebar.zig").Sidebar;
 const keymap = @import("keymap.zig");
 
 const DEFAULT_CACHE_BYTES: usize = 256 * 1024 * 1024;
@@ -60,17 +63,20 @@ pub const ViewerWindow = struct {
     page_entry: *c.GtkEntry,
     page_total_label: *c.GtkLabel,
     zoom_button: *c.GtkButton,
+    sidebar: *Sidebar,
 
     doc: ?*Document = null,
     renderer: ?*Renderer = null,
     layout: DocumentLayout,
     cache: TextureCache,
+    history: JumpHistory,
     completed_scratch: std.ArrayList(CompletedRender) = .empty,
 
     surface_scale: f64 = 1.0,
     is_fullscreen: bool = false,
     chrome_visible: bool = true,
     updating_page_entry: bool = false,
+    hovering_link: bool = false,
     last_reported_page: usize = std.math.maxInt(usize),
 
     // Gesture & pointer tracking
@@ -94,12 +100,10 @@ pub const ViewerWindow = struct {
         c.adw_overlay_split_view_set_show_sidebar(split_view, 0);
         c.adw_overlay_split_view_set_collapsed(split_view, 1);
 
-        // Sidebar placeholder (Phase 2: TOC & Thumbnails)
-        const sidebar_status: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
-        c.adw_status_page_set_title(sidebar_status, "Outline & Pages");
-        c.adw_status_page_set_description(sidebar_status, "Table of contents and thumbnails coming in Phase 2.");
-        c.adw_status_page_set_icon_name(sidebar_status, "view-list-symbolic");
-        c.adw_overlay_split_view_set_sidebar(split_view, cast(*c.GtkWidget, sidebar_status));
+        // Sidebar (Outline TOC + lazy GPU Thumbnails)
+        const sidebar = try Sidebar.create(allocator, &onSidebarJump, self);
+        errdefer sidebar.deinit();
+        c.adw_overlay_split_view_set_sidebar(split_view, sidebar.root);
 
         // Toolbar view + toggleable headerbar
         const toolbar_view: *c.AdwToolbarView = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
@@ -207,8 +211,10 @@ pub const ViewerWindow = struct {
             .page_entry = page_entry,
             .page_total_label = page_total_label,
             .zoom_button = zoom_button,
+            .sidebar = sidebar,
             .layout = DocumentLayout.init(allocator),
             .cache = TextureCache.init(allocator, DEFAULT_CACHE_BYTES),
+            .history = JumpHistory.init(allocator),
         };
 
         // Wire button signals
@@ -246,6 +252,12 @@ pub const ViewerWindow = struct {
         connect(zoom_gesture, "begin", &onPinchBegin, self);
         connect(zoom_gesture, "scale-changed", &onPinchScaleChanged, self);
         c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, zoom_gesture));
+
+        // Primary click on canvas (follow internal/external links + focus canvas)
+        const click_gesture: *c.GtkGesture = c.gtk_gesture_click_new().?;
+        c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, click_gesture), 0); // All buttons (1 = link, 8/9 = back/fwd)
+        connect(click_gesture, "pressed", &onCanvasClick, self);
+        c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, click_gesture));
 
         // Middle-click drag-to-pan gesture
         const drag_gesture: *c.GtkGesture = c.gtk_gesture_drag_new().?;
@@ -317,6 +329,7 @@ pub const ViewerWindow = struct {
         c.zpdf_canvas_set_scroll(self.canvas, 0.0, 0.0);
 
         self.last_reported_page = std.math.maxInt(usize);
+        self.sidebar.loadDocument(new_doc, self.renderer.?, self.surface_scale);
         self.updatePageIndicator(0.0);
         self.updateZoomLabel();
         self.scheduleVisibleRenders();
@@ -325,6 +338,12 @@ pub const ViewerWindow = struct {
     }
 
     fn closeDocument(self: *ViewerWindow) void {
+        self.sidebar.clear();
+        self.history.clear();
+        if (self.hovering_link) {
+            self.hovering_link = false;
+            c.zpdf_canvas_set_pointer_cursor(self.canvas, 0);
+        }
         if (self.renderer) |r| {
             r.deinit();
             self.renderer = null;
@@ -360,6 +379,7 @@ pub const ViewerWindow = struct {
         const cur = self.layout.currentPage(scroll_y, self.layout.viewport_height);
         if (cur == self.last_reported_page) return;
         self.last_reported_page = cur;
+        self.sidebar.setActivePage(cur);
 
         var buf: [24]u8 = undefined;
         const txt = bufPrintZ(&buf, "{d}", .{cur + 1}) catch return;
@@ -403,6 +423,7 @@ pub const ViewerWindow = struct {
         }
         self.updateZoomLabel();
         self.scheduleVisibleRenders();
+        self.sidebar.scheduleVisibleThumbnails();
         c.zpdf_canvas_queue_draw(self.canvas);
     }
 
@@ -427,14 +448,40 @@ pub const ViewerWindow = struct {
         }
     }
 
-    fn jumpToPage(self: *ViewerWindow, page_index: usize) void {
+    fn jumpToLocation(self: *ViewerWindow, page_index: usize, y_pt: f32, record_history: bool) void {
         if (self.layout.pageCount() == 0) return;
-        const y = self.layout.pageTopScrollY(page_index);
         var sx: f64 = 0.0;
         var sy: f64 = 0.0;
         c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+        if (record_history) {
+            self.history.push(.{ .scroll_x = sx, .scroll_y = sy });
+        }
+        const y = if (y_pt > 0.0)
+            self.layout.pagePointScrollY(page_index, y_pt)
+        else
+            self.layout.pageTopScrollY(page_index);
         c.zpdf_canvas_set_scroll(self.canvas, sx, y);
         self.scheduleVisibleRenders();
+    }
+
+    fn jumpToPage(self: *ViewerWindow, page_index: usize) void {
+        self.jumpToLocation(page_index, 0.0, true);
+    }
+
+    fn linkAtViewport(self: *ViewerWindow, vx: f64, vy: f64) ?PageLink {
+        const doc = self.doc orelse return null;
+        if (self.layout.pageCount() == 0) return null;
+
+        var sx: f64 = 0.0;
+        var sy: f64 = 0.0;
+        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+
+        const hit = self.layout.hitTest(vx + sx, vy + sy) orelse return null;
+        const links = doc.getPageLinks(hit.page_index);
+        for (links) |lnk| {
+            if (lnk.contains(hit.x_pt, hit.y_pt)) return lnk;
+        }
+        return null;
     }
 
     fn executeAction(self: *ViewerWindow, action: keymap.Action) void {
@@ -497,7 +544,27 @@ pub const ViewerWindow = struct {
             },
             .toggle_sidebar => {
                 const shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;
-                c.adw_overlay_split_view_set_show_sidebar(self.split_view, if (shown) 0 else 1);
+                const next = !shown;
+                c.adw_overlay_split_view_set_show_sidebar(self.split_view, if (next) 1 else 0);
+                self.sidebar.setVisible(next);
+            },
+            .history_back => {
+                var sx: f64 = 0.0;
+                var sy: f64 = 0.0;
+                c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+                if (self.history.goBack(.{ .scroll_x = sx, .scroll_y = sy })) |dest| {
+                    c.zpdf_canvas_set_scroll(self.canvas, dest.scroll_x, dest.scroll_y);
+                    self.scheduleVisibleRenders();
+                }
+            },
+            .history_forward => {
+                var sx: f64 = 0.0;
+                var sy: f64 = 0.0;
+                c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+                if (self.history.goForward(.{ .scroll_x = sx, .scroll_y = sy })) |dest| {
+                    c.zpdf_canvas_set_scroll(self.canvas, dest.scroll_x, dest.scroll_y);
+                    self.scheduleVisibleRenders();
+                }
             },
             .quit => c.gtk_window_close(cast(*c.GtkWindow, self.window)),
         }
@@ -608,9 +675,11 @@ pub const ViewerWindow = struct {
                 &c.zpdf_samples_free,
             );
             if (tex) |t| {
-                self.cache.put(item.page_index, item.scale_key, t, item.pixmap.len) catch {
-                    c.zpdf_texture_unref(t);
-                };
+                if (!self.sidebar.acceptRender(item.page_index, item.scale_key, t, item.pixmap.len)) {
+                    self.cache.put(item.page_index, item.scale_key, t, item.pixmap.len) catch {
+                        c.zpdf_texture_unref(t);
+                    };
+                }
             } else {
                 item.pixmap.deinit();
             }
@@ -695,10 +764,44 @@ pub const ViewerWindow = struct {
         return 1;
     }
 
+    fn onSidebarJump(userdata: ?*anyopaque, page_index: usize, y_pt: f32) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.jumpToLocation(page_index, y_pt, true);
+        _ = c.gtk_widget_grab_focus(self.canvas);
+    }
+
     fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
         self.pointer_x = x;
         self.pointer_y = y;
+
+        const over_link = self.linkAtViewport(x, y) != null;
+        if (over_link != self.hovering_link) {
+            self.hovering_link = over_link;
+            c.zpdf_canvas_set_pointer_cursor(self.canvas, if (over_link) 1 else 0);
+        }
+    }
+
+    fn onCanvasClick(gesture: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const button = c.gtk_gesture_single_get_current_button(cast(*c.GtkGestureSingle, gesture));
+        if (button == 8) {
+            self.executeAction(.history_back);
+            return;
+        }
+        if (button == 9) {
+            self.executeAction(.history_forward);
+            return;
+        }
+        if (button != 1) return;
+
+        _ = c.gtk_widget_grab_focus(self.canvas);
+        if (self.linkAtViewport(x, y)) |lnk| {
+            switch (lnk.target) {
+                .internal => |dest| self.jumpToLocation(dest.page, dest.y_pt, true),
+                .external => |uri| c.zpdf_launch_uri(cast(*c.GtkWindow, self.window), uri.ptr),
+            }
+        }
     }
 
     fn onCtrlScroll(
@@ -785,6 +888,8 @@ pub const ViewerWindow = struct {
     fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
         self.closeDocument();
+        self.sidebar.deinit();
+        self.history.deinit();
         self.completed_scratch.deinit(self.allocator);
         self.cache.deinit();
         self.layout.deinit();
