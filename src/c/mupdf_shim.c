@@ -295,35 +295,46 @@ void tpz_display_list_drop(TpzContext *ctx, TpzDisplayList *dl) {
     fz_drop_display_list(ctx->fz, dl);
 }
 
-static void apply_dark_recolor(uint8_t *rgba, int width, int height, int stride) {
-    /* Soft dark charcoal paper (#1e1e22) and warm off-white ink (#e8e8e4) */
+/* Hue-preserving luminance inversion onto soft dark charcoal paper (#1e1e22) with warm
+ * off-white ink (#e8e8e4); p holds 8-bit R, G, B */
+static inline void dark_recolor_pixel(uint8_t *p) {
     const int bg_r = 30, bg_g = 30, bg_b = 34;
     const int span_r = 232 - bg_r;
     const int span_g = 232 - bg_g;
     const int span_b = 228 - bg_b;
 
+    int r = p[0];
+    int g = p[1];
+    int b = p[2];
+    int lum = (77 * r + 150 * g + 29 * b) >> 8;
+    int delta = (255 - lum) - lum;
+    int nr = r + delta;
+    int ng = g + delta;
+    int nb = b + delta;
+    if (nr < 0) nr = 0; else if (nr > 255) nr = 255;
+    if (ng < 0) ng = 0; else if (ng > 255) ng = 255;
+    if (nb < 0) nb = 0; else if (nb > 255) nb = 255;
+
+    p[0] = (uint8_t)(bg_r + ((nr * span_r) >> 8));
+    p[1] = (uint8_t)(bg_g + ((ng * span_g) >> 8));
+    p[2] = (uint8_t)(bg_b + ((nb * span_b) >> 8));
+}
+
+static void apply_dark_recolor(uint8_t *rgba, int width, int height, int stride) {
     for (int y = 0; y < height; y++) {
         uint8_t *row = rgba + (size_t)y * (size_t)stride;
-        for (int x = 0; x < width; x++) {
-            uint8_t *p = row + (size_t)x * 4;
-            int r = p[0];
-            int g = p[1];
-            int b = p[2];
-            /* Hue-preserving luminance inversion */
-            int lum = (77 * r + 150 * g + 29 * b) >> 8;
-            int delta = (255 - lum) - lum;
-            int nr = r + delta;
-            int ng = g + delta;
-            int nb = b + delta;
-            if (nr < 0) nr = 0; else if (nr > 255) nr = 255;
-            if (ng < 0) ng = 0; else if (ng > 255) ng = 255;
-            if (nb < 0) nb = 0; else if (nb > 255) nb = 255;
-
-            p[0] = (uint8_t)(bg_r + ((nr * span_r) >> 8));
-            p[1] = (uint8_t)(bg_g + ((ng * span_g) >> 8));
-            p[2] = (uint8_t)(bg_b + ((nb * span_b) >> 8));
-        }
+        for (int x = 0; x < width; x++) dark_recolor_pixel(row + (size_t)x * 4);
     }
+}
+
+void tpz_dark_recolor_rgb(const float in[3], float out[3]) {
+    uint8_t p[3];
+    for (int i = 0; i < 3; i++) {
+        float v = in[i] < 0.0f ? 0.0f : (in[i] > 1.0f ? 1.0f : in[i]);
+        p[i] = (uint8_t)(v * 255.0f + 0.5f);
+    }
+    dark_recolor_pixel(p);
+    for (int i = 0; i < 3; i++) out[i] = (float)p[i] / 255.0f;
 }
 
 static int render_display_list_impl(

@@ -57,6 +57,9 @@ TpzDisplayList *tpz_doc_new_display_list(
 TpzDisplayList *tpz_display_list_keep(TpzContext *ctx, TpzDisplayList *dl);
 void tpz_display_list_drop(TpzContext *ctx, TpzDisplayList *dl);
 
+/* The colour that dark-mode page rendering turns `in` into (RGB, 0..1) */
+void tpz_dark_recolor_rgb(const float in[3], float out[3]);
+
 /* Physical-pixel sub-rectangle of a rendered page */
 typedef struct TpzIRect {
     int x, y, w, h;

@@ -23,6 +23,11 @@ struct _TpzCanvas {
 
     TpzCanvasCallbacks cb;
     void *userdata;
+
+    /* Child widget drawn over the pages (e.g. an inline text editor), placed by `place_overlay` */
+    GtkWidget *overlay;
+    TpzOverlayPlaceFn place_overlay;
+    void *overlay_userdata;
 };
 
 #define TPZ_TYPE_CANVAS (tpz_canvas_get_type())
@@ -86,6 +91,7 @@ static void on_adjustment_value_changed(GtkAdjustment *adj, gpointer user_data) 
     if (self->cb.on_scroll) {
         self->cb.on_scroll(self->userdata, sx, sy);
     }
+    if (self->overlay) gtk_widget_queue_allocate(GTK_WIDGET(self));
     gtk_widget_queue_draw(GTK_WIDGET(self));
 }
 
@@ -157,6 +163,9 @@ static void tpz_canvas_size_allocate(GtkWidget *widget, int width, int height, i
         self->cb.on_resize(self->userdata, width, height);
     }
     update_adjustments(self);
+    if (self->overlay && self->place_overlay) {
+        self->place_overlay(self->overlay_userdata, self->overlay);
+    }
 
     for (GtkWidget *child = gtk_widget_get_first_child(widget);
          child != NULL;
@@ -178,6 +187,7 @@ static void tpz_canvas_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
     if (self->cb.on_snapshot) {
         self->cb.on_snapshot(self->userdata, snapshot, w, h);
     }
+    if (self->overlay) gtk_widget_snapshot_child(widget, self->overlay, snapshot);
     gtk_snapshot_pop(snapshot);
 }
 
@@ -227,6 +237,7 @@ static void tpz_canvas_set_property(GObject *object, guint prop_id, const GValue
 
 static void tpz_canvas_dispose(GObject *object) {
     TpzCanvas *self = TPZ_CANVAS(object);
+    self->overlay = NULL;
     GtkWidget *child = gtk_widget_get_first_child(GTK_WIDGET(self));
     while (child) {
         GtkWidget *next = gtk_widget_get_next_sibling(child);
@@ -324,7 +335,21 @@ double tpz_canvas_get_surface_scale(void *canvas_widget) {
 }
 
 void tpz_canvas_queue_draw(void *canvas_widget) {
-    gtk_widget_queue_draw(GTK_WIDGET(canvas_widget));
+    TpzCanvas *self = TPZ_CANVAS(canvas_widget);
+    /* Zoom and layout changes move the overlay */
+    if (self->overlay) gtk_widget_queue_allocate(GTK_WIDGET(self));
+    gtk_widget_queue_draw(GTK_WIDGET(self));
+}
+
+void tpz_canvas_set_overlay(void *canvas_widget, void *child, TpzOverlayPlaceFn place, void *userdata) {
+    TpzCanvas *self = TPZ_CANVAS(canvas_widget);
+    if (self->overlay == child) return;
+    if (self->overlay) gtk_widget_unparent(self->overlay);
+    self->overlay = child ? GTK_WIDGET(child) : NULL;
+    self->place_overlay = place;
+    self->overlay_userdata = userdata;
+    if (self->overlay) gtk_widget_set_parent(self->overlay, GTK_WIDGET(self));
+    gtk_widget_queue_allocate(GTK_WIDGET(self));
 }
 
 void *tpz_texture_from_rgba(

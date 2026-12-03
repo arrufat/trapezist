@@ -28,6 +28,12 @@ void tpz_canvas_get_viewport(void *canvas_widget, int *out_w, int *out_h);
 double tpz_canvas_get_surface_scale(void *canvas_widget);
 void tpz_canvas_queue_draw(void *canvas_widget);
 
+/* Host `child` (a GtkWidget, or NULL to remove the current one) over the pages. The canvas
+ * calls `place` whenever it is allocated, scrolled or redrawn; `place` must give the child
+ * its allocation with gtk_widget_size_allocate. */
+typedef void (*TpzOverlayPlaceFn)(void *userdata, void *child);
+void tpz_canvas_set_overlay(void *canvas_widget, void *child, TpzOverlayPlaceFn place, void *userdata);
+
 /* Texture & Snapshot helpers (GPU-accelerated via GSK) */
 void *tpz_texture_from_rgba(
     uint8_t *samples,

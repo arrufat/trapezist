@@ -20,6 +20,7 @@ const JumpEntry = @import("history.zig").JumpEntry;
 const Sidebar = @import("sidebar.zig").Sidebar;
 const Search = @import("search.zig").Search;
 const InkSession = @import("ink.zig").InkSession;
+const inline_text = @import("inline_text.zig");
 const keymap = @import("keymap.zig");
 const ui = @import("gtk_util.zig");
 const cast = ui.cast;
@@ -152,6 +153,8 @@ pub const ViewerWindow = struct {
     force_close: bool = false,
     updating_annot_toggle: bool = false,
     pending_text_edit: ?PendingTextEdit = null,
+    /// Text being typed directly on the page with the Text tool
+    inline_text: inline_text.InlineTextEditor = .{},
 
     // Proximity-grouped multi-stroke Ink session
     ink: InkSession = .{},
@@ -572,6 +575,7 @@ pub const ViewerWindow = struct {
         }
         self.context_annot = null;
         self.pending_text_edit = null;
+        self.inline_text.cancel(update_ui);
         self.ink.clear();
         self.annot_drag = null;
         self.dirty = false;
@@ -882,6 +886,7 @@ pub const ViewerWindow = struct {
     }
 
     fn performUndo(self: *ViewerWindow) void {
+        self.finishInlineText();
         // If mid-signature in Draw mode, undo the last uncommitted stroke first
         if (self.ink.hasStrokes()) {
             self.ink.popStroke();
@@ -902,6 +907,7 @@ pub const ViewerWindow = struct {
     }
 
     fn performRedo(self: *ViewerWindow) void {
+        self.finishInlineText();
         if (self.ink.hasStrokes()) return;
         const doc = self.doc orelse return;
         if (!doc.canRedo()) return;
@@ -924,6 +930,7 @@ pub const ViewerWindow = struct {
     }
 
     fn setAnnotTool(self: *ViewerWindow, tool: AnnotTool) void {
+        self.finishInlineText();
         if (self.annot_tool == .ink and tool != .ink) {
             self.commitInkSession();
         }
@@ -1027,6 +1034,7 @@ pub const ViewerWindow = struct {
     }
 
     fn saveCurrentFile(self: *ViewerWindow) void {
+        self.finishInlineText();
         self.commitInkSession();
         const doc = self.doc orelse return;
         const path = self.current_path orelse return;
@@ -1076,6 +1084,7 @@ pub const ViewerWindow = struct {
     }
 
     fn saveFileAs(self: *ViewerWindow) void {
+        self.finishInlineText();
         self.commitInkSession();
         const doc = self.doc orelse return;
         if (!doc.isPdf()) {
@@ -1683,6 +1692,59 @@ pub const ViewerWindow = struct {
         self.ink_stroke_width = width_pt;
     }
 
+    fn beginInlineText(self: *ViewerWindow, page_index: usize, x_pt: f32, y_pt: f32) void {
+        // Show the text in the colour the page will draw it in
+        var rgb = self.freetext_color;
+        if (self.dark_mode) c.tpz_dark_recolor_rgb(&self.freetext_color, &rgb);
+        self.inline_text.begin(self.canvas, .{
+            .page_index = page_index,
+            .x_pt = x_pt,
+            .y_pt = y_pt,
+            .font_name = self.freetext_font_name,
+            .font_size = self.freetext_font_size,
+            .color = self.freetext_color,
+        }, rgb, &onPlaceInlineText, &onInlineTextDone, self);
+    }
+
+    fn onPlaceInlineText(userdata: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        const t = self.inline_text.target;
+        if (t.page_index >= self.layout.pageCount()) return self.inline_text.hide();
+        const scroll = self.scrollPos();
+        const page = self.layout.page_rects[t.page_index];
+        const v = self.layout.pagePtToViewPt(t.page_index, t.x_pt, t.y_pt);
+        const px_per_pt = self.layout.zoom * Layout.PT_TO_CSS_PX;
+        self.inline_text.allocate(
+            page.x - scroll.x + @as(f64, v.x) * px_per_pt,
+            page.y - scroll.y + @as(f64, v.y) * px_per_pt,
+            @as(f64, t.font_size) * px_per_pt,
+        );
+    }
+
+    fn onInlineTextDone(userdata: ?*anyopaque) void {
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        self.finishInlineText();
+    }
+
+    /// Turn the text typed on the page, if any, into a FreeText annotation.
+    fn finishInlineText(self: *ViewerWindow) void {
+        const done = self.inline_text.finish(self.allocator) orelse return;
+        defer self.allocator.free(done.text);
+        const doc = self.doc orelse return;
+        const t = done.target;
+        if (t.page_index >= self.layout.page_sizes_pt.len) return;
+
+        const font_len = std.mem.indexOfScalar(u8, &t.font_name, 0) orelse 0;
+        const font_z: [:0]const u8 = t.font_name[0..font_len :0];
+        const rect = done.annotRect(self.layout.page_sizes_pt[t.page_index]);
+        var err_buf: [256]u8 = @splat(0);
+        _ = doc.addFreeText(t.page_index, rect, done.text, font_z, t.font_size, t.color, &err_buf) catch {
+            self.showErrorToast(&err_buf, "Failed to add text annotation");
+            return;
+        };
+        self.onPageEdited(t.page_index);
+    }
+
     fn beginTextEdit(
         self: *ViewerWindow,
         edit: PendingTextEdit,
@@ -1833,6 +1895,7 @@ pub const ViewerWindow = struct {
     fn onWindowCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gboolean {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return 0);
         if (self.force_close) return 0;
+        self.finishInlineText();
         if (self.dirty or self.ink.hasPoints()) {
             c.tpz_prompt_unsaved_changes(cast(*c.GtkWidget, self.window), &onUnsavedCloseChoice, self);
             return 1;
@@ -2004,6 +2067,12 @@ pub const ViewerWindow = struct {
             self.executeAction(.history_forward);
             return;
         }
+        if (self.inline_text.isActive()) {
+            // Clicks on the editor are its own; a click elsewhere finishes typing
+            if (self.inline_text.contains(x, y)) return;
+            self.finishInlineText();
+            if (button == 1 and self.annot_tool == .freetext) return;
+        }
         if (button == 3) {
             if (self.context_link_uri) |old| {
                 self.allocator.free(old);
@@ -2052,6 +2121,11 @@ pub const ViewerWindow = struct {
                 return;
             }
             const hit = self.hitTestViewport(x, y) orelse return;
+            // Typed straight onto the page, unless the view is rotated
+            if (self.layout.rotation_deg == 0) {
+                self.beginInlineText(hit.page_index, hit.x_pt, hit.y_pt);
+                return;
+            }
             self.beginTextEdit(.{
                 .kind = .new_freetext,
                 .page_index = hit.page_index,

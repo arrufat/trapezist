@@ -1,0 +1,327 @@
+//! Text typed directly on the page: a transparent GtkTextView laid over the canvas, styled
+//! and positioned so it matches the FreeText annotation MuPDF draws once it is committed.
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const c = @import("c");
+const ui = @import("gtk_util.zig");
+const keymap = @import("keymap.zig");
+const layout = @import("layout.zig");
+const RectPt = layout.RectPt;
+
+/// MuPDF draws FreeText with the first baseline 0.8 em below the top of the annotation
+/// rectangle and 1.2 em between baselines, starting at its left edge.
+const BASELINE_EM = 0.8;
+const LINE_HEIGHT_EM = 1.2;
+
+/// Where and how the text goes on the page.
+pub const Target = struct {
+    page_index: usize,
+    x_pt: f32,
+    y_pt: f32,
+    /// PDF base-14 short name (Helv, TiBo, CoOb...), NUL-terminated
+    font_name: [16]u8,
+    font_size: f32,
+    color: [3]f32,
+};
+
+pub const Committed = struct {
+    target: Target,
+    /// Allocated with the allocator given to `finish`
+    text: [:0]u8,
+    /// Size of the typed text, in page points
+    width_pt: f32,
+    height_pt: f32,
+
+    /// Annotation rectangle holding the text, kept inside a page of `page_size`. A little
+    /// slack keeps MuPDF from wrapping lines the editor showed on one line.
+    pub fn annotRect(self: Committed, page_size: layout.PageSizePt) RectPt {
+        const t = self.target;
+        const h = @max(self.height_pt, t.font_size * LINE_HEIGHT_EM);
+        return .{
+            .x0 = t.x_pt,
+            .y0 = t.y_pt,
+            .x1 = @min(page_size.width, t.x_pt + self.width_pt + t.font_size * 0.5),
+            .y1 = @min(page_size.height, t.y_pt + h + t.font_size * 0.2),
+        };
+    }
+};
+
+const FontStyle = struct {
+    family: [:0]const u8,
+    bold: bool,
+    italic: bool,
+
+    /// Installed families metric-compatible with the base-14 font MuPDF will draw
+    fn fromBase14(name: []const u8) FontStyle {
+        const family: [:0]const u8 = if (std.mem.startsWith(u8, name, "Ti"))
+            "Liberation Serif, Tinos, Nimbus Roman, Times New Roman, serif"
+        else if (std.mem.startsWith(u8, name, "Co"))
+            "Liberation Mono, Cousine, Nimbus Mono PS, Courier New, monospace"
+        else
+            "Liberation Sans, Arimo, Nimbus Sans, Helvetica, Arial, sans-serif";
+        // HeBo, HeBI, TiBo... are bold; HeOb, TiIt, ..BI are italic
+        const at = struct {
+            fn f(s: []const u8, i: usize) u8 {
+                return if (i < s.len) s[i] else 0;
+            }
+        }.f;
+        return .{
+            .family = family,
+            .bold = at(name, 2) == 'B',
+            .italic = at(name, 2) == 'O' or at(name, 2) == 'I' or at(name, 3) == 'I',
+        };
+    }
+};
+
+pub const InlineTextEditor = struct {
+    canvas: ?*c.GtkWidget = null,
+    /// The GtkTextView while editing; we hold a reference to it
+    view: ?*c.GtkWidget = null,
+    css: ?*c.GtkCssProvider = null,
+    target: Target = undefined,
+    style: FontStyle = undefined,
+    rgb: [3]u8 = .{ 0, 0, 0 },
+    /// Font size the style was built for, that font's ascent, and the distance between
+    /// lines (CSS px)
+    font_px: f64 = 0.0,
+    ascent_px: f64 = 0.0,
+    line_px: f64 = 0.0,
+    on_finish: ?*const fn (?*anyopaque) void = null,
+    owner: ?*anyopaque = null,
+
+    pub fn isActive(self: *const InlineTextEditor) bool {
+        return self.view != null;
+    }
+
+    /// Show an empty editor for `target`, drawn in `display_rgb`. The canvas calls `place`
+    /// on every allocation, scroll and redraw, which must answer with `allocate` or `hide`.
+    /// Esc and Ctrl+Enter call `on_finish(owner)`.
+    pub fn begin(
+        self: *InlineTextEditor,
+        canvas: *c.GtkWidget,
+        target: Target,
+        display_rgb: [3]f32,
+        place: c.TpzOverlayPlaceFn,
+        on_finish: *const fn (?*anyopaque) void,
+        owner: ?*anyopaque,
+    ) void {
+        self.cancel(true);
+
+        const view: *c.GtkWidget = c.gtk_text_view_new();
+        _ = c.g_object_ref_sink(view);
+        const tv = ui.cast(*c.GtkTextView, view);
+        c.gtk_widget_add_css_class(view, "tpz-inline-text");
+        c.gtk_text_view_set_wrap_mode(tv, c.GTK_WRAP_NONE);
+        c.gtk_text_view_set_left_margin(tv, 0);
+        c.gtk_text_view_set_right_margin(tv, 0);
+        c.gtk_text_view_set_top_margin(tv, 0);
+        c.gtk_text_view_set_bottom_margin(tv, 0);
+        c.gtk_widget_set_tooltip_text(view, "Esc or Ctrl+Enter to finish, or click elsewhere");
+
+        const keys = c.gtk_event_controller_key_new().?;
+        c.gtk_event_controller_set_propagation_phase(keys, c.GTK_PHASE_CAPTURE);
+        ui.connect(keys, "key-pressed", &onKeyPressed, self);
+        c.gtk_widget_add_controller(view, keys);
+        // The view does not ask for more room as it fills up: re-place it on every edit
+        ui.connect(c.gtk_text_view_get_buffer(tv), "changed", &onBufferChanged, self);
+
+        const css = c.gtk_css_provider_new().?;
+        c.gtk_style_context_add_provider_for_display(
+            c.gtk_widget_get_display(canvas),
+            ui.cast(*c.GtkStyleProvider, css),
+            c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+
+        const name_len = std.mem.indexOfScalar(u8, &target.font_name, 0) orelse target.font_name.len;
+        self.* = .{
+            .canvas = canvas,
+            .view = view,
+            .css = css,
+            .target = target,
+            .style = FontStyle.fromBase14(target.font_name[0..name_len]),
+            .rgb = .{ toByte(display_rgb[0]), toByte(display_rgb[1]), toByte(display_rgb[2]) },
+            .on_finish = on_finish,
+            .owner = owner,
+        };
+
+        c.tpz_canvas_set_overlay(canvas, view, place, owner);
+        _ = c.gtk_widget_grab_focus(view);
+    }
+
+    /// Put the text's top-left corner at widget position (x, y), with the font at `font_px`.
+    pub fn allocate(self: *InlineTextEditor, x: f64, y: f64, font_px: f64) void {
+        const view = self.view orelse return;
+        if (font_px <= 0.0) return self.hide();
+        c.gtk_widget_set_child_visible(view, 1);
+        if (@abs(font_px - self.font_px) > 0.001) self.applyStyle(font_px);
+
+        const size = self.textSize();
+        var alloc: c.GtkAllocation = .{
+            .x = @intFromFloat(@round(x)),
+            .y = @intFromFloat(@round(y + font_px * BASELINE_EM - self.ascent_px)),
+            // Room for the caret, and a visible box while empty
+            .width = @intFromFloat(@ceil(@max(size.w + 2.0, font_px * 0.5))),
+            .height = @intFromFloat(@ceil(size.h)),
+        };
+        c.gtk_widget_size_allocate(view, &alloc, -1);
+    }
+
+    pub fn hide(self: *InlineTextEditor) void {
+        if (self.view) |view| c.gtk_widget_set_child_visible(view, 0);
+    }
+
+    /// Whether widget point (x, y) is on the editor, with a small margin.
+    pub fn contains(self: *const InlineTextEditor, x: f64, y: f64) bool {
+        const view = self.view orelse return false;
+        const canvas = self.canvas orelse return false;
+        if (c.gtk_widget_get_child_visible(view) == 0) return false;
+        var b: c.graphene_rect_t = undefined;
+        if (c.gtk_widget_compute_bounds(view, canvas, &b) == 0) return false;
+        const m = 4.0;
+        return x >= b.origin.x - m and x <= b.origin.x + b.size.width + m and
+            y >= b.origin.y - m and y <= b.origin.y + b.size.height + m;
+    }
+
+    /// Close the editor and return what was typed, or null if nothing was.
+    pub fn finish(self: *InlineTextEditor, allocator: Allocator) ?Committed {
+        const view = self.view orelse return null;
+        const buf = c.gtk_text_view_get_buffer(ui.cast(*c.GtkTextView, view));
+        var start: c.GtkTextIter = undefined;
+        var end: c.GtkTextIter = undefined;
+        c.gtk_text_buffer_get_bounds(buf, &start, &end);
+        const raw = c.gtk_text_buffer_get_text(buf, &start, &end, 0);
+        defer c.g_free(raw);
+
+        // CSS px back to page points
+        const pt_per_px: f32 = if (self.font_px > 0.0) self.target.font_size / @as(f32, @floatCast(self.font_px)) else 1.0;
+        const size = self.textSize();
+        const width_pt = @as(f32, @floatCast(size.w)) * pt_per_px;
+        const height_pt = @as(f32, @floatCast(size.h)) * pt_per_px;
+        const target = self.target;
+        self.cancel(true);
+
+        const text = std.mem.span(raw);
+        if (std.mem.trim(u8, text, " \t\r\n").len == 0) return null;
+        return .{
+            .target = target,
+            .text = allocator.dupeSentinel(u8, text, 0) catch return null,
+            .width_pt = width_pt,
+            .height_pt = height_pt,
+        };
+    }
+
+    /// Drop the editor and its text. Pass `detach` false when the canvas is being destroyed.
+    pub fn cancel(self: *InlineTextEditor, detach: bool) void {
+        const view = self.view orelse return;
+        if (self.css) |css| {
+            c.gtk_style_context_remove_provider_for_display(c.gdk_display_get_default(), ui.cast(*c.GtkStyleProvider, css));
+            c.g_object_unref(css);
+        }
+        if (detach) if (self.canvas) |canvas| {
+            if (c.gtk_widget_has_focus(view) != 0) _ = c.gtk_widget_grab_focus(canvas);
+            c.tpz_canvas_set_overlay(canvas, null, null, null);
+        };
+        // This can run inside the view's own key handler: release it once that returns
+        _ = c.g_idle_add_once(&unrefIdle, view);
+        self.* = .{ .canvas = self.canvas };
+    }
+
+    fn applyStyle(self: *InlineTextEditor, font_px: f64) void {
+        const view = self.view orelse return;
+        const css = self.css orelse return;
+        self.font_px = font_px;
+
+        var buf: [512]u8 = undefined;
+        const rule = std.fmt.bufPrintSentinel(&buf,
+            \\textview.tpz-inline-text, textview.tpz-inline-text > text {{
+            \\  background: none; color: rgb({0d},{1d},{2d}); caret-color: rgb({0d},{1d},{2d});
+            \\  font-family: {3s}; font-size: {4d:.3}px; font-weight: {5s}; font-style: {6s};
+            \\}}
+            \\textview.tpz-inline-text {{ outline: 1px dashed alpha(@accent_color, 0.8); outline-offset: 3px; }}
+        , .{
+            self.rgb[0],
+            self.rgb[1],
+            self.rgb[2],
+            self.style.family,
+            font_px,
+            if (self.style.bold) "bold" else "normal",
+            if (self.style.italic) "italic" else "normal",
+        }, 0) catch return;
+        c.gtk_css_provider_load_from_string(css, rule.ptr);
+
+        // Pad each line out to MuPDF's line height, and note where the first baseline falls
+        const desc = self.fontDescription();
+        defer c.pango_font_description_free(desc);
+        const metrics = c.pango_context_get_metrics(c.gtk_widget_get_pango_context(view), desc, null);
+        defer c.pango_font_metrics_unref(metrics);
+        const ascent = @as(f64, @floatFromInt(c.pango_font_metrics_get_ascent(metrics))) / c.PANGO_SCALE;
+        const descent = @as(f64, @floatFromInt(c.pango_font_metrics_get_descent(metrics))) / c.PANGO_SCALE;
+        const gap: c_int = @intFromFloat(@round(@max(0.0, font_px * LINE_HEIGHT_EM - (ascent + descent))));
+        c.gtk_text_view_set_pixels_below_lines(ui.cast(*c.GtkTextView, view), gap);
+        self.ascent_px = ascent;
+        self.line_px = ascent + descent + @as(f64, @floatFromInt(gap));
+    }
+
+    /// The editor's font at the current size
+    fn fontDescription(self: *const InlineTextEditor) ?*c.PangoFontDescription {
+        const desc = c.pango_font_description_new();
+        c.pango_font_description_set_family(desc, self.style.family.ptr);
+        c.pango_font_description_set_weight(desc, if (self.style.bold) c.PANGO_WEIGHT_BOLD else c.PANGO_WEIGHT_NORMAL);
+        c.pango_font_description_set_style(desc, if (self.style.italic) c.PANGO_STYLE_ITALIC else c.PANGO_STYLE_NORMAL);
+        c.pango_font_description_set_absolute_size(desc, self.font_px * c.PANGO_SCALE);
+        return desc;
+    }
+
+    /// Size of the typed text in CSS px: its widest line, and its lines at MuPDF's spacing.
+    fn textSize(self: *const InlineTextEditor) struct { w: f64, h: f64 } {
+        const view = self.view orelse return .{ .w = 0.0, .h = 0.0 };
+        if (self.font_px <= 0.0) return .{ .w = 0.0, .h = 0.0 };
+        const buf = c.gtk_text_view_get_buffer(ui.cast(*c.GtkTextView, view));
+        var start: c.GtkTextIter = undefined;
+        var end: c.GtkTextIter = undefined;
+        c.gtk_text_buffer_get_bounds(buf, &start, &end);
+        const text = c.gtk_text_buffer_get_text(buf, &start, &end, 0);
+        defer c.g_free(text);
+
+        const pl = c.pango_layout_new(c.gtk_widget_get_pango_context(view));
+        defer c.g_object_unref(pl);
+        const desc = self.fontDescription();
+        defer c.pango_font_description_free(desc);
+        c.pango_layout_set_font_description(pl, desc);
+        c.pango_layout_set_text(pl, text, -1);
+        var w: c_int = 0;
+        var h: c_int = 0;
+        c.pango_layout_get_pixel_size(pl, &w, &h);
+        const lines: f64 = @floatFromInt(@max(1, c.pango_layout_get_line_count(pl)));
+        return .{ .w = @floatFromInt(w), .h = lines * self.line_px };
+    }
+
+    fn onBufferChanged(_: *c.GtkTextBuffer, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *InlineTextEditor = ui.cast(*InlineTextEditor, userdata orelse return);
+        if (self.canvas) |canvas| c.tpz_canvas_queue_draw(canvas);
+    }
+
+    fn onKeyPressed(
+        _: *c.GtkEventControllerKey,
+        keyval: c.guint,
+        _: c.guint,
+        state: c.GdkModifierType,
+        userdata: ?*anyopaque,
+    ) callconv(.c) c.gboolean {
+        const self: *InlineTextEditor = ui.cast(*InlineTextEditor, userdata orelse return 0);
+        const enter = keyval == keymap.Key.Return or keyval == c.GDK_KEY_KP_Enter;
+        if (keyval == keymap.Key.Escape or (enter and (state & keymap.Mod.CONTROL) != 0)) {
+            if (self.on_finish) |f| f(self.owner);
+            return 1;
+        }
+        return 0;
+    }
+
+    fn unrefIdle(data: ?*anyopaque) callconv(.c) void {
+        c.g_object_unref(data);
+    }
+};
+
+fn toByte(v: f32) u8 {
+    return @intFromFloat(@round(std.math.clamp(v, 0.0, 1.0) * 255.0));
+}
