@@ -173,6 +173,14 @@ static void zpdf_canvas_size_allocate(GtkWidget *widget, int width, int height, 
         self->cb.on_resize(self->userdata, width, height);
     }
     update_adjustments(self);
+
+    for (GtkWidget *child = gtk_widget_get_first_child(widget);
+         child != NULL;
+         child = gtk_widget_get_next_sibling(child)) {
+        if (GTK_IS_POPOVER(child)) {
+            gtk_popover_present(GTK_POPOVER(child));
+        }
+    }
 }
 
 static void zpdf_canvas_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
@@ -235,6 +243,12 @@ static void zpdf_canvas_set_property(GObject *object, guint prop_id, const GValu
 
 static void zpdf_canvas_dispose(GObject *object) {
     ZpdfCanvas *self = ZPDF_CANVAS(object);
+    GtkWidget *child = gtk_widget_get_first_child(GTK_WIDGET(self));
+    while (child) {
+        GtkWidget *next = gtk_widget_get_next_sibling(child);
+        gtk_widget_unparent(child);
+        child = next;
+    }
     set_adjustment(self, &self->hadjustment, &self->hadj_handler, NULL);
     set_adjustment(self, &self->vadjustment, &self->vadj_handler, NULL);
     if (self->watched_surface) {
@@ -739,6 +753,16 @@ void *zpdf_primary_menu_button_new(
     static const char *const action_names[] = {
         "open",
         "print",
+        "search",
+        "copy",
+        "clear-selection",
+        "open-context-link",
+        "copy-context-link",
+        "zoom-in",
+        "zoom-out",
+        "fit-width",
+        "fit-page",
+        "zoom-reset",
         "dual-page",
         "dark-mode",
         "rotate-cw",
@@ -816,6 +840,75 @@ void zpdf_show_about_dialog(void *parent_widget) {
     adw_about_dialog_set_copyright(about, "© 2026 Trapezist contributors");
 
     adw_dialog_present(dialog, GTK_WIDGET(parent_widget));
+}
+
+static void on_context_popover_closed(GtkPopover *popover, gpointer user_data) {
+    (void)user_data;
+    gtk_widget_unparent(GTK_WIDGET(popover));
+}
+
+void zpdf_show_context_menu(
+    void *canvas_widget,
+    double x,
+    double y,
+    int has_selection,
+    int has_external_link
+) {
+    if (!canvas_widget) return;
+
+    GMenu *root = g_menu_new();
+
+    if (has_selection) {
+        GMenu *sel_sec = g_menu_new();
+        g_menu_append(sel_sec, "_Copy", "win.copy");
+        g_menu_append(sel_sec, "Clear Selection", "win.clear-selection");
+        g_menu_append_section(root, NULL, G_MENU_MODEL(sel_sec));
+        g_object_unref(sel_sec);
+    }
+
+    if (has_external_link) {
+        GMenu *link_sec = g_menu_new();
+        g_menu_append(link_sec, "Open _Link", "win.open-context-link");
+        g_menu_append(link_sec, "Copy Link _Address", "win.copy-context-link");
+        g_menu_append_section(root, NULL, G_MENU_MODEL(link_sec));
+        g_object_unref(link_sec);
+    }
+
+    GMenu *zoom_sec = g_menu_new();
+    g_menu_append(zoom_sec, "Zoom _In", "win.zoom-in");
+    g_menu_append(zoom_sec, "Zoom _Out", "win.zoom-out");
+    g_menu_append(zoom_sec, "Fit _Width", "win.fit-width");
+    g_menu_append(zoom_sec, "Fit _Page", "win.fit-page");
+    g_menu_append(zoom_sec, "Actual Size (100%)", "win.zoom-reset");
+    g_menu_append_section(root, NULL, G_MENU_MODEL(zoom_sec));
+    g_object_unref(zoom_sec);
+
+    GMenu *view_sec = g_menu_new();
+    g_menu_append(view_sec, "Rotate _Clockwise", "win.rotate-cw");
+    g_menu_append(view_sec, "Rotate Counter-Clockwise", "win.rotate-ccw");
+    g_menu_append(view_sec, "_Dual-Page View", "win.dual-page");
+    g_menu_append(view_sec, "Dark _Reading Mode", "win.dark-mode");
+    g_menu_append_section(root, NULL, G_MENU_MODEL(view_sec));
+    g_object_unref(view_sec);
+
+    GMenu *doc_sec = g_menu_new();
+    g_menu_append(doc_sec, "_Find…", "win.search");
+    g_menu_append(doc_sec, "_Print…", "win.print");
+    g_menu_append_section(root, NULL, G_MENU_MODEL(doc_sec));
+    g_object_unref(doc_sec);
+
+    GtkWidget *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(root));
+    g_object_unref(root);
+
+    gtk_widget_set_parent(popover, GTK_WIDGET(canvas_widget));
+    gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
+    gtk_popover_set_position(GTK_POPOVER(popover), GTK_POS_BOTTOM);
+    gtk_widget_set_halign(popover, GTK_ALIGN_START);
+
+    GdkRectangle rect = { (int)x, (int)y, 1, 1 };
+    gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
+    g_signal_connect(popover, "closed", G_CALLBACK(on_context_popover_closed), NULL);
+    gtk_popover_popup(GTK_POPOVER(popover));
 }
 
 typedef struct IdleOnceData {

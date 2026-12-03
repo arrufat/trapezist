@@ -90,6 +90,7 @@ pub const ViewerWindow = struct {
     sel_dragging: bool = false,
     sel_start_vx: f64 = 0.0,
     sel_start_vy: f64 = 0.0,
+    context_link_uri: ?[:0]u8 = null,
     completed_scratch: std.ArrayList(CompletedRender) = .empty,
 
     surface_scale: f64 = 1.0,
@@ -485,6 +486,10 @@ pub const ViewerWindow = struct {
         if (self.current_password) |pw| {
             self.allocator.free(pw);
             self.current_password = null;
+        }
+        if (self.context_link_uri) |uri| {
+            self.allocator.free(uri);
+            self.context_link_uri = null;
         }
         self.clearSelection();
         self.clearSearch();
@@ -1115,6 +1120,32 @@ pub const ViewerWindow = struct {
             self.executeAction(.open_file);
         } else if (std.mem.eql(u8, name, "print")) {
             self.executeAction(.print_document);
+        } else if (std.mem.eql(u8, name, "search")) {
+            self.executeAction(.open_search);
+        } else if (std.mem.eql(u8, name, "copy")) {
+            self.executeAction(.copy_selection);
+        } else if (std.mem.eql(u8, name, "clear-selection")) {
+            self.clearSelection();
+            c.zpdf_canvas_queue_draw(self.canvas);
+        } else if (std.mem.eql(u8, name, "open-context-link")) {
+            if (self.context_link_uri) |uri| {
+                c.zpdf_launch_uri(cast(*c.GtkWindow, self.window), uri.ptr);
+            }
+        } else if (std.mem.eql(u8, name, "copy-context-link")) {
+            if (self.context_link_uri) |uri| {
+                c.zpdf_clipboard_set_text(self.canvas, uri.ptr);
+                self.showToast("Link copied to clipboard");
+            }
+        } else if (std.mem.eql(u8, name, "zoom-in")) {
+            self.executeAction(.zoom_in);
+        } else if (std.mem.eql(u8, name, "zoom-out")) {
+            self.executeAction(.zoom_out);
+        } else if (std.mem.eql(u8, name, "fit-width")) {
+            self.executeAction(.zoom_fit_width);
+        } else if (std.mem.eql(u8, name, "fit-page")) {
+            self.executeAction(.zoom_fit_page);
+        } else if (std.mem.eql(u8, name, "zoom-reset")) {
+            self.executeAction(.zoom_reset);
         } else if (std.mem.eql(u8, name, "dual-page")) {
             self.executeAction(.toggle_dual_page);
         } else if (std.mem.eql(u8, name, "dark-mode")) {
@@ -1281,6 +1312,33 @@ pub const ViewerWindow = struct {
         }
         if (button == 9) {
             self.executeAction(.history_forward);
+            return;
+        }
+        if (button == 3) {
+            if (self.context_link_uri) |old| {
+                self.allocator.free(old);
+                self.context_link_uri = null;
+            }
+            var has_ext_link: c_int = 0;
+            if (self.linkAtViewport(x, y)) |lnk| {
+                switch (lnk.target) {
+                    .external => |uri| {
+                        if (self.allocator.allocSentinel(u8, uri.len, 0)) |dup| {
+                            @memcpy(dup, uri);
+                            self.context_link_uri = dup;
+                            has_ext_link = 1;
+                        } else |_| {}
+                    },
+                    .internal => {},
+                }
+            }
+            c.zpdf_show_context_menu(
+                self.canvas,
+                x,
+                y,
+                if (self.sel_rects.len > 0) 1 else 0,
+                has_ext_link,
+            );
             return;
         }
         if (button != 1) return;

@@ -125,6 +125,15 @@ void *zpdf_primary_menu_button_new(
 );
 void zpdf_show_about_dialog(void *parent_widget);
 
+/* Right-click context menu anchored at (x, y) on canvas */
+void zpdf_show_context_menu(
+    void *canvas_widget,
+    double x,
+    double y,
+    int has_selection,
+    int has_external_link
+);
+
 /* One-shot GLib main-loop wakeup */
 void zpdf_idle_add_once(void (*fn)(void *userdata), void *userdata);
 
