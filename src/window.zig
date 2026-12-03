@@ -89,6 +89,15 @@ const EDIT_MERGE_US = 2_000_000;
 /// (Sans, Serif, Mono). It draws any other font name in Helvetica.
 const FONT_NAMES = [_][]const u8{ "Helv", "TiRo", "Cour" };
 
+/// A round button floating over the page, styled in app.zig
+fn floatingButton(icon: [*:0]const u8, tip: [*:0]const u8) *c.GtkWidget {
+    const btn = c.gtk_button_new_from_icon_name(icon);
+    c.gtk_widget_set_tooltip_text(btn, tip);
+    c.gtk_widget_add_css_class(btn, "circular");
+    c.gtk_widget_add_css_class(btn, "tpz-floating");
+    return btn;
+}
+
 fn fontFamilyIndex(font_name: *const [16]u8) usize {
     const name = std.mem.sliceTo(font_name, 0);
     for (FONT_NAMES, 0..) |n, i| if (std.mem.eql(u8, n, name)) return i;
@@ -181,6 +190,11 @@ pub const ViewerWindow = struct {
     page_entry: *c.GtkEntry,
     page_total_label: *c.GtkLabel,
     zoom_button: *c.GtkButton,
+    /// Zoom buttons and annotation toolbar over the page, hidden with the header. They fade
+    /// in when the pointer comes near and out once it leaves
+    floating: *c.GtkWidget,
+    floating_shown: bool = true,
+    floating_hide_timer: c.guint = 0,
     search_bar: *c.GtkSearchBar,
     search_entry: *c.GtkSearchEntry,
     search_label: *c.GtkLabel,
@@ -284,11 +298,7 @@ pub const ViewerWindow = struct {
         const window_title: *c.AdwWindowTitle = cast(*c.AdwWindowTitle, c.adw_window_title_new("Trapezist", ""));
         c.adw_header_bar_set_title_widget(header_bar, cast(*c.GtkWidget, window_title));
 
-        // Left header controls: Open + Sidebar toggle
-        const open_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("document-open-symbolic");
-        c.gtk_widget_set_tooltip_text(open_btn, "Open PDF (Ctrl+O)");
-        c.adw_header_bar_pack_start(header_bar, open_btn);
-
+        // Left header controls: Sidebar toggle (Open is in the main menu)
         const sidebar_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("sidebar-show-symbolic");
         c.gtk_widget_set_tooltip_text(sidebar_btn, "Toggle Sidebar (Ctrl+B / Tab)");
         c.adw_header_bar_pack_start(header_bar, sidebar_btn);
@@ -306,7 +316,7 @@ pub const ViewerWindow = struct {
         c.gtk_box_append(page_box, cast(*c.GtkWidget, page_total_label));
         c.adw_header_bar_pack_start(header_bar, cast(*c.GtkWidget, page_box));
 
-        // Right header controls: Primary Menu (rightmost per GNOME HIG), Search, Dark Mode, Zoom
+        // Right header controls: Primary Menu (rightmost per GNOME HIG), Search, Dark Mode
         const menu_btn = menus.primaryMenuButton(win, ViewerWindow, self, onMenuAction);
         c.adw_header_bar_pack_end(header_bar, menu_btn);
 
@@ -314,33 +324,9 @@ pub const ViewerWindow = struct {
         c.gtk_widget_set_tooltip_text(search_btn, "Search Document (/ or Ctrl+F)");
         c.adw_header_bar_pack_end(header_bar, search_btn);
 
-        const annot_toggle_w: *c.GtkWidget = c.gtk_toggle_button_new();
-        c.gtk_button_set_icon_name(cast(*c.GtkButton, annot_toggle_w), "document-edit-symbolic");
-        c.gtk_widget_set_tooltip_text(annot_toggle_w, "Annotate PDF (e)");
-        c.adw_header_bar_pack_end(header_bar, annot_toggle_w);
-        const annot_toggle_btn: *c.GtkToggleButton = cast(*c.GtkToggleButton, annot_toggle_w);
-
         const dark_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("weather-clear-night-symbolic");
         c.gtk_widget_set_tooltip_text(dark_btn, "Toggle Dark Reading Mode (i)");
         c.adw_header_bar_pack_end(header_bar, dark_btn);
-
-        const zoom_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0));
-        c.gtk_widget_add_css_class(cast(*c.GtkWidget, zoom_box), "linked");
-
-        const zoom_out_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("zoom-out-symbolic");
-        c.gtk_widget_set_tooltip_text(zoom_out_btn, "Zoom Out (-)");
-
-        const zoom_btn_w: *c.GtkWidget = c.gtk_button_new_with_label("Fit Width");
-        c.gtk_widget_set_tooltip_text(zoom_btn_w, "Cycle Fit Width / Fit Page / 100% (s / a / 0)");
-        const zoom_button: *c.GtkButton = cast(*c.GtkButton, zoom_btn_w);
-
-        const zoom_in_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("zoom-in-symbolic");
-        c.gtk_widget_set_tooltip_text(zoom_in_btn, "Zoom In (+)");
-
-        c.gtk_box_append(zoom_box, zoom_out_btn);
-        c.gtk_box_append(zoom_box, zoom_btn_w);
-        c.gtk_box_append(zoom_box, zoom_in_btn);
-        c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, zoom_box));
 
         c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
 
@@ -376,20 +362,35 @@ pub const ViewerWindow = struct {
         // Narrow windows drop the controls the menu and keys also offer, so everything fits
         // down to Adwaita's 360px minimum
         dialogs.setupAdaptiveLayout(win, split_view, &.{
-            // The docked sidebar (260px at least) plus the full header (about 615px)
-            .{ .max_width_sp = 900.0 },
-            .{ .max_width_sp = 660.0, .hide = &.{ cast(*c.GtkWidget, zoom_box), dark_btn } },
-            .{
-                .max_width_sp = 500.0,
-                .hide = &.{cast(*c.GtkWidget, page_box)},
-                .shrink = &.{.{ cast(*c.GtkWidget, search_entry), 120 }},
-            },
+            // The docked sidebar (260px at least) plus the full header (about 370px)
+            .{ .max_width_sp = 680.0 },
+            .{ .max_width_sp = 500.0, .hide = &.{ cast(*c.GtkWidget, page_box), dark_btn }, .shrink = &.{.{ cast(*c.GtkWidget, search_entry), 120 }} },
         });
 
-        // Collapsible Annotation Toolbar (hidden by default)
+        // Floating controls over the page, bottom right: zoom buttons above the Annotate
+        // button, whose tools slide out to its left
+        const zoom_col: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 8));
+        c.gtk_widget_set_halign(cast(*c.GtkWidget, zoom_col), c.GTK_ALIGN_END);
+        const zoom_btn_w = floatingButton("zoom-fit-best-symbolic", "Fit Page (s / a / 0)");
+        const zoom_button: *c.GtkButton = cast(*c.GtkButton, zoom_btn_w);
+        const zoom_in_btn = floatingButton("zoom-in-symbolic", "Zoom In (+)");
+        const zoom_out_btn = floatingButton("zoom-out-symbolic", "Zoom Out (-)");
+        c.gtk_box_append(zoom_col, zoom_btn_w);
+        c.gtk_box_append(zoom_col, zoom_in_btn);
+        c.gtk_box_append(zoom_col, zoom_out_btn);
+
         const annot_bar = try AnnotBar.create(&onAnnotBarEvent, self);
         errdefer annot_bar.destroy();
-        c.adw_toolbar_view_add_top_bar(toolbar_view, annot_bar.widget());
+        const annot_toggle_btn = annot_bar.toggle;
+
+        const floating: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12));
+        c.gtk_widget_set_halign(cast(*c.GtkWidget, floating), c.GTK_ALIGN_END);
+        c.gtk_widget_set_valign(cast(*c.GtkWidget, floating), c.GTK_ALIGN_END);
+        c.gtk_widget_set_margin_start(cast(*c.GtkWidget, floating), 18);
+        c.gtk_widget_set_margin_end(cast(*c.GtkWidget, floating), 18);
+        c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, floating), 18);
+        c.gtk_box_append(floating, cast(*c.GtkWidget, zoom_col));
+        c.gtk_box_append(floating, annot_bar.widget());
 
         // Main stack: empty status page vs viewer canvas
         const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
@@ -418,7 +419,13 @@ pub const ViewerWindow = struct {
         c.gtk_scrolled_window_set_policy(scrolled, c.GTK_POLICY_AUTOMATIC, c.GTK_POLICY_AUTOMATIC);
         c.gtk_scrolled_window_set_kinetic_scrolling(scrolled, 1);
         c.gtk_scrolled_window_set_child(scrolled, canvas);
-        _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, scrolled), "viewer");
+        const viewer_overlay: *c.GtkOverlay = cast(*c.GtkOverlay, c.gtk_overlay_new());
+        c.gtk_overlay_set_child(viewer_overlay, cast(*c.GtkWidget, scrolled));
+        c.gtk_overlay_add_overlay(viewer_overlay, cast(*c.GtkWidget, floating));
+        c.gtk_widget_add_css_class(cast(*c.GtkWidget, floating), "tpz-autohide");
+        const overlay_motion: *c.GtkEventController = c.gtk_event_controller_motion_new().?;
+        c.gtk_widget_add_controller(cast(*c.GtkWidget, viewer_overlay), overlay_motion);
+        _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, viewer_overlay), "viewer");
 
         c.gtk_stack_set_visible_child_name(stack, "empty");
 
@@ -440,6 +447,7 @@ pub const ViewerWindow = struct {
             .page_entry = page_entry,
             .page_total_label = page_total_label,
             .zoom_button = zoom_button,
+            .floating = cast(*c.GtkWidget, floating),
             .search_bar = search_bar,
             .search_entry = search_entry,
             .search_label = search_label,
@@ -453,7 +461,6 @@ pub const ViewerWindow = struct {
         };
 
         // Wire button signals
-        connect(open_btn, "clicked", actionSignal(.open_file), self);
         connect(empty_open_btn, "clicked", actionSignal(.open_file), self);
         connect(sidebar_btn, "clicked", actionSignal(.toggle_sidebar), self);
         connect(zoom_in_btn, "clicked", actionSignal(.zoom_in), self);
@@ -469,6 +476,8 @@ pub const ViewerWindow = struct {
         connect(search_next_btn, "clicked", actionSignal(.search_next), self);
         connect(page_entry, "activate", &onPageEntryActivate, self);
         connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
+        connect(overlay_motion, "motion", &onOverlayMotion, self);
+        connect(overlay_motion, "leave", &onOverlayLeave, self);
         connect(win, "close-request", &onWindowCloseRequest, self);
         connect(win, "destroy", &onWindowDestroy, self);
 
@@ -619,6 +628,9 @@ pub const ViewerWindow = struct {
             self.showToast("Reloaded document");
         } else {
             Canvas.setScroll(self.canvas, 0.0, 0.0);
+            // Show the floating controls for a moment, so a new document shows where they are
+            self.showFloating();
+            self.hideFloatingLater(2000);
         }
 
         self.last_reported_page = std.math.maxInt(usize);
@@ -726,6 +738,7 @@ pub const ViewerWindow = struct {
         if (!self.chrome_visible) {
             self.chrome_visible = true;
             c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, 1);
+            c.gtk_widget_set_visible(self.floating, 1);
         }
     }
 
@@ -738,9 +751,9 @@ pub const ViewerWindow = struct {
         }
     }
 
-    /// Relabel the zoom button once the current layout pass is over: fitted zoom changes
-    /// while the window resizes, and a new label resizes the header bar, which GTK must not
-    /// be asked to do in the middle of allocating the window.
+    /// Retitle the zoom button once the current layout pass is over: fitted zoom changes
+    /// while the window resizes, and GTK must not be asked to change widgets in the middle of
+    /// allocating the window.
     fn updateZoomLabel(self: *ViewerWindow) void {
         if (self.zoom_label_idle == 0) self.zoom_label_idle = c.g_idle_add(&onZoomLabelIdle, self);
     }
@@ -748,17 +761,18 @@ pub const ViewerWindow = struct {
     fn onZoomLabelIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return c.G_SOURCE_REMOVE);
         self.zoom_label_idle = 0;
-        var buf: [32]u8 = undefined;
+        var buf: [96]u8 = undefined;
         const pct: u32 = @intFromFloat(@round(self.layout.zoom * 100.0));
-        const label_z = switch (self.layout.zoom_mode) {
-            .fit_width => std.mem.printSentinel(&buf, "Fit W ({d}%)", .{pct}, 0) catch "Fit W",
-            .fit_page => std.mem.printSentinel(&buf, "Fit P ({d}%)", .{pct}, 0) catch "Fit P",
-            .manual => std.mem.printSentinel(&buf, "{d}%", .{pct}, 0) catch "100%",
+        // The button cycles Fit Width, Fit Page, 100%: name the zoom now and the next one,
+        // whose icon it shows
+        const now, const next, const icon = switch (self.layout.zoom_mode) {
+            .fit_width => .{ "Fit Width", "Fit Page", "zoom-fit-best-symbolic" },
+            .fit_page => .{ "Fit Page", "100%", "zoom-original-symbolic" },
+            .manual => .{ "Zoom", "Fit Width", "zoom-fit-best-symbolic" },
         };
-        const current = c.gtk_button_get_label(self.zoom_button);
-        if (current == null or !std.mem.eql(u8, std.mem.span(current), label_z)) {
-            c.gtk_button_set_label(self.zoom_button, label_z.ptr);
-        }
+        const tip_z = std.mem.printSentinel(&buf, "{s} {d}% — click for {s} (s / a / 0)", .{ now, pct, next }, 0) catch return c.G_SOURCE_REMOVE;
+        c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, self.zoom_button), tip_z.ptr);
+        c.gtk_button_set_icon_name(self.zoom_button, icon);
         return c.G_SOURCE_REMOVE;
     }
 
@@ -1560,6 +1574,7 @@ pub const ViewerWindow = struct {
             .toggle_chrome => {
                 self.chrome_visible = !self.chrome_visible;
                 c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, if (self.chrome_visible) 1 else 0);
+                c.gtk_widget_set_visible(self.floating, @intFromBool(self.chrome_visible));
             },
             .toggle_sidebar => {
                 // notify::show-sidebar forwards visibility to the sidebar
@@ -2124,9 +2139,71 @@ pub const ViewerWindow = struct {
             return;
         }
         self.annot_bar.setRevealed(active);
-        if (!active) {
+        if (active) {
+            self.showFloating();
+        } else {
             self.setAnnotTool(.select);
+            self.hideFloatingLater(FLOATING_HIDE_MS);
         }
+    }
+
+    /// How long the floating controls stay after the pointer moves away from them
+    const FLOATING_HIDE_MS = 1000;
+    /// How close the pointer must come to the floating controls to show them
+    const FLOATING_REACH = 80.0;
+
+    fn showFloating(self: *ViewerWindow) void {
+        if (self.floating_hide_timer != 0) _ = c.g_source_remove(self.floating_hide_timer);
+        self.floating_hide_timer = 0;
+        if (self.floating_shown) return;
+        self.floating_shown = true;
+        c.gtk_widget_remove_css_class(self.floating, "tpz-hidden");
+        c.gtk_widget_set_can_target(self.floating, 1);
+    }
+
+    fn hideFloatingLater(self: *ViewerWindow, delay_ms: c.guint) void {
+        if (self.floating_hide_timer != 0) _ = c.g_source_remove(self.floating_hide_timer);
+        self.floating_hide_timer = c.g_timeout_add(delay_ms, &onFloatingHideTimeout, self);
+    }
+
+    /// The controls stay while they're in use: annotating, or keyboard focus among them
+    fn floatingInUse(self: *ViewerWindow) bool {
+        if (c.gtk_toggle_button_get_active(self.annot_toggle_btn) != 0) return true;
+        const focused = c.gtk_root_get_focus(cast(*c.GtkRoot, self.window)) orelse return false;
+        return c.gtk_widget_is_ancestor(focused, self.floating) != 0;
+    }
+
+    fn onFloatingHideTimeout(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return c.G_SOURCE_REMOVE);
+        self.floating_hide_timer = 0;
+        if (self.floating_shown and !self.floatingInUse()) {
+            self.floating_shown = false;
+            c.gtk_widget_add_css_class(self.floating, "tpz-hidden");
+            // Clicks reach the page beneath while hidden
+            c.gtk_widget_set_can_target(self.floating, 0);
+        }
+        return c.G_SOURCE_REMOVE;
+    }
+
+    fn onOverlayMotion(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        const overlay = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, ctrl));
+        var bounds: c.graphene_rect_t = undefined;
+        if (c.gtk_widget_compute_bounds(self.floating, overlay, &bounds) == 0) return;
+        const near = x >= bounds.origin.x - FLOATING_REACH and
+            x <= bounds.origin.x + bounds.size.width + FLOATING_REACH and
+            y >= bounds.origin.y - FLOATING_REACH and
+            y <= bounds.origin.y + bounds.size.height + FLOATING_REACH;
+        if (near) {
+            self.showFloating();
+        } else if (self.floating_shown and self.floating_hide_timer == 0) {
+            self.hideFloatingLater(FLOATING_HIDE_MS);
+        }
+    }
+
+    fn onOverlayLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        if (self.floating_shown) self.hideFloatingLater(FLOATING_HIDE_MS);
     }
 
     fn onAnnotBarEvent(userdata: ?*anyopaque, event: AnnotBarEvent) void {
@@ -2909,6 +2986,8 @@ pub const ViewerWindow = struct {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         if (self.zoom_label_idle != 0) _ = c.g_source_remove(self.zoom_label_idle);
         self.zoom_label_idle = 0;
+        if (self.floating_hide_timer != 0) _ = c.g_source_remove(self.floating_hide_timer);
+        self.floating_hide_timer = 0;
         if (self.pending_pw_path) |p| {
             self.allocator.free(p);
             self.pending_pw_path = null;

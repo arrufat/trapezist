@@ -1,4 +1,4 @@
-//! The collapsible annotation toolbar: tools, colour, font, stroke width, undo, redo, save.
+//! The annotation toolbar floating over the page, which slides out of its Annotate button: tools, colour, font, stroke width, undo, redo, save.
 
 const std = @import("std");
 const c = @import("c");
@@ -21,7 +21,11 @@ pub const Event = union(enum) {
 };
 
 pub const AnnotBar = struct {
+    /// The pill holding the tools and the Annotate button
+    root: *c.GtkWidget,
     revealer: *c.GtkWidget,
+    /// Shows and hides the tools; the window listens to it
+    toggle: *c.GtkToggleButton,
     tools: *c.AdwToggleGroup,
     color_btn: *c.GtkWidget,
     font_box: *c.GtkWidget,
@@ -48,14 +52,11 @@ pub const AnnotBar = struct {
         const self = try std.heap.c_allocator.create(AnnotBar);
 
         const revealer = c.gtk_revealer_new();
-        c.gtk_revealer_set_transition_type(ui.cast(*c.GtkRevealer, revealer), c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN);
+        c.gtk_revealer_set_transition_type(ui.cast(*c.GtkRevealer, revealer), c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_LEFT);
 
         const box_w = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 8);
         const box = ui.cast(*c.GtkBox, box_w);
         c.gtk_widget_add_css_class(box_w, "toolbar");
-        c.gtk_widget_set_halign(box_w, c.GTK_ALIGN_CENTER);
-        c.gtk_widget_set_margin_top(box_w, 2);
-        c.gtk_widget_set_margin_bottom(box_w, 4);
 
         const tools = ui.cast(*c.AdwToggleGroup, c.adw_toggle_group_new());
         for (tool_specs) |spec| {
@@ -117,8 +118,24 @@ pub const AnnotBar = struct {
         c.gtk_scrolled_window_set_child(sw, box_w);
         c.gtk_revealer_set_child(ui.cast(*c.GtkRevealer, revealer), scroller);
 
+        const toggle = c.gtk_toggle_button_new();
+        c.gtk_widget_add_css_class(toggle, "circular");
+        c.gtk_widget_add_css_class(toggle, "flat");
+        c.gtk_widget_set_valign(toggle, c.GTK_ALIGN_CENTER);
+
+        // A round button alone, a pill once the tools slide out to its left
+        const root = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+        c.gtk_widget_add_css_class(root, "tpz-floating");
+        c.gtk_widget_add_css_class(root, "tpz-pill");
+        c.gtk_widget_set_overflow(root, c.GTK_OVERFLOW_HIDDEN);
+        c.gtk_widget_set_halign(root, c.GTK_ALIGN_END);
+        c.gtk_box_append(ui.cast(*c.GtkBox, root), revealer);
+        c.gtk_box_append(ui.cast(*c.GtkBox, root), toggle);
+
         self.* = .{
+            .root = root,
             .revealer = revealer,
+            .toggle = ui.cast(*c.GtkToggleButton, toggle),
             .tools = tools,
             .color_btn = color_btn,
             .font_box = font_box,
@@ -133,6 +150,7 @@ pub const AnnotBar = struct {
             .userdata = userdata,
         };
         self.showOptions(.select);
+        self.setRevealed(false);
 
         ui.connect(tools, "notify::active", &onToolNotify, self);
         ui.connect(color_btn, "notify::rgba", &onColorNotify, self);
@@ -157,11 +175,14 @@ pub const AnnotBar = struct {
     }
 
     pub fn widget(self: *const AnnotBar) *c.GtkWidget {
-        return self.revealer;
+        return self.root;
     }
 
     pub fn setRevealed(self: *AnnotBar, revealed: bool) void {
         c.gtk_revealer_set_reveal_child(ui.cast(*c.GtkRevealer, self.revealer), @intFromBool(revealed));
+        const btn = ui.cast(*c.GtkWidget, self.toggle);
+        c.gtk_button_set_icon_name(ui.cast(*c.GtkButton, btn), if (revealed) "window-close-symbolic" else "document-edit-symbolic");
+        c.gtk_widget_set_tooltip_text(btn, if (revealed) "Stop Annotating (e)" else "Annotate PDF (e)");
     }
 
     pub fn setTool(self: *AnnotBar, tool: Tool) void {

@@ -42,6 +42,30 @@ pub const App = struct {
             c.gtk_icon_theme_add_search_path(theme, "zig-out/share/icons");
         }
         c.gtk_window_set_default_icon_name("io.arrufat.trapezist");
+        loadStyle();
+    }
+
+    /// Controls floating over the page: raised like popovers, so they read over any page
+    fn loadStyle() void {
+        const display = c.gdk_display_get_default() orelse return;
+        const css = c.gtk_css_provider_new().?;
+        c.gtk_css_provider_load_from_string(css,
+            \\.tpz-floating {
+            \\  background-color: @popover_bg_color;
+            \\  color: @popover_fg_color;
+            \\  box-shadow: 0 1px 4px 1px alpha(black, 0.12), 0 2px 12px 2px alpha(black, 0.08);
+            \\}
+            \\button.tpz-floating { min-width: 38px; min-height: 38px; }
+            \\button.tpz-floating:hover { background-image: image(alpha(currentColor, 0.07)); }
+            \\button.tpz-floating:active { background-image: image(alpha(currentColor, 0.16)); }
+            \\.tpz-floating.tpz-pill { border-radius: 999px; }
+            \\.tpz-pill > button { min-width: 38px; min-height: 38px; }
+            \\.tpz-pill .toolbar { padding: 0 4px; }
+            \\.tpz-autohide { transition: opacity 200ms ease-out; }
+            \\.tpz-autohide.tpz-hidden { opacity: 0; }
+        );
+        c.gtk_style_context_add_provider_for_display(display, ui.cast(*c.GtkStyleProvider, css), c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        c.g_object_unref(css);
     }
 
     fn onActivate(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
