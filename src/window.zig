@@ -459,6 +459,7 @@ pub const ViewerWindow = struct {
             .history = JumpHistory.init(allocator),
             .search = Search.init(allocator),
         };
+        self.layout.fit_width_padding = 0;
 
         // Wire button signals
         connect(empty_open_btn, "clicked", actionSignal(.open_file), self);

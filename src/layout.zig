@@ -10,6 +10,8 @@ pub const PAGE_GAP: f64 = 12.0;
 pub const OUTER_PADDING: f64 = 20.0;
 
 pub const ZoomMode = enum {
+    /// Fit the width, but fit the whole page when the pages are landscape, so a slide never
+    /// runs off the bottom of the window
     fit_width,
     fit_page,
     manual,
@@ -190,6 +192,8 @@ pub const DocumentLayout = struct {
     rotation_deg: i32 = 0,
     viewport_width: f64 = 800.0,
     viewport_height: f64 = 600.0,
+    /// Space left and right of the pages at Fit Width; 0 puts them edge to edge
+    fit_width_padding: f64 = OUTER_PADDING,
 
     total_width: f64 = 0.0,
     total_height: f64 = 0.0,
@@ -324,18 +328,21 @@ pub const DocumentLayout = struct {
             if (h > max_h_css) max_h_css = h;
         }
 
-        const avail_w = @max(64.0, self.viewport_width - 2.0 * OUTER_PADDING);
+        const side_pad = if (self.zoom_mode == .fit_width) self.fit_width_padding else OUTER_PADDING;
+        const avail_w = @max(64.0, self.viewport_width - 2.0 * side_pad);
         const avail_h = @max(64.0, self.viewport_height - 2.0 * OUTER_PADDING);
         const is_dual = (self.layout_mode == .dual and self.page_sizes_pt.len >= 2);
         const fit_row_w_css = if (is_dual) max_w_css * 2.0 + PAGE_GAP else max_w_css;
 
+        const zw = avail_w / fit_row_w_css;
+        const zh = avail_h / max_h_css;
         switch (self.zoom_mode) {
             .fit_width => {
-                self.zoom = std.math.clamp(avail_w / fit_row_w_css, MIN_ZOOM, MAX_ZOOM);
+                // Landscape by the largest page, like Papers' automatic zoom
+                const landscape = max_h_css < max_w_css;
+                self.zoom = std.math.clamp(if (landscape) @min(zw, zh) else zw, MIN_ZOOM, MAX_ZOOM);
             },
             .fit_page => {
-                const zw = avail_w / fit_row_w_css;
-                const zh = avail_h / max_h_css;
                 self.zoom = std.math.clamp(@min(zw, zh), MIN_ZOOM, MAX_ZOOM);
             },
             .manual => {
@@ -345,7 +352,8 @@ pub const DocumentLayout = struct {
 
         const px_per_pt = self.zoom * PT_TO_CSS_PX;
         const max_row_w = if (is_dual) (max_w_css * self.zoom * 2.0 + PAGE_GAP) else (max_w_css * self.zoom);
-        const canvas_w = @max(self.viewport_width, max_row_w + 2.0 * OUTER_PADDING);
+        // Rounded, so a row that fits exactly doesn't scroll sideways by a rounding error
+        const canvas_w = @max(self.viewport_width, @round(max_row_w + 2.0 * side_pad));
 
         var y: f64 = OUTER_PADDING;
         const step: usize = if (is_dual) 2 else 1;
@@ -359,12 +367,13 @@ pub const DocumentLayout = struct {
                 const sz_r = self.rotatedSizePt(self.page_sizes_pt[i + 1]);
                 const wr = @ceil(@as(f64, sz_r.width) * px_per_pt);
                 const hr = @ceil(@as(f64, sz_r.height) * px_per_pt);
-                const start_x = @floor((canvas_w - (wl + PAGE_GAP + wr)) * 0.5);
+                // Rounded-up widths can overshoot an edge-to-edge row by under a pixel
+                const start_x = @max(0.0, @floor((canvas_w - (wl + PAGE_GAP + wr)) * 0.5));
                 self.page_rects[i] = .{ .x = start_x, .y = @floor(y), .width = wl, .height = hl };
                 self.page_rects[i + 1] = .{ .x = start_x + wl + PAGE_GAP, .y = @floor(y), .width = wr, .height = hr };
                 y += @max(hl, hr) + PAGE_GAP;
             } else {
-                const start_x = @floor((canvas_w - wl) * 0.5);
+                const start_x = @max(0.0, @floor((canvas_w - wl) * 0.5));
                 self.page_rects[i] = .{ .x = start_x, .y = @floor(y), .width = wl, .height = hl };
                 y += hl + PAGE_GAP;
             }
@@ -570,6 +579,42 @@ test "fit_width and manual zoom layout" {
     try std.testing.expectApproxEqAbs(@as(f64, 1.0), layout.zoom, 1e-6);
     try std.testing.expectApproxEqAbs(@as(f64, 816.0), layout.page_rects[0].width, 1.0);
     try std.testing.expectApproxEqAbs(@as(f64, 1056.0), layout.page_rects[0].height, 1.0);
+}
+
+test "fit_width fits the whole page when pages are landscape" {
+    var layout = DocumentLayout.init(std.testing.allocator);
+    defer layout.deinit();
+
+    // 16:9 slides, 960x540 css px at 100%, in a tall window
+    const pages = [_]PageSizePt{ .{ .width = 720, .height = 405 }, .{ .width = 720, .height = 405 } };
+    layout.setViewport(1000, 500);
+    try layout.setPages(&pages);
+
+    // Width would allow (1000 - 40) / 960 = 1.0, but height allows only (500 - 40) / 540
+    try std.testing.expectApproxEqAbs(@as(f64, 460.0 / 540.0), layout.zoom, 1e-6);
+
+    // Turned to portrait, the same pages fit the width again: (1000 - 40) / 540
+    layout.rotateBy(90);
+    try std.testing.expectApproxEqAbs(@as(f64, 960.0 / 540.0), layout.zoom, 1e-6);
+}
+
+test "fit_width without padding puts pages edge to edge" {
+    var layout = DocumentLayout.init(std.testing.allocator);
+    defer layout.deinit();
+    layout.fit_width_padding = 0;
+
+    const pages = [_]PageSizePt{ .{ .width = 612, .height = 792 }, .{ .width = 612, .height = 792 } };
+    layout.setViewport(1000, 800);
+    try layout.setPages(&pages);
+
+    try std.testing.expectApproxEqAbs(@as(f64, 1000.0 / 816.0), layout.zoom, 1e-6);
+    try std.testing.expectEqual(@as(f64, 0.0), layout.page_rects[0].x);
+    try std.testing.expectApproxEqAbs(@as(f64, 1000.0), layout.page_rects[0].width, 1.0);
+    try std.testing.expectEqual(@as(f64, 1000.0), layout.total_width);
+
+    // Other zooms keep their padding
+    layout.setManualZoom(0.5);
+    try std.testing.expect(layout.page_rects[0].x >= OUTER_PADDING);
 }
 
 test "visibleRange binary search and prefetch" {
