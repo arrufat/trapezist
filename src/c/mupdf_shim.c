@@ -463,7 +463,7 @@ int tpz_render_display_list_tile(
         pix = fz_new_pixmap_with_bbox(ctx->fz, fz_device_rgb(ctx->fz), tile_bbox, NULL, 1);
         fz_clear_pixmap_with_value(ctx->fz, pix, 255);
 
-        fz_rect scissor = fz_transform_rect(fz_rect_from_irect(tile_bbox), fz_invert_matrix(ctm));
+        fz_rect scissor = fz_rect_from_irect(tile_bbox);
         dev = fz_new_draw_device(ctx->fz, fz_identity, pix);
         fz_run_display_list(ctx->fz, dl, dev, ctm, scissor, NULL);
         fz_close_device(ctx->fz, dev);

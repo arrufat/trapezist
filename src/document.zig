@@ -1032,10 +1032,19 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         try std.testing.expect(pix.width > 0 and pix.height > 0);
 
         // Verify high-zoom tiled rendering allocates only a 512x512 tile at 1200% scale
-        const tile = doc.renderPageTile(doc.root_ctx, 0, 12.0, 0, false, 512, 512, 512, 512).?;
+        // and actually rasterizes non-white content (FreeText at x=72..280, y=100..130 -> 864..3360, 1200..1560)
+        const tile = doc.renderPageTile(doc.root_ctx, 0, 12.0, 0, false, 1024, 1024, 512, 512).?;
         defer tile.deinit();
         try std.testing.expectEqual(@as(i32, 512), tile.width);
         try std.testing.expectEqual(@as(i32, 512), tile.height);
+        var non_white_pixels: usize = 0;
+        var idx: usize = 0;
+        while (idx + 3 < tile.len) : (idx += 4) {
+            if (tile.samples[idx] < 250 or tile.samples[idx + 1] < 250 or tile.samples[idx + 2] < 250) {
+                non_white_pixels += 1;
+            }
+        }
+        try std.testing.expect(non_white_pixels > 100);
 
         // Save to destination PDF
         try doc.save(dst_path, false, &err_buf);
