@@ -45,6 +45,14 @@ pub const PageLink = struct {
     }
 };
 
+pub const SearchMatch = struct {
+    page_index: usize,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+};
+
 const DisplayListEntry = struct {
     page_index: usize,
     dl: *mc.ZpdfDisplayList,
@@ -249,6 +257,37 @@ pub const Document = struct {
         };
         self.page_links[page_index] = owned;
         return owned;
+    }
+
+    /// Search every page in the document for `needle_z` (case-insensitive via MuPDF).
+    /// Caller owns the returned slice and must free it with `allocator.free`.
+    pub fn searchAll(self: *Document, allocator: Allocator, needle_z: [:0]const u8) ![]SearchMatch {
+        if (needle_z.len == 0) return &.{};
+
+        var matches: std.ArrayList(SearchMatch) = .empty;
+        errdefer matches.deinit(allocator);
+
+        for (0..self.page_sizes.len) |page_idx| {
+            var c_rects: mc.ZpdfRectList = .{};
+            if (mc.zpdf_doc_search_page(self.root_ctx, self.doc, @intCast(page_idx), needle_z.ptr, &c_rects) != 0) {
+                continue;
+            }
+            defer mc.zpdf_rects_free(&c_rects);
+
+            if (c_rects.count == 0 or c_rects.items == null) continue;
+            for (0..c_rects.count) |i| {
+                const r = c_rects.items[i];
+                try matches.append(allocator, .{
+                    .page_index = page_idx,
+                    .x0 = r.x0,
+                    .y0 = r.y0,
+                    .x1 = r.x1,
+                    .y1 = r.y1,
+                });
+            }
+        }
+
+        return matches.toOwnedSlice(allocator);
     }
 
     pub fn pageCount(self: *const Document) usize {

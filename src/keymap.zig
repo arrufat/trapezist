@@ -13,11 +13,13 @@ pub const Key = struct {
     pub const Page_Up: u32 = 0xff55;
     pub const Page_Down: u32 = 0xff56;
     pub const End: u32 = 0xff57;
+    pub const F3: u32 = 0xffc0;
     pub const F11: u32 = 0xffc8;
 
     pub const space: u32 = 0x0020;
     pub const plus: u32 = 0x002b;
     pub const minus: u32 = 0x002d;
+    pub const slash: u32 = 0x002f;
     pub const @"0": u32 = 0x0030;
     pub const equal: u32 = 0x003d;
     pub const bracketleft: u32 = 0x005b;
@@ -27,6 +29,7 @@ pub const Key = struct {
     pub const KP_0: u32 = 0xffb0;
 
     pub const G: u32 = 0x0047;
+    pub const N: u32 = 0x004e;
     pub const a: u32 = 0x0061;
     pub const b: u32 = 0x0062;
     pub const d: u32 = 0x0064;
@@ -72,6 +75,9 @@ pub const Action = enum {
     zoom_fit_width,
     zoom_fit_page,
     open_file,
+    open_search,
+    search_next,
+    search_prev,
     focus_page_entry,
     toggle_fullscreen,
     toggle_chrome,
@@ -99,6 +105,9 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
     if (ctrl) {
         return switch (keyval) {
             Key.o => .open_file,
+            Key.f => .open_search,
+            Key.g => if (shift) .search_prev else .search_next,
+            Key.G => .search_prev,
             Key.l => .focus_page_entry,
             Key.h => .toggle_chrome,
             Key.b => .toggle_sidebar,
@@ -121,7 +130,10 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
         Key.b, Key.Page_Up => .page_up,
         Key.space => if (shift) .page_up else .page_down,
         Key.n => .next_page,
+        Key.N => .search_prev,
         Key.p => .prev_page,
+        Key.slash => .open_search,
+        Key.F3 => if (shift) .search_prev else .search_next,
         Key.g, Key.Home => .first_page,
         Key.G, Key.End => .last_page,
         Key.plus, Key.equal, Key.KP_Add => .zoom_in,

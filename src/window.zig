@@ -5,6 +5,7 @@ const c = @import("c");
 
 const Document = @import("document.zig").Document;
 const PageLink = @import("document.zig").PageLink;
+const SearchMatch = @import("document.zig").SearchMatch;
 const Layout = @import("layout.zig");
 const DocumentLayout = Layout.DocumentLayout;
 const ZoomMode = Layout.ZoomMode;
@@ -63,6 +64,9 @@ pub const ViewerWindow = struct {
     page_entry: *c.GtkEntry,
     page_total_label: *c.GtkLabel,
     zoom_button: *c.GtkButton,
+    search_bar: *c.GtkSearchBar,
+    search_entry: *c.GtkSearchEntry,
+    search_label: *c.GtkLabel,
     sidebar: *Sidebar,
 
     doc: ?*Document = null,
@@ -70,6 +74,8 @@ pub const ViewerWindow = struct {
     layout: DocumentLayout,
     cache: TextureCache,
     history: JumpHistory,
+    search_matches: []SearchMatch = &.{},
+    current_match: ?usize = null,
     completed_scratch: std.ArrayList(CompletedRender) = .empty,
 
     surface_scale: f64 = 1.0,
@@ -134,10 +140,14 @@ pub const ViewerWindow = struct {
         c.gtk_box_append(page_box, cast(*c.GtkWidget, page_total_label));
         c.adw_header_bar_pack_start(header_bar, cast(*c.GtkWidget, page_box));
 
-        // Right header controls: Zoom -, Zoom label (cycles Fit Width / Fit Page / 100%), Zoom +, Fullscreen
+        // Right header controls: Search, Zoom -, Zoom label, Zoom +, Fullscreen
         const fs_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("view-fullscreen-symbolic");
         c.gtk_widget_set_tooltip_text(fs_btn, "Fullscreen (F11)");
         c.adw_header_bar_pack_end(header_bar, fs_btn);
+
+        const search_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("system-search-symbolic");
+        c.gtk_widget_set_tooltip_text(search_btn, "Search Document (/ or Ctrl+F)");
+        c.adw_header_bar_pack_end(header_bar, search_btn);
 
         const zoom_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0));
         c.gtk_widget_add_css_class(cast(*c.GtkWidget, zoom_box), "linked");
@@ -158,6 +168,35 @@ pub const ViewerWindow = struct {
         c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, zoom_box));
 
         c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
+
+        // Search bar (hidden by default; toggled via / or Ctrl+F)
+        const search_bar: *c.GtkSearchBar = cast(*c.GtkSearchBar, c.gtk_search_bar_new());
+        c.gtk_search_bar_set_show_close_button(search_bar, 1);
+
+        const search_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6));
+        const search_entry: *c.GtkSearchEntry = cast(*c.GtkSearchEntry, c.gtk_search_entry_new());
+        c.gtk_widget_set_size_request(cast(*c.GtkWidget, search_entry), 280, -1);
+
+        const search_label: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
+        c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_label), "dim-label");
+        c.gtk_widget_set_size_request(cast(*c.GtkWidget, search_label), 72, -1);
+
+        const nav_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0));
+        c.gtk_widget_add_css_class(cast(*c.GtkWidget, nav_box), "linked");
+        const search_prev_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("go-up-symbolic");
+        c.gtk_widget_set_tooltip_text(search_prev_btn, "Previous Match (Shift+Enter / N)");
+        const search_next_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("go-down-symbolic");
+        c.gtk_widget_set_tooltip_text(search_next_btn, "Next Match (Enter / n)");
+        c.gtk_box_append(nav_box, search_prev_btn);
+        c.gtk_box_append(nav_box, search_next_btn);
+
+        c.gtk_box_append(search_box, cast(*c.GtkWidget, search_entry));
+        c.gtk_box_append(search_box, cast(*c.GtkWidget, search_label));
+        c.gtk_box_append(search_box, cast(*c.GtkWidget, nav_box));
+
+        c.gtk_search_bar_set_child(search_bar, cast(*c.GtkWidget, search_box));
+        c.gtk_search_bar_connect_entry(search_bar, cast(*c.GtkEditable, search_entry));
+        c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, search_bar));
 
         // Main stack: empty status page vs viewer canvas
         const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
@@ -211,6 +250,9 @@ pub const ViewerWindow = struct {
             .page_entry = page_entry,
             .page_total_label = page_total_label,
             .zoom_button = zoom_button,
+            .search_bar = search_bar,
+            .search_entry = search_entry,
+            .search_label = search_label,
             .sidebar = sidebar,
             .layout = DocumentLayout.init(allocator),
             .cache = TextureCache.init(allocator, DEFAULT_CACHE_BYTES),
@@ -225,6 +267,12 @@ pub const ViewerWindow = struct {
         connect(zoom_out_btn, "clicked", &onZoomOutClicked, self);
         connect(zoom_button, "clicked", &onZoomCycleClicked, self);
         connect(fs_btn, "clicked", &onFullscreenClicked, self);
+        connect(search_btn, "clicked", &onSearchBtnClicked, self);
+        connect(search_entry, "search-changed", &onSearchChanged, self);
+        connect(search_entry, "activate", &onSearchNextClicked, self);
+        connect(search_entry, "stop-search", &onSearchStop, self);
+        connect(search_prev_btn, "clicked", &onSearchPrevClicked, self);
+        connect(search_next_btn, "clicked", &onSearchNextClicked, self);
         connect(page_entry, "activate", &onPageEntryActivate, self);
         connect(win, "destroy", &onWindowDestroy, self);
 
@@ -338,6 +386,7 @@ pub const ViewerWindow = struct {
     }
 
     fn closeDocument(self: *ViewerWindow) void {
+        self.clearSearch();
         self.sidebar.clear();
         self.history.clear();
         if (self.hovering_link) {
@@ -484,6 +533,84 @@ pub const ViewerWindow = struct {
         return null;
     }
 
+    fn clearSearch(self: *ViewerWindow) void {
+        if (self.search_matches.len > 0) {
+            self.allocator.free(self.search_matches);
+            self.search_matches = &.{};
+        }
+        self.current_match = null;
+        c.gtk_label_set_text(self.search_label, "");
+    }
+
+    fn updateSearchLabel(self: *ViewerWindow) void {
+        if (self.search_matches.len == 0) {
+            const q = std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry)));
+            c.gtk_label_set_text(self.search_label, if (q.len > 0) "No matches" else "");
+            return;
+        }
+        var buf: [32]u8 = undefined;
+        const idx = (self.current_match orelse 0) + 1;
+        const txt = bufPrintZ(&buf, "{d} / {d}", .{ idx, self.search_matches.len }) catch "";
+        c.gtk_label_set_text(self.search_label, txt.ptr);
+    }
+
+    fn performSearch(self: *ViewerWindow, query_z: [:0]const u8) void {
+        self.clearSearch();
+        const doc = self.doc orelse return;
+        if (query_z.len == 0) {
+            c.zpdf_canvas_queue_draw(self.canvas);
+            return;
+        }
+
+        const matches = doc.searchAll(self.allocator, query_z) catch return;
+        self.search_matches = matches;
+        if (matches.len > 0) {
+            // Jump to the first match on or after the current page
+            var sx: f64 = 0.0;
+            var sy: f64 = 0.0;
+            c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+            const cur_page = self.layout.currentPage(sy, self.layout.viewport_height);
+
+            var first_idx: usize = 0;
+            for (matches, 0..) |m, i| {
+                if (m.page_index >= cur_page) {
+                    first_idx = i;
+                    break;
+                }
+            }
+            self.selectSearchMatch(first_idx);
+        } else {
+            self.updateSearchLabel();
+            c.zpdf_canvas_queue_draw(self.canvas);
+        }
+    }
+
+    fn selectSearchMatch(self: *ViewerWindow, idx: usize) void {
+        if (self.search_matches.len == 0) return;
+        const target_idx = idx % self.search_matches.len;
+        self.current_match = target_idx;
+        const m = self.search_matches[target_idx];
+        // Center the match vertically in the viewport
+        const y_top = self.layout.pagePointScrollY(m.page_index, m.y0);
+        const scroll_y = @max(0.0, y_top - self.layout.viewport_height * 0.35);
+        var sx: f64 = 0.0;
+        var sy: f64 = 0.0;
+        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+        self.history.push(.{ .scroll_x = sx, .scroll_y = sy });
+        c.zpdf_canvas_set_scroll(self.canvas, sx, scroll_y);
+        self.updateSearchLabel();
+        self.scheduleVisibleRenders();
+        c.zpdf_canvas_queue_draw(self.canvas);
+    }
+
+    fn stepSearchMatch(self: *ViewerWindow, delta: isize) void {
+        if (self.search_matches.len == 0) return;
+        const n: isize = @intCast(self.search_matches.len);
+        const cur: isize = @intCast(self.current_match orelse 0);
+        const next: usize = @intCast(@mod(cur + delta, n));
+        self.selectSearchMatch(next);
+    }
+
     fn executeAction(self: *ViewerWindow, action: keymap.Action) void {
         const vw = self.layout.viewport_width;
         const vh = self.layout.viewport_height;
@@ -499,6 +626,10 @@ pub const ViewerWindow = struct {
             .page_down => c.zpdf_canvas_scroll_by(self.canvas, 0.0, vh * 0.92),
             .page_up => c.zpdf_canvas_scroll_by(self.canvas, 0.0, -vh * 0.92),
             .next_page => {
+                if (self.search_matches.len > 0) {
+                    self.stepSearchMatch(1);
+                    return;
+                }
                 var sx: f64 = 0;
                 var sy: f64 = 0;
                 c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
@@ -522,6 +653,17 @@ pub const ViewerWindow = struct {
             .zoom_fit_width => self.applyZoom(.fit_width, self.layout.zoom, vw * 0.5, vh * 0.5),
             .zoom_fit_page => self.applyZoom(.fit_page, self.layout.zoom, vw * 0.5, vh * 0.5),
             .open_file => self.showOpenDialog(),
+            .open_search => {
+                if (!self.chrome_visible) {
+                    self.chrome_visible = true;
+                    c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, 1);
+                }
+                c.gtk_search_bar_set_search_mode(self.search_bar, 1);
+                _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.search_entry));
+                c.gtk_editable_select_region(cast(*c.GtkEditable, self.search_entry), 0, -1);
+            },
+            .search_next => self.stepSearchMatch(1),
+            .search_prev => self.stepSearchMatch(-1),
             .focus_page_entry => {
                 if (!self.chrome_visible) {
                     self.chrome_visible = true;
@@ -625,6 +767,23 @@ pub const ViewerWindow = struct {
             } else if (self.cache.getBestFallback(p, s_key)) |fb| {
                 c.zpdf_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
             }
+
+            // Draw search match highlights on this page
+            if (self.search_matches.len > 0) {
+                const px_per_pt = self.layout.zoom * Layout.PT_TO_CSS_PX;
+                for (self.search_matches, 0..) |m, idx| {
+                    if (m.page_index != p) continue;
+                    const hx: f32 = rx + @as(f32, @floatCast(@as(f64, m.x0) * px_per_pt));
+                    const hy: f32 = ry + @as(f32, @floatCast(@as(f64, m.y0) * px_per_pt));
+                    const hw: f32 = @floatCast(@as(f64, @max(2.0, m.x1 - m.x0)) * px_per_pt);
+                    const hh: f32 = @floatCast(@as(f64, @max(2.0, m.y1 - m.y0)) * px_per_pt);
+                    if (self.current_match != null and self.current_match.? == idx) {
+                        c.zpdf_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 1.0, 0.48, 0.0, 0.55);
+                    } else {
+                        c.zpdf_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 1.0, 0.85, 0.0, 0.35);
+                    }
+                }
+            }
         }
     }
 
@@ -723,6 +882,43 @@ pub const ViewerWindow = struct {
         self.executeAction(.toggle_fullscreen);
     }
 
+    fn onSearchBtnClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const active = c.gtk_search_bar_get_search_mode(self.search_bar) != 0;
+        if (active) {
+            c.gtk_search_bar_set_search_mode(self.search_bar, 0);
+            self.clearSearch();
+            c.zpdf_canvas_queue_draw(self.canvas);
+            _ = c.gtk_widget_grab_focus(self.canvas);
+        } else {
+            self.executeAction(.open_search);
+        }
+    }
+
+    fn onSearchChanged(entry: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const txt_ptr = c.gtk_editable_get_text(cast(*c.GtkEditable, entry));
+        self.performSearch(std.mem.span(txt_ptr));
+    }
+
+    fn onSearchNextClicked(_: *anyopaque, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.stepSearchMatch(1);
+    }
+
+    fn onSearchPrevClicked(_: *anyopaque, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.stepSearchMatch(-1);
+    }
+
+    fn onSearchStop(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        c.gtk_search_bar_set_search_mode(self.search_bar, 0);
+        self.clearSearch();
+        c.zpdf_canvas_queue_draw(self.canvas);
+        _ = c.gtk_widget_grab_focus(self.canvas);
+    }
+
     fn onPageEntryActivate(entry: *c.GtkEntry, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
         if (self.updating_page_entry) return;
@@ -747,15 +943,34 @@ pub const ViewerWindow = struct {
     ) callconv(.c) c.gboolean {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return 0));
 
-        // If page_entry is focused, Escape returns focus to canvas; otherwise let entry handle typing
+        // If page_entry or search_entry is focused, handle Escape/Enter specially and let text input pass through
         const focused = c.gtk_window_get_focus(cast(*c.GtkWindow, self.window));
         if (focused != null and c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.page_entry)) != 0) {
             if (keyval == keymap.Key.Escape) {
                 _ = c.gtk_widget_grab_focus(self.canvas);
                 return 1;
             }
-            // Still allow Ctrl+shortcuts while in entry
             if ((state & keymap.Mod.CONTROL) == 0) return 0;
+        }
+        if (focused != null and c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.search_entry)) != 0) {
+            if (keyval == keymap.Key.Escape) {
+                c.gtk_search_bar_set_search_mode(self.search_bar, 0);
+                self.clearSearch();
+                c.zpdf_canvas_queue_draw(self.canvas);
+                _ = c.gtk_widget_grab_focus(self.canvas);
+                return 1;
+            }
+            if (keyval == keymap.Key.Return and (state & keymap.Mod.SHIFT) != 0) {
+                self.stepSearchMatch(-1);
+                return 1;
+            }
+            if ((state & keymap.Mod.CONTROL) == 0) return 0;
+        }
+        if (keyval == keymap.Key.Escape and c.gtk_search_bar_get_search_mode(self.search_bar) != 0) {
+            c.gtk_search_bar_set_search_mode(self.search_bar, 0);
+            self.clearSearch();
+            c.zpdf_canvas_queue_draw(self.canvas);
+            return 1;
         }
 
         const action = keymap.mapKey(keyval, state);

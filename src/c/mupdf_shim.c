@@ -545,3 +545,65 @@ void zpdf_links_free(ZpdfLinkList *list) {
     list->items = NULL;
     list->count = 0;
 }
+
+/* ---- Full-Text Search ---- */
+
+int zpdf_doc_search_page(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    const char *needle,
+    ZpdfRectList *out
+) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !needle || !needle[0] || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    if (page_num < 0 || page_num >= doc->page_count) return 0;
+
+    fz_stext_page *stext = NULL;
+    ZpdfRect *rects = NULL;
+    int hit_count = 0;
+    int status = 0;
+
+    const int max_hits = 512;
+    fz_quad *quads = (fz_quad *)malloc((size_t)max_hits * sizeof(fz_quad));
+    if (!quads) return -1;
+
+    pthread_mutex_lock(&doc->doc_mutex);
+    fz_var(stext);
+    fz_try(ctx->fz) {
+        stext = fz_new_stext_page_from_page_number(ctx->fz, doc->doc, page_num, NULL);
+        hit_count = fz_search_stext_page(ctx->fz, stext, needle, NULL, quads, max_hits);
+    } fz_always(ctx->fz) {
+        if (stext) fz_drop_stext_page(ctx->fz, stext);
+    } fz_catch(ctx->fz) {
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+
+    if (status == 0 && hit_count > 0) {
+        rects = (ZpdfRect *)malloc((size_t)hit_count * sizeof(ZpdfRect));
+        if (!rects) {
+            free(quads);
+            return -1;
+        }
+        for (int i = 0; i < hit_count; i++) {
+            fz_rect r = fz_rect_from_quad(quads[i]);
+            rects[i].x0 = r.x0;
+            rects[i].y0 = r.y0;
+            rects[i].x1 = r.x1;
+            rects[i].y1 = r.y1;
+        }
+        out->items = rects;
+        out->count = (size_t)hit_count;
+    }
+
+    free(quads);
+    return status;
+}
+
+void zpdf_rects_free(ZpdfRectList *list) {
+    if (!list) return;
+    free(list->items);
+    list->items = NULL;
+    list->count = 0;
+}

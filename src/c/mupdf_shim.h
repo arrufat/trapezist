@@ -100,6 +100,28 @@ typedef struct ZpdfLinkList {
 int zpdf_doc_load_page_links(ZpdfContext *ctx, ZpdfDoc *doc, int page_num, ZpdfLinkList *out);
 void zpdf_links_free(ZpdfLinkList *list);
 
+/* Full-text search & highlight rectangles (PDF points) */
+typedef struct ZpdfRect {
+    float x0;
+    float y0;
+    float x1;
+    float y1;
+} ZpdfRect;
+
+typedef struct ZpdfRectList {
+    ZpdfRect *items;
+    size_t count;
+} ZpdfRectList;
+
+int zpdf_doc_search_page(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    const char *needle,
+    ZpdfRectList *out
+);
+void zpdf_rects_free(ZpdfRectList *list);
+
 #ifdef __cplusplus
 }
 #endif
