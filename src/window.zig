@@ -316,6 +316,8 @@ pub const ViewerWindow = struct {
         c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, page_entry), "Jump to page (Ctrl+L)");
         const page_total_label: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new("/ 0"));
         c.gtk_widget_add_css_class(cast(*c.GtkWidget, page_total_label), "dim-label");
+        // "(364 of 1200)" grows as you read on: let it shorten instead of widening the header
+        c.gtk_label_set_ellipsize(page_total_label, c.PANGO_ELLIPSIZE_END);
         c.gtk_box_append(page_box, cast(*c.GtkWidget, page_entry));
         c.gtk_box_append(page_box, cast(*c.GtkWidget, page_total_label));
         c.adw_header_bar_pack_start(header_bar, cast(*c.GtkWidget, page_box));
@@ -340,7 +342,10 @@ pub const ViewerWindow = struct {
 
         const search_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6));
         const search_entry: *c.GtkSearchEntry = cast(*c.GtkSearchEntry, c.gtk_search_entry_new());
-        c.gtk_widget_set_size_request(cast(*c.GtkWidget, search_entry), 280, -1);
+        // Wide when there's room, narrow rather than widening the window: a hidden search bar
+        // still counts towards its minimum width
+        c.gtk_editable_set_width_chars(cast(*c.GtkEditable, search_entry), 10);
+        c.gtk_editable_set_max_width_chars(cast(*c.GtkEditable, search_entry), 32);
 
         const search_label: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
         c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_label), "dim-label");
@@ -368,7 +373,7 @@ pub const ViewerWindow = struct {
         dialogs.setupAdaptiveLayout(win, split_view, &.{
             // The docked sidebar (260px at least) plus the full header (about 370px)
             .{ .max_width_sp = 680.0 },
-            .{ .max_width_sp = 500.0, .hide = &.{ cast(*c.GtkWidget, page_box), dark_btn }, .shrink = &.{.{ cast(*c.GtkWidget, search_entry), 120 }} },
+            .{ .max_width_sp = 500.0, .hide = &.{ cast(*c.GtkWidget, page_box), dark_btn } },
         });
 
         // Floating controls over the page, bottom right: zoom buttons above the Annotate
