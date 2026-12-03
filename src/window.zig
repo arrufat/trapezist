@@ -1175,10 +1175,10 @@ pub const ViewerWindow = struct {
         };
         const ctrl = (state & keymap.Mod.CONTROL) != 0;
         const alt = (state & keymap.Mod.ALT) != 0;
-        // As in Inkscape: arrows move 1 pt, or a screen pixel with Alt, and Shift (or Ctrl)
-        // makes that 10x. Other Ctrl and Alt shortcuts (undo...) pass through.
-        const unit: f32 = if (alt) @floatCast(1.0 / (self.layout.zoom * Layout.PT_TO_CSS_PX)) else 1.0;
-        const step: f32 = unit * @as(f32, if (ctrl or (state & keymap.Mod.SHIFT) != 0) 10.0 else 1.0);
+        // Arrows move 1 pt, or a screen pixel with Ctrl or Alt (as Alt does in Inkscape),
+        // and Shift makes that 10x. Other Ctrl and Alt shortcuts (undo...) pass through.
+        const unit: f32 = if (ctrl or alt) @floatCast(1.0 / (self.layout.zoom * Layout.PT_TO_CSS_PX)) else 1.0;
+        const step: f32 = unit * @as(f32, if ((state & keymap.Mod.SHIFT) != 0) 10.0 else 1.0);
         const arrow = switch (keyval) {
             keymap.Key.Left, keymap.Key.Right, keymap.Key.Up, keymap.Key.Down => true,
             else => false,
