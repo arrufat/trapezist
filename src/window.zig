@@ -1,0 +1,793 @@
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const c = @import("c");
+
+const Document = @import("document.zig").Document;
+const Layout = @import("layout.zig");
+const DocumentLayout = Layout.DocumentLayout;
+const ZoomMode = Layout.ZoomMode;
+const PageCache = @import("cache.zig").PageCache;
+const Renderer = @import("renderer.zig").Renderer;
+const CompletedRender = @import("renderer.zig").CompletedRender;
+const keymap = @import("keymap.zig");
+
+const DEFAULT_CACHE_BYTES: usize = 256 * 1024 * 1024;
+const PREFETCH_PAGES: usize = 2;
+const SCROLL_STEP_PX: f64 = 72.0;
+const ZOOM_STEP_FACTOR: f64 = 1.15;
+
+fn textureRelease(tex: *anyopaque) void {
+    c.zpdf_texture_unref(tex);
+}
+
+const TextureCache = PageCache(*anyopaque, textureRelease);
+
+fn cast(comptime T: type, ptr: anytype) T {
+    return @ptrCast(@alignCast(ptr));
+}
+
+fn bufPrintZ(buf: []u8, comptime fmt: []const u8, args: anytype) ![:0]u8 {
+    const s = try std.fmt.bufPrint(buf[0 .. buf.len - 1], fmt, args);
+    buf[s.len] = 0;
+    return buf[0..s.len :0];
+}
+
+fn connect(obj: anytype, signal: [*:0]const u8, cb: anytype, data: ?*anyopaque) void {
+    _ = c.g_signal_connect_data(
+        @ptrCast(@alignCast(obj)),
+        signal,
+        @ptrCast(@alignCast(cb)),
+        data,
+        null,
+        0,
+    );
+}
+
+pub const ViewerWindow = struct {
+    allocator: Allocator,
+    io: Io,
+
+    window: *c.AdwApplicationWindow,
+    toast_overlay: *c.AdwToastOverlay,
+    split_view: *c.AdwOverlaySplitView,
+    toolbar_view: *c.AdwToolbarView,
+    header_bar: *c.AdwHeaderBar,
+    window_title: *c.AdwWindowTitle,
+    stack: *c.GtkStack,
+    scrolled: *c.GtkScrolledWindow,
+    canvas: *c.GtkWidget,
+    page_entry: *c.GtkEntry,
+    page_total_label: *c.GtkLabel,
+    zoom_button: *c.GtkButton,
+
+    doc: ?*Document = null,
+    renderer: ?*Renderer = null,
+    layout: DocumentLayout,
+    cache: TextureCache,
+    completed_scratch: std.ArrayList(CompletedRender) = .empty,
+
+    surface_scale: f64 = 1.0,
+    is_fullscreen: bool = false,
+    chrome_visible: bool = true,
+    updating_page_entry: bool = false,
+    last_reported_page: usize = std.math.maxInt(usize),
+
+    // Gesture & pointer tracking
+    pointer_x: f64 = 0.0,
+    pointer_y: f64 = 0.0,
+    pinch_start_zoom: f64 = 1.0,
+    drag_start_scroll_x: f64 = 0.0,
+    drag_start_scroll_y: f64 = 0.0,
+
+    pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*ViewerWindow {
+        const self = try allocator.create(ViewerWindow);
+        errdefer allocator.destroy(self);
+
+        const win_widget = c.adw_application_window_new(cast(*c.GtkApplication, app));
+        const win: *c.AdwApplicationWindow = cast(*c.AdwApplicationWindow, win_widget);
+        c.gtk_window_set_default_size(cast(*c.GtkWindow, win), 1100, 820);
+        c.gtk_window_set_title(cast(*c.GtkWindow, win), "zpdf");
+
+        const toast_overlay: *c.AdwToastOverlay = cast(*c.AdwToastOverlay, c.adw_toast_overlay_new());
+        const split_view: *c.AdwOverlaySplitView = cast(*c.AdwOverlaySplitView, c.adw_overlay_split_view_new());
+        c.adw_overlay_split_view_set_show_sidebar(split_view, 0);
+        c.adw_overlay_split_view_set_collapsed(split_view, 1);
+
+        // Sidebar placeholder (Phase 2: TOC & Thumbnails)
+        const sidebar_status: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
+        c.adw_status_page_set_title(sidebar_status, "Outline & Pages");
+        c.adw_status_page_set_description(sidebar_status, "Table of contents and thumbnails coming in Phase 2.");
+        c.adw_status_page_set_icon_name(sidebar_status, "view-list-symbolic");
+        c.adw_overlay_split_view_set_sidebar(split_view, cast(*c.GtkWidget, sidebar_status));
+
+        // Toolbar view + toggleable headerbar
+        const toolbar_view: *c.AdwToolbarView = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
+        c.adw_toolbar_view_set_top_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
+        const header_bar: *c.AdwHeaderBar = cast(*c.AdwHeaderBar, c.adw_header_bar_new());
+        const window_title: *c.AdwWindowTitle = cast(*c.AdwWindowTitle, c.adw_window_title_new("zpdf", ""));
+        c.adw_header_bar_set_title_widget(header_bar, cast(*c.GtkWidget, window_title));
+
+        // Left header controls: Open + Sidebar toggle
+        const open_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("document-open-symbolic");
+        c.gtk_widget_set_tooltip_text(open_btn, "Open PDF (Ctrl+O)");
+        c.adw_header_bar_pack_start(header_bar, open_btn);
+
+        const sidebar_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("sidebar-show-symbolic");
+        c.gtk_widget_set_tooltip_text(sidebar_btn, "Toggle Sidebar (Ctrl+B / Tab)");
+        c.adw_header_bar_pack_start(header_bar, sidebar_btn);
+
+        // Page indicator: [ entry ] / N
+        const page_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 4));
+        const page_entry: *c.GtkEntry = cast(*c.GtkEntry, c.gtk_entry_new());
+        c.gtk_editable_set_width_chars(cast(*c.GtkEditable, page_entry), 4);
+        c.gtk_editable_set_max_width_chars(cast(*c.GtkEditable, page_entry), 5);
+        c.gtk_editable_set_alignment(cast(*c.GtkEditable, page_entry), 0.5);
+        c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, page_entry), "Jump to page (Ctrl+L)");
+        const page_total_label: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new("/ 0"));
+        c.gtk_widget_add_css_class(cast(*c.GtkWidget, page_total_label), "dim-label");
+        c.gtk_box_append(page_box, cast(*c.GtkWidget, page_entry));
+        c.gtk_box_append(page_box, cast(*c.GtkWidget, page_total_label));
+        c.adw_header_bar_pack_start(header_bar, cast(*c.GtkWidget, page_box));
+
+        // Right header controls: Zoom -, Zoom label (cycles Fit Width / Fit Page / 100%), Zoom +, Fullscreen
+        const fs_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("view-fullscreen-symbolic");
+        c.gtk_widget_set_tooltip_text(fs_btn, "Fullscreen (F11)");
+        c.adw_header_bar_pack_end(header_bar, fs_btn);
+
+        const zoom_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0));
+        c.gtk_widget_add_css_class(cast(*c.GtkWidget, zoom_box), "linked");
+
+        const zoom_out_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("zoom-out-symbolic");
+        c.gtk_widget_set_tooltip_text(zoom_out_btn, "Zoom Out (-)");
+
+        const zoom_btn_w: *c.GtkWidget = c.gtk_button_new_with_label("Fit Width");
+        c.gtk_widget_set_tooltip_text(zoom_btn_w, "Cycle Fit Width / Fit Page / 100% (s / a / 0)");
+        const zoom_button: *c.GtkButton = cast(*c.GtkButton, zoom_btn_w);
+
+        const zoom_in_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("zoom-in-symbolic");
+        c.gtk_widget_set_tooltip_text(zoom_in_btn, "Zoom In (+)");
+
+        c.gtk_box_append(zoom_box, zoom_out_btn);
+        c.gtk_box_append(zoom_box, zoom_btn_w);
+        c.gtk_box_append(zoom_box, zoom_in_btn);
+        c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, zoom_box));
+
+        c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
+
+        // Main stack: empty status page vs viewer canvas
+        const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
+
+        const empty_page: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
+        c.adw_status_page_set_title(empty_page, "Open a PDF Document");
+        c.adw_status_page_set_description(empty_page, "Drop a PDF file here, press Ctrl+O, or pass a file path on the command line.");
+        c.adw_status_page_set_icon_name(empty_page, "application-pdf-symbolic");
+        const empty_open_btn: *c.GtkWidget = c.gtk_button_new_with_label("Open PDF…");
+        c.gtk_widget_add_css_class(empty_open_btn, "pill");
+        c.gtk_widget_add_css_class(empty_open_btn, "suggested-action");
+        c.gtk_widget_set_halign(empty_open_btn, c.GTK_ALIGN_CENTER);
+        c.adw_status_page_set_child(empty_page, empty_open_btn);
+        _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, empty_page), "empty");
+
+        // Custom GPU-accelerated GtkScrollable canvas
+        const cb: c.ZpdfCanvasCallbacks = .{
+            .on_snapshot = onCanvasSnapshot,
+            .on_resize = onCanvasResize,
+            .on_scroll = onCanvasScroll,
+            .on_scale_changed = onCanvasScaleChanged,
+        };
+        const canvas_ptr = c.zpdf_canvas_new(&cb, self) orelse return error.OutOfMemory;
+        const canvas: *c.GtkWidget = cast(*c.GtkWidget, canvas_ptr);
+
+        const scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
+        c.gtk_scrolled_window_set_policy(scrolled, c.GTK_POLICY_AUTOMATIC, c.GTK_POLICY_AUTOMATIC);
+        c.gtk_scrolled_window_set_kinetic_scrolling(scrolled, 1);
+        c.gtk_scrolled_window_set_child(scrolled, canvas);
+        _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, scrolled), "viewer");
+
+        c.gtk_stack_set_visible_child_name(stack, "empty");
+
+        c.adw_toolbar_view_set_content(toolbar_view, cast(*c.GtkWidget, stack));
+        c.adw_overlay_split_view_set_content(split_view, cast(*c.GtkWidget, toolbar_view));
+        c.adw_toast_overlay_set_child(toast_overlay, cast(*c.GtkWidget, split_view));
+        c.adw_application_window_set_content(win, cast(*c.GtkWidget, toast_overlay));
+
+        self.* = .{
+            .allocator = allocator,
+            .io = io,
+            .window = win,
+            .toast_overlay = toast_overlay,
+            .split_view = split_view,
+            .toolbar_view = toolbar_view,
+            .header_bar = header_bar,
+            .window_title = window_title,
+            .stack = stack,
+            .scrolled = scrolled,
+            .canvas = canvas,
+            .page_entry = page_entry,
+            .page_total_label = page_total_label,
+            .zoom_button = zoom_button,
+            .layout = DocumentLayout.init(allocator),
+            .cache = TextureCache.init(allocator, DEFAULT_CACHE_BYTES),
+        };
+
+        // Wire button signals
+        connect(open_btn, "clicked", &onOpenClicked, self);
+        connect(empty_open_btn, "clicked", &onOpenClicked, self);
+        connect(sidebar_btn, "clicked", &onSidebarClicked, self);
+        connect(zoom_in_btn, "clicked", &onZoomInClicked, self);
+        connect(zoom_out_btn, "clicked", &onZoomOutClicked, self);
+        connect(zoom_button, "clicked", &onZoomCycleClicked, self);
+        connect(fs_btn, "clicked", &onFullscreenClicked, self);
+        connect(page_entry, "activate", &onPageEntryActivate, self);
+        connect(win, "destroy", &onWindowDestroy, self);
+
+        // Keyboard controller on window (capture phase lets Ctrl shortcuts work anywhere;
+        // single-key Vim shortcuts are skipped when an editable entry has focus)
+        const key_ctrl: *c.GtkEventController = c.gtk_event_controller_key_new().?;
+        connect(key_ctrl, "key-pressed", &onKeyPressed, self);
+        c.gtk_widget_add_controller(cast(*c.GtkWidget, win), key_ctrl);
+
+        // Pointer motion controller on canvas (tracks cursor position for Ctrl+Scroll zoom anchor)
+        const motion_ctrl: *c.GtkEventController = c.gtk_event_controller_motion_new().?;
+        connect(motion_ctrl, "motion", &onPointerMotion, self);
+        c.gtk_widget_add_controller(canvas, motion_ctrl);
+
+        // Scroll controller in capture phase to intercept Ctrl+Scroll for smooth zooming
+        const scroll_ctrl: *c.GtkEventController = c.gtk_event_controller_scroll_new(
+            c.GTK_EVENT_CONTROLLER_SCROLL_VERTICAL,
+        ).?;
+        c.gtk_event_controller_set_propagation_phase(scroll_ctrl, c.GTK_PHASE_CAPTURE);
+        connect(scroll_ctrl, "scroll", &onCtrlScroll, self);
+        c.gtk_widget_add_controller(cast(*c.GtkWidget, scrolled), scroll_ctrl);
+
+        // Wayland touchpad pinch-to-zoom gesture
+        const zoom_gesture: *c.GtkGesture = c.gtk_gesture_zoom_new().?;
+        connect(zoom_gesture, "begin", &onPinchBegin, self);
+        connect(zoom_gesture, "scale-changed", &onPinchScaleChanged, self);
+        c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, zoom_gesture));
+
+        // Middle-click drag-to-pan gesture
+        const drag_gesture: *c.GtkGesture = c.gtk_gesture_drag_new().?;
+        c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, drag_gesture), 2); // Middle button
+        connect(drag_gesture, "drag-begin", &onDragBegin, self);
+        connect(drag_gesture, "drag-update", &onDragUpdate, self);
+        c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, drag_gesture));
+
+        // Drag-and-drop PDF files onto window
+        const drop_target: *c.GtkDropTarget = c.gtk_drop_target_new(c.g_file_get_type(), c.GDK_ACTION_COPY).?;
+        connect(drop_target, "drop", &onFileDrop, self);
+        c.gtk_widget_add_controller(cast(*c.GtkWidget, win), cast(*c.GtkEventController, drop_target));
+
+        c.gtk_window_present(cast(*c.GtkWindow, win));
+        return self;
+    }
+
+    pub fn openFile(self: *ViewerWindow, path_z: [:0]const u8) void {
+        var err_buf: [256]u8 = @splat(0);
+        const new_doc = Document.open(self.allocator, self.io, path_z, &err_buf) catch {
+            const msg = std.mem.sliceTo(&err_buf, 0);
+            self.showToast(if (msg.len > 0) msg else "Failed to open PDF file");
+            return;
+        };
+
+        // Tear down previous renderer & document
+        self.closeDocument();
+
+        self.doc = new_doc;
+        self.layout.setPages(new_doc.page_sizes) catch {
+            self.closeDocument();
+            self.showToast("Out of memory loading document layout");
+            return;
+        };
+
+        var vw: c_int = 800;
+        var vh: c_int = 600;
+        c.zpdf_canvas_get_viewport(self.canvas, &vw, &vh);
+        if (vw > 1 and vh > 1) {
+            self.layout.setViewport(@floatFromInt(vw), @floatFromInt(vh));
+        }
+        self.surface_scale = c.zpdf_canvas_get_surface_scale(self.canvas);
+
+        self.renderer = Renderer.init(
+            self.allocator,
+            self.io,
+            new_doc,
+            &onRenderCompletedIdle,
+            self,
+        ) catch {
+            self.closeDocument();
+            self.showToast("Failed to start render workers");
+            return;
+        };
+
+        // Update window title to filename
+        const basename = std.fs.path.basename(path_z);
+        var title_buf: [256]u8 = undefined;
+        const title_z = bufPrintZ(&title_buf, "{s}", .{basename}) catch "zpdf";
+        c.adw_window_title_set_title(self.window_title, title_z.ptr);
+        c.gtk_window_set_title(cast(*c.GtkWindow, self.window), title_z.ptr);
+
+        var total_buf: [32]u8 = undefined;
+        const total_z = bufPrintZ(&total_buf, "/ {d}", .{new_doc.pageCount()}) catch "/ ?";
+        c.gtk_label_set_text(self.page_total_label, total_z.ptr);
+
+        c.gtk_stack_set_visible_child_name(self.stack, "viewer");
+        c.zpdf_canvas_set_virtual_size(self.canvas, self.layout.total_width, self.layout.total_height);
+        c.zpdf_canvas_set_scroll(self.canvas, 0.0, 0.0);
+
+        self.last_reported_page = std.math.maxInt(usize);
+        self.updatePageIndicator(0.0);
+        self.updateZoomLabel();
+        self.scheduleVisibleRenders();
+        c.zpdf_canvas_queue_draw(self.canvas);
+        _ = c.gtk_widget_grab_focus(self.canvas);
+    }
+
+    fn closeDocument(self: *ViewerWindow) void {
+        if (self.renderer) |r| {
+            r.deinit();
+            self.renderer = null;
+        }
+        self.cache.clear();
+        self.layout.clear();
+        if (self.doc) |d| {
+            d.deinit();
+            self.doc = null;
+        }
+    }
+
+    fn showToast(self: *ViewerWindow, msg: []const u8) void {
+        var buf: [300]u8 = undefined;
+        const msg_z = bufPrintZ(&buf, "{s}", .{msg}) catch "Error";
+        const toast = c.adw_toast_new(msg_z.ptr);
+        c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
+    }
+
+    fn updateZoomLabel(self: *ViewerWindow) void {
+        var buf: [32]u8 = undefined;
+        const pct: u32 = @intFromFloat(@round(self.layout.zoom * 100.0));
+        const label_z = switch (self.layout.zoom_mode) {
+            .fit_width => bufPrintZ(&buf, "Fit W ({d}%)", .{pct}) catch "Fit W",
+            .fit_page => bufPrintZ(&buf, "Fit P ({d}%)", .{pct}) catch "Fit P",
+            .manual => bufPrintZ(&buf, "{d}%", .{pct}) catch "100%",
+        };
+        c.gtk_button_set_label(self.zoom_button, label_z.ptr);
+    }
+
+    fn updatePageIndicator(self: *ViewerWindow, scroll_y: f64) void {
+        if (self.layout.pageCount() == 0) return;
+        const cur = self.layout.currentPage(scroll_y, self.layout.viewport_height);
+        if (cur == self.last_reported_page) return;
+        self.last_reported_page = cur;
+
+        var buf: [24]u8 = undefined;
+        const txt = bufPrintZ(&buf, "{d}", .{cur + 1}) catch return;
+        self.updating_page_entry = true;
+        c.gtk_editable_set_text(cast(*c.GtkEditable, self.page_entry), txt.ptr);
+        self.updating_page_entry = false;
+    }
+
+    fn applyZoom(self: *ViewerWindow, new_mode: ZoomMode, manual_zoom: f64, anchor_x: f64, anchor_y: f64) void {
+        if (self.doc == null) return;
+
+        var sx: f64 = 0.0;
+        var sy: f64 = 0.0;
+        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+
+        const old_zoom = self.layout.zoom;
+        const old_total_w = self.layout.total_width;
+
+        switch (new_mode) {
+            .fit_width => self.layout.setZoomMode(.fit_width),
+            .fit_page => self.layout.setZoomMode(.fit_page),
+            .manual => self.layout.setManualZoom(manual_zoom),
+        }
+
+        const new_pos = DocumentLayout.zoomAnchorScroll(
+            sx,
+            sy,
+            old_zoom,
+            self.layout.zoom,
+            anchor_x,
+            anchor_y,
+            old_total_w,
+            self.layout.total_width,
+        );
+
+        c.zpdf_canvas_set_virtual_size(self.canvas, self.layout.total_width, self.layout.total_height);
+        c.zpdf_canvas_set_scroll(self.canvas, new_pos.x, new_pos.y);
+
+        if (self.renderer) |r| {
+            _ = r.bumpGeneration();
+        }
+        self.updateZoomLabel();
+        self.scheduleVisibleRenders();
+        c.zpdf_canvas_queue_draw(self.canvas);
+    }
+
+    fn scheduleVisibleRenders(self: *ViewerWindow) void {
+        const r = self.renderer orelse return;
+        if (self.layout.pageCount() == 0) return;
+
+        var sx: f64 = 0.0;
+        var sy: f64 = 0.0;
+        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+
+        const eff_scale = self.layout.effectiveRenderScale(self.surface_scale);
+        const s_key = self.layout.scaleKey(self.surface_scale);
+        const range = self.layout.visibleRange(sy, self.layout.viewport_height, PREFETCH_PAGES);
+        const center_page = self.layout.currentPage(sy, self.layout.viewport_height);
+
+        var p = range.start;
+        while (p < range.end) : (p += 1) {
+            if (self.cache.getExact(p, s_key) != null) continue;
+            const dist: u32 = @intCast(if (p >= center_page) p - center_page else center_page - p);
+            r.enqueue(p, eff_scale, s_key, dist);
+        }
+    }
+
+    fn jumpToPage(self: *ViewerWindow, page_index: usize) void {
+        if (self.layout.pageCount() == 0) return;
+        const y = self.layout.pageTopScrollY(page_index);
+        var sx: f64 = 0.0;
+        var sy: f64 = 0.0;
+        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+        c.zpdf_canvas_set_scroll(self.canvas, sx, y);
+        self.scheduleVisibleRenders();
+    }
+
+    fn executeAction(self: *ViewerWindow, action: keymap.Action) void {
+        const vw = self.layout.viewport_width;
+        const vh = self.layout.viewport_height;
+
+        switch (action) {
+            .none => {},
+            .scroll_down => c.zpdf_canvas_scroll_by(self.canvas, 0.0, SCROLL_STEP_PX),
+            .scroll_up => c.zpdf_canvas_scroll_by(self.canvas, 0.0, -SCROLL_STEP_PX),
+            .scroll_left => c.zpdf_canvas_scroll_by(self.canvas, -SCROLL_STEP_PX, 0.0),
+            .scroll_right => c.zpdf_canvas_scroll_by(self.canvas, SCROLL_STEP_PX, 0.0),
+            .half_page_down => c.zpdf_canvas_scroll_by(self.canvas, 0.0, vh * 0.5),
+            .half_page_up => c.zpdf_canvas_scroll_by(self.canvas, 0.0, -vh * 0.5),
+            .page_down => c.zpdf_canvas_scroll_by(self.canvas, 0.0, vh * 0.92),
+            .page_up => c.zpdf_canvas_scroll_by(self.canvas, 0.0, -vh * 0.92),
+            .next_page => {
+                var sx: f64 = 0;
+                var sy: f64 = 0;
+                c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+                const cur = self.layout.currentPage(sy, vh);
+                if (cur + 1 < self.layout.pageCount()) self.jumpToPage(cur + 1);
+            },
+            .prev_page => {
+                var sx: f64 = 0;
+                var sy: f64 = 0;
+                c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+                const cur = self.layout.currentPage(sy, vh);
+                if (cur > 0) self.jumpToPage(cur - 1);
+            },
+            .first_page => self.jumpToPage(0),
+            .last_page => {
+                if (self.layout.pageCount() > 0) self.jumpToPage(self.layout.pageCount() - 1);
+            },
+            .zoom_in => self.applyZoom(.manual, self.layout.zoom * ZOOM_STEP_FACTOR, vw * 0.5, vh * 0.5),
+            .zoom_out => self.applyZoom(.manual, self.layout.zoom / ZOOM_STEP_FACTOR, vw * 0.5, vh * 0.5),
+            .zoom_reset => self.applyZoom(.manual, 1.0, vw * 0.5, vh * 0.5),
+            .zoom_fit_width => self.applyZoom(.fit_width, self.layout.zoom, vw * 0.5, vh * 0.5),
+            .zoom_fit_page => self.applyZoom(.fit_page, self.layout.zoom, vw * 0.5, vh * 0.5),
+            .open_file => self.showOpenDialog(),
+            .focus_page_entry => {
+                if (!self.chrome_visible) {
+                    self.chrome_visible = true;
+                    c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, 1);
+                }
+                _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.page_entry));
+                c.gtk_editable_select_region(cast(*c.GtkEditable, self.page_entry), 0, -1);
+            },
+            .toggle_fullscreen => {
+                self.is_fullscreen = !self.is_fullscreen;
+                if (self.is_fullscreen) {
+                    c.gtk_window_fullscreen(cast(*c.GtkWindow, self.window));
+                } else {
+                    c.gtk_window_unfullscreen(cast(*c.GtkWindow, self.window));
+                }
+            },
+            .toggle_chrome => {
+                self.chrome_visible = !self.chrome_visible;
+                c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, if (self.chrome_visible) 1 else 0);
+            },
+            .toggle_sidebar => {
+                const shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;
+                c.adw_overlay_split_view_set_show_sidebar(self.split_view, if (shown) 0 else 1);
+            },
+            .quit => c.gtk_window_close(cast(*c.GtkWindow, self.window)),
+        }
+    }
+
+    fn showOpenDialog(self: *ViewerWindow) void {
+        const dialog = c.gtk_file_dialog_new();
+        c.gtk_file_dialog_set_title(dialog, "Open PDF Document");
+
+        const filter = c.gtk_file_filter_new();
+        c.gtk_file_filter_set_name(filter, "PDF Documents");
+        c.gtk_file_filter_add_mime_type(filter, "application/pdf");
+        c.gtk_file_filter_add_suffix(filter, "pdf");
+
+        const filters = c.g_list_store_new(c.gtk_file_filter_get_type());
+        c.g_list_store_append(filters, filter);
+        c.g_object_unref(filter);
+        c.gtk_file_dialog_set_filters(dialog, cast(*c.GListModel, filters));
+        c.g_object_unref(filters);
+
+        c.gtk_file_dialog_open(dialog, cast(*c.GtkWindow, self.window), null, &onFileDialogFinished, self);
+        c.g_object_unref(dialog);
+    }
+
+    // ---------------- Canvas Callbacks ----------------
+
+    fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: ?*anyopaque, width: c_int, height: c_int) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const w: f32 = @floatFromInt(width);
+        const h: f32 = @floatFromInt(height);
+
+        // Neutral dark-ish backdrop behind PDF pages
+        c.zpdf_snapshot_draw_rect(snapshot, 0, 0, w, h, 0.16, 0.16, 0.18, 1.0);
+
+        if (self.layout.pageCount() == 0) return;
+
+        var sx: f64 = 0.0;
+        var sy: f64 = 0.0;
+        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+
+        const s_key = self.layout.scaleKey(self.surface_scale);
+        const vis = self.layout.visibleRange(sy, @floatFromInt(height), 0);
+
+        var p = vis.start;
+        while (p < vis.end) : (p += 1) {
+            const rect = self.layout.page_rects[p];
+            const rx: f32 = @floatCast(rect.x - sx);
+            const ry: f32 = @floatCast(rect.y - sy);
+            const rw: f32 = @floatCast(rect.width);
+            const rh: f32 = @floatCast(rect.height);
+
+            // Drop shadow + white paper placeholder
+            c.zpdf_snapshot_draw_page_shadow(snapshot, rx, ry, rw, rh);
+            c.zpdf_snapshot_draw_rect(snapshot, rx, ry, rw, rh, 1.0, 1.0, 1.0, 1.0);
+
+            if (self.cache.getExact(p, s_key)) |tex| {
+                c.zpdf_snapshot_draw_texture(snapshot, tex, rx, ry, rw, rh, 0);
+            } else if (self.cache.getBestFallback(p, s_key)) |fb| {
+                c.zpdf_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
+            }
+        }
+    }
+
+    fn onCanvasResize(userdata: ?*anyopaque, width: c_int, height: c_int) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        if (width < 1 or height < 1) return;
+
+        const old_zoom = self.layout.zoom;
+        self.layout.setViewport(@floatFromInt(width), @floatFromInt(height));
+        c.zpdf_canvas_set_virtual_size(self.canvas, self.layout.total_width, self.layout.total_height);
+
+        if (@abs(self.layout.zoom - old_zoom) > 1e-4) {
+            if (self.renderer) |r| _ = r.bumpGeneration();
+            self.updateZoomLabel();
+        }
+        self.scheduleVisibleRenders();
+    }
+
+    fn onCanvasScroll(userdata: ?*anyopaque, _: f64, scroll_y: f64) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.updatePageIndicator(scroll_y);
+        self.scheduleVisibleRenders();
+    }
+
+    fn onCanvasScaleChanged(userdata: ?*anyopaque, scale: f64) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        if (@abs(self.surface_scale - scale) < 1e-4) return;
+        self.surface_scale = scale;
+        if (self.renderer) |r| _ = r.bumpGeneration();
+        self.scheduleVisibleRenders();
+    }
+
+    fn onRenderCompletedIdle(userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const r = self.renderer orelse return;
+
+        self.completed_scratch.clearRetainingCapacity();
+        r.drainCompleted(&self.completed_scratch);
+        if (self.completed_scratch.items.len == 0) return;
+
+        for (self.completed_scratch.items) |item| {
+            const tex = c.zpdf_texture_from_rgba(
+                item.pixmap.samples,
+                item.pixmap.len,
+                item.pixmap.width,
+                item.pixmap.height,
+                item.pixmap.stride,
+                &c.zpdf_samples_free,
+            );
+            if (tex) |t| {
+                self.cache.put(item.page_index, item.scale_key, t, item.pixmap.len) catch {
+                    c.zpdf_texture_unref(t);
+                };
+            } else {
+                item.pixmap.deinit();
+            }
+        }
+        c.zpdf_canvas_queue_draw(self.canvas);
+    }
+
+    // ---------------- GTK Signal Callbacks ----------------
+
+    fn onOpenClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.showOpenDialog();
+    }
+
+    fn onSidebarClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.executeAction(.toggle_sidebar);
+    }
+
+    fn onZoomInClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.executeAction(.zoom_in);
+    }
+
+    fn onZoomOutClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.executeAction(.zoom_out);
+    }
+
+    fn onZoomCycleClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        switch (self.layout.zoom_mode) {
+            .fit_width => self.executeAction(.zoom_fit_page),
+            .fit_page => self.executeAction(.zoom_reset),
+            .manual => self.executeAction(.zoom_fit_width),
+        }
+    }
+
+    fn onFullscreenClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.executeAction(.toggle_fullscreen);
+    }
+
+    fn onPageEntryActivate(entry: *c.GtkEntry, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        if (self.updating_page_entry) return;
+        const txt_ptr = c.gtk_editable_get_text(cast(*c.GtkEditable, entry));
+        const txt = std.mem.span(txt_ptr);
+        const page_1 = std.fmt.parseInt(usize, std.mem.trim(u8, txt, " \t"), 10) catch {
+            _ = c.gtk_widget_grab_focus(self.canvas);
+            return;
+        };
+        if (page_1 >= 1 and page_1 <= self.layout.pageCount()) {
+            self.jumpToPage(page_1 - 1);
+        }
+        _ = c.gtk_widget_grab_focus(self.canvas);
+    }
+
+    fn onKeyPressed(
+        _: *c.GtkEventControllerKey,
+        keyval: c.guint,
+        _: c.guint,
+        state: c.GdkModifierType,
+        userdata: ?*anyopaque,
+    ) callconv(.c) c.gboolean {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return 0));
+
+        // If page_entry is focused, Escape returns focus to canvas; otherwise let entry handle typing
+        const focused = c.gtk_window_get_focus(cast(*c.GtkWindow, self.window));
+        if (focused != null and c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.page_entry)) != 0) {
+            if (keyval == keymap.Key.Escape) {
+                _ = c.gtk_widget_grab_focus(self.canvas);
+                return 1;
+            }
+            // Still allow Ctrl+shortcuts while in entry
+            if ((state & keymap.Mod.CONTROL) == 0) return 0;
+        }
+
+        const action = keymap.mapKey(keyval, state);
+        if (action == .none) return 0;
+        self.executeAction(action);
+        return 1;
+    }
+
+    fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.pointer_x = x;
+        self.pointer_y = y;
+    }
+
+    fn onCtrlScroll(
+        ctrl: *c.GtkEventControllerScroll,
+        _: f64,
+        dy: f64,
+        userdata: ?*anyopaque,
+    ) callconv(.c) c.gboolean {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return 0));
+        const mods = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, ctrl));
+        if ((mods & keymap.Mod.CONTROL) == 0) return 0;
+
+        // Smooth zoom factor for both discrete wheel ticks and smooth touchpad scroll
+        const factor = std.math.pow(f64, 1.12, -dy);
+        self.applyZoom(.manual, self.layout.zoom * factor, self.pointer_x, self.pointer_y);
+        return 1;
+    }
+
+    fn onPinchBegin(_: *c.GtkGestureZoom, _: ?*c.GdkEventSequence, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.pinch_start_zoom = self.layout.zoom;
+    }
+
+    fn onPinchScaleChanged(gesture: *c.GtkGestureZoom, scale: f64, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        var cx: f64 = self.layout.viewport_width * 0.5;
+        var cy: f64 = self.layout.viewport_height * 0.5;
+        _ = c.gtk_gesture_get_bounding_box_center(cast(*c.GtkGesture, gesture), &cx, &cy);
+        self.applyZoom(.manual, self.pinch_start_zoom * scale, cx, cy);
+    }
+
+    fn onDragBegin(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        c.zpdf_canvas_get_scroll(self.canvas, &self.drag_start_scroll_x, &self.drag_start_scroll_y);
+    }
+
+    fn onDragUpdate(_: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        c.zpdf_canvas_set_scroll(
+            self.canvas,
+            self.drag_start_scroll_x - offset_x,
+            self.drag_start_scroll_y - offset_y,
+        );
+    }
+
+    fn onFileDrop(
+        _: *c.GtkDropTarget,
+        value: *const c.GValue,
+        _: f64,
+        _: f64,
+        userdata: ?*anyopaque,
+    ) callconv(.c) c.gboolean {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return 0));
+        const obj = c.g_value_get_object(value) orelse return 0;
+        const gfile: *c.GFile = cast(*c.GFile, obj);
+        const path_ptr = c.g_file_get_path(gfile) orelse return 0;
+        defer c.g_free(path_ptr);
+        self.openFile(std.mem.span(path_ptr));
+        return 1;
+    }
+
+    fn onFileDialogFinished(
+        source: ?*c.GObject,
+        result: ?*c.GAsyncResult,
+        userdata: ?*anyopaque,
+    ) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        const dialog: *c.GtkFileDialog = cast(*c.GtkFileDialog, source orelse return);
+        var gerr: ?*c.GError = null;
+        const gfile = c.gtk_file_dialog_open_finish(dialog, result, &gerr);
+        if (gerr) |e| {
+            c.g_error_free(e);
+            return;
+        }
+        if (gfile) |f| {
+            defer c.g_object_unref(f);
+            if (c.g_file_get_path(f)) |path_ptr| {
+                defer c.g_free(path_ptr);
+                self.openFile(std.mem.span(path_ptr));
+            }
+        }
+    }
+
+    fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.closeDocument();
+        self.completed_scratch.deinit(self.allocator);
+        self.cache.deinit();
+        self.layout.deinit();
+        self.allocator.destroy(self);
+    }
+};

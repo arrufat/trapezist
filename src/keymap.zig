@@ -1,0 +1,144 @@
+const std = @import("std");
+
+/// Standard X11 / GDK keyval constants (from gdkkeysyms.h).
+pub const Key = struct {
+    pub const Tab: u32 = 0xff09;
+    pub const Return: u32 = 0xff0d;
+    pub const Escape: u32 = 0xff1b;
+    pub const Home: u32 = 0xff50;
+    pub const Left: u32 = 0xff51;
+    pub const Up: u32 = 0xff52;
+    pub const Right: u32 = 0xff53;
+    pub const Down: u32 = 0xff54;
+    pub const Page_Up: u32 = 0xff55;
+    pub const Page_Down: u32 = 0xff56;
+    pub const End: u32 = 0xff57;
+    pub const F11: u32 = 0xffc8;
+
+    pub const space: u32 = 0x0020;
+    pub const plus: u32 = 0x002b;
+    pub const minus: u32 = 0x002d;
+    pub const @"0": u32 = 0x0030;
+    pub const equal: u32 = 0x003d;
+    pub const KP_Add: u32 = 0xffab;
+    pub const KP_Subtract: u32 = 0xffad;
+    pub const KP_0: u32 = 0xffb0;
+
+    pub const G: u32 = 0x0047;
+    pub const a: u32 = 0x0061;
+    pub const b: u32 = 0x0062;
+    pub const d: u32 = 0x0064;
+    pub const f: u32 = 0x0066;
+    pub const g: u32 = 0x0067;
+    pub const h: u32 = 0x0068;
+    pub const j: u32 = 0x006a;
+    pub const k: u32 = 0x006b;
+    pub const l: u32 = 0x006c;
+    pub const n: u32 = 0x006e;
+    pub const o: u32 = 0x006f;
+    pub const p: u32 = 0x0070;
+    pub const q: u32 = 0x0071;
+    pub const s: u32 = 0x0073;
+    pub const u: u32 = 0x0075;
+    pub const w: u32 = 0x0077;
+};
+
+/// GDK modifier mask bits (from gdkenums.h).
+pub const Mod = struct {
+    pub const SHIFT: u32 = 1 << 0;
+    pub const CONTROL: u32 = 1 << 2;
+    pub const ALT: u32 = 1 << 3;
+};
+
+pub const Action = enum {
+    none,
+    scroll_down,
+    scroll_up,
+    scroll_left,
+    scroll_right,
+    half_page_down,
+    half_page_up,
+    page_down,
+    page_up,
+    next_page,
+    prev_page,
+    first_page,
+    last_page,
+    zoom_in,
+    zoom_out,
+    zoom_reset,
+    zoom_fit_width,
+    zoom_fit_page,
+    open_file,
+    focus_page_entry,
+    toggle_fullscreen,
+    toggle_chrome,
+    toggle_sidebar,
+    quit,
+};
+
+/// Map a GDK keyval + modifier mask to a viewer Action.
+/// Supports both Vim-style bindings and standard desktop shortcuts.
+pub fn mapKey(keyval: u32, mods: u32) Action {
+    const ctrl = (mods & Mod.CONTROL) != 0;
+    const shift = (mods & Mod.SHIFT) != 0;
+    const alt = (mods & Mod.ALT) != 0;
+
+    if (alt) return .none;
+
+    if (ctrl) {
+        return switch (keyval) {
+            Key.o => .open_file,
+            Key.l => .focus_page_entry,
+            Key.h => .toggle_chrome,
+            Key.b => .toggle_sidebar,
+            Key.q, Key.w => .quit,
+            Key.plus, Key.equal, Key.KP_Add => .zoom_in,
+            Key.minus, Key.KP_Subtract => .zoom_out,
+            Key.@"0", Key.KP_0 => .zoom_reset,
+            else => .none,
+        };
+    }
+
+    return switch (keyval) {
+        Key.j, Key.Down => .scroll_down,
+        Key.k, Key.Up => .scroll_up,
+        Key.h, Key.Left => .scroll_left,
+        Key.l, Key.Right => .scroll_right,
+        Key.d => .half_page_down,
+        Key.u => .half_page_up,
+        Key.f, Key.Page_Down => .page_down,
+        Key.b, Key.Page_Up => .page_up,
+        Key.space => if (shift) .page_up else .page_down,
+        Key.n => .next_page,
+        Key.p => .prev_page,
+        Key.g, Key.Home => .first_page,
+        Key.G, Key.End => .last_page,
+        Key.plus, Key.equal, Key.KP_Add => .zoom_in,
+        Key.minus, Key.KP_Subtract => .zoom_out,
+        Key.@"0", Key.KP_0 => .zoom_reset,
+        Key.s, Key.w => .zoom_fit_width,
+        Key.a => .zoom_fit_page,
+        Key.F11 => .toggle_fullscreen,
+        Key.Tab => .toggle_sidebar,
+        Key.q => .quit,
+        else => .none,
+    };
+}
+
+// ---------------- Unit Tests ----------------
+
+test "keymap vim and desktop bindings" {
+    try std.testing.expectEqual(Action.scroll_down, mapKey(Key.j, 0));
+    try std.testing.expectEqual(Action.scroll_up, mapKey(Key.Up, 0));
+    try std.testing.expectEqual(Action.page_down, mapKey(Key.space, 0));
+    try std.testing.expectEqual(Action.page_up, mapKey(Key.space, Mod.SHIFT));
+    try std.testing.expectEqual(Action.first_page, mapKey(Key.g, 0));
+    try std.testing.expectEqual(Action.last_page, mapKey(Key.G, Mod.SHIFT));
+    try std.testing.expectEqual(Action.zoom_fit_width, mapKey(Key.s, 0));
+    try std.testing.expectEqual(Action.zoom_fit_page, mapKey(Key.a, 0));
+    try std.testing.expectEqual(Action.open_file, mapKey(Key.o, Mod.CONTROL));
+    try std.testing.expectEqual(Action.toggle_chrome, mapKey(Key.h, Mod.CONTROL));
+    try std.testing.expectEqual(Action.quit, mapKey(Key.q, 0));
+    try std.testing.expectEqual(Action.quit, mapKey(Key.w, Mod.CONTROL));
+}

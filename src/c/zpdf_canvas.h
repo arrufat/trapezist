@@ -1,0 +1,79 @@
+#ifndef ZPDF_CANVAS_H
+#define ZPDF_CANVAS_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct _ZpdfCanvas ZpdfCanvas;
+
+typedef struct ZpdfCanvasCallbacks {
+    void (*on_snapshot)(void *userdata, void *gtk_snapshot, int width, int height);
+    void (*on_resize)(void *userdata, int width, int height);
+    void (*on_scroll)(void *userdata, double scroll_x, double scroll_y);
+    void (*on_scale_changed)(void *userdata, double surface_scale);
+} ZpdfCanvasCallbacks;
+
+/* Returns a GtkWidget* (specifically ZpdfCanvas*) */
+void *zpdf_canvas_new(const ZpdfCanvasCallbacks *callbacks, void *userdata);
+
+void zpdf_canvas_set_virtual_size(void *canvas_widget, double width, double height);
+void zpdf_canvas_get_scroll(void *canvas_widget, double *out_x, double *out_y);
+void zpdf_canvas_set_scroll(void *canvas_widget, double x, double y);
+void zpdf_canvas_scroll_by(void *canvas_widget, double dx, double dy);
+void zpdf_canvas_get_viewport(void *canvas_widget, int *out_w, int *out_h);
+double zpdf_canvas_get_surface_scale(void *canvas_widget);
+void zpdf_canvas_queue_draw(void *canvas_widget);
+
+/* Texture & Snapshot helpers (GPU-accelerated via GSK) */
+void *zpdf_texture_from_rgba(
+    uint8_t *samples,
+    size_t len,
+    int width,
+    int height,
+    int stride,
+    void (*destroy_fn)(void *)
+);
+void zpdf_texture_unref(void *texture);
+
+void zpdf_snapshot_draw_rect(
+    void *gtk_snapshot,
+    float x,
+    float y,
+    float w,
+    float h,
+    float r,
+    float g,
+    float b,
+    float a
+);
+
+void zpdf_snapshot_draw_page_shadow(
+    void *gtk_snapshot,
+    float x,
+    float y,
+    float w,
+    float h
+);
+
+void zpdf_snapshot_draw_texture(
+    void *gtk_snapshot,
+    void *gdk_texture,
+    float x,
+    float y,
+    float w,
+    float h,
+    int trilinear_scale
+);
+
+/* One-shot GLib main-loop wakeup */
+void zpdf_idle_add_once(void (*fn)(void *userdata), void *userdata);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ZPDF_CANVAS_H */

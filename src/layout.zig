@@ -1,0 +1,343 @@
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+/// Standard CSS reference DPI divided by PDF point DPI (96 / 72).
+pub const PT_TO_CSS_PX: f64 = 96.0 / 72.0;
+
+pub const MIN_ZOOM: f64 = 0.10;
+pub const MAX_ZOOM: f64 = 8.00;
+pub const PAGE_GAP: f64 = 12.0;
+pub const OUTER_PADDING: f64 = 20.0;
+
+pub const ZoomMode = enum {
+    fit_width,
+    fit_page,
+    manual,
+};
+
+pub const PageSizePt = struct {
+    width: f32,
+    height: f32,
+};
+
+pub const PageRect = struct {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+};
+
+pub const PageRange = struct {
+    start: usize, // inclusive
+    end: usize, // exclusive
+};
+
+pub const ScrollPos = struct {
+    x: f64,
+    y: f64,
+};
+
+/// Pure-Zig continuous vertical document layout calculator.
+/// All coordinates are in logical GTK CSS pixels.
+pub const DocumentLayout = struct {
+    allocator: Allocator,
+    page_sizes_pt: []PageSizePt = &.{},
+    page_rects: []PageRect = &.{},
+
+    zoom_mode: ZoomMode = .fit_width,
+    /// Current logical zoom factor (1.0 == 100% at 96 DPI).
+    zoom: f64 = 1.0,
+    viewport_width: f64 = 800.0,
+    viewport_height: f64 = 600.0,
+
+    total_width: f64 = 0.0,
+    total_height: f64 = 0.0,
+
+    pub fn init(allocator: Allocator) DocumentLayout {
+        return .{ .allocator = allocator };
+    }
+
+    pub fn deinit(self: *DocumentLayout) void {
+        if (self.page_sizes_pt.len > 0) self.allocator.free(self.page_sizes_pt);
+        if (self.page_rects.len > 0) self.allocator.free(self.page_rects);
+        self.page_sizes_pt = &.{};
+        self.page_rects = &.{};
+    }
+
+    pub fn setPages(self: *DocumentLayout, sizes: []const PageSizePt) !void {
+        if (self.page_sizes_pt.len > 0) self.allocator.free(self.page_sizes_pt);
+        if (self.page_rects.len > 0) self.allocator.free(self.page_rects);
+
+        self.page_sizes_pt = try self.allocator.dupe(PageSizePt, sizes);
+        self.page_rects = try self.allocator.alloc(PageRect, sizes.len);
+        self.recompute();
+    }
+
+    pub fn clear(self: *DocumentLayout) void {
+        self.deinit();
+        self.total_width = 0.0;
+        self.total_height = 0.0;
+    }
+
+    pub fn pageCount(self: *const DocumentLayout) usize {
+        return self.page_rects.len;
+    }
+
+    pub fn setViewport(self: *DocumentLayout, width: f64, height: f64) void {
+        self.viewport_width = @max(1.0, width);
+        self.viewport_height = @max(1.0, height);
+        self.recompute();
+    }
+
+    pub fn setZoomMode(self: *DocumentLayout, mode: ZoomMode) void {
+        self.zoom_mode = mode;
+        self.recompute();
+    }
+
+    pub fn setManualZoom(self: *DocumentLayout, new_zoom: f64) void {
+        self.zoom_mode = .manual;
+        self.zoom = std.math.clamp(new_zoom, MIN_ZOOM, MAX_ZOOM);
+        self.recompute();
+    }
+
+    /// Physical MuPDF render scale factor (PDF points -> physical device pixels).
+    pub fn effectiveRenderScale(self: *const DocumentLayout, surface_scale: f64) f32 {
+        const s = @max(0.5, surface_scale);
+        return @floatCast(self.zoom * PT_TO_CSS_PX * s);
+    }
+
+    /// Quantized integer key for cache lookups at the given surface scale.
+    pub fn scaleKey(self: *const DocumentLayout, surface_scale: f64) u32 {
+        const eff = self.effectiveRenderScale(surface_scale);
+        const scaled = @round(@as(f64, eff) * 1000.0);
+        return @intFromFloat(std.math.clamp(scaled, 1.0, @as(f64, std.math.maxInt(u32))));
+    }
+
+    pub fn recompute(self: *DocumentLayout) void {
+        if (self.page_sizes_pt.len == 0) {
+            self.total_width = self.viewport_width;
+            self.total_height = self.viewport_height;
+            return;
+        }
+
+        // Compute max page dimensions (in CSS px at 100% zoom) for fit modes.
+        var max_w_css: f64 = 1.0;
+        var max_h_css: f64 = 1.0;
+        for (self.page_sizes_pt) |sz| {
+            const w = @as(f64, sz.width) * PT_TO_CSS_PX;
+            const h = @as(f64, sz.height) * PT_TO_CSS_PX;
+            if (w > max_w_css) max_w_css = w;
+            if (h > max_h_css) max_h_css = h;
+        }
+
+        const avail_w = @max(64.0, self.viewport_width - 2.0 * OUTER_PADDING);
+        const avail_h = @max(64.0, self.viewport_height - 2.0 * OUTER_PADDING);
+
+        switch (self.zoom_mode) {
+            .fit_width => {
+                self.zoom = std.math.clamp(avail_w / max_w_css, MIN_ZOOM, MAX_ZOOM);
+            },
+            .fit_page => {
+                const zw = avail_w / max_w_css;
+                const zh = avail_h / max_h_css;
+                self.zoom = std.math.clamp(@min(zw, zh), MIN_ZOOM, MAX_ZOOM);
+            },
+            .manual => {
+                self.zoom = std.math.clamp(self.zoom, MIN_ZOOM, MAX_ZOOM);
+            },
+        }
+
+        const px_per_pt = self.zoom * PT_TO_CSS_PX;
+        const max_scaled_w = max_w_css * self.zoom;
+        const canvas_w = @max(self.viewport_width, max_scaled_w + 2.0 * OUTER_PADDING);
+
+        var y: f64 = OUTER_PADDING;
+        for (self.page_sizes_pt, 0..) |sz, i| {
+            const w = @as(f64, sz.width) * px_per_pt;
+            const h = @as(f64, sz.height) * px_per_pt;
+            const x = @floor((canvas_w - w) * 0.5);
+            self.page_rects[i] = .{
+                .x = x,
+                .y = @floor(y),
+                .width = @ceil(w),
+                .height = @ceil(h),
+            };
+            y += @ceil(h) + PAGE_GAP;
+        }
+
+        // Replace trailing PAGE_GAP with bottom OUTER_PADDING
+        const total_h = (y - PAGE_GAP) + OUTER_PADDING;
+        self.total_width = canvas_w;
+        self.total_height = @max(self.viewport_height, total_h);
+    }
+
+    /// O(log N) binary search returning visible page range [start, end),
+    /// optionally expanded by `prefetch` pages above and below.
+    pub fn visibleRange(self: *const DocumentLayout, scroll_y: f64, viewport_h: f64, prefetch: usize) PageRange {
+        const n = self.page_rects.len;
+        if (n == 0) return .{ .start = 0, .end = 0 };
+
+        const view_top = scroll_y;
+        const view_bottom = scroll_y + @max(1.0, viewport_h);
+
+        // First page whose bottom >= view_top
+        var lo: usize = 0;
+        var hi: usize = n;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            const r = self.page_rects[mid];
+            if (r.y + r.height < view_top) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        const vis_start = lo;
+
+        // First page whose top > view_bottom
+        lo = vis_start;
+        hi = n;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            const r = self.page_rects[mid];
+            if (r.y <= view_bottom) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        const vis_end = lo;
+
+        const start = if (vis_start > prefetch) vis_start - prefetch else 0;
+        const end = @min(n, vis_end + prefetch);
+        return .{ .start = start, .end = end };
+    }
+
+    /// 0-based page index closest to the vertical center of the viewport.
+    pub fn currentPage(self: *const DocumentLayout, scroll_y: f64, viewport_h: f64) usize {
+        const n = self.page_rects.len;
+        if (n == 0) return 0;
+
+        const mid_y = scroll_y + viewport_h * 0.5;
+        var lo: usize = 0;
+        var hi: usize = n - 1;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            const r = self.page_rects[mid];
+            if (r.y + r.height + PAGE_GAP * 0.5 < mid_y) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    /// Scroll position to bring the top of `page_index` into view.
+    pub fn pageTopScrollY(self: *const DocumentLayout, page_index: usize) f64 {
+        if (self.page_rects.len == 0) return 0.0;
+        const idx = @min(page_index, self.page_rects.len - 1);
+        return @max(0.0, self.page_rects[idx].y - OUTER_PADDING * 0.5);
+    }
+
+    /// Compute the new scroll position after a zoom change so the document point
+    /// under `(anchor_x, anchor_y)` in viewport coordinates remains stationary.
+    pub fn zoomAnchorScroll(
+        old_scroll_x: f64,
+        old_scroll_y: f64,
+        old_zoom: f64,
+        new_zoom: f64,
+        anchor_x: f64,
+        anchor_y: f64,
+        old_total_w: f64,
+        new_total_w: f64,
+    ) ScrollPos {
+        if (old_zoom <= 0.0 or new_zoom <= 0.0) {
+            return .{ .x = old_scroll_x, .y = old_scroll_y };
+        }
+        const ratio = new_zoom / old_zoom;
+
+        // Vertical scales proportionally around anchor_y
+        const doc_y = old_scroll_y + anchor_y;
+        const new_y = @max(0.0, doc_y * ratio - anchor_y);
+
+        // Horizontal accounts for horizontal centering offset when total width changes
+        const old_center_x = old_total_w * 0.5;
+        const new_center_x = new_total_w * 0.5;
+        const rel_x = (old_scroll_x + anchor_x) - old_center_x;
+        const new_x = @max(0.0, new_center_x + rel_x * ratio - anchor_x);
+
+        return .{ .x = new_x, .y = new_y };
+    }
+};
+
+// ---------------- Unit Tests ----------------
+
+test "fit_width and manual zoom layout" {
+    var layout = DocumentLayout.init(std.testing.allocator);
+    defer layout.deinit();
+
+    const pages = [_]PageSizePt{
+        .{ .width = 612, .height = 792 }, // US Letter
+        .{ .width = 612, .height = 792 },
+        .{ .width = 612, .height = 792 },
+    };
+    layout.setViewport(1000, 800);
+    try layout.setPages(&pages);
+
+    // At fit_width, avail_w = 1000 - 40 = 960; page_w_css = 612 * (96/72) = 816
+    try std.testing.expectApproxEqAbs(@as(f64, 960.0 / 816.0), layout.zoom, 1e-6);
+    try std.testing.expectEqual(@as(usize, 3), layout.pageCount());
+    try std.testing.expect(layout.page_rects[1].y > layout.page_rects[0].y + layout.page_rects[0].height);
+
+    // Switch to manual 100%
+    layout.setManualZoom(1.0);
+    try std.testing.expectApproxEqAbs(@as(f64, 1.0), layout.zoom, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f64, 816.0), layout.page_rects[0].width, 1.0);
+    try std.testing.expectApproxEqAbs(@as(f64, 1056.0), layout.page_rects[0].height, 1.0);
+}
+
+test "visibleRange binary search and prefetch" {
+    var layout = DocumentLayout.init(std.testing.allocator);
+    defer layout.deinit();
+
+    var pages: [100]PageSizePt = undefined;
+    for (&pages) |*p| p.* = .{ .width = 600, .height = 750 }; // 800x1000 css px at 100%
+    layout.setViewport(1000, 900);
+    layout.setManualZoom(1.0);
+    try layout.setPages(&pages);
+
+    // Top of document
+    const r0 = layout.visibleRange(0, 900, 0);
+    try std.testing.expectEqual(@as(usize, 0), r0.start);
+    try std.testing.expectEqual(@as(usize, 1), r0.end);
+
+    // With prefetch = 2
+    const r0p = layout.visibleRange(0, 900, 2);
+    try std.testing.expectEqual(@as(usize, 0), r0p.start);
+    try std.testing.expectEqual(@as(usize, 3), r0p.end);
+
+    // Mid-document around page 50
+    const y50 = layout.page_rects[50].y;
+    const r50 = layout.visibleRange(y50, 900, 2);
+    try std.testing.expectEqual(@as(usize, 48), r50.start);
+    try std.testing.expect(r50.end >= 53);
+    try std.testing.expectEqual(@as(usize, 50), layout.currentPage(y50, 900));
+}
+
+test "zoomAnchorScroll preserves focal point" {
+    const pos = DocumentLayout.zoomAnchorScroll(
+        0.0,
+        1000.0,
+        1.0,
+        2.0,
+        500.0,
+        400.0,
+        1000.0,
+        2000.0,
+    );
+    // old doc_y = 1400 -> scaled = 2800 -> new_y = 2800 - 400 = 2400
+    try std.testing.expectApproxEqAbs(@as(f64, 2400.0), pos.y, 1e-6);
+    // old rel_x = 0 -> new_center = 1000 -> new_x = 1000 - 500 = 500
+    try std.testing.expectApproxEqAbs(@as(f64, 500.0), pos.x, 1e-6);
+}
