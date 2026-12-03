@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <!-- Adwaita paper sheet gradient -->
+    <linearGradient id="paper-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#f6f5f4"/>
+    </linearGradient>
+    <!-- 3D bottom extrusion (GNOME HIG) -->
+    <linearGradient id="paper-edge" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#9a9996"/>
+      <stop offset="8%" stop-color="#c0bfbc"/>
+      <stop offset="92%" stop-color="#c0bfbc"/>
+      <stop offset="100%" stop-color="#9a9996"/>
+    </linearGradient>
+    <!-- Deep GNOME Dark 4/3 stage backdrop inside document -->
+    <linearGradient id="stage-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#241f31"/>
+      <stop offset="100%" stop-color="#3d3846"/>
+    </linearGradient>
+    <!-- Warm spotlight glow inside stage -->
+    <radialGradient id="spotlight" cx="50%" cy="22%" r="68%">
+      <stop offset="0%" stop-color="#f8e45c" stop-opacity="0.24"/>
+      <stop offset="65%" stop-color="#e01b24" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#241f31" stop-opacity="0"/>
+    </radialGradient>
+    <!-- GNOME Yellow/Gold trapeze bar -->
+    <linearGradient id="gold-bar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f9f06b"/>
+      <stop offset="55%" stop-color="#f6d32d"/>
+      <stop offset="100%" stop-color="#e5a50a"/>
+    </linearGradient>
+    <!-- GNOME Red sweeping acrobatic ribbon -->
+    <linearGradient id="red-arc" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f66151"/>
+      <stop offset="50%" stop-color="#e01b24"/>
+      <stop offset="100%" stop-color="#a51d2d"/>
+    </linearGradient>
+    <clipPath id="stage-clip">
+      <rect x="28" y="19" width="72" height="63" rx="6" ry="6"/>
+    </clipPath>
+    <filter id="bar-shadow" x="-20%" y="-20%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="2" stdDeviation="1.8" flood-color="#000000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- Ground shadow -->
+  <rect x="20" y="16" width="88" height="104" rx="9" ry="9" fill="#000000" fill-opacity="0.14"/>
+
+  <!-- 3D bottom extrusion of document sheet -->
+  <rect x="20" y="14" width="88" height="104" rx="9" ry="9" fill="url(#paper-edge)"/>
+
+  <!-- Main document sheet -->
+  <rect x="20" y="10" width="88" height="104" rx="9" ry="9" fill="url(#paper-bg)"/>
+
+  <!-- Subtle top highlight on paper card -->
+  <rect x="21" y="10.5" width="86" height="1.5" rx="0.75" fill="#ffffff" fill-opacity="0.9"/>
+
+  <!-- Framed dark illustration panel on the document -->
+  <g clip-path="url(#stage-clip)">
+    <rect x="28" y="19" width="72" height="63" fill="url(#stage-bg)"/>
+    <rect x="28" y="19" width="72" height="63" fill="url(#spotlight)"/>
+
+    <!-- Sweeping GNOME-red acrobatic flight arc -->
+    <path d="M 24 72 C 44 68, 56 54, 66 42 C 74 33, 86 30, 104 34 L 104 44 C 89 41, 79 44, 71 53 C 60 66, 46 78, 24 82 Z"
+          fill="url(#red-arc)"/>
+
+    <!-- Trapeze ropes (slightly angled for motion) -->
+    <g stroke="#deddda" stroke-width="2.4" stroke-linecap="round" stroke-opacity="0.92">
+      <line x1="48" y1="17" x2="43" y2="52"/>
+      <line x1="78" y1="17" x2="83" y2="52"/>
+    </g>
+
+    <!-- Trapeze bar (tactile gold cylinder with rings) -->
+    <g filter="url(#bar-shadow)">
+      <rect x="38" y="49" width="50" height="7" rx="3.5" ry="3.5" fill="url(#gold-bar)"/>
+      <circle cx="43" cy="52.5" r="2.2" fill="#c64600"/>
+      <circle cx="83" cy="52.5" r="2.2" fill="#c64600"/>
+    </g>
+  </g>
+
+  <!-- Subtle inner border on stage panel -->
+  <rect x="28" y="19" width="72" height="63" rx="6" ry="6" fill="none" stroke="#000000" stroke-opacity="0.14" stroke-width="1"/>
+
+  <!-- Clean Adwaita document lines below the illustration -->
+  <rect x="28" y="90" width="24" height="6" rx="3" fill="#e01b24"/>
+  <rect x="58" y="90" width="42" height="6" rx="3" fill="#c0bfbc"/>
+  <rect x="28" y="101" width="60" height="4.5" rx="2.25" fill="#deddda"/>
+</svg>

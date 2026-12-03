@@ -806,7 +806,7 @@ void zpdf_show_about_dialog(void *parent_widget) {
     AdwAboutDialog *about = ADW_ABOUT_DIALOG(dialog);
 
     adw_about_dialog_set_application_name(about, "Trapezist");
-    adw_about_dialog_set_application_icon(about, "io.github.trapezist.Trapezist");
+    adw_about_dialog_set_application_icon(about, "io.arrufat.trapezist");
     adw_about_dialog_set_version(about, "0.1.0");
     adw_about_dialog_set_comments(
         about,
