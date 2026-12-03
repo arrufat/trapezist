@@ -622,9 +622,13 @@ void tpz_prompt_password(
 
 /* ---- Native GTK4 Printing ---- */
 
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error "Printing wraps BGRA pixels as Cairo RGB24, which assumes a little-endian host"
+#endif
+
 typedef struct PrintContext {
     TpzPrintRenderFn render_fn;
-    void (*free_rgba_fn)(void *);
+    void (*free_pixels_fn)(void *);
     void *userdata;
 } PrintContext;
 
@@ -639,29 +643,16 @@ static void on_print_draw_page(
     if (!pc || !pc->render_fn) return;
 
     const float print_dpi = 300.0f;
-    uint8_t *rgba = NULL;
+    uint8_t *bgra = NULL;
     int w = 0, h = 0, stride = 0;
-    if (pc->render_fn(pc->userdata, page_nr, print_dpi, &rgba, &w, &h, &stride) != 0 || !rgba || w <= 0 || h <= 0) {
+    if (pc->render_fn(pc->userdata, page_nr, print_dpi, &bgra, &w, &h, &stride) != 0 || !bgra || w <= 0 || h <= 0) {
         return;
     }
 
-    int cairo_stride = cairo_format_stride_for_width(CAIRO_FORMAT_RGB24, w);
-    int in_place = (stride == cairo_stride);
-    uint8_t *bgra = in_place ? rgba : (uint8_t *)malloc((size_t)cairo_stride * (size_t)h);
-    if (bgra) {
-        for (int y = 0; y < h; y++) {
-            const uint8_t *src = rgba + (size_t)y * (size_t)stride;
-            uint32_t *dst = (uint32_t *)(bgra + (size_t)y * (size_t)cairo_stride);
-            for (int x = 0; x < w; x++) {
-                uint32_t r = src[x * 4 + 0];
-                uint32_t g = src[x * 4 + 1];
-                uint32_t b = src[x * 4 + 2];
-                dst[x] = (0xFFu << 24) | (r << 16) | (g << 8) | b;
-            }
-        }
-
+    /* BGRA bytes are Cairo's native RGB24 layout on little-endian: wrap them as-is */
+    if (stride == cairo_format_stride_for_width(CAIRO_FORMAT_RGB24, w)) {
         cairo_surface_t *surface = cairo_image_surface_create_for_data(
-            bgra, CAIRO_FORMAT_RGB24, w, h, cairo_stride
+            bgra, CAIRO_FORMAT_RGB24, w, h, stride
         );
         cairo_t *cr = gtk_print_context_get_cairo_context(context);
         double ctx_w = gtk_print_context_get_width(context);
@@ -679,11 +670,10 @@ static void on_print_draw_page(
         cairo_restore(cr);
 
         cairo_surface_destroy(surface);
-        if (!in_place) free(bgra);
     }
 
-    if (pc->free_rgba_fn) {
-        pc->free_rgba_fn(rgba);
+    if (pc->free_pixels_fn) {
+        pc->free_pixels_fn(bgra);
     }
 }
 
@@ -691,7 +681,7 @@ void tpz_print_document(
     void *parent_window,
     int page_count,
     TpzPrintRenderFn render_fn,
-    void (*free_rgba_fn)(void *),
+    void (*free_pixels_fn)(void *),
     void *userdata
 ) {
     if (page_count <= 0 || !render_fn) return;
@@ -704,7 +694,7 @@ void tpz_print_document(
 
     PrintContext pc = {
         .render_fn = render_fn,
-        .free_rgba_fn = free_rgba_fn,
+        .free_pixels_fn = free_pixels_fn,
         .userdata = userdata,
     };
 

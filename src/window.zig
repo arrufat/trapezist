@@ -1444,7 +1444,7 @@ pub const ViewerWindow = struct {
         userdata: ?*anyopaque,
         page_index: c_int,
         dpi: f32,
-        out_rgba: [*c][*c]u8,
+        out_bgra: [*c][*c]u8,
         out_w: [*c]c_int,
         out_h: [*c]c_int,
         out_stride: [*c]c_int,
@@ -1454,8 +1454,8 @@ pub const ViewerWindow = struct {
         if (page_index < 0) return -1;
 
         const scale = dpi / 72.0;
-        const pix = doc.renderPage(doc.root_ctx, @intCast(page_index), scale, self.layout.rotation_deg, false, null) orelse return -1;
-        out_rgba.* = pix.samples;
+        const pix = doc.renderPageForPrint(@intCast(page_index), scale, self.layout.rotation_deg) orelse return -1;
+        out_bgra.* = pix.samples;
         out_w.* = pix.width;
         out_h.* = pix.height;
         out_stride.* = pix.stride;

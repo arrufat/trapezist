@@ -843,6 +843,21 @@ pub const Document = struct {
         }) catch mc.tpz_display_list_drop(worker_ctx, cached_ref);
     }
 
+    /// Render a page to opaque BGRA bytes (Cairo RGB24 layout) for printing, without
+    /// touching the shared display-list cache.
+    pub fn renderPageForPrint(self: *Document, page_index: usize, scale: f32, rotation_deg: i32) ?RenderedPixmap {
+        var pix: mc.TpzPixmap = .{};
+        const rc = mc.tpz_doc_render_page_bgra(self.root_ctx, self.doc, @intCast(page_index), scale, rotation_deg, &pix, null, 0);
+        if (rc != 0 or pix.samples == null) return null;
+        return .{
+            .samples = pix.samples,
+            .len = pix.len,
+            .width = pix.width,
+            .height = pix.height,
+            .stride = pix.stride,
+        };
+    }
+
     /// Render a page (or, with `clip`, one physical-pixel tile of it) to an RGBA8888
     /// buffer using `worker_ctx` (thread-safe).
     pub fn renderPage(
@@ -1002,6 +1017,17 @@ test "mupdf annotations create, update, move, delete, save and reload" {
             }
         }
         try std.testing.expect(non_white_pixels > 100);
+
+        // Print rendering yields BGRA: the dark-blue FreeText (rgb 0,0,0.8) has blue in byte 0
+        const print_pix = doc.renderPageForPrint(0, 2.0, 0).?;
+        defer print_pix.deinit();
+        try std.testing.expectEqual(print_pix.width * 4, print_pix.stride);
+        var blue_pixels: usize = 0;
+        idx = 0;
+        while (idx + 3 < print_pix.len) : (idx += 4) {
+            if (print_pix.samples[idx] > 150 and print_pix.samples[idx + 2] < 80) blue_pixels += 1;
+        }
+        try std.testing.expect(blue_pixels > 20);
 
         // Save to destination PDF
         try doc.save(dst_path, false, &err_buf);

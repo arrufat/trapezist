@@ -332,6 +332,7 @@ static int render_display_list_impl(
     float scale,
     int rotation_deg,
     int recolor_dark,
+    int bgra,
     const fz_irect *clip_req,
     TpzPixmap *out_pix,
     char *err_buf,
@@ -400,7 +401,8 @@ static int render_display_list_impl(
             fz_throw(ctx->fz, FZ_ERROR_SYSTEM, "failed to allocate pixmap buffer");
         }
 
-        pix = fz_new_pixmap_with_bbox_and_data(ctx->fz, fz_device_rgb(ctx->fz), bbox, NULL, 1, buf);
+        fz_colorspace *cs = bgra ? fz_device_bgr(ctx->fz) : fz_device_rgb(ctx->fz);
+        pix = fz_new_pixmap_with_bbox_and_data(ctx->fz, cs, bbox, NULL, 1, buf);
         fz_clear_pixmap_with_value(ctx->fz, pix, 255);
 
         dev = fz_new_draw_device(ctx->fz, fz_identity, pix);
@@ -409,7 +411,7 @@ static int render_display_list_impl(
         fz_drop_device(ctx->fz, dev);
         dev = NULL;
 
-        if (recolor_dark) {
+        if (recolor_dark && !bgra) {
             apply_dark_recolor(buf, pix_w, pix_h, stride);
         }
 
@@ -443,14 +445,31 @@ int tpz_render_display_list(
     size_t err_len
 ) {
     if (!clip) {
-        return render_display_list_impl(ctx, dl, scale, rotation_deg, recolor_dark, NULL, out_pix, err_buf, err_len);
+        return render_display_list_impl(ctx, dl, scale, rotation_deg, recolor_dark, 0, NULL, out_pix, err_buf, err_len);
     }
     if (clip->w <= 0 || clip->h <= 0) {
         write_err(err_buf, err_len, "invalid tile dimensions");
         return -1;
     }
     fz_irect clip_req = fz_make_irect(clip->x, clip->y, clip->x + clip->w, clip->y + clip->h);
-    return render_display_list_impl(ctx, dl, scale, rotation_deg, recolor_dark, &clip_req, out_pix, err_buf, err_len);
+    return render_display_list_impl(ctx, dl, scale, rotation_deg, recolor_dark, 0, &clip_req, out_pix, err_buf, err_len);
+}
+
+int tpz_doc_render_page_bgra(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    float scale,
+    int rotation_deg,
+    TpzPixmap *out_pix,
+    char *err_buf,
+    size_t err_len
+) {
+    TpzDisplayList *dl = tpz_doc_new_display_list(ctx, doc, page_num, err_buf, err_len);
+    if (!dl) return -1;
+    int status = render_display_list_impl(ctx, dl, scale, rotation_deg, 0, 1, NULL, out_pix, err_buf, err_len);
+    fz_drop_display_list(ctx->fz, dl);
+    return status;
 }
 
 void tpz_samples_free(void *samples) {

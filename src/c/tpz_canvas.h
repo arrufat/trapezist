@@ -109,12 +109,13 @@ void tpz_prompt_password(
     void *userdata
 );
 
-/* Native GTK4 printing via GtkPrintOperation */
+/* Native GTK4 printing via GtkPrintOperation. The render callback returns opaque
+ * BGRA pixels (Cairo RGB24 layout) with stride == cairo_format_stride_for_width. */
 typedef int (*TpzPrintRenderFn)(
     void *userdata,
     int page_index,
     float dpi,
-    uint8_t **out_rgba,
+    uint8_t **out_bgra,
     int *out_width,
     int *out_height,
     int *out_stride
@@ -124,7 +125,7 @@ void tpz_print_document(
     void *parent_window,
     int page_count,
     TpzPrintRenderFn render_fn,
-    void (*free_rgba_fn)(void *),
+    void (*free_pixels_fn)(void *),
     void *userdata
 );
 

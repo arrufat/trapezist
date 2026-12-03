@@ -76,6 +76,19 @@ int tpz_render_display_list(
     size_t err_len
 );
 
+/* Render a page to opaque BGRA bytes (Cairo RGB24/ARGB32 on little-endian) from a
+ * fresh, uncached display list; for one-off output such as printing. */
+int tpz_doc_render_page_bgra(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    float scale,
+    int rotation_deg,
+    TpzPixmap *out_pix,
+    char *err_buf,
+    size_t err_len
+);
+
 /* Free a pixmap's samples buffer (also suitable as GDestroyNotify) */
 void tpz_samples_free(void *samples);
 
