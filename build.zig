@@ -67,7 +67,11 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(exe);
 
-    // Install hicolor SVG app icons
+    // Install desktop entry and hicolor SVG app icons
+    b.installFile(
+        "data/io.github.zpdf.Zpdf.desktop",
+        "share/applications/io.github.zpdf.Zpdf.desktop",
+    );
     b.installFile(
         "data/icons/hicolor/scalable/apps/io.github.zpdf.Zpdf.svg",
         "share/icons/hicolor/scalable/apps/io.github.zpdf.Zpdf.svg",

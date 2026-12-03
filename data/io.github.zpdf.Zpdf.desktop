@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=zpdf
+GenericName=Document Viewer
+Comment=Fast Wayland PDF viewer powered by MuPDF
+Exec=zpdf %U
+Icon=io.github.zpdf.Zpdf
+Terminal=false
+Type=Application
+Categories=GNOME;GTK;Office;Viewer;
+Keywords=pdf;document;viewer;reader;mupdf;
+MimeType=application/pdf;application/x-pdf;application/x-bzpdf;application/x-gzpdf;
+StartupNotify=true
+StartupWMClass=io.github.zpdf.Zpdf
