@@ -148,6 +148,15 @@ void tpz_show_context_menu(
     int annot_is_freetext
 );
 
+/* Right-click context menu for an annotation row in the sidebar */
+void tpz_show_annot_list_context_menu(
+    void *list_widget,
+    void *anchor_parent,
+    double x,
+    double y,
+    int is_freetext
+);
+
 /* Collapsible GTK4/Libadwaita Annotation Toolbar */
 typedef struct TpzAnnotBar TpzAnnotBar;
 

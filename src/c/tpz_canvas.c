@@ -977,6 +977,39 @@ void tpz_show_context_menu(
     gtk_popover_popup(GTK_POPOVER(popover));
 }
 
+void tpz_show_annot_list_context_menu(
+    void *list_widget,
+    void *anchor_parent,
+    double x,
+    double y,
+    int is_freetext
+) {
+    if (!list_widget || !anchor_parent) return;
+
+    GMenu *root = g_menu_new();
+    if (is_freetext) {
+        g_menu_append(root, "_Edit Text…", "win.edit-annot");
+    }
+    g_menu_append(root, "_Delete Annotation", "win.delete-annot");
+
+    GtkWidget *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(root));
+    g_object_unref(root);
+
+    graphene_point_t src_pt = GRAPHENE_POINT_INIT((float)x, (float)y);
+    graphene_point_t dst_pt = GRAPHENE_POINT_INIT((float)x, (float)y);
+    gtk_widget_compute_point(GTK_WIDGET(list_widget), GTK_WIDGET(anchor_parent), &src_pt, &dst_pt);
+
+    gtk_widget_set_parent(popover, GTK_WIDGET(anchor_parent));
+    gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
+    gtk_popover_set_position(GTK_POPOVER(popover), GTK_POS_BOTTOM);
+    gtk_widget_set_halign(popover, GTK_ALIGN_START);
+
+    GdkRectangle rect = { (int)dst_pt.x, (int)dst_pt.y, 1, 1 };
+    gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
+    g_signal_connect(popover, "closed", G_CALLBACK(on_context_popover_closed), NULL);
+    gtk_popover_popup(GTK_POPOVER(popover));
+}
+
 typedef struct IdleOnceData {
     void (*fn)(void *);
     void *userdata;

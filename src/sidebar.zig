@@ -36,6 +36,17 @@ fn connect(obj: anytype, signal: [*:0]const u8, cb: anytype, data: ?*anyopaque) 
 }
 
 pub const JumpCallback = *const fn (userdata: ?*anyopaque, page_index: usize, y_pt: f32) void;
+pub const AnnotContextCallback = *const fn (
+    userdata: ?*anyopaque,
+    page_index: usize,
+    y_pt: f32,
+    obj_num: i32,
+    is_freetext: bool,
+    list_widget: *c.GtkWidget,
+    anchor_parent: *c.GtkWidget,
+    x: f64,
+    y: f64,
+) void;
 
 /// Sidebar widget hosting both the Table of Contents (Outline) and
 /// a lazy GPU-accelerated Page Thumbnails strip.
@@ -50,6 +61,7 @@ pub const Sidebar = struct {
     thumb_canvas: *c.GtkWidget,
 
     on_jump: JumpCallback,
+    on_annot_context: AnnotContextCallback,
     jump_userdata: ?*anyopaque,
 
     outline_targets: std.ArrayList(OutlineTarget) = .empty,
@@ -69,11 +81,14 @@ pub const Sidebar = struct {
     const AnnotTarget = struct {
         page: usize,
         y_pt: f32,
+        obj_num: i32,
+        is_freetext: bool,
     };
 
     pub fn create(
         allocator: Allocator,
         on_jump: JumpCallback,
+        on_annot_context: AnnotContextCallback,
         jump_userdata: ?*anyopaque,
     ) !*Sidebar {
         const self = try allocator.create(Sidebar);
@@ -169,6 +184,7 @@ pub const Sidebar = struct {
             .annot_list = annot_list,
             .thumb_canvas = thumb_canvas,
             .on_jump = on_jump,
+            .on_annot_context = on_annot_context,
             .jump_userdata = jump_userdata,
             .thumb_layout = DocumentLayout.init(allocator),
             .thumb_cache = ThumbCache.init(allocator, THUMB_CACHE_BYTES),
@@ -178,6 +194,12 @@ pub const Sidebar = struct {
 
         connect(outline_list, "row-activated", &onOutlineRowActivated, self);
         connect(annot_list, "row-activated", &onAnnotRowActivated, self);
+
+        // Right-click context menu on sidebar annotation rows
+        const annot_rclick: *c.GtkGesture = c.gtk_gesture_click_new().?;
+        c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, annot_rclick), 3);
+        connect(annot_rclick, "pressed", &onAnnotListRightClick, self);
+        c.gtk_widget_add_controller(cast(*c.GtkWidget, annot_list), cast(*c.GtkEventController, annot_rclick));
 
         // Primary click on thumbnail canvas jumps to clicked page
         const click_gesture: *c.GtkGesture = c.gtk_gesture_click_new().?;
@@ -332,6 +354,8 @@ pub const Sidebar = struct {
                 self.annot_targets.append(self.allocator, .{
                     .page = page_idx,
                     .y_pt = @max(0.0, a.y0 - 24.0),
+                    .obj_num = a.obj_num,
+                    .is_freetext = (a.annot_type == .free_text),
                 }) catch continue;
 
                 const row_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 8));
@@ -463,6 +487,28 @@ pub const Sidebar = struct {
         if (idx >= self.annot_targets.items.len) return;
         const target = self.annot_targets.items[idx];
         self.on_jump(self.jump_userdata, target.page, target.y_pt);
+    }
+
+    fn onAnnotListRightClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *Sidebar = @ptrCast(@alignCast(userdata orelse return));
+        const row = c.gtk_list_box_get_row_at_y(self.annot_list, @intFromFloat(y)) orelse return;
+        const idx_i = c.gtk_list_box_row_get_index(row);
+        if (idx_i < 0) return;
+        const idx: usize = @intCast(idx_i);
+        if (idx >= self.annot_targets.items.len) return;
+        c.gtk_list_box_select_row(self.annot_list, row);
+        const target = self.annot_targets.items[idx];
+        self.on_annot_context(
+            self.jump_userdata,
+            target.page,
+            target.y_pt,
+            target.obj_num,
+            target.is_freetext,
+            cast(*c.GtkWidget, self.annot_list),
+            self.root,
+            x,
+            y,
+        );
     }
 
     fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: ?*anyopaque, width: c_int, height: c_int) callconv(.c) void {

@@ -182,8 +182,8 @@ pub const ViewerWindow = struct {
         c.adw_overlay_split_view_set_show_sidebar(split_view, 0);
         c.tpz_setup_adaptive_sidebar(win, split_view);
 
-        // Sidebar (Outline TOC + lazy GPU Thumbnails)
-        const sidebar = try Sidebar.create(allocator, &onSidebarJump, self);
+        // Sidebar (Outline TOC + lazy GPU Thumbnails + Annotations)
+        const sidebar = try Sidebar.create(allocator, &onSidebarJump, &onSidebarAnnotContext, self);
         errdefer sidebar.deinit();
         c.adw_overlay_split_view_set_sidebar(split_view, sidebar.root);
 
@@ -2080,6 +2080,33 @@ pub const ViewerWindow = struct {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
         self.jumpToLocation(page_index, y_pt, true);
         _ = c.gtk_widget_grab_focus(self.canvas);
+    }
+
+    fn onSidebarAnnotContext(
+        userdata: ?*anyopaque,
+        page_index: usize,
+        y_pt: f32,
+        obj_num: i32,
+        is_freetext: bool,
+        list_widget: *c.GtkWidget,
+        anchor_parent: *c.GtkWidget,
+        x: f64,
+        y: f64,
+    ) void {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
+        self.context_annot_page = page_index;
+        self.context_annot_obj = obj_num;
+        self.context_annot_is_freetext = is_freetext;
+        self.pointer_x = self.layout.viewport_width * 0.5;
+        self.pointer_y = 140.0;
+        self.jumpToLocation(page_index, y_pt, false);
+        c.tpz_show_annot_list_context_menu(
+            list_widget,
+            anchor_parent,
+            x,
+            y,
+            if (is_freetext) 1 else 0,
+        );
     }
 
     fn onFileChangedOnDisk(userdata: ?*anyopaque) callconv(.c) void {
