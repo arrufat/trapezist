@@ -727,7 +727,7 @@ pub const ViewerWindow = struct {
             const key = self.viewKey(p, s_key);
 
             if (!size.needsTiles()) {
-                if (self.cache.get(key) != null) continue;
+                if (self.cache.hasFresh(key)) continue;
                 r.enqueue(.{ .cache_key = key }, eff_scale, dist, null);
                 continue;
             }
@@ -736,7 +736,7 @@ pub const ViewerWindow = struct {
             var tiles = self.layout.visibleTiles(p, size, sx, sy);
             while (tiles.next()) |t| {
                 const tile_key = key.tile(t.x, t.y);
-                if (self.cache.get(tile_key) != null) continue;
+                if (self.cache.hasFresh(tile_key)) continue;
                 r.enqueue(.{ .cache_key = tile_key }, eff_scale, dist, .{ .x = t.clip_x, .y = t.clip_y, .w = t.clip_w, .h = t.clip_h });
             }
         }
@@ -865,7 +865,7 @@ pub const ViewerWindow = struct {
 
     fn refreshAfterDocHistoryChange(self: *ViewerWindow, doc: *Document) void {
         if (self.renderer) |r| r.invalidateContent();
-        self.cache.clear();
+        self.cache.invalidateAll();
         self.restartRenders();
         self.sidebar.invalidateAllThumbs();
         self.sidebar.refreshAnnotations();

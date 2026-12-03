@@ -281,7 +281,7 @@ pub const Sidebar = struct {
         var p = range.start;
         while (p < range.end) : (p += 1) {
             const key: CacheKey = .{ .page_index = p, .scale_key = s_key };
-            if (self.thumb_cache.get(key) != null) continue;
+            if (self.thumb_cache.hasFresh(key)) continue;
             const dist: u32 = @intCast(if (p >= center) p - center else center - p);
             r.enqueue(.{ .target = .thumb, .cache_key = key }, eff_scale, THUMB_PRIORITY_BASE + dist, null);
         }
@@ -293,7 +293,7 @@ pub const Sidebar = struct {
     }
 
     pub fn invalidateAllThumbs(self: *Sidebar) void {
-        self.thumb_cache.clear();
+        self.thumb_cache.invalidateAll();
         self.refreshThumbsIfVisible();
     }
 

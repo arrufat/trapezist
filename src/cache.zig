@@ -39,6 +39,9 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             handle: Handle,
             byte_size: usize,
             last_used: u64,
+            /// Rendered from content that has since changed: still drawn until a fresh
+            /// render replaces it, so the page does not flash blank meanwhile
+            stale: bool = false,
         };
 
         pub const FallbackResult = struct {
@@ -72,26 +75,30 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             self.used_bytes = 0;
         }
 
-        /// Evict all cached scale/tile entries for a single page (e.g. after editing annotations).
+        /// Mark every rendering of a page stale (e.g. after editing annotations): it needs
+        /// re-rendering (`hasFresh` is false) but stays drawable until replaced.
         pub fn invalidatePage(self: *Self, page_index: usize) void {
-            var i: usize = 0;
-            while (i < self.entries.count()) {
-                if (self.entries.keys()[i].page_index == page_index) {
-                    const entry = self.entries.values()[i];
-                    releaseFn(entry.handle);
-                    self.used_bytes -= entry.byte_size;
-                    self.entries.swapRemoveAt(i);
-                } else {
-                    i += 1;
-                }
+            for (self.entries.keys(), self.entries.values()) |k, *entry| {
+                if (k.page_index == page_index) entry.stale = true;
             }
+        }
+
+        /// Mark every rendering stale (e.g. after undo or redo).
+        pub fn invalidateAll(self: *Self) void {
+            for (self.entries.values()) |*entry| entry.stale = true;
         }
 
         pub fn count(self: *const Self) usize {
             return self.entries.count();
         }
 
-        /// O(1) exact cache hit for a full page or a tile.
+        /// Whether `key` has an up-to-date rendering; if not, it should be (re-)rendered.
+        pub fn hasFresh(self: *const Self, key: CacheKey) bool {
+            const entry = self.entries.getPtr(key) orelse return false;
+            return !entry.stale;
+        }
+
+        /// O(1) exact hit for a full page or a tile, for drawing: it may be stale.
         pub fn get(self: *Self, key: CacheKey) ?Handle {
             const entry = self.entries.getPtr(key) orelse return null;
             self.tick += 1;
@@ -143,6 +150,7 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
                 .handle = handle,
                 .byte_size = byte_size,
                 .last_used = self.tick,
+                .stale = false,
             };
             self.used_bytes += byte_size;
             self.evictIfNeeded();
@@ -197,23 +205,39 @@ test "PageCache LRU eviction and fallback selection" {
     try std.testing.expectEqual(@as(u32, 2000), fb.scale_key);
 }
 
-test "PageCache invalidatePage evicts only the target page" {
+test "PageCache invalidatePage keeps stale renderings drawable until replaced" {
     test_freed_count = 0;
     const Cache = PageCache(usize, mockRelease);
     var cache = Cache.init(std.testing.allocator, 1000);
     defer cache.deinit();
 
-    try cache.put(.{ .page_index = 0, .scale_key = 1000 }, 1, 50);
-    try cache.put(.{ .page_index = 0, .scale_key = 2000 }, 2, 70);
-    try cache.put(.{ .page_index = 1, .scale_key = 1000 }, 3, 40);
+    const p0: CacheKey = .{ .page_index = 0, .scale_key = 1000 };
+    const p0_tile = p0.tile(1, 1);
+    const p1: CacheKey = .{ .page_index = 1, .scale_key = 1000 };
+    try cache.put(p0, 1, 50);
+    try cache.put(p0_tile, 2, 70);
+    try cache.put(p1, 3, 40);
 
     cache.invalidatePage(0);
-    try std.testing.expectEqual(@as(usize, 2), test_freed_count);
-    try std.testing.expectEqual(@as(usize, 1), cache.count());
-    try std.testing.expectEqual(@as(usize, 40), cache.used_bytes);
-    try std.testing.expectEqual(@as(?usize, null), cache.get(.{ .page_index = 0, .scale_key = 1000 }));
-    try std.testing.expectEqual(@as(?usize, null), cache.get(.{ .page_index = 0, .scale_key = 2000 }));
-    try std.testing.expectEqual(@as(?usize, 3), cache.get(.{ .page_index = 1, .scale_key = 1000 }));
+    // Page 0 needs re-rendering but still draws; page 1 is untouched
+    try std.testing.expect(!cache.hasFresh(p0));
+    try std.testing.expect(!cache.hasFresh(p0_tile));
+    try std.testing.expect(cache.hasFresh(p1));
+    try std.testing.expectEqual(@as(?usize, 1), cache.get(p0));
+    try std.testing.expectEqual(@as(?usize, 2), cache.get(p0_tile));
+    try std.testing.expectEqual(@as(usize, 1), cache.getBestFallback(p0).?.handle);
+    try std.testing.expectEqual(@as(usize, 0), test_freed_count);
+
+    // A fresh rendering replaces the stale one
+    try cache.put(p0, 4, 50);
+    try std.testing.expect(cache.hasFresh(p0));
+    try std.testing.expectEqual(@as(?usize, 4), cache.get(p0));
+    try std.testing.expectEqual(@as(usize, 1), test_freed_count);
+    try std.testing.expectEqual(@as(usize, 160), cache.used_bytes);
+
+    cache.invalidateAll();
+    try std.testing.expect(!cache.hasFresh(p0));
+    try std.testing.expect(!cache.hasFresh(p1));
 }
 
 test "PageCache keys include rotation and dark mode" {
