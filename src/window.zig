@@ -10,6 +10,7 @@ const AnnotType = @import("document.zig").AnnotType;
 const Matrix = @import("document.zig").Matrix;
 const SearchMatch = @import("document.zig").SearchMatch;
 const SelectionRect = @import("document.zig").SelectionRect;
+const RenderedPixmap = @import("document.zig").RenderedPixmap;
 const Layout = @import("layout.zig");
 const DocumentLayout = Layout.DocumentLayout;
 const ZoomMode = Layout.ZoomMode;
@@ -28,6 +29,7 @@ const ui = @import("gtk_util.zig");
 const draw = @import("draw.zig");
 const dialogs = @import("dialogs.zig");
 const menus = @import("menus.zig");
+const print = @import("print.zig");
 const AnnotBar = @import("annot_bar.zig").AnnotBar;
 const AnnotBarEvent = @import("annot_bar.zig").Event;
 const cast = ui.cast;
@@ -1593,35 +1595,12 @@ pub const ViewerWindow = struct {
         const doc = self.doc orelse return;
         const n = doc.pageCount();
         if (n == 0) return;
-        c.tpz_print_document(
-            cast(*c.GtkWindow, self.window),
-            @intCast(n),
-            &onPrintRenderPage,
-            &c.tpz_samples_free,
-            self,
-        );
+        print.printDocument(cast(*c.GtkWindow, self.window), n, ViewerWindow, self, renderPageForPrint);
     }
 
-    fn onPrintRenderPage(
-        userdata: ?*anyopaque,
-        page_index: c_int,
-        dpi: f32,
-        out_bgra: [*c][*c]u8,
-        out_w: [*c]c_int,
-        out_h: [*c]c_int,
-        out_stride: [*c]c_int,
-    ) callconv(.c) c_int {
-        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return -1);
-        const doc = self.doc orelse return -1;
-        if (page_index < 0) return -1;
-
-        const scale = dpi / 72.0;
-        const pix = doc.renderPageForPrint(@intCast(page_index), scale, self.layout.rotation_deg) orelse return -1;
-        out_bgra.* = pix.samples;
-        out_w.* = pix.width;
-        out_h.* = pix.height;
-        out_stride.* = pix.stride;
-        return 0;
+    fn renderPageForPrint(self: *ViewerWindow, page_index: usize, dpi: f32) ?RenderedPixmap {
+        const doc = self.doc orelse return null;
+        return doc.renderPageForPrint(page_index, dpi / 72.0, self.layout.rotation_deg);
     }
 
     fn showOpenDialog(self: *ViewerWindow) void {
