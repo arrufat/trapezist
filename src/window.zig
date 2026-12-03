@@ -1173,7 +1173,14 @@ pub const ViewerWindow = struct {
             self.selected_annot = null;
             return false;
         };
-        const step: f32 = if ((state & keymap.Mod.SHIFT) != 0) 10.0 else 1.0;
+        const ctrl = (state & keymap.Mod.CONTROL) != 0;
+        // Shift or Ctrl move in bigger steps; other Ctrl shortcuts (undo...) pass through
+        const step: f32 = if (ctrl or (state & keymap.Mod.SHIFT) != 0) 10.0 else 1.0;
+        const arrow = switch (keyval) {
+            keymap.Key.Left, keymap.Key.Right, keymap.Key.Up, keymap.Key.Down => true,
+            else => false,
+        };
+        if (ctrl and !arrow) return false;
         switch (keyval) {
             keymap.Key.Escape => self.selectAnnot(null),
             keymap.Key.Delete, keymap.Key.BackSpace => self.deleteAnnot(.{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num }),
@@ -2158,7 +2165,7 @@ pub const ViewerWindow = struct {
             self.commitInkSession();
             return 1;
         }
-        if (self.selected_annot != null and (state & (keymap.Mod.CONTROL | keymap.Mod.ALT)) == 0) {
+        if (self.selected_annot != null and (state & keymap.Mod.ALT) == 0) {
             if (self.onSelectedAnnotKey(keyval, state)) return 1;
         }
         if (keyval == keymap.Key.Escape) {

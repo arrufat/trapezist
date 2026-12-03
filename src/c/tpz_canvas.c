@@ -1080,7 +1080,7 @@ TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *user
     };
     const char *names[4] = { "select", "highlight", "text", "draw" };
     const char *tips[4] = {
-        "Select — select text or annotations, and follow links; double-click text to edit it",
+        "Select — select text or annotations, and follow links; arrows move an annotation (Shift or Ctrl: faster), double-click text to edit it",
         "Highlight — drag over text to highlight",
         "Text — click to type on the page, or on text to edit it; Esc or click elsewhere to finish",
         "Draw — freehand draw or sign (nearby strokes auto-group)"
