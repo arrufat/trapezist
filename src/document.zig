@@ -325,28 +325,26 @@ pub const Document = struct {
         return owned;
     }
 
-    /// Search every page in the document for `needle_z` (case-insensitive via MuPDF).
-    /// Caller owns the returned slice and must free it with `allocator.free`.
-    pub fn searchAll(self: *Document, allocator: Allocator, needle_z: [:0]const u8) ![]SearchMatch {
-        if (needle_z.len == 0) return &.{};
-
-        var matches: std.ArrayList(SearchMatch) = .empty;
-        errdefer matches.deinit(allocator);
-
-        for (0..self.page_sizes.len) |page_idx| {
-            var c_rects: mc.TpzRectList = .{};
-            if (mc.tpz_doc_search_page(self.root_ctx, self.doc, @intCast(page_idx), needle_z.ptr, &c_rects) != 0) {
-                continue;
-            }
-            defer mc.tpz_rects_free(&c_rects);
-
-            if (c_rects.count == 0 or c_rects.items == null) continue;
-            for (0..c_rects.count) |i| {
-                try matches.append(allocator, .{ .page_index = page_idx, .rect = rectFromC(c_rects.items[i]) });
-            }
+    /// Search `page_index` for `needle_z` (case-insensitive via MuPDF), appending hits to `out`.
+    pub fn searchPage(
+        self: *Document,
+        allocator: Allocator,
+        page_index: usize,
+        needle_z: [:0]const u8,
+        out: *std.ArrayList(SearchMatch),
+    ) !void {
+        if (needle_z.len == 0) return;
+        var c_rects: mc.TpzRectList = .{};
+        if (mc.tpz_doc_search_page(self.root_ctx, self.doc, @intCast(page_index), needle_z.ptr, &c_rects) != 0) {
+            return error.SearchFailed;
         }
+        defer mc.tpz_rects_free(&c_rects);
 
-        return matches.toOwnedSlice(allocator);
+        if (c_rects.count == 0 or c_rects.items == null) return;
+        try out.ensureUnusedCapacity(allocator, c_rects.count);
+        for (0..c_rects.count) |i| {
+            out.appendAssumeCapacity(.{ .page_index = page_index, .rect = rectFromC(c_rects.items[i]) });
+        }
     }
 
     /// Compute highlight rectangles for a text selection on `page_index` (in PDF points).

@@ -17,6 +17,7 @@ const CompletedRender = @import("renderer.zig").CompletedRender;
 const JumpHistory = @import("history.zig").JumpHistory;
 const JumpEntry = @import("history.zig").JumpEntry;
 const Sidebar = @import("sidebar.zig").Sidebar;
+const Search = @import("search.zig").Search;
 const keymap = @import("keymap.zig");
 const ui = @import("gtk_util.zig");
 const cast = ui.cast;
@@ -29,6 +30,8 @@ const ZOOM_STEP_FACTOR: f64 = 1.15;
 const INK_GROUP_PROXIMITY_PT: f32 = 80.0;
 const TILE_THRESHOLD_PX: i32 = 2048;
 const TILE_SIZE_PX: i32 = 512;
+/// Main-thread time spent searching per idle callback before yielding to the UI
+const SEARCH_SLICE_US: i64 = 8_000;
 
 const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "open", .open_file },
@@ -129,8 +132,8 @@ pub const ViewerWindow = struct {
     layout: DocumentLayout,
     cache: ui.TextureCache,
     history: JumpHistory,
-    search_matches: []SearchMatch = &.{},
-    current_match: ?usize = null,
+    search: Search,
+    search_idle: c.guint = 0,
     sel_page: ?usize = null,
     sel_ax_pt: f32 = 0.0,
     sel_ay_pt: f32 = 0.0,
@@ -373,6 +376,7 @@ pub const ViewerWindow = struct {
             .layout = DocumentLayout.init(allocator),
             .cache = ui.TextureCache.init(allocator, DEFAULT_CACHE_BYTES),
             .history = JumpHistory.init(allocator),
+            .search = Search.init(allocator),
         };
 
         // Wire button signals
@@ -862,12 +866,16 @@ pub const ViewerWindow = struct {
         return null;
     }
 
-    fn clearSearch(self: *ViewerWindow, update_ui: bool) void {
-        if (self.search_matches.len > 0) {
-            self.allocator.free(self.search_matches);
-            self.search_matches = &.{};
+    fn stopSearchScan(self: *ViewerWindow) void {
+        if (self.search_idle != 0) {
+            _ = c.g_source_remove(self.search_idle);
+            self.search_idle = 0;
         }
-        self.current_match = null;
+    }
+
+    fn clearSearch(self: *ViewerWindow, update_ui: bool) void {
+        self.stopSearchScan();
+        self.search.clear();
         if (update_ui) {
             c.gtk_label_set_text(self.search_label, "");
         }
@@ -1199,37 +1207,60 @@ pub const ViewerWindow = struct {
     }
 
     fn updateSearchLabel(self: *ViewerWindow) void {
-        if (self.search_matches.len == 0) {
+        const n = self.search.matches.items.len;
+        const running = self.search.isRunning();
+        if (n == 0) {
             const q = std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry)));
-            c.gtk_label_set_text(self.search_label, if (q.len > 0) "No matches" else "");
+            const txt: [*:0]const u8 = if (q.len == 0) "" else if (running) "Searching…" else "No matches";
+            c.gtk_label_set_text(self.search_label, txt);
             return;
         }
         var buf: [32]u8 = undefined;
-        const idx = (self.current_match orelse 0) + 1;
-        const txt = std.mem.printSentinel(&buf, "{d} / {d}", .{ idx, self.search_matches.len }, 0) catch "";
+        const idx = (self.search.current orelse 0) + 1;
+        const more = if (running) "+" else "";
+        const txt = std.mem.printSentinel(&buf, "{d} / {d}{s}", .{ idx, n, more }, 0) catch "";
         c.gtk_label_set_text(self.search_label, txt.ptr);
     }
 
+    /// Start a search for `query_z`. Pages are scanned in idle-time slices from the
+    /// current page onward; the first match found is selected.
     fn performSearch(self: *ViewerWindow, query_z: [:0]const u8) void {
-        self.clearSearch(true);
-        const doc = self.doc orelse return;
+        self.stopSearchScan();
+        const doc = self.doc orelse return self.clearSearch(true);
         if (query_z.len == 0) {
+            self.clearSearch(true);
             c.tpz_canvas_queue_draw(self.canvas);
             return;
         }
 
-        const matches = doc.searchAll(self.allocator, query_z) catch return;
-        self.search_matches = matches;
-        if (matches.len > 0) {
-            // Jump to the first match on or after the current page
-            const cur_page = self.currentPage();
+        self.search.start(doc.pageCount(), query_z, self.currentPage()) catch return self.clearSearch(true);
+        self.updateSearchLabel();
+        c.tpz_canvas_queue_draw(self.canvas);
+        self.search_idle = c.g_idle_add(&onSearchIdle, self);
+    }
 
-            // Wraps to the first match (index len % len == 0) when none follow cur_page
-            self.selectSearchMatch(firstMatchOnOrAfter(matches, cur_page));
-        } else {
-            self.updateSearchLabel();
-            c.tpz_canvas_queue_draw(self.canvas);
+    fn onSearchIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return 0);
+        const doc = self.doc orelse {
+            self.search_idle = 0;
+            return 0;
+        };
+
+        const deadline = c.g_get_monotonic_time() + SEARCH_SLICE_US;
+        var found = false;
+        while (self.search.isRunning()) {
+            if (self.search.stepPage(doc)) |idx| {
+                found = true;
+                if (self.search.current == null) self.selectSearchMatch(idx);
+            }
+            if (c.g_get_monotonic_time() >= deadline) break;
         }
+
+        const running = self.search.isRunning();
+        if (!running) self.search_idle = 0;
+        self.updateSearchLabel();
+        if (found) c.tpz_canvas_queue_draw(self.canvas);
+        return @intFromBool(running);
     }
 
     fn firstMatchOnOrAfter(matches: []const SearchMatch, page_index: usize) usize {
@@ -1241,26 +1272,25 @@ pub const ViewerWindow = struct {
     }
 
     fn selectSearchMatch(self: *ViewerWindow, idx: usize) void {
-        if (self.search_matches.len == 0) return;
-        const target_idx = idx % self.search_matches.len;
-        self.current_match = target_idx;
-        const m = self.search_matches[target_idx];
+        const matches = self.search.matches.items;
+        if (matches.len == 0) return;
+        const target_idx = idx % matches.len;
+        self.search.current = target_idx;
+        const m = matches[target_idx];
         // Center the match vertically in the viewport
         const y_top = self.layout.viewYScrollY(m.page_index, self.layout.pageRectToView(m.page_index, m.rect).y);
         const scroll_y = @max(0.0, y_top - self.layout.viewport_height * 0.35);
         const scroll = self.scrollPos();
-        const sx = scroll.x;
-        const sy = scroll.y;
-        self.history.push(.{ .scroll_x = sx, .scroll_y = sy });
-        c.tpz_canvas_set_scroll(self.canvas, sx, scroll_y);
+        self.history.push(.{ .scroll_x = scroll.x, .scroll_y = scroll.y });
+        c.tpz_canvas_set_scroll(self.canvas, scroll.x, scroll_y);
         self.updateSearchLabel();
         c.tpz_canvas_queue_draw(self.canvas);
     }
 
     fn stepSearchMatch(self: *ViewerWindow, delta: isize) void {
-        if (self.search_matches.len == 0) return;
-        const n: isize = @intCast(self.search_matches.len);
-        const cur: isize = @intCast(self.current_match orelse 0);
+        if (self.search.matches.items.len == 0) return;
+        const n: isize = @intCast(self.search.matches.items.len);
+        const cur: isize = @intCast(self.search.current orelse 0);
         const next: usize = @intCast(@mod(cur + delta, n));
         self.selectSearchMatch(next);
     }
@@ -1280,7 +1310,7 @@ pub const ViewerWindow = struct {
             .page_down => c.tpz_canvas_scroll_by(self.canvas, 0.0, vh * 0.92),
             .page_up => c.tpz_canvas_scroll_by(self.canvas, 0.0, -vh * 0.92),
             .next_page => {
-                if (self.search_matches.len > 0) {
+                if (self.search.matches.items.len > 0) {
                     self.stepSearchMatch(1);
                     return;
                 }
@@ -1516,7 +1546,8 @@ pub const ViewerWindow = struct {
         const px_per_pt = self.layout.zoom * Layout.PT_TO_CSS_PX;
 
         // Binary search the first search match on or after vis.start once per frame
-        var match_cursor = firstMatchOnOrAfter(self.search_matches, vis.start);
+        const matches = self.search.matches.items;
+        var match_cursor = firstMatchOnOrAfter(matches, vis.start);
 
         var p = vis.start;
         while (p < vis.end) : (p += 1) {
@@ -1580,9 +1611,9 @@ pub const ViewerWindow = struct {
             }
 
             // Draw search match highlights on this page (O(matches on page))
-            while (match_cursor < self.search_matches.len and self.search_matches[match_cursor].page_index == p) : (match_cursor += 1) {
-                const hr = self.pageRectToScreen(p, rx, ry, self.search_matches[match_cursor].rect, 2.0);
-                if (self.current_match != null and self.current_match.? == match_cursor) {
+            while (match_cursor < matches.len and matches[match_cursor].page_index == p) : (match_cursor += 1) {
+                const hr = self.pageRectToScreen(p, rx, ry, matches[match_cursor].rect, 2.0);
+                if (self.search.current == match_cursor) {
                     c.tpz_snapshot_draw_rect(snapshot, hr.x, hr.y, hr.w, hr.h, 1.0, 0.48, 0.0, 0.55);
                 } else {
                     c.tpz_snapshot_draw_rect(snapshot, hr.x, hr.y, hr.w, hr.h, 1.0, 0.85, 0.0, 0.35);
@@ -2475,6 +2506,7 @@ pub const ViewerWindow = struct {
         self.ink_screen_scratch.deinit(self.allocator);
         self.sidebar.deinit();
         self.history.deinit();
+        self.search.deinit();
         self.completed_scratch.deinit(self.allocator);
         self.cache.deinit();
         self.layout.deinit();

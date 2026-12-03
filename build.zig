@@ -113,7 +113,7 @@ pub fn build(b: *std.Build) void {
 
     // MuPDF shim smoke test (links mupdf, headless)
     const mupdf_mod = b.createModule(.{
-        .root_source_file = b.path("src/document.zig"),
+        .root_source_file = b.path("src/mupdf_tests.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
