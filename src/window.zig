@@ -155,10 +155,9 @@ pub const ViewerWindow = struct {
         c.gtk_box_append(page_box, cast(*c.GtkWidget, page_total_label));
         c.adw_header_bar_pack_start(header_bar, cast(*c.GtkWidget, page_box));
 
-        // Right header controls: Search, Zoom -, Zoom label, Zoom +, Fullscreen
-        const fs_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("view-fullscreen-symbolic");
-        c.gtk_widget_set_tooltip_text(fs_btn, "Fullscreen (F11)");
-        c.adw_header_bar_pack_end(header_bar, fs_btn);
+        // Right header controls: Primary Menu (rightmost per GNOME HIG), Search, Dark Mode, Zoom
+        const menu_btn: *c.GtkWidget = cast(*c.GtkWidget, c.zpdf_primary_menu_button_new(win, &onMenuAction, self).?);
+        c.adw_header_bar_pack_end(header_bar, menu_btn);
 
         const search_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("system-search-symbolic");
         c.gtk_widget_set_tooltip_text(search_btn, "Search Document (/ or Ctrl+F)");
@@ -285,7 +284,6 @@ pub const ViewerWindow = struct {
         connect(zoom_in_btn, "clicked", &onZoomInClicked, self);
         connect(zoom_out_btn, "clicked", &onZoomOutClicked, self);
         connect(zoom_button, "clicked", &onZoomCycleClicked, self);
-        connect(fs_btn, "clicked", &onFullscreenClicked, self);
         connect(dark_btn, "clicked", &onDarkModeClicked, self);
         connect(search_btn, "clicked", &onSearchBtnClicked, self);
         connect(search_entry, "search-changed", &onSearchChanged, self);
@@ -1109,9 +1107,29 @@ pub const ViewerWindow = struct {
         }
     }
 
-    fn onFullscreenClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+    fn onMenuAction(userdata: ?*anyopaque, name_ptr: [*c]const u8) callconv(.c) void {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
-        self.executeAction(.toggle_fullscreen);
+        if (name_ptr == null) return;
+        const name = std.mem.span(name_ptr);
+        if (std.mem.eql(u8, name, "open")) {
+            self.executeAction(.open_file);
+        } else if (std.mem.eql(u8, name, "print")) {
+            self.executeAction(.print_document);
+        } else if (std.mem.eql(u8, name, "dual-page")) {
+            self.executeAction(.toggle_dual_page);
+        } else if (std.mem.eql(u8, name, "dark-mode")) {
+            self.executeAction(.toggle_dark_mode);
+        } else if (std.mem.eql(u8, name, "rotate-cw")) {
+            self.executeAction(.rotate_cw);
+        } else if (std.mem.eql(u8, name, "rotate-ccw")) {
+            self.executeAction(.rotate_ccw);
+        } else if (std.mem.eql(u8, name, "fullscreen")) {
+            self.executeAction(.toggle_fullscreen);
+        } else if (std.mem.eql(u8, name, "toggle-chrome")) {
+            self.executeAction(.toggle_chrome);
+        } else if (std.mem.eql(u8, name, "about")) {
+            c.zpdf_show_about_dialog(cast(*c.GtkWidget, self.window));
+        }
     }
 
     fn onDarkModeClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {

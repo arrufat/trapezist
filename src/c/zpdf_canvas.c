@@ -711,6 +711,113 @@ void zpdf_print_document(
     g_object_unref(op);
 }
 
+/* ---- GNOME Primary Menu & AdwAboutDialog ---- */
+
+typedef struct MenuActionCtx {
+    void (*on_action)(void *, const char *);
+    void *userdata;
+} MenuActionCtx;
+
+static void on_win_action_activate(GSimpleAction *action, GVariant *param, gpointer user_data) {
+    (void)param;
+    MenuActionCtx *ctx = (MenuActionCtx *)user_data;
+    if (ctx && ctx->on_action) {
+        ctx->on_action(ctx->userdata, g_action_get_name(G_ACTION(action)));
+    }
+}
+
+static void on_menu_ctx_destroy(gpointer data, GClosure *closure) {
+    (void)closure;
+    free(data);
+}
+
+void *zpdf_primary_menu_button_new(
+    void *adw_window,
+    void (*on_action)(void *userdata, const char *action_name),
+    void *userdata
+) {
+    static const char *const action_names[] = {
+        "open",
+        "print",
+        "dual-page",
+        "dark-mode",
+        "rotate-cw",
+        "rotate-ccw",
+        "fullscreen",
+        "toggle-chrome",
+        "about",
+    };
+
+    GActionMap *map = G_ACTION_MAP(adw_window);
+    for (size_t i = 0; i < sizeof(action_names) / sizeof(action_names[0]); i++) {
+        GSimpleAction *act = g_simple_action_new(action_names[i], NULL);
+        MenuActionCtx *ctx = (MenuActionCtx *)malloc(sizeof(MenuActionCtx));
+        if (ctx) {
+            ctx->on_action = on_action;
+            ctx->userdata = userdata;
+            g_signal_connect_data(
+                act,
+                "activate",
+                G_CALLBACK(on_win_action_activate),
+                ctx,
+                on_menu_ctx_destroy,
+                0
+            );
+        }
+        g_action_map_add_action(map, G_ACTION(act));
+        g_object_unref(act);
+    }
+
+    GMenu *root = g_menu_new();
+
+    GMenu *doc_sec = g_menu_new();
+    g_menu_append(doc_sec, "_Open…", "win.open");
+    g_menu_append(doc_sec, "_Print…", "win.print");
+    g_menu_append_section(root, NULL, G_MENU_MODEL(doc_sec));
+    g_object_unref(doc_sec);
+
+    GMenu *view_sec = g_menu_new();
+    g_menu_append(view_sec, "_Dual-Page View", "win.dual-page");
+    g_menu_append(view_sec, "Dark _Reading Mode", "win.dark-mode");
+    g_menu_append(view_sec, "Rotate _Clockwise", "win.rotate-cw");
+    g_menu_append(view_sec, "Rotate Counter-Clockwise", "win.rotate-ccw");
+    g_menu_append(view_sec, "_Fullscreen", "win.fullscreen");
+    g_menu_append(view_sec, "Toggle _Headerbar", "win.toggle-chrome");
+    g_menu_append_section(root, NULL, G_MENU_MODEL(view_sec));
+    g_object_unref(view_sec);
+
+    GMenu *app_sec = g_menu_new();
+    g_menu_append(app_sec, "_About zpdf", "win.about");
+    g_menu_append_section(root, NULL, G_MENU_MODEL(app_sec));
+    g_object_unref(app_sec);
+
+    GtkWidget *btn = gtk_menu_button_new();
+    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(btn), "open-menu-symbolic");
+    gtk_menu_button_set_primary(GTK_MENU_BUTTON(btn), TRUE);
+    gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(btn), G_MENU_MODEL(root));
+    gtk_widget_set_tooltip_text(btn, "Main Menu (F10)");
+    g_object_unref(root);
+
+    return btn;
+}
+
+void zpdf_show_about_dialog(void *parent_widget) {
+    AdwDialog *dialog = adw_about_dialog_new();
+    AdwAboutDialog *about = ADW_ABOUT_DIALOG(dialog);
+
+    adw_about_dialog_set_application_name(about, "zpdf");
+    adw_about_dialog_set_application_icon(about, "io.github.zpdf.Zpdf");
+    adw_about_dialog_set_version(about, "0.1.0");
+    adw_about_dialog_set_comments(
+        about,
+        "A fast, accurate, Wayland-native PDF viewer built in Zig with GTK4, Libadwaita, and MuPDF."
+    );
+    adw_about_dialog_set_license_type(about, GTK_LICENSE_AGPL_3_0);
+    adw_about_dialog_set_copyright(about, "© 2026 zpdf contributors");
+
+    adw_dialog_present(dialog, GTK_WIDGET(parent_widget));
+}
+
 typedef struct IdleOnceData {
     void (*fn)(void *);
     void *userdata;

@@ -117,6 +117,14 @@ void zpdf_print_document(
     void *userdata
 );
 
+/* GNOME primary menu button (open-menu-symbolic) & AdwAboutDialog */
+void *zpdf_primary_menu_button_new(
+    void *adw_window,
+    void (*on_action)(void *userdata, const char *action_name),
+    void *userdata
+);
+void zpdf_show_about_dialog(void *parent_widget);
+
 /* One-shot GLib main-loop wakeup */
 void zpdf_idle_add_once(void (*fn)(void *userdata), void *userdata);
 
