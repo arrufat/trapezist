@@ -402,7 +402,7 @@ pub const ViewerWindow = struct {
         };
 
         // Tear down previous renderer & document
-        self.closeDocument();
+        self.closeDocument(true);
 
         self.doc = new_doc;
         if (self.allocator.allocSentinel(u8, path_z.len, 0)) |p| {
@@ -418,7 +418,7 @@ pub const ViewerWindow = struct {
         self.file_monitor = c.zpdf_file_monitor_new(path_z.ptr, &onFileChangedOnDisk, self);
 
         self.layout.setPages(new_doc.page_sizes) catch {
-            self.closeDocument();
+            self.closeDocument(true);
             self.showToast("Out of memory loading document layout");
             return;
         };
@@ -438,7 +438,7 @@ pub const ViewerWindow = struct {
             &onRenderCompletedIdle,
             self,
         ) catch {
-            self.closeDocument();
+            self.closeDocument(true);
             self.showToast("Failed to start render workers");
             return;
         };
@@ -474,7 +474,7 @@ pub const ViewerWindow = struct {
         }
     }
 
-    fn closeDocument(self: *ViewerWindow) void {
+    fn closeDocument(self: *ViewerWindow, update_ui: bool) void {
         if (self.file_monitor) |fm| {
             c.zpdf_file_monitor_free(fm);
             self.file_monitor = null;
@@ -492,12 +492,14 @@ pub const ViewerWindow = struct {
             self.context_link_uri = null;
         }
         self.clearSelection();
-        self.clearSearch();
-        self.sidebar.clear();
+        self.clearSearch(update_ui);
+        self.sidebar.clear(update_ui);
         self.history.clear();
         if (self.hovering_link) {
             self.hovering_link = false;
-            c.zpdf_canvas_set_pointer_cursor(self.canvas, 0);
+            if (update_ui) {
+                c.zpdf_canvas_set_pointer_cursor(self.canvas, 0);
+            }
         }
         if (self.renderer) |r| {
             r.deinit();
@@ -658,13 +660,15 @@ pub const ViewerWindow = struct {
         return null;
     }
 
-    fn clearSearch(self: *ViewerWindow) void {
+    fn clearSearch(self: *ViewerWindow, update_ui: bool) void {
         if (self.search_matches.len > 0) {
             self.allocator.free(self.search_matches);
             self.search_matches = &.{};
         }
         self.current_match = null;
-        c.gtk_label_set_text(self.search_label, "");
+        if (update_ui) {
+            c.gtk_label_set_text(self.search_label, "");
+        }
     }
 
     fn clearSelection(self: *ViewerWindow) void {
@@ -709,7 +713,7 @@ pub const ViewerWindow = struct {
     }
 
     fn performSearch(self: *ViewerWindow, query_z: [:0]const u8) void {
-        self.clearSearch();
+        self.clearSearch(true);
         const doc = self.doc orelse return;
         if (query_z.len == 0) {
             c.zpdf_canvas_queue_draw(self.canvas);
@@ -1173,7 +1177,7 @@ pub const ViewerWindow = struct {
         const active = c.gtk_search_bar_get_search_mode(self.search_bar) != 0;
         if (active) {
             c.gtk_search_bar_set_search_mode(self.search_bar, 0);
-            self.clearSearch();
+            self.clearSearch(true);
             c.zpdf_canvas_queue_draw(self.canvas);
             _ = c.gtk_widget_grab_focus(self.canvas);
         } else {
@@ -1200,7 +1204,7 @@ pub const ViewerWindow = struct {
     fn onSearchStop(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
         c.gtk_search_bar_set_search_mode(self.search_bar, 0);
-        self.clearSearch();
+        self.clearSearch(true);
         c.zpdf_canvas_queue_draw(self.canvas);
         _ = c.gtk_widget_grab_focus(self.canvas);
     }
@@ -1241,7 +1245,7 @@ pub const ViewerWindow = struct {
         if (focused != null and c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.search_entry)) != 0) {
             if (keyval == keymap.Key.Escape) {
                 c.gtk_search_bar_set_search_mode(self.search_bar, 0);
-                self.clearSearch();
+                self.clearSearch(true);
                 c.zpdf_canvas_queue_draw(self.canvas);
                 _ = c.gtk_widget_grab_focus(self.canvas);
                 return 1;
@@ -1259,7 +1263,7 @@ pub const ViewerWindow = struct {
         }
         if (keyval == keymap.Key.Escape and c.gtk_search_bar_get_search_mode(self.search_bar) != 0) {
             c.gtk_search_bar_set_search_mode(self.search_bar, 0);
-            self.clearSearch();
+            self.clearSearch(true);
             c.zpdf_canvas_queue_draw(self.canvas);
             return 1;
         }
@@ -1507,7 +1511,7 @@ pub const ViewerWindow = struct {
             self.allocator.free(p);
             self.pending_pw_path = null;
         }
-        self.closeDocument();
+        self.closeDocument(false);
         self.sidebar.deinit();
         self.history.deinit();
         self.completed_scratch.deinit(self.allocator);

@@ -166,17 +166,19 @@ pub const Sidebar = struct {
         self.allocator.destroy(self);
     }
 
-    pub fn clear(self: *Sidebar) void {
+    pub fn clear(self: *Sidebar, update_ui: bool) void {
         self.renderer = null;
         self.thumb_cache.clear();
         self.thumb_layout.clear();
         self.outline_targets.clearRetainingCapacity();
-        self.clearOutlineRows();
-        c.gtk_stack_set_visible_child_name(self.outline_stack, "empty");
+        if (update_ui) {
+            self.clearOutlineRows();
+            c.gtk_stack_set_visible_child_name(self.outline_stack, "empty");
+        }
     }
 
     pub fn loadDocument(self: *Sidebar, doc: *Document, renderer: *Renderer, surface_scale: f64) void {
-        self.clear();
+        self.clear(true);
         self.renderer = renderer;
         self.surface_scale = surface_scale;
 
