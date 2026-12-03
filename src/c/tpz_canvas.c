@@ -1427,11 +1427,24 @@ void tpz_show_save_dialog(
     d->on_chosen = on_chosen;
     d->userdata = userdata;
 
-    GtkFileDialog *dialog = gtk_file_dialog_new();
-    gtk_file_dialog_set_title(dialog, "Save PDF As");
+    GtkFileDialog *dialog = GTK_FILE_DIALOG(tpz_pdf_file_dialog_new("Save PDF As"));
     if (initial_name && initial_name[0]) {
         gtk_file_dialog_set_initial_name(dialog, initial_name);
     }
+
+    gtk_file_dialog_save(
+        dialog,
+        parent_window ? GTK_WINDOW(parent_window) : NULL,
+        NULL,
+        on_save_dialog_finish,
+        d
+    );
+    g_object_unref(dialog);
+}
+
+void *tpz_pdf_file_dialog_new(const char *title) {
+    GtkFileDialog *dialog = gtk_file_dialog_new();
+    gtk_file_dialog_set_title(dialog, title);
 
     GtkFileFilter *filter = gtk_file_filter_new();
     gtk_file_filter_set_name(filter, "PDF Documents");
@@ -1443,15 +1456,7 @@ void tpz_show_save_dialog(
     g_object_unref(filter);
     gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
     g_object_unref(filters);
-
-    gtk_file_dialog_save(
-        dialog,
-        parent_window ? GTK_WINDOW(parent_window) : NULL,
-        NULL,
-        on_save_dialog_finish,
-        d
-    );
-    g_object_unref(dialog);
+    return dialog;
 }
 
 /* ---- Unsaved Changes Confirmation Dialog ---- */

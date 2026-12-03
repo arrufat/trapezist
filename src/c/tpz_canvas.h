@@ -193,6 +193,9 @@ void tpz_show_text_annot_popover(
 );
 
 /* Native Save As file dialog */
+/* A file dialog titled `title` that filters for PDF documents. Caller owns the reference. */
+void *tpz_pdf_file_dialog_new(const char *title);
+
 void tpz_show_save_dialog(
     void *parent_window,
     const char *initial_name,

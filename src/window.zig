@@ -1367,20 +1367,7 @@ pub const ViewerWindow = struct {
     }
 
     fn showOpenDialog(self: *ViewerWindow) void {
-        const dialog = c.gtk_file_dialog_new();
-        c.gtk_file_dialog_set_title(dialog, "Open PDF Document");
-
-        const filter = c.gtk_file_filter_new();
-        c.gtk_file_filter_set_name(filter, "PDF Documents");
-        c.gtk_file_filter_add_mime_type(filter, "application/pdf");
-        c.gtk_file_filter_add_suffix(filter, "pdf");
-
-        const filters = c.g_list_store_new(c.gtk_file_filter_get_type());
-        c.g_list_store_append(filters, filter);
-        c.g_object_unref(filter);
-        c.gtk_file_dialog_set_filters(dialog, cast(*c.GListModel, filters));
-        c.g_object_unref(filters);
-
+        const dialog: *c.GtkFileDialog = @ptrCast(c.tpz_pdf_file_dialog_new("Open PDF Document"));
         c.gtk_file_dialog_open(dialog, cast(*c.GtkWindow, self.window), null, &onFileDialogFinished, self);
         c.g_object_unref(dialog);
     }
