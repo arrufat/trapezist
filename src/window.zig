@@ -58,6 +58,9 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "fit-page", .zoom_fit_page },
     .{ "zoom-reset", .zoom_reset },
     .{ "dual-page", .toggle_dual_page },
+    .{ "continuous", .toggle_continuous },
+    .{ "odd-left", .toggle_odd_left },
+    .{ "rtl", .toggle_rtl },
     .{ "dark-mode", .toggle_dark_mode },
     .{ "rotate-cw", .rotate_cw },
     .{ "rotate-ccw", .rotate_ccw },
@@ -176,6 +179,11 @@ const AnnotTransform = struct {
     }
 };
 
+const FlipDir = enum { next, prev };
+
+/// Touchpad scrolling past a row's edge that flips to the next row, in CSS px
+const FLIP_THRESHOLD_PX: f64 = 80.0;
+
 pub const ViewerWindow = struct {
     allocator: Allocator,
     io: Io,
@@ -271,6 +279,12 @@ pub const ViewerWindow = struct {
     is_fullscreen: bool = false,
     chrome_visible: bool = true,
     dark_mode: bool = false,
+    /// Not continuous: a page of the row shown, whose slot scrolling stays within
+    shown_row: usize = 0,
+    /// Touchpad scrolling pushed past the shown row's edge, towards flipping a row
+    flip_accum: f64 = 0.0,
+    /// A touchpad gesture flipped a row: no more flips until it ends
+    flip_blocked: bool = false,
     /// What the pointer is over, for the cursor
     hover: Hover = .none,
     last_reported_page: usize = std.math.maxInt(usize),
@@ -444,6 +458,7 @@ pub const ViewerWindow = struct {
         sidebar.search = &self.search;
         sidebar.on_search_result = &onSearchResultChosen;
         sidebar.on_search_options = &onSearchOptionsChanged;
+        self.syncLayoutToggles();
         self.layout.fit_width_padding = 0;
 
         // Wire button signals
@@ -483,6 +498,15 @@ pub const ViewerWindow = struct {
         c.gtk_event_controller_set_propagation_phase(scroll_ctrl, c.GTK_PHASE_CAPTURE);
         connect(scroll_ctrl, "scroll", &onCtrlScroll, self);
         c.gtk_widget_add_controller(cast(*c.GtkWidget, scrolled), scroll_ctrl);
+
+        // Not continuous: scrolling on past a row's edge flips to the next row. On the
+        // canvas, so it sees scrolling before the scrolled window does.
+        const flip_ctrl: *c.GtkEventController = c.gtk_event_controller_scroll_new(
+            c.GTK_EVENT_CONTROLLER_SCROLL_VERTICAL,
+        ).?;
+        connect(flip_ctrl, "scroll", &onFlipScroll, self);
+        connect(flip_ctrl, "scroll-end", &onFlipScrollEnd, self);
+        c.gtk_widget_add_controller(canvas, flip_ctrl);
 
         // Wayland touchpad pinch-to-zoom gesture
         const zoom_gesture: *c.GtkGesture = c.gtk_gesture_zoom_new().?;
@@ -609,10 +633,10 @@ pub const ViewerWindow = struct {
         c.gtk_stack_set_visible_child_name(self.stack, "viewer");
         Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
         if (preserve_view) {
-            Canvas.setScroll(self.canvas, prev.x, prev.y);
+            self.scrollToView(prev.x, prev.y, null);
             self.showToast("Reloaded document");
         } else {
-            Canvas.setScroll(self.canvas, 0.0, 0.0);
+            self.scrollToView(0.0, 0.0, 0);
             // Show the floating controls for a moment, so a new document shows where they are
             self.showFloating();
             self.hideFloatingLater(2000);
@@ -839,6 +863,7 @@ pub const ViewerWindow = struct {
 
         const old_zoom = self.layout.zoom;
         const old_total_w = self.layout.total_width;
+        const old_top = self.layout.rowBand(self.shown_row).top;
 
         switch (new_mode) {
             .fit_width => self.layout.setZoomMode(.fit_width),
@@ -846,7 +871,7 @@ pub const ViewerWindow = struct {
             .manual => self.layout.setManualZoom(manual_zoom),
         }
 
-        const new_pos = DocumentLayout.zoomAnchorScroll(
+        var new_pos = DocumentLayout.zoomAnchorScroll(
             sx,
             sy,
             old_zoom,
@@ -856,6 +881,12 @@ pub const ViewerWindow = struct {
             old_total_w,
             self.layout.total_width,
         );
+        if (!self.layout.continuous) {
+            // Slots don't scale with the zoom: anchor within the shown row's slot
+            const ratio = self.layout.zoom / old_zoom;
+            const new_top = self.layout.rowBand(self.shown_row).top;
+            new_pos.y = new_top + (sy + anchor_y - old_top) * ratio - anchor_y;
+        }
 
         self.relayout(new_pos.x, new_pos.y);
     }
@@ -918,7 +949,7 @@ pub const ViewerWindow = struct {
         else
             self.layout.pageTopScrollY(page_index);
         // set_scroll emits on_scroll, which schedules the newly visible renders
-        Canvas.setScroll(self.canvas, sx, y);
+        self.scrollToView(sx, y, page_index);
     }
 
     fn jumpToPage(self: *ViewerWindow, page_index: usize) void {
@@ -990,9 +1021,80 @@ pub const ViewerWindow = struct {
     fn relayout(self: *ViewerWindow, scroll_x: f64, scroll_y: f64) void {
         if (self.renderer) |r| r.bumpGeneration();
         Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
+        self.applyBand();
         Canvas.setScroll(self.canvas, scroll_x, scroll_y);
         self.updateZoomLabel();
         self.scheduleAllRenders();
+    }
+
+    /// Not continuous: keep scrolling within the shown row's slot
+    fn applyBand(self: *ViewerWindow) void {
+        if (self.layout.continuous or self.layout.pageCount() == 0) return Canvas.setBand(self.canvas, null);
+        self.shown_row = self.layout.rowStart(@min(self.shown_row, self.layout.pageCount() - 1));
+        Canvas.setBand(self.canvas, self.layout.rowBand(self.shown_row));
+    }
+
+    /// Scroll to (x, y), to go somewhere: when not continuous, the row of `page` is shown,
+    /// or else the row there
+    fn scrollToView(self: *ViewerWindow, x: f64, y: f64, page: ?usize) void {
+        if (!self.layout.continuous) self.shown_row = page orelse self.layout.pageAtY(y);
+        self.applyBand();
+        Canvas.setScroll(self.canvas, x, y);
+    }
+
+    /// Scroll by `dy`; when not continuous, past the shown row's edge goes to the next row
+    fn scrollVertically(self: *ViewerWindow, dy: f64) void {
+        if (self.edgeDirection(dy)) |dir| return self.flipRow(dir);
+        Canvas.scrollBy(self.canvas, 0.0, dy);
+    }
+
+    /// Not continuous, and the shown row can scroll no further towards `dy`: the
+    /// direction to flip rows in
+    fn edgeDirection(self: *ViewerWindow, dy: f64) ?FlipDir {
+        if (self.layout.continuous or self.layout.pageCount() == 0) return null;
+        const y = self.scrollPos().y;
+        const band = Canvas.getBand(self.canvas);
+        if (dy > 0 and y + self.layout.viewport_height >= band.bottom - 0.5) return .next;
+        if (dy < 0 and y <= band.top + 0.5) return .prev;
+        return null;
+    }
+
+    /// Show the next row from its top, or the previous one from its bottom
+    fn flipRow(self: *ViewerWindow, dir: FlipDir) void {
+        const n = self.layout.pageCount();
+        const start = self.layout.rowStart(self.shown_row);
+        const target = switch (dir) {
+            .next => self.layout.rowEnd(start),
+            .prev => if (start == 0) n else self.layout.rowStart(start - 1),
+        };
+        if (target >= n) return;
+        self.shown_row = target;
+        self.applyBand();
+        const band = self.layout.rowBand(target);
+        const y = if (dir == .next) band.top else band.bottom - self.layout.viewport_height;
+        Canvas.setScroll(self.canvas, self.scrollPos().x, y);
+    }
+
+    /// Change how pages are laid out (continuous, dual…), staying on the current page
+    fn changePageLayout(self: *ViewerWindow, comptime field: []const u8, toast_on: [:0]const u8, toast_off: [:0]const u8) void {
+        const on = !@field(self.layout, field);
+        @field(self.layout, field) = on;
+        self.syncLayoutToggles();
+        if (self.layout.pageCount() == 0) return;
+        const cur_page = self.currentPage();
+        self.layout.recompute();
+        self.shown_row = cur_page;
+        self.relayout(0.0, self.layout.pageTopScrollY(cur_page));
+        self.showToast(if (on) toast_on else toast_off);
+    }
+
+    /// Show the page layout in the document menu's check marks
+    fn syncLayoutToggles(self: *ViewerWindow) void {
+        const dual = self.layout.layout_mode == .dual;
+        menus.setToggle(self.window, "continuous", self.layout.continuous, true);
+        menus.setToggle(self.window, "dual-page", dual, true);
+        menus.setToggle(self.window, "odd-left", self.layout.odd_left, dual);
+        menus.setToggle(self.window, "rtl", self.layout.rtl, dual);
     }
 
     fn invalidateAndRerenderPage(self: *ViewerWindow, page_index: usize) void {
@@ -1542,7 +1644,7 @@ pub const ViewerWindow = struct {
         const scroll_y = @max(0.0, y_top - self.layout.viewport_height * 0.35);
         const scroll = self.scrollPos();
         self.history.push(.{ .scroll_x = scroll.x, .scroll_y = scroll.y });
-        Canvas.setScroll(self.canvas, scroll.x, scroll_y);
+        self.scrollToView(scroll.x, scroll_y, m.page_index);
         self.sidebar.selectSearchResult(target_idx);
         self.updateSearchLabel();
         Canvas.queueDraw(self.canvas);
@@ -1562,25 +1664,26 @@ pub const ViewerWindow = struct {
 
         switch (action) {
             .none => {},
-            .scroll_down => Canvas.scrollBy(self.canvas, 0.0, SCROLL_STEP_PX),
-            .scroll_up => Canvas.scrollBy(self.canvas, 0.0, -SCROLL_STEP_PX),
+            .scroll_down => self.scrollVertically(SCROLL_STEP_PX),
+            .scroll_up => self.scrollVertically(-SCROLL_STEP_PX),
             .scroll_left => Canvas.scrollBy(self.canvas, -SCROLL_STEP_PX, 0.0),
             .scroll_right => Canvas.scrollBy(self.canvas, SCROLL_STEP_PX, 0.0),
-            .half_page_down => Canvas.scrollBy(self.canvas, 0.0, vh * 0.5),
-            .half_page_up => Canvas.scrollBy(self.canvas, 0.0, -vh * 0.5),
-            .page_down => Canvas.scrollBy(self.canvas, 0.0, vh * 0.92),
-            .page_up => Canvas.scrollBy(self.canvas, 0.0, -vh * 0.92),
+            .half_page_down => self.scrollVertically(vh * 0.5),
+            .half_page_up => self.scrollVertically(-vh * 0.5),
+            .page_down => self.scrollVertically(vh * 0.92),
+            .page_up => self.scrollVertically(-vh * 0.92),
             .next_page => {
                 if (self.search.matches.items.len > 0) {
                     self.stepSearchMatch(1);
                     return;
                 }
-                const cur = self.currentPage();
-                if (cur + 1 < self.layout.pageCount()) self.jumpToPage(cur + 1);
+                // The next row: in dual mode, the page beside this one is already shown
+                const next = self.layout.rowEnd(self.layout.rowStart(self.currentPage()));
+                if (next < self.layout.pageCount()) self.jumpToPage(next);
             },
             .prev_page => {
-                const cur = self.currentPage();
-                if (cur > 0) self.jumpToPage(cur - 1);
+                const start = self.layout.rowStart(self.currentPage());
+                if (start > 0) self.jumpToPage(self.layout.rowStart(start - 1));
             },
             .first_page => self.jumpToPage(0),
             .last_page => {
@@ -1637,13 +1740,19 @@ pub const ViewerWindow = struct {
                 self.restartRenders();
             },
             .toggle_dual_page => {
+                const next: Layout.LayoutMode = if (self.layout.layout_mode == .single) .dual else .single;
+                self.layout.layout_mode = next;
+                self.syncLayoutToggles();
                 if (self.layout.pageCount() == 0) return;
                 const cur_page = self.currentPage();
-                const next: Layout.LayoutMode = if (self.layout.layout_mode == .single) .dual else .single;
-                self.layout.setLayoutMode(next);
+                self.layout.recompute();
+                self.shown_row = cur_page;
                 self.relayout(0.0, self.layout.pageTopScrollY(cur_page));
                 self.showToast(if (next == .dual) "Dual-page view" else "Single-page view");
             },
+            .toggle_continuous => self.changePageLayout("continuous", "Continuous scrolling", "One page at a time"),
+            .toggle_odd_left => self.changePageLayout("odd_left", "Odd pages on the left", "Odd pages on the right"),
+            .toggle_rtl => self.changePageLayout("rtl", "Right to left", "Left to right"),
             .rotate_cw => self.rotatePages(90),
             .rotate_ccw => self.rotatePages(-90),
             .history_back, .history_forward => {
@@ -1651,7 +1760,7 @@ pub const ViewerWindow = struct {
                 const here: JumpEntry = .{ .scroll_x = pos.x, .scroll_y = pos.y };
                 const dest = if (action == .history_back) self.history.goBack(here) else self.history.goForward(here);
                 // set_scroll emits on_scroll, which schedules the newly visible renders
-                if (dest) |d| Canvas.setScroll(self.canvas, d.scroll_x, d.scroll_y);
+                if (dest) |d| self.scrollToView(d.scroll_x, d.scroll_y, null);
             },
             .quit => c.gtk_window_close(cast(*c.GtkWindow, self.window)),
             .highlight_selection => self.highlightCurrentSelection(),
@@ -2093,8 +2202,13 @@ pub const ViewerWindow = struct {
         if (vw == self.layout.viewport_width and vh == self.layout.viewport_height) return;
 
         const old_zoom = self.layout.zoom;
+        const old_top = self.layout.rowBand(self.shown_row).top;
         self.layout.setViewport(vw, vh);
-        if (@abs(self.layout.zoom - old_zoom) > 1e-4) {
+        if (!self.layout.continuous) {
+            // Slots are a viewport tall: keep the same place in the shown row
+            const pos = self.scrollPos();
+            self.relayout(pos.x, self.layout.rowBand(self.shown_row).top + (pos.y - old_top));
+        } else if (@abs(self.layout.zoom - old_zoom) > 1e-4) {
             const pos = self.scrollPos();
             self.relayout(pos.x, pos.y);
         } else {
@@ -2854,6 +2968,30 @@ pub const ViewerWindow = struct {
         const factor = std.math.pow(f64, 1.12, -dy);
         self.applyZoom(.manual, self.layout.zoom * factor, self.pointer_x, self.pointer_y);
         return 1;
+    }
+
+    fn onFlipScroll(ctrl: *c.GtkEventControllerScroll, _: f64, dy: f64, userdata: ?*anyopaque) callconv(.c) c.gboolean {
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return 0);
+        const dir = self.edgeDirection(dy) orelse {
+            self.flip_accum = 0.0;
+            return 0;
+        };
+        if (self.flip_blocked) return 1;
+        if (self.flip_accum * dy < 0) self.flip_accum = 0.0;
+        // A wheel flips a row a notch; a touchpad, once it has pushed far enough
+        const wheel = c.gtk_event_controller_scroll_get_unit(ctrl) == c.GDK_SCROLL_UNIT_WHEEL;
+        self.flip_accum += dy;
+        if (@abs(self.flip_accum) < (if (wheel) 1.0 else FLIP_THRESHOLD_PX)) return 1;
+        self.flip_accum = 0.0;
+        self.flip_blocked = !wheel;
+        self.flipRow(dir);
+        return 1;
+    }
+
+    fn onFlipScrollEnd(_: *c.GtkEventControllerScroll, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        self.flip_accum = 0.0;
+        self.flip_blocked = false;
     }
 
     fn onPinchBegin(_: *c.GtkGestureZoom, _: ?*c.GdkEventSequence, userdata: ?*anyopaque) callconv(.c) void {

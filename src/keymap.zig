@@ -106,6 +106,10 @@ pub const Action = enum {
     toggle_sidebar,
     toggle_dark_mode,
     toggle_dual_page,
+    toggle_continuous,
+    // Menu-only page layout toggles
+    toggle_odd_left,
+    toggle_rtl,
     rotate_cw,
     rotate_ccw,
     history_back,
@@ -193,6 +197,7 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
         Key.i => .toggle_dark_mode,
         Key.e => .toggle_annotate,
         Key.D => .toggle_dual_page,
+        Key.c => .toggle_continuous,
         Key.r => .rotate_cw,
         Key.R => .rotate_ccw,
         Key.bracketleft => .history_back,
@@ -208,6 +213,8 @@ test "keymap vim and desktop bindings" {
     try std.testing.expectEqual(Action.show_shortcuts, mapKey(Key.question, Mod.CONTROL | Mod.SHIFT));
     try std.testing.expectEqual(Action.show_shortcuts, mapKey(Key.slash, Mod.CONTROL | Mod.SHIFT));
     try std.testing.expectEqual(Action.open_main_menu, mapKey(Key.F10, 0));
+    try std.testing.expectEqual(Action.toggle_continuous, mapKey(Key.c, 0));
+    try std.testing.expectEqual(Action.copy_selection, mapKey(Key.c, Mod.CONTROL));
     try std.testing.expectEqual(Action.scroll_down, mapKey(Key.j, 0));
     try std.testing.expectEqual(Action.scroll_up, mapKey(Key.Up, 0));
     try std.testing.expectEqual(Action.page_down, mapKey(Key.space, 0));

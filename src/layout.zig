@@ -39,6 +39,12 @@ pub const PageRange = struct {
     end: usize, // exclusive
 };
 
+/// A vertical span of the document, in CSS px
+pub const Band = struct {
+    top: f64,
+    bottom: f64,
+};
+
 pub const ScrollPos = struct {
     x: f64,
     y: f64,
@@ -183,6 +189,9 @@ pub const DocumentLayout = struct {
     allocator: Allocator,
     page_sizes_pt: []PageSizePt = &.{},
     page_rects: []PageRect = &.{},
+    /// The span each page's row owns: when not continuous, a row's slot is at least a
+    /// viewport tall, so scrolling within it shows no other row
+    page_slots: []Band = &.{},
 
     zoom_mode: ZoomMode = .fit_width,
     layout_mode: LayoutMode = .single,
@@ -196,6 +205,12 @@ pub const DocumentLayout = struct {
     fit_width_padding: f64 = OUTER_PADDING,
     /// Space between pages, and below the last one when wider than the padding
     page_gap: f64 = PAGE_GAP,
+    /// Pages follow each other; otherwise a row of pages is shown at a time
+    continuous: bool = true,
+    /// In dual mode, pair pages 1|2, 3|4…; otherwise page 1 is alone, like a cover
+    odd_left: bool = true,
+    /// Right to left: dual rows run from the right
+    rtl: bool = false,
 
     total_width: f64 = 0.0,
     total_height: f64 = 0.0,
@@ -207,8 +222,10 @@ pub const DocumentLayout = struct {
     pub fn deinit(self: *DocumentLayout) void {
         if (self.page_sizes_pt.len > 0) self.allocator.free(self.page_sizes_pt);
         if (self.page_rects.len > 0) self.allocator.free(self.page_rects);
+        if (self.page_slots.len > 0) self.allocator.free(self.page_slots);
         self.page_sizes_pt = &.{};
         self.page_rects = &.{};
+        self.page_slots = &.{};
     }
 
     pub fn setPages(self: *DocumentLayout, sizes: []const PageSizePt) !void {
@@ -217,6 +234,7 @@ pub const DocumentLayout = struct {
 
         self.page_sizes_pt = try self.allocator.dupe(PageSizePt, sizes);
         self.page_rects = try self.allocator.alloc(PageRect, sizes.len);
+        self.page_slots = try self.allocator.alloc(Band, sizes.len);
         self.recompute();
     }
 
@@ -244,6 +262,44 @@ pub const DocumentLayout = struct {
     pub fn setLayoutMode(self: *DocumentLayout, mode: LayoutMode) void {
         self.layout_mode = mode;
         self.recompute();
+    }
+
+    fn isDual(self: *const DocumentLayout) bool {
+        return self.layout_mode == .dual and self.page_sizes_pt.len >= 2;
+    }
+
+    /// First page of the row holding `page_index`
+    pub fn rowStart(self: *const DocumentLayout, page_index: usize) usize {
+        if (!self.isDual()) return page_index;
+        if (self.odd_left) return page_index & ~@as(usize, 1);
+        // Page 1 alone, then 2|3, 4|5…
+        return if (page_index == 0) 0 else page_index - ((page_index - 1) & 1);
+    }
+
+    /// One past the last page of the row starting at `row_start`
+    pub fn rowEnd(self: *const DocumentLayout, row_start: usize) usize {
+        const n = self.page_sizes_pt.len;
+        if (!self.isDual()) return @min(n, row_start + 1);
+        if (!self.odd_left and row_start == 0) return @min(n, 1);
+        return @min(n, row_start + 2);
+    }
+
+    /// The span the row of `page_index` owns (see `page_slots`)
+    pub fn rowBand(self: *const DocumentLayout, page_index: usize) Band {
+        if (self.page_slots.len == 0) return .{ .top = 0, .bottom = self.total_height };
+        return self.page_slots[@min(page_index, self.page_slots.len - 1)];
+    }
+
+    /// First page of the row whose slot holds `y`
+    pub fn pageAtY(self: *const DocumentLayout, y: f64) usize {
+        const n = self.page_slots.len;
+        if (n == 0) return 0;
+        const i = std.sort.partitionPoint(Band, self.page_slots[0 .. n - 1], y, struct {
+            fn endsAtOrAbove(target_y: f64, b: Band) bool {
+                return b.bottom <= target_y;
+            }
+        }.endsAtOrAbove);
+        return self.rowStart(i);
     }
 
     pub fn setManualZoom(self: *DocumentLayout, new_zoom: f64) void {
@@ -333,7 +389,7 @@ pub const DocumentLayout = struct {
         const side_pad = if (self.zoom_mode == .fit_width) self.fit_width_padding else OUTER_PADDING;
         const avail_w = @max(64.0, self.viewport_width - 2.0 * side_pad);
         const avail_h = @max(64.0, self.viewport_height - 2.0 * OUTER_PADDING);
-        const is_dual = (self.layout_mode == .dual and self.page_sizes_pt.len >= 2);
+        const is_dual = self.isDual();
         const fit_row_w_css = if (is_dual) max_w_css * 2.0 + self.page_gap else max_w_css;
 
         const zw = avail_w / fit_row_w_css;
@@ -357,34 +413,67 @@ pub const DocumentLayout = struct {
         // Rounded, so a row that fits exactly doesn't scroll sideways by a rounding error
         const canvas_w = @max(self.viewport_width, @round(max_row_w + 2.0 * side_pad));
 
-        var y: f64 = OUTER_PADDING;
-        const step: usize = if (is_dual) 2 else 1;
+        // Continuous rows follow each other; otherwise each row gets a slot at least a
+        // viewport tall, centered in it
+        var y: f64 = if (self.continuous) OUTER_PADDING else 0.0;
         var i: usize = 0;
-        while (i < self.page_sizes_pt.len) : (i += step) {
-            const sz_l = self.rotatedSizePt(self.page_sizes_pt[i]);
-            const wl = @ceil(@as(f64, sz_l.width) * px_per_pt);
-            const hl = @ceil(@as(f64, sz_l.height) * px_per_pt);
-
-            if (is_dual and i + 1 < self.page_sizes_pt.len) {
-                const sz_r = self.rotatedSizePt(self.page_sizes_pt[i + 1]);
-                const wr = @ceil(@as(f64, sz_r.width) * px_per_pt);
-                const hr = @ceil(@as(f64, sz_r.height) * px_per_pt);
-                // Rounded-up widths can overshoot an edge-to-edge row by under a pixel
-                const start_x = @max(0.0, @floor((canvas_w - (wl + self.page_gap + wr)) * 0.5));
-                self.page_rects[i] = .{ .x = start_x, .y = @floor(y), .width = wl, .height = hl };
-                self.page_rects[i + 1] = .{ .x = start_x + wl + self.page_gap, .y = @floor(y), .width = wr, .height = hr };
-                y += @max(hl, hr) + self.page_gap;
-            } else {
-                const start_x = @max(0.0, @floor((canvas_w - wl) * 0.5));
-                self.page_rects[i] = .{ .x = start_x, .y = @floor(y), .width = wl, .height = hl };
-                y += hl + self.page_gap;
+        while (i < self.page_sizes_pt.len) {
+            const end = self.rowEnd(i);
+            var row_h: f64 = 0.0;
+            for (i..end) |p| {
+                const sz = self.rotatedSizePt(self.page_sizes_pt[p]);
+                row_h = @max(row_h, @ceil(@as(f64, sz.height) * px_per_pt));
             }
+            const slot_top = y;
+            const slot_h = @max(self.viewport_height, row_h + 2.0 * OUTER_PADDING);
+            const row_y = if (self.continuous) y else y + @max(OUTER_PADDING, @floor((slot_h - row_h) * 0.5));
+            self.layoutRow(i, end, @floor(row_y), canvas_w, px_per_pt, is_dual);
+            if (self.continuous) {
+                for (i..end) |p| self.page_slots[p] = .{ .top = slot_top, .bottom = slot_top + row_h };
+                y += row_h + self.page_gap;
+            } else {
+                for (i..end) |p| self.page_slots[p] = .{ .top = slot_top, .bottom = slot_top + slot_h };
+                y += slot_h;
+            }
+            i = end;
         }
 
         // The last page keeps a wide gap (room for thumbnail labels), else the padding
-        const total_h = (y - self.page_gap) + @max(OUTER_PADDING, self.page_gap);
+        const total_h = if (self.continuous) (y - self.page_gap) + @max(OUTER_PADDING, self.page_gap) else y;
         self.total_width = canvas_w;
         self.total_height = @max(self.viewport_height, total_h);
+    }
+
+    /// Place pages [start, end), one row, at `y`
+    fn layoutRow(self: *DocumentLayout, start: usize, end: usize, y: f64, canvas_w: f64, px_per_pt: f64, is_dual: bool) void {
+        var w: [2]f64 = undefined;
+        var h: [2]f64 = undefined;
+        for (start..end, 0..) |p, k| {
+            const sz = self.rotatedSizePt(self.page_sizes_pt[p]);
+            w[k] = @ceil(@as(f64, sz.width) * px_per_pt);
+            h[k] = @ceil(@as(f64, sz.height) * px_per_pt);
+        }
+        if (end - start == 2) {
+            // Rounded-up widths can overshoot an edge-to-edge row by under a pixel
+            const start_x = @max(0.0, @floor((canvas_w - (w[0] + self.page_gap + w[1])) * 0.5));
+            const first = if (self.rtl) start + 1 else start;
+            const second = if (self.rtl) start else start + 1;
+            const wf = if (self.rtl) w[1] else w[0];
+            self.page_rects[first] = .{ .x = start_x, .y = y, .width = wf, .height = h[first - start] };
+            self.page_rects[second] = .{ .x = start_x + wf + self.page_gap, .y = y, .width = w[second - start], .height = h[second - start] };
+            return;
+        }
+        const center = canvas_w * 0.5;
+        const x = if (!is_dual)
+            @floor((canvas_w - w[0]) * 0.5)
+        else blk: {
+            // A page alone in a dual row keeps its column: the cover on the second
+            // side, a last page on the first
+            const cover = start == 0 and !self.odd_left;
+            const right_column = cover != self.rtl;
+            break :blk if (right_column) @floor(center + self.page_gap * 0.5) else @floor(center - self.page_gap * 0.5 - w[0]);
+        };
+        self.page_rects[start] = .{ .x = @max(0.0, x), .y = y, .width = w[0], .height = h[0] };
     }
 
     fn firstPageEndingAtOrAfter(self: *const DocumentLayout, y: f64) usize {
@@ -403,9 +492,7 @@ pub const DocumentLayout = struct {
 
         const view_bottom = scroll_y + @max(1.0, viewport_h);
         var vis_start = self.firstPageEndingAtOrAfter(scroll_y);
-        if (self.layout_mode == .dual and vis_start > 0 and (vis_start & 1) == 1) {
-            vis_start -= 1;
-        }
+        if (vis_start < n) vis_start = self.rowStart(vis_start);
 
         // First page whose top > view_bottom
         const vis_end = vis_start + std.sort.partitionPoint(PageRect, self.page_rects[vis_start..], view_bottom, struct {
@@ -786,4 +873,68 @@ test "viewPtToPagePt and pagePtToViewPt round-trip across all rotations" {
         try std.testing.expectApproxEqAbs(orig.x, back.x, 1e-4);
         try std.testing.expectApproxEqAbs(orig.y, back.y, 1e-4);
     }
+}
+
+test "dual rows: a cover page alone, and right to left" {
+    var layout = DocumentLayout.init(std.testing.allocator);
+    defer layout.deinit();
+    const pages: [4]PageSizePt = @splat(.{ .width = 300, .height = 400 });
+    layout.setViewport(1000, 800);
+    layout.setManualZoom(1.0);
+    layout.layout_mode = .dual;
+    try layout.setPages(&pages);
+
+    // Odd pages left: 1|2, 3|4
+    try std.testing.expectEqual(@as(usize, 2), layout.rowStart(3));
+    try std.testing.expectEqual(layout.page_rects[0].y, layout.page_rects[1].y);
+    try std.testing.expect(layout.page_rects[0].x < layout.page_rects[1].x);
+
+    // Cover: 1 alone on the right, then 2|3, then 4 alone on the left
+    layout.odd_left = false;
+    layout.recompute();
+    try std.testing.expectEqual(@as(usize, 0), layout.rowStart(0));
+    try std.testing.expectEqual(@as(usize, 1), layout.rowStart(2));
+    try std.testing.expectEqual(@as(usize, 3), layout.rowStart(3));
+    try std.testing.expectEqual(@as(usize, 1), layout.rowEnd(0));
+    try std.testing.expect(layout.page_rects[0].x >= 500);
+    try std.testing.expect(layout.page_rects[3].x + layout.page_rects[3].width <= 500);
+    try std.testing.expectEqual(layout.page_rects[1].y, layout.page_rects[2].y);
+    try std.testing.expect(layout.page_rects[1].y > layout.page_rects[0].y);
+    // The cover lines up with the right page of the next row
+    try std.testing.expectEqual(layout.page_rects[2].x, layout.page_rects[0].x);
+
+    // Right to left mirrors the rows
+    layout.rtl = true;
+    layout.recompute();
+    try std.testing.expect(layout.page_rects[0].x + layout.page_rects[0].width <= 500);
+    try std.testing.expect(layout.page_rects[2].x < layout.page_rects[1].x);
+    try std.testing.expect(layout.page_rects[3].x >= 500);
+}
+
+test "non-continuous rows each own a slot a viewport tall" {
+    var layout = DocumentLayout.init(std.testing.allocator);
+    defer layout.deinit();
+    const pages: [3]PageSizePt = @splat(.{ .width = 300, .height = 300 });
+    layout.setViewport(1000, 800);
+    layout.setManualZoom(1.0);
+    layout.continuous = false;
+    try layout.setPages(&pages);
+
+    for (0..3) |i| {
+        const band = layout.rowBand(i);
+        const r = layout.page_rects[i];
+        try std.testing.expectApproxEqAbs(@as(f64, 800), band.bottom - band.top, 1e-6);
+        try std.testing.expectApproxEqAbs(@as(f64, 800) * @as(f64, @floatFromInt(i)), band.top, 1e-6);
+        // Centered in its slot
+        try std.testing.expectApproxEqAbs(band.top + (800 - r.height) / 2, r.y, 1.0);
+        try std.testing.expectEqual(i, layout.pageAtY(band.top + 1));
+        try std.testing.expectEqual(i, layout.currentPage(band.top, 800));
+    }
+    try std.testing.expectApproxEqAbs(@as(f64, 2400), layout.total_height, 1e-6);
+
+    // A page taller than the viewport makes its slot taller
+    layout.setManualZoom(4.0);
+    const band = layout.rowBand(1);
+    try std.testing.expectApproxEqAbs(layout.page_rects[1].height + 2 * OUTER_PADDING, band.bottom - band.top, 1e-6);
+    try std.testing.expectApproxEqAbs(band.top + OUTER_PADDING, layout.page_rects[1].y, 1e-6);
 }

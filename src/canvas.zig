@@ -7,6 +7,7 @@ const c = @import("c");
 const ui = @import("gtk_util.zig");
 const draw = @import("draw.zig");
 const ScrollPos = @import("layout.zig").ScrollPos;
+const Band = @import("layout.zig").Band;
 
 pub const Callbacks = struct {
     on_snapshot: *const fn (?*anyopaque, draw.Snapshot, width: c_int, height: c_int) void,
@@ -27,6 +28,8 @@ const State = struct {
     surface: ?*c.GdkSurface = null,
     virtual_width: f64 = 0,
     virtual_height: f64 = 0,
+    /// When set, vertical scrolling stays within this span of the virtual area
+    band: ?Band = null,
     cb: ?Callbacks = null,
     userdata: ?*anyopaque = null,
     /// Child drawn over the pages, e.g. an inline text editor, placed by `place`
@@ -163,18 +166,19 @@ fn setAdjustment(self: *Instance, slot: *?*c.GtkAdjustment, adj: ?*c.GtkAdjustme
     updateAdjustments(self);
 }
 
-fn configureAdjustment(adj: ?*c.GtkAdjustment, virtual_size: f64, viewport: f64, step: f64) void {
+fn configureAdjustment(adj: ?*c.GtkAdjustment, lower: f64, upper: f64, viewport: f64, step: f64) void {
     const a = adj orelse return;
     // This clamps the value to [lower, upper - page_size]
-    c.gtk_adjustment_configure(a, c.gtk_adjustment_get_value(a), 0.0, @max(virtual_size, viewport), step, viewport * 0.9, viewport);
+    c.gtk_adjustment_configure(a, c.gtk_adjustment_get_value(a), lower, @max(upper, lower + viewport), step, viewport * 0.9, viewport);
 }
 
 fn updateAdjustments(self: *Instance) void {
     const s = self.get();
     const w = @max(c.gtk_widget_get_width(&self.parent), 1);
     const h = @max(c.gtk_widget_get_height(&self.parent), 1);
-    configureAdjustment(s.hadjustment, s.virtual_width, @floatFromInt(w), 40.0);
-    configureAdjustment(s.vadjustment, s.virtual_height, @floatFromInt(h), 60.0);
+    configureAdjustment(s.hadjustment, 0.0, s.virtual_width, @floatFromInt(w), 40.0);
+    const band: Band = s.band orelse .{ .top = 0.0, .bottom = s.virtual_height };
+    configureAdjustment(s.vadjustment, band.top, band.bottom, @floatFromInt(h), 60.0);
 }
 
 fn adjustmentValue(adj: ?*c.GtkAdjustment) f64 {
@@ -265,6 +269,19 @@ pub fn setVirtualSize(canvas: *c.GtkWidget, width: f64, height: f64) void {
     s.virtual_width = width;
     s.virtual_height = height;
     updateAdjustments(instanceOf(canvas));
+}
+
+/// Keep vertical scrolling within `band`, or the whole virtual area with null
+pub fn setBand(canvas: *c.GtkWidget, band: ?Band) void {
+    const s = stateOf(canvas);
+    s.band = band;
+    updateAdjustments(instanceOf(canvas));
+}
+
+/// The span vertical scrolling is kept within
+pub fn getBand(canvas: *c.GtkWidget) Band {
+    const s = stateOf(canvas);
+    return s.band orelse .{ .top = 0.0, .bottom = s.virtual_height };
 }
 
 pub fn getScroll(canvas: *c.GtkWidget) ScrollPos {

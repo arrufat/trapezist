@@ -9,14 +9,25 @@ const ui = @import("gtk_util.zig");
 const Entry = struct { [*:0]const u8, [*:0]const u8 };
 
 const action_names = [_][*:0]const u8{
-    "open",              "save",            "save-as",      "print",
-    "search",            "toggle-annotate", "copy",         "highlight-selection",
-    "clear-selection",   "edit-annot",      "delete-annot", "open-context-link",
-    "copy-context-link", "zoom-in",         "zoom-out",     "fit-width",
-    "fit-page",          "zoom-reset",      "dual-page",    "dark-mode",
-    "rotate-cw",         "rotate-ccw",      "fullscreen",   "toggle-chrome",
-    "shortcuts",         "about",
+    "open",              "save",            "save-as",       "print",
+    "search",            "toggle-annotate", "copy",          "highlight-selection",
+    "clear-selection",   "edit-annot",      "delete-annot",  "open-context-link",
+    "copy-context-link", "zoom-in",         "zoom-out",      "fit-width",
+    "fit-page",          "zoom-reset",      "dark-mode",     "rotate-cw",
+    "rotate-ccw",        "fullscreen",      "toggle-chrome", "shortcuts",
+    "about",
 };
+
+/// Actions that show a check mark: their state is set with `setToggle`
+const toggle_names = [_][*:0]const u8{ "continuous", "dual-page", "odd-left", "rtl" };
+
+/// Show `on` in the check mark of toggle action `name`, and enable it or not
+pub fn setToggle(window: *c.AdwApplicationWindow, name: [*:0]const u8, on: bool, enabled: bool) void {
+    const act = c.g_action_map_lookup_action(ui.cast(*c.GActionMap, window), name) orelse return;
+    const simple = ui.cast(*c.GSimpleAction, act);
+    c.g_simple_action_set_state(simple, c.g_variant_new_boolean(@intFromBool(on)));
+    c.g_simple_action_set_enabled(simple, @intFromBool(enabled));
+}
 
 fn appendSection(root: *c.GMenu, entries: []const Entry) void {
     const sec = c.g_menu_new().?;
@@ -42,6 +53,12 @@ pub fn primaryMenuButton(
     const map = ui.cast(*c.GActionMap, window);
     for (action_names) |name| {
         const act = c.g_simple_action_new(name, null);
+        defer c.g_object_unref(act);
+        ui.connect(act, "activate", &Handler.activate, target);
+        c.g_action_map_add_action(map, ui.cast(*c.GAction, act));
+    }
+    for (toggle_names) |name| {
+        const act = c.g_simple_action_new_stateful(name, null, c.g_variant_new_boolean(0));
         defer c.g_object_unref(act);
         ui.connect(act, "activate", &Handler.activate, target);
         c.g_action_map_add_action(map, ui.cast(*c.GAction, act));
@@ -72,7 +89,12 @@ pub fn documentMenuButton() *c.GtkWidget {
         .{ "_Print…", "win.print" },
     });
     appendSection(root, &.{
-        .{ "_Dual-Page View", "win.dual-page" },
+        .{ "_Continuous", "win.continuous" },
+        .{ "_Dual", "win.dual-page" },
+        .{ "_Odd Pages Left", "win.odd-left" },
+        .{ "Right to _Left Document", "win.rtl" },
+    });
+    appendSection(root, &.{
         .{ "Dark _Reading Mode", "win.dark-mode" },
         .{ "Rotate _Clockwise", "win.rotate-cw" },
         .{ "Rotate Counter-Clockwise", "win.rotate-ccw" },
@@ -160,7 +182,7 @@ pub fn showContextMenu(canvas: *c.GtkWidget, x: f64, y: f64, m: ContextMenu) voi
     appendSection(root, &.{
         .{ "Rotate _Clockwise", "win.rotate-cw" },
         .{ "Rotate Counter-Clockwise", "win.rotate-ccw" },
-        .{ "_Dual-Page View", "win.dual-page" },
+        .{ "_Dual", "win.dual-page" },
         .{ "Dark _Reading Mode", "win.dark-mode" },
     });
     appendSection(root, &.{
