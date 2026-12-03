@@ -69,6 +69,22 @@ void zpdf_snapshot_draw_texture(
     int trilinear_scale
 );
 
+void zpdf_snapshot_draw_border(
+    void *gtk_snapshot,
+    float x,
+    float y,
+    float w,
+    float h,
+    float thickness,
+    float r,
+    float g,
+    float b,
+    float a
+);
+
+void zpdf_canvas_set_pointer_cursor(void *canvas_widget, int is_pointer);
+void zpdf_launch_uri(void *gtk_window, const char *uri);
+
 /* One-shot GLib main-loop wakeup */
 void zpdf_idle_add_once(void (*fn)(void *userdata), void *userdata);
 

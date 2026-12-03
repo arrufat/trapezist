@@ -64,6 +64,42 @@ int zpdf_render_display_list(
 /* Free a pixmap's samples buffer (also suitable as GDestroyNotify) */
 void zpdf_samples_free(void *samples);
 
+/* Document Table of Contents (flattened outline tree) */
+typedef struct ZpdfOutlineItem {
+    char *title;
+    int page;       /* 0-based page index, or -1 if unresolved */
+    float y_pt;     /* Vertical offset in PDF points (0 if unspecified) */
+    int depth;      /* Nesting depth (0 = top level) */
+} ZpdfOutlineItem;
+
+typedef struct ZpdfOutlineList {
+    ZpdfOutlineItem *items;
+    size_t count;
+} ZpdfOutlineList;
+
+int zpdf_doc_load_outline(ZpdfContext *ctx, ZpdfDoc *doc, ZpdfOutlineList *out);
+void zpdf_outline_free(ZpdfOutlineList *list);
+
+/* Page interactive links (internal and external) */
+typedef struct ZpdfLink {
+    float x0;
+    float y0;
+    float x1;
+    float y1;
+    int is_external;
+    int target_page; /* 0-based page index if internal, -1 otherwise */
+    float target_y_pt;
+    char *uri;       /* Non-NULL for external links */
+} ZpdfLink;
+
+typedef struct ZpdfLinkList {
+    ZpdfLink *items;
+    size_t count;
+} ZpdfLinkList;
+
+int zpdf_doc_load_page_links(ZpdfContext *ctx, ZpdfDoc *doc, int page_num, ZpdfLinkList *out);
+void zpdf_links_free(ZpdfLinkList *list);
+
 #ifdef __cplusplus
 }
 #endif

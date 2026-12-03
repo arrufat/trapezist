@@ -354,3 +354,194 @@ int zpdf_render_display_list(
 void zpdf_samples_free(void *samples) {
     free(samples);
 }
+
+/* ---- Outline (TOC) ---- */
+
+static char *dup_cstr(const char *s) {
+    if (!s) return NULL;
+    size_t len = strlen(s);
+    char *copy = (char *)malloc(len + 1);
+    if (!copy) return NULL;
+    memcpy(copy, s, len + 1);
+    return copy;
+}
+
+typedef struct OutlineBuilder {
+    ZpdfOutlineItem *items;
+    size_t count;
+    size_t cap;
+} OutlineBuilder;
+
+static void outline_builder_push(
+    OutlineBuilder *b,
+    const char *title,
+    int page,
+    float y_pt,
+    int depth
+) {
+    if (b->count == b->cap) {
+        size_t new_cap = b->cap == 0 ? 32 : b->cap * 2;
+        ZpdfOutlineItem *next = (ZpdfOutlineItem *)realloc(b->items, new_cap * sizeof(ZpdfOutlineItem));
+        if (!next) return;
+        b->items = next;
+        b->cap = new_cap;
+    }
+    b->items[b->count].title = dup_cstr(title ? title : "");
+    b->items[b->count].page = page;
+    b->items[b->count].y_pt = y_pt;
+    b->items[b->count].depth = depth;
+    b->count++;
+}
+
+static void flatten_outline(
+    fz_context *fz,
+    fz_document *doc,
+    fz_outline *node,
+    int depth,
+    OutlineBuilder *b
+) {
+    for (fz_outline *it = node; it != NULL; it = it->next) {
+        int page = -1;
+        float yp = 0.0f;
+        if (it->page.page >= 0) {
+            page = fz_page_number_from_location(fz, doc, it->page);
+            yp = it->y;
+        } else if (it->uri && !fz_is_external_link(fz, it->uri)) {
+            float xp = 0.0f;
+            fz_location loc = fz_resolve_link(fz, doc, it->uri, &xp, &yp);
+            if (loc.page >= 0) {
+                page = fz_page_number_from_location(fz, doc, loc);
+            }
+        }
+        if (yp < 0.0f) yp = 0.0f;
+        outline_builder_push(b, it->title, page, yp, depth);
+        if (it->down) {
+            flatten_outline(fz, doc, it->down, depth + 1, b);
+        }
+    }
+}
+
+int zpdf_doc_load_outline(ZpdfContext *ctx, ZpdfDoc *doc, ZpdfOutlineList *out) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !out) return -1;
+    memset(out, 0, sizeof(*out));
+
+    fz_outline *outline = NULL;
+    OutlineBuilder builder = { NULL, 0, 0 };
+    int status = 0;
+
+    pthread_mutex_lock(&doc->doc_mutex);
+    fz_var(outline);
+    fz_try(ctx->fz) {
+        outline = fz_load_outline(ctx->fz, doc->doc);
+        if (outline) {
+            flatten_outline(ctx->fz, doc->doc, outline, 0, &builder);
+        }
+    } fz_always(ctx->fz) {
+        if (outline) fz_drop_outline(ctx->fz, outline);
+    } fz_catch(ctx->fz) {
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+
+    if (status != 0) {
+        for (size_t i = 0; i < builder.count; i++) free(builder.items[i].title);
+        free(builder.items);
+        return -1;
+    }
+
+    out->items = builder.items;
+    out->count = builder.count;
+    return 0;
+}
+
+void zpdf_outline_free(ZpdfOutlineList *list) {
+    if (!list) return;
+    for (size_t i = 0; i < list->count; i++) {
+        free(list->items[i].title);
+    }
+    free(list->items);
+    list->items = NULL;
+    list->count = 0;
+}
+
+/* ---- Interactive Page Links ---- */
+
+int zpdf_doc_load_page_links(ZpdfContext *ctx, ZpdfDoc *doc, int page_num, ZpdfLinkList *out) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    if (page_num < 0 || page_num >= doc->page_count) return 0;
+
+    fz_page *page = NULL;
+    fz_link *links = NULL;
+    ZpdfLink *arr = NULL;
+    size_t count = 0;
+    int status = 0;
+
+    pthread_mutex_lock(&doc->doc_mutex);
+    fz_var(page);
+    fz_var(links);
+    fz_var(arr);
+    fz_try(ctx->fz) {
+        page = fz_load_page(ctx->fz, doc->doc, page_num);
+        links = fz_load_links(ctx->fz, page);
+
+        size_t n = 0;
+        for (fz_link *l = links; l != NULL; l = l->next) n++;
+
+        if (n > 0) {
+            arr = (ZpdfLink *)calloc(n, sizeof(ZpdfLink));
+            if (arr) {
+                for (fz_link *l = links; l != NULL; l = l->next) {
+                    if (!l->uri) continue;
+                    ZpdfLink *dst = &arr[count];
+                    dst->x0 = l->rect.x0;
+                    dst->y0 = l->rect.y0;
+                    dst->x1 = l->rect.x1;
+                    dst->y1 = l->rect.y1;
+                    if (fz_is_external_link(ctx->fz, l->uri)) {
+                        dst->is_external = 1;
+                        dst->target_page = -1;
+                        dst->target_y_pt = 0.0f;
+                        dst->uri = dup_cstr(l->uri);
+                    } else {
+                        float xp = 0.0f, yp = 0.0f;
+                        fz_location loc = fz_resolve_link(ctx->fz, doc->doc, l->uri, &xp, &yp);
+                        dst->is_external = 0;
+                        dst->target_page = loc.page >= 0 ? fz_page_number_from_location(ctx->fz, doc->doc, loc) : -1;
+                        dst->target_y_pt = yp > 0.0f ? yp : 0.0f;
+                        dst->uri = NULL;
+                    }
+                    count++;
+                }
+            }
+        }
+    } fz_always(ctx->fz) {
+        if (links) fz_drop_link(ctx->fz, links);
+        if (page) fz_drop_page(ctx->fz, page);
+    } fz_catch(ctx->fz) {
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+
+    if (status != 0) {
+        if (arr) {
+            for (size_t i = 0; i < count; i++) free(arr[i].uri);
+            free(arr);
+        }
+        return -1;
+    }
+
+    out->items = arr;
+    out->count = count;
+    return 0;
+}
+
+void zpdf_links_free(ZpdfLinkList *list) {
+    if (!list) return;
+    for (size_t i = 0; i < list->count; i++) {
+        free(list->items[i].uri);
+    }
+    free(list->items);
+    list->items = NULL;
+    list->count = 0;
+}

@@ -422,6 +422,44 @@ void zpdf_snapshot_draw_texture(
     }
 }
 
+void zpdf_snapshot_draw_border(
+    void *gtk_snapshot,
+    float x,
+    float y,
+    float w,
+    float h,
+    float thickness,
+    float r,
+    float g,
+    float b,
+    float a
+) {
+    GtkSnapshot *snap = GTK_SNAPSHOT(gtk_snapshot);
+    GskRoundedRect outline;
+    graphene_rect_t rect = GRAPHENE_RECT_INIT(x, y, w, h);
+    gsk_rounded_rect_init_from_rect(&outline, &rect, 3.0f);
+    float widths[4] = { thickness, thickness, thickness, thickness };
+    GdkRGBA color = { r, g, b, a };
+    GdkRGBA colors[4] = { color, color, color, color };
+    gtk_snapshot_append_border(snap, &outline, widths, colors);
+}
+
+void zpdf_canvas_set_pointer_cursor(void *canvas_widget, int is_pointer) {
+    GtkWidget *w = GTK_WIDGET(canvas_widget);
+    if (is_pointer) {
+        gtk_widget_set_cursor_from_name(w, "pointer");
+    } else {
+        gtk_widget_set_cursor(w, NULL);
+    }
+}
+
+void zpdf_launch_uri(void *gtk_window, const char *uri) {
+    if (!uri) return;
+    GtkUriLauncher *launcher = gtk_uri_launcher_new(uri);
+    gtk_uri_launcher_launch(launcher, gtk_window ? GTK_WINDOW(gtk_window) : NULL, NULL, NULL, NULL);
+    g_object_unref(launcher);
+}
+
 typedef struct IdleOnceData {
     void (*fn)(void *);
     void *userdata;

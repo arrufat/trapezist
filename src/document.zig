@@ -18,6 +18,33 @@ pub const RenderedPixmap = struct {
     }
 };
 
+pub const OutlineItem = struct {
+    title: [:0]u8,
+    page: ?usize,
+    y_pt: f32,
+    depth: u32,
+};
+
+pub const LinkTarget = union(enum) {
+    internal: struct {
+        page: usize,
+        y_pt: f32,
+    },
+    external: [:0]u8,
+};
+
+pub const PageLink = struct {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    target: LinkTarget,
+
+    pub fn contains(self: PageLink, x_pt: f32, y_pt: f32) bool {
+        return x_pt >= self.x0 and x_pt <= self.x1 and y_pt >= self.y0 and y_pt <= self.y1;
+    }
+};
+
 const DisplayListEntry = struct {
     page_index: usize,
     dl: *mc.ZpdfDisplayList,
@@ -31,6 +58,8 @@ pub const Document = struct {
     root_ctx: *mc.ZpdfContext,
     doc: *mc.ZpdfDoc,
     page_sizes: []layout.PageSizePt,
+    outline: ?[]OutlineItem = null,
+    page_links: []?[]PageLink,
 
     dl_mutex: Io.Mutex = .init,
     dl_cache: std.ArrayList(DisplayListEntry) = .empty,
@@ -87,6 +116,10 @@ pub const Document = struct {
             page_sizes[i] = .{ .width = widths[i], .height = heights[i] };
         }
 
+        const page_links = try allocator.alloc(?[]PageLink, count);
+        errdefer allocator.free(page_links);
+        @memset(page_links, null);
+
         const self = try allocator.create(Document);
         self.* = .{
             .allocator = allocator,
@@ -94,11 +127,28 @@ pub const Document = struct {
             .root_ctx = root_ctx,
             .doc = c_doc,
             .page_sizes = page_sizes,
+            .page_links = page_links,
         };
         return self;
     }
 
     pub fn deinit(self: *Document) void {
+        if (self.outline) |items| {
+            for (items) |it| self.allocator.free(it.title);
+            self.allocator.free(items);
+        }
+        for (self.page_links) |maybe_links| {
+            if (maybe_links) |links| {
+                for (links) |lnk| {
+                    switch (lnk.target) {
+                        .external => |uri| self.allocator.free(uri),
+                        .internal => {},
+                    }
+                }
+                self.allocator.free(links);
+            }
+        }
+        self.allocator.free(self.page_links);
         for (self.dl_cache.items) |entry| {
             mc.zpdf_display_list_drop(self.root_ctx, entry.dl);
         }
@@ -107,6 +157,98 @@ pub const Document = struct {
         mc.zpdf_doc_close(self.root_ctx, self.doc);
         mc.zpdf_context_free(self.root_ctx);
         self.allocator.destroy(self);
+    }
+
+    /// Load and cache the document's Table of Contents (main thread).
+    pub fn getOutline(self: *Document) []const OutlineItem {
+        if (self.outline) |cached| return cached;
+
+        var c_list: mc.ZpdfOutlineList = .{};
+        if (mc.zpdf_doc_load_outline(self.root_ctx, self.doc, &c_list) != 0) {
+            self.outline = &.{};
+            return &.{};
+        }
+        defer mc.zpdf_outline_free(&c_list);
+
+        if (c_list.count == 0 or c_list.items == null) {
+            self.outline = &.{};
+            return &.{};
+        }
+
+        var items: std.ArrayList(OutlineItem) = .empty;
+        for (0..c_list.count) |i| {
+            const raw = c_list.items[i];
+            const src = if (raw.title != null) std.mem.span(raw.title) else "";
+            const dup = self.allocator.allocSentinel(u8, src.len, 0) catch continue;
+            @memcpy(dup, src);
+            items.append(self.allocator, .{
+                .title = dup,
+                .page = if (raw.page >= 0) @intCast(raw.page) else null,
+                .y_pt = raw.y_pt,
+                .depth = if (raw.depth >= 0) @intCast(raw.depth) else 0,
+            }) catch {
+                self.allocator.free(dup);
+            };
+        }
+
+        self.outline = items.toOwnedSlice(self.allocator) catch &.{};
+        return self.outline.?;
+    }
+
+    /// Lazily load and cache interactive links for `page_index` (main thread).
+    pub fn getPageLinks(self: *Document, page_index: usize) []const PageLink {
+        if (page_index >= self.page_links.len) return &.{};
+        if (self.page_links[page_index]) |cached| return cached;
+
+        var c_list: mc.ZpdfLinkList = .{};
+        if (mc.zpdf_doc_load_page_links(self.root_ctx, self.doc, @intCast(page_index), &c_list) != 0) {
+            self.page_links[page_index] = &.{};
+            return &.{};
+        }
+        defer mc.zpdf_links_free(&c_list);
+
+        if (c_list.count == 0 or c_list.items == null) {
+            self.page_links[page_index] = &.{};
+            return &.{};
+        }
+
+        var links: std.ArrayList(PageLink) = .empty;
+        for (0..c_list.count) |i| {
+            const raw = c_list.items[i];
+            if (raw.is_external != 0) {
+                if (raw.uri == null) continue;
+                const src = std.mem.span(raw.uri);
+                const dup = self.allocator.allocSentinel(u8, src.len, 0) catch continue;
+                @memcpy(dup, src);
+                links.append(self.allocator, .{
+                    .x0 = raw.x0,
+                    .y0 = raw.y0,
+                    .x1 = raw.x1,
+                    .y1 = raw.y1,
+                    .target = .{ .external = dup },
+                }) catch {
+                    self.allocator.free(dup);
+                };
+            } else if (raw.target_page >= 0) {
+                links.append(self.allocator, .{
+                    .x0 = raw.x0,
+                    .y0 = raw.y0,
+                    .x1 = raw.x1,
+                    .y1 = raw.y1,
+                    .target = .{ .internal = .{
+                        .page = @intCast(raw.target_page),
+                        .y_pt = raw.target_y_pt,
+                    } },
+                }) catch {};
+            }
+        }
+
+        const owned = links.toOwnedSlice(self.allocator) catch {
+            links.deinit(self.allocator);
+            return &.{};
+        };
+        self.page_links[page_index] = owned;
+        return owned;
     }
 
     pub fn pageCount(self: *const Document) usize {

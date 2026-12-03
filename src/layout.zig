@@ -37,6 +37,12 @@ pub const ScrollPos = struct {
     y: f64,
 };
 
+pub const HitResult = struct {
+    page_index: usize,
+    x_pt: f32,
+    y_pt: f32,
+};
+
 /// Pure-Zig continuous vertical document layout calculator.
 /// All coordinates are in logical GTK CSS pixels.
 pub const DocumentLayout = struct {
@@ -238,6 +244,46 @@ pub const DocumentLayout = struct {
         if (self.page_rects.len == 0) return 0.0;
         const idx = @min(page_index, self.page_rects.len - 1);
         return @max(0.0, self.page_rects[idx].y - OUTER_PADDING * 0.5);
+    }
+
+    /// Scroll position to bring a specific vertical offset `y_pt` (in PDF points)
+    /// on `page_index` near the top of the viewport.
+    pub fn pagePointScrollY(self: *const DocumentLayout, page_index: usize, y_pt: f32) f64 {
+        if (self.page_rects.len == 0) return 0.0;
+        const idx = @min(page_index, self.page_rects.len - 1);
+        const offset_css = @as(f64, @max(0.0, y_pt)) * self.zoom * PT_TO_CSS_PX;
+        return @max(0.0, self.page_rects[idx].y + offset_css - OUTER_PADDING * 0.5);
+    }
+
+    /// Hit-test a document-space CSS pixel coordinate `(doc_x, doc_y)` against page rects,
+    /// returning the page index and PDF-point coordinates `(x_pt, y_pt)` if inside a page.
+    pub fn hitTest(self: *const DocumentLayout, doc_x: f64, doc_y: f64) ?HitResult {
+        const n = self.page_rects.len;
+        if (n == 0 or self.zoom <= 0.0) return null;
+
+        // Binary search for the first page whose bottom >= doc_y
+        var lo: usize = 0;
+        var hi: usize = n;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            const r = self.page_rects[mid];
+            if (r.y + r.height < doc_y) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        if (lo >= n) return null;
+        const r = self.page_rects[lo];
+        if (doc_y < r.y or doc_y > r.y + r.height) return null;
+        if (doc_x < r.x or doc_x > r.x + r.width) return null;
+
+        const inv_scale = 1.0 / (self.zoom * PT_TO_CSS_PX);
+        return .{
+            .page_index = lo,
+            .x_pt = @floatCast((doc_x - r.x) * inv_scale),
+            .y_pt = @floatCast((doc_y - r.y) * inv_scale),
+        };
     }
 
     /// Compute the new scroll position after a zoom change so the document point

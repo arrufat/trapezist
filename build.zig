@@ -109,6 +109,16 @@ pub fn build(b: *std.Build) void {
     });
     test_step.dependOn(&b.addRunArtifact(cache_tests).step);
 
+    const history_tests = b.addTest(.{
+        .name = "history-tests",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/history.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    test_step.dependOn(&b.addRunArtifact(history_tests).step);
+
     // MuPDF shim smoke test (links mupdf, headless)
     const mupdf_mod = b.createModule(.{
         .root_source_file = b.path("src/document.zig"),
