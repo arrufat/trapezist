@@ -14,7 +14,7 @@ pub fn build(b: *std.Build) void {
         "-Wno-unused-parameter",
     };
 
-    // Full C bindings module (GTK4 + Libadwaita + mupdf_shim + zpdf_canvas)
+    // Full C bindings module (GTK4 + Libadwaita + mupdf_shim + tpz_canvas)
     const c_translator: Translator = .init(translate_c, .{
         .c_source_file = b.path("src/c/c.h"),
         .target = target,
@@ -55,7 +55,7 @@ pub fn build(b: *std.Build) void {
         .flags = c_flags,
     });
     root_mod.addCSourceFile(.{
-        .file = b.path("src/c/zpdf_canvas.c"),
+        .file = b.path("src/c/tpz_canvas.c"),
         .flags = c_flags,
     });
     root_mod.linkSystemLibrary("adwaita-1", .{});

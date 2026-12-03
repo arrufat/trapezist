@@ -15,7 +15,7 @@ const THUMB_PREFETCH: usize = 4;
 const THUMB_PRIORITY_BASE: u32 = 1000;
 
 fn textureRelease(tex: *anyopaque) void {
-    c.zpdf_texture_unref(tex);
+    c.tpz_texture_unref(tex);
 }
 
 const ThumbCache = PageCache(*anyopaque, textureRelease);
@@ -120,13 +120,13 @@ pub const Sidebar = struct {
         c.gtk_stack_page_set_icon_name(outline_page, "view-list-symbolic");
 
         // --- Tab 2: Lazy GPU Thumbnails ---
-        const cb: c.ZpdfCanvasCallbacks = .{
+        const cb: c.TpzCanvasCallbacks = .{
             .on_snapshot = onThumbSnapshot,
             .on_resize = onThumbResize,
             .on_scroll = onThumbScroll,
             .on_scale_changed = onThumbScaleChanged,
         };
-        const thumb_canvas_ptr = c.zpdf_canvas_new(&cb, self) orelse return error.OutOfMemory;
+        const thumb_canvas_ptr = c.tpz_canvas_new(&cb, self) orelse return error.OutOfMemory;
         const thumb_canvas: *c.GtkWidget = cast(*c.GtkWidget, thumb_canvas_ptr);
 
         const thumb_scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
@@ -219,12 +219,12 @@ pub const Sidebar = struct {
         self.thumb_layout.setPages(doc.page_sizes) catch {};
         var vw: c_int = 220;
         var vh: c_int = 600;
-        c.zpdf_canvas_get_viewport(self.thumb_canvas, &vw, &vh);
+        c.tpz_canvas_get_viewport(self.thumb_canvas, &vw, &vh);
         if (vw > 40 and vh > 40) {
             self.thumb_layout.setViewport(@floatFromInt(vw), @floatFromInt(vh));
         }
-        c.zpdf_canvas_set_virtual_size(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
-        c.zpdf_canvas_set_scroll(self.thumb_canvas, 0.0, 0.0);
+        c.tpz_canvas_set_virtual_size(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
+        c.tpz_canvas_set_scroll(self.thumb_canvas, 0.0, 0.0);
 
         // Populate outline list
         const outline = doc.getOutline();
@@ -243,14 +243,14 @@ pub const Sidebar = struct {
         if (self.visible) {
             self.scheduleVisibleThumbnails();
         }
-        c.zpdf_canvas_queue_draw(self.thumb_canvas);
+        c.tpz_canvas_queue_draw(self.thumb_canvas);
     }
 
     pub fn setVisible(self: *Sidebar, visible: bool) void {
         self.visible = visible;
         if (visible) {
             self.scheduleVisibleThumbnails();
-            c.zpdf_canvas_queue_draw(self.thumb_canvas);
+            c.tpz_canvas_queue_draw(self.thumb_canvas);
         }
     }
 
@@ -258,7 +258,7 @@ pub const Sidebar = struct {
         if (self.active_page == page_index) return;
         self.active_page = page_index;
         if (self.visible) {
-            c.zpdf_canvas_queue_draw(self.thumb_canvas);
+            c.tpz_canvas_queue_draw(self.thumb_canvas);
         }
     }
 
@@ -273,9 +273,9 @@ pub const Sidebar = struct {
         if (scale_key != self.thumbScaleKey()) return false;
 
         self.thumb_cache.put(page_index, scale_key, tex, byte_len) catch {
-            c.zpdf_texture_unref(tex);
+            c.tpz_texture_unref(tex);
         };
-        c.zpdf_canvas_queue_draw(self.thumb_canvas);
+        c.tpz_canvas_queue_draw(self.thumb_canvas);
         return true;
     }
 
@@ -286,7 +286,7 @@ pub const Sidebar = struct {
 
         var sx: f64 = 0.0;
         var sy: f64 = 0.0;
-        c.zpdf_canvas_get_scroll(self.thumb_canvas, &sx, &sy);
+        c.tpz_canvas_get_scroll(self.thumb_canvas, &sx, &sy);
 
         const eff_scale = self.thumb_layout.effectiveRenderScale(self.surface_scale);
         const s_key = self.thumb_layout.scaleKey(self.surface_scale);
@@ -305,7 +305,7 @@ pub const Sidebar = struct {
         self.thumb_cache.invalidatePage(page_index);
         if (self.visible) {
             self.scheduleVisibleThumbnails();
-            c.zpdf_canvas_queue_draw(self.thumb_canvas);
+            c.tpz_canvas_queue_draw(self.thumb_canvas);
         }
     }
 
@@ -313,7 +313,7 @@ pub const Sidebar = struct {
         self.thumb_cache.clear();
         if (self.visible) {
             self.scheduleVisibleThumbnails();
-            c.zpdf_canvas_queue_draw(self.thumb_canvas);
+            c.tpz_canvas_queue_draw(self.thumb_canvas);
         }
     }
 
@@ -466,7 +466,7 @@ pub const Sidebar = struct {
 
         var sx: f64 = 0.0;
         var sy: f64 = 0.0;
-        c.zpdf_canvas_get_scroll(self.thumb_canvas, &sx, &sy);
+        c.tpz_canvas_get_scroll(self.thumb_canvas, &sx, &sy);
 
         const s_key = self.thumb_layout.scaleKey(self.surface_scale);
         const vis = self.thumb_layout.visibleRange(sy, @floatFromInt(height), 0);
@@ -480,18 +480,18 @@ pub const Sidebar = struct {
             const rw: f32 = @floatCast(rect.width);
             const rh: f32 = @floatCast(rect.height);
 
-            c.zpdf_snapshot_draw_page_shadow(snapshot, rx, ry, rw, rh);
-            c.zpdf_snapshot_draw_rect(snapshot, rx, ry, rw, rh, 1.0, 1.0, 1.0, 1.0);
+            c.tpz_snapshot_draw_page_shadow(snapshot, rx, ry, rw, rh);
+            c.tpz_snapshot_draw_rect(snapshot, rx, ry, rw, rh, 1.0, 1.0, 1.0, 1.0);
 
             if (self.thumb_cache.getExact(p, s_key)) |tex| {
-                c.zpdf_snapshot_draw_texture(snapshot, tex, rx, ry, rw, rh, 0);
+                c.tpz_snapshot_draw_texture(snapshot, tex, rx, ry, rw, rh, 0);
             } else if (self.thumb_cache.getBestFallback(p, s_key)) |fb| {
-                c.zpdf_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
+                c.tpz_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
             }
 
             if (p == self.active_page) {
                 // Adwaita accent highlight border around current page thumbnail
-                c.zpdf_snapshot_draw_border(snapshot, rx - 3.0, ry - 3.0, rw + 6.0, rh + 6.0, 3.0, 0.21, 0.52, 0.89, 1.0);
+                c.tpz_snapshot_draw_border(snapshot, rx - 3.0, ry - 3.0, rw + 6.0, rh + 6.0, 3.0, 0.21, 0.52, 0.89, 1.0);
             }
         }
     }
@@ -500,7 +500,7 @@ pub const Sidebar = struct {
         const self: *Sidebar = @ptrCast(@alignCast(userdata orelse return));
         if (width < 40 or height < 40) return;
         self.thumb_layout.setViewport(@floatFromInt(width), @floatFromInt(height));
-        c.zpdf_canvas_set_virtual_size(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
+        c.tpz_canvas_set_virtual_size(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
         self.scheduleVisibleThumbnails();
     }
 
@@ -522,7 +522,7 @@ pub const Sidebar = struct {
 
         var sx: f64 = 0.0;
         var sy: f64 = 0.0;
-        c.zpdf_canvas_get_scroll(self.thumb_canvas, &sx, &sy);
+        c.tpz_canvas_get_scroll(self.thumb_canvas, &sx, &sy);
 
         if (self.thumb_layout.hitTest(x + sx, y + sy)) |hit| {
             self.on_jump(self.jump_userdata, hit.page_index, 0.0);

@@ -267,7 +267,7 @@ pub const Renderer = struct {
 
             if (should_notify) {
                 if (!self.idle_scheduled.swap(true, .acq_rel)) {
-                    c.zpdf_idle_add_once(self.notify_fn, self.notify_userdata);
+                    c.tpz_idle_add_once(self.notify_fn, self.notify_userdata);
                 }
             }
         }

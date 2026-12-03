@@ -1,5 +1,5 @@
-#ifndef ZPDF_CANVAS_H
-#define ZPDF_CANVAS_H
+#ifndef TPZ_CANVAS_H
+#define TPZ_CANVAS_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -8,28 +8,28 @@
 extern "C" {
 #endif
 
-typedef struct _ZpdfCanvas ZpdfCanvas;
+typedef struct _TpzCanvas TpzCanvas;
 
-typedef struct ZpdfCanvasCallbacks {
+typedef struct TpzCanvasCallbacks {
     void (*on_snapshot)(void *userdata, void *gtk_snapshot, int width, int height);
     void (*on_resize)(void *userdata, int width, int height);
     void (*on_scroll)(void *userdata, double scroll_x, double scroll_y);
     void (*on_scale_changed)(void *userdata, double surface_scale);
-} ZpdfCanvasCallbacks;
+} TpzCanvasCallbacks;
 
-/* Returns a GtkWidget* (specifically ZpdfCanvas*) */
-void *zpdf_canvas_new(const ZpdfCanvasCallbacks *callbacks, void *userdata);
+/* Returns a GtkWidget* (specifically TpzCanvas*) */
+void *tpz_canvas_new(const TpzCanvasCallbacks *callbacks, void *userdata);
 
-void zpdf_canvas_set_virtual_size(void *canvas_widget, double width, double height);
-void zpdf_canvas_get_scroll(void *canvas_widget, double *out_x, double *out_y);
-void zpdf_canvas_set_scroll(void *canvas_widget, double x, double y);
-void zpdf_canvas_scroll_by(void *canvas_widget, double dx, double dy);
-void zpdf_canvas_get_viewport(void *canvas_widget, int *out_w, int *out_h);
-double zpdf_canvas_get_surface_scale(void *canvas_widget);
-void zpdf_canvas_queue_draw(void *canvas_widget);
+void tpz_canvas_set_virtual_size(void *canvas_widget, double width, double height);
+void tpz_canvas_get_scroll(void *canvas_widget, double *out_x, double *out_y);
+void tpz_canvas_set_scroll(void *canvas_widget, double x, double y);
+void tpz_canvas_scroll_by(void *canvas_widget, double dx, double dy);
+void tpz_canvas_get_viewport(void *canvas_widget, int *out_w, int *out_h);
+double tpz_canvas_get_surface_scale(void *canvas_widget);
+void tpz_canvas_queue_draw(void *canvas_widget);
 
 /* Texture & Snapshot helpers (GPU-accelerated via GSK) */
-void *zpdf_texture_from_rgba(
+void *tpz_texture_from_rgba(
     uint8_t *samples,
     size_t len,
     int width,
@@ -37,9 +37,9 @@ void *zpdf_texture_from_rgba(
     int stride,
     void (*destroy_fn)(void *)
 );
-void zpdf_texture_unref(void *texture);
+void tpz_texture_unref(void *texture);
 
-void zpdf_snapshot_draw_rect(
+void tpz_snapshot_draw_rect(
     void *gtk_snapshot,
     float x,
     float y,
@@ -51,7 +51,7 @@ void zpdf_snapshot_draw_rect(
     float a
 );
 
-void zpdf_snapshot_draw_page_shadow(
+void tpz_snapshot_draw_page_shadow(
     void *gtk_snapshot,
     float x,
     float y,
@@ -59,7 +59,7 @@ void zpdf_snapshot_draw_page_shadow(
     float h
 );
 
-void zpdf_snapshot_draw_texture(
+void tpz_snapshot_draw_texture(
     void *gtk_snapshot,
     void *gdk_texture,
     float x,
@@ -69,7 +69,7 @@ void zpdf_snapshot_draw_texture(
     int trilinear_scale
 );
 
-void zpdf_snapshot_draw_border(
+void tpz_snapshot_draw_border(
     void *gtk_snapshot,
     float x,
     float y,
@@ -82,7 +82,7 @@ void zpdf_snapshot_draw_border(
     float a
 );
 
-void zpdf_snapshot_draw_polyline(
+void tpz_snapshot_draw_polyline(
     void *gtk_snapshot,
     const float *xy_points,
     size_t point_count,
@@ -93,17 +93,17 @@ void zpdf_snapshot_draw_polyline(
     float a
 );
 
-void zpdf_canvas_set_pointer_cursor(void *canvas_widget, int is_pointer);
-void zpdf_canvas_set_cursor(void *canvas_widget, const char *cursor_name);
-void zpdf_launch_uri(void *gtk_window, const char *uri);
-void zpdf_clipboard_set_text(void *widget, const char *utf8);
+void tpz_canvas_set_pointer_cursor(void *canvas_widget, int is_pointer);
+void tpz_canvas_set_cursor(void *canvas_widget, const char *cursor_name);
+void tpz_launch_uri(void *gtk_window, const char *uri);
+void tpz_clipboard_set_text(void *widget, const char *utf8);
 
 /* Debounced file-change monitor (for LaTeX/Typst auto-reload) */
-void *zpdf_file_monitor_new(const char *path, void (*on_changed)(void *userdata), void *userdata);
-void zpdf_file_monitor_free(void *monitor);
+void *tpz_file_monitor_new(const char *path, void (*on_changed)(void *userdata), void *userdata);
+void tpz_file_monitor_free(void *monitor);
 
 /* AdwAlertDialog password prompt for encrypted PDFs */
-void zpdf_prompt_password(
+void tpz_prompt_password(
     void *parent_widget,
     const char *body,
     void (*on_submit)(void *userdata, const char *password),
@@ -111,7 +111,7 @@ void zpdf_prompt_password(
 );
 
 /* Native GTK4 printing via GtkPrintOperation */
-typedef int (*ZpdfPrintRenderFn)(
+typedef int (*TpzPrintRenderFn)(
     void *userdata,
     int page_index,
     float dpi,
@@ -121,24 +121,24 @@ typedef int (*ZpdfPrintRenderFn)(
     int *out_stride
 );
 
-void zpdf_print_document(
+void tpz_print_document(
     void *parent_window,
     int page_count,
-    ZpdfPrintRenderFn render_fn,
+    TpzPrintRenderFn render_fn,
     void (*free_rgba_fn)(void *),
     void *userdata
 );
 
 /* GNOME primary menu button (open-menu-symbolic) & AdwAboutDialog */
-void *zpdf_primary_menu_button_new(
+void *tpz_primary_menu_button_new(
     void *adw_window,
     void (*on_action)(void *userdata, const char *action_name),
     void *userdata
 );
-void zpdf_show_about_dialog(void *parent_widget);
+void tpz_show_about_dialog(void *parent_widget);
 
 /* Right-click context menu anchored at (x, y) on canvas */
-void zpdf_show_context_menu(
+void tpz_show_context_menu(
     void *canvas_widget,
     double x,
     double y,
@@ -149,9 +149,9 @@ void zpdf_show_context_menu(
 );
 
 /* Collapsible GTK4/Libadwaita Annotation Toolbar */
-typedef struct ZpdfAnnotBar ZpdfAnnotBar;
+typedef struct TpzAnnotBar TpzAnnotBar;
 
-typedef struct ZpdfAnnotBarCallbacks {
+typedef struct TpzAnnotBarCallbacks {
     void (*on_tool_changed)(void *userdata, int tool);
     void (*on_color_changed)(void *userdata, float r, float g, float b);
     void (*on_font_changed)(void *userdata, const char *pdf_font_name, float size_pt);
@@ -159,20 +159,20 @@ typedef struct ZpdfAnnotBarCallbacks {
     void (*on_undo_clicked)(void *userdata);
     void (*on_redo_clicked)(void *userdata);
     void (*on_save_clicked)(void *userdata);
-} ZpdfAnnotBarCallbacks;
+} TpzAnnotBarCallbacks;
 
-ZpdfAnnotBar *zpdf_annot_bar_new(const ZpdfAnnotBarCallbacks *callbacks, void *userdata);
-void *zpdf_annot_bar_widget(ZpdfAnnotBar *bar);
-void zpdf_annot_bar_set_revealed(ZpdfAnnotBar *bar, int revealed);
-int zpdf_annot_bar_get_revealed(ZpdfAnnotBar *bar);
-void zpdf_annot_bar_set_tool(ZpdfAnnotBar *bar, int tool);
-void zpdf_annot_bar_set_color(ZpdfAnnotBar *bar, float r, float g, float b);
-void zpdf_annot_bar_set_dirty(ZpdfAnnotBar *bar, int dirty);
-void zpdf_annot_bar_set_undo_redo(ZpdfAnnotBar *bar, int can_undo, int can_redo);
-void zpdf_annot_bar_free(ZpdfAnnotBar *bar);
+TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *userdata);
+void *tpz_annot_bar_widget(TpzAnnotBar *bar);
+void tpz_annot_bar_set_revealed(TpzAnnotBar *bar, int revealed);
+int tpz_annot_bar_get_revealed(TpzAnnotBar *bar);
+void tpz_annot_bar_set_tool(TpzAnnotBar *bar, int tool);
+void tpz_annot_bar_set_color(TpzAnnotBar *bar, float r, float g, float b);
+void tpz_annot_bar_set_dirty(TpzAnnotBar *bar, int dirty);
+void tpz_annot_bar_set_undo_redo(TpzAnnotBar *bar, int can_undo, int can_redo);
+void tpz_annot_bar_free(TpzAnnotBar *bar);
 
 /* Inline FreeText / AcroForm Text Editor Popover */
-void zpdf_show_text_annot_popover(
+void tpz_show_text_annot_popover(
     void *canvas_widget,
     double x,
     double y,
@@ -185,7 +185,7 @@ void zpdf_show_text_annot_popover(
 );
 
 /* Native Save As file dialog */
-void zpdf_show_save_dialog(
+void tpz_show_save_dialog(
     void *parent_window,
     const char *initial_name,
     void (*on_chosen)(void *userdata, const char *path),
@@ -193,20 +193,20 @@ void zpdf_show_save_dialog(
 );
 
 /* AdwAlertDialog for unsaved changes (choice: 0 = cancel, 1 = discard, 2 = save) */
-void zpdf_prompt_unsaved_changes(
+void tpz_prompt_unsaved_changes(
     void *parent_widget,
     void (*on_choice)(void *userdata, int choice),
     void *userdata
 );
 
 /* One-shot GLib main-loop wakeup */
-void zpdf_idle_add_once(void (*fn)(void *userdata), void *userdata);
+void tpz_idle_add_once(void (*fn)(void *userdata), void *userdata);
 
 /* Adaptive Nautilus-style sidebar: docked when wide, overlay when narrow (<760sp) */
-void zpdf_setup_adaptive_sidebar(void *adw_window, void *overlay_split_view);
+void tpz_setup_adaptive_sidebar(void *adw_window, void *overlay_split_view);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* ZPDF_CANVAS_H */
+#endif /* TPZ_CANVAS_H */

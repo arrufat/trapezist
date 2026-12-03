@@ -14,7 +14,7 @@ pub const RenderedPixmap = struct {
     stride: i32,
 
     pub fn deinit(self: RenderedPixmap) void {
-        mc.zpdf_samples_free(self.samples);
+        mc.tpz_samples_free(self.samples);
     }
 };
 
@@ -106,7 +106,7 @@ pub fn freePageAnnots(allocator: Allocator, annots: []PageAnnot) void {
 
 const DisplayListEntry = struct {
     page_index: usize,
-    dl: *mc.ZpdfDisplayList,
+    dl: *mc.TpzDisplayList,
     last_used: u64,
 };
 
@@ -114,8 +114,8 @@ const DisplayListEntry = struct {
 pub const Document = struct {
     allocator: Allocator,
     io: Io,
-    root_ctx: *mc.ZpdfContext,
-    doc: *mc.ZpdfDoc,
+    root_ctx: *mc.TpzContext,
+    doc: *mc.TpzDoc,
     page_sizes: []layout.PageSizePt,
     outline: ?[]OutlineItem = null,
     page_links: []?[]PageLink,
@@ -139,11 +139,11 @@ pub const Document = struct {
         password_z: ?[:0]const u8,
         err_buf: []u8,
     ) OpenError!*Document {
-        const root_ctx = mc.zpdf_context_new(256 * 1024 * 1024) orelse return error.ContextInitFailed;
-        errdefer mc.zpdf_context_free(root_ctx);
+        const root_ctx = mc.tpz_context_new(256 * 1024 * 1024) orelse return error.ContextInitFailed;
+        errdefer mc.tpz_context_free(root_ctx);
 
         var needs_pw: c_int = 0;
-        const c_doc = mc.zpdf_doc_open(
+        const c_doc = mc.tpz_doc_open(
             root_ctx,
             path_z.ptr,
             if (password_z) |pw| pw.ptr else null,
@@ -154,9 +154,9 @@ pub const Document = struct {
             if (needs_pw != 0) return error.NeedsPassword;
             return error.OpenFailed;
         };
-        errdefer mc.zpdf_doc_close(root_ctx, c_doc);
+        errdefer mc.tpz_doc_close(root_ctx, c_doc);
 
-        const count_i = mc.zpdf_doc_page_count(c_doc);
+        const count_i = mc.tpz_doc_page_count(c_doc);
         const count: usize = if (count_i > 0) @intCast(count_i) else 0;
 
         const widths = try allocator.alloc(f32, count);
@@ -165,7 +165,7 @@ pub const Document = struct {
         defer allocator.free(heights);
 
         if (count > 0) {
-            const rc = mc.zpdf_doc_load_page_sizes(
+            const rc = mc.tpz_doc_load_page_sizes(
                 root_ctx,
                 c_doc,
                 widths.ptr,
@@ -217,12 +217,12 @@ pub const Document = struct {
         }
         self.allocator.free(self.page_links);
         for (self.dl_cache.items) |entry| {
-            mc.zpdf_display_list_drop(self.root_ctx, entry.dl);
+            mc.tpz_display_list_drop(self.root_ctx, entry.dl);
         }
         self.dl_cache.deinit(self.allocator);
         self.allocator.free(self.page_sizes);
-        mc.zpdf_doc_close(self.root_ctx, self.doc);
-        mc.zpdf_context_free(self.root_ctx);
+        mc.tpz_doc_close(self.root_ctx, self.doc);
+        mc.tpz_context_free(self.root_ctx);
         self.allocator.destroy(self);
     }
 
@@ -230,12 +230,12 @@ pub const Document = struct {
     pub fn getOutline(self: *Document) []const OutlineItem {
         if (self.outline) |cached| return cached;
 
-        var c_list: mc.ZpdfOutlineList = .{};
-        if (mc.zpdf_doc_load_outline(self.root_ctx, self.doc, &c_list) != 0) {
+        var c_list: mc.TpzOutlineList = .{};
+        if (mc.tpz_doc_load_outline(self.root_ctx, self.doc, &c_list) != 0) {
             self.outline = &.{};
             return &.{};
         }
-        defer mc.zpdf_outline_free(&c_list);
+        defer mc.tpz_outline_free(&c_list);
 
         if (c_list.count == 0 or c_list.items == null) {
             self.outline = &.{};
@@ -267,12 +267,12 @@ pub const Document = struct {
         if (page_index >= self.page_links.len) return &.{};
         if (self.page_links[page_index]) |cached| return cached;
 
-        var c_list: mc.ZpdfLinkList = .{};
-        if (mc.zpdf_doc_load_page_links(self.root_ctx, self.doc, @intCast(page_index), &c_list) != 0) {
+        var c_list: mc.TpzLinkList = .{};
+        if (mc.tpz_doc_load_page_links(self.root_ctx, self.doc, @intCast(page_index), &c_list) != 0) {
             self.page_links[page_index] = &.{};
             return &.{};
         }
-        defer mc.zpdf_links_free(&c_list);
+        defer mc.tpz_links_free(&c_list);
 
         if (c_list.count == 0 or c_list.items == null) {
             self.page_links[page_index] = &.{};
@@ -327,11 +327,11 @@ pub const Document = struct {
         errdefer matches.deinit(allocator);
 
         for (0..self.page_sizes.len) |page_idx| {
-            var c_rects: mc.ZpdfRectList = .{};
-            if (mc.zpdf_doc_search_page(self.root_ctx, self.doc, @intCast(page_idx), needle_z.ptr, &c_rects) != 0) {
+            var c_rects: mc.TpzRectList = .{};
+            if (mc.tpz_doc_search_page(self.root_ctx, self.doc, @intCast(page_idx), needle_z.ptr, &c_rects) != 0) {
                 continue;
             }
-            defer mc.zpdf_rects_free(&c_rects);
+            defer mc.tpz_rects_free(&c_rects);
 
             if (c_rects.count == 0 or c_rects.items == null) continue;
             for (0..c_rects.count) |i| {
@@ -360,8 +360,8 @@ pub const Document = struct {
         bx: f32,
         by: f32,
     ) ![]SelectionRect {
-        var c_rects: mc.ZpdfRectList = .{};
-        if (mc.zpdf_doc_highlight_selection(
+        var c_rects: mc.TpzRectList = .{};
+        if (mc.tpz_doc_highlight_selection(
             self.root_ctx,
             self.doc,
             @intCast(page_index),
@@ -373,7 +373,7 @@ pub const Document = struct {
         ) != 0) {
             return &.{};
         }
-        defer mc.zpdf_rects_free(&c_rects);
+        defer mc.tpz_rects_free(&c_rects);
 
         if (c_rects.count == 0 or c_rects.items == null) return &.{};
         const out = try allocator.alloc(SelectionRect, c_rects.count);
@@ -395,7 +395,7 @@ pub const Document = struct {
         bx: f32,
         by: f32,
     ) !?[:0]u8 {
-        const raw = mc.zpdf_doc_copy_selection(
+        const raw = mc.tpz_doc_copy_selection(
             self.root_ctx,
             self.doc,
             @intCast(page_index),
@@ -404,7 +404,7 @@ pub const Document = struct {
             bx,
             by,
         ) orelse return null;
-        defer mc.zpdf_string_free(raw);
+        defer mc.tpz_string_free(raw);
 
         const slice = std.mem.span(raw);
         if (slice.len == 0) return null;
@@ -418,15 +418,15 @@ pub const Document = struct {
     }
 
     pub fn isPdf(self: *Document) bool {
-        return mc.zpdf_doc_is_pdf(self.root_ctx, self.doc) != 0;
+        return mc.tpz_doc_is_pdf(self.root_ctx, self.doc) != 0;
     }
 
     pub fn hasUnsavedChanges(self: *Document) bool {
-        return mc.zpdf_doc_has_unsaved_changes(self.root_ctx, self.doc) != 0;
+        return mc.tpz_doc_has_unsaved_changes(self.root_ctx, self.doc) != 0;
     }
 
     pub fn canSaveIncrementally(self: *Document) bool {
-        return mc.zpdf_doc_can_save_incrementally(self.root_ctx, self.doc) != 0;
+        return mc.tpz_doc_can_save_incrementally(self.root_ctx, self.doc) != 0;
     }
 
     /// Evict cached display list for `page_index` so subsequent renders pick up modified annotations.
@@ -438,7 +438,7 @@ pub const Document = struct {
         while (i < self.dl_cache.items.len) {
             if (self.dl_cache.items[i].page_index == page_index) {
                 const removed = self.dl_cache.swapRemove(i);
-                mc.zpdf_display_list_drop(self.root_ctx, removed.dl);
+                mc.tpz_display_list_drop(self.root_ctx, removed.dl);
             } else {
                 i += 1;
             }
@@ -451,21 +451,21 @@ pub const Document = struct {
         defer self.dl_mutex.unlock(self.io);
 
         for (self.dl_cache.items) |entry| {
-            mc.zpdf_display_list_drop(self.root_ctx, entry.dl);
+            mc.tpz_display_list_drop(self.root_ctx, entry.dl);
         }
         self.dl_cache.clearRetainingCapacity();
     }
 
     pub fn canUndo(self: *Document) bool {
-        return mc.zpdf_doc_can_undo(self.root_ctx, self.doc) != 0;
+        return mc.tpz_doc_can_undo(self.root_ctx, self.doc) != 0;
     }
 
     pub fn canRedo(self: *Document) bool {
-        return mc.zpdf_doc_can_redo(self.root_ctx, self.doc) != 0;
+        return mc.tpz_doc_can_redo(self.root_ctx, self.doc) != 0;
     }
 
     pub fn undo(self: *Document, err_buf: []u8) !void {
-        const rc = mc.zpdf_doc_undo(
+        const rc = mc.tpz_doc_undo(
             self.root_ctx,
             self.doc,
             if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
@@ -476,7 +476,7 @@ pub const Document = struct {
     }
 
     pub fn redo(self: *Document, err_buf: []u8) !void {
-        const rc = mc.zpdf_doc_redo(
+        const rc = mc.tpz_doc_redo(
             self.root_ctx,
             self.doc,
             if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
@@ -489,11 +489,11 @@ pub const Document = struct {
     /// Enumerate annotations and AcroForm widgets on `page_index`.
     /// Caller owns the returned slice and must free it with `freePageAnnots`.
     pub fn listPageAnnots(self: *Document, allocator: Allocator, page_index: usize) ![]PageAnnot {
-        var c_list: mc.ZpdfAnnotList = .{};
-        if (mc.zpdf_doc_list_page_annots(self.root_ctx, self.doc, @intCast(page_index), &c_list) != 0) {
+        var c_list: mc.TpzAnnotList = .{};
+        if (mc.tpz_doc_list_page_annots(self.root_ctx, self.doc, @intCast(page_index), &c_list) != 0) {
             return &.{};
         }
-        defer mc.zpdf_annots_free(&c_list);
+        defer mc.tpz_annots_free(&c_list);
 
         if (c_list.count == 0 or c_list.items == null) return &.{};
 
@@ -508,17 +508,17 @@ pub const Document = struct {
         for (0..c_list.count) |i| {
             const raw = c_list.items[i];
             const atype: AnnotType = switch (raw.type) {
-                mc.ZPDF_ANNOT_HIGHLIGHT => .highlight,
-                mc.ZPDF_ANNOT_FREE_TEXT => .free_text,
-                mc.ZPDF_ANNOT_INK => .ink,
-                mc.ZPDF_ANNOT_WIDGET => .widget,
+                mc.TPZ_ANNOT_HIGHLIGHT => .highlight,
+                mc.TPZ_ANNOT_FREE_TEXT => .free_text,
+                mc.TPZ_ANNOT_INK => .ink,
+                mc.TPZ_ANNOT_WIDGET => .widget,
                 else => .other,
             };
             const wtype: WidgetType = switch (raw.widget_type) {
-                mc.ZPDF_WIDGET_TEXT => .text,
-                mc.ZPDF_WIDGET_CHECKBOX => .checkbox,
-                mc.ZPDF_WIDGET_RADIOBUTTON => .radiobutton,
-                mc.ZPDF_WIDGET_OTHER => .other,
+                mc.TPZ_WIDGET_TEXT => .text,
+                mc.TPZ_WIDGET_CHECKBOX => .checkbox,
+                mc.TPZ_WIDGET_RADIOBUTTON => .radiobutton,
+                mc.TPZ_WIDGET_OTHER => .other,
                 else => .none,
             };
             var contents: ?[:0]u8 = null;
@@ -557,13 +557,13 @@ pub const Document = struct {
         err_buf: []u8,
     ) !i32 {
         if (rects.len == 0) return error.InvalidArgument;
-        const c_rects = try self.allocator.alloc(mc.ZpdfRect, rects.len);
+        const c_rects = try self.allocator.alloc(mc.TpzRect, rects.len);
         defer self.allocator.free(c_rects);
         for (rects, 0..) |r, i| {
             c_rects[i] = .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
         }
         var obj_num: c_int = 0;
-        const rc = mc.zpdf_doc_add_highlight(
+        const rc = mc.tpz_doc_add_highlight(
             self.root_ctx,
             self.doc,
             @intCast(page_index),
@@ -591,7 +591,7 @@ pub const Document = struct {
         err_buf: []u8,
     ) !i32 {
         var obj_num: c_int = 0;
-        const rc = mc.zpdf_doc_add_freetext(
+        const rc = mc.tpz_doc_add_freetext(
             self.root_ctx,
             self.doc,
             @intCast(page_index),
@@ -620,7 +620,7 @@ pub const Document = struct {
         rgb: [3]f32,
         err_buf: []u8,
     ) !void {
-        const rc = mc.zpdf_doc_update_freetext(
+        const rc = mc.tpz_doc_update_freetext(
             self.root_ctx,
             self.doc,
             @intCast(page_index),
@@ -648,13 +648,13 @@ pub const Document = struct {
         err_buf: []u8,
     ) !i32 {
         if (stroke_counts.len == 0 or points.len == 0) return error.InvalidArgument;
-        const c_pts = try self.allocator.alloc(mc.ZpdfPoint, points.len);
+        const c_pts = try self.allocator.alloc(mc.TpzPoint, points.len);
         defer self.allocator.free(c_pts);
         for (points, 0..) |p, i| {
             c_pts[i] = .{ .x = p.x, .y = p.y };
         }
         var obj_num: c_int = 0;
-        const rc = mc.zpdf_doc_add_ink(
+        const rc = mc.tpz_doc_add_ink(
             self.root_ctx,
             self.doc,
             @intCast(page_index),
@@ -681,7 +681,7 @@ pub const Document = struct {
         dy_pt: f32,
         err_buf: []u8,
     ) !void {
-        const rc = mc.zpdf_doc_move_annot(
+        const rc = mc.tpz_doc_move_annot(
             self.root_ctx,
             self.doc,
             @intCast(page_index),
@@ -701,7 +701,7 @@ pub const Document = struct {
         obj_num: i32,
         err_buf: []u8,
     ) !void {
-        const rc = mc.zpdf_doc_delete_annot(
+        const rc = mc.tpz_doc_delete_annot(
             self.root_ctx,
             self.doc,
             @intCast(page_index),
@@ -719,7 +719,7 @@ pub const Document = struct {
         obj_num: i32,
         err_buf: []u8,
     ) !void {
-        const rc = mc.zpdf_doc_toggle_widget(
+        const rc = mc.tpz_doc_toggle_widget(
             self.root_ctx,
             self.doc,
             @intCast(page_index),
@@ -738,7 +738,7 @@ pub const Document = struct {
         text_z: [:0]const u8,
         err_buf: []u8,
     ) !void {
-        const rc = mc.zpdf_doc_set_text_widget_value(
+        const rc = mc.tpz_doc_set_text_widget_value(
             self.root_ctx,
             self.doc,
             @intCast(page_index),
@@ -757,7 +757,7 @@ pub const Document = struct {
         incremental: bool,
         err_buf: []u8,
     ) !void {
-        const rc = mc.zpdf_doc_save(
+        const rc = mc.tpz_doc_save(
             self.root_ctx,
             self.doc,
             dest_path_z.ptr,
@@ -769,21 +769,21 @@ pub const Document = struct {
     }
 
     /// Create a per-thread cloned MuPDF context sharing the document's resource store.
-    pub fn cloneContext(self: *Document) ?*mc.ZpdfContext {
-        return mc.zpdf_context_clone(self.root_ctx);
+    pub fn cloneContext(self: *Document) ?*mc.TpzContext {
+        return mc.tpz_context_clone(self.root_ctx);
     }
 
-    pub fn freeContext(ctx: *mc.ZpdfContext) void {
-        mc.zpdf_context_free(ctx);
+    pub fn freeContext(ctx: *mc.TpzContext) void {
+        mc.tpz_context_free(ctx);
     }
 
     /// Obtain a retained display list for `page_index` (thread-safe).
     /// Caller must call `dropDisplayList(worker_ctx, dl)` when done.
     pub fn acquireDisplayList(
         self: *Document,
-        worker_ctx: *mc.ZpdfContext,
+        worker_ctx: *mc.TpzContext,
         page_index: usize,
-    ) ?*mc.ZpdfDisplayList {
+    ) ?*mc.TpzDisplayList {
         if (page_index >= self.page_sizes.len) return null;
 
         // 1. Check display list LRU cache
@@ -792,7 +792,7 @@ pub const Document = struct {
             if (entry.page_index == page_index) {
                 self.dl_tick += 1;
                 entry.last_used = self.dl_tick;
-                const kept = mc.zpdf_display_list_keep(worker_ctx, entry.dl);
+                const kept = mc.tpz_display_list_keep(worker_ctx, entry.dl);
                 self.dl_mutex.unlock(self.io);
                 return kept;
             }
@@ -801,7 +801,7 @@ pub const Document = struct {
 
         // 2. Build display list from document (mupdf_shim locks doc_mutex internally)
         var err_buf: [256]u8 = undefined;
-        const created = mc.zpdf_doc_new_display_list(
+        const created = mc.tpz_doc_new_display_list(
             worker_ctx,
             self.doc,
             @intCast(page_index),
@@ -833,17 +833,17 @@ pub const Document = struct {
                 }
             }
             const evicted = self.dl_cache.swapRemove(oldest_idx);
-            mc.zpdf_display_list_drop(worker_ctx, evicted.dl);
+            mc.tpz_display_list_drop(worker_ctx, evicted.dl);
         }
 
         self.dl_tick += 1;
-        if (mc.zpdf_display_list_keep(worker_ctx, created)) |cached_ref| {
+        if (mc.tpz_display_list_keep(worker_ctx, created)) |cached_ref| {
             self.dl_cache.append(self.allocator, .{
                 .page_index = page_index,
                 .dl = cached_ref,
                 .last_used = self.dl_tick,
             }) catch {
-                mc.zpdf_display_list_drop(worker_ctx, cached_ref);
+                mc.tpz_display_list_drop(worker_ctx, cached_ref);
             };
         }
 
@@ -853,18 +853,18 @@ pub const Document = struct {
     /// Render a single page to an RGBA8888 buffer using `worker_ctx` (thread-safe).
     pub fn renderPage(
         self: *Document,
-        worker_ctx: *mc.ZpdfContext,
+        worker_ctx: *mc.TpzContext,
         page_index: usize,
         scale: f32,
         rotation_deg: i32,
         recolor_dark: bool,
     ) ?RenderedPixmap {
         const dl = self.acquireDisplayList(worker_ctx, page_index) orelse return null;
-        defer mc.zpdf_display_list_drop(worker_ctx, dl);
+        defer mc.tpz_display_list_drop(worker_ctx, dl);
 
-        var pix: mc.ZpdfPixmap = .{};
+        var pix: mc.TpzPixmap = .{};
         var err_buf: [256]u8 = undefined;
-        const rc = mc.zpdf_render_display_list(
+        const rc = mc.tpz_render_display_list(
             worker_ctx,
             dl,
             scale,
@@ -891,7 +891,7 @@ pub const Document = struct {
 test "mupdf_shim safely handles missing file without aborting" {
     var err_buf: [256]u8 = @splat(0);
     const io = std.Io.Threaded.global_single_threaded.io();
-    const res = Document.open(std.testing.allocator, io, "/nonexistent/zpdf_test_missing.pdf", null, &err_buf);
+    const res = Document.open(std.testing.allocator, io, "/nonexistent/tpz_test_missing.pdf", null, &err_buf);
     try std.testing.expectError(Document.OpenError.OpenFailed, res);
     // Error message should be populated by fz_caught_message
     const err_msg = std.mem.sliceTo(&err_buf, 0);
@@ -906,7 +906,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
     const src_path = "/tmp/trapezist_annot_test_src.pdf";
     const dst_path = "/tmp/trapezist_annot_test_dst.pdf";
 
-    try std.testing.expectEqual(@as(c_int, 0), mc.zpdf_create_blank_pdf(src_path, 1, 612.0, 792.0, @ptrCast(&err_buf), err_buf.len));
+    try std.testing.expectEqual(@as(c_int, 0), mc.tpz_create_blank_pdf(src_path, 1, 612.0, 792.0, @ptrCast(&err_buf), err_buf.len));
     defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, dst_path) catch {};
 

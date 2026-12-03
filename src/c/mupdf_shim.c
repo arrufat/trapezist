@@ -7,17 +7,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct ZpdfLocks {
+typedef struct TpzLocks {
     pthread_mutex_t mutexes[FZ_LOCK_MAX];
     fz_locks_context fz_locks;
-} ZpdfLocks;
+} TpzLocks;
 
-struct ZpdfContext {
+struct TpzContext {
     fz_context *fz;
-    ZpdfLocks *locks; /* Non-NULL and owned only on the root context */
+    TpzLocks *locks; /* Non-NULL and owned only on the root context */
 };
 
-struct ZpdfDoc {
+struct TpzDoc {
     fz_document *doc;
     pthread_mutex_t doc_mutex;
     int page_count;
@@ -26,12 +26,12 @@ struct ZpdfDoc {
 };
 
 static void lock_mutex(void *user, int lock) {
-    ZpdfLocks *locks = (ZpdfLocks *)user;
+    TpzLocks *locks = (TpzLocks *)user;
     pthread_mutex_lock(&locks->mutexes[lock]);
 }
 
 static void unlock_mutex(void *user, int lock) {
-    ZpdfLocks *locks = (ZpdfLocks *)user;
+    TpzLocks *locks = (TpzLocks *)user;
     pthread_mutex_unlock(&locks->mutexes[lock]);
 }
 
@@ -51,11 +51,11 @@ static void write_err(char *err_buf, size_t err_len, const char *msg) {
     snprintf(err_buf, err_len, "%s", msg);
 }
 
-ZpdfContext *zpdf_context_new(size_t max_store_bytes) {
-    ZpdfContext *ctx = (ZpdfContext *)calloc(1, sizeof(ZpdfContext));
+TpzContext *tpz_context_new(size_t max_store_bytes) {
+    TpzContext *ctx = (TpzContext *)calloc(1, sizeof(TpzContext));
     if (!ctx) return NULL;
 
-    ZpdfLocks *locks = (ZpdfLocks *)calloc(1, sizeof(ZpdfLocks));
+    TpzLocks *locks = (TpzLocks *)calloc(1, sizeof(TpzLocks));
     if (!locks) {
         free(ctx);
         return NULL;
@@ -98,9 +98,9 @@ ZpdfContext *zpdf_context_new(size_t max_store_bytes) {
     return ctx;
 }
 
-ZpdfContext *zpdf_context_clone(ZpdfContext *root) {
+TpzContext *tpz_context_clone(TpzContext *root) {
     if (!root || !root->fz) return NULL;
-    ZpdfContext *clone = (ZpdfContext *)calloc(1, sizeof(ZpdfContext));
+    TpzContext *clone = (TpzContext *)calloc(1, sizeof(TpzContext));
     if (!clone) return NULL;
 
     clone->fz = fz_clone_context(root->fz);
@@ -114,7 +114,7 @@ ZpdfContext *zpdf_context_clone(ZpdfContext *root) {
     return clone;
 }
 
-void zpdf_context_free(ZpdfContext *ctx) {
+void tpz_context_free(TpzContext *ctx) {
     if (!ctx) return;
     if (ctx->fz) {
         fz_drop_context(ctx->fz);
@@ -128,8 +128,8 @@ void zpdf_context_free(ZpdfContext *ctx) {
     free(ctx);
 }
 
-ZpdfDoc *zpdf_doc_open(
-    ZpdfContext *ctx,
+TpzDoc *tpz_doc_open(
+    TpzContext *ctx,
     const char *path,
     const char *password,
     int *out_needs_password,
@@ -138,7 +138,7 @@ ZpdfDoc *zpdf_doc_open(
 ) {
     if (out_needs_password) *out_needs_password = 0;
     if (!ctx || !ctx->fz || !path) {
-        write_err(err_buf, err_len, "invalid arguments to zpdf_doc_open");
+        write_err(err_buf, err_len, "invalid arguments to tpz_doc_open");
         return NULL;
     }
 
@@ -176,7 +176,7 @@ ZpdfDoc *zpdf_doc_open(
         return NULL;
     }
 
-    ZpdfDoc *doc = (ZpdfDoc *)calloc(1, sizeof(ZpdfDoc));
+    TpzDoc *doc = (TpzDoc *)calloc(1, sizeof(TpzDoc));
     if (!doc) {
         fz_drop_document(ctx->fz, fz_doc);
         write_err(err_buf, err_len, "out of memory");
@@ -191,7 +191,7 @@ ZpdfDoc *zpdf_doc_open(
     return doc;
 }
 
-void zpdf_doc_close(ZpdfContext *ctx, ZpdfDoc *doc) {
+void tpz_doc_close(TpzContext *ctx, TpzDoc *doc) {
     if (!doc) return;
     if (ctx && ctx->fz) {
         if (doc->cached_stext) {
@@ -206,13 +206,13 @@ void zpdf_doc_close(ZpdfContext *ctx, ZpdfDoc *doc) {
     free(doc);
 }
 
-int zpdf_doc_page_count(const ZpdfDoc *doc) {
+int tpz_doc_page_count(const TpzDoc *doc) {
     return doc ? doc->page_count : 0;
 }
 
-int zpdf_doc_load_page_sizes(
-    ZpdfContext *ctx,
-    ZpdfDoc *doc,
+int tpz_doc_load_page_sizes(
+    TpzContext *ctx,
+    TpzDoc *doc,
     float *out_widths_pt,
     float *out_heights_pt,
     int count,
@@ -251,9 +251,9 @@ int zpdf_doc_load_page_sizes(
     return status;
 }
 
-ZpdfDisplayList *zpdf_doc_new_display_list(
-    ZpdfContext *ctx,
-    ZpdfDoc *doc,
+TpzDisplayList *tpz_doc_new_display_list(
+    TpzContext *ctx,
+    TpzDoc *doc,
     int page_num,
     char *err_buf,
     size_t err_len
@@ -282,12 +282,12 @@ ZpdfDisplayList *zpdf_doc_new_display_list(
     return dl;
 }
 
-ZpdfDisplayList *zpdf_display_list_keep(ZpdfContext *ctx, ZpdfDisplayList *dl) {
+TpzDisplayList *tpz_display_list_keep(TpzContext *ctx, TpzDisplayList *dl) {
     if (!ctx || !ctx->fz || !dl) return NULL;
     return fz_keep_display_list(ctx->fz, dl);
 }
 
-void zpdf_display_list_drop(ZpdfContext *ctx, ZpdfDisplayList *dl) {
+void tpz_display_list_drop(TpzContext *ctx, TpzDisplayList *dl) {
     if (!ctx || !ctx->fz || !dl) return;
     fz_drop_display_list(ctx->fz, dl);
 }
@@ -323,13 +323,13 @@ static void apply_dark_recolor(uint8_t *rgba, int width, int height, int stride)
     }
 }
 
-int zpdf_render_display_list(
-    ZpdfContext *ctx,
-    ZpdfDisplayList *dl,
+int tpz_render_display_list(
+    TpzContext *ctx,
+    TpzDisplayList *dl,
     float scale,
     int rotation_deg,
     int recolor_dark,
-    ZpdfPixmap *out_pix,
+    TpzPixmap *out_pix,
     char *err_buf,
     size_t err_len
 ) {
@@ -414,7 +414,7 @@ int zpdf_render_display_list(
     return status;
 }
 
-void zpdf_samples_free(void *samples) {
+void tpz_samples_free(void *samples) {
     free(samples);
 }
 
@@ -430,7 +430,7 @@ static char *dup_cstr(const char *s) {
 }
 
 typedef struct OutlineBuilder {
-    ZpdfOutlineItem *items;
+    TpzOutlineItem *items;
     size_t count;
     size_t cap;
 } OutlineBuilder;
@@ -444,7 +444,7 @@ static void outline_builder_push(
 ) {
     if (b->count == b->cap) {
         size_t new_cap = b->cap == 0 ? 32 : b->cap * 2;
-        ZpdfOutlineItem *next = (ZpdfOutlineItem *)realloc(b->items, new_cap * sizeof(ZpdfOutlineItem));
+        TpzOutlineItem *next = (TpzOutlineItem *)realloc(b->items, new_cap * sizeof(TpzOutlineItem));
         if (!next) return;
         b->items = next;
         b->cap = new_cap;
@@ -484,7 +484,7 @@ static void flatten_outline(
     }
 }
 
-int zpdf_doc_load_outline(ZpdfContext *ctx, ZpdfDoc *doc, ZpdfOutlineList *out) {
+int tpz_doc_load_outline(TpzContext *ctx, TpzDoc *doc, TpzOutlineList *out) {
     if (!ctx || !ctx->fz || !doc || !doc->doc || !out) return -1;
     memset(out, 0, sizeof(*out));
 
@@ -517,7 +517,7 @@ int zpdf_doc_load_outline(ZpdfContext *ctx, ZpdfDoc *doc, ZpdfOutlineList *out) 
     return 0;
 }
 
-void zpdf_outline_free(ZpdfOutlineList *list) {
+void tpz_outline_free(TpzOutlineList *list) {
     if (!list) return;
     for (size_t i = 0; i < list->count; i++) {
         free(list->items[i].title);
@@ -529,14 +529,14 @@ void zpdf_outline_free(ZpdfOutlineList *list) {
 
 /* ---- Interactive Page Links ---- */
 
-int zpdf_doc_load_page_links(ZpdfContext *ctx, ZpdfDoc *doc, int page_num, ZpdfLinkList *out) {
+int tpz_doc_load_page_links(TpzContext *ctx, TpzDoc *doc, int page_num, TpzLinkList *out) {
     if (!ctx || !ctx->fz || !doc || !doc->doc || !out) return -1;
     memset(out, 0, sizeof(*out));
     if (page_num < 0 || page_num >= doc->page_count) return 0;
 
     fz_page *page = NULL;
     fz_link *links = NULL;
-    ZpdfLink *arr = NULL;
+    TpzLink *arr = NULL;
     size_t count = 0;
     int status = 0;
 
@@ -552,11 +552,11 @@ int zpdf_doc_load_page_links(ZpdfContext *ctx, ZpdfDoc *doc, int page_num, ZpdfL
         for (fz_link *l = links; l != NULL; l = l->next) n++;
 
         if (n > 0) {
-            arr = (ZpdfLink *)calloc(n, sizeof(ZpdfLink));
+            arr = (TpzLink *)calloc(n, sizeof(TpzLink));
             if (arr) {
                 for (fz_link *l = links; l != NULL; l = l->next) {
                     if (!l->uri) continue;
-                    ZpdfLink *dst = &arr[count];
+                    TpzLink *dst = &arr[count];
                     dst->x0 = l->rect.x0;
                     dst->y0 = l->rect.y0;
                     dst->x1 = l->rect.x1;
@@ -599,7 +599,7 @@ int zpdf_doc_load_page_links(ZpdfContext *ctx, ZpdfDoc *doc, int page_num, ZpdfL
     return 0;
 }
 
-void zpdf_links_free(ZpdfLinkList *list) {
+void tpz_links_free(TpzLinkList *list) {
     if (!list) return;
     for (size_t i = 0; i < list->count; i++) {
         free(list->items[i].uri);
@@ -611,19 +611,19 @@ void zpdf_links_free(ZpdfLinkList *list) {
 
 /* ---- Full-Text Search ---- */
 
-int zpdf_doc_search_page(
-    ZpdfContext *ctx,
-    ZpdfDoc *doc,
+int tpz_doc_search_page(
+    TpzContext *ctx,
+    TpzDoc *doc,
     int page_num,
     const char *needle,
-    ZpdfRectList *out
+    TpzRectList *out
 ) {
     if (!ctx || !ctx->fz || !doc || !doc->doc || !needle || !needle[0] || !out) return -1;
     memset(out, 0, sizeof(*out));
     if (page_num < 0 || page_num >= doc->page_count) return 0;
 
     fz_stext_page *stext = NULL;
-    ZpdfRect *rects = NULL;
+    TpzRect *rects = NULL;
     int hit_count = 0;
     int status = 0;
 
@@ -644,7 +644,7 @@ int zpdf_doc_search_page(
     pthread_mutex_unlock(&doc->doc_mutex);
 
     if (status == 0 && hit_count > 0) {
-        rects = (ZpdfRect *)malloc((size_t)hit_count * sizeof(ZpdfRect));
+        rects = (TpzRect *)malloc((size_t)hit_count * sizeof(TpzRect));
         if (!rects) {
             free(quads);
             return -1;
@@ -664,7 +664,7 @@ int zpdf_doc_search_page(
     return status;
 }
 
-void zpdf_rects_free(ZpdfRectList *list) {
+void tpz_rects_free(TpzRectList *list) {
     if (!list) return;
     free(list->items);
     list->items = NULL;
@@ -674,7 +674,7 @@ void zpdf_rects_free(ZpdfRectList *list) {
 /* ---- Text Selection & Extraction ---- */
 
 /* Caller must hold doc->doc_mutex */
-static fz_stext_page *ensure_stext_page_locked(ZpdfContext *ctx, ZpdfDoc *doc, int page_num) {
+static fz_stext_page *ensure_stext_page_locked(TpzContext *ctx, TpzDoc *doc, int page_num) {
     if (doc->cached_stext && doc->cached_stext_page_num == page_num) {
         return doc->cached_stext;
     }
@@ -697,15 +697,15 @@ static fz_stext_page *ensure_stext_page_locked(ZpdfContext *ctx, ZpdfDoc *doc, i
     return stext;
 }
 
-int zpdf_doc_highlight_selection(
-    ZpdfContext *ctx,
-    ZpdfDoc *doc,
+int tpz_doc_highlight_selection(
+    TpzContext *ctx,
+    TpzDoc *doc,
     int page_num,
     float ax,
     float ay,
     float bx,
     float by,
-    ZpdfRectList *out
+    TpzRectList *out
 ) {
     if (!ctx || !ctx->fz || !doc || !doc->doc || !out) return -1;
     memset(out, 0, sizeof(*out));
@@ -732,7 +732,7 @@ int zpdf_doc_highlight_selection(
     pthread_mutex_unlock(&doc->doc_mutex);
 
     if (status == 0 && count > 0) {
-        ZpdfRect *rects = (ZpdfRect *)malloc((size_t)count * sizeof(ZpdfRect));
+        TpzRect *rects = (TpzRect *)malloc((size_t)count * sizeof(TpzRect));
         if (!rects) {
             free(quads);
             return -1;
@@ -752,9 +752,9 @@ int zpdf_doc_highlight_selection(
     return status;
 }
 
-char *zpdf_doc_copy_selection(
-    ZpdfContext *ctx,
-    ZpdfDoc *doc,
+char *tpz_doc_copy_selection(
+    TpzContext *ctx,
+    TpzDoc *doc,
     int page_num,
     float ax,
     float ay,
@@ -788,7 +788,7 @@ char *zpdf_doc_copy_selection(
     return result;
 }
 
-void zpdf_string_free(char *str) {
+void tpz_string_free(char *str) {
     free(str);
 }
 
@@ -810,26 +810,26 @@ static pdf_annot *find_annot_by_obj_num(fz_context *fz, pdf_page *page, int obj_
     return NULL;
 }
 
-static ZpdfAnnotType map_annot_type(enum pdf_annot_type t) {
+static TpzAnnotType map_annot_type(enum pdf_annot_type t) {
     switch (t) {
-        case PDF_ANNOT_HIGHLIGHT: return ZPDF_ANNOT_HIGHLIGHT;
-        case PDF_ANNOT_FREE_TEXT: return ZPDF_ANNOT_FREE_TEXT;
-        case PDF_ANNOT_INK: return ZPDF_ANNOT_INK;
-        case PDF_ANNOT_WIDGET: return ZPDF_ANNOT_WIDGET;
-        default: return ZPDF_ANNOT_OTHER;
+        case PDF_ANNOT_HIGHLIGHT: return TPZ_ANNOT_HIGHLIGHT;
+        case PDF_ANNOT_FREE_TEXT: return TPZ_ANNOT_FREE_TEXT;
+        case PDF_ANNOT_INK: return TPZ_ANNOT_INK;
+        case PDF_ANNOT_WIDGET: return TPZ_ANNOT_WIDGET;
+        default: return TPZ_ANNOT_OTHER;
     }
 }
 
-static ZpdfWidgetType map_widget_type(enum pdf_widget_type t) {
+static TpzWidgetType map_widget_type(enum pdf_widget_type t) {
     switch (t) {
-        case PDF_WIDGET_TYPE_TEXT: return ZPDF_WIDGET_TEXT;
-        case PDF_WIDGET_TYPE_CHECKBOX: return ZPDF_WIDGET_CHECKBOX;
-        case PDF_WIDGET_TYPE_RADIOBUTTON: return ZPDF_WIDGET_RADIOBUTTON;
-        default: return ZPDF_WIDGET_OTHER;
+        case PDF_WIDGET_TYPE_TEXT: return TPZ_WIDGET_TEXT;
+        case PDF_WIDGET_TYPE_CHECKBOX: return TPZ_WIDGET_CHECKBOX;
+        case PDF_WIDGET_TYPE_RADIOBUTTON: return TPZ_WIDGET_RADIOBUTTON;
+        default: return TPZ_WIDGET_OTHER;
     }
 }
 
-int zpdf_doc_is_pdf(ZpdfContext *ctx, ZpdfDoc *doc) {
+int tpz_doc_is_pdf(TpzContext *ctx, TpzDoc *doc) {
     if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
     pthread_mutex_lock(&doc->doc_mutex);
     int is_pdf = pdf_specifics(ctx->fz, doc->doc) != NULL ? 1 : 0;
@@ -837,7 +837,7 @@ int zpdf_doc_is_pdf(ZpdfContext *ctx, ZpdfDoc *doc) {
     return is_pdf;
 }
 
-int zpdf_doc_has_unsaved_changes(ZpdfContext *ctx, ZpdfDoc *doc) {
+int tpz_doc_has_unsaved_changes(TpzContext *ctx, TpzDoc *doc) {
     if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
     int dirty = 0;
     pthread_mutex_lock(&doc->doc_mutex);
@@ -853,7 +853,7 @@ int zpdf_doc_has_unsaved_changes(ZpdfContext *ctx, ZpdfDoc *doc) {
     return dirty;
 }
 
-int zpdf_doc_can_save_incrementally(ZpdfContext *ctx, ZpdfDoc *doc) {
+int tpz_doc_can_save_incrementally(TpzContext *ctx, TpzDoc *doc) {
     if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
     int can_inc = 0;
     pthread_mutex_lock(&doc->doc_mutex);
@@ -869,13 +869,13 @@ int zpdf_doc_can_save_incrementally(ZpdfContext *ctx, ZpdfDoc *doc) {
     return can_inc;
 }
 
-int zpdf_doc_list_page_annots(ZpdfContext *ctx, ZpdfDoc *doc, int page_num, ZpdfAnnotList *out) {
+int tpz_doc_list_page_annots(TpzContext *ctx, TpzDoc *doc, int page_num, TpzAnnotList *out) {
     if (!ctx || !ctx->fz || !doc || !doc->doc || !out) return -1;
     memset(out, 0, sizeof(*out));
     if (page_num < 0 || page_num >= doc->page_count) return 0;
 
     pdf_page *page = NULL;
-    ZpdfAnnotInfo *arr = NULL;
+    TpzAnnotInfo *arr = NULL;
     size_t count = 0;
     size_t cap = 0;
     int status = 0;
@@ -897,17 +897,17 @@ int zpdf_doc_list_page_annots(ZpdfContext *ctx, ZpdfDoc *doc, int page_num, Zpdf
 
                 if (count == cap) {
                     size_t next_cap = cap == 0 ? 16 : cap * 2;
-                    ZpdfAnnotInfo *next = (ZpdfAnnotInfo *)realloc(arr, next_cap * sizeof(ZpdfAnnotInfo));
+                    TpzAnnotInfo *next = (TpzAnnotInfo *)realloc(arr, next_cap * sizeof(TpzAnnotInfo));
                     if (!next) fz_throw(ctx->fz, FZ_ERROR_SYSTEM, "out of memory");
                     arr = next;
                     cap = next_cap;
                 }
 
-                ZpdfAnnotInfo *dst = &arr[count];
+                TpzAnnotInfo *dst = &arr[count];
                 memset(dst, 0, sizeof(*dst));
                 dst->obj_num = obj_num;
                 dst->type = map_annot_type(raw_type);
-                dst->widget_type = ZPDF_WIDGET_NONE;
+                dst->widget_type = TPZ_WIDGET_NONE;
                 dst->is_readonly = 0;
                 dst->opacity = pdf_annot_opacity(ctx->fz, a);
                 dst->border_width = pdf_annot_has_border(ctx->fz, a) ? pdf_annot_border_width(ctx->fz, a) : 0.0f;
@@ -990,7 +990,7 @@ int zpdf_doc_list_page_annots(ZpdfContext *ctx, ZpdfDoc *doc, int page_num, Zpdf
     return 0;
 }
 
-void zpdf_annots_free(ZpdfAnnotList *list) {
+void tpz_annots_free(TpzAnnotList *list) {
     if (!list) return;
     for (size_t i = 0; i < list->count; i++) {
         free(list->items[i].contents);
@@ -1000,11 +1000,11 @@ void zpdf_annots_free(ZpdfAnnotList *list) {
     list->count = 0;
 }
 
-int zpdf_doc_add_highlight(
-    ZpdfContext *ctx,
-    ZpdfDoc *doc,
+int tpz_doc_add_highlight(
+    TpzContext *ctx,
+    TpzDoc *doc,
     int page_num,
-    const ZpdfRect *rects,
+    const TpzRect *rects,
     size_t count,
     const float rgb[3],
     float opacity,
@@ -1078,11 +1078,11 @@ int zpdf_doc_add_highlight(
     return status;
 }
 
-int zpdf_doc_add_freetext(
-    ZpdfContext *ctx,
-    ZpdfDoc *doc,
+int tpz_doc_add_freetext(
+    TpzContext *ctx,
+    TpzDoc *doc,
     int page_num,
-    ZpdfRect rect,
+    TpzRect rect,
     const char *text,
     const char *font_name,
     float font_size,
@@ -1151,12 +1151,12 @@ int zpdf_doc_add_freetext(
     return status;
 }
 
-int zpdf_doc_update_freetext(
-    ZpdfContext *ctx,
-    ZpdfDoc *doc,
+int tpz_doc_update_freetext(
+    TpzContext *ctx,
+    TpzDoc *doc,
     int page_num,
     int obj_num,
-    ZpdfRect rect,
+    TpzRect rect,
     const char *text,
     const char *font_name,
     float font_size,
@@ -1214,13 +1214,13 @@ int zpdf_doc_update_freetext(
     return status;
 }
 
-int zpdf_doc_add_ink(
-    ZpdfContext *ctx,
-    ZpdfDoc *doc,
+int tpz_doc_add_ink(
+    TpzContext *ctx,
+    TpzDoc *doc,
     int page_num,
     const int *stroke_counts,
     int stroke_num,
-    const ZpdfPoint *points,
+    const TpzPoint *points,
     float stroke_width,
     const float rgb[3],
     float opacity,
@@ -1303,9 +1303,9 @@ int zpdf_doc_add_ink(
     return status;
 }
 
-int zpdf_doc_move_annot(
-    ZpdfContext *ctx,
-    ZpdfDoc *doc,
+int tpz_doc_move_annot(
+    TpzContext *ctx,
+    TpzDoc *doc,
     int page_num,
     int obj_num,
     float dx_pt,
@@ -1394,9 +1394,9 @@ int zpdf_doc_move_annot(
     return status;
 }
 
-int zpdf_doc_delete_annot(
-    ZpdfContext *ctx,
-    ZpdfDoc *doc,
+int tpz_doc_delete_annot(
+    TpzContext *ctx,
+    TpzDoc *doc,
     int page_num,
     int obj_num,
     char *err_buf,
@@ -1448,9 +1448,9 @@ int zpdf_doc_delete_annot(
     return status;
 }
 
-int zpdf_doc_toggle_widget(
-    ZpdfContext *ctx,
-    ZpdfDoc *doc,
+int tpz_doc_toggle_widget(
+    TpzContext *ctx,
+    TpzDoc *doc,
     int page_num,
     int obj_num,
     char *err_buf,
@@ -1502,9 +1502,9 @@ int zpdf_doc_toggle_widget(
     return status;
 }
 
-int zpdf_doc_set_text_widget_value(
-    ZpdfContext *ctx,
-    ZpdfDoc *doc,
+int tpz_doc_set_text_widget_value(
+    TpzContext *ctx,
+    TpzDoc *doc,
     int page_num,
     int obj_num,
     const char *text,
@@ -1557,7 +1557,7 @@ int zpdf_doc_set_text_widget_value(
     return status;
 }
 
-int zpdf_doc_can_undo(ZpdfContext *ctx, ZpdfDoc *doc) {
+int tpz_doc_can_undo(TpzContext *ctx, TpzDoc *doc) {
     if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
     int can = 0;
     pthread_mutex_lock(&doc->doc_mutex);
@@ -1573,7 +1573,7 @@ int zpdf_doc_can_undo(ZpdfContext *ctx, ZpdfDoc *doc) {
     return can;
 }
 
-int zpdf_doc_can_redo(ZpdfContext *ctx, ZpdfDoc *doc) {
+int tpz_doc_can_redo(TpzContext *ctx, TpzDoc *doc) {
     if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
     int can = 0;
     pthread_mutex_lock(&doc->doc_mutex);
@@ -1589,7 +1589,7 @@ int zpdf_doc_can_redo(ZpdfContext *ctx, ZpdfDoc *doc) {
     return can;
 }
 
-int zpdf_doc_undo(ZpdfContext *ctx, ZpdfDoc *doc, char *err_buf, size_t err_len) {
+int tpz_doc_undo(TpzContext *ctx, TpzDoc *doc, char *err_buf, size_t err_len) {
     if (!ctx || !ctx->fz || !doc || !doc->doc) {
         write_err(err_buf, err_len, "invalid undo arguments");
         return -1;
@@ -1611,7 +1611,7 @@ int zpdf_doc_undo(ZpdfContext *ctx, ZpdfDoc *doc, char *err_buf, size_t err_len)
     return status;
 }
 
-int zpdf_doc_redo(ZpdfContext *ctx, ZpdfDoc *doc, char *err_buf, size_t err_len) {
+int tpz_doc_redo(TpzContext *ctx, TpzDoc *doc, char *err_buf, size_t err_len) {
     if (!ctx || !ctx->fz || !doc || !doc->doc) {
         write_err(err_buf, err_len, "invalid redo arguments");
         return -1;
@@ -1633,9 +1633,9 @@ int zpdf_doc_redo(ZpdfContext *ctx, ZpdfDoc *doc, char *err_buf, size_t err_len)
     return status;
 }
 
-int zpdf_doc_save(
-    ZpdfContext *ctx,
-    ZpdfDoc *doc,
+int tpz_doc_save(
+    TpzContext *ctx,
+    TpzDoc *doc,
     const char *dest_path,
     int incremental,
     char *err_buf,
@@ -1674,7 +1674,7 @@ int zpdf_doc_save(
     return status;
 }
 
-int zpdf_create_blank_pdf(
+int tpz_create_blank_pdf(
     const char *path,
     int page_count,
     float width_pt,

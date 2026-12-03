@@ -50,7 +50,7 @@ const PendingTextEdit = struct {
 };
 
 fn textureRelease(tex: *anyopaque) void {
-    c.zpdf_texture_unref(tex);
+    c.tpz_texture_unref(tex);
 }
 
 const TextureCache = PageCache(*anyopaque, textureRelease);
@@ -90,7 +90,7 @@ pub const ViewerWindow = struct {
     search_entry: *c.GtkSearchEntry,
     search_label: *c.GtkLabel,
     annot_toggle_btn: *c.GtkToggleButton,
-    annot_bar: *c.ZpdfAnnotBar,
+    annot_bar: *c.TpzAnnotBar,
     sidebar: *Sidebar,
 
     doc: ?*Document = null,
@@ -180,7 +180,7 @@ pub const ViewerWindow = struct {
         const toast_overlay: *c.AdwToastOverlay = cast(*c.AdwToastOverlay, c.adw_toast_overlay_new());
         const split_view: *c.AdwOverlaySplitView = cast(*c.AdwOverlaySplitView, c.adw_overlay_split_view_new());
         c.adw_overlay_split_view_set_show_sidebar(split_view, 0);
-        c.zpdf_setup_adaptive_sidebar(win, split_view);
+        c.tpz_setup_adaptive_sidebar(win, split_view);
 
         // Sidebar (Outline TOC + lazy GPU Thumbnails)
         const sidebar = try Sidebar.create(allocator, &onSidebarJump, self);
@@ -217,7 +217,7 @@ pub const ViewerWindow = struct {
         c.adw_header_bar_pack_start(header_bar, cast(*c.GtkWidget, page_box));
 
         // Right header controls: Primary Menu (rightmost per GNOME HIG), Search, Dark Mode, Zoom
-        const menu_btn: *c.GtkWidget = cast(*c.GtkWidget, c.zpdf_primary_menu_button_new(win, &onMenuAction, self).?);
+        const menu_btn: *c.GtkWidget = cast(*c.GtkWidget, c.tpz_primary_menu_button_new(win, &onMenuAction, self).?);
         c.adw_header_bar_pack_end(header_bar, menu_btn);
 
         const search_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("system-search-symbolic");
@@ -284,7 +284,7 @@ pub const ViewerWindow = struct {
         c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, search_bar));
 
         // Collapsible Annotation Toolbar (hidden by default)
-        const annot_bar_cb: c.ZpdfAnnotBarCallbacks = .{
+        const annot_bar_cb: c.TpzAnnotBarCallbacks = .{
             .on_tool_changed = onAnnotToolChanged,
             .on_color_changed = onAnnotColorChanged,
             .on_font_changed = onAnnotFontChanged,
@@ -293,8 +293,8 @@ pub const ViewerWindow = struct {
             .on_redo_clicked = onAnnotRedoClicked,
             .on_save_clicked = onAnnotSaveClicked,
         };
-        const annot_bar: *c.ZpdfAnnotBar = c.zpdf_annot_bar_new(&annot_bar_cb, self) orelse return error.OutOfMemory;
-        c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, c.zpdf_annot_bar_widget(annot_bar).?));
+        const annot_bar: *c.TpzAnnotBar = c.tpz_annot_bar_new(&annot_bar_cb, self) orelse return error.OutOfMemory;
+        c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, c.tpz_annot_bar_widget(annot_bar).?));
 
         // Main stack: empty status page vs viewer canvas
         const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
@@ -311,13 +311,13 @@ pub const ViewerWindow = struct {
         _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, empty_page), "empty");
 
         // Custom GPU-accelerated GtkScrollable canvas
-        const cb: c.ZpdfCanvasCallbacks = .{
+        const cb: c.TpzCanvasCallbacks = .{
             .on_snapshot = onCanvasSnapshot,
             .on_resize = onCanvasResize,
             .on_scroll = onCanvasScroll,
             .on_scale_changed = onCanvasScaleChanged,
         };
-        const canvas_ptr = c.zpdf_canvas_new(&cb, self) orelse return error.OutOfMemory;
+        const canvas_ptr = c.tpz_canvas_new(&cb, self) orelse return error.OutOfMemory;
         const canvas: *c.GtkWidget = cast(*c.GtkWidget, canvas_ptr);
 
         const scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
@@ -460,7 +460,7 @@ pub const ViewerWindow = struct {
         var prev_sx: f64 = 0.0;
         var prev_sy: f64 = 0.0;
         if (preserve_view) {
-            c.zpdf_canvas_get_scroll(self.canvas, &prev_sx, &prev_sy);
+            c.tpz_canvas_get_scroll(self.canvas, &prev_sx, &prev_sy);
         }
 
         var err_buf: [256]u8 = @splat(0);
@@ -474,7 +474,7 @@ pub const ViewerWindow = struct {
                         "Incorrect password. Please try again."
                     else
                         "This PDF is encrypted. Enter the password to unlock it.";
-                    c.zpdf_prompt_password(cast(*c.GtkWidget, self.window), body, &onPasswordSubmitted, self);
+                    c.tpz_prompt_password(cast(*c.GtkWidget, self.window), body, &onPasswordSubmitted, self);
                 } else |_| {}
                 return;
             }
@@ -499,7 +499,7 @@ pub const ViewerWindow = struct {
                 self.current_password = p;
             } else |_| {}
         }
-        self.file_monitor = c.zpdf_file_monitor_new(path_z.ptr, &onFileChangedOnDisk, self);
+        self.file_monitor = c.tpz_file_monitor_new(path_z.ptr, &onFileChangedOnDisk, self);
 
         self.layout.setPages(new_doc.page_sizes) catch {
             self.closeDocument(true);
@@ -509,11 +509,11 @@ pub const ViewerWindow = struct {
 
         var vw: c_int = 800;
         var vh: c_int = 600;
-        c.zpdf_canvas_get_viewport(self.canvas, &vw, &vh);
+        c.tpz_canvas_get_viewport(self.canvas, &vw, &vh);
         if (vw > 1 and vh > 1) {
             self.layout.setViewport(@floatFromInt(vw), @floatFromInt(vh));
         }
-        self.surface_scale = c.zpdf_canvas_get_surface_scale(self.canvas);
+        self.surface_scale = c.tpz_canvas_get_surface_scale(self.canvas);
 
         self.renderer = Renderer.init(
             self.allocator,
@@ -539,12 +539,12 @@ pub const ViewerWindow = struct {
         c.gtk_label_set_text(self.page_total_label, total_z.ptr);
 
         c.gtk_stack_set_visible_child_name(self.stack, "viewer");
-        c.zpdf_canvas_set_virtual_size(self.canvas, self.layout.total_width, self.layout.total_height);
+        c.tpz_canvas_set_virtual_size(self.canvas, self.layout.total_width, self.layout.total_height);
         if (preserve_view) {
-            c.zpdf_canvas_set_scroll(self.canvas, prev_sx, prev_sy);
+            c.tpz_canvas_set_scroll(self.canvas, prev_sx, prev_sy);
             self.showToast("Reloaded document");
         } else {
-            c.zpdf_canvas_set_scroll(self.canvas, 0.0, 0.0);
+            c.tpz_canvas_set_scroll(self.canvas, 0.0, 0.0);
         }
 
         self.last_reported_page = std.math.maxInt(usize);
@@ -552,7 +552,7 @@ pub const ViewerWindow = struct {
         self.updatePageIndicator(if (preserve_view) prev_sy else 0.0);
         self.updateZoomLabel();
         self.scheduleVisibleRenders();
-        c.zpdf_canvas_queue_draw(self.canvas);
+        c.tpz_canvas_queue_draw(self.canvas);
         if (!preserve_view) {
             _ = c.gtk_widget_grab_focus(self.canvas);
         }
@@ -560,7 +560,7 @@ pub const ViewerWindow = struct {
 
     fn closeDocument(self: *ViewerWindow, update_ui: bool) void {
         if (self.file_monitor) |fm| {
-            c.zpdf_file_monitor_free(fm);
+            c.tpz_file_monitor_free(fm);
             self.file_monitor = null;
         }
         if (self.current_path) |p| {
@@ -585,8 +585,8 @@ pub const ViewerWindow = struct {
         self.dirty = false;
         if (update_ui) {
             c.adw_window_title_set_subtitle(self.window_title, "");
-            c.zpdf_annot_bar_set_dirty(self.annot_bar, 0);
-            c.zpdf_annot_bar_set_undo_redo(self.annot_bar, 0, 0);
+            c.tpz_annot_bar_set_dirty(self.annot_bar, 0);
+            c.tpz_annot_bar_set_undo_redo(self.annot_bar, 0, 0);
         }
         self.clearSelection();
         self.clearSearch(update_ui);
@@ -595,7 +595,7 @@ pub const ViewerWindow = struct {
         if (self.hovering_link) {
             self.hovering_link = false;
             if (update_ui) {
-                c.zpdf_canvas_set_pointer_cursor(self.canvas, 0);
+                c.tpz_canvas_set_pointer_cursor(self.canvas, 0);
             }
         }
         if (self.renderer) |r| {
@@ -647,7 +647,7 @@ pub const ViewerWindow = struct {
 
         var sx: f64 = 0.0;
         var sy: f64 = 0.0;
-        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+        c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
 
         const old_zoom = self.layout.zoom;
         const old_total_w = self.layout.total_width;
@@ -669,8 +669,8 @@ pub const ViewerWindow = struct {
             self.layout.total_width,
         );
 
-        c.zpdf_canvas_set_virtual_size(self.canvas, self.layout.total_width, self.layout.total_height);
-        c.zpdf_canvas_set_scroll(self.canvas, new_pos.x, new_pos.y);
+        c.tpz_canvas_set_virtual_size(self.canvas, self.layout.total_width, self.layout.total_height);
+        c.tpz_canvas_set_scroll(self.canvas, new_pos.x, new_pos.y);
 
         if (self.renderer) |r| {
             _ = r.bumpGeneration();
@@ -678,7 +678,7 @@ pub const ViewerWindow = struct {
         self.updateZoomLabel();
         self.scheduleVisibleRenders();
         self.sidebar.scheduleVisibleThumbnails();
-        c.zpdf_canvas_queue_draw(self.canvas);
+        c.tpz_canvas_queue_draw(self.canvas);
     }
 
     fn scheduleVisibleRenders(self: *ViewerWindow) void {
@@ -687,7 +687,7 @@ pub const ViewerWindow = struct {
 
         var sx: f64 = 0.0;
         var sy: f64 = 0.0;
-        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+        c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
 
         const eff_scale = self.layout.effectiveRenderScale(self.surface_scale);
         const s_key = self.layout.scaleKey(self.surface_scale);
@@ -706,7 +706,7 @@ pub const ViewerWindow = struct {
         if (self.layout.pageCount() == 0) return;
         var sx: f64 = 0.0;
         var sy: f64 = 0.0;
-        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+        c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
         if (record_history) {
             self.history.push(.{ .scroll_x = sx, .scroll_y = sy });
         }
@@ -714,7 +714,7 @@ pub const ViewerWindow = struct {
             self.layout.pagePointScrollY(page_index, y_pt)
         else
             self.layout.pageTopScrollY(page_index);
-        c.zpdf_canvas_set_scroll(self.canvas, sx, y);
+        c.tpz_canvas_set_scroll(self.canvas, sx, y);
         self.scheduleVisibleRenders();
     }
 
@@ -726,19 +726,19 @@ pub const ViewerWindow = struct {
         if (self.layout.pageCount() == 0) return;
         var sx: f64 = 0.0;
         var sy: f64 = 0.0;
-        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+        c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
         const cur_page = self.layout.currentPage(sy, self.layout.viewport_height);
 
         self.clearSelection();
         self.layout.rotateBy(delta_deg);
         self.cache.clear();
         if (self.renderer) |r| _ = r.bumpGeneration();
-        c.zpdf_canvas_set_virtual_size(self.canvas, self.layout.total_width, self.layout.total_height);
-        c.zpdf_canvas_set_scroll(self.canvas, 0.0, self.layout.pageTopScrollY(cur_page));
+        c.tpz_canvas_set_virtual_size(self.canvas, self.layout.total_width, self.layout.total_height);
+        c.tpz_canvas_set_scroll(self.canvas, 0.0, self.layout.pageTopScrollY(cur_page));
         self.updateZoomLabel();
         self.scheduleVisibleRenders();
         self.sidebar.scheduleVisibleThumbnails();
-        c.zpdf_canvas_queue_draw(self.canvas);
+        c.tpz_canvas_queue_draw(self.canvas);
     }
 
     fn linkAtViewport(self: *ViewerWindow, vx: f64, vy: f64) ?PageLink {
@@ -747,7 +747,7 @@ pub const ViewerWindow = struct {
 
         var sx: f64 = 0.0;
         var sy: f64 = 0.0;
-        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+        c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
 
         const hit = self.layout.hitTest(vx + sx, vy + sy) orelse return null;
         const links = doc.getPageLinks(hit.page_index);
@@ -785,20 +785,20 @@ pub const ViewerWindow = struct {
         if (self.doc) |doc| {
             self.sidebar.refreshAnnotations(doc);
         }
-        c.zpdf_canvas_queue_draw(self.canvas);
+        c.tpz_canvas_queue_draw(self.canvas);
     }
 
     fn markDirty(self: *ViewerWindow) void {
         self.dirty = true;
         c.adw_window_title_set_subtitle(self.window_title, "Unsaved changes");
-        c.zpdf_annot_bar_set_dirty(self.annot_bar, 1);
+        c.tpz_annot_bar_set_dirty(self.annot_bar, 1);
         self.updateUndoRedoState();
     }
 
     fn clearDirty(self: *ViewerWindow) void {
         self.dirty = false;
         c.adw_window_title_set_subtitle(self.window_title, "");
-        c.zpdf_annot_bar_set_dirty(self.annot_bar, 0);
+        c.tpz_annot_bar_set_dirty(self.annot_bar, 0);
         self.updateUndoRedoState();
     }
 
@@ -806,7 +806,7 @@ pub const ViewerWindow = struct {
         const has_ink_strokes = self.ink_strokes.items.len > 0;
         const can_undo = has_ink_strokes or (if (self.doc) |d| d.canUndo() else false);
         const can_redo = !has_ink_strokes and (if (self.doc) |d| d.canRedo() else false);
-        c.zpdf_annot_bar_set_undo_redo(
+        c.tpz_annot_bar_set_undo_redo(
             self.annot_bar,
             if (can_undo) 1 else 0,
             if (can_redo) 1 else 0,
@@ -826,7 +826,7 @@ pub const ViewerWindow = struct {
                 self.clearInkSession();
             }
             self.updateUndoRedoState();
-            c.zpdf_canvas_queue_draw(self.canvas);
+            c.tpz_canvas_queue_draw(self.canvas);
             return;
         }
 
@@ -845,7 +845,7 @@ pub const ViewerWindow = struct {
         self.scheduleVisibleRenders();
         self.sidebar.invalidateAllThumbs();
         self.sidebar.refreshAnnotations(doc);
-        c.zpdf_canvas_queue_draw(self.canvas);
+        c.tpz_canvas_queue_draw(self.canvas);
         if (doc.hasUnsavedChanges()) {
             self.markDirty();
         } else {
@@ -870,7 +870,7 @@ pub const ViewerWindow = struct {
         self.scheduleVisibleRenders();
         self.sidebar.invalidateAllThumbs();
         self.sidebar.refreshAnnotations(doc);
-        c.zpdf_canvas_queue_draw(self.canvas);
+        c.tpz_canvas_queue_draw(self.canvas);
         if (doc.hasUnsavedChanges()) {
             self.markDirty();
         } else {
@@ -885,7 +885,7 @@ pub const ViewerWindow = struct {
             .freetext => "text",
             .ink => "crosshair",
         };
-        c.zpdf_canvas_set_cursor(self.canvas, cursor_name);
+        c.tpz_canvas_set_cursor(self.canvas, cursor_name);
     }
 
     fn setAnnotTool(self: *ViewerWindow, tool: AnnotTool) void {
@@ -893,14 +893,14 @@ pub const ViewerWindow = struct {
             self.commitInkSession();
         }
         self.annot_tool = tool;
-        c.zpdf_annot_bar_set_tool(self.annot_bar, @backingInt(tool));
+        c.tpz_annot_bar_set_tool(self.annot_bar, @backingInt(tool));
         const col = switch (tool) {
             .highlight => self.highlight_color,
             .freetext => self.freetext_color,
             .ink => self.ink_color,
             .select => self.highlight_color,
         };
-        c.zpdf_annot_bar_set_color(self.annot_bar, col[0], col[1], col[2]);
+        c.tpz_annot_bar_set_color(self.annot_bar, col[0], col[1], col[2]);
         self.updateCanvasCursor();
     }
 
@@ -950,7 +950,7 @@ pub const ViewerWindow = struct {
 
         var sx: f64 = 0.0;
         var sy: f64 = 0.0;
-        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+        c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
 
         const hit = self.layout.hitTest(vx + sx, vy + sy) orelse return null;
         const annots = doc.listPageAnnots(self.allocator, hit.page_index) catch return null;
@@ -1038,19 +1038,19 @@ pub const ViewerWindow = struct {
 
         // Pause file monitor across our own write so we don't trigger auto-reload
         if (self.file_monitor) |fm| {
-            c.zpdf_file_monitor_free(fm);
+            c.tpz_file_monitor_free(fm);
             self.file_monitor = null;
         }
 
         var err_buf: [256]u8 = @splat(0);
         if (doc.canSaveIncrementally()) {
             doc.save(path, true, &err_buf) catch {
-                self.file_monitor = c.zpdf_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
+                self.file_monitor = c.tpz_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
                 const msg = std.mem.sliceTo(&err_buf, 0);
                 self.showToast(if (msg.len > 0) msg else "Failed to save PDF");
                 return;
             };
-            self.file_monitor = c.zpdf_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
+            self.file_monitor = c.tpz_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
             self.clearDirty();
             self.showToast("Saved PDF");
             return;
@@ -1059,20 +1059,20 @@ pub const ViewerWindow = struct {
         // Non-incremental fallback: write to sibling temp file, atomically rename, and reload
         var tmp_buf: [4096]u8 = undefined;
         const tmp_path = std.mem.printSentinel(&tmp_buf, "{s}.tpz.tmp", .{path}, 0) catch {
-            self.file_monitor = c.zpdf_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
+            self.file_monitor = c.tpz_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
             self.showToast("Path too long to save");
             return;
         };
 
         doc.save(tmp_path, false, &err_buf) catch {
-            self.file_monitor = c.zpdf_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
+            self.file_monitor = c.tpz_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
             const msg = std.mem.sliceTo(&err_buf, 0);
             self.showToast(if (msg.len > 0) msg else "Failed to save PDF");
             return;
         };
 
         const path_copy = self.allocator.allocSentinel(u8, path.len, 0) catch {
-            self.file_monitor = c.zpdf_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
+            self.file_monitor = c.tpz_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
             return;
         };
         defer self.allocator.free(path_copy);
@@ -1080,7 +1080,7 @@ pub const ViewerWindow = struct {
 
         std.Io.Dir.renameAbsolute(tmp_path, path_copy, self.io) catch {
             std.Io.Dir.deleteFileAbsolute(self.io, tmp_path) catch {};
-            self.file_monitor = c.zpdf_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
+            self.file_monitor = c.tpz_file_monitor_new(path.ptr, &onFileChangedOnDisk, self);
             self.showToast("Failed to replace PDF file");
             return;
         };
@@ -1102,7 +1102,7 @@ pub const ViewerWindow = struct {
             std.mem.printSentinel(&name_buf, "{s}", .{std.Io.Dir.path.basename(p)}, 0) catch "document.pdf"
         else
             "document.pdf";
-        c.zpdf_show_save_dialog(cast(*c.GtkWindow, self.window), name_z.ptr, &onSaveAsDialogChosen, self);
+        c.tpz_show_save_dialog(cast(*c.GtkWindow, self.window), name_z.ptr, &onSaveAsDialogChosen, self);
     }
 
     fn copySelectionToClipboard(self: *ViewerWindow) void {
@@ -1121,7 +1121,7 @@ pub const ViewerWindow = struct {
         const text = maybe_text orelse return;
         defer self.allocator.free(text);
 
-        c.zpdf_clipboard_set_text(self.canvas, text.ptr);
+        c.tpz_clipboard_set_text(self.canvas, text.ptr);
         self.showToast("Copied to clipboard");
     }
 
@@ -1141,7 +1141,7 @@ pub const ViewerWindow = struct {
         self.clearSearch(true);
         const doc = self.doc orelse return;
         if (query_z.len == 0) {
-            c.zpdf_canvas_queue_draw(self.canvas);
+            c.tpz_canvas_queue_draw(self.canvas);
             return;
         }
 
@@ -1151,7 +1151,7 @@ pub const ViewerWindow = struct {
             // Jump to the first match on or after the current page
             var sx: f64 = 0.0;
             var sy: f64 = 0.0;
-            c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+            c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
             const cur_page = self.layout.currentPage(sy, self.layout.viewport_height);
 
             var first_idx: usize = 0;
@@ -1164,7 +1164,7 @@ pub const ViewerWindow = struct {
             self.selectSearchMatch(first_idx);
         } else {
             self.updateSearchLabel();
-            c.zpdf_canvas_queue_draw(self.canvas);
+            c.tpz_canvas_queue_draw(self.canvas);
         }
     }
 
@@ -1178,12 +1178,12 @@ pub const ViewerWindow = struct {
         const scroll_y = @max(0.0, y_top - self.layout.viewport_height * 0.35);
         var sx: f64 = 0.0;
         var sy: f64 = 0.0;
-        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+        c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
         self.history.push(.{ .scroll_x = sx, .scroll_y = sy });
-        c.zpdf_canvas_set_scroll(self.canvas, sx, scroll_y);
+        c.tpz_canvas_set_scroll(self.canvas, sx, scroll_y);
         self.updateSearchLabel();
         self.scheduleVisibleRenders();
-        c.zpdf_canvas_queue_draw(self.canvas);
+        c.tpz_canvas_queue_draw(self.canvas);
     }
 
     fn stepSearchMatch(self: *ViewerWindow, delta: isize) void {
@@ -1200,14 +1200,14 @@ pub const ViewerWindow = struct {
 
         switch (action) {
             .none => {},
-            .scroll_down => c.zpdf_canvas_scroll_by(self.canvas, 0.0, SCROLL_STEP_PX),
-            .scroll_up => c.zpdf_canvas_scroll_by(self.canvas, 0.0, -SCROLL_STEP_PX),
-            .scroll_left => c.zpdf_canvas_scroll_by(self.canvas, -SCROLL_STEP_PX, 0.0),
-            .scroll_right => c.zpdf_canvas_scroll_by(self.canvas, SCROLL_STEP_PX, 0.0),
-            .half_page_down => c.zpdf_canvas_scroll_by(self.canvas, 0.0, vh * 0.5),
-            .half_page_up => c.zpdf_canvas_scroll_by(self.canvas, 0.0, -vh * 0.5),
-            .page_down => c.zpdf_canvas_scroll_by(self.canvas, 0.0, vh * 0.92),
-            .page_up => c.zpdf_canvas_scroll_by(self.canvas, 0.0, -vh * 0.92),
+            .scroll_down => c.tpz_canvas_scroll_by(self.canvas, 0.0, SCROLL_STEP_PX),
+            .scroll_up => c.tpz_canvas_scroll_by(self.canvas, 0.0, -SCROLL_STEP_PX),
+            .scroll_left => c.tpz_canvas_scroll_by(self.canvas, -SCROLL_STEP_PX, 0.0),
+            .scroll_right => c.tpz_canvas_scroll_by(self.canvas, SCROLL_STEP_PX, 0.0),
+            .half_page_down => c.tpz_canvas_scroll_by(self.canvas, 0.0, vh * 0.5),
+            .half_page_up => c.tpz_canvas_scroll_by(self.canvas, 0.0, -vh * 0.5),
+            .page_down => c.tpz_canvas_scroll_by(self.canvas, 0.0, vh * 0.92),
+            .page_up => c.tpz_canvas_scroll_by(self.canvas, 0.0, -vh * 0.92),
             .next_page => {
                 if (self.search_matches.len > 0) {
                     self.stepSearchMatch(1);
@@ -1215,14 +1215,14 @@ pub const ViewerWindow = struct {
                 }
                 var sx: f64 = 0;
                 var sy: f64 = 0;
-                c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+                c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
                 const cur = self.layout.currentPage(sy, vh);
                 if (cur + 1 < self.layout.pageCount()) self.jumpToPage(cur + 1);
             },
             .prev_page => {
                 var sx: f64 = 0;
                 var sy: f64 = 0;
-                c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+                c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
                 const cur = self.layout.currentPage(sy, vh);
                 if (cur > 0) self.jumpToPage(cur - 1);
             },
@@ -1245,8 +1245,8 @@ pub const ViewerWindow = struct {
                     self.chrome_visible = true;
                     c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, 1);
                 }
-                const next = c.zpdf_annot_bar_get_revealed(self.annot_bar) == 0;
-                c.zpdf_annot_bar_set_revealed(self.annot_bar, if (next) 1 else 0);
+                const next = c.tpz_annot_bar_get_revealed(self.annot_bar) == 0;
+                c.tpz_annot_bar_set_revealed(self.annot_bar, if (next) 1 else 0);
                 self.updating_annot_toggle = true;
                 c.gtk_toggle_button_set_active(self.annot_toggle_btn, if (next) 1 else 0);
                 self.updating_annot_toggle = false;
@@ -1300,24 +1300,24 @@ pub const ViewerWindow = struct {
                 if (self.renderer) |r| _ = r.bumpGeneration();
                 self.scheduleVisibleRenders();
                 self.sidebar.scheduleVisibleThumbnails();
-                c.zpdf_canvas_queue_draw(self.canvas);
+                c.tpz_canvas_queue_draw(self.canvas);
             },
             .toggle_dual_page => {
                 if (self.layout.pageCount() == 0) return;
                 var sx: f64 = 0.0;
                 var sy: f64 = 0.0;
-                c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+                c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
                 const cur_page = self.layout.currentPage(sy, self.layout.viewport_height);
 
                 const next: Layout.LayoutMode = if (self.layout.layout_mode == .single) .dual else .single;
                 self.layout.setLayoutMode(next);
                 if (self.renderer) |r| _ = r.bumpGeneration();
-                c.zpdf_canvas_set_virtual_size(self.canvas, self.layout.total_width, self.layout.total_height);
-                c.zpdf_canvas_set_scroll(self.canvas, 0.0, self.layout.pageTopScrollY(cur_page));
+                c.tpz_canvas_set_virtual_size(self.canvas, self.layout.total_width, self.layout.total_height);
+                c.tpz_canvas_set_scroll(self.canvas, 0.0, self.layout.pageTopScrollY(cur_page));
                 self.updateZoomLabel();
                 self.scheduleVisibleRenders();
                 self.sidebar.scheduleVisibleThumbnails();
-                c.zpdf_canvas_queue_draw(self.canvas);
+                c.tpz_canvas_queue_draw(self.canvas);
                 self.showToast(if (next == .dual) "Dual-page view" else "Single-page view");
             },
             .rotate_cw => self.rotatePages(90),
@@ -1325,18 +1325,18 @@ pub const ViewerWindow = struct {
             .history_back => {
                 var sx: f64 = 0.0;
                 var sy: f64 = 0.0;
-                c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+                c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
                 if (self.history.goBack(.{ .scroll_x = sx, .scroll_y = sy })) |dest| {
-                    c.zpdf_canvas_set_scroll(self.canvas, dest.scroll_x, dest.scroll_y);
+                    c.tpz_canvas_set_scroll(self.canvas, dest.scroll_x, dest.scroll_y);
                     self.scheduleVisibleRenders();
                 }
             },
             .history_forward => {
                 var sx: f64 = 0.0;
                 var sy: f64 = 0.0;
-                c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+                c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
                 if (self.history.goForward(.{ .scroll_x = sx, .scroll_y = sy })) |dest| {
-                    c.zpdf_canvas_set_scroll(self.canvas, dest.scroll_x, dest.scroll_y);
+                    c.tpz_canvas_set_scroll(self.canvas, dest.scroll_x, dest.scroll_y);
                     self.scheduleVisibleRenders();
                 }
             },
@@ -1348,11 +1348,11 @@ pub const ViewerWindow = struct {
         const doc = self.doc orelse return;
         const n = doc.pageCount();
         if (n == 0) return;
-        c.zpdf_print_document(
+        c.tpz_print_document(
             cast(*c.GtkWindow, self.window),
             @intCast(n),
             &onPrintRenderPage,
-            &c.zpdf_samples_free,
+            &c.tpz_samples_free,
             self,
         );
     }
@@ -1406,13 +1406,13 @@ pub const ViewerWindow = struct {
         const h: f32 = @floatFromInt(height);
 
         // Neutral dark-ish backdrop behind PDF pages
-        c.zpdf_snapshot_draw_rect(snapshot, 0, 0, w, h, 0.16, 0.16, 0.18, 1.0);
+        c.tpz_snapshot_draw_rect(snapshot, 0, 0, w, h, 0.16, 0.16, 0.18, 1.0);
 
         if (self.layout.pageCount() == 0) return;
 
         var sx: f64 = 0.0;
         var sy: f64 = 0.0;
-        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+        c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
 
         const s_key = self.layout.scaleKey(self.surface_scale);
         const vis = self.layout.visibleRange(sy, @floatFromInt(height), 0);
@@ -1426,17 +1426,17 @@ pub const ViewerWindow = struct {
             const rh: f32 = @floatCast(rect.height);
 
             // Drop shadow + paper placeholder
-            c.zpdf_snapshot_draw_page_shadow(snapshot, rx, ry, rw, rh);
+            c.tpz_snapshot_draw_page_shadow(snapshot, rx, ry, rw, rh);
             if (self.dark_mode) {
-                c.zpdf_snapshot_draw_rect(snapshot, rx, ry, rw, rh, 0.118, 0.118, 0.133, 1.0);
+                c.tpz_snapshot_draw_rect(snapshot, rx, ry, rw, rh, 0.118, 0.118, 0.133, 1.0);
             } else {
-                c.zpdf_snapshot_draw_rect(snapshot, rx, ry, rw, rh, 1.0, 1.0, 1.0, 1.0);
+                c.tpz_snapshot_draw_rect(snapshot, rx, ry, rw, rh, 1.0, 1.0, 1.0, 1.0);
             }
 
             if (self.cache.getExact(p, s_key)) |tex| {
-                c.zpdf_snapshot_draw_texture(snapshot, tex, rx, ry, rw, rh, 0);
+                c.tpz_snapshot_draw_texture(snapshot, tex, rx, ry, rw, rh, 0);
             } else if (self.cache.getBestFallback(p, s_key)) |fb| {
-                c.zpdf_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
+                c.tpz_snapshot_draw_texture(snapshot, fb.handle, rx, ry, rw, rh, 1);
             }
 
             // Draw search match highlights on this page
@@ -1449,9 +1449,9 @@ pub const ViewerWindow = struct {
                     const hw: f32 = @floatCast(@as(f64, @max(2.0, m.x1 - m.x0)) * px_per_pt);
                     const hh: f32 = @floatCast(@as(f64, @max(2.0, m.y1 - m.y0)) * px_per_pt);
                     if (self.current_match != null and self.current_match.? == idx) {
-                        c.zpdf_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 1.0, 0.48, 0.0, 0.55);
+                        c.tpz_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 1.0, 0.48, 0.0, 0.55);
                     } else {
-                        c.zpdf_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 1.0, 0.85, 0.0, 0.35);
+                        c.tpz_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 1.0, 0.85, 0.0, 0.35);
                     }
                 }
             }
@@ -1471,9 +1471,9 @@ pub const ViewerWindow = struct {
                     const hw: f32 = @floatCast(@as(f64, @max(1.0, vx1 - vx0)) * px_per_pt);
                     const hh: f32 = @floatCast(@as(f64, @max(1.0, vy1 - vy0)) * px_per_pt);
                     if (self.annot_tool == .highlight) {
-                        c.zpdf_snapshot_draw_rect(snapshot, hx, hy, hw, hh, self.highlight_color[0], self.highlight_color[1], self.highlight_color[2], 0.45);
+                        c.tpz_snapshot_draw_rect(snapshot, hx, hy, hw, hh, self.highlight_color[0], self.highlight_color[1], self.highlight_color[2], 0.45);
                     } else {
-                        c.zpdf_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 0.21, 0.52, 0.89, 0.35);
+                        c.tpz_snapshot_draw_rect(snapshot, hx, hy, hw, hh, 0.21, 0.52, 0.89, 0.35);
                     }
                 }
             }
@@ -1494,7 +1494,7 @@ pub const ViewerWindow = struct {
                             self.ink_screen_scratch.append(self.allocator, ry + @as(f32, @floatCast(@as(f64, vp.y) * px_per_pt))) catch break;
                         }
                         if (self.ink_screen_scratch.items.len >= 2) {
-                            c.zpdf_snapshot_draw_polyline(
+                            c.tpz_snapshot_draw_polyline(
                                 snapshot,
                                 self.ink_screen_scratch.items.ptr,
                                 self.ink_screen_scratch.items.len / 2,
@@ -1517,7 +1517,7 @@ pub const ViewerWindow = struct {
                         self.ink_screen_scratch.append(self.allocator, ry + @as(f32, @floatCast(@as(f64, vp.y) * px_per_pt))) catch break;
                     }
                     if (self.ink_screen_scratch.items.len >= 2) {
-                        c.zpdf_snapshot_draw_polyline(
+                        c.tpz_snapshot_draw_polyline(
                             snapshot,
                             self.ink_screen_scratch.items.ptr,
                             self.ink_screen_scratch.items.len / 2,
@@ -1541,7 +1541,7 @@ pub const ViewerWindow = struct {
                 const by: f32 = ry + @as(f32, @floatCast(@as(f64, @min(p0.y, p1.y)) * px_per_pt));
                 const bw: f32 = @floatCast(@as(f64, @max(6.0, @abs(p1.x - p0.x))) * px_per_pt);
                 const bh: f32 = @floatCast(@as(f64, @max(6.0, @abs(p1.y - p0.y))) * px_per_pt);
-                c.zpdf_snapshot_draw_border(snapshot, bx, by, bw, bh, 2.0, 0.21, 0.52, 0.89, 0.9);
+                c.tpz_snapshot_draw_border(snapshot, bx, by, bw, bh, 2.0, 0.21, 0.52, 0.89, 0.9);
             }
         }
     }
@@ -1552,7 +1552,7 @@ pub const ViewerWindow = struct {
 
         const old_zoom = self.layout.zoom;
         self.layout.setViewport(@floatFromInt(width), @floatFromInt(height));
-        c.zpdf_canvas_set_virtual_size(self.canvas, self.layout.total_width, self.layout.total_height);
+        c.tpz_canvas_set_virtual_size(self.canvas, self.layout.total_width, self.layout.total_height);
 
         if (@abs(self.layout.zoom - old_zoom) > 1e-4) {
             if (self.renderer) |r| _ = r.bumpGeneration();
@@ -1584,25 +1584,25 @@ pub const ViewerWindow = struct {
         if (self.completed_scratch.items.len == 0) return;
 
         for (self.completed_scratch.items) |item| {
-            const tex = c.zpdf_texture_from_rgba(
+            const tex = c.tpz_texture_from_rgba(
                 item.pixmap.samples,
                 item.pixmap.len,
                 item.pixmap.width,
                 item.pixmap.height,
                 item.pixmap.stride,
-                &c.zpdf_samples_free,
+                &c.tpz_samples_free,
             );
             if (tex) |t| {
                 if (!self.sidebar.acceptRender(item.page_index, item.scale_key, t, item.pixmap.len)) {
                     self.cache.put(item.page_index, item.scale_key, t, item.pixmap.len) catch {
-                        c.zpdf_texture_unref(t);
+                        c.tpz_texture_unref(t);
                     };
                 }
             } else {
                 item.pixmap.deinit();
             }
         }
-        c.zpdf_canvas_queue_draw(self.canvas);
+        c.tpz_canvas_queue_draw(self.canvas);
     }
 
     // ---------------- GTK Signal Callbacks ----------------
@@ -1663,7 +1663,7 @@ pub const ViewerWindow = struct {
             self.highlightCurrentSelection();
         } else if (std.mem.eql(u8, name, "clear-selection")) {
             self.clearSelection();
-            c.zpdf_canvas_queue_draw(self.canvas);
+            c.tpz_canvas_queue_draw(self.canvas);
         } else if (std.mem.eql(u8, name, "edit-annot")) {
             if (self.context_annot_page) |p| {
                 self.openEditFreeTextByObj(p, self.context_annot_obj, self.pointer_x, self.pointer_y);
@@ -1685,11 +1685,11 @@ pub const ViewerWindow = struct {
             }
         } else if (std.mem.eql(u8, name, "open-context-link")) {
             if (self.context_link_uri) |uri| {
-                c.zpdf_launch_uri(cast(*c.GtkWindow, self.window), uri.ptr);
+                c.tpz_launch_uri(cast(*c.GtkWindow, self.window), uri.ptr);
             }
         } else if (std.mem.eql(u8, name, "copy-context-link")) {
             if (self.context_link_uri) |uri| {
-                c.zpdf_clipboard_set_text(self.canvas, uri.ptr);
+                c.tpz_clipboard_set_text(self.canvas, uri.ptr);
                 self.showToast("Link copied to clipboard");
             }
         } else if (std.mem.eql(u8, name, "zoom-in")) {
@@ -1715,7 +1715,7 @@ pub const ViewerWindow = struct {
         } else if (std.mem.eql(u8, name, "toggle-chrome")) {
             self.executeAction(.toggle_chrome);
         } else if (std.mem.eql(u8, name, "about")) {
-            c.zpdf_show_about_dialog(cast(*c.GtkWidget, self.window));
+            c.tpz_show_about_dialog(cast(*c.GtkWidget, self.window));
         }
     }
 
@@ -1734,7 +1734,7 @@ pub const ViewerWindow = struct {
             self.updating_annot_toggle = false;
             return;
         }
-        c.zpdf_annot_bar_set_revealed(self.annot_bar, if (active) 1 else 0);
+        c.tpz_annot_bar_set_revealed(self.annot_bar, if (active) 1 else 0);
         if (!active) {
             self.setAnnotTool(.select);
         }
@@ -1808,7 +1808,7 @@ pub const ViewerWindow = struct {
                     .font_size = a.font_size,
                     .color = a.color,
                 };
-                c.zpdf_show_text_annot_popover(
+                c.tpz_show_text_annot_popover(
                     self.canvas,
                     vx,
                     vy,
@@ -1900,14 +1900,14 @@ pub const ViewerWindow = struct {
         if (dest.len == 0) return;
 
         if (self.file_monitor) |fm| {
-            c.zpdf_file_monitor_free(fm);
+            c.tpz_file_monitor_free(fm);
             self.file_monitor = null;
         }
 
         var err_buf: [256]u8 = @splat(0);
         doc.save(dest, false, &err_buf) catch {
             if (self.current_path) |p| {
-                self.file_monitor = c.zpdf_file_monitor_new(p.ptr, &onFileChangedOnDisk, self);
+                self.file_monitor = c.tpz_file_monitor_new(p.ptr, &onFileChangedOnDisk, self);
             }
             const msg = std.mem.sliceTo(&err_buf, 0);
             self.showToast(if (msg.len > 0) msg else "Failed to save PDF");
@@ -1918,7 +1918,7 @@ pub const ViewerWindow = struct {
         if (self.allocator.allocSentinel(u8, dest.len, 0)) |dup| {
             @memcpy(dup, dest);
             self.current_path = dup;
-            self.file_monitor = c.zpdf_file_monitor_new(dup.ptr, &onFileChangedOnDisk, self);
+            self.file_monitor = c.tpz_file_monitor_new(dup.ptr, &onFileChangedOnDisk, self);
 
             const basename = std.Io.Dir.path.basename(dup);
             var title_buf: [256]u8 = undefined;
@@ -1953,7 +1953,7 @@ pub const ViewerWindow = struct {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return 0));
         if (self.force_close) return 0;
         if (self.dirty or self.ink_points.items.len > 0) {
-            c.zpdf_prompt_unsaved_changes(cast(*c.GtkWidget, self.window), &onUnsavedCloseChoice, self);
+            c.tpz_prompt_unsaved_changes(cast(*c.GtkWidget, self.window), &onUnsavedCloseChoice, self);
             return 1;
         }
         return 0;
@@ -1965,7 +1965,7 @@ pub const ViewerWindow = struct {
         if (active) {
             c.gtk_search_bar_set_search_mode(self.search_bar, 0);
             self.clearSearch(true);
-            c.zpdf_canvas_queue_draw(self.canvas);
+            c.tpz_canvas_queue_draw(self.canvas);
             _ = c.gtk_widget_grab_focus(self.canvas);
         } else {
             self.executeAction(.open_search);
@@ -1992,7 +1992,7 @@ pub const ViewerWindow = struct {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
         c.gtk_search_bar_set_search_mode(self.search_bar, 0);
         self.clearSearch(true);
-        c.zpdf_canvas_queue_draw(self.canvas);
+        c.tpz_canvas_queue_draw(self.canvas);
         _ = c.gtk_widget_grab_focus(self.canvas);
     }
 
@@ -2033,7 +2033,7 @@ pub const ViewerWindow = struct {
             if (keyval == keymap.Key.Escape) {
                 c.gtk_search_bar_set_search_mode(self.search_bar, 0);
                 self.clearSearch(true);
-                c.zpdf_canvas_queue_draw(self.canvas);
+                c.tpz_canvas_queue_draw(self.canvas);
                 _ = c.gtk_widget_grab_focus(self.canvas);
                 return 1;
             }
@@ -2043,7 +2043,7 @@ pub const ViewerWindow = struct {
             }
             if ((state & keymap.Mod.CONTROL) == 0) return 0;
         }
-        if (focused != null and (c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, c.zpdf_annot_bar_widget(self.annot_bar).?)) != 0 or focused != self.canvas)) {
+        if (focused != null and (c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, c.tpz_annot_bar_widget(self.annot_bar).?)) != 0 or focused != self.canvas)) {
             if ((state & keymap.Mod.CONTROL) == 0) return 0;
         }
         if (keyval == keymap.Key.Return and self.ink_points.items.len > 0) {
@@ -2056,13 +2056,13 @@ pub const ViewerWindow = struct {
         }
         if (keyval == keymap.Key.Escape and self.sel_rects.len > 0) {
             self.clearSelection();
-            c.zpdf_canvas_queue_draw(self.canvas);
+            c.tpz_canvas_queue_draw(self.canvas);
             return 1;
         }
         if (keyval == keymap.Key.Escape and c.gtk_search_bar_get_search_mode(self.search_bar) != 0) {
             c.gtk_search_bar_set_search_mode(self.search_bar, 0);
             self.clearSearch(true);
-            c.zpdf_canvas_queue_draw(self.canvas);
+            c.tpz_canvas_queue_draw(self.canvas);
             return 1;
         }
         if (keyval == keymap.Key.Escape and self.annot_tool != .select) {
@@ -2153,7 +2153,7 @@ pub const ViewerWindow = struct {
                 self.context_annot_is_freetext = (hit_a.annot.annot_type == .free_text);
             }
 
-            c.zpdf_show_context_menu(
+            c.tpz_show_context_menu(
                 self.canvas,
                 x,
                 y,
@@ -2177,7 +2177,7 @@ pub const ViewerWindow = struct {
             }
             var sx: f64 = 0.0;
             var sy: f64 = 0.0;
-            c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+            c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
             const hit = self.layout.hitTest(x + sx, y + sy) orelse return;
             self.pending_text_edit = .{
                 .kind = .new_freetext,
@@ -2188,7 +2188,7 @@ pub const ViewerWindow = struct {
                 .font_size = self.freetext_font_size,
                 .color = self.freetext_color,
             };
-            c.zpdf_show_text_annot_popover(
+            c.tpz_show_text_annot_popover(
                 self.canvas,
                 x,
                 y,
@@ -2231,7 +2231,7 @@ pub const ViewerWindow = struct {
                             .font_size = 12.0,
                             .color = .{ 0.0, 0.0, 0.0 },
                         };
-                        c.zpdf_show_text_annot_popover(
+                        c.tpz_show_text_annot_popover(
                             self.canvas,
                             x,
                             y,
@@ -2256,7 +2256,7 @@ pub const ViewerWindow = struct {
                     .font_size = hit_a.annot.font_size,
                     .color = hit_a.annot.color,
                 };
-                c.zpdf_show_text_annot_popover(
+                c.tpz_show_text_annot_popover(
                     self.canvas,
                     x,
                     y,
@@ -2274,7 +2274,7 @@ pub const ViewerWindow = struct {
         if (self.linkAtViewport(x, y)) |lnk| {
             switch (lnk.target) {
                 .internal => |dest| self.jumpToLocation(dest.page, dest.y_pt, true),
-                .external => |uri| c.zpdf_launch_uri(cast(*c.GtkWindow, self.window), uri.ptr),
+                .external => |uri| c.tpz_launch_uri(cast(*c.GtkWindow, self.window), uri.ptr),
             }
         }
     }
@@ -2310,7 +2310,7 @@ pub const ViewerWindow = struct {
 
     fn onDragBegin(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
-        c.zpdf_canvas_get_scroll(self.canvas, &self.drag_start_scroll_x, &self.drag_start_scroll_y);
+        c.tpz_canvas_get_scroll(self.canvas, &self.drag_start_scroll_x, &self.drag_start_scroll_y);
     }
 
     fn onSelectDragBegin(_: *c.GtkGestureDrag, start_x: f64, start_y: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -2326,10 +2326,10 @@ pub const ViewerWindow = struct {
 
         var sx: f64 = 0.0;
         var sy: f64 = 0.0;
-        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+        c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
         const hit = self.layout.hitTest(start_x + sx, start_y + sy) orelse {
             self.clearSelection();
-            c.zpdf_canvas_queue_draw(self.canvas);
+            c.tpz_canvas_queue_draw(self.canvas);
             return;
         };
 
@@ -2361,7 +2361,7 @@ pub const ViewerWindow = struct {
             self.ink_active_stroke_start = self.ink_points.items.len;
             self.ink_points.append(self.allocator, .{ .x = hit.x_pt, .y = hit.y_pt }) catch return;
             self.ink_dragging = true;
-            c.zpdf_canvas_queue_draw(self.canvas);
+            c.tpz_canvas_queue_draw(self.canvas);
             return;
         }
 
@@ -2399,7 +2399,7 @@ pub const ViewerWindow = struct {
 
         var sx: f64 = 0.0;
         var sy: f64 = 0.0;
-        c.zpdf_canvas_get_scroll(self.canvas, &sx, &sy);
+        c.tpz_canvas_get_scroll(self.canvas, &sx, &sy);
         const doc_x = self.sel_start_vx + offset_x + sx;
         const doc_y = self.sel_start_vy + offset_y + sy;
         const inv_scale = 1.0 / (self.layout.zoom * Layout.PT_TO_CSS_PX);
@@ -2422,7 +2422,7 @@ pub const ViewerWindow = struct {
             self.ink_bbox_y0 = @min(self.ink_bbox_y0, pt.y);
             self.ink_bbox_x1 = @max(self.ink_bbox_x1, pt.x);
             self.ink_bbox_y1 = @max(self.ink_bbox_y1, pt.y);
-            c.zpdf_canvas_queue_draw(self.canvas);
+            c.tpz_canvas_queue_draw(self.canvas);
             return;
         }
 
@@ -2436,7 +2436,7 @@ pub const ViewerWindow = struct {
             const pt = self.layout.viewPtToPagePt(page, vx, vy);
             self.move_annot_dx_pt = pt.x - self.move_annot_start_pt.x;
             self.move_annot_dy_pt = pt.y - self.move_annot_start_pt.y;
-            c.zpdf_canvas_queue_draw(self.canvas);
+            c.tpz_canvas_queue_draw(self.canvas);
             return;
         }
 
@@ -2463,7 +2463,7 @@ pub const ViewerWindow = struct {
 
         if (self.sel_rects.len > 0) self.allocator.free(self.sel_rects);
         self.sel_rects = rects;
-        c.zpdf_canvas_queue_draw(self.canvas);
+        c.tpz_canvas_queue_draw(self.canvas);
     }
 
     fn onSelectDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -2477,7 +2477,7 @@ pub const ViewerWindow = struct {
                 self.ink_strokes.append(self.allocator, @intCast(stroke_len)) catch {};
             }
             self.updateUndoRedoState();
-            c.zpdf_canvas_queue_draw(self.canvas);
+            c.tpz_canvas_queue_draw(self.canvas);
             return;
         }
 
@@ -2495,7 +2495,7 @@ pub const ViewerWindow = struct {
                     doc.moveAnnot(page, obj_num, dx, dy, &err_buf) catch {
                         const msg = std.mem.sliceTo(&err_buf, 0);
                         self.showToast(if (msg.len > 0) msg else "Failed to move annotation");
-                        c.zpdf_canvas_queue_draw(self.canvas);
+                        c.tpz_canvas_queue_draw(self.canvas);
                         return;
                     };
                     self.markDirty();
@@ -2503,7 +2503,7 @@ pub const ViewerWindow = struct {
                     return;
                 }
             }
-            c.zpdf_canvas_queue_draw(self.canvas);
+            c.tpz_canvas_queue_draw(self.canvas);
             return;
         }
 
@@ -2516,14 +2516,14 @@ pub const ViewerWindow = struct {
 
         if (!self.sel_dragging and self.sel_rects.len > 0) {
             self.clearSelection();
-            c.zpdf_canvas_queue_draw(self.canvas);
+            c.tpz_canvas_queue_draw(self.canvas);
         }
         self.sel_dragging = false;
     }
 
     fn onDragUpdate(_: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
-        c.zpdf_canvas_set_scroll(
+        c.tpz_canvas_set_scroll(
             self.canvas,
             self.drag_start_scroll_x - offset_x,
             self.drag_start_scroll_y - offset_y,
@@ -2575,7 +2575,7 @@ pub const ViewerWindow = struct {
             self.pending_pw_path = null;
         }
         self.closeDocument(false);
-        c.zpdf_annot_bar_free(self.annot_bar);
+        c.tpz_annot_bar_free(self.annot_bar);
         self.ink_strokes.deinit(self.allocator);
         self.ink_points.deinit(self.allocator);
         self.ink_screen_scratch.deinit(self.allocator);

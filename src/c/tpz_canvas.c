@@ -1,11 +1,11 @@
-#include "zpdf_canvas.h"
+#include "tpz_canvas.h"
 
 #include <adwaita.h>
 #include <gtk/gtk.h>
 #include <math.h>
 #include <stdlib.h>
 
-struct _ZpdfCanvas {
+struct _TpzCanvas {
     GtkWidget parent_instance;
 
     GtkAdjustment *hadjustment;
@@ -21,12 +21,12 @@ struct _ZpdfCanvas {
     double virtual_width;
     double virtual_height;
 
-    ZpdfCanvasCallbacks cb;
+    TpzCanvasCallbacks cb;
     void *userdata;
 };
 
-#define ZPDF_TYPE_CANVAS (zpdf_canvas_get_type())
-G_DECLARE_FINAL_TYPE(ZpdfCanvas, zpdf_canvas, ZPDF, CANVAS, GtkWidget)
+#define TPZ_TYPE_CANVAS (tpz_canvas_get_type())
+G_DECLARE_FINAL_TYPE(TpzCanvas, tpz_canvas, TPZ, CANVAS, GtkWidget)
 
 enum {
     PROP_0,
@@ -36,18 +36,18 @@ enum {
     PROP_VSCROLL_POLICY,
 };
 
-static void zpdf_canvas_scrollable_init(GtkScrollableInterface *iface) {
+static void tpz_canvas_scrollable_init(GtkScrollableInterface *iface) {
     (void)iface;
 }
 
 G_DEFINE_TYPE_WITH_CODE(
-    ZpdfCanvas,
-    zpdf_canvas,
+    TpzCanvas,
+    tpz_canvas,
     GTK_TYPE_WIDGET,
-    G_IMPLEMENT_INTERFACE(GTK_TYPE_SCROLLABLE, zpdf_canvas_scrollable_init)
+    G_IMPLEMENT_INTERFACE(GTK_TYPE_SCROLLABLE, tpz_canvas_scrollable_init)
 )
 
-static void update_adjustments(ZpdfCanvas *self) {
+static void update_adjustments(TpzCanvas *self) {
     int w = gtk_widget_get_width(GTK_WIDGET(self));
     int h = gtk_widget_get_height(GTK_WIDGET(self));
     if (w < 1) w = 1;
@@ -88,7 +88,7 @@ static void update_adjustments(ZpdfCanvas *self) {
 
 static void on_adjustment_value_changed(GtkAdjustment *adj, gpointer user_data) {
     (void)adj;
-    ZpdfCanvas *self = ZPDF_CANVAS(user_data);
+    TpzCanvas *self = TPZ_CANVAS(user_data);
     double sx = self->hadjustment ? gtk_adjustment_get_value(self->hadjustment) : 0.0;
     double sy = self->vadjustment ? gtk_adjustment_get_value(self->vadjustment) : 0.0;
     if (self->cb.on_scroll) {
@@ -97,7 +97,7 @@ static void on_adjustment_value_changed(GtkAdjustment *adj, gpointer user_data) 
     gtk_widget_queue_draw(GTK_WIDGET(self));
 }
 
-static void set_adjustment(ZpdfCanvas *self, GtkAdjustment **slot, gulong *handler, GtkAdjustment *adj) {
+static void set_adjustment(TpzCanvas *self, GtkAdjustment **slot, gulong *handler, GtkAdjustment *adj) {
     if (*slot == adj) return;
     if (*slot) {
         if (*handler) {
@@ -121,7 +121,7 @@ static void set_adjustment(ZpdfCanvas *self, GtkAdjustment **slot, gulong *handl
 
 static void on_surface_scale_notify(GObject *obj, GParamSpec *pspec, gpointer user_data) {
     (void)pspec;
-    ZpdfCanvas *self = ZPDF_CANVAS(user_data);
+    TpzCanvas *self = TPZ_CANVAS(user_data);
     double scale = gdk_surface_get_scale(GDK_SURFACE(obj));
     if (scale <= 0.0) scale = 1.0;
     if (self->cb.on_scale_changed) {
@@ -130,10 +130,10 @@ static void on_surface_scale_notify(GObject *obj, GParamSpec *pspec, gpointer us
     gtk_widget_queue_draw(GTK_WIDGET(self));
 }
 
-static void zpdf_canvas_realize(GtkWidget *widget) {
-    GTK_WIDGET_CLASS(zpdf_canvas_parent_class)->realize(widget);
+static void tpz_canvas_realize(GtkWidget *widget) {
+    GTK_WIDGET_CLASS(tpz_canvas_parent_class)->realize(widget);
 
-    ZpdfCanvas *self = ZPDF_CANVAS(widget);
+    TpzCanvas *self = TPZ_CANVAS(widget);
     GtkNative *native = gtk_widget_get_native(widget);
     if (native) {
         GdkSurface *surface = gtk_native_get_surface(native);
@@ -153,8 +153,8 @@ static void zpdf_canvas_realize(GtkWidget *widget) {
     }
 }
 
-static void zpdf_canvas_unrealize(GtkWidget *widget) {
-    ZpdfCanvas *self = ZPDF_CANVAS(widget);
+static void tpz_canvas_unrealize(GtkWidget *widget) {
+    TpzCanvas *self = TPZ_CANVAS(widget);
     if (self->watched_surface) {
         if (self->scale_handler) {
             g_signal_handler_disconnect(self->watched_surface, self->scale_handler);
@@ -163,12 +163,12 @@ static void zpdf_canvas_unrealize(GtkWidget *widget) {
         g_object_unref(self->watched_surface);
         self->watched_surface = NULL;
     }
-    GTK_WIDGET_CLASS(zpdf_canvas_parent_class)->unrealize(widget);
+    GTK_WIDGET_CLASS(tpz_canvas_parent_class)->unrealize(widget);
 }
 
-static void zpdf_canvas_size_allocate(GtkWidget *widget, int width, int height, int baseline) {
+static void tpz_canvas_size_allocate(GtkWidget *widget, int width, int height, int baseline) {
     (void)baseline;
-    ZpdfCanvas *self = ZPDF_CANVAS(widget);
+    TpzCanvas *self = TPZ_CANVAS(widget);
     if (self->cb.on_resize) {
         self->cb.on_resize(self->userdata, width, height);
     }
@@ -183,8 +183,8 @@ static void zpdf_canvas_size_allocate(GtkWidget *widget, int width, int height, 
     }
 }
 
-static void zpdf_canvas_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
-    ZpdfCanvas *self = ZPDF_CANVAS(widget);
+static void tpz_canvas_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
+    TpzCanvas *self = TPZ_CANVAS(widget);
     int w = gtk_widget_get_width(widget);
     int h = gtk_widget_get_height(widget);
     if (w <= 0 || h <= 0) return;
@@ -197,8 +197,8 @@ static void zpdf_canvas_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
     gtk_snapshot_pop(snapshot);
 }
 
-static void zpdf_canvas_get_property(GObject *object, guint prop_id, GValue *value, GParamSpec *pspec) {
-    ZpdfCanvas *self = ZPDF_CANVAS(object);
+static void tpz_canvas_get_property(GObject *object, guint prop_id, GValue *value, GParamSpec *pspec) {
+    TpzCanvas *self = TPZ_CANVAS(object);
     switch (prop_id) {
         case PROP_HADJUSTMENT:
             g_value_set_object(value, self->hadjustment);
@@ -218,8 +218,8 @@ static void zpdf_canvas_get_property(GObject *object, guint prop_id, GValue *val
     }
 }
 
-static void zpdf_canvas_set_property(GObject *object, guint prop_id, const GValue *value, GParamSpec *pspec) {
-    ZpdfCanvas *self = ZPDF_CANVAS(object);
+static void tpz_canvas_set_property(GObject *object, guint prop_id, const GValue *value, GParamSpec *pspec) {
+    TpzCanvas *self = TPZ_CANVAS(object);
     switch (prop_id) {
         case PROP_HADJUSTMENT:
             set_adjustment(self, &self->hadjustment, &self->hadj_handler, g_value_get_object(value));
@@ -241,8 +241,8 @@ static void zpdf_canvas_set_property(GObject *object, guint prop_id, const GValu
     }
 }
 
-static void zpdf_canvas_dispose(GObject *object) {
-    ZpdfCanvas *self = ZPDF_CANVAS(object);
+static void tpz_canvas_dispose(GObject *object) {
+    TpzCanvas *self = TPZ_CANVAS(object);
     GtkWidget *child = gtk_widget_get_first_child(GTK_WIDGET(self));
     while (child) {
         GtkWidget *next = gtk_widget_get_next_sibling(child);
@@ -259,21 +259,21 @@ static void zpdf_canvas_dispose(GObject *object) {
         g_object_unref(self->watched_surface);
         self->watched_surface = NULL;
     }
-    G_OBJECT_CLASS(zpdf_canvas_parent_class)->dispose(object);
+    G_OBJECT_CLASS(tpz_canvas_parent_class)->dispose(object);
 }
 
-static void zpdf_canvas_class_init(ZpdfCanvasClass *klass) {
+static void tpz_canvas_class_init(TpzCanvasClass *klass) {
     GObjectClass *obj_class = G_OBJECT_CLASS(klass);
     GtkWidgetClass *widget_class = GTK_WIDGET_CLASS(klass);
 
-    obj_class->get_property = zpdf_canvas_get_property;
-    obj_class->set_property = zpdf_canvas_set_property;
-    obj_class->dispose = zpdf_canvas_dispose;
+    obj_class->get_property = tpz_canvas_get_property;
+    obj_class->set_property = tpz_canvas_set_property;
+    obj_class->dispose = tpz_canvas_dispose;
 
-    widget_class->realize = zpdf_canvas_realize;
-    widget_class->unrealize = zpdf_canvas_unrealize;
-    widget_class->size_allocate = zpdf_canvas_size_allocate;
-    widget_class->snapshot = zpdf_canvas_snapshot;
+    widget_class->realize = tpz_canvas_realize;
+    widget_class->unrealize = tpz_canvas_unrealize;
+    widget_class->size_allocate = tpz_canvas_size_allocate;
+    widget_class->snapshot = tpz_canvas_snapshot;
 
     g_object_class_override_property(obj_class, PROP_HADJUSTMENT, "hadjustment");
     g_object_class_override_property(obj_class, PROP_VADJUSTMENT, "vadjustment");
@@ -281,7 +281,7 @@ static void zpdf_canvas_class_init(ZpdfCanvasClass *klass) {
     g_object_class_override_property(obj_class, PROP_VSCROLL_POLICY, "vscroll-policy");
 }
 
-static void zpdf_canvas_init(ZpdfCanvas *self) {
+static void tpz_canvas_init(TpzCanvas *self) {
     self->hscroll_policy = GTK_SCROLL_NATURAL;
     self->vscroll_policy = GTK_SCROLL_NATURAL;
     gtk_widget_set_overflow(GTK_WIDGET(self), GTK_OVERFLOW_HIDDEN);
@@ -292,8 +292,8 @@ static void zpdf_canvas_init(ZpdfCanvas *self) {
 
 /* ---- Public C API for Zig ---- */
 
-void *zpdf_canvas_new(const ZpdfCanvasCallbacks *callbacks, void *userdata) {
-    ZpdfCanvas *self = g_object_new(ZPDF_TYPE_CANVAS, NULL);
+void *tpz_canvas_new(const TpzCanvasCallbacks *callbacks, void *userdata) {
+    TpzCanvas *self = g_object_new(TPZ_TYPE_CANVAS, NULL);
     if (callbacks) {
         self->cb = *callbacks;
     }
@@ -301,21 +301,21 @@ void *zpdf_canvas_new(const ZpdfCanvasCallbacks *callbacks, void *userdata) {
     return self;
 }
 
-void zpdf_canvas_set_virtual_size(void *canvas_widget, double width, double height) {
-    ZpdfCanvas *self = ZPDF_CANVAS(canvas_widget);
+void tpz_canvas_set_virtual_size(void *canvas_widget, double width, double height) {
+    TpzCanvas *self = TPZ_CANVAS(canvas_widget);
     self->virtual_width = width;
     self->virtual_height = height;
     update_adjustments(self);
 }
 
-void zpdf_canvas_get_scroll(void *canvas_widget, double *out_x, double *out_y) {
-    ZpdfCanvas *self = ZPDF_CANVAS(canvas_widget);
+void tpz_canvas_get_scroll(void *canvas_widget, double *out_x, double *out_y) {
+    TpzCanvas *self = TPZ_CANVAS(canvas_widget);
     if (out_x) *out_x = self->hadjustment ? gtk_adjustment_get_value(self->hadjustment) : 0.0;
     if (out_y) *out_y = self->vadjustment ? gtk_adjustment_get_value(self->vadjustment) : 0.0;
 }
 
-void zpdf_canvas_set_scroll(void *canvas_widget, double x, double y) {
-    ZpdfCanvas *self = ZPDF_CANVAS(canvas_widget);
+void tpz_canvas_set_scroll(void *canvas_widget, double x, double y) {
+    TpzCanvas *self = TPZ_CANVAS(canvas_widget);
     if (self->hadjustment) {
         double max_x = fmax(0.0, gtk_adjustment_get_upper(self->hadjustment) - gtk_adjustment_get_page_size(self->hadjustment));
         if (x < 0.0) x = 0.0;
@@ -330,19 +330,19 @@ void zpdf_canvas_set_scroll(void *canvas_widget, double x, double y) {
     }
 }
 
-void zpdf_canvas_scroll_by(void *canvas_widget, double dx, double dy) {
+void tpz_canvas_scroll_by(void *canvas_widget, double dx, double dy) {
     double sx = 0.0, sy = 0.0;
-    zpdf_canvas_get_scroll(canvas_widget, &sx, &sy);
-    zpdf_canvas_set_scroll(canvas_widget, sx + dx, sy + dy);
+    tpz_canvas_get_scroll(canvas_widget, &sx, &sy);
+    tpz_canvas_set_scroll(canvas_widget, sx + dx, sy + dy);
 }
 
-void zpdf_canvas_get_viewport(void *canvas_widget, int *out_w, int *out_h) {
+void tpz_canvas_get_viewport(void *canvas_widget, int *out_w, int *out_h) {
     GtkWidget *w = GTK_WIDGET(canvas_widget);
     if (out_w) *out_w = gtk_widget_get_width(w);
     if (out_h) *out_h = gtk_widget_get_height(w);
 }
 
-double zpdf_canvas_get_surface_scale(void *canvas_widget) {
+double tpz_canvas_get_surface_scale(void *canvas_widget) {
     GtkWidget *w = GTK_WIDGET(canvas_widget);
     GtkNative *native = gtk_widget_get_native(w);
     if (native) {
@@ -356,11 +356,11 @@ double zpdf_canvas_get_surface_scale(void *canvas_widget) {
     return sf > 0 ? (double)sf : 1.0;
 }
 
-void zpdf_canvas_queue_draw(void *canvas_widget) {
+void tpz_canvas_queue_draw(void *canvas_widget) {
     gtk_widget_queue_draw(GTK_WIDGET(canvas_widget));
 }
 
-void *zpdf_texture_from_rgba(
+void *tpz_texture_from_rgba(
     uint8_t *samples,
     size_t len,
     int width,
@@ -380,13 +380,13 @@ void *zpdf_texture_from_rgba(
     return tex;
 }
 
-void zpdf_texture_unref(void *texture) {
+void tpz_texture_unref(void *texture) {
     if (texture) {
         g_object_unref(texture);
     }
 }
 
-void zpdf_snapshot_draw_rect(
+void tpz_snapshot_draw_rect(
     void *gtk_snapshot,
     float x,
     float y,
@@ -403,7 +403,7 @@ void zpdf_snapshot_draw_rect(
     gtk_snapshot_append_color(snap, &color, &bounds);
 }
 
-void zpdf_snapshot_draw_page_shadow(
+void tpz_snapshot_draw_page_shadow(
     void *gtk_snapshot,
     float x,
     float y,
@@ -418,7 +418,7 @@ void zpdf_snapshot_draw_page_shadow(
     gtk_snapshot_append_outset_shadow(snap, &outline, &shadow_color, 0.0f, 2.0f, 1.0f, 6.0f);
 }
 
-void zpdf_snapshot_draw_texture(
+void tpz_snapshot_draw_texture(
     void *gtk_snapshot,
     void *gdk_texture,
     float x,
@@ -437,7 +437,7 @@ void zpdf_snapshot_draw_texture(
     }
 }
 
-void zpdf_snapshot_draw_border(
+void tpz_snapshot_draw_border(
     void *gtk_snapshot,
     float x,
     float y,
@@ -459,7 +459,7 @@ void zpdf_snapshot_draw_border(
     gtk_snapshot_append_border(snap, &outline, widths, colors);
 }
 
-void zpdf_snapshot_draw_polyline(
+void tpz_snapshot_draw_polyline(
     void *gtk_snapshot,
     const float *xy_points,
     size_t point_count,
@@ -490,11 +490,11 @@ void zpdf_snapshot_draw_polyline(
     gsk_path_unref(path);
 }
 
-void zpdf_canvas_set_pointer_cursor(void *canvas_widget, int is_pointer) {
-    zpdf_canvas_set_cursor(canvas_widget, is_pointer ? "pointer" : NULL);
+void tpz_canvas_set_pointer_cursor(void *canvas_widget, int is_pointer) {
+    tpz_canvas_set_cursor(canvas_widget, is_pointer ? "pointer" : NULL);
 }
 
-void zpdf_canvas_set_cursor(void *canvas_widget, const char *cursor_name) {
+void tpz_canvas_set_cursor(void *canvas_widget, const char *cursor_name) {
     GtkWidget *w = GTK_WIDGET(canvas_widget);
     if (cursor_name && cursor_name[0]) {
         gtk_widget_set_cursor_from_name(w, cursor_name);
@@ -503,14 +503,14 @@ void zpdf_canvas_set_cursor(void *canvas_widget, const char *cursor_name) {
     }
 }
 
-void zpdf_launch_uri(void *gtk_window, const char *uri) {
+void tpz_launch_uri(void *gtk_window, const char *uri) {
     if (!uri) return;
     GtkUriLauncher *launcher = gtk_uri_launcher_new(uri);
     gtk_uri_launcher_launch(launcher, gtk_window ? GTK_WINDOW(gtk_window) : NULL, NULL, NULL, NULL);
     g_object_unref(launcher);
 }
 
-void zpdf_clipboard_set_text(void *widget, const char *utf8) {
+void tpz_clipboard_set_text(void *widget, const char *utf8) {
     if (!widget || !utf8) return;
     GdkClipboard *clipboard = gtk_widget_get_clipboard(GTK_WIDGET(widget));
     if (clipboard) {
@@ -518,16 +518,16 @@ void zpdf_clipboard_set_text(void *widget, const char *utf8) {
     }
 }
 
-typedef struct ZpdfFileMonitor {
+typedef struct TpzFileMonitor {
     GFileMonitor *monitor;
     gulong handler_id;
     guint timeout_id;
     void (*on_changed)(void *);
     void *userdata;
-} ZpdfFileMonitor;
+} TpzFileMonitor;
 
 static gboolean file_monitor_debounce_cb(gpointer data) {
-    ZpdfFileMonitor *fm = (ZpdfFileMonitor *)data;
+    TpzFileMonitor *fm = (TpzFileMonitor *)data;
     fm->timeout_id = 0;
     if (fm->on_changed) {
         fm->on_changed(fm->userdata);
@@ -545,7 +545,7 @@ static void file_monitor_event_cb(
     (void)monitor;
     (void)file;
     (void)other_file;
-    ZpdfFileMonitor *fm = (ZpdfFileMonitor *)data;
+    TpzFileMonitor *fm = (TpzFileMonitor *)data;
     if (event_type != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT &&
         event_type != G_FILE_MONITOR_EVENT_CREATED &&
         event_type != G_FILE_MONITOR_EVENT_MOVED_IN) {
@@ -558,7 +558,7 @@ static void file_monitor_event_cb(
     fm->timeout_id = g_timeout_add(180, file_monitor_debounce_cb, fm);
 }
 
-void *zpdf_file_monitor_new(const char *path, void (*on_changed)(void *userdata), void *userdata) {
+void *tpz_file_monitor_new(const char *path, void (*on_changed)(void *userdata), void *userdata) {
     if (!path) return NULL;
     GFile *file = g_file_new_for_path(path);
     GError *err = NULL;
@@ -569,7 +569,7 @@ void *zpdf_file_monitor_new(const char *path, void (*on_changed)(void *userdata)
         return NULL;
     }
 
-    ZpdfFileMonitor *fm = (ZpdfFileMonitor *)calloc(1, sizeof(ZpdfFileMonitor));
+    TpzFileMonitor *fm = (TpzFileMonitor *)calloc(1, sizeof(TpzFileMonitor));
     if (!fm) {
         g_file_monitor_cancel(mon);
         g_object_unref(mon);
@@ -582,9 +582,9 @@ void *zpdf_file_monitor_new(const char *path, void (*on_changed)(void *userdata)
     return fm;
 }
 
-void zpdf_file_monitor_free(void *monitor) {
+void tpz_file_monitor_free(void *monitor) {
     if (!monitor) return;
-    ZpdfFileMonitor *fm = (ZpdfFileMonitor *)monitor;
+    TpzFileMonitor *fm = (TpzFileMonitor *)monitor;
     if (fm->timeout_id != 0) {
         g_source_remove(fm->timeout_id);
         fm->timeout_id = 0;
@@ -624,7 +624,7 @@ static void password_entry_activate(GtkEntry *entry, gpointer user_data) {
     adw_dialog_force_close(ADW_DIALOG(dialog));
 }
 
-void zpdf_prompt_password(
+void tpz_prompt_password(
     void *parent_widget,
     const char *body,
     void (*on_submit)(void *userdata, const char *password),
@@ -659,7 +659,7 @@ void zpdf_prompt_password(
 /* ---- Native GTK4 Printing ---- */
 
 typedef struct PrintContext {
-    ZpdfPrintRenderFn render_fn;
+    TpzPrintRenderFn render_fn;
     void (*free_rgba_fn)(void *);
     void *userdata;
 } PrintContext;
@@ -724,10 +724,10 @@ static void on_print_draw_page(
     }
 }
 
-void zpdf_print_document(
+void tpz_print_document(
     void *parent_window,
     int page_count,
-    ZpdfPrintRenderFn render_fn,
+    TpzPrintRenderFn render_fn,
     void (*free_rgba_fn)(void *),
     void *userdata
 ) {
@@ -780,7 +780,7 @@ static void on_menu_ctx_destroy(gpointer data, GClosure *closure) {
     free(data);
 }
 
-void *zpdf_primary_menu_button_new(
+void *tpz_primary_menu_button_new(
     void *adw_window,
     void (*on_action)(void *userdata, const char *action_name),
     void *userdata
@@ -868,7 +868,7 @@ void *zpdf_primary_menu_button_new(
     return btn;
 }
 
-void zpdf_show_about_dialog(void *parent_widget) {
+void tpz_show_about_dialog(void *parent_widget) {
     AdwDialog *dialog = adw_about_dialog_new();
     AdwAboutDialog *about = ADW_ABOUT_DIALOG(dialog);
 
@@ -900,7 +900,7 @@ static void on_context_popover_closed(GtkPopover *popover, gpointer user_data) {
     g_idle_add(unparent_popover_idle, g_object_ref(popover));
 }
 
-void zpdf_show_context_menu(
+void tpz_show_context_menu(
     void *canvas_widget,
     double x,
     double y,
@@ -991,7 +991,7 @@ static gboolean idle_once_trampoline(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
-void zpdf_idle_add_once(void (*fn)(void *userdata), void *userdata) {
+void tpz_idle_add_once(void (*fn)(void *userdata), void *userdata) {
     IdleOnceData *d = (IdleOnceData *)malloc(sizeof(IdleOnceData));
     if (!d) return;
     d->fn = fn;
@@ -1001,7 +1001,7 @@ void zpdf_idle_add_once(void (*fn)(void *userdata), void *userdata) {
 
 /* ---- Collapsible GTK4/Libadwaita Annotation Toolbar ---- */
 
-struct ZpdfAnnotBar {
+struct TpzAnnotBar {
     GtkWidget *revealer;
     AdwToggleGroup *toggle_group;
     GtkWidget *color_btn;
@@ -1012,11 +1012,11 @@ struct ZpdfAnnotBar {
     GtkWidget *redo_btn;
     GtkWidget *save_btn;
     int updating;
-    ZpdfAnnotBarCallbacks cb;
+    TpzAnnotBarCallbacks cb;
     void *userdata;
 };
 
-static void annot_bar_update_option_visibility(ZpdfAnnotBar *bar, int tool) {
+static void annot_bar_update_option_visibility(TpzAnnotBar *bar, int tool) {
     gtk_widget_set_visible(bar->color_btn, tool != 0);
     gtk_widget_set_visible(bar->font_btn, tool == 2);
     gtk_widget_set_visible(bar->width_box, tool == 3);
@@ -1024,7 +1024,7 @@ static void annot_bar_update_option_visibility(ZpdfAnnotBar *bar, int tool) {
 
 static void on_annot_tool_notify(GObject *obj, GParamSpec *pspec, gpointer user_data) {
     (void)pspec;
-    ZpdfAnnotBar *bar = (ZpdfAnnotBar *)user_data;
+    TpzAnnotBar *bar = (TpzAnnotBar *)user_data;
     if (!bar || bar->updating) return;
     guint active = adw_toggle_group_get_active(ADW_TOGGLE_GROUP(obj));
     int tool = (active <= 3) ? (int)active : 0;
@@ -1036,7 +1036,7 @@ static void on_annot_tool_notify(GObject *obj, GParamSpec *pspec, gpointer user_
 
 static void on_annot_color_notify(GObject *obj, GParamSpec *pspec, gpointer user_data) {
     (void)pspec;
-    ZpdfAnnotBar *bar = (ZpdfAnnotBar *)user_data;
+    TpzAnnotBar *bar = (TpzAnnotBar *)user_data;
     if (!bar || bar->updating) return;
     const GdkRGBA *rgba = gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(obj));
     if (rgba && bar->cb.on_color_changed) {
@@ -1090,7 +1090,7 @@ static const char *map_pango_font_to_pdf_base14(const PangoFontDescription *desc
 
 static void on_annot_font_notify(GObject *obj, GParamSpec *pspec, gpointer user_data) {
     (void)pspec;
-    ZpdfAnnotBar *bar = (ZpdfAnnotBar *)user_data;
+    TpzAnnotBar *bar = (TpzAnnotBar *)user_data;
     if (!bar || bar->updating) return;
     PangoFontDescription *desc = gtk_font_dialog_button_get_font_desc(GTK_FONT_DIALOG_BUTTON(obj));
     if (!desc) return;
@@ -1104,7 +1104,7 @@ static void on_annot_font_notify(GObject *obj, GParamSpec *pspec, gpointer user_
 }
 
 static void on_annot_stroke_width_changed(GtkSpinButton *spin, gpointer user_data) {
-    ZpdfAnnotBar *bar = (ZpdfAnnotBar *)user_data;
+    TpzAnnotBar *bar = (TpzAnnotBar *)user_data;
     if (!bar || bar->updating) return;
     if (bar->cb.on_stroke_width_changed) {
         bar->cb.on_stroke_width_changed(bar->userdata, (float)gtk_spin_button_get_value(spin));
@@ -1113,7 +1113,7 @@ static void on_annot_stroke_width_changed(GtkSpinButton *spin, gpointer user_dat
 
 static void on_annot_undo_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn;
-    ZpdfAnnotBar *bar = (ZpdfAnnotBar *)user_data;
+    TpzAnnotBar *bar = (TpzAnnotBar *)user_data;
     if (bar && bar->cb.on_undo_clicked) {
         bar->cb.on_undo_clicked(bar->userdata);
     }
@@ -1121,7 +1121,7 @@ static void on_annot_undo_clicked(GtkButton *btn, gpointer user_data) {
 
 static void on_annot_redo_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn;
-    ZpdfAnnotBar *bar = (ZpdfAnnotBar *)user_data;
+    TpzAnnotBar *bar = (TpzAnnotBar *)user_data;
     if (bar && bar->cb.on_redo_clicked) {
         bar->cb.on_redo_clicked(bar->userdata);
     }
@@ -1129,14 +1129,14 @@ static void on_annot_redo_clicked(GtkButton *btn, gpointer user_data) {
 
 static void on_annot_save_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn;
-    ZpdfAnnotBar *bar = (ZpdfAnnotBar *)user_data;
+    TpzAnnotBar *bar = (TpzAnnotBar *)user_data;
     if (bar && bar->cb.on_save_clicked) {
         bar->cb.on_save_clicked(bar->userdata);
     }
 }
 
-ZpdfAnnotBar *zpdf_annot_bar_new(const ZpdfAnnotBarCallbacks *callbacks, void *userdata) {
-    ZpdfAnnotBar *bar = (ZpdfAnnotBar *)calloc(1, sizeof(ZpdfAnnotBar));
+TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *userdata) {
+    TpzAnnotBar *bar = (TpzAnnotBar *)calloc(1, sizeof(TpzAnnotBar));
     if (!bar) return NULL;
     if (callbacks) bar->cb = *callbacks;
     bar->userdata = userdata;
@@ -1242,21 +1242,21 @@ ZpdfAnnotBar *zpdf_annot_bar_new(const ZpdfAnnotBarCallbacks *callbacks, void *u
     return bar;
 }
 
-void *zpdf_annot_bar_widget(ZpdfAnnotBar *bar) {
+void *tpz_annot_bar_widget(TpzAnnotBar *bar) {
     return bar ? bar->revealer : NULL;
 }
 
-void zpdf_annot_bar_set_revealed(ZpdfAnnotBar *bar, int revealed) {
+void tpz_annot_bar_set_revealed(TpzAnnotBar *bar, int revealed) {
     if (!bar || !bar->revealer) return;
     gtk_revealer_set_reveal_child(GTK_REVEALER(bar->revealer), revealed ? TRUE : FALSE);
 }
 
-int zpdf_annot_bar_get_revealed(ZpdfAnnotBar *bar) {
+int tpz_annot_bar_get_revealed(TpzAnnotBar *bar) {
     if (!bar || !bar->revealer) return 0;
     return gtk_revealer_get_reveal_child(GTK_REVEALER(bar->revealer)) ? 1 : 0;
 }
 
-void zpdf_annot_bar_set_tool(ZpdfAnnotBar *bar, int tool) {
+void tpz_annot_bar_set_tool(TpzAnnotBar *bar, int tool) {
     if (!bar || !bar->toggle_group) return;
     if (tool < 0 || tool > 3) tool = 0;
     bar->updating = 1;
@@ -1265,7 +1265,7 @@ void zpdf_annot_bar_set_tool(ZpdfAnnotBar *bar, int tool) {
     bar->updating = 0;
 }
 
-void zpdf_annot_bar_set_color(ZpdfAnnotBar *bar, float r, float g, float b) {
+void tpz_annot_bar_set_color(TpzAnnotBar *bar, float r, float g, float b) {
     if (!bar || !bar->color_btn) return;
     bar->updating = 1;
     GdkRGBA rgba = { r, g, b, 1.0f };
@@ -1273,7 +1273,7 @@ void zpdf_annot_bar_set_color(ZpdfAnnotBar *bar, float r, float g, float b) {
     bar->updating = 0;
 }
 
-void zpdf_annot_bar_set_dirty(ZpdfAnnotBar *bar, int dirty) {
+void tpz_annot_bar_set_dirty(TpzAnnotBar *bar, int dirty) {
     if (!bar || !bar->save_btn) return;
     gtk_widget_set_sensitive(bar->save_btn, dirty ? TRUE : FALSE);
     if (dirty) {
@@ -1283,13 +1283,13 @@ void zpdf_annot_bar_set_dirty(ZpdfAnnotBar *bar, int dirty) {
     }
 }
 
-void zpdf_annot_bar_set_undo_redo(ZpdfAnnotBar *bar, int can_undo, int can_redo) {
+void tpz_annot_bar_set_undo_redo(TpzAnnotBar *bar, int can_undo, int can_redo) {
     if (!bar) return;
     if (bar->undo_btn) gtk_widget_set_sensitive(bar->undo_btn, can_undo ? TRUE : FALSE);
     if (bar->redo_btn) gtk_widget_set_sensitive(bar->redo_btn, can_redo ? TRUE : FALSE);
 }
 
-void zpdf_annot_bar_free(ZpdfAnnotBar *bar) {
+void tpz_annot_bar_free(TpzAnnotBar *bar) {
     free(bar);
 }
 
@@ -1370,7 +1370,7 @@ static void on_text_annot_popover_closed(GtkPopover *popover, gpointer user_data
     g_idle_add(unparent_popover_idle, g_object_ref(popover));
 }
 
-void zpdf_show_text_annot_popover(
+void tpz_show_text_annot_popover(
     void *canvas_widget,
     double x,
     double y,
@@ -1486,7 +1486,7 @@ static void on_save_dialog_finish(GObject *source, GAsyncResult *res, gpointer u
     free(d);
 }
 
-void zpdf_show_save_dialog(
+void tpz_show_save_dialog(
     void *parent_window,
     const char *initial_name,
     void (*on_chosen)(void *userdata, const char *path),
@@ -1543,7 +1543,7 @@ static void on_unsaved_dialog_response(AdwAlertDialog *dialog, const char *respo
     free(d);
 }
 
-void zpdf_prompt_unsaved_changes(
+void tpz_prompt_unsaved_changes(
     void *parent_widget,
     void (*on_choice)(void *userdata, int choice),
     void *userdata
@@ -1570,7 +1570,7 @@ void zpdf_prompt_unsaved_changes(
     adw_dialog_present(dialog, GTK_WIDGET(parent_widget));
 }
 
-void zpdf_setup_adaptive_sidebar(void *adw_window, void *overlay_split_view) {
+void tpz_setup_adaptive_sidebar(void *adw_window, void *overlay_split_view) {
     if (!adw_window || !overlay_split_view) return;
     AdwOverlaySplitView *sv = ADW_OVERLAY_SPLIT_VIEW(overlay_split_view);
 
