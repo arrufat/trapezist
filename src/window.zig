@@ -152,7 +152,9 @@ pub const ViewerWindow = struct {
     is_fullscreen: bool = false,
     chrome_visible: bool = true,
     dark_mode: bool = false,
-    hovering_link: bool = false,
+    /// The pointer is over something a click acts on: a link in Select mode, or text to
+    /// edit with the Text tool
+    hovering_clickable: bool = false,
     last_reported_page: usize = std.math.maxInt(usize),
 
     // Gesture & pointer tracking
@@ -573,8 +575,8 @@ pub const ViewerWindow = struct {
         self.clearSearch(update_ui);
         self.sidebar.clear(update_ui);
         self.history.clear();
-        if (self.hovering_link) {
-            self.hovering_link = false;
+        if (self.hovering_clickable) {
+            self.hovering_clickable = false;
             if (update_ui) {
                 self.updateCanvasCursor();
             }
@@ -907,8 +909,9 @@ pub const ViewerWindow = struct {
 
     fn updateCanvasCursor(self: *ViewerWindow) void {
         const cursor_name: ?[*:0]const u8 = switch (self.annot_tool) {
-            .select => if (self.hovering_link) "pointer" else null,
-            .highlight, .freetext => "text",
+            .select => if (self.hovering_clickable) "pointer" else null,
+            .freetext => if (self.hovering_clickable) "pointer" else "text",
+            .highlight => "text",
             .ink => "crosshair",
         };
         c.tpz_canvas_set_cursor(self.canvas, cursor_name);
@@ -927,6 +930,8 @@ pub const ViewerWindow = struct {
             .ink => self.ink_color,
         };
         c.tpz_annot_bar_set_color(self.annot_bar, col[0], col[1], col[2]);
+        // What is clickable depends on the tool; the next pointer motion re-checks
+        self.hovering_clickable = false;
         self.updateCanvasCursor();
     }
 
@@ -954,7 +959,9 @@ pub const ViewerWindow = struct {
 
     /// Top-most annotation under a viewport point. `annot.contents` is borrowed from the
     /// document's annotation cache and is invalidated by the next edit of that page.
-    fn annotAtViewport(self: *ViewerWindow, vx: f64, vy: f64, include_widgets: bool) ?struct { page_index: usize, annot: PageAnnot } {
+    const AnnotHit = struct { page_index: usize, annot: PageAnnot };
+
+    fn annotAtViewport(self: *ViewerWindow, vx: f64, vy: f64, include_widgets: bool) ?AnnotHit {
         const doc = self.doc orelse return null;
         if (self.layout.pageCount() == 0 or !doc.isPdf()) return null;
 
@@ -969,6 +976,12 @@ pub const ViewerWindow = struct {
             if (a.rect.contains(hit.x_pt, hit.y_pt, 4.0)) return .{ .page_index = hit.page_index, .annot = a };
         }
         return null;
+    }
+
+    /// The FreeText annotation under viewport point (vx, vy), if the top-most annotation there is one.
+    fn freeTextAtViewport(self: *ViewerWindow, vx: f64, vy: f64) ?AnnotHit {
+        const hit = self.annotAtViewport(vx, vy, false) orelse return null;
+        return if (hit.annot.annot_type == .free_text) hit else null;
     }
 
     fn highlightCurrentSelection(self: *ViewerWindow) void {
@@ -1968,9 +1981,13 @@ pub const ViewerWindow = struct {
         self.pointer_x = x;
         self.pointer_y = y;
 
-        const over_link = (self.annot_tool == .select) and (self.linkAtViewport(x, y) != null);
-        if (over_link != self.hovering_link) {
-            self.hovering_link = over_link;
+        const clickable = switch (self.annot_tool) {
+            .select => self.linkAtViewport(x, y) != null,
+            .freetext => self.freeTextAtViewport(x, y) != null,
+            else => false,
+        };
+        if (clickable != self.hovering_clickable) {
+            self.hovering_clickable = clickable;
             self.updateCanvasCursor();
         }
     }
@@ -1986,9 +2003,19 @@ pub const ViewerWindow = struct {
             self.executeAction(.history_forward);
             return;
         }
+        // Clicks on the inline editor are its own
+        if (self.inline_text.contains(x, y)) return;
+        // With the Text tool, clicking existing text edits it
+        if (button == 1 and self.annot_tool == .freetext) {
+            if (self.freeTextAtViewport(x, y)) |hit| {
+                if (!self.inline_text.isActive() or hit.annot.obj_num != self.inline_text.target.obj_num) {
+                    self.beginFreeTextEdit(hit.page_index, hit.annot);
+                    return;
+                }
+            }
+        }
         if (self.inline_text.isActive()) {
-            // Clicks on the editor are its own; a click elsewhere finishes typing
-            if (self.inline_text.contains(x, y)) return;
+            // A click elsewhere finishes typing
             self.finishInlineText();
             if (button == 1 and self.annot_tool == .freetext) return;
         }

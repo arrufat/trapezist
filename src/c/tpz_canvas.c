@@ -1117,7 +1117,7 @@ TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *user
     const char *tips[4] = {
         "Select — select text, click links, or edit annotations",
         "Highlight — drag over text to highlight",
-        "Text — click to type on the page; Esc or click elsewhere to finish",
+        "Text — click to type on the page, or on text to edit it; Esc or click elsewhere to finish",
         "Draw — freehand draw or sign (nearby strokes auto-group)"
     };
     for (int i = 0; i < 4; i++) {
