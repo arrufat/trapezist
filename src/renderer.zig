@@ -49,6 +49,11 @@ pub const Renderer = struct {
     completed: std.ArrayList(CompletedRender) = .empty,
 
     generation: std.atomic.Value(u64) = .init(1),
+    /// Bumped when document content changes (guarded by `mutex`); renders started
+    /// under an older value are discarded instead of being delivered.
+    content_gen: u64 = 0,
+    /// Set when a stale render was discarded, so its key was never delivered (guarded by `mutex`)
+    dropped_stale: bool = false,
     idle_scheduled: std.atomic.Value(bool) = .init(false),
     stopping: bool = false,
 
@@ -121,6 +126,14 @@ pub const Renderer = struct {
         self.mutex.unlock(self.io);
     }
 
+    /// Discard renders currently in flight once they finish: they may have used the
+    /// document's content from before an edit. Call after modifying the document.
+    pub fn invalidateContent(self: *Renderer) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        self.content_gen += 1;
+    }
+
     /// Enqueue a render (a tile when `clip` is set) if it is not already queued or in-flight.
     pub fn enqueue(self: *Renderer, key: JobKey, effective_scale: f32, priority: u32, clip: ?Clip) void {
         self.mutex.lockUncancelable(self.io);
@@ -150,18 +163,23 @@ pub const Renderer = struct {
         self.cond.signal(self.io);
     }
 
-    /// Drain all completed renders on the GTK main thread.
-    pub fn drainCompleted(self: *Renderer, out: *std.ArrayList(CompletedRender)) void {
+    /// Drain all completed renders on the GTK main thread. Returns true if stale renders
+    /// were discarded since the last drain, in which case the caller should re-queue
+    /// what is visible (those keys were never delivered).
+    pub fn drainCompleted(self: *Renderer, out: *std.ArrayList(CompletedRender)) bool {
         self.idle_scheduled.store(false, .release);
 
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
 
-        if (self.completed.items.len == 0) return;
+        const dropped_stale = self.dropped_stale;
+        self.dropped_stale = false;
+        if (self.completed.items.len == 0) return dropped_stale;
+        defer self.completed.clearRetainingCapacity();
         out.appendSlice(self.allocator, self.completed.items) catch {
             for (self.completed.items) |item| item.pixmap.deinit();
         };
-        self.completed.clearRetainingCapacity();
+        return dropped_stale;
     }
 
     fn popBestJob(self: *Renderer) ?RenderJob {
@@ -195,6 +213,7 @@ pub const Renderer = struct {
         defer Document.freeContext(worker_ctx);
 
         while (true) {
+            var content_gen: u64 = undefined;
             const job = blk: {
                 self.mutex.lockUncancelable(self.io);
                 defer self.mutex.unlock(self.io);
@@ -202,6 +221,7 @@ pub const Renderer = struct {
                 while (!self.stopping) {
                     if (self.popBestJob()) |j| {
                         self.in_flight.append(self.allocator, j.key) catch {};
+                        content_gen = self.content_gen;
                         break :blk j;
                     }
                     self.cond.waitUncancelable(self.io, &self.mutex);
@@ -227,13 +247,17 @@ pub const Renderer = struct {
                 }
 
                 if (maybe_pix) |pix| {
-                    if (!self.stopping) {
+                    if (self.stopping) {
+                        pix.deinit();
+                    } else if (content_gen != self.content_gen) {
+                        pix.deinit();
+                        self.dropped_stale = true;
+                        should_notify = true;
+                    } else {
                         self.completed.append(self.allocator, .{ .key = job.key, .pixmap = pix }) catch {
                             pix.deinit();
                         };
                         should_notify = true;
-                    } else {
-                        pix.deinit();
                     }
                 }
             }

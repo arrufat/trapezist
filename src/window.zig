@@ -913,6 +913,7 @@ pub const ViewerWindow = struct {
     }
 
     fn invalidateAndRerenderPage(self: *ViewerWindow, page_index: usize) void {
+        if (self.renderer) |r| r.invalidateContent();
         self.cache.invalidatePage(page_index);
         self.restartRenders();
         self.sidebar.invalidateThumbPage(page_index);
@@ -944,6 +945,7 @@ pub const ViewerWindow = struct {
     }
 
     fn refreshAfterDocHistoryChange(self: *ViewerWindow, doc: *Document) void {
+        if (self.renderer) |r| r.invalidateContent();
         self.cache.clear();
         self.restartRenders();
         self.sidebar.invalidateAllThumbs();
@@ -1693,7 +1695,8 @@ pub const ViewerWindow = struct {
         const r = self.renderer orelse return;
 
         self.completed_scratch.clearRetainingCapacity();
-        r.drainCompleted(&self.completed_scratch);
+        // Renders of pre-edit content were dropped: re-queue what is visible
+        if (r.drainCompleted(&self.completed_scratch)) self.scheduleAllRenders();
         if (self.completed_scratch.items.len == 0) return;
 
         for (self.completed_scratch.items) |item| {
