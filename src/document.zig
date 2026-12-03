@@ -87,6 +87,44 @@ pub const PageLink = struct {
     target: LinkTarget,
 };
 
+pub const SearchOptions = struct {
+    case_sensitive: bool = false,
+    /// Match the query only between word boundaries (a regexp MuPDF searches with)
+    whole_words: bool = false,
+    /// "cafe" finds "café"
+    ignore_accents: bool = false,
+    /// The query is a regular expression
+    regex: bool = false,
+
+    pub fn usesRegex(self: SearchOptions) bool {
+        return self.regex or self.whole_words;
+    }
+
+    fn flags(self: SearchOptions) c_int {
+        var f: c_int = 0;
+        if (!self.case_sensitive) f |= mc.TPZ_SEARCH_IGNORE_CASE;
+        if (self.ignore_accents) f |= mc.TPZ_SEARCH_IGNORE_DIACRITICS;
+        if (self.usesRegex()) f |= mc.TPZ_SEARCH_REGEXP;
+        return f;
+    }
+
+    /// The needle MuPDF searches for `query`: the query itself, or a regexp built from it
+    pub fn needle(self: SearchOptions, allocator: Allocator, query: []const u8) ![:0]u8 {
+        if (!self.whole_words) return allocator.dupeSentinel(u8, query, 0);
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
+        try out.appendSlice(allocator, "\\b(?:");
+        for (query) |ch| {
+            if (!self.regex and std.mem.indexOfScalar(u8, "\\^$.|?*+()[]{}", ch) != null) {
+                try out.append(allocator, '\\');
+            }
+            try out.append(allocator, ch);
+        }
+        try out.appendSlice(allocator, ")\\b");
+        return out.toOwnedSliceSentinel(allocator, 0);
+    }
+};
+
 pub const SearchMatch = struct {
     page_index: usize,
     rect: SelectionRect,
@@ -444,16 +482,22 @@ pub const Document = struct {
     }
 
     /// Search `page_index` for `needle_z` (case-insensitive via MuPDF), appending hits to `out`.
+    /// Whether `needle_z` can be searched for with `options` (a regexp may not compile)
+    pub fn searchNeedleValid(self: *Document, needle_z: [:0]const u8, options: SearchOptions) bool {
+        return mc.tpz_search_needle_valid(self.root_ctx, needle_z.ptr, options.flags()) != 0;
+    }
+
     pub fn searchPage(
         self: *Document,
         allocator: Allocator,
         page_index: usize,
         needle_z: [:0]const u8,
+        options: SearchOptions,
         out: *std.ArrayList(SearchMatch),
     ) !void {
         if (needle_z.len == 0) return;
         var hits: mc.TpzSearchHitList = .{};
-        if (mc.tpz_doc_search_page_hits(self.root_ctx, self.doc, @intCast(page_index), needle_z.ptr, &hits) != 0) {
+        if (mc.tpz_doc_search_page_hits(self.root_ctx, self.doc, @intCast(page_index), needle_z.ptr, options.flags(), &hits) != 0) {
             return error.SearchFailed;
         }
         defer mc.tpz_search_hits_free(&hits);

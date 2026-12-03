@@ -907,11 +907,31 @@ static int find_hit_context(fz_stext_block *block, fz_rect area, TpzSearchHit *h
     return 0;
 }
 
+_Static_assert(TPZ_SEARCH_IGNORE_CASE == FZ_SEARCH_IGNORE_CASE, "search flags");
+_Static_assert(TPZ_SEARCH_IGNORE_DIACRITICS == FZ_SEARCH_IGNORE_DIACRITICS, "search flags");
+_Static_assert(TPZ_SEARCH_REGEXP == FZ_SEARCH_REGEXP, "search flags");
+
+int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options) {
+    if (!ctx || !ctx->fz || !needle) return 0;
+    fz_search *search = NULL;
+    int ok = 1;
+    fz_var(search);
+    fz_try(ctx->fz) {
+        search = fz_new_search(ctx->fz, needle, (fz_search_options)options);
+    } fz_always(ctx->fz) {
+        fz_drop_search(ctx->fz, search);
+    } fz_catch(ctx->fz) {
+        ok = 0;
+    }
+    return ok;
+}
+
 int tpz_doc_search_page_hits(
     TpzContext *ctx,
     TpzDoc *doc,
     int page_num,
     const char *needle,
+    int options,
     TpzSearchHitList *out
 ) {
     if (!ctx || !ctx->fz || !doc || !doc->doc || !needle || !needle[0] || !out) return -1;
@@ -929,7 +949,7 @@ int tpz_doc_search_page_hits(
     fz_var(hits);
     fz_try(ctx->fz) {
         stext = fz_new_stext_page_from_page_number(ctx->fz, doc->doc, page_num, NULL);
-        hit_count = fz_search_stext_page(ctx->fz, stext, needle, NULL, quads, 512);
+        hit_count = fz_match_stext_page(ctx->fz, stext, needle, NULL, quads, 512, (fz_search_options)options);
         if (hit_count > 0) {
             hits = (TpzSearchHit *)calloc((size_t)hit_count, sizeof(TpzSearchHit));
             if (!hits) fz_throw(ctx->fz, FZ_ERROR_SYSTEM, "out of memory");

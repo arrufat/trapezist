@@ -2,6 +2,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Document = @import("document.zig").Document;
 const SearchMatch = @import("document.zig").SearchMatch;
+pub const Options = @import("document.zig").SearchOptions;
 
 /// Resumable full-document text search.
 ///
@@ -14,6 +15,8 @@ pub const Search = struct {
     allocator: Allocator,
     /// NUL-terminated copy of the active query (empty when idle)
     query: std.ArrayList(u8) = .empty,
+    /// What MuPDF searches for: the query, or a regexp built from it and `options`
+    needle: ?[:0]u8 = null,
     /// All matches found so far, sorted by page; their contexts are owned here
     matches: std.ArrayList(SearchMatch) = .empty,
     /// Index of the selected match in `matches`
@@ -22,6 +25,7 @@ pub const Search = struct {
     pending: std.ArrayList(usize) = .empty,
     next_pending: usize = 0,
     page_scratch: std.ArrayList(SearchMatch) = .empty,
+    options: Options = .{},
 
     pub fn init(allocator: Allocator) Search {
         return .{ .allocator = allocator };
@@ -30,6 +34,7 @@ pub const Search = struct {
     pub fn deinit(self: *Search) void {
         self.freeContexts(self.matches.items);
         self.query.deinit(self.allocator);
+        if (self.needle) |n| self.allocator.free(n);
         self.matches.deinit(self.allocator);
         self.pending.deinit(self.allocator);
         self.page_scratch.deinit(self.allocator);
@@ -41,6 +46,8 @@ pub const Search = struct {
 
     pub fn clear(self: *Search) void {
         self.query.clearRetainingCapacity();
+        if (self.needle) |n| self.allocator.free(n);
+        self.needle = null;
         self.freeContexts(self.matches.items);
         self.matches.clearRetainingCapacity();
         self.pending.clearRetainingCapacity();
@@ -57,12 +64,24 @@ pub const Search = struct {
         return self.query.items[0 .. self.query.items.len - 1 :0];
     }
 
+    pub fn needleText(self: *const Search) [:0]const u8 {
+        return self.needle orelse "";
+    }
+
     /// Begin searching for `query` (non-empty) starting at `anchor_page`.
-    pub fn start(self: *Search, page_count: usize, query: []const u8, anchor_page: usize) !void {
+    pub fn start(self: *Search, page_count: usize, query: []const u8, anchor_page: usize, options: Options) !void {
         errdefer self.clear();
 
         const prev = self.queryText();
-        const refine = prev.len > 0 and !self.isRunning() and std.ascii.startsWithIgnoreCase(query, prev);
+        // A longer query only matches where the shorter one did, with the same options;
+        // not so for a regexp ("ab" matches "ab", "ab?" more)
+        const extends = if (options.case_sensitive)
+            std.mem.startsWith(u8, query, prev)
+        else
+            std.ascii.startsWithIgnoreCase(query, prev);
+        const refine = prev.len > 0 and !self.isRunning() and std.meta.eql(options, self.options) and
+            !options.usesRegex() and extends;
+        self.options = options;
 
         self.pending.clearRetainingCapacity();
         self.next_pending = 0;
@@ -88,6 +107,9 @@ pub const Search = struct {
             for (0..anchor) |p| self.pending.appendAssumeCapacity(p);
         }
 
+        const needle = try options.needle(self.allocator, query);
+        if (self.needle) |n| self.allocator.free(n);
+        self.needle = needle;
         self.freeContexts(self.matches.items);
         self.matches.clearRetainingCapacity();
         self.current = null;
@@ -105,7 +127,7 @@ pub const Search = struct {
         self.next_pending += 1;
 
         self.page_scratch.clearRetainingCapacity();
-        doc.searchPage(self.allocator, page, self.queryText(), &self.page_scratch) catch {
+        doc.searchPage(self.allocator, page, self.needleText(), self.options, &self.page_scratch) catch {
             self.freeContexts(self.page_scratch.items);
             return null;
         };
@@ -145,7 +167,7 @@ fn writeTextPdf(io: std.Io, path: []const u8, page_texts: []const []const u8) !v
     for (0..n) |i| try w.print(" {d} 0 R", .{4 + 2 * i});
     try w.print(" ] /Count {d} >> endobj\n", .{n});
     offsets[3] = w.end;
-    try w.writeAll("3 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n");
+    try w.writeAll("3 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> endobj\n");
     for (page_texts, 0..) |text, i| {
         const page_obj = 4 + 2 * i;
         offsets[page_obj] = w.end;
@@ -181,7 +203,7 @@ test "search scans from the anchor, keeps matches sorted, and refines" {
     var search = Search.init(alloc);
     defer search.deinit();
     // Anchored at page 1: page 1 is scanned first, then 2, then wraps to 0
-    try search.start(doc.pageCount(), "alpha", 1);
+    try search.start(doc.pageCount(), "alpha", 1, .{});
     try std.testing.expectEqual(@as(?usize, 0), search.stepPage(doc));
     search.current = 0;
     try std.testing.expectEqual(@as(?usize, 1), search.stepPage(doc));
@@ -197,17 +219,80 @@ test "search scans from the anchor, keeps matches sorted, and refines" {
     try std.testing.expectEqualStrings("alpha", third.context.?[third.match_start..][0..third.match_len]);
 
     // Refining "alpha" -> "alpha b" only rescans the pages that matched "alpha"
-    try search.start(doc.pageCount(), "ALPHA B", 0);
+    try search.start(doc.pageCount(), "ALPHA B", 0, .{});
     try std.testing.expectEqualSlices(usize, &.{ 0, 1, 2 }, search.pending.items);
     while (search.isRunning()) _ = search.stepPage(doc);
     try std.testing.expectEqual(@as(usize, 2), search.matches.items.len);
 
     // ...and a further refinement scans only pages 0 and 2
-    try search.start(doc.pageCount(), "alpha be", 2);
+    try search.start(doc.pageCount(), "alpha be", 2, .{});
     try std.testing.expectEqualSlices(usize, &.{ 2, 0 }, search.pending.items);
 
     // An unrelated query scans every page again
     search.next_pending = search.pending.items.len;
-    try search.start(doc.pageCount(), "gamma", 0);
+    try search.start(doc.pageCount(), "gamma", 0, .{});
     try std.testing.expectEqual(@as(usize, 3), search.pending.items.len);
+
+    // Case-sensitive: the pages hold only lowercase text
+    search.next_pending = search.pending.items.len;
+    try search.start(doc.pageCount(), "Alpha", 0, .{ .case_sensitive = true });
+    while (search.isRunning()) _ = search.stepPage(doc);
+    try std.testing.expectEqual(@as(usize, 0), search.matches.items.len);
+    try search.start(doc.pageCount(), "alpha", 0, .{ .case_sensitive = true });
+    try std.testing.expectEqual(@as(usize, 3), search.pending.items.len);
+    while (search.isRunning()) _ = search.stepPage(doc);
+    try std.testing.expectEqual(@as(usize, 3), search.matches.items.len);
+}
+
+test "whole words, regexps and accents" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_search_regex_test.pdf";
+    // WinAnsi 0xE9 is "é"
+    try writeTextPdf(io, path, &.{ "alpha beta", "alphabet", "gamma a.pha", "caf\xe9 cafe" });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    var search = Search.init(alloc);
+    defer search.deinit();
+
+    const Case = struct { query: []const u8, options: Options, pages: []const usize };
+    const cases = [_]Case{
+        // "alpha" is a word on page 0, and only part of one on page 1
+        .{ .query = "alpha", .options = .{ .whole_words = true }, .pages = &.{0} },
+        .{ .query = "alp", .options = .{ .whole_words = true }, .pages = &.{} },
+        // Without a regexp, the dot is a dot
+        .{ .query = "a.pha", .options = .{ .whole_words = true }, .pages = &.{2} },
+        .{ .query = "a.pha", .options = .{ .regex = true }, .pages = &.{ 0, 1, 2 } },
+        .{ .query = "al?pha\\b", .options = .{ .regex = true }, .pages = &.{0} },
+        .{ .query = "a.pha|gam+a", .options = .{ .regex = true, .whole_words = true }, .pages = &.{ 0, 2, 2 } },
+        .{ .query = "ALPHABET", .options = .{ .ignore_accents = true }, .pages = &.{1} },
+        // Accents fold in regexps too, in classes as well
+        .{ .query = "caf\xc3\xa9", .options = .{}, .pages = &.{3} },
+        .{ .query = "cafe", .options = .{ .ignore_accents = true }, .pages = &.{ 3, 3 } },
+        .{ .query = "caf[e]\\b", .options = .{ .regex = true }, .pages = &.{3} },
+        .{ .query = "caf[e]\\b", .options = .{ .regex = true, .ignore_accents = true }, .pages = &.{ 3, 3 } },
+        .{ .query = "caf[\xc3\xa9]", .options = .{ .regex = true, .ignore_accents = true }, .pages = &.{ 3, 3 } },
+        // Case-insensitivity reaches character classes too
+        .{ .query = "[A]LPHA\\b", .options = .{ .regex = true }, .pages = &.{0} },
+        .{ .query = "[A]LPHA\\b", .options = .{ .regex = true, .case_sensitive = true }, .pages = &.{} },
+    };
+    for (cases) |case| {
+        search.next_pending = search.pending.items.len;
+        try search.start(doc.pageCount(), case.query, 0, case.options);
+        try std.testing.expect(doc.searchNeedleValid(search.needleText(), case.options));
+        while (search.isRunning()) _ = search.stepPage(doc);
+        var pages: [8]usize = undefined;
+        for (search.matches.items, 0..) |m, i| pages[i] = m.page_index;
+        std.testing.expectEqualSlices(usize, case.pages, pages[0..search.matches.items.len]) catch |err| {
+            std.debug.print("query {s} needle {s}\n", .{ case.query, search.needleText() });
+            return err;
+        };
+    }
+
+    try std.testing.expect(!doc.searchNeedleValid("al(", .{ .regex = true }));
+    try std.testing.expect(doc.searchNeedleValid("al(", .{}));
 }

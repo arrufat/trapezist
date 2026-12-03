@@ -443,6 +443,7 @@ pub const ViewerWindow = struct {
         };
         sidebar.search = &self.search;
         sidebar.on_search_result = &onSearchResultChosen;
+        sidebar.on_search_options = &onSearchOptionsChanged;
         self.layout.fit_width_padding = 0;
 
         // Wire button signals
@@ -1481,8 +1482,16 @@ pub const ViewerWindow = struct {
             return;
         }
 
-        self.search.start(doc.pageCount(), query_z, self.currentPage()) catch return self.clearSearch(true);
+        const options = self.sidebar.searchOptions();
+        self.search.start(doc.pageCount(), query_z, self.currentPage(), options) catch return self.clearSearch(true);
         self.sidebar.searchCleared();
+        // A regexp being typed, like "a(", doesn't compile yet
+        if (!doc.searchNeedleValid(self.search.needleText(), options)) {
+            self.clearSearch(true);
+            self.sidebar.setSearchStatus("Invalid pattern");
+            Canvas.queueDraw(self.canvas);
+            return;
+        }
         self.updateSearchLabel();
         Canvas.queueDraw(self.canvas);
         self.search_idle = c.g_idle_add(&onSearchIdle, self);
@@ -2535,6 +2544,11 @@ pub const ViewerWindow = struct {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         const txt_ptr = c.gtk_editable_get_text(cast(*c.GtkEditable, entry));
         self.performSearch(std.mem.span(txt_ptr));
+    }
+
+    fn onSearchOptionsChanged(userdata: ?*anyopaque) void {
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        self.performSearch(std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry))));
     }
 
     fn onSearchStop(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {

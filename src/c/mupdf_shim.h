@@ -167,13 +167,23 @@ typedef struct TpzSearchHitList {
     size_t count;
 } TpzSearchHitList;
 
+/* fz_search_options flags, mirrored for callers that don't include MuPDF */
+enum {
+    TPZ_SEARCH_IGNORE_CASE = 1,
+    TPZ_SEARCH_IGNORE_DIACRITICS = 2,
+    TPZ_SEARCH_REGEXP = 4,
+};
+
 int tpz_doc_search_page_hits(
     TpzContext *ctx,
     TpzDoc *doc,
     int page_num,
     const char *needle,
+    int options,        /* TPZ_SEARCH_* flags */
     TpzSearchHitList *out
 );
+/* 1 if `needle` compiles under `options` (a regexp may not), else 0 */
+int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options);
 void tpz_search_hits_free(TpzSearchHitList *list);
 
 /* Text selection & extraction (PDF points; caches stext page for fast dragging) */
