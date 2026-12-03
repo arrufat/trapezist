@@ -186,7 +186,7 @@ void tpz_annot_bar_set_dirty(TpzAnnotBar *bar, int dirty);
 void tpz_annot_bar_set_undo_redo(TpzAnnotBar *bar, int can_undo, int can_redo);
 void tpz_annot_bar_free(TpzAnnotBar *bar);
 
-/* Inline FreeText / AcroForm Text Editor Popover */
+/* AcroForm text field editor popover */
 void tpz_show_text_annot_popover(
     void *canvas_widget,
     double x,
@@ -194,7 +194,6 @@ void tpz_show_text_annot_popover(
     const char *title,
     const char *initial_text,
     void (*on_apply)(void *userdata, const char *text),
-    void (*on_delete)(void *userdata),
     void *userdata
 );
 

@@ -133,6 +133,10 @@ pub const Document = struct {
     dl_built: Io.Condition = .init,
     /// Bumped by every invalidation, so a build that started before one is not cached
     dl_epoch: u64 = 0,
+    /// Annotation left out of rendering while it is edited in place (guarded by dl_mutex)
+    hidden_annot: ?AnnotRef = null,
+
+    pub const AnnotRef = struct { page_index: usize, obj_num: i32 };
 
     pub const OpenError = error{
         ContextInitFailed,
@@ -449,6 +453,20 @@ pub const Document = struct {
                 break;
             }
         }
+    }
+
+    /// Leave `annot` (or nothing, if null) out of rendering. Re-render the affected pages
+    /// afterwards.
+    pub fn setHiddenAnnot(self: *Document, annot: ?AnnotRef) void {
+        const old = blk: {
+            self.dl_mutex.lockUncancelable(self.io);
+            defer self.dl_mutex.unlock(self.io);
+            const old = self.hidden_annot;
+            self.hidden_annot = annot;
+            break :blk old;
+        };
+        if (old) |o| self.invalidatePage(o.page_index);
+        if (annot) |a| self.invalidatePage(a.page_index);
     }
 
     /// Evict all cached display lists (e.g. after document-level undo/redo).
@@ -792,10 +810,11 @@ pub const Document = struct {
         }
         const claimed = if (self.dl_building.append(self.allocator, page_index)) true else |_| false;
         const epoch = self.dl_epoch;
+        const hidden_obj: c_int = if (self.hidden_annot) |h| (if (h.page_index == page_index) h.obj_num else 0) else 0;
         self.dl_mutex.unlock(self.io);
 
         // 2. Build display list from document (mupdf_shim locks doc_mutex internally)
-        const created = mc.tpz_doc_new_display_list(worker_ctx, self.doc, @intCast(page_index), null, 0);
+        const created = mc.tpz_doc_new_display_list(worker_ctx, self.doc, @intCast(page_index), hidden_obj, null, 0);
 
         // 3. Publish: cache one ref (unless the page was invalidated meanwhile) and wake waiters
         self.dl_mutex.lockUncancelable(self.io);

@@ -22,12 +22,16 @@ pub const Target = struct {
     font_name: [16]u8,
     font_size: f32,
     color: [3]f32,
+    /// The FreeText annotation being edited, or 0 for a new one
+    obj_num: i32 = 0,
 };
 
 pub const Committed = struct {
     target: Target,
     /// Allocated with the allocator given to `finish`
     text: [:0]u8,
+    /// Whether the text differs from what the editor started with
+    modified: bool,
     /// Size of the typed text, in page points
     width_pt: f32,
     height_pt: f32,
@@ -43,6 +47,10 @@ pub const Committed = struct {
             .x1 = @min(page_size.width, t.x_pt + self.width_pt + t.font_size * 0.5),
             .y1 = @min(page_size.height, t.y_pt + h + t.font_size * 0.2),
         };
+    }
+
+    pub fn isBlank(self: Committed) bool {
+        return std.mem.trim(u8, self.text, " \t\r\n").len == 0;
     }
 };
 
@@ -93,13 +101,14 @@ pub const InlineTextEditor = struct {
         return self.view != null;
     }
 
-    /// Show an empty editor for `target`, drawn in `display_rgb`. The canvas calls `place`
-    /// on every allocation, scroll and redraw, which must answer with `allocate` or `hide`.
-    /// Esc and Ctrl+Enter call `on_finish(owner)`.
+    /// Show an editor holding `initial_text` for `target`, drawn in `display_rgb`. The
+    /// canvas calls `place` on every allocation, scroll and redraw, which must answer with
+    /// `allocate` or `hide`. Esc and Ctrl+Enter call `on_finish(owner)`.
     pub fn begin(
         self: *InlineTextEditor,
         canvas: *c.GtkWidget,
         target: Target,
+        initial_text: []const u8,
         display_rgb: [3]f32,
         place: c.TpzOverlayPlaceFn,
         on_finish: *const fn (?*anyopaque) void,
@@ -116,14 +125,20 @@ pub const InlineTextEditor = struct {
         c.gtk_text_view_set_right_margin(tv, 0);
         c.gtk_text_view_set_top_margin(tv, 0);
         c.gtk_text_view_set_bottom_margin(tv, 0);
-        c.gtk_widget_set_tooltip_text(view, "Esc or Ctrl+Enter to finish, or click elsewhere");
+
+        const buffer = c.gtk_text_view_get_buffer(tv);
+        c.gtk_text_buffer_set_text(buffer, initial_text.ptr, @intCast(initial_text.len));
+        c.gtk_text_buffer_set_modified(buffer, 0);
+        var end: c.GtkTextIter = undefined;
+        c.gtk_text_buffer_get_end_iter(buffer, &end);
+        c.gtk_text_buffer_place_cursor(buffer, &end);
 
         const keys = c.gtk_event_controller_key_new().?;
         c.gtk_event_controller_set_propagation_phase(keys, c.GTK_PHASE_CAPTURE);
         ui.connect(keys, "key-pressed", &onKeyPressed, self);
         c.gtk_widget_add_controller(view, keys);
         // The view does not ask for more room as it fills up: re-place it on every edit
-        ui.connect(c.gtk_text_view_get_buffer(tv), "changed", &onBufferChanged, self);
+        ui.connect(buffer, "changed", &onBufferChanged, self);
 
         const css = c.gtk_css_provider_new().?;
         c.gtk_style_context_add_provider_for_display(
@@ -148,22 +163,25 @@ pub const InlineTextEditor = struct {
         _ = c.gtk_widget_grab_focus(view);
     }
 
-    /// Put the text's top-left corner at widget position (x, y), with the font at `font_px`.
-    pub fn allocate(self: *InlineTextEditor, x: f64, y: f64, font_px: f64) void {
+    /// Put the text's top-left corner at widget position (x, y), with the font at `font_px`
+    /// and the text turned clockwise by `rotation_deg` along with the page.
+    pub fn allocate(self: *InlineTextEditor, x: f64, y: f64, font_px: f64, rotation_deg: i32) void {
         const view = self.view orelse return;
         if (font_px <= 0.0) return self.hide();
         c.gtk_widget_set_child_visible(view, 1);
         if (@abs(font_px - self.font_px) > 0.001) self.applyStyle(font_px);
 
         const size = self.textSize();
-        var alloc: c.GtkAllocation = .{
-            .x = @intFromFloat(@round(x)),
-            .y = @intFromFloat(@round(y + font_px * BASELINE_EM - self.ascent_px)),
-            // Room for the caret, and a visible box while empty
-            .width = @intFromFloat(@ceil(@max(size.w + 2.0, font_px * 0.5))),
-            .height = @intFromFloat(@ceil(size.h)),
-        };
-        c.gtk_widget_size_allocate(view, &alloc, -1);
+        // Room for the caret, and a visible box while empty
+        const width: c_int = @intFromFloat(@ceil(@max(size.w + 2.0, font_px * 0.5)));
+        const height: c_int = @intFromFloat(@ceil(size.h));
+        // Lines are drawn from the top of the view, so shift it up or down to put the first
+        // baseline where MuPDF will
+        const baseline_shift: f32 = @floatCast(font_px * BASELINE_EM - self.ascent_px);
+        var t = c.gsk_transform_translate(null, &c.graphene_point_t{ .x = @floatCast(x), .y = @floatCast(y) });
+        t = c.gsk_transform_rotate(t, @floatFromInt(rotation_deg));
+        t = c.gsk_transform_translate(t, &c.graphene_point_t{ .x = 0.0, .y = baseline_shift });
+        c.gtk_widget_allocate(view, width, height, -1, t);
     }
 
     pub fn hide(self: *InlineTextEditor) void {
@@ -182,7 +200,7 @@ pub const InlineTextEditor = struct {
             y >= b.origin.y - m and y <= b.origin.y + b.size.height + m;
     }
 
-    /// Close the editor and return what was typed, or null if nothing was.
+    /// Close the editor and return its text (null if it was not open, or out of memory).
     pub fn finish(self: *InlineTextEditor, allocator: Allocator) ?Committed {
         const view = self.view orelse return null;
         const buf = c.gtk_text_view_get_buffer(ui.cast(*c.GtkTextView, view));
@@ -198,13 +216,13 @@ pub const InlineTextEditor = struct {
         const width_pt = @as(f32, @floatCast(size.w)) * pt_per_px;
         const height_pt = @as(f32, @floatCast(size.h)) * pt_per_px;
         const target = self.target;
+        const modified = c.gtk_text_buffer_get_modified(buf) != 0;
         self.cancel(true);
 
-        const text = std.mem.span(raw);
-        if (std.mem.trim(u8, text, " \t\r\n").len == 0) return null;
         return .{
             .target = target,
-            .text = allocator.dupeSentinel(u8, text, 0) catch return null,
+            .text = allocator.dupeSentinel(u8, std.mem.span(raw), 0) catch return null,
+            .modified = modified,
             .width_pt = width_pt,
             .height_pt = height_pt,
         };

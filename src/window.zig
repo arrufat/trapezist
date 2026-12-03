@@ -69,12 +69,6 @@ const AnnotTool = enum(u8) {
     ink = 3,
 };
 
-const TextEditKind = enum {
-    new_freetext,
-    existing_freetext,
-    text_widget,
-};
-
 const AnnotDrag = struct {
     page_index: usize,
     obj_num: i32,
@@ -84,16 +78,6 @@ const AnnotDrag = struct {
     dy_pt: f32 = 0.0,
     /// Set once the pointer moved past the drag threshold
     active: bool = false,
-};
-
-const PendingTextEdit = struct {
-    kind: TextEditKind,
-    page_index: usize,
-    obj_num: i32,
-    rect: SelectionRect,
-    font_name: [16]u8,
-    font_size: f32,
-    color: [3]f32,
 };
 
 pub const ViewerWindow = struct {
@@ -152,7 +136,8 @@ pub const ViewerWindow = struct {
     dirty: bool = false,
     force_close: bool = false,
     updating_annot_toggle: bool = false,
-    pending_text_edit: ?PendingTextEdit = null,
+    /// Form text field whose popover editor is open
+    pending_field_edit: ?Document.AnnotRef = null,
     /// Text being typed directly on the page with the Text tool
     inline_text: inline_text.InlineTextEditor = .{},
 
@@ -574,7 +559,7 @@ pub const ViewerWindow = struct {
             self.context_link_uri = null;
         }
         self.context_annot = null;
-        self.pending_text_edit = null;
+        self.pending_field_edit = null;
         self.inline_text.cancel(update_ui);
         self.ink.clear();
         self.annot_drag = null;
@@ -1004,35 +989,6 @@ pub const ViewerWindow = struct {
         self.onPageEdited(page);
     }
 
-    fn computeFreeTextRect(self: *ViewerWindow, page_index: usize, origin_x: f32, origin_y: f32, text: []const u8, font_size: f32) SelectionRect {
-        var max_cols: usize = 4;
-        var lines: usize = 1;
-        var cur_cols: usize = 0;
-        for (text) |ch| {
-            if (ch == '\n') {
-                if (cur_cols > max_cols) max_cols = cur_cols;
-                cur_cols = 0;
-                lines += 1;
-            } else {
-                cur_cols += 1;
-            }
-        }
-        if (cur_cols > max_cols) max_cols = cur_cols;
-
-        const page_sz = if (page_index < self.layout.page_sizes_pt.len)
-            self.layout.page_sizes_pt[page_index]
-        else
-            Layout.PageSizePt{ .width = 612.0, .height = 792.0 };
-
-        const est_w: f32 = @max(60.0, @as(f32, @floatFromInt(max_cols)) * font_size * 0.62 + 16.0);
-        const est_h: f32 = @max(font_size * 1.6, @as(f32, @floatFromInt(lines)) * font_size * 1.38 + 10.0);
-        const x0 = std.math.clamp(origin_x, 4.0, @max(4.0, page_sz.width - 24.0));
-        const y0 = std.math.clamp(origin_y, 4.0, @max(4.0, page_sz.height - 20.0));
-        const x1 = @min(page_sz.width - 4.0, x0 + est_w);
-        const y1 = @min(page_sz.height - 4.0, y0 + est_h);
-        return .{ .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1 };
-    }
-
     fn saveCurrentFile(self: *ViewerWindow) void {
         self.finishInlineText();
         self.commitInkSession();
@@ -1316,9 +1272,10 @@ pub const ViewerWindow = struct {
                 c.tpz_canvas_queue_draw(self.canvas);
             },
             .edit_annot => if (self.context_annot) |ca| {
-                self.openEditFreeTextByObj(ca.page_index, ca.obj_num, self.pointer_x, self.pointer_y);
+                self.openEditFreeTextByObj(ca.page_index, ca.obj_num);
             },
             .delete_annot => {
+                self.finishInlineText();
                 const ca = self.context_annot orelse return;
                 const doc = self.doc orelse return;
                 var err_buf: [256]u8 = @splat(0);
@@ -1692,18 +1649,22 @@ pub const ViewerWindow = struct {
         self.ink_stroke_width = width_pt;
     }
 
-    fn beginInlineText(self: *ViewerWindow, page_index: usize, x_pt: f32, y_pt: f32) void {
+    /// Type on the page: new text at `target`, or the FreeText annotation `target.obj_num`,
+    /// which is hidden from the page meanwhile so its text does not show twice.
+    fn beginInlineText(self: *ViewerWindow, target: inline_text.Target, initial_text: []const u8) void {
+        // The text may live in the page's annotation cache, which the steps below invalidate
+        const text = self.allocator.dupe(u8, initial_text) catch return;
+        defer self.allocator.free(text);
+        self.finishInlineText();
+        const doc = self.doc orelse return;
+        if (target.obj_num != 0) {
+            doc.setHiddenAnnot(.{ .page_index = target.page_index, .obj_num = target.obj_num });
+            self.invalidateAndRerenderPage(target.page_index);
+        }
         // Show the text in the colour the page will draw it in
-        var rgb = self.freetext_color;
-        if (self.dark_mode) c.tpz_dark_recolor_rgb(&self.freetext_color, &rgb);
-        self.inline_text.begin(self.canvas, .{
-            .page_index = page_index,
-            .x_pt = x_pt,
-            .y_pt = y_pt,
-            .font_name = self.freetext_font_name,
-            .font_size = self.freetext_font_size,
-            .color = self.freetext_color,
-        }, rgb, &onPlaceInlineText, &onInlineTextDone, self);
+        var rgb = target.color;
+        if (self.dark_mode) c.tpz_dark_recolor_rgb(&target.color, &rgb);
+        self.inline_text.begin(self.canvas, target, text, rgb, &onPlaceInlineText, &onInlineTextDone, self);
     }
 
     fn onPlaceInlineText(userdata: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
@@ -1718,6 +1679,7 @@ pub const ViewerWindow = struct {
             page.x - scroll.x + @as(f64, v.x) * px_per_pt,
             page.y - scroll.y + @as(f64, v.y) * px_per_pt,
             @as(f64, t.font_size) * px_per_pt,
+            self.layout.rotation_deg,
         );
     }
 
@@ -1726,125 +1688,82 @@ pub const ViewerWindow = struct {
         self.finishInlineText();
     }
 
-    /// Turn the text typed on the page, if any, into a FreeText annotation.
+    /// Apply the text typed on the page: add, update or (when emptied) delete the FreeText
+    /// annotation.
     fn finishInlineText(self: *ViewerWindow) void {
         const done = self.inline_text.finish(self.allocator) orelse return;
         defer self.allocator.free(done.text);
         const doc = self.doc orelse return;
         const t = done.target;
+        const editing = t.obj_num != 0;
+        if (editing) doc.setHiddenAnnot(null);
         if (t.page_index >= self.layout.page_sizes_pt.len) return;
 
+        if (editing and !done.modified) {
+            self.invalidateAndRerenderPage(t.page_index);
+            return;
+        }
+        if (!editing and done.isBlank()) return;
+
+        // An empty name makes the C side fall back to "Helv"
         const font_len = std.mem.indexOfScalar(u8, &t.font_name, 0) orelse 0;
         const font_z: [:0]const u8 = t.font_name[0..font_len :0];
         const rect = done.annotRect(self.layout.page_sizes_pt[t.page_index]);
         var err_buf: [256]u8 = @splat(0);
-        _ = doc.addFreeText(t.page_index, rect, done.text, font_z, t.font_size, t.color, &err_buf) catch {
-            self.showErrorToast(&err_buf, "Failed to add text annotation");
+        const result = if (!editing)
+            if (doc.addFreeText(t.page_index, rect, done.text, font_z, t.font_size, t.color, &err_buf)) |_| {} else |e| e
+        else if (done.isBlank())
+            doc.deleteAnnot(t.page_index, t.obj_num, &err_buf)
+        else
+            doc.updateFreeText(t.page_index, t.obj_num, rect, done.text, font_z, t.font_size, t.color, &err_buf);
+        _ = result catch {
+            self.showErrorToast(&err_buf, "Failed to save text annotation");
+            self.invalidateAndRerenderPage(t.page_index);
             return;
         };
         self.onPageEdited(t.page_index);
     }
 
-    fn beginTextEdit(
-        self: *ViewerWindow,
-        edit: PendingTextEdit,
-        vx: f64,
-        vy: f64,
-        title: [*:0]const u8,
-        initial_text: [*:0]const u8,
-        allow_delete: bool,
-    ) void {
-        self.pending_text_edit = edit;
-        c.tpz_show_text_annot_popover(
-            self.canvas,
-            vx,
-            vy,
-            title,
-            initial_text,
-            &onTextAnnotApply,
-            if (allow_delete) &onTextAnnotDelete else null,
-            self,
-        );
+    fn beginFieldEdit(self: *ViewerWindow, field: Document.AnnotRef, vx: f64, vy: f64, initial_text: [*:0]const u8) void {
+        self.pending_field_edit = field;
+        c.tpz_show_text_annot_popover(self.canvas, vx, vy, "Edit Form Field", initial_text, &onFieldEditApply, self);
     }
 
-    fn openEditFreeTextByObj(self: *ViewerWindow, page_index: usize, obj_num: i32, vx: f64, vy: f64) void {
+    fn onFieldEditApply(userdata: ?*anyopaque, text_ptr: [*c]const u8) callconv(.c) void {
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        const field = self.pending_field_edit orelse return;
+        self.pending_field_edit = null;
+        const doc = self.doc orelse return;
+
+        const text: [:0]const u8 = if (text_ptr != null) std.mem.span(text_ptr) else "";
+        var err_buf: [256]u8 = @splat(0);
+        doc.setTextWidgetValue(field.page_index, field.obj_num, text, &err_buf) catch {
+            self.showErrorToast(&err_buf, "Failed to update form field");
+            return;
+        };
+        self.onPageEdited(field.page_index);
+    }
+
+    fn openEditFreeTextByObj(self: *ViewerWindow, page_index: usize, obj_num: i32) void {
         const doc = self.doc orelse return;
         for (doc.getPageAnnots(page_index)) |a| {
             if (a.obj_num == obj_num and a.annot_type == .free_text) {
-                self.beginFreeTextEdit(page_index, a, vx, vy);
+                self.beginFreeTextEdit(page_index, a);
                 return;
             }
         }
     }
 
-    fn beginFreeTextEdit(self: *ViewerWindow, page_index: usize, a: PageAnnot, vx: f64, vy: f64) void {
-        self.beginTextEdit(.{
-            .kind = .existing_freetext,
+    fn beginFreeTextEdit(self: *ViewerWindow, page_index: usize, a: PageAnnot) void {
+        self.beginInlineText(.{
             .page_index = page_index,
-            .obj_num = a.obj_num,
-            .rect = a.rect,
+            .x_pt = a.rect.x0,
+            .y_pt = a.rect.y0,
             .font_name = a.font_name,
             .font_size = a.font_size,
             .color = a.color,
-        }, vx, vy, "Edit Text", if (a.contents) |s| s.ptr else "", true);
-    }
-
-    fn onTextAnnotApply(userdata: ?*anyopaque, text_ptr: [*c]const u8) callconv(.c) void {
-        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-        const edit = self.pending_text_edit orelse return;
-        self.pending_text_edit = null;
-        const doc = self.doc orelse return;
-
-        const text_slice: [:0]const u8 = if (text_ptr != null) std.mem.span(text_ptr) else "";
-        const trimmed = std.mem.trim(u8, text_slice, " \t\r\n");
-        var err_buf: [256]u8 = @splat(0);
-
-        // An empty name makes the C side fall back to "Helv"
-        const font_len = std.mem.indexOfScalar(u8, &edit.font_name, 0) orelse 0;
-        const font_z: [:0]const u8 = edit.font_name[0..font_len :0];
-
-        switch (edit.kind) {
-            .new_freetext => {
-                if (trimmed.len == 0) return;
-                const rect = self.computeFreeTextRect(edit.page_index, edit.rect.x0, edit.rect.y0, text_slice, edit.font_size);
-                _ = doc.addFreeText(edit.page_index, rect, text_slice, font_z, edit.font_size, edit.color, &err_buf) catch {
-                    self.showErrorToast(&err_buf, "Failed to add text annotation");
-                    return;
-                };
-            },
-            .existing_freetext => {
-                if (trimmed.len == 0) {
-                    doc.deleteAnnot(edit.page_index, edit.obj_num, &err_buf) catch return;
-                } else {
-                    const rect = self.computeFreeTextRect(edit.page_index, edit.rect.x0, edit.rect.y0, text_slice, edit.font_size);
-                    doc.updateFreeText(edit.page_index, edit.obj_num, rect, text_slice, font_z, edit.font_size, edit.color, &err_buf) catch {
-                        self.showErrorToast(&err_buf, "Failed to update text annotation");
-                        return;
-                    };
-                }
-            },
-            .text_widget => {
-                doc.setTextWidgetValue(edit.page_index, edit.obj_num, text_slice, &err_buf) catch {
-                    self.showErrorToast(&err_buf, "Failed to update form field");
-                    return;
-                };
-            },
-        }
-        self.onPageEdited(edit.page_index);
-    }
-
-    fn onTextAnnotDelete(userdata: ?*anyopaque) callconv(.c) void {
-        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-        const edit = self.pending_text_edit orelse return;
-        self.pending_text_edit = null;
-        const doc = self.doc orelse return;
-
-        var err_buf: [256]u8 = @splat(0);
-        doc.deleteAnnot(edit.page_index, edit.obj_num, &err_buf) catch {
-            self.showErrorToast(&err_buf, "Failed to delete annotation");
-            return;
-        };
-        self.onPageEdited(edit.page_index);
+            .obj_num = a.obj_num,
+        }, if (a.contents) |s| s else "");
     }
 
     fn onSaveAsDialogChosen(userdata: ?*anyopaque, path_ptr: [*c]const u8) callconv(.c) void {
@@ -2121,20 +2040,14 @@ pub const ViewerWindow = struct {
                 return;
             }
             const hit = self.hitTestViewport(x, y) orelse return;
-            // Typed straight onto the page, unless the view is rotated
-            if (self.layout.rotation_deg == 0) {
-                self.beginInlineText(hit.page_index, hit.x_pt, hit.y_pt);
-                return;
-            }
-            self.beginTextEdit(.{
-                .kind = .new_freetext,
+            self.beginInlineText(.{
                 .page_index = hit.page_index,
-                .obj_num = 0,
-                .rect = .{ .x0 = hit.x_pt, .y0 = hit.y_pt, .x1 = hit.x_pt + 160.0, .y1 = hit.y_pt + 28.0 },
+                .x_pt = hit.x_pt,
+                .y_pt = hit.y_pt,
                 .font_name = self.freetext_font_name,
                 .font_size = self.freetext_font_size,
                 .color = self.freetext_color,
-            }, x, y, "Add Text", "", false);
+            }, "");
             return;
         }
 
@@ -2155,21 +2068,18 @@ pub const ViewerWindow = struct {
                         return;
                     },
                     .text => {
-                        self.beginTextEdit(.{
-                            .kind = .text_widget,
-                            .page_index = hit_a.page_index,
-                            .obj_num = hit_a.annot.obj_num,
-                            .rect = hit_a.annot.rect,
-                            .font_name = self.freetext_font_name,
-                            .font_size = 12.0,
-                            .color = .{ 0.0, 0.0, 0.0 },
-                        }, x, y, "Edit Form Field", if (hit_a.annot.contents) |s| s.ptr else "", false);
+                        self.beginFieldEdit(
+                            .{ .page_index = hit_a.page_index, .obj_num = hit_a.annot.obj_num },
+                            x,
+                            y,
+                            if (hit_a.annot.contents) |s| s.ptr else "",
+                        );
                         return;
                     },
                     else => {},
                 }
             } else if (hit_a.annot.annot_type == .free_text and n_press == 2) {
-                self.beginFreeTextEdit(hit_a.page_index, hit_a.annot, x, y);
+                self.beginFreeTextEdit(hit_a.page_index, hit_a.annot);
                 return;
             }
         }

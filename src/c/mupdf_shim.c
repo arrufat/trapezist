@@ -254,10 +254,41 @@ int tpz_doc_load_page_sizes(
     return status;
 }
 
+/* Record a PDF page like fz_run_page does (contents, annotations, form widgets), leaving
+ * out the annotation whose object number is `hidden_obj_num` */
+static fz_display_list *new_display_list_without_annot(fz_context *fz, fz_document *doc, int page_num, int hidden_obj_num) {
+    fz_page *page = fz_load_page(fz, doc, page_num);
+    fz_display_list *dl = NULL;
+    fz_device *dev = NULL;
+    fz_var(dl);
+    fz_var(dev);
+    fz_try(fz) {
+        dl = fz_new_display_list(fz, fz_bound_page(fz, page));
+        dev = fz_new_list_device(fz, dl);
+        fz_run_page_contents(fz, page, dev, fz_identity, NULL);
+        pdf_page *ppage = pdf_page_from_fz_page(fz, page);
+        for (pdf_annot *a = ppage ? pdf_first_annot(fz, ppage) : NULL; a; a = pdf_next_annot(fz, a)) {
+            if (pdf_to_num(fz, pdf_annot_obj(fz, a)) != hidden_obj_num) {
+                pdf_run_annot(fz, a, dev, fz_identity, NULL);
+            }
+        }
+        if (ppage) pdf_run_page_widgets(fz, ppage, dev, fz_identity, NULL);
+        fz_close_device(fz, dev);
+    } fz_always(fz) {
+        fz_drop_device(fz, dev);
+        fz_drop_page(fz, page);
+    } fz_catch(fz) {
+        fz_drop_display_list(fz, dl);
+        fz_rethrow(fz);
+    }
+    return dl;
+}
+
 TpzDisplayList *tpz_doc_new_display_list(
     TpzContext *ctx,
     TpzDoc *doc,
     int page_num,
+    int hidden_obj_num,
     char *err_buf,
     size_t err_len
 ) {
@@ -275,7 +306,11 @@ TpzDisplayList *tpz_doc_new_display_list(
 
     fz_var(dl);
     fz_try(ctx->fz) {
-        dl = fz_new_display_list_from_page_number(ctx->fz, doc->doc, page_num);
+        if (hidden_obj_num > 0) {
+            dl = new_display_list_without_annot(ctx->fz, doc->doc, page_num, hidden_obj_num);
+        } else {
+            dl = fz_new_display_list_from_page_number(ctx->fz, doc->doc, page_num);
+        }
     } fz_catch(ctx->fz) {
         write_err(err_buf, err_len, fz_caught_message(ctx->fz));
         dl = NULL;
@@ -476,7 +511,7 @@ int tpz_doc_render_page_bgra(
     char *err_buf,
     size_t err_len
 ) {
-    TpzDisplayList *dl = tpz_doc_new_display_list(ctx, doc, page_num, err_buf, err_len);
+    TpzDisplayList *dl = tpz_doc_new_display_list(ctx, doc, page_num, 0, err_buf, err_len);
     if (!dl) return -1;
     int status = render_display_list_impl(ctx, dl, scale, rotation_deg, 0, 1, NULL, out_pix, err_buf, err_len);
     fz_drop_display_list(ctx->fz, dl);

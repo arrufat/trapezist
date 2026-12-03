@@ -1117,7 +1117,7 @@ TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *user
     const char *tips[4] = {
         "Select — select text, click links, or edit annotations",
         "Highlight — drag over text to highlight",
-        "Text — click anywhere to add text",
+        "Text — click to type on the page; Esc or click elsewhere to finish",
         "Draw — freehand draw or sign (nearby strokes auto-group)"
     };
     for (int i = 0; i < 4; i++) {
@@ -1249,13 +1249,12 @@ void tpz_annot_bar_free(TpzAnnotBar *bar) {
     free(bar);
 }
 
-/* ---- Inline FreeText / AcroForm Text Editor Popover ---- */
+/* ---- AcroForm Text Field Editor Popover ---- */
 
 typedef struct TextAnnotPopoverData {
     GtkWidget *popover;
     GtkTextBuffer *buffer;
     void (*on_apply)(void *, const char *);
-    void (*on_delete)(void *);
     void *userdata;
     int handled;
 } TextAnnotPopoverData;
@@ -1285,17 +1284,6 @@ static void on_text_annot_cancel_clicked(GtkButton *btn, gpointer user_data) {
         d->handled = 1;
         gtk_popover_popdown(GTK_POPOVER(d->popover));
     }
-}
-
-static void on_text_annot_delete_clicked(GtkButton *btn, gpointer user_data) {
-    (void)btn;
-    TextAnnotPopoverData *d = (TextAnnotPopoverData *)user_data;
-    if (!d || d->handled) return;
-    d->handled = 1;
-    if (d->on_delete) {
-        d->on_delete(d->userdata);
-    }
-    gtk_popover_popdown(GTK_POPOVER(d->popover));
 }
 
 static gboolean on_text_annot_key_pressed(
@@ -1333,7 +1321,6 @@ void tpz_show_text_annot_popover(
     const char *title,
     const char *initial_text,
     void (*on_apply)(void *userdata, const char *text),
-    void (*on_delete)(void *userdata),
     void *userdata
 ) {
     if (!canvas_widget) return;
@@ -1341,7 +1328,6 @@ void tpz_show_text_annot_popover(
     TextAnnotPopoverData *d = (TextAnnotPopoverData *)calloc(1, sizeof(TextAnnotPopoverData));
     if (!d) return;
     d->on_apply = on_apply;
-    d->on_delete = on_delete;
     d->userdata = userdata;
 
     GtkWidget *popover = gtk_popover_new();
@@ -1388,13 +1374,6 @@ void tpz_show_text_annot_popover(
     gtk_widget_add_controller(tv, key_ctrl);
 
     GtkWidget *btn_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    if (on_delete) {
-        GtkWidget *del_btn = gtk_button_new_with_label("Delete");
-        gtk_widget_add_css_class(del_btn, "destructive-action");
-        g_signal_connect(del_btn, "clicked", G_CALLBACK(on_text_annot_delete_clicked), d);
-        gtk_box_append(GTK_BOX(btn_row), del_btn);
-    }
-
     GtkWidget *spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_hexpand(spacer, TRUE);
     gtk_box_append(GTK_BOX(btn_row), spacer);
