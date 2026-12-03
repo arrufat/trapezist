@@ -60,6 +60,49 @@ pub const SelectionRect = struct {
     y1: f32,
 };
 
+pub const AnnotType = enum {
+    other,
+    highlight,
+    free_text,
+    ink,
+    widget,
+};
+
+pub const WidgetType = enum {
+    none,
+    text,
+    checkbox,
+    radiobutton,
+    other,
+};
+
+pub const PageAnnot = struct {
+    obj_num: i32,
+    annot_type: AnnotType,
+    widget_type: WidgetType,
+    is_readonly: bool,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    color: [3]f32,
+    opacity: f32,
+    border_width: f32,
+    font_size: f32,
+    contents: ?[:0]u8,
+
+    pub fn contains(self: PageAnnot, x_pt: f32, y_pt: f32, pad: f32) bool {
+        return x_pt >= self.x0 - pad and x_pt <= self.x1 + pad and y_pt >= self.y0 - pad and y_pt <= self.y1 + pad;
+    }
+};
+
+pub fn freePageAnnots(allocator: Allocator, annots: []PageAnnot) void {
+    for (annots) |a| {
+        if (a.contents) |s| allocator.free(s);
+    }
+    if (annots.len > 0) allocator.free(annots);
+}
+
 const DisplayListEntry = struct {
     page_index: usize,
     dl: *mc.ZpdfDisplayList,
@@ -373,6 +416,311 @@ pub const Document = struct {
         return self.page_sizes.len;
     }
 
+    pub fn isPdf(self: *Document) bool {
+        return mc.zpdf_doc_is_pdf(self.root_ctx, self.doc) != 0;
+    }
+
+    pub fn hasUnsavedChanges(self: *Document) bool {
+        return mc.zpdf_doc_has_unsaved_changes(self.root_ctx, self.doc) != 0;
+    }
+
+    pub fn canSaveIncrementally(self: *Document) bool {
+        return mc.zpdf_doc_can_save_incrementally(self.root_ctx, self.doc) != 0;
+    }
+
+    /// Evict cached display list for `page_index` so subsequent renders pick up modified annotations.
+    pub fn invalidatePage(self: *Document, page_index: usize) void {
+        self.dl_mutex.lockUncancelable(self.io);
+        defer self.dl_mutex.unlock(self.io);
+
+        var i: usize = 0;
+        while (i < self.dl_cache.items.len) {
+            if (self.dl_cache.items[i].page_index == page_index) {
+                const removed = self.dl_cache.swapRemove(i);
+                mc.zpdf_display_list_drop(self.root_ctx, removed.dl);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// Enumerate annotations and AcroForm widgets on `page_index`.
+    /// Caller owns the returned slice and must free it with `freePageAnnots`.
+    pub fn listPageAnnots(self: *Document, allocator: Allocator, page_index: usize) ![]PageAnnot {
+        var c_list: mc.ZpdfAnnotList = .{};
+        if (mc.zpdf_doc_list_page_annots(self.root_ctx, self.doc, @intCast(page_index), &c_list) != 0) {
+            return &.{};
+        }
+        defer mc.zpdf_annots_free(&c_list);
+
+        if (c_list.count == 0 or c_list.items == null) return &.{};
+
+        var items: std.ArrayList(PageAnnot) = .empty;
+        errdefer {
+            for (items.items) |it| {
+                if (it.contents) |s| allocator.free(s);
+            }
+            items.deinit(allocator);
+        }
+
+        for (0..c_list.count) |i| {
+            const raw = c_list.items[i];
+            const atype: AnnotType = switch (raw.type) {
+                mc.ZPDF_ANNOT_HIGHLIGHT => .highlight,
+                mc.ZPDF_ANNOT_FREE_TEXT => .free_text,
+                mc.ZPDF_ANNOT_INK => .ink,
+                mc.ZPDF_ANNOT_WIDGET => .widget,
+                else => .other,
+            };
+            const wtype: WidgetType = switch (raw.widget_type) {
+                mc.ZPDF_WIDGET_TEXT => .text,
+                mc.ZPDF_WIDGET_CHECKBOX => .checkbox,
+                mc.ZPDF_WIDGET_RADIOBUTTON => .radiobutton,
+                mc.ZPDF_WIDGET_OTHER => .other,
+                else => .none,
+            };
+            var contents: ?[:0]u8 = null;
+            if (raw.contents != null) {
+                const span = std.mem.span(raw.contents);
+                const dup = try allocator.allocSentinel(u8, span.len, 0);
+                @memcpy(dup, span);
+                contents = dup;
+            }
+            try items.append(allocator, .{
+                .obj_num = raw.obj_num,
+                .annot_type = atype,
+                .widget_type = wtype,
+                .is_readonly = raw.is_readonly != 0,
+                .x0 = raw.rect.x0,
+                .y0 = raw.rect.y0,
+                .x1 = raw.rect.x1,
+                .y1 = raw.rect.y1,
+                .color = raw.color,
+                .opacity = raw.opacity,
+                .border_width = raw.border_width,
+                .font_size = raw.font_size,
+                .contents = contents,
+            });
+        }
+        return items.toOwnedSlice(allocator);
+    }
+
+    pub fn addHighlight(
+        self: *Document,
+        page_index: usize,
+        rects: []const SelectionRect,
+        rgb: [3]f32,
+        opacity: f32,
+        err_buf: []u8,
+    ) !i32 {
+        if (rects.len == 0) return error.InvalidArgument;
+        const c_rects = try self.allocator.alloc(mc.ZpdfRect, rects.len);
+        defer self.allocator.free(c_rects);
+        for (rects, 0..) |r, i| {
+            c_rects[i] = .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
+        }
+        var obj_num: c_int = 0;
+        const rc = mc.zpdf_doc_add_highlight(
+            self.root_ctx,
+            self.doc,
+            @intCast(page_index),
+            c_rects.ptr,
+            c_rects.len,
+            &rgb,
+            opacity,
+            &obj_num,
+            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            err_buf.len,
+        );
+        if (rc != 0) return error.AnnotFailed;
+        self.invalidatePage(page_index);
+        return obj_num;
+    }
+
+    pub fn addFreeText(
+        self: *Document,
+        page_index: usize,
+        rect: SelectionRect,
+        text_z: [:0]const u8,
+        font_size: f32,
+        rgb: [3]f32,
+        err_buf: []u8,
+    ) !i32 {
+        var obj_num: c_int = 0;
+        const rc = mc.zpdf_doc_add_freetext(
+            self.root_ctx,
+            self.doc,
+            @intCast(page_index),
+            .{ .x0 = rect.x0, .y0 = rect.y0, .x1 = rect.x1, .y1 = rect.y1 },
+            text_z.ptr,
+            font_size,
+            &rgb,
+            &obj_num,
+            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            err_buf.len,
+        );
+        if (rc != 0) return error.AnnotFailed;
+        self.invalidatePage(page_index);
+        return obj_num;
+    }
+
+    pub fn updateFreeText(
+        self: *Document,
+        page_index: usize,
+        obj_num: i32,
+        rect: SelectionRect,
+        text_z: [:0]const u8,
+        font_size: f32,
+        rgb: [3]f32,
+        err_buf: []u8,
+    ) !void {
+        const rc = mc.zpdf_doc_update_freetext(
+            self.root_ctx,
+            self.doc,
+            @intCast(page_index),
+            obj_num,
+            .{ .x0 = rect.x0, .y0 = rect.y0, .x1 = rect.x1, .y1 = rect.y1 },
+            text_z.ptr,
+            font_size,
+            &rgb,
+            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            err_buf.len,
+        );
+        if (rc != 0) return error.AnnotFailed;
+        self.invalidatePage(page_index);
+    }
+
+    pub fn addInk(
+        self: *Document,
+        page_index: usize,
+        stroke_counts: []const c_int,
+        points: []const layout.PointPt,
+        stroke_width: f32,
+        rgb: [3]f32,
+        opacity: f32,
+        err_buf: []u8,
+    ) !i32 {
+        if (stroke_counts.len == 0 or points.len == 0) return error.InvalidArgument;
+        const c_pts = try self.allocator.alloc(mc.ZpdfPoint, points.len);
+        defer self.allocator.free(c_pts);
+        for (points, 0..) |p, i| {
+            c_pts[i] = .{ .x = p.x, .y = p.y };
+        }
+        var obj_num: c_int = 0;
+        const rc = mc.zpdf_doc_add_ink(
+            self.root_ctx,
+            self.doc,
+            @intCast(page_index),
+            stroke_counts.ptr,
+            @intCast(stroke_counts.len),
+            c_pts.ptr,
+            stroke_width,
+            &rgb,
+            opacity,
+            &obj_num,
+            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            err_buf.len,
+        );
+        if (rc != 0) return error.AnnotFailed;
+        self.invalidatePage(page_index);
+        return obj_num;
+    }
+
+    pub fn moveAnnot(
+        self: *Document,
+        page_index: usize,
+        obj_num: i32,
+        dx_pt: f32,
+        dy_pt: f32,
+        err_buf: []u8,
+    ) !void {
+        const rc = mc.zpdf_doc_move_annot(
+            self.root_ctx,
+            self.doc,
+            @intCast(page_index),
+            obj_num,
+            dx_pt,
+            dy_pt,
+            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            err_buf.len,
+        );
+        if (rc != 0) return error.AnnotFailed;
+        self.invalidatePage(page_index);
+    }
+
+    pub fn deleteAnnot(
+        self: *Document,
+        page_index: usize,
+        obj_num: i32,
+        err_buf: []u8,
+    ) !void {
+        const rc = mc.zpdf_doc_delete_annot(
+            self.root_ctx,
+            self.doc,
+            @intCast(page_index),
+            obj_num,
+            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            err_buf.len,
+        );
+        if (rc != 0) return error.AnnotFailed;
+        self.invalidatePage(page_index);
+    }
+
+    pub fn toggleWidget(
+        self: *Document,
+        page_index: usize,
+        obj_num: i32,
+        err_buf: []u8,
+    ) !void {
+        const rc = mc.zpdf_doc_toggle_widget(
+            self.root_ctx,
+            self.doc,
+            @intCast(page_index),
+            obj_num,
+            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            err_buf.len,
+        );
+        if (rc != 0) return error.AnnotFailed;
+        self.invalidatePage(page_index);
+    }
+
+    pub fn setTextWidgetValue(
+        self: *Document,
+        page_index: usize,
+        obj_num: i32,
+        text_z: [:0]const u8,
+        err_buf: []u8,
+    ) !void {
+        const rc = mc.zpdf_doc_set_text_widget_value(
+            self.root_ctx,
+            self.doc,
+            @intCast(page_index),
+            obj_num,
+            text_z.ptr,
+            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            err_buf.len,
+        );
+        if (rc != 0) return error.AnnotFailed;
+        self.invalidatePage(page_index);
+    }
+
+    pub fn save(
+        self: *Document,
+        dest_path_z: [:0]const u8,
+        incremental: bool,
+        err_buf: []u8,
+    ) !void {
+        const rc = mc.zpdf_doc_save(
+            self.root_ctx,
+            self.doc,
+            dest_path_z.ptr,
+            if (incremental) 1 else 0,
+            if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
+            err_buf.len,
+        );
+        if (rc != 0) return error.SaveFailed;
+    }
+
     /// Create a per-thread cloned MuPDF context sharing the document's resource store.
     pub fn cloneContext(self: *Document) ?*mc.ZpdfContext {
         return mc.zpdf_context_clone(self.root_ctx);
@@ -501,4 +849,106 @@ test "mupdf_shim safely handles missing file without aborting" {
     // Error message should be populated by fz_caught_message
     const err_msg = std.mem.sliceTo(&err_buf, 0);
     try std.testing.expect(err_msg.len > 0);
+}
+
+test "mupdf annotations create, update, move, delete, save and reload" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const src_path = "/tmp/trapezist_annot_test_src.pdf";
+    const dst_path = "/tmp/trapezist_annot_test_dst.pdf";
+
+    try std.testing.expectEqual(@as(c_int, 0), mc.zpdf_create_blank_pdf(src_path, 1, 612.0, 792.0, @ptrCast(&err_buf), err_buf.len));
+    defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, dst_path) catch {};
+
+    {
+        const doc = try Document.open(alloc, io, src_path, null, &err_buf);
+        defer doc.deinit();
+
+        try std.testing.expect(doc.isPdf());
+        try std.testing.expect(!doc.hasUnsavedChanges());
+
+        // 1. Add FreeText
+        const ft_id = try doc.addFreeText(
+            0,
+            .{ .x0 = 72.0, .y0 = 100.0, .x1 = 260.0, .y1 = 130.0 },
+            "Hello Trapezist",
+            14.0,
+            .{ 0.1, 0.1, 0.1 },
+            &err_buf,
+        );
+        try std.testing.expect(ft_id > 0);
+
+        // 2. Add Highlight
+        const hl_rects = [_]SelectionRect{.{ .x0 = 72.0, .y0 = 200.0, .x1 = 220.0, .y1 = 216.0 }};
+        const hl_id = try doc.addHighlight(0, &hl_rects, .{ 1.0, 0.92, 0.25 }, 0.45, &err_buf);
+        try std.testing.expect(hl_id > 0);
+
+        // 3. Add multi-stroke Ink signature
+        const counts = [_]c_int{ 3, 2 };
+        const pts = [_]layout.PointPt{
+            .{ .x = 100.0, .y = 300.0 },
+            .{ .x = 140.0, .y = 320.0 },
+            .{ .x = 180.0, .y = 305.0 },
+            .{ .x = 120.0, .y = 330.0 },
+            .{ .x = 160.0, .y = 330.0 },
+        };
+        const ink_id = try doc.addInk(0, &counts, &pts, 2.0, .{ 0.1, 0.17, 0.36 }, 1.0, &err_buf);
+        try std.testing.expect(ink_id > 0);
+        try std.testing.expect(doc.hasUnsavedChanges());
+
+        // List all 3 annotations
+        const annots = try doc.listPageAnnots(alloc, 0);
+        defer freePageAnnots(alloc, annots);
+        try std.testing.expectEqual(@as(usize, 3), annots.len);
+
+        // Update FreeText, move Ink, delete Highlight
+        try doc.updateFreeText(
+            0,
+            ft_id,
+            .{ .x0 = 72.0, .y0 = 100.0, .x1 = 280.0, .y1 = 130.0 },
+            "Updated Text",
+            14.0,
+            .{ 0.0, 0.0, 0.8 },
+            &err_buf,
+        );
+        try doc.moveAnnot(0, ink_id, 20.0, 15.0, &err_buf);
+        try doc.deleteAnnot(0, hl_id, &err_buf);
+
+        // Render page to verify MuPDF appearance streams rasterize cleanly
+        const pix = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false).?;
+        defer pix.deinit();
+        try std.testing.expect(pix.width > 0 and pix.height > 0);
+
+        // Save to destination PDF
+        try doc.save(dst_path, false, &err_buf);
+    }
+
+    // Reopen saved PDF and verify persistence
+    {
+        const reloaded = try Document.open(alloc, io, dst_path, null, &err_buf);
+        defer reloaded.deinit();
+
+        const annots = try reloaded.listPageAnnots(alloc, 0);
+        defer freePageAnnots(alloc, annots);
+        try std.testing.expectEqual(@as(usize, 2), annots.len);
+
+        var found_ft = false;
+        var found_ink = false;
+        for (annots) |a| {
+            if (a.annot_type == .free_text) {
+                found_ft = true;
+                try std.testing.expect(a.contents != null);
+                try std.testing.expectEqualStrings("Updated Text", a.contents.?);
+            } else if (a.annot_type == .ink) {
+                found_ink = true;
+                // Ink vertices moved from x=100..180 by +20 -> 120..200, plus MuPDF's ~8pt stroke margin
+                try std.testing.expect(a.x0 >= 110.0 and a.x1 >= 200.0);
+            }
+        }
+        try std.testing.expect(found_ft);
+        try std.testing.expect(found_ink);
+    }
 }

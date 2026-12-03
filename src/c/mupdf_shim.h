@@ -152,6 +152,166 @@ char *zpdf_doc_copy_selection(
 );
 void zpdf_string_free(char *str);
 
+/* ---- PDF Annotations, AcroForm Widgets & Saving ---- */
+
+typedef enum ZpdfAnnotType {
+    ZPDF_ANNOT_OTHER = 0,
+    ZPDF_ANNOT_HIGHLIGHT = 1,
+    ZPDF_ANNOT_FREE_TEXT = 2,
+    ZPDF_ANNOT_INK = 3,
+    ZPDF_ANNOT_WIDGET = 4,
+} ZpdfAnnotType;
+
+typedef enum ZpdfWidgetType {
+    ZPDF_WIDGET_NONE = 0,
+    ZPDF_WIDGET_TEXT = 1,
+    ZPDF_WIDGET_CHECKBOX = 2,
+    ZPDF_WIDGET_RADIOBUTTON = 3,
+    ZPDF_WIDGET_OTHER = 4,
+} ZpdfWidgetType;
+
+typedef struct ZpdfPoint {
+    float x;
+    float y;
+} ZpdfPoint;
+
+typedef struct ZpdfAnnotInfo {
+    int obj_num;               /* Stable PDF indirect object number */
+    ZpdfAnnotType type;
+    ZpdfWidgetType widget_type;
+    int is_readonly;
+    ZpdfRect rect;             /* Bounding rectangle in MuPDF doc-space points */
+    float color[3];            /* RGB 0..1 */
+    float opacity;
+    float border_width;
+    float font_size;           /* For FreeText */
+    char *contents;            /* Heap-allocated UTF-8 contents / field value (NULL if empty) */
+} ZpdfAnnotInfo;
+
+typedef struct ZpdfAnnotList {
+    ZpdfAnnotInfo *items;
+    size_t count;
+} ZpdfAnnotList;
+
+int zpdf_doc_is_pdf(ZpdfContext *ctx, ZpdfDoc *doc);
+int zpdf_doc_has_unsaved_changes(ZpdfContext *ctx, ZpdfDoc *doc);
+int zpdf_doc_can_save_incrementally(ZpdfContext *ctx, ZpdfDoc *doc);
+
+int zpdf_doc_list_page_annots(ZpdfContext *ctx, ZpdfDoc *doc, int page_num, ZpdfAnnotList *out);
+void zpdf_annots_free(ZpdfAnnotList *list);
+
+int zpdf_doc_add_highlight(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    const ZpdfRect *rects,
+    size_t count,
+    const float rgb[3],
+    float opacity,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+);
+
+int zpdf_doc_add_freetext(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    ZpdfRect rect,
+    const char *text,
+    float font_size,
+    const float rgb[3],
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+);
+
+int zpdf_doc_update_freetext(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    int obj_num,
+    ZpdfRect rect,
+    const char *text,
+    float font_size,
+    const float rgb[3],
+    char *err_buf,
+    size_t err_len
+);
+
+int zpdf_doc_add_ink(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    const int *stroke_counts,
+    int stroke_num,
+    const ZpdfPoint *points,
+    float stroke_width,
+    const float rgb[3],
+    float opacity,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+);
+
+int zpdf_doc_move_annot(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    int obj_num,
+    float dx_pt,
+    float dy_pt,
+    char *err_buf,
+    size_t err_len
+);
+
+int zpdf_doc_delete_annot(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    int obj_num,
+    char *err_buf,
+    size_t err_len
+);
+
+int zpdf_doc_toggle_widget(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    int obj_num,
+    char *err_buf,
+    size_t err_len
+);
+
+int zpdf_doc_set_text_widget_value(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    int obj_num,
+    const char *text,
+    char *err_buf,
+    size_t err_len
+);
+
+int zpdf_doc_save(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    const char *dest_path,
+    int incremental,
+    char *err_buf,
+    size_t err_len
+);
+
+/* Utility for headless unit tests: create a minimal blank PDF on disk */
+int zpdf_create_blank_pdf(
+    const char *path,
+    int page_count,
+    float width_pt,
+    float height_pt,
+    char *err_buf,
+    size_t err_len
+);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,6 +1,7 @@
 #include "mupdf_shim.h"
 
 #include <mupdf/fitz.h>
+#include <mupdf/pdf.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -789,4 +790,784 @@ char *zpdf_doc_copy_selection(
 
 void zpdf_string_free(char *str) {
     free(str);
+}
+
+/* ---- PDF Annotations, AcroForm Widgets & Saving ---- */
+
+static pdf_annot *find_annot_by_obj_num(fz_context *fz, pdf_page *page, int obj_num) {
+    for (pdf_annot *a = pdf_first_annot(fz, page); a != NULL; a = pdf_next_annot(fz, a)) {
+        pdf_obj *obj = pdf_annot_obj(fz, a);
+        if (obj && pdf_to_num(fz, obj) == obj_num) {
+            return a;
+        }
+    }
+    return NULL;
+}
+
+static ZpdfAnnotType map_annot_type(enum pdf_annot_type t) {
+    switch (t) {
+        case PDF_ANNOT_HIGHLIGHT: return ZPDF_ANNOT_HIGHLIGHT;
+        case PDF_ANNOT_FREE_TEXT: return ZPDF_ANNOT_FREE_TEXT;
+        case PDF_ANNOT_INK: return ZPDF_ANNOT_INK;
+        case PDF_ANNOT_WIDGET: return ZPDF_ANNOT_WIDGET;
+        default: return ZPDF_ANNOT_OTHER;
+    }
+}
+
+static ZpdfWidgetType map_widget_type(enum pdf_widget_type t) {
+    switch (t) {
+        case PDF_WIDGET_TYPE_TEXT: return ZPDF_WIDGET_TEXT;
+        case PDF_WIDGET_TYPE_CHECKBOX: return ZPDF_WIDGET_CHECKBOX;
+        case PDF_WIDGET_TYPE_RADIOBUTTON: return ZPDF_WIDGET_RADIOBUTTON;
+        default: return ZPDF_WIDGET_OTHER;
+    }
+}
+
+int zpdf_doc_is_pdf(ZpdfContext *ctx, ZpdfDoc *doc) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
+    pthread_mutex_lock(&doc->doc_mutex);
+    int is_pdf = pdf_specifics(ctx->fz, doc->doc) != NULL ? 1 : 0;
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return is_pdf;
+}
+
+int zpdf_doc_has_unsaved_changes(ZpdfContext *ctx, ZpdfDoc *doc) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
+    int dirty = 0;
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (pdf) {
+        fz_try(ctx->fz) {
+            dirty = pdf_has_unsaved_changes(ctx->fz, pdf) ? 1 : 0;
+        } fz_catch(ctx->fz) {
+            dirty = 0;
+        }
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return dirty;
+}
+
+int zpdf_doc_can_save_incrementally(ZpdfContext *ctx, ZpdfDoc *doc) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
+    int can_inc = 0;
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (pdf) {
+        fz_try(ctx->fz) {
+            can_inc = pdf_can_be_saved_incrementally(ctx->fz, pdf) ? 1 : 0;
+        } fz_catch(ctx->fz) {
+            can_inc = 0;
+        }
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return can_inc;
+}
+
+int zpdf_doc_list_page_annots(ZpdfContext *ctx, ZpdfDoc *doc, int page_num, ZpdfAnnotList *out) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    if (page_num < 0 || page_num >= doc->page_count) return 0;
+
+    pdf_page *page = NULL;
+    ZpdfAnnotInfo *arr = NULL;
+    size_t count = 0;
+    size_t cap = 0;
+    int status = 0;
+
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (pdf) {
+        fz_var(page);
+        fz_var(arr);
+        fz_try(ctx->fz) {
+            page = pdf_load_page(ctx->fz, pdf, page_num);
+            for (pdf_annot *a = pdf_first_annot(ctx->fz, page); a != NULL; a = pdf_next_annot(ctx->fz, a)) {
+                enum pdf_annot_type raw_type = pdf_annot_type(ctx->fz, a);
+                if (raw_type == PDF_ANNOT_LINK || raw_type == PDF_ANNOT_POPUP) continue;
+                pdf_obj *obj = pdf_annot_obj(ctx->fz, a);
+                if (!obj) continue;
+                int obj_num = pdf_to_num(ctx->fz, obj);
+                if (obj_num <= 0) continue;
+
+                if (count == cap) {
+                    size_t next_cap = cap == 0 ? 16 : cap * 2;
+                    ZpdfAnnotInfo *next = (ZpdfAnnotInfo *)realloc(arr, next_cap * sizeof(ZpdfAnnotInfo));
+                    if (!next) fz_throw(ctx->fz, FZ_ERROR_SYSTEM, "out of memory");
+                    arr = next;
+                    cap = next_cap;
+                }
+
+                ZpdfAnnotInfo *dst = &arr[count];
+                memset(dst, 0, sizeof(*dst));
+                dst->obj_num = obj_num;
+                dst->type = map_annot_type(raw_type);
+                dst->widget_type = ZPDF_WIDGET_NONE;
+                dst->is_readonly = 0;
+                dst->opacity = pdf_annot_opacity(ctx->fz, a);
+                dst->border_width = pdf_annot_has_border(ctx->fz, a) ? pdf_annot_border_width(ctx->fz, a) : 0.0f;
+                dst->font_size = 12.0f;
+
+                fz_rect r = pdf_bound_annot(ctx->fz, a);
+                dst->rect.x0 = r.x0;
+                dst->rect.y0 = r.y0;
+                dst->rect.x1 = r.x1;
+                dst->rect.y1 = r.y1;
+
+                int ncomp = 0;
+                float col[4] = { 0, 0, 0, 0 };
+                pdf_annot_color(ctx->fz, a, &ncomp, col);
+                if (ncomp == 3) {
+                    dst->color[0] = col[0];
+                    dst->color[1] = col[1];
+                    dst->color[2] = col[2];
+                } else if (ncomp == 1) {
+                    dst->color[0] = col[0];
+                    dst->color[1] = col[0];
+                    dst->color[2] = col[0];
+                }
+
+                if (raw_type == PDF_ANNOT_FREE_TEXT) {
+                    if (pdf_annot_has_default_appearance(ctx->fz, a)) {
+                        const char *font = NULL;
+                        float fsize = 12.0f;
+                        int dn = 0;
+                        float dcol[4] = { 0, 0, 0, 0 };
+                        pdf_annot_default_appearance(ctx->fz, a, &font, &fsize, &dn, dcol);
+                        if (fsize > 1.0f) dst->font_size = fsize;
+                        if (dn == 3) {
+                            dst->color[0] = dcol[0];
+                            dst->color[1] = dcol[1];
+                            dst->color[2] = dcol[2];
+                        } else if (dn == 1) {
+                            dst->color[0] = dcol[0];
+                            dst->color[1] = dcol[0];
+                            dst->color[2] = dcol[0];
+                        }
+                    }
+                    const char *txt = pdf_annot_contents(ctx->fz, a);
+                    if (txt && txt[0]) dst->contents = dup_cstr(txt);
+                } else if (raw_type == PDF_ANNOT_WIDGET) {
+                    enum pdf_widget_type wt = pdf_widget_type(ctx->fz, a);
+                    dst->widget_type = map_widget_type(wt);
+                    dst->is_readonly = pdf_widget_is_readonly(ctx->fz, a) ? 1 : 0;
+                    const char *val = pdf_annot_field_value(ctx->fz, a);
+                    if (val && val[0]) dst->contents = dup_cstr(val);
+                } else {
+                    const char *txt = pdf_annot_contents(ctx->fz, a);
+                    if (txt && txt[0]) dst->contents = dup_cstr(txt);
+                }
+
+                count++;
+            }
+        } fz_always(ctx->fz) {
+            if (page) pdf_drop_page(ctx->fz, page);
+        } fz_catch(ctx->fz) {
+            status = -1;
+        }
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+
+    if (status != 0) {
+        if (arr) {
+            for (size_t i = 0; i < count; i++) free(arr[i].contents);
+            free(arr);
+        }
+        return -1;
+    }
+
+    out->items = arr;
+    out->count = count;
+    return 0;
+}
+
+void zpdf_annots_free(ZpdfAnnotList *list) {
+    if (!list) return;
+    for (size_t i = 0; i < list->count; i++) {
+        free(list->items[i].contents);
+    }
+    free(list->items);
+    list->items = NULL;
+    list->count = 0;
+}
+
+int zpdf_doc_add_highlight(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    const ZpdfRect *rects,
+    size_t count,
+    const float rgb[3],
+    float opacity,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+) {
+    if (out_obj_num) *out_obj_num = 0;
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !rects || count == 0 || !rgb) {
+        write_err(err_buf, err_len, "invalid highlight arguments");
+        return -1;
+    }
+    if (page_num < 0 || page_num >= doc->page_count) {
+        write_err(err_buf, err_len, "page index out of range");
+        return -1;
+    }
+
+    fz_quad *quads = (fz_quad *)malloc(count * sizeof(fz_quad));
+    if (!quads) {
+        write_err(err_buf, err_len, "out of memory");
+        return -1;
+    }
+    for (size_t i = 0; i < count; i++) {
+        fz_rect r = fz_make_rect(rects[i].x0, rects[i].y0, rects[i].x1, rects[i].y1);
+        quads[i] = fz_quad_from_rect(r);
+    }
+
+    pdf_page *page = NULL;
+    pdf_annot *annot = NULL;
+    int obj_num = 0;
+    int status = 0;
+
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (!pdf) {
+        pthread_mutex_unlock(&doc->doc_mutex);
+        free(quads);
+        write_err(err_buf, err_len, "annotations are only supported on PDF documents");
+        return -1;
+    }
+
+    fz_var(page);
+    fz_var(annot);
+    fz_try(ctx->fz) {
+        page = pdf_load_page(ctx->fz, pdf, page_num);
+        annot = pdf_create_annot(ctx->fz, page, PDF_ANNOT_HIGHLIGHT);
+        pdf_set_annot_quad_points(ctx->fz, annot, (int)count, quads);
+        pdf_set_annot_color(ctx->fz, annot, 3, rgb);
+        pdf_set_annot_opacity(ctx->fz, annot, opacity > 0.0f ? opacity : 0.45f);
+        pdf_update_annot(ctx->fz, annot);
+        pdf_obj *obj = pdf_annot_obj(ctx->fz, annot);
+        if (obj) obj_num = pdf_to_num(ctx->fz, obj);
+    } fz_always(ctx->fz) {
+        if (annot) pdf_drop_annot(ctx->fz, annot);
+        if (page) pdf_drop_page(ctx->fz, page);
+    } fz_catch(ctx->fz) {
+        write_err(err_buf, err_len, fz_caught_message(ctx->fz));
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    free(quads);
+
+    if (status == 0 && out_obj_num) *out_obj_num = obj_num;
+    return status;
+}
+
+int zpdf_doc_add_freetext(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    ZpdfRect rect,
+    const char *text,
+    float font_size,
+    const float rgb[3],
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+) {
+    if (out_obj_num) *out_obj_num = 0;
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !text || !rgb) {
+        write_err(err_buf, err_len, "invalid freetext arguments");
+        return -1;
+    }
+    if (page_num < 0 || page_num >= doc->page_count) {
+        write_err(err_buf, err_len, "page index out of range");
+        return -1;
+    }
+
+    pdf_page *page = NULL;
+    pdf_annot *annot = NULL;
+    int obj_num = 0;
+    int status = 0;
+
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (!pdf) {
+        pthread_mutex_unlock(&doc->doc_mutex);
+        write_err(err_buf, err_len, "annotations are only supported on PDF documents");
+        return -1;
+    }
+
+    fz_var(page);
+    fz_var(annot);
+    fz_try(ctx->fz) {
+        page = pdf_load_page(ctx->fz, pdf, page_num);
+        annot = pdf_create_annot(ctx->fz, page, PDF_ANNOT_FREE_TEXT);
+        pdf_set_annot_intent(ctx->fz, annot, PDF_ANNOT_IT_FREETEXT_TYPEWRITER);
+        pdf_set_annot_rect(ctx->fz, annot, fz_make_rect(rect.x0, rect.y0, rect.x1, rect.y1));
+        pdf_set_annot_border_width(ctx->fz, annot, 0.0f);
+        float transparent_bg[1] = { 0.0f };
+        pdf_set_annot_color(ctx->fz, annot, 0, transparent_bg);
+        pdf_set_annot_default_appearance(ctx->fz, annot, "Helv", font_size > 1.0f ? font_size : 12.0f, 3, rgb);
+        pdf_set_annot_contents(ctx->fz, annot, text);
+        pdf_update_annot(ctx->fz, annot);
+        pdf_obj *obj = pdf_annot_obj(ctx->fz, annot);
+        if (obj) obj_num = pdf_to_num(ctx->fz, obj);
+    } fz_always(ctx->fz) {
+        if (annot) pdf_drop_annot(ctx->fz, annot);
+        if (page) pdf_drop_page(ctx->fz, page);
+    } fz_catch(ctx->fz) {
+        write_err(err_buf, err_len, fz_caught_message(ctx->fz));
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+
+    if (status == 0 && out_obj_num) *out_obj_num = obj_num;
+    return status;
+}
+
+int zpdf_doc_update_freetext(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    int obj_num,
+    ZpdfRect rect,
+    const char *text,
+    float font_size,
+    const float rgb[3],
+    char *err_buf,
+    size_t err_len
+) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !text || !rgb || obj_num <= 0) {
+        write_err(err_buf, err_len, "invalid freetext update arguments");
+        return -1;
+    }
+    if (page_num < 0 || page_num >= doc->page_count) {
+        write_err(err_buf, err_len, "page index out of range");
+        return -1;
+    }
+
+    pdf_page *page = NULL;
+    int status = 0;
+
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (!pdf) {
+        pthread_mutex_unlock(&doc->doc_mutex);
+        write_err(err_buf, err_len, "annotations are only supported on PDF documents");
+        return -1;
+    }
+
+    fz_var(page);
+    fz_try(ctx->fz) {
+        page = pdf_load_page(ctx->fz, pdf, page_num);
+        pdf_annot *annot = find_annot_by_obj_num(ctx->fz, page, obj_num);
+        if (!annot) {
+            fz_throw(ctx->fz, FZ_ERROR_GENERIC, "annotation not found");
+        }
+        pdf_set_annot_rect(ctx->fz, annot, fz_make_rect(rect.x0, rect.y0, rect.x1, rect.y1));
+        pdf_set_annot_default_appearance(ctx->fz, annot, "Helv", font_size > 1.0f ? font_size : 12.0f, 3, rgb);
+        pdf_set_annot_contents(ctx->fz, annot, text);
+        pdf_update_annot(ctx->fz, annot);
+    } fz_always(ctx->fz) {
+        if (page) pdf_drop_page(ctx->fz, page);
+    } fz_catch(ctx->fz) {
+        write_err(err_buf, err_len, fz_caught_message(ctx->fz));
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return status;
+}
+
+int zpdf_doc_add_ink(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    const int *stroke_counts,
+    int stroke_num,
+    const ZpdfPoint *points,
+    float stroke_width,
+    const float rgb[3],
+    float opacity,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+) {
+    if (out_obj_num) *out_obj_num = 0;
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !stroke_counts || stroke_num <= 0 || !points || !rgb) {
+        write_err(err_buf, err_len, "invalid ink arguments");
+        return -1;
+    }
+    if (page_num < 0 || page_num >= doc->page_count) {
+        write_err(err_buf, err_len, "page index out of range");
+        return -1;
+    }
+
+    size_t total_pts = 0;
+    for (int i = 0; i < stroke_num; i++) {
+        if (stroke_counts[i] > 0) total_pts += (size_t)stroke_counts[i];
+    }
+    if (total_pts == 0) {
+        write_err(err_buf, err_len, "ink stroke has no points");
+        return -1;
+    }
+
+    fz_point *fz_pts = (fz_point *)malloc(total_pts * sizeof(fz_point));
+    if (!fz_pts) {
+        write_err(err_buf, err_len, "out of memory");
+        return -1;
+    }
+    for (size_t i = 0; i < total_pts; i++) {
+        fz_pts[i] = fz_make_point(points[i].x, points[i].y);
+    }
+
+    pdf_page *page = NULL;
+    pdf_annot *annot = NULL;
+    int obj_num = 0;
+    int status = 0;
+
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (!pdf) {
+        pthread_mutex_unlock(&doc->doc_mutex);
+        free(fz_pts);
+        write_err(err_buf, err_len, "annotations are only supported on PDF documents");
+        return -1;
+    }
+
+    fz_var(page);
+    fz_var(annot);
+    fz_try(ctx->fz) {
+        page = pdf_load_page(ctx->fz, pdf, page_num);
+        annot = pdf_create_annot(ctx->fz, page, PDF_ANNOT_INK);
+        pdf_set_annot_ink_list(ctx->fz, annot, stroke_num, stroke_counts, fz_pts);
+        pdf_set_annot_border_width(ctx->fz, annot, stroke_width > 0.2f ? stroke_width : 2.0f);
+        pdf_set_annot_color(ctx->fz, annot, 3, rgb);
+        pdf_set_annot_opacity(ctx->fz, annot, opacity > 0.0f ? opacity : 1.0f);
+        pdf_update_annot(ctx->fz, annot);
+        pdf_obj *obj = pdf_annot_obj(ctx->fz, annot);
+        if (obj) obj_num = pdf_to_num(ctx->fz, obj);
+    } fz_always(ctx->fz) {
+        if (annot) pdf_drop_annot(ctx->fz, annot);
+        if (page) pdf_drop_page(ctx->fz, page);
+    } fz_catch(ctx->fz) {
+        write_err(err_buf, err_len, fz_caught_message(ctx->fz));
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    free(fz_pts);
+
+    if (status == 0 && out_obj_num) *out_obj_num = obj_num;
+    return status;
+}
+
+int zpdf_doc_move_annot(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    int obj_num,
+    float dx_pt,
+    float dy_pt,
+    char *err_buf,
+    size_t err_len
+) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || obj_num <= 0) {
+        write_err(err_buf, err_len, "invalid move arguments");
+        return -1;
+    }
+    if (page_num < 0 || page_num >= doc->page_count) {
+        write_err(err_buf, err_len, "page index out of range");
+        return -1;
+    }
+
+    pdf_page *page = NULL;
+    int *counts = NULL;
+    fz_point *pts = NULL;
+    int status = 0;
+
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (!pdf) {
+        pthread_mutex_unlock(&doc->doc_mutex);
+        write_err(err_buf, err_len, "annotations are only supported on PDF documents");
+        return -1;
+    }
+
+    fz_var(page);
+    fz_var(counts);
+    fz_var(pts);
+    fz_try(ctx->fz) {
+        page = pdf_load_page(ctx->fz, pdf, page_num);
+        pdf_annot *annot = find_annot_by_obj_num(ctx->fz, page, obj_num);
+        if (!annot) {
+            fz_throw(ctx->fz, FZ_ERROR_GENERIC, "annotation not found");
+        }
+        enum pdf_annot_type t = pdf_annot_type(ctx->fz, annot);
+        if (t == PDF_ANNOT_INK) {
+            int nstrokes = pdf_annot_ink_list_count(ctx->fz, annot);
+            if (nstrokes > 0) {
+                counts = (int *)malloc((size_t)nstrokes * sizeof(int));
+                size_t total = 0;
+                for (int i = 0; i < nstrokes; i++) {
+                    counts[i] = pdf_annot_ink_list_stroke_count(ctx->fz, annot, i);
+                    if (counts[i] > 0) total += (size_t)counts[i];
+                }
+                if (total > 0) {
+                    pts = (fz_point *)malloc(total * sizeof(fz_point));
+                    size_t idx = 0;
+                    for (int i = 0; i < nstrokes; i++) {
+                        for (int k = 0; k < counts[i]; k++) {
+                            fz_point p = pdf_annot_ink_list_stroke_vertex(ctx->fz, annot, i, k);
+                            pts[idx++] = fz_make_point(p.x + dx_pt, p.y + dy_pt);
+                        }
+                    }
+                    pdf_set_annot_ink_list(ctx->fz, annot, nstrokes, counts, pts);
+                }
+            }
+        } else {
+            fz_rect r = pdf_annot_rect(ctx->fz, annot);
+            r.x0 += dx_pt;
+            r.y0 += dy_pt;
+            r.x1 += dx_pt;
+            r.y1 += dy_pt;
+            pdf_set_annot_rect(ctx->fz, annot, r);
+        }
+        pdf_update_annot(ctx->fz, annot);
+    } fz_always(ctx->fz) {
+        free(pts);
+        free(counts);
+        if (page) pdf_drop_page(ctx->fz, page);
+    } fz_catch(ctx->fz) {
+        write_err(err_buf, err_len, fz_caught_message(ctx->fz));
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return status;
+}
+
+int zpdf_doc_delete_annot(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    int obj_num,
+    char *err_buf,
+    size_t err_len
+) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || obj_num <= 0) {
+        write_err(err_buf, err_len, "invalid delete arguments");
+        return -1;
+    }
+    if (page_num < 0 || page_num >= doc->page_count) {
+        write_err(err_buf, err_len, "page index out of range");
+        return -1;
+    }
+
+    pdf_page *page = NULL;
+    int status = 0;
+
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (!pdf) {
+        pthread_mutex_unlock(&doc->doc_mutex);
+        write_err(err_buf, err_len, "annotations are only supported on PDF documents");
+        return -1;
+    }
+
+    fz_var(page);
+    fz_try(ctx->fz) {
+        page = pdf_load_page(ctx->fz, pdf, page_num);
+        pdf_annot *annot = find_annot_by_obj_num(ctx->fz, page, obj_num);
+        if (!annot) {
+            fz_throw(ctx->fz, FZ_ERROR_GENERIC, "annotation not found");
+        }
+        pdf_delete_annot(ctx->fz, page, annot);
+        pdf_update_page(ctx->fz, page);
+    } fz_always(ctx->fz) {
+        if (page) pdf_drop_page(ctx->fz, page);
+    } fz_catch(ctx->fz) {
+        write_err(err_buf, err_len, fz_caught_message(ctx->fz));
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return status;
+}
+
+int zpdf_doc_toggle_widget(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    int obj_num,
+    char *err_buf,
+    size_t err_len
+) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || obj_num <= 0) {
+        write_err(err_buf, err_len, "invalid widget arguments");
+        return -1;
+    }
+    if (page_num < 0 || page_num >= doc->page_count) {
+        write_err(err_buf, err_len, "page index out of range");
+        return -1;
+    }
+
+    pdf_page *page = NULL;
+    int status = 0;
+
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (!pdf) {
+        pthread_mutex_unlock(&doc->doc_mutex);
+        write_err(err_buf, err_len, "not a PDF document");
+        return -1;
+    }
+
+    fz_var(page);
+    fz_try(ctx->fz) {
+        page = pdf_load_page(ctx->fz, pdf, page_num);
+        pdf_annot *widget = find_annot_by_obj_num(ctx->fz, page, obj_num);
+        if (!widget) {
+            fz_throw(ctx->fz, FZ_ERROR_GENERIC, "form widget not found");
+        }
+        pdf_toggle_widget(ctx->fz, widget);
+        pdf_update_page(ctx->fz, page);
+    } fz_always(ctx->fz) {
+        if (page) pdf_drop_page(ctx->fz, page);
+    } fz_catch(ctx->fz) {
+        write_err(err_buf, err_len, fz_caught_message(ctx->fz));
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return status;
+}
+
+int zpdf_doc_set_text_widget_value(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    int page_num,
+    int obj_num,
+    const char *text,
+    char *err_buf,
+    size_t err_len
+) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !text || obj_num <= 0) {
+        write_err(err_buf, err_len, "invalid text widget arguments");
+        return -1;
+    }
+    if (page_num < 0 || page_num >= doc->page_count) {
+        write_err(err_buf, err_len, "page index out of range");
+        return -1;
+    }
+
+    pdf_page *page = NULL;
+    int status = 0;
+
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (!pdf) {
+        pthread_mutex_unlock(&doc->doc_mutex);
+        write_err(err_buf, err_len, "not a PDF document");
+        return -1;
+    }
+
+    fz_var(page);
+    fz_try(ctx->fz) {
+        page = pdf_load_page(ctx->fz, pdf, page_num);
+        pdf_annot *widget = find_annot_by_obj_num(ctx->fz, page, obj_num);
+        if (!widget) {
+            fz_throw(ctx->fz, FZ_ERROR_GENERIC, "form widget not found");
+        }
+        pdf_set_annot_field_value(ctx->fz, pdf, widget, text, 1);
+        pdf_update_page(ctx->fz, page);
+    } fz_always(ctx->fz) {
+        if (page) pdf_drop_page(ctx->fz, page);
+    } fz_catch(ctx->fz) {
+        write_err(err_buf, err_len, fz_caught_message(ctx->fz));
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return status;
+}
+
+int zpdf_doc_save(
+    ZpdfContext *ctx,
+    ZpdfDoc *doc,
+    const char *dest_path,
+    int incremental,
+    char *err_buf,
+    size_t err_len
+) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !dest_path) {
+        write_err(err_buf, err_len, "invalid save arguments");
+        return -1;
+    }
+
+    int status = 0;
+    pthread_mutex_lock(&doc->doc_mutex);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (!pdf) {
+        pthread_mutex_unlock(&doc->doc_mutex);
+        write_err(err_buf, err_len, "saving is only supported for PDF documents");
+        return -1;
+    }
+
+    pdf_write_options opts = pdf_default_write_options;
+    if (incremental) {
+        opts.do_incremental = 1;
+    } else {
+        opts.do_incremental = 0;
+        opts.do_compress = 1;
+        opts.do_garbage = 1;
+    }
+
+    fz_try(ctx->fz) {
+        pdf_save_document(ctx->fz, pdf, dest_path, &opts);
+    } fz_catch(ctx->fz) {
+        write_err(err_buf, err_len, fz_caught_message(ctx->fz));
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return status;
+}
+
+int zpdf_create_blank_pdf(
+    const char *path,
+    int page_count,
+    float width_pt,
+    float height_pt,
+    char *err_buf,
+    size_t err_len
+) {
+    if (!path || page_count <= 0 || width_pt <= 0.0f || height_pt <= 0.0f) {
+        write_err(err_buf, err_len, "invalid blank pdf arguments");
+        return -1;
+    }
+
+    fz_context *fz = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
+    if (!fz) {
+        write_err(err_buf, err_len, "failed to create mupdf context");
+        return -1;
+    }
+
+    pdf_document *pdf = NULL;
+    int status = 0;
+    fz_var(pdf);
+    fz_try(fz) {
+        pdf = pdf_create_document(fz);
+        fz_rect mediabox = fz_make_rect(0.0f, 0.0f, width_pt, height_pt);
+        for (int i = 0; i < page_count; i++) {
+            pdf_obj *res = pdf_new_dict(fz, pdf, 1);
+            fz_buffer *contents = fz_new_buffer(fz, 16);
+            pdf_obj *page_obj = pdf_add_page(fz, pdf, mediabox, 0, res, contents);
+            pdf_insert_page(fz, pdf, -1, page_obj);
+            pdf_drop_obj(fz, page_obj);
+            fz_drop_buffer(fz, contents);
+            pdf_drop_obj(fz, res);
+        }
+        pdf_write_options opts = pdf_default_write_options;
+        pdf_save_document(fz, pdf, path, &opts);
+    } fz_always(fz) {
+        if (pdf) pdf_drop_document(fz, pdf);
+    } fz_catch(fz) {
+        write_err(err_buf, err_len, fz_caught_message(fz));
+        status = -1;
+    }
+    fz_drop_context(fz);
+    return status;
 }

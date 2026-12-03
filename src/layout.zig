@@ -42,6 +42,11 @@ pub const ScrollPos = struct {
     y: f64,
 };
 
+pub const PointPt = struct {
+    x: f32,
+    y: f32,
+};
+
 pub const HitResult = struct {
     page_index: usize,
     x_pt: f32,
@@ -327,8 +332,34 @@ pub const DocumentLayout = struct {
         return @max(0.0, self.page_rects[idx].y + offset_css - OUTER_PADDING * 0.5);
     }
 
+    /// Convert a view-space point (relative to top-left of the rendered/rotated page, in points)
+    /// into unrotated MuPDF doc-space page points.
+    pub fn viewPtToPagePt(self: *const DocumentLayout, page_index: usize, vx: f32, vy: f32) PointPt {
+        if (page_index >= self.page_sizes_pt.len) return .{ .x = vx, .y = vy };
+        const sz = self.page_sizes_pt[page_index];
+        return switch (self.rotation_deg) {
+            90 => .{ .x = vy, .y = sz.height - vx },
+            180 => .{ .x = sz.width - vx, .y = sz.height - vy },
+            270 => .{ .x = sz.width - vy, .y = vx },
+            else => .{ .x = vx, .y = vy },
+        };
+    }
+
+    /// Convert an unrotated MuPDF doc-space page point into view-space points
+    /// (relative to top-left of the rendered/rotated page).
+    pub fn pagePtToViewPt(self: *const DocumentLayout, page_index: usize, px: f32, py: f32) PointPt {
+        if (page_index >= self.page_sizes_pt.len) return .{ .x = px, .y = py };
+        const sz = self.page_sizes_pt[page_index];
+        return switch (self.rotation_deg) {
+            90 => .{ .x = sz.height - py, .y = px },
+            180 => .{ .x = sz.width - px, .y = sz.height - py },
+            270 => .{ .x = py, .y = sz.width - px },
+            else => .{ .x = px, .y = py },
+        };
+    }
+
     /// Hit-test a document-space CSS pixel coordinate `(doc_x, doc_y)` against page rects,
-    /// returning the page index and PDF-point coordinates `(x_pt, y_pt)` if inside a page.
+    /// returning the page index and unrotated PDF-point coordinates `(x_pt, y_pt)` if inside a page.
     pub fn hitTest(self: *const DocumentLayout, doc_x: f64, doc_y: f64) ?HitResult {
         const n = self.page_rects.len;
         if (n == 0 or self.zoom <= 0.0) return null;
@@ -354,10 +385,13 @@ pub const DocumentLayout = struct {
         for (check_start..check_end) |idx| {
             const r = self.page_rects[idx];
             if (doc_y >= r.y and doc_y <= r.y + r.height and doc_x >= r.x and doc_x <= r.x + r.width) {
+                const vx: f32 = @floatCast((doc_x - r.x) * inv_scale);
+                const vy: f32 = @floatCast((doc_y - r.y) * inv_scale);
+                const pt = self.viewPtToPagePt(idx, vx, vy);
                 return .{
                     .page_index = idx,
-                    .x_pt = @floatCast((doc_x - r.x) * inv_scale),
-                    .y_pt = @floatCast((doc_y - r.y) * inv_scale),
+                    .x_pt = pt.x,
+                    .y_pt = pt.y,
                 };
             }
         }
@@ -512,4 +546,22 @@ test "dual page layout pairs pages side by side and hitTests both" {
     try std.testing.expectEqual(@as(usize, 0), h0.page_index);
     const h1 = layout.hitTest(layout.page_rects[1].x + 10, layout.page_rects[1].y + 10).?;
     try std.testing.expectEqual(@as(usize, 1), h1.page_index);
+}
+
+test "viewPtToPagePt and pagePtToViewPt round-trip across all rotations" {
+    var layout = DocumentLayout.init(std.testing.allocator);
+    defer layout.deinit();
+
+    const pages = [_]PageSizePt{.{ .width = 600, .height = 800 }};
+    try layout.setPages(&pages);
+
+    const rotations = [_]i32{ 0, 90, 180, 270 };
+    for (rotations) |rot| {
+        layout.rotation_deg = rot;
+        const orig = PointPt{ .x = 123.5, .y = 456.25 };
+        const view = layout.pagePtToViewPt(0, orig.x, orig.y);
+        const back = layout.viewPtToPagePt(0, view.x, view.y);
+        try std.testing.expectApproxEqAbs(orig.x, back.x, 1e-4);
+        try std.testing.expectApproxEqAbs(orig.y, back.y, 1e-4);
+    }
 }

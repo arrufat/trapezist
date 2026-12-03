@@ -51,6 +51,20 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             self.used_bytes = 0;
         }
 
+        /// Evict all cached scale entries for a single page (e.g. after editing annotations).
+        pub fn invalidatePage(self: *Self, page_index: usize) void {
+            var i: usize = 0;
+            while (i < self.entries.items.len) {
+                if (self.entries.items[i].key.page_index == page_index) {
+                    const removed = self.entries.swapRemove(i);
+                    releaseFn(removed.handle);
+                    self.used_bytes -= removed.byte_size;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+
         pub fn count(self: *const Self) usize {
             return self.entries.items.len;
         }
@@ -176,4 +190,23 @@ test "PageCache LRU eviction and fallback selection" {
     const fb = cache.getBestFallback(0, 1600).?;
     try std.testing.expectEqual(@as(usize, 3), fb.handle);
     try std.testing.expectEqual(@as(u32, 2000), fb.scale_key);
+}
+
+test "PageCache invalidatePage evicts only the target page" {
+    test_freed_count = 0;
+    const Cache = PageCache(usize, mockRelease);
+    var cache = Cache.init(std.testing.allocator, 1000);
+    defer cache.deinit();
+
+    try cache.put(0, 1000, 1, 50);
+    try cache.put(0, 2000, 2, 70);
+    try cache.put(1, 1000, 3, 40);
+
+    cache.invalidatePage(0);
+    try std.testing.expectEqual(@as(usize, 2), test_freed_count);
+    try std.testing.expectEqual(@as(usize, 1), cache.count());
+    try std.testing.expectEqual(@as(usize, 40), cache.used_bytes);
+    try std.testing.expectEqual(@as(?usize, null), cache.getExact(0, 1000));
+    try std.testing.expectEqual(@as(?usize, null), cache.getExact(0, 2000));
+    try std.testing.expectEqual(@as(?usize, 3), cache.getExact(1, 1000));
 }
