@@ -76,7 +76,7 @@ const AnnotEdit = enum { move, restyle };
 
 /// Font sizes a text annotation can be given (pt), as in the toolbar
 const MIN_FONT_PT = 6.0;
-const MAX_FONT_PT = 72.0;
+const MAX_FONT_PT = 300.0;
 
 /// How long after one edit a like one still joins its undo step
 const EDIT_MERGE_US = 2_000_000;

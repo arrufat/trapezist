@@ -1078,8 +1078,15 @@ static void on_annot_font_notify(GObject *obj, GParamSpec *pspec, gpointer user_
     annot_bar_emit_font((TpzAnnotBar *)user_data);
 }
 
+/* Bigger steps at bigger sizes, so large text is a few clicks away */
+static void font_size_update_step(GtkSpinButton *spin) {
+    double v = gtk_spin_button_get_value(spin);
+    double step = v < 24.0 ? 1.0 : v < 48.0 ? 2.0 : v < 96.0 ? 4.0 : 12.0;
+    gtk_spin_button_set_increments(spin, step, step * 5.0);
+}
+
 static void on_annot_font_size_changed(GtkSpinButton *spin, gpointer user_data) {
-    (void)spin;
+    font_size_update_step(spin);
     annot_bar_emit_font((TpzAnnotBar *)user_data);
 }
 
@@ -1171,7 +1178,7 @@ TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *user
     gtk_box_append(GTK_BOX(font_box), font_family);
 
 
-    GtkWidget *font_size = gtk_spin_button_new_with_range(6.0, 72.0, 1.0);
+    GtkWidget *font_size = gtk_spin_button_new_with_range(6.0, 300.0, 1.0);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(font_size), 12.0);
     gtk_widget_set_tooltip_text(font_size, "Font Size (pt)");
     gtk_box_append(GTK_BOX(font_box), font_size);
@@ -1274,6 +1281,7 @@ void tpz_annot_bar_set_font(TpzAnnotBar *bar, int family, float size_pt) {
     bar->updating = 1;
     gtk_drop_down_set_selected(GTK_DROP_DOWN(bar->font_family), (guint)(family >= 0 && family <= 2 ? family : 0));
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(bar->font_size), size_pt);
+    font_size_update_step(GTK_SPIN_BUTTON(bar->font_size));
     bar->updating = 0;
 }
 
