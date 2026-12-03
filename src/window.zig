@@ -69,6 +69,29 @@ const AnnotTool = enum(u8) {
     ink = 3,
 };
 
+/// Edits to the selected annotation that a quick repeat folds into the same undo step
+const AnnotEdit = enum { move, restyle };
+
+/// How long after one edit a like one still joins its undo step
+const EDIT_MERGE_US = 2_000_000;
+
+/// The standard fonts MuPDF draws text annotations with, in the toolbar's family order
+/// (Sans, Serif, Mono). It draws any other font name in Helvetica.
+const FONT_NAMES = [_][]const u8{ "Helv", "TiRo", "Cour" };
+
+fn fontFamilyIndex(font_name: *const [16]u8) c_int {
+    const name = std.mem.sliceTo(font_name, 0);
+    for (FONT_NAMES, 0..) |n, i| if (std.mem.eql(u8, n, name)) return @intCast(i);
+    return 0;
+}
+
+fn fontNameBuf(family: c_int) [16]u8 {
+    const name = FONT_NAMES[if (family >= 0 and family < FONT_NAMES.len) @intCast(family) else 0];
+    var buf: [16]u8 = @splat(0);
+    @memcpy(buf[0..name.len], name);
+    return buf;
+}
+
 const AnnotDrag = struct {
     page_index: usize,
     obj_num: i32,
@@ -147,6 +170,11 @@ pub const ViewerWindow = struct {
 
     // Drag-to-move existing FreeText / Ink annotation in Select mode
     annot_drag: ?AnnotDrag = null,
+    /// Annotation clicked with the Select tool: outlined, restyled from the toolbar, moved
+    /// with the arrow keys
+    selected_annot: ?Document.AnnotRef = null,
+    /// The latest edit of the selected annotation, which a like one soon after joins
+    last_edit: ?struct { kind: AnnotEdit, annot: Document.AnnotRef, undo: Document.UndoState, time_us: i64 } = null,
 
     surface_scale: f64 = 1.0,
     is_fullscreen: bool = false,
@@ -565,6 +593,8 @@ pub const ViewerWindow = struct {
         self.inline_text.cancel(update_ui);
         self.ink.clear();
         self.annot_drag = null;
+        self.selected_annot = null;
+        self.last_edit = null;
         self.dirty = false;
         if (update_ui) {
             c.adw_window_title_set_subtitle(self.window_title, "");
@@ -850,6 +880,7 @@ pub const ViewerWindow = struct {
     fn onPageEdited(self: *ViewerWindow, page_index: usize) void {
         self.setDirty(true);
         self.invalidateAndRerenderPage(page_index);
+        self.syncAnnotBar();
     }
 
     fn updateUndoRedoState(self: *ViewerWindow) void {
@@ -870,6 +901,7 @@ pub const ViewerWindow = struct {
         self.sidebar.invalidateAllThumbs();
         self.sidebar.refreshAnnotations();
         self.setDirty(doc.hasUnsavedChanges());
+        self.syncAnnotBar();
     }
 
     fn performUndo(self: *ViewerWindow) void {
@@ -923,13 +955,10 @@ pub const ViewerWindow = struct {
             self.commitInkSession();
         }
         self.annot_tool = tool;
+        if (tool != .select) self.selected_annot = null;
         c.tpz_annot_bar_set_tool(self.annot_bar, @backingInt(tool));
-        const col = switch (tool) {
-            .highlight, .select => self.highlight_color,
-            .freetext => self.freetext_color,
-            .ink => self.ink_color,
-        };
-        c.tpz_annot_bar_set_color(self.annot_bar, col[0], col[1], col[2]);
+        self.syncAnnotBar();
+        c.tpz_canvas_queue_draw(self.canvas);
         // What is clickable depends on the tool; the next pointer motion re-checks
         self.hovering_clickable = false;
         self.updateCanvasCursor();
@@ -982,6 +1011,188 @@ pub const ViewerWindow = struct {
     fn freeTextAtViewport(self: *ViewerWindow, vx: f64, vy: f64) ?AnnotHit {
         const hit = self.annotAtViewport(vx, vy, false) orelse return null;
         return if (hit.annot.annot_type == .free_text) hit else null;
+    }
+
+    /// Annotation `ref` as the page now has it, if it still exists. `annot.contents` is
+    /// borrowed as with `annotAtViewport`.
+    fn findAnnot(self: *ViewerWindow, ref: Document.AnnotRef) ?AnnotHit {
+        const doc = self.doc orelse return null;
+        if (ref.page_index >= doc.pageCount()) return null;
+        for (doc.getPageAnnots(ref.page_index)) |a| {
+            if (a.obj_num == ref.obj_num) return .{ .page_index = ref.page_index, .annot = a };
+        }
+        return null;
+    }
+
+    fn selectedAnnot(self: *ViewerWindow) ?AnnotHit {
+        return self.findAnnot(self.selected_annot orelse return null);
+    }
+
+    fn selectAnnot(self: *ViewerWindow, ref: ?Document.AnnotRef) void {
+        const same = if (self.selected_annot) |cur| if (ref) |r| cur.page_index == r.page_index and cur.obj_num == r.obj_num else false else ref == null;
+        if (same) return;
+        self.selected_annot = ref;
+        self.syncAnnotBar();
+        c.tpz_canvas_queue_draw(self.canvas);
+    }
+
+    /// Show the toolbar's options for what its changes apply to: the text being typed, else
+    /// the selected annotation, else the current tool's defaults for new annotations.
+    fn syncAnnotBar(self: *ViewerWindow) void {
+        const bar = self.annot_bar;
+        if (self.inline_text.isActive()) {
+            const t = self.inline_text.target;
+            c.tpz_annot_bar_show_options(bar, @backingInt(AnnotTool.freetext));
+            c.tpz_annot_bar_set_font(bar, fontFamilyIndex(&t.font_name), t.font_size);
+            c.tpz_annot_bar_set_color(bar, t.color[0], t.color[1], t.color[2]);
+            return;
+        }
+        if (self.selected_annot != null) {
+            if (self.selectedAnnot()) |sel| {
+                const a = sel.annot;
+                const kind: AnnotTool = switch (a.annot_type) {
+                    .free_text => .freetext,
+                    .highlight => .highlight,
+                    .ink => .ink,
+                    else => .select,
+                };
+                c.tpz_annot_bar_show_options(bar, @backingInt(kind));
+                c.tpz_annot_bar_set_color(bar, a.color[0], a.color[1], a.color[2]);
+                if (kind == .freetext) c.tpz_annot_bar_set_font(bar, fontFamilyIndex(&a.font_name), a.font_size);
+                if (kind == .ink and a.border_width > 0.0) c.tpz_annot_bar_set_stroke_width(bar, a.border_width);
+                return;
+            }
+            // Deleted, or undone
+            self.selected_annot = null;
+        }
+        c.tpz_annot_bar_show_options(bar, @backingInt(self.annot_tool));
+        const col = switch (self.annot_tool) {
+            .highlight, .select => self.highlight_color,
+            .freetext => self.freetext_color,
+            .ink => self.ink_color,
+        };
+        c.tpz_annot_bar_set_color(bar, col[0], col[1], col[2]);
+        c.tpz_annot_bar_set_font(bar, fontFamilyIndex(&self.freetext_font_name), self.freetext_font_size);
+        c.tpz_annot_bar_set_stroke_width(bar, self.ink_stroke_width);
+    }
+
+    /// Whether an edit of `kind` to `annot` should join the undo step of the previous one:
+    /// it is the same kind of edit to the same annotation, made soon after, and that step
+    /// is still the latest.
+    fn joinsLastEdit(self: *ViewerWindow, kind: AnnotEdit, annot: Document.AnnotRef) bool {
+        const last = self.last_edit orelse return false;
+        const doc = self.doc orelse return false;
+        const now = doc.undoState();
+        return last.kind == kind and
+            last.annot.page_index == annot.page_index and last.annot.obj_num == annot.obj_num and
+            now.current == now.steps and now.current == last.undo.current and now.steps == last.undo.steps and
+            c.g_get_monotonic_time() - last.time_us < EDIT_MERGE_US;
+    }
+
+    fn noteEdit(self: *ViewerWindow, kind: AnnotEdit, annot: Document.AnnotRef) void {
+        const doc = self.doc orelse return;
+        self.last_edit = .{ .kind = kind, .annot = annot, .undo = doc.undoState(), .time_us = c.g_get_monotonic_time() };
+    }
+
+    /// Redraw text annotation `sel` in another font, size or colour, refitting its
+    /// rectangle to the text when the font changes.
+    fn restyleFreeText(self: *ViewerWindow, sel: AnnotHit, font_name: [16]u8, font_size: f32, color: [3]f32) void {
+        const doc = self.doc orelse return;
+        const a = sel.annot;
+        const page = sel.page_index;
+        if (page >= self.layout.page_sizes_pt.len) return;
+        const text: [:0]const u8 = a.contents orelse "";
+        const name_len = std.mem.indexOfScalar(u8, &font_name, 0) orelse return;
+        const name_z: [:0]const u8 = font_name[0..name_len :0];
+        const same_font = std.mem.eql(u8, std.mem.sliceTo(&a.font_name, 0), name_z) and a.font_size == font_size;
+        const rect = if (same_font)
+            a.rect
+        else
+            inline_text.fitTextRect(self.canvas, text, a.rect.x0, a.rect.y0, name_z, font_size, self.layout.page_sizes_pt[page]);
+        const ref: Document.AnnotRef = .{ .page_index = page, .obj_num = a.obj_num };
+        var err_buf: [256]u8 = @splat(0);
+        doc.updateFreeText(page, a.obj_num, rect, text, name_z, font_size, color, self.joinsLastEdit(.restyle, ref), &err_buf) catch {
+            self.showErrorToast(&err_buf, "Failed to restyle text annotation");
+            return;
+        };
+        self.noteEdit(.restyle, ref);
+        self.onPageEdited(page);
+    }
+
+    /// Recolour annotation `sel`, or set an Ink annotation's stroke width
+    fn restyleAnnot(self: *ViewerWindow, sel: AnnotHit, rgb: ?[3]f32, border_width: ?f32) void {
+        const doc = self.doc orelse return;
+        const ref: Document.AnnotRef = .{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num };
+        var err_buf: [256]u8 = @splat(0);
+        doc.setAnnotStyle(ref.page_index, ref.obj_num, rgb, border_width, self.joinsLastEdit(.restyle, ref), &err_buf) catch {
+            self.showErrorToast(&err_buf, "Failed to restyle annotation");
+            return;
+        };
+        self.noteEdit(.restyle, ref);
+        self.onPageEdited(ref.page_index);
+    }
+
+    /// Move the selected annotation by (dx, dy) points as seen on screen, keeping it on its page.
+    fn nudgeSelectedAnnot(self: *ViewerWindow, dx_view: f32, dy_view: f32) void {
+        const sel = self.selectedAnnot() orelse return;
+        const doc = self.doc orelse return;
+        const page = sel.page_index;
+        if (page >= self.layout.page_sizes_pt.len) return;
+        // Screen directions to page directions, whatever the rotation
+        const o = self.layout.viewPtToPagePt(page, 0.0, 0.0);
+        const d = self.layout.viewPtToPagePt(page, dx_view, dy_view);
+        const r = sel.annot.rect;
+        const size = self.layout.page_sizes_pt[page];
+        const dx = std.math.clamp(d.x - o.x, @min(0.0, -r.x0), @max(0.0, size.width - r.x1));
+        const dy = std.math.clamp(d.y - o.y, @min(0.0, -r.y0), @max(0.0, size.height - r.y1));
+        if (dx == 0.0 and dy == 0.0) return;
+        const ref: Document.AnnotRef = .{ .page_index = page, .obj_num = sel.annot.obj_num };
+        var err_buf: [256]u8 = @splat(0);
+        doc.moveAnnot(page, ref.obj_num, dx, dy, self.joinsLastEdit(.move, ref), &err_buf) catch {
+            self.showErrorToast(&err_buf, "Failed to move annotation");
+            return;
+        };
+        self.noteEdit(.move, ref);
+        self.onPageEdited(page);
+    }
+
+    fn deleteAnnot(self: *ViewerWindow, ref: Document.AnnotRef) void {
+        self.finishInlineText();
+        const doc = self.doc orelse return;
+        var err_buf: [256]u8 = @splat(0);
+        doc.deleteAnnot(ref.page_index, ref.obj_num, &err_buf) catch {
+            self.showErrorToast(&err_buf, "Failed to delete annotation");
+            return;
+        };
+        self.onPageEdited(ref.page_index);
+    }
+
+    /// Keys acting on the selected annotation; returns whether `keyval` was one.
+    fn onSelectedAnnotKey(self: *ViewerWindow, keyval: c.guint, state: c.GdkModifierType) bool {
+        const sel = self.selectedAnnot() orelse {
+            self.selected_annot = null;
+            return false;
+        };
+        const step: f32 = if ((state & keymap.Mod.SHIFT) != 0) 10.0 else 1.0;
+        switch (keyval) {
+            keymap.Key.Escape => self.selectAnnot(null),
+            keymap.Key.Delete, keymap.Key.BackSpace => self.deleteAnnot(.{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num }),
+            keymap.Key.Return, keymap.Key.KP_Enter => {
+                if (sel.annot.annot_type != .free_text) return false;
+                self.beginFreeTextEdit(sel.page_index, sel.annot);
+            },
+            keymap.Key.Left, keymap.Key.Right, keymap.Key.Up, keymap.Key.Down => {
+                if (!sel.annot.isMovable()) return false;
+                switch (keyval) {
+                    keymap.Key.Left => self.nudgeSelectedAnnot(-step, 0.0),
+                    keymap.Key.Right => self.nudgeSelectedAnnot(step, 0.0),
+                    keymap.Key.Up => self.nudgeSelectedAnnot(0.0, -step),
+                    else => self.nudgeSelectedAnnot(0.0, step),
+                }
+            },
+            else => return false,
+        }
+        return true;
     }
 
     fn highlightCurrentSelection(self: *ViewerWindow) void {
@@ -1288,16 +1499,9 @@ pub const ViewerWindow = struct {
                 self.openEditFreeTextByObj(ca.page_index, ca.obj_num);
             },
             .delete_annot => {
-                self.finishInlineText();
                 const ca = self.context_annot orelse return;
-                const doc = self.doc orelse return;
-                var err_buf: [256]u8 = @splat(0);
-                doc.deleteAnnot(ca.page_index, ca.obj_num, &err_buf) catch {
-                    self.showErrorToast(&err_buf, "Failed to delete annotation");
-                    return;
-                };
                 self.context_annot = null;
-                self.onPageEdited(ca.page_index);
+                self.deleteAnnot(.{ .page_index = ca.page_index, .obj_num = ca.obj_num });
             },
             .open_context_link => if (self.context_link_uri) |uri| {
                 c.tpz_launch_uri(cast(*c.GtkWindow, self.window), uri.ptr);
@@ -1498,6 +1702,17 @@ pub const ViewerWindow = struct {
                 while (strokes.next()) |pts| self.drawInkStroke(snapshot, p, rx, ry, px_per_pt, line_w, pts);
             }
 
+            // Outline the selected annotation, unless it is being dragged or typed in
+            if (self.selected_annot) |ref| draw_sel: {
+                if (ref.page_index != p) break :draw_sel;
+                if (self.annot_drag) |drag| if (drag.active) break :draw_sel;
+                if (self.inline_text.isActive() and self.inline_text.target.obj_num == ref.obj_num) break :draw_sel;
+                const sel = self.findAnnot(ref) orelse break :draw_sel;
+                const br = self.pageRectToScreen(p, rx, ry, sel.annot.rect, 6.0);
+                const pad = 3.0;
+                c.tpz_snapshot_draw_border(snapshot, br.x - pad, br.y - pad, br.w + 2 * pad, br.h + 2 * pad, 1.5, 0.21, 0.52, 0.89, 0.9);
+            }
+
             // Draw drag-to-move outline preview for an existing FreeText / Ink annotation
             if (self.annot_drag) |drag| draw_drag: {
                 if (!drag.active or drag.page_index != p) break :draw_drag;
@@ -1639,30 +1854,69 @@ pub const ViewerWindow = struct {
 
     fn onAnnotColorChanged(userdata: ?*anyopaque, r: f32, g: f32, b: f32) callconv(.c) void {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        defer self.refocusAfterToolbar();
+        const rgb: [3]f32 = .{ r, g, b };
+        if (self.inline_text.isActive()) {
+            const t = self.inline_text.target;
+            return self.restyleInlineText(t.font_name, t.font_size, rgb);
+        }
+        if (self.selectedAnnot()) |sel| {
+            const a = sel.annot;
+            if (a.annot_type == .free_text) return self.restyleFreeText(sel, a.font_name, a.font_size, rgb);
+            return self.restyleAnnot(sel, rgb, null);
+        }
         switch (self.annot_tool) {
-            .highlight, .select => self.highlight_color = .{ r, g, b },
-            .freetext => self.freetext_color = .{ r, g, b },
-            .ink => self.ink_color = .{ r, g, b },
+            .highlight, .select => self.highlight_color = rgb,
+            .freetext => self.freetext_color = rgb,
+            .ink => self.ink_color = rgb,
         }
     }
 
     fn onAnnotFontChanged(userdata: ?*anyopaque, family: c_int, size_pt: f32) callconv(.c) void {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        defer self.refocusAfterToolbar();
+        const name = fontNameBuf(family);
+        if (self.inline_text.isActive()) {
+            return self.restyleInlineText(name, size_pt, self.inline_text.target.color);
+        }
+        if (self.selectedAnnot()) |sel| {
+            if (sel.annot.annot_type == .free_text) return self.restyleFreeText(sel, name, size_pt, sel.annot.color);
+            return;
+        }
+        self.freetext_font_name = name;
         self.freetext_font_size = size_pt;
-        // MuPDF only draws annotation appearances with these three standard fonts:
-        // any other name (bold or italic variants included) falls back to Helvetica.
-        const name: []const u8 = switch (family) {
-            1 => "TiRo",
-            2 => "Cour",
-            else => "Helv",
-        };
-        self.freetext_font_name = @splat(0);
-        @memcpy(self.freetext_font_name[0..name.len], name);
     }
 
     fn onAnnotStrokeWidthChanged(userdata: ?*anyopaque, width_pt: f32) callconv(.c) void {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        defer self.refocusAfterToolbar();
+        if (self.selectedAnnot()) |sel| {
+            if (sel.annot.annot_type == .ink) self.restyleAnnot(sel, null, width_pt);
+            return;
+        }
         self.ink_stroke_width = width_pt;
+    }
+
+    /// Once the toolbar changed the text being typed or the selected annotation, give the
+    /// keyboard back to them, so typing, arrow keys and undo carry on.
+    fn refocusAfterToolbar(self: *ViewerWindow) void {
+        if (self.inline_text.isActive()) {
+            self.inline_text.grabFocus();
+        } else if (self.selected_annot != null) {
+            _ = c.gtk_widget_grab_focus(self.canvas);
+        }
+    }
+
+    /// Restyle the text being typed. New text sets the Text tool's style for the next too.
+    fn restyleInlineText(self: *ViewerWindow, font_name: [16]u8, font_size: f32, color: [3]f32) void {
+        var display = color;
+        if (self.dark_mode) c.tpz_dark_recolor_rgb(&color, &display);
+        self.inline_text.setStyle(font_name, font_size, color, display);
+        if (self.inline_text.target.obj_num == 0) {
+            self.freetext_font_name = font_name;
+            self.freetext_font_size = font_size;
+            self.freetext_color = color;
+        }
     }
 
     /// Type on the page: new text at `target`, or the FreeText annotation `target.obj_num`,
@@ -1681,6 +1935,7 @@ pub const ViewerWindow = struct {
         var rgb = target.color;
         if (self.dark_mode) c.tpz_dark_recolor_rgb(&target.color, &rgb);
         self.inline_text.begin(self.canvas, target, text, rgb, &onPlaceInlineText, &onInlineTextDone, self);
+        self.syncAnnotBar();
     }
 
     fn onPlaceInlineText(userdata: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
@@ -1709,6 +1964,7 @@ pub const ViewerWindow = struct {
     fn finishInlineText(self: *ViewerWindow) void {
         const done = self.inline_text.finish(self.allocator) orelse return;
         defer self.allocator.free(done.text);
+        defer self.syncAnnotBar();
         const doc = self.doc orelse return;
         const t = done.target;
         const editing = t.obj_num != 0;
@@ -1731,7 +1987,7 @@ pub const ViewerWindow = struct {
         else if (done.isBlank())
             doc.deleteAnnot(t.page_index, t.obj_num, &err_buf)
         else
-            doc.updateFreeText(t.page_index, t.obj_num, rect, done.text, font_z, t.font_size, t.color, &err_buf);
+            doc.updateFreeText(t.page_index, t.obj_num, rect, done.text, font_z, t.font_size, t.color, false, &err_buf);
         _ = result catch {
             self.showErrorToast(&err_buf, "Failed to save text annotation");
             self.invalidateAndRerenderPage(t.page_index);
@@ -1761,13 +2017,8 @@ pub const ViewerWindow = struct {
     }
 
     fn openEditFreeTextByObj(self: *ViewerWindow, page_index: usize, obj_num: i32) void {
-        const doc = self.doc orelse return;
-        for (doc.getPageAnnots(page_index)) |a| {
-            if (a.obj_num == obj_num and a.annot_type == .free_text) {
-                self.beginFreeTextEdit(page_index, a);
-                return;
-            }
-        }
+        const hit = self.findAnnot(.{ .page_index = page_index, .obj_num = obj_num }) orelse return;
+        if (hit.annot.annot_type == .free_text) self.beginFreeTextEdit(page_index, hit.annot);
     }
 
     fn beginFreeTextEdit(self: *ViewerWindow, page_index: usize, a: PageAnnot) void {
@@ -1907,6 +2158,9 @@ pub const ViewerWindow = struct {
             self.commitInkSession();
             return 1;
         }
+        if (self.selected_annot != null and (state & (keymap.Mod.CONTROL | keymap.Mod.ALT)) == 0) {
+            if (self.onSelectedAnnotKey(keyval, state)) return 1;
+        }
         if (keyval == keymap.Key.Escape) {
             if (self.sel_rects.len > 0) {
                 self.clearSelection();
@@ -1985,7 +2239,7 @@ pub const ViewerWindow = struct {
         self.pointer_y = y;
 
         const clickable = switch (self.annot_tool) {
-            .select => self.linkAtViewport(x, y) != null,
+            .select => self.linkAtViewport(x, y) != null or self.annotAtViewport(x, y, false) != null,
             .freetext => self.freeTextAtViewport(x, y) != null,
             else => false,
         };
@@ -2084,7 +2338,8 @@ pub const ViewerWindow = struct {
         if (self.annot_tool != .select) return;
 
         // Interactive AcroForm widgets & double-click FreeText editing in Select mode
-        if (self.annotAtViewport(x, y, true)) |hit_a| {
+        const hit_annot = self.annotAtViewport(x, y, true);
+        if (hit_annot) |hit_a| {
             if (hit_a.annot.annot_type == .widget and !hit_a.annot.is_readonly) {
                 const doc = self.doc orelse return;
                 switch (hit_a.annot.widget_type) {
@@ -2113,6 +2368,12 @@ pub const ViewerWindow = struct {
                 return;
             }
         }
+
+        // Select the annotation clicked, or nothing when clicking elsewhere
+        self.selectAnnot(if (hit_annot) |h| if (h.annot.annot_type != .widget)
+            .{ .page_index = h.page_index, .obj_num = h.annot.obj_num }
+        else
+            null else null);
 
         if (self.linkAtViewport(x, y)) |lnk| {
             switch (lnk.target) {
@@ -2283,7 +2544,7 @@ pub const ViewerWindow = struct {
             if (drag.active and (@abs(drag.dx_pt) >= 2.0 or @abs(drag.dy_pt) >= 2.0)) {
                 if (self.doc) |doc| {
                     var err_buf: [256]u8 = @splat(0);
-                    doc.moveAnnot(drag.page_index, drag.obj_num, drag.dx_pt, drag.dy_pt, &err_buf) catch {
+                    doc.moveAnnot(drag.page_index, drag.obj_num, drag.dx_pt, drag.dy_pt, false, &err_buf) catch {
                         self.showErrorToast(&err_buf, "Failed to move annotation");
                         c.tpz_canvas_queue_draw(self.canvas);
                         return;

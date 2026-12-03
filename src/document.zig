@@ -87,6 +87,8 @@ pub const PageAnnot = struct {
     color: [3]f32,
     font_size: f32,
     font_name: [16]u8 = @splat(0),
+    /// Stroke width of an Ink annotation, in points
+    border_width: f32 = 0.0,
     contents: ?[:0]u8,
 
     /// FreeText and Ink annotations can be dragged to a new position in Select mode.
@@ -491,6 +493,15 @@ pub const Document = struct {
         return mc.tpz_doc_can_redo(self.root_ctx, self.doc) != 0;
     }
 
+    /// Where the undo history stands: `current` steps applied out of `steps`.
+    pub const UndoState = struct { current: c_int, steps: c_int };
+
+    pub fn undoState(self: *Document) UndoState {
+        var st: UndoState = .{ .current = 0, .steps = 0 };
+        mc.tpz_doc_undo_state(self.root_ctx, self.doc, &st.current, &st.steps);
+        return st;
+    }
+
     pub fn undo(self: *Document, err_buf: []u8) !void {
         const rc = mc.tpz_doc_undo(self.root_ctx, self.doc, errBufPtr(err_buf), err_buf.len);
         if (rc != 0) return error.UndoFailed;
@@ -562,6 +573,7 @@ pub const Document = struct {
                 .color = raw.color,
                 .font_size = raw.font_size,
                 .font_name = @bitCast(raw.font_name),
+                .border_width = raw.border_width,
                 .contents = contents,
             });
         }
@@ -633,6 +645,7 @@ pub const Document = struct {
         font_name_z: [:0]const u8,
         font_size: f32,
         rgb: [3]f32,
+        merge: bool,
         err_buf: []u8,
     ) !void {
         const rc = mc.tpz_doc_update_freetext(
@@ -645,6 +658,7 @@ pub const Document = struct {
             font_name_z.ptr,
             font_size,
             &rgb,
+            @intFromBool(merge),
             errBufPtr(err_buf),
             err_buf.len,
         );
@@ -689,6 +703,7 @@ pub const Document = struct {
         obj_num: i32,
         dx_pt: f32,
         dy_pt: f32,
+        merge: bool,
         err_buf: []u8,
     ) !void {
         const rc = mc.tpz_doc_move_annot(
@@ -698,6 +713,33 @@ pub const Document = struct {
             obj_num,
             dx_pt,
             dy_pt,
+            @intFromBool(merge),
+            errBufPtr(err_buf),
+            err_buf.len,
+        );
+        if (rc != 0) return error.AnnotFailed;
+        self.invalidatePage(page_index);
+    }
+
+    /// Recolour a Highlight or Ink annotation and set an Ink annotation's stroke width;
+    /// null keeps either as it is.
+    pub fn setAnnotStyle(
+        self: *Document,
+        page_index: usize,
+        obj_num: i32,
+        rgb: ?[3]f32,
+        border_width: ?f32,
+        merge: bool,
+        err_buf: []u8,
+    ) !void {
+        const rc = mc.tpz_doc_set_annot_style(
+            self.root_ctx,
+            self.doc,
+            @intCast(page_index),
+            obj_num,
+            if (rgb) |*col| col else null,
+            border_width orelse 0.0,
+            @intFromBool(merge),
             errBufPtr(err_buf),
             err_buf.len,
         );
@@ -992,9 +1034,18 @@ test "mupdf annotations create, update, move, delete, save and reload" {
             "Cour",
             14.0,
             .{ 0.0, 0.0, 0.8 },
+            false,
             &err_buf,
         );
-        try doc.moveAnnot(0, ink_id, 20.0, 15.0, &err_buf);
+        // A merged edit joins the previous undo step
+        const before_move = doc.undoState();
+        try doc.moveAnnot(0, ink_id, 10.0, 5.0, false, &err_buf);
+        try doc.moveAnnot(0, ink_id, 10.0, 10.0, true, &err_buf);
+        try doc.setAnnotStyle(0, ink_id, .{ 0.8, 0.1, 0.1 }, 3.0, true, &err_buf);
+        try std.testing.expectEqual(before_move.steps + 1, doc.undoState().steps);
+        for (doc.getPageAnnots(0)) |a| if (a.obj_num == ink_id) {
+            try std.testing.expectApproxEqAbs(@as(f32, 3.0), a.border_width, 0.01);
+        };
         try doc.deleteAnnot(0, hl_id, &err_buf);
         try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
 

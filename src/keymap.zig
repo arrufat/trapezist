@@ -2,6 +2,7 @@ const std = @import("std");
 
 /// Standard X11 / GDK keyval constants (from gdkkeysyms.h).
 pub const Key = struct {
+    pub const BackSpace: u32 = 0xff08;
     pub const Tab: u32 = 0xff09;
     pub const Return: u32 = 0xff0d;
     pub const Escape: u32 = 0xff1b;
@@ -13,6 +14,8 @@ pub const Key = struct {
     pub const Page_Up: u32 = 0xff55;
     pub const Page_Down: u32 = 0xff56;
     pub const End: u32 = 0xff57;
+    pub const KP_Enter: u32 = 0xff8d;
+    pub const Delete: u32 = 0xffff;
     pub const F3: u32 = 0xffc0;
     pub const F11: u32 = 0xffc8;
 

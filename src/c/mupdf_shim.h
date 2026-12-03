@@ -209,6 +209,7 @@ typedef struct TpzAnnotInfo {
     float color[3];            /* RGB 0..1 */
     float font_size;           /* For FreeText */
     char font_name[16];        /* PDF Base-14 font name for FreeText (e.g. "Helv", "TiRo", "Cour") */
+    float border_width;        /* Stroke width for Ink, in points */
     char *contents;            /* Heap-allocated UTF-8 contents / field value (NULL if empty) */
 } TpzAnnotInfo;
 
@@ -261,6 +262,7 @@ int tpz_doc_update_freetext(
     const char *font_name,
     float font_size,
     const float rgb[3],
+    int merge,
     char *err_buf,
     size_t err_len
 );
@@ -287,6 +289,21 @@ int tpz_doc_move_annot(
     int obj_num,
     float dx_pt,
     float dy_pt,
+    int merge,
+    char *err_buf,
+    size_t err_len
+);
+
+/* Recolour a Highlight or Ink annotation (rgb NULL keeps it) and set an Ink annotation's
+ * stroke width (border_width <= 0 keeps it). */
+int tpz_doc_set_annot_style(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    int obj_num,
+    const float *rgb,
+    float border_width,
+    int merge,
     char *err_buf,
     size_t err_len
 );
@@ -319,9 +336,13 @@ int tpz_doc_set_text_widget_value(
     size_t err_len
 );
 
-/* Document-level Undo / Redo via MuPDF PDF journal */
+/* Document-level Undo / Redo via MuPDF PDF journal. Edits taking `merge` fold into the
+ * previous undo step when it is non-zero: pass it only when that step is the caller's own
+ * latest edit and the history is at its end, or the edit lands in an unrelated step. */
 int tpz_doc_can_undo(TpzContext *ctx, TpzDoc *doc);
 int tpz_doc_can_redo(TpzContext *ctx, TpzDoc *doc);
+/* Position in the undo history (0 = as opened) and the number of steps in it */
+void tpz_doc_undo_state(TpzContext *ctx, TpzDoc *doc, int *out_current, int *out_steps);
 int tpz_doc_undo(TpzContext *ctx, TpzDoc *doc, char *err_buf, size_t err_len);
 int tpz_doc_redo(TpzContext *ctx, TpzDoc *doc, char *err_buf, size_t err_len);
 

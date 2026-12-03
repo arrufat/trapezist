@@ -183,6 +183,12 @@ void tpz_annot_bar_set_revealed(TpzAnnotBar *bar, int revealed);
 int tpz_annot_bar_get_revealed(TpzAnnotBar *bar);
 void tpz_annot_bar_set_tool(TpzAnnotBar *bar, int tool);
 void tpz_annot_bar_set_color(TpzAnnotBar *bar, float r, float g, float b);
+/* Show the options for `kind` (numbered like the tools: 0 none, 1 highlight, 2 text,
+ * 3 ink) without changing the tool, e.g. for a selected annotation. Setters below do not
+ * report back through the callbacks. */
+void tpz_annot_bar_show_options(TpzAnnotBar *bar, int kind);
+void tpz_annot_bar_set_font(TpzAnnotBar *bar, int family, float size_pt);
+void tpz_annot_bar_set_stroke_width(TpzAnnotBar *bar, float width_pt);
 void tpz_annot_bar_set_dirty(TpzAnnotBar *bar, int dirty);
 void tpz_annot_bar_set_undo_redo(TpzAnnotBar *bar, int can_undo, int can_redo);
 void tpz_annot_bar_free(TpzAnnotBar *bar);

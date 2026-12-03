@@ -26,6 +26,48 @@ pub const Target = struct {
     obj_num: i32 = 0,
 };
 
+/// Annotation rectangle holding text of `width_pt` x `height_pt` at (x_pt, y_pt), kept
+/// inside a page of `page_size`. A little slack keeps MuPDF from wrapping lines the editor
+/// showed on one line.
+fn textRect(x_pt: f32, y_pt: f32, width_pt: f32, height_pt: f32, font_size: f32, page_size: layout.PageSizePt) RectPt {
+    const h = @max(height_pt, font_size * LINE_HEIGHT_EM);
+    return .{
+        .x0 = x_pt,
+        .y0 = y_pt,
+        .x1 = @min(page_size.width, x_pt + width_pt + font_size * 0.5),
+        .y1 = @min(page_size.height, y_pt + h + font_size * 0.2),
+    };
+}
+
+/// The rectangle for FreeText `text` with its top-left corner at (x_pt, y_pt), drawn in
+/// standard font `font_name` at `font_size`: what committing it from the editor would give.
+/// `widget` supplies the Pango context to measure with.
+pub fn fitTextRect(
+    widget: *c.GtkWidget,
+    text: [:0]const u8,
+    x_pt: f32,
+    y_pt: f32,
+    font_name: []const u8,
+    font_size: f32,
+    page_size: layout.PageSizePt,
+) RectPt {
+    // Measure at 10x so hinting and rounding at small sizes do not skew the width
+    const scale = 10.0;
+    const pl = c.gtk_widget_create_pango_layout(widget, text.ptr);
+    defer c.g_object_unref(pl);
+    const desc = c.pango_font_description_new();
+    defer c.pango_font_description_free(desc);
+    c.pango_font_description_set_family(desc, familyForBase14(font_name).ptr);
+    c.pango_font_description_set_absolute_size(desc, @as(f64, font_size) * scale * c.PANGO_SCALE);
+    c.pango_layout_set_font_description(pl, desc);
+    var w: c_int = 0;
+    var h: c_int = 0;
+    c.pango_layout_get_size(pl, &w, &h);
+    const width_pt: f32 = @floatCast(@as(f64, @floatFromInt(w)) / c.PANGO_SCALE / scale);
+    const lines: f32 = @floatFromInt(@max(1, c.pango_layout_get_line_count(pl)));
+    return textRect(x_pt, y_pt, width_pt, lines * font_size * LINE_HEIGHT_EM, font_size, page_size);
+}
+
 pub const Committed = struct {
     target: Target,
     /// Allocated with the allocator given to `finish`
@@ -36,17 +78,9 @@ pub const Committed = struct {
     width_pt: f32,
     height_pt: f32,
 
-    /// Annotation rectangle holding the text, kept inside a page of `page_size`. A little
-    /// slack keeps MuPDF from wrapping lines the editor showed on one line.
     pub fn annotRect(self: Committed, page_size: layout.PageSizePt) RectPt {
         const t = self.target;
-        const h = @max(self.height_pt, t.font_size * LINE_HEIGHT_EM);
-        return .{
-            .x0 = t.x_pt,
-            .y0 = t.y_pt,
-            .x1 = @min(page_size.width, t.x_pt + self.width_pt + t.font_size * 0.5),
-            .y1 = @min(page_size.height, t.y_pt + h + t.font_size * 0.2),
-        };
+        return textRect(t.x_pt, t.y_pt, self.width_pt, self.height_pt, t.font_size, page_size);
     }
 
     pub fn isBlank(self: Committed) bool {
@@ -81,6 +115,26 @@ pub const InlineTextEditor = struct {
 
     pub fn isActive(self: *const InlineTextEditor) bool {
         return self.view != null;
+    }
+
+    pub fn grabFocus(self: *InlineTextEditor) void {
+        if (self.view) |view| _ = c.gtk_widget_grab_focus(view);
+    }
+
+    /// Switch the text being edited to another font, size or colour (shown in
+    /// `display_rgb`). The change counts as an edit when it is committed.
+    pub fn setStyle(self: *InlineTextEditor, font_name: [16]u8, font_size: f32, color: [3]f32, display_rgb: [3]f32) void {
+        const view = self.view orelse return;
+        self.target.font_name = font_name;
+        self.target.font_size = font_size;
+        self.target.color = color;
+        const name_len = std.mem.indexOfScalar(u8, &font_name, 0) orelse font_name.len;
+        self.family = familyForBase14(font_name[0..name_len]);
+        self.rgb = .{ toByte(display_rgb[0]), toByte(display_rgb[1]), toByte(display_rgb[2]) };
+        // Rebuild the style at the next placement, which the redraw below triggers
+        self.font_px = 0.0;
+        c.gtk_text_buffer_set_modified(c.gtk_text_view_get_buffer(ui.cast(*c.GtkTextView, view)), 1);
+        if (self.canvas) |canvas| c.tpz_canvas_queue_draw(canvas);
     }
 
     /// Show an editor holding `initial_text` for `target`, drawn in `display_rgb`. The

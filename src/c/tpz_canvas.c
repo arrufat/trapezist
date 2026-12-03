@@ -965,6 +965,7 @@ struct TpzAnnotBar {
     GtkWidget *font_family;
     GtkWidget *font_size;
     GtkWidget *width_box;
+    GtkWidget *width_spin;
     GtkWidget *undo_btn;
     GtkWidget *redo_btn;
     GtkWidget *save_btn;
@@ -1079,7 +1080,7 @@ TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *user
     };
     const char *names[4] = { "select", "highlight", "text", "draw" };
     const char *tips[4] = {
-        "Select — select text, click links, or edit annotations",
+        "Select — select text or annotations, and follow links; double-click text to edit it",
         "Highlight — drag over text to highlight",
         "Text — click to type on the page, or on text to edit it; Esc or click elsewhere to finish",
         "Draw — freehand draw or sign (nearby strokes auto-group)"
@@ -1153,6 +1154,7 @@ TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *user
     bar->font_family = font_family;
     bar->font_size = font_size;
     bar->width_box = width_box;
+    bar->width_spin = width_spin;
     bar->undo_btn = undo_btn;
     bar->redo_btn = redo_btn;
     bar->save_btn = save_btn;
@@ -1199,6 +1201,26 @@ void tpz_annot_bar_set_color(TpzAnnotBar *bar, float r, float g, float b) {
     bar->updating = 1;
     GdkRGBA rgba = { r, g, b, 1.0f };
     gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(bar->color_btn), &rgba);
+    bar->updating = 0;
+}
+
+void tpz_annot_bar_show_options(TpzAnnotBar *bar, int kind) {
+    if (!bar) return;
+    annot_bar_update_option_visibility(bar, kind);
+}
+
+void tpz_annot_bar_set_font(TpzAnnotBar *bar, int family, float size_pt) {
+    if (!bar || !bar->font_family) return;
+    bar->updating = 1;
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(bar->font_family), (guint)(family >= 0 && family <= 2 ? family : 0));
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(bar->font_size), size_pt);
+    bar->updating = 0;
+}
+
+void tpz_annot_bar_set_stroke_width(TpzAnnotBar *bar, float width_pt) {
+    if (!bar || !bar->width_spin) return;
+    bar->updating = 1;
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(bar->width_spin), width_pt);
     bar->updating = 0;
 }
 
