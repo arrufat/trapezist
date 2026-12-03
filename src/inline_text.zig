@@ -54,32 +54,14 @@ pub const Committed = struct {
     }
 };
 
-const FontStyle = struct {
-    family: [:0]const u8,
-    bold: bool,
-    italic: bool,
-
-    /// Installed families metric-compatible with the base-14 font MuPDF will draw
-    fn fromBase14(name: []const u8) FontStyle {
-        const family: [:0]const u8 = if (std.mem.startsWith(u8, name, "Ti"))
-            "Liberation Serif, Tinos, Nimbus Roman, Times New Roman, serif"
-        else if (std.mem.startsWith(u8, name, "Co"))
-            "Liberation Mono, Cousine, Nimbus Mono PS, Courier New, monospace"
-        else
-            "Liberation Sans, Arimo, Nimbus Sans, Helvetica, Arial, sans-serif";
-        // HeBo, HeBI, TiBo... are bold; HeOb, TiIt, ..BI are italic
-        const at = struct {
-            fn f(s: []const u8, i: usize) u8 {
-                return if (i < s.len) s[i] else 0;
-            }
-        }.f;
-        return .{
-            .family = family,
-            .bold = at(name, 2) == 'B',
-            .italic = at(name, 2) == 'O' or at(name, 2) == 'I' or at(name, 3) == 'I',
-        };
-    }
-};
+/// An installed family metric-compatible with the standard font MuPDF draws an annotation
+/// named `name` in its default appearance with. MuPDF knows only Helv, TiRo and Cour, and
+/// draws any other name (bold and italic variants included) in Helvetica.
+fn familyForBase14(name: []const u8) [:0]const u8 {
+    if (std.mem.eql(u8, name, "TiRo")) return "Liberation Serif, Tinos, Nimbus Roman, Times New Roman, serif";
+    if (std.mem.eql(u8, name, "Cour")) return "Liberation Mono, Cousine, Nimbus Mono PS, Courier New, monospace";
+    return "Liberation Sans, Arimo, Nimbus Sans, Helvetica, Arial, sans-serif";
+}
 
 pub const InlineTextEditor = struct {
     canvas: ?*c.GtkWidget = null,
@@ -87,9 +69,9 @@ pub const InlineTextEditor = struct {
     view: ?*c.GtkWidget = null,
     css: ?*c.GtkCssProvider = null,
     target: Target = undefined,
-    style: FontStyle = undefined,
+    family: [:0]const u8 = undefined,
     rgb: [3]u8 = .{ 0, 0, 0 },
-    /// Font size the style was built for, that font's ascent, and the distance between
+    /// Font size the CSS was built for, that font's ascent, and the distance between
     /// lines (CSS px)
     font_px: f64 = 0.0,
     ascent_px: f64 = 0.0,
@@ -153,7 +135,7 @@ pub const InlineTextEditor = struct {
             .view = view,
             .css = css,
             .target = target,
-            .style = FontStyle.fromBase14(target.font_name[0..name_len]),
+            .family = familyForBase14(target.font_name[0..name_len]),
             .rgb = .{ toByte(display_rgb[0]), toByte(display_rgb[1]), toByte(display_rgb[2]) },
             .on_finish = on_finish,
             .owner = owner,
@@ -253,17 +235,15 @@ pub const InlineTextEditor = struct {
         const rule = std.fmt.bufPrintSentinel(&buf,
             \\textview.tpz-inline-text, textview.tpz-inline-text > text {{
             \\  background: none; color: rgb({0d},{1d},{2d}); caret-color: rgb({0d},{1d},{2d});
-            \\  font-family: {3s}; font-size: {4d:.3}px; font-weight: {5s}; font-style: {6s};
+            \\  font-family: {3s}; font-size: {4d:.3}px;
             \\}}
             \\textview.tpz-inline-text {{ outline: 1px dashed alpha(@accent_color, 0.8); outline-offset: 3px; }}
         , .{
             self.rgb[0],
             self.rgb[1],
             self.rgb[2],
-            self.style.family,
+            self.family,
             font_px,
-            if (self.style.bold) "bold" else "normal",
-            if (self.style.italic) "italic" else "normal",
         }, 0) catch return;
         c.gtk_css_provider_load_from_string(css, rule.ptr);
 
@@ -283,9 +263,7 @@ pub const InlineTextEditor = struct {
     /// The editor's font at the current size
     fn fontDescription(self: *const InlineTextEditor) ?*c.PangoFontDescription {
         const desc = c.pango_font_description_new();
-        c.pango_font_description_set_family(desc, self.style.family.ptr);
-        c.pango_font_description_set_weight(desc, if (self.style.bold) c.PANGO_WEIGHT_BOLD else c.PANGO_WEIGHT_NORMAL);
-        c.pango_font_description_set_style(desc, if (self.style.italic) c.PANGO_STYLE_ITALIC else c.PANGO_STYLE_NORMAL);
+        c.pango_font_description_set_family(desc, self.family.ptr);
         c.pango_font_description_set_absolute_size(desc, self.font_px * c.PANGO_SCALE);
         return desc;
     }

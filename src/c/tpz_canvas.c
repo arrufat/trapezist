@@ -961,7 +961,9 @@ struct TpzAnnotBar {
     GtkWidget *revealer;
     AdwToggleGroup *toggle_group;
     GtkWidget *color_btn;
-    GtkWidget *font_btn;
+    GtkWidget *font_box;
+    GtkWidget *font_family;
+    GtkWidget *font_size;
     GtkWidget *width_box;
     GtkWidget *undo_btn;
     GtkWidget *redo_btn;
@@ -973,7 +975,7 @@ struct TpzAnnotBar {
 
 static void annot_bar_update_option_visibility(TpzAnnotBar *bar, int tool) {
     gtk_widget_set_visible(bar->color_btn, tool != 0);
-    gtk_widget_set_visible(bar->font_btn, tool == 2);
+    gtk_widget_set_visible(bar->font_box, tool == 2);
     gtk_widget_set_visible(bar->width_box, tool == 3);
 }
 
@@ -999,63 +1001,25 @@ static void on_annot_color_notify(GObject *obj, GParamSpec *pspec, gpointer user
     }
 }
 
-static const char *map_pango_font_to_pdf_base14(const PangoFontDescription *desc) {
-    if (!desc) return "Helv";
-    const char *fam = pango_font_description_get_family(desc);
-    int bold = pango_font_description_get_weight(desc) >= PANGO_WEIGHT_SEMIBOLD;
-    int italic = pango_font_description_get_style(desc) != PANGO_STYLE_NORMAL;
-
-    int is_mono = 0;
-    int is_serif = 0;
-    if (fam) {
-        char *low = g_ascii_strdown(fam, -1);
-        if (low) {
-            if (strstr(low, "mono") || strstr(low, "courier") || strstr(low, "consola") ||
-                strstr(low, "code") || strstr(low, "hack") || strstr(low, "menlo") ||
-                strstr(low, "inconsolata") || strstr(low, "iosevka")) {
-                is_mono = 1;
-            } else if ((strstr(low, "serif") && !strstr(low, "sans")) ||
-                       strstr(low, "times") || strstr(low, "georgia") ||
-                       strstr(low, "garamond") || strstr(low, "palatino") ||
-                       strstr(low, "charter") || strstr(low, "cambria") ||
-                       strstr(low, "baskerville") || strstr(low, "bookman")) {
-                is_serif = 1;
-            }
-            g_free(low);
-        }
-    }
-
-    if (is_mono) {
-        if (bold && italic) return "CoBI";
-        if (bold) return "CoBo";
-        if (italic) return "CoOb";
-        return "Cour";
-    }
-    if (is_serif) {
-        if (bold && italic) return "TiBI";
-        if (bold) return "TiBo";
-        if (italic) return "TiIt";
-        return "TiRo";
-    }
-    if (bold && italic) return "HeBI";
-    if (bold) return "HeBo";
-    if (italic) return "HeOb";
-    return "Helv";
+/* Report the Text tool's font: family (0 Sans, 1 Serif, 2 Mono) and size */
+static void annot_bar_emit_font(TpzAnnotBar *bar) {
+    if (!bar || bar->updating || !bar->cb.on_font_changed) return;
+    bar->cb.on_font_changed(
+        bar->userdata,
+        (int)gtk_drop_down_get_selected(GTK_DROP_DOWN(bar->font_family)),
+        (float)gtk_spin_button_get_value(GTK_SPIN_BUTTON(bar->font_size))
+    );
 }
 
 static void on_annot_font_notify(GObject *obj, GParamSpec *pspec, gpointer user_data) {
+    (void)obj;
     (void)pspec;
-    TpzAnnotBar *bar = (TpzAnnotBar *)user_data;
-    if (!bar || bar->updating) return;
-    PangoFontDescription *desc = gtk_font_dialog_button_get_font_desc(GTK_FONT_DIALOG_BUTTON(obj));
-    if (!desc) return;
-    const char *pdf_font = map_pango_font_to_pdf_base14(desc);
-    double size_pt = (double)pango_font_description_get_size(desc) / (double)PANGO_SCALE;
-    if (size_pt < 6.0) size_pt = 12.0;
-    if (size_pt > 72.0) size_pt = 72.0;
-    if (bar->cb.on_font_changed) {
-        bar->cb.on_font_changed(bar->userdata, pdf_font, (float)size_pt);
-    }
+    annot_bar_emit_font((TpzAnnotBar *)user_data);
+}
+
+static void on_annot_font_size_changed(GtkSpinButton *spin, gpointer user_data) {
+    (void)spin;
+    annot_bar_emit_font((TpzAnnotBar *)user_data);
 }
 
 static void on_annot_stroke_width_changed(GtkSpinButton *spin, gpointer user_data) {
@@ -1138,13 +1102,19 @@ TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *user
     gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(color_btn), &init_col);
     gtk_box_append(GTK_BOX(box), color_btn);
 
-    GtkFontDialog *fdlg = gtk_font_dialog_new();
-    GtkWidget *font_btn = gtk_font_dialog_button_new(fdlg);
-    PangoFontDescription *init_desc = pango_font_description_from_string("Sans 12");
-    gtk_font_dialog_button_set_font_desc(GTK_FONT_DIALOG_BUTTON(font_btn), init_desc);
-    pango_font_description_free(init_desc);
-    gtk_widget_set_tooltip_text(font_btn, "Text Font & Size");
-    gtk_box_append(GTK_BOX(box), font_btn);
+    /* The PDF standard fonts MuPDF draws text annotations with */
+    GtkWidget *font_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    const char *families[] = { "Sans", "Serif", "Mono", NULL };
+    GtkWidget *font_family = gtk_drop_down_new_from_strings(families);
+    gtk_widget_set_tooltip_text(font_family, "Font");
+    gtk_box_append(GTK_BOX(font_box), font_family);
+
+
+    GtkWidget *font_size = gtk_spin_button_new_with_range(6.0, 72.0, 1.0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(font_size), 12.0);
+    gtk_widget_set_tooltip_text(font_size, "Font Size (pt)");
+    gtk_box_append(GTK_BOX(font_box), font_size);
+    gtk_box_append(GTK_BOX(box), font_box);
 
     GtkWidget *width_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     GtkWidget *width_spin = gtk_spin_button_new_with_range(0.5, 12.0, 0.5);
@@ -1179,7 +1149,9 @@ TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *user
     bar->revealer = revealer;
     bar->toggle_group = group;
     bar->color_btn = color_btn;
-    bar->font_btn = font_btn;
+    bar->font_box = font_box;
+    bar->font_family = font_family;
+    bar->font_size = font_size;
     bar->width_box = width_box;
     bar->undo_btn = undo_btn;
     bar->redo_btn = redo_btn;
@@ -1189,7 +1161,8 @@ TpzAnnotBar *tpz_annot_bar_new(const TpzAnnotBarCallbacks *callbacks, void *user
 
     g_signal_connect(group, "notify::active", G_CALLBACK(on_annot_tool_notify), bar);
     g_signal_connect(color_btn, "notify::rgba", G_CALLBACK(on_annot_color_notify), bar);
-    g_signal_connect(font_btn, "notify::font-desc", G_CALLBACK(on_annot_font_notify), bar);
+    g_signal_connect(font_family, "notify::selected", G_CALLBACK(on_annot_font_notify), bar);
+    g_signal_connect(font_size, "value-changed", G_CALLBACK(on_annot_font_size_changed), bar);
     g_signal_connect(width_spin, "value-changed", G_CALLBACK(on_annot_stroke_width_changed), bar);
     g_signal_connect(undo_btn, "clicked", G_CALLBACK(on_annot_undo_clicked), bar);
     g_signal_connect(redo_btn, "clicked", G_CALLBACK(on_annot_redo_clicked), bar);

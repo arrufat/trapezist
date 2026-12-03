@@ -1646,15 +1646,18 @@ pub const ViewerWindow = struct {
         }
     }
 
-    fn onAnnotFontChanged(userdata: ?*anyopaque, font_ptr: [*c]const u8, size_pt: f32) callconv(.c) void {
+    fn onAnnotFontChanged(userdata: ?*anyopaque, family: c_int, size_pt: f32) callconv(.c) void {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
         self.freetext_font_size = size_pt;
-        if (font_ptr != null) {
-            const span = std.mem.span(font_ptr);
-            self.freetext_font_name = @splat(0);
-            const n = @min(span.len, self.freetext_font_name.len - 1);
-            @memcpy(self.freetext_font_name[0..n], span[0..n]);
-        }
+        // MuPDF only draws annotation appearances with these three standard fonts:
+        // any other name (bold or italic variants included) falls back to Helvetica.
+        const name: []const u8 = switch (family) {
+            1 => "TiRo",
+            2 => "Cour",
+            else => "Helv",
+        };
+        self.freetext_font_name = @splat(0);
+        @memcpy(self.freetext_font_name[0..name.len], name);
     }
 
     fn onAnnotStrokeWidthChanged(userdata: ?*anyopaque, width_pt: f32) callconv(.c) void {
