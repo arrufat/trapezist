@@ -787,7 +787,7 @@ void *zpdf_primary_menu_button_new(
     g_object_unref(view_sec);
 
     GMenu *app_sec = g_menu_new();
-    g_menu_append(app_sec, "_About zpdf", "win.about");
+    g_menu_append(app_sec, "_About Trapezist", "win.about");
     g_menu_append_section(root, NULL, G_MENU_MODEL(app_sec));
     g_object_unref(app_sec);
 
@@ -805,15 +805,15 @@ void zpdf_show_about_dialog(void *parent_widget) {
     AdwDialog *dialog = adw_about_dialog_new();
     AdwAboutDialog *about = ADW_ABOUT_DIALOG(dialog);
 
-    adw_about_dialog_set_application_name(about, "zpdf");
-    adw_about_dialog_set_application_icon(about, "io.github.zpdf.Zpdf");
+    adw_about_dialog_set_application_name(about, "Trapezist");
+    adw_about_dialog_set_application_icon(about, "io.github.trapezist.Trapezist");
     adw_about_dialog_set_version(about, "0.1.0");
     adw_about_dialog_set_comments(
         about,
         "A fast, accurate, Wayland-native PDF viewer built in Zig with GTK4, Libadwaita, and MuPDF."
     );
     adw_about_dialog_set_license_type(about, GTK_LICENSE_AGPL_3_0);
-    adw_about_dialog_set_copyright(about, "© 2026 zpdf contributors");
+    adw_about_dialog_set_copyright(about, "© 2026 Trapezist contributors");
 
     adw_dialog_present(dialog, GTK_WIDGET(parent_widget));
 }

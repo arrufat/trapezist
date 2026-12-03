@@ -1,8 +1,8 @@
 .{
-    .name = .zpdf,
+    .name = .trapezist,
     .version = "0.1.0",
+    .fingerprint = 0xc2fc8d7084c09f72,
     .minimum_zig_version = "0.17.1",
-    .fingerprint = 0xd4779d7afcf3a2ff,
     .dependencies = .{
         .translate_c = .{
             .url = "git+https://codeberg.org/ziglang/translate-c#875969d3493e245e01bf5d7860f792d8f3eb9ef5",

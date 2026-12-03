@@ -29,7 +29,6 @@
       <stop offset="90%" stop-color="#8a1825"/>
       <stop offset="100%" stop-color="#7a1520"/>
     </linearGradient>
-    <!-- Subtle drop shadow for ribbon -->
     <filter id="soft-shadow" x="-10%" y="-10%" width="120%" height="130%">
       <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#000000" flood-opacity="0.22"/>
     </filter>
@@ -52,28 +51,23 @@
   <!-- Folded top-right dog-ear -->
   <path d="M 84 10 L 108 34 L 90 34 C 86.686 34 84 31.314 84 28 Z" fill="url(#dog-ear)"/>
 
-  <!-- Document text lines (clean Adwaita grey bars) -->
-  <rect x="32" y="26" width="38" height="6" rx="3" fill="#c0bfbc"/>
-  <rect x="32" y="40" width="60" height="4" rx="2" fill="#deddda"/>
-  <rect x="32" y="50" width="64" height="4" rx="2" fill="#deddda"/>
-  <rect x="32" y="60" width="48" height="4" rx="2" fill="#deddda"/>
+  <!-- Minimalist trapeze emblem on upper document -->
+  <g stroke="#3d3846" stroke-width="3" stroke-linecap="round" fill="none">
+    <line x1="46" y1="18" x2="42" y2="48"/>
+    <line x1="74" y1="18" x2="78" y2="48"/>
+    <line x1="38" y1="48" x2="82" y2="48" stroke="#e01b24" stroke-width="4.5"/>
+  </g>
+  <rect x="34" y="58" width="56" height="4" rx="2" fill="#deddda"/>
 
   <!-- GNOME Red PDF badge / ribbon spanning the lower document -->
   <g filter="url(#soft-shadow)">
-    <!-- Ribbon 3D bottom lip -->
     <rect x="14" y="76" width="100" height="32" rx="7" ry="7" fill="url(#ribbon-edge)"/>
-    <!-- Ribbon main face -->
     <rect x="14" y="72" width="100" height="32" rx="7" ry="7" fill="url(#ribbon-bg)"/>
-    <!-- Subtle top specular highlight -->
     <rect x="15" y="72.5" width="98" height="1.5" rx="0.75" fill="#ffffff" fill-opacity="0.22"/>
   </g>
 
-  <!-- Geometric Z + PDF mark inside the ribbon -->
-  <!-- Bold Zig-inspired Z on left of ribbon -->
-  <path d="M 28 80 L 48 80 L 48 84 L 35.5 94 L 48 94 L 48 98 L 28 98 L 28 94 L 40.5 84 L 28 84 Z"
-        fill="#f8e45c"/>
-  <!-- Crisp "PDF" geometric letters -->
-  <g fill="#ffffff" font-family="Cantarell, Adwaita Sans, sans-serif" font-weight="800" font-size="19" letter-spacing="1.2">
-    <text x="55" y="95.5">PDF</text>
+  <!-- TPZ mark inside ribbon -->
+  <g font-family="Cantarell, Adwaita Sans, sans-serif" font-weight="800" font-size="20" letter-spacing="2">
+    <text x="64" y="95.5" text-anchor="middle" fill="#ffffff">TP<tspan fill="#f8e45c">Z</tspan></text>
   </g>
 </svg>

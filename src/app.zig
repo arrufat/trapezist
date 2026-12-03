@@ -11,7 +11,7 @@ pub const App = struct {
 
     pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
         const adw_app = c.adw_application_new(
-            "io.github.zpdf.Zpdf",
+            "io.github.trapezist.Trapezist",
             c.G_APPLICATION_HANDLES_OPEN | c.G_APPLICATION_NON_UNIQUE,
         ) orelse return 1;
         defer c.g_object_unref(adw_app);
@@ -53,7 +53,7 @@ pub const App = struct {
             c.gtk_icon_theme_add_search_path(theme, "data/icons");
             c.gtk_icon_theme_add_search_path(theme, "zig-out/share/icons");
         }
-        c.gtk_window_set_default_icon_name("io.github.zpdf.Zpdf");
+        c.gtk_window_set_default_icon_name("io.github.trapezist.Trapezist");
     }
 
     fn onActivate(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {

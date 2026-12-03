@@ -62,26 +62,26 @@ pub fn build(b: *std.Build) void {
     root_mod.linkSystemLibrary("mupdf", .{});
 
     const exe = b.addExecutable(.{
-        .name = "zpdf",
+        .name = "tpz",
         .root_module = root_mod,
     });
     b.installArtifact(exe);
 
     // Install desktop entry and hicolor SVG app icons
     b.installFile(
-        "data/io.github.zpdf.Zpdf.desktop",
-        "share/applications/io.github.zpdf.Zpdf.desktop",
+        "data/io.github.trapezist.Trapezist.desktop",
+        "share/applications/io.github.trapezist.Trapezist.desktop",
     );
     b.installFile(
-        "data/icons/hicolor/scalable/apps/io.github.zpdf.Zpdf.svg",
-        "share/icons/hicolor/scalable/apps/io.github.zpdf.Zpdf.svg",
+        "data/icons/hicolor/scalable/apps/io.github.trapezist.Trapezist.svg",
+        "share/icons/hicolor/scalable/apps/io.github.trapezist.Trapezist.svg",
     );
     b.installFile(
-        "data/icons/hicolor/symbolic/apps/io.github.zpdf.Zpdf-symbolic.svg",
-        "share/icons/hicolor/symbolic/apps/io.github.zpdf.Zpdf-symbolic.svg",
+        "data/icons/hicolor/symbolic/apps/io.github.trapezist.Trapezist-symbolic.svg",
+        "share/icons/hicolor/symbolic/apps/io.github.trapezist.Trapezist-symbolic.svg",
     );
 
-    const run_step = b.step("run", "Run zpdf");
+    const run_step = b.step("run", "Run Trapezist (tpz)");
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
     run_cmd.addPassthruArgs();

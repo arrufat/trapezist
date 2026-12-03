@@ -114,7 +114,7 @@ pub const ViewerWindow = struct {
         const win_widget = c.adw_application_window_new(cast(*c.GtkApplication, app));
         const win: *c.AdwApplicationWindow = cast(*c.AdwApplicationWindow, win_widget);
         c.gtk_window_set_default_size(cast(*c.GtkWindow, win), 1100, 820);
-        c.gtk_window_set_title(cast(*c.GtkWindow, win), "zpdf");
+        c.gtk_window_set_title(cast(*c.GtkWindow, win), "Trapezist");
 
         const toast_overlay: *c.AdwToastOverlay = cast(*c.AdwToastOverlay, c.adw_toast_overlay_new());
         const split_view: *c.AdwOverlaySplitView = cast(*c.AdwOverlaySplitView, c.adw_overlay_split_view_new());
@@ -130,7 +130,7 @@ pub const ViewerWindow = struct {
         const toolbar_view: *c.AdwToolbarView = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
         c.adw_toolbar_view_set_top_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
         const header_bar: *c.AdwHeaderBar = cast(*c.AdwHeaderBar, c.adw_header_bar_new());
-        const window_title: *c.AdwWindowTitle = cast(*c.AdwWindowTitle, c.adw_window_title_new("zpdf", ""));
+        const window_title: *c.AdwWindowTitle = cast(*c.AdwWindowTitle, c.adw_window_title_new("Trapezist", ""));
         c.adw_header_bar_set_title_widget(header_bar, cast(*c.GtkWidget, window_title));
 
         // Left header controls: Open + Sidebar toggle
@@ -445,7 +445,7 @@ pub const ViewerWindow = struct {
         // Update window title to filename
         const basename = std.fs.path.basename(path_z);
         var title_buf: [256]u8 = undefined;
-        const title_z = bufPrintZ(&title_buf, "{s}", .{basename}) catch "zpdf";
+        const title_z = bufPrintZ(&title_buf, "{s}", .{basename}) catch "Trapezist";
         c.adw_window_title_set_title(self.window_title, title_z.ptr);
         c.gtk_window_set_title(cast(*c.GtkWindow, self.window), title_z.ptr);
 
