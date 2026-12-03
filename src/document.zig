@@ -89,6 +89,7 @@ pub const PageAnnot = struct {
     opacity: f32,
     border_width: f32,
     font_size: f32,
+    font_name: [16]u8 = @splat(0),
     contents: ?[:0]u8,
 
     pub fn contains(self: PageAnnot, x_pt: f32, y_pt: f32, pad: f32) bool {
@@ -540,6 +541,7 @@ pub const Document = struct {
                 .opacity = raw.opacity,
                 .border_width = raw.border_width,
                 .font_size = raw.font_size,
+                .font_name = @bitCast(raw.font_name),
                 .contents = contents,
             });
         }
@@ -583,6 +585,7 @@ pub const Document = struct {
         page_index: usize,
         rect: SelectionRect,
         text_z: [:0]const u8,
+        font_name_z: [:0]const u8,
         font_size: f32,
         rgb: [3]f32,
         err_buf: []u8,
@@ -594,6 +597,7 @@ pub const Document = struct {
             @intCast(page_index),
             .{ .x0 = rect.x0, .y0 = rect.y0, .x1 = rect.x1, .y1 = rect.y1 },
             text_z.ptr,
+            font_name_z.ptr,
             font_size,
             &rgb,
             &obj_num,
@@ -611,6 +615,7 @@ pub const Document = struct {
         obj_num: i32,
         rect: SelectionRect,
         text_z: [:0]const u8,
+        font_name_z: [:0]const u8,
         font_size: f32,
         rgb: [3]f32,
         err_buf: []u8,
@@ -622,6 +627,7 @@ pub const Document = struct {
             obj_num,
             .{ .x0 = rect.x0, .y0 = rect.y0, .x1 = rect.x1, .y1 = rect.y1 },
             text_z.ptr,
+            font_name_z.ptr,
             font_size,
             &rgb,
             if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null,
@@ -916,6 +922,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
             0,
             .{ .x0 = 72.0, .y0 = 100.0, .x1 = 260.0, .y1 = 130.0 },
             "Hello Trapezist",
+            "TiRo",
             14.0,
             .{ 0.1, 0.1, 0.1 },
             &err_buf,
@@ -951,6 +958,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
             ft_id,
             .{ .x0 = 72.0, .y0 = 100.0, .x1 = 280.0, .y1 = 130.0 },
             "Updated Text",
+            "Cour",
             14.0,
             .{ 0.0, 0.0, 0.8 },
             &err_buf,

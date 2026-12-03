@@ -912,6 +912,7 @@ int zpdf_doc_list_page_annots(ZpdfContext *ctx, ZpdfDoc *doc, int page_num, Zpdf
                 dst->opacity = pdf_annot_opacity(ctx->fz, a);
                 dst->border_width = pdf_annot_has_border(ctx->fz, a) ? pdf_annot_border_width(ctx->fz, a) : 0.0f;
                 dst->font_size = 12.0f;
+                snprintf(dst->font_name, sizeof(dst->font_name), "Helv");
 
                 fz_rect r = pdf_bound_annot(ctx->fz, a);
                 dst->rect.x0 = r.x0;
@@ -939,6 +940,9 @@ int zpdf_doc_list_page_annots(ZpdfContext *ctx, ZpdfDoc *doc, int page_num, Zpdf
                         int dn = 0;
                         float dcol[4] = { 0, 0, 0, 0 };
                         pdf_annot_default_appearance(ctx->fz, a, &font, &fsize, &dn, dcol);
+                        if (font && font[0]) {
+                            snprintf(dst->font_name, sizeof(dst->font_name), "%s", font);
+                        }
                         if (fsize > 1.0f) dst->font_size = fsize;
                         if (dn == 3) {
                             dst->color[0] = dcol[0];
@@ -1080,6 +1084,7 @@ int zpdf_doc_add_freetext(
     int page_num,
     ZpdfRect rect,
     const char *text,
+    const char *font_name,
     float font_size,
     const float rgb[3],
     int *out_obj_num,
@@ -1095,6 +1100,8 @@ int zpdf_doc_add_freetext(
         write_err(err_buf, err_len, "page index out of range");
         return -1;
     }
+
+    const char *use_font = (font_name && font_name[0]) ? font_name : "Helv";
 
     pdf_page *page = NULL;
     pdf_annot *annot = NULL;
@@ -1123,7 +1130,7 @@ int zpdf_doc_add_freetext(
         pdf_set_annot_border_width(ctx->fz, annot, 0.0f);
         float transparent_bg[1] = { 0.0f };
         pdf_set_annot_color(ctx->fz, annot, 0, transparent_bg);
-        pdf_set_annot_default_appearance(ctx->fz, annot, "Helv", font_size > 1.0f ? font_size : 12.0f, 3, rgb);
+        pdf_set_annot_default_appearance(ctx->fz, annot, use_font, font_size > 1.0f ? font_size : 12.0f, 3, rgb);
         pdf_set_annot_contents(ctx->fz, annot, text);
         pdf_update_annot(ctx->fz, annot);
         pdf_obj *obj = pdf_annot_obj(ctx->fz, annot);
@@ -1151,6 +1158,7 @@ int zpdf_doc_update_freetext(
     int obj_num,
     ZpdfRect rect,
     const char *text,
+    const char *font_name,
     float font_size,
     const float rgb[3],
     char *err_buf,
@@ -1164,6 +1172,8 @@ int zpdf_doc_update_freetext(
         write_err(err_buf, err_len, "page index out of range");
         return -1;
     }
+
+    const char *use_font = (font_name && font_name[0]) ? font_name : "Helv";
 
     pdf_page *page = NULL;
     int status = 0;
@@ -1188,7 +1198,7 @@ int zpdf_doc_update_freetext(
             fz_throw(ctx->fz, FZ_ERROR_GENERIC, "annotation not found");
         }
         pdf_set_annot_rect(ctx->fz, annot, fz_make_rect(rect.x0, rect.y0, rect.x1, rect.y1));
-        pdf_set_annot_default_appearance(ctx->fz, annot, "Helv", font_size > 1.0f ? font_size : 12.0f, 3, rgb);
+        pdf_set_annot_default_appearance(ctx->fz, annot, use_font, font_size > 1.0f ? font_size : 12.0f, 3, rgb);
         pdf_set_annot_contents(ctx->fz, annot, text);
         pdf_update_annot(ctx->fz, annot);
         pdf_end_operation(ctx->fz, pdf);

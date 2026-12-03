@@ -44,6 +44,7 @@ const PendingTextEdit = struct {
     page_index: usize,
     obj_num: i32,
     rect: SelectionRect,
+    font_name: [16]u8,
     font_size: f32,
     color: [3]f32,
 };
@@ -129,6 +130,7 @@ pub const ViewerWindow = struct {
     highlight_color: [3]f32 = .{ 1.0, 0.92, 0.25 },
     freetext_color: [3]f32 = .{ 0.10, 0.10, 0.12 },
     ink_color: [3]f32 = .{ 0.10, 0.17, 0.36 },
+    freetext_font_name: [16]u8 = .{ 'H', 'e', 'l', 'v', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
     freetext_font_size: f32 = 12.0,
     ink_stroke_width: f32 = 2.0,
     dirty: bool = false,
@@ -291,7 +293,7 @@ pub const ViewerWindow = struct {
         const annot_bar_cb: c.ZpdfAnnotBarCallbacks = .{
             .on_tool_changed = onAnnotToolChanged,
             .on_color_changed = onAnnotColorChanged,
-            .on_font_size_changed = onAnnotFontSizeChanged,
+            .on_font_changed = onAnnotFontChanged,
             .on_stroke_width_changed = onAnnotStrokeWidthChanged,
             .on_undo_clicked = onAnnotUndoClicked,
             .on_redo_clicked = onAnnotRedoClicked,
@@ -784,6 +786,10 @@ pub const ViewerWindow = struct {
         self.cache.invalidatePage(page_index);
         if (self.renderer) |r| _ = r.bumpGeneration();
         self.scheduleVisibleRenders();
+        self.sidebar.invalidateThumbPage(page_index);
+        if (self.doc) |doc| {
+            self.sidebar.refreshAnnotations(doc);
+        }
         c.zpdf_canvas_queue_draw(self.canvas);
     }
 
@@ -842,6 +848,8 @@ pub const ViewerWindow = struct {
         self.cache.clear();
         if (self.renderer) |r| _ = r.bumpGeneration();
         self.scheduleVisibleRenders();
+        self.sidebar.invalidateAllThumbs();
+        self.sidebar.refreshAnnotations(doc);
         c.zpdf_canvas_queue_draw(self.canvas);
         if (doc.hasUnsavedChanges()) {
             self.markDirty();
@@ -865,6 +873,8 @@ pub const ViewerWindow = struct {
         self.cache.clear();
         if (self.renderer) |r| _ = r.bumpGeneration();
         self.scheduleVisibleRenders();
+        self.sidebar.invalidateAllThumbs();
+        self.sidebar.refreshAnnotations(doc);
         c.zpdf_canvas_queue_draw(self.canvas);
         if (doc.hasUnsavedChanges()) {
             self.markDirty();
@@ -1751,9 +1761,15 @@ pub const ViewerWindow = struct {
         }
     }
 
-    fn onAnnotFontSizeChanged(userdata: ?*anyopaque, size_pt: f32) callconv(.c) void {
+    fn onAnnotFontChanged(userdata: ?*anyopaque, font_ptr: [*c]const u8, size_pt: f32) callconv(.c) void {
         const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return));
         self.freetext_font_size = size_pt;
+        if (font_ptr != null) {
+            const span = std.mem.span(font_ptr);
+            self.freetext_font_name = @splat(0);
+            const n = @min(span.len, self.freetext_font_name.len - 1);
+            @memcpy(self.freetext_font_name[0..n], span[0..n]);
+        }
     }
 
     fn onAnnotStrokeWidthChanged(userdata: ?*anyopaque, width_pt: f32) callconv(.c) void {
@@ -1788,6 +1804,7 @@ pub const ViewerWindow = struct {
                     .page_index = page_index,
                     .obj_num = a.obj_num,
                     .rect = .{ .x0 = a.x0, .y0 = a.y0, .x1 = a.x1, .y1 = a.y1 },
+                    .font_name = a.font_name,
                     .font_size = a.font_size,
                     .color = a.color,
                 };
@@ -1817,11 +1834,15 @@ pub const ViewerWindow = struct {
         const trimmed = std.mem.trim(u8, text_slice, " \t\r\n");
         var err_buf: [256]u8 = @splat(0);
 
+        var font_buf: [16]u8 = undefined;
+        const font_raw = std.mem.sliceTo(&edit.font_name, 0);
+        const font_z: [:0]const u8 = bufPrintZ(&font_buf, "{s}", .{if (font_raw.len > 0) font_raw else "Helv"}) catch "Helv";
+
         switch (edit.kind) {
             .new_freetext => {
                 if (trimmed.len == 0) return;
                 const rect = self.computeFreeTextRect(edit.page_index, edit.rect.x0, edit.rect.y0, text_slice, edit.font_size);
-                _ = doc.addFreeText(edit.page_index, rect, text_slice, edit.font_size, edit.color, &err_buf) catch {
+                _ = doc.addFreeText(edit.page_index, rect, text_slice, font_z, edit.font_size, edit.color, &err_buf) catch {
                     const msg = std.mem.sliceTo(&err_buf, 0);
                     self.showToast(if (msg.len > 0) msg else "Failed to add text annotation");
                     return;
@@ -1834,7 +1855,7 @@ pub const ViewerWindow = struct {
                     doc.deleteAnnot(edit.page_index, edit.obj_num, &err_buf) catch return;
                 } else {
                     const rect = self.computeFreeTextRect(edit.page_index, edit.rect.x0, edit.rect.y0, text_slice, edit.font_size);
-                    doc.updateFreeText(edit.page_index, edit.obj_num, rect, text_slice, edit.font_size, edit.color, &err_buf) catch {
+                    doc.updateFreeText(edit.page_index, edit.obj_num, rect, text_slice, font_z, edit.font_size, edit.color, &err_buf) catch {
                         const msg = std.mem.sliceTo(&err_buf, 0);
                         self.showToast(if (msg.len > 0) msg else "Failed to update text annotation");
                         return;
@@ -2163,6 +2184,7 @@ pub const ViewerWindow = struct {
                 .page_index = hit.page_index,
                 .obj_num = 0,
                 .rect = .{ .x0 = hit.x_pt, .y0 = hit.y_pt, .x1 = hit.x_pt + 160.0, .y1 = hit.y_pt + 28.0 },
+                .font_name = self.freetext_font_name,
                 .font_size = self.freetext_font_size,
                 .color = self.freetext_color,
             };
@@ -2205,6 +2227,7 @@ pub const ViewerWindow = struct {
                             .page_index = hit_a.page_index,
                             .obj_num = hit_a.annot.obj_num,
                             .rect = .{ .x0 = hit_a.annot.x0, .y0 = hit_a.annot.y0, .x1 = hit_a.annot.x1, .y1 = hit_a.annot.y1 },
+                            .font_name = self.freetext_font_name,
                             .font_size = 12.0,
                             .color = .{ 0.0, 0.0, 0.0 },
                         };
@@ -2229,6 +2252,7 @@ pub const ViewerWindow = struct {
                     .page_index = hit_a.page_index,
                     .obj_num = hit_a.annot.obj_num,
                     .rect = .{ .x0 = hit_a.annot.x0, .y0 = hit_a.annot.y0, .x1 = hit_a.annot.x1, .y1 = hit_a.annot.y1 },
+                    .font_name = hit_a.annot.font_name,
                     .font_size = hit_a.annot.font_size,
                     .color = hit_a.annot.color,
                 };

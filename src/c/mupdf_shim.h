@@ -185,6 +185,7 @@ typedef struct ZpdfAnnotInfo {
     float opacity;
     float border_width;
     float font_size;           /* For FreeText */
+    char font_name[16];        /* PDF Base-14 font name for FreeText (e.g. "Helv", "TiRo", "Cour") */
     char *contents;            /* Heap-allocated UTF-8 contents / field value (NULL if empty) */
 } ZpdfAnnotInfo;
 
@@ -219,6 +220,7 @@ int zpdf_doc_add_freetext(
     int page_num,
     ZpdfRect rect,
     const char *text,
+    const char *font_name,
     float font_size,
     const float rgb[3],
     int *out_obj_num,
@@ -233,6 +235,7 @@ int zpdf_doc_update_freetext(
     int obj_num,
     ZpdfRect rect,
     const char *text,
+    const char *font_name,
     float font_size,
     const float rgb[3],
     char *err_buf,
