@@ -804,6 +804,7 @@ pub const ViewerWindow = struct {
             .zoom_fit_width => self.applyZoom(.fit_width, self.layout.zoom, vw * 0.5, vh * 0.5),
             .zoom_fit_page => self.applyZoom(.fit_page, self.layout.zoom, vw * 0.5, vh * 0.5),
             .open_file => self.showOpenDialog(),
+            .print_document => self.printDocument(),
             .open_search => {
                 if (!self.chrome_visible) {
                     self.chrome_visible = true;
@@ -890,6 +891,41 @@ pub const ViewerWindow = struct {
             },
             .quit => c.gtk_window_close(cast(*c.GtkWindow, self.window)),
         }
+    }
+
+    fn printDocument(self: *ViewerWindow) void {
+        const doc = self.doc orelse return;
+        const n = doc.pageCount();
+        if (n == 0) return;
+        c.zpdf_print_document(
+            cast(*c.GtkWindow, self.window),
+            @intCast(n),
+            &onPrintRenderPage,
+            &c.zpdf_samples_free,
+            self,
+        );
+    }
+
+    fn onPrintRenderPage(
+        userdata: ?*anyopaque,
+        page_index: c_int,
+        dpi: f32,
+        out_rgba: [*c][*c]u8,
+        out_w: [*c]c_int,
+        out_h: [*c]c_int,
+        out_stride: [*c]c_int,
+    ) callconv(.c) c_int {
+        const self: *ViewerWindow = @ptrCast(@alignCast(userdata orelse return -1));
+        const doc = self.doc orelse return -1;
+        if (page_index < 0) return -1;
+
+        const scale = dpi / 72.0;
+        const pix = doc.renderPage(doc.root_ctx, @intCast(page_index), scale, self.layout.rotation_deg, false) orelse return -1;
+        out_rgba.* = pix.samples;
+        out_w.* = pix.width;
+        out_h.* = pix.height;
+        out_stride.* = pix.stride;
+        return 0;
     }
 
     fn showOpenDialog(self: *ViewerWindow) void {

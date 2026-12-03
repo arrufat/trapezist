@@ -80,6 +80,7 @@ pub const Action = enum {
     zoom_fit_width,
     zoom_fit_page,
     open_file,
+    print_document,
     open_search,
     search_next,
     search_prev,
@@ -115,6 +116,7 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
     if (ctrl) {
         return switch (keyval) {
             Key.o => .open_file,
+            Key.p => .print_document,
             Key.c => .copy_selection,
             Key.d => .toggle_dual_page,
             Key.f => .open_search,

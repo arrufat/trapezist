@@ -607,6 +607,110 @@ void zpdf_prompt_password(
     gtk_widget_grab_focus(entry);
 }
 
+/* ---- Native GTK4 Printing ---- */
+
+typedef struct PrintContext {
+    ZpdfPrintRenderFn render_fn;
+    void (*free_rgba_fn)(void *);
+    void *userdata;
+} PrintContext;
+
+static void on_print_draw_page(
+    GtkPrintOperation *op,
+    GtkPrintContext *context,
+    int page_nr,
+    gpointer user_data
+) {
+    (void)op;
+    PrintContext *pc = (PrintContext *)user_data;
+    if (!pc || !pc->render_fn) return;
+
+    const float print_dpi = 300.0f;
+    uint8_t *rgba = NULL;
+    int w = 0, h = 0, stride = 0;
+    if (pc->render_fn(pc->userdata, page_nr, print_dpi, &rgba, &w, &h, &stride) != 0 || !rgba || w <= 0 || h <= 0) {
+        return;
+    }
+
+    int cairo_stride = cairo_format_stride_for_width(CAIRO_FORMAT_RGB24, w);
+    uint8_t *bgra = (uint8_t *)malloc((size_t)cairo_stride * (size_t)h);
+    if (bgra) {
+        for (int y = 0; y < h; y++) {
+            const uint8_t *src = rgba + (size_t)y * (size_t)stride;
+            uint32_t *dst = (uint32_t *)(bgra + (size_t)y * (size_t)cairo_stride);
+            for (int x = 0; x < w; x++) {
+                uint32_t r = src[x * 4 + 0];
+                uint32_t g = src[x * 4 + 1];
+                uint32_t b = src[x * 4 + 2];
+                dst[x] = (0xFFu << 24) | (r << 16) | (g << 8) | b;
+            }
+        }
+
+        cairo_surface_t *surface = cairo_image_surface_create_for_data(
+            bgra, CAIRO_FORMAT_RGB24, w, h, cairo_stride
+        );
+        cairo_t *cr = gtk_print_context_get_cairo_context(context);
+        double ctx_w = gtk_print_context_get_width(context);
+        double ctx_h = gtk_print_context_get_height(context);
+
+        double sx = ctx_w / (double)w;
+        double sy = ctx_h / (double)h;
+        double s = fmin(sx, sy);
+        double ox = (ctx_w - (double)w * s) * 0.5;
+        double oy = (ctx_h - (double)h * s) * 0.5;
+
+        cairo_save(cr);
+        cairo_translate(cr, ox, oy);
+        cairo_scale(cr, s, s);
+        cairo_set_source_surface(cr, surface, 0.0, 0.0);
+        cairo_paint(cr);
+        cairo_restore(cr);
+
+        cairo_surface_destroy(surface);
+        free(bgra);
+    }
+
+    if (pc->free_rgba_fn) {
+        pc->free_rgba_fn(rgba);
+    }
+}
+
+void zpdf_print_document(
+    void *parent_window,
+    int page_count,
+    ZpdfPrintRenderFn render_fn,
+    void (*free_rgba_fn)(void *),
+    void *userdata
+) {
+    if (page_count <= 0 || !render_fn) return;
+
+    GtkPrintOperation *op = gtk_print_operation_new();
+    gtk_print_operation_set_n_pages(op, page_count);
+    gtk_print_operation_set_use_full_page(op, TRUE);
+    gtk_print_operation_set_unit(op, GTK_UNIT_POINTS);
+    gtk_print_operation_set_embed_page_setup(op, TRUE);
+
+    PrintContext pc = {
+        .render_fn = render_fn,
+        .free_rgba_fn = free_rgba_fn,
+        .userdata = userdata,
+    };
+
+    g_signal_connect(op, "draw-page", G_CALLBACK(on_print_draw_page), &pc);
+
+    GError *err = NULL;
+    gtk_print_operation_run(
+        op,
+        GTK_PRINT_OPERATION_ACTION_PRINT_DIALOG,
+        parent_window ? GTK_WINDOW(parent_window) : NULL,
+        &err
+    );
+    if (err) {
+        g_error_free(err);
+    }
+    g_object_unref(op);
+}
+
 typedef struct IdleOnceData {
     void (*fn)(void *);
     void *userdata;

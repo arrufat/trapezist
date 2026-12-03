@@ -98,6 +98,25 @@ void zpdf_prompt_password(
     void *userdata
 );
 
+/* Native GTK4 printing via GtkPrintOperation */
+typedef int (*ZpdfPrintRenderFn)(
+    void *userdata,
+    int page_index,
+    float dpi,
+    uint8_t **out_rgba,
+    int *out_width,
+    int *out_height,
+    int *out_stride
+);
+
+void zpdf_print_document(
+    void *parent_window,
+    int page_count,
+    ZpdfPrintRenderFn render_fn,
+    void (*free_rgba_fn)(void *),
+    void *userdata
+);
+
 /* One-shot GLib main-loop wakeup */
 void zpdf_idle_add_once(void (*fn)(void *userdata), void *userdata);
 
