@@ -19,6 +19,7 @@ const JumpHistory = @import("history.zig").JumpHistory;
 const JumpEntry = @import("history.zig").JumpEntry;
 const Sidebar = @import("sidebar.zig").Sidebar;
 const Search = @import("search.zig").Search;
+const InkSession = @import("ink.zig").InkSession;
 const keymap = @import("keymap.zig");
 const ui = @import("gtk_util.zig");
 const cast = ui.cast;
@@ -153,15 +154,7 @@ pub const ViewerWindow = struct {
     pending_text_edit: ?PendingTextEdit = null,
 
     // Proximity-grouped multi-stroke Ink session
-    ink_session_page: ?usize = null,
-    ink_strokes: std.ArrayList(c_int) = .empty,
-    ink_points: std.ArrayList(PointPt) = .empty,
-    ink_active_stroke_start: usize = 0,
-    ink_dragging: bool = false,
-    ink_bbox_x0: f32 = 0.0,
-    ink_bbox_y0: f32 = 0.0,
-    ink_bbox_x1: f32 = 0.0,
-    ink_bbox_y1: f32 = 0.0,
+    ink: InkSession = .{},
     ink_screen_scratch: std.ArrayList(f32) = .empty,
 
     // Drag-to-move existing FreeText / Ink annotation in Select mode
@@ -579,7 +572,7 @@ pub const ViewerWindow = struct {
         }
         self.context_annot = null;
         self.pending_text_edit = null;
-        self.clearInkSession();
+        self.ink.clear();
         self.annot_drag = null;
         self.dirty = false;
         if (update_ui) {
@@ -869,7 +862,7 @@ pub const ViewerWindow = struct {
     }
 
     fn updateUndoRedoState(self: *ViewerWindow) void {
-        const has_ink_strokes = self.ink_strokes.items.len > 0;
+        const has_ink_strokes = self.ink.hasStrokes();
         const can_undo = has_ink_strokes or (if (self.doc) |d| d.canUndo() else false);
         const can_redo = !has_ink_strokes and (if (self.doc) |d| d.canRedo() else false);
         c.tpz_annot_bar_set_undo_redo(
@@ -890,16 +883,8 @@ pub const ViewerWindow = struct {
 
     fn performUndo(self: *ViewerWindow) void {
         // If mid-signature in Draw mode, undo the last uncommitted stroke first
-        if (self.ink_strokes.items.len > 0) {
-            const last_cnt: usize = @intCast(self.ink_strokes.pop().?);
-            if (last_cnt <= self.ink_points.items.len) {
-                self.ink_points.shrinkRetainingCapacity(self.ink_points.items.len - last_cnt);
-            } else {
-                self.ink_points.clearRetainingCapacity();
-            }
-            if (self.ink_strokes.items.len == 0) {
-                self.clearInkSession();
-            }
+        if (self.ink.hasStrokes()) {
+            self.ink.popStroke();
             self.updateUndoRedoState();
             c.tpz_canvas_queue_draw(self.canvas);
             return;
@@ -917,7 +902,7 @@ pub const ViewerWindow = struct {
     }
 
     fn performRedo(self: *ViewerWindow) void {
-        if (self.ink_strokes.items.len > 0) return;
+        if (self.ink.hasStrokes()) return;
         const doc = self.doc orelse return;
         if (!doc.canRedo()) return;
 
@@ -953,41 +938,25 @@ pub const ViewerWindow = struct {
         self.updateCanvasCursor();
     }
 
-    fn clearInkSession(self: *ViewerWindow) void {
-        self.ink_session_page = null;
-        self.ink_strokes.clearRetainingCapacity();
-        self.ink_points.clearRetainingCapacity();
-        self.ink_active_stroke_start = 0;
-        self.ink_dragging = false;
-    }
-
     fn commitInkSession(self: *ViewerWindow) void {
-        const page = self.ink_session_page orelse return;
-        const doc = self.doc orelse {
-            self.clearInkSession();
-            return;
-        };
-        if (self.ink_strokes.items.len == 0 or self.ink_points.items.len == 0) {
-            self.clearInkSession();
-            return;
-        }
+        const page = self.ink.page orelse return;
+        defer self.ink.clear();
+        const doc = self.doc orelse return;
+        if (!self.ink.hasStrokes()) return;
 
         var err_buf: [256]u8 = @splat(0);
         _ = doc.addInk(
             page,
-            self.ink_strokes.items,
-            self.ink_points.items,
+            self.ink.strokes.items,
+            self.ink.points.items,
             self.ink_stroke_width,
             self.ink_color,
             1.0,
             &err_buf,
         ) catch {
             self.showErrorToast(&err_buf, "Failed to add ink annotation");
-            self.clearInkSession();
             return;
         };
-
-        self.clearInkSession();
         self.onPageEdited(page);
     }
 
@@ -1557,19 +1526,10 @@ pub const ViewerWindow = struct {
             }
 
             // Draw live GPU ink strokes while signing / drawing on this page
-            if (self.ink_session_page != null and self.ink_session_page.? == p and self.ink_points.items.len > 0) {
+            if (self.ink.page == p) {
                 const line_w: f32 = @floatCast(@max(1.0, @as(f64, self.ink_stroke_width) * px_per_pt));
-                var offset: usize = 0;
-                for (self.ink_strokes.items) |cnt| {
-                    const n: usize = @intCast(cnt);
-                    if (n > 0 and offset + n <= self.ink_points.items.len) {
-                        self.drawInkStroke(snapshot, p, rx, ry, px_per_pt, line_w, self.ink_points.items[offset .. offset + n]);
-                    }
-                    offset += n;
-                }
-                if (self.ink_dragging and self.ink_active_stroke_start < self.ink_points.items.len) {
-                    self.drawInkStroke(snapshot, p, rx, ry, px_per_pt, line_w, self.ink_points.items[self.ink_active_stroke_start..]);
-                }
+                var strokes = self.ink.strokeIterator();
+                while (strokes.next()) |pts| self.drawInkStroke(snapshot, p, rx, ry, px_per_pt, line_w, pts);
             }
 
             // Draw drag-to-move outline preview for an existing FreeText / Ink annotation
@@ -1886,7 +1846,7 @@ pub const ViewerWindow = struct {
     fn onWindowCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gboolean {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return 0);
         if (self.force_close) return 0;
-        if (self.dirty or self.ink_points.items.len > 0) {
+        if (self.dirty or self.ink.hasPoints()) {
             c.tpz_prompt_unsaved_changes(cast(*c.GtkWidget, self.window), &onUnsavedCloseChoice, self);
             return 1;
         }
@@ -1958,7 +1918,7 @@ pub const ViewerWindow = struct {
             }
         }
 
-        if ((keyval == keymap.Key.Return or keyval == keymap.Key.Escape) and self.ink_points.items.len > 0) {
+        if ((keyval == keymap.Key.Return or keyval == keymap.Key.Escape) and self.ink.hasPoints()) {
             self.commitInkSession();
             return 1;
         }
@@ -2213,32 +2173,12 @@ pub const ViewerWindow = struct {
 
         // Ink freehand drawing tool (proximity-grouped multi-stroke sessions)
         if (self.annot_tool == .ink) {
-            if (self.ink_session_page) |prev_page| {
-                const far_away = (prev_page != hit.page_index) or
-                    (hit.x_pt < self.ink_bbox_x0 - INK_GROUP_PROXIMITY_PT) or
-                    (hit.x_pt > self.ink_bbox_x1 + INK_GROUP_PROXIMITY_PT) or
-                    (hit.y_pt < self.ink_bbox_y0 - INK_GROUP_PROXIMITY_PT) or
-                    (hit.y_pt > self.ink_bbox_y1 + INK_GROUP_PROXIMITY_PT);
-                if (far_away) {
-                    self.commitInkSession();
-                }
+            const pt: PointPt = .{ .x = hit.x_pt, .y = hit.y_pt };
+            // A stroke away from the current drawing starts a new annotation
+            if (self.ink.page != null and !self.ink.isNear(hit.page_index, pt, INK_GROUP_PROXIMITY_PT)) {
+                self.commitInkSession();
             }
-
-            if (self.ink_session_page == null) {
-                self.ink_session_page = hit.page_index;
-                self.ink_bbox_x0 = hit.x_pt;
-                self.ink_bbox_y0 = hit.y_pt;
-                self.ink_bbox_x1 = hit.x_pt;
-                self.ink_bbox_y1 = hit.y_pt;
-            } else {
-                self.ink_bbox_x0 = @min(self.ink_bbox_x0, hit.x_pt);
-                self.ink_bbox_y0 = @min(self.ink_bbox_y0, hit.y_pt);
-                self.ink_bbox_x1 = @max(self.ink_bbox_x1, hit.x_pt);
-                self.ink_bbox_y1 = @max(self.ink_bbox_y1, hit.y_pt);
-            }
-            self.ink_active_stroke_start = self.ink_points.items.len;
-            self.ink_points.append(self.allocator, .{ .x = hit.x_pt, .y = hit.y_pt }) catch return;
-            self.ink_dragging = true;
+            self.ink.beginStroke(self.allocator, hit.page_index, pt) catch return;
             c.tpz_canvas_queue_draw(self.canvas);
             return;
         }
@@ -2284,21 +2224,11 @@ pub const ViewerWindow = struct {
         const doc_y = self.sel_start_vy + offset_y + sy;
 
         // Ink stroke drag
-        if (self.annot_tool == .ink and self.ink_dragging) {
-            const page = self.ink_session_page orelse return;
+        if (self.annot_tool == .ink and self.ink.dragging) {
+            const page = self.ink.page orelse return;
             const pt = self.docToClampedPagePt(page, doc_x, doc_y);
-            if (self.ink_points.items.len > self.ink_active_stroke_start) {
-                const last = self.ink_points.items[self.ink_points.items.len - 1];
-                const dx = pt.x - last.x;
-                const dy = pt.y - last.y;
-                if (dx * dx + dy * dy < 1.44) return;
-            }
-            self.ink_points.append(self.allocator, pt) catch return;
-            self.ink_bbox_x0 = @min(self.ink_bbox_x0, pt.x);
-            self.ink_bbox_y0 = @min(self.ink_bbox_y0, pt.y);
-            self.ink_bbox_x1 = @max(self.ink_bbox_x1, pt.x);
-            self.ink_bbox_y1 = @max(self.ink_bbox_y1, pt.y);
-            c.tpz_canvas_queue_draw(self.canvas);
+            const added = self.ink.addPoint(self.allocator, pt) catch return;
+            if (added) c.tpz_canvas_queue_draw(self.canvas);
             return;
         }
 
@@ -2339,12 +2269,8 @@ pub const ViewerWindow = struct {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
 
         // Finalize single ink stroke within the current proximity-grouped session
-        if (self.annot_tool == .ink and self.ink_dragging) {
-            self.ink_dragging = false;
-            const stroke_len = self.ink_points.items.len - self.ink_active_stroke_start;
-            if (stroke_len > 0) {
-                self.ink_strokes.append(self.allocator, @intCast(stroke_len)) catch {};
-            }
+        if (self.annot_tool == .ink and self.ink.dragging) {
+            self.ink.endStroke(self.allocator);
             self.updateUndoRedoState();
             c.tpz_canvas_queue_draw(self.canvas);
             return;
@@ -2431,8 +2357,7 @@ pub const ViewerWindow = struct {
         }
         self.closeDocument(false);
         c.tpz_annot_bar_free(self.annot_bar);
-        self.ink_strokes.deinit(self.allocator);
-        self.ink_points.deinit(self.allocator);
+        self.ink.deinit(self.allocator);
         self.ink_screen_scratch.deinit(self.allocator);
         self.sidebar.deinit();
         self.history.deinit();

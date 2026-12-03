@@ -98,6 +98,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "keymap-tests", .path = "src/keymap.zig" },
         .{ .name = "cache-tests", .path = "src/cache.zig" },
         .{ .name = "history-tests", .path = "src/history.zig" },
+        .{ .name = "ink-tests", .path = "src/ink.zig" },
     };
     for (unit_tests) |t| {
         const test_exe = b.addTest(.{
