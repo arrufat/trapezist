@@ -203,9 +203,12 @@ pub const ViewerWindow = struct {
     floating: *c.GtkWidget,
     floating_shown: bool = true,
     floating_hide_timer: c.guint = 0,
-    search_bar: *c.GtkSearchBar,
+    /// The sidebar's search entry
     search_entry: *c.GtkSearchEntry,
-    search_label: *c.GtkLabel,
+    /// Searching: the sidebar shows the entry and matches, the page highlights them
+    in_search: bool = false,
+    /// Whether the sidebar was open when searching began, to close it again after
+    sidebar_shown_before_search: bool = false,
     annot_toggle_btn: *c.GtkToggleButton,
     annot_bar: *AnnotBar,
     sidebar: *Sidebar,
@@ -340,45 +343,12 @@ pub const ViewerWindow = struct {
 
         c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
 
-        // The sidebar's header has search and the main menu too, as in Papers: the page's
-        // header shows them only while the sidebar is hidden
-        const side_search_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("system-search-symbolic");
-        c.gtk_widget_set_tooltip_text(side_search_btn, "Search Document (/ or Ctrl+F)");
-        c.adw_header_bar_pack_start(sidebar.header, side_search_btn);
+        // The sidebar's header has the main menu too, as in Papers: the page's header shows
+        // its menu and search button only while the sidebar is hidden. Search itself lives in
+        // the sidebar, which lists the matches.
         const side_menu_btn = menus.mainMenuButton();
         c.adw_header_bar_pack_end(sidebar.header, side_menu_btn);
-
-        // Search bar (hidden by default; toggled via / or Ctrl+F)
-        const search_bar: *c.GtkSearchBar = cast(*c.GtkSearchBar, c.gtk_search_bar_new());
-        c.gtk_search_bar_set_show_close_button(search_bar, 1);
-
-        const search_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6));
-        const search_entry: *c.GtkSearchEntry = cast(*c.GtkSearchEntry, c.gtk_search_entry_new());
-        // Wide when there's room, narrow rather than widening the window: a hidden search bar
-        // still counts towards its minimum width
-        c.gtk_editable_set_width_chars(cast(*c.GtkEditable, search_entry), 10);
-        c.gtk_editable_set_max_width_chars(cast(*c.GtkEditable, search_entry), 32);
-
-        const search_label: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
-        c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_label), "dim-label");
-        c.gtk_widget_set_size_request(cast(*c.GtkWidget, search_label), 72, -1);
-
-        const nav_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0));
-        c.gtk_widget_add_css_class(cast(*c.GtkWidget, nav_box), "linked");
-        const search_prev_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("go-up-symbolic");
-        c.gtk_widget_set_tooltip_text(search_prev_btn, "Previous Match (Shift+Enter / N)");
-        const search_next_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("go-down-symbolic");
-        c.gtk_widget_set_tooltip_text(search_next_btn, "Next Match (Enter / n)");
-        c.gtk_box_append(nav_box, search_prev_btn);
-        c.gtk_box_append(nav_box, search_next_btn);
-
-        c.gtk_box_append(search_box, cast(*c.GtkWidget, search_entry));
-        c.gtk_box_append(search_box, cast(*c.GtkWidget, search_label));
-        c.gtk_box_append(search_box, cast(*c.GtkWidget, nav_box));
-
-        c.gtk_search_bar_set_child(search_bar, cast(*c.GtkWidget, search_box));
-        c.gtk_search_bar_connect_entry(search_bar, cast(*c.GtkEditable, search_entry));
-        c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, search_bar));
+        const search_entry = sidebar.search_entry;
 
         // Narrow windows drop the controls the menu and keys also offer, so everything fits
         // down to Adwaita's 360px minimum
@@ -472,9 +442,7 @@ pub const ViewerWindow = struct {
             .side_menu_btn = cast(*c.GtkMenuButton, side_menu_btn),
             .zoom_button = zoom_button,
             .floating = cast(*c.GtkWidget, floating),
-            .search_bar = search_bar,
             .search_entry = search_entry,
-            .search_label = search_label,
             .annot_toggle_btn = annot_toggle_btn,
             .annot_bar = annot_bar,
             .sidebar = sidebar,
@@ -483,6 +451,8 @@ pub const ViewerWindow = struct {
             .history = JumpHistory.init(allocator),
             .search = Search.init(allocator),
         };
+        sidebar.search = &self.search;
+        sidebar.on_search_result = &onSearchResultChosen;
         self.layout.fit_width_padding = 0;
 
         // Wire button signals
@@ -494,12 +464,10 @@ pub const ViewerWindow = struct {
         connect(dark_btn, "clicked", actionSignal(.toggle_dark_mode), self);
         connect(annot_toggle_btn, "toggled", &onAnnotToggleChanged, self);
         connect(search_btn, "clicked", &onSearchBtnClicked, self);
-        connect(side_search_btn, "clicked", &onSearchBtnClicked, self);
+        connect(sidebar.search_toggle, "toggled", &onSearchToggled, self);
         connect(search_entry, "search-changed", &onSearchChanged, self);
         connect(search_entry, "activate", actionSignal(.search_next), self);
         connect(search_entry, "stop-search", &onSearchStop, self);
-        connect(search_prev_btn, "clicked", actionSignal(.search_prev), self);
-        connect(search_next_btn, "clicked", actionSignal(.search_next), self);
         connect(page_entry, "activate", &onPageEntryActivate, self);
         connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
         connect(overlay_motion, "motion", &onOverlayMotion, self);
@@ -794,9 +762,28 @@ pub const ViewerWindow = struct {
         }
     }
 
-    fn closeSearchBar(self: *ViewerWindow, focus_canvas: bool) void {
-        c.gtk_search_bar_set_search_mode(self.search_bar, 0);
+    /// Search in the sidebar, opening it if need be, with the entry focused
+    fn enterSearch(self: *ViewerWindow) void {
+        self.ensureChromeVisible();
+        const shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;
+        if (!self.in_search) {
+            self.in_search = true;
+            self.sidebar_shown_before_search = shown;
+            self.sidebar.setSearchMode(true);
+        }
+        if (!shown) c.adw_overlay_split_view_set_show_sidebar(self.split_view, 1);
+        _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.search_entry));
+        c.gtk_editable_select_region(cast(*c.GtkEditable, self.search_entry), 0, -1);
+    }
+
+    /// Stop searching: the sidebar goes back to its views, or closes if it opened for search
+    fn leaveSearch(self: *ViewerWindow, focus_canvas: bool) void {
+        if (!self.in_search) return;
+        self.in_search = false;
+        self.sidebar.setSearchMode(false);
+        c.gtk_editable_set_text(cast(*c.GtkEditable, self.search_entry), "");
         self.clearSearch(true);
+        if (!self.sidebar_shown_before_search) c.adw_overlay_split_view_set_show_sidebar(self.split_view, 0);
         Canvas.queueDraw(self.canvas);
         if (focus_canvas) {
             _ = c.gtk_widget_grab_focus(self.canvas);
@@ -980,7 +967,8 @@ pub const ViewerWindow = struct {
         self.stopSearchScan();
         self.search.clear();
         if (update_ui) {
-            c.gtk_label_set_text(self.search_label, "");
+            self.sidebar.searchCleared();
+            self.sidebar.setSearchStatus("");
         }
     }
 
@@ -1483,14 +1471,14 @@ pub const ViewerWindow = struct {
         if (n == 0) {
             const q = std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry)));
             const txt: [*:0]const u8 = if (q.len == 0) "" else if (running) "Searching…" else "No matches";
-            c.gtk_label_set_text(self.search_label, txt);
+            self.sidebar.setSearchStatus(txt);
             return;
         }
         var buf: [32]u8 = undefined;
         const idx = (self.search.current orelse 0) + 1;
         const more = if (running) "+" else "";
-        const txt = std.mem.printSentinel(&buf, "{d} / {d}{s}", .{ idx, n, more }, 0) catch "";
-        c.gtk_label_set_text(self.search_label, txt.ptr);
+        const txt = std.mem.printSentinel(&buf, "{d} of {d}{s}", .{ idx, n, more }, 0) catch "";
+        self.sidebar.setSearchStatus(txt.ptr);
     }
 
     /// Start a search for `query_z`. Pages are scanned in idle-time slices from the
@@ -1505,6 +1493,7 @@ pub const ViewerWindow = struct {
         }
 
         self.search.start(doc.pageCount(), query_z, self.currentPage()) catch return self.clearSearch(true);
+        self.sidebar.searchCleared();
         self.updateSearchLabel();
         Canvas.queueDraw(self.canvas);
         self.search_idle = c.g_idle_add(&onSearchIdle, self);
@@ -1520,8 +1509,10 @@ pub const ViewerWindow = struct {
         const deadline = c.g_get_monotonic_time() + SEARCH_SLICE_US;
         var found = false;
         while (self.search.isRunning()) {
+            const before = self.search.matches.items.len;
             if (self.search.stepPage(doc)) |idx| {
                 found = true;
+                self.sidebar.searchInserted(idx, self.search.matches.items.len - before);
                 if (self.search.current == null) self.selectSearchMatch(idx);
             }
             if (c.g_get_monotonic_time() >= deadline) break;
@@ -1554,6 +1545,7 @@ pub const ViewerWindow = struct {
         const scroll = self.scrollPos();
         self.history.push(.{ .scroll_x = scroll.x, .scroll_y = scroll.y });
         Canvas.setScroll(self.canvas, scroll.x, scroll_y);
+        self.sidebar.selectSearchResult(target_idx);
         self.updateSearchLabel();
         Canvas.queueDraw(self.canvas);
     }
@@ -1614,12 +1606,7 @@ pub const ViewerWindow = struct {
             },
             .undo => self.performUndo(),
             .redo => self.performRedo(),
-            .open_search => {
-                self.ensureChromeVisible();
-                c.gtk_search_bar_set_search_mode(self.search_bar, 1);
-                _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.search_entry));
-                c.gtk_editable_select_region(cast(*c.GtkEditable, self.search_entry), 0, -1);
-            },
+            .open_search => self.enterSearch(),
             .search_next => self.stepSearchMatch(1),
             .search_prev => self.stepSearchMatch(-1),
             .copy_selection => self.copySelectionToClipboard(),
@@ -2540,11 +2527,19 @@ pub const ViewerWindow = struct {
 
     fn onSearchBtnClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-        if (c.gtk_search_bar_get_search_mode(self.search_bar) != 0) {
-            self.closeSearchBar(true);
-        } else {
-            self.executeAction(.open_search);
-        }
+        self.enterSearch();
+    }
+
+    fn onSearchToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        const active = c.gtk_toggle_button_get_active(btn) != 0;
+        if (active == self.in_search) return;
+        if (active) self.enterSearch() else self.leaveSearch(true);
+    }
+
+    fn onSearchResultChosen(userdata: ?*anyopaque, index: usize) void {
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        self.selectSearchMatch(index);
     }
 
     fn onSearchChanged(entry: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
@@ -2555,7 +2550,7 @@ pub const ViewerWindow = struct {
 
     fn onSearchStop(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-        self.closeSearchBar(true);
+        self.leaveSearch(true);
     }
 
     fn onPageEntryActivate(entry: *c.GtkEntry, userdata: ?*anyopaque) callconv(.c) void {
@@ -2598,7 +2593,7 @@ pub const ViewerWindow = struct {
                 if ((state & keymap.Mod.CONTROL) == 0) return 0;
             } else if (c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.search_entry)) != 0) {
                 if (keyval == keymap.Key.Escape) {
-                    self.closeSearchBar(true);
+                    self.leaveSearch(true);
                     return 1;
                 }
                 if (keyval == keymap.Key.Return and (state & keymap.Mod.SHIFT) != 0) {
@@ -2624,8 +2619,8 @@ pub const ViewerWindow = struct {
                 Canvas.queueDraw(self.canvas);
                 return 1;
             }
-            if (c.gtk_search_bar_get_search_mode(self.search_bar) != 0) {
-                self.closeSearchBar(false);
+            if (self.in_search) {
+                self.leaveSearch(false);
                 return 1;
             }
             if (self.annot_tool != .select) {

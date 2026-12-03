@@ -9,6 +9,7 @@ const Layout = @import("layout.zig");
 const DocumentLayout = Layout.DocumentLayout;
 const Renderer = @import("renderer.zig").Renderer;
 const CacheKey = @import("cache.zig").CacheKey;
+const Search = @import("search.zig").Search;
 const ui = @import("gtk_util.zig");
 const draw = @import("draw.zig");
 const Canvas = @import("canvas.zig");
@@ -42,8 +43,25 @@ pub const AnnotContextCallback = *const fn (
 pub const Sidebar = struct {
     allocator: Allocator,
     root: *c.GtkWidget,
-    /// The window adds its search and main menu buttons here
+    /// The window adds its main menu button here
     header: *c.AdwHeaderBar,
+    toolbar_view: *c.AdwToolbarView,
+    /// Search, as in Papers: the toggle and entry, with results listed in place of the views.
+    /// The window drives the search itself and connects to these.
+    search_toggle: *c.GtkToggleButton,
+    search_entry: *c.GtkSearchEntry,
+    search_bar: *c.GtkWidget,
+    search_count: *c.GtkLabel,
+    /// The views (pages, outline, annotations) or the search results
+    content: *c.GtkStack,
+    /// One item per match in `search.matches`, in step with it; the rows read the matches
+    results_model: *c.GtkStringList,
+    results_selection: *c.GtkSingleSelection,
+    results_view: *c.GtkListView,
+    search: ?*const Search = null,
+    on_search_result: ?*const fn (userdata: ?*anyopaque, index: usize) void = null,
+    /// Set while the selection is changed from here, so it isn't taken for a click
+    selecting_result: bool = false,
     stack: *c.GtkStack,
     outline_stack: *c.GtkStack,
     outline_list: *c.GtkListBox,
@@ -93,6 +111,28 @@ pub const Sidebar = struct {
         const header: *c.AdwHeaderBar = cast(*c.AdwHeaderBar, c.adw_header_bar_new());
         c.adw_header_bar_set_title_widget(header, c.adw_window_title_new("Trapezist", ""));
         c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header));
+
+        const search_toggle_w = c.gtk_toggle_button_new();
+        c.gtk_button_set_icon_name(cast(*c.GtkButton, search_toggle_w), "system-search-symbolic");
+        c.gtk_widget_set_tooltip_text(search_toggle_w, "Search Document (/ or Ctrl+F)");
+        c.adw_header_bar_pack_start(header, search_toggle_w);
+
+        // The search entry, under the header while searching
+        const search_bar: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6));
+        const search_bar_w = cast(*c.GtkWidget, search_bar);
+        c.gtk_widget_set_margin_start(search_bar_w, 6);
+        c.gtk_widget_set_margin_end(search_bar_w, 6);
+        c.gtk_widget_set_margin_bottom(search_bar_w, 6);
+        const search_entry: *c.GtkSearchEntry = cast(*c.GtkSearchEntry, c.gtk_search_entry_new());
+        c.gtk_widget_set_hexpand(cast(*c.GtkWidget, search_entry), 1);
+        c.gtk_editable_set_width_chars(cast(*c.GtkEditable, search_entry), 6);
+        c.gtk_box_append(search_bar, cast(*c.GtkWidget, search_entry));
+        const search_count: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
+        c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_count), "dim-label");
+        c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_count), "numeric");
+        c.gtk_box_append(search_bar, cast(*c.GtkWidget, search_count));
+        c.gtk_widget_set_visible(search_bar_w, 0);
+        c.adw_toolbar_view_add_top_bar(toolbar_view, search_bar_w);
 
         const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
         c.gtk_widget_set_vexpand(cast(*c.GtkWidget, stack), 1);
@@ -145,12 +185,36 @@ pub const Sidebar = struct {
             "Highlights, text notes, and drawings will appear here.",
         );
 
-        c.adw_toolbar_view_set_content(toolbar_view, cast(*c.GtkWidget, stack));
+        // Search results: a list view, as there can be thousands
+        const results_model = c.gtk_string_list_new(null).?;
+        const results_selection = c.gtk_single_selection_new(cast(*c.GListModel, results_model)).?;
+        c.gtk_single_selection_set_autoselect(results_selection, 0);
+        c.gtk_single_selection_set_can_unselect(results_selection, 1);
+        const factory = c.gtk_signal_list_item_factory_new().?;
+        const results_view: *c.GtkListView = cast(*c.GtkListView, c.gtk_list_view_new(cast(*c.GtkSelectionModel, results_selection), factory));
+        c.gtk_widget_add_css_class(cast(*c.GtkWidget, results_view), "navigation-sidebar");
+        const results_scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
+        c.gtk_scrolled_window_set_policy(results_scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
+        c.gtk_scrolled_window_set_child(results_scrolled, cast(*c.GtkWidget, results_view));
+
+        const content: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
+        _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, stack), "views");
+        _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, results_scrolled), "search");
+        c.adw_toolbar_view_set_content(toolbar_view, cast(*c.GtkWidget, content));
 
         self.* = .{
             .allocator = allocator,
             .root = cast(*c.GtkWidget, toolbar_view),
             .header = header,
+            .toolbar_view = toolbar_view,
+            .search_toggle = cast(*c.GtkToggleButton, search_toggle_w),
+            .search_entry = search_entry,
+            .search_bar = search_bar_w,
+            .search_count = search_count,
+            .content = content,
+            .results_model = results_model,
+            .results_selection = results_selection,
+            .results_view = results_view,
             .stack = stack,
             .outline_stack = outline_tab.stack,
             .outline_list = outline_tab.list,
@@ -170,6 +234,9 @@ pub const Sidebar = struct {
         self.thumb_layout.fit_width_padding = 36.0;
 
         connect(outline_tab.list, "row-activated", &onOutlineRowActivated, self);
+        connect(factory, "setup", &onResultSetup, self);
+        connect(factory, "bind", &onResultBind, self);
+        connect(results_selection, "notify::selected", &onResultSelected, self);
         connect(stack, "notify::visible-child", &onStackVisibleChildNotify, self);
         connect(annot_tab.list, "row-activated", &onAnnotRowActivated, self);
 
@@ -519,6 +586,130 @@ pub const Sidebar = struct {
             if (it.page) |p| appendPageLabel(row_box, self.doc, p);
 
             c.gtk_list_box_append(self.outline_list, cast(*c.GtkWidget, row_box));
+        }
+    }
+
+    // ---------------- Search results ----------------
+
+    /// Show the search entry and results in place of the views, or go back to them
+    pub fn setSearchMode(self: *Sidebar, on: bool) void {
+        c.gtk_widget_set_visible(self.search_bar, @intFromBool(on));
+        c.gtk_stack_set_visible_child_name(self.content, if (on) "search" else "views");
+        c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, @intFromBool(!on));
+        if ((c.gtk_toggle_button_get_active(self.search_toggle) != 0) != on) {
+            c.gtk_toggle_button_set_active(self.search_toggle, @intFromBool(on));
+        }
+    }
+
+    pub fn setSearchStatus(self: *Sidebar, text: [*:0]const u8) void {
+        c.gtk_label_set_text(self.search_count, text);
+    }
+
+    /// `n` matches were inserted into `search.matches` at `pos`
+    pub fn searchInserted(self: *Sidebar, pos: usize, n: usize) void {
+        // The items' strings go unused: a row reads its match by position
+        var left = n;
+        var at = pos;
+        while (left > 0) {
+            const k = @min(left, 64);
+            var chunk: [65]?[*:0]const u8 = @splat(null);
+            for (chunk[0..k]) |*e| e.* = "";
+            c.gtk_string_list_splice(self.results_model, @intCast(at), 0, @ptrCast(&chunk));
+            at += k;
+            left -= k;
+        }
+    }
+
+    /// `search.matches` was emptied
+    pub fn searchCleared(self: *Sidebar) void {
+        const n = c.g_list_model_get_n_items(cast(*c.GListModel, self.results_model));
+        if (n > 0) c.gtk_string_list_splice(self.results_model, 0, n, null);
+    }
+
+    /// Mark match `index` as the current one, and bring it into view
+    pub fn selectSearchResult(self: *Sidebar, index: usize) void {
+        if (index >= c.g_list_model_get_n_items(cast(*c.GListModel, self.results_model))) return;
+        self.selecting_result = true;
+        defer self.selecting_result = false;
+        c.gtk_single_selection_set_selected(self.results_selection, @intCast(index));
+        c.gtk_list_view_scroll_to(self.results_view, @intCast(index), c.GTK_LIST_SCROLL_NONE, null);
+    }
+
+    fn onResultSelected(sel: *c.GtkSingleSelection, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *Sidebar = cast(*Sidebar, userdata orelse return);
+        if (self.selecting_result) return;
+        const idx = c.gtk_single_selection_get_selected(sel);
+        if (idx == c.GTK_INVALID_LIST_POSITION) return;
+        if (self.on_search_result) |cb| cb(self.jump_userdata, idx);
+    }
+
+    fn onResultSetup(_: *c.GtkSignalListItemFactory, object: *c.GObject, _: ?*anyopaque) callconv(.c) void {
+        const row: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6));
+        c.gtk_widget_set_margin_top(cast(*c.GtkWidget, row), 4);
+        c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, row), 4);
+        const text: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(null));
+        c.gtk_label_set_xalign(text, 0.0);
+        c.gtk_label_set_ellipsize(text, c.PANGO_ELLIPSIZE_END);
+        c.gtk_widget_set_hexpand(cast(*c.GtkWidget, text), 1);
+        c.gtk_box_append(row, cast(*c.GtkWidget, text));
+        const page: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(null));
+        c.gtk_widget_add_css_class(cast(*c.GtkWidget, page), "dim-label");
+        c.gtk_box_append(row, cast(*c.GtkWidget, page));
+        c.gtk_list_item_set_child(cast(*c.GtkListItem, object), cast(*c.GtkWidget, row));
+    }
+
+    fn onResultBind(_: *c.GtkSignalListItemFactory, object: *c.GObject, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *Sidebar = cast(*Sidebar, userdata orelse return);
+        const item = cast(*c.GtkListItem, object);
+        const row = c.gtk_list_item_get_child(item) orelse return;
+        const text: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_widget_get_first_child(row) orelse return);
+        const page: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_widget_get_last_child(row) orelse return);
+        const search = self.search orelse return;
+        const pos: usize = c.gtk_list_item_get_position(item);
+        if (pos >= search.matches.items.len) return;
+        const m = search.matches.items[pos];
+
+        var markup_buf: [512]u8 = undefined;
+        c.gtk_label_set_markup(text, resultMarkup(&markup_buf, m.context, m.match_start, m.match_len).ptr);
+
+        var num_buf: [24]u8 = undefined;
+        const label: [:0]const u8 = (if (self.doc) |d| d.pageLabel(m.page_index) else null) orelse
+            (std.fmt.bufPrintSentinel(&num_buf, "{d}", .{m.page_index + 1}, 0) catch "");
+        c.gtk_label_set_text(page, label.ptr);
+    }
+
+    /// The match in bold within its line, from a few words before it, as Pango markup
+    fn resultMarkup(buf: []u8, context: ?[:0]const u8, match_start: usize, match_len: usize) [:0]const u8 {
+        const line = context orelse return "";
+        if (match_start + match_len > line.len) return "";
+        // Start up to ~24 bytes before the match, at a word, never inside a character
+        var from = match_start -| 24;
+        if (from > 0) {
+            if (std.mem.indexOfScalarPos(u8, line[0..match_start], from, ' ')) |sp| from = sp + 1;
+            while (from < match_start and (line[from] & 0xC0) == 0x80) from += 1;
+        }
+        var w: std.Io.Writer = .fixed(buf[0 .. buf.len - 1]);
+        writeEscaped(&w, line[from..match_start]);
+        w.writeAll("<b>") catch {};
+        writeEscaped(&w, line[match_start..][0..match_len]);
+        w.writeAll("</b>") catch {};
+        writeEscaped(&w, line[match_start + match_len ..]);
+        const n = w.end;
+        buf[n] = 0;
+        return buf[0..n :0];
+    }
+
+    fn writeEscaped(w: *std.Io.Writer, s: []const u8) void {
+        for (s) |ch| {
+            const done = switch (ch) {
+                '<' => w.writeAll("&lt;"),
+                '>' => w.writeAll("&gt;"),
+                '&' => w.writeAll("&amp;"),
+                '\'' => w.writeAll("&apos;"),
+                '"' => w.writeAll("&quot;"),
+                else => w.writeByte(ch),
+            };
+            done catch return;
         }
     }
 

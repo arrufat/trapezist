@@ -862,12 +862,57 @@ static int quads_to_rect_list(const fz_quad *quads, int count, TpzRectList *out)
     return 0;
 }
 
-int tpz_doc_search_page(
+/* The text of the line holding `area`, into `hit`: the line whose characters have their
+ * centres inside `area`, which also bound the match within the text. Walks into
+ * structure blocks. Returns 1 once found. */
+static int find_hit_context(fz_stext_block *block, fz_rect area, TpzSearchHit *hit) {
+    for (; block; block = block->next) {
+        if (block->type == FZ_STEXT_BLOCK_STRUCT) {
+            if (block->u.s.down && find_hit_context(block->u.s.down->first_block, area, hit)) return 1;
+            continue;
+        }
+        if (block->type != FZ_STEXT_BLOCK_TEXT) continue;
+        if (!fz_is_valid_rect(fz_intersect_rect(block->bbox, area))) continue;
+        for (fz_stext_line *line = block->u.t.first_line; line; line = line->next) {
+            if (!fz_is_valid_rect(fz_intersect_rect(line->bbox, area))) continue;
+            size_t cap = 64, len = 0;
+            char *text = (char *)malloc(cap);
+            if (!text) return 0;
+            int start = -1, end = -1;
+            for (fz_stext_char *ch = line->first_char; ch; ch = ch->next) {
+                char utf8[8];
+                int n = fz_runetochar(utf8, ch->c);
+                if (len + (size_t)n + 1 > cap) {
+                    cap *= 2;
+                    char *grown = (char *)realloc(text, cap);
+                    if (!grown) { free(text); return 0; }
+                    text = grown;
+                }
+                fz_point mid = { (ch->quad.ul.x + ch->quad.lr.x) * 0.5f, (ch->quad.ul.y + ch->quad.lr.y) * 0.5f };
+                if (fz_is_point_inside_rect(mid, area)) {
+                    if (start < 0) start = (int)len;
+                    end = (int)(len + (size_t)n);
+                }
+                memcpy(text + len, utf8, (size_t)n);
+                len += (size_t)n;
+            }
+            text[len] = 0;
+            if (start < 0) { free(text); continue; }
+            hit->context = text;
+            hit->match_start = start;
+            hit->match_len = end - start;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int tpz_doc_search_page_hits(
     TpzContext *ctx,
     TpzDoc *doc,
     int page_num,
     const char *needle,
-    TpzRectList *out
+    TpzSearchHitList *out
 ) {
     if (!ctx || !ctx->fz || !doc || !doc->doc || !needle || !needle[0] || !out) return -1;
     memset(out, 0, sizeof(*out));
@@ -875,14 +920,26 @@ int tpz_doc_search_page(
 
     fz_quad quads[512];
     fz_stext_page *stext = NULL;
+    TpzSearchHit *hits = NULL;
     int hit_count = 0;
     int status = 0;
 
     pthread_mutex_lock(&doc->doc_mutex);
     fz_var(stext);
+    fz_var(hits);
     fz_try(ctx->fz) {
         stext = fz_new_stext_page_from_page_number(ctx->fz, doc->doc, page_num, NULL);
         hit_count = fz_search_stext_page(ctx->fz, stext, needle, NULL, quads, 512);
+        if (hit_count > 0) {
+            hits = (TpzSearchHit *)calloc((size_t)hit_count, sizeof(TpzSearchHit));
+            if (!hits) fz_throw(ctx->fz, FZ_ERROR_SYSTEM, "out of memory");
+            for (int i = 0; i < hit_count; i++) {
+                fz_rect r = fz_rect_from_quad(quads[i]);
+                hits[i].rect = (TpzRect){ r.x0, r.y0, r.x1, r.y1 };
+                /* A little slack, so characters drawn at the box's edge count */
+                find_hit_context(stext->first_block, fz_expand_rect(r, 0.5f), &hits[i]);
+            }
+        }
     } fz_always(ctx->fz) {
         if (stext) fz_drop_stext_page(ctx->fz, stext);
     } fz_catch(ctx->fz) {
@@ -890,8 +947,24 @@ int tpz_doc_search_page(
     }
     pthread_mutex_unlock(&doc->doc_mutex);
 
-    if (status != 0) return -1;
-    return quads_to_rect_list(quads, hit_count, out);
+    if (status != 0) {
+        if (hits) {
+            for (int i = 0; i < hit_count; i++) free(hits[i].context);
+            free(hits);
+        }
+        return -1;
+    }
+    out->items = hits;
+    out->count = hits ? (size_t)hit_count : 0;
+    return 0;
+}
+
+void tpz_search_hits_free(TpzSearchHitList *list) {
+    if (!list) return;
+    for (size_t i = 0; i < list->count; i++) free(list->items[i].context);
+    free(list->items);
+    list->items = NULL;
+    list->count = 0;
 }
 
 void tpz_rects_free(TpzRectList *list) {

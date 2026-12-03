@@ -90,6 +90,11 @@ pub const PageLink = struct {
 pub const SearchMatch = struct {
     page_index: usize,
     rect: SelectionRect,
+    /// The text of the match's line, owned by whoever holds the match (see `Search`)
+    context: ?[:0]u8 = null,
+    /// Byte range of the match within `context`
+    match_start: usize = 0,
+    match_len: usize = 0,
 };
 
 comptime {
@@ -447,16 +452,24 @@ pub const Document = struct {
         out: *std.ArrayList(SearchMatch),
     ) !void {
         if (needle_z.len == 0) return;
-        var c_rects: mc.TpzRectList = .{};
-        if (mc.tpz_doc_search_page(self.root_ctx, self.doc, @intCast(page_index), needle_z.ptr, &c_rects) != 0) {
+        var hits: mc.TpzSearchHitList = .{};
+        if (mc.tpz_doc_search_page_hits(self.root_ctx, self.doc, @intCast(page_index), needle_z.ptr, &hits) != 0) {
             return error.SearchFailed;
         }
-        defer mc.tpz_rects_free(&c_rects);
+        defer mc.tpz_search_hits_free(&hits);
 
-        if (c_rects.count == 0 or c_rects.items == null) return;
-        try out.ensureUnusedCapacity(allocator, c_rects.count);
-        for (0..c_rects.count) |i| {
-            out.appendAssumeCapacity(.{ .page_index = page_index, .rect = rectFromC(c_rects.items[i]) });
+        if (hits.count == 0 or hits.items == null) return;
+        try out.ensureUnusedCapacity(allocator, hits.count);
+        for (hits.items[0..hits.count]) |h| {
+            // The context is optional: a match keeps its place without one
+            const context: ?[:0]u8 = if (h.context) |ctx| allocator.dupeSentinel(u8, std.mem.span(ctx), 0) catch null else null;
+            out.appendAssumeCapacity(.{
+                .page_index = page_index,
+                .rect = rectFromC(h.rect),
+                .context = context,
+                .match_start = @intCast(@max(h.match_start, 0)),
+                .match_len = @intCast(@max(h.match_len, 0)),
+            });
         }
     }
 

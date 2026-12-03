@@ -14,7 +14,7 @@ pub const Search = struct {
     allocator: Allocator,
     /// NUL-terminated copy of the active query (empty when idle)
     query: std.ArrayList(u8) = .empty,
-    /// All matches found so far, sorted by page
+    /// All matches found so far, sorted by page; their contexts are owned here
     matches: std.ArrayList(SearchMatch) = .empty,
     /// Index of the selected match in `matches`
     current: ?usize = null,
@@ -28,14 +28,20 @@ pub const Search = struct {
     }
 
     pub fn deinit(self: *Search) void {
+        self.freeContexts(self.matches.items);
         self.query.deinit(self.allocator);
         self.matches.deinit(self.allocator);
         self.pending.deinit(self.allocator);
         self.page_scratch.deinit(self.allocator);
     }
 
+    fn freeContexts(self: *Search, matches: []const SearchMatch) void {
+        for (matches) |m| if (m.context) |ctx| self.allocator.free(ctx);
+    }
+
     pub fn clear(self: *Search) void {
         self.query.clearRetainingCapacity();
+        self.freeContexts(self.matches.items);
         self.matches.clearRetainingCapacity();
         self.pending.clearRetainingCapacity();
         self.next_pending = 0;
@@ -82,6 +88,7 @@ pub const Search = struct {
             for (0..anchor) |p| self.pending.appendAssumeCapacity(p);
         }
 
+        self.freeContexts(self.matches.items);
         self.matches.clearRetainingCapacity();
         self.current = null;
         self.query.clearRetainingCapacity();
@@ -98,7 +105,10 @@ pub const Search = struct {
         self.next_pending += 1;
 
         self.page_scratch.clearRetainingCapacity();
-        doc.searchPage(self.allocator, page, self.queryText(), &self.page_scratch) catch return null;
+        doc.searchPage(self.allocator, page, self.queryText(), &self.page_scratch) catch {
+            self.freeContexts(self.page_scratch.items);
+            return null;
+        };
         const found = self.page_scratch.items;
         if (found.len == 0) return null;
 
@@ -107,7 +117,10 @@ pub const Search = struct {
                 return m.page_index < p;
             }
         }.before);
-        self.matches.insertSlice(self.allocator, pos, found) catch return null;
+        self.matches.insertSlice(self.allocator, pos, found) catch {
+            self.freeContexts(found);
+            return null;
+        };
         if (self.current) |*cur| {
             if (pos <= cur.*) cur.* += found.len;
         }
@@ -178,6 +191,10 @@ test "search scans from the anchor, keeps matches sorted, and refines" {
     try std.testing.expect(!search.isRunning());
     try std.testing.expectEqual(@as(usize, 3), search.matches.items.len);
     for (search.matches.items, 0..) |m, i| try std.testing.expectEqual(i, m.page_index);
+    // Each match carries its line, with the match's place in it
+    const third = search.matches.items[2];
+    try std.testing.expectEqualStrings("gamma alpha beta", third.context.?);
+    try std.testing.expectEqualStrings("alpha", third.context.?[third.match_start..][0..third.match_len]);
 
     // Refining "alpha" -> "alpha b" only rescans the pages that matched "alpha"
     try search.start(doc.pageCount(), "ALPHA B", 0);

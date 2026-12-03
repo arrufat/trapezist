@@ -152,14 +152,29 @@ typedef struct TpzRectList {
     size_t count;
 } TpzRectList;
 
-int tpz_doc_search_page(
+void tpz_rects_free(TpzRectList *list);
+
+/* A search match with the text of its line, for listing results */
+typedef struct TpzSearchHit {
+    TpzRect rect;
+    char *context;      /* UTF-8 text of the line holding the match (malloc'd), or NULL */
+    int match_start;    /* Byte range of the match within `context` */
+    int match_len;
+} TpzSearchHit;
+
+typedef struct TpzSearchHitList {
+    TpzSearchHit *items;
+    size_t count;
+} TpzSearchHitList;
+
+int tpz_doc_search_page_hits(
     TpzContext *ctx,
     TpzDoc *doc,
     int page_num,
     const char *needle,
-    TpzRectList *out
+    TpzSearchHitList *out
 );
-void tpz_rects_free(TpzRectList *list);
+void tpz_search_hits_free(TpzSearchHitList *list);
 
 /* Text selection & extraction (PDF points; caches stext page for fast dragging) */
 int tpz_doc_highlight_selection(
