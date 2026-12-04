@@ -77,8 +77,10 @@ void tpz_doc_close(TpzContext *ctx, TpzDoc *doc);
 int tpz_doc_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, char *buf, size_t size);
 /* Set MuPDF metadata `key` ("info:Author"…) to `value`; 0 on success */
 int tpz_doc_set_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, const char *value);
-/* Set the modification date to now */
-void tpz_doc_touch_mod_date(TpzContext *ctx, TpzDoc *doc);
+/* A PDF date ("D:20250520123456+02'00'"…) as seconds since 1970; 0 or less if it isn't one */
+int64_t tpz_parse_date(TpzContext *ctx, const char *text);
+/* `time`, seconds since 1970, as a PDF date in UTC into `buf`; NULL if it doesn't fit */
+const char *tpz_format_date(TpzContext *ctx, int64_t time, char *buf, size_t size);
 /* Emits every page's label (e.g. "iv"), as a const char, if the PDF has page labels;
  * 0 on success */
 int tpz_doc_page_labels(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user);

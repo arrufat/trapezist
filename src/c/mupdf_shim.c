@@ -314,15 +314,12 @@ int tpz_doc_set_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, const ch
     return run(ctx, doc, do_set_metadata, kv, NULL, 0);
 }
 
-static void do_touch_mod_date(fz_context *fz, TpzDoc *doc, void *args) {
-    (void)args;
-    char date[32];
-    pdf_format_date(fz, time(NULL), date, sizeof(date));
-    fz_set_metadata(fz, doc->doc, FZ_META_INFO_MODIFICATIONDATE, date);
+int64_t tpz_parse_date(TpzContext *ctx, const char *text) {
+    return pdf_parse_date(ctx->fz, text);
 }
 
-void tpz_doc_touch_mod_date(TpzContext *ctx, TpzDoc *doc) {
-    run(ctx, doc, do_touch_mod_date, NULL, NULL, 0);
+const char *tpz_format_date(TpzContext *ctx, int64_t time, char *buf, size_t size) {
+    return pdf_format_date(ctx->fz, time, buf, size);
 }
 
 static void do_page_labels(fz_context *fz, TpzDoc *doc, void *args) {

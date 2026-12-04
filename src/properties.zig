@@ -302,10 +302,10 @@ fn stateReload(state: *State) void {
         c.gtk_widget_set_visible(state.text_edits[i], @intFromBool(state.editing));
     }
     for (date_fields, 0..) |field, i| {
-        const raw = state.doc.metadata(field[1], &buf);
-        const date = if (raw) |r| Document.parsePdfDate(r) else null;
+        const date = state.doc.date(field[1]);
         var date_buf: [128]u8 = undefined;
-        const shown = if (raw) |r| formatDate(r, &date_buf) orelse r else "";
+        // What isn't a date is shown as it is
+        const shown = if (date) |d| formatDate(d, &date_buf) orelse "" else state.doc.metadata(field[1], &buf) orelse "";
         var shown_buf: [128]u8 = undefined;
         const shown_z = std.fmt.bufPrintSentinel(&shown_buf, "{s}", .{shown}, 0) catch "";
         c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.date_views[i]), shown_z.ptr);
@@ -331,10 +331,8 @@ fn stateApply(state: *State) void {
     }
     for (date_fields, 0..) |field, i| {
         if (!state.date_edits[i].changed) continue;
-        const date = state.date_edits[i].pdfDate() orelse continue;
-        var buf: [32]u8 = undefined;
-        const text = Document.formatPdfDate(date, &buf) catch continue;
-        state.doc.setMetadata(field[1], text) catch {};
+        const seconds = state.date_edits[i].unixTime() orelse continue;
+        state.doc.setDate(field[1], seconds) catch {};
     }
 }
 
@@ -484,15 +482,15 @@ const DateRow = struct {
         ui.connect(now, "clicked", &onNowClicked, self);
     }
 
-    /// Show `date`, in local time, or no date
-    fn set(self: *DateRow, date: ?Document.PdfDate) void {
+    /// Show `date`, seconds since 1970, in local time, or no date
+    fn set(self: *DateRow, date: ?i64) void {
         self.changed = false;
         self.has_date = false;
         const d = date orelse {
             c.gtk_menu_button_set_label(self.button, "Not Set");
             return;
         };
-        const dt = toDateTime(d) orelse return;
+        const dt = c.g_date_time_new_from_unix_local(d) orelse return;
         defer c.g_date_time_unref(dt);
         self.setDateTime(dt);
         self.changed = false;
@@ -527,20 +525,12 @@ const DateRow = struct {
         );
     }
 
-    fn pdfDate(self: *DateRow) ?Document.PdfDate {
+    /// The chosen date and time, as seconds since 1970
+    fn unixTime(self: *DateRow) ?i64 {
         if (!self.has_date) return null;
         const dt = self.dateTime() orelse return null;
         defer c.g_date_time_unref(dt);
-        const offset_min: i16 = @intCast(@divTrunc(c.g_date_time_get_utc_offset(dt), std.time.us_per_min));
-        return .{
-            .year = @intCast(c.g_date_time_get_year(dt)),
-            .month = @intCast(c.g_date_time_get_month(dt)),
-            .day = @intCast(c.g_date_time_get_day_of_month(dt)),
-            .hour = @intCast(c.g_date_time_get_hour(dt)),
-            .minute = @intCast(c.g_date_time_get_minute(dt)),
-            .second = @intCast(c.g_date_time_get_second(dt)),
-            .utc_offset_min = offset_min,
-        };
+        return c.g_date_time_to_unix(dt);
     }
 
     fn updateLabel(self: *DateRow) void {
@@ -575,19 +565,9 @@ const DateRow = struct {
     }
 };
 
-/// `d` as a date and time in the local time zone
-fn toDateTime(d: Document.PdfDate) ?*c.GDateTime {
-    const tz = if (d.utc_offset_min) |off| c.g_time_zone_new_offset(@as(i32, off) * 60) else c.g_time_zone_new_local();
-    defer c.g_time_zone_unref(tz);
-    const dt = c.g_date_time_new(tz, d.year, d.month, d.day, d.hour, d.minute, @floatFromInt(d.second)) orelse return null;
-    defer c.g_date_time_unref(dt);
-    return c.g_date_time_to_local(dt);
-}
-
-/// A PDF date in the local time zone, or null if it isn't one
-fn formatDate(raw: []const u8, out: []u8) ?[]const u8 {
-    const d = Document.parsePdfDate(raw) orelse return null;
-    const local = toDateTime(d) orelse return null;
+/// `seconds` since 1970 as a date in the local time zone
+fn formatDate(seconds: i64, out: []u8) ?[]const u8 {
+    const local = c.g_date_time_new_from_unix_local(seconds) orelse return null;
     defer c.g_date_time_unref(local);
     // The day, month and year as words, and a 24-hour time: "20 May 2025, 13:02"
     const text = c.g_date_time_format(local, "%-e %B %Y, %H:%M") orelse return null;

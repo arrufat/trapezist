@@ -130,66 +130,6 @@ pub const PageLink = struct {
     target: LinkTarget,
 };
 
-/// A date from PDF metadata. Fields after the year are optional there, so default.
-pub const PdfDate = struct {
-    year: u16,
-    month: u8 = 1,
-    day: u8 = 1,
-    hour: u8 = 0,
-    minute: u8 = 0,
-    second: u8 = 0,
-    /// Minutes east of UTC, or null when the date gives no time zone
-    utc_offset_min: ?i16 = null,
-};
-
-/// Parse a PDF date, "D:YYYYMMDDHHmmSSOHH'mm'", where all after the year is optional
-/// and the "D:" too. Null when it isn't one.
-pub fn parsePdfDate(text: []const u8) ?PdfDate {
-    var s = std.mem.trim(u8, text, " ");
-    if (std.mem.startsWith(u8, s, "D:")) s = s[2..];
-    const Digits = struct {
-        fn take(rest: *[]const u8, n: usize) ?u16 {
-            if (rest.len < n) return null;
-            const v = std.fmt.parseInt(u16, rest.*[0..n], 10) catch return null;
-            rest.* = rest.*[n..];
-            return v;
-        }
-    };
-    var d: PdfDate = .{ .year = Digits.take(&s, 4) orelse return null };
-    const fields = [_]struct { *u8, u8, u8 }{
-        .{ &d.month, 1, 12 }, .{ &d.day, 1, 31 }, .{ &d.hour, 0, 23 }, .{ &d.minute, 0, 59 }, .{ &d.second, 0, 59 },
-    };
-    for (fields) |f| {
-        const v = Digits.take(&s, 2) orelse break;
-        if (v < f[1] or v > f[2]) return null;
-        f[0].* = @intCast(v);
-    }
-    if (s.len == 0) return d;
-    switch (s[0]) {
-        'Z' => d.utc_offset_min = 0,
-        '+', '-' => {
-            var rest = s[1..];
-            const hh = Digits.take(&rest, 2) orelse return d;
-            if (rest.len > 0 and rest[0] == '\'') rest = rest[1..];
-            const mm = Digits.take(&rest, 2) orelse 0;
-            const total: i16 = @intCast(hh * 60 + mm);
-            d.utc_offset_min = if (s[0] == '-') -total else total;
-        },
-        else => {},
-    }
-    return d;
-}
-
-/// Write `d` as a PDF date, "D:YYYYMMDDHHmmSS+HH'mm'"
-pub fn formatPdfDate(d: PdfDate, buf: []u8) ![:0]u8 {
-    const off = d.utc_offset_min orelse 0;
-    const sign: u8 = if (off < 0) '-' else '+';
-    const abs: u16 = @abs(off);
-    return std.fmt.bufPrintSentinel(buf, "D:{d:0>4}{d:0>2}{d:0>2}{d:0>2}{d:0>2}{d:0>2}{c}{d:0>2}'{d:0>2}'", .{
-        d.year, d.month, d.day, d.hour, d.minute, d.second, sign, abs / 60, abs % 60,
-    }, 0);
-}
-
 /// One font the document uses, as Papers lists them
 pub const FontInfo = struct {
     /// Without a subset's "ABCDEF+" prefix
@@ -734,6 +674,23 @@ pub fn setMetadata(self: *Document, key: [*:0]const u8, value: [:0]const u8) !vo
     if (mc.tpz_doc_set_metadata(self.root_ctx, self.doc, key, value.ptr) != 0) return error.MetadataFailed;
     if (std.mem.eql(u8, std.mem.span(key), "info:ModDate")) self.mod_date_set = true;
     self.notify(.metadata);
+}
+
+/// Metadata `key` holding a PDF date ("info:CreationDate"…), as seconds since 1970, or
+/// null if it has none
+pub fn date(self: *Document, key: [*:0]const u8) ?i64 {
+    var buf: [64]u8 = undefined;
+    const text = self.metadata(key, &buf) orelse return null;
+    // metadata() trims, but the text is still within buf, NUL-terminated after it
+    const t = mc.tpz_parse_date(self.root_ctx, @ptrCast(text.ptr));
+    return if (t > 0) t else null;
+}
+
+/// Set metadata `key` to the PDF date `seconds` since 1970, as setMetadata does
+pub fn setDate(self: *Document, key: [*:0]const u8, seconds: i64) !void {
+    var buf: [32]u8 = undefined;
+    const text = mc.tpz_format_date(self.root_ctx, seconds, &buf, buf.len) orelse return error.MetadataFailed;
+    try self.setMetadata(key, std.mem.span(text));
 }
 
 /// MuPDF metadata `key` ("format", "encryption", "info:Author"…), trimmed, or null
@@ -2175,7 +2132,9 @@ pub fn save(
     incremental: bool,
 ) !void {
     // Saving changes updates the modification date, unless it was set by hand
-    if (self.hasUnsavedChanges() and !self.mod_date_set) mc.tpz_doc_touch_mod_date(self.root_ctx, self.doc);
+    if (self.hasUnsavedChanges() and !self.mod_date_set) {
+        self.setDate("info:ModDate", Io.Clock.real.now(self.io).toSeconds()) catch {};
+    }
     const rc = mc.tpz_doc_save(
         self.root_ctx,
         self.doc,
@@ -2528,24 +2487,6 @@ test "title and page labels come from the PDF, or are absent" {
     }
 }
 
-test "parsePdfDate reads full, partial and zoned dates" {
-    const full = parsePdfDate("D:20250520123456+02'00'").?;
-    try std.testing.expectEqual(PdfDate{ .year = 2025, .month = 5, .day = 20, .hour = 12, .minute = 34, .second = 56, .utc_offset_min = 120 }, full);
-    try std.testing.expectEqual(PdfDate{ .year = 1999, .month = 12 }, parsePdfDate("D:199912").?);
-    try std.testing.expectEqual(@as(?i16, 0), parsePdfDate("20000101000000Z").?.utc_offset_min);
-    try std.testing.expectEqual(@as(?i16, -330), parsePdfDate("D:20000101000000-05'30").?.utc_offset_min);
-    try std.testing.expect(parsePdfDate("yesterday") == null);
-    try std.testing.expect(parsePdfDate("D:20251301") == null);
-}
-
-test "formatPdfDate writes what parsePdfDate reads" {
-    var buf: [32]u8 = undefined;
-    const d: PdfDate = .{ .year = 2025, .month = 5, .day = 20, .hour = 9, .minute = 4, .second = 6, .utc_offset_min = -330 };
-    const text = try formatPdfDate(d, &buf);
-    try std.testing.expectEqualStrings("D:20250520090406-05'30'", text);
-    try std.testing.expectEqual(d, parsePdfDate(text).?);
-}
-
 test "paperName knows A4 and Letter either way round" {
     try std.testing.expectEqualStrings("A4", paperName(595.28, 841.89).?);
     try std.testing.expectEqualStrings("Letter", paperName(792, 612).?);
@@ -2665,6 +2606,13 @@ test "metadata can be set, even without an Info dictionary" {
     try doc.setMetadata("info:CreationDate", "D:20250520090406+02'00'");
     try std.testing.expectEqualStrings("Adrià", doc.metadata("info:Author", &buf).?);
     try std.testing.expectEqualStrings("D:20250520090406+02'00'", doc.metadata("info:CreationDate", &buf).?);
+    try std.testing.expectEqual(@as(?i64, 1_747_724_646), doc.date("info:CreationDate"));
+    // Written in UTC, read as the same time
+    try doc.setDate("info:CreationDate", 1_747_724_646);
+    try std.testing.expectEqualStrings("D:20250520070406Z", doc.metadata("info:CreationDate", &buf).?);
+    try std.testing.expectEqual(@as(?i64, 1_747_724_646), doc.date("info:CreationDate"));
+    try doc.setMetadata("info:CreationDate", "yesterday");
+    try std.testing.expectEqual(@as(?i64, null), doc.date("info:CreationDate"));
     try std.testing.expect(doc.hasUnsavedChanges());
 }
 
@@ -2692,8 +2640,8 @@ test "saving changes updates the modification date, unless it was set by hand" {
     {
         const doc = try Document.open(alloc, io, path, null, &err_buf);
         defer doc.deinit();
-        const d = parsePdfDate(doc.metadata("info:ModDate", &buf).?).?;
-        try std.testing.expect(d.year >= 2026 and d.utc_offset_min != null);
+        // Some time after this test was written
+        try std.testing.expect(doc.date("info:ModDate").? > 1_790_000_000);
         // A date set by hand is kept, even with other changes
         try doc.setMetadata("info:ModDate", "D:20200101000000+00'00'");
         _ = try doc.addTextMarkup(0, .highlight, &rect, .{ 1, 1, 0 });
