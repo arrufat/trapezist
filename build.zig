@@ -103,8 +103,8 @@ pub fn build(b: *std.Build) void {
         .{ .name = "layout-tests", .path = "src/layout.zig" },
         .{ .name = "keymap-tests", .path = "src/keymap.zig" },
         .{ .name = "cache-tests", .path = "src/cache.zig" },
-        .{ .name = "history-tests", .path = "src/history.zig" },
-        .{ .name = "ink-tests", .path = "src/ink.zig" },
+        .{ .name = "history-tests", .path = "src/JumpHistory.zig" },
+        .{ .name = "ink-tests", .path = "src/InkSession.zig" },
         .{ .name = "dark-tests", .path = "src/dark.zig" },
     };
     for (unit_tests) |t| {

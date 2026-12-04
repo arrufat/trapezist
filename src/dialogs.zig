@@ -4,7 +4,7 @@ const std = @import("std");
 const c = @import("c");
 const ui = @import("gtk_util.zig");
 const menus = @import("menus.zig");
-const document = @import("document.zig");
+const Document = @import("Document.zig");
 
 const gpa = std.heap.c_allocator;
 
@@ -149,7 +149,7 @@ pub fn showAbout(parent: *c.GtkWidget) void {
     c.adw_about_dialog_set_application_name(about, "Trapezist");
     c.adw_about_dialog_set_application_icon(about, "io.arrufat.trapezist");
     c.adw_about_dialog_set_developer_name(about, "Adrià Arrufat");
-    const mupdf_version = document.mupdfVersion();
+    const mupdf_version = Document.mupdfVersion();
     var version_buf: [64]u8 = undefined;
     const version = std.fmt.bufPrintSentinel(&version_buf, "{s} · MuPDF {s}", .{ app_version, mupdf_version }, 0) catch app_version;
     c.adw_about_dialog_set_version(about, version.ptr);

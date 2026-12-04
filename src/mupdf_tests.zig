@@ -1,5 +1,5 @@
 //! Root of the headless MuPDF test binary (links libmupdf, no GTK).
 test {
-    _ = @import("document.zig");
-    _ = @import("search.zig");
+    _ = @import("Document.zig");
+    _ = @import("Search.zig");
 }

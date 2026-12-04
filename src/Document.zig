@@ -1,0 +1,1798 @@
+//! Thread-safe PDF document handle wrapping libmupdf via mupdf_shim.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const mc = @import("mupdf_c");
+const layout = @import("layout.zig");
+const dark = @import("dark.zig");
+const Document = @This();
+
+const MAX_CACHED_DISPLAY_LISTS: usize = 32;
+
+fn errBufPtr(err_buf: []u8) [*c]u8 {
+    return if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null;
+}
+
+pub const RenderedPixmap = struct {
+    samples: [*]u8,
+    len: usize,
+    width: i32,
+    height: i32,
+    stride: i32,
+
+    pub fn deinit(self: RenderedPixmap) void {
+        mc.tpz_samples_free(self.samples);
+    }
+
+    fn fromC(pix: mc.TpzPixmap, recolor_dark: bool, premultiplied: bool) ?RenderedPixmap {
+        const samples = pix.samples orelse return null;
+        const out: RenderedPixmap = .{ .samples = @ptrCast(samples), .len = pix.len, .width = pix.width, .height = pix.height, .stride = pix.stride };
+        if (recolor_dark) dark.rgba(out.samples, @intCast(out.width), @intCast(out.height), @intCast(out.stride), premultiplied);
+        return out;
+    }
+};
+
+pub fn mupdfVersion() []const u8 {
+    return std.mem.span(mc.tpz_mupdf_version());
+}
+
+/// Frees `RenderedPixmap.samples` once handed over, as to a GdkTexture
+pub fn freeSamples(samples: ?*anyopaque) callconv(.c) void {
+    mc.tpz_samples_free(samples);
+}
+
+pub const OutlineItem = struct {
+    title: [:0]u8,
+    page: ?usize,
+    y_pt: f32,
+    depth: u32,
+};
+
+pub const LinkTarget = union(enum) {
+    internal: struct {
+        page: usize,
+        y_pt: f32,
+    },
+    external: [:0]u8,
+};
+
+pub const SelectionRect = layout.RectPt;
+
+/// Affine map of page points, as MuPDF's fz_matrix: (x, y) -> (a x + c y + e, b x + d y + f)
+pub const Matrix = struct {
+    a: f32 = 1.0,
+    b: f32 = 0.0,
+    c: f32 = 0.0,
+    d: f32 = 1.0,
+    e: f32 = 0.0,
+    f: f32 = 0.0,
+
+    pub fn translate(dx: f32, dy: f32) Matrix {
+        return .{ .e = dx, .f = dy };
+    }
+
+    /// Scale by (sx, sy) about point (ox, oy)
+    pub fn scaleAbout(sx: f32, sy: f32, ox: f32, oy: f32) Matrix {
+        return .{ .a = sx, .d = sy, .e = ox - ox * sx, .f = oy - oy * sy };
+    }
+
+    /// Turn by `radians` about point (cx, cy): clockwise as seen, y pointing down
+    pub fn rotateAbout(radians: f32, cx: f32, cy: f32) Matrix {
+        const cs = @cos(radians);
+        const sn = @sin(radians);
+        return .{ .a = cs, .b = sn, .c = -sn, .d = cs, .e = cx - cx * cs + cy * sn, .f = cy - cx * sn - cy * cs };
+    }
+
+    pub fn apply(m: Matrix, x: f32, y: f32) [2]f32 {
+        return .{ m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f };
+    }
+};
+
+test "Matrix rotates and scales about a point" {
+    const r = Matrix.rotateAbout(std.math.pi / 2.0, 10.0, 10.0).apply(20.0, 10.0);
+    try std.testing.expectApproxEqAbs(@as(f32, 10.0), r[0], 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 20.0), r[1], 1e-4);
+    const s = Matrix.scaleAbout(2.0, 3.0, 10.0, 10.0).apply(20.0, 20.0);
+    try std.testing.expectApproxEqAbs(@as(f32, 30.0), s[0], 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 40.0), s[1], 1e-4);
+}
+
+fn rectFromC(r: mc.TpzRect) SelectionRect {
+    return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
+}
+
+fn rectToC(r: SelectionRect) mc.TpzRect {
+    return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
+}
+
+pub const PageLink = struct {
+    rect: SelectionRect,
+    target: LinkTarget,
+};
+
+/// A date from PDF metadata. Fields after the year are optional there, so default.
+pub const PdfDate = struct {
+    year: u16,
+    month: u8 = 1,
+    day: u8 = 1,
+    hour: u8 = 0,
+    minute: u8 = 0,
+    second: u8 = 0,
+    /// Minutes east of UTC, or null when the date gives no time zone
+    utc_offset_min: ?i16 = null,
+};
+
+/// Parse a PDF date, "D:YYYYMMDDHHmmSSOHH'mm'", where all after the year is optional
+/// and the "D:" too. Null when it isn't one.
+pub fn parsePdfDate(text: []const u8) ?PdfDate {
+    var s = std.mem.trim(u8, text, " ");
+    if (std.mem.startsWith(u8, s, "D:")) s = s[2..];
+    const Digits = struct {
+        fn take(rest: *[]const u8, n: usize) ?u16 {
+            if (rest.len < n) return null;
+            const v = std.fmt.parseInt(u16, rest.*[0..n], 10) catch return null;
+            rest.* = rest.*[n..];
+            return v;
+        }
+    };
+    var d: PdfDate = .{ .year = Digits.take(&s, 4) orelse return null };
+    const fields = [_]struct { *u8, u8, u8 }{
+        .{ &d.month, 1, 12 }, .{ &d.day, 1, 31 }, .{ &d.hour, 0, 23 }, .{ &d.minute, 0, 59 }, .{ &d.second, 0, 59 },
+    };
+    for (fields) |f| {
+        const v = Digits.take(&s, 2) orelse break;
+        if (v < f[1] or v > f[2]) return null;
+        f[0].* = @intCast(v);
+    }
+    if (s.len == 0) return d;
+    switch (s[0]) {
+        'Z' => d.utc_offset_min = 0,
+        '+', '-' => {
+            var rest = s[1..];
+            const hh = Digits.take(&rest, 2) orelse return d;
+            if (rest.len > 0 and rest[0] == '\'') rest = rest[1..];
+            const mm = Digits.take(&rest, 2) orelse 0;
+            const total: i16 = @intCast(hh * 60 + mm);
+            d.utc_offset_min = if (s[0] == '-') -total else total;
+        },
+        else => {},
+    }
+    return d;
+}
+
+/// Write `d` as a PDF date, "D:YYYYMMDDHHmmSS+HH'mm'"
+pub fn formatPdfDate(d: PdfDate, buf: []u8) ![:0]u8 {
+    const off = d.utc_offset_min orelse 0;
+    const sign: u8 = if (off < 0) '-' else '+';
+    const abs: u16 = @abs(off);
+    return std.fmt.bufPrintSentinel(buf, "D:{d:0>4}{d:0>2}{d:0>2}{d:0>2}{d:0>2}{d:0>2}{c}{d:0>2}'{d:0>2}'", .{
+        d.year, d.month, d.day, d.hour, d.minute, d.second, sign, abs / 60, abs % 60,
+    }, 0);
+}
+
+pub const FontInfo = mc.TpzFontInfo;
+
+pub const FontList = struct {
+    list: mc.TpzFontList,
+
+    pub fn items(self: *const FontList) []const FontInfo {
+        return if (self.list.items) |p| p[0..self.list.count] else &.{};
+    }
+
+    pub fn deinit(self: *FontList) void {
+        mc.tpz_fonts_free(&self.list);
+    }
+};
+
+/// The name of a standard paper size `w` × `h` points, either way round
+pub fn paperName(w: f32, h: f32) ?[]const u8 {
+    const sizes = [_]struct { []const u8, f32, f32 }{
+        .{ "A3", 842, 1191 },      .{ "A4", 595, 842 },     .{ "A5", 420, 595 },
+        .{ "B5", 499, 709 },       .{ "Letter", 612, 792 }, .{ "Legal", 612, 1008 },
+        .{ "Tabloid", 792, 1224 },
+    };
+    const short = @min(w, h);
+    const long = @max(w, h);
+    for (sizes) |p| {
+        if (@abs(short - p[1]) <= 2 and @abs(long - p[2]) <= 2) return p[0];
+    }
+    return null;
+}
+
+pub const ExtractedImage = struct {
+    bytes: []u8,
+    format: enum {
+        png,
+        jpeg,
+
+        pub fn extension(self: @This()) []const u8 {
+            return switch (self) {
+                .png => "png",
+                .jpeg => "jpg",
+            };
+        }
+    },
+};
+
+pub const SearchOptions = struct {
+    case_sensitive: bool = false,
+    /// Match the query only between word boundaries (a regexp MuPDF searches with)
+    whole_words: bool = false,
+    /// "cafe" finds "café"
+    ignore_accents: bool = false,
+    /// The query is a regular expression
+    regex: bool = false,
+
+    pub fn usesRegex(self: SearchOptions) bool {
+        return self.regex or self.whole_words;
+    }
+
+    fn flags(self: SearchOptions) c_int {
+        var f: c_int = 0;
+        if (!self.case_sensitive) f |= mc.TPZ_SEARCH_IGNORE_CASE;
+        if (self.ignore_accents) f |= mc.TPZ_SEARCH_IGNORE_DIACRITICS;
+        if (self.usesRegex()) f |= mc.TPZ_SEARCH_REGEXP;
+        return f;
+    }
+
+    /// The needle MuPDF searches for `query`: the query itself, or a regexp built from it
+    pub fn needle(self: SearchOptions, allocator: Allocator, query: []const u8) ![:0]u8 {
+        if (!self.whole_words) return allocator.dupeSentinel(u8, query, 0);
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
+        try out.appendSlice(allocator, "\\b(?:");
+        for (query) |ch| {
+            if (!self.regex and std.mem.indexOfScalar(u8, "\\^$.|?*+()[]{}", ch) != null) {
+                try out.append(allocator, '\\');
+            }
+            try out.append(allocator, ch);
+        }
+        try out.appendSlice(allocator, ")\\b");
+        return out.toOwnedSliceSentinel(allocator, 0);
+    }
+};
+
+pub const SearchMatch = struct {
+    page_index: usize,
+    rect: SelectionRect,
+    /// The text of the match's line, owned by whoever holds the match (see `Search`)
+    context: ?[:0]u8 = null,
+    /// Byte range of the match within `context`
+    match_start: usize = 0,
+    match_len: usize = 0,
+};
+
+comptime {
+    if (@sizeOf(SelectionRect) != @sizeOf(mc.TpzRect)) @compileError("SelectionRect layout mismatch");
+    if (@sizeOf(layout.PointPt) != @sizeOf(mc.TpzPoint)) @compileError("PointPt layout mismatch");
+}
+
+pub const AnnotType = enum {
+    other,
+    highlight,
+    free_text,
+    ink,
+    widget,
+};
+
+pub const WidgetType = enum {
+    none,
+    text,
+    checkbox,
+    radiobutton,
+    other,
+};
+
+pub const PageAnnot = struct {
+    obj_num: i32,
+    annot_type: AnnotType,
+    widget_type: WidgetType,
+    is_readonly: bool,
+    rect: SelectionRect,
+    color: [3]f32,
+    font_size: f32,
+    font_name: [16]u8 = @splat(0),
+    /// Stroke width of an Ink annotation, in points
+    border_width: f32 = 0.0,
+    contents: ?[:0]u8,
+
+    /// FreeText and Ink annotations can be dragged to a new position in Select mode.
+    pub fn isMovable(self: PageAnnot) bool {
+        return self.annot_type == .free_text or self.annot_type == .ink;
+    }
+};
+
+/// Physical-pixel tile clip rectangle for `Document.renderPage`.
+pub const Clip = mc.TpzIRect;
+
+pub fn freePageAnnots(allocator: Allocator, annots: []PageAnnot) void {
+    for (annots) |a| {
+        if (a.contents) |s| allocator.free(s);
+    }
+    if (annots.len > 0) allocator.free(annots);
+}
+
+const DisplayListEntry = struct {
+    page_index: usize,
+    dl: *mc.TpzDisplayList,
+    last_used: u64,
+};
+
+allocator: Allocator,
+io: Io,
+root_ctx: *mc.TpzContext,
+doc: *mc.TpzDoc,
+page_sizes: []layout.PageSizePt,
+outline: ?[]OutlineItem = null,
+/// Each page's label, looked up once on first use (main thread); null when the PDF has
+/// none. Drawing them shouldn't wait on the document lock the render workers hold.
+page_labels: ?[]?[:0]u8 = null,
+page_labels_loaded: bool = false,
+/// Each page's image bounds once looked up, for telling cheaply what is under the pointer
+image_rects: ?[]?[]SelectionRect = null,
+page_links: []?[]PageLink,
+/// Per-page annotation cache (GTK main thread only); dropped by invalidatePage/invalidateAllPages.
+page_annots: []?[]PageAnnot,
+is_pdf: bool,
+
+dl_mutex: Io.Mutex = .init,
+dl_cache: std.ArrayList(DisplayListEntry) = .empty,
+dl_tick: u64 = 0,
+/// Pages whose display list a worker is currently building (guarded by dl_mutex)
+dl_building: std.ArrayList(usize) = .empty,
+/// Signalled when a build finishes, waking workers waiting on the same page
+dl_built: Io.Condition = .init,
+/// Bumped by every invalidation, so a build that started before one is not cached
+dl_epoch: u64 = 0,
+/// Annotation left out of rendering while it is edited in place (guarded by dl_mutex)
+hidden_annot: ?AnnotRef = null,
+/// The modification date was set by hand since the last save: saving keeps it
+mod_date_set: bool = false,
+
+pub const AnnotRef = struct { page_index: usize, obj_num: i32 };
+
+pub const OpenError = error{
+    ContextInitFailed,
+    NeedsPassword,
+    OpenFailed,
+    PageSizeFailed,
+    OutOfMemory,
+};
+
+pub fn open(
+    allocator: Allocator,
+    io: Io,
+    path_z: [:0]const u8,
+    password_z: ?[:0]const u8,
+    err_buf: []u8,
+) OpenError!*Document {
+    const root_ctx = mc.tpz_context_new(256 * 1024 * 1024) orelse return error.ContextInitFailed;
+    errdefer mc.tpz_context_free(root_ctx);
+
+    var needs_pw: c_int = 0;
+    const c_doc = mc.tpz_doc_open(
+        root_ctx,
+        path_z.ptr,
+        if (password_z) |pw| pw.ptr else null,
+        &needs_pw,
+        errBufPtr(err_buf),
+        err_buf.len,
+    ) orelse {
+        if (needs_pw != 0) return error.NeedsPassword;
+        return error.OpenFailed;
+    };
+    errdefer mc.tpz_doc_close(root_ctx, c_doc);
+
+    const count_i = mc.tpz_doc_page_count(c_doc);
+    const count: usize = if (count_i > 0) @intCast(count_i) else 0;
+
+    const widths = try allocator.alloc(f32, count);
+    defer allocator.free(widths);
+    const heights = try allocator.alloc(f32, count);
+    defer allocator.free(heights);
+
+    if (count > 0) {
+        const rc = mc.tpz_doc_load_page_sizes(
+            root_ctx,
+            c_doc,
+            widths.ptr,
+            heights.ptr,
+            count_i,
+            errBufPtr(err_buf),
+            err_buf.len,
+        );
+        if (rc != 0) return error.PageSizeFailed;
+    }
+
+    const page_sizes = try allocator.alloc(layout.PageSizePt, count);
+    errdefer allocator.free(page_sizes);
+    for (0..count) |i| {
+        page_sizes[i] = .{ .width = widths[i], .height = heights[i] };
+    }
+
+    const page_links = try allocator.alloc(?[]PageLink, count);
+    errdefer allocator.free(page_links);
+    @memset(page_links, null);
+
+    const page_annots = try allocator.alloc(?[]PageAnnot, count);
+    errdefer allocator.free(page_annots);
+    @memset(page_annots, null);
+
+    const self = try allocator.create(Document);
+    self.* = .{
+        .allocator = allocator,
+        .io = io,
+        .root_ctx = root_ctx,
+        .doc = c_doc,
+        .page_sizes = page_sizes,
+        .page_links = page_links,
+        .page_annots = page_annots,
+        .is_pdf = mc.tpz_doc_is_pdf(root_ctx, c_doc) != 0,
+    };
+    return self;
+}
+
+pub fn deinit(self: *Document) void {
+    if (self.image_rects) |pages| {
+        for (pages) |p| if (p) |rects| self.allocator.free(rects);
+        self.allocator.free(pages);
+    }
+    if (self.page_labels) |labels| {
+        for (labels) |l| if (l) |s| self.allocator.free(s);
+        self.allocator.free(labels);
+    }
+    if (self.outline) |items| {
+        for (items) |it| self.allocator.free(it.title);
+        self.allocator.free(items);
+    }
+    for (self.page_links) |maybe_links| {
+        if (maybe_links) |links| {
+            for (links) |lnk| {
+                switch (lnk.target) {
+                    .external => |uri| self.allocator.free(uri),
+                    .internal => {},
+                }
+            }
+            self.allocator.free(links);
+        }
+    }
+    self.allocator.free(self.page_links);
+    for (self.page_annots) |cached| {
+        if (cached) |annots| freePageAnnots(self.allocator, annots);
+    }
+    self.allocator.free(self.page_annots);
+    for (self.dl_cache.items) |entry| {
+        mc.tpz_display_list_drop(self.root_ctx, entry.dl);
+    }
+    self.dl_cache.deinit(self.allocator);
+    self.dl_building.deinit(self.allocator);
+    self.allocator.free(self.page_sizes);
+    mc.tpz_doc_close(self.root_ctx, self.doc);
+    mc.tpz_context_free(self.root_ctx);
+    self.allocator.destroy(self);
+}
+
+/// The document's own title from its metadata, trimmed, or null if it has none
+pub fn title(self: *Document, buf: []u8) ?[]const u8 {
+    return self.metadata("info:Title", buf);
+}
+
+/// Set metadata `key` ("info:Author"…) to `value`, a change to save like any other
+pub fn setMetadata(self: *Document, key: [*:0]const u8, value: [:0]const u8) !void {
+    if (mc.tpz_doc_set_metadata(self.root_ctx, self.doc, key, value.ptr) != 0) return error.MetadataFailed;
+    if (std.mem.eql(u8, std.mem.span(key), "info:ModDate")) self.mod_date_set = true;
+}
+
+/// MuPDF metadata `key` ("format", "encryption", "info:Author"…), trimmed, or null
+pub fn metadata(self: *Document, key: [*:0]const u8, buf: []u8) ?[]const u8 {
+    if (mc.tpz_doc_metadata(self.root_ctx, self.doc, key, buf.ptr, buf.len) == 0) return null;
+    const t = std.mem.trim(u8, std.mem.sliceTo(buf, 0), " \t\r\n");
+    return if (t.len > 0) t else null;
+}
+
+fn loadPageLabels(self: *Document) void {
+    if (self.page_labels_loaded) return;
+    self.page_labels_loaded = true;
+    const labels = self.allocator.alloc(?[:0]u8, self.pageCount()) catch return;
+    var buf: [64]u8 = undefined;
+    for (labels, 0..) |*l, i| {
+        if (mc.tpz_doc_page_label(self.root_ctx, self.doc, @intCast(i), &buf, buf.len) == 0) {
+            l.* = null;
+            continue;
+        }
+        // Store only labels that differ from the page number
+        const label = std.mem.sliceTo(&buf, 0);
+        var num_buf: [24]u8 = undefined;
+        const num = std.fmt.bufPrint(&num_buf, "{d}", .{i + 1}) catch "";
+        l.* = if (std.mem.eql(u8, label, num)) null else self.allocator.dupeSentinel(u8, label, 0) catch null;
+    }
+    for (labels) |l| if (l != null) {
+        self.page_labels = labels;
+        return;
+    };
+    self.allocator.free(labels);
+}
+
+/// Page `index`'s label, such as "iv" or "A-3", or null when the PDF has no labels or
+/// the label is just the page number
+pub fn pageLabel(self: *Document, index: usize) ?[:0]const u8 {
+    self.loadPageLabels();
+    const labels = self.page_labels orelse return null;
+    return if (index < labels.len) labels[index] else null;
+}
+
+/// Whether some page has a label other than its number
+pub fn hasPageLabels(self: *Document) bool {
+    self.loadPageLabels();
+    return self.page_labels != null;
+}
+
+/// The first page labelled `label`, or null if none is. Pages whose label is their
+/// number match it too.
+pub fn findPageLabel(self: *Document, label: []const u8) ?usize {
+    self.loadPageLabels();
+    const labels = self.page_labels orelse return null;
+    var num_buf: [24]u8 = undefined;
+    for (labels, 0..) |l, i| {
+        const name = l orelse (std.fmt.bufPrint(&num_buf, "{d}", .{i + 1}) catch continue);
+        if (std.mem.eql(u8, name, label)) return i;
+    }
+    return null;
+}
+
+/// Load and cache the document's Table of Contents (main thread).
+pub fn getOutline(self: *Document) []const OutlineItem {
+    if (self.outline) |cached| return cached;
+
+    var c_list: mc.TpzOutlineList = .{};
+    if (mc.tpz_doc_load_outline(self.root_ctx, self.doc, &c_list) != 0) {
+        self.outline = &.{};
+        return &.{};
+    }
+    defer mc.tpz_outline_free(&c_list);
+
+    if (c_list.count == 0 or c_list.items == null) {
+        self.outline = &.{};
+        return &.{};
+    }
+
+    var items: std.ArrayList(OutlineItem) = .empty;
+    items.ensureTotalCapacity(self.allocator, c_list.count) catch {};
+    for (0..c_list.count) |i| {
+        const raw = c_list.items[i];
+        const src = if (raw.title != null) std.mem.span(raw.title) else "";
+        const dup = self.allocator.dupeSentinel(u8, src, 0) catch continue;
+        items.append(self.allocator, .{
+            .title = dup,
+            .page = if (raw.page >= 0) @intCast(raw.page) else null,
+            .y_pt = raw.y_pt,
+            .depth = if (raw.depth >= 0) @intCast(raw.depth) else 0,
+        }) catch {
+            self.allocator.free(dup);
+        };
+    }
+
+    self.outline = items.toOwnedSlice(self.allocator) catch &.{};
+    return self.outline.?;
+}
+
+/// Lazily load and cache interactive links for `page_index` (main thread).
+pub fn getPageLinks(self: *Document, page_index: usize) []const PageLink {
+    if (page_index >= self.page_links.len) return &.{};
+    if (self.page_links[page_index]) |cached| return cached;
+
+    var c_list: mc.TpzLinkList = .{};
+    if (mc.tpz_doc_load_page_links(self.root_ctx, self.doc, @intCast(page_index), &c_list) != 0) {
+        self.page_links[page_index] = &.{};
+        return &.{};
+    }
+    defer mc.tpz_links_free(&c_list);
+
+    if (c_list.count == 0 or c_list.items == null) {
+        self.page_links[page_index] = &.{};
+        return &.{};
+    }
+
+    var links: std.ArrayList(PageLink) = .empty;
+    links.ensureTotalCapacity(self.allocator, c_list.count) catch {};
+    for (0..c_list.count) |i| {
+        const raw = c_list.items[i];
+        if (raw.is_external != 0) {
+            if (raw.uri == null) continue;
+            const dup = self.allocator.dupeSentinel(u8, std.mem.span(raw.uri), 0) catch continue;
+            links.append(self.allocator, .{
+                .rect = .{ .x0 = raw.x0, .y0 = raw.y0, .x1 = raw.x1, .y1 = raw.y1 },
+                .target = .{ .external = dup },
+            }) catch {
+                self.allocator.free(dup);
+            };
+        } else if (raw.target_page >= 0) {
+            links.append(self.allocator, .{
+                .rect = .{ .x0 = raw.x0, .y0 = raw.y0, .x1 = raw.x1, .y1 = raw.y1 },
+                .target = .{ .internal = .{
+                    .page = @intCast(raw.target_page),
+                    .y_pt = raw.target_y_pt,
+                } },
+            }) catch {};
+        }
+    }
+
+    const owned = links.toOwnedSlice(self.allocator) catch {
+        links.deinit(self.allocator);
+        return &.{};
+    };
+    self.page_links[page_index] = owned;
+    return owned;
+}
+
+/// Search `page_index` for `needle_z` (case-insensitive via MuPDF), appending hits to `out`.
+/// Whether `needle_z` can be searched for with `options` (a regexp may not compile)
+pub fn searchNeedleValid(self: *Document, needle_z: [:0]const u8, options: SearchOptions) bool {
+    return mc.tpz_search_needle_valid(self.root_ctx, needle_z.ptr, options.flags()) != 0;
+}
+
+pub fn searchPage(
+    self: *Document,
+    allocator: Allocator,
+    page_index: usize,
+    needle_z: [:0]const u8,
+    options: SearchOptions,
+    out: *std.ArrayList(SearchMatch),
+) !void {
+    if (needle_z.len == 0) return;
+    var hits: mc.TpzSearchHitList = .{};
+    if (mc.tpz_doc_search_page_hits(self.root_ctx, self.doc, @intCast(page_index), needle_z.ptr, options.flags(), &hits) != 0) {
+        return error.SearchFailed;
+    }
+    defer mc.tpz_search_hits_free(&hits);
+
+    if (hits.count == 0 or hits.items == null) return;
+    try out.ensureUnusedCapacity(allocator, hits.count);
+    for (hits.items[0..hits.count]) |h| {
+        // The context is optional: a match keeps its place without one
+        const context: ?[:0]u8 = if (h.context) |ctx| allocator.dupeSentinel(u8, std.mem.span(ctx), 0) catch null else null;
+        out.appendAssumeCapacity(.{
+            .page_index = page_index,
+            .rect = rectFromC(h.rect),
+            .context = context,
+            .match_start = @intCast(@max(h.match_start, 0)),
+            .match_len = @intCast(@max(h.match_len, 0)),
+        });
+    }
+}
+
+/// Whether an image of `page_index` holds (x_pt, y_pt)
+pub fn imageAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) bool {
+    for (self.pageImageRects(page_index)) |r| {
+        if (x_pt >= r.x0 and x_pt <= r.x1 and y_pt >= r.y0 and y_pt <= r.y1) return true;
+    }
+    return false;
+}
+
+/// The bounds of the images of `page_index`, looked up once
+fn pageImageRects(self: *Document, page_index: usize) []const SelectionRect {
+    if (page_index >= self.pageCount()) return &.{};
+    const pages = self.image_rects orelse blk: {
+        const pages = self.allocator.alloc(?[]SelectionRect, self.pageCount()) catch return &.{};
+        @memset(pages, null);
+        self.image_rects = pages;
+        break :blk pages;
+    };
+    if (pages[page_index]) |rects| return rects;
+    var c_rects: mc.TpzRectList = .{};
+    if (mc.tpz_doc_page_image_rects(self.root_ctx, self.doc, @intCast(page_index), &c_rects) != 0) return &.{};
+    defer mc.tpz_rects_free(&c_rects);
+    const items: [*]const SelectionRect = if (c_rects.items) |p| @ptrCast(p) else undefined;
+    const rects = self.allocator.dupe(SelectionRect, if (c_rects.count == 0) &.{} else items[0..c_rects.count]) catch return &.{};
+    pages[page_index] = rects;
+    return rects;
+}
+
+/// The topmost image at (x_pt, y_pt) on `page_index`: an embedded JPEG byte for byte,
+/// anything else as a PNG at its full resolution. The caller frees `bytes` with
+/// `freeBytes`.
+pub fn extractImage(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) !ExtractedImage {
+    var data: [*c]u8 = null;
+    var len: usize = 0;
+    var format: c_int = 0;
+    if (mc.tpz_doc_extract_image(self.root_ctx, self.doc, @intCast(page_index), x_pt, y_pt, &data, &len, &format) != 0 or data == null) {
+        return error.NoImage;
+    }
+    return .{ .bytes = data[0..len], .format = if (format == mc.TPZ_IMAGE_JPEG) .jpeg else .png };
+}
+
+/// The fonts the document uses (empty if not a PDF); free with `FontList.deinit`
+pub fn fonts(self: *Document) !FontList {
+    var list: mc.TpzFontList = .{ .items = null, .count = 0 };
+    if (mc.tpz_doc_list_fonts(self.root_ctx, self.doc, &list) != 0) return error.FontsFailed;
+    return .{ .list = list };
+}
+
+/// Whether the PDF is linearized ("optimized" for the web)
+pub fn isLinearized(self: *Document) bool {
+    return mc.tpz_doc_is_linearized(self.root_ctx, self.doc) != 0;
+}
+
+/// Whether the PDF holds JavaScript, which this viewer never runs
+pub fn hasJavaScript(self: *Document) bool {
+    return mc.tpz_doc_has_javascript(self.root_ctx, self.doc) != 0;
+}
+
+pub fn freeBytes(bytes: []u8) void {
+    mc.tpz_bytes_free(bytes.ptr);
+}
+
+/// Whether (x_pt, y_pt) on `page_index` lies on a line of text, which a drag would select
+pub fn textAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) bool {
+    return mc.tpz_doc_text_at(self.root_ctx, self.doc, @intCast(page_index), x_pt, y_pt) != 0;
+}
+
+/// Compute highlight rectangles for a text selection on `page_index` (in PDF points).
+/// Caller owns the returned slice and must free it with `allocator.free`.
+pub fn highlightSelection(
+    self: *Document,
+    allocator: Allocator,
+    page_index: usize,
+    ax: f32,
+    ay: f32,
+    bx: f32,
+    by: f32,
+) ![]SelectionRect {
+    var c_rects: mc.TpzRectList = .{};
+    if (mc.tpz_doc_highlight_selection(
+        self.root_ctx,
+        self.doc,
+        @intCast(page_index),
+        ax,
+        ay,
+        bx,
+        by,
+        &c_rects,
+    ) != 0) {
+        return &.{};
+    }
+    defer mc.tpz_rects_free(&c_rects);
+
+    if (c_rects.count == 0 or c_rects.items == null) return &.{};
+    const items: [*]const SelectionRect = @ptrCast(c_rects.items);
+    return allocator.dupe(SelectionRect, items[0..c_rects.count]);
+}
+
+/// Extract UTF-8 text for a selection on `page_index` (in PDF points).
+/// Caller owns the returned sentinel-terminated string and must free it with `allocator.free`.
+pub fn copySelection(
+    self: *Document,
+    allocator: Allocator,
+    page_index: usize,
+    ax: f32,
+    ay: f32,
+    bx: f32,
+    by: f32,
+) !?[:0]u8 {
+    const raw = mc.tpz_doc_copy_selection(
+        self.root_ctx,
+        self.doc,
+        @intCast(page_index),
+        ax,
+        ay,
+        bx,
+        by,
+    ) orelse return null;
+    defer mc.tpz_string_free(raw);
+
+    const slice = std.mem.span(raw);
+    if (slice.len == 0) return null;
+    return try allocator.dupeSentinel(u8, slice, 0);
+}
+
+pub fn pageCount(self: *const Document) usize {
+    return self.page_sizes.len;
+}
+
+pub fn isPdf(self: *const Document) bool {
+    return self.is_pdf;
+}
+
+pub fn hasUnsavedChanges(self: *Document) bool {
+    return mc.tpz_doc_has_unsaved_changes(self.root_ctx, self.doc) != 0;
+}
+
+pub fn canSaveIncrementally(self: *Document) bool {
+    return mc.tpz_doc_can_save_incrementally(self.root_ctx, self.doc) != 0;
+}
+
+fn dropCachedAnnots(self: *Document, page_index: usize) void {
+    if (self.page_annots[page_index]) |annots| freePageAnnots(self.allocator, annots);
+    self.page_annots[page_index] = null;
+}
+
+/// Evict the cached display list and annotations for `page_index` so subsequent
+/// renders and lookups pick up modified annotations.
+pub fn invalidatePage(self: *Document, page_index: usize) void {
+    self.dropCachedAnnots(page_index);
+
+    self.dl_mutex.lockUncancelable(self.io);
+    defer self.dl_mutex.unlock(self.io);
+    self.dl_epoch += 1;
+
+    for (self.dl_cache.items, 0..) |entry, i| {
+        if (entry.page_index == page_index) {
+            const removed = self.dl_cache.swapRemove(i);
+            mc.tpz_display_list_drop(self.root_ctx, removed.dl);
+            break;
+        }
+    }
+}
+
+/// Leave `annot` (or nothing, if null) out of rendering. Re-render the affected pages
+/// afterwards.
+pub fn setHiddenAnnot(self: *Document, annot: ?AnnotRef) void {
+    const old = blk: {
+        self.dl_mutex.lockUncancelable(self.io);
+        defer self.dl_mutex.unlock(self.io);
+        const old = self.hidden_annot;
+        self.hidden_annot = annot;
+        break :blk old;
+    };
+    if (old) |o| self.invalidatePage(o.page_index);
+    if (annot) |a| self.invalidatePage(a.page_index);
+}
+
+/// Evict all cached display lists (e.g. after document-level undo/redo).
+fn invalidateAllPages(self: *Document) void {
+    for (0..self.page_annots.len) |i| self.dropCachedAnnots(i);
+
+    self.dl_mutex.lockUncancelable(self.io);
+    defer self.dl_mutex.unlock(self.io);
+    self.dl_epoch += 1;
+
+    for (self.dl_cache.items) |entry| {
+        mc.tpz_display_list_drop(self.root_ctx, entry.dl);
+    }
+    self.dl_cache.clearRetainingCapacity();
+}
+
+pub fn canUndo(self: *Document) bool {
+    return self.undoState().current > 0;
+}
+
+pub fn canRedo(self: *Document) bool {
+    const st = self.undoState();
+    return st.current < st.steps;
+}
+
+/// Where the undo history stands: `current` steps applied out of `steps`.
+pub const UndoState = struct { current: c_int, steps: c_int };
+
+pub fn undoState(self: *Document) UndoState {
+    var st: UndoState = .{ .current = 0, .steps = 0 };
+    mc.tpz_doc_undo_state(self.root_ctx, self.doc, &st.current, &st.steps);
+    return st;
+}
+
+pub fn undo(self: *Document, err_buf: []u8) !void {
+    const rc = mc.tpz_doc_undo(self.root_ctx, self.doc, errBufPtr(err_buf), err_buf.len);
+    if (rc != 0) return error.UndoFailed;
+    self.invalidateAllPages();
+}
+
+pub fn redo(self: *Document, err_buf: []u8) !void {
+    const rc = mc.tpz_doc_redo(self.root_ctx, self.doc, errBufPtr(err_buf), err_buf.len);
+    if (rc != 0) return error.RedoFailed;
+    self.invalidateAllPages();
+}
+
+/// Annotations and AcroForm widgets on `page_index`, cached until the page is next
+/// modified. The slice (and each `contents`) is owned by the document and stays
+/// valid until then. GTK main thread only.
+pub fn getPageAnnots(self: *Document, page_index: usize) []const PageAnnot {
+    if (page_index >= self.page_annots.len) return &.{};
+    if (self.page_annots[page_index]) |cached| return cached;
+    const annots = self.listPageAnnots(self.allocator, page_index) catch return &.{};
+    self.page_annots[page_index] = annots;
+    return annots;
+}
+
+/// Enumerate annotations and AcroForm widgets on `page_index` (uncached).
+/// Caller owns the returned slice and must free it with `freePageAnnots`.
+pub fn listPageAnnots(self: *Document, allocator: Allocator, page_index: usize) ![]PageAnnot {
+    var c_list: mc.TpzAnnotList = .{};
+    if (mc.tpz_doc_list_page_annots(self.root_ctx, self.doc, @intCast(page_index), &c_list) != 0) {
+        return &.{};
+    }
+    defer mc.tpz_annots_free(&c_list);
+
+    if (c_list.count == 0 or c_list.items == null) return &.{};
+
+    var items: std.ArrayList(PageAnnot) = .empty;
+    errdefer {
+        for (items.items) |it| {
+            if (it.contents) |s| allocator.free(s);
+        }
+        items.deinit(allocator);
+    }
+
+    for (0..c_list.count) |i| {
+        const raw = c_list.items[i];
+        const atype: AnnotType = switch (raw.type) {
+            mc.TPZ_ANNOT_HIGHLIGHT => .highlight,
+            mc.TPZ_ANNOT_FREE_TEXT => .free_text,
+            mc.TPZ_ANNOT_INK => .ink,
+            mc.TPZ_ANNOT_WIDGET => .widget,
+            else => .other,
+        };
+        const wtype: WidgetType = switch (raw.widget_type) {
+            mc.TPZ_WIDGET_TEXT => .text,
+            mc.TPZ_WIDGET_CHECKBOX => .checkbox,
+            mc.TPZ_WIDGET_RADIOBUTTON => .radiobutton,
+            mc.TPZ_WIDGET_OTHER => .other,
+            else => .none,
+        };
+        const contents: ?[:0]u8 = if (raw.contents != null)
+            try allocator.dupeSentinel(u8, std.mem.span(raw.contents), 0)
+        else
+            null;
+        try items.append(allocator, .{
+            .obj_num = raw.obj_num,
+            .annot_type = atype,
+            .widget_type = wtype,
+            .is_readonly = raw.is_readonly != 0,
+            .rect = rectFromC(raw.rect),
+            .color = raw.color,
+            .font_size = raw.font_size,
+            .font_name = @bitCast(raw.font_name),
+            .border_width = raw.border_width,
+            .contents = contents,
+        });
+    }
+    return items.toOwnedSlice(allocator);
+}
+
+pub fn addHighlight(
+    self: *Document,
+    page_index: usize,
+    rects: []const SelectionRect,
+    rgb: [3]f32,
+    opacity: f32,
+    err_buf: []u8,
+) !i32 {
+    if (rects.len == 0) return error.InvalidArgument;
+    var obj_num: c_int = 0;
+    const rc = mc.tpz_doc_add_highlight(
+        self.root_ctx,
+        self.doc,
+        @intCast(page_index),
+        @ptrCast(rects.ptr),
+        rects.len,
+        &rgb,
+        opacity,
+        &obj_num,
+        errBufPtr(err_buf),
+        err_buf.len,
+    );
+    if (rc != 0) return error.AnnotFailed;
+    self.invalidatePage(page_index);
+    return obj_num;
+}
+
+pub fn addFreeText(
+    self: *Document,
+    page_index: usize,
+    rect: SelectionRect,
+    text_z: [:0]const u8,
+    font_name_z: [:0]const u8,
+    font_size: f32,
+    rgb: [3]f32,
+    err_buf: []u8,
+) !i32 {
+    var obj_num: c_int = 0;
+    const rc = mc.tpz_doc_add_freetext(
+        self.root_ctx,
+        self.doc,
+        @intCast(page_index),
+        rectToC(rect),
+        text_z.ptr,
+        font_name_z.ptr,
+        font_size,
+        &rgb,
+        &obj_num,
+        errBufPtr(err_buf),
+        err_buf.len,
+    );
+    if (rc != 0) return error.AnnotFailed;
+    self.invalidatePage(page_index);
+    return obj_num;
+}
+
+pub fn updateFreeText(
+    self: *Document,
+    page_index: usize,
+    obj_num: i32,
+    rect: SelectionRect,
+    text_z: [:0]const u8,
+    font_name_z: [:0]const u8,
+    font_size: f32,
+    rgb: [3]f32,
+    merge: bool,
+    err_buf: []u8,
+) !void {
+    const rc = mc.tpz_doc_update_freetext(
+        self.root_ctx,
+        self.doc,
+        @intCast(page_index),
+        obj_num,
+        rectToC(rect),
+        text_z.ptr,
+        font_name_z.ptr,
+        font_size,
+        &rgb,
+        @intFromBool(merge),
+        errBufPtr(err_buf),
+        err_buf.len,
+    );
+    if (rc != 0) return error.AnnotFailed;
+    self.invalidatePage(page_index);
+}
+
+pub fn addInk(
+    self: *Document,
+    page_index: usize,
+    stroke_counts: []const c_int,
+    points: []const layout.PointPt,
+    stroke_width: f32,
+    rgb: [3]f32,
+    opacity: f32,
+    err_buf: []u8,
+) !i32 {
+    if (stroke_counts.len == 0 or points.len == 0) return error.InvalidArgument;
+    var obj_num: c_int = 0;
+    const rc = mc.tpz_doc_add_ink(
+        self.root_ctx,
+        self.doc,
+        @intCast(page_index),
+        stroke_counts.ptr,
+        @intCast(stroke_counts.len),
+        @ptrCast(points.ptr),
+        stroke_width,
+        &rgb,
+        opacity,
+        &obj_num,
+        errBufPtr(err_buf),
+        err_buf.len,
+    );
+    if (rc != 0) return error.AnnotFailed;
+    self.invalidatePage(page_index);
+    return obj_num;
+}
+
+/// Transform an annotation by `m` in page space: an Ink annotation's strokes point by
+/// point, their width multiplied by `border_scale`, or else the bounds of its rectangle.
+/// With `merge`, part of the last undo step.
+pub fn transformAnnot(
+    self: *Document,
+    page_index: usize,
+    obj_num: i32,
+    m: Matrix,
+    border_scale: f32,
+    merge: bool,
+    err_buf: []u8,
+) !void {
+    const coeffs = [6]f32{ m.a, m.b, m.c, m.d, m.e, m.f };
+    const rc = mc.tpz_doc_transform_annot(
+        self.root_ctx,
+        self.doc,
+        @intCast(page_index),
+        obj_num,
+        &coeffs,
+        border_scale,
+        @intFromBool(merge),
+        errBufPtr(err_buf),
+        err_buf.len,
+    );
+    if (rc != 0) return error.AnnotFailed;
+    self.invalidatePage(page_index);
+}
+
+/// Render annotation `obj_num` alone, as the page would draw it at `scale` and
+/// `rotation_deg`: premultiplied RGBA over transparency, covering its bounds.
+pub fn renderAnnot(self: *Document, page_index: usize, obj_num: i32, scale: f32, rotation_deg: i32, recolor_dark: bool) ?RenderedPixmap {
+    var pix: mc.TpzPixmap = .{};
+    if (mc.tpz_doc_render_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, scale, rotation_deg, &pix, null, 0) != 0) return null;
+    return .fromC(pix, recolor_dark, true);
+}
+
+/// Recolour a Highlight or Ink annotation and set an Ink annotation's stroke width;
+/// null keeps either as it is.
+pub fn setAnnotStyle(
+    self: *Document,
+    page_index: usize,
+    obj_num: i32,
+    rgb: ?[3]f32,
+    border_width: ?f32,
+    merge: bool,
+    err_buf: []u8,
+) !void {
+    const rc = mc.tpz_doc_set_annot_style(
+        self.root_ctx,
+        self.doc,
+        @intCast(page_index),
+        obj_num,
+        if (rgb) |*col| col else null,
+        border_width orelse 0.0,
+        @intFromBool(merge),
+        errBufPtr(err_buf),
+        err_buf.len,
+    );
+    if (rc != 0) return error.AnnotFailed;
+    self.invalidatePage(page_index);
+}
+
+pub fn deleteAnnot(
+    self: *Document,
+    page_index: usize,
+    obj_num: i32,
+    err_buf: []u8,
+) !void {
+    const rc = mc.tpz_doc_delete_annot(
+        self.root_ctx,
+        self.doc,
+        @intCast(page_index),
+        obj_num,
+        errBufPtr(err_buf),
+        err_buf.len,
+    );
+    if (rc != 0) return error.AnnotFailed;
+    self.invalidatePage(page_index);
+}
+
+pub fn toggleWidget(
+    self: *Document,
+    page_index: usize,
+    obj_num: i32,
+    err_buf: []u8,
+) !void {
+    const rc = mc.tpz_doc_toggle_widget(
+        self.root_ctx,
+        self.doc,
+        @intCast(page_index),
+        obj_num,
+        errBufPtr(err_buf),
+        err_buf.len,
+    );
+    if (rc != 0) return error.AnnotFailed;
+    self.invalidatePage(page_index);
+}
+
+pub fn setTextWidgetValue(
+    self: *Document,
+    page_index: usize,
+    obj_num: i32,
+    text_z: [:0]const u8,
+    err_buf: []u8,
+) !void {
+    const rc = mc.tpz_doc_set_text_widget_value(
+        self.root_ctx,
+        self.doc,
+        @intCast(page_index),
+        obj_num,
+        text_z.ptr,
+        errBufPtr(err_buf),
+        err_buf.len,
+    );
+    if (rc != 0) return error.AnnotFailed;
+    self.invalidatePage(page_index);
+}
+
+pub fn save(
+    self: *Document,
+    dest_path_z: [:0]const u8,
+    incremental: bool,
+    err_buf: []u8,
+) !void {
+    // Saving changes updates the modification date, unless it was set by hand
+    if (self.hasUnsavedChanges() and !self.mod_date_set) mc.tpz_doc_touch_mod_date(self.root_ctx, self.doc);
+    const rc = mc.tpz_doc_save(
+        self.root_ctx,
+        self.doc,
+        dest_path_z.ptr,
+        if (incremental) 1 else 0,
+        errBufPtr(err_buf),
+        err_buf.len,
+    );
+    if (rc != 0) return error.SaveFailed;
+    self.mod_date_set = false;
+}
+
+/// Create a per-thread cloned MuPDF context sharing the document's resource store.
+pub fn cloneContext(self: *Document) ?*mc.TpzContext {
+    return mc.tpz_context_clone(self.root_ctx);
+}
+
+pub fn freeContext(ctx: *mc.TpzContext) void {
+    mc.tpz_context_free(ctx);
+}
+
+/// Obtain a retained display list for `page_index` (thread-safe).
+/// Caller must call `tpz_display_list_drop(worker_ctx, dl)` when done.
+/// Concurrent requests for the same uncached page wait for a single build.
+pub fn acquireDisplayList(
+    self: *Document,
+    worker_ctx: *mc.TpzContext,
+    page_index: usize,
+) ?*mc.TpzDisplayList {
+    if (page_index >= self.page_sizes.len) return null;
+
+    // 1. Cache hit, or wait for another worker already building this page
+    self.dl_mutex.lockUncancelable(self.io);
+    while (true) {
+        if (self.findCachedDisplayList(page_index)) |entry| {
+            const kept = mc.tpz_display_list_keep(worker_ctx, entry.dl);
+            self.dl_mutex.unlock(self.io);
+            return kept;
+        }
+        if (std.mem.indexOfScalar(usize, self.dl_building.items, page_index) == null) break;
+        self.dl_built.waitUncancelable(self.io, &self.dl_mutex);
+    }
+    const claimed = if (self.dl_building.append(self.allocator, page_index)) true else |_| false;
+    const epoch = self.dl_epoch;
+    const hidden_obj: c_int = if (self.hidden_annot) |h| (if (h.page_index == page_index) h.obj_num else 0) else 0;
+    self.dl_mutex.unlock(self.io);
+
+    // 2. Build display list from document (mupdf_shim locks doc_mutex internally)
+    const created = mc.tpz_doc_new_display_list(worker_ctx, self.doc, @intCast(page_index), hidden_obj, null, 0);
+
+    // 3. Publish: cache one ref (unless the page was invalidated meanwhile) and wake waiters
+    self.dl_mutex.lockUncancelable(self.io);
+    defer self.dl_mutex.unlock(self.io);
+    if (claimed) {
+        if (std.mem.indexOfScalar(usize, self.dl_building.items, page_index)) |i| _ = self.dl_building.swapRemove(i);
+        self.dl_built.broadcast(self.io);
+    }
+    const dl = created orelse return null;
+    if (epoch == self.dl_epoch and self.findCachedDisplayList(page_index) == null) {
+        self.cacheDisplayList(worker_ctx, page_index, dl);
+    }
+    return dl;
+}
+
+/// Cached entry for `page_index`, marked as most recently used. Requires dl_mutex.
+fn findCachedDisplayList(self: *Document, page_index: usize) ?*DisplayListEntry {
+    for (self.dl_cache.items) |*entry| {
+        if (entry.page_index == page_index) {
+            self.dl_tick += 1;
+            entry.last_used = self.dl_tick;
+            return entry;
+        }
+    }
+    return null;
+}
+
+/// Insert a new reference to `dl` into the LRU, evicting the oldest entry if full. Requires dl_mutex.
+fn cacheDisplayList(self: *Document, worker_ctx: *mc.TpzContext, page_index: usize, dl: *mc.TpzDisplayList) void {
+    if (self.dl_cache.items.len >= MAX_CACHED_DISPLAY_LISTS) {
+        const oldest = std.sort.argMin(DisplayListEntry, self.dl_cache.items, {}, struct {
+            fn lessThan(_: void, a: DisplayListEntry, b: DisplayListEntry) bool {
+                return a.last_used < b.last_used;
+            }
+        }.lessThan).?;
+        mc.tpz_display_list_drop(worker_ctx, self.dl_cache.swapRemove(oldest).dl);
+    }
+
+    const cached_ref = mc.tpz_display_list_keep(worker_ctx, dl) orelse return;
+    self.dl_tick += 1;
+    self.dl_cache.append(self.allocator, .{
+        .page_index = page_index,
+        .dl = cached_ref,
+        .last_used = self.dl_tick,
+    }) catch mc.tpz_display_list_drop(worker_ctx, cached_ref);
+}
+
+/// Render a page to opaque BGRA bytes (Cairo RGB24 layout) for printing, without
+/// touching the shared display-list cache.
+pub fn renderPageForPrint(self: *Document, page_index: usize, scale: f32, rotation_deg: i32) ?RenderedPixmap {
+    var pix: mc.TpzPixmap = .{};
+    if (mc.tpz_doc_render_page_bgra(self.root_ctx, self.doc, @intCast(page_index), scale, rotation_deg, &pix, null, 0) != 0) return null;
+    return .fromC(pix, false, false);
+}
+
+/// Render a page (or, with `clip`, one physical-pixel tile of it) to an RGBA8888
+/// buffer using `worker_ctx` (thread-safe).
+pub fn renderPage(
+    self: *Document,
+    worker_ctx: *mc.TpzContext,
+    page_index: usize,
+    scale: f32,
+    rotation_deg: i32,
+    recolor_dark: bool,
+    clip: ?Clip,
+) ?RenderedPixmap {
+    const dl = self.acquireDisplayList(worker_ctx, page_index) orelse return null;
+    defer mc.tpz_display_list_drop(worker_ctx, dl);
+
+    var pix: mc.TpzPixmap = .{};
+    if (mc.tpz_render_display_list(worker_ctx, dl, scale, rotation_deg, if (clip) |*r| r else null, &pix, null, 0) != 0) return null;
+    return .fromC(pix, recolor_dark, false);
+}
+
+// ---------------- Headless Smoke Test ----------------
+
+test "mupdf_shim safely handles missing file without aborting" {
+    var err_buf: [256]u8 = @splat(0);
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const res = Document.open(std.testing.allocator, io, "/nonexistent/tpz_test_missing.pdf", null, &err_buf);
+    try std.testing.expectError(Document.OpenError.OpenFailed, res);
+    // Error message should be populated by fz_caught_message
+    const err_msg = std.mem.sliceTo(&err_buf, 0);
+    try std.testing.expect(err_msg.len > 0);
+}
+
+test "mupdf annotations create, update, move, delete, save and reload" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const src_path = "/tmp/trapezist_annot_test_src.pdf";
+    const dst_path = "/tmp/trapezist_annot_test_dst.pdf";
+
+    try writeBlankPdf(io, src_path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, dst_path) catch {};
+
+    {
+        const doc = try Document.open(alloc, io, src_path, null, &err_buf);
+        defer doc.deinit();
+
+        try std.testing.expect(doc.isPdf());
+        try std.testing.expect(!doc.hasUnsavedChanges());
+
+        // 1. Add FreeText
+        const ft_id = try doc.addFreeText(
+            0,
+            .{ .x0 = 72.0, .y0 = 100.0, .x1 = 260.0, .y1 = 130.0 },
+            "Hello Trapezist",
+            "TiRo",
+            14.0,
+            .{ 0.1, 0.1, 0.1 },
+            &err_buf,
+        );
+        try std.testing.expect(ft_id > 0);
+
+        // 2. Add Highlight
+        const hl_rects = [_]SelectionRect{.{ .x0 = 72.0, .y0 = 200.0, .x1 = 220.0, .y1 = 216.0 }};
+        const hl_id = try doc.addHighlight(0, &hl_rects, .{ 1.0, 0.92, 0.25 }, 0.45, &err_buf);
+        try std.testing.expect(hl_id > 0);
+
+        // 3. Add multi-stroke Ink signature
+        const counts = [_]c_int{ 3, 2 };
+        const pts = [_]layout.PointPt{
+            .{ .x = 100.0, .y = 300.0 },
+            .{ .x = 140.0, .y = 320.0 },
+            .{ .x = 180.0, .y = 305.0 },
+            .{ .x = 120.0, .y = 330.0 },
+            .{ .x = 160.0, .y = 330.0 },
+        };
+        const ink_id = try doc.addInk(0, &counts, &pts, 2.0, .{ 0.1, 0.17, 0.36 }, 1.0, &err_buf);
+        try std.testing.expect(ink_id > 0);
+        try std.testing.expect(doc.hasUnsavedChanges());
+
+        // List all 3 annotations
+        const annots = try doc.listPageAnnots(alloc, 0);
+        defer freePageAnnots(alloc, annots);
+        try std.testing.expectEqual(@as(usize, 3), annots.len);
+        // The cached view agrees, and is refreshed by edits and undo/redo
+        try std.testing.expectEqual(@as(usize, 3), doc.getPageAnnots(0).len);
+
+        // Update FreeText, move Ink, delete Highlight
+        try doc.updateFreeText(
+            0,
+            ft_id,
+            .{ .x0 = 72.0, .y0 = 100.0, .x1 = 280.0, .y1 = 130.0 },
+            "Updated Text",
+            "Cour",
+            14.0,
+            .{ 0.0, 0.0, 0.8 },
+            false,
+            &err_buf,
+        );
+        // A merged edit joins the previous undo step
+        const before_move = doc.undoState();
+        try doc.transformAnnot(0, ink_id, .translate(10.0, 5.0), 1.0, false, &err_buf);
+        try doc.transformAnnot(0, ink_id, .translate(10.0, 10.0), 1.0, true, &err_buf);
+        try doc.setAnnotStyle(0, ink_id, .{ 0.8, 0.1, 0.1 }, 3.0, true, &err_buf);
+        try std.testing.expectEqual(before_move.steps + 1, doc.undoState().steps);
+        // Scaling about a corner keeps that corner and scales the stroke width
+        const before_scale = for (doc.getPageAnnots(0)) |a| {
+            if (a.obj_num == ink_id) break a;
+        } else unreachable;
+        try doc.transformAnnot(0, ink_id, .scaleAbout(2.0, 2.0, before_scale.rect.x0, before_scale.rect.y0), 2.0, false, &err_buf);
+        // It renders alone, over transparency
+        const annot_pix = doc.renderAnnot(0, ink_id, 1.0, 0, false) orelse return error.TestUnexpectedResult;
+        defer annot_pix.deinit();
+        try std.testing.expect(annot_pix.width > 0 and annot_pix.height > 0);
+        try std.testing.expectEqual(@as(u8, 0), annot_pix.samples[3]);
+        for (doc.getPageAnnots(0)) |a| if (a.obj_num == ink_id) {
+            try std.testing.expectApproxEqAbs(@as(f32, 6.0), a.border_width, 0.01);
+            try std.testing.expect(a.rect.x1 - a.rect.x0 > 1.8 * (before_scale.rect.x1 - before_scale.rect.x0));
+        };
+        try doc.undo(&err_buf);
+        for (doc.getPageAnnots(0)) |a| if (a.obj_num == ink_id) {
+            try std.testing.expectApproxEqAbs(@as(f32, 3.0), a.border_width, 0.01);
+        };
+        try doc.deleteAnnot(0, hl_id, &err_buf);
+        try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
+
+        // Verify Undo / Redo restores deleted Highlight and re-applies deletion
+        try std.testing.expect(doc.canUndo());
+        try std.testing.expect(!doc.canRedo());
+        try doc.undo(&err_buf);
+        {
+            const after_undo = try doc.listPageAnnots(alloc, 0);
+            defer freePageAnnots(alloc, after_undo);
+            try std.testing.expectEqual(@as(usize, 3), after_undo.len);
+        }
+        try std.testing.expectEqual(@as(usize, 3), doc.getPageAnnots(0).len);
+        try std.testing.expect(doc.canRedo());
+        try doc.redo(&err_buf);
+        {
+            const after_redo = try doc.listPageAnnots(alloc, 0);
+            defer freePageAnnots(alloc, after_redo);
+            try std.testing.expectEqual(@as(usize, 2), after_redo.len);
+        }
+        try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
+
+        // Render page to verify MuPDF appearance streams rasterize cleanly
+        const pix = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null).?;
+        defer pix.deinit();
+        try std.testing.expect(pix.width > 0 and pix.height > 0);
+
+        // Verify high-zoom tiled rendering allocates only a 512x512 tile at 1200% scale
+        // and actually rasterizes non-white content (FreeText at x=72..280, y=100..130 -> 864..3360, 1200..1560)
+        const tile = doc.renderPage(doc.root_ctx, 0, 12.0, 0, false, .{ .x = 1024, .y = 1024, .w = 512, .h = 512 }).?;
+        defer tile.deinit();
+        try std.testing.expectEqual(@as(i32, 512), tile.width);
+        try std.testing.expectEqual(@as(i32, 512), tile.height);
+        var non_white_pixels: usize = 0;
+        var idx: usize = 0;
+        while (idx + 3 < tile.len) : (idx += 4) {
+            if (tile.samples[idx] < 250 or tile.samples[idx + 1] < 250 or tile.samples[idx + 2] < 250) {
+                non_white_pixels += 1;
+            }
+        }
+        try std.testing.expect(non_white_pixels > 100);
+
+        // Print rendering yields BGRA: the dark-blue FreeText (rgb 0,0,0.8) has blue in byte 0
+        const print_pix = doc.renderPageForPrint(0, 2.0, 0).?;
+        defer print_pix.deinit();
+        try std.testing.expectEqual(print_pix.width * 4, print_pix.stride);
+        var blue_pixels: usize = 0;
+        idx = 0;
+        while (idx + 3 < print_pix.len) : (idx += 4) {
+            if (print_pix.samples[idx] > 150 and print_pix.samples[idx + 2] < 80) blue_pixels += 1;
+        }
+        try std.testing.expect(blue_pixels > 20);
+
+        // Save to destination PDF
+        try doc.save(dst_path, false, &err_buf);
+    }
+
+    // Reopen saved PDF and verify persistence
+    {
+        const reloaded = try Document.open(alloc, io, dst_path, null, &err_buf);
+        defer reloaded.deinit();
+
+        const annots = try reloaded.listPageAnnots(alloc, 0);
+        defer freePageAnnots(alloc, annots);
+        try std.testing.expectEqual(@as(usize, 2), annots.len);
+
+        var found_ft = false;
+        var found_ink = false;
+        for (annots) |a| {
+            if (a.annot_type == .free_text) {
+                found_ft = true;
+                try std.testing.expect(a.contents != null);
+                try std.testing.expectEqualStrings("Updated Text", a.contents.?);
+            } else if (a.annot_type == .ink) {
+                found_ink = true;
+                // Ink vertices moved from x=100..180 by +20 -> 120..200, plus MuPDF's ~8pt stroke margin
+                try std.testing.expect(a.rect.x0 >= 110.0 and a.rect.x1 >= 200.0);
+            }
+        }
+        try std.testing.expect(found_ft);
+        try std.testing.expect(found_ink);
+    }
+}
+
+test "title and page labels come from the PDF, or are absent" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    // Three pages labelled i, ii, 1, and a title padded with spaces
+    const path = "/tmp/trapezist_labels_test.pdf";
+    try writePdfWithTrailer(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 2 << /S /D >>] >> >>",
+        "<< /Type /Pages /Kids [4 0 R 5 0 R 6 0 R] /Count 3 >>",
+        "<< /Title ( Labelled Pages ) >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+    }, "/Info 3 0 R");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        var buf: [64]u8 = undefined;
+        try std.testing.expectEqualStrings("Labelled Pages", doc.title(&buf).?);
+        try std.testing.expect(doc.hasPageLabels());
+        try std.testing.expectEqualStrings("i", doc.pageLabel(0).?);
+        try std.testing.expectEqualStrings("ii", doc.pageLabel(1).?);
+        try std.testing.expectEqualStrings("1", doc.pageLabel(2).?);
+        try std.testing.expectEqual(@as(?usize, 2), doc.findPageLabel("1"));
+        try std.testing.expectEqual(@as(?usize, 1), doc.findPageLabel("ii"));
+        try std.testing.expectEqual(@as(?usize, null), doc.findPageLabel("iii"));
+    }
+
+    // A PDF without either
+    const blank_path = "/tmp/trapezist_labels_test_blank.pdf";
+    try writeBlankPdf(io, blank_path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(io, blank_path) catch {};
+    {
+        const doc = try Document.open(alloc, io, blank_path, null, &err_buf);
+        defer doc.deinit();
+        var buf: [64]u8 = undefined;
+        try std.testing.expectEqual(@as(?[]const u8, null), doc.title(&buf));
+        try std.testing.expect(!doc.hasPageLabels());
+        try std.testing.expectEqual(@as(?[:0]const u8, null), doc.pageLabel(0));
+        try std.testing.expectEqual(@as(?usize, null), doc.findPageLabel("1"));
+    }
+}
+
+test "parsePdfDate reads full, partial and zoned dates" {
+    const full = parsePdfDate("D:20250520123456+02'00'").?;
+    try std.testing.expectEqual(PdfDate{ .year = 2025, .month = 5, .day = 20, .hour = 12, .minute = 34, .second = 56, .utc_offset_min = 120 }, full);
+    try std.testing.expectEqual(PdfDate{ .year = 1999, .month = 12 }, parsePdfDate("D:199912").?);
+    try std.testing.expectEqual(@as(?i16, 0), parsePdfDate("20000101000000Z").?.utc_offset_min);
+    try std.testing.expectEqual(@as(?i16, -330), parsePdfDate("D:20000101000000-05'30").?.utc_offset_min);
+    try std.testing.expect(parsePdfDate("yesterday") == null);
+    try std.testing.expect(parsePdfDate("D:20251301") == null);
+}
+
+test "formatPdfDate writes what parsePdfDate reads" {
+    var buf: [32]u8 = undefined;
+    const d: PdfDate = .{ .year = 2025, .month = 5, .day = 20, .hour = 9, .minute = 4, .second = 6, .utc_offset_min = -330 };
+    const text = try formatPdfDate(d, &buf);
+    try std.testing.expectEqualStrings("D:20250520090406-05'30'", text);
+    try std.testing.expectEqual(d, parsePdfDate(text).?);
+}
+
+test "paperName knows A4 and Letter either way round" {
+    try std.testing.expectEqualStrings("A4", paperName(595.28, 841.89).?);
+    try std.testing.expectEqualStrings("Letter", paperName(792, 612).?);
+    try std.testing.expect(paperName(500, 500) == null);
+}
+
+/// Write a one-page PDF drawing an image XObject (`dict` entries, `data` its stream) 200pt
+/// square, its corner 100pt from the page's top-left (test fixture)
+fn writeImagePdf(io: std.Io, path: []const u8, dict: []const u8, data: []const u8) !void {
+    const content = "q 200 0 0 200 100 492 cm /Im1 Do Q";
+    var obj_bufs: [2][1024]u8 = undefined;
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>",
+        try std.fmt.bufPrint(&obj_bufs[0], "<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        try std.fmt.bufPrint(&obj_bufs[1], "<< /Type /XObject /Subtype /Image {s} /Length {d} >> stream\n{s}\nendstream", .{ dict, data.len, data }),
+    });
+}
+
+/// A PDF of `objs`, numbered from 1; the first is the catalog
+fn writePdf(io: std.Io, path: []const u8, objs: []const []const u8) !void {
+    try writePdfWithTrailer(io, path, objs, "");
+}
+
+/// A PDF of blank Letter pages
+fn writeBlankPdf(io: std.Io, path: []const u8, comptime pages: usize) !void {
+    comptime var kids: []const u8 = "";
+    inline for (0..pages) |i| kids = kids ++ std.fmt.comptimePrint(" {d} 0 R", .{i + 3});
+    var objs: [pages + 2][]const u8 = undefined;
+    objs[0] = "<< /Type /Catalog /Pages 2 0 R >>";
+    objs[1] = std.fmt.comptimePrint("<< /Type /Pages /Kids [{s} ] /Count {d} >>", .{ kids, pages });
+    for (objs[2..]) |*o| o.* = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>";
+    try writePdf(io, path, &objs);
+}
+
+/// As `writePdf`, with `extra` entries in the trailer
+fn writePdfWithTrailer(io: std.Io, path: []const u8, objs: []const []const u8, extra: []const u8) !void {
+    var buf: [8192]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    var offsets: [32]usize = undefined;
+    try w.writeAll("%PDF-1.4\n");
+    for (objs, 1..) |o, i| {
+        offsets[i] = w.end;
+        try w.print("{d} 0 obj {s} endobj\n", .{ i, o });
+    }
+    const xref_at = w.end;
+    try w.print("xref\n0 {d}\n0000000000 65535 f \n", .{objs.len + 1});
+    for (1..objs.len + 1) |i| try w.print("{d:0>10} 00000 n \n", .{offsets[i]});
+    try w.print("trailer << /Size {d} /Root 1 0 R {s} >>\nstartxref\n{d}\n%%EOF\n", .{ objs.len + 1, extra, xref_at });
+
+    const file = try std.Io.Dir.createFileAbsolute(io, path, .{});
+    defer file.close(io);
+    try file.writeStreamingAll(io, w.buffered());
+}
+
+test "an image is found under a point, and extracted at its own size" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_image_test.pdf";
+    // A 2×2 RGB image as raw pixels
+    try writeImagePdf(io, path, "/Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8", "\xff\x00\x00\x00\xff\x00\x00\x00\xff\xff\xff\xff");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expect(doc.imageAt(0, 200, 200));
+    try std.testing.expect(!doc.imageAt(0, 50, 50));
+    try std.testing.expectError(error.NoImage, doc.extractImage(0, 50, 50));
+
+    // Raw pixels, so a PNG
+    const img = try doc.extractImage(0, 200, 200);
+    defer Document.freeBytes(img.bytes);
+    try std.testing.expectEqual(.png, img.format);
+    const png = img.bytes;
+    try std.testing.expectEqualStrings("\x89PNG", png[0..4]);
+    // IHDR's width and height: the image's own 2×2, not the 200pt it is drawn at
+    try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, png[16..20], .big));
+    try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, png[20..24], .big));
+}
+
+test "an embedded JPEG is extracted byte for byte" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    // A 2×2 red JPEG
+    const jpeg = "\xff\xd8\xff\xe0\x00\x10\x4a\x46\x49\x46\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xdb\x00\x43\x00\x10\x0b\x0c\x0e\x0c\x0a\x10\x0e\x0d\x0e\x12\x11\x10\x13\x18\x28\x1a\x18\x16\x16\x18\x31\x23\x25\x1d\x28\x3a\x33\x3d\x3c\x39\x33\x38\x37\x40\x48\x5c\x4e\x40\x44\x57\x45\x37\x38\x50\x6d\x51\x57\x5f\x62\x67\x68\x67\x3e\x4d\x71\x79\x70\x64\x78\x5c\x65\x67\x63\xff\xdb\x00\x43\x01\x11\x12\x12\x18\x15\x18\x2f\x1a\x1a\x2f\x63\x42\x38\x42\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\xff\xc0\x00\x11\x08\x00\x02\x00\x02\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01\xff\xc4\x00\x15\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x05\xff\xc4\x00\x14\x10\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xc4\x00\x15\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x05\x06\xff\xc4\x00\x14\x11\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xda\x00\x0c\x03\x01\x00\x02\x11\x03\x11\x00\x3f\x00\x8a\x00\xb5\xe3\xff\xd9";
+    const path = "/tmp/trapezist_jpeg_test.pdf";
+    try writeImagePdf(io, path, "/Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode", jpeg);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const img = try doc.extractImage(0, 200, 200);
+    defer Document.freeBytes(img.bytes);
+    try std.testing.expectEqual(.jpeg, img.format);
+    try std.testing.expectEqualSlices(u8, jpeg, img.bytes);
+}
+
+test "metadata can be set, even without an Info dictionary" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_metadata_test.pdf";
+    try writeImagePdf(io, path, "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", "\x80");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    var buf: [256]u8 = undefined;
+    try std.testing.expect(doc.metadata("info:Author", &buf) == null);
+    try doc.setMetadata("info:Author", "Adrià");
+    try doc.setMetadata("info:CreationDate", "D:20250520090406+02'00'");
+    try std.testing.expectEqualStrings("Adrià", doc.metadata("info:Author", &buf).?);
+    try std.testing.expectEqualStrings("D:20250520090406+02'00'", doc.metadata("info:CreationDate", &buf).?);
+    try std.testing.expect(doc.hasUnsavedChanges());
+}
+
+test "saving changes updates the modification date, unless it was set by hand" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    var buf: [256]u8 = undefined;
+
+    const path = "/tmp/trapezist_moddate_test.pdf";
+    try writeImagePdf(io, path, "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", "\x80");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const rect = [_]SelectionRect{.{ .x0 = 0, .y0 = 0, .x1 = 1, .y1 = 1 }};
+
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        // Nothing changed: the date is left alone
+        try doc.save(path, true, &err_buf);
+        try std.testing.expect(doc.metadata("info:ModDate", &buf) == null);
+        // An annotation saved: the date is now
+        _ = try doc.addHighlight(0, &rect, .{ 1, 1, 0 }, 0.5, &err_buf);
+        try doc.save(path, true, &err_buf);
+    }
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        const d = parsePdfDate(doc.metadata("info:ModDate", &buf).?).?;
+        try std.testing.expect(d.year >= 2026 and d.utc_offset_min != null);
+        // A date set by hand is kept, even with other changes
+        try doc.setMetadata("info:ModDate", "D:20200101000000+00'00'");
+        _ = try doc.addHighlight(0, &rect, .{ 1, 1, 0 }, 0.5, &err_buf);
+        try doc.save(path, true, &err_buf);
+    }
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expectEqualStrings("D:20200101000000+00'00'", doc.metadata("info:ModDate", &buf).?);
+}
+
+test "fonts are listed from pages and their forms, once each" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_fonts_test.pdf";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /Resources << /Font << /F1 5 0 R /F2 5 0 R /F3 9 0 R >> /XObject << /X1 6 0 R >> >> >>",
+        // Resources inherited from the page tree
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+        "<< /Length 0 >> stream\n\nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /Font << /F1 7 0 R >> >> /Length 0 >> stream\n\nendstream",
+        "<< /Type /Font /Subtype /TrueType /BaseFont /ABCDEF+Arial,Bold /Encoding << /Differences [32 /space] >> /FontDescriptor 8 0 R >>",
+        "<< /Type /FontDescriptor /FontName /ABCDEF+Arial,Bold /FontFile2 4 0 R >>",
+        "<< /Type /Font /Subtype /Type0 /BaseFont /Noto /Encoding /Identity-H /DescendantFonts [10 0 R] >>",
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Noto /FontDescriptor 11 0 R >>",
+        "<< /Type /FontDescriptor /FontName /Noto >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    var list = try doc.fonts();
+    defer list.deinit();
+    const found = list.items();
+    try std.testing.expectEqual(3, found.len);
+
+    try std.testing.expectEqualStrings("Helvetica", std.mem.sliceTo(&found[0].name, 0));
+    try std.testing.expectEqualStrings("Type 1", std.mem.sliceTo(&found[0].type, 0));
+    try std.testing.expectEqualStrings("WinAnsi", std.mem.sliceTo(&found[0].encoding, 0));
+    try std.testing.expect(found[0].embedded == 0 and found[0].standard != 0);
+
+    try std.testing.expectEqualStrings("Noto", std.mem.sliceTo(&found[1].name, 0));
+    try std.testing.expectEqualStrings("TrueType (CID)", std.mem.sliceTo(&found[1].type, 0));
+    try std.testing.expectEqualStrings("Identity-H", std.mem.sliceTo(&found[1].encoding, 0));
+    try std.testing.expect(found[1].embedded == 0 and found[1].standard == 0);
+
+    try std.testing.expectEqualStrings("Arial,Bold", std.mem.sliceTo(&found[2].name, 0));
+    try std.testing.expectEqualStrings("TrueType", std.mem.sliceTo(&found[2].type, 0));
+    try std.testing.expectEqualStrings("Custom", std.mem.sliceTo(&found[2].encoding, 0));
+    try std.testing.expect(found[2].embedded != 0 and found[2].subset != 0);
+}
+
+test "JavaScript is found in field actions" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_js_test.pdf";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        "<< /T (parent) /Kids [5 0 R] >>",
+        "<< /T (child) /AA << /K << /S /JavaScript /JS (event.rc = true;) >> >> >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expect(doc.hasJavaScript());
+    try std.testing.expect(!doc.isLinearized());
+
+    const plain = "/tmp/trapezist_nojs_test.pdf";
+    try writeImagePdf(io, plain, "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", "\x80");
+    defer std.Io.Dir.deleteFileAbsolute(io, plain) catch {};
+    const doc2 = try Document.open(alloc, io, plain, null, &err_buf);
+    defer doc2.deinit();
+    try std.testing.expect(!doc2.hasJavaScript());
+}

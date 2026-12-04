@@ -1,154 +1,154 @@
+//! Resumable full-document text search.
+//!
+//! `start` plans a scan and `stepPage` searches one page at a time, so the caller can
+//! spread the work over idle time. Pages are scanned from an anchor page forward,
+//! wrapping around, so matches near the reader are found first; `matches` is kept
+//! sorted by page regardless. When a query extends the previous, completed one, only
+//! the pages that matched before are rescanned.
+
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Document = @import("document.zig").Document;
-const SearchMatch = @import("document.zig").SearchMatch;
-pub const Options = @import("document.zig").SearchOptions;
+const Document = @import("Document.zig");
+const SearchMatch = Document.SearchMatch;
+pub const Options = Document.SearchOptions;
+const Search = @This();
 
-/// Resumable full-document text search.
-///
-/// `start` plans a scan and `stepPage` searches one page at a time, so the caller can
-/// spread the work over idle time. Pages are scanned from an anchor page forward,
-/// wrapping around, so matches near the reader are found first; `matches` is kept
-/// sorted by page regardless. When a query extends the previous, completed one, only
-/// the pages that matched before are rescanned.
-pub const Search = struct {
-    allocator: Allocator,
-    /// NUL-terminated copy of the active query (empty when idle)
-    query: std.ArrayList(u8) = .empty,
-    /// What MuPDF searches for: the query, or a regexp built from it and `options`
-    needle: ?[:0]u8 = null,
-    /// All matches found so far, sorted by page; their contexts are owned here
-    matches: std.ArrayList(SearchMatch) = .empty,
-    /// Index of the selected match in `matches`
-    current: ?usize = null,
-    /// Pages to scan, in scan order; pages before `next_pending` are done
-    pending: std.ArrayList(usize) = .empty,
-    next_pending: usize = 0,
-    page_scratch: std.ArrayList(SearchMatch) = .empty,
-    options: Options = .{},
+allocator: Allocator,
+/// NUL-terminated copy of the active query (empty when idle)
+query: std.ArrayList(u8) = .empty,
+/// What MuPDF searches for: the query, or a regexp built from it and `options`
+needle: ?[:0]u8 = null,
+/// All matches found so far, sorted by page; their contexts are owned here
+matches: std.ArrayList(SearchMatch) = .empty,
+/// Index of the selected match in `matches`
+current: ?usize = null,
+/// Pages to scan, in scan order; pages before `next_pending` are done
+pending: std.ArrayList(usize) = .empty,
+next_pending: usize = 0,
+page_scratch: std.ArrayList(SearchMatch) = .empty,
+options: Options = .{},
 
-    pub fn init(allocator: Allocator) Search {
-        return .{ .allocator = allocator };
-    }
+pub fn init(allocator: Allocator) Search {
+    return .{ .allocator = allocator };
+}
 
-    pub fn deinit(self: *Search) void {
-        self.freeContexts(self.matches.items);
-        self.query.deinit(self.allocator);
-        if (self.needle) |n| self.allocator.free(n);
-        self.matches.deinit(self.allocator);
-        self.pending.deinit(self.allocator);
-        self.page_scratch.deinit(self.allocator);
-    }
+pub fn deinit(self: *Search) void {
+    self.freeContexts(self.matches.items);
+    self.query.deinit(self.allocator);
+    if (self.needle) |n| self.allocator.free(n);
+    self.matches.deinit(self.allocator);
+    self.pending.deinit(self.allocator);
+    self.page_scratch.deinit(self.allocator);
+}
 
-    fn freeContexts(self: *Search, matches: []const SearchMatch) void {
-        for (matches) |m| if (m.context) |ctx| self.allocator.free(ctx);
-    }
+fn freeContexts(self: *Search, matches: []const SearchMatch) void {
+    for (matches) |m| if (m.context) |ctx| self.allocator.free(ctx);
+}
 
-    pub fn clear(self: *Search) void {
-        self.query.clearRetainingCapacity();
-        if (self.needle) |n| self.allocator.free(n);
-        self.needle = null;
-        self.freeContexts(self.matches.items);
-        self.matches.clearRetainingCapacity();
-        self.pending.clearRetainingCapacity();
-        self.next_pending = 0;
-        self.current = null;
-    }
+pub fn clear(self: *Search) void {
+    self.query.clearRetainingCapacity();
+    if (self.needle) |n| self.allocator.free(n);
+    self.needle = null;
+    self.freeContexts(self.matches.items);
+    self.matches.clearRetainingCapacity();
+    self.pending.clearRetainingCapacity();
+    self.next_pending = 0;
+    self.current = null;
+}
 
-    pub fn isRunning(self: *const Search) bool {
-        return self.next_pending < self.pending.items.len;
-    }
+pub fn isRunning(self: *const Search) bool {
+    return self.next_pending < self.pending.items.len;
+}
 
-    fn queryText(self: *const Search) [:0]const u8 {
-        if (self.query.items.len == 0) return "";
-        return self.query.items[0 .. self.query.items.len - 1 :0];
-    }
+fn queryText(self: *const Search) [:0]const u8 {
+    if (self.query.items.len == 0) return "";
+    return self.query.items[0 .. self.query.items.len - 1 :0];
+}
 
-    pub fn needleText(self: *const Search) [:0]const u8 {
-        return self.needle orelse "";
-    }
+pub fn needleText(self: *const Search) [:0]const u8 {
+    return self.needle orelse "";
+}
 
-    /// Begin searching for `query` (non-empty) starting at `anchor_page`.
-    pub fn start(self: *Search, page_count: usize, query: []const u8, anchor_page: usize, options: Options) !void {
-        errdefer self.clear();
+/// Begin searching for `query` (non-empty) starting at `anchor_page`.
+pub fn start(self: *Search, page_count: usize, query: []const u8, anchor_page: usize, options: Options) !void {
+    errdefer self.clear();
 
-        const prev = self.queryText();
-        // A longer query only matches where the shorter one did, with the same options;
-        // not so for a regexp ("ab" matches "ab", "ab?" more)
-        const extends = if (options.case_sensitive)
-            std.mem.startsWith(u8, query, prev)
-        else
-            std.ascii.startsWithIgnoreCase(query, prev);
-        const refine = prev.len > 0 and !self.isRunning() and std.meta.eql(options, self.options) and
-            !options.usesRegex() and extends;
-        self.options = options;
+    const prev = self.queryText();
+    // A longer query only matches where the shorter one did, with the same options;
+    // not so for a regexp ("ab" matches "ab", "ab?" more)
+    const extends = if (options.case_sensitive)
+        std.mem.startsWith(u8, query, prev)
+    else
+        std.ascii.startsWithIgnoreCase(query, prev);
+    const refine = prev.len > 0 and !self.isRunning() and std.meta.eql(options, self.options) and
+        !options.usesRegex() and extends;
+    self.options = options;
 
-        self.pending.clearRetainingCapacity();
-        self.next_pending = 0;
-        const anchor = if (anchor_page < page_count) anchor_page else 0;
-        if (refine) {
-            // A match of the longer query contains a match of the shorter one,
-            // so only pages that matched before can match now (once each; matches are sorted)
-            for (self.matches.items) |m| {
-                const items = self.pending.items;
-                if (items.len == 0 or items[items.len - 1] != m.page_index) {
-                    try self.pending.append(self.allocator, m.page_index);
-                }
+    self.pending.clearRetainingCapacity();
+    self.next_pending = 0;
+    const anchor = if (anchor_page < page_count) anchor_page else 0;
+    if (refine) {
+        // A match of the longer query contains a match of the shorter one,
+        // so only pages that matched before can match now (once each; matches are sorted)
+        for (self.matches.items) |m| {
+            const items = self.pending.items;
+            if (items.len == 0 or items[items.len - 1] != m.page_index) {
+                try self.pending.append(self.allocator, m.page_index);
             }
-            const split = std.sort.partitionPoint(usize, self.pending.items, anchor, struct {
-                fn before(a: usize, page: usize) bool {
-                    return page < a;
-                }
-            }.before);
-            std.mem.rotate(usize, self.pending.items, split);
-        } else {
-            try self.pending.ensureTotalCapacity(self.allocator, page_count);
-            for (anchor..page_count) |p| self.pending.appendAssumeCapacity(p);
-            for (0..anchor) |p| self.pending.appendAssumeCapacity(p);
         }
-
-        const needle = try options.needle(self.allocator, query);
-        if (self.needle) |n| self.allocator.free(n);
-        self.needle = needle;
-        self.freeContexts(self.matches.items);
-        self.matches.clearRetainingCapacity();
-        self.current = null;
-        self.query.clearRetainingCapacity();
-        try self.query.ensureTotalCapacity(self.allocator, query.len + 1);
-        self.query.appendSliceAssumeCapacity(query);
-        self.query.appendAssumeCapacity(0);
-    }
-
-    /// Search the next pending page. Returns the index in `matches` of the first match
-    /// found on it, or null if it has none (or the page could not be searched).
-    pub fn stepPage(self: *Search, doc: *Document) ?usize {
-        if (!self.isRunning()) return null;
-        const page = self.pending.items[self.next_pending];
-        self.next_pending += 1;
-
-        self.page_scratch.clearRetainingCapacity();
-        doc.searchPage(self.allocator, page, self.needleText(), self.options, &self.page_scratch) catch {
-            self.freeContexts(self.page_scratch.items);
-            return null;
-        };
-        const found = self.page_scratch.items;
-        if (found.len == 0) return null;
-
-        const pos = std.sort.partitionPoint(SearchMatch, self.matches.items, page, struct {
-            fn before(p: usize, m: SearchMatch) bool {
-                return m.page_index < p;
+        const split = std.sort.partitionPoint(usize, self.pending.items, anchor, struct {
+            fn before(a: usize, page: usize) bool {
+                return page < a;
             }
         }.before);
-        self.matches.insertSlice(self.allocator, pos, found) catch {
-            self.freeContexts(found);
-            return null;
-        };
-        if (self.current) |*cur| {
-            if (pos <= cur.*) cur.* += found.len;
-        }
-        return pos;
+        std.mem.rotate(usize, self.pending.items, split);
+    } else {
+        try self.pending.ensureTotalCapacity(self.allocator, page_count);
+        for (anchor..page_count) |p| self.pending.appendAssumeCapacity(p);
+        for (0..anchor) |p| self.pending.appendAssumeCapacity(p);
     }
-};
+
+    const needle = try options.needle(self.allocator, query);
+    if (self.needle) |n| self.allocator.free(n);
+    self.needle = needle;
+    self.freeContexts(self.matches.items);
+    self.matches.clearRetainingCapacity();
+    self.current = null;
+    self.query.clearRetainingCapacity();
+    try self.query.ensureTotalCapacity(self.allocator, query.len + 1);
+    self.query.appendSliceAssumeCapacity(query);
+    self.query.appendAssumeCapacity(0);
+}
+
+/// Search the next pending page. Returns the index in `matches` of the first match
+/// found on it, or null if it has none (or the page could not be searched).
+pub fn stepPage(self: *Search, doc: *Document) ?usize {
+    if (!self.isRunning()) return null;
+    const page = self.pending.items[self.next_pending];
+    self.next_pending += 1;
+
+    self.page_scratch.clearRetainingCapacity();
+    doc.searchPage(self.allocator, page, self.needleText(), self.options, &self.page_scratch) catch {
+        self.freeContexts(self.page_scratch.items);
+        return null;
+    };
+    const found = self.page_scratch.items;
+    if (found.len == 0) return null;
+
+    const pos = std.sort.partitionPoint(SearchMatch, self.matches.items, page, struct {
+        fn before(p: usize, m: SearchMatch) bool {
+            return m.page_index < p;
+        }
+    }.before);
+    self.matches.insertSlice(self.allocator, pos, found) catch {
+        self.freeContexts(found);
+        return null;
+    };
+    if (self.current) |*cur| {
+        if (pos <= cur.*) cur.* += found.len;
+    }
+    return pos;
+}
 
 /// Write a minimal PDF with one Helvetica text line per page (test fixture).
 fn writeTextPdf(io: std.Io, path: []const u8, page_texts: []const []const u8) !void {

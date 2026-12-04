@@ -1,5 +1,5 @@
 const std = @import("std");
-const App = @import("app.zig").App;
+const App = @import("App.zig");
 
 pub fn main(init: std.process.Init) !u8 {
     var args_iter = try init.minimal.args.iterateAllocator(init.gpa);

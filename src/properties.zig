@@ -5,8 +5,7 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("gtk_util.zig");
-const document = @import("document.zig");
-const Document = document.Document;
+const Document = @import("Document.zig");
 
 const PT_PER_MM: f32 = 72.0 / 25.4;
 
@@ -318,7 +317,7 @@ fn stateReload(state: *State) void {
     }
     for (date_fields, 0..) |field, i| {
         const raw = state.doc.metadata(field[1], &buf);
-        const date = if (raw) |r| document.parsePdfDate(r) else null;
+        const date = if (raw) |r| Document.parsePdfDate(r) else null;
         var date_buf: [128]u8 = undefined;
         const shown = if (raw) |r| formatDate(r, &date_buf) orelse r else "";
         var shown_buf: [128]u8 = undefined;
@@ -350,7 +349,7 @@ fn stateApply(state: *State) void {
         if (!state.date_edits[i].changed) continue;
         const date = state.date_edits[i].pdfDate() orelse continue;
         var buf: [32]u8 = undefined;
-        const text = document.formatPdfDate(date, &buf) catch continue;
+        const text = Document.formatPdfDate(date, &buf) catch continue;
         state.doc.setMetadata(field[1], text) catch continue;
         changed = true;
     }
@@ -506,7 +505,7 @@ const DateRow = struct {
     }
 
     /// Show `date`, in local time, or no date
-    fn set(self: *DateRow, date: ?document.PdfDate) void {
+    fn set(self: *DateRow, date: ?Document.PdfDate) void {
         self.changed = false;
         self.has_date = false;
         const d = date orelse {
@@ -548,7 +547,7 @@ const DateRow = struct {
         );
     }
 
-    fn pdfDate(self: *DateRow) ?document.PdfDate {
+    fn pdfDate(self: *DateRow) ?Document.PdfDate {
         if (!self.has_date) return null;
         const dt = self.dateTime() orelse return null;
         defer c.g_date_time_unref(dt);
@@ -597,7 +596,7 @@ const DateRow = struct {
 };
 
 /// `d` as a date and time in the local time zone
-fn toDateTime(d: document.PdfDate) ?*c.GDateTime {
+fn toDateTime(d: Document.PdfDate) ?*c.GDateTime {
     const tz = if (d.utc_offset_min) |off| c.g_time_zone_new_offset(@as(i32, off) * 60) else c.g_time_zone_new_local();
     defer c.g_time_zone_unref(tz);
     const dt = c.g_date_time_new(tz, d.year, d.month, d.day, d.hour, d.minute, @floatFromInt(d.second)) orelse return null;
@@ -607,7 +606,7 @@ fn toDateTime(d: document.PdfDate) ?*c.GDateTime {
 
 /// A PDF date in the local time zone, or null if it isn't one
 fn formatDate(raw: []const u8, out: []u8) ?[]const u8 {
-    const d = document.parsePdfDate(raw) orelse return null;
+    const d = Document.parsePdfDate(raw) orelse return null;
     const local = toDateTime(d) orelse return null;
     defer c.g_date_time_unref(local);
     // The day, month and year as words, and a 24-hour time: "20 May 2025, 13:02"
@@ -624,7 +623,7 @@ fn paperSize(w: f32, h: f32, out: []u8) []const u8 {
     const w_mm: u32 = @intFromFloat(@round(w / PT_PER_MM));
     const h_mm: u32 = @intFromFloat(@round(h / PT_PER_MM));
     const orientation = if (w > h) "Landscape" else "Portrait";
-    if (document.paperName(w, h)) |name| {
+    if (Document.paperName(w, h)) |name| {
         return std.fmt.bufPrint(out, "{d} × {d} mm ({s}, {s})", .{ w_mm, h_mm, name, orientation }) catch "";
     }
     return std.fmt.bufPrint(out, "{d} × {d} mm", .{ w_mm, h_mm }) catch "";
