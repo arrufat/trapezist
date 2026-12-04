@@ -1062,7 +1062,7 @@ pub fn drawSelection(self: *AnnotEditor, snapshot: draw.Snapshot) void {
         const r = w.screenRect(t.page, t.currentRect(), 0.0) orelse return;
         const turned = t.kind == .rotate and t.angle != 0.0;
         if (turned) draw.pushRotation(snapshot, r.x + r.w / 2.0, r.y + r.h / 2.0, std.math.radiansToDegrees(t.angle));
-        defer if (turned) draw.pop(snapshot);
+        defer if (turned) draw.restore(snapshot);
         if (t.texture) |tex| draw.texture(snapshot, tex, r.x, r.y, r.w, r.h, true);
         if (!t.applied) {
             const pad = SELECTION_PAD;

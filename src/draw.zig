@@ -33,7 +33,7 @@ fn roundedRectShape(x: f32, y: f32, w: f32, h: f32, radius: f32) c.GskRoundedRec
     return outline;
 }
 
-/// Draw what follows turned clockwise by `degrees` about (cx, cy), until `pop`.
+/// Draw what follows turned clockwise by `degrees` about (cx, cy), until `restore`.
 pub fn pushRotation(snap: Snapshot, cx: f32, cy: f32, degrees: f32) void {
     c.gtk_snapshot_save(snap);
     c.gtk_snapshot_translate(snap, &c.graphene_point_t{ .x = cx, .y = cy });
@@ -41,7 +41,7 @@ pub fn pushRotation(snap: Snapshot, cx: f32, cy: f32, degrees: f32) void {
     c.gtk_snapshot_translate(snap, &c.graphene_point_t{ .x = -cx, .y = -cy });
 }
 
-pub fn pop(snap: Snapshot) void {
+pub fn restore(snap: Snapshot) void {
     c.gtk_snapshot_restore(snap);
 }
 

@@ -906,7 +906,7 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, height: 
 
         if (lifted) c.gtk_snapshot_push_opacity(snapshot, 0.35);
         self.drawPage(snapshot, p, @floatCast(self.layout.rects[p].x - scroll.x), @floatCast(self.layout.rects[p].y - sy), 1.0);
-        if (lifted) draw.pop(snapshot);
+        if (lifted) c.gtk_snapshot_pop(snapshot);
 
         var num_buf: [24]u8 = undefined;
         const label: [:0]const u8 = (if (self.doc()) |d| d.pageLabel(p) else null) orelse
@@ -974,7 +974,7 @@ fn drawDrop(self: *PageGrid, snapshot: draw.Snapshot, accent: c.GdkRGBA) void {
     const y: f32 = @as(f32, @floatCast(self.drag_y)) - @as(f32, @floatCast(r.height)) * scale * 0.5;
     c.gtk_snapshot_push_opacity(snapshot, 0.85);
     self.drawPage(snapshot, page, x, y, scale);
-    draw.pop(snapshot);
+    c.gtk_snapshot_pop(snapshot);
     const n = self.selected.count();
     if (n > 1) {
         var buf: [24]u8 = undefined;
