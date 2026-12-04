@@ -28,6 +28,7 @@ const dark = @import("dark.zig");
 const dialogs = @import("dialogs.zig");
 const draw = @import("draw.zig");
 const keymap = @import("keymap.zig");
+const settings = @import("settings.zig");
 const ui = @import("ui.zig");
 const cast = ui.cast;
 
@@ -785,7 +786,7 @@ pub fn showComments(self: *AnnotEditor, ref: AnnotRef, fresh: bool, to_reply: bo
     const hit = self.findAnnot(ref) orelse return;
     if (!Comments.answerable(hit.annot)) return;
     const r = w.screenRect(ref.page_index, hit.annot.rect, 0.0) orelse return;
-    self.comments.begin(doc, w.canvas, r, ref, fresh, to_reply, &onCommentsDone, self);
+    self.comments.begin(doc, settings.annotAuthor(), w.canvas, r, ref, fresh, to_reply, &onCommentsDone, self);
 }
 
 fn onCommentsDone(owner: ?*anyopaque, page_index: usize, changed: bool, err: ?[]const u8) void {

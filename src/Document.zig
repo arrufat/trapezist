@@ -1913,11 +1913,24 @@ pub fn deleteAnnot(
     obj_num: i32,
     err_buf: []u8,
 ) !void {
+    return self.deleteAnnotMerged(page_index, obj_num, false, err_buf);
+}
+
+/// Delete annotation `obj_num` of `page_index`, with its replies, as an undo step of its
+/// own, or with `merge` as part of the last one
+pub fn deleteAnnotMerged(
+    self: *Document,
+    page_index: usize,
+    obj_num: i32,
+    merge: bool,
+    err_buf: []u8,
+) !void {
     const rc = mc.tpz_doc_delete_annot(
         self.root_ctx,
         self.doc,
         @intCast(page_index),
         obj_num,
+        @intFromBool(merge),
         errBufPtr(err_buf),
         err_buf.len,
     );
@@ -3244,6 +3257,15 @@ test "a note is answered, and its replies go with it" {
     // Both replies were one step
     _ = try doc.undo(&err_buf);
     try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
+    _ = try doc.redo(&err_buf);
+
+    // Deleting a reply, with the one answering it, as part of the last edit
+    try doc.setAnnotContents(0, note, "Why not?", false, &err_buf);
+    try doc.deleteAnnotMerged(0, reply, true, &err_buf);
+    try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
+    _ = try doc.undo(&err_buf);
+    try std.testing.expectEqual(@as(usize, 3), doc.getPageAnnots(0).len);
+    try std.testing.expectEqualStrings("Why?", doc.getPageAnnots(0)[0].contents.?);
     _ = try doc.redo(&err_buf);
 
     try doc.deleteAnnot(0, note, &err_buf);

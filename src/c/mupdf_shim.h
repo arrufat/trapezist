@@ -556,6 +556,7 @@ int tpz_doc_delete_annot(
     TpzDoc *doc,
     int page_num,
     int obj_num,
+    int merge,
     char *err_buf,
     size_t err_len
 );

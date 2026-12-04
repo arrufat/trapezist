@@ -2644,12 +2644,12 @@ static void op_delete_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, p
     pdf_update_page(fz, page);
 }
 
-int tpz_doc_delete_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, char *err_buf, size_t err_len) {
+int tpz_doc_delete_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, int merge, char *err_buf, size_t err_len) {
     if (obj_num <= 0) {
         write_err(err_buf, err_len, "invalid delete arguments");
         return -1;
     }
-    return run_pdf_page_op(ctx, doc, page_num, "Delete Annotation", 0, obj_num, op_delete_annot, NULL, err_buf, err_len);
+    return run_pdf_page_op(ctx, doc, page_num, "Delete Annotation", merge, obj_num, op_delete_annot, NULL, err_buf, err_len);
 }
 
 static void op_toggle_widget(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *widget, void *ud) {
