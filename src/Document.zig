@@ -1122,35 +1122,37 @@ pub fn copySelection(
     return one.item;
 }
 
-/// How many words `wordsFrom` takes: enough to be found once in a book, few enough to
-/// stay on one line
+/// How many words `wordsFrom` takes: enough to be found once in a book
 const PLACE_WORDS = 6;
 
-/// The first words on `page_index` from `y_pt` down, joined by single spaces, from a
-/// line long enough to tell them apart from the rest of the document: what to look for
-/// to find the place again once the document is laid out anew. Null if there is none.
+/// The first words on `page_index` from `y_pt` down, as a search matches them: joined by
+/// single spaces over line ends too, and a word hyphenated over two lines whole. What to
+/// look for to find the place again once the document is laid out anew; null if there
+/// are fewer than three.
 pub fn wordsFrom(self: *Document, allocator: Allocator, page_index: usize, y_pt: f32) ?[:0]u8 {
     if (page_index >= self.pageCount()) return null;
     const size = self.page_sizes[page_index];
     const text = (self.copySelection(allocator, page_index, 0.0, y_pt, size.width, size.height) catch null) orelse return null;
     defer allocator.free(text);
 
-    var lines = std.mem.tokenizeAny(u8, text, "\r\n");
-    while (lines.next()) |line| {
-        var words: [PLACE_WORDS][]const u8 = undefined;
-        var n: usize = 0;
-        var it = std.mem.tokenizeAny(u8, line, " \t");
-        while (it.next()) |word| {
-            if (n == words.len) break;
-            words[n] = word;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
+    var n: usize = 0;
+    var joined = false;
+    var it = std.mem.tokenizeAny(u8, text, " \t\r\n");
+    while (it.next()) |word| {
+        if (!joined) {
+            if (n == PLACE_WORDS) break;
+            if (n > 0) out.append(allocator, ' ') catch return null;
             n += 1;
         }
-        // A word broken over the end of the line may be whole in another layout
-        if (n > 0 and std.mem.endsWith(u8, words[n - 1], "-")) n -= 1;
-        if (n < 3) continue;
-        return std.mem.joinZ(allocator, " ", words[0..n]) catch null;
+        // Books are hyphenated at soft hyphens, which show where they break a line
+        const soft_hyphen = "\u{AD}";
+        joined = std.mem.endsWith(u8, word, soft_hyphen) and it.index < text.len and text[it.index] == '\n';
+        out.appendSlice(allocator, word[0 .. word.len - if (joined) soft_hyphen.len else 0]) catch return null;
     }
-    return null;
+    if (n < 3) return null;
+    return out.toOwnedSliceSentinel(allocator, 0) catch null;
 }
 
 /// How far from the page it is expected `findNear` looks for a place: pages, or a
@@ -1158,9 +1160,9 @@ pub fn wordsFrom(self: *Document, allocator: Allocator, page_index: usize, y_pt:
 const PLACE_RADIUS = .{ .pages = 20, .divisor = 16 };
 
 /// Where `words` (as `wordsFrom` gives them) are on the page closest to `near` that has
-/// them, within `PLACE_RADIUS` of it. A new layout may break the line within
-/// them, which a search doesn't match across, so the words before the break are looked
-/// for too: the most of them, down to two. The match has no context.
+/// them, within `PLACE_RADIUS` of it. A search matches over lines but not pages, and a
+/// new layout may break a page within the words, so the words before the break are
+/// looked for too: the most of them, down to two. The match has no context.
 pub fn findNear(self: *Document, allocator: Allocator, words: [:0]const u8, near: usize) ?SearchMatch {
     var found: std.ArrayList(SearchMatch) = .empty;
     defer {
@@ -3427,6 +3429,50 @@ test "pages are extracted to a new PDF, leaving the document as it was" {
     defer out.deinit();
     try expectWidths(out, &.{ 400, 300 });
     try std.testing.expect(out.textAt(1, 80, 85));
+}
+
+test "a search matches over lines and soft hyphens, but not pages, which wordsFrom follows" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = undefined;
+    const path = "/tmp/trapezist_search_lines_test.epub";
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    // At 30pt a few words fit on a line, the long ones broken at their soft hyphens
+    try writeEpub(io, path, "",
+        \\<p>alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho
+        \\sigma tau upsilon phi chi psi omega alpha2 beta2 gamma2 delta2 epsilon2 zeta2 eta2 theta2 iota2
+        \\kappa2 lambda2 mu2 nu2 xi2 omicron2 pi2 rho2 sigma2 tau2 upsilon2 phi2 chi2 psi2 omega2
+        \\super&#173;cali&#173;fragi&#173;listic expi&#173;ali&#173;docious</p><p>at the end</p>
+    );
+    const doc = try openWithLayout(allocator, io, path, null, .{ .em = 30 }, &err_buf);
+    defer doc.deinit();
+
+    var found: std.ArrayList(SearchMatch) = .empty;
+    defer {
+        for (found.items) |hit| if (hit.context) |cx| allocator.free(cx);
+        found.deinit(allocator);
+    }
+    for ([_]struct { [:0]const u8, ?usize }{
+        // Over lines, so a place's words needn't be on one line
+        .{ "beta gamma delta epsilon zeta eta theta", 0 },
+        // Words hyphenated over lines whole, as wordsFrom gives them
+        .{ "supercalifragilistic expialidocious", 1 },
+        // Not over a page break, which findNear looks for the words before
+        .{ "the end", 2 },
+        .{ "expialidocious at the end", null },
+        .{ "chi2", 1 },
+    }) |case| {
+        for (found.items) |hit| if (hit.context) |cx| allocator.free(cx);
+        found.clearRetainingCapacity();
+        for (0..doc.pageCount()) |p| try doc.searchPage(allocator, p, case[0], .{}, &found);
+        try std.testing.expectEqual(case[1], if (found.items.len > 0) found.items[0].page_index else null);
+    }
+
+    // Six words from the line of "chi2", over the lines and hyphens after it
+    const chi = found.items[0];
+    const words = doc.wordsFrom(allocator, chi.page_index, chi.rect.y0) orelse return error.NoWords;
+    defer allocator.free(words);
+    try std.testing.expectEqualStrings("upsilon2 phi2 chi2 psi2 omega2 supercalifragilistic", words);
 }
 
 test "a place in a book is found again once its text is laid out larger, even over a page break" {
