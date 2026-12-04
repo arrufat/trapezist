@@ -55,6 +55,7 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "copy", .copy_selection },
     .{ "copy-annot", .copy_annot },
     .{ "cut-annot", .cut_annot },
+    .{ "change-image", .change_image },
     .{ "paste", .paste },
     .{ "zoom-in", .zoom_in },
     .{ "zoom-out", .zoom_out },
@@ -1144,7 +1145,7 @@ pub fn updateCanvasCursor(self: *Window) void {
         .freetext => if (self.hover == .clickable) "pointer" else "text",
         .edit_text => if (self.hover == .text) "text" else null,
         .highlight => "text",
-        .ink => "crosshair",
+        .ink, .image => "crosshair",
         // Text is marked as it is selected, anything else with a box
         .redact => if (self.hover == .text) "text" else "crosshair",
     };
@@ -1408,6 +1409,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .highlight_selection => self.annots.highlightSelection(),
         .redact_selection => self.annots.redactSelection(),
         .edit_annot => if (self.context_annot) |ref| self.annots.editFreeText(ref),
+        .change_image => if (self.context_annot) |ref| self.annots.changeImage(ref),
         .delete_annot => {
             const ref = self.context_annot orelse return;
             self.context_annot = null;
@@ -1829,6 +1831,7 @@ fn onAnnotBarEvent(userdata: ?*anyopaque, event: AnnotEditor.Bar.Event) void {
         .markup => |i| self.annots.setMarkupKind(@fromBackingInt(i)),
         .font => |f| self.annots.setFont(f.family, f.size),
         .stroke_width => |w| self.annots.setStrokeWidth(w),
+        .change_image => if (self.annots.selected) |ref| self.annots.changeImage(ref),
         .apply_redactions => self.annots.applyRedactions(),
         .undo => self.executeAction(.undo),
         .redo => self.executeAction(.redo),
@@ -2097,9 +2100,11 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
 
     self.context_annot = null;
     var annot_is_freetext = false;
+    var annot_is_image = false;
     if (self.annots.annotAtViewport(x, y, false)) |hit| {
         self.context_annot = .{ .page_index = hit.page_index, .obj_num = hit.annot.obj_num };
         annot_is_freetext = hit.annot.annot_type == .free_text;
+        annot_is_image = hit.annot.annot_type == .stamp;
     }
 
     // An image under the pointer can be copied or saved, at its own size
@@ -2111,6 +2116,7 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
         .has_external_link = self.context_link_uri != null,
         .has_annot = self.context_annot != null,
         .annot_is_freetext = annot_is_freetext,
+        .annot_is_image = annot_is_image,
         .has_image = self.images.context != null,
         .can_paste = if (self.doc) |d| d.isPdf() and self.annots.canPaste() else false,
         .can_go_back = self.history.canGoBack(),

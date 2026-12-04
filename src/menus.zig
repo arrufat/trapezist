@@ -19,7 +19,7 @@ const action_names = [_][*:0]const u8{
     "preferences",   "redact-selection", "copy-annot",        "cut-annot",
     "paste",         "organize-at",      "page-rotate-cw",    "page-rotate-ccw",
     "page-delete",   "page-extract",     "page-insert-file",  "undo",
-    "redo",
+    "redo",          "change-image",
 };
 
 /// Actions that show a check mark: their state is set with `setToggle`
@@ -263,6 +263,8 @@ pub const ContextMenu = struct {
     has_external_link: bool,
     has_annot: bool,
     annot_is_freetext: bool,
+    /// The annotation is a picture, whose image can be changed
+    annot_is_image: bool = false,
     has_image: bool,
     /// An annotation is on the clipboard
     can_paste: bool,
@@ -286,7 +288,7 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
         .{ "Copy _Image", "win.copy-image" },
         .{ "_Save Image As…", "win.save-image" },
     });
-    if (m.has_annot) appendAnnotSection(root, m.annot_is_freetext);
+    if (m.has_annot) appendAnnotSection(root, m.annot_is_freetext, m.annot_is_image);
     if (m.can_paste) appendSection(root, &.{.{ "_Paste", "win.paste" }});
     if (m.has_external_link) appendSection(root, &.{
         .{ "Open _Link", "win.open-context-link" },
@@ -355,20 +357,21 @@ fn setEnabled(window: *c.AdwApplicationWindow, name: [*:0]const u8, enabled: boo
     ui.setActionEnabled(ui.cast(*c.GActionMap, window), name, enabled);
 }
 
-fn appendAnnotSection(root: *c.GMenu, is_freetext: bool) void {
+fn appendAnnotSection(root: *c.GMenu, is_freetext: bool, is_image: bool) void {
     appendSection(root, &.{
         .{ "Cu_t", "win.cut-annot" },
         .{ "_Copy", "win.copy-annot" },
     });
     const edit: Entry = .{ "_Edit Text…", "win.edit-annot" };
+    const change: Entry = .{ "Change _Image…", "win.change-image" };
     const delete: Entry = .{ "_Delete Annotation", "win.delete-annot" };
-    appendSection(root, if (is_freetext) &.{ edit, delete } else &.{delete});
+    appendSection(root, if (is_freetext) &.{ edit, delete } else if (is_image) &.{ change, delete } else &.{delete});
 }
 
 /// The menu for an annotation row in the sidebar, at (x, y) in `list`, attached to `anchor`.
 pub fn showAnnotListContextMenu(list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64, y: f64, is_freetext: bool) void {
     const root = c.g_menu_new().?;
-    appendAnnotSection(root, is_freetext);
+    appendAnnotSection(root, is_freetext, false);
     const src: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
     var dst = src;
     _ = c.gtk_widget_compute_point(list, anchor, &src, &dst);

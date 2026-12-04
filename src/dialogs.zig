@@ -278,6 +278,47 @@ pub fn imageFileDialog(title: [*:0]const u8, extension: []const u8) *c.GtkFileDi
     return dialog;
 }
 
+/// A file dialog titled `title` that filters for images MuPDF reads. The caller owns it.
+pub fn imageOpenFileDialog(title: [*:0]const u8) *c.GtkFileDialog {
+    const dialog = c.gtk_file_dialog_new().?;
+    c.gtk_file_dialog_set_title(dialog, title);
+
+    const filter = c.gtk_file_filter_new();
+    defer c.g_object_unref(filter);
+    c.gtk_file_filter_set_name(filter, "Images");
+    for ([_][*:0]const u8{ "image/png", "image/jpeg", "image/gif", "image/bmp", "image/tiff", "image/x-portable-anymap" }) |mime| {
+        c.gtk_file_filter_add_mime_type(filter, mime);
+    }
+
+    const filters = c.g_list_store_new(c.gtk_file_filter_get_type());
+    defer c.g_object_unref(filters);
+    c.g_list_store_append(filters, filter);
+    c.gtk_file_dialog_set_filters(dialog, ui.cast(*c.GListModel, filters));
+    return dialog;
+}
+
+/// Ask for a file to open, with `dialog` (consumed); `onChosen` gets its path unless the
+/// user cancels.
+pub fn showOpenDialog(
+    parent: *c.GtkWindow,
+    dialog: *c.GtkFileDialog,
+    comptime T: type,
+    target: *T,
+    comptime onChosen: fn (*T, [:0]const u8) void,
+) void {
+    const Handler = struct {
+        fn finish(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
+            const file = c.gtk_file_dialog_open_finish(ui.cast(*c.GtkFileDialog, source.?), res, null) orelse return;
+            defer c.g_object_unref(file);
+            const path = c.g_file_get_path(file) orelse return;
+            defer c.g_free(path);
+            onChosen(ui.cast(*T, data.?), std.mem.span(path));
+        }
+    };
+    defer c.g_object_unref(dialog);
+    c.gtk_file_dialog_open(dialog, parent, null, &Handler.finish, target);
+}
+
 /// Ask where to save, with `dialog` (consumed); `onChosen` gets the path unless the user
 /// cancels.
 pub fn showSaveDialog(

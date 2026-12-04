@@ -221,6 +221,7 @@ typedef enum TpzAnnotType {
     TPZ_ANNOT_UNDERLINE = 6,
     TPZ_ANNOT_STRIKE_OUT = 7,
     TPZ_ANNOT_SQUIGGLY = 8,
+    TPZ_ANNOT_STAMP = 9,
 } TpzAnnotType;
 
 typedef enum TpzWidgetType {
@@ -295,6 +296,36 @@ int tpz_doc_add_markup(
     const float rgb[3],
     float opacity,
     int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+);
+
+/* Add a Stamp annotation showing the image in file `path` on page `page_num`, its
+ * top-left corner at (x, y) as far as it fits on the page, at the image's own size
+ * scaled down to fit `max_w` x `max_h` points. Its contents name the file. */
+int tpz_doc_add_image_stamp(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    const char *path,
+    float x,
+    float y,
+    float max_w,
+    float max_h,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+);
+
+/* Show the image in file `path` in Stamp annotation `obj_num` of page `page_num`, in
+ * place of its own: as wide as before, from the same top-left corner, as tall as the
+ * new image's proportions make it. Its contents name the file. */
+int tpz_doc_set_stamp_image(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    int obj_num,
+    const char *path,
     char *err_buf,
     size_t err_len
 );

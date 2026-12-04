@@ -1173,6 +1173,7 @@ static TpzAnnotType map_annot_type(enum pdf_annot_type t) {
         case PDF_ANNOT_INK: return TPZ_ANNOT_INK;
         case PDF_ANNOT_WIDGET: return TPZ_ANNOT_WIDGET;
         case PDF_ANNOT_REDACT: return TPZ_ANNOT_REDACT;
+        case PDF_ANNOT_STAMP: return TPZ_ANNOT_STAMP;
         default: return TPZ_ANNOT_OTHER;
     }
 }
@@ -1612,6 +1613,107 @@ int tpz_doc_apply_redactions(TpzContext *ctx, TpzDoc *doc, int *out_pages, char 
     int status = run(ctx, doc, do_apply_redactions, &pages, err_buf, err_len);
     if (out_pages) *out_pages = status == 0 ? pages : 0;
     return status;
+}
+
+typedef struct StampOp {
+    const char *path;
+    float x, y, max_w, max_h;
+    int out_obj_num;
+} StampOp;
+
+static void op_add_image_stamp(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
+    (void)pdf;
+    (void)target;
+    StampOp *op = ud;
+    fz_image *image = fz_new_image_from_file(fz, op->path);
+    pdf_annot *annot = NULL;
+    fz_var(annot);
+    fz_try(fz) {
+        /* The image's own size, in points at its resolution */
+        int xres = 96, yres = 96;
+        fz_image_resolution(image, &xres, &yres);
+        float w = image->w * 72.0f / (xres > 0 ? xres : 96);
+        float h = image->h * 72.0f / (yres > 0 ? yres : 96);
+        float s = 1.0f;
+        if (w * s > op->max_w) s = op->max_w / w;
+        if (h * s > op->max_h) s = op->max_h / h;
+        w *= s;
+        h *= s;
+        /* On the page, as near the point as it fits */
+        fz_rect bounds = fz_bound_page(fz, (fz_page *)page);
+        float x = fz_max(bounds.x0, fz_min(op->x, bounds.x1 - w));
+        float y = fz_max(bounds.y0, fz_min(op->y, bounds.y1 - h));
+
+        annot = create_annot(fz, page, PDF_ANNOT_STAMP);
+        pdf_set_annot_rect(fz, annot, fz_make_rect(x, y, x + w, y + h));
+        pdf_set_annot_stamp_image(fz, annot, image);
+        const char *name = strrchr(op->path, '/');
+        pdf_set_annot_contents(fz, annot, name ? name + 1 : op->path);
+        pdf_update_annot(fz, annot);
+        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
+    } fz_always(fz) {
+        pdf_drop_annot(fz, annot);
+        fz_drop_image(fz, image);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_doc_add_image_stamp(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    const char *path,
+    float x,
+    float y,
+    float max_w,
+    float max_h,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+) {
+    if (out_obj_num) *out_obj_num = 0;
+    if (!path || max_w <= 0 || max_h <= 0) {
+        write_err(err_buf, err_len, "invalid image arguments");
+        return -1;
+    }
+    StampOp op = { path, x, y, max_w, max_h, 0 };
+    int status = run_pdf_page_op(ctx, doc, page_num, "Add Image", 0, 0, op_add_image_stamp, &op, err_buf, err_len);
+    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
+    return status;
+}
+
+static void op_set_stamp_image(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
+    (void)pdf;
+    (void)page;
+    const char *path = ud;
+    if (pdf_annot_type(fz, annot) != PDF_ANNOT_STAMP) fz_throw(fz, FZ_ERROR_ARGUMENT, "not a stamp");
+    fz_image *image = fz_new_image_from_file(fz, path);
+    fz_try(fz) {
+        int xres = 96, yres = 96;
+        fz_image_resolution(image, &xres, &yres);
+        float iw = image->w * 72.0f / (xres > 0 ? xres : 96);
+        float ih = image->h * 72.0f / (yres > 0 ? yres : 96);
+        fz_rect r = pdf_annot_rect(fz, annot);
+        float w = r.x1 - r.x0;
+        if (iw > 0 && ih > 0) pdf_set_annot_rect(fz, annot, fz_make_rect(r.x0, r.y0, r.x1, r.y0 + w * ih / iw));
+        pdf_set_annot_stamp_image(fz, annot, image);
+        const char *name = strrchr(path, '/');
+        pdf_set_annot_contents(fz, annot, name ? name + 1 : path);
+        pdf_update_annot(fz, annot);
+    } fz_always(fz) {
+        fz_drop_image(fz, image);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_doc_set_stamp_image(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, const char *path, char *err_buf, size_t err_len) {
+    if (obj_num <= 0 || !path) {
+        write_err(err_buf, err_len, "invalid image arguments");
+        return -1;
+    }
+    return run_pdf_page_op(ctx, doc, page_num, "Change Image", 0, obj_num, op_set_stamp_image, (void *)path, err_buf, err_len);
 }
 
 typedef struct FreeTextOp {

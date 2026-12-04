@@ -147,6 +147,7 @@ pub const Action = enum {
     redact_selection,
     copy_annot,
     cut_annot,
+    change_image,
     edit_annot,
     delete_annot,
     open_context_link,

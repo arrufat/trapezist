@@ -306,6 +306,8 @@ pub const AnnotType = enum {
     widget,
     /// An area marked for redaction, not yet applied
     redact,
+    /// A picture, or a rubber stamp
+    stamp,
 };
 
 pub const WidgetType = enum {
@@ -341,9 +343,9 @@ pub const PageAnnot = struct {
         return std.mem.sliceTo(&self.subtype, 0);
     }
 
-    /// FreeText and Ink annotations can be dragged to a new position in Select mode.
+    /// FreeText, Ink and Stamp annotations can be dragged to a new position in Select mode.
     pub fn isMovable(self: PageAnnot) bool {
-        return self.annot_type == .free_text or self.annot_type == .ink;
+        return self.annot_type == .free_text or self.annot_type == .ink or self.annot_type == .stamp;
     }
 };
 
@@ -1454,6 +1456,7 @@ fn pageAnnot(allocator: Allocator, raw: *const mc.TpzAnnotInfo) Allocator.Error!
             mc.TPZ_ANNOT_INK => .ink,
             mc.TPZ_ANNOT_WIDGET => .widget,
             mc.TPZ_ANNOT_REDACT => .redact,
+            mc.TPZ_ANNOT_STAMP => .stamp,
             else => .other,
         },
         .widget_type = switch (raw.widget_type) {
@@ -1496,6 +1499,23 @@ pub fn listPageAnnots(self: *Document, allocator: Allocator, page_index: usize) 
         return &.{};
     }
     return owned;
+}
+
+/// Put the image in file `path` on `page_index` as a Stamp annotation, its top-left
+/// corner at (x_pt, y_pt) as far as it fits, at its own size scaled down to fit
+/// `max_w` x `max_h` points. Returns the annotation.
+pub fn addImageStamp(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32, err_buf: []u8) !i32 {
+    var obj: c_int = 0;
+    if (mc.tpz_doc_add_image_stamp(self.root_ctx, self.doc, @intCast(page_index), path.ptr, x_pt, y_pt, max_w, max_h, &obj, errBufPtr(err_buf), err_buf.len) != 0) return error.AnnotFailed;
+    self.edited(page_index);
+    return obj;
+}
+
+/// Show the image in file `path` in Stamp annotation `obj_num` of `page_index`, in place
+/// of its own, as wide as before and as tall as the new image's proportions make it
+pub fn setStampImage(self: *Document, page_index: usize, obj_num: i32, path: [:0]const u8, err_buf: []u8) !void {
+    if (mc.tpz_doc_set_stamp_image(self.root_ctx, self.doc, @intCast(page_index), obj_num, path.ptr, errBufPtr(err_buf), err_buf.len) != 0) return error.AnnotFailed;
+    self.edited(page_index);
 }
 
 /// How text is marked
@@ -3088,4 +3108,56 @@ test "a highlight is listed with the text it marks, its colour and its kind" {
     try std.testing.expectEqual(@as(usize, 2), signed.len);
     try std.testing.expectEqualStrings("Ada Lovelace", signed[1].author.?);
     try std.testing.expectEqualStrings("Public", signed[1].marked_text.?);
+}
+
+test "an image is put on a page as a stamp, scaled down to fit and kept on the page" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const pdf_path = "/tmp/trapezist_stamp_test.pdf";
+    const img_path = "/tmp/trapezist_stamp_test.ppm";
+    try writeBlankPdf(io, pdf_path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, pdf_path) catch {};
+    // 400 x 200 pixels of red
+    var ppm: std.ArrayList(u8) = .empty;
+    defer ppm.deinit(alloc);
+    try ppm.appendSlice(alloc, "P6\n400 200\n255\n");
+    for (0..400 * 200) |_| try ppm.appendSlice(alloc, &.{ 255, 0, 0 });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = img_path, .data = ppm.items });
+    defer std.Io.Dir.deleteFileAbsolute(io, img_path) catch {};
+
+    const doc = try Document.open(alloc, io, pdf_path, null, &err_buf);
+    defer doc.deinit();
+    // Near the right edge, and no more than 100pt wide: it keeps its proportions, and
+    // moves left to stay on the page
+    const size = doc.page_sizes[0];
+    const obj = try doc.addImageStamp(0, img_path, size.width - 10, 50, 100, 300, &err_buf);
+    const annots = doc.getPageAnnots(0);
+    try std.testing.expectEqual(@as(usize, 1), annots.len);
+    const a = annots[0];
+    try std.testing.expectEqual(obj, a.obj_num);
+    try std.testing.expectEqual(AnnotType.stamp, a.annot_type);
+    try std.testing.expect(a.isMovable());
+    try std.testing.expectEqualStrings("trapezist_stamp_test.ppm", a.contents.?);
+    try std.testing.expectApproxEqAbs(@as(f32, 100), a.rect.x1 - a.rect.x0, 1.0);
+    try std.testing.expectApproxEqAbs(@as(f32, 50), a.rect.y1 - a.rect.y0, 1.0);
+    try std.testing.expect(a.rect.x1 <= size.width + 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 50), a.rect.y0, 1.0);
+
+    // Another image, square: as wide, from the same corner, as tall as it is wide
+    const square_path = "/tmp/trapezist_stamp_square.ppm";
+    ppm.clearRetainingCapacity();
+    try ppm.appendSlice(alloc, "P6\n10 10\n255\n");
+    for (0..10 * 10) |_| try ppm.appendSlice(alloc, &.{ 0, 0, 255 });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = square_path, .data = ppm.items });
+    defer std.Io.Dir.deleteFileAbsolute(io, square_path) catch {};
+    const before = a.rect;
+    try doc.setStampImage(0, obj, square_path, &err_buf);
+    const changed = doc.getPageAnnots(0)[0];
+    try std.testing.expectEqual(obj, changed.obj_num);
+    try std.testing.expectEqualStrings("trapezist_stamp_square.ppm", changed.contents.?);
+    try std.testing.expectApproxEqAbs(before.x0, changed.rect.x0, 0.5);
+    try std.testing.expectApproxEqAbs(before.y0, changed.rect.y0, 0.5);
+    try std.testing.expectApproxEqAbs(changed.rect.x1 - changed.rect.x0, changed.rect.y1 - changed.rect.y0, 0.5);
 }

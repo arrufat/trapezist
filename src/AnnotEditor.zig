@@ -137,6 +137,10 @@ tool: Tool = .select,
 highlight_color: [3]f32 = MarkupPicker.colors[0],
 /// How the menu of selected text last marked it
 markup_kind: Document.Markup = .highlight,
+/// Where the Image tool was clicked, for the image to go once chosen
+image_target: ?struct { page: usize, at: PointPt } = null,
+/// The picture whose image is being chosen anew
+image_change: ?AnnotRef = null,
 /// The text markup made from that menu while it is open, which its further choices
 /// change rather than add to
 menu_markup: ?AnnotRef = null,
@@ -188,6 +192,8 @@ pub fn reset(self: *AnnotEditor, update_ui: bool) void {
     self.selected = null;
     self.last_edit = null;
     self.menu_markup = null;
+    self.image_target = null;
+    self.image_change = null;
 }
 
 fn fontFamilyIndex(font_name: *const [16]u8) usize {
@@ -315,6 +321,7 @@ pub fn syncBar(self: *AnnotEditor) void {
                 else => if (markup != null) .highlight else .select,
             };
             bar.showOptions(kind);
+            if (a.annot_type == .stamp) bar.showChangeImage();
             bar.setColor(a.color);
             if (markup) |m| bar.setMarkup(@backingInt(m));
             if (kind == .freetext) bar.setFont(fontFamilyIndex(&a.font_name), a.font_size);
@@ -326,7 +333,7 @@ pub fn syncBar(self: *AnnotEditor) void {
     }
     bar.showOptions(self.tool);
     const col = switch (self.tool) {
-        .highlight, .select, .redact, .edit_text => self.highlight_color,
+        .highlight, .select, .redact, .edit_text, .image => self.highlight_color,
         .freetext => self.freetext_color,
         .ink => self.ink_color,
     };
@@ -353,7 +360,7 @@ pub fn setColor(self: *AnnotEditor, rgb: [3]f32) void {
         .highlight, .select => self.highlight_color = rgb,
         .freetext => self.freetext_color = rgb,
         .ink => self.ink_color = rgb,
-        .redact, .edit_text => {},
+        .redact, .edit_text, .image => {},
     }
 }
 
@@ -597,9 +604,10 @@ pub fn onKey(self: *AnnotEditor, keyval: c.guint, state: c.GdkModifierType) bool
     switch (keyval) {
         keymap.Key.Escape => self.select(null),
         keymap.Key.Delete, keymap.Key.BackSpace => self.delete(.{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num }),
-        keymap.Key.Return, keymap.Key.KP_Enter => {
-            if (sel.annot.annot_type != .free_text) return false;
-            self.beginFreeTextEdit(sel.page_index, sel.annot);
+        keymap.Key.Return, keymap.Key.KP_Enter => switch (sel.annot.annot_type) {
+            .free_text => self.beginFreeTextEdit(sel.page_index, sel.annot),
+            .stamp => self.changeImage(.{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num }),
+            else => return false,
         },
         keymap.Key.Left, keymap.Key.Right, keymap.Key.Up, keymap.Key.Down => {
             if (!sel.annot.isMovable()) return false;
@@ -665,6 +673,48 @@ fn addMarkup(self: *AnnotEditor, kind: Document.Markup, rgb: [3]f32) ?AnnotRef {
     w.selection.clear(w.allocator);
     self.edited(page);
     return .{ .page_index = page, .obj_num = obj };
+}
+
+// ---------------- Images ----------------
+
+/// Put the image chosen for the Image tool where it was clicked, no bigger than half the
+/// page, then select it to move and resize
+fn onImageChosen(self: *AnnotEditor, path: [:0]const u8) void {
+    const w = self.window();
+    const target = self.image_target orelse return;
+    self.image_target = null;
+    const doc = w.doc orelse return;
+    if (target.page >= w.layout.page_sizes_pt.len) return;
+    const size = w.layout.page_sizes_pt[target.page];
+    var err_buf: [256]u8 = @splat(0);
+    const obj = doc.addImageStamp(target.page, path, target.at.x, target.at.y, size.width / 2.0, size.height / 2.0, &err_buf) catch {
+        return w.showErrorToast(&err_buf, "Failed to add the image");
+    };
+    self.edited(target.page);
+    self.setTool(.select);
+    self.select(.{ .page_index = target.page, .obj_num = obj });
+    _ = c.gtk_widget_grab_focus(w.canvas);
+}
+
+/// Ask for another image for picture `ref`
+pub fn changeImage(self: *AnnotEditor, ref: AnnotRef) void {
+    const w = self.window();
+    self.image_change = ref;
+    dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.imageOpenFileDialog("Change Image"), AnnotEditor, self, onImageReplaced);
+}
+
+fn onImageReplaced(self: *AnnotEditor, path: [:0]const u8) void {
+    const w = self.window();
+    const ref = self.image_change orelse return;
+    self.image_change = null;
+    const doc = w.doc orelse return;
+    var err_buf: [256]u8 = @splat(0);
+    doc.setStampImage(ref.page_index, ref.obj_num, path, &err_buf) catch {
+        return w.showErrorToast(&err_buf, "Failed to change the image");
+    };
+    self.edited(ref.page_index);
+    // The selection outline follows its new height
+    Canvas.queueDraw(w.canvas);
 }
 
 // ---------------- Cut, copy and paste ----------------
@@ -982,6 +1032,17 @@ pub fn click(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) bool {
         }, "");
         return true;
     }
+    if (self.tool == .image) {
+        const doc = w.doc orelse return true;
+        if (!doc.isPdf()) {
+            w.showToast("Annotations are only supported on PDF files");
+            return true;
+        }
+        const hit = w.hitTestViewport(x, y) orelse return true;
+        self.image_target = .{ .page = hit.page_index, .at = .{ .x = hit.x_pt, .y = hit.y_pt } };
+        dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.imageOpenFileDialog("Add Image"), AnnotEditor, self, onImageChosen);
+        return true;
+    }
     if (self.tool == .redact) {
         // A mark can be selected, to delete it
         const hit = self.annotAtViewport(x, y, false);
@@ -1014,6 +1075,11 @@ pub fn click(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) bool {
             }
         } else if (hit.annot.annot_type == .free_text and n_press == 2) {
             self.beginFreeTextEdit(hit.page_index, hit.annot);
+            return true;
+        } else if (hit.annot.annot_type == .stamp and n_press == 2) {
+            // Selected, as the first click left it, while another image is chosen
+            self.select(ref);
+            self.changeImage(ref);
             return true;
         }
     }
@@ -1176,8 +1242,8 @@ pub fn drawSelection(self: *AnnotEditor, snapshot: draw.Snapshot) void {
     draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, .{ ACCENT[0], ACCENT[1], ACCENT[2], 0.9 });
     if (!f.hit.annot.isMovable()) return;
     const half = HANDLE_SIZE / 2.0;
-    // Drawings also stretch along one axis from the middle of a side
-    const sides: usize = if (f.hit.annot.annot_type == .ink) 2 else 1;
+    // Drawings and pictures also stretch along one axis from the middle of a side
+    const sides: usize = if (stretches(f.hit.annot)) 2 else 1;
     for (0..sides) |side| for (0..4) |i| {
         const p = if (side == 0) cornerPoint(r, @intCast(i)) else edgePoint(r, @intCast(i));
         draw.rect(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, .{ 1.0, 1.0, 1.0, 1.0 });
@@ -1238,12 +1304,18 @@ fn handleAt(self: *AnnotEditor, x: f64, y: f64) ?SelectionHandle {
     for (0..4) |i| {
         if (near(cornerPoint(f.outline, @intCast(i)), px, py)) return .{ .corner = @intCast(i) };
     }
-    if (f.hit.annot.annot_type != .ink) return null;
-    if (near(rotateKnob(f.outline), px, py)) return .rotate;
+    if (!stretches(f.hit.annot)) return null;
+    // Only drawings turn: a picture's box stays upright, so turning it would only resize it
+    if (f.hit.annot.annot_type == .ink and near(rotateKnob(f.outline), px, py)) return .rotate;
     for (0..4) |i| {
         if (near(edgePoint(f.outline, @intCast(i)), px, py)) return .{ .edge = @intCast(i) };
     }
     return null;
+}
+
+/// Whether annotation `a` stretches along one axis from the middle of a side
+fn stretches(a: PageAnnot) bool {
+    return a.annot_type == .ink or a.annot_type == .stamp;
 }
 
 // ---------------- Moving, resizing and turning ----------------

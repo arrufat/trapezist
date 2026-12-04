@@ -8,7 +8,7 @@ const c = @import("c");
 const ui = @import("../ui.zig");
 const Bar = @This();
 
-pub const Tool = enum(u8) { select, highlight, freetext, edit_text, ink, redact };
+pub const Tool = enum(u8) { select, highlight, freetext, edit_text, ink, image, redact };
 
 /// The PDF standard fonts MuPDF draws text annotations with, in the font menu's order
 pub const font_families = [_][*:0]const u8{ "Sans", "Serif", "Mono" };
@@ -21,6 +21,7 @@ pub const Event = union(enum) {
     /// `family` indexes `font_families`
     font: struct { family: usize, size: f32 },
     stroke_width: f32,
+    change_image,
     apply_redactions,
     undo,
     redo,
@@ -51,6 +52,8 @@ font_size: *c.GtkSpinButton,
 width_box: *c.GtkWidget,
 width_spin: *c.GtkSpinButton,
 apply_btn: *c.GtkWidget,
+/// For a selected picture
+change_image_btn: *c.GtkWidget,
 undo_btn: *c.GtkWidget,
 redo_btn: *c.GtkWidget,
 save_btn: *c.GtkWidget,
@@ -65,6 +68,7 @@ const tool_specs = [_]struct { [*:0]const u8, [*:0]const u8, [*:0]const u8 }{
     .{ "insert-text-symbolic", "text", "Add Text" },
     .{ "text-editor-symbolic", "edit-text", "Edit Text" },
     .{ "document-edit-symbolic", "draw", "Draw" },
+    .{ "image-x-generic-symbolic", "image", "Add Image" },
     .{ "redact-symbolic", "redact", "Redact" },
 };
 
@@ -150,6 +154,9 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_widget_set_tooltip_text(apply_btn, "Apply Redactions");
     c.gtk_box_append(options, apply_btn);
 
+    const change_image_btn = c.gtk_button_new_with_label("Change Image…");
+    c.gtk_box_append(options, change_image_btn);
+
     const undo_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(undo_box, "linked");
     // Pushes itself and Save to the right end
@@ -195,6 +202,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
         .width_box = width_box,
         .width_spin = ui.cast(*c.GtkSpinButton, width_spin),
         .apply_btn = apply_btn,
+        .change_image_btn = change_image_btn,
         .undo_btn = undo_btn,
         .redo_btn = redo_btn,
         .save_btn = save_btn,
@@ -211,6 +219,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     ui.connect(font_size, "value-changed", &onFontSizeChanged, self);
     ui.connect(width_spin, "value-changed", &onStrokeWidthChanged, self);
     ui.connect(apply_btn, "clicked", &buttonHandler(.apply_redactions), self);
+    ui.connect(change_image_btn, "clicked", &buttonHandler(.change_image), self);
     ui.connect(undo_btn, "clicked", &buttonHandler(.undo), self);
     ui.connect(redo_btn, "clicked", &buttonHandler(.redo), self);
     ui.connect(save_btn, "clicked", &buttonHandler(.save), self);
@@ -275,12 +284,20 @@ pub fn setTool(self: *Bar, tool: Tool) void {
 /// Show the options for `kind` without changing the tool, e.g. for a selected annotation.
 /// Like the other setters, this doesn't report back.
 pub fn showOptions(self: *Bar, kind: Tool) void {
-    c.gtk_widget_set_visible(self.color_btn, @intFromBool(kind != .select and kind != .redact and kind != .edit_text));
+    c.gtk_widget_set_visible(self.color_btn, @intFromBool(kind != .select and kind != .redact and kind != .edit_text and kind != .image));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.markup_group), @intFromBool(kind == .highlight));
     c.gtk_widget_set_visible(self.font_box, @intFromBool(kind == .freetext));
     c.gtk_widget_set_visible(self.width_box, @intFromBool(kind == .ink));
     c.gtk_widget_set_visible(self.apply_btn, @intFromBool(kind == .redact));
-    self.has_options = kind != .select and kind != .edit_text;
+    c.gtk_widget_set_visible(self.change_image_btn, 0);
+    self.has_options = kind != .select and kind != .edit_text and kind != .image;
+    self.syncOptionsRow();
+}
+
+/// Offer to change the image of the selected picture, after `showOptions`
+pub fn showChangeImage(self: *Bar) void {
+    c.gtk_widget_set_visible(self.change_image_btn, 1);
+    self.has_options = true;
     self.syncOptionsRow();
 }
 
