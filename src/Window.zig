@@ -1549,6 +1549,9 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
             }
         }
 
+        // Form fields that can be filled in, so they stand out from the page around them
+        if (self.doc) |doc| if (doc.isPdf()) self.drawFillableFields(snapshot, doc, p, rx, ry);
+
         // Search matches
         while (match_cursor < matches.len and matches[match_cursor].page_index == p) : (match_cursor += 1) {
             const hr = self.pageRectToScreen(p, rx, ry, matches[match_cursor].rect, 2.0);
@@ -1582,6 +1585,23 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
         self.annots.drawReplacedLine(snapshot, p, rx, ry);
     }
     self.annots.drawSelection(snapshot);
+}
+
+/// Tint the form fields of page `page` (drawn at rx, ry) that a click fills in, ticks or
+/// picks, and outline them, as other PDF readers do
+fn drawFillableFields(self: *Window, snapshot: draw.Snapshot, doc: *Document, page: usize, rx: f32, ry: f32) void {
+    const fill = [4]f32{ 0.21, 0.52, 0.89, 0.12 };
+    const edge = [4]f32{ 0.21, 0.52, 0.89, 0.55 };
+    for (doc.getPageAnnots(page)) |a| {
+        if (a.annot_type != .widget or a.is_readonly) continue;
+        switch (a.widget_type) {
+            .text, .checkbox, .radiobutton => {},
+            else => continue,
+        }
+        const r = self.pageRectToScreen(page, rx, ry, a.rect, 0.0);
+        draw.rect(snapshot, r.x, r.y, r.w, r.h, fill);
+        draw.border(snapshot, r.x, r.y, r.w, r.h, 1.0, edge);
+    }
 }
 
 /// Widget rectangle of page rect `r` on page `page`, each side at least `min_size_pt`
