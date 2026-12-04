@@ -29,10 +29,47 @@ pub fn setToggle(window: *c.AdwApplicationWindow, name: [*:0]const u8, on: bool,
     c.g_simple_action_set_enabled(simple, @intFromBool(enabled));
 }
 
+/// The shortcut menus show beside each action, as GNOME apps do: display only, as the
+/// keymap handles the keys. One per action, the desktop one rather than a vim alias.
+const accels = [_]struct { []const u8, [*:0]const u8 }{
+    .{ "win.open", "<Control>o" },
+    .{ "win.save", "<Control>s" },
+    .{ "win.save-as", "<Control><Shift>s" },
+    .{ "win.print", "<Control>p" },
+    .{ "win.search", "<Control>f" },
+    .{ "win.copy", "<Control>c" },
+    .{ "win.delete-annot", "Delete" },
+    .{ "win.zoom-in", "<Control>plus" },
+    .{ "win.zoom-out", "<Control>minus" },
+    .{ "win.fit-width", "w" },
+    .{ "win.fit-page", "a" },
+    .{ "win.zoom-reset", "<Control>0" },
+    .{ "win.continuous", "c" },
+    .{ "win.dual-page", "<Control>d" },
+    .{ "win.dark-mode", "i" },
+    .{ "win.rotate-cw", "r" },
+    .{ "win.rotate-ccw", "<Shift>r" },
+    .{ "win.fullscreen", "F11" },
+    .{ "win.toggle-chrome", "<Control>h" },
+    .{ "win.properties", "<Alt>Return" },
+    .{ "win.shortcuts", "<Control>question" },
+};
+
+fn accelFor(action: [*:0]const u8) ?[*:0]const u8 {
+    const name = std.mem.span(action);
+    for (accels) |a| if (std.mem.eql(u8, a[0], name)) return a[1];
+    return null;
+}
+
 fn appendSection(root: *c.GMenu, entries: []const Entry) void {
     const sec = c.g_menu_new().?;
     defer c.g_object_unref(sec);
-    for (entries) |e| c.g_menu_append(sec, e[0], e[1]);
+    for (entries) |e| {
+        const item = c.g_menu_item_new(e[0], e[1]);
+        defer c.g_object_unref(item);
+        if (accelFor(e[1])) |accel| c.g_menu_item_set_attribute_value(item, "accel", c.g_variant_new_string(accel));
+        c.g_menu_append_item(sec, item);
+    }
     c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, sec));
 }
 
