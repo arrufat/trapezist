@@ -9,14 +9,17 @@ const SelectionRect = Document.SelectionRect;
 const PointPt = @import("layout.zig").PointPt;
 
 page: ?usize = null,
-/// Where the drag began, and where it is now
+/// Where the drag began
+anchor: PointPt = .{ .x = 0.0, .y = 0.0 },
+/// The ends of the selected text, snapped to words or lines with `snap`
 from: PointPt = .{ .x = 0.0, .y = 0.0 },
 to: PointPt = .{ .x = 0.0, .y = 0.0 },
 /// The selected text's highlight rectangles, owned
 rects: []SelectionRect = &.{},
 /// The pointer has moved far enough to select
 dragging: bool = false,
-/// What a click selects once released: words on a double click, lines on a triple
+/// What a click selects once released, or a drag from it extends by: words after a
+/// double click, lines after a triple
 snap: Document.SnapMode = .chars,
 
 pub fn isEmpty(self: TextSelection) bool {
@@ -36,28 +39,35 @@ pub fn clear(self: *TextSelection, allocator: Allocator) void {
 /// A drag begins at `pt` on `page`
 pub fn begin(self: *TextSelection, page: usize, pt: PointPt) void {
     self.page = page;
+    self.anchor = pt;
     self.from = pt;
     self.to = pt;
 }
 
-/// The drag has reached `pt`: select the text in between
+/// The drag has reached `pt`: select the text in between, by whole words or lines after
+/// a double or triple click
 pub fn extend(self: *TextSelection, allocator: Allocator, doc: *Document, pt: PointPt) void {
     const page = self.page orelse return;
     self.dragging = true;
-    self.to = pt;
-    const rects = doc.highlightSelection(allocator, page, self.from.x, self.from.y, pt.x, pt.y) catch return;
-    allocator.free(self.rects);
-    self.rects = rects;
+    self.select(allocator, doc, page, self.anchor, pt, self.snap);
 }
 
 /// Select the word or line (`mode`) around `pt` on `page`
 pub fn selectAround(self: *TextSelection, allocator: Allocator, doc: *Document, page: usize, pt: PointPt, mode: Document.SnapMode) void {
-    var from = pt;
-    var to = pt;
-    doc.snapSelection(page, &from, &to, mode);
+    self.page = page;
+    self.anchor = pt;
+    self.select(allocator, doc, page, pt, pt, mode);
+}
+
+fn select(self: *TextSelection, allocator: Allocator, doc: *Document, page: usize, a: PointPt, b: PointPt, mode: Document.SnapMode) void {
+    var from = a;
+    var to = b;
+    if (mode != .chars) doc.snapSelection(page, &from, &to, mode);
     const rects = doc.highlightSelection(allocator, page, from.x, from.y, to.x, to.y) catch return;
     allocator.free(self.rects);
-    self.* = .{ .page = page, .from = from, .to = to, .rects = rects };
+    self.rects = rects;
+    self.from = from;
+    self.to = to;
 }
 
 /// The selected text, owned by the caller; null when nothing is selected

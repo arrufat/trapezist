@@ -2394,4 +2394,15 @@ test "a selection snaps to the word or the line around a point" {
         defer alloc.free(text);
         try std.testing.expectEqualStrings(e[1], std.mem.trim(u8, text, " \n"));
     }
+
+    // Dragged from inside "on" into "Thursday", either way, by whole words
+    const into: layout.PointPt = .{ .x = 150, .y = 102 };
+    for ([_][2]layout.PointPt{ .{ at, into }, .{ into, at } }) |ends| {
+        var a = ends[0];
+        var b = ends[1];
+        doc.snapSelection(0, &a, &b, .words);
+        const text = (try doc.copySelection(alloc, 0, a.x, a.y, b.x, b.y)) orelse return error.TestUnexpectedResult;
+        defer alloc.free(text);
+        try std.testing.expectEqualStrings("on Thursday.", std.mem.trim(u8, text, " \n"));
+    }
 }
