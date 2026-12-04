@@ -44,6 +44,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
+        .strip = optimize == .fast or optimize == .small,
         .imports = &.{
             .{ .name = "c", .module = c_translator.mod },
             .{ .name = "mupdf_c", .module = mupdf_translator.mod },
