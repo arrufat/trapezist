@@ -119,6 +119,14 @@ visible: bool = false,
 const OutlineTarget = struct {
     page: ?usize,
     y_pt: f32,
+    /// A PDF's item, by its object, to keep it folded or not as the outline is listed
+    /// again; 0 for none
+    obj: i32,
+    parent: ?usize,
+    /// Its children shown, when it has any
+    expanded: bool,
+    /// Folds and unfolds its children, when it has any
+    arrow: ?*c.GtkWidget,
 };
 
 const AnnotTarget = struct {
@@ -301,6 +309,7 @@ pub fn create(
     self.thumb_layout.fit_width_padding = 36.0;
 
     connect(outline_tab.list, "row-activated", &onOutlineRowActivated, self);
+    c.gtk_list_box_set_filter_func(outline_tab.list, &outlineRowShown, self, null);
     connect(factory, "setup", &onResultSetup, self);
     connect(factory, "bind", &onResultBind, self);
     connect(results_selection, "notify::selected", &onResultSelected, self);
@@ -415,7 +424,9 @@ fn showOutline(self: *Sidebar, doc: *Document) bool {
 /// Select bookmark `index` and show its row, as after it was changed; with the outline
 /// tab not shown, there is nothing to select
 pub fn selectOutline(self: *Sidebar, index: usize) void {
-    if (!self.tabShown("outline")) return;
+    if (!self.tabShown("outline") or index >= self.outline_targets.items.len) return;
+    var at = index;
+    while (self.outline_targets.items[at].parent) |p| : (at = p) self.setOutlineExpanded(p, true);
     const row = c.gtk_list_box_get_row_at_index(self.outline_list, @intCast(index)) orelse return;
     c.gtk_list_box_select_row(self.outline_list, row);
     _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, row));
@@ -789,22 +800,62 @@ fn rowIndex(row: *c.GtkListBoxRow, len: usize) ?usize {
     return if (idx < len) idx else null;
 }
 
+/// List `items`, each folded as the document says, or as it was if it was listed before
 fn populateOutline(self: *Sidebar, items: []const OutlineItem) void {
+    var was = std.AutoHashMap(i32, bool).init(self.allocator);
+    defer was.deinit();
+    for (self.outline_targets.items) |t| if (t.obj != 0 and t.arrow != null) {
+        was.put(t.obj, t.expanded) catch {};
+    };
     c.gtk_list_box_remove_all(self.outline_list);
     self.outline_targets.clearRetainingCapacity();
+    self.outline_targets.ensureTotalCapacity(self.allocator, items.len) catch return;
 
-    for (items) |it| {
-        self.outline_targets.append(self.allocator, .{
-            .page = it.page,
-            .y_pt = it.y_pt,
-        }) catch continue;
+    // The items each depth is in, to find each one's parent
+    var path: [64]usize = undefined;
+    var path_len: usize = 0;
+    for (items, 0..) |it, i| {
+        while (path_len > 0 and items[path[path_len - 1]].depth >= it.depth) path_len -= 1;
+        const parent: ?usize = if (path_len > 0) path[path_len - 1] else null;
+        if (path_len < path.len) {
+            path[path_len] = i;
+            path_len += 1;
+        }
+        const has_children = i + 1 < items.len and items[i + 1].depth > it.depth;
 
-        const row_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6));
-        const indent: c_int = @intCast(@as(u32, @min(it.depth, 6)) * 14 + 6);
+        const row_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 2));
+        const indent: c_int = @intCast(@as(u32, @min(it.depth, 6)) * 14);
         c.gtk_widget_set_margin_start(cast(*c.GtkWidget, row_box), indent);
         c.gtk_widget_set_margin_end(cast(*c.GtkWidget, row_box), 6);
         c.gtk_widget_set_margin_top(cast(*c.GtkWidget, row_box), 4);
         c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, row_box), 4);
+
+        // An arrow for the items with children, room for one for the rest, so titles
+        // line up by depth
+        const expanded = if (it.obj != 0) was.get(it.obj) orelse it.open else it.open;
+        var arrow: ?*c.GtkWidget = null;
+        if (has_children) {
+            const btn = c.gtk_button_new_from_icon_name(arrowIcon(expanded));
+            c.gtk_widget_add_css_class(btn, "flat");
+            c.gtk_widget_add_css_class(btn, "tpz-outline-arrow");
+            c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
+            c.gtk_widget_set_tooltip_text(btn, if (expanded) "Fold" else "Unfold");
+            connect(btn, "clicked", &onOutlineArrowClicked, self);
+            c.gtk_box_append(row_box, btn);
+            arrow = btn;
+        } else {
+            const space = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+            c.gtk_widget_add_css_class(space, "tpz-outline-arrow");
+            c.gtk_box_append(row_box, space);
+        }
+        self.outline_targets.appendAssumeCapacity(.{
+            .page = it.page,
+            .y_pt = it.y_pt,
+            .obj = it.obj,
+            .parent = parent,
+            .expanded = expanded,
+            .arrow = arrow,
+        });
 
         const title_lbl: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(it.title.ptr));
         c.gtk_label_set_xalign(title_lbl, 0.0);
@@ -816,6 +867,40 @@ fn populateOutline(self: *Sidebar, items: []const OutlineItem) void {
 
         c.gtk_list_box_append(self.outline_list, cast(*c.GtkWidget, row_box));
     }
+}
+
+fn arrowIcon(expanded: bool) [*:0]const u8 {
+    return if (expanded) "pan-down-symbolic" else "pan-end-symbolic";
+}
+
+/// Shown unless an item it is in is folded
+fn outlineRowShown(row: ?*c.GtkListBoxRow, data: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Sidebar = cast(*Sidebar, data orelse return 1);
+    const targets = self.outline_targets.items;
+    var at = rowIndex(row orelse return 1, targets.len) orelse return 1;
+    while (targets[at].parent) |p| : (at = p) {
+        if (!targets[p].expanded) return 0;
+    }
+    return 1;
+}
+
+/// Fold or unfold bookmark `index`'s children
+fn setOutlineExpanded(self: *Sidebar, index: usize, expanded: bool) void {
+    if (index >= self.outline_targets.items.len) return;
+    const t = &self.outline_targets.items[index];
+    const arrow = t.arrow orelse return;
+    if (t.expanded == expanded) return;
+    t.expanded = expanded;
+    c.gtk_button_set_icon_name(cast(*c.GtkButton, arrow), arrowIcon(expanded));
+    c.gtk_widget_set_tooltip_text(arrow, if (expanded) "Fold" else "Unfold");
+    c.gtk_list_box_invalidate_filter(self.outline_list);
+}
+
+fn onOutlineArrowClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    const self: *Sidebar = cast(*Sidebar, data orelse return);
+    const row = c.gtk_widget_get_ancestor(cast(*c.GtkWidget, btn), c.gtk_list_box_row_get_type()) orelse return;
+    const idx = rowIndex(cast(*c.GtkListBoxRow, row), self.outline_targets.items.len) orelse return;
+    self.setOutlineExpanded(idx, !self.outline_targets.items[idx].expanded);
 }
 
 // ---------------- Search results ----------------
@@ -991,9 +1076,25 @@ fn onOutlineRightClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata
 
 fn onOutlineKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Sidebar = cast(*Sidebar, userdata orelse return 0);
+    if (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK) != 0) return 0;
+    // Left folds, or goes to the item it is in; Right unfolds
+    if (keyval == c.GDK_KEY_Left or keyval == c.GDK_KEY_Right) {
+        const idx = self.selectedOutline() orelse return 0;
+        const t = self.outline_targets.items[idx];
+        if (keyval == c.GDK_KEY_Right) {
+            self.setOutlineExpanded(idx, true);
+        } else if (t.arrow != null and t.expanded) {
+            self.setOutlineExpanded(idx, false);
+        } else if (t.parent) |p| {
+            const row = c.gtk_list_box_get_row_at_index(self.outline_list, @intCast(p)) orelse return 1;
+            c.gtk_list_box_select_row(self.outline_list, row);
+            _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, row));
+        }
+        return 1;
+    }
     const on_key = self.on_outline_key orelse return 0;
     const doc = self.doc orelse return 0;
-    if (!doc.isPdf() or state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK) != 0) return 0;
+    if (!doc.isPdf()) return 0;
     const key: OutlineKey = switch (keyval) {
         c.GDK_KEY_F2 => .rename,
         c.GDK_KEY_Delete, c.GDK_KEY_KP_Delete => .delete,

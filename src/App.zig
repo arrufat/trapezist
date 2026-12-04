@@ -64,6 +64,7 @@ fn loadStyle() void {
         \\.tpz-autohide.tpz-hidden { opacity: 0; }
         \\.tpz-properties row.entry .edit-icon { opacity: 0; -gtk-icon-size: 1px; min-width: 0; margin: 0; padding: 0; }
         \\.tpz-properties preferencespage > scrolledwindow > viewport > clamp > box { margin: 24px; }
+        \\.tpz-outline-arrow { min-width: 24px; min-height: 24px; padding: 0; }
         \\window.tpz-ssd { border-radius: 0; box-shadow: none; outline: none; }
         \\.tpz-field-editor { background-color: white; color: black; outline: 2px solid @accent_color; outline-offset: 0; }
         \\.tpz-field-editor.tpz-dark-page { background-color: rgb(30, 30, 34); color: rgb(222, 222, 222); }
