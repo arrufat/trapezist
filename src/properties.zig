@@ -5,6 +5,7 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("gtk_util.zig");
+const decorations = @import("decorations.zig");
 const Document = @import("Document.zig");
 
 const PT_PER_MM: f32 = 72.0 / 25.4;
@@ -183,6 +184,7 @@ pub fn show(
     c.gtk_window_set_destroy_with_parent(win, 1);
     c.adw_window_set_content(ui.cast(*c.AdwWindow, win), ui.cast(*c.GtkWidget, view));
     c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, win), "tpz-properties");
+    decorations.setup(win);
     const shortcuts = c.gtk_shortcut_controller_new();
     c.gtk_shortcut_controller_add_shortcut(
         ui.cast(*c.GtkShortcutController, shortcuts),

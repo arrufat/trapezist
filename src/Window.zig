@@ -30,6 +30,7 @@ const Canvas = @import("canvas.zig");
 const dialogs = @import("dialogs.zig");
 const properties = @import("properties.zig");
 const settings = @import("settings.zig");
+const decorations = @import("decorations.zig");
 const menus = @import("menus.zig");
 const print = @import("print.zig");
 const AnnotBar = @import("AnnotBar.zig");
@@ -307,6 +308,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.adw_overlay_split_view_set_content(split_view, cast(*c.GtkWidget, toolbar_view));
     c.adw_toast_overlay_set_child(toast_overlay, cast(*c.GtkWidget, split_view));
     c.adw_application_window_set_content(win, cast(*c.GtkWidget, toast_overlay));
+    decorations.setup(cast(*c.GtkWindow, win));
 
     self.* = .{
         .allocator = allocator,

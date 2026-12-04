@@ -67,6 +67,7 @@ fn loadStyle() void {
         \\.tpz-autohide.tpz-hidden { opacity: 0; }
         \\.tpz-properties row.entry .edit-icon { opacity: 0; -gtk-icon-size: 1px; min-width: 0; margin: 0; padding: 0; }
         \\.tpz-properties preferencespage > scrolledwindow > viewport > clamp > box { margin: 24px; }
+        \\window.tpz-ssd { border-radius: 0; box-shadow: none; outline: none; }
     );
     c.gtk_style_context_add_provider_for_display(display, ui.cast(*c.GtkStyleProvider, css), c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     c.g_object_unref(css);

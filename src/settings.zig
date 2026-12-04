@@ -4,11 +4,16 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("gtk_util.zig");
+const decorations = @import("decorations.zig");
+
+/// Who draws the window frame: auto is the window manager, except on GNOME
+pub const Decorations = enum { auto, client, server };
 
 pub const Settings = struct {
     /// Dragging an image out also offers the picture itself, for apps that take image data
     /// but not files. Files and others then save that instead of the file, as a PNG.
     drag_image_data: bool = false,
+    window_decorations: Decorations = .auto,
 };
 
 /// The current preferences: defaults until `load`
@@ -30,6 +35,10 @@ pub fn load() void {
     var err: ?*c.GError = null;
     const v = c.g_key_file_get_boolean(kf, GROUP, "drag-image-data", &err);
     if (err) |e| c.g_error_free(e) else current.drag_image_data = v != 0;
+    if (c.g_key_file_get_string(kf, GROUP, "window-decorations", null)) |name| {
+        defer c.g_free(name);
+        if (std.meta.stringToEnum(Decorations, std.mem.span(name))) |d| current.window_decorations = d;
+    }
 }
 
 /// Write the preferences file
@@ -46,6 +55,7 @@ pub fn save() void {
     // Keep keys this version doesn't know
     _ = c.g_key_file_load_from_file(kf, path.ptr, c.G_KEY_FILE_KEEP_COMMENTS, null);
     c.g_key_file_set_boolean(kf, GROUP, "drag-image-data", @intFromBool(current.drag_image_data));
+    c.g_key_file_set_string(kf, GROUP, "window-decorations", @tagName(current.window_decorations));
     _ = c.g_key_file_save_to_file(kf, path.ptr, null);
 }
 
@@ -69,6 +79,24 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     ui.connect(drag_row, "notify::active", &onDragImageDataChanged, null);
     c.adw_preferences_group_add(images, drag_row);
 
+    const window = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
+    c.adw_preferences_group_set_title(window, "Window");
+    const deco_row = c.adw_combo_row_new();
+    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, deco_row), "Window Decorations");
+    c.adw_action_row_set_subtitle(
+        ui.cast(*c.AdwActionRow, deco_row),
+        "Automatic draws the frame on GNOME and leaves it to the window manager elsewhere",
+    );
+    // In the order of `Decorations`
+    const names = [_:null]?[*:0]const u8{ "Automatic", "Client-Side", "Server-Side" };
+    const model = c.gtk_string_list_new(&names);
+    defer c.g_object_unref(model);
+    c.adw_combo_row_set_model(ui.cast(*c.AdwComboRow, deco_row), ui.cast(*c.GListModel, model));
+    c.adw_combo_row_set_selected(ui.cast(*c.AdwComboRow, deco_row), @intFromEnum(current.window_decorations));
+    ui.connect(deco_row, "notify::selected", &onDecorationsChanged, null);
+    c.adw_preferences_group_add(window, deco_row);
+
+    c.adw_preferences_page_add(page, window);
     c.adw_preferences_page_add(page, images);
     c.adw_preferences_dialog_add(ui.cast(*c.AdwPreferencesDialog, dialog), page);
     c.adw_dialog_present(ui.cast(*c.AdwDialog, dialog), parent);
@@ -77,4 +105,11 @@ pub fn showDialog(parent: *c.GtkWidget) void {
 fn onDragImageDataChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
     current.drag_image_data = c.adw_switch_row_get_active(row) != 0;
     save();
+}
+
+fn onDecorationsChanged(row: *c.AdwComboRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
+    const selected = c.adw_combo_row_get_selected(row);
+    current.window_decorations = std.enums.fromInt(Decorations, selected) orelse .auto;
+    save();
+    decorations.applyAll();
 }
