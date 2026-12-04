@@ -761,7 +761,8 @@ pub const ViewerWindow = struct {
     }
 
     /// Title the window with the PDF's own title, as Papers does, and the file name below
-    /// it; or with the file name when the PDF has no title
+    /// it; or with the file name when the PDF has no title. A dot before it marks unsaved
+    /// changes, as in Papers.
     fn updateWindowTitle(self: *ViewerWindow) void {
         const path = self.current_path orelse return;
         const basename = std.Io.Dir.path.basename(path);
@@ -769,25 +770,21 @@ pub const ViewerWindow = struct {
         const doc_title = if (self.doc) |d| d.title(&meta_buf) else null;
         self.has_doc_title = doc_title != null;
         var title_buf: [256]u8 = undefined;
-        const title_z = std.mem.printSentinel(&title_buf, "{s}", .{doc_title orelse basename}, 0) catch "Trapezist";
+        const dot = if (self.dirty) "• " else "";
+        const title_z = std.mem.printSentinel(&title_buf, "{s}{s}", .{ dot, doc_title orelse basename }, 0) catch "Trapezist";
         c.adw_window_title_set_title(self.window_title, title_z.ptr);
         c.gtk_window_set_title(cast(*c.GtkWindow, self.window), title_z.ptr);
         self.updateSubtitle();
     }
 
-    /// The file name under a PDF's own title, and whether there are unsaved changes
+    /// The file name under a PDF's own title
     fn updateSubtitle(self: *ViewerWindow) void {
         const name: []const u8 = if (self.has_doc_title)
             std.Io.Dir.path.basename(self.current_path orelse "")
         else
             "";
         var buf: [300]u8 = undefined;
-        const sub_z = if (!self.dirty)
-            std.mem.printSentinel(&buf, "{s}", .{name}, 0) catch ""
-        else if (name.len > 0)
-            std.mem.printSentinel(&buf, "{s} — Unsaved changes", .{name}, 0) catch "Unsaved changes"
-        else
-            "Unsaved changes";
+        const sub_z = std.mem.printSentinel(&buf, "{s}", .{name}, 0) catch "";
         c.adw_window_title_set_subtitle(self.window_title, sub_z.ptr);
     }
 
@@ -1145,7 +1142,7 @@ pub const ViewerWindow = struct {
 
     fn setDirty(self: *ViewerWindow, dirty: bool) void {
         self.dirty = dirty;
-        self.updateSubtitle();
+        self.updateWindowTitle();
         self.annot_bar.setDirty(dirty);
         self.updateUndoRedoState();
     }
