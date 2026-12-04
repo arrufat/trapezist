@@ -19,6 +19,16 @@ pub const Image = c.fz_image;
 pub const fontIsSerif = c.fz_font_is_serif;
 pub const fontIsMonospaced = c.fz_font_is_monospaced;
 
+pub const Matrix = c.fz_matrix;
+pub const IRect = c.fz_irect;
+pub const scale = c.fz_scale;
+pub const preRotate = c.fz_pre_rotate;
+pub const postScale = c.fz_post_scale;
+pub const transformRect = c.fz_transform_rect;
+pub const roundRect = c.fz_round_rect;
+pub const intersectIRect = c.fz_intersect_irect;
+pub const isEmptyIRect = c.fz_is_empty_irect;
+
 const isPointInsideRect = c.fz_is_point_inside_rect;
 const intersectRect = c.fz_intersect_rect;
 const isValidRect = c.fz_is_valid_rect;
@@ -45,6 +55,10 @@ pub fn keepDisplayList(ctx: *mc.TpzContext, dl: *mc.TpzDisplayList) ?*mc.TpzDisp
 
 pub fn dropDisplayList(ctx: *mc.TpzContext, dl: *mc.TpzDisplayList) void {
     c.fz_drop_display_list(context(ctx), @ptrCast(dl));
+}
+
+pub fn boundDisplayList(ctx: *mc.TpzContext, dl: *mc.TpzDisplayList) Rect {
+    return c.fz_bound_display_list(context(ctx), @ptrCast(dl));
 }
 
 pub fn dropStext(ctx: *mc.TpzContext, st: *mc.TpzStext) void {

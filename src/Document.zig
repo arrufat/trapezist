@@ -28,13 +28,51 @@ pub const RenderedPixmap = struct {
         std.c.free(self.samples);
     }
 
-    fn fromC(pix: mc.TpzPixmap, recolor_dark: bool, premultiplied: bool) ?RenderedPixmap {
-        const samples = pix.samples orelse return null;
-        const out: RenderedPixmap = .{ .samples = @ptrCast(samples), .len = pix.len, .width = pix.width, .height = pix.height, .stride = pix.stride };
-        if (recolor_dark) dark.rgba(out.samples, @intCast(out.width), @intCast(out.height), @intCast(out.stride), premultiplied);
-        return out;
+    /// `dl` drawn through `ctm` onto the device pixels of `bbox` (TPZ_RENDER_* `flags`)
+    fn draw(ctx: *mc.TpzContext, dl: *mc.TpzDisplayList, ctm: mupdf.Matrix, bbox: mupdf.IRect, flags: c_int) ?RenderedPixmap {
+        const area: mc.TpzIRect = .{ .x = bbox.x0, .y = bbox.y0, .w = bbox.x1 - bbox.x0, .h = bbox.y1 - bbox.y0 };
+        const stride = area.w * 4;
+        const len = @as(usize, @intCast(stride)) * @as(usize, @intCast(area.h));
+        const samples: [*]u8 = @ptrCast(std.c.malloc(len) orelse return null);
+        if (mc.tpz_render(ctx, dl, &as(mc.TpzMatrix, ctm), area, flags, samples, null, 0) != 0) {
+            std.c.free(samples);
+            return null;
+        }
+        return .{ .samples = samples, .len = len, .width = area.w, .height = area.h, .stride = stride };
     }
 };
+
+/// The transform drawing a page at `scale`, turned `rotation_deg` clockwise
+fn pageTransform(scale: f32, rotation_deg: i32) mupdf.Matrix {
+    return mupdf.preRotate(mupdf.scale(scale, scale), @floatFromInt(rotation_deg));
+}
+
+/// Pages are drawn at most this many pixels across, which a texture can hold
+const MAX_PAGE_PIXELS = 16384;
+
+/// Where page display list `dl` lands drawn at `scale`, turned `rotation_deg`: through
+/// `ctm`, onto the device pixels `bbox`, or with `clip` those of one tile of it
+fn placePage(ctx: *mc.TpzContext, dl: *mc.TpzDisplayList, scale: f32, rotation_deg: i32, clip: ?Clip) ?struct { ctm: mupdf.Matrix, bbox: mupdf.IRect } {
+    if (scale <= 0) return null;
+    const bounds = mupdf.boundDisplayList(ctx, dl);
+    var ctm = pageTransform(scale, rotation_deg);
+    var bbox = mupdf.roundRect(mupdf.transformRect(bounds, ctm));
+    if (clip) |t| {
+        if (t.w <= 0 or t.h <= 0) return null;
+        bbox = mupdf.intersectIRect(bbox, .{ .x0 = bbox.x0 + t.x, .y0 = bbox.y0 + t.y, .x1 = bbox.x0 + t.x + t.w, .y1 = bbox.y0 + t.y + t.h });
+        if (mupdf.isEmptyIRect(bbox) != 0) return null;
+        return .{ .ctm = ctm, .bbox = bbox };
+    }
+    const longest = @max(bbox.x1 - bbox.x0, bbox.y1 - bbox.y0);
+    if (longest > MAX_PAGE_PIXELS) {
+        const fit = @as(f32, MAX_PAGE_PIXELS) / @as(f32, @floatFromInt(longest));
+        ctm = mupdf.postScale(ctm, fit, fit);
+        bbox = mupdf.roundRect(mupdf.transformRect(bounds, ctm));
+    }
+    bbox.x1 = @max(bbox.x1, bbox.x0 + 1);
+    bbox.y1 = @max(bbox.y1, bbox.y0 + 1);
+    return .{ .ctm = ctm, .bbox = bbox };
+}
 
 pub fn mupdfVersion() []const u8 {
     return std.mem.span(mc.tpz_mupdf_version());
@@ -2190,9 +2228,17 @@ pub fn pasteAnnot(self: *Document, page_index: usize, clip: []const u8, at: ?geo
 /// Render annotation `obj_num` alone, as the page would draw it at `scale` and
 /// `rotation_deg`: premultiplied RGBA over transparency, covering its bounds.
 pub fn renderAnnot(self: *Document, page_index: usize, obj_num: i32, scale: f32, rotation_deg: i32, recolor_dark: bool) ?RenderedPixmap {
-    var pix: mc.TpzPixmap = .{};
-    if (mc.tpz_doc_render_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, scale, rotation_deg, &pix, null, 0) != 0) return null;
-    return .fromC(pix, recolor_dark, true);
+    if (scale <= 0 or obj_num <= 0) return null;
+    const dl = mc.tpz_doc_annot_display_list(self.root_ctx, self.doc, @intCast(page_index), obj_num) orelse return null;
+    defer mupdf.dropDisplayList(self.root_ctx, dl);
+    const ctm = pageTransform(scale, rotation_deg);
+    const bbox = mupdf.roundRect(mupdf.transformRect(mupdf.boundDisplayList(self.root_ctx, dl), ctm));
+    const w = bbox.x1 - bbox.x0;
+    const h = bbox.y1 - bbox.y0;
+    if (w < 1 or h < 1 or w > 8192 or h > 8192) return null;
+    const pix = RenderedPixmap.draw(self.root_ctx, dl, ctm, bbox, mc.TPZ_RENDER_TRANSPARENT) orelse return null;
+    if (recolor_dark) dark.rgba(pix.samples, @intCast(pix.width), @intCast(pix.height), @intCast(pix.stride), true);
+    return pix;
 }
 
 /// Recolour a Highlight or Ink annotation and set a stroked one's width; null keeps
@@ -2369,9 +2415,10 @@ fn cacheDisplayList(self: *Document, worker_ctx: *mc.TpzContext, page_index: usi
 /// Render a page to opaque BGRA bytes (Cairo RGB24 layout) for printing, without
 /// touching the shared display-list cache.
 pub fn renderPageForPrint(self: *Document, page_index: usize, scale: f32, rotation_deg: i32) ?RenderedPixmap {
-    var pix: mc.TpzPixmap = .{};
-    if (mc.tpz_doc_render_page_bgra(self.root_ctx, self.doc, @intCast(page_index), scale, rotation_deg, &pix, null, 0) != 0) return null;
-    return .fromC(pix, false, false);
+    const dl = mc.tpz_doc_new_display_list(self.root_ctx, self.doc, @intCast(page_index), null, 0) orelse return null;
+    defer mupdf.dropDisplayList(self.root_ctx, dl);
+    const at = placePage(self.root_ctx, dl, scale, rotation_deg, null) orelse return null;
+    return .draw(self.root_ctx, dl, at.ctm, at.bbox, mc.TPZ_RENDER_BGR);
 }
 
 /// Render a page (or, with `clip`, one physical-pixel tile of it) to an RGBA8888
@@ -2388,9 +2435,10 @@ pub fn renderPage(
     const dl = self.acquireDisplayList(worker_ctx, page_index) orelse return null;
     defer mupdf.dropDisplayList(worker_ctx, dl);
 
-    var pix: mc.TpzPixmap = .{};
-    if (mc.tpz_render_display_list(worker_ctx, dl, scale, rotation_deg, if (clip) |*r| r else null, &pix, null, 0) != 0) return null;
-    return .fromC(pix, recolor_dark, false);
+    const at = placePage(worker_ctx, dl, scale, rotation_deg, clip) orelse return null;
+    const pix = RenderedPixmap.draw(worker_ctx, dl, at.ctm, at.bbox, 0) orelse return null;
+    if (recolor_dark) dark.rgba(pix.samples, @intCast(pix.width), @intCast(pix.height), @intCast(pix.stride), false);
+    return pix;
 }
 
 // ---------------- Headless Smoke Test ----------------

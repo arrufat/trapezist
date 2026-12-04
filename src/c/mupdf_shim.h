@@ -42,14 +42,6 @@ typedef struct TpzMatrix {
  * only for the call; nonzero stops the listing, which then fails. */
 typedef int (*TpzEmit)(void *user, const void *item);
 
-typedef struct TpzPixmap {
-    uint8_t *samples;   /* malloc'ed; the caller frees it */
-    size_t len;         /* stride * height */
-    int width;
-    int height;
-    int stride;
-} TpzPixmap;
-
 /* Root & worker context lifecycle */
 TpzContext *tpz_context_new(size_t max_store_bytes);
 TpzContext *tpz_context_clone(TpzContext *root);
@@ -103,36 +95,24 @@ TpzDisplayList *tpz_doc_new_display_list(TpzContext *ctx, TpzDoc *doc, int page_
  * 0 shows the one hidden again */
 void tpz_doc_hide_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num);
 
-/* Physical-pixel sub-rectangle of a rendered page */
+/* The display list of annotation `obj_num` on `page_num` alone, as the page draws it;
+ * NULL on error */
+TpzDisplayList *tpz_doc_annot_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num);
+
+/* Pixels in device space: from (x, y), w wide and h high */
 typedef struct TpzIRect {
     int x, y, w, h;
 } TpzIRect;
 
-/* Thread-safe rasterization from a display list using a worker's cloned TpzContext.
- * `clip` selects a physical-pixel tile; NULL renders the full page. */
-int tpz_render_display_list(
-    TpzContext *ctx,
-    TpzDisplayList *dl,
-    float scale,
-    int rotation_deg,
-    const TpzIRect *clip,
-    TpzPixmap *out_pix,
-    char *err_buf,
-    size_t err_len
-);
+/* tpz_render flags */
+enum {
+    TPZ_RENDER_BGR = 1,         /* BGRA, Cairo's byte order on little-endian; else RGBA */
+    TPZ_RENDER_TRANSPARENT = 2, /* Premultiplied over transparency; else over white */
+};
 
-/* Render a page to opaque BGRA bytes (Cairo RGB24/ARGB32 on little-endian) from a
- * fresh, uncached display list; for one-off output such as printing. */
-int tpz_doc_render_page_bgra(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    float scale,
-    int rotation_deg,
-    TpzPixmap *out_pix,
-    char *err_buf,
-    size_t err_len
-);
+/* Draw `dl` through `ctm` into `samples`, the pixels of `area`, 4 bytes each and rows
+ * `area.w * 4` bytes apart. Thread-safe with a context of the thread's own. */
+int tpz_render(TpzContext *ctx, TpzDisplayList *dl, const TpzMatrix *ctm, TpzIRect area, int flags, unsigned char *samples, char *err_buf, size_t err_len);
 
 /* Document Table of Contents (flattened outline tree) */
 typedef struct TpzOutlineItem {
@@ -353,20 +333,6 @@ int tpz_doc_copy_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, 
  * its top-left corner at `at`, or where it was if NULL, and moved onto the page if need
  * be. One undo step; returns its object number, or -1. */
 int tpz_doc_paste_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const unsigned char *data, size_t len, const TpzPoint *at, char *err_buf, size_t err_len);
-
-/* Render annotation `obj_num` alone, as the page render would draw it at `scale` and
- * `rotation_deg`, into premultiplied RGBA over transparency, covering its bounds */
-int tpz_doc_render_annot(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    int obj_num,
-    float scale,
-    int rotation_deg,
-    TpzPixmap *out_pix,
-    char *err_buf,
-    size_t err_len
-);
 
 /* Give text markup `obj_num` `type` (text markup's) in `rgb` at `opacity`: recoloured, or
  * replaced over the same text. One undo step, or with `merge` part of the last. Returns

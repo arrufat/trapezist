@@ -426,213 +426,52 @@ void tpz_doc_hide_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num)
     run(ctx, doc, do_hide_annot, &a, NULL, 0);
 }
 
-static int render_display_list_impl(
-    TpzContext *ctx,
-    TpzDisplayList *dl,
-    float scale,
-    int rotation_deg,
-    int bgra,
-    const fz_irect *clip_req,
-    TpzPixmap *out_pix,
-    char *err_buf,
-    size_t err_len
-) {
-    if (scale <= 0.0f) {
-        write_err(err_buf, err_len, "invalid render arguments");
-        return -1;
-    }
-
-    memset(out_pix, 0, sizeof(*out_pix));
-
+int tpz_render(TpzContext *ctx, TpzDisplayList *dl, const TpzMatrix *ctm, TpzIRect area, int flags, unsigned char *samples, char *err_buf, size_t err_len) {
+    fz_context *fz = ctx->fz;
+    fz_irect bbox = { area.x, area.y, area.x + area.w, area.y + area.h };
     fz_pixmap *pix = NULL;
     fz_device *dev = NULL;
-    uint8_t *buf = NULL;
     int status = 0;
-
     fz_var(pix);
     fz_var(dev);
-    fz_var(buf);
-
-    fz_try(ctx->fz) {
-        fz_matrix ctm = fz_pre_rotate(fz_scale(scale, scale), (float)rotation_deg);
-        fz_rect bounds = fz_transform_rect(fz_bound_display_list(ctx->fz, dl), ctm);
-        fz_irect bbox = fz_round_rect(bounds);
-        fz_rect scissor = fz_infinite_rect;
-
-        if (clip_req) {
-            fz_irect req = fz_make_irect(
-                bbox.x0 + clip_req->x0,
-                bbox.y0 + clip_req->y0,
-                bbox.x0 + clip_req->x1,
-                bbox.y0 + clip_req->y1
-            );
-            bbox = fz_intersect_irect(bbox, req);
-            if (fz_is_empty_irect(bbox)) {
-                fz_throw(ctx->fz, FZ_ERROR_GENERIC, "tile outside page bounds");
-            }
-            scissor = fz_rect_from_irect(bbox);
-        } else {
-            int w = bbox.x1 - bbox.x0;
-            int h = bbox.y1 - bbox.y0;
-            if (w < 1) { bbox.x1 = bbox.x0 + 1; w = 1; }
-            if (h < 1) { bbox.y1 = bbox.y0 + 1; h = 1; }
-
-            const int max_dim = 16384;
-            if (w > max_dim || h > max_dim) {
-                float clamp_factor = (float)max_dim / (float)(w > h ? w : h);
-                ctm = fz_post_scale(ctm, clamp_factor, clamp_factor);
-                bounds = fz_transform_rect(fz_bound_display_list(ctx->fz, dl), ctm);
-                bbox = fz_round_rect(bounds);
-                if (bbox.x1 - bbox.x0 < 1) bbox.x1 = bbox.x0 + 1;
-                if (bbox.y1 - bbox.y0 < 1) bbox.y1 = bbox.y0 + 1;
-            }
-        }
-
-        int pix_w = bbox.x1 - bbox.x0;
-        int pix_h = bbox.y1 - bbox.y0;
-        int stride = pix_w * 4;
-        size_t total_bytes = (size_t)stride * (size_t)pix_h;
-
-        /* MuPDF draws straight into the buffer handed to GTK */
-        buf = (uint8_t *)malloc(total_bytes);
-        if (!buf) {
-            fz_throw(ctx->fz, FZ_ERROR_SYSTEM, "failed to allocate pixmap buffer");
-        }
-
-        fz_colorspace *cs = bgra ? fz_device_bgr(ctx->fz) : fz_device_rgb(ctx->fz);
-        pix = fz_new_pixmap_with_bbox_and_data(ctx->fz, cs, bbox, NULL, 1, buf);
-        fz_clear_pixmap_with_value(ctx->fz, pix, 255);
-
-        dev = fz_new_draw_device(ctx->fz, fz_identity, pix);
-        fz_run_display_list(ctx->fz, dl, dev, ctm, scissor, NULL);
-        fz_close_device(ctx->fz, dev);
-        fz_drop_device(ctx->fz, dev);
-        dev = NULL;
-
-        out_pix->samples = buf;
-        out_pix->len = total_bytes;
-        out_pix->width = pix_w;
-        out_pix->height = pix_h;
-        out_pix->stride = stride;
-        buf = NULL; /* Ownership transferred to out_pix */
-    } fz_always(ctx->fz) {
-        if (dev) fz_drop_device(ctx->fz, dev);
-        if (pix) fz_drop_pixmap(ctx->fz, pix);
-        if (buf) free(buf);
-    } fz_catch(ctx->fz) {
-        write_err(err_buf, err_len, fz_caught_message(ctx->fz));
-        status = -1;
-    }
-
-    return status;
-}
-
-int tpz_render_display_list(
-    TpzContext *ctx,
-    TpzDisplayList *dl,
-    float scale,
-    int rotation_deg,
-    const TpzIRect *clip,
-    TpzPixmap *out_pix,
-    char *err_buf,
-    size_t err_len
-) {
-    if (!clip) {
-        return render_display_list_impl(ctx, dl, scale, rotation_deg, 0, NULL, out_pix, err_buf, err_len);
-    }
-    if (clip->w <= 0 || clip->h <= 0) {
-        write_err(err_buf, err_len, "invalid tile dimensions");
-        return -1;
-    }
-    fz_irect clip_req = fz_make_irect(clip->x, clip->y, clip->x + clip->w, clip->y + clip->h);
-    return render_display_list_impl(ctx, dl, scale, rotation_deg, 0, &clip_req, out_pix, err_buf, err_len);
-}
-
-int tpz_doc_render_page_bgra(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    float scale,
-    int rotation_deg,
-    TpzPixmap *out_pix,
-    char *err_buf,
-    size_t err_len
-) {
-    TpzDisplayList *dl = tpz_doc_new_display_list(ctx, doc, page_num, err_buf, err_len);
-    if (!dl) return -1;
-    int status = render_display_list_impl(ctx, dl, scale, rotation_deg, 1, NULL, out_pix, err_buf, err_len);
-    fz_drop_display_list(ctx->fz, dl);
-    return status;
-}
-
-typedef struct RenderAnnotArgs {
-    int page;
-    int obj_num;
-    float scale;
-    int rotation_deg;
-    TpzPixmap *out;
-} RenderAnnotArgs;
-
-static void do_render_annot(fz_context *fz, TpzDoc *doc, void *args) {
-    RenderAnnotArgs *a = args;
-    pdf_page *page = pdf_load_page(fz, need_pdf(fz, doc), a->page);
-    fz_pixmap *pix = NULL;
-    fz_device *dev = NULL;
-    uint8_t *buf = NULL;
-    fz_var(pix);
-    fz_var(dev);
-    fz_var(buf);
     fz_try(fz) {
-        pdf_annot *annot = find_annot_by_obj_num(fz, page, a->obj_num);
-        if (!annot) fz_throw(fz, FZ_ERROR_ARGUMENT, "annotation not found");
-
-        fz_matrix ctm = fz_pre_rotate(fz_scale(a->scale, a->scale), (float)a->rotation_deg);
-        fz_irect bbox = fz_round_rect(fz_transform_rect(pdf_bound_annot(fz, annot), ctm));
-        int w = bbox.x1 - bbox.x0;
-        int h = bbox.y1 - bbox.y0;
-        if (w < 1 || h < 1 || w > 8192 || h > 8192) fz_throw(fz, FZ_ERROR_ARGUMENT, "annotation too small or large to render");
-        int stride = w * 4;
-        size_t total = (size_t)stride * (size_t)h;
-        buf = (uint8_t *)malloc(total);
-        if (!buf) fz_throw(fz, FZ_ERROR_SYSTEM, "failed to allocate pixmap buffer");
-
-        /* Premultiplied RGBA over transparency */
-        pix = fz_new_pixmap_with_bbox_and_data(fz, fz_device_rgb(fz), bbox, NULL, 1, buf);
-        fz_clear_pixmap(fz, pix);
+        fz_colorspace *cs = flags & TPZ_RENDER_BGR ? fz_device_bgr(fz) : fz_device_rgb(fz);
+        pix = fz_new_pixmap_with_bbox_and_data(fz, cs, bbox, NULL, 1, samples);
+        if (flags & TPZ_RENDER_TRANSPARENT)
+            fz_clear_pixmap(fz, pix);
+        else
+            fz_clear_pixmap_with_value(fz, pix, 255);
         dev = fz_new_draw_device(fz, fz_identity, pix);
-        pdf_run_annot(fz, annot, dev, ctm, NULL);
+        fz_run_display_list(fz, dl, dev, *ctm, fz_rect_from_irect(bbox), NULL);
         fz_close_device(fz, dev);
-
-        *a->out = (TpzPixmap){ buf, total, w, h, stride };
-        buf = NULL;
     } fz_always(fz) {
         fz_drop_device(fz, dev);
         fz_drop_pixmap(fz, pix);
+    } fz_catch(fz) {
+        write_err(err_buf, err_len, fz_caught_message(fz));
+        status = -1;
+    }
+    return status;
+}
+
+static void do_annot_display_list(fz_context *fz, TpzDoc *doc, void *args) {
+    PageArgs *a = args;
+    pdf_page *page = pdf_load_page(fz, need_pdf(fz, doc), a->page);
+    fz_try(fz) {
+        pdf_annot *annot = find_annot_by_obj_num(fz, page, a->obj_num);
+        if (!annot) fz_throw(fz, FZ_ERROR_ARGUMENT, "annotation not found");
+        a->result = pdf_new_display_list_from_annot(fz, annot);
+    } fz_always(fz) {
         pdf_drop_page(fz, page);
-        free(buf);
     } fz_catch(fz) {
         fz_rethrow(fz);
     }
 }
 
-int tpz_doc_render_annot(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    int obj_num,
-    float scale,
-    int rotation_deg,
-    TpzPixmap *out_pix,
-    char *err_buf,
-    size_t err_len
-) {
-    memset(out_pix, 0, sizeof(*out_pix));
-    if (scale <= 0.0f || obj_num <= 0) {
-        write_err(err_buf, err_len, "invalid render arguments");
-        return -1;
-    }
-    RenderAnnotArgs a = { page_num, obj_num, scale, rotation_deg, out_pix };
-    return run(ctx, doc, do_render_annot, &a, err_buf, err_len);
+TpzDisplayList *tpz_doc_annot_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num) {
+    PageArgs a = { .page = page_num, .obj_num = obj_num };
+    run(ctx, doc, do_annot_display_list, &a, NULL, 0);
+    return a.result;
 }
 
 /* ---- Outline, links ---- */
