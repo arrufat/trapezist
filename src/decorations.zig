@@ -1,6 +1,6 @@
 //! Who draws the window frame. On GNOME, libadwaita does (client-side, with the window
 //! buttons in the header bar); elsewhere the window manager does, and header bars are
-//! plain toolbars. The Preferences can force either.
+//! plain toolbars. A switch in the Preferences sets it either way.
 //!
 //! AdwWindow refuses gtk_window_set_titlebar(), so GTK keeps believing it decorates the
 //! window. Instead, as Ghostty does, the window is undecorated for GTK, which drops its
@@ -15,11 +15,7 @@ const settings = @import("settings.zig");
 
 /// True when the window manager, not the app, should draw the frame
 pub fn serverSide() bool {
-    return switch (settings.current.window_decorations) {
-        .client => false,
-        .server => true,
-        .auto => !isGnome(c.g_getenv("XDG_CURRENT_DESKTOP")),
-    };
+    return settings.current.server_decorations orelse !isGnome(c.g_getenv("XDG_CURRENT_DESKTOP"));
 }
 
 /// GNOME and its variants: "GNOME", "ubuntu:GNOME", "GNOME-Classic:GNOME", "GNOME-Flashback"
