@@ -36,18 +36,18 @@ const THUMB_GAP: f64 = 42.0;
 /// How far the current page's highlight reaches around its thumbnail
 const THUMB_HIGHLIGHT_PAD: f32 = 8.0;
 
-pub const JumpCallback = *const fn (userdata: ?*anyopaque, page_index: usize, y_pt: f32) void;
+const JumpCallback = *const fn (userdata: ?*anyopaque, page_index: usize, y_pt: f32) void;
 /// An annotation's row was clicked: show annotation `obj_num` of page `page_index`,
 /// whose top is at `y_pt`, and select it
-pub const AnnotSelectCallback = *const fn (userdata: ?*anyopaque, page_index: usize, y_pt: f32, obj_num: i32) void;
+const AnnotSelectCallback = *const fn (userdata: ?*anyopaque, page_index: usize, y_pt: f32, obj_num: i32) void;
 /// A thumbnail was right-clicked, at (x, y) in `canvas`
-pub const PageContextCallback = *const fn (userdata: ?*anyopaque, page_index: usize, canvas: *c.GtkWidget, x: f64, y: f64) void;
-pub const AnnotContextCallback = *const fn (
+const PageContextCallback = *const fn (userdata: ?*anyopaque, page_index: usize, canvas: *c.GtkWidget, x: f64, y: f64) void;
+const AnnotContextCallback = *const fn (
     userdata: ?*anyopaque,
     page_index: usize,
     y_pt: f32,
     obj_num: i32,
-    is_freetext: bool,
+    annot_type: Document.AnnotType,
     list_widget: *c.GtkWidget,
     anchor_parent: *c.GtkWidget,
     x: f64,
@@ -116,7 +116,7 @@ const AnnotTarget = struct {
     page: usize,
     y_pt: f32,
     obj_num: i32,
-    is_freetext: bool,
+    annot_type: Document.AnnotType,
 };
 
 pub fn create(
@@ -135,9 +135,7 @@ pub fn create(
     c.adw_header_bar_set_title_widget(header, c.adw_window_title_new("Trapezist", ""));
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header));
 
-    const search_toggle_w = c.gtk_toggle_button_new();
-    c.gtk_button_set_icon_name(cast(*c.GtkButton, search_toggle_w), "system-search-symbolic");
-    c.gtk_widget_set_tooltip_text(search_toggle_w, "Search Document (/ or Ctrl+F)");
+    const search_toggle_w = ui.iconToggle("system-search-symbolic", "Search Document (/ or Ctrl+F)");
     c.adw_header_bar_pack_start(header, search_toggle_w);
 
     // The search entry, under the header while searching
@@ -297,23 +295,12 @@ pub fn create(
     }
     connect(annot_tab.list, "row-activated", &onAnnotRowActivated, self);
 
-    // Right-click context menu on sidebar annotation rows
-    const annot_rclick: *c.GtkGesture = c.gtk_gesture_click_new().?;
-    c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, annot_rclick), 3);
-    connect(annot_rclick, "pressed", &onAnnotListRightClick, self);
-    c.gtk_widget_add_controller(cast(*c.GtkWidget, annot_tab.list), cast(*c.GtkEventController, annot_rclick));
+    _ = ui.onClick(annot_tab.list, 3, &onAnnotListRightClick, self);
 
-    // Primary click on thumbnail canvas jumps to clicked page
-    const click_gesture: *c.GtkGesture = c.gtk_gesture_click_new().?;
-    c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, click_gesture), 1);
-    connect(click_gesture, "pressed", &onThumbClick, self);
-    c.gtk_widget_add_controller(thumb_canvas, cast(*c.GtkEventController, click_gesture));
+    _ = ui.onClick(thumb_canvas, 1, &onThumbClick, self);
 
     // Right-click on a thumbnail offers what concerns that page
-    const thumb_rclick: *c.GtkGesture = c.gtk_gesture_click_new().?;
-    c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, thumb_rclick), 3);
-    connect(thumb_rclick, "pressed", &onThumbRightClick, self);
-    c.gtk_widget_add_controller(thumb_canvas, cast(*c.GtkEventController, thumb_rclick));
+    _ = ui.onClick(thumb_canvas, 3, &onThumbRightClick, self);
 
     return self;
 }
@@ -532,6 +519,8 @@ fn updateAnnotEmptyState(self: *Sidebar) void {
 /// Insert rows (and targets) for every non-widget annotation on `page_idx` starting at row `pos`.
 fn insertPageRows(self: *Sidebar, doc: *Document, page_idx: usize, pos: usize) void {
     var at = pos;
+    const marked = doc.markedTexts(self.allocator, page_idx) catch &.{};
+    defer Document.freeMarkedTexts(self.allocator, marked);
     const annots = doc.getPageAnnots(page_idx);
     for (annots) |a| {
         if (a.annot_type == .widget) continue;
@@ -542,55 +531,55 @@ fn insertPageRows(self: *Sidebar, doc: *Document, page_idx: usize, pos: usize) v
             .page = page_idx,
             .y_pt = @max(0.0, a.rect.y0 - 24.0),
             .obj_num = a.obj_num,
-            .is_freetext = (a.annot_type == .free_text),
+            .annot_type = a.annot_type,
         }) catch continue;
-        c.gtk_list_box_insert(self.annot_list, annotRow(doc, page_idx, a, replyCount(annots, a.obj_num)), @intCast(at));
+        const text = for (marked) |m| {
+            if (m.obj_num == a.obj_num) break m.text;
+        } else a.contents;
+        c.gtk_list_box_insert(self.annot_list, annotRow(doc, page_idx, a, text, replyCount(annots, a.obj_num)), @intCast(at));
         at += 1;
     }
 }
 
-/// What annotations of PDF subtype `name` are called, and their icon
-fn annotKind(name: []const u8) struct { [*:0]const u8, [*:0]const u8 } {
-    const kinds = [_]struct { []const u8, [*:0]const u8, [*:0]const u8 }{
-        .{ "Highlight", "Highlight", "marker-symbolic" },
-        .{ "Underline", "Underline", "format-text-underline-symbolic" },
-        .{ "StrikeOut", "Strikeout", "format-text-strikethrough-symbolic" },
-        .{ "Squiggly", "Squiggly Underline", "format-text-underline-symbolic" },
-        .{ "FreeText", "Text", "insert-text-symbolic" },
-        .{ "Text", "Note", "sticky-note-symbolic" },
-        .{ "Caret", "Insertion", "insert-caret-symbolic" },
-        .{ "Ink", "Drawing", "document-edit-symbolic" },
-        .{ "Stamp", "Stamp", "image-x-generic-symbolic" },
-        .{ "Square", "Rectangle", "shape-rectangle-symbolic" },
-        .{ "Circle", "Ellipse", "shape-ellipse-symbolic" },
-        .{ "Line", "Line", "shape-arrow-symbolic" },
-        .{ "Polygon", "Polygon", "shape-polygon-symbolic" },
-        .{ "PolyLine", "Polyline", "shape-polygon-symbolic" },
-        .{ "FileAttachment", "Attachment", "mail-attachment-symbolic" },
-        .{ "Redact", "Redaction", "redact-symbolic" },
+/// What annotations of type `t` are called, and their icon
+fn annotKind(t: Document.AnnotType) struct { [*:0]const u8, [*:0]const u8 } {
+    return switch (t) {
+        .highlight => .{ "Highlight", "marker-symbolic" },
+        .underline => .{ "Underline", "format-text-underline-symbolic" },
+        .strike_out => .{ "Strikeout", "format-text-strikethrough-symbolic" },
+        .squiggly => .{ "Squiggly Underline", "format-text-underline-symbolic" },
+        .free_text => .{ "Text", "insert-text-symbolic" },
+        .note => .{ "Note", "sticky-note-symbolic" },
+        .caret => .{ "Insertion", "insert-caret-symbolic" },
+        .ink => .{ "Drawing", "document-edit-symbolic" },
+        .stamp => .{ "Stamp", "image-x-generic-symbolic" },
+        .square => .{ "Rectangle", "shape-rectangle-symbolic" },
+        .circle => .{ "Ellipse", "shape-ellipse-symbolic" },
+        .line => .{ "Line", "shape-arrow-symbolic" },
+        .polygon => .{ "Polygon", "shape-polygon-symbolic" },
+        .polyline => .{ "Polyline", "shape-polygon-symbolic" },
+        .file_attachment => .{ "Attachment", "mail-attachment-symbolic" },
+        .redact => .{ "Redaction", "redact-symbolic" },
+        else => .{ "Annotation", "bookmark-new-symbolic" },
     };
-    for (kinds) |k| if (std.mem.eql(u8, k[0], name)) return .{ k[1], k[2] };
-    return .{ "Annotation", "bookmark-new-symbolic" };
 }
 
 /// A row for annotation `a` of page `page_idx`, as Papers lists them: the page and who
-/// wrote it, then what it says, or the text it marks, beside a bar of its colour
-fn annotRow(doc: *Document, page_idx: usize, a: PageAnnot, replies: usize) *c.GtkWidget {
+/// wrote it, then `text` (what it says, or marks) beside a bar of its colour
+fn annotRow(doc: *Document, page_idx: usize, a: PageAnnot, text: ?[:0]const u8, replies: usize) *c.GtkWidget {
     const row = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 4);
     c.gtk_widget_set_margin_start(row, 8);
     c.gtk_widget_set_margin_end(row, 8);
     c.gtk_widget_set_margin_top(row, 6);
     c.gtk_widget_set_margin_bottom(row, 6);
 
-    const name, const icon_name = annotKind(a.subtypeName());
+    const name, const icon_name = annotKind(a.annot_type);
 
     // Page N · · · author
     const header = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6));
+    var nbuf: [24]u8 = undefined;
     var pbuf: [80]u8 = undefined;
-    const page_txt = if (doc.pageLabel(page_idx)) |l|
-        std.fmt.bufPrintSentinel(&pbuf, "Page {s}", .{l}, 0) catch ""
-    else
-        std.fmt.bufPrintSentinel(&pbuf, "Page {d}", .{page_idx + 1}, 0) catch "";
+    const page_txt = std.fmt.bufPrintSentinel(&pbuf, "Page {s}", .{ui.pageLabel(doc, page_idx, &nbuf)}, 0) catch "";
     const page_lbl = c.gtk_label_new(page_txt.ptr);
     c.gtk_widget_add_css_class(page_lbl, "heading");
     c.gtk_box_append(header, page_lbl);
@@ -623,7 +612,6 @@ fn annotRow(doc: *Document, page_idx: usize, a: PageAnnot, replies: usize) *c.Gt
         appendReplyCount(cast(*c.GtkBox, row), replies);
         return row;
     };
-    const text = a.marked_text orelse a.contents;
     var buf: [400]u8 = undefined;
     const shown: [:0]const u8 = if (text) |t| oneLine(&buf, t) else "";
     const text_lbl = c.gtk_label_new(if (shown.len > 0) shown.ptr else name);
@@ -764,13 +752,8 @@ fn createListTab(
 
 /// The page's printed label, as in the page entry, or its number if the PDF has none
 fn appendPageLabel(row_box: *c.GtkBox, doc: ?*Document, page_idx: usize) void {
-    const label = if (doc) |d| d.pageLabel(page_idx) else null;
-    var pbuf: [64]u8 = undefined;
-    const ptxt = if (label) |l|
-        std.mem.printSentinel(&pbuf, "{s}", .{l}, 0) catch ""
-    else
-        std.mem.printSentinel(&pbuf, "{d}", .{page_idx + 1}, 0) catch "";
-    const page_lbl: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(ptxt.ptr));
+    var pbuf: [24]u8 = undefined;
+    const page_lbl: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(ui.pageLabel(doc, page_idx, &pbuf).ptr));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, page_lbl), "dim-label");
     c.gtk_box_append(row_box, cast(*c.GtkWidget, page_lbl));
 }
@@ -916,9 +899,7 @@ fn onResultBind(_: *c.GtkSignalListItemFactory, object: *c.GObject, userdata: ?*
     c.gtk_label_set_markup(text, resultMarkup(&markup_buf, m.context, m.match_start, m.match_len).ptr);
 
     var num_buf: [24]u8 = undefined;
-    const label: [:0]const u8 = (if (self.doc) |d| d.pageLabel(m.page_index) else null) orelse
-        (std.fmt.bufPrintSentinel(&num_buf, "{d}", .{m.page_index + 1}, 0) catch "");
-    c.gtk_label_set_text(page, label.ptr);
+    c.gtk_label_set_text(page, ui.pageLabel(self.doc, m.page_index, &num_buf).ptr);
 }
 
 /// The match in bold within its line, from a few words before it, as Pango markup
@@ -991,7 +972,7 @@ fn onAnnotListRightClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userda
         target.page,
         target.y_pt,
         target.obj_num,
-        target.is_freetext,
+        target.annot_type,
         cast(*c.GtkWidget, self.annot_list),
         self.root,
         x,
@@ -1035,8 +1016,7 @@ fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int,
             draw.roundedRect(snapshot, rx - pad, ry - pad, rw + 2.0 * pad, card_h, 10.0, .{ fg.red, fg.green, fg.blue, 0.1 });
         }
 
-        draw.pageShadow(snapshot, rx, ry, rw, rh);
-        draw.rect(snapshot, rx, ry, rw, rh, .{ 1.0, 1.0, 1.0, 1.0 });
+        draw.paper(snapshot, rx, ry, rw, rh, draw.white);
 
         const key: CacheKey = .{ .page_index = p, .scale_key = s_key };
         if (self.thumb_cache.get(key)) |tex| {
@@ -1045,10 +1025,8 @@ fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int,
             draw.texture(snapshot, fb.handle, rx, ry, rw, rh, true);
         }
 
-        // The page's printed label, or its number
         var num_buf: [24]u8 = undefined;
-        const label: [:0]const u8 = (if (self.doc) |d| d.pageLabel(p) else null) orelse
-            (std.fmt.bufPrintSentinel(&num_buf, "{d}", .{p + 1}, 0) catch "");
+        const label = ui.pageLabel(self.doc, p, &num_buf);
         c.pango_layout_set_text(self.thumb_label, label.ptr, @intCast(label.len));
         var lw: c_int = 0;
         var lh: c_int = 0;

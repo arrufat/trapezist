@@ -3,18 +3,15 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+/// A scroll position, as geometry.ScrollPos (not imported: this file is tested on its own)
+pub const ScrollPos = struct { x: f64, y: f64 };
 const JumpHistory = @This();
 
-pub const JumpEntry = struct {
-    scroll_x: f64,
-    scroll_y: f64,
-};
-
-pub const MAX_HISTORY: usize = 64;
+const MAX_HISTORY: usize = 64;
 
 allocator: Allocator,
-back_stack: std.ArrayList(JumpEntry) = .empty,
-forward_stack: std.ArrayList(JumpEntry) = .empty,
+back_stack: std.ArrayList(ScrollPos) = .empty,
+forward_stack: std.ArrayList(ScrollPos) = .empty,
 
 pub fn init(allocator: Allocator) JumpHistory {
     return .{ .allocator = allocator };
@@ -40,9 +37,9 @@ pub fn canGoForward(self: *const JumpHistory) bool {
 
 /// Record the current location before jumping to a new destination.
 /// Avoids pushing near-duplicate consecutive positions.
-pub fn push(self: *JumpHistory, current: JumpEntry) void {
+pub fn push(self: *JumpHistory, current: ScrollPos) void {
     if (self.back_stack.getLastOrNull()) |top| {
-        if (@abs(top.scroll_y - current.scroll_y) < 16.0 and @abs(top.scroll_x - current.scroll_x) < 16.0) {
+        if (@abs(top.y - current.y) < 16.0 and @abs(top.x - current.x) < 16.0) {
             return;
         }
     }
@@ -55,22 +52,22 @@ pub fn push(self: *JumpHistory, current: JumpEntry) void {
 
 fn step(
     self: *JumpHistory,
-    from: *std.ArrayList(JumpEntry),
-    to: *std.ArrayList(JumpEntry),
-    current: JumpEntry,
-) ?JumpEntry {
+    from: *std.ArrayList(ScrollPos),
+    to: *std.ArrayList(ScrollPos),
+    current: ScrollPos,
+) ?ScrollPos {
     const target = from.pop() orelse return null;
     to.append(self.allocator, current) catch {};
     return target;
 }
 
 /// Pop the most recent back destination and push `current` onto the forward stack.
-pub fn goBack(self: *JumpHistory, current: JumpEntry) ?JumpEntry {
+pub fn goBack(self: *JumpHistory, current: ScrollPos) ?ScrollPos {
     return self.step(&self.back_stack, &self.forward_stack, current);
 }
 
 /// Pop the most recent forward destination and push `current` onto the back stack.
-pub fn goForward(self: *JumpHistory, current: JumpEntry) ?JumpEntry {
+pub fn goForward(self: *JumpHistory, current: ScrollPos) ?ScrollPos {
     return self.step(&self.forward_stack, &self.back_stack, current);
 }
 
@@ -83,32 +80,32 @@ test "JumpHistory back and forward navigation" {
     try std.testing.expect(!h.canGoBack());
     try std.testing.expect(!h.canGoForward());
 
-    h.push(.{ .scroll_x = 0, .scroll_y = 0 });
-    h.push(.{ .scroll_x = 0, .scroll_y = 500 });
+    h.push(.{ .x = 0, .y = 0 });
+    h.push(.{ .x = 0, .y = 500 });
     // Near-duplicate should be ignored
-    h.push(.{ .scroll_x = 0, .scroll_y = 505 });
+    h.push(.{ .x = 0, .y = 505 });
     try std.testing.expectEqual(@as(usize, 2), h.back_stack.items.len);
 
     // Go back from y=1200 -> should land at 500
-    const b1 = h.goBack(.{ .scroll_x = 0, .scroll_y = 1200 }).?;
-    try std.testing.expectApproxEqAbs(@as(f64, 500), b1.scroll_y, 1e-6);
+    const b1 = h.goBack(.{ .x = 0, .y = 1200 }).?;
+    try std.testing.expectApproxEqAbs(@as(f64, 500), b1.y, 1e-6);
     try std.testing.expect(h.canGoForward());
 
     // Go back again -> should land at 0
     const b2 = h.goBack(b1).?;
-    try std.testing.expectApproxEqAbs(@as(f64, 0), b2.scroll_y, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f64, 0), b2.y, 1e-6);
     try std.testing.expect(!h.canGoBack());
 
     // Go forward -> should land at 500, then 1200
     const f1 = h.goForward(b2).?;
-    try std.testing.expectApproxEqAbs(@as(f64, 500), f1.scroll_y, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f64, 500), f1.y, 1e-6);
     const f2 = h.goForward(f1).?;
-    try std.testing.expectApproxEqAbs(@as(f64, 1200), f2.scroll_y, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f64, 1200), f2.y, 1e-6);
     try std.testing.expect(!h.canGoForward());
 
     // New jump clears forward stack
     _ = h.goBack(f2);
     try std.testing.expect(h.canGoForward());
-    h.push(.{ .scroll_x = 0, .scroll_y = 2000 });
+    h.push(.{ .x = 0, .y = 2000 });
     try std.testing.expect(!h.canGoForward());
 }

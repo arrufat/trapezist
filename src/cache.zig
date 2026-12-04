@@ -112,10 +112,6 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             self.entries = moved;
         }
 
-        pub fn count(self: *const Self) usize {
-            return self.entries.count();
-        }
-
         /// Whether `key` has an up-to-date rendering; if not, it should be (re-)rendered.
         pub fn hasFresh(self: *const Self, key: CacheKey) bool {
             const entry = self.entries.getPtr(key) orelse return false;
@@ -308,6 +304,6 @@ test "PageCache remapPages moves renderings with their pages, stale, and drops t
     try std.testing.expect(!cache.hasFresh(.{ .page_index = 0, .scale_key = 1000 }));
 
     cache.remapPages(null);
-    try std.testing.expectEqual(@as(usize, 0), cache.count());
+    try std.testing.expectEqual(@as(usize, 0), cache.entries.count());
     try std.testing.expectEqual(@as(usize, 3), test_freed_count);
 }

@@ -2,6 +2,7 @@ const std = @import("std");
 const c = @import("c");
 const draw = @import("draw.zig");
 const PageCache = @import("cache.zig").PageCache;
+const Document = @import("Document.zig");
 
 pub fn cast(comptime T: type, ptr: anytype) T {
     return @ptrCast(@alignCast(ptr));
@@ -16,6 +17,16 @@ pub fn connect(obj: anytype, signal: [*:0]const u8, cb: anytype, data: ?*anyopaq
         null,
         0,
     );
+}
+
+/// Call `on_pressed` with `data` on presses of mouse `button` (0 for any) on `widget`;
+/// returns the gesture
+pub fn onClick(widget: anytype, button: c.guint, on_pressed: anytype, data: ?*anyopaque) *c.GtkGesture {
+    const gesture: *c.GtkGesture = c.gtk_gesture_click_new().?;
+    c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, gesture), button);
+    connect(gesture, "pressed", on_pressed, data);
+    c.gtk_widget_add_controller(cast(*c.GtkWidget, widget), cast(*c.GtkEventController, gesture));
+    return gesture;
 }
 
 pub const TextureCache = PageCache(draw.Texture, draw.unref);
@@ -78,4 +89,49 @@ pub fn launchUri(window: ?*c.GtkWindow, uri: [*:0]const u8) void {
 
 pub fn setClipboardText(widget: *c.GtkWidget, text: [*:0]const u8) void {
     c.gdk_clipboard_set_text(c.gtk_widget_get_clipboard(widget), text);
+}
+
+/// A button showing `icon`, with tooltip `tip` and the CSS `classes`
+pub fn iconButton(icon: [*:0]const u8, tip: [*:0]const u8, classes: []const [*:0]const u8) *c.GtkWidget {
+    const btn = c.gtk_button_new_from_icon_name(icon);
+    c.gtk_widget_set_tooltip_text(btn, tip);
+    for (classes) |class| c.gtk_widget_add_css_class(btn, class);
+    return btn;
+}
+
+/// A toggle button showing `icon`, with tooltip `tip`
+pub fn iconToggle(icon: [*:0]const u8, tip: [*:0]const u8) *c.GtkWidget {
+    const btn = c.gtk_toggle_button_new();
+    c.gtk_button_set_icon_name(cast(*c.GtkButton, btn), icon);
+    c.gtk_widget_set_tooltip_text(btn, tip);
+    return btn;
+}
+
+/// Point `popover` at the rectangle (x, y, w, h) of its parent, at least a pixel wide and tall
+pub fn pointAt(popover: *c.GtkPopover, x: f32, y: f32, w: f32, h: f32) void {
+    const rect: c.GdkRectangle = .{
+        .x = @intFromFloat(x),
+        .y = @intFromFloat(y),
+        .width = @max(1, @as(c_int, @intFromFloat(w))),
+        .height = @max(1, @as(c_int, @intFromFloat(h))),
+    };
+    c.gtk_popover_set_pointing_to(popover, &rect);
+}
+
+/// Unparent `widget` from an idle, as it can't be from within its own signal handler
+pub fn unparentLater(widget: anytype) void {
+    _ = c.g_idle_add(&unparentIdle, c.g_object_ref(widget));
+}
+
+fn unparentIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
+    const w = cast(*c.GtkWidget, data.?);
+    defer c.g_object_unref(w);
+    if (c.gtk_widget_get_parent(w) != null) c.gtk_widget_unparent(w);
+    return c.G_SOURCE_REMOVE;
+}
+
+/// Page `index`'s printed label, or its number when `doc` has none for it
+pub fn pageLabel(doc: ?*Document, index: usize, buf: []u8) [:0]const u8 {
+    if (doc) |d| if (d.pageLabel(index)) |l| return l;
+    return std.fmt.bufPrintSentinel(buf, "{d}", .{index + 1}, 0) catch "";
 }

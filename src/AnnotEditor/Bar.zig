@@ -6,12 +6,13 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const MarkupPicker = @import("MarkupPicker.zig");
 const Bar = @This();
 
 pub const Tool = enum(u8) { select, highlight, freetext, note, caret, edit_text, ink, shape, image, redact };
 
 /// The PDF standard fonts MuPDF draws text annotations with, in the font menu's order
-pub const font_families = [_][*:0]const u8{ "Sans", "Serif", "Mono" };
+const font_families = [_][*:0]const u8{ "Sans", "Serif", "Mono" };
 
 pub const Event = union(enum) {
     tool: Tool,
@@ -53,7 +54,6 @@ shape_group: *c.AdwToggleGroup,
 font_box: *c.GtkWidget,
 font_family: *c.GtkDropDown,
 font_size: *c.GtkSpinButton,
-width_box: *c.GtkWidget,
 width_spin: *c.GtkSpinButton,
 apply_btn: *c.GtkWidget,
 /// For a selected picture
@@ -66,21 +66,25 @@ updating: bool = false,
 on_event: *const fn (?*anyopaque, Event) void,
 userdata: ?*anyopaque,
 
+/// A choice in a toggle group: its icon and tooltip
+const ToggleSpec = struct { [*:0]const u8, [*:0]const u8 };
+
+/// The tools, each also named
 const tool_specs = [_]struct { [*:0]const u8, [*:0]const u8, [*:0]const u8 }{
-    .{ "pointer-symbolic", "select", "Select" },
-    .{ "marker-symbolic", "highlight", "Highlight" },
-    .{ "insert-text-symbolic", "text", "Add Text" },
-    .{ "sticky-note-symbolic", "note", "Add Note" },
-    .{ "insert-caret-symbolic", "caret", "Mark Insertion" },
-    .{ "text-editor-symbolic", "edit-text", "Edit Text" },
-    .{ "document-edit-symbolic", "draw", "Draw" },
-    .{ "shapes-symbolic", "shapes", "Draw Shapes" },
-    .{ "image-x-generic-symbolic", "image", "Add Image" },
-    .{ "redact-symbolic", "redact", "Redact" },
+    .{ "pointer-symbolic", "Select", "select" },
+    .{ "marker-symbolic", "Highlight", "highlight" },
+    .{ "insert-text-symbolic", "Add Text", "text" },
+    .{ "sticky-note-symbolic", "Add Note", "note" },
+    .{ "insert-caret-symbolic", "Mark Insertion", "caret" },
+    .{ "text-editor-symbolic", "Edit Text", "edit-text" },
+    .{ "document-edit-symbolic", "Draw", "draw" },
+    .{ "shapes-symbolic", "Draw Shapes", "shapes" },
+    .{ "image-x-generic-symbolic", "Add Image", "image" },
+    .{ "redact-symbolic", "Redact", "redact" },
 };
 
 /// What the Shapes tool draws, in the order of `Document.Shape`
-const shape_specs = [_]struct { [*:0]const u8, [*:0]const u8 }{
+const shape_specs = [_]ToggleSpec{
     .{ "shape-arrow-symbolic", "Arrow" },
     .{ "shape-rectangle-symbolic", "Rectangle" },
     .{ "shape-ellipse-symbolic", "Ellipse" },
@@ -88,11 +92,10 @@ const shape_specs = [_]struct { [*:0]const u8, [*:0]const u8 }{
 };
 
 /// The ways the Highlight tool marks text, in the order of `Document.Markup`
-const markup_specs = [_]struct { [*:0]const u8, [*:0]const u8 }{
-    .{ "marker-symbolic", "Highlight" },
-    .{ "format-text-strikethrough-symbolic", "Strike Out" },
-    .{ "format-text-underline-symbolic", "Underline" },
-    .{ "tools-check-spelling-symbolic", "Squiggly Underline" },
+const markup_specs = blk: {
+    var specs: [MarkupPicker.kinds.values.len]ToggleSpec = undefined;
+    for (&specs, MarkupPicker.kinds.values) |*s, k| s.* = .{ k.icon, k.name };
+    break :blk specs;
 };
 
 pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaque) !*Bar {
@@ -109,15 +112,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_widget_set_halign(options_row_w, c.GTK_ALIGN_CENTER);
     c.gtk_widget_set_visible(options_row_w, 0);
 
-    const tools = ui.cast(*c.AdwToggleGroup, c.adw_toggle_group_new());
-    for (tool_specs) |spec| {
-        const t = c.adw_toggle_new();
-        c.adw_toggle_set_icon_name(t, spec[0]);
-        c.adw_toggle_set_name(t, spec[1]);
-        c.adw_toggle_set_tooltip(t, spec[2]);
-        c.adw_toggle_group_add(tools, t);
-    }
-    c.adw_toggle_group_set_active(tools, 0);
+    const tools = toggleGroup(&tool_specs);
     c.gtk_box_append(box, ui.cast(*c.GtkWidget, tools));
     const separator = c.gtk_separator_new(c.GTK_ORIENTATION_VERTICAL);
     c.gtk_box_append(box, separator);
@@ -135,24 +130,10 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_color_dialog_button_set_rgba(ui.cast(*c.GtkColorDialogButton, color_btn), &init_col);
     c.gtk_box_append(options, color_btn);
 
-    const markup_group = ui.cast(*c.AdwToggleGroup, c.adw_toggle_group_new());
-    for (markup_specs) |spec| {
-        const t = c.adw_toggle_new();
-        c.adw_toggle_set_icon_name(t, spec[0]);
-        c.adw_toggle_set_tooltip(t, spec[1]);
-        c.adw_toggle_group_add(markup_group, t);
-    }
-    c.adw_toggle_group_set_active(markup_group, 0);
+    const markup_group = toggleGroup(&markup_specs);
     c.gtk_box_append(options, ui.cast(*c.GtkWidget, markup_group));
 
-    const shape_group = ui.cast(*c.AdwToggleGroup, c.adw_toggle_group_new());
-    for (shape_specs) |spec| {
-        const t = c.adw_toggle_new();
-        c.adw_toggle_set_icon_name(t, spec[0]);
-        c.adw_toggle_set_tooltip(t, spec[1]);
-        c.adw_toggle_group_add(shape_group, t);
-    }
-    c.adw_toggle_group_set_active(shape_group, 0);
+    const shape_group = toggleGroup(&shape_specs);
     c.gtk_box_append(options, ui.cast(*c.GtkWidget, shape_group));
 
     const font_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 4);
@@ -166,13 +147,11 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_box_append(ui.cast(*c.GtkBox, font_box), font_size);
     c.gtk_box_append(options, font_box);
 
-    const width_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 4);
     const width_spin = c.gtk_spin_button_new_with_range(0.5, 12.0, 0.5);
     c.gtk_spin_button_set_value(ui.cast(*c.GtkSpinButton, width_spin), 2.0);
     c.gtk_spin_button_set_digits(ui.cast(*c.GtkSpinButton, width_spin), 1);
     c.gtk_widget_set_tooltip_text(width_spin, "Stroke Width (pt)");
-    c.gtk_box_append(ui.cast(*c.GtkBox, width_box), width_spin);
-    c.gtk_box_append(options, width_box);
+    c.gtk_box_append(options, width_spin);
 
     const apply_btn = c.gtk_button_new_with_label("Apply");
     c.gtk_widget_add_css_class(apply_btn, "destructive-action");
@@ -187,14 +166,15 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     // Pushes itself and Save to the right end
     c.gtk_widget_set_hexpand(undo_box, 1);
     c.gtk_widget_set_halign(undo_box, c.GTK_ALIGN_END);
-    const undo_btn = iconButton("edit-undo-symbolic", "Undo (Ctrl+Z)");
-    const redo_btn = iconButton("edit-redo-symbolic", "Redo (Ctrl+Shift+Z)");
+    const undo_btn = ui.iconButton("edit-undo-symbolic", "Undo (Ctrl+Z)", &.{});
+    const redo_btn = ui.iconButton("edit-redo-symbolic", "Redo (Ctrl+Shift+Z)", &.{});
     c.gtk_box_append(ui.cast(*c.GtkBox, undo_box), undo_btn);
     c.gtk_box_append(ui.cast(*c.GtkBox, undo_box), redo_btn);
     c.gtk_box_append(box, undo_box);
 
-    const save_btn = iconButton("document-save-symbolic", "Save PDF (Ctrl+S)");
+    const save_btn = ui.iconButton("document-save-symbolic", "Save PDF (Ctrl+S)", &.{});
     c.gtk_box_append(box, save_btn);
+    for ([_]*c.GtkWidget{ undo_btn, redo_btn, save_btn }) |b| c.gtk_widget_set_sensitive(b, 0);
 
     // Scrolls sideways when the window is narrower than the toolbar
     const scroller = c.gtk_scrolled_window_new();
@@ -207,9 +187,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_scrolled_window_set_child(sw, rows);
     c.gtk_revealer_set_child(ui.cast(*c.GtkRevealer, revealer), scroller);
 
-    const toggle = c.gtk_toggle_button_new();
-    c.gtk_button_set_icon_name(ui.cast(*c.GtkButton, toggle), "document-edit-symbolic");
-    c.gtk_widget_set_tooltip_text(toggle, "Annotate (e)");
+    const toggle = ui.iconToggle("document-edit-symbolic", "Annotate (e)");
 
     self.* = .{
         .revealer = revealer,
@@ -225,7 +203,6 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
         .font_box = font_box,
         .font_family = ui.cast(*c.GtkDropDown, font_family),
         .font_size = ui.cast(*c.GtkSpinButton, font_size),
-        .width_box = width_box,
         .width_spin = ui.cast(*c.GtkSpinButton, width_spin),
         .apply_btn = apply_btn,
         .change_image_btn = change_image_btn,
@@ -255,13 +232,6 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
 
 pub fn destroy(self: *Bar) void {
     std.heap.c_allocator.destroy(self);
-}
-
-fn iconButton(icon: [*:0]const u8, tip: [*:0]const u8) *c.GtkWidget {
-    const btn = c.gtk_button_new_from_icon_name(icon);
-    c.gtk_widget_set_tooltip_text(btn, tip);
-    c.gtk_widget_set_sensitive(btn, 0);
-    return btn;
 }
 
 pub fn widget(self: *const Bar) *c.GtkWidget {
@@ -315,7 +285,7 @@ pub fn showOptions(self: *Bar, kind: Tool) void {
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.markup_group), @intFromBool(kind == .highlight));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.shape_group), @intFromBool(kind == .shape));
     c.gtk_widget_set_visible(self.font_box, @intFromBool(kind == .freetext));
-    c.gtk_widget_set_visible(self.width_box, @intFromBool(kind == .ink or kind == .shape));
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.width_spin), @intFromBool(kind == .ink or kind == .shape));
     c.gtk_widget_set_visible(self.apply_btn, @intFromBool(kind == .redact));
     c.gtk_widget_set_visible(self.change_image_btn, 0);
     self.has_options = kind != .select and kind != .edit_text and kind != .image;
@@ -437,6 +407,20 @@ fn onFontSizeChanged(spin: *c.GtkSpinButton, data: ?*anyopaque) callconv(.c) voi
 
 fn onStrokeWidthChanged(spin: *c.GtkSpinButton, data: ?*anyopaque) callconv(.c) void {
     ui.cast(*Bar, data.?).emit(.{ .stroke_width = @floatCast(c.gtk_spin_button_get_value(spin)) });
+}
+
+/// A toggle group of `specs`, ToggleSpecs or tools, the first active
+fn toggleGroup(specs: anytype) *c.AdwToggleGroup {
+    const group = ui.cast(*c.AdwToggleGroup, c.adw_toggle_group_new());
+    for (specs) |spec| {
+        const t = c.adw_toggle_new();
+        c.adw_toggle_set_icon_name(t, spec[0]);
+        c.adw_toggle_set_tooltip(t, spec[1]);
+        if (spec.len > 2) c.adw_toggle_set_name(t, spec[2]);
+        c.adw_toggle_group_add(group, t);
+    }
+    c.adw_toggle_group_set_active(group, 0);
+    return group;
 }
 
 fn buttonHandler(comptime event: Event) fn (*c.GtkButton, ?*anyopaque) callconv(.c) void {

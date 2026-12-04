@@ -29,8 +29,7 @@ pub fn create() *c.GtkWidget {
     c.gtk_box_append(ui.cast(*c.GtkBox, size_box), size_title);
     const stepper = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(stepper, "linked");
-    const smaller = c.gtk_button_new_from_icon_name("list-remove-symbolic");
-    c.gtk_widget_set_tooltip_text(smaller, "Smaller Text");
+    const smaller = ui.iconButton("list-remove-symbolic", "Smaller Text", &.{});
     // The size itself resets it, as the zoom in GNOME Text Editor's menu does
     const size_label = c.gtk_label_new("");
     c.gtk_label_set_width_chars(ui.cast(*c.GtkLabel, size_label), 6);
@@ -38,8 +37,7 @@ pub fn create() *c.GtkWidget {
     const reset = c.gtk_button_new();
     c.gtk_button_set_child(ui.cast(*c.GtkButton, reset), size_label);
     c.gtk_widget_set_tooltip_text(reset, "Reset Text Size");
-    const larger = c.gtk_button_new_from_icon_name("list-add-symbolic");
-    c.gtk_widget_set_tooltip_text(larger, "Larger Text");
+    const larger = ui.iconButton("list-add-symbolic", "Larger Text", &.{});
     c.gtk_box_append(ui.cast(*c.GtkBox, stepper), smaller);
     c.gtk_box_append(ui.cast(*c.GtkBox, stepper), reset);
     c.gtk_box_append(ui.cast(*c.GtkBox, stepper), larger);

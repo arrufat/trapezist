@@ -60,10 +60,10 @@ pub fn isActive(self: *const Comments) bool {
 
 /// Whether what annotation `a` says is a comment, written here: not the text added to
 /// the page, or a picture's file name
-pub fn commentable(a: PageAnnot) bool {
-    return switch (a.annot_type) {
+fn commentable(a: PageAnnot) bool {
+    return switch (a.annot_type.kind()) {
         .free_text, .stamp, .redact, .widget => false,
-        .note, .caret, .highlight, .ink, .shape, .other => true,
+        .note, .caret, .markup, .ink, .shape, .other => true,
     };
 }
 
@@ -88,21 +88,12 @@ pub fn begin(
     owner: ?*anyopaque,
 ) void {
     self.finish();
-    const annots = doc.getPageAnnots(ref.page_index);
-    const annot = for (annots) |a| {
-        if (a.obj_num == ref.obj_num) break a;
-    } else return;
+    const annot = doc.findAnnot(ref) orelse return;
 
     const pop_w = c.gtk_popover_new();
     const pop = ui.cast(*c.GtkPopover, pop_w);
     c.gtk_widget_set_parent(pop_w, canvas);
-    const rect: c.GdkRectangle = .{
-        .x = @intFromFloat(at.x),
-        .y = @intFromFloat(at.y),
-        .width = @max(1, @as(c_int, @intFromFloat(at.w))),
-        .height = @max(1, @as(c_int, @intFromFloat(at.h))),
-    };
-    c.gtk_popover_set_pointing_to(pop, &rect);
+    ui.pointAt(pop, at.x, at.y, at.w, at.h);
     c.gtk_popover_set_position(pop, c.GTK_POS_BOTTOM);
 
     self.* = .{
@@ -121,7 +112,7 @@ pub fn begin(
     if (commentable(annot)) first = self.addText(thread, annot, 80);
 
     // Its replies, and theirs, in the order they were written
-    for (annots) |a| {
+    for (doc.getPageAnnots(ref.page_index)) |a| {
         if (a.in_reply_to == 0 or self.n_replies == self.replies.len) continue;
         if (a.in_reply_to != annot.obj_num and self.replyIndex(a.in_reply_to) == null) continue;
         const box = ui.cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6));
@@ -234,11 +225,8 @@ fn header(self: *Comments, annot: PageAnnot, reply: ?usize) *c.GtkWidget {
         }
     };
     if (reply) |index| if (self.ours(annot)) {
-        const btn = c.gtk_button_new_from_icon_name("user-trash-symbolic");
-        c.gtk_widget_add_css_class(btn, "flat");
-        c.gtk_widget_add_css_class(btn, "circular");
+        const btn = ui.iconButton("user-trash-symbolic", "Delete Reply", &.{ "flat", "circular" });
         c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
-        c.gtk_widget_set_tooltip_text(btn, "Delete Reply");
         c.g_object_set_data(ui.cast(*c.GObject, btn), INDEX_KEY, @ptrFromInt(index + 1));
         ui.connect(btn, "clicked", &onDeleteClicked, self);
         c.gtk_box_append(ui.cast(*c.GtkBox, row), btn);
@@ -302,11 +290,11 @@ fn onClosed(pop: *c.GtkPopover, data: ?*anyopaque) callconv(.c) void {
         var err_buf: [256]u8 = @splat(0);
         const changed = self.save(texts, replies, &err_buf) catch |e| {
             done(self.owner, self.ref.page_index, true, if (e == error.OutOfMemory) "Out of memory" else std.mem.sliceTo(&err_buf, 0));
-            return unparentLater(pop);
+            return ui.unparentLater(pop);
         };
         done(self.owner, self.ref.page_index, changed, null);
     }
-    unparentLater(pop);
+    ui.unparentLater(pop);
 }
 
 /// Write the texts changed and the reply, in one undo step, which adding a fresh
@@ -352,16 +340,4 @@ fn textOf(view: *c.GtkTextView) ![:0]u8 {
     const text = c.gtk_text_buffer_get_text(buffer, &start, &end, 0);
     defer c.g_free(text);
     return allocator.dupeSentinel(u8, std.mem.span(text), 0);
-}
-
-fn unparentLater(pop: *c.GtkPopover) void {
-    // Not from within its own signal
-    _ = c.g_idle_add(&unparentIdle, c.g_object_ref(pop));
-}
-
-fn unparentIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
-    const w = ui.cast(*c.GtkWidget, data.?);
-    defer c.g_object_unref(w);
-    if (c.gtk_widget_get_parent(w) != null) c.gtk_widget_unparent(w);
-    return 0;
 }

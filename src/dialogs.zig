@@ -1,9 +1,9 @@
-//! Dialogs, the form-field popover, the file monitor and the adaptive sidebar setup.
+//! Dialogs, the file monitor and the adaptive sidebar setup.
 
 const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
-const menus = @import("menus.zig");
+const keymap = @import("keymap.zig");
 const Document = @import("Document.zig");
 
 const gpa = std.heap.c_allocator;
@@ -209,26 +209,11 @@ pub fn showAbout(parent: *c.GtkWidget) void {
     present(about, parent);
 }
 
-/// A file dialog titled `title` that filters for PDF documents. The caller owns it.
-pub fn pdfFileDialog(title: [*:0]const u8) *c.GtkFileDialog {
-    const dialog = c.gtk_file_dialog_new().?;
-    c.gtk_file_dialog_set_title(dialog, title);
+/// A MIME type, and the file suffix that also says it, if any
+const FileType = struct { [*:0]const u8, ?[*:0]const u8 };
 
-    const filter = c.gtk_file_filter_new();
-    defer c.g_object_unref(filter);
-    c.gtk_file_filter_set_name(filter, "PDF Documents");
-    c.gtk_file_filter_add_mime_type(filter, "application/pdf");
-    c.gtk_file_filter_add_suffix(filter, "pdf");
-
-    const filters = c.g_list_store_new(c.gtk_file_filter_get_type());
-    defer c.g_object_unref(filters);
-    c.g_list_store_append(filters, filter);
-    c.gtk_file_dialog_set_filters(dialog, ui.cast(*c.GListModel, filters));
-    return dialog;
-}
-
-/// The formats MuPDF opens that are offered, as (MIME type, suffix)
-const document_types = [_]struct { [*:0]const u8, [*:0]const u8 }{
+/// The formats MuPDF opens that are offered, PDF first
+const document_types = [_]FileType{
     .{ "application/pdf", "pdf" },
     .{ "application/epub+zip", "epub" },
     .{ "application/x-mobipocket-ebook", "mobi" },
@@ -238,63 +223,57 @@ const document_types = [_]struct { [*:0]const u8, [*:0]const u8 }{
     .{ "application/vnd.comicbook+zip", "cbz" },
 };
 
-/// A file dialog titled `title` that filters for the documents Trapezist opens. The
-/// caller owns it.
-pub fn documentFileDialog(title: [*:0]const u8) *c.GtkFileDialog {
-    const dialog = c.gtk_file_dialog_new().?;
-    c.gtk_file_dialog_set_title(dialog, title);
+/// The images MuPDF reads
+const image_types = [_]FileType{
+    .{ "image/png", null },
+    .{ "image/jpeg", null },
+    .{ "image/gif", null },
+    .{ "image/bmp", null },
+    .{ "image/tiff", null },
+    .{ "image/x-portable-anymap", null },
+};
 
+/// What a file dialog lists
+pub const Files = enum { pdf, documents, images, png, jpeg };
+
+/// A file dialog titled `title` that filters for `files`. The caller owns it.
+pub fn fileDialog(title: [*:0]const u8, files: Files) *c.GtkFileDialog {
+    const name: [*:0]const u8, const types: []const FileType = switch (files) {
+        .pdf => .{ "PDF Documents", document_types[0..1] },
+        .documents => .{ "Documents", &document_types },
+        .images => .{ "Images", &image_types },
+        .png => .{ "PNG Images", image_types[0..1] },
+        .jpeg => .{ "JPEG Images", image_types[1..2] },
+    };
     const filter = c.gtk_file_filter_new();
     defer c.g_object_unref(filter);
-    c.gtk_file_filter_set_name(filter, "Documents");
-    for (document_types) |t| {
+    c.gtk_file_filter_set_name(filter, name);
+    for (types) |t| {
         c.gtk_file_filter_add_mime_type(filter, t[0]);
-        c.gtk_file_filter_add_suffix(filter, t[1]);
+        if (t[1]) |suffix| c.gtk_file_filter_add_suffix(filter, suffix);
     }
-
     const filters = c.g_list_store_new(c.gtk_file_filter_get_type());
     defer c.g_object_unref(filters);
     c.g_list_store_append(filters, filter);
+
+    const dialog = c.gtk_file_dialog_new().?;
+    c.gtk_file_dialog_set_title(dialog, title);
     c.gtk_file_dialog_set_filters(dialog, ui.cast(*c.GListModel, filters));
     return dialog;
 }
 
-/// A file dialog titled `title` that filters for images saved as `extension`
-/// ("png", "jpg"). The caller owns it.
-pub fn imageFileDialog(title: [*:0]const u8, extension: []const u8) *c.GtkFileDialog {
-    const dialog = c.gtk_file_dialog_new().?;
-    c.gtk_file_dialog_set_title(dialog, title);
-
-    const filter = c.gtk_file_filter_new();
-    defer c.g_object_unref(filter);
-    const jpeg = std.mem.eql(u8, extension, "jpg");
-    c.gtk_file_filter_set_name(filter, if (jpeg) "JPEG Images" else "PNG Images");
-    c.gtk_file_filter_add_mime_type(filter, if (jpeg) "image/jpeg" else "image/png");
-
-    const filters = c.g_list_store_new(c.gtk_file_filter_get_type());
-    defer c.g_object_unref(filters);
-    c.g_list_store_append(filters, filter);
-    c.gtk_file_dialog_set_filters(dialog, ui.cast(*c.GListModel, filters));
-    return dialog;
-}
-
-/// A file dialog titled `title` that filters for images MuPDF reads. The caller owns it.
-pub fn imageOpenFileDialog(title: [*:0]const u8) *c.GtkFileDialog {
-    const dialog = c.gtk_file_dialog_new().?;
-    c.gtk_file_dialog_set_title(dialog, title);
-
-    const filter = c.gtk_file_filter_new();
-    defer c.g_object_unref(filter);
-    c.gtk_file_filter_set_name(filter, "Images");
-    for ([_][*:0]const u8{ "image/png", "image/jpeg", "image/gif", "image/bmp", "image/tiff", "image/x-portable-anymap" }) |mime| {
-        c.gtk_file_filter_add_mime_type(filter, mime);
-    }
-
-    const filters = c.g_list_store_new(c.gtk_file_filter_get_type());
-    defer c.g_object_unref(filters);
-    c.g_list_store_append(filters, filter);
-    c.gtk_file_dialog_set_filters(dialog, ui.cast(*c.GListModel, filters));
-    return dialog;
+/// A file dialog's callback, which hands `onChosen` the path of the file chosen with
+/// `finish`, unless the user cancelled
+fn ChosenPath(comptime finish: anytype, comptime T: type, comptime onChosen: fn (*T, [:0]const u8) void) type {
+    return struct {
+        fn cb(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
+            const file = finish(ui.cast(*c.GtkFileDialog, source.?), res, null) orelse return;
+            defer c.g_object_unref(file);
+            const path = c.g_file_get_path(file) orelse return;
+            defer c.g_free(path);
+            onChosen(ui.cast(*T, data.?), std.mem.span(path));
+        }
+    };
 }
 
 /// Ask for a file to open, with `dialog` (consumed); `onChosen` gets its path unless the
@@ -306,17 +285,8 @@ pub fn showOpenDialog(
     target: *T,
     comptime onChosen: fn (*T, [:0]const u8) void,
 ) void {
-    const Handler = struct {
-        fn finish(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
-            const file = c.gtk_file_dialog_open_finish(ui.cast(*c.GtkFileDialog, source.?), res, null) orelse return;
-            defer c.g_object_unref(file);
-            const path = c.g_file_get_path(file) orelse return;
-            defer c.g_free(path);
-            onChosen(ui.cast(*T, data.?), std.mem.span(path));
-        }
-    };
     defer c.g_object_unref(dialog);
-    c.gtk_file_dialog_open(dialog, parent, null, &Handler.finish, target);
+    c.gtk_file_dialog_open(dialog, parent, null, &ChosenPath(c.gtk_file_dialog_open_finish, T, onChosen).cb, target);
 }
 
 /// Ask where to save, with `dialog` (consumed); `onChosen` gets the path unless the user
@@ -329,18 +299,9 @@ pub fn showSaveDialog(
     target: *T,
     comptime onChosen: fn (*T, [:0]const u8) void,
 ) void {
-    const Handler = struct {
-        fn finish(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
-            const file = c.gtk_file_dialog_save_finish(ui.cast(*c.GtkFileDialog, source.?), res, null) orelse return;
-            defer c.g_object_unref(file);
-            const path = c.g_file_get_path(file) orelse return;
-            defer c.g_free(path);
-            onChosen(ui.cast(*T, data.?), std.mem.span(path));
-        }
-    };
     defer c.g_object_unref(dialog);
     if (initial_name[0] != 0) c.gtk_file_dialog_set_initial_name(dialog, initial_name);
-    c.gtk_file_dialog_save(dialog, parent, null, &Handler.finish, target);
+    c.gtk_file_dialog_save(dialog, parent, null, &ChosenPath(c.gtk_file_dialog_save_finish, T, onChosen).cb, target);
 }
 
 /// What a narrower window gives up, below `max_width_sp`
@@ -392,91 +353,12 @@ pub fn setupAdaptiveLayout(window: *c.AdwApplicationWindow, split_view: *c.AdwOv
     return narrowest;
 }
 
-const Shortcut = struct {
-    title: [*:0]const u8,
-    /// gtk_accelerator_parse() format; alternatives separated by spaces
-    accel: [*:0]const u8,
-    subtitle: ?[*:0]const u8 = null,
-};
-
-const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
-    .{ "Document", &.{
-        .{ .title = "Open", .accel = "<Control>o" },
-        .{ .title = "Save", .accel = "<Control>s" },
-        .{ .title = "Save As", .accel = "<Control><Shift>s" },
-        .{ .title = "Print", .accel = "<Control>p" },
-        .{ .title = "Properties", .accel = "<Alt>Return" },
-        .{ .title = "Quit", .accel = "<Control>q <Control>w q" },
-        .{ .title = "Main Menu", .accel = "F10" },
-        .{ .title = "Preferences", .accel = "<Control>comma" },
-        .{ .title = "Keyboard Shortcuts", .accel = "<Control>question" },
-    } },
-    .{ "Navigation", &.{
-        .{ .title = "Scroll", .accel = "Up Down Left Right", .subtitle = "Or h, j, k and l" },
-        .{ .title = "Half a Page Down", .accel = "d" },
-        .{ .title = "Half a Page Up", .accel = "u" },
-        .{ .title = "Screen Down", .accel = "Page_Down space f" },
-        .{ .title = "Screen Up", .accel = "Page_Up <Shift>space b" },
-        .{ .title = "Next Page", .accel = "n" },
-        .{ .title = "Previous Page", .accel = "p" },
-        .{ .title = "First Page", .accel = "Home g" },
-        .{ .title = "Last Page", .accel = "End <Shift>g" },
-        .{ .title = "Go to Page", .accel = "<Control>l" },
-        .{ .title = "Back", .accel = "<Alt>Left bracketleft" },
-        .{ .title = "Forward", .accel = "<Alt>Right bracketright" },
-    } },
-    .{ "Search", &.{
-        .{ .title = "Find", .accel = "<Control>f slash" },
-        .{ .title = "Next Match", .accel = "<Control>g F3" },
-        .{ .title = "Previous Match", .accel = "<Control><Shift>g <Shift>F3 <Shift>n" },
-    } },
-    .{ "View", &.{
-        .{ .title = "Zoom In", .accel = "<Control>plus plus" },
-        .{ .title = "Zoom Out", .accel = "<Control>minus minus" },
-        .{ .title = "Actual Size", .accel = "<Control>0 0" },
-        .{ .title = "Fit Width", .accel = "w s" },
-        .{ .title = "Fit Page", .accel = "a" },
-        .{ .title = "Continuous", .accel = "c" },
-        .{ .title = "Dual", .accel = "<Control>d <Shift>d" },
-        .{ .title = "Dark Reading Mode", .accel = "i" },
-        .{ .title = "Rotate Clockwise", .accel = "r" },
-        .{ .title = "Rotate Counter-Clockwise", .accel = "<Shift>r" },
-        .{ .title = "Sidebar", .accel = "<Control>b Tab" },
-        .{ .title = "Headerbar", .accel = "<Control>h" },
-        .{ .title = "Fullscreen", .accel = "F11" },
-    } },
-    .{ "Annotations", &.{
-        .{ .title = "Annotation Toolbar", .accel = "e" },
-        .{ .title = "Undo", .accel = "<Control>z" },
-        .{ .title = "Redo", .accel = "<Control><Shift>z <Control>y" },
-        .{ .title = "Copy Selected Text or Annotation", .accel = "<Control>c" },
-        .{ .title = "Cut Selected Annotation", .accel = "<Control>x" },
-        .{ .title = "Paste Annotation", .accel = "<Control>v", .subtitle = "At the pointer" },
-        .{ .title = "Paste Annotation in Place", .accel = "<Control><Shift>v", .subtitle = "On the current page" },
-        .{ .title = "Move Selected Annotation", .accel = "Up Down Left Right", .subtitle = "Shift: faster; Ctrl or Alt: by a pixel" },
-        .{ .title = "Edit Selected Text", .accel = "Return" },
-        .{ .title = "Delete Selected Annotation", .accel = "Delete BackSpace" },
-        .{ .title = "Finish Typing or Drawing", .accel = "Escape <Control>Return" },
-    } },
-    .{ "Organize Pages", &.{
-        .{ .title = "Organize Pages", .accel = "<Control><Shift>o" },
-        .{ .title = "Select Pages", .accel = "Up Down Left Right Home End", .subtitle = "Shift: extend the selection; click with Ctrl or Shift: add to it" },
-        .{ .title = "Select All Pages", .accel = "<Control>a" },
-        .{ .title = "Move Pages", .accel = "", .subtitle = "Drag them between others; drop PDFs there to insert them" },
-        .{ .title = "Rotate Selected Pages", .accel = "r <Shift>r" },
-        .{ .title = "Delete Selected Pages", .accel = "Delete BackSpace" },
-        .{ .title = "Thumbnail Size", .accel = "<Control>plus <Control>minus <Control>0" },
-        .{ .title = "Open Page", .accel = "Return", .subtitle = "Or double-click it" },
-        .{ .title = "Back to the Document", .accel = "Escape" },
-    } },
-};
-
 pub fn showShortcuts(parent: *c.GtkWidget) void {
     const dialog = c.adw_shortcuts_dialog_new();
-    for (shortcut_sections) |sec| {
+    for (keymap.shortcut_sections) |sec| {
         const section = c.adw_shortcuts_section_new(sec[0]);
         for (sec[1]) |s| {
-            const item = c.adw_shortcuts_item_new(s.title, s.accel);
+            const item = c.adw_shortcuts_item_new(s.title, s.accel.ptr);
             if (s.subtitle) |sub| c.adw_shortcuts_item_set_subtitle(item, sub);
             c.adw_shortcuts_section_add(section, item);
         }

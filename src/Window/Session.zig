@@ -223,7 +223,7 @@ pub fn saveAs(self: *Session) void {
         std.mem.printSentinel(&name_buf, "{s}", .{std.Io.Dir.path.basename(p)}, 0) catch "document.pdf"
     else
         "document.pdf";
-    dialogs.showSaveDialog(cast(*c.GtkWindow, w.window), dialogs.pdfFileDialog("Save PDF As"), name_z.ptr, Session, self, onSaveAsChosen);
+    dialogs.showSaveDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog("Save PDF As", .pdf), name_z.ptr, Session, self, onSaveAsChosen);
 }
 
 fn onSaveAsChosen(self: *Session, dest: [:0]const u8) void {
@@ -248,24 +248,7 @@ fn onSaveAsChosen(self: *Session, dest: [:0]const u8) void {
 
 pub fn showOpenDialog(self: *Session) void {
     const w = self.window();
-    const dialog = dialogs.documentFileDialog("Open Document");
-    c.gtk_file_dialog_open(dialog, cast(*c.GtkWindow, w.window), null, &onOpenDialogFinished, self);
-    c.g_object_unref(dialog);
-}
-
-fn onOpenDialogFinished(source: ?*c.GObject, result: ?*c.GAsyncResult, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *Session = cast(*Session, userdata orelse return);
-    const dialog: *c.GtkFileDialog = cast(*c.GtkFileDialog, source orelse return);
-    var gerr: ?*c.GError = null;
-    const gfile = c.gtk_file_dialog_open_finish(dialog, result, &gerr);
-    if (gerr) |e| {
-        c.g_error_free(e);
-        return;
-    }
-    if (gfile) |f| {
-        defer c.g_object_unref(f);
-        _ = self.openGFile(f);
-    }
+    dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog("Open Document", .documents), Session, self, open);
 }
 
 /// A file dropped on the window opens

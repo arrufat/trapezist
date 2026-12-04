@@ -26,13 +26,13 @@ pub const Key = struct {
     pub const minus: u32 = 0x002d;
     pub const slash: u32 = 0x002f;
     pub const question: u32 = 0x003f;
-    pub const @"0": u32 = 0x0030;
-    pub const equal: u32 = 0x003d;
+    const @"0": u32 = 0x0030;
+    const equal: u32 = 0x003d;
     pub const bracketleft: u32 = 0x005b;
     pub const bracketright: u32 = 0x005d;
-    pub const KP_Add: u32 = 0xffab;
-    pub const KP_Subtract: u32 = 0xffad;
-    pub const KP_0: u32 = 0xffb0;
+    const KP_Add: u32 = 0xffab;
+    const KP_Subtract: u32 = 0xffad;
+    const KP_0: u32 = 0xffb0;
 
     pub const D: u32 = 0x0044;
     pub const G: u32 = 0x0047;
@@ -244,6 +244,89 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
         else => .none,
     };
 }
+
+pub const Shortcut = struct {
+    title: [*:0]const u8,
+    /// gtk_accelerator_parse() format; alternatives separated by spaces, the first
+    /// shown in menus
+    accel: [:0]const u8,
+    subtitle: ?[*:0]const u8 = null,
+    /// The menu item it is shown beside, if any
+    action: Action = .none,
+};
+
+/// The keys `mapKey` knows, as the shortcuts dialog lists them
+pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
+    .{ "Document", &.{
+        .{ .title = "Open", .accel = "<Control>o", .action = .open_file },
+        .{ .title = "Save", .accel = "<Control>s", .action = .save_file },
+        .{ .title = "Save As", .accel = "<Control><Shift>s", .action = .save_file_as },
+        .{ .title = "Print", .accel = "<Control>p", .action = .print_document },
+        .{ .title = "Properties", .accel = "<Alt>Return", .action = .show_properties },
+        .{ .title = "Quit", .accel = "<Control>q <Control>w q" },
+        .{ .title = "Main Menu", .accel = "F10" },
+        .{ .title = "Preferences", .accel = "<Control>comma", .action = .show_preferences },
+        .{ .title = "Keyboard Shortcuts", .accel = "<Control>question", .action = .show_shortcuts },
+    } },
+    .{ "Navigation", &.{
+        .{ .title = "Scroll", .accel = "Up Down Left Right", .subtitle = "Or h, j, k and l" },
+        .{ .title = "Half a Page Down", .accel = "d" },
+        .{ .title = "Half a Page Up", .accel = "u" },
+        .{ .title = "Screen Down", .accel = "Page_Down space f" },
+        .{ .title = "Screen Up", .accel = "Page_Up <Shift>space b" },
+        .{ .title = "Next Page", .accel = "n" },
+        .{ .title = "Previous Page", .accel = "p" },
+        .{ .title = "First Page", .accel = "Home g" },
+        .{ .title = "Last Page", .accel = "End <Shift>g" },
+        .{ .title = "Go to Page", .accel = "<Control>l" },
+        .{ .title = "Back", .accel = "<Alt>Left bracketleft", .action = .history_back },
+        .{ .title = "Forward", .accel = "<Alt>Right bracketright", .action = .history_forward },
+    } },
+    .{ "Search", &.{
+        .{ .title = "Find", .accel = "<Control>f slash", .action = .open_search },
+        .{ .title = "Next Match", .accel = "<Control>g F3" },
+        .{ .title = "Previous Match", .accel = "<Control><Shift>g <Shift>F3 <Shift>n" },
+    } },
+    .{ "View", &.{
+        .{ .title = "Zoom In", .accel = "<Control>plus plus", .action = .zoom_in },
+        .{ .title = "Zoom Out", .accel = "<Control>minus minus", .action = .zoom_out },
+        .{ .title = "Actual Size", .accel = "<Control>0 0", .action = .zoom_reset },
+        .{ .title = "Fit Width", .accel = "w s", .action = .zoom_fit_width },
+        .{ .title = "Fit Page", .accel = "a", .action = .zoom_fit_page },
+        .{ .title = "Continuous", .accel = "c", .action = .toggle_continuous },
+        .{ .title = "Dual", .accel = "<Control>d <Shift>d", .action = .toggle_dual_page },
+        .{ .title = "Dark Reading Mode", .accel = "i", .action = .toggle_dark_mode },
+        .{ .title = "Rotate Clockwise", .accel = "r", .action = .rotate_cw },
+        .{ .title = "Rotate Counter-Clockwise", .accel = "<Shift>r", .action = .rotate_ccw },
+        .{ .title = "Sidebar", .accel = "<Control>b Tab" },
+        .{ .title = "Headerbar", .accel = "<Control>h", .action = .toggle_chrome },
+        .{ .title = "Fullscreen", .accel = "F11", .action = .toggle_fullscreen },
+    } },
+    .{ "Annotations", &.{
+        .{ .title = "Annotation Toolbar", .accel = "e" },
+        .{ .title = "Undo", .accel = "<Control>z" },
+        .{ .title = "Redo", .accel = "<Control><Shift>z <Control>y" },
+        .{ .title = "Copy Selected Text or Annotation", .accel = "<Control>c", .action = .copy_selection },
+        .{ .title = "Cut Selected Annotation", .accel = "<Control>x" },
+        .{ .title = "Paste Annotation", .accel = "<Control>v", .subtitle = "At the pointer" },
+        .{ .title = "Paste Annotation in Place", .accel = "<Control><Shift>v", .subtitle = "On the current page" },
+        .{ .title = "Move Selected Annotation", .accel = "Up Down Left Right", .subtitle = "Shift: faster; Ctrl or Alt: by a pixel" },
+        .{ .title = "Edit Selected Text", .accel = "Return" },
+        .{ .title = "Delete Selected Annotation", .accel = "Delete BackSpace", .action = .delete_annot },
+        .{ .title = "Finish Typing or Drawing", .accel = "Escape <Control>Return" },
+    } },
+    .{ "Organize Pages", &.{
+        .{ .title = "Organize Pages", .accel = "<Control><Shift>o", .action = .organize_pages },
+        .{ .title = "Select Pages", .accel = "Up Down Left Right Home End", .subtitle = "Shift: extend the selection; click with Ctrl or Shift: add to it" },
+        .{ .title = "Select All Pages", .accel = "<Control>a" },
+        .{ .title = "Move Pages", .accel = "", .subtitle = "Drag them between others; drop PDFs there to insert them" },
+        .{ .title = "Rotate Selected Pages", .accel = "r <Shift>r" },
+        .{ .title = "Delete Selected Pages", .accel = "Delete BackSpace" },
+        .{ .title = "Thumbnail Size", .accel = "<Control>plus <Control>minus <Control>0" },
+        .{ .title = "Open Page", .accel = "Return", .subtitle = "Or double-click it" },
+        .{ .title = "Back to the Document", .accel = "Escape" },
+    } },
+};
 
 // ---------------- Unit Tests ----------------
 

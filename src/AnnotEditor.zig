@@ -72,14 +72,23 @@ const SELECTION_PAD = 3.0;
 const ACCENT = [3]f32{ 0.21, 0.52, 0.89 };
 
 /// Text or a box being marked for redaction
-pub const REDACT_FILL = [4]f32{ 0.0, 0.0, 0.0, 0.3 };
+const REDACT_FILL = [4]f32{ 0.0, 0.0, 0.0, 0.3 };
 const REDACT_BORDER = [4]f32{ 0.88, 0.11, 0.14, 1.0 };
 /// A box narrower or lower than this (pt) is taken for a slip, not a mark
 const MIN_REDACT_PT = 2.0;
 
 /// Top-most annotation under a viewport point. `annot.contents` is borrowed from the
 /// document's annotation cache and is invalidated by the next edit of that page.
-pub const AnnotHit = struct { page_index: usize, annot: PageAnnot };
+pub const AnnotHit = struct {
+    page_index: usize,
+    annot: PageAnnot,
+
+    pub fn ref(h: AnnotHit) AnnotRef {
+        return .{ .page_index = h.page_index, .obj_num = h.annot.obj_num };
+    }
+};
+
+const NOT_PDF = "Annotations are only supported on PDF files";
 
 /// An annotation being moved, resized or rotated with the pointer. A picture of it follows
 /// the pointer while the page is drawn without it; once applied, the picture stays where
@@ -119,11 +128,10 @@ const Transform = struct {
             .move => t.rect.offset(t.dx, t.dy),
             .resize => blk: {
                 const a = t.anchor;
-                const x0 = a.x + (t.rect.x0 - a.x) * t.sx;
-                const x1 = a.x + (t.rect.x1 - a.x) * t.sx;
-                const y0 = a.y + (t.rect.y0 - a.y) * t.sy;
-                const y1 = a.y + (t.rect.y1 - a.y) * t.sy;
-                break :blk .{ .x0 = @min(x0, x1), .y0 = @min(y0, y1), .x1 = @max(x0, x1), .y1 = @max(y0, y1) };
+                break :blk .spanning(
+                    .{ .x = a.x + (t.rect.x0 - a.x) * t.sx, .y = a.y + (t.rect.y0 - a.y) * t.sy },
+                    .{ .x = a.x + (t.rect.x1 - a.x) * t.sx, .y = a.y + (t.rect.y1 - a.y) * t.sy },
+                );
             },
             .rotate => t.rect,
         };
@@ -149,7 +157,13 @@ const PolygonDraft = struct {
 };
 
 tool: Tool = .select,
-highlight_color: [3]f32 = MarkupPicker.colors[0],
+/// The colour each tool gives what it adds; see `colorTool`
+colors: std.EnumArray(Tool, [3]f32) = .initDefault(MarkupPicker.colors[0], .{
+    .freetext = .{ 0.10, 0.10, 0.12 },
+    .caret = ACCENT,
+    .shape = .{ 0.88, 0.11, 0.14 },
+    .ink = .{ 0.10, 0.17, 0.36 },
+}),
 /// How the menu of selected text last marked it
 markup_kind: Document.Markup = .highlight,
 /// Where the Image tool was clicked, for the image to go once chosen
@@ -159,12 +173,8 @@ image_change: ?AnnotRef = null,
 /// The text markup made from that menu while it is open, which its further choices
 /// change rather than add to
 menu_markup: ?AnnotRef = null,
-freetext_color: [3]f32 = .{ 0.10, 0.10, 0.12 },
-note_color: [3]f32 = MarkupPicker.colors[0],
-caret_color: [3]f32 = ACCENT,
 /// What the Shapes tool draws, and how
 shape_kind: Document.Shape = .arrow,
-shape_color: [3]f32 = .{ 0.88, 0.11, 0.14 },
 shape_width: f32 = 2.0,
 /// A shape being dragged out with the Shapes tool, between two page points
 shape_draft: ?struct { page: usize, start: PointPt, end: PointPt } = null,
@@ -172,7 +182,6 @@ shape_draft: ?struct { page: usize, start: PointPt, end: PointPt } = null,
 polygon: ?PolygonDraft = null,
 /// The comments of an annotation, being read and written
 comments: Comments = .{},
-ink_color: [3]f32 = .{ 0.10, 0.17, 0.36 },
 freetext_font_name: [16]u8 = fontNameBuf(0),
 freetext_font_size: f32 = 12.0,
 ink_stroke_width: f32 = 2.0,
@@ -334,7 +343,7 @@ fn edited(self: *AnnotEditor, page_index: usize) void {
 
 /// Show the toolbar's options for what its changes apply to: the text being typed, else
 /// the selected annotation, else the current tool's defaults for new annotations.
-pub fn syncBar(self: *AnnotEditor) void {
+fn syncBar(self: *AnnotEditor) void {
     const bar = self.window().annot_bar;
     if (self.inline_text.isActive()) {
         const t = self.inline_text.target;
@@ -346,15 +355,16 @@ pub fn syncBar(self: *AnnotEditor) void {
     if (self.selected != null) {
         if (self.selectedAnnot()) |sel| {
             const a = sel.annot;
-            const markup = markupOf(a);
-            const kind: Tool = switch (a.annot_type) {
+            const markup = Document.Markup.of(a.annot_type);
+            const kind: Tool = switch (a.annot_type.kind()) {
                 .free_text => .freetext,
                 .note => .note,
                 .caret => .caret,
                 .shape => .shape,
                 .ink => .ink,
                 .redact => .redact,
-                else => if (markup != null) .highlight else .select,
+                .markup => .highlight,
+                else => .select,
             };
             bar.showOptions(kind);
             if (a.annot_type == .stamp) bar.showChangeImage();
@@ -370,15 +380,7 @@ pub fn syncBar(self: *AnnotEditor) void {
         self.selected = null;
     }
     bar.showOptions(self.tool);
-    const col = switch (self.tool) {
-        .highlight, .select, .redact, .edit_text, .image => self.highlight_color,
-        .freetext => self.freetext_color,
-        .note => self.note_color,
-        .caret => self.caret_color,
-        .shape => self.shape_color,
-        .ink => self.ink_color,
-    };
-    bar.setColor(col);
+    bar.setColor(self.colors.get(colorTool(self.tool)));
     bar.setMarkup(@backingInt(self.markup_kind));
     bar.setFont(fontFamilyIndex(&self.freetext_font_name), self.freetext_font_size);
     bar.setShape(@backingInt(self.shape_kind));
@@ -387,6 +389,20 @@ pub fn syncBar(self: *AnnotEditor) void {
 
 // ---------------- Toolbar changes ----------------
 
+/// Whose colour tool `tool` uses: tools adding nothing coloured share the Highlight
+/// tool's, which the menu of selected text marks in
+fn colorTool(tool: Tool) Tool {
+    return switch (tool) {
+        .select, .redact, .edit_text, .image => .highlight,
+        else => tool,
+    };
+}
+
+/// The colour text is highlighted in
+pub fn highlightColor(self: *const AnnotEditor) [3]f32 {
+    return self.colors.get(.highlight);
+}
+
 pub fn setColor(self: *AnnotEditor, rgb: [3]f32) void {
     defer self.refocusAfterToolbar();
     if (self.inline_text.isActive()) {
@@ -394,21 +410,13 @@ pub fn setColor(self: *AnnotEditor, rgb: [3]f32) void {
         return self.restyleInlineText(t.font_name, t.font_size, rgb);
     }
     // What restyles the shape just drawn draws the next
-    if (self.tool == .shape) self.shape_color = rgb;
+    if (self.tool == .shape) self.colors.set(.shape, rgb);
     if (self.selectedAnnot()) |sel| {
         const a = sel.annot;
         if (a.annot_type == .free_text) return self.restyleFreeText(sel, a.font_name, a.font_size, rgb);
         return self.restyle(sel, rgb, null);
     }
-    switch (self.tool) {
-        .highlight, .select => self.highlight_color = rgb,
-        .freetext => self.freetext_color = rgb,
-        .note => self.note_color = rgb,
-        .caret => self.caret_color = rgb,
-        .shape => self.shape_color = rgb,
-        .ink => self.ink_color = rgb,
-        .redact, .edit_text, .image => {},
-    }
+    self.colors.set(colorTool(self.tool), rgb);
 }
 
 pub fn setFont(self: *AnnotEditor, family: usize, size_pt: f32) void {
@@ -425,25 +433,15 @@ pub fn setFont(self: *AnnotEditor, family: usize, size_pt: f32) void {
     self.freetext_font_size = size_pt;
 }
 
-/// How text markup `a` marks its text, if it is text markup
-fn markupOf(a: PageAnnot) ?Document.Markup {
-    const name = a.subtypeName();
-    if (std.mem.eql(u8, name, "Highlight")) return .highlight;
-    if (std.mem.eql(u8, name, "StrikeOut")) return .strike_out;
-    if (std.mem.eql(u8, name, "Underline")) return .underline;
-    if (std.mem.eql(u8, name, "Squiggly")) return .squiggly;
-    return null;
-}
-
 /// Mark text as `kind` with the Highlight tool, or mark the selected markup's text so
 pub fn setMarkupKind(self: *AnnotEditor, kind: Document.Markup) void {
     defer self.refocusAfterToolbar();
     if (self.selectedAnnot()) |sel| {
-        const old = markupOf(sel.annot) orelse return;
+        const old = Document.Markup.of(sel.annot.annot_type) orelse return;
         if (old == kind) return;
         const w = self.window();
         const doc = w.doc orelse return;
-        const ref: AnnotRef = .{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num };
+        const ref = sel.ref();
         var err_buf: [256]u8 = @splat(0);
         const obj = doc.remark(ref.page_index, ref.obj_num, kind, sel.annot.color, self.joinsLastEdit(.restyle, ref), &err_buf) catch {
             return w.showErrorToast(&err_buf, "Failed to change the markup");
@@ -462,7 +460,7 @@ pub fn setStrokeWidth(self: *AnnotEditor, width_pt: f32) void {
     defer self.refocusAfterToolbar();
     if (self.tool == .shape) self.shape_width = width_pt;
     if (self.selectedAnnot()) |sel| {
-        if (sel.annot.annot_type == .ink or sel.annot.annot_type == .shape) self.restyle(sel, null, width_pt);
+        if (sel.annot.annot_type == .ink or sel.annot.annot_type.kind() == .shape) self.restyle(sel, null, width_pt);
         return;
     }
     if (self.tool == .shape) self.shape_width = width_pt else self.ink_stroke_width = width_pt;
@@ -487,11 +485,13 @@ fn refocusAfterToolbar(self: *AnnotEditor) void {
 // ---------------- Finding and selecting annotations ----------------
 
 pub fn annotAtViewport(self: *AnnotEditor, vx: f64, vy: f64, include_widgets: bool) ?AnnotHit {
-    const w = self.window();
-    const doc = w.doc orelse return null;
-    if (w.layout.pageCount() == 0 or !doc.isPdf()) return null;
+    return self.annotAt(self.window().hitTestViewport(vx, vy) orelse return null, include_widgets);
+}
 
-    const hit = w.hitTestViewport(vx, vy) orelse return null;
+/// The top-most annotation at page point `hit`
+pub fn annotAt(self: *AnnotEditor, hit: Layout.HitResult, include_widgets: bool) ?AnnotHit {
+    const doc = self.window().doc orelse return null;
+    if (!doc.isPdf()) return null;
     // Iterate in reverse so the top-most (most recently created) annotation wins
     const annots = doc.getPageAnnots(hit.page_index);
     var i: usize = annots.len;
@@ -516,11 +516,7 @@ pub fn freeTextAtViewport(self: *AnnotEditor, vx: f64, vy: f64) ?AnnotHit {
 /// borrowed as with `annotAtViewport`.
 fn findAnnot(self: *AnnotEditor, ref: AnnotRef) ?AnnotHit {
     const doc = self.window().doc orelse return null;
-    if (ref.page_index >= doc.pageCount()) return null;
-    for (doc.getPageAnnots(ref.page_index)) |a| {
-        if (a.obj_num == ref.obj_num) return .{ .page_index = ref.page_index, .annot = a };
-    }
-    return null;
+    return .{ .page_index = ref.page_index, .annot = doc.findAnnot(ref) orelse return null };
 }
 
 fn selectedAnnot(self: *AnnotEditor) ?AnnotHit {
@@ -544,8 +540,7 @@ fn joinsLastEdit(self: *AnnotEditor, kind: EditKind, annot: AnnotRef) bool {
     const last = self.last_edit orelse return false;
     const doc = self.window().doc orelse return false;
     const now = doc.undoState();
-    return last.kind == kind and
-        last.annot.page_index == annot.page_index and last.annot.obj_num == annot.obj_num and
+    return last.kind == kind and last.annot.eql(annot) and
         now.current == now.steps and now.current == last.undo.current and now.steps == last.undo.steps and
         c.g_get_monotonic_time() - last.time_us < EDIT_MERGE_US;
 }
@@ -578,11 +573,12 @@ fn restyleFreeTextAt(self: *AnnotEditor, sel: AnnotHit, font_name: [16]u8, font_
     else
         // Text that grows past the page's edge moves back onto it
         InlineText.fitTextRect(w.canvas, text, origin.x, origin.y, name_z, font_size).shiftedOnto(w.layout.page_sizes_pt[page]);
-    const ref: AnnotRef = .{ .page_index = page, .obj_num = a.obj_num };
+    const ref = sel.ref();
     var err_buf: [256]u8 = @splat(0);
     doc.updateFreeText(page, a.obj_num, rect, text, name_z, font_size, color, join and self.joinsLastEdit(.restyle, ref), &err_buf) catch {
         w.showErrorToast(&err_buf, "Failed to restyle text annotation");
-        return;
+        // Shown again, if it was hidden while resized
+        return w.rerenderPages(&.{page});
     };
     if (join) self.noteEdit(.restyle, ref);
     self.edited(page);
@@ -592,7 +588,7 @@ fn restyleFreeTextAt(self: *AnnotEditor, sel: AnnotHit, font_name: [16]u8, font_
 fn restyle(self: *AnnotEditor, sel: AnnotHit, rgb: ?[3]f32, border_width: ?f32) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    const ref: AnnotRef = .{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num };
+    const ref = sel.ref();
     var err_buf: [256]u8 = @splat(0);
     doc.setAnnotStyle(ref.page_index, ref.obj_num, rgb, border_width, self.joinsLastEdit(.restyle, ref), &err_buf) catch {
         w.showErrorToast(&err_buf, "Failed to restyle annotation");
@@ -617,7 +613,7 @@ fn nudgeSelected(self: *AnnotEditor, dx_view: f32, dy_view: f32) void {
     const dx = std.math.clamp(d.x - o.x, @min(0.0, -r.x0), @max(0.0, size.width - r.x1));
     const dy = std.math.clamp(d.y - o.y, @min(0.0, -r.y0), @max(0.0, size.height - r.y1));
     if (dx == 0.0 and dy == 0.0) return;
-    const ref: AnnotRef = .{ .page_index = page, .obj_num = sel.annot.obj_num };
+    const ref = sel.ref();
     var err_buf: [256]u8 = @splat(0);
     doc.transformAnnot(page, ref.obj_num, .translate(dx, dy), 1.0, self.joinsLastEdit(.move, ref), &err_buf) catch {
         w.showErrorToast(&err_buf, "Failed to move annotation");
@@ -639,8 +635,15 @@ pub fn delete(self: *AnnotEditor, ref: AnnotRef) void {
     self.edited(ref.page_index);
 }
 
-/// Keys acting on the selected annotation; returns whether `keyval` was one.
+/// Keys acting on the drawing or polygon in progress, or the selected annotation;
+/// returns whether `keyval` was one.
 pub fn onKey(self: *AnnotEditor, keyval: c.guint, state: c.GdkModifierType) bool {
+    if ((keyval == keymap.Key.Return or keyval == keymap.Key.Escape) and self.ink.hasPoints()) {
+        // Added and selected, so its handles resize and turn it, and the arrow keys move
+        // it, whatever the tool
+        if (self.commitInk()) |ref| self.select(ref);
+        return true;
+    }
     // Placing a polygon: Enter closes it, Backspace takes back a corner, Esc drops it
     if (self.polygon) |*p| {
         switch (keyval) {
@@ -664,7 +667,7 @@ pub fn onKey(self: *AnnotEditor, keyval: c.guint, state: c.GdkModifierType) bool
     const alt = (state & keymap.Mod.ALT) != 0;
     // Arrows move 1 pt, or a screen pixel with Ctrl or Alt (as Alt does in Inkscape),
     // and Shift makes that 10x. Other Ctrl and Alt shortcuts (undo...) pass through.
-    const unit: f32 = if (ctrl or alt) @floatCast(1.0 / (self.window().layout.zoom * geometry.PT_TO_CSS_PX)) else 1.0;
+    const unit: f32 = if (ctrl or alt) @floatCast(1.0 / self.window().layout.pxPerPt()) else 1.0;
     const step: f32 = unit * @as(f32, if ((state & keymap.Mod.SHIFT) != 0) 10.0 else 1.0);
     const arrow = switch (keyval) {
         keymap.Key.Left, keymap.Key.Right, keymap.Key.Up, keymap.Key.Down => true,
@@ -673,15 +676,10 @@ pub fn onKey(self: *AnnotEditor, keyval: c.guint, state: c.GdkModifierType) bool
     if ((ctrl or alt) and !arrow) return false;
     switch (keyval) {
         keymap.Key.Escape => self.select(null),
-        keymap.Key.Delete, keymap.Key.BackSpace => self.delete(.{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num }),
-        keymap.Key.Return, keymap.Key.KP_Enter => switch (sel.annot.annot_type) {
-            .free_text => self.beginFreeTextEdit(sel.page_index, sel.annot),
-            .stamp => self.changeImage(.{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num }),
-            .note, .caret => self.showComments(.{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num }, false, false),
-            else => return false,
-        },
+        keymap.Key.Delete, keymap.Key.BackSpace => self.delete(sel.ref()),
+        keymap.Key.Return, keymap.Key.KP_Enter => return self.activate(sel),
         keymap.Key.Left, keymap.Key.Right, keymap.Key.Up, keymap.Key.Down => {
-            if (!sel.annot.isMovable()) return false;
+            if (!sel.annot.annot_type.can(.move)) return false;
             switch (keyval) {
                 keymap.Key.Left => self.nudgeSelected(-step, 0.0),
                 keymap.Key.Right => self.nudgeSelected(step, 0.0),
@@ -696,16 +694,14 @@ pub fn onKey(self: *AnnotEditor, keyval: c.guint, state: c.GdkModifierType) bool
 
 /// Highlight the selected text
 pub fn highlightSelection(self: *AnnotEditor) void {
-    _ = self.addMarkup(.highlight, self.highlight_color);
+    _ = self.addMarkup(.highlight, self.highlightColor());
 }
 
-/// Mark the selected text as `kind` in `rgb`, which the menu of selected text then
-/// offers first, and highlights are made in
-/// offers first, and highlights are made in. Once marked, while the menu stays open, the
-/// same text is marked anew, in one undo step.
+/// Mark the selected text as `kind` in `rgb`, which the menu then offers first. While the
+/// menu stays open, marking again replaces it in one undo step.
 pub fn markSelectionAs(self: *AnnotEditor, kind: Document.Markup, rgb: [3]f32) void {
     self.markup_kind = kind;
-    self.highlight_color = rgb;
+    self.colors.set(.highlight, rgb);
     self.syncBar();
     const w = self.window();
     if (self.menu_markup) |m| {
@@ -733,7 +729,7 @@ fn addMarkup(self: *AnnotEditor, kind: Document.Markup, rgb: [3]f32) ?AnnotRef {
     const page = w.selection.page orelse return null;
     if (w.selection.isEmpty()) return null;
     if (!doc.isPdf()) {
-        w.showToast("Annotations are only supported on PDF files");
+        w.showToast(NOT_PDF);
         return null;
     }
     var err_buf: [256]u8 = @splat(0);
@@ -771,7 +767,7 @@ fn onImageChosen(self: *AnnotEditor, path: [:0]const u8) void {
 pub fn changeImage(self: *AnnotEditor, ref: AnnotRef) void {
     const w = self.window();
     self.image_change = ref;
-    dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.imageOpenFileDialog("Change Image"), AnnotEditor, self, onImageReplaced);
+    dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog("Change Image", .images), AnnotEditor, self, onImageReplaced);
 }
 
 fn onImageReplaced(self: *AnnotEditor, path: [:0]const u8) void {
@@ -794,9 +790,9 @@ fn onImageReplaced(self: *AnnotEditor, path: [:0]const u8) void {
 pub fn addNote(self: *AnnotEditor, page: usize, at: PointPt) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    if (!doc.isPdf()) return w.showToast("Annotations are only supported on PDF files");
+    if (!doc.isPdf()) return w.showToast(NOT_PDF);
     var err_buf: [256]u8 = @splat(0);
-    const obj = doc.addNote(page, at.x, at.y, self.note_color, "", &err_buf) catch {
+    const obj = doc.addNote(page, at.x, at.y, self.colors.get(.note), "", &err_buf) catch {
         return w.showErrorToast(&err_buf, "Failed to add the note");
     };
     self.justAdded(.{ .page_index = page, .obj_num = obj });
@@ -807,7 +803,7 @@ pub fn addNote(self: *AnnotEditor, page: usize, at: PointPt) void {
 pub fn addCaret(self: *AnnotEditor, page: usize, at: PointPt) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    if (!doc.isPdf()) return w.showToast("Annotations are only supported on PDF files");
+    if (!doc.isPdf()) return w.showToast(NOT_PDF);
     var size: f32 = 12.0;
     var base = at.y;
     if (doc.lineAt(w.allocator, page, at.x, at.y)) |line| {
@@ -818,7 +814,7 @@ pub fn addCaret(self: *AnnotEditor, page: usize, at: PointPt) void {
     const half = size * 0.3;
     const rect: SelectionRect = .{ .x0 = at.x - half, .y0 = base - size * 0.1, .x1 = at.x + half, .y1 = base + size * 0.4 };
     var err_buf: [256]u8 = @splat(0);
-    const obj = doc.addCaret(page, rect, self.caret_color, &err_buf) catch {
+    const obj = doc.addCaret(page, rect, self.colors.get(.caret), &err_buf) catch {
         return w.showErrorToast(&err_buf, "Failed to mark the insertion");
     };
     self.justAdded(.{ .page_index = page, .obj_num = obj });
@@ -990,7 +986,7 @@ fn pasteClip(self: *AnnotEditor, clip: []const u8) void {
 /// With the Highlight or Redact tool, mark the text just selected
 pub fn markSelection(self: *AnnotEditor) void {
     switch (self.tool) {
-        .highlight => _ = self.addMarkup(self.markup_kind, self.highlight_color),
+        .highlight => _ = self.addMarkup(self.markup_kind, self.highlightColor()),
         .redact => self.markRedaction(),
         else => {},
     }
@@ -1052,21 +1048,13 @@ fn commitRedactArea(self: *AnnotEditor) void {
     self.edited(area.page);
 }
 
-/// Whether any page has a redaction mark
-fn hasRedactions(doc: *Document) bool {
-    for (0..doc.pageCount()) |p| {
-        for (doc.getPageAnnots(p)) |a| if (a.annot_type == .redact) return true;
-    }
-    return false;
-}
-
 /// Ask, then remove what lies under every redaction mark
 pub fn applyRedactions(self: *AnnotEditor) void {
     const w = self.window();
     self.finishPending();
     const doc = w.doc orelse return;
     if (!doc.isPdf()) return;
-    if (!hasRedactions(doc)) {
+    if (!doc.hasRedactions()) {
         w.showToast("Nothing is marked for redaction");
         return;
     }
@@ -1091,11 +1079,11 @@ fn onRedactionConfirmed(self: *AnnotEditor) void {
 }
 
 /// The box being marked on page `page_index`, drawn at (rx, ry)
-pub fn drawRedactArea(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32) void {
+fn drawRedactArea(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32) void {
     const area = self.redact_area orelse return;
     if (area.page != page_index) return;
     const rect: SelectionRect = .spanning(area.start, area.end);
-    const r = self.window().pageRectToScreen(page_index, rx, ry, rect, 0.0);
+    const r = self.window().layout.pageRectToScreen(page_index, rx, ry, rect, 0.0);
     draw.rect(snapshot, r.x, r.y, r.w, r.h, REDACT_FILL);
     draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, REDACT_BORDER);
 }
@@ -1137,9 +1125,9 @@ fn commitShape(self: *AnnotEditor) void {
         .polygon => false,
     };
     if (!big_enough) return;
-    if (!doc.isPdf()) return w.showToast("Annotations are only supported on PDF files");
+    if (!doc.isPdf()) return w.showToast(NOT_PDF);
     var err_buf: [256]u8 = @splat(0);
-    const obj = doc.addShape(d.page, self.shape_kind, d.start, d.end, self.shape_color, self.shape_width, &err_buf) catch {
+    const obj = doc.addShape(d.page, self.shape_kind, d.start, d.end, self.colors.get(.shape), self.shape_width, &err_buf) catch {
         return w.showErrorToast(&err_buf, "Failed to add the shape");
     };
     self.selectDrawn(.{ .page_index = d.page, .obj_num = obj });
@@ -1150,13 +1138,12 @@ fn commitShape(self: *AnnotEditor) void {
 fn placeCorner(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    if (!doc.isPdf()) return w.showToast("Annotations are only supported on PDF files");
+    if (!doc.isPdf()) return w.showToast(NOT_PDF);
     // The second click of a double click is where the first put a corner
     if (n_press >= 2) return self.finishPolygon();
-    const scroll = w.scrollPos();
     if (self.polygon) |*p| {
-        const pt = w.docToClampedPagePt(p.page, x + scroll.x, y + scroll.y);
-        const reach: f32 = @floatCast(HANDLE_REACH / (w.layout.zoom * geometry.PT_TO_CSS_PX));
+        const pt = w.viewportToPagePt(p.page, x, y);
+        const reach: f32 = @floatCast(HANDLE_REACH / w.layout.pxPerPt());
         const first = p.points[0];
         if (p.n >= 3 and @abs(pt.x - first.x) <= reach and @abs(pt.y - first.y) <= reach) return self.finishPolygon();
         if (p.n < p.points.len) {
@@ -1182,7 +1169,7 @@ fn finishPolygon(self: *AnnotEditor) void {
     if (p.n < 3) return;
     const doc = w.doc orelse return;
     var err_buf: [256]u8 = @splat(0);
-    const obj = doc.addPolygon(p.page, p.corners(), self.shape_color, self.shape_width, &err_buf) catch {
+    const obj = doc.addPolygon(p.page, p.corners(), self.colors.get(.shape), self.shape_width, &err_buf) catch {
         return w.showErrorToast(&err_buf, "Failed to add the shape");
     };
     self.selectDrawn(.{ .page_index = p.page, .obj_num = obj });
@@ -1200,7 +1187,7 @@ fn selectDrawn(self: *AnnotEditor, ref: AnnotRef) void {
 fn drawnShapeAt(self: *AnnotEditor, x: f64, y: f64) ?AnnotHit {
     const sel = self.selected orelse return null;
     const hit = self.annotAtViewport(x, y, false) orelse return null;
-    return if (hit.page_index == sel.page_index and hit.annot.obj_num == sel.obj_num) hit else null;
+    return if (hit.ref().eql(sel)) hit else null;
 }
 
 /// The polygon being placed on page `page_index`, drawn at (rx, ry), its next side to
@@ -1222,20 +1209,19 @@ fn drawPolygonDraft(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usi
     xy[n + 1] = @floatCast(w.pointer_y);
     n += 2;
     const line_w: f32 = @max(1.0, self.shape_width * scale);
-    draw.polyline(snapshot, xy[0..n], line_w, .{ self.shape_color[0], self.shape_color[1], self.shape_color[2], 1.0 });
+    draw.polyline(snapshot, xy[0..n], line_w, draw.rgba3(self.colors.get(.shape), 1.0));
 }
 
-/// The shape being dragged out or placed, on page `page_index` drawn at (rx, ry)
-pub fn drawShapeDraft(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32, px_per_pt: f64) void {
-    self.drawPolygonDraft(snapshot, page_index, rx, ry, px_per_pt);
+/// The shape being dragged out, on page `page_index` drawn at (rx, ry)
+fn drawShapeDraft(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32, px_per_pt: f64) void {
     const d = self.shape_draft orelse return;
     if (d.page != page_index) return;
     const w = self.window();
     const line_w: f32 = @floatCast(@max(1.0, @as(f64, self.shape_width) * px_per_pt));
-    const color: draw.Color = .{ self.shape_color[0], self.shape_color[1], self.shape_color[2], 1.0 };
+    const color = draw.rgba3(self.colors.get(.shape), 1.0);
     switch (self.shape_kind) {
         .rectangle, .ellipse => {
-            const r = w.pageRectToScreen(page_index, rx, ry, .spanning(d.start, d.end), 0.0);
+            const r = w.layout.pageRectToScreen(page_index, rx, ry, .spanning(d.start, d.end), 0.0);
             // The line runs inside the box, as MuPDF draws it
             const inset = line_w / 2.0;
             const x = r.x + inset;
@@ -1313,107 +1299,117 @@ pub fn preClick(self: *AnnotEditor, button: c.guint, x: f64, y: f64) bool {
     return false;
 }
 
-/// A primary click at (x, y): place text with the Text tool; with Select, use a form
-/// field, edit text on a double click, or select the annotation there. True when done
-/// with the click; false lets a link under it be followed.
+/// A primary click at (x, y): add what the tool adds there; with Select, use a form
+/// field, open an annotation on a double click, or select the annotation there. True when
+/// done with the click; false lets a link under it be followed.
 pub fn click(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) bool {
     const w = self.window();
-    if (self.tool == .freetext) {
-        const doc = w.doc orelse return true;
-        if (!doc.isPdf()) {
-            w.showToast("Annotations are only supported on PDF files");
+    switch (self.tool) {
+        .select => {},
+        .freetext => {
+            const hit = self.pdfPointAt(x, y) orelse return true;
+            self.beginInlineText(.{
+                .page_index = hit.page_index,
+                .x_pt = hit.x_pt,
+                .y_pt = hit.y_pt,
+                .font_name = self.freetext_font_name,
+                .font_size = self.freetext_font_size,
+                .color = self.colors.get(.freetext),
+            }, "");
             return true;
-        }
-        const hit = w.hitTestViewport(x, y) orelse return true;
-        self.beginInlineText(.{
-            .page_index = hit.page_index,
-            .x_pt = hit.x_pt,
-            .y_pt = hit.y_pt,
-            .font_name = self.freetext_font_name,
-            .font_size = self.freetext_font_size,
-            .color = self.freetext_color,
-        }, "");
-        return true;
-    }
-    if (self.tool == .shape and self.shape_kind == .polygon) {
-        // A click on the shape just drawn is for it, not a corner
-        if (self.polygon == null and self.drawnShapeAt(x, y) != null) return true;
-        self.placeCorner(n_press, x, y);
-        return true;
-    }
-    if (self.tool == .shape) {
-        // A click elsewhere is done with the shape just drawn
-        if (self.drawnShapeAt(x, y) == null) self.select(null);
-        return true;
-    }
-    if (self.tool == .note or self.tool == .caret) {
-        const hit = w.hitTestViewport(x, y) orelse return true;
-        const at: PointPt = .{ .x = hit.x_pt, .y = hit.y_pt };
-        if (self.tool == .note) self.addNote(hit.page_index, at) else self.addCaret(hit.page_index, at);
-        return true;
-    }
-    if (self.tool == .image) {
-        const doc = w.doc orelse return true;
-        if (!doc.isPdf()) {
-            w.showToast("Annotations are only supported on PDF files");
-            return true;
-        }
-        const hit = w.hitTestViewport(x, y) orelse return true;
-        self.image_target = .{ .page = hit.page_index, .at = .{ .x = hit.x_pt, .y = hit.y_pt } };
-        dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.imageOpenFileDialog("Add Image"), AnnotEditor, self, onImageChosen);
-        return true;
-    }
-    if (self.tool == .redact) {
-        // A mark can be selected, to delete it
-        const hit = self.annotAtViewport(x, y, false);
-        const mark = if (hit) |h| h.annot.annot_type == .redact else false;
-        self.select(if (mark) .{ .page_index = hit.?.page_index, .obj_num = hit.?.annot.obj_num } else null);
-        return true;
-    }
-    if (self.tool != .select) return true;
-
-    const hit_annot = self.annotAtViewport(x, y, true);
-    if (hit_annot) |hit| {
-        const ref: AnnotRef = .{ .page_index = hit.page_index, .obj_num = hit.annot.obj_num };
-        if (hit.annot.annot_type == .widget and !hit.annot.is_readonly) {
-            const doc = w.doc orelse return true;
-            switch (hit.annot.widget_type) {
-                .checkbox, .radiobutton => {
-                    var err_buf: [256]u8 = @splat(0);
-                    doc.toggleWidget(ref.page_index, ref.obj_num, &err_buf) catch {
-                        w.showErrorToast(&err_buf, "Failed to toggle form field");
-                        return true;
-                    };
-                    self.edited(ref.page_index);
-                    return true;
-                },
-                .text => {
-                    self.beginFieldEdit(ref.page_index, hit.annot);
-                    return true;
-                },
-                else => {},
+        },
+        .shape => {
+            if (self.shape_kind == .polygon) {
+                // A click on the shape just drawn is for it, not a corner
+                if (self.polygon == null and self.drawnShapeAt(x, y) != null) return true;
+                self.placeCorner(n_press, x, y);
+            } else if (self.drawnShapeAt(x, y) == null) {
+                // A click elsewhere is done with the shape just drawn
+                self.select(null);
             }
-        } else if (hit.annot.annot_type == .free_text and n_press == 2) {
-            self.beginFreeTextEdit(hit.page_index, hit.annot);
             return true;
-        } else if ((hit.annot.annot_type == .note or hit.annot.annot_type == .caret) and n_press == 2) {
-            self.select(ref);
-            self.showComments(ref, false, false);
+        },
+        .note, .caret => {
+            const hit = w.hitTestViewport(x, y) orelse return true;
+            const at: PointPt = .{ .x = hit.x_pt, .y = hit.y_pt };
+            if (self.tool == .note) self.addNote(hit.page_index, at) else self.addCaret(hit.page_index, at);
             return true;
-        } else if (hit.annot.annot_type == .stamp and n_press == 2) {
-            // Selected, as the first click left it, while another image is chosen
-            self.select(ref);
-            self.changeImage(ref);
+        },
+        .image => {
+            const hit = self.pdfPointAt(x, y) orelse return true;
+            self.image_target = .{ .page = hit.page_index, .at = .{ .x = hit.x_pt, .y = hit.y_pt } };
+            dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog("Add Image", .images), AnnotEditor, self, onImageChosen);
             return true;
-        }
+        },
+        .redact => {
+            // A mark can be selected, to delete it
+            const hit = self.annotAtViewport(x, y, false);
+            self.select(if (hit) |h| if (h.annot.annot_type == .redact) h.ref() else null else null);
+            return true;
+        },
+        .highlight, .edit_text, .ink => return true,
     }
 
-    // Select the annotation clicked, or nothing when clicking elsewhere
-    self.select(if (hit_annot) |h| if (h.annot.annot_type != .widget)
-        .{ .page_index = h.page_index, .obj_num = h.annot.obj_num }
-    else
-        null else null);
+    const hit = self.annotAtViewport(x, y, true) orelse {
+        self.select(null);
+        return false;
+    };
+    if (hit.annot.annot_type == .widget) {
+        if (!hit.annot.is_readonly) switch (hit.annot.widget_type) {
+            .checkbox, .radiobutton => {
+                const doc = w.doc orelse return true;
+                var err_buf: [256]u8 = @splat(0);
+                doc.toggleWidget(hit.page_index, hit.annot.obj_num, &err_buf) catch {
+                    w.showErrorToast(&err_buf, "Failed to toggle form field");
+                    return true;
+                };
+                self.edited(hit.page_index);
+                return true;
+            },
+            .text => {
+                self.beginFieldEdit(hit.page_index, hit.annot);
+                return true;
+            },
+            else => {},
+        };
+        self.select(null);
+        return false;
+    }
+    if (n_press == 2 and self.activate(hit)) return true;
+    self.select(hit.ref());
     return false;
+}
+
+/// The page point at viewport point (x, y), to add an annotation at, if any; telling
+/// when the document is not a PDF
+fn pdfPointAt(self: *AnnotEditor, x: f64, y: f64) ?Layout.HitResult {
+    const w = self.window();
+    const doc = w.doc orelse return null;
+    if (!doc.isPdf()) {
+        w.showToast(NOT_PDF);
+        return null;
+    }
+    return w.hitTestViewport(x, y);
+}
+
+/// Open annotation `hit`, as a double click or Enter does: type in a text annotation,
+/// show a note's comments, or choose another image for a picture. False if it has
+/// nothing to open.
+fn activate(self: *AnnotEditor, hit: AnnotHit) bool {
+    switch (hit.annot.annot_type) {
+        .free_text => self.beginFreeTextEdit(hit.page_index, hit.annot),
+        // Selected, as a first click leaves it
+        .note, .caret => {
+            self.select(hit.ref());
+            self.showComments(hit.ref(), false, false);
+        },
+        .stamp => {
+            self.select(hit.ref());
+            self.changeImage(hit.ref());
+        },
+        else => return false,
+    }
+    return true;
 }
 
 /// A drag begins at (x, y), on page point `hit`: from a selection handle, a stroke of the
@@ -1428,43 +1424,37 @@ pub fn dragBegin(self: *AnnotEditor, x: f64, y: f64, hit: ?Layout.HitResult) boo
     }
     if (self.tool == .freetext or self.tool == .edit_text) return true;
     const at = hit orelse return false;
-    if (self.tool == .ink) {
-        const pt: PointPt = .{ .x = at.x_pt, .y = at.y_pt };
-        // A stroke away from the current drawing starts a new annotation
-        if (self.ink.page != null and !self.ink.isNear(at.page_index, pt, INK_GROUP_PROXIMITY_PT)) {
-            _ = self.commitInk();
-        }
-        self.select(null);
-        self.ink.beginStroke(w.allocator, at.page_index, pt) catch return true;
-        Canvas.queueDraw(w.canvas);
-        return true;
+    const pt: PointPt = .{ .x = at.x_pt, .y = at.y_pt };
+    switch (self.tool) {
+        .ink => {
+            // A stroke away from the current drawing starts a new annotation
+            if (self.ink.page != null and !self.ink.isNear(at.page_index, pt, INK_GROUP_PROXIMITY_PT)) {
+                _ = self.commitInk();
+            }
+            self.select(null);
+            self.ink.beginStroke(w.allocator, at.page_index, pt) catch return true;
+            Canvas.queueDraw(w.canvas);
+        },
+        .shape => if (self.drawnShapeAt(x, y)) |sel| {
+            self.beginTransform(sel, .move, false, x, y);
+        } else if (self.shape_kind != .polygon) {
+            // A polygon is placed by clicking
+            self.select(null);
+            self.shape_draft = .{ .page = at.page_index, .start = pt, .end = pt };
+        },
+        .redact => {
+            // Text is marked as it is selected; anywhere else, a box is
+            if (w.textAtViewport(x, y)) return false;
+            self.redact_area = .{ .page = at.page_index, .start = pt, .end = pt };
+        },
+        .select => {
+            const a = self.annotAtViewport(x, y, false) orelse return false;
+            if (!a.annot.annot_type.can(.move)) return false;
+            self.beginTransform(a, .move, false, x, y);
+        },
+        else => return false,
     }
-    if (self.tool == .shape) if (self.drawnShapeAt(x, y)) |sel| {
-        self.beginTransform(sel, .move, false, x, y);
-        return true;
-    };
-    // A polygon is placed by clicking
-    if (self.tool == .shape and self.shape_kind == .polygon) return true;
-    if (self.tool == .shape) {
-        const pt: PointPt = .{ .x = at.x_pt, .y = at.y_pt };
-        self.select(null);
-        self.shape_draft = .{ .page = at.page_index, .start = pt, .end = pt };
-        return true;
-    }
-    if (self.tool == .redact) {
-        // Text is marked as it is selected; anywhere else, a box is
-        if (w.textAtViewport(x, y)) return false;
-        const pt: PointPt = .{ .x = at.x_pt, .y = at.y_pt };
-        self.redact_area = .{ .page = at.page_index, .start = pt, .end = pt };
-        return true;
-    }
-    if (self.tool == .select) {
-        if (self.annotAtViewport(x, y, false)) |hit_a| if (hit_a.annot.isMovable()) {
-            self.beginTransform(hit_a, .move, false, x, y);
-            return true;
-        };
-    }
-    return false;
+    return true;
 }
 
 /// The drag that began at (x0, y0) moved by (dx, dy); true when it is the editor's.
@@ -1479,22 +1469,19 @@ pub fn dragUpdate(self: *AnnotEditor, x0: f64, y0: f64, dx: f64, dy: f64, shift:
         return true;
     };
     if (self.redact_area) |*area| {
-        const scroll = w.scrollPos();
-        area.end = w.docToClampedPagePt(area.page, x0 + dx + scroll.x, y0 + dy + scroll.y);
+        area.end = w.viewportToPagePt(area.page, x0 + dx, y0 + dy);
         Canvas.queueDraw(w.canvas);
         return true;
     }
     if (self.shape_draft) |*d| {
-        const scroll = w.scrollPos();
-        d.end = w.docToClampedPagePt(d.page, x0 + dx + scroll.x, y0 + dy + scroll.y);
+        d.end = w.viewportToPagePt(d.page, x0 + dx, y0 + dy);
         if (shift) d.end = constrainShape(self.shape_kind, d.start, d.end);
         Canvas.queueDraw(w.canvas);
         return true;
     }
     if (self.tool == .ink and self.ink.dragging) {
         const page = self.ink.page orelse return true;
-        const scroll = w.scrollPos();
-        const pt = w.docToClampedPagePt(page, x0 + dx + scroll.x, y0 + dy + scroll.y);
+        const pt = w.viewportToPagePt(page, x0 + dx, y0 + dy);
         const added = self.ink.addPoint(w.allocator, pt) catch return true;
         if (added) Canvas.queueDraw(w.canvas);
         return true;
@@ -1551,11 +1538,33 @@ pub fn pageRendered(self: *AnnotEditor, page: usize) void {
 
 // ---------------- Drawing ----------------
 
+/// What is in progress on page `page_index`, drawn at (rx, ry): a drawing, a shape, a box
+/// marked for redaction, or the line of text retyped
+pub fn drawPage(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32) void {
+    const px_per_pt = self.window().layout.pxPerPt();
+    self.drawInk(snapshot, page_index, rx, ry, px_per_pt);
+    self.drawRedactArea(snapshot, page_index, rx, ry);
+    self.drawPolygonDraft(snapshot, page_index, rx, ry, px_per_pt);
+    self.drawShapeDraft(snapshot, page_index, rx, ry, px_per_pt);
+    self.drawReplacedLine(snapshot, page_index, rx, ry);
+}
+
+/// The colour of selected text: the highlight or redaction it is marked with as it is
+/// selected, or else the selection's
+pub fn selectionColor(self: *const AnnotEditor) draw.Color {
+    return switch (self.tool) {
+        .highlight => draw.rgba3(self.highlightColor(), Document.highlight_opacity),
+        .redact => REDACT_FILL,
+        else => .{ 0.21, 0.52, 0.89, 0.35 },
+    };
+}
+
 /// The drawing in progress on page `page_index`, drawn at (rx, ry)
-pub fn drawInk(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32, px_per_pt: f64) void {
+fn drawInk(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32, px_per_pt: f64) void {
     if (self.ink.page != page_index) return;
     const w = self.window();
     const line_w: f32 = @floatCast(@max(1.0, @as(f64, self.ink_stroke_width) * px_per_pt));
+    const color = draw.rgba3(self.colors.get(.ink), 1.0);
     var strokes = self.ink.strokeIterator();
     while (strokes.next()) |pts| {
         if (pts.len == 0) continue;
@@ -1566,7 +1575,7 @@ pub fn drawInk(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, r
             self.ink_screen_scratch.append(w.allocator, ry + @as(f32, @floatCast(@as(f64, vp.y) * px_per_pt))) catch break;
         }
         if (self.ink_screen_scratch.items.len >= 2) {
-            draw.polyline(snapshot, self.ink_screen_scratch.items, line_w, .{ self.ink_color[0], self.ink_color[1], self.ink_color[2], 1.0 });
+            draw.polyline(snapshot, self.ink_screen_scratch.items, line_w, color);
         }
     }
 }
@@ -1583,26 +1592,26 @@ pub fn drawSelection(self: *AnnotEditor, snapshot: draw.Snapshot) void {
         if (t.texture) |tex| draw.texture(snapshot, tex, r.x, r.y, r.w, r.h, true);
         if (!t.applied) {
             const pad = SELECTION_PAD;
-            draw.border(snapshot, r.x - pad, r.y - pad, r.w + 2 * pad, r.h + 2 * pad, 1.5, .{ ACCENT[0], ACCENT[1], ACCENT[2], 0.9 });
+            draw.border(snapshot, r.x - pad, r.y - pad, r.w + 2 * pad, r.h + 2 * pad, 1.5, draw.rgba3(ACCENT, 0.9));
         }
         return;
     };
     const f = self.selectionFrame() orelse return;
     const r = f.outline;
-    draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, .{ ACCENT[0], ACCENT[1], ACCENT[2], 0.9 });
-    if (!resizes(f.hit.annot)) return;
+    draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, draw.rgba3(ACCENT, 0.9));
+    if (!f.hit.annot.annot_type.can(.resize)) return;
     const half = HANDLE_SIZE / 2.0;
     // Drawings and pictures also stretch along one axis from the middle of a side
-    const sides: usize = if (stretches(f.hit.annot)) 2 else 1;
+    const sides: usize = if (f.hit.annot.annot_type.can(.stretch)) 2 else 1;
     for (0..sides) |side| for (0..4) |i| {
         const p = if (side == 0) cornerPoint(r, @intCast(i)) else edgePoint(r, @intCast(i));
         draw.rect(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, .{ 1.0, 1.0, 1.0, 1.0 });
-        draw.border(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, 1.5, .{ ACCENT[0], ACCENT[1], ACCENT[2], 1.0 });
+        draw.border(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, 1.5, draw.rgba3(ACCENT, 1.0));
     };
-    if (turns(f.hit.annot)) {
+    if (f.hit.annot.annot_type.can(.turn)) {
         const k = rotateKnob(r);
-        draw.rect(snapshot, k[0] - 0.75, r.y - ROTATE_KNOB_GAP + half, 1.5, ROTATE_KNOB_GAP - half, .{ ACCENT[0], ACCENT[1], ACCENT[2], 0.9 });
-        draw.rect(snapshot, k[0] - half, k[1] - half, HANDLE_SIZE, HANDLE_SIZE, .{ ACCENT[0], ACCENT[1], ACCENT[2], 1.0 });
+        draw.rect(snapshot, k[0] - 0.75, r.y - ROTATE_KNOB_GAP + half, 1.5, ROTATE_KNOB_GAP - half, draw.rgba3(ACCENT, 0.9));
+        draw.rect(snapshot, k[0] - half, k[1] - half, HANDLE_SIZE, HANDLE_SIZE, draw.rgba3(ACCENT, 1.0));
     }
 }
 
@@ -1643,7 +1652,7 @@ fn rotateKnob(r: geometry.ViewRect) [2]f32 {
 fn handleAt(self: *AnnotEditor, x: f64, y: f64) ?SelectionHandle {
     if (self.xform) |t| if (t.dragging()) return null;
     const f = self.selectionFrame() orelse return null;
-    if (!resizes(f.hit.annot)) return null;
+    if (!f.hit.annot.annot_type.can(.resize)) return null;
     const px: f32 = @floatCast(x);
     const py: f32 = @floatCast(y);
     const near = struct {
@@ -1654,32 +1663,13 @@ fn handleAt(self: *AnnotEditor, x: f64, y: f64) ?SelectionHandle {
     for (0..4) |i| {
         if (near(cornerPoint(f.outline, @intCast(i)), px, py)) return .{ .corner = @intCast(i) };
     }
-    if (!stretches(f.hit.annot)) return null;
+    if (!f.hit.annot.annot_type.can(.stretch)) return null;
     // A picture or ellipse keeps an upright box: turning it would only resize it
-    if (turns(f.hit.annot) and near(rotateKnob(f.outline), px, py)) return .rotate;
+    if (f.hit.annot.annot_type.can(.turn) and near(rotateKnob(f.outline), px, py)) return .rotate;
     for (0..4) |i| {
         if (near(edgePoint(f.outline, @intCast(i)), px, py)) return .{ .edge = @intCast(i) };
     }
     return null;
-}
-
-/// Whether annotation `a` has handles to resize it: a note's icon and a caret keep their size
-fn resizes(a: PageAnnot) bool {
-    return a.isMovable() and a.annot_type != .note and a.annot_type != .caret;
-}
-
-/// Whether annotation `a` turns: drawings, lines and polygons are points, which turn,
-/// and rectangles become polygons too; the boxes of pictures and ellipses stay upright
-fn turns(a: PageAnnot) bool {
-    if (a.annot_type == .ink) return true;
-    if (a.annot_type != .shape) return false;
-    // A rectangle turned becomes a polygon
-    return !std.mem.eql(u8, a.subtypeName(), "Circle");
-}
-
-/// Whether annotation `a` stretches along one axis from the middle of a side
-fn stretches(a: PageAnnot) bool {
-    return a.annot_type == .ink or a.annot_type == .stamp or a.annot_type == .shape;
 }
 
 // ---------------- Moving, resizing and turning ----------------
@@ -1689,10 +1679,9 @@ fn beginTransform(self: *AnnotEditor, hit: AnnotHit, kind: TransformKind, from_s
     const w = self.window();
     self.dropTransform();
     const page = hit.page_index;
-    const scroll = w.scrollPos();
-    const pt = w.docToClampedPagePt(page, x + scroll.x, y + scroll.y);
+    const pt = w.viewportToPagePt(page, x, y);
     var t: Transform = .{
-        .ref = .{ .page_index = page, .obj_num = hit.annot.obj_num },
+        .ref = hit.ref(),
         .page = page,
         .annot_type = hit.annot.annot_type,
         .kind = kind,
@@ -1723,17 +1712,16 @@ fn activateTransform(self: *AnnotEditor, t: *Transform) void {
     const w = self.window();
     t.active = true;
     const doc = w.doc orelse return;
-    const scale: f32 = @floatCast(w.layout.zoom * geometry.PT_TO_CSS_PX * w.surface_scale);
+    const scale: f32 = @floatCast(w.layout.pxPerPt() * w.surface_scale);
     if (doc.renderAnnot(t.ref.page_index, t.ref.obj_num, scale, w.layout.rotation_deg, w.dark_mode)) |pix| {
         t.texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples);
     }
     doc.setHiddenAnnot(t.ref);
-    w.invalidateAndRerenderPage(t.ref.page_index);
+    w.rerenderPages(&.{t.ref.page_index});
 }
 
 fn updateTransform(self: *AnnotEditor, t: *Transform, x: f64, y: f64, shift: bool) void {
     const w = self.window();
-    const scroll = w.scrollPos();
     const page = t.ref.page_index;
     switch (t.kind) {
         .move => {
@@ -1741,13 +1729,13 @@ fn updateTransform(self: *AnnotEditor, t: *Transform, x: f64, y: f64, shift: boo
             if (w.hitTestViewport(x, y)) |hit| t.page = hit.page_index;
             // The point grabbed lands under the pointer, on whichever page, as far as the
             // annotation stays on it
-            const pt = w.docToClampedPagePt(t.page, x + scroll.x, y + scroll.y);
+            const pt = w.viewportToPagePt(t.page, x, y);
             const moved = t.rect.offset(pt.x - t.start.x, pt.y - t.start.y).shiftedOnto(w.layout.page_sizes_pt[t.page]);
             t.dx = moved.x0 - t.rect.x0;
             t.dy = moved.y0 - t.rect.y0;
         },
         .resize => {
-            const pt = w.docToClampedPagePt(page, x + scroll.x, y + scroll.y);
+            const pt = w.viewportToPagePt(page, x, y);
             const a = t.anchor;
             const width = t.corner.x - a.x;
             const height = t.corner.y - a.y;
@@ -1802,7 +1790,8 @@ fn applyTransform(self: *AnnotEditor, t: *Transform) void {
         .resize => @abs(t.sx - 1.0) > 0.001 or @abs(t.sy - 1.0) > 0.001,
         .rotate => @abs(t.angle) > 0.001,
     };
-    if (!changed and t.page == page) return w.invalidateAndRerenderPage(page);
+    // Shown again by the edit, else here
+    if (!changed and t.page == page) return w.rerenderPages(&.{page});
     if (t.kind == .move and t.page != page) return self.moveToPage(t);
 
     if (t.kind == .resize and t.annot_type == .free_text) {
@@ -1847,21 +1836,21 @@ fn moveToPage(self: *AnnotEditor, t: *Transform) void {
     self.syncBar();
 }
 
-pub fn dropTransform(self: *AnnotEditor) void {
+fn dropTransform(self: *AnnotEditor) void {
     const t = self.xform orelse return;
     self.xform = null;
     if (t.texture) |tex| draw.unref(tex);
     if (t.active and !t.applied) {
         const w = self.window();
         if (w.doc) |doc| doc.setHiddenAnnot(null);
-        w.invalidateAndRerenderPage(t.ref.page_index);
+        w.rerenderPages(&.{t.ref.page_index});
     }
 }
 
 // ---------------- Drawings ----------------
 
 /// Add the drawing in progress to its page, as one Ink annotation, and return it
-pub fn commitInk(self: *AnnotEditor) ?AnnotRef {
+fn commitInk(self: *AnnotEditor) ?AnnotRef {
     const w = self.window();
     const page = self.ink.page orelse return null;
     defer self.ink.clear();
@@ -1869,18 +1858,12 @@ pub fn commitInk(self: *AnnotEditor) ?AnnotRef {
     if (!self.ink.hasStrokes()) return null;
 
     var err_buf: [256]u8 = @splat(0);
-    const obj = doc.addInk(page, self.ink.strokes.items, self.ink.points.items, self.ink_stroke_width, self.ink_color, 1.0, &err_buf) catch {
+    const obj = doc.addInk(page, self.ink.strokes.items, self.ink.points.items, self.ink_stroke_width, self.colors.get(.ink), 1.0, &err_buf) catch {
         w.showErrorToast(&err_buf, "Failed to add ink annotation");
         return null;
     };
     self.edited(page);
     return .{ .page_index = page, .obj_num = obj };
-}
-
-/// Enter or Esc: add the drawing in progress and select it, so its handles resize and
-/// turn it, and the arrow keys move it, whatever the tool
-pub fn finishInk(self: *AnnotEditor) void {
-    if (self.commitInk()) |ref| self.select(ref);
 }
 
 // ---------------- Text typed on the page ----------------
@@ -1893,7 +1876,7 @@ fn restyleInlineText(self: *AnnotEditor, font_name: [16]u8, font_size: f32, colo
     if (self.inline_text.target.obj_num == 0) {
         self.freetext_font_name = font_name;
         self.freetext_font_size = font_size;
-        self.freetext_color = color;
+        self.colors.set(.freetext, color);
     }
 }
 
@@ -1909,7 +1892,7 @@ fn beginInlineText(self: *AnnotEditor, target: InlineText.Target, initial_text: 
     const doc = w.doc orelse return;
     if (target.obj_num != 0) {
         doc.setHiddenAnnot(.{ .page_index = target.page_index, .obj_num = target.obj_num });
-        w.invalidateAndRerenderPage(target.page_index);
+        w.rerenderPages(&.{target.page_index});
     }
     self.finishField();
     // Show the text in the colour the page will draw it in
@@ -1945,20 +1928,20 @@ fn beginLineEdit(self: *AnnotEditor, x: f64, y: f64) bool {
 
 /// Cover the line of page text being retyped on page `page_index`, drawn at (rx, ry),
 /// so only the editor's text shows
-pub fn drawReplacedLine(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32) void {
+fn drawReplacedLine(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32) void {
     if (!self.inline_text.isActive()) return;
     const t = self.inline_text.target;
     const r = t.replaces orelse return;
     if (t.page_index != page_index) return;
     const w = self.window();
     const paper: [3]f32 = if (w.dark_mode) dark.color(.{ 1.0, 1.0, 1.0 }) else .{ 1.0, 1.0, 1.0 };
-    const s = w.pageRectToScreen(page_index, rx, ry, .{
+    const s = w.layout.pageRectToScreen(page_index, rx, ry, .{
         .x0 = r.bbox.x0 - 1.0,
         .y0 = r.bbox.y0 - 1.0,
         .x1 = r.bbox.x1 + 1.0,
         .y1 = r.bbox.y1 + 1.0,
     }, 0.0);
-    draw.rect(snapshot, s.x, s.y, s.w, s.h, .{ paper[0], paper[1], paper[2], 1.0 });
+    draw.rect(snapshot, s.x, s.y, s.w, s.h, draw.rgba3(paper, 1.0));
 }
 
 fn onPlaceInlineText(userdata: ?*anyopaque, _: *c.GtkWidget) void {
@@ -1969,7 +1952,7 @@ fn onPlaceInlineText(userdata: ?*anyopaque, _: *c.GtkWidget) void {
     const scroll = w.scrollPos();
     const page = w.layout.page_rects[t.page_index];
     const v = w.layout.pagePtToViewPt(t.page_index, t.x_pt, t.y_pt);
-    const px_per_pt = w.layout.zoom * geometry.PT_TO_CSS_PX;
+    const px_per_pt = w.layout.pxPerPt();
     self.inline_text.allocate(
         page.x - scroll.x + @as(f64, v.x) * px_per_pt,
         page.y - scroll.y + @as(f64, v.y) * px_per_pt,
@@ -2005,7 +1988,7 @@ fn commitInlineText(self: *AnnotEditor) ?AnnotRef {
     var ref: AnnotRef = .{ .page_index = t.page_index, .obj_num = t.obj_num };
 
     if (editing and !done.modified) {
-        w.invalidateAndRerenderPage(t.page_index);
+        w.rerenderPages(&.{t.page_index});
         return ref;
     }
     if (done.isBlank()) {
@@ -2020,7 +2003,6 @@ fn commitInlineText(self: *AnnotEditor) ?AnnotRef {
         return null;
     }
 
-    // An empty name makes the C side fall back to "Helv"
     const font_z = t.fontName();
     // Where it was typed, even if it runs off the page: the writer saw it do so
     const rect = done.annotRect();
@@ -2081,8 +2063,6 @@ fn beginFreeTextEdit(self: *AnnotEditor, page_index: usize, a: PageAnnot) void {
 
 // ---------------- Form fields ----------------
 
-// ---------------- Form fields ----------------
-
 /// Whether a click or the keyboard fills in, ticks or picks form field `a`
 fn isFillable(a: PageAnnot) bool {
     if (a.annot_type != .widget or a.is_readonly) return false;
@@ -2109,17 +2089,11 @@ fn beginFieldEdit(self: *AnnotEditor, page_index: usize, field: PageAnnot) void 
     Canvas.queueDraw(w.canvas);
 }
 
-/// The form field `obj_num` of page `page_index`, as listed now
-fn fieldAnnot(self: *AnnotEditor, page_index: usize, obj_num: i32) ?PageAnnot {
-    const doc = self.window().doc orelse return null;
-    for (doc.getPageAnnots(page_index)) |a| if (a.obj_num == obj_num) return a;
-    return null;
-}
-
 fn onPlaceField(userdata: ?*anyopaque, _: *c.GtkWidget) void {
     const self: *AnnotEditor = cast(*AnnotEditor, userdata orelse return);
     const f = self.field_editor.field;
-    const annot = self.fieldAnnot(f.page_index, f.obj_num) orelse return self.field_editor.hide();
+    const doc = self.window().doc orelse return self.field_editor.hide();
+    const annot = doc.findAnnot(.{ .page_index = f.page_index, .obj_num = f.obj_num }) orelse return self.field_editor.hide();
     const r = self.window().screenRect(f.page_index, annot.rect, 0.0) orelse return self.field_editor.hide();
     self.field_editor.allocate(r);
 }
@@ -2193,7 +2167,7 @@ fn revealField(self: *AnnotEditor, page_index: usize, annot: PageAnnot) void {
 }
 
 /// Keep the text typed in the field being filled in, if any
-pub fn finishField(self: *AnnotEditor) void {
+fn finishField(self: *AnnotEditor) void {
     const w = self.window();
     const done = self.field_editor.finish(w.allocator) orelse return;
     defer w.allocator.free(done.text);

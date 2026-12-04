@@ -6,25 +6,65 @@ const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
 const Document = @import("Document.zig");
+const keymap = @import("keymap.zig");
 
 pub const Entry = struct { [*:0]const u8, [*:0]const u8 };
 
-const action_names = [_][*:0]const u8{
-    "open",          "save",             "save-as",           "print",
-    "search",        "toggle-annotate",  "copy",              "highlight-selection",
-    "edit-annot",    "delete-annot",     "open-context-link", "copy-context-link",
-    "zoom-in",       "zoom-out",         "fit-width",         "fit-page",
-    "zoom-reset",    "rotate-cw",        "rotate-ccw",        "fullscreen",
-    "toggle-chrome", "shortcuts",        "about",             "properties",
-    "history-back",  "history-forward",  "copy-image",        "save-image",
-    "preferences",   "redact-selection", "copy-annot",        "cut-annot",
-    "paste",         "organize-at",      "page-rotate-cw",    "page-rotate-ccw",
-    "page-delete",   "page-extract",     "page-insert-file",  "undo",
-    "redo",          "change-image",      "add-note",          "reply-annot",
-};
+/// A `win.*` action: what it runs, and whether it shows a check mark, set with `setToggle`
+const WinAction = struct { name: [:0]const u8, action: keymap.Action, toggle: bool = false };
 
-/// Actions that show a check mark: their state is set with `setToggle`
-const toggle_names = [_][*:0]const u8{ "continuous", "dual-page", "odd-left", "rtl", "dark-mode", "organize-pages" };
+const win_actions = [_]WinAction{
+    .{ .name = "open", .action = .open_file },
+    .{ .name = "save", .action = .save_file },
+    .{ .name = "save-as", .action = .save_file_as },
+    .{ .name = "print", .action = .print_document },
+    .{ .name = "search", .action = .open_search },
+    .{ .name = "toggle-annotate", .action = .toggle_annotate },
+    .{ .name = "copy", .action = .copy_selection },
+    .{ .name = "highlight-selection", .action = .highlight_selection },
+    .{ .name = "redact-selection", .action = .redact_selection },
+    .{ .name = "edit-annot", .action = .edit_annot },
+    .{ .name = "delete-annot", .action = .delete_annot },
+    .{ .name = "copy-annot", .action = .copy_annot },
+    .{ .name = "cut-annot", .action = .cut_annot },
+    .{ .name = "paste", .action = .paste },
+    .{ .name = "change-image", .action = .change_image },
+    .{ .name = "add-note", .action = .add_note },
+    .{ .name = "reply-annot", .action = .reply_annot },
+    .{ .name = "open-context-link", .action = .open_context_link },
+    .{ .name = "copy-context-link", .action = .copy_context_link },
+    .{ .name = "copy-image", .action = .copy_image },
+    .{ .name = "save-image", .action = .save_image },
+    .{ .name = "zoom-in", .action = .zoom_in },
+    .{ .name = "zoom-out", .action = .zoom_out },
+    .{ .name = "fit-width", .action = .zoom_fit_width },
+    .{ .name = "fit-page", .action = .zoom_fit_page },
+    .{ .name = "zoom-reset", .action = .zoom_reset },
+    .{ .name = "rotate-cw", .action = .rotate_cw },
+    .{ .name = "rotate-ccw", .action = .rotate_ccw },
+    .{ .name = "fullscreen", .action = .toggle_fullscreen },
+    .{ .name = "toggle-chrome", .action = .toggle_chrome },
+    .{ .name = "history-back", .action = .history_back },
+    .{ .name = "history-forward", .action = .history_forward },
+    .{ .name = "undo", .action = .undo },
+    .{ .name = "redo", .action = .redo },
+    .{ .name = "organize-at", .action = .organize_at },
+    .{ .name = "page-rotate-cw", .action = .page_rotate_cw },
+    .{ .name = "page-rotate-ccw", .action = .page_rotate_ccw },
+    .{ .name = "page-delete", .action = .page_delete },
+    .{ .name = "page-extract", .action = .page_extract },
+    .{ .name = "page-insert-file", .action = .page_insert_file },
+    .{ .name = "shortcuts", .action = .show_shortcuts },
+    .{ .name = "about", .action = .about },
+    .{ .name = "properties", .action = .show_properties },
+    .{ .name = "preferences", .action = .show_preferences },
+    .{ .name = "continuous", .action = .toggle_continuous, .toggle = true },
+    .{ .name = "dual-page", .action = .toggle_dual_page, .toggle = true },
+    .{ .name = "odd-left", .action = .toggle_odd_left, .toggle = true },
+    .{ .name = "rtl", .action = .toggle_rtl, .toggle = true },
+    .{ .name = "dark-mode", .action = .toggle_dark_mode, .toggle = true },
+    .{ .name = "organize-pages", .action = .organize_pages, .toggle = true },
+};
 
 /// Show `on` in the check mark of toggle action `name`, and enable it or not
 pub fn setToggle(window: *c.AdwApplicationWindow, name: [*:0]const u8, on: bool, enabled: bool) void {
@@ -34,39 +74,21 @@ pub fn setToggle(window: *c.AdwApplicationWindow, name: [*:0]const u8, on: bool,
     c.g_simple_action_set_enabled(simple, @intFromBool(enabled));
 }
 
-/// The shortcut menus show beside each action, as GNOME apps do: display only, as the
-/// keymap handles the keys. One per action, the desktop one rather than a vim alias.
-const accels = [_]struct { []const u8, [*:0]const u8 }{
-    .{ "win.open", "<Control>o" },
-    .{ "win.save", "<Control>s" },
-    .{ "win.save-as", "<Control><Shift>s" },
-    .{ "win.organize-pages", "<Control><Shift>o" },
-    .{ "win.print", "<Control>p" },
-    .{ "win.search", "<Control>f" },
-    .{ "win.copy", "<Control>c" },
-    .{ "win.delete-annot", "Delete" },
-    .{ "win.zoom-in", "<Control>plus" },
-    .{ "win.zoom-out", "<Control>minus" },
-    .{ "win.fit-width", "w" },
-    .{ "win.fit-page", "a" },
-    .{ "win.zoom-reset", "<Control>0" },
-    .{ "win.continuous", "c" },
-    .{ "win.dual-page", "<Control>d" },
-    .{ "win.dark-mode", "i" },
-    .{ "win.rotate-cw", "r" },
-    .{ "win.rotate-ccw", "<Shift>r" },
-    .{ "win.fullscreen", "F11" },
-    .{ "win.toggle-chrome", "<Control>h" },
-    .{ "win.properties", "<Alt>Return" },
-    .{ "win.history-back", "<Alt>Left" },
-    .{ "win.history-forward", "<Alt>Right" },
-    .{ "win.shortcuts", "<Control>question" },
-    .{ "win.preferences", "<Control>comma" },
+/// The shortcut menus show beside each `win.*` action, as GNOME apps do: display only, as
+/// the keymap handles the keys. The first the shortcuts dialog lists for it.
+const accels = blk: {
+    @setEvalBranchQuota(100_000);
+    var list: []const struct { []const u8, [:0]const u8 } = &.{};
+    for (win_actions) |a| for (keymap.shortcut_sections) |sec| for (sec[1]) |s| if (s.action == a.action) {
+        const first = s.accel[0 .. std.mem.indexOfScalar(u8, s.accel, ' ') orelse s.accel.len];
+        list = list ++ .{.{ "win." ++ a.name, std.fmt.comptimePrint("{s}", .{first}) }};
+    };
+    break :blk list;
 };
 
 fn accelFor(action: [*:0]const u8) ?[*:0]const u8 {
     const name = std.mem.span(action);
-    for (accels) |a| if (std.mem.eql(u8, a[0], name)) return a[1];
+    for (accels) |a| if (std.mem.eql(u8, a[0], name)) return a[1].ptr;
     return null;
 }
 
@@ -82,29 +104,25 @@ pub fn appendSection(root: *c.GMenu, entries: []const Entry) void {
     c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, sec));
 }
 
-/// Adds the `win.*` actions to `window`, each calling `onAction(target, name)`, and returns
-/// the main menu button, for the sidebar's header bar.
+/// Adds the `win.*` actions to `window`, each calling `onAction(target, action)`, and
+/// returns the main menu button, for the sidebar's header bar.
 pub fn primaryMenuButton(
     window: *c.AdwApplicationWindow,
     comptime T: type,
     target: *T,
-    comptime onAction: fn (*T, []const u8) void,
+    comptime onAction: fn (*T, keymap.Action) void,
 ) *c.GtkWidget {
-    const Handler = struct {
-        fn activate(action: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
-            const name = c.g_action_get_name(ui.cast(*c.GAction, action));
-            onAction(ui.cast(*T, data.?), std.mem.span(name));
-        }
-    };
     const map = ui.cast(*c.GActionMap, window);
-    for (action_names) |name| {
-        const act = c.g_simple_action_new(name, null);
-        defer c.g_object_unref(act);
-        ui.connect(act, "activate", &Handler.activate, target);
-        c.g_action_map_add_action(map, ui.cast(*c.GAction, act));
-    }
-    for (toggle_names) |name| {
-        const act = c.g_simple_action_new_stateful(name, null, c.g_variant_new_boolean(0));
+    inline for (win_actions) |a| {
+        const Handler = struct {
+            fn activate(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
+                onAction(ui.cast(*T, data.?), a.action);
+            }
+        };
+        const act = if (a.toggle)
+            c.g_simple_action_new_stateful(a.name, null, c.g_variant_new_boolean(0))
+        else
+            c.g_simple_action_new(a.name, null);
         defer c.g_object_unref(act);
         ui.connect(act, "activate", &Handler.activate, target);
         c.g_action_map_add_action(map, ui.cast(*c.GAction, act));
@@ -218,30 +236,6 @@ fn menuButton(menu: *c.GMenu, icon: [*:0]const u8, tooltip: [*:0]const u8) *c.Gt
     return btn;
 }
 
-fn unparentIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
-    const popover = ui.cast(*c.GtkWidget, data.?);
-    if (c.gtk_widget_get_parent(popover) != null) c.gtk_widget_unparent(popover);
-    c.g_object_unref(popover);
-    return c.G_SOURCE_REMOVE;
-}
-
-/// Unparent `popover` once it closes. Deferred, so GTK can still walk the parent chain to
-/// activate the `win.*` action of the item that closed it.
-pub fn unparentWhenClosed(popover: *c.GtkWidget) void {
-    const Handler = struct {
-        fn closed(p: *c.GtkPopover, _: ?*anyopaque) callconv(.c) void {
-            _ = c.g_idle_add(&unparentIdle, c.g_object_ref(p));
-        }
-    };
-    ui.connect(popover, "closed", &Handler.closed, null);
-}
-
-/// Point a popover parented to a widget at (x, y) in that widget.
-pub fn pointAt(popover: *c.GtkPopover, x: f64, y: f64) void {
-    const rect: c.GdkRectangle = .{ .x = @intFromFloat(x), .y = @intFromFloat(y), .width = 1, .height = 1 };
-    c.gtk_popover_set_pointing_to(popover, &rect);
-}
-
 /// Pop `menu` up at (x, y) in `parent`, whose ancestors' action groups its items use
 pub fn popupMenuAt(parent: *c.GtkWidget, menu: *c.GMenu, x: f64, y: f64) *c.GtkPopoverMenu {
     defer c.g_object_unref(menu);
@@ -251,13 +245,19 @@ pub fn popupMenuAt(parent: *c.GtkWidget, menu: *c.GMenu, x: f64, y: f64) *c.GtkP
     c.gtk_popover_set_has_arrow(pop, 0);
     c.gtk_popover_set_position(pop, c.GTK_POS_BOTTOM);
     c.gtk_widget_set_halign(popover, c.GTK_ALIGN_START);
-    pointAt(pop, x, y);
-    unparentWhenClosed(popover);
+    ui.pointAt(pop, @floatCast(x), @floatCast(y), 1, 1);
+    // Unparented once closed: deferred, so GTK can still walk the parent chain to
+    // activate the `win.*` action of the item that closed it
+    ui.connect(popover, "closed", &onPopupClosed, null);
     // A menu shows the separators between its sections from an idle: popping up
     // after it, the popover is sized with them, as a parent that doesn't present
     // its popovers (AdwToolbarView) never sizes it again
     _ = c.g_idle_add(&popupIdle, c.g_object_ref(popover));
     return ui.cast(*c.GtkPopoverMenu, popover);
+}
+
+fn onPopupClosed(popover: *c.GtkPopover, _: ?*anyopaque) callconv(.c) void {
+    ui.unparentLater(popover);
 }
 
 fn popupIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
@@ -273,7 +273,7 @@ pub const ContextMenu = struct {
     markup_picker: ?*c.GtkWidget = null,
     has_external_link: bool,
     /// The kind of annotation under the pointer, if any
-    annot: ?Document.AnnotType = null,
+    annot: ?Document.AnnotType.Kind = null,
     /// A note can be put where the menu was opened
     can_add_note: bool = false,
     has_image: bool,
@@ -376,7 +376,7 @@ fn setEnabled(window: *c.AdwApplicationWindow, name: [*:0]const u8, enabled: boo
     ui.setActionEnabled(ui.cast(*c.GActionMap, window), name, enabled);
 }
 
-fn appendAnnotSection(root: *c.GMenu, kind: Document.AnnotType) void {
+fn appendAnnotSection(root: *c.GMenu, kind: Document.AnnotType.Kind) void {
     appendSection(root, &.{
         .{ "Cu_t", "win.cut-annot" },
         .{ "_Copy", "win.copy-annot" },
@@ -389,14 +389,14 @@ fn appendAnnotSection(root: *c.GMenu, kind: Document.AnnotType) void {
         .note => &.{ .{ "_Edit Note…", "win.edit-annot" }, reply, delete },
         .caret => &.{ .{ "_Edit Insertion…", "win.edit-annot" }, reply, delete },
         .redact, .widget => &.{delete},
-        .highlight, .ink, .shape, .other => &.{ reply, delete },
+        .markup, .ink, .shape, .other => &.{ reply, delete },
     });
 }
 
 /// The menu for an annotation row in the sidebar, at (x, y) in `list`, attached to `anchor`.
-pub fn showAnnotListContextMenu(list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64, y: f64, annot_type: Document.AnnotType) void {
+pub fn showAnnotListContextMenu(list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64, y: f64, kind: Document.AnnotType.Kind) void {
     const root = c.g_menu_new().?;
-    appendAnnotSection(root, annot_type);
+    appendAnnotSection(root, kind);
     const src: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
     var dst = src;
     _ = c.gtk_widget_compute_point(list, anchor, &src, &dst);

@@ -1,7 +1,8 @@
-#include "mupdf_shim.h"
-
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
+
+#include "mupdf_shim.h"
+
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -228,13 +229,12 @@ TpzDoc *tpz_doc_open(
     const char *password,
     float em,
     const char *user_css,
-    int *out_needs_password,
+    TpzDocInfo *out_info,
     char *err_buf,
     size_t err_len
 ) {
-    *out_needs_password = 0;
+    *out_info = (TpzDocInfo){ 0 };
     fz_document *fz_doc = NULL;
-    int page_count = 0;
 
     fz_var(fz_doc);
     fz_try(ctx->fz) {
@@ -242,12 +242,14 @@ TpzDoc *tpz_doc_open(
         if (user_css) fz_set_user_css(ctx->fz, user_css);
         fz_doc = fz_open_document(ctx->fz, path);
         if (fz_needs_password(ctx->fz, fz_doc) && !(password && fz_authenticate_password(ctx->fz, fz_doc, password))) {
-            *out_needs_password = 1;
+            out_info->needs_password = 1;
             fz_throw(ctx->fz, FZ_ERROR_ARGUMENT, password ? "Incorrect password" : "Document is password-protected");
         }
         if (em > 0 && fz_is_document_reflowable(ctx->fz, fz_doc))
             fz_layout_document(ctx->fz, fz_doc, FZ_DEFAULT_LAYOUT_W, FZ_DEFAULT_LAYOUT_H, em);
-        page_count = fz_count_pages(ctx->fz, fz_doc);
+        out_info->page_count = fz_count_pages(ctx->fz, fz_doc);
+        out_info->is_pdf = pdf_specifics(ctx->fz, fz_doc) != NULL;
+        out_info->is_reflowable = fz_is_document_reflowable(ctx->fz, fz_doc);
     } fz_catch(ctx->fz) {
         write_err(err_buf, err_len, fz_caught_message(ctx->fz));
         fz_drop_document(ctx->fz, fz_doc);
@@ -261,7 +263,7 @@ TpzDoc *tpz_doc_open(
         return NULL;
     }
     doc->doc = fz_doc;
-    doc->page_count = page_count;
+    doc->page_count = out_info->page_count;
     doc->epub_title = read_epub_title(ctx->fz, fz_doc, path);
     pthread_mutex_init(&doc->doc_mutex, NULL);
     return doc;
@@ -273,18 +275,6 @@ void tpz_doc_close(TpzContext *ctx, TpzDoc *doc) {
     pthread_mutex_destroy(&doc->doc_mutex);
     fz_free(ctx->fz, doc->epub_title);
     free(doc);
-}
-
-int tpz_doc_page_count(const TpzDoc *doc) {
-    return doc->page_count;
-}
-
-int tpz_doc_is_reflowable(TpzContext *ctx, TpzDoc *doc) {
-    return fz_is_document_reflowable(ctx->fz, doc->doc);
-}
-
-int tpz_doc_is_pdf(TpzContext *ctx, TpzDoc *doc) {
-    return pdf_specifics(ctx->fz, doc->doc) != NULL;
 }
 
 typedef struct MetadataArgs {
@@ -335,30 +325,24 @@ void tpz_doc_touch_mod_date(TpzContext *ctx, TpzDoc *doc) {
     run(ctx, doc, do_touch_mod_date, NULL, NULL, 0);
 }
 
-typedef struct LabelsArgs {
-    char *labels;
-    size_t stride;
-    int found;
-} LabelsArgs;
-
 static void do_page_labels(fz_context *fz, TpzDoc *doc, void *args) {
-    LabelsArgs *a = args;
     pdf_document *pdf = need_pdf(fz, doc);
-    /* Without /PageLabels MuPDF would number pages itself: report no labels instead */
+    /* Without /PageLabels MuPDF would number pages itself: emit none instead */
     if (!pdf_dict_getp(fz, pdf_trailer(fz, pdf), "Root/PageLabels")) return;
-    for (int i = 0; i < doc->page_count; i++)
-        pdf_page_label(fz, pdf, i, a->labels + (size_t)i * a->stride, a->stride);
-    a->found = 1;
+    char label[64];
+    for (int i = 0; i < doc->page_count; i++) {
+        pdf_page_label(fz, pdf, i, label, sizeof label);
+        emit(fz, args, label);
+    }
 }
 
-int tpz_doc_page_labels(TpzContext *ctx, TpzDoc *doc, char *labels, size_t stride) {
-    LabelsArgs a = { labels, stride, 0 };
-    return stride > 0 && run(ctx, doc, do_page_labels, &a, NULL, 0) == 0 && a.found;
+int tpz_doc_page_labels(TpzContext *ctx, TpzDoc *doc, TpzEmit emit_label, void *user) {
+    Emitter out = { emit_label, user };
+    return run(ctx, doc, do_page_labels, &out, NULL, 0);
 }
 
 typedef struct SizesArgs {
-    float *widths;
-    float *heights;
+    TpzSize *out;
     int count;
 } SizesArgs;
 
@@ -380,23 +364,12 @@ static void do_page_sizes(fz_context *fz, TpzDoc *doc, void *args) {
             fz_always(fz) fz_drop_page(fz, page);
             fz_catch(fz) fz_rethrow(fz);
         }
-        float w = r.x1 - r.x0;
-        float h = r.y1 - r.y0;
-        a->widths[i] = w > 1.0f ? w : 612.0f;
-        a->heights[i] = h > 1.0f ? h : 792.0f;
+        a->out[i] = (TpzSize){ r.x1 - r.x0, r.y1 - r.y0 };
     }
 }
 
-int tpz_doc_load_page_sizes(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    float *out_widths_pt,
-    float *out_heights_pt,
-    int count,
-    char *err_buf,
-    size_t err_len
-) {
-    SizesArgs a = { out_widths_pt, out_heights_pt, count };
+int tpz_doc_load_page_sizes(TpzContext *ctx, TpzDoc *doc, TpzSize *out, int count, char *err_buf, size_t err_len) {
+    SizesArgs a = { out, count };
     return run(ctx, doc, do_page_sizes, &a, err_buf, err_len);
 }
 
@@ -729,10 +702,6 @@ int tpz_doc_render_annot(
     return run(ctx, doc, do_render_annot, &a, err_buf, err_len);
 }
 
-void tpz_samples_free(void *samples) {
-    free(samples);
-}
-
 /* ---- Outline, links ---- */
 
 static void emit_outline(fz_context *fz, fz_document *doc, fz_outline *node, int depth, const Emitter *out) {
@@ -773,7 +742,7 @@ static void do_page_links(fz_context *fz, TpzDoc *doc, void *args) {
         links = fz_load_links(fz, page);
         for (fz_link *l = links; l != NULL; l = l->next) {
             if (!l->uri) continue;
-            TpzLink item = { { l->rect.x0, l->rect.y0, l->rect.x1, l->rect.y1 }, -1, 0.0f, NULL };
+            TpzLink item = { l->rect, -1, 0.0f, NULL };
             if (fz_is_external_link(fz, l->uri)) {
                 item.uri = l->uri;
             } else {
@@ -822,15 +791,15 @@ static int char_inside(const fz_stext_char *ch, fz_rect area) {
     return fz_is_point_inside_rect(mid, area);
 }
 
-/* The line holding `area`: the first with a character centred inside it. Walks into
- * structure blocks. */
-static fz_stext_line *line_holding(fz_stext_block *block, fz_rect area) {
-    for (; block; block = block->next) {
-        if (block->type == FZ_STEXT_BLOCK_STRUCT) {
-            fz_stext_line *inner = block->u.s.down ? line_holding(block->u.s.down->first_block, area) : NULL;
-            if (inner) return inner;
-            continue;
-        }
+/* Each text or image block of `page`, inside structure blocks too, in reading order */
+#define EACH_BLOCK(it, page) \
+    for (fz_stext_page_block_iterator it = fz_stext_page_block_iterator_begin_dfs(page); \
+         !fz_stext_page_block_iterator_eod_dfs(it); it = fz_stext_page_block_iterator_next_dfs(it))
+
+/* The line holding `area`: the first with a character centred inside it */
+static fz_stext_line *line_holding(fz_stext_page *page, fz_rect area) {
+    EACH_BLOCK(it, page) {
+        fz_stext_block *block = it.block;
         if (block->type != FZ_STEXT_BLOCK_TEXT || !fz_is_valid_rect(fz_intersect_rect(block->bbox, area))) continue;
         for (fz_stext_line *line = block->u.t.first_line; line; line = line->next) {
             if (!fz_is_valid_rect(fz_intersect_rect(line->bbox, area))) continue;
@@ -843,10 +812,10 @@ static fz_stext_line *line_holding(fz_stext_block *block, fz_rect area) {
 
 /* A match, with the text of its line, where the characters inside `area` bound it */
 static void emit_hit(fz_context *fz, fz_stext_page *stext, fz_rect r, const Emitter *out) {
-    TpzSearchHit hit = { { r.x0, r.y0, r.x1, r.y1 }, NULL, 0, 0 };
+    TpzSearchHit hit = { r, NULL, 0, 0 };
     /* A little slack, so characters drawn at the box's edge count */
     fz_rect area = fz_expand_rect(r, 0.5f);
-    fz_stext_line *line = line_holding(stext->first_block, area);
+    fz_stext_line *line = line_holding(stext, area);
     if (!line) {
         emit(fz, out, &hit);
         return;
@@ -909,13 +878,9 @@ void tpz_stext_drop(TpzContext *ctx, TpzStext *st) {
     fz_drop_stext_page(ctx->fz, (fz_stext_page *)st);
 }
 
-static fz_stext_line *line_at_point(fz_stext_block *block, fz_point p) {
-    for (; block; block = block->next) {
-        if (block->type == FZ_STEXT_BLOCK_STRUCT) {
-            fz_stext_line *inner = block->u.s.down ? line_at_point(block->u.s.down->first_block, p) : NULL;
-            if (inner) return inner;
-            continue;
-        }
+static fz_stext_line *line_at_point(fz_stext_page *page, fz_point p) {
+    EACH_BLOCK(it, page) {
+        fz_stext_block *block = it.block;
         if (block->type != FZ_STEXT_BLOCK_TEXT || !fz_is_point_inside_rect(p, block->bbox)) continue;
         for (fz_stext_line *line = block->u.t.first_line; line; line = line->next)
             if (fz_is_point_inside_rect(p, line->bbox)) return line;
@@ -923,16 +888,11 @@ static fz_stext_line *line_at_point(fz_stext_block *block, fz_point p) {
     return NULL;
 }
 
-/* The topmost image block holding p (images later in the list are drawn over earlier ones) */
-static fz_stext_block *image_at(fz_stext_block *block, fz_point p) {
+/* The topmost image block holding p: the last, as later ones are drawn over earlier ones */
+static fz_stext_block *image_at(fz_stext_page *page, fz_point p) {
     fz_stext_block *found = NULL;
-    for (; block; block = block->next) {
-        if (block->type == FZ_STEXT_BLOCK_STRUCT) {
-            fz_stext_block *inner = block->u.s.down ? image_at(block->u.s.down->first_block, p) : NULL;
-            if (inner) found = inner;
-            continue;
-        }
-        if (block->type == FZ_STEXT_BLOCK_IMAGE && fz_is_point_inside_rect(p, block->bbox)) found = block;
+    EACH_BLOCK(it, page) {
+        if (it.block->type == FZ_STEXT_BLOCK_IMAGE && fz_is_point_inside_rect(p, it.block->bbox)) found = it.block;
     }
     return found;
 }
@@ -946,14 +906,13 @@ typedef struct LineAtArgs {
 static void do_line_at(fz_context *fz, TpzDoc *doc, void *args) {
     (void)doc;
     const LineAtArgs *a = args;
-    fz_stext_line *line = line_at_point(((fz_stext_page *)a->st)->first_block, a->p);
+    fz_stext_line *line = line_at_point((fz_stext_page *)a->st, a->p);
     /* Only text running left to right along the page can be retyped in place */
     if (!line || !line->first_char || line->wmode != 0 || line->dir.x < 0.99f) return;
     const fz_stext_char *first = line->first_char;
     TpzTextLine out = {
-        .bbox = { line->bbox.x0, line->bbox.y0, line->bbox.x1, line->bbox.y1 },
-        .origin_x = first->origin.x,
-        .origin_y = first->origin.y,
+        .bbox = line->bbox,
+        .origin = first->origin,
         .size = first->size,
         .color = {
             ((first->argb >> 16) & 0xff) / 255.0f,
@@ -983,27 +942,27 @@ int tpz_stext_line_at(TpzContext *ctx, TpzStext *st, float x, float y, TpzEmit e
 }
 
 int tpz_stext_text_at(TpzStext *st, float x, float y) {
-    return line_at_point(((fz_stext_page *)st)->first_block, fz_make_point(x, y)) != NULL;
+    return line_at_point((fz_stext_page *)st, fz_make_point(x, y)) != NULL;
 }
 
 int tpz_stext_image_at(TpzStext *st, float x, float y) {
-    return image_at(((fz_stext_page *)st)->first_block, fz_make_point(x, y)) != NULL;
+    return image_at((fz_stext_page *)st, fz_make_point(x, y)) != NULL;
 }
 
 static void do_extract_image(fz_context *fz, TpzDoc *doc, void *args) {
     (void)doc;
     const SelectionArgs *a = args;
-    fz_stext_block *block = image_at(((fz_stext_page *)a->st)->first_block, a->a);
+    fz_stext_block *block = image_at((fz_stext_page *)a->st, a->a);
     if (!block) fz_throw(fz, FZ_ERROR_ARGUMENT, "no image there");
     fz_image *image = block->u.i.image;
     fz_compressed_buffer *cbuf = fz_compressed_image_buffer(fz, image);
-    TpzBytes bytes = { NULL, 0, TPZ_IMAGE_PNG };
+    TpzBytes bytes = { NULL, 0, 0 };
     if (cbuf && cbuf->buffer && cbuf->params.type == FZ_IMAGE_JPEG) {
         /* A JPEG as embedded, byte for byte: no re-encoding */
         unsigned char *data;
         bytes.len = fz_buffer_storage(fz, cbuf->buffer, &data);
         bytes.data = data;
-        bytes.format = TPZ_IMAGE_JPEG;
+        bytes.jpeg = 1;
         emit(fz, &a->out, &bytes);
         return;
     }
@@ -1033,8 +992,7 @@ static void do_highlight(fz_context *fz, TpzDoc *doc, void *args) {
     int n = fz_highlight_selection(fz, (fz_stext_page *)a->st, a->a, a->b, quads, 1024);
     for (int i = 0; i < n; i++) {
         fz_rect r = fz_rect_from_quad(quads[i]);
-        TpzRect rect = { r.x0, r.y0, r.x1, r.y1 };
-        emit(fz, &a->out, &rect);
+        emit(fz, &a->out, &r);
     }
 }
 
@@ -1055,10 +1013,10 @@ static void do_snap(fz_context *fz, TpzDoc *doc, void *args) {
     fz_snap_selection(fz, (fz_stext_page *)s->st, &s->a, &s->b, s->mode);
 }
 
-int tpz_stext_snap(TpzContext *ctx, TpzStext *st, float a[2], float b[2], int mode) {
-    SnapArgs s = { st, { a[0], a[1] }, { b[0], b[1] }, mode };
+int tpz_stext_snap(TpzContext *ctx, TpzStext *st, TpzPoint *a, TpzPoint *b, int mode) {
+    SnapArgs s = { st, *a, *b, mode };
     int status = run(ctx, NULL, do_snap, &s, NULL, 0);
-    a[0] = s.a.x, a[1] = s.a.y, b[0] = s.b.x, b[1] = s.b.y;
+    *a = s.a, *b = s.b;
     return status;
 }
 
@@ -1087,78 +1045,41 @@ static int first_visit(fz_context *fz, pdf_mark_bits *seen, pdf_obj *obj) {
     return !pdf_is_indirect(fz, obj) || !pdf_mark_bits_set(fz, seen, obj);
 }
 
-/* The name of an encoding, without the "Encoding" of "WinAnsiEncoding" */
-static void encoding_name(const char *name, char *buf, size_t size) {
-    size_t n = strlen(name);
-    if (n > 8 && strcmp(name + n - 8, "Encoding") == 0) n -= 8;
-    snprintf(buf, size, "%.*s", (int)n, name);
-}
-
-static void font_info(fz_context *fz, pdf_obj *font, TpzFontInfo *fi) {
-    memset(fi, 0, sizeof(*fi));
-    pdf_obj *subtype = pdf_dict_get(fz, font, PDF_NAME(Subtype));
-    int cid = pdf_name_eq(fz, subtype, PDF_NAME(Type0));
-    int type3 = pdf_name_eq(fz, subtype, PDF_NAME(Type3));
+static void font_facts(fz_context *fz, pdf_obj *font, TpzFontFacts *ff) {
+    *ff = (TpzFontFacts){ 0 };
+    ff->subtype = pdf_to_name(fz, pdf_dict_get(fz, font, PDF_NAME(Subtype)));
     pdf_obj *described = font;
-    if (cid) {
+    if (pdf_name_eq(fz, pdf_dict_get(fz, font, PDF_NAME(Subtype)), PDF_NAME(Type0))) {
         pdf_obj *descendant = pdf_array_get(fz, pdf_dict_get(fz, font, PDF_NAME(DescendantFonts)), 0);
         if (descendant) described = descendant;
+        ff->cid_subtype = pdf_to_name(fz, pdf_dict_get(fz, described, PDF_NAME(Subtype)));
     }
     pdf_obj *desc = pdf_dict_get(fz, described, PDF_NAME(FontDescriptor));
     pdf_obj *file3 = pdf_dict_get(fz, desc, PDF_NAME(FontFile3));
-    int otf = pdf_name_eq(fz, pdf_dict_get(fz, file3, PDF_NAME(Subtype)), PDF_NAME(OpenType));
-    fi->embedded = type3 || file3 || pdf_dict_get(fz, desc, PDF_NAME(FontFile)) ||
-                   pdf_dict_get(fz, desc, PDF_NAME(FontFile2));
+    ff->font_file = file3 ? 3 : pdf_dict_get(fz, desc, PDF_NAME(FontFile2)) ? 2 : pdf_dict_get(fz, desc, PDF_NAME(FontFile)) ? 1 : 0;
+    ff->open_type = pdf_name_eq(fz, pdf_dict_get(fz, file3, PDF_NAME(Subtype)), PDF_NAME(OpenType));
 
-    const char *type;
-    if (cid) {
-        int truetype = pdf_name_eq(fz, pdf_dict_get(fz, described, PDF_NAME(Subtype)), PDF_NAME(CIDFontType2));
-        type = otf ? "OpenType (CID)" : truetype ? "TrueType (CID)" : file3 ? "Type 1C (CID)" : "Type 1 (CID)";
-    } else if (type3) {
-        type = "Type 3";
-    } else if (pdf_name_eq(fz, subtype, PDF_NAME(TrueType))) {
-        type = otf ? "OpenType" : "TrueType";
-    } else {
-        type = otf ? "OpenType" : file3 ? "Type 1C" : "Type 1";
-    }
-    snprintf(fi->type, sizeof(fi->type), "%s", type);
-
-    const char *name = pdf_to_name(fz, pdf_dict_get(fz, font, PDF_NAME(BaseFont)));
-    if (!*name) name = pdf_to_name(fz, pdf_dict_get(fz, font, PDF_NAME(Name)));
-    int prefix = 1;
-    for (int i = 0; i < 6; i++)
-        if (name[i] < 'A' || name[i] > 'Z') prefix = 0;
-    if (prefix && name[6] == '+') {
-        fi->subset = 1;
-        name += 7;
-    }
-    snprintf(fi->name, sizeof(fi->name), "%s", *name ? name : "Unnamed");
-    int len;
-    fi->standard = !fi->embedded && fz_lookup_base14_font(fz, name, &len) != NULL;
+    ff->name = pdf_to_name(fz, pdf_dict_get(fz, font, PDF_NAME(BaseFont)));
+    if (!*ff->name) ff->name = pdf_to_name(fz, pdf_dict_get(fz, font, PDF_NAME(Name)));
 
     pdf_obj *enc = pdf_dict_get(fz, font, PDF_NAME(Encoding));
     if (pdf_is_name(fz, enc)) {
-        encoding_name(pdf_to_name(fz, enc), fi->encoding, sizeof(fi->encoding));
+        ff->encoding = pdf_to_name(fz, enc);
     } else if (pdf_is_stream(fz, enc)) {
-        /* An embedded CMap */
-        const char *cmap = pdf_to_name(fz, pdf_dict_gets(fz, enc, "CMapName"));
-        snprintf(fi->encoding, sizeof(fi->encoding), "%s", *cmap ? cmap : "Custom");
+        ff->encoding = pdf_to_name(fz, pdf_dict_gets(fz, enc, "CMapName"));
+        ff->cmap = 1;
     } else if (pdf_is_dict(fz, enc)) {
         pdf_obj *base = pdf_dict_get(fz, enc, PDF_NAME(BaseEncoding));
-        if (pdf_dict_get(fz, enc, PDF_NAME(Differences)) || !pdf_is_name(fz, base))
-            snprintf(fi->encoding, sizeof(fi->encoding), "Custom");
-        else
-            encoding_name(pdf_to_name(fz, base), fi->encoding, sizeof(fi->encoding));
-    } else {
-        snprintf(fi->encoding, sizeof(fi->encoding), "Built-in");
+        int custom = pdf_dict_get(fz, enc, PDF_NAME(Differences)) || !pdf_is_name(fz, base);
+        ff->encoding = custom ? "" : pdf_to_name(fz, base);
     }
 }
 
 static void scan_add_font(fz_context *fz, FontScan *scan, pdf_obj *font) {
     if (!pdf_is_dict(fz, font) || !first_visit(fz, scan->fonts, font)) return;
-    TpzFontInfo fi;
-    font_info(fz, font, &fi);
-    emit(fz, &scan->out, &fi);
+    TpzFontFacts ff;
+    font_facts(fz, font, &ff);
+    emit(fz, &scan->out, &ff);
 }
 
 static void scan_resources(fz_context *fz, FontScan *scan, pdf_obj *res, int depth);
@@ -1215,6 +1136,12 @@ int tpz_doc_list_fonts(TpzContext *ctx, TpzDoc *doc, TpzEmit emit_font, void *us
     FontScan scan = { { emit_font, user }, NULL, NULL };
     return run(ctx, doc, do_list_fonts, &scan, NULL, 0);
 }
+
+int tpz_is_base14_font(TpzContext *ctx, const char *name) {
+    int len;
+    return fz_lookup_base14_font(ctx->fz, name, &len) != NULL;
+}
+
 static int action_is_js(fz_context *fz, pdf_obj *action) {
     return pdf_name_eq(fz, pdf_dict_get(fz, action, PDF_NAME(S)), PDF_NAME(JavaScript));
 }
@@ -1236,43 +1163,13 @@ static int field_has_js(fz_context *fz, pdf_obj *field, int depth) {
         if (field_has_js(fz, pdf_array_get(fz, kids, i), depth + 1)) return 1;
     return 0;
 }
-static TpzAnnotType map_annot_type(enum pdf_annot_type t) {
-    switch (t) {
-        case PDF_ANNOT_HIGHLIGHT: return TPZ_ANNOT_HIGHLIGHT;
-        case PDF_ANNOT_FREE_TEXT: return TPZ_ANNOT_FREE_TEXT;
-        case PDF_ANNOT_INK: return TPZ_ANNOT_INK;
-        case PDF_ANNOT_WIDGET: return TPZ_ANNOT_WIDGET;
-        case PDF_ANNOT_REDACT: return TPZ_ANNOT_REDACT;
-        case PDF_ANNOT_STAMP: return TPZ_ANNOT_STAMP;
-        case PDF_ANNOT_TEXT: return TPZ_ANNOT_NOTE;
-        case PDF_ANNOT_CARET: return TPZ_ANNOT_CARET;
-        case PDF_ANNOT_LINE: return TPZ_ANNOT_LINE;
-        case PDF_ANNOT_SQUARE: return TPZ_ANNOT_SQUARE;
-        case PDF_ANNOT_CIRCLE: return TPZ_ANNOT_CIRCLE;
-        case PDF_ANNOT_POLYGON: return TPZ_ANNOT_POLYGON;
-        case PDF_ANNOT_POLY_LINE: return TPZ_ANNOT_POLYLINE;
-        default: return TPZ_ANNOT_OTHER;
-    }
-}
-
-static TpzWidgetType map_widget_type(enum pdf_widget_type t) {
-    switch (t) {
-        case PDF_WIDGET_TYPE_TEXT: return TPZ_WIDGET_TEXT;
-        case PDF_WIDGET_TYPE_CHECKBOX: return TPZ_WIDGET_CHECKBOX;
-        case PDF_WIDGET_TYPE_RADIOBUTTON: return TPZ_WIDGET_RADIOBUTTON;
-        default: return TPZ_WIDGET_OTHER;
-    }
-}
-
-static void copy_pdf_color(int ncomp, const float src[4], float dst[3]) {
+/* An annotation's colour, of 1 to 4 components, as RGB */
+static void rgb_color(fz_context *fz, int ncomp, const float src[4], float dst[3]) {
     if (ncomp == 3) {
-        dst[0] = src[0];
-        dst[1] = src[1];
-        dst[2] = src[2];
-    } else if (ncomp == 1) {
-        dst[0] = src[0];
-        dst[1] = src[0];
-        dst[2] = src[0];
+        memcpy(dst, src, 3 * sizeof(float));
+    } else if (ncomp == 1 || ncomp == 4) {
+        fz_colorspace *cs = ncomp == 1 ? fz_device_gray(fz) : fz_device_cmyk(fz);
+        fz_convert_color(fz, cs, src, fz_device_rgb(fz), dst, NULL, fz_default_color_params);
     }
 }
 
@@ -1301,6 +1198,22 @@ int tpz_doc_has_javascript(TpzContext *ctx, TpzDoc *doc) {
 }
 
 /* ---- PDF Annotations, AcroForm Widgets & Saving ---- */
+
+/* The header's own geometry, for callers that don't include MuPDF, is laid out as MuPDF's */
+_Static_assert(sizeof(fz_rect) == 4 * sizeof(float) && sizeof(fz_point) == 2 * sizeof(float) &&
+               sizeof(fz_matrix) == 6 * sizeof(float), "geometry layout");
+
+_Static_assert(TPZ_ANNOT_NONE == PDF_ANNOT_UNKNOWN && TPZ_ANNOT_NOTE == PDF_ANNOT_TEXT &&
+               TPZ_ANNOT_FREE_TEXT == PDF_ANNOT_FREE_TEXT && TPZ_ANNOT_LINE == PDF_ANNOT_LINE &&
+               TPZ_ANNOT_SQUARE == PDF_ANNOT_SQUARE && TPZ_ANNOT_CIRCLE == PDF_ANNOT_CIRCLE &&
+               TPZ_ANNOT_POLYGON == PDF_ANNOT_POLYGON && TPZ_ANNOT_POLYLINE == PDF_ANNOT_POLY_LINE &&
+               TPZ_ANNOT_HIGHLIGHT == PDF_ANNOT_HIGHLIGHT && TPZ_ANNOT_UNDERLINE == PDF_ANNOT_UNDERLINE &&
+               TPZ_ANNOT_SQUIGGLY == PDF_ANNOT_SQUIGGLY && TPZ_ANNOT_STRIKE_OUT == PDF_ANNOT_STRIKE_OUT &&
+               TPZ_ANNOT_REDACT == PDF_ANNOT_REDACT && TPZ_ANNOT_STAMP == PDF_ANNOT_STAMP &&
+               TPZ_ANNOT_CARET == PDF_ANNOT_CARET && TPZ_ANNOT_INK == PDF_ANNOT_INK &&
+               TPZ_ANNOT_FILE_ATTACHMENT == PDF_ANNOT_FILE_ATTACHMENT && TPZ_ANNOT_WIDGET == PDF_ANNOT_WIDGET, "annotation types");
+_Static_assert(TPZ_WIDGET_CHECKBOX == PDF_WIDGET_TYPE_CHECKBOX && TPZ_WIDGET_RADIOBUTTON == PDF_WIDGET_TYPE_RADIOBUTTON &&
+               TPZ_WIDGET_TEXT == PDF_WIDGET_TYPE_TEXT, "widget types");
 
 /* Who new annotations are written by; empty for no one. Set from the GTK main thread. */
 static char annot_author[256];
@@ -1383,19 +1296,14 @@ static int is_stroked(enum pdf_annot_type type) {
 static void annot_info(fz_context *fz, pdf_annot *a, enum pdf_annot_type type, TpzAnnotInfo *info) {
     memset(info, 0, sizeof(*info));
     info->obj_num = pdf_to_num(fz, pdf_annot_obj(fz, a));
-    info->type = map_annot_type(type);
-    info->widget_type = TPZ_WIDGET_NONE;
-    info->font_size = 12.0f;
-    snprintf(info->font_name, sizeof(info->font_name), "Helv");
-    fz_rect r = pdf_bound_annot(fz, a);
-    info->rect = (TpzRect){ r.x0, r.y0, r.x1, r.y1 };
+    info->type = type;
+    info->rect = pdf_bound_annot(fz, a);
 
     int ncomp = 0;
     float col[4] = { 0, 0, 0, 0 };
     pdf_annot_color(fz, a, &ncomp, col);
-    copy_pdf_color(ncomp, col, info->color);
+    rgb_color(fz, ncomp, col, info->color);
     info->has_color = ncomp > 0;
-    info->subtype = pdf_string_from_annot_type(fz, type);
     if (type != PDF_ANNOT_WIDGET && pdf_annot_has_author(fz, a)) {
         const char *author = pdf_annot_author(fz, a);
         info->author = author && author[0] ? author : NULL;
@@ -1413,17 +1321,15 @@ static void annot_info(fz_context *fz, pdf_annot *a, enum pdf_annot_type type, T
 
     if (type == PDF_ANNOT_FREE_TEXT && pdf_annot_has_default_appearance(fz, a)) {
         const char *font = NULL;
-        float size = 12.0f;
-        pdf_annot_default_appearance(fz, a, &font, &size, &ncomp, col);
-        if (font && font[0]) snprintf(info->font_name, sizeof(info->font_name), "%s", font);
-        if (size > 1.0f) info->font_size = size;
-        copy_pdf_color(ncomp, col, info->color);
+        pdf_annot_default_appearance(fz, a, &font, &info->font_size, &ncomp, col);
+        if (font) snprintf(info->font_name, sizeof(info->font_name), "%s", font);
+        rgb_color(fz, ncomp, col, info->color);
     }
     if (is_stroked(type)) info->border_width = pdf_annot_border_width(fz, a);
 
     const char *text;
     if (type == PDF_ANNOT_WIDGET) {
-        info->widget_type = map_widget_type(pdf_widget_type(fz, a));
+        info->widget_type = pdf_widget_type(fz, a);
         info->is_readonly = pdf_widget_is_readonly(fz, a) != 0;
         text = pdf_annot_field_value(fz, a);
     } else {
@@ -1438,8 +1344,7 @@ static int marks_text(enum pdf_annot_type type) {
         type == PDF_ANNOT_STRIKE_OUT || type == PDF_ANNOT_SQUIGGLY;
 }
 
-/* The page text under text markup `a`, its lines joined by spaces, or NULL; the
- * caller frees it */
+/* The page text under text markup `a`, its lines apart, or NULL; the caller frees it */
 static char *marked_text(fz_context *fz, fz_stext_page *stext, pdf_annot *a) {
     int n = pdf_annot_quad_point_count(fz, a);
     if (n <= 0) return NULL;
@@ -1451,9 +1356,8 @@ static char *marked_text(fz_context *fz, fz_stext_page *stext, pdf_annot *a) {
         for (int i = 0; i < n; i++) {
             fz_quad q = pdf_annot_quad_point(fz, a, i);
             line = fz_copy_rectangle(fz, stext, fz_rect_from_quad(q), 0);
-            for (char *p = line; *p; p++) if (*p == '\n' || *p == '\r' || *p == '\t') *p = ' ';
             if (line[0]) {
-                if (fz_buffer_storage(fz, buf, NULL) > 0) fz_append_byte(fz, buf, ' ');
+                if (fz_buffer_storage(fz, buf, NULL) > 0) fz_append_byte(fz, buf, '\n');
                 fz_append_string(fz, buf, line);
             }
             fz_free(fz, line);
@@ -1474,33 +1378,14 @@ static char *marked_text(fz_context *fz, fz_stext_page *stext, pdf_annot *a) {
     return out;
 }
 
-typedef struct ListAnnotArgs {
-    PageArgs *a;
-    /* The page's text, read once for all its markup */
-    fz_stext_page **stext;
-} ListAnnotArgs;
-
 static void list_annot_visit(fz_context *fz, pdf_annot *annot, int is_widget, void *ud) {
-    ListAnnotArgs *l = ud;
+    PageArgs *a = ud;
     if (pdf_to_num(fz, pdf_annot_obj(fz, annot)) <= 0) return;
     enum pdf_annot_type type = is_widget ? PDF_ANNOT_WIDGET : pdf_annot_type(fz, annot);
     if (type == PDF_ANNOT_LINK || type == PDF_ANNOT_POPUP) return;
     TpzAnnotInfo info;
     annot_info(fz, annot, type, &info);
-    char *marked = NULL;
-    fz_var(marked);
-    fz_try(fz) {
-        if (marks_text(type)) {
-            if (!*l->stext) *l->stext = fz_new_stext_page_from_page(fz, (fz_page *)pdf_annot_page(fz, annot), NULL);
-            marked = marked_text(fz, *l->stext, annot);
-            info.marked_text = marked;
-        }
-        emit(fz, &l->a->out, &info);
-    } fz_always(fz) {
-        fz_free(fz, marked);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
+    emit(fz, &a->out, &info);
 }
 
 static void do_page_annots(fz_context *fz, TpzDoc *doc, void *args) {
@@ -1508,12 +1393,37 @@ static void do_page_annots(fz_context *fz, TpzDoc *doc, void *args) {
     pdf_document *pdf = pdf_specifics(fz, doc->doc);
     if (!pdf) return;
     pdf_page *page = pdf_load_page(fz, pdf, a->page);
+    fz_try(fz) each_annot_in_order(fz, page, list_annot_visit, a);
+    fz_always(fz) pdf_drop_page(fz, page);
+    fz_catch(fz) fz_rethrow(fz);
+}
+
+int tpz_doc_list_page_annots(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit_annot, void *user) {
+    PageArgs a = { .page = page_num, .out = { emit_annot, user } };
+    return run(ctx, doc, do_page_annots, &a, NULL, 0);
+}
+
+static void do_marked_texts(fz_context *fz, TpzDoc *doc, void *args) {
+    PageArgs *a = args;
+    pdf_document *pdf = pdf_specifics(fz, doc->doc);
+    if (!pdf) return;
+    pdf_page *page = pdf_load_page(fz, pdf, a->page);
     fz_stext_page *stext = NULL;
+    char *text = NULL;
     fz_var(stext);
+    fz_var(text);
     fz_try(fz) {
-        ListAnnotArgs l = { a, &stext };
-        each_annot_in_order(fz, page, list_annot_visit, &l);
+        for (pdf_annot *annot = pdf_first_annot(fz, page); annot; annot = pdf_next_annot(fz, annot)) {
+            if (!marks_text(pdf_annot_type(fz, annot))) continue;
+            if (!stext) stext = fz_new_stext_page_from_page(fz, (fz_page *)page, NULL);
+            text = marked_text(fz, stext, annot);
+            TpzMarkedText item = { pdf_to_num(fz, pdf_annot_obj(fz, annot)), text };
+            if (text) emit(fz, &a->out, &item);
+            fz_free(fz, text);
+            text = NULL;
+        }
     } fz_always(fz) {
+        fz_free(fz, text);
         fz_drop_stext_page(fz, stext);
         pdf_drop_page(fz, page);
     } fz_catch(fz) {
@@ -1521,9 +1431,25 @@ static void do_page_annots(fz_context *fz, TpzDoc *doc, void *args) {
     }
 }
 
-int tpz_doc_list_page_annots(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit_annot, void *user) {
-    PageArgs a = { .page = page_num, .out = { emit_annot, user } };
-    return run(ctx, doc, do_page_annots, &a, NULL, 0);
+int tpz_doc_marked_texts(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit_text, void *user) {
+    PageArgs a = { .page = page_num, .out = { emit_text, user } };
+    return run(ctx, doc, do_marked_texts, &a, NULL, 0);
+}
+
+static void do_has_redactions(fz_context *fz, TpzDoc *doc, void *args) {
+    int *found = args;
+    pdf_document *pdf = pdf_specifics(fz, doc->doc);
+    if (!pdf) return;
+    for (int p = 0, n = pdf_count_pages(fz, pdf); !*found && p < n; p++) {
+        pdf_obj *annots = pdf_dict_get(fz, pdf_lookup_page_obj(fz, pdf, p), PDF_NAME(Annots));
+        for (int i = 0, na = pdf_array_len(fz, annots); !*found && i < na; i++)
+            *found = pdf_name_eq(fz, pdf_dict_get(fz, pdf_array_get(fz, annots, i), PDF_NAME(Subtype)), PDF_NAME(Redact));
+    }
+}
+
+int tpz_doc_has_redactions(TpzContext *ctx, TpzDoc *doc) {
+    int found = 0;
+    return run(ctx, doc, do_has_redactions, &found, NULL, 0) == 0 && found;
 }
 
 typedef void (*PdfPageOpFn)(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud);
@@ -1594,78 +1520,6 @@ static int run_pdf_page_op(
     PageOp op = { page_num, op_name, merge, target_obj_num, fn, ud };
     return run(ctx, doc, do_page_op, &op, err_buf, err_len);
 }
-static fz_rect rect_from_c(TpzRect r) {
-    return fz_make_rect(r.x0, r.y0, r.x1, r.y1);
-}
-
-typedef struct MarkupOp {
-    enum pdf_annot_type type;
-    const TpzRect *rects;
-    int count;
-    const float *rgb;
-    float opacity;
-    int out_obj_num;
-} MarkupOp;
-
-static void op_add_markup(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
-    (void)pdf;
-    (void)target;
-    MarkupOp *op = ud;
-    fz_quad *quads = fz_malloc_array(fz, op->count, fz_quad);
-    pdf_annot *annot = NULL;
-    fz_var(annot);
-    fz_try(fz) {
-        for (int i = 0; i < op->count; i++) quads[i] = fz_quad_from_rect(rect_from_c(op->rects[i]));
-        annot = create_annot(fz, page, op->type);
-        pdf_set_annot_quad_points(fz, annot, op->count, quads);
-        if (op->rgb) {
-            pdf_set_annot_color(fz, annot, 3, op->rgb);
-            pdf_set_annot_opacity(fz, annot, op->opacity > 0.0f ? op->opacity : 0.45f);
-        }
-        pdf_update_annot(fz, annot);
-        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
-    } fz_always(fz) {
-        pdf_drop_annot(fz, annot);
-        fz_free(fz, quads);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
-int tpz_doc_add_markup(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    TpzAnnotType type,
-    const TpzRect *rects,
-    size_t count,
-    const float rgb[3],
-    float opacity,
-    int *out_obj_num,
-    char *err_buf,
-    size_t err_len
-) {
-    if (out_obj_num) *out_obj_num = 0;
-    enum pdf_annot_type pdf_type;
-    const char *name;
-    switch (type) {
-        case TPZ_ANNOT_HIGHLIGHT: pdf_type = PDF_ANNOT_HIGHLIGHT; name = "Add Highlight"; break;
-        case TPZ_ANNOT_UNDERLINE: pdf_type = PDF_ANNOT_UNDERLINE; name = "Add Underline"; break;
-        case TPZ_ANNOT_STRIKE_OUT: pdf_type = PDF_ANNOT_STRIKE_OUT; name = "Add Strikeout"; break;
-        case TPZ_ANNOT_SQUIGGLY: pdf_type = PDF_ANNOT_SQUIGGLY; name = "Add Squiggly Underline"; break;
-        case TPZ_ANNOT_REDACT: pdf_type = PDF_ANNOT_REDACT; name = "Mark for Redaction"; break;
-        default: pdf_type = PDF_ANNOT_UNKNOWN; name = NULL; break;
-    }
-    if (!rects || count == 0 || !name) {
-        write_err(err_buf, err_len, "invalid markup arguments");
-        return -1;
-    }
-    MarkupOp op = { pdf_type, rects, (int)count, rgb, opacity, 0 };
-    int status = run_pdf_page_op(ctx, doc, page_num, name, 0, 0, op_add_markup, &op, err_buf, err_len);
-    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
-    return status;
-}
-
 /* Any text touching a mark goes, and so do the image pixels and vector graphics it covers */
 static pdf_redact_options redact_options(void) {
     pdf_redact_options opts = {
@@ -1677,22 +1531,164 @@ static pdf_redact_options redact_options(void) {
     return opts;
 }
 
-static void op_redact_now(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
-    MarkupOp *op = ud;
-    op_add_markup(fz, pdf, page, target, op);
-    pdf_annot *annot = find_annot_by_obj_num(fz, page, op->out_obj_num);
-    if (!annot) fz_throw(fz, FZ_ERROR_ARGUMENT, "redaction mark not found");
-    pdf_redact_options opts = redact_options();
-    pdf_apply_redaction(fz, annot, &opts);
+/* Remove the page text overlapping `area`, and nothing else under it, such as a background */
+static void erase_text(fz_context *fz, pdf_page *page, fz_rect area) {
+    pdf_redact_options opts = {
+        .black_boxes = 0,
+        .image_method = PDF_REDACT_IMAGE_NONE,
+        .line_art = PDF_REDACT_LINE_ART_NONE,
+        .text = PDF_REDACT_TEXT_REMOVE,
+    };
+    pdf_annot *mark = pdf_create_annot(fz, page, PDF_ANNOT_REDACT);
+    fz_try(fz) {
+        pdf_set_annot_rect(fz, mark, area);
+        pdf_apply_redaction(fz, mark, &opts);
+    } fz_always(fz) {
+        pdf_drop_annot(fz, mark);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
 }
 
-int tpz_doc_redact(TpzContext *ctx, TpzDoc *doc, int page_num, const TpzRect *rects, size_t count, char *err_buf, size_t err_len) {
-    if (!rects || count == 0) {
-        write_err(err_buf, err_len, "nothing to redact");
+/* The image's own size, in points at its resolution */
+static fz_point image_size(fz_image *image) {
+    int xres = 96, yres = 96;
+    fz_image_resolution(image, &xres, &yres);
+    return fz_make_point(image->w * 72.0f / (xres > 0 ? xres : 96), image->h * 72.0f / (yres > 0 ? yres : 96));
+}
+
+/* Where `image` goes on `page`: at its own size scaled down to fit `box`, its top-left
+ * corner at the box's as far as it fits on the page */
+static fz_rect fit_image(fz_context *fz, pdf_page *page, fz_image *image, fz_rect box) {
+    fz_point size = image_size(image);
+    float s = fz_min(1.0f, fz_min((box.x1 - box.x0) / size.x, (box.y1 - box.y0) / size.y));
+    float w = size.x * s, h = size.y * s;
+    fz_rect bounds = fz_bound_page(fz, (fz_page *)page);
+    float x = fz_max(bounds.x0, fz_min(box.x0, bounds.x1 - w));
+    float y = fz_max(bounds.y0, fz_min(box.y0, bounds.y1 - h));
+    return fz_make_rect(x, y, x + w, y + h);
+}
+
+static void set_stamp_image(fz_context *fz, pdf_annot *annot, fz_image *image, const char *path) {
+    pdf_set_annot_stamp_image(fz, annot, image);
+    const char *name = strrchr(path, '/');
+    pdf_set_annot_contents(fz, annot, name ? name + 1 : path);
+}
+
+typedef struct AddOp {
+    const TpzAnnotSpec *spec;
+    int obj_num;
+} AddOp;
+
+static void op_add_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *parent, void *ud) {
+    (void)pdf;
+    AddOp *op = ud;
+    const TpzAnnotSpec *s = op->spec;
+    if (s->erase) erase_text(fz, page, *s->erase);
+    if (s->type == TPZ_ANNOT_NONE) return;
+    fz_image *image = s->image_path ? fz_new_image_from_file(fz, s->image_path) : NULL;
+    fz_quad *quads = NULL;
+    pdf_annot *annot = NULL;
+    fz_var(quads);
+    fz_var(annot);
+    fz_try(fz) {
+        annot = create_annot(fz, page, s->type);
+        fz_rect rect = image ? fit_image(fz, page, image, s->rect) : s->rect;
+        if (!fz_is_empty_rect(rect)) pdf_set_annot_rect(fz, annot, rect);
+        if (image) set_stamp_image(fz, annot, image, s->image_path);
+        if (s->quad_count > 0) {
+            quads = fz_malloc_array(fz, s->quad_count, fz_quad);
+            for (int i = 0; i < s->quad_count; i++) quads[i] = fz_quad_from_rect(s->quads[i]);
+            pdf_set_annot_quad_points(fz, annot, s->quad_count, quads);
+        }
+        if (s->type == PDF_ANNOT_LINE) {
+            pdf_set_annot_line(fz, annot, s->points[0], s->points[1]);
+            pdf_set_annot_line_ending_styles(fz, annot, PDF_ANNOT_LE_NONE, PDF_ANNOT_LE_OPEN_ARROW);
+        } else if (s->type == PDF_ANNOT_INK) {
+            pdf_set_annot_ink_list(fz, annot, s->stroke_count, s->strokes, s->points);
+        } else if (s->point_count > 0) {
+            pdf_set_annot_vertices(fz, annot, s->point_count, s->points);
+        }
+        if (s->type == PDF_ANNOT_FREE_TEXT) {
+            /* Typed text on no background, in the colour of its appearance */
+            pdf_set_annot_intent(fz, annot, PDF_ANNOT_IT_FREETEXT_TYPEWRITER);
+            pdf_set_annot_border_width(fz, annot, 0.0f);
+            pdf_set_annot_color(fz, annot, 0, (float[1]){ 0 });
+            pdf_set_annot_default_appearance(fz, annot, s->font_name, s->font_size, 3, s->rgb);
+        } else if (s->rgb) {
+            pdf_set_annot_color(fz, annot, 3, s->rgb);
+        }
+        if (s->border_width > 0) pdf_set_annot_border_width(fz, annot, s->border_width);
+        if (s->opacity > 0) pdf_set_annot_opacity(fz, annot, s->opacity);
+        if (s->icon) pdf_set_annot_icon_name(fz, annot, s->icon);
+        if (parent) pdf_dict_put(fz, pdf_annot_obj(fz, annot), PDF_NAME(IRT), pdf_annot_obj(fz, parent));
+        if (s->contents) pdf_set_annot_contents(fz, annot, s->contents);
+        pdf_update_annot(fz, annot);
+        op->obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
+        if (s->redact_now) {
+            pdf_redact_options opts = redact_options();
+            pdf_apply_redaction(fz, annot, &opts);
+        }
+    } fz_always(fz) {
+        pdf_drop_annot(fz, annot);
+        fz_free(fz, quads);
+        fz_drop_image(fz, image);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_doc_add_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const TpzAnnotSpec *spec, char *err_buf, size_t err_len) {
+    AddOp op = { spec, 0 };
+    int status = run_pdf_page_op(ctx, doc, page_num, spec->step, spec->merge, spec->in_reply_to, op_add_annot, &op, err_buf, err_len);
+    return status == 0 ? op.obj_num : -1;
+}
+
+typedef struct EditOp {
+    int fields;
+    const TpzAnnotSpec *spec;
+} EditOp;
+
+static void op_edit_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
+    const EditOp *op = ud;
+    const TpzAnnotSpec *s = op->spec;
+    int f = op->fields;
+    if (f & TPZ_EDIT_IMAGE) {
+        if (pdf_annot_type(fz, annot) != PDF_ANNOT_STAMP) fz_throw(fz, FZ_ERROR_ARGUMENT, "not a stamp");
+        fz_image *image = fz_new_image_from_file(fz, s->image_path);
+        fz_try(fz) {
+            fz_point size = image_size(image);
+            fz_rect r = pdf_annot_rect(fz, annot);
+            if (size.x > 0 && size.y > 0)
+                pdf_set_annot_rect(fz, annot, fz_make_rect(r.x0, r.y0, r.x1, r.y0 + (r.x1 - r.x0) * size.y / size.x));
+            set_stamp_image(fz, annot, image, s->image_path);
+        } fz_always(fz) {
+            fz_drop_image(fz, image);
+        } fz_catch(fz) {
+            fz_rethrow(fz);
+        }
+    }
+    if (f & TPZ_EDIT_RECT) pdf_set_annot_rect(fz, annot, s->rect);
+    if (f & TPZ_EDIT_FONT) pdf_set_annot_default_appearance(fz, annot, s->font_name, s->font_size, 3, s->rgb);
+    if (f & TPZ_EDIT_CONTENTS) pdf_set_annot_contents(fz, annot, s->contents);
+    if (f & TPZ_EDIT_DATE) date_annot(fz, annot, 0);
+    if (f & TPZ_EDIT_COLOR) pdf_set_annot_color(fz, annot, 3, s->rgb);
+    if ((f & TPZ_EDIT_BORDER) && is_stroked(pdf_annot_type(fz, annot))) pdf_set_annot_border_width(fz, annot, s->border_width);
+    if (f & TPZ_EDIT_TOGGLE) pdf_toggle_widget(fz, annot);
+    if (f & TPZ_EDIT_VALUE) pdf_set_annot_field_value(fz, pdf, annot, s->contents, 1);
+    if (f & (TPZ_EDIT_TOGGLE | TPZ_EDIT_VALUE))
+        pdf_update_page(fz, page);
+    else
+        pdf_update_annot(fz, annot);
+}
+
+int tpz_doc_edit_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, int fields, const TpzAnnotSpec *spec, char *err_buf, size_t err_len) {
+    if (obj_num <= 0) {
+        write_err(err_buf, err_len, "no annotation to edit");
         return -1;
     }
-    MarkupOp op = { PDF_ANNOT_REDACT, rects, (int)count, NULL, 0.0f, 0 };
-    return run_pdf_page_op(ctx, doc, page_num, "Redact", 0, 0, op_redact_now, &op, err_buf, err_len);
+    EditOp op = { fields, spec };
+    return run_pdf_page_op(ctx, doc, page_num, spec->step, spec->merge, obj_num, op_edit_annot, &op, err_buf, err_len);
 }
 
 static void op_apply_redactions(fz_context *fz, pdf_document *pdf, void *ud) {
@@ -1721,596 +1717,7 @@ static void do_apply_redactions(fz_context *fz, TpzDoc *doc, void *args) {
 int tpz_doc_apply_redactions(TpzContext *ctx, TpzDoc *doc, int *out_pages, char *err_buf, size_t err_len) {
     int pages = 0;
     int status = run(ctx, doc, do_apply_redactions, &pages, err_buf, err_len);
-    if (out_pages) *out_pages = status == 0 ? pages : 0;
-    return status;
-}
-
-typedef struct StampOp {
-    const char *path;
-    float x, y, max_w, max_h;
-    int out_obj_num;
-} StampOp;
-
-static void op_add_image_stamp(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
-    (void)pdf;
-    (void)target;
-    StampOp *op = ud;
-    fz_image *image = fz_new_image_from_file(fz, op->path);
-    pdf_annot *annot = NULL;
-    fz_var(annot);
-    fz_try(fz) {
-        /* The image's own size, in points at its resolution */
-        int xres = 96, yres = 96;
-        fz_image_resolution(image, &xres, &yres);
-        float w = image->w * 72.0f / (xres > 0 ? xres : 96);
-        float h = image->h * 72.0f / (yres > 0 ? yres : 96);
-        float s = 1.0f;
-        if (w * s > op->max_w) s = op->max_w / w;
-        if (h * s > op->max_h) s = op->max_h / h;
-        w *= s;
-        h *= s;
-        /* On the page, as near the point as it fits */
-        fz_rect bounds = fz_bound_page(fz, (fz_page *)page);
-        float x = fz_max(bounds.x0, fz_min(op->x, bounds.x1 - w));
-        float y = fz_max(bounds.y0, fz_min(op->y, bounds.y1 - h));
-
-        annot = create_annot(fz, page, PDF_ANNOT_STAMP);
-        pdf_set_annot_rect(fz, annot, fz_make_rect(x, y, x + w, y + h));
-        pdf_set_annot_stamp_image(fz, annot, image);
-        const char *name = strrchr(op->path, '/');
-        pdf_set_annot_contents(fz, annot, name ? name + 1 : op->path);
-        pdf_update_annot(fz, annot);
-        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
-    } fz_always(fz) {
-        pdf_drop_annot(fz, annot);
-        fz_drop_image(fz, image);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
-int tpz_doc_add_image_stamp(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    const char *path,
-    float x,
-    float y,
-    float max_w,
-    float max_h,
-    int *out_obj_num,
-    char *err_buf,
-    size_t err_len
-) {
-    if (out_obj_num) *out_obj_num = 0;
-    if (!path || max_w <= 0 || max_h <= 0) {
-        write_err(err_buf, err_len, "invalid image arguments");
-        return -1;
-    }
-    StampOp op = { path, x, y, max_w, max_h, 0 };
-    int status = run_pdf_page_op(ctx, doc, page_num, "Add Image", 0, 0, op_add_image_stamp, &op, err_buf, err_len);
-    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
-    return status;
-}
-
-static void op_set_stamp_image(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
-    (void)pdf;
-    (void)page;
-    const char *path = ud;
-    if (pdf_annot_type(fz, annot) != PDF_ANNOT_STAMP) fz_throw(fz, FZ_ERROR_ARGUMENT, "not a stamp");
-    fz_image *image = fz_new_image_from_file(fz, path);
-    fz_try(fz) {
-        int xres = 96, yres = 96;
-        fz_image_resolution(image, &xres, &yres);
-        float iw = image->w * 72.0f / (xres > 0 ? xres : 96);
-        float ih = image->h * 72.0f / (yres > 0 ? yres : 96);
-        fz_rect r = pdf_annot_rect(fz, annot);
-        float w = r.x1 - r.x0;
-        if (iw > 0 && ih > 0) pdf_set_annot_rect(fz, annot, fz_make_rect(r.x0, r.y0, r.x1, r.y0 + w * ih / iw));
-        pdf_set_annot_stamp_image(fz, annot, image);
-        const char *name = strrchr(path, '/');
-        pdf_set_annot_contents(fz, annot, name ? name + 1 : path);
-        pdf_update_annot(fz, annot);
-    } fz_always(fz) {
-        fz_drop_image(fz, image);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
-int tpz_doc_set_stamp_image(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, const char *path, char *err_buf, size_t err_len) {
-    if (obj_num <= 0 || !path) {
-        write_err(err_buf, err_len, "invalid image arguments");
-        return -1;
-    }
-    return run_pdf_page_op(ctx, doc, page_num, "Change Image", 0, obj_num, op_set_stamp_image, (void *)path, err_buf, err_len);
-}
-
-/* A note's icon, as wide as tall (pt), the size MuPDF draws it at */
-#define NOTE_ICON_PT 20.0f
-
-typedef struct NoteOp {
-    float x, y;
-    const float *rgb;
-    const char *text;
-    int out_obj_num;
-} NoteOp;
-
-static void op_add_note(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
-    (void)pdf;
-    (void)target;
-    NoteOp *op = ud;
-    pdf_annot *annot = NULL;
-    fz_var(annot);
-    fz_try(fz) {
-        fz_rect bounds = fz_bound_page(fz, (fz_page *)page);
-        float x = fz_max(bounds.x0, fz_min(op->x, bounds.x1 - NOTE_ICON_PT));
-        float y = fz_max(bounds.y0, fz_min(op->y, bounds.y1 - NOTE_ICON_PT));
-        annot = create_annot(fz, page, PDF_ANNOT_TEXT);
-        pdf_set_annot_icon_name(fz, annot, "Note");
-        pdf_set_annot_rect(fz, annot, fz_make_rect(x, y, x + NOTE_ICON_PT, y + NOTE_ICON_PT));
-        pdf_set_annot_color(fz, annot, 3, op->rgb);
-        pdf_set_annot_contents(fz, annot, op->text);
-        pdf_update_annot(fz, annot);
-        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
-    } fz_always(fz) {
-        pdf_drop_annot(fz, annot);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
-int tpz_doc_add_note(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    float x,
-    float y,
-    const float rgb[3],
-    const char *text,
-    int *out_obj_num,
-    char *err_buf,
-    size_t err_len
-) {
-    if (out_obj_num) *out_obj_num = 0;
-    if (!rgb || !text) {
-        write_err(err_buf, err_len, "invalid note arguments");
-        return -1;
-    }
-    NoteOp op = { x, y, rgb, text, 0 };
-    int status = run_pdf_page_op(ctx, doc, page_num, "Add Note", 0, 0, op_add_note, &op, err_buf, err_len);
-    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
-    return status;
-}
-
-static void op_set_contents(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
-    (void)pdf;
-    (void)page;
-    pdf_set_annot_contents(fz, annot, ud);
-    date_annot(fz, annot, 0);
-    pdf_update_annot(fz, annot);
-}
-
-int tpz_doc_set_annot_contents(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, const char *text, int merge, char *err_buf, size_t err_len) {
-    if (obj_num <= 0 || !text) {
-        write_err(err_buf, err_len, "invalid annotation text arguments");
-        return -1;
-    }
-    return run_pdf_page_op(ctx, doc, page_num, "Edit Note", merge, obj_num, op_set_contents, (void *)text, err_buf, err_len);
-}
-
-typedef struct ReplyOp {
-    const char *text;
-    int out_obj_num;
-} ReplyOp;
-
-static void op_add_reply(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *parent, void *ud) {
-    (void)pdf;
-    ReplyOp *op = ud;
-    pdf_annot *annot = NULL;
-    fz_var(annot);
-    fz_try(fz) {
-        /* Where what it answers starts, as Acrobat puts replies */
-        fz_rect r = pdf_bound_annot(fz, parent);
-        annot = create_annot(fz, page, PDF_ANNOT_TEXT);
-        pdf_set_annot_icon_name(fz, annot, "Comment");
-        pdf_set_annot_rect(fz, annot, fz_make_rect(r.x0, r.y0, r.x0 + NOTE_ICON_PT, r.y0 + NOTE_ICON_PT));
-        pdf_dict_put(fz, pdf_annot_obj(fz, annot), PDF_NAME(IRT), pdf_annot_obj(fz, parent));
-        pdf_set_annot_contents(fz, annot, op->text);
-        pdf_update_annot(fz, annot);
-        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
-    } fz_always(fz) {
-        pdf_drop_annot(fz, annot);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
-int tpz_doc_add_reply(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    int parent_obj,
-    const char *text,
-    int merge,
-    int *out_obj_num,
-    char *err_buf,
-    size_t err_len
-) {
-    if (out_obj_num) *out_obj_num = 0;
-    if (parent_obj <= 0 || !text) {
-        write_err(err_buf, err_len, "invalid reply arguments");
-        return -1;
-    }
-    ReplyOp op = { text, 0 };
-    int status = run_pdf_page_op(ctx, doc, page_num, "Reply", merge, parent_obj, op_add_reply, &op, err_buf, err_len);
-    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
-    return status;
-}
-
-typedef struct ShapeOp {
-    TpzShape shape;
-    fz_point a, b;
-    const float *rgb;
-    float width;
-    int out_obj_num;
-} ShapeOp;
-
-static void op_add_shape(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
-    (void)pdf;
-    (void)target;
-    ShapeOp *op = ud;
-    pdf_annot *annot = NULL;
-    fz_var(annot);
-    fz_try(fz) {
-        if (op->shape == TPZ_SHAPE_ARROW) {
-            annot = create_annot(fz, page, PDF_ANNOT_LINE);
-            pdf_set_annot_line(fz, annot, op->a, op->b);
-            pdf_set_annot_line_ending_styles(fz, annot, PDF_ANNOT_LE_NONE, PDF_ANNOT_LE_OPEN_ARROW);
-        } else {
-            annot = create_annot(fz, page, op->shape == TPZ_SHAPE_ELLIPSE ? PDF_ANNOT_CIRCLE : PDF_ANNOT_SQUARE);
-            pdf_set_annot_rect(fz, annot, fz_make_rect(
-                fz_min(op->a.x, op->b.x), fz_min(op->a.y, op->b.y),
-                fz_max(op->a.x, op->b.x), fz_max(op->a.y, op->b.y)));
-        }
-        pdf_set_annot_border_width(fz, annot, op->width);
-        pdf_set_annot_color(fz, annot, 3, op->rgb);
-        pdf_update_annot(fz, annot);
-        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
-    } fz_always(fz) {
-        pdf_drop_annot(fz, annot);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
-int tpz_doc_add_shape(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    TpzShape shape,
-    TpzPoint a,
-    TpzPoint b,
-    const float rgb[3],
-    float width,
-    int *out_obj_num,
-    char *err_buf,
-    size_t err_len
-) {
-    if (out_obj_num) *out_obj_num = 0;
-    if (!rgb || width <= 0) {
-        write_err(err_buf, err_len, "invalid shape arguments");
-        return -1;
-    }
-    ShapeOp op = { shape, fz_make_point(a.x, a.y), fz_make_point(b.x, b.y), rgb, width, 0 };
-    int status = run_pdf_page_op(ctx, doc, page_num, "Add Shape", 0, 0, op_add_shape, &op, err_buf, err_len);
-    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
-    return status;
-}
-
-typedef struct PolygonOp {
-    const fz_point *points;
-    int n;
-    const float *rgb;
-    float width;
-    int out_obj_num;
-} PolygonOp;
-
-static void op_add_polygon(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
-    (void)pdf;
-    (void)target;
-    PolygonOp *op = ud;
-    pdf_annot *annot = NULL;
-    fz_var(annot);
-    fz_try(fz) {
-        annot = create_annot(fz, page, PDF_ANNOT_POLYGON);
-        pdf_set_annot_vertices(fz, annot, op->n, op->points);
-        pdf_set_annot_border_width(fz, annot, op->width);
-        pdf_set_annot_color(fz, annot, 3, op->rgb);
-        pdf_update_annot(fz, annot);
-        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
-    } fz_always(fz) {
-        pdf_drop_annot(fz, annot);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
-int tpz_doc_add_polygon(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    const TpzPoint *points,
-    int n,
-    const float rgb[3],
-    float width,
-    int *out_obj_num,
-    char *err_buf,
-    size_t err_len
-) {
-    if (out_obj_num) *out_obj_num = 0;
-    if (!points || n < 3 || !rgb || width <= 0) {
-        write_err(err_buf, err_len, "invalid polygon arguments");
-        return -1;
-    }
-    PolygonOp op = { (const fz_point *)points, n, rgb, width, 0 };
-    int status = run_pdf_page_op(ctx, doc, page_num, "Add Shape", 0, 0, op_add_polygon, &op, err_buf, err_len);
-    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
-    return status;
-}
-
-typedef struct CaretOp {
-    TpzRect rect;
-    const float *rgb;
-    int out_obj_num;
-} CaretOp;
-
-static void op_add_caret(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
-    (void)pdf;
-    (void)target;
-    CaretOp *op = ud;
-    pdf_annot *annot = NULL;
-    fz_var(annot);
-    fz_try(fz) {
-        annot = create_annot(fz, page, PDF_ANNOT_CARET);
-        pdf_set_annot_rect(fz, annot, rect_from_c(op->rect));
-        pdf_set_annot_color(fz, annot, 3, op->rgb);
-        pdf_update_annot(fz, annot);
-        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
-    } fz_always(fz) {
-        pdf_drop_annot(fz, annot);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
-int tpz_doc_add_caret(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    TpzRect rect,
-    const float rgb[3],
-    int *out_obj_num,
-    char *err_buf,
-    size_t err_len
-) {
-    if (out_obj_num) *out_obj_num = 0;
-    if (!rgb) {
-        write_err(err_buf, err_len, "invalid caret arguments");
-        return -1;
-    }
-    CaretOp op = { rect, rgb, 0 };
-    int status = run_pdf_page_op(ctx, doc, page_num, "Mark Insertion", 0, 0, op_add_caret, &op, err_buf, err_len);
-    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
-    return status;
-}
-
-typedef struct FreeTextOp {
-    TpzRect rect;
-    const char *text;
-    const char *font_name;
-    float font_size;
-    const float *rgb;
-    int out_obj_num;
-} FreeTextOp;
-
-static void op_add_freetext(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
-    (void)pdf;
-    (void)target;
-    FreeTextOp *op = (FreeTextOp *)ud;
-    pdf_annot *annot = NULL;
-    fz_var(annot);
-    fz_try(fz) {
-        annot = create_annot(fz, page, PDF_ANNOT_FREE_TEXT);
-        pdf_set_annot_intent(fz, annot, PDF_ANNOT_IT_FREETEXT_TYPEWRITER);
-        pdf_set_annot_rect(fz, annot, rect_from_c(op->rect));
-        pdf_set_annot_border_width(fz, annot, 0.0f);
-        float transparent_bg[1] = { 0.0f };
-        pdf_set_annot_color(fz, annot, 0, transparent_bg);
-        pdf_set_annot_default_appearance(fz, annot, op->font_name, op->font_size > 1.0f ? op->font_size : 12.0f, 3, op->rgb);
-        pdf_set_annot_contents(fz, annot, op->text);
-        pdf_update_annot(fz, annot);
-        pdf_obj *obj = pdf_annot_obj(fz, annot);
-        if (obj) op->out_obj_num = pdf_to_num(fz, obj);
-    } fz_always(fz) {
-        if (annot) pdf_drop_annot(fz, annot);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
-typedef struct ReplaceTextOp {
-    TpzRect remove;
-    FreeTextOp text;
-} ReplaceTextOp;
-
-static void op_replace_text(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
-    ReplaceTextOp *op = (ReplaceTextOp *)ud;
-    /* Only the text goes: what is drawn under it, such as a background, stays */
-    pdf_redact_options opts = {
-        .black_boxes = 0,
-        .image_method = PDF_REDACT_IMAGE_NONE,
-        .line_art = PDF_REDACT_LINE_ART_NONE,
-        .text = PDF_REDACT_TEXT_REMOVE,
-    };
-    pdf_annot *mark = pdf_create_annot(fz, page, PDF_ANNOT_REDACT);
-    fz_try(fz) {
-        pdf_set_annot_rect(fz, mark, rect_from_c(op->remove));
-        pdf_apply_redaction(fz, mark, &opts);
-    } fz_always(fz) {
-        pdf_drop_annot(fz, mark);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-    if (op->text.text && op->text.text[0]) op_add_freetext(fz, pdf, page, target, &op->text);
-}
-
-int tpz_doc_replace_text(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    TpzRect remove,
-    TpzRect rect,
-    const char *text,
-    const char *font_name,
-    float font_size,
-    const float rgb[3],
-    int *out_obj_num,
-    char *err_buf,
-    size_t err_len
-) {
-    if (out_obj_num) *out_obj_num = 0;
-    if (!text || !font_name || !rgb) {
-        write_err(err_buf, err_len, "invalid replace text arguments");
-        return -1;
-    }
-    ReplaceTextOp op = { remove, { rect, text, font_name, font_size, rgb, 0 } };
-    int status = run_pdf_page_op(ctx, doc, page_num, "Edit Text", 0, 0, op_replace_text, &op, err_buf, err_len);
-    if (status == 0 && out_obj_num) *out_obj_num = op.text.out_obj_num;
-    return status;
-}
-
-int tpz_doc_add_freetext(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    TpzRect rect,
-    const char *text,
-    const char *font_name,
-    float font_size,
-    const float rgb[3],
-    int *out_obj_num,
-    char *err_buf,
-    size_t err_len
-) {
-    if (out_obj_num) *out_obj_num = 0;
-    if (!text || !rgb) {
-        write_err(err_buf, err_len, "invalid freetext arguments");
-        return -1;
-    }
-    FreeTextOp op = { rect, text, (font_name && font_name[0]) ? font_name : "Helv", font_size, rgb, 0 };
-    int status = run_pdf_page_op(ctx, doc, page_num, "Add Text", 0, 0, op_add_freetext, &op, err_buf, err_len);
-    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
-    return status;
-}
-
-static void op_update_freetext(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
-    (void)pdf;
-    (void)page;
-    FreeTextOp *op = (FreeTextOp *)ud;
-    pdf_set_annot_rect(fz, annot, rect_from_c(op->rect));
-    pdf_set_annot_default_appearance(fz, annot, op->font_name, op->font_size > 1.0f ? op->font_size : 12.0f, 3, op->rgb);
-    pdf_set_annot_contents(fz, annot, op->text);
-    pdf_update_annot(fz, annot);
-}
-
-int tpz_doc_update_freetext(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    int obj_num,
-    TpzRect rect,
-    const char *text,
-    const char *font_name,
-    float font_size,
-    const float rgb[3],
-    int merge,
-    char *err_buf,
-    size_t err_len
-) {
-    if (!text || !rgb || obj_num <= 0) {
-        write_err(err_buf, err_len, "invalid freetext update arguments");
-        return -1;
-    }
-    FreeTextOp op = { rect, text, (font_name && font_name[0]) ? font_name : "Helv", font_size, rgb, 0 };
-    return run_pdf_page_op(ctx, doc, page_num, "Edit Text", merge, obj_num, op_update_freetext, &op, err_buf, err_len);
-}
-
-typedef struct InkOp {
-    const int *stroke_counts;
-    int stroke_num;
-    const fz_point *pts;
-    float stroke_width;
-    const float *rgb;
-    float opacity;
-    int out_obj_num;
-} InkOp;
-
-static void op_add_ink(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
-    (void)pdf;
-    (void)target;
-    InkOp *op = (InkOp *)ud;
-    pdf_annot *annot = NULL;
-    fz_var(annot);
-    fz_try(fz) {
-        annot = create_annot(fz, page, PDF_ANNOT_INK);
-        pdf_set_annot_ink_list(fz, annot, op->stroke_num, op->stroke_counts, op->pts);
-        pdf_set_annot_border_width(fz, annot, op->stroke_width > 0.2f ? op->stroke_width : 2.0f);
-        pdf_set_annot_color(fz, annot, 3, op->rgb);
-        pdf_set_annot_opacity(fz, annot, op->opacity > 0.0f ? op->opacity : 1.0f);
-        pdf_update_annot(fz, annot);
-        pdf_obj *obj = pdf_annot_obj(fz, annot);
-        if (obj) op->out_obj_num = pdf_to_num(fz, obj);
-    } fz_always(fz) {
-        if (annot) pdf_drop_annot(fz, annot);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
-int tpz_doc_add_ink(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    const int *stroke_counts,
-    int stroke_num,
-    const TpzPoint *points,
-    float stroke_width,
-    const float rgb[3],
-    float opacity,
-    int *out_obj_num,
-    char *err_buf,
-    size_t err_len
-) {
-    if (out_obj_num) *out_obj_num = 0;
-    if (!stroke_counts || stroke_num <= 0 || !points || !rgb) {
-        write_err(err_buf, err_len, "invalid ink arguments");
-        return -1;
-    }
-
-    size_t total_pts = 0;
-    for (int i = 0; i < stroke_num; i++) {
-        if (stroke_counts[i] > 0) total_pts += (size_t)stroke_counts[i];
-    }
-    if (total_pts == 0) {
-        write_err(err_buf, err_len, "ink stroke has no points");
-        return -1;
-    }
-
-    _Static_assert(sizeof(TpzPoint) == sizeof(fz_point), "TpzPoint must match fz_point layout");
-    InkOp op = { stroke_counts, stroke_num, (const fz_point *)points, stroke_width, rgb, opacity, 0 };
-    int status = run_pdf_page_op(ctx, doc, page_num, "Add Drawing", 0, 0, op_add_ink, &op, err_buf, err_len);
-    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
+    *out_pages = status == 0 ? pages : 0;
     return status;
 }
 
@@ -2484,24 +1891,9 @@ static void do_move_annot(fz_context *fz, TpzDoc *doc, void *args) {
     pdf_op(fz, doc, "Move Annotation", 0, op_move_annot, args);
 }
 
-int tpz_doc_move_annot(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int src_page,
-    int obj_num,
-    int dst_page,
-    const float matrix[6],
-    int *out_obj_num,
-    char *err_buf,
-    size_t err_len
-) {
-    MoveAnnotArgs a = {
-        src_page, obj_num, dst_page,
-        fz_make_matrix(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]), 0,
-    };
-    int status = run(ctx, doc, do_move_annot, &a, err_buf, err_len);
-    if (out_obj_num) *out_obj_num = status == 0 ? a.out_obj_num : 0;
-    return status;
+int tpz_doc_move_annot(TpzContext *ctx, TpzDoc *doc, int src_page, int obj_num, int dst_page, const TpzMatrix *m, char *err_buf, size_t err_len) {
+    MoveAnnotArgs a = { src_page, obj_num, dst_page, *m, 0 };
+    return run(ctx, doc, do_move_annot, &a, err_buf, err_len) == 0 ? a.out_obj_num : -1;
 }
 
 typedef struct CopyAnnotArgs {
@@ -2569,7 +1961,7 @@ int tpz_doc_copy_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, 
 typedef struct PasteOp {
     const unsigned char *data;
     size_t len;
-    const float *at;
+    const TpzPoint *at;
     int out_obj_num;
 } PasteOp;
 
@@ -2597,8 +1989,8 @@ static void op_paste_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pd
         /* Its top-left corner at the point given, else where it was, and on the page */
         fz_rect r = pdf_bound_annot(fz, copy);
         fz_rect bounds = pdf_bound_page(fz, page, FZ_CROP_BOX);
-        float dx = op->at ? op->at[0] - r.x0 : 0.0f;
-        float dy = op->at ? op->at[1] - r.y0 : 0.0f;
+        float dx = op->at ? op->at->x - r.x0 : 0.0f;
+        float dy = op->at ? op->at->y - r.y0 : 0.0f;
         if (r.x1 + dx > bounds.x1) dx = bounds.x1 - r.x1;
         if (r.y1 + dy > bounds.y1) dy = bounds.y1 - r.y1;
         if (r.x0 + dx < bounds.x0) dx = bounds.x0 - r.x0;
@@ -2618,26 +2010,14 @@ static void op_paste_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pd
     }
 }
 
-int tpz_doc_paste_annot(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    const unsigned char *data,
-    size_t len,
-    const float *at,
-    int *out_obj_num,
-    char *err_buf,
-    size_t err_len
-) {
-    if (out_obj_num) *out_obj_num = 0;
-    if (!data || len == 0) {
+int tpz_doc_paste_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const unsigned char *data, size_t len, const TpzPoint *at, char *err_buf, size_t err_len) {
+    if (len == 0) {
         write_err(err_buf, err_len, "nothing to paste");
         return -1;
     }
     PasteOp op = { data, len, at, 0 };
     int status = run_pdf_page_op(ctx, doc, page_num, "Paste Annotation", 0, 0, op_paste_annot, &op, err_buf, err_len);
-    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
-    return status;
+    return status == 0 ? op.out_obj_num : -1;
 }
 
 int tpz_doc_transform_annot(
@@ -2645,7 +2025,7 @@ int tpz_doc_transform_annot(
     TpzDoc *doc,
     int page_num,
     int obj_num,
-    const float matrix[6],
+    const TpzMatrix *m,
     float border_scale,
     int merge,
     char *err_buf,
@@ -2655,47 +2035,12 @@ int tpz_doc_transform_annot(
         write_err(err_buf, err_len, "invalid transform arguments");
         return -1;
     }
-    TransformOp op = { fz_make_matrix(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]), border_scale };
+    TransformOp op = { *m, border_scale };
     return run_pdf_page_op(ctx, doc, page_num, "Transform Annotation", merge, obj_num, op_transform_annot, &op, err_buf, err_len);
 }
 
-typedef struct StyleOp {
-    const float *rgb;
-    float border_width;
-} StyleOp;
-
-static void op_set_annot_style(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
-    (void)pdf;
-    (void)page;
-    StyleOp *op = (StyleOp *)ud;
-    if (op->rgb) pdf_set_annot_color(fz, annot, 3, op->rgb);
-    if (op->border_width > 0.0f && is_stroked(pdf_annot_type(fz, annot))) {
-        pdf_set_annot_border_width(fz, annot, op->border_width);
-    }
-    pdf_update_annot(fz, annot);
-}
-
-int tpz_doc_set_annot_style(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    int obj_num,
-    const float *rgb,
-    float border_width,
-    int merge,
-    char *err_buf,
-    size_t err_len
-) {
-    if (obj_num <= 0) {
-        write_err(err_buf, err_len, "invalid style arguments");
-        return -1;
-    }
-    StyleOp op = { rgb, border_width };
-    return run_pdf_page_op(ctx, doc, page_num, "Restyle Annotation", merge, obj_num, op_set_annot_style, &op, err_buf, err_len);
-}
-
 typedef struct RemarkOp {
-    enum pdf_annot_type type;
+    int type;
     const float *rgb;
     float opacity;
     int out_obj_num;
@@ -2741,106 +2086,45 @@ int tpz_doc_remark(
     TpzDoc *doc,
     int page_num,
     int obj_num,
-    TpzAnnotType type,
+    int type,
     const float rgb[3],
     float opacity,
     int merge,
-    int *out_obj_num,
     char *err_buf,
     size_t err_len
 ) {
-    if (out_obj_num) *out_obj_num = 0;
-    enum pdf_annot_type pdf_type;
-    switch (type) {
-        case TPZ_ANNOT_HIGHLIGHT: pdf_type = PDF_ANNOT_HIGHLIGHT; break;
-        case TPZ_ANNOT_UNDERLINE: pdf_type = PDF_ANNOT_UNDERLINE; break;
-        case TPZ_ANNOT_STRIKE_OUT: pdf_type = PDF_ANNOT_STRIKE_OUT; break;
-        case TPZ_ANNOT_SQUIGGLY: pdf_type = PDF_ANNOT_SQUIGGLY; break;
-        default:
-            write_err(err_buf, err_len, "not a text markup type");
-            return -1;
-    }
-    if (obj_num <= 0 || !rgb) {
+    if (!marks_text(type) || obj_num <= 0) {
         write_err(err_buf, err_len, "invalid markup arguments");
         return -1;
     }
-    RemarkOp op = { pdf_type, rgb, opacity, 0 };
+    RemarkOp op = { type, rgb, opacity, 0 };
     int status = run_pdf_page_op(ctx, doc, page_num, "Change Markup", merge, obj_num, op_remark, &op, err_buf, err_len);
-    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
-    return status;
+    return status == 0 ? op.out_obj_num : -1;
 }
 
-/* Whether `num` is among the first `n` of `nums` */
-static int has_num(const int *nums, int n, int num) {
-    for (int i = 0; i < n; i++) if (nums[i] == num) return 1;
-    return 0;
-}
+typedef struct DeleteOp {
+    const int *obj_nums;
+    int count;
+} DeleteOp;
 
-static void op_delete_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
+static void op_delete_annots(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *first, void *ud) {
     (void)pdf;
-    (void)ud;
-    /* Its replies go with it, and theirs */
-    enum { MAX_GONE = 512 };
-    int gone[MAX_GONE];
-    int n = 0;
-    gone[n++] = pdf_to_num(fz, pdf_annot_obj(fz, annot));
-    pdf_delete_annot(fz, page, annot);
-    int found = 1;
-    while (found && n < MAX_GONE) {
-        found = 0;
-        for (pdf_annot *a = pdf_first_annot(fz, page); a != NULL; a = pdf_next_annot(fz, a)) {
-            if (!has_num(gone, n, reply_parent(fz, a))) continue;
-            gone[n++] = pdf_to_num(fz, pdf_annot_obj(fz, a));
-            pdf_delete_annot(fz, page, a);
-            found = 1;
-            break;
-        }
+    const DeleteOp *op = ud;
+    pdf_delete_annot(fz, page, first);
+    for (int i = 1; i < op->count; i++) {
+        pdf_annot *annot = find_annot_by_obj_num(fz, page, op->obj_nums[i]);
+        if (annot) pdf_delete_annot(fz, page, annot);
     }
     pdf_update_page(fz, page);
 }
 
-int tpz_doc_delete_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, int merge, char *err_buf, size_t err_len) {
-    if (obj_num <= 0) {
+int tpz_doc_delete_annots(TpzContext *ctx, TpzDoc *doc, int page_num, const int *obj_nums, int count, int merge, char *err_buf, size_t err_len) {
+    if (count <= 0 || obj_nums[0] <= 0) {
         write_err(err_buf, err_len, "invalid delete arguments");
         return -1;
     }
-    return run_pdf_page_op(ctx, doc, page_num, "Delete Annotation", merge, obj_num, op_delete_annot, NULL, err_buf, err_len);
-}
-
-static void op_toggle_widget(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *widget, void *ud) {
-    (void)pdf;
-    (void)ud;
-    pdf_toggle_widget(fz, widget);
-    pdf_update_page(fz, page);
-}
-
-int tpz_doc_toggle_widget(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, char *err_buf, size_t err_len) {
-    if (obj_num <= 0) {
-        write_err(err_buf, err_len, "invalid widget arguments");
-        return -1;
-    }
-    return run_pdf_page_op(ctx, doc, page_num, "Toggle Field", 0, obj_num, op_toggle_widget, NULL, err_buf, err_len);
-}
-
-static void op_set_text_widget(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *widget, void *ud) {
-    pdf_set_annot_field_value(fz, pdf, widget, (const char *)ud, 1);
-    pdf_update_page(fz, page);
-}
-
-int tpz_doc_set_text_widget_value(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    int obj_num,
-    const char *text,
-    char *err_buf,
-    size_t err_len
-) {
-    if (!text || obj_num <= 0) {
-        write_err(err_buf, err_len, "invalid text widget arguments");
-        return -1;
-    }
-    return run_pdf_page_op(ctx, doc, page_num, "Edit Field", 0, obj_num, op_set_text_widget, (void *)text, err_buf, err_len);
+    DeleteOp op = { obj_nums, count };
+    return run_pdf_page_op(ctx, doc, page_num, "Delete Annotation", merge, obj_nums[0], op_delete_annots, &op, err_buf, err_len);
 }
 
 /* ---- Pages ---- */
@@ -3011,25 +2295,18 @@ void tpz_doc_undo_state(TpzContext *ctx, TpzDoc *doc, int *out_current, int *out
 }
 
 static void do_undo(fz_context *fz, TpzDoc *doc, void *args) {
-    (void)args;
+    int redo = *(int *)args;
     pdf_document *pdf = need_pdf(fz, doc);
-    if (!pdf->journal || !pdf_can_undo(fz, pdf)) fz_throw(fz, FZ_ERROR_ARGUMENT, "nothing to undo");
-    pdf_undo(fz, pdf);
+    if (!pdf->journal || !(redo ? pdf_can_redo(fz, pdf) : pdf_can_undo(fz, pdf)))
+        fz_throw(fz, FZ_ERROR_ARGUMENT, redo ? "nothing to redo" : "nothing to undo");
+    if (redo)
+        pdf_redo(fz, pdf);
+    else
+        pdf_undo(fz, pdf);
 }
 
-static void do_redo(fz_context *fz, TpzDoc *doc, void *args) {
-    (void)args;
-    pdf_document *pdf = need_pdf(fz, doc);
-    if (!pdf->journal || !pdf_can_redo(fz, pdf)) fz_throw(fz, FZ_ERROR_ARGUMENT, "nothing to redo");
-    pdf_redo(fz, pdf);
-}
-
-int tpz_doc_undo(TpzContext *ctx, TpzDoc *doc, char *err_buf, size_t err_len) {
-    return run(ctx, doc, do_undo, NULL, err_buf, err_len);
-}
-
-int tpz_doc_redo(TpzContext *ctx, TpzDoc *doc, char *err_buf, size_t err_len) {
-    return run(ctx, doc, do_redo, NULL, err_buf, err_len);
+int tpz_doc_undo(TpzContext *ctx, TpzDoc *doc, int redo, char *err_buf, size_t err_len) {
+    return run(ctx, doc, do_undo, &redo, err_buf, err_len);
 }
 
 typedef struct SaveArgs {

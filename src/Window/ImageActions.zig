@@ -66,7 +66,10 @@ pub fn saveContext(self: *ImageActions) void {
     self.pending = img;
     var name_buf: [320]u8 = undefined;
     const name_z = fileName(&name_buf, w.session.path, at.page_index, img) catch "image";
-    const dialog = dialogs.imageFileDialog("Save Image As", img.format.extension());
+    const dialog = dialogs.fileDialog("Save Image As", switch (img.format) {
+        .png => .png,
+        .jpeg => .jpeg,
+    });
     dialogs.showSaveDialog(cast(*c.GtkWindow, w.window), dialog, name_z.ptr, ImageActions, self, onSaveChosen);
 }
 

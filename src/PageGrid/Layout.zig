@@ -13,7 +13,7 @@ const Layout = @This();
 /// Around the grid
 const PADDING: f64 = 24.0;
 /// Between cells, either way
-pub const GAP: f64 = 24.0;
+const GAP: f64 = 24.0;
 /// Under each cell, for the page label
 pub const LABEL_HEIGHT: f64 = 24.0;
 

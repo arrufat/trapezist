@@ -55,6 +55,11 @@ pub const RectPt = extern struct {
         return .{ .x0 = @min(a.x, b.x), .y0 = @min(a.y, b.y), .x1 = @max(a.x, b.x), .y1 = @max(a.y, b.y) };
     }
 
+    /// Grown to take in `p`
+    pub fn include(self: RectPt, p: PointPt) RectPt {
+        return .{ .x0 = @min(self.x0, p.x), .y0 = @min(self.y0, p.y), .x1 = @max(self.x1, p.x), .y1 = @max(self.y1, p.y) };
+    }
+
     pub fn offset(self: RectPt, dx: f32, dy: f32) RectPt {
         return .{ .x0 = self.x0 + dx, .y0 = self.y0 + dy, .x1 = self.x1 + dx, .y1 = self.y1 + dy };
     }

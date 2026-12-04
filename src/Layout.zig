@@ -144,7 +144,7 @@ pub fn rotateBy(self: *Layout, delta_deg: i32) void {
     self.recompute();
 }
 
-pub fn rotatedSizePt(self: *const Layout, sz: PageSizePt) PageSizePt {
+fn rotatedSizePt(self: *const Layout, sz: PageSizePt) PageSizePt {
     if (self.rotation_deg == 90 or self.rotation_deg == 270) {
         return .{ .width = sz.height, .height = sz.width };
     }
@@ -186,10 +186,15 @@ pub fn visibleTiles(self: *const Layout, page_index: usize, size: PixelSize, scr
     return it;
 }
 
+/// CSS px per page point at the current zoom
+pub fn pxPerPt(self: *const Layout) f64 {
+    return self.zoom * PT_TO_CSS_PX;
+}
+
 /// Physical MuPDF render scale factor (PDF points -> physical device pixels).
 pub fn effectiveRenderScale(self: *const Layout, surface_scale: f64) f32 {
     const s = @max(0.5, surface_scale);
-    return @floatCast(self.zoom * PT_TO_CSS_PX * s);
+    return @floatCast(self.pxPerPt() * s);
 }
 
 /// Quantized integer key for cache lookups at the given surface scale.
@@ -239,7 +244,7 @@ pub fn recompute(self: *Layout) void {
         },
     }
 
-    const px_per_pt = self.zoom * PT_TO_CSS_PX;
+    const px_per_pt = self.pxPerPt();
     const max_row_w = if (is_dual) (max_w_css * self.zoom * 2.0 + self.pairGap()) else (max_w_css * self.zoom);
     // Rounded, so a row that fits exactly doesn't scroll sideways by a rounding error
     const canvas_w = @max(self.viewport_width, @round(max_row_w + 2.0 * side_pad));
@@ -374,7 +379,7 @@ pub fn pagePointScrollY(self: *const Layout, page_index: usize, y_pt: f32) f64 {
 pub fn viewYScrollY(self: *const Layout, page_index: usize, view_y_pt: f32) f64 {
     if (self.page_rects.len == 0) return 0.0;
     const idx = @min(page_index, self.page_rects.len - 1);
-    const offset_css = @as(f64, @max(0.0, view_y_pt)) * self.zoom * PT_TO_CSS_PX;
+    const offset_css = @as(f64, @max(0.0, view_y_pt)) * self.pxPerPt();
     return @max(0.0, self.page_rects[idx].y + offset_css - OUTER_PADDING * 0.5);
 }
 
@@ -388,6 +393,28 @@ pub fn pageRectToView(self: *const Layout, page_index: usize, r: RectPt) ViewRec
         .w = @abs(p1.x - p0.x),
         .h = @abs(p1.y - p0.y),
     };
+}
+
+/// Screen rectangle of page rectangle `r` on page `page` drawn with its top-left at
+/// (origin_x, origin_y); each side at least `min_size_pt` points
+pub fn pageRectToScreen(self: *const Layout, page: usize, origin_x: f32, origin_y: f32, r: RectPt, min_size_pt: f32) ViewRect {
+    const v = self.pageRectToView(page, r);
+    const scale = self.pxPerPt();
+    return .{
+        .x = origin_x + @as(f32, @floatCast(@as(f64, v.x) * scale)),
+        .y = origin_y + @as(f32, @floatCast(@as(f64, v.y) * scale)),
+        .w = @floatCast(@as(f64, @max(min_size_pt, v.w)) * scale),
+        .h = @floatCast(@as(f64, @max(min_size_pt, v.h)) * scale),
+    };
+}
+
+/// The point of page `page` nearest document point (doc_x, doc_y), in CSS px
+pub fn docToClampedPagePt(self: *const Layout, page: usize, doc_x: f64, doc_y: f64) PointPt {
+    const rect = self.page_rects[page];
+    const inv_scale = 1.0 / self.pxPerPt();
+    const vx: f32 = @floatCast(std.math.clamp(doc_x - rect.x, 0.0, rect.width) * inv_scale);
+    const vy: f32 = @floatCast(std.math.clamp(doc_y - rect.y, 0.0, rect.height) * inv_scale);
+    return self.viewPtToPagePt(page, vx, vy);
 }
 
 /// Convert a view-space point (relative to top-left of the rendered/rotated page, in points)
@@ -424,7 +451,7 @@ pub fn hitTest(self: *const Layout, doc_x: f64, doc_y: f64) ?HitResult {
 
     const lo = self.firstPageEndingAtOrAfter(doc_y);
     if (lo >= n) return null;
-    const inv_scale = 1.0 / (self.zoom * PT_TO_CSS_PX);
+    const inv_scale = 1.0 / self.pxPerPt();
 
     // Check candidate page and its dual-page sibling(s) sharing the same row
     const check_start = if (lo > 0) lo - 1 else 0;
@@ -475,10 +502,10 @@ pub fn zoomAnchorScroll(
     return .{ .x = new_x, .y = new_y };
 }
 
-pub const MIN_ZOOM: f64 = 0.10;
-pub const MAX_ZOOM: f64 = 16.00;
-pub const PAGE_GAP: f64 = 12.0;
-pub const OUTER_PADDING: f64 = 20.0;
+const MIN_ZOOM: f64 = 0.10;
+const MAX_ZOOM: f64 = 16.00;
+const PAGE_GAP: f64 = 12.0;
+const OUTER_PADDING: f64 = 20.0;
 
 pub const ZoomMode = enum {
     /// Fit the width, but fit the whole page when the pages are landscape, so a slide never
@@ -495,8 +522,8 @@ pub const HitResult = struct {
 };
 
 /// Pages rendered larger than this (physical px) on either axis are drawn as tiles.
-pub const TILE_THRESHOLD_PX: i32 = 2048;
-pub const TILE_SIZE_PX: i32 = 512;
+const TILE_THRESHOLD_PX: i32 = 2048;
+const TILE_SIZE_PX: i32 = 512;
 
 /// Size of a page rendering in physical device pixels.
 pub const PixelSize = struct {

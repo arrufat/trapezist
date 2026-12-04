@@ -8,7 +8,6 @@ const c = @import("c");
 
 const Document = @import("Document.zig");
 const Window = @import("Window.zig");
-const Renderer = @import("Renderer.zig");
 const CacheKey = @import("cache.zig").CacheKey;
 const Layout = @import("PageGrid/Layout.zig");
 const keymap = @import("keymap.zig");
@@ -207,8 +206,7 @@ pub fn deinit(self: *PageGrid) void {
 }
 
 fn barButton(icon: [*:0]const u8, tip: [*:0]const u8, action: [*:0]const u8) *c.GtkWidget {
-    const btn = c.gtk_button_new_from_icon_name(icon);
-    c.gtk_widget_set_tooltip_text(btn, tip);
+    const btn = ui.iconButton(icon, tip, &.{});
     c.gtk_actionable_set_action_name(cast(*c.GtkActionable, btn), action);
     return btn;
 }
@@ -534,7 +532,7 @@ fn chooseFileToInsertAfterSelection(self: *PageGrid) void {
 /// the grid hidden.
 pub fn chooseFileToInsert(self: *PageGrid, at: usize) void {
     self.insert_at = at;
-    const dialog = dialogs.pdfFileDialog("Insert Pages From");
+    const dialog = dialogs.fileDialog("Insert Pages From", .pdf);
     defer c.g_object_unref(dialog);
     c.gtk_file_dialog_open_multiple(dialog, cast(*c.GtkWindow, self.window.window), null, &onInsertChosen, self);
 }
@@ -584,7 +582,7 @@ pub fn chooseExtractDest(self: *PageGrid, pages: []const usize) void {
     else
         std.fmt.bufPrintSentinel(&name_buf, "{s} (pages).pdf", .{stem}, 0) catch "pages.pdf";
     const title = if (pages.len == 1) "Extract Page" else "Extract Pages";
-    dialogs.showSaveDialog(cast(*c.GtkWindow, self.window.window), dialogs.pdfFileDialog(title), name.ptr, PageGrid, self, onExtractChosen);
+    dialogs.showSaveDialog(cast(*c.GtkWindow, self.window.window), dialogs.fileDialog(title, .pdf), name.ptr, PageGrid, self, onExtractChosen);
 }
 
 fn onExtractChosen(self: *PageGrid, dest: [:0]const u8) void {
@@ -902,12 +900,12 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, height: 
         const card_w = cs + 2 * CARD_PAD;
         const card_hp = card_h + 2 * CARD_PAD;
         if (self.selected.isSet(p)) {
-            draw.roundedRect(snapshot, card_x, card_y, card_w, card_hp, 12.0, withAlpha(accent, if (lifted) 0.12 else 0.28));
+            draw.roundedRect(snapshot, card_x, card_y, card_w, card_hp, 12.0, draw.withAlpha(accent, if (lifted) 0.12 else 0.28));
         } else if (p == self.current) {
-            draw.roundedRect(snapshot, card_x, card_y, card_w, card_hp, 12.0, withAlpha(fg, 0.08));
+            draw.roundedRect(snapshot, card_x, card_y, card_w, card_hp, 12.0, draw.withAlpha(fg, 0.08));
         }
         if (focused and p == self.focus and self.drag_mode != .pages) {
-            draw.border(snapshot, card_x, card_y, card_w, card_hp, 2.0, withAlpha(accent, 0.8));
+            draw.border(snapshot, card_x, card_y, card_w, card_hp, 2.0, draw.withAlpha(accent, 0.8));
         }
 
         if (lifted) c.gtk_snapshot_push_opacity(snapshot, 0.35);
@@ -915,12 +913,10 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, height: 
         if (lifted) c.gtk_snapshot_pop(snapshot);
 
         var num_buf: [24]u8 = undefined;
-        const label: [:0]const u8 = (if (self.doc()) |d| d.pageLabel(p) else null) orelse
-            (std.fmt.bufPrintSentinel(&num_buf, "{d}", .{p + 1}, 0) catch "");
-        const size = self.setLabel(label);
+        const size = self.setLabel(ui.pageLabel(self.doc(), p, &num_buf));
         const lx = cx + (cs - size.w) * 0.5;
         const ly = cy + cs + (@as(f32, @floatCast(Layout.LABEL_HEIGHT)) - size.h) * 0.5;
-        draw.layout(snapshot, self.label, lx, ly, withAlpha(fg, 0.75));
+        draw.layout(snapshot, self.label, lx, ly, draw.withAlpha(fg, 0.75));
     }
 
     if (self.drag_mode == .pages or self.drag_mode == .files) self.drawDrop(snapshot, accent);
@@ -930,13 +926,9 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, height: 
         const y: f32 = @floatCast(@min(self.band_y, pt.y) - sy);
         const w: f32 = @floatCast(@abs(pt.x - self.band_x));
         const h: f32 = @floatCast(@abs(pt.y - self.band_y));
-        draw.rect(snapshot, x, y, w, h, withAlpha(accent, 0.2));
-        draw.border(snapshot, x, y, w, h, 1.0, withAlpha(accent, 0.8));
+        draw.rect(snapshot, x, y, w, h, draw.withAlpha(accent, 0.2));
+        draw.border(snapshot, x, y, w, h, 1.0, draw.withAlpha(accent, 0.8));
     }
-}
-
-fn withAlpha(color: c.GdkRGBA, alpha: f32) draw.Color {
-    return .{ color.red, color.green, color.blue, alpha };
 }
 
 /// Set the label layout's text; returns its size in px
@@ -952,8 +944,7 @@ fn drawPage(self: *PageGrid, snapshot: draw.Snapshot, p: usize, x: f32, y: f32, 
     const r = self.layout.rects[p];
     const w: f32 = @as(f32, @floatCast(r.width)) * scale;
     const h: f32 = @as(f32, @floatCast(r.height)) * scale;
-    draw.pageShadow(snapshot, x, y, w, h);
-    draw.rect(snapshot, x, y, w, h, .{ 1.0, 1.0, 1.0, 1.0 });
+    draw.paper(snapshot, x, y, w, h, draw.white);
     const key = self.keyFor(p);
     if (self.cache.get(key)) |tex| {
         draw.texture(snapshot, tex, x, y, w, h, scale != 1.0);
@@ -969,7 +960,7 @@ fn drawDrop(self: *PageGrid, snapshot: draw.Snapshot, accent: c.GdkRGBA) void {
     const scroll = Canvas.getScroll(self.canvas);
     const pt = self.contentPoint(self.drag_x, self.drag_y);
     const ins = self.layout.insertionAt(pt.x, pt.y);
-    draw.roundedRect(snapshot, @floatCast(ins.x - 2.0 - scroll.x), @floatCast(ins.y - scroll.y), 4.0, @floatCast(ins.height), 2.0, withAlpha(accent, 1.0));
+    draw.roundedRect(snapshot, @floatCast(ins.x - 2.0 - scroll.x), @floatCast(ins.y - scroll.y), 4.0, @floatCast(ins.height), 2.0, draw.withAlpha(accent, 1.0));
     if (self.drag_mode != .pages) return;
 
     // The page grabbed, half size, with how many are moving
@@ -989,7 +980,7 @@ fn drawDrop(self: *PageGrid, snapshot: draw.Snapshot, accent: c.GdkRGBA) void {
         const bw = @max(size.h, size.w + 10.0);
         const bx = x + @as(f32, @floatCast(r.width)) * scale - bw * 0.5;
         const by = y - size.h * 0.5;
-        draw.roundedRect(snapshot, bx, by, bw, size.h, size.h * 0.5, withAlpha(accent, 1.0));
+        draw.roundedRect(snapshot, bx, by, bw, size.h, size.h * 0.5, draw.withAlpha(accent, 1.0));
         draw.layout(snapshot, self.label, bx + (bw - size.w) * 0.5, by, .{ 1.0, 1.0, 1.0, 1.0 });
     }
 }

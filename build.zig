@@ -16,7 +16,7 @@ pub fn build(b: *std.Build) void {
         "-Wno-unused-parameter",
     };
 
-    // Full C bindings module (GTK4 + Libadwaita + mupdf_shim)
+    // GTK4 + Libadwaita C bindings
     const c_translator: Translator = .init(translate_c, .{
         .c_source_file = b.path("src/c/c.h"),
         .target = target,
@@ -24,12 +24,11 @@ pub fn build(b: *std.Build) void {
         .default_init = true,
         .link_system_libs = &.{
             .{ .name = "adwaita-1" },
-            .{ .name = "mupdf" },
         },
     });
     c_translator.addIncludePath(b.path("src/c"));
 
-    // Headless MuPDF-only C bindings module for fast document unit tests
+    // MuPDF shim bindings, which the headless document tests use alone
     const mupdf_translator: Translator = .init(translate_c, .{
         .c_source_file = b.path("src/c/mupdf_shim.h"),
         .target = target,

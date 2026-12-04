@@ -53,7 +53,7 @@ pub fn isNear(self: *const Ink, page: usize, pt: PointPt, proximity: f32) bool {
 pub fn beginStroke(self: *Ink, allocator: Allocator, page: usize, pt: PointPt) !void {
     if (self.page == null) {
         self.page = page;
-        self.bbox = .{ .x0 = pt.x, .y0 = pt.y, .x1 = pt.x, .y1 = pt.y };
+        self.bbox = .spanning(pt, pt);
     }
     self.active_start = self.points.items.len;
     try self.appendPoint(allocator, pt);
@@ -120,20 +120,12 @@ pub const StrokeIterator = struct {
 
 fn appendPoint(self: *Ink, allocator: Allocator, pt: PointPt) !void {
     try self.points.append(allocator, pt);
-    self.bbox.x0 = @min(self.bbox.x0, pt.x);
-    self.bbox.y0 = @min(self.bbox.y0, pt.y);
-    self.bbox.x1 = @max(self.bbox.x1, pt.x);
-    self.bbox.y1 = @max(self.bbox.y1, pt.y);
+    self.bbox = self.bbox.include(pt);
 }
 
 fn boundsOf(pts: []const PointPt) RectPt {
-    var r: RectPt = .{ .x0 = pts[0].x, .y0 = pts[0].y, .x1 = pts[0].x, .y1 = pts[0].y };
-    for (pts[1..]) |p| {
-        r.x0 = @min(r.x0, p.x);
-        r.y0 = @min(r.y0, p.y);
-        r.x1 = @max(r.x1, p.x);
-        r.y1 = @max(r.y1, p.y);
-    }
+    var r: RectPt = .spanning(pts[0], pts[0]);
+    for (pts[1..]) |p| r = r.include(p);
     return r;
 }
 

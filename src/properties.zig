@@ -94,9 +94,7 @@ pub fn show(
         .{ "folder-open-symbolic", "Open File Location", &onOpenLocation },
     };
     for (file_actions) |a| {
-        const btn = c.gtk_button_new_from_icon_name(a[0]);
-        c.gtk_widget_set_tooltip_text(btn, a[1]);
-        c.gtk_widget_add_css_class(btn, "flat");
+        const btn = ui.iconButton(a[0], a[1], &.{"flat"});
         setText(btn, path);
         ui.connect(btn, "clicked", a[2], null);
         c.gtk_box_append(ui.cast(*c.GtkBox, actions), btn);
@@ -144,9 +142,7 @@ pub fn show(
 
     const header = c.adw_header_bar_new();
     if (doc.isPdf()) {
-        const edit_btn = c.gtk_toggle_button_new();
-        c.gtk_button_set_icon_name(ui.cast(*c.GtkButton, edit_btn), "document-edit-symbolic");
-        c.gtk_widget_set_tooltip_text(edit_btn, "Edit Metadata");
+        const edit_btn = ui.iconToggle("document-edit-symbolic", "Edit Metadata");
         ui.connect(edit_btn, "toggled", &onEditToggled, state);
         c.adw_header_bar_pack_start(ui.cast(*c.AdwHeaderBar, header), edit_btn);
         state.edit_btn = edit_btn;
@@ -288,10 +284,8 @@ fn onDestroy(_: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
 fn entryRow(g: *c.AdwPreferencesGroup, title: [*:0]const u8) *c.GtkWidget {
     const row = c.adw_entry_row_new();
     c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title);
-    const clear = c.gtk_button_new_from_icon_name("edit-clear-symbolic");
-    c.gtk_widget_add_css_class(clear, "flat");
+    const clear = ui.iconButton("edit-clear-symbolic", "Clear", &.{"flat"});
     c.gtk_widget_set_valign(clear, c.GTK_ALIGN_CENTER);
-    c.gtk_widget_set_tooltip_text(clear, "Clear");
     ui.connect(clear, "clicked", &onClearClicked, row);
     c.adw_entry_row_add_suffix(ui.cast(*c.AdwEntryRow, row), clear);
     c.adw_preferences_group_add(g, row);
@@ -369,10 +363,8 @@ fn findClamp(w: *c.GtkWidget) ?*c.AdwClamp {
 /// A row, as `addRow`, with a button copying `copy` to the clipboard
 fn copyRow(state: *State, g: *c.AdwPreferencesGroup, title: [*:0]const u8, value: []const u8, copy: []const u8, tip: [*:0]const u8) void {
     const row = addRow(g, title, value);
-    const btn = c.gtk_button_new_from_icon_name("edit-copy-symbolic");
-    c.gtk_widget_set_tooltip_text(btn, tip);
+    const btn = ui.iconButton("edit-copy-symbolic", tip, &.{"flat"});
     c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
-    c.gtk_widget_add_css_class(btn, "flat");
     setText(btn, copy);
     ui.connect(btn, "clicked", &onCopyClicked, state);
     c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), btn);

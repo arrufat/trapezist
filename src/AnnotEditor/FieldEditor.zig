@@ -61,11 +61,6 @@ pub fn isActive(self: *const FieldEditor) bool {
     return self.box != null;
 }
 
-/// Whether it is editing `obj_num` on `page_index`
-pub fn isEditing(self: *const FieldEditor, page_index: usize, obj_num: i32) bool {
-    return self.isActive() and self.field.page_index == page_index and self.field.obj_num == obj_num;
-}
-
 /// Show an editor for `field`, holding `text` if it is a text field, in the colours of a
 /// light page, or a dark one with `dark_page`. The canvas calls
 /// `place` on every allocation, scroll and redraw, which must answer with `allocate`

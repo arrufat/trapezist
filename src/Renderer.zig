@@ -26,8 +26,8 @@ const Renderer = @This();
 const RenderJob = struct {
     key: JobKey,
     effective_scale: f32,
-    generation: u64,
-    priority: u32, // lower = higher priority (distance from viewport center)
+    /// Lower first: the distance from the viewport's center
+    priority: u32,
     clip: ?Clip,
 };
 
@@ -51,7 +51,6 @@ pending: std.AutoArrayHashMapUnmanaged(JobKey, RenderJob) = .empty,
 in_flight: std.ArrayList(JobKey) = .empty,
 completed: std.ArrayList(CompletedRender) = .empty,
 
-generation: std.atomic.Value(u64) = .init(1),
 /// Bumped when document content changes (guarded by `mutex`); renders started
 /// under an older value are discarded instead of being delivered.
 content_gen: u64 = 0,
@@ -126,8 +125,7 @@ pub fn deinit(self: *Renderer) void {
 }
 
 /// Drop all queued work (e.g. on zoom change); in-flight jobs still complete.
-pub fn bumpGeneration(self: *Renderer) void {
-    _ = self.generation.fetchAdd(1, .acq_rel);
+pub fn dropQueued(self: *Renderer) void {
     self.mutex.lockUncancelable(self.io);
     self.pending.clearRetainingCapacity();
     self.mutex.unlock(self.io);
@@ -148,20 +146,17 @@ pub fn enqueue(self: *Renderer, key: JobKey, effective_scale: f32, priority: u32
 
     if (self.stopping) return;
 
-    const generation = self.generation.load(.acquire);
     for (self.in_flight.items) |k| {
         if (std.meta.eql(k, key)) return;
     }
     const gop = self.pending.getOrPut(self.allocator, key) catch return;
     if (gop.found_existing) {
         gop.value_ptr.priority = @min(gop.value_ptr.priority, priority);
-        gop.value_ptr.generation = generation;
         return;
     }
     gop.value_ptr.* = .{
         .key = key,
         .effective_scale = effective_scale,
-        .generation = generation,
         .priority = priority,
         .clip = clip,
     };
@@ -188,18 +183,6 @@ pub fn drainCompleted(self: *Renderer, out: *std.ArrayList(CompletedRender)) boo
 }
 
 fn popBestJob(self: *Renderer) ?RenderJob {
-    const cur_gen = self.generation.load(.acquire);
-
-    // Discard stale generation jobs
-    var i: usize = 0;
-    while (i < self.pending.count()) {
-        if (self.pending.values()[i].generation != cur_gen) {
-            self.pending.swapRemoveAt(i);
-        } else {
-            i += 1;
-        }
-    }
-
     const jobs = self.pending.values();
     if (jobs.len == 0) return null;
 
@@ -233,7 +216,7 @@ fn workerMain(self: *Renderer) void {
             return;
         };
 
-        // Render outside the lock (completely parallel across workers)
+        // Outside the lock
         const ck = job.key.cache_key;
         const maybe_pix = self.doc.renderPage(worker_ctx, ck.page_index, job.effective_scale, ck.rotation_deg, ck.dark, job.clip);
 

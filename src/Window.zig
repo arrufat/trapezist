@@ -16,7 +16,6 @@ const Renderer = @import("Renderer.zig");
 const CacheKey = @import("cache.zig").CacheKey;
 const CompletedRender = Renderer.CompletedRender;
 const JumpHistory = @import("Window/JumpHistory.zig");
-const JumpEntry = JumpHistory.JumpEntry;
 const Sidebar = @import("Sidebar.zig");
 const Search = @import("Search.zig");
 const AnnotEditor = @import("AnnotEditor.zig");
@@ -45,73 +44,11 @@ const ZOOM_STEP_FACTOR: f64 = 1.15;
 /// Main-thread time spent searching per idle callback before yielding to the UI
 const SEARCH_SLICE_US: i64 = 8_000;
 
-const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
-    .{ "open", .open_file },
-    .{ "save", .save_file },
-    .{ "save-as", .save_file_as },
-    .{ "print", .print_document },
-    .{ "search", .open_search },
-    .{ "toggle-annotate", .toggle_annotate },
-    .{ "copy", .copy_selection },
-    .{ "copy-annot", .copy_annot },
-    .{ "cut-annot", .cut_annot },
-    .{ "change-image", .change_image },
-    .{ "add-note", .add_note },
-    .{ "reply-annot", .reply_annot },
-    .{ "paste", .paste },
-    .{ "zoom-in", .zoom_in },
-    .{ "zoom-out", .zoom_out },
-    .{ "fit-width", .zoom_fit_width },
-    .{ "fit-page", .zoom_fit_page },
-    .{ "zoom-reset", .zoom_reset },
-    .{ "dual-page", .toggle_dual_page },
-    .{ "continuous", .toggle_continuous },
-    .{ "odd-left", .toggle_odd_left },
-    .{ "rtl", .toggle_rtl },
-    .{ "dark-mode", .toggle_dark_mode },
-    .{ "rotate-cw", .rotate_cw },
-    .{ "rotate-ccw", .rotate_ccw },
-    .{ "fullscreen", .toggle_fullscreen },
-    .{ "toggle-chrome", .toggle_chrome },
-    .{ "highlight-selection", .highlight_selection },
-    .{ "redact-selection", .redact_selection },
-    .{ "edit-annot", .edit_annot },
-    .{ "delete-annot", .delete_annot },
-    .{ "open-context-link", .open_context_link },
-    .{ "copy-context-link", .copy_context_link },
-    .{ "shortcuts", .show_shortcuts },
-    .{ "about", .about },
-    .{ "properties", .show_properties },
-    .{ "preferences", .show_preferences },
-    .{ "history-back", .history_back },
-    .{ "copy-image", .copy_image },
-    .{ "save-image", .save_image },
-    .{ "history-forward", .history_forward },
-    .{ "organize-pages", .organize_pages },
-    .{ "organize-at", .organize_at },
-    .{ "page-rotate-cw", .page_rotate_cw },
-    .{ "page-rotate-ccw", .page_rotate_ccw },
-    .{ "page-delete", .page_delete },
-    .{ "undo", .undo },
-    .{ "redo", .redo },
-    .{ "page-extract", .page_extract },
-    .{ "page-insert-file", .page_insert_file },
-});
-
 const Window = @This();
-
-/// A round button floating over the page, styled in App.zig
-fn floatingButton(icon: [*:0]const u8, tip: [*:0]const u8) *c.GtkWidget {
-    const btn = c.gtk_button_new_from_icon_name(icon);
-    c.gtk_widget_set_tooltip_text(btn, tip);
-    c.gtk_widget_add_css_class(btn, "circular");
-    c.gtk_widget_add_css_class(btn, "tpz-floating");
-    return btn;
-}
 
 /// What the pointer is over: something a click acts on (a link or annotation with the Select
 /// tool, text to edit with the Text tool), or an annotation that drags to move
-pub const Hover = enum { none, clickable, movable, text, image };
+const Hover = enum { none, clickable, movable, text, image };
 
 const FlipDir = enum { next, prev };
 
@@ -132,8 +69,6 @@ page_entry: *c.GtkEntry,
 page_total_label: *c.GtkLabel,
 /// In the sidebar's header
 main_menu_btn: *c.GtkMenuButton,
-/// The PDF labels its pages ("iv", "A-3") other than by their numbers
-has_page_labels: bool = false,
 zoom_button: *c.GtkButton,
 /// Zoom buttons and annotation toolbar over the page, hidden with the header. They fade
 /// in when the pointer comes near and out once it leaves
@@ -146,7 +81,6 @@ search_entry: *c.GtkSearchEntry,
 in_search: bool = false,
 /// Whether the sidebar was open when searching began, to close it again after
 sidebar_shown_before_search: bool = false,
-annot_toggle_btn: *c.GtkToggleButton,
 annot_bar: *AnnotEditor.Bar,
 /// The document menu, which has the text size and typeface for books
 doc_menu_btn: *c.GtkWidget,
@@ -179,8 +113,6 @@ context_page: usize = 0,
 /// The open Properties dialog, closed with the document it shows (a weak pointer)
 properties_dialog: ?*c.GtkWindow = null,
 completed_scratch: std.ArrayList(CompletedRender) = .empty,
-
-updating_annot_toggle: bool = false,
 
 surface_scale: f64 = 1.0,
 chrome_visible: bool = true,
@@ -227,8 +159,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.adw_header_bar_set_title_widget(header_bar, cast(*c.GtkWidget, window_title));
 
     // Left header controls: Sidebar toggle (Open is in the main menu)
-    const sidebar_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("sidebar-show-symbolic");
-    c.gtk_widget_set_tooltip_text(sidebar_btn, "Toggle Sidebar (Ctrl+B / Tab)");
+    const sidebar_btn = ui.iconButton("sidebar-show-symbolic", "Toggle Sidebar (Ctrl+B / Tab)", &.{});
     c.adw_header_bar_pack_start(header_bar, sidebar_btn);
 
     // Page indicator: [ entry ] / N
@@ -254,16 +185,15 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     const annot_bar = try AnnotEditor.Bar.create(&onAnnotBarEvent, self);
     errdefer annot_bar.destroy();
-    const annot_toggle_btn = annot_bar.toggle;
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, annot_toggle_btn), 0);
-    c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, annot_toggle_btn));
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, annot_bar.toggle), 0);
+    c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, annot_bar.toggle));
 
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
     // The annotation tools, under the header bar while annotating
     c.adw_toolbar_view_add_top_bar(toolbar_view, annot_bar.widget());
     c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
 
-    const main_menu_btn = menus.primaryMenuButton(win, Window, self, onMenuAction);
+    const main_menu_btn = menus.primaryMenuButton(win, Window, self, executeAction);
     c.adw_header_bar_pack_end(sidebar.header, main_menu_btn);
     const search_entry = sidebar.search_entry;
 
@@ -275,13 +205,14 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .{ .max_width_sp = 500.0, .hide = &.{cast(*c.GtkWidget, page_box)} },
     });
 
-    // Floating zoom buttons over the page, bottom right
+    // Floating zoom buttons over the page, bottom right, styled in App.zig
     const zoom_col: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 8));
     c.gtk_widget_set_halign(cast(*c.GtkWidget, zoom_col), c.GTK_ALIGN_END);
-    const zoom_btn_w = floatingButton("zoom-fit-best-symbolic", "Fit Page (s / a / 0)");
+    const floating_classes: []const [*:0]const u8 = &.{ "circular", "tpz-floating" };
+    const zoom_btn_w = ui.iconButton("zoom-fit-best-symbolic", "Fit Page (s / a / 0)", floating_classes);
     const zoom_button: *c.GtkButton = cast(*c.GtkButton, zoom_btn_w);
-    const zoom_in_btn = floatingButton("zoom-in-symbolic", "Zoom In (+)");
-    const zoom_out_btn = floatingButton("zoom-out-symbolic", "Zoom Out (-)");
+    const zoom_in_btn = ui.iconButton("zoom-in-symbolic", "Zoom In (+)", floating_classes);
+    const zoom_out_btn = ui.iconButton("zoom-out-symbolic", "Zoom Out (-)", floating_classes);
     c.gtk_box_append(zoom_col, zoom_btn_w);
     c.gtk_box_append(zoom_col, zoom_in_btn);
     c.gtk_box_append(zoom_col, zoom_out_btn);
@@ -355,7 +286,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .zoom_button = zoom_button,
         .floating = cast(*c.GtkWidget, floating),
         .search_entry = search_entry,
-        .annot_toggle_btn = annot_toggle_btn,
         .annot_bar = annot_bar,
         .doc_menu_btn = doc_menu_btn,
         .sidebar = sidebar,
@@ -381,7 +311,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         connect(bp, "apply", &onNarrowApply, self);
         connect(bp, "unapply", &onNarrowUnapply, self);
     }
-    connect(annot_toggle_btn, "toggled", &onAnnotToggleChanged, self);
+    connect(annot_bar.toggle, "toggled", &onAnnotToggleChanged, self);
     connect(sidebar.search_toggle, "toggled", &onSearchToggled, self);
     connect(search_entry, "search-changed", &onSearchChanged, self);
     connect(search_entry, "activate", actionSignal(.search_next), self);
@@ -432,10 +362,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, zoom_gesture));
 
     // Primary click on canvas (follow internal/external links + focus canvas)
-    const click_gesture: *c.GtkGesture = c.gtk_gesture_click_new().?;
-    c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, click_gesture), 0); // All buttons (1 = link, 8/9 = back/fwd)
-    connect(click_gesture, "pressed", &onCanvasClick, self);
-    c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, click_gesture));
+    // All buttons: 1 follows links, 8 and 9 go back and forward
+    const click_gesture = ui.onClick(canvas, 0, &onCanvasClick, self);
 
     // Primary-button drag for text selection
     const select_drag: *c.GtkGesture = c.gtk_gesture_drag_new().?;
@@ -493,12 +421,11 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     self.chapter = null;
     self.updateWindowTitle();
 
-    self.has_page_labels = new_doc.hasPageLabels();
     // Only PDFs take annotations: EPUB, XPS and comic books are read only. Books set
     // their own text instead.
     const pdf = new_doc.isPdf();
-    if (!pdf) c.gtk_toggle_button_set_active(self.annot_toggle_btn, 0);
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_toggle_btn), @intFromBool(pdf));
+    if (!pdf) c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), @intFromBool(pdf));
     menus.showBookFont(self.doc_menu_btn, new_doc.isReflowable());
     menus.setToggle(self.window, "organize-pages", false, pdf);
     self.showPageTotal(new_doc.pageCount());
@@ -539,7 +466,6 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     self.images.clear();
     self.annots.reset(update_ui);
     if (update_ui) {
-        self.has_page_labels = false;
         self.chapter = null;
         c.adw_window_title_set_subtitle(self.window_title, "");
         self.annot_bar.setDirty(false);
@@ -620,13 +546,12 @@ pub fn updateWindowTitle(self: *Window) void {
     c.adw_window_title_set_subtitle(self.window_title, sub_z.ptr);
 }
 
-fn ensureChromeVisible(self: *Window) void {
-    if (!self.chrome_visible) {
-        self.chrome_visible = true;
-        c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, 1);
-        c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, 1);
-        c.gtk_widget_set_visible(self.floating, 1);
-    }
+/// Show or hide the header bar, the annotation tools and the floating buttons
+fn setChromeVisible(self: *Window, visible: bool) void {
+    self.chrome_visible = visible;
+    c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, @intFromBool(visible));
+    c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, @intFromBool(visible));
+    c.gtk_widget_set_visible(self.floating, @intFromBool(visible));
 }
 
 /// Put the annotation tools at the bottom of the window, or back under the header bar
@@ -649,7 +574,7 @@ fn onNarrowUnapply(_: *c.AdwBreakpoint, userdata: ?*anyopaque) callconv(.c) void
 
 /// Search in the sidebar, opening it if need be, with the entry focused
 fn enterSearch(self: *Window) void {
-    self.ensureChromeVisible();
+    self.setChromeVisible(true);
     const shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;
     if (!self.in_search) {
         self.in_search = true;
@@ -732,22 +657,19 @@ fn updatePageIndicator(self: *Window, scroll_y: f64) void {
     self.last_reported_page = cur;
     self.sidebar.setActivePage(cur);
 
-    var buf: [64]u8 = undefined;
-    if (self.has_page_labels) {
-        // Papers' "iv (4 of 120)": the printed label to edit, the page number beside it
-        const label = if (self.doc) |d| d.pageLabel(cur) else null;
-        const txt = if (label) |l|
-            std.mem.printSentinel(&buf, "{s}", .{l}, 0) catch return
-        else
-            std.mem.printSentinel(&buf, "{d}", .{cur + 1}, 0) catch return;
-        c.gtk_editable_set_text(cast(*c.GtkEditable, self.page_entry), txt.ptr);
-        var total_buf: [48]u8 = undefined;
-        const total = std.mem.printSentinel(&total_buf, "({d} of {d})", .{ cur + 1, self.layout.pageCount() }, 0) catch return;
-        c.gtk_label_set_text(self.page_total_label, total.ptr);
-    } else {
-        const txt = std.mem.printSentinel(&buf, "{d}", .{cur + 1}, 0) catch return;
-        c.gtk_editable_set_text(cast(*c.GtkEditable, self.page_entry), txt.ptr);
-    }
+    // Papers' "iv (4 of 120)": the printed label to edit, the page number beside it
+    const doc = self.doc orelse return;
+    var buf: [24]u8 = undefined;
+    c.gtk_editable_set_text(cast(*c.GtkEditable, self.page_entry), ui.pageLabel(doc, cur, &buf).ptr);
+    if (!doc.hasPageLabels()) return;
+    var total_buf: [48]u8 = undefined;
+    const total = std.mem.printSentinel(&total_buf, "({d} of {d})", .{ cur + 1, self.layout.pageCount() }, 0) catch return;
+    c.gtk_label_set_text(self.page_total_label, total.ptr);
+}
+
+/// Zoom keeping the middle of the view where it is
+fn zoomAtCenter(self: *Window, new_mode: ZoomMode, manual_zoom: f64) void {
+    self.applyZoom(new_mode, manual_zoom, self.layout.viewport_width * 0.5, self.layout.viewport_height * 0.5);
 }
 
 fn applyZoom(self: *Window, new_mode: ZoomMode, manual_zoom: f64, anchor_x: f64, anchor_y: f64) void {
@@ -835,17 +757,13 @@ fn scheduleVisibleRenders(self: *Window) void {
 fn jumpToLocation(self: *Window, page_index: usize, y_pt: f32, record_history: bool) void {
     if (self.layout.pageCount() == 0) return;
     const scroll = self.scrollPos();
-    const sx = scroll.x;
-    const sy = scroll.y;
-    if (record_history) {
-        self.history.push(.{ .scroll_x = sx, .scroll_y = sy });
-    }
+    if (record_history) self.history.push(.{ .x = scroll.x, .y = scroll.y });
     const y = if (y_pt > 0.0)
         self.layout.pagePointScrollY(page_index, y_pt)
     else
         self.layout.pageTopScrollY(page_index);
     // set_scroll emits on_scroll, which schedules the newly visible renders
-    self.scrollToView(sx, y, page_index);
+    self.scrollToView(scroll.x, y, page_index);
 }
 
 /// Reopen books (EPUB, MOBI, FB2…) in every window at the text size and typeface in the
@@ -889,9 +807,13 @@ fn rotatePages(self: *Window, delta_deg: i32) void {
 
 /// The page point of an image under this viewport point, if any
 pub fn imageAtViewport(self: *Window, vx: f64, vy: f64) ?Layout.HitResult {
-    const doc = self.doc orelse return null;
     const hit = self.hitTestViewport(vx, vy) orelse return null;
-    return if (doc.imageAt(hit.page_index, hit.x_pt, hit.y_pt)) hit else null;
+    return if (self.imageAt(hit)) hit else null;
+}
+
+fn imageAt(self: *Window, hit: Layout.HitResult) bool {
+    const doc = self.doc orelse return false;
+    return doc.imageAt(hit.page_index, hit.x_pt, hit.y_pt);
 }
 
 /// Whether a drag from this viewport point would select text
@@ -901,18 +823,22 @@ pub fn textAtViewport(self: *Window, vx: f64, vy: f64) bool {
 
 /// The page point at viewport point (vx, vy), if there is text there
 fn textHitAt(self: *Window, vx: f64, vy: f64) ?Layout.HitResult {
-    const doc = self.doc orelse return null;
     const hit = self.hitTestViewport(vx, vy) orelse return null;
-    return if (doc.textAt(hit.page_index, hit.x_pt, hit.y_pt)) hit else null;
+    return if (self.textAt(hit)) hit else null;
+}
+
+fn textAt(self: *Window, hit: Layout.HitResult) bool {
+    const doc = self.doc orelse return false;
+    return doc.textAt(hit.page_index, hit.x_pt, hit.y_pt);
 }
 
 fn linkAtViewport(self: *Window, vx: f64, vy: f64) ?PageLink {
-    const doc = self.doc orelse return null;
-    if (self.layout.pageCount() == 0) return null;
+    return self.linkAt(self.hitTestViewport(vx, vy) orelse return null);
+}
 
-    const hit = self.hitTestViewport(vx, vy) orelse return null;
-    const links = doc.getPageLinks(hit.page_index);
-    for (links) |lnk| {
+fn linkAt(self: *Window, hit: Layout.HitResult) ?PageLink {
+    const doc = self.doc orelse return null;
+    for (doc.getPageLinks(hit.page_index)) |lnk| {
         if (lnk.rect.contains(hit.x_pt, hit.y_pt, 0.0)) return lnk;
     }
     return null;
@@ -944,7 +870,7 @@ fn scheduleAllRenders(self: *Window) void {
 
 /// Drop all queued renders (page view and thumbnails alike) and re-queue what is visible now.
 fn restartRenders(self: *Window) void {
-    if (self.renderer) |r| r.bumpGeneration();
+    if (self.renderer) |r| r.dropQueued();
     self.scheduleAllRenders();
 }
 
@@ -952,7 +878,7 @@ fn restartRenders(self: *Window) void {
 /// `(scroll_x, scroll_y)` and re-render. Queued work is dropped before the scroll
 /// so the scroll-triggered scheduling already targets the new layout.
 fn relayout(self: *Window, scroll_x: f64, scroll_y: f64) void {
-    if (self.renderer) |r| r.bumpGeneration();
+    if (self.renderer) |r| r.dropQueued();
     Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
     self.applyBand();
     Canvas.setScroll(self.canvas, scroll_x, scroll_y);
@@ -1031,14 +957,20 @@ fn syncLayoutToggles(self: *Window) void {
     self.sidebar.setPageLayout(dual, self.layout.odd_left, self.layout.rtl);
 }
 
+/// Render `pages` again in the main view only, for a change nothing else shows, such as
+/// an annotation hidden while it is dragged or typed in
+pub fn rerenderPages(self: *Window, pages: []const usize) void {
+    if (self.renderer) |r| r.invalidateContent();
+    for (pages) |p| self.cache.invalidatePage(p);
+    self.restartRenders();
+}
+
 pub fn invalidateAndRerenderPage(self: *Window, page_index: usize) void {
     self.invalidateAndRerenderPages(&.{page_index});
 }
 
 pub fn invalidateAndRerenderPages(self: *Window, pages: []const usize) void {
-    if (self.renderer) |r| r.invalidateContent();
-    for (pages) |p| self.cache.invalidatePage(p);
-    self.restartRenders();
+    self.rerenderPages(pages);
     for (pages) |p| {
         self.sidebar.invalidateThumbPage(p);
         self.sidebar.refreshPageAnnotations(p);
@@ -1067,7 +999,6 @@ pub fn pagesChanged(self: *Window) void {
     self.history.clear();
     self.chapter = null;
 
-    self.has_page_labels = doc.hasPageLabels();
     self.showPageTotal(doc.pageCount());
 
     // Laid out first: relayout schedules the renders of all three
@@ -1091,7 +1022,7 @@ fn showPageTotal(self: *Window, count: usize) void {
 }
 
 /// Organize Pages is shown in place of the page view
-pub fn organizing(self: *const Window) bool {
+fn organizing(self: *const Window) bool {
     return self.page_grid.shown;
 }
 
@@ -1100,8 +1031,8 @@ fn enterOrganize(self: *Window, page: usize) void {
     const doc = self.doc orelse return;
     if (!doc.isPdf()) return;
     self.annots.finishPending();
-    c.gtk_toggle_button_set_active(self.annot_toggle_btn, 0);
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_toggle_btn), 0);
+    c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 0);
     if (self.in_search) self.leaveSearch(false);
     menus.setToggle(self.window, "organize-pages", true, true);
     c.gtk_stack_set_visible_child_name(self.stack, "organize");
@@ -1114,7 +1045,7 @@ pub fn leaveOrganize(self: *Window, page: ?usize) void {
     if (!self.organizing()) return;
     self.page_grid.close();
     menus.setToggle(self.window, "organize-pages", false, if (self.doc) |d| d.isPdf() else false);
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_toggle_btn), @intFromBool(self.doc != null));
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), @intFromBool(self.doc != null));
     if (self.doc == null) return;
     c.gtk_stack_set_visible_child_name(self.stack, "viewer");
     // The page view was not rendered while hidden
@@ -1263,7 +1194,7 @@ fn selectSearchMatch(self: *Window, idx: usize) void {
     const y_top = self.layout.viewYScrollY(m.page_index, self.layout.pageRectToView(m.page_index, m.rect).y);
     const scroll_y = @max(0.0, y_top - self.layout.viewport_height * 0.35);
     const scroll = self.scrollPos();
-    self.history.push(.{ .scroll_x = scroll.x, .scroll_y = scroll.y });
+    self.history.push(.{ .x = scroll.x, .y = scroll.y });
     self.scrollToView(scroll.x, scroll_y, m.page_index);
     self.sidebar.selectSearchResult(target_idx);
     self.updateSearchLabel();
@@ -1279,7 +1210,6 @@ fn stepSearchMatch(self: *Window, delta: isize) void {
 }
 
 fn executeAction(self: *Window, action: keymap.Action) void {
-    const vw = self.layout.viewport_width;
     const vh = self.layout.viewport_height;
 
     // Organizing pages, the page view's own actions are the grid's or none
@@ -1329,21 +1259,21 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .last_page => {
             if (self.layout.pageCount() > 0) self.jumpToPage(self.layout.pageCount() - 1);
         },
-        .zoom_in => self.applyZoom(.manual, self.layout.zoom * ZOOM_STEP_FACTOR, vw * 0.5, vh * 0.5),
-        .zoom_out => self.applyZoom(.manual, self.layout.zoom / ZOOM_STEP_FACTOR, vw * 0.5, vh * 0.5),
-        .zoom_reset => self.applyZoom(.manual, 1.0, vw * 0.5, vh * 0.5),
-        .zoom_fit_width => self.applyZoom(.fit_width, self.layout.zoom, vw * 0.5, vh * 0.5),
-        .zoom_fit_page => self.applyZoom(.fit_page, self.layout.zoom, vw * 0.5, vh * 0.5),
+        .zoom_in => self.zoomAtCenter(.manual, self.layout.zoom * ZOOM_STEP_FACTOR),
+        .zoom_out => self.zoomAtCenter(.manual, self.layout.zoom / ZOOM_STEP_FACTOR),
+        .zoom_reset => self.zoomAtCenter(.manual, 1.0),
+        .zoom_fit_width => self.zoomAtCenter(.fit_width, self.layout.zoom),
+        .zoom_fit_page => self.zoomAtCenter(.fit_page, self.layout.zoom),
         .open_file => self.session.showOpenDialog(),
         .save_file => self.session.save(),
         .save_file_as => self.session.saveAs(),
         .print_document => self.printDocument(),
         .toggle_annotate => {
             if (self.doc == null) return;
-            self.ensureChromeVisible();
+            self.setChromeVisible(true);
             // The "toggled" handler reveals the bar and resets the tool
-            const active = c.gtk_toggle_button_get_active(self.annot_toggle_btn) != 0;
-            c.gtk_toggle_button_set_active(self.annot_toggle_btn, @intFromBool(!active));
+            const active = c.gtk_toggle_button_get_active(self.annot_bar.toggle) != 0;
+            c.gtk_toggle_button_set_active(self.annot_bar.toggle, @intFromBool(!active));
         },
         .undo => self.annots.undo(),
         .redo => self.annots.redo(),
@@ -1367,7 +1297,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
             self.annots.cut(ref);
         },
         .focus_page_entry => {
-            self.ensureChromeVisible();
+            self.setChromeVisible(true);
             _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.page_entry));
             c.gtk_editable_select_region(cast(*c.GtkEditable, self.page_entry), 0, -1);
         },
@@ -1375,12 +1305,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
             const win = cast(*c.GtkWindow, self.window);
             if (c.gtk_window_is_fullscreen(win) != 0) c.gtk_window_unfullscreen(win) else c.gtk_window_fullscreen(win);
         },
-        .toggle_chrome => {
-            self.chrome_visible = !self.chrome_visible;
-            c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, @intFromBool(self.chrome_visible));
-            c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, @intFromBool(self.chrome_visible));
-            c.gtk_widget_set_visible(self.floating, @intFromBool(self.chrome_visible));
-        },
+        .toggle_chrome => self.setChromeVisible(!self.chrome_visible),
         .toggle_sidebar => {
             // notify::show-sidebar forwards visibility to the sidebar
             const shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;
@@ -1406,10 +1331,9 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .rotate_ccw => self.rotatePages(-90),
         .history_back, .history_forward => {
             const pos = self.scrollPos();
-            const here: JumpEntry = .{ .scroll_x = pos.x, .scroll_y = pos.y };
+            const here: JumpHistory.ScrollPos = .{ .x = pos.x, .y = pos.y };
             const dest = if (action == .history_back) self.history.goBack(here) else self.history.goForward(here);
-            // set_scroll emits on_scroll, which schedules the newly visible renders
-            if (dest) |d| self.scrollToView(d.scroll_x, d.scroll_y, null);
+            if (dest) |d| self.scrollToView(d.x, d.y, null);
         },
         .quit => c.gtk_window_close(cast(*c.GtkWindow, self.window)),
         .highlight_selection => self.annots.highlightSelection(),
@@ -1471,25 +1395,11 @@ fn renderPageForPrint(self: *Window, page_index: usize, dpi: f32) ?RenderedPixma
 
 // ---------------- Canvas Callbacks ----------------
 
-/// Screen rectangle for unrotated page rect `r` on page `page` drawn with its top-left at
-/// `(origin_x, origin_y)`; each side is at least `min_size_pt` points.
-pub fn pageRectToScreen(self: *const Window, page: usize, origin_x: f32, origin_y: f32, r: SelectionRect, min_size_pt: f32) geometry.ViewRect {
-    const v = self.layout.pageRectToView(page, r);
-    const scale = self.layout.zoom * geometry.PT_TO_CSS_PX;
-    return .{
-        .x = origin_x + @as(f32, @floatCast(@as(f64, v.x) * scale)),
-        .y = origin_y + @as(f32, @floatCast(@as(f64, v.y) * scale)),
-        .w = @floatCast(@as(f64, @max(min_size_pt, v.w)) * scale),
-        .h = @floatCast(@as(f64, @max(min_size_pt, v.h)) * scale),
-    };
-}
-
 fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int, height: c_int) void {
     const self: *Window = cast(*Window, userdata orelse return);
     const w: f32 = @floatFromInt(width);
     const h: f32 = @floatFromInt(height);
 
-    // Neutral dark-ish backdrop behind PDF pages
     draw.rect(snapshot, 0, 0, w, h, .{ 0.16, 0.16, 0.18, 1.0 });
 
     if (self.layout.pageCount() == 0) return;
@@ -1500,9 +1410,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
 
     const s_key = self.layout.scaleKey(self.surface_scale);
     const vis = self.layout.visibleRange(sy, @floatFromInt(height), 0);
-    const px_per_pt = self.layout.zoom * geometry.PT_TO_CSS_PX;
 
-    // Binary search the first search match on or after vis.start once per frame
     const matches = self.search.matches.items;
     var match_cursor = firstMatchOnOrAfter(matches, vis.start);
 
@@ -1514,13 +1422,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
         const rw: f32 = @floatCast(rect.width);
         const rh: f32 = @floatCast(rect.height);
 
-        // Drop shadow + paper placeholder
-        draw.pageShadow(snapshot, rx, ry, rw, rh);
-        if (self.dark_mode) {
-            draw.rect(snapshot, rx, ry, rw, rh, .{ 0.118, 0.118, 0.133, 1.0 });
-        } else {
-            draw.rect(snapshot, rx, ry, rw, rh, .{ 1.0, 1.0, 1.0, 1.0 });
-        }
+        draw.paper(snapshot, rx, ry, rw, rh, if (self.dark_mode) .{ 0.118, 0.118, 0.133, 1.0 } else draw.white);
 
         const size = self.layout.pagePixelSize(p, self.surface_scale);
         const key = self.viewKey(p, s_key);
@@ -1562,9 +1464,8 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
         // Form fields that can be filled in, so they stand out from the page around them
         if (self.doc) |doc| if (doc.isPdf()) self.drawFillableFields(snapshot, doc, p, rx, ry);
 
-        // Search matches
         while (match_cursor < matches.len and matches[match_cursor].page_index == p) : (match_cursor += 1) {
-            const hr = self.pageRectToScreen(p, rx, ry, matches[match_cursor].rect, 2.0);
+            const hr = self.layout.pageRectToScreen(p, rx, ry, matches[match_cursor].rect, 2.0);
             if (self.search.current == match_cursor) {
                 draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ 1.0, 0.48, 0.0, 0.55 });
             } else {
@@ -1576,24 +1477,16 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
         // above and below, so they are drawn solid and made see-through together: where
         // two overlap is no darker.
         if (self.selection.isOn(p)) {
-            const color: [4]f32 = switch (self.annots.tool) {
-                .highlight => .{ self.annots.highlight_color[0], self.annots.highlight_color[1], self.annots.highlight_color[2], 0.45 },
-                .redact => AnnotEditor.REDACT_FILL,
-                else => .{ 0.21, 0.52, 0.89, 0.35 },
-            };
+            const color = self.annots.selectionColor();
             c.gtk_snapshot_push_opacity(snapshot, color[3]);
             for (self.selection.rects) |r| {
-                const hr = self.pageRectToScreen(p, rx, ry, r, 1.0);
+                const hr = self.layout.pageRectToScreen(p, rx, ry, r, 1.0);
                 draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ color[0], color[1], color[2], 1.0 });
             }
             c.gtk_snapshot_pop(snapshot);
         }
 
-        // A drawing in progress, or a box being marked for redaction
-        self.annots.drawInk(snapshot, p, rx, ry, px_per_pt);
-        self.annots.drawRedactArea(snapshot, p, rx, ry);
-        self.annots.drawShapeDraft(snapshot, p, rx, ry, px_per_pt);
-        self.annots.drawReplacedLine(snapshot, p, rx, ry);
+        self.annots.drawPage(snapshot, p, rx, ry);
     }
     self.annots.drawSelection(snapshot);
 }
@@ -1609,7 +1502,7 @@ fn drawFillableFields(self: *Window, snapshot: draw.Snapshot, doc: *Document, pa
             .text, .checkbox, .radiobutton => {},
             else => continue,
         }
-        const r = self.pageRectToScreen(page, rx, ry, a.rect, 0.0);
+        const r = self.layout.pageRectToScreen(page, rx, ry, a.rect, 0.0);
         draw.rect(snapshot, r.x, r.y, r.w, r.h, fill);
         draw.border(snapshot, r.x, r.y, r.w, r.h, 1.0, edge);
     }
@@ -1620,7 +1513,7 @@ pub fn screenRect(self: *Window, page: usize, r: SelectionRect, min_size_pt: f32
     if (page >= self.layout.pageCount()) return null;
     const pr = self.layout.page_rects[page];
     const scroll = self.scrollPos();
-    return self.pageRectToScreen(page, @floatCast(pr.x - scroll.x), @floatCast(pr.y - scroll.y), r, min_size_pt);
+    return self.layout.pageRectToScreen(page, @floatCast(pr.x - scroll.x), @floatCast(pr.y - scroll.y), r, min_size_pt);
 }
 
 fn onCanvasResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
@@ -1752,20 +1645,10 @@ fn onZoomCycleClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void 
     }
 }
 
-fn onMenuAction(self: *Window, name: []const u8) void {
-    if (menu_action_map.get(name)) |act| self.executeAction(act);
-}
-
 fn onAnnotToggleChanged(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
-    if (self.updating_annot_toggle) return;
     const active = c.gtk_toggle_button_get_active(btn) != 0;
-    if (active and self.doc == null) {
-        self.updating_annot_toggle = true;
-        c.gtk_toggle_button_set_active(btn, 0);
-        self.updating_annot_toggle = false;
-        return;
-    }
+    if (active and self.doc == null) return c.gtk_toggle_button_set_active(btn, 0);
     self.annot_bar.setRevealed(active);
     if (!active) self.annots.setTool(.select);
 }
@@ -1890,7 +1773,7 @@ fn onPageEntryActivate(entry: *c.GtkEntry, userdata: ?*anyopaque) callconv(.c) v
 /// labelled 1, after the front matter), else its number
 fn pageFromEntry(self: *const Window, txt: []const u8) ?usize {
     const doc = self.doc orelse return null;
-    if (self.has_page_labels) if (doc.findPageLabel(txt)) |page| return page;
+    if (doc.hasPageLabels()) if (doc.findPageLabel(txt)) |page| return page;
     const page_1 = std.fmt.parseInt(usize, txt, 10) catch return null;
     if (page_1 < 1 or page_1 > doc.pageCount()) return null;
     return page_1 - 1;
@@ -1947,10 +1830,6 @@ fn onKeyPressed(
         return 1;
     }
 
-    if ((keyval == keymap.Key.Return or keyval == keymap.Key.Escape) and self.annots.ink.hasPoints()) {
-        self.annots.finishInk();
-        return 1;
-    }
     if (self.annots.onKey(keyval, state)) return 1;
     if (keyval == keymap.Key.Escape) {
         if (!self.selection.isEmpty()) {
@@ -2012,7 +1891,7 @@ fn deleteContextPage(self: *Window) void {
     if (!self.page_grid.deletePages(&.{self.context_page})) return;
     // With no Undo button in sight (the grid and the annotation bar have one), a deleted
     // page can be brought back from a toast
-    const editing = c.gtk_toggle_button_get_active(self.annot_toggle_btn) != 0;
+    const editing = c.gtk_toggle_button_get_active(self.annot_bar.toggle) != 0;
     if (!self.organizing() and !editing) {
         var buf: [64]u8 = undefined;
         const msg = std.fmt.bufPrintSentinel(&buf, "Page {d} deleted", .{self.context_page + 1}, 0) catch "Page deleted";
@@ -2028,7 +1907,7 @@ fn onSidebarAnnotContext(
     page_index: usize,
     y_pt: f32,
     obj_num: i32,
-    is_freetext: bool,
+    annot_type: Document.AnnotType,
     list_widget: *c.GtkWidget,
     anchor_parent: *c.GtkWidget,
     x: f64,
@@ -2039,11 +1918,7 @@ fn onSidebarAnnotContext(
     self.pointer_x = self.layout.viewport_width * 0.5;
     self.pointer_y = 140.0;
     self.jumpToLocation(page_index, y_pt, false);
-    var annot_type: Document.AnnotType = if (is_freetext) .free_text else .other;
-    if (self.doc) |doc| for (doc.getPageAnnots(page_index)) |a| {
-        if (a.obj_num == obj_num) annot_type = a.annot_type;
-    };
-    menus.showAnnotListContextMenu(list_widget, anchor_parent, x, y, annot_type);
+    menus.showAnnotListContextMenu(list_widget, anchor_parent, x, y, annot_type.kind());
 }
 
 fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -2053,22 +1928,29 @@ fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*a
 
     // Mid-drag, the cursor stays what it was when the drag began
     if (self.annots.pointerMoved(x, y) == .dragging) return;
-    const hover: Hover = switch (self.annots.tool) {
-        .select => if (self.annots.annotAtViewport(x, y, false)) |hit|
-            (if (hit.annot.isMovable()) .movable else .clickable)
-        else if (self.linkAtViewport(x, y) != null) .clickable else if (self.textAtViewport(x, y)) .text else if (self.imageAtViewport(x, y) != null) .image else .none,
-        .freetext => if (self.annots.freeTextAtViewport(x, y) != null) .clickable else .none,
-        // Text added earlier, and the document's own lines
-        .edit_text => if (self.annots.freeTextAtViewport(x, y) != null or self.textAtViewport(x, y)) .text else .none,
-        .redact => if (self.textAtViewport(x, y)) .text else .none,
-        // The shape just drawn moves
-        .shape => if (self.annots.selected != null and self.annots.annotAtViewport(x, y, false) != null) .movable else .none,
-        else => .none,
-    };
+    const hover = if (self.hitTestViewport(x, y)) |at| self.hoverAt(at) else .none;
     if (hover != self.hover) {
         self.hover = hover;
         self.updateCanvasCursor();
     }
+}
+
+/// What the pointer at page point `at` would act on, with the current tool
+fn hoverAt(self: *Window, at: Layout.HitResult) Hover {
+    const annot = self.annots.annotAt(at, false);
+    const free_text = if (annot) |a| a.annot.annot_type == .free_text else false;
+    return switch (self.annots.tool) {
+        .select => if (annot) |hit|
+            (if (hit.annot.annot_type.can(.move)) .movable else .clickable)
+        else if (self.linkAt(at) != null) .clickable else if (self.textAt(at)) .text else if (self.imageAt(at)) .image else .none,
+        .freetext => if (free_text) .clickable else .none,
+        // Text added earlier, and the document's own lines
+        .edit_text => if (free_text or self.textAt(at)) .text else .none,
+        .redact => if (self.textAt(at)) .text else .none,
+        // The shape just drawn moves
+        .shape => if (self.annots.selected != null and annot != null) .movable else .none,
+        else => .none,
+    };
 }
 
 fn onCanvasClick(gesture: *c.GtkGestureClick, n_press: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -2115,14 +1997,14 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
     };
 
     self.context_annot = null;
-    var annot_type: ?Document.AnnotType = null;
+    var annot_kind: ?Document.AnnotType.Kind = null;
     if (self.annots.annotAtViewport(x, y, false)) |hit| {
-        self.context_annot = .{ .page_index = hit.page_index, .obj_num = hit.annot.obj_num };
-        annot_type = hit.annot.annot_type;
+        self.context_annot = hit.ref();
+        annot_kind = hit.annot.annot_type.kind();
     }
     const is_pdf = if (self.doc) |d| d.isPdf() else false;
     self.context_point = null;
-    if (is_pdf and annot_type == null) if (self.hitTestViewport(x, y)) |hit| {
+    if (is_pdf and annot_kind == null) if (self.hitTestViewport(x, y)) |hit| {
         self.context_point = .{ .page = hit.page_index, .at = .{ .x = hit.x_pt, .y = hit.y_pt } };
     };
 
@@ -2133,7 +2015,7 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
         .has_selection = !self.selection.isEmpty(),
         .markup_picker = if (self.doc) |d| if (d.isPdf() and !self.selection.isEmpty()) AnnotEditor.MarkupPicker.create(&self.annots) else null else null,
         .has_external_link = self.context_link_uri != null,
-        .annot = annot_type,
+        .annot = annot_kind,
         .can_add_note = self.context_point != null,
         .has_image = self.images.context != null,
         .can_paste = if (self.doc) |d| d.isPdf() and self.annots.canPaste() else false,
@@ -2229,12 +2111,10 @@ fn onSelectDragBegin(gesture: *c.GtkGestureDrag, start_x: f64, start_y: f64, use
     self.selection.begin(at.page_index, .{ .x = at.x_pt, .y = at.y_pt });
 }
 
-pub fn docToClampedPagePt(self: *const Window, page: usize, doc_x: f64, doc_y: f64) PointPt {
-    const rect = self.layout.page_rects[page];
-    const inv_scale = 1.0 / (self.layout.zoom * geometry.PT_TO_CSS_PX);
-    const vx: f32 = @floatCast(std.math.clamp(doc_x - rect.x, 0.0, rect.width) * inv_scale);
-    const vy: f32 = @floatCast(std.math.clamp(doc_y - rect.y, 0.0, rect.height) * inv_scale);
-    return self.layout.viewPtToPagePt(page, vx, vy);
+/// The point of page `page` nearest viewport point (vx, vy)
+pub fn viewportToPagePt(self: *const Window, page: usize, vx: f64, vy: f64) PointPt {
+    const scroll = self.scrollPos();
+    return self.layout.docToClampedPagePt(page, vx + scroll.x, vy + scroll.y);
 }
 
 fn onSelectDragUpdate(gesture: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -2244,8 +2124,7 @@ fn onSelectDragUpdate(gesture: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, 
     const doc = self.doc orelse return;
     const page = self.selection.page orelse return;
     if (!self.selection.dragging and @abs(offset_x) < 4.0 and @abs(offset_y) < 4.0) return;
-    const scroll = self.scrollPos();
-    const pt = self.docToClampedPagePt(page, self.press_x + offset_x + scroll.x, self.press_y + offset_y + scroll.y);
+    const pt = self.viewportToPagePt(page, self.press_x + offset_x, self.press_y + offset_y);
     self.selection.extend(self.allocator, doc, pt);
     Canvas.queueDraw(self.canvas);
 }
