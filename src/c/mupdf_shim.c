@@ -223,6 +223,19 @@ int tpz_doc_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, char *buf, s
     return found;
 }
 
+int tpz_doc_set_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, const char *value) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !key || !value) return -1;
+    int status = 0;
+    pthread_mutex_lock(&doc->doc_mutex);
+    fz_try(ctx->fz) {
+        fz_set_metadata(ctx->fz, doc->doc, key, value);
+    } fz_catch(ctx->fz) {
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return status;
+}
+
 int tpz_doc_page_label(TpzContext *ctx, TpzDoc *doc, int page, char *buf, size_t size) {
     if (!ctx || !ctx->fz || !doc || !doc->doc || !buf || size == 0) return 0;
     if (page < 0 || page >= doc->page_count) return 0;

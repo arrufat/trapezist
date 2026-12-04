@@ -137,6 +137,16 @@ pub fn parsePdfDate(text: []const u8) ?PdfDate {
     return d;
 }
 
+/// Write `d` as a PDF date, "D:YYYYMMDDHHmmSS+HH'mm'"
+pub fn formatPdfDate(d: PdfDate, buf: []u8) ![:0]u8 {
+    const off = d.utc_offset_min orelse 0;
+    const sign: u8 = if (off < 0) '-' else '+';
+    const abs: u16 = @abs(off);
+    return std.fmt.bufPrintSentinel(buf, "D:{d:0>4}{d:0>2}{d:0>2}{d:0>2}{d:0>2}{d:0>2}{c}{d:0>2}'{d:0>2}'", .{
+        d.year, d.month, d.day, d.hour, d.minute, d.second, sign, abs / 60, abs % 60,
+    }, 0);
+}
+
 /// The name of a standard paper size `w` × `h` points, either way round
 pub fn paperName(w: f32, h: f32) ?[]const u8 {
     const sizes = [_]struct { []const u8, f32, f32 }{
@@ -428,6 +438,11 @@ pub const Document = struct {
     /// The document's own title from its metadata, trimmed, or null if it has none
     pub fn title(self: *Document, buf: []u8) ?[]const u8 {
         return self.metadata("info:Title", buf);
+    }
+
+    /// Set metadata `key` ("info:Author"…) to `value`, a change to save like any other
+    pub fn setMetadata(self: *Document, key: [*:0]const u8, value: [:0]const u8) !void {
+        if (mc.tpz_doc_set_metadata(self.root_ctx, self.doc, key, value.ptr) != 0) return error.MetadataFailed;
     }
 
     /// MuPDF metadata `key` ("format", "encryption", "info:Author"…), trimmed, or null
@@ -1547,6 +1562,14 @@ test "parsePdfDate reads full, partial and zoned dates" {
     try std.testing.expect(parsePdfDate("D:20251301") == null);
 }
 
+test "formatPdfDate writes what parsePdfDate reads" {
+    var buf: [32]u8 = undefined;
+    const d: PdfDate = .{ .year = 2025, .month = 5, .day = 20, .hour = 9, .minute = 4, .second = 6, .utc_offset_min = -330 };
+    const text = try formatPdfDate(d, &buf);
+    try std.testing.expectEqualStrings("D:20250520090406-05'30'", text);
+    try std.testing.expectEqual(d, parsePdfDate(text).?);
+}
+
 test "paperName knows A4 and Letter either way round" {
     try std.testing.expectEqualStrings("A4", paperName(595.28, 841.89).?);
     try std.testing.expectEqualStrings("Letter", paperName(792, 612).?);
@@ -1627,4 +1650,24 @@ test "an embedded JPEG is extracted byte for byte" {
     defer Document.freeBytes(img.bytes);
     try std.testing.expectEqual(.jpeg, img.format);
     try std.testing.expectEqualSlices(u8, jpeg, img.bytes);
+}
+
+test "metadata can be set, even without an Info dictionary" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_metadata_test.pdf";
+    try writeImagePdf(io, path, "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", "\x80");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    var buf: [256]u8 = undefined;
+    try std.testing.expect(doc.metadata("info:Author", &buf) == null);
+    try doc.setMetadata("info:Author", "Adrià");
+    try doc.setMetadata("info:CreationDate", "D:20250520090406+02'00'");
+    try std.testing.expectEqualStrings("Adrià", doc.metadata("info:Author", &buf).?);
+    try std.testing.expectEqualStrings("D:20250520090406+02'00'", doc.metadata("info:CreationDate", &buf).?);
+    try std.testing.expect(doc.hasUnsavedChanges());
 }
