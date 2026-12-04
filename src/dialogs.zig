@@ -79,8 +79,10 @@ pub fn promptPassword(
         entry: *c.GtkWidget,
         target: *T,
 
-        fn response(_: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
+        fn response(alert: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
             const self = ui.cast(*@This(), data.?);
+            // Enter answers and then closes, and closing answers again
+            _ = c.g_signal_handlers_disconnect_matched(alert, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
             defer gpa.destroy(self);
             if (std.mem.orderZ(u8, name, "unlock") == .eq) {
                 onSubmit(self.target, std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, self.entry))));
