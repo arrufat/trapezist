@@ -13,8 +13,9 @@ const AnnotType = Document.AnnotType;
 const AnnotRef = Document.AnnotRef;
 const Matrix = Document.Matrix;
 const SelectionRect = Document.SelectionRect;
-const Layout = @import("layout.zig");
-const PointPt = Layout.PointPt;
+const Layout = @import("Layout.zig");
+const geometry = @import("geometry.zig");
+const PointPt = geometry.PointPt;
 const Window = @import("Window.zig");
 const InkSession = @import("InkSession.zig");
 const InlineTextEditor = @import("InlineTextEditor.zig");
@@ -542,7 +543,7 @@ pub fn onKey(self: *AnnotEditor, keyval: c.guint, state: c.GdkModifierType) bool
     const alt = (state & keymap.Mod.ALT) != 0;
     // Arrows move 1 pt, or a screen pixel with Ctrl or Alt (as Alt does in Inkscape),
     // and Shift makes that 10x. Other Ctrl and Alt shortcuts (undo...) pass through.
-    const unit: f32 = if (ctrl or alt) @floatCast(1.0 / (self.window().layout.zoom * Layout.PT_TO_CSS_PX)) else 1.0;
+    const unit: f32 = if (ctrl or alt) @floatCast(1.0 / (self.window().layout.zoom * geometry.PT_TO_CSS_PX)) else 1.0;
     const step: f32 = unit * @as(f32, if ((state & keymap.Mod.SHIFT) != 0) 10.0 else 1.0);
     const arrow = switch (keyval) {
         keymap.Key.Left, keymap.Key.Right, keymap.Key.Up, keymap.Key.Down => true,
@@ -1088,7 +1089,7 @@ pub fn drawSelection(self: *AnnotEditor, snapshot: draw.Snapshot) void {
     }
 }
 
-const SelectionFrame = struct { hit: AnnotHit, outline: Layout.ViewRect };
+const SelectionFrame = struct { hit: AnnotHit, outline: geometry.ViewRect };
 
 /// The selected annotation and its outline on screen, unless it is being typed in
 fn selectionFrame(self: *AnnotEditor) ?SelectionFrame {
@@ -1099,7 +1100,7 @@ fn selectionFrame(self: *AnnotEditor) ?SelectionFrame {
     return .{ .hit = sel, .outline = .{ .x = r.x - pad, .y = r.y - pad, .w = r.w + 2 * pad, .h = r.h + 2 * pad } };
 }
 
-fn cornerPoint(r: Layout.ViewRect, i: u2) [2]f32 {
+fn cornerPoint(r: geometry.ViewRect, i: u2) [2]f32 {
     return switch (i) {
         0 => .{ r.x, r.y },
         1 => .{ r.x + r.w, r.y },
@@ -1108,7 +1109,7 @@ fn cornerPoint(r: Layout.ViewRect, i: u2) [2]f32 {
     };
 }
 
-fn edgePoint(r: Layout.ViewRect, i: u2) [2]f32 {
+fn edgePoint(r: geometry.ViewRect, i: u2) [2]f32 {
     return switch (i) {
         0 => .{ r.x + r.w / 2.0, r.y },
         1 => .{ r.x + r.w, r.y + r.h / 2.0 },
@@ -1117,7 +1118,7 @@ fn edgePoint(r: Layout.ViewRect, i: u2) [2]f32 {
     };
 }
 
-fn rotateKnob(r: Layout.ViewRect) [2]f32 {
+fn rotateKnob(r: geometry.ViewRect) [2]f32 {
     return .{ r.x + r.w / 2.0, r.y - ROTATE_KNOB_GAP };
 }
 
@@ -1185,7 +1186,7 @@ fn activateTransform(self: *AnnotEditor, t: *Transform) void {
     const w = self.window();
     t.active = true;
     const doc = w.doc orelse return;
-    const scale: f32 = @floatCast(w.layout.zoom * Layout.PT_TO_CSS_PX * w.surface_scale);
+    const scale: f32 = @floatCast(w.layout.zoom * geometry.PT_TO_CSS_PX * w.surface_scale);
     if (doc.renderAnnot(t.ref.page_index, t.ref.obj_num, scale, w.layout.rotation_deg, w.dark_mode)) |pix| {
         t.texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples);
     }
@@ -1430,7 +1431,7 @@ fn onPlaceInlineText(userdata: ?*anyopaque, _: *c.GtkWidget) void {
     const scroll = w.scrollPos();
     const page = w.layout.page_rects[t.page_index];
     const v = w.layout.pagePtToViewPt(t.page_index, t.x_pt, t.y_pt);
-    const px_per_pt = w.layout.zoom * Layout.PT_TO_CSS_PX;
+    const px_per_pt = w.layout.zoom * geometry.PT_TO_CSS_PX;
     self.inline_text.allocate(
         page.x - scroll.x + @as(f64, v.x) * px_per_pt,
         page.y - scroll.y + @as(f64, v.y) * px_per_pt,

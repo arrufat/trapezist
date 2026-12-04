@@ -4,7 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const mc = @import("mupdf_c");
-const layout = @import("layout.zig");
+const geometry = @import("geometry.zig");
 const dark = @import("dark.zig");
 const Document = @This();
 
@@ -59,7 +59,7 @@ pub const LinkTarget = union(enum) {
     external: [:0]u8,
 };
 
-pub const SelectionRect = layout.RectPt;
+pub const SelectionRect = geometry.RectPt;
 
 /// Affine map of page points, as MuPDF's fz_matrix: (x, y) -> (a x + c y + e, b x + d y + f)
 pub const Matrix = struct {
@@ -295,7 +295,7 @@ pub const SearchMatch = struct {
 
 comptime {
     if (@sizeOf(SelectionRect) != @sizeOf(mc.TpzRect)) @compileError("SelectionRect layout mismatch");
-    if (@sizeOf(layout.PointPt) != @sizeOf(mc.TpzPoint)) @compileError("PointPt layout mismatch");
+    if (@sizeOf(geometry.PointPt) != @sizeOf(mc.TpzPoint)) @compileError("PointPt layout mismatch");
 }
 
 pub const AnnotType = enum {
@@ -355,7 +355,7 @@ allocator: Allocator,
 io: Io,
 root_ctx: *mc.TpzContext,
 doc: *mc.TpzDoc,
-page_sizes: []layout.PageSizePt,
+page_sizes: []geometry.PageSizePt,
 outline: ?[]OutlineItem = null,
 /// Each page's label, looked up once on first use (main thread); null when the PDF has
 /// none. Drawing them shouldn't wait on the document lock the render workers hold.
@@ -433,7 +433,7 @@ pub const BookLayout = struct {
 
 /// What is kept for each page: its size, and its links and annotations once read
 const PageTables = struct {
-    sizes: []layout.PageSizePt,
+    sizes: []geometry.PageSizePt,
     links: []?[]PageLink,
     annots: []?[]PageAnnot,
 
@@ -454,7 +454,7 @@ const PageTables = struct {
             }
         }
 
-        const sizes = try allocator.alloc(layout.PageSizePt, count);
+        const sizes = try allocator.alloc(geometry.PageSizePt, count);
         errdefer allocator.free(sizes);
         const links = try allocator.alloc(?[]PageLink, count);
         errdefer allocator.free(links);
@@ -791,7 +791,7 @@ pub const SnapMode = enum(c_int) {
 };
 
 /// Widen the selection from `a` to `b` on `page_index`, in place, to whole words or lines
-pub fn snapSelection(self: *Document, page_index: usize, a: *layout.PointPt, b: *layout.PointPt, mode: SnapMode) void {
+pub fn snapSelection(self: *Document, page_index: usize, a: *geometry.PointPt, b: *geometry.PointPt, mode: SnapMode) void {
     const stext = self.stextFor(page_index) orelse return;
     _ = mc.tpz_stext_snap(self.root_ctx, stext, @ptrCast(a), @ptrCast(b), @backingInt(mode));
 }
@@ -845,7 +845,7 @@ pub fn copySelection(
 pub const TextLine = struct {
     rect: SelectionRect,
     /// Where the first character sits on the baseline
-    origin: layout.PointPt,
+    origin: geometry.PointPt,
     size: f32,
     color: [3]f32,
     /// In the order of the toolbar's font families
@@ -1299,7 +1299,7 @@ pub fn rotatePages(self: *Document, pages: []const usize, degrees: i32, err_buf:
 
 /// Insert a blank page of `size` before page `at` (the page count: at the end), as one
 /// undo step
-pub fn insertBlankPage(self: *Document, at: usize, size: layout.PageSizePt, err_buf: []u8) !void {
+pub fn insertBlankPage(self: *Document, at: usize, size: geometry.PageSizePt, err_buf: []u8) !void {
     if (at > self.pageCount()) return error.NoSuchPage;
     if (mc.tpz_doc_insert_blank_page(self.root_ctx, self.doc, @intCast(at), size.width, size.height, errBufPtr(err_buf), err_buf.len) != 0) return error.PagesFailed;
     try self.pagesChanged(self.shiftedPageMap(at, 1), &.{});
@@ -1532,7 +1532,7 @@ pub fn addInk(
     self: *Document,
     page_index: usize,
     stroke_counts: []const c_int,
-    points: []const layout.PointPt,
+    points: []const geometry.PointPt,
     stroke_width: f32,
     rgb: [3]f32,
     opacity: f32,
@@ -1622,7 +1622,7 @@ pub fn copyAnnot(self: *Document, allocator: Allocator, page_index: usize, obj_n
 
 /// Paste an annotation `copyAnnot` gave on `page_index`, its top-left corner at `at`, or
 /// where it was; either way kept on the page. Returns the new annotation.
-pub fn pasteAnnot(self: *Document, page_index: usize, clip: []const u8, at: ?layout.PointPt, err_buf: []u8) !i32 {
+pub fn pasteAnnot(self: *Document, page_index: usize, clip: []const u8, at: ?geometry.PointPt, err_buf: []u8) !i32 {
     const point: ?[2]f32 = if (at) |p| .{ p.x, p.y } else null;
     var obj_num: c_int = 0;
     const rc = mc.tpz_doc_paste_annot(
@@ -1911,7 +1911,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
 
         // 3. Add multi-stroke Ink signature
         const counts = [_]c_int{ 3, 2 };
-        const pts = [_]layout.PointPt{
+        const pts = [_]geometry.PointPt{
             .{ .x = 100.0, .y = 300.0 },
             .{ .x = 140.0, .y = 320.0 },
             .{ .x = 180.0, .y = 305.0 },
@@ -2354,7 +2354,7 @@ test "an annotation hidden for editing is left out of rendering" {
     defer doc.deinit();
 
     const counts = [_]c_int{2};
-    const pts = [_]layout.PointPt{ .{ .x = 100, .y = 100 }, .{ .x = 500, .y = 700 } };
+    const pts = [_]geometry.PointPt{ .{ .x = 100, .y = 100 }, .{ .x = 500, .y = 700 } };
     const ink_id = try doc.addInk(0, &counts, &pts, 20.0, .{ 0, 0, 0 }, 1.0, &err_buf);
 
     const Ink = struct {
@@ -2634,7 +2634,7 @@ test "a selection snaps to the word or the line around a point" {
     defer doc.deinit();
 
     // Inside "on", on the second line (baseline at y = 106 as MuPDF sees the page)
-    const at: layout.PointPt = .{ .x = 122, .y = 102 };
+    const at: geometry.PointPt = .{ .x = 122, .y = 102 };
     const expected = [_]struct { SnapMode, []const u8 }{ .{ .words, "on" }, .{ .lines, "Meeting on Thursday." } };
     for (expected) |e| {
         var a = at;
@@ -2646,8 +2646,8 @@ test "a selection snaps to the word or the line around a point" {
     }
 
     // Dragged from inside "on" into "Thursday", either way, by whole words
-    const into: layout.PointPt = .{ .x = 150, .y = 102 };
-    for ([_][2]layout.PointPt{ .{ at, into }, .{ into, at } }) |ends| {
+    const into: geometry.PointPt = .{ .x = 150, .y = 102 };
+    for ([_][2]geometry.PointPt{ .{ at, into }, .{ into, at } }) |ends| {
         var a = ends[0];
         var b = ends[1];
         doc.snapSelection(0, &a, &b, .words);

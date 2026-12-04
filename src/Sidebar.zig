@@ -8,8 +8,7 @@ const c = @import("c");
 const Document = @import("Document.zig");
 const OutlineItem = Document.OutlineItem;
 const PageAnnot = Document.PageAnnot;
-const Layout = @import("layout.zig");
-const DocumentLayout = Layout.DocumentLayout;
+const Layout = @import("Layout.zig");
 const Renderer = @import("Renderer.zig");
 const CacheKey = @import("cache.zig").CacheKey;
 const Search = @import("Search.zig");
@@ -93,7 +92,7 @@ jump_userdata: ?*anyopaque,
 
 outline_targets: std.ArrayList(OutlineTarget) = .empty,
 annot_targets: std.ArrayList(AnnotTarget) = .empty,
-thumb_layout: DocumentLayout,
+thumb_layout: Layout,
 thumb_cache: ui.TextureCache,
 renderer: ?*Renderer = null,
 doc: ?*Document = null,
@@ -271,7 +270,7 @@ pub fn create(
         .on_annot_context = on_annot_context,
         .on_page_context = on_page_context,
         .jump_userdata = jump_userdata,
-        .thumb_layout = DocumentLayout.init(allocator),
+        .thumb_layout = Layout.init(allocator),
         .thumb_cache = ui.TextureCache.init(allocator, THUMB_CACHE_BYTES),
     };
     self.thumb_layout.setViewport(240.0, 600.0);

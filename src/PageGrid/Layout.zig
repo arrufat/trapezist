@@ -4,10 +4,10 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const layout = @import("../layout.zig");
-const PageSizePt = layout.PageSizePt;
-const PageRect = layout.PageRect;
-const PageRange = layout.PageRange;
+const geometry = @import("../geometry.zig");
+const PageSizePt = geometry.PageSizePt;
+const PageRect = geometry.PageRect;
+const PageRange = geometry.PageRange;
 const Layout = @This();
 
 /// Around the grid

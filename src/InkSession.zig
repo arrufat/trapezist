@@ -3,9 +3,9 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const layout = @import("layout.zig");
-const PointPt = layout.PointPt;
-const RectPt = layout.RectPt;
+const geometry = @import("geometry.zig");
+const PointPt = geometry.PointPt;
+const RectPt = geometry.RectPt;
 const InkSession = @This();
 
 /// Minimum distance (pt) between consecutive recorded points of a stroke

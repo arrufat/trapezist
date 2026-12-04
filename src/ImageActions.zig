@@ -6,7 +6,7 @@ const c = @import("c");
 
 const Document = @import("Document.zig");
 const ExtractedImage = Document.ExtractedImage;
-const Layout = @import("layout.zig");
+const Layout = @import("Layout.zig");
 const Window = @import("Window.zig");
 const dialogs = @import("dialogs.zig");
 const settings = @import("settings.zig");

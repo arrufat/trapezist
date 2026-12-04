@@ -101,7 +101,8 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run unit tests");
 
     const unit_tests = [_]struct { name: []const u8, path: []const u8 }{
-        .{ .name = "layout-tests", .path = "src/layout.zig" },
+        .{ .name = "layout-tests", .path = "src/Layout.zig" },
+        .{ .name = "geometry-tests", .path = "src/geometry.zig" },
         .{ .name = "page-grid-tests", .path = "src/PageGrid.zig" },
         .{ .name = "keymap-tests", .path = "src/keymap.zig" },
         .{ .name = "cache-tests", .path = "src/cache.zig" },

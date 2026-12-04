@@ -6,8 +6,8 @@ const c = @import("c");
 const ui = @import("ui.zig");
 const Canvas = @import("Canvas.zig");
 const keymap = @import("keymap.zig");
-const layout = @import("layout.zig");
-const RectPt = layout.RectPt;
+const geometry = @import("geometry.zig");
+const RectPt = geometry.RectPt;
 const InlineTextEditor = @This();
 
 /// MuPDF draws FreeText with the first baseline 0.8 em below the top of the annotation

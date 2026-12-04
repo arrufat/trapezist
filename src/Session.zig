@@ -8,7 +8,7 @@ const c = @import("c");
 const Document = @import("Document.zig");
 const Window = @import("Window.zig");
 const Canvas = @import("Canvas.zig");
-const Layout = @import("layout.zig");
+const geometry = @import("geometry.zig");
 const dialogs = @import("dialogs.zig");
 const settings = @import("settings.zig");
 const ui = @import("ui.zig");
@@ -71,7 +71,7 @@ fn reload(self: *Session) void {
 /// was, and stays quiet when the file can't be read.
 fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloading: bool) void {
     const w = self.window();
-    const prev = if (reloading) Canvas.getScroll(w.canvas) else Layout.ScrollPos{ .x = 0.0, .y = 0.0 };
+    const prev = if (reloading) Canvas.getScroll(w.canvas) else geometry.ScrollPos{ .x = 0.0, .y = 0.0 };
 
     var err_buf: [256]u8 = @splat(0);
     const book: Document.BookLayout = .{

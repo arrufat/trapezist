@@ -8,10 +8,10 @@ const PageLink = Document.PageLink;
 const SearchMatch = Document.SearchMatch;
 const SelectionRect = Document.SelectionRect;
 const RenderedPixmap = Document.RenderedPixmap;
-const Layout = @import("layout.zig");
-const DocumentLayout = Layout.DocumentLayout;
+const Layout = @import("Layout.zig");
+const geometry = @import("geometry.zig");
 const ZoomMode = Layout.ZoomMode;
-const PointPt = Layout.PointPt;
+const PointPt = geometry.PointPt;
 const Renderer = @import("Renderer.zig");
 const CacheKey = @import("cache.zig").CacheKey;
 const CompletedRender = Renderer.CompletedRender;
@@ -159,7 +159,7 @@ session: Session = .{},
 annots: AnnotEditor = .{},
 selection: TextSelection = .{},
 images: ImageActions = .{},
-layout: DocumentLayout,
+layout: Layout,
 cache: ui.TextureCache,
 history: JumpHistory,
 search: Search,
@@ -359,7 +359,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .book_font_btn = book_font_btn,
         .sidebar = sidebar,
         .page_grid = page_grid,
-        .layout = DocumentLayout.init(allocator),
+        .layout = Layout.init(allocator),
         .cache = ui.TextureCache.init(allocator, DEFAULT_CACHE_BYTES),
         .history = JumpHistory.init(allocator),
         .search = Search.init(allocator),
@@ -469,7 +469,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 }
 
 /// Show `new_doc`, just opened; `keep` is the scroll position to keep when reloading.
-pub fn showDocument(self: *Window, new_doc: *Document, keep: ?Layout.ScrollPos) void {
+pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos) void {
     self.doc = new_doc;
     self.layout.setPages(new_doc.page_sizes) catch {
         self.closeDocument(true);
@@ -566,7 +566,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     }
 }
 
-pub fn scrollPos(self: *const Window) Layout.ScrollPos {
+pub fn scrollPos(self: *const Window) geometry.ScrollPos {
     return Canvas.getScroll(self.canvas);
 }
 
@@ -766,7 +766,7 @@ fn applyZoom(self: *Window, new_mode: ZoomMode, manual_zoom: f64, anchor_x: f64,
         .manual => self.layout.setManualZoom(manual_zoom),
     }
 
-    var new_pos = DocumentLayout.zoomAnchorScroll(
+    var new_pos = Layout.zoomAnchorScroll(
         sx,
         sy,
         old_zoom,
@@ -1461,9 +1461,9 @@ fn renderPageForPrint(self: *Window, page_index: usize, dpi: f32) ?RenderedPixma
 
 /// Screen rectangle for unrotated page rect `r` on page `page` drawn with its top-left at
 /// `(origin_x, origin_y)`; each side is at least `min_size_pt` points.
-pub fn pageRectToScreen(self: *const Window, page: usize, origin_x: f32, origin_y: f32, r: SelectionRect, min_size_pt: f32) Layout.ViewRect {
+pub fn pageRectToScreen(self: *const Window, page: usize, origin_x: f32, origin_y: f32, r: SelectionRect, min_size_pt: f32) geometry.ViewRect {
     const v = self.layout.pageRectToView(page, r);
-    const scale = self.layout.zoom * Layout.PT_TO_CSS_PX;
+    const scale = self.layout.zoom * geometry.PT_TO_CSS_PX;
     return .{
         .x = origin_x + @as(f32, @floatCast(@as(f64, v.x) * scale)),
         .y = origin_y + @as(f32, @floatCast(@as(f64, v.y) * scale)),
@@ -1488,7 +1488,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
 
     const s_key = self.layout.scaleKey(self.surface_scale);
     const vis = self.layout.visibleRange(sy, @floatFromInt(height), 0);
-    const px_per_pt = self.layout.zoom * Layout.PT_TO_CSS_PX;
+    const px_per_pt = self.layout.zoom * geometry.PT_TO_CSS_PX;
 
     // Binary search the first search match on or after vis.start once per frame
     const matches = self.search.matches.items;
@@ -1580,7 +1580,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
 }
 
 /// Widget rectangle of page rect `r` on page `page`, each side at least `min_size_pt`
-pub fn screenRect(self: *Window, page: usize, r: SelectionRect, min_size_pt: f32) ?Layout.ViewRect {
+pub fn screenRect(self: *Window, page: usize, r: SelectionRect, min_size_pt: f32) ?geometry.ViewRect {
     if (page >= self.layout.pageCount()) return null;
     const pr = self.layout.page_rects[page];
     const scroll = self.scrollPos();
@@ -2170,7 +2170,7 @@ fn onSelectDragBegin(gesture: *c.GtkGestureDrag, start_x: f64, start_y: f64, use
 
 pub fn docToClampedPagePt(self: *const Window, page: usize, doc_x: f64, doc_y: f64) PointPt {
     const rect = self.layout.page_rects[page];
-    const inv_scale = 1.0 / (self.layout.zoom * Layout.PT_TO_CSS_PX);
+    const inv_scale = 1.0 / (self.layout.zoom * geometry.PT_TO_CSS_PX);
     const vx: f32 = @floatCast(std.math.clamp(doc_x - rect.x, 0.0, rect.width) * inv_scale);
     const vy: f32 = @floatCast(std.math.clamp(doc_y - rect.y, 0.0, rect.height) * inv_scale);
     return self.layout.viewPtToPagePt(page, vx, vy);

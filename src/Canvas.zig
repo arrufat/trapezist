@@ -6,8 +6,8 @@ const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
 const draw = @import("draw.zig");
-const ScrollPos = @import("layout.zig").ScrollPos;
-const Band = @import("layout.zig").Band;
+const ScrollPos = @import("geometry.zig").ScrollPos;
+const Band = @import("geometry.zig").Band;
 const Canvas = @This();
 
 /// The widget's own state, kept in its GObject instance
