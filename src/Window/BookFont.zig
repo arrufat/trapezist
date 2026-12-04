@@ -1,6 +1,6 @@
-//! The header bar button books (EPUB, MOBI, FB2…) have where PDFs have Annotate: a popover
-//! that sets their text size and typeface. The settings are the same for every window,
-//! so the popover reads them each time it opens.
+//! The text size and typeface of books (EPUB, MOBI, FB2…), in the document menu in place
+//! of Organize Pages while one is open. The settings are the same for every window, so the controls
+//! read them each time the menu opens.
 
 const std = @import("std");
 const c = @import("c");
@@ -13,12 +13,8 @@ const family_names = [_][*:0]const u8{ "Original", "Serif", "Sans", "Mono" };
 const SIZE_LABEL_KEY = "tpz-size-label";
 const FAMILY_GROUP_KEY = "tpz-family-group";
 
+/// The controls, for the document menu to show
 pub fn create() *c.GtkWidget {
-    const button = c.gtk_menu_button_new();
-    const menu_button = ui.cast(*c.GtkMenuButton, button);
-    c.gtk_menu_button_set_icon_name(menu_button, "font-select-symbolic");
-    c.gtk_widget_set_tooltip_text(button, "Text Size and Typeface");
-
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
     for ([_]*const fn (?*c.GtkWidget, c_int) callconv(.c) void{
         c.gtk_widget_set_margin_top,   c.gtk_widget_set_margin_bottom,
@@ -35,13 +31,17 @@ pub fn create() *c.GtkWidget {
     c.gtk_widget_add_css_class(stepper, "linked");
     const smaller = c.gtk_button_new_from_icon_name("list-remove-symbolic");
     c.gtk_widget_set_tooltip_text(smaller, "Smaller Text");
+    // The size itself resets it, as the zoom in GNOME Text Editor's menu does
     const size_label = c.gtk_label_new("");
     c.gtk_label_set_width_chars(ui.cast(*c.GtkLabel, size_label), 6);
     c.gtk_widget_add_css_class(size_label, "numeric");
+    const reset = c.gtk_button_new();
+    c.gtk_button_set_child(ui.cast(*c.GtkButton, reset), size_label);
+    c.gtk_widget_set_tooltip_text(reset, "Reset Text Size");
     const larger = c.gtk_button_new_from_icon_name("list-add-symbolic");
     c.gtk_widget_set_tooltip_text(larger, "Larger Text");
     c.gtk_box_append(ui.cast(*c.GtkBox, stepper), smaller);
-    c.gtk_box_append(ui.cast(*c.GtkBox, stepper), size_label);
+    c.gtk_box_append(ui.cast(*c.GtkBox, stepper), reset);
     c.gtk_box_append(ui.cast(*c.GtkBox, stepper), larger);
     c.gtk_box_append(ui.cast(*c.GtkBox, size_box), stepper);
     c.gtk_box_append(ui.cast(*c.GtkBox, box), size_box);
@@ -55,27 +55,23 @@ pub fn create() *c.GtkWidget {
     }
     c.gtk_box_append(ui.cast(*c.GtkBox, box), ui.cast(*c.GtkWidget, group));
 
-    const popover = c.gtk_popover_new();
-    c.gtk_popover_set_child(ui.cast(*c.GtkPopover, popover), box);
-    c.gtk_menu_button_set_popover(menu_button, popover);
-    // At the bottom of the window, the popover goes up
-    c.gtk_menu_button_set_direction(menu_button, c.GTK_ARROW_UP);
-
-    const obj = ui.cast(*c.GObject, button);
+    const obj = ui.cast(*c.GObject, box);
     c.g_object_set_data(obj, SIZE_LABEL_KEY, size_label);
     c.g_object_set_data(obj, FAMILY_GROUP_KEY, group);
-    sync(button);
+    sync(box);
 
-    ui.connect(popover, "show", &onPopoverShow, button);
-    ui.connect(smaller, "clicked", &onSmaller, button);
-    ui.connect(larger, "clicked", &onLarger, button);
-    ui.connect(group, "notify::active", &onFamilyChanged, button);
-    return button;
+    // Shown each time the menu opens
+    ui.connect(box, "map", &onMap, null);
+    ui.connect(smaller, "clicked", &onSmaller, box);
+    ui.connect(larger, "clicked", &onLarger, box);
+    ui.connect(reset, "clicked", &onReset, box);
+    ui.connect(group, "notify::active", &onFamilyChanged, null);
+    return box;
 }
 
-/// Show the settings in the popover
-fn sync(button: *c.GtkWidget) void {
-    const obj = ui.cast(*c.GObject, button);
+/// Show the settings in the controls
+fn sync(box: *c.GtkWidget) void {
+    const obj = ui.cast(*c.GObject, box);
     const label = ui.cast(*c.GtkLabel, c.g_object_get_data(obj, SIZE_LABEL_KEY).?);
     var buf: [16]u8 = undefined;
     const text = std.fmt.bufPrintSentinel(&buf, "{d} pt", .{settings.current.ebook_font_size}, 0) catch return;
@@ -85,15 +81,15 @@ fn sync(button: *c.GtkWidget) void {
     c.adw_toggle_group_set_active(group, @backingInt(settings.current.ebook_font_family));
 }
 
-fn onPopoverShow(_: *c.GtkPopover, data: ?*anyopaque) callconv(.c) void {
-    sync(ui.cast(*c.GtkWidget, data.?));
+fn onMap(box: *c.GtkWidget, _: ?*anyopaque) callconv(.c) void {
+    sync(box);
 }
 
-fn stepSize(button: *c.GtkWidget, delta: i8) void {
+fn stepSize(box: *c.GtkWidget, delta: i8) void {
     const size: i16 = @as(i16, settings.current.ebook_font_size) + delta;
     const clamped = std.math.clamp(size, settings.ebook_font_sizes.min, settings.ebook_font_sizes.max);
     settings.setBookFont(@intCast(clamped), settings.current.ebook_font_family);
-    sync(button);
+    sync(box);
 }
 
 fn onSmaller(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
@@ -102,6 +98,12 @@ fn onSmaller(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 
 fn onLarger(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     stepSize(ui.cast(*c.GtkWidget, data.?), 1);
+}
+
+fn onReset(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    const default = (settings.Settings{}).ebook_font_size;
+    settings.setBookFont(default, settings.current.ebook_font_family);
+    sync(ui.cast(*c.GtkWidget, data.?));
 }
 
 fn onFamilyChanged(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {

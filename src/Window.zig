@@ -31,7 +31,7 @@ const dialogs = @import("dialogs.zig");
 const properties = @import("properties.zig");
 const settings = @import("settings.zig");
 const decorations = @import("decorations.zig");
-const BookFontButton = @import("Window/BookFontButton.zig");
+const BookFont = @import("Window/BookFont.zig");
 const menus = @import("menus.zig");
 const print = @import("print.zig");
 const PageGrid = @import("PageGrid.zig");
@@ -145,8 +145,8 @@ in_search: bool = false,
 sidebar_shown_before_search: bool = false,
 annot_toggle_btn: *c.GtkToggleButton,
 annot_bar: *AnnotEditor.Bar,
-/// Text size and typeface, for books, where PDFs have the annotation bar
-book_font_btn: *c.GtkWidget,
+/// The document menu, which has the text size and typeface for books
+doc_menu_btn: *c.GtkWidget,
 sidebar: *Sidebar,
 /// Organize Pages, shown in place of the page view
 page_grid: *PageGrid,
@@ -241,19 +241,17 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_box_append(page_box, cast(*c.GtkWidget, page_total_label));
     c.adw_header_bar_pack_start(header_bar, cast(*c.GtkWidget, page_box));
 
-    // Right header controls: the document menu (rightmost), then Annotate for PDFs or the
-    // text size and typeface for books. The main menu, for the app, and search are in the
-    // sidebar, as in Papers and Nautilus; Ctrl+F and / open it to search.
-    c.adw_header_bar_pack_end(header_bar, menus.documentMenuButton());
+    // Right header controls: the document menu (rightmost, with the text size and
+    // typeface for books), then Annotate for PDFs. The main menu, for the app, and search
+    // are in the sidebar, as in Papers and Nautilus; Ctrl+F and / open it to search.
+    const doc_menu_btn = menus.documentMenuButton(BookFont.create());
+    c.adw_header_bar_pack_end(header_bar, doc_menu_btn);
 
     const annot_bar = try AnnotEditor.Bar.create(&onAnnotBarEvent, self);
     errdefer annot_bar.destroy();
     const annot_toggle_btn = annot_bar.toggle;
     c.gtk_widget_set_visible(cast(*c.GtkWidget, annot_toggle_btn), 0);
     c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, annot_toggle_btn));
-    const book_font_btn = BookFontButton.create();
-    c.gtk_widget_set_visible(book_font_btn, 0);
-    c.adw_header_bar_pack_end(header_bar, book_font_btn);
 
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
     // The annotation tools, under the header bar while annotating
@@ -354,7 +352,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .search_entry = search_entry,
         .annot_toggle_btn = annot_toggle_btn,
         .annot_bar = annot_bar,
-        .book_font_btn = book_font_btn,
+        .doc_menu_btn = doc_menu_btn,
         .sidebar = sidebar,
         .page_grid = page_grid,
         .layout = Layout.init(allocator),
@@ -496,7 +494,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     const pdf = new_doc.isPdf();
     if (!pdf) c.gtk_toggle_button_set_active(self.annot_toggle_btn, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_toggle_btn), @intFromBool(pdf));
-    c.gtk_widget_set_visible(self.book_font_btn, @intFromBool(new_doc.isReflowable()));
+    menus.showBookFont(self.doc_menu_btn, new_doc.isReflowable());
     menus.setToggle(self.window, "organize-pages", false, pdf);
     self.showPageTotal(new_doc.pageCount());
 

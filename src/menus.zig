@@ -126,7 +126,7 @@ pub fn primaryMenuButton(
 
 /// The document menu button, for the page's header bar; its items are `win.*` actions
 /// `primaryMenuButton` added
-pub fn documentMenuButton() *c.GtkWidget {
+pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     const root = c.g_menu_new().?;
     defer c.g_object_unref(root);
     appendSection(root, &.{
@@ -134,9 +134,11 @@ pub fn documentMenuButton() *c.GtkWidget {
         .{ "Save _As…", "win.save-as" },
         .{ "_Print…", "win.print" },
     });
-    appendSection(root, &.{
-        .{ "Or_ganize Pages", "win.organize-pages" },
-    });
+    // Organize Pages for PDFs, or the text size and typeface for books: never both
+    const slot = c.g_menu_new().?;
+    defer c.g_object_unref(slot);
+    appendOrganize(slot);
+    c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, slot));
     appendSection(root, &.{
         .{ "Zoom _In", "win.zoom-in" },
         .{ "Zoom _Out", "win.zoom-out" },
@@ -162,7 +164,48 @@ pub fn documentMenuButton() *c.GtkWidget {
     appendSection(root, &.{
         .{ "P_roperties", "win.properties" },
     });
-    return menuButton(root, "view-more-symbolic", "Document Menu");
+    const btn = menuButton(root, "view-more-symbolic", "Document Menu");
+    const obj = ui.cast(*c.GObject, btn);
+    c.g_object_set_data_full(obj, SLOT_KEY, c.g_object_ref(slot), &c.g_object_unref);
+    // Kept while it is out of the menu
+    c.g_object_set_data_full(obj, BOOK_FONT_KEY, c.g_object_ref_sink(book_font), &c.g_object_unref);
+    return btn;
+}
+
+/// What a document menu button keeps: the section that has Organize Pages or the book
+/// text controls, the controls, and whether they are shown
+const SLOT_KEY = "tpz-slot";
+const BOOK_FONT_KEY = "tpz-book-font";
+const BOOK_FONT_SHOWN_KEY = "tpz-book-font-shown";
+const BOOK_FONT_ID = "book-font";
+
+fn appendOrganize(section: *c.GMenu) void {
+    const action = "win.organize-pages";
+    const item = c.g_menu_item_new("Or_ganize Pages", action).?;
+    defer c.g_object_unref(item);
+    if (accelFor(action)) |accel| c.g_menu_item_set_attribute_value(item, "accel", c.g_variant_new_string(accel));
+    c.g_menu_append_item(section, item);
+}
+
+/// Show, in document menu `button`, the book text controls it was made with in place of
+/// Organize Pages, or the other way round: books (EPUB, MOBI, FB2…) are laid out from
+/// their text, PDFs have pages to organize
+pub fn showBookFont(button: *c.GtkWidget, show: bool) void {
+    const obj = ui.cast(*c.GObject, button);
+    const shown = c.g_object_get_data(obj, BOOK_FONT_SHOWN_KEY) != null;
+    if (show == shown) return;
+    c.g_object_set_data(obj, BOOK_FONT_SHOWN_KEY, if (show) @ptrCast(button) else null);
+    const slot = ui.cast(*c.GMenu, c.g_object_get_data(obj, SLOT_KEY).?);
+    c.g_menu_remove_all(slot);
+    if (!show) return appendOrganize(slot);
+
+    const item = c.g_menu_item_new(null, null).?;
+    defer c.g_object_unref(item);
+    c.g_menu_item_set_attribute_value(item, "custom", c.g_variant_new_string(BOOK_FONT_ID));
+    c.g_menu_append_item(slot, item);
+    const popover = ui.cast(*c.GtkPopoverMenu, c.gtk_menu_button_get_popover(ui.cast(*c.GtkMenuButton, button)));
+    const controls = ui.cast(*c.GtkWidget, c.g_object_get_data(obj, BOOK_FONT_KEY).?);
+    if (c.gtk_popover_menu_add_child(popover, controls, BOOK_FONT_ID) == 0) std.log.err("book font controls not added", .{});
 }
 
 fn menuButton(menu: *c.GMenu, icon: [*:0]const u8, tooltip: [*:0]const u8) *c.GtkWidget {
