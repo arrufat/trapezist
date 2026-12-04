@@ -106,7 +106,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "page-grid-tests", .path = "src/PageGrid.zig" },
         .{ .name = "keymap-tests", .path = "src/keymap.zig" },
         .{ .name = "cache-tests", .path = "src/cache.zig" },
-        .{ .name = "history-tests", .path = "src/JumpHistory.zig" },
+        .{ .name = "history-tests", .path = "src/Window/JumpHistory.zig" },
         .{ .name = "annot-editor-tests", .path = "src/AnnotEditor.zig" },
         .{ .name = "dark-tests", .path = "src/dark.zig" },
     };

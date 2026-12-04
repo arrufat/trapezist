@@ -4,8 +4,8 @@
 
 const std = @import("std");
 const c = @import("c");
-const ui = @import("ui.zig");
-const settings = @import("settings.zig");
+const ui = @import("../ui.zig");
+const settings = @import("../settings.zig");
 
 /// In the order of `settings.BookFont`
 const family_names = [_][*:0]const u8{ "Original", "Serif", "Sans", "Mono" };

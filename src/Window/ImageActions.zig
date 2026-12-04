@@ -4,13 +4,13 @@ const ImageActions = @This();
 const std = @import("std");
 const c = @import("c");
 
-const Document = @import("Document.zig");
+const Document = @import("../Document.zig");
 const ExtractedImage = Document.ExtractedImage;
-const Layout = @import("Layout.zig");
-const Window = @import("Window.zig");
-const dialogs = @import("dialogs.zig");
-const settings = @import("settings.zig");
-const ui = @import("ui.zig");
+const Layout = @import("../Layout.zig");
+const Window = @import("../Window.zig");
+const dialogs = @import("../dialogs.zig");
+const settings = @import("../settings.zig");
+const ui = @import("../ui.zig");
 const cast = ui.cast;
 
 /// The longest side of the picture under the pointer while dragging an image out, in px

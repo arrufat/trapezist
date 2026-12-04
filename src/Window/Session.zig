@@ -5,13 +5,13 @@ const Session = @This();
 const std = @import("std");
 const c = @import("c");
 
-const Document = @import("Document.zig");
-const Window = @import("Window.zig");
-const Canvas = @import("Canvas.zig");
-const geometry = @import("geometry.zig");
-const dialogs = @import("dialogs.zig");
-const settings = @import("settings.zig");
-const ui = @import("ui.zig");
+const Document = @import("../Document.zig");
+const Window = @import("../Window.zig");
+const Canvas = @import("../Canvas.zig");
+const geometry = @import("../geometry.zig");
+const dialogs = @import("../dialogs.zig");
+const settings = @import("../settings.zig");
+const ui = @import("../ui.zig");
 const cast = ui.cast;
 
 path: ?[:0]u8 = null,

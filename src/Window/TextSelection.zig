@@ -4,9 +4,9 @@ const TextSelection = @This();
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
-const Document = @import("Document.zig");
+const Document = @import("../Document.zig");
 const SelectionRect = Document.SelectionRect;
-const PointPt = @import("geometry.zig").PointPt;
+const PointPt = @import("../geometry.zig").PointPt;
 
 page: ?usize = null,
 /// Where the drag began
