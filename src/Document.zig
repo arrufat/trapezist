@@ -175,17 +175,27 @@ pub fn formatPdfDate(d: PdfDate, buf: []u8) ![:0]u8 {
 
 pub const FontInfo = mc.TpzFontInfo;
 
-pub const FontList = struct {
-    list: mc.TpzFontList,
+/// Collects what a shim listing call emits into `list`, each C item turned into a T by
+/// `convert` (null leaves it out). Strings in an item die with the call, so are copied.
+fn Gather(comptime C: type, comptime T: type, comptime convert: fn (Allocator, *const C) Allocator.Error!?T) type {
+    return struct {
+        allocator: Allocator,
+        list: *std.ArrayList(T),
 
-    pub fn items(self: *const FontList) []const FontInfo {
-        return if (self.list.items) |p| p[0..self.list.count] else &.{};
-    }
+        fn emit(user: ?*anyopaque, item: ?*const anyopaque) callconv(.c) c_int {
+            const self: *@This() = @ptrCast(@alignCast(user));
+            self.list.ensureUnusedCapacity(self.allocator, 1) catch return 1;
+            const converted = convert(self.allocator, @ptrCast(@alignCast(item))) catch return 1;
+            if (converted) |t| self.list.appendAssumeCapacity(t);
+            return 0;
+        }
+    };
+}
 
-    pub fn deinit(self: *FontList) void {
-        mc.tpz_fonts_free(&self.list);
-    }
-};
+fn dupeString(allocator: Allocator, s: [*c]const u8) Allocator.Error!?[:0]u8 {
+    if (s == null) return null;
+    return try allocator.dupeSentinel(u8, std.mem.span(s), 0);
+}
 
 /// The name of a standard paper size `w` × `h` points, either way round
 pub fn paperName(w: f32, h: f32) ?[]const u8 {
@@ -447,20 +457,9 @@ pub fn deinit(self: *Document) void {
         for (labels) |l| if (l) |s| self.allocator.free(s);
         self.allocator.free(labels);
     }
-    if (self.outline) |items| {
-        for (items) |it| self.allocator.free(it.title);
-        self.allocator.free(items);
-    }
+    if (self.outline) |items| freeOutline(self.allocator, items);
     for (self.page_links) |maybe_links| {
-        if (maybe_links) |links| {
-            for (links) |lnk| {
-                switch (lnk.target) {
-                    .external => |uri| self.allocator.free(uri),
-                    .internal => {},
-                }
-            }
-            self.allocator.free(links);
-        }
+        if (maybe_links) |links| freeLinks(self.allocator, links);
     }
     self.allocator.free(self.page_links);
     for (self.page_annots) |cached| {
@@ -546,87 +545,74 @@ pub fn findPageLabel(self: *Document, label: []const u8) ?usize {
     return null;
 }
 
+fn outlineItem(allocator: Allocator, raw: *const mc.TpzOutlineItem) Allocator.Error!?OutlineItem {
+    return .{
+        .title = (try dupeString(allocator, raw.title)).?,
+        .page = if (raw.page >= 0) @intCast(raw.page) else null,
+        .y_pt = raw.y_pt,
+        .depth = @intCast(@max(raw.depth, 0)),
+    };
+}
+
+fn freeOutline(allocator: Allocator, items: []const OutlineItem) void {
+    for (items) |it| allocator.free(it.title);
+    allocator.free(items);
+}
+
 /// Load and cache the document's Table of Contents (main thread).
 pub fn getOutline(self: *Document) []const OutlineItem {
     if (self.outline) |cached| return cached;
-
-    var c_list: mc.TpzOutlineList = .{};
-    if (mc.tpz_doc_load_outline(self.root_ctx, self.doc, &c_list) != 0) {
-        self.outline = &.{};
-        return &.{};
-    }
-    defer mc.tpz_outline_free(&c_list);
-
-    if (c_list.count == 0 or c_list.items == null) {
-        self.outline = &.{};
-        return &.{};
-    }
-
     var items: std.ArrayList(OutlineItem) = .empty;
-    items.ensureTotalCapacity(self.allocator, c_list.count) catch {};
-    for (0..c_list.count) |i| {
-        const raw = c_list.items[i];
-        const src = if (raw.title != null) std.mem.span(raw.title) else "";
-        const dup = self.allocator.dupeSentinel(u8, src, 0) catch continue;
-        items.append(self.allocator, .{
-            .title = dup,
-            .page = if (raw.page >= 0) @intCast(raw.page) else null,
-            .y_pt = raw.y_pt,
-            .depth = if (raw.depth >= 0) @intCast(raw.depth) else 0,
-        }) catch {
-            self.allocator.free(dup);
-        };
-    }
-
-    self.outline = items.toOwnedSlice(self.allocator) catch &.{};
+    var gather: Gather(mc.TpzOutlineItem, OutlineItem, outlineItem) = .{ .allocator = self.allocator, .list = &items };
+    const rc = mc.tpz_doc_load_outline(self.root_ctx, self.doc, @TypeOf(gather).emit, &gather);
+    const owned = items.toOwnedSlice(self.allocator) catch {
+        for (items.items) |it| self.allocator.free(it.title);
+        items.deinit(self.allocator);
+        self.outline = &.{};
+        return &.{};
+    };
+    if (rc != 0) {
+        freeOutline(self.allocator, owned);
+        self.outline = &.{};
+    } else self.outline = owned;
     return self.outline.?;
+}
+
+fn pageLink(allocator: Allocator, raw: *const mc.TpzLink) Allocator.Error!?PageLink {
+    return .{
+        .rect = rectFromC(raw.rect),
+        .target = if (try dupeString(allocator, raw.uri)) |uri|
+            .{ .external = uri }
+        else
+            .{ .internal = .{ .page = @intCast(raw.target_page), .y_pt = raw.target_y_pt } },
+    };
+}
+
+fn freeLinks(allocator: Allocator, links: []const PageLink) void {
+    for (links) |lnk| switch (lnk.target) {
+        .external => |uri| allocator.free(uri),
+        .internal => {},
+    };
+    allocator.free(links);
 }
 
 /// Lazily load and cache interactive links for `page_index` (main thread).
 pub fn getPageLinks(self: *Document, page_index: usize) []const PageLink {
     if (page_index >= self.page_links.len) return &.{};
     if (self.page_links[page_index]) |cached| return cached;
-
-    var c_list: mc.TpzLinkList = .{};
-    if (mc.tpz_doc_load_page_links(self.root_ctx, self.doc, @intCast(page_index), &c_list) != 0) {
-        self.page_links[page_index] = &.{};
-        return &.{};
-    }
-    defer mc.tpz_links_free(&c_list);
-
-    if (c_list.count == 0 or c_list.items == null) {
-        self.page_links[page_index] = &.{};
-        return &.{};
-    }
-
     var links: std.ArrayList(PageLink) = .empty;
-    links.ensureTotalCapacity(self.allocator, c_list.count) catch {};
-    for (0..c_list.count) |i| {
-        const raw = c_list.items[i];
-        if (raw.is_external != 0) {
-            if (raw.uri == null) continue;
-            const dup = self.allocator.dupeSentinel(u8, std.mem.span(raw.uri), 0) catch continue;
-            links.append(self.allocator, .{
-                .rect = .{ .x0 = raw.x0, .y0 = raw.y0, .x1 = raw.x1, .y1 = raw.y1 },
-                .target = .{ .external = dup },
-            }) catch {
-                self.allocator.free(dup);
-            };
-        } else if (raw.target_page >= 0) {
-            links.append(self.allocator, .{
-                .rect = .{ .x0 = raw.x0, .y0 = raw.y0, .x1 = raw.x1, .y1 = raw.y1 },
-                .target = .{ .internal = .{
-                    .page = @intCast(raw.target_page),
-                    .y_pt = raw.target_y_pt,
-                } },
-            }) catch {};
-        }
-    }
-
+    var gather: Gather(mc.TpzLink, PageLink, pageLink) = .{ .allocator = self.allocator, .list = &links };
+    const rc = mc.tpz_doc_load_page_links(self.root_ctx, self.doc, @intCast(page_index), @TypeOf(gather).emit, &gather);
     const owned = links.toOwnedSlice(self.allocator) catch {
+        for (links.items) |lnk| if (lnk.target == .external) self.allocator.free(lnk.target.external);
         links.deinit(self.allocator);
         return &.{};
     };
+    if (rc != 0) {
+        freeLinks(self.allocator, owned);
+        self.page_links[page_index] = &.{};
+        return &.{};
+    }
     self.page_links[page_index] = owned;
     return owned;
 }
@@ -635,6 +621,17 @@ pub fn getPageLinks(self: *Document, page_index: usize) []const PageLink {
 /// Whether `needle_z` can be searched for with `options` (a regexp may not compile)
 pub fn searchNeedleValid(self: *Document, needle_z: [:0]const u8, options: SearchOptions) bool {
     return mc.tpz_search_needle_valid(self.root_ctx, needle_z.ptr, options.flags()) != 0;
+}
+
+fn searchMatch(allocator: Allocator, h: *const mc.TpzSearchHit) Allocator.Error!?SearchMatch {
+    return .{
+        .page_index = undefined,
+        .rect = rectFromC(h.rect),
+        // The context is optional: a match keeps its place without one
+        .context = dupeString(allocator, h.context) catch null,
+        .match_start = @intCast(@max(h.match_start, 0)),
+        .match_len = @intCast(@max(h.match_len, 0)),
+    };
 }
 
 pub fn searchPage(
@@ -650,25 +647,11 @@ pub fn searchPage(
     const cached = self.cachedStext(page_index);
     const stext = cached orelse self.newStext(page_index, false) orelse return error.SearchFailed;
     defer if (cached == null) mc.tpz_stext_drop(self.root_ctx, stext);
-    var hits: mc.TpzSearchHitList = .{};
-    if (mc.tpz_stext_search(self.root_ctx, stext, needle_z.ptr, options.flags(), &hits) != 0) {
-        return error.SearchFailed;
-    }
-    defer mc.tpz_search_hits_free(&hits);
-
-    if (hits.count == 0 or hits.items == null) return;
-    try out.ensureUnusedCapacity(allocator, hits.count);
-    for (hits.items[0..hits.count]) |h| {
-        // The context is optional: a match keeps its place without one
-        const context: ?[:0]u8 = if (h.context) |ctx| allocator.dupeSentinel(u8, std.mem.span(ctx), 0) catch null else null;
-        out.appendAssumeCapacity(.{
-            .page_index = page_index,
-            .rect = rectFromC(h.rect),
-            .context = context,
-            .match_start = @intCast(@max(h.match_start, 0)),
-            .match_len = @intCast(@max(h.match_len, 0)),
-        });
-    }
+    const first = out.items.len;
+    var gather: Gather(mc.TpzSearchHit, SearchMatch, searchMatch) = .{ .allocator = allocator, .list = out };
+    const rc = mc.tpz_stext_search(self.root_ctx, stext, needle_z.ptr, options.flags(), @TypeOf(gather).emit, &gather);
+    for (out.items[first..]) |*m| m.page_index = page_index;
+    if (rc != 0) return error.SearchFailed;
 }
 
 /// Whether an image of `page_index` holds (x_pt, y_pt)
@@ -677,25 +660,50 @@ pub fn imageAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) bool {
     return mc.tpz_stext_image_at(stext, x_pt, y_pt) != 0;
 }
 
-/// The topmost image at (x_pt, y_pt) on `page_index`: an embedded JPEG byte for byte,
-/// anything else as a PNG at its full resolution. The caller frees `bytes` with
-/// `freeBytes`.
-pub fn extractImage(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) !ExtractedImage {
-    const stext = self.stextFor(page_index) orelse return error.NoImage;
-    var data: [*c]u8 = null;
-    var len: usize = 0;
-    var format: c_int = 0;
-    if (mc.tpz_stext_extract_image(self.root_ctx, stext, x_pt, y_pt, &data, &len, &format) != 0 or data == null) {
-        return error.NoImage;
-    }
-    return .{ .bytes = data[0..len], .format = if (format == mc.TPZ_IMAGE_JPEG) .jpeg else .png };
+fn extractedImage(allocator: Allocator, raw: *const mc.TpzBytes) Allocator.Error!?ExtractedImage {
+    return .{
+        .bytes = try allocator.dupe(u8, raw.data[0..raw.len]),
+        .format = if (raw.format == mc.TPZ_IMAGE_JPEG) .jpeg else .png,
+    };
 }
 
-/// The fonts the document uses (empty if not a PDF); free with `FontList.deinit`
-pub fn fonts(self: *Document) !FontList {
-    var list: mc.TpzFontList = .{ .items = null, .count = 0 };
-    if (mc.tpz_doc_list_fonts(self.root_ctx, self.doc, &list) != 0) return error.FontsFailed;
-    return .{ .list = list };
+/// The topmost image at (x_pt, y_pt) on `page_index`: an embedded JPEG byte for byte,
+/// anything else as a PNG at its full resolution. The caller frees `bytes` with
+/// `allocator`.
+pub fn extractImage(self: *Document, allocator: Allocator, page_index: usize, x_pt: f32, y_pt: f32) !ExtractedImage {
+    const stext = self.stextFor(page_index) orelse return error.NoImage;
+    var buf: [1]ExtractedImage = undefined;
+    var found: std.ArrayList(ExtractedImage) = .initBuffer(&buf);
+    var gather: Gather(mc.TpzBytes, ExtractedImage, extractedImage) = .{ .allocator = allocator, .list = &found };
+    if (mc.tpz_stext_extract_image(self.root_ctx, stext, x_pt, y_pt, @TypeOf(gather).emit, &gather) != 0 or found.items.len == 0) {
+        return error.NoImage;
+    }
+    return found.items[0];
+}
+
+fn fontInfo(_: Allocator, raw: *const FontInfo) Allocator.Error!?FontInfo {
+    return raw.*;
+}
+
+/// The fonts the document uses (empty if not a PDF), each once however many objects
+/// share it, as subsets of one font often do. The caller frees the slice with `allocator`.
+pub fn fonts(self: *Document, allocator: Allocator) ![]FontInfo {
+    var list: std.ArrayList(FontInfo) = .empty;
+    errdefer list.deinit(allocator);
+    var gather: Gather(FontInfo, FontInfo, fontInfo) = .{ .allocator = allocator, .list = &list };
+    if (mc.tpz_doc_list_fonts(self.root_ctx, self.doc, @TypeOf(gather).emit, &gather) != 0) return error.FontsFailed;
+    var n: usize = 0;
+    for (list.items) |f| {
+        const seen = for (list.items[0..n]) |kept| {
+            if (std.mem.eql(u8, std.mem.asBytes(&kept), std.mem.asBytes(&f))) break true;
+        } else false;
+        if (!seen) {
+            list.items[n] = f;
+            n += 1;
+        }
+    }
+    list.shrinkRetainingCapacity(n);
+    return list.toOwnedSlice(allocator);
 }
 
 /// Whether the PDF is linearized ("optimized" for the web)
@@ -706,10 +714,6 @@ pub fn isLinearized(self: *Document) bool {
 /// Whether the PDF holds JavaScript, which this viewer never runs
 pub fn hasJavaScript(self: *Document) bool {
     return mc.tpz_doc_has_javascript(self.root_ctx, self.doc) != 0;
-}
-
-pub fn freeBytes(bytes: []u8) void {
-    mc.tpz_bytes_free(bytes.ptr);
 }
 
 /// Whether (x_pt, y_pt) on `page_index` lies on a line of text, which a drag would select
@@ -730,13 +734,20 @@ pub fn highlightSelection(
     by: f32,
 ) ![]SelectionRect {
     const stext = self.stextFor(page_index) orelse return &.{};
-    var c_rects: mc.TpzRectList = .{};
-    if (mc.tpz_stext_highlight(self.root_ctx, stext, ax, ay, bx, by, &c_rects) != 0) return &.{};
-    defer mc.tpz_rects_free(&c_rects);
+    var rects: std.ArrayList(SelectionRect) = .empty;
+    errdefer rects.deinit(allocator);
+    var gather: Gather(mc.TpzRect, SelectionRect, selectionRect) = .{ .allocator = allocator, .list = &rects };
+    if (mc.tpz_stext_highlight(self.root_ctx, stext, ax, ay, bx, by, @TypeOf(gather).emit, &gather) != 0) return error.OutOfMemory;
+    return rects.toOwnedSlice(allocator);
+}
 
-    if (c_rects.count == 0 or c_rects.items == null) return &.{};
-    const items: [*]const SelectionRect = @ptrCast(c_rects.items);
-    return allocator.dupe(SelectionRect, items[0..c_rects.count]);
+fn selectionRect(_: Allocator, r: *const mc.TpzRect) Allocator.Error!?SelectionRect {
+    return rectFromC(r.*);
+}
+
+fn selectionText(allocator: Allocator, text: *const u8) Allocator.Error!?[:0]u8 {
+    const s = std.mem.span(@as([*:0]const u8, @ptrCast(text)));
+    return if (s.len == 0) null else try allocator.dupeSentinel(u8, s, 0);
 }
 
 /// Extract UTF-8 text for a selection on `page_index` (in PDF points).
@@ -751,12 +762,11 @@ pub fn copySelection(
     by: f32,
 ) !?[:0]u8 {
     const stext = self.stextFor(page_index) orelse return null;
-    const raw = mc.tpz_stext_copy(self.root_ctx, stext, ax, ay, bx, by) orelse return null;
-    defer mc.tpz_string_free(raw);
-
-    const slice = std.mem.span(raw);
-    if (slice.len == 0) return null;
-    return try allocator.dupeSentinel(u8, slice, 0);
+    var buf: [1][:0]u8 = undefined;
+    var text: std.ArrayList([:0]u8) = .initBuffer(&buf);
+    var gather: Gather(u8, [:0]u8, selectionText) = .{ .allocator = allocator, .list = &text };
+    if (mc.tpz_stext_copy(self.root_ctx, stext, ax, ay, bx, by, @TypeOf(gather).emit, &gather) != 0) return error.OutOfMemory;
+    return if (text.items.len > 0) text.items[0] else null;
 }
 
 pub fn pageCount(self: *const Document) usize {
@@ -959,59 +969,45 @@ pub fn getPageAnnots(self: *Document, page_index: usize) []const PageAnnot {
     return annots;
 }
 
-/// Enumerate annotations and AcroForm widgets on `page_index` (uncached).
-/// Caller owns the returned slice and must free it with `freePageAnnots`.
-pub fn listPageAnnots(self: *Document, allocator: Allocator, page_index: usize) ![]PageAnnot {
-    var c_list: mc.TpzAnnotList = .{};
-    if (mc.tpz_doc_list_page_annots(self.root_ctx, self.doc, @intCast(page_index), &c_list) != 0) {
-        return &.{};
-    }
-    defer mc.tpz_annots_free(&c_list);
-
-    if (c_list.count == 0 or c_list.items == null) return &.{};
-
-    var items: std.ArrayList(PageAnnot) = .empty;
-    errdefer {
-        for (items.items) |it| {
-            if (it.contents) |s| allocator.free(s);
-        }
-        items.deinit(allocator);
-    }
-
-    for (0..c_list.count) |i| {
-        const raw = c_list.items[i];
-        const atype: AnnotType = switch (raw.type) {
+fn pageAnnot(allocator: Allocator, raw: *const mc.TpzAnnotInfo) Allocator.Error!?PageAnnot {
+    return .{
+        .obj_num = raw.obj_num,
+        .annot_type = switch (raw.type) {
             mc.TPZ_ANNOT_HIGHLIGHT => .highlight,
             mc.TPZ_ANNOT_FREE_TEXT => .free_text,
             mc.TPZ_ANNOT_INK => .ink,
             mc.TPZ_ANNOT_WIDGET => .widget,
             else => .other,
-        };
-        const wtype: WidgetType = switch (raw.widget_type) {
+        },
+        .widget_type = switch (raw.widget_type) {
             mc.TPZ_WIDGET_TEXT => .text,
             mc.TPZ_WIDGET_CHECKBOX => .checkbox,
             mc.TPZ_WIDGET_RADIOBUTTON => .radiobutton,
             mc.TPZ_WIDGET_OTHER => .other,
             else => .none,
-        };
-        const contents: ?[:0]u8 = if (raw.contents != null)
-            try allocator.dupeSentinel(u8, std.mem.span(raw.contents), 0)
-        else
-            null;
-        try items.append(allocator, .{
-            .obj_num = raw.obj_num,
-            .annot_type = atype,
-            .widget_type = wtype,
-            .is_readonly = raw.is_readonly != 0,
-            .rect = rectFromC(raw.rect),
-            .color = raw.color,
-            .font_size = raw.font_size,
-            .font_name = @bitCast(raw.font_name),
-            .border_width = raw.border_width,
-            .contents = contents,
-        });
+        },
+        .is_readonly = raw.is_readonly != 0,
+        .rect = rectFromC(raw.rect),
+        .color = raw.color,
+        .font_size = raw.font_size,
+        .font_name = @bitCast(raw.font_name),
+        .border_width = raw.border_width,
+        .contents = try dupeString(allocator, raw.contents),
+    };
+}
+
+/// Enumerate annotations and AcroForm widgets on `page_index` (uncached).
+/// Caller owns the returned slice and must free it with `freePageAnnots`.
+pub fn listPageAnnots(self: *Document, allocator: Allocator, page_index: usize) ![]PageAnnot {
+    var items: std.ArrayList(PageAnnot) = .empty;
+    var gather: Gather(mc.TpzAnnotInfo, PageAnnot, pageAnnot) = .{ .allocator = allocator, .list = &items };
+    const rc = mc.tpz_doc_list_page_annots(self.root_ctx, self.doc, @intCast(page_index), @TypeOf(gather).emit, &gather);
+    const owned = try items.toOwnedSlice(allocator);
+    if (rc != 0) {
+        freePageAnnots(allocator, owned);
+        return &.{};
     }
-    return items.toOwnedSlice(allocator);
+    return owned;
 }
 
 pub fn addHighlight(
@@ -1701,11 +1697,11 @@ test "an image is found under a point, and extracted at its own size" {
     defer doc.deinit();
     try std.testing.expect(doc.imageAt(0, 200, 200));
     try std.testing.expect(!doc.imageAt(0, 50, 50));
-    try std.testing.expectError(error.NoImage, doc.extractImage(0, 50, 50));
+    try std.testing.expectError(error.NoImage, doc.extractImage(alloc, 0, 50, 50));
 
     // Raw pixels, so a PNG
-    const img = try doc.extractImage(0, 200, 200);
-    defer Document.freeBytes(img.bytes);
+    const img = try doc.extractImage(alloc, 0, 200, 200);
+    defer alloc.free(img.bytes);
     try std.testing.expectEqual(.png, img.format);
     const png = img.bytes;
     try std.testing.expectEqualStrings("\x89PNG", png[0..4]);
@@ -1727,8 +1723,8 @@ test "an embedded JPEG is extracted byte for byte" {
 
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
-    const img = try doc.extractImage(0, 200, 200);
-    defer Document.freeBytes(img.bytes);
+    const img = try doc.extractImage(alloc, 0, 200, 200);
+    defer alloc.free(img.bytes);
     try std.testing.expectEqual(.jpeg, img.format);
     try std.testing.expectEqualSlices(u8, jpeg, img.bytes);
 }
@@ -1813,9 +1809,8 @@ test "fonts are listed from pages and their forms, once each" {
 
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
-    var list = try doc.fonts();
-    defer list.deinit();
-    const found = list.items();
+    const found = try doc.fonts(alloc);
+    defer alloc.free(found);
     try std.testing.expectEqual(3, found.len);
 
     try std.testing.expectEqualStrings("Helvetica", std.mem.sliceTo(&found[0].name, 0));

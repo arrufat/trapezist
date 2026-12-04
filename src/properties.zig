@@ -209,12 +209,11 @@ fn onPageChanged(stack: *c.AdwViewStack, _: ?*c.GParamSpec, data: ?*anyopaque) c
 
 /// The fonts of `doc`, with a line saying whether any may show differently elsewhere
 fn fillFonts(page: *c.AdwPreferencesPage, doc: *Document) void {
-    var list = doc.fonts() catch {
+    const fonts = doc.fonts(doc.allocator) catch {
         c.adw_preferences_page_set_description(page, "The fonts could not be read.");
         return;
     };
-    defer list.deinit();
-    const fonts = list.items();
+    defer doc.allocator.free(fonts);
 
     var portable = true;
     for (fonts) |f| {

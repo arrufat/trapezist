@@ -1568,7 +1568,7 @@ fn saveFileAs(self: *ViewerWindow) void {
 fn extractContextImage(self: *ViewerWindow) ?ExtractedImage {
     const doc = self.doc orelse return null;
     const at = self.context_image orelse return null;
-    return doc.extractImage(at.page_index, at.x_pt, at.y_pt) catch {
+    return doc.extractImage(self.allocator, at.page_index, at.x_pt, at.y_pt) catch {
         self.showToast("Couldn't extract the image");
         return null;
     };
@@ -1576,7 +1576,7 @@ fn extractContextImage(self: *ViewerWindow) ?ExtractedImage {
 
 fn copyContextImage(self: *ViewerWindow) void {
     const img = self.extractContextImage() orelse return;
-    defer Document.freeBytes(img.bytes);
+    defer self.allocator.free(img.bytes);
     const bytes = c.g_bytes_new(img.bytes.ptr, img.bytes.len);
     defer c.g_bytes_unref(bytes);
     const texture = c.gdk_texture_new_from_bytes(bytes, null) orelse {
@@ -1616,7 +1616,7 @@ fn onImageSaveChosen(self: *ViewerWindow, dest: [:0]const u8) void {
 }
 
 fn dropPendingImage(self: *ViewerWindow) void {
-    if (self.pending_image) |img| Document.freeBytes(img.bytes);
+    if (self.pending_image) |img| self.allocator.free(img.bytes);
     self.pending_image = null;
 }
 
@@ -3285,8 +3285,8 @@ fn onImageDragPrepare(source: *c.GtkDragSource, x: f64, y: f64, userdata: ?*anyo
     if (self.annotAtViewport(x, y, false) != null) return null;
     const hit = self.imageAtViewport(x, y) orelse return null;
     const doc = self.doc orelse return null;
-    const img = doc.extractImage(hit.page_index, hit.x_pt, hit.y_pt) catch return null;
-    defer Document.freeBytes(img.bytes);
+    const img = doc.extractImage(self.allocator, hit.page_index, hit.x_pt, hit.y_pt) catch return null;
+    defer self.allocator.free(img.bytes);
 
     const bytes = c.g_bytes_new(img.bytes.ptr, img.bytes.len);
     defer c.g_bytes_unref(bytes);

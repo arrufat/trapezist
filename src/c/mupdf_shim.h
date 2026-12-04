@@ -14,6 +14,10 @@ typedef struct fz_display_list TpzDisplayList;
 /* A page's structured text (fz_stext_page), with its images */
 typedef struct TpzStext TpzStext;
 
+/* Receives each item a listing call finds. The item, and any string it points to, live
+ * only for the call; nonzero stops the listing, which then fails. */
+typedef int (*TpzEmit)(void *user, const void *item);
+
 typedef struct TpzPixmap {
     uint8_t *samples;   /* Heap-allocated RGBA8888 buffer (owned by caller; free with tpz_samples_free) */
     size_t len;         /* Total byte length = stride * height */
@@ -109,41 +113,16 @@ void tpz_samples_free(void *samples);
 
 /* Document Table of Contents (flattened outline tree) */
 typedef struct TpzOutlineItem {
-    char *title;
+    const char *title;
     int page;       /* 0-based page index, or -1 if unresolved */
     float y_pt;     /* Vertical offset in PDF points (0 if unspecified) */
     int depth;      /* Nesting depth (0 = top level) */
 } TpzOutlineItem;
 
-typedef struct TpzOutlineList {
-    TpzOutlineItem *items;
-    size_t count;
-} TpzOutlineList;
+/* Emits each TpzOutlineItem, depth first; 0 on success */
+int tpz_doc_load_outline(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user);
 
-int tpz_doc_load_outline(TpzContext *ctx, TpzDoc *doc, TpzOutlineList *out);
-void tpz_outline_free(TpzOutlineList *list);
-
-/* Page interactive links (internal and external) */
-typedef struct TpzLink {
-    float x0;
-    float y0;
-    float x1;
-    float y1;
-    int is_external;
-    int target_page; /* 0-based page index if internal, -1 otherwise */
-    float target_y_pt;
-    char *uri;       /* Non-NULL for external links */
-} TpzLink;
-
-typedef struct TpzLinkList {
-    TpzLink *items;
-    size_t count;
-} TpzLinkList;
-
-int tpz_doc_load_page_links(TpzContext *ctx, TpzDoc *doc, int page_num, TpzLinkList *out);
-void tpz_links_free(TpzLinkList *list);
-
-/* Full-text search & highlight rectangles (PDF points) */
+/* Rectangles in PDF points */
 typedef struct TpzRect {
     float x0;
     float y0;
@@ -151,25 +130,24 @@ typedef struct TpzRect {
     float y1;
 } TpzRect;
 
-typedef struct TpzRectList {
-    TpzRect *items;
-    size_t count;
-} TpzRectList;
+/* A link on a page: to a URI, or within the document */
+typedef struct TpzLink {
+    TpzRect rect;
+    int target_page;    /* 0-based page index if internal, -1 otherwise */
+    float target_y_pt;
+    const char *uri;    /* Non-NULL for external links */
+} TpzLink;
 
-void tpz_rects_free(TpzRectList *list);
+/* Emits each TpzLink of page `page_num`; 0 on success */
+int tpz_doc_load_page_links(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit, void *user);
 
 /* A search match with the text of its line, for listing results */
 typedef struct TpzSearchHit {
     TpzRect rect;
-    char *context;      /* UTF-8 text of the line holding the match (malloc'd), or NULL */
-    int match_start;    /* Byte range of the match within `context` */
+    const char *context; /* UTF-8 text of the line holding the match, or NULL */
+    int match_start;     /* Byte range of the match within `context` */
     int match_len;
 } TpzSearchHit;
-
-typedef struct TpzSearchHitList {
-    TpzSearchHit *items;
-    size_t count;
-} TpzSearchHitList;
 
 /* fz_search_options flags, mirrored for callers that don't include MuPDF */
 enum {
@@ -178,11 +156,10 @@ enum {
     TPZ_SEARCH_REGEXP = 4,
 };
 
-/* The matches of `needle` under `options` (TPZ_SEARCH_* flags); 0 on success */
-int tpz_stext_search(TpzContext *ctx, TpzStext *st, const char *needle, int options, TpzSearchHitList *out);
+/* Emits each TpzSearchHit of `needle` under `options` (TPZ_SEARCH_* flags); 0 on success */
+int tpz_stext_search(TpzContext *ctx, TpzStext *st, const char *needle, int options, TpzEmit emit, void *user);
 /* 1 if `needle` compiles under `options` (a regexp may not), else 0 */
 int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options);
-void tpz_search_hits_free(TpzSearchHitList *list);
 
 /* Structured text, recorded from a display list; it needs no document lock. Points are
  * in PDF points. */
@@ -191,14 +168,19 @@ void tpz_stext_drop(TpzContext *ctx, TpzStext *st);
 /* 1 if (x, y) lies on a line of text, or on an image */
 int tpz_stext_text_at(TpzStext *st, float x, float y);
 int tpz_stext_image_at(TpzStext *st, float x, float y);
-int tpz_stext_highlight(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzRectList *out);
-char *tpz_stext_copy(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by);
+/* Emits each TpzRect highlighting the selection from a to b; 0 on success */
+int tpz_stext_highlight(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit, void *user);
+/* Emits the selection's UTF-8 text, as one const char; 0 on success */
+int tpz_stext_copy(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit, void *user);
 enum { TPZ_IMAGE_PNG = 0, TPZ_IMAGE_JPEG = 1 };
-/* The topmost image at (x, y) into *bytes (free with tpz_bytes_free): an embedded JPEG
-   as is, anything else as a PNG at full resolution. *format says which. 0 on success */
-int tpz_stext_extract_image(TpzContext *ctx, TpzStext *st, float x, float y, unsigned char **bytes, size_t *len, int *format);
-void tpz_bytes_free(unsigned char *bytes);
-void tpz_string_free(char *str);
+typedef struct TpzBytes {
+    const unsigned char *data;
+    size_t len;
+    int format;         /* TPZ_IMAGE_* */
+} TpzBytes;
+/* Emits the topmost image at (x, y) as TpzBytes: an embedded JPEG as is, anything else
+ * as a PNG at full resolution; 0 on success */
+int tpz_stext_extract_image(TpzContext *ctx, TpzStext *st, float x, float y, TpzEmit emit, void *user);
 
 /* ---- PDF Annotations, AcroForm Widgets & Saving ---- */
 
@@ -233,20 +215,15 @@ typedef struct TpzAnnotInfo {
     float font_size;           /* For FreeText */
     char font_name[16];        /* PDF Base-14 font name for FreeText (e.g. "Helv", "TiRo", "Cour") */
     float border_width;        /* Stroke width for Ink, in points */
-    char *contents;            /* Heap-allocated UTF-8 contents / field value (NULL if empty) */
+    const char *contents;      /* UTF-8 contents / field value (NULL if empty) */
 } TpzAnnotInfo;
-
-typedef struct TpzAnnotList {
-    TpzAnnotInfo *items;
-    size_t count;
-} TpzAnnotList;
 
 int tpz_doc_is_pdf(TpzContext *ctx, TpzDoc *doc);
 int tpz_doc_has_unsaved_changes(TpzContext *ctx, TpzDoc *doc);
 int tpz_doc_can_save_incrementally(TpzContext *ctx, TpzDoc *doc);
 
-int tpz_doc_list_page_annots(TpzContext *ctx, TpzDoc *doc, int page_num, TpzAnnotList *out);
-void tpz_annots_free(TpzAnnotList *list);
+/* Emits each TpzAnnotInfo of page `page_num`, links and popups left out; 0 on success */
+int tpz_doc_list_page_annots(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit, void *user);
 
 /* One font the document uses, as Papers lists them */
 typedef struct TpzFontInfo {
@@ -258,15 +235,9 @@ typedef struct TpzFontInfo {
     int standard;       /* One of the 14 fonts every reader has, not embedded */
 } TpzFontInfo;
 
-typedef struct TpzFontList {
-    TpzFontInfo *items;
-    size_t count;
-} TpzFontList;
-
-/* The fonts of every page, their form XObjects and annotation appearances, in the order
- * first met, without duplicates (free with tpz_fonts_free); 0 on success */
-int tpz_doc_list_fonts(TpzContext *ctx, TpzDoc *doc, TpzFontList *out);
-void tpz_fonts_free(TpzFontList *list);
+/* Emits each TpzFontInfo of every page, their form XObjects and annotation appearances,
+ * in the order first met, each font object once; 0 on success */
+int tpz_doc_list_fonts(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user);
 
 /* Whether the PDF is linearized, for fast viewing over the web */
 int tpz_doc_is_linearized(TpzContext *ctx, TpzDoc *doc);
