@@ -427,6 +427,7 @@ const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
         .{ .title = "Properties", .accel = "<Alt>Return" },
         .{ .title = "Quit", .accel = "<Control>q <Control>w q" },
         .{ .title = "Main Menu", .accel = "F10" },
+        .{ .title = "Preferences", .accel = "<Control>comma" },
         .{ .title = "Keyboard Shortcuts", .accel = "<Control>question" },
     } },
     .{ "Navigation", &.{

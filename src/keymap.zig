@@ -5,6 +5,7 @@ pub const Key = struct {
     pub const BackSpace: u32 = 0xff08;
     pub const Tab: u32 = 0xff09;
     pub const Return: u32 = 0xff0d;
+    pub const comma: u32 = 0x002c;
     pub const Escape: u32 = 0xff1b;
     pub const Home: u32 = 0xff50;
     pub const Left: u32 = 0xff51;
@@ -117,6 +118,7 @@ pub const Action = enum {
     quit,
     show_shortcuts,
     show_properties,
+    show_preferences,
     open_main_menu,
     // Menu-only actions (no key binding)
     highlight_selection,
@@ -159,6 +161,7 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
             Key.g => if (shift) .search_prev else .search_next,
             Key.G => .search_prev,
             Key.l => .focus_page_entry,
+            Key.comma => .show_preferences,
             Key.h => .toggle_chrome,
             Key.b => .toggle_sidebar,
             Key.q, Key.w => .quit,
@@ -218,6 +221,7 @@ test "keymap vim and desktop bindings" {
     try std.testing.expectEqual(Action.open_main_menu, mapKey(Key.F10, 0));
     try std.testing.expectEqual(Action.toggle_continuous, mapKey(Key.c, 0));
     try std.testing.expectEqual(Action.show_properties, mapKey(Key.Return, Mod.ALT));
+    try std.testing.expectEqual(Action.show_preferences, mapKey(Key.comma, Mod.CONTROL));
     try std.testing.expectEqual(Action.copy_selection, mapKey(Key.c, Mod.CONTROL));
     try std.testing.expectEqual(Action.scroll_down, mapKey(Key.j, 0));
     try std.testing.expectEqual(Action.scroll_up, mapKey(Key.Up, 0));

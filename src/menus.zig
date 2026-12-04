@@ -16,7 +16,7 @@ const action_names = [_][*:0]const u8{
     "zoom-reset", "dark-mode",       "rotate-cw",         "rotate-ccw",
     "fullscreen", "toggle-chrome",   "shortcuts",         "about",
     "properties", "history-back",    "history-forward",   "copy-image",
-    "save-image",
+    "save-image", "preferences",
 };
 
 /// Actions that show a check mark: their state is set with `setToggle`
@@ -56,6 +56,7 @@ const accels = [_]struct { []const u8, [*:0]const u8 }{
     .{ "win.history-back", "<Alt>Left" },
     .{ "win.history-forward", "<Alt>Right" },
     .{ "win.shortcuts", "<Control>question" },
+    .{ "win.preferences", "<Control>comma" },
 };
 
 fn accelFor(action: [*:0]const u8) ?[*:0]const u8 {
@@ -110,6 +111,7 @@ pub fn primaryMenuButton(
         .{ "_Open…", "win.open" },
     });
     appendSection(root, &.{
+        .{ "_Preferences", "win.preferences" },
         .{ "_Keyboard Shortcuts", "win.shortcuts" },
         .{ "_About Trapezist", "win.about" },
     });

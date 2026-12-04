@@ -4,6 +4,7 @@ const Io = std.Io;
 const c = @import("c");
 const ui = @import("gtk_util.zig");
 const ViewerWindow = @import("window.zig").ViewerWindow;
+const settings = @import("settings.zig");
 
 pub const App = struct {
     allocator: Allocator,
@@ -43,6 +44,7 @@ pub const App = struct {
         }
         c.gtk_window_set_default_icon_name("io.arrufat.trapezist");
         loadStyle();
+        settings.load();
     }
 
     /// Controls floating over the page: raised like popovers, so they read over any page

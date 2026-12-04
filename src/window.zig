@@ -31,6 +31,7 @@ const draw = @import("draw.zig");
 const Canvas = @import("canvas.zig");
 const dialogs = @import("dialogs.zig");
 const properties = @import("properties.zig");
+const settings = @import("settings.zig");
 const menus = @import("menus.zig");
 const print = @import("print.zig");
 const AnnotBar = @import("annot_bar.zig").AnnotBar;
@@ -76,6 +77,7 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "shortcuts", .show_shortcuts },
     .{ "about", .about },
     .{ "properties", .show_properties },
+    .{ "preferences", .show_preferences },
     .{ "history-back", .history_back },
     .{ "copy-image", .copy_image },
     .{ "save-image", .save_image },
@@ -1877,6 +1879,7 @@ pub const ViewerWindow = struct {
             },
             .about => dialogs.showAbout(cast(*c.GtkWidget, self.window)),
             .show_shortcuts => dialogs.showShortcuts(cast(*c.GtkWidget, self.window)),
+            .show_preferences => settings.showDialog(cast(*c.GtkWidget, self.window)),
             .show_properties => {
                 const doc = self.doc orelse return;
                 properties.show(cast(*c.GtkWidget, self.window), doc, self.current_path orelse "");
@@ -3276,9 +3279,10 @@ pub const ViewerWindow = struct {
     }
 
     /// A drag from an image starts dragging it out, as a file written to the cache folder as
-    /// extracted (an embedded JPEG stays one). Only as a file: offered image data, Files and
-    /// others turn into a texture and save as PNG. Text and annotations under the pointer
-    /// keep their own drags (a scanned page's text layer covers its image).
+    /// extracted (an embedded JPEG stays one). Only as a file, unless the preferences say
+    /// otherwise: offered image data, Files and others turn into a texture and save as PNG.
+    /// Text and annotations under the pointer keep their own drags (a scanned page's text
+    /// layer covers its image).
     fn onImageDragPrepare(source: *c.GtkDragSource, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) ?*c.GdkContentProvider {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return null);
         if (self.annot_tool != .select or self.textAtViewport(x, y)) return null;
@@ -3303,7 +3307,10 @@ pub const ViewerWindow = struct {
         var files = [_]*c.GFile{file};
         const list = c.gdk_file_list_new_from_array(@ptrCast(&files), 1);
         defer c.g_boxed_free(c.gdk_file_list_get_type(), list);
-        return c.gdk_content_provider_new_typed(c.gdk_file_list_get_type(), list);
+        const file_provider = c.gdk_content_provider_new_typed(c.gdk_file_list_get_type(), list).?;
+        if (!settings.current.drag_image_data) return file_provider;
+        var providers = [_]*c.GdkContentProvider{ file_provider, c.gdk_content_provider_new_for_bytes(mime, bytes).? };
+        return c.gdk_content_provider_new_union(@ptrCast(&providers), providers.len);
     }
 
     /// The picture under the pointer while dragging: the image, scaled down to fit
