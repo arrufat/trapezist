@@ -16,7 +16,7 @@ const CacheKey = @import("cache.zig").CacheKey;
 const CompletedRender = Renderer.CompletedRender;
 const JumpHistory = @import("Window/JumpHistory.zig");
 const Sidebar = @import("Sidebar.zig");
-const AnnotEditor = @import("AnnotEditor.zig");
+const Annotator = @import("Annotator.zig");
 const Session = @import("Window/Session.zig");
 const ImageActions = @import("Window/ImageActions.zig");
 const Find = @import("Window/Find.zig");
@@ -73,7 +73,7 @@ zoom_button: *c.GtkButton,
 floating: *c.GtkWidget,
 floating_shown: bool = true,
 floating_hide_timer: c.guint = 0,
-annot_bar: *AnnotEditor.Bar,
+annot_bar: *Annotator.Bar,
 /// The document menu, which has the text size and typeface for books
 doc_menu_btn: *c.GtkWidget,
 sidebar: *Sidebar,
@@ -83,7 +83,7 @@ page_grid: *PageGrid,
 doc: ?*Document = null,
 renderer: ?*Renderer = null,
 session: Session = .{},
-annots: AnnotEditor = .{},
+annotator: Annotator = .{},
 selection: TextSelection = .{},
 images: ImageActions = .{},
 layout: Layout,
@@ -180,7 +180,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const doc_menu_btn = menus.documentMenuButton(BookFont.create());
     c.adw_header_bar_pack_end(header_bar, doc_menu_btn);
 
-    const annot_bar = try AnnotEditor.Bar.create(&onAnnotBarEvent, self);
+    const annot_bar = try Annotator.Bar.create(&onAnnotBarEvent, self);
     errdefer annot_bar.destroy();
     c.gtk_widget_set_visible(cast(*c.GtkWidget, annot_bar.toggle), 0);
     c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, annot_bar.toggle));
@@ -456,7 +456,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     }
     self.context_annot = null;
     self.images.clear();
-    self.annots.reset(update_ui);
+    self.annotator.reset(update_ui);
     if (update_ui) {
         self.chapter = null;
         c.adw_window_title_set_subtitle(self.window_title, "");
@@ -964,7 +964,7 @@ fn onDocChanged(context: *anyopaque, change: Document.Change) void {
         .metadata => {},
     }
     self.session.setDirty(doc.hasUnsavedChanges());
-    self.annots.syncBar();
+    self.annotator.syncBar();
 }
 
 /// After the document's pages changed (their number, order, sizes or rotation), and
@@ -981,7 +981,7 @@ fn pagesChanged(self: *Window) void {
     // The pages' renders go with them, shown until rendered again
     self.cache.remapPages(doc.render_map);
     self.thumbs.remapPages(doc.render_map);
-    self.annots.reset(true);
+    self.annotator.reset(true);
     self.context_annot = null;
     self.images.clear();
     self.selection.clear(self.allocator);
@@ -1017,14 +1017,14 @@ fn organizing(self: *const Window) bool {
 fn enterOrganize(self: *Window, page: usize) void {
     const doc = self.doc orelse return;
     if (!doc.isPdf()) return;
-    self.annots.finishPending();
+    self.annotator.finishPending();
     c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 0);
     if (self.find.active) self.find.leave(false);
     menus.setToggle(self.window, "organize-pages", true, true);
     c.gtk_stack_set_visible_child_name(self.stack, "organize");
     self.page_grid.open(page);
-    self.annots.updateUndoRedoState();
+    self.annotator.updateUndoRedoState();
 }
 
 /// Back to the page view, at `page`, or where it was with null
@@ -1050,11 +1050,11 @@ fn invalidateAndRerenderAll(self: *Window) void {
 }
 
 pub fn updateCanvasCursor(self: *Window) void {
-    const cursor_name: ?[*:0]const u8 = if (self.annots.hover_handle) |h| switch (h) {
+    const cursor_name: ?[*:0]const u8 = if (self.annotator.hover_handle) |h| switch (h) {
         .corner => |i| if (i % 2 == 0) "nwse-resize" else "nesw-resize",
         .edge => |i| if (i % 2 == 0) "ns-resize" else "ew-resize",
         .rotate => "tpz-rotate",
-    } else if (self.hover == .movable) "all-resize" else switch (self.annots.tool) {
+    } else if (self.hover == .movable) "all-resize" else switch (self.annotator.tool) {
         .select => switch (self.hover) {
             .clickable => "pointer",
             .text => "text",
@@ -1148,26 +1148,26 @@ fn executeAction(self: *Window, action: keymap.Action) void {
             const active = c.gtk_toggle_button_get_active(self.annot_bar.toggle) != 0;
             c.gtk_toggle_button_set_active(self.annot_bar.toggle, @intFromBool(!active));
         },
-        .undo => self.annots.undo(),
-        .redo => self.annots.redo(),
+        .undo => self.annotator.undo(),
+        .redo => self.annotator.redo(),
         .open_search => self.find.enter(),
         .search_next => self.find.step(1),
         .search_prev => self.find.step(-1),
         // The selected text, else the selected annotation
         .copy_selection => if (!self.selection.isEmpty()) {
             self.copySelectionToClipboard();
-        } else if (self.annots.selected) |ref| {
-            if (self.annots.copy(ref)) self.showToast("Copied annotation");
+        } else if (self.annotator.selected) |ref| {
+            if (self.annotator.copy(ref)) self.showToast("Copied annotation");
         },
-        .cut => if (self.annots.selected) |ref| self.annots.cut(ref),
-        .paste => self.annots.paste(.{ self.pointer_x, self.pointer_y }),
-        .paste_in_place => self.annots.paste(null),
+        .cut => if (self.annotator.selected) |ref| self.annotator.cut(ref),
+        .paste => self.annotator.paste(.{ self.pointer_x, self.pointer_y }),
+        .paste_in_place => self.annotator.paste(null),
         .copy_annot => if (self.context_annot) |ref| {
-            if (self.annots.copy(ref)) self.showToast("Copied annotation");
+            if (self.annotator.copy(ref)) self.showToast("Copied annotation");
         },
         .cut_annot => if (self.context_annot) |ref| {
             self.context_annot = null;
-            self.annots.cut(ref);
+            self.annotator.cut(ref);
         },
         .focus_page_entry => {
             self.setChromeVisible(true);
@@ -1209,16 +1209,16 @@ fn executeAction(self: *Window, action: keymap.Action) void {
             if (dest) |d| self.scrollToView(d.x, d.y, null);
         },
         .quit => c.gtk_window_close(cast(*c.GtkWindow, self.window)),
-        .highlight_selection => self.annots.highlightSelection(),
-        .redact_selection => self.annots.redactSelection(),
-        .edit_annot => if (self.context_annot) |ref| self.annots.editAnnot(ref),
-        .add_note => if (self.context_point) |p| self.annots.addNote(p.page, p.at),
-        .reply_annot => if (self.context_annot) |ref| self.annots.showComments(ref, false, true),
-        .change_image => if (self.context_annot) |ref| self.annots.changeImage(ref),
+        .highlight_selection => self.annotator.highlightSelection(),
+        .redact_selection => self.annotator.redactSelection(),
+        .edit_annot => if (self.context_annot) |ref| self.annotator.editAnnot(ref),
+        .add_note => if (self.context_point) |p| self.annotator.addNote(p.page, p.at),
+        .reply_annot => if (self.context_annot) |ref| self.annotator.showComments(ref, false, true),
+        .change_image => if (self.context_annot) |ref| self.annotator.changeImage(ref),
         .delete_annot => {
             const ref = self.context_annot orelse return;
             self.context_annot = null;
-            self.annots.delete(ref);
+            self.annotator.delete(ref);
         },
         .open_context_link => if (self.context_link_uri) |uri| {
             ui.launchUri(cast(*c.GtkWindow, self.window), uri.ptr);
@@ -1348,7 +1348,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
         // above and below, so they are drawn solid and made see-through together: where
         // two overlap is no darker.
         if (self.selection.isOn(p)) {
-            const color = self.annots.selectionColor();
+            const color = self.annotator.selectionColor();
             c.gtk_snapshot_push_opacity(snapshot, color[3]);
             for (self.selection.rects) |r| {
                 const hr = self.layout.pageRectToScreen(p, rx, ry, r, 1.0);
@@ -1357,9 +1357,9 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
             c.gtk_snapshot_pop(snapshot);
         }
 
-        self.annots.drawPage(snapshot, p, rx, ry);
+        self.annotator.drawPage(snapshot, p, rx, ry);
     }
-    self.annots.drawSelection(snapshot);
+    self.annotator.drawSelection(snapshot);
 }
 
 /// Tint the form fields of page `page` (drawn at rx, ry) that a click fills in, ticks or
@@ -1478,7 +1478,7 @@ fn onRenderCompletedIdle(userdata: ?*anyopaque) callconv(.c) void {
                 const page = k.cache_key.page_index;
                 if (page >= visible.start and page < visible.end) redraw = true;
                 self.cache.put(k.cache_key, t, item.pixmap.len) catch draw.unref(t);
-                self.annots.pageRendered(page);
+                self.annotator.pageRendered(page);
             },
         } else {
             item.pixmap.deinit();
@@ -1528,7 +1528,7 @@ fn onAnnotToggleChanged(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv
     const active = c.gtk_toggle_button_get_active(btn) != 0;
     if (active and !self.canAnnotate()) return c.gtk_toggle_button_set_active(btn, 0);
     self.annot_bar.setRevealed(active);
-    if (!active) self.annots.setTool(.select);
+    if (!active) self.annotator.setTool(.select);
 }
 
 /// How long the floating controls stay after the pointer moves away from them
@@ -1589,21 +1589,21 @@ fn onOverlayLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callcon
     if (self.floating_shown) self.hideFloatingLater(FLOATING_HIDE_MS);
 }
 
-fn onAnnotBarEvent(userdata: ?*anyopaque, event: AnnotEditor.Bar.Event) void {
+fn onAnnotBarEvent(userdata: ?*anyopaque, event: Annotator.Bar.Event) void {
     const self: *Window = cast(*Window, userdata orelse return);
     switch (event) {
         .tool => |tool| {
-            self.annots.setTool(tool);
+            self.annotator.setTool(tool);
             // Back to the page, so its keys (e, Esc…) work at once
             _ = c.gtk_widget_grab_focus(self.canvas);
         },
-        .color => |rgb| self.annots.setColor(rgb),
-        .markup => |i| self.annots.setMarkupKind(@fromBackingInt(i)),
-        .shape => |i| self.annots.setShapeKind(@fromBackingInt(i)),
-        .font => |f| self.annots.setFont(f.family, f.size),
-        .stroke_width => |w| self.annots.setStrokeWidth(w),
-        .change_image => if (self.annots.selected) |ref| self.annots.changeImage(ref),
-        .apply_redactions => self.annots.applyRedactions(),
+        .color => |rgb| self.annotator.setColor(rgb),
+        .markup => |i| self.annotator.setMarkupKind(@fromBackingInt(i)),
+        .shape => |i| self.annotator.setShapeKind(@fromBackingInt(i)),
+        .font => |f| self.annotator.setFont(f.family, f.size),
+        .stroke_width => |w| self.annotator.setStrokeWidth(w),
+        .change_image => if (self.annotator.selected) |ref| self.annotator.changeImage(ref),
+        .apply_redactions => self.annotator.applyRedactions(),
         .undo => self.executeAction(.undo),
         .redo => self.executeAction(.redo),
         .save => self.executeAction(.save_file),
@@ -1680,7 +1680,7 @@ fn onKeyPressed(
         return 1;
     }
 
-    if (self.annots.onKey(keyval, state)) return 1;
+    if (self.annotator.onKey(keyval, state)) return 1;
     if (keyval == keymap.Key.Escape) {
         if (!self.selection.isEmpty()) {
             self.selection.clear(self.allocator);
@@ -1691,8 +1691,8 @@ fn onKeyPressed(
             self.find.leave(false);
             return 1;
         }
-        if (self.annots.tool != .select) {
-            self.annots.setTool(.select);
+        if (self.annotator.tool != .select) {
+            self.annotator.setTool(.select);
             return 1;
         }
     }
@@ -1713,9 +1713,9 @@ fn onSidebarAnnotSelect(userdata: ?*anyopaque, page_index: usize, y_pt: f32, obj
     const self: *Window = cast(*Window, userdata orelse return);
     self.jumpToLocation(page_index, y_pt, true);
     // Selected as a click on it with the Select tool would, to move, restyle or delete it
-    if (self.annots.tool != .select) self.annots.setTool(.select);
-    self.annots.finishPending();
-    self.annots.select(.{ .page_index = page_index, .obj_num = obj_num });
+    if (self.annotator.tool != .select) self.annotator.setTool(.select);
+    self.annotator.finishPending();
+    self.annotator.select(.{ .page_index = page_index, .obj_num = obj_num });
     _ = c.gtk_widget_grab_focus(self.canvas);
 }
 
@@ -1730,14 +1730,14 @@ fn onSidebarPageContext(userdata: ?*anyopaque, page_index: usize, canvas: *c.Gtk
 fn rotateContextPage(self: *Window, degrees: i32) void {
     const doc = self.doc orelse return;
     if (self.context_page >= doc.pageCount()) return;
-    self.annots.finishPending();
+    self.annotator.finishPending();
     self.page_grid.rotatePages(&.{self.context_page}, degrees);
 }
 
 fn deleteContextPage(self: *Window) void {
     const doc = self.doc orelse return;
     if (self.context_page >= doc.pageCount()) return;
-    self.annots.finishPending();
+    self.annotator.finishPending();
     if (!self.page_grid.deletePages(&.{self.context_page})) return;
     // With no Undo button in sight (the grid and the annotation bar have one), a deleted
     // page can be brought back from a toast
@@ -1777,7 +1777,7 @@ fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*a
     self.pointer_y = y;
 
     // Mid-drag, the cursor stays what it was when the drag began
-    if (self.annots.pointerMoved(x, y) == .dragging) return;
+    if (self.annotator.pointerMoved(x, y) == .dragging) return;
     const hover = if (self.hitTestViewport(x, y)) |at| self.hoverAt(at) else .none;
     if (hover != self.hover) {
         self.hover = hover;
@@ -1787,11 +1787,11 @@ fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*a
 
 /// What the pointer at page point `at` would act on, with the current tool
 fn hoverAt(self: *Window, at: Layout.HitResult) Hover {
-    const annot = self.annots.annotAt(at, false);
+    const annot = self.annotator.annotAt(at, false);
     const free_text = if (annot) |a| a.annot.annot_type == .free_text else false;
     // What a tool just made moves, as with Select
-    const moves = if (annot) |a| a.annot.annot_type.can(.move) and self.annots.isSelected(a.ref()) else false;
-    return switch (self.annots.tool) {
+    const moves = if (annot) |a| a.annot.annot_type.can(.move) and self.annotator.isSelected(a.ref()) else false;
+    return switch (self.annotator.tool) {
         .select => if (annot) |hit|
             (if (hit.annot.annot_type.can(.move)) .movable else .clickable)
         else if (self.linkAt(at) != null) .clickable else if (self.textAt(at)) .text else if (self.imageAt(at)) .image else .none,
@@ -1814,12 +1814,12 @@ fn onCanvasClick(gesture: *c.GtkGestureClick, n_press: c_int, x: f64, y: f64, us
         self.executeAction(.history_forward);
         return;
     }
-    if (self.annots.preClick(button, x, y)) return;
+    if (self.annotator.preClick(button, x, y)) return;
     if (button == 3) return self.showContextMenu(x, y);
     if (button != 1) return;
 
     _ = c.gtk_widget_grab_focus(self.canvas);
-    if (self.annots.click(n_press, x, y)) return;
+    if (self.annotator.click(n_press, x, y)) return;
     // Selected on release, after the page's drag has seen the press too
     self.selection.snap = switch (n_press) {
         2 => .words,
@@ -1848,7 +1848,7 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
 
     self.context_annot = null;
     var annot_kind: ?Document.AnnotType.Kind = null;
-    if (self.annots.annotAtViewport(x, y, false)) |hit| {
+    if (self.annotator.annotAtViewport(x, y, false)) |hit| {
         self.context_annot = hit.ref();
         annot_kind = hit.annot.annot_type.kind();
     }
@@ -1863,12 +1863,12 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
 
     menus.showContextMenu(self.window, self.canvas, x, y, .{
         .has_selection = !self.selection.isEmpty(),
-        .markup_picker = if (pdf and !self.selection.isEmpty()) AnnotEditor.MarkupPicker.create(&self.annots) else null,
+        .markup_picker = if (pdf and !self.selection.isEmpty()) Annotator.MarkupPicker.create(&self.annotator) else null,
         .has_external_link = self.context_link_uri != null,
         .annot = annot_kind,
         .can_add_note = self.context_point != null,
         .has_image = self.images.context != null,
-        .can_paste = pdf and self.annots.canPaste(),
+        .can_paste = pdf and self.annotator.canPaste(),
         .can_go_back = self.history.canGoBack(),
         .can_go_forward = self.history.canGoForward(),
     });
@@ -1944,13 +1944,13 @@ fn onSelectDragBegin(gesture: *c.GtkGestureDrag, start_x: f64, start_y: f64, use
 
     const claim = cast(*c.GtkGesture, gesture);
     const hit = self.hitTestViewport(start_x, start_y);
-    if (self.annots.dragBegin(start_x, start_y, hit)) {
+    if (self.annotator.dragBegin(start_x, start_y, hit)) {
         _ = c.gtk_gesture_set_state(claim, c.GTK_EVENT_SEQUENCE_CLAIMED);
         return;
     }
     // Text and annotations keep their drags over an image: a scanned page's text layer
     // covers it
-    if (self.textAtViewport(start_x, start_y) or self.annots.annotAtViewport(start_x, start_y, false) != null) {
+    if (self.textAtViewport(start_x, start_y) or self.annotator.annotAtViewport(start_x, start_y, false) != null) {
         _ = c.gtk_gesture_set_state(claim, c.GTK_EVENT_SEQUENCE_CLAIMED);
     }
     const at = hit orelse {
@@ -1970,7 +1970,7 @@ pub fn viewportToPagePt(self: *const Window, page: usize, vx: f64, vy: f64) Poin
 fn onSelectDragUpdate(gesture: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     const mods = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
-    if (self.annots.dragUpdate(self.press_x, self.press_y, offset_x, offset_y, (mods & keymap.Mod.SHIFT) != 0)) return;
+    if (self.annotator.dragUpdate(self.press_x, self.press_y, offset_x, offset_y, (mods & keymap.Mod.SHIFT) != 0)) return;
     const doc = self.doc orelse return;
     const page = self.selection.page orelse return;
     if (!self.selection.dragging and @abs(offset_x) < 4.0 and @abs(offset_y) < 4.0) return;
@@ -1981,7 +1981,7 @@ fn onSelectDragUpdate(gesture: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, 
 
 fn onSelectDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
-    if (self.annots.dragEnd()) return;
+    if (self.annotator.dragEnd()) return;
     const dragged = self.selection.dragging;
     const snap = self.selection.snap;
     self.selection.dragging = false;
@@ -1992,7 +1992,7 @@ fn onSelectDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) 
         return;
     };
     if (self.selection.isEmpty()) return;
-    if (dragged) return self.annots.markSelection();
+    if (dragged) return self.annotator.markSelection();
     self.selection.clear(self.allocator);
     Canvas.queueDraw(self.canvas);
 }
@@ -2015,7 +2015,7 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.closeDocument(false);
     self.session.deinit();
     self.annot_bar.destroy();
-    self.annots.deinit(self.allocator);
+    self.annotator.deinit(self.allocator);
     self.sidebar.deinit();
     self.page_grid.deinit();
     self.history.deinit();

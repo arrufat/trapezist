@@ -6,7 +6,7 @@ const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
 const Document = @import("../Document.zig");
-const AnnotEditor = @import("../AnnotEditor.zig");
+const Annotator = @import("../Annotator.zig");
 
 /// The colours offered, as Papers offers them: yellow, orange, red, purple, blue, green
 pub const colors = [_][3]f32{
@@ -29,8 +29,8 @@ pub const kinds = std.enums.EnumArray(Document.Markup, struct { name: [*:0]const
 
 const INDEX_KEY = "tpz-index";
 
-/// The rows, marking the text selected in `editor`'s window when clicked
-pub fn create(editor: *AnnotEditor) *c.GtkWidget {
+/// The rows, marking the text selected in `annotator`'s window when clicked
+pub fn create(annotator: *Annotator) *c.GtkWidget {
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
     c.gtk_widget_set_margin_top(box, 2);
     c.gtk_widget_set_margin_bottom(box, 2);
@@ -44,9 +44,9 @@ pub fn create(editor: *AnnotEditor) *c.GtkWidget {
         c.gtk_button_set_child(ui.cast(*c.GtkButton, btn), label);
         c.gtk_widget_add_css_class(btn, "flat");
         c.gtk_widget_set_tooltip_text(btn, kind.name);
-        c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, btn), @intFromBool(@backingInt(editor.markup_kind) == i));
+        c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, btn), @intFromBool(@backingInt(annotator.markup_kind) == i));
         c.g_object_set_data(ui.cast(*c.GObject, btn), INDEX_KEY, @ptrFromInt(i + 1));
-        ui.connect(btn, "clicked", &onKindClicked, editor);
+        ui.connect(btn, "clicked", &onKindClicked, annotator);
         c.gtk_box_append(ui.cast(*c.GtkBox, kind_row), btn);
     }
     c.gtk_box_append(ui.cast(*c.GtkBox, box), kind_row);
@@ -57,23 +57,23 @@ pub fn create(editor: *AnnotEditor) *c.GtkWidget {
         const dot = c.gtk_drawing_area_new();
         c.gtk_widget_set_size_request(dot, 24, 24);
         c.g_object_set_data(ui.cast(*c.GObject, dot), INDEX_KEY, @ptrFromInt(i + 1));
-        c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, dot), &drawSwatch, editor, null);
+        c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, dot), &drawSwatch, annotator, null);
         const btn = c.gtk_button_new();
         c.gtk_button_set_child(ui.cast(*c.GtkButton, btn), dot);
         c.gtk_widget_add_css_class(btn, "flat");
         c.gtk_widget_add_css_class(btn, "circular");
         c.g_object_set_data(ui.cast(*c.GObject, btn), INDEX_KEY, @ptrFromInt(i + 1));
-        ui.connect(btn, "clicked", &onColorClicked, editor);
+        ui.connect(btn, "clicked", &onColorClicked, annotator);
         c.gtk_box_append(ui.cast(*c.GtkBox, swatches), btn);
     }
     c.gtk_box_append(ui.cast(*c.GtkBox, box), swatches);
     // Closed, the markup is done with: the next menu marks text anew
-    ui.connect(box, "unmap", &onUnmap, editor);
+    ui.connect(box, "unmap", &onUnmap, annotator);
     return box;
 }
 
 fn onUnmap(_: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
-    ui.cast(*AnnotEditor, data.?).endMenuMarkup();
+    ui.cast(*Annotator, data.?).endMenuMarkup();
 }
 
 fn indexOf(widget: anytype) usize {
@@ -81,14 +81,14 @@ fn indexOf(widget: anytype) usize {
 }
 
 /// Mark the text, and show the choices now made in the rows `btn` is in
-fn mark(btn: *c.GtkButton, editor: *AnnotEditor, kind: Document.Markup, rgb: [3]f32) void {
-    editor.markSelectionAs(kind, rgb);
+fn mark(btn: *c.GtkButton, annotator: *Annotator, kind: Document.Markup, rgb: [3]f32) void {
+    annotator.markSelectionAs(kind, rgb);
     const row = c.gtk_widget_get_parent(ui.cast(*c.GtkWidget, btn)) orelse return;
     const rows = c.gtk_widget_get_parent(row) orelse return;
     const kind_row = c.gtk_widget_get_first_child(rows) orelse return;
     var child = c.gtk_widget_get_first_child(kind_row);
     while (child) |k| : (child = c.gtk_widget_get_next_sibling(k)) {
-        c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, k), @intFromBool(indexOf(k) == @backingInt(editor.markup_kind)));
+        c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, k), @intFromBool(indexOf(k) == @backingInt(annotator.markup_kind)));
     }
     const swatches = c.gtk_widget_get_next_sibling(kind_row) orelse return;
     child = c.gtk_widget_get_first_child(swatches);
@@ -98,18 +98,18 @@ fn mark(btn: *c.GtkButton, editor: *AnnotEditor, kind: Document.Markup, rgb: [3]
 }
 
 fn onKindClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
-    const editor = ui.cast(*AnnotEditor, data.?);
+    const annotator = ui.cast(*Annotator, data.?);
     const kind: Document.Markup = @fromBackingInt(@intCast(indexOf(btn)));
-    mark(btn, editor, kind, editor.highlightColor());
+    mark(btn, annotator, kind, annotator.highlightColor());
 }
 
 fn onColorClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
-    const editor = ui.cast(*AnnotEditor, data.?);
-    mark(btn, editor, editor.markup_kind, colors[indexOf(btn)]);
+    const annotator = ui.cast(*Annotator, data.?);
+    mark(btn, annotator, annotator.markup_kind, colors[indexOf(btn)]);
 }
 
 fn drawSwatch(area: ?*c.GtkDrawingArea, cr: ?*c.cairo_t, w: c_int, h: c_int, data: ?*anyopaque) callconv(.c) void {
-    const editor = ui.cast(*AnnotEditor, data.?);
+    const annotator = ui.cast(*Annotator, data.?);
     const dot = ui.cast(*c.GtkWidget, area.?);
     const color = colors[indexOf(dot)];
     const cx = @as(f64, @floatFromInt(w)) / 2.0;
@@ -117,7 +117,7 @@ fn drawSwatch(area: ?*c.GtkDrawingArea, cr: ?*c.cairo_t, w: c_int, h: c_int, dat
     const r = @min(cx, cy);
     c.cairo_set_source_rgb(cr, color[0], color[1], color[2]);
     // The current colour is ringed, as in Papers
-    const current = std.meta.eql(color, editor.highlightColor());
+    const current = std.meta.eql(color, annotator.highlightColor());
     c.cairo_arc(cr, cx, cy, if (current) r - 5.0 else r - 1.0, 0, 2 * std.math.pi);
     c.cairo_fill(cr);
     if (current) {

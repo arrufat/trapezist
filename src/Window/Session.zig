@@ -157,14 +157,14 @@ pub fn setDirty(self: *Session, dirty: bool) void {
     self.dirty = dirty;
     w.updateWindowTitle();
     w.annot_bar.setDirty(dirty);
-    w.annots.updateUndoRedoState();
+    w.annotator.updateUndoRedoState();
 }
 
 /// Whether saving is possible: a PDF is open. Any text being typed or drawing is added
 /// first.
 fn prepareSave(self: *Session) ?*Document {
     const w = self.window();
-    w.annots.finishPending();
+    w.annotator.finishPending();
     const doc = w.doc orelse return null;
     if (!doc.isPdf()) {
         w.showToast("Saving is only supported for PDF documents");
@@ -266,8 +266,8 @@ pub fn onCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gbo
     const self: *Session = cast(*Session, userdata orelse return 0);
     if (self.force_close) return 0;
     const w = self.window();
-    w.annots.finishInlineText();
-    if (self.dirty or w.annots.ink.hasPoints()) {
+    w.annotator.finishInlineText();
+    if (self.dirty or w.annotator.ink.hasPoints()) {
         dialogs.promptUnsavedChanges(cast(*c.GtkWidget, w.window), Session, self, onUnsavedCloseChoice);
         return 1;
     }

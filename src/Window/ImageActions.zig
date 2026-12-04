@@ -104,7 +104,7 @@ fn dropPending(self: *ImageActions) void {
 /// Never from a press the page's own drags claimed (see `Window.onSelectDragBegin`).
 pub fn onDragPrepare(source: *c.GtkDragSource, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) ?*c.GdkContentProvider {
     const w: *Window = cast(*Window, userdata orelse return null);
-    if (w.annots.tool != .select) return null;
+    if (w.annotator.tool != .select) return null;
     const hit = w.imageAtViewport(x, y) orelse return null;
     const doc = w.doc orelse return null;
     const img = doc.extractImage(w.allocator, hit.page_index, hit.x_pt, hit.y_pt) catch return null;

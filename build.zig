@@ -134,7 +134,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "keymap-tests", .path = "src/keymap.zig" },
         .{ .name = "cache-tests", .path = "src/cache.zig" },
         .{ .name = "history-tests", .path = "src/Window/JumpHistory.zig" },
-        .{ .name = "annot-editor-tests", .path = "src/AnnotEditor.zig" },
+        .{ .name = "annotator-tests", .path = "src/Annotator.zig" },
         .{ .name = "dark-tests", .path = "src/dark.zig" },
     };
     for (unit_tests) |t| {
