@@ -71,6 +71,8 @@ fn loadStyle() void {
         \\.tpz-field-editor > text { background: none; color: inherit; padding: 0 2px; }
         \\.tpz-field-editor > menubutton > button { min-width: 0; min-height: 0; padding: 0 2px; margin: 0; border-radius: 0; background: none; box-shadow: none; color: inherit; opacity: 0.55; -gtk-icon-size: 14px; }
         \\.tpz-field-editor > menubutton > button:hover { opacity: 1; }
+        \\.tpz-signature { background-color: white; border-radius: 6px; padding: 4px; }
+        \\.tpz-signature-pad { background-color: white; border-radius: 12px; }
     );
     c.gtk_style_context_add_provider_for_display(display, ui.cast(*c.GtkStyleProvider, css), c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     c.g_object_unref(css);

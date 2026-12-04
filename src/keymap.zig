@@ -151,6 +151,8 @@ pub const Action = enum {
     cut_annot,
     change_image,
     add_note,
+    /// The visual signatures, to draw, import and delete
+    manage_signatures,
     reply_annot,
     edit_annot,
     delete_annot,

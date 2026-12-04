@@ -1895,6 +1895,18 @@ pub fn addImageStamp(self: *Document, page_index: usize, path: [:0]const u8, x_p
     });
 }
 
+/// Put signature picture `path` on `page_index` as addImageStamp does, named "Signature"
+pub fn addSignature(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32) !i32 {
+    if (!(max_w > 0 and max_h > 0)) return error.AnnotFailed;
+    return self.addAnnot(page_index, .{
+        .type = mc.TPZ_ANNOT_STAMP,
+        .step = "Add Signature",
+        .rect = .{ .x0 = x_pt, .y0 = y_pt, .x1 = x_pt + max_w, .y1 = y_pt + max_h },
+        .image_path = path.ptr,
+        .contents = "Signature",
+    });
+}
+
 /// Show the image in file `path` in Stamp annotation `obj_num` of `page_index`, in place
 /// of its own, as wide as before and as tall as the new image's proportions make it
 pub fn setStampImage(self: *Document, page_index: usize, obj_num: i32, path: [:0]const u8) !void {
@@ -4102,4 +4114,32 @@ test "compress writes a copy of the file and leaves the open document alone" {
     defer copy.deinit();
     try std.testing.expectEqual(@as(usize, 2), copy.pageCount());
     try std.testing.expectEqual(@as(usize, 1), copy.getPageAnnots(0).len);
+}
+
+test "a signature is put on a page as a stamp named Signature" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const pdf_path = "/tmp/trapezist_signature_test.pdf";
+    const img_path = "/tmp/trapezist_signature_test.ppm";
+    try writeBlankPdf(io, pdf_path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, pdf_path) catch {};
+    // 300 x 100 pixels of black
+    var ppm: std.ArrayList(u8) = .empty;
+    defer ppm.deinit(alloc);
+    try ppm.appendSlice(alloc, "P6\n300 100\n255\n");
+    for (0..300 * 100) |_| try ppm.appendSlice(alloc, &.{ 0, 0, 0 });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = img_path, .data = ppm.items });
+    defer std.Io.Dir.deleteFileAbsolute(io, img_path) catch {};
+
+    const doc = try Document.open(alloc, io, pdf_path, null, &err_buf);
+    defer doc.deinit();
+    const obj = try doc.addSignature(0, img_path, 72, 72, 150, 100);
+    const a = doc.getPageAnnots(0)[0];
+    try std.testing.expectEqual(obj, a.obj_num);
+    try std.testing.expectEqual(AnnotType.stamp, a.annot_type);
+    try std.testing.expectEqualStrings("Signature", a.contents.?);
+    try std.testing.expectApproxEqAbs(@as(f32, 150), a.rect.x1 - a.rect.x0, 1.0);
+    try std.testing.expectApproxEqAbs(@as(f32, 50), a.rect.y1 - a.rect.y0, 1.0);
 }

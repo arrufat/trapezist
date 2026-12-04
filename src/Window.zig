@@ -28,6 +28,7 @@ const Canvas = @import("Canvas.zig");
 const dialogs = @import("dialogs.zig");
 const properties = @import("properties.zig");
 const settings = @import("settings.zig");
+const signatures = @import("signatures.zig");
 const decorations = @import("decorations.zig");
 const BookFont = @import("Window/BookFont.zig");
 const menus = @import("menus.zig");
@@ -1215,6 +1216,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .redact_selection => self.annotator.redactSelection(),
         .edit_annot => if (self.context_annot) |ref| self.annotator.editAnnot(ref),
         .add_note => if (self.context_point) |p| self.annotator.addNote(p.page, p.at),
+        .manage_signatures => signatures.showManager(self.allocator, cast(*c.GtkWidget, self.window)),
         .reply_annot => if (self.context_annot) |ref| self.annotator.showComments(ref, false, true),
         .change_image => if (self.context_annot) |ref| self.annotator.changeImage(ref),
         .delete_annot => {
@@ -1869,6 +1871,7 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
         .has_external_link = self.context_link_uri != null,
         .annot = annot_kind,
         .can_add_note = self.context_point != null,
+        .signature_picker = if (self.context_point != null) Annotator.SignaturePicker.create(self.allocator, &self.annotator) else null,
         .has_image = self.images.context != null,
         .can_paste = pdf and self.annotator.canPaste(),
         .can_go_back = self.history.canGoBack(),

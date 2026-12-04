@@ -31,6 +31,7 @@ const win_actions = [_]WinAction{
     .{ .name = "paste", .action = .paste },
     .{ .name = "change-image", .action = .change_image },
     .{ .name = "add-note", .action = .add_note },
+    .{ .name = "manage-signatures", .action = .manage_signatures },
     .{ .name = "reply-annot", .action = .reply_annot },
     .{ .name = "open-context-link", .action = .open_context_link },
     .{ .name = "copy-context-link", .action = .copy_context_link },
@@ -101,13 +102,16 @@ fn accelFor(action: [*:0]const u8) ?[*:0]const u8 {
 pub fn appendSection(root: *c.GMenu, entries: []const Entry) void {
     const sec = c.g_menu_new().?;
     defer c.g_object_unref(sec);
-    for (entries) |e| {
-        const item = c.g_menu_item_new(e[0], e[1]);
-        defer c.g_object_unref(item);
-        if (accelFor(e[1])) |accel| c.g_menu_item_set_attribute_value(item, "accel", c.g_variant_new_string(accel));
-        c.g_menu_append_item(sec, item);
-    }
+    for (entries) |e| appendItem(sec, e);
     c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, sec));
+}
+
+/// Item `e`, with the shortcut of its action
+fn appendItem(menu: *c.GMenu, e: Entry) void {
+    const item = c.g_menu_item_new(e[0], e[1]);
+    defer c.g_object_unref(item);
+    if (accelFor(e[1])) |accel| c.g_menu_item_set_attribute_value(item, "accel", c.g_variant_new_string(accel));
+    c.g_menu_append_item(menu, item);
 }
 
 /// Adds the `win.*` actions to `window`, each calling `onAction(target, action)`, and
@@ -290,8 +294,10 @@ pub const ContextMenu = struct {
     has_external_link: bool,
     /// The kind of annotation under the pointer, if any
     annot: ?Document.AnnotType.Kind = null,
-    /// A note can be put where the menu was opened
+    /// A note, or a signature, can be put where the menu was opened
     can_add_note: bool = false,
+    /// The saved signatures to pick from, if any
+    signature_picker: ?*c.GtkWidget = null,
     has_image: bool,
     /// An annotation is on the clipboard
     can_paste: bool,
@@ -316,14 +322,20 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
         .{ "_Save Image As…", "win.save-image" },
     });
     if (m.annot) |kind| appendAnnotSection(root, kind);
-    const paste: Entry = .{ "_Paste", "win.paste" };
-    const add_note: Entry = .{ "Add _Note", "win.add-note" };
-    if (m.can_paste and m.can_add_note) {
-        appendSection(root, &.{ paste, add_note });
-    } else if (m.can_paste) {
-        appendSection(root, &.{paste});
-    } else if (m.can_add_note) {
-        appendSection(root, &.{add_note});
+    if (m.can_paste or m.can_add_note) {
+        const section = c.g_menu_new().?;
+        defer c.g_object_unref(section);
+        if (m.can_paste) appendItem(section, .{ "_Paste", "win.paste" });
+        if (m.can_add_note) {
+            appendItem(section, .{ "Add _Note", "win.add-note" });
+            // The signatures, then the way to make them, as Papers has
+            const sigs = c.g_menu_new().?;
+            defer c.g_object_unref(sigs);
+            if (m.signature_picker != null) appendCustomSection(sigs, SIGNATURES_ID);
+            appendSection(sigs, &.{.{ "_Manage Signatures…", "win.manage-signatures" }});
+            c.g_menu_append_submenu(section, "Add _Signature", ui.cast(*c.GMenuModel, sigs));
+        }
+        c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, section));
     }
     if (m.has_external_link) appendSection(root, &.{
         .{ "Open _Link", "win.open-context-link" },
@@ -336,15 +348,19 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
         .{ "_Forward", "win.history-forward" },
     });
     const menu = popupMenuAt(canvas, root, x, y);
-    if (m.markup_picker) |picker| {
-        if (c.gtk_popover_menu_add_child(menu, picker, MARKUP_ID) == 0) {
+    for ([_]struct { ?*c.GtkWidget, [*:0]const u8 }{
+        .{ m.markup_picker, MARKUP_ID },
+        .{ m.signature_picker, SIGNATURES_ID },
+    }) |custom| if (custom[0]) |widget| {
+        if (c.gtk_popover_menu_add_child(menu, widget, custom[1]) == 0) {
             // Not taken: it was never shown, so drop it
-            c.g_object_unref(c.g_object_ref_sink(picker));
+            c.g_object_unref(c.g_object_ref_sink(widget));
         }
-    }
+    };
 }
 
 const MARKUP_ID = "markup";
+const SIGNATURES_ID = "signatures";
 
 /// A section holding only the custom child `id`, added with gtk_popover_menu_add_child
 fn appendCustomSection(root: *c.GMenu, id: [*:0]const u8) void {

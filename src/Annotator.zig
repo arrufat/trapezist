@@ -23,6 +23,7 @@ const InlineText = @import("Annotator/InlineText.zig");
 const FieldEditor = @import("Annotator/FieldEditor.zig");
 const Comments = @import("Annotator/Comments.zig");
 pub const MarkupPicker = @import("Annotator/MarkupPicker.zig");
+pub const SignaturePicker = @import("Annotator/SignaturePicker.zig");
 const Canvas = @import("Canvas.zig");
 const dark = @import("dark.zig");
 const dialogs = @import("dialogs.zig");
@@ -729,6 +730,24 @@ fn onImageChosen(self: *Annotator, path: [:0]const u8) void {
         return w.showDocError("Failed to add the image");
     };
     self.keepAdded(.{ .page_index = target.page, .obj_num = obj });
+    _ = c.gtk_widget_grab_focus(w.canvas);
+}
+
+/// Put signature picture `path` where the page's menu was opened, at most a third of the
+/// page wide, then select it to move and resize
+pub fn addSignatureAtContext(self: *Annotator, path: [:0]const u8) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    const p = w.context_point orelse return;
+    if (p.page >= w.layout.page_sizes_pt.len) return;
+    const size = w.layout.page_sizes_pt[p.page];
+    const obj = doc.addSignature(p.page, path, p.at.x, p.at.y, size.width / 3.0, size.height / 6.0) catch {
+        return w.showDocError("Failed to add the signature");
+    };
+    self.keepAdded(.{ .page_index = p.page, .obj_num = obj });
+    var label_buf: [16]u8 = undefined;
+    var buf: [96]u8 = undefined;
+    w.showToast(std.fmt.bufPrint(&buf, "Signature added to page {s}", .{ui.pageLabel(doc, p.page, &label_buf)}) catch "Signature added");
     _ = c.gtk_widget_grab_focus(w.canvas);
 }
 
