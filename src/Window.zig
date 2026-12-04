@@ -317,6 +317,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     };
     self.find.connect();
     self.bookmarks.connect();
+    self.sidebar.layers.on_change = &onLayersChanged;
+    self.sidebar.layers.userdata = self;
     self.syncLayoutToggles();
     self.layout.fit_width_padding = 0;
 
@@ -1086,6 +1088,10 @@ pub fn leaveOrganize(self: *Window, page: ?usize) void {
 
 fn onOrganizeDone(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Window, userdata orelse return).leaveOrganize(null);
+}
+
+fn onLayersChanged(userdata: ?*anyopaque) void {
+    cast(*Window, userdata orelse return).invalidateAndRerenderAll();
 }
 
 /// After a change that may touch any page, as undoing an edit MuPDF can't place

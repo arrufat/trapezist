@@ -16,6 +16,7 @@ const ui = @import("ui.zig");
 const draw = @import("draw.zig");
 const Canvas = @import("Canvas.zig");
 const PageLabels = @import("PageLabels.zig");
+const Layers = @import("Sidebar/Layers.zig");
 const cast = ui.cast;
 const connect = ui.connect;
 const Sidebar = @This();
@@ -92,6 +93,8 @@ outline_stack: *c.GtkStack,
 outline_list: *c.GtkListBox,
 annot_stack: *c.GtkStack,
 annot_list: *c.GtkListBox,
+/// A PDF's layers, in a tab of their own
+layers: Layers,
 thumb_canvas: *c.GtkWidget,
 thumb_labels: PageLabels,
 
@@ -269,6 +272,9 @@ pub fn create(
         "Highlights, text notes, and drawings will appear here.",
     );
 
+    // --- Tab 4: Layers, for documents that have them ---
+    const layers: Layers = .create(allocator, stack);
+
     // Search results: a list view, as there can be thousands
     const results_model = c.gtk_string_list_new(null).?;
     const results_selection = c.gtk_single_selection_new(cast(*c.GListModel, results_model)).?;
@@ -305,6 +311,7 @@ pub fn create(
         .outline_list = outline_tab.list,
         .annot_stack = annot_tab.stack,
         .annot_list = annot_tab.list,
+        .layers = layers,
         .thumb_canvas = thumb_canvas,
         .thumb_labels = .init(allocator, thumb_canvas),
         .on_jump = on_jump,
@@ -352,6 +359,7 @@ pub fn create(
 pub fn deinit(self: *Sidebar) void {
     if (self.outline_scroll != 0) _ = c.g_source_remove(self.outline_scroll);
     self.thumb_labels.deinit();
+    self.layers.deinit();
     self.outline_targets.deinit(self.allocator);
     self.annot_targets.deinit(self.allocator);
     self.thumb_layout.deinit();
@@ -374,6 +382,7 @@ pub fn clear(self: *Sidebar, update_ui: bool) void {
         c.gtk_stack_set_visible_child_name(self.outline_stack, "empty");
         c.gtk_list_box_remove_all(self.annot_list);
         c.gtk_stack_set_visible_child_name(self.annot_stack, "empty");
+        self.layers.load(null);
     }
 }
 
@@ -392,6 +401,7 @@ pub fn loadDocument(self: *Sidebar, doc: *Document, renderer: *Renderer, surface
     Canvas.setVirtualSize(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
     Canvas.setScroll(self.thumb_canvas, 0.0, 0.0);
 
+    self.layers.load(doc);
     c.gtk_stack_set_visible_child_name(self.stack, if (self.showOutline(doc)) "outline" else "pages");
 
     // Annotations list is built lazily, when its tab is first shown

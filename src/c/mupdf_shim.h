@@ -134,6 +134,23 @@ typedef struct TpzOutlineItem {
 /* Emits each TpzOutlineItem, depth first; 0 on success */
 int tpz_doc_load_outline(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user);
 
+/* An entry of a PDF's layer list, as its optional content configuration shows it */
+typedef struct TpzLayer {
+    const char *text;
+    int depth;      /* 0 = top level */
+    int kind;       /* TPZ_LAYER_LABEL, TPZ_LAYER_CHECKBOX or TPZ_LAYER_RADIO */
+    int shown;      /* Its layer is drawn */
+    int locked;     /* It can't be turned on or off */
+} TpzLayer;
+
+enum { TPZ_LAYER_LABEL = 0, TPZ_LAYER_CHECKBOX = 1, TPZ_LAYER_RADIO = 2 };
+
+/* Emits each TpzLayer of a PDF, none for other documents; 0 on success */
+int tpz_doc_layers(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user);
+/* Show layer entry `index` or hide it, as a click on it does (picking a radio hides the
+ * others in its group). Only how the pages are drawn changes, not the PDF. */
+int tpz_doc_toggle_layer(TpzContext *ctx, TpzDoc *doc, int index);
+
 /* Make a PDF's outline `items`, depth first, as one undo step. An item with an `obj_num`
  * from the outline keeps what else it holds (its action, color, style); one without is
  * new, going to `page` at `y_pt`. None leaves the PDF without an outline. */

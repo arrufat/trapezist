@@ -960,6 +960,63 @@ pub fn getOutline(self: *Document) []const OutlineItem {
     return self.outline.?;
 }
 
+/// An entry of a PDF's layer list: a heading, or a layer turned on or off alone or, as a
+/// radio, one of a group
+pub const Layer = struct {
+    text: [:0]u8,
+    depth: u32,
+    kind: Kind,
+    shown: bool,
+    /// It can't be turned on or off
+    locked: bool,
+
+    pub const Kind = enum { label, checkbox, radio };
+};
+
+fn layer(allocator: Allocator, raw: *const mc.TpzLayer) Allocator.Error!?Layer {
+    return .{
+        .text = try allocator.dupeSentinel(u8, std.mem.span(raw.text), 0),
+        .depth = @intCast(@max(0, raw.depth)),
+        .kind = switch (raw.kind) {
+            mc.TPZ_LAYER_CHECKBOX => .checkbox,
+            mc.TPZ_LAYER_RADIO => .radio,
+            else => .label,
+        },
+        .shown = raw.shown != 0,
+        .locked = raw.locked != 0,
+    };
+}
+
+/// The PDF's layer list, none for other documents; free it with `freeLayers`
+pub fn layers(self: *Document, allocator: Allocator) ![]Layer {
+    var items: std.ArrayList(Layer) = .empty;
+    var gather: Gather(mc.TpzLayer, Layer, layer) = .{ .allocator = allocator, .list = &items };
+    const rc = mc.tpz_doc_layers(self.root_ctx, self.doc, @TypeOf(gather).emit, &gather);
+    const owned = items.toOwnedSlice(allocator) catch |err| {
+        for (items.items) |it| allocator.free(it.text);
+        items.deinit(allocator);
+        return err;
+    };
+    if (rc != 0) {
+        freeLayers(allocator, owned);
+        allocator.free(owned);
+        return error.LayersFailed;
+    }
+    return owned;
+}
+
+pub fn freeLayers(allocator: Allocator, items: []const Layer) void {
+    for (items) |it| allocator.free(it.text);
+    allocator.free(items);
+}
+
+/// Show layer entry `index` or hide it, as a click on its check box does; only the
+/// drawing of the pages changes, which are to be rendered again
+pub fn toggleLayer(self: *Document, index: usize) !void {
+    if (mc.tpz_doc_toggle_layer(self.root_ctx, self.doc, @intCast(index)) != 0) return error.LayerFailed;
+    self.invalidateAllPages();
+}
+
 fn pageLink(allocator: Allocator, raw: *const mc.TpzLink) Allocator.Error!?PageLink {
     return .{
         .rect = as(SelectionRect, raw.rect),
@@ -4736,4 +4793,46 @@ test "a book is laid out without its own stylesheets when asked" {
     const plain = try openWithLayout(allocator, io, path, null, .{ .em = 11, .document_css = false }, &err_buf);
     defer plain.deinit();
     try std.testing.expect(plain.pageCount() * 3 < styled.pageCount());
+}
+
+test "a PDF's layers are listed, and hiding one leaves its text out" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = undefined;
+    const path = "/tmp/trapezist_layers_test.pdf";
+    const content = "/OC /oc1 BDC BT /F1 24 Tf 72 700 Td (Shown) Tj ET EMC /OC /oc2 BDC BT /F1 24 Tf 72 600 Td (Hidden) Tj ET EMC";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R 6 0 R] /D << /Order [(Notes) [5 0 R 6 0 R]] /OFF [6 0 R] >> >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> /Properties << /oc1 5 0 R /oc2 6 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /OCG /Name (Text) >>",
+        "<< /Type /OCG /Name (Answers) >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const before = try doc.layers(alloc);
+    defer freeLayers(alloc, before);
+    try std.testing.expectEqual(3, before.len);
+    try std.testing.expectEqualStrings("Notes", before[0].text);
+    try std.testing.expectEqual(Layer.Kind.label, before[0].kind);
+    try std.testing.expectEqualStrings("Answers", before[2].text);
+    try std.testing.expectEqual(Layer.Kind.checkbox, before[2].kind);
+    // Under their heading
+    try std.testing.expect(before[1].depth > before[0].depth and before[2].depth == before[1].depth);
+    try std.testing.expect(before[1].shown and !before[2].shown);
+    try std.testing.expect(doc.textAt(0, 90, 85));
+    try std.testing.expect(!doc.textAt(0, 90, 185));
+
+    try doc.toggleLayer(1);
+    try doc.toggleLayer(2);
+    const after = try doc.layers(alloc);
+    defer freeLayers(alloc, after);
+    try std.testing.expect(!after[1].shown and after[2].shown);
+    try std.testing.expect(!doc.textAt(0, 90, 85));
+    try std.testing.expect(doc.textAt(0, 90, 185));
+    // Seen otherwise, the PDF itself is as it was
+    try std.testing.expect(!doc.hasUnsavedChanges());
 }

@@ -580,6 +580,38 @@ int tpz_doc_load_outline(TpzContext *ctx, TpzDoc *doc, TpzEmit emit_item, void *
     return run(ctx, doc, do_outline, &out, NULL, 0);
 }
 
+static void do_layers(fz_context *fz, TpzDoc *doc, void *args) {
+    const Emitter *out = args;
+    pdf_document *pdf = pdf_specifics(fz, doc->doc);
+    if (!pdf) return;
+    int n = pdf_count_layer_config_ui(fz, pdf);
+    for (int i = 0; i < n; i++) {
+        pdf_layer_config_ui info = { 0 };
+        pdf_layer_config_ui_info(fz, pdf, i, &info);
+        TpzLayer item = {
+            .text = info.text ? info.text : "",
+            .depth = info.depth,
+            .kind = (int)info.type,
+            .shown = info.selected,
+            .locked = info.locked,
+        };
+        emit(fz, out, &item);
+    }
+}
+
+int tpz_doc_layers(TpzContext *ctx, TpzDoc *doc, TpzEmit emit_item, void *user) {
+    Emitter out = { emit_item, user };
+    return run(ctx, doc, do_layers, &out, NULL, 0);
+}
+
+static void do_toggle_layer(fz_context *fz, TpzDoc *doc, void *args) {
+    pdf_toggle_layer_config_ui(fz, need_pdf(fz, doc), *(int *)args);
+}
+
+int tpz_doc_toggle_layer(TpzContext *ctx, TpzDoc *doc, int index) {
+    return run(ctx, doc, do_toggle_layer, &index, NULL, 0);
+}
+
 static void do_page_links(fz_context *fz, TpzDoc *doc, void *args) {
     PageArgs *a = args;
     fz_page *page = fz_load_page(fz, doc->doc, a->page);

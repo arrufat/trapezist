@@ -7,6 +7,7 @@
     <file preprocess="xml-stripblanks" alias="redact-symbolic.svg">icons/scalable/actions/redact-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="sticky-note-symbolic.svg">icons/scalable/actions/sticky-note-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="insert-caret-symbolic.svg">icons/scalable/actions/insert-caret-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="layers-symbolic.svg">icons/scalable/actions/layers-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="shapes-symbolic.svg">icons/scalable/actions/shapes-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="shape-arrow-symbolic.svg">icons/scalable/actions/shape-arrow-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="shape-rectangle-symbolic.svg">icons/scalable/actions/shape-rectangle-symbolic.svg</file>
