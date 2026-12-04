@@ -119,7 +119,7 @@ fn fontNameBuf(family: usize) [16]u8 {
 
 /// What the pointer is over: something a click acts on (a link or annotation with the Select
 /// tool, text to edit with the Text tool), or an annotation that drags to move
-const Hover = enum { none, clickable, movable };
+const Hover = enum { none, clickable, movable, text };
 
 /// What a drag on a selected annotation does
 const TransformKind = enum { move, resize, rotate };
@@ -969,6 +969,13 @@ pub const ViewerWindow = struct {
         self.relayout(0.0, self.layout.pageTopScrollY(cur_page));
     }
 
+    /// Whether a drag from this viewport point would select text
+    fn textAtViewport(self: *ViewerWindow, vx: f64, vy: f64) bool {
+        const doc = self.doc orelse return false;
+        const hit = self.hitTestViewport(vx, vy) orelse return false;
+        return doc.textAt(hit.page_index, hit.x_pt, hit.y_pt);
+    }
+
     fn linkAtViewport(self: *ViewerWindow, vx: f64, vy: f64) ?PageLink {
         const doc = self.doc orelse return null;
         if (self.layout.pageCount() == 0) return null;
@@ -1185,6 +1192,7 @@ pub const ViewerWindow = struct {
             .select => switch (self.hover) {
                 .clickable => "pointer",
                 .movable => "all-resize",
+                .text => "text",
                 .none => null,
             },
             .freetext => if (self.hover == .clickable) "pointer" else "text",
@@ -2813,7 +2821,7 @@ pub const ViewerWindow = struct {
         const hover: Hover = switch (self.annot_tool) {
             .select => if (self.annotAtViewport(x, y, false)) |hit|
                 (if (hit.annot.isMovable()) .movable else .clickable)
-            else if (self.linkAtViewport(x, y) != null) .clickable else .none,
+            else if (self.linkAtViewport(x, y) != null) .clickable else if (self.textAtViewport(x, y)) .text else .none,
             .freetext => if (self.freeTextAtViewport(x, y) != null) .clickable else .none,
             else => .none,
         };

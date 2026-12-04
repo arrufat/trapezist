@@ -296,3 +296,20 @@ test "whole words, regexps and accents" {
     try std.testing.expect(!doc.searchNeedleValid("al(", .{ .regex = true }));
     try std.testing.expect(doc.searchNeedleValid("al(", .{}));
 }
+
+test "textAt finds lines of text, not blank page" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_text_at_test.pdf";
+    try writeTextPdf(io, path, &.{"alpha beta"});
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    // The line's baseline is 700pt up a 792pt page: 92pt from the top, in 14pt type
+    try std.testing.expect(doc.textAt(0, 100, 88));
+    try std.testing.expect(!doc.textAt(0, 100, 400));
+    try std.testing.expect(!doc.textAt(0, 400, 88));
+}

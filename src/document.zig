@@ -587,6 +587,11 @@ pub const Document = struct {
         }
     }
 
+    /// Whether (x_pt, y_pt) on `page_index` lies on a line of text, which a drag would select
+    pub fn textAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) bool {
+        return mc.tpz_doc_text_at(self.root_ctx, self.doc, @intCast(page_index), x_pt, y_pt) != 0;
+    }
+
     /// Compute highlight rectangles for a text selection on `page_index` (in PDF points).
     /// Caller owns the returned slice and must free it with `allocator.free`.
     pub fn highlightSelection(

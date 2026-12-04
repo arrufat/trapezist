@@ -189,6 +189,8 @@ int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options);
 void tpz_search_hits_free(TpzSearchHitList *list);
 
 /* Text selection & extraction (PDF points; caches stext page for fast dragging) */
+/* 1 if (x, y) lies on a line of text of the page */
+int tpz_doc_text_at(TpzContext *ctx, TpzDoc *doc, int page_num, float x, float y);
 int tpz_doc_highlight_selection(
     TpzContext *ctx,
     TpzDoc *doc,

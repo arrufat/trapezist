@@ -1024,6 +1024,31 @@ static fz_stext_page *ensure_stext_page_locked(TpzContext *ctx, TpzDoc *doc, int
     return stext;
 }
 
+static int line_at(fz_stext_block *block, fz_point p) {
+    for (; block; block = block->next) {
+        if (block->type == FZ_STEXT_BLOCK_STRUCT) {
+            if (block->u.s.down && line_at(block->u.s.down->first_block, p)) return 1;
+            continue;
+        }
+        if (block->type != FZ_STEXT_BLOCK_TEXT || !fz_is_point_inside_rect(p, block->bbox)) continue;
+        for (fz_stext_line *line = block->u.t.first_line; line; line = line->next) {
+            if (fz_is_point_inside_rect(p, line->bbox)) return 1;
+        }
+    }
+    return 0;
+}
+
+int tpz_doc_text_at(TpzContext *ctx, TpzDoc *doc, int page_num, float x, float y) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
+    if (page_num < 0 || page_num >= doc->page_count) return 0;
+    int found = 0;
+    pthread_mutex_lock(&doc->doc_mutex);
+    fz_stext_page *stext = ensure_stext_page_locked(ctx, doc, page_num);
+    if (stext) found = line_at(stext->first_block, fz_make_point(x, y));
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return found;
+}
+
 int tpz_doc_highlight_selection(
     TpzContext *ctx,
     TpzDoc *doc,
