@@ -222,6 +222,8 @@ typedef enum TpzAnnotType {
     TPZ_ANNOT_STRIKE_OUT = 7,
     TPZ_ANNOT_SQUIGGLY = 8,
     TPZ_ANNOT_STAMP = 9,
+    /* A sticky note: PDF's Text annotation */
+    TPZ_ANNOT_NOTE = 10,
 } TpzAnnotType;
 
 typedef enum TpzWidgetType {
@@ -320,6 +322,26 @@ int tpz_doc_add_image_stamp(
 /* Show the image in file `path` in Stamp annotation `obj_num` of page `page_num`, in
  * place of its own: as wide as before, from the same top-left corner, as tall as the
  * new image's proportions make it. Its contents name the file. */
+/* Put a note (a Text annotation, shown as an icon) on `page_num` in `rgb`, its icon's
+ * top-left corner at (x, y) as far as it fits, holding `text`; *out_obj_num is its object
+ * number; 0 on success */
+int tpz_doc_add_note(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    float x,
+    float y,
+    const float rgb[3],
+    const char *text,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+);
+
+/* Set the text of annotation `obj_num`, as one undo step, or with `merge` as part of the
+ * last one; 0 on success */
+int tpz_doc_set_annot_contents(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, const char *text, int merge, char *err_buf, size_t err_len);
+
 int tpz_doc_set_stamp_image(
     TpzContext *ctx,
     TpzDoc *doc,

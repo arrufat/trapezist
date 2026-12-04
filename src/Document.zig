@@ -308,6 +308,8 @@ pub const AnnotType = enum {
     redact,
     /// A picture, or a rubber stamp
     stamp,
+    /// A sticky note: an icon holding text
+    note,
 };
 
 pub const WidgetType = enum {
@@ -345,7 +347,10 @@ pub const PageAnnot = struct {
 
     /// FreeText, Ink and Stamp annotations can be dragged to a new position in Select mode.
     pub fn isMovable(self: PageAnnot) bool {
-        return self.annot_type == .free_text or self.annot_type == .ink or self.annot_type == .stamp;
+        return switch (self.annot_type) {
+            .free_text, .ink, .stamp, .note => true,
+            else => false,
+        };
     }
 };
 
@@ -1457,6 +1462,7 @@ fn pageAnnot(allocator: Allocator, raw: *const mc.TpzAnnotInfo) Allocator.Error!
             mc.TPZ_ANNOT_WIDGET => .widget,
             mc.TPZ_ANNOT_REDACT => .redact,
             mc.TPZ_ANNOT_STAMP => .stamp,
+            mc.TPZ_ANNOT_NOTE => .note,
             else => .other,
         },
         .widget_type = switch (raw.widget_type) {
@@ -1515,6 +1521,22 @@ pub fn addImageStamp(self: *Document, page_index: usize, path: [:0]const u8, x_p
 /// of its own, as wide as before and as tall as the new image's proportions make it
 pub fn setStampImage(self: *Document, page_index: usize, obj_num: i32, path: [:0]const u8, err_buf: []u8) !void {
     if (mc.tpz_doc_set_stamp_image(self.root_ctx, self.doc, @intCast(page_index), obj_num, path.ptr, errBufPtr(err_buf), err_buf.len) != 0) return error.AnnotFailed;
+    self.edited(page_index);
+}
+
+/// Put a note holding `text` on `page_index` in `rgb`, its icon's top-left corner at
+/// (x_pt, y_pt) as far as it fits. Returns the annotation.
+pub fn addNote(self: *Document, page_index: usize, x_pt: f32, y_pt: f32, rgb: [3]f32, text: [:0]const u8, err_buf: []u8) !i32 {
+    var obj: c_int = 0;
+    if (mc.tpz_doc_add_note(self.root_ctx, self.doc, @intCast(page_index), x_pt, y_pt, &rgb, text.ptr, &obj, errBufPtr(err_buf), err_buf.len) != 0) return error.AnnotFailed;
+    self.edited(page_index);
+    return obj;
+}
+
+/// Give annotation `obj_num` of `page_index` the text `text`, as an undo step of its own,
+/// or with `merge` as part of the last one
+pub fn setAnnotContents(self: *Document, page_index: usize, obj_num: i32, text: [:0]const u8, merge: bool, err_buf: []u8) !void {
+    if (mc.tpz_doc_set_annot_contents(self.root_ctx, self.doc, @intCast(page_index), obj_num, text.ptr, @intFromBool(merge), errBufPtr(err_buf), err_buf.len) != 0) return error.AnnotFailed;
     self.edited(page_index);
 }
 
@@ -3135,6 +3157,36 @@ test "a highlight is listed with the text it marks, its colour and its kind" {
     try std.testing.expectEqual(@as(usize, 2), signed.len);
     try std.testing.expectEqualStrings("Ada Lovelace", signed[1].author.?);
     try std.testing.expectEqualStrings("Public", signed[1].marked_text.?);
+}
+
+test "a note is put on a page, kept on it, and given new text" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_note_test.pdf";
+    try writeBlankPdf(io, path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    // At the right edge, its icon moves left to stay on the page
+    const size = doc.page_sizes[0];
+    const obj = try doc.addNote(0, size.width, 100, .{ 0.96, 0.83, 0.18 }, "First", &err_buf);
+    var a = doc.getPageAnnots(0)[0];
+    try std.testing.expectEqual(obj, a.obj_num);
+    try std.testing.expectEqual(AnnotType.note, a.annot_type);
+    try std.testing.expect(a.isMovable());
+    try std.testing.expectEqualStrings("First", a.contents.?);
+    try std.testing.expect(a.rect.x1 <= size.width + 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 100), a.rect.y0, 0.5);
+
+    try doc.setAnnotContents(0, obj, "Second\nline", false, &err_buf);
+    a = doc.getPageAnnots(0)[0];
+    try std.testing.expectEqualStrings("Second\nline", a.contents.?);
+    try std.testing.expect(doc.canUndo());
+    _ = try doc.undo(&err_buf);
+    try std.testing.expectEqualStrings("First", doc.getPageAnnots(0)[0].contents.?);
 }
 
 test "an image is put on a page as a stamp, scaled down to fit and kept on the page" {

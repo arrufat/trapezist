@@ -56,6 +56,7 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "copy-annot", .copy_annot },
     .{ "cut-annot", .cut_annot },
     .{ "change-image", .change_image },
+    .{ "add-note", .add_note },
     .{ "paste", .paste },
     .{ "zoom-in", .zoom_in },
     .{ "zoom-out", .zoom_out },
@@ -170,6 +171,8 @@ press_x: f64 = 0.0,
 press_y: f64 = 0.0,
 context_link_uri: ?[:0]u8 = null,
 context_annot: ?Document.AnnotRef = null,
+/// Where on a page the context menu was opened, for a note put there
+context_point: ?struct { page: usize, at: PointPt } = null,
 /// The page whose thumbnail the sidebar's menu was opened on
 context_page: usize = 0,
 /// The open Properties dialog, closed with the document it shows (a weak pointer)
@@ -1145,7 +1148,7 @@ pub fn updateCanvasCursor(self: *Window) void {
         .freetext => if (self.hover == .clickable) "pointer" else "text",
         .edit_text => if (self.hover == .text) "text" else null,
         .highlight => "text",
-        .ink, .image => "crosshair",
+        .ink, .image, .note => "crosshair",
         // Text is marked as it is selected, anything else with a box
         .redact => if (self.hover == .text) "text" else "crosshair",
     };
@@ -1408,7 +1411,8 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .quit => c.gtk_window_close(cast(*c.GtkWindow, self.window)),
         .highlight_selection => self.annots.highlightSelection(),
         .redact_selection => self.annots.redactSelection(),
-        .edit_annot => if (self.context_annot) |ref| self.annots.editFreeText(ref),
+        .edit_annot => if (self.context_annot) |ref| self.annots.editAnnot(ref),
+        .add_note => if (self.context_point) |p| self.annots.addNote(p.page, p.at),
         .change_image => if (self.context_annot) |ref| self.annots.changeImage(ref),
         .delete_annot => {
             const ref = self.context_annot orelse return;
@@ -2029,7 +2033,11 @@ fn onSidebarAnnotContext(
     self.pointer_x = self.layout.viewport_width * 0.5;
     self.pointer_y = 140.0;
     self.jumpToLocation(page_index, y_pt, false);
-    menus.showAnnotListContextMenu(list_widget, anchor_parent, x, y, is_freetext);
+    var annot_type: Document.AnnotType = if (is_freetext) .free_text else .other;
+    if (self.doc) |doc| for (doc.getPageAnnots(page_index)) |a| {
+        if (a.obj_num == obj_num) annot_type = a.annot_type;
+    };
+    menus.showAnnotListContextMenu(list_widget, anchor_parent, x, y, annot_type);
 }
 
 fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -2099,13 +2107,16 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
     };
 
     self.context_annot = null;
-    var annot_is_freetext = false;
-    var annot_is_image = false;
+    var annot_type: ?Document.AnnotType = null;
     if (self.annots.annotAtViewport(x, y, false)) |hit| {
         self.context_annot = .{ .page_index = hit.page_index, .obj_num = hit.annot.obj_num };
-        annot_is_freetext = hit.annot.annot_type == .free_text;
-        annot_is_image = hit.annot.annot_type == .stamp;
+        annot_type = hit.annot.annot_type;
     }
+    const is_pdf = if (self.doc) |d| d.isPdf() else false;
+    self.context_point = null;
+    if (is_pdf and annot_type == null) if (self.hitTestViewport(x, y)) |hit| {
+        self.context_point = .{ .page = hit.page_index, .at = .{ .x = hit.x_pt, .y = hit.y_pt } };
+    };
 
     // An image under the pointer can be copied or saved, at its own size
     self.images.context = self.imageAtViewport(x, y);
@@ -2115,8 +2126,10 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
         .markup_picker = if (self.doc) |d| if (d.isPdf() and !self.selection.isEmpty()) AnnotEditor.MarkupPicker.create(&self.annots) else null else null,
         .has_external_link = self.context_link_uri != null,
         .has_annot = self.context_annot != null,
-        .annot_is_freetext = annot_is_freetext,
-        .annot_is_image = annot_is_image,
+        .annot_is_freetext = annot_type == .free_text,
+        .annot_is_image = annot_type == .stamp,
+        .annot_is_note = annot_type == .note,
+        .can_add_note = self.context_point != null,
         .has_image = self.images.context != null,
         .can_paste = if (self.doc) |d| d.isPdf() and self.annots.canPaste() else false,
         .can_go_back = self.history.canGoBack(),

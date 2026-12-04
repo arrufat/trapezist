@@ -1234,6 +1234,7 @@ static TpzAnnotType map_annot_type(enum pdf_annot_type t) {
         case PDF_ANNOT_WIDGET: return TPZ_ANNOT_WIDGET;
         case PDF_ANNOT_REDACT: return TPZ_ANNOT_REDACT;
         case PDF_ANNOT_STAMP: return TPZ_ANNOT_STAMP;
+        case PDF_ANNOT_TEXT: return TPZ_ANNOT_NOTE;
         default: return TPZ_ANNOT_OTHER;
     }
 }
@@ -1779,6 +1780,78 @@ int tpz_doc_set_stamp_image(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_
         return -1;
     }
     return run_pdf_page_op(ctx, doc, page_num, "Change Image", 0, obj_num, op_set_stamp_image, (void *)path, err_buf, err_len);
+}
+
+/* A note's icon, as wide as tall (pt), the size MuPDF draws it at */
+#define NOTE_ICON_PT 20.0f
+
+typedef struct NoteOp {
+    float x, y;
+    const float *rgb;
+    const char *text;
+    int out_obj_num;
+} NoteOp;
+
+static void op_add_note(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
+    (void)pdf;
+    (void)target;
+    NoteOp *op = ud;
+    pdf_annot *annot = NULL;
+    fz_var(annot);
+    fz_try(fz) {
+        fz_rect bounds = fz_bound_page(fz, (fz_page *)page);
+        float x = fz_max(bounds.x0, fz_min(op->x, bounds.x1 - NOTE_ICON_PT));
+        float y = fz_max(bounds.y0, fz_min(op->y, bounds.y1 - NOTE_ICON_PT));
+        annot = create_annot(fz, page, PDF_ANNOT_TEXT);
+        pdf_set_annot_icon_name(fz, annot, "Note");
+        pdf_set_annot_rect(fz, annot, fz_make_rect(x, y, x + NOTE_ICON_PT, y + NOTE_ICON_PT));
+        pdf_set_annot_color(fz, annot, 3, op->rgb);
+        pdf_set_annot_contents(fz, annot, op->text);
+        pdf_update_annot(fz, annot);
+        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
+    } fz_always(fz) {
+        pdf_drop_annot(fz, annot);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_doc_add_note(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    float x,
+    float y,
+    const float rgb[3],
+    const char *text,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+) {
+    if (out_obj_num) *out_obj_num = 0;
+    if (!rgb || !text) {
+        write_err(err_buf, err_len, "invalid note arguments");
+        return -1;
+    }
+    NoteOp op = { x, y, rgb, text, 0 };
+    int status = run_pdf_page_op(ctx, doc, page_num, "Add Note", 0, 0, op_add_note, &op, err_buf, err_len);
+    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
+    return status;
+}
+
+static void op_set_contents(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
+    (void)pdf;
+    (void)page;
+    pdf_set_annot_contents(fz, annot, ud);
+    pdf_update_annot(fz, annot);
+}
+
+int tpz_doc_set_annot_contents(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, const char *text, int merge, char *err_buf, size_t err_len) {
+    if (obj_num <= 0 || !text) {
+        write_err(err_buf, err_len, "invalid annotation text arguments");
+        return -1;
+    }
+    return run_pdf_page_op(ctx, doc, page_num, "Edit Note", merge, obj_num, op_set_contents, (void *)text, err_buf, err_len);
 }
 
 typedef struct FreeTextOp {

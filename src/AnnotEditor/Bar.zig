@@ -8,7 +8,7 @@ const c = @import("c");
 const ui = @import("../ui.zig");
 const Bar = @This();
 
-pub const Tool = enum(u8) { select, highlight, freetext, edit_text, ink, image, redact };
+pub const Tool = enum(u8) { select, highlight, freetext, note, edit_text, ink, image, redact };
 
 /// The PDF standard fonts MuPDF draws text annotations with, in the font menu's order
 pub const font_families = [_][*:0]const u8{ "Sans", "Serif", "Mono" };
@@ -66,6 +66,7 @@ const tool_specs = [_]struct { [*:0]const u8, [*:0]const u8, [*:0]const u8 }{
     .{ "pointer-symbolic", "select", "Select" },
     .{ "marker-symbolic", "highlight", "Highlight" },
     .{ "insert-text-symbolic", "text", "Add Text" },
+    .{ "sticky-note-symbolic", "note", "Add Note" },
     .{ "text-editor-symbolic", "edit-text", "Edit Text" },
     .{ "document-edit-symbolic", "draw", "Draw" },
     .{ "image-x-generic-symbolic", "image", "Add Image" },

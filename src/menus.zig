@@ -5,6 +5,7 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
+const Document = @import("Document.zig");
 
 pub const Entry = struct { [*:0]const u8, [*:0]const u8 };
 
@@ -19,7 +20,7 @@ const action_names = [_][*:0]const u8{
     "preferences",   "redact-selection", "copy-annot",        "cut-annot",
     "paste",         "organize-at",      "page-rotate-cw",    "page-rotate-ccw",
     "page-delete",   "page-extract",     "page-insert-file",  "undo",
-    "redo",          "change-image",
+    "redo",          "change-image",      "add-note",
 };
 
 /// Actions that show a check mark: their state is set with `setToggle`
@@ -275,6 +276,10 @@ pub const ContextMenu = struct {
     annot_is_freetext: bool,
     /// The annotation is a picture, whose image can be changed
     annot_is_image: bool = false,
+    /// The annotation is a note, whose text can be written
+    annot_is_note: bool = false,
+    /// A note can be put where the menu was opened
+    can_add_note: bool = false,
     has_image: bool,
     /// An annotation is on the clipboard
     can_paste: bool,
@@ -298,8 +303,16 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
         .{ "Copy _Image", "win.copy-image" },
         .{ "_Save Image As…", "win.save-image" },
     });
-    if (m.has_annot) appendAnnotSection(root, m.annot_is_freetext, m.annot_is_image);
-    if (m.can_paste) appendSection(root, &.{.{ "_Paste", "win.paste" }});
+    if (m.has_annot) appendAnnotSection(root, m.annot_is_freetext, m.annot_is_image, m.annot_is_note);
+    const paste: Entry = .{ "_Paste", "win.paste" };
+    const add_note: Entry = .{ "Add _Note", "win.add-note" };
+    if (m.can_paste and m.can_add_note) {
+        appendSection(root, &.{ paste, add_note });
+    } else if (m.can_paste) {
+        appendSection(root, &.{paste});
+    } else if (m.can_add_note) {
+        appendSection(root, &.{add_note});
+    }
     if (m.has_external_link) appendSection(root, &.{
         .{ "Open _Link", "win.open-context-link" },
         .{ "Copy Link _Address", "win.copy-context-link" },
@@ -367,21 +380,22 @@ fn setEnabled(window: *c.AdwApplicationWindow, name: [*:0]const u8, enabled: boo
     ui.setActionEnabled(ui.cast(*c.GActionMap, window), name, enabled);
 }
 
-fn appendAnnotSection(root: *c.GMenu, is_freetext: bool, is_image: bool) void {
+fn appendAnnotSection(root: *c.GMenu, is_freetext: bool, is_image: bool, is_note: bool) void {
     appendSection(root, &.{
         .{ "Cu_t", "win.cut-annot" },
         .{ "_Copy", "win.copy-annot" },
     });
     const edit: Entry = .{ "_Edit Text…", "win.edit-annot" };
     const change: Entry = .{ "Change _Image…", "win.change-image" };
+    const note: Entry = .{ "_Edit Note…", "win.edit-annot" };
     const delete: Entry = .{ "_Delete Annotation", "win.delete-annot" };
-    appendSection(root, if (is_freetext) &.{ edit, delete } else if (is_image) &.{ change, delete } else &.{delete});
+    appendSection(root, if (is_freetext) &.{ edit, delete } else if (is_image) &.{ change, delete } else if (is_note) &.{ note, delete } else &.{delete});
 }
 
 /// The menu for an annotation row in the sidebar, at (x, y) in `list`, attached to `anchor`.
-pub fn showAnnotListContextMenu(list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64, y: f64, is_freetext: bool) void {
+pub fn showAnnotListContextMenu(list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64, y: f64, annot_type: Document.AnnotType) void {
     const root = c.g_menu_new().?;
-    appendAnnotSection(root, is_freetext, false);
+    appendAnnotSection(root, annot_type == .free_text, annot_type == .stamp, annot_type == .note);
     const src: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
     var dst = src;
     _ = c.gtk_widget_compute_point(list, anchor, &src, &dst);

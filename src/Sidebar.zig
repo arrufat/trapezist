@@ -554,7 +554,7 @@ fn annotKind(name: []const u8) struct { [*:0]const u8, [*:0]const u8 } {
         .{ "StrikeOut", "Strikeout", "format-text-strikethrough-symbolic" },
         .{ "Squiggly", "Squiggly Underline", "format-text-underline-symbolic" },
         .{ "FreeText", "Text", "insert-text-symbolic" },
-        .{ "Text", "Note", "chat-bubble-text-symbolic" },
+        .{ "Text", "Note", "sticky-note-symbolic" },
         .{ "Ink", "Drawing", "document-edit-symbolic" },
         .{ "Stamp", "Stamp", "image-x-generic-symbolic" },
         .{ "Square", "Rectangle", "checkbox-symbolic" },

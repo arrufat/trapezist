@@ -21,6 +21,7 @@ pub const Bar = @import("AnnotEditor/Bar.zig");
 const Ink = @import("AnnotEditor/Ink.zig");
 const InlineText = @import("AnnotEditor/InlineText.zig");
 const FieldEditor = @import("AnnotEditor/FieldEditor.zig");
+const NoteEditor = @import("AnnotEditor/NoteEditor.zig");
 pub const MarkupPicker = @import("AnnotEditor/MarkupPicker.zig");
 const Canvas = @import("Canvas.zig");
 const dark = @import("dark.zig");
@@ -145,6 +146,9 @@ image_change: ?AnnotRef = null,
 /// change rather than add to
 menu_markup: ?AnnotRef = null,
 freetext_color: [3]f32 = .{ 0.10, 0.10, 0.12 },
+note_color: [3]f32 = MarkupPicker.colors[0],
+/// Note whose text is being written
+note_editor: NoteEditor = .{},
 ink_color: [3]f32 = .{ 0.10, 0.17, 0.36 },
 freetext_font_name: [16]u8 = fontNameBuf(0),
 freetext_font_size: f32 = 12.0,
@@ -185,6 +189,7 @@ pub fn deinit(self: *AnnotEditor, allocator: Allocator) void {
 /// Drop everything in progress, as the document closes
 pub fn reset(self: *AnnotEditor, update_ui: bool) void {
     self.field_editor.cancel(self.window().allocator, update_ui);
+    self.note_editor.cancel();
     self.inline_text.cancel(update_ui);
     self.ink.clear();
     self.dropTransform();
@@ -229,6 +234,7 @@ pub fn setTool(self: *AnnotEditor, tool: Tool) void {
 
 /// Add any text being typed, and the drawing in progress
 pub fn finishPending(self: *AnnotEditor) void {
+    self.note_editor.finish();
     self.finishField();
     self.finishInlineText();
     _ = self.commitInk();
@@ -316,6 +322,7 @@ pub fn syncBar(self: *AnnotEditor) void {
             const markup = markupOf(a);
             const kind: Tool = switch (a.annot_type) {
                 .free_text => .freetext,
+                .note => .note,
                 .ink => .ink,
                 .redact => .redact,
                 else => if (markup != null) .highlight else .select,
@@ -335,6 +342,7 @@ pub fn syncBar(self: *AnnotEditor) void {
     const col = switch (self.tool) {
         .highlight, .select, .redact, .edit_text, .image => self.highlight_color,
         .freetext => self.freetext_color,
+        .note => self.note_color,
         .ink => self.ink_color,
     };
     bar.setColor(col);
@@ -359,6 +367,7 @@ pub fn setColor(self: *AnnotEditor, rgb: [3]f32) void {
     switch (self.tool) {
         .highlight, .select => self.highlight_color = rgb,
         .freetext => self.freetext_color = rgb,
+        .note => self.note_color = rgb,
         .ink => self.ink_color = rgb,
         .redact, .edit_text, .image => {},
     }
@@ -607,6 +616,7 @@ pub fn onKey(self: *AnnotEditor, keyval: c.guint, state: c.GdkModifierType) bool
         keymap.Key.Return, keymap.Key.KP_Enter => switch (sel.annot.annot_type) {
             .free_text => self.beginFreeTextEdit(sel.page_index, sel.annot),
             .stamp => self.changeImage(.{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num }),
+            .note => self.editNote(.{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num }, false),
             else => return false,
         },
         keymap.Key.Left, keymap.Key.Right, keymap.Key.Up, keymap.Key.Down => {
@@ -715,6 +725,48 @@ fn onImageReplaced(self: *AnnotEditor, path: [:0]const u8) void {
     self.edited(ref.page_index);
     // The selection outline follows its new height
     Canvas.queueDraw(w.canvas);
+}
+
+// ---------------- Notes ----------------
+
+/// Put a note at `at` on page `page`, selected, and write its text
+pub fn addNote(self: *AnnotEditor, page: usize, at: PointPt) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    if (!doc.isPdf()) return w.showToast("Annotations are only supported on PDF files");
+    var err_buf: [256]u8 = @splat(0);
+    const obj = doc.addNote(page, at.x, at.y, self.note_color, "", &err_buf) catch {
+        return w.showErrorToast(&err_buf, "Failed to add the note");
+    };
+    self.edited(page);
+    self.setTool(.select);
+    const ref: AnnotRef = .{ .page_index = page, .obj_num = obj };
+    self.select(ref);
+    self.editNote(ref, true);
+}
+
+/// Write the text of note `ref`, which was just put on the page if `fresh`
+pub fn editNote(self: *AnnotEditor, ref: AnnotRef, fresh: bool) void {
+    const w = self.window();
+    const hit = self.findAnnot(ref) orelse return;
+    if (hit.annot.annot_type != .note) return;
+    const r = w.screenRect(ref.page_index, hit.annot.rect, 0.0) orelse return;
+    self.note_editor.begin(w.canvas, r, ref, fresh, if (hit.annot.contents) |s| s else "", &onNoteDone, self);
+}
+
+fn onNoteDone(owner: ?*anyopaque, ref: AnnotRef, fresh: bool, text: [:0]const u8) void {
+    const self: *AnnotEditor = cast(*AnnotEditor, owner orelse return);
+    const w = self.window();
+    const doc = w.doc orelse return;
+    const hit = self.findAnnot(ref) orelse return;
+    if (std.mem.eql(u8, text, if (hit.annot.contents) |s| s else "")) return;
+    var err_buf: [256]u8 = @splat(0);
+    // A note's first text is part of adding it
+    doc.setAnnotContents(ref.page_index, ref.obj_num, text, fresh, &err_buf) catch {
+        return w.showErrorToast(&err_buf, "Failed to change the note");
+    };
+    self.edited(ref.page_index);
+    _ = c.gtk_widget_grab_focus(w.canvas);
 }
 
 // ---------------- Cut, copy and paste ----------------
@@ -1032,6 +1084,11 @@ pub fn click(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) bool {
         }, "");
         return true;
     }
+    if (self.tool == .note) {
+        const hit = w.hitTestViewport(x, y) orelse return true;
+        self.addNote(hit.page_index, .{ .x = hit.x_pt, .y = hit.y_pt });
+        return true;
+    }
     if (self.tool == .image) {
         const doc = w.doc orelse return true;
         if (!doc.isPdf()) {
@@ -1075,6 +1132,10 @@ pub fn click(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) bool {
             }
         } else if (hit.annot.annot_type == .free_text and n_press == 2) {
             self.beginFreeTextEdit(hit.page_index, hit.annot);
+            return true;
+        } else if (hit.annot.annot_type == .note and n_press == 2) {
+            self.select(ref);
+            self.editNote(ref, false);
             return true;
         } else if (hit.annot.annot_type == .stamp and n_press == 2) {
             // Selected, as the first click left it, while another image is chosen
@@ -1240,7 +1301,7 @@ pub fn drawSelection(self: *AnnotEditor, snapshot: draw.Snapshot) void {
     const f = self.selectionFrame() orelse return;
     const r = f.outline;
     draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, .{ ACCENT[0], ACCENT[1], ACCENT[2], 0.9 });
-    if (!f.hit.annot.isMovable()) return;
+    if (!resizes(f.hit.annot)) return;
     const half = HANDLE_SIZE / 2.0;
     // Drawings and pictures also stretch along one axis from the middle of a side
     const sides: usize = if (stretches(f.hit.annot)) 2 else 1;
@@ -1293,7 +1354,7 @@ fn rotateKnob(r: geometry.ViewRect) [2]f32 {
 fn handleAt(self: *AnnotEditor, x: f64, y: f64) ?SelectionHandle {
     if (self.xform) |t| if (t.dragging()) return null;
     const f = self.selectionFrame() orelse return null;
-    if (!f.hit.annot.isMovable()) return null;
+    if (!resizes(f.hit.annot)) return null;
     const px: f32 = @floatCast(x);
     const py: f32 = @floatCast(y);
     const near = struct {
@@ -1311,6 +1372,11 @@ fn handleAt(self: *AnnotEditor, x: f64, y: f64) ?SelectionHandle {
         if (near(edgePoint(f.outline, @intCast(i)), px, py)) return .{ .edge = @intCast(i) };
     }
     return null;
+}
+
+/// Whether annotation `a` has handles to resize it: a note's icon keeps its size
+fn resizes(a: PageAnnot) bool {
+    return a.isMovable() and a.annot_type != .note;
 }
 
 /// Whether annotation `a` stretches along one axis from the middle of a side
@@ -1693,10 +1759,14 @@ fn commitLineEdit(self: *AnnotEditor, done: InlineText.Committed) ?AnnotRef {
     return if (obj) |o| .{ .page_index = t.page_index, .obj_num = o } else null;
 }
 
-/// Edit text annotation `ref` in place, if it is one
-pub fn editFreeText(self: *AnnotEditor, ref: AnnotRef) void {
+/// Edit the text of annotation `ref`: in place for added text, in a popover for a note
+pub fn editAnnot(self: *AnnotEditor, ref: AnnotRef) void {
     const hit = self.findAnnot(ref) orelse return;
-    if (hit.annot.annot_type == .free_text) self.beginFreeTextEdit(ref.page_index, hit.annot);
+    switch (hit.annot.annot_type) {
+        .free_text => self.beginFreeTextEdit(ref.page_index, hit.annot),
+        .note => self.editNote(ref, false),
+        else => {},
+    }
 }
 
 fn beginFreeTextEdit(self: *AnnotEditor, page_index: usize, a: PageAnnot) void {
