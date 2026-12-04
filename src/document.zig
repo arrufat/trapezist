@@ -311,6 +311,8 @@ pub const Document = struct {
     dl_epoch: u64 = 0,
     /// Annotation left out of rendering while it is edited in place (guarded by dl_mutex)
     hidden_annot: ?AnnotRef = null,
+    /// The modification date was set by hand since the last save: saving keeps it
+    mod_date_set: bool = false,
 
     pub const AnnotRef = struct { page_index: usize, obj_num: i32 };
 
@@ -443,6 +445,7 @@ pub const Document = struct {
     /// Set metadata `key` ("info:Author"…) to `value`, a change to save like any other
     pub fn setMetadata(self: *Document, key: [*:0]const u8, value: [:0]const u8) !void {
         if (mc.tpz_doc_set_metadata(self.root_ctx, self.doc, key, value.ptr) != 0) return error.MetadataFailed;
+        if (std.mem.eql(u8, std.mem.span(key), "info:ModDate")) self.mod_date_set = true;
     }
 
     /// MuPDF metadata `key` ("format", "encryption", "info:Author"…), trimmed, or null
@@ -1155,6 +1158,14 @@ pub const Document = struct {
         incremental: bool,
         err_buf: []u8,
     ) !void {
+        // Saving changes updates the modification date, unless it was set by hand
+        if (self.hasUnsavedChanges() and !self.mod_date_set) {
+            var date_buf: [32]u8 = undefined;
+            if (mc.tpz_now_pdf_date(&date_buf, date_buf.len) == 0) {
+                const now = std.mem.sliceTo(&date_buf, 0);
+                if (mc.tpz_doc_set_metadata(self.root_ctx, self.doc, "info:ModDate", now.ptr) != 0) {}
+            }
+        }
         const rc = mc.tpz_doc_save(
             self.root_ctx,
             self.doc,
@@ -1164,6 +1175,7 @@ pub const Document = struct {
             err_buf.len,
         );
         if (rc != 0) return error.SaveFailed;
+        self.mod_date_set = false;
     }
 
     /// Create a per-thread cloned MuPDF context sharing the document's resource store.
@@ -1670,4 +1682,40 @@ test "metadata can be set, even without an Info dictionary" {
     try std.testing.expectEqualStrings("Adrià", doc.metadata("info:Author", &buf).?);
     try std.testing.expectEqualStrings("D:20250520090406+02'00'", doc.metadata("info:CreationDate", &buf).?);
     try std.testing.expect(doc.hasUnsavedChanges());
+}
+
+test "saving changes updates the modification date, unless it was set by hand" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    var buf: [256]u8 = undefined;
+
+    const path = "/tmp/trapezist_moddate_test.pdf";
+    try writeImagePdf(io, path, "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", "\x80");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const rect = [_]SelectionRect{.{ .x0 = 0, .y0 = 0, .x1 = 1, .y1 = 1 }};
+
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        // Nothing changed: the date is left alone
+        try doc.save(path, true, &err_buf);
+        try std.testing.expect(doc.metadata("info:ModDate", &buf) == null);
+        // An annotation saved: the date is now
+        _ = try doc.addHighlight(0, &rect, .{ 1, 1, 0 }, 0.5, &err_buf);
+        try doc.save(path, true, &err_buf);
+    }
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        const d = parsePdfDate(doc.metadata("info:ModDate", &buf).?).?;
+        try std.testing.expect(d.year >= 2026 and d.utc_offset_min != null);
+        // A date set by hand is kept, even with other changes
+        try doc.setMetadata("info:ModDate", "D:20200101000000+00'00'");
+        _ = try doc.addHighlight(0, &rect, .{ 1, 1, 0 }, 0.5, &err_buf);
+        try doc.save(path, true, &err_buf);
+    }
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expectEqualStrings("D:20200101000000+00'00'", doc.metadata("info:ModDate", &buf).?);
 }

@@ -44,6 +44,8 @@ int tpz_doc_title(TpzContext *ctx, TpzDoc *doc, char *buf, size_t size);
 int tpz_doc_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, char *buf, size_t size);
 /* Set MuPDF metadata `key` ("info:Author"…) to `value`; 0 on success */
 int tpz_doc_set_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, const char *value);
+/* The current local time as a PDF date, "D:YYYYMMDDHHmmSS+HH'mm'"; 0 on success */
+int tpz_now_pdf_date(char *buf, size_t size);
 /* Page `page`'s label (e.g. "iv") into `buf`; returns 1 if the PDF has page labels, else 0 */
 int tpz_doc_page_label(TpzContext *ctx, TpzDoc *doc, int page, char *buf, size_t size);
 int tpz_doc_load_page_sizes(

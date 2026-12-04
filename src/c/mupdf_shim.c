@@ -1,3 +1,6 @@
+/* localtime_r and tm_gmtoff, hidden by -std=c11 */
+#define _DEFAULT_SOURCE
+
 #include "mupdf_shim.h"
 
 #include <mupdf/fitz.h>
@@ -6,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 typedef struct TpzLocks {
     pthread_mutex_t mutexes[FZ_LOCK_MAX];
@@ -234,6 +238,19 @@ int tpz_doc_set_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, const ch
     }
     pthread_mutex_unlock(&doc->doc_mutex);
     return status;
+}
+
+int tpz_now_pdf_date(char *buf, size_t size) {
+    if (!buf || size == 0) return -1;
+    time_t now = time(NULL);
+    struct tm tm;
+    if (!localtime_r(&now, &tm)) return -1;
+    long off = tm.tm_gmtoff / 60;
+    char sign = off < 0 ? '-' : '+';
+    if (off < 0) off = -off;
+    int n = snprintf(buf, size, "D:%04d%02d%02d%02d%02d%02d%c%02ld'%02ld'", tm.tm_year + 1900, tm.tm_mon + 1,
+                     tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, sign, off / 60, off % 60);
+    return n > 0 && (size_t)n < size ? 0 : -1;
 }
 
 int tpz_doc_page_label(TpzContext *ctx, TpzDoc *doc, int page, char *buf, size_t size) {
