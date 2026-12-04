@@ -1721,6 +1721,11 @@ pub const ViewerWindow = struct {
         return @intFromBool(running);
     }
 
+    /// `v` (CSS px) moved to the nearest device-pixel boundary at `scale`
+    fn snapToPixel(v: f32, scale: f32) f32 {
+        return @round(v * scale) / scale;
+    }
+
     fn firstMatchOnOrAfter(matches: []const SearchMatch, page_index: usize) usize {
         return std.sort.partitionPoint(SearchMatch, matches, page_index, struct {
             fn before(page: usize, m: SearchMatch) bool {
@@ -2012,10 +2017,13 @@ pub const ViewerWindow = struct {
                 var it = tiles;
                 while (it.next()) |t| {
                     const tile_tex = self.cache.get(key.tile(t.x, t.y)) orelse continue;
-                    const dx0: f32 = rx + @as(f32, @floatCast(t.dest_x0));
-                    const dy0: f32 = ry + @as(f32, @floatCast(t.dest_y0));
-                    const dx1: f32 = rx + @as(f32, @floatCast(t.dest_x1));
-                    const dy1: f32 = ry + @as(f32, @floatCast(t.dest_y1));
+                    // Edges on whole device pixels: a tile edge partly covering a pixel is
+                    // antialiased, and two such edges side by side let the paper show through
+                    const ds: f32 = @floatCast(self.surface_scale);
+                    const dx0 = snapToPixel(rx + @as(f32, @floatCast(t.dest_x0)), ds);
+                    const dy0 = snapToPixel(ry + @as(f32, @floatCast(t.dest_y0)), ds);
+                    const dx1 = snapToPixel(rx + @as(f32, @floatCast(t.dest_x1)), ds);
+                    const dy1 = snapToPixel(ry + @as(f32, @floatCast(t.dest_y1)), ds);
                     draw.texture(snapshot, tile_tex, dx0, dy0, dx1 - dx0, dy1 - dy0, false);
                 }
             }
