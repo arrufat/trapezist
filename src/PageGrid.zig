@@ -62,6 +62,8 @@ actions: *c.GActionMap,
 layout: Layout,
 cache: ui.TextureCache,
 surface_scale: f64 = 1.0,
+/// The style's accent colour, kept up to date
+accent: c.GdkRGBA,
 shown: bool = false,
 /// Opened before the canvas had its size: centre the focused page once it has
 reveal_pending: bool = false,
@@ -159,7 +161,9 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
         .actions = cast(*c.GActionMap, group),
         .layout = Layout.init(allocator),
         .cache = ui.TextureCache.init(allocator, CACHE_BYTES),
+        .accent = accentColor(),
     };
+    connect(c.adw_style_manager_get_default(), "notify::accent-color-rgba", &onAccentChanged, self);
 
     const click: *c.GtkGesture = c.gtk_gesture_click_new().?;
     c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, click), 0);
@@ -191,6 +195,7 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
 }
 
 pub fn deinit(self: *PageGrid) void {
+    _ = c.g_signal_handlers_disconnect_matched(c.adw_style_manager_get_default(), c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
     self.stopAutoscroll();
     c.g_object_unref(self.label);
     self.selected.deinit(self.allocator);
@@ -855,7 +860,7 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, height: 
 
     var fg: c.GdkRGBA = undefined;
     c.gtk_widget_get_color(self.canvas, &fg);
-    const accent = accentColor();
+    const accent = self.accent;
     const focused = c.gtk_widget_has_focus(self.canvas) != 0;
 
     for (vis.start..vis.end) |p| {
@@ -961,6 +966,12 @@ fn drawDrop(self: *PageGrid, snapshot: draw.Snapshot, accent: c.GdkRGBA) void {
         draw.roundedRect(snapshot, bx, by, bw, size.h, size.h * 0.5, withAlpha(accent, 1.0));
         draw.layout(snapshot, self.label, bx + (bw - size.w) * 0.5, by, .{ 1.0, 1.0, 1.0, 1.0 });
     }
+}
+
+fn onAccentChanged(_: *c.AdwStyleManager, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *PageGrid = cast(*PageGrid, userdata orelse return);
+    self.accent = accentColor();
+    Canvas.queueDraw(self.canvas);
 }
 
 fn accentColor() c.GdkRGBA {
