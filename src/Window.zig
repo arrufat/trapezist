@@ -57,6 +57,7 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "cut-annot", .cut_annot },
     .{ "change-image", .change_image },
     .{ "add-note", .add_note },
+    .{ "reply-annot", .reply_annot },
     .{ "paste", .paste },
     .{ "zoom-in", .zoom_in },
     .{ "zoom-out", .zoom_out },
@@ -1149,6 +1150,7 @@ pub fn updateCanvasCursor(self: *Window) void {
         .edit_text => if (self.hover == .text) "text" else null,
         .highlight => "text",
         .ink, .image, .note => "crosshair",
+        .caret => "text",
         // Text is marked as it is selected, anything else with a box
         .redact => if (self.hover == .text) "text" else "crosshair",
     };
@@ -1413,6 +1415,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .redact_selection => self.annots.redactSelection(),
         .edit_annot => if (self.context_annot) |ref| self.annots.editAnnot(ref),
         .add_note => if (self.context_point) |p| self.annots.addNote(p.page, p.at),
+        .reply_annot => if (self.context_annot) |ref| self.annots.showComments(ref, false, true),
         .change_image => if (self.context_annot) |ref| self.annots.changeImage(ref),
         .delete_annot => {
             const ref = self.context_annot orelse return;
@@ -2125,10 +2128,7 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
         .has_selection = !self.selection.isEmpty(),
         .markup_picker = if (self.doc) |d| if (d.isPdf() and !self.selection.isEmpty()) AnnotEditor.MarkupPicker.create(&self.annots) else null else null,
         .has_external_link = self.context_link_uri != null,
-        .has_annot = self.context_annot != null,
-        .annot_is_freetext = annot_type == .free_text,
-        .annot_is_image = annot_type == .stamp,
-        .annot_is_note = annot_type == .note,
+        .annot = annot_type,
         .can_add_note = self.context_point != null,
         .has_image = self.images.context != null,
         .can_paste = if (self.doc) |d| d.isPdf() and self.annots.canPaste() else false,

@@ -21,7 +21,7 @@ pub const Bar = @import("AnnotEditor/Bar.zig");
 const Ink = @import("AnnotEditor/Ink.zig");
 const InlineText = @import("AnnotEditor/InlineText.zig");
 const FieldEditor = @import("AnnotEditor/FieldEditor.zig");
-const NoteEditor = @import("AnnotEditor/NoteEditor.zig");
+const Comments = @import("AnnotEditor/Comments.zig");
 pub const MarkupPicker = @import("AnnotEditor/MarkupPicker.zig");
 const Canvas = @import("Canvas.zig");
 const dark = @import("dark.zig");
@@ -147,8 +147,9 @@ image_change: ?AnnotRef = null,
 menu_markup: ?AnnotRef = null,
 freetext_color: [3]f32 = .{ 0.10, 0.10, 0.12 },
 note_color: [3]f32 = MarkupPicker.colors[0],
-/// Note whose text is being written
-note_editor: NoteEditor = .{},
+caret_color: [3]f32 = ACCENT,
+/// The comments of an annotation, being read and written
+comments: Comments = .{},
 ink_color: [3]f32 = .{ 0.10, 0.17, 0.36 },
 freetext_font_name: [16]u8 = fontNameBuf(0),
 freetext_font_size: f32 = 12.0,
@@ -189,7 +190,7 @@ pub fn deinit(self: *AnnotEditor, allocator: Allocator) void {
 /// Drop everything in progress, as the document closes
 pub fn reset(self: *AnnotEditor, update_ui: bool) void {
     self.field_editor.cancel(self.window().allocator, update_ui);
-    self.note_editor.cancel();
+    self.comments.cancel();
     self.inline_text.cancel(update_ui);
     self.ink.clear();
     self.dropTransform();
@@ -234,7 +235,7 @@ pub fn setTool(self: *AnnotEditor, tool: Tool) void {
 
 /// Add any text being typed, and the drawing in progress
 pub fn finishPending(self: *AnnotEditor) void {
-    self.note_editor.finish();
+    self.comments.finish();
     self.finishField();
     self.finishInlineText();
     _ = self.commitInk();
@@ -323,6 +324,7 @@ pub fn syncBar(self: *AnnotEditor) void {
             const kind: Tool = switch (a.annot_type) {
                 .free_text => .freetext,
                 .note => .note,
+                .caret => .caret,
                 .ink => .ink,
                 .redact => .redact,
                 else => if (markup != null) .highlight else .select,
@@ -343,6 +345,7 @@ pub fn syncBar(self: *AnnotEditor) void {
         .highlight, .select, .redact, .edit_text, .image => self.highlight_color,
         .freetext => self.freetext_color,
         .note => self.note_color,
+        .caret => self.caret_color,
         .ink => self.ink_color,
     };
     bar.setColor(col);
@@ -368,6 +371,7 @@ pub fn setColor(self: *AnnotEditor, rgb: [3]f32) void {
         .highlight, .select => self.highlight_color = rgb,
         .freetext => self.freetext_color = rgb,
         .note => self.note_color = rgb,
+        .caret => self.caret_color = rgb,
         .ink => self.ink_color = rgb,
         .redact, .edit_text, .image => {},
     }
@@ -454,6 +458,8 @@ pub fn annotAtViewport(self: *AnnotEditor, vx: f64, vy: f64, include_widgets: bo
         i -= 1;
         const a = annots[i];
         if (a.annot_type == .widget and !include_widgets) continue;
+        // A reply is shown with what it answers
+        if (a.in_reply_to != 0) continue;
         if (a.rect.contains(hit.x_pt, hit.y_pt, 4.0)) return .{ .page_index = hit.page_index, .annot = a };
     }
     return null;
@@ -616,7 +622,7 @@ pub fn onKey(self: *AnnotEditor, keyval: c.guint, state: c.GdkModifierType) bool
         keymap.Key.Return, keymap.Key.KP_Enter => switch (sel.annot.annot_type) {
             .free_text => self.beginFreeTextEdit(sel.page_index, sel.annot),
             .stamp => self.changeImage(.{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num }),
-            .note => self.editNote(.{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num }, false),
+            .note, .caret => self.showComments(.{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num }, false, false),
             else => return false,
         },
         keymap.Key.Left, keymap.Key.Right, keymap.Key.Up, keymap.Key.Down => {
@@ -727,7 +733,7 @@ fn onImageReplaced(self: *AnnotEditor, path: [:0]const u8) void {
     Canvas.queueDraw(w.canvas);
 }
 
-// ---------------- Notes ----------------
+// ---------------- Notes, carets and replies ----------------
 
 /// Put a note at `at` on page `page`, selected, and write its text
 pub fn addNote(self: *AnnotEditor, page: usize, at: PointPt) void {
@@ -738,34 +744,55 @@ pub fn addNote(self: *AnnotEditor, page: usize, at: PointPt) void {
     const obj = doc.addNote(page, at.x, at.y, self.note_color, "", &err_buf) catch {
         return w.showErrorToast(&err_buf, "Failed to add the note");
     };
-    self.edited(page);
-    self.setTool(.select);
-    const ref: AnnotRef = .{ .page_index = page, .obj_num = obj };
-    self.select(ref);
-    self.editNote(ref, true);
+    self.justAdded(.{ .page_index = page, .obj_num = obj });
 }
 
-/// Write the text of note `ref`, which was just put on the page if `fresh`
-pub fn editNote(self: *AnnotEditor, ref: AnnotRef, fresh: bool) void {
+/// Mark that text is to be inserted at `at` on page `page`, selected, and write what.
+/// On a line of text, the caret sits under its baseline, as big as its letters.
+pub fn addCaret(self: *AnnotEditor, page: usize, at: PointPt) void {
     const w = self.window();
-    const hit = self.findAnnot(ref) orelse return;
-    if (hit.annot.annot_type != .note) return;
-    const r = w.screenRect(ref.page_index, hit.annot.rect, 0.0) orelse return;
-    self.note_editor.begin(w.canvas, r, ref, hit.annot, fresh, &onNoteDone, self);
+    const doc = w.doc orelse return;
+    if (!doc.isPdf()) return w.showToast("Annotations are only supported on PDF files");
+    var size: f32 = 12.0;
+    var base = at.y;
+    if (doc.lineAt(w.allocator, page, at.x, at.y)) |line| {
+        defer line.deinit(w.allocator);
+        size = line.size;
+        base = line.origin.y;
+    }
+    const half = size * 0.3;
+    const rect: SelectionRect = .{ .x0 = at.x - half, .y0 = base - size * 0.1, .x1 = at.x + half, .y1 = base + size * 0.4 };
+    var err_buf: [256]u8 = @splat(0);
+    const obj = doc.addCaret(page, rect, self.caret_color, &err_buf) catch {
+        return w.showErrorToast(&err_buf, "Failed to mark the insertion");
+    };
+    self.justAdded(.{ .page_index = page, .obj_num = obj });
 }
 
-fn onNoteDone(owner: ?*anyopaque, ref: AnnotRef, fresh: bool, text: [:0]const u8) void {
-    const self: *AnnotEditor = cast(*AnnotEditor, owner orelse return);
+/// Annotation `ref` was just put on the page: select it and write what it says
+fn justAdded(self: *AnnotEditor, ref: AnnotRef) void {
+    self.edited(ref.page_index);
+    self.setTool(.select);
+    self.select(ref);
+    self.showComments(ref, true, false);
+}
+
+/// Show the comments of annotation `ref`, which was just put on the page if `fresh`, to
+/// be answered if `to_reply`
+pub fn showComments(self: *AnnotEditor, ref: AnnotRef, fresh: bool, to_reply: bool) void {
     const w = self.window();
     const doc = w.doc orelse return;
     const hit = self.findAnnot(ref) orelse return;
-    if (std.mem.eql(u8, text, if (hit.annot.contents) |s| s else "")) return;
-    var err_buf: [256]u8 = @splat(0);
-    // A note's first text is part of adding it
-    doc.setAnnotContents(ref.page_index, ref.obj_num, text, fresh, &err_buf) catch {
-        return w.showErrorToast(&err_buf, "Failed to change the note");
-    };
-    self.edited(ref.page_index);
+    if (!Comments.answerable(hit.annot)) return;
+    const r = w.screenRect(ref.page_index, hit.annot.rect, 0.0) orelse return;
+    self.comments.begin(doc, w.canvas, r, ref, fresh, to_reply, &onCommentsDone, self);
+}
+
+fn onCommentsDone(owner: ?*anyopaque, page_index: usize, changed: bool, err: ?[]const u8) void {
+    const self: *AnnotEditor = cast(*AnnotEditor, owner orelse return);
+    const w = self.window();
+    if (err) |msg| w.showToast(if (msg.len > 0) msg else "Failed to save the comments");
+    if (changed) self.edited(page_index);
     _ = c.gtk_widget_grab_focus(w.canvas);
 }
 
@@ -1084,9 +1111,10 @@ pub fn click(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) bool {
         }, "");
         return true;
     }
-    if (self.tool == .note) {
+    if (self.tool == .note or self.tool == .caret) {
         const hit = w.hitTestViewport(x, y) orelse return true;
-        self.addNote(hit.page_index, .{ .x = hit.x_pt, .y = hit.y_pt });
+        const at: PointPt = .{ .x = hit.x_pt, .y = hit.y_pt };
+        if (self.tool == .note) self.addNote(hit.page_index, at) else self.addCaret(hit.page_index, at);
         return true;
     }
     if (self.tool == .image) {
@@ -1133,9 +1161,9 @@ pub fn click(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) bool {
         } else if (hit.annot.annot_type == .free_text and n_press == 2) {
             self.beginFreeTextEdit(hit.page_index, hit.annot);
             return true;
-        } else if (hit.annot.annot_type == .note and n_press == 2) {
+        } else if ((hit.annot.annot_type == .note or hit.annot.annot_type == .caret) and n_press == 2) {
             self.select(ref);
-            self.editNote(ref, false);
+            self.showComments(ref, false, false);
             return true;
         } else if (hit.annot.annot_type == .stamp and n_press == 2) {
             // Selected, as the first click left it, while another image is chosen
@@ -1374,9 +1402,9 @@ fn handleAt(self: *AnnotEditor, x: f64, y: f64) ?SelectionHandle {
     return null;
 }
 
-/// Whether annotation `a` has handles to resize it: a note's icon keeps its size
+/// Whether annotation `a` has handles to resize it: a note's icon and a caret keep their size
 fn resizes(a: PageAnnot) bool {
-    return a.isMovable() and a.annot_type != .note;
+    return a.isMovable() and a.annot_type != .note and a.annot_type != .caret;
 }
 
 /// Whether annotation `a` stretches along one axis from the middle of a side
@@ -1764,7 +1792,7 @@ pub fn editAnnot(self: *AnnotEditor, ref: AnnotRef) void {
     const hit = self.findAnnot(ref) orelse return;
     switch (hit.annot.annot_type) {
         .free_text => self.beginFreeTextEdit(ref.page_index, hit.annot),
-        .note => self.editNote(ref, false),
+        .note, .caret => self.showComments(ref, false, false),
         else => {},
     }
 }

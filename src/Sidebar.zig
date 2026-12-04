@@ -532,8 +532,11 @@ fn updateAnnotEmptyState(self: *Sidebar) void {
 /// Insert rows (and targets) for every non-widget annotation on `page_idx` starting at row `pos`.
 fn insertPageRows(self: *Sidebar, doc: *Document, page_idx: usize, pos: usize) void {
     var at = pos;
-    for (doc.getPageAnnots(page_idx)) |a| {
+    const annots = doc.getPageAnnots(page_idx);
+    for (annots) |a| {
         if (a.annot_type == .widget) continue;
+        // Replies are counted in the row of what they answer
+        if (a.in_reply_to != 0) continue;
 
         self.annot_targets.insert(self.allocator, at, .{
             .page = page_idx,
@@ -541,7 +544,7 @@ fn insertPageRows(self: *Sidebar, doc: *Document, page_idx: usize, pos: usize) v
             .obj_num = a.obj_num,
             .is_freetext = (a.annot_type == .free_text),
         }) catch continue;
-        c.gtk_list_box_insert(self.annot_list, annotRow(doc, page_idx, a), @intCast(at));
+        c.gtk_list_box_insert(self.annot_list, annotRow(doc, page_idx, a, replyCount(annots, a.obj_num)), @intCast(at));
         at += 1;
     }
 }
@@ -555,6 +558,7 @@ fn annotKind(name: []const u8) struct { [*:0]const u8, [*:0]const u8 } {
         .{ "Squiggly", "Squiggly Underline", "format-text-underline-symbolic" },
         .{ "FreeText", "Text", "insert-text-symbolic" },
         .{ "Text", "Note", "sticky-note-symbolic" },
+        .{ "Caret", "Insertion", "insert-caret-symbolic" },
         .{ "Ink", "Drawing", "document-edit-symbolic" },
         .{ "Stamp", "Stamp", "image-x-generic-symbolic" },
         .{ "Square", "Rectangle", "checkbox-symbolic" },
@@ -569,7 +573,7 @@ fn annotKind(name: []const u8) struct { [*:0]const u8, [*:0]const u8 } {
 
 /// A row for annotation `a` of page `page_idx`, as Papers lists them: the page and who
 /// wrote it, then what it says, or the text it marks, beside a bar of its colour
-fn annotRow(doc: *Document, page_idx: usize, a: PageAnnot) *c.GtkWidget {
+fn annotRow(doc: *Document, page_idx: usize, a: PageAnnot, replies: usize) *c.GtkWidget {
     const row = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 4);
     c.gtk_widget_set_margin_start(row, 8);
     c.gtk_widget_set_margin_end(row, 8);
@@ -630,7 +634,30 @@ fn annotRow(doc: *Document, page_idx: usize, a: PageAnnot) *c.GtkWidget {
     c.gtk_widget_set_hexpand(text_lbl, 1);
     c.gtk_box_append(body, text_lbl);
     c.gtk_box_append(cast(*c.GtkBox, row), cast(*c.GtkWidget, body));
+    if (replies > 0) {
+        var rbuf: [32]u8 = undefined;
+        const txt = std.fmt.bufPrintSentinel(&rbuf, "{d} {s}", .{ replies, if (replies == 1) "reply" else "replies" }, 0) catch "";
+        const lbl = c.gtk_label_new(txt.ptr);
+        c.gtk_widget_add_css_class(lbl, "dim-label");
+        c.gtk_widget_add_css_class(lbl, "caption");
+        c.gtk_label_set_xalign(cast(*c.GtkLabel, lbl), 0.0);
+        c.gtk_box_append(cast(*c.GtkBox, row), lbl);
+    }
     return row;
+}
+
+/// How many replies answer annotation `obj_num`, or its replies, among `annots`
+fn replyCount(annots: []const PageAnnot, obj_num: i32) usize {
+    var ids: [64]i32 = undefined;
+    ids[0] = obj_num;
+    var n: usize = 1;
+    for (annots) |a| {
+        if (a.in_reply_to == 0 or n == ids.len) continue;
+        if (std.mem.indexOfScalar(i32, ids[0..n], a.in_reply_to) == null) continue;
+        ids[n] = a.obj_num;
+        n += 1;
+    }
+    return n - 1;
 }
 
 /// How big a picture's preview in its row is at most, in pixels

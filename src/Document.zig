@@ -310,6 +310,8 @@ pub const AnnotType = enum {
     stamp,
     /// A sticky note: an icon holding text
     note,
+    /// A caret marking where text is to be inserted, which its text says
+    caret,
 };
 
 pub const WidgetType = enum {
@@ -336,6 +338,8 @@ pub const PageAnnot = struct {
     author: ?[:0]u8 = null,
     /// When it was last changed, in seconds since 1970; 0 if it doesn't say
     modified: i64 = 0,
+    /// The annotation it answers, if it is a reply
+    in_reply_to: i32 = 0,
     /// The PDF subtype: "Highlight", "StrikeOut", "Stamp"…
     subtype: [16]u8 = @splat(0),
     /// Whether `color` is the annotation's own
@@ -350,7 +354,7 @@ pub const PageAnnot = struct {
     /// FreeText, Ink and Stamp annotations can be dragged to a new position in Select mode.
     pub fn isMovable(self: PageAnnot) bool {
         return switch (self.annot_type) {
-            .free_text, .ink, .stamp, .note => true,
+            .free_text, .ink, .stamp, .note, .caret => true,
             else => false,
         };
     }
@@ -1465,6 +1469,7 @@ fn pageAnnot(allocator: Allocator, raw: *const mc.TpzAnnotInfo) Allocator.Error!
             mc.TPZ_ANNOT_REDACT => .redact,
             mc.TPZ_ANNOT_STAMP => .stamp,
             mc.TPZ_ANNOT_NOTE => .note,
+            mc.TPZ_ANNOT_CARET => .caret,
             else => .other,
         },
         .widget_type = switch (raw.widget_type) {
@@ -1483,6 +1488,7 @@ fn pageAnnot(allocator: Allocator, raw: *const mc.TpzAnnotInfo) Allocator.Error!
         .contents = contents,
         .author = author,
         .modified = raw.modified,
+        .in_reply_to = raw.in_reply_to,
         .subtype = subtype: {
             var buf: [16]u8 = @splat(0);
             if (raw.subtype) |name| {
@@ -1532,6 +1538,24 @@ pub fn setStampImage(self: *Document, page_index: usize, obj_num: i32, path: [:0
 pub fn addNote(self: *Document, page_index: usize, x_pt: f32, y_pt: f32, rgb: [3]f32, text: [:0]const u8, err_buf: []u8) !i32 {
     var obj: c_int = 0;
     if (mc.tpz_doc_add_note(self.root_ctx, self.doc, @intCast(page_index), x_pt, y_pt, &rgb, text.ptr, &obj, errBufPtr(err_buf), err_buf.len) != 0) return error.AnnotFailed;
+    self.edited(page_index);
+    return obj;
+}
+
+/// Answer annotation `parent` of `page_index` with `text`, as an undo step of its own, or
+/// with `merge` as part of the last one. Returns the reply.
+pub fn addReply(self: *Document, page_index: usize, parent: i32, text: [:0]const u8, merge: bool, err_buf: []u8) !i32 {
+    var obj: c_int = 0;
+    if (mc.tpz_doc_add_reply(self.root_ctx, self.doc, @intCast(page_index), parent, text.ptr, @intFromBool(merge), &obj, errBufPtr(err_buf), err_buf.len) != 0) return error.AnnotFailed;
+    self.edited(page_index);
+    return obj;
+}
+
+/// Mark where text is to be inserted on `page_index` with a caret filling `rect`.
+/// Returns the annotation.
+pub fn addCaret(self: *Document, page_index: usize, rect: SelectionRect, rgb: [3]f32, err_buf: []u8) !i32 {
+    var obj: c_int = 0;
+    if (mc.tpz_doc_add_caret(self.root_ctx, self.doc, @intCast(page_index), rectToC(rect), &rgb, &obj, errBufPtr(err_buf), err_buf.len) != 0) return error.AnnotFailed;
     self.edited(page_index);
     return obj;
 }
@@ -3192,6 +3216,63 @@ test "a note is put on a page, kept on it, and given new text" {
     try std.testing.expect(doc.canUndo());
     _ = try doc.undo(&err_buf);
     try std.testing.expectEqualStrings("First", doc.getPageAnnots(0)[0].contents.?);
+}
+
+test "a note is answered, and its replies go with it" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_reply_test.pdf";
+    try writeBlankPdf(io, path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const note = try doc.addNote(0, 100, 100, .{ 0.96, 0.83, 0.18 }, "Why?", &err_buf);
+    const reply = try doc.addReply(0, note, "Because.", false, &err_buf);
+    const again = try doc.addReply(0, reply, "Ah.", true, &err_buf);
+    const annots = doc.getPageAnnots(0);
+    try std.testing.expectEqual(@as(usize, 3), annots.len);
+    try std.testing.expectEqual(@as(i32, 0), annots[0].in_reply_to);
+    try std.testing.expectEqual(note, annots[1].in_reply_to);
+    try std.testing.expectEqualStrings("Because.", annots[1].contents.?);
+    try std.testing.expectEqual(AnnotType.note, annots[1].annot_type);
+    try std.testing.expectEqual(reply, annots[2].in_reply_to);
+    try std.testing.expectEqual(again, annots[2].obj_num);
+
+    // Both replies were one step
+    _ = try doc.undo(&err_buf);
+    try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
+    _ = try doc.redo(&err_buf);
+
+    try doc.deleteAnnot(0, note, &err_buf);
+    try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(0).len);
+}
+
+test "a caret marks where text goes, and says what" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_caret_test.pdf";
+    try writeBlankPdf(io, path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const obj = try doc.addCaret(0, .{ .x0 = 100, .y0 = 200, .x1 = 106, .y1 = 206 }, .{ 0.21, 0.52, 0.89 }, &err_buf);
+    try doc.setAnnotContents(0, obj, "not ", true, &err_buf);
+    const a = doc.getPageAnnots(0)[0];
+    try std.testing.expectEqual(AnnotType.caret, a.annot_type);
+    try std.testing.expectEqualStrings("not ", a.contents.?);
+    // MuPDF draws it with some room around
+    try std.testing.expect(a.rect.x0 <= 100 and a.rect.x1 >= 106);
+    try std.testing.expect(a.rect.y0 <= 200 and a.rect.y1 >= 206);
+    try std.testing.expect(a.rect.x1 - a.rect.x0 < 30);
+    // Added and said in one step
+    _ = try doc.undo(&err_buf);
+    try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(0).len);
 }
 
 test "an image is put on a page as a stamp, scaled down to fit and kept on the page" {

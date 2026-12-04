@@ -437,8 +437,18 @@ typedef struct RunAnnotArgs {
     fz_device *dev;
 } RunAnnotArgs;
 
+/* The object number of the annotation `annot` answers; 0 if none */
+static int reply_parent(fz_context *fz, pdf_annot *annot) {
+    return pdf_to_num(fz, pdf_dict_get(fz, pdf_annot_obj(fz, annot), PDF_NAME(IRT)));
+}
+
+/* A reply is a note shown with what it answers, as Acrobat shows it, not an icon of its own */
+static int is_reply_note(fz_context *fz, pdf_annot *annot) {
+    return pdf_annot_type(fz, annot) == PDF_ANNOT_TEXT && reply_parent(fz, annot) > 0;
+}
+
 static void run_annot_visit(fz_context *fz, pdf_annot *annot, int is_widget, void *ud) {
-    (void)is_widget;
+    if (!is_widget && is_reply_note(fz, annot)) return;
     pdf_run_annot(fz, annot, ((RunAnnotArgs *)ud)->dev, fz_identity, NULL);
 }
 
@@ -1235,6 +1245,7 @@ static TpzAnnotType map_annot_type(enum pdf_annot_type t) {
         case PDF_ANNOT_REDACT: return TPZ_ANNOT_REDACT;
         case PDF_ANNOT_STAMP: return TPZ_ANNOT_STAMP;
         case PDF_ANNOT_TEXT: return TPZ_ANNOT_NOTE;
+        case PDF_ANNOT_CARET: return TPZ_ANNOT_CARET;
         default: return TPZ_ANNOT_OTHER;
     }
 }
@@ -1379,6 +1390,7 @@ static void annot_info(fz_context *fz, pdf_annot *a, enum pdf_annot_type type, T
         info->author = author && author[0] ? author : NULL;
     }
     if (type != PDF_ANNOT_WIDGET) {
+        info->in_reply_to = reply_parent(fz, a);
         fz_try(fz) {
             info->modified = pdf_annot_modification_date(fz, a);
             if (info->modified <= 0) info->modified = pdf_annot_creation_date(fz, a);
@@ -1874,6 +1886,101 @@ int tpz_doc_set_annot_contents(TpzContext *ctx, TpzDoc *doc, int page_num, int o
         return -1;
     }
     return run_pdf_page_op(ctx, doc, page_num, "Edit Note", merge, obj_num, op_set_contents, (void *)text, err_buf, err_len);
+}
+
+typedef struct ReplyOp {
+    const char *text;
+    int out_obj_num;
+} ReplyOp;
+
+static void op_add_reply(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *parent, void *ud) {
+    (void)pdf;
+    ReplyOp *op = ud;
+    pdf_annot *annot = NULL;
+    fz_var(annot);
+    fz_try(fz) {
+        /* Where what it answers starts, as Acrobat puts replies */
+        fz_rect r = pdf_bound_annot(fz, parent);
+        annot = create_annot(fz, page, PDF_ANNOT_TEXT);
+        pdf_set_annot_icon_name(fz, annot, "Comment");
+        pdf_set_annot_rect(fz, annot, fz_make_rect(r.x0, r.y0, r.x0 + NOTE_ICON_PT, r.y0 + NOTE_ICON_PT));
+        pdf_dict_put(fz, pdf_annot_obj(fz, annot), PDF_NAME(IRT), pdf_annot_obj(fz, parent));
+        pdf_set_annot_contents(fz, annot, op->text);
+        pdf_update_annot(fz, annot);
+        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
+    } fz_always(fz) {
+        pdf_drop_annot(fz, annot);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_doc_add_reply(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    int parent_obj,
+    const char *text,
+    int merge,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+) {
+    if (out_obj_num) *out_obj_num = 0;
+    if (parent_obj <= 0 || !text) {
+        write_err(err_buf, err_len, "invalid reply arguments");
+        return -1;
+    }
+    ReplyOp op = { text, 0 };
+    int status = run_pdf_page_op(ctx, doc, page_num, "Reply", merge, parent_obj, op_add_reply, &op, err_buf, err_len);
+    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
+    return status;
+}
+
+typedef struct CaretOp {
+    TpzRect rect;
+    const float *rgb;
+    int out_obj_num;
+} CaretOp;
+
+static void op_add_caret(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
+    (void)pdf;
+    (void)target;
+    CaretOp *op = ud;
+    pdf_annot *annot = NULL;
+    fz_var(annot);
+    fz_try(fz) {
+        annot = create_annot(fz, page, PDF_ANNOT_CARET);
+        pdf_set_annot_rect(fz, annot, rect_from_c(op->rect));
+        pdf_set_annot_color(fz, annot, 3, op->rgb);
+        pdf_update_annot(fz, annot);
+        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
+    } fz_always(fz) {
+        pdf_drop_annot(fz, annot);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_doc_add_caret(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    TpzRect rect,
+    const float rgb[3],
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+) {
+    if (out_obj_num) *out_obj_num = 0;
+    if (!rgb) {
+        write_err(err_buf, err_len, "invalid caret arguments");
+        return -1;
+    }
+    CaretOp op = { rect, rgb, 0 };
+    int status = run_pdf_page_op(ctx, doc, page_num, "Mark Insertion", 0, 0, op_add_caret, &op, err_buf, err_len);
+    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
+    return status;
 }
 
 typedef struct FreeTextOp {
@@ -2508,10 +2615,32 @@ int tpz_doc_remark(
     return status;
 }
 
+/* Whether `num` is among the first `n` of `nums` */
+static int has_num(const int *nums, int n, int num) {
+    for (int i = 0; i < n; i++) if (nums[i] == num) return 1;
+    return 0;
+}
+
 static void op_delete_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
     (void)pdf;
     (void)ud;
+    /* Its replies go with it, and theirs */
+    enum { MAX_GONE = 512 };
+    int gone[MAX_GONE];
+    int n = 0;
+    gone[n++] = pdf_to_num(fz, pdf_annot_obj(fz, annot));
     pdf_delete_annot(fz, page, annot);
+    int found = 1;
+    while (found && n < MAX_GONE) {
+        found = 0;
+        for (pdf_annot *a = pdf_first_annot(fz, page); a != NULL; a = pdf_next_annot(fz, a)) {
+            if (!has_num(gone, n, reply_parent(fz, a))) continue;
+            gone[n++] = pdf_to_num(fz, pdf_annot_obj(fz, a));
+            pdf_delete_annot(fz, page, a);
+            found = 1;
+            break;
+        }
+    }
     pdf_update_page(fz, page);
 }
 

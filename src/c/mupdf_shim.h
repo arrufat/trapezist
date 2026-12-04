@@ -224,6 +224,8 @@ typedef enum TpzAnnotType {
     TPZ_ANNOT_STAMP = 9,
     /* A sticky note: PDF's Text annotation */
     TPZ_ANNOT_NOTE = 10,
+    /* Where text is to be inserted */
+    TPZ_ANNOT_CARET = 11,
 } TpzAnnotType;
 
 typedef enum TpzWidgetType {
@@ -255,6 +257,7 @@ typedef struct TpzAnnotInfo {
     int has_color;             /* Whether `color` is the annotation's own */
     const char *marked_text;   /* For text markup, the page text it marks (NULL if none) */
     int64_t modified;          /* When last changed, in seconds since 1970; 0 if unknown */
+    int in_reply_to;           /* The annotation it answers (its object number); 0 if none */
 } TpzAnnotInfo;
 
 int tpz_doc_is_pdf(TpzContext *ctx, TpzDoc *doc);
@@ -342,6 +345,34 @@ int tpz_doc_add_note(
 /* Set the text of annotation `obj_num`, as one undo step, or with `merge` as part of the
  * last one; 0 on success */
 int tpz_doc_set_annot_contents(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, const char *text, int merge, char *err_buf, size_t err_len);
+
+/* Answer annotation `parent_obj` of `page_num` with `text`: a note of its own, linked to
+ * it, which isn't drawn. With `merge` part of the last undo step; *out_obj_num is the
+ * reply's object number; 0 on success */
+int tpz_doc_add_reply(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    int parent_obj,
+    const char *text,
+    int merge,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+);
+
+/* Mark where text is to be inserted on `page_num` with a caret filling `rect`, in `rgb`;
+ * *out_obj_num is its object number; 0 on success */
+int tpz_doc_add_caret(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    TpzRect rect,
+    const float rgb[3],
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+);
 
 int tpz_doc_set_stamp_image(
     TpzContext *ctx,
