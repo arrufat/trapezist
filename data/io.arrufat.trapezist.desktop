@@ -1,13 +1,13 @@
 [Desktop Entry]
 Name=Trapezist
 GenericName=Document Viewer
-Comment=Fast Wayland PDF viewer powered by MuPDF
+Comment=Fast PDF, EPUB, XPS and comic book viewer powered by MuPDF
 Exec=tpz %U
 Icon=io.arrufat.trapezist
 Terminal=false
 Type=Application
 Categories=GNOME;GTK;Office;Viewer;
-Keywords=pdf;document;viewer;reader;mupdf;tpz;
-MimeType=application/pdf;application/x-pdf;application/x-bzpdf;application/x-gzpdf;
+Keywords=pdf;epub;ebook;xps;cbz;comic;document;viewer;reader;mupdf;tpz;
+MimeType=application/pdf;application/x-pdf;application/x-bzpdf;application/x-gzpdf;application/epub+zip;application/x-mobipocket-ebook;application/x-fictionbook+xml;application/oxps;application/vnd.ms-xpsdocument;application/vnd.comicbook+zip;application/x-cbz;
 StartupNotify=true
 StartupWMClass=io.arrufat.trapezist

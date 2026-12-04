@@ -80,11 +80,11 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
             const body: [*:0]const u8 = if (password_z != null)
                 "Incorrect password. Please try again."
             else
-                "This PDF is encrypted. Enter the password to unlock it.";
+                "This document is encrypted. Enter the password to unlock it.";
             dialogs.promptPassword(cast(*c.GtkWidget, w.window), body, Session, self, onPasswordSubmitted);
             return;
         }
-        if (!reloading) w.showErrorToast(&err_buf, "Failed to open PDF file");
+        if (!reloading) w.showErrorToast(&err_buf, "Failed to open document");
         return;
     };
 
@@ -214,7 +214,7 @@ fn onSaveAsChosen(self: *Session, dest: [:0]const u8) void {
 
 pub fn showOpenDialog(self: *Session) void {
     const w = self.window();
-    const dialog = dialogs.pdfFileDialog("Open PDF Document");
+    const dialog = dialogs.documentFileDialog("Open Document");
     c.gtk_file_dialog_open(dialog, cast(*c.GtkWindow, w.window), null, &onOpenDialogFinished, self);
     c.g_object_unref(dialog);
 }

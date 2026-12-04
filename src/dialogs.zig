@@ -166,7 +166,7 @@ pub fn showAbout(parent: *c.GtkWidget) void {
         c.adw_get_micro_version(),
     }, 0) catch "";
     c.adw_about_dialog_set_debug_info(about, debug_info.ptr);
-    c.adw_about_dialog_set_comments(about, "Read, fill in and annotate PDF documents.");
+    c.adw_about_dialog_set_comments(about, "Read PDF, EPUB, XPS and comic book files; fill in and annotate PDFs.");
     c.adw_about_dialog_set_website(about, "https://github.com/arrufat/trapezist");
     c.adw_about_dialog_set_issue_url(about, "https://github.com/arrufat/trapezist/issues");
     var developers = [_:null]?[*:0]const u8{"Adrià Arrufat https://github.com/arrufat"};
@@ -194,6 +194,38 @@ pub fn pdfFileDialog(title: [*:0]const u8) *c.GtkFileDialog {
     c.gtk_file_filter_set_name(filter, "PDF Documents");
     c.gtk_file_filter_add_mime_type(filter, "application/pdf");
     c.gtk_file_filter_add_suffix(filter, "pdf");
+
+    const filters = c.g_list_store_new(c.gtk_file_filter_get_type());
+    defer c.g_object_unref(filters);
+    c.g_list_store_append(filters, filter);
+    c.gtk_file_dialog_set_filters(dialog, ui.cast(*c.GListModel, filters));
+    return dialog;
+}
+
+/// The formats MuPDF opens that are offered, as (MIME type, suffix)
+const document_types = [_]struct { [*:0]const u8, [*:0]const u8 }{
+    .{ "application/pdf", "pdf" },
+    .{ "application/epub+zip", "epub" },
+    .{ "application/x-mobipocket-ebook", "mobi" },
+    .{ "application/x-fictionbook+xml", "fb2" },
+    .{ "application/oxps", "oxps" },
+    .{ "application/vnd.ms-xpsdocument", "xps" },
+    .{ "application/vnd.comicbook+zip", "cbz" },
+};
+
+/// A file dialog titled `title` that filters for the documents Trapezist opens. The
+/// caller owns it.
+pub fn documentFileDialog(title: [*:0]const u8) *c.GtkFileDialog {
+    const dialog = c.gtk_file_dialog_new().?;
+    c.gtk_file_dialog_set_title(dialog, title);
+
+    const filter = c.gtk_file_filter_new();
+    defer c.g_object_unref(filter);
+    c.gtk_file_filter_set_name(filter, "Documents");
+    for (document_types) |t| {
+        c.gtk_file_filter_add_mime_type(filter, t[0]);
+        c.gtk_file_filter_add_suffix(filter, t[1]);
+    }
 
     const filters = c.g_list_store_new(c.gtk_file_filter_get_type());
     defer c.g_object_unref(filters);

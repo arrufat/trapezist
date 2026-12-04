@@ -273,10 +273,10 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
 
     const empty_page: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
-    c.adw_status_page_set_title(empty_page, "Open a PDF Document");
-    c.adw_status_page_set_description(empty_page, "Drop a PDF file here, press Ctrl+O, or pass a file path on the command line.");
+    c.adw_status_page_set_title(empty_page, "Open a Document");
+    c.adw_status_page_set_description(empty_page, "Drop a PDF, EPUB, XPS or comic book file here, press Ctrl+O, or pass a file path on the command line.");
     c.adw_status_page_set_icon_name(empty_page, "application-pdf-symbolic");
-    const empty_open_btn: *c.GtkWidget = c.gtk_button_new_with_label("Open PDF…");
+    const empty_open_btn: *c.GtkWidget = c.gtk_button_new_with_label("Open Document…");
     c.gtk_widget_add_css_class(empty_open_btn, "pill");
     c.gtk_widget_add_css_class(empty_open_btn, "suggested-action");
     c.gtk_widget_set_halign(empty_open_btn, c.GTK_ALIGN_CENTER);
@@ -424,7 +424,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(drag_gesture, "drag-update", &onDragUpdate, self);
     c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, drag_gesture));
 
-    // Drag-and-drop PDF files onto window
+    // Drag-and-drop documents onto window
     const drop_target: *c.GtkDropTarget = c.gtk_drop_target_new(c.g_file_get_type(), c.GDK_ACTION_COPY).?;
     connect(drop_target, "drop", &Session.onFileDrop, &self.session);
     c.gtk_widget_add_controller(cast(*c.GtkWidget, win), cast(*c.GtkEventController, drop_target));
@@ -458,6 +458,10 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?Layout.ScrollPos) 
     self.updateWindowTitle();
 
     self.has_page_labels = new_doc.hasPageLabels();
+    // Only PDFs take annotations: EPUB, XPS and comic books are read only
+    const pdf = new_doc.isPdf();
+    if (!pdf) c.gtk_toggle_button_set_active(self.annot_toggle_btn, 0);
+    c.gtk_widget_set_visible(self.annot_bar.widget(), @intFromBool(pdf));
     var total_buf: [32]u8 = undefined;
     const total_z = std.mem.printSentinel(&total_buf, "/ {d}", .{new_doc.pageCount()}, 0) catch "/ ?";
     c.gtk_label_set_text(self.page_total_label, total_z.ptr);
