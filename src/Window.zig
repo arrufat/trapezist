@@ -1772,7 +1772,7 @@ fn onKeyPressed(
     }
 
     if ((keyval == keymap.Key.Return or keyval == keymap.Key.Escape) and self.annots.ink.hasPoints()) {
-        self.annots.commitInk();
+        self.annots.finishInk();
         return 1;
     }
     if (self.annots.onKey(keyval, state)) return 1;

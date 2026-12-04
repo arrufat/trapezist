@@ -199,9 +199,13 @@ fn fontNameBuf(family: usize) [16]u8 {
 pub fn setTool(self: *AnnotEditor, tool: Tool) void {
     const w = self.window();
     self.finishInlineText();
-    if (self.tool == .ink and tool != .ink) self.commitInk();
+    const drawn = if (self.tool == .ink and tool != .ink) self.commitInk() else null;
     self.tool = tool;
     if (tool != .select) self.selected = null;
+    // A drawing just finished is selected, as with Enter
+    if (tool == .select) if (drawn) |ref| {
+        self.selected = ref;
+    };
     w.annot_bar.setTool(tool);
     self.syncBar();
     Canvas.queueDraw(w.canvas);
@@ -213,7 +217,7 @@ pub fn setTool(self: *AnnotEditor, tool: Tool) void {
 /// Add any text being typed, and the drawing in progress
 pub fn finishPending(self: *AnnotEditor) void {
     self.finishInlineText();
-    self.commitInk();
+    _ = self.commitInk();
 }
 
 pub fn updateUndoRedoState(self: *AnnotEditor) void {
@@ -935,8 +939,10 @@ pub fn dragBegin(self: *AnnotEditor, x: f64, y: f64, hit: ?Layout.HitResult) boo
         const pt: PointPt = .{ .x = at.x_pt, .y = at.y_pt };
         // A stroke away from the current drawing starts a new annotation
         if (self.ink.page != null and !self.ink.isNear(at.page_index, pt, INK_GROUP_PROXIMITY_PT)) {
-            self.commitInk();
+            _ = self.commitInk();
         }
+        // Drawing on, past the drawing finished last
+        self.select(null);
         self.ink.beginStroke(w.allocator, at.page_index, pt) catch return true;
         Canvas.queueDraw(w.canvas);
         return true;
@@ -1321,20 +1327,27 @@ pub fn dropTransform(self: *AnnotEditor) void {
 
 // ---------------- Drawings ----------------
 
-/// Add the drawing in progress to its page, as one Ink annotation
-pub fn commitInk(self: *AnnotEditor) void {
+/// Add the drawing in progress to its page, as one Ink annotation, and return it
+pub fn commitInk(self: *AnnotEditor) ?AnnotRef {
     const w = self.window();
-    const page = self.ink.page orelse return;
+    const page = self.ink.page orelse return null;
     defer self.ink.clear();
-    const doc = w.doc orelse return;
-    if (!self.ink.hasStrokes()) return;
+    const doc = w.doc orelse return null;
+    if (!self.ink.hasStrokes()) return null;
 
     var err_buf: [256]u8 = @splat(0);
-    _ = doc.addInk(page, self.ink.strokes.items, self.ink.points.items, self.ink_stroke_width, self.ink_color, 1.0, &err_buf) catch {
+    const obj = doc.addInk(page, self.ink.strokes.items, self.ink.points.items, self.ink_stroke_width, self.ink_color, 1.0, &err_buf) catch {
         w.showErrorToast(&err_buf, "Failed to add ink annotation");
-        return;
+        return null;
     };
     self.edited(page);
+    return .{ .page_index = page, .obj_num = obj };
+}
+
+/// Enter or Esc: add the drawing in progress and select it, so its handles resize and
+/// turn it, and the arrow keys move it, whatever the tool
+pub fn finishInk(self: *AnnotEditor) void {
+    if (self.commitInk()) |ref| self.select(ref);
 }
 
 // ---------------- Text typed on the page ----------------
