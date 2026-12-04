@@ -437,7 +437,8 @@ int tpz_file_unrestricted(TpzContext *ctx, const char *path, const char *passwor
 typedef struct TpzExport TpzExport;
 
 /* Start writing to `path` as `format` ("png", "text", "docx", "odt", "pdf"…) with the
- * writer's `options`; for images, a %d in `path` takes each page's number */
+ * writer's `options`. PNG images are a file for each page, a %d in `path` taking the
+ * page's number, from 1, and `options` "resolution=N" */
 TpzExport *tpz_export_begin(TpzContext *ctx, const char *path, const char *format, const char *options, char *err_buf, size_t err_len);
 /* Write page `page` of `doc`, as it is shown, annotations and all */
 int tpz_export_page(TpzContext *ctx, TpzDoc *doc, TpzExport *ex, int page, char *err_buf, size_t err_len);

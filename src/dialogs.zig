@@ -240,10 +240,12 @@ const export_types = [_]FileType{
     .{ "text/plain", "txt" },
     .{ "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx" },
     .{ "application/vnd.oasis.opendocument.text", "odt" },
+    .{ "text/html", "html" },
+    .{ "application/vnd.comicbook+zip", "cbz" },
 };
 
 /// What a file dialog lists
-pub const Files = enum { pdf, documents, images, png, jpeg, text, docx, odt };
+pub const Files = enum { pdf, documents, images, png, jpeg, text, docx, odt, html, cbz };
 
 /// A file dialog titled `title` that filters for `files`. The caller owns it.
 pub fn fileDialog(title: [*:0]const u8, files: Files) *c.GtkFileDialog {
@@ -256,6 +258,8 @@ pub fn fileDialog(title: [*:0]const u8, files: Files) *c.GtkFileDialog {
         .text => .{ "Text Files", export_types[0..1] },
         .docx => .{ "Word Documents", export_types[1..2] },
         .odt => .{ "OpenDocument Text", export_types[2..3] },
+        .html => .{ "Web Pages", export_types[3..4] },
+        .cbz => .{ "Comic Books", export_types[4..5] },
     };
     const filter = c.gtk_file_filter_new();
     defer c.g_object_unref(filter);

@@ -16,8 +16,9 @@ const SLICE_US = 30_000;
 window: ?*Window = null,
 doc: ?*Document = null,
 handle: ?Document.Export = null,
+/// The pages to write, owned, and how many are written
+pages: []usize = &.{},
 next: usize = 0,
-count: usize = 0,
 idle: c_uint = 0,
 toast: ?*c.AdwToast = null,
 /// The file written, removed if the export stops; null for images, written to a folder
@@ -30,12 +31,13 @@ pub fn running(self: *const Export) bool {
     return self.handle != null;
 }
 
-/// Write every page of `doc` to `path` as `format` with the writer's `options`; `file`
-/// says it is one file, rather than images
+/// Write `pages` (owned, taken even on failure) of `doc` to `path` as `format` with the
+/// writer's `options`; `file` says it is one file, rather than images
 pub fn start(
     self: *Export,
     w: *Window,
     doc: *Document,
+    pages: []usize,
     path: [:0]const u8,
     format: [*:0]const u8,
     options: [*:0]const u8,
@@ -43,12 +45,15 @@ pub fn start(
     done: []const u8,
 ) void {
     self.stop(false);
-    const handle = doc.exportBegin(path, format, options) catch return w.showDocError("Failed to export");
+    const handle = doc.exportBegin(path, format, options) catch {
+        w.allocator.free(pages);
+        return w.showDocError("Failed to export");
+    };
     self.* = .{
         .window = w,
         .doc = doc,
         .handle = handle,
-        .count = doc.pageCount(),
+        .pages = pages,
         .file = if (file) w.allocator.dupeSentinel(u8, path, 0) catch null else null,
     };
     const n = @min(done.len, self.done.len);
@@ -83,6 +88,9 @@ fn finish(self: *Export) void {
     if (self.toast) |t| c.adw_toast_dismiss(t);
     if (self.file) |f| w.allocator.free(f);
     self.file = null;
+    w.allocator.free(self.pages);
+    self.pages = &.{};
+    self.next = 0;
 }
 
 fn onIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
@@ -92,14 +100,15 @@ fn onIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
     const handle = self.handle orelse return c.G_SOURCE_REMOVE;
 
     const deadline = c.g_get_monotonic_time() + SLICE_US;
-    while (self.next < self.count) {
-        doc.exportPage(handle, self.next) catch return self.fail();
+    const count = self.pages.len;
+    while (self.next < count) {
+        doc.exportPage(handle, self.pages[self.next]) catch return self.fail();
         self.next += 1;
         if (c.g_get_monotonic_time() >= deadline) break;
     }
-    if (self.next < self.count) {
+    if (self.next < count) {
         var buf: [64]u8 = undefined;
-        const msg = std.fmt.bufPrintSentinel(&buf, "Exporting page {d} of {d}…", .{ self.next + 1, self.count }, 0) catch "Exporting…";
+        const msg = std.fmt.bufPrintSentinel(&buf, "Exporting page {d} of {d}…", .{ self.next + 1, count }, 0) catch "Exporting…";
         if (self.toast) |t| c.adw_toast_set_title(t, msg.ptr);
         return @intFromBool(true);
     }

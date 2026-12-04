@@ -11,6 +11,7 @@ pub const Export = @import("Tools/Export.zig");
 const Window = @import("../Window.zig");
 const dialogs = @import("../dialogs.zig");
 const tools = @import("../tools.zig");
+const page_ranges = @import("../page_ranges.zig");
 const ui = @import("../ui.zig");
 const cast = ui.cast;
 
@@ -51,6 +52,8 @@ secrets: tools.password.Options = .{},
 /// The export under way, and how it was asked for while its destination is chosen
 exporting: Export = .{},
 convert: tools.convert.Options = .{},
+/// The page shown when Export was asked for
+export_page: usize = 0,
 /// The owner password, asked for to change the password of a PDF that restricts
 /// its readers; empty when the file's own password is enough
 owner: tools.password.Secret = .{},
@@ -155,13 +158,14 @@ fn onProtectChosen(self: *Tools, opts: tools.password.Options) void {
     } } });
 }
 
-/// Write every page in another format, the open document's pages as they are shown,
+/// Write the pages in another format, the open document's pages as they are shown,
 /// changes not saved included
 pub fn exportDocument(self: *Tools) void {
     const w = self.window();
     w.annotator.finishPending();
     const doc = w.doc orelse return;
-    tools.convert.show(w.allocator, self.parent(), doc.isPdf(), Tools, self, onConvertChosen);
+    self.export_page = w.currentPage();
+    tools.convert.show(w.allocator, self.parent(), doc.isPdf(), doc.pageCount(), Tools, self, onConvertChosen);
 }
 
 fn onConvertChosen(self: *Tools, opts: tools.convert.Options) void {
@@ -183,31 +187,59 @@ fn stem(self: *Tools) []const u8 {
     return if (dot > 0) base[0..dot] else base;
 }
 
+/// The pages chosen to export, owned; null if there are none now, as the document changed
+fn exportPages(self: *Tools, doc: *Document) ?[]usize {
+    const w = self.window();
+    const count = doc.pageCount();
+    const pages = switch (self.convert.which) {
+        .all, .current => blk: {
+            const one = self.convert.which == .current;
+            if (one and self.export_page >= count) break :blk null;
+            const pages = w.allocator.alloc(usize, if (one) 1 else count) catch return null;
+            if (one) pages[0] = self.export_page else for (pages, 0..) |*p, i| {
+                p.* = i;
+            }
+            break :blk pages;
+        },
+        .range => page_ranges.parse(w.allocator, self.convert.rangeText(), count) catch null,
+    };
+    if (pages == null) w.showToast("Those pages are no longer there");
+    return pages;
+}
+
+/// The writer's options: the resolution of images, or compressed PDF
+fn writerOptions(self: *Tools, buf: []u8) [:0]const u8 {
+    const f = self.convert.format;
+    if (f.drawn()) return std.fmt.bufPrintSentinel(buf, "resolution={d}", .{self.convert.dpi}, 0) catch "";
+    return if (f == .pdf) "compress" else "";
+}
+
 fn onExportFile(self: *Tools, dest: [:0]const u8) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    const f = self.convert.format;
+    const pages = self.exportPages(doc) orelse return;
+    var opt_buf: [32]u8 = undefined;
     var done_buf: [300]u8 = undefined;
     const done = std.fmt.bufPrint(&done_buf, "Exported {s}", .{std.Io.Dir.path.basename(dest)}) catch "Exported";
-    self.exporting.start(w, doc, dest, f.writer(), if (f == .pdf) "compress" else "", true, done);
+    self.exporting.start(w, doc, pages, dest, self.convert.format.writer(), self.writerOptions(&opt_buf), true, done);
 }
 
 /// Images are named after the file and numbered by page, zero-padded to sort in order
 fn onExportFolder(self: *Tools, folder: [:0]const u8) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    const count = doc.pageCount();
-    const digits = std.math.log10_int(@max(count, 1)) + 1;
+    const digits = std.math.log10_int(@max(doc.pageCount(), 1)) + 1;
     var path_buf: [4096]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}-%0{d}d.png", .{ folder, self.stem(), digits }, 0) catch {
         w.showToast("Path too long to export");
         return;
     };
+    const pages = self.exportPages(doc) orelse return;
     var opt_buf: [32]u8 = undefined;
-    const opts = std.fmt.bufPrintSentinel(&opt_buf, "resolution={d}", .{self.convert.dpi}, 0) catch "";
     var done_buf: [300]u8 = undefined;
-    const done = std.fmt.bufPrint(&done_buf, "Exported {d} {s} to {s}", .{ count, if (count == 1) "image" else "images", std.Io.Dir.path.basename(folder) }) catch "Exported";
-    self.exporting.start(w, doc, path, "png", opts.ptr, false, done);
+    const n = pages.len;
+    const done = std.fmt.bufPrint(&done_buf, "Exported {d} {s} to {s}", .{ n, if (n == 1) "image" else "images", std.Io.Dir.path.basename(folder) }) catch "Exported";
+    self.exporting.start(w, doc, pages, path, "png", self.writerOptions(&opt_buf), false, done);
 }
 
 /// Wipe the passwords held for a tool

@@ -2371,8 +2371,12 @@ int tpz_rewrite_file(TpzContext *ctx, const char *src_path, const char *password
 
 /* ---- Export ---- */
 
+/* A document writer, or for PNG images, named after their pages: MuPDF's writer
+ * numbers them by count */
 struct TpzExport {
     fz_document_writer *writer;
+    char *png_path;
+    float png_dpi;
 };
 
 typedef struct ExportBeginArgs {
@@ -2385,6 +2389,20 @@ typedef struct ExportBeginArgs {
 static void do_export_begin(fz_context *fz, TpzDoc *unused, void *args) {
     (void)unused;
     ExportBeginArgs *a = args;
+    if (!strcmp(a->format, "png")) {
+        a->ex = fz_malloc_struct(fz, TpzExport);
+        fz_try(fz) {
+            a->ex->png_path = fz_strdup(fz, a->path);
+            const char *res = strstr(a->options, "resolution=");
+            a->ex->png_dpi = res ? (float)atof(res + strlen("resolution=")) : 72;
+            if (a->ex->png_dpi <= 0) a->ex->png_dpi = 72;
+        } fz_catch(fz) {
+            fz_free(fz, a->ex);
+            a->ex = NULL;
+            fz_rethrow(fz);
+        }
+        return;
+    }
     fz_document_writer *writer = fz_new_document_writer(fz, a->path, a->format, a->options);
     fz_try(fz) {
         a->ex = fz_malloc_struct(fz, TpzExport);
@@ -2409,11 +2427,23 @@ typedef struct ExportPageArgs {
 static void do_export_page(fz_context *fz, TpzDoc *doc, void *args) {
     ExportPageArgs *a = args;
     fz_page *page = fz_load_page(fz, doc->doc, a->page);
+    fz_pixmap *pix = NULL;
+    fz_var(pix);
     fz_try(fz) {
+        if (a->ex->png_path) {
+            char path[4096];
+            fz_format_output_path(fz, path, sizeof path, a->ex->png_path, a->page + 1);
+            float scale = a->ex->png_dpi / 72;
+            pix = fz_new_pixmap_from_page(fz, page, fz_scale(scale, scale), fz_device_rgb(fz), 0);
+            fz_set_pixmap_resolution(fz, pix, (int)a->ex->png_dpi, (int)a->ex->png_dpi);
+            fz_save_pixmap_as_png(fz, pix, path);
+            break;
+        }
         fz_device *dev = fz_begin_page(fz, a->ex->writer, fz_bound_page(fz, page));
         fz_run_page(fz, page, dev, fz_identity, NULL);
         fz_end_page(fz, a->ex->writer);
     } fz_always(fz) {
+        fz_drop_pixmap(fz, pix);
         fz_drop_page(fz, page);
     } fz_catch(fz) {
         fz_rethrow(fz);
@@ -2429,9 +2459,10 @@ static void do_export_end(fz_context *fz, TpzDoc *unused, void *args) {
     (void)unused;
     TpzExport *ex = args;
     fz_try(fz) {
-        fz_close_document_writer(fz, ex->writer);
+        if (ex->writer) fz_close_document_writer(fz, ex->writer);
     } fz_always(fz) {
         fz_drop_document_writer(fz, ex->writer);
+        fz_free(fz, ex->png_path);
         fz_free(fz, ex);
     } fz_catch(fz) {
         fz_rethrow(fz);
@@ -2444,6 +2475,7 @@ int tpz_export_end(TpzContext *ctx, TpzExport *ex, char *err_buf, size_t err_len
 
 void tpz_export_abandon(TpzContext *ctx, TpzExport *ex) {
     fz_drop_document_writer(ctx->fz, ex->writer);
+    fz_free(ctx->fz, ex->png_path);
     fz_free(ctx->fz, ex);
 }
 
