@@ -3,6 +3,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const mc = @import("mupdf_c");
 const layout = @import("layout.zig");
+const dark = @import("dark.zig");
 
 const MAX_CACHED_DISPLAY_LISTS: usize = 32;
 
@@ -20,7 +21,23 @@ pub const RenderedPixmap = struct {
     pub fn deinit(self: RenderedPixmap) void {
         mc.tpz_samples_free(self.samples);
     }
+
+    fn fromC(pix: mc.TpzPixmap, recolor_dark: bool, premultiplied: bool) ?RenderedPixmap {
+        const samples = pix.samples orelse return null;
+        const out: RenderedPixmap = .{ .samples = @ptrCast(samples), .len = pix.len, .width = pix.width, .height = pix.height, .stride = pix.stride };
+        if (recolor_dark) dark.rgba(out.samples, @intCast(out.width), @intCast(out.height), @intCast(out.stride), premultiplied);
+        return out;
+    }
 };
+
+pub fn mupdfVersion() []const u8 {
+    return std.mem.span(mc.tpz_mupdf_version());
+}
+
+/// Frees `RenderedPixmap.samples` once handed over, as to a GdkTexture
+pub fn freeSamples(samples: ?*anyopaque) callconv(.c) void {
+    mc.tpz_samples_free(samples);
+}
 
 pub const OutlineItem = struct {
     title: [:0]u8,
@@ -47,6 +64,10 @@ pub const Matrix = struct {
     d: f32 = 1.0,
     e: f32 = 0.0,
     f: f32 = 0.0,
+
+    pub fn translate(dx: f32, dy: f32) Matrix {
+        return .{ .e = dx, .f = dy };
+    }
 
     /// Scale by (sx, sy) about point (ox, oy)
     pub fn scaleAbout(sx: f32, sy: f32, ox: f32, oy: f32) Matrix {
@@ -832,11 +853,12 @@ pub const Document = struct {
     }
 
     pub fn canUndo(self: *Document) bool {
-        return mc.tpz_doc_can_undo(self.root_ctx, self.doc) != 0;
+        return self.undoState().current > 0;
     }
 
     pub fn canRedo(self: *Document) bool {
-        return mc.tpz_doc_can_redo(self.root_ctx, self.doc) != 0;
+        const st = self.undoState();
+        return st.current < st.steps;
     }
 
     /// Where the undo history stands: `current` steps applied out of `steps`.
@@ -1043,38 +1065,16 @@ pub const Document = struct {
         return obj_num;
     }
 
-    pub fn moveAnnot(
-        self: *Document,
-        page_index: usize,
-        obj_num: i32,
-        dx_pt: f32,
-        dy_pt: f32,
-        merge: bool,
-        err_buf: []u8,
-    ) !void {
-        const rc = mc.tpz_doc_move_annot(
-            self.root_ctx,
-            self.doc,
-            @intCast(page_index),
-            obj_num,
-            dx_pt,
-            dy_pt,
-            @intFromBool(merge),
-            errBufPtr(err_buf),
-            err_buf.len,
-        );
-        if (rc != 0) return error.AnnotFailed;
-        self.invalidatePage(page_index);
-    }
-
     /// Transform an annotation by `m` in page space: an Ink annotation's strokes point by
     /// point, their width multiplied by `border_scale`, or else the bounds of its rectangle.
+    /// With `merge`, part of the last undo step.
     pub fn transformAnnot(
         self: *Document,
         page_index: usize,
         obj_num: i32,
         m: Matrix,
         border_scale: f32,
+        merge: bool,
         err_buf: []u8,
     ) !void {
         const coeffs = [6]f32{ m.a, m.b, m.c, m.d, m.e, m.f };
@@ -1085,6 +1085,7 @@ pub const Document = struct {
             obj_num,
             &coeffs,
             border_scale,
+            @intFromBool(merge),
             errBufPtr(err_buf),
             err_buf.len,
         );
@@ -1096,9 +1097,8 @@ pub const Document = struct {
     /// `rotation_deg`: premultiplied RGBA over transparency, covering its bounds.
     pub fn renderAnnot(self: *Document, page_index: usize, obj_num: i32, scale: f32, rotation_deg: i32, recolor_dark: bool) ?RenderedPixmap {
         var pix: mc.TpzPixmap = .{};
-        const rc = mc.tpz_doc_render_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, scale, rotation_deg, @intFromBool(recolor_dark), &pix, null, 0);
-        if (rc != 0 or pix.samples == null) return null;
-        return .{ .samples = pix.samples, .len = pix.len, .width = pix.width, .height = pix.height, .stride = pix.stride };
+        if (mc.tpz_doc_render_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, scale, rotation_deg, &pix, null, 0) != 0) return null;
+        return .fromC(pix, recolor_dark, true);
     }
 
     /// Recolour a Highlight or Ink annotation and set an Ink annotation's stroke width;
@@ -1190,13 +1190,7 @@ pub const Document = struct {
         err_buf: []u8,
     ) !void {
         // Saving changes updates the modification date, unless it was set by hand
-        if (self.hasUnsavedChanges() and !self.mod_date_set) {
-            var date_buf: [32]u8 = undefined;
-            if (mc.tpz_now_pdf_date(&date_buf, date_buf.len) == 0) {
-                const now = std.mem.sliceTo(&date_buf, 0);
-                if (mc.tpz_doc_set_metadata(self.root_ctx, self.doc, "info:ModDate", now.ptr) != 0) {}
-            }
-        }
+        if (self.hasUnsavedChanges() and !self.mod_date_set) mc.tpz_doc_touch_mod_date(self.root_ctx, self.doc);
         const rc = mc.tpz_doc_save(
             self.root_ctx,
             self.doc,
@@ -1297,15 +1291,8 @@ pub const Document = struct {
     /// touching the shared display-list cache.
     pub fn renderPageForPrint(self: *Document, page_index: usize, scale: f32, rotation_deg: i32) ?RenderedPixmap {
         var pix: mc.TpzPixmap = .{};
-        const rc = mc.tpz_doc_render_page_bgra(self.root_ctx, self.doc, @intCast(page_index), scale, rotation_deg, &pix, null, 0);
-        if (rc != 0 or pix.samples == null) return null;
-        return .{
-            .samples = pix.samples,
-            .len = pix.len,
-            .width = pix.width,
-            .height = pix.height,
-            .stride = pix.stride,
-        };
+        if (mc.tpz_doc_render_page_bgra(self.root_ctx, self.doc, @intCast(page_index), scale, rotation_deg, &pix, null, 0) != 0) return null;
+        return .fromC(pix, false, false);
     }
 
     /// Render a page (or, with `clip`, one physical-pixel tile of it) to an RGBA8888
@@ -1323,26 +1310,8 @@ pub const Document = struct {
         defer mc.tpz_display_list_drop(worker_ctx, dl);
 
         var pix: mc.TpzPixmap = .{};
-        const rc = mc.tpz_render_display_list(
-            worker_ctx,
-            dl,
-            scale,
-            rotation_deg,
-            if (recolor_dark) 1 else 0,
-            if (clip) |*r| r else null,
-            &pix,
-            null,
-            0,
-        );
-        if (rc != 0 or pix.samples == null) return null;
-
-        return .{
-            .samples = pix.samples,
-            .len = pix.len,
-            .width = pix.width,
-            .height = pix.height,
-            .stride = pix.stride,
-        };
+        if (mc.tpz_render_display_list(worker_ctx, dl, scale, rotation_deg, if (clip) |*r| r else null, &pix, null, 0) != 0) return null;
+        return .fromC(pix, recolor_dark, false);
     }
 };
 
@@ -1366,7 +1335,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
     const src_path = "/tmp/trapezist_annot_test_src.pdf";
     const dst_path = "/tmp/trapezist_annot_test_dst.pdf";
 
-    try std.testing.expectEqual(@as(c_int, 0), mc.tpz_create_blank_pdf(src_path, 1, 612.0, 792.0, @ptrCast(&err_buf), err_buf.len));
+    try writeBlankPdf(io, src_path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, dst_path) catch {};
 
@@ -1428,15 +1397,15 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         );
         // A merged edit joins the previous undo step
         const before_move = doc.undoState();
-        try doc.moveAnnot(0, ink_id, 10.0, 5.0, false, &err_buf);
-        try doc.moveAnnot(0, ink_id, 10.0, 10.0, true, &err_buf);
+        try doc.transformAnnot(0, ink_id, .translate(10.0, 5.0), 1.0, false, &err_buf);
+        try doc.transformAnnot(0, ink_id, .translate(10.0, 10.0), 1.0, true, &err_buf);
         try doc.setAnnotStyle(0, ink_id, .{ 0.8, 0.1, 0.1 }, 3.0, true, &err_buf);
         try std.testing.expectEqual(before_move.steps + 1, doc.undoState().steps);
         // Scaling about a corner keeps that corner and scales the stroke width
         const before_scale = for (doc.getPageAnnots(0)) |a| {
             if (a.obj_num == ink_id) break a;
         } else unreachable;
-        try doc.transformAnnot(0, ink_id, .scaleAbout(2.0, 2.0, before_scale.rect.x0, before_scale.rect.y0), 2.0, &err_buf);
+        try doc.transformAnnot(0, ink_id, .scaleAbout(2.0, 2.0, before_scale.rect.x0, before_scale.rect.y0), 2.0, false, &err_buf);
         // It renders alone, over transparency
         const annot_pix = doc.renderAnnot(0, ink_id, 1.0, 0, false) orelse return error.TestUnexpectedResult;
         defer annot_pix.deinit();
@@ -1541,29 +1510,14 @@ test "title and page labels come from the PDF, or are absent" {
 
     // Three pages labelled i, ii, 1, and a title padded with spaces
     const path = "/tmp/trapezist_labels_test.pdf";
-    {
-        var buf: [2048]u8 = undefined;
-        var w: std.Io.Writer = .fixed(&buf);
-        var offsets: [7]usize = undefined;
-        try w.writeAll("%PDF-1.4\n");
-        offsets[1] = w.end;
-        try w.writeAll("1 0 obj << /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 2 << /S /D >>] >> >> endobj\n");
-        offsets[2] = w.end;
-        try w.writeAll("2 0 obj << /Type /Pages /Kids [4 0 R 5 0 R 6 0 R] /Count 3 >> endobj\n");
-        offsets[3] = w.end;
-        try w.writeAll("3 0 obj << /Title ( Labelled Pages ) >> endobj\n");
-        for (4..7) |i| {
-            offsets[i] = w.end;
-            try w.print("{d} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >> endobj\n", .{i});
-        }
-        const xref_at = w.end;
-        try w.writeAll("xref\n0 7\n0000000000 65535 f \n");
-        for (1..7) |i| try w.print("{d:0>10} 00000 n \n", .{offsets[i]});
-        try w.print("trailer << /Size 7 /Root 1 0 R /Info 3 0 R >>\nstartxref\n{d}\n%%EOF\n", .{xref_at});
-        const file = try std.Io.Dir.createFileAbsolute(io, path, .{});
-        defer file.close(io);
-        try file.writeStreamingAll(io, w.buffered());
-    }
+    try writePdfWithTrailer(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 2 << /S /D >>] >> >>",
+        "<< /Type /Pages /Kids [4 0 R 5 0 R 6 0 R] /Count 3 >>",
+        "<< /Title ( Labelled Pages ) >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+    }, "/Info 3 0 R");
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
 
     {
@@ -1582,7 +1536,7 @@ test "title and page labels come from the PDF, or are absent" {
 
     // A PDF without either
     const blank_path = "/tmp/trapezist_labels_test_blank.pdf";
-    try std.testing.expectEqual(@as(c_int, 0), mc.tpz_create_blank_pdf(blank_path, 2, 612.0, 792.0, @ptrCast(&err_buf), err_buf.len));
+    try writeBlankPdf(io, blank_path, 2);
     defer std.Io.Dir.deleteFileAbsolute(io, blank_path) catch {};
     {
         const doc = try Document.open(alloc, io, blank_path, null, &err_buf);
@@ -1635,6 +1589,22 @@ fn writeImagePdf(io: std.Io, path: []const u8, dict: []const u8, data: []const u
 
 /// A PDF of `objs`, numbered from 1; the first is the catalog
 fn writePdf(io: std.Io, path: []const u8, objs: []const []const u8) !void {
+    try writePdfWithTrailer(io, path, objs, "");
+}
+
+/// A PDF of blank Letter pages
+fn writeBlankPdf(io: std.Io, path: []const u8, comptime pages: usize) !void {
+    comptime var kids: []const u8 = "";
+    inline for (0..pages) |i| kids = kids ++ std.fmt.comptimePrint(" {d} 0 R", .{i + 3});
+    var objs: [pages + 2][]const u8 = undefined;
+    objs[0] = "<< /Type /Catalog /Pages 2 0 R >>";
+    objs[1] = std.fmt.comptimePrint("<< /Type /Pages /Kids [{s} ] /Count {d} >>", .{ kids, pages });
+    for (objs[2..]) |*o| o.* = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>";
+    try writePdf(io, path, &objs);
+}
+
+/// As `writePdf`, with `extra` entries in the trailer
+fn writePdfWithTrailer(io: std.Io, path: []const u8, objs: []const []const u8, extra: []const u8) !void {
     var buf: [8192]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buf);
     var offsets: [32]usize = undefined;
@@ -1646,7 +1616,7 @@ fn writePdf(io: std.Io, path: []const u8, objs: []const []const u8) !void {
     const xref_at = w.end;
     try w.print("xref\n0 {d}\n0000000000 65535 f \n", .{objs.len + 1});
     for (1..objs.len + 1) |i| try w.print("{d:0>10} 00000 n \n", .{offsets[i]});
-    try w.print("trailer << /Size {d} /Root 1 0 R >>\nstartxref\n{d}\n%%EOF\n", .{ objs.len + 1, xref_at });
+    try w.print("trailer << /Size {d} /Root 1 0 R {s} >>\nstartxref\n{d}\n%%EOF\n", .{ objs.len + 1, extra, xref_at });
 
     const file = try std.Io.Dir.createFileAbsolute(io, path, .{});
     defer file.close(io);

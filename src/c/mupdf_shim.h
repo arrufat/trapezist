@@ -38,14 +38,12 @@ TpzDoc *tpz_doc_open(
 );
 void tpz_doc_close(TpzContext *ctx, TpzDoc *doc);
 int tpz_doc_page_count(const TpzDoc *doc);
-/* The document's Title metadata into `buf`; returns 1 if it has a non-empty one, else 0 */
-int tpz_doc_title(TpzContext *ctx, TpzDoc *doc, char *buf, size_t size);
 /* MuPDF metadata `key` ("format", "encryption", "info:Author"…) into `buf`; 1 if found */
 int tpz_doc_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, char *buf, size_t size);
 /* Set MuPDF metadata `key` ("info:Author"…) to `value`; 0 on success */
 int tpz_doc_set_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, const char *value);
-/* The current local time as a PDF date, "D:YYYYMMDDHHmmSS+HH'mm'"; 0 on success */
-int tpz_now_pdf_date(char *buf, size_t size);
+/* Set the modification date to now */
+void tpz_doc_touch_mod_date(TpzContext *ctx, TpzDoc *doc);
 /* Page `page`'s label (e.g. "iv") into `buf`; returns 1 if the PDF has page labels, else 0 */
 int tpz_doc_page_label(TpzContext *ctx, TpzDoc *doc, int page, char *buf, size_t size);
 int tpz_doc_load_page_sizes(
@@ -71,9 +69,6 @@ TpzDisplayList *tpz_doc_new_display_list(
 TpzDisplayList *tpz_display_list_keep(TpzContext *ctx, TpzDisplayList *dl);
 void tpz_display_list_drop(TpzContext *ctx, TpzDisplayList *dl);
 
-/* The colour that dark-mode page rendering turns `in` into (RGB, 0..1) */
-void tpz_dark_recolor_rgb(const float in[3], float out[3]);
-
 /* Physical-pixel sub-rectangle of a rendered page */
 typedef struct TpzIRect {
     int x, y, w, h;
@@ -86,7 +81,6 @@ int tpz_render_display_list(
     TpzDisplayList *dl,
     float scale,
     int rotation_deg,
-    int recolor_dark,
     const TpzIRect *clip,
     TpzPixmap *out_pix,
     char *err_buf,
@@ -354,21 +348,9 @@ int tpz_doc_add_ink(
     size_t err_len
 );
 
-int tpz_doc_move_annot(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    int obj_num,
-    float dx_pt,
-    float dy_pt,
-    int merge,
-    char *err_buf,
-    size_t err_len
-);
-
 /* Transform an annotation by `matrix` (a b c d e f, as fz_matrix) in page space: an Ink
  * annotation's strokes point by point, with their width multiplied by border_scale, or
- * else the bounds of its rectangle. One undo step. */
+ * else the bounds of its rectangle. One undo step, or with `merge` part of the last. */
 int tpz_doc_transform_annot(
     TpzContext *ctx,
     TpzDoc *doc,
@@ -376,6 +358,7 @@ int tpz_doc_transform_annot(
     int obj_num,
     const float matrix[6],
     float border_scale,
+    int merge,
     char *err_buf,
     size_t err_len
 );
@@ -390,7 +373,6 @@ int tpz_doc_render_annot(
     int obj_num,
     float scale,
     int rotation_deg,
-    int recolor_dark,
     TpzPixmap *out_pix,
     char *err_buf,
     size_t err_len
@@ -438,11 +420,6 @@ int tpz_doc_set_text_widget_value(
     size_t err_len
 );
 
-/* Document-level Undo / Redo via MuPDF PDF journal. Edits taking `merge` fold into the
- * previous undo step when it is non-zero: pass it only when that step is the caller's own
- * latest edit and the history is at its end, or the edit lands in an unrelated step. */
-int tpz_doc_can_undo(TpzContext *ctx, TpzDoc *doc);
-int tpz_doc_can_redo(TpzContext *ctx, TpzDoc *doc);
 /* Position in the undo history (0 = as opened) and the number of steps in it */
 void tpz_doc_undo_state(TpzContext *ctx, TpzDoc *doc, int *out_current, int *out_steps);
 int tpz_doc_undo(TpzContext *ctx, TpzDoc *doc, char *err_buf, size_t err_len);
@@ -453,16 +430,6 @@ int tpz_doc_save(
     TpzDoc *doc,
     const char *dest_path,
     int incremental,
-    char *err_buf,
-    size_t err_len
-);
-
-/* Utility for headless unit tests: create a minimal blank PDF on disk */
-int tpz_create_blank_pdf(
-    const char *path,
-    int page_count,
-    float width_pt,
-    float height_pt,
     char *err_buf,
     size_t err_len
 );

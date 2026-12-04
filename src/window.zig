@@ -3,15 +3,17 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const c = @import("c");
 
-const Document = @import("document.zig").Document;
-const ExtractedImage = @import("document.zig").ExtractedImage;
-const PageLink = @import("document.zig").PageLink;
-const PageAnnot = @import("document.zig").PageAnnot;
-const AnnotType = @import("document.zig").AnnotType;
-const Matrix = @import("document.zig").Matrix;
-const SearchMatch = @import("document.zig").SearchMatch;
-const SelectionRect = @import("document.zig").SelectionRect;
-const RenderedPixmap = @import("document.zig").RenderedPixmap;
+const document = @import("document.zig");
+const Document = document.Document;
+const dark = @import("dark.zig");
+const ExtractedImage = document.ExtractedImage;
+const PageLink = document.PageLink;
+const PageAnnot = document.PageAnnot;
+const AnnotType = document.AnnotType;
+const Matrix = document.Matrix;
+const SearchMatch = document.SearchMatch;
+const SelectionRect = document.SelectionRect;
+const RenderedPixmap = document.RenderedPixmap;
 const Layout = @import("layout.zig");
 const DocumentLayout = Layout.DocumentLayout;
 const ZoomMode = Layout.ZoomMode;
@@ -212,8 +214,6 @@ pub const ViewerWindow = struct {
     main_menu_btn: *c.GtkMenuButton,
     /// The PDF labels its pages ("iv", "A-3") other than by their numbers
     has_page_labels: bool = false,
-    /// The header shows the PDF's own title, with the file name below it
-    has_doc_title: bool = false,
     zoom_button: *c.GtkButton,
     /// Zoom buttons and annotation toolbar over the page, hidden with the header. They fade
     /// in when the pointer comes near and out once it leaves
@@ -293,7 +293,6 @@ pub const ViewerWindow = struct {
     last_edit: ?struct { kind: AnnotEdit, annot: Document.AnnotRef, undo: Document.UndoState, time_us: i64 } = null,
 
     surface_scale: f64 = 1.0,
-    is_fullscreen: bool = false,
     chrome_visible: bool = true,
     dark_mode: bool = false,
     /// Not continuous: a page of the row shown, whose slot scrolling stays within
@@ -326,12 +325,10 @@ pub const ViewerWindow = struct {
         const split_view: *c.AdwOverlaySplitView = cast(*c.AdwOverlaySplitView, c.adw_overlay_split_view_new());
         c.adw_overlay_split_view_set_show_sidebar(split_view, 0);
 
-        // Sidebar (Outline TOC + lazy GPU Thumbnails + Annotations)
         const sidebar = try Sidebar.create(allocator, &onSidebarJump, &onSidebarAnnotContext, self);
         errdefer sidebar.deinit();
         c.adw_overlay_split_view_set_sidebar(split_view, sidebar.root);
 
-        // Toolbar view + toggleable headerbar
         const toolbar_view: *c.AdwToolbarView = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
         c.adw_toolbar_view_set_top_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
         const header_bar: *c.AdwHeaderBar = cast(*c.AdwHeaderBar, c.adw_header_bar_new());
@@ -406,7 +403,6 @@ pub const ViewerWindow = struct {
         c.gtk_box_append(floating, cast(*c.GtkWidget, zoom_col));
         c.gtk_box_append(floating, annot_bar.widget());
 
-        // Main stack: empty status page vs viewer canvas
         const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
 
         const empty_page: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
@@ -420,7 +416,6 @@ pub const ViewerWindow = struct {
         c.adw_status_page_set_child(empty_page, empty_open_btn);
         _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, empty_page), "empty");
 
-        // Custom GPU-accelerated GtkScrollable canvas
         const cb: Canvas.Callbacks = .{
             .on_snapshot = onCanvasSnapshot,
             .on_resize = onCanvasResize,
@@ -478,7 +473,6 @@ pub const ViewerWindow = struct {
         self.syncLayoutToggles();
         self.layout.fit_width_padding = 0;
 
-        // Wire button signals
         connect(empty_open_btn, "clicked", actionSignal(.open_file), self);
         connect(sidebar_btn, "clicked", actionSignal(.toggle_sidebar), self);
         connect(zoom_in_btn, "clicked", actionSignal(.zoom_in), self);
@@ -503,12 +497,12 @@ pub const ViewerWindow = struct {
         connect(key_ctrl, "key-pressed", &onKeyPressed, self);
         c.gtk_widget_add_controller(cast(*c.GtkWidget, win), key_ctrl);
 
-        // Pointer motion controller on canvas (tracks cursor position for Ctrl+Scroll zoom anchor)
+        // The pointer position anchors Ctrl+Scroll zoom
         const motion_ctrl: *c.GtkEventController = c.gtk_event_controller_motion_new().?;
         connect(motion_ctrl, "motion", &onPointerMotion, self);
         c.gtk_widget_add_controller(canvas, motion_ctrl);
 
-        // Scroll controller in capture phase to intercept Ctrl+Scroll for smooth zooming
+        // Capture phase, to take Ctrl+Scroll for zooming
         const scroll_ctrl: *c.GtkEventController = c.gtk_event_controller_scroll_new(
             c.GTK_EVENT_CONTROLLER_SCROLL_VERTICAL,
         ).?;
@@ -614,7 +608,6 @@ pub const ViewerWindow = struct {
             return;
         };
 
-        // Tear down previous renderer & document
         self.closeDocument(true);
 
         self.doc = new_doc;
@@ -709,7 +702,6 @@ pub const ViewerWindow = struct {
         self.last_edit = null;
         self.dirty = false;
         if (update_ui) {
-            self.has_doc_title = false;
             self.has_page_labels = false;
             c.adw_window_title_set_subtitle(self.window_title, "");
             self.annot_bar.setDirty(false);
@@ -772,23 +764,13 @@ pub const ViewerWindow = struct {
         const basename = std.Io.Dir.path.basename(path);
         var meta_buf: [256]u8 = undefined;
         const doc_title = if (self.doc) |d| d.title(&meta_buf) else null;
-        self.has_doc_title = doc_title != null;
         var title_buf: [256]u8 = undefined;
         const dot = if (self.dirty) "• " else "";
         const title_z = std.mem.printSentinel(&title_buf, "{s}{s}", .{ dot, doc_title orelse basename }, 0) catch "Trapezist";
         c.adw_window_title_set_title(self.window_title, title_z.ptr);
         c.gtk_window_set_title(cast(*c.GtkWindow, self.window), title_z.ptr);
-        self.updateSubtitle();
-    }
-
-    /// The file name under a PDF's own title
-    fn updateSubtitle(self: *ViewerWindow) void {
-        const name: []const u8 = if (self.has_doc_title)
-            std.Io.Dir.path.basename(self.current_path orelse "")
-        else
-            "";
-        var buf: [300]u8 = undefined;
-        const sub_z = std.mem.printSentinel(&buf, "{s}", .{name}, 0) catch "";
+        var sub_buf: [256]u8 = undefined;
+        const sub_z = if (doc_title != null) std.mem.printSentinel(&sub_buf, "{s}", .{basename}, 0) catch "" else "";
         c.adw_window_title_set_subtitle(self.window_title, sub_z.ptr);
     }
 
@@ -1129,7 +1111,7 @@ pub const ViewerWindow = struct {
 
     /// Show the page layout in the document menu's check marks
     fn syncLayoutToggles(self: *ViewerWindow) void {
-        const dual = self.layout.layout_mode == .dual;
+        const dual = self.layout.dual;
         menus.setToggle(self.window, "continuous", self.layout.continuous, true);
         menus.setToggle(self.window, "dual-page", dual, true);
         menus.setToggle(self.window, "odd-left", self.layout.odd_left, dual);
@@ -1438,7 +1420,7 @@ pub const ViewerWindow = struct {
         if (dx == 0.0 and dy == 0.0) return;
         const ref: Document.AnnotRef = .{ .page_index = page, .obj_num = sel.annot.obj_num };
         var err_buf: [256]u8 = @splat(0);
-        doc.moveAnnot(page, ref.obj_num, dx, dy, self.joinsLastEdit(.move, ref), &err_buf) catch {
+        doc.transformAnnot(page, ref.obj_num, .translate(dx, dy), 1.0, self.joinsLastEdit(.move, ref), &err_buf) catch {
             self.showErrorToast(&err_buf, "Failed to move annotation");
             return;
         };
@@ -1825,12 +1807,8 @@ pub const ViewerWindow = struct {
                 c.gtk_editable_select_region(cast(*c.GtkEditable, self.page_entry), 0, -1);
             },
             .toggle_fullscreen => {
-                self.is_fullscreen = !self.is_fullscreen;
-                if (self.is_fullscreen) {
-                    c.gtk_window_fullscreen(cast(*c.GtkWindow, self.window));
-                } else {
-                    c.gtk_window_unfullscreen(cast(*c.GtkWindow, self.window));
-                }
+                const win = cast(*c.GtkWindow, self.window);
+                if (c.gtk_window_is_fullscreen(win) != 0) c.gtk_window_unfullscreen(win) else c.gtk_window_fullscreen(win);
             },
             .toggle_chrome => {
                 self.chrome_visible = !self.chrome_visible;
@@ -1847,17 +1825,7 @@ pub const ViewerWindow = struct {
                 self.dark_mode = !self.dark_mode;
                 self.restartRenders();
             },
-            .toggle_dual_page => {
-                const next: Layout.LayoutMode = if (self.layout.layout_mode == .single) .dual else .single;
-                self.layout.layout_mode = next;
-                self.syncLayoutToggles();
-                if (self.layout.pageCount() == 0) return;
-                const cur_page = self.currentPage();
-                self.layout.recompute();
-                self.shown_row = cur_page;
-                self.relayout(0.0, self.layout.pageTopScrollY(cur_page));
-                self.showToast(if (next == .dual) "Dual-page view" else "Single-page view");
-            },
+            .toggle_dual_page => self.changePageLayout("dual", "Dual-page view", "Single-page view"),
             .toggle_continuous => self.changePageLayout("continuous", "Continuous scrolling", "One page at a time"),
             .toggle_odd_left => self.changePageLayout("odd_left", "Odd pages on the left", "Odd pages on the right"),
             .toggle_rtl => self.changePageLayout("rtl", "Right to left", "Left to right"),
@@ -2044,7 +2012,7 @@ pub const ViewerWindow = struct {
                 }
             }
 
-            // Draw search match highlights on this page (O(matches on page))
+            // Search matches
             while (match_cursor < matches.len and matches[match_cursor].page_index == p) : (match_cursor += 1) {
                 const hr = self.pageRectToScreen(p, rx, ry, matches[match_cursor].rect, 2.0);
                 if (self.search.current == match_cursor) {
@@ -2054,7 +2022,7 @@ pub const ViewerWindow = struct {
                 }
             }
 
-            // Draw text selection / highlight drag preview on this page
+            // Selection, or the highlight being dragged
             if (self.sel_page != null and self.sel_page.? == p and self.sel_rects.len > 0) {
                 for (self.sel_rects) |r| {
                     const hr = self.pageRectToScreen(p, rx, ry, r, 1.0);
@@ -2066,7 +2034,7 @@ pub const ViewerWindow = struct {
                 }
             }
 
-            // Draw live GPU ink strokes while signing / drawing on this page
+            // Ink strokes being drawn
             if (self.ink.page == p) {
                 const line_w: f32 = @floatCast(@max(1.0, @as(f64, self.ink_stroke_width) * px_per_pt));
                 var strokes = self.ink.strokeIterator();
@@ -2213,7 +2181,7 @@ pub const ViewerWindow = struct {
         const doc = self.doc orelse return;
         const scale: f32 = @floatCast(self.layout.zoom * Layout.PT_TO_CSS_PX * self.surface_scale);
         if (doc.renderAnnot(t.ref.page_index, t.ref.obj_num, scale, self.layout.rotation_deg, self.dark_mode)) |pix| {
-            t.texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &c.tpz_samples_free);
+            t.texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &document.freeSamples);
         }
         doc.setHiddenAnnot(t.ref);
         self.invalidateAndRerenderPage(t.ref.page_index);
@@ -2299,7 +2267,7 @@ pub const ViewerWindow = struct {
             .rotate => .rotateAbout(t.angle, (r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0),
         };
         const border_scale = if (t.kind == .resize) @sqrt(t.sx * t.sy) else 1.0;
-        doc.transformAnnot(page, t.ref.obj_num, m, border_scale, &err_buf) catch {
+        doc.transformAnnot(page, t.ref.obj_num, m, border_scale, false, &err_buf) catch {
             self.showErrorToast(&err_buf, "Failed to change annotation");
             return self.invalidateAndRerenderPage(page);
         };
@@ -2373,7 +2341,7 @@ pub const ViewerWindow = struct {
                 item.pixmap.height,
                 item.pixmap.stride,
                 false,
-                &c.tpz_samples_free,
+                &document.freeSamples,
             );
             const k = item.key;
             if (tex) |t| switch (k.target) {
@@ -2573,7 +2541,7 @@ pub const ViewerWindow = struct {
     /// Restyle the text being typed. New text sets the Text tool's style for the next too.
     fn restyleInlineText(self: *ViewerWindow, font_name: [16]u8, font_size: f32, color: [3]f32) void {
         var display = color;
-        if (self.dark_mode) c.tpz_dark_recolor_rgb(&color, &display);
+        if (self.dark_mode) display = dark.color(color);
         self.inline_text.setStyle(font_name, font_size, color, display);
         if (self.inline_text.target.obj_num == 0) {
             self.freetext_font_name = font_name;
@@ -2597,7 +2565,7 @@ pub const ViewerWindow = struct {
         }
         // Show the text in the colour the page will draw it in
         var rgb = target.color;
-        if (self.dark_mode) c.tpz_dark_recolor_rgb(&target.color, &rgb);
+        if (self.dark_mode) rgb = dark.color(target.color);
         self.inline_text.begin(self.canvas, target, text, rgb, &onPlaceInlineText, &onInlineTextDone, self);
         self.syncAnnotBar();
     }

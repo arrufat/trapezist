@@ -238,7 +238,6 @@ pub const Renderer = struct {
                 self.mutex.lockUncancelable(self.io);
                 defer self.mutex.unlock(self.io);
 
-                // Remove from in_flight
                 for (self.in_flight.items, 0..) |k, idx| {
                     if (std.meta.eql(k, job.key)) {
                         _ = self.in_flight.swapRemove(idx);

@@ -4,6 +4,4 @@
 #include <adwaita.h>
 #include <gtk/gtk.h>
 
-#include "mupdf_shim.h"
-
 #endif /* TPZ_C_H */

@@ -390,7 +390,7 @@ fn getText(obj: *c.GtkButton) [*:0]const u8 {
 
 fn onCopyClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
-    c.gdk_clipboard_set_text(c.gtk_widget_get_clipboard(ui.cast(*c.GtkWidget, btn)), getText(btn));
+    ui.setClipboardText(ui.cast(*c.GtkWidget, btn), getText(btn));
     c.adw_toast_overlay_add_toast(state.toasts, c.adw_toast_new("Copied to clipboard"));
 }
 

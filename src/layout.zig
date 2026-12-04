@@ -17,11 +17,6 @@ pub const ZoomMode = enum {
     manual,
 };
 
-pub const LayoutMode = enum {
-    single,
-    dual,
-};
-
 pub const PageSizePt = struct {
     width: f32,
     height: f32,
@@ -194,7 +189,8 @@ pub const DocumentLayout = struct {
     page_slots: []Band = &.{},
 
     zoom_mode: ZoomMode = .fit_width,
-    layout_mode: LayoutMode = .single,
+    /// Two pages side by side
+    dual: bool = false,
     /// Current logical zoom factor (1.0 == 100% at 96 DPI).
     zoom: f64 = 1.0,
     /// Page rotation in degrees (0, 90, 180, 270).
@@ -259,13 +255,8 @@ pub const DocumentLayout = struct {
         self.recompute();
     }
 
-    pub fn setLayoutMode(self: *DocumentLayout, mode: LayoutMode) void {
-        self.layout_mode = mode;
-        self.recompute();
-    }
-
     fn isDual(self: *const DocumentLayout) bool {
-        return self.layout_mode == .dual and self.page_sizes_pt.len >= 2;
+        return self.dual and self.page_sizes_pt.len >= 2;
     }
 
     /// First page of the row holding `page_index`
@@ -784,7 +775,7 @@ test "dual page layout pairs pages side by side and hitTests both" {
     };
     layout.setViewport(1600, 1000);
     layout.setManualZoom(0.5);
-    layout.setLayoutMode(.dual);
+    layout.dual = true;
     try layout.setPages(&pages);
 
     // Pages 0 and 1 share row y, with page 1 to the right of page 0
@@ -881,7 +872,7 @@ test "dual rows: a cover page alone, and right to left" {
     const pages: [4]PageSizePt = @splat(.{ .width = 300, .height = 400 });
     layout.setViewport(1000, 800);
     layout.setManualZoom(1.0);
-    layout.layout_mode = .dual;
+    layout.dual = true;
     try layout.setPages(&pages);
 
     // Odd pages left: 1|2, 3|4

@@ -1,6 +1,3 @@
-/* localtime_r and tm_gmtoff, hidden by -std=c11 */
-#define _DEFAULT_SOURCE
-
 #include "mupdf_shim.h"
 
 #include <mupdf/fitz.h>
@@ -28,6 +25,13 @@ struct TpzDoc {
     int cached_stext_page_num;
     fz_stext_page *cached_stext;
 };
+
+/* Caller must hold doc->doc_mutex; after an edit, undo or redo, which may change text */
+static void drop_cached_stext_locked(TpzContext *ctx, TpzDoc *doc) {
+    fz_drop_stext_page(ctx->fz, doc->cached_stext);
+    doc->cached_stext = NULL;
+    doc->cached_stext_page_num = -1;
+}
 
 static void lock_mutex(void *user, int lock) {
     TpzLocks *locks = (TpzLocks *)user;
@@ -135,10 +139,6 @@ TpzDoc *tpz_doc_open(
     size_t err_len
 ) {
     if (out_needs_password) *out_needs_password = 0;
-    if (!ctx || !ctx->fz || !path) {
-        write_err(err_buf, err_len, "invalid arguments to tpz_doc_open");
-        return NULL;
-    }
 
     fz_document *fz_doc = NULL;
     int page_count = 0;
@@ -192,10 +192,7 @@ TpzDoc *tpz_doc_open(
 void tpz_doc_close(TpzContext *ctx, TpzDoc *doc) {
     if (!doc) return;
     if (ctx && ctx->fz) {
-        if (doc->cached_stext) {
-            fz_drop_stext_page(ctx->fz, doc->cached_stext);
-            doc->cached_stext = NULL;
-        }
+        drop_cached_stext_locked(ctx, doc);
         if (doc->doc) {
             fz_drop_document(ctx->fz, doc->doc);
         }
@@ -208,12 +205,8 @@ int tpz_doc_page_count(const TpzDoc *doc) {
     return doc ? doc->page_count : 0;
 }
 
-int tpz_doc_title(TpzContext *ctx, TpzDoc *doc, char *buf, size_t size) {
-    return tpz_doc_metadata(ctx, doc, FZ_META_INFO_TITLE, buf, size);
-}
-
 int tpz_doc_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, char *buf, size_t size) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc || !key || !buf || size == 0) return 0;
+    if (size == 0) return 0;
     int found = 0;
     pthread_mutex_lock(&doc->doc_mutex);
     fz_try(ctx->fz) {
@@ -228,7 +221,6 @@ int tpz_doc_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, char *buf, s
 }
 
 int tpz_doc_set_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, const char *value) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc || !key || !value) return -1;
     int status = 0;
     pthread_mutex_lock(&doc->doc_mutex);
     fz_try(ctx->fz) {
@@ -240,21 +232,19 @@ int tpz_doc_set_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, const ch
     return status;
 }
 
-int tpz_now_pdf_date(char *buf, size_t size) {
-    if (!buf || size == 0) return -1;
-    time_t now = time(NULL);
-    struct tm tm;
-    if (!localtime_r(&now, &tm)) return -1;
-    long off = tm.tm_gmtoff / 60;
-    char sign = off < 0 ? '-' : '+';
-    if (off < 0) off = -off;
-    int n = snprintf(buf, size, "D:%04d%02d%02d%02d%02d%02d%c%02ld'%02ld'", tm.tm_year + 1900, tm.tm_mon + 1,
-                     tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, sign, off / 60, off % 60);
-    return n > 0 && (size_t)n < size ? 0 : -1;
+void tpz_doc_touch_mod_date(TpzContext *ctx, TpzDoc *doc) {
+    char date[32];
+    pthread_mutex_lock(&doc->doc_mutex);
+    fz_try(ctx->fz) {
+        pdf_format_date(ctx->fz, time(NULL), date, sizeof(date));
+        fz_set_metadata(ctx->fz, doc->doc, FZ_META_INFO_MODIFICATIONDATE, date);
+    } fz_catch(ctx->fz) {
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
 }
 
 int tpz_doc_page_label(TpzContext *ctx, TpzDoc *doc, int page, char *buf, size_t size) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc || !buf || size == 0) return 0;
+    if (size == 0) return 0;
     if (page < 0 || page >= doc->page_count) return 0;
     pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
     if (!pdf) return 0;
@@ -283,17 +273,11 @@ int tpz_doc_load_page_sizes(
     char *err_buf,
     size_t err_len
 ) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc || !out_widths_pt || !out_heights_pt) {
-        write_err(err_buf, err_len, "invalid arguments");
-        return -1;
-    }
 
     int limit = count < doc->page_count ? count : doc->page_count;
     pthread_mutex_lock(&doc->doc_mutex);
 
-    /* For PDFs, read each page's crop box and /Rotate straight from the page object
-     * (what pdf_bound_page computes) instead of loading the page with its annotations
-     * and links: opening a large PDF no longer costs one full page load per page. */
+    /* A PDF page's bounds from its object (as pdf_bound_page), without loading the page */
     pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
 
     int status = 0;
@@ -366,10 +350,6 @@ TpzDisplayList *tpz_doc_new_display_list(
     char *err_buf,
     size_t err_len
 ) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc) {
-        write_err(err_buf, err_len, "invalid arguments");
-        return NULL;
-    }
     if (page_num < 0 || page_num >= doc->page_count) {
         write_err(err_buf, err_len, "page index out of range");
         return NULL;
@@ -395,55 +375,11 @@ TpzDisplayList *tpz_doc_new_display_list(
 }
 
 TpzDisplayList *tpz_display_list_keep(TpzContext *ctx, TpzDisplayList *dl) {
-    if (!ctx || !ctx->fz || !dl) return NULL;
     return fz_keep_display_list(ctx->fz, dl);
 }
 
 void tpz_display_list_drop(TpzContext *ctx, TpzDisplayList *dl) {
-    if (!ctx || !ctx->fz || !dl) return;
     fz_drop_display_list(ctx->fz, dl);
-}
-
-/* Hue-preserving luminance inversion onto soft dark charcoal paper (#1e1e22) with warm
- * off-white ink (#e8e8e4); p holds 8-bit R, G, B */
-static inline void dark_recolor_pixel(uint8_t *p) {
-    const int bg_r = 30, bg_g = 30, bg_b = 34;
-    const int span_r = 232 - bg_r;
-    const int span_g = 232 - bg_g;
-    const int span_b = 228 - bg_b;
-
-    int r = p[0];
-    int g = p[1];
-    int b = p[2];
-    int lum = (77 * r + 150 * g + 29 * b) >> 8;
-    int delta = (255 - lum) - lum;
-    int nr = r + delta;
-    int ng = g + delta;
-    int nb = b + delta;
-    if (nr < 0) nr = 0; else if (nr > 255) nr = 255;
-    if (ng < 0) ng = 0; else if (ng > 255) ng = 255;
-    if (nb < 0) nb = 0; else if (nb > 255) nb = 255;
-
-    p[0] = (uint8_t)(bg_r + ((nr * span_r) >> 8));
-    p[1] = (uint8_t)(bg_g + ((ng * span_g) >> 8));
-    p[2] = (uint8_t)(bg_b + ((nb * span_b) >> 8));
-}
-
-static void apply_dark_recolor(uint8_t *rgba, int width, int height, int stride) {
-    for (int y = 0; y < height; y++) {
-        uint8_t *row = rgba + (size_t)y * (size_t)stride;
-        for (int x = 0; x < width; x++) dark_recolor_pixel(row + (size_t)x * 4);
-    }
-}
-
-void tpz_dark_recolor_rgb(const float in[3], float out[3]) {
-    uint8_t p[3];
-    for (int i = 0; i < 3; i++) {
-        float v = in[i] < 0.0f ? 0.0f : (in[i] > 1.0f ? 1.0f : in[i]);
-        p[i] = (uint8_t)(v * 255.0f + 0.5f);
-    }
-    dark_recolor_pixel(p);
-    for (int i = 0; i < 3; i++) out[i] = (float)p[i] / 255.0f;
 }
 
 static int render_display_list_impl(
@@ -451,14 +387,13 @@ static int render_display_list_impl(
     TpzDisplayList *dl,
     float scale,
     int rotation_deg,
-    int recolor_dark,
     int bgra,
     const fz_irect *clip_req,
     TpzPixmap *out_pix,
     char *err_buf,
     size_t err_len
 ) {
-    if (!ctx || !ctx->fz || !dl || !out_pix || scale <= 0.0f) {
+    if (scale <= 0.0f) {
         write_err(err_buf, err_len, "invalid render arguments");
         return -1;
     }
@@ -498,7 +433,6 @@ static int render_display_list_impl(
             if (w < 1) { bbox.x1 = bbox.x0 + 1; w = 1; }
             if (h < 1) { bbox.y1 = bbox.y0 + 1; h = 1; }
 
-            /* Guard against absurd texture dimensions (>16384px) */
             const int max_dim = 16384;
             if (w > max_dim || h > max_dim) {
                 float clamp_factor = (float)max_dim / (float)(w > h ? w : h);
@@ -515,7 +449,7 @@ static int render_display_list_impl(
         int stride = pix_w * 4;
         size_t total_bytes = (size_t)stride * (size_t)pix_h;
 
-        /* Allocate RGBA8888 buffer directly so MuPDF rasterizes in-place with zero memcpy */
+        /* MuPDF draws straight into the buffer handed to GTK */
         buf = (uint8_t *)malloc(total_bytes);
         if (!buf) {
             fz_throw(ctx->fz, FZ_ERROR_SYSTEM, "failed to allocate pixmap buffer");
@@ -530,10 +464,6 @@ static int render_display_list_impl(
         fz_close_device(ctx->fz, dev);
         fz_drop_device(ctx->fz, dev);
         dev = NULL;
-
-        if (recolor_dark && !bgra) {
-            apply_dark_recolor(buf, pix_w, pix_h, stride);
-        }
 
         out_pix->samples = buf;
         out_pix->len = total_bytes;
@@ -558,21 +488,20 @@ int tpz_render_display_list(
     TpzDisplayList *dl,
     float scale,
     int rotation_deg,
-    int recolor_dark,
     const TpzIRect *clip,
     TpzPixmap *out_pix,
     char *err_buf,
     size_t err_len
 ) {
     if (!clip) {
-        return render_display_list_impl(ctx, dl, scale, rotation_deg, recolor_dark, 0, NULL, out_pix, err_buf, err_len);
+        return render_display_list_impl(ctx, dl, scale, rotation_deg, 0, NULL, out_pix, err_buf, err_len);
     }
     if (clip->w <= 0 || clip->h <= 0) {
         write_err(err_buf, err_len, "invalid tile dimensions");
         return -1;
     }
     fz_irect clip_req = fz_make_irect(clip->x, clip->y, clip->x + clip->w, clip->y + clip->h);
-    return render_display_list_impl(ctx, dl, scale, rotation_deg, recolor_dark, 0, &clip_req, out_pix, err_buf, err_len);
+    return render_display_list_impl(ctx, dl, scale, rotation_deg, 0, &clip_req, out_pix, err_buf, err_len);
 }
 
 int tpz_doc_render_page_bgra(
@@ -587,7 +516,7 @@ int tpz_doc_render_page_bgra(
 ) {
     TpzDisplayList *dl = tpz_doc_new_display_list(ctx, doc, page_num, 0, err_buf, err_len);
     if (!dl) return -1;
-    int status = render_display_list_impl(ctx, dl, scale, rotation_deg, 0, 1, NULL, out_pix, err_buf, err_len);
+    int status = render_display_list_impl(ctx, dl, scale, rotation_deg, 1, NULL, out_pix, err_buf, err_len);
     fz_drop_display_list(ctx->fz, dl);
     return status;
 }
@@ -601,12 +530,11 @@ int tpz_doc_render_annot(
     int obj_num,
     float scale,
     int rotation_deg,
-    int recolor_dark,
     TpzPixmap *out_pix,
     char *err_buf,
     size_t err_len
 ) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc || !out_pix || scale <= 0.0f || obj_num <= 0) {
+    if (scale <= 0.0f || obj_num <= 0) {
         write_err(err_buf, err_len, "invalid render arguments");
         return -1;
     }
@@ -650,19 +578,6 @@ int tpz_doc_render_annot(
         dev = fz_new_draw_device(ctx->fz, fz_identity, pix);
         pdf_run_annot(ctx->fz, annot, dev, ctm, NULL);
         fz_close_device(ctx->fz, dev);
-
-        if (recolor_dark) {
-            for (int y = 0; y < h; y++) {
-                uint8_t *p = buf + (size_t)y * (size_t)stride;
-                for (int x = 0; x < w; x++, p += 4) {
-                    int a = p[3];
-                    if (a == 0) continue;
-                    for (int k = 0; k < 3; k++) p[k] = (uint8_t)((p[k] * 255 + a / 2) / a);
-                    dark_recolor_pixel(p);
-                    for (int k = 0; k < 3; k++) p[k] = (uint8_t)((p[k] * a + 127) / 255);
-                }
-            }
-        }
 
         out_pix->samples = buf;
         out_pix->len = total;
@@ -754,7 +669,6 @@ static void flatten_outline(
 }
 
 int tpz_doc_load_outline(TpzContext *ctx, TpzDoc *doc, TpzOutlineList *out) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc || !out) return -1;
     memset(out, 0, sizeof(*out));
 
     fz_outline *outline = NULL;
@@ -799,7 +713,6 @@ void tpz_outline_free(TpzOutlineList *list) {
 /* ---- Interactive Page Links ---- */
 
 int tpz_doc_load_page_links(TpzContext *ctx, TpzDoc *doc, int page_num, TpzLinkList *out) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc || !out) return -1;
     memset(out, 0, sizeof(*out));
     if (page_num < 0 || page_num >= doc->page_count) return 0;
 
@@ -946,7 +859,6 @@ _Static_assert(TPZ_SEARCH_IGNORE_DIACRITICS == FZ_SEARCH_IGNORE_DIACRITICS, "sea
 _Static_assert(TPZ_SEARCH_REGEXP == FZ_SEARCH_REGEXP, "search flags");
 
 int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options) {
-    if (!ctx || !ctx->fz || !needle) return 0;
     fz_search *search = NULL;
     int ok = 1;
     fz_var(search);
@@ -968,7 +880,7 @@ int tpz_doc_search_page_hits(
     int options,
     TpzSearchHitList *out
 ) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc || !needle || !needle[0] || !out) return -1;
+    if (!needle[0]) return -1;
     memset(out, 0, sizeof(*out));
     if (page_num < 0 || page_num >= doc->page_count) return 0;
 
@@ -1035,11 +947,7 @@ static fz_stext_page *ensure_stext_page_locked(TpzContext *ctx, TpzDoc *doc, int
     if (doc->cached_stext && doc->cached_stext_page_num == page_num) {
         return doc->cached_stext;
     }
-    if (doc->cached_stext) {
-        fz_drop_stext_page(ctx->fz, doc->cached_stext);
-        doc->cached_stext = NULL;
-        doc->cached_stext_page_num = -1;
-    }
+    drop_cached_stext_locked(ctx, doc);
     fz_stext_page *stext = NULL;
     fz_var(stext);
     fz_try(ctx->fz) {
@@ -1110,7 +1018,6 @@ static void collect_image_rects(fz_stext_block *block, TpzRectList *out, size_t 
 }
 
 int tpz_doc_page_image_rects(TpzContext *ctx, TpzDoc *doc, int page_num, TpzRectList *out) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc || !out) return -1;
     memset(out, 0, sizeof(*out));
     if (page_num < 0 || page_num >= doc->page_count) return -1;
     int status = 0;
@@ -1132,20 +1039,15 @@ int tpz_doc_page_image_rects(TpzContext *ctx, TpzDoc *doc, int page_num, TpzRect
 }
 
 int tpz_doc_extract_image(TpzContext *ctx, TpzDoc *doc, int page_num, float x, float y, unsigned char **bytes, size_t *len, int *format) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc || !bytes || !len || !format) return -1;
     *bytes = NULL;
     *len = 0;
     *format = TPZ_IMAGE_PNG;
     if (page_num < 0 || page_num >= doc->page_count) return -1;
     int status = -1;
     fz_stext_page *stext = NULL;
-    fz_pixmap *pix = NULL;
-    fz_pixmap *rgb = NULL;
     fz_buffer *buf = NULL;
     pthread_mutex_lock(&doc->doc_mutex);
     fz_var(stext);
-    fz_var(pix);
-    fz_var(rgb);
     fz_var(buf);
     fz_try(ctx->fz) {
         stext = new_stext_with_images_locked(ctx, doc, page_num);
@@ -1160,15 +1062,7 @@ int tpz_doc_extract_image(TpzContext *ctx, TpzDoc *doc, int page_num, float x, f
             *format = TPZ_IMAGE_JPEG;
         } else {
             /* The image's own pixels, at its full resolution */
-            pix = fz_get_pixmap_from_image(ctx->fz, image, NULL, NULL, NULL, NULL);
-            fz_pixmap *out = pix;
-            /* PNG holds gray or RGB: convert CMYK, Lab, indexed… */
-            fz_colorspace *cs = fz_pixmap_colorspace(ctx->fz, pix);
-            if (cs && !fz_colorspace_is_gray(ctx->fz, cs) && !fz_colorspace_is_rgb(ctx->fz, cs)) {
-                rgb = fz_convert_pixmap(ctx->fz, pix, fz_device_rgb(ctx->fz), NULL, NULL, fz_default_color_params, 1);
-                out = rgb;
-            }
-            buf = fz_new_buffer_from_pixmap_as_png(ctx->fz, out, fz_default_color_params);
+            buf = fz_new_buffer_from_image_as_png(ctx->fz, image, fz_default_color_params);
             src = buf;
         }
         unsigned char *data = NULL;
@@ -1180,8 +1074,6 @@ int tpz_doc_extract_image(TpzContext *ctx, TpzDoc *doc, int page_num, float x, f
         status = 0;
     } fz_always(ctx->fz) {
         fz_drop_buffer(ctx->fz, buf);
-        fz_drop_pixmap(ctx->fz, rgb);
-        fz_drop_pixmap(ctx->fz, pix);
         fz_drop_stext_page(ctx->fz, stext);
     } fz_catch(ctx->fz) {
         status = -1;
@@ -1192,50 +1084,22 @@ int tpz_doc_extract_image(TpzContext *ctx, TpzDoc *doc, int page_num, float x, f
 
 /* ---- Fonts ---- */
 
-typedef struct NumSet {
-    int *nums;
-    size_t len, cap;
-} NumSet;
-
-/* Whether `num` is new to the set, adding it; direct objects (num 0) always are */
-static int numset_add(fz_context *fz, NumSet *set, int num) {
-    if (num <= 0) return 1;
-    for (size_t i = 0; i < set->len; i++)
-        if (set->nums[i] == num) return 0;
-    if (set->len == set->cap) {
-        size_t cap = set->cap ? set->cap * 2 : 64;
-        int *nums = realloc(set->nums, cap * sizeof(*nums));
-        if (!nums) fz_throw(fz, FZ_ERROR_SYSTEM, "out of memory");
-        set->nums = nums;
-        set->cap = cap;
-    }
-    set->nums[set->len++] = num;
-    return 1;
-}
-
 typedef struct FontScan {
     TpzFontList list;
     size_t cap;
-    NumSet fonts, forms;
+    pdf_mark_bits *fonts, *forms;
 } FontScan;
+
+/* Whether `obj` is met for the first time; direct objects always are */
+static int first_visit(fz_context *fz, pdf_mark_bits *seen, pdf_obj *obj) {
+    return !pdf_is_indirect(fz, obj) || !pdf_mark_bits_set(fz, seen, obj);
+}
 
 /* The name of an encoding, without the "Encoding" of "WinAnsiEncoding" */
 static void encoding_name(const char *name, char *buf, size_t size) {
     size_t n = strlen(name);
     if (n > 8 && strcmp(name + n - 8, "Encoding") == 0) n -= 8;
     snprintf(buf, size, "%.*s", (int)n, name);
-}
-
-static int is_standard_font(const char *name) {
-    static const char *const base14[] = {
-        "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique",
-        "Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique",
-        "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic",
-        "Symbol", "ZapfDingbats",
-    };
-    for (size_t i = 0; i < sizeof(base14) / sizeof(base14[0]); i++)
-        if (strcmp(name, base14[i]) == 0) return 1;
-    return 0;
 }
 
 static void font_info(fz_context *fz, pdf_obj *font, TpzFontInfo *fi) {
@@ -1277,7 +1141,8 @@ static void font_info(fz_context *fz, pdf_obj *font, TpzFontInfo *fi) {
         name += 7;
     }
     snprintf(fi->name, sizeof(fi->name), "%s", *name ? name : "Unnamed");
-    fi->standard = !fi->embedded && is_standard_font(name);
+    int len;
+    fi->standard = !fi->embedded && fz_lookup_base14_font(fz, name, &len) != NULL;
 
     pdf_obj *enc = pdf_dict_get(fz, font, PDF_NAME(Encoding));
     if (pdf_is_name(fz, enc)) {
@@ -1298,7 +1163,7 @@ static void font_info(fz_context *fz, pdf_obj *font, TpzFontInfo *fi) {
 }
 
 static void scan_add_font(fz_context *fz, FontScan *scan, pdf_obj *font) {
-    if (!pdf_is_dict(fz, font) || !numset_add(fz, &scan->fonts, pdf_to_num(fz, font))) return;
+    if (!pdf_is_dict(fz, font) || !first_visit(fz, scan->fonts, font)) return;
     TpzFontInfo fi;
     font_info(fz, font, &fi);
     /* Fonts alike in all but their object, as subsets of one font often are, show once */
@@ -1318,7 +1183,7 @@ static void scan_resources(fz_context *fz, FontScan *scan, pdf_obj *res, int dep
 
 /* A form XObject or appearance stream, once */
 static void scan_form(fz_context *fz, FontScan *scan, pdf_obj *form, int depth) {
-    if (!pdf_is_stream(fz, form) || !numset_add(fz, &scan->forms, pdf_to_num(fz, form))) return;
+    if (!pdf_is_stream(fz, form) || !first_visit(fz, scan->forms, form)) return;
     scan_resources(fz, scan, pdf_dict_get(fz, form, PDF_NAME(Resources)), depth + 1);
 }
 
@@ -1335,7 +1200,6 @@ static void scan_resources(fz_context *fz, FontScan *scan, pdf_obj *res, int dep
 }
 
 int tpz_doc_list_fonts(TpzContext *ctx, TpzDoc *doc, TpzFontList *out) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc || !out) return -1;
     memset(out, 0, sizeof(*out));
     pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
     if (!pdf) return 0;
@@ -1345,6 +1209,8 @@ int tpz_doc_list_fonts(TpzContext *ctx, TpzDoc *doc, TpzFontList *out) {
     int status = 0;
     pthread_mutex_lock(&doc->doc_mutex);
     fz_try(fz) {
+        scan.fonts = pdf_new_mark_bits(fz, pdf);
+        scan.forms = pdf_new_mark_bits(fz, pdf);
         for (int p = 0, n = pdf_count_pages(fz, pdf); p < n; p++) {
             pdf_obj *page = pdf_lookup_page_obj(fz, pdf, p);
             scan_resources(fz, &scan, pdf_dict_get_inheritable(fz, page, PDF_NAME(Resources)), 0);
@@ -1362,8 +1228,8 @@ int tpz_doc_list_fonts(TpzContext *ctx, TpzDoc *doc, TpzFontList *out) {
         }
     } fz_always(fz) {
         pthread_mutex_unlock(&doc->doc_mutex);
-        free(scan.fonts.nums);
-        free(scan.forms.nums);
+        pdf_drop_mark_bits(fz, scan.fonts);
+        pdf_drop_mark_bits(fz, scan.forms);
     } fz_catch(fz) {
         free(scan.list.items);
         scan.list.items = NULL;
@@ -1379,18 +1245,6 @@ void tpz_fonts_free(TpzFontList *list) {
     free(list->items);
     list->items = NULL;
     list->count = 0;
-}
-
-int tpz_doc_is_linearized(TpzContext *ctx, TpzDoc *doc) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
-    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
-    if (!pdf) return 0;
-    int linearized = 0;
-    pthread_mutex_lock(&doc->doc_mutex);
-    fz_try(ctx->fz) linearized = pdf_doc_was_linearized(ctx->fz, pdf);
-    fz_catch(ctx->fz) linearized = 0;
-    pthread_mutex_unlock(&doc->doc_mutex);
-    return linearized;
 }
 
 static int action_is_js(fz_context *fz, pdf_obj *action) {
@@ -1416,7 +1270,6 @@ static int field_has_js(fz_context *fz, pdf_obj *field, int depth) {
 }
 
 int tpz_doc_has_javascript(TpzContext *ctx, TpzDoc *doc) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
     pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
     if (!pdf) return 0;
     fz_context *fz = ctx->fz;
@@ -1448,7 +1301,6 @@ void tpz_bytes_free(unsigned char *bytes) {
 }
 
 int tpz_doc_text_at(TpzContext *ctx, TpzDoc *doc, int page_num, float x, float y) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
     if (page_num < 0 || page_num >= doc->page_count) return 0;
     int found = 0;
     pthread_mutex_lock(&doc->doc_mutex);
@@ -1468,7 +1320,6 @@ int tpz_doc_highlight_selection(
     float by,
     TpzRectList *out
 ) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc || !out) return -1;
     memset(out, 0, sizeof(*out));
     if (page_num < 0 || page_num >= doc->page_count) return 0;
 
@@ -1500,7 +1351,6 @@ char *tpz_doc_copy_selection(
     float bx,
     float by
 ) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc) return NULL;
     if (page_num < 0 || page_num >= doc->page_count) return NULL;
 
     char *result = NULL;
@@ -1582,12 +1432,11 @@ static void copy_pdf_color(int ncomp, const float src[4], float dst[3]) {
 
 typedef int (*PdfBoolQueryFn)(fz_context *fz, pdf_document *pdf);
 
-static int pdf_query_bool(TpzContext *ctx, TpzDoc *doc, int require_journal, PdfBoolQueryFn fn) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
+static int pdf_query_bool(TpzContext *ctx, TpzDoc *doc, PdfBoolQueryFn fn) {
     int res = 0;
     pthread_mutex_lock(&doc->doc_mutex);
     pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
-    if (pdf && (!require_journal || pdf->journal)) {
+    if (pdf) {
         fz_try(ctx->fz) {
             res = fn(ctx->fz, pdf) ? 1 : 0;
         } fz_catch(ctx->fz) {
@@ -1599,7 +1448,6 @@ static int pdf_query_bool(TpzContext *ctx, TpzDoc *doc, int require_journal, Pdf
 }
 
 int tpz_doc_is_pdf(TpzContext *ctx, TpzDoc *doc) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
     pthread_mutex_lock(&doc->doc_mutex);
     int is_pdf = pdf_specifics(ctx->fz, doc->doc) != NULL ? 1 : 0;
     pthread_mutex_unlock(&doc->doc_mutex);
@@ -1607,15 +1455,18 @@ int tpz_doc_is_pdf(TpzContext *ctx, TpzDoc *doc) {
 }
 
 int tpz_doc_has_unsaved_changes(TpzContext *ctx, TpzDoc *doc) {
-    return pdf_query_bool(ctx, doc, 0, pdf_has_unsaved_changes);
+    return pdf_query_bool(ctx, doc, pdf_has_unsaved_changes);
 }
 
 int tpz_doc_can_save_incrementally(TpzContext *ctx, TpzDoc *doc) {
-    return pdf_query_bool(ctx, doc, 0, pdf_can_be_saved_incrementally);
+    return pdf_query_bool(ctx, doc, pdf_can_be_saved_incrementally);
+}
+
+int tpz_doc_is_linearized(TpzContext *ctx, TpzDoc *doc) {
+    return pdf_query_bool(ctx, doc, pdf_doc_was_linearized);
 }
 
 int tpz_doc_list_page_annots(TpzContext *ctx, TpzDoc *doc, int page_num, TpzAnnotList *out) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc || !out) return -1;
     memset(out, 0, sizeof(*out));
     if (page_num < 0 || page_num >= doc->page_count) return 0;
 
@@ -1739,10 +1590,6 @@ static int run_pdf_page_op(
     char *err_buf,
     size_t err_len
 ) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc) {
-        write_err(err_buf, err_len, "invalid document arguments");
-        return -1;
-    }
     if (page_num < 0 || page_num >= doc->page_count) {
         write_err(err_buf, err_len, "page index out of range");
         return -1;
@@ -1783,6 +1630,7 @@ static int run_pdf_page_op(
         op_started = 0;
     } fz_always(ctx->fz) {
         if (page) pdf_drop_page(ctx->fz, page);
+        drop_cached_stext_locked(ctx, doc);
     } fz_catch(ctx->fz) {
         if (op_started) pdf_abandon_operation(ctx->fz, pdf);
         write_err(err_buf, err_len, fz_caught_message(ctx->fz));
@@ -2067,25 +1915,6 @@ static void op_transform_annot(fz_context *fz, pdf_document *pdf, pdf_page *page
     pdf_update_annot(fz, annot);
 }
 
-int tpz_doc_move_annot(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    int obj_num,
-    float dx_pt,
-    float dy_pt,
-    int merge,
-    char *err_buf,
-    size_t err_len
-) {
-    if (obj_num <= 0) {
-        write_err(err_buf, err_len, "invalid move arguments");
-        return -1;
-    }
-    TransformOp op = { fz_translate(dx_pt, dy_pt), 1.0f };
-    return run_pdf_page_op(ctx, doc, page_num, "Move Annotation", merge, obj_num, op_transform_annot, &op, err_buf, err_len);
-}
-
 int tpz_doc_transform_annot(
     TpzContext *ctx,
     TpzDoc *doc,
@@ -2093,15 +1922,16 @@ int tpz_doc_transform_annot(
     int obj_num,
     const float matrix[6],
     float border_scale,
+    int merge,
     char *err_buf,
     size_t err_len
 ) {
-    if (obj_num <= 0 || !matrix || !(border_scale > 0.0f)) {
+    if (obj_num <= 0 || !(border_scale > 0.0f)) {
         write_err(err_buf, err_len, "invalid transform arguments");
         return -1;
     }
     TransformOp op = { fz_make_matrix(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]), border_scale };
-    return run_pdf_page_op(ctx, doc, page_num, "Transform Annotation", 0, obj_num, op_transform_annot, &op, err_buf, err_len);
+    return run_pdf_page_op(ctx, doc, page_num, "Transform Annotation", merge, obj_num, op_transform_annot, &op, err_buf, err_len);
 }
 
 typedef struct StyleOp {
@@ -2190,14 +2020,6 @@ int tpz_doc_set_text_widget_value(
     return run_pdf_page_op(ctx, doc, page_num, "Edit Field", 0, obj_num, op_set_text_widget, (void *)text, err_buf, err_len);
 }
 
-int tpz_doc_can_undo(TpzContext *ctx, TpzDoc *doc) {
-    return pdf_query_bool(ctx, doc, 1, pdf_can_undo);
-}
-
-int tpz_doc_can_redo(TpzContext *ctx, TpzDoc *doc) {
-    return pdf_query_bool(ctx, doc, 1, pdf_can_redo);
-}
-
 void tpz_doc_undo_state(TpzContext *ctx, TpzDoc *doc, int *out_current, int *out_steps) {
     int current = 0;
     int steps = 0;
@@ -2215,10 +2037,6 @@ void tpz_doc_undo_state(TpzContext *ctx, TpzDoc *doc, int *out_current, int *out
 }
 
 static int pdf_journal_step(TpzContext *ctx, TpzDoc *doc, int is_redo, char *err_buf, size_t err_len) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc) {
-        write_err(err_buf, err_len, "invalid journal arguments");
-        return -1;
-    }
     int status = 0;
     pthread_mutex_lock(&doc->doc_mutex);
     pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
@@ -2234,6 +2052,8 @@ static int pdf_journal_step(TpzContext *ctx, TpzDoc *doc, int is_redo, char *err
             if (!pdf_can_undo(ctx->fz, pdf)) status = -1;
             else pdf_undo(ctx->fz, pdf);
         }
+    } fz_always(ctx->fz) {
+        drop_cached_stext_locked(ctx, doc);
     } fz_catch(ctx->fz) {
         write_err(err_buf, err_len, fz_caught_message(ctx->fz));
         status = -1;
@@ -2258,10 +2078,6 @@ int tpz_doc_save(
     char *err_buf,
     size_t err_len
 ) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc || !dest_path) {
-        write_err(err_buf, err_len, "invalid save arguments");
-        return -1;
-    }
 
     int status = 0;
     pthread_mutex_lock(&doc->doc_mutex);
@@ -2288,51 +2104,5 @@ int tpz_doc_save(
         status = -1;
     }
     pthread_mutex_unlock(&doc->doc_mutex);
-    return status;
-}
-
-int tpz_create_blank_pdf(
-    const char *path,
-    int page_count,
-    float width_pt,
-    float height_pt,
-    char *err_buf,
-    size_t err_len
-) {
-    if (!path || page_count <= 0 || width_pt <= 0.0f || height_pt <= 0.0f) {
-        write_err(err_buf, err_len, "invalid blank pdf arguments");
-        return -1;
-    }
-
-    fz_context *fz = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
-    if (!fz) {
-        write_err(err_buf, err_len, "failed to create mupdf context");
-        return -1;
-    }
-
-    pdf_document *pdf = NULL;
-    int status = 0;
-    fz_var(pdf);
-    fz_try(fz) {
-        pdf = pdf_create_document(fz);
-        fz_rect mediabox = fz_make_rect(0.0f, 0.0f, width_pt, height_pt);
-        for (int i = 0; i < page_count; i++) {
-            pdf_obj *res = pdf_new_dict(fz, pdf, 1);
-            fz_buffer *contents = fz_new_buffer(fz, 16);
-            pdf_obj *page_obj = pdf_add_page(fz, pdf, mediabox, 0, res, contents);
-            pdf_insert_page(fz, pdf, -1, page_obj);
-            pdf_drop_obj(fz, page_obj);
-            fz_drop_buffer(fz, contents);
-            pdf_drop_obj(fz, res);
-        }
-        pdf_write_options opts = pdf_default_write_options;
-        pdf_save_document(fz, pdf, path, &opts);
-    } fz_always(fz) {
-        if (pdf) pdf_drop_document(fz, pdf);
-    } fz_catch(fz) {
-        write_err(err_buf, err_len, fz_caught_message(fz));
-        status = -1;
-    }
-    fz_drop_context(fz);
     return status;
 }

@@ -2,7 +2,6 @@ const std = @import("std");
 const App = @import("app.zig").App;
 
 pub fn main(init: std.process.Init) !u8 {
-    // Collect process argv into a C-compatible [][*:0]u8 slice for g_application_run
     var args_iter = try init.minimal.args.iterateAllocator(init.gpa);
     defer args_iter.deinit();
 

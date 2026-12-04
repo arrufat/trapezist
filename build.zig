@@ -96,7 +96,7 @@ pub fn build(b: *std.Build) void {
     const check_step = b.step("check", "Check compilation without installing");
     check_step.dependOn(&exe.step);
 
-    // Pure Zig unit tests (layout, keymap, cache, history) — no GTK main loop needed
+    // Pure Zig unit tests, without GTK or MuPDF
     const test_step = b.step("test", "Run unit tests");
 
     const unit_tests = [_]struct { name: []const u8, path: []const u8 }{
@@ -105,6 +105,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "cache-tests", .path = "src/cache.zig" },
         .{ .name = "history-tests", .path = "src/history.zig" },
         .{ .name = "ink-tests", .path = "src/ink.zig" },
+        .{ .name = "dark-tests", .path = "src/dark.zig" },
     };
     for (unit_tests) |t| {
         const test_exe = b.addTest(.{
@@ -118,7 +119,7 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&b.addRunArtifact(test_exe).step);
     }
 
-    // MuPDF shim smoke test (links mupdf, headless)
+    // Document tests, against MuPDF (headless)
     const mupdf_mod = b.createModule(.{
         .root_source_file = b.path("src/mupdf_tests.zig"),
         .target = target,
