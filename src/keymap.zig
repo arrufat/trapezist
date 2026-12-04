@@ -59,7 +59,10 @@ pub const Key = struct {
     pub const r: u32 = 0x0072;
     pub const s: u32 = 0x0073;
     pub const u: u32 = 0x0075;
+    pub const v: u32 = 0x0076;
+    pub const V: u32 = 0x0056;
     pub const w: u32 = 0x0077;
+    pub const x: u32 = 0x0078;
     pub const y: u32 = 0x0079;
     pub const z: u32 = 0x007a;
 };
@@ -101,6 +104,12 @@ pub const Action = enum {
     search_next,
     search_prev,
     copy_selection,
+    /// The selected annotation, to the clipboard
+    cut,
+    /// An annotation from the clipboard, at the pointer
+    paste,
+    /// An annotation from the clipboard, where it was, on the current page
+    paste_in_place,
     focus_page_entry,
     toggle_fullscreen,
     toggle_chrome,
@@ -123,6 +132,8 @@ pub const Action = enum {
     // Menu-only actions (no key binding)
     highlight_selection,
     redact_selection,
+    copy_annot,
+    cut_annot,
     edit_annot,
     delete_annot,
     open_context_link,
@@ -157,6 +168,9 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
             Key.Z, Key.y => .redo,
             Key.p => .print_document,
             Key.c => .copy_selection,
+            Key.x => .cut,
+            Key.v => if (shift) .paste_in_place else .paste,
+            Key.V => .paste_in_place,
             Key.d => .toggle_dual_page,
             Key.f => .open_search,
             Key.g => if (shift) .search_prev else .search_next,

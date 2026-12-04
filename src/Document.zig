@@ -1304,6 +1304,66 @@ pub fn transformAnnot(
     self.edited(page_index);
 }
 
+/// Move annotation `obj_num` from `src_page` to `dst_page`, transformed there by `m`, as one
+/// undo step. Returns the annotation on its new page.
+pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page: usize, m: Matrix, err_buf: []u8) !i32 {
+    const coeffs = [6]f32{ m.a, m.b, m.c, m.d, m.e, m.f };
+    var moved: c_int = 0;
+    const rc = mc.tpz_doc_move_annot(
+        self.root_ctx,
+        self.doc,
+        @intCast(src_page),
+        obj_num,
+        @intCast(dst_page),
+        &coeffs,
+        &moved,
+        errBufPtr(err_buf),
+        err_buf.len,
+    );
+    if (rc != 0) return error.AnnotFailed;
+    // A step spanning pages
+    self.edited(null);
+    return moved;
+}
+
+fn clipBytes(allocator: Allocator, raw: *const mc.TpzBytes) Allocator.Error!?[]u8 {
+    return try allocator.dupe(u8, raw.data[0..raw.len]);
+}
+
+/// Annotation `obj_num` of `page_index` for the clipboard: a one-page PDF holding a copy
+/// of it, which `pasteAnnot` of this or another document takes. The caller owns it.
+pub fn copyAnnot(self: *Document, allocator: Allocator, page_index: usize, obj_num: i32) ![]u8 {
+    var buf: [1][]u8 = undefined;
+    var found: std.ArrayList([]u8) = .initBuffer(&buf);
+    var gather: Gather(mc.TpzBytes, []u8, clipBytes) = .{ .allocator = allocator, .list = &found };
+    if (mc.tpz_doc_copy_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, @TypeOf(gather).emit, &gather) != 0) {
+        for (found.items) |b| allocator.free(b);
+        return error.CopyFailed;
+    }
+    return if (found.items.len > 0) found.items[0] else error.CopyFailed;
+}
+
+/// Paste an annotation `copyAnnot` gave on `page_index`, its top-left corner at `at`, or
+/// where it was; either way kept on the page. Returns the new annotation.
+pub fn pasteAnnot(self: *Document, page_index: usize, clip: []const u8, at: ?layout.PointPt, err_buf: []u8) !i32 {
+    const point: ?[2]f32 = if (at) |p| .{ p.x, p.y } else null;
+    var obj_num: c_int = 0;
+    const rc = mc.tpz_doc_paste_annot(
+        self.root_ctx,
+        self.doc,
+        @intCast(page_index),
+        clip.ptr,
+        clip.len,
+        if (point) |*p| p else null,
+        &obj_num,
+        errBufPtr(err_buf),
+        err_buf.len,
+    );
+    if (rc != 0) return error.AnnotFailed;
+    self.edited(page_index);
+    return obj_num;
+}
+
 /// Render annotation `obj_num` alone, as the page would draw it at `scale` and
 /// `rotation_deg`: premultiplied RGBA over transparency, covering its bounds.
 pub fn renderAnnot(self: *Document, page_index: usize, obj_num: i32, scale: f32, rotation_deg: i32, recolor_dark: bool) ?RenderedPixmap {
@@ -2218,4 +2278,60 @@ test "a line of page text is found, and replaced alone, as one undo step" {
     // Emptied, the line is only removed
     try std.testing.expect(try doc.replaceText(0, line.band(), rect, "", "Helv", 12, line.color, &err_buf) == null);
     try std.testing.expect(!doc.textAt(0, 80, 102));
+}
+
+test "annotations move to another page, and are copied and pasted within and across documents" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_clip_test.pdf";
+    const other_path = "/tmp/trapezist_clip_other_test.pdf";
+    try writeBlankPdf(io, path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    try writeBlankPdf(io, other_path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, other_path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const text = try doc.addFreeText(0, .{ .x0 = 100, .y0 = 100, .x1 = 200, .y1 = 120 }, "Moved", "Helv", 12, .{ 0, 0, 0 }, &err_buf);
+    const hl = try doc.addHighlight(0, &.{.{ .x0 = 100, .y0 = 300, .x1 = 200, .y1 = 316 }}, .{ 1, 1, 0 }, 0.45, &err_buf);
+
+    // Dragged onto page 2, lower down: gone from page 1, there as one undo step
+    const moved = try doc.moveAnnotToPage(0, text, 1, .translate(0, 50), &err_buf);
+    try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
+    const on_two = doc.getPageAnnots(1);
+    try std.testing.expectEqual(@as(usize, 1), on_two.len);
+    try std.testing.expectEqual(moved, on_two[0].obj_num);
+    try std.testing.expectEqual(AnnotType.free_text, on_two[0].annot_type);
+    try std.testing.expectEqualStrings("Moved", on_two[0].contents.?);
+    try std.testing.expectApproxEqAbs(@as(f32, 150), on_two[0].rect.y0, 1.0);
+    _ = try doc.undo(&err_buf);
+    try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
+    try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(1).len);
+    _ = try doc.redo(&err_buf);
+
+    // The highlight, copied and pasted at a point on page 2, takes its quads along
+    const clip = try doc.copyAnnot(alloc, 0, hl);
+    defer alloc.free(clip);
+    const pasted = try doc.pasteAnnot(1, clip, .{ .x = 300, .y = 500 }, &err_buf);
+    for (doc.getPageAnnots(1)) |a| if (a.obj_num == pasted) {
+        try std.testing.expectEqual(AnnotType.highlight, a.annot_type);
+        try std.testing.expectApproxEqAbs(@as(f32, 300), a.rect.x0, 2.0);
+        try std.testing.expectApproxEqAbs(@as(f32, 500), a.rect.y0, 2.0);
+    };
+    // Pasted where it was, the original stays as it is
+    _ = try doc.pasteAnnot(0, clip, null, &err_buf);
+    try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
+
+    // Into another document, kept on its page however far off the point is
+    const other = try Document.open(alloc, io, other_path, null, &err_buf);
+    defer other.deinit();
+    const text_clip = try doc.copyAnnot(alloc, 1, moved);
+    defer alloc.free(text_clip);
+    _ = try other.pasteAnnot(0, text_clip, .{ .x = 5000, .y = 5000 }, &err_buf);
+    const there = other.getPageAnnots(0);
+    try std.testing.expectEqual(@as(usize, 1), there.len);
+    try std.testing.expectEqualStrings("Moved", there[0].contents.?);
+    try std.testing.expect(there[0].rect.x1 <= 612.5 and there[0].rect.y1 <= 792.5);
 }

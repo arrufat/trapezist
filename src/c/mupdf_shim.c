@@ -1742,7 +1742,8 @@ int tpz_doc_add_ink(
 }
 
 /* Ink strokes are transformed point by point, and their width multiplied by border_scale;
- * any other annotation gets the bounds of its transformed rectangle. */
+ * any other annotation gets the bounds of its transformed rectangle, and its quad points
+ * (a highlight's, a redaction mark's) are transformed too. */
 typedef struct TransformOp {
     fz_matrix m;
     float border_scale;
@@ -1789,10 +1790,250 @@ static void op_transform_annot(fz_context *fz, pdf_document *pdf, pdf_page *page
                 fz_rethrow(fz);
             }
         }
+    } else if (pdf_annot_has_quad_points(fz, annot) && pdf_annot_quad_point_count(fz, annot) > 0) {
+        int n = pdf_annot_quad_point_count(fz, annot);
+        fz_quad *quads = fz_malloc_array(fz, n, fz_quad);
+        fz_try(fz) {
+            for (int i = 0; i < n; i++) quads[i] = fz_transform_quad(pdf_annot_quad_point(fz, annot, i), op->m);
+            pdf_set_annot_quad_points(fz, annot, n, quads);
+        } fz_always(fz) {
+            fz_free(fz, quads);
+        } fz_catch(fz) {
+            fz_rethrow(fz);
+        }
     } else {
         pdf_set_annot_rect(fz, annot, fz_transform_rect(pdf_annot_rect(fz, annot), op->m));
     }
     pdf_update_annot(fz, annot);
+}
+
+/* ---- Moving annotations between pages, and copying them through the clipboard ---- */
+
+/* Entries a copy of an annotation leaves behind: those tying it to its page, its popup,
+ * the annotation it replies to and its name, and the type, which it is made with */
+static int copy_skips(fz_context *fz, pdf_obj *key) {
+    return pdf_name_eq(fz, key, PDF_NAME(P)) || pdf_name_eq(fz, key, PDF_NAME(Popup)) ||
+           pdf_name_eq(fz, key, PDF_NAME(IRT)) || pdf_name_eq(fz, key, PDF_NAME(NM)) ||
+           pdf_name_eq(fz, key, PDF_NAME(Parent)) || pdf_name_eq(fz, key, PDF_NAME(Type)) ||
+           pdf_name_eq(fz, key, PDF_NAME(Subtype));
+}
+
+/* A copy of annotation `src` on `page`. With `map`, from another document, grafting what
+ * it refers to, such as its appearance; else from the same one, sharing it. */
+static pdf_annot *copy_annot(fz_context *fz, pdf_obj *src, pdf_page *page, pdf_graft_map *map) {
+    enum pdf_annot_type type = pdf_annot_type_from_string(fz, pdf_dict_get_name(fz, src, PDF_NAME(Subtype)));
+    pdf_annot *annot = pdf_create_annot_raw(fz, page, type);
+    fz_try(fz) {
+        pdf_obj *dst = pdf_annot_obj(fz, annot);
+        for (int i = 0, n = pdf_dict_len(fz, src); i < n; i++) {
+            pdf_obj *key = pdf_dict_get_key(fz, src, i);
+            if (copy_skips(fz, key)) continue;
+            pdf_obj *val = pdf_dict_get_val(fz, src, i);
+            pdf_dict_put_drop(fz, dst, key, map ? pdf_graft_mapped_object(fz, map, val) : pdf_deep_copy_obj(fz, val));
+        }
+    } fz_catch(fz) {
+        pdf_drop_annot(fz, annot);
+        fz_rethrow(fz);
+    }
+    return annot;
+}
+
+typedef struct MoveAnnotArgs {
+    int src_page;
+    int obj_num;
+    int dst_page;
+    fz_matrix m;
+    int out_obj_num;
+} MoveAnnotArgs;
+
+static void do_move_annot(fz_context *fz, TpzDoc *doc, void *args) {
+    MoveAnnotArgs *a = args;
+    pdf_document *pdf = need_pdf(fz, doc);
+    if (!pdf->journal) pdf_enable_journal(fz, pdf);
+    pdf_page *src = NULL, *dst = NULL;
+    pdf_annot *copy = NULL;
+    fz_var(src);
+    fz_var(dst);
+    fz_var(copy);
+    pdf_begin_operation(fz, pdf, "Move Annotation");
+    fz_try(fz) {
+        src = pdf_load_page(fz, pdf, a->src_page);
+        pdf_annot *annot = find_annot_by_obj_num(fz, src, a->obj_num);
+        if (!annot) fz_throw(fz, FZ_ERROR_ARGUMENT, "annotation not found");
+        dst = pdf_load_page(fz, pdf, a->dst_page);
+        copy = copy_annot(fz, pdf_annot_obj(fz, annot), dst, NULL);
+        TransformOp t = { a->m, 1.0f };
+        op_transform_annot(fz, pdf, dst, copy, &t);
+        a->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, copy));
+        pdf_delete_annot(fz, src, annot);
+        pdf_update_page(fz, src);
+        pdf_update_page(fz, dst);
+    } fz_always(fz) {
+        pdf_drop_annot(fz, copy);
+        pdf_drop_page(fz, dst);
+        pdf_drop_page(fz, src);
+    } fz_catch(fz) {
+        pdf_abandon_operation(fz, pdf);
+        fz_rethrow(fz);
+    }
+    pdf_end_operation(fz, pdf);
+}
+
+int tpz_doc_move_annot(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int src_page,
+    int obj_num,
+    int dst_page,
+    const float matrix[6],
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+) {
+    MoveAnnotArgs a = {
+        src_page, obj_num, dst_page,
+        fz_make_matrix(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]), 0,
+    };
+    int status = run(ctx, doc, do_move_annot, &a, err_buf, err_len);
+    if (out_obj_num) *out_obj_num = status == 0 ? a.out_obj_num : 0;
+    return status;
+}
+
+typedef struct CopyAnnotArgs {
+    int page;
+    int obj_num;
+    Emitter out;
+} CopyAnnotArgs;
+
+static void do_copy_annot(fz_context *fz, TpzDoc *doc, void *args) {
+    const CopyAnnotArgs *a = args;
+    pdf_document *pdf = need_pdf(fz, doc);
+    pdf_page *page = NULL, *clip_page = NULL;
+    pdf_document *clip = NULL;
+    pdf_graft_map *map = NULL;
+    pdf_obj *page_obj = NULL;
+    pdf_annot *copy = NULL;
+    fz_buffer *buf = NULL;
+    fz_output *out = NULL;
+    fz_var(page);
+    fz_var(clip_page);
+    fz_var(clip);
+    fz_var(map);
+    fz_var(page_obj);
+    fz_var(copy);
+    fz_var(buf);
+    fz_var(out);
+    fz_try(fz) {
+        page = pdf_load_page(fz, pdf, a->page);
+        pdf_annot *annot = find_annot_by_obj_num(fz, page, a->obj_num);
+        if (!annot) fz_throw(fz, FZ_ERROR_ARGUMENT, "annotation not found");
+        /* A one-page PDF holding a copy of the annotation, on a page like its own */
+        clip = pdf_create_document(fz);
+        page_obj = pdf_add_page(fz, clip, pdf_bound_page(fz, page, FZ_MEDIA_BOX), 0, NULL, NULL);
+        pdf_insert_page(fz, clip, -1, page_obj);
+        clip_page = pdf_load_page(fz, clip, 0);
+        map = pdf_new_graft_map(fz, clip);
+        copy = copy_annot(fz, pdf_annot_obj(fz, annot), clip_page, map);
+        buf = fz_new_buffer(fz, 4096);
+        out = fz_new_output_with_buffer(fz, buf);
+        pdf_write_options opts = pdf_default_write_options;
+        opts.do_compress = 1;
+        pdf_write_document(fz, clip, out, &opts);
+        fz_close_output(fz, out);
+        TpzBytes bytes = { buf->data, buf->len, 0 };
+        emit(fz, &a->out, &bytes);
+    } fz_always(fz) {
+        fz_drop_output(fz, out);
+        fz_drop_buffer(fz, buf);
+        pdf_drop_annot(fz, copy);
+        pdf_drop_graft_map(fz, map);
+        pdf_drop_page(fz, clip_page);
+        pdf_drop_obj(fz, page_obj);
+        pdf_drop_document(fz, clip);
+        pdf_drop_page(fz, page);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_doc_copy_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, TpzEmit emit_bytes, void *user) {
+    CopyAnnotArgs a = { page_num, obj_num, { emit_bytes, user } };
+    return run(ctx, doc, do_copy_annot, &a, NULL, 0);
+}
+
+typedef struct PasteOp {
+    const unsigned char *data;
+    size_t len;
+    int at_point;
+    fz_point at;
+    int out_obj_num;
+} PasteOp;
+
+static void op_paste_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
+    (void)target;
+    PasteOp *op = ud;
+    fz_stream *stm = NULL;
+    pdf_document *clip = NULL;
+    pdf_page *clip_page = NULL;
+    pdf_graft_map *map = NULL;
+    pdf_annot *copy = NULL;
+    fz_var(stm);
+    fz_var(clip);
+    fz_var(clip_page);
+    fz_var(map);
+    fz_var(copy);
+    fz_try(fz) {
+        stm = fz_open_memory(fz, op->data, op->len);
+        clip = pdf_open_document_with_stream(fz, stm);
+        clip_page = pdf_load_page(fz, clip, 0);
+        pdf_annot *annot = pdf_first_annot(fz, clip_page);
+        if (!annot) fz_throw(fz, FZ_ERROR_FORMAT, "no annotation to paste");
+        map = pdf_new_graft_map(fz, pdf);
+        copy = copy_annot(fz, pdf_annot_obj(fz, annot), page, map);
+        /* Its top-left corner at the point given, else where it was, and on the page */
+        fz_rect r = pdf_bound_annot(fz, copy);
+        fz_rect bounds = pdf_bound_page(fz, page, FZ_CROP_BOX);
+        float dx = op->at_point ? op->at.x - r.x0 : 0.0f;
+        float dy = op->at_point ? op->at.y - r.y0 : 0.0f;
+        if (r.x1 + dx > bounds.x1) dx = bounds.x1 - r.x1;
+        if (r.y1 + dy > bounds.y1) dy = bounds.y1 - r.y1;
+        if (r.x0 + dx < bounds.x0) dx = bounds.x0 - r.x0;
+        if (r.y0 + dy < bounds.y0) dy = bounds.y0 - r.y0;
+        TransformOp t = { fz_translate(dx, dy), 1.0f };
+        op_transform_annot(fz, pdf, page, copy, &t);
+        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, copy));
+        pdf_update_page(fz, page);
+    } fz_always(fz) {
+        pdf_drop_annot(fz, copy);
+        pdf_drop_graft_map(fz, map);
+        pdf_drop_page(fz, clip_page);
+        pdf_drop_document(fz, clip);
+        fz_drop_stream(fz, stm);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_doc_paste_annot(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    const unsigned char *data,
+    size_t len,
+    const float *at,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+) {
+    if (out_obj_num) *out_obj_num = 0;
+    if (!data || len == 0) {
+        write_err(err_buf, err_len, "nothing to paste");
+        return -1;
+    }
+    PasteOp op = { data, len, at != NULL, at ? fz_make_point(at[0], at[1]) : fz_make_point(0, 0), 0 };
+    int status = run_pdf_page_op(ctx, doc, page_num, "Paste Annotation", 0, 0, op_paste_annot, &op, err_buf, err_len);
+    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
+    return status;
 }
 
 int tpz_doc_transform_annot(

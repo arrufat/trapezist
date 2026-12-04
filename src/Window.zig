@@ -54,6 +54,9 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "search", .open_search },
     .{ "toggle-annotate", .toggle_annotate },
     .{ "copy", .copy_selection },
+    .{ "copy-annot", .copy_annot },
+    .{ "cut-annot", .cut_annot },
+    .{ "paste", .paste },
     .{ "zoom-in", .zoom_in },
     .{ "zoom-out", .zoom_out },
     .{ "fit-width", .zoom_fit_width },
@@ -548,7 +551,7 @@ pub fn scrollPos(self: *const Window) Layout.ScrollPos {
 }
 
 /// Page closest to the vertical center of the viewport.
-fn currentPage(self: *const Window) usize {
+pub fn currentPage(self: *const Window) usize {
     return self.layout.currentPage(self.scrollPos().y, self.layout.viewport_height);
 }
 
@@ -1208,7 +1211,22 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .open_search => self.enterSearch(),
         .search_next => self.stepSearchMatch(1),
         .search_prev => self.stepSearchMatch(-1),
-        .copy_selection => self.copySelectionToClipboard(),
+        // The selected text, else the selected annotation
+        .copy_selection => if (!self.selection.isEmpty()) {
+            self.copySelectionToClipboard();
+        } else if (self.annots.selected) |ref| {
+            if (self.annots.copy(ref)) self.showToast("Copied annotation");
+        },
+        .cut => if (self.annots.selected) |ref| self.annots.cut(ref),
+        .paste => self.annots.paste(.{ self.pointer_x, self.pointer_y }),
+        .paste_in_place => self.annots.paste(null),
+        .copy_annot => if (self.context_annot) |ref| {
+            if (self.annots.copy(ref)) self.showToast("Copied annotation");
+        },
+        .cut_annot => if (self.context_annot) |ref| {
+            self.context_annot = null;
+            self.annots.cut(ref);
+        },
         .focus_page_entry => {
             self.ensureChromeVisible();
             _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.page_entry));
@@ -1710,6 +1728,12 @@ fn onPageEntryActivate(entry: *c.GtkEntry, userdata: ?*anyopaque) callconv(.c) v
     _ = c.gtk_widget_grab_focus(self.canvas);
 }
 
+fn isTextInput(widget: *c.GtkWidget) bool {
+    const instance: *c.GTypeInstance = @ptrCast(widget);
+    return c.g_type_check_instance_is_a(instance, c.gtk_editable_get_type()) != 0 or
+        c.g_type_check_instance_is_a(instance, c.gtk_text_view_get_type()) != 0;
+}
+
 fn onKeyPressed(
     _: *c.GtkEventControllerKey,
     keyval: c.guint,
@@ -1721,6 +1745,11 @@ fn onKeyPressed(
 
     // If a text entry, text view, or spin button is focused, let text input pass through
     if (c.gtk_window_get_focus(cast(*c.GtkWindow, self.window))) |focused| {
+        // Its own cut, copy, paste and select all too
+        if ((state & keymap.Mod.CONTROL) != 0 and isTextInput(focused)) switch (keyval) {
+            keymap.Key.c, keymap.Key.x, keymap.Key.v, keymap.Key.V, keymap.Key.a => return 0,
+            else => {},
+        };
         if (c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.page_entry)) != 0) {
             if (keyval == keymap.Key.Escape) {
                 _ = c.gtk_widget_grab_focus(self.canvas);
@@ -1870,6 +1899,7 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
         .has_annot = self.context_annot != null,
         .annot_is_freetext = annot_is_freetext,
         .has_image = self.images.context != null,
+        .can_paste = if (self.doc) |d| d.isPdf() and self.annots.canPaste() else false,
         .can_go_back = self.history.canGoBack(),
         .can_go_forward = self.history.canGoForward(),
     });

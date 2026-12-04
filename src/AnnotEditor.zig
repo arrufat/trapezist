@@ -81,6 +81,9 @@ pub const AnnotHit = struct { page_index: usize, annot: PageAnnot };
 /// it landed until the page has been drawn again with the change.
 const Transform = struct {
     ref: AnnotRef,
+    /// The page a move takes it to, which the pointer may have dragged it onto; the rest
+    /// stay on `ref`'s page
+    page: usize,
     annot_type: AnnotType,
     kind: TransformKind,
     /// The annotation's rectangle and font size when the drag began
@@ -105,7 +108,7 @@ const Transform = struct {
     applied: bool = false,
     texture: ?draw.Texture = null,
 
-    /// Where the annotation's rectangle is now (page points), before any rotation
+    /// Where the annotation's rectangle is now (points on `page`), before any rotation
     fn currentRect(t: Transform) SelectionRect {
         return switch (t.kind) {
             .move => t.rect.offset(t.dx, t.dy),
@@ -145,6 +148,10 @@ ink_screen_scratch: std.ArrayList(f32) = .empty,
 xform: ?Transform = null,
 /// Selection handle under the pointer, for the cursor
 hover_handle: ?SelectionHandle = null,
+/// The clipboard read under way for a paste, cancelled if the window goes first
+paste_cancel: ?*c.GCancellable = null,
+/// Where that paste goes: a page, and its top-left corner there unless in place
+paste_target: struct { page: usize, at: ?PointPt } = .{ .page = 0, .at = null },
 /// Box being dragged with the Redact tool, between two page points
 redact_area: ?struct { page: usize, start: PointPt, end: PointPt } = null,
 /// Annotation clicked with the Select tool: outlined, restyled from the toolbar, moved
@@ -158,6 +165,7 @@ fn window(self: *AnnotEditor) *Window {
 }
 
 pub fn deinit(self: *AnnotEditor, allocator: Allocator) void {
+    self.cancelPaste();
     self.ink.deinit(allocator);
     self.ink_screen_scratch.deinit(allocator);
 }
@@ -573,6 +581,140 @@ pub fn highlightSelection(self: *AnnotEditor) void {
     self.edited(page);
 }
 
+// ---------------- Cut, copy and paste ----------------
+
+/// Annotations on the clipboard: a one-page PDF holding a copy of one, which Trapezist
+/// windows, whatever their document, paste
+const CLIP_MIME = "application/x-trapezist-annotation";
+
+/// Whether an annotation is on the clipboard, to paste
+pub fn canPaste(self: *AnnotEditor) bool {
+    const clipboard = c.gtk_widget_get_clipboard(self.window().canvas);
+    const formats = c.gdk_clipboard_get_formats(clipboard);
+    return c.gdk_content_formats_contain_mime_type(formats, CLIP_MIME) != 0;
+}
+
+/// Copy annotation `ref` to the clipboard, with its text for other apps if it has any;
+/// false when there is no such annotation
+pub fn copy(self: *AnnotEditor, ref: AnnotRef) bool {
+    const w = self.window();
+    const doc = w.doc orelse return false;
+    const hit = self.findAnnot(ref) orelse return false;
+    if (hit.annot.annot_type == .widget) return false;
+    const clip = doc.copyAnnot(w.allocator, ref.page_index, ref.obj_num) catch {
+        w.showToast("Failed to copy annotation");
+        return false;
+    };
+    defer w.allocator.free(clip);
+    const pdf = c.g_bytes_new(clip.ptr, clip.len);
+    defer c.g_bytes_unref(pdf);
+    var providers: [2]*c.GdkContentProvider = undefined;
+    providers[0] = c.gdk_content_provider_new_for_bytes(CLIP_MIME, pdf).?;
+    var n: usize = 1;
+    if (hit.annot.contents) |text| if (hit.annot.annot_type == .free_text) {
+        const bytes = c.g_bytes_new(text.ptr, text.len);
+        defer c.g_bytes_unref(bytes);
+        providers[1] = c.gdk_content_provider_new_for_bytes("text/plain;charset=utf-8", bytes).?;
+        n = 2;
+    };
+    const content = c.gdk_content_provider_new_union(@ptrCast(&providers), n);
+    defer c.g_object_unref(content);
+    _ = c.gdk_clipboard_set_content(c.gtk_widget_get_clipboard(w.canvas), content);
+    return true;
+}
+
+pub fn cut(self: *AnnotEditor, ref: AnnotRef) void {
+    if (!self.copy(ref)) return;
+    if (self.selected) |s| if (s.page_index == ref.page_index and s.obj_num == ref.obj_num) {
+        self.selected = null;
+    };
+    self.delete(ref);
+}
+
+/// Paste the annotation on the clipboard: with its top-left corner at viewport point
+/// `at` if that is on a page, else where it was, on the current page
+pub fn paste(self: *AnnotEditor, at: ?[2]f64) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    if (!doc.isPdf()) return;
+    if (!self.canPaste()) return w.showToast("No annotation to paste");
+    self.finishPending();
+    self.paste_target = if (at) |p| if (w.hitTestViewport(p[0], p[1])) |hit|
+        .{ .page = hit.page_index, .at = .{ .x = hit.x_pt, .y = hit.y_pt } }
+    else
+        .{ .page = w.currentPage(), .at = null } else .{ .page = w.currentPage(), .at = null };
+
+    self.cancelPaste();
+    const cancel = c.g_cancellable_new().?;
+    self.paste_cancel = cancel;
+    var mimes = [_:null]?[*:0]const u8{CLIP_MIME};
+    c.gdk_clipboard_read_async(c.gtk_widget_get_clipboard(w.canvas), @ptrCast(&mimes), c.G_PRIORITY_DEFAULT, cancel, &onClipboardRead, self);
+}
+
+fn cancelPaste(self: *AnnotEditor) void {
+    const cancel = self.paste_cancel orelse return;
+    self.paste_cancel = null;
+    c.g_cancellable_cancel(cancel);
+    c.g_object_unref(cancel);
+}
+
+fn cancelled(err: ?*c.GError) bool {
+    return c.g_error_matches(err, c.g_io_error_quark(), c.G_IO_ERROR_CANCELLED) != 0;
+}
+
+fn onClipboardRead(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
+    var err: ?*c.GError = null;
+    const stream = c.gdk_clipboard_read_finish(cast(*c.GdkClipboard, source.?), res, null, &err);
+    defer if (err) |e| c.g_error_free(e);
+    if (cancelled(err)) return;
+    const self = cast(*AnnotEditor, data.?);
+    const input = stream orelse return self.window().showToast("Failed to read the clipboard");
+    defer c.g_object_unref(input);
+    // Read it all, then paste
+    const out = c.g_memory_output_stream_new_resizable();
+    c.g_output_stream_splice_async(
+        cast(*c.GOutputStream, out),
+        input,
+        c.G_OUTPUT_STREAM_SPLICE_CLOSE_SOURCE | c.G_OUTPUT_STREAM_SPLICE_CLOSE_TARGET,
+        c.G_PRIORITY_DEFAULT,
+        self.paste_cancel,
+        &onClipboardSpliced,
+        self,
+    );
+}
+
+fn onClipboardSpliced(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
+    const out = cast(*c.GOutputStream, source.?);
+    defer c.g_object_unref(out);
+    var err: ?*c.GError = null;
+    const n = c.g_output_stream_splice_finish(out, res, &err);
+    defer if (err) |e| c.g_error_free(e);
+    if (cancelled(err)) return;
+    const self = cast(*AnnotEditor, data.?);
+    self.cancelPaste();
+    if (n < 0) return self.window().showToast("Failed to read the clipboard");
+    const bytes = c.g_memory_output_stream_steal_as_bytes(cast(*c.GMemoryOutputStream, out)).?;
+    defer c.g_bytes_unref(bytes);
+    var len: usize = 0;
+    const ptr: [*]const u8 = @ptrCast(c.g_bytes_get_data(bytes, &len) orelse return);
+    self.pasteClip(ptr[0..len]);
+}
+
+fn pasteClip(self: *AnnotEditor, clip: []const u8) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    const target = self.paste_target;
+    if (target.page >= doc.pageCount()) return;
+    var err_buf: [256]u8 = @splat(0);
+    const obj = doc.pasteAnnot(target.page, clip, target.at, &err_buf) catch {
+        w.showErrorToast(&err_buf, "Failed to paste annotation");
+        return;
+    };
+    self.edited(target.page);
+    // Selected, to move it on with the arrow keys or the pointer
+    self.select(.{ .page_index = target.page, .obj_num = obj });
+}
+
 // ---------------- Redaction ----------------
 
 /// Mark the selected text for redaction
@@ -910,7 +1052,7 @@ pub fn drawInk(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, r
 pub fn drawSelection(self: *AnnotEditor, snapshot: draw.Snapshot) void {
     const w = self.window();
     if (self.xform) |t| if (t.active or t.applied) {
-        const r = w.screenRect(t.ref.page_index, t.currentRect(), 0.0) orelse return;
+        const r = w.screenRect(t.page, t.currentRect(), 0.0) orelse return;
         const turned = t.kind == .rotate and t.angle != 0.0;
         if (turned) draw.pushRotation(snapshot, r.x + r.w / 2.0, r.y + r.h / 2.0, std.math.radiansToDegrees(t.angle));
         defer if (turned) draw.pop(snapshot);
@@ -1007,6 +1149,7 @@ fn beginTransform(self: *AnnotEditor, hit: AnnotHit, kind: TransformKind, from_s
     const pt = w.docToClampedPagePt(page, x + scroll.x, y + scroll.y);
     var t: Transform = .{
         .ref = .{ .page_index = page, .obj_num = hit.annot.obj_num },
+        .page = page,
         .annot_type = hit.annot.annot_type,
         .kind = kind,
         .rect = hit.annot.rect,
@@ -1050,9 +1193,15 @@ fn updateTransform(self: *AnnotEditor, t: *Transform, x: f64, y: f64, shift: boo
     const page = t.ref.page_index;
     switch (t.kind) {
         .move => {
-            const pt = w.docToClampedPagePt(page, x + scroll.x, y + scroll.y);
-            t.dx = pt.x - t.start.x;
-            t.dy = pt.y - t.start.y;
+            // Onto the page under the pointer; between pages, the last one
+            if (w.hitTestViewport(x, y)) |hit| t.page = hit.page_index;
+            // The point grabbed lands under the pointer, on whichever page, as far as the
+            // annotation stays on it
+            const pt = w.docToClampedPagePt(t.page, x + scroll.x, y + scroll.y);
+            const r = t.rect;
+            const size = w.layout.page_sizes_pt[t.page];
+            t.dx = std.math.clamp(pt.x - t.start.x, @min(-r.x0, size.width - r.x1), @max(-r.x0, size.width - r.x1));
+            t.dy = std.math.clamp(pt.y - t.start.y, @min(-r.y0, size.height - r.y1), @max(-r.y0, size.height - r.y1));
         },
         .resize => {
             const pt = w.docToClampedPagePt(page, x + scroll.x, y + scroll.y);
@@ -1110,7 +1259,8 @@ fn applyTransform(self: *AnnotEditor, t: *Transform) void {
         .resize => @abs(t.sx - 1.0) > 0.001 or @abs(t.sy - 1.0) > 0.001,
         .rotate => @abs(t.angle) > 0.001,
     };
-    if (!changed) return w.invalidateAndRerenderPage(page);
+    if (!changed and t.page == page) return w.invalidateAndRerenderPage(page);
+    if (t.kind == .move and t.page != page) return self.moveToPage(t);
 
     if (t.kind == .resize and t.annot_type == .free_text) {
         // Text grows with its font, from where its top-left corner lands
@@ -1131,6 +1281,26 @@ fn applyTransform(self: *AnnotEditor, t: *Transform) void {
         return w.invalidateAndRerenderPage(page);
     };
     self.edited(page);
+}
+
+/// Apply a move onto another page: the annotation leaves its page for that one
+fn moveToPage(self: *AnnotEditor, t: *Transform) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    const from = t.ref.page_index;
+    var err_buf: [256]u8 = @splat(0);
+    const moved = doc.moveAnnotToPage(from, t.ref.obj_num, t.page, .translate(t.dx, t.dy), &err_buf) catch {
+        w.showErrorToast(&err_buf, "Failed to move annotation");
+        return w.invalidateAndRerenderPage(from);
+    };
+    const ref: AnnotRef = .{ .page_index = t.page, .obj_num = moved };
+    if (self.selected) |s| if (s.page_index == from and s.obj_num == t.ref.obj_num) {
+        self.selected = ref;
+    };
+    // The picture stays where it landed until its new page is drawn
+    t.ref = ref;
+    w.invalidateAndRerenderPage(from);
+    self.edited(t.page);
 }
 
 pub fn dropTransform(self: *AnnotEditor) void {

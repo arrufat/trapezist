@@ -374,6 +374,40 @@ int tpz_doc_transform_annot(
     size_t err_len
 );
 
+/* Move annotation `obj_num` from page `src_page` to page `dst_page`, transformed there by
+ * `matrix` (as tpz_doc_transform_annot does), as one undo step. `out_obj_num` gets the
+ * annotation on its new page. */
+int tpz_doc_move_annot(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int src_page,
+    int obj_num,
+    int dst_page,
+    const float matrix[6],
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+);
+
+/* Emits annotation `obj_num` as TpzBytes: a one-page PDF holding a copy of it, for the
+ * clipboard; 0 on success */
+int tpz_doc_copy_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, TpzEmit emit_bytes, void *user);
+
+/* Paste the annotation `data` holds, as tpz_doc_copy_annot made it, on page `page_num`:
+ * its top-left corner at `at` (x, y), or where it was if NULL, and moved onto the page
+ * if need be. One undo step. */
+int tpz_doc_paste_annot(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    const unsigned char *data,
+    size_t len,
+    const float *at,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+);
+
 /* Render annotation `obj_num` alone, as the page render would draw it at `scale` and
  * `rotation_deg`, into premultiplied RGBA over transparency. The pixmap covers the
  * annotation's bounds; free its samples with tpz_samples_free. */

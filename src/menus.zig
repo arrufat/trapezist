@@ -16,7 +16,8 @@ const action_names = [_][*:0]const u8{
     "zoom-reset",    "rotate-cw",        "rotate-ccw",        "fullscreen",
     "toggle-chrome", "shortcuts",        "about",             "properties",
     "history-back",  "history-forward",  "copy-image",        "save-image",
-    "preferences",   "redact-selection",
+    "preferences",   "redact-selection", "copy-annot",        "cut-annot",
+    "paste",
 };
 
 /// Actions that show a check mark: their state is set with `setToggle`
@@ -210,6 +211,8 @@ pub const ContextMenu = struct {
     has_annot: bool,
     annot_is_freetext: bool,
     has_image: bool,
+    /// An annotation is on the clipboard
+    can_paste: bool,
     can_go_back: bool,
     can_go_forward: bool,
 };
@@ -229,6 +232,7 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
         .{ "_Save Image As…", "win.save-image" },
     });
     if (m.has_annot) appendAnnotSection(root, m.annot_is_freetext);
+    if (m.can_paste) appendSection(root, &.{.{ "_Paste", "win.paste" }});
     if (m.has_external_link) appendSection(root, &.{
         .{ "Open _Link", "win.open-context-link" },
         .{ "Copy Link _Address", "win.copy-context-link" },
@@ -248,6 +252,10 @@ fn setEnabled(window: *c.AdwApplicationWindow, name: [*:0]const u8, enabled: boo
 }
 
 fn appendAnnotSection(root: *c.GMenu, is_freetext: bool) void {
+    appendSection(root, &.{
+        .{ "Cu_t", "win.cut-annot" },
+        .{ "_Copy", "win.copy-annot" },
+    });
     const edit: Entry = .{ "_Edit Text…", "win.edit-annot" };
     const delete: Entry = .{ "_Delete Annotation", "win.delete-annot" };
     appendSection(root, if (is_freetext) &.{ edit, delete } else &.{delete});
