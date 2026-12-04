@@ -3,12 +3,12 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = @import("c");
-const ui = @import("ui.zig");
-const Canvas = @import("Canvas.zig");
-const keymap = @import("keymap.zig");
-const geometry = @import("geometry.zig");
+const ui = @import("../ui.zig");
+const Canvas = @import("../Canvas.zig");
+const keymap = @import("../keymap.zig");
+const geometry = @import("../geometry.zig");
 const RectPt = geometry.RectPt;
-const InlineTextEditor = @This();
+const InlineText = @This();
 
 /// MuPDF draws FreeText with the first baseline 0.8 em below the top of the annotation
 /// rectangle and 1.2 em between baselines, starting at its left edge.
@@ -123,17 +123,17 @@ line_px: f64 = 0.0,
 on_finish: ?*const fn (?*anyopaque) void = null,
 owner: ?*anyopaque = null,
 
-pub fn isActive(self: *const InlineTextEditor) bool {
+pub fn isActive(self: *const InlineText) bool {
     return self.view != null;
 }
 
-pub fn grabFocus(self: *InlineTextEditor) void {
+pub fn grabFocus(self: *InlineText) void {
     if (self.view) |view| _ = c.gtk_widget_grab_focus(view);
 }
 
 /// Switch the text being edited to another font, size or colour (shown in
 /// `display_rgb`). The change counts as an edit when it is committed.
-pub fn setStyle(self: *InlineTextEditor, font_name: [16]u8, font_size: f32, color: [3]f32, display_rgb: [3]f32) void {
+pub fn setStyle(self: *InlineText, font_name: [16]u8, font_size: f32, color: [3]f32, display_rgb: [3]f32) void {
     const view = self.view orelse return;
     self.target.font_name = font_name;
     self.target.font_size = font_size;
@@ -151,7 +151,7 @@ pub fn setStyle(self: *InlineTextEditor, font_name: [16]u8, font_size: f32, colo
 /// canvas calls `place` on every allocation, scroll and redraw, which must answer with
 /// `allocate` or `hide`. Esc and Ctrl+Enter call `on_finish(owner)`.
 pub fn begin(
-    self: *InlineTextEditor,
+    self: *InlineText,
     canvas: *c.GtkWidget,
     target: Target,
     initial_text: []const u8,
@@ -211,7 +211,7 @@ pub fn begin(
 
 /// Put the text's top-left corner at widget position (x, y), with the font at `font_px`
 /// and the text turned clockwise by `rotation_deg` along with the page.
-pub fn allocate(self: *InlineTextEditor, x: f64, y: f64, font_px: f64, rotation_deg: i32) void {
+pub fn allocate(self: *InlineText, x: f64, y: f64, font_px: f64, rotation_deg: i32) void {
     const view = self.view orelse return;
     if (font_px <= 0.0) return self.hide();
     c.gtk_widget_set_child_visible(view, 1);
@@ -230,12 +230,12 @@ pub fn allocate(self: *InlineTextEditor, x: f64, y: f64, font_px: f64, rotation_
     c.gtk_widget_allocate(view, width, height, -1, t);
 }
 
-pub fn hide(self: *InlineTextEditor) void {
+pub fn hide(self: *InlineText) void {
     if (self.view) |view| c.gtk_widget_set_child_visible(view, 0);
 }
 
 /// Whether widget point (x, y) is on the editor, with a small margin.
-pub fn contains(self: *const InlineTextEditor, x: f64, y: f64) bool {
+pub fn contains(self: *const InlineText, x: f64, y: f64) bool {
     const view = self.view orelse return false;
     const canvas = self.canvas orelse return false;
     if (c.gtk_widget_get_child_visible(view) == 0) return false;
@@ -247,7 +247,7 @@ pub fn contains(self: *const InlineTextEditor, x: f64, y: f64) bool {
 }
 
 /// Close the editor and return its text (null if it was not open, or out of memory).
-pub fn finish(self: *InlineTextEditor, allocator: Allocator) ?Committed {
+pub fn finish(self: *InlineText, allocator: Allocator) ?Committed {
     const view = self.view orelse return null;
     const buf = c.gtk_text_view_get_buffer(ui.cast(*c.GtkTextView, view));
     var start: c.GtkTextIter = undefined;
@@ -275,7 +275,7 @@ pub fn finish(self: *InlineTextEditor, allocator: Allocator) ?Committed {
 }
 
 /// Drop the editor and its text. Pass `detach` false when the canvas is being destroyed.
-pub fn cancel(self: *InlineTextEditor, detach: bool) void {
+pub fn cancel(self: *InlineText, detach: bool) void {
     const view = self.view orelse return;
     if (self.css) |css| {
         c.gtk_style_context_remove_provider_for_display(c.gdk_display_get_default(), ui.cast(*c.GtkStyleProvider, css));
@@ -290,7 +290,7 @@ pub fn cancel(self: *InlineTextEditor, detach: bool) void {
     self.* = .{ .canvas = self.canvas };
 }
 
-fn applyStyle(self: *InlineTextEditor, font_px: f64) void {
+fn applyStyle(self: *InlineText, font_px: f64) void {
     const view = self.view orelse return;
     const css = self.css orelse return;
     self.font_px = font_px;
@@ -325,7 +325,7 @@ fn applyStyle(self: *InlineTextEditor, font_px: f64) void {
 }
 
 /// The editor's font at the current size
-fn fontDescription(self: *const InlineTextEditor) ?*c.PangoFontDescription {
+fn fontDescription(self: *const InlineText) ?*c.PangoFontDescription {
     const desc = c.pango_font_description_new();
     c.pango_font_description_set_family(desc, self.family.ptr);
     c.pango_font_description_set_absolute_size(desc, self.font_px * c.PANGO_SCALE);
@@ -333,7 +333,7 @@ fn fontDescription(self: *const InlineTextEditor) ?*c.PangoFontDescription {
 }
 
 /// Size of the typed text in CSS px: its widest line, and its lines at MuPDF's spacing.
-fn textSize(self: *const InlineTextEditor) struct { w: f64, h: f64 } {
+fn textSize(self: *const InlineText) struct { w: f64, h: f64 } {
     const view = self.view orelse return .{ .w = 0.0, .h = 0.0 };
     if (self.font_px <= 0.0) return .{ .w = 0.0, .h = 0.0 };
     const buf = c.gtk_text_view_get_buffer(ui.cast(*c.GtkTextView, view));
@@ -357,7 +357,7 @@ fn textSize(self: *const InlineTextEditor) struct { w: f64, h: f64 } {
 }
 
 fn onBufferChanged(_: *c.GtkTextBuffer, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *InlineTextEditor = ui.cast(*InlineTextEditor, userdata orelse return);
+    const self: *InlineText = ui.cast(*InlineText, userdata orelse return);
     if (self.canvas) |canvas| Canvas.queueDraw(canvas);
 }
 
@@ -368,7 +368,7 @@ fn onKeyPressed(
     state: c.GdkModifierType,
     userdata: ?*anyopaque,
 ) callconv(.c) c.gboolean {
-    const self: *InlineTextEditor = ui.cast(*InlineTextEditor, userdata orelse return 0);
+    const self: *InlineText = ui.cast(*InlineText, userdata orelse return 0);
     const enter = keyval == keymap.Key.Return or keyval == c.GDK_KEY_KP_Enter;
     if (keyval == keymap.Key.Escape or (enter and (state & keymap.Mod.CONTROL) != 0)) {
         if (self.on_finish) |f| f(self.owner);

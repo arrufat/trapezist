@@ -3,10 +3,10 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const geometry = @import("geometry.zig");
+const geometry = @import("../geometry.zig");
 const PointPt = geometry.PointPt;
 const RectPt = geometry.RectPt;
-const InkSession = @This();
+const Ink = @This();
 
 /// Minimum distance (pt) between consecutive recorded points of a stroke
 const MIN_POINT_DIST_PT: f32 = 1.2;
@@ -21,12 +21,12 @@ dragging: bool = false,
 /// Bounds of all points, in unrotated page points
 bbox: RectPt = .{ .x0 = 0, .y0 = 0, .x1 = 0, .y1 = 0 },
 
-pub fn deinit(self: *InkSession, allocator: Allocator) void {
+pub fn deinit(self: *Ink, allocator: Allocator) void {
     self.strokes.deinit(allocator);
     self.points.deinit(allocator);
 }
 
-pub fn clear(self: *InkSession) void {
+pub fn clear(self: *Ink) void {
     self.page = null;
     self.strokes.clearRetainingCapacity();
     self.points.clearRetainingCapacity();
@@ -34,23 +34,23 @@ pub fn clear(self: *InkSession) void {
     self.dragging = false;
 }
 
-pub fn hasPoints(self: *const InkSession) bool {
+pub fn hasPoints(self: *const Ink) bool {
     return self.points.items.len > 0;
 }
 
-pub fn hasStrokes(self: *const InkSession) bool {
+pub fn hasStrokes(self: *const Ink) bool {
     return self.strokes.items.len > 0;
 }
 
 /// Whether a stroke starting at `pt` on `page` belongs to this session: same page
 /// and within `proximity` points of what is already drawn.
-pub fn isNear(self: *const InkSession, page: usize, pt: PointPt, proximity: f32) bool {
+pub fn isNear(self: *const Ink, page: usize, pt: PointPt, proximity: f32) bool {
     const p = self.page orelse return false;
     return p == page and self.bbox.contains(pt.x, pt.y, proximity);
 }
 
 /// Start a new stroke at `pt`, opening the session on `page` if it is empty.
-pub fn beginStroke(self: *InkSession, allocator: Allocator, page: usize, pt: PointPt) !void {
+pub fn beginStroke(self: *Ink, allocator: Allocator, page: usize, pt: PointPt) !void {
     if (self.page == null) {
         self.page = page;
         self.bbox = .{ .x0 = pt.x, .y0 = pt.y, .x1 = pt.x, .y1 = pt.y };
@@ -62,7 +62,7 @@ pub fn beginStroke(self: *InkSession, allocator: Allocator, page: usize, pt: Poi
 
 /// Extend the active stroke; points closer than MIN_POINT_DIST_PT to the last one are
 /// skipped. Returns whether the point was added.
-pub fn addPoint(self: *InkSession, allocator: Allocator, pt: PointPt) !bool {
+pub fn addPoint(self: *Ink, allocator: Allocator, pt: PointPt) !bool {
     if (!self.dragging) return false;
     if (self.points.items.len > self.active_start) {
         const last = self.points.items[self.points.items.len - 1];
@@ -74,7 +74,7 @@ pub fn addPoint(self: *InkSession, allocator: Allocator, pt: PointPt) !bool {
     return true;
 }
 
-pub fn endStroke(self: *InkSession, allocator: Allocator) void {
+pub fn endStroke(self: *Ink, allocator: Allocator) void {
     if (!self.dragging) return;
     self.dragging = false;
     const len = self.points.items.len - self.active_start;
@@ -82,7 +82,7 @@ pub fn endStroke(self: *InkSession, allocator: Allocator) void {
 }
 
 /// Remove the last finished stroke; the session is cleared once none remain.
-pub fn popStroke(self: *InkSession) void {
+pub fn popStroke(self: *Ink) void {
     const count: usize = @intCast(self.strokes.pop() orelse return);
     self.points.shrinkRetainingCapacity(self.points.items.len -| count);
     if (!self.hasStrokes()) return self.clear();
@@ -91,12 +91,12 @@ pub fn popStroke(self: *InkSession) void {
 }
 
 /// Finished strokes followed by the one being drawn, as point slices.
-pub fn strokeIterator(self: *const InkSession) StrokeIterator {
+pub fn strokeIterator(self: *const Ink) StrokeIterator {
     return .{ .session = self };
 }
 
 pub const StrokeIterator = struct {
-    session: *const InkSession,
+    session: *const Ink,
     index: usize = 0,
     offset: usize = 0,
 
@@ -118,7 +118,7 @@ pub const StrokeIterator = struct {
     }
 };
 
-fn appendPoint(self: *InkSession, allocator: Allocator, pt: PointPt) !void {
+fn appendPoint(self: *Ink, allocator: Allocator, pt: PointPt) !void {
     try self.points.append(allocator, pt);
     self.bbox.x0 = @min(self.bbox.x0, pt.x);
     self.bbox.y0 = @min(self.bbox.y0, pt.y);
@@ -137,9 +137,9 @@ fn boundsOf(pts: []const PointPt) RectPt {
     return r;
 }
 
-test "InkSession groups strokes, iterates them, and pops back to empty" {
+test "Ink groups strokes, iterates them, and pops back to empty" {
     const alloc = std.testing.allocator;
-    var ink: InkSession = .{};
+    var ink: Ink = .{};
     defer ink.deinit(alloc);
 
     try std.testing.expect(!ink.isNear(0, .{ .x = 10, .y = 10 }, 80));

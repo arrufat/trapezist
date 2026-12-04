@@ -34,9 +34,7 @@ const decorations = @import("decorations.zig");
 const BookFontButton = @import("BookFontButton.zig");
 const menus = @import("menus.zig");
 const print = @import("print.zig");
-const AnnotBar = @import("AnnotBar.zig");
 const PageGrid = @import("PageGrid.zig");
-const AnnotBarEvent = AnnotBar.Event;
 const cast = ui.cast;
 const connect = ui.connect;
 
@@ -146,7 +144,7 @@ in_search: bool = false,
 /// Whether the sidebar was open when searching began, to close it again after
 sidebar_shown_before_search: bool = false,
 annot_toggle_btn: *c.GtkToggleButton,
-annot_bar: *AnnotBar,
+annot_bar: *AnnotEditor.Bar,
 /// Text size and typeface, for books, where PDFs have the annotation bar
 book_font_btn: *c.GtkWidget,
 sidebar: *Sidebar,
@@ -248,7 +246,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     // sidebar, as in Papers and Nautilus; Ctrl+F and / open it to search.
     c.adw_header_bar_pack_end(header_bar, menus.documentMenuButton());
 
-    const annot_bar = try AnnotBar.create(&onAnnotBarEvent, self);
+    const annot_bar = try AnnotEditor.Bar.create(&onAnnotBarEvent, self);
     errdefer annot_bar.destroy();
     const annot_toggle_btn = annot_bar.toggle;
     c.gtk_widget_set_visible(cast(*c.GtkWidget, annot_toggle_btn), 0);
@@ -1792,7 +1790,7 @@ fn onOverlayLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callcon
     if (self.floating_shown) self.hideFloatingLater(FLOATING_HIDE_MS);
 }
 
-fn onAnnotBarEvent(userdata: ?*anyopaque, event: AnnotBarEvent) void {
+fn onAnnotBarEvent(userdata: ?*anyopaque, event: AnnotEditor.Bar.Event) void {
     const self: *Window = cast(*Window, userdata orelse return);
     switch (event) {
         .tool => |tool| {

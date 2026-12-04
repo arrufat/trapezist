@@ -17,9 +17,9 @@ const Layout = @import("Layout.zig");
 const geometry = @import("geometry.zig");
 const PointPt = geometry.PointPt;
 const Window = @import("Window.zig");
-const InkSession = @import("InkSession.zig");
-const InlineTextEditor = @import("InlineTextEditor.zig");
-const AnnotBar = @import("AnnotBar.zig");
+pub const Bar = @import("AnnotEditor/Bar.zig");
+const Ink = @import("AnnotEditor/Ink.zig");
+const InlineText = @import("AnnotEditor/InlineText.zig");
 const Canvas = @import("Canvas.zig");
 const dark = @import("dark.zig");
 const dialogs = @import("dialogs.zig");
@@ -28,7 +28,7 @@ const keymap = @import("keymap.zig");
 const ui = @import("ui.zig");
 const cast = ui.cast;
 
-pub const Tool = AnnotBar.Tool;
+pub const Tool = Bar.Tool;
 
 /// Edits to the selected annotation that a quick repeat folds into the same undo step
 const EditKind = enum { move, restyle };
@@ -141,9 +141,9 @@ ink_stroke_width: f32 = 2.0,
 /// Form text field whose popover editor is open
 pending_field_edit: ?AnnotRef = null,
 /// Text being typed directly on the page with the Text tool
-inline_text: InlineTextEditor = .{},
+inline_text: InlineText = .{},
 /// Proximity-grouped multi-stroke drawing
-ink: InkSession = .{},
+ink: Ink = .{},
 ink_screen_scratch: std.ArrayList(f32) = .empty,
 /// Annotation being moved, resized or turned
 xform: ?Transform = null,
@@ -470,7 +470,7 @@ fn restyleFreeTextAt(self: *AnnotEditor, sel: AnnotHit, font_name: [16]u8, font_
         a.rect
     else
         // Text that grows past the page's edge moves back onto it
-        InlineTextEditor.fitTextRect(w.canvas, text, origin.x, origin.y, name_z, font_size).shiftedOnto(w.layout.page_sizes_pt[page]);
+        InlineText.fitTextRect(w.canvas, text, origin.x, origin.y, name_z, font_size).shiftedOnto(w.layout.page_sizes_pt[page]);
     const ref: AnnotRef = .{ .page_index = page, .obj_num = a.obj_num };
     var err_buf: [256]u8 = @splat(0);
     doc.updateFreeText(page, a.obj_num, rect, text, name_z, font_size, color, join and self.joinsLastEdit(.restyle, ref), &err_buf) catch {
@@ -1362,7 +1362,7 @@ fn restyleInlineText(self: *AnnotEditor, font_name: [16]u8, font_size: f32, colo
 
 /// Type on the page: new text at `target`, or the FreeText annotation `target.obj_num`,
 /// which is hidden from the page meanwhile so its text does not show twice.
-fn beginInlineText(self: *AnnotEditor, target: InlineTextEditor.Target, initial_text: []const u8) void {
+fn beginInlineText(self: *AnnotEditor, target: InlineText.Target, initial_text: []const u8) void {
     const w = self.window();
     // The text may live in the page's annotation cache, which the steps below invalidate
     const text = w.allocator.dupe(u8, initial_text) catch return;
@@ -1395,7 +1395,7 @@ fn beginLineEdit(self: *AnnotEditor, x: f64, y: f64) bool {
         .page_index = hit.page_index,
         .x_pt = line.origin.x,
         // The editor's first baseline lands on the line's
-        .y_pt = line.origin.y - size * InlineTextEditor.BASELINE_EM,
+        .y_pt = line.origin.y - size * InlineText.BASELINE_EM,
         .font_name = fontNameBuf(@backingInt(line.family)),
         .font_size = size,
         .color = line.color,
@@ -1503,7 +1503,7 @@ fn commitInlineText(self: *AnnotEditor) ?AnnotRef {
 
 /// Apply a retyped line of page text: remove the line's text and write the new one in
 /// its place, or only remove it when emptied. Unchanged, the page is left alone.
-fn commitLineEdit(self: *AnnotEditor, done: InlineTextEditor.Committed) ?AnnotRef {
+fn commitLineEdit(self: *AnnotEditor, done: InlineText.Committed) ?AnnotRef {
     const w = self.window();
     const t = done.target;
     Canvas.queueDraw(w.canvas);
@@ -1555,4 +1555,8 @@ fn onFieldEditApply(self: *AnnotEditor, text: [:0]const u8) void {
         return;
     };
     self.edited(field.page_index);
+}
+
+test {
+    _ = Ink;
 }

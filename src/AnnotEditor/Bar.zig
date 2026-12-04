@@ -5,8 +5,8 @@
 
 const std = @import("std");
 const c = @import("c");
-const ui = @import("ui.zig");
-const AnnotBar = @This();
+const ui = @import("../ui.zig");
+const Bar = @This();
 
 pub const Tool = enum(u8) { select, highlight, freetext, edit_text, ink, redact };
 
@@ -64,8 +64,8 @@ const tool_specs = [_]struct { [*:0]const u8, [*:0]const u8, [*:0]const u8 }{
     .{ "redact-symbolic", "redact", "Redact" },
 };
 
-pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaque) !*AnnotBar {
-    const self = try std.heap.c_allocator.create(AnnotBar);
+pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaque) !*Bar {
+    const self = try std.heap.c_allocator.create(Bar);
 
     const revealer = c.gtk_revealer_new();
     c.gtk_revealer_set_transition_type(ui.cast(*c.GtkRevealer, revealer), c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN);
@@ -193,7 +193,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     return self;
 }
 
-pub fn destroy(self: *AnnotBar) void {
+pub fn destroy(self: *Bar) void {
     std.heap.c_allocator.destroy(self);
 }
 
@@ -204,18 +204,18 @@ fn iconButton(icon: [*:0]const u8, tip: [*:0]const u8) *c.GtkWidget {
     return btn;
 }
 
-pub fn widget(self: *const AnnotBar) *c.GtkWidget {
+pub fn widget(self: *const Bar) *c.GtkWidget {
     return self.revealer;
 }
 
-pub fn setRevealed(self: *AnnotBar, revealed: bool) void {
+pub fn setRevealed(self: *Bar, revealed: bool) void {
     c.gtk_revealer_set_reveal_child(ui.cast(*c.GtkRevealer, self.revealer), @intFromBool(revealed));
 }
 
 /// Lay the bar out for a narrow window, at its bottom, sliding in from below: the options
 /// in a row above the tools, and no Save button. Or else for a wide one, under the header
 /// bar, everything in one row.
-pub fn setNarrow(self: *AnnotBar, narrow: bool) void {
+pub fn setNarrow(self: *Bar, narrow: bool) void {
     c.gtk_revealer_set_transition_type(
         ui.cast(*c.GtkRevealer, self.revealer),
         if (narrow) c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP else c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN,
@@ -237,11 +237,11 @@ pub fn setNarrow(self: *AnnotBar, narrow: bool) void {
 }
 
 /// The options row shows while narrow, if there are options to show
-fn syncOptionsRow(self: *AnnotBar) void {
+fn syncOptionsRow(self: *Bar) void {
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.options_row), @intFromBool(self.narrow and self.has_options));
 }
 
-pub fn setTool(self: *AnnotBar, tool: Tool) void {
+pub fn setTool(self: *Bar, tool: Tool) void {
     self.updating = true;
     defer self.updating = false;
     c.adw_toggle_group_set_active(self.tools, @backingInt(tool));
@@ -250,7 +250,7 @@ pub fn setTool(self: *AnnotBar, tool: Tool) void {
 
 /// Show the options for `kind` without changing the tool, e.g. for a selected annotation.
 /// Like the other setters, this doesn't report back.
-pub fn showOptions(self: *AnnotBar, kind: Tool) void {
+pub fn showOptions(self: *Bar, kind: Tool) void {
     c.gtk_widget_set_visible(self.color_btn, @intFromBool(kind != .select and kind != .redact and kind != .edit_text));
     c.gtk_widget_set_visible(self.font_box, @intFromBool(kind == .freetext));
     c.gtk_widget_set_visible(self.width_box, @intFromBool(kind == .ink));
@@ -259,14 +259,14 @@ pub fn showOptions(self: *AnnotBar, kind: Tool) void {
     self.syncOptionsRow();
 }
 
-pub fn setColor(self: *AnnotBar, rgb: [3]f32) void {
+pub fn setColor(self: *Bar, rgb: [3]f32) void {
     self.updating = true;
     defer self.updating = false;
     const rgba: c.GdkRGBA = .{ .red = rgb[0], .green = rgb[1], .blue = rgb[2], .alpha = 1.0 };
     c.gtk_color_dialog_button_set_rgba(ui.cast(*c.GtkColorDialogButton, self.color_btn), &rgba);
 }
 
-pub fn setFont(self: *AnnotBar, family: usize, size_pt: f32) void {
+pub fn setFont(self: *Bar, family: usize, size_pt: f32) void {
     self.updating = true;
     defer self.updating = false;
     c.gtk_drop_down_set_selected(self.font_family, @intCast(if (family < font_families.len) family else 0));
@@ -274,13 +274,13 @@ pub fn setFont(self: *AnnotBar, family: usize, size_pt: f32) void {
     updateFontSizeStep(self.font_size);
 }
 
-pub fn setStrokeWidth(self: *AnnotBar, width_pt: f32) void {
+pub fn setStrokeWidth(self: *Bar, width_pt: f32) void {
     self.updating = true;
     defer self.updating = false;
     c.gtk_spin_button_set_value(self.width_spin, width_pt);
 }
 
-pub fn setDirty(self: *AnnotBar, dirty: bool) void {
+pub fn setDirty(self: *Bar, dirty: bool) void {
     c.gtk_widget_set_sensitive(self.save_btn, @intFromBool(dirty));
     if (dirty) {
         c.gtk_widget_add_css_class(self.save_btn, "suggested-action");
@@ -289,16 +289,16 @@ pub fn setDirty(self: *AnnotBar, dirty: bool) void {
     }
 }
 
-pub fn setUndoRedo(self: *AnnotBar, can_undo: bool, can_redo: bool) void {
+pub fn setUndoRedo(self: *Bar, can_undo: bool, can_redo: bool) void {
     c.gtk_widget_set_sensitive(self.undo_btn, @intFromBool(can_undo));
     c.gtk_widget_set_sensitive(self.redo_btn, @intFromBool(can_redo));
 }
 
-fn emit(self: *AnnotBar, event: Event) void {
+fn emit(self: *Bar, event: Event) void {
     if (!self.updating) self.on_event(self.userdata, event);
 }
 
-fn emitFont(self: *AnnotBar) void {
+fn emitFont(self: *Bar) void {
     self.emit(.{ .font = .{
         .family = c.gtk_drop_down_get_selected(self.font_family),
         .size = @floatCast(c.gtk_spin_button_get_value(self.font_size)),
@@ -313,7 +313,7 @@ fn updateFontSizeStep(spin: *c.GtkSpinButton) void {
 }
 
 fn onToolNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
-    const self = ui.cast(*AnnotBar, data.?);
+    const self = ui.cast(*Bar, data.?);
     if (self.updating) return;
     const tool = std.enums.fromInt(Tool, c.adw_toggle_group_get_active(group)) orelse .select;
     self.showOptions(tool);
@@ -322,26 +322,26 @@ fn onToolNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque) 
 
 fn onColorNotify(btn: *c.GtkColorDialogButton, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
     const rgba = c.gtk_color_dialog_button_get_rgba(btn) orelse return;
-    ui.cast(*AnnotBar, data.?).emit(.{ .color = .{ rgba.*.red, rgba.*.green, rgba.*.blue } });
+    ui.cast(*Bar, data.?).emit(.{ .color = .{ rgba.*.red, rgba.*.green, rgba.*.blue } });
 }
 
 fn onFontNotify(_: *c.GtkDropDown, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
-    ui.cast(*AnnotBar, data.?).emitFont();
+    ui.cast(*Bar, data.?).emitFont();
 }
 
 fn onFontSizeChanged(spin: *c.GtkSpinButton, data: ?*anyopaque) callconv(.c) void {
     updateFontSizeStep(spin);
-    ui.cast(*AnnotBar, data.?).emitFont();
+    ui.cast(*Bar, data.?).emitFont();
 }
 
 fn onStrokeWidthChanged(spin: *c.GtkSpinButton, data: ?*anyopaque) callconv(.c) void {
-    ui.cast(*AnnotBar, data.?).emit(.{ .stroke_width = @floatCast(c.gtk_spin_button_get_value(spin)) });
+    ui.cast(*Bar, data.?).emit(.{ .stroke_width = @floatCast(c.gtk_spin_button_get_value(spin)) });
 }
 
 fn buttonHandler(comptime event: Event) fn (*c.GtkButton, ?*anyopaque) callconv(.c) void {
     return struct {
         fn cb(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
-            ui.cast(*AnnotBar, data.?).on_event(ui.cast(*AnnotBar, data.?).userdata, event);
+            ui.cast(*Bar, data.?).on_event(ui.cast(*Bar, data.?).userdata, event);
         }
     }.cb;
 }
