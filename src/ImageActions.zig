@@ -98,12 +98,13 @@ fn dropPending(self: *ImageActions) void {
 /// A drag from an image starts dragging it out, as a file written to the cache folder as
 /// extracted (an embedded JPEG stays one). Only as a file, unless the preferences say
 /// otherwise: offered image data, Files and others turn into a texture and save as PNG.
-/// Text, annotations and the selected annotation's handles under the pointer keep their
-/// own drags (a scanned page's text layer covers its image).
+/// Text and annotations under the pointer keep their own drags (a scanned page's text
+/// layer covers its image), as does an annotation being moved, resized or turned: the
+/// page's drag gesture began it from the press, before this drag gets asked.
 pub fn onDragPrepare(source: *c.GtkDragSource, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) ?*c.GdkContentProvider {
     const w: *Window = cast(*Window, userdata orelse return null);
-    if (w.annots.tool != .select or w.textAtViewport(x, y)) return null;
-    if (w.annots.handleAt(x, y) != null or w.annots.annotAtViewport(x, y, false) != null) return null;
+    if (w.annots.tool != .select or w.annots.transforming() or w.textAtViewport(x, y)) return null;
+    if (w.annots.annotAtViewport(x, y, false) != null) return null;
     const hit = w.imageAtViewport(x, y) orelse return null;
     const doc = w.doc orelse return null;
     const img = doc.extractImage(w.allocator, hit.page_index, hit.x_pt, hit.y_pt) catch return null;

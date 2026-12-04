@@ -1115,8 +1115,13 @@ fn rotateKnob(r: Layout.ViewRect) [2]f32 {
     return .{ r.x + r.w / 2.0, r.y - ROTATE_KNOB_GAP };
 }
 
+/// Whether an annotation is being moved, resized or turned with the pointer
+pub fn transforming(self: *const AnnotEditor) bool {
+    return if (self.xform) |t| t.dragging() else false;
+}
+
 /// The selection handle at widget point (x, y). Text and drawings resize; drawings turn.
-pub fn handleAt(self: *AnnotEditor, x: f64, y: f64) ?SelectionHandle {
+fn handleAt(self: *AnnotEditor, x: f64, y: f64) ?SelectionHandle {
     if (self.xform) |t| if (t.dragging()) return null;
     const f = self.selectionFrame() orelse return null;
     if (!f.hit.annot.isMovable()) return null;
