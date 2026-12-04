@@ -46,7 +46,8 @@ notify_userdata: ?*anyopaque,
 
 mutex: Io.Mutex = .init,
 cond: Io.Condition = .init,
-pending: std.ArrayList(RenderJob) = .empty,
+/// Queued jobs by key, so queueing one already there is found at once
+pending: std.AutoArrayHashMapUnmanaged(JobKey, RenderJob) = .empty,
 in_flight: std.ArrayList(JobKey) = .empty,
 completed: std.ArrayList(CompletedRender) = .empty,
 
@@ -151,21 +152,19 @@ pub fn enqueue(self: *Renderer, key: JobKey, effective_scale: f32, priority: u32
     for (self.in_flight.items) |k| {
         if (std.meta.eql(k, key)) return;
     }
-    for (self.pending.items) |*job| {
-        if (std.meta.eql(job.key, key)) {
-            job.priority = @min(job.priority, priority);
-            job.generation = generation;
-            return;
-        }
+    const gop = self.pending.getOrPut(self.allocator, key) catch return;
+    if (gop.found_existing) {
+        gop.value_ptr.priority = @min(gop.value_ptr.priority, priority);
+        gop.value_ptr.generation = generation;
+        return;
     }
-
-    self.pending.append(self.allocator, .{
+    gop.value_ptr.* = .{
         .key = key,
         .effective_scale = effective_scale,
         .generation = generation,
         .priority = priority,
         .clip = clip,
-    }) catch return;
+    };
     self.cond.signal(self.io);
 }
 
@@ -193,25 +192,24 @@ fn popBestJob(self: *Renderer) ?RenderJob {
 
     // Discard stale generation jobs
     var i: usize = 0;
-    while (i < self.pending.items.len) {
-        if (self.pending.items[i].generation != cur_gen) {
-            _ = self.pending.swapRemove(i);
+    while (i < self.pending.count()) {
+        if (self.pending.values()[i].generation != cur_gen) {
+            self.pending.swapRemoveAt(i);
         } else {
             i += 1;
         }
     }
 
-    if (self.pending.items.len == 0) return null;
+    const jobs = self.pending.values();
+    if (jobs.len == 0) return null;
 
     var best_idx: usize = 0;
-    var best_prio: u32 = self.pending.items[0].priority;
-    for (self.pending.items[1..], 1..) |job, idx| {
-        if (job.priority < best_prio) {
-            best_prio = job.priority;
-            best_idx = idx;
-        }
+    for (jobs[1..], 1..) |job, idx| {
+        if (job.priority < jobs[best_idx].priority) best_idx = idx;
     }
-    return self.pending.swapRemove(best_idx);
+    const best = jobs[best_idx];
+    self.pending.swapRemoveAt(best_idx);
+    return best;
 }
 
 fn workerMain(self: *Renderer) void {
