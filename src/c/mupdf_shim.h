@@ -56,16 +56,17 @@ int tpz_doc_load_page_sizes(
     size_t err_len
 );
 
-/* Display list (thread-safe once created; document access is mutex-guarded). A positive
- * `hidden_obj_num` leaves that annotation out, e.g. while it is being edited in place. */
+/* Display list (thread-safe once created; document access is mutex-guarded) */
 TpzDisplayList *tpz_doc_new_display_list(
     TpzContext *ctx,
     TpzDoc *doc,
     int page_num,
-    int hidden_obj_num,
     char *err_buf,
     size_t err_len
 );
+/* Leave annotation `obj_num` on `page_num` out of rendering, while it is edited in place;
+ * 0 shows the one hidden again */
+void tpz_doc_hide_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num);
 TpzDisplayList *tpz_display_list_keep(TpzContext *ctx, TpzDisplayList *dl);
 void tpz_display_list_drop(TpzContext *ctx, TpzDisplayList *dl);
 

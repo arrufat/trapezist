@@ -345,7 +345,7 @@ dl_building: std.ArrayList(usize) = .empty,
 dl_built: Io.Condition = .init,
 /// Bumped by every invalidation, so a build that started before one is not cached
 dl_epoch: u64 = 0,
-/// Annotation left out of rendering while it is edited in place (guarded by dl_mutex)
+/// Annotation left out of rendering while it is edited in place
 hidden_annot: ?AnnotRef = null,
 /// The modification date was set by hand since the last save: saving keeps it
 mod_date_set: bool = false,
@@ -828,13 +828,13 @@ pub fn invalidatePage(self: *Document, page_index: usize) void {
 /// Leave `annot` (or nothing, if null) out of rendering. Re-render the affected pages
 /// afterwards.
 pub fn setHiddenAnnot(self: *Document, annot: ?AnnotRef) void {
-    const old = blk: {
-        self.dl_mutex.lockUncancelable(self.io);
-        defer self.dl_mutex.unlock(self.io);
-        const old = self.hidden_annot;
-        self.hidden_annot = annot;
-        break :blk old;
-    };
+    const old = self.hidden_annot;
+    self.hidden_annot = annot;
+    if (annot) |a| {
+        mc.tpz_doc_hide_annot(self.root_ctx, self.doc, @intCast(a.page_index), a.obj_num);
+    } else {
+        mc.tpz_doc_hide_annot(self.root_ctx, self.doc, 0, 0);
+    }
     if (old) |o| self.invalidatePage(o.page_index);
     if (annot) |a| self.invalidatePage(a.page_index);
 }
@@ -1236,11 +1236,10 @@ pub fn acquireDisplayList(
     }
     const claimed = if (self.dl_building.append(self.allocator, page_index)) true else |_| false;
     const epoch = self.dl_epoch;
-    const hidden_obj: c_int = if (self.hidden_annot) |h| (if (h.page_index == page_index) h.obj_num else 0) else 0;
     self.dl_mutex.unlock(self.io);
 
     // 2. Build display list from document (mupdf_shim locks doc_mutex internally)
-    const created = mc.tpz_doc_new_display_list(worker_ctx, self.doc, @intCast(page_index), hidden_obj, null, 0);
+    const created = mc.tpz_doc_new_display_list(worker_ctx, self.doc, @intCast(page_index), null, 0);
 
     // 3. Publish: cache one ref (unless the page was invalidated meanwhile) and wake waiters
     self.dl_mutex.lockUncancelable(self.io);
@@ -1795,4 +1794,36 @@ test "JavaScript is found in field actions" {
     const doc2 = try Document.open(alloc, io, plain, null, &err_buf);
     defer doc2.deinit();
     try std.testing.expect(!doc2.hasJavaScript());
+}
+
+test "an annotation hidden for editing is left out of rendering" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_hidden_test.pdf";
+    try writeBlankPdf(io, path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const counts = [_]c_int{2};
+    const pts = [_]layout.PointPt{ .{ .x = 100, .y = 100 }, .{ .x = 500, .y = 700 } };
+    const ink_id = try doc.addInk(0, &counts, &pts, 20.0, .{ 0, 0, 0 }, 1.0, &err_buf);
+
+    const Ink = struct {
+        /// Dark pixels on the rendered page
+        fn amount(d: *Document) usize {
+            const pix = d.renderPage(d.root_ctx, 0, 0.5, 0, false, null).?;
+            defer pix.deinit();
+            var n: usize = 0;
+            for (pix.samples[0..pix.len]) |v| n += @intFromBool(v < 128);
+            return n;
+        }
+    };
+    try std.testing.expect(Ink.amount(doc) > 0);
+    doc.setHiddenAnnot(.{ .page_index = 0, .obj_num = ink_id });
+    try std.testing.expectEqual(0, Ink.amount(doc));
+    doc.setHiddenAnnot(null);
+    try std.testing.expect(Ink.amount(doc) > 0);
 }

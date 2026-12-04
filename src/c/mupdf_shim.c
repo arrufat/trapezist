@@ -24,6 +24,10 @@ struct TpzDoc {
     int page_count;
     int cached_stext_page_num;
     fz_stext_page *cached_stext;
+    /* The annotation hidden while edited in place, and its page: holding the page keeps it
+     * loaded, so MuPDF's later loads return it, with the annotation's flag */
+    int hidden_obj_num;
+    pdf_page *hidden_page;
 };
 
 /* Caller must hold doc->doc_mutex; after an edit, undo or redo, which may change text */
@@ -31,6 +35,22 @@ static void drop_cached_stext_locked(TpzContext *ctx, TpzDoc *doc) {
     fz_drop_stext_page(ctx->fz, doc->cached_stext);
     doc->cached_stext = NULL;
     doc->cached_stext_page_num = -1;
+}
+
+static pdf_annot *find_annot_by_obj_num(fz_context *fz, pdf_page *page, int obj_num);
+
+/* Caller must hold doc->doc_mutex. Looks the annotation up again, as undo may have
+ * replaced the page's annotation objects. */
+static void unhide_annot_locked(TpzContext *ctx, TpzDoc *doc) {
+    if (!doc->hidden_page) return;
+    fz_try(ctx->fz) {
+        pdf_annot *annot = find_annot_by_obj_num(ctx->fz, doc->hidden_page, doc->hidden_obj_num);
+        if (annot) pdf_set_annot_hidden_for_editing(ctx->fz, annot, 0);
+    } fz_catch(ctx->fz) {
+    }
+    pdf_drop_page(ctx->fz, doc->hidden_page);
+    doc->hidden_page = NULL;
+    doc->hidden_obj_num = 0;
 }
 
 static void lock_mutex(void *user, int lock) {
@@ -193,6 +213,7 @@ void tpz_doc_close(TpzContext *ctx, TpzDoc *doc) {
     if (!doc) return;
     if (ctx && ctx->fz) {
         drop_cached_stext_locked(ctx, doc);
+        unhide_annot_locked(ctx, doc);
         if (doc->doc) {
             fz_drop_document(ctx->fz, doc->doc);
         }
@@ -312,41 +333,10 @@ int tpz_doc_load_page_sizes(
     return status;
 }
 
-/* Record a PDF page like fz_run_page does (contents, annotations, form widgets), leaving
- * out the annotation whose object number is `hidden_obj_num` */
-static fz_display_list *new_display_list_without_annot(fz_context *fz, fz_document *doc, int page_num, int hidden_obj_num) {
-    fz_page *page = fz_load_page(fz, doc, page_num);
-    fz_display_list *dl = NULL;
-    fz_device *dev = NULL;
-    fz_var(dl);
-    fz_var(dev);
-    fz_try(fz) {
-        dl = fz_new_display_list(fz, fz_bound_page(fz, page));
-        dev = fz_new_list_device(fz, dl);
-        fz_run_page_contents(fz, page, dev, fz_identity, NULL);
-        pdf_page *ppage = pdf_page_from_fz_page(fz, page);
-        for (pdf_annot *a = ppage ? pdf_first_annot(fz, ppage) : NULL; a; a = pdf_next_annot(fz, a)) {
-            if (pdf_to_num(fz, pdf_annot_obj(fz, a)) != hidden_obj_num) {
-                pdf_run_annot(fz, a, dev, fz_identity, NULL);
-            }
-        }
-        if (ppage) pdf_run_page_widgets(fz, ppage, dev, fz_identity, NULL);
-        fz_close_device(fz, dev);
-    } fz_always(fz) {
-        fz_drop_device(fz, dev);
-        fz_drop_page(fz, page);
-    } fz_catch(fz) {
-        fz_drop_display_list(fz, dl);
-        fz_rethrow(fz);
-    }
-    return dl;
-}
-
 TpzDisplayList *tpz_doc_new_display_list(
     TpzContext *ctx,
     TpzDoc *doc,
     int page_num,
-    int hidden_obj_num,
     char *err_buf,
     size_t err_len
 ) {
@@ -360,11 +350,7 @@ TpzDisplayList *tpz_doc_new_display_list(
 
     fz_var(dl);
     fz_try(ctx->fz) {
-        if (hidden_obj_num > 0) {
-            dl = new_display_list_without_annot(ctx->fz, doc->doc, page_num, hidden_obj_num);
-        } else {
-            dl = fz_new_display_list_from_page_number(ctx->fz, doc->doc, page_num);
-        }
+        dl = fz_new_display_list_from_page_number(ctx->fz, doc->doc, page_num);
     } fz_catch(ctx->fz) {
         write_err(err_buf, err_len, fz_caught_message(ctx->fz));
         dl = NULL;
@@ -372,6 +358,30 @@ TpzDisplayList *tpz_doc_new_display_list(
 
     pthread_mutex_unlock(&doc->doc_mutex);
     return dl;
+}
+
+void tpz_doc_hide_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num) {
+    pthread_mutex_lock(&doc->doc_mutex);
+    unhide_annot_locked(ctx, doc);
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    pdf_page *page = NULL;
+    fz_var(page);
+    fz_try(ctx->fz) {
+        if (pdf && obj_num > 0) {
+            page = pdf_load_page(ctx->fz, pdf, page_num);
+            pdf_annot *annot = find_annot_by_obj_num(ctx->fz, page, obj_num);
+            if (annot) {
+                pdf_set_annot_hidden_for_editing(ctx->fz, annot, 1);
+                doc->hidden_obj_num = obj_num;
+                doc->hidden_page = page;
+                page = NULL;
+            }
+        }
+    } fz_always(ctx->fz) {
+        pdf_drop_page(ctx->fz, page);
+    } fz_catch(ctx->fz) {
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
 }
 
 TpzDisplayList *tpz_display_list_keep(TpzContext *ctx, TpzDisplayList *dl) {
@@ -514,7 +524,7 @@ int tpz_doc_render_page_bgra(
     char *err_buf,
     size_t err_len
 ) {
-    TpzDisplayList *dl = tpz_doc_new_display_list(ctx, doc, page_num, 0, err_buf, err_len);
+    TpzDisplayList *dl = tpz_doc_new_display_list(ctx, doc, page_num, err_buf, err_len);
     if (!dl) return -1;
     int status = render_display_list_impl(ctx, dl, scale, rotation_deg, 1, NULL, out_pix, err_buf, err_len);
     fz_drop_display_list(ctx->fz, dl);
