@@ -252,24 +252,22 @@ void tpz_doc_touch_mod_date(TpzContext *ctx, TpzDoc *doc) {
     pthread_mutex_unlock(&doc->doc_mutex);
 }
 
-int tpz_doc_page_label(TpzContext *ctx, TpzDoc *doc, int page, char *buf, size_t size) {
-    if (size == 0) return 0;
-    if (page < 0 || page >= doc->page_count) return 0;
+int tpz_doc_page_labels(TpzContext *ctx, TpzDoc *doc, char *labels, size_t stride) {
     pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
-    if (!pdf) return 0;
+    if (!pdf || stride == 0) return 0;
     int found = 0;
     pthread_mutex_lock(&doc->doc_mutex);
     fz_try(ctx->fz) {
         /* Without /PageLabels MuPDF would number pages itself: report no labels instead */
         if (pdf_dict_getp(ctx->fz, pdf_trailer(ctx->fz, pdf), "Root/PageLabels")) {
-            pdf_page_label(ctx->fz, pdf, page, buf, size);
-            found = buf[0] != 0;
+            for (int i = 0; i < doc->page_count; i++)
+                pdf_page_label(ctx->fz, pdf, i, labels + (size_t)i * stride, stride);
+            found = 1;
         }
     } fz_catch(ctx->fz) {
         found = 0;
     }
     pthread_mutex_unlock(&doc->doc_mutex);
-    if (!found) buf[0] = 0;
     return found;
 }
 

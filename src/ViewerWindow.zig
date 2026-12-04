@@ -1146,13 +1146,18 @@ fn updateUndoRedoState(self: *ViewerWindow) void {
     self.annot_bar.setUndoRedo(can_undo, can_redo);
 }
 
-fn refreshAfterDocHistoryChange(self: *ViewerWindow, doc: *Document) void {
+/// After undo or redo changed `page`, or perhaps any page if null
+fn refreshAfterDocHistoryChange(self: *ViewerWindow, doc: *Document, page: ?usize) void {
     self.dropAnnotTransform();
-    if (self.renderer) |r| r.invalidateContent();
-    self.cache.invalidateAll();
-    self.restartRenders();
-    self.sidebar.invalidateAllThumbs();
-    self.sidebar.refreshAnnotations();
+    if (page) |p| {
+        self.invalidateAndRerenderPage(p);
+    } else {
+        if (self.renderer) |r| r.invalidateContent();
+        self.cache.invalidateAll();
+        self.restartRenders();
+        self.sidebar.invalidateAllThumbs();
+        self.sidebar.refreshAnnotations();
+    }
     self.setDirty(doc.hasUnsavedChanges());
     self.syncAnnotBar();
 }
@@ -1171,11 +1176,11 @@ fn performUndo(self: *ViewerWindow) void {
     if (!doc.canUndo()) return;
 
     var err_buf: [256]u8 = @splat(0);
-    doc.undo(&err_buf) catch {
+    const page = doc.undo(&err_buf) catch {
         self.showErrorToast(&err_buf, "Nothing to undo");
         return;
     };
-    self.refreshAfterDocHistoryChange(doc);
+    self.refreshAfterDocHistoryChange(doc, page);
 }
 
 fn performRedo(self: *ViewerWindow) void {
@@ -1185,11 +1190,11 @@ fn performRedo(self: *ViewerWindow) void {
     if (!doc.canRedo()) return;
 
     var err_buf: [256]u8 = @splat(0);
-    doc.redo(&err_buf) catch {
+    const page = doc.redo(&err_buf) catch {
         self.showErrorToast(&err_buf, "Nothing to redo");
         return;
     };
-    self.refreshAfterDocHistoryChange(doc);
+    self.refreshAfterDocHistoryChange(doc, page);
 }
 
 fn updateCanvasCursor(self: *ViewerWindow) void {

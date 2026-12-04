@@ -46,8 +46,9 @@ int tpz_doc_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, char *buf, s
 int tpz_doc_set_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, const char *value);
 /* Set the modification date to now */
 void tpz_doc_touch_mod_date(TpzContext *ctx, TpzDoc *doc);
-/* Page `page`'s label (e.g. "iv") into `buf`; returns 1 if the PDF has page labels, else 0 */
-int tpz_doc_page_label(TpzContext *ctx, TpzDoc *doc, int page, char *buf, size_t size);
+/* Every page's label (e.g. "iv"), each in `stride` bytes of `labels`; 1 if the PDF has
+ * page labels, else 0 */
+int tpz_doc_page_labels(TpzContext *ctx, TpzDoc *doc, char *labels, size_t stride);
 int tpz_doc_load_page_sizes(
     TpzContext *ctx,
     TpzDoc *doc,

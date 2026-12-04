@@ -350,6 +350,10 @@ dl_built: Io.Condition = .init,
 dl_epoch: u64 = 0,
 /// Annotation left out of rendering while it is edited in place
 hidden_annot: ?AnnotRef = null,
+/// The page each undo step changed, or null where unknown
+step_pages: std.ArrayList(?usize) = .empty,
+/// The undo position after the last edit, undo or redo
+undo_pos: c_int = 0,
 /// The modification date was set by hand since the last save: saving keeps it
 mod_date_set: bool = false,
 
@@ -438,6 +442,7 @@ pub fn open(
 
 pub fn deinit(self: *Document) void {
     self.dropStext(null);
+    self.step_pages.deinit(self.allocator);
     if (self.page_labels) |labels| {
         for (labels) |l| if (l) |s| self.allocator.free(s);
         self.allocator.free(labels);
@@ -494,15 +499,15 @@ pub fn metadata(self: *Document, key: [*:0]const u8, buf: []u8) ?[]const u8 {
 fn loadPageLabels(self: *Document) void {
     if (self.page_labels_loaded) return;
     self.page_labels_loaded = true;
+    const stride = 64;
+    const raw = self.allocator.alloc(u8, self.pageCount() * stride) catch return;
+    defer self.allocator.free(raw);
+    @memset(raw, 0);
+    if (mc.tpz_doc_page_labels(self.root_ctx, self.doc, raw.ptr, stride) == 0) return;
     const labels = self.allocator.alloc(?[:0]u8, self.pageCount()) catch return;
-    var buf: [64]u8 = undefined;
     for (labels, 0..) |*l, i| {
-        if (mc.tpz_doc_page_label(self.root_ctx, self.doc, @intCast(i), &buf, buf.len) == 0) {
-            l.* = null;
-            continue;
-        }
         // Store only labels that differ from the page number
-        const label = std.mem.sliceTo(&buf, 0);
+        const label = std.mem.sliceTo(raw[i * stride ..][0..stride], 0);
         var num_buf: [24]u8 = undefined;
         const num = std.fmt.bufPrint(&num_buf, "{d}", .{i + 1}) catch "";
         l.* = if (std.mem.eql(u8, label, num)) null else self.allocator.dupeSentinel(u8, label, 0) catch null;
@@ -892,16 +897,55 @@ pub fn undoState(self: *Document) UndoState {
     return st;
 }
 
-pub fn undo(self: *Document, err_buf: []u8) !void {
+/// Undo the last step; returns the page it changed, or null if it may be any
+pub fn undo(self: *Document, err_buf: []u8) !?usize {
+    const page = self.stepPage(self.undoState().current - 1);
     const rc = mc.tpz_doc_undo(self.root_ctx, self.doc, errBufPtr(err_buf), err_buf.len);
     if (rc != 0) return error.UndoFailed;
-    self.invalidateAllPages();
+    self.undo_pos = self.undoState().current;
+    self.invalidate(page);
+    return page;
 }
 
-pub fn redo(self: *Document, err_buf: []u8) !void {
+/// Redo the next step; returns the page it changed, or null if it may be any
+pub fn redo(self: *Document, err_buf: []u8) !?usize {
+    const page = self.stepPage(self.undoState().current);
     const rc = mc.tpz_doc_redo(self.root_ctx, self.doc, errBufPtr(err_buf), err_buf.len);
     if (rc != 0) return error.RedoFailed;
-    self.invalidateAllPages();
+    self.undo_pos = self.undoState().current;
+    self.invalidate(page);
+    return page;
+}
+
+fn stepPage(self: *const Document, step: c_int) ?usize {
+    if (step < 0 or step >= self.step_pages.items.len) return null;
+    return self.step_pages.items[@intCast(step)];
+}
+
+fn invalidate(self: *Document, page: ?usize) void {
+    if (page) |p| self.invalidatePage(p) else self.invalidateAllPages();
+}
+
+/// After an edit of `page_index`: drop what showed it, and note the page against the
+/// undo step the edit made or joined
+fn edited(self: *Document, page_index: usize) void {
+    self.invalidatePage(page_index);
+    const pos = self.undoState().current;
+    const joined = pos == self.undo_pos and pos > 0;
+    self.undo_pos = pos;
+    const n: usize = @intCast(pos);
+    if (joined and self.step_pages.items.len >= n) {
+        // A step spanning pages has no one page
+        const last = &self.step_pages.items[n - 1];
+        if (last.* != page_index) last.* = null;
+        self.step_pages.shrinkRetainingCapacity(n);
+        return;
+    }
+    // A new step, replacing any that could have been redone
+    if (n == 0) return;
+    self.step_pages.shrinkRetainingCapacity(@min(self.step_pages.items.len, n - 1));
+    while (self.step_pages.items.len + 1 < n) self.step_pages.append(self.allocator, null) catch return;
+    self.step_pages.append(self.allocator, page_index) catch {};
 }
 
 /// Annotations and AcroForm widgets on `page_index`, cached until the page is next
@@ -993,7 +1037,7 @@ pub fn addHighlight(
         err_buf.len,
     );
     if (rc != 0) return error.AnnotFailed;
-    self.invalidatePage(page_index);
+    self.edited(page_index);
     return obj_num;
 }
 
@@ -1022,7 +1066,7 @@ pub fn addFreeText(
         err_buf.len,
     );
     if (rc != 0) return error.AnnotFailed;
-    self.invalidatePage(page_index);
+    self.edited(page_index);
     return obj_num;
 }
 
@@ -1053,7 +1097,7 @@ pub fn updateFreeText(
         err_buf.len,
     );
     if (rc != 0) return error.AnnotFailed;
-    self.invalidatePage(page_index);
+    self.edited(page_index);
 }
 
 pub fn addInk(
@@ -1083,7 +1127,7 @@ pub fn addInk(
         err_buf.len,
     );
     if (rc != 0) return error.AnnotFailed;
-    self.invalidatePage(page_index);
+    self.edited(page_index);
     return obj_num;
 }
 
@@ -1112,7 +1156,7 @@ pub fn transformAnnot(
         err_buf.len,
     );
     if (rc != 0) return error.AnnotFailed;
-    self.invalidatePage(page_index);
+    self.edited(page_index);
 }
 
 /// Render annotation `obj_num` alone, as the page would draw it at `scale` and
@@ -1146,7 +1190,7 @@ pub fn setAnnotStyle(
         err_buf.len,
     );
     if (rc != 0) return error.AnnotFailed;
-    self.invalidatePage(page_index);
+    self.edited(page_index);
 }
 
 pub fn deleteAnnot(
@@ -1164,7 +1208,7 @@ pub fn deleteAnnot(
         err_buf.len,
     );
     if (rc != 0) return error.AnnotFailed;
-    self.invalidatePage(page_index);
+    self.edited(page_index);
 }
 
 pub fn toggleWidget(
@@ -1182,7 +1226,7 @@ pub fn toggleWidget(
         err_buf.len,
     );
     if (rc != 0) return error.AnnotFailed;
-    self.invalidatePage(page_index);
+    self.edited(page_index);
 }
 
 pub fn setTextWidgetValue(
@@ -1202,7 +1246,7 @@ pub fn setTextWidgetValue(
         err_buf.len,
     );
     if (rc != 0) return error.AnnotFailed;
-    self.invalidatePage(page_index);
+    self.edited(page_index);
 }
 
 pub fn save(
@@ -1435,7 +1479,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
             try std.testing.expectApproxEqAbs(@as(f32, 6.0), a.border_width, 0.01);
             try std.testing.expect(a.rect.x1 - a.rect.x0 > 1.8 * (before_scale.rect.x1 - before_scale.rect.x0));
         };
-        try doc.undo(&err_buf);
+        _ = try doc.undo(&err_buf);
         for (doc.getPageAnnots(0)) |a| if (a.obj_num == ink_id) {
             try std.testing.expectApproxEqAbs(@as(f32, 3.0), a.border_width, 0.01);
         };
@@ -1445,7 +1489,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         // Verify Undo / Redo restores deleted Highlight and re-applies deletion
         try std.testing.expect(doc.canUndo());
         try std.testing.expect(!doc.canRedo());
-        try doc.undo(&err_buf);
+        _ = try doc.undo(&err_buf);
         {
             const after_undo = try doc.listPageAnnots(alloc, 0);
             defer freePageAnnots(alloc, after_undo);
@@ -1453,7 +1497,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         }
         try std.testing.expectEqual(@as(usize, 3), doc.getPageAnnots(0).len);
         try std.testing.expect(doc.canRedo());
-        try doc.redo(&err_buf);
+        _ = try doc.redo(&err_buf);
         {
             const after_redo = try doc.listPageAnnots(alloc, 0);
             defer freePageAnnots(alloc, after_redo);
@@ -1863,6 +1907,34 @@ test "text under the pointer follows edits and undo" {
     try std.testing.expect(!doc.textAt(0, 120, 110));
     _ = try doc.addFreeText(0, .{ .x0 = 100, .y0 = 100, .x1 = 400, .y1 = 130 }, "Some text", "Helv", 18, .{ 0, 0, 0 }, &err_buf);
     try std.testing.expect(doc.textAt(0, 120, 115));
-    try doc.undo(&err_buf);
+    _ = try doc.undo(&err_buf);
     try std.testing.expect(!doc.textAt(0, 120, 115));
+}
+
+test "undo and redo tell which page they changed" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_undo_pages_test.pdf";
+    try writeBlankPdf(io, path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const rect: SelectionRect = .{ .x0 = 100, .y0 = 100, .x1 = 300, .y1 = 130 };
+    const first = try doc.addFreeText(0, rect, "one", "Helv", 12, .{ 0, 0, 0 }, &err_buf);
+    _ = try doc.addFreeText(1, rect, "two", "Helv", 12, .{ 0, 0, 0 }, &err_buf);
+    // A merged move joins the step that made the annotation on page 0
+    try doc.transformAnnot(0, first, .translate(5, 5), 1.0, false, &err_buf);
+    try doc.transformAnnot(0, first, .translate(5, 5), 1.0, true, &err_buf);
+
+    try std.testing.expectEqual(@as(?usize, 0), try doc.undo(&err_buf));
+    try std.testing.expectEqual(@as(?usize, 1), try doc.undo(&err_buf));
+    try std.testing.expectEqual(@as(?usize, 1), try doc.redo(&err_buf));
+    // A new edit after undoing replaces the step that could have been redone
+    _ = try doc.addFreeText(1, rect, "three", "Helv", 12, .{ 0, 0, 0 }, &err_buf);
+    try std.testing.expectEqual(@as(?usize, 1), try doc.undo(&err_buf));
+    try std.testing.expectEqual(@as(?usize, 1), try doc.undo(&err_buf));
+    try std.testing.expectEqual(@as(?usize, 0), try doc.undo(&err_buf));
 }
