@@ -283,18 +283,15 @@ pub fn setTool(self: *Bar, tool: Tool) void {
 pub fn showOptions(self: *Bar, kind: Tool) void {
     c.gtk_widget_set_visible(self.color_btn, @intFromBool(kind != .select and kind != .redact and kind != .edit_text and kind != .image));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.markup_group), @intFromBool(kind == .highlight));
-    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.shape_group), @intFromBool(kind == .shape));
+    // What the Shapes tool draws next is its own choice, not a drawn shape's
+    const shapes_tool = c.adw_toggle_group_get_active(self.tools) == @backingInt(Tool.shape);
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.shape_group), @intFromBool(kind == .shape and shapes_tool));
     c.gtk_widget_set_visible(self.font_box, @intFromBool(kind == .freetext));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.width_spin), @intFromBool(kind == .ink or kind == .shape));
     c.gtk_widget_set_visible(self.apply_btn, @intFromBool(kind == .redact));
     c.gtk_widget_set_visible(self.change_image_btn, 0);
     self.has_options = kind != .select and kind != .edit_text and kind != .image;
     self.syncOptionsRow();
-}
-
-/// Leave out what the Shapes tool draws, after `showOptions`, for a shape drawn
-pub fn hideShapeChoice(self: *Bar) void {
-    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.shape_group), 0);
 }
 
 /// Offer to change the image of the selected picture, after `showOptions`

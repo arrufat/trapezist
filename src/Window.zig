@@ -1054,21 +1054,18 @@ pub fn updateCanvasCursor(self: *Window) void {
         .corner => |i| if (i % 2 == 0) "nwse-resize" else "nesw-resize",
         .edge => |i| if (i % 2 == 0) "ns-resize" else "ew-resize",
         .rotate => "tpz-rotate",
-    } else switch (self.annots.tool) {
+    } else if (self.hover == .movable) "all-resize" else switch (self.annots.tool) {
         .select => switch (self.hover) {
             .clickable => "pointer",
-            .movable => "all-resize",
             .text => "text",
             // Images can be dragged out
             .image => "grab",
-            .none => null,
+            .none, .movable => null,
         },
         .freetext => if (self.hover == .clickable) "pointer" else "text",
         .edit_text => if (self.hover == .text) "text" else null,
-        .highlight => "text",
-        .ink, .image, .note => "crosshair",
-        .shape => if (self.hover == .movable) "all-resize" else "crosshair",
-        .caret => "text",
+        .highlight, .caret => "text",
+        .ink, .image, .note, .shape => "crosshair",
         // Text is marked as it is selected, anything else with a box
         .redact => if (self.hover == .text) "text" else "crosshair",
     };
@@ -1792,6 +1789,8 @@ fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*a
 fn hoverAt(self: *Window, at: Layout.HitResult) Hover {
     const annot = self.annots.annotAt(at, false);
     const free_text = if (annot) |a| a.annot.annot_type == .free_text else false;
+    // What a tool just made moves, as with Select
+    const moves = if (annot) |a| a.annot.annot_type.can(.move) and self.annots.isSelected(a.ref()) else false;
     return switch (self.annots.tool) {
         .select => if (annot) |hit|
             (if (hit.annot.annot_type.can(.move)) .movable else .clickable)
@@ -1800,9 +1799,7 @@ fn hoverAt(self: *Window, at: Layout.HitResult) Hover {
         // Text added earlier, and the document's own lines
         .edit_text => if (free_text or self.textAt(at)) .text else .none,
         .redact => if (self.textAt(at)) .text else .none,
-        // The shape just drawn moves
-        .shape => if (self.annots.selected != null and annot != null) .movable else .none,
-        else => .none,
+        else => if (moves) .movable else .none,
     };
 }
 
