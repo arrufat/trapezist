@@ -388,7 +388,7 @@ fn appendAnnotSection(root: *c.GMenu, is_freetext: bool, is_image: bool, is_note
     const edit: Entry = .{ "_Edit Text…", "win.edit-annot" };
     const change: Entry = .{ "Change _Image…", "win.change-image" };
     const note: Entry = .{ "_Edit Note…", "win.edit-annot" };
-    const delete: Entry = .{ "_Delete Annotation", "win.delete-annot" };
+    const delete: Entry = .{ "_Delete", "win.delete-annot" };
     appendSection(root, if (is_freetext) &.{ edit, delete } else if (is_image) &.{ change, delete } else if (is_note) &.{ note, delete } else &.{delete});
 }
 
