@@ -404,11 +404,12 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     self.chapter = null;
     self.updateWindowTitle();
 
-    // Only PDFs take annotations: EPUB, XPS and comic books are read only. Books set
-    // their own text instead.
+    // Books set their own text instead
     const pdf = new_doc.isPdf();
     if (!pdf) c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), @intFromBool(pdf));
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 1);
+    c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.annot_bar.toggle), @intFromBool(pdf));
+    menus.enableAnnotating(self.window, pdf);
     menus.showBookFont(self.doc_menu_btn, new_doc.isReflowable());
     menus.setToggle(self.window, "organize-pages", false, pdf);
     self.showPageTotal(new_doc.pageCount());
@@ -474,6 +475,12 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
         d.deinit();
         self.doc = null;
     }
+}
+
+/// Only PDFs take annotations: EPUB, XPS and comic books are read only
+pub fn canAnnotate(self: *const Window) bool {
+    const doc = self.doc orelse return false;
+    return doc.isPdf();
 }
 
 pub fn scrollPos(self: *const Window) geometry.ScrollPos {
@@ -1072,6 +1079,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         else => return,
     };
 
+    if (action.annotates() and !self.canAnnotate()) return;
     switch (action) {
         .none => {},
         .organize_pages => if (self.organizing()) self.leaveOrganize(null) else self.enterOrganize(self.currentPage()),
@@ -1113,7 +1121,6 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .save_file_as => self.session.saveAs(),
         .print_document => self.printDocument(),
         .toggle_annotate => {
-            if (self.doc == null) return;
             self.setChromeVisible(true);
             // The "toggled" handler reveals the bar and resets the tool
             const active = c.gtk_toggle_button_get_active(self.annot_bar.toggle) != 0;
@@ -1490,7 +1497,7 @@ fn onZoomCycleClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void 
 fn onAnnotToggleChanged(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     const active = c.gtk_toggle_button_get_active(btn) != 0;
-    if (active and self.doc == null) return c.gtk_toggle_button_set_active(btn, 0);
+    if (active and !self.canAnnotate()) return c.gtk_toggle_button_set_active(btn, 0);
     self.annot_bar.setRevealed(active);
     if (!active) self.annots.setTool(.select);
 }
@@ -1816,9 +1823,9 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
         self.context_annot = hit.ref();
         annot_kind = hit.annot.annot_type.kind();
     }
-    const is_pdf = if (self.doc) |d| d.isPdf() else false;
+    const pdf = self.canAnnotate();
     self.context_point = null;
-    if (is_pdf and annot_kind == null) if (self.hitTestViewport(x, y)) |hit| {
+    if (pdf and annot_kind == null) if (self.hitTestViewport(x, y)) |hit| {
         self.context_point = .{ .page = hit.page_index, .at = .{ .x = hit.x_pt, .y = hit.y_pt } };
     };
 
@@ -1827,12 +1834,12 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
 
     menus.showContextMenu(self.window, self.canvas, x, y, .{
         .has_selection = !self.selection.isEmpty(),
-        .markup_picker = if (self.doc) |d| if (d.isPdf() and !self.selection.isEmpty()) AnnotEditor.MarkupPicker.create(&self.annots) else null else null,
+        .markup_picker = if (pdf and !self.selection.isEmpty()) AnnotEditor.MarkupPicker.create(&self.annots) else null,
         .has_external_link = self.context_link_uri != null,
         .annot = annot_kind,
         .can_add_note = self.context_point != null,
         .has_image = self.images.context != null,
-        .can_paste = if (self.doc) |d| d.isPdf() and self.annots.canPaste() else false,
+        .can_paste = pdf and self.annots.canPaste(),
         .can_go_back = self.history.canGoBack(),
         .can_go_forward = self.history.canGoForward(),
     });

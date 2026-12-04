@@ -88,8 +88,6 @@ pub const AnnotHit = struct {
     }
 };
 
-const NOT_PDF = "Annotations are only supported on PDF files";
-
 /// An annotation being moved, resized or rotated with the pointer. A picture of it follows
 /// the pointer while the page is drawn without it; once applied, the picture stays where
 /// it landed until the page has been drawn again with the change.
@@ -462,7 +460,6 @@ pub fn annotAtViewport(self: *AnnotEditor, vx: f64, vy: f64, include_widgets: bo
 /// The top-most annotation at page point `hit`
 pub fn annotAt(self: *AnnotEditor, hit: Layout.HitResult, include_widgets: bool) ?AnnotHit {
     const doc = self.window().doc orelse return null;
-    if (!doc.isPdf()) return null;
     // Iterate in reverse so the top-most (most recently created) annotation wins
     const annots = doc.getPageAnnots(hit.page_index);
     var i: usize = annots.len;
@@ -689,10 +686,6 @@ fn addMarkup(self: *AnnotEditor, kind: Document.Markup, rgb: [3]f32) ?AnnotRef {
     const doc = w.doc orelse return null;
     const page = w.selection.page orelse return null;
     if (w.selection.isEmpty()) return null;
-    if (!doc.isPdf()) {
-        w.showToast(NOT_PDF);
-        return null;
-    }
     const obj = doc.addTextMarkup(page, kind, w.selection.rects, rgb) catch {
         w.showDocError("Failed to mark the text");
         return null;
@@ -745,7 +738,6 @@ fn onImageReplaced(self: *AnnotEditor, path: [:0]const u8) void {
 pub fn addNote(self: *AnnotEditor, page: usize, at: PointPt) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    if (!doc.isPdf()) return w.showToast(NOT_PDF);
     const obj = doc.addNote(page, at.x, at.y, self.colors.get(.note), "") catch {
         return w.showDocError("Failed to add the note");
     };
@@ -757,7 +749,6 @@ pub fn addNote(self: *AnnotEditor, page: usize, at: PointPt) void {
 pub fn addCaret(self: *AnnotEditor, page: usize, at: PointPt) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    if (!doc.isPdf()) return w.showToast(NOT_PDF);
     var size: f32 = 12.0;
     var base = at.y;
     if (doc.lineAt(w.allocator, page, at.x, at.y)) |line| {
@@ -852,8 +843,7 @@ pub fn cut(self: *AnnotEditor, ref: AnnotRef) void {
 /// `at` if that is on a page, else where it was, on the current page
 pub fn paste(self: *AnnotEditor, at: ?[2]f64) void {
     const w = self.window();
-    const doc = w.doc orelse return;
-    if (!doc.isPdf()) return;
+    if (w.doc == null) return;
     if (!self.canPaste()) return w.showToast("No annotation to paste");
     self.finishPending();
     self.paste_target = .{ .page = w.currentPage(), .at = null };
@@ -967,14 +957,8 @@ pub fn redactSelection(self: *AnnotEditor) void {
 /// The page of the selected text, if it can be redacted
 fn redactablePage(self: *AnnotEditor) ?usize {
     const w = self.window();
-    const doc = w.doc orelse return null;
-    const page = w.selection.page orelse return null;
-    if (w.selection.isEmpty()) return null;
-    if (!doc.isPdf()) {
-        w.showToast("Redaction is only supported on PDF files");
-        return null;
-    }
-    return page;
+    if (w.doc == null or w.selection.isEmpty()) return null;
+    return w.selection.page;
 }
 
 /// Mark the box dragged with the Redact tool, unless it is too small to be meant
@@ -996,7 +980,6 @@ pub fn applyRedactions(self: *AnnotEditor) void {
     const w = self.window();
     self.finishPending();
     const doc = w.doc orelse return;
-    if (!doc.isPdf()) return;
     if (!doc.hasRedactions()) {
         w.showToast("Nothing is marked for redaction");
         return;
@@ -1064,7 +1047,6 @@ fn commitShape(self: *AnnotEditor) void {
         .polygon => false,
     };
     if (!big_enough) return;
-    if (!doc.isPdf()) return w.showToast(NOT_PDF);
     const obj = doc.addShape(d.page, self.shape_kind, d.start, d.end, self.colors.get(.shape), self.shape_width) catch {
         return w.showDocError("Failed to add the shape");
     };
@@ -1075,8 +1057,6 @@ fn commitShape(self: *AnnotEditor) void {
 /// on its first corner, closes it
 fn placeCorner(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) void {
     const w = self.window();
-    const doc = w.doc orelse return;
-    if (!doc.isPdf()) return w.showToast(NOT_PDF);
     // The second click of a double click is where the first put a corner
     if (n_press >= 2) return self.finishPolygon();
     if (self.polygon) |*p| {
@@ -1244,7 +1224,7 @@ pub fn click(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) bool {
     switch (self.tool) {
         .select => {},
         .freetext => {
-            const hit = self.pdfPointAt(x, y) orelse return true;
+            const hit = w.hitTestViewport(x, y) orelse return true;
             self.beginInlineText(.{
                 .page_index = hit.page_index,
                 .x_pt = hit.x_pt,
@@ -1273,7 +1253,7 @@ pub fn click(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) bool {
             return true;
         },
         .image => {
-            const hit = self.pdfPointAt(x, y) orelse return true;
+            const hit = w.hitTestViewport(x, y) orelse return true;
             self.image_target = .{ .page = hit.page_index, .at = .{ .x = hit.x_pt, .y = hit.y_pt } };
             dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog("Add Image", .images), AnnotEditor, self, onImageChosen);
             return true;
@@ -1313,18 +1293,6 @@ pub fn click(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) bool {
     if (n_press == 2 and self.activate(hit)) return true;
     self.select(hit.ref());
     return false;
-}
-
-/// The page point at viewport point (x, y), to add an annotation at, if any; telling
-/// when the document is not a PDF
-fn pdfPointAt(self: *AnnotEditor, x: f64, y: f64) ?Layout.HitResult {
-    const w = self.window();
-    const doc = w.doc orelse return null;
-    if (!doc.isPdf()) {
-        w.showToast(NOT_PDF);
-        return null;
-    }
-    return w.hitTestViewport(x, y);
 }
 
 /// Open annotation `hit`, as a double click or Enter does: type in a text annotation,
@@ -1835,7 +1803,6 @@ fn beginInlineText(self: *AnnotEditor, target: InlineText.Target, initial_text: 
 fn beginLineEdit(self: *AnnotEditor, x: f64, y: f64) bool {
     const w = self.window();
     const doc = w.doc orelse return false;
-    if (!doc.isPdf()) return false;
     const hit = w.hitTestViewport(x, y) orelse return false;
     const line = doc.lineAt(w.allocator, hit.page_index, hit.x_pt, hit.y_pt) orelse return false;
     defer line.deinit(w.allocator);

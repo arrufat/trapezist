@@ -157,6 +157,15 @@ pub const Action = enum {
     copy_image,
     save_image,
     about,
+
+    /// Whether it adds, changes or removes annotations, which only PDFs have
+    pub fn annotates(a: Action) bool {
+        return switch (a) {
+            .toggle_annotate, .cut, .paste, .paste_in_place, .highlight_selection, .redact_selection => true,
+            .copy_annot, .cut_annot, .change_image, .add_note, .reply_annot, .edit_annot, .delete_annot => true,
+            else => false,
+        };
+    }
 };
 
 /// Map a GDK keyval + modifier mask to a viewer Action.
