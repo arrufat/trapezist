@@ -35,6 +35,9 @@ const THUMB_LABEL_GAP: f64 = 6.0;
 const THUMB_GAP: f64 = 42.0;
 /// How far the current page's highlight reaches around its thumbnail
 const THUMB_HIGHLIGHT_PAD: f32 = 8.0;
+/// After the thumbnails are scrolled by hand, how long they are left where they are
+/// rather than following the page read
+const THUMB_FOLLOW_PAUSE_US: i64 = 3 * std.time.us_per_s;
 
 const JumpCallback = *const fn (userdata: ?*anyopaque, page_index: usize, y_pt: f32) void;
 /// An annotation's row was clicked: show annotation `obj_num` of page `page_index`,
@@ -120,6 +123,10 @@ outline_behind: bool = false,
 outline_scroll: c.guint = 0,
 surface_scale: f64 = 1.0,
 active_page: usize = 0,
+/// The thumbnails are being scrolled to follow the page read, not by hand
+thumb_following: bool = false,
+/// When the thumbnails were last scrolled by hand
+thumb_scrolled_at: i64 = 0,
 visible: bool = false,
 
 const OutlineTarget = struct {
@@ -535,6 +542,7 @@ pub fn setPageLayout(self: *Sidebar, dual: bool, odd_left: bool, rtl: bool) void
 
 pub fn setVisible(self: *Sidebar, visible: bool) void {
     self.visible = visible;
+    if (visible) self.followPage();
     self.refreshThumbsIfVisible();
     self.rebuildOutlineIfShown();
     self.rebuildAnnotationsIfShown();
@@ -544,8 +552,30 @@ pub fn setActivePage(self: *Sidebar, page_index: usize) void {
     if (self.active_page == page_index) return;
     self.active_page = page_index;
     if (self.visible) {
+        self.followPage();
         Canvas.queueDraw(self.thumb_canvas);
     }
+}
+
+/// Scroll the thumbnails to keep the page read in view, unless they were just scrolled
+/// by hand
+fn followPage(self: *Sidebar) void {
+    if (!self.tabShown("pages")) return;
+    if (c.g_get_monotonic_time() - self.thumb_scrolled_at < THUMB_FOLLOW_PAUSE_US) return;
+    const rects = self.thumb_layout.page_rects;
+    if (self.active_page >= rects.len) return;
+    const r = rects[self.active_page];
+    const pad: f64 = THUMB_HIGHLIGHT_PAD;
+    // The highlight around it, and its label under it
+    const top = r.y - pad;
+    const bottom = r.y + r.height + THUMB_GAP - pad;
+    const pos = Canvas.getScroll(self.thumb_canvas);
+    const h: f64 = @floatFromInt(Canvas.getViewport(self.thumb_canvas).h);
+    if (h <= 0) return;
+    const y = if (top < pos.y) top else if (bottom > pos.y + h) bottom - h else return;
+    self.thumb_following = true;
+    defer self.thumb_following = false;
+    Canvas.setScroll(self.thumb_canvas, pos.x, @max(0, y));
 }
 
 /// Show thumbnails just rendered
@@ -1133,6 +1163,7 @@ fn onStackVisibleChildNotify(_: *c.GtkStack, _: ?*c.GParamSpec, userdata: ?*anyo
     const self: *Sidebar = cast(*Sidebar, userdata orelse return);
     self.rebuildOutlineIfShown();
     self.rebuildAnnotationsIfShown();
+    self.followPage();
 }
 
 fn onOutlineRowActivated(_: *c.GtkListBox, row: *c.GtkListBoxRow, userdata: ?*anyopaque) callconv(.c) void {
@@ -1269,6 +1300,7 @@ fn onThumbResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
 
 fn onThumbScroll(userdata: ?*anyopaque, _: f64, _: f64) void {
     const self: *Sidebar = cast(*Sidebar, userdata orelse return);
+    if (!self.thumb_following) self.thumb_scrolled_at = c.g_get_monotonic_time();
     self.scheduleVisibleThumbnails();
 }
 
