@@ -609,6 +609,13 @@ fn annotRow(doc: *Document, page_idx: usize, a: PageAnnot) *c.GtkWidget {
         c.gtk_drawing_area_set_draw_func(cast(*c.GtkDrawingArea, bar), &drawColorBar, @ptrFromInt(packColor(a.color)), null);
         c.gtk_box_append(body, bar);
     }
+    // A picture shows itself, named in its tooltip
+    if (a.annot_type == .stamp) if (stampPreview(doc, page_idx, a)) |picture| {
+        if (a.contents) |file| c.gtk_widget_set_tooltip_text(picture, file.ptr);
+        c.gtk_box_append(body, picture);
+        c.gtk_box_append(cast(*c.GtkBox, row), cast(*c.GtkWidget, body));
+        return row;
+    };
     const text = a.marked_text orelse a.contents;
     var buf: [400]u8 = undefined;
     const shown: [:0]const u8 = if (text) |t| oneLine(&buf, t) else "";
@@ -624,6 +631,36 @@ fn annotRow(doc: *Document, page_idx: usize, a: PageAnnot) *c.GtkWidget {
     c.gtk_box_append(body, text_lbl);
     c.gtk_box_append(cast(*c.GtkBox, row), cast(*c.GtkWidget, body));
     return row;
+}
+
+/// How big a picture's preview in its row is at most, in pixels
+const PREVIEW_MAX = .{ .w = 72.0, .h = 72.0 };
+
+/// Picture annotation `a` of page `page_idx`, drawn small: at most `PREVIEW_MAX`, and
+/// never larger than on the page at 100%
+fn stampPreview(doc: *Document, page_idx: usize, a: PageAnnot) ?*c.GtkWidget {
+    const w_pt = a.rect.x1 - a.rect.x0;
+    const h_pt = a.rect.y1 - a.rect.y0;
+    if (w_pt <= 0 or h_pt <= 0) return null;
+    const fit = @min(1.0, @min(PREVIEW_MAX.w / w_pt, PREVIEW_MAX.h / h_pt));
+    // Twice the pixels, sharp on a HiDPI screen
+    const pix = doc.renderAnnot(page_idx, a.obj_num, fit * 2.0, 0, false) orelse return null;
+    // The texture owns the pixels, even when it can't be made
+    const texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples) orelse return null;
+    defer draw.unref(texture);
+    const picture = c.gtk_picture_new_for_paintable(@ptrCast(texture));
+    c.gtk_picture_set_content_fit(cast(*c.GtkPicture, picture), c.GTK_CONTENT_FIT_CONTAIN);
+    c.gtk_picture_set_can_shrink(cast(*c.GtkPicture, picture), 1);
+    // A picture asks for as many pixels as its texture has, twice too many here: the
+    // clamp holds it to its width, and it keeps its proportions in height
+    const width: c_int = @intFromFloat(@round(w_pt * fit));
+    const clamp = c.adw_clamp_new();
+    c.adw_clamp_set_maximum_size(cast(*c.AdwClamp, clamp), width);
+    c.adw_clamp_set_tightening_threshold(cast(*c.AdwClamp, clamp), width);
+    c.adw_clamp_set_child(cast(*c.AdwClamp, clamp), picture);
+    c.gtk_widget_set_halign(clamp, c.GTK_ALIGN_START);
+    c.gtk_widget_set_size_request(clamp, width, -1);
+    return clamp;
 }
 
 /// `text` trimmed, its line breaks turned to spaces, cut to fit `buf` on a character
