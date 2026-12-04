@@ -397,6 +397,7 @@ typedef struct TpzRewriteOptions {
     int grayscale; /* Every color turned gray, as `mutool recolor -c gray` */
     int bake_annots; /* Annotations drawn into the pages' content, as `mutool bake` */
     int bake_widgets; /* Form fields drawn into the pages' content */
+    int redraw_widgets; /* Form fields' appearances drawn anew from their values */
     int encrypt; /* TPZ_ENCRYPT_* */
     /* With TPZ_ENCRYPT_AES_256: what readers may do, as PDF_PERM_* bits, unless opened
      * with the owner password; the password to open it, empty for none; and the owner's,

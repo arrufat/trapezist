@@ -86,16 +86,18 @@ fn onFlattenChosen(self: *Tools, opts: tools.flatten.Options) void {
     self.chooseDest(.flatten, .{ .bake_annots = opts.annotations, .bake_widgets = opts.form_fields });
 }
 
-/// A broken file is read by repairing it, so a rewrite writes it whole; there is nothing
-/// to choose but where
+/// A broken file is read by repairing it, so any rewrite writes it whole
 pub fn repair(self: *Tools) void {
     if (!self.ready()) return;
     const w = self.window();
     const doc = w.doc orelse return;
     const path = w.session.path orelse return;
     const broken = doc.needsRepair(path, w.session.password) catch return w.showDocError("Failed to read the PDF");
-    if (!broken) return w.showToast("This PDF has nothing to repair");
-    self.chooseDest(.repair, .{});
+    tools.repair.show(w.allocator, self.parent(), w.session.dirty, broken, Tools, self, onRepairChosen);
+}
+
+fn onRepairChosen(self: *Tools, opts: tools.repair.Options) void {
+    self.chooseDest(.repair, .{ .redraw_fields = opts.redraw_fields });
 }
 
 pub fn protect(self: *Tools) void {

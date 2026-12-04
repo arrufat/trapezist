@@ -2152,6 +2152,25 @@ int tpz_file_unrestricted(TpzContext *ctx, const char *path, const char *passwor
     return a.result;
 }
 
+/* Some programs fill in a form field's value and leave its appearance as it was, which
+ * viewers that only draw appearances show blank */
+static void redraw_widgets(fz_context *fz, pdf_document *doc) {
+    int n = pdf_count_pages(fz, doc);
+    for (int i = 0; i < n; i++) {
+        pdf_page *page = pdf_load_page(fz, doc, i);
+        fz_try(fz) {
+            for (pdf_annot *w = pdf_first_widget(fz, page); w; w = pdf_next_widget(fz, w)) {
+                pdf_annot_request_resynthesis(fz, w);
+                pdf_update_annot(fz, w);
+            }
+        } fz_always(fz) {
+            fz_drop_page(fz, (fz_page *)page);
+        } fz_catch(fz) {
+            fz_rethrow(fz);
+        }
+    }
+}
+
 typedef struct RepairArgs {
     const char *path;
     const char *password;
@@ -2196,6 +2215,7 @@ static void do_rewrite(fz_context *fz, TpzDoc *unused, void *args) {
         if (o->encrypt != TPZ_ENCRYPT_KEEP && !unrestricted(fz, copy))
             fz_throw(fz, FZ_ERROR_ARGUMENT, "The owner password is needed to change the password");
 
+        if (o->redraw_widgets) redraw_widgets(fz, copy);
         if (o->bake_annots || o->bake_widgets) pdf_bake_document(fz, copy, o->bake_annots, o->bake_widgets);
         if (o->grayscale) {
             pdf_recolor_options gray = { 1 };

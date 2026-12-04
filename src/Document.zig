@@ -2379,6 +2379,9 @@ pub const RewriteOptions = struct {
     /// they look the same, but can no longer be changed
     bake_annots: bool = false,
     bake_widgets: bool = false,
+    /// Form fields' appearances drawn anew from their values, for viewers that only draw
+    /// what is stored and show them blank
+    redraw_fields: bool = false,
     encryption: Encryption = .keep,
 };
 
@@ -2432,6 +2435,7 @@ pub fn rewrite(
         .grayscale = @intFromBool(co.grayscale),
         .bake_annots = @intFromBool(opts.bake_annots),
         .bake_widgets = @intFromBool(opts.bake_widgets),
+        .redraw_widgets = @intFromBool(opts.redraw_fields),
     };
     defer std.crypto.secureZero(u8, std.mem.asBytes(&c_opts));
     switch (opts.encryption) {
@@ -4406,6 +4410,31 @@ test "repairing a broken file writes a whole one" {
     const fixed = try Document.open(alloc, io, dst_path, null, &err_buf);
     defer fixed.deinit();
     try std.testing.expectEqual(@as(usize, 1), fixed.pageCount());
+}
+
+test "repairing redraws form fields that have a value but no appearance" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const src_path = "/tmp/trapezist_redraw_test_src.pdf";
+    const dst_path = "/tmp/trapezist_redraw_test_dst.pdf";
+    defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, dst_path) catch {};
+    try writePdf(io, src_path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [ 4 0 R ] /DA (/Helv 12 Tf 0 g) >> >>",
+        "<< /Type /Pages /Kids [ 3 0 R ] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [ 4 0 R ] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Filled) /Rect [72 700 300 720] /P 3 0 R >>",
+    });
+
+    const doc = try Document.open(alloc, io, src_path, null, &err_buf);
+    defer doc.deinit();
+    try doc.rewrite(src_path, dst_path, null, .{ .redraw_fields = true });
+
+    const file = try std.Io.Dir.cwd().readFileAlloc(io, dst_path, alloc, .limited(1 << 20));
+    defer alloc.free(file);
+    try std.testing.expect(std.mem.indexOf(u8, file, "/AP") != null);
 }
 
 test "flattening draws the annotations into the page, where they are no longer annotations" {
