@@ -14,11 +14,6 @@ typedef struct TpzLocks {
     fz_locks_context fz_locks;
 } TpzLocks;
 
-struct TpzContext {
-    fz_context *fz;
-    TpzLocks *locks; /* Non-NULL and owned only on the root context */
-};
-
 struct TpzDoc {
     fz_document *doc;
     pthread_mutex_t doc_mutex;
@@ -431,13 +426,6 @@ void tpz_doc_hide_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num)
     run(ctx, doc, do_hide_annot, &a, NULL, 0);
 }
 
-TpzDisplayList *tpz_display_list_keep(TpzContext *ctx, TpzDisplayList *dl) {
-    return fz_keep_display_list(ctx->fz, dl);
-}
-
-void tpz_display_list_drop(TpzContext *ctx, TpzDisplayList *dl) {
-    fz_drop_display_list(ctx->fz, dl);
-}
 static int render_display_list_impl(
     TpzContext *ctx,
     TpzDisplayList *dl,
@@ -731,60 +719,6 @@ typedef struct SelectionArgs {
     Emitter out;
 } SelectionArgs;
 
-static int char_inside(const fz_stext_char *ch, fz_rect area) {
-    fz_point mid = { (ch->quad.ul.x + ch->quad.lr.x) * 0.5f, (ch->quad.ul.y + ch->quad.lr.y) * 0.5f };
-    return fz_is_point_inside_rect(mid, area);
-}
-
-/* Each text or image block of `page`, inside structure blocks too, in reading order */
-#define EACH_BLOCK(it, page) \
-    for (fz_stext_page_block_iterator it = fz_stext_page_block_iterator_begin_dfs(page); \
-         !fz_stext_page_block_iterator_eod_dfs(it); it = fz_stext_page_block_iterator_next_dfs(it))
-
-/* The line holding `area`: the first with a character centred inside it */
-static fz_stext_line *line_holding(fz_stext_page *page, fz_rect area) {
-    EACH_BLOCK(it, page) {
-        fz_stext_block *block = it.block;
-        if (block->type != FZ_STEXT_BLOCK_TEXT || !fz_is_valid_rect(fz_intersect_rect(block->bbox, area))) continue;
-        for (fz_stext_line *line = block->u.t.first_line; line; line = line->next) {
-            if (!fz_is_valid_rect(fz_intersect_rect(line->bbox, area))) continue;
-            for (fz_stext_char *ch = line->first_char; ch; ch = ch->next)
-                if (char_inside(ch, area)) return line;
-        }
-    }
-    return NULL;
-}
-
-/* A match, with the text of its line, where the characters inside `area` bound it */
-static void emit_hit(fz_context *fz, fz_stext_page *stext, fz_rect r, const Emitter *out) {
-    TpzSearchHit hit = { r, NULL, 0, 0 };
-    /* A little slack, so characters drawn at the box's edge count */
-    fz_rect area = fz_expand_rect(r, 0.5f);
-    fz_stext_line *line = line_holding(stext, area);
-    if (!line) {
-        emit(fz, out, &hit);
-        return;
-    }
-    fz_buffer *text = fz_new_buffer(fz, 64);
-    fz_try(fz) {
-        int start = -1, end = -1;
-        for (fz_stext_char *ch = line->first_char; ch; ch = ch->next) {
-            int inside = char_inside(ch, area);
-            if (inside && start < 0) start = (int)text->len;
-            fz_append_rune(fz, text, ch->c);
-            if (inside) end = (int)text->len;
-        }
-        hit.context = fz_string_from_buffer(fz, text);
-        hit.match_start = start;
-        hit.match_len = end - start;
-        emit(fz, out, &hit);
-    } fz_always(fz) {
-        fz_drop_buffer(fz, text);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
 static void do_needle_valid(fz_context *fz, TpzDoc *doc, void *args) {
     (void)doc;
     const SearchArgs *a = args;
@@ -799,15 +733,17 @@ int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options) {
 static void do_search(fz_context *fz, TpzDoc *doc, void *args) {
     (void)doc;
     const SearchArgs *a = args;
-    fz_stext_page *stext = (fz_stext_page *)a->st;
     fz_quad quads[512];
-    int n = fz_match_stext_page(fz, stext, a->needle, NULL, quads, 512, (fz_search_options)a->options);
-    for (int i = 0; i < n; i++) emit_hit(fz, stext, fz_rect_from_quad(quads[i]), &a->out);
+    int n = fz_match_stext_page(fz, (fz_stext_page *)a->st, a->needle, NULL, quads, 512, (fz_search_options)a->options);
+    for (int i = 0; i < n; i++) {
+        fz_rect r = fz_rect_from_quad(quads[i]);
+        emit(fz, &a->out, &r);
+    }
 }
 
-int tpz_stext_search(TpzContext *ctx, TpzStext *st, const char *needle, int options, TpzEmit emit_hit_fn, void *user) {
+int tpz_stext_search(TpzContext *ctx, TpzStext *st, const char *needle, int options, TpzEmit emit_rect, void *user) {
     if (!needle[0]) return -1;
-    SearchArgs a = { st, needle, options, { emit_hit_fn, user } };
+    SearchArgs a = { st, needle, options, { emit_rect, user } };
     return run(ctx, NULL, do_search, &a, NULL, 0);
 }
 
@@ -819,104 +755,17 @@ TpzStext *tpz_stext_new(TpzContext *ctx, TpzDisplayList *dl) {
     return (TpzStext *)stext;
 }
 
-void tpz_stext_drop(TpzContext *ctx, TpzStext *st) {
-    fz_drop_stext_page(ctx->fz, (fz_stext_page *)st);
-}
-
-static fz_stext_line *line_at_point(fz_stext_page *page, fz_point p) {
-    EACH_BLOCK(it, page) {
-        fz_stext_block *block = it.block;
-        if (block->type != FZ_STEXT_BLOCK_TEXT || !fz_is_point_inside_rect(p, block->bbox)) continue;
-        for (fz_stext_line *line = block->u.t.first_line; line; line = line->next)
-            if (fz_is_point_inside_rect(p, line->bbox)) return line;
-    }
-    return NULL;
-}
-
-/* The topmost image block holding p: the last, as later ones are drawn over earlier ones */
-static fz_stext_block *image_at(fz_stext_page *page, fz_point p) {
-    fz_stext_block *found = NULL;
-    EACH_BLOCK(it, page) {
-        if (it.block->type == FZ_STEXT_BLOCK_IMAGE && fz_is_point_inside_rect(p, it.block->bbox)) found = it.block;
-    }
-    return found;
-}
-
-typedef struct LineAtArgs {
-    TpzStext *st;
-    fz_point p;
+typedef struct ImageArgs {
+    fz_image *image;
     Emitter out;
-} LineAtArgs;
+} ImageArgs;
 
-static void do_line_at(fz_context *fz, TpzDoc *doc, void *args) {
+static void do_image_png(fz_context *fz, TpzDoc *doc, void *args) {
     (void)doc;
-    const LineAtArgs *a = args;
-    fz_stext_line *line = line_at_point((fz_stext_page *)a->st, a->p);
-    /* Only text running left to right along the page can be retyped in place */
-    if (!line || !line->first_char || line->wmode != 0 || line->dir.x < 0.99f) return;
-    const fz_stext_char *first = line->first_char;
-    TpzTextLine out = {
-        .bbox = line->bbox,
-        .origin = first->origin,
-        .size = first->size,
-        .color = {
-            ((first->argb >> 16) & 0xff) / 255.0f,
-            ((first->argb >> 8) & 0xff) / 255.0f,
-            (first->argb & 0xff) / 255.0f,
-        },
-        .family = !first->font                        ? TPZ_FAMILY_SANS
-                  : fz_font_is_monospaced(fz, first->font) ? TPZ_FAMILY_MONO
-                  : fz_font_is_serif(fz, first->font)      ? TPZ_FAMILY_SERIF
-                                                           : TPZ_FAMILY_SANS,
-    };
-    fz_buffer *text = fz_new_buffer(fz, 64);
+    const ImageArgs *a = args;
+    fz_buffer *png = fz_new_buffer_from_image_as_png(fz, a->image, fz_default_color_params);
     fz_try(fz) {
-        for (fz_stext_char *ch = line->first_char; ch; ch = ch->next) fz_append_rune(fz, text, ch->c);
-        out.text = fz_string_from_buffer(fz, text);
-        emit(fz, &a->out, &out);
-    } fz_always(fz) {
-        fz_drop_buffer(fz, text);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
-int tpz_stext_line_at(TpzContext *ctx, TpzStext *st, float x, float y, TpzEmit emit_line, void *user) {
-    LineAtArgs a = { st, fz_make_point(x, y), { emit_line, user } };
-    return run(ctx, NULL, do_line_at, &a, NULL, 0);
-}
-
-int tpz_stext_text_at(TpzStext *st, float x, float y) {
-    return line_at_point((fz_stext_page *)st, fz_make_point(x, y)) != NULL;
-}
-
-int tpz_stext_image_at(TpzStext *st, float x, float y) {
-    return image_at((fz_stext_page *)st, fz_make_point(x, y)) != NULL;
-}
-
-static void do_extract_image(fz_context *fz, TpzDoc *doc, void *args) {
-    (void)doc;
-    const SelectionArgs *a = args;
-    fz_stext_block *block = image_at((fz_stext_page *)a->st, a->a);
-    if (!block) fz_throw(fz, FZ_ERROR_ARGUMENT, "no image there");
-    fz_image *image = block->u.i.image;
-    fz_compressed_buffer *cbuf = fz_compressed_image_buffer(fz, image);
-    TpzBytes bytes = { NULL, 0, 0 };
-    if (cbuf && cbuf->buffer && cbuf->params.type == FZ_IMAGE_JPEG) {
-        /* A JPEG as embedded, byte for byte: no re-encoding */
-        unsigned char *data;
-        bytes.len = fz_buffer_storage(fz, cbuf->buffer, &data);
-        bytes.data = data;
-        bytes.jpeg = 1;
-        emit(fz, &a->out, &bytes);
-        return;
-    }
-    /* The image's own pixels, at its full resolution */
-    fz_buffer *png = fz_new_buffer_from_image_as_png(fz, image, fz_default_color_params);
-    fz_try(fz) {
-        unsigned char *data;
-        bytes.len = fz_buffer_storage(fz, png, &data);
-        bytes.data = data;
+        TpzBytes bytes = { png->data, png->len };
         emit(fz, &a->out, &bytes);
     } fz_always(fz) {
         fz_drop_buffer(fz, png);
@@ -925,9 +774,9 @@ static void do_extract_image(fz_context *fz, TpzDoc *doc, void *args) {
     }
 }
 
-int tpz_stext_extract_image(TpzContext *ctx, TpzStext *st, float x, float y, TpzEmit emit_bytes, void *user) {
-    SelectionArgs a = { st, { x, y }, { 0, 0 }, { emit_bytes, user } };
-    return run(ctx, NULL, do_extract_image, &a, NULL, 0);
+int tpz_image_png(TpzContext *ctx, TpzImage *image, TpzEmit emit_bytes, void *user) {
+    ImageArgs a = { image, { emit_bytes, user } };
+    return run(ctx, NULL, do_image_png, &a, NULL, 0);
 }
 
 static void do_highlight(fz_context *fz, TpzDoc *doc, void *args) {
@@ -1882,7 +1731,7 @@ static void do_copy_annot(fz_context *fz, TpzDoc *doc, void *args) {
         opts.do_compress = 1;
         pdf_write_document(fz, clip, out, &opts);
         fz_close_output(fz, out);
-        TpzBytes bytes = { buf->data, buf->len, 0 };
+        TpzBytes bytes = { buf->data, buf->len };
         emit(fz, &a->out, &bytes);
     } fz_always(fz) {
         fz_drop_output(fz, out);

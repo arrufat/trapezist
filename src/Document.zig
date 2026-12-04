@@ -4,6 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const mc = @import("mupdf_c");
+const mupdf = @import("mupdf");
 const geometry = @import("geometry.zig");
 const dark = @import("dark.zig");
 const Document = @This();
@@ -659,7 +660,7 @@ pub fn deinit(self: *Document) void {
     }
     self.allocator.free(self.page_annots);
     for (self.dl_cache.items) |entry| {
-        mc.tpz_display_list_drop(self.root_ctx, entry.dl);
+        mupdf.dropDisplayList(self.root_ctx, entry.dl);
     }
     self.dl_cache.deinit(self.allocator);
     self.dl_building.deinit(self.allocator);
@@ -952,15 +953,8 @@ pub fn searchNeedleValid(self: *Document, needle_z: [:0]const u8, options: Searc
     return mc.tpz_search_needle_valid(self.root_ctx, needle_z.ptr, options.flags()) != 0;
 }
 
-fn searchMatch(allocator: Allocator, h: *const mc.TpzSearchHit) Allocator.Error!?SearchMatch {
-    return .{
-        .page_index = undefined,
-        .rect = as(SelectionRect, h.rect),
-        // The context is optional: a match keeps its place without one
-        .context = dupeString(allocator, h.context) catch null,
-        .match_start = @intCast(@max(h.match_start, 0)),
-        .match_len = @intCast(@max(h.match_len, 0)),
-    };
+fn searchMatch(_: Allocator, rect: *const mc.TpzRect) Allocator.Error!?SearchMatch {
+    return .{ .page_index = undefined, .rect = as(SelectionRect, rect.*) };
 }
 
 /// Search `page_index` for `needle_z`, appending the matches to `out`
@@ -976,7 +970,7 @@ pub fn searchPage(
     // A cached page's text, or a passing one: a search shouldn't evict what is hovered
     const cached = self.cachedStext(page_index);
     const stext = cached orelse self.newStext(page_index, false) orelse return error.SearchFailed;
-    defer if (cached == null) mc.tpz_stext_drop(self.root_ctx, stext);
+    defer if (cached == null) mupdf.dropStext(self.root_ctx, stext);
     return self.searchStext(allocator, stext, page_index, needle_z, options, out);
 }
 
@@ -991,23 +985,23 @@ fn searchStext(
     out: *std.ArrayList(SearchMatch),
 ) !void {
     const first = out.items.len;
-    var gather: Gather(mc.TpzSearchHit, SearchMatch, searchMatch) = .{ .allocator = allocator, .list = out };
+    var gather: Gather(mc.TpzRect, SearchMatch, searchMatch) = .{ .allocator = allocator, .list = out };
     const rc = mc.tpz_stext_search(self.root_ctx, stext, needle_z.ptr, options.flags(), @TypeOf(gather).emit, &gather);
-    for (out.items[first..]) |*m| m.page_index = page_index;
+    for (out.items[first..]) |*m| {
+        m.page_index = page_index;
+        // The context is optional: a match keeps its place without one
+        const context = (mupdf.matchContext(allocator, mupdf.stextPage(stext), as(mupdf.Rect, m.rect)) catch null) orelse continue;
+        m.context = context.text;
+        m.match_start = context.start;
+        m.match_len = context.len;
+    }
     if (rc != 0) return error.SearchFailed;
 }
 
 /// Whether an image of `page_index` holds (x_pt, y_pt)
 pub fn imageAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) bool {
     const stext = self.stextFor(page_index) orelse return false;
-    return mc.tpz_stext_image_at(stext, x_pt, y_pt) != 0;
-}
-
-fn extractedImage(allocator: Allocator, raw: *const mc.TpzBytes) Allocator.Error!?ExtractedImage {
-    return .{
-        .bytes = try allocator.dupe(u8, raw.data[0..raw.len]),
-        .format = if (raw.jpeg != 0) .jpeg else .png,
-    };
+    return mupdf.imageAt(mupdf.stextPage(stext), .{ .x = x_pt, .y = y_pt }) != null;
 }
 
 /// The topmost image at (x_pt, y_pt) on `page_index`: an embedded JPEG byte for byte,
@@ -1015,9 +1009,11 @@ fn extractedImage(allocator: Allocator, raw: *const mc.TpzBytes) Allocator.Error
 /// `allocator`.
 pub fn extractImage(self: *Document, allocator: Allocator, page_index: usize, x_pt: f32, y_pt: f32) !ExtractedImage {
     const stext = self.stextFor(page_index) orelse return error.NoImage;
-    var one: GatherOne(mc.TpzBytes, ExtractedImage, extractedImage) = .{ .allocator = allocator };
-    if (mc.tpz_stext_extract_image(self.root_ctx, stext, x_pt, y_pt, @TypeOf(one).emit, &one) != 0) return error.NoImage;
-    return one.item orelse error.NoImage;
+    const image = mupdf.imageAt(mupdf.stextPage(stext), .{ .x = x_pt, .y = y_pt }) orelse return error.NoImage;
+    if (mupdf.embeddedJpeg(self.root_ctx, image)) |jpeg| return .{ .bytes = try allocator.dupe(u8, jpeg), .format = .jpeg };
+    var one: GatherOne(mc.TpzBytes, []u8, dupeBytes) = .{ .allocator = allocator };
+    if (mc.tpz_image_png(self.root_ctx, mupdf.tpzImage(image), @TypeOf(one).emit, &one) != 0) return error.NoImage;
+    return .{ .bytes = one.item orelse return error.NoImage, .format = .png };
 }
 
 /// The fonts the document uses (empty if not a PDF), each once however many objects
@@ -1066,7 +1062,7 @@ pub fn hasJavaScript(self: *Document) bool {
 /// Whether (x_pt, y_pt) on `page_index` lies on a line of text, which a drag would select
 pub fn textAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) bool {
     const stext = self.stextFor(page_index) orelse return false;
-    return mc.tpz_stext_text_at(stext, x_pt, y_pt) != 0;
+    return mupdf.lineAt(mupdf.stextPage(stext), .{ .x = x_pt, .y = y_pt }) != null;
 }
 
 pub const SnapMode = enum(c_int) {
@@ -1179,7 +1175,7 @@ pub fn findNear(self: *Document, allocator: Allocator, words: [:0]const u8, near
             if (page >= self.pageCount()) continue;
             const cached = self.cachedStext(page);
             const stext = cached orelse self.newStext(page, false) orelse continue;
-            defer if (cached == null) mc.tpz_stext_drop(self.root_ctx, stext);
+            defer if (cached == null) mupdf.dropStext(self.root_ctx, stext);
             var len = words.len;
             while (true) {
                 @memcpy(buf[0..len], words[0..len]);
@@ -1206,7 +1202,7 @@ pub const TextLine = struct {
     size: f32,
     color: [3]f32,
     /// In the order of the toolbar's font families
-    family: enum(u8) { sans = mc.TPZ_FAMILY_SANS, serif = mc.TPZ_FAMILY_SERIF, mono = mc.TPZ_FAMILY_MONO },
+    family: enum(u8) { sans, serif, mono },
     text: [:0]u8,
 
     /// The band across the line's characters between its baseline and their x-height,
@@ -1226,24 +1222,34 @@ pub const TextLine = struct {
     }
 };
 
-fn textLine(allocator: Allocator, raw: *const mc.TpzTextLine) Allocator.Error!?TextLine {
-    return .{
-        .rect = as(SelectionRect, raw.bbox),
-        .origin = as(geometry.PointPt, raw.origin),
-        .size = raw.size,
-        .color = raw.color,
-        .family = std.enums.fromInt(@FieldType(TextLine, "family"), raw.family) orelse .sans,
-        .text = try allocator.dupeSentinel(u8, std.mem.trimEnd(u8, std.mem.span(raw.text), " \t"), 0),
-    };
-}
-
 /// The horizontal line of text at (x_pt, y_pt) on `page_index`, if any. The caller owns
 /// it and frees it with `deinit`.
 pub fn lineAt(self: *Document, allocator: Allocator, page_index: usize, x_pt: f32, y_pt: f32) ?TextLine {
     const stext = self.stextFor(page_index) orelse return null;
-    var one: GatherOne(mc.TpzTextLine, TextLine, textLine) = .{ .allocator = allocator };
-    if (mc.tpz_stext_line_at(self.root_ctx, stext, x_pt, y_pt, @TypeOf(one).emit, &one) != 0) return null;
-    return one.item;
+    const line = mupdf.lineAt(mupdf.stextPage(stext), .{ .x = x_pt, .y = y_pt }) orelse return null;
+    // Only text running left to right along the page can be retyped in place
+    const first: *const mupdf.StextChar = line.first_char orelse return null;
+    if (line.wmode != 0 or line.dir.x < 0.99) return null;
+    const text = mupdf.lineText(allocator, line) catch return null;
+    defer allocator.free(text);
+    const ctx = mupdf.context(self.root_ctx);
+    return .{
+        .rect = as(SelectionRect, line.bbox),
+        .origin = as(geometry.PointPt, first.origin),
+        .size = first.size,
+        .color = .{
+            @as(f32, @floatFromInt((first.argb >> 16) & 0xff)) / 255.0,
+            @as(f32, @floatFromInt((first.argb >> 8) & 0xff)) / 255.0,
+            @as(f32, @floatFromInt(first.argb & 0xff)) / 255.0,
+        },
+        .family = if (mupdf.fontIsMonospaced(ctx, first.font) != 0)
+            .mono
+        else if (mupdf.fontIsSerif(ctx, first.font) != 0)
+            .serif
+        else
+            .sans,
+        .text = allocator.dupeSentinel(u8, std.mem.trimEnd(u8, text, " \t"), 0) catch return null,
+    };
 }
 
 pub fn pageCount(self: *const Document) usize {
@@ -1284,7 +1290,7 @@ fn stextFor(self: *Document, page_index: usize) ?*mc.TpzStext {
         }
         if (e.*.?.last_used < slot.*.?.last_used) slot = e;
     }
-    if (slot.*) |old| mc.tpz_stext_drop(self.root_ctx, old.stext);
+    if (slot.*) |old| mupdf.dropStext(self.root_ctx, old.stext);
     self.stext_tick += 1;
     slot.* = .{ .page_index = page_index, .stext = stext, .last_used = self.stext_tick };
     return stext;
@@ -1306,18 +1312,18 @@ fn newStext(self: *Document, page_index: usize, cache_dl: bool) ?*mc.TpzStext {
     const dl = if (cache_dl) self.acquireDisplayList(self.root_ctx, page_index) else blk: {
         self.dl_mutex.lockUncancelable(self.io);
         const cached = self.findCachedDisplayList(page_index);
-        const kept = if (cached) |entry| mc.tpz_display_list_keep(self.root_ctx, entry.dl) else null;
+        const kept = if (cached) |entry| mupdf.keepDisplayList(self.root_ctx, entry.dl) else null;
         self.dl_mutex.unlock(self.io);
         break :blk kept orelse mc.tpz_doc_new_display_list(self.root_ctx, self.doc, @intCast(page_index), null, 0);
     };
-    defer if (dl) |d| mc.tpz_display_list_drop(self.root_ctx, d);
+    defer if (dl) |d| mupdf.dropDisplayList(self.root_ctx, d);
     return mc.tpz_stext_new(self.root_ctx, dl orelse return null);
 }
 
 /// Drop the cached text of `page_index`, or of every page
 fn dropStext(self: *Document, page_index: ?usize) void {
     for (&self.stext_cache) |*e| if (e.*) |entry| if (page_index == null or entry.page_index == page_index.?) {
-        mc.tpz_stext_drop(self.root_ctx, entry.stext);
+        mupdf.dropStext(self.root_ctx, entry.stext);
         e.* = null;
     };
 }
@@ -1340,7 +1346,7 @@ fn dropDrawing(self: *Document, page_index: usize) void {
     for (self.dl_cache.items, 0..) |entry, i| {
         if (entry.page_index == page_index) {
             const removed = self.dl_cache.swapRemove(i);
-            mc.tpz_display_list_drop(self.root_ctx, removed.dl);
+            mupdf.dropDisplayList(self.root_ctx, removed.dl);
             break;
         }
     }
@@ -1370,7 +1376,7 @@ fn invalidateAllPages(self: *Document) void {
     self.dl_epoch += 1;
 
     for (self.dl_cache.items) |entry| {
-        mc.tpz_display_list_drop(self.root_ctx, entry.dl);
+        mupdf.dropDisplayList(self.root_ctx, entry.dl);
     }
     self.dl_cache.clearRetainingCapacity();
 }
@@ -2161,14 +2167,14 @@ pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page:
     return moved;
 }
 
-fn clipBytes(allocator: Allocator, raw: *const mc.TpzBytes) Allocator.Error!?[]u8 {
+fn dupeBytes(allocator: Allocator, raw: *const mc.TpzBytes) Allocator.Error!?[]u8 {
     return try allocator.dupe(u8, raw.data[0..raw.len]);
 }
 
 /// Annotation `obj_num` of `page_index` for the clipboard: a one-page PDF holding a copy
 /// of it, which `pasteAnnot` of this or another document takes. The caller owns it.
 pub fn copyAnnot(self: *Document, allocator: Allocator, page_index: usize, obj_num: i32) ![]u8 {
-    var one: GatherOne(mc.TpzBytes, []u8, clipBytes) = .{ .allocator = allocator };
+    var one: GatherOne(mc.TpzBytes, []u8, dupeBytes) = .{ .allocator = allocator };
     if (mc.tpz_doc_copy_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, @TypeOf(one).emit, &one) != 0) return error.CopyFailed;
     return one.item orelse error.CopyFailed;
 }
@@ -2289,7 +2295,7 @@ pub fn freeContext(ctx: *mc.TpzContext) void {
 }
 
 /// Obtain a retained display list for `page_index` (thread-safe).
-/// Caller must call `tpz_display_list_drop(worker_ctx, dl)` when done.
+/// Caller must call `mupdf.dropDisplayList(worker_ctx, dl)` when done.
 /// Concurrent requests for the same uncached page wait for a single build.
 pub fn acquireDisplayList(
     self: *Document,
@@ -2301,7 +2307,7 @@ pub fn acquireDisplayList(
     self.dl_mutex.lockUncancelable(self.io);
     while (true) {
         if (self.findCachedDisplayList(page_index)) |entry| {
-            const kept = mc.tpz_display_list_keep(worker_ctx, entry.dl);
+            const kept = mupdf.keepDisplayList(worker_ctx, entry.dl);
             self.dl_mutex.unlock(self.io);
             return kept;
         }
@@ -2348,16 +2354,16 @@ fn cacheDisplayList(self: *Document, worker_ctx: *mc.TpzContext, page_index: usi
                 return a.last_used < b.last_used;
             }
         }.lessThan).?;
-        mc.tpz_display_list_drop(worker_ctx, self.dl_cache.swapRemove(oldest).dl);
+        mupdf.dropDisplayList(worker_ctx, self.dl_cache.swapRemove(oldest).dl);
     }
 
-    const cached_ref = mc.tpz_display_list_keep(worker_ctx, dl) orelse return;
+    const cached_ref = mupdf.keepDisplayList(worker_ctx, dl) orelse return;
     self.dl_tick += 1;
     self.dl_cache.append(self.allocator, .{
         .page_index = page_index,
         .dl = cached_ref,
         .last_used = self.dl_tick,
-    }) catch mc.tpz_display_list_drop(worker_ctx, cached_ref);
+    }) catch mupdf.dropDisplayList(worker_ctx, cached_ref);
 }
 
 /// Render a page to opaque BGRA bytes (Cairo RGB24 layout) for printing, without
@@ -2380,7 +2386,7 @@ pub fn renderPage(
     clip: ?Clip,
 ) ?RenderedPixmap {
     const dl = self.acquireDisplayList(worker_ctx, page_index) orelse return null;
-    defer mc.tpz_display_list_drop(worker_ctx, dl);
+    defer mupdf.dropDisplayList(worker_ctx, dl);
 
     var pix: mc.TpzPixmap = .{};
     if (mc.tpz_render_display_list(worker_ctx, dl, scale, rotation_deg, if (clip) |*r| r else null, &pix, null, 0) != 0) return null;

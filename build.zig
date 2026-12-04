@@ -40,6 +40,28 @@ pub fn build(b: *std.Build) void {
     });
     mupdf_translator.addIncludePath(b.path("src/c"));
 
+    // MuPDF's own types and functions, which only src/mupdf.zig sees: it picks those Zig
+    // may call outside fz_try
+    const fitz_translator: Translator = .init(translate_c, .{
+        .c_source_file = b.path("src/c/mupdf_types.h"),
+        .target = target,
+        .optimize = optimize,
+        .default_init = true,
+        .link_system_libs = &.{
+            .{ .name = "mupdf" },
+        },
+    });
+    const fitz_mod = b.createModule(.{
+        .root_source_file = b.path("src/mupdf.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "fitz", .module = fitz_translator.mod },
+            .{ .name = "mupdf_c", .module = mupdf_translator.mod },
+        },
+    });
+
     const root_mod = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
@@ -49,6 +71,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "c", .module = c_translator.mod },
             .{ .name = "mupdf_c", .module = mupdf_translator.mod },
+            .{ .name = "mupdf", .module = fitz_mod },
         },
     });
     root_mod.addIncludePath(b.path("src/c"));
@@ -134,6 +157,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{
             .{ .name = "mupdf_c", .module = mupdf_translator.mod },
+            .{ .name = "mupdf", .module = fitz_mod },
         },
     });
     mupdf_mod.addIncludePath(b.path("src/c"));

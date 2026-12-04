@@ -8,11 +8,17 @@
 extern "C" {
 #endif
 
-typedef struct TpzContext TpzContext;
 typedef struct TpzDoc TpzDoc;
 typedef struct fz_display_list TpzDisplayList;
-/* A page's structured text (fz_stext_page), with its images */
+/* A page's structured text (fz_stext_page, which has no struct tag), with its images */
 typedef struct TpzStext TpzStext;
+typedef struct fz_image TpzImage;
+
+/* A MuPDF context, with the locks it shares with its clones if it is the root one */
+typedef struct TpzContext {
+    struct fz_context *fz;
+    struct TpzLocks *locks;
+} TpzContext;
 
 /* Geometry in PDF points: MuPDF's own types where it is included, the same layout else */
 #ifdef FZ_VERSION
@@ -96,8 +102,6 @@ TpzDisplayList *tpz_doc_new_display_list(TpzContext *ctx, TpzDoc *doc, int page_
 /* Leave annotation `obj_num` on `page_num` out of rendering, while it is edited in place;
  * 0 shows the one hidden again */
 void tpz_doc_hide_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num);
-TpzDisplayList *tpz_display_list_keep(TpzContext *ctx, TpzDisplayList *dl);
-void tpz_display_list_drop(TpzContext *ctx, TpzDisplayList *dl);
 
 /* Physical-pixel sub-rectangle of a rendered page */
 typedef struct TpzIRect {
@@ -152,14 +156,6 @@ typedef struct TpzLink {
 /* Emits each TpzLink of page `page_num`; 0 on success */
 int tpz_doc_load_page_links(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit, void *user);
 
-/* A search match with the text of its line, for listing results */
-typedef struct TpzSearchHit {
-    TpzRect rect;
-    const char *context; /* UTF-8 text of the line holding the match, or NULL */
-    int match_start;     /* Byte range of the match within `context` */
-    int match_len;
-} TpzSearchHit;
-
 /* fz_search_options flags */
 enum {
     TPZ_SEARCH_IGNORE_CASE = 1,
@@ -167,17 +163,14 @@ enum {
     TPZ_SEARCH_REGEXP = 4,
 };
 
-/* Emits each TpzSearchHit of `needle` under `options` (TPZ_SEARCH_* flags); 0 on success */
+/* Emits the TpzRect of each match of `needle` under `options` (TPZ_SEARCH_* flags), one
+ * per line it spans; 0 on success */
 int tpz_stext_search(TpzContext *ctx, TpzStext *st, const char *needle, int options, TpzEmit emit, void *user);
 /* 1 if `needle` compiles under `options` (a regexp may not), else 0 */
 int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options);
 
 /* Structured text, recorded from a display list; it needs no document lock */
 TpzStext *tpz_stext_new(TpzContext *ctx, TpzDisplayList *dl);
-void tpz_stext_drop(TpzContext *ctx, TpzStext *st);
-/* 1 if (x, y) lies on a line of text, or on an image */
-int tpz_stext_text_at(TpzStext *st, float x, float y);
-int tpz_stext_image_at(TpzStext *st, float x, float y);
 /* Emits each TpzRect highlighting the selection from a to b; 0 on success */
 int tpz_stext_highlight(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit, void *user);
 /* FZ_SELECT_* */
@@ -187,29 +180,12 @@ enum { TPZ_SELECT_CHARS = 0, TPZ_SELECT_WORDS = 1, TPZ_SELECT_LINES = 2 };
 int tpz_stext_snap(TpzContext *ctx, TpzStext *st, TpzPoint *a, TpzPoint *b, int mode);
 /* Emits the selection's UTF-8 text, as one const char; 0 on success */
 int tpz_stext_copy(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit, void *user);
-/* Typefaces a line of text is closest to, as the standard fonts MuPDF draws FreeText in */
-enum { TPZ_FAMILY_SANS = 0, TPZ_FAMILY_SERIF = 1, TPZ_FAMILY_MONO = 2 };
-/* A line of text on the page, as its first character styles it */
-typedef struct TpzTextLine {
-    TpzRect bbox;
-    TpzPoint origin;     /* Where the first character sits on the baseline */
-    float size;          /* Font size, in points */
-    float color[3];      /* RGB 0..1 */
-    int family;          /* TPZ_FAMILY_* */
-    const char *text;    /* UTF-8 */
-} TpzTextLine;
-/* Emits the horizontal line of text at (x, y) as a TpzTextLine, if there is one; 0 on
- * success, found or not */
-int tpz_stext_line_at(TpzContext *ctx, TpzStext *st, float x, float y, TpzEmit emit, void *user);
-
 typedef struct TpzBytes {
     const unsigned char *data;
     size_t len;
-    int jpeg;           /* Else PNG */
 } TpzBytes;
-/* Emits the topmost image at (x, y) as TpzBytes: an embedded JPEG as is, anything else
- * as a PNG at full resolution; 0 on success */
-int tpz_stext_extract_image(TpzContext *ctx, TpzStext *st, float x, float y, TpzEmit emit, void *user);
+/* Emits `image` as TpzBytes: a PNG at its full resolution; 0 on success */
+int tpz_image_png(TpzContext *ctx, TpzImage *image, TpzEmit emit, void *user);
 
 /* ---- PDF Annotations, AcroForm Widgets & Saving ---- */
 
