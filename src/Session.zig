@@ -11,7 +11,7 @@ const Canvas = @import("canvas.zig");
 const Layout = @import("layout.zig");
 const dialogs = @import("dialogs.zig");
 const settings = @import("settings.zig");
-const ui = @import("gtk_util.zig");
+const ui = @import("ui.zig");
 const cast = ui.cast;
 
 path: ?[:0]u8 = null,

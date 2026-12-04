@@ -3,7 +3,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("c");
-const ui = @import("gtk_util.zig");
+const ui = @import("ui.zig");
 const RenderedPixmap = @import("Document.zig").RenderedPixmap;
 
 const PRINT_DPI = 300.0;

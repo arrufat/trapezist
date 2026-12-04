@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const c = @import("c");
-const ui = @import("gtk_util.zig");
+const ui = @import("ui.zig");
 const menus = @import("menus.zig");
 const Document = @import("Document.zig");
 

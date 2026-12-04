@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const c = @import("c");
-const ui = @import("gtk_util.zig");
+const ui = @import("ui.zig");
 
 pub const Entry = struct { [*:0]const u8, [*:0]const u8 };
 

@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const c = @import("c");
-const ui = @import("gtk_util.zig");
+const ui = @import("ui.zig");
 const draw = @import("draw.zig");
 const ScrollPos = @import("layout.zig").ScrollPos;
 const Band = @import("layout.zig").Band;

@@ -24,7 +24,7 @@ const dark = @import("dark.zig");
 const dialogs = @import("dialogs.zig");
 const draw = @import("draw.zig");
 const keymap = @import("keymap.zig");
-const ui = @import("gtk_util.zig");
+const ui = @import("ui.zig");
 const cast = ui.cast;
 
 pub const Tool = AnnotBar.Tool;

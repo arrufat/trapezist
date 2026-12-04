@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const c = @import("c");
-const ui = @import("gtk_util.zig");
+const ui = @import("ui.zig");
 const settings = @import("settings.zig");
 
 /// In the order of `settings.BookFont`

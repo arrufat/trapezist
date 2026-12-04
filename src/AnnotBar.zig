@@ -5,7 +5,7 @@
 
 const std = @import("std");
 const c = @import("c");
-const ui = @import("gtk_util.zig");
+const ui = @import("ui.zig");
 const AnnotBar = @This();
 
 pub const Tool = enum(u8) { select, highlight, freetext, edit_text, ink, redact };

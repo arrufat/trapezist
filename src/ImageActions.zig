@@ -10,7 +10,7 @@ const Layout = @import("layout.zig");
 const Window = @import("Window.zig");
 const dialogs = @import("dialogs.zig");
 const settings = @import("settings.zig");
-const ui = @import("gtk_util.zig");
+const ui = @import("ui.zig");
 const cast = ui.cast;
 
 /// The longest side of the picture under the pointer while dragging an image out, in px
