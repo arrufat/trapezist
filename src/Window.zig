@@ -20,7 +20,7 @@ const JumpEntry = JumpHistory.JumpEntry;
 const Sidebar = @import("Sidebar.zig");
 const Search = @import("Search.zig");
 const AnnotEditor = @import("AnnotEditor.zig");
-const DocumentSession = @import("DocumentSession.zig");
+const Session = @import("Session.zig");
 const ImageActions = @import("ImageActions.zig");
 const TextSelection = @import("TextSelection.zig");
 const keymap = @import("keymap.zig");
@@ -81,7 +81,7 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "history-forward", .history_forward },
 });
 
-const ViewerWindow = @This();
+const Window = @This();
 
 /// A round button floating over the page, styled in App.zig
 fn floatingButton(icon: [*:0]const u8, tip: [*:0]const u8) *c.GtkWidget {
@@ -135,7 +135,7 @@ sidebar: *Sidebar,
 
 doc: ?*Document = null,
 renderer: ?*Renderer = null,
-session: DocumentSession = .{},
+session: Session = .{},
 annots: AnnotEditor = .{},
 selection: TextSelection = .{},
 images: ImageActions = .{},
@@ -177,8 +177,8 @@ pinch_start_zoom: f64 = 1.0,
 drag_start_scroll_x: f64 = 0.0,
 drag_start_scroll_y: f64 = 0.0,
 
-pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*ViewerWindow {
-    const self = try allocator.create(ViewerWindow);
+pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
+    const self = try allocator.create(Window);
     errdefer allocator.destroy(self);
 
     const win_widget = c.adw_application_window_new(cast(*c.GtkApplication, app));
@@ -231,7 +231,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*ViewerWind
 
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
 
-    const main_menu_btn = menus.primaryMenuButton(win, ViewerWindow, self, onMenuAction);
+    const main_menu_btn = menus.primaryMenuButton(win, Window, self, onMenuAction);
     c.adw_header_bar_pack_end(sidebar.header, main_menu_btn);
     const search_entry = sidebar.search_entry;
 
@@ -353,7 +353,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*ViewerWind
     connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
     connect(overlay_motion, "motion", &onOverlayMotion, self);
     connect(overlay_motion, "leave", &onOverlayLeave, self);
-    connect(win, "close-request", &DocumentSession.onCloseRequest, &self.session);
+    connect(win, "close-request", &Session.onCloseRequest, &self.session);
     connect(win, "destroy", &onWindowDestroy, self);
 
     // Keyboard controller on window (capture phase lets Ctrl shortcuts work anywhere;
@@ -419,7 +419,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*ViewerWind
 
     // Drag-and-drop PDF files onto window
     const drop_target: *c.GtkDropTarget = c.gtk_drop_target_new(c.g_file_get_type(), c.GDK_ACTION_COPY).?;
-    connect(drop_target, "drop", &DocumentSession.onFileDrop, &self.session);
+    connect(drop_target, "drop", &Session.onFileDrop, &self.session);
     c.gtk_widget_add_controller(cast(*c.GtkWidget, win), cast(*c.GtkEventController, drop_target));
 
     c.gtk_window_present(cast(*c.GtkWindow, win));
@@ -427,7 +427,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*ViewerWind
 }
 
 /// Show `new_doc`, just opened; `keep` is the scroll position to keep when reloading.
-pub fn showDocument(self: *ViewerWindow, new_doc: *Document, keep: ?Layout.ScrollPos) void {
+pub fn showDocument(self: *Window, new_doc: *Document, keep: ?Layout.ScrollPos) void {
     self.doc = new_doc;
     self.layout.setPages(new_doc.page_sizes) catch {
         self.closeDocument(true);
@@ -477,7 +477,7 @@ pub fn showDocument(self: *ViewerWindow, new_doc: *Document, keep: ?Layout.Scrol
     }
 }
 
-pub fn closeDocument(self: *ViewerWindow, update_ui: bool) void {
+pub fn closeDocument(self: *Window, update_ui: bool) void {
     // The Properties dialog edits this document: it goes first
     if (self.properties_dialog) |dialog| c.gtk_window_close(dialog);
     self.session.forget();
@@ -516,29 +516,29 @@ pub fn closeDocument(self: *ViewerWindow, update_ui: bool) void {
     }
 }
 
-pub fn scrollPos(self: *const ViewerWindow) Layout.ScrollPos {
+pub fn scrollPos(self: *const Window) Layout.ScrollPos {
     return Canvas.getScroll(self.canvas);
 }
 
 /// Page closest to the vertical center of the viewport.
-fn currentPage(self: *const ViewerWindow) usize {
+fn currentPage(self: *const Window) usize {
     return self.layout.currentPage(self.scrollPos().y, self.layout.viewport_height);
 }
 
 /// Hit-test a viewport (widget-relative) point against the page layout.
-pub fn hitTestViewport(self: *const ViewerWindow, vx: f64, vy: f64) ?Layout.HitResult {
+pub fn hitTestViewport(self: *const Window, vx: f64, vy: f64) ?Layout.HitResult {
     const pos = self.scrollPos();
     return self.layout.hitTest(vx + pos.x, vy + pos.y);
 }
 
-pub fn showToast(self: *ViewerWindow, msg: []const u8) void {
+pub fn showToast(self: *Window, msg: []const u8) void {
     var buf: [300]u8 = undefined;
     const msg_z = std.mem.printSentinel(&buf, "{s}", .{msg}, 0) catch "Error";
     const toast = c.adw_toast_new(msg_z.ptr);
     c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
 }
 
-pub fn showErrorToast(self: *ViewerWindow, err_buf: *const [256]u8, fallback: []const u8) void {
+pub fn showErrorToast(self: *Window, err_buf: *const [256]u8, fallback: []const u8) void {
     const msg = std.mem.sliceTo(err_buf, 0);
     self.showToast(if (msg.len > 0) msg else fallback);
 }
@@ -546,7 +546,7 @@ pub fn showErrorToast(self: *ViewerWindow, err_buf: *const [256]u8, fallback: []
 /// Title the window with the PDF's own title, as Papers does, and the file name below
 /// it; or with the file name when the PDF has no title. A dot before it marks unsaved
 /// changes, as in Papers.
-pub fn updateWindowTitle(self: *ViewerWindow) void {
+pub fn updateWindowTitle(self: *Window) void {
     const path = self.session.path orelse return;
     const basename = std.Io.Dir.path.basename(path);
     var meta_buf: [256]u8 = undefined;
@@ -561,7 +561,7 @@ pub fn updateWindowTitle(self: *ViewerWindow) void {
     c.adw_window_title_set_subtitle(self.window_title, sub_z.ptr);
 }
 
-fn ensureChromeVisible(self: *ViewerWindow) void {
+fn ensureChromeVisible(self: *Window) void {
     if (!self.chrome_visible) {
         self.chrome_visible = true;
         c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, 1);
@@ -570,7 +570,7 @@ fn ensureChromeVisible(self: *ViewerWindow) void {
 }
 
 /// Search in the sidebar, opening it if need be, with the entry focused
-fn enterSearch(self: *ViewerWindow) void {
+fn enterSearch(self: *Window) void {
     self.ensureChromeVisible();
     const shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;
     if (!self.in_search) {
@@ -584,7 +584,7 @@ fn enterSearch(self: *ViewerWindow) void {
 }
 
 /// Stop searching: the sidebar goes back to its views, or closes if it opened for search
-fn leaveSearch(self: *ViewerWindow, focus_canvas: bool) void {
+fn leaveSearch(self: *Window, focus_canvas: bool) void {
     if (!self.in_search) return;
     self.in_search = false;
     self.sidebar.setSearchMode(false);
@@ -600,12 +600,12 @@ fn leaveSearch(self: *ViewerWindow, focus_canvas: bool) void {
 /// Retitle the zoom button once the current layout pass is over: fitted zoom changes
 /// while the window resizes, and GTK must not be asked to change widgets in the middle of
 /// allocating the window.
-fn updateZoomLabel(self: *ViewerWindow) void {
+fn updateZoomLabel(self: *Window) void {
     if (self.zoom_label_idle == 0) self.zoom_label_idle = c.g_idle_add(&onZoomLabelIdle, self);
 }
 
 fn onZoomLabelIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return c.G_SOURCE_REMOVE);
+    const self: *Window = cast(*Window, userdata orelse return c.G_SOURCE_REMOVE);
     self.zoom_label_idle = 0;
     var buf: [96]u8 = undefined;
     const pct: u32 = @intFromFloat(@round(self.layout.zoom * 100.0));
@@ -623,7 +623,7 @@ fn onZoomLabelIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     return c.G_SOURCE_REMOVE;
 }
 
-fn updatePageIndicator(self: *ViewerWindow, scroll_y: f64) void {
+fn updatePageIndicator(self: *Window, scroll_y: f64) void {
     if (self.layout.pageCount() == 0) return;
     const cur = self.layout.currentPage(scroll_y, self.layout.viewport_height);
     if (cur == self.last_reported_page) return;
@@ -648,7 +648,7 @@ fn updatePageIndicator(self: *ViewerWindow, scroll_y: f64) void {
     }
 }
 
-fn applyZoom(self: *ViewerWindow, new_mode: ZoomMode, manual_zoom: f64, anchor_x: f64, anchor_y: f64) void {
+fn applyZoom(self: *Window, new_mode: ZoomMode, manual_zoom: f64, anchor_x: f64, anchor_y: f64) void {
     if (self.doc == null) return;
 
     const scroll = self.scrollPos();
@@ -686,7 +686,7 @@ fn applyZoom(self: *ViewerWindow, new_mode: ZoomMode, manual_zoom: f64, anchor_x
 }
 
 /// Cache key for page `page_index` as currently displayed (rotation, dark mode).
-fn viewKey(self: *const ViewerWindow, page_index: usize, scale_key: u32) CacheKey {
+fn viewKey(self: *const Window, page_index: usize, scale_key: u32) CacheKey {
     return .{
         .page_index = page_index,
         .scale_key = scale_key,
@@ -695,7 +695,7 @@ fn viewKey(self: *const ViewerWindow, page_index: usize, scale_key: u32) CacheKe
     };
 }
 
-fn scheduleVisibleRenders(self: *ViewerWindow) void {
+fn scheduleVisibleRenders(self: *Window) void {
     const r = self.renderer orelse return;
     if (self.layout.pageCount() == 0) return;
 
@@ -730,7 +730,7 @@ fn scheduleVisibleRenders(self: *ViewerWindow) void {
     }
 }
 
-fn jumpToLocation(self: *ViewerWindow, page_index: usize, y_pt: f32, record_history: bool) void {
+fn jumpToLocation(self: *Window, page_index: usize, y_pt: f32, record_history: bool) void {
     if (self.layout.pageCount() == 0) return;
     const scroll = self.scrollPos();
     const sx = scroll.x;
@@ -746,11 +746,11 @@ fn jumpToLocation(self: *ViewerWindow, page_index: usize, y_pt: f32, record_hist
     self.scrollToView(sx, y, page_index);
 }
 
-fn jumpToPage(self: *ViewerWindow, page_index: usize) void {
+fn jumpToPage(self: *Window, page_index: usize) void {
     self.jumpToLocation(page_index, 0.0, true);
 }
 
-fn rotatePages(self: *ViewerWindow, delta_deg: i32) void {
+fn rotatePages(self: *Window, delta_deg: i32) void {
     if (self.layout.pageCount() == 0) return;
     const cur_page = self.currentPage();
 
@@ -760,20 +760,20 @@ fn rotatePages(self: *ViewerWindow, delta_deg: i32) void {
 }
 
 /// The page point of an image under this viewport point, if any
-pub fn imageAtViewport(self: *ViewerWindow, vx: f64, vy: f64) ?Layout.HitResult {
+pub fn imageAtViewport(self: *Window, vx: f64, vy: f64) ?Layout.HitResult {
     const doc = self.doc orelse return null;
     const hit = self.hitTestViewport(vx, vy) orelse return null;
     return if (doc.imageAt(hit.page_index, hit.x_pt, hit.y_pt)) hit else null;
 }
 
 /// Whether a drag from this viewport point would select text
-pub fn textAtViewport(self: *ViewerWindow, vx: f64, vy: f64) bool {
+pub fn textAtViewport(self: *Window, vx: f64, vy: f64) bool {
     const doc = self.doc orelse return false;
     const hit = self.hitTestViewport(vx, vy) orelse return false;
     return doc.textAt(hit.page_index, hit.x_pt, hit.y_pt);
 }
 
-fn linkAtViewport(self: *ViewerWindow, vx: f64, vy: f64) ?PageLink {
+fn linkAtViewport(self: *Window, vx: f64, vy: f64) ?PageLink {
     const doc = self.doc orelse return null;
     if (self.layout.pageCount() == 0) return null;
 
@@ -785,14 +785,14 @@ fn linkAtViewport(self: *ViewerWindow, vx: f64, vy: f64) ?PageLink {
     return null;
 }
 
-fn stopSearchScan(self: *ViewerWindow) void {
+fn stopSearchScan(self: *Window) void {
     if (self.search_idle != 0) {
         _ = c.g_source_remove(self.search_idle);
         self.search_idle = 0;
     }
 }
 
-fn clearSearch(self: *ViewerWindow, update_ui: bool) void {
+fn clearSearch(self: *Window, update_ui: bool) void {
     self.stopSearchScan();
     self.search.clear();
     if (update_ui) {
@@ -802,14 +802,14 @@ fn clearSearch(self: *ViewerWindow, update_ui: bool) void {
 }
 
 /// Queue renders for everything visible in the page view and sidebar, and redraw.
-fn scheduleAllRenders(self: *ViewerWindow) void {
+fn scheduleAllRenders(self: *Window) void {
     self.scheduleVisibleRenders();
     self.sidebar.scheduleVisibleThumbnails();
     Canvas.queueDraw(self.canvas);
 }
 
 /// Drop all queued renders (page view and thumbnails alike) and re-queue what is visible now.
-fn restartRenders(self: *ViewerWindow) void {
+fn restartRenders(self: *Window) void {
     if (self.renderer) |r| r.bumpGeneration();
     self.scheduleAllRenders();
 }
@@ -817,7 +817,7 @@ fn restartRenders(self: *ViewerWindow) void {
 /// Apply a layout change (zoom, rotation, page mode): resize the canvas, move to
 /// `(scroll_x, scroll_y)` and re-render. Queued work is dropped before the scroll
 /// so the scroll-triggered scheduling already targets the new layout.
-fn relayout(self: *ViewerWindow, scroll_x: f64, scroll_y: f64) void {
+fn relayout(self: *Window, scroll_x: f64, scroll_y: f64) void {
     if (self.renderer) |r| r.bumpGeneration();
     Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
     self.applyBand();
@@ -827,7 +827,7 @@ fn relayout(self: *ViewerWindow, scroll_x: f64, scroll_y: f64) void {
 }
 
 /// Not continuous: keep scrolling within the shown row's slot
-fn applyBand(self: *ViewerWindow) void {
+fn applyBand(self: *Window) void {
     if (self.layout.continuous or self.layout.pageCount() == 0) return Canvas.setBand(self.canvas, null);
     self.shown_row = self.layout.rowStart(@min(self.shown_row, self.layout.pageCount() - 1));
     Canvas.setBand(self.canvas, self.layout.rowBand(self.shown_row));
@@ -835,21 +835,21 @@ fn applyBand(self: *ViewerWindow) void {
 
 /// Scroll to (x, y), to go somewhere: when not continuous, the row of `page` is shown,
 /// or else the row there
-fn scrollToView(self: *ViewerWindow, x: f64, y: f64, page: ?usize) void {
+fn scrollToView(self: *Window, x: f64, y: f64, page: ?usize) void {
     if (!self.layout.continuous) self.shown_row = page orelse self.layout.pageAtY(y);
     self.applyBand();
     Canvas.setScroll(self.canvas, x, y);
 }
 
 /// Scroll by `dy`; when not continuous, past the shown row's edge goes to the next row
-fn scrollVertically(self: *ViewerWindow, dy: f64) void {
+fn scrollVertically(self: *Window, dy: f64) void {
     if (self.edgeDirection(dy)) |dir| return self.flipRow(dir);
     Canvas.scrollBy(self.canvas, 0.0, dy);
 }
 
 /// Not continuous, and the shown row can scroll no further towards `dy`: the
 /// direction to flip rows in
-fn edgeDirection(self: *ViewerWindow, dy: f64) ?FlipDir {
+fn edgeDirection(self: *Window, dy: f64) ?FlipDir {
     if (self.layout.continuous or self.layout.pageCount() == 0) return null;
     const y = self.scrollPos().y;
     const band = Canvas.getBand(self.canvas);
@@ -859,7 +859,7 @@ fn edgeDirection(self: *ViewerWindow, dy: f64) ?FlipDir {
 }
 
 /// Show the next row from its top, or the previous one from its bottom
-fn flipRow(self: *ViewerWindow, dir: FlipDir) void {
+fn flipRow(self: *Window, dir: FlipDir) void {
     const n = self.layout.pageCount();
     const start = self.layout.rowStart(self.shown_row);
     const target = switch (dir) {
@@ -875,7 +875,7 @@ fn flipRow(self: *ViewerWindow, dir: FlipDir) void {
 }
 
 /// Change how pages are laid out (continuous, dual…), staying on the current page
-fn changePageLayout(self: *ViewerWindow, comptime field: []const u8, toast_on: [:0]const u8, toast_off: [:0]const u8) void {
+fn changePageLayout(self: *Window, comptime field: []const u8, toast_on: [:0]const u8, toast_off: [:0]const u8) void {
     const on = !@field(self.layout, field);
     @field(self.layout, field) = on;
     self.syncLayoutToggles();
@@ -888,7 +888,7 @@ fn changePageLayout(self: *ViewerWindow, comptime field: []const u8, toast_on: [
 }
 
 /// Show the page layout in the document menu's check marks
-fn syncLayoutToggles(self: *ViewerWindow) void {
+fn syncLayoutToggles(self: *Window) void {
     const dual = self.layout.dual;
     menus.setToggle(self.window, "continuous", self.layout.continuous, true);
     menus.setToggle(self.window, "dual-page", dual, true);
@@ -896,7 +896,7 @@ fn syncLayoutToggles(self: *ViewerWindow) void {
     menus.setToggle(self.window, "rtl", self.layout.rtl, dual);
 }
 
-pub fn invalidateAndRerenderPage(self: *ViewerWindow, page_index: usize) void {
+pub fn invalidateAndRerenderPage(self: *Window, page_index: usize) void {
     if (self.renderer) |r| r.invalidateContent();
     self.cache.invalidatePage(page_index);
     self.restartRenders();
@@ -905,7 +905,7 @@ pub fn invalidateAndRerenderPage(self: *ViewerWindow, page_index: usize) void {
 }
 
 /// After a change that may touch any page, as undoing an edit MuPDF can't place
-pub fn invalidateAndRerenderAll(self: *ViewerWindow) void {
+pub fn invalidateAndRerenderAll(self: *Window) void {
     if (self.renderer) |r| r.invalidateContent();
     self.cache.invalidateAll();
     self.restartRenders();
@@ -913,7 +913,7 @@ pub fn invalidateAndRerenderAll(self: *ViewerWindow) void {
     self.sidebar.refreshAnnotations();
 }
 
-pub fn updateCanvasCursor(self: *ViewerWindow) void {
+pub fn updateCanvasCursor(self: *Window) void {
     const cursor_name: ?[*:0]const u8 = if (self.annots.hover_handle) |h| switch (h) {
         .corner => |i| if (i % 2 == 0) "nwse-resize" else "nesw-resize",
         .edge => |i| if (i % 2 == 0) "ns-resize" else "ew-resize",
@@ -936,11 +936,11 @@ pub fn updateCanvasCursor(self: *ViewerWindow) void {
 
 /// The metadata was edited in the Properties dialog: unsaved, and maybe a new title
 fn onMetadataChanged(userdata: ?*anyopaque) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     self.session.setDirty(true);
 }
 
-fn copySelectionToClipboard(self: *ViewerWindow) void {
+fn copySelectionToClipboard(self: *Window) void {
     const doc = self.doc orelse return;
     const text = self.selection.text(self.allocator, doc) orelse return;
     defer self.allocator.free(text);
@@ -948,7 +948,7 @@ fn copySelectionToClipboard(self: *ViewerWindow) void {
     self.showToast("Copied to clipboard");
 }
 
-fn updateSearchLabel(self: *ViewerWindow) void {
+fn updateSearchLabel(self: *Window) void {
     const n = self.search.matches.items.len;
     const running = self.search.isRunning();
     if (n == 0) {
@@ -966,7 +966,7 @@ fn updateSearchLabel(self: *ViewerWindow) void {
 
 /// Start a search for `query_z`. Pages are scanned in idle-time slices from the
 /// current page onward; the first match found is selected.
-fn performSearch(self: *ViewerWindow, query_z: [:0]const u8) void {
+fn performSearch(self: *Window, query_z: [:0]const u8) void {
     self.stopSearchScan();
     const doc = self.doc orelse return self.clearSearch(true);
     if (query_z.len == 0) {
@@ -991,7 +991,7 @@ fn performSearch(self: *ViewerWindow, query_z: [:0]const u8) void {
 }
 
 fn onSearchIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return 0);
+    const self: *Window = cast(*Window, userdata orelse return 0);
     const doc = self.doc orelse {
         self.search_idle = 0;
         return 0;
@@ -1029,7 +1029,7 @@ fn firstMatchOnOrAfter(matches: []const SearchMatch, page_index: usize) usize {
     }.before);
 }
 
-fn selectSearchMatch(self: *ViewerWindow, idx: usize) void {
+fn selectSearchMatch(self: *Window, idx: usize) void {
     const matches = self.search.matches.items;
     if (matches.len == 0) return;
     const target_idx = idx % matches.len;
@@ -1046,7 +1046,7 @@ fn selectSearchMatch(self: *ViewerWindow, idx: usize) void {
     Canvas.queueDraw(self.canvas);
 }
 
-fn stepSearchMatch(self: *ViewerWindow, delta: isize) void {
+fn stepSearchMatch(self: *Window, delta: isize) void {
     if (self.search.matches.items.len == 0) return;
     const n: isize = @intCast(self.search.matches.items.len);
     const cur: isize = @intCast(self.search.current orelse 0);
@@ -1054,7 +1054,7 @@ fn stepSearchMatch(self: *ViewerWindow, delta: isize) void {
     self.selectSearchMatch(next);
 }
 
-fn executeAction(self: *ViewerWindow, action: keymap.Action) void {
+fn executeAction(self: *Window, action: keymap.Action) void {
     const vw = self.layout.viewport_width;
     const vh = self.layout.viewport_height;
 
@@ -1186,14 +1186,14 @@ fn executeAction(self: *ViewerWindow, action: keymap.Action) void {
     }
 }
 
-fn printDocument(self: *ViewerWindow) void {
+fn printDocument(self: *Window) void {
     const doc = self.doc orelse return;
     const n = doc.pageCount();
     if (n == 0) return;
-    print.printDocument(cast(*c.GtkWindow, self.window), n, ViewerWindow, self, renderPageForPrint);
+    print.printDocument(cast(*c.GtkWindow, self.window), n, Window, self, renderPageForPrint);
 }
 
-fn renderPageForPrint(self: *ViewerWindow, page_index: usize, dpi: f32) ?RenderedPixmap {
+fn renderPageForPrint(self: *Window, page_index: usize, dpi: f32) ?RenderedPixmap {
     const doc = self.doc orelse return null;
     return doc.renderPageForPrint(page_index, dpi / 72.0, self.layout.rotation_deg);
 }
@@ -1202,7 +1202,7 @@ fn renderPageForPrint(self: *ViewerWindow, page_index: usize, dpi: f32) ?Rendere
 
 /// Screen rectangle for unrotated page rect `r` on page `page` drawn with its top-left at
 /// `(origin_x, origin_y)`; each side is at least `min_size_pt` points.
-fn pageRectToScreen(self: *const ViewerWindow, page: usize, origin_x: f32, origin_y: f32, r: SelectionRect, min_size_pt: f32) Layout.ViewRect {
+fn pageRectToScreen(self: *const Window, page: usize, origin_x: f32, origin_y: f32, r: SelectionRect, min_size_pt: f32) Layout.ViewRect {
     const v = self.layout.pageRectToView(page, r);
     const scale = self.layout.zoom * Layout.PT_TO_CSS_PX;
     return .{
@@ -1214,7 +1214,7 @@ fn pageRectToScreen(self: *const ViewerWindow, page: usize, origin_x: f32, origi
 }
 
 fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int, height: c_int) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     const w: f32 = @floatFromInt(width);
     const h: f32 = @floatFromInt(height);
 
@@ -1317,7 +1317,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
 }
 
 /// Widget rectangle of page rect `r` on page `page`, each side at least `min_size_pt`
-pub fn screenRect(self: *ViewerWindow, page: usize, r: SelectionRect, min_size_pt: f32) ?Layout.ViewRect {
+pub fn screenRect(self: *Window, page: usize, r: SelectionRect, min_size_pt: f32) ?Layout.ViewRect {
     if (page >= self.layout.pageCount()) return null;
     const pr = self.layout.page_rects[page];
     const scroll = self.scrollPos();
@@ -1325,7 +1325,7 @@ pub fn screenRect(self: *ViewerWindow, page: usize, r: SelectionRect, min_size_p
 }
 
 fn onCanvasResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     if (width < 1 or height < 1) return;
     const vw: f64 = @floatFromInt(width);
     const vh: f64 = @floatFromInt(height);
@@ -1349,20 +1349,20 @@ fn onCanvasResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
 }
 
 fn onCanvasScroll(userdata: ?*anyopaque, _: f64, scroll_y: f64) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     self.updatePageIndicator(scroll_y);
     self.scheduleVisibleRenders();
 }
 
 fn onCanvasScaleChanged(userdata: ?*anyopaque, scale: f64) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     if (@abs(self.surface_scale - scale) < 1e-4) return;
     self.surface_scale = scale;
     self.restartRenders();
 }
 
 fn onRenderCompletedIdle(userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     const r = self.renderer orelse return;
 
     self.completed_scratch.clearRetainingCapacity();
@@ -1405,13 +1405,13 @@ fn onRenderCompletedIdle(userdata: ?*anyopaque) callconv(.c) void {
 fn actionSignal(comptime action: keymap.Action) *const fn (*anyopaque, ?*anyopaque) callconv(.c) void {
     return &struct {
         fn cb(_: *anyopaque, userdata: ?*anyopaque) callconv(.c) void {
-            cast(*ViewerWindow, userdata orelse return).executeAction(action);
+            cast(*Window, userdata orelse return).executeAction(action);
         }
     }.cb;
 }
 
 fn onSplitViewShowSidebarNotify(sv: *c.AdwOverlaySplitView, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     const shown = c.adw_overlay_split_view_get_show_sidebar(sv) != 0;
     self.sidebar.setVisible(shown);
 }
@@ -1423,7 +1423,7 @@ fn popupMenuWhenShown(widget: [*c]c.GtkWidget, _: ?*c.GdkFrameClock, _: ?*anyopa
 }
 
 fn onZoomCycleClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     switch (self.layout.zoom_mode) {
         .fit_width => self.executeAction(.zoom_fit_page),
         .fit_page => self.executeAction(.zoom_reset),
@@ -1431,12 +1431,12 @@ fn onZoomCycleClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void 
     }
 }
 
-fn onMenuAction(self: *ViewerWindow, name: []const u8) void {
+fn onMenuAction(self: *Window, name: []const u8) void {
     if (menu_action_map.get(name)) |act| self.executeAction(act);
 }
 
 fn onAnnotToggleChanged(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     if (self.updating_annot_toggle) return;
     const active = c.gtk_toggle_button_get_active(btn) != 0;
     if (active and self.doc == null) {
@@ -1459,7 +1459,7 @@ const FLOATING_HIDE_MS = 1000;
 /// How close the pointer must come to the floating controls to show them
 const FLOATING_REACH = 80.0;
 
-fn showFloating(self: *ViewerWindow) void {
+fn showFloating(self: *Window) void {
     if (self.floating_hide_timer != 0) _ = c.g_source_remove(self.floating_hide_timer);
     self.floating_hide_timer = 0;
     if (self.floating_shown) return;
@@ -1468,20 +1468,20 @@ fn showFloating(self: *ViewerWindow) void {
     c.gtk_widget_set_can_target(self.floating, 1);
 }
 
-fn hideFloatingLater(self: *ViewerWindow, delay_ms: c.guint) void {
+fn hideFloatingLater(self: *Window, delay_ms: c.guint) void {
     if (self.floating_hide_timer != 0) _ = c.g_source_remove(self.floating_hide_timer);
     self.floating_hide_timer = c.g_timeout_add(delay_ms, &onFloatingHideTimeout, self);
 }
 
 /// The controls stay while they're in use: annotating, or keyboard focus among them
-fn floatingInUse(self: *ViewerWindow) bool {
+fn floatingInUse(self: *Window) bool {
     if (c.gtk_toggle_button_get_active(self.annot_toggle_btn) != 0) return true;
     const focused = c.gtk_root_get_focus(cast(*c.GtkRoot, self.window)) orelse return false;
     return c.gtk_widget_is_ancestor(focused, self.floating) != 0;
 }
 
 fn onFloatingHideTimeout(userdata: ?*anyopaque) callconv(.c) c.gboolean {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return c.G_SOURCE_REMOVE);
+    const self: *Window = cast(*Window, userdata orelse return c.G_SOURCE_REMOVE);
     self.floating_hide_timer = 0;
     if (self.floating_shown and !self.floatingInUse()) {
         self.floating_shown = false;
@@ -1493,7 +1493,7 @@ fn onFloatingHideTimeout(userdata: ?*anyopaque) callconv(.c) c.gboolean {
 }
 
 fn onOverlayMotion(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     const overlay = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, ctrl));
     var bounds: c.graphene_rect_t = undefined;
     if (c.gtk_widget_compute_bounds(self.floating, overlay, &bounds) == 0) return;
@@ -1509,12 +1509,12 @@ fn onOverlayMotion(ctrl: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: 
 }
 
 fn onOverlayLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     if (self.floating_shown) self.hideFloatingLater(FLOATING_HIDE_MS);
 }
 
 fn onAnnotBarEvent(userdata: ?*anyopaque, event: AnnotBarEvent) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     switch (event) {
         .tool => |tool| self.annots.setTool(tool),
         .color => |rgb| self.annots.setColor(rgb),
@@ -1527,35 +1527,35 @@ fn onAnnotBarEvent(userdata: ?*anyopaque, event: AnnotBarEvent) void {
 }
 
 fn onSearchToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     const active = c.gtk_toggle_button_get_active(btn) != 0;
     if (active == self.in_search) return;
     if (active) self.enterSearch() else self.leaveSearch(true);
 }
 
 fn onSearchResultChosen(userdata: ?*anyopaque, index: usize) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     self.selectSearchMatch(index);
 }
 
 fn onSearchChanged(entry: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     const txt_ptr = c.gtk_editable_get_text(cast(*c.GtkEditable, entry));
     self.performSearch(std.mem.span(txt_ptr));
 }
 
 fn onSearchOptionsChanged(userdata: ?*anyopaque) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     self.performSearch(std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry))));
 }
 
 fn onSearchStop(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     self.leaveSearch(true);
 }
 
 fn onPageEntryActivate(entry: *c.GtkEntry, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     const txt = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, entry))), " \t");
     // A printed label first, as in Papers: "1" is the page labelled 1, after the front matter
     if (self.has_page_labels) {
@@ -1582,7 +1582,7 @@ fn onKeyPressed(
     state: c.GdkModifierType,
     userdata: ?*anyopaque,
 ) callconv(.c) c.gboolean {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return 0);
+    const self: *Window = cast(*Window, userdata orelse return 0);
 
     // If a text entry, text view, or spin button is focused, let text input pass through
     if (c.gtk_window_get_focus(cast(*c.GtkWindow, self.window))) |focused| {
@@ -1635,7 +1635,7 @@ fn onKeyPressed(
 }
 
 fn onSidebarJump(userdata: ?*anyopaque, page_index: usize, y_pt: f32) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     self.jumpToLocation(page_index, y_pt, true);
     _ = c.gtk_widget_grab_focus(self.canvas);
 }
@@ -1651,7 +1651,7 @@ fn onSidebarAnnotContext(
     x: f64,
     y: f64,
 ) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     self.context_annot = .{ .page_index = page_index, .obj_num = obj_num };
     self.pointer_x = self.layout.viewport_width * 0.5;
     self.pointer_y = 140.0;
@@ -1660,7 +1660,7 @@ fn onSidebarAnnotContext(
 }
 
 fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     self.pointer_x = x;
     self.pointer_y = y;
 
@@ -1680,7 +1680,7 @@ fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*a
 }
 
 fn onCanvasClick(gesture: *c.GtkGestureClick, n_press: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     const button = c.gtk_gesture_single_get_current_button(cast(*c.GtkGestureSingle, gesture));
     if (button == 8) {
         self.executeAction(.history_back);
@@ -1706,7 +1706,7 @@ fn onCanvasClick(gesture: *c.GtkGestureClick, n_press: c_int, x: f64, y: f64, us
 
 /// The context menu for what is under (x, y): a link, an annotation, an image, the
 /// selected text
-fn showContextMenu(self: *ViewerWindow, x: f64, y: f64) void {
+fn showContextMenu(self: *Window, x: f64, y: f64) void {
     if (self.context_link_uri) |old| {
         self.allocator.free(old);
         self.context_link_uri = null;
@@ -1743,7 +1743,7 @@ fn onCtrlScroll(
     dy: f64,
     userdata: ?*anyopaque,
 ) callconv(.c) c.gboolean {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return 0);
+    const self: *Window = cast(*Window, userdata orelse return 0);
     const mods = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, ctrl));
     if ((mods & keymap.Mod.CONTROL) == 0) return 0;
 
@@ -1754,7 +1754,7 @@ fn onCtrlScroll(
 }
 
 fn onFlipScroll(ctrl: *c.GtkEventControllerScroll, _: f64, dy: f64, userdata: ?*anyopaque) callconv(.c) c.gboolean {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return 0);
+    const self: *Window = cast(*Window, userdata orelse return 0);
     const dir = self.edgeDirection(dy) orelse {
         self.flip_accum = 0.0;
         return 0;
@@ -1772,18 +1772,18 @@ fn onFlipScroll(ctrl: *c.GtkEventControllerScroll, _: f64, dy: f64, userdata: ?*
 }
 
 fn onFlipScrollEnd(_: *c.GtkEventControllerScroll, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     self.flip_accum = 0.0;
     self.flip_blocked = false;
 }
 
 fn onPinchBegin(_: *c.GtkGestureZoom, _: ?*c.GdkEventSequence, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     self.pinch_start_zoom = self.layout.zoom;
 }
 
 fn onPinchScaleChanged(gesture: *c.GtkGestureZoom, scale: f64, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     var cx: f64 = self.layout.viewport_width * 0.5;
     var cy: f64 = self.layout.viewport_height * 0.5;
     _ = c.gtk_gesture_get_bounding_box_center(cast(*c.GtkGesture, gesture), &cx, &cy);
@@ -1791,14 +1791,14 @@ fn onPinchScaleChanged(gesture: *c.GtkGestureZoom, scale: f64, userdata: ?*anyop
 }
 
 fn onDragBegin(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     const pos = Canvas.getScroll(self.canvas);
     self.drag_start_scroll_x = pos.x;
     self.drag_start_scroll_y = pos.y;
 }
 
 fn onSelectDragBegin(_: *c.GtkGestureDrag, start_x: f64, start_y: f64, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     self.selection.dragging = false;
     self.press_x = start_x;
     self.press_y = start_y;
@@ -1814,7 +1814,7 @@ fn onSelectDragBegin(_: *c.GtkGestureDrag, start_x: f64, start_y: f64, userdata:
     self.selection.begin(at.page_index, .{ .x = at.x_pt, .y = at.y_pt });
 }
 
-pub fn docToClampedPagePt(self: *const ViewerWindow, page: usize, doc_x: f64, doc_y: f64) PointPt {
+pub fn docToClampedPagePt(self: *const Window, page: usize, doc_x: f64, doc_y: f64) PointPt {
     const rect = self.layout.page_rects[page];
     const inv_scale = 1.0 / (self.layout.zoom * Layout.PT_TO_CSS_PX);
     const vx: f32 = @floatCast(std.math.clamp(doc_x - rect.x, 0.0, rect.width) * inv_scale);
@@ -1823,7 +1823,7 @@ pub fn docToClampedPagePt(self: *const ViewerWindow, page: usize, doc_x: f64, do
 }
 
 fn onSelectDragUpdate(gesture: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     const mods = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
     if (self.annots.dragUpdate(self.press_x, self.press_y, offset_x, offset_y, (mods & keymap.Mod.SHIFT) != 0)) return;
     const doc = self.doc orelse return;
@@ -1836,7 +1836,7 @@ fn onSelectDragUpdate(gesture: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, 
 }
 
 fn onSelectDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     if (self.annots.dragEnd()) return;
     // The Highlight tool highlights the text dragged across at once
     if (self.annots.tool == .highlight and self.selection.dragging and !self.selection.isEmpty()) {
@@ -1852,7 +1852,7 @@ fn onSelectDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) 
 }
 
 fn onDragUpdate(_: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     Canvas.setScroll(
         self.canvas,
         self.drag_start_scroll_x - offset_x,
@@ -1861,7 +1861,7 @@ fn onDragUpdate(_: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*
 }
 
 fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+    const self: *Window = cast(*Window, userdata orelse return);
     if (self.zoom_label_idle != 0) _ = c.g_source_remove(self.zoom_label_idle);
     self.zoom_label_idle = 0;
     if (self.floating_hide_timer != 0) _ = c.g_source_remove(self.floating_hide_timer);

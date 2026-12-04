@@ -7,7 +7,7 @@ const c = @import("c");
 const Document = @import("Document.zig");
 const ExtractedImage = Document.ExtractedImage;
 const Layout = @import("layout.zig");
-const ViewerWindow = @import("ViewerWindow.zig");
+const Window = @import("Window.zig");
 const dialogs = @import("dialogs.zig");
 const settings = @import("settings.zig");
 const ui = @import("gtk_util.zig");
@@ -21,7 +21,7 @@ context: ?Layout.HitResult = null,
 /// Extracted for Save Image As, until saved or dropped
 pending: ?ExtractedImage = null,
 
-fn window(self: *ImageActions) *ViewerWindow {
+fn window(self: *ImageActions) *Window {
     return @fieldParentPtr("images", self);
 }
 
@@ -101,7 +101,7 @@ fn dropPending(self: *ImageActions) void {
 /// Text and annotations under the pointer keep their own drags (a scanned page's text
 /// layer covers its image).
 pub fn onDragPrepare(source: *c.GtkDragSource, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) ?*c.GdkContentProvider {
-    const w: *ViewerWindow = cast(*ViewerWindow, userdata orelse return null);
+    const w: *Window = cast(*Window, userdata orelse return null);
     if (w.annots.tool != .select or w.textAtViewport(x, y)) return null;
     if (w.annots.annotAtViewport(x, y, false) != null) return null;
     const hit = w.imageAtViewport(x, y) orelse return null;

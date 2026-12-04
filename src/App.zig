@@ -3,7 +3,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const c = @import("c");
 const ui = @import("gtk_util.zig");
-const ViewerWindow = @import("ViewerWindow.zig");
+const Window = @import("Window.zig");
 const settings = @import("settings.zig");
 const App = @This();
 
@@ -75,7 +75,7 @@ fn loadStyle() void {
 fn onActivate(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
     const self: *App = ui.cast(*App, userdata orelse return);
     self.ensureIcons();
-    _ = ViewerWindow.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
+    _ = Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
         std.log.err("Failed to create viewer window: {}", .{err});
     };
 }
@@ -91,7 +91,7 @@ fn onOpen(
     self.ensureIcons();
     const count: usize = if (n_files > 0) @intCast(n_files) else 0;
     for (0..count) |i| {
-        const win = ViewerWindow.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
+        const win = Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
             std.log.err("Failed to create viewer window: {}", .{err});
             continue;
         };

@@ -15,7 +15,7 @@ const Matrix = Document.Matrix;
 const SelectionRect = Document.SelectionRect;
 const Layout = @import("layout.zig");
 const PointPt = Layout.PointPt;
-const ViewerWindow = @import("ViewerWindow.zig");
+const Window = @import("Window.zig");
 const InkSession = @import("InkSession.zig");
 const InlineTextEditor = @import("InlineTextEditor.zig");
 const AnnotBar = @import("AnnotBar.zig");
@@ -145,7 +145,7 @@ selected: ?AnnotRef = null,
 /// The latest edit of the selected annotation, which a like one soon after joins
 last_edit: ?struct { kind: EditKind, annot: AnnotRef, undo: Document.UndoState, time_us: i64 } = null,
 
-fn window(self: *AnnotEditor) *ViewerWindow {
+fn window(self: *AnnotEditor) *Window {
     return @fieldParentPtr("annots", self);
 }
 
