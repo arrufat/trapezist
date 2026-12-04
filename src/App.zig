@@ -65,6 +65,12 @@ fn loadStyle() void {
         \\.tpz-properties row.entry .edit-icon { opacity: 0; -gtk-icon-size: 1px; min-width: 0; margin: 0; padding: 0; }
         \\.tpz-properties preferencespage > scrolledwindow > viewport > clamp > box { margin: 24px; }
         \\window.tpz-ssd { border-radius: 0; box-shadow: none; outline: none; }
+        \\.tpz-field-editor { background-color: white; color: black; outline: 2px solid @accent_color; outline-offset: 0; }
+        \\.tpz-field-editor.tpz-dark-page { background-color: rgb(30, 30, 34); color: rgb(222, 222, 222); }
+        \\.tpz-field-editor.tpz-field-toggle { background: none; }
+        \\.tpz-field-editor > text { background: none; color: inherit; padding: 0 2px; }
+        \\.tpz-field-editor > menubutton > button { min-width: 0; min-height: 0; padding: 0 2px; margin: 0; border-radius: 0; background: none; box-shadow: none; color: inherit; opacity: 0.55; -gtk-icon-size: 14px; }
+        \\.tpz-field-editor > menubutton > button:hover { opacity: 1; }
     );
     c.gtk_style_context_add_provider_for_display(display, ui.cast(*c.GtkStyleProvider, css), c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     c.g_object_unref(css);

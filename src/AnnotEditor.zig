@@ -20,6 +20,7 @@ const Window = @import("Window.zig");
 pub const Bar = @import("AnnotEditor/Bar.zig");
 const Ink = @import("AnnotEditor/Ink.zig");
 const InlineText = @import("AnnotEditor/InlineText.zig");
+const FieldEditor = @import("AnnotEditor/FieldEditor.zig");
 const Canvas = @import("Canvas.zig");
 const dark = @import("dark.zig");
 const dialogs = @import("dialogs.zig");
@@ -138,8 +139,8 @@ ink_color: [3]f32 = .{ 0.10, 0.17, 0.36 },
 freetext_font_name: [16]u8 = fontNameBuf(0),
 freetext_font_size: f32 = 12.0,
 ink_stroke_width: f32 = 2.0,
-/// Form text field whose popover editor is open
-pending_field_edit: ?AnnotRef = null,
+/// Form field being filled in on the page
+field_editor: FieldEditor = .{},
 /// Text being typed directly on the page with the Text tool
 inline_text: InlineText = .{},
 /// Proximity-grouped multi-stroke drawing
@@ -173,7 +174,7 @@ pub fn deinit(self: *AnnotEditor, allocator: Allocator) void {
 
 /// Drop everything in progress, as the document closes
 pub fn reset(self: *AnnotEditor, update_ui: bool) void {
-    self.pending_field_edit = null;
+    self.field_editor.cancel(self.window().allocator, update_ui);
     self.inline_text.cancel(update_ui);
     self.ink.clear();
     self.dropTransform();
@@ -215,6 +216,7 @@ pub fn setTool(self: *AnnotEditor, tool: Tool) void {
 
 /// Add any text being typed, and the drawing in progress
 pub fn finishPending(self: *AnnotEditor) void {
+    self.finishField();
     self.finishInlineText();
     _ = self.commitInk();
 }
@@ -846,6 +848,9 @@ pub fn drawRedactArea(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: u
 /// tool clicking text edits it, while a click elsewhere finishes typing.
 pub fn preClick(self: *AnnotEditor, button: c.guint, x: f64, y: f64) bool {
     if (self.inline_text.contains(x, y)) return true;
+    // A click away from the field being filled in keeps its text, and goes on
+    if (self.field_editor.contains(x, y)) return true;
+    self.finishField();
     if (button == 1) {
         if (self.handleAt(x, y) != null) return true;
         if (self.xform) |t| if (t.dragging() and t.kind != .move) return true;
@@ -927,7 +932,7 @@ pub fn click(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) bool {
                     return true;
                 },
                 .text => {
-                    self.beginFieldEdit(ref, x, y, if (hit.annot.contents) |s| s.ptr else "");
+                    self.beginFieldEdit(ref.page_index, hit.annot);
                     return true;
                 },
                 else => {},
@@ -1395,6 +1400,7 @@ fn beginInlineText(self: *AnnotEditor, target: InlineText.Target, initial_text: 
         doc.setHiddenAnnot(.{ .page_index = target.page_index, .obj_num = target.obj_num });
         w.invalidateAndRerenderPage(target.page_index);
     }
+    self.finishField();
     // Show the text in the colour the page will draw it in
     var rgb = target.color;
     if (w.dark_mode) rgb = dark.color(target.color);
@@ -1560,22 +1566,129 @@ fn beginFreeTextEdit(self: *AnnotEditor, page_index: usize, a: PageAnnot) void {
 
 // ---------------- Form fields ----------------
 
-fn beginFieldEdit(self: *AnnotEditor, field: AnnotRef, vx: f64, vy: f64, initial_text: [*:0]const u8) void {
-    self.pending_field_edit = field;
-    dialogs.showTextPopover(self.window().canvas, vx, vy, "Edit Form Field", initial_text, AnnotEditor, self, onFieldEditApply);
+// ---------------- Form fields ----------------
+
+/// Whether a click or the keyboard fills in, ticks or picks form field `a`
+fn isFillable(a: PageAnnot) bool {
+    if (a.annot_type != .widget or a.is_readonly) return false;
+    return switch (a.widget_type) {
+        .text, .checkbox, .radiobutton => true,
+        else => false,
+    };
 }
 
-fn onFieldEditApply(self: *AnnotEditor, text: [:0]const u8) void {
+/// Fill in text field, or focus checkbox or radio button, `field` of page `page_index`
+fn beginFieldEdit(self: *AnnotEditor, page_index: usize, field: PageAnnot) void {
     const w = self.window();
-    const field = self.pending_field_edit orelse return;
-    self.pending_field_edit = null;
+    // Its text lives in the page's annotation cache, which finishing may invalidate
+    const text = w.allocator.dupe(u8, if (field.contents) |s| s else "") catch return;
+    defer w.allocator.free(text);
+    self.finishPending();
+    self.selected = null;
+    const kind: FieldEditor.Kind = if (field.widget_type == .text) .text else .toggle;
+    self.field_editor.begin(w.allocator, w.canvas, .{
+        .page_index = page_index,
+        .obj_num = field.obj_num,
+        .kind = kind,
+    }, text, w.dark_mode, &onPlaceField, &onFieldAction, self);
+    Canvas.queueDraw(w.canvas);
+}
+
+/// The form field `obj_num` of page `page_index`, as listed now
+fn fieldAnnot(self: *AnnotEditor, page_index: usize, obj_num: i32) ?PageAnnot {
+    const doc = self.window().doc orelse return null;
+    for (doc.getPageAnnots(page_index)) |a| if (a.obj_num == obj_num) return a;
+    return null;
+}
+
+fn onPlaceField(userdata: ?*anyopaque, _: *c.GtkWidget) void {
+    const self: *AnnotEditor = cast(*AnnotEditor, userdata orelse return);
+    const f = self.field_editor.field;
+    const annot = self.fieldAnnot(f.page_index, f.obj_num) orelse return self.field_editor.hide();
+    const r = self.window().screenRect(f.page_index, annot.rect, 0.0) orelse return self.field_editor.hide();
+    self.field_editor.allocate(r);
+}
+
+fn onFieldAction(userdata: ?*anyopaque, action: FieldEditor.Action) void {
+    const self: *AnnotEditor = cast(*AnnotEditor, userdata orelse return);
+    const w = self.window();
+    const f = self.field_editor.field;
+    switch (action) {
+        .next, .previous => {
+            self.finishField();
+            const next = self.adjacentField(f.page_index, f.obj_num, action == .next) orelse return;
+            self.revealField(next.page_index, next.annot);
+            self.beginFieldEdit(next.page_index, next.annot);
+        },
+        .done => self.finishField(),
+        .cancel => self.field_editor.cancel(w.allocator, true),
+        .toggle => {
+            const doc = w.doc orelse return;
+            var err_buf: [256]u8 = @splat(0);
+            doc.toggleWidget(f.page_index, f.obj_num, &err_buf) catch {
+                return w.showErrorToast(&err_buf, "Failed to toggle form field");
+            };
+            self.edited(f.page_index);
+        },
+    }
+}
+
+/// The fillable form field after (or before) field `obj_num` of page `page_index`, in
+/// page order and then the order each page lists them in, which is their tab order;
+/// from the last field, the first
+fn adjacentField(self: *AnnotEditor, page_index: usize, obj_num: i32, forward: bool) ?struct { page_index: usize, annot: PageAnnot } {
+    const doc = self.window().doc orelse return null;
+    const count = doc.pageCount();
+    if (count == 0) return null;
+    var page = page_index;
+    // The current field's place on its page, then each page in turn, all the way round
+    var start: ?usize = blk: {
+        for (doc.getPageAnnots(page), 0..) |a, i| if (a.obj_num == obj_num) break :blk i;
+        break :blk null;
+    };
+    for (0..count + 1) |_| {
+        const annots = doc.getPageAnnots(page);
+        if (forward) {
+            const from = if (start) |i| i + 1 else 0;
+            for (annots[@min(from, annots.len)..]) |a| if (isFillable(a)) return .{ .page_index = page, .annot = a };
+            page = (page + 1) % count;
+        } else {
+            const to = start orelse annots.len;
+            var i = @min(to, annots.len);
+            while (i > 0) {
+                i -= 1;
+                if (isFillable(annots[i])) return .{ .page_index = page, .annot = annots[i] };
+            }
+            page = (page + count - 1) % count;
+        }
+        start = null;
+    }
+    return null;
+}
+
+/// Scroll field `annot` of page `page_index` into view, unless it is in it
+fn revealField(self: *AnnotEditor, page_index: usize, annot: PageAnnot) void {
+    const w = self.window();
+    if (w.screenRect(page_index, annot.rect, 0.0)) |r| {
+        const vp = Canvas.getViewport(w.canvas);
+        if (r.y >= 0 and r.y + r.h <= @as(f32, @floatFromInt(vp.h)) and r.x >= 0 and r.x + r.w <= @as(f32, @floatFromInt(vp.w))) return;
+    }
+    // Some room above it, for what labels it
+    w.showPageAt(page_index, @max(0.0, annot.rect.y0 - 48.0));
+}
+
+/// Keep the text typed in the field being filled in, if any
+pub fn finishField(self: *AnnotEditor) void {
+    const w = self.window();
+    const done = self.field_editor.finish(w.allocator) orelse return;
+    defer w.allocator.free(done.text);
+    if (!done.modified) return;
     const doc = w.doc orelse return;
     var err_buf: [256]u8 = @splat(0);
-    doc.setTextWidgetValue(field.page_index, field.obj_num, text, &err_buf) catch {
-        w.showErrorToast(&err_buf, "Failed to update form field");
-        return;
+    doc.setTextWidgetValue(done.field.page_index, done.field.obj_num, done.text, &err_buf) catch {
+        return w.showErrorToast(&err_buf, "Failed to update form field");
     };
-    self.edited(field.page_index);
+    self.edited(done.field.page_index);
 }
 
 test {
