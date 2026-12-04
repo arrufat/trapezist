@@ -239,7 +239,8 @@ pub fn open(self: *PageGrid, current: usize) void {
 pub fn close(self: *PageGrid) void {
     self.shown = false;
     self.reveal_pending = false;
-    self.endDrag();
+    // The canvas may already be gone (window teardown), and a hidden grid needs no redraw
+    self.dropDrag();
     self.cache.clear();
     self.layout.clear();
     self.selected.resize(self.allocator, 0, false) catch {};
@@ -795,10 +796,15 @@ fn updateBand(self: *PageGrid) void {
 }
 
 fn endDrag(self: *PageGrid) void {
+    self.dropDrag();
+    Canvas.queueDraw(self.canvas);
+}
+
+/// Forget the drag without redrawing, which `close` can't do when the window is going
+fn dropDrag(self: *PageGrid) void {
     self.drag_mode = .none;
     self.drag_page = null;
     self.stopAutoscroll();
-    Canvas.queueDraw(self.canvas);
 }
 
 /// Scroll while the pointer is near the top or bottom edge
