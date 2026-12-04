@@ -145,6 +145,8 @@ pointer_y: f64 = 0.0,
 pinch_start_zoom: f64 = 1.0,
 drag_start_scroll_x: f64 = 0.0,
 drag_start_scroll_y: f64 = 0.0,
+/// The page is being moved with the middle button
+panning: bool = false,
 
 pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const self = try allocator.create(Window);
@@ -398,6 +400,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, drag_gesture), 2); // Middle button
     connect(drag_gesture, "drag-begin", &onDragBegin, self);
     connect(drag_gesture, "drag-update", &onDragUpdate, self);
+    connect(drag_gesture, "drag-end", &onDragEnd, self);
     c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, drag_gesture));
 
     // Drag-and-drop documents onto window
@@ -1093,7 +1096,7 @@ fn invalidateAndRerenderAll(self: *Window) void {
 }
 
 pub fn updateCanvasCursor(self: *Window) void {
-    const cursor_name: ?[*:0]const u8 = if (self.annotator.hover_handle) |h| switch (h) {
+    const cursor_name: ?[*:0]const u8 = if (self.panning) "grabbing" else if (self.annotator.hover_handle) |h| switch (h) {
         .corner => |i| if (i % 2 == 0) "nwse-resize" else "nesw-resize",
         .edge => |i| if (i % 2 == 0) "ns-resize" else "ew-resize",
         .rotate => "tpz-rotate",
@@ -2016,6 +2019,15 @@ fn onDragBegin(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) call
     const pos = Canvas.getScroll(self.canvas);
     self.drag_start_scroll_x = pos.x;
     self.drag_start_scroll_y = pos.y;
+    // The page held while it moves
+    self.panning = true;
+    self.updateCanvasCursor();
+}
+
+fn onDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Window = cast(*Window, userdata orelse return);
+    self.panning = false;
+    self.updateCanvasCursor();
 }
 
 /// The page's own drags claim the press, which keeps the image drag source from taking it
