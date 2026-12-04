@@ -27,6 +27,7 @@ const ui = @import("ui.zig");
 const draw = @import("draw.zig");
 const Canvas = @import("Canvas.zig");
 const dialogs = @import("dialogs.zig");
+const crop = @import("crop.zig");
 const properties = @import("properties.zig");
 const settings = @import("settings.zig");
 const signatures = @import("signatures.zig");
@@ -108,6 +109,8 @@ context_annot: ?Document.AnnotRef = null,
 context_point: ?struct { page: usize, at: PointPt } = null,
 /// The page whose thumbnail the sidebar's menu was opened on
 context_page: usize = 0,
+/// The page Crop Margins was asked about
+crop_page: usize = 0,
 /// The open Properties dialog, closed with the document it shows (a weak pointer)
 properties_dialog: ?*c.GtkWindow = null,
 completed_scratch: std.ArrayList(CompletedRender) = .empty,
@@ -424,7 +427,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     menus.enableAnnotating(self.window, pdf);
     menus.showBookFont(self.doc_menu_btn, new_doc.isReflowable());
     menus.setToggle(self.window, "organize-pages", false, pdf);
-    for ([_][*:0]const u8{ "compress", "flatten", "repair", "protect" }) |name| ui.setActionEnabled(cast(*c.GActionMap, self.window), name, pdf);
+    for ([_][*:0]const u8{ "compress", "flatten", "repair", "protect", "crop-pages", "page-crop" }) |name| ui.setActionEnabled(cast(*c.GActionMap, self.window), name, pdf);
     ui.setActionEnabled(cast(*c.GActionMap, self.window), "remove-password", pdf and new_doc.isEncrypted());
     self.showPageTotal(new_doc.pageCount());
 
@@ -1104,7 +1107,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .zoom_reset, .zoom_fit_width, .zoom_fit_page => return self.page_grid.zoom(null),
         .rotate_cw => return self.page_grid.rotateSelection(90),
         .rotate_ccw => return self.page_grid.rotateSelection(-90),
-        .open_file, .organize_pages, .organize_at, .page_rotate_cw, .page_rotate_ccw, .page_delete, .page_extract, .page_insert_file, .save_file, .save_file_as, .compress_document, .flatten_document, .export_document, .repair_document, .protect_document, .unprotect_document, .print_document, .undo, .redo => {},
+        .open_file, .organize_pages, .organize_at, .page_rotate_cw, .page_rotate_ccw, .page_delete, .page_extract, .page_insert_file, .page_crop, .save_file, .save_file_as, .compress_document, .flatten_document, .export_document, .repair_document, .protect_document, .unprotect_document, .print_document, .undo, .redo => {},
         .toggle_fullscreen, .toggle_chrome, .toggle_sidebar, .toggle_dark_mode, .focus_page_entry => {},
         .quit, .show_shortcuts, .show_properties, .show_preferences, .open_main_menu, .about => {},
         else => return,
@@ -1119,6 +1122,8 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .page_delete => self.deleteContextPage(),
         .page_extract => if (self.doc != null) self.page_grid.chooseExtractDest(&.{self.context_page}),
         .page_insert_file => if (self.doc != null) self.page_grid.chooseFileToInsert(self.context_page + 1),
+        .page_crop => self.showCrop(self.context_page),
+        .crop_pages => self.showCrop(self.currentPage()),
         .organize_at => if (self.organizing()) self.page_grid.showPage(self.context_page) else self.enterOrganize(self.context_page),
         .scroll_down => self.scrollVertically(SCROLL_STEP_PX),
         .scroll_up => self.scrollVertically(-SCROLL_STEP_PX),
@@ -1741,6 +1746,27 @@ fn onSidebarPageContext(userdata: ?*anyopaque, page_index: usize, canvas: *c.Gtk
     if (!doc.isPdf()) return;
     self.context_page = page_index;
     menus.showThumbContextMenu(self.window, canvas, x, y, doc.pageCount() > 1);
+}
+
+/// Crop Margins, about page `page`
+fn showCrop(self: *Window, page: usize) void {
+    const doc = self.doc orelse return;
+    if (!doc.isPdf() or page >= doc.pageCount()) return;
+    self.annotator.finishPending();
+    self.crop_page = page;
+    crop.show(self.allocator, cast(*c.GtkWidget, self.window), page, doc.pageCount(), Window, self, onCropChosen);
+}
+
+fn onCropChosen(self: *Window, opts: crop.Options) void {
+    const doc = self.doc orelse return;
+    var one = [_]usize{self.crop_page};
+    const pages: []const usize = if (opts.every_page) blk: {
+        const all = self.allocator.alloc(usize, doc.pageCount()) catch return;
+        for (all, 0..) |*p, i| p.* = i;
+        break :blk all;
+    } else &one;
+    defer if (opts.every_page) self.allocator.free(pages);
+    doc.cropPages(pages, opts.crop) catch return self.showDocError("Couldn't crop the pages");
 }
 
 fn rotateContextPage(self: *Window, degrees: i32) void {

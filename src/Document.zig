@@ -1724,6 +1724,24 @@ pub fn rotatePages(self: *Document, pages: []const usize, degrees: i32) !void {
     try self.pagesChanged(self.identityPageMap(self.pageCount()), pages);
 }
 
+/// How `cropPages` crops
+pub const Crop = struct {
+    /// Points kept around what is drawn
+    margin: f32 = 14,
+    /// One box for all the pages, so they keep one size
+    same_size: bool = false,
+    /// The crop taken away, showing the whole page
+    full: bool = false,
+};
+
+/// Crop `pages` to what is drawn on them, as one undo step; a blank page is left as is
+pub fn cropPages(self: *Document, pages: []const usize, crop: Crop) !void {
+    const idx = try self.pageIndices(pages);
+    defer self.allocator.free(idx);
+    if (mc.tpz_doc_crop_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), crop.margin, @intFromBool(crop.same_size), @intFromBool(crop.full), self.errBuf(), self.last_error.len) != 0) return error.PagesFailed;
+    try self.pagesChanged(self.identityPageMap(self.pageCount()), pages);
+}
+
 /// Insert a blank page of `size` before page `at` (the page count: at the end), as one
 /// undo step
 pub fn insertBlankPage(self: *Document, at: usize, size: geometry.PageSizePt) !void {
@@ -4449,6 +4467,58 @@ test "exporting writes each page as an image, and the text as text" {
     const docx = try std.Io.Dir.cwd().readFileAlloc(io, docx_path, alloc, .limited(1 << 20));
     defer alloc.free(docx);
     try std.testing.expect(std.mem.startsWith(u8, docx, "PK"));
+}
+
+test "cropping trims the pages to what is drawn on them, and undoing brings them back" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_crop_test.pdf";
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const small = "0 g 100 100 100 100 re f";
+    const wide = "0 g 50 300 400 50 re f";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [ 3 0 R 5 0 R 7 0 R ] /Count 3 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ small.len, small }),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ wide.len, wide }),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+    });
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const near = struct {
+        fn f(want: f64, got: f64) !void {
+            try std.testing.expectApproxEqAbs(want, got, 3);
+        }
+    }.f;
+
+    try doc.cropPages(&.{ 0, 1, 2 }, .{ .margin = 10 });
+    try near(120, doc.page_sizes[0].width);
+    try near(120, doc.page_sizes[0].height);
+    try near(420, doc.page_sizes[1].width);
+    try near(70, doc.page_sizes[1].height);
+    // Blank, so left whole
+    try near(612, doc.page_sizes[2].width);
+
+    // Cropping again measures the whole page, not what the crop left
+    try doc.cropPages(&.{ 0, 1 }, .{ .margin = 10, .same_size = true });
+    try near(420, doc.page_sizes[0].width);
+    try near(270, doc.page_sizes[0].height);
+    try near(420, doc.page_sizes[1].width);
+
+    try doc.cropPages(&.{0}, .{ .full = true });
+    try near(612, doc.page_sizes[0].width);
+    try near(792, doc.page_sizes[0].height);
+
+    _ = try doc.undo();
+    try near(420, doc.page_sizes[0].width);
+    _ = try doc.undo();
+    _ = try doc.undo();
+    try near(612, doc.page_sizes[1].width);
+    try near(792, doc.page_sizes[1].height);
 }
 
 test "repairing a broken file writes a whole one" {

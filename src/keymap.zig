@@ -107,6 +107,10 @@ pub const Action = enum {
     /// it (menu only)
     page_extract,
     page_insert_file,
+    /// Crop Margins, from the page the sidebar's menu was opened on, or the current page
+    /// (menu only)
+    page_crop,
+    crop_pages,
     save_file,
     save_file_as,
     /// A compressed copy of the PDF, written to a file (menu only)

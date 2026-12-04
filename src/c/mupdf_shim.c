@@ -1923,6 +1923,104 @@ int tpz_doc_rotate_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int cou
     return run_page_tree_op(ctx, doc, "Rotate Pages", op_rotate_pages, &a, err_buf, err_len);
 }
 
+typedef struct CropArgs {
+    const int *pages;
+    int count;
+    float margin;
+    int same_size;
+    int full;
+} CropArgs;
+
+/* Where page `pagenum` is drawn on, in PDF space: its whole MediaBox drawn small and
+ * gray, beyond any crop, and the bounds of what isn't near white. 0 if it is blank. */
+static int content_box(fz_context *fz, pdf_document *pdf, int pagenum, fz_rect *out) {
+    pdf_page *page = pdf_load_page(fz, pdf, pagenum);
+    fz_pixmap *pix = NULL;
+    fz_device *dev = NULL;
+    int found = 0;
+    fz_var(pix);
+    fz_var(dev);
+    fz_try(fz) {
+        fz_rect media = pdf_dict_get_inheritable_rect(fz, page->obj, PDF_NAME(MediaBox));
+        fz_rect shown;
+        fz_matrix page_ctm;
+        pdf_page_transform(fz, page, &shown, &page_ctm);
+        fz_rect area = fz_transform_rect(media, page_ctm);
+        const float scale = 0.5f; /* 36 dpi: a pixel is two points */
+        fz_matrix ctm = fz_concat(fz_translate(-area.x0, -area.y0), fz_scale(scale, scale));
+        fz_irect bbox = fz_round_rect(fz_transform_rect(area, ctm));
+        pix = fz_new_pixmap_with_bbox(fz, fz_device_gray(fz), bbox, NULL, 0);
+        fz_clear_pixmap_with_value(fz, pix, 255);
+        dev = fz_new_draw_device(fz, fz_identity, pix);
+        fz_run_page(fz, (fz_page *)page, dev, ctm, NULL);
+        fz_close_device(fz, dev);
+
+        int w = fz_pixmap_width(fz, pix), h = fz_pixmap_height(fz, pix);
+        ptrdiff_t stride = fz_pixmap_stride(fz, pix);
+        const unsigned char *s = fz_pixmap_samples(fz, pix);
+        int x0 = w, y0 = h, x1 = -1, y1 = -1;
+        for (int y = 0; y < h; y++) {
+            const unsigned char *row = s + y * stride;
+            for (int x = 0; x < w; x++) {
+                if (row[x] >= 224) continue;
+                if (x < x0) x0 = x;
+                if (x > x1) x1 = x;
+                if (y < y0) y0 = y;
+                if (y > y1) y1 = y;
+            }
+        }
+        if (x1 >= 0) {
+            fz_rect px = { bbox.x0 + x0, bbox.y0 + y0, bbox.x0 + x1 + 1, bbox.y0 + y1 + 1 };
+            *out = fz_transform_rect(px, fz_invert_matrix(fz_concat(page_ctm, ctm)));
+            found = 1;
+        }
+    } fz_always(fz) {
+        fz_drop_device(fz, dev);
+        fz_drop_pixmap(fz, pix);
+        fz_drop_page(fz, (fz_page *)page);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+    return found;
+}
+
+static void op_crop_pages(fz_context *fz, pdf_document *pdf, void *ud) {
+    const CropArgs *a = ud;
+    fz_rect *boxes = NULL;
+    fz_var(boxes);
+    fz_try(fz) {
+        boxes = fz_malloc_array(fz, a->count, fz_rect);
+        fz_rect all = fz_empty_rect;
+        for (int i = 0; i < a->count; i++) {
+            boxes[i] = fz_empty_rect;
+            if (a->full || !content_box(fz, pdf, a->pages[i], &boxes[i])) continue;
+            boxes[i] = fz_expand_rect(boxes[i], a->margin);
+            all = fz_union_rect(all, boxes[i]);
+        }
+        for (int i = 0; i < a->count; i++) {
+            pdf_obj *page = pdf_lookup_page_obj(fz, pdf, a->pages[i]);
+            fz_rect media = pdf_dict_get_inheritable_rect(fz, page, PDF_NAME(MediaBox));
+            if (a->full) {
+                /* Set on the page itself, as one it inherits may be shared by others */
+                pdf_dict_put_rect(fz, page, PDF_NAME(CropBox), media);
+                continue;
+            }
+            if (fz_is_empty_rect(boxes[i])) continue;
+            fz_rect box = fz_intersect_rect(a->same_size ? all : boxes[i], media);
+            if (!fz_is_empty_rect(box)) pdf_dict_put_rect(fz, page, PDF_NAME(CropBox), box);
+        }
+    } fz_always(fz) {
+        fz_free(fz, boxes);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_doc_crop_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, float margin, int same_size, int full, char *err_buf, size_t err_len) {
+    CropArgs a = { pages, count, margin, same_size, full };
+    return run_page_tree_op(ctx, doc, full ? "Uncrop Pages" : "Crop Pages", op_crop_pages, &a, err_buf, err_len);
+}
+
 typedef struct InsertArgs {
     int at;
     float width;

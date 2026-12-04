@@ -60,6 +60,8 @@ const win_actions = [_]WinAction{
     .{ .name = "page-rotate-ccw", .action = .page_rotate_ccw },
     .{ .name = "page-delete", .action = .page_delete },
     .{ .name = "page-extract", .action = .page_extract },
+    .{ .name = "page-crop", .action = .page_crop },
+    .{ .name = "crop-pages", .action = .crop_pages },
     .{ .name = "page-insert-file", .action = .page_insert_file },
     .{ .name = "shortcuts", .action = .show_shortcuts },
     .{ .name = "about", .action = .about },
@@ -236,6 +238,7 @@ fn appendOrganize(section: *c.GMenu) void {
     defer c.g_object_unref(item);
     if (accelFor(action)) |accel| c.g_menu_item_set_attribute_value(item, "accel", c.g_variant_new_string(accel));
     c.g_menu_append_item(section, item);
+    c.g_menu_append(section, "Crop _Margins…", "win.crop-pages");
 }
 
 /// Show, in document menu `button`, the book text controls it was made with in place of
@@ -408,6 +411,7 @@ pub fn showThumbContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidge
     c.g_menu_append_item(root, section);
     setEnabled(window, "page-delete", can_delete);
     appendSection(root, &.{.{ "_Delete Page", "win.page-delete" }});
+    appendSection(root, &.{.{ "Crop _Margins…", "win.page-crop" }});
     appendSection(root, &.{
         .{ "_Extract Page…", "win.page-extract" },
         .{ "_Insert Pages From File…", "win.page-insert-file" },

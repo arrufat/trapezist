@@ -374,6 +374,10 @@ int tpz_doc_recount_pages(TpzContext *ctx, TpzDoc *doc);
 int tpz_doc_rearrange_pages(TpzContext *ctx, TpzDoc *doc, const int *order, int count, char *err_buf, size_t err_len);
 /* Turn each of `pages` by `degrees`, a multiple of 90, clockwise */
 int tpz_doc_rotate_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, int degrees, char *err_buf, size_t err_len);
+/* Crop `pages` to what is drawn on them, `margin` points around it, as one undo step:
+ * each to its own, or with `same_size` all to one box holding all of it. A blank page is
+ * left as it is. With `full`, the crop is taken away instead. */
+int tpz_doc_crop_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, float margin, int same_size, int full, char *err_buf, size_t err_len);
 /* Insert a blank page of width_pt x height_pt before page `at` (the page count: at the end) */
 int tpz_doc_insert_blank_page(TpzContext *ctx, TpzDoc *doc, int at, float width_pt, float height_pt, char *err_buf, size_t err_len);
 /* Insert every page of the PDFs at `paths`, in that order, before page `at` */
