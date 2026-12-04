@@ -9,13 +9,13 @@ const ui = @import("gtk_util.zig");
 const Entry = struct { [*:0]const u8, [*:0]const u8 };
 
 const action_names = [_][*:0]const u8{
-    "open",              "save",            "save-as",       "print",
-    "search",            "toggle-annotate", "copy",          "highlight-selection",
-    "clear-selection",   "edit-annot",      "delete-annot",  "open-context-link",
-    "copy-context-link", "zoom-in",         "zoom-out",      "fit-width",
-    "fit-page",          "zoom-reset",      "dark-mode",     "rotate-cw",
-    "rotate-ccw",        "fullscreen",      "toggle-chrome", "shortcuts",
-    "about",             "properties",
+    "open",       "save",            "save-as",           "print",
+    "search",     "toggle-annotate", "copy",              "highlight-selection",
+    "edit-annot", "delete-annot",    "open-context-link", "copy-context-link",
+    "zoom-in",    "zoom-out",        "fit-width",         "fit-page",
+    "zoom-reset", "dark-mode",       "rotate-cw",         "rotate-ccw",
+    "fullscreen", "toggle-chrome",   "shortcuts",         "about",
+    "properties", "history-back",    "history-forward",
 };
 
 /// Actions that show a check mark: their state is set with `setToggle`
@@ -52,6 +52,8 @@ const accels = [_]struct { []const u8, [*:0]const u8 }{
     .{ "win.fullscreen", "F11" },
     .{ "win.toggle-chrome", "<Control>h" },
     .{ "win.properties", "<Alt>Return" },
+    .{ "win.history-back", "<Alt>Left" },
+    .{ "win.history-forward", "<Alt>Right" },
     .{ "win.shortcuts", "<Control>question" },
 };
 
@@ -126,6 +128,13 @@ pub fn documentMenuButton() *c.GtkWidget {
         .{ "_Print…", "win.print" },
     });
     appendSection(root, &.{
+        .{ "Zoom _In", "win.zoom-in" },
+        .{ "Zoom _Out", "win.zoom-out" },
+        .{ "Fit _Width", "win.fit-width" },
+        .{ "Fit _Page", "win.fit-page" },
+        .{ "_Actual Size", "win.zoom-reset" },
+    });
+    appendSection(root, &.{
         .{ "_Continuous", "win.continuous" },
         .{ "_Dual", "win.dual-page" },
         .{ "_Odd Pages Left", "win.odd-left" },
@@ -137,8 +146,8 @@ pub fn documentMenuButton() *c.GtkWidget {
         .{ "Rotate Counter-Clockwise", "win.rotate-ccw" },
     });
     appendSection(root, &.{
-        .{ "_Fullscreen", "win.fullscreen" },
         .{ "Toggle _Headerbar", "win.toggle-chrome" },
+        .{ "_Fullscreen", "win.fullscreen" },
     });
     appendSection(root, &.{
         .{ "P_roperties", "win.properties" },
@@ -197,39 +206,36 @@ pub const ContextMenu = struct {
     has_external_link: bool,
     has_annot: bool,
     annot_is_freetext: bool,
+    can_go_back: bool,
+    can_go_forward: bool,
 };
 
-/// The page view's right-click menu, at (x, y) on `canvas`.
-pub fn showContextMenu(canvas: *c.GtkWidget, x: f64, y: f64, m: ContextMenu) void {
+/// The page view's right-click menu, at (x, y) on `canvas`: what can be done with what
+/// is under the pointer, then going back and forth. The view and document options are
+/// in the document menu.
+pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x: f64, y: f64, m: ContextMenu) void {
     const root = c.g_menu_new().?;
     if (m.has_selection) appendSection(root, &.{
         .{ "_Copy", "win.copy" },
         .{ "_Highlight Selection", "win.highlight-selection" },
-        .{ "Clear Selection", "win.clear-selection" },
     });
     if (m.has_annot) appendAnnotSection(root, m.annot_is_freetext);
     if (m.has_external_link) appendSection(root, &.{
         .{ "Open _Link", "win.open-context-link" },
         .{ "Copy Link _Address", "win.copy-context-link" },
     });
+    setEnabled(window, "history-back", m.can_go_back);
+    setEnabled(window, "history-forward", m.can_go_forward);
     appendSection(root, &.{
-        .{ "Zoom _In", "win.zoom-in" },
-        .{ "Zoom _Out", "win.zoom-out" },
-        .{ "Fit _Width", "win.fit-width" },
-        .{ "Fit _Page", "win.fit-page" },
-        .{ "Actual Size (100%)", "win.zoom-reset" },
-    });
-    appendSection(root, &.{
-        .{ "Rotate _Clockwise", "win.rotate-cw" },
-        .{ "Rotate Counter-Clockwise", "win.rotate-ccw" },
-        .{ "_Dual", "win.dual-page" },
-        .{ "Dark _Reading Mode", "win.dark-mode" },
-    });
-    appendSection(root, &.{
-        .{ "_Find…", "win.search" },
-        .{ "_Print…", "win.print" },
+        .{ "_Back", "win.history-back" },
+        .{ "_Forward", "win.history-forward" },
     });
     popupMenuAt(canvas, root, x, y);
+}
+
+fn setEnabled(window: *c.AdwApplicationWindow, name: [*:0]const u8, enabled: bool) void {
+    const act = c.g_action_map_lookup_action(ui.cast(*c.GActionMap, window), name) orelse return;
+    c.g_simple_action_set_enabled(ui.cast(*c.GSimpleAction, act), @intFromBool(enabled));
 }
 
 fn appendAnnotSection(root: *c.GMenu, is_freetext: bool) void {

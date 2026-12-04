@@ -68,7 +68,6 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "fullscreen", .toggle_fullscreen },
     .{ "toggle-chrome", .toggle_chrome },
     .{ "highlight-selection", .highlight_selection },
-    .{ "clear-selection", .clear_selection },
     .{ "edit-annot", .edit_annot },
     .{ "delete-annot", .delete_annot },
     .{ "open-context-link", .open_context_link },
@@ -76,6 +75,8 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "shortcuts", .show_shortcuts },
     .{ "about", .about },
     .{ "properties", .show_properties },
+    .{ "history-back", .history_back },
+    .{ "history-forward", .history_forward },
 });
 
 const AnnotTool = @import("annot_bar.zig").Tool;
@@ -1767,10 +1768,6 @@ pub const ViewerWindow = struct {
             },
             .quit => c.gtk_window_close(cast(*c.GtkWindow, self.window)),
             .highlight_selection => self.highlightCurrentSelection(),
-            .clear_selection => {
-                self.clearSelection();
-                Canvas.queueDraw(self.canvas);
-            },
             .edit_annot => if (self.context_annot) |ca| {
                 self.openEditFreeTextByObj(ca.page_index, ca.obj_num);
             },
@@ -2882,11 +2879,13 @@ pub const ViewerWindow = struct {
                 annot_is_freetext = (hit_a.annot.annot_type == .free_text);
             }
 
-            menus.showContextMenu(self.canvas, x, y, .{
+            menus.showContextMenu(self.window, self.canvas, x, y, .{
                 .has_selection = self.sel_rects.len > 0,
                 .has_external_link = has_ext_link,
                 .has_annot = self.context_annot != null,
                 .annot_is_freetext = annot_is_freetext,
+                .can_go_back = self.history.canGoBack(),
+                .can_go_forward = self.history.canGoForward(),
             });
             return;
         }
