@@ -61,13 +61,10 @@ pub const Dialog = struct {
         }
         c.adw_toolbar_view_set_content(ui.cast(*c.AdwToolbarView, toolbar), ui.cast(*c.GtkWidget, page));
 
-        // Sized by what it holds, to grow as rows show, as one does when its switch opens
-        // its rows
         const dialog = ui.cast(*c.AdwDialog, c.adw_dialog_new());
         c.adw_dialog_set_title(dialog, title);
-        c.adw_dialog_set_follows_content_size(dialog, 1);
-        c.gtk_widget_set_size_request(toolbar, 480, -1);
         c.adw_dialog_set_child(dialog, toolbar);
+        ui.fitDialog(dialog, page, 480);
         c.adw_dialog_set_default_widget(dialog, ok);
         ui.connect(cancel, "clicked", &onCancel, dialog);
         return .{ .dialog = dialog, .page = page, .ok = ok };
@@ -85,9 +82,9 @@ pub const Dialog = struct {
         c.adw_dialog_present(self.dialog, parent);
     }
 
-    /// Larger than most, for longer rows, or rows that come and go; -1 keeps the default
-    pub fn setSize(self: Dialog, width: c_int, height: c_int) void {
-        c.gtk_widget_set_size_request(c.adw_dialog_get_child(self.dialog), width, height);
+    /// Wider than most, for longer rows
+    pub fn setWidth(self: Dialog, width: c_int) void {
+        c.gtk_widget_set_size_request(c.adw_dialog_get_child(self.dialog), width, -1);
     }
 
     pub fn close(self: Dialog) void {

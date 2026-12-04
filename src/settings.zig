@@ -209,6 +209,7 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     c.adw_preferences_page_add(page, annots);
     c.adw_preferences_page_add(page, images);
     c.adw_preferences_dialog_add(ui.cast(*c.AdwPreferencesDialog, dialog), page);
+    ui.fitDialog(ui.cast(*c.AdwDialog, dialog), page, 560);
     c.adw_dialog_present(ui.cast(*c.AdwDialog, dialog), parent);
 }
 

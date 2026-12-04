@@ -81,6 +81,24 @@ pub fn setCursor(widget: *c.GtkWidget, name: ?[*:0]const u8) void {
     }
 }
 
+/// Have `page` ask the height of its rows, up to `max` (-1 for no limit), and scroll past
+/// it: its scrolled window otherwise asks no height of its own
+pub fn fitPage(page: *c.AdwPreferencesPage, max: c_int) void {
+    const child = c.gtk_widget_get_first_child(cast(*c.GtkWidget, page)) orelse return;
+    if (c.g_type_check_instance_is_a(@ptrCast(child), c.gtk_scrolled_window_get_type()) == 0) return;
+    const sw = cast(*c.GtkScrolledWindow, child);
+    c.gtk_scrolled_window_set_propagate_natural_height(sw, 1);
+    c.gtk_scrolled_window_set_max_content_height(sw, max);
+}
+
+/// Size `dialog` by what it holds, `width` wide, growing as rows show, and scrolling once
+/// it reaches the window's height
+pub fn fitDialog(dialog: *c.AdwDialog, page: *c.AdwPreferencesPage, width: c_int) void {
+    fitPage(page, -1);
+    c.adw_dialog_set_follows_content_size(dialog, 1);
+    if (c.adw_dialog_get_child(dialog)) |child| c.gtk_widget_set_size_request(child, width, -1);
+}
+
 pub fn launchUri(window: ?*c.GtkWindow, uri: [*:0]const u8) void {
     const launcher = c.gtk_uri_launcher_new(uri);
     defer c.g_object_unref(launcher);

@@ -167,9 +167,8 @@ pub fn showManager(allocator: std.mem.Allocator, parent: *c.GtkWidget) void {
     c.adw_toolbar_view_set_content(ui.cast(*c.AdwToolbarView, toolbar), ui.cast(*c.GtkWidget, page));
     const dialog = ui.cast(*c.AdwDialog, c.adw_dialog_new());
     c.adw_dialog_set_title(dialog, "Manage Signatures");
-    c.adw_dialog_set_content_width(dialog, 440);
-    c.adw_dialog_set_content_height(dialog, 480);
     c.adw_dialog_set_child(dialog, toolbar);
+    ui.fitDialog(dialog, page, 440);
 
     m.* = .{ .allocator = allocator, .dialog = dialog, .group = group };
     refresh(m);

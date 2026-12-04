@@ -147,8 +147,8 @@ pub fn show(
     const state = allocator.create(State) catch return;
     const formats: []const Format = if (is_pdf) &pdf_formats else &book_formats;
     const d = tools.Dialog.create("Export", "_Export…", false);
-    // Room for the formats' names beside their row's title, and for every row at once
-    d.setSize(560, 460);
+    // Room for the formats' names beside their row's title
+    d.setWidth(560);
 
     const fg = d.group("", null);
     var labels: [book_formats.len:null]?[*:0]const u8 = @splat(null);

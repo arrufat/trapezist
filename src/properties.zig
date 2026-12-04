@@ -165,7 +165,8 @@ pub fn show(
     // attached to the document's window, and Escape closes it, as a dialog
     const win = ui.cast(*c.GtkWindow, c.adw_window_new());
     c.gtk_window_set_title(win, "Properties");
-    c.gtk_window_set_default_size(win, 480, 640);
+    const width, const height = defaultSize(parent);
+    c.gtk_window_set_default_size(win, width, height);
     c.gtk_window_set_transient_for(win, ui.cast(*c.GtkWindow, parent));
     c.gtk_window_set_modal(win, 1);
     c.gtk_window_set_destroy_with_parent(win, 1);
@@ -242,6 +243,15 @@ fn fillFonts(page: *c.AdwPreferencesPage, doc: *Document) void {
 
 /// The page clamps its groups to 600 px; let them fill the window instead, so a larger
 /// window shows long values in full
+/// Sized by the document's window, as a dialog over it would be: half as wide, within
+/// reason, and nearly as tall
+fn defaultSize(parent: *c.GtkWidget) struct { c_int, c_int } {
+    const w = c.gtk_widget_get_width(parent);
+    const h = c.gtk_widget_get_height(parent);
+    if (w <= 0 or h <= 0) return .{ 480, 640 };
+    return .{ std.math.clamp(@divTrunc(w, 2), 420, 720), @max(360, h - 120) };
+}
+
 fn widen(page: *c.AdwPreferencesPage) void {
     if (findClamp(ui.cast(*c.GtkWidget, page))) |clamp| {
         c.adw_clamp_set_maximum_size(clamp, std.math.maxInt(c_int));
