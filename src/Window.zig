@@ -87,6 +87,13 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "save-image", .save_image },
     .{ "history-forward", .history_forward },
     .{ "organize-pages", .organize_pages },
+    .{ "organize-at", .organize_at },
+    .{ "page-rotate-cw", .page_rotate_cw },
+    .{ "page-rotate-ccw", .page_rotate_ccw },
+    .{ "page-delete", .page_delete },
+    .{ "undo", .undo },
+    .{ "page-extract", .page_extract },
+    .{ "page-insert-file", .page_insert_file },
 });
 
 const Window = @This();
@@ -164,6 +171,8 @@ press_x: f64 = 0.0,
 press_y: f64 = 0.0,
 context_link_uri: ?[:0]u8 = null,
 context_annot: ?Document.AnnotRef = null,
+/// The page whose thumbnail the sidebar's menu was opened on
+context_page: usize = 0,
 /// The open Properties dialog, closed with the document it shows (a weak pointer)
 properties_dialog: ?*c.GtkWindow = null,
 completed_scratch: std.ArrayList(CompletedRender) = .empty,
@@ -204,7 +213,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const toast_overlay: *c.AdwToastOverlay = cast(*c.AdwToastOverlay, c.adw_toast_overlay_new());
     const split_view: *c.AdwOverlaySplitView = cast(*c.AdwOverlaySplitView, c.adw_overlay_split_view_new());
 
-    const sidebar = try Sidebar.create(allocator, &onSidebarJump, &onSidebarAnnotContext, self);
+    const sidebar = try Sidebar.create(allocator, &onSidebarJump, &onSidebarAnnotContext, &onSidebarPageContext, self);
     errdefer sidebar.deinit();
     c.adw_overlay_split_view_set_sidebar(split_view, sidebar.root);
 
@@ -1072,8 +1081,8 @@ pub fn pagesChanged(self: *Window) void {
     self.updateWindowTitle();
 }
 
-/// Show Organize Pages in place of the page view, on the current page
-fn enterOrganize(self: *Window) void {
+/// Show Organize Pages in place of the page view, on `page`
+fn enterOrganize(self: *Window, page: usize) void {
     const doc = self.doc orelse return;
     if (!doc.isPdf()) return;
     self.annots.finishPending();
@@ -1083,7 +1092,8 @@ fn enterOrganize(self: *Window) void {
     self.organizing = true;
     menus.setToggle(self.window, "organize-pages", true, true);
     c.gtk_stack_set_visible_child_name(self.stack, "organize");
-    self.page_grid.open(self.currentPage());
+    self.page_grid.open(page);
+    self.annots.updateUndoRedoState();
 }
 
 /// Back to the page view, at `page`, or where it was with null
@@ -1264,7 +1274,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .zoom_reset, .zoom_fit_width, .zoom_fit_page => return self.page_grid.zoom(null),
         .rotate_cw => return self.page_grid.rotateSelection(90),
         .rotate_ccw => return self.page_grid.rotateSelection(-90),
-        .open_file, .organize_pages, .save_file, .save_file_as, .print_document, .undo, .redo => {},
+        .open_file, .organize_pages, .organize_at, .page_rotate_cw, .page_rotate_ccw, .page_delete, .page_extract, .page_insert_file, .save_file, .save_file_as, .print_document, .undo, .redo => {},
         .toggle_fullscreen, .toggle_chrome, .toggle_sidebar, .toggle_dark_mode, .focus_page_entry => {},
         .quit, .show_shortcuts, .show_properties, .show_preferences, .open_main_menu, .about => {},
         else => return,
@@ -1272,7 +1282,13 @@ fn executeAction(self: *Window, action: keymap.Action) void {
 
     switch (action) {
         .none => {},
-        .organize_pages => if (self.organizing) self.leaveOrganize(null) else self.enterOrganize(),
+        .organize_pages => if (self.organizing) self.leaveOrganize(null) else self.enterOrganize(self.currentPage()),
+        .page_rotate_cw => self.editContextPage(90),
+        .page_rotate_ccw => self.editContextPage(-90),
+        .page_delete => self.editContextPage(null),
+        .page_extract => if (self.doc != null) self.page_grid.chooseExtractDest(&.{self.context_page}),
+        .page_insert_file => if (self.doc != null) self.page_grid.chooseFileToInsert(self.context_page + 1),
+        .organize_at => if (self.organizing) self.page_grid.showPage(self.context_page) else self.enterOrganize(self.context_page),
         .scroll_down => self.scrollVertically(SCROLL_STEP_PX),
         .scroll_up => self.scrollVertically(-SCROLL_STEP_PX),
         .scroll_left => Canvas.scrollBy(self.canvas, -SCROLL_STEP_PX, 0.0),
@@ -1926,6 +1942,42 @@ fn onSidebarJump(userdata: ?*anyopaque, page_index: usize, y_pt: f32) void {
     const self: *Window = cast(*Window, userdata orelse return);
     self.jumpToLocation(page_index, y_pt, true);
     _ = c.gtk_widget_grab_focus(self.canvas);
+}
+
+fn onSidebarPageContext(userdata: ?*anyopaque, page_index: usize, canvas: *c.GtkWidget, x: f64, y: f64) void {
+    const self: *Window = cast(*Window, userdata orelse return);
+    const doc = self.doc orelse return;
+    if (!doc.isPdf()) return;
+    self.context_page = page_index;
+    menus.showThumbContextMenu(self.window, canvas, x, y, doc.pageCount() > 1);
+}
+
+/// Turn the page the sidebar's menu was opened on by `degrees` clockwise, or delete it
+/// with null
+fn editContextPage(self: *Window, degrees: ?i32) void {
+    const doc = self.doc orelse return;
+    if (self.context_page >= doc.pageCount()) return;
+    self.annots.finishPending();
+    const pages = [_]usize{self.context_page};
+    var err_buf: [256]u8 = @splat(0);
+    if (degrees) |d| {
+        doc.rotatePages(&pages, d, &err_buf) catch return self.showErrorToast(&err_buf, "Couldn't rotate the page");
+    } else {
+        doc.deletePages(&pages, &err_buf) catch return self.showErrorToast(&err_buf, "Couldn't delete the page");
+    }
+    self.session.setDirty(true);
+    self.pagesChanged();
+    // With no Undo button in sight (the grid and the annotation bar have one), a deleted
+    // page can be brought back from a toast
+    const editing = c.gtk_toggle_button_get_active(self.annot_toggle_btn) != 0;
+    if (degrees == null and !self.organizing and !editing) {
+        var buf: [64]u8 = undefined;
+        const msg = std.fmt.bufPrintSentinel(&buf, "Page {d} deleted", .{self.context_page + 1}, 0) catch "Page deleted";
+        const toast = c.adw_toast_new(msg.ptr);
+        c.adw_toast_set_button_label(toast, "_Undo");
+        c.adw_toast_set_action_name(toast, "win.undo");
+        c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
+    }
 }
 
 fn onSidebarAnnotContext(

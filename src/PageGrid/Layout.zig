@@ -158,6 +158,25 @@ pub fn hitTest(self: *const Layout, x: f64, y: f64) ?usize {
     return i;
 }
 
+/// The pages whose thumbnails a rectangle between (x0, y0) and (x1, y1), corners either
+/// way round, touches, in order, into `out`; returns how many
+pub fn pagesTouching(self: *const Layout, x0: f64, y0: f64, x1: f64, y1: f64, out: []usize) usize {
+    const left = @min(x0, x1);
+    const right = @max(x0, x1);
+    const top = @min(y0, y1);
+    const bottom = @max(y0, y1);
+    const range = self.visibleRange(top, bottom - top, 0);
+    var n: usize = 0;
+    for (range.start..range.end) |i| {
+        const r = self.rects[i];
+        if (r.x > right or r.x + r.width < left or r.y > bottom or r.y + r.height < top) continue;
+        if (n == out.len) break;
+        out[n] = i;
+        n += 1;
+    }
+    return n;
+}
+
 /// Where pages dropped at (x, y) would go: between the two cells nearest across, in
 /// the row there
 pub fn insertionAt(self: *const Layout, x: f64, y: f64) Insertion {
@@ -280,4 +299,21 @@ test "scrolling to show a page moves only as far as needed" {
     const cell = g.cellRect(9);
     try std.testing.expectApproxEqAbs(cell.y + 100.0 + LABEL_HEIGHT + GAP / 2.0 - 300.0, shown, 1e-9);
     try std.testing.expectApproxEqAbs(g.cellRect(0).y - GAP / 2.0, g.scrollToShow(0, 200.0, 300.0), 1e-9);
+}
+
+test "a band selects the pages whose thumbnails it touches, drawn either way" {
+    const pages: [6]PageSizePt = @splat(letter);
+    var g = try testGrid(&pages, 396.0);
+    defer g.deinit();
+    var out: [6]usize = undefined;
+    // From the gap above the first row to the middle of the second, across two columns
+    const r0 = g.rects[0];
+    const r4 = g.rects[4];
+    const n = g.pagesTouching(r0.x + 5.0, PADDING / 2.0, r4.x + 5.0, r4.y + 5.0, &out);
+    try std.testing.expectEqualSlices(usize, &.{ 0, 1, 3, 4 }, out[0..n]);
+    // The same band drawn from the other corner
+    const m = g.pagesTouching(r4.x + 5.0, r4.y + 5.0, r0.x + 5.0, PADDING / 2.0, &out);
+    try std.testing.expectEqualSlices(usize, &.{ 0, 1, 3, 4 }, out[0..m]);
+    // A band in the gaps alone touches nothing
+    try std.testing.expectEqual(@as(usize, 0), g.pagesTouching(r0.x + r0.width + 2.0, 0.0, r0.x + r0.width + GAP - 2.0, 400.0, &out));
 }

@@ -224,6 +224,7 @@ pub fn updateUndoRedoState(self: *AnnotEditor) void {
     const can_undo = has_ink_strokes or (if (w.doc) |d| d.canUndo() else false);
     const can_redo = !has_ink_strokes and (if (w.doc) |d| d.canRedo() else false);
     w.annot_bar.setUndoRedo(can_undo, can_redo);
+    w.page_grid.setUndoRedo(can_undo, can_redo);
 }
 
 pub fn undo(self: *AnnotEditor) void {
@@ -267,7 +268,10 @@ fn afterHistoryChange(self: *AnnotEditor, doc: *Document, changed: Document.Chan
     switch (changed) {
         .page => |p| w.invalidateAndRerenderPage(p),
         .any => w.invalidateAndRerenderAll(),
-        .pages => w.pagesChanged(),
+        .pages => {
+            w.pagesChanged();
+            w.page_grid.historyChanged();
+        },
     }
     w.session.setDirty(doc.hasUnsavedChanges());
     self.syncBar();

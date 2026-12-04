@@ -38,6 +38,8 @@ const THUMB_GAP: f64 = 42.0;
 const THUMB_HIGHLIGHT_PAD: f32 = 8.0;
 
 pub const JumpCallback = *const fn (userdata: ?*anyopaque, page_index: usize, y_pt: f32) void;
+/// A thumbnail was right-clicked, at (x, y) in `canvas`
+pub const PageContextCallback = *const fn (userdata: ?*anyopaque, page_index: usize, canvas: *c.GtkWidget, x: f64, y: f64) void;
 pub const AnnotContextCallback = *const fn (
     userdata: ?*anyopaque,
     page_index: usize,
@@ -86,6 +88,7 @@ thumb_label: *c.PangoLayout,
 
 on_jump: JumpCallback,
 on_annot_context: AnnotContextCallback,
+on_page_context: PageContextCallback,
 jump_userdata: ?*anyopaque,
 
 outline_targets: std.ArrayList(OutlineTarget) = .empty,
@@ -115,6 +118,7 @@ pub fn create(
     allocator: Allocator,
     on_jump: JumpCallback,
     on_annot_context: AnnotContextCallback,
+    on_page_context: PageContextCallback,
     jump_userdata: ?*anyopaque,
 ) !*Sidebar {
     const self = try allocator.create(Sidebar);
@@ -263,6 +267,7 @@ pub fn create(
         .thumb_label = c.gtk_widget_create_pango_layout(thumb_canvas, null).?,
         .on_jump = on_jump,
         .on_annot_context = on_annot_context,
+        .on_page_context = on_page_context,
         .jump_userdata = jump_userdata,
         .thumb_layout = DocumentLayout.init(allocator),
         .thumb_cache = ui.TextureCache.init(allocator, THUMB_CACHE_BYTES),
@@ -296,6 +301,12 @@ pub fn create(
     c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, click_gesture), 1);
     connect(click_gesture, "pressed", &onThumbClick, self);
     c.gtk_widget_add_controller(thumb_canvas, cast(*c.GtkEventController, click_gesture));
+
+    // Right-click on a thumbnail offers what concerns that page
+    const thumb_rclick: *c.GtkGesture = c.gtk_gesture_click_new().?;
+    c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, thumb_rclick), 3);
+    connect(thumb_rclick, "pressed", &onThumbRightClick, self);
+    c.gtk_widget_add_controller(thumb_canvas, cast(*c.GtkEventController, thumb_rclick));
 
     return self;
 }
@@ -936,11 +947,22 @@ fn onThumbScaleChanged(userdata: ?*anyopaque, scale: f64) void {
 
 fn onThumbClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Sidebar = cast(*Sidebar, userdata orelse return);
-    if (self.thumb_layout.pageCount() == 0) return;
+    const page = self.thumbAt(x, y) orelse return;
+    self.on_jump(self.jump_userdata, page, 0.0);
+}
 
+fn onThumbRightClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Sidebar = cast(*Sidebar, userdata orelse return);
+    const page = self.thumbAt(x, y) orelse return;
+    self.on_page_context(self.jump_userdata, page, self.thumb_canvas, x, y);
+}
+
+/// The thumbnail at (x, y) in the canvas
+fn thumbAt(self: *const Sidebar, x: f64, y: f64) ?usize {
+    if (self.thumb_layout.pageCount() == 0) return null;
     const scroll = Canvas.getScroll(self.thumb_canvas);
     // A click on a page's label, in the gap below it, picks that page too
     const hit = self.thumb_layout.hitTest(x + scroll.x, y + scroll.y) orelse
-        self.thumb_layout.hitTest(x + scroll.x, y + scroll.y - THUMB_GAP * 0.75) orelse return;
-    self.on_jump(self.jump_userdata, hit.page_index, 0.0);
+        self.thumb_layout.hitTest(x + scroll.x, y + scroll.y - THUMB_GAP * 0.75) orelse return null;
+    return hit.page_index;
 }

@@ -97,6 +97,16 @@ pub const Action = enum {
     open_file,
     /// Organize Pages: the pages as a grid, to reorder, rotate, delete and insert
     organize_pages,
+    /// Organize Pages, from the page the sidebar's menu was opened on (menu only)
+    organize_at,
+    /// The page the sidebar's menu was opened on, turned or deleted (menu only)
+    page_rotate_cw,
+    page_rotate_ccw,
+    page_delete,
+    /// The page the sidebar's menu was opened on, saved as a PDF, or PDFs inserted after
+    /// it (menu only)
+    page_extract,
+    page_insert_file,
     save_file,
     save_file_as,
     print_document,

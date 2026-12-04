@@ -30,7 +30,7 @@ const CARD_PAD: f32 = 8.0;
 const AUTOSCROLL_EDGE: f64 = 48.0;
 
 /// The grid's actions, in the "grid" group: the action bar's buttons and the context menu
-const grid_actions = [_][:0]const u8{ "insert-blank", "insert-file", "rotate-left", "rotate-right", "extract", "delete", "select-all" };
+const grid_actions = [_][:0]const u8{ "undo", "redo", "insert-blank", "insert-file", "rotate-left", "rotate-right", "extract", "delete", "select-all" };
 
 allocator: Allocator,
 window: *Window,
@@ -69,7 +69,17 @@ drag_x: f64 = 0.0,
 drag_y: f64 = 0.0,
 /// Files are dragged over the grid
 dropping: bool = false,
+/// A band is drawn from empty space, selecting the pages it touches: where it began, in
+/// content px, and the selection it adds to (Ctrl) or none
+banding: bool = false,
+band_add: bool = false,
+band_x: f64 = 0.0,
+band_y: f64 = 0.0,
+band_base: std.DynamicBitSetUnmanaged = .{},
 autoscroll_source: c.guint = 0,
+/// What the open file dialog is for: where chosen PDFs go, and the pages to extract
+insert_at: usize = 0,
+extract_pages: std.ArrayList(usize) = .empty,
 
 pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     const self = try allocator.create(PageGrid);
@@ -87,8 +97,14 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     c.gtk_scrolled_window_set_child(scrolled, canvas);
     c.gtk_widget_set_vexpand(cast(*c.GtkWidget, scrolled), 1);
 
-    // The action bar: adding pages at the start, changing the selected ones at the end
+    // The action bar: undo, redo and adding pages at the start, changing the selected
+    // ones at the end
     const bar: *c.GtkActionBar = cast(*c.GtkActionBar, c.gtk_action_bar_new());
+    const history = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    c.gtk_widget_add_css_class(history, "linked");
+    c.gtk_box_append(cast(*c.GtkBox, history), barButton("edit-undo-symbolic", "Undo (Ctrl+Z)", "grid.undo"));
+    c.gtk_box_append(cast(*c.GtkBox, history), barButton("edit-redo-symbolic", "Redo (Ctrl+Shift+Z)", "grid.redo"));
+    c.gtk_action_bar_pack_start(bar, history);
     c.gtk_action_bar_pack_start(bar, barButton("document-new-symbolic", "Insert Blank Page", "grid.insert-blank"));
     c.gtk_action_bar_pack_start(bar, barButton("list-add-symbolic", "Insert Pages From File…", "grid.insert-file"));
     const status: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
@@ -160,6 +176,8 @@ pub fn deinit(self: *PageGrid) void {
     self.stopAutoscroll();
     c.g_object_unref(self.label);
     self.selected.deinit(self.allocator);
+    self.band_base.deinit(self.allocator);
+    self.extract_pages.deinit(self.allocator);
     self.cache.deinit();
     self.layout.deinit();
     self.allocator.destroy(self);
@@ -225,6 +243,13 @@ fn relayout(self: *PageGrid) void {
     self.syncActions();
     self.scheduleVisible();
     Canvas.queueDraw(self.canvas);
+}
+
+/// After undo or redo changed the pages: the selection, kept by position, may no longer
+/// be the pages it was, so only the focused page stays selected
+pub fn historyChanged(self: *PageGrid) void {
+    if (!self.shown or self.pageCount() == 0) return;
+    self.selectOnly(self.focus);
 }
 
 /// After page `page_index` was changed (an annotation), or with null, any page
@@ -352,6 +377,12 @@ fn syncActions(self: *PageGrid) void {
     c.gtk_label_set_text(self.status, text.ptr);
 }
 
+/// Enable undo and redo as the document's history allows
+pub fn setUndoRedo(self: *PageGrid, can_undo: bool, can_redo: bool) void {
+    setEnabled(self.actions, "undo", can_undo);
+    setEnabled(self.actions, "redo", can_redo);
+}
+
 fn setEnabled(map: *c.GActionMap, name: [*:0]const u8, enabled: bool) void {
     const act = c.g_action_map_lookup_action(map, name) orelse return;
     c.g_simple_action_set_enabled(cast(*c.GSimpleAction, act), @intFromBool(enabled));
@@ -451,7 +482,10 @@ fn insertFiles(self: *PageGrid, at: usize, paths: []const [:0]const u8) void {
     if (inserted > 0) self.changed(at, inserted);
 }
 
-fn chooseFileToInsert(self: *PageGrid) void {
+/// Ask for PDFs to insert before page `at`. The sidebar's page menu asks too, so it
+/// works with the grid hidden.
+pub fn chooseFileToInsert(self: *PageGrid, at: usize) void {
+    self.insert_at = at;
     const dialog = dialogs.pdfFileDialog("Insert Pages From");
     defer c.g_object_unref(dialog);
     c.gtk_file_dialog_open_multiple(dialog, cast(*c.GtkWindow, self.window.window), null, &onInsertChosen, self);
@@ -461,7 +495,7 @@ fn onInsertChosen(source: ?*c.GObject, result: ?*c.GAsyncResult, userdata: ?*any
     const self: *PageGrid = cast(*PageGrid, userdata orelse return);
     const files = c.gtk_file_dialog_open_multiple_finish(cast(*c.GtkFileDialog, source orelse return), result, null) orelse return;
     defer c.g_object_unref(files);
-    self.insertFileList(self.insertionPoint(), cast(*c.GListModel, files));
+    self.insertFileList(self.insert_at, cast(*c.GListModel, files));
 }
 
 /// Insert the local files of `files` (GFiles) before page `at`
@@ -483,19 +517,26 @@ fn insertFileList(self: *PageGrid, at: usize, files: *c.GListModel) void {
     self.insertFiles(at, paths.items);
 }
 
-fn chooseExtractDest(self: *PageGrid) void {
-    if (self.selected.count() == 0) return;
+/// Ask where to save `pages` as a new PDF. The sidebar's page menu asks too, so it works
+/// with the grid hidden.
+pub fn chooseExtractDest(self: *PageGrid, pages: []const usize) void {
+    if (pages.len == 0) return;
+    self.extract_pages.clearRetainingCapacity();
+    self.extract_pages.appendSlice(self.allocator, pages) catch return;
     var name_buf: [256]u8 = undefined;
     const base = if (self.window.session.path) |p| std.Io.Dir.path.basename(p) else "document.pdf";
     const stem = if (std.mem.endsWith(u8, base, ".pdf")) base[0 .. base.len - 4] else base;
-    const name = std.fmt.bufPrintSentinel(&name_buf, "{s} (pages).pdf", .{stem}, 0) catch "pages.pdf";
-    dialogs.showSaveDialog(cast(*c.GtkWindow, self.window.window), dialogs.pdfFileDialog("Extract Pages"), name.ptr, PageGrid, self, onExtractChosen);
+    const name = if (pages.len == 1)
+        std.fmt.bufPrintSentinel(&name_buf, "{s} (page {d}).pdf", .{ stem, pages[0] + 1 }, 0) catch "page.pdf"
+    else
+        std.fmt.bufPrintSentinel(&name_buf, "{s} (pages).pdf", .{stem}, 0) catch "pages.pdf";
+    const title = if (pages.len == 1) "Extract Page" else "Extract Pages";
+    dialogs.showSaveDialog(cast(*c.GtkWindow, self.window.window), dialogs.pdfFileDialog(title), name.ptr, PageGrid, self, onExtractChosen);
 }
 
 fn onExtractChosen(self: *PageGrid, dest: [:0]const u8) void {
     const d = self.doc() orelse return;
-    const pages = self.selection() catch return;
-    defer self.allocator.free(pages);
+    const pages = self.extract_pages.items;
     if (pages.len == 0) return;
     var err_buf: [256]u8 = @splat(0);
     d.extractPages(pages, dest, &err_buf) catch return self.showError(&err_buf, "Couldn't extract the pages");
@@ -508,11 +549,17 @@ fn onGridAction(action: *c.GSimpleAction, _: ?*c.GVariant, userdata: ?*anyopaque
     const self: *PageGrid = cast(*PageGrid, userdata orelse return);
     const name = std.mem.span(c.g_action_get_name(cast(*c.GAction, action)));
     const eql = std.mem.eql;
-    if (eql(u8, name, "insert-blank")) self.insertBlank()
-    else if (eql(u8, name, "insert-file")) self.chooseFileToInsert()
+    if (eql(u8, name, "undo")) self.window.annots.undo()
+    else if (eql(u8, name, "redo")) self.window.annots.redo()
+    else if (eql(u8, name, "insert-blank")) self.insertBlank()
+    else if (eql(u8, name, "insert-file")) self.chooseFileToInsert(self.insertionPoint())
     else if (eql(u8, name, "rotate-left")) self.rotateSelection(-90)
     else if (eql(u8, name, "rotate-right")) self.rotateSelection(90)
-    else if (eql(u8, name, "extract")) self.chooseExtractDest()
+    else if (eql(u8, name, "extract")) {
+        const pages = self.selection() catch return;
+        defer self.allocator.free(pages);
+        self.chooseExtractDest(pages);
+    }
     else if (eql(u8, name, "delete")) self.deleteSelection()
     else if (eql(u8, name, "select-all")) self.selectAll();
 }
@@ -670,20 +717,40 @@ fn unparentLater(data: ?*anyopaque) callconv(.c) void {
     c.gtk_widget_unparent(cast(*c.GtkWidget, data orelse return));
 }
 
-fn onDragBegin(_: *c.GtkGestureDrag, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
+fn onDragBegin(gesture: *c.GtkGestureDrag, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *PageGrid = cast(*PageGrid, userdata orelse return);
     const pt = self.contentPoint(x, y);
     self.drag_start_x = x;
     self.drag_start_y = y;
     self.drag_page = self.layout.hitTest(pt.x, pt.y);
     self.dragging = false;
+    self.banding = false;
+    self.band_x = pt.x;
+    self.band_y = pt.y;
+    const state = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
+    self.band_add = (state & keymap.Mod.CONTROL) != 0;
 }
 
 fn onDragUpdate(gesture: *c.GtkGestureDrag, dx: f64, dy: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *PageGrid = cast(*PageGrid, userdata orelse return);
-    const page = self.drag_page orelse return;
     const x = self.drag_start_x + dx;
     const y = self.drag_start_y + dy;
+    const page = self.drag_page orelse {
+        // From empty space, a band
+        if (!self.banding) {
+            if (c.gtk_drag_check_threshold(self.canvas, @intFromFloat(self.drag_start_x), @intFromFloat(self.drag_start_y), @intFromFloat(x), @intFromFloat(y)) == 0) return;
+            _ = c.gtk_gesture_set_state(cast(*c.GtkGesture, gesture), c.GTK_EVENT_SEQUENCE_CLAIMED);
+            self.band_base.resize(self.allocator, self.pageCount(), false) catch return;
+            self.band_base.unsetAll();
+            if (self.band_add) self.band_base.setUnion(self.selected);
+            self.banding = true;
+        }
+        self.drag_x = x;
+        self.drag_y = y;
+        self.updateBand();
+        self.updateAutoscroll();
+        return;
+    };
     if (!self.dragging) {
         if (c.gtk_drag_check_threshold(self.canvas, @intFromFloat(self.drag_start_x), @intFromFloat(self.drag_start_y), @intFromFloat(x), @intFromFloat(y)) == 0) return;
         _ = c.gtk_gesture_set_state(cast(*c.GtkGesture, gesture), c.GTK_EVENT_SEQUENCE_CLAIMED);
@@ -700,6 +767,7 @@ fn onDragUpdate(gesture: *c.GtkGestureDrag, dx: f64, dy: f64, userdata: ?*anyopa
 
 fn onDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *PageGrid = cast(*PageGrid, userdata orelse return);
+    if (self.banding) return self.endDrag();
     if (!self.dragging) return;
     const pt = self.contentPoint(self.drag_x, self.drag_y);
     const before = self.layout.insertionAt(pt.x, pt.y).index;
@@ -708,7 +776,34 @@ fn onDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callco
     self.moveSelection(before);
 }
 
+/// Select what the band touches, with what it adds to
+fn updateBand(self: *PageGrid) void {
+    if (self.band_base.bit_length != self.pageCount()) return;
+    const pt = self.contentPoint(self.drag_x, self.drag_y);
+    var buf: [256]usize = undefined;
+    self.selected.unsetAll();
+    self.selected.setUnion(self.band_base);
+    // In slices, as a tall band over small thumbnails can touch many pages
+    var y0 = @min(self.band_y, pt.y);
+    const y1 = @max(self.band_y, pt.y);
+    while (true) {
+        const n = self.layout.pagesTouching(self.band_x, y0, pt.x, y1, &buf);
+        for (buf[0..n]) |p| self.selected.set(p);
+        if (n < buf.len) break;
+        // Go on below the last row the slice reached
+        y0 = self.layout.rects[buf[n - 1]].y + self.layout.rects[buf[n - 1]].height + 1.0;
+        if (y0 > y1) break;
+    }
+    var it = self.selected.iterator(.{});
+    if (it.next()) |first| {
+        self.focus = first;
+        self.anchor = first;
+    }
+    self.selectionChanged();
+}
+
 fn endDrag(self: *PageGrid) void {
+    self.banding = false;
     self.dragging = false;
     self.drag_page = null;
     self.dropping = false;
@@ -723,7 +818,7 @@ fn updateAutoscroll(self: *PageGrid) void {
 }
 
 fn autoscrollSpeed(self: *const PageGrid) f64 {
-    if (!self.dragging and !self.dropping) return 0.0;
+    if (!self.dragging and !self.dropping and !self.banding) return 0.0;
     const h: f64 = @floatFromInt(Canvas.getViewport(self.canvas).h);
     if (self.drag_y < AUTOSCROLL_EDGE) return -(AUTOSCROLL_EDGE - self.drag_y) / 2.0;
     if (self.drag_y > h - AUTOSCROLL_EDGE) return (self.drag_y - (h - AUTOSCROLL_EDGE)) / 2.0;
@@ -738,6 +833,7 @@ fn onAutoscroll(userdata: ?*anyopaque) callconv(.c) c.gboolean {
         return 0;
     }
     Canvas.scrollBy(self.canvas, 0.0, speed);
+    if (self.banding) self.updateBand();
     Canvas.queueDraw(self.canvas);
     return 1;
 }
@@ -834,6 +930,15 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int, heig
     }
 
     if (self.dragging or self.dropping) self.drawDrop(snapshot, accent);
+    if (self.banding) {
+        const pt = self.contentPoint(self.drag_x, self.drag_y);
+        const x: f32 = @floatCast(@min(self.band_x, pt.x) - scroll.x);
+        const y: f32 = @floatCast(@min(self.band_y, pt.y) - sy);
+        const w: f32 = @floatCast(@abs(pt.x - self.band_x));
+        const h: f32 = @floatCast(@abs(pt.y - self.band_y));
+        draw.rect(snapshot, x, y, w, h, .{ accent.red, accent.green, accent.blue, 0.2 });
+        draw.border(snapshot, x, y, w, h, 1.0, .{ accent.red, accent.green, accent.blue, 0.8 });
+    }
 }
 
 fn drawPage(self: *PageGrid, snapshot: draw.Snapshot, p: usize, x: f32, y: f32, scale: f32) void {

@@ -17,7 +17,8 @@ const action_names = [_][*:0]const u8{
     "toggle-chrome", "shortcuts",        "about",             "properties",
     "history-back",  "history-forward",  "copy-image",        "save-image",
     "preferences",   "redact-selection", "copy-annot",        "cut-annot",
-    "paste",
+    "paste",         "organize-at",      "page-rotate-cw",    "page-rotate-ccw",
+    "page-delete",   "page-extract",     "page-insert-file",  "undo",
 };
 
 /// Actions that show a check mark: their state is set with `setToggle`
@@ -247,6 +248,37 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
         .{ "_Back", "win.history-back" },
         .{ "_Forward", "win.history-forward" },
     });
+    popupMenuAt(canvas, root, x, y);
+}
+
+/// The menu for a thumbnail in the sidebar, at (x, y) in `canvas`: changes to that page,
+/// which `can_delete` unless it is the only one, then the grid for more
+pub fn showThumbContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x: f64, y: f64, can_delete: bool) void {
+    const root = c.g_menu_new().?;
+    // The turns as a row of icon buttons, as Nautilus has for cut, copy and paste; their
+    // labels become the tooltips
+    const turns = c.g_menu_new().?;
+    defer c.g_object_unref(turns);
+    for ([_][3][*:0]const u8{
+        .{ "Rotate Counter-Clockwise", "win.page-rotate-ccw", "object-rotate-left-symbolic" },
+        .{ "Rotate Clockwise", "win.page-rotate-cw", "object-rotate-right-symbolic" },
+    }) |t| {
+        const item = c.g_menu_item_new(t[0], t[1]);
+        defer c.g_object_unref(item);
+        c.g_menu_item_set_attribute_value(item, "verb-icon", c.g_variant_new_string(t[2]));
+        c.g_menu_append_item(turns, item);
+    }
+    const section = c.g_menu_item_new_section(null, ui.cast(*c.GMenuModel, turns));
+    defer c.g_object_unref(section);
+    c.g_menu_item_set_attribute_value(section, "display-hint", c.g_variant_new_string("horizontal-buttons"));
+    c.g_menu_append_item(root, section);
+    setEnabled(window, "page-delete", can_delete);
+    appendSection(root, &.{.{ "_Delete Page", "win.page-delete" }});
+    appendSection(root, &.{
+        .{ "_Extract Page…", "win.page-extract" },
+        .{ "_Insert Pages From File…", "win.page-insert-file" },
+    });
+    appendSection(root, &.{.{ "Or_ganize Pages…", "win.organize-at" }});
     popupMenuAt(canvas, root, x, y);
 }
 
