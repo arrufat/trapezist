@@ -618,6 +618,7 @@ fn annotRow(doc: *Document, page_idx: usize, a: PageAnnot, replies: usize) *c.Gt
         if (a.contents) |file| c.gtk_widget_set_tooltip_text(picture, file.ptr);
         c.gtk_box_append(body, picture);
         c.gtk_box_append(cast(*c.GtkBox, row), cast(*c.GtkWidget, body));
+        appendReplyCount(cast(*c.GtkBox, row), replies);
         return row;
     };
     const text = a.marked_text orelse a.contents;
@@ -634,16 +635,20 @@ fn annotRow(doc: *Document, page_idx: usize, a: PageAnnot, replies: usize) *c.Gt
     c.gtk_widget_set_hexpand(text_lbl, 1);
     c.gtk_box_append(body, text_lbl);
     c.gtk_box_append(cast(*c.GtkBox, row), cast(*c.GtkWidget, body));
-    if (replies > 0) {
-        var rbuf: [32]u8 = undefined;
-        const txt = std.fmt.bufPrintSentinel(&rbuf, "{d} {s}", .{ replies, if (replies == 1) "reply" else "replies" }, 0) catch "";
-        const lbl = c.gtk_label_new(txt.ptr);
-        c.gtk_widget_add_css_class(lbl, "dim-label");
-        c.gtk_widget_add_css_class(lbl, "caption");
-        c.gtk_label_set_xalign(cast(*c.GtkLabel, lbl), 0.0);
-        c.gtk_box_append(cast(*c.GtkBox, row), lbl);
-    }
+    appendReplyCount(cast(*c.GtkBox, row), replies);
     return row;
+}
+
+/// "N replies" under an annotation's row, if it has any
+fn appendReplyCount(row: *c.GtkBox, replies: usize) void {
+    if (replies == 0) return;
+    var buf: [32]u8 = undefined;
+    const txt = std.fmt.bufPrintSentinel(&buf, "{d} {s}", .{ replies, if (replies == 1) "reply" else "replies" }, 0) catch return;
+    const lbl = c.gtk_label_new(txt.ptr);
+    c.gtk_widget_add_css_class(lbl, "dim-label");
+    c.gtk_widget_add_css_class(lbl, "caption");
+    c.gtk_label_set_xalign(cast(*c.GtkLabel, lbl), 0.0);
+    c.gtk_box_append(row, lbl);
 }
 
 /// How many replies answer annotation `obj_num`, or its replies, among `annots`
