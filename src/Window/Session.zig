@@ -89,7 +89,8 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
             dialogs.promptPassword(cast(*c.GtkWidget, w.window), body, Session, self, onPasswordSubmitted);
             return;
         }
-        if (!reloading) w.showErrorToast(&err_buf, "Failed to open document");
+        const msg = std.mem.sliceTo(&err_buf, 0);
+        if (!reloading) w.showToast(if (msg.len > 0) msg else "Failed to open document");
         return;
     };
 
@@ -182,10 +183,9 @@ pub fn save(self: *Session) void {
     var resume_monitor = true;
     defer if (resume_monitor) self.watch(path);
 
-    var err_buf: [256]u8 = @splat(0);
     if (doc.canSaveIncrementally()) {
-        doc.save(path, true, &err_buf) catch {
-            w.showErrorToast(&err_buf, "Failed to save PDF");
+        doc.save(path, true) catch {
+            w.showDocError("Failed to save PDF");
             return;
         };
         self.setDirty(false);
@@ -199,8 +199,8 @@ pub fn save(self: *Session) void {
         w.showToast("Path too long to save");
         return;
     };
-    doc.save(tmp_path, false, &err_buf) catch {
-        w.showErrorToast(&err_buf, "Failed to save PDF");
+    doc.save(tmp_path, false) catch {
+        w.showDocError("Failed to save PDF");
         return;
     };
     std.Io.Dir.renameAbsolute(tmp_path, path, w.io) catch {
@@ -232,10 +232,9 @@ fn onSaveAsChosen(self: *Session, dest: [:0]const u8) void {
     if (dest.len == 0) return;
 
     self.watch(null);
-    var err_buf: [256]u8 = @splat(0);
-    doc.save(dest, false, &err_buf) catch {
+    doc.save(dest, false) catch {
         self.watch(self.path);
-        w.showErrorToast(&err_buf, "Failed to save PDF");
+        w.showDocError("Failed to save PDF");
         return;
     };
 

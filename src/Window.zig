@@ -515,8 +515,9 @@ pub fn showToast(self: *Window, msg: []const u8) void {
     c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
 }
 
-pub fn showErrorToast(self: *Window, err_buf: *const [256]u8, fallback: []const u8) void {
-    const msg = std.mem.sliceTo(err_buf, 0);
+/// Toast why the last change to the document failed, as MuPDF told, else `fallback`
+pub fn showDocError(self: *Window, fallback: []const u8) void {
+    const msg = if (self.doc) |d| d.lastError() else "";
     self.showToast(if (msg.len > 0) msg else fallback);
 }
 

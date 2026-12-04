@@ -533,6 +533,9 @@ render_map: ?[]?usize = null,
 undo_pos: c_int = 0,
 /// The modification date was set by hand since the last save: saving keeps it
 mod_date_set: bool = false,
+/// Why the last edit, undo, save or change to the pages failed, as MuPDF told. Written
+/// on the main thread only: the render workers' calls record no errors.
+last_error: [256]u8 = @splat(0),
 
 pub const AnnotRef = struct {
     page_index: usize,
@@ -654,6 +657,17 @@ pub fn openWithLayout(
         .is_reflowable = info.is_reflowable != 0,
     };
     return self;
+}
+
+/// Why the last edit, undo, save or change to the pages failed; empty when MuPDF didn't say
+pub fn lastError(self: *const Document) []const u8 {
+    return std.mem.sliceTo(&self.last_error, 0);
+}
+
+/// `last_error`, cleared, for a shim call to fill
+fn errBuf(self: *Document) [*c]u8 {
+    self.last_error[0] = 0;
+    return &self.last_error;
 }
 
 pub fn deinit(self: *Document) void {
@@ -1302,11 +1316,11 @@ const Step = struct {
 
 /// Undo the last step; returns what it changed. When the pages changed, their sizes
 /// and count are already current again, and `page_map` tells where each went.
-pub fn undo(self: *Document, err_buf: []u8) !Changed {
+pub fn undo(self: *Document) !Changed {
     const step = self.stepAt(self.undoState().current - 1);
     // Back to where each page was: the step's map turned round
     const map: ?[]?usize = if (step.changed == .pages) invertPageMap(self.allocator, step.page_map, self.pageCount()) else null;
-    const rc = mc.tpz_doc_undo(self.root_ctx, self.doc, 0, errBufPtr(err_buf), err_buf.len);
+    const rc = mc.tpz_doc_undo(self.root_ctx, self.doc, 0, self.errBuf(), self.last_error.len);
     if (rc != 0) {
         if (map) |m| self.allocator.free(m);
         return error.UndoFailed;
@@ -1317,10 +1331,10 @@ pub fn undo(self: *Document, err_buf: []u8) !Changed {
 }
 
 /// Redo the next step; returns what it changed, as `undo`
-pub fn redo(self: *Document, err_buf: []u8) !Changed {
+pub fn redo(self: *Document) !Changed {
     const step = self.stepAt(self.undoState().current);
     const map: ?[]?usize = if (step.page_map) |m| self.allocator.dupe(?usize, m) catch null else null;
-    const rc = mc.tpz_doc_undo(self.root_ctx, self.doc, 1, errBufPtr(err_buf), err_buf.len);
+    const rc = mc.tpz_doc_undo(self.root_ctx, self.doc, 1, self.errBuf(), self.last_error.len);
     if (rc != 0) {
         if (map) |m| self.allocator.free(m);
         return error.RedoFailed;
@@ -1488,11 +1502,11 @@ fn pageIndices(self: *const Document, pages: []const usize) ![]c_int {
 
 /// Make the pages those at `order`, in that order, as one undo step: a page left out
 /// is deleted. At least one page has to stay.
-pub fn rearrangePages(self: *Document, order: []const usize, err_buf: []u8) !void {
+pub fn rearrangePages(self: *Document, order: []const usize) !void {
     if (order.len == 0) return error.PagesFailed;
     const idx = try self.pageIndices(order);
     defer self.allocator.free(idx);
-    if (mc.tpz_doc_rearrange_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), errBufPtr(err_buf), err_buf.len) != 0) return error.PagesFailed;
+    if (mc.tpz_doc_rearrange_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), self.errBuf(), self.last_error.len) != 0) return error.PagesFailed;
     const map: ?[]?usize = self.allocator.alloc(?usize, self.pageCount()) catch null;
     if (map) |m| {
         @memset(m, null);
@@ -1509,19 +1523,19 @@ fn pageMask(self: *const Document, pages: []const usize) !std.DynamicBitSetUnman
 }
 
 /// Delete `pages`, as one undo step; not all of them
-pub fn deletePages(self: *Document, pages: []const usize, err_buf: []u8) !void {
+pub fn deletePages(self: *Document, pages: []const usize) !void {
     var mask = try self.pageMask(pages);
     defer mask.deinit(self.allocator);
     var order: std.ArrayList(usize) = try .initCapacity(self.allocator, self.pageCount());
     defer order.deinit(self.allocator);
     var it = mask.iterator(.{ .kind = .unset });
     while (it.next()) |i| order.appendAssumeCapacity(i);
-    try self.rearrangePages(order.items, err_buf);
+    try self.rearrangePages(order.items);
 }
 
 /// Move `pages` (in the order given) to stand before page `before`, which may be the
 /// page count, as one undo step
-pub fn movePages(self: *Document, pages: []const usize, before: usize, err_buf: []u8) !void {
+pub fn movePages(self: *Document, pages: []const usize, before: usize) !void {
     var mask = try self.pageMask(pages);
     defer mask.deinit(self.allocator);
     var order: std.ArrayList(usize) = try .initCapacity(self.allocator, self.pageCount() + pages.len);
@@ -1530,31 +1544,31 @@ pub fn movePages(self: *Document, pages: []const usize, before: usize, err_buf: 
         if (i == before) order.appendSliceAssumeCapacity(pages);
         if (i < self.pageCount() and !mask.isSet(i)) order.appendAssumeCapacity(i);
     }
-    try self.rearrangePages(order.items, err_buf);
+    try self.rearrangePages(order.items);
 }
 
 /// Turn `pages` by `degrees` (a multiple of 90) clockwise, in the document, as one undo step
-pub fn rotatePages(self: *Document, pages: []const usize, degrees: i32, err_buf: []u8) !void {
+pub fn rotatePages(self: *Document, pages: []const usize, degrees: i32) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
-    if (mc.tpz_doc_rotate_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), degrees, errBufPtr(err_buf), err_buf.len) != 0) return error.PagesFailed;
+    if (mc.tpz_doc_rotate_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), degrees, self.errBuf(), self.last_error.len) != 0) return error.PagesFailed;
     try self.pagesChanged(self.identityPageMap(self.pageCount()), pages);
 }
 
 /// Insert a blank page of `size` before page `at` (the page count: at the end), as one
 /// undo step
-pub fn insertBlankPage(self: *Document, at: usize, size: geometry.PageSizePt, err_buf: []u8) !void {
+pub fn insertBlankPage(self: *Document, at: usize, size: geometry.PageSizePt) !void {
     if (at > self.pageCount()) return error.NoSuchPage;
-    if (mc.tpz_doc_insert_blank_page(self.root_ctx, self.doc, @intCast(at), size.width, size.height, errBufPtr(err_buf), err_buf.len) != 0) return error.PagesFailed;
+    if (mc.tpz_doc_insert_blank_page(self.root_ctx, self.doc, @intCast(at), size.width, size.height, self.errBuf(), self.last_error.len) != 0) return error.PagesFailed;
     try self.pagesChanged(self.shiftedPageMap(at, 1), &.{});
 }
 
 /// Insert every page of the PDFs at `paths`, in that order, before page `at`, as one
 /// undo step; returns how many
-pub fn insertFiles(self: *Document, at: usize, paths: []const [*:0]const u8, err_buf: []u8) !usize {
+pub fn insertFiles(self: *Document, at: usize, paths: []const [*:0]const u8) !usize {
     if (at > self.pageCount()) return error.NoSuchPage;
     if (paths.len == 0) return 0;
-    if (mc.tpz_doc_insert_files(self.root_ctx, self.doc, @intCast(at), @ptrCast(paths.ptr), @intCast(paths.len), errBufPtr(err_buf), err_buf.len) != 0) return error.PagesFailed;
+    if (mc.tpz_doc_insert_files(self.root_ctx, self.doc, @intCast(at), @ptrCast(paths.ptr), @intCast(paths.len), self.errBuf(), self.last_error.len) != 0) return error.PagesFailed;
     const after: usize = @intCast(@max(0, mc.tpz_doc_recount_pages(self.root_ctx, self.doc)));
     const inserted = after -| self.pageCount();
     try self.pagesChanged(self.shiftedPageMap(at, inserted), &.{});
@@ -1562,10 +1576,10 @@ pub fn insertFiles(self: *Document, at: usize, paths: []const [*:0]const u8, err
 }
 
 /// Write a new PDF at `dest` holding copies of `pages`, in that order
-pub fn extractPages(self: *Document, pages: []const usize, dest: [:0]const u8, err_buf: []u8) !void {
+pub fn extractPages(self: *Document, pages: []const usize, dest: [:0]const u8) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
-    if (mc.tpz_doc_extract_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), dest.ptr, errBufPtr(err_buf), err_buf.len) != 0) return error.ExtractFailed;
+    if (mc.tpz_doc_extract_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), dest.ptr, self.errBuf(), self.last_error.len) != 0) return error.ExtractFailed;
 }
 
 /// Sign the annotations made from now on, in any document, with `name`; empty for no one
@@ -1685,15 +1699,15 @@ const note_icon_pt: f32 = 20;
 const fallback_page_size: geometry.PageSizePt = .{ .width = 612, .height = 792 };
 
 /// Make the annotation `spec` describes on `page_index`; returns it
-fn addAnnot(self: *Document, page_index: usize, spec: mc.TpzAnnotSpec, err_buf: []u8) !i32 {
-    const obj = mc.tpz_doc_add_annot(self.root_ctx, self.doc, @intCast(page_index), &spec, errBufPtr(err_buf), err_buf.len);
+fn addAnnot(self: *Document, page_index: usize, spec: mc.TpzAnnotSpec) !i32 {
+    const obj = mc.tpz_doc_add_annot(self.root_ctx, self.doc, @intCast(page_index), &spec, self.errBuf(), self.last_error.len);
     try self.annotEdited(page_index, @min(obj, 0));
     return obj;
 }
 
 /// Set the `fields` (mc.TPZ_EDIT_*) of annotation `obj_num` of `page_index` to `spec`'s
-fn editAnnot(self: *Document, page_index: usize, obj_num: i32, fields: c_int, spec: mc.TpzAnnotSpec, err_buf: []u8) !void {
-    try self.annotEdited(page_index, mc.tpz_doc_edit_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, fields, &spec, errBufPtr(err_buf), err_buf.len));
+fn editAnnot(self: *Document, page_index: usize, obj_num: i32, fields: c_int, spec: mc.TpzAnnotSpec) !void {
+    try self.annotEdited(page_index, mc.tpz_doc_edit_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, fields, &spec, self.errBuf(), self.last_error.len));
 }
 
 /// After an annotation edit of `page_index` that returned `rc`
@@ -1710,25 +1724,25 @@ fn fontOrDefault(font_name: [:0]const u8) [*:0]const u8 {
 /// Put the image in file `path` on `page_index` as a Stamp annotation, its top-left
 /// corner at (x_pt, y_pt) as far as it fits, at its own size scaled down to fit
 /// `max_w` x `max_h` points. Returns the annotation.
-pub fn addImageStamp(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32, err_buf: []u8) !i32 {
+pub fn addImageStamp(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32) !i32 {
     if (!(max_w > 0 and max_h > 0)) return error.AnnotFailed;
     return self.addAnnot(page_index, .{
         .type = mc.TPZ_ANNOT_STAMP,
         .step = "Add Image",
         .rect = .{ .x0 = x_pt, .y0 = y_pt, .x1 = x_pt + max_w, .y1 = y_pt + max_h },
         .image_path = path.ptr,
-    }, err_buf);
+    });
 }
 
 /// Show the image in file `path` in Stamp annotation `obj_num` of `page_index`, in place
 /// of its own, as wide as before and as tall as the new image's proportions make it
-pub fn setStampImage(self: *Document, page_index: usize, obj_num: i32, path: [:0]const u8, err_buf: []u8) !void {
-    try self.editAnnot(page_index, obj_num, mc.TPZ_EDIT_IMAGE, .{ .step = "Change Image", .image_path = path.ptr }, err_buf);
+pub fn setStampImage(self: *Document, page_index: usize, obj_num: i32, path: [:0]const u8) !void {
+    try self.editAnnot(page_index, obj_num, mc.TPZ_EDIT_IMAGE, .{ .step = "Change Image", .image_path = path.ptr });
 }
 
 /// Put a note holding `text` on `page_index` in `rgb`, its icon's top-left corner at
 /// (x_pt, y_pt) as far as it fits. Returns the annotation.
-pub fn addNote(self: *Document, page_index: usize, x_pt: f32, y_pt: f32, rgb: [3]f32, text: [:0]const u8, err_buf: []u8) !i32 {
+pub fn addNote(self: *Document, page_index: usize, x_pt: f32, y_pt: f32, rgb: [3]f32, text: [:0]const u8) !i32 {
     if (page_index >= self.pageCount()) return error.AnnotFailed;
     const size = self.page_sizes[page_index];
     const x = @max(0, @min(x_pt, size.width - note_icon_pt));
@@ -1740,13 +1754,13 @@ pub fn addNote(self: *Document, page_index: usize, x_pt: f32, y_pt: f32, rgb: [3
         .rect = .{ .x0 = x, .y0 = y, .x1 = x + note_icon_pt, .y1 = y + note_icon_pt },
         .rgb = &rgb,
         .contents = text.ptr,
-    }, err_buf);
+    });
 }
 
 /// Answer annotation `parent` of `page_index` with `text`, as an undo step of its own, or
 /// with `merge` as part of the last one: a note of its own, which isn't drawn, where the
 /// parent starts. Returns the reply.
-pub fn addReply(self: *Document, page_index: usize, parent: i32, text: [:0]const u8, merge: bool, err_buf: []u8) !i32 {
+pub fn addReply(self: *Document, page_index: usize, parent: i32, text: [:0]const u8, merge: bool) !i32 {
     const r = for (self.getPageAnnots(page_index)) |a| {
         if (a.obj_num == parent) break a.rect;
     } else return error.AnnotFailed;
@@ -1758,12 +1772,12 @@ pub fn addReply(self: *Document, page_index: usize, parent: i32, text: [:0]const
         .rect = .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x0 + note_icon_pt, .y1 = r.y0 + note_icon_pt },
         .in_reply_to = parent,
         .contents = text.ptr,
-    }, err_buf);
+    });
 }
 
 /// Draw `shape` on `page_index` in `rgb`, `width` points wide: an arrow from `a` to `b`,
 /// or a rectangle or ellipse filling the box between them. Returns the annotation.
-pub fn addShape(self: *Document, page_index: usize, shape: Shape, a: geometry.PointPt, b: geometry.PointPt, rgb: [3]f32, width: f32, err_buf: []u8) !i32 {
+pub fn addShape(self: *Document, page_index: usize, shape: Shape, a: geometry.PointPt, b: geometry.PointPt, rgb: [3]f32, width: f32) !i32 {
     if (!(width > 0)) return error.AnnotFailed;
     const ends = [2]geometry.PointPt{ a, b };
     return self.addAnnot(page_index, .{
@@ -1777,12 +1791,12 @@ pub fn addShape(self: *Document, page_index: usize, shape: Shape, a: geometry.Po
         .rect = if (shape == .arrow) .{} else .{ .x0 = @min(a.x, b.x), .y0 = @min(a.y, b.y), .x1 = @max(a.x, b.x), .y1 = @max(a.y, b.y) },
         .rgb = &rgb,
         .border_width = width,
-    }, err_buf);
+    });
 }
 
 /// Draw a closed polygon through `points` on `page_index` in `rgb`, `width` points wide.
 /// Returns the annotation.
-pub fn addPolygon(self: *Document, page_index: usize, points: []const geometry.PointPt, rgb: [3]f32, width: f32, err_buf: []u8) !i32 {
+pub fn addPolygon(self: *Document, page_index: usize, points: []const geometry.PointPt, rgb: [3]f32, width: f32) !i32 {
     if (points.len < 3 or !(width > 0)) return error.AnnotFailed;
     return self.addAnnot(page_index, .{
         .type = mc.TPZ_ANNOT_POLYGON,
@@ -1791,19 +1805,19 @@ pub fn addPolygon(self: *Document, page_index: usize, points: []const geometry.P
         .point_count = @intCast(points.len),
         .rgb = &rgb,
         .border_width = width,
-    }, err_buf);
+    });
 }
 
 /// Mark where text is to be inserted on `page_index` with a caret filling `rect`.
 /// Returns the annotation.
-pub fn addCaret(self: *Document, page_index: usize, rect: SelectionRect, rgb: [3]f32, err_buf: []u8) !i32 {
-    return self.addAnnot(page_index, .{ .type = mc.TPZ_ANNOT_CARET, .step = "Mark Insertion", .rect = as(mc.TpzRect, rect), .rgb = &rgb }, err_buf);
+pub fn addCaret(self: *Document, page_index: usize, rect: SelectionRect, rgb: [3]f32) !i32 {
+    return self.addAnnot(page_index, .{ .type = mc.TPZ_ANNOT_CARET, .step = "Mark Insertion", .rect = as(mc.TpzRect, rect), .rgb = &rgb });
 }
 
 /// Give annotation `obj_num` of `page_index` the text `text`, as an undo step of its own,
 /// or with `merge` as part of the last one
-pub fn setAnnotContents(self: *Document, page_index: usize, obj_num: i32, text: [:0]const u8, merge: bool, err_buf: []u8) !void {
-    try self.editAnnot(page_index, obj_num, mc.TPZ_EDIT_CONTENTS | mc.TPZ_EDIT_DATE, .{ .step = "Edit Note", .merge = @intFromBool(merge), .contents = text.ptr }, err_buf);
+pub fn setAnnotContents(self: *Document, page_index: usize, obj_num: i32, text: [:0]const u8, merge: bool) !void {
+    try self.editAnnot(page_index, obj_num, mc.TPZ_EDIT_CONTENTS | mc.TPZ_EDIT_DATE, .{ .step = "Edit Note", .merge = @intFromBool(merge), .contents = text.ptr });
 }
 
 /// How text is marked
@@ -1841,31 +1855,31 @@ pub const Markup = enum(u8) {
 
 /// Mark the text under `rects` of `page_index` as `kind` says, coloured `rgb`. Returns the
 /// annotation.
-pub fn addTextMarkup(self: *Document, page_index: usize, kind: Markup, rects: []const SelectionRect, rgb: [3]f32, err_buf: []u8) !i32 {
+pub fn addTextMarkup(self: *Document, page_index: usize, kind: Markup, rects: []const SelectionRect, rgb: [3]f32) !i32 {
     const step = switch (kind) {
         .highlight => "Add Highlight",
         .strike_out => "Add Strikeout",
         .underline => "Add Underline",
         .squiggly => "Add Squiggly Underline",
     };
-    return self.addMarkup(page_index, kind.annotType(), step, rects, &rgb, kind.opacity(), err_buf);
+    return self.addMarkup(page_index, kind.annotType(), step, rects, &rgb, kind.opacity());
 }
 
 /// Make text markup `obj_num` of `page_index` mark its text as `kind` in `rgb` instead,
 /// joining the last undo step with `merge`. Returns the markup now there, a new one when
 /// the kind changes.
-pub fn remark(self: *Document, page_index: usize, obj_num: i32, kind: Markup, rgb: [3]f32, merge: bool, err_buf: []u8) !i32 {
-    const obj = mc.tpz_doc_remark(self.root_ctx, self.doc, @intCast(page_index), obj_num, kind.annotType(), &rgb, kind.opacity(), @intFromBool(merge), errBufPtr(err_buf), err_buf.len);
+pub fn remark(self: *Document, page_index: usize, obj_num: i32, kind: Markup, rgb: [3]f32, merge: bool) !i32 {
+    const obj = mc.tpz_doc_remark(self.root_ctx, self.doc, @intCast(page_index), obj_num, kind.annotType(), &rgb, kind.opacity(), @intFromBool(merge), self.errBuf(), self.last_error.len);
     try self.annotEdited(page_index, @min(obj, 0));
     return obj;
 }
 
 /// Mark `rects` of `page_index` for redaction, as one Redact annotation
-pub fn addRedaction(self: *Document, page_index: usize, rects: []const SelectionRect, err_buf: []u8) !i32 {
-    return self.addMarkup(page_index, mc.TPZ_ANNOT_REDACT, "Mark for Redaction", rects, null, 0, err_buf);
+pub fn addRedaction(self: *Document, page_index: usize, rects: []const SelectionRect) !i32 {
+    return self.addMarkup(page_index, mc.TPZ_ANNOT_REDACT, "Mark for Redaction", rects, null, 0);
 }
 
-fn addMarkup(self: *Document, page_index: usize, annot_type: c_int, step: [*:0]const u8, rects: []const SelectionRect, rgb: ?*const [3]f32, opacity: f32, err_buf: []u8) !i32 {
+fn addMarkup(self: *Document, page_index: usize, annot_type: c_int, step: [*:0]const u8, rects: []const SelectionRect, rgb: ?*const [3]f32, opacity: f32) !i32 {
     if (rects.len == 0) return error.InvalidArgument;
     return self.addAnnot(page_index, .{
         .type = annot_type,
@@ -1874,7 +1888,7 @@ fn addMarkup(self: *Document, page_index: usize, annot_type: c_int, step: [*:0]c
         .quad_count = @intCast(rects.len),
         .rgb = if (rgb) |c| c else null,
         .opacity = opacity,
-    }, err_buf);
+    });
 }
 
 /// Replace page text, as one undo step: remove the text overlapping `remove` on
@@ -1889,12 +1903,11 @@ pub fn replaceText(
     font_name: [:0]const u8,
     font_size: f32,
     rgb: [3]f32,
-    err_buf: []u8,
 ) !?i32 {
     var spec = freeTextSpec("Edit Text", rect, text, font_name, font_size, &rgb);
     if (text.len == 0) spec.type = mc.TPZ_ANNOT_NONE;
     spec.erase = @ptrCast(&remove);
-    const obj = try self.addAnnot(page_index, spec, err_buf);
+    const obj = try self.addAnnot(page_index, spec);
     return if (obj > 0) obj else null;
 }
 
@@ -1912,7 +1925,7 @@ fn freeTextSpec(step: [*:0]const u8, rect: SelectionRect, text: [:0]const u8, fo
 
 /// Redact `rects` on `page_index` at once, as one undo step: what lies under them is
 /// removed from the document and painted over in black. Other marks are left as they are.
-pub fn redact(self: *Document, page_index: usize, rects: []const SelectionRect, err_buf: []u8) !void {
+pub fn redact(self: *Document, page_index: usize, rects: []const SelectionRect) !void {
     if (rects.len == 0) return error.RedactFailed;
     _ = self.addAnnot(page_index, .{
         .type = mc.TPZ_ANNOT_REDACT,
@@ -1920,15 +1933,15 @@ pub fn redact(self: *Document, page_index: usize, rects: []const SelectionRect, 
         .quads = @ptrCast(rects.ptr),
         .quad_count = @intCast(rects.len),
         .redact_now = 1,
-    }, err_buf) catch return error.RedactFailed;
+    }) catch return error.RedactFailed;
 }
 
 /// Apply every redaction mark, as one undo step: what lies under each is removed from
 /// the document and painted over in black. Returns the number of pages changed. Saving
 /// then rewrites the whole file, so the removed content is not left in it.
-pub fn applyRedactions(self: *Document, err_buf: []u8) !usize {
+pub fn applyRedactions(self: *Document) !usize {
     var pages: c_int = 0;
-    if (mc.tpz_doc_apply_redactions(self.root_ctx, self.doc, &pages, errBufPtr(err_buf), err_buf.len) != 0) return error.RedactFailed;
+    if (mc.tpz_doc_apply_redactions(self.root_ctx, self.doc, &pages, self.errBuf(), self.last_error.len) != 0) return error.RedactFailed;
     if (pages > 0) {
         self.invalidateAllPages();
         self.noteStep(.any, null, &.{});
@@ -1944,9 +1957,8 @@ pub fn addFreeText(
     font_name_z: [:0]const u8,
     font_size: f32,
     rgb: [3]f32,
-    err_buf: []u8,
 ) !i32 {
-    return self.addAnnot(page_index, freeTextSpec("Add Text", rect, text_z, font_name_z, font_size, &rgb), err_buf);
+    return self.addAnnot(page_index, freeTextSpec("Add Text", rect, text_z, font_name_z, font_size, &rgb));
 }
 
 pub fn updateFreeText(
@@ -1959,11 +1971,10 @@ pub fn updateFreeText(
     font_size: f32,
     rgb: [3]f32,
     merge: bool,
-    err_buf: []u8,
 ) !void {
     var spec = freeTextSpec("Edit Text", rect, text_z, font_name_z, font_size, &rgb);
     spec.merge = @intFromBool(merge);
-    try self.editAnnot(page_index, obj_num, mc.TPZ_EDIT_RECT | mc.TPZ_EDIT_FONT | mc.TPZ_EDIT_CONTENTS, spec, err_buf);
+    try self.editAnnot(page_index, obj_num, mc.TPZ_EDIT_RECT | mc.TPZ_EDIT_FONT | mc.TPZ_EDIT_CONTENTS, spec);
 }
 
 /// Draw the strokes of `points`, `stroke_counts` in each, on `page_index`: `stroke_width`
@@ -1976,7 +1987,6 @@ pub fn addInk(
     stroke_width: f32,
     rgb: [3]f32,
     opacity: f32,
-    err_buf: []u8,
 ) !i32 {
     var total: usize = 0;
     for (stroke_counts) |n| total += @intCast(@max(n, 0));
@@ -1990,7 +2000,7 @@ pub fn addInk(
         .border_width = if (stroke_width > 0.2) stroke_width else 2.0,
         .rgb = &rgb,
         .opacity = if (opacity > 0) opacity else 1.0,
-    }, err_buf);
+    });
 }
 
 /// Transform an annotation by `m` in page space: an Ink annotation's strokes point by
@@ -2003,15 +2013,14 @@ pub fn transformAnnot(
     m: Matrix,
     border_scale: f32,
     merge: bool,
-    err_buf: []u8,
 ) !void {
-    try self.annotEdited(page_index, mc.tpz_doc_transform_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, @ptrCast(&m), border_scale, @intFromBool(merge), errBufPtr(err_buf), err_buf.len));
+    try self.annotEdited(page_index, mc.tpz_doc_transform_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, @ptrCast(&m), border_scale, @intFromBool(merge), self.errBuf(), self.last_error.len));
 }
 
 /// Move annotation `obj_num` from `src_page` to `dst_page`, transformed there by `m`, as one
 /// undo step. Returns the annotation on its new page.
-pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page: usize, m: Matrix, err_buf: []u8) !i32 {
-    const moved = mc.tpz_doc_move_annot(self.root_ctx, self.doc, @intCast(src_page), obj_num, @intCast(dst_page), @ptrCast(&m), errBufPtr(err_buf), err_buf.len);
+pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page: usize, m: Matrix) !i32 {
+    const moved = mc.tpz_doc_move_annot(self.root_ctx, self.doc, @intCast(src_page), obj_num, @intCast(dst_page), @ptrCast(&m), self.errBuf(), self.last_error.len);
     if (moved < 0) return error.AnnotFailed;
     self.invalidatePage(src_page);
     self.invalidatePage(dst_page);
@@ -2033,8 +2042,8 @@ pub fn copyAnnot(self: *Document, allocator: Allocator, page_index: usize, obj_n
 
 /// Paste an annotation `copyAnnot` gave on `page_index`, its top-left corner at `at`, or
 /// where it was; either way kept on the page. Returns the new annotation.
-pub fn pasteAnnot(self: *Document, page_index: usize, clip: []const u8, at: ?geometry.PointPt, err_buf: []u8) !i32 {
-    const obj = mc.tpz_doc_paste_annot(self.root_ctx, self.doc, @intCast(page_index), clip.ptr, clip.len, if (at) |*p| @ptrCast(p) else null, errBufPtr(err_buf), err_buf.len);
+pub fn pasteAnnot(self: *Document, page_index: usize, clip: []const u8, at: ?geometry.PointPt) !i32 {
+    const obj = mc.tpz_doc_paste_annot(self.root_ctx, self.doc, @intCast(page_index), clip.ptr, clip.len, if (at) |*p| @ptrCast(p) else null, self.errBuf(), self.last_error.len);
     try self.annotEdited(page_index, @min(obj, 0));
     return obj;
 }
@@ -2056,7 +2065,6 @@ pub fn setAnnotStyle(
     rgb: ?[3]f32,
     border_width: ?f32,
     merge: bool,
-    err_buf: []u8,
 ) !void {
     const width = border_width orelse 0;
     var fields: c_int = 0;
@@ -2067,16 +2075,15 @@ pub fn setAnnotStyle(
         .merge = @intFromBool(merge),
         .rgb = if (rgb) |*col| col else null,
         .border_width = width,
-    }, err_buf);
+    });
 }
 
 pub fn deleteAnnot(
     self: *Document,
     page_index: usize,
     obj_num: i32,
-    err_buf: []u8,
 ) !void {
-    return self.deleteAnnotMerged(page_index, obj_num, false, err_buf);
+    return self.deleteAnnotMerged(page_index, obj_num, false);
 }
 
 /// Delete annotation `obj_num` of `page_index`, with its replies, and theirs, as an undo
@@ -2086,7 +2093,6 @@ pub fn deleteAnnotMerged(
     page_index: usize,
     obj_num: i32,
     merge: bool,
-    err_buf: []u8,
 ) !void {
     var gone: std.ArrayList(c_int) = .empty;
     defer gone.deinit(self.allocator);
@@ -2098,7 +2104,7 @@ pub fn deleteAnnotMerged(
             try gone.append(self.allocator, a.obj_num);
         }
     };
-    try self.annotEdited(page_index, mc.tpz_doc_delete_annots(self.root_ctx, self.doc, @intCast(page_index), gone.items.ptr, @intCast(gone.items.len), @intFromBool(merge), errBufPtr(err_buf), err_buf.len));
+    try self.annotEdited(page_index, mc.tpz_doc_delete_annots(self.root_ctx, self.doc, @intCast(page_index), gone.items.ptr, @intCast(gone.items.len), @intFromBool(merge), self.errBuf(), self.last_error.len));
 }
 
 /// Check or uncheck checkbox or radio button `obj_num` of `page_index`
@@ -2106,9 +2112,8 @@ pub fn toggleWidget(
     self: *Document,
     page_index: usize,
     obj_num: i32,
-    err_buf: []u8,
 ) !void {
-    try self.editAnnot(page_index, obj_num, mc.TPZ_EDIT_TOGGLE, .{ .step = "Toggle Field" }, err_buf);
+    try self.editAnnot(page_index, obj_num, mc.TPZ_EDIT_TOGGLE, .{ .step = "Toggle Field" });
 }
 
 pub fn setTextWidgetValue(
@@ -2116,16 +2121,14 @@ pub fn setTextWidgetValue(
     page_index: usize,
     obj_num: i32,
     text_z: [:0]const u8,
-    err_buf: []u8,
 ) !void {
-    try self.editAnnot(page_index, obj_num, mc.TPZ_EDIT_VALUE, .{ .step = "Edit Field", .contents = text_z.ptr }, err_buf);
+    try self.editAnnot(page_index, obj_num, mc.TPZ_EDIT_VALUE, .{ .step = "Edit Field", .contents = text_z.ptr });
 }
 
 pub fn save(
     self: *Document,
     dest_path_z: [:0]const u8,
     incremental: bool,
-    err_buf: []u8,
 ) !void {
     // Saving changes updates the modification date, unless it was set by hand
     if (self.hasUnsavedChanges() and !self.mod_date_set) mc.tpz_doc_touch_mod_date(self.root_ctx, self.doc);
@@ -2134,8 +2137,8 @@ pub fn save(
         self.doc,
         dest_path_z.ptr,
         if (incremental) 1 else 0,
-        errBufPtr(err_buf),
-        err_buf.len,
+        self.errBuf(),
+        self.last_error.len,
     );
     if (rc != 0) return error.SaveFailed;
     self.mod_date_set = false;
@@ -2288,13 +2291,12 @@ test "mupdf annotations create, update, move, delete, save and reload" {
             "TiRo",
             14.0,
             .{ 0.1, 0.1, 0.1 },
-            &err_buf,
         );
         try std.testing.expect(ft_id > 0);
 
         // 2. Add Highlight
         const hl_rects = [_]SelectionRect{.{ .x0 = 72.0, .y0 = 200.0, .x1 = 220.0, .y1 = 216.0 }};
-        const hl_id = try doc.addTextMarkup(0, .highlight, &hl_rects, .{ 1.0, 0.92, 0.25 }, &err_buf);
+        const hl_id = try doc.addTextMarkup(0, .highlight, &hl_rects, .{ 1.0, 0.92, 0.25 });
         try std.testing.expect(hl_id > 0);
 
         // 3. Add multi-stroke Ink signature
@@ -2306,7 +2308,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
             .{ .x = 120.0, .y = 330.0 },
             .{ .x = 160.0, .y = 330.0 },
         };
-        const ink_id = try doc.addInk(0, &counts, &pts, 2.0, .{ 0.1, 0.17, 0.36 }, 1.0, &err_buf);
+        const ink_id = try doc.addInk(0, &counts, &pts, 2.0, .{ 0.1, 0.17, 0.36 }, 1.0);
         try std.testing.expect(ink_id > 0);
         try std.testing.expect(doc.hasUnsavedChanges());
 
@@ -2327,19 +2329,18 @@ test "mupdf annotations create, update, move, delete, save and reload" {
             14.0,
             .{ 0.0, 0.0, 0.8 },
             false,
-            &err_buf,
         );
         // A merged edit joins the previous undo step
         const before_move = doc.undoState();
-        try doc.transformAnnot(0, ink_id, .translate(10.0, 5.0), 1.0, false, &err_buf);
-        try doc.transformAnnot(0, ink_id, .translate(10.0, 10.0), 1.0, true, &err_buf);
-        try doc.setAnnotStyle(0, ink_id, .{ 0.8, 0.1, 0.1 }, 3.0, true, &err_buf);
+        try doc.transformAnnot(0, ink_id, .translate(10.0, 5.0), 1.0, false);
+        try doc.transformAnnot(0, ink_id, .translate(10.0, 10.0), 1.0, true);
+        try doc.setAnnotStyle(0, ink_id, .{ 0.8, 0.1, 0.1 }, 3.0, true);
         try std.testing.expectEqual(before_move.steps + 1, doc.undoState().steps);
         // Scaling about a corner keeps that corner and scales the stroke width
         const before_scale = for (doc.getPageAnnots(0)) |a| {
             if (a.obj_num == ink_id) break a;
         } else unreachable;
-        try doc.transformAnnot(0, ink_id, .scaleAbout(2.0, 2.0, before_scale.rect.x0, before_scale.rect.y0), 2.0, false, &err_buf);
+        try doc.transformAnnot(0, ink_id, .scaleAbout(2.0, 2.0, before_scale.rect.x0, before_scale.rect.y0), 2.0, false);
         // It renders alone, over transparency
         const annot_pix = doc.renderAnnot(0, ink_id, 1.0, 0, false) orelse return error.TestUnexpectedResult;
         defer annot_pix.deinit();
@@ -2349,17 +2350,17 @@ test "mupdf annotations create, update, move, delete, save and reload" {
             try std.testing.expectApproxEqAbs(@as(f32, 6.0), a.border_width, 0.01);
             try std.testing.expect(a.rect.x1 - a.rect.x0 > 1.8 * (before_scale.rect.x1 - before_scale.rect.x0));
         };
-        _ = try doc.undo(&err_buf);
+        _ = try doc.undo();
         for (doc.getPageAnnots(0)) |a| if (a.obj_num == ink_id) {
             try std.testing.expectApproxEqAbs(@as(f32, 3.0), a.border_width, 0.01);
         };
-        try doc.deleteAnnot(0, hl_id, &err_buf);
+        try doc.deleteAnnot(0, hl_id);
         try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
 
         // Verify Undo / Redo restores deleted Highlight and re-applies deletion
         try std.testing.expect(doc.canUndo());
         try std.testing.expect(!doc.canRedo());
-        _ = try doc.undo(&err_buf);
+        _ = try doc.undo();
         {
             const after_undo = try doc.listPageAnnots(alloc, 0);
             defer freePageAnnots(alloc, after_undo);
@@ -2367,7 +2368,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         }
         try std.testing.expectEqual(@as(usize, 3), doc.getPageAnnots(0).len);
         try std.testing.expect(doc.canRedo());
-        _ = try doc.redo(&err_buf);
+        _ = try doc.redo();
         {
             const after_redo = try doc.listPageAnnots(alloc, 0);
             defer freePageAnnots(alloc, after_redo);
@@ -2407,7 +2408,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         try std.testing.expect(blue_pixels > 20);
 
         // Save to destination PDF
-        try doc.save(dst_path, false, &err_buf);
+        try doc.save(dst_path, false);
     }
 
     // Reopen saved PDF and verify persistence
@@ -2638,11 +2639,11 @@ test "saving changes updates the modification date, unless it was set by hand" {
         const doc = try Document.open(alloc, io, path, null, &err_buf);
         defer doc.deinit();
         // Nothing changed: the date is left alone
-        try doc.save(path, true, &err_buf);
+        try doc.save(path, true);
         try std.testing.expect(doc.metadata("info:ModDate", &buf) == null);
         // An annotation saved: the date is now
-        _ = try doc.addTextMarkup(0, .highlight, &rect, .{ 1, 1, 0 }, &err_buf);
-        try doc.save(path, true, &err_buf);
+        _ = try doc.addTextMarkup(0, .highlight, &rect, .{ 1, 1, 0 });
+        try doc.save(path, true);
     }
     {
         const doc = try Document.open(alloc, io, path, null, &err_buf);
@@ -2651,8 +2652,8 @@ test "saving changes updates the modification date, unless it was set by hand" {
         try std.testing.expect(d.year >= 2026 and d.utc_offset_min != null);
         // A date set by hand is kept, even with other changes
         try doc.setMetadata("info:ModDate", "D:20200101000000+00'00'");
-        _ = try doc.addTextMarkup(0, .highlight, &rect, .{ 1, 1, 0 }, &err_buf);
-        try doc.save(path, true, &err_buf);
+        _ = try doc.addTextMarkup(0, .highlight, &rect, .{ 1, 1, 0 });
+        try doc.save(path, true);
     }
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
@@ -2743,7 +2744,7 @@ test "an annotation hidden for editing is left out of rendering" {
 
     const counts = [_]c_int{2};
     const pts = [_]geometry.PointPt{ .{ .x = 100, .y = 100 }, .{ .x = 500, .y = 700 } };
-    const ink_id = try doc.addInk(0, &counts, &pts, 20.0, .{ 0, 0, 0 }, 1.0, &err_buf);
+    const ink_id = try doc.addInk(0, &counts, &pts, 20.0, .{ 0, 0, 0 }, 1.0);
 
     const Ink = struct {
         /// Dark pixels on the rendered page
@@ -2774,9 +2775,9 @@ test "text under the pointer follows edits and undo" {
     defer doc.deinit();
 
     try std.testing.expect(!doc.textAt(0, 120, 110));
-    _ = try doc.addFreeText(0, .{ .x0 = 100, .y0 = 100, .x1 = 400, .y1 = 130 }, "Some text", "Helv", 18, .{ 0, 0, 0 }, &err_buf);
+    _ = try doc.addFreeText(0, .{ .x0 = 100, .y0 = 100, .x1 = 400, .y1 = 130 }, "Some text", "Helv", 18, .{ 0, 0, 0 });
     try std.testing.expect(doc.textAt(0, 120, 115));
-    _ = try doc.undo(&err_buf);
+    _ = try doc.undo();
     try std.testing.expect(!doc.textAt(0, 120, 115));
 }
 
@@ -2792,20 +2793,20 @@ test "undo and redo tell which page they changed" {
     defer doc.deinit();
 
     const rect: SelectionRect = .{ .x0 = 100, .y0 = 100, .x1 = 300, .y1 = 130 };
-    const first = try doc.addFreeText(0, rect, "one", "Helv", 12, .{ 0, 0, 0 }, &err_buf);
-    _ = try doc.addFreeText(1, rect, "two", "Helv", 12, .{ 0, 0, 0 }, &err_buf);
+    const first = try doc.addFreeText(0, rect, "one", "Helv", 12, .{ 0, 0, 0 });
+    _ = try doc.addFreeText(1, rect, "two", "Helv", 12, .{ 0, 0, 0 });
     // A merged move joins the step that made the annotation on page 0
-    try doc.transformAnnot(0, first, .translate(5, 5), 1.0, false, &err_buf);
-    try doc.transformAnnot(0, first, .translate(5, 5), 1.0, true, &err_buf);
+    try doc.transformAnnot(0, first, .translate(5, 5), 1.0, false);
+    try doc.transformAnnot(0, first, .translate(5, 5), 1.0, true);
 
-    try std.testing.expectEqual(Changed{ .page = 0 }, try doc.undo(&err_buf));
-    try std.testing.expectEqual(Changed{ .page = 1 }, try doc.undo(&err_buf));
-    try std.testing.expectEqual(Changed{ .page = 1 }, try doc.redo(&err_buf));
+    try std.testing.expectEqual(Changed{ .page = 0 }, try doc.undo());
+    try std.testing.expectEqual(Changed{ .page = 1 }, try doc.undo());
+    try std.testing.expectEqual(Changed{ .page = 1 }, try doc.redo());
     // A new edit after undoing replaces the step that could have been redone
-    _ = try doc.addFreeText(1, rect, "three", "Helv", 12, .{ 0, 0, 0 }, &err_buf);
-    try std.testing.expectEqual(Changed{ .page = 1 }, try doc.undo(&err_buf));
-    try std.testing.expectEqual(Changed{ .page = 1 }, try doc.undo(&err_buf));
-    try std.testing.expectEqual(Changed{ .page = 0 }, try doc.undo(&err_buf));
+    _ = try doc.addFreeText(1, rect, "three", "Helv", 12, .{ 0, 0, 0 });
+    try std.testing.expectEqual(Changed{ .page = 1 }, try doc.undo());
+    try std.testing.expectEqual(Changed{ .page = 1 }, try doc.undo());
+    try std.testing.expectEqual(Changed{ .page = 0 }, try doc.undo());
 }
 
 test "redaction marks remove what lies under them once applied, undoably, and saving drops it" {
@@ -2835,7 +2836,7 @@ test "redaction marks remove what lies under them once applied, undoably, and sa
         try std.testing.expect(doc.textAt(0, 320, 85));
 
         // Marked, the text is still there
-        const mark = try doc.addRedaction(0, &.{secret}, &err_buf);
+        const mark = try doc.addRedaction(0, &.{secret});
         try std.testing.expect(mark > 0);
         const annots = doc.getPageAnnots(0);
         try std.testing.expectEqual(@as(usize, 1), annots.len);
@@ -2844,31 +2845,31 @@ test "redaction marks remove what lies under them once applied, undoably, and sa
         try std.testing.expect(doc.canSaveIncrementally());
 
         // Applied, it is gone along with the mark; the rest stays
-        try std.testing.expectEqual(@as(usize, 1), try doc.applyRedactions(&err_buf));
+        try std.testing.expectEqual(@as(usize, 1), try doc.applyRedactions());
         try std.testing.expect(!doc.textAt(0, 90, 85));
         try std.testing.expect(doc.textAt(0, 320, 85));
         try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(0).len);
         try std.testing.expect(!doc.canSaveIncrementally());
 
         // Undo brings the text and the mark back; redo removes them again
-        try std.testing.expectEqual(Changed.any, try doc.undo(&err_buf));
+        try std.testing.expectEqual(Changed.any, try doc.undo());
         try std.testing.expect(doc.textAt(0, 90, 85));
         try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
-        _ = try doc.redo(&err_buf);
+        _ = try doc.redo();
         try std.testing.expect(!doc.textAt(0, 90, 85));
 
         // Nothing left to apply
-        try std.testing.expectEqual(@as(usize, 0), try doc.applyRedactions(&err_buf));
+        try std.testing.expectEqual(@as(usize, 0), try doc.applyRedactions());
 
         // Redacted at once, "Public" goes too, without a mark to apply, as one undo step
         const public: SelectionRect = .{ .x0 = 298, .y0 = 70, .x1 = 380, .y1 = 100 };
-        try doc.redact(0, &.{public}, &err_buf);
+        try doc.redact(0, &.{public});
         try std.testing.expect(!doc.textAt(0, 320, 85));
         try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(0).len);
-        try std.testing.expectEqual(Changed{ .page = 0 }, try doc.undo(&err_buf));
+        try std.testing.expectEqual(Changed{ .page = 0 }, try doc.undo());
         try std.testing.expect(doc.textAt(0, 320, 85));
         try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(0).len);
-        try doc.save(dst_path, false, &err_buf);
+        try doc.save(dst_path, false);
     }
 
     const saved = try Document.open(alloc, io, dst_path, null, &err_buf);
@@ -2915,10 +2916,10 @@ test "a line of page text is found, and replaced alone, as one undo step" {
     try std.testing.expectEqual(.serif, last.family);
 
     // A pending redaction mark elsewhere on the page is left alone
-    _ = try doc.addRedaction(0, &.{.{ .x0 = 400, .y0 = 400, .x1 = 450, .y1 = 450 }}, &err_buf);
+    _ = try doc.addRedaction(0, &.{.{ .x0 = 400, .y0 = 400, .x1 = 450, .y1 = 450 }});
 
     const rect: SelectionRect = .{ .x0 = 72, .y0 = 96.4, .x1 = 250, .y1 = 112 };
-    const obj = try doc.replaceText(0, line.band(), rect, "Meeting on Friday.", "Helv", 12, line.color, &err_buf);
+    const obj = try doc.replaceText(0, line.band(), rect, "Meeting on Friday.", "Helv", 12, line.color);
     try std.testing.expect(obj != null);
     const Text = struct {
         fn at(d: *Document, x: f32, y: f32) ![:0]u8 {
@@ -2943,14 +2944,14 @@ test "a line of page text is found, and replaced alone, as one undo step" {
     try std.testing.expectEqual(AnnotType.free_text, kinds[1]);
 
     // One step undoes both the removal and the new text
-    _ = try doc.undo(&err_buf);
+    _ = try doc.undo();
     const back = try Text.at(doc, 72, 102);
     defer alloc.free(back);
     try std.testing.expectEqualStrings("Meeting on Thursday.", std.mem.trim(u8, back, " \n"));
     try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
 
     // Emptied, the line is only removed
-    try std.testing.expect(try doc.replaceText(0, line.band(), rect, "", "Helv", 12, line.color, &err_buf) == null);
+    try std.testing.expect(try doc.replaceText(0, line.band(), rect, "", "Helv", 12, line.color) == null);
     try std.testing.expect(!doc.textAt(0, 80, 102));
 }
 
@@ -2968,11 +2969,15 @@ test "annotations move to another page, and are copied and pasted within and acr
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
 
-    const text = try doc.addFreeText(0, .{ .x0 = 100, .y0 = 100, .x1 = 200, .y1 = 120 }, "Moved", "Helv", 12, .{ 0, 0, 0 }, &err_buf);
-    const hl = try doc.addTextMarkup(0, .highlight, &.{.{ .x0 = 100, .y0 = 300, .x1 = 200, .y1 = 316 }}, .{ 1, 1, 0 }, &err_buf);
+    const text = try doc.addFreeText(0, .{ .x0 = 100, .y0 = 100, .x1 = 200, .y1 = 120 }, "Moved", "Helv", 12, .{ 0, 0, 0 });
+    const hl = try doc.addTextMarkup(0, .highlight, &.{.{ .x0 = 100, .y0 = 300, .x1 = 200, .y1 = 316 }}, .{ 1, 1, 0 });
+    try std.testing.expectEqualStrings("", doc.lastError());
+    // A failed edit says why
+    try std.testing.expectError(error.AnnotFailed, doc.addImageStamp(0, "/nonexistent/tpz.png", 0, 0, 100, 100));
+    try std.testing.expect(doc.lastError().len > 0);
 
     // Dragged onto page 2, lower down: gone from page 1, there as one undo step
-    const moved = try doc.moveAnnotToPage(0, text, 1, .translate(0, 50), &err_buf);
+    const moved = try doc.moveAnnotToPage(0, text, 1, .translate(0, 50));
     try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
     const on_two = doc.getPageAnnots(1);
     try std.testing.expectEqual(@as(usize, 1), on_two.len);
@@ -2980,22 +2985,22 @@ test "annotations move to another page, and are copied and pasted within and acr
     try std.testing.expectEqual(AnnotType.free_text, on_two[0].annot_type);
     try std.testing.expectEqualStrings("Moved", on_two[0].contents.?);
     try std.testing.expectApproxEqAbs(@as(f32, 150), on_two[0].rect.y0, 1.0);
-    _ = try doc.undo(&err_buf);
+    _ = try doc.undo();
     try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
     try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(1).len);
-    _ = try doc.redo(&err_buf);
+    _ = try doc.redo();
 
     // The highlight, copied and pasted at a point on page 2, takes its quads along
     const clip = try doc.copyAnnot(alloc, 0, hl);
     defer alloc.free(clip);
-    const pasted = try doc.pasteAnnot(1, clip, .{ .x = 300, .y = 500 }, &err_buf);
+    const pasted = try doc.pasteAnnot(1, clip, .{ .x = 300, .y = 500 });
     for (doc.getPageAnnots(1)) |a| if (a.obj_num == pasted) {
         try std.testing.expectEqual(AnnotType.highlight, a.annot_type);
         try std.testing.expectApproxEqAbs(@as(f32, 300), a.rect.x0, 2.0);
         try std.testing.expectApproxEqAbs(@as(f32, 500), a.rect.y0, 2.0);
     };
     // Pasted where it was, the original stays as it is
-    _ = try doc.pasteAnnot(0, clip, null, &err_buf);
+    _ = try doc.pasteAnnot(0, clip, null);
     try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
 
     // Into another document, kept on its page however far off the point is
@@ -3003,7 +3008,7 @@ test "annotations move to another page, and are copied and pasted within and acr
     defer other.deinit();
     const text_clip = try doc.copyAnnot(alloc, 1, moved);
     defer alloc.free(text_clip);
-    _ = try other.pasteAnnot(0, text_clip, .{ .x = 5000, .y = 5000 }, &err_buf);
+    _ = try other.pasteAnnot(0, text_clip, .{ .x = 5000, .y = 5000 });
     const there = other.getPageAnnots(0);
     try std.testing.expectEqual(@as(usize, 1), there.len);
     try std.testing.expectEqualStrings("Moved", there[0].contents.?);
@@ -3097,51 +3102,51 @@ test "pages are moved, deleted, rotated and inserted, each undoably, and saved" 
         try std.testing.expect(doc.textAt(2, 80, 85));
 
         // The third page goes first, its text with it
-        try doc.movePages(&.{2}, 0, &err_buf);
+        try doc.movePages(&.{2}, 0);
         try expectWidths(doc, &.{ 300, 100, 200, 400 });
         try std.testing.expectEqualSlices(?usize, &.{ 1, 2, 0, 3 }, doc.page_map.?);
         try std.testing.expect(doc.textAt(0, 80, 85));
         try std.testing.expect(!doc.textAt(2, 80, 85));
 
         // Two pages move to the end, in the order given
-        try doc.movePages(&.{ 1, 0 }, 4, &err_buf);
+        try doc.movePages(&.{ 1, 0 }, 4);
         try expectWidths(doc, &.{ 200, 400, 100, 300 });
 
-        try doc.deletePages(&.{ 0, 2 }, &err_buf);
+        try doc.deletePages(&.{ 0, 2 });
         try expectWidths(doc, &.{ 400, 300 });
         try std.testing.expectEqualSlices(?usize, &.{ null, 0, null, 1 }, doc.page_map.?);
-        try std.testing.expectError(error.PagesFailed, doc.deletePages(&.{ 0, 1 }, &err_buf));
+        try std.testing.expectError(error.PagesFailed, doc.deletePages(&.{ 0, 1 }));
 
         // Turned a quarter, a page is as wide as it was tall
-        try doc.rotatePages(&.{1}, 90, &err_buf);
+        try doc.rotatePages(&.{1}, 90);
         try expectWidths(doc, &.{ 400, 792 });
         try std.testing.expectEqualSlices(?usize, &.{ 0, 1 }, doc.page_map.?);
         try std.testing.expectEqualSlices(?usize, &.{ 0, null }, doc.render_map.?);
 
-        try doc.insertBlankPage(1, .{ .width = 500, .height = 600 }, &err_buf);
+        try doc.insertBlankPage(1, .{ .width = 500, .height = 600 });
         try expectWidths(doc, &.{ 400, 500, 792 });
         try std.testing.expectEqualSlices(?usize, &.{ 0, 2 }, doc.page_map.?);
-        try std.testing.expectEqual(@as(usize, 4), try doc.insertFiles(3, &.{ other, other }, &err_buf));
+        try std.testing.expectEqual(@as(usize, 4), try doc.insertFiles(3, &.{ other, other }));
         try expectWidths(doc, &.{ 400, 500, 792, 612, 612, 612, 612 });
 
         // Each change is one step, undone and redone with the pages as they were
-        try std.testing.expectEqual(Changed.pages, try doc.undo(&err_buf));
+        try std.testing.expectEqual(Changed.pages, try doc.undo());
         try expectWidths(doc, &.{ 400, 500, 792 });
         // Undone, the pages go back where they were, and the inserted ones go
         try std.testing.expectEqualSlices(?usize, &.{ 0, 1, 2, null, null, null, null }, doc.page_map.?);
-        _ = try doc.undo(&err_buf);
-        _ = try doc.undo(&err_buf);
+        _ = try doc.undo();
+        _ = try doc.undo();
         try expectWidths(doc, &.{ 400, 300 });
         try std.testing.expect(doc.textAt(1, 80, 85));
-        _ = try doc.undo(&err_buf);
-        _ = try doc.undo(&err_buf);
+        _ = try doc.undo();
+        _ = try doc.undo();
         try expectWidths(doc, &.{ 300, 100, 200, 400 });
-        try std.testing.expectEqual(Changed.pages, try doc.redo(&err_buf));
+        try std.testing.expectEqual(Changed.pages, try doc.redo());
         try expectWidths(doc, &.{ 200, 400, 100, 300 });
         try std.testing.expectEqualSlices(?usize, &.{ 3, 2, 0, 1 }, doc.page_map.?);
         try std.testing.expect(doc.textAt(3, 80, 85));
 
-        try doc.save(saved, false, &err_buf);
+        try doc.save(saved, false);
     }
 
     const doc = try Document.open(alloc, io, saved, null, &err_buf);
@@ -3163,7 +3168,7 @@ test "pages are extracted to a new PDF, leaving the document as it was" {
 
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
-    try doc.extractPages(&.{ 3, 2 }, dest, &err_buf);
+    try doc.extractPages(&.{ 3, 2 }, dest);
     try expectWidths(doc, &.{ 100, 200, 300, 400 });
     try std.testing.expect(!doc.hasUnsavedChanges());
 
@@ -3249,8 +3254,8 @@ test "form fields are listed with the page's annotations, and filled in" {
         }
     }
 
-    try doc.setTextWidgetValue(0, text.?.obj_num, "Ada", &err_buf);
-    try doc.toggleWidget(0, check.?.obj_num, &err_buf);
+    try doc.setTextWidgetValue(0, text.?.obj_num, "Ada");
+    try doc.toggleWidget(0, check.?.obj_num);
     for (doc.getPageAnnots(0)) |an| if (an.widget_type == .text) {
         try std.testing.expectEqualStrings("Ada", an.contents.?);
     } else {
@@ -3311,7 +3316,7 @@ test "a highlight is listed with the text it marks, its colour and its kind" {
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
     // "Secret" is drawn from (72, 92) on the page as MuPDF sees it
-    _ = try doc.addTextMarkup(0, .highlight, &.{.{ .x0 = 70, .y0 = 70, .x1 = 150, .y1 = 100 }}, .{ 1.0, 0.9, 0.2 }, &err_buf);
+    _ = try doc.addTextMarkup(0, .highlight, &.{.{ .x0 = 70, .y0 = 70, .x1 = 150, .y1 = 100 }}, .{ 1.0, 0.9, 0.2 });
     const annots = doc.getPageAnnots(0);
     try std.testing.expectEqual(@as(usize, 1), annots.len);
     try std.testing.expectEqual(AnnotType.highlight, annots[0].annot_type);
@@ -3320,7 +3325,7 @@ test "a highlight is listed with the text it marks, its colour and its kind" {
     try std.testing.expect(annots[0].author == null);
 
     // The other kinds of markup, listed by their own names
-    const struck = try doc.addTextMarkup(0, .strike_out, &.{.{ .x0 = 298, .y0 = 70, .x1 = 380, .y1 = 100 }}, .{ 0.9, 0.1, 0.1 }, &err_buf);
+    const struck = try doc.addTextMarkup(0, .strike_out, &.{.{ .x0 = 298, .y0 = 70, .x1 = 380, .y1 = 100 }}, .{ 0.9, 0.1, 0.1 });
     const listed = doc.getPageAnnots(0);
     try std.testing.expectEqual(@as(usize, 2), listed.len);
     try std.testing.expectEqual(struck, listed[1].obj_num);
@@ -3328,21 +3333,21 @@ test "a highlight is listed with the text it marks, its colour and its kind" {
     try expectMarked(doc, 0, &.{ "Secret", "Public" });
 
     // Recoloured in place, then made an underline over the same word, in one undo step
-    const red = try doc.remark(0, struck, .strike_out, .{ 0.2, 0.8, 0.4 }, true, &err_buf);
+    const red = try doc.remark(0, struck, .strike_out, .{ 0.2, 0.8, 0.4 }, true);
     try std.testing.expectEqual(struck, red);
-    const under = try doc.remark(0, red, .underline, .{ 0.2, 0.8, 0.4 }, true, &err_buf);
+    const under = try doc.remark(0, red, .underline, .{ 0.2, 0.8, 0.4 }, true);
     const relisted = doc.getPageAnnots(0);
     try std.testing.expectEqual(@as(usize, 2), relisted.len);
     try std.testing.expectEqual(under, relisted[1].obj_num);
     try std.testing.expectEqual(AnnotType.underline, relisted[1].annot_type);
     try expectMarked(doc, 0, &.{ "Secret", "Public" });
-    _ = try doc.undo(&err_buf);
+    _ = try doc.undo();
     try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
 
     // Signed once there is a name to sign with
     setAnnotAuthor("Ada Lovelace");
     defer setAnnotAuthor("");
-    _ = try doc.addTextMarkup(0, .highlight, &.{.{ .x0 = 298, .y0 = 70, .x1 = 380, .y1 = 100 }}, .{ 1.0, 0.9, 0.2 }, &err_buf);
+    _ = try doc.addTextMarkup(0, .highlight, &.{.{ .x0 = 298, .y0 = 70, .x1 = 380, .y1 = 100 }}, .{ 1.0, 0.9, 0.2 });
     const signed = doc.getPageAnnots(0);
     try std.testing.expectEqual(@as(usize, 2), signed.len);
     try std.testing.expectEqualStrings("Ada Lovelace", signed[1].author.?);
@@ -3362,7 +3367,7 @@ test "a note is put on a page, kept on it, and given new text" {
     defer doc.deinit();
     // At the right edge, its icon moves left to stay on the page
     const size = doc.page_sizes[0];
-    const obj = try doc.addNote(0, size.width, 100, .{ 0.96, 0.83, 0.18 }, "First", &err_buf);
+    const obj = try doc.addNote(0, size.width, 100, .{ 0.96, 0.83, 0.18 }, "First");
     var a = doc.getPageAnnots(0)[0];
     try std.testing.expectEqual(obj, a.obj_num);
     try std.testing.expectEqual(AnnotType.note, a.annot_type);
@@ -3373,11 +3378,11 @@ test "a note is put on a page, kept on it, and given new text" {
     try std.testing.expect(a.rect.x1 <= size.width + 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 100), a.rect.y0, 0.5);
 
-    try doc.setAnnotContents(0, obj, "Second\nline", false, &err_buf);
+    try doc.setAnnotContents(0, obj, "Second\nline", false);
     a = doc.getPageAnnots(0)[0];
     try std.testing.expectEqualStrings("Second\nline", a.contents.?);
     try std.testing.expect(doc.canUndo());
-    _ = try doc.undo(&err_buf);
+    _ = try doc.undo();
     try std.testing.expectEqualStrings("First", doc.getPageAnnots(0)[0].contents.?);
 }
 
@@ -3392,9 +3397,9 @@ test "a note is answered, and its replies go with it" {
 
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
-    const note = try doc.addNote(0, 100, 100, .{ 0.96, 0.83, 0.18 }, "Why?", &err_buf);
-    const reply = try doc.addReply(0, note, "Because.", false, &err_buf);
-    const again = try doc.addReply(0, reply, "Ah.", true, &err_buf);
+    const note = try doc.addNote(0, 100, 100, .{ 0.96, 0.83, 0.18 }, "Why?");
+    const reply = try doc.addReply(0, note, "Because.", false);
+    const again = try doc.addReply(0, reply, "Ah.", true);
     const annots = doc.getPageAnnots(0);
     try std.testing.expectEqual(@as(usize, 3), annots.len);
     try std.testing.expectEqual(@as(i32, 0), annots[0].in_reply_to);
@@ -3405,20 +3410,20 @@ test "a note is answered, and its replies go with it" {
     try std.testing.expectEqual(again, annots[2].obj_num);
 
     // Both replies were one step
-    _ = try doc.undo(&err_buf);
+    _ = try doc.undo();
     try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
-    _ = try doc.redo(&err_buf);
+    _ = try doc.redo();
 
     // Deleting a reply, with the one answering it, as part of the last edit
-    try doc.setAnnotContents(0, note, "Why not?", false, &err_buf);
-    try doc.deleteAnnotMerged(0, reply, true, &err_buf);
+    try doc.setAnnotContents(0, note, "Why not?", false);
+    try doc.deleteAnnotMerged(0, reply, true);
     try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
-    _ = try doc.undo(&err_buf);
+    _ = try doc.undo();
     try std.testing.expectEqual(@as(usize, 3), doc.getPageAnnots(0).len);
     try std.testing.expectEqualStrings("Why?", doc.getPageAnnots(0)[0].contents.?);
-    _ = try doc.redo(&err_buf);
+    _ = try doc.redo();
 
-    try doc.deleteAnnot(0, note, &err_buf);
+    try doc.deleteAnnot(0, note);
     try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(0).len);
 }
 
@@ -3434,9 +3439,9 @@ test "shapes are drawn, moved, resized and restyled" {
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
     const red = [3]f32{ 0.88, 0.11, 0.14 };
-    const box = try doc.addShape(0, .rectangle, .{ .x = 200, .y = 300 }, .{ .x = 100, .y = 200 }, red, 2, &err_buf);
-    const ring = try doc.addShape(0, .ellipse, .{ .x = 300, .y = 300 }, .{ .x = 400, .y = 350 }, red, 2, &err_buf);
-    const arrow = try doc.addShape(0, .arrow, .{ .x = 100, .y = 500 }, .{ .x = 300, .y = 400 }, red, 3, &err_buf);
+    const box = try doc.addShape(0, .rectangle, .{ .x = 200, .y = 300 }, .{ .x = 100, .y = 200 }, red, 2);
+    const ring = try doc.addShape(0, .ellipse, .{ .x = 300, .y = 300 }, .{ .x = 400, .y = 350 }, red, 2);
+    const arrow = try doc.addShape(0, .arrow, .{ .x = 100, .y = 500 }, .{ .x = 300, .y = 400 }, red, 3);
     var annots = doc.getPageAnnots(0);
     try std.testing.expectEqual(@as(usize, 3), annots.len);
     for (annots, [_]AnnotType{ .square, .circle, .line }) |a, t| {
@@ -3450,15 +3455,15 @@ test "shapes are drawn, moved, resized and restyled" {
     // The arrow spans its ends, and its head
     try std.testing.expect(annots[2].rect.x0 <= 100 and annots[2].rect.x1 >= 300);
 
-    try doc.transformAnnot(0, arrow, .translate(10, 20), 1.0, false, &err_buf);
+    try doc.transformAnnot(0, arrow, .translate(10, 20), 1.0, false);
     annots = doc.getPageAnnots(0);
     try std.testing.expect(annots[2].rect.x0 <= 110 and annots[2].rect.x1 >= 310);
     try std.testing.expect(annots[2].rect.y0 <= 420 and annots[2].rect.y1 >= 520);
     try std.testing.expect(annots[2].rect.x0 > 100);
 
     // Twice as big: its line too
-    try doc.transformAnnot(0, ring, .scaleAbout(2, 2, 300, 300), 2.0, false, &err_buf);
-    try doc.setAnnotStyle(0, box, null, 5, false, &err_buf);
+    try doc.transformAnnot(0, ring, .scaleAbout(2, 2, 300, 300), 2.0, false);
+    try doc.setAnnotStyle(0, box, null, 5, false);
     annots = doc.getPageAnnots(0);
     try std.testing.expect(annots[1].rect.x1 >= 499);
     try std.testing.expectApproxEqAbs(@as(f32, 4), annots[1].border_width, 0.01);
@@ -3477,19 +3482,19 @@ test "polygons are drawn, and a rectangle turned becomes one, keeping its replie
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
     const blue = [3]f32{ 0.21, 0.52, 0.89 };
-    const tri = try doc.addPolygon(0, &.{ .{ .x = 100, .y = 100 }, .{ .x = 200, .y = 100 }, .{ .x = 150, .y = 180 } }, blue, 2, &err_buf);
+    const tri = try doc.addPolygon(0, &.{ .{ .x = 100, .y = 100 }, .{ .x = 200, .y = 100 }, .{ .x = 150, .y = 180 } }, blue, 2);
     var a = doc.getPageAnnots(0)[0];
     try std.testing.expectEqual(tri, a.obj_num);
     try std.testing.expectEqual(AnnotType.polygon, a.annot_type);
     try std.testing.expect(a.rect.x0 <= 100 and a.rect.x1 >= 200 and a.rect.y1 >= 180);
-    try doc.transformAnnot(0, tri, .translate(50, 0), 1.0, false, &err_buf);
+    try doc.transformAnnot(0, tri, .translate(50, 0), 1.0, false);
     a = doc.getPageAnnots(0)[0];
     try std.testing.expect(a.rect.x0 > 140 and a.rect.x1 >= 250);
 
-    const box = try doc.addShape(0, .rectangle, .{ .x = 300, .y = 300 }, .{ .x = 400, .y = 340 }, blue, 2, &err_buf);
-    _ = try doc.addReply(0, box, "Turn it", false, &err_buf);
+    const box = try doc.addShape(0, .rectangle, .{ .x = 300, .y = 300 }, .{ .x = 400, .y = 340 }, blue, 2);
+    _ = try doc.addReply(0, box, "Turn it", false);
     // A quarter turn about its middle: as tall as it was wide
-    try doc.transformAnnot(0, box, .rotateAbout(std.math.pi / 2.0, 350, 320), 1.0, false, &err_buf);
+    try doc.transformAnnot(0, box, .rotateAbout(std.math.pi / 2.0, 350, 320), 1.0, false);
     const annots = doc.getPageAnnots(0);
     try std.testing.expectEqual(@as(usize, 3), annots.len);
     try std.testing.expectEqual(box, annots[1].obj_num);
@@ -3510,8 +3515,8 @@ test "a caret marks where text goes, and says what" {
 
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
-    const obj = try doc.addCaret(0, .{ .x0 = 100, .y0 = 200, .x1 = 106, .y1 = 206 }, .{ 0.21, 0.52, 0.89 }, &err_buf);
-    try doc.setAnnotContents(0, obj, "not ", true, &err_buf);
+    const obj = try doc.addCaret(0, .{ .x0 = 100, .y0 = 200, .x1 = 106, .y1 = 206 }, .{ 0.21, 0.52, 0.89 });
+    try doc.setAnnotContents(0, obj, "not ", true);
     const a = doc.getPageAnnots(0)[0];
     try std.testing.expectEqual(AnnotType.caret, a.annot_type);
     try std.testing.expectEqualStrings("not ", a.contents.?);
@@ -3520,7 +3525,7 @@ test "a caret marks where text goes, and says what" {
     try std.testing.expect(a.rect.y0 <= 200 and a.rect.y1 >= 206);
     try std.testing.expect(a.rect.x1 - a.rect.x0 < 30);
     // Added and said in one step
-    _ = try doc.undo(&err_buf);
+    _ = try doc.undo();
     try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(0).len);
 }
 
@@ -3546,7 +3551,7 @@ test "an image is put on a page as a stamp, scaled down to fit and kept on the p
     // Near the right edge, and no more than 100pt wide: it keeps its proportions, and
     // moves left to stay on the page
     const size = doc.page_sizes[0];
-    const obj = try doc.addImageStamp(0, img_path, size.width - 10, 50, 100, 300, &err_buf);
+    const obj = try doc.addImageStamp(0, img_path, size.width - 10, 50, 100, 300);
     const annots = doc.getPageAnnots(0);
     try std.testing.expectEqual(@as(usize, 1), annots.len);
     const a = annots[0];
@@ -3567,7 +3572,7 @@ test "an image is put on a page as a stamp, scaled down to fit and kept on the p
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = square_path, .data = ppm.items });
     defer std.Io.Dir.deleteFileAbsolute(io, square_path) catch {};
     const before = a.rect;
-    try doc.setStampImage(0, obj, square_path, &err_buf);
+    try doc.setStampImage(0, obj, square_path);
     const changed = doc.getPageAnnots(0)[0];
     try std.testing.expectEqual(obj, changed.obj_num);
     try std.testing.expectEqualStrings("trapezist_stamp_square.ppm", changed.contents.?);

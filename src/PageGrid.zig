@@ -438,8 +438,7 @@ fn changed(self: *PageGrid, first: usize, count: usize) void {
 pub fn rotatePages(self: *PageGrid, pages: []const usize, degrees: i32) void {
     const d = self.doc() orelse return;
     if (pages.len == 0) return;
-    var err_buf: [256]u8 = @splat(0);
-    d.rotatePages(pages, degrees, &err_buf) catch return self.window.showErrorToast(&err_buf, "Couldn't rotate the pages");
+    d.rotatePages(pages, degrees) catch return self.window.showDocError("Couldn't rotate the pages");
     // The pages stay where they were, and selected
     self.window.pagesChanged();
 }
@@ -453,9 +452,8 @@ pub fn deletePages(self: *PageGrid, pages: []const usize) bool {
         self.window.showToast("A document keeps at least one page");
         return false;
     }
-    var err_buf: [256]u8 = @splat(0);
-    d.deletePages(pages, &err_buf) catch {
-        self.window.showErrorToast(&err_buf, "Couldn't delete the pages");
+    d.deletePages(pages) catch {
+        self.window.showDocError("Couldn't delete the pages");
         return false;
     };
     self.changed(@min(pages[0], d.pageCount() - 1), 1);
@@ -498,8 +496,7 @@ fn moveSelection(self: *PageGrid, before: usize) void {
     // Already there, together: nothing to do
     const contiguous = pages[pages.len - 1] - pages[0] + 1 == pages.len;
     if (contiguous and before >= pages[0] and before <= pages[pages.len - 1] + 1) return;
-    var err_buf: [256]u8 = @splat(0);
-    d.movePages(pages, before, &err_buf) catch return self.window.showErrorToast(&err_buf, "Couldn't move the pages");
+    d.movePages(pages, before) catch return self.window.showDocError("Couldn't move the pages");
     var first = before;
     for (pages) |p| {
         if (p < before) first -= 1;
@@ -519,8 +516,7 @@ fn insertionPoint(self: *const PageGrid) usize {
 fn insertBlank(self: *PageGrid) void {
     const d = self.doc() orelse return;
     const at = self.insertionPoint();
-    var err_buf: [256]u8 = @splat(0);
-    d.insertBlankPage(at, d.page_sizes[at -| 1], &err_buf) catch return self.window.showErrorToast(&err_buf, "Couldn't insert a page");
+    d.insertBlankPage(at, d.page_sizes[at -| 1]) catch return self.window.showDocError("Couldn't insert a page");
     self.changed(at, 1);
 }
 
@@ -562,9 +558,8 @@ fn insertFileList(self: *PageGrid, at: usize, files: *c.GListModel) void {
             return;
         };
     }
-    var err_buf: [256]u8 = @splat(0);
-    const inserted = d.insertFiles(at, paths.items, &err_buf) catch
-        return self.window.showErrorToast(&err_buf, "Couldn't insert the PDFs");
+    const inserted = d.insertFiles(at, paths.items) catch
+        return self.window.showDocError("Couldn't insert the PDFs");
     if (inserted > 0) self.changed(at, inserted);
 }
 
@@ -589,8 +584,7 @@ fn onExtractChosen(self: *PageGrid, dest: [:0]const u8) void {
     const d = self.doc() orelse return;
     const pages = self.extract_pages.items;
     if (pages.len == 0) return;
-    var err_buf: [256]u8 = @splat(0);
-    d.extractPages(pages, dest, &err_buf) catch return self.window.showErrorToast(&err_buf, "Couldn't extract the pages");
+    d.extractPages(pages, dest) catch return self.window.showDocError("Couldn't extract the pages");
     var buf: [64]u8 = undefined;
     const msg = if (pages.len == 1) "Extracted 1 page" else std.fmt.bufPrint(&buf, "Extracted {d} pages", .{pages.len}) catch "Extracted the pages";
     self.window.showToast(msg);

@@ -287,9 +287,8 @@ fn onClosed(pop: *c.GtkPopover, data: ?*anyopaque) callconv(.c) void {
     defer for (texts) |t| allocator.free(t.initial);
     if (self.on_done) |done| {
         self.on_done = null;
-        var err_buf: [256]u8 = @splat(0);
-        const changed = self.save(texts, replies, &err_buf) catch |e| {
-            done(self.owner, self.ref.page_index, true, if (e == error.OutOfMemory) "Out of memory" else std.mem.sliceTo(&err_buf, 0));
+        const changed = self.save(texts, replies) catch |e| {
+            done(self.owner, self.ref.page_index, true, if (e == error.OutOfMemory) "Out of memory" else self.doc.lastError());
             return ui.unparentLater(pop);
         };
         done(self.owner, self.ref.page_index, changed, null);
@@ -299,20 +298,20 @@ fn onClosed(pop: *c.GtkPopover, data: ?*anyopaque) callconv(.c) void {
 
 /// Write the texts changed and the reply, in one undo step, which adding a fresh
 /// annotation began; returns whether anything changed
-fn save(self: *Comments, texts: []const Text, replies: []const Reply, err_buf: []u8) !bool {
+fn save(self: *Comments, texts: []const Text, replies: []const Reply) !bool {
     var wrote = false;
     for (texts) |t| {
         if (goneIn(replies, t.obj_num)) continue;
         const text = try textOf(t.view);
         defer allocator.free(text);
         if (std.mem.eql(u8, text, t.initial)) continue;
-        try self.doc.setAnnotContents(self.ref.page_index, t.obj_num, text, self.fresh or wrote, err_buf);
+        try self.doc.setAnnotContents(self.ref.page_index, t.obj_num, text, self.fresh or wrote);
         wrote = true;
     }
     // Each reply deleted that answers one kept goes with those answering it
     for (replies) |r| {
         if (!r.gone or goneIn(replies, r.parent)) continue;
-        try self.doc.deleteAnnotMerged(self.ref.page_index, r.obj_num, self.fresh or wrote, err_buf);
+        try self.doc.deleteAnnotMerged(self.ref.page_index, r.obj_num, self.fresh or wrote);
         wrote = true;
     }
     const entry = ui.cast(*c.GtkEditable, self.reply.?);
@@ -320,7 +319,7 @@ fn save(self: *Comments, texts: []const Text, replies: []const Reply, err_buf: [
     if (reply.len > 0) {
         const z = try allocator.dupeSentinel(u8, reply, 0);
         defer allocator.free(z);
-        _ = try self.doc.addReply(self.ref.page_index, self.ref.obj_num, z, self.fresh or wrote, err_buf);
+        _ = try self.doc.addReply(self.ref.page_index, self.ref.obj_num, z, self.fresh or wrote);
         wrote = true;
     }
     return wrote;
