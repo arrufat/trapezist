@@ -477,8 +477,8 @@ int tpz_doc_rearrange_pages(TpzContext *ctx, TpzDoc *doc, const int *order, int 
 int tpz_doc_rotate_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, int degrees, char *err_buf, size_t err_len);
 /* Insert a blank page of width_pt x height_pt before page `at` (the page count: at the end) */
 int tpz_doc_insert_blank_page(TpzContext *ctx, TpzDoc *doc, int at, float width_pt, float height_pt, char *err_buf, size_t err_len);
-/* Insert every page of the PDF at `path` before page `at` */
-int tpz_doc_insert_file(TpzContext *ctx, TpzDoc *doc, int at, const char *path, char *err_buf, size_t err_len);
+/* Insert every page of the PDFs at `paths`, in that order, before page `at` */
+int tpz_doc_insert_files(TpzContext *ctx, TpzDoc *doc, int at, const char *const *paths, int count, char *err_buf, size_t err_len);
 /* Write a new PDF at `dest_path` holding copies of `pages`, in that order */
 int tpz_doc_extract_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, const char *dest_path, char *err_buf, size_t err_len);
 

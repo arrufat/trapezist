@@ -1205,12 +1205,13 @@ pub fn insertBlankPage(self: *Document, at: usize, size: layout.PageSizePt, err_
     try self.pagesChanged();
 }
 
-/// Insert every page of the PDF at `path` before page `at`, as one undo step; returns
-/// how many
-pub fn insertFile(self: *Document, at: usize, path: [:0]const u8, err_buf: []u8) !usize {
+/// Insert every page of the PDFs at `paths`, in that order, before page `at`, as one
+/// undo step; returns how many
+pub fn insertFiles(self: *Document, at: usize, paths: []const [*:0]const u8, err_buf: []u8) !usize {
     if (at > self.pageCount()) return error.NoSuchPage;
+    if (paths.len == 0) return 0;
     const before = self.pageCount();
-    if (mc.tpz_doc_insert_file(self.root_ctx, self.doc, @intCast(at), path.ptr, errBufPtr(err_buf), err_buf.len) != 0) return error.PagesFailed;
+    if (mc.tpz_doc_insert_files(self.root_ctx, self.doc, @intCast(at), @ptrCast(paths.ptr), @intCast(paths.len), errBufPtr(err_buf), err_buf.len) != 0) return error.PagesFailed;
     try self.pagesChanged();
     return self.pageCount() - before;
 }
@@ -2617,8 +2618,8 @@ test "pages are moved, deleted, rotated and inserted, each undoably, and saved" 
 
         try doc.insertBlankPage(1, .{ .width = 500, .height = 600 }, &err_buf);
         try expectWidths(doc, &.{ 400, 500, 792 });
-        try std.testing.expectEqual(@as(usize, 2), try doc.insertFile(3, other, &err_buf));
-        try expectWidths(doc, &.{ 400, 500, 792, 612, 612 });
+        try std.testing.expectEqual(@as(usize, 4), try doc.insertFiles(3, &.{ other, other }, &err_buf));
+        try expectWidths(doc, &.{ 400, 500, 792, 612, 612, 612, 612 });
 
         // Each change is one step, undone and redone with the pages as they were
         try std.testing.expectEqual(Changed.pages, try doc.undo(&err_buf));

@@ -2162,7 +2162,8 @@ typedef struct InsertArgs {
     int at;
     float width;
     float height;
-    const char *path;
+    const char *const *paths;
+    int count;
 } InsertArgs;
 
 static void op_insert_blank_page(fz_context *fz, pdf_document *pdf, void *ud) {
@@ -2178,33 +2179,41 @@ static void op_insert_blank_page(fz_context *fz, pdf_document *pdf, void *ud) {
 }
 
 int tpz_doc_insert_blank_page(TpzContext *ctx, TpzDoc *doc, int at, float width_pt, float height_pt, char *err_buf, size_t err_len) {
-    InsertArgs a = { at, width_pt, height_pt, NULL };
+    InsertArgs a = { at, width_pt, height_pt, NULL, 0 };
     return run_page_tree_op(ctx, doc, "Insert Page", op_insert_blank_page, &a, err_buf, err_len);
 }
 
-static void op_insert_file(fz_context *fz, pdf_document *pdf, void *ud) {
-    const InsertArgs *a = ud;
+/* Insert the pages of the PDF at `path` before page `at`; returns how many */
+static int insert_file(fz_context *fz, pdf_document *pdf, int at, const char *path) {
     pdf_document *src = NULL;
     pdf_graft_map *map = NULL;
+    int n = 0;
     fz_var(src);
     fz_var(map);
     fz_try(fz) {
-        src = pdf_open_document(fz, a->path);
+        src = pdf_open_document(fz, path);
         if (pdf_needs_password(fz, src)) fz_throw(fz, FZ_ERROR_ARGUMENT, "the document is password-protected");
-        int n = pdf_count_pages(fz, src);
+        n = pdf_count_pages(fz, src);
         map = pdf_new_graft_map(fz, pdf);
-        for (int i = 0; i < n; i++) pdf_graft_mapped_page(fz, map, a->at + i, src, i);
+        for (int i = 0; i < n; i++) pdf_graft_mapped_page(fz, map, at + i, src, i);
     } fz_always(fz) {
         pdf_drop_graft_map(fz, map);
         pdf_drop_document(fz, src);
     } fz_catch(fz) {
         fz_rethrow(fz);
     }
+    return n;
 }
 
-int tpz_doc_insert_file(TpzContext *ctx, TpzDoc *doc, int at, const char *path, char *err_buf, size_t err_len) {
-    InsertArgs a = { at, 0, 0, path };
-    return run_page_tree_op(ctx, doc, "Insert Pages", op_insert_file, &a, err_buf, err_len);
+static void op_insert_files(fz_context *fz, pdf_document *pdf, void *ud) {
+    const InsertArgs *a = ud;
+    int at = a->at;
+    for (int i = 0; i < a->count; i++) at += insert_file(fz, pdf, at, a->paths[i]);
+}
+
+int tpz_doc_insert_files(TpzContext *ctx, TpzDoc *doc, int at, const char *const *paths, int count, char *err_buf, size_t err_len) {
+    InsertArgs a = { at, 0, 0, paths, count };
+    return run_page_tree_op(ctx, doc, "Insert Pages", op_insert_files, &a, err_buf, err_len);
 }
 
 /* As saving a whole new file: compressed, unused objects dropped */

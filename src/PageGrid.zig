@@ -520,21 +520,27 @@ fn onInsertChosen(source: ?*c.GObject, result: ?*c.GAsyncResult, userdata: ?*any
     self.insertFileList(self.insert_at, cast(*c.GListModel, files));
 }
 
-/// Insert the local files of `files` (GFiles) before page `at`, in that order
+/// Insert the local files of `files` (GFiles) before page `at`, in that order, as one
+/// undo step
 fn insertFileList(self: *PageGrid, at: usize, files: *c.GListModel) void {
     const d = self.doc() orelse return;
-    var inserted: usize = 0;
-    var err_buf: [256]u8 = @splat(0);
+    var paths: std.ArrayList([*:0]const u8) = .empty;
+    defer {
+        for (paths.items) |p| c.g_free(@constCast(p));
+        paths.deinit(self.allocator);
+    }
     for (0..c.g_list_model_get_n_items(files)) |i| {
         const file: *c.GFile = cast(*c.GFile, c.g_list_model_get_item(files, @intCast(i)) orelse continue);
         defer c.g_object_unref(file);
         const path = c.g_file_get_path(file) orelse continue;
-        defer c.g_free(path);
-        inserted += d.insertFile(at + inserted, std.mem.span(path), &err_buf) catch {
-            self.window.showErrorToast(&err_buf, "Couldn't insert the PDF");
-            break;
+        paths.append(self.allocator, path) catch {
+            c.g_free(path);
+            return;
         };
     }
+    var err_buf: [256]u8 = @splat(0);
+    const inserted = d.insertFiles(at, paths.items, &err_buf) catch
+        return self.window.showErrorToast(&err_buf, "Couldn't insert the PDFs");
     if (inserted > 0) self.changed(at, inserted);
 }
 
