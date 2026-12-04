@@ -11,6 +11,8 @@ extern "C" {
 typedef struct TpzContext TpzContext;
 typedef struct TpzDoc TpzDoc;
 typedef struct fz_display_list TpzDisplayList;
+/* A page's structured text (fz_stext_page), with its images */
+typedef struct TpzStext TpzStext;
 
 typedef struct TpzPixmap {
     uint8_t *samples;   /* Heap-allocated RGBA8888 buffer (owned by caller; free with tpz_samples_free) */
@@ -175,47 +177,26 @@ enum {
     TPZ_SEARCH_REGEXP = 4,
 };
 
-int tpz_doc_search_page_hits(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    const char *needle,
-    int options,        /* TPZ_SEARCH_* flags */
-    TpzSearchHitList *out
-);
+/* The matches of `needle` under `options` (TPZ_SEARCH_* flags); 0 on success */
+int tpz_stext_search(TpzContext *ctx, TpzStext *st, const char *needle, int options, TpzSearchHitList *out);
 /* 1 if `needle` compiles under `options` (a regexp may not), else 0 */
 int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options);
 void tpz_search_hits_free(TpzSearchHitList *list);
 
-/* Text selection & extraction (PDF points; caches stext page for fast dragging) */
-/* The bounds of the page's images, in drawing order; 0 on success */
-int tpz_doc_page_image_rects(TpzContext *ctx, TpzDoc *doc, int page_num, TpzRectList *out);
+/* Structured text, recorded from a display list; it needs no document lock. Points are
+ * in PDF points. */
+TpzStext *tpz_stext_new(TpzContext *ctx, TpzDisplayList *dl);
+void tpz_stext_drop(TpzContext *ctx, TpzStext *st);
+/* 1 if (x, y) lies on a line of text, or on an image */
+int tpz_stext_text_at(TpzStext *st, float x, float y);
+int tpz_stext_image_at(TpzStext *st, float x, float y);
+int tpz_stext_highlight(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzRectList *out);
+char *tpz_stext_copy(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by);
 enum { TPZ_IMAGE_PNG = 0, TPZ_IMAGE_JPEG = 1 };
 /* The topmost image at (x, y) into *bytes (free with tpz_bytes_free): an embedded JPEG
    as is, anything else as a PNG at full resolution. *format says which. 0 on success */
-int tpz_doc_extract_image(TpzContext *ctx, TpzDoc *doc, int page_num, float x, float y, unsigned char **bytes, size_t *len, int *format);
+int tpz_stext_extract_image(TpzContext *ctx, TpzStext *st, float x, float y, unsigned char **bytes, size_t *len, int *format);
 void tpz_bytes_free(unsigned char *bytes);
-/* 1 if (x, y) lies on a line of text of the page */
-int tpz_doc_text_at(TpzContext *ctx, TpzDoc *doc, int page_num, float x, float y);
-int tpz_doc_highlight_selection(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    float ax,
-    float ay,
-    float bx,
-    float by,
-    TpzRectList *out
-);
-char *tpz_doc_copy_selection(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    float ax,
-    float ay,
-    float bx,
-    float by
-);
 void tpz_string_free(char *str);
 
 /* ---- PDF Annotations, AcroForm Widgets & Saving ---- */

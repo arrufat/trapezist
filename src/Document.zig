@@ -10,6 +10,8 @@ const Document = @This();
 
 const MAX_CACHED_DISPLAY_LISTS: usize = 32;
 
+const StextEntry = struct { page_index: usize, stext: *mc.TpzStext, last_used: u64 };
+
 fn errBufPtr(err_buf: []u8) [*c]u8 {
     return if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null;
 }
@@ -329,8 +331,9 @@ outline: ?[]OutlineItem = null,
 /// none. Drawing them shouldn't wait on the document lock the render workers hold.
 page_labels: ?[]?[:0]u8 = null,
 page_labels_loaded: bool = false,
-/// Each page's image bounds once looked up, for telling cheaply what is under the pointer
-image_rects: ?[]?[]SelectionRect = null,
+/// Structured text of the pages last hovered or selected (main thread only)
+stext_cache: [4]?StextEntry = @splat(null),
+stext_tick: u64 = 0,
 page_links: []?[]PageLink,
 /// Per-page annotation cache (GTK main thread only); dropped by invalidatePage/invalidateAllPages.
 page_annots: []?[]PageAnnot,
@@ -434,10 +437,7 @@ pub fn open(
 }
 
 pub fn deinit(self: *Document) void {
-    if (self.image_rects) |pages| {
-        for (pages) |p| if (p) |rects| self.allocator.free(rects);
-        self.allocator.free(pages);
-    }
+    self.dropStext(null);
     if (self.page_labels) |labels| {
         for (labels) |l| if (l) |s| self.allocator.free(s);
         self.allocator.free(labels);
@@ -641,8 +641,12 @@ pub fn searchPage(
     out: *std.ArrayList(SearchMatch),
 ) !void {
     if (needle_z.len == 0) return;
+    // A cached page's text, or a passing one: a search shouldn't evict what is hovered
+    const cached = self.cachedStext(page_index);
+    const stext = cached orelse self.newStext(page_index, false) orelse return error.SearchFailed;
+    defer if (cached == null) mc.tpz_stext_drop(self.root_ctx, stext);
     var hits: mc.TpzSearchHitList = .{};
-    if (mc.tpz_doc_search_page_hits(self.root_ctx, self.doc, @intCast(page_index), needle_z.ptr, options.flags(), &hits) != 0) {
+    if (mc.tpz_stext_search(self.root_ctx, stext, needle_z.ptr, options.flags(), &hits) != 0) {
         return error.SearchFailed;
     }
     defer mc.tpz_search_hits_free(&hits);
@@ -664,39 +668,19 @@ pub fn searchPage(
 
 /// Whether an image of `page_index` holds (x_pt, y_pt)
 pub fn imageAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) bool {
-    for (self.pageImageRects(page_index)) |r| {
-        if (x_pt >= r.x0 and x_pt <= r.x1 and y_pt >= r.y0 and y_pt <= r.y1) return true;
-    }
-    return false;
-}
-
-/// The bounds of the images of `page_index`, looked up once
-fn pageImageRects(self: *Document, page_index: usize) []const SelectionRect {
-    if (page_index >= self.pageCount()) return &.{};
-    const pages = self.image_rects orelse blk: {
-        const pages = self.allocator.alloc(?[]SelectionRect, self.pageCount()) catch return &.{};
-        @memset(pages, null);
-        self.image_rects = pages;
-        break :blk pages;
-    };
-    if (pages[page_index]) |rects| return rects;
-    var c_rects: mc.TpzRectList = .{};
-    if (mc.tpz_doc_page_image_rects(self.root_ctx, self.doc, @intCast(page_index), &c_rects) != 0) return &.{};
-    defer mc.tpz_rects_free(&c_rects);
-    const items: [*]const SelectionRect = if (c_rects.items) |p| @ptrCast(p) else undefined;
-    const rects = self.allocator.dupe(SelectionRect, if (c_rects.count == 0) &.{} else items[0..c_rects.count]) catch return &.{};
-    pages[page_index] = rects;
-    return rects;
+    const stext = self.stextFor(page_index) orelse return false;
+    return mc.tpz_stext_image_at(stext, x_pt, y_pt) != 0;
 }
 
 /// The topmost image at (x_pt, y_pt) on `page_index`: an embedded JPEG byte for byte,
 /// anything else as a PNG at its full resolution. The caller frees `bytes` with
 /// `freeBytes`.
 pub fn extractImage(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) !ExtractedImage {
+    const stext = self.stextFor(page_index) orelse return error.NoImage;
     var data: [*c]u8 = null;
     var len: usize = 0;
     var format: c_int = 0;
-    if (mc.tpz_doc_extract_image(self.root_ctx, self.doc, @intCast(page_index), x_pt, y_pt, &data, &len, &format) != 0 or data == null) {
+    if (mc.tpz_stext_extract_image(self.root_ctx, stext, x_pt, y_pt, &data, &len, &format) != 0 or data == null) {
         return error.NoImage;
     }
     return .{ .bytes = data[0..len], .format = if (format == mc.TPZ_IMAGE_JPEG) .jpeg else .png };
@@ -725,7 +709,8 @@ pub fn freeBytes(bytes: []u8) void {
 
 /// Whether (x_pt, y_pt) on `page_index` lies on a line of text, which a drag would select
 pub fn textAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) bool {
-    return mc.tpz_doc_text_at(self.root_ctx, self.doc, @intCast(page_index), x_pt, y_pt) != 0;
+    const stext = self.stextFor(page_index) orelse return false;
+    return mc.tpz_stext_text_at(stext, x_pt, y_pt) != 0;
 }
 
 /// Compute highlight rectangles for a text selection on `page_index` (in PDF points).
@@ -739,19 +724,9 @@ pub fn highlightSelection(
     bx: f32,
     by: f32,
 ) ![]SelectionRect {
+    const stext = self.stextFor(page_index) orelse return &.{};
     var c_rects: mc.TpzRectList = .{};
-    if (mc.tpz_doc_highlight_selection(
-        self.root_ctx,
-        self.doc,
-        @intCast(page_index),
-        ax,
-        ay,
-        bx,
-        by,
-        &c_rects,
-    ) != 0) {
-        return &.{};
-    }
+    if (mc.tpz_stext_highlight(self.root_ctx, stext, ax, ay, bx, by, &c_rects) != 0) return &.{};
     defer mc.tpz_rects_free(&c_rects);
 
     if (c_rects.count == 0 or c_rects.items == null) return &.{};
@@ -770,15 +745,8 @@ pub fn copySelection(
     bx: f32,
     by: f32,
 ) !?[:0]u8 {
-    const raw = mc.tpz_doc_copy_selection(
-        self.root_ctx,
-        self.doc,
-        @intCast(page_index),
-        ax,
-        ay,
-        bx,
-        by,
-    ) orelse return null;
+    const stext = self.stextFor(page_index) orelse return null;
+    const raw = mc.tpz_stext_copy(self.root_ctx, stext, ax, ay, bx, by) orelse return null;
     defer mc.tpz_string_free(raw);
 
     const slice = std.mem.span(raw);
@@ -809,8 +777,60 @@ fn dropCachedAnnots(self: *Document, page_index: usize) void {
 
 /// Evict the cached display list and annotations for `page_index` so subsequent
 /// renders and lookups pick up modified annotations.
+/// The structured text of `page_index`, recorded from its display list once and kept
+/// while it is among the pages last used
+fn stextFor(self: *Document, page_index: usize) ?*mc.TpzStext {
+    if (self.cachedStext(page_index)) |stext| return stext;
+    const stext = self.newStext(page_index, true) orelse return null;
+    var slot = &self.stext_cache[0];
+    for (&self.stext_cache) |*e| {
+        if (e.* == null) {
+            slot = e;
+            break;
+        }
+        if (e.*.?.last_used < slot.*.?.last_used) slot = e;
+    }
+    if (slot.*) |old| mc.tpz_stext_drop(self.root_ctx, old.stext);
+    self.stext_tick += 1;
+    slot.* = .{ .page_index = page_index, .stext = stext, .last_used = self.stext_tick };
+    return stext;
+}
+
+fn cachedStext(self: *Document, page_index: usize) ?*mc.TpzStext {
+    for (&self.stext_cache) |*e| if (e.*) |*entry| if (entry.page_index == page_index) {
+        self.stext_tick += 1;
+        entry.last_used = self.stext_tick;
+        return entry.stext;
+    };
+    return null;
+}
+
+/// A new structured text of `page_index`, which the caller drops. With `cache_dl` the
+/// page's display list is kept for rendering too; else a cached one is only reused.
+fn newStext(self: *Document, page_index: usize, cache_dl: bool) ?*mc.TpzStext {
+    if (page_index >= self.pageCount()) return null;
+    const dl = if (cache_dl) self.acquireDisplayList(self.root_ctx, page_index) else blk: {
+        self.dl_mutex.lockUncancelable(self.io);
+        const cached = self.findCachedDisplayList(page_index);
+        const kept = if (cached) |entry| mc.tpz_display_list_keep(self.root_ctx, entry.dl) else null;
+        self.dl_mutex.unlock(self.io);
+        break :blk kept orelse mc.tpz_doc_new_display_list(self.root_ctx, self.doc, @intCast(page_index), null, 0);
+    };
+    defer if (dl) |d| mc.tpz_display_list_drop(self.root_ctx, d);
+    return mc.tpz_stext_new(self.root_ctx, dl orelse return null);
+}
+
+/// Drop the cached text of `page_index`, or of every page
+fn dropStext(self: *Document, page_index: ?usize) void {
+    for (&self.stext_cache) |*e| if (e.*) |entry| if (page_index == null or entry.page_index == page_index.?) {
+        mc.tpz_stext_drop(self.root_ctx, entry.stext);
+        e.* = null;
+    };
+}
+
 pub fn invalidatePage(self: *Document, page_index: usize) void {
     self.dropCachedAnnots(page_index);
+    self.dropStext(page_index);
 
     self.dl_mutex.lockUncancelable(self.io);
     defer self.dl_mutex.unlock(self.io);
@@ -842,6 +862,7 @@ pub fn setHiddenAnnot(self: *Document, annot: ?AnnotRef) void {
 /// Evict all cached display lists (e.g. after document-level undo/redo).
 fn invalidateAllPages(self: *Document) void {
     for (0..self.page_annots.len) |i| self.dropCachedAnnots(i);
+    self.dropStext(null);
 
     self.dl_mutex.lockUncancelable(self.io);
     defer self.dl_mutex.unlock(self.io);
@@ -1826,4 +1847,22 @@ test "an annotation hidden for editing is left out of rendering" {
     try std.testing.expectEqual(0, Ink.amount(doc));
     doc.setHiddenAnnot(null);
     try std.testing.expect(Ink.amount(doc) > 0);
+}
+
+test "text under the pointer follows edits and undo" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_stext_test.pdf";
+    try writeBlankPdf(io, path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    try std.testing.expect(!doc.textAt(0, 120, 110));
+    _ = try doc.addFreeText(0, .{ .x0 = 100, .y0 = 100, .x1 = 400, .y1 = 130 }, "Some text", "Helv", 18, .{ 0, 0, 0 }, &err_buf);
+    try std.testing.expect(doc.textAt(0, 120, 115));
+    try doc.undo(&err_buf);
+    try std.testing.expect(!doc.textAt(0, 120, 115));
 }
