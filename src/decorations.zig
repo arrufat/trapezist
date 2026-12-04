@@ -15,7 +15,12 @@ const settings = @import("settings.zig");
 
 /// True when the window manager, not the app, should draw the frame
 pub fn serverSide() bool {
-    return settings.current.server_decorations orelse !isGnome(c.g_getenv("XDG_CURRENT_DESKTOP"));
+    return settings.current.server_decorations orelse serverSideByDefault();
+}
+
+/// Without a preference: everywhere but GNOME
+pub fn serverSideByDefault() bool {
+    return !isGnome(c.g_getenv("XDG_CURRENT_DESKTOP"));
 }
 
 /// GNOME and its variants: "GNOME", "ubuntu:GNOME", "GNOME-Classic:GNOME", "GNOME-Flashback"

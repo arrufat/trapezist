@@ -52,7 +52,10 @@ pub fn save() void {
     // Keep keys this version doesn't know
     _ = c.g_key_file_load_from_file(kf, path.ptr, c.G_KEY_FILE_KEEP_COMMENTS, null);
     c.g_key_file_set_boolean(kf, GROUP, "drag-image-data", @intFromBool(current.drag_image_data));
-    if (current.server_decorations) |ssd| c.g_key_file_set_boolean(kf, GROUP, "server-decorations", @intFromBool(ssd));
+    if (current.server_decorations) |ssd|
+        c.g_key_file_set_boolean(kf, GROUP, "server-decorations", @intFromBool(ssd))
+    else
+        _ = c.g_key_file_remove_key(kf, GROUP, "server-decorations", null);
     _ = c.g_key_file_save_to_file(kf, path.ptr, null);
 }
 
@@ -100,7 +103,9 @@ fn onDragImageDataChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaqu
 }
 
 fn onDecorationsChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
-    current.server_decorations = c.adw_switch_row_get_active(row) != 0;
+    // Back on the default, follow the desktop again
+    const active = c.adw_switch_row_get_active(row) != 0;
+    current.server_decorations = if (active == decorations.serverSideByDefault()) null else active;
     save();
     decorations.applyAll();
 }
