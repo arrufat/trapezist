@@ -354,8 +354,10 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(search_entry, "stop-search", &onSearchStop, self);
     connect(page_entry, "activate", &onPageEntryActivate, self);
     connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
-    // After connecting, so the sidebar hears it is shown
+    // The split view shows its sidebar from the start, so setting it may change nothing
+    // and notify no one: tell the sidebar too
     c.adw_overlay_split_view_set_show_sidebar(split_view, @intFromBool(settings.current.show_sidebar));
+    sidebar.setVisible(settings.current.show_sidebar);
     connect(overlay_motion, "motion", &onOverlayMotion, self);
     connect(overlay_motion, "leave", &onOverlayLeave, self);
     connect(win, "close-request", &Session.onCloseRequest, &self.session);
