@@ -730,28 +730,49 @@ fn pasteClip(self: *AnnotEditor, clip: []const u8) void {
 pub fn markSelection(self: *AnnotEditor) void {
     switch (self.tool) {
         .highlight => self.highlightSelection(),
-        .redact => self.redactSelection(),
+        .redact => self.markRedaction(),
         else => {},
     }
 }
 
-/// Mark the selected text for redaction
-pub fn redactSelection(self: *AnnotEditor) void {
+/// Mark the selected text for redaction, to apply with the rest of the marks
+fn markRedaction(self: *AnnotEditor) void {
     const w = self.window();
-    const doc = w.doc orelse return;
-    const page = w.selection.page orelse return;
-    if (w.selection.isEmpty()) return;
-    if (!doc.isPdf()) {
-        w.showToast("Redaction is only supported on PDF files");
-        return;
-    }
+    const page = self.redactablePage() orelse return;
     var err_buf: [256]u8 = @splat(0);
-    _ = doc.addRedaction(page, w.selection.rects, &err_buf) catch {
+    _ = w.doc.?.addRedaction(page, w.selection.rects, &err_buf) catch {
         w.showErrorToast(&err_buf, "Failed to mark text for redaction");
         return;
     };
     w.selection.clear(w.allocator);
     self.edited(page);
+}
+
+/// Redact the selected text at once, leaving other marks for later: an undoable step
+/// like any edit, so it isn't asked about
+pub fn redactSelection(self: *AnnotEditor) void {
+    const w = self.window();
+    const page = self.redactablePage() orelse return;
+    var err_buf: [256]u8 = @splat(0);
+    w.doc.?.redact(page, w.selection.rects, &err_buf) catch {
+        w.showErrorToast(&err_buf, "Failed to redact the text");
+        return;
+    };
+    w.selection.clear(w.allocator);
+    self.edited(page);
+}
+
+/// The page of the selected text, if it can be redacted
+fn redactablePage(self: *AnnotEditor) ?usize {
+    const w = self.window();
+    const doc = w.doc orelse return null;
+    const page = w.selection.page orelse return null;
+    if (w.selection.isEmpty()) return null;
+    if (!doc.isPdf()) {
+        w.showToast("Redaction is only supported on PDF files");
+        return null;
+    }
+    return page;
 }
 
 /// Mark the box dragged with the Redact tool, unless it is too small to be meant

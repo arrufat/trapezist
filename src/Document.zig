@@ -1543,6 +1543,13 @@ pub fn replaceText(
     return if (obj_num > 0) obj_num else null;
 }
 
+/// Redact `rects` on `page_index` at once, as one undo step: what lies under them is
+/// removed from the document and painted over in black. Other marks are left as they are.
+pub fn redact(self: *Document, page_index: usize, rects: []const SelectionRect, err_buf: []u8) !void {
+    if (mc.tpz_doc_redact(self.root_ctx, self.doc, @intCast(page_index), @ptrCast(rects.ptr), rects.len, errBufPtr(err_buf), err_buf.len) != 0) return error.RedactFailed;
+    self.edited(page_index);
+}
+
 /// Apply every redaction mark, as one undo step: what lies under each is removed from
 /// the document and painted over in black. Returns the number of pages changed. Saving
 /// then rewrites the whole file, so the removed content is not left in it.
@@ -2558,6 +2565,15 @@ test "redaction marks remove what lies under them once applied, undoably, and sa
 
         // Nothing left to apply
         try std.testing.expectEqual(@as(usize, 0), try doc.applyRedactions(&err_buf));
+
+        // Redacted at once, "Public" goes too, without a mark to apply, as one undo step
+        const public: SelectionRect = .{ .x0 = 298, .y0 = 70, .x1 = 380, .y1 = 100 };
+        try doc.redact(0, &.{public}, &err_buf);
+        try std.testing.expect(!doc.textAt(0, 320, 85));
+        try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(0).len);
+        try std.testing.expectEqual(Changed{ .page = 0 }, try doc.undo(&err_buf));
+        try std.testing.expect(doc.textAt(0, 320, 85));
+        try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(0).len);
         try doc.save(dst_path, false, &err_buf);
     }
 

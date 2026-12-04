@@ -350,6 +350,11 @@ int tpz_doc_replace_text(
     size_t err_len
 );
 
+/* Redact `rects` on `page_num` at once, as one undo step: remove what lies under them
+ * and paint them black, as applying a Redact annotation over them would. The document
+ * can then no longer be saved incrementally. */
+int tpz_doc_redact(TpzContext *ctx, TpzDoc *doc, int page_num, const TpzRect *rects, size_t count, char *err_buf, size_t err_len);
+
 /* Apply every Redact annotation, as one undo step: remove the text, images and vector
  * graphics under each, and paint it black. `out_pages` gets the number of pages changed.
  * The document can then no longer be saved incrementally. */

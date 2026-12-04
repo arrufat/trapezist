@@ -1453,15 +1453,38 @@ int tpz_doc_add_markup(
     return status;
 }
 
-static void op_apply_redactions(fz_context *fz, pdf_document *pdf, void *ud) {
-    int *pages = ud;
-    /* Any text touching a mark goes, and so do the image pixels and vector graphics it covers */
+/* Any text touching a mark goes, and so do the image pixels and vector graphics it covers */
+static pdf_redact_options redact_options(void) {
     pdf_redact_options opts = {
         .black_boxes = 1,
         .image_method = PDF_REDACT_IMAGE_PIXELS,
         .line_art = PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
         .text = PDF_REDACT_TEXT_REMOVE,
     };
+    return opts;
+}
+
+static void op_redact_now(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
+    MarkupOp *op = ud;
+    op_add_markup(fz, pdf, page, target, op);
+    pdf_annot *annot = find_annot_by_obj_num(fz, page, op->out_obj_num);
+    if (!annot) fz_throw(fz, FZ_ERROR_ARGUMENT, "redaction mark not found");
+    pdf_redact_options opts = redact_options();
+    pdf_apply_redaction(fz, annot, &opts);
+}
+
+int tpz_doc_redact(TpzContext *ctx, TpzDoc *doc, int page_num, const TpzRect *rects, size_t count, char *err_buf, size_t err_len) {
+    if (!rects || count == 0) {
+        write_err(err_buf, err_len, "nothing to redact");
+        return -1;
+    }
+    MarkupOp op = { PDF_ANNOT_REDACT, rects, (int)count, NULL, 0.0f, 0 };
+    return run_pdf_page_op(ctx, doc, page_num, "Redact", 0, 0, op_redact_now, &op, err_buf, err_len);
+}
+
+static void op_apply_redactions(fz_context *fz, pdf_document *pdf, void *ud) {
+    int *pages = ud;
+    pdf_redact_options opts = redact_options();
     pdf_page *page = NULL;
     fz_var(page);
     fz_try(fz) {
