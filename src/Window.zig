@@ -20,6 +20,7 @@ const Annotator = @import("Annotator.zig");
 const Session = @import("Window/Session.zig");
 const ImageActions = @import("Window/ImageActions.zig");
 const Tools = @import("Window/Tools.zig");
+const Bookmarks = @import("Window/Bookmarks.zig");
 const Find = @import("Window/Find.zig");
 const TextSelection = @import("Window/TextSelection.zig");
 const keymap = @import("keymap.zig");
@@ -91,6 +92,7 @@ selection: TextSelection = .{},
 images: ImageActions = .{},
 /// The Tools menu's rewrites of the PDF
 tools: Tools = .{},
+bookmarks: Bookmarks = .{},
 layout: Layout,
 cache: ui.TextureCache,
 /// Thumbnails, for the sidebar and Organize Pages alike, at the sizes each shows them:
@@ -107,6 +109,8 @@ context_link_uri: ?[:0]u8 = null,
 context_annot: ?Document.AnnotRef = null,
 /// Where on a page the context menu was opened, for a note put there
 context_point: ?struct { page: usize, at: PointPt } = null,
+/// Where the page's menu was opened, on a PDF, for a bookmark
+bookmark_point: ?struct { page: usize, y_pt: f32 } = null,
 /// The page whose thumbnail the sidebar's menu was opened on
 context_page: usize = 0,
 /// The page Crop Margins was asked about
@@ -299,6 +303,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .find = Find.init(allocator),
     };
     self.find.connect();
+    self.bookmarks.connect();
     self.syncLayoutToggles();
     self.layout.fit_width_padding = 0;
 
@@ -427,7 +432,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     menus.enableAnnotating(self.window, pdf);
     menus.showBookFont(self.doc_menu_btn, new_doc.isReflowable());
     menus.setToggle(self.window, "organize-pages", false, pdf);
-    for ([_][*:0]const u8{ "compress", "flatten", "repair", "protect", "crop-pages", "page-crop" }) |name| ui.setActionEnabled(cast(*c.GActionMap, self.window), name, pdf);
+    for ([_][*:0]const u8{ "compress", "flatten", "repair", "protect", "crop-pages", "page-crop", "add-bookmark", "add-bookmark-here" }) |name| ui.setActionEnabled(cast(*c.GActionMap, self.window), name, pdf);
     ui.setActionEnabled(cast(*c.GActionMap, self.window), "remove-password", pdf and new_doc.isEncrypted());
     self.showPageTotal(new_doc.pageCount());
 
@@ -633,6 +638,15 @@ fn chapterMarks(self: *Window) []const ChapterMark {
         }
     }.lessThan);
     return self.chapter_marks.items;
+}
+
+/// After the bookmarks changed: list them again, and the chapter being read
+fn outlineChanged(self: *Window) void {
+    self.sidebar.outlineChanged();
+    self.chapter_marks_gen = null;
+    self.chapter = null;
+    self.updateChapter(self.scrollPos().y);
+    self.updateWindowTitle();
 }
 
 /// Follow the outline: the chapter is the last heading that has reached the top third
@@ -973,6 +987,7 @@ fn onDocChanged(context: *anyopaque, change: Document.Change) void {
         .all_pages => self.invalidateAndRerenderAll(),
         .layout => self.pagesChanged(),
         .metadata => {},
+        .outline => self.outlineChanged(),
     }
     self.session.setDirty(doc.hasUnsavedChanges());
     self.annotator.syncBar();
@@ -1233,6 +1248,9 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .redact_selection => self.annotator.redactSelection(),
         .edit_annot => if (self.context_annot) |ref| self.annotator.editAnnot(ref),
         .add_note => if (self.context_point) |p| self.annotator.addNote(p.page, p.at),
+        .add_bookmark => self.bookmarks.addAtView(),
+        .add_bookmark_here => if (self.bookmark_point) |p| self.bookmarks.add(p.page, p.y_pt),
+        .rename_bookmark, .move_bookmark_up, .move_bookmark_down, .indent_bookmark, .outdent_bookmark, .delete_bookmark => self.bookmarks.run(action),
         .manage_signatures => signatures.showManager(self.allocator, cast(*c.GtkWidget, self.window)),
         .reply_annot => if (self.context_annot) |ref| self.annotator.showComments(ref, false, true),
         .change_image => if (self.context_annot) |ref| self.annotator.changeImage(ref),
@@ -1900,6 +1918,11 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
         self.context_point = .{ .page = hit.page_index, .at = .{ .x = hit.x_pt, .y = hit.y_pt } };
     };
 
+    self.bookmark_point = null;
+    if (pdf) if (self.hitTestViewport(x, y)) |hit| {
+        self.bookmark_point = .{ .page = hit.page_index, .y_pt = @floatCast(@max(0, hit.y_pt)) };
+    };
+
     // An image under the pointer can be copied or saved, at its own size
     self.images.context = self.imageAtViewport(x, y);
 
@@ -1909,6 +1932,7 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
         .has_external_link = self.context_link_uri != null,
         .annot = annot_kind,
         .can_add_note = self.context_point != null,
+        .can_add_bookmark = self.bookmark_point != null,
         .signature_picker = if (self.context_point != null) Annotator.SignaturePicker.create(self.allocator, &self.annotator) else null,
         .has_image = self.images.context != null,
         .can_paste = pdf and self.annotator.canPaste(),

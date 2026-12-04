@@ -42,6 +42,11 @@ const JumpCallback = *const fn (userdata: ?*anyopaque, page_index: usize, y_pt: 
 const AnnotSelectCallback = *const fn (userdata: ?*anyopaque, page_index: usize, y_pt: f32, obj_num: i32) void;
 /// A thumbnail was right-clicked, at (x, y) in `canvas`
 const PageContextCallback = *const fn (userdata: ?*anyopaque, page_index: usize, canvas: *c.GtkWidget, x: f64, y: f64) void;
+/// A bookmark's row was right-clicked, at (x, y) in `list`, whose menu goes on `anchor`
+const OutlineContextCallback = *const fn (userdata: ?*anyopaque, index: usize, list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64, y: f64) void;
+/// A key asked to change the bookmark selected
+pub const OutlineKey = enum { rename, delete };
+const OutlineKeyCallback = *const fn (userdata: ?*anyopaque, index: usize, key: OutlineKey) void;
 const AnnotContextCallback = *const fn (
     userdata: ?*anyopaque,
     page_index: usize,
@@ -91,7 +96,11 @@ on_jump: JumpCallback,
 on_annot_select: AnnotSelectCallback,
 on_annot_context: AnnotContextCallback,
 on_page_context: PageContextCallback,
+on_outline_context: ?OutlineContextCallback = null,
+on_outline_key: ?OutlineKeyCallback = null,
 jump_userdata: ?*anyopaque,
+/// Offered with no outline, for a PDF
+add_bookmark: *c.GtkWidget,
 
 outline_targets: std.ArrayList(OutlineTarget) = .empty,
 annot_targets: std.ArrayList(AnnotTarget) = .empty,
@@ -221,6 +230,11 @@ pub fn create(
         "No Outline",
         "This document has no table of contents.",
     );
+    const add_bookmark = c.gtk_button_new_with_mnemonic("_Add Bookmark…");
+    c.gtk_widget_add_css_class(add_bookmark, "pill");
+    c.gtk_widget_set_halign(add_bookmark, c.GTK_ALIGN_CENTER);
+    c.gtk_actionable_set_action_name(cast(*c.GtkActionable, add_bookmark), "win.add-bookmark");
+    c.adw_status_page_set_child(cast(*c.AdwStatusPage, c.gtk_stack_get_child_by_name(outline_tab.stack, "empty")), add_bookmark);
 
     // --- Tab 3: Annotations ---
     const annot_tab = createListTab(
@@ -275,6 +289,7 @@ pub fn create(
         .on_annot_context = on_annot_context,
         .on_page_context = on_page_context,
         .jump_userdata = jump_userdata,
+        .add_bookmark = add_bookmark,
         .thumb_layout = Layout.init(allocator),
         .thumbs = thumbs,
     };
@@ -297,6 +312,10 @@ pub fn create(
     connect(annot_tab.list, "row-activated", &onAnnotRowActivated, self);
 
     _ = ui.onClick(annot_tab.list, 3, &onAnnotListRightClick, self);
+    _ = ui.onClick(outline_tab.list, 3, &onOutlineRightClick, self);
+    const outline_keys = c.gtk_event_controller_key_new();
+    connect(outline_keys, "key-pressed", &onOutlineKey, self);
+    c.gtk_widget_add_controller(cast(*c.GtkWidget, outline_tab.list), outline_keys);
 
     _ = ui.onClick(thumb_canvas, 1, &onThumbClick, self);
 
@@ -371,6 +390,12 @@ pub fn pagesChanged(self: *Sidebar) void {
     if (self.visible) Canvas.queueDraw(self.thumb_canvas);
 }
 
+/// After the bookmarks changed: list them again
+pub fn outlineChanged(self: *Sidebar) void {
+    self.outline_stale = true;
+    self.rebuildOutlineIfShown();
+}
+
 fn rebuildOutlineIfShown(self: *Sidebar) void {
     if (!self.outline_stale or !self.tabShown("outline")) return;
     const doc = self.doc orelse return;
@@ -383,7 +408,23 @@ fn showOutline(self: *Sidebar, doc: *Document) bool {
     const outline = doc.getOutline();
     self.populateOutline(outline);
     c.gtk_stack_set_visible_child_name(self.outline_stack, if (outline.len > 0) "list" else "empty");
+    c.gtk_widget_set_visible(self.add_bookmark, @intFromBool(doc.isPdf()));
     return outline.len > 0;
+}
+
+/// Select bookmark `index` and show its row, as after it was changed; with the outline
+/// tab not shown, there is nothing to select
+pub fn selectOutline(self: *Sidebar, index: usize) void {
+    if (!self.tabShown("outline")) return;
+    const row = c.gtk_list_box_get_row_at_index(self.outline_list, @intCast(index)) orelse return;
+    c.gtk_list_box_select_row(self.outline_list, row);
+    _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, row));
+}
+
+/// The bookmark selected, if any
+fn selectedOutline(self: *const Sidebar) ?usize {
+    const row = c.gtk_list_box_get_selected_row(self.outline_list) orelse return null;
+    return rowIndex(row, self.outline_targets.items.len);
 }
 
 fn refreshThumbsIfVisible(self: *Sidebar) void {
@@ -935,6 +976,32 @@ fn onOutlineRowActivated(_: *c.GtkListBox, row: *c.GtkListBoxRow, userdata: ?*an
     if (target.page) |p| {
         self.on_jump(self.jump_userdata, p, target.y_pt);
     }
+}
+
+fn onOutlineRightClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Sidebar = cast(*Sidebar, userdata orelse return);
+    const on_context = self.on_outline_context orelse return;
+    const doc = self.doc orelse return;
+    if (!doc.isPdf()) return;
+    const row = c.gtk_list_box_get_row_at_y(self.outline_list, @intFromFloat(y)) orelse return;
+    const idx = rowIndex(row, self.outline_targets.items.len) orelse return;
+    c.gtk_list_box_select_row(self.outline_list, row);
+    on_context(self.jump_userdata, idx, cast(*c.GtkWidget, self.outline_list), self.root, x, y);
+}
+
+fn onOutlineKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Sidebar = cast(*Sidebar, userdata orelse return 0);
+    const on_key = self.on_outline_key orelse return 0;
+    const doc = self.doc orelse return 0;
+    if (!doc.isPdf() or state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK) != 0) return 0;
+    const key: OutlineKey = switch (keyval) {
+        c.GDK_KEY_F2 => .rename,
+        c.GDK_KEY_Delete, c.GDK_KEY_KP_Delete => .delete,
+        else => return 0,
+    };
+    const idx = self.selectedOutline() orelse return 0;
+    on_key(self.jump_userdata, idx, key);
+    return 1;
 }
 
 fn onAnnotRowActivated(_: *c.GtkListBox, row: *c.GtkListBoxRow, userdata: ?*anyopaque) callconv(.c) void {

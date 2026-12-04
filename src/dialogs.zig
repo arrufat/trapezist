@@ -59,7 +59,7 @@ pub const FileMonitor = struct {
     }
 };
 
-fn alertDialog(heading: [*:0]const u8, body: [*:0]const u8) *c.AdwAlertDialog {
+fn alertDialog(heading: [*:0]const u8, body: ?[*:0]const u8) *c.AdwAlertDialog {
     return ui.cast(*c.AdwAlertDialog, c.adw_alert_dialog_new(heading, body));
 }
 
@@ -112,6 +112,73 @@ pub fn promptPassword(
     ui.connect(entry, "activate", &Prompt.activate, alert);
     present(alert, parent);
     _ = c.gtk_widget_grab_focus(entry);
+}
+
+/// Ask for a line of text, starting from `text`, selected; `accept` (as "_Rename") calls
+/// `onSubmit` with it, unless empty, once the dialog has closed, so what it focuses keeps
+/// the focus
+pub fn promptText(
+    parent: *c.GtkWidget,
+    heading: [*:0]const u8,
+    accept: [*:0]const u8,
+    text: [*:0]const u8,
+    comptime T: type,
+    target: *T,
+    comptime onSubmit: fn (*T, [:0]const u8) void,
+) void {
+    const Prompt = struct {
+        entry: *c.GtkWidget,
+        target: *T,
+        /// The text accepted, owned
+        accepted: ?[:0]u8 = null,
+
+        fn response(_: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
+            const self = ui.cast(*@This(), data.?);
+            if (self.accepted != null or std.mem.orderZ(u8, name, "accept") != .eq) return;
+            const value = std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, self.entry)));
+            if (value.len > 0) self.accepted = gpa.dupeSentinel(u8, value, 0) catch null;
+        }
+
+        fn closed(_: *c.AdwDialog, data: ?*anyopaque) callconv(.c) void {
+            const self = ui.cast(*@This(), data.?);
+            defer gpa.destroy(self);
+            const value = self.accepted orelse return;
+            defer gpa.free(value);
+            onSubmit(self.target, value);
+        }
+
+        fn activate(_: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
+            const alert = ui.cast(*c.AdwAlertDialog, data.?);
+            if (c.adw_alert_dialog_get_response_enabled(alert, "accept") == 0) return;
+            c.g_signal_emit_by_name(alert, "response", "accept");
+            _ = c.adw_dialog_force_close(ui.cast(*c.AdwDialog, alert));
+        }
+
+        fn changed(entry: *c.GtkEditable, data: ?*anyopaque) callconv(.c) void {
+            const alert = ui.cast(*c.AdwAlertDialog, data.?);
+            c.adw_alert_dialog_set_response_enabled(alert, "accept", @intFromBool(c.gtk_editable_get_text(entry)[0] != 0));
+        }
+    };
+    const prompt = gpa.create(Prompt) catch return;
+    const alert = alertDialog(heading, null);
+    c.adw_alert_dialog_add_response(alert, "cancel", "_Cancel");
+    c.adw_alert_dialog_add_response(alert, "accept", accept);
+    c.adw_alert_dialog_set_response_appearance(alert, "accept", c.ADW_RESPONSE_SUGGESTED);
+    c.adw_alert_dialog_set_default_response(alert, "accept");
+    c.adw_alert_dialog_set_close_response(alert, "cancel");
+
+    const entry = c.gtk_entry_new();
+    c.gtk_editable_set_text(ui.cast(*c.GtkEditable, entry), text);
+    c.adw_alert_dialog_set_extra_child(alert, entry);
+    prompt.* = .{ .entry = entry, .target = target };
+
+    ui.connect(alert, "response", &Prompt.response, prompt);
+    ui.connect(alert, "closed", &Prompt.closed, prompt);
+    ui.connect(entry, "activate", &Prompt.activate, alert);
+    ui.connect(entry, "changed", &Prompt.changed, alert);
+    present(alert, parent);
+    _ = c.gtk_widget_grab_focus(entry);
+    c.gtk_editable_select_region(ui.cast(*c.GtkEditable, entry), 0, -1);
 }
 
 pub const UnsavedChoice = enum { cancel, discard, save };

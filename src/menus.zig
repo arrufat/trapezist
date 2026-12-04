@@ -73,6 +73,14 @@ const win_actions = [_]WinAction{
     .{ .name = "rtl", .action = .toggle_rtl, .toggle = true },
     .{ .name = "dark-mode", .action = .toggle_dark_mode, .toggle = true },
     .{ .name = "organize-pages", .action = .organize_pages, .toggle = true },
+    .{ .name = "add-bookmark", .action = .add_bookmark },
+    .{ .name = "add-bookmark-here", .action = .add_bookmark_here },
+    .{ .name = "rename-bookmark", .action = .rename_bookmark },
+    .{ .name = "move-bookmark-up", .action = .move_bookmark_up },
+    .{ .name = "move-bookmark-down", .action = .move_bookmark_down },
+    .{ .name = "indent-bookmark", .action = .indent_bookmark },
+    .{ .name = "outdent-bookmark", .action = .outdent_bookmark },
+    .{ .name = "delete-bookmark", .action = .delete_bookmark },
 };
 
 /// Show `on` in the check mark of toggle action `name`, and enable it or not
@@ -313,6 +321,8 @@ pub const ContextMenu = struct {
     can_add_note: bool = false,
     /// The saved signatures to pick from, if any
     signature_picker: ?*c.GtkWidget = null,
+    /// A bookmark can go where the menu was opened
+    can_add_bookmark: bool = false,
     has_image: bool,
     /// An annotation is on the clipboard
     can_paste: bool,
@@ -356,6 +366,7 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
         .{ "Open _Link", "win.open-context-link" },
         .{ "Copy Link _Address", "win.copy-context-link" },
     });
+    if (m.can_add_bookmark) appendSection(root, &.{.{ "Add _Bookmark…", "win.add-bookmark-here" }});
     setEnabled(window, "history-back", m.can_go_back);
     setEnabled(window, "history-forward", m.can_go_forward);
     appendSection(root, &.{
@@ -439,6 +450,36 @@ fn appendAnnotSection(root: *c.GMenu, kind: Document.AnnotType.Kind) void {
         .redact, .widget => &.{delete},
         .markup, .ink, .shape, .other => &.{ reply, delete },
     });
+}
+
+/// What can be done to the bookmark an outline row's menu is opened on
+pub const BookmarkMenu = struct {
+    up: bool,
+    down: bool,
+    indent: bool,
+    outdent: bool,
+};
+
+/// The menu for a bookmark row in the sidebar, at (x, y) in `list`, attached to `anchor`
+pub fn showBookmarkContextMenu(window: *c.AdwApplicationWindow, list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64, y: f64, m: BookmarkMenu) void {
+    const root = c.g_menu_new().?;
+    appendSection(root, &.{.{ "_Rename…", "win.rename-bookmark" }});
+    setEnabled(window, "move-bookmark-up", m.up);
+    setEnabled(window, "move-bookmark-down", m.down);
+    setEnabled(window, "indent-bookmark", m.indent);
+    setEnabled(window, "outdent-bookmark", m.outdent);
+    appendSection(root, &.{
+        .{ "Move _Up", "win.move-bookmark-up" },
+        .{ "Move _Down", "win.move-bookmark-down" },
+        .{ "_Indent", "win.indent-bookmark" },
+        .{ "_Outdent", "win.outdent-bookmark" },
+    });
+    appendSection(root, &.{.{ "_Add Bookmark…", "win.add-bookmark" }});
+    appendSection(root, &.{.{ "_Delete", "win.delete-bookmark" }});
+    const src: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
+    var dst = src;
+    _ = c.gtk_widget_compute_point(list, anchor, &src, &dst);
+    _ = popupMenuAt(anchor, root, dst.x, dst.y);
 }
 
 /// The menu for an annotation row in the sidebar, at (x, y) in `list`, attached to `anchor`.

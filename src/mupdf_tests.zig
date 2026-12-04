@@ -2,4 +2,5 @@
 test {
     _ = @import("Document.zig");
     _ = @import("Search.zig");
+    _ = @import("bookmarks.zig");
 }

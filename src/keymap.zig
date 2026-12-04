@@ -175,6 +175,16 @@ pub const Action = enum {
     copy_image,
     save_image,
     about,
+    /// A bookmark where the page's menu was opened, or at the top of the view (menu only)
+    add_bookmark,
+    add_bookmark_here,
+    /// The bookmark the outline's menu was opened on, changed (menu only)
+    rename_bookmark,
+    move_bookmark_up,
+    move_bookmark_down,
+    indent_bookmark,
+    outdent_bookmark,
+    delete_bookmark,
 
     /// Whether it adds, changes or removes annotations, which only PDFs have
     pub fn annotates(a: Action) bool {

@@ -86,10 +86,14 @@ pub fn freeSamples(samples: ?*anyopaque) callconv(.c) void {
 }
 
 pub const OutlineItem = struct {
-    title: [:0]u8,
+    title: [:0]const u8,
     page: ?usize,
     y_pt: f32,
     depth: u32,
+    /// A PDF's item, by its object, to edit it; 0 for a new one
+    obj: i32 = 0,
+    /// Its children shown, in other apps' outlines
+    open: bool = false,
 };
 
 pub const LinkTarget = union(enum) {
@@ -674,6 +678,8 @@ pub const Change = union(enum) {
     /// `render_map` tell where each went
     layout,
     metadata,
+    /// The bookmarks: `getOutline` reads them again
+    outline,
 };
 
 pub const ChangeListener = struct {
@@ -922,6 +928,8 @@ fn outlineItem(allocator: Allocator, raw: *const mc.TpzOutlineItem) Allocator.Er
         .page = if (raw.page >= 0) @intCast(raw.page) else null,
         .y_pt = raw.y_pt,
         .depth = @intCast(@max(raw.depth, 0)),
+        .obj = raw.obj_num,
+        .open = raw.open != 0,
     };
 }
 
@@ -1453,10 +1461,13 @@ pub const Changed = union(enum) {
     page: usize,
     any,
     pages,
+    outline,
 
     /// What a step holding both `a` and `b` changed
     fn join(a: Changed, b: Changed) Changed {
-        if (a == .pages or b == .pages) return .pages;
+        if (a == .outline and b == .outline) return .outline;
+        // Laying the pages out again reads the outline again too
+        if (a == .pages or b == .pages or a == .outline or b == .outline) return .pages;
         if (a == .page and b == .page and a.page == b.page) return a;
         return .any;
     }
@@ -1508,6 +1519,7 @@ fn notifyStep(self: *Document, changed: Changed) void {
         .page => |p| self.notify(.{ .pages = &.{p} }),
         .any => self.notify(.all_pages),
         .pages => self.notify(.layout),
+        .outline => self.notify(.outline),
     }
 }
 
@@ -1533,6 +1545,7 @@ fn invalidate(self: *Document, changed: Changed, map: ?[]?usize, turned: []const
         .page => |p| self.invalidatePage(p),
         .any => self.invalidateAllPages(),
         .pages => return self.refreshPages(map, turned),
+        .outline => self.dropOutline(),
     }
     if (map) |m| self.allocator.free(m);
 }
@@ -1624,8 +1637,33 @@ fn dropLabelsAndOutline(self: *Document) void {
     }
     self.page_labels = null;
     self.page_labels_loaded = false;
+    self.dropOutline();
+}
+
+fn dropOutline(self: *Document) void {
     if (self.outline) |items| freeOutline(self.allocator, items);
     self.outline = null;
+}
+
+/// Make the PDF's bookmarks `items`, depth first, as one undo step. An item from
+/// `getOutline` keeps what else it holds; a new one (`obj` 0) goes to its page. The
+/// items may be those of `getOutline`, which this frees.
+pub fn setOutline(self: *Document, items: []const OutlineItem) !void {
+    if (!self.is_pdf) return error.NotPdf;
+    const raw = try self.allocator.alloc(mc.TpzOutlineItem, items.len);
+    defer self.allocator.free(raw);
+    for (items, raw) |it, *r| r.* = .{
+        .title = it.title.ptr,
+        .page = if (it.page) |p| @intCast(p) else -1,
+        .y_pt = it.y_pt,
+        .depth = @intCast(it.depth),
+        .obj_num = it.obj,
+        .open = @intFromBool(it.open),
+    };
+    if (mc.tpz_doc_set_outline(self.root_ctx, self.doc, raw.ptr, @intCast(raw.len), self.errBuf(), self.last_error.len) != 0) return error.OutlineFailed;
+    self.dropOutline();
+    self.noteStep(.outline, null, &.{});
+    self.notify(.outline);
 }
 
 /// After a change to the pages, each going where `map` says (taken), `turned` turned
@@ -4610,4 +4648,63 @@ test "flattening draws the annotations into the page, where they are no longer a
     }
     try flat.searchPage(alloc, 0, "Flattened", .{}, &hits);
     try std.testing.expect(hits.items.len > 0);
+}
+
+test "bookmarks are written as one undo step each, keeping what else an item holds" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const bookmarks = @import("bookmarks.zig");
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_bookmarks_test.pdf";
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
+        "<< /Type /Pages /Kids [ 3 0 R 4 0 R 5 0 R ] /Count 3 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        "<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >>",
+        // Going by an action, to the page's top
+        "<< /Title (Intro) /Parent 6 0 R /A << /S /GoTo /D [ 4 0 R /XYZ null 792 null ] >> /C [1 0 0] >>",
+    });
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const start = doc.getOutline();
+    try std.testing.expectEqual(1, start.len);
+    try std.testing.expectEqualStrings("Intro", start[0].title);
+    try std.testing.expectEqual(1, start[0].page.?);
+    try std.testing.expectEqual(7, start[0].obj);
+
+    const added = try bookmarks.insert(alloc, start, .{ .title = "End", .page = 2, .y_pt = 100, .depth = 0 });
+    defer alloc.free(added);
+    try doc.setOutline(added);
+    const two = doc.getOutline();
+    try std.testing.expectEqual(2, two.len);
+    try std.testing.expectEqualStrings("End", two[1].title);
+    try std.testing.expectEqual(2, two[1].page.?);
+    try std.testing.expectApproxEqAbs(100, two[1].y_pt, 0.5);
+
+    // Renamed and moved, the first still goes where its action does
+    const renamed = (try bookmarks.apply(alloc, two, 0, .{ .rename = "Start" })).?;
+    defer alloc.free(renamed);
+    const moved = (try bookmarks.apply(alloc, renamed, 0, .move_down)).?;
+    defer alloc.free(moved);
+    try doc.setOutline(moved);
+    const after = doc.getOutline();
+    try std.testing.expectEqualStrings("End", after[0].title);
+    try std.testing.expectEqualStrings("Start", after[1].title);
+    try std.testing.expectEqual(1, after[1].page.?);
+    try std.testing.expectEqual(7, after[1].obj);
+
+    try doc.setOutline(&.{});
+    try std.testing.expectEqual(0, doc.getOutline().len);
+
+    try std.testing.expectEqual(Changed.outline, try doc.undo());
+    try std.testing.expectEqual(2, doc.getOutline().len);
+    _ = try doc.undo();
+    _ = try doc.undo();
+    try std.testing.expectEqualStrings("Intro", doc.getOutline()[0].title);
+    try std.testing.expectEqual(1, doc.getOutline().len);
 }

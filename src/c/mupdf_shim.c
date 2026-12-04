@@ -484,7 +484,7 @@ TpzDisplayList *tpz_doc_annot_display_list(TpzContext *ctx, TpzDoc *doc, int pag
 
 static void emit_outline(fz_context *fz, fz_document *doc, fz_outline *node, int depth, const Emitter *out) {
     for (fz_outline *it = node; it != NULL; it = it->next) {
-        TpzOutlineItem item = { it->title ? it->title : "", -1, 0.0f, depth };
+        TpzOutlineItem item = { it->title ? it->title : "", -1, 0.0f, depth, 0, it->is_open };
         if (it->page.page >= 0) {
             item.page = fz_page_number_from_location(fz, doc, it->page);
             item.y_pt = it->y;
@@ -499,7 +499,74 @@ static void emit_outline(fz_context *fz, fz_document *doc, fz_outline *node, int
     }
 }
 
+/* Deeper items are left out, rather than recursing without end */
+#define MAX_OUTLINE_DEPTH 64
+
+/* The page `dest` goes to, and in `y` how far down it, or -1 */
+static int dest_page(fz_context *fz, pdf_document *pdf, pdf_obj *dest, float *y) {
+    *y = 0.0f;
+    if (pdf_is_name(fz, dest) || pdf_is_string(fz, dest)) dest = pdf_lookup_dest(fz, pdf, dest);
+    if (pdf_is_dict(fz, dest)) dest = pdf_dict_get(fz, dest, PDF_NAME(D));
+    if (!pdf_is_array(fz, dest)) return -1;
+    pdf_obj *target = pdf_array_get(fz, dest, 0);
+    int page = pdf_is_int(fz, target) ? pdf_to_int(fz, target) : pdf_lookup_page_number(fz, pdf, target);
+    if (page < 0 || page >= pdf_count_pages(fz, pdf)) return -1;
+
+    pdf_obj *kind = pdf_array_get(fz, dest, 1);
+    pdf_obj *top = NULL;
+    if (pdf_name_eq(fz, kind, PDF_NAME(XYZ))) top = pdf_array_get(fz, dest, 3);
+    else if (pdf_name_eq(fz, kind, PDF_NAME(FitH)) || pdf_name_eq(fz, kind, PDF_NAME(FitBH))) top = pdf_array_get(fz, dest, 2);
+    else if (pdf_name_eq(fz, kind, PDF_NAME(FitR))) top = pdf_array_get(fz, dest, 5);
+    if (pdf_is_number(fz, top)) {
+        fz_rect box;
+        fz_matrix ctm;
+        pdf_page_obj_transform(fz, pdf_lookup_page_obj(fz, pdf, page), &box, &ctm);
+        *y = fz_transform_point_xy(0, pdf_to_real(fz, top), ctm).y;
+    }
+    return page;
+}
+
+/* The page an outline item goes to, by its destination or GoTo action, or -1 */
+static int item_page(fz_context *fz, pdf_document *pdf, pdf_obj *node, float *y) {
+    *y = 0.0f;
+    pdf_obj *dest = pdf_dict_get(fz, node, PDF_NAME(Dest));
+    if (!dest) {
+        pdf_obj *action = pdf_dict_get(fz, node, PDF_NAME(A));
+        if (!pdf_name_eq(fz, pdf_dict_get(fz, action, PDF_NAME(S)), PDF_NAME(GoTo))) return -1;
+        dest = pdf_dict_get(fz, action, PDF_NAME(D));
+    }
+    return dest_page(fz, pdf, dest, y);
+}
+
+/* A PDF's outline from its own objects, so each item is known by its object to edit it */
+static void emit_pdf_outline(fz_context *fz, pdf_document *pdf, pdf_obj *first, int depth, pdf_mark_list *seen, const Emitter *out) {
+    for (pdf_obj *node = first; pdf_is_dict(fz, node); node = pdf_dict_get(fz, node, PDF_NAME(Next))) {
+        if (pdf_mark_list_push(fz, seen, node)) break;
+        TpzOutlineItem item = { pdf_dict_get_text_string(fz, node, PDF_NAME(Title)), -1, 0.0f, depth, pdf_to_num(fz, node), 0 };
+        fz_var(item);
+        fz_try(fz) item.page = item_page(fz, pdf, node, &item.y_pt);
+        fz_catch(fz) {
+            fz_rethrow_if(fz, FZ_ERROR_SYSTEM);
+            item.page = -1;
+        }
+        if (item.y_pt < 0.0f) item.y_pt = 0.0f;
+        item.open = pdf_dict_get_int(fz, node, PDF_NAME(Count)) > 0;
+        emit(fz, out, &item);
+        if (depth + 1 < MAX_OUTLINE_DEPTH) emit_pdf_outline(fz, pdf, pdf_dict_get(fz, node, PDF_NAME(First)), depth + 1, seen, out);
+    }
+}
+
 static void do_outline(fz_context *fz, TpzDoc *doc, void *args) {
+    pdf_document *pdf = pdf_specifics(fz, doc->doc);
+    if (pdf) {
+        pdf_obj *outlines = pdf_dict_getp(fz, pdf_trailer(fz, pdf), "Root/Outlines");
+        pdf_mark_list seen;
+        pdf_mark_list_init(fz, &seen);
+        fz_try(fz) emit_pdf_outline(fz, pdf, pdf_dict_get(fz, outlines, PDF_NAME(First)), 0, &seen, args);
+        fz_always(fz) pdf_mark_list_free(fz, &seen);
+        fz_catch(fz) fz_rethrow(fz);
+        return;
+    }
     fz_outline *outline = fz_load_outline(fz, doc->doc);
     fz_try(fz) emit_outline(fz, doc->doc, outline, 0, args);
     fz_always(fz) fz_drop_outline(fz, outline);
@@ -2019,6 +2086,149 @@ static void op_crop_pages(fz_context *fz, pdf_document *pdf, void *ud) {
 int tpz_doc_crop_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, float margin, int same_size, int full, char *err_buf, size_t err_len) {
     CropArgs a = { pages, count, margin, same_size, full };
     return run_page_tree_op(ctx, doc, full ? "Uncrop Pages" : "Crop Pages", op_crop_pages, &a, err_buf, err_len);
+}
+
+typedef struct OutlineArgs {
+    const TpzOutlineItem *items;
+    int count;
+} OutlineArgs;
+
+/* A destination for a new item: the top of `page`, from `y` down it */
+static pdf_obj *new_dest(fz_context *fz, pdf_document *pdf, int page, float y) {
+    pdf_obj *page_obj = pdf_lookup_page_obj(fz, pdf, page);
+    fz_rect box;
+    fz_matrix ctm;
+    pdf_page_obj_transform(fz, page_obj, &box, &ctm);
+    fz_point top = fz_transform_point_xy(0, y, fz_invert_matrix(ctm));
+    pdf_obj *dest = pdf_new_array(fz, pdf, 5);
+    fz_try(fz) {
+        pdf_array_push(fz, dest, page_obj);
+        pdf_array_push(fz, dest, PDF_NAME(XYZ));
+        pdf_array_push(fz, dest, PDF_NULL);
+        pdf_array_push_real(fz, dest, top.y);
+        pdf_array_push(fz, dest, PDF_NULL);
+    } fz_catch(fz) {
+        pdf_drop_obj(fz, dest);
+        fz_rethrow(fz);
+    }
+    return dest;
+}
+
+/* The item's object, emptied of its place in the tree: its own, if it is an outline
+ * item not taken yet, else a new one going to its page */
+static pdf_obj *outline_object(fz_context *fz, pdf_document *pdf, const TpzOutlineItem *item, pdf_obj *outlines, pdf_mark_list *taken) {
+    pdf_obj *obj = NULL;
+    if (item->obj_num > 0 && item->obj_num < pdf_xref_len(fz, pdf)) {
+        obj = pdf_new_indirect(fz, pdf, item->obj_num, 0);
+        if (!pdf_is_dict(fz, obj) || pdf_objcmp(fz, obj, outlines) == 0 || pdf_mark_list_push(fz, taken, obj)) {
+            pdf_drop_obj(fz, obj);
+            obj = NULL;
+        }
+    }
+    if (!obj) {
+        obj = pdf_add_new_dict(fz, pdf, 4);
+        fz_try(fz) {
+            if (item->page >= 0 && item->page < pdf_count_pages(fz, pdf))
+                pdf_dict_put_drop(fz, obj, PDF_NAME(Dest), new_dest(fz, pdf, item->page, item->y_pt));
+        } fz_catch(fz) {
+            pdf_drop_obj(fz, obj);
+            fz_rethrow(fz);
+        }
+    }
+    pdf_dict_del(fz, obj, PDF_NAME(Parent));
+    pdf_dict_del(fz, obj, PDF_NAME(Prev));
+    pdf_dict_del(fz, obj, PDF_NAME(Next));
+    pdf_dict_del(fz, obj, PDF_NAME(First));
+    pdf_dict_del(fz, obj, PDF_NAME(Last));
+    pdf_dict_del(fz, obj, PDF_NAME(Count));
+    pdf_dict_put_text_string(fz, obj, PDF_NAME(Title), item->title ? item->title : "");
+    return obj;
+}
+
+static void op_set_outline(fz_context *fz, pdf_document *pdf, void *ud) {
+    const OutlineArgs *a = ud;
+    pdf_obj *root = pdf_dict_get(fz, pdf_trailer(fz, pdf), PDF_NAME(Root));
+    if (a->count <= 0) {
+        pdf_dict_del(fz, root, PDF_NAME(Outlines));
+        return;
+    }
+    pdf_obj *outlines = pdf_dict_get(fz, root, PDF_NAME(Outlines));
+    if (!pdf_is_dict(fz, outlines)) {
+        outlines = pdf_add_new_dict(fz, pdf, 4);
+        pdf_dict_put_drop(fz, root, PDF_NAME(Outlines), outlines);
+    }
+    pdf_dict_put(fz, outlines, PDF_NAME(Type), PDF_NAME(Outlines));
+    pdf_dict_del(fz, outlines, PDF_NAME(First));
+    pdf_dict_del(fz, outlines, PDF_NAME(Last));
+
+    int n = a->count;
+    pdf_obj **objs = NULL;
+    /* Each item's parent and last child as indices, -1 for none; the root's last child,
+     * and how many items show under each, opened */
+    int *parent = NULL, *last = NULL, *shown = NULL;
+    int root_last = -1, root_shown = 0;
+    pdf_mark_list taken;
+    pdf_mark_list_init(fz, &taken);
+    fz_var(objs);
+    fz_var(parent);
+    fz_var(last);
+    fz_var(shown);
+    fz_try(fz) {
+        objs = fz_calloc(fz, n, sizeof *objs);
+        parent = fz_malloc_array(fz, n, int);
+        last = fz_malloc_array(fz, n, int);
+        shown = fz_calloc(fz, n, sizeof *shown);
+        int stack[MAX_OUTLINE_DEPTH];
+        int depth = -1;
+        for (int i = 0; i < n; i++) {
+            /* At most one deeper than the item before */
+            int d = a->items[i].depth;
+            if (d < 0) d = 0;
+            if (d > depth + 1) d = depth + 1;
+            if (d >= MAX_OUTLINE_DEPTH) d = MAX_OUTLINE_DEPTH - 1;
+            depth = d;
+            stack[d] = i;
+            parent[i] = d > 0 ? stack[d - 1] : -1;
+            last[i] = -1;
+            objs[i] = outline_object(fz, pdf, &a->items[i], outlines, &taken);
+
+            int p = parent[i];
+            pdf_obj *p_obj = p >= 0 ? objs[p] : outlines;
+            int *p_last = p >= 0 ? &last[p] : &root_last;
+            pdf_dict_put(fz, objs[i], PDF_NAME(Parent), p_obj);
+            if (*p_last >= 0) {
+                pdf_dict_put(fz, objs[*p_last], PDF_NAME(Next), objs[i]);
+                pdf_dict_put(fz, objs[i], PDF_NAME(Prev), objs[*p_last]);
+            } else {
+                pdf_dict_put(fz, p_obj, PDF_NAME(First), objs[i]);
+            }
+            pdf_dict_put(fz, p_obj, PDF_NAME(Last), objs[i]);
+            *p_last = i;
+        }
+        /* Children come after their parents: counted backwards, each is counted whole
+         * before its parent */
+        for (int i = n - 1; i >= 0; i--) {
+            int adds = 1 + (a->items[i].open ? shown[i] : 0);
+            if (parent[i] >= 0) shown[parent[i]] += adds;
+            else root_shown += adds;
+            if (last[i] >= 0) pdf_dict_put_int(fz, objs[i], PDF_NAME(Count), a->items[i].open ? shown[i] : -shown[i]);
+        }
+        pdf_dict_put_int(fz, outlines, PDF_NAME(Count), root_shown);
+    } fz_always(fz) {
+        if (objs) for (int i = 0; i < n; i++) pdf_drop_obj(fz, objs[i]);
+        fz_free(fz, objs);
+        fz_free(fz, parent);
+        fz_free(fz, last);
+        fz_free(fz, shown);
+        pdf_mark_list_free(fz, &taken);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_doc_set_outline(TpzContext *ctx, TpzDoc *doc, const TpzOutlineItem *items, int count, char *err_buf, size_t err_len) {
+    OutlineArgs a = { items, count };
+    return run_page_tree_op(ctx, doc, "Edit Bookmarks", op_set_outline, &a, err_buf, err_len);
 }
 
 typedef struct InsertArgs {

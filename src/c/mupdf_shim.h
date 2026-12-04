@@ -126,10 +126,17 @@ typedef struct TpzOutlineItem {
     int page;       /* 0-based page index, or -1 if unresolved */
     float y_pt;
     int depth;      /* 0 = top level */
+    int obj_num;    /* A PDF's outline item, or 0 */
+    int open;       /* Its children shown */
 } TpzOutlineItem;
 
 /* Emits each TpzOutlineItem, depth first; 0 on success */
 int tpz_doc_load_outline(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user);
+
+/* Make a PDF's outline `items`, depth first, as one undo step. An item with an `obj_num`
+ * from the outline keeps what else it holds (its action, color, style); one without is
+ * new, going to `page` at `y_pt`. None leaves the PDF without an outline. */
+int tpz_doc_set_outline(TpzContext *ctx, TpzDoc *doc, const TpzOutlineItem *items, int count, char *err_buf, size_t err_len);
 
 /* A link on a page: to a URI, or within the document */
 typedef struct TpzLink {
