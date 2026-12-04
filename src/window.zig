@@ -122,7 +122,10 @@ fn fontNameBuf(family: usize) [16]u8 {
 
 /// What the pointer is over: something a click acts on (a link or annotation with the Select
 /// tool, text to edit with the Text tool), or an annotation that drags to move
-const Hover = enum { none, clickable, movable, text };
+const Hover = enum { none, clickable, movable, text, image };
+
+/// The longest side of the picture under the pointer while dragging an image out, in px
+const DRAG_ICON_PX: f32 = 160.0;
 
 /// What a drag on a selected annotation does
 const TransformKind = enum { move, resize, rotate };
@@ -537,6 +540,12 @@ pub const ViewerWindow = struct {
         connect(select_drag, "drag-update", &onSelectDragUpdate, self);
         connect(select_drag, "drag-end", &onSelectDragEnd, self);
         c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, select_drag));
+
+        // Images drag out of the document, to a folder or another app
+        const image_drag: *c.GtkDragSource = c.gtk_drag_source_new().?;
+        c.gtk_drag_source_set_actions(image_drag, c.GDK_ACTION_COPY);
+        connect(image_drag, "prepare", &onImageDragPrepare, self);
+        c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, image_drag));
 
         // Middle-click drag-to-pan gesture
         const drag_gesture: *c.GtkGesture = c.gtk_gesture_drag_new().?;
@@ -978,6 +987,13 @@ pub const ViewerWindow = struct {
         self.relayout(0.0, self.layout.pageTopScrollY(cur_page));
     }
 
+    /// The page point of an image under this viewport point, if any
+    fn imageAtViewport(self: *ViewerWindow, vx: f64, vy: f64) ?Layout.HitResult {
+        const doc = self.doc orelse return null;
+        const hit = self.hitTestViewport(vx, vy) orelse return null;
+        return if (doc.imageAt(hit.page_index, hit.x_pt, hit.y_pt)) hit else null;
+    }
+
     /// Whether a drag from this viewport point would select text
     fn textAtViewport(self: *ViewerWindow, vx: f64, vy: f64) bool {
         const doc = self.doc orelse return false;
@@ -1202,6 +1218,8 @@ pub const ViewerWindow = struct {
                 .clickable => "pointer",
                 .movable => "all-resize",
                 .text => "text",
+                // Images can be dragged out
+                .image => "grab",
                 .none => null,
             },
             .freetext => if (self.hover == .clickable) "pointer" else "text",
@@ -2887,7 +2905,7 @@ pub const ViewerWindow = struct {
         const hover: Hover = switch (self.annot_tool) {
             .select => if (self.annotAtViewport(x, y, false)) |hit|
                 (if (hit.annot.isMovable()) .movable else .clickable)
-            else if (self.linkAtViewport(x, y) != null) .clickable else if (self.textAtViewport(x, y)) .text else .none,
+            else if (self.linkAtViewport(x, y) != null) .clickable else if (self.textAtViewport(x, y)) .text else if (self.imageAtViewport(x, y) != null) .image else .none,
             .freetext => if (self.freeTextAtViewport(x, y) != null) .clickable else .none,
             else => .none,
         };
@@ -3257,14 +3275,78 @@ pub const ViewerWindow = struct {
         );
     }
 
+    /// A drag from an image starts dragging it out, as a file written to the cache folder as
+    /// extracted (an embedded JPEG stays one). Only as a file: offered image data, Files and
+    /// others turn into a texture and save as PNG. Text and annotations under the pointer
+    /// keep their own drags (a scanned page's text layer covers its image).
+    fn onImageDragPrepare(source: *c.GtkDragSource, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) ?*c.GdkContentProvider {
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return null);
+        if (self.annot_tool != .select or self.textAtViewport(x, y)) return null;
+        if (self.annotAtViewport(x, y, false) != null) return null;
+        const hit = self.imageAtViewport(x, y) orelse return null;
+        const doc = self.doc orelse return null;
+        const img = doc.extractImage(hit.page_index, hit.x_pt, hit.y_pt) catch return null;
+        defer Document.freeBytes(img.bytes);
+
+        const bytes = c.g_bytes_new(img.bytes.ptr, img.bytes.len);
+        defer c.g_bytes_unref(bytes);
+        const texture = c.gdk_texture_new_from_bytes(bytes, null) orelse return null;
+        defer c.g_object_unref(texture);
+        setDragIcon(source, texture);
+
+        const mime: [*:0]const u8 = if (img.format == .jpeg) "image/jpeg" else "image/png";
+        const file = self.writeDragFile(img, hit.page_index) orelse {
+            // Without a file, the bytes as extracted
+            return c.gdk_content_provider_new_for_bytes(mime, bytes);
+        };
+        defer c.g_object_unref(file);
+        var files = [_]*c.GFile{file};
+        const list = c.gdk_file_list_new_from_array(@ptrCast(&files), 1);
+        defer c.g_boxed_free(c.gdk_file_list_get_type(), list);
+        return c.gdk_content_provider_new_typed(c.gdk_file_list_get_type(), list);
+    }
+
+    /// The picture under the pointer while dragging: the image, scaled down to fit
+    fn setDragIcon(source: *c.GtkDragSource, texture: *c.GdkTexture) void {
+        const tw: f32 = @floatFromInt(c.gdk_texture_get_width(texture));
+        const th: f32 = @floatFromInt(c.gdk_texture_get_height(texture));
+        const scale = @min(1.0, DRAG_ICON_PX / @max(tw, th));
+        const w = @max(1.0, tw * scale);
+        const h = @max(1.0, th * scale);
+        const snap = c.gtk_snapshot_new();
+        const bounds: c.graphene_rect_t = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = w, .height = h } };
+        c.gtk_snapshot_append_texture(snap, texture, &bounds);
+        const size: c.graphene_size_t = .{ .width = w, .height = h };
+        const paintable = c.gtk_snapshot_free_to_paintable(snap, &size) orelse return;
+        defer c.g_object_unref(paintable);
+        c.gtk_drag_source_set_icon(source, paintable, @intFromFloat(w / 2), @intFromFloat(h / 2));
+    }
+
+    /// Write a dragged image to the cache folder, named as Save Image As would name it
+    fn writeDragFile(self: *ViewerWindow, img: ExtractedImage, page_index: usize) ?*c.GFile {
+        const base = std.Io.Dir.path.basename(self.current_path orelse "document.pdf");
+        const stem = if (std.mem.lastIndexOfScalar(u8, base, '.')) |dot| base[0..dot] else base;
+        var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const dir = std.mem.printSentinel(&path_buf, "{s}/trapezist/images", .{std.mem.span(c.g_get_user_cache_dir())}, 0) catch return null;
+        if (c.g_mkdir_with_parents(dir.ptr, 0o700) != 0) return null;
+        var file_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const path = std.mem.printSentinel(&file_buf, "{s}/{s}-page-{d}.{s}", .{ dir, stem, page_index + 1, img.format.extension() }, 0) catch return null;
+        if (c.g_file_set_contents(path.ptr, img.bytes.ptr, @intCast(img.bytes.len), null) == 0) return null;
+        return c.g_file_new_for_path(path.ptr);
+    }
+
     fn onFileDrop(
-        _: *c.GtkDropTarget,
+        target: *c.GtkDropTarget,
         value: *const c.GValue,
         _: f64,
         _: f64,
         userdata: ?*anyopaque,
     ) callconv(.c) c.gboolean {
         const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return 0);
+        // An image dragged out of a document isn't one to open
+        if (c.gtk_drop_target_get_current_drop(target)) |drop| {
+            if (c.gdk_drop_get_drag(drop) != null) return 0;
+        }
         const obj = c.g_value_get_object(value) orelse return 0;
         return @intFromBool(self.openGFile(cast(*c.GFile, obj)));
     }

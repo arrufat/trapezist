@@ -283,6 +283,8 @@ pub const Document = struct {
     /// none. Drawing them shouldn't wait on the document lock the render workers hold.
     page_labels: ?[]?[:0]u8 = null,
     page_labels_loaded: bool = false,
+    /// Each page's image bounds once looked up, for telling cheaply what is under the pointer
+    image_rects: ?[]?[]SelectionRect = null,
     page_links: []?[]PageLink,
     /// Per-page annotation cache (GTK main thread only); dropped by invalidatePage/invalidateAllPages.
     page_annots: []?[]PageAnnot,
@@ -384,6 +386,10 @@ pub const Document = struct {
     }
 
     pub fn deinit(self: *Document) void {
+        if (self.image_rects) |pages| {
+            for (pages) |p| if (p) |rects| self.allocator.free(rects);
+            self.allocator.free(pages);
+        }
         if (self.page_labels) |labels| {
             for (labels) |l| if (l) |s| self.allocator.free(s);
             self.allocator.free(labels);
@@ -604,7 +610,29 @@ pub const Document = struct {
 
     /// Whether an image of `page_index` holds (x_pt, y_pt)
     pub fn imageAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) bool {
-        return mc.tpz_doc_image_at(self.root_ctx, self.doc, @intCast(page_index), x_pt, y_pt) != 0;
+        for (self.pageImageRects(page_index)) |r| {
+            if (x_pt >= r.x0 and x_pt <= r.x1 and y_pt >= r.y0 and y_pt <= r.y1) return true;
+        }
+        return false;
+    }
+
+    /// The bounds of the images of `page_index`, looked up once
+    fn pageImageRects(self: *Document, page_index: usize) []const SelectionRect {
+        if (page_index >= self.pageCount()) return &.{};
+        const pages = self.image_rects orelse blk: {
+            const pages = self.allocator.alloc(?[]SelectionRect, self.pageCount()) catch return &.{};
+            @memset(pages, null);
+            self.image_rects = pages;
+            break :blk pages;
+        };
+        if (pages[page_index]) |rects| return rects;
+        var c_rects: mc.TpzRectList = .{};
+        if (mc.tpz_doc_page_image_rects(self.root_ctx, self.doc, @intCast(page_index), &c_rects) != 0) return &.{};
+        defer mc.tpz_rects_free(&c_rects);
+        const items: [*]const SelectionRect = if (c_rects.items) |p| @ptrCast(p) else undefined;
+        const rects = self.allocator.dupe(SelectionRect, if (c_rects.count == 0) &.{} else items[0..c_rects.count]) catch return &.{};
+        pages[page_index] = rects;
+        return rects;
     }
 
     /// The topmost image at (x_pt, y_pt) on `page_index`: an embedded JPEG byte for byte,

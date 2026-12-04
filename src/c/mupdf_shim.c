@@ -1060,23 +1060,45 @@ static fz_stext_page *new_stext_with_images_locked(TpzContext *ctx, TpzDoc *doc,
     return fz_new_stext_page_from_page_number(ctx->fz, doc->doc, page_num, &opts);
 }
 
-int tpz_doc_image_at(TpzContext *ctx, TpzDoc *doc, int page_num, float x, float y) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
-    if (page_num < 0 || page_num >= doc->page_count) return 0;
-    int found = 0;
+static void collect_image_rects(fz_stext_block *block, TpzRectList *out, size_t *cap) {
+    for (; block; block = block->next) {
+        if (block->type == FZ_STEXT_BLOCK_STRUCT) {
+            if (block->u.s.down) collect_image_rects(block->u.s.down->first_block, out, cap);
+            continue;
+        }
+        if (block->type != FZ_STEXT_BLOCK_IMAGE) continue;
+        if (out->count == *cap) {
+            size_t grown_cap = *cap ? *cap * 2 : 8;
+            TpzRect *grown = (TpzRect *)realloc(out->items, grown_cap * sizeof(TpzRect));
+            if (!grown) return;
+            out->items = grown;
+            *cap = grown_cap;
+        }
+        fz_rect r = block->bbox;
+        out->items[out->count++] = (TpzRect){ r.x0, r.y0, r.x1, r.y1 };
+    }
+}
+
+int tpz_doc_page_image_rects(TpzContext *ctx, TpzDoc *doc, int page_num, TpzRectList *out) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    if (page_num < 0 || page_num >= doc->page_count) return -1;
+    int status = 0;
+    size_t cap = 0;
     fz_stext_page *stext = NULL;
     pthread_mutex_lock(&doc->doc_mutex);
     fz_var(stext);
     fz_try(ctx->fz) {
         stext = new_stext_with_images_locked(ctx, doc, page_num);
-        found = image_at(stext->first_block, fz_make_point(x, y)) != NULL;
+        collect_image_rects(stext->first_block, out, &cap);
     } fz_always(ctx->fz) {
         fz_drop_stext_page(ctx->fz, stext);
     } fz_catch(ctx->fz) {
-        found = 0;
+        status = -1;
     }
     pthread_mutex_unlock(&doc->doc_mutex);
-    return found;
+    if (status != 0) tpz_rects_free(out);
+    return status;
 }
 
 int tpz_doc_extract_image(TpzContext *ctx, TpzDoc *doc, int page_num, float x, float y, unsigned char **bytes, size_t *len, int *format) {
