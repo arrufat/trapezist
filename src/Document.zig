@@ -2923,3 +2923,43 @@ test "a place in a book is found again once its text is laid out larger, even ov
         try std.testing.expectEqual(em == 16, std.mem.indexOf(u8, rest, words) != null);
     }
 }
+
+test "form fields are listed with the page's annotations, and filled in" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_form_test.pdf";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] /DA (/Helv 0 Tf 0 g) >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R 5 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /Rect [72 700 300 720] /P 3 0 R /F 4 /DA (/Helv 0 Tf 0 g) >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Btn /T (Agree) /Rect [72 650 90 668] /P 3 0 R /F 4 /V /Off /AS /Off /AP << /N << /Yes 6 0 R /Off 6 0 R >> >> >>",
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 18 18] /Length 0 >> stream\n\nendstream",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const annots = doc.getPageAnnots(0);
+    try std.testing.expectEqual(@as(usize, 2), annots.len);
+    var text: ?PageAnnot = null;
+    var check: ?PageAnnot = null;
+    for (annots) |an| {
+        try std.testing.expectEqual(AnnotType.widget, an.annot_type);
+        switch (an.widget_type) {
+            .text => text = an,
+            .checkbox => check = an,
+            else => {},
+        }
+    }
+
+    try doc.setTextWidgetValue(0, text.?.obj_num, "Ada", &err_buf);
+    try doc.toggleWidget(0, check.?.obj_num, &err_buf);
+    for (doc.getPageAnnots(0)) |an| if (an.widget_type == .text) {
+        try std.testing.expectEqualStrings("Ada", an.contents.?);
+    } else {
+        try std.testing.expectEqualStrings("Yes", an.contents.?);
+    };
+}

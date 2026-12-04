@@ -1224,9 +1224,13 @@ int tpz_doc_has_javascript(TpzContext *ctx, TpzDoc *doc) {
 
 /* ---- PDF Annotations, AcroForm Widgets & Saving ---- */
 
+/* MuPDF keeps a page's form widgets apart from its other annotations */
 static pdf_annot *find_annot_by_obj_num(fz_context *fz, pdf_page *page, int obj_num) {
     for (pdf_annot *a = pdf_first_annot(fz, page); a != NULL; a = pdf_next_annot(fz, a)) {
         if (pdf_to_num(fz, pdf_annot_obj(fz, a)) == obj_num) return a;
+    }
+    for (pdf_annot *w = pdf_first_widget(fz, page); w != NULL; w = pdf_next_widget(fz, w)) {
+        if (pdf_to_num(fz, pdf_annot_obj(fz, w)) == obj_num) return w;
     }
     return NULL;
 }
@@ -1307,6 +1311,13 @@ static void do_page_annots(fz_context *fz, TpzDoc *doc, void *args) {
             if (pdf_to_num(fz, pdf_annot_obj(fz, annot)) <= 0) continue;
             TpzAnnotInfo info;
             annot_info(fz, annot, type, &info);
+            emit(fz, &a->out, &info);
+        }
+        /* Form widgets are kept apart from the other annotations */
+        for (pdf_annot *w = pdf_first_widget(fz, page); w != NULL; w = pdf_next_widget(fz, w)) {
+            if (pdf_to_num(fz, pdf_annot_obj(fz, w)) <= 0) continue;
+            TpzAnnotInfo info;
+            annot_info(fz, w, PDF_ANNOT_WIDGET, &info);
             emit(fz, &a->out, &info);
         }
     } fz_always(fz) {
