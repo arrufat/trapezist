@@ -920,7 +920,8 @@ fn drawPage(self: *PageGrid, snapshot: draw.Snapshot, p: usize, x: f32, y: f32, 
     const key = self.keyFor(p);
     if (self.cache.get(key)) |tex| {
         draw.texture(snapshot, tex, x, y, w, h, scale != 1.0);
-    } else if (self.cache.getBestFallback(key)) |fb| {
+    } else if (self.cache.getBestFallback(key) orelse self.window.sidebar.thumb_cache.getBestFallback(key)) |fb| {
+        // Until its own thumbnail renders, the page's at another size, or the sidebar's
         draw.texture(snapshot, fb.handle, x, y, w, h, true);
     }
 }
