@@ -974,7 +974,7 @@ fn rotateKnob(r: Layout.ViewRect) [2]f32 {
 }
 
 /// The selection handle at widget point (x, y). Text and drawings resize; drawings turn.
-fn handleAt(self: *AnnotEditor, x: f64, y: f64) ?SelectionHandle {
+pub fn handleAt(self: *AnnotEditor, x: f64, y: f64) ?SelectionHandle {
     if (self.xform) |t| if (t.dragging()) return null;
     const f = self.selectionFrame() orelse return null;
     if (!f.hit.annot.isMovable()) return null;
