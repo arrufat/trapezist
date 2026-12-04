@@ -161,11 +161,22 @@ fn onProtectChosen(self: *Tools, opts: tools.password.Options) void {
 /// Write the pages in another format, the open document's pages as they are shown,
 /// changes not saved included
 pub fn exportDocument(self: *Tools) void {
+    self.showExport(null);
+}
+
+/// Export `pages`, from 0 in order, as a PDF of them to start with: Extract Pages
+pub fn extractPages(self: *Tools, pages: []const usize) void {
+    if (pages.len == 0) return;
+    self.showExport(.{ .format = .pdf, .pages = pages });
+}
+
+fn showExport(self: *Tools, preset: ?tools.convert.Preset) void {
     const w = self.window();
     w.annotator.finishPending();
     const doc = w.doc orelse return;
     self.export_page = w.currentPage();
-    tools.convert.show(w.allocator, self.parent(), doc.isPdf(), doc.pageCount(), Tools, self, onConvertChosen);
+    const own: ?tools.convert.Format = if (doc.isPdf()) .pdf else null;
+    tools.convert.show(w.allocator, self.parent(), own, doc.pageCount(), preset, Tools, self, onConvertChosen);
 }
 
 fn onConvertChosen(self: *Tools, opts: tools.convert.Options) void {
@@ -175,8 +186,36 @@ fn onConvertChosen(self: *Tools, opts: tools.convert.Options) void {
     if (opts.format == .png)
         return dialogs.showFolderDialog(gw, c.gtk_file_dialog_new().?, Tools, self, onExportFolder);
     var name_buf: [256]u8 = undefined;
+    const doc = w.doc orelse return;
+    // A PDF's own pages, copied, are named for them, as the file can't be written over
+    if (opts.format == .pdf and doc.isPdf()) {
+        const pages = self.exportPages(doc) orelse return;
+        defer w.allocator.free(pages);
+        const name = if (pages.len == 1)
+            std.fmt.bufPrintSentinel(&name_buf, "{s} (page {d}).pdf", .{ self.stem(), pages[0] + 1 }, 0) catch "page.pdf"
+        else
+            std.fmt.bufPrintSentinel(&name_buf, "{s} (pages).pdf", .{self.stem()}, 0) catch "pages.pdf";
+        return dialogs.showSaveDialog(gw, dialogs.fileDialog("Export", .pdf), name.ptr, Tools, self, onExtractFile);
+    }
     const name = std.fmt.bufPrintSentinel(&name_buf, "{s}.{s}", .{ self.stem(), opts.format.extension() }, 0) catch "document";
     dialogs.showSaveDialog(gw, dialogs.fileDialog("Export", opts.format.files()), name.ptr, Tools, self, onExportFile);
+}
+
+/// A PDF's pages copied whole into a new one, so links, forms and annotations stay
+fn onExtractFile(self: *Tools, dest: [:0]const u8) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    const pages = self.exportPages(doc) orelse return;
+    defer w.allocator.free(pages);
+    if (self.isOpenFile(dest)) return w.showToast("Choose another file than the one open");
+    doc.extractPages(pages, dest) catch return w.showDocError("Couldn't export the pages");
+    var buf: [300]u8 = undefined;
+    w.showToast(std.fmt.bufPrint(&buf, "Exported {s}", .{std.Io.Dir.path.basename(dest)}) catch "Exported");
+}
+
+fn isOpenFile(self: *Tools, dest: []const u8) bool {
+    const path = self.window().session.path orelse return false;
+    return std.mem.eql(u8, path, dest);
 }
 
 /// The file's name without its extension

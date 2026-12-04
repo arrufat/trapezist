@@ -93,9 +93,8 @@ band_x: f64 = 0.0,
 band_y: f64 = 0.0,
 band_base: std.DynamicBitSetUnmanaged = .{},
 autoscroll_source: c.guint = 0,
-/// What the open file dialog is for: where chosen PDFs go, and the pages to extract
+/// Where the PDFs chosen in the open file dialog go
 insert_at: usize = 0,
-extract_pages: std.ArrayList(usize) = .empty,
 
 pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     const self = try allocator.create(PageGrid);
@@ -201,7 +200,6 @@ pub fn deinit(self: *PageGrid) void {
     c.g_object_unref(self.badge);
     self.selected.deinit(self.allocator);
     self.band_base.deinit(self.allocator);
-    self.extract_pages.deinit(self.allocator);
     self.layout.deinit();
     self.allocator.destroy(self);
 }
@@ -475,7 +473,8 @@ fn deleteSelection(self: *PageGrid) void {
 fn extractSelection(self: *PageGrid) void {
     const pages = self.selection() catch return;
     defer self.allocator.free(pages);
-    self.chooseExtractDest(pages);
+    // In Export, as a PDF of those pages to start with
+    self.window.tools.extractPages(pages);
 }
 
 /// Move the selected pages to stand before page `before`
@@ -552,33 +551,6 @@ fn insertFileList(self: *PageGrid, at: usize, files: *c.GListModel) void {
     const inserted = d.insertFiles(at, paths.items) catch
         return self.window.showDocError("Couldn't insert the PDFs");
     if (inserted > 0) self.changed(at, inserted);
-}
-
-/// Ask where to save `pages` as a new PDF. The sidebar's page menu calls this too, with
-/// the grid hidden.
-pub fn chooseExtractDest(self: *PageGrid, pages: []const usize) void {
-    if (pages.len == 0) return;
-    self.extract_pages.clearRetainingCapacity();
-    self.extract_pages.appendSlice(self.allocator, pages) catch return;
-    var name_buf: [256]u8 = undefined;
-    const base = if (self.window.session.path) |p| std.Io.Dir.path.basename(p) else "document.pdf";
-    const stem = if (std.mem.endsWith(u8, base, ".pdf")) base[0 .. base.len - 4] else base;
-    const name = if (pages.len == 1)
-        std.fmt.bufPrintSentinel(&name_buf, "{s} (page {d}).pdf", .{ stem, pages[0] + 1 }, 0) catch "page.pdf"
-    else
-        std.fmt.bufPrintSentinel(&name_buf, "{s} (pages).pdf", .{stem}, 0) catch "pages.pdf";
-    const title = if (pages.len == 1) "Extract Page" else "Extract Pages";
-    dialogs.showSaveDialog(cast(*c.GtkWindow, self.window.window), dialogs.fileDialog(title, .pdf), name.ptr, PageGrid, self, onExtractChosen);
-}
-
-fn onExtractChosen(self: *PageGrid, dest: [:0]const u8) void {
-    const d = self.doc() orelse return;
-    const pages = self.extract_pages.items;
-    if (pages.len == 0) return;
-    d.extractPages(pages, dest) catch return self.window.showDocError("Couldn't extract the pages");
-    var buf: [64]u8 = undefined;
-    const msg = if (pages.len == 1) "Extracted 1 page" else std.fmt.bufPrint(&buf, "Extracted {d} pages", .{pages.len}) catch "Extracted the pages";
-    self.window.showToast(msg);
 }
 
 // ---------------- Keys ----------------

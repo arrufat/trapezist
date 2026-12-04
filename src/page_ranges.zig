@@ -27,6 +27,33 @@ pub fn parse(allocator: std.mem.Allocator, text: []const u8, count: usize) error
     return pages;
 }
 
+/// `pages`, indices from 0 in order, as `parse` reads them: "1-3, 7"; null if they don't
+/// fit in `buf`
+pub fn format(buf: []u8, pages: []const usize) ?[]const u8 {
+    var w: std.Io.Writer = .fixed(buf);
+    var i: usize = 0;
+    while (i < pages.len) {
+        var j = i;
+        while (j + 1 < pages.len and pages[j + 1] == pages[j] + 1) j += 1;
+        if (i > 0) w.writeAll(", ") catch return null;
+        if (j == i) {
+            w.print("{d}", .{pages[i] + 1}) catch return null;
+        } else {
+            w.print("{d}-{d}", .{ pages[i] + 1, pages[j] + 1 }) catch return null;
+        }
+        i = j + 1;
+    }
+    return w.buffered();
+}
+
+test "pages are written as ranges, which read back as the same pages" {
+    var buf: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("1-3, 7, 9-10", format(&buf, &.{ 0, 1, 2, 6, 8, 9 }).?);
+    try std.testing.expectEqualStrings("4", format(&buf, &.{3}).?);
+    var small: [4]u8 = undefined;
+    try std.testing.expect(format(&small, &.{ 0, 2, 4 }) == null);
+}
+
 test "page ranges name pages from 1, in order and once each" {
     const alloc = std.testing.allocator;
     const pages = (try parse(alloc, "7, 2-4,3 9-", 10)).?;

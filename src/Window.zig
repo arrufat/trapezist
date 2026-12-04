@@ -1152,7 +1152,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .page_rotate_cw => self.rotateContextPage(90),
         .page_rotate_ccw => self.rotateContextPage(-90),
         .page_delete => self.deleteContextPage(),
-        .page_extract => if (self.doc != null) self.page_grid.chooseExtractDest(&.{self.context_page}),
+        .page_extract => if (self.doc != null) self.tools.extractPages(&.{self.context_page}),
         .page_insert_file => if (self.doc != null) self.page_grid.chooseFileToInsert(self.context_page + 1),
         .page_crop => self.showCrop(self.context_page),
         .crop_pages => self.showCrop(self.currentPage()),
