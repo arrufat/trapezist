@@ -7,6 +7,10 @@
     <file preprocess="xml-stripblanks" alias="redact-symbolic.svg">icons/scalable/actions/redact-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="sticky-note-symbolic.svg">icons/scalable/actions/sticky-note-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="insert-caret-symbolic.svg">icons/scalable/actions/insert-caret-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="shapes-symbolic.svg">icons/scalable/actions/shapes-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="shape-arrow-symbolic.svg">icons/scalable/actions/shape-arrow-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="shape-rectangle-symbolic.svg">icons/scalable/actions/shape-rectangle-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="shape-ellipse-symbolic.svg">icons/scalable/actions/shape-ellipse-symbolic.svg</file>
   </gresource>
   <!-- Cursors the Adwaita cursor theme lacks, at 1x, 2x and 3x -->
   <gresource prefix="/io/arrufat/trapezist/cursors">

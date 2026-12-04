@@ -149,6 +149,12 @@ menu_markup: ?AnnotRef = null,
 freetext_color: [3]f32 = .{ 0.10, 0.10, 0.12 },
 note_color: [3]f32 = MarkupPicker.colors[0],
 caret_color: [3]f32 = ACCENT,
+/// What the Shapes tool draws, and how
+shape_kind: Document.Shape = .arrow,
+shape_color: [3]f32 = .{ 0.88, 0.11, 0.14 },
+shape_width: f32 = 2.0,
+/// A shape being dragged out with the Shapes tool, between two page points
+shape_draft: ?struct { page: usize, start: PointPt, end: PointPt } = null,
 /// The comments of an annotation, being read and written
 comments: Comments = .{},
 ink_color: [3]f32 = .{ 0.10, 0.17, 0.36 },
@@ -196,6 +202,7 @@ pub fn reset(self: *AnnotEditor, update_ui: bool) void {
     self.ink.clear();
     self.dropTransform();
     self.redact_area = null;
+    self.shape_draft = null;
     self.selected = null;
     self.last_edit = null;
     self.menu_markup = null;
@@ -326,6 +333,7 @@ pub fn syncBar(self: *AnnotEditor) void {
                 .free_text => .freetext,
                 .note => .note,
                 .caret => .caret,
+                .shape => .shape,
                 .ink => .ink,
                 .redact => .redact,
                 else => if (markup != null) .highlight else .select,
@@ -335,7 +343,8 @@ pub fn syncBar(self: *AnnotEditor) void {
             bar.setColor(a.color);
             if (markup) |m| bar.setMarkup(@backingInt(m));
             if (kind == .freetext) bar.setFont(fontFamilyIndex(&a.font_name), a.font_size);
-            if (kind == .ink and a.border_width > 0.0) bar.setStrokeWidth(a.border_width);
+            if (kind == .shape) bar.hideShapeChoice();
+            if ((kind == .ink or kind == .shape) and a.border_width > 0.0) bar.setStrokeWidth(a.border_width);
             return;
         }
         // Deleted, or undone
@@ -347,12 +356,14 @@ pub fn syncBar(self: *AnnotEditor) void {
         .freetext => self.freetext_color,
         .note => self.note_color,
         .caret => self.caret_color,
+        .shape => self.shape_color,
         .ink => self.ink_color,
     };
     bar.setColor(col);
     bar.setMarkup(@backingInt(self.markup_kind));
     bar.setFont(fontFamilyIndex(&self.freetext_font_name), self.freetext_font_size);
-    bar.setStrokeWidth(self.ink_stroke_width);
+    bar.setShape(@backingInt(self.shape_kind));
+    bar.setStrokeWidth(if (self.tool == .shape) self.shape_width else self.ink_stroke_width);
 }
 
 // ---------------- Toolbar changes ----------------
@@ -373,6 +384,7 @@ pub fn setColor(self: *AnnotEditor, rgb: [3]f32) void {
         .freetext => self.freetext_color = rgb,
         .note => self.note_color = rgb,
         .caret => self.caret_color = rgb,
+        .shape => self.shape_color = rgb,
         .ink => self.ink_color = rgb,
         .redact, .edit_text, .image => {},
     }
@@ -428,10 +440,15 @@ pub fn setMarkupKind(self: *AnnotEditor, kind: Document.Markup) void {
 pub fn setStrokeWidth(self: *AnnotEditor, width_pt: f32) void {
     defer self.refocusAfterToolbar();
     if (self.selectedAnnot()) |sel| {
-        if (sel.annot.annot_type == .ink) self.restyle(sel, null, width_pt);
+        if (sel.annot.annot_type == .ink or sel.annot.annot_type == .shape) self.restyle(sel, null, width_pt);
         return;
     }
-    self.ink_stroke_width = width_pt;
+    if (self.tool == .shape) self.shape_width = width_pt else self.ink_stroke_width = width_pt;
+}
+
+/// Draw `kind` with the Shapes tool
+pub fn setShapeKind(self: *AnnotEditor, kind: Document.Shape) void {
+    self.shape_kind = kind;
 }
 
 /// Once the toolbar changed the text being typed or the selected annotation, give the
@@ -1046,6 +1063,92 @@ pub fn drawRedactArea(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: u
     draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, REDACT_BORDER);
 }
 
+// ---------------- Shapes ----------------
+
+/// A shape smaller than this (pt) across is taken for a slip, not a shape
+const MIN_SHAPE_PT = 3.0;
+
+/// With Shift, a square or circle, or an arrow at a multiple of 45°
+fn constrainShape(kind: Document.Shape, start: PointPt, end: PointPt) PointPt {
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    switch (kind) {
+        .rectangle, .ellipse => {
+            const side = @max(@abs(dx), @abs(dy));
+            return .{ .x = start.x + std.math.copysign(side, dx), .y = start.y + std.math.copysign(side, dy) };
+        },
+        .arrow => {
+            const len = @sqrt(dx * dx + dy * dy);
+            const step = std.math.pi / 4.0;
+            const angle = @round(std.math.atan2(dy, dx) / step) * step;
+            return .{ .x = start.x + len * @cos(angle), .y = start.y + len * @sin(angle) };
+        },
+    }
+}
+
+/// Add the shape dragged out, unless too small to be meant
+fn commitShape(self: *AnnotEditor) void {
+    const d = self.shape_draft orelse return;
+    self.shape_draft = null;
+    const w = self.window();
+    const doc = w.doc orelse return;
+    const dx = @abs(d.end.x - d.start.x);
+    const dy = @abs(d.end.y - d.start.y);
+    const big_enough = switch (self.shape_kind) {
+        .arrow => @max(dx, dy) >= MIN_SHAPE_PT,
+        .rectangle, .ellipse => @min(dx, dy) >= MIN_SHAPE_PT,
+    };
+    if (!big_enough) return;
+    if (!doc.isPdf()) return w.showToast("Annotations are only supported on PDF files");
+    var err_buf: [256]u8 = @splat(0);
+    _ = doc.addShape(d.page, self.shape_kind, d.start, d.end, self.shape_color, self.shape_width, &err_buf) catch {
+        return w.showErrorToast(&err_buf, "Failed to add the shape");
+    };
+    self.edited(d.page);
+}
+
+/// The shape being dragged out, on page `page_index` drawn at (rx, ry)
+pub fn drawShapeDraft(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32, px_per_pt: f64) void {
+    const d = self.shape_draft orelse return;
+    if (d.page != page_index) return;
+    const w = self.window();
+    const line_w: f32 = @floatCast(@max(1.0, @as(f64, self.shape_width) * px_per_pt));
+    const color: draw.Color = .{ self.shape_color[0], self.shape_color[1], self.shape_color[2], 1.0 };
+    switch (self.shape_kind) {
+        .rectangle, .ellipse => {
+            const r = w.pageRectToScreen(page_index, rx, ry, .spanning(d.start, d.end), 0.0);
+            // The line runs inside the box, as MuPDF draws it
+            const inset = line_w / 2.0;
+            const x = r.x + inset;
+            const y = r.y + inset;
+            const bw = @max(0.0, r.w - line_w);
+            const bh = @max(0.0, r.h - line_w);
+            if (self.shape_kind == .rectangle) draw.rectOutline(snapshot, x, y, bw, bh, line_w, color) else draw.ellipse(snapshot, x, y, bw, bh, line_w, color);
+        },
+        .arrow => {
+            const a = w.layout.pagePtToViewPt(page_index, d.start.x, d.start.y);
+            const b = w.layout.pagePtToViewPt(page_index, d.end.x, d.end.y);
+            const scale: f32 = @floatCast(px_per_pt);
+            const ax = rx + a.x * scale;
+            const ay = ry + a.y * scale;
+            const bx = rx + b.x * scale;
+            const by = ry + b.y * scale;
+            draw.polyline(snapshot, &.{ ax, ay, bx, by }, line_w, color);
+            const len = @sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+            if (len < 1.0) return;
+            // An open head, its sides at 30° to the line
+            const head = @max(8.0, line_w * 4.5);
+            const ux = (ax - bx) / len;
+            const uy = (ay - by) / len;
+            const cos30: f32 = @cos(std.math.pi / 6.0);
+            const sin30: f32 = 0.5;
+            const l = .{ bx + head * (ux * cos30 - uy * sin30), by + head * (uy * cos30 + ux * sin30) };
+            const r = .{ bx + head * (ux * cos30 + uy * sin30), by + head * (uy * cos30 - ux * sin30) };
+            draw.polyline(snapshot, &.{ l[0], l[1], bx, by, r[0], r[1] }, line_w, color);
+        },
+    }
+}
+
 // ---------------- Pointer ----------------
 
 /// Handle a press before the window does; true when it was the editor's. Clicks on the
@@ -1205,6 +1308,12 @@ pub fn dragBegin(self: *AnnotEditor, x: f64, y: f64, hit: ?Layout.HitResult) boo
         Canvas.queueDraw(w.canvas);
         return true;
     }
+    if (self.tool == .shape) {
+        const pt: PointPt = .{ .x = at.x_pt, .y = at.y_pt };
+        self.select(null);
+        self.shape_draft = .{ .page = at.page_index, .start = pt, .end = pt };
+        return true;
+    }
     if (self.tool == .redact) {
         // Text is marked as it is selected; anywhere else, a box is
         if (w.textAtViewport(x, y)) return false;
@@ -1238,6 +1347,13 @@ pub fn dragUpdate(self: *AnnotEditor, x0: f64, y0: f64, dx: f64, dy: f64, shift:
         Canvas.queueDraw(w.canvas);
         return true;
     }
+    if (self.shape_draft) |*d| {
+        const scroll = w.scrollPos();
+        d.end = w.docToClampedPagePt(d.page, x0 + dx + scroll.x, y0 + dy + scroll.y);
+        if (shift) d.end = constrainShape(self.shape_kind, d.start, d.end);
+        Canvas.queueDraw(w.canvas);
+        return true;
+    }
     if (self.tool == .ink and self.ink.dragging) {
         const page = self.ink.page orelse return true;
         const scroll = w.scrollPos();
@@ -1261,6 +1377,11 @@ pub fn dragEnd(self: *AnnotEditor) bool {
     }
     if (self.redact_area != null) {
         self.commitRedactArea();
+        Canvas.queueDraw(w.canvas);
+        return true;
+    }
+    if (self.shape_draft != null) {
+        self.commitShape();
         Canvas.queueDraw(w.canvas);
         return true;
     }
@@ -1339,7 +1460,7 @@ pub fn drawSelection(self: *AnnotEditor, snapshot: draw.Snapshot) void {
         draw.rect(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, .{ 1.0, 1.0, 1.0, 1.0 });
         draw.border(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, 1.5, .{ ACCENT[0], ACCENT[1], ACCENT[2], 1.0 });
     };
-    if (f.hit.annot.annot_type == .ink) {
+    if (turns(f.hit.annot)) {
         const k = rotateKnob(r);
         draw.rect(snapshot, k[0] - 0.75, r.y - ROTATE_KNOB_GAP + half, 1.5, ROTATE_KNOB_GAP - half, .{ ACCENT[0], ACCENT[1], ACCENT[2], 0.9 });
         draw.rect(snapshot, k[0] - half, k[1] - half, HANDLE_SIZE, HANDLE_SIZE, .{ ACCENT[0], ACCENT[1], ACCENT[2], 1.0 });
@@ -1395,8 +1516,8 @@ fn handleAt(self: *AnnotEditor, x: f64, y: f64) ?SelectionHandle {
         if (near(cornerPoint(f.outline, @intCast(i)), px, py)) return .{ .corner = @intCast(i) };
     }
     if (!stretches(f.hit.annot)) return null;
-    // Only drawings turn: a picture's box stays upright, so turning it would only resize it
-    if (f.hit.annot.annot_type == .ink and near(rotateKnob(f.outline), px, py)) return .rotate;
+    // A picture, rectangle or ellipse keeps an upright box: turning it would only resize it
+    if (turns(f.hit.annot) and near(rotateKnob(f.outline), px, py)) return .rotate;
     for (0..4) |i| {
         if (near(edgePoint(f.outline, @intCast(i)), px, py)) return .{ .edge = @intCast(i) };
     }
@@ -1408,9 +1529,15 @@ fn resizes(a: PageAnnot) bool {
     return a.isMovable() and a.annot_type != .note and a.annot_type != .caret;
 }
 
+/// Whether annotation `a` turns: drawings and lines are points, which turn; the boxes of
+/// pictures, rectangles and ellipses stay upright
+fn turns(a: PageAnnot) bool {
+    return a.annot_type == .ink or (a.annot_type == .shape and std.mem.eql(u8, a.subtypeName(), "Line"));
+}
+
 /// Whether annotation `a` stretches along one axis from the middle of a side
 fn stretches(a: PageAnnot) bool {
-    return a.annot_type == .ink or a.annot_type == .stamp;
+    return a.annot_type == .ink or a.annot_type == .stamp or a.annot_type == .shape;
 }
 
 // ---------------- Moving, resizing and turning ----------------

@@ -8,7 +8,7 @@ const c = @import("c");
 const ui = @import("../ui.zig");
 const Bar = @This();
 
-pub const Tool = enum(u8) { select, highlight, freetext, note, caret, edit_text, ink, image, redact };
+pub const Tool = enum(u8) { select, highlight, freetext, note, caret, edit_text, ink, shape, image, redact };
 
 /// The PDF standard fonts MuPDF draws text annotations with, in the font menu's order
 pub const font_families = [_][*:0]const u8{ "Sans", "Serif", "Mono" };
@@ -18,6 +18,8 @@ pub const Event = union(enum) {
     color: [3]f32,
     /// How the Highlight tool marks text, in the order of `markup_specs`
     markup: u8,
+    /// What the Shapes tool draws, in the order of `shape_specs`
+    shape: u8,
     /// `family` indexes `font_families`
     font: struct { family: usize, size: f32 },
     stroke_width: f32,
@@ -46,6 +48,8 @@ has_options: bool = false,
 color_btn: *c.GtkWidget,
 /// How the Highlight tool marks text
 markup_group: *c.AdwToggleGroup,
+/// What the Shapes tool draws
+shape_group: *c.AdwToggleGroup,
 font_box: *c.GtkWidget,
 font_family: *c.GtkDropDown,
 font_size: *c.GtkSpinButton,
@@ -70,8 +74,16 @@ const tool_specs = [_]struct { [*:0]const u8, [*:0]const u8, [*:0]const u8 }{
     .{ "insert-caret-symbolic", "caret", "Mark Insertion" },
     .{ "text-editor-symbolic", "edit-text", "Edit Text" },
     .{ "document-edit-symbolic", "draw", "Draw" },
+    .{ "shapes-symbolic", "shapes", "Draw Shapes" },
     .{ "image-x-generic-symbolic", "image", "Add Image" },
     .{ "redact-symbolic", "redact", "Redact" },
+};
+
+/// What the Shapes tool draws, in the order of `Document.Shape`
+const shape_specs = [_]struct { [*:0]const u8, [*:0]const u8 }{
+    .{ "shape-arrow-symbolic", "Arrow" },
+    .{ "shape-rectangle-symbolic", "Rectangle" },
+    .{ "shape-ellipse-symbolic", "Ellipse" },
 };
 
 /// The ways the Highlight tool marks text, in the order of `Document.Markup`
@@ -131,6 +143,16 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     }
     c.adw_toggle_group_set_active(markup_group, 0);
     c.gtk_box_append(options, ui.cast(*c.GtkWidget, markup_group));
+
+    const shape_group = ui.cast(*c.AdwToggleGroup, c.adw_toggle_group_new());
+    for (shape_specs) |spec| {
+        const t = c.adw_toggle_new();
+        c.adw_toggle_set_icon_name(t, spec[0]);
+        c.adw_toggle_set_tooltip(t, spec[1]);
+        c.adw_toggle_group_add(shape_group, t);
+    }
+    c.adw_toggle_group_set_active(shape_group, 0);
+    c.gtk_box_append(options, ui.cast(*c.GtkWidget, shape_group));
 
     const font_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 4);
     const family_names = font_families ++ [_]?[*:0]const u8{null};
@@ -198,6 +220,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
         .options_row = ui.cast(*c.GtkBox, options_row_w),
         .color_btn = color_btn,
         .markup_group = markup_group,
+        .shape_group = shape_group,
         .font_box = font_box,
         .font_family = ui.cast(*c.GtkDropDown, font_family),
         .font_size = ui.cast(*c.GtkSpinButton, font_size),
@@ -217,6 +240,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     ui.connect(tools, "notify::active", &onToolNotify, self);
     ui.connect(color_btn, "notify::rgba", &onColorNotify, self);
     ui.connect(markup_group, "notify::active", &onMarkupNotify, self);
+    ui.connect(shape_group, "notify::active", &onShapeNotify, self);
     ui.connect(font_family, "notify::selected", &onFontNotify, self);
     ui.connect(font_size, "value-changed", &onFontSizeChanged, self);
     ui.connect(width_spin, "value-changed", &onStrokeWidthChanged, self);
@@ -288,12 +312,18 @@ pub fn setTool(self: *Bar, tool: Tool) void {
 pub fn showOptions(self: *Bar, kind: Tool) void {
     c.gtk_widget_set_visible(self.color_btn, @intFromBool(kind != .select and kind != .redact and kind != .edit_text and kind != .image));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.markup_group), @intFromBool(kind == .highlight));
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.shape_group), @intFromBool(kind == .shape));
     c.gtk_widget_set_visible(self.font_box, @intFromBool(kind == .freetext));
-    c.gtk_widget_set_visible(self.width_box, @intFromBool(kind == .ink));
+    c.gtk_widget_set_visible(self.width_box, @intFromBool(kind == .ink or kind == .shape));
     c.gtk_widget_set_visible(self.apply_btn, @intFromBool(kind == .redact));
     c.gtk_widget_set_visible(self.change_image_btn, 0);
     self.has_options = kind != .select and kind != .edit_text and kind != .image;
     self.syncOptionsRow();
+}
+
+/// Leave out what the Shapes tool draws, after `showOptions`, for a shape drawn
+pub fn hideShapeChoice(self: *Bar) void {
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.shape_group), 0);
 }
 
 /// Offer to change the image of the selected picture, after `showOptions`
@@ -308,6 +338,13 @@ pub fn setColor(self: *Bar, rgb: [3]f32) void {
     defer self.updating = false;
     const rgba: c.GdkRGBA = .{ .red = rgb[0], .green = rgb[1], .blue = rgb[2], .alpha = 1.0 };
     c.gtk_color_dialog_button_set_rgba(ui.cast(*c.GtkColorDialogButton, self.color_btn), &rgba);
+}
+
+/// Show what the Shapes tool draws, `index` in the order of `shape_specs`
+pub fn setShape(self: *Bar, index: u8) void {
+    self.updating = true;
+    defer self.updating = false;
+    c.adw_toggle_group_set_active(self.shape_group, index);
 }
 
 /// Show how text is marked, `index` in the order of `markup_specs`
@@ -380,6 +417,12 @@ fn onMarkupNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque
     const index = c.adw_toggle_group_get_active(group);
     if (index >= markup_specs.len) return;
     ui.cast(*Bar, data.?).emit(.{ .markup = @intCast(index) });
+}
+
+fn onShapeNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
+    const index = c.adw_toggle_group_get_active(group);
+    if (index >= shape_specs.len) return;
+    ui.cast(*Bar, data.?).emit(.{ .shape = @intCast(index) });
 }
 
 fn onFontNotify(_: *c.GtkDropDown, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {

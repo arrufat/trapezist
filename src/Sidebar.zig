@@ -561,9 +561,9 @@ fn annotKind(name: []const u8) struct { [*:0]const u8, [*:0]const u8 } {
         .{ "Caret", "Insertion", "insert-caret-symbolic" },
         .{ "Ink", "Drawing", "document-edit-symbolic" },
         .{ "Stamp", "Stamp", "image-x-generic-symbolic" },
-        .{ "Square", "Rectangle", "checkbox-symbolic" },
-        .{ "Circle", "Ellipse", "radio-symbolic" },
-        .{ "Line", "Line", "list-remove-symbolic" },
+        .{ "Square", "Rectangle", "shape-rectangle-symbolic" },
+        .{ "Circle", "Ellipse", "shape-ellipse-symbolic" },
+        .{ "Line", "Line", "shape-arrow-symbolic" },
         .{ "FileAttachment", "Attachment", "mail-attachment-symbolic" },
         .{ "Redact", "Redaction", "redact-symbolic" },
     };

@@ -1149,7 +1149,7 @@ pub fn updateCanvasCursor(self: *Window) void {
         .freetext => if (self.hover == .clickable) "pointer" else "text",
         .edit_text => if (self.hover == .text) "text" else null,
         .highlight => "text",
-        .ink, .image, .note => "crosshair",
+        .ink, .image, .note, .shape => "crosshair",
         .caret => "text",
         // Text is marked as it is selected, anything else with a box
         .redact => if (self.hover == .text) "text" else "crosshair",
@@ -1591,6 +1591,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
         // A drawing in progress, or a box being marked for redaction
         self.annots.drawInk(snapshot, p, rx, ry, px_per_pt);
         self.annots.drawRedactArea(snapshot, p, rx, ry);
+        self.annots.drawShapeDraft(snapshot, p, rx, ry, px_per_pt);
         self.annots.drawReplacedLine(snapshot, p, rx, ry);
     }
     self.annots.drawSelection(snapshot);
@@ -1836,6 +1837,7 @@ fn onAnnotBarEvent(userdata: ?*anyopaque, event: AnnotEditor.Bar.Event) void {
         },
         .color => |rgb| self.annots.setColor(rgb),
         .markup => |i| self.annots.setMarkupKind(@fromBackingInt(i)),
+        .shape => |i| self.annots.setShapeKind(@fromBackingInt(i)),
         .font => |f| self.annots.setFont(f.family, f.size),
         .stroke_width => |w| self.annots.setStrokeWidth(w),
         .change_image => if (self.annots.selected) |ref| self.annots.changeImage(ref),

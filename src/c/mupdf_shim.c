@@ -1246,6 +1246,9 @@ static TpzAnnotType map_annot_type(enum pdf_annot_type t) {
         case PDF_ANNOT_STAMP: return TPZ_ANNOT_STAMP;
         case PDF_ANNOT_TEXT: return TPZ_ANNOT_NOTE;
         case PDF_ANNOT_CARET: return TPZ_ANNOT_CARET;
+        case PDF_ANNOT_LINE: return TPZ_ANNOT_LINE;
+        case PDF_ANNOT_SQUARE: return TPZ_ANNOT_SQUARE;
+        case PDF_ANNOT_CIRCLE: return TPZ_ANNOT_CIRCLE;
         default: return TPZ_ANNOT_OTHER;
     }
 }
@@ -1369,6 +1372,11 @@ int tpz_doc_is_linearized(TpzContext *ctx, TpzDoc *doc) {
     return query(ctx, doc, pdf_doc_was_linearized);
 }
 
+/* Whether annotations of `type` are drawn with a line of a width of their own */
+static int is_stroked(enum pdf_annot_type type) {
+    return type == PDF_ANNOT_INK || type == PDF_ANNOT_LINE || type == PDF_ANNOT_SQUARE || type == PDF_ANNOT_CIRCLE;
+}
+
 static void annot_info(fz_context *fz, pdf_annot *a, enum pdf_annot_type type, TpzAnnotInfo *info) {
     memset(info, 0, sizeof(*info));
     info->obj_num = pdf_to_num(fz, pdf_annot_obj(fz, a));
@@ -1408,7 +1416,7 @@ static void annot_info(fz_context *fz, pdf_annot *a, enum pdf_annot_type type, T
         if (size > 1.0f) info->font_size = size;
         copy_pdf_color(ncomp, col, info->color);
     }
-    if (type == PDF_ANNOT_INK) info->border_width = pdf_annot_border_width(fz, a);
+    if (is_stroked(type)) info->border_width = pdf_annot_border_width(fz, a);
 
     const char *text;
     if (type == PDF_ANNOT_WIDGET) {
@@ -1937,6 +1945,66 @@ int tpz_doc_add_reply(
     return status;
 }
 
+typedef struct ShapeOp {
+    TpzShape shape;
+    fz_point a, b;
+    const float *rgb;
+    float width;
+    int out_obj_num;
+} ShapeOp;
+
+static void op_add_shape(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
+    (void)pdf;
+    (void)target;
+    ShapeOp *op = ud;
+    pdf_annot *annot = NULL;
+    fz_var(annot);
+    fz_try(fz) {
+        if (op->shape == TPZ_SHAPE_ARROW) {
+            annot = create_annot(fz, page, PDF_ANNOT_LINE);
+            pdf_set_annot_line(fz, annot, op->a, op->b);
+            pdf_set_annot_line_ending_styles(fz, annot, PDF_ANNOT_LE_NONE, PDF_ANNOT_LE_OPEN_ARROW);
+        } else {
+            annot = create_annot(fz, page, op->shape == TPZ_SHAPE_ELLIPSE ? PDF_ANNOT_CIRCLE : PDF_ANNOT_SQUARE);
+            pdf_set_annot_rect(fz, annot, fz_make_rect(
+                fz_min(op->a.x, op->b.x), fz_min(op->a.y, op->b.y),
+                fz_max(op->a.x, op->b.x), fz_max(op->a.y, op->b.y)));
+        }
+        pdf_set_annot_border_width(fz, annot, op->width);
+        pdf_set_annot_color(fz, annot, 3, op->rgb);
+        pdf_update_annot(fz, annot);
+        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
+    } fz_always(fz) {
+        pdf_drop_annot(fz, annot);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_doc_add_shape(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    TpzShape shape,
+    TpzPoint a,
+    TpzPoint b,
+    const float rgb[3],
+    float width,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+) {
+    if (out_obj_num) *out_obj_num = 0;
+    if (!rgb || width <= 0) {
+        write_err(err_buf, err_len, "invalid shape arguments");
+        return -1;
+    }
+    ShapeOp op = { shape, fz_make_point(a.x, a.y), fz_make_point(b.x, b.y), rgb, width, 0 };
+    int status = run_pdf_page_op(ctx, doc, page_num, "Add Shape", 0, 0, op_add_shape, &op, err_buf, err_len);
+    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
+    return status;
+}
+
 typedef struct CaretOp {
     TpzRect rect;
     const float *rgb;
@@ -2241,6 +2309,10 @@ static void op_transform_annot(fz_context *fz, pdf_document *pdf, pdf_page *page
                 fz_rethrow(fz);
             }
         }
+    } else if (pdf_annot_type(fz, annot) == PDF_ANNOT_LINE) {
+        fz_point a, b;
+        pdf_annot_line(fz, annot, &a, &b);
+        pdf_set_annot_line(fz, annot, fz_transform_point(a, op->m), fz_transform_point(b, op->m));
     } else if (pdf_annot_has_quad_points(fz, annot) && pdf_annot_quad_point_count(fz, annot) > 0) {
         int n = pdf_annot_quad_point_count(fz, annot);
         fz_quad *quads = fz_malloc_array(fz, n, fz_quad);
@@ -2254,6 +2326,10 @@ static void op_transform_annot(fz_context *fz, pdf_document *pdf, pdf_page *page
         }
     } else {
         pdf_set_annot_rect(fz, annot, fz_transform_rect(pdf_annot_rect(fz, annot), op->m));
+    }
+    enum pdf_annot_type type = pdf_annot_type(fz, annot);
+    if (op->border_scale != 1.0f && type != PDF_ANNOT_INK && is_stroked(type)) {
+        pdf_set_annot_border_width(fz, annot, pdf_annot_border_width(fz, annot) * op->border_scale);
     }
     pdf_update_annot(fz, annot);
 }
@@ -2514,7 +2590,7 @@ static void op_set_annot_style(fz_context *fz, pdf_document *pdf, pdf_page *page
     (void)page;
     StyleOp *op = (StyleOp *)ud;
     if (op->rgb) pdf_set_annot_color(fz, annot, 3, op->rgb);
-    if (op->border_width > 0.0f && pdf_annot_type(fz, annot) == PDF_ANNOT_INK) {
+    if (op->border_width > 0.0f && is_stroked(pdf_annot_type(fz, annot))) {
         pdf_set_annot_border_width(fz, annot, op->border_width);
     }
     pdf_update_annot(fz, annot);

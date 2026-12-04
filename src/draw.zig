@@ -113,3 +113,37 @@ pub fn polyline(snap: Snapshot, xy: []const f32, line_width: f32, color: Color) 
     const col = rgba(color);
     c.gtk_snapshot_append_stroke(snap, path, stroke, &col);
 }
+
+/// The outline of the ellipse filling (x, y, w, h), `line_width` wide
+pub fn ellipse(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, line_width: f32, color: Color) void {
+    const builder = c.gsk_path_builder_new();
+    const cx = x + w / 2.0;
+    const cy = y + h / 2.0;
+    // Four quarter arcs, each a conic of weight √2/2
+    const k: f32 = @sqrt(2.0) / 2.0;
+    c.gsk_path_builder_move_to(builder, x + w, cy);
+    c.gsk_path_builder_conic_to(builder, x + w, y + h, cx, y + h, k);
+    c.gsk_path_builder_conic_to(builder, x, y + h, x, cy, k);
+    c.gsk_path_builder_conic_to(builder, x, y, cx, y, k);
+    c.gsk_path_builder_conic_to(builder, x + w, y, x + w, cy, k);
+    c.gsk_path_builder_close(builder);
+    strokePath(snap, builder, line_width, color);
+}
+
+/// The outline of the rectangle (x, y, w, h), square-cornered, `line_width` wide
+pub fn rectOutline(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, line_width: f32, color: Color) void {
+    const builder = c.gsk_path_builder_new();
+    const r = bounds(x, y, w, h);
+    c.gsk_path_builder_add_rect(builder, &r);
+    strokePath(snap, builder, line_width, color);
+}
+
+fn strokePath(snap: Snapshot, builder: ?*c.GskPathBuilder, line_width: f32, color: Color) void {
+    const path = c.gsk_path_builder_free_to_path(builder);
+    defer c.gsk_path_unref(path);
+    const stroke = c.gsk_stroke_new(if (line_width > 0.5) line_width else 1.0);
+    defer c.gsk_stroke_free(stroke);
+    c.gsk_stroke_set_line_join(stroke, c.GSK_LINE_JOIN_MITER);
+    const col = rgba(color);
+    c.gtk_snapshot_append_stroke(snap, path, stroke, &col);
+}

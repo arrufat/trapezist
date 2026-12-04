@@ -389,7 +389,7 @@ fn appendAnnotSection(root: *c.GMenu, kind: Document.AnnotType) void {
         .note => &.{ .{ "_Edit Note…", "win.edit-annot" }, reply, delete },
         .caret => &.{ .{ "_Edit Insertion…", "win.edit-annot" }, reply, delete },
         .redact, .widget => &.{delete},
-        .highlight, .ink, .other => &.{ reply, delete },
+        .highlight, .ink, .shape, .other => &.{ reply, delete },
     });
 }
 

@@ -312,6 +312,15 @@ pub const AnnotType = enum {
     note,
     /// A caret marking where text is to be inserted, which its text says
     caret,
+    /// A line (an arrow among them), rectangle or ellipse
+    shape,
+};
+
+/// The shapes drawn, in the order of the toolbar's
+pub const Shape = enum(u8) {
+    arrow = mc.TPZ_SHAPE_ARROW,
+    rectangle = mc.TPZ_SHAPE_RECTANGLE,
+    ellipse = mc.TPZ_SHAPE_ELLIPSE,
 };
 
 pub const WidgetType = enum {
@@ -354,7 +363,7 @@ pub const PageAnnot = struct {
     /// FreeText, Ink and Stamp annotations can be dragged to a new position in Select mode.
     pub fn isMovable(self: PageAnnot) bool {
         return switch (self.annot_type) {
-            .free_text, .ink, .stamp, .note, .caret => true,
+            .free_text, .ink, .stamp, .note, .caret, .shape => true,
             else => false,
         };
     }
@@ -1470,6 +1479,7 @@ fn pageAnnot(allocator: Allocator, raw: *const mc.TpzAnnotInfo) Allocator.Error!
             mc.TPZ_ANNOT_STAMP => .stamp,
             mc.TPZ_ANNOT_NOTE => .note,
             mc.TPZ_ANNOT_CARET => .caret,
+            mc.TPZ_ANNOT_LINE, mc.TPZ_ANNOT_SQUARE, mc.TPZ_ANNOT_CIRCLE => .shape,
             else => .other,
         },
         .widget_type = switch (raw.widget_type) {
@@ -1547,6 +1557,15 @@ pub fn addNote(self: *Document, page_index: usize, x_pt: f32, y_pt: f32, rgb: [3
 pub fn addReply(self: *Document, page_index: usize, parent: i32, text: [:0]const u8, merge: bool, err_buf: []u8) !i32 {
     var obj: c_int = 0;
     if (mc.tpz_doc_add_reply(self.root_ctx, self.doc, @intCast(page_index), parent, text.ptr, @intFromBool(merge), &obj, errBufPtr(err_buf), err_buf.len) != 0) return error.AnnotFailed;
+    self.edited(page_index);
+    return obj;
+}
+
+/// Draw `shape` on `page_index` in `rgb`, `width` points wide: an arrow from `a` to `b`,
+/// or a rectangle or ellipse filling the box between them. Returns the annotation.
+pub fn addShape(self: *Document, page_index: usize, shape: Shape, a: geometry.PointPt, b: geometry.PointPt, rgb: [3]f32, width: f32, err_buf: []u8) !i32 {
+    var obj: c_int = 0;
+    if (mc.tpz_doc_add_shape(self.root_ctx, self.doc, @intCast(page_index), @backingInt(shape), .{ .x = a.x, .y = a.y }, .{ .x = b.x, .y = b.y }, &rgb, width, &obj, errBufPtr(err_buf), err_buf.len) != 0) return error.AnnotFailed;
     self.edited(page_index);
     return obj;
 }
@@ -3270,6 +3289,50 @@ test "a note is answered, and its replies go with it" {
 
     try doc.deleteAnnot(0, note, &err_buf);
     try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(0).len);
+}
+
+test "shapes are drawn, moved, resized and restyled" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_shape_test.pdf";
+    try writeBlankPdf(io, path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const red = [3]f32{ 0.88, 0.11, 0.14 };
+    const box = try doc.addShape(0, .rectangle, .{ .x = 200, .y = 300 }, .{ .x = 100, .y = 200 }, red, 2, &err_buf);
+    const ring = try doc.addShape(0, .ellipse, .{ .x = 300, .y = 300 }, .{ .x = 400, .y = 350 }, red, 2, &err_buf);
+    const arrow = try doc.addShape(0, .arrow, .{ .x = 100, .y = 500 }, .{ .x = 300, .y = 400 }, red, 3, &err_buf);
+    var annots = doc.getPageAnnots(0);
+    try std.testing.expectEqual(@as(usize, 3), annots.len);
+    for (annots, [_][]const u8{ "Square", "Circle", "Line" }) |a, name| {
+        try std.testing.expectEqual(AnnotType.shape, a.annot_type);
+        try std.testing.expectEqualStrings(name, a.subtypeName());
+        try std.testing.expect(a.isMovable());
+    }
+    // The box between the corners, whichever way it was drawn
+    try std.testing.expect(annots[0].rect.x0 <= 100.5 and annots[0].rect.x1 >= 199.5);
+    try std.testing.expect(annots[0].rect.y0 <= 200.5 and annots[0].rect.y1 >= 299.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 3), annots[2].border_width, 0.01);
+    // The arrow spans its ends, and its head
+    try std.testing.expect(annots[2].rect.x0 <= 100 and annots[2].rect.x1 >= 300);
+
+    try doc.transformAnnot(0, arrow, .translate(10, 20), 1.0, false, &err_buf);
+    annots = doc.getPageAnnots(0);
+    try std.testing.expect(annots[2].rect.x0 <= 110 and annots[2].rect.x1 >= 310);
+    try std.testing.expect(annots[2].rect.y0 <= 420 and annots[2].rect.y1 >= 520);
+    try std.testing.expect(annots[2].rect.x0 > 100);
+
+    // Twice as big: its line too
+    try doc.transformAnnot(0, ring, .scaleAbout(2, 2, 300, 300), 2.0, false, &err_buf);
+    try doc.setAnnotStyle(0, box, null, 5, false, &err_buf);
+    annots = doc.getPageAnnots(0);
+    try std.testing.expect(annots[1].rect.x1 >= 499);
+    try std.testing.expectApproxEqAbs(@as(f32, 4), annots[1].border_width, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 5), annots[0].border_width, 0.01);
 }
 
 test "a caret marks where text goes, and says what" {

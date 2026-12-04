@@ -226,7 +226,17 @@ typedef enum TpzAnnotType {
     TPZ_ANNOT_NOTE = 10,
     /* Where text is to be inserted */
     TPZ_ANNOT_CARET = 11,
+    /* Shapes: lines (arrows among them), rectangles and ellipses */
+    TPZ_ANNOT_LINE = 12,
+    TPZ_ANNOT_SQUARE = 13,
+    TPZ_ANNOT_CIRCLE = 14,
 } TpzAnnotType;
+
+typedef enum TpzShape {
+    TPZ_SHAPE_ARROW = 0,
+    TPZ_SHAPE_RECTANGLE = 1,
+    TPZ_SHAPE_ELLIPSE = 2,
+} TpzShape;
 
 typedef enum TpzWidgetType {
     TPZ_WIDGET_NONE = 0,
@@ -356,6 +366,23 @@ int tpz_doc_add_reply(
     int parent_obj,
     const char *text,
     int merge,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+);
+
+/* Draw `shape` on `page_num` in `rgb`, `width` pt wide: an arrow from `a` to `b`, or a
+ * rectangle or ellipse filling the box between them; *out_obj_num is its object number;
+ * 0 on success */
+int tpz_doc_add_shape(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    TpzShape shape,
+    TpzPoint a,
+    TpzPoint b,
+    const float rgb[3],
+    float width,
     int *out_obj_num,
     char *err_buf,
     size_t err_len
