@@ -1559,18 +1559,21 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
             }
         }
 
-        // Selection, or the highlight being dragged
+        // Selection, or the highlight being dragged. Line boxes reach into the lines
+        // above and below, so they are drawn solid and made see-through together: where
+        // two overlap is no darker.
         if (self.selection.isOn(p)) {
+            const color: [4]f32 = switch (self.annots.tool) {
+                .highlight => .{ self.annots.highlight_color[0], self.annots.highlight_color[1], self.annots.highlight_color[2], 0.45 },
+                .redact => AnnotEditor.REDACT_FILL,
+                else => .{ 0.21, 0.52, 0.89, 0.35 },
+            };
+            c.gtk_snapshot_push_opacity(snapshot, color[3]);
             for (self.selection.rects) |r| {
                 const hr = self.pageRectToScreen(p, rx, ry, r, 1.0);
-                if (self.annots.tool == .highlight) {
-                    draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ self.annots.highlight_color[0], self.annots.highlight_color[1], self.annots.highlight_color[2], 0.45 });
-                } else if (self.annots.tool == .redact) {
-                    draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, AnnotEditor.REDACT_FILL);
-                } else {
-                    draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ 0.21, 0.52, 0.89, 0.35 });
-                }
+                draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ color[0], color[1], color[2], 1.0 });
             }
+            c.gtk_snapshot_pop(snapshot);
         }
 
         // A drawing in progress, or a box being marked for redaction
