@@ -291,6 +291,12 @@ typedef struct TpzFontList {
 int tpz_doc_list_fonts(TpzContext *ctx, TpzDoc *doc, TpzFontList *out);
 void tpz_fonts_free(TpzFontList *list);
 
+/* Whether the PDF is linearized, for fast viewing over the web */
+int tpz_doc_is_linearized(TpzContext *ctx, TpzDoc *doc);
+/* Whether the PDF holds JavaScript: document scripts, an open action, or field and
+ * annotation actions */
+int tpz_doc_has_javascript(TpzContext *ctx, TpzDoc *doc);
+
 int tpz_doc_add_highlight(
     TpzContext *ctx,
     TpzDoc *doc,

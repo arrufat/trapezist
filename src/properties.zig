@@ -13,11 +13,11 @@ const PT_PER_MM: f32 = 72.0 / 25.4;
 /// Called after the metadata was edited: the document has unsaved changes
 pub const ChangedFn = *const fn (userdata: ?*anyopaque) void;
 
-/// The metadata fields, as pdftag shows them: row title and MuPDF key
+/// The metadata fields, in Papers' order: row title and MuPDF key
 const text_fields = [_]struct { [*:0]const u8, [*:0]const u8 }{
     .{ "Title", "info:Title" },
-    .{ "Author", "info:Author" },
     .{ "Subject", "info:Subject" },
+    .{ "Author", "info:Author" },
     .{ "Keywords", "info:Keywords" },
     .{ "Producer", "info:Producer" },
     .{ "Creator", "info:Creator" },
@@ -45,6 +45,11 @@ const State = struct {
     /// The values as last read from the document
     texts: [text_fields.len][MAX_VALUE]u8 = undefined,
     text_lens: [text_fields.len]usize = @splat(0),
+    /// The Content and Date & Time groups, hidden when they would show nothing
+    content_group: *c.GtkWidget = undefined,
+    dates_group: *c.GtkWidget = undefined,
+    /// For "Copied" toasts
+    toasts: *c.AdwToastOverlay = undefined,
     /// The Edit toggle, for the Document page only
     edit_btn: ?*c.GtkWidget = null,
     /// The Fonts page, filled the first time it is shown
@@ -79,38 +84,63 @@ pub fn show(
 
     const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
     var buf: [MAX_VALUE]u8 = undefined;
+    state.toasts = ui.cast(*c.AdwToastOverlay, c.adw_toast_overlay_new());
 
-    const general = group(page, null);
-    for (text_fields, 0..) |field, i| {
-        state.text_views[i] = addRow(general, field[0], "");
-        state.text_edits[i] = entryRow(general, field[0]);
-    }
-    for (date_fields, 0..) |field, i| {
-        state.date_views[i] = addRow(general, field[0], "");
-        state.date_edits[i] = DateRow.create(field[0]);
-        c.adw_preferences_group_add(general, state.date_edits[i].row);
-    }
-    for (&state.date_edits) |*d| d.connectSignals();
-    state.reload();
-
-    const format = group(page, "Document");
-    if (doc.metadata("format", &buf)) |value| _ = addRow(format, "Format", value);
-    var count_buf: [32]u8 = undefined;
-    _ = addRow(format, "Pages", std.fmt.bufPrint(&count_buf, "{d}", .{doc.pageCount()}) catch "?");
-    if (doc.pageCount() > 0) {
-        var size_buf: [96]u8 = undefined;
-        const sz = doc.page_sizes[0];
-        _ = addRow(format, "Paper Size", paperSize(sz.width, sz.height, &size_buf));
-    }
-    if (doc.metadata("encryption", &buf)) |value| _ = addRow(format, "Security", value);
-
+    // The file, as in Papers, with buttons to open it elsewhere or show it in its folder
     const file = group(page, "File");
-    _ = addRow(file, "Location", path);
+    const actions = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
+    const file_actions = [_]struct { [*:0]const u8, [*:0]const u8, *const fn (*c.GtkButton, ?*anyopaque) callconv(.c) void }{
+        .{ "adw-external-link-symbolic", "Open With…", &onOpenWith },
+        .{ "folder-open-symbolic", "Open File Location", &onOpenLocation },
+    };
+    for (file_actions) |a| {
+        const btn = c.gtk_button_new_from_icon_name(a[0]);
+        c.gtk_widget_set_tooltip_text(btn, a[1]);
+        c.gtk_widget_add_css_class(btn, "flat");
+        setText(btn, path);
+        ui.connect(btn, "clicked", a[2], null);
+        c.gtk_box_append(ui.cast(*c.GtkBox, actions), btn);
+    }
+    c.adw_preferences_group_set_header_suffix(file, actions);
+    const dir = std.fs.path.dirname(path) orelse "/";
+    copyRow(state, file, "Name", std.fs.path.basename(path), std.fs.path.basename(path), "Copy Name");
+    copyRow(state, file, "Folder", std.fs.path.basename(dir), dir, "Copy Folder Path");
+    copyRow(state, file, "Path", path, path, "Copy Path");
     if (fileSize(path)) |size| {
         const text = c.g_format_size(size);
         defer c.g_free(text);
         _ = addRow(file, "Size", std.mem.span(text));
     }
+
+    // The metadata, shown when set and all of it when editing
+    const content = group(page, "Content");
+    state.content_group = ui.cast(*c.GtkWidget, content);
+    for (text_fields, 0..) |field, i| {
+        state.text_views[i] = addRow(content, field[0], "");
+        state.text_edits[i] = entryRow(content, field[0]);
+    }
+    const dates = group(page, "Date &amp; Time");
+    state.dates_group = ui.cast(*c.GtkWidget, dates);
+    for (date_fields, 0..) |field, i| {
+        state.date_views[i] = addRow(dates, field[0], "");
+        state.date_edits[i] = DateRow.create(field[0]);
+        c.adw_preferences_group_add(dates, state.date_edits[i].row);
+    }
+    for (&state.date_edits) |*d| d.connectSignals();
+    state.reload();
+
+    const format = group(page, "Format");
+    if (doc.metadata("format", &buf)) |value| _ = addRow(format, "Format", value);
+    var count_buf: [32]u8 = undefined;
+    _ = addRow(format, "Pages", std.fmt.bufPrint(&count_buf, "{d}", .{doc.pageCount()}) catch "?");
+    if (doc.isPdf()) _ = addRow(format, "Optimized", if (doc.isLinearized()) "Yes" else "No");
+    if (doc.metadata("encryption", &buf)) |value| _ = addRow(format, "Security", value);
+    if (doc.pageCount() > 0) {
+        var size_buf: [96]u8 = undefined;
+        const sz = doc.page_sizes[0];
+        _ = addRow(format, "Paper Size", paperSize(sz.width, sz.height, &size_buf));
+    }
+    if (doc.isPdf()) _ = addRow(format, "Contains JavaScript", if (doc.hasJavaScript()) "Yes" else "No");
 
     const header = c.adw_header_bar_new();
     if (doc.isPdf()) {
@@ -138,10 +168,11 @@ pub fn show(
         c.adw_view_switcher_set_stack(ui.cast(*c.AdwViewSwitcher, switcher), stack);
         c.adw_view_switcher_set_policy(ui.cast(*c.AdwViewSwitcher, switcher), c.ADW_VIEW_SWITCHER_POLICY_WIDE);
         c.adw_header_bar_set_title_widget(ui.cast(*c.AdwHeaderBar, header), switcher);
-        c.adw_toolbar_view_set_content(view, ui.cast(*c.GtkWidget, stack));
+        c.adw_toast_overlay_set_child(state.toasts, ui.cast(*c.GtkWidget, stack));
     } else {
-        c.adw_toolbar_view_set_content(view, ui.cast(*c.GtkWidget, page));
+        c.adw_toast_overlay_set_child(state.toasts, ui.cast(*c.GtkWidget, page));
     }
+    c.adw_toolbar_view_set_content(view, ui.cast(*c.GtkWidget, state.toasts));
 
     // A window of its own rather than an AdwDialog, so it can be resized; modal and
     // attached to the document's window, and Escape closes it, as a dialog
@@ -297,6 +328,13 @@ fn stateReload(state: *State) void {
         state.date_edits[i].set(date);
         c.gtk_widget_set_visible(state.date_edits[i].row, @intFromBool(state.editing));
     }
+    // A group with no rows to show would be a lone title
+    var any_text = state.editing;
+    for (state.text_lens) |n| any_text = any_text or n > 0;
+    c.gtk_widget_set_visible(state.content_group, @intFromBool(any_text));
+    var any_date = state.editing;
+    for (state.date_views) |row| any_date = any_date or c.gtk_widget_get_visible(row) != 0;
+    c.gtk_widget_set_visible(state.dates_group, @intFromBool(any_date));
 }
 
 /// Write the edited fields that changed into the document
@@ -326,6 +364,58 @@ fn findClamp(w: *c.GtkWidget) ?*c.AdwClamp {
         if (findClamp(ch)) |found| return found;
     }
     return null;
+}
+
+/// A row, as `addRow`, with a button copying `copy` to the clipboard
+fn copyRow(state: *State, g: *c.AdwPreferencesGroup, title: [*:0]const u8, value: []const u8, copy: []const u8, tip: [*:0]const u8) void {
+    const row = addRow(g, title, value);
+    const btn = c.gtk_button_new_from_icon_name("edit-copy-symbolic");
+    c.gtk_widget_set_tooltip_text(btn, tip);
+    c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_add_css_class(btn, "flat");
+    setText(btn, copy);
+    ui.connect(btn, "clicked", &onCopyClicked, state);
+    c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), btn);
+}
+
+/// Keep `text` on `obj`, for its handlers
+fn setText(obj: *c.GtkWidget, text: []const u8) void {
+    const dup = c.g_strndup(text.ptr, text.len);
+    c.g_object_set_data_full(@ptrCast(obj), "tpz-text", dup, &c.g_free);
+}
+
+fn getText(obj: *c.GtkButton) [*:0]const u8 {
+    return @ptrCast(c.g_object_get_data(@ptrCast(obj), "tpz-text").?);
+}
+
+fn onCopyClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    const state = ui.cast(*State, data.?);
+    c.gdk_clipboard_set_text(c.gtk_widget_get_clipboard(ui.cast(*c.GtkWidget, btn)), getText(btn));
+    c.adw_toast_overlay_add_toast(state.toasts, c.adw_toast_new("Copied to clipboard"));
+}
+
+/// A launcher for the file `btn` holds
+fn fileLauncher(btn: *c.GtkButton) *c.GtkFileLauncher {
+    const file = c.g_file_new_for_path(getText(btn));
+    defer c.g_object_unref(file);
+    return c.gtk_file_launcher_new(file).?;
+}
+
+fn onOpenWith(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
+    const launcher = fileLauncher(btn);
+    defer c.g_object_unref(launcher);
+    c.gtk_file_launcher_set_always_ask(launcher, 1);
+    c.gtk_file_launcher_launch(launcher, rootWindow(btn), null, null, null);
+}
+
+fn onOpenLocation(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
+    const launcher = fileLauncher(btn);
+    defer c.g_object_unref(launcher);
+    c.gtk_file_launcher_open_containing_folder(launcher, rootWindow(btn), null, null, null);
+}
+
+fn rootWindow(w: *c.GtkButton) ?*c.GtkWindow {
+    return ui.cast(*c.GtkWindow, c.gtk_widget_get_root(ui.cast(*c.GtkWidget, w)) orelse return null);
 }
 
 fn group(page: *c.AdwPreferencesPage, title: ?[*:0]const u8) *c.AdwPreferencesGroup {

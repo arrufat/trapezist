@@ -687,6 +687,16 @@ pub const Document = struct {
         return .{ .list = list };
     }
 
+    /// Whether the PDF is linearized ("optimized" for the web)
+    pub fn isLinearized(self: *Document) bool {
+        return mc.tpz_doc_is_linearized(self.root_ctx, self.doc) != 0;
+    }
+
+    /// Whether the PDF holds JavaScript, which this viewer never runs
+    pub fn hasJavaScript(self: *Document) bool {
+        return mc.tpz_doc_has_javascript(self.root_ctx, self.doc) != 0;
+    }
+
     pub fn freeBytes(bytes: []u8) void {
         mc.tpz_bytes_free(bytes.ptr);
     }
@@ -1788,4 +1798,31 @@ test "fonts are listed from pages and their forms, once each" {
     try std.testing.expectEqualStrings("TrueType", std.mem.sliceTo(&fonts[2].type, 0));
     try std.testing.expectEqualStrings("Custom", std.mem.sliceTo(&fonts[2].encoding, 0));
     try std.testing.expect(fonts[2].embedded != 0 and fonts[2].subset != 0);
+}
+
+test "JavaScript is found in field actions" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_js_test.pdf";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        "<< /T (parent) /Kids [5 0 R] >>",
+        "<< /T (child) /AA << /K << /S /JavaScript /JS (event.rc = true;) >> >> >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expect(doc.hasJavaScript());
+    try std.testing.expect(!doc.isLinearized());
+
+    const plain = "/tmp/trapezist_nojs_test.pdf";
+    try writeImagePdf(io, plain, "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", "\x80");
+    defer std.Io.Dir.deleteFileAbsolute(io, plain) catch {};
+    const doc2 = try Document.open(alloc, io, plain, null, &err_buf);
+    defer doc2.deinit();
+    try std.testing.expect(!doc2.hasJavaScript());
 }

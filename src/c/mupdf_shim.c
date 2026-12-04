@@ -1381,6 +1381,68 @@ void tpz_fonts_free(TpzFontList *list) {
     list->count = 0;
 }
 
+int tpz_doc_is_linearized(TpzContext *ctx, TpzDoc *doc) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (!pdf) return 0;
+    int linearized = 0;
+    pthread_mutex_lock(&doc->doc_mutex);
+    fz_try(ctx->fz) linearized = pdf_doc_was_linearized(ctx->fz, pdf);
+    fz_catch(ctx->fz) linearized = 0;
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return linearized;
+}
+
+static int action_is_js(fz_context *fz, pdf_obj *action) {
+    return pdf_name_eq(fz, pdf_dict_get(fz, action, PDF_NAME(S)), PDF_NAME(JavaScript));
+}
+
+/* An action, or any of an additional-actions dictionary's, runs JavaScript */
+static int actions_have_js(fz_context *fz, pdf_obj *obj) {
+    if (action_is_js(fz, pdf_dict_get(fz, obj, PDF_NAME(A)))) return 1;
+    pdf_obj *aa = pdf_dict_get(fz, obj, PDF_NAME(AA));
+    for (int i = 0, n = pdf_dict_len(fz, aa); i < n; i++)
+        if (action_is_js(fz, pdf_dict_get_val(fz, aa, i))) return 1;
+    return 0;
+}
+
+static int field_has_js(fz_context *fz, pdf_obj *field, int depth) {
+    if (depth > 32) return 0;
+    if (actions_have_js(fz, field)) return 1;
+    pdf_obj *kids = pdf_dict_get(fz, field, PDF_NAME(Kids));
+    for (int i = 0, n = pdf_array_len(fz, kids); i < n; i++)
+        if (field_has_js(fz, pdf_array_get(fz, kids, i), depth + 1)) return 1;
+    return 0;
+}
+
+int tpz_doc_has_javascript(TpzContext *ctx, TpzDoc *doc) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (!pdf) return 0;
+    fz_context *fz = ctx->fz;
+    int found = 0;
+    pthread_mutex_lock(&doc->doc_mutex);
+    fz_try(fz) {
+        pdf_obj *root = pdf_dict_get(fz, pdf_trailer(fz, pdf), PDF_NAME(Root));
+        found = pdf_dict_getp(fz, root, "Names/JavaScript") != NULL ||
+                action_is_js(fz, pdf_dict_gets(fz, root, "OpenAction")) || actions_have_js(fz, root);
+        pdf_obj *fields = pdf_dict_getp(fz, root, "AcroForm/Fields");
+        for (int i = 0, n = pdf_array_len(fz, fields); !found && i < n; i++)
+            found = field_has_js(fz, pdf_array_get(fz, fields, i), 0);
+        for (int p = 0, n = pdf_count_pages(fz, pdf); !found && p < n; p++) {
+            pdf_obj *page = pdf_lookup_page_obj(fz, pdf, p);
+            found = actions_have_js(fz, page);
+            pdf_obj *annots = pdf_dict_get(fz, page, PDF_NAME(Annots));
+            for (int a = 0, na = pdf_array_len(fz, annots); !found && a < na; a++)
+                found = actions_have_js(fz, pdf_array_get(fz, annots, a));
+        }
+    } fz_catch(fz) {
+        found = 0;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return found;
+}
+
 void tpz_bytes_free(unsigned char *bytes) {
     free(bytes);
 }
