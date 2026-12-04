@@ -92,6 +92,7 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "page-rotate-ccw", .page_rotate_ccw },
     .{ "page-delete", .page_delete },
     .{ "undo", .undo },
+    .{ "redo", .redo },
     .{ "page-extract", .page_extract },
     .{ "page-insert-file", .page_insert_file },
 });
@@ -151,7 +152,6 @@ book_font_btn: *c.GtkWidget,
 sidebar: *Sidebar,
 /// Organize Pages, shown in place of the page view
 page_grid: *PageGrid,
-organizing: bool = false,
 
 doc: ?*Document = null,
 renderer: ?*Renderer = null,
@@ -500,9 +500,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?Layout.ScrollPos) 
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_toggle_btn), @intFromBool(pdf));
     c.gtk_widget_set_visible(self.book_font_btn, @intFromBool(new_doc.isReflowable()));
     menus.setToggle(self.window, "organize-pages", false, pdf);
-    var total_buf: [32]u8 = undefined;
-    const total_z = std.mem.printSentinel(&total_buf, "/ {d}", .{new_doc.pageCount()}, 0) catch "/ ?";
-    c.gtk_label_set_text(self.page_total_label, total_z.ptr);
+    self.showPageTotal(new_doc.pageCount());
 
     c.gtk_stack_set_visible_child_name(self.stack, "viewer");
     Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
@@ -530,10 +528,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?Layout.ScrollPos) 
 pub fn closeDocument(self: *Window, update_ui: bool) void {
     // The Properties dialog edits this document: it goes first
     if (self.properties_dialog) |dialog| c.gtk_window_close(dialog);
-    if (self.organizing) {
-        if (update_ui) self.leaveOrganize(null) else self.page_grid.close();
-        self.organizing = false;
-    }
+    if (update_ui) self.leaveOrganize(null) else self.page_grid.close();
     self.session.forget();
     if (self.context_link_uri) |uri| {
         self.allocator.free(uri);
@@ -803,7 +798,7 @@ fn viewKey(self: *const Window, page_index: usize, scale_key: u32) CacheKey {
 
 fn scheduleVisibleRenders(self: *Window) void {
     const r = self.renderer orelse return;
-    if (self.layout.pageCount() == 0) return;
+    if (self.layout.pageCount() == 0 or self.organizing()) return;
 
     const scroll = self.scrollPos();
     const sx = scroll.x;
@@ -1065,9 +1060,7 @@ pub fn pagesChanged(self: *Window) void {
     self.chapter = null;
 
     self.has_page_labels = doc.hasPageLabels();
-    var total_buf: [32]u8 = undefined;
-    const total_z = std.mem.printSentinel(&total_buf, "/ {d}", .{doc.pageCount()}, 0) catch "/ ?";
-    c.gtk_label_set_text(self.page_total_label, total_z.ptr);
+    self.showPageTotal(doc.pageCount());
 
     self.sidebar.pagesChanged();
     self.page_grid.pagesChanged();
@@ -1078,7 +1071,19 @@ pub fn pagesChanged(self: *Window) void {
     self.updatePageIndicator(self.scrollPos().y);
     self.updateChapter(self.scrollPos().y);
     self.annots.updateUndoRedoState();
+    self.session.setDirty(doc.hasUnsavedChanges());
     self.updateWindowTitle();
+}
+
+fn showPageTotal(self: *Window, count: usize) void {
+    var buf: [32]u8 = undefined;
+    const text = std.mem.printSentinel(&buf, "/ {d}", .{count}, 0) catch "/ ?";
+    c.gtk_label_set_text(self.page_total_label, text.ptr);
+}
+
+/// Organize Pages is shown in place of the page view
+pub fn organizing(self: *const Window) bool {
+    return self.page_grid.shown;
 }
 
 /// Show Organize Pages in place of the page view, on `page`
@@ -1086,10 +1091,9 @@ fn enterOrganize(self: *Window, page: usize) void {
     const doc = self.doc orelse return;
     if (!doc.isPdf()) return;
     self.annots.finishPending();
-    if (c.gtk_toggle_button_get_active(self.annot_toggle_btn) != 0) c.gtk_toggle_button_set_active(self.annot_toggle_btn, 0);
+    c.gtk_toggle_button_set_active(self.annot_toggle_btn, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_toggle_btn), 0);
     if (self.in_search) self.leaveSearch(false);
-    self.organizing = true;
     menus.setToggle(self.window, "organize-pages", true, true);
     c.gtk_stack_set_visible_child_name(self.stack, "organize");
     self.page_grid.open(page);
@@ -1098,14 +1102,14 @@ fn enterOrganize(self: *Window, page: usize) void {
 
 /// Back to the page view, at `page`, or where it was with null
 pub fn leaveOrganize(self: *Window, page: ?usize) void {
-    if (!self.organizing) return;
-    self.organizing = false;
+    if (!self.organizing()) return;
     self.page_grid.close();
     menus.setToggle(self.window, "organize-pages", false, if (self.doc) |d| d.isPdf() else false);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_toggle_btn), @intFromBool(self.doc != null));
     if (self.doc == null) return;
     c.gtk_stack_set_visible_child_name(self.stack, "viewer");
-    if (page) |p| self.jumpToPage(p);
+    // The page view was not rendered while hidden
+    if (page) |p| self.jumpToPage(p) else self.scheduleVisibleRenders();
     _ = c.gtk_widget_grab_focus(self.canvas);
 }
 
@@ -1268,7 +1272,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
     const vh = self.layout.viewport_height;
 
     // Organizing pages, the page view's own actions are the grid's or none
-    if (self.organizing) switch (action) {
+    if (self.organizing()) switch (action) {
         .zoom_in => return self.page_grid.zoom(ZOOM_STEP_FACTOR),
         .zoom_out => return self.page_grid.zoom(1.0 / ZOOM_STEP_FACTOR),
         .zoom_reset, .zoom_fit_width, .zoom_fit_page => return self.page_grid.zoom(null),
@@ -1282,13 +1286,13 @@ fn executeAction(self: *Window, action: keymap.Action) void {
 
     switch (action) {
         .none => {},
-        .organize_pages => if (self.organizing) self.leaveOrganize(null) else self.enterOrganize(self.currentPage()),
-        .page_rotate_cw => self.editContextPage(90),
-        .page_rotate_ccw => self.editContextPage(-90),
-        .page_delete => self.editContextPage(null),
+        .organize_pages => if (self.organizing()) self.leaveOrganize(null) else self.enterOrganize(self.currentPage()),
+        .page_rotate_cw => self.rotateContextPage(90),
+        .page_rotate_ccw => self.rotateContextPage(-90),
+        .page_delete => self.deleteContextPage(),
         .page_extract => if (self.doc != null) self.page_grid.chooseExtractDest(&.{self.context_page}),
         .page_insert_file => if (self.doc != null) self.page_grid.chooseFileToInsert(self.context_page + 1),
-        .organize_at => if (self.organizing) self.page_grid.showPage(self.context_page) else self.enterOrganize(self.context_page),
+        .organize_at => if (self.organizing()) self.page_grid.showPage(self.context_page) else self.enterOrganize(self.context_page),
         .scroll_down => self.scrollVertically(SCROLL_STEP_PX),
         .scroll_up => self.scrollVertically(-SCROLL_STEP_PX),
         .scroll_left => Canvas.scrollBy(self.canvas, -SCROLL_STEP_PX, 0.0),
@@ -1835,29 +1839,20 @@ fn onSearchStop(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
 fn onPageEntryActivate(entry: *c.GtkEntry, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     const txt = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, entry))), " \t");
-    if (self.organizing) {
-        const page = (if (self.has_page_labels) if (self.doc) |d| d.findPageLabel(txt) else null else null) orelse
-            if (std.fmt.parseInt(usize, txt, 10)) |n| n -| 1 else |_| null;
-        if (page) |p| self.page_grid.showPage(p);
-        _ = c.gtk_widget_grab_focus(self.page_grid.canvas);
-        return;
+    if (self.pageFromEntry(txt)) |page| {
+        if (self.organizing()) self.page_grid.showPage(page) else self.jumpToPage(page);
     }
-    // A printed label first, as in Papers: "1" is the page labelled 1, after the front matter
-    if (self.has_page_labels) {
-        if (self.doc) |d| if (d.findPageLabel(txt)) |page| {
-            self.jumpToPage(page);
-            _ = c.gtk_widget_grab_focus(self.canvas);
-            return;
-        };
-    }
-    const page_1 = std.fmt.parseInt(usize, txt, 10) catch {
-        _ = c.gtk_widget_grab_focus(self.canvas);
-        return;
-    };
-    if (page_1 >= 1 and page_1 <= self.layout.pageCount()) {
-        self.jumpToPage(page_1 - 1);
-    }
-    _ = c.gtk_widget_grab_focus(self.canvas);
+    _ = c.gtk_widget_grab_focus(if (self.organizing()) self.page_grid.canvas else self.canvas);
+}
+
+/// The page the page entry names: a printed label first, as in Papers ("1" is the page
+/// labelled 1, after the front matter), else its number
+fn pageFromEntry(self: *const Window, txt: []const u8) ?usize {
+    const doc = self.doc orelse return null;
+    if (self.has_page_labels) if (doc.findPageLabel(txt)) |page| return page;
+    const page_1 = std.fmt.parseInt(usize, txt, 10) catch return null;
+    if (page_1 < 1 or page_1 > doc.pageCount()) return null;
+    return page_1 - 1;
 }
 
 fn isTextInput(widget: *c.GtkWidget) bool {
@@ -1903,7 +1898,7 @@ fn onKeyPressed(
         }
     }
 
-    if (self.organizing) {
+    if (self.organizing()) {
         if (self.page_grid.onKey(keyval, state)) return 1;
         const action = keymap.mapKey(keyval, state);
         if (action == .none) return 0;
@@ -1952,25 +1947,22 @@ fn onSidebarPageContext(userdata: ?*anyopaque, page_index: usize, canvas: *c.Gtk
     menus.showThumbContextMenu(self.window, canvas, x, y, doc.pageCount() > 1);
 }
 
-/// Turn the page the sidebar's menu was opened on by `degrees` clockwise, or delete it
-/// with null
-fn editContextPage(self: *Window, degrees: ?i32) void {
+fn rotateContextPage(self: *Window, degrees: i32) void {
     const doc = self.doc orelse return;
     if (self.context_page >= doc.pageCount()) return;
     self.annots.finishPending();
-    const pages = [_]usize{self.context_page};
-    var err_buf: [256]u8 = @splat(0);
-    if (degrees) |d| {
-        doc.rotatePages(&pages, d, &err_buf) catch return self.showErrorToast(&err_buf, "Couldn't rotate the page");
-    } else {
-        doc.deletePages(&pages, &err_buf) catch return self.showErrorToast(&err_buf, "Couldn't delete the page");
-    }
-    self.session.setDirty(true);
-    self.pagesChanged();
+    self.page_grid.rotatePages(&.{self.context_page}, degrees);
+}
+
+fn deleteContextPage(self: *Window) void {
+    const doc = self.doc orelse return;
+    if (self.context_page >= doc.pageCount()) return;
+    self.annots.finishPending();
+    if (!self.page_grid.deletePages(&.{self.context_page})) return;
     // With no Undo button in sight (the grid and the annotation bar have one), a deleted
     // page can be brought back from a toast
     const editing = c.gtk_toggle_button_get_active(self.annot_toggle_btn) != 0;
-    if (degrees == null and !self.organizing and !editing) {
+    if (!self.organizing() and !editing) {
         var buf: [64]u8 = undefined;
         const msg = std.fmt.bufPrintSentinel(&buf, "Page {d} deleted", .{self.context_page + 1}, 0) catch "Page deleted";
         const toast = c.adw_toast_new(msg.ptr);

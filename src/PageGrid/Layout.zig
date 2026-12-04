@@ -11,14 +11,14 @@ const PageRange = layout.PageRange;
 const Layout = @This();
 
 /// Around the grid
-pub const PADDING: f64 = 24.0;
+const PADDING: f64 = 24.0;
 /// Between cells, either way
 pub const GAP: f64 = 24.0;
 /// Under each cell, for the page label
 pub const LABEL_HEIGHT: f64 = 24.0;
 
-pub const MIN_CELL: f64 = 96.0;
-pub const MAX_CELL: f64 = 480.0;
+const MIN_CELL: f64 = 96.0;
+const MAX_CELL: f64 = 480.0;
 pub const DEFAULT_CELL: f64 = 180.0;
 
 /// Where a dragged page would go: before page `index` (the page count: at the end),
@@ -89,11 +89,11 @@ fn rowHeight(self: *const Layout) f64 {
 }
 
 /// From the top of one row to the next
-fn rowPitch(self: *const Layout) f64 {
+pub fn rowPitch(self: *const Layout) f64 {
     return self.rowHeight() + GAP;
 }
 
-pub fn recompute(self: *Layout) void {
+fn recompute(self: *Layout) void {
     const room = self.viewport_width - 2.0 * PADDING + GAP;
     const fit: usize = @intFromFloat(@max(1.0, @floor(room / (self.cell + GAP))));
     self.columns = @max(1, @min(fit, self.rects.len));

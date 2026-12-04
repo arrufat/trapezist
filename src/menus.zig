@@ -6,7 +6,7 @@ const std = @import("std");
 const c = @import("c");
 const ui = @import("gtk_util.zig");
 
-const Entry = struct { [*:0]const u8, [*:0]const u8 };
+pub const Entry = struct { [*:0]const u8, [*:0]const u8 };
 
 const action_names = [_][*:0]const u8{
     "open",          "save",             "save-as",           "print",
@@ -19,6 +19,7 @@ const action_names = [_][*:0]const u8{
     "preferences",   "redact-selection", "copy-annot",        "cut-annot",
     "paste",         "organize-at",      "page-rotate-cw",    "page-rotate-ccw",
     "page-delete",   "page-extract",     "page-insert-file",  "undo",
+    "redo",
 };
 
 /// Actions that show a check mark: their state is set with `setToggle`
@@ -68,7 +69,7 @@ fn accelFor(action: [*:0]const u8) ?[*:0]const u8 {
     return null;
 }
 
-fn appendSection(root: *c.GMenu, entries: []const Entry) void {
+pub fn appendSection(root: *c.GMenu, entries: []const Entry) void {
     const sec = c.g_menu_new().?;
     defer c.g_object_unref(sec);
     for (entries) |e| {
@@ -197,7 +198,8 @@ pub fn pointAt(popover: *c.GtkPopover, x: f64, y: f64) void {
     c.gtk_popover_set_pointing_to(popover, &rect);
 }
 
-fn popupMenuAt(parent: *c.GtkWidget, menu: *c.GMenu, x: f64, y: f64) void {
+/// Pop `menu` up at (x, y) in `parent`, whose ancestors' action groups its items use
+pub fn popupMenuAt(parent: *c.GtkWidget, menu: *c.GMenu, x: f64, y: f64) void {
     defer c.g_object_unref(menu);
     const popover = c.gtk_popover_menu_new_from_model(ui.cast(*c.GMenuModel, menu));
     const pop = ui.cast(*c.GtkPopover, popover);
@@ -283,8 +285,7 @@ pub fn showThumbContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidge
 }
 
 fn setEnabled(window: *c.AdwApplicationWindow, name: [*:0]const u8, enabled: bool) void {
-    const act = c.g_action_map_lookup_action(ui.cast(*c.GActionMap, window), name) orelse return;
-    c.g_simple_action_set_enabled(ui.cast(*c.GSimpleAction, act), @intFromBool(enabled));
+    ui.setActionEnabled(ui.cast(*c.GActionMap, window), name, enabled);
 }
 
 fn appendAnnotSection(root: *c.GMenu, is_freetext: bool) void {

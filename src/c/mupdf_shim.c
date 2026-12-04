@@ -2108,50 +2108,43 @@ int tpz_doc_recount_pages(TpzContext *ctx, TpzDoc *doc) {
     return doc->page_count;
 }
 
-/* A change to the pages: one undo step, after which the page count is current again.
- * The annotation edited in place is shown again first, as its page may go. */
-static void page_tree_op(fz_context *fz, TpzDoc *doc, const char *name, PdfOpFn fn, void *ud) {
+typedef struct PageTreeOp {
+    const char *name;
+    PdfOpFn fn;
+    void *ud;
+} PageTreeOp;
+
+/* The annotation edited in place is shown again first, as its page may go */
+static void do_page_tree_op(fz_context *fz, TpzDoc *doc, void *args) {
+    const PageTreeOp *op = args;
     unhide_annot_locked(fz, doc);
-    fz_try(fz) {
-        pdf_op(fz, doc, name, 0, fn, ud);
-    } fz_always(fz) {
-        doc->page_count = fz_count_pages(fz, doc->doc);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
+    pdf_op(fz, doc, op->name, 0, op->fn, op->ud);
+}
+
+static int run_page_tree_op(TpzContext *ctx, TpzDoc *doc, const char *name, PdfOpFn fn, void *ud, char *err_buf, size_t err_len) {
+    PageTreeOp op = { name, fn, ud };
+    return run(ctx, doc, do_page_tree_op, &op, err_buf, err_len);
 }
 
 typedef struct PagesArgs {
     const int *pages;
     int count;
     int degrees;
+    const char *path;
 } PagesArgs;
-
-static void check_pages(fz_context *fz, pdf_document *pdf, const int *pages, int count) {
-    int n = pdf_count_pages(fz, pdf);
-    for (int i = 0; i < count; i++)
-        if (pages[i] < 0 || pages[i] >= n) fz_throw(fz, FZ_ERROR_ARGUMENT, "no page %d", pages[i] + 1);
-}
 
 static void op_rearrange_pages(fz_context *fz, pdf_document *pdf, void *ud) {
     const PagesArgs *a = ud;
-    check_pages(fz, pdf, a->pages, a->count);
-    if (a->count == 0) fz_throw(fz, FZ_ERROR_ARGUMENT, "a document keeps at least one page");
     pdf_rearrange_pages(fz, pdf, a->count, a->pages, PDF_CLEAN_STRUCTURE_KEEP);
 }
 
-static void do_rearrange_pages(fz_context *fz, TpzDoc *doc, void *args) {
-    page_tree_op(fz, doc, "Rearrange Pages", op_rearrange_pages, args);
-}
-
 int tpz_doc_rearrange_pages(TpzContext *ctx, TpzDoc *doc, const int *order, int count, char *err_buf, size_t err_len) {
-    PagesArgs a = { order, count, 0 };
-    return run(ctx, doc, do_rearrange_pages, &a, err_buf, err_len);
+    PagesArgs a = { order, count, 0, NULL };
+    return run_page_tree_op(ctx, doc, "Rearrange Pages", op_rearrange_pages, &a, err_buf, err_len);
 }
 
 static void op_rotate_pages(fz_context *fz, pdf_document *pdf, void *ud) {
     const PagesArgs *a = ud;
-    check_pages(fz, pdf, a->pages, a->count);
     for (int i = 0; i < a->count; i++) {
         pdf_obj *page = pdf_lookup_page_obj(fz, pdf, a->pages[i]);
         /* Set on the page itself, as one it inherits may be shared by others */
@@ -2160,13 +2153,9 @@ static void op_rotate_pages(fz_context *fz, pdf_document *pdf, void *ud) {
     }
 }
 
-static void do_rotate_pages(fz_context *fz, TpzDoc *doc, void *args) {
-    page_tree_op(fz, doc, "Rotate Pages", op_rotate_pages, args);
-}
-
 int tpz_doc_rotate_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, int degrees, char *err_buf, size_t err_len) {
-    PagesArgs a = { pages, count, degrees };
-    return run(ctx, doc, do_rotate_pages, &a, err_buf, err_len);
+    PagesArgs a = { pages, count, degrees, NULL };
+    return run_page_tree_op(ctx, doc, "Rotate Pages", op_rotate_pages, &a, err_buf, err_len);
 }
 
 typedef struct InsertArgs {
@@ -2174,7 +2163,6 @@ typedef struct InsertArgs {
     float width;
     float height;
     const char *path;
-    int count;
 } InsertArgs;
 
 static void op_insert_blank_page(fz_context *fz, pdf_document *pdf, void *ud) {
@@ -2189,17 +2177,13 @@ static void op_insert_blank_page(fz_context *fz, pdf_document *pdf, void *ud) {
     }
 }
 
-static void do_insert_blank_page(fz_context *fz, TpzDoc *doc, void *args) {
-    page_tree_op(fz, doc, "Insert Page", op_insert_blank_page, args);
-}
-
 int tpz_doc_insert_blank_page(TpzContext *ctx, TpzDoc *doc, int at, float width_pt, float height_pt, char *err_buf, size_t err_len) {
-    InsertArgs a = { at, width_pt, height_pt, NULL, 0 };
-    return run(ctx, doc, do_insert_blank_page, &a, err_buf, err_len);
+    InsertArgs a = { at, width_pt, height_pt, NULL };
+    return run_page_tree_op(ctx, doc, "Insert Page", op_insert_blank_page, &a, err_buf, err_len);
 }
 
 static void op_insert_file(fz_context *fz, pdf_document *pdf, void *ud) {
-    InsertArgs *a = ud;
+    const InsertArgs *a = ud;
     pdf_document *src = NULL;
     pdf_graft_map *map = NULL;
     fz_var(src);
@@ -2210,7 +2194,6 @@ static void op_insert_file(fz_context *fz, pdf_document *pdf, void *ud) {
         int n = pdf_count_pages(fz, src);
         map = pdf_new_graft_map(fz, pdf);
         for (int i = 0; i < n; i++) pdf_graft_mapped_page(fz, map, a->at + i, src, i);
-        a->count = n;
     } fz_always(fz) {
         pdf_drop_graft_map(fz, map);
         pdf_drop_document(fz, src);
@@ -2219,29 +2202,22 @@ static void op_insert_file(fz_context *fz, pdf_document *pdf, void *ud) {
     }
 }
 
-static void do_insert_file(fz_context *fz, TpzDoc *doc, void *args) {
-    InsertArgs *a = args;
-    if (a->at < 0 || a->at > pdf_count_pages(fz, need_pdf(fz, doc))) fz_throw(fz, FZ_ERROR_ARGUMENT, "no page %d", a->at + 1);
-    page_tree_op(fz, doc, "Insert Pages", op_insert_file, args);
+int tpz_doc_insert_file(TpzContext *ctx, TpzDoc *doc, int at, const char *path, char *err_buf, size_t err_len) {
+    InsertArgs a = { at, 0, 0, path };
+    return run_page_tree_op(ctx, doc, "Insert Pages", op_insert_file, &a, err_buf, err_len);
 }
 
-int tpz_doc_insert_file(TpzContext *ctx, TpzDoc *doc, int at, const char *path, int *out_count, char *err_buf, size_t err_len) {
-    InsertArgs a = { at, 0, 0, path, 0 };
-    int status = run(ctx, doc, do_insert_file, &a, err_buf, err_len);
-    if (out_count) *out_count = status == 0 ? a.count : 0;
-    return status;
+/* As saving a whole new file: compressed, unused objects dropped */
+static pdf_write_options full_write_options(void) {
+    pdf_write_options opts = pdf_default_write_options;
+    opts.do_compress = 1;
+    opts.do_garbage = 1;
+    return opts;
 }
-
-typedef struct ExtractArgs {
-    const int *pages;
-    int count;
-    const char *path;
-} ExtractArgs;
 
 static void do_extract_pages(fz_context *fz, TpzDoc *doc, void *args) {
-    const ExtractArgs *a = args;
+    const PagesArgs *a = args;
     pdf_document *pdf = need_pdf(fz, doc);
-    check_pages(fz, pdf, a->pages, a->count);
     pdf_document *dst = NULL;
     pdf_graft_map *map = NULL;
     fz_var(dst);
@@ -2250,9 +2226,7 @@ static void do_extract_pages(fz_context *fz, TpzDoc *doc, void *args) {
         dst = pdf_create_document(fz);
         map = pdf_new_graft_map(fz, dst);
         for (int i = 0; i < a->count; i++) pdf_graft_mapped_page(fz, map, -1, pdf, a->pages[i]);
-        pdf_write_options opts = pdf_default_write_options;
-        opts.do_compress = 1;
-        opts.do_garbage = 1;
+        pdf_write_options opts = full_write_options();
         pdf_save_document(fz, dst, a->path, &opts);
     } fz_always(fz) {
         pdf_drop_graft_map(fz, map);
@@ -2263,7 +2237,7 @@ static void do_extract_pages(fz_context *fz, TpzDoc *doc, void *args) {
 }
 
 int tpz_doc_extract_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, const char *dest_path, char *err_buf, size_t err_len) {
-    ExtractArgs a = { pages, count, dest_path };
+    PagesArgs a = { pages, count, 0, dest_path };
     return run(ctx, doc, do_extract_pages, &a, err_buf, err_len);
 }
 
@@ -2309,12 +2283,8 @@ typedef struct SaveArgs {
 
 static void do_save(fz_context *fz, TpzDoc *doc, void *args) {
     const SaveArgs *a = args;
-    pdf_write_options opts = pdf_default_write_options;
+    pdf_write_options opts = a->incremental ? pdf_default_write_options : full_write_options();
     opts.do_incremental = a->incremental;
-    if (!a->incremental) {
-        opts.do_compress = 1;
-        opts.do_garbage = 1;
-    }
     pdf_save_document(fz, need_pdf(fz, doc), a->path, &opts);
 }
 

@@ -425,6 +425,47 @@ pub const BookLayout = struct {
     css: ?[*:0]const u8 = null,
 };
 
+/// What is kept for each page: its size, and its links and annotations once read
+const PageTables = struct {
+    sizes: []layout.PageSizePt,
+    links: []?[]PageLink,
+    annots: []?[]PageAnnot,
+
+    /// Tables for `count_i` pages, sized from the document. With `err_buf` null, sizes
+    /// that can't be read are Letter rather than an error.
+    fn load(allocator: Allocator, root_ctx: *mc.TpzContext, c_doc: *mc.TpzDoc, count_i: c_int, err_buf: ?[]u8) error{ OutOfMemory, PageSizeFailed }!PageTables {
+        const count: usize = if (count_i > 0) @intCast(count_i) else 0;
+        const widths = try allocator.alloc(f32, count);
+        defer allocator.free(widths);
+        const heights = try allocator.alloc(f32, count);
+        defer allocator.free(heights);
+        if (count > 0) {
+            const eb: []u8 = err_buf orelse &.{};
+            if (mc.tpz_doc_load_page_sizes(root_ctx, c_doc, widths.ptr, heights.ptr, count_i, errBufPtr(eb), eb.len) != 0) {
+                if (err_buf != null) return error.PageSizeFailed;
+                @memset(widths, 612);
+                @memset(heights, 792);
+            }
+        }
+
+        const sizes = try allocator.alloc(layout.PageSizePt, count);
+        errdefer allocator.free(sizes);
+        const links = try allocator.alloc(?[]PageLink, count);
+        errdefer allocator.free(links);
+        const annots = try allocator.alloc(?[]PageAnnot, count);
+        for (sizes, widths, heights) |*sz, w, h| sz.* = .{ .width = w, .height = h };
+        @memset(links, null);
+        @memset(annots, null);
+        return .{ .sizes = sizes, .links = links, .annots = annots };
+    }
+
+    fn free(self: PageTables, allocator: Allocator) void {
+        allocator.free(self.sizes);
+        allocator.free(self.links);
+        allocator.free(self.annots);
+    }
+};
+
 /// Open `path_z`, laying it out as `book` says when it is reflowable
 pub fn openWithLayout(
     allocator: Allocator,
@@ -453,40 +494,8 @@ pub fn openWithLayout(
     };
     errdefer mc.tpz_doc_close(root_ctx, c_doc);
 
-    const count_i = mc.tpz_doc_page_count(c_doc);
-    const count: usize = if (count_i > 0) @intCast(count_i) else 0;
-
-    const widths = try allocator.alloc(f32, count);
-    defer allocator.free(widths);
-    const heights = try allocator.alloc(f32, count);
-    defer allocator.free(heights);
-
-    if (count > 0) {
-        const rc = mc.tpz_doc_load_page_sizes(
-            root_ctx,
-            c_doc,
-            widths.ptr,
-            heights.ptr,
-            count_i,
-            errBufPtr(err_buf),
-            err_buf.len,
-        );
-        if (rc != 0) return error.PageSizeFailed;
-    }
-
-    const page_sizes = try allocator.alloc(layout.PageSizePt, count);
-    errdefer allocator.free(page_sizes);
-    for (0..count) |i| {
-        page_sizes[i] = .{ .width = widths[i], .height = heights[i] };
-    }
-
-    const page_links = try allocator.alloc(?[]PageLink, count);
-    errdefer allocator.free(page_links);
-    @memset(page_links, null);
-
-    const page_annots = try allocator.alloc(?[]PageAnnot, count);
-    errdefer allocator.free(page_annots);
-    @memset(page_annots, null);
+    const tables = try PageTables.load(allocator, root_ctx, c_doc, mc.tpz_doc_page_count(c_doc), err_buf);
+    errdefer tables.free(allocator);
 
     const self = try allocator.create(Document);
     self.* = .{
@@ -494,9 +503,9 @@ pub fn openWithLayout(
         .io = io,
         .root_ctx = root_ctx,
         .doc = c_doc,
-        .page_sizes = page_sizes,
-        .page_links = page_links,
-        .page_annots = page_annots,
+        .page_sizes = tables.sizes,
+        .page_links = tables.links,
+        .page_annots = tables.annots,
         .is_pdf = mc.tpz_doc_is_pdf(root_ctx, c_doc) != 0,
         .is_reflowable = mc.tpz_doc_is_reflowable(root_ctx, c_doc) != 0,
     };
@@ -506,11 +515,7 @@ pub fn openWithLayout(
 pub fn deinit(self: *Document) void {
     self.dropStext(null);
     self.steps.deinit(self.allocator);
-    if (self.page_labels) |labels| {
-        for (labels) |l| if (l) |s| self.allocator.free(s);
-        self.allocator.free(labels);
-    }
-    if (self.outline) |items| freeOutline(self.allocator, items);
+    self.dropLabelsAndOutline();
     for (self.page_links) |maybe_links| {
         if (maybe_links) |links| freeLinks(self.allocator, links);
     }
@@ -1099,34 +1104,21 @@ fn refreshPages(self: *Document) Allocator.Error!void {
     self.invalidateAllPages();
     self.hidden_annot = null;
 
-    const count_i = mc.tpz_doc_recount_pages(self.root_ctx, self.doc);
-    const count: usize = if (count_i > 0) @intCast(count_i) else 0;
-    const widths = try self.allocator.alloc(f32, count);
-    defer self.allocator.free(widths);
-    const heights = try self.allocator.alloc(f32, count);
-    defer self.allocator.free(heights);
-    if (count > 0 and mc.tpz_doc_load_page_sizes(self.root_ctx, self.doc, widths.ptr, heights.ptr, count_i, null, 0) != 0) {
-        @memset(widths, 612);
-        @memset(heights, 792);
-    }
-
-    const page_sizes = try self.allocator.alloc(layout.PageSizePt, count);
-    errdefer self.allocator.free(page_sizes);
-    const page_links = try self.allocator.alloc(?[]PageLink, count);
-    errdefer self.allocator.free(page_links);
-    const page_annots = try self.allocator.alloc(?[]PageAnnot, count);
-    for (page_sizes, widths, heights) |*s, w, h| s.* = .{ .width = w, .height = h };
-    @memset(page_links, null);
-    @memset(page_annots, null);
-
+    const tables = PageTables.load(self.allocator, self.root_ctx, self.doc, mc.tpz_doc_recount_pages(self.root_ctx, self.doc), null) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.PageSizeFailed => unreachable,
+    };
     for (self.page_links) |maybe_links| if (maybe_links) |links| freeLinks(self.allocator, links);
-    self.allocator.free(self.page_links);
-    self.allocator.free(self.page_annots); // emptied by invalidateAllPages
-    self.allocator.free(self.page_sizes);
-    self.page_sizes = page_sizes;
-    self.page_links = page_links;
-    self.page_annots = page_annots;
+    // page_annots was emptied by invalidateAllPages
+    (PageTables{ .sizes = self.page_sizes, .links = self.page_links, .annots = self.page_annots }).free(self.allocator);
+    self.page_sizes = tables.sizes;
+    self.page_links = tables.links;
+    self.page_annots = tables.annots;
 
+    self.dropLabelsAndOutline();
+}
+
+fn dropLabelsAndOutline(self: *Document) void {
     if (self.page_labels) |labels| {
         for (labels) |l| if (l) |s| self.allocator.free(s);
         self.allocator.free(labels);
@@ -1137,54 +1129,70 @@ fn refreshPages(self: *Document) Allocator.Error!void {
     self.outline = null;
 }
 
-/// After a change to the pages
 fn pagesChanged(self: *Document) Allocator.Error!void {
     self.noteStep(.pages);
     try self.refreshPages();
 }
 
-fn pageIndices(pages: []const usize, buf: []c_int) []c_int {
-    for (pages, buf[0..pages.len]) |p, *i| i.* = @intCast(p);
-    return buf[0..pages.len];
+/// `pages` as MuPDF takes them, checked to be pages of the document; the caller frees them
+fn pageIndices(self: *const Document, pages: []const usize) ![]c_int {
+    const idx = try self.allocator.alloc(c_int, pages.len);
+    for (pages, idx) |p, *i| {
+        if (p >= self.pageCount()) {
+            self.allocator.free(idx);
+            return error.NoSuchPage;
+        }
+        i.* = @intCast(p);
+    }
+    return idx;
 }
 
 /// Make the pages those at `order`, in that order, as one undo step: a page left out
 /// is deleted. At least one page has to stay.
 pub fn rearrangePages(self: *Document, order: []const usize, err_buf: []u8) !void {
-    const buf = try self.allocator.alloc(c_int, order.len);
-    defer self.allocator.free(buf);
-    const idx = pageIndices(order, buf);
+    if (order.len == 0) return error.PagesFailed;
+    const idx = try self.pageIndices(order);
+    defer self.allocator.free(idx);
     if (mc.tpz_doc_rearrange_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), errBufPtr(err_buf), err_buf.len) != 0) return error.PagesFailed;
     try self.pagesChanged();
 }
 
+/// `pages` as a mask over the document's pages
+fn pageMask(self: *const Document, pages: []const usize) !std.DynamicBitSetUnmanaged {
+    var mask = try std.DynamicBitSetUnmanaged.initEmpty(self.allocator, self.pageCount());
+    for (pages) |p| if (p < self.pageCount()) mask.set(p);
+    return mask;
+}
+
 /// Delete `pages`, as one undo step; not all of them
 pub fn deletePages(self: *Document, pages: []const usize, err_buf: []u8) !void {
-    var order: std.ArrayList(usize) = .empty;
+    var mask = try self.pageMask(pages);
+    defer mask.deinit(self.allocator);
+    var order: std.ArrayList(usize) = try .initCapacity(self.allocator, self.pageCount());
     defer order.deinit(self.allocator);
-    for (0..self.pageCount()) |i| {
-        if (std.mem.indexOfScalar(usize, pages, i) == null) try order.append(self.allocator, i);
-    }
+    var it = mask.iterator(.{ .kind = .unset });
+    while (it.next()) |i| order.appendAssumeCapacity(i);
     try self.rearrangePages(order.items, err_buf);
 }
 
 /// Move `pages` (in the order given) to stand before page `before`, which may be the
 /// page count, as one undo step
 pub fn movePages(self: *Document, pages: []const usize, before: usize, err_buf: []u8) !void {
-    var order: std.ArrayList(usize) = .empty;
+    var mask = try self.pageMask(pages);
+    defer mask.deinit(self.allocator);
+    var order: std.ArrayList(usize) = try .initCapacity(self.allocator, self.pageCount() + pages.len);
     defer order.deinit(self.allocator);
     for (0..self.pageCount() + 1) |i| {
-        if (i == before) try order.appendSlice(self.allocator, pages);
-        if (i < self.pageCount() and std.mem.indexOfScalar(usize, pages, i) == null) try order.append(self.allocator, i);
+        if (i == before) order.appendSliceAssumeCapacity(pages);
+        if (i < self.pageCount() and !mask.isSet(i)) order.appendAssumeCapacity(i);
     }
     try self.rearrangePages(order.items, err_buf);
 }
 
 /// Turn `pages` by `degrees` (a multiple of 90) clockwise, in the document, as one undo step
 pub fn rotatePages(self: *Document, pages: []const usize, degrees: i32, err_buf: []u8) !void {
-    const buf = try self.allocator.alloc(c_int, pages.len);
-    defer self.allocator.free(buf);
-    const idx = pageIndices(pages, buf);
+    const idx = try self.pageIndices(pages);
+    defer self.allocator.free(idx);
     if (mc.tpz_doc_rotate_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), degrees, errBufPtr(err_buf), err_buf.len) != 0) return error.PagesFailed;
     try self.pagesChanged();
 }
@@ -1192,6 +1200,7 @@ pub fn rotatePages(self: *Document, pages: []const usize, degrees: i32, err_buf:
 /// Insert a blank page of `size` before page `at` (the page count: at the end), as one
 /// undo step
 pub fn insertBlankPage(self: *Document, at: usize, size: layout.PageSizePt, err_buf: []u8) !void {
+    if (at > self.pageCount()) return error.NoSuchPage;
     if (mc.tpz_doc_insert_blank_page(self.root_ctx, self.doc, @intCast(at), size.width, size.height, errBufPtr(err_buf), err_buf.len) != 0) return error.PagesFailed;
     try self.pagesChanged();
 }
@@ -1199,17 +1208,17 @@ pub fn insertBlankPage(self: *Document, at: usize, size: layout.PageSizePt, err_
 /// Insert every page of the PDF at `path` before page `at`, as one undo step; returns
 /// how many
 pub fn insertFile(self: *Document, at: usize, path: [:0]const u8, err_buf: []u8) !usize {
-    var count: c_int = 0;
-    if (mc.tpz_doc_insert_file(self.root_ctx, self.doc, @intCast(at), path.ptr, &count, errBufPtr(err_buf), err_buf.len) != 0) return error.PagesFailed;
+    if (at > self.pageCount()) return error.NoSuchPage;
+    const before = self.pageCount();
+    if (mc.tpz_doc_insert_file(self.root_ctx, self.doc, @intCast(at), path.ptr, errBufPtr(err_buf), err_buf.len) != 0) return error.PagesFailed;
     try self.pagesChanged();
-    return @intCast(count);
+    return self.pageCount() - before;
 }
 
 /// Write a new PDF at `dest` holding copies of `pages`, in that order
 pub fn extractPages(self: *Document, pages: []const usize, dest: [:0]const u8, err_buf: []u8) !void {
-    const buf = try self.allocator.alloc(c_int, pages.len);
-    defer self.allocator.free(buf);
-    const idx = pageIndices(pages, buf);
+    const idx = try self.pageIndices(pages);
+    defer self.allocator.free(idx);
     if (mc.tpz_doc_extract_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), dest.ptr, errBufPtr(err_buf), err_buf.len) != 0) return error.ExtractFailed;
 }
 

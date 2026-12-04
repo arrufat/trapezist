@@ -20,6 +20,12 @@ pub fn connect(obj: anytype, signal: [*:0]const u8, cb: anytype, data: ?*anyopaq
 
 pub const TextureCache = PageCache(draw.Texture, draw.unref);
 
+/// Enable or disable the simple action `name` of `map`
+pub fn setActionEnabled(map: *c.GActionMap, name: [*:0]const u8, enabled: bool) void {
+    const act = c.g_action_map_lookup_action(map, name) orelse return;
+    c.g_simple_action_set_enabled(cast(*c.GSimpleAction, act), @intFromBool(enabled));
+}
+
 fn rotateCursorTexture(
     _: ?*c.GdkCursor,
     cursor_size: c_int,

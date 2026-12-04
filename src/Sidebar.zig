@@ -351,16 +351,7 @@ pub fn loadDocument(self: *Sidebar, doc: *Document, renderer: *Renderer, surface
     Canvas.setVirtualSize(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
     Canvas.setScroll(self.thumb_canvas, 0.0, 0.0);
 
-    // Populate outline list
-    const outline = doc.getOutline();
-    if (outline.len > 0) {
-        self.populateOutline(outline);
-        c.gtk_stack_set_visible_child_name(self.outline_stack, "list");
-        c.gtk_stack_set_visible_child_name(self.stack, "outline");
-    } else {
-        c.gtk_stack_set_visible_child_name(self.outline_stack, "empty");
-        c.gtk_stack_set_visible_child_name(self.stack, "pages");
-    }
+    c.gtk_stack_set_visible_child_name(self.stack, if (self.showOutline(doc)) "outline" else "pages");
 
     // Annotations list is built lazily, when its tab is first shown
     self.refreshAnnotations();
@@ -379,18 +370,17 @@ pub fn pagesChanged(self: *Sidebar) void {
     self.thumb_cache.clear();
     self.thumb_layout.setPages(doc.page_sizes) catch {};
     Canvas.setVirtualSize(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
-
-    const outline = doc.getOutline();
-    if (outline.len > 0) {
-        self.populateOutline(outline);
-        c.gtk_stack_set_visible_child_name(self.outline_stack, "list");
-    } else {
-        c.gtk_list_box_remove_all(self.outline_list);
-        self.outline_targets.clearRetainingCapacity();
-        c.gtk_stack_set_visible_child_name(self.outline_stack, "empty");
-    }
+    _ = self.showOutline(doc);
     self.refreshAnnotations();
     self.refreshThumbsIfVisible();
+}
+
+/// List `doc`'s outline, or say it has none; true if it has one
+fn showOutline(self: *Sidebar, doc: *Document) bool {
+    const outline = doc.getOutline();
+    self.populateOutline(outline);
+    c.gtk_stack_set_visible_child_name(self.outline_stack, if (outline.len > 0) "list" else "empty");
+    return outline.len > 0;
 }
 
 fn refreshThumbsIfVisible(self: *Sidebar) void {
