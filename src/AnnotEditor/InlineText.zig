@@ -5,6 +5,7 @@ const Allocator = std.mem.Allocator;
 const c = @import("c");
 const ui = @import("../ui.zig");
 const Canvas = @import("../Canvas.zig");
+const Document = @import("../Document.zig");
 const keymap = @import("../keymap.zig");
 const geometry = @import("../geometry.zig");
 const RectPt = geometry.RectPt;
@@ -53,30 +54,18 @@ fn textRect(x_pt: f32, y_pt: f32, width_pt: f32, height_pt: f32, font_size: f32)
 
 /// The rectangle for FreeText `text` with its top-left corner at (x_pt, y_pt), drawn in
 /// standard font `font_name` at `font_size`: what committing it from the editor would give.
-/// `widget` supplies the Pango context to measure with.
+/// Measured by MuPDF in the font it draws the text in, so the two agree.
 pub fn fitTextRect(
-    widget: *c.GtkWidget,
-    text: [:0]const u8,
+    doc: *Document,
+    text: []const u8,
     x_pt: f32,
     y_pt: f32,
-    font_name: []const u8,
+    font_name: [:0]const u8,
     font_size: f32,
 ) RectPt {
-    // Measure at 10x so hinting and rounding at small sizes do not skew the width
-    const scale = 10.0;
-    const pl = c.gtk_widget_create_pango_layout(widget, text.ptr);
-    defer c.g_object_unref(pl);
-    const desc = c.pango_font_description_new();
-    defer c.pango_font_description_free(desc);
-    c.pango_font_description_set_family(desc, familyForBase14(font_name).ptr);
-    c.pango_font_description_set_absolute_size(desc, @as(f64, font_size) * scale * c.PANGO_SCALE);
-    c.pango_layout_set_font_description(pl, desc);
-    var w: c_int = 0;
-    var h: c_int = 0;
-    c.pango_layout_get_size(pl, &w, &h);
-    const width_pt: f32 = @floatCast(@as(f64, @floatFromInt(w)) / c.PANGO_SCALE / scale);
-    const lines: f32 = @floatFromInt(@max(1, c.pango_layout_get_line_count(pl)));
-    return textRect(x_pt, y_pt, width_pt, lines * font_size * LINE_HEIGHT_EM, font_size);
+    const size = doc.freeTextSize(text, font_name);
+    const lines: f32 = @floatFromInt(size.lines);
+    return textRect(x_pt, y_pt, size.width_em * font_size, lines * font_size * LINE_HEIGHT_EM, font_size);
 }
 
 pub const Committed = struct {

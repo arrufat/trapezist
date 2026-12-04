@@ -562,7 +562,7 @@ fn restyleFreeTextAt(self: *AnnotEditor, sel: AnnotHit, font_name: [16]u8, font_
         a.rect
     else
         // Text that grows past the page's edge moves back onto it
-        InlineText.fitTextRect(w.canvas, text, origin.x, origin.y, name_z, font_size).shiftedOnto(w.layout.page_sizes_pt[page]);
+        InlineText.fitTextRect(doc, text, origin.x, origin.y, name_z, font_size).shiftedOnto(w.layout.page_sizes_pt[page]);
     const ref = sel.ref();
     doc.updateFreeText(page, a.obj_num, rect, text, name_z, font_size, color, join and self.joinsLastEdit(.restyle, ref)) catch {
         w.showDocError("Failed to restyle text annotation");

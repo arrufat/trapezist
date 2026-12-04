@@ -2270,3 +2270,42 @@ int tpz_doc_save(TpzContext *ctx, TpzDoc *doc, const char *dest_path, int increm
     SaveArgs a = { dest_path, incremental };
     return run(ctx, doc, do_save, &a, err_buf, err_len);
 }
+
+/* ---- Text measurement ---- */
+
+typedef struct WidthArgs {
+    const char *font_name;
+    const char *text;
+    size_t len;
+    float width;
+} WidthArgs;
+
+static void do_free_text_width(fz_context *fz, TpzDoc *doc, void *args) {
+    WidthArgs *a = args;
+    /* As pdf-appearance.c names them for FreeText; any other name is drawn in Helvetica */
+    static const char *const fonts[][2] = {
+        { "Cour", "Courier" }, { "TiRo", "Times-Roman" }, { "Symb", "Symbol" }, { "ZaDb", "ZapfDingbats" },
+    };
+    const char *name = "Helvetica";
+    for (size_t i = 0; i < nelem(fonts); i++)
+        if (strcmp(a->font_name, fonts[i][0]) == 0) name = fonts[i][1];
+    fz_font *font = fz_new_base14_font(fz, name);
+    fz_try(fz) {
+        for (size_t i = 0; i < a->len;) {
+            int u;
+            i += fz_chartorunen(&u, a->text + i, a->len - i);
+            int gid = fz_encode_character(fz, font, u);
+            /* What the font lacks, CJK above all, MuPDF sets in other fonts an em wide */
+            a->width += gid ? fz_advance_glyph(fz, font, gid, 0) : 1;
+        }
+    } fz_always(fz) {
+        fz_drop_font(fz, font);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+float tpz_free_text_width(TpzContext *ctx, const char *font_name, const char *text, size_t len) {
+    WidthArgs a = { font_name, text, len, 0 };
+    return run(ctx, NULL, do_free_text_width, &a, NULL, 0) == 0 ? a.width : 0;
+}

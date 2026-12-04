@@ -2077,6 +2077,22 @@ pub fn addFreeText(
     return self.addAnnot(page_index, freeTextSpec("Add Text", rect, text_z, font_name_z, font_size, &rgb));
 }
 
+/// FreeText `text` in standard font `font_name` ("Helv"…), as MuPDF lays it out unwrapped:
+/// the width of its widest line, in ems, and its number of lines
+pub fn freeTextSize(self: *Document, text: []const u8, font_name: [:0]const u8) struct { width_em: f32, lines: usize } {
+    var width: f32 = 0;
+    var lines: usize = 0;
+    var rest = text;
+    // Lines end at "\n", "\r" or "\r\n", and the last needs none
+    while (rest.len > 0) : (lines += 1) {
+        const end = std.mem.indexOfAny(u8, rest, "\r\n") orelse rest.len;
+        width = @max(width, mc.tpz_free_text_width(self.root_ctx, font_name.ptr, rest.ptr, end));
+        const crlf = std.mem.startsWith(u8, rest[end..], "\r\n");
+        rest = rest[@min(rest.len, end + @as(usize, if (crlf) 2 else 1))..];
+    }
+    return .{ .width_em = width, .lines = lines };
+}
+
 pub fn updateFreeText(
     self: *Document,
     page_index: usize,
@@ -2738,6 +2754,28 @@ fn writeEpub(io: std.Io, path: []const u8, meta: []const u8, body: []const u8) !
     const file = try std.Io.Dir.createFileAbsolute(io, path, .{});
     defer file.close(io);
     try file.writeStreamingAll(io, w.buffered());
+}
+
+test "FreeText is measured in the standard font MuPDF draws it in" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = "/tmp/trapezist_free_text_size_test.pdf";
+    try writeBlankPdf(io, path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    // Helvetica's H, e, l, l, o: 722 + 556 + 222 + 222 + 556 thousandths of an em
+    const hello = doc.freeTextSize("Hello", "Helv");
+    try std.testing.expectApproxEqAbs(@as(f32, 2.278), hello.width_em, 0.001);
+    try std.testing.expectEqual(@as(usize, 1), hello.lines);
+    // Courier is fixed-width; the widest line counts, and a last line break adds none
+    const lines = doc.freeTextSize("ab\r\nabcd\rx\n", "Cour");
+    try std.testing.expectApproxEqAbs(@as(f32, 2.4), lines.width_em, 0.001);
+    try std.testing.expectEqual(@as(usize, 3), lines.lines);
+    // Bold and italic names are drawn, and measured, as Helvetica
+    try std.testing.expectEqual(hello.width_em, doc.freeTextSize("Hello", "HeBo").width_em);
 }
 
 test "an EPUB's title is read whole, which MuPDF's isn't" {

@@ -435,6 +435,12 @@ int tpz_doc_extract_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int co
 
 int tpz_doc_save(TpzContext *ctx, TpzDoc *doc, const char *dest_path, int incremental, char *err_buf, size_t err_len);
 
+/* ---- Text measurement ---- */
+
+/* The width, in ems, of `len` bytes of UTF-8 `text` on one line, as MuPDF lays it out in
+ * a FreeText's appearance in the standard font it names `font_name` ("Helv", "TiRo"…) */
+float tpz_free_text_width(TpzContext *ctx, const char *font_name, const char *text, size_t len);
+
 #ifdef __cplusplus
 }
 #endif
