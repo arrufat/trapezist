@@ -2367,6 +2367,8 @@ pub const CompressOptions = struct {
     image_dpi: ?u16 = null,
     /// Color and gray images recompressed as JPEG at this quality, where that is smaller
     jpeg_quality: ?u8 = null,
+    /// Every color, of drawing, text and images, turned gray
+    grayscale: bool = false,
 };
 
 /// How `rewrite` rewrites a PDF. By default, plainly: unused objects dropped and streams
@@ -2427,6 +2429,7 @@ pub fn rewrite(
         .subset_fonts = @intFromBool(co.subset_fonts),
         .image_dpi = co.image_dpi orelse 0,
         .jpeg_quality = co.jpeg_quality orelse 0,
+        .grayscale = @intFromBool(co.grayscale),
         .bake_annots = @intFromBool(opts.bake_annots),
         .bake_widgets = @intFromBool(opts.bake_widgets),
     };
@@ -4331,6 +4334,44 @@ test "protecting asks for the password to open, and removing it takes it away" {
     // With only a password to open it, that password is the owner's too
     try doc.rewrite(open_path, locked_path, null, .{ .encryption = .{ .protect = .{ .user_password = "sesame" } } });
     try std.testing.expect(try doc.isUnrestricted(locked_path, "sesame"));
+}
+
+test "compressing to grayscale turns the page's colors gray" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const src_path = "/tmp/trapezist_gray_test_src.pdf";
+    const dst_path = "/tmp/trapezist_gray_test_dst.pdf";
+    defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, dst_path) catch {};
+    const red = "1 0 0 rg 0 0 612 792 re f";
+    try writePdf(io, src_path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [ 3 0 R ] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ red.len, red }),
+    });
+
+    const Pixel = struct {
+        fn middle(doc: *Document) ![3]u8 {
+            const px = doc.renderPageForPrint(0, 0.1, 0) orelse return error.RenderFailed;
+            defer px.deinit();
+            const at: usize = @intCast(@divTrunc(px.height, 2) * px.stride + @divTrunc(px.width, 2) * 4);
+            return px.samples[at..][0..3].*;
+        }
+    };
+    const doc = try Document.open(alloc, io, src_path, null, &err_buf);
+    defer doc.deinit();
+    const before = try Pixel.middle(doc);
+    try std.testing.expect(before[0] != before[2]);
+    try doc.rewrite(src_path, dst_path, null, .{ .compress = .{ .grayscale = true } });
+
+    const gray = try Document.open(alloc, io, dst_path, null, &err_buf);
+    defer gray.deinit();
+    const after = try Pixel.middle(gray);
+    try std.testing.expectEqual(after[0], after[1]);
+    try std.testing.expectEqual(after[1], after[2]);
 }
 
 test "repairing a broken file writes a whole one" {

@@ -38,6 +38,7 @@ const State = struct {
     dpi: *c.AdwSpinRow,
     recompress: *c.AdwExpanderRow,
     quality: *c.AdwSpinRow,
+    grayscale: *c.AdwSwitchRow,
 
     fn options(self: *const State) Options {
         return .{
@@ -55,6 +56,7 @@ const State = struct {
                 @intFromFloat(c.adw_spin_row_get_value(self.quality))
             else
                 null,
+            .grayscale = tools.isOn(self.grayscale),
         };
     }
 };
@@ -101,6 +103,9 @@ pub fn show(
     const recompress = tools.expanderRow(images, "Recompress as JPEG", "Lossy, for color and gray images", last.jpeg_quality != null);
     const quality = tools.spinRow(recompress, "Quality", "From 1, the smallest, to 100", 1, 100, last.jpeg_quality orelse DEFAULT_QUALITY);
 
+    const color = d.group("Color", null);
+    const grayscale = tools.switchRow(color, "Grayscale", "Turn every color gray, for printing in black", last.grayscale);
+
     state.* = .{
         .allocator = allocator,
         .dialog = d,
@@ -116,6 +121,7 @@ pub fn show(
         .dpi = dpi,
         .recompress = recompress,
         .quality = quality,
+        .grayscale = grayscale,
     };
     ui.connect(d.ok, "clicked", &onCompress, state);
     d.present(parent, State, state);

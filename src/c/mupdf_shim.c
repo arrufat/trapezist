@@ -2197,6 +2197,12 @@ static void do_rewrite(fz_context *fz, TpzDoc *unused, void *args) {
             fz_throw(fz, FZ_ERROR_ARGUMENT, "The owner password is needed to change the password");
 
         if (o->bake_annots || o->bake_widgets) pdf_bake_document(fz, copy, o->bake_annots, o->bake_widgets);
+        if (o->grayscale) {
+            pdf_recolor_options gray = { 1 };
+            int n = pdf_count_pages(fz, copy);
+            for (int i = 0; i < n; i++) pdf_recolor_page(fz, copy, i, &gray);
+            pdf_remove_output_intents(fz, copy);
+        }
         if (o->image_dpi > 0 || o->jpeg_quality > 0) {
             pdf_image_rewriter_options img = { 0 };
             char quality[8];

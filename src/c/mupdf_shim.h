@@ -394,6 +394,7 @@ typedef struct TpzRewriteOptions {
     int subset_fonts; /* -S */
     int image_dpi; /* Images above 1.5x this many dpi brought down to it; 0 to keep */
     int jpeg_quality; /* Color and gray images recompressed as JPEG at 1 to 100 when smaller; 0 to keep */
+    int grayscale; /* Every color turned gray, as `mutool recolor -c gray` */
     int bake_annots; /* Annotations drawn into the pages' content, as `mutool bake` */
     int bake_widgets; /* Form fields drawn into the pages' content */
     int encrypt; /* TPZ_ENCRYPT_* */
