@@ -243,11 +243,18 @@ typedef struct TpzAnnotInfo {
     char font_name[16];        /* PDF Base-14 font name for FreeText (e.g. "Helv", "TiRo", "Cour") */
     float border_width;        /* Stroke width for Ink, in points */
     const char *contents;      /* UTF-8 contents / field value (NULL if empty) */
+    const char *author;        /* UTF-8 author (NULL if none) */
+    const char *subtype;       /* PDF subtype name: "Highlight", "StrikeOut", "Stamp"… */
+    int has_color;             /* Whether `color` is the annotation's own */
+    const char *marked_text;   /* For text markup, the page text it marks (NULL if none) */
 } TpzAnnotInfo;
 
 int tpz_doc_is_pdf(TpzContext *ctx, TpzDoc *doc);
 int tpz_doc_has_unsaved_changes(TpzContext *ctx, TpzDoc *doc);
 int tpz_doc_can_save_incrementally(TpzContext *ctx, TpzDoc *doc);
+
+/* Sign the annotations made from now on with `author`; NULL or "" for no one */
+void tpz_set_annot_author(const char *author);
 
 /* Emits each TpzAnnotInfo of page `page_num`, links and popups left out; 0 on success */
 int tpz_doc_list_page_annots(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit, void *user);

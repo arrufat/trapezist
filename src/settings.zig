@@ -6,6 +6,7 @@ const c = @import("c");
 const ui = @import("ui.zig");
 const decorations = @import("decorations.zig");
 const Window = @import("Window.zig");
+const Document = @import("Document.zig");
 
 pub const Settings = struct {
     /// Dragging an image out also offers the picture itself, for apps that take image data
@@ -20,7 +21,36 @@ pub const Settings = struct {
     ebook_font_size: u8 = 11,
     /// The typeface books are set in, over their own
     ebook_font_family: BookFont = .original,
+    /// Who new annotations are signed with, NUL-terminated; empty for the user's full name
+    annot_author: [128]u8 = @splat(0),
 };
+
+/// The name new annotations are signed with: the one set, else the user's full name, else
+/// their user name
+pub fn annotAuthor() [:0]const u8 {
+    const set = std.mem.sliceTo(&current.annot_author, 0);
+    if (set.len > 0) return current.annot_author[0..set.len :0];
+    return defaultAuthor();
+}
+
+fn defaultAuthor() [:0]const u8 {
+    const real = std.mem.span(c.g_get_real_name());
+    // GLib's answer when the system has no full name for the user
+    if (real.len > 0 and !std.mem.eql(u8, real, "Unknown")) return real;
+    return std.mem.span(c.g_get_user_name());
+}
+
+/// Sign the annotations made from now on with `name`, kept unless it is the default
+fn setAnnotAuthor(name: []const u8) void {
+    const trimmed = std.mem.trim(u8, name, " \t");
+    current.annot_author = @splat(0);
+    if (!std.mem.eql(u8, trimmed, defaultAuthor())) {
+        const len = @min(trimmed.len, current.annot_author.len - 1);
+        @memcpy(current.annot_author[0..len], trimmed[0..len]);
+    }
+    Document.setAnnotAuthor(annotAuthor());
+    save();
+}
 
 pub const ebook_font_sizes = .{ .min = 6, .max = 48 };
 
@@ -65,6 +95,7 @@ fn filePath(buf: []u8) ?[:0]const u8 {
 
 /// Read the preferences file; missing keys, or a missing file, keep the defaults
 pub fn load() void {
+    defer Document.setAnnotAuthor(annotAuthor());
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const path = filePath(&buf) orelse return;
     const kf = c.g_key_file_new().?;
@@ -85,6 +116,12 @@ pub fn load() void {
     if (c.g_key_file_get_string(kf, GROUP, "ebook-font-family", null)) |name| {
         defer c.g_free(name);
         if (std.meta.stringToEnum(BookFont, std.mem.span(name))) |f| current.ebook_font_family = f;
+    }
+    if (c.g_key_file_get_string(kf, GROUP, "annotation-author", null)) |name| {
+        defer c.g_free(name);
+        const span = std.mem.span(name);
+        const len = @min(span.len, current.annot_author.len - 1);
+        @memcpy(current.annot_author[0..len], span[0..len]);
     }
 }
 
@@ -109,6 +146,10 @@ pub fn save() void {
     c.g_key_file_set_boolean(kf, GROUP, "show-sidebar", @intFromBool(current.show_sidebar));
     c.g_key_file_set_integer(kf, GROUP, "ebook-font-size", current.ebook_font_size);
     c.g_key_file_set_string(kf, GROUP, "ebook-font-family", @tagName(current.ebook_font_family));
+    if (current.annot_author[0] != 0)
+        c.g_key_file_set_string(kf, GROUP, "annotation-author", @ptrCast(&current.annot_author))
+    else
+        _ = c.g_key_file_remove_key(kf, GROUP, "annotation-author", null);
     _ = c.g_key_file_save_to_file(kf, path.ptr, null);
 }
 
@@ -153,8 +194,19 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     ui.connect(size_row, "notify::value", &onFontSizeChanged, null);
     c.adw_preferences_group_add(books, size_row);
 
+    const annots = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
+    c.adw_preferences_group_set_title(annots, "Annotations");
+    const author_row = c.adw_entry_row_new();
+    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, author_row), "Author");
+    c.gtk_editable_set_text(ui.cast(*c.GtkEditable, author_row), annotAuthor().ptr);
+    // Kept when applied, not at each key
+    c.adw_entry_row_set_show_apply_button(ui.cast(*c.AdwEntryRow, author_row), 1);
+    ui.connect(author_row, "apply", &onAuthorApplied, null);
+    c.adw_preferences_group_add(annots, author_row);
+
     c.adw_preferences_page_add(page, window);
     c.adw_preferences_page_add(page, books);
+    c.adw_preferences_page_add(page, annots);
     c.adw_preferences_page_add(page, images);
     c.adw_preferences_dialog_add(ui.cast(*c.AdwPreferencesDialog, dialog), page);
     c.adw_dialog_present(ui.cast(*c.AdwDialog, dialog), parent);
@@ -163,6 +215,12 @@ pub fn showDialog(parent: *c.GtkWidget) void {
 fn onDragImageDataChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
     current.drag_image_data = c.adw_switch_row_get_active(row) != 0;
     save();
+}
+
+fn onAuthorApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) void {
+    setAnnotAuthor(std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, row))));
+    // Emptied, it shows the name it falls back to
+    c.gtk_editable_set_text(ui.cast(*c.GtkEditable, row), annotAuthor().ptr);
 }
 
 fn onDecorationsChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {

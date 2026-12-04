@@ -328,6 +328,18 @@ pub const PageAnnot = struct {
     /// Stroke width of an Ink annotation, in points
     border_width: f32 = 0.0,
     contents: ?[:0]u8,
+    /// Who wrote it, if it says
+    author: ?[:0]u8 = null,
+    /// The PDF subtype: "Highlight", "StrikeOut", "Stamp"…
+    subtype: [16]u8 = @splat(0),
+    /// Whether `color` is the annotation's own
+    has_color: bool = false,
+    /// For a highlight, underline, strikeout or squiggly line, the page text it marks
+    marked_text: ?[:0]u8 = null,
+
+    pub fn subtypeName(self: *const PageAnnot) []const u8 {
+        return std.mem.sliceTo(&self.subtype, 0);
+    }
 
     /// FreeText and Ink annotations can be dragged to a new position in Select mode.
     pub fn isMovable(self: PageAnnot) bool {
@@ -341,6 +353,8 @@ pub const Clip = mc.TpzIRect;
 pub fn freePageAnnots(allocator: Allocator, annots: []PageAnnot) void {
     for (annots) |a| {
         if (a.contents) |s| allocator.free(s);
+        if (a.author) |s| allocator.free(s);
+        if (a.marked_text) |s| allocator.free(s);
     }
     if (annots.len > 0) allocator.free(annots);
 }
@@ -1411,6 +1425,11 @@ pub fn extractPages(self: *Document, pages: []const usize, dest: [:0]const u8, e
     if (mc.tpz_doc_extract_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), dest.ptr, errBufPtr(err_buf), err_buf.len) != 0) return error.ExtractFailed;
 }
 
+/// Sign the annotations made from now on, in any document, with `name`; empty for no one
+pub fn setAnnotAuthor(name: [:0]const u8) void {
+    mc.tpz_set_annot_author(name.ptr);
+}
+
 /// Annotations and AcroForm widgets on `page_index`, cached until the page is next
 /// modified. The slice (and each `contents`) is owned by the document and stays
 /// valid until then. GTK main thread only.
@@ -1423,6 +1442,10 @@ pub fn getPageAnnots(self: *Document, page_index: usize) []const PageAnnot {
 }
 
 fn pageAnnot(allocator: Allocator, raw: *const mc.TpzAnnotInfo) Allocator.Error!?PageAnnot {
+    const contents = try dupeString(allocator, raw.contents);
+    errdefer if (contents) |t| allocator.free(t);
+    const author = try dupeString(allocator, raw.author);
+    errdefer if (author) |t| allocator.free(t);
     return .{
         .obj_num = raw.obj_num,
         .annot_type = switch (raw.type) {
@@ -1446,7 +1469,18 @@ fn pageAnnot(allocator: Allocator, raw: *const mc.TpzAnnotInfo) Allocator.Error!
         .font_size = raw.font_size,
         .font_name = @bitCast(raw.font_name),
         .border_width = raw.border_width,
-        .contents = try dupeString(allocator, raw.contents),
+        .contents = contents,
+        .author = author,
+        .subtype = subtype: {
+            var buf: [16]u8 = @splat(0);
+            if (raw.subtype) |name| {
+                const span = std.mem.span(name);
+                @memcpy(buf[0..@min(span.len, buf.len - 1)], span[0..@min(span.len, buf.len - 1)]);
+            }
+            break :subtype buf;
+        },
+        .has_color = raw.has_color != 0,
+        .marked_text = try dupeString(allocator, raw.marked_text),
     };
 }
 
@@ -2962,4 +2996,41 @@ test "form fields are listed with the page's annotations, and filled in" {
     } else {
         try std.testing.expectEqualStrings("Yes", an.contents.?);
     };
+}
+
+test "a highlight is listed with the text it marks, its colour and its kind" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_marked_text_test.pdf";
+    const content = "BT /F1 24 Tf 72 700 Td (Secret) Tj 228 0 Td (Public) Tj ET";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    // "Secret" is drawn from (72, 92) on the page as MuPDF sees it
+    _ = try doc.addHighlight(0, &.{.{ .x0 = 70, .y0 = 70, .x1 = 150, .y1 = 100 }}, .{ 1.0, 0.9, 0.2 }, 0.45, &err_buf);
+    const annots = doc.getPageAnnots(0);
+    try std.testing.expectEqual(@as(usize, 1), annots.len);
+    try std.testing.expectEqualStrings("Highlight", annots[0].subtypeName());
+    try std.testing.expect(annots[0].has_color);
+    try std.testing.expectEqualStrings("Secret", annots[0].marked_text.?);
+    try std.testing.expect(annots[0].author == null);
+
+    // Signed once there is a name to sign with
+    setAnnotAuthor("Ada Lovelace");
+    defer setAnnotAuthor("");
+    _ = try doc.addHighlight(0, &.{.{ .x0 = 298, .y0 = 70, .x1 = 380, .y1 = 100 }}, .{ 1.0, 0.9, 0.2 }, 0.45, &err_buf);
+    const signed = doc.getPageAnnots(0);
+    try std.testing.expectEqual(@as(usize, 2), signed.len);
+    try std.testing.expectEqualStrings("Ada Lovelace", signed[1].author.?);
+    try std.testing.expectEqualStrings("Public", signed[1].marked_text.?);
 }

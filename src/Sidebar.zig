@@ -540,60 +540,114 @@ fn insertPageRows(self: *Sidebar, doc: *Document, page_idx: usize, pos: usize) v
     }
 }
 
+/// What annotations of PDF subtype `name` are called, and their icon
+fn annotKind(name: []const u8) struct { [*:0]const u8, [*:0]const u8 } {
+    const kinds = [_]struct { []const u8, [*:0]const u8, [*:0]const u8 }{
+        .{ "Highlight", "Highlight", "marker-symbolic" },
+        .{ "Underline", "Underline", "format-text-underline-symbolic" },
+        .{ "StrikeOut", "Strikeout", "format-text-strikethrough-symbolic" },
+        .{ "Squiggly", "Squiggly Underline", "format-text-underline-symbolic" },
+        .{ "FreeText", "Text", "insert-text-symbolic" },
+        .{ "Text", "Note", "chat-bubble-text-symbolic" },
+        .{ "Ink", "Drawing", "document-edit-symbolic" },
+        .{ "Stamp", "Stamp", "image-x-generic-symbolic" },
+        .{ "Square", "Rectangle", "checkbox-symbolic" },
+        .{ "Circle", "Ellipse", "radio-symbolic" },
+        .{ "Line", "Line", "list-remove-symbolic" },
+        .{ "FileAttachment", "Attachment", "mail-attachment-symbolic" },
+        .{ "Redact", "Redaction", "redact-symbolic" },
+    };
+    for (kinds) |k| if (std.mem.eql(u8, k[0], name)) return .{ k[1], k[2] };
+    return .{ "Annotation", "bookmark-new-symbolic" };
+}
+
+/// A row for annotation `a` of page `page_idx`, as Papers lists them: the page and who
+/// wrote it, then what it says, or the text it marks, beside a bar of its colour
 fn annotRow(doc: *Document, page_idx: usize, a: PageAnnot) *c.GtkWidget {
-    const row_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 8));
-    c.gtk_widget_set_margin_start(cast(*c.GtkWidget, row_box), 8);
-    c.gtk_widget_set_margin_end(cast(*c.GtkWidget, row_box), 8);
-    c.gtk_widget_set_margin_top(cast(*c.GtkWidget, row_box), 6);
-    c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, row_box), 6);
+    const row = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 4);
+    c.gtk_widget_set_margin_start(row, 8);
+    c.gtk_widget_set_margin_end(row, 8);
+    c.gtk_widget_set_margin_top(row, 6);
+    c.gtk_widget_set_margin_bottom(row, 6);
 
-    const icon_name: [*:0]const u8 = switch (a.annot_type) {
-        .highlight => "marker-symbolic",
-        .free_text => "insert-text-symbolic",
-        .ink => "document-edit-symbolic",
-        else => "bookmark-new-symbolic",
-    };
-    const kind_str: [*:0]const u8 = switch (a.annot_type) {
-        .highlight => "Highlight",
-        .free_text => "Text",
-        .ink => "Drawing",
-        else => "Annotation",
-    };
+    const name, const icon_name = annotKind(a.subtypeName());
 
-    const icon_w: *c.GtkWidget = c.gtk_image_new_from_icon_name(icon_name);
-    c.gtk_widget_add_css_class(icon_w, "dim-label");
-    c.gtk_widget_set_tooltip_text(icon_w, kind_str);
-    c.gtk_box_append(row_box, icon_w);
+    // Page N · · · author
+    const header = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6));
+    var pbuf: [80]u8 = undefined;
+    const page_txt = if (doc.pageLabel(page_idx)) |l|
+        std.fmt.bufPrintSentinel(&pbuf, "Page {s}", .{l}, 0) catch ""
+    else
+        std.fmt.bufPrintSentinel(&pbuf, "Page {d}", .{page_idx + 1}, 0) catch "";
+    const page_lbl = c.gtk_label_new(page_txt.ptr);
+    c.gtk_widget_add_css_class(page_lbl, "heading");
+    c.gtk_box_append(header, page_lbl);
+    const icon = c.gtk_image_new_from_icon_name(icon_name);
+    c.gtk_widget_add_css_class(icon, "dim-label");
+    c.gtk_widget_set_tooltip_text(icon, name);
+    c.gtk_box_append(header, icon);
+    const author_lbl = c.gtk_label_new(if (a.author) |s| s.ptr else "");
+    c.gtk_widget_add_css_class(author_lbl, "dim-label");
+    c.gtk_widget_add_css_class(author_lbl, "caption");
+    c.gtk_label_set_xalign(cast(*c.GtkLabel, author_lbl), 1.0);
+    c.gtk_label_set_ellipsize(cast(*c.GtkLabel, author_lbl), c.PANGO_ELLIPSIZE_END);
+    c.gtk_widget_set_hexpand(author_lbl, 1);
+    c.gtk_box_append(header, author_lbl);
+    c.gtk_box_append(cast(*c.GtkBox, row), cast(*c.GtkWidget, header));
 
-    var preview_buf: [96]u8 = undefined;
-    var has_preview = false;
-    const primary_z: [:0]const u8 = blk: {
-        if (a.contents) |txt| {
-            const trimmed = std.mem.trim(u8, txt, " \t\r\n");
-            if (trimmed.len > 0) {
-                const max_len = @min(trimmed.len, preview_buf.len - 1);
-                for (0..max_len) |k| {
-                    preview_buf[k] = if (trimmed[k] == '\n' or trimmed[k] == '\r') ' ' else trimmed[k];
-                }
-                preview_buf[max_len] = 0;
-                has_preview = true;
-                break :blk preview_buf[0..max_len :0];
-            }
-        }
-        break :blk "";
-    };
-
-    const title_lbl: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(primary_z.ptr));
-    c.gtk_label_set_xalign(title_lbl, 0.0);
-    c.gtk_label_set_ellipsize(title_lbl, c.PANGO_ELLIPSIZE_END);
-    c.gtk_widget_set_hexpand(cast(*c.GtkWidget, title_lbl), 1);
-    if (!has_preview) {
-        c.gtk_widget_add_css_class(cast(*c.GtkWidget, title_lbl), "dim-label");
+    // ▌ What it says or marks, else what it is
+    const body = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 8));
+    if (a.has_color) {
+        const bar = c.gtk_drawing_area_new();
+        c.gtk_widget_set_size_request(bar, 4, -1);
+        c.gtk_drawing_area_set_draw_func(cast(*c.GtkDrawingArea, bar), &drawColorBar, @ptrFromInt(packColor(a.color)), null);
+        c.gtk_box_append(body, bar);
     }
-    c.gtk_box_append(row_box, cast(*c.GtkWidget, title_lbl));
+    const text = a.marked_text orelse a.contents;
+    var buf: [400]u8 = undefined;
+    const shown: [:0]const u8 = if (text) |t| oneLine(&buf, t) else "";
+    const text_lbl = c.gtk_label_new(if (shown.len > 0) shown.ptr else name);
+    if (shown.len == 0) c.gtk_widget_add_css_class(text_lbl, "dim-label");
+    const tl = cast(*c.GtkLabel, text_lbl);
+    c.gtk_label_set_xalign(tl, 0.0);
+    c.gtk_label_set_wrap(tl, 1);
+    c.gtk_label_set_wrap_mode(tl, c.PANGO_WRAP_WORD_CHAR);
+    c.gtk_label_set_lines(tl, 4);
+    c.gtk_label_set_ellipsize(tl, c.PANGO_ELLIPSIZE_END);
+    c.gtk_widget_set_hexpand(text_lbl, 1);
+    c.gtk_box_append(body, text_lbl);
+    c.gtk_box_append(cast(*c.GtkBox, row), cast(*c.GtkWidget, body));
+    return row;
+}
 
-    appendPageLabel(row_box, doc, page_idx);
-    return cast(*c.GtkWidget, row_box);
+/// `text` trimmed, its line breaks turned to spaces, cut to fit `buf` on a character
+fn oneLine(buf: []u8, text: []const u8) [:0]const u8 {
+    const trimmed = std.mem.trim(u8, text, " \t\r\n");
+    var len = @min(trimmed.len, buf.len - 1);
+    // Not in the middle of a UTF-8 character
+    while (len < trimmed.len and len > 0 and trimmed[len] & 0xC0 == 0x80) len -= 1;
+    for (trimmed[0..len], buf[0..len]) |ch, *out| out.* = if (ch == '\n' or ch == '\r') ' ' else ch;
+    buf[len] = 0;
+    return buf[0..len :0];
+}
+
+/// An RGB colour in a pointer's worth of bits, for a draw function's user data
+fn packColor(rgb: [3]f32) usize {
+    var v: usize = 0;
+    for (rgb) |ch| v = (v << 8) | @as(usize, @intFromFloat(@round(std.math.clamp(ch, 0.0, 1.0) * 255.0)));
+    return v | (1 << 24);
+}
+
+fn drawColorBar(_: ?*c.GtkDrawingArea, cr: ?*c.cairo_t, w: c_int, h: c_int, data: ?*anyopaque) callconv(.c) void {
+    const v = @intFromPtr(data);
+    const ch = struct {
+        fn at(packed_v: usize, shift: u5) f64 {
+            return @as(f64, @floatFromInt((packed_v >> shift) & 0xFF)) / 255.0;
+        }
+    };
+    c.cairo_set_source_rgb(cr, ch.at(v, 16), ch.at(v, 8), ch.at(v, 0));
+    c.cairo_rectangle(cr, 0, 0, @floatFromInt(w), @floatFromInt(h));
+    c.cairo_fill(cr);
 }
 
 const ListTab = struct {

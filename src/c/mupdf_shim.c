@@ -1224,6 +1224,27 @@ int tpz_doc_has_javascript(TpzContext *ctx, TpzDoc *doc) {
 
 /* ---- PDF Annotations, AcroForm Widgets & Saving ---- */
 
+/* Who new annotations are written by; empty for no one. Set from the GTK main thread. */
+static char annot_author[256];
+
+void tpz_set_annot_author(const char *author) {
+    snprintf(annot_author, sizeof(annot_author), "%s", author ? author : "");
+}
+
+/* A new annotation of `type` on `page`, signed with the author's name */
+static pdf_annot *create_annot(fz_context *fz, pdf_page *page, enum pdf_annot_type type) {
+    pdf_annot *annot = pdf_create_annot(fz, page, type);
+    if (annot_author[0]) {
+        fz_try(fz) {
+            pdf_set_annot_author(fz, annot, annot_author);
+        } fz_catch(fz) {
+            pdf_drop_annot(fz, annot);
+            fz_rethrow(fz);
+        }
+    }
+    return annot;
+}
+
 /* MuPDF keeps a page's form widgets apart from its other annotations */
 static pdf_annot *find_annot_by_obj_num(fz_context *fz, pdf_page *page, int obj_num) {
     for (pdf_annot *a = pdf_first_annot(fz, page); a != NULL; a = pdf_next_annot(fz, a)) {
@@ -1277,6 +1298,12 @@ static void annot_info(fz_context *fz, pdf_annot *a, enum pdf_annot_type type, T
     float col[4] = { 0, 0, 0, 0 };
     pdf_annot_color(fz, a, &ncomp, col);
     copy_pdf_color(ncomp, col, info->color);
+    info->has_color = ncomp > 0;
+    info->subtype = pdf_string_from_annot_type(fz, type);
+    if (type != PDF_ANNOT_WIDGET && pdf_annot_has_author(fz, a)) {
+        const char *author = pdf_annot_author(fz, a);
+        info->author = author && author[0] ? author : NULL;
+    }
 
     if (type == PDF_ANNOT_FREE_TEXT && pdf_annot_has_default_appearance(fz, a)) {
         const char *font = NULL;
@@ -1299,11 +1326,57 @@ static void annot_info(fz_context *fz, pdf_annot *a, enum pdf_annot_type type, T
     info->contents = text && text[0] ? text : NULL;
 }
 
+/* Whether annotations of `type` mark a run of the page's text */
+static int marks_text(enum pdf_annot_type type) {
+    return type == PDF_ANNOT_HIGHLIGHT || type == PDF_ANNOT_UNDERLINE ||
+        type == PDF_ANNOT_STRIKE_OUT || type == PDF_ANNOT_SQUIGGLY;
+}
+
+/* The page text under text markup `a`, its lines joined by spaces, or NULL; the
+ * caller frees it */
+static char *marked_text(fz_context *fz, fz_stext_page *stext, pdf_annot *a) {
+    int n = pdf_annot_quad_point_count(fz, a);
+    if (n <= 0) return NULL;
+    fz_buffer *buf = fz_new_buffer(fz, 64);
+    char *line = NULL;
+    char *out = NULL;
+    fz_var(line);
+    fz_try(fz) {
+        for (int i = 0; i < n; i++) {
+            fz_quad q = pdf_annot_quad_point(fz, a, i);
+            line = fz_copy_rectangle(fz, stext, fz_rect_from_quad(q), 0);
+            for (char *p = line; *p; p++) if (*p == '\n' || *p == '\r' || *p == '\t') *p = ' ';
+            if (line[0]) {
+                if (fz_buffer_storage(fz, buf, NULL) > 0) fz_append_byte(fz, buf, ' ');
+                fz_append_string(fz, buf, line);
+            }
+            fz_free(fz, line);
+            line = NULL;
+        }
+        if (fz_buffer_storage(fz, buf, NULL) > 0) {
+            fz_terminate_buffer(fz, buf);
+            unsigned char *data;
+            fz_buffer_storage(fz, buf, &data);
+            out = fz_strdup(fz, (const char *)data);
+        }
+    } fz_always(fz) {
+        fz_free(fz, line);
+        fz_drop_buffer(fz, buf);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+    return out;
+}
+
 static void do_page_annots(fz_context *fz, TpzDoc *doc, void *args) {
     PageArgs *a = args;
     pdf_document *pdf = pdf_specifics(fz, doc->doc);
     if (!pdf) return;
     pdf_page *page = pdf_load_page(fz, pdf, a->page);
+    fz_stext_page *stext = NULL;
+    char *marked = NULL;
+    fz_var(stext);
+    fz_var(marked);
     fz_try(fz) {
         for (pdf_annot *annot = pdf_first_annot(fz, page); annot != NULL; annot = pdf_next_annot(fz, annot)) {
             enum pdf_annot_type type = pdf_annot_type(fz, annot);
@@ -1311,7 +1384,15 @@ static void do_page_annots(fz_context *fz, TpzDoc *doc, void *args) {
             if (pdf_to_num(fz, pdf_annot_obj(fz, annot)) <= 0) continue;
             TpzAnnotInfo info;
             annot_info(fz, annot, type, &info);
+            if (marks_text(type)) {
+                /* The page's text, read once for all its markup */
+                if (!stext) stext = fz_new_stext_page_from_page(fz, (fz_page *)page, NULL);
+                marked = marked_text(fz, stext, annot);
+                info.marked_text = marked;
+            }
             emit(fz, &a->out, &info);
+            fz_free(fz, marked);
+            marked = NULL;
         }
         /* Form widgets are kept apart from the other annotations */
         for (pdf_annot *w = pdf_first_widget(fz, page); w != NULL; w = pdf_next_widget(fz, w)) {
@@ -1321,6 +1402,8 @@ static void do_page_annots(fz_context *fz, TpzDoc *doc, void *args) {
             emit(fz, &a->out, &info);
         }
     } fz_always(fz) {
+        fz_free(fz, marked);
+        fz_drop_stext_page(fz, stext);
         pdf_drop_page(fz, page);
     } fz_catch(fz) {
         fz_rethrow(fz);
@@ -1422,7 +1505,7 @@ static void op_add_markup(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf
     fz_var(annot);
     fz_try(fz) {
         for (int i = 0; i < op->count; i++) quads[i] = fz_quad_from_rect(rect_from_c(op->rects[i]));
-        annot = pdf_create_annot(fz, page, op->type);
+        annot = create_annot(fz, page, op->type);
         pdf_set_annot_quad_points(fz, annot, op->count, quads);
         if (op->rgb) {
             pdf_set_annot_color(fz, annot, 3, op->rgb);
@@ -1539,7 +1622,7 @@ static void op_add_freetext(fz_context *fz, pdf_document *pdf, pdf_page *page, p
     pdf_annot *annot = NULL;
     fz_var(annot);
     fz_try(fz) {
-        annot = pdf_create_annot(fz, page, PDF_ANNOT_FREE_TEXT);
+        annot = create_annot(fz, page, PDF_ANNOT_FREE_TEXT);
         pdf_set_annot_intent(fz, annot, PDF_ANNOT_IT_FREETEXT_TYPEWRITER);
         pdf_set_annot_rect(fz, annot, rect_from_c(op->rect));
         pdf_set_annot_border_width(fz, annot, 0.0f);
@@ -1681,7 +1764,7 @@ static void op_add_ink(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_an
     pdf_annot *annot = NULL;
     fz_var(annot);
     fz_try(fz) {
-        annot = pdf_create_annot(fz, page, PDF_ANNOT_INK);
+        annot = create_annot(fz, page, PDF_ANNOT_INK);
         pdf_set_annot_ink_list(fz, annot, op->stroke_num, op->stroke_counts, op->pts);
         pdf_set_annot_border_width(fz, annot, op->stroke_width > 0.2f ? op->stroke_width : 2.0f);
         pdf_set_annot_color(fz, annot, 3, op->rgb);
