@@ -135,11 +135,7 @@ pub fn stepPage(self: *Search, doc: *Document) ?usize {
     const found = self.page_scratch.items;
     if (found.len == 0) return null;
 
-    const pos = std.sort.partitionPoint(SearchMatch, self.matches.items, page, struct {
-        fn before(p: usize, m: SearchMatch) bool {
-            return m.page_index < p;
-        }
-    }.before);
+    const pos = self.firstOnOrAfter(page);
     self.matches.insertSlice(self.allocator, pos, found) catch {
         self.freeContexts(found);
         return null;
@@ -148,6 +144,15 @@ pub fn stepPage(self: *Search, doc: *Document) ?usize {
         if (pos <= cur.*) cur.* += found.len;
     }
     return pos;
+}
+
+/// The index in `matches` of the first match on page `page_index` or after it
+pub fn firstOnOrAfter(self: *const Search, page_index: usize) usize {
+    return std.sort.partitionPoint(SearchMatch, self.matches.items, page_index, struct {
+        fn before(page: usize, m: SearchMatch) bool {
+            return m.page_index < page;
+        }
+    }.before);
 }
 
 /// Write a minimal PDF with one Helvetica text line per page (test fixture).

@@ -5,7 +5,6 @@ const c = @import("c");
 
 const Document = @import("Document.zig");
 const PageLink = Document.PageLink;
-const SearchMatch = Document.SearchMatch;
 const SelectionRect = Document.SelectionRect;
 const RenderedPixmap = Document.RenderedPixmap;
 const Layout = @import("Layout.zig");
@@ -17,10 +16,10 @@ const CacheKey = @import("cache.zig").CacheKey;
 const CompletedRender = Renderer.CompletedRender;
 const JumpHistory = @import("Window/JumpHistory.zig");
 const Sidebar = @import("Sidebar.zig");
-const Search = @import("Search.zig");
 const AnnotEditor = @import("AnnotEditor.zig");
 const Session = @import("Window/Session.zig");
 const ImageActions = @import("Window/ImageActions.zig");
+const Find = @import("Window/Find.zig");
 const TextSelection = @import("Window/TextSelection.zig");
 const keymap = @import("keymap.zig");
 const ui = @import("ui.zig");
@@ -41,8 +40,6 @@ const DEFAULT_CACHE_BYTES: usize = 256 * 1024 * 1024;
 const PREFETCH_PAGES: usize = 2;
 const SCROLL_STEP_PX: f64 = 72.0;
 const ZOOM_STEP_FACTOR: f64 = 1.15;
-/// Main-thread time spent searching per idle callback before yielding to the UI
-const SEARCH_SLICE_US: i64 = 8_000;
 
 const Window = @This();
 
@@ -75,12 +72,6 @@ zoom_button: *c.GtkButton,
 floating: *c.GtkWidget,
 floating_shown: bool = true,
 floating_hide_timer: c.guint = 0,
-/// The sidebar's search entry
-search_entry: *c.GtkSearchEntry,
-/// Searching: the sidebar shows the entry and matches, the page highlights them
-in_search: bool = false,
-/// Whether the sidebar was open when searching began, to close it again after
-sidebar_shown_before_search: bool = false,
 annot_bar: *AnnotEditor.Bar,
 /// The document menu, which has the text size and typeface for books
 doc_menu_btn: *c.GtkWidget,
@@ -97,8 +88,7 @@ images: ImageActions = .{},
 layout: Layout,
 cache: ui.TextureCache,
 history: JumpHistory,
-search: Search,
-search_idle: c.guint = 0,
+find: Find,
 /// Pending zoom label update, see `updateZoomLabel`
 zoom_label_idle: c.guint = 0,
 /// Where the primary-button drag began (widget px)
@@ -195,7 +185,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     const main_menu_btn = menus.primaryMenuButton(win, Window, self, executeAction);
     c.adw_header_bar_pack_end(sidebar.header, main_menu_btn);
-    const search_entry = sidebar.search_entry;
 
     // Narrow windows drop the controls the menu and keys also offer, so everything fits
     // down to Adwaita's 360px minimum
@@ -285,7 +274,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .main_menu_btn = cast(*c.GtkMenuButton, main_menu_btn),
         .zoom_button = zoom_button,
         .floating = cast(*c.GtkWidget, floating),
-        .search_entry = search_entry,
         .annot_bar = annot_bar,
         .doc_menu_btn = doc_menu_btn,
         .sidebar = sidebar,
@@ -293,11 +281,9 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .layout = Layout.init(allocator),
         .cache = ui.TextureCache.init(allocator, DEFAULT_CACHE_BYTES),
         .history = JumpHistory.init(allocator),
-        .search = Search.init(allocator),
+        .find = Find.init(allocator),
     };
-    sidebar.search = &self.search;
-    sidebar.on_search_result = &onSearchResultChosen;
-    sidebar.on_search_options = &onSearchOptionsChanged;
+    self.find.connect();
     self.syncLayoutToggles();
     self.layout.fit_width_padding = 0;
 
@@ -312,10 +298,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         connect(bp, "unapply", &onNarrowUnapply, self);
     }
     connect(annot_bar.toggle, "toggled", &onAnnotToggleChanged, self);
-    connect(sidebar.search_toggle, "toggled", &onSearchToggled, self);
-    connect(search_entry, "search-changed", &onSearchChanged, self);
-    connect(search_entry, "activate", actionSignal(.search_next), self);
-    connect(search_entry, "stop-search", &onSearchStop, self);
     connect(page_entry, "activate", &onPageEntryActivate, self);
     connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
     // The split view shows its sidebar from the start, so setting it may change nothing
@@ -473,7 +455,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
         self.annot_bar.setUndoRedo(false, false);
     }
     self.selection.clear(self.allocator);
-    self.clearSearch(update_ui);
+    self.find.clear(update_ui);
     self.sidebar.clear(update_ui);
     self.history.clear();
     if (self.hover != .none) {
@@ -551,7 +533,7 @@ pub fn updateWindowTitle(self: *Window) void {
 }
 
 /// Show or hide the header bar, the annotation tools and the floating buttons
-fn setChromeVisible(self: *Window, visible: bool) void {
+pub fn setChromeVisible(self: *Window, visible: bool) void {
     self.chrome_visible = visible;
     c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, @intFromBool(visible));
     c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, @intFromBool(visible));
@@ -574,34 +556,6 @@ fn onNarrowApply(_: *c.AdwBreakpoint, userdata: ?*anyopaque) callconv(.c) void {
 
 fn onNarrowUnapply(_: *c.AdwBreakpoint, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Window, userdata orelse return).placeAnnotBar(false);
-}
-
-/// Search in the sidebar, opening it if need be, with the entry focused
-fn enterSearch(self: *Window) void {
-    self.setChromeVisible(true);
-    const shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;
-    if (!self.in_search) {
-        self.in_search = true;
-        self.sidebar_shown_before_search = shown;
-        self.sidebar.setSearchMode(true);
-    }
-    if (!shown) c.adw_overlay_split_view_set_show_sidebar(self.split_view, 1);
-    _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.search_entry));
-    c.gtk_editable_select_region(cast(*c.GtkEditable, self.search_entry), 0, -1);
-}
-
-/// Stop searching: the sidebar goes back to its views, or closes if it opened for search
-fn leaveSearch(self: *Window, focus_canvas: bool) void {
-    if (!self.in_search) return;
-    self.in_search = false;
-    self.sidebar.setSearchMode(false);
-    c.gtk_editable_set_text(cast(*c.GtkEditable, self.search_entry), "");
-    self.clearSearch(true);
-    if (!self.sidebar_shown_before_search) c.adw_overlay_split_view_set_show_sidebar(self.split_view, 0);
-    Canvas.queueDraw(self.canvas);
-    if (focus_canvas) {
-        _ = c.gtk_widget_grab_focus(self.canvas);
-    }
 }
 
 /// Retitle the zoom button once the current layout pass is over: fitted zoom changes
@@ -848,22 +802,6 @@ fn linkAt(self: *Window, hit: Layout.HitResult) ?PageLink {
     return null;
 }
 
-fn stopSearchScan(self: *Window) void {
-    if (self.search_idle != 0) {
-        _ = c.g_source_remove(self.search_idle);
-        self.search_idle = 0;
-    }
-}
-
-fn clearSearch(self: *Window, update_ui: bool) void {
-    self.stopSearchScan();
-    self.search.clear();
-    if (update_ui) {
-        self.sidebar.searchCleared();
-        self.sidebar.setSearchStatus("");
-    }
-}
-
 /// Queue renders for everything visible in the page view and sidebar, and redraw.
 fn scheduleAllRenders(self: *Window) void {
     self.scheduleVisibleRenders();
@@ -899,7 +837,7 @@ fn applyBand(self: *Window) void {
 
 /// Scroll to (x, y), to go somewhere: when not continuous, the row of `page` is shown,
 /// or else the row there
-fn scrollToView(self: *Window, x: f64, y: f64, page: ?usize) void {
+pub fn scrollToView(self: *Window, x: f64, y: f64, page: ?usize) void {
     if (!self.layout.continuous) self.shown_row = page orelse self.layout.pageAtY(y);
     self.applyBand();
     Canvas.setScroll(self.canvas, x, y);
@@ -1014,7 +952,7 @@ fn pagesChanged(self: *Window) void {
     self.context_annot = null;
     self.images.clear();
     self.selection.clear(self.allocator);
-    self.clearSearch(true);
+    self.find.clear(true);
     self.history.clear();
     self.chapter = null;
 
@@ -1049,7 +987,7 @@ fn enterOrganize(self: *Window, page: usize) void {
     self.annots.finishPending();
     c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 0);
-    if (self.in_search) self.leaveSearch(false);
+    if (self.find.active) self.find.leave(false);
     menus.setToggle(self.window, "organize-pages", true, true);
     c.gtk_stack_set_visible_child_name(self.stack, "organize");
     self.page_grid.open(page);
@@ -1113,110 +1051,9 @@ fn copySelectionToClipboard(self: *Window) void {
     self.showToast("Copied to clipboard");
 }
 
-fn updateSearchLabel(self: *Window) void {
-    const n = self.search.matches.items.len;
-    const running = self.search.isRunning();
-    if (n == 0) {
-        const q = std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry)));
-        const txt: [*:0]const u8 = if (q.len == 0) "" else if (running) "Searching…" else "No matches";
-        self.sidebar.setSearchStatus(txt);
-        return;
-    }
-    var buf: [32]u8 = undefined;
-    const idx = (self.search.current orelse 0) + 1;
-    const more = if (running) "+" else "";
-    const txt = std.mem.printSentinel(&buf, "{d} of {d}{s}", .{ idx, n, more }, 0) catch "";
-    self.sidebar.setSearchStatus(txt.ptr);
-}
-
-/// Start a search for `query_z`. Pages are scanned in idle-time slices from the
-/// current page onward; the first match found is selected.
-fn performSearch(self: *Window, query_z: [:0]const u8) void {
-    self.stopSearchScan();
-    const doc = self.doc orelse return self.clearSearch(true);
-    if (query_z.len == 0) {
-        self.clearSearch(true);
-        Canvas.queueDraw(self.canvas);
-        return;
-    }
-
-    const options = self.sidebar.searchOptions();
-    self.search.start(doc.pageCount(), query_z, self.currentPage(), options) catch return self.clearSearch(true);
-    self.sidebar.searchCleared();
-    // A regexp being typed, like "a(", doesn't compile yet
-    if (!doc.searchNeedleValid(self.search.needleText(), options)) {
-        self.clearSearch(true);
-        self.sidebar.setSearchStatus("Invalid pattern");
-        Canvas.queueDraw(self.canvas);
-        return;
-    }
-    self.updateSearchLabel();
-    Canvas.queueDraw(self.canvas);
-    self.search_idle = c.g_idle_add(&onSearchIdle, self);
-}
-
-fn onSearchIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
-    const self: *Window = cast(*Window, userdata orelse return 0);
-    const doc = self.doc orelse {
-        self.search_idle = 0;
-        return 0;
-    };
-
-    const deadline = c.g_get_monotonic_time() + SEARCH_SLICE_US;
-    var found = false;
-    while (self.search.isRunning()) {
-        const before = self.search.matches.items.len;
-        if (self.search.stepPage(doc)) |idx| {
-            found = true;
-            self.sidebar.searchInserted(idx, self.search.matches.items.len - before);
-            if (self.search.current == null) self.selectSearchMatch(idx);
-        }
-        if (c.g_get_monotonic_time() >= deadline) break;
-    }
-
-    const running = self.search.isRunning();
-    if (!running) self.search_idle = 0;
-    self.updateSearchLabel();
-    if (found) Canvas.queueDraw(self.canvas);
-    return @intFromBool(running);
-}
-
 /// `v` (CSS px) moved to the nearest device-pixel boundary at `scale`
 fn snapToPixel(v: f32, scale: f32) f32 {
     return @round(v * scale) / scale;
-}
-
-fn firstMatchOnOrAfter(matches: []const SearchMatch, page_index: usize) usize {
-    return std.sort.partitionPoint(SearchMatch, matches, page_index, struct {
-        fn before(page: usize, m: SearchMatch) bool {
-            return m.page_index < page;
-        }
-    }.before);
-}
-
-fn selectSearchMatch(self: *Window, idx: usize) void {
-    const matches = self.search.matches.items;
-    if (matches.len == 0) return;
-    const target_idx = idx % matches.len;
-    self.search.current = target_idx;
-    const m = matches[target_idx];
-    // Center the match vertically in the viewport
-    const y_top = self.layout.viewYScrollY(m.page_index, self.layout.pageRectToView(m.page_index, m.rect).y);
-    const scroll_y = @max(0.0, y_top - self.layout.viewport_height * 0.35);
-    const scroll = self.scrollPos();
-    self.history.push(.{ .x = scroll.x, .y = scroll.y });
-    self.scrollToView(scroll.x, scroll_y, m.page_index);
-    self.sidebar.selectSearchResult(target_idx);
-    self.updateSearchLabel();
-    Canvas.queueDraw(self.canvas);
-}
-
-fn stepSearchMatch(self: *Window, delta: isize) void {
-    if (self.search.matches.items.len == 0) return;
-    const n: isize = @intCast(self.search.matches.items.len);
-    const cur: isize = @intCast(self.search.current orelse 0);
-    const next: usize = @intCast(@mod(cur + delta, n));
-    self.selectSearchMatch(next);
 }
 
 fn executeAction(self: *Window, action: keymap.Action) void {
@@ -1253,10 +1090,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .page_down => self.scrollVertically(vh * 0.92),
         .page_up => self.scrollVertically(-vh * 0.92),
         .next_page => {
-            if (self.search.matches.items.len > 0) {
-                self.stepSearchMatch(1);
-                return;
-            }
+            if (self.find.hasMatches()) return self.find.step(1);
             // The next row: in dual mode, the page beside this one is already shown
             const next = self.layout.rowEnd(self.layout.rowStart(self.currentPage()));
             if (next < self.layout.pageCount()) self.jumpToPage(next);
@@ -1287,9 +1121,9 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         },
         .undo => self.annots.undo(),
         .redo => self.annots.redo(),
-        .open_search => self.enterSearch(),
-        .search_next => self.stepSearchMatch(1),
-        .search_prev => self.stepSearchMatch(-1),
+        .open_search => self.find.enter(),
+        .search_next => self.find.step(1),
+        .search_prev => self.find.step(-1),
         // The selected text, else the selected annotation
         .copy_selection => if (!self.selection.isEmpty()) {
             self.copySelectionToClipboard();
@@ -1419,8 +1253,8 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
     const s_key = self.layout.scaleKey(self.surface_scale);
     const vis = self.layout.visibleRange(sy, @floatFromInt(height), 0);
 
-    const matches = self.search.matches.items;
-    var match_cursor = firstMatchOnOrAfter(matches, vis.start);
+    const matches = self.find.search.matches.items;
+    var match_cursor = self.find.search.firstOnOrAfter(vis.start);
 
     var p = vis.start;
     while (p < vis.end) : (p += 1) {
@@ -1474,7 +1308,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
 
         while (match_cursor < matches.len and matches[match_cursor].page_index == p) : (match_cursor += 1) {
             const hr = self.layout.pageRectToScreen(p, rx, ry, matches[match_cursor].rect, 2.0);
-            if (self.search.current == match_cursor) {
+            if (self.find.search.current == match_cursor) {
                 draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ 1.0, 0.48, 0.0, 0.55 });
             } else {
                 draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ 1.0, 0.85, 0.0, 0.35 });
@@ -1740,34 +1574,6 @@ fn onAnnotBarEvent(userdata: ?*anyopaque, event: AnnotEditor.Bar.Event) void {
     }
 }
 
-fn onSearchToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *Window = cast(*Window, userdata orelse return);
-    const active = c.gtk_toggle_button_get_active(btn) != 0;
-    if (active == self.in_search) return;
-    if (active) self.enterSearch() else self.leaveSearch(true);
-}
-
-fn onSearchResultChosen(userdata: ?*anyopaque, index: usize) void {
-    const self: *Window = cast(*Window, userdata orelse return);
-    self.selectSearchMatch(index);
-}
-
-fn onSearchChanged(entry: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *Window = cast(*Window, userdata orelse return);
-    const txt_ptr = c.gtk_editable_get_text(cast(*c.GtkEditable, entry));
-    self.performSearch(std.mem.span(txt_ptr));
-}
-
-fn onSearchOptionsChanged(userdata: ?*anyopaque) void {
-    const self: *Window = cast(*Window, userdata orelse return);
-    self.performSearch(std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry))));
-}
-
-fn onSearchStop(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *Window = cast(*Window, userdata orelse return);
-    self.leaveSearch(true);
-}
-
 fn onPageEntryActivate(entry: *c.GtkEntry, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     const txt = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, entry))), " \t");
@@ -1815,13 +1621,13 @@ fn onKeyPressed(
                 return 1;
             }
             if ((state & keymap.Mod.CONTROL) == 0) return 0;
-        } else if (c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.search_entry)) != 0) {
+        } else if (c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.sidebar.search_entry)) != 0) {
             if (keyval == keymap.Key.Escape) {
-                self.leaveSearch(true);
+                self.find.leave(true);
                 return 1;
             }
             if (keyval == keymap.Key.Return and (state & keymap.Mod.SHIFT) != 0) {
-                self.stepSearchMatch(-1);
+                self.find.step(-1);
                 return 1;
             }
             if ((state & keymap.Mod.CONTROL) == 0) return 0;
@@ -1845,8 +1651,8 @@ fn onKeyPressed(
             Canvas.queueDraw(self.canvas);
             return 1;
         }
-        if (self.in_search) {
-            self.leaveSearch(false);
+        if (self.find.active) {
+            self.find.leave(false);
             return 1;
         }
         if (self.annots.tool != .select) {
@@ -2177,7 +1983,7 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.sidebar.deinit();
     self.page_grid.deinit();
     self.history.deinit();
-    self.search.deinit();
+    self.find.deinit();
     self.completed_scratch.deinit(self.allocator);
     self.cache.deinit();
     self.layout.deinit();
