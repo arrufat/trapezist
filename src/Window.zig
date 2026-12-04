@@ -865,6 +865,12 @@ pub fn showPage(self: *Window, page_index: usize) void {
     self.jumpToLocation(page_index, 0.0, false);
 }
 
+/// Show the line at `y_pt` of page `page_index` at the top, without a stop in the jump
+/// history
+pub fn showPageAt(self: *Window, page_index: usize, y_pt: f32) void {
+    self.jumpToLocation(page_index, y_pt, false);
+}
+
 fn jumpToPage(self: *Window, page_index: usize) void {
     self.jumpToLocation(page_index, 0.0, true);
 }

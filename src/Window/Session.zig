@@ -123,19 +123,32 @@ fn onChangedOnDisk(userdata: ?*anyopaque) void {
     self.window().showToast("Reloaded document");
 }
 
-/// Reopen a book (EPUB, MOBI, FB2…) at the text size and typeface in the settings, on
-/// the page as far into it as the reader was: its pages are all laid out anew
+/// Reopen a book (EPUB, MOBI, FB2…) at the text size and typeface in the settings, with
+/// the words the reader was at back at the top of the view: its pages are all laid out
+/// anew, so the page number alone would land elsewhere
 pub fn reflow(self: *Session) void {
     const w = self.window();
     const doc = w.doc orelse return;
     if (!doc.isReflowable()) return;
     const old_count = w.layout.pageCount();
     if (old_count == 0) return;
-    const old_page = w.layout.currentPage(Canvas.getScroll(w.canvas).y, w.layout.viewport_height);
+
+    // The reading position: the top of the view, or the top of the page shown
+    const top = w.hitTestViewport(w.layout.viewport_width * 0.5, 1.0);
+    const old_page = if (top) |h| h.page_index else w.currentPage();
+    const from_y: f32 = if (top) |h| h.y_pt else 0.0;
+    const needle = doc.wordsFrom(w.allocator, old_page, from_y);
+    defer if (needle) |n| w.allocator.free(n);
+
     self.reload();
+    const new_doc = w.doc orelse return;
     const new_count = w.layout.pageCount();
     if (new_count == 0) return;
-    w.showPage(@min(new_count - 1, old_page * new_count / old_count));
+    const guess = @min(new_count - 1, old_page * new_count / old_count);
+    if (needle) |n| if (new_doc.findNear(w.allocator, n, guess)) |m| {
+        return w.showPageAt(m.page_index, m.rect.y0);
+    };
+    w.showPage(guess);
 }
 
 pub fn setDirty(self: *Session, dirty: bool) void {

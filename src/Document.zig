@@ -713,6 +713,19 @@ pub fn searchPage(
     const cached = self.cachedStext(page_index);
     const stext = cached orelse self.newStext(page_index, false) orelse return error.SearchFailed;
     defer if (cached == null) mc.tpz_stext_drop(self.root_ctx, stext);
+    return self.searchStext(allocator, stext, page_index, needle_z, options, out);
+}
+
+/// Search the text `stext` of `page_index`, as `searchPage` does
+fn searchStext(
+    self: *Document,
+    allocator: Allocator,
+    stext: *mc.TpzStext,
+    page_index: usize,
+    needle_z: [:0]const u8,
+    options: SearchOptions,
+    out: *std.ArrayList(SearchMatch),
+) !void {
     const first = out.items.len;
     var gather: Gather(mc.TpzSearchHit, SearchMatch, searchMatch) = .{ .allocator = allocator, .list = out };
     const rc = mc.tpz_stext_search(self.root_ctx, stext, needle_z.ptr, options.flags(), @TypeOf(gather).emit, &gather);
@@ -839,6 +852,80 @@ pub fn copySelection(
     var one: GatherOne(u8, [:0]u8, selectionText) = .{ .allocator = allocator };
     if (mc.tpz_stext_copy(self.root_ctx, stext, ax, ay, bx, by, @TypeOf(one).emit, &one) != 0) return error.OutOfMemory;
     return one.item;
+}
+
+/// How many words `wordsFrom` takes: enough to be found once in a book, few enough to
+/// stay on one line
+const PLACE_WORDS = 6;
+
+/// The first words on `page_index` from `y_pt` down, joined by single spaces, from a
+/// line long enough to tell them apart from the rest of the document: what to look for
+/// to find the place again once the document is laid out anew. Null if there is none.
+pub fn wordsFrom(self: *Document, allocator: Allocator, page_index: usize, y_pt: f32) ?[:0]u8 {
+    if (page_index >= self.pageCount()) return null;
+    const size = self.page_sizes[page_index];
+    const text = (self.copySelection(allocator, page_index, 0.0, y_pt, size.width, size.height) catch null) orelse return null;
+    defer allocator.free(text);
+
+    var lines = std.mem.tokenizeAny(u8, text, "\r\n");
+    while (lines.next()) |line| {
+        var words: [PLACE_WORDS][]const u8 = undefined;
+        var n: usize = 0;
+        var it = std.mem.tokenizeAny(u8, line, " \t");
+        while (it.next()) |word| {
+            if (n == words.len) break;
+            words[n] = word;
+            n += 1;
+        }
+        // A word broken over the end of the line may be whole in another layout
+        if (n > 0 and std.mem.endsWith(u8, words[n - 1], "-")) n -= 1;
+        if (n < 3) continue;
+        return std.mem.joinZ(allocator, " ", words[0..n]) catch null;
+    }
+    return null;
+}
+
+/// How far from the page it is expected `findNear` looks for a place: pages, or a
+/// fraction of the document, the more
+const PLACE_RADIUS = .{ .pages = 20, .divisor = 16 };
+
+/// Where `words` (as `wordsFrom` gives them) are on the page closest to `near` that has
+/// them, within `PLACE_RADIUS` of it. A new layout may break the line within
+/// them, which a search doesn't match across, so the words before the break are looked
+/// for too: the most of them, down to two. The match has no context.
+pub fn findNear(self: *Document, allocator: Allocator, words: [:0]const u8, near: usize) ?SearchMatch {
+    var found: std.ArrayList(SearchMatch) = .empty;
+    defer {
+        for (found.items) |m| if (m.context) |ctx| allocator.free(ctx);
+        found.deinit(allocator);
+    }
+    const buf = allocator.allocSentinel(u8, words.len, 0) catch return null;
+    defer allocator.free(buf);
+    const radius = @max(PLACE_RADIUS.pages, self.pageCount() / PLACE_RADIUS.divisor);
+    for (0..radius + 1) |d| {
+        // `near`, then the pages after and before it in turn
+        for ([_]?usize{ near + d, if (d > 0 and d <= near) near - d else null }) |maybe| {
+            const page = maybe orelse continue;
+            if (page >= self.pageCount()) continue;
+            const cached = self.cachedStext(page);
+            const stext = cached orelse self.newStext(page, false) orelse continue;
+            defer if (cached == null) mc.tpz_stext_drop(self.root_ctx, stext);
+            var len = words.len;
+            while (true) {
+                @memcpy(buf[0..len], words[0..len]);
+                buf[len] = 0;
+                self.searchStext(allocator, stext, page, buf[0..len :0], .{}, &found) catch {};
+                if (found.items.len > 0) {
+                    var first = found.items[0];
+                    first.context = null; // freed with the rest
+                    return first;
+                }
+                len = std.mem.lastIndexOfScalar(u8, words[0..len], ' ') orelse break;
+                if (std.mem.indexOfScalar(u8, words[0..len], ' ') == null) break;
+            }
+        }
+    }
+    return null;
 }
 
 /// A line of text on a page, as its first character styles it
@@ -2774,4 +2861,49 @@ test "pages are extracted to a new PDF, leaving the document as it was" {
     defer out.deinit();
     try expectWidths(out, &.{ 400, 300 });
     try std.testing.expect(out.textAt(1, 80, 85));
+}
+
+test "a place in a book is found again once its text is laid out larger, even over a page break" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    // Numbered sentences, so every line reads differently
+    var html: std.ArrayList(u8) = .empty;
+    defer html.deinit(allocator);
+    try html.appendSlice(allocator, "<html><body>");
+    for (0..400) |i| try html.print(allocator, "<p>Paragraph {d} tells of the river number {d} and the town of {d} beside it.</p>", .{ i, i * 7, i * 13 });
+    try html.appendSlice(allocator, "</body></html>");
+    try tmp.dir.writeFile(io, .{ .sub_path = "book.html", .data = html.items });
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(io, &path_buf);
+    const path = try std.fmt.allocPrintSentinel(allocator, "{s}/book.html", .{path_buf[0..dir_len]}, 0);
+    defer allocator.free(path);
+
+    var err_buf: [256]u8 = undefined;
+    const small = try openWithLayout(allocator, io, path, null, .{ .em = 10 }, &err_buf);
+    defer small.deinit();
+    try std.testing.expect(small.isReflowable());
+    const page = small.pageCount() / 2;
+    const words = small.wordsFrom(allocator, page, small.page_sizes[page].height / 2) orelse return error.NoWords;
+    defer allocator.free(words);
+    const two = words[0..std.mem.indexOfScalarPos(u8, words, std.mem.indexOfScalar(u8, words, ' ').? + 1, ' ').?];
+
+    // At 16pt the words are found whole; at 48pt a page breaks within them, and the
+    // first ones are found at the end of the page
+    for ([_]f32{ 16, 48 }) |em| {
+        const large = try openWithLayout(allocator, io, path, null, .{ .em = em }, &err_buf);
+        defer large.deinit();
+        try std.testing.expect(large.pageCount() > small.pageCount());
+        const guess = page * large.pageCount() / small.pageCount();
+        const m = large.findNear(allocator, words, guess) orelse return error.NotFound;
+        // The rest of the page from the match, its lines joined
+        const size = large.page_sizes[m.page_index];
+        const rest = (try large.copySelection(allocator, m.page_index, 0.0, m.rect.y0, size.width, size.height)) orelse return error.NoText;
+        defer allocator.free(rest);
+        std.mem.replaceScalar(u8, rest, '\n', ' ');
+        try std.testing.expect(std.mem.startsWith(u8, rest, two));
+        try std.testing.expectEqual(em == 16, std.mem.indexOf(u8, rest, words) != null);
+    }
 }
