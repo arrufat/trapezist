@@ -98,6 +98,8 @@ thumb_cache: ui.TextureCache,
 renderer: ?*Renderer = null,
 doc: ?*Document = null,
 annots_stale: bool = false,
+/// The outline list is out of date, and is listed again when its tab is next shown
+outline_stale: bool = false,
 surface_scale: f64 = 1.0,
 active_page: usize = 0,
 visible: bool = false,
@@ -324,6 +326,7 @@ pub fn clear(self: *Sidebar, update_ui: bool) void {
     self.renderer = null;
     self.doc = null;
     self.annots_stale = false;
+    self.outline_stale = false;
     self.thumb_cache.clear();
     self.thumb_layout.clear();
     self.outline_targets.clearRetainingCapacity();
@@ -370,9 +373,17 @@ pub fn pagesChanged(self: *Sidebar) void {
     self.thumb_cache.clear();
     self.thumb_layout.setPages(doc.page_sizes) catch {};
     Canvas.setVirtualSize(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
-    _ = self.showOutline(doc);
+    self.outline_stale = true;
+    self.rebuildOutlineIfShown();
     self.refreshAnnotations();
     self.refreshThumbsIfVisible();
+}
+
+fn rebuildOutlineIfShown(self: *Sidebar) void {
+    if (!self.outline_stale or !self.tabShown("outline")) return;
+    const doc = self.doc orelse return;
+    self.outline_stale = false;
+    _ = self.showOutline(doc);
 }
 
 /// List `doc`'s outline, or say it has none; true if it has one
@@ -404,6 +415,7 @@ pub fn setPageLayout(self: *Sidebar, dual: bool, odd_left: bool, rtl: bool) void
 pub fn setVisible(self: *Sidebar, visible: bool) void {
     self.visible = visible;
     self.refreshThumbsIfVisible();
+    self.rebuildOutlineIfShown();
     self.rebuildAnnotationsIfShown();
 }
 
@@ -489,14 +501,14 @@ pub fn refreshPageAnnotations(self: *Sidebar, page_index: usize) void {
     self.updateAnnotEmptyState();
 }
 
-fn annotationsShown(self: *const Sidebar) bool {
+fn tabShown(self: *const Sidebar, tab: []const u8) bool {
     if (!self.visible) return false;
     const name = c.gtk_stack_get_visible_child_name(self.stack) orelse return false;
-    return std.mem.eql(u8, std.mem.span(name), "annots");
+    return std.mem.eql(u8, std.mem.span(name), tab);
 }
 
 fn rebuildAnnotationsIfShown(self: *Sidebar) void {
-    if (!self.annots_stale or !self.annotationsShown()) return;
+    if (!self.annots_stale or !self.tabShown("annots")) return;
     const doc = self.doc orelse return;
     self.annots_stale = false;
 
@@ -818,6 +830,7 @@ fn writeEscaped(w: *std.Io.Writer, s: []const u8) void {
 
 fn onStackVisibleChildNotify(_: *c.GtkStack, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Sidebar = cast(*Sidebar, userdata orelse return);
+    self.rebuildOutlineIfShown();
     self.rebuildAnnotationsIfShown();
 }
 
