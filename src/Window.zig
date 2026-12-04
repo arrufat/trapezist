@@ -1056,6 +1056,7 @@ pub fn updateCanvasCursor(self: *Window) void {
         .corner => |i| if (i % 2 == 0) "nwse-resize" else "nesw-resize",
         .edge => |i| if (i % 2 == 0) "ns-resize" else "ew-resize",
         .rotate => "tpz-rotate",
+        .delete => "pointer",
     } else if (self.hover == .movable) "all-resize" else switch (self.annotator.tool) {
         .select => switch (self.hover) {
             .clickable => "pointer",

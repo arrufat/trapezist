@@ -59,8 +59,9 @@ const DRAG_THRESHOLD_PX = 4.0;
 const TransformKind = enum { move, resize, rotate };
 
 /// Where on the selection a press lands: one of its corners (clockwise on screen from the
-/// top-left), the middle of one of its sides (clockwise from the top), or the rotation knob
-pub const SelectionHandle = union(enum) { corner: u2, edge: u2, rotate };
+/// top-left), the middle of one of its sides (clockwise from the top), the rotation knob,
+/// or the button that deletes it
+pub const SelectionHandle = union(enum) { corner: u2, edge: u2, rotate, delete };
 
 /// Selection handles' size and reach on screen (px)
 const HANDLE_SIZE = 7.0;
@@ -69,6 +70,9 @@ const HANDLE_REACH = 7.0;
 const ROTATE_KNOB_GAP = 22.0;
 /// Room between an annotation and its selection outline (px)
 const SELECTION_PAD = 3.0;
+/// The delete button's radius (px): it sits on the outline's top-right corner, in place
+/// of that corner's handle, as in Papers
+const DELETE_RADIUS = 9.0;
 
 const ACCENT = [3]f32{ 0.21, 0.52, 0.89 };
 
@@ -1206,7 +1210,10 @@ pub fn preClick(self: *Annotator, button: c.guint, x: f64, y: f64) bool {
     if (self.field_editor.contains(x, y)) return true;
     self.finishField();
     if (button == 1) {
-        if (self.handleAt(x, y) != null) return true;
+        if (self.handleAt(x, y)) |h| {
+            if (h == .delete) if (self.selected) |ref| self.delete(ref);
+            return true;
+        }
         if (self.xform) |t| if (t.dragging() and t.kind != .move) return true;
     }
     if (button == 1 and self.tool == .freetext) {
@@ -1342,6 +1349,7 @@ pub fn dragBegin(self: *Annotator, x: f64, y: f64, hit: ?Layout.HitResult) bool 
     const w = self.window();
     // The selection's handles resize or turn it, whatever the tool
     if (self.handleAt(x, y)) |h| {
+        if (h == .delete) return true;
         const sel = self.selectedAnnot() orelse return true;
         self.beginTransform(sel, if (h == .rotate) .rotate else .resize, h == .edge, x, y);
         return true;
@@ -1452,6 +1460,9 @@ pub fn pointerMoved(self: *Annotator, x: f64, y: f64) enum { dragging, idle } {
     const dragging = if (self.xform) |t| t.dragging() else false;
     const handle = if (dragging) self.hover_handle else self.handleAt(x, y);
     if (!std.meta.eql(handle, self.hover_handle)) {
+        // The delete button turns red under the pointer
+        const del: ?SelectionHandle = .delete;
+        if (std.meta.eql(handle, del) or std.meta.eql(self.hover_handle, del)) Canvas.queueDraw(w.canvas);
         self.hover_handle = handle;
         w.updateCanvasCursor();
     }
@@ -1526,11 +1537,15 @@ pub fn drawSelection(self: *Annotator, snapshot: draw.Snapshot) void {
     const f = self.selectionFrame() orelse return;
     const r = f.outline;
     draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, draw.rgba3(ACCENT, 0.9));
+    // On top of the handles
+    defer self.drawDeleteButton(snapshot, r);
     if (!f.hit.annot.annot_type.can(.resize)) return;
     const half = HANDLE_SIZE / 2.0;
     // Drawings and pictures also stretch along one axis from the middle of a side
     const sides: usize = if (f.hit.annot.annot_type.can(.stretch)) 2 else 1;
     for (0..sides) |side| for (0..4) |i| {
+        // The top-right corner holds the delete button
+        if (side == 0 and i == 1) continue;
         const p = if (side == 0) cornerPoint(r, @intCast(i)) else edgePoint(r, @intCast(i));
         draw.rect(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, .{ 1.0, 1.0, 1.0, 1.0 });
         draw.border(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, 1.5, draw.rgba3(ACCENT, 1.0));
@@ -1540,6 +1555,34 @@ pub fn drawSelection(self: *Annotator, snapshot: draw.Snapshot) void {
         draw.rect(snapshot, k[0] - 0.75, r.y - ROTATE_KNOB_GAP + half, 1.5, ROTATE_KNOB_GAP - half, draw.rgba3(ACCENT, 0.9));
         draw.rect(snapshot, k[0] - half, k[1] - half, HANDLE_SIZE, HANDLE_SIZE, draw.rgba3(ACCENT, 1.0));
     }
+}
+
+/// A round button with a cross, as Papers has, that deletes the selection
+fn drawDeleteButton(self: *Annotator, snapshot: draw.Snapshot, outline: geometry.ViewRect) void {
+    const p = self.deleteButton(outline);
+    const d = 2 * DELETE_RADIUS;
+    const del: ?SelectionHandle = .delete;
+    const hovered = std.meta.eql(self.hover_handle, del);
+    // A white ring keeps it apart from a dark page
+    draw.roundedRect(snapshot, p[0] - DELETE_RADIUS - 1.5, p[1] - DELETE_RADIUS - 1.5, d + 3, d + 3, DELETE_RADIUS + 1.5, .{ 1, 1, 1, 1 });
+    const fill = if (hovered) draw.rgba3(.{ 0.88, 0.11, 0.14 }, 1.0) else draw.rgba3(ACCENT, 1.0);
+    draw.roundedRect(snapshot, p[0] - DELETE_RADIUS, p[1] - DELETE_RADIUS, d, d, DELETE_RADIUS, fill);
+    const arm = DELETE_RADIUS * 0.4;
+    draw.polyline(snapshot, &.{ p[0] - arm, p[1] - arm, p[0] + arm, p[1] + arm }, 1.75, .{ 1, 1, 1, 1 });
+    draw.polyline(snapshot, &.{ p[0] - arm, p[1] + arm, p[0] + arm, p[1] - arm }, 1.75, .{ 1, 1, 1, 1 });
+}
+
+/// The delete button's centre: the outline's top-right corner, kept within the view where
+/// the outline runs off it
+fn deleteButton(self: *Annotator, outline: geometry.ViewRect) [2]f32 {
+    const layout = &self.window().layout;
+    const margin = DELETE_RADIUS + 2.0;
+    const max_x = @max(margin, @as(f32, @floatCast(layout.viewport_width)) - margin);
+    const max_y = @max(margin, @as(f32, @floatCast(layout.viewport_height)) - margin);
+    return .{
+        std.math.clamp(outline.x + outline.w, margin, max_x),
+        std.math.clamp(outline.y, margin, max_y),
+    };
 }
 
 const SelectionFrame = struct { hit: AnnotHit, outline: geometry.ViewRect };
@@ -1579,9 +1622,12 @@ fn rotateKnob(r: geometry.ViewRect) [2]f32 {
 fn handleAt(self: *Annotator, x: f64, y: f64) ?SelectionHandle {
     if (self.xform) |t| if (t.dragging()) return null;
     const f = self.selectionFrame() orelse return null;
-    if (!f.hit.annot.annot_type.can(.resize)) return null;
     const px: f32 = @floatCast(x);
     const py: f32 = @floatCast(y);
+    // First: it takes the place of the top-right corner's handle
+    const del = self.deleteButton(f.outline);
+    if (std.math.hypot(px - del[0], py - del[1]) <= DELETE_RADIUS + 2.0) return .delete;
+    if (!f.hit.annot.annot_type.can(.resize)) return null;
     const near = struct {
         fn within(p: [2]f32, qx: f32, qy: f32) bool {
             return @abs(p[0] - qx) <= HANDLE_REACH and @abs(p[1] - qy) <= HANDLE_REACH;
