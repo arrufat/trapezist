@@ -21,7 +21,7 @@ pub fn create() *c.GtkWidget {
 
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
     for ([_]*const fn (?*c.GtkWidget, c_int) callconv(.c) void{
-        c.gtk_widget_set_margin_top,  c.gtk_widget_set_margin_bottom,
+        c.gtk_widget_set_margin_top,   c.gtk_widget_set_margin_bottom,
         c.gtk_widget_set_margin_start, c.gtk_widget_set_margin_end,
     }) |set| set(box, 6);
 
@@ -82,7 +82,7 @@ fn sync(button: *c.GtkWidget) void {
     c.gtk_label_set_text(label, text.ptr);
     const group = ui.cast(*c.AdwToggleGroup, c.g_object_get_data(obj, FAMILY_GROUP_KEY).?);
     // Setting the same typeface changes nothing, so this lays nothing out again
-    c.adw_toggle_group_set_active(group, @intFromEnum(settings.current.ebook_font_family));
+    c.adw_toggle_group_set_active(group, @backingInt(settings.current.ebook_font_family));
 }
 
 fn onPopoverShow(_: *c.GtkPopover, data: ?*anyopaque) callconv(.c) void {
