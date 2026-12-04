@@ -250,7 +250,7 @@ pub fn close(self: *PageGrid) void {
 pub fn pagesChanged(self: *PageGrid) void {
     if (!self.shown) return;
     const d = self.doc() orelse return;
-    self.cache.clear();
+    self.cache.remapPages(d.page_map);
     self.layout.setPages(d.page_sizes) catch {};
     const vp = Canvas.getViewport(self.canvas);
     if (vp.w > 0) self.layout.setViewportWidth(@floatFromInt(vp.w));

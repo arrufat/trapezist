@@ -88,6 +88,30 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             for (self.entries.values()) |*entry| entry.stale = true;
         }
 
+        /// After the pages changed: page `i`'s renderings become page `map[i]`'s, stale
+        /// so they show until rendered again, or go where it is null. With no map, all go.
+        /// `map` must not send two pages to one.
+        pub fn remapPages(self: *Self, map: ?[]const ?usize) void {
+            const m = map orelse return self.clear();
+            var moved: std.AutoArrayHashMapUnmanaged(CacheKey, Entry) = .empty;
+            moved.ensureTotalCapacity(self.allocator, self.entries.count()) catch return self.clear();
+            for (self.entries.keys(), self.entries.values()) |k, e| {
+                const to = if (k.page_index < m.len) m[k.page_index] else null;
+                if (to) |p| {
+                    var key = k;
+                    key.page_index = p;
+                    var entry = e;
+                    entry.stale = true;
+                    moved.putAssumeCapacityNoClobber(key, entry);
+                } else {
+                    releaseFn(e.handle);
+                    self.used_bytes -= e.byte_size;
+                }
+            }
+            self.entries.deinit(self.allocator);
+            self.entries = moved;
+        }
+
         pub fn count(self: *const Self) usize {
             return self.entries.count();
         }
@@ -264,4 +288,26 @@ test "PageCache keys include rotation and dark mode" {
     try cache.put(rotated.tile(1, 2), 3, 10);
     try std.testing.expectEqual(@as(?usize, 3), cache.get(rotated.tile(1, 2)));
     try std.testing.expectEqual(@as(?Cache.FallbackResult, null), cache.getBestFallback(rotated));
+}
+
+test "PageCache remapPages moves renderings with their pages, stale, and drops the rest" {
+    test_freed_count = 0;
+    const Cache = PageCache(usize, mockRelease);
+    var cache = Cache.init(std.testing.allocator, 1000);
+    defer cache.deinit();
+    try cache.put(.{ .page_index = 0, .scale_key = 1000 }, 10, 10);
+    try cache.put(.{ .page_index = 1, .scale_key = 1000 }, 11, 10);
+    try cache.put(.{ .page_index = 2, .scale_key = 1000 }, 12, 10);
+
+    // Page 0 goes last, page 1 is deleted, page 2 goes first
+    cache.remapPages(&.{ 1, null, 0 });
+    try std.testing.expectEqual(@as(usize, 1), test_freed_count);
+    try std.testing.expectEqual(@as(usize, 20), cache.used_bytes);
+    try std.testing.expectEqual(@as(?usize, 12), cache.get(.{ .page_index = 0, .scale_key = 1000 }));
+    try std.testing.expectEqual(@as(?usize, 10), cache.get(.{ .page_index = 1, .scale_key = 1000 }));
+    try std.testing.expect(!cache.hasFresh(.{ .page_index = 0, .scale_key = 1000 }));
+
+    cache.remapPages(null);
+    try std.testing.expectEqual(@as(usize, 0), cache.count());
+    try std.testing.expectEqual(@as(usize, 3), test_freed_count);
 }

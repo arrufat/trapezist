@@ -383,7 +383,11 @@ dl_epoch: u64 = 0,
 /// Annotation left out of rendering while it is edited in place
 hidden_annot: ?AnnotRef = null,
 /// What each undo step changed
-steps: std.ArrayList(Changed) = .empty,
+steps: std.ArrayList(Step) = .empty,
+/// Where each page went in the last change to the pages (its undo or redo included):
+/// page `i` before it is page `page_map[i]` after, or null where it went or changed.
+/// Null when not known.
+page_map: ?[]?usize = null,
 /// The undo position after the last edit, undo or redo
 undo_pos: c_int = 0,
 /// The modification date was set by hand since the last save: saving keeps it
@@ -514,7 +518,9 @@ pub fn openWithLayout(
 
 pub fn deinit(self: *Document) void {
     self.dropStext(null);
+    self.dropSteps(0);
     self.steps.deinit(self.allocator);
+    self.setPageMap(null);
     self.dropLabelsAndOutline();
     for (self.page_links) |maybe_links| {
         if (maybe_links) |links| freeLinks(self.allocator, links);
@@ -1038,69 +1044,121 @@ pub const Changed = union(enum) {
     }
 };
 
+/// An undo step: what it changed, and for a change to the pages, where each went
+const Step = struct {
+    changed: Changed,
+    /// As `page_map`, owned
+    page_map: ?[]?usize = null,
+};
+
 /// Undo the last step; returns what it changed. When the pages changed, their sizes
-/// and count are already current again.
+/// and count are already current again, and `page_map` tells where each went.
 pub fn undo(self: *Document, err_buf: []u8) !Changed {
-    const changed = self.stepChanged(self.undoState().current - 1);
+    const step = self.stepAt(self.undoState().current - 1);
+    // Back to where each page was: the step's map turned round
+    const map: ?[]?usize = if (step.changed == .pages) invertPageMap(self.allocator, step.page_map, self.pageCount()) else null;
     const rc = mc.tpz_doc_undo(self.root_ctx, self.doc, errBufPtr(err_buf), err_buf.len);
-    if (rc != 0) return error.UndoFailed;
+    if (rc != 0) {
+        if (map) |m| self.allocator.free(m);
+        return error.UndoFailed;
+    }
     self.undo_pos = self.undoState().current;
-    try self.invalidate(changed);
-    return changed;
+    try self.invalidate(step.changed, map);
+    return step.changed;
 }
 
 /// Redo the next step; returns what it changed, as `undo`
 pub fn redo(self: *Document, err_buf: []u8) !Changed {
-    const changed = self.stepChanged(self.undoState().current);
+    const step = self.stepAt(self.undoState().current);
+    const map: ?[]?usize = if (step.page_map) |m| self.allocator.dupe(?usize, m) catch null else null;
     const rc = mc.tpz_doc_redo(self.root_ctx, self.doc, errBufPtr(err_buf), err_buf.len);
-    if (rc != 0) return error.RedoFailed;
+    if (rc != 0) {
+        if (map) |m| self.allocator.free(m);
+        return error.RedoFailed;
+    }
     self.undo_pos = self.undoState().current;
-    try self.invalidate(changed);
-    return changed;
+    try self.invalidate(step.changed, map);
+    return step.changed;
 }
 
-fn stepChanged(self: *const Document, step: c_int) Changed {
-    if (step < 0 or step >= self.steps.items.len) return .any;
+fn stepAt(self: *const Document, step: c_int) Step {
+    if (step < 0 or step >= self.steps.items.len) return .{ .changed = .any };
     return self.steps.items[@intCast(step)];
 }
 
-fn invalidate(self: *Document, changed: Changed) Allocator.Error!void {
+/// `map`, from `count` pages after a change, back to the pages before it; owned
+fn invertPageMap(allocator: Allocator, map: ?[]const ?usize, count: usize) ?[]?usize {
+    const m = map orelse return null;
+    const inverse = allocator.alloc(?usize, count) catch return null;
+    @memset(inverse, null);
+    for (m, 0..) |to, from| if (to) |t| if (t < count) {
+        inverse[t] = from;
+    };
+    return inverse;
+}
+
+/// Takes `map` (with `changed` .pages)
+fn invalidate(self: *Document, changed: Changed, map: ?[]?usize) Allocator.Error!void {
     switch (changed) {
         .page => |p| self.invalidatePage(p),
         .any => self.invalidateAllPages(),
-        .pages => try self.refreshPages(),
+        .pages => return self.refreshPages(map),
     }
+    if (map) |m| self.allocator.free(m);
+}
+
+fn setPageMap(self: *Document, map: ?[]?usize) void {
+    if (self.page_map) |m| self.allocator.free(m);
+    self.page_map = map;
 }
 
 /// After an edit of `page_index`: drop what showed it, and note the page against the
 /// undo step the edit made or joined
 fn edited(self: *Document, page_index: usize) void {
     self.invalidatePage(page_index);
-    self.noteStep(.{ .page = page_index });
+    self.noteStep(.{ .page = page_index }, null);
 }
 
-/// Note what an edit changed against the undo step it made or joined
-fn noteStep(self: *Document, changed: Changed) void {
+/// Note what an edit changed against the undo step it made or joined; takes `page_map`
+fn noteStep(self: *Document, changed: Changed, page_map: ?[]?usize) void {
     const pos = self.undoState().current;
     const joined = pos == self.undo_pos and pos > 0;
     self.undo_pos = pos;
     const n: usize = @intCast(pos);
     if (joined and self.steps.items.len >= n) {
+        self.dropSteps(n);
         const last = &self.steps.items[n - 1];
-        last.* = last.join(changed);
-        self.steps.shrinkRetainingCapacity(n);
+        last.changed = last.changed.join(changed);
+        // Two changes in one step: where the pages went is no longer known
+        if (last.page_map) |m| self.allocator.free(m);
+        last.page_map = null;
+        if (page_map) |m| self.allocator.free(m);
         return;
     }
     // A new step, replacing any that could have been redone
-    if (n == 0) return;
-    self.steps.shrinkRetainingCapacity(@min(self.steps.items.len, n - 1));
-    while (self.steps.items.len + 1 < n) self.steps.append(self.allocator, .any) catch return;
-    self.steps.append(self.allocator, changed) catch {};
+    const step: Step = .{ .changed = changed, .page_map = page_map };
+    if (n == 0) return freeStep(self.allocator, step);
+    self.dropSteps(@min(self.steps.items.len, n - 1));
+    while (self.steps.items.len + 1 < n) self.steps.append(self.allocator, .{ .changed = .any }) catch return freeStep(self.allocator, step);
+    self.steps.append(self.allocator, step) catch freeStep(self.allocator, step);
 }
 
-/// After the pages changed: count them and read their sizes again, and drop everything
-/// kept by page index (links, annotations, text, display lists, labels, outline)
-fn refreshPages(self: *Document) Allocator.Error!void {
+/// Drop the steps from `keep` on
+fn dropSteps(self: *Document, keep: usize) void {
+    if (keep >= self.steps.items.len) return;
+    for (self.steps.items[keep..]) |step| freeStep(self.allocator, step);
+    self.steps.shrinkRetainingCapacity(keep);
+}
+
+fn freeStep(allocator: Allocator, step: Step) void {
+    if (step.page_map) |m| allocator.free(m);
+}
+
+/// After the pages changed, each going where `map` says (taken): count them and read
+/// their sizes again, and drop everything kept by page index (links, annotations, text,
+/// display lists, labels, outline)
+fn refreshPages(self: *Document, map: ?[]?usize) Allocator.Error!void {
+    self.setPageMap(map);
     self.invalidateAllPages();
     self.hidden_annot = null;
 
@@ -1129,9 +1187,25 @@ fn dropLabelsAndOutline(self: *Document) void {
     self.outline = null;
 }
 
-fn pagesChanged(self: *Document) Allocator.Error!void {
-    self.noteStep(.pages);
-    try self.refreshPages();
+/// After a change to the pages, each going where `map` says (taken)
+fn pagesChanged(self: *Document, map: ?[]?usize) Allocator.Error!void {
+    const copy: ?[]?usize = if (map) |m| self.allocator.dupe(?usize, m) catch null else null;
+    self.noteStep(.pages, map);
+    try self.refreshPages(copy);
+}
+
+/// A map of the `count` pages, each staying where it is; owned
+fn identityPageMap(self: *const Document, count: usize) ?[]?usize {
+    const map = self.allocator.alloc(?usize, count) catch return null;
+    for (map, 0..) |*to, i| to.* = i;
+    return map;
+}
+
+/// A map of the pages, those from `at` on moving `by` further
+fn shiftedPageMap(self: *const Document, at: usize, by: usize) ?[]?usize {
+    const map = self.identityPageMap(self.pageCount()) orelse return null;
+    for (map[at..]) |*to| to.* = to.*.? + by;
+    return map;
 }
 
 /// `pages` as MuPDF takes them, checked to be pages of the document; the caller frees them
@@ -1154,7 +1228,12 @@ pub fn rearrangePages(self: *Document, order: []const usize, err_buf: []u8) !voi
     const idx = try self.pageIndices(order);
     defer self.allocator.free(idx);
     if (mc.tpz_doc_rearrange_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), errBufPtr(err_buf), err_buf.len) != 0) return error.PagesFailed;
-    try self.pagesChanged();
+    const map: ?[]?usize = self.allocator.alloc(?usize, self.pageCount()) catch null;
+    if (map) |m| {
+        @memset(m, null);
+        for (order, 0..) |from, to| m[from] = to;
+    }
+    try self.pagesChanged(map);
 }
 
 /// `pages` as a mask over the document's pages
@@ -1194,7 +1273,12 @@ pub fn rotatePages(self: *Document, pages: []const usize, degrees: i32, err_buf:
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
     if (mc.tpz_doc_rotate_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), degrees, errBufPtr(err_buf), err_buf.len) != 0) return error.PagesFailed;
-    try self.pagesChanged();
+    // The turned pages stay, but look different
+    const map = self.identityPageMap(self.pageCount());
+    if (map) |m| for (pages) |p| {
+        m[p] = null;
+    };
+    try self.pagesChanged(map);
 }
 
 /// Insert a blank page of `size` before page `at` (the page count: at the end), as one
@@ -1202,7 +1286,7 @@ pub fn rotatePages(self: *Document, pages: []const usize, degrees: i32, err_buf:
 pub fn insertBlankPage(self: *Document, at: usize, size: layout.PageSizePt, err_buf: []u8) !void {
     if (at > self.pageCount()) return error.NoSuchPage;
     if (mc.tpz_doc_insert_blank_page(self.root_ctx, self.doc, @intCast(at), size.width, size.height, errBufPtr(err_buf), err_buf.len) != 0) return error.PagesFailed;
-    try self.pagesChanged();
+    try self.pagesChanged(self.shiftedPageMap(at, 1));
 }
 
 /// Insert every page of the PDFs at `paths`, in that order, before page `at`, as one
@@ -1210,10 +1294,11 @@ pub fn insertBlankPage(self: *Document, at: usize, size: layout.PageSizePt, err_
 pub fn insertFiles(self: *Document, at: usize, paths: []const [*:0]const u8, err_buf: []u8) !usize {
     if (at > self.pageCount()) return error.NoSuchPage;
     if (paths.len == 0) return 0;
-    const before = self.pageCount();
     if (mc.tpz_doc_insert_files(self.root_ctx, self.doc, @intCast(at), @ptrCast(paths.ptr), @intCast(paths.len), errBufPtr(err_buf), err_buf.len) != 0) return error.PagesFailed;
-    try self.pagesChanged();
-    return self.pageCount() - before;
+    const after: usize = @intCast(@max(0, mc.tpz_doc_recount_pages(self.root_ctx, self.doc)));
+    const inserted = after -| self.pageCount();
+    try self.pagesChanged(self.shiftedPageMap(at, inserted));
+    return inserted;
 }
 
 /// Write a new PDF at `dest` holding copies of `pages`, in that order
@@ -1363,7 +1448,7 @@ pub fn applyRedactions(self: *Document, err_buf: []u8) !usize {
     if (mc.tpz_doc_apply_redactions(self.root_ctx, self.doc, &pages, errBufPtr(err_buf), err_buf.len) != 0) return error.RedactFailed;
     if (pages > 0) {
         self.invalidateAllPages();
-        self.noteStep(.any);
+        self.noteStep(.any, null);
     }
     return @intCast(pages);
 }
@@ -1503,7 +1588,7 @@ pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page:
     if (rc != 0) return error.AnnotFailed;
     self.invalidatePage(src_page);
     self.invalidatePage(dst_page);
-    self.noteStep(.any);
+    self.noteStep(.any, null);
     return moved;
 }
 
@@ -2601,6 +2686,7 @@ test "pages are moved, deleted, rotated and inserted, each undoably, and saved" 
         // The third page goes first, its text with it
         try doc.movePages(&.{2}, 0, &err_buf);
         try expectWidths(doc, &.{ 300, 100, 200, 400 });
+        try std.testing.expectEqualSlices(?usize, &.{ 1, 2, 0, 3 }, doc.page_map.?);
         try std.testing.expect(doc.textAt(0, 80, 85));
         try std.testing.expect(!doc.textAt(2, 80, 85));
 
@@ -2610,20 +2696,25 @@ test "pages are moved, deleted, rotated and inserted, each undoably, and saved" 
 
         try doc.deletePages(&.{ 0, 2 }, &err_buf);
         try expectWidths(doc, &.{ 400, 300 });
+        try std.testing.expectEqualSlices(?usize, &.{ null, 0, null, 1 }, doc.page_map.?);
         try std.testing.expectError(error.PagesFailed, doc.deletePages(&.{ 0, 1 }, &err_buf));
 
         // Turned a quarter, a page is as wide as it was tall
         try doc.rotatePages(&.{1}, 90, &err_buf);
         try expectWidths(doc, &.{ 400, 792 });
+        try std.testing.expectEqualSlices(?usize, &.{ 0, null }, doc.page_map.?);
 
         try doc.insertBlankPage(1, .{ .width = 500, .height = 600 }, &err_buf);
         try expectWidths(doc, &.{ 400, 500, 792 });
+        try std.testing.expectEqualSlices(?usize, &.{ 0, 2 }, doc.page_map.?);
         try std.testing.expectEqual(@as(usize, 4), try doc.insertFiles(3, &.{ other, other }, &err_buf));
         try expectWidths(doc, &.{ 400, 500, 792, 612, 612, 612, 612 });
 
         // Each change is one step, undone and redone with the pages as they were
         try std.testing.expectEqual(Changed.pages, try doc.undo(&err_buf));
         try expectWidths(doc, &.{ 400, 500, 792 });
+        // Undone, the pages go back where they were, and the inserted ones go
+        try std.testing.expectEqualSlices(?usize, &.{ 0, 1, 2, null, null, null, null }, doc.page_map.?);
         _ = try doc.undo(&err_buf);
         _ = try doc.undo(&err_buf);
         try expectWidths(doc, &.{ 400, 300 });
@@ -2633,6 +2724,7 @@ test "pages are moved, deleted, rotated and inserted, each undoably, and saved" 
         try expectWidths(doc, &.{ 300, 100, 200, 400 });
         try std.testing.expectEqual(Changed.pages, try doc.redo(&err_buf));
         try expectWidths(doc, &.{ 200, 400, 100, 300 });
+        try std.testing.expectEqualSlices(?usize, &.{ 3, 2, 0, 1 }, doc.page_map.?);
         try std.testing.expect(doc.textAt(3, 80, 85));
 
         try doc.save(saved, false, &err_buf);
