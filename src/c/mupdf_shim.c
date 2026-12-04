@@ -426,7 +426,7 @@ void tpz_doc_hide_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num)
     run(ctx, doc, do_hide_annot, &a, NULL, 0);
 }
 
-int tpz_render(TpzContext *ctx, TpzDisplayList *dl, const TpzMatrix *ctm, TpzIRect area, int flags, unsigned char *samples, char *err_buf, size_t err_len) {
+int tpz_render(TpzContext *ctx, TpzDisplayList *dl, const TpzMatrix *ctm, TpzIRect area, int flags, const TpzTint *dark, unsigned char *samples, char *err_buf, size_t err_len) {
     fz_context *fz = ctx->fz;
     fz_irect bbox = { area.x, area.y, area.x + area.w, area.y + area.h };
     fz_pixmap *pix = NULL;
@@ -444,6 +444,10 @@ int tpz_render(TpzContext *ctx, TpzDisplayList *dl, const TpzMatrix *ctm, TpzIRe
         dev = fz_new_draw_device(fz, fz_identity, pix);
         fz_run_display_list(fz, dl, dev, *ctm, fz_rect_from_irect(bbox), NULL);
         fz_close_device(fz, dev);
+        if (dark) {
+            fz_invert_pixmap_luminance(fz, pix);
+            fz_tint_pixmap(fz, pix, dark->black, dark->white);
+        }
     } fz_always(fz) {
         fz_drop_device(fz, dev);
         fz_drop_pixmap(fz, pix);

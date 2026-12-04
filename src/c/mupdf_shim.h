@@ -110,9 +110,15 @@ enum {
     TPZ_RENDER_TRANSPARENT = 2, /* Premultiplied over transparency; else over white */
 };
 
+/* Colours, as 0xRRGGBB, that fz_tint_pixmap maps black and white to */
+typedef struct TpzTint {
+    int black, white;
+} TpzTint;
+
 /* Draw `dl` through `ctm` into `samples`, the pixels of `area`, 4 bytes each and rows
- * `area.w * 4` bytes apart. Thread-safe with a context of the thread's own. */
-int tpz_render(TpzContext *ctx, TpzDisplayList *dl, const TpzMatrix *ctm, TpzIRect area, int flags, unsigned char *samples, char *err_buf, size_t err_len);
+ * `area.w * 4` bytes apart. With `dark`, an opaque render then has its luminance
+ * inverted and is tinted by it. Thread-safe with a context of the thread's own. */
+int tpz_render(TpzContext *ctx, TpzDisplayList *dl, const TpzMatrix *ctm, TpzIRect area, int flags, const TpzTint *dark, unsigned char *samples, char *err_buf, size_t err_len);
 
 /* Document Table of Contents (flattened outline tree) */
 typedef struct TpzOutlineItem {

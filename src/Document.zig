@@ -29,18 +29,20 @@ pub const RenderedPixmap = struct {
     }
 
     /// `dl` drawn through `ctm` onto the device pixels of `bbox` (TPZ_RENDER_* `flags`)
-    fn draw(ctx: *mc.TpzContext, dl: *mc.TpzDisplayList, ctm: mupdf.Matrix, bbox: mupdf.IRect, flags: c_int) ?RenderedPixmap {
+    fn draw(ctx: *mc.TpzContext, dl: *mc.TpzDisplayList, ctm: mupdf.Matrix, bbox: mupdf.IRect, flags: c_int, recolor_dark: bool) ?RenderedPixmap {
         const area: mc.TpzIRect = .{ .x = bbox.x0, .y = bbox.y0, .w = bbox.x1 - bbox.x0, .h = bbox.y1 - bbox.y0 };
         const stride = area.w * 4;
         const len = @as(usize, @intCast(stride)) * @as(usize, @intCast(area.h));
         const samples: [*]u8 = @ptrCast(std.c.malloc(len) orelse return null);
-        if (mc.tpz_render(ctx, dl, &as(mc.TpzMatrix, ctm), area, flags, samples, null, 0) != 0) {
+        if (mc.tpz_render(ctx, dl, &as(mc.TpzMatrix, ctm), area, flags, if (recolor_dark) &dark_tint else null, samples, null, 0) != 0) {
             std.c.free(samples);
             return null;
         }
         return .{ .samples = samples, .len = len, .width = area.w, .height = area.h, .stride = stride };
     }
 };
+
+const dark_tint: mc.TpzTint = .{ .black = dark.tint.black, .white = dark.tint.white };
 
 /// The transform drawing a page at `scale`, turned `rotation_deg` clockwise
 fn pageTransform(scale: f32, rotation_deg: i32) mupdf.Matrix {
@@ -2236,8 +2238,8 @@ pub fn renderAnnot(self: *Document, page_index: usize, obj_num: i32, scale: f32,
     const w = bbox.x1 - bbox.x0;
     const h = bbox.y1 - bbox.y0;
     if (w < 1 or h < 1 or w > 8192 or h > 8192) return null;
-    const pix = RenderedPixmap.draw(self.root_ctx, dl, ctm, bbox, mc.TPZ_RENDER_TRANSPARENT) orelse return null;
-    if (recolor_dark) dark.rgba(pix.samples, @intCast(pix.width), @intCast(pix.height), @intCast(pix.stride), true);
+    const pix = RenderedPixmap.draw(self.root_ctx, dl, ctm, bbox, mc.TPZ_RENDER_TRANSPARENT, false) orelse return null;
+    if (recolor_dark) dark.premultiplied(pix.samples, @intCast(pix.width), @intCast(pix.height), @intCast(pix.stride));
     return pix;
 }
 
@@ -2418,7 +2420,7 @@ pub fn renderPageForPrint(self: *Document, page_index: usize, scale: f32, rotati
     const dl = mc.tpz_doc_new_display_list(self.root_ctx, self.doc, @intCast(page_index), null, 0) orelse return null;
     defer mupdf.dropDisplayList(self.root_ctx, dl);
     const at = placePage(self.root_ctx, dl, scale, rotation_deg, null) orelse return null;
-    return .draw(self.root_ctx, dl, at.ctm, at.bbox, mc.TPZ_RENDER_BGR);
+    return .draw(self.root_ctx, dl, at.ctm, at.bbox, mc.TPZ_RENDER_BGR, false);
 }
 
 /// Render a page (or, with `clip`, one physical-pixel tile of it) to an RGBA8888
@@ -2436,9 +2438,7 @@ pub fn renderPage(
     defer mupdf.dropDisplayList(worker_ctx, dl);
 
     const at = placePage(worker_ctx, dl, scale, rotation_deg, clip) orelse return null;
-    const pix = RenderedPixmap.draw(worker_ctx, dl, at.ctm, at.bbox, 0) orelse return null;
-    if (recolor_dark) dark.rgba(pix.samples, @intCast(pix.width), @intCast(pix.height), @intCast(pix.stride), false);
-    return pix;
+    return .draw(worker_ctx, dl, at.ctm, at.bbox, 0, recolor_dark);
 }
 
 // ---------------- Headless Smoke Test ----------------
@@ -3030,6 +3030,55 @@ test "JavaScript is found in field actions" {
     const doc2 = try Document.open(alloc, io, plain, null, &err_buf);
     defer doc2.deinit();
     try std.testing.expect(!doc2.hasJavaScript());
+}
+
+test "dark mode recolours pages as UI colours are, and as before within rounding" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_dark_test.pdf";
+    // Black, red and teal squares, and white paper, on a 100 pt page
+    const content = "0 0 0 rg 0 0 50 50 re f 1 0 0 rg 50 0 50 50 re f 0.2 0.6 0.8 rg 0 50 50 50 re f";
+    var stream_buf: [256]u8 = undefined;
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R >>",
+        try std.fmt.bufPrint(&stream_buf, "<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const light = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null).?;
+    defer light.deinit();
+    const night = doc.renderPage(doc.root_ctx, 0, 1.0, 0, true, null).?;
+    defer night.deinit();
+
+    const Old = struct {
+        /// The per-pixel recolouring dark mode had before MuPDF's
+        fn pixel(p: [3]u8) [3]u8 {
+            const paper = [3]i32{ 30, 30, 34 };
+            const ink = [3]i32{ 232, 232, 228 };
+            const lum = (77 * @as(i32, p[0]) + 150 * @as(i32, p[1]) + 29 * @as(i32, p[2])) >> 8;
+            var out: [3]u8 = undefined;
+            for (&out, p, paper, ink) |*o, v, pa, in| {
+                const inv = @min(255, @max(0, @as(i32, v) + 255 - 2 * lum));
+                o.* = @intCast(pa + ((inv * (in - pa)) >> 8));
+            }
+            return out;
+        }
+    };
+    for ([_][2]usize{ .{ 25, 75 }, .{ 75, 75 }, .{ 25, 25 }, .{ 75, 25 } }) |xy| {
+        const at = xy[1] * @as(usize, @intCast(light.stride)) + xy[0] * 4;
+        const src = light.samples[at..][0..3].*;
+        var ui = src;
+        dark.pixel(&ui);
+        const got = night.samples[at..][0..3].*;
+        try std.testing.expectEqual(ui, got);
+        for (got, Old.pixel(src)) |g, o| try std.testing.expect(@abs(@as(i32, g) - o) <= 4);
+    }
 }
 
 test "an annotation hidden for editing is left out of rendering" {
