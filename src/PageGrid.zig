@@ -228,6 +228,7 @@ pub fn open(self: *PageGrid, current: usize) void {
     self.shown = true;
     self.surface_scale = Canvas.getSurfaceScale(self.canvas);
     self.pagesChanged();
+    self.scheduleVisible();
     self.current = @min(current, self.pageCount() -| 1);
     self.selectOnly(self.current);
     if (Canvas.getViewport(self.canvas).h > 1) self.revealFocus(true) else self.reveal_pending = true;
@@ -245,7 +246,7 @@ pub fn close(self: *PageGrid) void {
 }
 
 /// After the document's pages changed, or when the grid opens: lay them out again, and
-/// keep the selection within them
+/// keep the selection within them. Their renders are left to the caller.
 pub fn pagesChanged(self: *PageGrid) void {
     if (!self.shown) return;
     const d = self.doc() orelse return;
@@ -258,14 +259,18 @@ pub fn pagesChanged(self: *PageGrid) void {
     self.focus = @min(self.focus, last);
     self.anchor = @min(self.anchor, last);
     self.current = @min(self.current, last);
-    self.relayout();
+    self.applyLayout();
+}
+
+fn applyLayout(self: *PageGrid) void {
+    Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
+    self.syncActions();
+    Canvas.queueDraw(self.canvas);
 }
 
 fn relayout(self: *PageGrid) void {
-    Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
-    self.syncActions();
+    self.applyLayout();
     self.scheduleVisible();
-    Canvas.queueDraw(self.canvas);
 }
 
 /// After undo or redo changed the pages: the selection, kept by position, may no longer

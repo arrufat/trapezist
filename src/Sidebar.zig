@@ -366,8 +366,8 @@ pub fn loadDocument(self: *Sidebar, doc: *Document, renderer: *Renderer, surface
 }
 
 /// After the document's pages changed (their number, order, sizes or rotation): lay the
-/// thumbnails out again and redraw them, and list the outline and annotations again,
-/// keeping the tab shown
+/// thumbnails out again, and list the outline and annotations again, keeping the tab
+/// shown. Their renders are left to the caller.
 pub fn pagesChanged(self: *Sidebar) void {
     const doc = self.doc orelse return;
     self.thumb_cache.clear();
@@ -376,7 +376,7 @@ pub fn pagesChanged(self: *Sidebar) void {
     self.outline_stale = true;
     self.rebuildOutlineIfShown();
     self.refreshAnnotations();
-    self.refreshThumbsIfVisible();
+    if (self.visible) Canvas.queueDraw(self.thumb_canvas);
 }
 
 fn rebuildOutlineIfShown(self: *Sidebar) void {

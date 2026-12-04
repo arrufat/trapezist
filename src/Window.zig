@@ -1062,6 +1062,7 @@ pub fn pagesChanged(self: *Window) void {
     self.has_page_labels = doc.hasPageLabels();
     self.showPageTotal(doc.pageCount());
 
+    // Laid out first: relayout schedules the renders of all three
     self.sidebar.pagesChanged();
     self.page_grid.pagesChanged();
     self.last_reported_page = std.math.maxInt(usize);
