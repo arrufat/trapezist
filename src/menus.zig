@@ -252,8 +252,18 @@ pub fn popupMenuAt(parent: *c.GtkWidget, menu: *c.GMenu, x: f64, y: f64) *c.GtkP
     c.gtk_widget_set_halign(popover, c.GTK_ALIGN_START);
     pointAt(pop, x, y);
     unparentWhenClosed(popover);
-    c.gtk_popover_popup(pop);
+    // A menu shows the separators between its sections from an idle: popping up
+    // after it, the popover is sized with them, as a parent that doesn't present
+    // its popovers (AdwToolbarView) never sizes it again
+    _ = c.g_idle_add(&popupIdle, c.g_object_ref(popover));
     return ui.cast(*c.GtkPopoverMenu, popover);
+}
+
+fn popupIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
+    const pop = ui.cast(*c.GtkPopover, data.?);
+    defer c.g_object_unref(pop);
+    if (c.gtk_widget_get_parent(ui.cast(*c.GtkWidget, pop)) != null) c.gtk_popover_popup(pop);
+    return 0;
 }
 
 pub const ContextMenu = struct {
