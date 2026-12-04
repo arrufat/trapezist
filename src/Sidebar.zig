@@ -112,6 +112,12 @@ doc: ?*Document = null,
 annots_stale: bool = false,
 /// The outline list is out of date, and is listed again when its tab is next shown
 outline_stale: bool = false,
+/// The bookmark of the chapter being read, which the outline shows
+outline_current: ?usize = null,
+/// The outline shows another chapter than `outline_current`
+outline_behind: bool = false,
+/// A scroll to the selected bookmark waits on the list's new layout
+outline_scroll: c.guint = 0,
 surface_scale: f64 = 1.0,
 active_page: usize = 0,
 visible: bool = false,
@@ -125,6 +131,8 @@ const OutlineTarget = struct {
     parent: ?usize,
     /// Its children shown, when it has any
     expanded: bool,
+    /// Unfolded to show the chapter being read, to fold again once it is left
+    auto: bool = false,
     /// Folds and unfolds its children, when it has any
     arrow: ?*c.GtkWidget,
 };
@@ -335,6 +343,7 @@ pub fn create(
 }
 
 pub fn deinit(self: *Sidebar) void {
+    if (self.outline_scroll != 0) _ = c.g_source_remove(self.outline_scroll);
     self.thumb_labels.deinit();
     self.outline_targets.deinit(self.allocator);
     self.annot_targets.deinit(self.allocator);
@@ -347,6 +356,8 @@ pub fn clear(self: *Sidebar, update_ui: bool) void {
     self.doc = null;
     self.annots_stale = false;
     self.outline_stale = false;
+    self.outline_current = null;
+    self.outline_behind = false;
     self.thumb_layout.clear();
     self.thumb_labels.clear();
     self.outline_targets.clearRetainingCapacity();
@@ -402,14 +413,80 @@ pub fn pagesChanged(self: *Sidebar) void {
 /// After the bookmarks changed: list them again
 pub fn outlineChanged(self: *Sidebar) void {
     self.outline_stale = true;
+    self.outline_behind = true;
     self.rebuildOutlineIfShown();
 }
 
 fn rebuildOutlineIfShown(self: *Sidebar) void {
-    if (!self.outline_stale or !self.tabShown("outline")) return;
-    const doc = self.doc orelse return;
-    self.outline_stale = false;
-    _ = self.showOutline(doc);
+    if (!self.tabShown("outline")) return;
+    if (self.outline_stale) if (self.doc) |doc| {
+        self.outline_stale = false;
+        _ = self.showOutline(doc);
+    };
+    if (self.outline_behind) self.showChapter();
+}
+
+/// Follow the chapter being read, bookmark `index` of the outline, or none
+pub fn followChapter(self: *Sidebar, index: ?usize) void {
+    if (index == self.outline_current and !self.outline_behind) return;
+    self.outline_current = index;
+    self.outline_behind = true;
+    if (self.tabShown("outline") and !self.outline_stale) self.showChapter();
+}
+
+/// Show the chapter's bookmark: the items it is in unfolded, and those unfolded for the
+/// chapter before folded again, unless they hold this one too; it is selected, without
+/// taking the focus from the page
+fn showChapter(self: *Sidebar) void {
+    self.outline_behind = false;
+    const targets = self.outline_targets.items;
+    const current: ?usize = if (self.outline_current) |i| (if (i < targets.len) i else null) else null;
+    for (targets, 0..) |*t, i| if (t.auto and t.expanded and !self.holds(i, current)) {
+        t.auto = false;
+        self.setOutlineExpanded(i, false);
+    };
+    const i = current orelse return c.gtk_list_box_unselect_all(self.outline_list);
+    var at = i;
+    while (targets[at].parent) |p| : (at = p) if (!targets[p].expanded) {
+        self.setOutlineExpanded(p, true);
+        targets[p].auto = true;
+    };
+    const row = c.gtk_list_box_get_row_at_index(self.outline_list, @intCast(i)) orelse return;
+    c.gtk_list_box_select_row(self.outline_list, row);
+    // Once the rows unfolded are laid out
+    if (self.outline_scroll == 0) self.outline_scroll = c.g_idle_add(&scrollToSelected, self);
+}
+
+/// Whether bookmark `index` is `item` or holds it
+fn holds(self: *const Sidebar, index: usize, item: ?usize) bool {
+    var at = item orelse return false;
+    while (true) {
+        if (at == index) return true;
+        at = self.outline_targets.items[at].parent orelse return false;
+    }
+}
+
+/// Scroll the outline to show the bookmark selected
+fn scrollToSelected(data: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Sidebar = cast(*Sidebar, data.?);
+    self.outline_scroll = 0;
+    const row = c.gtk_list_box_get_selected_row(self.outline_list) orelse return 0;
+    const list = cast(*c.GtkWidget, self.outline_list);
+    const scrolled = c.gtk_widget_get_ancestor(list, c.gtk_scrolled_window_get_type()) orelse return 0;
+    const adj = c.gtk_scrolled_window_get_vadjustment(cast(*c.GtkScrolledWindow, scrolled));
+    var bounds: c.graphene_rect_t = undefined;
+    if (c.gtk_widget_compute_bounds(cast(*c.GtkWidget, row), list, &bounds) == 0) return 0;
+    const top: f64 = bounds.origin.y;
+    const bottom = top + bounds.size.height;
+    const value = c.gtk_adjustment_get_value(adj);
+    const page = c.gtk_adjustment_get_page_size(adj);
+    // Kept clear of the edges, as the page scrolls on
+    if (top < value) {
+        c.gtk_adjustment_set_value(adj, top - bounds.size.height);
+    } else if (bottom > value + page) {
+        c.gtk_adjustment_set_value(adj, bottom - page + bounds.size.height);
+    }
+    return 0;
 }
 
 /// List `doc`'s outline, or say it has none; true if it has one
@@ -802,10 +879,11 @@ fn rowIndex(row: *c.GtkListBoxRow, len: usize) ?usize {
 
 /// List `items`, each folded as the document says, or as it was if it was listed before
 fn populateOutline(self: *Sidebar, items: []const OutlineItem) void {
-    var was = std.AutoHashMap(i32, bool).init(self.allocator);
+    const Fold = struct { expanded: bool, auto: bool };
+    var was = std.AutoHashMap(i32, Fold).init(self.allocator);
     defer was.deinit();
     for (self.outline_targets.items) |t| if (t.obj != 0 and t.arrow != null) {
-        was.put(t.obj, t.expanded) catch {};
+        was.put(t.obj, .{ .expanded = t.expanded, .auto = t.auto }) catch {};
     };
     c.gtk_list_box_remove_all(self.outline_list);
     self.outline_targets.clearRetainingCapacity();
@@ -832,7 +910,8 @@ fn populateOutline(self: *Sidebar, items: []const OutlineItem) void {
 
         // An arrow for the items with children, room for one for the rest, so titles
         // line up by depth
-        const expanded = if (it.obj != 0) was.get(it.obj) orelse it.open else it.open;
+        const fold: Fold = if (it.obj != 0) was.get(it.obj) orelse .{ .expanded = it.open, .auto = false } else .{ .expanded = it.open, .auto = false };
+        const expanded = fold.expanded;
         var arrow: ?*c.GtkWidget = null;
         if (has_children) {
             const btn = c.gtk_button_new_from_icon_name(arrowIcon(expanded));
@@ -854,6 +933,7 @@ fn populateOutline(self: *Sidebar, items: []const OutlineItem) void {
             .obj = it.obj,
             .parent = parent,
             .expanded = expanded,
+            .auto = fold.auto,
             .arrow = arrow,
         });
 
@@ -900,6 +980,7 @@ fn onOutlineArrowClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void
     const self: *Sidebar = cast(*Sidebar, data orelse return);
     const row = c.gtk_widget_get_ancestor(cast(*c.GtkWidget, btn), c.gtk_list_box_row_get_type()) orelse return;
     const idx = rowIndex(cast(*c.GtkListBoxRow, row), self.outline_targets.items.len) orelse return;
+    self.outline_targets.items[idx].auto = false;
     self.setOutlineExpanded(idx, !self.outline_targets.items[idx].expanded);
 }
 
@@ -1081,6 +1162,7 @@ fn onOutlineKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state:
     if (keyval == c.GDK_KEY_Left or keyval == c.GDK_KEY_Right) {
         const idx = self.selectedOutline() orelse return 0;
         const t = self.outline_targets.items[idx];
+        self.outline_targets.items[idx].auto = false;
         if (keyval == c.GDK_KEY_Right) {
             self.setOutlineExpanded(idx, true);
         } else if (t.arrow != null and t.expanded) {

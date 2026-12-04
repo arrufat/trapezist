@@ -674,6 +674,7 @@ fn updateChapter(self: *Window, scroll_y: f64) void {
     if (found == self.chapter) return;
     self.chapter = found;
     self.updateWindowTitle();
+    self.sidebar.followChapter(found);
 }
 
 fn updatePageIndicator(self: *Window, scroll_y: f64) void {
