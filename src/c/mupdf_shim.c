@@ -867,6 +867,66 @@ static fz_stext_block *image_at(fz_stext_block *block, fz_point p) {
     return found;
 }
 
+static fz_stext_line *line_at_point(fz_stext_block *block, fz_point p) {
+    for (; block; block = block->next) {
+        if (block->type == FZ_STEXT_BLOCK_STRUCT) {
+            fz_stext_line *inner = block->u.s.down ? line_at_point(block->u.s.down->first_block, p) : NULL;
+            if (inner) return inner;
+            continue;
+        }
+        if (block->type != FZ_STEXT_BLOCK_TEXT || !fz_is_point_inside_rect(p, block->bbox)) continue;
+        for (fz_stext_line *line = block->u.t.first_line; line; line = line->next)
+            if (fz_is_point_inside_rect(p, line->bbox)) return line;
+    }
+    return NULL;
+}
+
+typedef struct LineAtArgs {
+    TpzStext *st;
+    fz_point p;
+    Emitter out;
+} LineAtArgs;
+
+static void do_line_at(fz_context *fz, TpzDoc *doc, void *args) {
+    (void)doc;
+    const LineAtArgs *a = args;
+    fz_stext_line *line = line_at_point(((fz_stext_page *)a->st)->first_block, a->p);
+    /* Only text running left to right along the page can be retyped in place */
+    if (!line || !line->first_char || line->wmode != 0 || line->dir.x < 0.99f) return;
+    const fz_stext_char *first = line->first_char;
+    TpzTextLine out = {
+        .bbox = { line->bbox.x0, line->bbox.y0, line->bbox.x1, line->bbox.y1 },
+        .origin_x = first->origin.x,
+        .origin_y = first->origin.y,
+        .size = first->size,
+        .color = {
+            ((first->argb >> 16) & 0xff) / 255.0f,
+            ((first->argb >> 8) & 0xff) / 255.0f,
+            (first->argb & 0xff) / 255.0f,
+        },
+        .family = !first->font                        ? TPZ_FAMILY_SANS
+                  : fz_font_is_monospaced(fz, first->font) ? TPZ_FAMILY_MONO
+                  : fz_font_is_serif(fz, first->font)      ? TPZ_FAMILY_SERIF
+                                                           : TPZ_FAMILY_SANS,
+    };
+    fz_buffer *text = fz_new_buffer(fz, 64);
+    fz_try(fz) {
+        for (fz_stext_char *ch = line->first_char; ch; ch = ch->next) fz_append_rune(fz, text, ch->c);
+        while (text->len > 0 && (text->data[text->len - 1] == ' ' || text->data[text->len - 1] == '\t')) text->len--;
+        out.text = fz_string_from_buffer(fz, text);
+        emit(fz, &a->out, &out);
+    } fz_always(fz) {
+        fz_drop_buffer(fz, text);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_stext_line_at(TpzContext *ctx, TpzStext *st, float x, float y, TpzEmit emit_line, void *user) {
+    LineAtArgs a = { st, fz_make_point(x, y), { emit_line, user } };
+    return run(ctx, NULL, do_line_at, &a, NULL, 0);
+}
+
 int tpz_stext_text_at(TpzStext *st, float x, float y) {
     return line_at(((fz_stext_page *)st)->first_block, fz_make_point(x, y));
 }
@@ -1504,6 +1564,57 @@ static void op_add_freetext(fz_context *fz, pdf_document *pdf, pdf_page *page, p
     } fz_catch(fz) {
         fz_rethrow(fz);
     }
+}
+
+typedef struct ReplaceTextOp {
+    TpzRect remove;
+    FreeTextOp text;
+} ReplaceTextOp;
+
+static void op_replace_text(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
+    ReplaceTextOp *op = (ReplaceTextOp *)ud;
+    /* Only the text goes: what is drawn under it, such as a background, stays */
+    pdf_redact_options opts = {
+        .black_boxes = 0,
+        .image_method = PDF_REDACT_IMAGE_NONE,
+        .line_art = PDF_REDACT_LINE_ART_NONE,
+        .text = PDF_REDACT_TEXT_REMOVE,
+    };
+    pdf_annot *mark = pdf_create_annot(fz, page, PDF_ANNOT_REDACT);
+    fz_try(fz) {
+        pdf_set_annot_rect(fz, mark, fz_make_rect(op->remove.x0, op->remove.y0, op->remove.x1, op->remove.y1));
+        pdf_apply_redaction(fz, mark, &opts);
+    } fz_always(fz) {
+        pdf_drop_annot(fz, mark);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+    if (op->text.text && op->text.text[0]) op_add_freetext(fz, pdf, page, target, &op->text);
+}
+
+int tpz_doc_replace_text(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    TpzRect remove,
+    TpzRect rect,
+    const char *text,
+    const char *font_name,
+    float font_size,
+    const float rgb[3],
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+) {
+    if (out_obj_num) *out_obj_num = 0;
+    if (!text || !font_name || !rgb) {
+        write_err(err_buf, err_len, "invalid replace text arguments");
+        return -1;
+    }
+    ReplaceTextOp op = { remove, { rect, text, font_name, font_size, rgb, 0 } };
+    int status = run_pdf_page_op(ctx, doc, page_num, "Edit Text", 0, 0, op_replace_text, &op, err_buf, err_len);
+    if (status == 0 && out_obj_num) *out_obj_num = op.text.out_obj_num;
+    return status;
 }
 
 int tpz_doc_add_freetext(

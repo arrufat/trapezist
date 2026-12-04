@@ -5,7 +5,7 @@ const c = @import("c");
 const ui = @import("gtk_util.zig");
 const AnnotBar = @This();
 
-pub const Tool = enum(u8) { select, highlight, freetext, ink, redact };
+pub const Tool = enum(u8) { select, highlight, freetext, edit_text, ink, redact };
 
 /// The PDF standard fonts MuPDF draws text annotations with, in the font menu's order
 pub const font_families = [_][*:0]const u8{ "Sans", "Serif", "Mono" };
@@ -44,11 +44,12 @@ on_event: *const fn (?*anyopaque, Event) void,
 userdata: ?*anyopaque,
 
 const tool_specs = [_]struct { [*:0]const u8, [*:0]const u8, [*:0]const u8 }{
-    .{ "pointer-symbolic", "select", "Select — select text or annotations, and follow links; arrows move an annotation (Shift: faster, Ctrl or Alt: by a pixel), double-click text to edit it" },
-    .{ "marker-symbolic", "highlight", "Highlight — drag over text to highlight" },
-    .{ "insert-text-symbolic", "text", "Text — click to type on the page, or on text to edit it; Esc or click elsewhere to finish" },
-    .{ "document-edit-symbolic", "draw", "Draw — freehand draw or sign (nearby strokes auto-group)" },
-    .{ "redact-symbolic", "redact", "Redact — drag over text, or drag a box over anything else, to mark it; Apply removes what is marked from the document" },
+    .{ "pointer-symbolic", "select", "Select" },
+    .{ "marker-symbolic", "highlight", "Highlight" },
+    .{ "insert-text-symbolic", "text", "Add Text" },
+    .{ "text-editor-symbolic", "edit-text", "Edit Text" },
+    .{ "document-edit-symbolic", "draw", "Draw" },
+    .{ "redact-symbolic", "redact", "Redact" },
 };
 
 pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaque) !*AnnotBar {
@@ -101,7 +102,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
 
     const apply_btn = c.gtk_button_new_with_label("Apply");
     c.gtk_widget_add_css_class(apply_btn, "destructive-action");
-    c.gtk_widget_set_tooltip_text(apply_btn, "Apply Redactions — remove what is marked from the document");
+    c.gtk_widget_set_tooltip_text(apply_btn, "Apply Redactions");
     c.gtk_box_append(box, apply_btn);
 
     c.gtk_box_append(box, c.gtk_separator_new(c.GTK_ORIENTATION_VERTICAL));
@@ -205,7 +206,7 @@ pub fn setTool(self: *AnnotBar, tool: Tool) void {
 /// Show the options for `kind` without changing the tool, e.g. for a selected annotation.
 /// Like the other setters, this doesn't report back.
 pub fn showOptions(self: *AnnotBar, kind: Tool) void {
-    c.gtk_widget_set_visible(self.color_btn, @intFromBool(kind != .select and kind != .redact));
+    c.gtk_widget_set_visible(self.color_btn, @intFromBool(kind != .select and kind != .redact and kind != .edit_text));
     c.gtk_widget_set_visible(self.font_box, @intFromBool(kind == .freetext));
     c.gtk_widget_set_visible(self.width_box, @intFromBool(kind == .ink));
     c.gtk_widget_set_visible(self.apply_btn, @intFromBool(kind == .redact));

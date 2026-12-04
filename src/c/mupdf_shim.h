@@ -177,6 +177,22 @@ int tpz_stext_image_at(TpzStext *st, float x, float y);
 int tpz_stext_highlight(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit, void *user);
 /* Emits the selection's UTF-8 text, as one const char; 0 on success */
 int tpz_stext_copy(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit, void *user);
+/* Typefaces a line of text is closest to, as the standard fonts MuPDF draws FreeText in */
+enum { TPZ_FAMILY_SANS = 0, TPZ_FAMILY_SERIF = 1, TPZ_FAMILY_MONO = 2 };
+/* A line of text on the page, as its first character styles it */
+typedef struct TpzTextLine {
+    TpzRect bbox;
+    float origin_x;      /* Where the first character sits on the baseline */
+    float origin_y;
+    float size;          /* Font size, in points */
+    float color[3];      /* RGB 0..1 */
+    int family;          /* TPZ_FAMILY_* */
+    const char *text;    /* UTF-8, without trailing spaces */
+} TpzTextLine;
+/* Emits the horizontal line of text at (x, y) as a TpzTextLine, if there is one; 0 on
+ * success, found or not */
+int tpz_stext_line_at(TpzContext *ctx, TpzStext *st, float x, float y, TpzEmit emit, void *user);
+
 enum { TPZ_IMAGE_PNG = 0, TPZ_IMAGE_JPEG = 1 };
 typedef struct TpzBytes {
     const unsigned char *data;
@@ -315,6 +331,24 @@ int tpz_doc_add_redaction(
     int page_num,
     const TpzRect *rects,
     size_t count,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+);
+
+/* Replace page text: remove the text overlapping `remove`, and nothing else under it,
+ * then, unless `text` is empty, write `text` in a FreeText annotation at `rect`, as
+ * tpz_doc_add_freetext does. One undo step. */
+int tpz_doc_replace_text(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    TpzRect remove,
+    TpzRect rect,
+    const char *text,
+    const char *font_name,
+    float font_size,
+    const float rgb[3],
     int *out_obj_num,
     char *err_buf,
     size_t err_len

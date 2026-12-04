@@ -299,7 +299,7 @@ pub fn syncBar(self: *AnnotEditor) void {
     }
     bar.showOptions(self.tool);
     const col = switch (self.tool) {
-        .highlight, .select, .redact => self.highlight_color,
+        .highlight, .select, .redact, .edit_text => self.highlight_color,
         .freetext => self.freetext_color,
         .ink => self.ink_color,
     };
@@ -325,7 +325,7 @@ pub fn setColor(self: *AnnotEditor, rgb: [3]f32) void {
         .highlight, .select => self.highlight_color = rgb,
         .freetext => self.freetext_color = rgb,
         .ink => self.ink_color = rgb,
-        .redact => {},
+        .redact, .edit_text => {},
     }
 }
 
@@ -687,9 +687,24 @@ pub fn preClick(self: *AnnotEditor, button: c.guint, x: f64, y: f64) bool {
             }
         }
     }
+    // With Edit Text, text added earlier is edited as with the Text tool, and a line of
+    // the document's text is retyped in place. While typing, a click elsewhere only
+    // finishes, as the page has changed under it.
+    if (button == 1 and self.tool == .edit_text) {
+        if (self.freeTextAtViewport(x, y)) |hit| {
+            if (!self.inline_text.isActive() or hit.annot.obj_num != self.inline_text.target.obj_num) {
+                self.beginFreeTextEdit(hit.page_index, hit.annot);
+                return true;
+            }
+        }
+        if (!self.inline_text.isActive()) {
+            _ = self.beginLineEdit(x, y);
+            return true;
+        }
+    }
     if (self.inline_text.isActive()) {
         self.finishInlineText();
-        if (button == 1 and self.tool == .freetext) return true;
+        if (button == 1 and (self.tool == .freetext or self.tool == .edit_text)) return true;
     }
     return false;
 }
@@ -772,7 +787,7 @@ pub fn dragBegin(self: *AnnotEditor, x: f64, y: f64, hit: ?Layout.HitResult) boo
         self.beginTransform(sel, if (h == .rotate) .rotate else .resize, h == .edge, x, y);
         return true;
     }
-    if (self.tool == .freetext) return true;
+    if (self.tool == .freetext or self.tool == .edit_text) return true;
     const at = hit orelse return false;
     if (self.tool == .ink) {
         const pt: PointPt = .{ .x = at.x_pt, .y = at.y_pt };
@@ -1182,6 +1197,48 @@ fn beginInlineText(self: *AnnotEditor, target: InlineTextEditor.Target, initial_
     self.syncBar();
 }
 
+/// Retype the line of page text at viewport point (x, y), in the standard font, size and
+/// colour closest to its own; false when there is no such line
+fn beginLineEdit(self: *AnnotEditor, x: f64, y: f64) bool {
+    const w = self.window();
+    const doc = w.doc orelse return false;
+    if (!doc.isPdf()) return false;
+    const hit = w.hitTestViewport(x, y) orelse return false;
+    const line = doc.lineAt(w.allocator, hit.page_index, hit.x_pt, hit.y_pt) orelse return false;
+    defer line.deinit(w.allocator);
+    const size = std.math.clamp(@round(line.size * 2.0) / 2.0, MIN_FONT_PT, MAX_FONT_PT);
+    self.beginInlineText(.{
+        .page_index = hit.page_index,
+        .x_pt = line.origin.x,
+        // The editor's first baseline lands on the line's
+        .y_pt = line.origin.y - size * InlineTextEditor.BASELINE_EM,
+        .font_name = fontNameBuf(@backingInt(line.family)),
+        .font_size = size,
+        .color = line.color,
+        .replaces = .{ .bbox = line.rect, .band = line.band() },
+    }, line.text);
+    Canvas.queueDraw(w.canvas);
+    return true;
+}
+
+/// Cover the line of page text being retyped on page `page_index`, drawn at (rx, ry),
+/// so only the editor's text shows
+pub fn drawReplacedLine(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32) void {
+    if (!self.inline_text.isActive()) return;
+    const t = self.inline_text.target;
+    const r = t.replaces orelse return;
+    if (t.page_index != page_index) return;
+    const w = self.window();
+    const paper: [3]f32 = if (w.dark_mode) dark.color(.{ 1.0, 1.0, 1.0 }) else .{ 1.0, 1.0, 1.0 };
+    const s = w.pageRectToScreen(page_index, rx, ry, .{
+        .x0 = r.bbox.x0 - 1.0,
+        .y0 = r.bbox.y0 - 1.0,
+        .x1 = r.bbox.x1 + 1.0,
+        .y1 = r.bbox.y1 + 1.0,
+    }, 0.0);
+    draw.rect(snapshot, s.x, s.y, s.w, s.h, .{ paper[0], paper[1], paper[2], 1.0 });
+}
+
 fn onPlaceInlineText(userdata: ?*anyopaque, _: *c.GtkWidget) void {
     const self: *AnnotEditor = cast(*AnnotEditor, userdata orelse return);
     const w = self.window();
@@ -1219,6 +1276,7 @@ fn commitInlineText(self: *AnnotEditor) ?AnnotRef {
     defer self.syncBar();
     const doc = w.doc orelse return null;
     const t = done.target;
+    if (t.replaces) |r| return self.commitLineEdit(done, r.band);
     const editing = t.obj_num != 0;
     if (editing) doc.setHiddenAnnot(null);
     if (t.page_index >= w.layout.page_sizes_pt.len) return null;
@@ -1258,6 +1316,26 @@ fn commitInlineText(self: *AnnotEditor) ?AnnotRef {
     };
     self.edited(t.page_index);
     return ref;
+}
+
+/// Apply a retyped line of page text: remove the line's text and write the new one in
+/// its place, or only remove it when emptied. Unchanged, the page is left alone.
+fn commitLineEdit(self: *AnnotEditor, done: InlineTextEditor.Committed, band: SelectionRect) ?AnnotRef {
+    const w = self.window();
+    const t = done.target;
+    Canvas.queueDraw(w.canvas);
+    if (!done.modified) return null;
+    const doc = w.doc orelse return null;
+    const font_len = std.mem.indexOfScalar(u8, &t.font_name, 0) orelse 0;
+    const font_z: [:0]const u8 = t.font_name[0..font_len :0];
+    const text: [:0]const u8 = if (done.isBlank()) "" else done.text;
+    var err_buf: [256]u8 = @splat(0);
+    const obj = doc.replaceText(t.page_index, band, done.annotRect(), text, font_z, t.font_size, t.color, &err_buf) catch {
+        w.showErrorToast(&err_buf, "Failed to edit text");
+        return null;
+    };
+    self.edited(t.page_index);
+    return if (obj) |o| .{ .page_index = t.page_index, .obj_num = o } else null;
 }
 
 /// Edit text annotation `ref` in place, if it is one

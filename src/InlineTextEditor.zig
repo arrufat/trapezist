@@ -12,7 +12,7 @@ const InlineTextEditor = @This();
 
 /// MuPDF draws FreeText with the first baseline 0.8 em below the top of the annotation
 /// rectangle and 1.2 em between baselines, starting at its left edge.
-const BASELINE_EM = 0.8;
+pub const BASELINE_EM = 0.8;
 const LINE_HEIGHT_EM = 1.2;
 
 /// Where and how the text goes on the page.
@@ -26,6 +26,9 @@ pub const Target = struct {
     color: [3]f32,
     /// The FreeText annotation being edited, or 0 for a new one
     obj_num: i32 = 0,
+    /// The line of page text being retyped, if any: it is covered while the editor is
+    /// open, and the text overlapping `band` is removed once the edit is committed
+    replaces: ?struct { bbox: RectPt, band: RectPt } = null,
 };
 
 /// Annotation rectangle holding text of `width_pt` x `height_pt` at (x_pt, y_pt). It is as

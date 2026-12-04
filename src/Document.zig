@@ -797,6 +797,59 @@ pub fn copySelection(
     return if (text.items.len > 0) text.items[0] else null;
 }
 
+/// A line of text on a page, as its first character styles it
+pub const TextLine = struct {
+    rect: SelectionRect,
+    /// Where the first character sits on the baseline
+    origin: layout.PointPt,
+    size: f32,
+    color: [3]f32,
+    /// In the order of the toolbar's font families
+    family: enum(u8) { sans = mc.TPZ_FAMILY_SANS, serif = mc.TPZ_FAMILY_SERIF, mono = mc.TPZ_FAMILY_MONO },
+    text: [:0]u8,
+
+    /// The band across the line's characters between its baseline and their x-height,
+    /// which the lines above and below don't reach into: removing the text overlapping
+    /// it removes this line alone
+    pub fn band(self: TextLine) SelectionRect {
+        return .{
+            .x0 = self.rect.x0,
+            .y0 = self.origin.y - self.size * 0.45,
+            .x1 = self.rect.x1,
+            .y1 = self.origin.y - self.size * 0.15,
+        };
+    }
+
+    pub fn deinit(self: TextLine, allocator: Allocator) void {
+        allocator.free(self.text);
+    }
+};
+
+fn textLine(allocator: Allocator, raw: *const mc.TpzTextLine) Allocator.Error!?TextLine {
+    return .{
+        .rect = rectFromC(raw.bbox),
+        .origin = .{ .x = raw.origin_x, .y = raw.origin_y },
+        .size = raw.size,
+        .color = raw.color,
+        .family = std.enums.fromInt(@FieldType(TextLine, "family"), raw.family) orelse .sans,
+        .text = try allocator.dupeSentinel(u8, std.mem.span(raw.text), 0),
+    };
+}
+
+/// The horizontal line of text at (x_pt, y_pt) on `page_index`, if any. The caller owns
+/// it and frees it with `deinit`.
+pub fn lineAt(self: *Document, allocator: Allocator, page_index: usize, x_pt: f32, y_pt: f32) ?TextLine {
+    const stext = self.stextFor(page_index) orelse return null;
+    var buf: [1]TextLine = undefined;
+    var lines: std.ArrayList(TextLine) = .initBuffer(&buf);
+    var gather: Gather(mc.TpzTextLine, TextLine, textLine) = .{ .allocator = allocator, .list = &lines };
+    if (mc.tpz_stext_line_at(self.root_ctx, stext, x_pt, y_pt, @TypeOf(gather).emit, &gather) != 0) {
+        for (lines.items) |l| l.deinit(allocator);
+        return null;
+    }
+    return if (lines.items.len > 0) lines.items[0] else null;
+}
+
 pub fn pageCount(self: *const Document) usize {
     return self.page_sizes.len;
 }
@@ -1068,6 +1121,40 @@ pub fn addHighlight(
     if (rc != 0) return error.AnnotFailed;
     self.edited(page_index);
     return obj_num;
+}
+
+/// Replace page text, as one undo step: remove the text overlapping `remove` on
+/// `page_index`, leaving what is drawn under it, then write `text` in a FreeText
+/// annotation at `rect` unless it is empty. Returns that annotation, if any.
+pub fn replaceText(
+    self: *Document,
+    page_index: usize,
+    remove: SelectionRect,
+    rect: SelectionRect,
+    text: [:0]const u8,
+    font_name: [:0]const u8,
+    font_size: f32,
+    rgb: [3]f32,
+    err_buf: []u8,
+) !?i32 {
+    var obj_num: c_int = 0;
+    const rc = mc.tpz_doc_replace_text(
+        self.root_ctx,
+        self.doc,
+        @intCast(page_index),
+        rectToC(remove),
+        rectToC(rect),
+        text.ptr,
+        font_name.ptr,
+        font_size,
+        &rgb,
+        &obj_num,
+        errBufPtr(err_buf),
+        err_buf.len,
+    );
+    if (rc != 0) return error.AnnotFailed;
+    self.edited(page_index);
+    return if (obj_num > 0) obj_num else null;
 }
 
 /// Mark `rects` of `page_index` for redaction, as one Redact annotation
@@ -2055,4 +2142,80 @@ test "redaction marks remove what lies under them once applied, undoably, and sa
     try std.testing.expect(!saved.textAt(0, 90, 85));
     try std.testing.expect(saved.textAt(0, 320, 85));
     try std.testing.expectEqual(@as(usize, 0), saved.getPageAnnots(0).len);
+}
+
+test "a line of page text is found, and replaced alone, as one undo step" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_replace_test.pdf";
+    // Three lines 14 pt apart at 12 pt, tightly set; the middle one over a grey band
+    const content =
+        "0.8 g 60 680 300 16 re f 0 g " ++
+        "BT /F1 12 Tf 72 700 Td (First line, above.) Tj ET " ++
+        "BT /F1 12 Tf 72 686 Td (Meeting on Thursday.) Tj ET " ++
+        "BT /F2 12 Tf 72 672 Td (Last line, below.) Tj ET";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    // Baselines at y = 92, 106 and 120 as MuPDF sees the page
+    try std.testing.expect(doc.lineAt(alloc, 0, 300, 103) == null);
+    const line = doc.lineAt(alloc, 0, 80, 102) orelse return error.TestUnexpectedResult;
+    defer line.deinit(alloc);
+    try std.testing.expectEqualStrings("Meeting on Thursday.", line.text);
+    try std.testing.expectApproxEqAbs(@as(f32, 106), line.origin.y, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 12), line.size, 0.1);
+    try std.testing.expectEqual(.sans, line.family);
+    const last = doc.lineAt(alloc, 0, 80, 116) orelse return error.TestUnexpectedResult;
+    defer last.deinit(alloc);
+    try std.testing.expectEqual(.serif, last.family);
+
+    // A pending redaction mark elsewhere on the page is left alone
+    _ = try doc.addRedaction(0, &.{.{ .x0 = 400, .y0 = 400, .x1 = 450, .y1 = 450 }}, &err_buf);
+
+    const rect: SelectionRect = .{ .x0 = 72, .y0 = 96.4, .x1 = 250, .y1 = 112 };
+    const obj = try doc.replaceText(0, line.band(), rect, "Meeting on Friday.", "Helv", 12, line.color, &err_buf);
+    try std.testing.expect(obj != null);
+    const Text = struct {
+        fn at(d: *Document, x: f32, y: f32) ![:0]u8 {
+            return (try d.copySelection(std.testing.allocator, 0, x, y, 400, y)) orelse try std.testing.allocator.dupeSentinel(u8, "", 0);
+        }
+    };
+    {
+        const above = try Text.at(doc, 72, 88);
+        defer alloc.free(above);
+        try std.testing.expectEqualStrings("First line, above.", std.mem.trim(u8, above, " \n"));
+        const below = try Text.at(doc, 72, 116);
+        defer alloc.free(below);
+        try std.testing.expectEqualStrings("Last line, below.", std.mem.trim(u8, below, " \n"));
+        const retyped = try Text.at(doc, 72, 102);
+        defer alloc.free(retyped);
+        try std.testing.expectEqualStrings("Meeting on Friday.", std.mem.trim(u8, retyped, " \n"));
+    }
+    var kinds: [2]AnnotType = undefined;
+    for (doc.getPageAnnots(0), 0..) |a, i| kinds[i] = a.annot_type;
+    try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
+    try std.testing.expectEqual(AnnotType.redact, kinds[0]);
+    try std.testing.expectEqual(AnnotType.free_text, kinds[1]);
+
+    // One step undoes both the removal and the new text
+    _ = try doc.undo(&err_buf);
+    const back = try Text.at(doc, 72, 102);
+    defer alloc.free(back);
+    try std.testing.expectEqualStrings("Meeting on Thursday.", std.mem.trim(u8, back, " \n"));
+    try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
+
+    // Emptied, the line is only removed
+    try std.testing.expect(try doc.replaceText(0, line.band(), rect, "", "Helv", 12, line.color, &err_buf) == null);
+    try std.testing.expect(!doc.textAt(0, 80, 102));
 }

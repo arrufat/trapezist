@@ -1005,6 +1005,7 @@ pub fn updateCanvasCursor(self: *Window) void {
             .none => null,
         },
         .freetext => if (self.hover == .clickable) "pointer" else "text",
+        .edit_text => if (self.hover == .text) "text" else null,
         .highlight => "text",
         .ink => "crosshair",
         // Text is marked as it is selected, anything else with a box
@@ -1401,6 +1402,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
         // A drawing in progress, or a box being marked for redaction
         self.annots.drawInk(snapshot, p, rx, ry, px_per_pt);
         self.annots.drawRedactArea(snapshot, p, rx, ry);
+        self.annots.drawReplacedLine(snapshot, p, rx, ry);
     }
     self.annots.drawSelection(snapshot);
 }
@@ -1782,6 +1784,8 @@ fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*a
             (if (hit.annot.isMovable()) .movable else .clickable)
         else if (self.linkAtViewport(x, y) != null) .clickable else if (self.textAtViewport(x, y)) .text else if (self.imageAtViewport(x, y) != null) .image else .none,
         .freetext => if (self.annots.freeTextAtViewport(x, y) != null) .clickable else .none,
+        // Text added earlier, and the document's own lines
+        .edit_text => if (self.annots.freeTextAtViewport(x, y) != null or self.textAtViewport(x, y)) .text else .none,
         .redact => if (self.textAtViewport(x, y)) .text else .none,
         else => .none,
     };
