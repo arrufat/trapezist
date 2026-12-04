@@ -230,12 +230,15 @@ typedef enum TpzAnnotType {
     TPZ_ANNOT_LINE = 12,
     TPZ_ANNOT_SQUARE = 13,
     TPZ_ANNOT_CIRCLE = 14,
+    TPZ_ANNOT_POLYGON = 15,
+    TPZ_ANNOT_POLYLINE = 16,
 } TpzAnnotType;
 
 typedef enum TpzShape {
     TPZ_SHAPE_ARROW = 0,
     TPZ_SHAPE_RECTANGLE = 1,
     TPZ_SHAPE_ELLIPSE = 2,
+    TPZ_SHAPE_POLYGON = 3,
 } TpzShape;
 
 typedef enum TpzWidgetType {
@@ -381,6 +384,21 @@ int tpz_doc_add_shape(
     TpzShape shape,
     TpzPoint a,
     TpzPoint b,
+    const float rgb[3],
+    float width,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+);
+
+/* Draw a closed polygon through the `n` `points` on `page_num` in `rgb`, `width` pt wide;
+ * *out_obj_num is its object number; 0 on success */
+int tpz_doc_add_polygon(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    const TpzPoint *points,
+    int n,
     const float rgb[3],
     float width,
     int *out_obj_num,

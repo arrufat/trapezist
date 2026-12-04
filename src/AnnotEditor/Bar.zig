@@ -84,6 +84,7 @@ const shape_specs = [_]struct { [*:0]const u8, [*:0]const u8 }{
     .{ "shape-arrow-symbolic", "Arrow" },
     .{ "shape-rectangle-symbolic", "Rectangle" },
     .{ "shape-ellipse-symbolic", "Ellipse" },
+    .{ "shape-polygon-symbolic", "Polygon: click each corner, double-click to close" },
 };
 
 /// The ways the Highlight tool marks text, in the order of `Document.Markup`

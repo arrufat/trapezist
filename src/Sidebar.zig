@@ -564,6 +564,8 @@ fn annotKind(name: []const u8) struct { [*:0]const u8, [*:0]const u8 } {
         .{ "Square", "Rectangle", "shape-rectangle-symbolic" },
         .{ "Circle", "Ellipse", "shape-ellipse-symbolic" },
         .{ "Line", "Line", "shape-arrow-symbolic" },
+        .{ "Polygon", "Polygon", "shape-polygon-symbolic" },
+        .{ "PolyLine", "Polyline", "shape-polygon-symbolic" },
         .{ "FileAttachment", "Attachment", "mail-attachment-symbolic" },
         .{ "Redact", "Redaction", "redact-symbolic" },
     };

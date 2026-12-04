@@ -135,6 +135,19 @@ const Transform = struct {
     }
 };
 
+/// The corners of a polygon placed so far, on one page
+const PolygonDraft = struct {
+    page: usize,
+    points: [MAX_CORNERS]PointPt = undefined,
+    n: usize = 0,
+
+    const MAX_CORNERS = 256;
+
+    fn corners(self: *const PolygonDraft) []const PointPt {
+        return self.points[0..self.n];
+    }
+};
+
 tool: Tool = .select,
 highlight_color: [3]f32 = MarkupPicker.colors[0],
 /// How the menu of selected text last marked it
@@ -155,6 +168,8 @@ shape_color: [3]f32 = .{ 0.88, 0.11, 0.14 },
 shape_width: f32 = 2.0,
 /// A shape being dragged out with the Shapes tool, between two page points
 shape_draft: ?struct { page: usize, start: PointPt, end: PointPt } = null,
+/// A polygon being placed corner by corner with the Shapes tool
+polygon: ?PolygonDraft = null,
 /// The comments of an annotation, being read and written
 comments: Comments = .{},
 ink_color: [3]f32 = .{ 0.10, 0.17, 0.36 },
@@ -203,6 +218,7 @@ pub fn reset(self: *AnnotEditor, update_ui: bool) void {
     self.dropTransform();
     self.redact_area = null;
     self.shape_draft = null;
+    self.polygon = null;
     self.selected = null;
     self.last_edit = null;
     self.menu_markup = null;
@@ -228,6 +244,7 @@ fn fontNameBuf(family: usize) [16]u8 {
 pub fn setTool(self: *AnnotEditor, tool: Tool) void {
     const w = self.window();
     self.finishInlineText();
+    self.finishPolygon();
     const drawn = if (self.tool == .ink and tool != .ink) self.commitInk() else null;
     self.tool = tool;
     if (tool != .select) self.selected = null;
@@ -244,6 +261,7 @@ pub fn setTool(self: *AnnotEditor, tool: Tool) void {
 /// Add any text being typed, and the drawing in progress
 pub fn finishPending(self: *AnnotEditor) void {
     self.comments.finish();
+    self.finishPolygon();
     self.finishField();
     self.finishInlineText();
     _ = self.commitInk();
@@ -448,6 +466,7 @@ pub fn setStrokeWidth(self: *AnnotEditor, width_pt: f32) void {
 
 /// Draw `kind` with the Shapes tool
 pub fn setShapeKind(self: *AnnotEditor, kind: Document.Shape) void {
+    self.finishPolygon();
     self.shape_kind = kind;
 }
 
@@ -618,6 +637,20 @@ pub fn delete(self: *AnnotEditor, ref: AnnotRef) void {
 
 /// Keys acting on the selected annotation; returns whether `keyval` was one.
 pub fn onKey(self: *AnnotEditor, keyval: c.guint, state: c.GdkModifierType) bool {
+    // Placing a polygon: Enter closes it, Backspace takes back a corner, Esc drops it
+    if (self.polygon) |*p| {
+        switch (keyval) {
+            keymap.Key.Return, keymap.Key.KP_Enter => self.finishPolygon(),
+            keymap.Key.BackSpace => {
+                p.n -|= 1;
+                if (p.n == 0) self.polygon = null;
+            },
+            keymap.Key.Escape => self.polygon = null,
+            else => return false,
+        }
+        Canvas.queueDraw(self.window().canvas);
+        return true;
+    }
     if (self.selected == null) return false;
     const sel = self.selectedAnnot() orelse {
         self.selected = null;
@@ -1077,7 +1110,7 @@ fn constrainShape(kind: Document.Shape, start: PointPt, end: PointPt) PointPt {
             const side = @max(@abs(dx), @abs(dy));
             return .{ .x = start.x + std.math.copysign(side, dx), .y = start.y + std.math.copysign(side, dy) };
         },
-        .arrow => {
+        .arrow, .polygon => {
             const len = @sqrt(dx * dx + dy * dy);
             const step = std.math.pi / 4.0;
             const angle = @round(std.math.atan2(dy, dx) / step) * step;
@@ -1097,6 +1130,7 @@ fn commitShape(self: *AnnotEditor) void {
     const big_enough = switch (self.shape_kind) {
         .arrow => @max(dx, dy) >= MIN_SHAPE_PT,
         .rectangle, .ellipse => @min(dx, dy) >= MIN_SHAPE_PT,
+        .polygon => false,
     };
     if (!big_enough) return;
     if (!doc.isPdf()) return w.showToast("Annotations are only supported on PDF files");
@@ -1107,8 +1141,74 @@ fn commitShape(self: *AnnotEditor) void {
     self.edited(d.page);
 }
 
-/// The shape being dragged out, on page `page_index` drawn at (rx, ry)
+/// A corner of the polygon being placed, clicked at (x, y): a double click, or a click
+/// on its first corner, closes it
+fn placeCorner(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    if (!doc.isPdf()) return w.showToast("Annotations are only supported on PDF files");
+    // The second click of a double click is where the first put a corner
+    if (n_press >= 2) return self.finishPolygon();
+    const scroll = w.scrollPos();
+    if (self.polygon) |*p| {
+        const pt = w.docToClampedPagePt(p.page, x + scroll.x, y + scroll.y);
+        const reach: f32 = @floatCast(HANDLE_REACH / (w.layout.zoom * geometry.PT_TO_CSS_PX));
+        const first = p.points[0];
+        if (p.n >= 3 and @abs(pt.x - first.x) <= reach and @abs(pt.y - first.y) <= reach) return self.finishPolygon();
+        if (p.n < p.points.len) {
+            p.points[p.n] = pt;
+            p.n += 1;
+        }
+    } else {
+        const hit = w.hitTestViewport(x, y) orelse return;
+        self.select(null);
+        self.polygon = .{ .page = hit.page_index };
+        self.polygon.?.points[0] = .{ .x = hit.x_pt, .y = hit.y_pt };
+        self.polygon.?.n = 1;
+    }
+    Canvas.queueDraw(w.canvas);
+}
+
+/// Add the polygon placed, if it has corners enough
+fn finishPolygon(self: *AnnotEditor) void {
+    const p = self.polygon orelse return;
+    self.polygon = null;
+    const w = self.window();
+    Canvas.queueDraw(w.canvas);
+    if (p.n < 3) return;
+    const doc = w.doc orelse return;
+    var err_buf: [256]u8 = @splat(0);
+    _ = doc.addPolygon(p.page, p.corners(), self.shape_color, self.shape_width, &err_buf) catch {
+        return w.showErrorToast(&err_buf, "Failed to add the shape");
+    };
+    self.edited(p.page);
+}
+
+/// The polygon being placed on page `page_index`, drawn at (rx, ry), its next side to
+/// the pointer
+fn drawPolygonDraft(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32, px_per_pt: f64) void {
+    const p = &(self.polygon orelse return);
+    if (p.page != page_index) return;
+    const w = self.window();
+    const scale: f32 = @floatCast(px_per_pt);
+    var xy: [2 * (PolygonDraft.MAX_CORNERS + 1)]f32 = undefined;
+    var n: usize = 0;
+    for (p.corners()) |pt| {
+        const v = w.layout.pagePtToViewPt(page_index, pt.x, pt.y);
+        xy[n] = rx + v.x * scale;
+        xy[n + 1] = ry + v.y * scale;
+        n += 2;
+    }
+    xy[n] = @floatCast(w.pointer_x);
+    xy[n + 1] = @floatCast(w.pointer_y);
+    n += 2;
+    const line_w: f32 = @max(1.0, self.shape_width * scale);
+    draw.polyline(snapshot, xy[0..n], line_w, .{ self.shape_color[0], self.shape_color[1], self.shape_color[2], 1.0 });
+}
+
+/// The shape being dragged out or placed, on page `page_index` drawn at (rx, ry)
 pub fn drawShapeDraft(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32, px_per_pt: f64) void {
+    self.drawPolygonDraft(snapshot, page_index, rx, ry, px_per_pt);
     const d = self.shape_draft orelse return;
     if (d.page != page_index) return;
     const w = self.window();
@@ -1125,6 +1225,7 @@ pub fn drawShapeDraft(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: u
             const bh = @max(0.0, r.h - line_w);
             if (self.shape_kind == .rectangle) draw.rectOutline(snapshot, x, y, bw, bh, line_w, color) else draw.ellipse(snapshot, x, y, bw, bh, line_w, color);
         },
+        .polygon => {},
         .arrow => {
             const a = w.layout.pagePtToViewPt(page_index, d.start.x, d.start.y);
             const b = w.layout.pagePtToViewPt(page_index, d.end.x, d.end.y);
@@ -1213,6 +1314,10 @@ pub fn click(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) bool {
             .font_size = self.freetext_font_size,
             .color = self.freetext_color,
         }, "");
+        return true;
+    }
+    if (self.tool == .shape and self.shape_kind == .polygon) {
+        self.placeCorner(n_press, x, y);
         return true;
     }
     if (self.tool == .note or self.tool == .caret) {
@@ -1308,6 +1413,8 @@ pub fn dragBegin(self: *AnnotEditor, x: f64, y: f64, hit: ?Layout.HitResult) boo
         Canvas.queueDraw(w.canvas);
         return true;
     }
+    // A polygon is placed by clicking
+    if (self.tool == .shape and self.shape_kind == .polygon) return true;
     if (self.tool == .shape) {
         const pt: PointPt = .{ .x = at.x_pt, .y = at.y_pt };
         self.select(null);
@@ -1396,6 +1503,8 @@ pub fn dragEnd(self: *AnnotEditor) bool {
 /// Mid-drag the cursor stays as it was; else what the pointer at (x, y) is over
 pub fn pointerMoved(self: *AnnotEditor, x: f64, y: f64) enum { dragging, idle } {
     const w = self.window();
+    // The polygon's next side follows the pointer
+    if (self.polygon != null) Canvas.queueDraw(w.canvas);
     const dragging = if (self.xform) |t| t.dragging() else false;
     const handle = if (dragging) self.hover_handle else self.handleAt(x, y);
     if (!std.meta.eql(handle, self.hover_handle)) {
@@ -1516,7 +1625,7 @@ fn handleAt(self: *AnnotEditor, x: f64, y: f64) ?SelectionHandle {
         if (near(cornerPoint(f.outline, @intCast(i)), px, py)) return .{ .corner = @intCast(i) };
     }
     if (!stretches(f.hit.annot)) return null;
-    // A picture, rectangle or ellipse keeps an upright box: turning it would only resize it
+    // A picture or ellipse keeps an upright box: turning it would only resize it
     if (turns(f.hit.annot) and near(rotateKnob(f.outline), px, py)) return .rotate;
     for (0..4) |i| {
         if (near(edgePoint(f.outline, @intCast(i)), px, py)) return .{ .edge = @intCast(i) };
@@ -1529,10 +1638,13 @@ fn resizes(a: PageAnnot) bool {
     return a.isMovable() and a.annot_type != .note and a.annot_type != .caret;
 }
 
-/// Whether annotation `a` turns: drawings and lines are points, which turn; the boxes of
-/// pictures, rectangles and ellipses stay upright
+/// Whether annotation `a` turns: drawings, lines and polygons are points, which turn,
+/// and rectangles become polygons too; the boxes of pictures and ellipses stay upright
 fn turns(a: PageAnnot) bool {
-    return a.annot_type == .ink or (a.annot_type == .shape and std.mem.eql(u8, a.subtypeName(), "Line"));
+    if (a.annot_type == .ink) return true;
+    if (a.annot_type != .shape) return false;
+    // A rectangle turned becomes a polygon
+    return !std.mem.eql(u8, a.subtypeName(), "Circle");
 }
 
 /// Whether annotation `a` stretches along one axis from the middle of a side

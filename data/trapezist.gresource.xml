@@ -11,6 +11,7 @@
     <file preprocess="xml-stripblanks" alias="shape-arrow-symbolic.svg">icons/scalable/actions/shape-arrow-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="shape-rectangle-symbolic.svg">icons/scalable/actions/shape-rectangle-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="shape-ellipse-symbolic.svg">icons/scalable/actions/shape-ellipse-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="shape-polygon-symbolic.svg">icons/scalable/actions/shape-polygon-symbolic.svg</file>
   </gresource>
   <!-- Cursors the Adwaita cursor theme lacks, at 1x, 2x and 3x -->
   <gresource prefix="/io/arrufat/trapezist/cursors">

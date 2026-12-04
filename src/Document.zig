@@ -321,6 +321,8 @@ pub const Shape = enum(u8) {
     arrow = mc.TPZ_SHAPE_ARROW,
     rectangle = mc.TPZ_SHAPE_RECTANGLE,
     ellipse = mc.TPZ_SHAPE_ELLIPSE,
+    /// Placed corner by corner, with `addPolygon`
+    polygon = mc.TPZ_SHAPE_POLYGON,
 };
 
 pub const WidgetType = enum {
@@ -1479,7 +1481,7 @@ fn pageAnnot(allocator: Allocator, raw: *const mc.TpzAnnotInfo) Allocator.Error!
             mc.TPZ_ANNOT_STAMP => .stamp,
             mc.TPZ_ANNOT_NOTE => .note,
             mc.TPZ_ANNOT_CARET => .caret,
-            mc.TPZ_ANNOT_LINE, mc.TPZ_ANNOT_SQUARE, mc.TPZ_ANNOT_CIRCLE => .shape,
+            mc.TPZ_ANNOT_LINE, mc.TPZ_ANNOT_SQUARE, mc.TPZ_ANNOT_CIRCLE, mc.TPZ_ANNOT_POLYGON, mc.TPZ_ANNOT_POLYLINE => .shape,
             else => .other,
         },
         .widget_type = switch (raw.widget_type) {
@@ -1566,6 +1568,15 @@ pub fn addReply(self: *Document, page_index: usize, parent: i32, text: [:0]const
 pub fn addShape(self: *Document, page_index: usize, shape: Shape, a: geometry.PointPt, b: geometry.PointPt, rgb: [3]f32, width: f32, err_buf: []u8) !i32 {
     var obj: c_int = 0;
     if (mc.tpz_doc_add_shape(self.root_ctx, self.doc, @intCast(page_index), @backingInt(shape), .{ .x = a.x, .y = a.y }, .{ .x = b.x, .y = b.y }, &rgb, width, &obj, errBufPtr(err_buf), err_buf.len) != 0) return error.AnnotFailed;
+    self.edited(page_index);
+    return obj;
+}
+
+/// Draw a closed polygon through `points` on `page_index` in `rgb`, `width` points wide.
+/// Returns the annotation.
+pub fn addPolygon(self: *Document, page_index: usize, points: []const geometry.PointPt, rgb: [3]f32, width: f32, err_buf: []u8) !i32 {
+    var obj: c_int = 0;
+    if (mc.tpz_doc_add_polygon(self.root_ctx, self.doc, @intCast(page_index), @ptrCast(points.ptr), @intCast(points.len), &rgb, width, &obj, errBufPtr(err_buf), err_buf.len) != 0) return error.AnnotFailed;
     self.edited(page_index);
     return obj;
 }
@@ -3333,6 +3344,41 @@ test "shapes are drawn, moved, resized and restyled" {
     try std.testing.expect(annots[1].rect.x1 >= 499);
     try std.testing.expectApproxEqAbs(@as(f32, 4), annots[1].border_width, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 5), annots[0].border_width, 0.01);
+}
+
+test "polygons are drawn, and a rectangle turned becomes one, keeping its replies" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_polygon_test.pdf";
+    try writeBlankPdf(io, path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const blue = [3]f32{ 0.21, 0.52, 0.89 };
+    const tri = try doc.addPolygon(0, &.{ .{ .x = 100, .y = 100 }, .{ .x = 200, .y = 100 }, .{ .x = 150, .y = 180 } }, blue, 2, &err_buf);
+    var a = doc.getPageAnnots(0)[0];
+    try std.testing.expectEqual(tri, a.obj_num);
+    try std.testing.expectEqual(AnnotType.shape, a.annot_type);
+    try std.testing.expectEqualStrings("Polygon", a.subtypeName());
+    try std.testing.expect(a.rect.x0 <= 100 and a.rect.x1 >= 200 and a.rect.y1 >= 180);
+    try doc.transformAnnot(0, tri, .translate(50, 0), 1.0, false, &err_buf);
+    a = doc.getPageAnnots(0)[0];
+    try std.testing.expect(a.rect.x0 > 140 and a.rect.x1 >= 250);
+
+    const box = try doc.addShape(0, .rectangle, .{ .x = 300, .y = 300 }, .{ .x = 400, .y = 340 }, blue, 2, &err_buf);
+    _ = try doc.addReply(0, box, "Turn it", false, &err_buf);
+    // A quarter turn about its middle: as tall as it was wide
+    try doc.transformAnnot(0, box, .rotateAbout(std.math.pi / 2.0, 350, 320), 1.0, false, &err_buf);
+    const annots = doc.getPageAnnots(0);
+    try std.testing.expectEqual(@as(usize, 3), annots.len);
+    try std.testing.expectEqual(box, annots[1].obj_num);
+    try std.testing.expectEqualStrings("Polygon", annots[1].subtypeName());
+    try std.testing.expect(annots[1].rect.y1 - annots[1].rect.y0 > 95);
+    try std.testing.expect(annots[1].rect.x1 - annots[1].rect.x0 < 50);
+    try std.testing.expectEqual(box, annots[2].in_reply_to);
 }
 
 test "a caret marks where text goes, and says what" {

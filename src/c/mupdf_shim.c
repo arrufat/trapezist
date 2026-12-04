@@ -1249,6 +1249,8 @@ static TpzAnnotType map_annot_type(enum pdf_annot_type t) {
         case PDF_ANNOT_LINE: return TPZ_ANNOT_LINE;
         case PDF_ANNOT_SQUARE: return TPZ_ANNOT_SQUARE;
         case PDF_ANNOT_CIRCLE: return TPZ_ANNOT_CIRCLE;
+        case PDF_ANNOT_POLYGON: return TPZ_ANNOT_POLYGON;
+        case PDF_ANNOT_POLY_LINE: return TPZ_ANNOT_POLYLINE;
         default: return TPZ_ANNOT_OTHER;
     }
 }
@@ -1374,7 +1376,8 @@ int tpz_doc_is_linearized(TpzContext *ctx, TpzDoc *doc) {
 
 /* Whether annotations of `type` are drawn with a line of a width of their own */
 static int is_stroked(enum pdf_annot_type type) {
-    return type == PDF_ANNOT_INK || type == PDF_ANNOT_LINE || type == PDF_ANNOT_SQUARE || type == PDF_ANNOT_CIRCLE;
+    return type == PDF_ANNOT_INK || type == PDF_ANNOT_LINE || type == PDF_ANNOT_SQUARE || type == PDF_ANNOT_CIRCLE ||
+           type == PDF_ANNOT_POLYGON || type == PDF_ANNOT_POLY_LINE;
 }
 
 static void annot_info(fz_context *fz, pdf_annot *a, enum pdf_annot_type type, TpzAnnotInfo *info) {
@@ -2005,6 +2008,57 @@ int tpz_doc_add_shape(
     return status;
 }
 
+typedef struct PolygonOp {
+    const fz_point *points;
+    int n;
+    const float *rgb;
+    float width;
+    int out_obj_num;
+} PolygonOp;
+
+static void op_add_polygon(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
+    (void)pdf;
+    (void)target;
+    PolygonOp *op = ud;
+    pdf_annot *annot = NULL;
+    fz_var(annot);
+    fz_try(fz) {
+        annot = create_annot(fz, page, PDF_ANNOT_POLYGON);
+        pdf_set_annot_vertices(fz, annot, op->n, op->points);
+        pdf_set_annot_border_width(fz, annot, op->width);
+        pdf_set_annot_color(fz, annot, 3, op->rgb);
+        pdf_update_annot(fz, annot);
+        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
+    } fz_always(fz) {
+        pdf_drop_annot(fz, annot);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_doc_add_polygon(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    const TpzPoint *points,
+    int n,
+    const float rgb[3],
+    float width,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+) {
+    if (out_obj_num) *out_obj_num = 0;
+    if (!points || n < 3 || !rgb || width <= 0) {
+        write_err(err_buf, err_len, "invalid polygon arguments");
+        return -1;
+    }
+    PolygonOp op = { (const fz_point *)points, n, rgb, width, 0 };
+    int status = run_pdf_page_op(ctx, doc, page_num, "Add Shape", 0, 0, op_add_polygon, &op, err_buf, err_len);
+    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
+    return status;
+}
+
 typedef struct CaretOp {
     TpzRect rect;
     const float *rgb;
@@ -2308,6 +2362,31 @@ static void op_transform_annot(fz_context *fz, pdf_document *pdf, pdf_page *page
             } fz_catch(fz) {
                 fz_rethrow(fz);
             }
+        }
+    } else if (pdf_annot_type(fz, annot) == PDF_ANNOT_SQUARE && (op->m.b != 0 || op->m.c != 0)) {
+        /* Turned, a rectangle's box would no longer be upright: it becomes the polygon
+         * of its corners, where its line runs, keeping what it is (its replies...) */
+        fz_rect r = pdf_annot_rect(fz, annot);
+        float inset = pdf_annot_border_width(fz, annot) / 2.0f;
+        fz_point v[4] = {
+            { r.x0 + inset, r.y0 + inset }, { r.x1 - inset, r.y0 + inset },
+            { r.x1 - inset, r.y1 - inset }, { r.x0 + inset, r.y1 - inset },
+        };
+        for (int i = 0; i < 4; i++) v[i] = fz_transform_point(v[i], op->m);
+        pdf_obj *obj = pdf_annot_obj(fz, annot);
+        pdf_dict_put(fz, obj, PDF_NAME(Subtype), PDF_NAME(Polygon));
+        pdf_dict_del(fz, obj, PDF_NAME(RD));
+        pdf_set_annot_vertices(fz, annot, 4, v);
+    } else if (pdf_annot_has_vertices(fz, annot) && pdf_annot_vertex_count(fz, annot) > 0) {
+        int n = pdf_annot_vertex_count(fz, annot);
+        fz_point *v = fz_malloc_array(fz, n, fz_point);
+        fz_try(fz) {
+            for (int i = 0; i < n; i++) v[i] = fz_transform_point(pdf_annot_vertex(fz, annot, i), op->m);
+            pdf_set_annot_vertices(fz, annot, n, v);
+        } fz_always(fz) {
+            fz_free(fz, v);
+        } fz_catch(fz) {
+            fz_rethrow(fz);
         }
     } else if (pdf_annot_type(fz, annot) == PDF_ANNOT_LINE) {
         fz_point a, b;
