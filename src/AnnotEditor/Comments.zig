@@ -12,8 +12,8 @@ const Document = @import("../Document.zig");
 const PageAnnot = Document.PageAnnot;
 const Comments = @This();
 
-/// The popover closed: page `page_index` changed if `changed`; `err` says what failed
-pub const OnDone = *const fn (owner: ?*anyopaque, page_index: usize, changed: bool, err: ?[]const u8) void;
+/// The popover closed; `err` says what failed, if anything did
+pub const OnDone = *const fn (owner: ?*anyopaque, err: ?[]const u8) void;
 
 /// A text written in the popover, of annotation `obj_num`
 const Text = struct {
@@ -287,18 +287,18 @@ fn onClosed(pop: *c.GtkPopover, data: ?*anyopaque) callconv(.c) void {
     defer for (texts) |t| allocator.free(t.initial);
     if (self.on_done) |done| {
         self.on_done = null;
-        const changed = self.save(texts, replies) catch |e| {
-            done(self.owner, self.ref.page_index, true, if (e == error.OutOfMemory) "Out of memory" else self.doc.lastError());
+        self.save(texts, replies) catch |e| {
+            done(self.owner, if (e == error.OutOfMemory) "Out of memory" else self.doc.lastError());
             return ui.unparentLater(pop);
         };
-        done(self.owner, self.ref.page_index, changed, null);
+        done(self.owner, null);
     }
     ui.unparentLater(pop);
 }
 
 /// Write the texts changed and the reply, in one undo step, which adding a fresh
-/// annotation began; returns whether anything changed
-fn save(self: *Comments, texts: []const Text, replies: []const Reply) !bool {
+/// annotation began
+fn save(self: *Comments, texts: []const Text, replies: []const Reply) !void {
     var wrote = false;
     for (texts) |t| {
         if (goneIn(replies, t.obj_num)) continue;
@@ -320,9 +320,7 @@ fn save(self: *Comments, texts: []const Text, replies: []const Reply) !bool {
         const z = try allocator.dupeSentinel(u8, reply, 0);
         defer allocator.free(z);
         _ = try self.doc.addReply(self.ref.page_index, self.ref.obj_num, z, self.fresh or wrote);
-        wrote = true;
     }
-    return wrote;
 }
 
 /// Whether `obj_num` is among the replies deleted

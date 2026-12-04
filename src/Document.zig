@@ -536,6 +536,8 @@ mod_date_set: bool = false,
 /// Why the last edit, undo, save or change to the pages failed, as MuPDF told. Written
 /// on the main thread only: the render workers' calls record no errors.
 last_error: [256]u8 = @splat(0),
+/// Told of every change made through this handle, once it is made
+on_change: ?ChangeListener = null,
 
 pub const AnnotRef = struct {
     page_index: usize,
@@ -670,6 +672,27 @@ fn errBuf(self: *Document) [*c]u8 {
     return &self.last_error;
 }
 
+/// What a change touched, as told to `on_change`
+pub const Change = union(enum) {
+    /// The content (drawing, annotations) of these pages
+    pages: []const usize,
+    /// The content of any page
+    all_pages,
+    /// The pages themselves: their number, order, sizes or rotation; `page_map` and
+    /// `render_map` tell where each went
+    layout,
+    metadata,
+};
+
+pub const ChangeListener = struct {
+    context: *anyopaque,
+    func: *const fn (context: *anyopaque, change: Change) void,
+};
+
+fn notify(self: *Document, change: Change) void {
+    if (self.on_change) |l| l.func(l.context, change);
+}
+
 pub fn deinit(self: *Document) void {
     self.dropStext(null);
     self.dropSteps(0);
@@ -704,6 +727,7 @@ pub fn title(self: *Document, buf: []u8) ?[]const u8 {
 pub fn setMetadata(self: *Document, key: [*:0]const u8, value: [:0]const u8) !void {
     if (mc.tpz_doc_set_metadata(self.root_ctx, self.doc, key, value.ptr) != 0) return error.MetadataFailed;
     if (std.mem.eql(u8, std.mem.span(key), "info:ModDate")) self.mod_date_set = true;
+    self.notify(.metadata);
 }
 
 /// MuPDF metadata `key` ("format", "encryption", "info:Author"…), trimmed, or null
@@ -1327,6 +1351,7 @@ pub fn undo(self: *Document) !Changed {
     }
     self.undo_pos = self.undoState().current;
     try self.invalidate(step.changed, map, step.turned);
+    self.notifyStep(step.changed);
     return step.changed;
 }
 
@@ -1341,7 +1366,16 @@ pub fn redo(self: *Document) !Changed {
     }
     self.undo_pos = self.undoState().current;
     try self.invalidate(step.changed, map, step.turned);
+    self.notifyStep(step.changed);
     return step.changed;
+}
+
+fn notifyStep(self: *Document, changed: Changed) void {
+    switch (changed) {
+        .page => |p| self.notify(.{ .pages = &.{p} }),
+        .any => self.notify(.all_pages),
+        .pages => self.notify(.layout),
+    }
 }
 
 fn stepAt(self: *const Document, step: c_int) Step {
@@ -1381,11 +1415,12 @@ fn setPageMap(self: *Document, map: ?[]?usize, turned: []const usize) void {
     };
 }
 
-/// After an edit of `page_index`: drop what showed it, and note the page against the
-/// undo step the edit made or joined
+/// After an edit of `page_index`: drop what showed it, note the page against the undo
+/// step the edit made or joined, and tell `on_change`
 fn edited(self: *Document, page_index: usize) void {
     self.invalidatePage(page_index);
     self.noteStep(.{ .page = page_index }, null, &.{});
+    self.notify(.{ .pages = &.{page_index} });
 }
 
 /// Note what an edit changed against the undo step it made or joined; takes `page_map`
@@ -1471,6 +1506,7 @@ fn pagesChanged(self: *Document, map: ?[]?usize, turned: []const usize) Allocato
         self.noteStep(.pages, null, &.{});
     }
     try self.refreshPages(copy, turned);
+    self.notify(.layout);
 }
 
 /// A map of the `count` pages, each staying where it is; owned
@@ -1945,6 +1981,7 @@ pub fn applyRedactions(self: *Document) !usize {
     if (pages > 0) {
         self.invalidateAllPages();
         self.noteStep(.any, null, &.{});
+        self.notify(.all_pages);
     }
     return @intCast(pages);
 }
@@ -2025,6 +2062,7 @@ pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page:
     self.invalidatePage(src_page);
     self.invalidatePage(dst_page);
     self.noteStep(.any, null, &.{});
+    self.notify(.{ .pages = &.{ src_page, dst_page } });
     return moved;
 }
 
@@ -2807,6 +2845,50 @@ test "undo and redo tell which page they changed" {
     try std.testing.expectEqual(Changed{ .page = 1 }, try doc.undo());
     try std.testing.expectEqual(Changed{ .page = 1 }, try doc.undo());
     try std.testing.expectEqual(Changed{ .page = 0 }, try doc.undo());
+}
+
+test "every change is told to on_change, once" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_on_change_test.pdf";
+    try writeBlankPdf(io, path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const Heard = struct {
+        tags: [8]std.meta.Tag(Change) = undefined,
+        pages: [8]usize = undefined,
+        n: usize = 0,
+
+        fn onChange(context: *anyopaque, change: Change) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.tags[self.n] = change;
+            self.pages[self.n] = switch (change) {
+                .pages => |p| p.len,
+                else => 0,
+            };
+            self.n += 1;
+        }
+    };
+    var heard: Heard = .{};
+    doc.on_change = .{ .context = &heard, .func = Heard.onChange };
+
+    const rect: SelectionRect = .{ .x0 = 100, .y0 = 100, .x1 = 300, .y1 = 130 };
+    const text = try doc.addFreeText(0, rect, "one", "Helv", 12, .{ 0, 0, 0 });
+    _ = try doc.moveAnnotToPage(0, text, 1, .translate(0, 50));
+    _ = try doc.undo();
+    try doc.rotatePages(&.{1}, 90);
+    try doc.setMetadata("info:Title", "Told");
+    // Hiding an annotation while it is dragged is no change
+    doc.setHiddenAnnot(.{ .page_index = 0, .obj_num = text });
+    doc.setHiddenAnnot(null);
+
+    try std.testing.expectEqual(@as(usize, 5), heard.n);
+    try std.testing.expectEqualSlices(std.meta.Tag(Change), &.{ .pages, .pages, .all_pages, .layout, .metadata }, heard.tags[0..5]);
+    try std.testing.expectEqualSlices(usize, &.{ 1, 2 }, heard.pages[0..2]);
 }
 
 test "redaction marks remove what lies under them once applied, undoably, and saving drops it" {

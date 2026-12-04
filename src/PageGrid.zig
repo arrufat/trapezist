@@ -420,10 +420,9 @@ fn syncActions(self: *PageGrid) void {
 
 // ---------------- Changes ----------------
 
-/// After the document's pages changed: show it everywhere, then select `first` and the
-/// `count` pages after it
+/// After the document's pages changed, which the window shows everywhere: select
+/// `first` and the `count` pages after it
 fn changed(self: *PageGrid, first: usize, count: usize) void {
-    self.window.pagesChanged();
     if (first >= self.pageCount()) return;
     self.selected.unsetAll();
     self.selected.setRangeValue(.{ .start = first, .end = @min(self.pageCount(), first + count) }, true);
@@ -438,9 +437,8 @@ fn changed(self: *PageGrid, first: usize, count: usize) void {
 pub fn rotatePages(self: *PageGrid, pages: []const usize, degrees: i32) void {
     const d = self.doc() orelse return;
     if (pages.len == 0) return;
-    d.rotatePages(pages, degrees) catch return self.window.showDocError("Couldn't rotate the pages");
     // The pages stay where they were, and selected
-    self.window.pagesChanged();
+    d.rotatePages(pages, degrees) catch return self.window.showDocError("Couldn't rotate the pages");
 }
 
 /// Delete `pages`, the page after the first of them then selected; false if they

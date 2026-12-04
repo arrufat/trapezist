@@ -400,6 +400,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 /// Show `new_doc`, just opened; `keep` is the scroll position to keep when reloading.
 pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos) void {
     self.doc = new_doc;
+    new_doc.on_change = .{ .context = self, .func = onDocChanged };
     self.layout.setPages(new_doc.page_sizes) catch {
         self.closeDocument(true);
         self.showToast("Out of memory loading document layout");
@@ -970,7 +971,7 @@ pub fn invalidateAndRerenderPage(self: *Window, page_index: usize) void {
     self.invalidateAndRerenderPages(&.{page_index});
 }
 
-pub fn invalidateAndRerenderPages(self: *Window, pages: []const usize) void {
+fn invalidateAndRerenderPages(self: *Window, pages: []const usize) void {
     self.rerenderPages(pages);
     for (pages) |p| {
         self.sidebar.invalidateThumbPage(p);
@@ -979,10 +980,25 @@ pub fn invalidateAndRerenderPages(self: *Window, pages: []const usize) void {
     }
 }
 
+/// Show any change to the document, wherever it was made: on the pages, in the sidebar,
+/// thumbnails and page grid, and in the unsaved mark and the toolbar
+fn onDocChanged(context: *anyopaque, change: Document.Change) void {
+    const self: *Window = cast(*Window, context);
+    const doc = self.doc orelse return;
+    switch (change) {
+        .pages => |pages| self.invalidateAndRerenderPages(pages),
+        .all_pages => self.invalidateAndRerenderAll(),
+        .layout => self.pagesChanged(),
+        .metadata => {},
+    }
+    self.session.setDirty(doc.hasUnsavedChanges());
+    self.annots.syncBar();
+}
+
 /// After the document's pages changed (their number, order, sizes or rotation), and
 /// `doc` with them: lay them out again, staying on the same page number as far as it
 /// still exists, and drop everything kept by page (renders, search, selection, jumps)
-pub fn pagesChanged(self: *Window) void {
+fn pagesChanged(self: *Window) void {
     const doc = self.doc orelse return;
     const keep_page = self.currentPage();
     self.layout.setPages(doc.page_sizes) catch {
@@ -1011,9 +1027,6 @@ pub fn pagesChanged(self: *Window) void {
     self.relayout(self.scrollPos().x, self.layout.pageTopScrollY(page));
     self.updatePageIndicator(self.scrollPos().y);
     self.updateChapter(self.scrollPos().y);
-    self.annots.updateUndoRedoState();
-    self.session.setDirty(doc.hasUnsavedChanges());
-    self.updateWindowTitle();
 }
 
 fn showPageTotal(self: *Window, count: usize) void {
@@ -1055,7 +1068,7 @@ pub fn leaveOrganize(self: *Window, page: ?usize) void {
 }
 
 /// After a change that may touch any page, as undoing an edit MuPDF can't place
-pub fn invalidateAndRerenderAll(self: *Window) void {
+fn invalidateAndRerenderAll(self: *Window) void {
     if (self.renderer) |r| r.invalidateContent();
     self.cache.invalidateAll();
     self.restartRenders();
@@ -1088,12 +1101,6 @@ pub fn updateCanvasCursor(self: *Window) void {
         .redact => if (self.hover == .text) "text" else "crosshair",
     };
     ui.setCursor(self.canvas, cursor_name);
-}
-
-/// The metadata was edited in the Properties dialog: unsaved, and maybe a new title
-fn onMetadataChanged(userdata: ?*anyopaque) void {
-    const self: *Window = cast(*Window, userdata orelse return);
-    self.session.setDirty(true);
 }
 
 fn copySelectionToClipboard(self: *Window) void {
@@ -1367,8 +1374,6 @@ fn executeAction(self: *Window, action: keymap.Action) void {
                 cast(*c.GtkWidget, self.window),
                 doc,
                 self.session.path orelse "",
-                &onMetadataChanged,
-                self,
             ) orelse return;
             self.properties_dialog = dialog;
             c.g_object_add_weak_pointer(@ptrCast(dialog), @ptrCast(&self.properties_dialog));

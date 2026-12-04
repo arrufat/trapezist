@@ -10,9 +10,6 @@ const Document = @import("Document.zig");
 
 const PT_PER_MM: f32 = 72.0 / 25.4;
 
-/// Called after the metadata was edited: the document has unsaved changes
-pub const ChangedFn = *const fn (userdata: ?*anyopaque) void;
-
 /// The metadata fields, in Papers' order: row title and MuPDF key
 const text_fields = [_]struct { [*:0]const u8, [*:0]const u8 }{
     .{ "Title", "info:Title" },
@@ -33,8 +30,6 @@ const MAX_VALUE = 1024;
 const State = struct {
     allocator: std.mem.Allocator,
     doc: *Document,
-    on_changed: ChangedFn,
-    userdata: ?*anyopaque,
     editing: bool = false,
     /// Read-only rows, shown when not editing and the field has a value
     text_views: [text_fields.len]*c.GtkWidget,
@@ -60,22 +55,18 @@ const State = struct {
 };
 
 /// Show the properties of `doc`, opened from `path`, over `parent`. A PDF's metadata can be
-/// edited, with the header bar's Edit toggle, as in pdftag; `on_changed` hears of edits.
+/// edited, with the header bar's Edit toggle, as in pdftag; the document tells of edits.
 /// The window must close before `doc` does: closing applies pending edits.
 pub fn show(
     allocator: std.mem.Allocator,
     parent: *c.GtkWidget,
     doc: *Document,
     path: []const u8,
-    on_changed: ChangedFn,
-    userdata: ?*anyopaque,
 ) ?*c.GtkWindow {
     const state = allocator.create(State) catch return null;
     state.* = .{
         .allocator = allocator,
         .doc = doc,
-        .on_changed = on_changed,
-        .userdata = userdata,
         .text_views = undefined,
         .text_edits = undefined,
         .date_views = undefined,
@@ -333,22 +324,18 @@ fn stateReload(state: *State) void {
 
 /// Write the edited fields that changed into the document
 fn stateApply(state: *State) void {
-    var changed = false;
     for (text_fields, 0..) |field, i| {
         const text = std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, state.text_edits[i])));
         if (std.mem.eql(u8, text, state.texts[i][0..state.text_lens[i]])) continue;
-        state.doc.setMetadata(field[1], text) catch continue;
-        changed = true;
+        state.doc.setMetadata(field[1], text) catch {};
     }
     for (date_fields, 0..) |field, i| {
         if (!state.date_edits[i].changed) continue;
         const date = state.date_edits[i].pdfDate() orelse continue;
         var buf: [32]u8 = undefined;
         const text = Document.formatPdfDate(date, &buf) catch continue;
-        state.doc.setMetadata(field[1], text) catch continue;
-        changed = true;
+        state.doc.setMetadata(field[1], text) catch {};
     }
-    if (changed) state.on_changed(state.userdata);
 }
 
 fn findClamp(w: *c.GtkWidget) ?*c.AdwClamp {

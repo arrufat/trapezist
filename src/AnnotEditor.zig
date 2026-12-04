@@ -299,11 +299,8 @@ pub fn undo(self: *AnnotEditor) void {
     }
     const doc = w.doc orelse return;
     if (!doc.canUndo()) return;
-    const changed = doc.undo() catch {
-        w.showDocError("Nothing to undo");
-        return;
-    };
-    self.afterHistoryChange(doc, changed);
+    _ = doc.undo() catch return w.showDocError("Nothing to undo");
+    self.dropTransform();
 }
 
 pub fn redo(self: *AnnotEditor) void {
@@ -312,36 +309,13 @@ pub fn redo(self: *AnnotEditor) void {
     if (self.ink.hasStrokes()) return;
     const doc = w.doc orelse return;
     if (!doc.canRedo()) return;
-    const changed = doc.redo() catch {
-        w.showDocError("Nothing to redo");
-        return;
-    };
-    self.afterHistoryChange(doc, changed);
-}
-
-fn afterHistoryChange(self: *AnnotEditor, doc: *Document, changed: Document.Changed) void {
-    const w = self.window();
+    _ = doc.redo() catch return w.showDocError("Nothing to redo");
     self.dropTransform();
-    switch (changed) {
-        .page => |p| w.invalidateAndRerenderPage(p),
-        .any => w.invalidateAndRerenderAll(),
-        .pages => w.pagesChanged(),
-    }
-    w.session.setDirty(doc.hasUnsavedChanges());
-    self.syncBar();
-}
-
-/// After an annotation or form edit on `page_index`
-fn edited(self: *AnnotEditor, page_index: usize) void {
-    const w = self.window();
-    w.session.setDirty(true);
-    w.invalidateAndRerenderPage(page_index);
-    self.syncBar();
 }
 
 /// Show the toolbar's options for what its changes apply to: the text being typed, else
 /// the selected annotation, else the current tool's defaults for new annotations.
-fn syncBar(self: *AnnotEditor) void {
+pub fn syncBar(self: *AnnotEditor) void {
     const bar = self.window().annot_bar;
     if (self.inline_text.isActive()) {
         const t = self.inline_text.target;
@@ -447,7 +421,7 @@ pub fn setMarkupKind(self: *AnnotEditor, kind: Document.Markup) void {
         const now: AnnotRef = .{ .page_index = ref.page_index, .obj_num = obj };
         self.selected = now;
         self.noteEdit(.restyle, now);
-        self.edited(ref.page_index);
+        self.syncBar();
         return;
     }
     self.markup_kind = kind;
@@ -577,7 +551,6 @@ fn restyleFreeTextAt(self: *AnnotEditor, sel: AnnotHit, font_name: [16]u8, font_
         return w.rerenderPages(&.{page});
     };
     if (join) self.noteEdit(.restyle, ref);
-    self.edited(page);
 }
 
 /// Recolour annotation `sel`, or set an Ink annotation's stroke width
@@ -590,7 +563,6 @@ fn restyle(self: *AnnotEditor, sel: AnnotHit, rgb: ?[3]f32, border_width: ?f32) 
         return;
     };
     self.noteEdit(.restyle, ref);
-    self.edited(ref.page_index);
 }
 
 /// Move the selected annotation by (dx, dy) points as seen on screen, keeping it on its page.
@@ -614,7 +586,6 @@ fn nudgeSelected(self: *AnnotEditor, dx_view: f32, dy_view: f32) void {
         return;
     };
     self.noteEdit(.move, ref);
-    self.edited(page);
 }
 
 pub fn delete(self: *AnnotEditor, ref: AnnotRef) void {
@@ -625,7 +596,6 @@ pub fn delete(self: *AnnotEditor, ref: AnnotRef) void {
         w.showDocError("Failed to delete annotation");
         return;
     };
-    self.edited(ref.page_index);
 }
 
 /// Keys acting on the drawing or polygon in progress, or the selected annotation;
@@ -703,7 +673,6 @@ pub fn markSelectionAs(self: *AnnotEditor, kind: Document.Markup, rgb: [3]f32) v
             return w.showDocError("Failed to change the markup");
         };
         self.menu_markup = .{ .page_index = m.page_index, .obj_num = obj };
-        self.edited(m.page_index);
         return;
     }
     self.menu_markup = self.addMarkup(kind, rgb);
@@ -729,7 +698,6 @@ fn addMarkup(self: *AnnotEditor, kind: Document.Markup, rgb: [3]f32) ?AnnotRef {
         return null;
     };
     w.selection.clear(w.allocator);
-    self.edited(page);
     return .{ .page_index = page, .obj_num = obj };
 }
 
@@ -747,7 +715,6 @@ fn onImageChosen(self: *AnnotEditor, path: [:0]const u8) void {
     const obj = doc.addImageStamp(target.page, path, target.at.x, target.at.y, size.width / 2.0, size.height / 2.0) catch {
         return w.showDocError("Failed to add the image");
     };
-    self.edited(target.page);
     self.setTool(.select);
     self.select(.{ .page_index = target.page, .obj_num = obj });
     _ = c.gtk_widget_grab_focus(w.canvas);
@@ -768,7 +735,6 @@ fn onImageReplaced(self: *AnnotEditor, path: [:0]const u8) void {
     doc.setStampImage(ref.page_index, ref.obj_num, path) catch {
         return w.showDocError("Failed to change the image");
     };
-    self.edited(ref.page_index);
     // The selection outline follows its new height
     Canvas.queueDraw(w.canvas);
 }
@@ -809,7 +775,6 @@ pub fn addCaret(self: *AnnotEditor, page: usize, at: PointPt) void {
 
 /// Annotation `ref` was just put on the page: select it and write what it says
 fn justAdded(self: *AnnotEditor, ref: AnnotRef) void {
-    self.edited(ref.page_index);
     self.setTool(.select);
     self.select(ref);
     self.showComments(ref, true, false);
@@ -826,11 +791,10 @@ pub fn showComments(self: *AnnotEditor, ref: AnnotRef, fresh: bool, to_reply: bo
     self.comments.begin(doc, settings.annotAuthor(), w.canvas, r, ref, fresh, to_reply, &onCommentsDone, self);
 }
 
-fn onCommentsDone(owner: ?*anyopaque, page_index: usize, changed: bool, err: ?[]const u8) void {
+fn onCommentsDone(owner: ?*anyopaque, err: ?[]const u8) void {
     const self: *AnnotEditor = cast(*AnnotEditor, owner orelse return);
     const w = self.window();
     if (err) |msg| w.showToast(if (msg.len > 0) msg else "Failed to save the comments");
-    if (changed) self.edited(page_index);
     _ = c.gtk_widget_grab_focus(w.canvas);
 }
 
@@ -962,7 +926,6 @@ fn pasteClip(self: *AnnotEditor, clip: []const u8) void {
         w.showDocError("Failed to paste annotation");
         return;
     };
-    self.edited(target.page);
     // Selected, to move it on with the arrow keys or the pointer
     self.select(.{ .page_index = target.page, .obj_num = obj });
 }
@@ -987,7 +950,6 @@ fn markRedaction(self: *AnnotEditor) void {
         return;
     };
     w.selection.clear(w.allocator);
-    self.edited(page);
 }
 
 /// Redact the selected text at once, leaving other marks for later: an undoable step
@@ -1000,7 +962,6 @@ pub fn redactSelection(self: *AnnotEditor) void {
         return;
     };
     w.selection.clear(w.allocator);
-    self.edited(page);
 }
 
 /// The page of the selected text, if it can be redacted
@@ -1028,7 +989,6 @@ fn commitRedactArea(self: *AnnotEditor) void {
         w.showDocError("Failed to mark area for redaction");
         return;
     };
-    self.edited(area.page);
 }
 
 /// Ask, then remove what lies under every redaction mark
@@ -1051,11 +1011,8 @@ fn onRedactionConfirmed(self: *AnnotEditor) void {
         w.showDocError("Failed to apply redactions");
         return;
     };
-    self.selected = null;
     self.last_edit = null;
-    w.session.setDirty(true);
-    w.invalidateAndRerenderAll();
-    self.syncBar();
+    self.select(null);
     var buf: [64]u8 = undefined;
     w.showToast(std.fmt.bufPrint(&buf, "Redacted {d} page{s}", .{ pages, if (pages == 1) "" else "s" }) catch "Redacted");
 }
@@ -1160,7 +1117,7 @@ fn finishPolygon(self: *AnnotEditor) void {
 fn selectDrawn(self: *AnnotEditor, ref: AnnotRef) void {
     self.selected = ref;
     self.last_edit = null;
-    self.edited(ref.page_index);
+    self.syncBar();
 }
 
 /// The shape selected with the Shapes tool, if (x, y) is on it
@@ -1342,7 +1299,6 @@ pub fn click(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) bool {
                     w.showDocError("Failed to toggle form field");
                     return true;
                 };
-                self.edited(hit.page_index);
                 return true;
             },
             .text => {
@@ -1790,7 +1746,6 @@ fn applyTransform(self: *AnnotEditor, t: *Transform) void {
         w.showDocError("Failed to change annotation");
         return w.invalidateAndRerenderPage(page);
     };
-    self.edited(page);
 }
 
 /// Apply a move onto another page: the annotation leaves its page for that one
@@ -1798,18 +1753,16 @@ fn moveToPage(self: *AnnotEditor, t: *Transform) void {
     const w = self.window();
     const doc = w.doc orelse return;
     const from = t.ref.page_index;
+    const was_selected = if (self.selected) |s| s.eql(t.ref) else false;
     const moved = doc.moveAnnotToPage(from, t.ref.obj_num, t.page, .translate(t.dx, t.dy)) catch {
         w.showDocError("Failed to move annotation");
         return w.invalidateAndRerenderPage(from);
     };
     const ref: AnnotRef = .{ .page_index = t.page, .obj_num = moved };
-    if (self.selected) |s| if (s.eql(t.ref)) {
-        self.selected = ref;
-    };
+    // Showing the change dropped the selection, gone from its page
+    if (was_selected) self.selected = ref;
     // The picture stays where it landed until its new page is drawn
     t.ref = ref;
-    w.session.setDirty(true);
-    w.invalidateAndRerenderPages(&.{ from, t.page });
     self.syncBar();
 }
 
@@ -1838,7 +1791,6 @@ fn commitInk(self: *AnnotEditor) ?AnnotRef {
         w.showDocError("Failed to add ink annotation");
         return null;
     };
-    self.edited(page);
     return .{ .page_index = page, .obj_num = obj };
 }
 
@@ -1974,7 +1926,6 @@ fn commitInlineText(self: *AnnotEditor) ?AnnotRef {
             w.invalidateAndRerenderPage(t.page_index);
             return ref;
         };
-        self.edited(t.page_index);
         return null;
     }
 
@@ -1991,7 +1942,6 @@ fn commitInlineText(self: *AnnotEditor) ?AnnotRef {
         w.invalidateAndRerenderPage(t.page_index);
         return if (editing) ref else null;
     };
-    self.edited(t.page_index);
     return ref;
 }
 
@@ -2008,7 +1958,6 @@ fn commitLineEdit(self: *AnnotEditor, done: InlineText.Committed) ?AnnotRef {
         w.showDocError("Failed to edit text");
         return null;
     };
-    self.edited(t.page_index);
     return if (obj) |o| .{ .page_index = t.page_index, .obj_num = o } else null;
 }
 
@@ -2089,7 +2038,6 @@ fn onFieldAction(userdata: ?*anyopaque, action: FieldEditor.Action) void {
             doc.toggleWidget(f.page_index, f.obj_num) catch {
                 return w.showDocError("Failed to toggle form field");
             };
-            self.edited(f.page_index);
         },
     }
 }
@@ -2148,7 +2096,6 @@ fn finishField(self: *AnnotEditor) void {
     doc.setTextWidgetValue(done.field.page_index, done.field.obj_num, done.text) catch {
         return w.showDocError("Failed to update form field");
     };
-    self.edited(done.field.page_index);
 }
 
 test {
