@@ -10,6 +10,7 @@ const Window = @import("Window.zig");
 const Canvas = @import("canvas.zig");
 const Layout = @import("layout.zig");
 const dialogs = @import("dialogs.zig");
+const settings = @import("settings.zig");
 const ui = @import("gtk_util.zig");
 const cast = ui.cast;
 
@@ -73,7 +74,11 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
     const prev = if (reloading) Canvas.getScroll(w.canvas) else Layout.ScrollPos{ .x = 0.0, .y = 0.0 };
 
     var err_buf: [256]u8 = @splat(0);
-    const doc = Document.open(w.allocator, w.io, path_z, password_z, &err_buf) catch |err| {
+    const book: Document.BookLayout = .{
+        .em = @floatFromInt(settings.current.ebook_font_size),
+        .css = settings.current.ebook_font_family.css(),
+    };
+    const doc = Document.openWithLayout(w.allocator, w.io, path_z, password_z, book, &err_buf) catch |err| {
         if (err == Document.OpenError.NeedsPassword and !reloading) {
             if (self.pending_pw_path) |old| w.allocator.free(old);
             self.pending_pw_path = w.allocator.dupeSentinel(u8, path_z, 0) catch return;
@@ -115,6 +120,22 @@ fn onChangedOnDisk(userdata: ?*anyopaque) void {
         return;
     }
     self.reload();
+    self.window().showToast("Reloaded document");
+}
+
+/// Reopen a book (EPUB, MOBI, FB2…) at the text size and typeface in the settings, on
+/// the page as far into it as the reader was: its pages are all laid out anew
+pub fn reflow(self: *Session) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    if (!doc.isReflowable()) return;
+    const old_count = w.layout.pageCount();
+    if (old_count == 0) return;
+    const old_page = w.layout.currentPage(Canvas.getScroll(w.canvas).y, w.layout.viewport_height);
+    self.reload();
+    const new_count = w.layout.pageCount();
+    if (new_count == 0) return;
+    w.showPage(@min(new_count - 1, old_page * new_count / old_count));
 }
 
 pub fn setDirty(self: *Session, dirty: bool) void {

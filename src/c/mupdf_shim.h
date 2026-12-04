@@ -33,16 +33,21 @@ void tpz_context_free(TpzContext *ctx);
 /* The MuPDF version built against, e.g. "1.28.7"; the library refuses a context for any other */
 const char *tpz_mupdf_version(void);
 
-/* Document lifecycle & metadata */
+/* Document lifecycle & metadata. Reflowable documents (EPUB, MOBI, FB2…) are laid out
+ * on A5 pages with text `em` points high, 0 for MuPDF's default, and styled by
+ * `user_css` over their own, when not NULL. */
 TpzDoc *tpz_doc_open(
     TpzContext *ctx,
     const char *path,
     const char *password,
+    float em,
+    const char *user_css,
     int *out_needs_password,
     char *err_buf,
     size_t err_len
 );
 void tpz_doc_close(TpzContext *ctx, TpzDoc *doc);
+int tpz_doc_is_reflowable(TpzContext *ctx, TpzDoc *doc);
 int tpz_doc_page_count(const TpzDoc *doc);
 /* MuPDF metadata `key` ("format", "encryption", "info:Author"…) into `buf`; 1 if found */
 int tpz_doc_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, char *buf, size_t size);

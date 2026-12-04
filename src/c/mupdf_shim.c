@@ -226,6 +226,8 @@ TpzDoc *tpz_doc_open(
     TpzContext *ctx,
     const char *path,
     const char *password,
+    float em,
+    const char *user_css,
     int *out_needs_password,
     char *err_buf,
     size_t err_len
@@ -236,11 +238,15 @@ TpzDoc *tpz_doc_open(
 
     fz_var(fz_doc);
     fz_try(ctx->fz) {
+        /* Read when the document is laid out; the context is this document's alone */
+        if (user_css) fz_set_user_css(ctx->fz, user_css);
         fz_doc = fz_open_document(ctx->fz, path);
         if (fz_needs_password(ctx->fz, fz_doc) && !(password && fz_authenticate_password(ctx->fz, fz_doc, password))) {
             *out_needs_password = 1;
             fz_throw(ctx->fz, FZ_ERROR_ARGUMENT, password ? "Incorrect password" : "Document is password-protected");
         }
+        if (em > 0 && fz_is_document_reflowable(ctx->fz, fz_doc))
+            fz_layout_document(ctx->fz, fz_doc, FZ_DEFAULT_LAYOUT_W, FZ_DEFAULT_LAYOUT_H, em);
         page_count = fz_count_pages(ctx->fz, fz_doc);
     } fz_catch(ctx->fz) {
         write_err(err_buf, err_len, fz_caught_message(ctx->fz));
@@ -271,6 +277,10 @@ void tpz_doc_close(TpzContext *ctx, TpzDoc *doc) {
 
 int tpz_doc_page_count(const TpzDoc *doc) {
     return doc->page_count;
+}
+
+int tpz_doc_is_reflowable(TpzContext *ctx, TpzDoc *doc) {
+    return fz_is_document_reflowable(ctx->fz, doc->doc);
 }
 
 int tpz_doc_is_pdf(TpzContext *ctx, TpzDoc *doc) {

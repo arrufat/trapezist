@@ -348,6 +348,8 @@ page_links: []?[]PageLink,
 /// Per-page annotation cache (GTK main thread only); dropped by invalidatePage/invalidateAllPages.
 page_annots: []?[]PageAnnot,
 is_pdf: bool,
+/// Laid out by MuPDF (EPUB, MOBI, FB2…), so its pages follow the text size
+is_reflowable: bool,
 
 dl_mutex: Io.Mutex = .init,
 dl_cache: std.ArrayList(DisplayListEntry) = .empty,
@@ -377,11 +379,32 @@ pub const OpenError = error{
     OutOfMemory,
 };
 
+/// Open `path_z`; reflowable documents get MuPDF's default layout
 pub fn open(
     allocator: Allocator,
     io: Io,
     path_z: [:0]const u8,
     password_z: ?[:0]const u8,
+    err_buf: []u8,
+) OpenError!*Document {
+    return openWithLayout(allocator, io, path_z, password_z, .{}, err_buf);
+}
+
+/// How reflowable documents (EPUB, MOBI, FB2…) are laid out
+pub const BookLayout = struct {
+    /// Text size, in points; 0 keeps MuPDF's default
+    em: f32 = 0,
+    /// A stylesheet over the book's own
+    css: ?[*:0]const u8 = null,
+};
+
+/// Open `path_z`, laying it out as `book` says when it is reflowable
+pub fn openWithLayout(
+    allocator: Allocator,
+    io: Io,
+    path_z: [:0]const u8,
+    password_z: ?[:0]const u8,
+    book: BookLayout,
     err_buf: []u8,
 ) OpenError!*Document {
     const root_ctx = mc.tpz_context_new(256 * 1024 * 1024) orelse return error.ContextInitFailed;
@@ -392,6 +415,8 @@ pub fn open(
         root_ctx,
         path_z.ptr,
         if (password_z) |pw| pw.ptr else null,
+        book.em,
+        book.css,
         &needs_pw,
         errBufPtr(err_buf),
         err_buf.len,
@@ -446,6 +471,7 @@ pub fn open(
         .page_links = page_links,
         .page_annots = page_annots,
         .is_pdf = mc.tpz_doc_is_pdf(root_ctx, c_doc) != 0,
+        .is_reflowable = mc.tpz_doc_is_reflowable(root_ctx, c_doc) != 0,
     };
     return self;
 }
@@ -771,6 +797,10 @@ pub fn copySelection(
 
 pub fn pageCount(self: *const Document) usize {
     return self.page_sizes.len;
+}
+
+pub fn isReflowable(self: *const Document) bool {
+    return self.is_reflowable;
 }
 
 pub fn isPdf(self: *const Document) bool {

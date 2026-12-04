@@ -31,6 +31,7 @@ const dialogs = @import("dialogs.zig");
 const properties = @import("properties.zig");
 const settings = @import("settings.zig");
 const decorations = @import("decorations.zig");
+const BookFontButton = @import("BookFontButton.zig");
 const menus = @import("menus.zig");
 const print = @import("print.zig");
 const AnnotBar = @import("AnnotBar.zig");
@@ -132,6 +133,8 @@ in_search: bool = false,
 sidebar_shown_before_search: bool = false,
 annot_toggle_btn: *c.GtkToggleButton,
 annot_bar: *AnnotBar,
+/// Text size and typeface, for books, where PDFs have the annotation bar
+book_font_btn: *c.GtkWidget,
 sidebar: *Sidebar,
 
 doc: ?*Document = null,
@@ -269,6 +272,9 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, floating), 18);
     c.gtk_box_append(floating, cast(*c.GtkWidget, zoom_col));
     c.gtk_box_append(floating, annot_bar.widget());
+    const book_font_btn = BookFontButton.create();
+    c.gtk_widget_set_visible(book_font_btn, 0);
+    c.gtk_box_append(floating, book_font_btn);
 
     const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
 
@@ -310,6 +316,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.adw_toast_overlay_set_child(toast_overlay, cast(*c.GtkWidget, split_view));
     c.adw_application_window_set_content(win, cast(*c.GtkWidget, toast_overlay));
     decorations.setup(cast(*c.GtkWindow, win));
+    c.g_object_set_data(cast(*c.GObject, win), WINDOW_KEY, self);
 
     self.* = .{
         .allocator = allocator,
@@ -329,6 +336,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .search_entry = search_entry,
         .annot_toggle_btn = annot_toggle_btn,
         .annot_bar = annot_bar,
+        .book_font_btn = book_font_btn,
         .sidebar = sidebar,
         .layout = DocumentLayout.init(allocator),
         .cache = ui.TextureCache.init(allocator, DEFAULT_CACHE_BYTES),
@@ -458,10 +466,12 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?Layout.ScrollPos) 
     self.updateWindowTitle();
 
     self.has_page_labels = new_doc.hasPageLabels();
-    // Only PDFs take annotations: EPUB, XPS and comic books are read only
+    // Only PDFs take annotations: EPUB, XPS and comic books are read only. Books set
+    // their own text instead.
     const pdf = new_doc.isPdf();
     if (!pdf) c.gtk_toggle_button_set_active(self.annot_toggle_btn, 0);
     c.gtk_widget_set_visible(self.annot_bar.widget(), @intFromBool(pdf));
+    c.gtk_widget_set_visible(self.book_font_btn, @intFromBool(new_doc.isReflowable()));
     var total_buf: [32]u8 = undefined;
     const total_z = std.mem.printSentinel(&total_buf, "/ {d}", .{new_doc.pageCount()}, 0) catch "/ ?";
     c.gtk_label_set_text(self.page_total_label, total_z.ptr);
@@ -470,7 +480,6 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?Layout.ScrollPos) 
     Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
     if (keep) |pos| {
         self.scrollToView(pos.x, pos.y, null);
-        self.showToast("Reloaded document");
     } else {
         self.scrollToView(0.0, 0.0, 0);
         // Show the floating controls for a moment, so a new document shows where they are
@@ -790,6 +799,26 @@ fn jumpToLocation(self: *Window, page_index: usize, y_pt: f32, record_history: b
         self.layout.pageTopScrollY(page_index);
     // set_scroll emits on_scroll, which schedules the newly visible renders
     self.scrollToView(sx, y, page_index);
+}
+
+/// Reopen books (EPUB, MOBI, FB2…) in every window at the text size and typeface in the
+/// settings
+pub fn reflowAllBooks() void {
+    const list = c.gtk_window_list_toplevels();
+    defer c.g_list_free(list);
+    var node: ?*c.GList = list;
+    while (node) |n| : (node = n.next) {
+        const data = c.g_object_get_data(cast(*c.GObject, n.data), WINDOW_KEY) orelse continue;
+        cast(*Window, data).session.reflow();
+    }
+}
+
+/// Where a GtkWindow keeps its Window, for the code that has only the former
+const WINDOW_KEY = "tpz-window";
+
+/// Show page `page_index` from its top, without a stop in the jump history
+pub fn showPage(self: *Window, page_index: usize) void {
+    self.jumpToLocation(page_index, 0.0, false);
 }
 
 fn jumpToPage(self: *Window, page_index: usize) void {

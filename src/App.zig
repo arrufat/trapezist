@@ -61,6 +61,8 @@ fn loadStyle() void {
         \\button.tpz-floating:hover { background-image: image(alpha(currentColor, 0.07)); }
         \\button.tpz-floating:active { background-image: image(alpha(currentColor, 0.16)); }
         \\.tpz-floating.tpz-pill { border-radius: 999px; }
+        \\menubutton.tpz-floating { border-radius: 999px; }
+        \\menubutton.tpz-floating > button { min-width: 38px; min-height: 38px; }
         \\.tpz-pill > button { min-width: 38px; min-height: 38px; }
         \\.tpz-pill .toolbar { padding: 0 4px; }
         \\.tpz-autohide { transition: opacity 200ms ease-out; }

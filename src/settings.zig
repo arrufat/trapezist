@@ -5,6 +5,7 @@ const std = @import("std");
 const c = @import("c");
 const ui = @import("gtk_util.zig");
 const decorations = @import("decorations.zig");
+const Window = @import("Window.zig");
 
 pub const Settings = struct {
     /// Dragging an image out also offers the picture itself, for apps that take image data
@@ -14,7 +15,44 @@ pub const Settings = struct {
     server_decorations: ?bool = null,
     /// New windows open with the sidebar docked; hiding it in a wide window clears this
     show_sidebar: bool = true,
+    /// Text size, in points, that books (EPUB, MOBI, FB2…) are laid out at; MuPDF's own
+    /// default for its A5 pages
+    ebook_font_size: u8 = 11,
+    /// The typeface books are set in, over their own
+    ebook_font_family: BookFont = .original,
 };
+
+pub const ebook_font_sizes = .{ .min = 6, .max = 48 };
+
+/// MuPDF's built-in typefaces, or the book's own
+pub const BookFont = enum {
+    original,
+    serif,
+    sans,
+    monospace,
+
+    /// The stylesheet that sets the book in this typeface, over its own
+    pub fn css(self: BookFont) ?[*:0]const u8 {
+        return switch (self) {
+            .original => null,
+            .serif => "* { font-family: serif !important; }",
+            .sans => "* { font-family: sans-serif !important; }",
+            .monospace => "* { font-family: monospace !important; }",
+        };
+    }
+};
+
+/// Set the books' text size and typeface, then lay open books out again once the
+/// changes stop coming: each takes a moment
+pub fn setBookFont(size: u8, family: BookFont) void {
+    const s = std.math.clamp(size, ebook_font_sizes.min, ebook_font_sizes.max);
+    if (s == current.ebook_font_size and family == current.ebook_font_family) return;
+    current.ebook_font_size = s;
+    current.ebook_font_family = family;
+    save();
+    if (reflow_timeout != 0) _ = c.g_source_remove(reflow_timeout);
+    reflow_timeout = c.g_timeout_add(400, &onReflowTimeout, null);
+}
 
 /// The current preferences: defaults until `load`
 pub var current: Settings = .{};
@@ -41,6 +79,13 @@ pub fn load() void {
     err = null;
     const sidebar = c.g_key_file_get_boolean(kf, GROUP, "show-sidebar", &err);
     if (err) |e| c.g_error_free(e) else current.show_sidebar = sidebar != 0;
+    err = null;
+    const size = c.g_key_file_get_integer(kf, GROUP, "ebook-font-size", &err);
+    if (err) |e| c.g_error_free(e) else current.ebook_font_size = @intCast(std.math.clamp(size, ebook_font_sizes.min, ebook_font_sizes.max));
+    if (c.g_key_file_get_string(kf, GROUP, "ebook-font-family", null)) |name| {
+        defer c.g_free(name);
+        if (std.meta.stringToEnum(BookFont, std.mem.span(name))) |f| current.ebook_font_family = f;
+    }
 }
 
 /// Write the preferences file
@@ -62,6 +107,8 @@ pub fn save() void {
     else
         _ = c.g_key_file_remove_key(kf, GROUP, "server-decorations", null);
     c.g_key_file_set_boolean(kf, GROUP, "show-sidebar", @intFromBool(current.show_sidebar));
+    c.g_key_file_set_integer(kf, GROUP, "ebook-font-size", current.ebook_font_size);
+    c.g_key_file_set_string(kf, GROUP, "ebook-font-family", @tagName(current.ebook_font_family));
     _ = c.g_key_file_save_to_file(kf, path.ptr, null);
 }
 
@@ -97,7 +144,17 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     ui.connect(deco_row, "notify::active", &onDecorationsChanged, null);
     c.adw_preferences_group_add(window, deco_row);
 
+    const books = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
+    c.adw_preferences_group_set_title(books, "Books");
+    const size_row = c.adw_spin_row_new_with_range(ebook_font_sizes.min, ebook_font_sizes.max, 1);
+    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, size_row), "Font Size");
+    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, size_row), "Text size, in points, for EPUB, MOBI and FB2 books");
+    c.adw_spin_row_set_value(ui.cast(*c.AdwSpinRow, size_row), @floatFromInt(current.ebook_font_size));
+    ui.connect(size_row, "notify::value", &onFontSizeChanged, null);
+    c.adw_preferences_group_add(books, size_row);
+
     c.adw_preferences_page_add(page, window);
+    c.adw_preferences_page_add(page, books);
     c.adw_preferences_page_add(page, images);
     c.adw_preferences_dialog_add(ui.cast(*c.AdwPreferencesDialog, dialog), page);
     c.adw_dialog_present(ui.cast(*c.AdwDialog, dialog), parent);
@@ -114,4 +171,16 @@ fn onDecorationsChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque)
     current.server_decorations = if (active == decorations.serverSideByDefault()) null else active;
     save();
     decorations.applyAll();
+}
+
+var reflow_timeout: c.guint = 0;
+
+fn onFontSizeChanged(row: *c.AdwSpinRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
+    setBookFont(@intFromFloat(c.adw_spin_row_get_value(row)), current.ebook_font_family);
+}
+
+fn onReflowTimeout(_: ?*anyopaque) callconv(.c) c.gboolean {
+    reflow_timeout = 0;
+    Window.reflowAllBooks();
+    return c.G_SOURCE_REMOVE;
 }
