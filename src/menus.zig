@@ -168,17 +168,18 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     appendSection(root, &.{
         .{ "_Save", "win.save" },
         .{ "Save _As…", "win.save-as" },
-        .{ "_Export…", "win.export" },
         .{ "_Print…", "win.print" },
     });
-    // Tools that rewrite the PDF into a new file
+    // Export writes any document's pages in another format; the rest are PDFs' own
     const tools = c.g_menu_new().?;
     defer c.g_object_unref(tools);
+    appendSection(tools, &.{.{ "_Export…", "win.export" }});
     appendSection(tools, &.{
         .{ "Co_mpress…", "win.compress" },
         .{ "_Flatten…", "win.flatten" },
         .{ "_Repair…", "win.repair" },
     });
+    appendSection(tools, &.{.{ "Crop _Margins…", "win.crop-pages" }});
     appendSection(tools, &.{
         .{ "_Protect with Password…", "win.protect" },
         .{ "_Remove Password…", "win.remove-password" },
@@ -238,7 +239,6 @@ fn appendOrganize(section: *c.GMenu) void {
     defer c.g_object_unref(item);
     if (accelFor(action)) |accel| c.g_menu_item_set_attribute_value(item, "accel", c.g_variant_new_string(accel));
     c.g_menu_append_item(section, item);
-    c.g_menu_append(section, "Crop _Margins…", "win.crop-pages");
 }
 
 /// Show, in document menu `button`, the book text controls it was made with in place of
