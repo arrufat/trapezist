@@ -7,6 +7,7 @@ const std = @import("std");
 const c = @import("c");
 
 const Document = @import("../Document.zig");
+pub const Export = @import("Tools/Export.zig");
 const Window = @import("../Window.zig");
 const dialogs = @import("../dialogs.zig");
 const tools = @import("../tools.zig");
@@ -47,6 +48,9 @@ kind: Kind = .compress,
 opts: Document.RewriteOptions = .{},
 /// The new passwords, which `opts` points to, while protecting
 secrets: tools.password.Options = .{},
+/// The export under way, and how it was asked for while its destination is chosen
+exporting: Export = .{},
+convert: tools.convert.Options = .{},
 /// The owner password, asked for to change the password of a PDF that restricts
 /// its readers; empty when the file's own password is enough
 owner: tools.password.Secret = .{},
@@ -151,6 +155,61 @@ fn onProtectChosen(self: *Tools, opts: tools.password.Options) void {
     } } });
 }
 
+/// Write every page in another format, the open document's pages as they are shown,
+/// changes not saved included
+pub fn exportDocument(self: *Tools) void {
+    const w = self.window();
+    w.annotator.finishPending();
+    const doc = w.doc orelse return;
+    tools.convert.show(w.allocator, self.parent(), doc.isPdf(), Tools, self, onConvertChosen);
+}
+
+fn onConvertChosen(self: *Tools, opts: tools.convert.Options) void {
+    const w = self.window();
+    self.convert = opts;
+    const gw = cast(*c.GtkWindow, w.window);
+    if (opts.format == .png)
+        return dialogs.showFolderDialog(gw, c.gtk_file_dialog_new().?, Tools, self, onExportFolder);
+    var name_buf: [256]u8 = undefined;
+    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}.{s}", .{ self.stem(), opts.format.extension() }, 0) catch "document";
+    dialogs.showSaveDialog(gw, dialogs.fileDialog("Export", opts.format.files()), name.ptr, Tools, self, onExportFile);
+}
+
+/// The file's name without its extension
+fn stem(self: *Tools) []const u8 {
+    const path = self.window().session.path orelse return "document";
+    const base = std.Io.Dir.path.basename(path);
+    const dot = std.mem.lastIndexOfScalar(u8, base, '.') orelse return base;
+    return if (dot > 0) base[0..dot] else base;
+}
+
+fn onExportFile(self: *Tools, dest: [:0]const u8) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    const f = self.convert.format;
+    var done_buf: [300]u8 = undefined;
+    const done = std.fmt.bufPrint(&done_buf, "Exported {s}", .{std.Io.Dir.path.basename(dest)}) catch "Exported";
+    self.exporting.start(w, doc, dest, f.writer(), if (f == .pdf) "compress" else "", true, done);
+}
+
+/// Images are named after the file and numbered by page, zero-padded to sort in order
+fn onExportFolder(self: *Tools, folder: [:0]const u8) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    const count = doc.pageCount();
+    const digits = std.math.log10_int(@max(count, 1)) + 1;
+    var path_buf: [4096]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}-%0{d}d.png", .{ folder, self.stem(), digits }, 0) catch {
+        w.showToast("Path too long to export");
+        return;
+    };
+    var opt_buf: [32]u8 = undefined;
+    const opts = std.fmt.bufPrintSentinel(&opt_buf, "resolution={d}", .{self.convert.dpi}, 0) catch "";
+    var done_buf: [300]u8 = undefined;
+    const done = std.fmt.bufPrint(&done_buf, "Exported {d} {s} to {s}", .{ count, if (count == 1) "image" else "images", std.Io.Dir.path.basename(folder) }) catch "Exported";
+    self.exporting.start(w, doc, path, "png", opts.ptr, false, done);
+}
+
 /// Wipe the passwords held for a tool
 fn forget(self: *Tools) void {
     self.secrets.clear();
@@ -164,12 +223,7 @@ fn chooseDest(self: *Tools, kind: Kind, opts: Document.RewriteOptions) void {
     self.kind = kind;
     self.opts = opts;
     var name_buf: [256]u8 = undefined;
-    const fallback = "document.pdf";
-    const name_z: [:0]const u8 = if (w.session.path) |p| blk: {
-        const base = std.Io.Dir.path.basename(p);
-        const stem = if (std.ascii.endsWithIgnoreCase(base, ".pdf")) base[0 .. base.len - 4] else base;
-        break :blk std.mem.printSentinel(&name_buf, "{s}-{s}.pdf", .{ stem, kind.suffix() }, 0) catch fallback;
-    } else fallback;
+    const name_z = std.mem.printSentinel(&name_buf, "{s}-{s}.pdf", .{ self.stem(), kind.suffix() }, 0) catch "document.pdf";
     dialogs.showSaveDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog(kind.title(), .pdf), name_z.ptr, Tools, self, onDestChosen);
 }
 

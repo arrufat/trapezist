@@ -452,6 +452,8 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
 }
 
 pub fn closeDocument(self: *Window, update_ui: bool) void {
+    // It writes this document's pages
+    self.tools.exporting.stop(update_ui);
     // The Properties dialog edits this document: it goes first
     if (self.properties_dialog) |dialog| c.gtk_window_close(dialog);
     if (update_ui) self.leaveOrganize(null) else self.page_grid.close();
@@ -1102,7 +1104,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .zoom_reset, .zoom_fit_width, .zoom_fit_page => return self.page_grid.zoom(null),
         .rotate_cw => return self.page_grid.rotateSelection(90),
         .rotate_ccw => return self.page_grid.rotateSelection(-90),
-        .open_file, .organize_pages, .organize_at, .page_rotate_cw, .page_rotate_ccw, .page_delete, .page_extract, .page_insert_file, .save_file, .save_file_as, .compress_document, .flatten_document, .repair_document, .protect_document, .unprotect_document, .print_document, .undo, .redo => {},
+        .open_file, .organize_pages, .organize_at, .page_rotate_cw, .page_rotate_ccw, .page_delete, .page_extract, .page_insert_file, .save_file, .save_file_as, .compress_document, .flatten_document, .export_document, .repair_document, .protect_document, .unprotect_document, .print_document, .undo, .redo => {},
         .toggle_fullscreen, .toggle_chrome, .toggle_sidebar, .toggle_dark_mode, .focus_page_entry => {},
         .quit, .show_shortcuts, .show_properties, .show_preferences, .open_main_menu, .about => {},
         else => return,
@@ -1151,6 +1153,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .compress_document => self.tools.compress(),
         .flatten_document => self.tools.flatten(),
         .repair_document => self.tools.repair(),
+        .export_document => self.tools.exportDocument(),
         .protect_document => self.tools.protect(),
         .unprotect_document => self.tools.removePassword(),
         .print_document => self.printDocument(),

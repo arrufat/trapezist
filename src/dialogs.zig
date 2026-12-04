@@ -235,8 +235,15 @@ const image_types = [_]FileType{
     .{ "image/x-portable-anymap", null },
 };
 
+/// What Export writes, besides PDF
+const export_types = [_]FileType{
+    .{ "text/plain", "txt" },
+    .{ "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx" },
+    .{ "application/vnd.oasis.opendocument.text", "odt" },
+};
+
 /// What a file dialog lists
-pub const Files = enum { pdf, documents, images, png, jpeg };
+pub const Files = enum { pdf, documents, images, png, jpeg, text, docx, odt };
 
 /// A file dialog titled `title` that filters for `files`. The caller owns it.
 pub fn fileDialog(title: [*:0]const u8, files: Files) *c.GtkFileDialog {
@@ -246,6 +253,9 @@ pub fn fileDialog(title: [*:0]const u8, files: Files) *c.GtkFileDialog {
         .images => .{ "Images", &image_types },
         .png => .{ "PNG Images", image_types[0..1] },
         .jpeg => .{ "JPEG Images", image_types[1..2] },
+        .text => .{ "Text Files", export_types[0..1] },
+        .docx => .{ "Word Documents", export_types[1..2] },
+        .odt => .{ "OpenDocument Text", export_types[2..3] },
     };
     const filter = c.gtk_file_filter_new();
     defer c.g_object_unref(filter);
@@ -304,6 +314,19 @@ pub fn showSaveDialog(
     defer c.g_object_unref(dialog);
     if (initial_name[0] != 0) c.gtk_file_dialog_set_initial_name(dialog, initial_name);
     c.gtk_file_dialog_save(dialog, parent, null, &ChosenPath(c.gtk_file_dialog_save_finish, T, onChosen).cb, target);
+}
+
+/// Ask for a folder, with `dialog` (consumed); `onChosen` gets its path unless the user
+/// cancels.
+pub fn showFolderDialog(
+    parent: *c.GtkWindow,
+    dialog: *c.GtkFileDialog,
+    comptime T: type,
+    target: *T,
+    comptime onChosen: fn (*T, [:0]const u8) void,
+) void {
+    defer c.g_object_unref(dialog);
+    c.gtk_file_dialog_select_folder(dialog, parent, null, &ChosenPath(c.gtk_file_dialog_select_folder_finish, T, onChosen).cb, target);
 }
 
 /// What a narrower window gives up, below `max_width_sp`

@@ -20,6 +20,7 @@ const win_actions = [_]WinAction{
     .{ .name = "compress", .action = .compress_document },
     .{ .name = "flatten", .action = .flatten_document },
     .{ .name = "repair", .action = .repair_document },
+    .{ .name = "export", .action = .export_document },
     .{ .name = "protect", .action = .protect_document },
     .{ .name = "remove-password", .action = .unprotect_document },
     .{ .name = "print", .action = .print_document },
@@ -165,6 +166,7 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     appendSection(root, &.{
         .{ "_Save", "win.save" },
         .{ "Save _As…", "win.save-as" },
+        .{ "_Export…", "win.export" },
         .{ "_Print…", "win.print" },
     });
     // Tools that rewrite the PDF into a new file

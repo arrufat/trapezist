@@ -2271,6 +2271,84 @@ int tpz_rewrite_file(TpzContext *ctx, const char *src_path, const char *password
     return run(ctx, NULL, do_rewrite, &a, err_buf, err_len);
 }
 
+/* ---- Export ---- */
+
+struct TpzExport {
+    fz_document_writer *writer;
+};
+
+typedef struct ExportBeginArgs {
+    const char *path;
+    const char *format;
+    const char *options;
+    TpzExport *ex;
+} ExportBeginArgs;
+
+static void do_export_begin(fz_context *fz, TpzDoc *unused, void *args) {
+    (void)unused;
+    ExportBeginArgs *a = args;
+    fz_document_writer *writer = fz_new_document_writer(fz, a->path, a->format, a->options);
+    fz_try(fz) {
+        a->ex = fz_malloc_struct(fz, TpzExport);
+        a->ex->writer = writer;
+    } fz_catch(fz) {
+        fz_drop_document_writer(fz, writer);
+        fz_rethrow(fz);
+    }
+}
+
+TpzExport *tpz_export_begin(TpzContext *ctx, const char *path, const char *format, const char *options, char *err_buf, size_t err_len) {
+    ExportBeginArgs a = { path, format, options, NULL };
+    if (run(ctx, NULL, do_export_begin, &a, err_buf, err_len) != 0) return NULL;
+    return a.ex;
+}
+
+typedef struct ExportPageArgs {
+    TpzExport *ex;
+    int page;
+} ExportPageArgs;
+
+static void do_export_page(fz_context *fz, TpzDoc *doc, void *args) {
+    ExportPageArgs *a = args;
+    fz_page *page = fz_load_page(fz, doc->doc, a->page);
+    fz_try(fz) {
+        fz_device *dev = fz_begin_page(fz, a->ex->writer, fz_bound_page(fz, page));
+        fz_run_page(fz, page, dev, fz_identity, NULL);
+        fz_end_page(fz, a->ex->writer);
+    } fz_always(fz) {
+        fz_drop_page(fz, page);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_export_page(TpzContext *ctx, TpzDoc *doc, TpzExport *ex, int page, char *err_buf, size_t err_len) {
+    ExportPageArgs a = { ex, page };
+    return run(ctx, doc, do_export_page, &a, err_buf, err_len);
+}
+
+static void do_export_end(fz_context *fz, TpzDoc *unused, void *args) {
+    (void)unused;
+    TpzExport *ex = args;
+    fz_try(fz) {
+        fz_close_document_writer(fz, ex->writer);
+    } fz_always(fz) {
+        fz_drop_document_writer(fz, ex->writer);
+        fz_free(fz, ex);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_export_end(TpzContext *ctx, TpzExport *ex, char *err_buf, size_t err_len) {
+    return run(ctx, NULL, do_export_end, ex, err_buf, err_len);
+}
+
+void tpz_export_abandon(TpzContext *ctx, TpzExport *ex) {
+    fz_drop_document_writer(ctx->fz, ex->writer);
+    fz_free(ctx->fz, ex);
+}
+
 /* ---- Text measurement ---- */
 
 typedef struct WidthArgs {

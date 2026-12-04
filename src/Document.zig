@@ -2457,6 +2457,30 @@ pub fn rewrite(
     if (mc.tpz_rewrite_file(self.root_ctx, src_path_z.ptr, pw, dest_path_z.ptr, &c_opts, self.errBuf(), self.last_error.len) != 0) return error.RewriteFailed;
 }
 
+/// Pages being written, one at a time, to another format
+pub const Export = *mc.TpzExport;
+
+/// Start writing to `path_z` as `format` ("png", "text", "docx", "odt", "pdf") with
+/// MuPDF's writer `options`; for images, a %d in the path takes each page's number
+pub fn exportBegin(self: *Document, path_z: [:0]const u8, format: [*:0]const u8, options: [*:0]const u8) !Export {
+    return mc.tpz_export_begin(self.root_ctx, path_z.ptr, format, options, self.errBuf(), self.last_error.len) orelse error.ExportFailed;
+}
+
+/// Write page `page_index` as it is shown, annotations and all
+pub fn exportPage(self: *Document, ex: Export, page_index: usize) !void {
+    if (mc.tpz_export_page(self.root_ctx, self.doc, ex, @intCast(page_index), self.errBuf(), self.last_error.len) != 0) return error.ExportFailed;
+}
+
+/// Finish writing; `ex` is gone either way
+pub fn exportEnd(self: *Document, ex: Export) !void {
+    if (mc.tpz_export_end(self.root_ctx, ex, self.errBuf(), self.last_error.len) != 0) return error.ExportFailed;
+}
+
+/// Stop writing, leaving what was written
+pub fn exportAbandon(self: *Document, ex: Export) void {
+    mc.tpz_export_abandon(self.root_ctx, ex);
+}
+
 /// Whether the PDF file at `path_z` is broken, and MuPDF repaired it to read it: then
 /// `rewrite` writes a whole one
 pub fn needsRepair(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
@@ -4376,6 +4400,55 @@ test "compressing to grayscale turns the page's colors gray" {
     const after = try Pixel.middle(gray);
     try std.testing.expectEqual(after[0], after[1]);
     try std.testing.expectEqual(after[1], after[2]);
+}
+
+test "exporting writes each page as an image, and the text as text" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const src_path = "/tmp/trapezist_export_test.pdf";
+    const text_path = "/tmp/trapezist_export_test.txt";
+    const docx_path = "/tmp/trapezist_export_test.docx";
+    const png_pattern = "/tmp/trapezist_export_test-%d.png";
+    const pngs = [_][]const u8{ "/tmp/trapezist_export_test-1.png", "/tmp/trapezist_export_test-2.png" };
+    const hello = "BT /F1 24 Tf 72 700 Td (Hello export) Tj ET";
+    try writePdf(io, src_path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [ 3 0 R 6 0 R ] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ hello.len, hello }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+    });
+    defer for ([_][]const u8{ src_path, text_path, docx_path } ++ pngs) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+
+    const doc = try Document.open(alloc, io, src_path, null, &err_buf);
+    defer doc.deinit();
+    for ([_]struct { [:0]const u8, [*:0]const u8, [*:0]const u8 }{
+        .{ png_pattern, "png", "resolution=36" },
+        .{ text_path, "text", "" },
+        .{ docx_path, "docx", "" },
+    }) |job| {
+        const ex = try doc.exportBegin(job[0], job[1], job[2]);
+        for (0..doc.pageCount()) |i| doc.exportPage(ex, i) catch |err| {
+            doc.exportAbandon(ex);
+            return err;
+        };
+        try doc.exportEnd(ex);
+    }
+
+    for (pngs) |p| {
+        const png = try std.Io.Dir.cwd().readFileAlloc(io, p, alloc, .limited(1 << 20));
+        defer alloc.free(png);
+        try std.testing.expect(std.mem.startsWith(u8, png, "\x89PNG"));
+    }
+    const text = try std.Io.Dir.cwd().readFileAlloc(io, text_path, alloc, .limited(1 << 20));
+    defer alloc.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "Hello export") != null);
+    const docx = try std.Io.Dir.cwd().readFileAlloc(io, docx_path, alloc, .limited(1 << 20));
+    defer alloc.free(docx);
+    try std.testing.expect(std.mem.startsWith(u8, docx, "PK"));
 }
 
 test "repairing a broken file writes a whole one" {

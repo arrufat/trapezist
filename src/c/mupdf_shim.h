@@ -427,6 +427,21 @@ int tpz_file_needs_repair(TpzContext *ctx, const char *path, const char *passwor
  * unrestricted PDF can have its password changed or removed. */
 int tpz_file_unrestricted(TpzContext *ctx, const char *path, const char *password, char *err_buf, size_t err_len);
 
+/* ---- Export ---- */
+
+/* Pages written one at a time, with MuPDF's document writers, to another format */
+typedef struct TpzExport TpzExport;
+
+/* Start writing to `path` as `format` ("png", "text", "docx", "odt", "pdf"…) with the
+ * writer's `options`; for images, a %d in `path` takes each page's number */
+TpzExport *tpz_export_begin(TpzContext *ctx, const char *path, const char *format, const char *options, char *err_buf, size_t err_len);
+/* Write page `page` of `doc`, as it is shown, annotations and all */
+int tpz_export_page(TpzContext *ctx, TpzDoc *doc, TpzExport *ex, int page, char *err_buf, size_t err_len);
+/* Finish writing and free `ex`, which is freed even when finishing fails */
+int tpz_export_end(TpzContext *ctx, TpzExport *ex, char *err_buf, size_t err_len);
+/* Stop writing and free `ex`, leaving what was written as it is */
+void tpz_export_abandon(TpzContext *ctx, TpzExport *ex);
+
 /* ---- Text measurement ---- */
 
 /* The width, in ems, of `len` bytes of UTF-8 `text` on one line, as MuPDF lays it out in
