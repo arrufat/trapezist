@@ -383,8 +383,9 @@ int tpz_doc_extract_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int co
 
 int tpz_doc_save(TpzContext *ctx, TpzDoc *doc, const char *dest_path, int incremental, char *err_buf, size_t err_len);
 
-/* How tpz_doc_compress rewrites a PDF, as `mutool clean` does */
-typedef struct TpzCompressOptions {
+/* How tpz_rewrite_file rewrites a PDF, as `mutool clean` and `mutool bake` do. Zeroed,
+ * it is a plain rewrite: streams compressed, nothing else changed. */
+typedef struct TpzRewriteOptions {
     int garbage; /* 0 to 4, as the g's of -g to -gggg */
     int object_streams; /* -Z */
     int max_effort; /* -e 100 */
@@ -393,12 +394,14 @@ typedef struct TpzCompressOptions {
     int subset_fonts; /* -S */
     int image_dpi; /* Images above 1.5x this many dpi brought down to it; 0 to keep */
     int jpeg_quality; /* Color and gray images recompressed as JPEG at 1 to 100 when smaller; 0 to keep */
-} TpzCompressOptions;
+    int bake_annots; /* Annotations drawn into the pages' content, as `mutool bake` */
+    int bake_widgets; /* Form fields drawn into the pages' content */
+} TpzRewriteOptions;
 
-/* Write a compressed copy of the PDF at `src_path` to `dest_path`; `password` unlocks an
- * encrypted one. It works on its own copy: writing renumbers and merges the objects of the
- * document written, so an open one would be changed. */
-int tpz_compress_file(TpzContext *ctx, const char *src_path, const char *password, const char *dest_path, const TpzCompressOptions *opts, char *err_buf, size_t err_len);
+/* Write a rewritten copy of the PDF at `src_path` to `dest_path`; `password` unlocks an
+ * encrypted one. It works on its own copy: writing renumbers and merges the objects of
+ * the document written, so an open one would be changed. */
+int tpz_rewrite_file(TpzContext *ctx, const char *src_path, const char *password, const char *dest_path, const TpzRewriteOptions *opts, char *err_buf, size_t err_len);
 
 /* ---- Text measurement ---- */
 

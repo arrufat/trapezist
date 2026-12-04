@@ -111,6 +111,8 @@ pub const Action = enum {
     save_file_as,
     /// A compressed copy of the PDF, written to a file (menu only)
     compress_document,
+    /// A copy with its annotations and form fields drawn into the pages (menu only)
+    flatten_document,
     print_document,
     toggle_annotate,
     undo,

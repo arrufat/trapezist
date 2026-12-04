@@ -18,6 +18,7 @@ const win_actions = [_]WinAction{
     .{ .name = "save", .action = .save_file },
     .{ .name = "save-as", .action = .save_file_as },
     .{ .name = "compress", .action = .compress_document },
+    .{ .name = "flatten", .action = .flatten_document },
     .{ .name = "print", .action = .print_document },
     .{ .name = "search", .action = .open_search },
     .{ .name = "toggle-annotate", .action = .toggle_annotate },
@@ -168,6 +169,7 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     defer c.g_object_unref(tools);
     appendSection(tools, &.{
         .{ "Co_mpress…", "win.compress" },
+        .{ "_Flatten…", "win.flatten" },
     });
     const tools_section = c.g_menu_new().?;
     defer c.g_object_unref(tools_section);

@@ -2060,14 +2060,14 @@ int tpz_doc_save(TpzContext *ctx, TpzDoc *doc, const char *dest_path, int increm
     return run(ctx, doc, do_save, &a, err_buf, err_len);
 }
 
-typedef struct CompressArgs {
+typedef struct RewriteArgs {
     const char *src_path;
     const char *password;
     const char *dest_path;
-    const TpzCompressOptions *opts;
-} CompressArgs;
+    const TpzRewriteOptions *opts;
+} RewriteArgs;
 
-static void set_image_options(pdf_image_rewriter_options *img, const TpzCompressOptions *o, char *quality) {
+static void set_image_options(pdf_image_rewriter_options *img, const TpzRewriteOptions *o, char *quality) {
     if (o->image_dpi > 0) {
         int threshold = o->image_dpi + o->image_dpi / 2;
         img->color_lossless_image_subsample_method = FZ_SUBSAMPLE_BICUBIC;
@@ -2102,10 +2102,10 @@ static void set_image_options(pdf_image_rewriter_options *img, const TpzCompress
 
 /* Images and fonts are rewritten in place, and any write renumbers and merges objects,
  * so this works on its own copy of the file, never on an open document */
-static void do_compress(fz_context *fz, TpzDoc *unused, void *args) {
+static void do_rewrite(fz_context *fz, TpzDoc *unused, void *args) {
     (void)unused;
-    const CompressArgs *a = args;
-    const TpzCompressOptions *o = a->opts;
+    const RewriteArgs *a = args;
+    const TpzRewriteOptions *o = a->opts;
     pdf_document *copy = NULL;
     int *pages = NULL;
     fz_var(copy);
@@ -2115,6 +2115,7 @@ static void do_compress(fz_context *fz, TpzDoc *unused, void *args) {
         if (pdf_needs_password(fz, copy) && !pdf_authenticate_password(fz, copy, a->password ? a->password : ""))
             fz_throw(fz, FZ_ERROR_ARGUMENT, "cannot unlock the document");
 
+        if (o->bake_annots || o->bake_widgets) pdf_bake_document(fz, copy, o->bake_annots, o->bake_widgets);
         if (o->image_dpi > 0 || o->jpeg_quality > 0) {
             pdf_image_rewriter_options img = { 0 };
             char quality[8];
@@ -2146,9 +2147,9 @@ static void do_compress(fz_context *fz, TpzDoc *unused, void *args) {
     }
 }
 
-int tpz_compress_file(TpzContext *ctx, const char *src_path, const char *password, const char *dest_path, const TpzCompressOptions *opts, char *err_buf, size_t err_len) {
-    CompressArgs a = { src_path, password, dest_path, opts };
-    return run(ctx, NULL, do_compress, &a, err_buf, err_len);
+int tpz_rewrite_file(TpzContext *ctx, const char *src_path, const char *password, const char *dest_path, const TpzRewriteOptions *opts, char *err_buf, size_t err_len) {
+    RewriteArgs a = { src_path, password, dest_path, opts };
+    return run(ctx, NULL, do_rewrite, &a, err_buf, err_len);
 }
 
 /* ---- Text measurement ---- */

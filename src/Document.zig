@@ -2345,7 +2345,7 @@ pub fn save(
     self.mod_date_set = false;
 }
 
-/// How `compress` rewrites a PDF, as `mutool clean` does
+/// How the Compress tool rewrites a PDF, as `mutool clean` does
 pub const CompressOptions = struct {
     /// 0 to 4: remove unused objects, renumber them, merge duplicate objects, then
     /// duplicate streams; each level does what the ones below it do
@@ -2361,28 +2361,41 @@ pub const CompressOptions = struct {
     jpeg_quality: ?u8 = null,
 };
 
-/// Write a compressed copy of the PDF file at `src_path_z`, which `password_z` unlocks, to
+/// How `rewrite` rewrites a PDF. By default, plainly: unused objects dropped and streams
+/// compressed, nothing else changed.
+pub const RewriteOptions = struct {
+    compress: CompressOptions = .{ .garbage = 1, .object_streams = false },
+    /// Annotations, and form fields, drawn into the pages' content, as `mutool bake` does:
+    /// they look the same, but can no longer be changed
+    bake_annots: bool = false,
+    bake_widgets: bool = false,
+};
+
+/// Write a rewritten copy of the PDF file at `src_path_z`, which `password_z` unlocks, to
 /// `dest_path_z`. It is read anew from the file: changes not saved aren't in the copy, and
 /// the open document is left alone.
-pub fn compress(
+pub fn rewrite(
     self: *Document,
     src_path_z: [:0]const u8,
     dest_path_z: [:0]const u8,
     password_z: ?[:0]const u8,
-    opts: CompressOptions,
+    opts: RewriteOptions,
 ) !void {
-    const c_opts: mc.TpzCompressOptions = .{
-        .garbage = opts.garbage,
-        .object_streams = @intFromBool(opts.object_streams),
-        .max_effort = @intFromBool(opts.max_effort),
-        .clean_content = @intFromBool(opts.clean_content),
-        .sanitize = @intFromBool(opts.sanitize),
-        .subset_fonts = @intFromBool(opts.subset_fonts),
-        .image_dpi = opts.image_dpi orelse 0,
-        .jpeg_quality = opts.jpeg_quality orelse 0,
+    const co = opts.compress;
+    const c_opts: mc.TpzRewriteOptions = .{
+        .garbage = co.garbage,
+        .object_streams = @intFromBool(co.object_streams),
+        .max_effort = @intFromBool(co.max_effort),
+        .clean_content = @intFromBool(co.clean_content),
+        .sanitize = @intFromBool(co.sanitize),
+        .subset_fonts = @intFromBool(co.subset_fonts),
+        .image_dpi = co.image_dpi orelse 0,
+        .jpeg_quality = co.jpeg_quality orelse 0,
+        .bake_annots = @intFromBool(opts.bake_annots),
+        .bake_widgets = @intFromBool(opts.bake_widgets),
     };
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
-    if (mc.tpz_compress_file(self.root_ctx, src_path_z.ptr, pw, dest_path_z.ptr, &c_opts, self.errBuf(), self.last_error.len) != 0) return error.CompressFailed;
+    if (mc.tpz_rewrite_file(self.root_ctx, src_path_z.ptr, pw, dest_path_z.ptr, &c_opts, self.errBuf(), self.last_error.len) != 0) return error.RewriteFailed;
 }
 
 /// Create a per-thread cloned MuPDF context sharing the document's resource store.
@@ -4090,7 +4103,7 @@ test "compress writes a copy of the file and leaves the open document alone" {
         _ = try doc.addFreeText(0, .{ .x0 = 72.0, .y0 = 100.0, .x1 = 260.0, .y1 = 130.0 }, "Kept", "Helv", 12.0, .{ 0, 0, 0 });
         try doc.save(src_path, true);
         _ = try doc.addFreeText(0, .{ .x0 = 72.0, .y0 = 200.0, .x1 = 260.0, .y1 = 230.0 }, "Unsaved", "Helv", 12.0, .{ 0, 0, 0 });
-        try doc.compress(src_path, dst_path, null, .{
+        try doc.rewrite(src_path, dst_path, null, .{ .compress = .{
             .garbage = 4,
             .max_effort = true,
             .clean_content = true,
@@ -4098,7 +4111,7 @@ test "compress writes a copy of the file and leaves the open document alone" {
             .subset_fonts = true,
             .image_dpi = 72,
             .jpeg_quality = 50,
-        });
+        } });
         // Untouched, with its unsaved change
         try std.testing.expect(doc.hasUnsavedChanges());
         try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
@@ -4190,4 +4203,36 @@ test "a picture turns about its centre, keeps its size when moved, and turns bac
     const r3 = doc.getPageAnnots(0)[0].rect;
     try std.testing.expectApproxEqAbs(@as(f32, 200), r3.x1 - r3.x0, 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 100), r3.y1 - r3.y0, 0.5);
+}
+
+test "flattening draws the annotations into the page, where they are no longer annotations" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const src_path = "/tmp/trapezist_flatten_test_src.pdf";
+    const dst_path = "/tmp/trapezist_flatten_test_dst.pdf";
+    try writeBlankPdf(io, src_path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, dst_path) catch {};
+
+    {
+        const doc = try Document.open(alloc, io, src_path, null, &err_buf);
+        defer doc.deinit();
+        _ = try doc.addFreeText(0, .{ .x0 = 72.0, .y0 = 100.0, .x1 = 260.0, .y1 = 130.0 }, "Flattened", "Helv", 12.0, .{ 0, 0, 0 });
+        try doc.save(src_path, true);
+        try doc.rewrite(src_path, dst_path, null, .{ .bake_annots = true, .bake_widgets = true });
+    }
+
+    const flat = try Document.open(alloc, io, dst_path, null, &err_buf);
+    defer flat.deinit();
+    try std.testing.expectEqual(@as(usize, 0), flat.getPageAnnots(0).len);
+    // Its text is now the page's own
+    var hits: std.ArrayList(SearchMatch) = .empty;
+    defer {
+        for (hits.items) |hit| if (hit.context) |cx| alloc.free(cx);
+        hits.deinit(alloc);
+    }
+    try flat.searchPage(alloc, 0, "Flattened", .{}, &hits);
+    try std.testing.expect(hits.items.len > 0);
 }

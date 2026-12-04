@@ -19,6 +19,7 @@ const Sidebar = @import("Sidebar.zig");
 const Annotator = @import("Annotator.zig");
 const Session = @import("Window/Session.zig");
 const ImageActions = @import("Window/ImageActions.zig");
+const Tools = @import("Window/Tools.zig");
 const Find = @import("Window/Find.zig");
 const TextSelection = @import("Window/TextSelection.zig");
 const keymap = @import("keymap.zig");
@@ -87,6 +88,8 @@ session: Session = .{},
 annotator: Annotator = .{},
 selection: TextSelection = .{},
 images: ImageActions = .{},
+/// The Tools menu's rewrites of the PDF
+tools: Tools = .{},
 layout: Layout,
 cache: ui.TextureCache,
 /// Thumbnails, for the sidebar and Organize Pages alike, at the sizes each shows them:
@@ -421,7 +424,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     menus.enableAnnotating(self.window, pdf);
     menus.showBookFont(self.doc_menu_btn, new_doc.isReflowable());
     menus.setToggle(self.window, "organize-pages", false, pdf);
-    ui.setActionEnabled(cast(*c.GActionMap, self.window), "compress", pdf);
+    for ([_][*:0]const u8{ "compress", "flatten" }) |name| ui.setActionEnabled(cast(*c.GActionMap, self.window), name, pdf);
     self.showPageTotal(new_doc.pageCount());
 
     c.gtk_stack_set_visible_child_name(self.stack, "viewer");
@@ -1098,7 +1101,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .zoom_reset, .zoom_fit_width, .zoom_fit_page => return self.page_grid.zoom(null),
         .rotate_cw => return self.page_grid.rotateSelection(90),
         .rotate_ccw => return self.page_grid.rotateSelection(-90),
-        .open_file, .organize_pages, .organize_at, .page_rotate_cw, .page_rotate_ccw, .page_delete, .page_extract, .page_insert_file, .save_file, .save_file_as, .compress_document, .print_document, .undo, .redo => {},
+        .open_file, .organize_pages, .organize_at, .page_rotate_cw, .page_rotate_ccw, .page_delete, .page_extract, .page_insert_file, .save_file, .save_file_as, .compress_document, .flatten_document, .print_document, .undo, .redo => {},
         .toggle_fullscreen, .toggle_chrome, .toggle_sidebar, .toggle_dark_mode, .focus_page_entry => {},
         .quit, .show_shortcuts, .show_properties, .show_preferences, .open_main_menu, .about => {},
         else => return,
@@ -1144,7 +1147,8 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .open_file => self.session.showOpenDialog(),
         .save_file => self.session.save(),
         .save_file_as => self.session.saveAs(),
-        .compress_document => self.session.compress(),
+        .compress_document => self.tools.compress(),
+        .flatten_document => self.tools.flatten(),
         .print_document => self.printDocument(),
         .toggle_annotate => {
             self.setChromeVisible(true);
