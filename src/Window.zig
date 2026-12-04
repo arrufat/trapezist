@@ -425,6 +425,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(select_drag, "drag-update", &onSelectDragUpdate, self);
     connect(select_drag, "drag-end", &onSelectDragEnd, self);
     c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, select_drag));
+    // Grouped, so a press the drag claims still counts towards double clicks
+    c.gtk_gesture_group(click_gesture, select_drag);
 
     // Images drag out of the document, to a folder or another app
     const image_drag: *c.GtkDragSource = c.gtk_drag_source_new().?;
@@ -1971,15 +1973,25 @@ fn onDragBegin(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) call
     self.drag_start_scroll_y = pos.y;
 }
 
-fn onSelectDragBegin(_: *c.GtkGestureDrag, start_x: f64, start_y: f64, userdata: ?*anyopaque) callconv(.c) void {
+/// The page's own drags claim the press, which keeps the image drag source from taking it
+fn onSelectDragBegin(gesture: *c.GtkGestureDrag, start_x: f64, start_y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     self.selection.dragging = false;
     self.press_x = start_x;
     self.press_y = start_y;
     if (self.layout.pageCount() == 0) return;
 
+    const claim = cast(*c.GtkGesture, gesture);
     const hit = self.hitTestViewport(start_x, start_y);
-    if (self.annots.dragBegin(start_x, start_y, hit)) return;
+    if (self.annots.dragBegin(start_x, start_y, hit)) {
+        _ = c.gtk_gesture_set_state(claim, c.GTK_EVENT_SEQUENCE_CLAIMED);
+        return;
+    }
+    // Text and annotations keep their drags over an image: a scanned page's text layer
+    // covers it
+    if (self.textAtViewport(start_x, start_y) or self.annots.annotAtViewport(start_x, start_y, false) != null) {
+        _ = c.gtk_gesture_set_state(claim, c.GTK_EVENT_SEQUENCE_CLAIMED);
+    }
     const at = hit orelse {
         self.selection.clear(self.allocator);
         Canvas.queueDraw(self.canvas);
