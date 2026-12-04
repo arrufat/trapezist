@@ -420,6 +420,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     menus.enableAnnotating(self.window, pdf);
     menus.showBookFont(self.doc_menu_btn, new_doc.isReflowable());
     menus.setToggle(self.window, "organize-pages", false, pdf);
+    ui.setActionEnabled(cast(*c.GActionMap, self.window), "compress", pdf);
     self.showPageTotal(new_doc.pageCount());
 
     c.gtk_stack_set_visible_child_name(self.stack, "viewer");
@@ -1095,7 +1096,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .zoom_reset, .zoom_fit_width, .zoom_fit_page => return self.page_grid.zoom(null),
         .rotate_cw => return self.page_grid.rotateSelection(90),
         .rotate_ccw => return self.page_grid.rotateSelection(-90),
-        .open_file, .organize_pages, .organize_at, .page_rotate_cw, .page_rotate_ccw, .page_delete, .page_extract, .page_insert_file, .save_file, .save_file_as, .print_document, .undo, .redo => {},
+        .open_file, .organize_pages, .organize_at, .page_rotate_cw, .page_rotate_ccw, .page_delete, .page_extract, .page_insert_file, .save_file, .save_file_as, .compress_document, .print_document, .undo, .redo => {},
         .toggle_fullscreen, .toggle_chrome, .toggle_sidebar, .toggle_dark_mode, .focus_page_entry => {},
         .quit, .show_shortcuts, .show_properties, .show_preferences, .open_main_menu, .about => {},
         else => return,
@@ -1141,6 +1142,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .open_file => self.session.showOpenDialog(),
         .save_file => self.session.save(),
         .save_file_as => self.session.saveAs(),
+        .compress_document => self.session.compress(),
         .print_document => self.printDocument(),
         .toggle_annotate => {
             self.setChromeVisible(true);

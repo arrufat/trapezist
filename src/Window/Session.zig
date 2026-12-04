@@ -11,6 +11,7 @@ const Canvas = @import("../Canvas.zig");
 const geometry = @import("../geometry.zig");
 const dialogs = @import("../dialogs.zig");
 const settings = @import("../settings.zig");
+const compress_dialog = @import("../compress.zig");
 const ui = @import("../ui.zig");
 const cast = ui.cast;
 
@@ -23,6 +24,8 @@ monitor: ?*dialogs.FileMonitor = null,
 dirty: bool = false,
 /// Close even with unsaved changes: the user chose to
 force_close: bool = false,
+/// The Compress dialog's choices, while the file to write is chosen
+compress_opts: Document.CompressOptions = .{},
 
 fn window(self: *Session) *Window {
     return @fieldParentPtr("session", self);
@@ -243,6 +246,77 @@ fn onSaveAsChosen(self: *Session, dest: [:0]const u8) void {
     self.watch(self.path);
     self.setDirty(false);
     w.showToast("Saved PDF");
+}
+
+/// Ask how to compress the PDF, then where to write the compressed copy, which then opens
+/// as Save As's copy does. The copy is made from the file, so changes are saved first.
+pub fn compress(self: *Session) void {
+    const w = self.window();
+    _ = self.prepareSave() orelse return;
+    if (self.path == null) return;
+    compress_dialog.show(w.allocator, cast(*c.GtkWidget, w.window), self.dirty, Session, self, onCompressChosen);
+}
+
+fn onCompressChosen(self: *Session, opts: Document.CompressOptions) void {
+    const w = self.window();
+    self.compress_opts = opts;
+    var name_buf: [256]u8 = undefined;
+    const name_z: [:0]const u8 = if (self.path) |p| blk: {
+        const base = std.Io.Dir.path.basename(p);
+        const stem = if (std.ascii.endsWithIgnoreCase(base, ".pdf")) base[0 .. base.len - 4] else base;
+        break :blk std.mem.printSentinel(&name_buf, "{s}-compressed.pdf", .{stem}, 0) catch "compressed.pdf";
+    } else "compressed.pdf";
+    dialogs.showSaveDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog("Save Compressed PDF", .pdf), name_z.ptr, Session, self, onCompressDestChosen);
+}
+
+fn onCompressDestChosen(self: *Session, dest: [:0]const u8) void {
+    const w = self.window();
+    if (dest.len == 0) return;
+    if (self.dirty) {
+        self.save();
+        if (self.dirty) return;
+    }
+    // Saving may have reopened it
+    const doc = w.doc orelse return;
+    const src = self.path orelse return;
+    const before = ui.fileSize(src);
+
+    // Written beside the file and then moved over it, as it may be the open one
+    var tmp_buf: [4096]u8 = undefined;
+    const tmp_path = std.mem.printSentinel(&tmp_buf, "{s}.tpz.tmp", .{dest}, 0) catch {
+        w.showToast("Path too long to save");
+        return;
+    };
+    self.watch(null);
+    doc.compress(src, tmp_path, self.password, self.compress_opts) catch {
+        std.Io.Dir.deleteFileAbsolute(w.io, tmp_path) catch {};
+        self.watch(self.path);
+        w.showDocError("Failed to compress PDF");
+        return;
+    };
+    std.Io.Dir.renameAbsolute(tmp_path, dest, w.io) catch {
+        std.Io.Dir.deleteFileAbsolute(w.io, tmp_path) catch {};
+        self.watch(self.path);
+        w.showToast("Failed to write compressed PDF");
+        return;
+    };
+
+    self.open(dest);
+    const after = ui.fileSize(dest) orelse return w.showToast("Compressed PDF");
+    const after_text = c.g_format_size(after);
+    defer c.g_free(after_text);
+    const new_size = std.mem.span(after_text);
+    var msg_buf: [128]u8 = undefined;
+    const b = before orelse 0;
+    const msg = if (after < b) blk: {
+        const before_text = c.g_format_size(b);
+        defer c.g_free(before_text);
+        break :blk std.fmt.bufPrint(&msg_buf, "Compressed from {s} to {s}, {d}% smaller", .{ std.mem.span(before_text), new_size, 100 - after * 100 / b });
+    } else if (b > 0)
+        std.fmt.bufPrint(&msg_buf, "Compressed PDF is {s}, no smaller", .{new_size})
+    else
+        std.fmt.bufPrint(&msg_buf, "Compressed to {s}", .{new_size});
+    w.showToast(msg catch "Compressed PDF");
 }
 
 pub fn showOpenDialog(self: *Session) void {

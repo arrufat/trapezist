@@ -95,7 +95,7 @@ pub fn show(
     copyRow(state, file, "Name", std.fs.path.basename(path), std.fs.path.basename(path), "Copy Name");
     copyRow(state, file, "Folder", std.fs.path.basename(dir), dir, "Copy Folder Path");
     copyRow(state, file, "Path", path, path, "Copy Path");
-    if (fileSize(path)) |size| {
+    if (ui.fileSize(path)) |size| {
         const text = c.g_format_size(size);
         defer c.g_free(text);
         _ = addRow(file, "Size", std.mem.span(text));
@@ -587,14 +587,4 @@ fn paperSize(w: f32, h: f32, out: []u8) []const u8 {
         return std.fmt.bufPrint(out, "{d} × {d} mm ({s}, {s})", .{ w_mm, h_mm, name, orientation }) catch "";
     }
     return std.fmt.bufPrint(out, "{d} × {d} mm", .{ w_mm, h_mm }) catch "";
-}
-
-fn fileSize(path: []const u8) ?u64 {
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path_z = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0) catch return null;
-    const file = c.g_file_new_for_path(path_z.ptr) orelse return null;
-    defer c.g_object_unref(file);
-    const info = c.g_file_query_info(file, "standard::size", c.G_FILE_QUERY_INFO_NONE, null, null) orelse return null;
-    defer c.g_object_unref(info);
-    return @intCast(c.g_file_info_get_size(info));
 }

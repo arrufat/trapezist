@@ -135,3 +135,14 @@ pub fn pageLabel(doc: ?*Document, index: usize, buf: []u8) [:0]const u8 {
     if (doc) |d| if (d.pageLabel(index)) |l| return l;
     return std.fmt.bufPrintSentinel(buf, "{d}", .{index + 1}, 0) catch "";
 }
+
+/// The size of the file at `path`, in bytes
+pub fn fileSize(path: []const u8) ?u64 {
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path_z = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0) catch return null;
+    const file = c.g_file_new_for_path(path_z.ptr) orelse return null;
+    defer c.g_object_unref(file);
+    const info = c.g_file_query_info(file, "standard::size", c.G_FILE_QUERY_INFO_NONE, null, null) orelse return null;
+    defer c.g_object_unref(info);
+    return @intCast(c.g_file_info_get_size(info));
+}

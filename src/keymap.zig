@@ -109,6 +109,8 @@ pub const Action = enum {
     page_insert_file,
     save_file,
     save_file_as,
+    /// A compressed copy of the PDF, written to a file (menu only)
+    compress_document,
     print_document,
     toggle_annotate,
     undo,

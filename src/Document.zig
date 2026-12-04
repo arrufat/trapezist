@@ -2333,6 +2333,46 @@ pub fn save(
     self.mod_date_set = false;
 }
 
+/// How `compress` rewrites a PDF, as `mutool clean` does
+pub const CompressOptions = struct {
+    /// 0 to 4: remove unused objects, renumber them, merge duplicate objects, then
+    /// duplicate streams; each level does what the ones below it do
+    garbage: u3 = 3,
+    object_streams: bool = true,
+    max_effort: bool = false,
+    clean_content: bool = false,
+    sanitize: bool = false,
+    subset_fonts: bool = false,
+    /// Images above 1.5 times this resolution brought down to it
+    image_dpi: ?u16 = null,
+    /// Color and gray images recompressed as JPEG at this quality, where that is smaller
+    jpeg_quality: ?u8 = null,
+};
+
+/// Write a compressed copy of the PDF file at `src_path_z`, which `password_z` unlocks, to
+/// `dest_path_z`. It is read anew from the file: changes not saved aren't in the copy, and
+/// the open document is left alone.
+pub fn compress(
+    self: *Document,
+    src_path_z: [:0]const u8,
+    dest_path_z: [:0]const u8,
+    password_z: ?[:0]const u8,
+    opts: CompressOptions,
+) !void {
+    const c_opts: mc.TpzCompressOptions = .{
+        .garbage = opts.garbage,
+        .object_streams = @intFromBool(opts.object_streams),
+        .max_effort = @intFromBool(opts.max_effort),
+        .clean_content = @intFromBool(opts.clean_content),
+        .sanitize = @intFromBool(opts.sanitize),
+        .subset_fonts = @intFromBool(opts.subset_fonts),
+        .image_dpi = opts.image_dpi orelse 0,
+        .jpeg_quality = opts.jpeg_quality orelse 0,
+    };
+    const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
+    if (mc.tpz_compress_file(self.root_ctx, src_path_z.ptr, pw, dest_path_z.ptr, &c_opts, self.errBuf(), self.last_error.len) != 0) return error.CompressFailed;
+}
+
 /// Create a per-thread cloned MuPDF context sharing the document's resource store.
 pub fn cloneContext(self: *Document) ?*mc.TpzContext {
     return mc.tpz_context_clone(self.root_ctx);
@@ -4017,4 +4057,49 @@ test "an image is put on a page as a stamp, scaled down to fit and kept on the p
     try std.testing.expectApproxEqAbs(before.x0, changed.rect.x0, 0.5);
     try std.testing.expectApproxEqAbs(before.y0, changed.rect.y0, 0.5);
     try std.testing.expectApproxEqAbs(changed.rect.x1 - changed.rect.x0, changed.rect.y1 - changed.rect.y0, 0.5);
+}
+
+test "compress writes a copy of the file and leaves the open document alone" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const src_path = "/tmp/trapezist_compress_test_src.pdf";
+    const dst_path = "/tmp/trapezist_compress_test_dst.pdf";
+    const saved_path = "/tmp/trapezist_compress_test_saved.pdf";
+    try writeBlankPdf(io, src_path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(io, saved_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, dst_path) catch {};
+
+    {
+        const doc = try Document.open(alloc, io, src_path, null, &err_buf);
+        defer doc.deinit();
+        _ = try doc.addFreeText(0, .{ .x0 = 72.0, .y0 = 100.0, .x1 = 260.0, .y1 = 130.0 }, "Kept", "Helv", 12.0, .{ 0, 0, 0 });
+        try doc.save(src_path, true);
+        _ = try doc.addFreeText(0, .{ .x0 = 72.0, .y0 = 200.0, .x1 = 260.0, .y1 = 230.0 }, "Unsaved", "Helv", 12.0, .{ 0, 0, 0 });
+        try doc.compress(src_path, dst_path, null, .{
+            .garbage = 4,
+            .max_effort = true,
+            .clean_content = true,
+            .sanitize = true,
+            .subset_fonts = true,
+            .image_dpi = 72,
+            .jpeg_quality = 50,
+        });
+        // Untouched, with its unsaved change
+        try std.testing.expect(doc.hasUnsavedChanges());
+        try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
+        try doc.save(saved_path, false);
+    }
+    {
+        const saved = try Document.open(alloc, io, saved_path, null, &err_buf);
+        defer saved.deinit();
+        try std.testing.expectEqual(@as(usize, 2), saved.getPageAnnots(0).len);
+    }
+
+    const copy = try Document.open(alloc, io, dst_path, null, &err_buf);
+    defer copy.deinit();
+    try std.testing.expectEqual(@as(usize, 2), copy.pageCount());
+    try std.testing.expectEqual(@as(usize, 1), copy.getPageAnnots(0).len);
 }

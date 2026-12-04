@@ -17,6 +17,7 @@ const win_actions = [_]WinAction{
     .{ .name = "open", .action = .open_file },
     .{ .name = "save", .action = .save_file },
     .{ .name = "save-as", .action = .save_file_as },
+    .{ .name = "compress", .action = .compress_document },
     .{ .name = "print", .action = .print_document },
     .{ .name = "search", .action = .open_search },
     .{ .name = "toggle-annotate", .action = .toggle_annotate },
@@ -158,6 +159,16 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
         .{ "Save _As…", "win.save-as" },
         .{ "_Print…", "win.print" },
     });
+    // Tools that rewrite the PDF into a new file
+    const tools = c.g_menu_new().?;
+    defer c.g_object_unref(tools);
+    appendSection(tools, &.{
+        .{ "Co_mpress…", "win.compress" },
+    });
+    const tools_section = c.g_menu_new().?;
+    defer c.g_object_unref(tools_section);
+    c.g_menu_append_submenu(tools_section, "_Tools", ui.cast(*c.GMenuModel, tools));
+    c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, tools_section));
     // Organize Pages for PDFs, or the text size and typeface for books: never both
     const slot = c.g_menu_new().?;
     defer c.g_object_unref(slot);

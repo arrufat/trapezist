@@ -1963,6 +1963,97 @@ int tpz_doc_save(TpzContext *ctx, TpzDoc *doc, const char *dest_path, int increm
     return run(ctx, doc, do_save, &a, err_buf, err_len);
 }
 
+typedef struct CompressArgs {
+    const char *src_path;
+    const char *password;
+    const char *dest_path;
+    const TpzCompressOptions *opts;
+} CompressArgs;
+
+static void set_image_options(pdf_image_rewriter_options *img, const TpzCompressOptions *o, char *quality) {
+    if (o->image_dpi > 0) {
+        int threshold = o->image_dpi + o->image_dpi / 2;
+        img->color_lossless_image_subsample_method = FZ_SUBSAMPLE_BICUBIC;
+        img->color_lossy_image_subsample_method = FZ_SUBSAMPLE_BICUBIC;
+        img->gray_lossless_image_subsample_method = FZ_SUBSAMPLE_BICUBIC;
+        img->gray_lossy_image_subsample_method = FZ_SUBSAMPLE_BICUBIC;
+        img->bitonal_image_subsample_method = FZ_SUBSAMPLE_BICUBIC;
+        img->color_lossless_image_subsample_threshold = threshold;
+        img->color_lossy_image_subsample_threshold = threshold;
+        img->gray_lossless_image_subsample_threshold = threshold;
+        img->gray_lossy_image_subsample_threshold = threshold;
+        img->bitonal_image_subsample_threshold = threshold;
+        img->color_lossless_image_subsample_to = o->image_dpi;
+        img->color_lossy_image_subsample_to = o->image_dpi;
+        img->gray_lossless_image_subsample_to = o->image_dpi;
+        img->gray_lossy_image_subsample_to = o->image_dpi;
+        img->bitonal_image_subsample_to = o->image_dpi;
+    }
+    if (o->jpeg_quality > 0) {
+        snprintf(quality, 8, "%d", o->jpeg_quality > 100 ? 100 : o->jpeg_quality);
+        img->color_lossless_image_recompress_method = FZ_RECOMPRESS_JPEG;
+        img->color_lossy_image_recompress_method = FZ_RECOMPRESS_JPEG;
+        img->gray_lossless_image_recompress_method = FZ_RECOMPRESS_JPEG;
+        img->gray_lossy_image_recompress_method = FZ_RECOMPRESS_JPEG;
+        img->color_lossless_image_recompress_quality = quality;
+        img->color_lossy_image_recompress_quality = quality;
+        img->gray_lossless_image_recompress_quality = quality;
+        img->gray_lossy_image_recompress_quality = quality;
+    }
+    img->recompress_when = FZ_RECOMPRESS_WHEN_SMALLER;
+}
+
+/* Images and fonts are rewritten in place, and any write renumbers and merges objects,
+ * so this works on its own copy of the file, never on an open document */
+static void do_compress(fz_context *fz, TpzDoc *unused, void *args) {
+    (void)unused;
+    const CompressArgs *a = args;
+    const TpzCompressOptions *o = a->opts;
+    pdf_document *copy = NULL;
+    int *pages = NULL;
+    fz_var(copy);
+    fz_var(pages);
+    fz_try(fz) {
+        copy = pdf_open_document(fz, a->src_path);
+        if (pdf_needs_password(fz, copy) && !pdf_authenticate_password(fz, copy, a->password ? a->password : ""))
+            fz_throw(fz, FZ_ERROR_ARGUMENT, "cannot unlock the document");
+
+        if (o->image_dpi > 0 || o->jpeg_quality > 0) {
+            pdf_image_rewriter_options img = { 0 };
+            char quality[8];
+            set_image_options(&img, o, quality);
+            pdf_rewrite_images(fz, copy, &img);
+        }
+        if (o->subset_fonts) {
+            int n = pdf_count_pages(fz, copy);
+            pages = fz_malloc_array(fz, n, int);
+            for (int i = 0; i < n; i++) pages[i] = i;
+            pdf_subset_fonts(fz, copy, n, pages);
+        }
+
+        pdf_write_options w = pdf_default_write_options;
+        w.do_compress = 1;
+        w.do_compress_images = 1;
+        w.do_compress_fonts = 1;
+        w.do_garbage = o->garbage < 0 ? 0 : o->garbage > 4 ? 4 : o->garbage;
+        w.do_use_objstms = o->object_streams;
+        w.compression_effort = o->max_effort ? 100 : 0;
+        w.do_clean = o->clean_content;
+        w.do_sanitize = o->sanitize;
+        pdf_save_document(fz, copy, a->dest_path, &w);
+    } fz_always(fz) {
+        fz_free(fz, pages);
+        pdf_drop_document(fz, copy);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_compress_file(TpzContext *ctx, const char *src_path, const char *password, const char *dest_path, const TpzCompressOptions *opts, char *err_buf, size_t err_len) {
+    CompressArgs a = { src_path, password, dest_path, opts };
+    return run(ctx, NULL, do_compress, &a, err_buf, err_len);
+}
+
 /* ---- Text measurement ---- */
 
 typedef struct WidthArgs {
