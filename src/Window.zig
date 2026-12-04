@@ -936,6 +936,7 @@ fn syncLayoutToggles(self: *Window) void {
     menus.setToggle(self.window, "dual-page", dual, true);
     menus.setToggle(self.window, "odd-left", self.layout.odd_left, dual);
     menus.setToggle(self.window, "rtl", self.layout.rtl, dual);
+    self.sidebar.setPageLayout(dual, self.layout.odd_left, self.layout.rtl);
 }
 
 pub fn invalidateAndRerenderPage(self: *Window, page_index: usize) void {

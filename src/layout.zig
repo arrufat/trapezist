@@ -204,7 +204,9 @@ pub const DocumentLayout = struct {
     /// Pages follow each other; otherwise a row of pages is shown at a time
     continuous: bool = true,
     /// In dual mode, pair pages 1|2, 3|4…; otherwise page 1 is alone, like a cover
-    odd_left: bool = true,
+    odd_left: bool = false,
+    /// Space between the two pages of a dual row; unset, the page gap
+    pair_gap: ?f64 = null,
     /// Right to left: dual rows run from the right
     rtl: bool = false,
 
@@ -253,6 +255,10 @@ pub const DocumentLayout = struct {
     pub fn setZoomMode(self: *DocumentLayout, mode: ZoomMode) void {
         self.zoom_mode = mode;
         self.recompute();
+    }
+
+    fn pairGap(self: *const DocumentLayout) f64 {
+        return self.pair_gap orelse self.page_gap;
     }
 
     fn isDual(self: *const DocumentLayout) bool {
@@ -381,7 +387,7 @@ pub const DocumentLayout = struct {
         const avail_w = @max(64.0, self.viewport_width - 2.0 * side_pad);
         const avail_h = @max(64.0, self.viewport_height - 2.0 * OUTER_PADDING);
         const is_dual = self.isDual();
-        const fit_row_w_css = if (is_dual) max_w_css * 2.0 + self.page_gap else max_w_css;
+        const fit_row_w_css = if (is_dual) max_w_css * 2.0 + self.pairGap() else max_w_css;
 
         const zw = avail_w / fit_row_w_css;
         const zh = avail_h / max_h_css;
@@ -400,7 +406,7 @@ pub const DocumentLayout = struct {
         }
 
         const px_per_pt = self.zoom * PT_TO_CSS_PX;
-        const max_row_w = if (is_dual) (max_w_css * self.zoom * 2.0 + self.page_gap) else (max_w_css * self.zoom);
+        const max_row_w = if (is_dual) (max_w_css * self.zoom * 2.0 + self.pairGap()) else (max_w_css * self.zoom);
         // Rounded, so a row that fits exactly doesn't scroll sideways by a rounding error
         const canvas_w = @max(self.viewport_width, @round(max_row_w + 2.0 * side_pad));
 
@@ -446,12 +452,12 @@ pub const DocumentLayout = struct {
         }
         if (end - start == 2) {
             // Rounded-up widths can overshoot an edge-to-edge row by under a pixel
-            const start_x = @max(0.0, @floor((canvas_w - (w[0] + self.page_gap + w[1])) * 0.5));
+            const start_x = @max(0.0, @floor((canvas_w - (w[0] + self.pairGap() + w[1])) * 0.5));
             const first = if (self.rtl) start + 1 else start;
             const second = if (self.rtl) start else start + 1;
             const wf = if (self.rtl) w[1] else w[0];
             self.page_rects[first] = .{ .x = start_x, .y = y, .width = wf, .height = h[first - start] };
-            self.page_rects[second] = .{ .x = start_x + wf + self.page_gap, .y = y, .width = w[second - start], .height = h[second - start] };
+            self.page_rects[second] = .{ .x = start_x + wf + self.pairGap(), .y = y, .width = w[second - start], .height = h[second - start] };
             return;
         }
         const center = canvas_w * 0.5;
@@ -462,7 +468,7 @@ pub const DocumentLayout = struct {
             // side, a last page on the first
             const cover = start == 0 and !self.odd_left;
             const right_column = cover != self.rtl;
-            break :blk if (right_column) @floor(center + self.page_gap * 0.5) else @floor(center - self.page_gap * 0.5 - w[0]);
+            break :blk if (right_column) @floor(center + self.pairGap() * 0.5) else @floor(center - self.pairGap() * 0.5 - w[0]);
         };
         self.page_rects[start] = .{ .x = @max(0.0, x), .y = y, .width = w[0], .height = h[0] };
     }
@@ -776,6 +782,7 @@ test "dual page layout pairs pages side by side and hitTests both" {
     layout.setViewport(1600, 1000);
     layout.setManualZoom(0.5);
     layout.dual = true;
+    layout.odd_left = true;
     try layout.setPages(&pages);
 
     // Pages 0 and 1 share row y, with page 1 to the right of page 0
@@ -873,6 +880,7 @@ test "dual rows: a cover page alone, and right to left" {
     layout.setViewport(1000, 800);
     layout.setManualZoom(1.0);
     layout.dual = true;
+    layout.odd_left = true;
     try layout.setPages(&pages);
 
     // Odd pages left: 1|2, 3|4

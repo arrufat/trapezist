@@ -270,6 +270,8 @@ pub fn create(
     self.thumb_layout.setViewport(240.0, 600.0);
     self.thumb_layout.setZoomMode(.fit_width);
     self.thumb_layout.page_gap = THUMB_GAP;
+    // Side by side, the pages need only room for their highlight cards
+    self.thumb_layout.pair_gap = 2.0 * THUMB_HIGHLIGHT_PAD + 8.0;
     self.thumb_layout.fit_width_padding = 36.0;
 
     connect(outline_tab.list, "row-activated", &onOutlineRowActivated, self);
@@ -362,6 +364,18 @@ fn refreshThumbsIfVisible(self: *Sidebar) void {
     if (!self.visible) return;
     self.scheduleVisibleThumbnails();
     Canvas.queueDraw(self.thumb_canvas);
+}
+
+/// Lay the thumbnails out as the pages are: side by side in dual mode, with or without
+/// a cover, and from the right
+pub fn setPageLayout(self: *Sidebar, dual: bool, odd_left: bool, rtl: bool) void {
+    self.thumb_layout.dual = dual;
+    self.thumb_layout.odd_left = odd_left;
+    self.thumb_layout.rtl = rtl;
+    if (self.thumb_layout.pageCount() == 0) return;
+    self.thumb_layout.recompute();
+    Canvas.setVirtualSize(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
+    self.refreshThumbsIfVisible();
 }
 
 pub fn setVisible(self: *Sidebar, visible: bool) void {
