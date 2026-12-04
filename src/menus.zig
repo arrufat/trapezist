@@ -9,18 +9,18 @@ const ui = @import("gtk_util.zig");
 const Entry = struct { [*:0]const u8, [*:0]const u8 };
 
 const action_names = [_][*:0]const u8{
-    "open",       "save",            "save-as",           "print",
-    "search",     "toggle-annotate", "copy",              "highlight-selection",
-    "edit-annot", "delete-annot",    "open-context-link", "copy-context-link",
-    "zoom-in",    "zoom-out",        "fit-width",         "fit-page",
-    "zoom-reset", "dark-mode",       "rotate-cw",         "rotate-ccw",
-    "fullscreen", "toggle-chrome",   "shortcuts",         "about",
-    "properties", "history-back",    "history-forward",   "copy-image",
-    "save-image", "preferences",     "redact-selection",
+    "open",          "save",             "save-as",           "print",
+    "search",        "toggle-annotate",  "copy",              "highlight-selection",
+    "edit-annot",    "delete-annot",     "open-context-link", "copy-context-link",
+    "zoom-in",       "zoom-out",         "fit-width",         "fit-page",
+    "zoom-reset",    "rotate-cw",        "rotate-ccw",        "fullscreen",
+    "toggle-chrome", "shortcuts",        "about",             "properties",
+    "history-back",  "history-forward",  "copy-image",        "save-image",
+    "preferences",   "redact-selection",
 };
 
 /// Actions that show a check mark: their state is set with `setToggle`
-const toggle_names = [_][*:0]const u8{ "continuous", "dual-page", "odd-left", "rtl" };
+const toggle_names = [_][*:0]const u8{ "continuous", "dual-page", "odd-left", "rtl", "dark-mode" };
 
 /// Show `on` in the check mark of toggle action `name`, and enable it or not
 pub fn setToggle(window: *c.AdwApplicationWindow, name: [*:0]const u8, on: bool, enabled: bool) void {

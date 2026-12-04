@@ -1,4 +1,7 @@
-//! The annotation toolbar floating over the page, which slides out of its Annotate button: tools, colour, font, stroke width, applying redactions, undo, redo, save.
+//! The annotation toolbar, under the header bar (or at the bottom of a narrow window), which
+//! the Annotate toggle in the header bar reveals: the tools on the left, the options of the
+//! one in use in the middle, undo, redo and save on the right. In a narrow window the
+//! options take a row of their own above the tools, and Save is left to the menu.
 
 const std = @import("std");
 const c = @import("c");
@@ -22,12 +25,21 @@ pub const Event = union(enum) {
     save,
 };
 
-/// The pill holding the tools and the Annotate button
-root: *c.GtkWidget,
+/// The bar, a revealer the window adds to its toolbar view
 revealer: *c.GtkWidget,
-/// Shows and hides the tools; the window listens to it
+/// The Annotate toggle, for the header bar: shows and hides the bar; the window listens to it
 toggle: *c.GtkToggleButton,
 tools: *c.AdwToggleGroup,
+/// The row with the tools, and the options unless narrow
+main_row: *c.GtkBox,
+separator: *c.GtkWidget,
+/// The options of the tool in use, in `main_row` after `separator`, or in `options_row`
+options: *c.GtkWidget,
+/// Above `main_row` in a narrow window, holding the options
+options_row: *c.GtkBox,
+narrow: bool = false,
+/// Whether the options shown are any at all
+has_options: bool = false,
 color_btn: *c.GtkWidget,
 font_box: *c.GtkWidget,
 font_family: *c.GtkDropDown,
@@ -56,11 +68,15 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     const self = try std.heap.c_allocator.create(AnnotBar);
 
     const revealer = c.gtk_revealer_new();
-    c.gtk_revealer_set_transition_type(ui.cast(*c.GtkRevealer, revealer), c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_LEFT);
+    c.gtk_revealer_set_transition_type(ui.cast(*c.GtkRevealer, revealer), c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN);
 
-    const box_w = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 8);
+    const box_w = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
     const box = ui.cast(*c.GtkBox, box_w);
     c.gtk_widget_add_css_class(box_w, "toolbar");
+    const options_row_w = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
+    c.gtk_widget_add_css_class(options_row_w, "toolbar");
+    c.gtk_widget_set_halign(options_row_w, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_visible(options_row_w, 0);
 
     const tools = ui.cast(*c.AdwToggleGroup, c.adw_toggle_group_new());
     for (tool_specs) |spec| {
@@ -72,6 +88,13 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     }
     c.adw_toggle_group_set_active(tools, 0);
     c.gtk_box_append(box, ui.cast(*c.GtkWidget, tools));
+    const separator = c.gtk_separator_new(c.GTK_ORIENTATION_VERTICAL);
+    c.gtk_box_append(box, separator);
+
+    // The options of the tool in use; only this part of the bar changes
+    const options_w = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
+    const options = ui.cast(*c.GtkBox, options_w);
+    c.gtk_box_append(box, options_w);
 
     const cdlg = c.gtk_color_dialog_new();
     c.gtk_color_dialog_set_with_alpha(cdlg, 0);
@@ -79,7 +102,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_widget_set_tooltip_text(color_btn, "Annotation Color");
     const init_col: c.GdkRGBA = .{ .red = 1.0, .green = 0.92, .blue = 0.25, .alpha = 1.0 };
     c.gtk_color_dialog_button_set_rgba(ui.cast(*c.GtkColorDialogButton, color_btn), &init_col);
-    c.gtk_box_append(box, color_btn);
+    c.gtk_box_append(options, color_btn);
 
     const font_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 4);
     const family_names = font_families ++ [_]?[*:0]const u8{null};
@@ -90,7 +113,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_spin_button_set_value(ui.cast(*c.GtkSpinButton, font_size), 12.0);
     c.gtk_widget_set_tooltip_text(font_size, "Font Size (pt)");
     c.gtk_box_append(ui.cast(*c.GtkBox, font_box), font_size);
-    c.gtk_box_append(box, font_box);
+    c.gtk_box_append(options, font_box);
 
     const width_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 4);
     const width_spin = c.gtk_spin_button_new_with_range(0.5, 12.0, 0.5);
@@ -98,17 +121,18 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_spin_button_set_digits(ui.cast(*c.GtkSpinButton, width_spin), 1);
     c.gtk_widget_set_tooltip_text(width_spin, "Stroke Width (pt)");
     c.gtk_box_append(ui.cast(*c.GtkBox, width_box), width_spin);
-    c.gtk_box_append(box, width_box);
+    c.gtk_box_append(options, width_box);
 
     const apply_btn = c.gtk_button_new_with_label("Apply");
     c.gtk_widget_add_css_class(apply_btn, "destructive-action");
     c.gtk_widget_set_tooltip_text(apply_btn, "Apply Redactions");
-    c.gtk_box_append(box, apply_btn);
-
-    c.gtk_box_append(box, c.gtk_separator_new(c.GTK_ORIENTATION_VERTICAL));
+    c.gtk_box_append(options, apply_btn);
 
     const undo_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(undo_box, "linked");
+    // Pushes itself and Save to the right end
+    c.gtk_widget_set_hexpand(undo_box, 1);
+    c.gtk_widget_set_halign(undo_box, c.GTK_ALIGN_END);
     const undo_btn = iconButton("edit-undo-symbolic", "Undo (Ctrl+Z)");
     const redo_btn = iconButton("edit-redo-symbolic", "Redo (Ctrl+Shift+Z)");
     c.gtk_box_append(ui.cast(*c.GtkBox, undo_box), undo_btn);
@@ -122,30 +146,25 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     const scroller = c.gtk_scrolled_window_new();
     const sw = ui.cast(*c.GtkScrolledWindow, scroller);
     c.gtk_scrolled_window_set_policy(sw, c.GTK_POLICY_AUTOMATIC, c.GTK_POLICY_NEVER);
-    c.gtk_scrolled_window_set_propagate_natural_width(sw, 1);
     c.gtk_scrolled_window_set_propagate_natural_height(sw, 1);
-    c.gtk_scrolled_window_set_child(sw, box_w);
+    const rows = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
+    c.gtk_box_append(ui.cast(*c.GtkBox, rows), options_row_w);
+    c.gtk_box_append(ui.cast(*c.GtkBox, rows), box_w);
+    c.gtk_scrolled_window_set_child(sw, rows);
     c.gtk_revealer_set_child(ui.cast(*c.GtkRevealer, revealer), scroller);
 
     const toggle = c.gtk_toggle_button_new();
-    c.gtk_widget_add_css_class(toggle, "circular");
-    c.gtk_widget_add_css_class(toggle, "flat");
-    c.gtk_widget_set_valign(toggle, c.GTK_ALIGN_CENTER);
-
-    // A round button alone, a pill once the tools slide out to its left
-    const root = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
-    c.gtk_widget_add_css_class(root, "tpz-floating");
-    c.gtk_widget_add_css_class(root, "tpz-pill");
-    c.gtk_widget_set_overflow(root, c.GTK_OVERFLOW_HIDDEN);
-    c.gtk_widget_set_halign(root, c.GTK_ALIGN_END);
-    c.gtk_box_append(ui.cast(*c.GtkBox, root), revealer);
-    c.gtk_box_append(ui.cast(*c.GtkBox, root), toggle);
+    c.gtk_button_set_icon_name(ui.cast(*c.GtkButton, toggle), "document-edit-symbolic");
+    c.gtk_widget_set_tooltip_text(toggle, "Annotate (e)");
 
     self.* = .{
-        .root = root,
         .revealer = revealer,
         .toggle = ui.cast(*c.GtkToggleButton, toggle),
         .tools = tools,
+        .main_row = box,
+        .separator = separator,
+        .options = options_w,
+        .options_row = ui.cast(*c.GtkBox, options_row_w),
         .color_btn = color_btn,
         .font_box = font_box,
         .font_family = ui.cast(*c.GtkDropDown, font_family),
@@ -186,14 +205,40 @@ fn iconButton(icon: [*:0]const u8, tip: [*:0]const u8) *c.GtkWidget {
 }
 
 pub fn widget(self: *const AnnotBar) *c.GtkWidget {
-    return self.root;
+    return self.revealer;
 }
 
 pub fn setRevealed(self: *AnnotBar, revealed: bool) void {
     c.gtk_revealer_set_reveal_child(ui.cast(*c.GtkRevealer, self.revealer), @intFromBool(revealed));
-    const btn = ui.cast(*c.GtkWidget, self.toggle);
-    c.gtk_button_set_icon_name(ui.cast(*c.GtkButton, btn), if (revealed) "window-close-symbolic" else "document-edit-symbolic");
-    c.gtk_widget_set_tooltip_text(btn, if (revealed) "Stop Annotating (e)" else "Annotate PDF (e)");
+}
+
+/// Lay the bar out for a narrow window, at its bottom, sliding in from below: the options
+/// in a row above the tools, and no Save button. Or else for a wide one, under the header
+/// bar, everything in one row.
+pub fn setNarrow(self: *AnnotBar, narrow: bool) void {
+    c.gtk_revealer_set_transition_type(
+        ui.cast(*c.GtkRevealer, self.revealer),
+        if (narrow) c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP else c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN,
+    );
+    if (narrow == self.narrow) return;
+    self.narrow = narrow;
+    _ = c.g_object_ref(self.options);
+    defer c.g_object_unref(self.options);
+    if (narrow) {
+        c.gtk_box_remove(self.main_row, self.options);
+        c.gtk_box_append(self.options_row, self.options);
+    } else {
+        c.gtk_box_remove(self.options_row, self.options);
+        c.gtk_box_insert_child_after(self.main_row, self.options, self.separator);
+    }
+    c.gtk_widget_set_visible(self.separator, @intFromBool(!narrow));
+    c.gtk_widget_set_visible(self.save_btn, @intFromBool(!narrow));
+    self.syncOptionsRow();
+}
+
+/// The options row shows while narrow, if there are options to show
+fn syncOptionsRow(self: *AnnotBar) void {
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.options_row), @intFromBool(self.narrow and self.has_options));
 }
 
 pub fn setTool(self: *AnnotBar, tool: Tool) void {
@@ -210,6 +255,8 @@ pub fn showOptions(self: *AnnotBar, kind: Tool) void {
     c.gtk_widget_set_visible(self.font_box, @intFromBool(kind == .freetext));
     c.gtk_widget_set_visible(self.width_box, @intFromBool(kind == .ink));
     c.gtk_widget_set_visible(self.apply_btn, @intFromBool(kind == .redact));
+    self.has_options = kind != .select and kind != .edit_text;
+    self.syncOptionsRow();
 }
 
 pub fn setColor(self: *AnnotBar, rgb: [3]f32) void {

@@ -226,16 +226,24 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_box_append(page_box, cast(*c.GtkWidget, page_total_label));
     c.adw_header_bar_pack_start(header_bar, cast(*c.GtkWidget, page_box));
 
-    // Right header controls: the document menu (rightmost) and Dark Mode. The main menu,
-    // for the app, and search are in the sidebar, as in Papers and Nautilus; Ctrl+F and /
-    // open it to search.
+    // Right header controls: the document menu (rightmost), then Annotate for PDFs or the
+    // text size and typeface for books. The main menu, for the app, and search are in the
+    // sidebar, as in Papers and Nautilus; Ctrl+F and / open it to search.
     c.adw_header_bar_pack_end(header_bar, menus.documentMenuButton());
 
-    const dark_btn: *c.GtkWidget = c.gtk_button_new_from_icon_name("weather-clear-night-symbolic");
-    c.gtk_widget_set_tooltip_text(dark_btn, "Toggle Dark Reading Mode (i)");
-    c.adw_header_bar_pack_end(header_bar, dark_btn);
+    const annot_bar = try AnnotBar.create(&onAnnotBarEvent, self);
+    errdefer annot_bar.destroy();
+    const annot_toggle_btn = annot_bar.toggle;
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, annot_toggle_btn), 0);
+    c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, annot_toggle_btn));
+    const book_font_btn = BookFontButton.create();
+    c.gtk_widget_set_visible(book_font_btn, 0);
+    c.adw_header_bar_pack_end(header_bar, book_font_btn);
 
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
+    // The annotation tools, under the header bar while annotating
+    c.adw_toolbar_view_add_top_bar(toolbar_view, annot_bar.widget());
+    c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
 
     const main_menu_btn = menus.primaryMenuButton(win, Window, self, onMenuAction);
     c.adw_header_bar_pack_end(sidebar.header, main_menu_btn);
@@ -243,14 +251,13 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     // Narrow windows drop the controls the menu and keys also offer, so everything fits
     // down to Adwaita's 360px minimum
-    dialogs.setupAdaptiveLayout(win, split_view, &.{
+    const narrow = dialogs.setupAdaptiveLayout(win, split_view, &.{
         // The docked sidebar (260px at least) plus the full header (about 370px)
         .{ .max_width_sp = 680.0 },
-        .{ .max_width_sp = 500.0, .hide = &.{ cast(*c.GtkWidget, page_box), dark_btn } },
+        .{ .max_width_sp = 500.0, .hide = &.{cast(*c.GtkWidget, page_box)} },
     });
 
-    // Floating controls over the page, bottom right: zoom buttons above the Annotate
-    // button, whose tools slide out to its left
+    // Floating zoom buttons over the page, bottom right
     const zoom_col: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 8));
     c.gtk_widget_set_halign(cast(*c.GtkWidget, zoom_col), c.GTK_ALIGN_END);
     const zoom_btn_w = floatingButton("zoom-fit-best-symbolic", "Fit Page (s / a / 0)");
@@ -261,10 +268,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_box_append(zoom_col, zoom_in_btn);
     c.gtk_box_append(zoom_col, zoom_out_btn);
 
-    const annot_bar = try AnnotBar.create(&onAnnotBarEvent, self);
-    errdefer annot_bar.destroy();
-    const annot_toggle_btn = annot_bar.toggle;
-
     const floating: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12));
     c.gtk_widget_set_halign(cast(*c.GtkWidget, floating), c.GTK_ALIGN_END);
     c.gtk_widget_set_valign(cast(*c.GtkWidget, floating), c.GTK_ALIGN_END);
@@ -272,10 +275,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_widget_set_margin_end(cast(*c.GtkWidget, floating), 18);
     c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, floating), 18);
     c.gtk_box_append(floating, cast(*c.GtkWidget, zoom_col));
-    c.gtk_box_append(floating, annot_bar.widget());
-    const book_font_btn = BookFontButton.create();
-    c.gtk_widget_set_visible(book_font_btn, 0);
-    c.gtk_box_append(floating, book_font_btn);
 
     const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
 
@@ -355,7 +354,11 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(zoom_in_btn, "clicked", actionSignal(.zoom_in), self);
     connect(zoom_out_btn, "clicked", actionSignal(.zoom_out), self);
     connect(zoom_button, "clicked", &onZoomCycleClicked, self);
-    connect(dark_btn, "clicked", actionSignal(.toggle_dark_mode), self);
+    // A narrow window, as a phone's, has the annotation tools at the bottom, in thumb's reach
+    if (narrow) |bp| {
+        connect(bp, "apply", &onNarrowApply, self);
+        connect(bp, "unapply", &onNarrowUnapply, self);
+    }
     connect(annot_toggle_btn, "toggled", &onAnnotToggleChanged, self);
     connect(sidebar.search_toggle, "toggled", &onSearchToggled, self);
     connect(search_entry, "search-changed", &onSearchChanged, self);
@@ -471,7 +474,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?Layout.ScrollPos) 
     // their own text instead.
     const pdf = new_doc.isPdf();
     if (!pdf) c.gtk_toggle_button_set_active(self.annot_toggle_btn, 0);
-    c.gtk_widget_set_visible(self.annot_bar.widget(), @intFromBool(pdf));
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_toggle_btn), @intFromBool(pdf));
     c.gtk_widget_set_visible(self.book_font_btn, @intFromBool(new_doc.isReflowable()));
     var total_buf: [32]u8 = undefined;
     const total_z = std.mem.printSentinel(&total_buf, "/ {d}", .{new_doc.pageCount()}, 0) catch "/ ?";
@@ -597,8 +600,27 @@ fn ensureChromeVisible(self: *Window) void {
     if (!self.chrome_visible) {
         self.chrome_visible = true;
         c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, 1);
+        c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, 1);
         c.gtk_widget_set_visible(self.floating, 1);
     }
+}
+
+/// Put the annotation tools at the bottom of the window, or back under the header bar
+fn placeAnnotBar(self: *Window, bottom: bool) void {
+    const bar = self.annot_bar.widget();
+    _ = c.g_object_ref(bar);
+    defer c.g_object_unref(bar);
+    c.adw_toolbar_view_remove(self.toolbar_view, bar);
+    if (bottom) c.adw_toolbar_view_add_bottom_bar(self.toolbar_view, bar) else c.adw_toolbar_view_add_top_bar(self.toolbar_view, bar);
+    self.annot_bar.setNarrow(bottom);
+}
+
+fn onNarrowApply(_: *c.AdwBreakpoint, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Window, userdata orelse return).placeAnnotBar(true);
+}
+
+fn onNarrowUnapply(_: *c.AdwBreakpoint, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Window, userdata orelse return).placeAnnotBar(false);
 }
 
 /// Search in the sidebar, opening it if need be, with the entry focused
@@ -1198,7 +1220,8 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         },
         .toggle_chrome => {
             self.chrome_visible = !self.chrome_visible;
-            c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, if (self.chrome_visible) 1 else 0);
+            c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, @intFromBool(self.chrome_visible));
+            c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, @intFromBool(self.chrome_visible));
             c.gtk_widget_set_visible(self.floating, @intFromBool(self.chrome_visible));
         },
         .toggle_sidebar => {
@@ -1215,6 +1238,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .toggle_dark_mode => {
             // Dark mode is part of the cache key: toggling back reuses cached textures
             self.dark_mode = !self.dark_mode;
+            menus.setToggle(self.window, "dark-mode", self.dark_mode, true);
             self.restartRenders();
         },
         .toggle_dual_page => self.changePageLayout("dual", "Dual-page view", "Single-page view"),
@@ -1558,12 +1582,7 @@ fn onAnnotToggleChanged(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv
         return;
     }
     self.annot_bar.setRevealed(active);
-    if (active) {
-        self.showFloating();
-    } else {
-        self.annots.setTool(.select);
-        self.hideFloatingLater(FLOATING_HIDE_MS);
-    }
+    if (!active) self.annots.setTool(.select);
 }
 
 /// How long the floating controls stay after the pointer moves away from them
@@ -1585,9 +1604,8 @@ fn hideFloatingLater(self: *Window, delay_ms: c.guint) void {
     self.floating_hide_timer = c.g_timeout_add(delay_ms, &onFloatingHideTimeout, self);
 }
 
-/// The controls stay while they're in use: annotating, or keyboard focus among them
+/// The controls stay while they're in use: keyboard focus among them
 fn floatingInUse(self: *Window) bool {
-    if (c.gtk_toggle_button_get_active(self.annot_toggle_btn) != 0) return true;
     const focused = c.gtk_root_get_focus(cast(*c.GtkRoot, self.window)) orelse return false;
     return c.gtk_widget_is_ancestor(focused, self.floating) != 0;
 }
@@ -1628,7 +1646,11 @@ fn onOverlayLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callcon
 fn onAnnotBarEvent(userdata: ?*anyopaque, event: AnnotBarEvent) void {
     const self: *Window = cast(*Window, userdata orelse return);
     switch (event) {
-        .tool => |tool| self.annots.setTool(tool),
+        .tool => |tool| {
+            self.annots.setTool(tool);
+            // Back to the page, so its keys (e, Esc…) work at once
+            _ = c.gtk_widget_grab_focus(self.canvas);
+        },
         .color => |rgb| self.annots.setColor(rgb),
         .font => |f| self.annots.setFont(f.family, f.size),
         .stroke_width => |w| self.annots.setStrokeWidth(w),

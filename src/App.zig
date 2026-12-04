@@ -60,11 +60,6 @@ fn loadStyle() void {
         \\button.tpz-floating { min-width: 38px; min-height: 38px; }
         \\button.tpz-floating:hover { background-image: image(alpha(currentColor, 0.07)); }
         \\button.tpz-floating:active { background-image: image(alpha(currentColor, 0.16)); }
-        \\.tpz-floating.tpz-pill { border-radius: 999px; }
-        \\menubutton.tpz-floating { border-radius: 999px; }
-        \\menubutton.tpz-floating > button { min-width: 38px; min-height: 38px; }
-        \\.tpz-pill > button { min-width: 38px; min-height: 38px; }
-        \\.tpz-pill .toolbar { padding: 0 4px; }
         \\.tpz-autohide { transition: opacity 200ms ease-out; }
         \\.tpz-autohide.tpz-hidden { opacity: 0; }
         \\.tpz-properties row.entry .edit-icon { opacity: 0; -gtk-icon-size: 1px; min-width: 0; margin: 0; padding: 0; }

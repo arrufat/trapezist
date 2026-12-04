@@ -1,4 +1,4 @@
-//! The floating button books (EPUB, MOBI, FB2…) have where PDFs have Annotate: a popover
+//! The header bar button books (EPUB, MOBI, FB2…) have where PDFs have Annotate: a popover
 //! that sets their text size and typeface. The settings are the same for every window,
 //! so the popover reads them each time it opens.
 
@@ -18,10 +18,6 @@ pub fn create() *c.GtkWidget {
     const menu_button = ui.cast(*c.GtkMenuButton, button);
     c.gtk_menu_button_set_icon_name(menu_button, "font-select-symbolic");
     c.gtk_widget_set_tooltip_text(button, "Text Size and Typeface");
-    c.gtk_widget_set_halign(button, c.GTK_ALIGN_END);
-    c.gtk_widget_add_css_class(button, "circular");
-    c.gtk_widget_add_css_class(button, "flat");
-    c.gtk_widget_add_css_class(button, "tpz-floating");
 
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
     for ([_]*const fn (?*c.GtkWidget, c_int) callconv(.c) void{
