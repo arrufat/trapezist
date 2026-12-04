@@ -1380,18 +1380,38 @@ fn onCanvasResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
 
     const old_zoom = self.layout.zoom;
     const old_top = self.layout.rowBand(self.shown_row).top;
+    const pos = self.scrollPos();
+    const anchor = self.readingAnchor(pos.y);
     self.layout.setViewport(vw, vh);
     if (!self.layout.continuous) {
         // Slots are a viewport tall: keep the same place in the shown row
-        const pos = self.scrollPos();
         self.relayout(pos.x, self.layout.rowBand(self.shown_row).top + (pos.y - old_top));
     } else if (@abs(self.layout.zoom - old_zoom) > 1e-4) {
-        const pos = self.scrollPos();
-        self.relayout(pos.x, pos.y);
+        // Fitted zooms follow the window: keep the line at the top of the view, as the
+        // same scroll offset now falls elsewhere in the document
+        self.relayout(pos.x, self.anchorScrollY(anchor));
     } else {
         Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
         self.scheduleVisibleRenders();
     }
+}
+
+/// Where the top of the view is in the document: a page, and how far down it
+const ReadingAnchor = struct { page: usize, fraction: f64 };
+
+fn readingAnchor(self: *const Window, scroll_y: f64) ?ReadingAnchor {
+    if (self.layout.pageCount() == 0) return null;
+    const page = self.layout.pageAtY(scroll_y);
+    const r = self.layout.page_rects[page];
+    if (r.height <= 0) return null;
+    return .{ .page = page, .fraction = (scroll_y - r.y) / r.height };
+}
+
+/// The scroll position putting `anchor` back at the top of the view, after a relayout
+fn anchorScrollY(self: *const Window, anchor: ?ReadingAnchor) f64 {
+    const a = anchor orelse return 0.0;
+    const r = self.layout.page_rects[@min(a.page, self.layout.pageCount() - 1)];
+    return @max(0.0, r.y + a.fraction * r.height);
 }
 
 fn onCanvasScroll(userdata: ?*anyopaque, _: f64, scroll_y: f64) void {
