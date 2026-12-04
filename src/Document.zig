@@ -473,6 +473,8 @@ render_map: ?[]?usize = null,
 undo_pos: c_int = 0,
 /// The modification date was set by hand since the last save: saving keeps it
 mod_date_set: bool = false,
+/// An EPUB's title, read by epubTitle as MuPDF's drops its non-ASCII letters
+epub_title: ?[]u8 = null,
 /// Why the last edit, undo, save or change to the pages failed, as MuPDF told. Written
 /// on the main thread only: the render workers' calls record no errors.
 last_error: [256]u8 = @splat(0),
@@ -598,6 +600,9 @@ pub fn openWithLayout(
         .is_pdf = info.is_pdf != 0,
         .is_reflowable = info.is_reflowable != 0,
     };
+    var format_buf: [16]u8 = undefined;
+    const format = self.metadata("format", &format_buf) orelse "";
+    if (std.mem.startsWith(u8, format, "EPUB")) self.epub_title = epubTitle(allocator, io, path_z);
     return self;
 }
 
@@ -659,6 +664,7 @@ pub fn deinit(self: *Document) void {
     self.dl_cache.deinit(self.allocator);
     self.dl_building.deinit(self.allocator);
     self.allocator.free(self.page_sizes);
+    if (self.epub_title) |t| self.allocator.free(t);
     mc.tpz_doc_close(self.root_ctx, self.doc);
     mc.tpz_context_free(self.root_ctx);
     self.allocator.destroy(self);
@@ -695,9 +701,117 @@ pub fn setDate(self: *Document, key: [*:0]const u8, seconds: i64) !void {
 
 /// MuPDF metadata `key` ("format", "encryption", "info:Author"…), trimmed, or null
 pub fn metadata(self: *Document, key: [*:0]const u8, buf: []u8) ?[]const u8 {
-    if (mc.tpz_doc_metadata(self.root_ctx, self.doc, key, buf.ptr, buf.len) == 0) return null;
-    const t = std.mem.trim(u8, std.mem.sliceTo(buf, 0), " \t\r\n");
+    const text = if (self.epub_title != null and std.mem.eql(u8, std.mem.span(key), "info:Title")) text: {
+        const n = @min(self.epub_title.?.len, buf.len);
+        @memcpy(buf[0..n], self.epub_title.?[0..n]);
+        break :text buf[0..n];
+    } else text: {
+        if (mc.tpz_doc_metadata(self.root_ctx, self.doc, key, buf.ptr, buf.len) == 0) return null;
+        break :text std.mem.sliceTo(buf, 0);
+    };
+    const t = std.mem.trim(u8, text, " \t\r\n");
     return if (t.len > 0) t else null;
+}
+
+/// The <dc:title> of the EPUB at `path`, from the package file META-INF/container.xml
+/// names; null when anything is missing
+fn epubTitle(allocator: Allocator, io: Io, path: []const u8) ?[]u8 {
+    const file = Io.Dir.cwd().openFile(io, path, .{}) catch return null;
+    defer file.close(io);
+    var read_buf: [4096]u8 = undefined;
+    var reader = file.reader(io, &read_buf);
+    const container = zipEntry(allocator, &reader, "META-INF/container.xml") orelse return null;
+    defer allocator.free(container);
+    const opf_path = xmlAttr(container, "rootfile", "full-path") orelse return null;
+    const opf = zipEntry(allocator, &reader, opf_path) orelse return null;
+    defer allocator.free(opf);
+    const text = xmlText(opf, "dc:title") orelse xmlText(opf, "title") orelse return null;
+    return xmlUnescape(allocator, text);
+}
+
+/// The contents of the zip entry `name`, if there is one and it is small
+fn zipEntry(allocator: Allocator, reader: *Io.File.Reader, name: []const u8) ?[]u8 {
+    var it = std.zip.Iterator.init(reader) catch return null;
+    var name_buf: [256]u8 = undefined;
+    while (it.next() catch return null) |entry| {
+        const entry_name = entry.getFilename(reader, &name_buf, .{}) catch continue;
+        if (!std.mem.eql(u8, entry_name, name)) continue;
+        if (entry.uncompressed_size > 1 << 22) return null;
+        const out = allocator.alloc(u8, @intCast(entry.uncompressed_size)) catch return null;
+        var w: Io.Writer = .fixed(out);
+        entry.extractTo(reader, &w) catch {
+            allocator.free(out);
+            return null;
+        };
+        return out;
+    }
+    return null;
+}
+
+/// What follows the name of the first element `tag` in `xml`
+fn xmlFind(xml: []const u8, tag: []const u8) ?[]const u8 {
+    var i: usize = 0;
+    while (std.mem.indexOfScalarPos(u8, xml, i, '<')) |at| : (i = at + 1) {
+        const rest = xml[at + 1 ..];
+        if (!std.mem.startsWith(u8, rest, tag) or rest.len == tag.len) continue;
+        // Not a longer name that starts alike
+        switch (rest[tag.len]) {
+            ' ', '\t', '\r', '\n', '/', '>' => return rest[tag.len..],
+            else => {},
+        }
+    }
+    return null;
+}
+
+/// The value of attribute `attr` of the first element `tag` in `xml`, as written
+fn xmlAttr(xml: []const u8, tag: []const u8, attr: []const u8) ?[]const u8 {
+    const rest = xmlFind(xml, tag) orelse return null;
+    const head = rest[0 .. std.mem.indexOfScalar(u8, rest, '>') orelse return null];
+    var i: usize = 0;
+    while (std.mem.indexOfPos(u8, head, i, attr)) |at| : (i = at + 1) {
+        if (at == 0 or !std.ascii.isWhitespace(head[at - 1])) continue;
+        const after = std.mem.trimStart(u8, head[at + attr.len ..], " \t\r\n");
+        if (after.len == 0 or after[0] != '=') continue;
+        const value = std.mem.trimStart(u8, after[1..], " \t\r\n");
+        if (value.len == 0 or (value[0] != '"' and value[0] != '\'')) return null;
+        const end = std.mem.indexOfScalarPos(u8, value, 1, value[0]) orelse return null;
+        return value[1..end];
+    }
+    return null;
+}
+
+/// The text of the first element `tag` in `xml`, as written
+fn xmlText(xml: []const u8, tag: []const u8) ?[]const u8 {
+    const rest = xmlFind(xml, tag) orelse return null;
+    const open_end = std.mem.indexOfScalar(u8, rest, '>') orelse return null;
+    if (open_end > 0 and rest[open_end - 1] == '/') return null;
+    const body = rest[open_end + 1 ..];
+    return body[0 .. std.mem.indexOfScalar(u8, body, '<') orelse return null];
+}
+
+/// `text` with its character and entity references replaced
+fn xmlUnescape(allocator: Allocator, text: []const u8) ?[]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
+    var i: usize = 0;
+    while (std.mem.indexOfScalarPos(u8, text, i, '&')) |amp| {
+        const end = std.mem.indexOfScalarPos(u8, text, amp, ';') orelse break;
+        const ref = text[amp + 1 .. end];
+        const entities = [_]struct { []const u8, []const u8 }{ .{ "amp", "&" }, .{ "lt", "<" }, .{ "gt", ">" }, .{ "quot", "\"" }, .{ "apos", "'" } };
+        var buf: [4]u8 = undefined;
+        const char: []const u8 = for (entities) |e| {
+            if (std.mem.eql(u8, ref, e[0])) break e[1];
+        } else if (ref.len > 1 and ref[0] == '#') char: {
+            const hex = ref[1] == 'x' or ref[1] == 'X';
+            const cp = std.fmt.parseInt(u21, ref[if (hex) 2 else 1..], if (hex) 16 else 10) catch break :char text[amp .. end + 1];
+            break :char buf[0 .. std.unicode.utf8Encode(cp, &buf) catch break :char text[amp .. end + 1]];
+        } else text[amp .. end + 1];
+        out.appendSlice(allocator, text[i..amp]) catch return null;
+        out.appendSlice(allocator, char) catch return null;
+        i = end + 1;
+    }
+    out.appendSlice(allocator, text[i..]) catch return null;
+    return out.toOwnedSlice(allocator) catch null;
 }
 
 fn loadPageLabels(self: *Document) void {
@@ -2541,6 +2655,107 @@ fn writePdfWithTrailer(io: std.Io, path: []const u8, objs: []const []const u8, e
     const file = try std.Io.Dir.createFileAbsolute(io, path, .{});
     defer file.close(io);
     try file.writeStreamingAll(io, w.buffered());
+}
+
+/// Write an EPUB whose package file holds `meta` and whose one chapter's body is
+/// `body`, as an uncompressed zip (test fixture)
+fn writeEpub(io: std.Io, path: []const u8, meta: []const u8, body: []const u8) !void {
+    var bufs: [2][4096]u8 = undefined;
+    const entries = [_]struct { []const u8, []const u8 }{
+        .{ "mimetype", "application/epub+zip" },
+        .{
+            "META-INF/container.xml",
+            \\<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+            \\<rootfiles><rootfile media-type="application/oebps-package+xml" full-path="OEBPS/content.opf"/></rootfiles></container>
+        },
+        .{
+            "OEBPS/content.opf",
+            try std.fmt.bufPrint(&bufs[0],
+                \\<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+                \\<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">{s}</metadata>
+                \\<manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>
+            , .{meta}),
+        },
+        .{ "OEBPS/c.xhtml", try std.fmt.bufPrint(&bufs[1], "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body>{s}</body></html>", .{body}) },
+    };
+    var out: [16384]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&out);
+    var offsets: [entries.len]u32 = undefined;
+    for (entries, &offsets) |e, *offset| {
+        offset.* = @intCast(w.end);
+        try w.writeStruct(std.zip.LocalFileHeader{
+            .signature = std.zip.local_file_header_sig,
+            .version_needed_to_extract = 10,
+            .flags = @bitCast(@as(u16, 0)),
+            .compression_method = .store,
+            .last_modification_time = 0,
+            .last_modification_date = 0,
+            .crc32 = std.hash.Crc32.hash(e[1]),
+            .compressed_size = @intCast(e[1].len),
+            .uncompressed_size = @intCast(e[1].len),
+            .filename_len = @intCast(e[0].len),
+            .extra_len = 0,
+        }, .little);
+        try w.writeAll(e[0]);
+        try w.writeAll(e[1]);
+    }
+    const cd_start = w.end;
+    for (entries, offsets) |e, offset| {
+        try w.writeStruct(std.zip.CentralDirectoryFileHeader{
+            .signature = std.zip.central_file_header_sig,
+            .version_made_by = 10,
+            .version_needed_to_extract = 10,
+            .flags = @bitCast(@as(u16, 0)),
+            .compression_method = .store,
+            .last_modification_time = 0,
+            .last_modification_date = 0,
+            .crc32 = std.hash.Crc32.hash(e[1]),
+            .compressed_size = @intCast(e[1].len),
+            .uncompressed_size = @intCast(e[1].len),
+            .filename_len = @intCast(e[0].len),
+            .extra_len = 0,
+            .comment_len = 0,
+            .disk_number = 0,
+            .internal_file_attributes = 0,
+            .external_file_attributes = 0,
+            .local_file_header_offset = offset,
+        }, .little);
+        try w.writeAll(e[0]);
+    }
+    try w.writeStruct(std.zip.EndRecord{
+        .signature = std.zip.end_record_sig,
+        .disk_number = 0,
+        .central_directory_disk_number = 0,
+        .record_count_disk = entries.len,
+        .record_count_total = entries.len,
+        .central_directory_size = @intCast(w.end - cd_start),
+        .central_directory_offset = @intCast(cd_start),
+        .comment_len = 0,
+    }, .little);
+
+    const file = try std.Io.Dir.createFileAbsolute(io, path, .{});
+    defer file.close(io);
+    try file.writeStreamingAll(io, w.buffered());
+}
+
+test "an EPUB's title is read whole, which MuPDF's isn't" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    var buf: [256]u8 = undefined;
+
+    const path = "/tmp/trapezist_epub_title_test.epub";
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    try writeEpub(io, path, "<dc:titles>No</dc:titles><dc:title id='t'> Café &amp; L&#224; &#x263A; &bogus;</dc:title>", "<p>Hi</p>");
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        try std.testing.expectEqualStrings("Café & Là ☺ &bogus;", doc.title(&buf).?);
+    }
+    try writeEpub(io, path, "<dc:title/>", "<p>Hi</p>");
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expect(doc.title(&buf) == null);
 }
 
 test "an image is found under a point, and extracted at its own size" {

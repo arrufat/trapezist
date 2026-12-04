@@ -27,8 +27,6 @@ struct TpzDoc {
      * loaded, so MuPDF's later loads return it, with the annotation's flag */
     int hidden_obj_num;
     pdf_page *hidden_page;
-    /* An EPUB's title, read from its package file: MuPDF's own drops non-ASCII letters */
-    char *epub_title;
 };
 
 static pdf_annot *find_annot_by_obj_num(fz_context *fz, pdf_page *page, int obj_num);
@@ -180,49 +178,6 @@ static void emit(fz_context *fz, const Emitter *e, const void *item) {
 
 /* ---- Document ---- */
 
-/* The <dc:title> of an EPUB's package file, found through META-INF/container.xml; NULL
- * for other documents, or when anything is missing */
-static char *read_epub_title(fz_context *fz, fz_document *fz_doc, const char *path) {
-    char format[32];
-    if (fz_lookup_metadata(fz, fz_doc, FZ_META_FORMAT, format, sizeof format) <= 1) return NULL;
-    if (strncmp(format, "EPUB", 4) != 0) return NULL;
-
-    char *title = NULL;
-    fz_archive *arch = NULL;
-    fz_buffer *buf = NULL;
-    fz_xml *container = NULL;
-    fz_xml *opf = NULL;
-    fz_var(title);
-    fz_var(arch);
-    fz_var(buf);
-    fz_var(container);
-    fz_var(opf);
-    fz_try(fz) {
-        arch = fz_open_archive(fz, path);
-        buf = fz_read_archive_entry(fz, arch, "META-INF/container.xml");
-        container = fz_parse_xml(fz, buf, 0);
-        fz_drop_buffer(fz, buf);
-        buf = NULL;
-        const char *opf_path = fz_xml_att(fz_xml_find_dfs(container, "rootfile", NULL, NULL), "full-path");
-        if (opf_path) {
-            buf = fz_read_archive_entry(fz, arch, opf_path);
-            opf = fz_parse_xml(fz, buf, 0);
-            fz_xml *node = fz_xml_find_dfs(opf, "dc:title", NULL, NULL);
-            if (!node) node = fz_xml_find_dfs(opf, "title", NULL, NULL);
-            const char *text = node ? fz_xml_text(fz_xml_down(node)) : NULL;
-            if (text && text[0]) title = fz_strdup(fz, text);
-        }
-    } fz_always(fz) {
-        fz_drop_xml(fz, opf);
-        fz_drop_xml(fz, container);
-        fz_drop_buffer(fz, buf);
-        fz_drop_archive(fz, arch);
-    } fz_catch(fz) {
-        fz_ignore_error(fz);
-    }
-    return title;
-}
-
 TpzDoc *tpz_doc_open(
     TpzContext *ctx,
     const char *path,
@@ -264,7 +219,6 @@ TpzDoc *tpz_doc_open(
     }
     doc->doc = fz_doc;
     doc->page_count = out_info->page_count;
-    doc->epub_title = read_epub_title(ctx->fz, fz_doc, path);
     pthread_mutex_init(&doc->doc_mutex, NULL);
     return doc;
 }
@@ -273,7 +227,6 @@ void tpz_doc_close(TpzContext *ctx, TpzDoc *doc) {
     unhide_annot_locked(ctx->fz, doc);
     fz_drop_document(ctx->fz, doc->doc);
     pthread_mutex_destroy(&doc->doc_mutex);
-    fz_free(ctx->fz, doc->epub_title);
     free(doc);
 }
 
@@ -286,11 +239,6 @@ typedef struct MetadataArgs {
 
 static void do_metadata(fz_context *fz, TpzDoc *doc, void *args) {
     MetadataArgs *a = args;
-    if (doc->epub_title && strcmp(a->key, FZ_META_INFO_TITLE) == 0) {
-        fz_strlcpy(a->buf, doc->epub_title, a->size);
-        a->found = 1;
-        return;
-    }
     a->found = fz_lookup_metadata(fz, doc->doc, a->key, a->buf, a->size) > 1;
 }
 
