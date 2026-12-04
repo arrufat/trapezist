@@ -16,6 +16,7 @@ const dialogs = @import("dialogs.zig");
 const ui = @import("ui.zig");
 const draw = @import("draw.zig");
 const Canvas = @import("Canvas.zig");
+const PageLabels = @import("PageLabels.zig");
 const cast = ui.cast;
 const connect = ui.connect;
 const PageGrid = @This();
@@ -55,7 +56,9 @@ window: *Window,
 /// The grid and its action bar
 root: *c.GtkWidget,
 canvas: *c.GtkWidget,
-label: *c.PangoLayout,
+labels: PageLabels,
+/// How many pages are dragged
+badge: *c.PangoLayout,
 status: *c.GtkLabel,
 actions: *c.GActionMap,
 layout: Layout,
@@ -155,7 +158,8 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
         .window = window,
         .root = cast(*c.GtkWidget, box),
         .canvas = canvas,
-        .label = c.gtk_widget_create_pango_layout(canvas, null).?,
+        .labels = .init(allocator, canvas),
+        .badge = c.gtk_widget_create_pango_layout(canvas, null).?,
         .status = status,
         .actions = cast(*c.GActionMap, group),
         .layout = Layout.init(allocator),
@@ -196,7 +200,8 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
 pub fn deinit(self: *PageGrid) void {
     _ = c.g_signal_handlers_disconnect_matched(c.adw_style_manager_get_default(), c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
     self.stopAutoscroll();
-    c.g_object_unref(self.label);
+    self.labels.deinit();
+    c.g_object_unref(self.badge);
     self.selected.deinit(self.allocator);
     self.band_base.deinit(self.allocator);
     self.extract_pages.deinit(self.allocator);
@@ -241,6 +246,7 @@ pub fn close(self: *PageGrid) void {
     self.dropDrag();
     self.cache.clear();
     self.layout.clear();
+    self.labels.clear();
     self.selected.resize(self.allocator, 0, false) catch {};
 }
 
@@ -252,6 +258,7 @@ pub fn pagesChanged(self: *PageGrid) void {
     self.cache.remapPages(d.render_map);
     self.followPages(d.page_map, d.pageCount());
     self.layout.setPages(d.page_sizes) catch {};
+    self.labels.clear();
     const vp = Canvas.getViewport(self.canvas);
     if (vp.w > 0) self.layout.setViewportWidth(@floatFromInt(vp.w));
     self.selected.resize(self.allocator, self.pageCount(), false) catch {};
@@ -904,11 +911,10 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, height: 
         self.drawPage(snapshot, p, @floatCast(self.layout.rects[p].x - scroll.x), @floatCast(self.layout.rects[p].y - sy), 1.0);
         if (lifted) c.gtk_snapshot_pop(snapshot);
 
-        var num_buf: [24]u8 = undefined;
-        const size = self.setLabel(ui.pageLabel(self.doc(), p, &num_buf));
-        const lx = cx + (cs - size.w) * 0.5;
-        const ly = cy + cs + (@as(f32, @floatCast(Layout.LABEL_HEIGHT)) - size.h) * 0.5;
-        draw.layout(snapshot, self.label, lx, ly, draw.withAlpha(fg, 0.75));
+        if (self.labels.get(self.doc(), p)) |l| {
+            const ly = cy + cs + (@as(f32, @floatCast(Layout.LABEL_HEIGHT)) - l.h) * 0.5;
+            draw.layout(snapshot, l.layout, cx + (cs - l.w) * 0.5, ly, draw.withAlpha(fg, 0.75));
+        }
     }
 
     if (self.drag_mode == .pages or self.drag_mode == .files) self.drawDrop(snapshot, accent);
@@ -921,15 +927,6 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, height: 
         draw.rect(snapshot, x, y, w, h, draw.withAlpha(accent, 0.2));
         draw.border(snapshot, x, y, w, h, 1.0, draw.withAlpha(accent, 0.8));
     }
-}
-
-/// Set the label layout's text; returns its size in px
-fn setLabel(self: *PageGrid, text: [:0]const u8) struct { w: f32, h: f32 } {
-    c.pango_layout_set_text(self.label, text.ptr, @intCast(text.len));
-    var w: c_int = 0;
-    var h: c_int = 0;
-    c.pango_layout_get_pixel_size(self.label, &w, &h);
-    return .{ .w = @floatFromInt(w), .h = @floatFromInt(h) };
 }
 
 fn drawPage(self: *PageGrid, snapshot: draw.Snapshot, p: usize, x: f32, y: f32, scale: f32) void {
@@ -968,12 +965,17 @@ fn drawDrop(self: *PageGrid, snapshot: draw.Snapshot, accent: c.GdkRGBA) void {
     if (n > 1) {
         var buf: [24]u8 = undefined;
         const text = std.fmt.bufPrintSentinel(&buf, "{d}", .{n}, 0) catch return;
-        const size = self.setLabel(text);
-        const bw = @max(size.h, size.w + 10.0);
+        c.pango_layout_set_text(self.badge, text.ptr, @intCast(text.len));
+        var tw: c_int = 0;
+        var th: c_int = 0;
+        c.pango_layout_get_pixel_size(self.badge, &tw, &th);
+        const w: f32 = @floatFromInt(tw);
+        const h: f32 = @floatFromInt(th);
+        const bw = @max(h, w + 10.0);
         const bx = x + @as(f32, @floatCast(r.width)) * scale - bw * 0.5;
-        const by = y - size.h * 0.5;
-        draw.roundedRect(snapshot, bx, by, bw, size.h, size.h * 0.5, draw.withAlpha(accent, 1.0));
-        draw.layout(snapshot, self.label, bx + (bw - size.w) * 0.5, by, .{ 1.0, 1.0, 1.0, 1.0 });
+        const by = y - h * 0.5;
+        draw.roundedRect(snapshot, bx, by, bw, h, h * 0.5, draw.withAlpha(accent, 1.0));
+        draw.layout(snapshot, self.badge, bx + (bw - w) * 0.5, by, .{ 1.0, 1.0, 1.0, 1.0 });
     }
 }
 

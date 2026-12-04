@@ -15,6 +15,7 @@ const Search = @import("Search.zig");
 const ui = @import("ui.zig");
 const draw = @import("draw.zig");
 const Canvas = @import("Canvas.zig");
+const PageLabels = @import("PageLabels.zig");
 const cast = ui.cast;
 const connect = ui.connect;
 const Sidebar = @This();
@@ -85,8 +86,7 @@ outline_list: *c.GtkListBox,
 annot_stack: *c.GtkStack,
 annot_list: *c.GtkListBox,
 thumb_canvas: *c.GtkWidget,
-/// Draws the page labels under the thumbnails
-thumb_label: *c.PangoLayout,
+thumb_labels: PageLabels,
 
 on_jump: JumpCallback,
 on_annot_select: AnnotSelectCallback,
@@ -268,7 +268,7 @@ pub fn create(
         .annot_stack = annot_tab.stack,
         .annot_list = annot_tab.list,
         .thumb_canvas = thumb_canvas,
-        .thumb_label = c.gtk_widget_create_pango_layout(thumb_canvas, null).?,
+        .thumb_labels = .init(allocator, thumb_canvas),
         .on_jump = on_jump,
         .on_annot_select = on_annot_select,
         .on_annot_context = on_annot_context,
@@ -306,7 +306,7 @@ pub fn create(
 }
 
 pub fn deinit(self: *Sidebar) void {
-    c.g_object_unref(self.thumb_label);
+    self.thumb_labels.deinit();
     self.outline_targets.deinit(self.allocator);
     self.annot_targets.deinit(self.allocator);
     self.thumb_cache.deinit();
@@ -321,6 +321,7 @@ pub fn clear(self: *Sidebar, update_ui: bool) void {
     self.outline_stale = false;
     self.thumb_cache.clear();
     self.thumb_layout.clear();
+    self.thumb_labels.clear();
     self.outline_targets.clearRetainingCapacity();
     self.annot_targets.clearRetainingCapacity();
     if (update_ui) {
@@ -364,6 +365,7 @@ pub fn pagesChanged(self: *Sidebar) void {
     const doc = self.doc orelse return;
     self.thumb_cache.remapPages(doc.render_map);
     self.thumb_layout.setPages(doc.page_sizes) catch {};
+    self.thumb_labels.clear();
     Canvas.setVirtualSize(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
     self.outline_stale = true;
     self.rebuildOutlineIfShown();
@@ -994,11 +996,6 @@ fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int,
     _ = width;
     var fg: c.GdkRGBA = undefined;
     c.gtk_widget_get_color(self.thumb_canvas, &fg);
-    c.pango_layout_set_text(self.thumb_label, "0", 1);
-    var label_w: c_int = 0;
-    var label_hi: c_int = 0;
-    c.pango_layout_get_pixel_size(self.thumb_label, &label_w, &label_hi);
-    const label_h: f32 = @floatFromInt(label_hi);
 
     var p = vis.start;
     while (p < vis.end) : (p += 1) {
@@ -1008,10 +1005,12 @@ fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int,
         const rw: f32 = @floatCast(rect.width);
         const rh: f32 = @floatCast(rect.height);
 
+        const label = self.thumb_labels.get(self.doc, p);
         const label_y = ry + rh + @as(f32, @floatCast(THUMB_LABEL_GAP));
         if (p == self.active_page) {
             // A rounded card behind the current page and its label, as in Papers
             const pad = THUMB_HIGHLIGHT_PAD;
+            const label_h = if (label) |l| l.h else 0.0;
             const card_h = label_y + label_h + pad * 0.5 - (ry - pad);
             draw.roundedRect(snapshot, rx - pad, ry - pad, rw + 2.0 * pad, card_h, 10.0, .{ fg.red, fg.green, fg.blue, 0.1 });
         }
@@ -1025,14 +1024,7 @@ fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int,
             draw.texture(snapshot, fb.handle, rx, ry, rw, rh, true);
         }
 
-        var num_buf: [24]u8 = undefined;
-        const label = ui.pageLabel(self.doc, p, &num_buf);
-        c.pango_layout_set_text(self.thumb_label, label.ptr, @intCast(label.len));
-        var lw: c_int = 0;
-        var lh: c_int = 0;
-        c.pango_layout_get_pixel_size(self.thumb_label, &lw, &lh);
-        const lx = rx + (rw - @as(f32, @floatFromInt(lw))) * 0.5;
-        draw.layout(snapshot, self.thumb_label, lx, label_y, .{ fg.red, fg.green, fg.blue, 0.7 });
+        if (label) |l| draw.layout(snapshot, l.layout, rx + (rw - l.w) * 0.5, label_y, .{ fg.red, fg.green, fg.blue, 0.7 });
     }
 }
 

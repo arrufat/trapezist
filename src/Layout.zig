@@ -46,6 +46,8 @@ rtl: bool = false,
 
 total_width: f64 = 0.0,
 total_height: f64 = 0.0,
+/// Bumped by every `recompute`, for what is cached from the layout to tell it is stale
+generation: u32 = 0,
 
 pub fn init(allocator: Allocator) Layout {
     return .{ .allocator = allocator };
@@ -205,6 +207,7 @@ pub fn scaleKey(self: *const Layout, surface_scale: f64) u32 {
 }
 
 pub fn recompute(self: *Layout) void {
+    self.generation +%= 1;
     if (self.page_sizes_pt.len == 0) {
         self.total_width = self.viewport_width;
         self.total_height = self.viewport_height;

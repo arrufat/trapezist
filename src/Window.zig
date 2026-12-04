@@ -118,6 +118,9 @@ hover: Hover = .none,
 last_reported_page: usize = std.math.maxInt(usize),
 /// The outline entry being read, named under the title
 chapter: ?usize = null,
+/// The outline's headings by scroll position, for layout `chapter_marks_gen`
+chapter_marks: std.ArrayList(ChapterMark) = .empty,
+chapter_marks_gen: ?u32 = null,
 
 // Gesture & pointer tracking
 pointer_x: f64 = 0.0,
@@ -591,25 +594,42 @@ fn onZoomLabelIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     return c.G_SOURCE_REMOVE;
 }
 
-/// Follow the outline: the chapter is the last entry whose heading has reached the top
-/// third of the view
-fn updateChapter(self: *Window, scroll_y: f64) void {
-    const doc = self.doc orelse return;
-    if (self.layout.pageCount() == 0) return;
-    const reading_y = scroll_y + self.layout.viewport_height / 3.0;
-    var found: ?usize = null;
-    var found_y: f64 = -1.0;
-    // Outlines are mostly in reading order, but not always: take the lowest heading
-    // above the line, and of those on the same line the later, deeper one
+const ChapterMark = struct { y: f64, outline_index: usize };
+
+/// The outline's headings sorted by scroll position, and of those on the same line the
+/// later, deeper one last: outlines are mostly in reading order, but not always
+fn chapterMarks(self: *Window) []const ChapterMark {
+    if (self.chapter_marks_gen == self.layout.generation) return self.chapter_marks.items;
+    self.chapter_marks_gen = self.layout.generation;
+    self.chapter_marks.clearRetainingCapacity();
+    const doc = self.doc orelse return &.{};
     for (doc.getOutline(), 0..) |item, i| {
         const page = item.page orelse continue;
         if (page >= self.layout.pageCount()) continue;
         const y = self.layout.pagePointScrollY(page, item.y_pt);
-        if (y <= reading_y and y >= found_y) {
-            found = i;
-            found_y = y;
-        }
+        self.chapter_marks.append(self.allocator, .{ .y = y, .outline_index = i }) catch break;
     }
+    // Stable: equal lines keep outline order
+    std.mem.sort(ChapterMark, self.chapter_marks.items, {}, struct {
+        fn lessThan(_: void, a: ChapterMark, b: ChapterMark) bool {
+            return a.y < b.y;
+        }
+    }.lessThan);
+    return self.chapter_marks.items;
+}
+
+/// Follow the outline: the chapter is the last heading that has reached the top third
+/// of the view
+fn updateChapter(self: *Window, scroll_y: f64) void {
+    if (self.doc == null or self.layout.pageCount() == 0) return;
+    const reading_y = scroll_y + self.layout.viewport_height / 3.0;
+    const marks = self.chapterMarks();
+    const above = std.sort.partitionPoint(ChapterMark, marks, reading_y, struct {
+        fn reached(line: f64, m: ChapterMark) bool {
+            return m.y <= line;
+        }
+    }.reached);
+    const found: ?usize = if (above == 0) null else marks[above - 1].outline_index;
     if (found == self.chapter) return;
     self.chapter = found;
     self.updateWindowTitle();
@@ -1991,6 +2011,7 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.page_grid.deinit();
     self.history.deinit();
     self.find.deinit();
+    self.chapter_marks.deinit(self.allocator);
     self.completed_scratch.deinit(self.allocator);
     self.cache.deinit();
     self.layout.deinit();
