@@ -3,6 +3,7 @@
 
 #include "mupdf_shim.h"
 
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +26,7 @@ struct TpzDoc {
 };
 
 static pdf_annot *find_annot_by_obj_num(fz_context *fz, pdf_page *page, int obj_num);
+static void draw_turned_stamp(fz_context *fz, pdf_annot *annot);
 
 /* Caller must hold doc->doc_mutex. Looks the annotation up again, as undo may have
  * replaced the page's annotation objects. */
@@ -1313,10 +1315,13 @@ static void op_edit_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf
     if ((f & TPZ_EDIT_BORDER) && is_stroked(pdf_annot_type(fz, annot))) pdf_set_annot_border_width(fz, annot, s->border_width);
     if (f & TPZ_EDIT_TOGGLE) pdf_toggle_widget(fz, annot);
     if (f & TPZ_EDIT_VALUE) pdf_set_annot_field_value(fz, pdf, annot, s->contents, 1);
-    if (f & (TPZ_EDIT_TOGGLE | TPZ_EDIT_VALUE))
+    if (f & (TPZ_EDIT_TOGGLE | TPZ_EDIT_VALUE)) {
         pdf_update_page(fz, page);
-    else
+    } else {
         pdf_update_annot(fz, annot);
+        /* Changed, a turned picture was drawn upright */
+        draw_turned_stamp(fz, annot);
+    }
 }
 
 int tpz_doc_edit_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, int fields, const TpzAnnotSpec *spec, char *err_buf, size_t err_len) {
@@ -1365,6 +1370,92 @@ typedef struct TransformOp {
     fz_matrix m;
     float border_scale;
 } TransformOp;
+
+/* ---- Turned pictures ----
+ * A Stamp's picture can be turned. MuPDF draws them upright, so a turned one keeps its
+ * angle in /Rotate, degrees counter-clockwise as Acrobat keeps it, and an appearance of
+ * its own: the picture at its own size, in a form whose /Matrix turns it, which viewers
+ * fit to the Rect around it. */
+
+/* A Stamp's picture, and its angle; 0 if not a picture */
+static float stamp_angle(fz_context *fz, pdf_annot *annot, pdf_obj **image) {
+    *image = NULL;
+    if (pdf_annot_type(fz, annot) != PDF_ANNOT_STAMP) return 0;
+    *image = pdf_annot_stamp_image_obj(fz, annot);
+    if (!*image) return 0;
+    return pdf_dict_get_real(fz, pdf_annot_obj(fz, annot), PDF_NAME(Rotate));
+}
+
+/* The size of a picture `aspect` wide for each unit high, turned by `deg`, whose box is
+ * `box_w` wide */
+static void unturned_size(float box_w, float deg, float aspect, float *w, float *h) {
+    float c = fabsf(cosf(deg * (float)M_PI / 180.0f));
+    float s = fabsf(sinf(deg * (float)M_PI / 180.0f));
+    *h = box_w / (aspect * c + s);
+    *w = aspect * *h;
+}
+
+static float image_aspect(fz_context *fz, pdf_obj *image) {
+    float iw = pdf_dict_get_real(fz, image, PDF_NAME(Width));
+    float ih = pdf_dict_get_real(fz, image, PDF_NAME(Height));
+    return iw > 0 && ih > 0 ? iw / ih : 1.0f;
+}
+
+/* Give a turned picture its appearance, and a Rect that fits it, about the same centre
+ * and as wide. Call after pdf_update_annot, which draws it upright. */
+static void draw_turned_stamp(fz_context *fz, pdf_annot *annot) {
+    pdf_obj *image;
+    float deg = stamp_angle(fz, annot, &image);
+    if (!image || deg == 0) return;
+    pdf_document *doc = pdf_annot_page(fz, annot)->doc;
+    pdf_obj *obj = pdf_annot_obj(fz, annot);
+    fz_rect r = pdf_dict_get_rect(fz, obj, PDF_NAME(Rect));
+    float w, h;
+    unturned_size(r.x1 - r.x0, deg, image_aspect(fz, image), &w, &h);
+    fz_rect box = fz_transform_rect(fz_make_rect(0, 0, w, h), fz_rotate(deg));
+    float cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
+    float bw = box.x1 - box.x0, bh = box.y1 - box.y0;
+    pdf_dict_put_rect(fz, obj, PDF_NAME(Rect), fz_make_rect(cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2));
+
+    pdf_obj *res = NULL;
+    fz_buffer *buf = NULL;
+    fz_var(res);
+    fz_var(buf);
+    fz_try(fz) {
+        res = pdf_new_dict(fz, doc, 1);
+        pdf_obj *xobjects = pdf_dict_put_dict(fz, res, PDF_NAME(XObject), 1);
+        pdf_dict_put(fz, xobjects, PDF_NAME(I), image);
+        buf = fz_new_buffer(fz, 64);
+        fz_append_printf(fz, buf, "q %g 0 0 %g 0 0 cm /I Do Q\n", w, h);
+        pdf_set_annot_appearance(fz, annot, "N", NULL, fz_rotate(deg), fz_make_rect(0, 0, w, h), res, buf);
+    } fz_always(fz) {
+        pdf_drop_obj(fz, res);
+        fz_drop_buffer(fz, buf);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+/* Turn a picture by the turn in page-space `m`, about its centre: its box grows to fit */
+static void turn_stamp(fz_context *fz, pdf_annot *annot, pdf_obj *image, float deg, fz_matrix m) {
+    fz_rect r = pdf_annot_rect(fz, annot);
+    float w, h;
+    unturned_size(r.x1 - r.x0, deg, image_aspect(fz, image), &w, &h);
+    /* Page space runs down the page: a turn there is the other way round in PDF's */
+    float turn = atan2f(m.b, m.a) * 180.0f / (float)M_PI;
+    float next = remainderf(deg - turn, 360.0f);
+    if (fabsf(next) < 0.05f) next = 0;
+    fz_point c = fz_transform_point(fz_make_point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2), m);
+    fz_rect box = fz_transform_rect(fz_make_rect(0, 0, w, h), fz_rotate(next));
+    float bw = box.x1 - box.x0, bh = box.y1 - box.y0;
+    pdf_obj *obj = pdf_annot_obj(fz, annot);
+    if (next == 0)
+        pdf_dict_del(fz, obj, PDF_NAME(Rotate));
+    else
+        pdf_dict_put_real(fz, obj, PDF_NAME(Rotate), next);
+    /* Dirty, so it is drawn anew: upright, or turned once updated */
+    pdf_set_annot_rect(fz, annot, fz_make_rect(c.x - bw / 2, c.y - bh / 2, c.x + bw / 2, c.y + bh / 2));
+}
 
 static void op_transform_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
     (void)pdf;
@@ -1448,13 +1539,19 @@ static void op_transform_annot(fz_context *fz, pdf_document *pdf, pdf_page *page
             fz_rethrow(fz);
         }
     } else {
-        pdf_set_annot_rect(fz, annot, fz_transform_rect(pdf_annot_rect(fz, annot), op->m));
+        pdf_obj *image;
+        float deg = stamp_angle(fz, annot, &image);
+        if (image && (op->m.b != 0 || op->m.c != 0))
+            turn_stamp(fz, annot, image, deg, op->m);
+        else
+            pdf_set_annot_rect(fz, annot, fz_transform_rect(pdf_annot_rect(fz, annot), op->m));
     }
     enum pdf_annot_type type = pdf_annot_type(fz, annot);
     if (op->border_scale != 1.0f && type != PDF_ANNOT_INK && is_stroked(type)) {
         pdf_set_annot_border_width(fz, annot, pdf_annot_border_width(fz, annot) * op->border_scale);
     }
     pdf_update_annot(fz, annot);
+    draw_turned_stamp(fz, annot);
 }
 
 /* ---- Moving annotations between pages, and copying them through the clipboard ---- */

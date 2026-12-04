@@ -401,14 +401,14 @@ pub const AnnotType = enum(c_int) {
     pub const Drag = enum { none, move, resize, stretch, turn };
 
     /// Whether annotations of this type can be dragged as `drag` says. Notes and carets
-    /// keep their size; text resizes with its font; pictures and ellipses stretch but keep
-    /// an upright box; drawings, lines and polygons turn, and rectangles turn into polygons.
+    /// keep their size; text resizes with its font; ellipses stretch but keep an upright
+    /// box; drawings, lines, polygons and pictures turn, and rectangles turn into polygons.
     pub fn can(self: AnnotType, drag: Drag) bool {
         const most: Drag = switch (self) {
             .note, .caret => .move,
             .free_text => .resize,
-            .stamp, .circle => .stretch,
-            .ink, .line, .square, .polygon, .polyline => .turn,
+            .circle => .stretch,
+            .stamp, .ink, .line, .square, .polygon, .polyline => .turn,
             else => .none,
         };
         return @backingInt(drag) <= @backingInt(most);
@@ -4142,4 +4142,52 @@ test "a signature is put on a page as a stamp named Signature" {
     try std.testing.expectEqualStrings("Signature", a.contents.?);
     try std.testing.expectApproxEqAbs(@as(f32, 150), a.rect.x1 - a.rect.x0, 1.0);
     try std.testing.expectApproxEqAbs(@as(f32, 50), a.rect.y1 - a.rect.y0, 1.0);
+}
+
+test "a picture turns about its centre, keeps its size when moved, and turns back" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const pdf_path = "/tmp/trapezist_turn_stamp_test.pdf";
+    const img_path = "/tmp/trapezist_turn_stamp_test.ppm";
+    try writeBlankPdf(io, pdf_path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, pdf_path) catch {};
+    // 200 x 100 pixels
+    var ppm: std.ArrayList(u8) = .empty;
+    defer ppm.deinit(alloc);
+    try ppm.appendSlice(alloc, "P6\n200 100\n255\n");
+    for (0..200 * 100) |_| try ppm.appendSlice(alloc, &.{ 0, 0, 0 });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = img_path, .data = ppm.items });
+    defer std.Io.Dir.deleteFileAbsolute(io, img_path) catch {};
+
+    const doc = try Document.open(alloc, io, pdf_path, null, &err_buf);
+    defer doc.deinit();
+    const obj = try doc.addSignature(0, img_path, 100, 100, 200, 100);
+    const r0 = doc.getPageAnnots(0)[0].rect;
+    try std.testing.expectApproxEqAbs(@as(f32, 200), r0.x1 - r0.x0, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 100), r0.y1 - r0.y0, 0.5);
+    const cx = (r0.x0 + r0.x1) / 2;
+    const cy = (r0.y0 + r0.y1) / 2;
+
+    // A quarter turn: 100 wide, 200 high, about the same centre
+    try doc.transformAnnot(0, obj, .rotateAbout(std.math.pi / 2.0, cx, cy), 1.0, false);
+    const r1 = doc.getPageAnnots(0)[0].rect;
+    try std.testing.expectApproxEqAbs(@as(f32, 100), r1.x1 - r1.x0, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 200), r1.y1 - r1.y0, 0.5);
+    try std.testing.expectApproxEqAbs(cx, (r1.x0 + r1.x1) / 2, 0.5);
+    try std.testing.expectApproxEqAbs(cy, (r1.y0 + r1.y1) / 2, 0.5);
+
+    // Moved, it stays as turned
+    try doc.transformAnnot(0, obj, .translate(10, 20), 1.0, false);
+    const r2 = doc.getPageAnnots(0)[0].rect;
+    try std.testing.expectApproxEqAbs(@as(f32, 100), r2.x1 - r2.x0, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 200), r2.y1 - r2.y0, 0.5);
+    try std.testing.expectApproxEqAbs(r1.x0 + 10, r2.x0, 0.5);
+
+    // Turned back, it is upright and as it was
+    try doc.transformAnnot(0, obj, .rotateAbout(-std.math.pi / 2.0, cx + 10, cy + 20), 1.0, false);
+    const r3 = doc.getPageAnnots(0)[0].rect;
+    try std.testing.expectApproxEqAbs(@as(f32, 200), r3.x1 - r3.x0, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 100), r3.y1 - r3.y0, 0.5);
 }

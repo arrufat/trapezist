@@ -1637,7 +1637,7 @@ fn handleAt(self: *Annotator, x: f64, y: f64) ?SelectionHandle {
         if (near(cornerPoint(f.outline, @intCast(i)), px, py)) return .{ .corner = @intCast(i) };
     }
     if (!f.hit.annot.annot_type.can(.stretch)) return null;
-    // A picture or ellipse keeps an upright box: turning it would only resize it
+    // An ellipse keeps an upright box: turning it would only resize it
     if (f.hit.annot.annot_type.can(.turn) and near(rotateKnob(f.outline), px, py)) return .rotate;
     for (0..4) |i| {
         if (near(edgePoint(f.outline, @intCast(i)), px, py)) return .{ .edge = @intCast(i) };
