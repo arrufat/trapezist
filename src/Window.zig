@@ -518,8 +518,10 @@ pub fn showToast(self: *Window, msg: []const u8) void {
 
 /// Toast why the last change to the document failed, as MuPDF told, else `fallback`
 pub fn showDocError(self: *Window, fallback: []const u8) void {
-    const msg = if (self.doc) |d| d.lastError() else "";
+    const doc = self.doc orelse return self.showToast(fallback);
+    const msg = doc.lastError();
     self.showToast(if (msg.len > 0) msg else fallback);
+    doc.clearError();
 }
 
 /// Title the window with the PDF's own title, as Papers does, and the file name below

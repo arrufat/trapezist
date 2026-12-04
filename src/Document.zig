@@ -666,9 +666,15 @@ pub fn lastError(self: *const Document) []const u8 {
     return std.mem.sliceTo(&self.last_error, 0);
 }
 
+/// Forget the last error once it has been shown, so a later failure that never reached
+/// MuPDF can't repeat it
+pub fn clearError(self: *Document) void {
+    self.last_error[0] = 0;
+}
+
 /// `last_error`, cleared, for a shim call to fill
 fn errBuf(self: *Document) [*c]u8 {
-    self.last_error[0] = 0;
+    self.clearError();
     return &self.last_error;
 }
 

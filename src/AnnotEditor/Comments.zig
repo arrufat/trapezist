@@ -289,6 +289,7 @@ fn onClosed(pop: *c.GtkPopover, data: ?*anyopaque) callconv(.c) void {
         self.on_done = null;
         self.save(texts, replies) catch |e| {
             done(self.owner, if (e == error.OutOfMemory) "Out of memory" else self.doc.lastError());
+            self.doc.clearError();
             return ui.unparentLater(pop);
         };
         done(self.owner, null);
