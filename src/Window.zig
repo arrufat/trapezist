@@ -211,7 +211,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const toast_overlay: *c.AdwToastOverlay = cast(*c.AdwToastOverlay, c.adw_toast_overlay_new());
     const split_view: *c.AdwOverlaySplitView = cast(*c.AdwOverlaySplitView, c.adw_overlay_split_view_new());
 
-    const sidebar = try Sidebar.create(allocator, &onSidebarJump, &onSidebarAnnotContext, &onSidebarPageContext, self);
+    const sidebar = try Sidebar.create(allocator, &onSidebarJump, &onSidebarAnnotSelect, &onSidebarAnnotContext, &onSidebarPageContext, self);
     errdefer sidebar.deinit();
     c.adw_overlay_split_view_set_sidebar(split_view, sidebar.root);
 
@@ -1963,6 +1963,16 @@ fn onKeyPressed(
 fn onSidebarJump(userdata: ?*anyopaque, page_index: usize, y_pt: f32) void {
     const self: *Window = cast(*Window, userdata orelse return);
     self.jumpToLocation(page_index, y_pt, true);
+    _ = c.gtk_widget_grab_focus(self.canvas);
+}
+
+fn onSidebarAnnotSelect(userdata: ?*anyopaque, page_index: usize, y_pt: f32, obj_num: i32) void {
+    const self: *Window = cast(*Window, userdata orelse return);
+    self.jumpToLocation(page_index, y_pt, true);
+    // Selected as a click on it with the Select tool would, to move, restyle or delete it
+    if (self.annots.tool != .select) self.annots.setTool(.select);
+    self.annots.finishPending();
+    self.annots.select(.{ .page_index = page_index, .obj_num = obj_num });
     _ = c.gtk_widget_grab_focus(self.canvas);
 }
 

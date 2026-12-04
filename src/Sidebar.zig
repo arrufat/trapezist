@@ -37,6 +37,9 @@ const THUMB_GAP: f64 = 42.0;
 const THUMB_HIGHLIGHT_PAD: f32 = 8.0;
 
 pub const JumpCallback = *const fn (userdata: ?*anyopaque, page_index: usize, y_pt: f32) void;
+/// An annotation's row was clicked: show annotation `obj_num` of page `page_index`,
+/// whose top is at `y_pt`, and select it
+pub const AnnotSelectCallback = *const fn (userdata: ?*anyopaque, page_index: usize, y_pt: f32, obj_num: i32) void;
 /// A thumbnail was right-clicked, at (x, y) in `canvas`
 pub const PageContextCallback = *const fn (userdata: ?*anyopaque, page_index: usize, canvas: *c.GtkWidget, x: f64, y: f64) void;
 pub const AnnotContextCallback = *const fn (
@@ -86,6 +89,7 @@ thumb_canvas: *c.GtkWidget,
 thumb_label: *c.PangoLayout,
 
 on_jump: JumpCallback,
+on_annot_select: AnnotSelectCallback,
 on_annot_context: AnnotContextCallback,
 on_page_context: PageContextCallback,
 jump_userdata: ?*anyopaque,
@@ -118,6 +122,7 @@ const AnnotTarget = struct {
 pub fn create(
     allocator: Allocator,
     on_jump: JumpCallback,
+    on_annot_select: AnnotSelectCallback,
     on_annot_context: AnnotContextCallback,
     on_page_context: PageContextCallback,
     jump_userdata: ?*anyopaque,
@@ -267,6 +272,7 @@ pub fn create(
         .thumb_canvas = thumb_canvas,
         .thumb_label = c.gtk_widget_create_pango_layout(thumb_canvas, null).?,
         .on_jump = on_jump,
+        .on_annot_select = on_annot_select,
         .on_annot_context = on_annot_context,
         .on_page_context = on_page_context,
         .jump_userdata = jump_userdata,
@@ -900,7 +906,7 @@ fn onAnnotRowActivated(_: *c.GtkListBox, row: *c.GtkListBoxRow, userdata: ?*anyo
     const self: *Sidebar = cast(*Sidebar, userdata orelse return);
     const idx = rowIndex(row, self.annot_targets.items.len) orelse return;
     const target = self.annot_targets.items[idx];
-    self.on_jump(self.jump_userdata, target.page, target.y_pt);
+    self.on_annot_select(self.jump_userdata, target.page, target.y_pt, target.obj_num);
 }
 
 fn onAnnotListRightClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
