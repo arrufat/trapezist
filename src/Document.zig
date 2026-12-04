@@ -334,6 +334,8 @@ pub const PageAnnot = struct {
     contents: ?[:0]u8,
     /// Who wrote it, if it says
     author: ?[:0]u8 = null,
+    /// When it was last changed, in seconds since 1970; 0 if it doesn't say
+    modified: i64 = 0,
     /// The PDF subtype: "Highlight", "StrikeOut", "Stamp"…
     subtype: [16]u8 = @splat(0),
     /// Whether `color` is the annotation's own
@@ -1480,6 +1482,7 @@ fn pageAnnot(allocator: Allocator, raw: *const mc.TpzAnnotInfo) Allocator.Error!
         .border_width = raw.border_width,
         .contents = contents,
         .author = author,
+        .modified = raw.modified,
         .subtype = subtype: {
             var buf: [16]u8 = @splat(0);
             if (raw.subtype) |name| {
@@ -3178,6 +3181,8 @@ test "a note is put on a page, kept on it, and given new text" {
     try std.testing.expectEqual(AnnotType.note, a.annot_type);
     try std.testing.expect(a.isMovable());
     try std.testing.expectEqualStrings("First", a.contents.?);
+    // Dated, for who reads it in a review
+    try std.testing.expect(a.modified > 0);
     try std.testing.expect(a.rect.x1 <= size.width + 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 100), a.rect.y0, 0.5);
 

@@ -254,6 +254,7 @@ typedef struct TpzAnnotInfo {
     const char *subtype;       /* PDF subtype name: "Highlight", "StrikeOut", "Stamp"… */
     int has_color;             /* Whether `color` is the annotation's own */
     const char *marked_text;   /* For text markup, the page text it marks (NULL if none) */
+    int64_t modified;          /* When last changed, in seconds since 1970; 0 if unknown */
 } TpzAnnotInfo;
 
 int tpz_doc_is_pdf(TpzContext *ctx, TpzDoc *doc);

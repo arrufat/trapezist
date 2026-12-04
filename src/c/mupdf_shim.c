@@ -1293,7 +1293,18 @@ void tpz_set_annot_author(const char *author) {
     snprintf(annot_author, sizeof(annot_author), "%s", author ? author : "");
 }
 
-/* A new annotation of `type` on `page`, signed with the author's name */
+/* Date `annot` as changed now, and as made now if `made`; MuPDF dates neither */
+static void date_annot(fz_context *fz, pdf_annot *annot, int made) {
+    int64_t now = (int64_t)time(NULL);
+    fz_try(fz) {
+        if (made) pdf_set_annot_creation_date(fz, annot, now);
+        pdf_set_annot_modification_date(fz, annot, now);
+    } fz_catch(fz) {
+        /* Not every kind holds dates */
+    }
+}
+
+/* A new annotation of `type` on `page`, signed with the author's name and dated */
 static pdf_annot *create_annot(fz_context *fz, pdf_page *page, enum pdf_annot_type type) {
     pdf_annot *annot = pdf_create_annot(fz, page, type);
     if (annot_author[0]) {
@@ -1304,6 +1315,7 @@ static pdf_annot *create_annot(fz_context *fz, pdf_page *page, enum pdf_annot_ty
             fz_rethrow(fz);
         }
     }
+    date_annot(fz, annot, 1);
     return annot;
 }
 
@@ -1365,6 +1377,15 @@ static void annot_info(fz_context *fz, pdf_annot *a, enum pdf_annot_type type, T
     if (type != PDF_ANNOT_WIDGET && pdf_annot_has_author(fz, a)) {
         const char *author = pdf_annot_author(fz, a);
         info->author = author && author[0] ? author : NULL;
+    }
+    if (type != PDF_ANNOT_WIDGET) {
+        fz_try(fz) {
+            info->modified = pdf_annot_modification_date(fz, a);
+            if (info->modified <= 0) info->modified = pdf_annot_creation_date(fz, a);
+        } fz_catch(fz) {
+            info->modified = 0;
+        }
+        if (info->modified < 0) info->modified = 0;
     }
 
     if (type == PDF_ANNOT_FREE_TEXT && pdf_annot_has_default_appearance(fz, a)) {
@@ -1843,6 +1864,7 @@ static void op_set_contents(fz_context *fz, pdf_document *pdf, pdf_page *page, p
     (void)pdf;
     (void)page;
     pdf_set_annot_contents(fz, annot, ud);
+    date_annot(fz, annot, 0);
     pdf_update_annot(fz, annot);
 }
 

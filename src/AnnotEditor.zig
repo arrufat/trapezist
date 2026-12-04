@@ -751,7 +751,7 @@ pub fn editNote(self: *AnnotEditor, ref: AnnotRef, fresh: bool) void {
     const hit = self.findAnnot(ref) orelse return;
     if (hit.annot.annot_type != .note) return;
     const r = w.screenRect(ref.page_index, hit.annot.rect, 0.0) orelse return;
-    self.note_editor.begin(w.canvas, r, ref, fresh, if (hit.annot.contents) |s| s else "", &onNoteDone, self);
+    self.note_editor.begin(w.canvas, r, ref, hit.annot, fresh, &onNoteDone, self);
 }
 
 fn onNoteDone(owner: ?*anyopaque, ref: AnnotRef, fresh: bool, text: [:0]const u8) void {

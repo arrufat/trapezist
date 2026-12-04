@@ -1,5 +1,6 @@
-//! A note's text, written in a popover beside its icon. Closing it, by clicking away,
-//! Esc or Ctrl+Enter, keeps the text.
+//! A note's text, written in a popover beside its icon, under who wrote it and when, as
+//! notes are read in reviews. Closing it, by clicking away, Esc or Ctrl+Enter, keeps the
+//! text.
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
@@ -23,17 +24,18 @@ pub fn isActive(self: *const NoteEditor) bool {
     return self.popover != null;
 }
 
-/// Write note `ref`, holding `text`, in a popover on `canvas` pointing at `at`
+/// Write note `annot`, `ref`, in a popover on `canvas` pointing at `at`
 pub fn begin(
     self: *NoteEditor,
     canvas: *c.GtkWidget,
     at: geometry.ViewRect,
     ref: Document.AnnotRef,
+    annot: Document.PageAnnot,
     fresh: bool,
-    text: []const u8,
     on_done: OnDone,
     owner: ?*anyopaque,
 ) void {
+    const text = if (annot.contents) |s| s else "";
     self.finish();
     const pop_w = c.gtk_popover_new();
     const pop = ui.cast(*c.GtkPopover, pop_w);
@@ -65,7 +67,11 @@ pub fn begin(
     // moved where it fits rather than shrunk
     c.gtk_widget_set_size_request(scroller, 280, 140);
     c.gtk_scrolled_window_set_child(sw, view);
-    c.gtk_popover_set_child(pop, scroller);
+
+    const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
+    if (header(annot)) |h| c.gtk_box_append(ui.cast(*c.GtkBox, box), h);
+    c.gtk_box_append(ui.cast(*c.GtkBox, box), scroller);
+    c.gtk_popover_set_child(pop, box);
 
     const keys = c.gtk_event_controller_key_new();
     ui.connect(keys, "key-pressed", &onKey, self);
@@ -82,6 +88,34 @@ pub fn begin(
     };
     c.gtk_popover_popup(pop);
     _ = c.gtk_widget_grab_focus(view);
+}
+
+/// Who wrote `annot`, and when it last changed, if it says either
+fn header(annot: Document.PageAnnot) ?*c.GtkWidget {
+    const when: ?[*:0]u8 = if (annot.modified > 0) blk: {
+        const dt = c.g_date_time_new_from_unix_local(annot.modified) orelse break :blk null;
+        defer c.g_date_time_unref(dt);
+        break :blk c.g_date_time_format(dt, "%x %R");
+    } else null;
+    defer if (when) |s| c.g_free(s);
+    if (annot.author == null and when == null) return null;
+
+    const row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 12);
+    c.gtk_widget_set_margin_start(row, 4);
+    c.gtk_widget_set_margin_end(row, 4);
+    const name = c.gtk_label_new(if (annot.author) |a| a.ptr else null);
+    c.gtk_widget_add_css_class(name, "heading");
+    c.gtk_label_set_ellipsize(ui.cast(*c.GtkLabel, name), c.PANGO_ELLIPSIZE_END);
+    c.gtk_label_set_xalign(ui.cast(*c.GtkLabel, name), 0.0);
+    c.gtk_widget_set_hexpand(name, 1);
+    c.gtk_box_append(ui.cast(*c.GtkBox, row), name);
+    if (when) |s| {
+        const date = c.gtk_label_new(s);
+        c.gtk_widget_add_css_class(date, "dim-label");
+        c.gtk_widget_add_css_class(date, "caption");
+        c.gtk_box_append(ui.cast(*c.GtkBox, row), date);
+    }
+    return row;
 }
 
 /// Close the popover, keeping the text
