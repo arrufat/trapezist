@@ -56,6 +56,8 @@ content_gen: u64 = 0,
 /// Set when a stale render was discarded, so its key was never delivered (guarded by `mutex`)
 dropped_stale: bool = false,
 idle_scheduled: std.atomic.Value(bool) = .init(false),
+/// The main-loop source of the scheduled notification, removed if the renderer goes first
+idle_source: std.atomic.Value(c.guint) = .init(0),
 stopping: bool = false,
 
 threads: []std.Thread = &.{},
@@ -109,6 +111,8 @@ pub fn deinit(self: *Renderer) void {
 
     for (self.threads) |t| t.join();
     self.allocator.free(self.threads);
+    // A notification still to come would reach a window that may be gone by then
+    if (self.idle_scheduled.load(.acquire)) _ = c.g_source_remove(self.idle_source.load(.acquire));
 
     for (self.completed.items) |item| {
         item.pixmap.deinit();
@@ -264,7 +268,7 @@ fn workerMain(self: *Renderer) void {
 
         if (should_notify) {
             if (!self.idle_scheduled.swap(true, .acq_rel)) {
-                _ = c.g_idle_add_once(self.notify_fn, self.notify_userdata);
+                self.idle_source.store(c.g_idle_add_once(self.notify_fn, self.notify_userdata), .release);
             }
         }
     }
