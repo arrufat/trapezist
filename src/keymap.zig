@@ -124,6 +124,8 @@ pub const Action = enum {
     delete_annot,
     open_context_link,
     copy_context_link,
+    copy_image,
+    save_image,
     about,
 };
 

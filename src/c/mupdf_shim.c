@@ -1038,6 +1038,110 @@ static int line_at(fz_stext_block *block, fz_point p) {
     return 0;
 }
 
+/* The topmost image block holding p (images later in the list are drawn over earlier ones) */
+static fz_stext_block *image_at(fz_stext_block *block, fz_point p) {
+    fz_stext_block *found = NULL;
+    for (; block; block = block->next) {
+        if (block->type == FZ_STEXT_BLOCK_STRUCT) {
+            fz_stext_block *inner = block->u.s.down ? image_at(block->u.s.down->first_block, p) : NULL;
+            if (inner) found = inner;
+            continue;
+        }
+        if (block->type == FZ_STEXT_BLOCK_IMAGE && fz_is_point_inside_rect(p, block->bbox)) found = block;
+    }
+    return found;
+}
+
+/* Caller must hold doc->doc_mutex and drop the page with fz_drop_stext_page */
+static fz_stext_page *new_stext_with_images_locked(TpzContext *ctx, TpzDoc *doc, int page_num) {
+    fz_stext_options opts;
+    memset(&opts, 0, sizeof(opts));
+    opts.flags = FZ_STEXT_PRESERVE_IMAGES;
+    return fz_new_stext_page_from_page_number(ctx->fz, doc->doc, page_num, &opts);
+}
+
+int tpz_doc_image_at(TpzContext *ctx, TpzDoc *doc, int page_num, float x, float y) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
+    if (page_num < 0 || page_num >= doc->page_count) return 0;
+    int found = 0;
+    fz_stext_page *stext = NULL;
+    pthread_mutex_lock(&doc->doc_mutex);
+    fz_var(stext);
+    fz_try(ctx->fz) {
+        stext = new_stext_with_images_locked(ctx, doc, page_num);
+        found = image_at(stext->first_block, fz_make_point(x, y)) != NULL;
+    } fz_always(ctx->fz) {
+        fz_drop_stext_page(ctx->fz, stext);
+    } fz_catch(ctx->fz) {
+        found = 0;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return found;
+}
+
+int tpz_doc_extract_image(TpzContext *ctx, TpzDoc *doc, int page_num, float x, float y, unsigned char **bytes, size_t *len, int *format) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !bytes || !len || !format) return -1;
+    *bytes = NULL;
+    *len = 0;
+    *format = TPZ_IMAGE_PNG;
+    if (page_num < 0 || page_num >= doc->page_count) return -1;
+    int status = -1;
+    fz_stext_page *stext = NULL;
+    fz_pixmap *pix = NULL;
+    fz_pixmap *rgb = NULL;
+    fz_buffer *buf = NULL;
+    pthread_mutex_lock(&doc->doc_mutex);
+    fz_var(stext);
+    fz_var(pix);
+    fz_var(rgb);
+    fz_var(buf);
+    fz_try(ctx->fz) {
+        stext = new_stext_with_images_locked(ctx, doc, page_num);
+        fz_stext_block *block = image_at(stext->first_block, fz_make_point(x, y));
+        if (!block) fz_throw(ctx->fz, FZ_ERROR_GENERIC, "no image there");
+        fz_image *image = block->u.i.image;
+        fz_compressed_buffer *cbuf = fz_compressed_image_buffer(ctx->fz, image);
+        fz_buffer *src;
+        if (cbuf && cbuf->buffer && cbuf->params.type == FZ_IMAGE_JPEG) {
+            /* A JPEG as embedded, byte for byte: no re-encoding */
+            src = cbuf->buffer;
+            *format = TPZ_IMAGE_JPEG;
+        } else {
+            /* The image's own pixels, at its full resolution */
+            pix = fz_get_pixmap_from_image(ctx->fz, image, NULL, NULL, NULL, NULL);
+            fz_pixmap *out = pix;
+            /* PNG holds gray or RGB: convert CMYK, Lab, indexed… */
+            fz_colorspace *cs = fz_pixmap_colorspace(ctx->fz, pix);
+            if (cs && !fz_colorspace_is_gray(ctx->fz, cs) && !fz_colorspace_is_rgb(ctx->fz, cs)) {
+                rgb = fz_convert_pixmap(ctx->fz, pix, fz_device_rgb(ctx->fz), NULL, NULL, fz_default_color_params, 1);
+                out = rgb;
+            }
+            buf = fz_new_buffer_from_pixmap_as_png(ctx->fz, out, fz_default_color_params);
+            src = buf;
+        }
+        unsigned char *data = NULL;
+        size_t n = fz_buffer_storage(ctx->fz, src, &data);
+        *bytes = (unsigned char *)malloc(n);
+        if (!*bytes) fz_throw(ctx->fz, FZ_ERROR_SYSTEM, "out of memory");
+        memcpy(*bytes, data, n);
+        *len = n;
+        status = 0;
+    } fz_always(ctx->fz) {
+        fz_drop_buffer(ctx->fz, buf);
+        fz_drop_pixmap(ctx->fz, rgb);
+        fz_drop_pixmap(ctx->fz, pix);
+        fz_drop_stext_page(ctx->fz, stext);
+    } fz_catch(ctx->fz) {
+        status = -1;
+    }
+    pthread_mutex_unlock(&doc->doc_mutex);
+    return status;
+}
+
+void tpz_bytes_free(unsigned char *bytes) {
+    free(bytes);
+}
+
 int tpz_doc_text_at(TpzContext *ctx, TpzDoc *doc, int page_num, float x, float y) {
     if (!ctx || !ctx->fz || !doc || !doc->doc) return 0;
     if (page_num < 0 || page_num >= doc->page_count) return 0;

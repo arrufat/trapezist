@@ -201,9 +201,30 @@ pub fn pdfFileDialog(title: [*:0]const u8) *c.GtkFileDialog {
     return dialog;
 }
 
-/// Ask where to save the PDF; `onChosen` gets the path unless the user cancels.
+/// A file dialog titled `title` that filters for images saved as `extension`
+/// ("png", "jpg"). The caller owns it.
+pub fn imageFileDialog(title: [*:0]const u8, extension: []const u8) *c.GtkFileDialog {
+    const dialog = c.gtk_file_dialog_new().?;
+    c.gtk_file_dialog_set_title(dialog, title);
+
+    const filter = c.gtk_file_filter_new();
+    defer c.g_object_unref(filter);
+    const jpeg = std.mem.eql(u8, extension, "jpg");
+    c.gtk_file_filter_set_name(filter, if (jpeg) "JPEG Images" else "PNG Images");
+    c.gtk_file_filter_add_mime_type(filter, if (jpeg) "image/jpeg" else "image/png");
+
+    const filters = c.g_list_store_new(c.gtk_file_filter_get_type());
+    defer c.g_object_unref(filters);
+    c.g_list_store_append(filters, filter);
+    c.gtk_file_dialog_set_filters(dialog, ui.cast(*c.GListModel, filters));
+    return dialog;
+}
+
+/// Ask where to save, with `dialog` (consumed); `onChosen` gets the path unless the user
+/// cancels.
 pub fn showSaveDialog(
     parent: *c.GtkWindow,
+    dialog: *c.GtkFileDialog,
     initial_name: [*:0]const u8,
     comptime T: type,
     target: *T,
@@ -218,7 +239,6 @@ pub fn showSaveDialog(
             onChosen(ui.cast(*T, data.?), std.mem.span(path));
         }
     };
-    const dialog = pdfFileDialog("Save PDF As");
     defer c.g_object_unref(dialog);
     if (initial_name[0] != 0) c.gtk_file_dialog_set_initial_name(dialog, initial_name);
     c.gtk_file_dialog_save(dialog, parent, null, &Handler.finish, target);

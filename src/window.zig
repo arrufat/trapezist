@@ -4,6 +4,7 @@ const Io = std.Io;
 const c = @import("c");
 
 const Document = @import("document.zig").Document;
+const ExtractedImage = @import("document.zig").ExtractedImage;
 const PageLink = @import("document.zig").PageLink;
 const PageAnnot = @import("document.zig").PageAnnot;
 const AnnotType = @import("document.zig").AnnotType;
@@ -76,6 +77,8 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "about", .about },
     .{ "properties", .show_properties },
     .{ "history-back", .history_back },
+    .{ "copy-image", .copy_image },
+    .{ "save-image", .save_image },
     .{ "history-forward", .history_forward },
 });
 
@@ -246,6 +249,10 @@ pub const ViewerWindow = struct {
     sel_start_vy: f64 = 0.0,
     context_link_uri: ?[:0]u8 = null,
     context_annot: ?struct { page_index: usize, obj_num: i32 } = null,
+    /// The image under the last right-click, in page points
+    context_image: ?struct { page_index: usize, x_pt: f32, y_pt: f32 } = null,
+    /// Extracted for Save Image As, until saved or dropped
+    pending_image: ?ExtractedImage = null,
     completed_scratch: std.ArrayList(CompletedRender) = .empty,
 
     // Annotation & form-filling state
@@ -677,6 +684,8 @@ pub const ViewerWindow = struct {
             self.context_link_uri = null;
         }
         self.context_annot = null;
+        self.context_image = null;
+        self.dropPendingImage();
         self.pending_field_edit = null;
         self.inline_text.cancel(update_ui);
         self.ink.clear();
@@ -1546,7 +1555,62 @@ pub const ViewerWindow = struct {
             std.mem.printSentinel(&name_buf, "{s}", .{std.Io.Dir.path.basename(p)}, 0) catch "document.pdf"
         else
             "document.pdf";
-        dialogs.showSaveDialog(cast(*c.GtkWindow, self.window), name_z.ptr, ViewerWindow, self, onSaveAsDialogChosen);
+        dialogs.showSaveDialog(cast(*c.GtkWindow, self.window), dialogs.pdfFileDialog("Save PDF As"), name_z.ptr, ViewerWindow, self, onSaveAsDialogChosen);
+    }
+
+    fn extractContextImage(self: *ViewerWindow) ?ExtractedImage {
+        const doc = self.doc orelse return null;
+        const at = self.context_image orelse return null;
+        return doc.extractImage(at.page_index, at.x_pt, at.y_pt) catch {
+            self.showToast("Couldn't extract the image");
+            return null;
+        };
+    }
+
+    fn copyContextImage(self: *ViewerWindow) void {
+        const img = self.extractContextImage() orelse return;
+        defer Document.freeBytes(img.bytes);
+        const bytes = c.g_bytes_new(img.bytes.ptr, img.bytes.len);
+        defer c.g_bytes_unref(bytes);
+        const texture = c.gdk_texture_new_from_bytes(bytes, null) orelse {
+            self.showToast("Couldn't read the image");
+            return;
+        };
+        defer c.g_object_unref(texture);
+        c.gdk_clipboard_set_texture(c.gtk_widget_get_clipboard(self.canvas), texture);
+        self.showToast("Image copied to clipboard");
+    }
+
+    /// Ask where to save the image under the right-click, named after the document and page,
+    /// in the format it is extracted in
+    fn saveContextImage(self: *ViewerWindow) void {
+        const at = self.context_image orelse return;
+        const img = self.extractContextImage() orelse return;
+        self.dropPendingImage();
+        self.pending_image = img;
+        const base = std.Io.Dir.path.basename(self.current_path orelse "document.pdf");
+        const stem = if (std.mem.lastIndexOfScalar(u8, base, '.')) |dot| base[0..dot] else base;
+        var name_buf: [320]u8 = undefined;
+        const name_z = std.mem.printSentinel(&name_buf, "{s}-page-{d}.{s}", .{ stem, at.page_index + 1, img.format.extension() }, 0) catch "image";
+        const dialog = dialogs.imageFileDialog("Save Image As", img.format.extension());
+        dialogs.showSaveDialog(cast(*c.GtkWindow, self.window), dialog, name_z.ptr, ViewerWindow, self, onImageSaveChosen);
+    }
+
+    fn onImageSaveChosen(self: *ViewerWindow, dest: [:0]const u8) void {
+        const img = self.pending_image orelse return;
+        defer self.dropPendingImage();
+        var err: ?*c.GError = null;
+        if (c.g_file_set_contents(dest.ptr, img.bytes.ptr, @intCast(img.bytes.len), &err) == 0) {
+            if (err) |e| c.g_error_free(e);
+            self.showToast("Couldn't save the image");
+            return;
+        }
+        self.showToast("Image saved");
+    }
+
+    fn dropPendingImage(self: *ViewerWindow) void {
+        if (self.pending_image) |img| Document.freeBytes(img.bytes);
+        self.pending_image = null;
     }
 
     fn copySelectionToClipboard(self: *ViewerWindow) void {
@@ -1787,6 +1851,8 @@ pub const ViewerWindow = struct {
             .open_context_link => if (self.context_link_uri) |uri| {
                 ui.launchUri(cast(*c.GtkWindow, self.window), uri.ptr);
             },
+            .copy_image => self.copyContextImage(),
+            .save_image => self.saveContextImage(),
             .copy_context_link => if (self.context_link_uri) |uri| {
                 ui.setClipboardText(self.canvas, uri.ptr);
                 self.showToast("Link copied to clipboard");
@@ -2887,11 +2953,20 @@ pub const ViewerWindow = struct {
                 annot_is_freetext = (hit_a.annot.annot_type == .free_text);
             }
 
+            // An image under the pointer can be copied or saved, at its own size
+            self.context_image = null;
+            if (self.hitTestViewport(x, y)) |hit| {
+                if (self.doc) |doc| if (doc.imageAt(hit.page_index, hit.x_pt, hit.y_pt)) {
+                    self.context_image = .{ .page_index = hit.page_index, .x_pt = hit.x_pt, .y_pt = hit.y_pt };
+                };
+            }
+
             menus.showContextMenu(self.window, self.canvas, x, y, .{
                 .has_selection = self.sel_rects.len > 0,
                 .has_external_link = has_ext_link,
                 .has_annot = self.context_annot != null,
                 .annot_is_freetext = annot_is_freetext,
+                .has_image = self.context_image != null,
                 .can_go_back = self.history.canGoBack(),
                 .can_go_forward = self.history.canGoForward(),
             });

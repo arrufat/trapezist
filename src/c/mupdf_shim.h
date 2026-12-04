@@ -189,6 +189,13 @@ int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options);
 void tpz_search_hits_free(TpzSearchHitList *list);
 
 /* Text selection & extraction (PDF points; caches stext page for fast dragging) */
+/* 1 if an image of the page holds (x, y) */
+int tpz_doc_image_at(TpzContext *ctx, TpzDoc *doc, int page_num, float x, float y);
+enum { TPZ_IMAGE_PNG = 0, TPZ_IMAGE_JPEG = 1 };
+/* The topmost image at (x, y) into *bytes (free with tpz_bytes_free): an embedded JPEG
+   as is, anything else as a PNG at full resolution. *format says which. 0 on success */
+int tpz_doc_extract_image(TpzContext *ctx, TpzDoc *doc, int page_num, float x, float y, unsigned char **bytes, size_t *len, int *format);
+void tpz_bytes_free(unsigned char *bytes);
 /* 1 if (x, y) lies on a line of text of the page */
 int tpz_doc_text_at(TpzContext *ctx, TpzDoc *doc, int page_num, float x, float y);
 int tpz_doc_highlight_selection(

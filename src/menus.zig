@@ -15,7 +15,8 @@ const action_names = [_][*:0]const u8{
     "zoom-in",    "zoom-out",        "fit-width",         "fit-page",
     "zoom-reset", "dark-mode",       "rotate-cw",         "rotate-ccw",
     "fullscreen", "toggle-chrome",   "shortcuts",         "about",
-    "properties", "history-back",    "history-forward",
+    "properties", "history-back",    "history-forward",   "copy-image",
+    "save-image",
 };
 
 /// Actions that show a check mark: their state is set with `setToggle`
@@ -206,6 +207,7 @@ pub const ContextMenu = struct {
     has_external_link: bool,
     has_annot: bool,
     annot_is_freetext: bool,
+    has_image: bool,
     can_go_back: bool,
     can_go_forward: bool,
 };
@@ -218,6 +220,10 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
     if (m.has_selection) appendSection(root, &.{
         .{ "_Copy", "win.copy" },
         .{ "_Highlight Selection", "win.highlight-selection" },
+    });
+    if (m.has_image) appendSection(root, &.{
+        .{ "Copy _Image", "win.copy-image" },
+        .{ "_Save Image As…", "win.save-image" },
     });
     if (m.has_annot) appendAnnotSection(root, m.annot_is_freetext);
     if (m.has_external_link) appendSection(root, &.{

@@ -152,6 +152,21 @@ pub fn paperName(w: f32, h: f32) ?[]const u8 {
     return null;
 }
 
+pub const ExtractedImage = struct {
+    bytes: []u8,
+    format: enum {
+        png,
+        jpeg,
+
+        pub fn extension(self: @This()) []const u8 {
+            return switch (self) {
+                .png => "png",
+                .jpeg => "jpg",
+            };
+        }
+    },
+};
+
 pub const SearchOptions = struct {
     case_sensitive: bool = false,
     /// Match the query only between word boundaries (a regexp MuPDF searches with)
@@ -585,6 +600,28 @@ pub const Document = struct {
                 .match_len = @intCast(@max(h.match_len, 0)),
             });
         }
+    }
+
+    /// Whether an image of `page_index` holds (x_pt, y_pt)
+    pub fn imageAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) bool {
+        return mc.tpz_doc_image_at(self.root_ctx, self.doc, @intCast(page_index), x_pt, y_pt) != 0;
+    }
+
+    /// The topmost image at (x_pt, y_pt) on `page_index`: an embedded JPEG byte for byte,
+    /// anything else as a PNG at its full resolution. The caller frees `bytes` with
+    /// `freeBytes`.
+    pub fn extractImage(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) !ExtractedImage {
+        var data: [*c]u8 = null;
+        var len: usize = 0;
+        var format: c_int = 0;
+        if (mc.tpz_doc_extract_image(self.root_ctx, self.doc, @intCast(page_index), x_pt, y_pt, &data, &len, &format) != 0 or data == null) {
+            return error.NoImage;
+        }
+        return .{ .bytes = data[0..len], .format = if (format == mc.TPZ_IMAGE_JPEG) .jpeg else .png };
+    }
+
+    pub fn freeBytes(bytes: []u8) void {
+        mc.tpz_bytes_free(bytes.ptr);
     }
 
     /// Whether (x_pt, y_pt) on `page_index` lies on a line of text, which a drag would select
@@ -1486,4 +1523,80 @@ test "paperName knows A4 and Letter either way round" {
     try std.testing.expectEqualStrings("A4", paperName(595.28, 841.89).?);
     try std.testing.expectEqualStrings("Letter", paperName(792, 612).?);
     try std.testing.expect(paperName(500, 500) == null);
+}
+
+/// Write a one-page PDF drawing an image XObject (`dict` entries, `data` its stream) 200pt
+/// square, its corner 100pt from the page's top-left (test fixture)
+fn writeImagePdf(io: std.Io, path: []const u8, dict: []const u8, data: []const u8) !void {
+    const content = "q 200 0 0 200 100 492 cm /Im1 Do Q";
+    var objs: [5][]const u8 = undefined;
+    var obj_bufs: [2][1024]u8 = undefined;
+    objs[0] = "<< /Type /Catalog /Pages 2 0 R >>";
+    objs[1] = "<< /Type /Pages /Kids [3 0 R] /Count 1 >>";
+    objs[2] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>";
+    objs[3] = try std.fmt.bufPrint(&obj_bufs[0], "<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content });
+    objs[4] = try std.fmt.bufPrint(&obj_bufs[1], "<< /Type /XObject /Subtype /Image {s} /Length {d} >> stream\n{s}\nendstream", .{ dict, data.len, data });
+
+    var buf: [4096]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    var offsets: [6]usize = undefined;
+    try w.writeAll("%PDF-1.4\n");
+    for (objs, 1..) |o, i| {
+        offsets[i] = w.end;
+        try w.print("{d} 0 obj {s} endobj\n", .{ i, o });
+    }
+    const xref_at = w.end;
+    try w.writeAll("xref\n0 6\n0000000000 65535 f \n");
+    for (1..6) |i| try w.print("{d:0>10} 00000 n \n", .{offsets[i]});
+    try w.print("trailer << /Size 6 /Root 1 0 R >>\nstartxref\n{d}\n%%EOF\n", .{xref_at});
+
+    const file = try std.Io.Dir.createFileAbsolute(io, path, .{});
+    defer file.close(io);
+    try file.writeStreamingAll(io, w.buffered());
+}
+
+test "an image is found under a point, and extracted at its own size" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_image_test.pdf";
+    // A 2×2 RGB image as raw pixels
+    try writeImagePdf(io, path, "/Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8", "\xff\x00\x00\x00\xff\x00\x00\x00\xff\xff\xff\xff");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expect(doc.imageAt(0, 200, 200));
+    try std.testing.expect(!doc.imageAt(0, 50, 50));
+    try std.testing.expectError(error.NoImage, doc.extractImage(0, 50, 50));
+
+    // Raw pixels, so a PNG
+    const img = try doc.extractImage(0, 200, 200);
+    defer Document.freeBytes(img.bytes);
+    try std.testing.expectEqual(.png, img.format);
+    const png = img.bytes;
+    try std.testing.expectEqualStrings("\x89PNG", png[0..4]);
+    // IHDR's width and height: the image's own 2×2, not the 200pt it is drawn at
+    try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, png[16..20], .big));
+    try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, png[20..24], .big));
+}
+
+test "an embedded JPEG is extracted byte for byte" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    // A 2×2 red JPEG
+    const jpeg = "\xff\xd8\xff\xe0\x00\x10\x4a\x46\x49\x46\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xdb\x00\x43\x00\x10\x0b\x0c\x0e\x0c\x0a\x10\x0e\x0d\x0e\x12\x11\x10\x13\x18\x28\x1a\x18\x16\x16\x18\x31\x23\x25\x1d\x28\x3a\x33\x3d\x3c\x39\x33\x38\x37\x40\x48\x5c\x4e\x40\x44\x57\x45\x37\x38\x50\x6d\x51\x57\x5f\x62\x67\x68\x67\x3e\x4d\x71\x79\x70\x64\x78\x5c\x65\x67\x63\xff\xdb\x00\x43\x01\x11\x12\x12\x18\x15\x18\x2f\x1a\x1a\x2f\x63\x42\x38\x42\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\xff\xc0\x00\x11\x08\x00\x02\x00\x02\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01\xff\xc4\x00\x15\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x05\xff\xc4\x00\x14\x10\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xc4\x00\x15\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x05\x06\xff\xc4\x00\x14\x11\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xda\x00\x0c\x03\x01\x00\x02\x11\x03\x11\x00\x3f\x00\x8a\x00\xb5\xe3\xff\xd9";
+    const path = "/tmp/trapezist_jpeg_test.pdf";
+    try writeImagePdf(io, path, "/Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode", jpeg);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const img = try doc.extractImage(0, 200, 200);
+    defer Document.freeBytes(img.bytes);
+    try std.testing.expectEqual(.jpeg, img.format);
+    try std.testing.expectEqualSlices(u8, jpeg, img.bytes);
 }
