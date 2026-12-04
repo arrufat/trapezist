@@ -12,6 +12,8 @@ pub const Settings = struct {
     drag_image_data: bool = false,
     /// The window manager draws the window frame; unset, it does except on GNOME
     server_decorations: ?bool = null,
+    /// New windows open with the sidebar docked; hiding it in a wide window clears this
+    show_sidebar: bool = true,
 };
 
 /// The current preferences: defaults until `load`
@@ -36,6 +38,9 @@ pub fn load() void {
     err = null;
     const ssd = c.g_key_file_get_boolean(kf, GROUP, "server-decorations", &err);
     if (err) |e| c.g_error_free(e) else current.server_decorations = ssd != 0;
+    err = null;
+    const sidebar = c.g_key_file_get_boolean(kf, GROUP, "show-sidebar", &err);
+    if (err) |e| c.g_error_free(e) else current.show_sidebar = sidebar != 0;
 }
 
 /// Write the preferences file
@@ -56,6 +61,7 @@ pub fn save() void {
         c.g_key_file_set_boolean(kf, GROUP, "server-decorations", @intFromBool(ssd))
     else
         _ = c.g_key_file_remove_key(kf, GROUP, "server-decorations", null);
+    c.g_key_file_set_boolean(kf, GROUP, "show-sidebar", @intFromBool(current.show_sidebar));
     _ = c.g_key_file_save_to_file(kf, path.ptr, null);
 }
 

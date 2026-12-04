@@ -191,7 +191,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     const toast_overlay: *c.AdwToastOverlay = cast(*c.AdwToastOverlay, c.adw_toast_overlay_new());
     const split_view: *c.AdwOverlaySplitView = cast(*c.AdwOverlaySplitView, c.adw_overlay_split_view_new());
-    c.adw_overlay_split_view_set_show_sidebar(split_view, 0);
 
     const sidebar = try Sidebar.create(allocator, &onSidebarJump, &onSidebarAnnotContext, self);
     errdefer sidebar.deinit();
@@ -355,6 +354,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(search_entry, "stop-search", &onSearchStop, self);
     connect(page_entry, "activate", &onPageEntryActivate, self);
     connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
+    // After connecting, so the sidebar hears it is shown
+    c.adw_overlay_split_view_set_show_sidebar(split_view, @intFromBool(settings.current.show_sidebar));
     connect(overlay_motion, "motion", &onOverlayMotion, self);
     connect(overlay_motion, "leave", &onOverlayLeave, self);
     connect(win, "close-request", &Session.onCloseRequest, &self.session);
@@ -1164,6 +1165,12 @@ fn executeAction(self: *Window, action: keymap.Action) void {
             // notify::show-sidebar forwards visibility to the sidebar
             const shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;
             c.adw_overlay_split_view_set_show_sidebar(self.split_view, @intFromBool(!shown));
+            // Remembered for new windows only where it docks: in a narrow window it
+            // slides over the page, and closing it says nothing about wide ones
+            if (c.adw_overlay_split_view_get_collapsed(self.split_view) == 0) {
+                settings.current.show_sidebar = !shown;
+                settings.save();
+            }
         },
         .toggle_dark_mode => {
             // Dark mode is part of the cache key: toggling back reuses cached textures
