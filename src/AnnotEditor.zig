@@ -361,7 +361,8 @@ pub fn syncBar(self: *AnnotEditor) void {
             bar.setColor(a.color);
             if (markup) |m| bar.setMarkup(@backingInt(m));
             if (kind == .freetext) bar.setFont(fontFamilyIndex(&a.font_name), a.font_size);
-            if (kind == .shape) bar.hideShapeChoice();
+            // Drawing shapes, the choice is for the next
+            if (kind == .shape and self.tool != .shape) bar.hideShapeChoice();
             if ((kind == .ink or kind == .shape) and a.border_width > 0.0) bar.setStrokeWidth(a.border_width);
             return;
         }
@@ -392,6 +393,8 @@ pub fn setColor(self: *AnnotEditor, rgb: [3]f32) void {
         const t = self.inline_text.target;
         return self.restyleInlineText(t.font_name, t.font_size, rgb);
     }
+    // What restyles the shape just drawn draws the next
+    if (self.tool == .shape) self.shape_color = rgb;
     if (self.selectedAnnot()) |sel| {
         const a = sel.annot;
         if (a.annot_type == .free_text) return self.restyleFreeText(sel, a.font_name, a.font_size, rgb);
@@ -457,6 +460,7 @@ pub fn setMarkupKind(self: *AnnotEditor, kind: Document.Markup) void {
 
 pub fn setStrokeWidth(self: *AnnotEditor, width_pt: f32) void {
     defer self.refocusAfterToolbar();
+    if (self.tool == .shape) self.shape_width = width_pt;
     if (self.selectedAnnot()) |sel| {
         if (sel.annot.annot_type == .ink or sel.annot.annot_type == .shape) self.restyle(sel, null, width_pt);
         return;
@@ -1135,10 +1139,10 @@ fn commitShape(self: *AnnotEditor) void {
     if (!big_enough) return;
     if (!doc.isPdf()) return w.showToast("Annotations are only supported on PDF files");
     var err_buf: [256]u8 = @splat(0);
-    _ = doc.addShape(d.page, self.shape_kind, d.start, d.end, self.shape_color, self.shape_width, &err_buf) catch {
+    const obj = doc.addShape(d.page, self.shape_kind, d.start, d.end, self.shape_color, self.shape_width, &err_buf) catch {
         return w.showErrorToast(&err_buf, "Failed to add the shape");
     };
-    self.edited(d.page);
+    self.selectDrawn(.{ .page_index = d.page, .obj_num = obj });
 }
 
 /// A corner of the polygon being placed, clicked at (x, y): a double click, or a click
@@ -1178,10 +1182,25 @@ fn finishPolygon(self: *AnnotEditor) void {
     if (p.n < 3) return;
     const doc = w.doc orelse return;
     var err_buf: [256]u8 = @splat(0);
-    _ = doc.addPolygon(p.page, p.corners(), self.shape_color, self.shape_width, &err_buf) catch {
+    const obj = doc.addPolygon(p.page, p.corners(), self.shape_color, self.shape_width, &err_buf) catch {
         return w.showErrorToast(&err_buf, "Failed to add the shape");
     };
-    self.edited(p.page);
+    self.selectDrawn(.{ .page_index = p.page, .obj_num = obj });
+}
+
+/// Shape `ref` was just drawn: selected, still with the Shapes tool, to move, resize,
+/// turn or restyle it before drawing the next
+fn selectDrawn(self: *AnnotEditor, ref: AnnotRef) void {
+    self.selected = ref;
+    self.last_edit = null;
+    self.edited(ref.page_index);
+}
+
+/// The shape selected with the Shapes tool, if (x, y) is on it
+fn drawnShapeAt(self: *AnnotEditor, x: f64, y: f64) ?AnnotHit {
+    const sel = self.selected orelse return null;
+    const hit = self.annotAtViewport(x, y, false) orelse return null;
+    return if (hit.page_index == sel.page_index and hit.annot.obj_num == sel.obj_num) hit else null;
 }
 
 /// The polygon being placed on page `page_index`, drawn at (rx, ry), its next side to
@@ -1317,7 +1336,14 @@ pub fn click(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) bool {
         return true;
     }
     if (self.tool == .shape and self.shape_kind == .polygon) {
+        // A click on the shape just drawn is for it, not a corner
+        if (self.polygon == null and self.drawnShapeAt(x, y) != null) return true;
         self.placeCorner(n_press, x, y);
+        return true;
+    }
+    if (self.tool == .shape) {
+        // A click elsewhere is done with the shape just drawn
+        if (self.drawnShapeAt(x, y) == null) self.select(null);
         return true;
     }
     if (self.tool == .note or self.tool == .caret) {
@@ -1413,6 +1439,10 @@ pub fn dragBegin(self: *AnnotEditor, x: f64, y: f64, hit: ?Layout.HitResult) boo
         Canvas.queueDraw(w.canvas);
         return true;
     }
+    if (self.tool == .shape) if (self.drawnShapeAt(x, y)) |sel| {
+        self.beginTransform(sel, .move, false, x, y);
+        return true;
+    };
     // A polygon is placed by clicking
     if (self.tool == .shape and self.shape_kind == .polygon) return true;
     if (self.tool == .shape) {

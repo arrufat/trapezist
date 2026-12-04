@@ -1149,7 +1149,8 @@ pub fn updateCanvasCursor(self: *Window) void {
         .freetext => if (self.hover == .clickable) "pointer" else "text",
         .edit_text => if (self.hover == .text) "text" else null,
         .highlight => "text",
-        .ink, .image, .note, .shape => "crosshair",
+        .ink, .image, .note => "crosshair",
+        .shape => if (self.hover == .movable) "all-resize" else "crosshair",
         .caret => "text",
         // Text is marked as it is selected, anything else with a box
         .redact => if (self.hover == .text) "text" else "crosshair",
@@ -2060,6 +2061,8 @@ fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*a
         // Text added earlier, and the document's own lines
         .edit_text => if (self.annots.freeTextAtViewport(x, y) != null or self.textAtViewport(x, y)) .text else .none,
         .redact => if (self.textAtViewport(x, y)) .text else .none,
+        // The shape just drawn moves
+        .shape => if (self.annots.selected != null and self.annots.annotAtViewport(x, y, false) != null) .movable else .none,
         else => .none,
     };
     if (hover != self.hover) {
