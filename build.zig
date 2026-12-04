@@ -1,6 +1,8 @@
 const std = @import("std");
 const Translator = @import("translate_c").Translator;
 
+const trapezist_version = std.SemanticVersion.parse(@import("build.zig.zon").version) catch unreachable;
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -51,6 +53,9 @@ pub fn build(b: *std.Build) void {
         },
     });
     root_mod.addIncludePath(b.path("src/c"));
+    const build_options = b.addOptions();
+    build_options.addOption([]const u8, "version", b.fmt("{f}", .{resolveVersion(b)}));
+    root_mod.addOptions("build_options", build_options);
     root_mod.addCSourceFile(.{
         .file = b.path("src/c/mupdf_shim.c"),
         .flags = c_flags,
@@ -144,4 +149,55 @@ pub fn build(b: *std.Build) void {
         .root_module = mupdf_mod,
     });
     test_step.dependOn(&b.addRunArtifact(mupdf_tests).step);
+}
+
+/// The version in build.zig.zon on its tag, or that version with `-dev.N+HASH` past it:
+/// N commits since the last release tag (ending in .0), at commit HASH. When git can't
+/// tell, the version in build.zig.zon as it is.
+fn resolveVersion(b: *std.Build) std.SemanticVersion {
+    const version_string = b.option([]const u8, "version-string", "Override the version of this build");
+    if (version_string) |semver_string| {
+        return std.SemanticVersion.parse(semver_string) catch |err| {
+            std.debug.panic("Expected -Dversion-string={s} to be a semantic version: {}", .{ semver_string, err });
+        };
+    }
+
+    if (trapezist_version.pre == null and trapezist_version.build == null) return trapezist_version;
+
+    // On an exact tag, the version as it is
+    if (runGit(b, &.{ "describe", "--tags", "--exact-match" }) != null) return trapezist_version;
+
+    const commit_hash = runGit(b, &.{ "rev-parse", "--short", "HEAD" }) orelse return trapezist_version;
+    // Commits since the last release tag, or all of them before the first
+    const revspec = if (runGit(b, &.{ "describe", "--tags", "--match=*.0", "--abbrev=0" })) |base_tag|
+        b.fmt("{s}..HEAD", .{base_tag})
+    else
+        "HEAD";
+    const commit_count = runGit(b, &.{ "rev-list", "--count", revspec }) orelse return trapezist_version;
+
+    return .{
+        .major = trapezist_version.major,
+        .minor = trapezist_version.minor,
+        .patch = trapezist_version.patch,
+        .pre = b.fmt("dev.{s}", .{commit_count}),
+        .build = commit_hash,
+    };
+}
+
+/// Run a subprocess at configure time and return its trimmed stdout, or null on any
+/// failure (spawn error, non-zero exit, empty output)
+fn runCapture(b: *std.Build, argv: []const []const u8) ?[]const u8 {
+    var code: u8 = undefined;
+    const out = b.runAllowFail(argv, &code, .ignore) catch return null;
+    const trimmed = std.mem.trim(u8, out, " \r\n");
+    return if (trimmed.len == 0) null else trimmed;
+}
+
+/// Run a git command in the repo root and return its trimmed stdout, or null on failure
+/// (git missing, non-zero exit: not on a tag, not a repo)
+fn runGit(b: *std.Build, args: []const []const u8) ?[]const u8 {
+    const dir = b.root.root_dir.path orelse ".";
+    const full_args = std.mem.concat(b.allocator, []const u8, &.{ &.{ "git", "-C", dir }, args }) catch return null;
+    defer b.allocator.free(full_args);
+    return runCapture(b, full_args);
 }

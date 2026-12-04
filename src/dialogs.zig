@@ -167,7 +167,7 @@ pub fn confirmRedaction(
     present(alert, parent);
 }
 
-const app_version = "0.1.0";
+const app_version = @import("build_options").version;
 
 pub fn showAbout(parent: *c.GtkWidget) void {
     const about = ui.cast(*c.AdwAboutDialog, c.adw_about_dialog_new());
