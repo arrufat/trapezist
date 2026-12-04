@@ -1051,7 +1051,7 @@ pub fn pagesChanged(self: *Window) void {
     };
     if (self.renderer) |r| r.invalidateContent();
     // The pages' renders go with them, shown until rendered again
-    self.cache.remapPages(doc.page_map);
+    self.cache.remapPages(doc.render_map);
     self.annots.reset(true);
     self.context_annot = null;
     self.images.clear();

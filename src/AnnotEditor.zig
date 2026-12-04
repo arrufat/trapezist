@@ -269,10 +269,7 @@ fn afterHistoryChange(self: *AnnotEditor, doc: *Document, changed: Document.Chan
     switch (changed) {
         .page => |p| w.invalidateAndRerenderPage(p),
         .any => w.invalidateAndRerenderAll(),
-        .pages => {
-            w.pagesChanged();
-            w.page_grid.historyChanged();
-        },
+        .pages => w.pagesChanged(),
     }
     w.session.setDirty(doc.hasUnsavedChanges());
     self.syncBar();

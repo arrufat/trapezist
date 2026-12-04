@@ -246,11 +246,12 @@ pub fn close(self: *PageGrid) void {
 }
 
 /// After the document's pages changed, or when the grid opens: lay them out again, and
-/// keep the selection within them. Their renders are left to the caller.
+/// keep the same pages selected. Their renders are left to the caller.
 pub fn pagesChanged(self: *PageGrid) void {
     if (!self.shown) return;
     const d = self.doc() orelse return;
-    self.cache.remapPages(d.page_map);
+    self.cache.remapPages(d.render_map);
+    self.followPages(d.page_map, d.pageCount());
     self.layout.setPages(d.page_sizes) catch {};
     const vp = Canvas.getViewport(self.canvas);
     if (vp.w > 0) self.layout.setViewportWidth(@floatFromInt(vp.w));
@@ -273,11 +274,25 @@ fn relayout(self: *PageGrid) void {
     self.scheduleVisible();
 }
 
-/// After undo or redo changed the pages: the selection, kept by position, may no longer
-/// be the pages it was, so only the focused page stays selected
-pub fn historyChanged(self: *PageGrid) void {
-    if (!self.shown or self.pageCount() == 0) return;
-    self.selectOnly(self.focus);
+/// Select, focus and mark the same pages, wherever `map` sent them among `count`; by
+/// position with no map
+fn followPages(self: *PageGrid, map: ?[]const ?usize, count: usize) void {
+    const m = map orelse return;
+    if (m.len != self.selected.bit_length) return;
+    var moved = std.DynamicBitSetUnmanaged.initEmpty(self.allocator, count) catch return;
+    var it = self.selected.iterator(.{});
+    while (it.next()) |p| if (m[p]) |to| moved.set(to);
+    self.selected.deinit(self.allocator);
+    self.selected = moved;
+    if (self.focus < m.len) if (m[self.focus]) |to| {
+        self.focus = to;
+    };
+    if (self.anchor < m.len) if (m[self.anchor]) |to| {
+        self.anchor = to;
+    };
+    if (self.current < m.len) if (m[self.current]) |to| {
+        self.current = to;
+    };
 }
 
 /// After page `page_index` was changed (an annotation), or with null, any page

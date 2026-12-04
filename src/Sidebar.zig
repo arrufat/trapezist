@@ -370,7 +370,7 @@ pub fn loadDocument(self: *Sidebar, doc: *Document, renderer: *Renderer, surface
 /// shown. Their renders are left to the caller.
 pub fn pagesChanged(self: *Sidebar) void {
     const doc = self.doc orelse return;
-    self.thumb_cache.remapPages(doc.page_map);
+    self.thumb_cache.remapPages(doc.render_map);
     self.thumb_layout.setPages(doc.page_sizes) catch {};
     Canvas.setVirtualSize(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
     self.outline_stale = true;
