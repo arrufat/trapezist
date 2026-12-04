@@ -124,6 +124,8 @@ completed_scratch: std.ArrayList(CompletedRender) = .empty,
 surface_scale: f64 = 1.0,
 chrome_visible: bool = true,
 dark_mode: bool = false,
+/// Every link is outlined, to see where a click goes somewhere
+show_links: bool = false,
 /// Not continuous: a page of the row shown, whose slot scrolling stays within
 shown_row: usize = 0,
 /// Touchpad scrolling pushed past the shown row's edge, towards flipping a row
@@ -1251,6 +1253,11 @@ fn executeAction(self: *Window, action: keymap.Action) void {
             menus.setToggle(self.window, "dark-mode", self.dark_mode, true);
             self.restartRenders();
         },
+        .toggle_link_highlights => {
+            self.show_links = !self.show_links;
+            menus.setToggle(self.window, "highlight-links", self.show_links, true);
+            Canvas.queueDraw(self.canvas);
+        },
         .toggle_dual_page => self.changePageLayout("dual", "Dual-page view", "Single-page view"),
         .toggle_continuous => self.changePageLayout("continuous", "Continuous scrolling", "One page at a time"),
         .toggle_odd_left => self.changePageLayout("odd_left", "Odd pages on the left", "Odd pages on the right"),
@@ -1393,6 +1400,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
 
         // Form fields that can be filled in, so they stand out from the page around them
         if (self.doc) |doc| if (doc.isPdf()) self.drawFillableFields(snapshot, doc, p, rx, ry);
+        if (self.show_links) if (self.doc) |doc| self.drawLinks(snapshot, doc, p, rx, ry);
 
         while (match_cursor < matches.len and matches[match_cursor].page_index == p) : (match_cursor += 1) {
             const hr = self.layout.pageRectToScreen(p, rx, ry, matches[match_cursor].rect, 2.0);
@@ -1433,6 +1441,17 @@ fn drawFillableFields(self: *Window, snapshot: draw.Snapshot, doc: *Document, pa
             else => continue,
         }
         const r = self.layout.pageRectToScreen(page, rx, ry, a.rect, 0.0);
+        draw.rect(snapshot, r.x, r.y, r.w, r.h, fill);
+        draw.border(snapshot, r.x, r.y, r.w, r.h, 1.0, edge);
+    }
+}
+
+/// Outline the links of page `page` (drawn at rx, ry)
+fn drawLinks(self: *Window, snapshot: draw.Snapshot, doc: *Document, page: usize, rx: f32, ry: f32) void {
+    const fill = [4]f32{ 0.15, 0.64, 0.41, 0.12 };
+    const edge = [4]f32{ 0.15, 0.64, 0.41, 0.7 };
+    for (doc.getPageLinks(page)) |lnk| {
+        const r = self.layout.pageRectToScreen(page, rx, ry, lnk.rect, 0.0);
         draw.rect(snapshot, r.x, r.y, r.w, r.h, fill);
         draw.border(snapshot, r.x, r.y, r.w, r.h, 1.0, edge);
     }

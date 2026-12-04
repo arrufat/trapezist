@@ -72,6 +72,7 @@ const win_actions = [_]WinAction{
     .{ .name = "odd-left", .action = .toggle_odd_left, .toggle = true },
     .{ .name = "rtl", .action = .toggle_rtl, .toggle = true },
     .{ .name = "dark-mode", .action = .toggle_dark_mode, .toggle = true },
+    .{ .name = "highlight-links", .action = .toggle_link_highlights, .toggle = true },
     .{ .name = "organize-pages", .action = .organize_pages, .toggle = true },
     .{ .name = "add-bookmark", .action = .add_bookmark },
     .{ .name = "add-bookmark-here", .action = .add_bookmark_here },
@@ -216,6 +217,7 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     });
     appendSection(root, &.{
         .{ "Dark _Reading Mode", "win.dark-mode" },
+        .{ "Highlight _Links", "win.highlight-links" },
         .{ "Rotate _Clockwise", "win.rotate-cw" },
         .{ "Rotate Counter-Clockwise", "win.rotate-ccw" },
     });

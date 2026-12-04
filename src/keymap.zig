@@ -36,6 +36,7 @@ pub const Key = struct {
 
     pub const D: u32 = 0x0044;
     pub const G: u32 = 0x0047;
+    pub const L: u32 = 0x004c;
     pub const N: u32 = 0x004e;
     pub const O: u32 = 0x004f;
     pub const R: u32 = 0x0052;
@@ -144,6 +145,7 @@ pub const Action = enum {
     toggle_chrome,
     toggle_sidebar,
     toggle_dark_mode,
+    toggle_link_highlights,
     toggle_dual_page,
     toggle_continuous,
     // Menu-only page layout toggles
@@ -270,6 +272,7 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
         Key.F11 => .toggle_fullscreen,
         Key.Tab => .toggle_sidebar,
         Key.i => .toggle_dark_mode,
+        Key.L => .toggle_link_highlights,
         Key.e => .toggle_annotate,
         Key.D => .toggle_dual_page,
         Key.c => .toggle_continuous,
@@ -333,6 +336,7 @@ pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
         .{ .title = "Continuous", .accel = "c", .action = .toggle_continuous },
         .{ .title = "Dual", .accel = "<Control>d <Shift>d", .action = .toggle_dual_page },
         .{ .title = "Dark Reading Mode", .accel = "i", .action = .toggle_dark_mode },
+        .{ .title = "Highlight Links", .accel = "<Shift>l", .action = .toggle_link_highlights },
         .{ .title = "Rotate Clockwise", .accel = "r", .action = .rotate_cw },
         .{ .title = "Rotate Counter-Clockwise", .accel = "<Shift>r", .action = .rotate_ccw },
         .{ .title = "Sidebar", .accel = "<Control>b Tab" },
