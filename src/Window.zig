@@ -170,6 +170,8 @@ flip_blocked: bool = false,
 /// What the pointer is over, for the cursor
 hover: Hover = .none,
 last_reported_page: usize = std.math.maxInt(usize),
+/// The outline entry being read, named under the title
+chapter: ?usize = null,
 
 // Gesture & pointer tracking
 pointer_x: f64 = 0.0,
@@ -449,6 +451,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?Layout.ScrollPos) 
         return;
     };
 
+    self.chapter = null;
     self.updateWindowTitle();
 
     self.has_page_labels = new_doc.hasPageLabels();
@@ -471,6 +474,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?Layout.ScrollPos) 
     self.last_reported_page = std.math.maxInt(usize);
     self.sidebar.loadDocument(new_doc, self.renderer.?, self.surface_scale);
     self.updatePageIndicator(if (keep) |pos| pos.y else 0.0);
+    self.updateChapter(if (keep) |pos| pos.y else 0.0);
     self.updateZoomLabel();
     self.scheduleVisibleRenders();
     Canvas.queueDraw(self.canvas);
@@ -492,6 +496,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     self.annots.reset(update_ui);
     if (update_ui) {
         self.has_page_labels = false;
+        self.chapter = null;
         c.adw_window_title_set_subtitle(self.window_title, "");
         self.annot_bar.setDirty(false);
         self.annot_bar.setUndoRedo(false, false);
@@ -547,7 +552,8 @@ pub fn showErrorToast(self: *Window, err_buf: *const [256]u8, fallback: []const 
 
 /// Title the window with the PDF's own title, as Papers does, and the file name below
 /// it; or with the file name when the PDF has no title. A dot before it marks unsaved
-/// changes, as in Papers.
+/// changes, as in Papers. The chapter being read, when the outline tells, takes the
+/// file name's place.
 pub fn updateWindowTitle(self: *Window) void {
     const path = self.session.path orelse return;
     const basename = std.Io.Dir.path.basename(path);
@@ -559,7 +565,14 @@ pub fn updateWindowTitle(self: *Window) void {
     c.adw_window_title_set_title(self.window_title, title_z.ptr);
     c.gtk_window_set_title(cast(*c.GtkWindow, self.window), title_z.ptr);
     var sub_buf: [256]u8 = undefined;
-    const sub_z = if (doc_title != null) std.mem.printSentinel(&sub_buf, "{s}", .{basename}, 0) catch "" else "";
+    const outline = if (self.doc) |d| d.getOutline() else &.{};
+    const chapter: ?[:0]const u8 = if (self.chapter) |i| if (i < outline.len) outline[i].title else null else null;
+    const sub_z = if (chapter) |ch|
+        ch
+    else if (doc_title != null)
+        std.mem.printSentinel(&sub_buf, "{s}", .{basename}, 0) catch ""
+    else
+        "";
     c.adw_window_title_set_subtitle(self.window_title, sub_z.ptr);
 }
 
@@ -623,6 +636,30 @@ fn onZoomLabelIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, self.zoom_button), tip_z.ptr);
     c.gtk_button_set_icon_name(self.zoom_button, icon);
     return c.G_SOURCE_REMOVE;
+}
+
+/// Follow the outline: the chapter is the last entry whose heading has reached the top
+/// third of the view
+fn updateChapter(self: *Window, scroll_y: f64) void {
+    const doc = self.doc orelse return;
+    if (self.layout.pageCount() == 0) return;
+    const reading_y = scroll_y + self.layout.viewport_height / 3.0;
+    var found: ?usize = null;
+    var found_y: f64 = -1.0;
+    // Outlines are mostly in reading order, but not always: take the lowest heading
+    // above the line, and of those on the same line the later, deeper one
+    for (doc.getOutline(), 0..) |item, i| {
+        const page = item.page orelse continue;
+        if (page >= self.layout.pageCount()) continue;
+        const y = self.layout.pagePointScrollY(page, item.y_pt);
+        if (y <= reading_y and y >= found_y) {
+            found = i;
+            found_y = y;
+        }
+    }
+    if (found == self.chapter) return;
+    self.chapter = found;
+    self.updateWindowTitle();
 }
 
 fn updatePageIndicator(self: *Window, scroll_y: f64) void {
@@ -1353,6 +1390,7 @@ fn onCanvasResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
 fn onCanvasScroll(userdata: ?*anyopaque, _: f64, scroll_y: f64) void {
     const self: *Window = cast(*Window, userdata orelse return);
     self.updatePageIndicator(scroll_y);
+    self.updateChapter(scroll_y);
     self.scheduleVisibleRenders();
 }
 
