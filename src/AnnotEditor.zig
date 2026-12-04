@@ -239,11 +239,11 @@ pub fn undo(self: *AnnotEditor) void {
     const doc = w.doc orelse return;
     if (!doc.canUndo()) return;
     var err_buf: [256]u8 = @splat(0);
-    const page = doc.undo(&err_buf) catch {
+    const changed = doc.undo(&err_buf) catch {
         w.showErrorToast(&err_buf, "Nothing to undo");
         return;
     };
-    self.afterHistoryChange(doc, page);
+    self.afterHistoryChange(doc, changed);
 }
 
 pub fn redo(self: *AnnotEditor) void {
@@ -253,18 +253,22 @@ pub fn redo(self: *AnnotEditor) void {
     const doc = w.doc orelse return;
     if (!doc.canRedo()) return;
     var err_buf: [256]u8 = @splat(0);
-    const page = doc.redo(&err_buf) catch {
+    const changed = doc.redo(&err_buf) catch {
         w.showErrorToast(&err_buf, "Nothing to redo");
         return;
     };
-    self.afterHistoryChange(doc, page);
+    self.afterHistoryChange(doc, changed);
 }
 
-/// After undo or redo changed `page`, or perhaps any page if null
-fn afterHistoryChange(self: *AnnotEditor, doc: *Document, page: ?usize) void {
+/// After undo or redo made `changed`
+fn afterHistoryChange(self: *AnnotEditor, doc: *Document, changed: Document.Changed) void {
     const w = self.window();
     self.dropTransform();
-    if (page) |p| w.invalidateAndRerenderPage(p) else w.invalidateAndRerenderAll();
+    switch (changed) {
+        .page => |p| w.invalidateAndRerenderPage(p),
+        .any => w.invalidateAndRerenderAll(),
+        .pages => w.pagesChanged(),
+    }
     w.session.setDirty(doc.hasUnsavedChanges());
     self.syncBar();
 }

@@ -21,7 +21,7 @@ const action_names = [_][*:0]const u8{
 };
 
 /// Actions that show a check mark: their state is set with `setToggle`
-const toggle_names = [_][*:0]const u8{ "continuous", "dual-page", "odd-left", "rtl", "dark-mode" };
+const toggle_names = [_][*:0]const u8{ "continuous", "dual-page", "odd-left", "rtl", "dark-mode", "organize-pages" };
 
 /// Show `on` in the check mark of toggle action `name`, and enable it or not
 pub fn setToggle(window: *c.AdwApplicationWindow, name: [*:0]const u8, on: bool, enabled: bool) void {
@@ -37,6 +37,7 @@ const accels = [_]struct { []const u8, [*:0]const u8 }{
     .{ "win.open", "<Control>o" },
     .{ "win.save", "<Control>s" },
     .{ "win.save-as", "<Control><Shift>s" },
+    .{ "win.organize-pages", "<Control><Shift>o" },
     .{ "win.print", "<Control>p" },
     .{ "win.search", "<Control>f" },
     .{ "win.copy", "<Control>c" },
@@ -130,6 +131,9 @@ pub fn documentMenuButton() *c.GtkWidget {
         .{ "_Save", "win.save" },
         .{ "Save _As…", "win.save-as" },
         .{ "_Print…", "win.print" },
+    });
+    appendSection(root, &.{
+        .{ "Or_ganize Pages", "win.organize-pages" },
     });
     appendSection(root, &.{
         .{ "Zoom _In", "win.zoom-in" },

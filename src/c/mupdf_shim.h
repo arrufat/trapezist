@@ -463,6 +463,22 @@ int tpz_doc_set_text_widget_value(
 
 /* Position in the undo history (0 = as opened) and the number of steps in it */
 void tpz_doc_undo_state(TpzContext *ctx, TpzDoc *doc, int *out_current, int *out_steps);
+/* ---- Pages (PDF only). Each change below but extracting is one undo step. ---- */
+
+/* Count the pages again, after a change to them or an undo or redo; returns the count */
+int tpz_doc_recount_pages(TpzContext *ctx, TpzDoc *doc);
+/* Make the document's pages those at `order` (indices into the current ones), in that
+ * order: leaving a page out deletes it */
+int tpz_doc_rearrange_pages(TpzContext *ctx, TpzDoc *doc, const int *order, int count, char *err_buf, size_t err_len);
+/* Turn each of `pages` by `degrees`, a multiple of 90, clockwise */
+int tpz_doc_rotate_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, int degrees, char *err_buf, size_t err_len);
+/* Insert a blank page of width_pt x height_pt before page `at` (the page count: at the end) */
+int tpz_doc_insert_blank_page(TpzContext *ctx, TpzDoc *doc, int at, float width_pt, float height_pt, char *err_buf, size_t err_len);
+/* Insert every page of the PDF at `path` before page `at`; their number into `out_count` */
+int tpz_doc_insert_file(TpzContext *ctx, TpzDoc *doc, int at, const char *path, int *out_count, char *err_buf, size_t err_len);
+/* Write a new PDF at `dest_path` holding copies of `pages`, in that order */
+int tpz_doc_extract_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, const char *dest_path, char *err_buf, size_t err_len);
+
 int tpz_doc_undo(TpzContext *ctx, TpzDoc *doc, char *err_buf, size_t err_len);
 int tpz_doc_redo(TpzContext *ctx, TpzDoc *doc, char *err_buf, size_t err_len);
 

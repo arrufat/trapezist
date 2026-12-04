@@ -360,6 +360,28 @@ pub fn loadDocument(self: *Sidebar, doc: *Document, renderer: *Renderer, surface
     Canvas.queueDraw(self.thumb_canvas);
 }
 
+/// After the document's pages changed (their number, order, sizes or rotation): lay the
+/// thumbnails out again and redraw them, and list the outline and annotations again,
+/// keeping the tab shown
+pub fn pagesChanged(self: *Sidebar) void {
+    const doc = self.doc orelse return;
+    self.thumb_cache.clear();
+    self.thumb_layout.setPages(doc.page_sizes) catch {};
+    Canvas.setVirtualSize(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
+
+    const outline = doc.getOutline();
+    if (outline.len > 0) {
+        self.populateOutline(outline);
+        c.gtk_stack_set_visible_child_name(self.outline_stack, "list");
+    } else {
+        c.gtk_list_box_remove_all(self.outline_list);
+        self.outline_targets.clearRetainingCapacity();
+        c.gtk_stack_set_visible_child_name(self.outline_stack, "empty");
+    }
+    self.refreshAnnotations();
+    self.refreshThumbsIfVisible();
+}
+
 fn refreshThumbsIfVisible(self: *Sidebar) void {
     if (!self.visible) return;
     self.scheduleVisibleThumbnails();

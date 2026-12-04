@@ -540,6 +540,17 @@ const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
         .{ .title = "Delete Selected Annotation", .accel = "Delete BackSpace" },
         .{ .title = "Finish Typing or Drawing", .accel = "Escape <Control>Return" },
     } },
+    .{ "Organize Pages", &.{
+        .{ .title = "Organize Pages", .accel = "<Control><Shift>o" },
+        .{ .title = "Select Pages", .accel = "Up Down Left Right Home End", .subtitle = "Shift: extend the selection; click with Ctrl or Shift: add to it" },
+        .{ .title = "Select All Pages", .accel = "<Control>a" },
+        .{ .title = "Move Pages", .accel = "", .subtitle = "Drag them between others; drop PDFs there to insert them" },
+        .{ .title = "Rotate Selected Pages", .accel = "r <Shift>r" },
+        .{ .title = "Delete Selected Pages", .accel = "Delete BackSpace" },
+        .{ .title = "Thumbnail Size", .accel = "<Control>plus <Control>minus <Control>0" },
+        .{ .title = "Open Page", .accel = "Return", .subtitle = "Or double-click it" },
+        .{ .title = "Back to the Document", .accel = "Escape" },
+    } },
 };
 
 pub fn showShortcuts(parent: *c.GtkWidget) void {

@@ -35,6 +35,7 @@ const BookFontButton = @import("BookFontButton.zig");
 const menus = @import("menus.zig");
 const print = @import("print.zig");
 const AnnotBar = @import("AnnotBar.zig");
+const PageGrid = @import("PageGrid.zig");
 const AnnotBarEvent = AnnotBar.Event;
 const cast = ui.cast;
 const connect = ui.connect;
@@ -85,6 +86,7 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "copy-image", .copy_image },
     .{ "save-image", .save_image },
     .{ "history-forward", .history_forward },
+    .{ "organize-pages", .organize_pages },
 });
 
 const Window = @This();
@@ -140,6 +142,9 @@ annot_bar: *AnnotBar,
 /// Text size and typeface, for books, where PDFs have the annotation bar
 book_font_btn: *c.GtkWidget,
 sidebar: *Sidebar,
+/// Organize Pages, shown in place of the page view
+page_grid: *PageGrid,
+organizing: bool = false,
 
 doc: ?*Document = null,
 renderer: ?*Renderer = null,
@@ -311,6 +316,9 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const overlay_motion: *c.GtkEventController = c.gtk_event_controller_motion_new().?;
     c.gtk_widget_add_controller(cast(*c.GtkWidget, viewer_overlay), overlay_motion);
     _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, viewer_overlay), "viewer");
+    const page_grid = try PageGrid.create(allocator, self);
+    errdefer page_grid.deinit();
+    _ = c.gtk_stack_add_named(stack, page_grid.root, "organize");
 
     c.gtk_stack_set_visible_child_name(stack, "empty");
 
@@ -341,6 +349,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .annot_bar = annot_bar,
         .book_font_btn = book_font_btn,
         .sidebar = sidebar,
+        .page_grid = page_grid,
         .layout = DocumentLayout.init(allocator),
         .cache = ui.TextureCache.init(allocator, DEFAULT_CACHE_BYTES),
         .history = JumpHistory.init(allocator),
@@ -481,6 +490,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?Layout.ScrollPos) 
     if (!pdf) c.gtk_toggle_button_set_active(self.annot_toggle_btn, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_toggle_btn), @intFromBool(pdf));
     c.gtk_widget_set_visible(self.book_font_btn, @intFromBool(new_doc.isReflowable()));
+    menus.setToggle(self.window, "organize-pages", false, pdf);
     var total_buf: [32]u8 = undefined;
     const total_z = std.mem.printSentinel(&total_buf, "/ {d}", .{new_doc.pageCount()}, 0) catch "/ ?";
     c.gtk_label_set_text(self.page_total_label, total_z.ptr);
@@ -511,6 +521,10 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?Layout.ScrollPos) 
 pub fn closeDocument(self: *Window, update_ui: bool) void {
     // The Properties dialog edits this document: it goes first
     if (self.properties_dialog) |dialog| c.gtk_window_close(dialog);
+    if (self.organizing) {
+        if (update_ui) self.leaveOrganize(null) else self.page_grid.close();
+        self.organizing = false;
+    }
     self.session.forget();
     if (self.context_link_uri) |uri| {
         self.allocator.free(uri);
@@ -913,6 +927,7 @@ fn clearSearch(self: *Window, update_ui: bool) void {
 fn scheduleAllRenders(self: *Window) void {
     self.scheduleVisibleRenders();
     self.sidebar.scheduleVisibleThumbnails();
+    self.page_grid.scheduleVisible();
     Canvas.queueDraw(self.canvas);
 }
 
@@ -1016,7 +1031,72 @@ pub fn invalidateAndRerenderPages(self: *Window, pages: []const usize) void {
     for (pages) |p| {
         self.sidebar.invalidateThumbPage(p);
         self.sidebar.refreshPageAnnotations(p);
+        self.page_grid.invalidate(p);
     }
+}
+
+/// After the document's pages changed (their number, order, sizes or rotation), and
+/// `doc` with them: lay them out again, staying on the same page number as far as it
+/// still exists, and drop everything kept by page (renders, search, selection, jumps)
+pub fn pagesChanged(self: *Window) void {
+    const doc = self.doc orelse return;
+    const keep_page = self.currentPage();
+    self.layout.setPages(doc.page_sizes) catch {
+        self.showToast("Out of memory laying out the pages");
+        return;
+    };
+    if (self.renderer) |r| r.invalidateContent();
+    self.cache.clear();
+    self.annots.reset(true);
+    self.context_annot = null;
+    self.images.clear();
+    self.selection.clear(self.allocator);
+    self.clearSearch(true);
+    self.history.clear();
+    self.chapter = null;
+
+    self.has_page_labels = doc.hasPageLabels();
+    var total_buf: [32]u8 = undefined;
+    const total_z = std.mem.printSentinel(&total_buf, "/ {d}", .{doc.pageCount()}, 0) catch "/ ?";
+    c.gtk_label_set_text(self.page_total_label, total_z.ptr);
+
+    self.sidebar.pagesChanged();
+    self.page_grid.pagesChanged();
+    self.last_reported_page = std.math.maxInt(usize);
+    const page = @min(keep_page, doc.pageCount() -| 1);
+    self.shown_row = page;
+    self.relayout(self.scrollPos().x, self.layout.pageTopScrollY(page));
+    self.updatePageIndicator(self.scrollPos().y);
+    self.updateChapter(self.scrollPos().y);
+    self.annots.updateUndoRedoState();
+    self.updateWindowTitle();
+}
+
+/// Show Organize Pages in place of the page view, on the current page
+fn enterOrganize(self: *Window) void {
+    const doc = self.doc orelse return;
+    if (!doc.isPdf()) return;
+    self.annots.finishPending();
+    if (c.gtk_toggle_button_get_active(self.annot_toggle_btn) != 0) c.gtk_toggle_button_set_active(self.annot_toggle_btn, 0);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_toggle_btn), 0);
+    if (self.in_search) self.leaveSearch(false);
+    self.organizing = true;
+    menus.setToggle(self.window, "organize-pages", true, true);
+    c.gtk_stack_set_visible_child_name(self.stack, "organize");
+    self.page_grid.open(self.currentPage());
+}
+
+/// Back to the page view, at `page`, or where it was with null
+pub fn leaveOrganize(self: *Window, page: ?usize) void {
+    if (!self.organizing) return;
+    self.organizing = false;
+    self.page_grid.close();
+    menus.setToggle(self.window, "organize-pages", false, if (self.doc) |d| d.isPdf() else false);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_toggle_btn), @intFromBool(self.doc != null));
+    if (self.doc == null) return;
+    c.gtk_stack_set_visible_child_name(self.stack, "viewer");
+    if (page) |p| self.jumpToPage(p);
+    _ = c.gtk_widget_grab_focus(self.canvas);
 }
 
 /// After a change that may touch any page, as undoing an edit MuPDF can't place
@@ -1026,6 +1106,7 @@ pub fn invalidateAndRerenderAll(self: *Window) void {
     self.restartRenders();
     self.sidebar.invalidateAllThumbs();
     self.sidebar.refreshAnnotations();
+    self.page_grid.invalidate(null);
 }
 
 pub fn updateCanvasCursor(self: *Window) void {
@@ -1176,8 +1257,22 @@ fn executeAction(self: *Window, action: keymap.Action) void {
     const vw = self.layout.viewport_width;
     const vh = self.layout.viewport_height;
 
+    // Organizing pages, the page view's own actions are the grid's or none
+    if (self.organizing) switch (action) {
+        .zoom_in => return self.page_grid.zoom(ZOOM_STEP_FACTOR),
+        .zoom_out => return self.page_grid.zoom(1.0 / ZOOM_STEP_FACTOR),
+        .zoom_reset, .zoom_fit_width, .zoom_fit_page => return self.page_grid.zoom(null),
+        .rotate_cw => return self.page_grid.rotateSelection(90),
+        .rotate_ccw => return self.page_grid.rotateSelection(-90),
+        .open_file, .organize_pages, .save_file, .save_file_as, .print_document, .undo, .redo => {},
+        .toggle_fullscreen, .toggle_chrome, .toggle_sidebar, .toggle_dark_mode, .focus_page_entry => {},
+        .quit, .show_shortcuts, .show_properties, .show_preferences, .open_main_menu, .about => {},
+        else => return,
+    };
+
     switch (action) {
         .none => {},
+        .organize_pages => if (self.organizing) self.leaveOrganize(null) else self.enterOrganize(),
         .scroll_down => self.scrollVertically(SCROLL_STEP_PX),
         .scroll_up => self.scrollVertically(-SCROLL_STEP_PX),
         .scroll_left => Canvas.scrollBy(self.canvas, -SCROLL_STEP_PX, 0.0),
@@ -1553,6 +1648,7 @@ fn onRenderCompletedIdle(userdata: ?*anyopaque) callconv(.c) void {
         const k = item.key;
         if (tex) |t| switch (k.target) {
             .thumb => self.sidebar.acceptRender(k.cache_key, t, item.pixmap.len),
+            .grid => self.page_grid.acceptRender(k.cache_key, t, item.pixmap.len),
             .view => {
                 const page = k.cache_key.page_index;
                 if (page >= visible.start and page < visible.end) redraw = true;
@@ -1723,6 +1819,13 @@ fn onSearchStop(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
 fn onPageEntryActivate(entry: *c.GtkEntry, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     const txt = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, entry))), " \t");
+    if (self.organizing) {
+        const page = (if (self.has_page_labels) if (self.doc) |d| d.findPageLabel(txt) else null else null) orelse
+            if (std.fmt.parseInt(usize, txt, 10)) |n| n -| 1 else |_| null;
+        if (page) |p| self.page_grid.showPage(p);
+        _ = c.gtk_widget_grab_focus(self.page_grid.canvas);
+        return;
+    }
     // A printed label first, as in Papers: "1" is the page labelled 1, after the front matter
     if (self.has_page_labels) {
         if (self.doc) |d| if (d.findPageLabel(txt)) |page| {
@@ -1779,9 +1882,17 @@ fn onKeyPressed(
                 return 1;
             }
             if ((state & keymap.Mod.CONTROL) == 0) return 0;
-        } else if (focused != self.canvas or c.gtk_widget_is_ancestor(focused, self.annot_bar.widget()) != 0) {
+        } else if ((focused != self.canvas and focused != self.page_grid.canvas) or c.gtk_widget_is_ancestor(focused, self.annot_bar.widget()) != 0) {
             if ((state & keymap.Mod.CONTROL) == 0) return 0;
         }
+    }
+
+    if (self.organizing) {
+        if (self.page_grid.onKey(keyval, state)) return 1;
+        const action = keymap.mapKey(keyval, state);
+        if (action == .none) return 0;
+        self.executeAction(action);
+        return 1;
     }
 
     if ((keyval == keymap.Key.Return or keyval == keymap.Key.Escape) and self.annots.ink.hasPoints()) {
@@ -2070,6 +2181,7 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.annot_bar.destroy();
     self.annots.deinit(self.allocator);
     self.sidebar.deinit();
+    self.page_grid.deinit();
     self.history.deinit();
     self.search.deinit();
     self.completed_scratch.deinit(self.allocator);

@@ -9,8 +9,9 @@ const Document = @import("Document.zig");
 const RenderedPixmap = Document.RenderedPixmap;
 const CacheKey = @import("cache.zig").CacheKey;
 
-/// Which consumer a render belongs to: the main page view or the sidebar thumbnails.
-pub const Target = enum { view, thumb };
+/// Which consumer a render belongs to: the main page view, the sidebar thumbnails, or
+/// the Organize Pages grid.
+pub const Target = enum { view, thumb, grid };
 
 /// Identity of a render; also the dedupe key for queued / in-flight jobs.
 pub const JobKey = struct {

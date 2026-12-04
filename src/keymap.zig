@@ -37,6 +37,7 @@ pub const Key = struct {
     pub const D: u32 = 0x0044;
     pub const G: u32 = 0x0047;
     pub const N: u32 = 0x004e;
+    pub const O: u32 = 0x004f;
     pub const R: u32 = 0x0052;
     pub const S: u32 = 0x0053;
     pub const Z: u32 = 0x005a;
@@ -94,6 +95,8 @@ pub const Action = enum {
     zoom_fit_width,
     zoom_fit_page,
     open_file,
+    /// Organize Pages: the pages as a grid, to reorder, rotate, delete and insert
+    organize_pages,
     save_file,
     save_file_as,
     print_document,
@@ -161,7 +164,8 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
 
     if (ctrl) {
         return switch (keyval) {
-            Key.o => .open_file,
+            Key.o => if (shift) .organize_pages else .open_file,
+            Key.O => .organize_pages,
             Key.s => if (shift) .save_file_as else .save_file,
             Key.S => .save_file_as,
             Key.z => if (shift) .redo else .undo,
@@ -247,6 +251,7 @@ test "keymap vim and desktop bindings" {
     try std.testing.expectEqual(Action.zoom_fit_width, mapKey(Key.s, 0));
     try std.testing.expectEqual(Action.zoom_fit_page, mapKey(Key.a, 0));
     try std.testing.expectEqual(Action.open_file, mapKey(Key.o, Mod.CONTROL));
+    try std.testing.expectEqual(Action.organize_pages, mapKey(Key.O, Mod.CONTROL | Mod.SHIFT));
     try std.testing.expectEqual(Action.save_file, mapKey(Key.s, Mod.CONTROL));
     try std.testing.expectEqual(Action.save_file_as, mapKey(Key.s, Mod.CONTROL | Mod.SHIFT));
     try std.testing.expectEqual(Action.save_file_as, mapKey(Key.S, Mod.CONTROL | Mod.SHIFT));
