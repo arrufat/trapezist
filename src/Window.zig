@@ -80,6 +80,8 @@ floating_hide_timer: c.guint = 0,
 annot_bar: *Annotator.Bar,
 /// The document menu, which has the text size and typeface for books
 doc_menu_btn: *c.GtkWidget,
+/// Shown while organizing pages, to leave
+organize_done: *c.GtkWidget,
 sidebar: *Sidebar,
 /// Organize Pages, shown in place of the page view
 page_grid: *PageGrid,
@@ -195,6 +197,12 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     errdefer annot_bar.destroy();
     c.gtk_widget_set_visible(cast(*c.GtkWidget, annot_bar.toggle), 0);
     c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, annot_bar.toggle));
+    // Organizing pages, a way back in Annotate's place, as Escape and Enter are
+    const organize_done = c.gtk_button_new_with_mnemonic("_Done");
+    c.gtk_widget_add_css_class(organize_done, "suggested-action");
+    c.gtk_widget_set_tooltip_text(organize_done, "Back to Reading (Escape)");
+    c.gtk_widget_set_visible(organize_done, 0);
+    c.adw_header_bar_pack_end(header_bar, organize_done);
 
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
     // The annotation tools, under the header bar while annotating
@@ -294,6 +302,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .floating = cast(*c.GtkWidget, floating),
         .annot_bar = annot_bar,
         .doc_menu_btn = doc_menu_btn,
+        .organize_done = organize_done,
         .sidebar = sidebar,
         .page_grid = page_grid,
         .layout = Layout.init(allocator),
@@ -318,6 +327,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         connect(bp, "unapply", &onNarrowUnapply, self);
     }
     connect(annot_bar.toggle, "toggled", &onAnnotToggleChanged, self);
+    connect(organize_done, "clicked", &onOrganizeDone, self);
     connect(page_entry, "activate", &onPageEntryActivate, self);
     connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
     // The split view shows its sidebar from the start, so setting it may change nothing
@@ -1049,6 +1059,7 @@ fn enterOrganize(self: *Window, page: usize) void {
     if (self.find.active) self.find.leave(false);
     menus.setToggle(self.window, "organize-pages", true, true);
     c.gtk_stack_set_visible_child_name(self.stack, "organize");
+    c.gtk_widget_set_visible(self.organize_done, 1);
     self.page_grid.open(page);
     self.annotator.updateUndoRedoState();
 }
@@ -1057,6 +1068,7 @@ fn enterOrganize(self: *Window, page: usize) void {
 pub fn leaveOrganize(self: *Window, page: ?usize) void {
     if (!self.organizing()) return;
     self.page_grid.close();
+    c.gtk_widget_set_visible(self.organize_done, 0);
     menus.setToggle(self.window, "organize-pages", false, if (self.doc) |d| d.isPdf() else false);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), @intFromBool(self.doc != null));
     if (self.doc == null) return;
@@ -1064,6 +1076,10 @@ pub fn leaveOrganize(self: *Window, page: ?usize) void {
     // The page view was not rendered while hidden
     if (page) |p| self.jumpToPage(p) else self.scheduleVisibleRenders();
     _ = c.gtk_widget_grab_focus(self.canvas);
+}
+
+fn onOrganizeDone(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Window, userdata orelse return).leaveOrganize(null);
 }
 
 /// After a change that may touch any page, as undoing an edit MuPDF can't place
