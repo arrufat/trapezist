@@ -558,6 +558,8 @@ pub fn open(
 pub const BookLayout = struct {
     /// Text size, in points; 0 keeps MuPDF's default
     em: f32 = 0,
+    /// Styled by the book's own stylesheets: off, by MuPDF's alone
+    document_css: bool = true,
     /// A stylesheet over the book's own
     css: ?[*:0]const u8 = null,
 };
@@ -620,6 +622,7 @@ pub fn openWithLayout(
         path_z.ptr,
         if (password_z) |pw| pw.ptr else null,
         book.em,
+        @intFromBool(book.document_css),
         book.css,
         &info,
         errBufPtr(err_buf),
@@ -4707,4 +4710,30 @@ test "bookmarks are written as one undo step each, keeping what else an item hol
     _ = try doc.undo();
     try std.testing.expectEqualStrings("Intro", doc.getOutline()[0].title);
     try std.testing.expectEqual(1, doc.getOutline().len);
+}
+
+test "a book is laid out without its own stylesheets when asked" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    // Its own style sets the text four times as large
+    var html: std.ArrayList(u8) = .empty;
+    defer html.deinit(allocator);
+    try html.appendSlice(allocator, "<html><head><style>p { font-size: 400%; }</style></head><body>");
+    for (0..100) |i| try html.print(allocator, "<p>Paragraph {d} of the book.</p>", .{i});
+    try html.appendSlice(allocator, "</body></html>");
+    try tmp.dir.writeFile(io, .{ .sub_path = "styled.html", .data = html.items });
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(io, &path_buf);
+    const path = try std.fmt.allocPrintSentinel(allocator, "{s}/styled.html", .{path_buf[0..dir_len]}, 0);
+    defer allocator.free(path);
+
+    var err_buf: [256]u8 = undefined;
+    const styled = try openWithLayout(allocator, io, path, null, .{ .em = 11 }, &err_buf);
+    defer styled.deinit();
+    const plain = try openWithLayout(allocator, io, path, null, .{ .em = 11, .document_css = false }, &err_buf);
+    defer plain.deinit();
+    try std.testing.expect(plain.pageCount() * 3 < styled.pageCount());
 }

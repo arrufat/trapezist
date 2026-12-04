@@ -1,4 +1,4 @@
-//! The text size and typeface of books (EPUB, MOBI, FB2…), in the document menu in place
+//! The text size, typeface and styles of books (EPUB, MOBI, FB2…), in the document menu in place
 //! of Organize Pages while one is open. The settings are the same for every window, so the controls
 //! read them each time the menu opens.
 
@@ -12,6 +12,7 @@ const family_names = [_][*:0]const u8{ "Original", "Serif", "Sans", "Mono" };
 
 const SIZE_LABEL_KEY = "tpz-size-label";
 const FAMILY_GROUP_KEY = "tpz-family-group";
+const STYLES_SWITCH_KEY = "tpz-styles-switch";
 
 /// The controls, for the document menu to show
 pub fn create() *c.GtkWidget {
@@ -53,9 +54,23 @@ pub fn create() *c.GtkWidget {
     }
     c.gtk_box_append(ui.cast(*c.GtkBox, box), ui.cast(*c.GtkWidget, group));
 
+    // Publisher Styles: the book's own margins, colors, indents and fonts
+    const styles_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 12);
+    const styles_title = c.gtk_label_new_with_mnemonic("_Publisher Styles");
+    c.gtk_widget_set_hexpand(styles_title, 1);
+    c.gtk_label_set_xalign(ui.cast(*c.GtkLabel, styles_title), 0.0);
+    c.gtk_box_append(ui.cast(*c.GtkBox, styles_box), styles_title);
+    const styles = c.gtk_switch_new();
+    c.gtk_widget_set_valign(styles, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_tooltip_text(styles, "Lay the book out with its own stylesheets");
+    c.gtk_label_set_mnemonic_widget(ui.cast(*c.GtkLabel, styles_title), styles);
+    c.gtk_box_append(ui.cast(*c.GtkBox, styles_box), styles);
+    c.gtk_box_append(ui.cast(*c.GtkBox, box), styles_box);
+
     const obj = ui.cast(*c.GObject, box);
     c.g_object_set_data(obj, SIZE_LABEL_KEY, size_label);
     c.g_object_set_data(obj, FAMILY_GROUP_KEY, group);
+    c.g_object_set_data(obj, STYLES_SWITCH_KEY, styles);
     sync(box);
 
     // Shown each time the menu opens
@@ -64,6 +79,7 @@ pub fn create() *c.GtkWidget {
     ui.connect(larger, "clicked", &onLarger, box);
     ui.connect(reset, "clicked", &onReset, box);
     ui.connect(group, "notify::active", &onFamilyChanged, null);
+    ui.connect(styles, "notify::active", &onStylesChanged, null);
     return box;
 }
 
@@ -77,6 +93,8 @@ fn sync(box: *c.GtkWidget) void {
     const group = ui.cast(*c.AdwToggleGroup, c.g_object_get_data(obj, FAMILY_GROUP_KEY).?);
     // Setting the same typeface changes nothing, so this lays nothing out again
     c.adw_toggle_group_set_active(group, @backingInt(settings.current.ebook_font_family));
+    const styles = ui.cast(*c.GtkSwitch, c.g_object_get_data(obj, STYLES_SWITCH_KEY).?);
+    c.gtk_switch_set_active(styles, @intFromBool(settings.current.ebook_publisher_styles));
 }
 
 fn onMap(box: *c.GtkWidget, _: ?*anyopaque) callconv(.c) void {
@@ -107,4 +125,8 @@ fn onReset(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 fn onFamilyChanged(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
     const family = std.enums.fromInt(settings.BookFont, c.adw_toggle_group_get_active(group)) orelse return;
     settings.setBookFont(settings.current.ebook_font_size, family);
+}
+
+fn onStylesChanged(sw: *c.GtkSwitch, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
+    settings.setPublisherStyles(c.gtk_switch_get_active(sw) != 0);
 }

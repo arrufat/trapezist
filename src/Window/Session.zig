@@ -81,6 +81,7 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
     var err_buf: [256]u8 = @splat(0);
     const book: Document.BookLayout = .{
         .em = @floatFromInt(settings.current.ebook_font_size),
+        .document_css = settings.current.ebook_publisher_styles,
         .css = settings.current.ebook_font_family.css(),
     };
     const doc = Document.openWithLayout(w.allocator, w.io, path_z, password_z, book, &err_buf) catch |err| {

@@ -21,6 +21,8 @@ pub const Settings = struct {
     ebook_font_size: u8 = 11,
     /// The typeface books are set in, over their own
     ebook_font_family: BookFont = .original,
+    /// Books are styled by their own stylesheets: their margins, colors, indents and fonts
+    ebook_publisher_styles: bool = true,
     /// Who new annotations are signed with, NUL-terminated; empty for the user's full name
     annot_author: [128]u8 = @splat(0),
 };
@@ -80,6 +82,19 @@ pub fn setBookFont(size: u8, family: BookFont) void {
     current.ebook_font_size = s;
     current.ebook_font_family = family;
     save();
+    reflowSoon();
+}
+
+/// Style books by their own stylesheets or not, laying open ones out again
+pub fn setPublisherStyles(on: bool) void {
+    if (on == current.ebook_publisher_styles) return;
+    current.ebook_publisher_styles = on;
+    save();
+    reflowSoon();
+}
+
+/// Lay open books out again once the changes stop coming: each takes a moment
+fn reflowSoon() void {
     if (reflow_timeout != 0) _ = c.g_source_remove(reflow_timeout);
     reflow_timeout = c.g_timeout_add(400, &onReflowTimeout, null);
 }
@@ -117,6 +132,9 @@ pub fn load() void {
         defer c.g_free(name);
         if (std.meta.stringToEnum(BookFont, std.mem.span(name))) |f| current.ebook_font_family = f;
     }
+    err = null;
+    const styles = c.g_key_file_get_boolean(kf, GROUP, "ebook-publisher-styles", &err);
+    if (err) |e| c.g_error_free(e) else current.ebook_publisher_styles = styles != 0;
     if (c.g_key_file_get_string(kf, GROUP, "annotation-author", null)) |name| {
         defer c.g_free(name);
         const span = std.mem.span(name);
@@ -146,6 +164,7 @@ pub fn save() void {
     c.g_key_file_set_boolean(kf, GROUP, "show-sidebar", @intFromBool(current.show_sidebar));
     c.g_key_file_set_integer(kf, GROUP, "ebook-font-size", current.ebook_font_size);
     c.g_key_file_set_string(kf, GROUP, "ebook-font-family", @tagName(current.ebook_font_family));
+    c.g_key_file_set_boolean(kf, GROUP, "ebook-publisher-styles", @intFromBool(current.ebook_publisher_styles));
     if (current.annot_author[0] != 0)
         c.g_key_file_set_string(kf, GROUP, "annotation-author", @ptrCast(&current.annot_author))
     else

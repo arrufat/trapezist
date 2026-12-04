@@ -180,6 +180,7 @@ TpzDoc *tpz_doc_open(
     const char *path,
     const char *password,
     float em,
+    int document_css,
     const char *user_css,
     TpzDocInfo *out_info,
     char *err_buf,
@@ -191,6 +192,7 @@ TpzDoc *tpz_doc_open(
     fz_var(fz_doc);
     fz_try(ctx->fz) {
         /* Read when the document is laid out; the context is this document's alone */
+        fz_set_use_document_css(ctx->fz, document_css);
         if (user_css) fz_set_user_css(ctx->fz, user_css);
         fz_doc = fz_open_document(ctx->fz, path);
         if (fz_needs_password(ctx->fz, fz_doc) && !(password && fz_authenticate_password(ctx->fz, fz_doc, password))) {

@@ -58,13 +58,14 @@ typedef struct TpzDocInfo {
 } TpzDocInfo;
 
 /* Open the document at `path`. Reflowable documents are laid out on A5 pages with text
- * `em` points high, 0 for MuPDF's default, and styled by `user_css` over their own, when
- * not NULL. */
+ * `em` points high, 0 for MuPDF's default, styled by their own stylesheets when
+ * `document_css`, and by `user_css` over them, when not NULL. */
 TpzDoc *tpz_doc_open(
     TpzContext *ctx,
     const char *path,
     const char *password,
     float em,
+    int document_css,
     const char *user_css,
     TpzDocInfo *out_info,
     char *err_buf,
