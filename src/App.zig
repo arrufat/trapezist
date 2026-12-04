@@ -95,6 +95,6 @@ fn onOpen(
             std.log.err("Failed to create viewer window: {}", .{err});
             continue;
         };
-        _ = win.openGFile(files[i]);
+        _ = win.session.openGFile(files[i]);
     }
 }

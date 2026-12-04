@@ -4,12 +4,7 @@ const Io = std.Io;
 const c = @import("c");
 
 const Document = @import("Document.zig");
-const dark = @import("dark.zig");
-const ExtractedImage = Document.ExtractedImage;
 const PageLink = Document.PageLink;
-const PageAnnot = Document.PageAnnot;
-const AnnotType = Document.AnnotType;
-const Matrix = Document.Matrix;
 const SearchMatch = Document.SearchMatch;
 const SelectionRect = Document.SelectionRect;
 const RenderedPixmap = Document.RenderedPixmap;
@@ -24,8 +19,10 @@ const JumpHistory = @import("JumpHistory.zig");
 const JumpEntry = JumpHistory.JumpEntry;
 const Sidebar = @import("Sidebar.zig");
 const Search = @import("Search.zig");
-const InkSession = @import("InkSession.zig");
-const InlineTextEditor = @import("InlineTextEditor.zig");
+const AnnotEditor = @import("AnnotEditor.zig");
+const DocumentSession = @import("DocumentSession.zig");
+const ImageActions = @import("ImageActions.zig");
+const TextSelection = @import("TextSelection.zig");
 const keymap = @import("keymap.zig");
 const ui = @import("gtk_util.zig");
 const draw = @import("draw.zig");
@@ -44,7 +41,6 @@ const DEFAULT_CACHE_BYTES: usize = 256 * 1024 * 1024;
 const PREFETCH_PAGES: usize = 2;
 const SCROLL_STEP_PX: f64 = 72.0;
 const ZOOM_STEP_FACTOR: f64 = 1.15;
-const INK_GROUP_PROXIMITY_PT: f32 = 80.0;
 /// Main-thread time spent searching per idle callback before yielding to the UI
 const SEARCH_SLICE_US: i64 = 8_000;
 
@@ -85,22 +81,7 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "history-forward", .history_forward },
 });
 
-const AnnotTool = AnnotBar.Tool;
 const ViewerWindow = @This();
-
-/// Edits to the selected annotation that a quick repeat folds into the same undo step
-const AnnotEdit = enum { move, restyle };
-
-/// Font sizes a text annotation can be given (pt), as in the toolbar
-const MIN_FONT_PT = 6.0;
-const MAX_FONT_PT = 300.0;
-
-/// How long after one edit a like one still joins its undo step
-const EDIT_MERGE_US = 2_000_000;
-
-/// The standard fonts MuPDF draws text annotations with, in the toolbar's family order
-/// (Sans, Serif, Mono). It draws any other font name in Helvetica.
-const FONT_NAMES = [_][]const u8{ "Helv", "TiRo", "Cour" };
 
 /// A round button floating over the page, styled in App.zig
 fn floatingButton(icon: [*:0]const u8, tip: [*:0]const u8) *c.GtkWidget {
@@ -111,86 +92,9 @@ fn floatingButton(icon: [*:0]const u8, tip: [*:0]const u8) *c.GtkWidget {
     return btn;
 }
 
-fn fontFamilyIndex(font_name: *const [16]u8) usize {
-    const name = std.mem.sliceTo(font_name, 0);
-    for (FONT_NAMES, 0..) |n, i| if (std.mem.eql(u8, n, name)) return i;
-    return 0;
-}
-
-fn fontNameBuf(family: usize) [16]u8 {
-    const name = FONT_NAMES[if (family < FONT_NAMES.len) family else 0];
-    var buf: [16]u8 = @splat(0);
-    @memcpy(buf[0..name.len], name);
-    return buf;
-}
-
 /// What the pointer is over: something a click acts on (a link or annotation with the Select
 /// tool, text to edit with the Text tool), or an annotation that drags to move
-const Hover = enum { none, clickable, movable, text, image };
-
-/// The longest side of the picture under the pointer while dragging an image out, in px
-const DRAG_ICON_PX: f32 = 160.0;
-
-/// What a drag on a selected annotation does
-const TransformKind = enum { move, resize, rotate };
-
-/// Where on the selection a press lands: one of its corners (clockwise on screen from the
-/// top-left), the middle of one of its sides (clockwise from the top), or the rotation knob
-const SelectionHandle = union(enum) { corner: u2, edge: u2, rotate };
-
-/// Selection handles' size and reach on screen (px)
-const HANDLE_SIZE = 7.0;
-const HANDLE_REACH = 7.0;
-/// Distance of the rotation knob above the selection (px)
-const ROTATE_KNOB_GAP = 22.0;
-/// Room between an annotation and its selection outline (px)
-const SELECTION_PAD = 3.0;
-
-/// An annotation being moved, resized or rotated with the pointer. A picture of it follows
-/// the pointer while the page is drawn without it; once applied, the picture stays where
-/// it landed until the page has been drawn again with the change.
-const AnnotTransform = struct {
-    ref: Document.AnnotRef,
-    annot_type: AnnotType,
-    kind: TransformKind,
-    /// The annotation's rectangle and font size when the drag began
-    rect: SelectionRect,
-    font_size: f32,
-    /// Pointer at the start: page points to move or resize, widget pixels to rotate
-    start: PointPt,
-    /// Resize: the corner staying put and the one dragged (page points), and the page axes
-    /// that scale: both from a corner, one from a side
-    anchor: PointPt = .{ .x = 0.0, .y = 0.0 },
-    corner: PointPt = .{ .x = 0.0, .y = 0.0 },
-    axes: enum { both, x, y } = .both,
-    dx: f32 = 0.0,
-    dy: f32 = 0.0,
-    sx: f32 = 1.0,
-    sy: f32 = 1.0,
-    /// Clockwise on screen
-    angle: f32 = 0.0,
-    /// Set once the pointer moved past the drag threshold
-    active: bool = false,
-    /// Applied, and drawn until the page shows the result
-    applied: bool = false,
-    texture: ?draw.Texture = null,
-
-    /// Where the annotation's rectangle is now (page points), before any rotation
-    fn currentRect(t: AnnotTransform) SelectionRect {
-        return switch (t.kind) {
-            .move => t.rect.offset(t.dx, t.dy),
-            .resize => blk: {
-                const a = t.anchor;
-                const x0 = a.x + (t.rect.x0 - a.x) * t.sx;
-                const x1 = a.x + (t.rect.x1 - a.x) * t.sx;
-                const y0 = a.y + (t.rect.y0 - a.y) * t.sy;
-                const y1 = a.y + (t.rect.y1 - a.y) * t.sy;
-                break :blk .{ .x0 = @min(x0, x1), .y0 = @min(y0, y1), .x1 = @max(x0, x1), .y1 = @max(y0, y1) };
-            },
-            .rotate => t.rect,
-        };
-    }
-};
+pub const Hover = enum { none, clickable, movable, text, image };
 
 const FlipDir = enum { next, prev };
 
@@ -231,10 +135,10 @@ sidebar: *Sidebar,
 
 doc: ?*Document = null,
 renderer: ?*Renderer = null,
-current_path: ?[:0]u8 = null,
-current_password: ?[:0]u8 = null,
-pending_pw_path: ?[:0]u8 = null,
-file_monitor: ?*dialogs.FileMonitor = null,
+session: DocumentSession = .{},
+annots: AnnotEditor = .{},
+selection: TextSelection = .{},
+images: ImageActions = .{},
 layout: DocumentLayout,
 cache: ui.TextureCache,
 history: JumpHistory,
@@ -242,54 +146,16 @@ search: Search,
 search_idle: c.guint = 0,
 /// Pending zoom label update, see `updateZoomLabel`
 zoom_label_idle: c.guint = 0,
-sel_page: ?usize = null,
-sel_ax_pt: f32 = 0.0,
-sel_ay_pt: f32 = 0.0,
-sel_bx_pt: f32 = 0.0,
-sel_by_pt: f32 = 0.0,
-sel_rects: []SelectionRect = &.{},
-sel_dragging: bool = false,
-sel_start_vx: f64 = 0.0,
-sel_start_vy: f64 = 0.0,
+/// Where the primary-button drag began (widget px)
+press_x: f64 = 0.0,
+press_y: f64 = 0.0,
 context_link_uri: ?[:0]u8 = null,
-context_annot: ?struct { page_index: usize, obj_num: i32 } = null,
-/// The image under the last right-click, in page points
-context_image: ?struct { page_index: usize, x_pt: f32, y_pt: f32 } = null,
+context_annot: ?Document.AnnotRef = null,
 /// The open Properties dialog, closed with the document it shows (a weak pointer)
 properties_dialog: ?*c.GtkWindow = null,
-/// Extracted for Save Image As, until saved or dropped
-pending_image: ?ExtractedImage = null,
 completed_scratch: std.ArrayList(CompletedRender) = .empty,
 
-// Annotation & form-filling state
-annot_tool: AnnotTool = .select,
-highlight_color: [3]f32 = .{ 1.0, 0.92, 0.25 },
-freetext_color: [3]f32 = .{ 0.10, 0.10, 0.12 },
-ink_color: [3]f32 = .{ 0.10, 0.17, 0.36 },
-freetext_font_name: [16]u8 = .{ 'H', 'e', 'l', 'v', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
-freetext_font_size: f32 = 12.0,
-ink_stroke_width: f32 = 2.0,
-dirty: bool = false,
-force_close: bool = false,
 updating_annot_toggle: bool = false,
-/// Form text field whose popover editor is open
-pending_field_edit: ?Document.AnnotRef = null,
-/// Text being typed directly on the page with the Text tool
-inline_text: InlineTextEditor = .{},
-
-// Proximity-grouped multi-stroke Ink session
-ink: InkSession = .{},
-ink_screen_scratch: std.ArrayList(f32) = .empty,
-
-// Drag-to-move existing FreeText / Ink annotation in Select mode
-annot_xform: ?AnnotTransform = null,
-/// Selection handle under the pointer, for the cursor
-hover_handle: ?SelectionHandle = null,
-/// Annotation clicked with the Select tool: outlined, restyled from the toolbar, moved
-/// with the arrow keys
-selected_annot: ?Document.AnnotRef = null,
-/// The latest edit of the selected annotation, which a like one soon after joins
-last_edit: ?struct { kind: AnnotEdit, annot: Document.AnnotRef, undo: Document.UndoState, time_us: i64 } = null,
 
 surface_scale: f64 = 1.0,
 chrome_visible: bool = true,
@@ -487,7 +353,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*ViewerWind
     connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
     connect(overlay_motion, "motion", &onOverlayMotion, self);
     connect(overlay_motion, "leave", &onOverlayLeave, self);
-    connect(win, "close-request", &onWindowCloseRequest, self);
+    connect(win, "close-request", &DocumentSession.onCloseRequest, &self.session);
     connect(win, "destroy", &onWindowDestroy, self);
 
     // Keyboard controller on window (capture phase lets Ctrl shortcuts work anywhere;
@@ -541,7 +407,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*ViewerWind
     // Images drag out of the document, to a folder or another app
     const image_drag: *c.GtkDragSource = c.gtk_drag_source_new().?;
     c.gtk_drag_source_set_actions(image_drag, c.GDK_ACTION_COPY);
-    connect(image_drag, "prepare", &onImageDragPrepare, self);
+    connect(image_drag, "prepare", &ImageActions.onDragPrepare, self);
     c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, image_drag));
 
     // Middle-click drag-to-pan gesture
@@ -553,67 +419,16 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*ViewerWind
 
     // Drag-and-drop PDF files onto window
     const drop_target: *c.GtkDropTarget = c.gtk_drop_target_new(c.g_file_get_type(), c.GDK_ACTION_COPY).?;
-    connect(drop_target, "drop", &onFileDrop, self);
+    connect(drop_target, "drop", &DocumentSession.onFileDrop, &self.session);
     c.gtk_widget_add_controller(cast(*c.GtkWidget, win), cast(*c.GtkEventController, drop_target));
 
     c.gtk_window_present(cast(*c.GtkWindow, win));
     return self;
 }
 
-pub fn openFile(self: *ViewerWindow, path_z: [:0]const u8) void {
-    self.loadFileInternal(path_z, null, false);
-}
-
-/// Open a local GFile; returns false if it has no local path.
-pub fn openGFile(self: *ViewerWindow, file: *c.GFile) bool {
-    const path_ptr = c.g_file_get_path(file) orelse return false;
-    defer c.g_free(path_ptr);
-    self.openFile(std.mem.span(path_ptr));
-    return true;
-}
-
-fn reloadCurrentFile(self: *ViewerWindow) void {
-    const path = self.current_path orelse return;
-    const copy = self.allocator.dupeSentinel(u8, path, 0) catch return;
-    defer self.allocator.free(copy);
-
-    const pw_copy: ?[:0]u8 = if (self.current_password) |pw|
-        self.allocator.dupeSentinel(u8, pw, 0) catch null
-    else
-        null;
-    defer if (pw_copy) |buf| self.allocator.free(buf);
-
-    self.loadFileInternal(copy, pw_copy, true);
-}
-
-fn loadFileInternal(self: *ViewerWindow, path_z: [:0]const u8, password_z: ?[:0]const u8, preserve_view: bool) void {
-    const prev = if (preserve_view) Canvas.getScroll(self.canvas) else Layout.ScrollPos{ .x = 0.0, .y = 0.0 };
-
-    var err_buf: [256]u8 = @splat(0);
-    const new_doc = Document.open(self.allocator, self.io, path_z, password_z, &err_buf) catch |err| {
-        if (err == Document.OpenError.NeedsPassword and !preserve_view) {
-            if (self.pending_pw_path) |old| self.allocator.free(old);
-            if (self.allocator.dupeSentinel(u8, path_z, 0)) |buf| {
-                self.pending_pw_path = buf;
-                const body: [*:0]const u8 = if (password_z != null)
-                    "Incorrect password. Please try again."
-                else
-                    "This PDF is encrypted. Enter the password to unlock it.";
-                dialogs.promptPassword(cast(*c.GtkWidget, self.window), body, ViewerWindow, self, onPasswordSubmitted);
-            } else |_| {}
-            return;
-        }
-        if (!preserve_view) self.showErrorToast(&err_buf, "Failed to open PDF file");
-        return;
-    };
-
-    self.closeDocument(true);
-
+/// Show `new_doc`, just opened; `keep` is the scroll position to keep when reloading.
+pub fn showDocument(self: *ViewerWindow, new_doc: *Document, keep: ?Layout.ScrollPos) void {
     self.doc = new_doc;
-    self.current_path = self.allocator.dupeSentinel(u8, path_z, 0) catch null;
-    self.current_password = if (password_z) |pw| self.allocator.dupeSentinel(u8, pw, 0) catch null else null;
-    self.watchFile(path_z);
-
     self.layout.setPages(new_doc.page_sizes) catch {
         self.closeDocument(true);
         self.showToast("Out of memory loading document layout");
@@ -626,13 +441,7 @@ fn loadFileInternal(self: *ViewerWindow, path_z: [:0]const u8, password_z: ?[:0]
     }
     self.surface_scale = Canvas.getSurfaceScale(self.canvas);
 
-    self.renderer = Renderer.init(
-        self.allocator,
-        self.io,
-        new_doc,
-        &onRenderCompletedIdle,
-        self,
-    ) catch {
+    self.renderer = Renderer.init(self.allocator, self.io, new_doc, &onRenderCompletedIdle, self) catch {
         self.closeDocument(true);
         self.showToast("Failed to start render workers");
         return;
@@ -647,8 +456,8 @@ fn loadFileInternal(self: *ViewerWindow, path_z: [:0]const u8, password_z: ?[:0]
 
     c.gtk_stack_set_visible_child_name(self.stack, "viewer");
     Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
-    if (preserve_view) {
-        self.scrollToView(prev.x, prev.y, null);
+    if (keep) |pos| {
+        self.scrollToView(pos.x, pos.y, null);
         self.showToast("Reloaded document");
     } else {
         self.scrollToView(0.0, 0.0, 0);
@@ -659,54 +468,33 @@ fn loadFileInternal(self: *ViewerWindow, path_z: [:0]const u8, password_z: ?[:0]
 
     self.last_reported_page = std.math.maxInt(usize);
     self.sidebar.loadDocument(new_doc, self.renderer.?, self.surface_scale);
-    self.updatePageIndicator(prev.y);
+    self.updatePageIndicator(if (keep) |pos| pos.y else 0.0);
     self.updateZoomLabel();
     self.scheduleVisibleRenders();
     Canvas.queueDraw(self.canvas);
-    if (!preserve_view) {
+    if (keep == null) {
         _ = c.gtk_widget_grab_focus(self.canvas);
     }
 }
 
-/// Watch `path` for external changes (auto-reload), replacing any previous watch.
-fn watchFile(self: *ViewerWindow, path: ?[:0]const u8) void {
-    if (self.file_monitor) |fm| fm.destroy();
-    self.file_monitor = if (path) |p| dialogs.FileMonitor.create(p.ptr, &onFileChangedOnDisk, self) else null;
-}
-
-fn closeDocument(self: *ViewerWindow, update_ui: bool) void {
+pub fn closeDocument(self: *ViewerWindow, update_ui: bool) void {
     // The Properties dialog edits this document: it goes first
     if (self.properties_dialog) |dialog| c.gtk_window_close(dialog);
-    self.watchFile(null);
-    if (self.current_path) |p| {
-        self.allocator.free(p);
-        self.current_path = null;
-    }
-    if (self.current_password) |pw| {
-        self.allocator.free(pw);
-        self.current_password = null;
-    }
+    self.session.forget();
     if (self.context_link_uri) |uri| {
         self.allocator.free(uri);
         self.context_link_uri = null;
     }
     self.context_annot = null;
-    self.context_image = null;
-    self.dropPendingImage();
-    self.pending_field_edit = null;
-    self.inline_text.cancel(update_ui);
-    self.ink.clear();
-    self.dropAnnotTransform();
-    self.selected_annot = null;
-    self.last_edit = null;
-    self.dirty = false;
+    self.images.clear();
+    self.annots.reset(update_ui);
     if (update_ui) {
         self.has_page_labels = false;
         c.adw_window_title_set_subtitle(self.window_title, "");
         self.annot_bar.setDirty(false);
         self.annot_bar.setUndoRedo(false, false);
     }
-    self.clearSelection();
+    self.selection.clear(self.allocator);
     self.clearSearch(update_ui);
     self.sidebar.clear(update_ui);
     self.history.clear();
@@ -728,7 +516,7 @@ fn closeDocument(self: *ViewerWindow, update_ui: bool) void {
     }
 }
 
-fn scrollPos(self: *const ViewerWindow) Layout.ScrollPos {
+pub fn scrollPos(self: *const ViewerWindow) Layout.ScrollPos {
     return Canvas.getScroll(self.canvas);
 }
 
@@ -738,19 +526,19 @@ fn currentPage(self: *const ViewerWindow) usize {
 }
 
 /// Hit-test a viewport (widget-relative) point against the page layout.
-fn hitTestViewport(self: *const ViewerWindow, vx: f64, vy: f64) ?Layout.HitResult {
+pub fn hitTestViewport(self: *const ViewerWindow, vx: f64, vy: f64) ?Layout.HitResult {
     const pos = self.scrollPos();
     return self.layout.hitTest(vx + pos.x, vy + pos.y);
 }
 
-fn showToast(self: *ViewerWindow, msg: []const u8) void {
+pub fn showToast(self: *ViewerWindow, msg: []const u8) void {
     var buf: [300]u8 = undefined;
     const msg_z = std.mem.printSentinel(&buf, "{s}", .{msg}, 0) catch "Error";
     const toast = c.adw_toast_new(msg_z.ptr);
     c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
 }
 
-fn showErrorToast(self: *ViewerWindow, err_buf: *const [256]u8, fallback: []const u8) void {
+pub fn showErrorToast(self: *ViewerWindow, err_buf: *const [256]u8, fallback: []const u8) void {
     const msg = std.mem.sliceTo(err_buf, 0);
     self.showToast(if (msg.len > 0) msg else fallback);
 }
@@ -758,13 +546,13 @@ fn showErrorToast(self: *ViewerWindow, err_buf: *const [256]u8, fallback: []cons
 /// Title the window with the PDF's own title, as Papers does, and the file name below
 /// it; or with the file name when the PDF has no title. A dot before it marks unsaved
 /// changes, as in Papers.
-fn updateWindowTitle(self: *ViewerWindow) void {
-    const path = self.current_path orelse return;
+pub fn updateWindowTitle(self: *ViewerWindow) void {
+    const path = self.session.path orelse return;
     const basename = std.Io.Dir.path.basename(path);
     var meta_buf: [256]u8 = undefined;
     const doc_title = if (self.doc) |d| d.title(&meta_buf) else null;
     var title_buf: [256]u8 = undefined;
-    const dot = if (self.dirty) "• " else "";
+    const dot = if (self.session.dirty) "• " else "";
     const title_z = std.mem.printSentinel(&title_buf, "{s}{s}", .{ dot, doc_title orelse basename }, 0) catch "Trapezist";
     c.adw_window_title_set_title(self.window_title, title_z.ptr);
     c.gtk_window_set_title(cast(*c.GtkWindow, self.window), title_z.ptr);
@@ -966,20 +754,20 @@ fn rotatePages(self: *ViewerWindow, delta_deg: i32) void {
     if (self.layout.pageCount() == 0) return;
     const cur_page = self.currentPage();
 
-    self.clearSelection();
+    self.selection.clear(self.allocator);
     self.layout.rotateBy(delta_deg);
     self.relayout(0.0, self.layout.pageTopScrollY(cur_page));
 }
 
 /// The page point of an image under this viewport point, if any
-fn imageAtViewport(self: *ViewerWindow, vx: f64, vy: f64) ?Layout.HitResult {
+pub fn imageAtViewport(self: *ViewerWindow, vx: f64, vy: f64) ?Layout.HitResult {
     const doc = self.doc orelse return null;
     const hit = self.hitTestViewport(vx, vy) orelse return null;
     return if (doc.imageAt(hit.page_index, hit.x_pt, hit.y_pt)) hit else null;
 }
 
 /// Whether a drag from this viewport point would select text
-fn textAtViewport(self: *ViewerWindow, vx: f64, vy: f64) bool {
+pub fn textAtViewport(self: *ViewerWindow, vx: f64, vy: f64) bool {
     const doc = self.doc orelse return false;
     const hit = self.hitTestViewport(vx, vy) orelse return false;
     return doc.textAt(hit.page_index, hit.x_pt, hit.y_pt);
@@ -1011,15 +799,6 @@ fn clearSearch(self: *ViewerWindow, update_ui: bool) void {
         self.sidebar.searchCleared();
         self.sidebar.setSearchStatus("");
     }
-}
-
-fn clearSelection(self: *ViewerWindow) void {
-    if (self.sel_rects.len > 0) {
-        self.allocator.free(self.sel_rects);
-        self.sel_rects = &.{};
-    }
-    self.sel_page = null;
-    self.sel_dragging = false;
 }
 
 /// Queue renders for everything visible in the page view and sidebar, and redraw.
@@ -1117,7 +896,7 @@ fn syncLayoutToggles(self: *ViewerWindow) void {
     menus.setToggle(self.window, "rtl", self.layout.rtl, dual);
 }
 
-fn invalidateAndRerenderPage(self: *ViewerWindow, page_index: usize) void {
+pub fn invalidateAndRerenderPage(self: *ViewerWindow, page_index: usize) void {
     if (self.renderer) |r| r.invalidateContent();
     self.cache.invalidatePage(page_index);
     self.restartRenders();
@@ -1125,84 +904,21 @@ fn invalidateAndRerenderPage(self: *ViewerWindow, page_index: usize) void {
     self.sidebar.refreshPageAnnotations(page_index);
 }
 
-fn setDirty(self: *ViewerWindow, dirty: bool) void {
-    self.dirty = dirty;
-    self.updateWindowTitle();
-    self.annot_bar.setDirty(dirty);
-    self.updateUndoRedoState();
+/// After a change that may touch any page, as undoing an edit MuPDF can't place
+pub fn invalidateAndRerenderAll(self: *ViewerWindow) void {
+    if (self.renderer) |r| r.invalidateContent();
+    self.cache.invalidateAll();
+    self.restartRenders();
+    self.sidebar.invalidateAllThumbs();
+    self.sidebar.refreshAnnotations();
 }
 
-/// Common epilogue after any annotation / form edit on `page_index`.
-fn onPageEdited(self: *ViewerWindow, page_index: usize) void {
-    self.setDirty(true);
-    self.invalidateAndRerenderPage(page_index);
-    self.syncAnnotBar();
-}
-
-fn updateUndoRedoState(self: *ViewerWindow) void {
-    const has_ink_strokes = self.ink.hasStrokes();
-    const can_undo = has_ink_strokes or (if (self.doc) |d| d.canUndo() else false);
-    const can_redo = !has_ink_strokes and (if (self.doc) |d| d.canRedo() else false);
-    self.annot_bar.setUndoRedo(can_undo, can_redo);
-}
-
-/// After undo or redo changed `page`, or perhaps any page if null
-fn refreshAfterDocHistoryChange(self: *ViewerWindow, doc: *Document, page: ?usize) void {
-    self.dropAnnotTransform();
-    if (page) |p| {
-        self.invalidateAndRerenderPage(p);
-    } else {
-        if (self.renderer) |r| r.invalidateContent();
-        self.cache.invalidateAll();
-        self.restartRenders();
-        self.sidebar.invalidateAllThumbs();
-        self.sidebar.refreshAnnotations();
-    }
-    self.setDirty(doc.hasUnsavedChanges());
-    self.syncAnnotBar();
-}
-
-fn performUndo(self: *ViewerWindow) void {
-    self.finishInlineText();
-    // If mid-signature in Draw mode, undo the last uncommitted stroke first
-    if (self.ink.hasStrokes()) {
-        self.ink.popStroke();
-        self.updateUndoRedoState();
-        Canvas.queueDraw(self.canvas);
-        return;
-    }
-
-    const doc = self.doc orelse return;
-    if (!doc.canUndo()) return;
-
-    var err_buf: [256]u8 = @splat(0);
-    const page = doc.undo(&err_buf) catch {
-        self.showErrorToast(&err_buf, "Nothing to undo");
-        return;
-    };
-    self.refreshAfterDocHistoryChange(doc, page);
-}
-
-fn performRedo(self: *ViewerWindow) void {
-    self.finishInlineText();
-    if (self.ink.hasStrokes()) return;
-    const doc = self.doc orelse return;
-    if (!doc.canRedo()) return;
-
-    var err_buf: [256]u8 = @splat(0);
-    const page = doc.redo(&err_buf) catch {
-        self.showErrorToast(&err_buf, "Nothing to redo");
-        return;
-    };
-    self.refreshAfterDocHistoryChange(doc, page);
-}
-
-fn updateCanvasCursor(self: *ViewerWindow) void {
-    const cursor_name: ?[*:0]const u8 = if (self.hover_handle) |h| switch (h) {
+pub fn updateCanvasCursor(self: *ViewerWindow) void {
+    const cursor_name: ?[*:0]const u8 = if (self.annots.hover_handle) |h| switch (h) {
         .corner => |i| if (i % 2 == 0) "nwse-resize" else "nesw-resize",
         .edge => |i| if (i % 2 == 0) "ns-resize" else "ew-resize",
         .rotate => "tpz-rotate",
-    } else switch (self.annot_tool) {
+    } else switch (self.annots.tool) {
         .select => switch (self.hover) {
             .clickable => "pointer",
             .movable => "all-resize",
@@ -1218,430 +934,16 @@ fn updateCanvasCursor(self: *ViewerWindow) void {
     ui.setCursor(self.canvas, cursor_name);
 }
 
-fn setAnnotTool(self: *ViewerWindow, tool: AnnotTool) void {
-    self.finishInlineText();
-    if (self.annot_tool == .ink and tool != .ink) {
-        self.commitInkSession();
-    }
-    self.annot_tool = tool;
-    if (tool != .select) self.selected_annot = null;
-    self.annot_bar.setTool(tool);
-    self.syncAnnotBar();
-    Canvas.queueDraw(self.canvas);
-    // What is clickable depends on the tool; the next pointer motion re-checks
-    self.hover = .none;
-    self.updateCanvasCursor();
-}
-
-fn commitInkSession(self: *ViewerWindow) void {
-    const page = self.ink.page orelse return;
-    defer self.ink.clear();
-    const doc = self.doc orelse return;
-    if (!self.ink.hasStrokes()) return;
-
-    var err_buf: [256]u8 = @splat(0);
-    _ = doc.addInk(
-        page,
-        self.ink.strokes.items,
-        self.ink.points.items,
-        self.ink_stroke_width,
-        self.ink_color,
-        1.0,
-        &err_buf,
-    ) catch {
-        self.showErrorToast(&err_buf, "Failed to add ink annotation");
-        return;
-    };
-    self.onPageEdited(page);
-}
-
-/// Top-most annotation under a viewport point. `annot.contents` is borrowed from the
-/// document's annotation cache and is invalidated by the next edit of that page.
-const AnnotHit = struct { page_index: usize, annot: PageAnnot };
-
-fn annotAtViewport(self: *ViewerWindow, vx: f64, vy: f64, include_widgets: bool) ?AnnotHit {
-    const doc = self.doc orelse return null;
-    if (self.layout.pageCount() == 0 or !doc.isPdf()) return null;
-
-    const hit = self.hitTestViewport(vx, vy) orelse return null;
-    // Iterate in reverse so the top-most (most recently created) annotation wins
-    const annots = doc.getPageAnnots(hit.page_index);
-    var i: usize = annots.len;
-    while (i > 0) {
-        i -= 1;
-        const a = annots[i];
-        if (a.annot_type == .widget and !include_widgets) continue;
-        if (a.rect.contains(hit.x_pt, hit.y_pt, 4.0)) return .{ .page_index = hit.page_index, .annot = a };
-    }
-    return null;
-}
-
-/// The FreeText annotation under viewport point (vx, vy), if the top-most annotation there is one.
-fn freeTextAtViewport(self: *ViewerWindow, vx: f64, vy: f64) ?AnnotHit {
-    const hit = self.annotAtViewport(vx, vy, false) orelse return null;
-    return if (hit.annot.annot_type == .free_text) hit else null;
-}
-
-/// Annotation `ref` as the page now has it, if it still exists. `annot.contents` is
-/// borrowed as with `annotAtViewport`.
-fn findAnnot(self: *ViewerWindow, ref: Document.AnnotRef) ?AnnotHit {
-    const doc = self.doc orelse return null;
-    if (ref.page_index >= doc.pageCount()) return null;
-    for (doc.getPageAnnots(ref.page_index)) |a| {
-        if (a.obj_num == ref.obj_num) return .{ .page_index = ref.page_index, .annot = a };
-    }
-    return null;
-}
-
-fn selectedAnnot(self: *ViewerWindow) ?AnnotHit {
-    return self.findAnnot(self.selected_annot orelse return null);
-}
-
-fn selectAnnot(self: *ViewerWindow, ref: ?Document.AnnotRef) void {
-    const same = if (self.selected_annot) |cur| if (ref) |r| cur.page_index == r.page_index and cur.obj_num == r.obj_num else false else ref == null;
-    if (same) return;
-    self.selected_annot = ref;
-    self.syncAnnotBar();
-    Canvas.queueDraw(self.canvas);
-}
-
-/// Show the toolbar's options for what its changes apply to: the text being typed, else
-/// the selected annotation, else the current tool's defaults for new annotations.
-fn syncAnnotBar(self: *ViewerWindow) void {
-    const bar = self.annot_bar;
-    if (self.inline_text.isActive()) {
-        const t = self.inline_text.target;
-        bar.showOptions(.freetext);
-        bar.setFont(fontFamilyIndex(&t.font_name), t.font_size);
-        bar.setColor(t.color);
-        return;
-    }
-    if (self.selected_annot != null) {
-        if (self.selectedAnnot()) |sel| {
-            const a = sel.annot;
-            const kind: AnnotTool = switch (a.annot_type) {
-                .free_text => .freetext,
-                .highlight => .highlight,
-                .ink => .ink,
-                else => .select,
-            };
-            bar.showOptions(kind);
-            bar.setColor(a.color);
-            if (kind == .freetext) bar.setFont(fontFamilyIndex(&a.font_name), a.font_size);
-            if (kind == .ink and a.border_width > 0.0) bar.setStrokeWidth(a.border_width);
-            return;
-        }
-        // Deleted, or undone
-        self.selected_annot = null;
-    }
-    bar.showOptions(self.annot_tool);
-    const col = switch (self.annot_tool) {
-        .highlight, .select => self.highlight_color,
-        .freetext => self.freetext_color,
-        .ink => self.ink_color,
-    };
-    bar.setColor(col);
-    bar.setFont(fontFamilyIndex(&self.freetext_font_name), self.freetext_font_size);
-    bar.setStrokeWidth(self.ink_stroke_width);
-}
-
-/// Whether an edit of `kind` to `annot` should join the undo step of the previous one:
-/// it is the same kind of edit to the same annotation, made soon after, and that step
-/// is still the latest.
-fn joinsLastEdit(self: *ViewerWindow, kind: AnnotEdit, annot: Document.AnnotRef) bool {
-    const last = self.last_edit orelse return false;
-    const doc = self.doc orelse return false;
-    const now = doc.undoState();
-    return last.kind == kind and
-        last.annot.page_index == annot.page_index and last.annot.obj_num == annot.obj_num and
-        now.current == now.steps and now.current == last.undo.current and now.steps == last.undo.steps and
-        c.g_get_monotonic_time() - last.time_us < EDIT_MERGE_US;
-}
-
-fn noteEdit(self: *ViewerWindow, kind: AnnotEdit, annot: Document.AnnotRef) void {
-    const doc = self.doc orelse return;
-    self.last_edit = .{ .kind = kind, .annot = annot, .undo = doc.undoState(), .time_us = c.g_get_monotonic_time() };
-}
-
-/// Redraw text annotation `sel` in another font, size or colour, refitting its
-/// rectangle to the text when the font changes.
-fn restyleFreeText(self: *ViewerWindow, sel: AnnotHit, font_name: [16]u8, font_size: f32, color: [3]f32) void {
-    self.restyleFreeTextAt(sel, font_name, font_size, color, .{ .x = sel.annot.rect.x0, .y = sel.annot.rect.y0 }, true);
-}
-
-/// Same, with the text's top-left corner at `origin`; `join` lets a quick repeat share
-/// the undo step.
-fn restyleFreeTextAt(self: *ViewerWindow, sel: AnnotHit, font_name: [16]u8, font_size: f32, color: [3]f32, origin: PointPt, join: bool) void {
-    const doc = self.doc orelse return;
-    const a = sel.annot;
-    const page = sel.page_index;
-    if (page >= self.layout.page_sizes_pt.len) return;
-    const text: [:0]const u8 = a.contents orelse "";
-    const name_len = std.mem.indexOfScalar(u8, &font_name, 0) orelse return;
-    const name_z: [:0]const u8 = font_name[0..name_len :0];
-    const same_font = std.mem.eql(u8, std.mem.sliceTo(&a.font_name, 0), name_z) and a.font_size == font_size;
-    const rect = if (same_font and origin.x == a.rect.x0 and origin.y == a.rect.y0)
-        a.rect
-    else
-        // Text that grows past the page's edge moves back onto it
-        InlineTextEditor.fitTextRect(self.canvas, text, origin.x, origin.y, name_z, font_size).shiftedOnto(self.layout.page_sizes_pt[page]);
-    const ref: Document.AnnotRef = .{ .page_index = page, .obj_num = a.obj_num };
-    var err_buf: [256]u8 = @splat(0);
-    doc.updateFreeText(page, a.obj_num, rect, text, name_z, font_size, color, join and self.joinsLastEdit(.restyle, ref), &err_buf) catch {
-        self.showErrorToast(&err_buf, "Failed to restyle text annotation");
-        return;
-    };
-    if (join) self.noteEdit(.restyle, ref);
-    self.onPageEdited(page);
-}
-
-/// Recolour annotation `sel`, or set an Ink annotation's stroke width
-fn restyleAnnot(self: *ViewerWindow, sel: AnnotHit, rgb: ?[3]f32, border_width: ?f32) void {
-    const doc = self.doc orelse return;
-    const ref: Document.AnnotRef = .{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num };
-    var err_buf: [256]u8 = @splat(0);
-    doc.setAnnotStyle(ref.page_index, ref.obj_num, rgb, border_width, self.joinsLastEdit(.restyle, ref), &err_buf) catch {
-        self.showErrorToast(&err_buf, "Failed to restyle annotation");
-        return;
-    };
-    self.noteEdit(.restyle, ref);
-    self.onPageEdited(ref.page_index);
-}
-
-/// Move the selected annotation by (dx, dy) points as seen on screen, keeping it on its page.
-fn nudgeSelectedAnnot(self: *ViewerWindow, dx_view: f32, dy_view: f32) void {
-    const sel = self.selectedAnnot() orelse return;
-    const doc = self.doc orelse return;
-    const page = sel.page_index;
-    if (page >= self.layout.page_sizes_pt.len) return;
-    // Screen directions to page directions, whatever the rotation
-    const o = self.layout.viewPtToPagePt(page, 0.0, 0.0);
-    const d = self.layout.viewPtToPagePt(page, dx_view, dy_view);
-    const r = sel.annot.rect;
-    const size = self.layout.page_sizes_pt[page];
-    const dx = std.math.clamp(d.x - o.x, @min(0.0, -r.x0), @max(0.0, size.width - r.x1));
-    const dy = std.math.clamp(d.y - o.y, @min(0.0, -r.y0), @max(0.0, size.height - r.y1));
-    if (dx == 0.0 and dy == 0.0) return;
-    const ref: Document.AnnotRef = .{ .page_index = page, .obj_num = sel.annot.obj_num };
-    var err_buf: [256]u8 = @splat(0);
-    doc.transformAnnot(page, ref.obj_num, .translate(dx, dy), 1.0, self.joinsLastEdit(.move, ref), &err_buf) catch {
-        self.showErrorToast(&err_buf, "Failed to move annotation");
-        return;
-    };
-    self.noteEdit(.move, ref);
-    self.onPageEdited(page);
-}
-
-fn deleteAnnot(self: *ViewerWindow, ref: Document.AnnotRef) void {
-    self.finishInlineText();
-    const doc = self.doc orelse return;
-    var err_buf: [256]u8 = @splat(0);
-    doc.deleteAnnot(ref.page_index, ref.obj_num, &err_buf) catch {
-        self.showErrorToast(&err_buf, "Failed to delete annotation");
-        return;
-    };
-    self.onPageEdited(ref.page_index);
-}
-
-/// Keys acting on the selected annotation; returns whether `keyval` was one.
-fn onSelectedAnnotKey(self: *ViewerWindow, keyval: c.guint, state: c.GdkModifierType) bool {
-    const sel = self.selectedAnnot() orelse {
-        self.selected_annot = null;
-        return false;
-    };
-    const ctrl = (state & keymap.Mod.CONTROL) != 0;
-    const alt = (state & keymap.Mod.ALT) != 0;
-    // Arrows move 1 pt, or a screen pixel with Ctrl or Alt (as Alt does in Inkscape),
-    // and Shift makes that 10x. Other Ctrl and Alt shortcuts (undo...) pass through.
-    const unit: f32 = if (ctrl or alt) @floatCast(1.0 / (self.layout.zoom * Layout.PT_TO_CSS_PX)) else 1.0;
-    const step: f32 = unit * @as(f32, if ((state & keymap.Mod.SHIFT) != 0) 10.0 else 1.0);
-    const arrow = switch (keyval) {
-        keymap.Key.Left, keymap.Key.Right, keymap.Key.Up, keymap.Key.Down => true,
-        else => false,
-    };
-    if ((ctrl or alt) and !arrow) return false;
-    switch (keyval) {
-        keymap.Key.Escape => self.selectAnnot(null),
-        keymap.Key.Delete, keymap.Key.BackSpace => self.deleteAnnot(.{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num }),
-        keymap.Key.Return, keymap.Key.KP_Enter => {
-            if (sel.annot.annot_type != .free_text) return false;
-            self.beginFreeTextEdit(sel.page_index, sel.annot);
-        },
-        keymap.Key.Left, keymap.Key.Right, keymap.Key.Up, keymap.Key.Down => {
-            if (!sel.annot.isMovable()) return false;
-            switch (keyval) {
-                keymap.Key.Left => self.nudgeSelectedAnnot(-step, 0.0),
-                keymap.Key.Right => self.nudgeSelectedAnnot(step, 0.0),
-                keymap.Key.Up => self.nudgeSelectedAnnot(0.0, -step),
-                else => self.nudgeSelectedAnnot(0.0, step),
-            }
-        },
-        else => return false,
-    }
-    return true;
-}
-
-fn highlightCurrentSelection(self: *ViewerWindow) void {
-    const doc = self.doc orelse return;
-    const page = self.sel_page orelse return;
-    if (self.sel_rects.len == 0) return;
-    if (!doc.isPdf()) {
-        self.showToast("Annotations are only supported on PDF files");
-        return;
-    }
-
-    var err_buf: [256]u8 = @splat(0);
-    _ = doc.addHighlight(page, self.sel_rects, self.highlight_color, 0.45, &err_buf) catch {
-        self.showErrorToast(&err_buf, "Failed to create highlight");
-        return;
-    };
-    self.clearSelection();
-    self.onPageEdited(page);
-}
-
-fn saveCurrentFile(self: *ViewerWindow) void {
-    self.finishInlineText();
-    self.commitInkSession();
-    const doc = self.doc orelse return;
-    const path = self.current_path orelse return;
-    if (!doc.isPdf()) {
-        self.showToast("Saving is only supported for PDF documents");
-        return;
-    }
-
-    // Pause file monitor across our own write so we don't trigger auto-reload
-    self.watchFile(null);
-    var resume_monitor = true;
-    defer if (resume_monitor) self.watchFile(path);
-
-    var err_buf: [256]u8 = @splat(0);
-    if (doc.canSaveIncrementally()) {
-        doc.save(path, true, &err_buf) catch {
-            self.showErrorToast(&err_buf, "Failed to save PDF");
-            return;
-        };
-        self.setDirty(false);
-        self.showToast("Saved PDF");
-        return;
-    }
-
-    // Non-incremental fallback: write to sibling temp file, atomically rename, and reload
-    var tmp_buf: [4096]u8 = undefined;
-    const tmp_path = std.mem.printSentinel(&tmp_buf, "{s}.tpz.tmp", .{path}, 0) catch {
-        self.showToast("Path too long to save");
-        return;
-    };
-
-    doc.save(tmp_path, false, &err_buf) catch {
-        self.showErrorToast(&err_buf, "Failed to save PDF");
-        return;
-    };
-
-    std.Io.Dir.renameAbsolute(tmp_path, path, self.io) catch {
-        std.Io.Dir.deleteFileAbsolute(self.io, tmp_path) catch {};
-        self.showToast("Failed to replace PDF file");
-        return;
-    };
-
-    resume_monitor = false;
-    self.setDirty(false);
-    self.reloadCurrentFile();
-    self.showToast("Saved PDF");
-}
-
-fn saveFileAs(self: *ViewerWindow) void {
-    self.finishInlineText();
-    self.commitInkSession();
-    const doc = self.doc orelse return;
-    if (!doc.isPdf()) {
-        self.showToast("Saving is only supported for PDF documents");
-        return;
-    }
-    var name_buf: [256]u8 = undefined;
-    const name_z: [:0]const u8 = if (self.current_path) |p|
-        std.mem.printSentinel(&name_buf, "{s}", .{std.Io.Dir.path.basename(p)}, 0) catch "document.pdf"
-    else
-        "document.pdf";
-    dialogs.showSaveDialog(cast(*c.GtkWindow, self.window), dialogs.pdfFileDialog("Save PDF As"), name_z.ptr, ViewerWindow, self, onSaveAsDialogChosen);
-}
-
-fn extractContextImage(self: *ViewerWindow) ?ExtractedImage {
-    const doc = self.doc orelse return null;
-    const at = self.context_image orelse return null;
-    return doc.extractImage(self.allocator, at.page_index, at.x_pt, at.y_pt) catch {
-        self.showToast("Couldn't extract the image");
-        return null;
-    };
-}
-
-fn copyContextImage(self: *ViewerWindow) void {
-    const img = self.extractContextImage() orelse return;
-    defer self.allocator.free(img.bytes);
-    const bytes = c.g_bytes_new(img.bytes.ptr, img.bytes.len);
-    defer c.g_bytes_unref(bytes);
-    const texture = c.gdk_texture_new_from_bytes(bytes, null) orelse {
-        self.showToast("Couldn't read the image");
-        return;
-    };
-    defer c.g_object_unref(texture);
-    c.gdk_clipboard_set_texture(c.gtk_widget_get_clipboard(self.canvas), texture);
-    self.showToast("Image copied to clipboard");
-}
-
-/// Ask where to save the image under the right-click, named after the document and page,
-/// in the format it is extracted in
-fn saveContextImage(self: *ViewerWindow) void {
-    const at = self.context_image orelse return;
-    const img = self.extractContextImage() orelse return;
-    self.dropPendingImage();
-    self.pending_image = img;
-    const base = std.Io.Dir.path.basename(self.current_path orelse "document.pdf");
-    const stem = if (std.mem.lastIndexOfScalar(u8, base, '.')) |dot| base[0..dot] else base;
-    var name_buf: [320]u8 = undefined;
-    const name_z = std.mem.printSentinel(&name_buf, "{s}-page-{d}.{s}", .{ stem, at.page_index + 1, img.format.extension() }, 0) catch "image";
-    const dialog = dialogs.imageFileDialog("Save Image As", img.format.extension());
-    dialogs.showSaveDialog(cast(*c.GtkWindow, self.window), dialog, name_z.ptr, ViewerWindow, self, onImageSaveChosen);
-}
-
-fn onImageSaveChosen(self: *ViewerWindow, dest: [:0]const u8) void {
-    const img = self.pending_image orelse return;
-    defer self.dropPendingImage();
-    var err: ?*c.GError = null;
-    if (c.g_file_set_contents(dest.ptr, img.bytes.ptr, @intCast(img.bytes.len), &err) == 0) {
-        if (err) |e| c.g_error_free(e);
-        self.showToast("Couldn't save the image");
-        return;
-    }
-    self.showToast("Image saved");
-}
-
-fn dropPendingImage(self: *ViewerWindow) void {
-    if (self.pending_image) |img| self.allocator.free(img.bytes);
-    self.pending_image = null;
-}
-
 /// The metadata was edited in the Properties dialog: unsaved, and maybe a new title
 fn onMetadataChanged(userdata: ?*anyopaque) void {
     const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-    self.setDirty(true);
+    self.session.setDirty(true);
 }
 
 fn copySelectionToClipboard(self: *ViewerWindow) void {
     const doc = self.doc orelse return;
-    const page = self.sel_page orelse return;
-    if (self.sel_rects.len == 0) return;
-
-    const maybe_text = doc.copySelection(
-        self.allocator,
-        page,
-        self.sel_ax_pt,
-        self.sel_ay_pt,
-        self.sel_bx_pt,
-        self.sel_by_pt,
-    ) catch return;
-    const text = maybe_text orelse return;
+    const text = self.selection.text(self.allocator, doc) orelse return;
     defer self.allocator.free(text);
-
     ui.setClipboardText(self.canvas, text.ptr);
     self.showToast("Copied to clipboard");
 }
@@ -1788,9 +1090,9 @@ fn executeAction(self: *ViewerWindow, action: keymap.Action) void {
         .zoom_reset => self.applyZoom(.manual, 1.0, vw * 0.5, vh * 0.5),
         .zoom_fit_width => self.applyZoom(.fit_width, self.layout.zoom, vw * 0.5, vh * 0.5),
         .zoom_fit_page => self.applyZoom(.fit_page, self.layout.zoom, vw * 0.5, vh * 0.5),
-        .open_file => self.showOpenDialog(),
-        .save_file => self.saveCurrentFile(),
-        .save_file_as => self.saveFileAs(),
+        .open_file => self.session.showOpenDialog(),
+        .save_file => self.session.save(),
+        .save_file_as => self.session.saveAs(),
         .print_document => self.printDocument(),
         .toggle_annotate => {
             if (self.doc == null) return;
@@ -1799,8 +1101,8 @@ fn executeAction(self: *ViewerWindow, action: keymap.Action) void {
             const active = c.gtk_toggle_button_get_active(self.annot_toggle_btn) != 0;
             c.gtk_toggle_button_set_active(self.annot_toggle_btn, @intFromBool(!active));
         },
-        .undo => self.performUndo(),
-        .redo => self.performRedo(),
+        .undo => self.annots.undo(),
+        .redo => self.annots.redo(),
         .open_search => self.enterSearch(),
         .search_next => self.stepSearchMatch(1),
         .search_prev => self.stepSearchMatch(-1),
@@ -1843,20 +1145,18 @@ fn executeAction(self: *ViewerWindow, action: keymap.Action) void {
             if (dest) |d| self.scrollToView(d.scroll_x, d.scroll_y, null);
         },
         .quit => c.gtk_window_close(cast(*c.GtkWindow, self.window)),
-        .highlight_selection => self.highlightCurrentSelection(),
-        .edit_annot => if (self.context_annot) |ca| {
-            self.openEditFreeTextByObj(ca.page_index, ca.obj_num);
-        },
+        .highlight_selection => self.annots.highlightSelection(),
+        .edit_annot => if (self.context_annot) |ref| self.annots.editFreeText(ref),
         .delete_annot => {
-            const ca = self.context_annot orelse return;
+            const ref = self.context_annot orelse return;
             self.context_annot = null;
-            self.deleteAnnot(.{ .page_index = ca.page_index, .obj_num = ca.obj_num });
+            self.annots.delete(ref);
         },
         .open_context_link => if (self.context_link_uri) |uri| {
             ui.launchUri(cast(*c.GtkWindow, self.window), uri.ptr);
         },
-        .copy_image => self.copyContextImage(),
-        .save_image => self.saveContextImage(),
+        .copy_image => self.images.copyContext(),
+        .save_image => self.images.saveContext(),
         .copy_context_link => if (self.context_link_uri) |uri| {
             ui.setClipboardText(self.canvas, uri.ptr);
             self.showToast("Link copied to clipboard");
@@ -1870,7 +1170,7 @@ fn executeAction(self: *ViewerWindow, action: keymap.Action) void {
                 self.allocator,
                 cast(*c.GtkWidget, self.window),
                 doc,
-                self.current_path orelse "",
+                self.session.path orelse "",
                 &onMetadataChanged,
                 self,
             ) orelse return;
@@ -1898,35 +1198,7 @@ fn renderPageForPrint(self: *ViewerWindow, page_index: usize, dpi: f32) ?Rendere
     return doc.renderPageForPrint(page_index, dpi / 72.0, self.layout.rotation_deg);
 }
 
-fn showOpenDialog(self: *ViewerWindow) void {
-    const dialog = dialogs.pdfFileDialog("Open PDF Document");
-    c.gtk_file_dialog_open(dialog, cast(*c.GtkWindow, self.window), null, &onFileDialogFinished, self);
-    c.g_object_unref(dialog);
-}
-
 // ---------------- Canvas Callbacks ----------------
-
-fn drawInkStroke(
-    self: *ViewerWindow,
-    snapshot: draw.Snapshot,
-    page_index: usize,
-    rx: f32,
-    ry: f32,
-    px_per_pt: f64,
-    line_w: f32,
-    pts: []const PointPt,
-) void {
-    if (pts.len == 0) return;
-    self.ink_screen_scratch.clearRetainingCapacity();
-    for (pts) |pt| {
-        const vp = self.layout.pagePtToViewPt(page_index, pt.x, pt.y);
-        self.ink_screen_scratch.append(self.allocator, rx + @as(f32, @floatCast(@as(f64, vp.x) * px_per_pt))) catch break;
-        self.ink_screen_scratch.append(self.allocator, ry + @as(f32, @floatCast(@as(f64, vp.y) * px_per_pt))) catch break;
-    }
-    if (self.ink_screen_scratch.items.len >= 2) {
-        draw.polyline(snapshot, self.ink_screen_scratch.items, line_w, .{ self.ink_color[0], self.ink_color[1], self.ink_color[2], 1.0 });
-    }
-}
 
 /// Screen rectangle for unrotated page rect `r` on page `page` drawn with its top-left at
 /// `(origin_x, origin_y)`; each side is at least `min_size_pt` points.
@@ -2027,265 +1299,29 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
         }
 
         // Selection, or the highlight being dragged
-        if (self.sel_page != null and self.sel_page.? == p and self.sel_rects.len > 0) {
-            for (self.sel_rects) |r| {
+        if (self.selection.isOn(p)) {
+            for (self.selection.rects) |r| {
                 const hr = self.pageRectToScreen(p, rx, ry, r, 1.0);
-                if (self.annot_tool == .highlight) {
-                    draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ self.highlight_color[0], self.highlight_color[1], self.highlight_color[2], 0.45 });
+                if (self.annots.tool == .highlight) {
+                    draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ self.annots.highlight_color[0], self.annots.highlight_color[1], self.annots.highlight_color[2], 0.45 });
                 } else {
                     draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ 0.21, 0.52, 0.89, 0.35 });
                 }
             }
         }
 
-        // Ink strokes being drawn
-        if (self.ink.page == p) {
-            const line_w: f32 = @floatCast(@max(1.0, @as(f64, self.ink_stroke_width) * px_per_pt));
-            var strokes = self.ink.strokeIterator();
-            while (strokes.next()) |pts| self.drawInkStroke(snapshot, p, rx, ry, px_per_pt, line_w, pts);
-        }
+        // A drawing in progress
+        self.annots.drawInk(snapshot, p, rx, ry, px_per_pt);
     }
-    self.drawSelection(snapshot);
-}
-
-/// The selected annotation's outline and handles, or the picture of one being
-/// transformed, on top of the pages.
-fn drawSelection(self: *ViewerWindow, snapshot: draw.Snapshot) void {
-    const accent = [3]f32{ 0.21, 0.52, 0.89 };
-    if (self.annot_xform) |t| if (t.active or t.applied) {
-        const r = self.screenRect(t.ref.page_index, t.currentRect(), 0.0) orelse return;
-        const turned = t.kind == .rotate and t.angle != 0.0;
-        if (turned) draw.pushRotation(snapshot, r.x + r.w / 2.0, r.y + r.h / 2.0, std.math.radiansToDegrees(t.angle));
-        defer if (turned) draw.pop(snapshot);
-        if (t.texture) |tex| draw.texture(snapshot, tex, r.x, r.y, r.w, r.h, true);
-        if (!t.applied) {
-            const pad = SELECTION_PAD;
-            draw.border(snapshot, r.x - pad, r.y - pad, r.w + 2 * pad, r.h + 2 * pad, 1.5, .{ accent[0], accent[1], accent[2], 0.9 });
-        }
-        return;
-    };
-    const f = self.selectionFrame() orelse return;
-    const r = f.outline;
-    draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, .{ accent[0], accent[1], accent[2], 0.9 });
-    if (!f.hit.annot.isMovable()) return;
-    const half = HANDLE_SIZE / 2.0;
-    // Drawings also stretch along one axis from the middle of a side
-    const sides: usize = if (f.hit.annot.annot_type == .ink) 2 else 1;
-    for (0..sides) |side| for (0..4) |i| {
-        const p = if (side == 0) cornerPoint(r, @intCast(i)) else edgePoint(r, @intCast(i));
-        draw.rect(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, .{ 1.0, 1.0, 1.0, 1.0 });
-        draw.border(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, 1.5, .{ accent[0], accent[1], accent[2], 1.0 });
-    };
-    if (f.hit.annot.annot_type == .ink) {
-        const k = rotateKnob(r);
-        draw.rect(snapshot, k[0] - 0.75, r.y - ROTATE_KNOB_GAP + half, 1.5, ROTATE_KNOB_GAP - half, .{ accent[0], accent[1], accent[2], 0.9 });
-        draw.rect(snapshot, k[0] - half, k[1] - half, HANDLE_SIZE, HANDLE_SIZE, .{ accent[0], accent[1], accent[2], 1.0 });
-    }
+    self.annots.drawSelection(snapshot);
 }
 
 /// Widget rectangle of page rect `r` on page `page`, each side at least `min_size_pt`
-fn screenRect(self: *ViewerWindow, page: usize, r: SelectionRect, min_size_pt: f32) ?Layout.ViewRect {
+pub fn screenRect(self: *ViewerWindow, page: usize, r: SelectionRect, min_size_pt: f32) ?Layout.ViewRect {
     if (page >= self.layout.pageCount()) return null;
     const pr = self.layout.page_rects[page];
     const scroll = self.scrollPos();
     return self.pageRectToScreen(page, @floatCast(pr.x - scroll.x), @floatCast(pr.y - scroll.y), r, min_size_pt);
-}
-
-const SelectionFrame = struct { hit: AnnotHit, outline: Layout.ViewRect };
-
-/// The selected annotation and its outline on screen, unless it is being typed in
-fn selectionFrame(self: *ViewerWindow) ?SelectionFrame {
-    const sel = self.selectedAnnot() orelse return null;
-    if (self.inline_text.isActive()) return null;
-    const r = self.screenRect(sel.page_index, sel.annot.rect, 6.0) orelse return null;
-    const pad = SELECTION_PAD;
-    return .{ .hit = sel, .outline = .{ .x = r.x - pad, .y = r.y - pad, .w = r.w + 2 * pad, .h = r.h + 2 * pad } };
-}
-
-fn cornerPoint(r: Layout.ViewRect, i: u2) [2]f32 {
-    return switch (i) {
-        0 => .{ r.x, r.y },
-        1 => .{ r.x + r.w, r.y },
-        2 => .{ r.x + r.w, r.y + r.h },
-        3 => .{ r.x, r.y + r.h },
-    };
-}
-
-fn edgePoint(r: Layout.ViewRect, i: u2) [2]f32 {
-    return switch (i) {
-        0 => .{ r.x + r.w / 2.0, r.y },
-        1 => .{ r.x + r.w, r.y + r.h / 2.0 },
-        2 => .{ r.x + r.w / 2.0, r.y + r.h },
-        3 => .{ r.x, r.y + r.h / 2.0 },
-    };
-}
-
-fn rotateKnob(r: Layout.ViewRect) [2]f32 {
-    return .{ r.x + r.w / 2.0, r.y - ROTATE_KNOB_GAP };
-}
-
-/// The selection handle at widget point (x, y). Text and drawings resize; drawings turn.
-fn handleAt(self: *ViewerWindow, x: f64, y: f64) ?SelectionHandle {
-    if (self.annot_xform) |t| if (!t.applied) return null;
-    const f = self.selectionFrame() orelse return null;
-    if (!f.hit.annot.isMovable()) return null;
-    const px: f32 = @floatCast(x);
-    const py: f32 = @floatCast(y);
-    const near = struct {
-        fn within(p: [2]f32, qx: f32, qy: f32) bool {
-            return @abs(p[0] - qx) <= HANDLE_REACH and @abs(p[1] - qy) <= HANDLE_REACH;
-        }
-    }.within;
-    for (0..4) |i| {
-        if (near(cornerPoint(f.outline, @intCast(i)), px, py)) return .{ .corner = @intCast(i) };
-    }
-    if (f.hit.annot.annot_type != .ink) return null;
-    if (near(rotateKnob(f.outline), px, py)) return .rotate;
-    for (0..4) |i| {
-        if (near(edgePoint(f.outline, @intCast(i)), px, py)) return .{ .edge = @intCast(i) };
-    }
-    return null;
-}
-
-/// Start dragging annotation `hit` from widget point (x, y).
-fn beginAnnotTransform(self: *ViewerWindow, hit: AnnotHit, kind: TransformKind, from_side: bool, x: f64, y: f64) void {
-    self.dropAnnotTransform();
-    const page = hit.page_index;
-    const scroll = self.scrollPos();
-    const pt = self.docToClampedPagePt(page, x + scroll.x, y + scroll.y);
-    var t: AnnotTransform = .{
-        .ref = .{ .page_index = page, .obj_num = hit.annot.obj_num },
-        .annot_type = hit.annot.annot_type,
-        .kind = kind,
-        .rect = hit.annot.rect,
-        .font_size = hit.annot.font_size,
-        .start = if (kind == .rotate) .{ .x = @floatCast(x), .y = @floatCast(y) } else pt,
-    };
-    if (kind == .resize) {
-        // The rectangle corner nearest the press is dragged, the opposite one stays
-        const r = hit.annot.rect;
-        const left = @abs(pt.x - r.x0) < @abs(pt.x - r.x1);
-        const top = @abs(pt.y - r.y0) < @abs(pt.y - r.y1);
-        t.corner = .{ .x = if (left) r.x0 else r.x1, .y = if (top) r.y0 else r.y1 };
-        t.anchor = .{ .x = if (left) r.x1 else r.x0, .y = if (top) r.y1 else r.y0 };
-        if (from_side) {
-            // A side scales the page axis across it: whichever edge is nearer the press
-            const dx = @min(@abs(pt.x - r.x0), @abs(pt.x - r.x1));
-            const dy = @min(@abs(pt.y - r.y0), @abs(pt.y - r.y1));
-            t.axes = if (dx < dy) .x else .y;
-        }
-    }
-    self.annot_xform = t;
-}
-
-/// Past the drag threshold: draw the annotation as a picture that follows the pointer,
-/// and the page without it.
-fn activateAnnotTransform(self: *ViewerWindow, t: *AnnotTransform) void {
-    t.active = true;
-    const doc = self.doc orelse return;
-    const scale: f32 = @floatCast(self.layout.zoom * Layout.PT_TO_CSS_PX * self.surface_scale);
-    if (doc.renderAnnot(t.ref.page_index, t.ref.obj_num, scale, self.layout.rotation_deg, self.dark_mode)) |pix| {
-        t.texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples);
-    }
-    doc.setHiddenAnnot(t.ref);
-    self.invalidateAndRerenderPage(t.ref.page_index);
-}
-
-fn updateAnnotTransform(self: *ViewerWindow, t: *AnnotTransform, x: f64, y: f64, shift: bool) void {
-    const scroll = self.scrollPos();
-    const page = t.ref.page_index;
-    switch (t.kind) {
-        .move => {
-            const pt = self.docToClampedPagePt(page, x + scroll.x, y + scroll.y);
-            t.dx = pt.x - t.start.x;
-            t.dy = pt.y - t.start.y;
-        },
-        .resize => {
-            const pt = self.docToClampedPagePt(page, x + scroll.x, y + scroll.y);
-            const a = t.anchor;
-            const w = t.corner.x - a.x;
-            const h = t.corner.y - a.y;
-            if (w == 0.0 or h == 0.0) return;
-            // Never flip, nor shrink below a few points
-            var sx = @max((pt.x - a.x) / w, 4.0 / @abs(w));
-            var sy = @max((pt.y - a.y) / h, 4.0 / @abs(h));
-            // Text scales its font; drawings keep their proportions unless Shift is held
-            switch (t.axes) {
-                .x => sy = 1.0,
-                .y => sx = 1.0,
-                .both => if (t.annot_type == .free_text or !shift) {
-                    sx = @max(sx, sy);
-                    sy = sx;
-                },
-            }
-            if (t.annot_type == .free_text and t.font_size > 0.0) {
-                const size = std.math.clamp(@round(t.font_size * sx * 2.0) / 2.0, MIN_FONT_PT, MAX_FONT_PT);
-                sx = size / t.font_size;
-                sy = sx;
-            }
-            t.sx = sx;
-            t.sy = sy;
-        },
-        .rotate => {
-            const r = self.screenRect(page, t.rect, 0.0) orelse return;
-            const cx = r.x + r.w / 2.0;
-            const cy = r.y + r.h / 2.0;
-            const px: f32 = @floatCast(x);
-            const py: f32 = @floatCast(y);
-            var angle = std.math.atan2(py - cy, px - cx) - std.math.atan2(t.start.y - cy, t.start.x - cx);
-            if (shift) {
-                const step = std.math.degreesToRadians(15.0);
-                angle = @round(angle / step) * step;
-            }
-            t.angle = angle;
-        },
-    }
-    Canvas.queueDraw(self.canvas);
-}
-
-/// Apply the dragged change to the document, as one undo step.
-fn applyAnnotTransform(self: *ViewerWindow, t: *AnnotTransform) void {
-    t.applied = true;
-    const doc = self.doc orelse return;
-    doc.setHiddenAnnot(null);
-    const page = t.ref.page_index;
-    var err_buf: [256]u8 = @splat(0);
-    const changed = switch (t.kind) {
-        .move => @abs(t.dx) >= 0.5 or @abs(t.dy) >= 0.5,
-        .resize => @abs(t.sx - 1.0) > 0.001 or @abs(t.sy - 1.0) > 0.001,
-        .rotate => @abs(t.angle) > 0.001,
-    };
-    if (!changed) return self.invalidateAndRerenderPage(page);
-
-    if (t.kind == .resize and t.annot_type == .free_text) {
-        // Text grows with its font, from where its top-left corner lands
-        const hit = self.findAnnot(t.ref) orelse return self.invalidateAndRerenderPage(page);
-        const r = t.currentRect();
-        self.restyleFreeTextAt(hit, hit.annot.font_name, t.font_size * t.sx, hit.annot.color, .{ .x = r.x0, .y = r.y0 }, false);
-        return;
-    }
-    const r = t.rect;
-    const m: Matrix = switch (t.kind) {
-        .move => .{ .e = t.dx, .f = t.dy },
-        .resize => .scaleAbout(t.sx, t.sy, t.anchor.x, t.anchor.y),
-        .rotate => .rotateAbout(t.angle, (r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0),
-    };
-    const border_scale = if (t.kind == .resize) @sqrt(t.sx * t.sy) else 1.0;
-    doc.transformAnnot(page, t.ref.obj_num, m, border_scale, false, &err_buf) catch {
-        self.showErrorToast(&err_buf, "Failed to change annotation");
-        return self.invalidateAndRerenderPage(page);
-    };
-    self.onPageEdited(page);
-}
-
-fn dropAnnotTransform(self: *ViewerWindow) void {
-    const t = self.annot_xform orelse return;
-    self.annot_xform = null;
-    if (t.texture) |tex| draw.unref(tex);
-    if (t.active and !t.applied) {
-        if (self.doc) |doc| doc.setHiddenAnnot(null);
-        self.invalidateAndRerenderPage(t.ref.page_index);
-    }
 }
 
 fn onCanvasResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
@@ -2354,8 +1390,7 @@ fn onRenderCompletedIdle(userdata: ?*anyopaque) callconv(.c) void {
                 const page = k.cache_key.page_index;
                 if (page >= visible.start and page < visible.end) redraw = true;
                 self.cache.put(k.cache_key, t, item.pixmap.len) catch draw.unref(t);
-                // The page now shows the moved, resized or turned annotation itself
-                if (self.annot_xform) |x| if (x.applied and x.ref.page_index == page) self.dropAnnotTransform();
+                self.annots.pageRendered(page);
             },
         } else {
             item.pixmap.deinit();
@@ -2414,7 +1449,7 @@ fn onAnnotToggleChanged(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv
     if (active) {
         self.showFloating();
     } else {
-        self.setAnnotTool(.select);
+        self.annots.setTool(.select);
         self.hideFloatingLater(FLOATING_HIDE_MS);
     }
 }
@@ -2481,260 +1516,14 @@ fn onOverlayLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callcon
 fn onAnnotBarEvent(userdata: ?*anyopaque, event: AnnotBarEvent) void {
     const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
     switch (event) {
-        .tool => |tool| self.setAnnotTool(tool),
-        .color => |rgb| self.onAnnotColorChanged(rgb),
-        .font => |f| self.onAnnotFontChanged(f.family, f.size),
-        .stroke_width => |w| self.onAnnotStrokeWidthChanged(w),
+        .tool => |tool| self.annots.setTool(tool),
+        .color => |rgb| self.annots.setColor(rgb),
+        .font => |f| self.annots.setFont(f.family, f.size),
+        .stroke_width => |w| self.annots.setStrokeWidth(w),
         .undo => self.executeAction(.undo),
         .redo => self.executeAction(.redo),
         .save => self.executeAction(.save_file),
     }
-}
-
-fn onAnnotColorChanged(self: *ViewerWindow, rgb: [3]f32) void {
-    defer self.refocusAfterToolbar();
-    if (self.inline_text.isActive()) {
-        const t = self.inline_text.target;
-        return self.restyleInlineText(t.font_name, t.font_size, rgb);
-    }
-    if (self.selectedAnnot()) |sel| {
-        const a = sel.annot;
-        if (a.annot_type == .free_text) return self.restyleFreeText(sel, a.font_name, a.font_size, rgb);
-        return self.restyleAnnot(sel, rgb, null);
-    }
-    switch (self.annot_tool) {
-        .highlight, .select => self.highlight_color = rgb,
-        .freetext => self.freetext_color = rgb,
-        .ink => self.ink_color = rgb,
-    }
-}
-
-fn onAnnotFontChanged(self: *ViewerWindow, family: usize, size_pt: f32) void {
-    defer self.refocusAfterToolbar();
-    const name = fontNameBuf(family);
-    if (self.inline_text.isActive()) {
-        return self.restyleInlineText(name, size_pt, self.inline_text.target.color);
-    }
-    if (self.selectedAnnot()) |sel| {
-        if (sel.annot.annot_type == .free_text) return self.restyleFreeText(sel, name, size_pt, sel.annot.color);
-        return;
-    }
-    self.freetext_font_name = name;
-    self.freetext_font_size = size_pt;
-}
-
-fn onAnnotStrokeWidthChanged(self: *ViewerWindow, width_pt: f32) void {
-    defer self.refocusAfterToolbar();
-    if (self.selectedAnnot()) |sel| {
-        if (sel.annot.annot_type == .ink) self.restyleAnnot(sel, null, width_pt);
-        return;
-    }
-    self.ink_stroke_width = width_pt;
-}
-
-/// Once the toolbar changed the text being typed or the selected annotation, give the
-/// keyboard back to them, so typing, arrow keys and undo carry on.
-fn refocusAfterToolbar(self: *ViewerWindow) void {
-    if (self.inline_text.isActive()) {
-        self.inline_text.grabFocus();
-    } else if (self.selected_annot != null) {
-        _ = c.gtk_widget_grab_focus(self.canvas);
-    }
-}
-
-/// Restyle the text being typed. New text sets the Text tool's style for the next too.
-fn restyleInlineText(self: *ViewerWindow, font_name: [16]u8, font_size: f32, color: [3]f32) void {
-    var display = color;
-    if (self.dark_mode) display = dark.color(color);
-    self.inline_text.setStyle(font_name, font_size, color, display);
-    if (self.inline_text.target.obj_num == 0) {
-        self.freetext_font_name = font_name;
-        self.freetext_font_size = font_size;
-        self.freetext_color = color;
-    }
-}
-
-/// Type on the page: new text at `target`, or the FreeText annotation `target.obj_num`,
-/// which is hidden from the page meanwhile so its text does not show twice.
-fn beginInlineText(self: *ViewerWindow, target: InlineTextEditor.Target, initial_text: []const u8) void {
-    // The text may live in the page's annotation cache, which the steps below invalidate
-    const text = self.allocator.dupe(u8, initial_text) catch return;
-    defer self.allocator.free(text);
-    self.finishInlineText();
-    self.selected_annot = null;
-    const doc = self.doc orelse return;
-    if (target.obj_num != 0) {
-        doc.setHiddenAnnot(.{ .page_index = target.page_index, .obj_num = target.obj_num });
-        self.invalidateAndRerenderPage(target.page_index);
-    }
-    // Show the text in the colour the page will draw it in
-    var rgb = target.color;
-    if (self.dark_mode) rgb = dark.color(target.color);
-    self.inline_text.begin(self.canvas, target, text, rgb, &onPlaceInlineText, &onInlineTextDone, self);
-    self.syncAnnotBar();
-}
-
-fn onPlaceInlineText(userdata: ?*anyopaque, _: *c.GtkWidget) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-    const t = self.inline_text.target;
-    if (t.page_index >= self.layout.pageCount()) return self.inline_text.hide();
-    const scroll = self.scrollPos();
-    const page = self.layout.page_rects[t.page_index];
-    const v = self.layout.pagePtToViewPt(t.page_index, t.x_pt, t.y_pt);
-    const px_per_pt = self.layout.zoom * Layout.PT_TO_CSS_PX;
-    self.inline_text.allocate(
-        page.x - scroll.x + @as(f64, v.x) * px_per_pt,
-        page.y - scroll.y + @as(f64, v.y) * px_per_pt,
-        @as(f64, t.font_size) * px_per_pt,
-        self.layout.rotation_deg,
-    );
-}
-
-/// Esc or Ctrl+Enter in the editor: commit the text and select it, so the arrow keys
-/// move it and Enter edits it again, whatever the tool.
-fn onInlineTextDone(userdata: ?*anyopaque) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-    self.selectAnnot(self.commitInlineText());
-}
-
-fn finishInlineText(self: *ViewerWindow) void {
-    _ = self.commitInlineText();
-}
-
-/// Apply the text typed on the page: add, update or (when emptied) delete the FreeText
-/// annotation.
-/// Returns the text annotation now on the page, if any.
-fn commitInlineText(self: *ViewerWindow) ?Document.AnnotRef {
-    const done = self.inline_text.finish(self.allocator) orelse return null;
-    defer self.allocator.free(done.text);
-    defer self.syncAnnotBar();
-    const doc = self.doc orelse return null;
-    const t = done.target;
-    const editing = t.obj_num != 0;
-    if (editing) doc.setHiddenAnnot(null);
-    if (t.page_index >= self.layout.page_sizes_pt.len) return null;
-    var ref: Document.AnnotRef = .{ .page_index = t.page_index, .obj_num = t.obj_num };
-
-    if (editing and !done.modified) {
-        self.invalidateAndRerenderPage(t.page_index);
-        return ref;
-    }
-    if (done.isBlank()) {
-        if (!editing) return null;
-        var err_buf: [256]u8 = @splat(0);
-        doc.deleteAnnot(t.page_index, t.obj_num, &err_buf) catch {
-            self.showErrorToast(&err_buf, "Failed to delete text annotation");
-            self.invalidateAndRerenderPage(t.page_index);
-            return ref;
-        };
-        self.onPageEdited(t.page_index);
-        return null;
-    }
-
-    // An empty name makes the C side fall back to "Helv"
-    const font_len = std.mem.indexOfScalar(u8, &t.font_name, 0) orelse 0;
-    const font_z: [:0]const u8 = t.font_name[0..font_len :0];
-    // Where it was typed, even if it runs off the page: the writer saw it do so
-    const rect = done.annotRect();
-    var err_buf: [256]u8 = @splat(0);
-    const result = if (editing)
-        doc.updateFreeText(t.page_index, t.obj_num, rect, done.text, font_z, t.font_size, t.color, false, &err_buf)
-    else if (doc.addFreeText(t.page_index, rect, done.text, font_z, t.font_size, t.color, &err_buf)) |obj_num| {
-        ref.obj_num = obj_num;
-    } else |e| e;
-    _ = result catch {
-        self.showErrorToast(&err_buf, "Failed to save text annotation");
-        self.invalidateAndRerenderPage(t.page_index);
-        return if (editing) ref else null;
-    };
-    self.onPageEdited(t.page_index);
-    return ref;
-}
-
-fn beginFieldEdit(self: *ViewerWindow, field: Document.AnnotRef, vx: f64, vy: f64, initial_text: [*:0]const u8) void {
-    self.pending_field_edit = field;
-    dialogs.showTextPopover(self.canvas, vx, vy, "Edit Form Field", initial_text, ViewerWindow, self, onFieldEditApply);
-}
-
-fn onFieldEditApply(self: *ViewerWindow, text: [:0]const u8) void {
-    const field = self.pending_field_edit orelse return;
-    self.pending_field_edit = null;
-    const doc = self.doc orelse return;
-
-    var err_buf: [256]u8 = @splat(0);
-    doc.setTextWidgetValue(field.page_index, field.obj_num, text, &err_buf) catch {
-        self.showErrorToast(&err_buf, "Failed to update form field");
-        return;
-    };
-    self.onPageEdited(field.page_index);
-}
-
-fn openEditFreeTextByObj(self: *ViewerWindow, page_index: usize, obj_num: i32) void {
-    const hit = self.findAnnot(.{ .page_index = page_index, .obj_num = obj_num }) orelse return;
-    if (hit.annot.annot_type == .free_text) self.beginFreeTextEdit(page_index, hit.annot);
-}
-
-fn beginFreeTextEdit(self: *ViewerWindow, page_index: usize, a: PageAnnot) void {
-    self.beginInlineText(.{
-        .page_index = page_index,
-        .x_pt = a.rect.x0,
-        .y_pt = a.rect.y0,
-        .font_name = a.font_name,
-        .font_size = a.font_size,
-        .color = a.color,
-        .obj_num = a.obj_num,
-    }, if (a.contents) |s| s else "");
-}
-
-fn onSaveAsDialogChosen(self: *ViewerWindow, dest: [:0]const u8) void {
-    const doc = self.doc orelse return;
-    if (dest.len == 0) return;
-
-    self.watchFile(null);
-
-    var err_buf: [256]u8 = @splat(0);
-    doc.save(dest, false, &err_buf) catch {
-        self.watchFile(self.current_path);
-        self.showErrorToast(&err_buf, "Failed to save PDF");
-        return;
-    };
-
-    if (self.current_path) |old| self.allocator.free(old);
-    if (self.allocator.dupeSentinel(u8, dest, 0)) |dup| {
-        self.current_path = dup;
-        self.watchFile(dup);
-        self.updateWindowTitle();
-    } else |_| {
-        self.current_path = null;
-    }
-
-    self.setDirty(false);
-    self.showToast("Saved PDF");
-}
-
-fn onUnsavedCloseChoice(self: *ViewerWindow, choice: dialogs.UnsavedChoice) void {
-    switch (choice) {
-        .cancel => return,
-        .discard => {},
-        // Close only if the save succeeded
-        .save => {
-            self.saveCurrentFile();
-            if (self.dirty) return;
-        },
-    }
-    self.force_close = true;
-    c.gtk_window_close(cast(*c.GtkWindow, self.window));
-}
-
-fn onWindowCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gboolean {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return 0);
-    if (self.force_close) return 0;
-    self.finishInlineText();
-    if (self.dirty or self.ink.hasPoints()) {
-        dialogs.promptUnsavedChanges(cast(*c.GtkWidget, self.window), ViewerWindow, self, onUnsavedCloseChoice);
-        return 1;
-    }
-    return 0;
 }
 
 fn onSearchToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
@@ -2818,16 +1607,14 @@ fn onKeyPressed(
         }
     }
 
-    if ((keyval == keymap.Key.Return or keyval == keymap.Key.Escape) and self.ink.hasPoints()) {
-        self.commitInkSession();
+    if ((keyval == keymap.Key.Return or keyval == keymap.Key.Escape) and self.annots.ink.hasPoints()) {
+        self.annots.commitInk();
         return 1;
     }
-    if (self.selected_annot != null) {
-        if (self.onSelectedAnnotKey(keyval, state)) return 1;
-    }
+    if (self.annots.onKey(keyval, state)) return 1;
     if (keyval == keymap.Key.Escape) {
-        if (self.sel_rects.len > 0) {
-            self.clearSelection();
+        if (!self.selection.isEmpty()) {
+            self.selection.clear(self.allocator);
             Canvas.queueDraw(self.canvas);
             return 1;
         }
@@ -2835,8 +1622,8 @@ fn onKeyPressed(
             self.leaveSearch(false);
             return 1;
         }
-        if (self.annot_tool != .select) {
-            self.setAnnotTool(.select);
+        if (self.annots.tool != .select) {
+            self.annots.setTool(.select);
             return 1;
         }
     }
@@ -2872,40 +1659,18 @@ fn onSidebarAnnotContext(
     menus.showAnnotListContextMenu(list_widget, anchor_parent, x, y, is_freetext);
 }
 
-fn onFileChangedOnDisk(userdata: ?*anyopaque) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-    if (self.dirty) {
-        self.showToast("File changed on disk (unsaved edits preserved)");
-        return;
-    }
-    self.reloadCurrentFile();
-}
-
-fn onPasswordSubmitted(self: *ViewerWindow, pw: [:0]const u8) void {
-    const path = self.pending_pw_path orelse return;
-    self.pending_pw_path = null;
-    defer self.allocator.free(path);
-    self.loadFileInternal(path, pw, false);
-}
-
 fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
     self.pointer_x = x;
     self.pointer_y = y;
 
     // Mid-drag, the cursor stays what it was when the drag began
-    const dragging = if (self.annot_xform) |t| !t.applied else false;
-    const handle = if (dragging) self.hover_handle else self.handleAt(x, y);
-    if (!std.meta.eql(handle, self.hover_handle)) {
-        self.hover_handle = handle;
-        self.updateCanvasCursor();
-    }
-    if (dragging) return;
-    const hover: Hover = switch (self.annot_tool) {
-        .select => if (self.annotAtViewport(x, y, false)) |hit|
+    if (self.annots.pointerMoved(x, y) == .dragging) return;
+    const hover: Hover = switch (self.annots.tool) {
+        .select => if (self.annots.annotAtViewport(x, y, false)) |hit|
             (if (hit.annot.isMovable()) .movable else .clickable)
         else if (self.linkAtViewport(x, y) != null) .clickable else if (self.textAtViewport(x, y)) .text else if (self.imageAtViewport(x, y) != null) .image else .none,
-        .freetext => if (self.freeTextAtViewport(x, y) != null) .clickable else .none,
+        .freetext => if (self.annots.freeTextAtViewport(x, y) != null) .clickable else .none,
         else => .none,
     };
     if (hover != self.hover) {
@@ -2925,139 +1690,51 @@ fn onCanvasClick(gesture: *c.GtkGestureClick, n_press: c_int, x: f64, y: f64, us
         self.executeAction(.history_forward);
         return;
     }
-    // Clicks on the inline editor are its own, and the selection handles start a drag
-    if (self.inline_text.contains(x, y)) return;
-    if (button == 1) {
-        if (self.handleAt(x, y) != null) return;
-        if (self.annot_xform) |t| if (!t.applied and t.kind != .move) return;
-    }
-    // With the Text tool, clicking existing text edits it
-    if (button == 1 and self.annot_tool == .freetext) {
-        if (self.freeTextAtViewport(x, y)) |hit| {
-            if (!self.inline_text.isActive() or hit.annot.obj_num != self.inline_text.target.obj_num) {
-                self.beginFreeTextEdit(hit.page_index, hit.annot);
-                return;
-            }
-        }
-    }
-    if (self.inline_text.isActive()) {
-        // A click elsewhere finishes typing
-        self.finishInlineText();
-        if (button == 1 and self.annot_tool == .freetext) return;
-    }
-    if (button == 3) {
-        if (self.context_link_uri) |old| {
-            self.allocator.free(old);
-            self.context_link_uri = null;
-        }
-        var has_ext_link = false;
-        if (self.linkAtViewport(x, y)) |lnk| {
-            switch (lnk.target) {
-                .external => |uri| {
-                    if (self.allocator.dupeSentinel(u8, uri, 0)) |dup| {
-                        self.context_link_uri = dup;
-                        has_ext_link = true;
-                    } else |_| {}
-                },
-                .internal => {},
-            }
-        }
-
-        self.context_annot = null;
-        var annot_is_freetext = false;
-        if (self.annotAtViewport(x, y, false)) |hit_a| {
-            self.context_annot = .{ .page_index = hit_a.page_index, .obj_num = hit_a.annot.obj_num };
-            annot_is_freetext = (hit_a.annot.annot_type == .free_text);
-        }
-
-        // An image under the pointer can be copied or saved, at its own size
-        self.context_image = null;
-        if (self.hitTestViewport(x, y)) |hit| {
-            if (self.doc) |doc| if (doc.imageAt(hit.page_index, hit.x_pt, hit.y_pt)) {
-                self.context_image = .{ .page_index = hit.page_index, .x_pt = hit.x_pt, .y_pt = hit.y_pt };
-            };
-        }
-
-        menus.showContextMenu(self.window, self.canvas, x, y, .{
-            .has_selection = self.sel_rects.len > 0,
-            .has_external_link = has_ext_link,
-            .has_annot = self.context_annot != null,
-            .annot_is_freetext = annot_is_freetext,
-            .has_image = self.context_image != null,
-            .can_go_back = self.history.canGoBack(),
-            .can_go_forward = self.history.canGoForward(),
-        });
-        return;
-    }
+    if (self.annots.preClick(button, x, y)) return;
+    if (button == 3) return self.showContextMenu(x, y);
     if (button != 1) return;
 
     _ = c.gtk_widget_grab_focus(self.canvas);
-
-    // Text annotation placement tool
-    if (self.annot_tool == .freetext) {
-        const doc = self.doc orelse return;
-        if (!doc.isPdf()) {
-            self.showToast("Annotations are only supported on PDF files");
-            return;
-        }
-        const hit = self.hitTestViewport(x, y) orelse return;
-        self.beginInlineText(.{
-            .page_index = hit.page_index,
-            .x_pt = hit.x_pt,
-            .y_pt = hit.y_pt,
-            .font_name = self.freetext_font_name,
-            .font_size = self.freetext_font_size,
-            .color = self.freetext_color,
-        }, "");
-        return;
-    }
-
-    if (self.annot_tool != .select) return;
-
-    // Interactive AcroForm widgets & double-click FreeText editing in Select mode
-    const hit_annot = self.annotAtViewport(x, y, true);
-    if (hit_annot) |hit_a| {
-        if (hit_a.annot.annot_type == .widget and !hit_a.annot.is_readonly) {
-            const doc = self.doc orelse return;
-            switch (hit_a.annot.widget_type) {
-                .checkbox, .radiobutton => {
-                    var err_buf: [256]u8 = @splat(0);
-                    doc.toggleWidget(hit_a.page_index, hit_a.annot.obj_num, &err_buf) catch {
-                        self.showErrorToast(&err_buf, "Failed to toggle form field");
-                        return;
-                    };
-                    self.onPageEdited(hit_a.page_index);
-                    return;
-                },
-                .text => {
-                    self.beginFieldEdit(
-                        .{ .page_index = hit_a.page_index, .obj_num = hit_a.annot.obj_num },
-                        x,
-                        y,
-                        if (hit_a.annot.contents) |s| s.ptr else "",
-                    );
-                    return;
-                },
-                else => {},
-            }
-        } else if (hit_a.annot.annot_type == .free_text and n_press == 2) {
-            self.beginFreeTextEdit(hit_a.page_index, hit_a.annot);
-            return;
-        }
-    }
-
-    // Select the annotation clicked, or nothing when clicking elsewhere
-    self.selectAnnot(if (hit_annot) |h| if (h.annot.annot_type != .widget)
-        .{ .page_index = h.page_index, .obj_num = h.annot.obj_num }
-    else
-        null else null);
-
+    if (self.annots.click(n_press, x, y)) return;
     if (self.linkAtViewport(x, y)) |lnk| {
         switch (lnk.target) {
             .internal => |dest| self.jumpToLocation(dest.page, dest.y_pt, true),
             .external => |uri| ui.launchUri(cast(*c.GtkWindow, self.window), uri.ptr),
         }
     }
+}
+
+/// The context menu for what is under (x, y): a link, an annotation, an image, the
+/// selected text
+fn showContextMenu(self: *ViewerWindow, x: f64, y: f64) void {
+    if (self.context_link_uri) |old| {
+        self.allocator.free(old);
+        self.context_link_uri = null;
+    }
+    if (self.linkAtViewport(x, y)) |lnk| switch (lnk.target) {
+        .external => |uri| self.context_link_uri = self.allocator.dupeSentinel(u8, uri, 0) catch null,
+        .internal => {},
+    };
+
+    self.context_annot = null;
+    var annot_is_freetext = false;
+    if (self.annots.annotAtViewport(x, y, false)) |hit| {
+        self.context_annot = .{ .page_index = hit.page_index, .obj_num = hit.annot.obj_num };
+        annot_is_freetext = hit.annot.annot_type == .free_text;
+    }
+
+    // An image under the pointer can be copied or saved, at its own size
+    self.images.context = self.imageAtViewport(x, y);
+
+    menus.showContextMenu(self.window, self.canvas, x, y, .{
+        .has_selection = !self.selection.isEmpty(),
+        .has_external_link = self.context_link_uri != null,
+        .has_annot = self.context_annot != null,
+        .annot_is_freetext = annot_is_freetext,
+        .has_image = self.images.context != null,
+        .can_go_back = self.history.canGoBack(),
+        .can_go_forward = self.history.canGoForward(),
+    });
 }
 
 fn onCtrlScroll(
@@ -3122,55 +1799,22 @@ fn onDragBegin(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) call
 
 fn onSelectDragBegin(_: *c.GtkGestureDrag, start_x: f64, start_y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-    self.sel_dragging = false;
-    self.sel_start_vx = start_x;
-    self.sel_start_vy = start_y;
-
+    self.selection.dragging = false;
+    self.press_x = start_x;
+    self.press_y = start_y;
     if (self.layout.pageCount() == 0) return;
-    // The selection's handles resize or turn it, whatever the tool
-    if (self.handleAt(start_x, start_y)) |h| {
-        const sel = self.selectedAnnot() orelse return;
-        self.beginAnnotTransform(sel, if (h == .rotate) .rotate else .resize, h == .edge, start_x, start_y);
-        return;
-    }
-    if (self.annot_tool == .freetext) return;
 
-    const hit = self.hitTestViewport(start_x, start_y) orelse {
-        self.clearSelection();
+    const hit = self.hitTestViewport(start_x, start_y);
+    if (self.annots.dragBegin(start_x, start_y, hit)) return;
+    const at = hit orelse {
+        self.selection.clear(self.allocator);
         Canvas.queueDraw(self.canvas);
         return;
     };
-
-    // Ink freehand drawing tool (proximity-grouped multi-stroke sessions)
-    if (self.annot_tool == .ink) {
-        const pt: PointPt = .{ .x = hit.x_pt, .y = hit.y_pt };
-        // A stroke away from the current drawing starts a new annotation
-        if (self.ink.page != null and !self.ink.isNear(hit.page_index, pt, INK_GROUP_PROXIMITY_PT)) {
-            self.commitInkSession();
-        }
-        self.ink.beginStroke(self.allocator, hit.page_index, pt) catch return;
-        Canvas.queueDraw(self.canvas);
-        return;
-    }
-
-    // In Select mode, check if user is starting a drag on an existing FreeText or Ink annotation
-    if (self.annot_tool == .select) {
-        if (self.annotAtViewport(start_x, start_y, false)) |hit_a| {
-            if (hit_a.annot.isMovable()) {
-                self.beginAnnotTransform(hit_a, .move, false, start_x, start_y);
-                return;
-            }
-        }
-    }
-
-    self.sel_page = hit.page_index;
-    self.sel_ax_pt = hit.x_pt;
-    self.sel_ay_pt = hit.y_pt;
-    self.sel_bx_pt = hit.x_pt;
-    self.sel_by_pt = hit.y_pt;
+    self.selection.begin(at.page_index, .{ .x = at.x_pt, .y = at.y_pt });
 }
 
-fn docToClampedPagePt(self: *const ViewerWindow, page: usize, doc_x: f64, doc_y: f64) PointPt {
+pub fn docToClampedPagePt(self: *const ViewerWindow, page: usize, doc_x: f64, doc_y: f64) PointPt {
     const rect = self.layout.page_rects[page];
     const inv_scale = 1.0 / (self.layout.zoom * Layout.PT_TO_CSS_PX);
     const vx: f32 = @floatCast(std.math.clamp(doc_x - rect.x, 0.0, rect.width) * inv_scale);
@@ -3180,89 +1824,31 @@ fn docToClampedPagePt(self: *const ViewerWindow, page: usize, doc_x: f64, doc_y:
 
 fn onSelectDragUpdate(gesture: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-    // Move, resize or turn an annotation
-    if (self.annot_xform) |*t| if (!t.applied) {
-        if (!t.active) {
-            if (@abs(offset_x) < 4.0 and @abs(offset_y) < 4.0) return;
-            self.activateAnnotTransform(t);
-        }
-        const mods = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
-        self.updateAnnotTransform(t, self.sel_start_vx + offset_x, self.sel_start_vy + offset_y, (mods & keymap.Mod.SHIFT) != 0);
-        return;
-    };
+    const mods = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
+    if (self.annots.dragUpdate(self.press_x, self.press_y, offset_x, offset_y, (mods & keymap.Mod.SHIFT) != 0)) return;
     const doc = self.doc orelse return;
-
+    const page = self.selection.page orelse return;
+    if (!self.selection.dragging and @abs(offset_x) < 4.0 and @abs(offset_y) < 4.0) return;
     const scroll = self.scrollPos();
-    const sx = scroll.x;
-    const sy = scroll.y;
-    const doc_x = self.sel_start_vx + offset_x + sx;
-    const doc_y = self.sel_start_vy + offset_y + sy;
-
-    // Ink stroke drag
-    if (self.annot_tool == .ink and self.ink.dragging) {
-        const page = self.ink.page orelse return;
-        const pt = self.docToClampedPagePt(page, doc_x, doc_y);
-        const added = self.ink.addPoint(self.allocator, pt) catch return;
-        if (added) Canvas.queueDraw(self.canvas);
-        return;
-    }
-
-    const page = self.sel_page orelse return;
-    if (!self.sel_dragging and @abs(offset_x) < 4.0 and @abs(offset_y) < 4.0) return;
-    self.sel_dragging = true;
-
-    const pt = self.docToClampedPagePt(page, doc_x, doc_y);
-    self.sel_bx_pt = pt.x;
-    self.sel_by_pt = pt.y;
-
-    const rects = doc.highlightSelection(
-        self.allocator,
-        page,
-        self.sel_ax_pt,
-        self.sel_ay_pt,
-        self.sel_bx_pt,
-        self.sel_by_pt,
-    ) catch return;
-
-    if (self.sel_rects.len > 0) self.allocator.free(self.sel_rects);
-    self.sel_rects = rects;
+    const pt = self.docToClampedPagePt(page, self.press_x + offset_x + scroll.x, self.press_y + offset_y + scroll.y);
+    self.selection.extend(self.allocator, doc, pt);
     Canvas.queueDraw(self.canvas);
 }
 
 fn onSelectDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-
-    // Finalize single ink stroke within the current proximity-grouped session
-    if (self.annot_tool == .ink and self.ink.dragging) {
-        self.ink.endStroke(self.allocator);
-        self.updateUndoRedoState();
-        Canvas.queueDraw(self.canvas);
+    if (self.annots.dragEnd()) return;
+    // The Highlight tool highlights the text dragged across at once
+    if (self.annots.tool == .highlight and self.selection.dragging and !self.selection.isEmpty()) {
+        self.selection.dragging = false;
+        self.annots.highlightSelection();
         return;
     }
-
-    // Apply the moved, resized or turned annotation
-    if (self.annot_xform) |*t| if (!t.applied) {
-        if (t.active) {
-            self.applyAnnotTransform(t);
-        } else {
-            self.dropAnnotTransform();
-        }
-        Canvas.queueDraw(self.canvas);
-        return;
-    };
-
-    // In Highlight tool mode, immediately commit the selected text as a PDF Highlight annotation
-    if (self.annot_tool == .highlight and self.sel_dragging and self.sel_rects.len > 0) {
-        self.sel_dragging = false;
-        self.highlightCurrentSelection();
-        return;
-    }
-
-    if (!self.sel_dragging and self.sel_rects.len > 0) {
-        self.clearSelection();
+    if (!self.selection.dragging and !self.selection.isEmpty()) {
+        self.selection.clear(self.allocator);
         Canvas.queueDraw(self.canvas);
     }
-    self.sel_dragging = false;
+    self.selection.dragging = false;
 }
 
 fn onDragUpdate(_: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -3274,119 +1860,16 @@ fn onDragUpdate(_: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*
     );
 }
 
-/// A drag from an image starts dragging it out, as a file written to the cache folder as
-/// extracted (an embedded JPEG stays one). Only as a file, unless the preferences say
-/// otherwise: offered image data, Files and others turn into a texture and save as PNG.
-/// Text and annotations under the pointer keep their own drags (a scanned page's text
-/// layer covers its image).
-fn onImageDragPrepare(source: *c.GtkDragSource, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) ?*c.GdkContentProvider {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return null);
-    if (self.annot_tool != .select or self.textAtViewport(x, y)) return null;
-    if (self.annotAtViewport(x, y, false) != null) return null;
-    const hit = self.imageAtViewport(x, y) orelse return null;
-    const doc = self.doc orelse return null;
-    const img = doc.extractImage(self.allocator, hit.page_index, hit.x_pt, hit.y_pt) catch return null;
-    defer self.allocator.free(img.bytes);
-
-    const bytes = c.g_bytes_new(img.bytes.ptr, img.bytes.len);
-    defer c.g_bytes_unref(bytes);
-    const texture = c.gdk_texture_new_from_bytes(bytes, null) orelse return null;
-    defer c.g_object_unref(texture);
-    setDragIcon(source, texture);
-
-    const mime: [*:0]const u8 = if (img.format == .jpeg) "image/jpeg" else "image/png";
-    const file = self.writeDragFile(img, hit.page_index) orelse {
-        // Without a file, the bytes as extracted
-        return c.gdk_content_provider_new_for_bytes(mime, bytes);
-    };
-    defer c.g_object_unref(file);
-    var files = [_]*c.GFile{file};
-    const list = c.gdk_file_list_new_from_array(@ptrCast(&files), 1);
-    defer c.g_boxed_free(c.gdk_file_list_get_type(), list);
-    const file_provider = c.gdk_content_provider_new_typed(c.gdk_file_list_get_type(), list).?;
-    if (!settings.current.drag_image_data) return file_provider;
-    var providers = [_]*c.GdkContentProvider{ file_provider, c.gdk_content_provider_new_for_bytes(mime, bytes).? };
-    return c.gdk_content_provider_new_union(@ptrCast(&providers), providers.len);
-}
-
-/// The picture under the pointer while dragging: the image, scaled down to fit
-fn setDragIcon(source: *c.GtkDragSource, texture: *c.GdkTexture) void {
-    const tw: f32 = @floatFromInt(c.gdk_texture_get_width(texture));
-    const th: f32 = @floatFromInt(c.gdk_texture_get_height(texture));
-    const scale = @min(1.0, DRAG_ICON_PX / @max(tw, th));
-    const w = @max(1.0, tw * scale);
-    const h = @max(1.0, th * scale);
-    const snap = c.gtk_snapshot_new();
-    const bounds: c.graphene_rect_t = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = w, .height = h } };
-    c.gtk_snapshot_append_texture(snap, texture, &bounds);
-    const size: c.graphene_size_t = .{ .width = w, .height = h };
-    const paintable = c.gtk_snapshot_free_to_paintable(snap, &size) orelse return;
-    defer c.g_object_unref(paintable);
-    c.gtk_drag_source_set_icon(source, paintable, @intFromFloat(w / 2), @intFromFloat(h / 2));
-}
-
-/// Write a dragged image to the cache folder, named as Save Image As would name it
-fn writeDragFile(self: *ViewerWindow, img: ExtractedImage, page_index: usize) ?*c.GFile {
-    const base = std.Io.Dir.path.basename(self.current_path orelse "document.pdf");
-    const stem = if (std.mem.lastIndexOfScalar(u8, base, '.')) |dot| base[0..dot] else base;
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const dir = std.mem.printSentinel(&path_buf, "{s}/trapezist/images", .{std.mem.span(c.g_get_user_cache_dir())}, 0) catch return null;
-    if (c.g_mkdir_with_parents(dir.ptr, 0o700) != 0) return null;
-    var file_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = std.mem.printSentinel(&file_buf, "{s}/{s}-page-{d}.{s}", .{ dir, stem, page_index + 1, img.format.extension() }, 0) catch return null;
-    if (c.g_file_set_contents(path.ptr, img.bytes.ptr, @intCast(img.bytes.len), null) == 0) return null;
-    return c.g_file_new_for_path(path.ptr);
-}
-
-fn onFileDrop(
-    target: *c.GtkDropTarget,
-    value: *const c.GValue,
-    _: f64,
-    _: f64,
-    userdata: ?*anyopaque,
-) callconv(.c) c.gboolean {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return 0);
-    // An image dragged out of a document isn't one to open
-    if (c.gtk_drop_target_get_current_drop(target)) |drop| {
-        if (c.gdk_drop_get_drag(drop) != null) return 0;
-    }
-    const obj = c.g_value_get_object(value) orelse return 0;
-    return @intFromBool(self.openGFile(cast(*c.GFile, obj)));
-}
-
-fn onFileDialogFinished(
-    source: ?*c.GObject,
-    result: ?*c.GAsyncResult,
-    userdata: ?*anyopaque,
-) callconv(.c) void {
-    const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
-    const dialog: *c.GtkFileDialog = cast(*c.GtkFileDialog, source orelse return);
-    var gerr: ?*c.GError = null;
-    const gfile = c.gtk_file_dialog_open_finish(dialog, result, &gerr);
-    if (gerr) |e| {
-        c.g_error_free(e);
-        return;
-    }
-    if (gfile) |f| {
-        defer c.g_object_unref(f);
-        _ = self.openGFile(f);
-    }
-}
-
 fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
     if (self.zoom_label_idle != 0) _ = c.g_source_remove(self.zoom_label_idle);
     self.zoom_label_idle = 0;
     if (self.floating_hide_timer != 0) _ = c.g_source_remove(self.floating_hide_timer);
     self.floating_hide_timer = 0;
-    if (self.pending_pw_path) |p| {
-        self.allocator.free(p);
-        self.pending_pw_path = null;
-    }
     self.closeDocument(false);
+    self.session.deinit();
     self.annot_bar.destroy();
-    self.ink.deinit(self.allocator);
-    self.ink_screen_scratch.deinit(self.allocator);
+    self.annots.deinit(self.allocator);
     self.sidebar.deinit();
     self.history.deinit();
     self.search.deinit();
