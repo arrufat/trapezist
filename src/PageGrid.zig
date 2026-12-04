@@ -21,7 +21,6 @@ const cast = ui.cast;
 const connect = ui.connect;
 const PageGrid = @This();
 
-const CACHE_BYTES: usize = 96 * 1024 * 1024;
 const PREFETCH_ROWS: usize = 1;
 const PRIORITY_BASE: u32 = 1000;
 const ZOOM_STEP: f64 = 1.25;
@@ -62,7 +61,6 @@ badge: *c.PangoLayout,
 status: *c.GtkLabel,
 actions: *c.GActionMap,
 layout: Layout,
-cache: ui.TextureCache,
 surface_scale: f64 = 1.0,
 /// The style's accent colour, kept up to date
 accent: c.GdkRGBA,
@@ -163,7 +161,6 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
         .status = status,
         .actions = cast(*c.GActionMap, group),
         .layout = Layout.init(allocator),
-        .cache = ui.TextureCache.init(allocator, CACHE_BYTES),
         .accent = accentColor(),
     };
     connect(c.adw_style_manager_get_default(), "notify::accent-color-rgba", &onAccentChanged, self);
@@ -205,7 +202,6 @@ pub fn deinit(self: *PageGrid) void {
     self.selected.deinit(self.allocator);
     self.band_base.deinit(self.allocator);
     self.extract_pages.deinit(self.allocator);
-    self.cache.deinit();
     self.layout.deinit();
     self.allocator.destroy(self);
 }
@@ -244,7 +240,6 @@ pub fn close(self: *PageGrid) void {
     self.reveal_pending = false;
     // The canvas may already be gone (window teardown), and a hidden grid needs no redraw
     self.dropDrag();
-    self.cache.clear();
     self.layout.clear();
     self.labels.clear();
     self.selected.resize(self.allocator, 0, false) catch {};
@@ -255,7 +250,6 @@ pub fn close(self: *PageGrid) void {
 pub fn pagesChanged(self: *PageGrid) void {
     if (!self.shown) return;
     const d = self.doc() orelse return;
-    self.cache.remapPages(d.render_map);
     self.followPages(d.page_map, d.pageCount());
     self.layout.setPages(d.page_sizes) catch {};
     self.labels.clear();
@@ -301,13 +295,6 @@ fn followPages(self: *PageGrid, map: ?[]const ?usize, count: usize) void {
     };
 }
 
-/// After page `page_index` was changed (an annotation), or with null, any page
-pub fn invalidate(self: *PageGrid, page_index: ?usize) void {
-    if (!self.shown) return;
-    if (page_index) |p| self.cache.invalidatePage(p) else self.cache.invalidateAll();
-    self.scheduleVisible();
-}
-
 pub fn scheduleVisible(self: *PageGrid) void {
     if (!self.shown or self.pageCount() == 0) return;
     const r = self.window.renderer orelse return;
@@ -318,7 +305,7 @@ pub fn scheduleVisible(self: *PageGrid) void {
     const center = self.layout.visibleRange(scroll.y + h / 2.0, 0.0, 0).start;
     for (vis.start..vis.end) |p| {
         const key = self.keyFor(p);
-        if (self.cache.hasFresh(key)) continue;
+        if (self.window.thumbs.hasFresh(key)) continue;
         const dist: u32 = @intCast(if (p > center) p - center else center - p);
         r.enqueue(.{ .target = .grid, .cache_key = key }, self.renderScale(p), PRIORITY_BASE + dist, null);
     }
@@ -333,10 +320,9 @@ fn keyFor(self: *const PageGrid, p: usize) CacheKey {
     return .{ .page_index = p, .scale_key = @intFromFloat(std.math.clamp(scaled, 1.0, 1e9)) };
 }
 
-pub fn acceptRender(self: *PageGrid, key: CacheKey, tex: draw.Texture, byte_len: usize) void {
-    if (!self.shown or key.page_index >= self.pageCount()) return draw.unref(tex);
-    self.cache.put(key, tex, byte_len) catch draw.unref(tex);
-    Canvas.queueDraw(self.canvas);
+/// Show thumbnails just rendered
+pub fn thumbnailsRendered(self: *PageGrid) void {
+    if (self.shown) Canvas.queueDraw(self.canvas);
 }
 
 /// Thumbnails `factor` times as large, or back to their default size with null
@@ -935,10 +921,11 @@ fn drawPage(self: *PageGrid, snapshot: draw.Snapshot, p: usize, x: f32, y: f32, 
     const h: f32 = @as(f32, @floatCast(r.height)) * scale;
     draw.paper(snapshot, x, y, w, h, draw.white);
     const key = self.keyFor(p);
-    if (self.cache.get(key)) |tex| {
+    const thumbs = &self.window.thumbs;
+    if (thumbs.get(key)) |tex| {
         draw.texture(snapshot, tex, x, y, w, h, scale != 1.0);
-    } else if (self.cache.getBestFallback(key) orelse self.window.sidebar.thumb_cache.getBestFallback(key)) |fb| {
-        // Until its own thumbnail renders, the page's at another size, or the sidebar's
+    } else if (thumbs.getBestFallback(key)) |fb| {
+        // Until its own thumbnail renders, the page's at another size, as the sidebar's
         draw.texture(snapshot, fb.handle, x, y, w, h, true);
     }
 }

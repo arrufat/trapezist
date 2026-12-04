@@ -37,6 +37,7 @@ const cast = ui.cast;
 const connect = ui.connect;
 
 const DEFAULT_CACHE_BYTES: usize = 256 * 1024 * 1024;
+const THUMB_CACHE_BYTES: usize = 128 * 1024 * 1024;
 const PREFETCH_PAGES: usize = 2;
 const SCROLL_STEP_PX: f64 = 72.0;
 const ZOOM_STEP_FACTOR: f64 = 1.15;
@@ -87,6 +88,9 @@ selection: TextSelection = .{},
 images: ImageActions = .{},
 layout: Layout,
 cache: ui.TextureCache,
+/// Thumbnails, for the sidebar and Organize Pages alike, at the sizes each shows them:
+/// rendered again once after an edit, and either's stands in until the other's renders
+thumbs: ui.TextureCache,
 history: JumpHistory,
 find: Find,
 /// Pending zoom label update, see `updateZoomLabel`
@@ -141,7 +145,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const toast_overlay: *c.AdwToastOverlay = cast(*c.AdwToastOverlay, c.adw_toast_overlay_new());
     const split_view: *c.AdwOverlaySplitView = cast(*c.AdwOverlaySplitView, c.adw_overlay_split_view_new());
 
-    const sidebar = try Sidebar.create(allocator, &onSidebarJump, &onSidebarAnnotSelect, &onSidebarAnnotContext, &onSidebarPageContext, self);
+    const sidebar = try Sidebar.create(allocator, &self.thumbs, &onSidebarJump, &onSidebarAnnotSelect, &onSidebarAnnotContext, &onSidebarPageContext, self);
     errdefer sidebar.deinit();
     c.adw_overlay_split_view_set_sidebar(split_view, sidebar.root);
 
@@ -283,6 +287,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .page_grid = page_grid,
         .layout = Layout.init(allocator),
         .cache = ui.TextureCache.init(allocator, DEFAULT_CACHE_BYTES),
+        .thumbs = ui.TextureCache.init(allocator, THUMB_CACHE_BYTES),
         .history = JumpHistory.init(allocator),
         .find = Find.init(allocator),
     };
@@ -473,6 +478,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
         self.renderer = null;
     }
     self.cache.clear();
+    self.thumbs.clear();
     self.layout.clear();
     if (self.doc) |d| {
         d.deinit();
@@ -939,12 +945,11 @@ pub fn invalidateAndRerenderPage(self: *Window, page_index: usize) void {
 }
 
 fn invalidateAndRerenderPages(self: *Window, pages: []const usize) void {
-    self.rerenderPages(pages);
     for (pages) |p| {
-        self.sidebar.invalidateThumbPage(p);
+        self.thumbs.invalidatePage(p);
         self.sidebar.refreshPageAnnotations(p);
-        self.page_grid.invalidate(p);
     }
+    self.rerenderPages(pages);
 }
 
 /// Show any change to the document, wherever it was made: on the pages, in the sidebar,
@@ -975,6 +980,7 @@ fn pagesChanged(self: *Window) void {
     if (self.renderer) |r| r.invalidateContent();
     // The pages' renders go with them, shown until rendered again
     self.cache.remapPages(doc.render_map);
+    self.thumbs.remapPages(doc.render_map);
     self.annots.reset(true);
     self.context_annot = null;
     self.images.clear();
@@ -1038,10 +1044,9 @@ pub fn leaveOrganize(self: *Window, page: ?usize) void {
 fn invalidateAndRerenderAll(self: *Window) void {
     if (self.renderer) |r| r.invalidateContent();
     self.cache.invalidateAll();
+    self.thumbs.invalidateAll();
     self.restartRenders();
-    self.sidebar.invalidateAllThumbs();
     self.sidebar.refreshAnnotations();
-    self.page_grid.invalidate(null);
 }
 
 pub fn updateCanvasCursor(self: *Window) void {
@@ -1455,6 +1460,7 @@ fn onRenderCompletedIdle(userdata: ?*anyopaque) callconv(.c) void {
     // Only pages on screen need a redraw; thumbnails and prefetched pages don't
     const visible = self.layout.visibleRange(self.scrollPos().y, self.layout.viewport_height, 0);
     var redraw = false;
+    var thumbs_rendered = false;
     for (self.completed_scratch.items) |item| {
         const tex = draw.textureFromRgba(
             item.pixmap.samples,
@@ -1467,8 +1473,10 @@ fn onRenderCompletedIdle(userdata: ?*anyopaque) callconv(.c) void {
         );
         const k = item.key;
         if (tex) |t| switch (k.target) {
-            .thumb => self.sidebar.acceptRender(k.cache_key, t, item.pixmap.len),
-            .grid => self.page_grid.acceptRender(k.cache_key, t, item.pixmap.len),
+            .thumb, .grid => {
+                self.thumbs.put(k.cache_key, t, item.pixmap.len) catch draw.unref(t);
+                thumbs_rendered = true;
+            },
             .view => {
                 const page = k.cache_key.page_index;
                 if (page >= visible.start and page < visible.end) redraw = true;
@@ -1480,6 +1488,10 @@ fn onRenderCompletedIdle(userdata: ?*anyopaque) callconv(.c) void {
         }
     }
     if (redraw) Canvas.queueDraw(self.canvas);
+    if (thumbs_rendered) {
+        self.sidebar.thumbnailsRendered();
+        self.page_grid.thumbnailsRendered();
+    }
 }
 
 // ---------------- GTK Signal Callbacks ----------------
@@ -2014,6 +2026,7 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.chapter_marks.deinit(self.allocator);
     self.completed_scratch.deinit(self.allocator);
     self.cache.deinit();
+    self.thumbs.deinit();
     self.layout.deinit();
     self.allocator.destroy(self);
 }

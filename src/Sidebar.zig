@@ -28,7 +28,6 @@ const search_option_items = [_]struct { [*:0]const u8, [:0]const u8 }{
     .{ "_Regular Expression", "regex" },
 };
 
-const THUMB_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const THUMB_PREFETCH: usize = 4;
 const THUMB_PRIORITY_BASE: u32 = 1000;
 /// Room under each thumbnail for its page label, and the space before the next one
@@ -97,7 +96,8 @@ jump_userdata: ?*anyopaque,
 outline_targets: std.ArrayList(OutlineTarget) = .empty,
 annot_targets: std.ArrayList(AnnotTarget) = .empty,
 thumb_layout: Layout,
-thumb_cache: ui.TextureCache,
+/// The window's, shared with Organize Pages
+thumbs: *ui.TextureCache,
 renderer: ?*Renderer = null,
 doc: ?*Document = null,
 annots_stale: bool = false,
@@ -121,6 +121,7 @@ const AnnotTarget = struct {
 
 pub fn create(
     allocator: Allocator,
+    thumbs: *ui.TextureCache,
     on_jump: JumpCallback,
     on_annot_select: AnnotSelectCallback,
     on_annot_context: AnnotContextCallback,
@@ -275,7 +276,7 @@ pub fn create(
         .on_page_context = on_page_context,
         .jump_userdata = jump_userdata,
         .thumb_layout = Layout.init(allocator),
-        .thumb_cache = ui.TextureCache.init(allocator, THUMB_CACHE_BYTES),
+        .thumbs = thumbs,
     };
     self.thumb_layout.setViewport(240.0, 600.0);
     self.thumb_layout.setZoomMode(.fit_width);
@@ -309,7 +310,6 @@ pub fn deinit(self: *Sidebar) void {
     self.thumb_labels.deinit();
     self.outline_targets.deinit(self.allocator);
     self.annot_targets.deinit(self.allocator);
-    self.thumb_cache.deinit();
     self.thumb_layout.deinit();
     self.allocator.destroy(self);
 }
@@ -319,7 +319,6 @@ pub fn clear(self: *Sidebar, update_ui: bool) void {
     self.doc = null;
     self.annots_stale = false;
     self.outline_stale = false;
-    self.thumb_cache.clear();
     self.thumb_layout.clear();
     self.thumb_labels.clear();
     self.outline_targets.clearRetainingCapacity();
@@ -363,7 +362,6 @@ pub fn loadDocument(self: *Sidebar, doc: *Document, renderer: *Renderer, surface
 /// shown. Their renders are left to the caller.
 pub fn pagesChanged(self: *Sidebar) void {
     const doc = self.doc orelse return;
-    self.thumb_cache.remapPages(doc.render_map);
     self.thumb_layout.setPages(doc.page_sizes) catch {};
     self.thumb_labels.clear();
     Canvas.setVirtualSize(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
@@ -421,16 +419,9 @@ pub fn setActivePage(self: *Sidebar, page_index: usize) void {
     }
 }
 
-/// Take ownership of a completed thumbnail render.
-pub fn acceptRender(self: *Sidebar, key: CacheKey, tex: draw.Texture, byte_len: usize) void {
-    if (self.thumb_layout.pageCount() == 0) {
-        draw.unref(tex);
-        return;
-    }
-    self.thumb_cache.put(key, tex, byte_len) catch {
-        draw.unref(tex);
-    };
-    Canvas.queueDraw(self.thumb_canvas);
+/// Show thumbnails just rendered
+pub fn thumbnailsRendered(self: *Sidebar) void {
+    if (self.visible) Canvas.queueDraw(self.thumb_canvas);
 }
 
 pub fn scheduleVisibleThumbnails(self: *Sidebar) void {
@@ -448,20 +439,10 @@ pub fn scheduleVisibleThumbnails(self: *Sidebar) void {
     var p = range.start;
     while (p < range.end) : (p += 1) {
         const key: CacheKey = .{ .page_index = p, .scale_key = s_key };
-        if (self.thumb_cache.hasFresh(key)) continue;
+        if (self.thumbs.hasFresh(key)) continue;
         const dist: u32 = @intCast(if (p >= center) p - center else center - p);
         r.enqueue(.{ .target = .thumb, .cache_key = key }, eff_scale, THUMB_PRIORITY_BASE + dist, null);
     }
-}
-
-pub fn invalidateThumbPage(self: *Sidebar, page_index: usize) void {
-    self.thumb_cache.invalidatePage(page_index);
-    self.refreshThumbsIfVisible();
-}
-
-pub fn invalidateAllThumbs(self: *Sidebar) void {
-    self.thumb_cache.invalidateAll();
-    self.refreshThumbsIfVisible();
 }
 
 /// Mark the annotations list out of date (document load, undo/redo). It is rebuilt
@@ -1018,9 +999,9 @@ fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int,
         draw.paper(snapshot, rx, ry, rw, rh, draw.white);
 
         const key: CacheKey = .{ .page_index = p, .scale_key = s_key };
-        if (self.thumb_cache.get(key)) |tex| {
+        if (self.thumbs.get(key)) |tex| {
             draw.texture(snapshot, tex, rx, ry, rw, rh, false);
-        } else if (self.thumb_cache.getBestFallback(key)) |fb| {
+        } else if (self.thumbs.getBestFallback(key)) |fb| {
             draw.texture(snapshot, fb.handle, rx, ry, rw, rh, true);
         }
 
