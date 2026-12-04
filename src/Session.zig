@@ -7,7 +7,7 @@ const c = @import("c");
 
 const Document = @import("Document.zig");
 const Window = @import("Window.zig");
-const Canvas = @import("canvas.zig");
+const Canvas = @import("Canvas.zig");
 const Layout = @import("layout.zig");
 const dialogs = @import("dialogs.zig");
 const settings = @import("settings.zig");

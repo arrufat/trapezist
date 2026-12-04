@@ -8,6 +8,25 @@ const ui = @import("ui.zig");
 const draw = @import("draw.zig");
 const ScrollPos = @import("layout.zig").ScrollPos;
 const Band = @import("layout.zig").Band;
+const Canvas = @This();
+
+/// The widget's own state, kept in its GObject instance
+hadjustment: ?*c.GtkAdjustment = null,
+vadjustment: ?*c.GtkAdjustment = null,
+hscroll_policy: c.GtkScrollablePolicy = c.GTK_SCROLL_NATURAL,
+vscroll_policy: c.GtkScrollablePolicy = c.GTK_SCROLL_NATURAL,
+/// Watched for scale changes while realized
+surface: ?*c.GdkSurface = null,
+virtual_width: f64 = 0,
+virtual_height: f64 = 0,
+/// When set, vertical scrolling stays within this span of the virtual area
+band: ?Band = null,
+cb: ?Callbacks = null,
+userdata: ?*anyopaque = null,
+/// Child drawn over the pages, e.g. an inline text editor, placed by `place`
+overlay: ?*c.GtkWidget = null,
+place: ?PlaceFn = null,
+overlay_userdata: ?*anyopaque = null,
 
 pub const Callbacks = struct {
     on_snapshot: *const fn (?*anyopaque, draw.Snapshot, width: c_int, height: c_int) void,
@@ -19,30 +38,11 @@ pub const Callbacks = struct {
 /// Gives the overlay child its allocation with gtk_widget_size_allocate.
 pub const PlaceFn = *const fn (?*anyopaque, *c.GtkWidget) void;
 
-const State = struct {
-    hadjustment: ?*c.GtkAdjustment = null,
-    vadjustment: ?*c.GtkAdjustment = null,
-    hscroll_policy: c.GtkScrollablePolicy = c.GTK_SCROLL_NATURAL,
-    vscroll_policy: c.GtkScrollablePolicy = c.GTK_SCROLL_NATURAL,
-    /// Watched for scale changes while realized
-    surface: ?*c.GdkSurface = null,
-    virtual_width: f64 = 0,
-    virtual_height: f64 = 0,
-    /// When set, vertical scrolling stays within this span of the virtual area
-    band: ?Band = null,
-    cb: ?Callbacks = null,
-    userdata: ?*anyopaque = null,
-    /// Child drawn over the pages, e.g. an inline text editor, placed by `place`
-    overlay: ?*c.GtkWidget = null,
-    place: ?PlaceFn = null,
-    overlay_userdata: ?*anyopaque = null,
-};
-
 const Instance = extern struct {
     parent: c.GtkWidget,
-    state: [@sizeOf(State)]u8 align(@alignOf(State)),
+    state: [@sizeOf(Canvas)]u8 align(@alignOf(Canvas)),
 
-    fn get(self: *Instance) *State {
+    fn get(self: *Instance) *Canvas {
         return @ptrCast(&self.state);
     }
 };
@@ -73,7 +73,7 @@ fn instanceOf(widget: anytype) *Instance {
     return ui.cast(*Instance, widget);
 }
 
-fn stateOf(widget: anytype) *State {
+fn stateOf(widget: anytype) *Canvas {
     return instanceOf(widget).get();
 }
 
