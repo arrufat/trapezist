@@ -348,6 +348,7 @@ pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
         .{ .title = "Undo", .accel = "<Control>z" },
         .{ .title = "Redo", .accel = "<Control><Shift>z <Control>y" },
         .{ .title = "Copy Selected Text or Annotation", .accel = "<Control>c", .action = .copy_selection },
+        .{ .title = "Select Text in a Box", .accel = "", .subtitle = "Drag with Alt held: one column, or part of a table" },
         .{ .title = "Cut Selected Annotation", .accel = "<Control>x" },
         .{ .title = "Paste Annotation", .accel = "<Control>v", .subtitle = "At the pointer" },
         .{ .title = "Paste Annotation in Place", .accel = "<Control><Shift>v", .subtitle = "On the current page" },

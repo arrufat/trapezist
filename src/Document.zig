@@ -1185,6 +1185,10 @@ pub fn snapSelection(self: *Document, page_index: usize, a: *geometry.PointPt, b
     _ = mc.tpz_stext_snap(self.root_ctx, stext, @ptrCast(a), @ptrCast(b), @backingInt(mode));
 }
 
+/// What a selection from one point to another takes: the text read between them, or that in
+/// the box they are corners of
+pub const SelectionShape = enum { flow, block };
+
 /// Compute highlight rectangles for a text selection on `page_index` (in PDF points).
 /// Caller owns the returned slice and must free it with `allocator.free`.
 pub fn highlightSelection(
@@ -1195,12 +1199,14 @@ pub fn highlightSelection(
     ay: f32,
     bx: f32,
     by: f32,
+    shape: SelectionShape,
 ) ![]SelectionRect {
     const stext = self.stextFor(page_index) orelse return &.{};
     var rects: std.ArrayList(SelectionRect) = .empty;
     errdefer rects.deinit(allocator);
     var gather: Gather(mc.TpzRect, SelectionRect, sameLayout(mc.TpzRect, SelectionRect)) = .{ .allocator = allocator, .list = &rects };
-    if (mc.tpz_stext_highlight(self.root_ctx, stext, ax, ay, bx, by, @TypeOf(gather).emit, &gather) != 0) return error.OutOfMemory;
+    const highlight = if (shape == .block) &mc.tpz_stext_highlight_block else &mc.tpz_stext_highlight;
+    if (highlight(self.root_ctx, stext, ax, ay, bx, by, @TypeOf(gather).emit, &gather) != 0) return error.OutOfMemory;
     return rects.toOwnedSlice(allocator);
 }
 
@@ -1219,10 +1225,12 @@ pub fn copySelection(
     ay: f32,
     bx: f32,
     by: f32,
+    shape: SelectionShape,
 ) !?[:0]u8 {
     const stext = self.stextFor(page_index) orelse return null;
     var one: GatherOne(u8, [:0]u8, selectionText) = .{ .allocator = allocator };
-    if (mc.tpz_stext_copy(self.root_ctx, stext, ax, ay, bx, by, @TypeOf(one).emit, &one) != 0) return error.OutOfMemory;
+    const copy = if (shape == .block) &mc.tpz_stext_copy_block else &mc.tpz_stext_copy;
+    if (copy(self.root_ctx, stext, ax, ay, bx, by, @TypeOf(one).emit, &one) != 0) return error.OutOfMemory;
     return one.item;
 }
 
@@ -1236,7 +1244,7 @@ const PLACE_WORDS = 6;
 pub fn wordsFrom(self: *Document, allocator: Allocator, page_index: usize, y_pt: f32) ?[:0]u8 {
     if (page_index >= self.pageCount()) return null;
     const size = self.page_sizes[page_index];
-    const text = (self.copySelection(allocator, page_index, 0.0, y_pt, size.width, size.height) catch null) orelse return null;
+    const text = (self.copySelection(allocator, page_index, 0.0, y_pt, size.width, size.height, .flow) catch null) orelse return null;
     defer allocator.free(text);
 
     var out: std.ArrayList(u8) = .empty;
@@ -3604,7 +3612,7 @@ test "a line of page text is found, and replaced alone, as one undo step" {
     try std.testing.expect(obj != null);
     const Text = struct {
         fn at(d: *Document, x: f32, y: f32) ![:0]u8 {
-            return (try d.copySelection(std.testing.allocator, 0, x, y, 400, y)) orelse try std.testing.allocator.dupeSentinel(u8, "", 0);
+            return (try d.copySelection(std.testing.allocator, 0, x, y, 400, y, .flow)) orelse try std.testing.allocator.dupeSentinel(u8, "", 0);
         }
     };
     {
@@ -3723,7 +3731,7 @@ test "a selection snaps to the word or the line around a point" {
         var a = at;
         var b = at;
         doc.snapSelection(0, &a, &b, e[0]);
-        const text = (try doc.copySelection(alloc, 0, a.x, a.y, b.x, b.y)) orelse return error.TestUnexpectedResult;
+        const text = (try doc.copySelection(alloc, 0, a.x, a.y, b.x, b.y, .flow)) orelse return error.TestUnexpectedResult;
         defer alloc.free(text);
         try std.testing.expectEqualStrings(e[1], std.mem.trim(u8, text, " \n"));
     }
@@ -3734,7 +3742,7 @@ test "a selection snaps to the word or the line around a point" {
         var a = ends[0];
         var b = ends[1];
         doc.snapSelection(0, &a, &b, .words);
-        const text = (try doc.copySelection(alloc, 0, a.x, a.y, b.x, b.y)) orelse return error.TestUnexpectedResult;
+        const text = (try doc.copySelection(alloc, 0, a.x, a.y, b.x, b.y, .flow)) orelse return error.TestUnexpectedResult;
         defer alloc.free(text);
         try std.testing.expectEqualStrings("on Thursday.", std.mem.trim(u8, text, " \n"));
     }
@@ -3940,7 +3948,7 @@ test "a place in a book is found again once its text is laid out larger, even ov
         const m = large.findNear(allocator, words, guess) orelse return error.NotFound;
         // The rest of the page from the match, its lines joined
         const size = large.page_sizes[m.page_index];
-        const rest = (try large.copySelection(allocator, m.page_index, 0.0, m.rect.y0, size.width, size.height)) orelse return error.NoText;
+        const rest = (try large.copySelection(allocator, m.page_index, 0.0, m.rect.y0, size.width, size.height, .flow)) orelse return error.NoText;
         defer allocator.free(rest);
         std.mem.replaceScalar(u8, rest, '\n', ' ');
         try std.testing.expect(std.mem.startsWith(u8, rest, two));
@@ -4835,4 +4843,35 @@ test "a PDF's layers are listed, and hiding one leaves its text out" {
     try std.testing.expect(doc.textAt(0, 90, 185));
     // Seen otherwise, the PDF itself is as it was
     try std.testing.expect(!doc.hasUnsavedChanges());
+}
+
+test "a box selects one column of text, line by line" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var err_buf: [256]u8 = undefined;
+    const path = "/tmp/trapezist_block_select_test.pdf";
+    const content = "BT /F1 18 Tf 72 700 Td (Left one) Tj 228 0 Td (Right one) Tj -228 -30 Td (Left two) Tj 228 0 Td (Right two) Tj ET";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    // From the bottom right of the left column to its top left: the corners either way
+    const text = (try doc.copySelection(alloc, 0, 200, 130, 60, 75, .block)) orelse return error.NoText;
+    defer alloc.free(text);
+    try std.testing.expectEqualStrings("Left one\nLeft two", text);
+    const rects = try doc.highlightSelection(alloc, 0, 200, 130, 60, 75, .block);
+    defer alloc.free(rects);
+    try std.testing.expectEqual(2, rects.len);
+    for (rects) |r| try std.testing.expect(r.x1 < 300);
+
+    // The same points read in order take the right column's first line too
+    const flow = (try doc.copySelection(alloc, 0, 60, 75, 200, 130, .flow)) orelse return error.NoText;
+    defer alloc.free(flow);
+    try std.testing.expect(std.mem.indexOf(u8, flow, "Right one") != null);
 }

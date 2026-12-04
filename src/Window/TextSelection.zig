@@ -21,6 +21,9 @@ dragging: bool = false,
 /// What a click selects once released, or a drag from it extends by: words after a
 /// double click, lines after a triple
 snap: Document.SnapMode = .chars,
+/// The text read from one end to the other, or that in the box they are corners of, as an
+/// Alt+drag selects
+shape: Document.SelectionShape = .flow,
 
 pub fn isEmpty(self: TextSelection) bool {
     return self.rects.len == 0;
@@ -36,9 +39,10 @@ pub fn clear(self: *TextSelection, allocator: Allocator) void {
     self.* = .{};
 }
 
-/// A drag begins at `pt` on `page`
-pub fn begin(self: *TextSelection, page: usize, pt: PointPt) void {
+/// A drag begins at `pt` on `page`, selecting text of `shape`
+pub fn begin(self: *TextSelection, page: usize, pt: PointPt, shape: Document.SelectionShape) void {
     self.page = page;
+    self.shape = shape;
     self.anchor = pt;
     self.from = pt;
     self.to = pt;
@@ -56,14 +60,15 @@ pub fn extend(self: *TextSelection, allocator: Allocator, doc: *Document, pt: Po
 pub fn selectAround(self: *TextSelection, allocator: Allocator, doc: *Document, page: usize, pt: PointPt, mode: Document.SnapMode) void {
     self.page = page;
     self.anchor = pt;
+    self.shape = .flow;
     self.select(allocator, doc, page, pt, pt, mode);
 }
 
 fn select(self: *TextSelection, allocator: Allocator, doc: *Document, page: usize, a: PointPt, b: PointPt, mode: Document.SnapMode) void {
     var from = a;
     var to = b;
-    if (mode != .chars) doc.snapSelection(page, &from, &to, mode);
-    const rects = doc.highlightSelection(allocator, page, from.x, from.y, to.x, to.y) catch return;
+    if (mode != .chars and self.shape == .flow) doc.snapSelection(page, &from, &to, mode);
+    const rects = doc.highlightSelection(allocator, page, from.x, from.y, to.x, to.y, self.shape) catch return;
     allocator.free(self.rects);
     self.rects = rects;
     self.from = from;
@@ -74,5 +79,5 @@ fn select(self: *TextSelection, allocator: Allocator, doc: *Document, page: usiz
 pub fn text(self: TextSelection, allocator: Allocator, doc: *Document) ?[:0]u8 {
     const page = self.page orelse return null;
     if (self.isEmpty()) return null;
-    return doc.copySelection(allocator, page, self.from.x, self.from.y, self.to.x, self.to.y) catch null;
+    return doc.copySelection(allocator, page, self.from.x, self.from.y, self.to.x, self.to.y, self.shape) catch null;
 }

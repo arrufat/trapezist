@@ -191,6 +191,11 @@ enum { TPZ_SELECT_CHARS = 0, TPZ_SELECT_WORDS = 1, TPZ_SELECT_LINES = 2 };
 int tpz_stext_snap(TpzContext *ctx, TpzStext *st, TpzPoint *a, TpzPoint *b, int mode);
 /* Emits the selection's UTF-8 text, as one const char; 0 on success */
 int tpz_stext_copy(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit, void *user);
+/* As tpz_stext_highlight and tpz_stext_copy, for the characters in the box with corners
+ * a and b, whatever the reading order: a column, or part of a table. Each line's
+ * characters in it make one TpzRect, and one line of the text. */
+int tpz_stext_highlight_block(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit, void *user);
+int tpz_stext_copy_block(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit, void *user);
 typedef struct TpzBytes {
     const unsigned char *data;
     size_t len;

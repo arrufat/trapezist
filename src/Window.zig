@@ -1429,6 +1429,15 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
             }
             c.gtk_snapshot_pop(snapshot);
         }
+        // The box an Alt+drag selects in, as it is dragged
+        if (self.selection.shape == .block and self.selection.dragging and self.selection.page == p) {
+            const a = self.selection.anchor;
+            const b = self.selection.to;
+            const box: SelectionRect = .{ .x0 = @min(a.x, b.x), .y0 = @min(a.y, b.y), .x1 = @max(a.x, b.x), .y1 = @max(a.y, b.y) };
+            const r = self.layout.pageRectToScreen(p, rx, ry, box, 0.0);
+            const color = self.annotator.selectionColor();
+            draw.rectOutline(snapshot, r.x, r.y, r.w, r.h, 1.0, .{ color[0], color[1], color[2], 0.9 });
+        }
 
         self.annotator.drawPage(snapshot, p, rx, ry);
     }
@@ -2065,6 +2074,13 @@ fn onSelectDragBegin(gesture: *c.GtkGestureDrag, start_x: f64, start_y: f64, use
 
     const claim = cast(*c.GtkGesture, gesture);
     const hit = self.hitTestViewport(start_x, start_y);
+    // Alt+drag selects the text in a box, wherever it starts: a column, or part of a table
+    const mods = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
+    if (mods & keymap.Mod.ALT != 0) if (hit) |at| {
+        _ = c.gtk_gesture_set_state(claim, c.GTK_EVENT_SEQUENCE_CLAIMED);
+        self.selection.begin(at.page_index, .{ .x = at.x_pt, .y = at.y_pt }, .block);
+        return;
+    };
     if (self.annotator.dragBegin(start_x, start_y, hit)) {
         _ = c.gtk_gesture_set_state(claim, c.GTK_EVENT_SEQUENCE_CLAIMED);
         return;
@@ -2079,7 +2095,7 @@ fn onSelectDragBegin(gesture: *c.GtkGestureDrag, start_x: f64, start_y: f64, use
         Canvas.queueDraw(self.canvas);
         return;
     };
-    self.selection.begin(at.page_index, .{ .x = at.x_pt, .y = at.y_pt });
+    self.selection.begin(at.page_index, .{ .x = at.x_pt, .y = at.y_pt }, .flow);
 }
 
 /// The point of page `page` nearest viewport point (vx, vy)
@@ -2107,6 +2123,8 @@ fn onSelectDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) 
     const snap = self.selection.snap;
     self.selection.dragging = false;
     self.selection.snap = .chars;
+    // Without the box dragged
+    if (dragged and self.selection.shape == .block) Canvas.queueDraw(self.canvas);
     if (!dragged and snap != .chars) if (self.textHitAt(self.press_x, self.press_y)) |hit| {
         self.selection.selectAround(self.allocator, self.doc.?, hit.page_index, .{ .x = hit.x_pt, .y = hit.y_pt }, snap);
         Canvas.queueDraw(self.canvas);

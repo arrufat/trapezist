@@ -773,6 +773,47 @@ int tpz_stext_copy(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, 
     SelectionArgs a = { st, { ax, ay }, { bx, by }, { emit_text, user } };
     return run(ctx, NULL, do_copy, &a, NULL, 0);
 }
+static fz_rect block_area(const SelectionArgs *a) {
+    return (fz_rect){ fminf(a->a.x, a->b.x), fminf(a->a.y, a->b.y), fmaxf(a->a.x, a->b.x), fmaxf(a->a.y, a->b.y) };
+}
+
+/* Each line's characters in the box, as fz_copy_rectangle takes them */
+static void do_highlight_block(fz_context *fz, TpzDoc *doc, void *args) {
+    (void)doc;
+    const SelectionArgs *a = args;
+    fz_rect area = block_area(a);
+    for (fz_stext_block *block = ((fz_stext_page *)a->st)->first_block; block; block = block->next) {
+        if (block->type != FZ_STEXT_BLOCK_TEXT) continue;
+        for (fz_stext_line *line = block->u.t.first_line; line; line = line->next) {
+            fz_rect r = fz_empty_rect;
+            for (fz_stext_char *ch = line->first_char; ch; ch = ch->next) {
+                fz_rect cr = fz_rect_from_quad(ch->quad);
+                if (!fz_is_empty_rect(fz_intersect_rect(cr, area))) r = fz_union_rect(r, cr);
+            }
+            if (!fz_is_empty_rect(r)) emit(fz, &a->out, &r);
+        }
+    }
+}
+
+int tpz_stext_highlight_block(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit_rect, void *user) {
+    SelectionArgs a = { st, { ax, ay }, { bx, by }, { emit_rect, user } };
+    return run(ctx, NULL, do_highlight_block, &a, NULL, 0);
+}
+
+static void do_copy_block(fz_context *fz, TpzDoc *doc, void *args) {
+    (void)doc;
+    const SelectionArgs *a = args;
+    char *text = fz_copy_rectangle(fz, (fz_stext_page *)a->st, block_area(a), 0);
+    fz_try(fz) emit(fz, &a->out, text);
+    fz_always(fz) fz_free(fz, text);
+    fz_catch(fz) fz_rethrow(fz);
+}
+
+int tpz_stext_copy_block(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit_text, void *user) {
+    SelectionArgs a = { st, { ax, ay }, { bx, by }, { emit_text, user } };
+    return run(ctx, NULL, do_copy_block, &a, NULL, 0);
+}
+
 /* ---- Fonts ---- */
 
 typedef struct FontScan {
