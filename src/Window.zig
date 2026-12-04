@@ -871,9 +871,14 @@ pub fn imageAtViewport(self: *Window, vx: f64, vy: f64) ?Layout.HitResult {
 
 /// Whether a drag from this viewport point would select text
 pub fn textAtViewport(self: *Window, vx: f64, vy: f64) bool {
-    const doc = self.doc orelse return false;
-    const hit = self.hitTestViewport(vx, vy) orelse return false;
-    return doc.textAt(hit.page_index, hit.x_pt, hit.y_pt);
+    return self.textHitAt(vx, vy) != null;
+}
+
+/// The page point at viewport point (vx, vy), if there is text there
+fn textHitAt(self: *Window, vx: f64, vy: f64) ?Layout.HitResult {
+    const doc = self.doc orelse return null;
+    const hit = self.hitTestViewport(vx, vy) orelse return null;
+    return if (doc.textAt(hit.page_index, hit.x_pt, hit.y_pt)) hit else null;
 }
 
 fn linkAtViewport(self: *Window, vx: f64, vy: f64) ?PageLink {
@@ -1871,6 +1876,12 @@ fn onCanvasClick(gesture: *c.GtkGestureClick, n_press: c_int, x: f64, y: f64, us
 
     _ = c.gtk_widget_grab_focus(self.canvas);
     if (self.annots.click(n_press, x, y)) return;
+    // Selected on release, after the page's drag has seen the press too
+    self.selection.snap = switch (n_press) {
+        2 => .words,
+        3 => .lines,
+        else => .chars,
+    };
     if (self.linkAtViewport(x, y)) |lnk| {
         switch (lnk.target) {
             .internal => |dest| self.jumpToLocation(dest.page, dest.y_pt, true),
@@ -2025,7 +2036,14 @@ fn onSelectDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) 
     const self: *Window = cast(*Window, userdata orelse return);
     if (self.annots.dragEnd()) return;
     const dragged = self.selection.dragging;
+    const snap = self.selection.snap;
     self.selection.dragging = false;
+    self.selection.snap = .chars;
+    if (!dragged and snap != .chars) if (self.textHitAt(self.press_x, self.press_y)) |hit| {
+        self.selection.selectAround(self.allocator, self.doc.?, hit.page_index, .{ .x = hit.x_pt, .y = hit.y_pt }, snap);
+        Canvas.queueDraw(self.canvas);
+        return;
+    };
     if (self.selection.isEmpty()) return;
     if (dragged) return self.annots.markSelection();
     self.selection.clear(self.allocator);

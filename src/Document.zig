@@ -771,6 +771,18 @@ pub fn textAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) bool {
     return mc.tpz_stext_text_at(stext, x_pt, y_pt) != 0;
 }
 
+pub const SnapMode = enum(c_int) {
+    chars = mc.TPZ_SELECT_CHARS,
+    words = mc.TPZ_SELECT_WORDS,
+    lines = mc.TPZ_SELECT_LINES,
+};
+
+/// Widen the selection from `a` to `b` on `page_index`, in place, to whole words or lines
+pub fn snapSelection(self: *Document, page_index: usize, a: *layout.PointPt, b: *layout.PointPt, mode: SnapMode) void {
+    const stext = self.stextFor(page_index) orelse return;
+    _ = mc.tpz_stext_snap(self.root_ctx, stext, @ptrCast(a), @ptrCast(b), @backingInt(mode));
+}
+
 /// Compute highlight rectangles for a text selection on `page_index` (in PDF points).
 /// Caller owns the returned slice and must free it with `allocator.free`.
 pub fn highlightSelection(
@@ -2349,4 +2361,37 @@ test "annotations move to another page, and are copied and pasted within and acr
     try std.testing.expectEqual(@as(usize, 1), there.len);
     try std.testing.expectEqualStrings("Moved", there[0].contents.?);
     try std.testing.expect(there[0].rect.x1 <= 612.5 and there[0].rect.y1 <= 792.5);
+}
+
+test "a selection snaps to the word or the line around a point" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_snap_test.pdf";
+    const content =
+        "BT /F1 12 Tf 72 700 Td (First line, above.) Tj ET " ++
+        "BT /F1 12 Tf 72 686 Td (Meeting on Thursday.) Tj ET";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    // Inside "on", on the second line (baseline at y = 106 as MuPDF sees the page)
+    const at: layout.PointPt = .{ .x = 122, .y = 102 };
+    const expected = [_]struct { SnapMode, []const u8 }{ .{ .words, "on" }, .{ .lines, "Meeting on Thursday." } };
+    for (expected) |e| {
+        var a = at;
+        var b = at;
+        doc.snapSelection(0, &a, &b, e[0]);
+        const text = (try doc.copySelection(alloc, 0, a.x, a.y, b.x, b.y)) orelse return error.TestUnexpectedResult;
+        defer alloc.free(text);
+        try std.testing.expectEqualStrings(e[1], std.mem.trim(u8, text, " \n"));
+    }
 }

@@ -16,6 +16,8 @@ to: PointPt = .{ .x = 0.0, .y = 0.0 },
 rects: []SelectionRect = &.{},
 /// The pointer has moved far enough to select
 dragging: bool = false,
+/// What a click selects once released: words on a double click, lines on a triple
+snap: Document.SnapMode = .chars,
 
 pub fn isEmpty(self: TextSelection) bool {
     return self.rects.len == 0;
@@ -46,6 +48,16 @@ pub fn extend(self: *TextSelection, allocator: Allocator, doc: *Document, pt: Po
     const rects = doc.highlightSelection(allocator, page, self.from.x, self.from.y, pt.x, pt.y) catch return;
     allocator.free(self.rects);
     self.rects = rects;
+}
+
+/// Select the word or line (`mode`) around `pt` on `page`
+pub fn selectAround(self: *TextSelection, allocator: Allocator, doc: *Document, page: usize, pt: PointPt, mode: Document.SnapMode) void {
+    var from = pt;
+    var to = pt;
+    doc.snapSelection(page, &from, &to, mode);
+    const rects = doc.highlightSelection(allocator, page, from.x, from.y, to.x, to.y) catch return;
+    allocator.free(self.rects);
+    self.* = .{ .page = page, .from = from, .to = to, .rects = rects };
 }
 
 /// The selected text, owned by the caller; null when nothing is selected

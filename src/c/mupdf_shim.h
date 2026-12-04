@@ -175,6 +175,11 @@ int tpz_stext_text_at(TpzStext *st, float x, float y);
 int tpz_stext_image_at(TpzStext *st, float x, float y);
 /* Emits each TpzRect highlighting the selection from a to b; 0 on success */
 int tpz_stext_highlight(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit, void *user);
+/* As FZ_SELECT_* */
+enum { TPZ_SELECT_CHARS = 0, TPZ_SELECT_WORDS = 1, TPZ_SELECT_LINES = 2 };
+/* Widen the selection from `a` to `b` (x, y), in place, to whole words or lines
+ * (TPZ_SELECT_*); 0 on success */
+int tpz_stext_snap(TpzContext *ctx, TpzStext *st, float a[2], float b[2], int mode);
 /* Emits the selection's UTF-8 text, as one const char; 0 on success */
 int tpz_stext_copy(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit, void *user);
 /* Typefaces a line of text is closest to, as the standard fonts MuPDF draws FreeText in */

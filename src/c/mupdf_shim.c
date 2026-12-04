@@ -973,6 +973,25 @@ int tpz_stext_highlight(TpzContext *ctx, TpzStext *st, float ax, float ay, float
     return run(ctx, NULL, do_highlight, &a, NULL, 0);
 }
 
+typedef struct SnapArgs {
+    TpzStext *st;
+    fz_point a, b;
+    int mode;
+} SnapArgs;
+
+static void do_snap(fz_context *fz, TpzDoc *doc, void *args) {
+    (void)doc;
+    SnapArgs *s = args;
+    fz_snap_selection(fz, (fz_stext_page *)s->st, &s->a, &s->b, s->mode);
+}
+
+int tpz_stext_snap(TpzContext *ctx, TpzStext *st, float a[2], float b[2], int mode) {
+    SnapArgs s = { st, { a[0], a[1] }, { b[0], b[1] }, mode };
+    int status = run(ctx, NULL, do_snap, &s, NULL, 0);
+    a[0] = s.a.x, a[1] = s.a.y, b[0] = s.b.x, b[1] = s.b.y;
+    return status;
+}
+
 static void do_copy(fz_context *fz, TpzDoc *doc, void *args) {
     (void)doc;
     const SelectionArgs *a = args;
