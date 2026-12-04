@@ -1535,13 +1535,21 @@ int tpz_doc_add_markup(
     size_t err_len
 ) {
     if (out_obj_num) *out_obj_num = 0;
-    if (!rects || count == 0 || (type != TPZ_ANNOT_HIGHLIGHT && type != TPZ_ANNOT_REDACT)) {
+    enum pdf_annot_type pdf_type;
+    const char *name;
+    switch (type) {
+        case TPZ_ANNOT_HIGHLIGHT: pdf_type = PDF_ANNOT_HIGHLIGHT; name = "Add Highlight"; break;
+        case TPZ_ANNOT_UNDERLINE: pdf_type = PDF_ANNOT_UNDERLINE; name = "Add Underline"; break;
+        case TPZ_ANNOT_STRIKE_OUT: pdf_type = PDF_ANNOT_STRIKE_OUT; name = "Add Strikeout"; break;
+        case TPZ_ANNOT_SQUIGGLY: pdf_type = PDF_ANNOT_SQUIGGLY; name = "Add Squiggly Underline"; break;
+        case TPZ_ANNOT_REDACT: pdf_type = PDF_ANNOT_REDACT; name = "Mark for Redaction"; break;
+        default: pdf_type = PDF_ANNOT_UNKNOWN; name = NULL; break;
+    }
+    if (!rects || count == 0 || !name) {
         write_err(err_buf, err_len, "invalid markup arguments");
         return -1;
     }
-    int redact = type == TPZ_ANNOT_REDACT;
-    MarkupOp op = { redact ? PDF_ANNOT_REDACT : PDF_ANNOT_HIGHLIGHT, rects, (int)count, rgb, opacity, 0 };
-    const char *name = redact ? "Mark for Redaction" : "Add Highlight";
+    MarkupOp op = { pdf_type, rects, (int)count, rgb, opacity, 0 };
     int status = run_pdf_page_op(ctx, doc, page_num, name, 0, 0, op_add_markup, &op, err_buf, err_len);
     if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
     return status;
@@ -2160,6 +2168,82 @@ int tpz_doc_set_annot_style(
     }
     StyleOp op = { rgb, border_width };
     return run_pdf_page_op(ctx, doc, page_num, "Restyle Annotation", merge, obj_num, op_set_annot_style, &op, err_buf, err_len);
+}
+
+typedef struct RemarkOp {
+    enum pdf_annot_type type;
+    const float *rgb;
+    float opacity;
+    int out_obj_num;
+} RemarkOp;
+
+/* Recolour text markup `target`, or put markup of another type over the same text in
+ * its place */
+static void op_remark(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
+    (void)pdf;
+    RemarkOp *op = ud;
+    if (pdf_annot_type(fz, target) == op->type) {
+        pdf_set_annot_color(fz, target, 3, op->rgb);
+        pdf_set_annot_opacity(fz, target, op->opacity);
+        pdf_update_annot(fz, target);
+        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, target));
+        return;
+    }
+    int n = pdf_annot_quad_point_count(fz, target);
+    if (n <= 0) fz_throw(fz, FZ_ERROR_ARGUMENT, "not text markup");
+    fz_quad *quads = fz_malloc_array(fz, n, fz_quad);
+    pdf_annot *annot = NULL;
+    fz_var(annot);
+    fz_try(fz) {
+        for (int i = 0; i < n; i++) quads[i] = pdf_annot_quad_point(fz, target, i);
+        annot = create_annot(fz, page, op->type);
+        pdf_set_annot_quad_points(fz, annot, n, quads);
+        pdf_set_annot_color(fz, annot, 3, op->rgb);
+        pdf_set_annot_opacity(fz, annot, op->opacity);
+        pdf_update_annot(fz, annot);
+        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
+        pdf_delete_annot(fz, page, target);
+        pdf_update_page(fz, page);
+    } fz_always(fz) {
+        pdf_drop_annot(fz, annot);
+        fz_free(fz, quads);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_doc_remark(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    int obj_num,
+    TpzAnnotType type,
+    const float rgb[3],
+    float opacity,
+    int merge,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+) {
+    if (out_obj_num) *out_obj_num = 0;
+    enum pdf_annot_type pdf_type;
+    switch (type) {
+        case TPZ_ANNOT_HIGHLIGHT: pdf_type = PDF_ANNOT_HIGHLIGHT; break;
+        case TPZ_ANNOT_UNDERLINE: pdf_type = PDF_ANNOT_UNDERLINE; break;
+        case TPZ_ANNOT_STRIKE_OUT: pdf_type = PDF_ANNOT_STRIKE_OUT; break;
+        case TPZ_ANNOT_SQUIGGLY: pdf_type = PDF_ANNOT_SQUIGGLY; break;
+        default:
+            write_err(err_buf, err_len, "not a text markup type");
+            return -1;
+    }
+    if (obj_num <= 0 || !rgb) {
+        write_err(err_buf, err_len, "invalid markup arguments");
+        return -1;
+    }
+    RemarkOp op = { pdf_type, rgb, opacity, 0 };
+    int status = run_pdf_page_op(ctx, doc, page_num, "Change Markup", merge, obj_num, op_remark, &op, err_buf, err_len);
+    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
+    return status;
 }
 
 static void op_delete_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {

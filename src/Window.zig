@@ -1826,6 +1826,7 @@ fn onAnnotBarEvent(userdata: ?*anyopaque, event: AnnotEditor.Bar.Event) void {
             _ = c.gtk_widget_grab_focus(self.canvas);
         },
         .color => |rgb| self.annots.setColor(rgb),
+        .markup => |i| self.annots.setMarkupKind(@fromBackingInt(i)),
         .font => |f| self.annots.setFont(f.family, f.size),
         .stroke_width => |w| self.annots.setStrokeWidth(w),
         .apply_redactions => self.annots.applyRedactions(),
@@ -2106,6 +2107,7 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
 
     menus.showContextMenu(self.window, self.canvas, x, y, .{
         .has_selection = !self.selection.isEmpty(),
+        .markup_picker = if (self.doc) |d| if (d.isPdf() and !self.selection.isEmpty()) AnnotEditor.MarkupPicker.create(&self.annots) else null else null,
         .has_external_link = self.context_link_uri != null,
         .has_annot = self.context_annot != null,
         .annot_is_freetext = annot_is_freetext,

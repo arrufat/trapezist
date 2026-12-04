@@ -21,6 +21,7 @@ pub const Bar = @import("AnnotEditor/Bar.zig");
 const Ink = @import("AnnotEditor/Ink.zig");
 const InlineText = @import("AnnotEditor/InlineText.zig");
 const FieldEditor = @import("AnnotEditor/FieldEditor.zig");
+pub const MarkupPicker = @import("AnnotEditor/MarkupPicker.zig");
 const Canvas = @import("Canvas.zig");
 const dark = @import("dark.zig");
 const dialogs = @import("dialogs.zig");
@@ -133,7 +134,12 @@ const Transform = struct {
 };
 
 tool: Tool = .select,
-highlight_color: [3]f32 = .{ 1.0, 0.92, 0.25 },
+highlight_color: [3]f32 = MarkupPicker.colors[0],
+/// How the menu of selected text last marked it
+markup_kind: Document.Markup = .highlight,
+/// The text markup made from that menu while it is open, which its further choices
+/// change rather than add to
+menu_markup: ?AnnotRef = null,
 freetext_color: [3]f32 = .{ 0.10, 0.10, 0.12 },
 ink_color: [3]f32 = .{ 0.10, 0.17, 0.36 },
 freetext_font_name: [16]u8 = fontNameBuf(0),
@@ -181,6 +187,7 @@ pub fn reset(self: *AnnotEditor, update_ui: bool) void {
     self.redact_area = null;
     self.selected = null;
     self.last_edit = null;
+    self.menu_markup = null;
 }
 
 fn fontFamilyIndex(font_name: *const [16]u8) usize {
@@ -300,15 +307,16 @@ pub fn syncBar(self: *AnnotEditor) void {
     if (self.selected != null) {
         if (self.selectedAnnot()) |sel| {
             const a = sel.annot;
+            const markup = markupOf(a);
             const kind: Tool = switch (a.annot_type) {
                 .free_text => .freetext,
-                .highlight => .highlight,
                 .ink => .ink,
                 .redact => .redact,
-                else => .select,
+                else => if (markup != null) .highlight else .select,
             };
             bar.showOptions(kind);
             bar.setColor(a.color);
+            if (markup) |m| bar.setMarkup(@backingInt(m));
             if (kind == .freetext) bar.setFont(fontFamilyIndex(&a.font_name), a.font_size);
             if (kind == .ink and a.border_width > 0.0) bar.setStrokeWidth(a.border_width);
             return;
@@ -323,6 +331,7 @@ pub fn syncBar(self: *AnnotEditor) void {
         .ink => self.ink_color,
     };
     bar.setColor(col);
+    bar.setMarkup(@backingInt(self.markup_kind));
     bar.setFont(fontFamilyIndex(&self.freetext_font_name), self.freetext_font_size);
     bar.setStrokeWidth(self.ink_stroke_width);
 }
@@ -360,6 +369,39 @@ pub fn setFont(self: *AnnotEditor, family: usize, size_pt: f32) void {
     }
     self.freetext_font_name = name;
     self.freetext_font_size = size_pt;
+}
+
+/// How text markup `a` marks its text, if it is text markup
+fn markupOf(a: PageAnnot) ?Document.Markup {
+    const name = a.subtypeName();
+    if (std.mem.eql(u8, name, "Highlight")) return .highlight;
+    if (std.mem.eql(u8, name, "StrikeOut")) return .strike_out;
+    if (std.mem.eql(u8, name, "Underline")) return .underline;
+    if (std.mem.eql(u8, name, "Squiggly")) return .squiggly;
+    return null;
+}
+
+/// Mark text as `kind` with the Highlight tool, or mark the selected markup's text so
+pub fn setMarkupKind(self: *AnnotEditor, kind: Document.Markup) void {
+    defer self.refocusAfterToolbar();
+    if (self.selectedAnnot()) |sel| {
+        const old = markupOf(sel.annot) orelse return;
+        if (old == kind) return;
+        const w = self.window();
+        const doc = w.doc orelse return;
+        const ref: AnnotRef = .{ .page_index = sel.page_index, .obj_num = sel.annot.obj_num };
+        var err_buf: [256]u8 = @splat(0);
+        const obj = doc.remark(ref.page_index, ref.obj_num, kind, sel.annot.color, self.joinsLastEdit(.restyle, ref), &err_buf) catch {
+            return w.showErrorToast(&err_buf, "Failed to change the markup");
+        };
+        // A new annotation in its place, still selected
+        const now: AnnotRef = .{ .page_index = ref.page_index, .obj_num = obj };
+        self.selected = now;
+        self.noteEdit(.restyle, now);
+        self.edited(ref.page_index);
+        return;
+    }
+    self.markup_kind = kind;
 }
 
 pub fn setStrokeWidth(self: *AnnotEditor, width_pt: f32) void {
@@ -575,21 +617,54 @@ pub fn onKey(self: *AnnotEditor, keyval: c.guint, state: c.GdkModifierType) bool
 
 /// Highlight the selected text
 pub fn highlightSelection(self: *AnnotEditor) void {
+    _ = self.addMarkup(.highlight, self.highlight_color);
+}
+
+/// Mark the selected text as `kind` in `rgb`, which the menu of selected text then
+/// offers first, and highlights are made in
+/// offers first, and highlights are made in. Once marked, while the menu stays open, the
+/// same text is marked anew, in one undo step.
+pub fn markSelectionAs(self: *AnnotEditor, kind: Document.Markup, rgb: [3]f32) void {
+    self.markup_kind = kind;
+    self.highlight_color = rgb;
+    self.syncBar();
     const w = self.window();
-    const doc = w.doc orelse return;
-    const page = w.selection.page orelse return;
-    if (w.selection.isEmpty()) return;
-    if (!doc.isPdf()) {
-        w.showToast("Annotations are only supported on PDF files");
+    if (self.menu_markup) |m| {
+        const doc = w.doc orelse return;
+        var err_buf: [256]u8 = @splat(0);
+        const obj = doc.remark(m.page_index, m.obj_num, kind, rgb, true, &err_buf) catch {
+            return w.showErrorToast(&err_buf, "Failed to change the markup");
+        };
+        self.menu_markup = .{ .page_index = m.page_index, .obj_num = obj };
+        self.edited(m.page_index);
         return;
     }
+    self.menu_markup = self.addMarkup(kind, rgb);
+}
+
+/// The menu of selected text closed: its markup is done with
+pub fn endMenuMarkup(self: *AnnotEditor) void {
+    self.menu_markup = null;
+}
+
+/// Mark the selected text as `kind` in `rgb`; returns the markup made, if any
+fn addMarkup(self: *AnnotEditor, kind: Document.Markup, rgb: [3]f32) ?AnnotRef {
+    const w = self.window();
+    const doc = w.doc orelse return null;
+    const page = w.selection.page orelse return null;
+    if (w.selection.isEmpty()) return null;
+    if (!doc.isPdf()) {
+        w.showToast("Annotations are only supported on PDF files");
+        return null;
+    }
     var err_buf: [256]u8 = @splat(0);
-    _ = doc.addHighlight(page, w.selection.rects, self.highlight_color, 0.45, &err_buf) catch {
-        w.showErrorToast(&err_buf, "Failed to create highlight");
-        return;
+    const obj = doc.addTextMarkup(page, kind, w.selection.rects, rgb, &err_buf) catch {
+        w.showErrorToast(&err_buf, "Failed to mark the text");
+        return null;
     };
     w.selection.clear(w.allocator);
     self.edited(page);
+    return .{ .page_index = page, .obj_num = obj };
 }
 
 // ---------------- Cut, copy and paste ----------------
@@ -731,7 +806,7 @@ fn pasteClip(self: *AnnotEditor, clip: []const u8) void {
 /// With the Highlight or Redact tool, mark the text just selected
 pub fn markSelection(self: *AnnotEditor) void {
     switch (self.tool) {
-        .highlight => self.highlightSelection(),
+        .highlight => _ = self.addMarkup(self.markup_kind, self.highlight_color),
         .redact => self.markRedaction(),
         else => {},
     }

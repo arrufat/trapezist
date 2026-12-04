@@ -1498,6 +1498,41 @@ pub fn listPageAnnots(self: *Document, allocator: Allocator, page_index: usize) 
     return owned;
 }
 
+/// How text is marked
+pub const Markup = enum(u8) {
+    highlight,
+    strike_out,
+    underline,
+    squiggly,
+
+    fn annotType(self: Markup) mc.TpzAnnotType {
+        return switch (self) {
+            .highlight => mc.TPZ_ANNOT_HIGHLIGHT,
+            .strike_out => mc.TPZ_ANNOT_STRIKE_OUT,
+            .underline => mc.TPZ_ANNOT_UNDERLINE,
+            .squiggly => mc.TPZ_ANNOT_SQUIGGLY,
+        };
+    }
+};
+
+/// Mark the text under `rects` of `page_index` as `kind` says, coloured `rgb`: a
+/// highlight see-through, so the text shows, the lines solid. Returns the annotation.
+pub fn addTextMarkup(self: *Document, page_index: usize, kind: Markup, rects: []const SelectionRect, rgb: [3]f32, err_buf: []u8) !i32 {
+    const opacity: f32 = if (kind == .highlight) 0.45 else 1.0;
+    return self.addMarkup(page_index, kind.annotType(), rects, &rgb, opacity, err_buf);
+}
+
+/// Make text markup `obj_num` of `page_index` mark its text as `kind` in `rgb` instead,
+/// joining the last undo step with `merge`. Returns the markup now there, a new one when
+/// the kind changes.
+pub fn remark(self: *Document, page_index: usize, obj_num: i32, kind: Markup, rgb: [3]f32, merge: bool, err_buf: []u8) !i32 {
+    var out: c_int = 0;
+    const opacity: f32 = if (kind == .highlight) 0.45 else 1.0;
+    if (mc.tpz_doc_remark(self.root_ctx, self.doc, @intCast(page_index), obj_num, kind.annotType(), &rgb, opacity, @intFromBool(merge), &out, errBufPtr(err_buf), err_buf.len) != 0) return error.AnnotFailed;
+    self.edited(page_index);
+    return out;
+}
+
 pub fn addHighlight(
     self: *Document,
     page_index: usize,
@@ -3024,6 +3059,26 @@ test "a highlight is listed with the text it marks, its colour and its kind" {
     try std.testing.expect(annots[0].has_color);
     try std.testing.expectEqualStrings("Secret", annots[0].marked_text.?);
     try std.testing.expect(annots[0].author == null);
+
+    // The other kinds of markup, listed by their own names
+    const struck = try doc.addTextMarkup(0, .strike_out, &.{.{ .x0 = 298, .y0 = 70, .x1 = 380, .y1 = 100 }}, .{ 0.9, 0.1, 0.1 }, &err_buf);
+    const listed = doc.getPageAnnots(0);
+    try std.testing.expectEqual(@as(usize, 2), listed.len);
+    try std.testing.expectEqual(struck, listed[1].obj_num);
+    try std.testing.expectEqualStrings("StrikeOut", listed[1].subtypeName());
+    try std.testing.expectEqualStrings("Public", listed[1].marked_text.?);
+
+    // Recoloured in place, then made an underline over the same word, in one undo step
+    const red = try doc.remark(0, struck, .strike_out, .{ 0.2, 0.8, 0.4 }, true, &err_buf);
+    try std.testing.expectEqual(struck, red);
+    const under = try doc.remark(0, red, .underline, .{ 0.2, 0.8, 0.4 }, true, &err_buf);
+    const relisted = doc.getPageAnnots(0);
+    try std.testing.expectEqual(@as(usize, 2), relisted.len);
+    try std.testing.expectEqual(under, relisted[1].obj_num);
+    try std.testing.expectEqualStrings("Underline", relisted[1].subtypeName());
+    try std.testing.expectEqualStrings("Public", relisted[1].marked_text.?);
+    _ = try doc.undo(&err_buf);
+    try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
 
     // Signed once there is a name to sign with
     setAnnotAuthor("Ada Lovelace");

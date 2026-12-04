@@ -16,6 +16,8 @@ pub const font_families = [_][*:0]const u8{ "Sans", "Serif", "Mono" };
 pub const Event = union(enum) {
     tool: Tool,
     color: [3]f32,
+    /// How the Highlight tool marks text, in the order of `markup_specs`
+    markup: u8,
     /// `family` indexes `font_families`
     font: struct { family: usize, size: f32 },
     stroke_width: f32,
@@ -41,6 +43,8 @@ narrow: bool = false,
 /// Whether the options shown are any at all
 has_options: bool = false,
 color_btn: *c.GtkWidget,
+/// How the Highlight tool marks text
+markup_group: *c.AdwToggleGroup,
 font_box: *c.GtkWidget,
 font_family: *c.GtkDropDown,
 font_size: *c.GtkSpinButton,
@@ -62,6 +66,14 @@ const tool_specs = [_]struct { [*:0]const u8, [*:0]const u8, [*:0]const u8 }{
     .{ "text-editor-symbolic", "edit-text", "Edit Text" },
     .{ "document-edit-symbolic", "draw", "Draw" },
     .{ "redact-symbolic", "redact", "Redact" },
+};
+
+/// The ways the Highlight tool marks text, in the order of `Document.Markup`
+const markup_specs = [_]struct { [*:0]const u8, [*:0]const u8 }{
+    .{ "marker-symbolic", "Highlight" },
+    .{ "format-text-strikethrough-symbolic", "Strike Out" },
+    .{ "format-text-underline-symbolic", "Underline" },
+    .{ "tools-check-spelling-symbolic", "Squiggly Underline" },
 };
 
 pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaque) !*Bar {
@@ -103,6 +115,16 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     const init_col: c.GdkRGBA = .{ .red = 1.0, .green = 0.92, .blue = 0.25, .alpha = 1.0 };
     c.gtk_color_dialog_button_set_rgba(ui.cast(*c.GtkColorDialogButton, color_btn), &init_col);
     c.gtk_box_append(options, color_btn);
+
+    const markup_group = ui.cast(*c.AdwToggleGroup, c.adw_toggle_group_new());
+    for (markup_specs) |spec| {
+        const t = c.adw_toggle_new();
+        c.adw_toggle_set_icon_name(t, spec[0]);
+        c.adw_toggle_set_tooltip(t, spec[1]);
+        c.adw_toggle_group_add(markup_group, t);
+    }
+    c.adw_toggle_group_set_active(markup_group, 0);
+    c.gtk_box_append(options, ui.cast(*c.GtkWidget, markup_group));
 
     const font_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 4);
     const family_names = font_families ++ [_]?[*:0]const u8{null};
@@ -166,6 +188,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
         .options = options_w,
         .options_row = ui.cast(*c.GtkBox, options_row_w),
         .color_btn = color_btn,
+        .markup_group = markup_group,
         .font_box = font_box,
         .font_family = ui.cast(*c.GtkDropDown, font_family),
         .font_size = ui.cast(*c.GtkSpinButton, font_size),
@@ -183,6 +206,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
 
     ui.connect(tools, "notify::active", &onToolNotify, self);
     ui.connect(color_btn, "notify::rgba", &onColorNotify, self);
+    ui.connect(markup_group, "notify::active", &onMarkupNotify, self);
     ui.connect(font_family, "notify::selected", &onFontNotify, self);
     ui.connect(font_size, "value-changed", &onFontSizeChanged, self);
     ui.connect(width_spin, "value-changed", &onStrokeWidthChanged, self);
@@ -252,6 +276,7 @@ pub fn setTool(self: *Bar, tool: Tool) void {
 /// Like the other setters, this doesn't report back.
 pub fn showOptions(self: *Bar, kind: Tool) void {
     c.gtk_widget_set_visible(self.color_btn, @intFromBool(kind != .select and kind != .redact and kind != .edit_text));
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.markup_group), @intFromBool(kind == .highlight));
     c.gtk_widget_set_visible(self.font_box, @intFromBool(kind == .freetext));
     c.gtk_widget_set_visible(self.width_box, @intFromBool(kind == .ink));
     c.gtk_widget_set_visible(self.apply_btn, @intFromBool(kind == .redact));
@@ -264,6 +289,13 @@ pub fn setColor(self: *Bar, rgb: [3]f32) void {
     defer self.updating = false;
     const rgba: c.GdkRGBA = .{ .red = rgb[0], .green = rgb[1], .blue = rgb[2], .alpha = 1.0 };
     c.gtk_color_dialog_button_set_rgba(ui.cast(*c.GtkColorDialogButton, self.color_btn), &rgba);
+}
+
+/// Show how text is marked, `index` in the order of `markup_specs`
+pub fn setMarkup(self: *Bar, index: u8) void {
+    self.updating = true;
+    defer self.updating = false;
+    c.adw_toggle_group_set_active(self.markup_group, index);
 }
 
 pub fn setFont(self: *Bar, family: usize, size_pt: f32) void {
@@ -323,6 +355,12 @@ fn onToolNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque) 
 fn onColorNotify(btn: *c.GtkColorDialogButton, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
     const rgba = c.gtk_color_dialog_button_get_rgba(btn) orelse return;
     ui.cast(*Bar, data.?).emit(.{ .color = .{ rgba.*.red, rgba.*.green, rgba.*.blue } });
+}
+
+fn onMarkupNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
+    const index = c.adw_toggle_group_get_active(group);
+    if (index >= markup_specs.len) return;
+    ui.cast(*Bar, data.?).emit(.{ .markup = @intCast(index) });
 }
 
 fn onFontNotify(_: *c.GtkDropDown, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {

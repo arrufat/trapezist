@@ -242,7 +242,7 @@ pub fn pointAt(popover: *c.GtkPopover, x: f64, y: f64) void {
 }
 
 /// Pop `menu` up at (x, y) in `parent`, whose ancestors' action groups its items use
-pub fn popupMenuAt(parent: *c.GtkWidget, menu: *c.GMenu, x: f64, y: f64) void {
+pub fn popupMenuAt(parent: *c.GtkWidget, menu: *c.GMenu, x: f64, y: f64) *c.GtkPopoverMenu {
     defer c.g_object_unref(menu);
     const popover = c.gtk_popover_menu_new_from_model(ui.cast(*c.GMenuModel, menu));
     const pop = ui.cast(*c.GtkPopover, popover);
@@ -253,10 +253,13 @@ pub fn popupMenuAt(parent: *c.GtkWidget, menu: *c.GMenu, x: f64, y: f64) void {
     pointAt(pop, x, y);
     unparentWhenClosed(popover);
     c.gtk_popover_popup(pop);
+    return ui.cast(*c.GtkPopoverMenu, popover);
 }
 
 pub const ContextMenu = struct {
     has_selection: bool,
+    /// Ways to mark the selected text, for a PDF
+    markup_picker: ?*c.GtkWidget = null,
     has_external_link: bool,
     has_annot: bool,
     annot_is_freetext: bool,
@@ -272,11 +275,13 @@ pub const ContextMenu = struct {
 /// in the document menu.
 pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x: f64, y: f64, m: ContextMenu) void {
     const root = c.g_menu_new().?;
-    if (m.has_selection) appendSection(root, &.{
-        .{ "_Copy", "win.copy" },
-        .{ "_Highlight Selection", "win.highlight-selection" },
-        .{ "_Redact Selection", "win.redact-selection" },
-    });
+    if (m.has_selection) {
+        appendSection(root, &.{.{ "_Copy", "win.copy" }});
+        if (m.markup_picker != null) {
+            appendCustomSection(root, MARKUP_ID);
+            appendSection(root, &.{.{ "_Redact Selection", "win.redact-selection" }});
+        }
+    }
     if (m.has_image) appendSection(root, &.{
         .{ "Copy _Image", "win.copy-image" },
         .{ "_Save Image As…", "win.save-image" },
@@ -293,7 +298,26 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
         .{ "_Back", "win.history-back" },
         .{ "_Forward", "win.history-forward" },
     });
-    popupMenuAt(canvas, root, x, y);
+    const menu = popupMenuAt(canvas, root, x, y);
+    if (m.markup_picker) |picker| {
+        if (c.gtk_popover_menu_add_child(menu, picker, MARKUP_ID) == 0) {
+            // Not taken: it was never shown, so drop it
+            c.g_object_unref(c.g_object_ref_sink(picker));
+        }
+    }
+}
+
+const MARKUP_ID = "markup";
+
+/// A section holding only the custom child `id`, added with gtk_popover_menu_add_child
+fn appendCustomSection(root: *c.GMenu, id: [*:0]const u8) void {
+    const section = c.g_menu_new().?;
+    defer c.g_object_unref(section);
+    const item = c.g_menu_item_new(null, null).?;
+    defer c.g_object_unref(item);
+    c.g_menu_item_set_attribute_value(item, "custom", c.g_variant_new_string(id));
+    c.g_menu_append_item(section, item);
+    c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, section));
 }
 
 /// The menu for a thumbnail in the sidebar, at (x, y) in `canvas`: changes to that page,
@@ -324,7 +348,7 @@ pub fn showThumbContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidge
         .{ "_Insert Pages From File…", "win.page-insert-file" },
     });
     appendSection(root, &.{.{ "Or_ganize Pages…", "win.organize-at" }});
-    popupMenuAt(canvas, root, x, y);
+    _ = popupMenuAt(canvas, root, x, y);
 }
 
 fn setEnabled(window: *c.AdwApplicationWindow, name: [*:0]const u8, enabled: bool) void {
@@ -348,5 +372,5 @@ pub fn showAnnotListContextMenu(list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64
     const src: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
     var dst = src;
     _ = c.gtk_widget_compute_point(list, anchor, &src, &dst);
-    popupMenuAt(anchor, root, dst.x, dst.y);
+    _ = popupMenuAt(anchor, root, dst.x, dst.y);
 }

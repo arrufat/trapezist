@@ -217,6 +217,10 @@ typedef enum TpzAnnotType {
     TPZ_ANNOT_INK = 3,
     TPZ_ANNOT_WIDGET = 4,
     TPZ_ANNOT_REDACT = 5,
+    /* Text markup besides Highlight, made only: listed as TPZ_ANNOT_OTHER */
+    TPZ_ANNOT_UNDERLINE = 6,
+    TPZ_ANNOT_STRIKE_OUT = 7,
+    TPZ_ANNOT_SQUIGGLY = 8,
 } TpzAnnotType;
 
 typedef enum TpzWidgetType {
@@ -279,8 +283,8 @@ int tpz_doc_is_linearized(TpzContext *ctx, TpzDoc *doc);
  * annotation actions */
 int tpz_doc_has_javascript(TpzContext *ctx, TpzDoc *doc);
 
-/* Add a Highlight, coloured `rgb` at `opacity`, or a Redact mark (`rgb` NULL) over `rects`
- * of page `page_num` */
+/* Add text markup (Highlight, Underline, StrikeOut or Squiggly) coloured `rgb` at
+ * `opacity`, or a Redact mark (`rgb` NULL), over `rects` of page `page_num` */
 int tpz_doc_add_markup(
     TpzContext *ctx,
     TpzDoc *doc,
@@ -441,6 +445,23 @@ int tpz_doc_set_annot_style(
     const float *rgb,
     float border_width,
     int merge,
+    char *err_buf,
+    size_t err_len
+);
+
+/* Give text markup `obj_num` the type and colour of new markup made with
+ * tpz_doc_add_markup: recoloured, or replaced over the same text. One undo step, or
+ * with `merge` part of the last. `out_obj_num` gets the markup now there. */
+int tpz_doc_remark(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    int obj_num,
+    TpzAnnotType type,
+    const float rgb[3],
+    float opacity,
+    int merge,
+    int *out_obj_num,
     char *err_buf,
     size_t err_len
 );

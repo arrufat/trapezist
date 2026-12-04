@@ -719,7 +719,7 @@ fn showContextMenu(self: *PageGrid, x: f64, y: f64) void {
     menus.appendSection(root, &.{ .{ "Insert _Blank Page", "grid.insert-blank" }, .{ "_Insert Pages From File…", "grid.insert-file" } });
     menus.appendSection(root, &.{.{ "Select _All", "grid.select-all" }});
     // On the canvas, inside the action group's widget, so the menu finds the "grid" actions
-    menus.popupMenuAt(self.canvas, root, x, y);
+    _ = menus.popupMenuAt(self.canvas, root, x, y);
 }
 
 fn onDragBegin(gesture: *c.GtkGestureDrag, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
