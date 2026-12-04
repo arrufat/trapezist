@@ -417,6 +417,9 @@ enum {
  * encrypted one. It works on its own copy: writing renumbers and merges the objects of
  * the document written, so an open one would be changed. */
 int tpz_rewrite_file(TpzContext *ctx, const char *src_path, const char *password, const char *dest_path, const TpzRewriteOptions *opts, char *err_buf, size_t err_len);
+/* 1 if the PDF at `path` is broken, as MuPDF finds it reading it, and was repaired to be
+ * read: a rewrite then writes it whole; 0 if not; -1 on error */
+int tpz_file_needs_repair(TpzContext *ctx, const char *path, const char *password, char *err_buf, size_t err_len);
 /* 1 if the PDF at `path`, opened with `password`, withholds nothing from its reader: it
  * has no restrictions, or `password` is the owner's; 0 if it does; -1 on error. Only an
  * unrestricted PDF can have its password changed or removed. */

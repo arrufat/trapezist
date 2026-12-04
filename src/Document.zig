@@ -2450,6 +2450,17 @@ pub fn rewrite(
     if (mc.tpz_rewrite_file(self.root_ctx, src_path_z.ptr, pw, dest_path_z.ptr, &c_opts, self.errBuf(), self.last_error.len) != 0) return error.RewriteFailed;
 }
 
+/// Whether the PDF file at `path_z` is broken, and MuPDF repaired it to read it: then
+/// `rewrite` writes a whole one
+pub fn needsRepair(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
+    const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
+    return switch (mc.tpz_file_needs_repair(self.root_ctx, path_z.ptr, pw, self.errBuf(), self.last_error.len)) {
+        0 => false,
+        1 => true,
+        else => error.OpenFailed,
+    };
+}
+
 /// Whether the PDF file at `path_z`, opened with `password_z`, withholds nothing from its
 /// reader: it has no restrictions, or the password is the owner's. Only then may
 /// `rewrite` change or remove its password.
@@ -4320,6 +4331,40 @@ test "protecting asks for the password to open, and removing it takes it away" {
     // With only a password to open it, that password is the owner's too
     try doc.rewrite(open_path, locked_path, null, .{ .encryption = .{ .protect = .{ .user_password = "sesame" } } });
     try std.testing.expect(try doc.isUnrestricted(locked_path, "sesame"));
+}
+
+test "repairing a broken file writes a whole one" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const src_path = "/tmp/trapezist_repair_test_src.pdf";
+    const dst_path = "/tmp/trapezist_repair_test_dst.pdf";
+    defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, dst_path) catch {};
+    // No cross-reference table, nor where to find one
+    {
+        const file = try std.Io.Dir.createFileAbsolute(io, src_path, .{});
+        defer file.close(io);
+        try file.writeStreamingAll(io,
+            \\%PDF-1.4
+            \\1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+            \\2 0 obj << /Type /Pages /Kids [ 3 0 R ] /Count 1 >> endobj
+            \\3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >> endobj
+            \\trailer << /Root 1 0 R >>
+            \\%%EOF
+            \\
+        );
+    }
+
+    const doc = try Document.open(alloc, io, src_path, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expect(try doc.needsRepair(src_path, null));
+    try doc.rewrite(src_path, dst_path, null, .{});
+    try std.testing.expect(!try doc.needsRepair(dst_path, null));
+    const fixed = try Document.open(alloc, io, dst_path, null, &err_buf);
+    defer fixed.deinit();
+    try std.testing.expectEqual(@as(usize, 1), fixed.pageCount());
 }
 
 test "flattening draws the annotations into the page, where they are no longer annotations" {

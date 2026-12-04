@@ -16,6 +16,7 @@ const cast = ui.cast;
 pub const Kind = enum {
     compress,
     flatten,
+    repair,
     protect,
     unprotect,
 
@@ -24,6 +25,7 @@ pub const Kind = enum {
         return switch (kind) {
             .compress => "compressed",
             .flatten => "flattened",
+            .repair => "repaired",
             .protect => "protected",
             .unprotect => "unlocked",
         };
@@ -33,6 +35,7 @@ pub const Kind = enum {
         return switch (kind) {
             .compress => "Save Compressed PDF",
             .flatten => "Save Flattened PDF",
+            .repair => "Save Repaired PDF",
             .protect => "Save Protected PDF",
             .unprotect => "Save PDF Without Password",
         };
@@ -81,6 +84,18 @@ pub fn flatten(self: *Tools) void {
 
 fn onFlattenChosen(self: *Tools, opts: tools.flatten.Options) void {
     self.chooseDest(.flatten, .{ .bake_annots = opts.annotations, .bake_widgets = opts.form_fields });
+}
+
+/// A broken file is read by repairing it, so a rewrite writes it whole; there is nothing
+/// to choose but where
+pub fn repair(self: *Tools) void {
+    if (!self.ready()) return;
+    const w = self.window();
+    const doc = w.doc orelse return;
+    const path = w.session.path orelse return;
+    const broken = doc.needsRepair(path, w.session.password) catch return w.showDocError("Failed to read the PDF");
+    if (!broken) return w.showToast("This PDF has nothing to repair");
+    self.chooseDest(.repair, .{});
 }
 
 pub fn protect(self: *Tools) void {
@@ -204,6 +219,7 @@ fn onDestChosen(self: *Tools, dest: [:0]const u8) void {
     switch (self.kind) {
         .compress => showSizes(w, before, ui.fileSize(dest)),
         .flatten => w.showToast("Flattened PDF"),
+        .repair => w.showToast("Repaired PDF"),
         .protect => w.showToast("Protected PDF"),
         .unprotect => w.showToast("Removed the password"),
     }

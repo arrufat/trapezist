@@ -2152,6 +2152,35 @@ int tpz_file_unrestricted(TpzContext *ctx, const char *path, const char *passwor
     return a.result;
 }
 
+typedef struct RepairArgs {
+    const char *path;
+    const char *password;
+    int result;
+} RepairArgs;
+
+/* MuPDF repairs a broken file as it reads it: on opening, or on reaching an object it
+ * can't find, so every page is looked up */
+static void do_file_needs_repair(fz_context *fz, TpzDoc *unused, void *args) {
+    (void)unused;
+    RepairArgs *a = args;
+    pdf_document *doc = open_unlocked(fz, a->path, a->password);
+    fz_try(fz) {
+        int n = pdf_count_pages(fz, doc);
+        for (int i = 0; i < n; i++) pdf_lookup_page_obj(fz, doc, i);
+        a->result = pdf_was_repaired(fz, doc);
+    } fz_always(fz) {
+        pdf_drop_document(fz, doc);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_file_needs_repair(TpzContext *ctx, const char *path, const char *password, char *err_buf, size_t err_len) {
+    RepairArgs a = { path, password, 0 };
+    if (run(ctx, NULL, do_file_needs_repair, &a, err_buf, err_len) != 0) return -1;
+    return a.result;
+}
+
 /* Images and fonts are rewritten in place, and any write renumbers and merges objects,
  * so this works on its own copy of the file, never on an open document */
 static void do_rewrite(fz_context *fz, TpzDoc *unused, void *args) {

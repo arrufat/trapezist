@@ -113,6 +113,8 @@ pub const Action = enum {
     compress_document,
     /// A copy with its annotations and form fields drawn into the pages (menu only)
     flatten_document,
+    /// A copy of a broken PDF, written whole (menu only)
+    repair_document,
     /// A copy with a password to open it, or restrictions (menu only)
     protect_document,
     /// A copy without the PDF's password (menu only)

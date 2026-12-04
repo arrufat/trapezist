@@ -19,6 +19,7 @@ const win_actions = [_]WinAction{
     .{ .name = "save-as", .action = .save_file_as },
     .{ .name = "compress", .action = .compress_document },
     .{ .name = "flatten", .action = .flatten_document },
+    .{ .name = "repair", .action = .repair_document },
     .{ .name = "protect", .action = .protect_document },
     .{ .name = "remove-password", .action = .unprotect_document },
     .{ .name = "print", .action = .print_document },
@@ -172,6 +173,7 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     appendSection(tools, &.{
         .{ "Co_mpress…", "win.compress" },
         .{ "_Flatten…", "win.flatten" },
+        .{ "_Repair…", "win.repair" },
     });
     appendSection(tools, &.{
         .{ "_Protect with Password…", "win.protect" },
