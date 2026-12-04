@@ -256,6 +256,8 @@ pub const ViewerWindow = struct {
     context_annot: ?struct { page_index: usize, obj_num: i32 } = null,
     /// The image under the last right-click, in page points
     context_image: ?struct { page_index: usize, x_pt: f32, y_pt: f32 } = null,
+    /// The open Properties dialog, closed with the document it shows (a weak pointer)
+    properties_dialog: ?*c.GtkWindow = null,
     /// Extracted for Save Image As, until saved or dropped
     pending_image: ?ExtractedImage = null,
     completed_scratch: std.ArrayList(CompletedRender) = .empty,
@@ -681,6 +683,8 @@ pub const ViewerWindow = struct {
     }
 
     fn closeDocument(self: *ViewerWindow, update_ui: bool) void {
+        // The Properties dialog edits this document: it goes first
+        if (self.properties_dialog) |dialog| c.gtk_window_close(dialog);
         self.watchFile(null);
         if (self.current_path) |p| {
             self.allocator.free(p);
@@ -1630,6 +1634,12 @@ pub const ViewerWindow = struct {
         self.pending_image = null;
     }
 
+    /// The metadata was edited in the Properties dialog: unsaved, and maybe a new title
+    fn onMetadataChanged(userdata: ?*anyopaque) void {
+        const self: *ViewerWindow = cast(*ViewerWindow, userdata orelse return);
+        self.setDirty(true);
+    }
+
     fn copySelectionToClipboard(self: *ViewerWindow) void {
         const doc = self.doc orelse return;
         const page = self.sel_page orelse return;
@@ -1884,7 +1894,16 @@ pub const ViewerWindow = struct {
             .show_preferences => settings.showDialog(cast(*c.GtkWidget, self.window)),
             .show_properties => {
                 const doc = self.doc orelse return;
-                properties.show(cast(*c.GtkWidget, self.window), doc, self.current_path orelse "");
+                const dialog = properties.show(
+                    self.allocator,
+                    cast(*c.GtkWidget, self.window),
+                    doc,
+                    self.current_path orelse "",
+                    &onMetadataChanged,
+                    self,
+                ) orelse return;
+                self.properties_dialog = dialog;
+                c.g_object_add_weak_pointer(@ptrCast(dialog), @ptrCast(&self.properties_dialog));
             },
             .open_main_menu => {
                 // The main menu lives in the sidebar's header: bring the sidebar out first,

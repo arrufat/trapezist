@@ -1,5 +1,6 @@
 //! The document properties dialog (Alt+Return), as in GNOME Papers: the document's
-//! metadata, its format, and the file it was opened from.
+//! metadata, its format, and the file it was opened from. A PDF's metadata can be edited,
+//! as in pdftag.
 
 const std = @import("std");
 const c = @import("c");
@@ -9,62 +10,240 @@ const Document = document.Document;
 
 const PT_PER_MM: f32 = 72.0 / 25.4;
 
-/// Show the properties of `doc`, opened from `path`, over `parent`
-pub fn show(parent: *c.GtkWidget, doc: *Document, path: []const u8) void {
-    const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
+/// Called after the metadata was edited: the document has unsaved changes
+pub const ChangedFn = *const fn (userdata: ?*anyopaque) void;
 
-    var buf: [1024]u8 = undefined;
+/// The metadata fields, as pdftag shows them: row title and MuPDF key
+const text_fields = [_]struct { [*:0]const u8, [*:0]const u8 }{
+    .{ "Title", "info:Title" },
+    .{ "Author", "info:Author" },
+    .{ "Subject", "info:Subject" },
+    .{ "Keywords", "info:Keywords" },
+    .{ "Producer", "info:Producer" },
+    .{ "Creator", "info:Creator" },
+};
+const date_fields = [_]struct { [*:0]const u8, [*:0]const u8 }{
+    .{ "Created", "info:CreationDate" },
+    .{ "Modified", "info:ModDate" },
+};
+
+const MAX_VALUE = 1024;
+
+/// The dialog's state, freed when it closes
+const State = struct {
+    allocator: std.mem.Allocator,
+    doc: *Document,
+    on_changed: ChangedFn,
+    userdata: ?*anyopaque,
+    editing: bool = false,
+    /// Read-only rows, shown when not editing and the field has a value
+    text_views: [text_fields.len]*c.GtkWidget,
+    /// Editable rows, shown when editing
+    text_edits: [text_fields.len]*c.GtkWidget,
+    date_views: [date_fields.len]*c.GtkWidget,
+    date_edits: [date_fields.len]DateRow,
+    /// The values as last read from the document
+    texts: [text_fields.len][MAX_VALUE]u8 = undefined,
+    text_lens: [text_fields.len]usize = @splat(0),
+
+    const reload = stateReload;
+    const apply = stateApply;
+};
+
+/// Show the properties of `doc`, opened from `path`, over `parent`. A PDF's metadata can be
+/// edited, with the header bar's Edit toggle, as in pdftag; `on_changed` hears of edits.
+/// The window must close before `doc` does: closing applies pending edits.
+pub fn show(
+    allocator: std.mem.Allocator,
+    parent: *c.GtkWidget,
+    doc: *Document,
+    path: []const u8,
+    on_changed: ChangedFn,
+    userdata: ?*anyopaque,
+) ?*c.GtkWindow {
+    const state = allocator.create(State) catch return null;
+    state.* = .{
+        .allocator = allocator,
+        .doc = doc,
+        .on_changed = on_changed,
+        .userdata = userdata,
+        .text_views = undefined,
+        .text_edits = undefined,
+        .date_views = undefined,
+        .date_edits = undefined,
+    };
+
+    const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
+    var buf: [MAX_VALUE]u8 = undefined;
+
     const general = group(page, null);
-    const info = [_]struct { [*:0]const u8, [*:0]const u8 }{
-        .{ "Title", "info:Title" },
-        .{ "Subject", "info:Subject" },
-        .{ "Author", "info:Author" },
-        .{ "Keywords", "info:Keywords" },
-        .{ "Creator", "info:Creator" },
-        .{ "Producer", "info:Producer" },
-    };
-    for (info) |entry| {
-        if (doc.metadata(entry[1], &buf)) |value| addRow(general, entry[0], value);
+    for (text_fields, 0..) |field, i| {
+        state.text_views[i] = addRow(general, field[0], "");
+        state.text_edits[i] = entryRow(general, field[0]);
     }
-    const dates = [_]struct { [*:0]const u8, [*:0]const u8 }{
-        .{ "Created", "info:CreationDate" },
-        .{ "Modified", "info:ModDate" },
-    };
-    for (dates) |entry| {
-        const raw = doc.metadata(entry[1], &buf) orelse continue;
-        var date_buf: [128]u8 = undefined;
-        addRow(general, entry[0], formatDate(raw, &date_buf) orelse raw);
+    for (date_fields, 0..) |field, i| {
+        state.date_views[i] = addRow(general, field[0], "");
+        state.date_edits[i] = DateRow.create(field[0]);
+        c.adw_preferences_group_add(general, state.date_edits[i].row);
     }
+    for (&state.date_edits) |*d| d.connectSignals();
+    state.reload();
 
     const format = group(page, "Document");
-    if (doc.metadata("format", &buf)) |value| addRow(format, "Format", value);
+    if (doc.metadata("format", &buf)) |value| _ = addRow(format, "Format", value);
     var count_buf: [32]u8 = undefined;
-    addRow(format, "Pages", std.fmt.bufPrint(&count_buf, "{d}", .{doc.pageCount()}) catch "?");
+    _ = addRow(format, "Pages", std.fmt.bufPrint(&count_buf, "{d}", .{doc.pageCount()}) catch "?");
     if (doc.pageCount() > 0) {
         var size_buf: [96]u8 = undefined;
         const sz = doc.page_sizes[0];
-        addRow(format, "Paper Size", paperSize(sz.width, sz.height, &size_buf));
+        _ = addRow(format, "Paper Size", paperSize(sz.width, sz.height, &size_buf));
     }
-    if (doc.metadata("encryption", &buf)) |value| addRow(format, "Security", value);
+    if (doc.metadata("encryption", &buf)) |value| _ = addRow(format, "Security", value);
 
     const file = group(page, "File");
-    addRow(file, "Location", path);
+    _ = addRow(file, "Location", path);
     if (fileSize(path)) |size| {
         const text = c.g_format_size(size);
         defer c.g_free(text);
-        addRow(file, "Size", std.mem.span(text));
+        _ = addRow(file, "Size", std.mem.span(text));
     }
 
+    const header = c.adw_header_bar_new();
+    if (doc.isPdf()) {
+        const edit_btn = c.gtk_toggle_button_new();
+        c.gtk_button_set_icon_name(ui.cast(*c.GtkButton, edit_btn), "document-edit-symbolic");
+        c.gtk_widget_set_tooltip_text(edit_btn, "Edit Metadata");
+        ui.connect(edit_btn, "toggled", &onEditToggled, state);
+        c.adw_header_bar_pack_start(ui.cast(*c.AdwHeaderBar, header), edit_btn);
+    }
     const view = ui.cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
-    c.adw_toolbar_view_add_top_bar(view, c.adw_header_bar_new());
+    c.adw_toolbar_view_add_top_bar(view, header);
     c.adw_toolbar_view_set_content(view, ui.cast(*c.GtkWidget, page));
+    // The page clamps its groups to 600 px; let them fill the window instead, so a larger
+    // window shows long values in full
+    if (findClamp(ui.cast(*c.GtkWidget, page))) |clamp| {
+        c.adw_clamp_set_maximum_size(clamp, std.math.maxInt(c_int));
+        c.adw_clamp_set_tightening_threshold(clamp, std.math.maxInt(c_int));
+    }
 
-    const dialog = c.adw_dialog_new();
-    c.adw_dialog_set_title(dialog, "Properties");
-    c.adw_dialog_set_content_width(dialog, 480);
-    c.adw_dialog_set_content_height(dialog, 640);
-    c.adw_dialog_set_child(dialog, ui.cast(*c.GtkWidget, view));
-    c.adw_dialog_present(dialog, parent);
+    // A window of its own rather than an AdwDialog, so it can be resized; modal and
+    // attached to the document's window, and Escape closes it, as a dialog
+    const win = ui.cast(*c.GtkWindow, c.adw_window_new());
+    c.gtk_window_set_title(win, "Properties");
+    c.gtk_window_set_default_size(win, 480, 640);
+    c.gtk_window_set_transient_for(win, ui.cast(*c.GtkWindow, parent));
+    c.gtk_window_set_modal(win, 1);
+    c.gtk_window_set_destroy_with_parent(win, 1);
+    c.adw_window_set_content(ui.cast(*c.AdwWindow, win), ui.cast(*c.GtkWidget, view));
+    c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, win), "tpz-properties");
+    const shortcuts = c.gtk_shortcut_controller_new();
+    c.gtk_shortcut_controller_add_shortcut(
+        ui.cast(*c.GtkShortcutController, shortcuts),
+        c.gtk_shortcut_new(c.gtk_keyval_trigger_new(c.GDK_KEY_Escape, 0), c.gtk_named_action_new("window.close")),
+    );
+    c.gtk_widget_add_controller(ui.cast(*c.GtkWidget, win), shortcuts);
+    ui.connect(win, "close-request", &onCloseRequest, state);
+    // Freed with the window, which a closing parent destroys without closing it
+    ui.connect(win, "destroy", &onDestroy, state);
+    c.gtk_window_present(win);
+    return win;
+}
+
+fn onEditToggled(btn: *c.GtkToggleButton, data: ?*anyopaque) callconv(.c) void {
+    const state = ui.cast(*State, data.?);
+    const on = c.gtk_toggle_button_get_active(btn) != 0;
+    // Leaving edit mode applies the edits
+    if (!on) state.apply();
+    state.editing = on;
+    state.reload();
+}
+
+fn onCloseRequest(_: *c.GtkWindow, data: ?*anyopaque) callconv(.c) c.gboolean {
+    const state = ui.cast(*State, data.?);
+    if (state.editing) state.apply();
+    state.editing = false;
+    return 0;
+}
+
+fn onDestroy(_: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
+    const state = ui.cast(*State, data.?);
+    state.allocator.destroy(state);
+}
+
+/// An editable row with a button to clear it, without the row's pencil (the header's
+/// Edit toggle says the rows are editable)
+fn entryRow(g: *c.AdwPreferencesGroup, title: [*:0]const u8) *c.GtkWidget {
+    const row = c.adw_entry_row_new();
+    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title);
+    const clear = c.gtk_button_new_from_icon_name("edit-clear-symbolic");
+    c.gtk_widget_add_css_class(clear, "flat");
+    c.gtk_widget_set_valign(clear, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_tooltip_text(clear, "Clear");
+    ui.connect(clear, "clicked", &onClearClicked, row);
+    c.adw_entry_row_add_suffix(ui.cast(*c.AdwEntryRow, row), clear);
+    c.adw_preferences_group_add(g, row);
+    return row;
+}
+
+fn onClearClicked(_: *c.GtkButton, row: ?*anyopaque) callconv(.c) void {
+    c.gtk_editable_set_text(ui.cast(*c.GtkEditable, row.?), "");
+}
+
+fn stateReload(state: *State) void {
+    var buf: [MAX_VALUE]u8 = undefined;
+    for (text_fields, 0..) |field, i| {
+        const value = state.doc.metadata(field[1], &buf) orelse "";
+        const n = @min(value.len, MAX_VALUE - 1);
+        @memcpy(state.texts[i][0..n], value[0..n]);
+        state.texts[i][n] = 0;
+        state.text_lens[i] = n;
+        const value_z = state.texts[i][0..n :0];
+        c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.text_views[i]), value_z.ptr);
+        c.gtk_widget_set_visible(state.text_views[i], @intFromBool(!state.editing and n > 0));
+        c.gtk_editable_set_text(ui.cast(*c.GtkEditable, state.text_edits[i]), value_z.ptr);
+        c.gtk_widget_set_visible(state.text_edits[i], @intFromBool(state.editing));
+    }
+    for (date_fields, 0..) |field, i| {
+        const raw = state.doc.metadata(field[1], &buf);
+        const date = if (raw) |r| document.parsePdfDate(r) else null;
+        var date_buf: [128]u8 = undefined;
+        const shown = if (raw) |r| formatDate(r, &date_buf) orelse r else "";
+        var shown_buf: [128]u8 = undefined;
+        const shown_z = std.fmt.bufPrintSentinel(&shown_buf, "{s}", .{shown}, 0) catch "";
+        c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.date_views[i]), shown_z.ptr);
+        c.gtk_widget_set_visible(state.date_views[i], @intFromBool(!state.editing and shown.len > 0));
+        state.date_edits[i].set(date);
+        c.gtk_widget_set_visible(state.date_edits[i].row, @intFromBool(state.editing));
+    }
+}
+
+/// Write the edited fields that changed into the document
+fn stateApply(state: *State) void {
+    var changed = false;
+    for (text_fields, 0..) |field, i| {
+        const text = std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, state.text_edits[i])));
+        if (std.mem.eql(u8, text, state.texts[i][0..state.text_lens[i]])) continue;
+        state.doc.setMetadata(field[1], text) catch continue;
+        changed = true;
+    }
+    for (date_fields, 0..) |field, i| {
+        if (!state.date_edits[i].changed) continue;
+        const date = state.date_edits[i].pdfDate() orelse continue;
+        var buf: [32]u8 = undefined;
+        const text = document.formatPdfDate(date, &buf) catch continue;
+        state.doc.setMetadata(field[1], text) catch continue;
+        changed = true;
+    }
+    if (changed) state.on_changed(state.userdata);
+}
+
+fn findClamp(w: *c.GtkWidget) ?*c.AdwClamp {
+    if (c.g_type_check_instance_is_a(@ptrCast(w), c.adw_clamp_get_type()) != 0) return ui.cast(*c.AdwClamp, w);
+    var child = c.gtk_widget_get_first_child(w);
+    while (child) |ch| : (child = c.gtk_widget_get_next_sibling(ch)) {
+        if (findClamp(ch)) |found| return found;
+    }
+    return null;
 }
 
 fn group(page: *c.AdwPreferencesPage, title: ?[*:0]const u8) *c.AdwPreferencesGroup {
@@ -75,7 +254,7 @@ fn group(page: *c.AdwPreferencesPage, title: ?[*:0]const u8) *c.AdwPreferencesGr
 }
 
 /// A row with the value under a small title, selectable for copying, as Papers shows them
-fn addRow(g: *c.AdwPreferencesGroup, title: [*:0]const u8, value: []const u8) void {
+fn addRow(g: *c.AdwPreferencesGroup, title: [*:0]const u8, value: []const u8) *c.GtkWidget {
     const row = c.adw_action_row_new();
     const pref = ui.cast(*c.AdwPreferencesRow, row);
     c.adw_preferences_row_set_title(pref, title);
@@ -87,16 +266,177 @@ fn addRow(g: *c.AdwPreferencesGroup, title: [*:0]const u8, value: []const u8) vo
     c.adw_action_row_set_subtitle_selectable(ui.cast(*c.AdwActionRow, row), 1);
     c.gtk_widget_add_css_class(row, "property");
     c.adw_preferences_group_add(g, row);
+    return row;
+}
+
+/// A date as a row with a button showing it, whose popover picks the day and time, as in
+/// pdftag. Unset until a date is given, by the document or by hand.
+const DateRow = struct {
+    row: *c.GtkWidget,
+    button: *c.GtkMenuButton,
+    calendar: *c.GtkCalendar,
+    spins: [3]*c.GtkSpinButton,
+    /// Whether the row holds a date
+    has_date: bool = false,
+    /// Whether the date was changed by hand
+    changed: bool = false,
+    /// Set while the row itself changes its widgets
+    updating: bool = false,
+
+    fn create(title: [*:0]const u8) DateRow {
+        const row = c.adw_action_row_new();
+        c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title);
+
+        const calendar = c.gtk_calendar_new();
+        const time_box: *c.GtkBox = ui.cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6));
+        c.gtk_widget_set_halign(ui.cast(*c.GtkWidget, time_box), c.GTK_ALIGN_CENTER);
+        var spins: [3]*c.GtkSpinButton = undefined;
+        const limits = [_]f64{ 23, 59, 59 };
+        const tips = [_][*:0]const u8{ "Hours", "Minutes", "Seconds" };
+        for (&spins, limits, tips) |*spin, max, tip| {
+            const w = c.gtk_spin_button_new_with_range(0, max, 1);
+            c.gtk_widget_set_tooltip_text(w, tip);
+            c.gtk_orientable_set_orientation(ui.cast(*c.GtkOrientable, w), c.GTK_ORIENTATION_VERTICAL);
+            c.gtk_box_append(time_box, w);
+            spin.* = ui.cast(*c.GtkSpinButton, w);
+        }
+        const now = c.gtk_button_new_with_label("Now");
+
+        const box: *c.GtkBox = ui.cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6));
+        c.gtk_box_append(box, calendar);
+        c.gtk_box_append(box, ui.cast(*c.GtkWidget, time_box));
+        c.gtk_box_append(box, now);
+        const popover = c.gtk_popover_new();
+        c.gtk_popover_set_child(ui.cast(*c.GtkPopover, popover), ui.cast(*c.GtkWidget, box));
+
+        const button = c.gtk_menu_button_new();
+        c.gtk_menu_button_set_popover(ui.cast(*c.GtkMenuButton, button), popover);
+        c.gtk_widget_set_valign(button, c.GTK_ALIGN_CENTER);
+        c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), button);
+        c.adw_action_row_set_activatable_widget(ui.cast(*c.AdwActionRow, row), button);
+
+        return .{
+            .row = row,
+            .button = ui.cast(*c.GtkMenuButton, button),
+            .calendar = ui.cast(*c.GtkCalendar, calendar),
+            .spins = spins,
+        };
+    }
+
+    /// Connect the row's widgets; `self` must stay where it is from now on
+    fn connectSignals(self: *DateRow) void {
+        ui.connect(self.calendar, "day-selected", &onCalendarChanged, self);
+        for (self.spins) |spin| ui.connect(spin, "value-changed", &onSpinChanged, self);
+        const popover = c.gtk_menu_button_get_popover(self.button);
+        const box = c.gtk_popover_get_child(popover);
+        const now = c.gtk_widget_get_last_child(box).?;
+        ui.connect(now, "clicked", &onNowClicked, self);
+    }
+
+    /// Show `date`, in local time, or no date
+    fn set(self: *DateRow, date: ?document.PdfDate) void {
+        self.changed = false;
+        self.has_date = false;
+        const d = date orelse {
+            c.gtk_menu_button_set_label(self.button, "Not Set");
+            return;
+        };
+        const dt = toDateTime(d) orelse return;
+        defer c.g_date_time_unref(dt);
+        self.setDateTime(dt);
+        self.changed = false;
+    }
+
+    fn setDateTime(self: *DateRow, dt: *c.GDateTime) void {
+        self.updating = true;
+        defer self.updating = false;
+        c.gtk_calendar_select_day(self.calendar, dt);
+        c.gtk_spin_button_set_value(self.spins[0], @floatFromInt(c.g_date_time_get_hour(dt)));
+        c.gtk_spin_button_set_value(self.spins[1], @floatFromInt(c.g_date_time_get_minute(dt)));
+        c.gtk_spin_button_set_value(self.spins[2], @floatFromInt(c.g_date_time_get_second(dt)));
+        self.has_date = true;
+        self.changed = true;
+        self.updateLabel();
+    }
+
+    /// The chosen date and time, in the local time zone
+    fn dateTime(self: *DateRow) ?*c.GDateTime {
+        const day = c.gtk_calendar_get_date(self.calendar) orelse return null;
+        defer c.g_date_time_unref(day);
+        const tz = c.g_time_zone_new_local();
+        defer c.g_time_zone_unref(tz);
+        return c.g_date_time_new(
+            tz,
+            c.g_date_time_get_year(day),
+            c.g_date_time_get_month(day),
+            c.g_date_time_get_day_of_month(day),
+            c.gtk_spin_button_get_value_as_int(self.spins[0]),
+            c.gtk_spin_button_get_value_as_int(self.spins[1]),
+            @floatFromInt(c.gtk_spin_button_get_value_as_int(self.spins[2])),
+        );
+    }
+
+    fn pdfDate(self: *DateRow) ?document.PdfDate {
+        if (!self.has_date) return null;
+        const dt = self.dateTime() orelse return null;
+        defer c.g_date_time_unref(dt);
+        const offset_min: i16 = @intCast(@divTrunc(c.g_date_time_get_utc_offset(dt), std.time.us_per_min));
+        return .{
+            .year = @intCast(c.g_date_time_get_year(dt)),
+            .month = @intCast(c.g_date_time_get_month(dt)),
+            .day = @intCast(c.g_date_time_get_day_of_month(dt)),
+            .hour = @intCast(c.g_date_time_get_hour(dt)),
+            .minute = @intCast(c.g_date_time_get_minute(dt)),
+            .second = @intCast(c.g_date_time_get_second(dt)),
+            .utc_offset_min = offset_min,
+        };
+    }
+
+    fn updateLabel(self: *DateRow) void {
+        const dt = self.dateTime() orelse return;
+        defer c.g_date_time_unref(dt);
+        const text = c.g_date_time_format(dt, "%Y-%m-%d %H:%M:%S") orelse return;
+        defer c.g_free(text);
+        c.gtk_menu_button_set_label(self.button, text);
+    }
+
+    fn edited(self: *DateRow) void {
+        if (self.updating) return;
+        self.has_date = true;
+        self.changed = true;
+        self.updateLabel();
+    }
+
+    fn onCalendarChanged(_: *c.GtkCalendar, data: ?*anyopaque) callconv(.c) void {
+        ui.cast(*DateRow, data.?).edited();
+    }
+
+    fn onSpinChanged(_: *c.GtkSpinButton, data: ?*anyopaque) callconv(.c) void {
+        ui.cast(*DateRow, data.?).edited();
+    }
+
+    fn onNowClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+        const self = ui.cast(*DateRow, data.?);
+        const now = c.g_date_time_new_now_local() orelse return;
+        defer c.g_date_time_unref(now);
+        self.setDateTime(now);
+        c.gtk_menu_button_popdown(self.button);
+    }
+};
+
+/// `d` as a date and time in the local time zone
+fn toDateTime(d: document.PdfDate) ?*c.GDateTime {
+    const tz = if (d.utc_offset_min) |off| c.g_time_zone_new_offset(@as(i32, off) * 60) else c.g_time_zone_new_local();
+    defer c.g_time_zone_unref(tz);
+    const dt = c.g_date_time_new(tz, d.year, d.month, d.day, d.hour, d.minute, @floatFromInt(d.second)) orelse return null;
+    defer c.g_date_time_unref(dt);
+    return c.g_date_time_to_local(dt);
 }
 
 /// A PDF date in the local time zone, or null if it isn't one
 fn formatDate(raw: []const u8, out: []u8) ?[]const u8 {
     const d = document.parsePdfDate(raw) orelse return null;
-    const tz = if (d.utc_offset_min) |off| c.g_time_zone_new_offset(@as(i32, off) * 60) else c.g_time_zone_new_local();
-    defer c.g_time_zone_unref(tz);
-    const dt = c.g_date_time_new(tz, d.year, d.month, d.day, d.hour, d.minute, @floatFromInt(d.second)) orelse return null;
-    defer c.g_date_time_unref(dt);
-    const local = c.g_date_time_to_local(dt) orelse return null;
+    const local = toDateTime(d) orelse return null;
     defer c.g_date_time_unref(local);
     // The day, month and year as words, and a 24-hour time: "20 May 2025, 13:02"
     const text = c.g_date_time_format(local, "%-e %B %Y, %H:%M") orelse return null;
