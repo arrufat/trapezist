@@ -7,6 +7,7 @@ const c = @import("c");
 const ui = @import("ui.zig");
 pub const compress = @import("tools/compress.zig");
 pub const flatten = @import("tools/flatten.zig");
+pub const password = @import("tools/password.zig");
 
 /// A function to call back with `Options`, on a target of any type
 pub fn Callback(comptime Options: type) type {

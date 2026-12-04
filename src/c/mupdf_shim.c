@@ -2100,6 +2100,58 @@ static void set_image_options(pdf_image_rewriter_options *img, const TpzRewriteO
     img->recompress_when = FZ_RECOMPRESS_WHEN_SMALLER;
 }
 
+static pdf_document *open_unlocked(fz_context *fz, const char *path, const char *password) {
+    pdf_document *doc = pdf_open_document(fz, path);
+    fz_try(fz) {
+        /* Asking authenticates with an empty password, so the one given comes last, for
+         * the owner's to be in force */
+        int needs = pdf_needs_password(fz, doc);
+        int ok = !needs;
+        if (password && password[0]) {
+            ok = pdf_authenticate_password(fz, doc, password) != 0;
+            /* A wrong owner password for a PDF that opens without one */
+            if (!ok && !needs) ok = pdf_authenticate_password(fz, doc, "") != 0;
+        }
+        if (!ok) fz_throw(fz, FZ_ERROR_ARGUMENT, "cannot unlock the document");
+    } fz_catch(fz) {
+        pdf_drop_document(fz, doc);
+        fz_rethrow(fz);
+    }
+    return doc;
+}
+
+/* Whether nothing is withheld from the reader: no restrictions, or the owner's password
+ * given. Only then may its password be changed or taken away. */
+static int unrestricted(fz_context *fz, pdf_document *doc) {
+    static const fz_permission all[] = {
+        FZ_PERMISSION_PRINT, FZ_PERMISSION_PRINT_HQ, FZ_PERMISSION_COPY, FZ_PERMISSION_EDIT,
+        FZ_PERMISSION_ANNOTATE, FZ_PERMISSION_FORM, FZ_PERMISSION_ASSEMBLE,
+    };
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++)
+        if (!pdf_has_permission(fz, doc, all[i])) return 0;
+    return 1;
+}
+
+typedef struct UnrestrictedArgs {
+    const char *path;
+    const char *password;
+    int result;
+} UnrestrictedArgs;
+
+static void do_file_unrestricted(fz_context *fz, TpzDoc *unused, void *args) {
+    (void)unused;
+    UnrestrictedArgs *a = args;
+    pdf_document *doc = open_unlocked(fz, a->path, a->password);
+    a->result = unrestricted(fz, doc);
+    pdf_drop_document(fz, doc);
+}
+
+int tpz_file_unrestricted(TpzContext *ctx, const char *path, const char *password, char *err_buf, size_t err_len) {
+    UnrestrictedArgs a = { path, password, 0 };
+    if (run(ctx, NULL, do_file_unrestricted, &a, err_buf, err_len) != 0) return -1;
+    return a.result;
+}
+
 /* Images and fonts are rewritten in place, and any write renumbers and merges objects,
  * so this works on its own copy of the file, never on an open document */
 static void do_rewrite(fz_context *fz, TpzDoc *unused, void *args) {
@@ -2111,9 +2163,9 @@ static void do_rewrite(fz_context *fz, TpzDoc *unused, void *args) {
     fz_var(copy);
     fz_var(pages);
     fz_try(fz) {
-        copy = pdf_open_document(fz, a->src_path);
-        if (pdf_needs_password(fz, copy) && !pdf_authenticate_password(fz, copy, a->password ? a->password : ""))
-            fz_throw(fz, FZ_ERROR_ARGUMENT, "cannot unlock the document");
+        copy = open_unlocked(fz, a->src_path, a->password);
+        if (o->encrypt != TPZ_ENCRYPT_KEEP && !unrestricted(fz, copy))
+            fz_throw(fz, FZ_ERROR_ARGUMENT, "The owner password is needed to change the password");
 
         if (o->bake_annots || o->bake_widgets) pdf_bake_document(fz, copy, o->bake_annots, o->bake_widgets);
         if (o->image_dpi > 0 || o->jpeg_quality > 0) {
@@ -2138,7 +2190,19 @@ static void do_rewrite(fz_context *fz, TpzDoc *unused, void *args) {
         w.compression_effort = o->max_effort ? 100 : 0;
         w.do_clean = o->clean_content;
         w.do_sanitize = o->sanitize;
+        switch (o->encrypt) {
+        case TPZ_ENCRYPT_NONE: w.do_encrypt = PDF_ENCRYPT_NONE; break;
+        case TPZ_ENCRYPT_AES_256:
+            w.do_encrypt = PDF_ENCRYPT_AES_256;
+            w.permissions = o->permissions;
+            fz_strlcpy(w.upwd_utf8, o->user_password, sizeof w.upwd_utf8);
+            fz_strlcpy(w.opwd_utf8, o->owner_password[0] ? o->owner_password : o->user_password, sizeof w.opwd_utf8);
+            break;
+        default: w.do_encrypt = PDF_ENCRYPT_KEEP; break;
+        }
         pdf_save_document(fz, copy, a->dest_path, &w);
+        memset(w.upwd_utf8, 0, sizeof w.upwd_utf8);
+        memset(w.opwd_utf8, 0, sizeof w.opwd_utf8);
     } fz_always(fz) {
         fz_free(fz, pages);
         pdf_drop_document(fz, copy);

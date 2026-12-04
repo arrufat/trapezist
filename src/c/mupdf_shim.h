@@ -396,12 +396,31 @@ typedef struct TpzRewriteOptions {
     int jpeg_quality; /* Color and gray images recompressed as JPEG at 1 to 100 when smaller; 0 to keep */
     int bake_annots; /* Annotations drawn into the pages' content, as `mutool bake` */
     int bake_widgets; /* Form fields drawn into the pages' content */
+    int encrypt; /* TPZ_ENCRYPT_* */
+    /* With TPZ_ENCRYPT_AES_256: what readers may do, as PDF_PERM_* bits, unless opened
+     * with the owner password; the password to open it, empty for none; and the owner's,
+     * empty for the user's */
+    int permissions;
+    char user_password[128];
+    char owner_password[128];
 } TpzRewriteOptions;
+
+enum { TPZ_ENCRYPT_KEEP, TPZ_ENCRYPT_NONE, TPZ_ENCRYPT_AES_256 };
+/* The PDF_PERM_* bits that TpzRewriteOptions.permissions can take away */
+enum {
+    TPZ_PERM_PRINT = (1 << 2) | (1 << 11),
+    TPZ_PERM_EDIT = (1 << 3) | (1 << 5) | (1 << 8) | (1 << 10),
+    TPZ_PERM_COPY = 1 << 4,
+};
 
 /* Write a rewritten copy of the PDF at `src_path` to `dest_path`; `password` unlocks an
  * encrypted one. It works on its own copy: writing renumbers and merges the objects of
  * the document written, so an open one would be changed. */
 int tpz_rewrite_file(TpzContext *ctx, const char *src_path, const char *password, const char *dest_path, const TpzRewriteOptions *opts, char *err_buf, size_t err_len);
+/* 1 if the PDF at `path`, opened with `password`, withholds nothing from its reader: it
+ * has no restrictions, or `password` is the owner's; 0 if it does; -1 on error. Only an
+ * unrestricted PDF can have its password changed or removed. */
+int tpz_file_unrestricted(TpzContext *ctx, const char *path, const char *password, char *err_buf, size_t err_len);
 
 /* ---- Text measurement ---- */
 

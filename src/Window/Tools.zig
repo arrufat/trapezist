@@ -16,12 +16,16 @@ const cast = ui.cast;
 pub const Kind = enum {
     compress,
     flatten,
+    protect,
+    unprotect,
 
     /// The copy's name after the file's, and the save dialog's title
     fn suffix(kind: Kind) []const u8 {
         return switch (kind) {
             .compress => "compressed",
             .flatten => "flattened",
+            .protect => "protected",
+            .unprotect => "unlocked",
         };
     }
 
@@ -29,6 +33,8 @@ pub const Kind = enum {
         return switch (kind) {
             .compress => "Save Compressed PDF",
             .flatten => "Save Flattened PDF",
+            .protect => "Save Protected PDF",
+            .unprotect => "Save PDF Without Password",
         };
     }
 };
@@ -36,6 +42,11 @@ pub const Kind = enum {
 /// The tool chosen, and how it rewrites, while the file to write is chosen
 kind: Kind = .compress,
 opts: Document.RewriteOptions = .{},
+/// The new passwords, which `opts` points to, while protecting
+secrets: tools.password.Options = .{},
+/// The owner password, asked for to change the password of a PDF that restricts
+/// its readers; empty when the file's own password is enough
+owner: tools.password.Secret = .{},
 
 fn window(self: *Tools) *Window {
     return @alignCast(@fieldParentPtr("tools", self));
@@ -72,6 +83,64 @@ fn onFlattenChosen(self: *Tools, opts: tools.flatten.Options) void {
     self.chooseDest(.flatten, .{ .bake_annots = opts.annotations, .bake_widgets = opts.form_fields });
 }
 
+pub fn protect(self: *Tools) void {
+    if (!self.ready()) return;
+    self.unlock(.protect);
+}
+
+pub fn removePassword(self: *Tools) void {
+    if (!self.ready()) return;
+    const doc = self.window().doc orelse return;
+    if (!doc.isEncrypted()) return;
+    self.unlock(.unprotect);
+}
+
+/// Changing how a PDF is protected takes its owner password, when it restricts its
+/// readers; then go on to `kind`
+fn unlock(self: *Tools, kind: Kind) void {
+    const w = self.window();
+    self.forget();
+    self.kind = kind;
+    const doc = w.doc orelse return;
+    const path = w.session.path orelse return;
+    if (doc.isUnrestricted(path, w.session.password) catch false) return self.unlocked();
+    dialogs.promptPassword(self.parent(), "This PDF restricts what readers can do. Enter its owner password to change how it is protected.", Tools, self, onOwnerPassword);
+}
+
+fn onOwnerPassword(self: *Tools, pw: [:0]const u8) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    const path = w.session.path orelse return;
+    if (!(doc.isUnrestricted(path, pw) catch false)) return w.showToast("Incorrect owner password");
+    self.owner.set(pw);
+    self.unlocked();
+}
+
+fn unlocked(self: *Tools) void {
+    const w = self.window();
+    switch (self.kind) {
+        .protect => tools.password.show(w.allocator, self.parent(), w.session.dirty, Tools, self, onProtectChosen),
+        .unprotect => self.chooseDest(.unprotect, .{ .encryption = .remove }),
+        else => {},
+    }
+}
+
+fn onProtectChosen(self: *Tools, opts: tools.password.Options) void {
+    self.secrets = opts;
+    self.chooseDest(.protect, .{ .encryption = .{ .protect = .{
+        .user_password = self.secrets.user.slice(),
+        .owner_password = self.secrets.owner.slice(),
+        .allow = self.secrets.allow,
+    } } });
+}
+
+/// Wipe the passwords held for a tool
+fn forget(self: *Tools) void {
+    self.secrets.clear();
+    self.owner.clear();
+    self.opts.encryption = .keep;
+}
+
 /// Ask where to write the copy, named after the file
 fn chooseDest(self: *Tools, kind: Kind, opts: Document.RewriteOptions) void {
     const w = self.window();
@@ -88,6 +157,7 @@ fn chooseDest(self: *Tools, kind: Kind, opts: Document.RewriteOptions) void {
 }
 
 fn onDestChosen(self: *Tools, dest: [:0]const u8) void {
+    defer self.forget();
     const w = self.window();
     const session = &w.session;
     if (dest.len == 0) return;
@@ -107,7 +177,8 @@ fn onDestChosen(self: *Tools, dest: [:0]const u8) void {
         return;
     };
     session.watch(null);
-    doc.rewrite(src, tmp_path, session.password, self.opts) catch {
+    const password = if (self.owner.len > 0) self.owner.slice() else session.password;
+    doc.rewrite(src, tmp_path, password, self.opts) catch {
         std.Io.Dir.deleteFileAbsolute(w.io, tmp_path) catch {};
         session.watch(session.path);
         w.showDocError("Failed to write the PDF");
@@ -120,10 +191,21 @@ fn onDestChosen(self: *Tools, dest: [:0]const u8) void {
         return;
     };
 
-    session.open(dest);
+    // It opens with the password just given, or the file's, which a rewrite keeps; copied,
+    // as opening forgets the file's
+    var reopen: tools.password.Secret = .{};
+    defer reopen.clear();
+    switch (self.kind) {
+        .protect => reopen = self.secrets.user,
+        .unprotect => {},
+        else => if (password) |p| reopen.set(p),
+    }
+    session.openUnlocked(dest, if (reopen.len > 0) reopen.slice() else null);
     switch (self.kind) {
         .compress => showSizes(w, before, ui.fileSize(dest)),
         .flatten => w.showToast("Flattened PDF"),
+        .protect => w.showToast("Protected PDF"),
+        .unprotect => w.showToast("Removed the password"),
     }
 }
 

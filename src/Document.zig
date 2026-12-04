@@ -1304,6 +1304,14 @@ pub fn isPdf(self: *const Document) bool {
     return self.is_pdf;
 }
 
+/// Whether the PDF is encrypted, with a password to open it or restrictions
+pub fn isEncrypted(self: *Document) bool {
+    if (!self.is_pdf) return false;
+    var buf: [128]u8 = undefined;
+    const method = self.metadata("encryption", &buf) orelse return false;
+    return !std.mem.eql(u8, method, "None");
+}
+
 pub fn hasUnsavedChanges(self: *Document) bool {
     return mc.tpz_doc_has_unsaved_changes(self.root_ctx, self.doc) != 0;
 }
@@ -2369,7 +2377,35 @@ pub const RewriteOptions = struct {
     /// they look the same, but can no longer be changed
     bake_annots: bool = false,
     bake_widgets: bool = false,
+    encryption: Encryption = .keep,
 };
+
+/// What happens to the copy's password: the file's kept, taken away, or a new one
+pub const Encryption = union(enum) {
+    keep,
+    remove,
+    protect: Protection,
+};
+
+/// A password, and what readers may do without the owner's, for AES-256 encryption
+pub const Protection = struct {
+    /// Asked for to open the PDF; empty for none
+    user_password: []const u8 = "",
+    /// Lifts the restrictions; empty for the user password
+    owner_password: []const u8 = "",
+    allow: Permissions = .{},
+};
+
+/// What readers may do; they are trusted to keep to it, as most do
+pub const Permissions = struct {
+    print: bool = true,
+    copy: bool = true,
+    /// Annotate, fill in forms, and change the pages
+    edit: bool = true,
+};
+
+/// The longest password MuPDF takes, in bytes
+pub const MAX_PASSWORD = 127;
 
 /// Write a rewritten copy of the PDF file at `src_path_z`, which `password_z` unlocks, to
 /// `dest_path_z`. It is read anew from the file: changes not saved aren't in the copy, and
@@ -2382,7 +2418,7 @@ pub fn rewrite(
     opts: RewriteOptions,
 ) !void {
     const co = opts.compress;
-    const c_opts: mc.TpzRewriteOptions = .{
+    var c_opts: mc.TpzRewriteOptions = .{
         .garbage = co.garbage,
         .object_streams = @intFromBool(co.object_streams),
         .max_effort = @intFromBool(co.max_effort),
@@ -2394,8 +2430,36 @@ pub fn rewrite(
         .bake_annots = @intFromBool(opts.bake_annots),
         .bake_widgets = @intFromBool(opts.bake_widgets),
     };
+    defer std.crypto.secureZero(u8, std.mem.asBytes(&c_opts));
+    switch (opts.encryption) {
+        .keep => c_opts.encrypt = mc.TPZ_ENCRYPT_KEEP,
+        .remove => c_opts.encrypt = mc.TPZ_ENCRYPT_NONE,
+        .protect => |p| {
+            if (p.user_password.len > MAX_PASSWORD or p.owner_password.len > MAX_PASSWORD) return error.PasswordTooLong;
+            c_opts.encrypt = mc.TPZ_ENCRYPT_AES_256;
+            var perms: c_int = ~@as(c_int, 0);
+            if (!p.allow.print) perms &= ~@as(c_int, mc.TPZ_PERM_PRINT);
+            if (!p.allow.copy) perms &= ~@as(c_int, mc.TPZ_PERM_COPY);
+            if (!p.allow.edit) perms &= ~@as(c_int, mc.TPZ_PERM_EDIT);
+            c_opts.permissions = perms;
+            @memcpy(c_opts.user_password[0..p.user_password.len], p.user_password);
+            @memcpy(c_opts.owner_password[0..p.owner_password.len], p.owner_password);
+        },
+    }
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
     if (mc.tpz_rewrite_file(self.root_ctx, src_path_z.ptr, pw, dest_path_z.ptr, &c_opts, self.errBuf(), self.last_error.len) != 0) return error.RewriteFailed;
+}
+
+/// Whether the PDF file at `path_z`, opened with `password_z`, withholds nothing from its
+/// reader: it has no restrictions, or the password is the owner's. Only then may
+/// `rewrite` change or remove its password.
+pub fn isUnrestricted(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
+    const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
+    return switch (mc.tpz_file_unrestricted(self.root_ctx, path_z.ptr, pw, self.errBuf(), self.last_error.len)) {
+        0 => false,
+        1 => true,
+        else => error.OpenFailed,
+    };
 }
 
 /// Create a per-thread cloned MuPDF context sharing the document's resource store.
@@ -4203,6 +4267,59 @@ test "a picture turns about its centre, keeps its size when moved, and turns bac
     const r3 = doc.getPageAnnots(0)[0].rect;
     try std.testing.expectApproxEqAbs(@as(f32, 200), r3.x1 - r3.x0, 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 100), r3.y1 - r3.y0, 0.5);
+}
+
+test "protecting asks for the password to open, and removing it takes it away" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const src_path = "/tmp/trapezist_protect_test_src.pdf";
+    const locked_path = "/tmp/trapezist_protect_test_locked.pdf";
+    const open_path = "/tmp/trapezist_protect_test_open.pdf";
+    try writeBlankPdf(io, src_path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, locked_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, open_path) catch {};
+
+    {
+        const doc = try Document.open(alloc, io, src_path, null, &err_buf);
+        defer doc.deinit();
+        try std.testing.expect(!doc.isEncrypted());
+        try doc.rewrite(src_path, locked_path, null, .{ .encryption = .{ .protect = .{
+            .user_password = "sesame",
+            .owner_password = "owner",
+            .allow = .{ .copy = false },
+        } } });
+    }
+    try std.testing.expectError(OpenError.NeedsPassword, Document.open(alloc, io, locked_path, null, &err_buf));
+    try std.testing.expectError(OpenError.NeedsPassword, Document.open(alloc, io, locked_path, "wrong", &err_buf));
+    {
+        const doc = try Document.open(alloc, io, locked_path, "sesame", &err_buf);
+        defer doc.deinit();
+        try std.testing.expect(doc.isEncrypted());
+        var buf: [128]u8 = undefined;
+        try std.testing.expect(std.mem.indexOf(u8, doc.metadata("encryption", &buf).?, "AES") != null);
+        // Kept as it was by any other rewrite
+        try doc.rewrite(locked_path, open_path, "sesame", .{});
+    }
+    try std.testing.expectError(OpenError.NeedsPassword, Document.open(alloc, io, open_path, null, &err_buf));
+    {
+        const doc = try Document.open(alloc, io, locked_path, "owner", &err_buf);
+        defer doc.deinit();
+        // Its restrictions hold for whoever has only the password to open it
+        try std.testing.expect(!try doc.isUnrestricted(locked_path, "sesame"));
+        try std.testing.expectError(error.RewriteFailed, doc.rewrite(locked_path, open_path, "sesame", .{ .encryption = .remove }));
+        try std.testing.expectError(error.RewriteFailed, doc.rewrite(locked_path, open_path, "sesame", .{ .encryption = .{ .protect = .{ .user_password = "x" } } }));
+        try std.testing.expect(try doc.isUnrestricted(locked_path, "owner"));
+        try doc.rewrite(locked_path, open_path, "owner", .{ .encryption = .remove });
+    }
+    const doc = try Document.open(alloc, io, open_path, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expect(!doc.isEncrypted());
+    // With only a password to open it, that password is the owner's too
+    try doc.rewrite(open_path, locked_path, null, .{ .encryption = .{ .protect = .{ .user_password = "sesame" } } });
+    try std.testing.expect(try doc.isUnrestricted(locked_path, "sesame"));
 }
 
 test "flattening draws the annotations into the page, where they are no longer annotations" {

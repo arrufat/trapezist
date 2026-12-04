@@ -49,6 +49,11 @@ pub fn open(self: *Session, path_z: [:0]const u8) void {
     self.load(path_z, null, false);
 }
 
+/// Open `path_z` with its password, known already, as for a copy just protected
+pub fn openUnlocked(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8) void {
+    self.load(path_z, password_z, false);
+}
+
 /// Open a local GFile; returns false if it has no local path.
 pub fn openGFile(self: *Session, file: *c.GFile) bool {
     const path_ptr = c.g_file_get_path(file) orelse return false;
