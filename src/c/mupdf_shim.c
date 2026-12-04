@@ -205,11 +205,15 @@ int tpz_doc_page_count(const TpzDoc *doc) {
 }
 
 int tpz_doc_title(TpzContext *ctx, TpzDoc *doc, char *buf, size_t size) {
-    if (!ctx || !ctx->fz || !doc || !doc->doc || !buf || size == 0) return 0;
+    return tpz_doc_metadata(ctx, doc, FZ_META_INFO_TITLE, buf, size);
+}
+
+int tpz_doc_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, char *buf, size_t size) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !key || !buf || size == 0) return 0;
     int found = 0;
     pthread_mutex_lock(&doc->doc_mutex);
     fz_try(ctx->fz) {
-        int n = fz_lookup_metadata(ctx->fz, doc->doc, FZ_META_INFO_TITLE, buf, size);
+        int n = fz_lookup_metadata(ctx->fz, doc->doc, key, buf, size);
         found = n > 1;
     } fz_catch(ctx->fz) {
         found = 0;

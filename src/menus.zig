@@ -15,7 +15,7 @@ const action_names = [_][*:0]const u8{
     "copy-context-link", "zoom-in",         "zoom-out",      "fit-width",
     "fit-page",          "zoom-reset",      "dark-mode",     "rotate-cw",
     "rotate-ccw",        "fullscreen",      "toggle-chrome", "shortcuts",
-    "about",
+    "about",             "properties",
 };
 
 /// Actions that show a check mark: their state is set with `setToggle`
@@ -102,6 +102,9 @@ pub fn documentMenuButton() *c.GtkWidget {
     appendSection(root, &.{
         .{ "_Fullscreen", "win.fullscreen" },
         .{ "Toggle _Headerbar", "win.toggle-chrome" },
+    });
+    appendSection(root, &.{
+        .{ "P_roperties", "win.properties" },
     });
     return menuButton(root, "view-more-symbolic", "Document Menu");
 }

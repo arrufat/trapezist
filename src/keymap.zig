@@ -116,6 +116,7 @@ pub const Action = enum {
     history_forward,
     quit,
     show_shortcuts,
+    show_properties,
     open_main_menu,
     // Menu-only actions (no key binding)
     highlight_selection,
@@ -138,6 +139,7 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
         return switch (keyval) {
             Key.Left => .history_back,
             Key.Right => .history_forward,
+            Key.Return => .show_properties,
             else => .none,
         };
     }
@@ -214,6 +216,7 @@ test "keymap vim and desktop bindings" {
     try std.testing.expectEqual(Action.show_shortcuts, mapKey(Key.slash, Mod.CONTROL | Mod.SHIFT));
     try std.testing.expectEqual(Action.open_main_menu, mapKey(Key.F10, 0));
     try std.testing.expectEqual(Action.toggle_continuous, mapKey(Key.c, 0));
+    try std.testing.expectEqual(Action.show_properties, mapKey(Key.Return, Mod.ALT));
     try std.testing.expectEqual(Action.copy_selection, mapKey(Key.c, Mod.CONTROL));
     try std.testing.expectEqual(Action.scroll_down, mapKey(Key.j, 0));
     try std.testing.expectEqual(Action.scroll_up, mapKey(Key.Up, 0));

@@ -87,6 +87,71 @@ pub const PageLink = struct {
     target: LinkTarget,
 };
 
+/// A date from PDF metadata. Fields after the year are optional there, so default.
+pub const PdfDate = struct {
+    year: u16,
+    month: u8 = 1,
+    day: u8 = 1,
+    hour: u8 = 0,
+    minute: u8 = 0,
+    second: u8 = 0,
+    /// Minutes east of UTC, or null when the date gives no time zone
+    utc_offset_min: ?i16 = null,
+};
+
+/// Parse a PDF date, "D:YYYYMMDDHHmmSSOHH'mm'", where all after the year is optional
+/// and the "D:" too. Null when it isn't one.
+pub fn parsePdfDate(text: []const u8) ?PdfDate {
+    var s = std.mem.trim(u8, text, " ");
+    if (std.mem.startsWith(u8, s, "D:")) s = s[2..];
+    const Digits = struct {
+        fn take(rest: *[]const u8, n: usize) ?u16 {
+            if (rest.len < n) return null;
+            const v = std.fmt.parseInt(u16, rest.*[0..n], 10) catch return null;
+            rest.* = rest.*[n..];
+            return v;
+        }
+    };
+    var d: PdfDate = .{ .year = Digits.take(&s, 4) orelse return null };
+    const fields = [_]struct { *u8, u8, u8 }{
+        .{ &d.month, 1, 12 }, .{ &d.day, 1, 31 }, .{ &d.hour, 0, 23 }, .{ &d.minute, 0, 59 }, .{ &d.second, 0, 59 },
+    };
+    for (fields) |f| {
+        const v = Digits.take(&s, 2) orelse break;
+        if (v < f[1] or v > f[2]) return null;
+        f[0].* = @intCast(v);
+    }
+    if (s.len == 0) return d;
+    switch (s[0]) {
+        'Z' => d.utc_offset_min = 0,
+        '+', '-' => {
+            var rest = s[1..];
+            const hh = Digits.take(&rest, 2) orelse return d;
+            if (rest.len > 0 and rest[0] == '\'') rest = rest[1..];
+            const mm = Digits.take(&rest, 2) orelse 0;
+            const total: i16 = @intCast(hh * 60 + mm);
+            d.utc_offset_min = if (s[0] == '-') -total else total;
+        },
+        else => {},
+    }
+    return d;
+}
+
+/// The name of a standard paper size `w` × `h` points, either way round
+pub fn paperName(w: f32, h: f32) ?[]const u8 {
+    const sizes = [_]struct { []const u8, f32, f32 }{
+        .{ "A3", 842, 1191 },      .{ "A4", 595, 842 },     .{ "A5", 420, 595 },
+        .{ "B5", 499, 709 },       .{ "Letter", 612, 792 }, .{ "Legal", 612, 1008 },
+        .{ "Tabloid", 792, 1224 },
+    };
+    const short = @min(w, h);
+    const long = @max(w, h);
+    for (sizes) |p| {
+        if (@abs(short - p[1]) <= 2 and @abs(long - p[2]) <= 2) return p[0];
+    }
+    return null;
+}
+
 pub const SearchOptions = struct {
     case_sensitive: bool = false,
     /// Match the query only between word boundaries (a regexp MuPDF searches with)
@@ -341,7 +406,12 @@ pub const Document = struct {
 
     /// The document's own title from its metadata, trimmed, or null if it has none
     pub fn title(self: *Document, buf: []u8) ?[]const u8 {
-        if (mc.tpz_doc_title(self.root_ctx, self.doc, buf.ptr, buf.len) == 0) return null;
+        return self.metadata("info:Title", buf);
+    }
+
+    /// MuPDF metadata `key` ("format", "encryption", "info:Author"…), trimmed, or null
+    pub fn metadata(self: *Document, key: [*:0]const u8, buf: []u8) ?[]const u8 {
+        if (mc.tpz_doc_metadata(self.root_ctx, self.doc, key, buf.ptr, buf.len) == 0) return null;
         const t = std.mem.trim(u8, std.mem.sliceTo(buf, 0), " \t\r\n");
         return if (t.len > 0) t else null;
     }
@@ -1395,4 +1465,20 @@ test "title and page labels come from the PDF, or are absent" {
         try std.testing.expectEqual(@as(?[:0]const u8, null), doc.pageLabel(0));
         try std.testing.expectEqual(@as(?usize, null), doc.findPageLabel("1"));
     }
+}
+
+test "parsePdfDate reads full, partial and zoned dates" {
+    const full = parsePdfDate("D:20250520123456+02'00'").?;
+    try std.testing.expectEqual(PdfDate{ .year = 2025, .month = 5, .day = 20, .hour = 12, .minute = 34, .second = 56, .utc_offset_min = 120 }, full);
+    try std.testing.expectEqual(PdfDate{ .year = 1999, .month = 12 }, parsePdfDate("D:199912").?);
+    try std.testing.expectEqual(@as(?i16, 0), parsePdfDate("20000101000000Z").?.utc_offset_min);
+    try std.testing.expectEqual(@as(?i16, -330), parsePdfDate("D:20000101000000-05'30").?.utc_offset_min);
+    try std.testing.expect(parsePdfDate("yesterday") == null);
+    try std.testing.expect(parsePdfDate("D:20251301") == null);
+}
+
+test "paperName knows A4 and Letter either way round" {
+    try std.testing.expectEqualStrings("A4", paperName(595.28, 841.89).?);
+    try std.testing.expectEqualStrings("Letter", paperName(792, 612).?);
+    try std.testing.expect(paperName(500, 500) == null);
 }

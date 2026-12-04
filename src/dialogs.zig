@@ -404,6 +404,7 @@ const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
         .{ .title = "Save", .accel = "<Control>s" },
         .{ .title = "Save As", .accel = "<Control><Shift>s" },
         .{ .title = "Print", .accel = "<Control>p" },
+        .{ .title = "Properties", .accel = "<Alt>Return" },
         .{ .title = "Quit", .accel = "<Control>q <Control>w q" },
         .{ .title = "Main Menu", .accel = "F10" },
         .{ .title = "Keyboard Shortcuts", .accel = "<Control>question" },

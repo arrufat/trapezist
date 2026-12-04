@@ -29,6 +29,7 @@ const ui = @import("gtk_util.zig");
 const draw = @import("draw.zig");
 const Canvas = @import("canvas.zig");
 const dialogs = @import("dialogs.zig");
+const properties = @import("properties.zig");
 const menus = @import("menus.zig");
 const print = @import("print.zig");
 const AnnotBar = @import("annot_bar.zig").AnnotBar;
@@ -74,6 +75,7 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "copy-context-link", .copy_context_link },
     .{ "shortcuts", .show_shortcuts },
     .{ "about", .about },
+    .{ "properties", .show_properties },
 });
 
 const AnnotTool = @import("annot_bar.zig").Tool;
@@ -1786,6 +1788,10 @@ pub const ViewerWindow = struct {
             },
             .about => dialogs.showAbout(cast(*c.GtkWidget, self.window)),
             .show_shortcuts => dialogs.showShortcuts(cast(*c.GtkWidget, self.window)),
+            .show_properties => {
+                const doc = self.doc orelse return;
+                properties.show(cast(*c.GtkWidget, self.window), doc, self.current_path orelse "");
+            },
             .open_main_menu => {
                 // The main menu lives in the sidebar's header: bring the sidebar out first,
                 // and open the menu once its button is on screen

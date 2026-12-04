@@ -40,6 +40,8 @@ void tpz_doc_close(TpzContext *ctx, TpzDoc *doc);
 int tpz_doc_page_count(const TpzDoc *doc);
 /* The document's Title metadata into `buf`; returns 1 if it has a non-empty one, else 0 */
 int tpz_doc_title(TpzContext *ctx, TpzDoc *doc, char *buf, size_t size);
+/* MuPDF metadata `key` ("format", "encryption", "info:Author"…) into `buf`; 1 if found */
+int tpz_doc_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, char *buf, size_t size);
 /* Page `page`'s label (e.g. "iv") into `buf`; returns 1 if the PDF has page labels, else 0 */
 int tpz_doc_page_label(TpzContext *ctx, TpzDoc *doc, int page, char *buf, size_t size);
 int tpz_doc_load_page_sizes(
