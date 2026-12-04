@@ -104,6 +104,10 @@ fn rectFromC(r: mc.TpzRect) SelectionRect {
     return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
 }
 
+fn matrixToC(m: Matrix) [6]f32 {
+    return .{ m.a, m.b, m.c, m.d, m.e, m.f };
+}
+
 fn rectToC(r: SelectionRect) mc.TpzRect {
     return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
 }
@@ -187,6 +191,20 @@ fn Gather(comptime C: type, comptime T: type, comptime convert: fn (Allocator, *
             self.list.ensureUnusedCapacity(self.allocator, 1) catch return 1;
             const converted = convert(self.allocator, @ptrCast(@alignCast(item))) catch return 1;
             if (converted) |t| self.list.appendAssumeCapacity(t);
+            return 0;
+        }
+    };
+}
+
+/// As Gather, for a shim call that emits at most one item, as its last step
+fn GatherOne(comptime C: type, comptime T: type, comptime convert: fn (Allocator, *const C) Allocator.Error!?T) type {
+    return struct {
+        allocator: Allocator,
+        item: ?T = null,
+
+        fn emit(user: ?*anyopaque, item: ?*const anyopaque) callconv(.c) c_int {
+            const self: *@This() = @ptrCast(@alignCast(user));
+            self.item = convert(self.allocator, @ptrCast(@alignCast(item))) catch return 1;
             return 0;
         }
     };
@@ -371,7 +389,14 @@ undo_pos: c_int = 0,
 /// The modification date was set by hand since the last save: saving keeps it
 mod_date_set: bool = false,
 
-pub const AnnotRef = struct { page_index: usize, obj_num: i32 };
+pub const AnnotRef = struct {
+    page_index: usize,
+    obj_num: i32,
+
+    pub fn eql(a: AnnotRef, b: AnnotRef) bool {
+        return a.page_index == b.page_index and a.obj_num == b.obj_num;
+    }
+};
 
 pub const OpenError = error{
     ContextInitFailed,
@@ -700,13 +725,9 @@ fn extractedImage(allocator: Allocator, raw: *const mc.TpzBytes) Allocator.Error
 /// `allocator`.
 pub fn extractImage(self: *Document, allocator: Allocator, page_index: usize, x_pt: f32, y_pt: f32) !ExtractedImage {
     const stext = self.stextFor(page_index) orelse return error.NoImage;
-    var buf: [1]ExtractedImage = undefined;
-    var found: std.ArrayList(ExtractedImage) = .initBuffer(&buf);
-    var gather: Gather(mc.TpzBytes, ExtractedImage, extractedImage) = .{ .allocator = allocator, .list = &found };
-    if (mc.tpz_stext_extract_image(self.root_ctx, stext, x_pt, y_pt, @TypeOf(gather).emit, &gather) != 0 or found.items.len == 0) {
-        return error.NoImage;
-    }
-    return found.items[0];
+    var one: GatherOne(mc.TpzBytes, ExtractedImage, extractedImage) = .{ .allocator = allocator };
+    if (mc.tpz_stext_extract_image(self.root_ctx, stext, x_pt, y_pt, @TypeOf(one).emit, &one) != 0) return error.NoImage;
+    return one.item orelse error.NoImage;
 }
 
 fn fontInfo(_: Allocator, raw: *const FontInfo) Allocator.Error!?FontInfo {
@@ -790,11 +811,9 @@ pub fn copySelection(
     by: f32,
 ) !?[:0]u8 {
     const stext = self.stextFor(page_index) orelse return null;
-    var buf: [1][:0]u8 = undefined;
-    var text: std.ArrayList([:0]u8) = .initBuffer(&buf);
-    var gather: Gather(u8, [:0]u8, selectionText) = .{ .allocator = allocator, .list = &text };
-    if (mc.tpz_stext_copy(self.root_ctx, stext, ax, ay, bx, by, @TypeOf(gather).emit, &gather) != 0) return error.OutOfMemory;
-    return if (text.items.len > 0) text.items[0] else null;
+    var one: GatherOne(u8, [:0]u8, selectionText) = .{ .allocator = allocator };
+    if (mc.tpz_stext_copy(self.root_ctx, stext, ax, ay, bx, by, @TypeOf(one).emit, &one) != 0) return error.OutOfMemory;
+    return one.item;
 }
 
 /// A line of text on a page, as its first character styles it
@@ -832,7 +851,7 @@ fn textLine(allocator: Allocator, raw: *const mc.TpzTextLine) Allocator.Error!?T
         .size = raw.size,
         .color = raw.color,
         .family = std.enums.fromInt(@FieldType(TextLine, "family"), raw.family) orelse .sans,
-        .text = try allocator.dupeSentinel(u8, std.mem.span(raw.text), 0),
+        .text = try allocator.dupeSentinel(u8, std.mem.trimEnd(u8, std.mem.span(raw.text), " \t"), 0),
     };
 }
 
@@ -840,14 +859,9 @@ fn textLine(allocator: Allocator, raw: *const mc.TpzTextLine) Allocator.Error!?T
 /// it and frees it with `deinit`.
 pub fn lineAt(self: *Document, allocator: Allocator, page_index: usize, x_pt: f32, y_pt: f32) ?TextLine {
     const stext = self.stextFor(page_index) orelse return null;
-    var buf: [1]TextLine = undefined;
-    var lines: std.ArrayList(TextLine) = .initBuffer(&buf);
-    var gather: Gather(mc.TpzTextLine, TextLine, textLine) = .{ .allocator = allocator, .list = &lines };
-    if (mc.tpz_stext_line_at(self.root_ctx, stext, x_pt, y_pt, @TypeOf(gather).emit, &gather) != 0) {
-        for (lines.items) |l| l.deinit(allocator);
-        return null;
-    }
-    return if (lines.items.len > 0) lines.items[0] else null;
+    var one: GatherOne(mc.TpzTextLine, TextLine, textLine) = .{ .allocator = allocator };
+    if (mc.tpz_stext_line_at(self.root_ctx, stext, x_pt, y_pt, @TypeOf(one).emit, &one) != 0) return null;
+    return one.item;
 }
 
 pub fn pageCount(self: *const Document) usize {
@@ -1021,10 +1035,15 @@ fn invalidate(self: *Document, page: ?usize) void {
     if (page) |p| self.invalidatePage(p) else self.invalidateAllPages();
 }
 
-/// After an edit of `page_index`, or of several pages if null: drop what showed it, and
-/// note the page against the undo step the edit made or joined
-fn edited(self: *Document, page_index: ?usize) void {
-    self.invalidate(page_index);
+/// After an edit of `page_index`: drop what showed it, and note the page against the
+/// undo step the edit made or joined
+fn edited(self: *Document, page_index: usize) void {
+    self.invalidatePage(page_index);
+    self.noteStep(page_index);
+}
+
+/// Note `page_index` against the undo step an edit made or joined; null for several pages
+fn noteStep(self: *Document, page_index: ?usize) void {
     const pos = self.undoState().current;
     const joined = pos == self.undo_pos and pos > 0;
     self.undo_pos = pos;
@@ -1104,15 +1123,33 @@ pub fn addHighlight(
     opacity: f32,
     err_buf: []u8,
 ) !i32 {
+    return self.addMarkup(page_index, mc.TPZ_ANNOT_HIGHLIGHT, rects, &rgb, opacity, err_buf);
+}
+
+/// Mark `rects` of `page_index` for redaction, as one Redact annotation
+pub fn addRedaction(self: *Document, page_index: usize, rects: []const SelectionRect, err_buf: []u8) !i32 {
+    return self.addMarkup(page_index, mc.TPZ_ANNOT_REDACT, rects, null, 0, err_buf);
+}
+
+fn addMarkup(
+    self: *Document,
+    page_index: usize,
+    annot_type: mc.TpzAnnotType,
+    rects: []const SelectionRect,
+    rgb: ?*const [3]f32,
+    opacity: f32,
+    err_buf: []u8,
+) !i32 {
     if (rects.len == 0) return error.InvalidArgument;
     var obj_num: c_int = 0;
-    const rc = mc.tpz_doc_add_highlight(
+    const rc = mc.tpz_doc_add_markup(
         self.root_ctx,
         self.doc,
         @intCast(page_index),
+        annot_type,
         @ptrCast(rects.ptr),
         rects.len,
-        &rgb,
+        if (rgb) |c| c else null,
         opacity,
         &obj_num,
         errBufPtr(err_buf),
@@ -1157,32 +1194,16 @@ pub fn replaceText(
     return if (obj_num > 0) obj_num else null;
 }
 
-/// Mark `rects` of `page_index` for redaction, as one Redact annotation
-pub fn addRedaction(self: *Document, page_index: usize, rects: []const SelectionRect, err_buf: []u8) !i32 {
-    if (rects.len == 0) return error.InvalidArgument;
-    var obj_num: c_int = 0;
-    const rc = mc.tpz_doc_add_redaction(
-        self.root_ctx,
-        self.doc,
-        @intCast(page_index),
-        @ptrCast(rects.ptr),
-        rects.len,
-        &obj_num,
-        errBufPtr(err_buf),
-        err_buf.len,
-    );
-    if (rc != 0) return error.AnnotFailed;
-    self.edited(page_index);
-    return obj_num;
-}
-
 /// Apply every redaction mark, as one undo step: what lies under each is removed from
 /// the document and painted over in black. Returns the number of pages changed. Saving
 /// then rewrites the whole file, so the removed content is not left in it.
 pub fn applyRedactions(self: *Document, err_buf: []u8) !usize {
     var pages: c_int = 0;
     if (mc.tpz_doc_apply_redactions(self.root_ctx, self.doc, &pages, errBufPtr(err_buf), err_buf.len) != 0) return error.RedactFailed;
-    if (pages > 0) self.edited(null);
+    if (pages > 0) {
+        self.invalidateAllPages();
+        self.noteStep(null);
+    }
     return @intCast(pages);
 }
 
@@ -1288,13 +1309,12 @@ pub fn transformAnnot(
     merge: bool,
     err_buf: []u8,
 ) !void {
-    const coeffs = [6]f32{ m.a, m.b, m.c, m.d, m.e, m.f };
     const rc = mc.tpz_doc_transform_annot(
         self.root_ctx,
         self.doc,
         @intCast(page_index),
         obj_num,
-        &coeffs,
+        &matrixToC(m),
         border_scale,
         @intFromBool(merge),
         errBufPtr(err_buf),
@@ -1307,7 +1327,6 @@ pub fn transformAnnot(
 /// Move annotation `obj_num` from `src_page` to `dst_page`, transformed there by `m`, as one
 /// undo step. Returns the annotation on its new page.
 pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page: usize, m: Matrix, err_buf: []u8) !i32 {
-    const coeffs = [6]f32{ m.a, m.b, m.c, m.d, m.e, m.f };
     var moved: c_int = 0;
     const rc = mc.tpz_doc_move_annot(
         self.root_ctx,
@@ -1315,14 +1334,15 @@ pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page:
         @intCast(src_page),
         obj_num,
         @intCast(dst_page),
-        &coeffs,
+        &matrixToC(m),
         &moved,
         errBufPtr(err_buf),
         err_buf.len,
     );
     if (rc != 0) return error.AnnotFailed;
-    // A step spanning pages
-    self.edited(null);
+    self.invalidatePage(src_page);
+    self.invalidatePage(dst_page);
+    self.noteStep(null);
     return moved;
 }
 
@@ -1333,14 +1353,9 @@ fn clipBytes(allocator: Allocator, raw: *const mc.TpzBytes) Allocator.Error!?[]u
 /// Annotation `obj_num` of `page_index` for the clipboard: a one-page PDF holding a copy
 /// of it, which `pasteAnnot` of this or another document takes. The caller owns it.
 pub fn copyAnnot(self: *Document, allocator: Allocator, page_index: usize, obj_num: i32) ![]u8 {
-    var buf: [1][]u8 = undefined;
-    var found: std.ArrayList([]u8) = .initBuffer(&buf);
-    var gather: Gather(mc.TpzBytes, []u8, clipBytes) = .{ .allocator = allocator, .list = &found };
-    if (mc.tpz_doc_copy_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, @TypeOf(gather).emit, &gather) != 0) {
-        for (found.items) |b| allocator.free(b);
-        return error.CopyFailed;
-    }
-    return if (found.items.len > 0) found.items[0] else error.CopyFailed;
+    var one: GatherOne(mc.TpzBytes, []u8, clipBytes) = .{ .allocator = allocator };
+    if (mc.tpz_doc_copy_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, @TypeOf(one).emit, &one) != 0) return error.CopyFailed;
+    return one.item orelse error.CopyFailed;
 }
 
 /// Paste an annotation `copyAnnot` gave on `page_index`, its top-left corner at `at`, or

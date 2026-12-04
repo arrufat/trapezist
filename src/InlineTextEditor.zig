@@ -29,6 +29,12 @@ pub const Target = struct {
     /// The line of page text being retyped, if any: it is covered while the editor is
     /// open, and the text overlapping `band` is removed once the edit is committed
     replaces: ?struct { bbox: RectPt, band: RectPt } = null,
+
+    /// `font_name` up to its NUL
+    pub fn fontName(t: *const Target) [:0]const u8 {
+        const len = std.mem.indexOfScalar(u8, &t.font_name, 0) orelse 0;
+        return t.font_name[0..len :0];
+    }
 };
 
 /// Annotation rectangle holding text of `width_pt` x `height_pt` at (x_pt, y_pt). It is as

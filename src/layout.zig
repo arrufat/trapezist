@@ -61,6 +61,11 @@ pub const RectPt = extern struct {
         return x_pt >= self.x0 - pad and x_pt <= self.x1 + pad and y_pt >= self.y0 - pad and y_pt <= self.y1 + pad;
     }
 
+    /// The rectangle with corners `a` and `b`
+    pub fn spanning(a: PointPt, b: PointPt) RectPt {
+        return .{ .x0 = @min(a.x, b.x), .y0 = @min(a.y, b.y), .x1 = @max(a.x, b.x), .y1 = @max(a.y, b.y) };
+    }
+
     pub fn offset(self: RectPt, dx: f32, dy: f32) RectPt {
         return .{ .x0 = self.x0 + dx, .y0 = self.y0 + dy, .x1 = self.x1 + dx, .y1 = self.y1 + dy };
     }

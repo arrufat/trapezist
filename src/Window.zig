@@ -999,11 +999,17 @@ fn syncLayoutToggles(self: *Window) void {
 }
 
 pub fn invalidateAndRerenderPage(self: *Window, page_index: usize) void {
+    self.invalidateAndRerenderPages(&.{page_index});
+}
+
+pub fn invalidateAndRerenderPages(self: *Window, pages: []const usize) void {
     if (self.renderer) |r| r.invalidateContent();
-    self.cache.invalidatePage(page_index);
+    for (pages) |p| self.cache.invalidatePage(p);
     self.restartRenders();
-    self.sidebar.invalidateThumbPage(page_index);
-    self.sidebar.refreshPageAnnotations(page_index);
+    for (pages) |p| {
+        self.sidebar.invalidateThumbPage(p);
+        self.sidebar.refreshPageAnnotations(p);
+    }
 }
 
 /// After a change that may touch any page, as undoing an edit MuPDF can't place
@@ -2006,23 +2012,12 @@ fn onSelectDragUpdate(gesture: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, 
 fn onSelectDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     if (self.annots.dragEnd()) return;
-    // The Highlight tool highlights the text dragged across at once
-    if (self.annots.tool == .highlight and self.selection.dragging and !self.selection.isEmpty()) {
-        self.selection.dragging = false;
-        self.annots.highlightSelection();
-        return;
-    }
-    // So does the Redact tool mark it
-    if (self.annots.tool == .redact and self.selection.dragging and !self.selection.isEmpty()) {
-        self.selection.dragging = false;
-        self.annots.redactSelection();
-        return;
-    }
-    if (!self.selection.dragging and !self.selection.isEmpty()) {
-        self.selection.clear(self.allocator);
-        Canvas.queueDraw(self.canvas);
-    }
+    const dragged = self.selection.dragging;
     self.selection.dragging = false;
+    if (self.selection.isEmpty()) return;
+    if (dragged) return self.annots.markSelection();
+    self.selection.clear(self.allocator);
+    Canvas.queueDraw(self.canvas);
 }
 
 fn onDragUpdate(_: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {

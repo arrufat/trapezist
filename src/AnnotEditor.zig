@@ -203,9 +203,7 @@ pub fn setTool(self: *AnnotEditor, tool: Tool) void {
     self.tool = tool;
     if (tool != .select) self.selected = null;
     // A drawing just finished is selected, as with Enter
-    if (tool == .select) if (drawn) |ref| {
-        self.selected = ref;
-    };
+    if (tool == .select and drawn != null) self.selected = drawn;
     w.annot_bar.setTool(tool);
     self.syncBar();
     Canvas.queueDraw(w.canvas);
@@ -416,7 +414,7 @@ fn selectedAnnot(self: *AnnotEditor) ?AnnotHit {
 }
 
 pub fn select(self: *AnnotEditor, ref: ?AnnotRef) void {
-    const same = if (self.selected) |cur| if (ref) |r| cur.page_index == r.page_index and cur.obj_num == r.obj_num else false else ref == null;
+    const same = if (self.selected) |cur| if (ref) |r| cur.eql(r) else false else ref == null;
     if (same) return;
     self.selected = ref;
     self.syncBar();
@@ -629,7 +627,7 @@ pub fn copy(self: *AnnotEditor, ref: AnnotRef) bool {
 
 pub fn cut(self: *AnnotEditor, ref: AnnotRef) void {
     if (!self.copy(ref)) return;
-    if (self.selected) |s| if (s.page_index == ref.page_index and s.obj_num == ref.obj_num) {
+    if (self.selected) |s| if (s.eql(ref)) {
         self.selected = null;
     };
     self.delete(ref);
@@ -643,10 +641,10 @@ pub fn paste(self: *AnnotEditor, at: ?[2]f64) void {
     if (!doc.isPdf()) return;
     if (!self.canPaste()) return w.showToast("No annotation to paste");
     self.finishPending();
-    self.paste_target = if (at) |p| if (w.hitTestViewport(p[0], p[1])) |hit|
-        .{ .page = hit.page_index, .at = .{ .x = hit.x_pt, .y = hit.y_pt } }
-    else
-        .{ .page = w.currentPage(), .at = null } else .{ .page = w.currentPage(), .at = null };
+    self.paste_target = .{ .page = w.currentPage(), .at = null };
+    if (at) |p| if (w.hitTestViewport(p[0], p[1])) |hit| {
+        self.paste_target = .{ .page = hit.page_index, .at = .{ .x = hit.x_pt, .y = hit.y_pt } };
+    };
 
     self.cancelPaste();
     const cancel = c.g_cancellable_new().?;
@@ -721,6 +719,15 @@ fn pasteClip(self: *AnnotEditor, clip: []const u8) void {
 
 // ---------------- Redaction ----------------
 
+/// With the Highlight or Redact tool, mark the text just selected
+pub fn markSelection(self: *AnnotEditor) void {
+    switch (self.tool) {
+        .highlight => self.highlightSelection(),
+        .redact => self.redactSelection(),
+        else => {},
+    }
+}
+
 /// Mark the selected text for redaction
 pub fn redactSelection(self: *AnnotEditor) void {
     const w = self.window();
@@ -746,12 +753,7 @@ fn commitRedactArea(self: *AnnotEditor) void {
     const area = self.redact_area orelse return;
     self.redact_area = null;
     const doc = w.doc orelse return;
-    const rect: SelectionRect = .{
-        .x0 = @min(area.start.x, area.end.x),
-        .y0 = @min(area.start.y, area.end.y),
-        .x1 = @max(area.start.x, area.end.x),
-        .y1 = @max(area.start.y, area.end.y),
-    };
+    const rect: SelectionRect = .spanning(area.start, area.end);
     if (rect.x1 - rect.x0 < MIN_REDACT_PT or rect.y1 - rect.y0 < MIN_REDACT_PT) return;
     var err_buf: [256]u8 = @splat(0);
     _ = doc.addRedaction(area.page, &.{rect}, &err_buf) catch {
@@ -803,12 +805,7 @@ fn onRedactionConfirmed(self: *AnnotEditor) void {
 pub fn drawRedactArea(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32) void {
     const area = self.redact_area orelse return;
     if (area.page != page_index) return;
-    const rect: SelectionRect = .{
-        .x0 = @min(area.start.x, area.end.x),
-        .y0 = @min(area.start.y, area.end.y),
-        .x1 = @max(area.start.x, area.end.x),
-        .y1 = @max(area.start.y, area.end.y),
-    };
+    const rect: SelectionRect = .spanning(area.start, area.end);
     const r = self.window().pageRectToScreen(page_index, rx, ry, rect, 0.0);
     draw.rect(snapshot, r.x, r.y, r.w, r.h, REDACT_FILL);
     draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, REDACT_BORDER);
@@ -880,10 +877,8 @@ pub fn click(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) bool {
     if (self.tool == .redact) {
         // A mark can be selected, to delete it
         const hit = self.annotAtViewport(x, y, false);
-        self.select(if (hit) |h| if (h.annot.annot_type == .redact)
-            .{ .page_index = h.page_index, .obj_num = h.annot.obj_num }
-        else
-            null else null);
+        const mark = if (hit) |h| h.annot.annot_type == .redact else false;
+        self.select(if (mark) .{ .page_index = hit.?.page_index, .obj_num = hit.?.annot.obj_num } else null);
         return true;
     }
     if (self.tool != .select) return true;
@@ -941,7 +936,6 @@ pub fn dragBegin(self: *AnnotEditor, x: f64, y: f64, hit: ?Layout.HitResult) boo
         if (self.ink.page != null and !self.ink.isNear(at.page_index, pt, INK_GROUP_PROXIMITY_PT)) {
             _ = self.commitInk();
         }
-        // Drawing on, past the drawing finished last
         self.select(null);
         self.ink.beginStroke(w.allocator, at.page_index, pt) catch return true;
         Canvas.queueDraw(w.canvas);
@@ -1209,10 +1203,9 @@ fn updateTransform(self: *AnnotEditor, t: *Transform, x: f64, y: f64, shift: boo
             // The point grabbed lands under the pointer, on whichever page, as far as the
             // annotation stays on it
             const pt = w.docToClampedPagePt(t.page, x + scroll.x, y + scroll.y);
-            const r = t.rect;
-            const size = w.layout.page_sizes_pt[t.page];
-            t.dx = std.math.clamp(pt.x - t.start.x, @min(-r.x0, size.width - r.x1), @max(-r.x0, size.width - r.x1));
-            t.dy = std.math.clamp(pt.y - t.start.y, @min(-r.y0, size.height - r.y1), @max(-r.y0, size.height - r.y1));
+            const moved = t.rect.offset(pt.x - t.start.x, pt.y - t.start.y).shiftedOnto(w.layout.page_sizes_pt[t.page]);
+            t.dx = moved.x0 - t.rect.x0;
+            t.dy = moved.y0 - t.rect.y0;
         },
         .resize => {
             const pt = w.docToClampedPagePt(page, x + scroll.x, y + scroll.y);
@@ -1305,13 +1298,14 @@ fn moveToPage(self: *AnnotEditor, t: *Transform) void {
         return w.invalidateAndRerenderPage(from);
     };
     const ref: AnnotRef = .{ .page_index = t.page, .obj_num = moved };
-    if (self.selected) |s| if (s.page_index == from and s.obj_num == t.ref.obj_num) {
+    if (self.selected) |s| if (s.eql(t.ref)) {
         self.selected = ref;
     };
     // The picture stays where it landed until its new page is drawn
     t.ref = ref;
-    w.invalidateAndRerenderPage(from);
-    self.edited(t.page);
+    w.session.setDirty(true);
+    w.invalidateAndRerenderPages(&.{ from, t.page });
+    self.syncBar();
 }
 
 pub fn dropTransform(self: *AnnotEditor) void {
@@ -1464,7 +1458,7 @@ fn commitInlineText(self: *AnnotEditor) ?AnnotRef {
     defer self.syncBar();
     const doc = w.doc orelse return null;
     const t = done.target;
-    if (t.replaces) |r| return self.commitLineEdit(done, r.band);
+    if (t.replaces != null) return self.commitLineEdit(done);
     const editing = t.obj_num != 0;
     if (editing) doc.setHiddenAnnot(null);
     if (t.page_index >= w.layout.page_sizes_pt.len) return null;
@@ -1487,8 +1481,7 @@ fn commitInlineText(self: *AnnotEditor) ?AnnotRef {
     }
 
     // An empty name makes the C side fall back to "Helv"
-    const font_len = std.mem.indexOfScalar(u8, &t.font_name, 0) orelse 0;
-    const font_z: [:0]const u8 = t.font_name[0..font_len :0];
+    const font_z = t.fontName();
     // Where it was typed, even if it runs off the page: the writer saw it do so
     const rect = done.annotRect();
     var err_buf: [256]u8 = @splat(0);
@@ -1508,17 +1501,15 @@ fn commitInlineText(self: *AnnotEditor) ?AnnotRef {
 
 /// Apply a retyped line of page text: remove the line's text and write the new one in
 /// its place, or only remove it when emptied. Unchanged, the page is left alone.
-fn commitLineEdit(self: *AnnotEditor, done: InlineTextEditor.Committed, band: SelectionRect) ?AnnotRef {
+fn commitLineEdit(self: *AnnotEditor, done: InlineTextEditor.Committed) ?AnnotRef {
     const w = self.window();
     const t = done.target;
     Canvas.queueDraw(w.canvas);
     if (!done.modified) return null;
     const doc = w.doc orelse return null;
-    const font_len = std.mem.indexOfScalar(u8, &t.font_name, 0) orelse 0;
-    const font_z: [:0]const u8 = t.font_name[0..font_len :0];
     const text: [:0]const u8 = if (done.isBlank()) "" else done.text;
     var err_buf: [256]u8 = @splat(0);
-    const obj = doc.replaceText(t.page_index, band, done.annotRect(), text, font_z, t.font_size, t.color, &err_buf) catch {
+    const obj = doc.replaceText(t.page_index, t.replaces.?.band, done.annotRect(), text, t.fontName(), t.font_size, t.color, &err_buf) catch {
         w.showErrorToast(&err_buf, "Failed to edit text");
         return null;
     };

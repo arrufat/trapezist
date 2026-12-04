@@ -187,7 +187,7 @@ typedef struct TpzTextLine {
     float size;          /* Font size, in points */
     float color[3];      /* RGB 0..1 */
     int family;          /* TPZ_FAMILY_* */
-    const char *text;    /* UTF-8, without trailing spaces */
+    const char *text;    /* UTF-8 */
 } TpzTextLine;
 /* Emits the horizontal line of text at (x, y) as a TpzTextLine, if there is one; 0 on
  * success, found or not */
@@ -267,10 +267,13 @@ int tpz_doc_is_linearized(TpzContext *ctx, TpzDoc *doc);
  * annotation actions */
 int tpz_doc_has_javascript(TpzContext *ctx, TpzDoc *doc);
 
-int tpz_doc_add_highlight(
+/* Add a Highlight, coloured `rgb` at `opacity`, or a Redact mark (`rgb` NULL) over `rects`
+ * of page `page_num` */
+int tpz_doc_add_markup(
     TpzContext *ctx,
     TpzDoc *doc,
     int page_num,
+    TpzAnnotType type,
     const TpzRect *rects,
     size_t count,
     const float rgb[3],
@@ -319,18 +322,6 @@ int tpz_doc_add_ink(
     float stroke_width,
     const float rgb[3],
     float opacity,
-    int *out_obj_num,
-    char *err_buf,
-    size_t err_len
-);
-
-/* Mark `rects` of page `page_num` for redaction, as one Redact annotation */
-int tpz_doc_add_redaction(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    const TpzRect *rects,
-    size_t count,
     int *out_obj_num,
     char *err_buf,
     size_t err_len
