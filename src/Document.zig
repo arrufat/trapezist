@@ -3053,6 +3053,33 @@ test "form fields are listed with the page's annotations, and filled in" {
     };
 }
 
+test "annotations and form fields are listed together, bottom to top as /Annots has them" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    // A stamp under a field, and another over it, as when a picture is put on a form
+    const path = "/tmp/trapezist_annot_order_test.pdf";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R 5 0 R 6 0 R] >>",
+        "<< /Type /Annot /Subtype /Stamp /Rect [72 600 200 700] /P 3 0 R >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (Photo) /Rect [72 600 200 700] /P 3 0 R /F 4 >>",
+        "<< /Type /Annot /Subtype /Stamp /Rect [80 610 190 690] /P 3 0 R >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const annots = doc.getPageAnnots(0);
+    try std.testing.expectEqual(@as(usize, 3), annots.len);
+    for (annots, [_]i32{ 4, 5, 6 }, [_]AnnotType{ .stamp, .widget, .stamp }) |a, num, kind| {
+        try std.testing.expectEqual(num, a.obj_num);
+        try std.testing.expectEqual(kind, a.annot_type);
+    }
+}
+
 test "a highlight is listed with the text it marks, its colour and its kind" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();

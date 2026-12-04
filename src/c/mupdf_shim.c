@@ -407,9 +407,69 @@ typedef struct PageArgs {
     void *result;
 } PageArgs;
 
+typedef void (*AnnotVisit)(fz_context *fz, pdf_annot *annot, int is_widget, void *ud);
+
+/* Visit the page's annotations and form widgets together, bottom to top: in the
+ * order of its /Annots array, as Acrobat draws them. MuPDF keeps widgets in a list
+ * of their own, and draws them all above the other annotations. */
+static void each_annot_in_order(fz_context *fz, pdf_page *page, AnnotVisit visit, void *ud) {
+    pdf_obj *arr = pdf_dict_get(fz, page->obj, PDF_NAME(Annots));
+    int n = pdf_array_len(fz, arr);
+    for (int i = 0; i < n; i++) {
+        pdf_obj *obj = pdf_resolve_indirect(fz, pdf_array_get(fz, arr, i));
+        if (!obj) continue;
+        pdf_annot *found = NULL;
+        int is_widget = 0;
+        for (pdf_annot *a = pdf_first_annot(fz, page); a && !found; a = pdf_next_annot(fz, a)) {
+            if (pdf_resolve_indirect(fz, pdf_annot_obj(fz, a)) == obj) found = a;
+        }
+        for (pdf_annot *w = pdf_first_widget(fz, page); w && !found; w = pdf_next_widget(fz, w)) {
+            if (pdf_resolve_indirect(fz, pdf_annot_obj(fz, w)) == obj) {
+                found = w;
+                is_widget = 1;
+            }
+        }
+        if (found) visit(fz, found, is_widget, ud);
+    }
+}
+
+typedef struct RunAnnotArgs {
+    fz_device *dev;
+} RunAnnotArgs;
+
+static void run_annot_visit(fz_context *fz, pdf_annot *annot, int is_widget, void *ud) {
+    (void)is_widget;
+    pdf_run_annot(fz, annot, ((RunAnnotArgs *)ud)->dev, fz_identity, NULL);
+}
+
 static void do_new_display_list(fz_context *fz, TpzDoc *doc, void *args) {
     PageArgs *a = args;
-    a->result = fz_new_display_list_from_page_number(fz, doc->doc, a->page);
+    pdf_document *pdf = pdf_specifics(fz, doc->doc);
+    if (!pdf) {
+        a->result = fz_new_display_list_from_page_number(fz, doc->doc, a->page);
+        return;
+    }
+    pdf_page *page = pdf_load_page(fz, pdf, a->page);
+    fz_display_list *list = NULL;
+    fz_device *dev = NULL;
+    fz_var(list);
+    fz_var(dev);
+    fz_try(fz) {
+        list = fz_new_display_list(fz, fz_bound_page(fz, (fz_page *)page));
+        dev = fz_new_list_device(fz, list);
+        pdf_run_page_contents(fz, page, dev, fz_identity, NULL);
+        RunAnnotArgs r = { dev };
+        each_annot_in_order(fz, page, run_annot_visit, &r);
+        fz_close_device(fz, dev);
+        a->result = list;
+        list = NULL;
+    } fz_always(fz) {
+        fz_drop_device(fz, dev);
+        fz_drop_display_list(fz, list);
+        pdf_drop_page(fz, page);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
 }
 
 TpzDisplayList *tpz_doc_new_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, char *err_buf, size_t err_len) {
@@ -1369,41 +1429,46 @@ static char *marked_text(fz_context *fz, fz_stext_page *stext, pdf_annot *a) {
     return out;
 }
 
+typedef struct ListAnnotArgs {
+    PageArgs *a;
+    /* The page's text, read once for all its markup */
+    fz_stext_page **stext;
+} ListAnnotArgs;
+
+static void list_annot_visit(fz_context *fz, pdf_annot *annot, int is_widget, void *ud) {
+    ListAnnotArgs *l = ud;
+    if (pdf_to_num(fz, pdf_annot_obj(fz, annot)) <= 0) return;
+    enum pdf_annot_type type = is_widget ? PDF_ANNOT_WIDGET : pdf_annot_type(fz, annot);
+    if (type == PDF_ANNOT_LINK || type == PDF_ANNOT_POPUP) return;
+    TpzAnnotInfo info;
+    annot_info(fz, annot, type, &info);
+    char *marked = NULL;
+    fz_var(marked);
+    fz_try(fz) {
+        if (marks_text(type)) {
+            if (!*l->stext) *l->stext = fz_new_stext_page_from_page(fz, (fz_page *)pdf_annot_page(fz, annot), NULL);
+            marked = marked_text(fz, *l->stext, annot);
+            info.marked_text = marked;
+        }
+        emit(fz, &l->a->out, &info);
+    } fz_always(fz) {
+        fz_free(fz, marked);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
 static void do_page_annots(fz_context *fz, TpzDoc *doc, void *args) {
     PageArgs *a = args;
     pdf_document *pdf = pdf_specifics(fz, doc->doc);
     if (!pdf) return;
     pdf_page *page = pdf_load_page(fz, pdf, a->page);
     fz_stext_page *stext = NULL;
-    char *marked = NULL;
     fz_var(stext);
-    fz_var(marked);
     fz_try(fz) {
-        for (pdf_annot *annot = pdf_first_annot(fz, page); annot != NULL; annot = pdf_next_annot(fz, annot)) {
-            enum pdf_annot_type type = pdf_annot_type(fz, annot);
-            if (type == PDF_ANNOT_LINK || type == PDF_ANNOT_POPUP) continue;
-            if (pdf_to_num(fz, pdf_annot_obj(fz, annot)) <= 0) continue;
-            TpzAnnotInfo info;
-            annot_info(fz, annot, type, &info);
-            if (marks_text(type)) {
-                /* The page's text, read once for all its markup */
-                if (!stext) stext = fz_new_stext_page_from_page(fz, (fz_page *)page, NULL);
-                marked = marked_text(fz, stext, annot);
-                info.marked_text = marked;
-            }
-            emit(fz, &a->out, &info);
-            fz_free(fz, marked);
-            marked = NULL;
-        }
-        /* Form widgets are kept apart from the other annotations */
-        for (pdf_annot *w = pdf_first_widget(fz, page); w != NULL; w = pdf_next_widget(fz, w)) {
-            if (pdf_to_num(fz, pdf_annot_obj(fz, w)) <= 0) continue;
-            TpzAnnotInfo info;
-            annot_info(fz, w, PDF_ANNOT_WIDGET, &info);
-            emit(fz, &a->out, &info);
-        }
+        ListAnnotArgs l = { a, &stext };
+        each_annot_in_order(fz, page, list_annot_visit, &l);
     } fz_always(fz) {
-        fz_free(fz, marked);
         fz_drop_stext_page(fz, stext);
         pdf_drop_page(fz, page);
     } fz_catch(fz) {
