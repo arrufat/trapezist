@@ -1190,6 +1190,197 @@ int tpz_doc_extract_image(TpzContext *ctx, TpzDoc *doc, int page_num, float x, f
     return status;
 }
 
+/* ---- Fonts ---- */
+
+typedef struct NumSet {
+    int *nums;
+    size_t len, cap;
+} NumSet;
+
+/* Whether `num` is new to the set, adding it; direct objects (num 0) always are */
+static int numset_add(fz_context *fz, NumSet *set, int num) {
+    if (num <= 0) return 1;
+    for (size_t i = 0; i < set->len; i++)
+        if (set->nums[i] == num) return 0;
+    if (set->len == set->cap) {
+        size_t cap = set->cap ? set->cap * 2 : 64;
+        int *nums = realloc(set->nums, cap * sizeof(*nums));
+        if (!nums) fz_throw(fz, FZ_ERROR_SYSTEM, "out of memory");
+        set->nums = nums;
+        set->cap = cap;
+    }
+    set->nums[set->len++] = num;
+    return 1;
+}
+
+typedef struct FontScan {
+    TpzFontList list;
+    size_t cap;
+    NumSet fonts, forms;
+} FontScan;
+
+/* The name of an encoding, without the "Encoding" of "WinAnsiEncoding" */
+static void encoding_name(const char *name, char *buf, size_t size) {
+    size_t n = strlen(name);
+    if (n > 8 && strcmp(name + n - 8, "Encoding") == 0) n -= 8;
+    snprintf(buf, size, "%.*s", (int)n, name);
+}
+
+static int is_standard_font(const char *name) {
+    static const char *const base14[] = {
+        "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique",
+        "Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique",
+        "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic",
+        "Symbol", "ZapfDingbats",
+    };
+    for (size_t i = 0; i < sizeof(base14) / sizeof(base14[0]); i++)
+        if (strcmp(name, base14[i]) == 0) return 1;
+    return 0;
+}
+
+static void font_info(fz_context *fz, pdf_obj *font, TpzFontInfo *fi) {
+    memset(fi, 0, sizeof(*fi));
+    pdf_obj *subtype = pdf_dict_get(fz, font, PDF_NAME(Subtype));
+    int cid = pdf_name_eq(fz, subtype, PDF_NAME(Type0));
+    int type3 = pdf_name_eq(fz, subtype, PDF_NAME(Type3));
+    pdf_obj *described = font;
+    if (cid) {
+        pdf_obj *descendant = pdf_array_get(fz, pdf_dict_get(fz, font, PDF_NAME(DescendantFonts)), 0);
+        if (descendant) described = descendant;
+    }
+    pdf_obj *desc = pdf_dict_get(fz, described, PDF_NAME(FontDescriptor));
+    pdf_obj *file3 = pdf_dict_get(fz, desc, PDF_NAME(FontFile3));
+    int otf = pdf_name_eq(fz, pdf_dict_get(fz, file3, PDF_NAME(Subtype)), PDF_NAME(OpenType));
+    fi->embedded = type3 || file3 || pdf_dict_get(fz, desc, PDF_NAME(FontFile)) ||
+                   pdf_dict_get(fz, desc, PDF_NAME(FontFile2));
+
+    const char *type;
+    if (cid) {
+        int truetype = pdf_name_eq(fz, pdf_dict_get(fz, described, PDF_NAME(Subtype)), PDF_NAME(CIDFontType2));
+        type = otf ? "OpenType (CID)" : truetype ? "TrueType (CID)" : file3 ? "Type 1C (CID)" : "Type 1 (CID)";
+    } else if (type3) {
+        type = "Type 3";
+    } else if (pdf_name_eq(fz, subtype, PDF_NAME(TrueType))) {
+        type = otf ? "OpenType" : "TrueType";
+    } else {
+        type = otf ? "OpenType" : file3 ? "Type 1C" : "Type 1";
+    }
+    snprintf(fi->type, sizeof(fi->type), "%s", type);
+
+    const char *name = pdf_to_name(fz, pdf_dict_get(fz, font, PDF_NAME(BaseFont)));
+    if (!*name) name = pdf_to_name(fz, pdf_dict_get(fz, font, PDF_NAME(Name)));
+    int prefix = 1;
+    for (int i = 0; i < 6; i++)
+        if (name[i] < 'A' || name[i] > 'Z') prefix = 0;
+    if (prefix && name[6] == '+') {
+        fi->subset = 1;
+        name += 7;
+    }
+    snprintf(fi->name, sizeof(fi->name), "%s", *name ? name : "Unnamed");
+    fi->standard = !fi->embedded && is_standard_font(name);
+
+    pdf_obj *enc = pdf_dict_get(fz, font, PDF_NAME(Encoding));
+    if (pdf_is_name(fz, enc)) {
+        encoding_name(pdf_to_name(fz, enc), fi->encoding, sizeof(fi->encoding));
+    } else if (pdf_is_stream(fz, enc)) {
+        /* An embedded CMap */
+        const char *cmap = pdf_to_name(fz, pdf_dict_gets(fz, enc, "CMapName"));
+        snprintf(fi->encoding, sizeof(fi->encoding), "%s", *cmap ? cmap : "Custom");
+    } else if (pdf_is_dict(fz, enc)) {
+        pdf_obj *base = pdf_dict_get(fz, enc, PDF_NAME(BaseEncoding));
+        if (pdf_dict_get(fz, enc, PDF_NAME(Differences)) || !pdf_is_name(fz, base))
+            snprintf(fi->encoding, sizeof(fi->encoding), "Custom");
+        else
+            encoding_name(pdf_to_name(fz, base), fi->encoding, sizeof(fi->encoding));
+    } else {
+        snprintf(fi->encoding, sizeof(fi->encoding), "Built-in");
+    }
+}
+
+static void scan_add_font(fz_context *fz, FontScan *scan, pdf_obj *font) {
+    if (!pdf_is_dict(fz, font) || !numset_add(fz, &scan->fonts, pdf_to_num(fz, font))) return;
+    TpzFontInfo fi;
+    font_info(fz, font, &fi);
+    /* Fonts alike in all but their object, as subsets of one font often are, show once */
+    for (size_t i = 0; i < scan->list.count; i++)
+        if (memcmp(&scan->list.items[i], &fi, sizeof(fi)) == 0) return;
+    if (scan->list.count == scan->cap) {
+        size_t cap = scan->cap ? scan->cap * 2 : 16;
+        TpzFontInfo *items = realloc(scan->list.items, cap * sizeof(*items));
+        if (!items) fz_throw(fz, FZ_ERROR_SYSTEM, "out of memory");
+        scan->list.items = items;
+        scan->cap = cap;
+    }
+    scan->list.items[scan->list.count++] = fi;
+}
+
+static void scan_resources(fz_context *fz, FontScan *scan, pdf_obj *res, int depth);
+
+/* A form XObject or appearance stream, once */
+static void scan_form(fz_context *fz, FontScan *scan, pdf_obj *form, int depth) {
+    if (!pdf_is_stream(fz, form) || !numset_add(fz, &scan->forms, pdf_to_num(fz, form))) return;
+    scan_resources(fz, scan, pdf_dict_get(fz, form, PDF_NAME(Resources)), depth + 1);
+}
+
+static void scan_resources(fz_context *fz, FontScan *scan, pdf_obj *res, int depth) {
+    if (!pdf_is_dict(fz, res) || depth > 32) return;
+    pdf_obj *fonts = pdf_dict_get(fz, res, PDF_NAME(Font));
+    for (int i = 0, n = pdf_dict_len(fz, fonts); i < n; i++)
+        scan_add_font(fz, scan, pdf_dict_get_val(fz, fonts, i));
+    pdf_obj *xobjects = pdf_dict_get(fz, res, PDF_NAME(XObject));
+    for (int i = 0, n = pdf_dict_len(fz, xobjects); i < n; i++) {
+        pdf_obj *x = pdf_dict_get_val(fz, xobjects, i);
+        if (pdf_name_eq(fz, pdf_dict_get(fz, x, PDF_NAME(Subtype)), PDF_NAME(Form))) scan_form(fz, scan, x, depth);
+    }
+}
+
+int tpz_doc_list_fonts(TpzContext *ctx, TpzDoc *doc, TpzFontList *out) {
+    if (!ctx || !ctx->fz || !doc || !doc->doc || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    pdf_document *pdf = pdf_specifics(ctx->fz, doc->doc);
+    if (!pdf) return 0;
+    fz_context *fz = ctx->fz;
+    FontScan scan;
+    memset(&scan, 0, sizeof(scan));
+    int status = 0;
+    pthread_mutex_lock(&doc->doc_mutex);
+    fz_try(fz) {
+        for (int p = 0, n = pdf_count_pages(fz, pdf); p < n; p++) {
+            pdf_obj *page = pdf_lookup_page_obj(fz, pdf, p);
+            scan_resources(fz, &scan, pdf_dict_get_inheritable(fz, page, PDF_NAME(Resources)), 0);
+            pdf_obj *annots = pdf_dict_get(fz, page, PDF_NAME(Annots));
+            for (int a = 0, na = pdf_array_len(fz, annots); a < na; a++) {
+                pdf_obj *normal = pdf_dict_getp(fz, pdf_array_get(fz, annots, a), "AP/N");
+                if (pdf_is_stream(fz, normal)) {
+                    scan_form(fz, &scan, normal, 0);
+                } else {
+                    /* One appearance per state, as a checkbox's on and off */
+                    for (int s = 0, ns = pdf_dict_len(fz, normal); s < ns; s++)
+                        scan_form(fz, &scan, pdf_dict_get_val(fz, normal, s), 0);
+                }
+            }
+        }
+    } fz_always(fz) {
+        pthread_mutex_unlock(&doc->doc_mutex);
+        free(scan.fonts.nums);
+        free(scan.forms.nums);
+    } fz_catch(fz) {
+        free(scan.list.items);
+        scan.list.items = NULL;
+        scan.list.count = 0;
+        status = -1;
+    }
+    *out = scan.list;
+    return status;
+}
+
+void tpz_fonts_free(TpzFontList *list) {
+    if (!list) return;
+    free(list->items);
+    list->items = NULL;
+    list->count = 0;
+}
+
 void tpz_bytes_free(unsigned char *bytes) {
     free(bytes);
 }

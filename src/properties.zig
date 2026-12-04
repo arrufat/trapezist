@@ -1,6 +1,6 @@
 //! The document properties dialog (Alt+Return), as in GNOME Papers: the document's
-//! metadata, its format, and the file it was opened from. A PDF's metadata can be edited,
-//! as in pdftag.
+//! metadata, its format, and the file it was opened from, and a PDF's fonts. A PDF's
+//! metadata can be edited, as in pdftag.
 
 const std = @import("std");
 const c = @import("c");
@@ -45,6 +45,10 @@ const State = struct {
     /// The values as last read from the document
     texts: [text_fields.len][MAX_VALUE]u8 = undefined,
     text_lens: [text_fields.len]usize = @splat(0),
+    /// The Edit toggle, for the Document page only
+    edit_btn: ?*c.GtkWidget = null,
+    /// The Fonts page, filled the first time it is shown
+    fonts_page: ?*c.AdwPreferencesPage = null,
 
     const reload = stateReload;
     const apply = stateApply;
@@ -115,15 +119,28 @@ pub fn show(
         c.gtk_widget_set_tooltip_text(edit_btn, "Edit Metadata");
         ui.connect(edit_btn, "toggled", &onEditToggled, state);
         c.adw_header_bar_pack_start(ui.cast(*c.AdwHeaderBar, header), edit_btn);
+        state.edit_btn = edit_btn;
     }
     const view = ui.cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
     c.adw_toolbar_view_add_top_bar(view, header);
-    c.adw_toolbar_view_set_content(view, ui.cast(*c.GtkWidget, page));
-    // The page clamps its groups to 600 px; let them fill the window instead, so a larger
-    // window shows long values in full
-    if (findClamp(ui.cast(*c.GtkWidget, page))) |clamp| {
-        c.adw_clamp_set_maximum_size(clamp, std.math.maxInt(c_int));
-        c.adw_clamp_set_tightening_threshold(clamp, std.math.maxInt(c_int));
+    widen(page);
+    if (doc.isPdf()) {
+        // Document and Fonts pages, switched in the header, as in Papers
+        const stack = ui.cast(*c.AdwViewStack, c.adw_view_stack_new());
+        _ = c.adw_view_stack_add_titled_with_icon(stack, ui.cast(*c.GtkWidget, page), "document", "Document", "document-properties-symbolic");
+        const fonts_page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
+        widen(fonts_page);
+        state.fonts_page = fonts_page;
+        _ = c.adw_view_stack_add_titled_with_icon(stack, ui.cast(*c.GtkWidget, fonts_page), "fonts", "Fonts", "font-x-generic-symbolic");
+        ui.connect(stack, "notify::visible-child", &onPageChanged, state);
+
+        const switcher = c.adw_view_switcher_new();
+        c.adw_view_switcher_set_stack(ui.cast(*c.AdwViewSwitcher, switcher), stack);
+        c.adw_view_switcher_set_policy(ui.cast(*c.AdwViewSwitcher, switcher), c.ADW_VIEW_SWITCHER_POLICY_WIDE);
+        c.adw_header_bar_set_title_widget(ui.cast(*c.AdwHeaderBar, header), switcher);
+        c.adw_toolbar_view_set_content(view, ui.cast(*c.GtkWidget, stack));
+    } else {
+        c.adw_toolbar_view_set_content(view, ui.cast(*c.GtkWidget, page));
     }
 
     // A window of its own rather than an AdwDialog, so it can be resized; modal and
@@ -147,6 +164,71 @@ pub fn show(
     ui.connect(win, "destroy", &onDestroy, state);
     c.gtk_window_present(win);
     return win;
+}
+
+fn onPageChanged(stack: *c.AdwViewStack, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
+    const state = ui.cast(*State, data.?);
+    const name = std.mem.span(c.adw_view_stack_get_visible_child_name(stack) orelse return);
+    const on_fonts = std.mem.eql(u8, name, "fonts");
+    if (state.edit_btn) |btn| c.gtk_widget_set_visible(btn, @intFromBool(!on_fonts));
+    if (on_fonts) if (state.fonts_page) |page| {
+        state.fonts_page = null;
+        fillFonts(page, state.doc);
+    };
+}
+
+/// The fonts of `doc`, with a line saying whether any may show differently elsewhere
+fn fillFonts(page: *c.AdwPreferencesPage, doc: *Document) void {
+    var list = doc.fonts() catch {
+        c.adw_preferences_page_set_description(page, "The fonts could not be read.");
+        return;
+    };
+    defer list.deinit();
+    const fonts = list.items();
+
+    var portable = true;
+    for (fonts) |f| {
+        if (f.embedded == 0 and f.standard == 0) portable = false;
+    }
+    c.adw_preferences_page_set_description(page, if (fonts.len == 0)
+        "This document uses no fonts."
+    else if (portable)
+        "All fonts are either standard or embedded."
+    else
+        "Some fonts are neither standard nor embedded, and may look different elsewhere.");
+    if (fonts.len == 0) return;
+
+    const g = group(page, null);
+    for (fonts) |*f| {
+        const row = c.adw_action_row_new();
+        const pref = ui.cast(*c.AdwPreferencesRow, row);
+        c.adw_preferences_row_set_use_markup(pref, 0);
+        c.adw_preferences_row_set_title(pref, &f.name);
+        const embedding = if (f.subset != 0)
+            "Embedded subset"
+        else if (f.embedded != 0)
+            "Embedded"
+        else if (f.standard != 0)
+            "Not embedded, standard"
+        else
+            "Not embedded";
+        var buf: [256]u8 = undefined;
+        const details = std.fmt.bufPrintSentinel(&buf, "{s}\nEncoding: {s}\n{s}", .{
+            std.mem.sliceTo(&f.type, 0), std.mem.sliceTo(&f.encoding, 0), embedding,
+        }, 0) catch continue;
+        c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, row), details.ptr);
+        c.adw_action_row_set_subtitle_selectable(ui.cast(*c.AdwActionRow, row), 1);
+        c.adw_preferences_group_add(g, row);
+    }
+}
+
+/// The page clamps its groups to 600 px; let them fill the window instead, so a larger
+/// window shows long values in full
+fn widen(page: *c.AdwPreferencesPage) void {
+    if (findClamp(ui.cast(*c.GtkWidget, page))) |clamp| {
+        c.adw_clamp_set_maximum_size(clamp, std.math.maxInt(c_int));
+        c.adw_clamp_set_tightening_threshold(clamp, std.math.maxInt(c_int));
+    }
 }
 
 fn onEditToggled(btn: *c.GtkToggleButton, data: ?*anyopaque) callconv(.c) void {

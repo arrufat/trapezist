@@ -271,6 +271,26 @@ int tpz_doc_can_save_incrementally(TpzContext *ctx, TpzDoc *doc);
 int tpz_doc_list_page_annots(TpzContext *ctx, TpzDoc *doc, int page_num, TpzAnnotList *out);
 void tpz_annots_free(TpzAnnotList *list);
 
+/* One font the document uses, as Papers lists them */
+typedef struct TpzFontInfo {
+    char name[128];     /* Without a subset's "ABCDEF+" prefix */
+    char type[24];      /* "TrueType", "Type 1C (CID)"… */
+    char encoding[64];  /* "WinAnsi", "Identity-H", "Custom", "Built-in"… */
+    int embedded;
+    int subset;
+    int standard;       /* One of the 14 fonts every reader has, not embedded */
+} TpzFontInfo;
+
+typedef struct TpzFontList {
+    TpzFontInfo *items;
+    size_t count;
+} TpzFontList;
+
+/* The fonts of every page, their form XObjects and annotation appearances, in the order
+ * first met, without duplicates (free with tpz_fonts_free); 0 on success */
+int tpz_doc_list_fonts(TpzContext *ctx, TpzDoc *doc, TpzFontList *out);
+void tpz_fonts_free(TpzFontList *list);
+
 int tpz_doc_add_highlight(
     TpzContext *ctx,
     TpzDoc *doc,

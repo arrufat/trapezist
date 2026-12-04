@@ -147,6 +147,20 @@ pub fn formatPdfDate(d: PdfDate, buf: []u8) ![:0]u8 {
     }, 0);
 }
 
+pub const FontInfo = mc.TpzFontInfo;
+
+pub const FontList = struct {
+    list: mc.TpzFontList,
+
+    pub fn items(self: *const FontList) []const FontInfo {
+        return if (self.list.items) |p| p[0..self.list.count] else &.{};
+    }
+
+    pub fn deinit(self: *FontList) void {
+        mc.tpz_fonts_free(&self.list);
+    }
+};
+
 /// The name of a standard paper size `w` × `h` points, either way round
 pub fn paperName(w: f32, h: f32) ?[]const u8 {
     const sizes = [_]struct { []const u8, f32, f32 }{
@@ -664,6 +678,13 @@ pub const Document = struct {
             return error.NoImage;
         }
         return .{ .bytes = data[0..len], .format = if (format == mc.TPZ_IMAGE_JPEG) .jpeg else .png };
+    }
+
+    /// The fonts the document uses (empty if not a PDF); free with `FontList.deinit`
+    pub fn fonts(self: *Document) !FontList {
+        var list: mc.TpzFontList = .{ .items = null, .count = 0 };
+        if (mc.tpz_doc_list_fonts(self.root_ctx, self.doc, &list) != 0) return error.FontsFailed;
+        return .{ .list = list };
     }
 
     pub fn freeBytes(bytes: []u8) void {
@@ -1592,26 +1613,30 @@ test "paperName knows A4 and Letter either way round" {
 /// square, its corner 100pt from the page's top-left (test fixture)
 fn writeImagePdf(io: std.Io, path: []const u8, dict: []const u8, data: []const u8) !void {
     const content = "q 200 0 0 200 100 492 cm /Im1 Do Q";
-    var objs: [5][]const u8 = undefined;
     var obj_bufs: [2][1024]u8 = undefined;
-    objs[0] = "<< /Type /Catalog /Pages 2 0 R >>";
-    objs[1] = "<< /Type /Pages /Kids [3 0 R] /Count 1 >>";
-    objs[2] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>";
-    objs[3] = try std.fmt.bufPrint(&obj_bufs[0], "<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content });
-    objs[4] = try std.fmt.bufPrint(&obj_bufs[1], "<< /Type /XObject /Subtype /Image {s} /Length {d} >> stream\n{s}\nendstream", .{ dict, data.len, data });
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>",
+        try std.fmt.bufPrint(&obj_bufs[0], "<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        try std.fmt.bufPrint(&obj_bufs[1], "<< /Type /XObject /Subtype /Image {s} /Length {d} >> stream\n{s}\nendstream", .{ dict, data.len, data }),
+    });
+}
 
-    var buf: [4096]u8 = undefined;
+/// A PDF of `objs`, numbered from 1; the first is the catalog
+fn writePdf(io: std.Io, path: []const u8, objs: []const []const u8) !void {
+    var buf: [8192]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buf);
-    var offsets: [6]usize = undefined;
+    var offsets: [32]usize = undefined;
     try w.writeAll("%PDF-1.4\n");
     for (objs, 1..) |o, i| {
         offsets[i] = w.end;
         try w.print("{d} 0 obj {s} endobj\n", .{ i, o });
     }
     const xref_at = w.end;
-    try w.writeAll("xref\n0 6\n0000000000 65535 f \n");
-    for (1..6) |i| try w.print("{d:0>10} 00000 n \n", .{offsets[i]});
-    try w.print("trailer << /Size 6 /Root 1 0 R >>\nstartxref\n{d}\n%%EOF\n", .{xref_at});
+    try w.print("xref\n0 {d}\n0000000000 65535 f \n", .{objs.len + 1});
+    for (1..objs.len + 1) |i| try w.print("{d:0>10} 00000 n \n", .{offsets[i]});
+    try w.print("trailer << /Size {d} /Root 1 0 R >>\nstartxref\n{d}\n%%EOF\n", .{ objs.len + 1, xref_at });
 
     const file = try std.Io.Dir.createFileAbsolute(io, path, .{});
     defer file.close(io);
@@ -1718,4 +1743,49 @@ test "saving changes updates the modification date, unless it was set by hand" {
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
     try std.testing.expectEqualStrings("D:20200101000000+00'00'", doc.metadata("info:ModDate", &buf).?);
+}
+
+test "fonts are listed from pages and their forms, once each" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = "/tmp/trapezist_fonts_test.pdf";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /Resources << /Font << /F1 5 0 R /F2 5 0 R /F3 9 0 R >> /XObject << /X1 6 0 R >> >> >>",
+        // Resources inherited from the page tree
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+        "<< /Length 0 >> stream\n\nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /Font << /F1 7 0 R >> >> /Length 0 >> stream\n\nendstream",
+        "<< /Type /Font /Subtype /TrueType /BaseFont /ABCDEF+Arial,Bold /Encoding << /Differences [32 /space] >> /FontDescriptor 8 0 R >>",
+        "<< /Type /FontDescriptor /FontName /ABCDEF+Arial,Bold /FontFile2 4 0 R >>",
+        "<< /Type /Font /Subtype /Type0 /BaseFont /Noto /Encoding /Identity-H /DescendantFonts [10 0 R] >>",
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Noto /FontDescriptor 11 0 R >>",
+        "<< /Type /FontDescriptor /FontName /Noto >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    var list = try doc.fonts();
+    defer list.deinit();
+    const fonts = list.items();
+    try std.testing.expectEqual(3, fonts.len);
+
+    try std.testing.expectEqualStrings("Helvetica", std.mem.sliceTo(&fonts[0].name, 0));
+    try std.testing.expectEqualStrings("Type 1", std.mem.sliceTo(&fonts[0].type, 0));
+    try std.testing.expectEqualStrings("WinAnsi", std.mem.sliceTo(&fonts[0].encoding, 0));
+    try std.testing.expect(fonts[0].embedded == 0 and fonts[0].standard != 0);
+
+    try std.testing.expectEqualStrings("Noto", std.mem.sliceTo(&fonts[1].name, 0));
+    try std.testing.expectEqualStrings("TrueType (CID)", std.mem.sliceTo(&fonts[1].type, 0));
+    try std.testing.expectEqualStrings("Identity-H", std.mem.sliceTo(&fonts[1].encoding, 0));
+    try std.testing.expect(fonts[1].embedded == 0 and fonts[1].standard == 0);
+
+    try std.testing.expectEqualStrings("Arial,Bold", std.mem.sliceTo(&fonts[2].name, 0));
+    try std.testing.expectEqualStrings("TrueType", std.mem.sliceTo(&fonts[2].type, 0));
+    try std.testing.expectEqualStrings("Custom", std.mem.sliceTo(&fonts[2].encoding, 0));
+    try std.testing.expect(fonts[2].embedded != 0 and fonts[2].subset != 0);
 }
