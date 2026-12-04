@@ -1,11 +1,11 @@
-//! The annotation toolbar floating over the page, which slides out of its Annotate button: tools, colour, font, stroke width, undo, redo, save.
+//! The annotation toolbar floating over the page, which slides out of its Annotate button: tools, colour, font, stroke width, applying redactions, undo, redo, save.
 
 const std = @import("std");
 const c = @import("c");
 const ui = @import("gtk_util.zig");
 const AnnotBar = @This();
 
-pub const Tool = enum(u8) { select, highlight, freetext, ink };
+pub const Tool = enum(u8) { select, highlight, freetext, ink, redact };
 
 /// The PDF standard fonts MuPDF draws text annotations with, in the font menu's order
 pub const font_families = [_][*:0]const u8{ "Sans", "Serif", "Mono" };
@@ -16,6 +16,7 @@ pub const Event = union(enum) {
     /// `family` indexes `font_families`
     font: struct { family: usize, size: f32 },
     stroke_width: f32,
+    apply_redactions,
     undo,
     redo,
     save,
@@ -33,6 +34,7 @@ font_family: *c.GtkDropDown,
 font_size: *c.GtkSpinButton,
 width_box: *c.GtkWidget,
 width_spin: *c.GtkSpinButton,
+apply_btn: *c.GtkWidget,
 undo_btn: *c.GtkWidget,
 redo_btn: *c.GtkWidget,
 save_btn: *c.GtkWidget,
@@ -46,6 +48,7 @@ const tool_specs = [_]struct { [*:0]const u8, [*:0]const u8, [*:0]const u8 }{
     .{ "marker-symbolic", "highlight", "Highlight — drag over text to highlight" },
     .{ "insert-text-symbolic", "text", "Text — click to type on the page, or on text to edit it; Esc or click elsewhere to finish" },
     .{ "document-edit-symbolic", "draw", "Draw — freehand draw or sign (nearby strokes auto-group)" },
+    .{ "redact-symbolic", "redact", "Redact — drag over text, or drag a box over anything else, to mark it; Apply removes what is marked from the document" },
 };
 
 pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaque) !*AnnotBar {
@@ -96,6 +99,11 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_box_append(ui.cast(*c.GtkBox, width_box), width_spin);
     c.gtk_box_append(box, width_box);
 
+    const apply_btn = c.gtk_button_new_with_label("Apply");
+    c.gtk_widget_add_css_class(apply_btn, "destructive-action");
+    c.gtk_widget_set_tooltip_text(apply_btn, "Apply Redactions — remove what is marked from the document");
+    c.gtk_box_append(box, apply_btn);
+
     c.gtk_box_append(box, c.gtk_separator_new(c.GTK_ORIENTATION_VERTICAL));
 
     const undo_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
@@ -143,6 +151,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
         .font_size = ui.cast(*c.GtkSpinButton, font_size),
         .width_box = width_box,
         .width_spin = ui.cast(*c.GtkSpinButton, width_spin),
+        .apply_btn = apply_btn,
         .undo_btn = undo_btn,
         .redo_btn = redo_btn,
         .save_btn = save_btn,
@@ -157,6 +166,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     ui.connect(font_family, "notify::selected", &onFontNotify, self);
     ui.connect(font_size, "value-changed", &onFontSizeChanged, self);
     ui.connect(width_spin, "value-changed", &onStrokeWidthChanged, self);
+    ui.connect(apply_btn, "clicked", &buttonHandler(.apply_redactions), self);
     ui.connect(undo_btn, "clicked", &buttonHandler(.undo), self);
     ui.connect(redo_btn, "clicked", &buttonHandler(.redo), self);
     ui.connect(save_btn, "clicked", &buttonHandler(.save), self);
@@ -195,9 +205,10 @@ pub fn setTool(self: *AnnotBar, tool: Tool) void {
 /// Show the options for `kind` without changing the tool, e.g. for a selected annotation.
 /// Like the other setters, this doesn't report back.
 pub fn showOptions(self: *AnnotBar, kind: Tool) void {
-    c.gtk_widget_set_visible(self.color_btn, @intFromBool(kind != .select));
+    c.gtk_widget_set_visible(self.color_btn, @intFromBool(kind != .select and kind != .redact));
     c.gtk_widget_set_visible(self.font_box, @intFromBool(kind == .freetext));
     c.gtk_widget_set_visible(self.width_box, @intFromBool(kind == .ink));
+    c.gtk_widget_set_visible(self.apply_btn, @intFromBool(kind == .redact));
 }
 
 pub fn setColor(self: *AnnotBar, rgb: [3]f32) void {

@@ -69,6 +69,7 @@ const menu_action_map = std.StaticStringMap(keymap.Action).initComptime(.{
     .{ "fullscreen", .toggle_fullscreen },
     .{ "toggle-chrome", .toggle_chrome },
     .{ "highlight-selection", .highlight_selection },
+    .{ "redact-selection", .redact_selection },
     .{ "edit-annot", .edit_annot },
     .{ "delete-annot", .delete_annot },
     .{ "open-context-link", .open_context_link },
@@ -1006,6 +1007,8 @@ pub fn updateCanvasCursor(self: *Window) void {
         .freetext => if (self.hover == .clickable) "pointer" else "text",
         .highlight => "text",
         .ink => "crosshair",
+        // Text is marked as it is selected, anything else with a box
+        .redact => if (self.hover == .text) "text" else "crosshair",
     };
     ui.setCursor(self.canvas, cursor_name);
 }
@@ -1228,6 +1231,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         },
         .quit => c.gtk_window_close(cast(*c.GtkWindow, self.window)),
         .highlight_selection => self.annots.highlightSelection(),
+        .redact_selection => self.annots.redactSelection(),
         .edit_annot => if (self.context_annot) |ref| self.annots.editFreeText(ref),
         .delete_annot => {
             const ref = self.context_annot orelse return;
@@ -1284,7 +1288,7 @@ fn renderPageForPrint(self: *Window, page_index: usize, dpi: f32) ?RenderedPixma
 
 /// Screen rectangle for unrotated page rect `r` on page `page` drawn with its top-left at
 /// `(origin_x, origin_y)`; each side is at least `min_size_pt` points.
-fn pageRectToScreen(self: *const Window, page: usize, origin_x: f32, origin_y: f32, r: SelectionRect, min_size_pt: f32) Layout.ViewRect {
+pub fn pageRectToScreen(self: *const Window, page: usize, origin_x: f32, origin_y: f32, r: SelectionRect, min_size_pt: f32) Layout.ViewRect {
     const v = self.layout.pageRectToView(page, r);
     const scale = self.layout.zoom * Layout.PT_TO_CSS_PX;
     return .{
@@ -1386,14 +1390,17 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
                 const hr = self.pageRectToScreen(p, rx, ry, r, 1.0);
                 if (self.annots.tool == .highlight) {
                     draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ self.annots.highlight_color[0], self.annots.highlight_color[1], self.annots.highlight_color[2], 0.45 });
+                } else if (self.annots.tool == .redact) {
+                    draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, AnnotEditor.REDACT_FILL);
                 } else {
                     draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ 0.21, 0.52, 0.89, 0.35 });
                 }
             }
         }
 
-        // A drawing in progress
+        // A drawing in progress, or a box being marked for redaction
         self.annots.drawInk(snapshot, p, rx, ry, px_per_pt);
+        self.annots.drawRedactArea(snapshot, p, rx, ry);
     }
     self.annots.drawSelection(snapshot);
 }
@@ -1623,6 +1630,7 @@ fn onAnnotBarEvent(userdata: ?*anyopaque, event: AnnotBarEvent) void {
         .color => |rgb| self.annots.setColor(rgb),
         .font => |f| self.annots.setFont(f.family, f.size),
         .stroke_width => |w| self.annots.setStrokeWidth(w),
+        .apply_redactions => self.annots.applyRedactions(),
         .undo => self.executeAction(.undo),
         .redo => self.executeAction(.redo),
         .save => self.executeAction(.save_file),
@@ -1774,6 +1782,7 @@ fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*a
             (if (hit.annot.isMovable()) .movable else .clickable)
         else if (self.linkAtViewport(x, y) != null) .clickable else if (self.textAtViewport(x, y)) .text else if (self.imageAtViewport(x, y) != null) .image else .none,
         .freetext => if (self.annots.freeTextAtViewport(x, y) != null) .clickable else .none,
+        .redact => if (self.textAtViewport(x, y)) .text else .none,
         else => .none,
     };
     if (hover != self.hover) {
@@ -1945,6 +1954,12 @@ fn onSelectDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) 
     if (self.annots.tool == .highlight and self.selection.dragging and !self.selection.isEmpty()) {
         self.selection.dragging = false;
         self.annots.highlightSelection();
+        return;
+    }
+    // So does the Redact tool mark it
+    if (self.annots.tool == .redact and self.selection.dragging and !self.selection.isEmpty()) {
+        self.selection.dragging = false;
+        self.annots.redactSelection();
         return;
     }
     if (!self.selection.dragging and !self.selection.isEmpty()) {

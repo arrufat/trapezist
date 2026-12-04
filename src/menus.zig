@@ -16,7 +16,7 @@ const action_names = [_][*:0]const u8{
     "zoom-reset", "dark-mode",       "rotate-cw",         "rotate-ccw",
     "fullscreen", "toggle-chrome",   "shortcuts",         "about",
     "properties", "history-back",    "history-forward",   "copy-image",
-    "save-image", "preferences",
+    "save-image", "preferences",     "redact-selection",
 };
 
 /// Actions that show a check mark: their state is set with `setToggle`
@@ -222,6 +222,7 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
     if (m.has_selection) appendSection(root, &.{
         .{ "_Copy", "win.copy" },
         .{ "_Highlight Selection", "win.highlight-selection" },
+        .{ "_Redact Selection", "win.redact-selection" },
     });
     if (m.has_image) appendSection(root, &.{
         .{ "Copy _Image", "win.copy-image" },

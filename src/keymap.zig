@@ -122,6 +122,7 @@ pub const Action = enum {
     open_main_menu,
     // Menu-only actions (no key binding)
     highlight_selection,
+    redact_selection,
     edit_annot,
     delete_annot,
     open_context_link,

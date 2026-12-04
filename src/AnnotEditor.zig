@@ -1,6 +1,6 @@
 //! Annotating: the tool in use and the style it gives new annotations, the selected
 //! annotation (restyled, moved, resized, turned or deleted), text typed on the page,
-//! drawings in progress, form fields, and undo.
+//! drawings in progress, areas marked for redaction and applying them, form fields, and undo.
 const AnnotEditor = @This();
 
 const std = @import("std");
@@ -65,6 +65,12 @@ const ROTATE_KNOB_GAP = 22.0;
 const SELECTION_PAD = 3.0;
 
 const ACCENT = [3]f32{ 0.21, 0.52, 0.89 };
+
+/// Text or a box being marked for redaction
+pub const REDACT_FILL = [4]f32{ 0.0, 0.0, 0.0, 0.3 };
+const REDACT_BORDER = [4]f32{ 0.88, 0.11, 0.14, 1.0 };
+/// A box narrower or lower than this (pt) is taken for a slip, not a mark
+const MIN_REDACT_PT = 2.0;
 
 /// Top-most annotation under a viewport point. `annot.contents` is borrowed from the
 /// document's annotation cache and is invalidated by the next edit of that page.
@@ -139,6 +145,8 @@ ink_screen_scratch: std.ArrayList(f32) = .empty,
 xform: ?Transform = null,
 /// Selection handle under the pointer, for the cursor
 hover_handle: ?SelectionHandle = null,
+/// Box being dragged with the Redact tool, between two page points
+redact_area: ?struct { page: usize, start: PointPt, end: PointPt } = null,
 /// Annotation clicked with the Select tool: outlined, restyled from the toolbar, moved
 /// with the arrow keys
 selected: ?AnnotRef = null,
@@ -160,6 +168,7 @@ pub fn reset(self: *AnnotEditor, update_ui: bool) void {
     self.inline_text.cancel(update_ui);
     self.ink.clear();
     self.dropTransform();
+    self.redact_area = null;
     self.selected = null;
     self.last_edit = null;
 }
@@ -276,6 +285,7 @@ pub fn syncBar(self: *AnnotEditor) void {
                 .free_text => .freetext,
                 .highlight => .highlight,
                 .ink => .ink,
+                .redact => .redact,
                 else => .select,
             };
             bar.showOptions(kind);
@@ -289,7 +299,7 @@ pub fn syncBar(self: *AnnotEditor) void {
     }
     bar.showOptions(self.tool);
     const col = switch (self.tool) {
-        .highlight, .select => self.highlight_color,
+        .highlight, .select, .redact => self.highlight_color,
         .freetext => self.freetext_color,
         .ink => self.ink_color,
     };
@@ -315,6 +325,7 @@ pub fn setColor(self: *AnnotEditor, rgb: [3]f32) void {
         .highlight, .select => self.highlight_color = rgb,
         .freetext => self.freetext_color = rgb,
         .ink => self.ink_color = rgb,
+        .redact => {},
     }
 }
 
@@ -562,6 +573,101 @@ pub fn highlightSelection(self: *AnnotEditor) void {
     self.edited(page);
 }
 
+// ---------------- Redaction ----------------
+
+/// Mark the selected text for redaction
+pub fn redactSelection(self: *AnnotEditor) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    const page = w.selection.page orelse return;
+    if (w.selection.isEmpty()) return;
+    if (!doc.isPdf()) {
+        w.showToast("Redaction is only supported on PDF files");
+        return;
+    }
+    var err_buf: [256]u8 = @splat(0);
+    _ = doc.addRedaction(page, w.selection.rects, &err_buf) catch {
+        w.showErrorToast(&err_buf, "Failed to mark text for redaction");
+        return;
+    };
+    w.selection.clear(w.allocator);
+    self.edited(page);
+}
+
+/// Mark the box dragged with the Redact tool, unless it is too small to be meant
+fn commitRedactArea(self: *AnnotEditor) void {
+    const w = self.window();
+    const area = self.redact_area orelse return;
+    self.redact_area = null;
+    const doc = w.doc orelse return;
+    const rect: SelectionRect = .{
+        .x0 = @min(area.start.x, area.end.x),
+        .y0 = @min(area.start.y, area.end.y),
+        .x1 = @max(area.start.x, area.end.x),
+        .y1 = @max(area.start.y, area.end.y),
+    };
+    if (rect.x1 - rect.x0 < MIN_REDACT_PT or rect.y1 - rect.y0 < MIN_REDACT_PT) return;
+    var err_buf: [256]u8 = @splat(0);
+    _ = doc.addRedaction(area.page, &.{rect}, &err_buf) catch {
+        w.showErrorToast(&err_buf, "Failed to mark area for redaction");
+        return;
+    };
+    self.edited(area.page);
+}
+
+/// Whether any page has a redaction mark
+fn hasRedactions(doc: *Document) bool {
+    for (0..doc.pageCount()) |p| {
+        for (doc.getPageAnnots(p)) |a| if (a.annot_type == .redact) return true;
+    }
+    return false;
+}
+
+/// Ask, then remove what lies under every redaction mark
+pub fn applyRedactions(self: *AnnotEditor) void {
+    const w = self.window();
+    self.finishPending();
+    const doc = w.doc orelse return;
+    if (!doc.isPdf()) return;
+    if (!hasRedactions(doc)) {
+        w.showToast("Nothing is marked for redaction");
+        return;
+    }
+    dialogs.confirmRedaction(cast(*c.GtkWidget, w.window), AnnotEditor, self, onRedactionConfirmed);
+}
+
+fn onRedactionConfirmed(self: *AnnotEditor) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    var err_buf: [256]u8 = @splat(0);
+    const pages = doc.applyRedactions(&err_buf) catch {
+        w.showErrorToast(&err_buf, "Failed to apply redactions");
+        return;
+    };
+    self.selected = null;
+    self.last_edit = null;
+    w.session.setDirty(true);
+    w.invalidateAndRerenderAll();
+    self.syncBar();
+    var buf: [64]u8 = undefined;
+    w.showToast(std.fmt.bufPrint(&buf, "Redacted {d} page{s}", .{ pages, if (pages == 1) "" else "s" }) catch "Redacted");
+}
+
+/// The box being marked on page `page_index`, drawn at (rx, ry)
+pub fn drawRedactArea(self: *AnnotEditor, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32) void {
+    const area = self.redact_area orelse return;
+    if (area.page != page_index) return;
+    const rect: SelectionRect = .{
+        .x0 = @min(area.start.x, area.end.x),
+        .y0 = @min(area.start.y, area.end.y),
+        .x1 = @max(area.start.x, area.end.x),
+        .y1 = @max(area.start.y, area.end.y),
+    };
+    const r = self.window().pageRectToScreen(page_index, rx, ry, rect, 0.0);
+    draw.rect(snapshot, r.x, r.y, r.w, r.h, REDACT_FILL);
+    draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, REDACT_BORDER);
+}
+
 // ---------------- Pointer ----------------
 
 /// Handle a press before the window does; true when it was the editor's. Clicks on the
@@ -608,6 +714,15 @@ pub fn click(self: *AnnotEditor, n_press: c_int, x: f64, y: f64) bool {
             .font_size = self.freetext_font_size,
             .color = self.freetext_color,
         }, "");
+        return true;
+    }
+    if (self.tool == .redact) {
+        // A mark can be selected, to delete it
+        const hit = self.annotAtViewport(x, y, false);
+        self.select(if (hit) |h| if (h.annot.annot_type == .redact)
+            .{ .page_index = h.page_index, .obj_num = h.annot.obj_num }
+        else
+            null else null);
         return true;
     }
     if (self.tool != .select) return true;
@@ -669,6 +784,13 @@ pub fn dragBegin(self: *AnnotEditor, x: f64, y: f64, hit: ?Layout.HitResult) boo
         Canvas.queueDraw(w.canvas);
         return true;
     }
+    if (self.tool == .redact) {
+        // Text is marked as it is selected; anywhere else, a box is
+        if (w.textAtViewport(x, y)) return false;
+        const pt: PointPt = .{ .x = at.x_pt, .y = at.y_pt };
+        self.redact_area = .{ .page = at.page_index, .start = pt, .end = pt };
+        return true;
+    }
     if (self.tool == .select) {
         if (self.annotAtViewport(x, y, false)) |hit_a| if (hit_a.annot.isMovable()) {
             self.beginTransform(hit_a, .move, false, x, y);
@@ -689,6 +811,12 @@ pub fn dragUpdate(self: *AnnotEditor, x0: f64, y0: f64, dx: f64, dy: f64, shift:
         self.updateTransform(t, x0 + dx, y0 + dy, shift);
         return true;
     };
+    if (self.redact_area) |*area| {
+        const scroll = w.scrollPos();
+        area.end = w.docToClampedPagePt(area.page, x0 + dx + scroll.x, y0 + dy + scroll.y);
+        Canvas.queueDraw(w.canvas);
+        return true;
+    }
     if (self.tool == .ink and self.ink.dragging) {
         const page = self.ink.page orelse return true;
         const scroll = w.scrollPos();
@@ -707,6 +835,11 @@ pub fn dragEnd(self: *AnnotEditor) bool {
     if (self.tool == .ink and self.ink.dragging) {
         self.ink.endStroke(w.allocator);
         self.updateUndoRedoState();
+        Canvas.queueDraw(w.canvas);
+        return true;
+    }
+    if (self.redact_area != null) {
+        self.commitRedactArea();
         Canvas.queueDraw(w.canvas);
         return true;
     }

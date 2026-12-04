@@ -4,6 +4,7 @@
   <gresource prefix="/io/arrufat/trapezist/icons/scalable/actions">
     <file preprocess="xml-stripblanks" alias="pointer-symbolic.svg">icons/scalable/actions/pointer-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="marker-symbolic.svg">icons/scalable/actions/marker-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="redact-symbolic.svg">icons/scalable/actions/redact-symbolic.svg</file>
   </gresource>
   <!-- Cursors the Adwaita cursor theme lacks, at 1x, 2x and 3x -->
   <gresource prefix="/io/arrufat/trapezist/cursors">

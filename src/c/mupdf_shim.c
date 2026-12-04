@@ -1108,6 +1108,7 @@ static TpzAnnotType map_annot_type(enum pdf_annot_type t) {
         case PDF_ANNOT_FREE_TEXT: return TPZ_ANNOT_FREE_TEXT;
         case PDF_ANNOT_INK: return TPZ_ANNOT_INK;
         case PDF_ANNOT_WIDGET: return TPZ_ANNOT_WIDGET;
+        case PDF_ANNOT_REDACT: return TPZ_ANNOT_REDACT;
         default: return TPZ_ANNOT_OTHER;
     }
 }
@@ -1371,6 +1372,103 @@ int tpz_doc_add_highlight(
     int status = run_pdf_page_op(ctx, doc, page_num, "Add Highlight", 0, 0, op_add_highlight, &op, err_buf, err_len);
     free(quads);
     if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
+    return status;
+}
+
+typedef struct RedactOp {
+    const fz_quad *quads;
+    int count;
+    int out_obj_num;
+} RedactOp;
+
+static void op_add_redaction(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
+    (void)pdf;
+    (void)target;
+    RedactOp *op = (RedactOp *)ud;
+    pdf_annot *annot = NULL;
+    fz_var(annot);
+    fz_try(fz) {
+        annot = pdf_create_annot(fz, page, PDF_ANNOT_REDACT);
+        pdf_set_annot_quad_points(fz, annot, op->count, op->quads);
+        pdf_update_annot(fz, annot);
+        op->out_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
+    } fz_always(fz) {
+        pdf_drop_annot(fz, annot);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+int tpz_doc_add_redaction(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    const TpzRect *rects,
+    size_t count,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+) {
+    if (out_obj_num) *out_obj_num = 0;
+    if (!rects || count == 0) {
+        write_err(err_buf, err_len, "invalid redaction arguments");
+        return -1;
+    }
+    fz_quad *quads = malloc(count * sizeof(fz_quad));
+    if (!quads) {
+        write_err(err_buf, err_len, "out of memory");
+        return -1;
+    }
+    for (size_t i = 0; i < count; i++)
+        quads[i] = fz_quad_from_rect(fz_make_rect(rects[i].x0, rects[i].y0, rects[i].x1, rects[i].y1));
+    RedactOp op = { quads, (int)count, 0 };
+    int status = run_pdf_page_op(ctx, doc, page_num, "Mark for Redaction", 0, 0, op_add_redaction, &op, err_buf, err_len);
+    free(quads);
+    if (status == 0 && out_obj_num) *out_obj_num = op.out_obj_num;
+    return status;
+}
+
+static int page_has_redactions(fz_context *fz, pdf_page *page) {
+    for (pdf_annot *a = pdf_first_annot(fz, page); a != NULL; a = pdf_next_annot(fz, a))
+        if (pdf_annot_type(fz, a) == PDF_ANNOT_REDACT) return 1;
+    return 0;
+}
+
+static void do_apply_redactions(fz_context *fz, TpzDoc *doc, void *args) {
+    int *pages = args;
+    pdf_document *pdf = need_pdf(fz, doc);
+    if (!pdf->journal) pdf_enable_journal(fz, pdf);
+    /* Secure defaults: any text touching a mark goes, and so do the image pixels and
+     * the vector graphics it covers */
+    pdf_redact_options opts = {
+        .black_boxes = 1,
+        .image_method = PDF_REDACT_IMAGE_PIXELS,
+        .line_art = PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
+        .text = PDF_REDACT_TEXT_REMOVE,
+    };
+    pdf_page *page = NULL;
+    fz_var(page);
+    pdf_begin_operation(fz, pdf, "Apply Redactions");
+    fz_try(fz) {
+        for (int i = 0, n = pdf_count_pages(fz, pdf); i < n; i++) {
+            page = pdf_load_page(fz, pdf, i);
+            if (page_has_redactions(fz, page) && pdf_redact_page(fz, pdf, page, &opts)) (*pages)++;
+            pdf_drop_page(fz, page);
+            page = NULL;
+        }
+    } fz_always(fz) {
+        pdf_drop_page(fz, page);
+    } fz_catch(fz) {
+        pdf_abandon_operation(fz, pdf);
+        fz_rethrow(fz);
+    }
+    pdf_end_operation(fz, pdf);
+}
+
+int tpz_doc_apply_redactions(TpzContext *ctx, TpzDoc *doc, int *out_pages, char *err_buf, size_t err_len) {
+    int pages = 0;
+    int status = run(ctx, doc, do_apply_redactions, &pages, err_buf, err_len);
+    if (out_pages) *out_pages = status == 0 ? pages : 0;
     return status;
 }
 

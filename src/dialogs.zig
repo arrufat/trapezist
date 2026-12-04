@@ -142,6 +142,31 @@ pub fn promptUnsavedChanges(
     present(alert, parent);
 }
 
+/// Ask before applying the redaction marks, which removes what lies under them.
+pub fn confirmRedaction(
+    parent: *c.GtkWidget,
+    comptime T: type,
+    target: *T,
+    comptime onConfirm: fn (*T) void,
+) void {
+    const Handler = struct {
+        fn response(_: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
+            if (std.mem.eql(u8, std.mem.span(name), "apply")) onConfirm(ui.cast(*T, data.?));
+        }
+    };
+    const alert = alertDialog(
+        "Apply Redactions?",
+        "The text, images and drawings under the marks will be removed from the document and blacked out. Once the PDF is saved, they cannot be recovered.",
+    );
+    c.adw_alert_dialog_add_response(alert, "cancel", "Cancel");
+    c.adw_alert_dialog_add_response(alert, "apply", "Apply");
+    c.adw_alert_dialog_set_response_appearance(alert, "apply", c.ADW_RESPONSE_DESTRUCTIVE);
+    c.adw_alert_dialog_set_default_response(alert, "cancel");
+    c.adw_alert_dialog_set_close_response(alert, "cancel");
+    ui.connect(alert, "response", &Handler.response, target);
+    present(alert, parent);
+}
+
 const app_version = "0.1.0";
 
 pub fn showAbout(parent: *c.GtkWidget) void {

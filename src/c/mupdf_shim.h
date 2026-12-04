@@ -195,6 +195,7 @@ typedef enum TpzAnnotType {
     TPZ_ANNOT_FREE_TEXT = 2,
     TPZ_ANNOT_INK = 3,
     TPZ_ANNOT_WIDGET = 4,
+    TPZ_ANNOT_REDACT = 5,
 } TpzAnnotType;
 
 typedef enum TpzWidgetType {
@@ -306,6 +307,23 @@ int tpz_doc_add_ink(
     char *err_buf,
     size_t err_len
 );
+
+/* Mark `rects` of page `page_num` for redaction, as one Redact annotation */
+int tpz_doc_add_redaction(
+    TpzContext *ctx,
+    TpzDoc *doc,
+    int page_num,
+    const TpzRect *rects,
+    size_t count,
+    int *out_obj_num,
+    char *err_buf,
+    size_t err_len
+);
+
+/* Apply every Redact annotation, as one undo step: remove the text, images and vector
+ * graphics under each, and paint it black. `out_pages` gets the number of pages changed.
+ * The document can then no longer be saved incrementally. */
+int tpz_doc_apply_redactions(TpzContext *ctx, TpzDoc *doc, int *out_pages, char *err_buf, size_t err_len);
 
 /* Transform an annotation by `matrix` (a b c d e f, as fz_matrix) in page space: an Ink
  * annotation's strokes point by point, with their width multiplied by border_scale, or

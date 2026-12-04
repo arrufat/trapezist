@@ -286,6 +286,8 @@ pub const AnnotType = enum {
     free_text,
     ink,
     widget,
+    /// An area marked for redaction, not yet applied
+    redact,
 };
 
 pub const WidgetType = enum {
@@ -966,10 +968,10 @@ fn invalidate(self: *Document, page: ?usize) void {
     if (page) |p| self.invalidatePage(p) else self.invalidateAllPages();
 }
 
-/// After an edit of `page_index`: drop what showed it, and note the page against the
-/// undo step the edit made or joined
-fn edited(self: *Document, page_index: usize) void {
-    self.invalidatePage(page_index);
+/// After an edit of `page_index`, or of several pages if null: drop what showed it, and
+/// note the page against the undo step the edit made or joined
+fn edited(self: *Document, page_index: ?usize) void {
+    self.invalidate(page_index);
     const pos = self.undoState().current;
     const joined = pos == self.undo_pos and pos > 0;
     self.undo_pos = pos;
@@ -1007,6 +1009,7 @@ fn pageAnnot(allocator: Allocator, raw: *const mc.TpzAnnotInfo) Allocator.Error!
             mc.TPZ_ANNOT_FREE_TEXT => .free_text,
             mc.TPZ_ANNOT_INK => .ink,
             mc.TPZ_ANNOT_WIDGET => .widget,
+            mc.TPZ_ANNOT_REDACT => .redact,
             else => .other,
         },
         .widget_type = switch (raw.widget_type) {
@@ -1065,6 +1068,35 @@ pub fn addHighlight(
     if (rc != 0) return error.AnnotFailed;
     self.edited(page_index);
     return obj_num;
+}
+
+/// Mark `rects` of `page_index` for redaction, as one Redact annotation
+pub fn addRedaction(self: *Document, page_index: usize, rects: []const SelectionRect, err_buf: []u8) !i32 {
+    if (rects.len == 0) return error.InvalidArgument;
+    var obj_num: c_int = 0;
+    const rc = mc.tpz_doc_add_redaction(
+        self.root_ctx,
+        self.doc,
+        @intCast(page_index),
+        @ptrCast(rects.ptr),
+        rects.len,
+        &obj_num,
+        errBufPtr(err_buf),
+        err_buf.len,
+    );
+    if (rc != 0) return error.AnnotFailed;
+    self.edited(page_index);
+    return obj_num;
+}
+
+/// Apply every redaction mark, as one undo step: what lies under each is removed from
+/// the document and painted over in black. Returns the number of pages changed. Saving
+/// then rewrites the whole file, so the removed content is not left in it.
+pub fn applyRedactions(self: *Document, err_buf: []u8) !usize {
+    var pages: c_int = 0;
+    if (mc.tpz_doc_apply_redactions(self.root_ctx, self.doc, &pages, errBufPtr(err_buf), err_buf.len) != 0) return error.RedactFailed;
+    if (pages > 0) self.edited(null);
+    return @intCast(pages);
 }
 
 pub fn addFreeText(
@@ -1962,4 +1994,65 @@ test "undo and redo tell which page they changed" {
     try std.testing.expectEqual(@as(?usize, 1), try doc.undo(&err_buf));
     try std.testing.expectEqual(@as(?usize, 1), try doc.undo(&err_buf));
     try std.testing.expectEqual(@as(?usize, 0), try doc.undo(&err_buf));
+}
+
+test "redaction marks remove what lies under them once applied, undoably, and saving drops it" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const src_path = "/tmp/trapezist_redact_test_src.pdf";
+    const dst_path = "/tmp/trapezist_redact_test_dst.pdf";
+    const content = "BT /F1 24 Tf 72 700 Td (Secret) Tj 228 0 Td (Public) Tj ET";
+    try writePdf(io, src_path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, dst_path) catch {};
+
+    // "Secret" is drawn from (72, 92) on the page as MuPDF sees it, "Public" from (300, 92)
+    const secret: SelectionRect = .{ .x0 = 70, .y0 = 70, .x1 = 150, .y1 = 100 };
+    {
+        const doc = try Document.open(alloc, io, src_path, null, &err_buf);
+        defer doc.deinit();
+        try std.testing.expect(doc.textAt(0, 90, 85));
+        try std.testing.expect(doc.textAt(0, 320, 85));
+
+        // Marked, the text is still there
+        const mark = try doc.addRedaction(0, &.{secret}, &err_buf);
+        try std.testing.expect(mark > 0);
+        const annots = doc.getPageAnnots(0);
+        try std.testing.expectEqual(@as(usize, 1), annots.len);
+        try std.testing.expectEqual(AnnotType.redact, annots[0].annot_type);
+        try std.testing.expect(doc.textAt(0, 90, 85));
+        try std.testing.expect(doc.canSaveIncrementally());
+
+        // Applied, it is gone along with the mark; the rest stays
+        try std.testing.expectEqual(@as(usize, 1), try doc.applyRedactions(&err_buf));
+        try std.testing.expect(!doc.textAt(0, 90, 85));
+        try std.testing.expect(doc.textAt(0, 320, 85));
+        try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(0).len);
+        try std.testing.expect(!doc.canSaveIncrementally());
+
+        // Undo brings the text and the mark back; redo removes them again
+        try std.testing.expectEqual(@as(?usize, null), try doc.undo(&err_buf));
+        try std.testing.expect(doc.textAt(0, 90, 85));
+        try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
+        _ = try doc.redo(&err_buf);
+        try std.testing.expect(!doc.textAt(0, 90, 85));
+
+        // Nothing left to apply
+        try std.testing.expectEqual(@as(usize, 0), try doc.applyRedactions(&err_buf));
+        try doc.save(dst_path, false, &err_buf);
+    }
+
+    const saved = try Document.open(alloc, io, dst_path, null, &err_buf);
+    defer saved.deinit();
+    try std.testing.expect(!saved.textAt(0, 90, 85));
+    try std.testing.expect(saved.textAt(0, 320, 85));
+    try std.testing.expectEqual(@as(usize, 0), saved.getPageAnnots(0).len);
 }
