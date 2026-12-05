@@ -180,8 +180,8 @@ menu_markup: ?AnnotRef = null,
 /// What the Shapes tool draws, and how
 shape_kind: Document.Shape = .arrow,
 shape_width: f32 = 2.0,
-/// A shape being dragged out with the Shapes tool, between two page points
-shape_draft: ?struct { page: usize, start: PointPt, end: PointPt } = null,
+/// A shape, or a box to redact, being dragged out between two page points
+area: ?AreaDraft = null,
 /// A polygon being placed corner by corner with the Shapes tool
 polygon: ?PolygonDraft = null,
 /// The comments of an annotation, being read and written
@@ -204,13 +204,13 @@ hover_handle: ?SelectionHandle = null,
 paste_cancel: ?*c.GCancellable = null,
 /// Where that paste goes: a page, and its top-left corner there unless in place
 paste_target: struct { page: usize, at: ?PointPt } = .{ .page = 0, .at = null },
-/// Box being dragged with the Redact tool, between two page points
-redact_area: ?struct { page: usize, start: PointPt, end: PointPt } = null,
 /// Annotation clicked with the Select tool, or just made with another: outlined, restyled
 /// from the toolbar, moved with the pointer and the arrow keys
 selected: ?AnnotRef = null,
 /// The latest edit of the selected annotation, which a like one soon after joins
 last_edit: ?struct { kind: EditKind, annot: AnnotRef, undo: Document.UndoState, time_us: i64 } = null,
+
+const AreaDraft = struct { kind: enum { shape, redact }, page: usize, start: PointPt, end: PointPt };
 
 fn window(self: *Annotator) *Window {
     return @fieldParentPtr("annotator", self);
@@ -229,8 +229,7 @@ pub fn reset(self: *Annotator, update_ui: bool) void {
     self.inline_text.cancel(update_ui);
     self.ink.clear();
     self.dropTransform();
-    self.redact_area = null;
-    self.shape_draft = null;
+    self.area = null;
     self.polygon = null;
     self.selected = null;
     self.last_edit = null;
@@ -1007,8 +1006,8 @@ fn redactablePage(self: *Annotator) ?usize {
 /// Mark the box dragged with the Redact tool, unless it is too small to be meant
 fn commitRedactArea(self: *Annotator) void {
     const w = self.window();
-    const area = self.redact_area orelse return;
-    self.redact_area = null;
+    const area = self.area orelse return;
+    self.area = null;
     const doc = w.doc orelse return;
     const rect: SelectionRect = .spanning(area.start, area.end);
     if (rect.x1 - rect.x0 < MIN_REDACT_PT or rect.y1 - rect.y0 < MIN_REDACT_PT) return;
@@ -1046,8 +1045,8 @@ fn onRedactionConfirmed(self: *Annotator) void {
 
 /// The box being marked on page `page_index`, drawn at (rx, ry)
 fn drawRedactArea(self: *Annotator, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32) void {
-    const area = self.redact_area orelse return;
-    if (area.page != page_index) return;
+    const area = self.area orelse return;
+    if (area.kind != .redact or area.page != page_index) return;
     const rect: SelectionRect = .spanning(area.start, area.end);
     const r = self.window().layout.pageRectToScreen(page_index, rx, ry, rect, 0.0);
     draw.rect(snapshot, r.x, r.y, r.w, r.h, REDACT_FILL);
@@ -1079,8 +1078,8 @@ fn constrainShape(kind: Document.Shape, start: PointPt, end: PointPt) PointPt {
 
 /// Add the shape dragged out, unless too small to be meant
 fn commitShape(self: *Annotator) void {
-    const d = self.shape_draft orelse return;
-    self.shape_draft = null;
+    const d = self.area orelse return;
+    self.area = null;
     const w = self.window();
     const doc = w.doc orelse return;
     const dx = @abs(d.end.x - d.start.x);
@@ -1159,8 +1158,8 @@ fn drawPolygonDraft(self: *Annotator, snapshot: draw.Snapshot, page_index: usize
 
 /// The shape being dragged out, on page `page_index` drawn at (rx, ry)
 fn drawShapeDraft(self: *Annotator, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32, px_per_pt: f64) void {
-    const d = self.shape_draft orelse return;
-    if (d.page != page_index) return;
+    const d = self.area orelse return;
+    if (d.kind != .shape or d.page != page_index) return;
     const w = self.window();
     const line_w: f32 = @floatCast(@max(1.0, @as(f64, self.shape_width) * px_per_pt));
     const color = draw.rgba3(self.colors.get(.shape), 1.0);
@@ -1217,32 +1216,23 @@ pub fn preClick(self: *Annotator, button: c.guint, x: f64, y: f64) bool {
         }
         if (self.xform) |t| if (t.dragging() and t.kind != .move) return true;
     }
-    if (button == 1 and self.tool == .freetext) {
-        if (self.freeTextAtViewport(x, y)) |hit| {
-            if (!self.inline_text.isActive() or hit.annot.obj_num != self.inline_text.target.obj_num) {
-                self.beginFreeTextEdit(hit.page_index, hit.annot);
-                return true;
-            }
-        }
-    }
-    // With Edit Text, text added earlier is edited as with the Text tool, and a line of
-    // the document's text is retyped in place. While typing, a click elsewhere only
-    // finishes, as the page has changed under it.
-    if (button == 1 and self.tool == .edit_text) {
-        if (self.freeTextAtViewport(x, y)) |hit| {
-            if (!self.inline_text.isActive() or hit.annot.obj_num != self.inline_text.target.obj_num) {
-                self.beginFreeTextEdit(hit.page_index, hit.annot);
-                return true;
-            }
-        }
-        if (!self.inline_text.isActive()) {
-            _ = self.beginLineEdit(x, y);
+    // With the Text tool, and Edit Text, text added earlier is edited in place
+    const typing_tool = self.tool == .freetext or self.tool == .edit_text;
+    if (button == 1 and typing_tool) if (self.freeTextAtViewport(x, y)) |hit| {
+        if (!self.inline_text.isActive() or hit.annot.obj_num != self.inline_text.target.obj_num) {
+            self.beginFreeTextEdit(hit.page_index, hit.annot);
             return true;
         }
+    };
+    // With Edit Text, a line of the document's text is retyped in place. While typing, a
+    // click elsewhere only finishes, as the page has changed under it.
+    if (button == 1 and self.tool == .edit_text and !self.inline_text.isActive()) {
+        _ = self.beginLineEdit(x, y);
+        return true;
     }
     if (self.inline_text.isActive()) {
         self.finishInlineText();
-        if (button == 1 and (self.tool == .freetext or self.tool == .edit_text)) return true;
+        if (button == 1 and typing_tool) return true;
     }
     return false;
 }
@@ -1376,12 +1366,12 @@ pub fn dragBegin(self: *Annotator, x: f64, y: f64, hit: ?Layout.HitResult) bool 
         // A polygon is placed by clicking
         .shape => if (self.shape_kind != .polygon) {
             self.select(null);
-            self.shape_draft = .{ .page = at.page_index, .start = pt, .end = pt };
+            self.area = .{ .kind = .shape, .page = at.page_index, .start = pt, .end = pt };
         },
         .redact => {
             // Text is marked as it is selected; anywhere else, a box is
             if (w.textAtViewport(x, y)) return false;
-            self.redact_area = .{ .page = at.page_index, .start = pt, .end = pt };
+            self.area = .{ .kind = .redact, .page = at.page_index, .start = pt, .end = pt };
         },
         .select => {
             const a = self.annotAtViewport(x, y, false) orelse return false;
@@ -1404,14 +1394,9 @@ pub fn dragUpdate(self: *Annotator, x0: f64, y0: f64, dx: f64, dy: f64, shift: b
         self.updateTransform(t, x0 + dx, y0 + dy, shift);
         return true;
     };
-    if (self.redact_area) |*area| {
+    if (self.area) |*area| {
         area.end = w.viewportToPagePt(area.page, x0 + dx, y0 + dy);
-        Canvas.queueDraw(w.canvas);
-        return true;
-    }
-    if (self.shape_draft) |*d| {
-        d.end = w.viewportToPagePt(d.page, x0 + dx, y0 + dy);
-        if (shift) d.end = constrainShape(self.shape_kind, d.start, d.end);
+        if (shift and area.kind == .shape) area.end = constrainShape(self.shape_kind, area.start, area.end);
         Canvas.queueDraw(w.canvas);
         return true;
     }
@@ -1435,13 +1420,11 @@ pub fn dragEnd(self: *Annotator) bool {
         Canvas.queueDraw(w.canvas);
         return true;
     }
-    if (self.redact_area != null) {
-        self.commitRedactArea();
-        Canvas.queueDraw(w.canvas);
-        return true;
-    }
-    if (self.shape_draft != null) {
-        self.commitShape();
+    if (self.area) |area| {
+        switch (area.kind) {
+            .shape => self.commitShape(),
+            .redact => self.commitRedactArea(),
+        }
         Canvas.queueDraw(w.canvas);
         return true;
     }
