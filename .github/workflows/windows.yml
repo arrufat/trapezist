@@ -41,6 +41,16 @@ jobs:
       # The version in build.zig.zon's minimum_zig_version
       - uses: mlugg/setup-zig@v2
 
+      # Zig looks for X.lib and libX.a, not MSYS2's import libraries libX.dll.a, and
+      # would link the static libX.a of GLib and others next to GTK's DLL copies. As
+      # X.lib, the import library comes first
+      - name: Name the import libraries for Zig
+        run: |
+          for f in /ucrt64/lib/lib*.dll.a; do
+            n=$(basename "$f" .dll.a)
+            cp "$f" "/ucrt64/lib/${n#lib}.lib"
+          done
+
       - name: Build
         run: zig build -Doptimize=safe
 
