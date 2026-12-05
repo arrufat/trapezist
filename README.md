@@ -13,8 +13,10 @@ It opens PDF, EPUB, MOBI, FB2, XPS, OpenXPS and CBZ files.
 ## Features
 
 Viewers built on Poppler, such as Evince, Papers and Okular, can add annotations and form
-data to a PDF, but Poppler can't rewrite one. MuPDF can, so Trapezist edits PDFs in ways
-usually found only in paid apps such as Adobe Acrobat Pro:
+data to a PDF, but Poppler can't rewrite one. [MuPDF](https://mupdf.com) can, and it does
+the hard work behind everything below: Trapezist puts a window around what MuPDF already
+does well. That's how a small viewer can edit PDFs in ways usually found only in paid apps
+such as Adobe Acrobat Pro:
 
 - **Redaction that removes content**: the text, image pixels and drawings under a mark are
   deleted from the file, not hidden under a black box.
