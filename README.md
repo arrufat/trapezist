@@ -1,4 +1,8 @@
-# Trapezist
+<p align="center">
+  <img src="data/icons/hicolor/scalable/apps/io.arrufat.trapezist.svg" width="128" height="128" alt="">
+</p>
+
+<h1 align="center">Trapezist</h1>
 
 A fast PDF, EPUB, XPS and comic book viewer, built on [MuPDF](https://mupdf.com),
 [GTK 4](https://gtk.org) and [libadwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/),
