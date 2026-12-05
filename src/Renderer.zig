@@ -29,6 +29,8 @@ const RenderJob = struct {
     /// Lower first: the distance from the viewport's center
     priority: u32,
     clip: ?Clip,
+    /// Queued again since `beginQueue` for its target
+    wanted: bool = true,
 };
 
 pub const CompletedRender = struct {
@@ -139,6 +141,26 @@ pub fn invalidateContent(self: *Renderer) void {
     self.content_gen += 1;
 }
 
+/// Start queueing all that `target` wants now: what it queued before and doesn't queue
+/// again by `endQueue` is dropped, and what it does takes its new priority
+pub fn beginQueue(self: *Renderer, target: Target) void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    for (self.pending.values()) |*job| {
+        if (job.key.target == target) job.wanted = false;
+    }
+}
+
+pub fn endQueue(self: *Renderer, target: Target) void {
+    self.mutex.lockUncancelable(self.io);
+    defer self.mutex.unlock(self.io);
+    var i: usize = 0;
+    while (i < self.pending.count()) {
+        const job = self.pending.values()[i];
+        if (job.key.target == target and !job.wanted) self.pending.swapRemoveAt(i) else i += 1;
+    }
+}
+
 /// Enqueue a render (a tile when `clip` is set) if it is not already queued or in-flight.
 pub fn enqueue(self: *Renderer, key: JobKey, effective_scale: f32, priority: u32, clip: ?Clip) void {
     self.mutex.lockUncancelable(self.io);
@@ -151,7 +173,8 @@ pub fn enqueue(self: *Renderer, key: JobKey, effective_scale: f32, priority: u32
     }
     const gop = self.pending.getOrPut(self.allocator, key) catch return;
     if (gop.found_existing) {
-        gop.value_ptr.priority = @min(gop.value_ptr.priority, priority);
+        gop.value_ptr.priority = priority;
+        gop.value_ptr.wanted = true;
         return;
     }
     gop.value_ptr.* = .{

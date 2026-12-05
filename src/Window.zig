@@ -753,6 +753,8 @@ fn scheduleVisibleRenders(self: *Window) void {
     const range = self.layout.visibleRange(sy, self.layout.viewport_height, PREFETCH_PAGES);
     const center_page = self.layout.currentPage(sy, self.layout.viewport_height);
 
+    r.beginQueue(.view);
+    defer r.endQueue(.view);
     var p = range.start;
     while (p < range.end) : (p += 1) {
         const dist: u32 = @intCast(if (p >= center_page) p - center_page else center_page - p);

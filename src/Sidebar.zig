@@ -608,6 +608,8 @@ pub fn scheduleVisibleThumbnails(self: *Sidebar) void {
     const range = self.thumb_layout.visibleRange(sy, self.thumb_layout.viewport_height, THUMB_PREFETCH);
     const center = self.thumb_layout.currentPage(sy, self.thumb_layout.viewport_height);
 
+    r.beginQueue(.thumb);
+    defer r.endQueue(.thumb);
     var p = range.start;
     while (p < range.end) : (p += 1) {
         const key: CacheKey = .{ .page_index = p, .scale_key = s_key };
