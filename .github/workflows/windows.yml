@@ -9,6 +9,11 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # MSYS2's mupdf.pc gives only -I/ucrt64/include and -L/ucrt64/lib, which pkgconf
+      # drops as system folders; Zig, unlike MSYS2's GCC, doesn't search them on its own
+      PKG_CONFIG_ALLOW_SYSTEM_CFLAGS: 1
+      PKG_CONFIG_ALLOW_SYSTEM_LIBS: 1
     defaults:
       run:
         shell: msys2 {0}
@@ -35,6 +40,16 @@ jobs:
 
       # The version in build.zig.zon's minimum_zig_version
       - uses: mlugg/setup-zig@v2
+
+      # glib-compile-resources runs xmllint for preprocess="xml-stripblanks"
+      - name: Check the build tools
+        run: |
+          echo "XMLLINT=$(cygpath -m "$(command -v xmllint)")" >> "$GITHUB_ENV"
+          command -v xmllint glib-compile-resources pkg-config
+          xmllint --version 2>&1 | head -1
+          pkg-config --cflags --libs mupdf
+          glib-compile-resources --generate-source --sourcedir data --target /tmp/resources.c data/trapezist.gresource.xml
+          echo "glib-compile-resources works from the shell"
 
       - name: Build
         run: zig build -Doptimize=safe
