@@ -175,10 +175,7 @@ pub fn save() void {
 
 /// The Preferences dialog, over `parent`; changes apply and are saved at once
 pub fn showDialog(parent: *c.GtkWidget) void {
-    const dialog = c.adw_preferences_dialog_new();
     const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
-    c.adw_preferences_page_set_title(page, "General");
-    c.adw_preferences_page_set_icon_name(page, "preferences-system-symbolic");
 
     const window = rows.group(page, "Window", null);
     const deco_row = rows.switchRow(window, "Window Manager Decorations", "Let the window manager draw the window frame; on by default outside GNOME", decorations.serverSide());
@@ -198,9 +195,16 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     const drag_row = rows.switchRow(images, "Drag Images as Image Data", "For apps that don't take files; file managers then save a PNG", current.drag_image_data);
     ui.connect(drag_row, "notify::active", &onDragImageDataChanged, null);
 
-    c.adw_preferences_dialog_add(ui.cast(*c.AdwPreferencesDialog, dialog), page);
-    ui.fitDialog(ui.cast(*c.AdwDialog, dialog), page, 560);
-    c.adw_dialog_present(ui.cast(*c.AdwDialog, dialog), parent);
+    // A plain dialog, as the tools' are: a preferences dialog's own pages and search
+    // don't pass its width on, so it took the page's height at a width it isn't shown at
+    const toolbar = c.adw_toolbar_view_new();
+    c.adw_toolbar_view_add_top_bar(ui.cast(*c.AdwToolbarView, toolbar), c.adw_header_bar_new());
+    c.adw_toolbar_view_set_content(ui.cast(*c.AdwToolbarView, toolbar), ui.cast(*c.GtkWidget, page));
+    const dialog = ui.cast(*c.AdwDialog, c.adw_dialog_new());
+    c.adw_dialog_set_title(dialog, "Preferences");
+    c.adw_dialog_set_child(dialog, toolbar);
+    ui.fitDialog(dialog, page, 560);
+    c.adw_dialog_present(dialog, parent);
 }
 
 fn onDragImageDataChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
