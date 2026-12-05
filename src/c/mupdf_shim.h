@@ -4,39 +4,20 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <mupdf/fitz.h>
+#include <mupdf/pdf.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef struct TpzDoc TpzDoc;
-typedef struct fz_display_list TpzDisplayList;
-/* A page's structured text (fz_stext_page, which has no struct tag), with its images */
-typedef struct TpzStext TpzStext;
-typedef struct fz_image TpzImage;
 
 /* A MuPDF context, with the locks it shares with its clones if it is the root one */
 typedef struct TpzContext {
-    struct fz_context *fz;
+    fz_context *fz;
     struct TpzLocks *locks;
 } TpzContext;
-
-/* Geometry in PDF points: MuPDF's own types where it is included, the same layout else */
-#ifdef FZ_VERSION
-typedef fz_rect TpzRect;
-typedef fz_point TpzPoint;
-typedef fz_matrix TpzMatrix;
-#else
-typedef struct TpzRect {
-    float x0, y0, x1, y1;
-} TpzRect;
-typedef struct TpzPoint {
-    float x, y;
-} TpzPoint;
-/* (x, y) -> (a x + c y + e, b x + d y + f) */
-typedef struct TpzMatrix {
-    float a, b, c, d, e, f;
-} TpzMatrix;
-#endif
 
 /* Receives each item a listing call finds. The item, and any string it points to, live
  * only for the call; nonzero stops the listing, which then fails. */
@@ -85,14 +66,14 @@ typedef struct TpzSize {
 int tpz_doc_load_page_sizes(TpzContext *ctx, TpzDoc *doc, TpzSize *out, int count, char *err_buf, size_t err_len);
 
 /* Display list (thread-safe once created; document access is mutex-guarded) */
-TpzDisplayList *tpz_doc_new_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, char *err_buf, size_t err_len);
+fz_display_list *tpz_doc_new_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, char *err_buf, size_t err_len);
 /* Leave annotation `obj_num` on `page_num` out of rendering, while it is edited in place;
  * 0 shows the one hidden again */
 void tpz_doc_hide_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num);
 
 /* The display list of annotation `obj_num` on `page_num` alone, as the page draws it;
  * NULL on error */
-TpzDisplayList *tpz_doc_annot_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num);
+fz_display_list *tpz_doc_annot_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num);
 
 /* Pixels in device space: from (x, y), w wide and h high */
 typedef struct TpzIRect {
@@ -113,7 +94,7 @@ typedef struct TpzTint {
 /* Draw `dl` through `ctm` into `samples`, the pixels of `area`, 4 bytes each and rows
  * `area.w * 4` bytes apart. With `dark`, an opaque render then has its luminance
  * inverted and is tinted by it. Thread-safe with a context of the thread's own. */
-int tpz_render(TpzContext *ctx, TpzDisplayList *dl, const TpzMatrix *ctm, TpzIRect area, int flags, const TpzTint *dark, unsigned char *samples, char *err_buf, size_t err_len);
+int tpz_render(TpzContext *ctx, fz_display_list *dl, const fz_matrix *ctm, TpzIRect area, int flags, const TpzTint *dark, unsigned char *samples, char *err_buf, size_t err_len);
 
 /* Document Table of Contents (flattened outline tree) */
 typedef struct TpzOutlineItem {
@@ -132,12 +113,10 @@ int tpz_doc_load_outline(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user)
 typedef struct TpzLayer {
     const char *text;
     int depth;      /* 0 = top level */
-    int kind;       /* TPZ_LAYER_LABEL, TPZ_LAYER_CHECKBOX or TPZ_LAYER_RADIO */
+    int kind;       /* PDF_LAYER_UI_* */
     int shown;      /* Its layer is drawn */
     int locked;     /* It can't be turned on or off */
 } TpzLayer;
-
-enum { TPZ_LAYER_LABEL = 0, TPZ_LAYER_CHECKBOX = 1, TPZ_LAYER_RADIO = 2 };
 
 /* Emits each TpzLayer of a PDF, none for other documents; 0 on success */
 int tpz_doc_layers(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user);
@@ -152,7 +131,7 @@ int tpz_doc_set_outline(TpzContext *ctx, TpzDoc *doc, const TpzOutlineItem *item
 
 /* A link on a page: to a URI, or within the document */
 typedef struct TpzLink {
-    TpzRect rect;
+    fz_rect rect;
     int target_page;    /* 0-based page index if internal, -1 otherwise */
     float target_y_pt;
     const char *uri;    /* Non-NULL for external links */
@@ -161,71 +140,41 @@ typedef struct TpzLink {
 /* Emits each TpzLink of page `page_num`; 0 on success */
 int tpz_doc_load_page_links(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit, void *user);
 
-/* fz_search_options flags */
-enum {
-    TPZ_SEARCH_IGNORE_CASE = 1,
-    TPZ_SEARCH_IGNORE_DIACRITICS = 2,
-    TPZ_SEARCH_REGEXP = 4,
-};
 
 /* A match: a rectangle per line it spans, and its first and last characters
  * (fz_stext_line, fz_stext_char), which live as long as the structured text */
 typedef struct TpzSearchHit {
-    const TpzRect *rects;
+    const fz_rect *rects;
     int rect_count;
     const void *begin_line, *begin_ch, *end_line, *end_ch;
 } TpzSearchHit;
-/* Emits a TpzSearchHit for each match of `needle` under `options` (TPZ_SEARCH_* flags);
+/* Emits a TpzSearchHit for each match of `needle` under `options` (fz_search_options);
  * 0 on success */
-int tpz_stext_search(TpzContext *ctx, TpzStext *st, const char *needle, int options, TpzEmit emit, void *user);
+int tpz_stext_search(TpzContext *ctx, fz_stext_page *st, const char *needle, int options, TpzEmit emit, void *user);
 /* 1 if `needle` compiles under `options` (a regexp may not), else 0 */
 int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options);
 
 /* Structured text, recorded from a display list; it needs no document lock */
-TpzStext *tpz_stext_new(TpzContext *ctx, TpzDisplayList *dl);
+fz_stext_page *tpz_stext_new(TpzContext *ctx, fz_display_list *dl);
 /* Emits the UTF-8 text, as one const char, read from a to b, or else, if `block`, of
  * each line's characters in the box with corners a and b; 0 on success */
-int tpz_stext_copy(TpzContext *ctx, TpzStext *st, TpzPoint a, TpzPoint b, int block, TpzEmit emit, void *user);
+int tpz_stext_copy(TpzContext *ctx, fz_stext_page *st, fz_point a, fz_point b, int block, TpzEmit emit, void *user);
 typedef struct TpzBytes {
     const unsigned char *data;
     size_t len;
 } TpzBytes;
 /* Emits `image` as TpzBytes: a PNG at its full resolution; 0 on success */
-int tpz_image_png(TpzContext *ctx, TpzImage *image, TpzEmit emit, void *user);
+int tpz_image_png(TpzContext *ctx, fz_image *image, TpzEmit emit, void *user);
 
 /* ---- PDF Annotations, AcroForm Widgets & Saving ---- */
 
-/* PDF_ANNOT_* */
-enum {
-    TPZ_ANNOT_NONE = -1,
-    TPZ_ANNOT_NOTE = 0,
-    TPZ_ANNOT_FREE_TEXT = 2,
-    TPZ_ANNOT_LINE = 3,
-    TPZ_ANNOT_SQUARE = 4,
-    TPZ_ANNOT_CIRCLE = 5,
-    TPZ_ANNOT_POLYGON = 6,
-    TPZ_ANNOT_POLYLINE = 7,
-    TPZ_ANNOT_HIGHLIGHT = 8,
-    TPZ_ANNOT_UNDERLINE = 9,
-    TPZ_ANNOT_SQUIGGLY = 10,
-    TPZ_ANNOT_STRIKE_OUT = 11,
-    TPZ_ANNOT_REDACT = 12,
-    TPZ_ANNOT_STAMP = 13,
-    TPZ_ANNOT_CARET = 14,
-    TPZ_ANNOT_INK = 15,
-    TPZ_ANNOT_FILE_ATTACHMENT = 17,
-    TPZ_ANNOT_WIDGET = 21,
-};
-
-/* PDF_WIDGET_TYPE_* */
-enum { TPZ_WIDGET_CHECKBOX = 2, TPZ_WIDGET_RADIOBUTTON = 5, TPZ_WIDGET_TEXT = 7 };
 
 typedef struct TpzAnnotInfo {
     int obj_num;
-    int type;                  /* TPZ_ANNOT_* */
-    int widget_type;           /* TPZ_WIDGET_*, for a widget */
+    int type;                  /* PDF_ANNOT_* */
+    int widget_type;           /* PDF_WIDGET_TYPE_*, for a widget */
     int is_readonly;
-    TpzRect rect;
+    fz_rect rect;
     float color[3];            /* RGB 0..1 */
     float font_size;           /* A FreeText's, 0 if it doesn't say */
     char font_name[16];        /* A FreeText's base-14 font ("Helv", "TiRo"…), empty if none */
@@ -281,15 +230,15 @@ int tpz_doc_has_javascript(TpzContext *ctx, TpzDoc *doc);
 /* An annotation to make, or what to change of one. Each part is set when given: not
  * NULL, nonzero or, for `rect`, not empty. */
 typedef struct TpzAnnotSpec {
-    int type;                   /* TPZ_ANNOT_*; TPZ_ANNOT_NONE makes none */
+    int type;                   /* PDF_ANNOT_*; PDF_ANNOT_UNKNOWN makes none */
     const char *step;           /* The undo step's name */
     int merge;                  /* Join the last undo step */
-    const TpzRect *erase;       /* Page text removed first, and nothing else under it */
+    const fz_rect *erase;       /* Page text removed first, and nothing else under it */
     int redact_now;             /* Apply a Redact annotation once made */
-    TpzRect rect;               /* A Stamp's image fits it, top-left first */
-    const TpzRect *quads;       /* Text markup, and Redact annotations */
+    fz_rect rect;               /* A Stamp's image fits it, top-left first */
+    const fz_rect *quads;       /* Text markup, and Redact annotations */
     int quad_count;
-    const TpzPoint *points;     /* A Line's ends (an arrow), a Polygon's corners, Ink's strokes */
+    const fz_point *points;     /* A Line's ends (an arrow), a Polygon's corners, Ink's strokes */
     int point_count;
     const int *strokes;         /* Points in each Ink stroke */
     int stroke_count;
@@ -338,7 +287,7 @@ int tpz_doc_transform_annot(
     TpzDoc *doc,
     int page_num,
     int obj_num,
-    const TpzMatrix *m,
+    const fz_matrix *m,
     float border_scale,
     int merge,
     char *err_buf,
@@ -347,7 +296,7 @@ int tpz_doc_transform_annot(
 
 /* Move annotation `obj_num` from page `src_page` to page `dst_page`, transformed there by
  * `m`, as one undo step; returns its object number there, or -1 */
-int tpz_doc_move_annot(TpzContext *ctx, TpzDoc *doc, int src_page, int obj_num, int dst_page, const TpzMatrix *m, char *err_buf, size_t err_len);
+int tpz_doc_move_annot(TpzContext *ctx, TpzDoc *doc, int src_page, int obj_num, int dst_page, const fz_matrix *m, char *err_buf, size_t err_len);
 
 /* Emits annotation `obj_num` as TpzBytes: a one-page PDF holding a copy of it, for the
  * clipboard; 0 on success */
@@ -356,7 +305,7 @@ int tpz_doc_copy_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, 
 /* Paste the annotation `data` holds, as tpz_doc_copy_annot made it, on page `page_num`:
  * its top-left corner at `at`, or where it was if NULL, and moved onto the page if need
  * be. One undo step; returns its object number, or -1. */
-int tpz_doc_paste_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const unsigned char *data, size_t len, const TpzPoint *at, char *err_buf, size_t err_len);
+int tpz_doc_paste_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const unsigned char *data, size_t len, const fz_point *at, char *err_buf, size_t err_len);
 
 /* Give text markup `obj_num` `type` (text markup's) in `rgb` at `opacity`: recoloured, or
  * replaced over the same text. One undo step, or with `merge` part of the last. Returns

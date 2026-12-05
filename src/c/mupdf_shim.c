@@ -382,7 +382,7 @@ static void do_new_display_list(fz_context *fz, TpzDoc *doc, void *args) {
     }
 }
 
-TpzDisplayList *tpz_doc_new_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, char *err_buf, size_t err_len) {
+fz_display_list *tpz_doc_new_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, char *err_buf, size_t err_len) {
     PageArgs a = { .page = page_num };
     run(ctx, doc, do_new_display_list, &a, err_buf, err_len);
     return a.result;
@@ -413,7 +413,7 @@ void tpz_doc_hide_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num)
     run(ctx, doc, do_hide_annot, &a, NULL, 0);
 }
 
-int tpz_render(TpzContext *ctx, TpzDisplayList *dl, const TpzMatrix *ctm, TpzIRect area, int flags, const TpzTint *dark, unsigned char *samples, char *err_buf, size_t err_len) {
+int tpz_render(TpzContext *ctx, fz_display_list *dl, const fz_matrix *ctm, TpzIRect area, int flags, const TpzTint *dark, unsigned char *samples, char *err_buf, size_t err_len) {
     fz_context *fz = ctx->fz;
     fz_irect bbox = { area.x, area.y, area.x + area.w, area.y + area.h };
     fz_pixmap *pix = NULL;
@@ -459,7 +459,7 @@ static void do_annot_display_list(fz_context *fz, TpzDoc *doc, void *args) {
     }
 }
 
-TpzDisplayList *tpz_doc_annot_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num) {
+fz_display_list *tpz_doc_annot_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num) {
     PageArgs a = { .page = page_num, .obj_num = obj_num };
     run(ctx, doc, do_annot_display_list, &a, NULL, 0);
     return a.result;
@@ -631,19 +631,16 @@ int tpz_doc_load_page_links(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit 
 
 /* ---- Structured text: search, selection, images ---- */
 
-_Static_assert(TPZ_SEARCH_IGNORE_CASE == FZ_SEARCH_IGNORE_CASE, "search flags");
-_Static_assert(TPZ_SEARCH_IGNORE_DIACRITICS == FZ_SEARCH_IGNORE_DIACRITICS, "search flags");
-_Static_assert(TPZ_SEARCH_REGEXP == FZ_SEARCH_REGEXP, "search flags");
 
 typedef struct SearchArgs {
-    TpzStext *st;
+    fz_stext_page *st;
     const char *needle;
     int options;
     Emitter out;
 } SearchArgs;
 
 typedef struct CopyArgs {
-    TpzStext *st;
+    fz_stext_page *st;
     fz_point a, b;
     int block;
     Emitter out;
@@ -669,7 +666,7 @@ static void do_search(fz_context *fz, TpzDoc *doc, void *args) {
     fz_var(rects);
     fz_var(rect_max);
     fz_try(fz) {
-        fz_feed_search(fz, search, fz_keep_stext_page(fz, (fz_stext_page *)a->st), 0);
+        fz_feed_search(fz, search, fz_keep_stext_page(fz, a->st), 0);
         for (;;) {
             fz_search_result res = fz_search_forwards(fz, search);
             if (res.reason == FZ_SEARCH_MORE_INPUT) {
@@ -695,18 +692,18 @@ static void do_search(fz_context *fz, TpzDoc *doc, void *args) {
     }
 }
 
-int tpz_stext_search(TpzContext *ctx, TpzStext *st, const char *needle, int options, TpzEmit emit_rect, void *user) {
+int tpz_stext_search(TpzContext *ctx, fz_stext_page *st, const char *needle, int options, TpzEmit emit_rect, void *user) {
     if (!needle[0]) return -1;
     SearchArgs a = { st, needle, options, { emit_rect, user } };
     return run(ctx, NULL, do_search, &a, NULL, 0);
 }
 
-TpzStext *tpz_stext_new(TpzContext *ctx, TpzDisplayList *dl) {
+fz_stext_page *tpz_stext_new(TpzContext *ctx, fz_display_list *dl) {
     fz_stext_options opts = { .flags = FZ_STEXT_PRESERVE_IMAGES };
     fz_stext_page *stext = NULL;
     fz_try(ctx->fz) stext = fz_new_stext_page_from_display_list(ctx->fz, dl, &opts);
     fz_catch(ctx->fz) stext = NULL;
-    return (TpzStext *)stext;
+    return stext;
 }
 
 typedef struct ImageArgs {
@@ -728,7 +725,7 @@ static void do_image_png(fz_context *fz, TpzDoc *doc, void *args) {
     }
 }
 
-int tpz_image_png(TpzContext *ctx, TpzImage *image, TpzEmit emit_bytes, void *user) {
+int tpz_image_png(TpzContext *ctx, fz_image *image, TpzEmit emit_bytes, void *user) {
     ImageArgs a = { image, { emit_bytes, user } };
     return run(ctx, NULL, do_image_png, &a, NULL, 0);
 }
@@ -736,7 +733,7 @@ int tpz_image_png(TpzContext *ctx, TpzImage *image, TpzEmit emit_bytes, void *us
 static void do_copy(fz_context *fz, TpzDoc *doc, void *args) {
     (void)doc;
     const CopyArgs *a = args;
-    fz_stext_page *page = (fz_stext_page *)a->st;
+    fz_stext_page *page = a->st;
     char *text = a->block
         ? fz_copy_rectangle(fz, page, fz_make_rect(fminf(a->a.x, a->b.x), fminf(a->a.y, a->b.y), fmaxf(a->a.x, a->b.x), fmaxf(a->a.y, a->b.y)), 0)
         : fz_copy_selection(fz, page, a->a, a->b, 0);
@@ -745,7 +742,7 @@ static void do_copy(fz_context *fz, TpzDoc *doc, void *args) {
     fz_catch(fz) fz_rethrow(fz);
 }
 
-int tpz_stext_copy(TpzContext *ctx, TpzStext *st, TpzPoint a, TpzPoint b, int block, TpzEmit emit_text, void *user) {
+int tpz_stext_copy(TpzContext *ctx, fz_stext_page *st, fz_point a, fz_point b, int block, TpzEmit emit_text, void *user) {
     CopyArgs args = { st, a, b, block, { emit_text, user } };
     return run(ctx, NULL, do_copy, &args, NULL, 0);
 }
@@ -911,21 +908,6 @@ int tpz_doc_has_javascript(TpzContext *ctx, TpzDoc *doc) {
 
 /* ---- PDF Annotations, AcroForm Widgets & Saving ---- */
 
-/* The header's own geometry, for callers that don't include MuPDF, is laid out as MuPDF's */
-_Static_assert(sizeof(fz_rect) == 4 * sizeof(float) && sizeof(fz_point) == 2 * sizeof(float) &&
-               sizeof(fz_matrix) == 6 * sizeof(float), "geometry layout");
-
-_Static_assert(TPZ_ANNOT_NONE == PDF_ANNOT_UNKNOWN && TPZ_ANNOT_NOTE == PDF_ANNOT_TEXT &&
-               TPZ_ANNOT_FREE_TEXT == PDF_ANNOT_FREE_TEXT && TPZ_ANNOT_LINE == PDF_ANNOT_LINE &&
-               TPZ_ANNOT_SQUARE == PDF_ANNOT_SQUARE && TPZ_ANNOT_CIRCLE == PDF_ANNOT_CIRCLE &&
-               TPZ_ANNOT_POLYGON == PDF_ANNOT_POLYGON && TPZ_ANNOT_POLYLINE == PDF_ANNOT_POLY_LINE &&
-               TPZ_ANNOT_HIGHLIGHT == PDF_ANNOT_HIGHLIGHT && TPZ_ANNOT_UNDERLINE == PDF_ANNOT_UNDERLINE &&
-               TPZ_ANNOT_SQUIGGLY == PDF_ANNOT_SQUIGGLY && TPZ_ANNOT_STRIKE_OUT == PDF_ANNOT_STRIKE_OUT &&
-               TPZ_ANNOT_REDACT == PDF_ANNOT_REDACT && TPZ_ANNOT_STAMP == PDF_ANNOT_STAMP &&
-               TPZ_ANNOT_CARET == PDF_ANNOT_CARET && TPZ_ANNOT_INK == PDF_ANNOT_INK &&
-               TPZ_ANNOT_FILE_ATTACHMENT == PDF_ANNOT_FILE_ATTACHMENT && TPZ_ANNOT_WIDGET == PDF_ANNOT_WIDGET, "annotation types");
-_Static_assert(TPZ_WIDGET_CHECKBOX == PDF_WIDGET_TYPE_CHECKBOX && TPZ_WIDGET_RADIOBUTTON == PDF_WIDGET_TYPE_RADIOBUTTON &&
-               TPZ_WIDGET_TEXT == PDF_WIDGET_TYPE_TEXT, "widget types");
 
 /* Who new annotations are written by; empty for no one. Set from the GTK main thread. */
 static char annot_author[256];
@@ -1297,7 +1279,7 @@ static void op_add_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_
     AddOp *op = ud;
     const TpzAnnotSpec *s = op->spec;
     if (s->erase) erase_text(fz, page, *s->erase);
-    if (s->type == TPZ_ANNOT_NONE) return;
+    if (s->type == PDF_ANNOT_UNKNOWN) return;
     fz_image *image = s->image_path ? fz_new_image_from_file(fz, s->image_path) : NULL;
     fz_quad *quads = NULL;
     pdf_annot *annot = NULL;
@@ -1698,7 +1680,7 @@ static void do_move_annot(fz_context *fz, TpzDoc *doc, void *args) {
     pdf_op(fz, doc, "Move Annotation", 0, op_move_annot, args);
 }
 
-int tpz_doc_move_annot(TpzContext *ctx, TpzDoc *doc, int src_page, int obj_num, int dst_page, const TpzMatrix *m, char *err_buf, size_t err_len) {
+int tpz_doc_move_annot(TpzContext *ctx, TpzDoc *doc, int src_page, int obj_num, int dst_page, const fz_matrix *m, char *err_buf, size_t err_len) {
     MoveAnnotArgs a = { src_page, obj_num, dst_page, *m, 0 };
     return run(ctx, doc, do_move_annot, &a, err_buf, err_len) == 0 ? a.out_obj_num : -1;
 }
@@ -1762,7 +1744,7 @@ int tpz_doc_copy_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, 
 typedef struct PasteOp {
     const unsigned char *data;
     size_t len;
-    const TpzPoint *at;
+    const fz_point *at;
     int out_obj_num;
 } PasteOp;
 
@@ -1811,7 +1793,7 @@ static void op_paste_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pd
     }
 }
 
-int tpz_doc_paste_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const unsigned char *data, size_t len, const TpzPoint *at, char *err_buf, size_t err_len) {
+int tpz_doc_paste_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const unsigned char *data, size_t len, const fz_point *at, char *err_buf, size_t err_len) {
     if (len == 0) {
         write_err(err_buf, err_len, "nothing to paste");
         return -1;
@@ -1826,7 +1808,7 @@ int tpz_doc_transform_annot(
     TpzDoc *doc,
     int page_num,
     int obj_num,
-    const TpzMatrix *m,
+    const fz_matrix *m,
     float border_scale,
     int merge,
     char *err_buf,

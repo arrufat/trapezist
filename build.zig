@@ -28,7 +28,8 @@ pub fn build(b: *std.Build) void {
     });
     c_translator.addIncludePath(b.path("src/c"));
 
-    // MuPDF shim bindings, which the headless document tests use alone
+    // The MuPDF shim, with MuPDF itself: src/mupdf.zig picks the MuPDF calls Zig may
+    // make outside fz_try, and the rest of the app calls the shim
     const mupdf_translator: Translator = .init(translate_c, .{
         .c_source_file = b.path("src/c/mupdf_shim.h"),
         .target = target,
@@ -40,24 +41,12 @@ pub fn build(b: *std.Build) void {
     });
     mupdf_translator.addIncludePath(b.path("src/c"));
 
-    // MuPDF's own types and functions, which only src/mupdf.zig sees: it picks those Zig
-    // may call outside fz_try
-    const fitz_translator: Translator = .init(translate_c, .{
-        .c_source_file = b.path("src/c/mupdf_types.h"),
-        .target = target,
-        .optimize = optimize,
-        .default_init = true,
-        .link_system_libs = &.{
-            .{ .name = "mupdf" },
-        },
-    });
-    const fitz_mod = b.createModule(.{
+    const mupdf_mod = b.createModule(.{
         .root_source_file = b.path("src/mupdf.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
         .imports = &.{
-            .{ .name = "fitz", .module = fitz_translator.mod },
             .{ .name = "mupdf_c", .module = mupdf_translator.mod },
         },
     });
@@ -71,7 +60,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "c", .module = c_translator.mod },
             .{ .name = "mupdf_c", .module = mupdf_translator.mod },
-            .{ .name = "mupdf", .module = fitz_mod },
+            .{ .name = "mupdf", .module = mupdf_mod },
         },
     });
     root_mod.addIncludePath(b.path("src/c"));
@@ -152,26 +141,26 @@ pub fn build(b: *std.Build) void {
     }
 
     // Document tests, against MuPDF (headless)
-    const mupdf_mod = b.createModule(.{
+    const doc_tests_mod = b.createModule(.{
         .root_source_file = b.path("src/mupdf_tests.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
         .imports = &.{
             .{ .name = "mupdf_c", .module = mupdf_translator.mod },
-            .{ .name = "mupdf", .module = fitz_mod },
+            .{ .name = "mupdf", .module = mupdf_mod },
         },
     });
-    mupdf_mod.addIncludePath(b.path("src/c"));
-    mupdf_mod.addCSourceFile(.{
+    doc_tests_mod.addIncludePath(b.path("src/c"));
+    doc_tests_mod.addCSourceFile(.{
         .file = b.path("src/c/mupdf_shim.c"),
         .flags = c_flags,
     });
-    mupdf_mod.linkSystemLibrary("mupdf", .{});
+    doc_tests_mod.linkSystemLibrary("mupdf", .{});
 
     const mupdf_tests = b.addTest(.{
         .name = "mupdf-tests",
-        .root_module = mupdf_mod,
+        .root_module = doc_tests_mod,
     });
     test_step.dependOn(&b.addRunArtifact(mupdf_tests).step);
 }
