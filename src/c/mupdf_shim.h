@@ -1,7 +1,8 @@
 /* The C between Zig and MuPDF. A MuPDF error longjmps to the innermost fz_try, which
- * must never lie past a Zig frame, so Zig makes each MuPDF call that may throw through a
- * wrapper here, under fz_try of its own: see TPZ_CALLS below. All the rest, what is called
- * when, loops, cleanup and results, is Zig's. */
+ * must never lie past a Zig frame. So C holds only one-call fz_try wrappers (TPZ_CALLS
+ * below), plus tpz_fail and the context setup. Every sequence of calls, every loop and
+ * every cleanup goes in Zig, through mupdf.call. A call that may throw is always wrapped,
+ * and only a pure accessor is called directly. */
 
 #ifndef TPZ_MUPDF_SHIM_H
 #define TPZ_MUPDF_SHIM_H
@@ -140,8 +141,6 @@ fz_buffer *tpz_image_png(TpzContext *ctx, fz_image *image);
 
 
 
-int tpz_doc_has_unsaved_changes(TpzContext *ctx, TpzDoc *doc);
-int tpz_doc_can_save_incrementally(TpzContext *ctx, TpzDoc *doc);
 
 /* What a font object says of itself */
 typedef struct TpzFontFacts {
@@ -158,83 +157,17 @@ typedef struct TpzFontFacts {
  * appearances, in the order first met, each font object once; 0 on success */
 int tpz_doc_list_fonts(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user);
 
-/* Whether the PDF is linearized, for fast viewing over the web */
-int tpz_doc_is_linearized(TpzContext *ctx, TpzDoc *doc);
 /* Whether the PDF holds JavaScript: document scripts, an open action, or field and
  * annotation actions */
 int tpz_doc_has_javascript(TpzContext *ctx, TpzDoc *doc);
 
-/* ---- Undo steps ----
- * A change of a PDF is made between tpz_doc_begin_step and tpz_doc_end_step, or
- * tpz_doc_abandon_step when a call in it failed, with the document locked from before
- * the one to after the other: the changes between are made through the MuPDF calls
- * below, on its PDF. */
+/* ---- The document, for the MuPDF calls below, made with it locked ---- */
 
 void tpz_doc_lock(TpzDoc *doc);
 void tpz_doc_unlock(TpzDoc *doc);
 /* The document's PDF, or NULL if it is not one */
 pdf_document *tpz_doc_pdf(TpzContext *ctx, TpzDoc *doc);
-/* The document itself, for the MuPDF calls below while it is locked */
 fz_document *tpz_doc_fz(TpzDoc *doc);
-/* Begin an undo step named `name`, or with `merge` go on with the last one; 0 on success */
-int tpz_doc_begin_step(TpzContext *ctx, TpzDoc *doc, const char *name, int merge);
-/* End the step begun, keeping its changes; 0 on success */
-int tpz_doc_end_step(TpzContext *ctx, TpzDoc *doc);
-/* End the step begun, undoing what it changed */
-void tpz_doc_abandon_step(TpzContext *ctx, TpzDoc *doc);
-
-/* Position in the undo history (0 = as opened) and the number of steps in it */
-void tpz_doc_undo_state(TpzContext *ctx, TpzDoc *doc, int *out_current, int *out_steps);
-/* Undo the last step, or with `redo` redo the next */
-int tpz_doc_undo(TpzContext *ctx, TpzDoc *doc, int redo);
-
-/* ---- Pages (PDF only) ---- */
-
-/* Count the pages again, after a change to them or an undo or redo; -1 on error */
-int tpz_doc_recount_pages(TpzContext *ctx, TpzDoc *doc);
-/* Write a new PDF at `dest_path` holding copies of `pages`, in that order */
-int tpz_doc_extract_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, const char *dest_path);
-
-int tpz_doc_save(TpzContext *ctx, TpzDoc *doc, const char *dest_path, int incremental);
-
-/* What tpz_rewrite_file changes in the PDF before writing it */
-typedef struct TpzRewrite {
-    const pdf_image_rewriter_options *images; /* Images rewritten so; NULL to keep them */
-    int subset_fonts;
-    int grayscale;      /* Every color turned gray, as `mutool recolor -c gray` */
-    int bake_annots;    /* Annotations drawn into the pages' content, as `mutool bake` */
-    int bake_widgets;   /* Form fields drawn into the pages' content */
-    int redraw_widgets; /* Form fields' appearances drawn anew from their values */
-} TpzRewrite;
-
-/* Write a copy of the PDF at `src_path`, changed by `rw`, to `dest_path` with `write`;
- * `password` unlocks an encrypted one, and must be the owner's to change its encryption.
- * It works on its own copy: writing renumbers and merges the objects of the document
- * written, so an open one would be changed. */
-int tpz_rewrite_file(TpzContext *ctx, const char *src_path, const char *password, const char *dest_path, const TpzRewrite *rw, const pdf_write_options *write);
-/* 1 if the PDF at `path` is broken, as MuPDF finds it reading it, and was repaired to be
- * read: a rewrite then writes it whole; 0 if not; -1 on error */
-int tpz_file_needs_repair(TpzContext *ctx, const char *path, const char *password);
-/* 1 if the PDF at `path`, opened with `password`, withholds nothing from its reader: it
- * has no restrictions, or `password` is the owner's; 0 if it does; -1 on error. Only an
- * unrestricted PDF can have its password changed or removed. */
-int tpz_file_unrestricted(TpzContext *ctx, const char *path, const char *password);
-
-/* ---- Export ---- */
-
-/* Pages written one at a time, with MuPDF's document writers, to another format */
-typedef struct TpzExport TpzExport;
-
-/* Start writing to `path` as `format` ("png", "text", "docx", "odt", "pdf"…) with the
- * writer's `options`. PNG images are a file for each page, a %d in `path` taking the
- * page's number, from 1, and `options` "resolution=N" */
-TpzExport *tpz_export_begin(TpzContext *ctx, const char *path, const char *format, const char *options);
-/* Write page `page` of `doc`, as it is shown, annotations and all */
-int tpz_export_page(TpzContext *ctx, TpzDoc *doc, TpzExport *ex, int page);
-/* Finish writing and free `ex`, which is freed even when finishing fails */
-int tpz_export_end(TpzContext *ctx, TpzExport *ex);
-/* Stop writing and free `ex`, leaving what was written as it is */
-void tpz_export_abandon(TpzContext *ctx, TpzExport *ex);
 
 /* ---- Text measurement ---- */
 
@@ -250,11 +183,8 @@ float tpz_free_text_width(TpzContext *ctx, const char *font_name, const char *te
  *
  * To call another MuPDF function from Zig, add a line for it: DO for one giving nothing,
  * GET for one giving a result, its type first, the parameters as MuPDF declares them.
- * Write no logic in C, not even a sequence of calls: a C function wrapping more than one
- * call hides what Zig could check and clean up itself, with defer and errdefer. What
- * never throws (a struct's fields, pdf_to_num, pdf_annot_obj, the fz_*_rect and matrix
- * math…) Zig calls directly; anything that reads an object may resolve an indirect one,
- * and throw, so when unsure, wrap it. */
+ * A pure accessor (a struct's field, pdf_to_num, pdf_annot_obj, the fz_*_rect and matrix
+ * math) needs none; anything reading a PDF object may resolve an indirect one and throw. */
 
 #define TPZ_ARGS(...) __VA_ARGS__
 #define TPZ_CALLS(DO, GET) \
@@ -308,6 +238,29 @@ float tpz_free_text_width(TpzContext *ctx, const char *font_name, const char *te
     DO(pdf_run_annot, (fz_context *fz, pdf_annot *annot, fz_device *dev, fz_matrix ctm, fz_cookie *cookie), (fz, annot, dev, ctm, cookie)) \
     DO(pdf_run_page_contents, (fz_context *fz, pdf_page *page, fz_device *dev, fz_matrix ctm, fz_cookie *cookie), (fz, page, dev, ctm, cookie)) \
     DO(fz_run_page, (fz_context *fz, fz_page *page, fz_device *dev, fz_matrix ctm, fz_cookie *cookie), (fz, page, dev, ctm, cookie)) \
+    DO(pdf_save_document, (fz_context *fz, pdf_document *doc, const char *filename, const pdf_write_options *opts), (fz, doc, filename, opts)) \
+    DO(pdf_bake_document, (fz_context *fz, pdf_document *doc, int bake_annots, int bake_widgets), (fz, doc, bake_annots, bake_widgets)) \
+    DO(pdf_recolor_page, (fz_context *fz, pdf_document *doc, int number, const pdf_recolor_options *opts), (fz, doc, number, opts)) \
+    DO(pdf_remove_output_intents, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    DO(pdf_rewrite_images, (fz_context *fz, pdf_document *doc, pdf_image_rewriter_options *opts), (fz, doc, opts)) \
+    DO(pdf_subset_fonts, (fz_context *fz, pdf_document *doc, int pages_len, const int *pages), (fz, doc, pages_len, pages)) \
+    DO(pdf_enable_journal, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    DO(pdf_begin_operation, (fz_context *fz, pdf_document *doc, const char *operation), (fz, doc, operation)) \
+    DO(pdf_begin_implicit_operation, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    DO(pdf_end_operation, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    DO(pdf_abandon_operation, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    DO(pdf_undo, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    DO(pdf_redo, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    DO(fz_format_output_path, (fz_context *fz, char *path, size_t size, const char *fmt, int page), (fz, path, size, fmt, page)) \
+    DO(fz_save_pixmap_as_png, (fz_context *fz, fz_pixmap *pix, const char *filename), (fz, pix, filename)) \
+    DO(fz_end_page, (fz_context *fz, fz_document_writer *wri), (fz, wri)) \
+    DO(fz_close_document_writer, (fz_context *fz, fz_document_writer *wri), (fz, wri)) \
+    GET(int, pdf_authenticate_password, (fz_context *fz, pdf_document *doc, const char *pw), (fz, doc, pw)) \
+    GET(int, pdf_can_be_saved_incrementally, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    GET(int, fz_count_pages, (fz_context *fz, fz_document *doc), (fz, doc)) \
+    GET(fz_pixmap *, fz_new_pixmap_from_page, (fz_context *fz, fz_page *page, fz_matrix ctm, fz_colorspace *cs, int alpha), (fz, page, ctm, cs, alpha)) \
+    GET(fz_document_writer *, fz_new_document_writer, (fz_context *fz, const char *path, const char *format, const char *options), (fz, path, format, options)) \
+    GET(fz_device *, fz_begin_page, (fz_context *fz, fz_document_writer *wri, fz_rect mediabox), (fz, wri, mediabox)) \
     GET(pdf_obj *, pdf_resolve_indirect, (fz_context *fz, pdf_obj *ref), (fz, ref)) \
     GET(int, pdf_array_len, (fz_context *fz, pdf_obj *array), (fz, array)) \
     GET(pdf_obj *, pdf_array_get, (fz_context *fz, pdf_obj *array, int i), (fz, array, i)) \

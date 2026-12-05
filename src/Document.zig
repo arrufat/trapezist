@@ -10,6 +10,7 @@ const dark = @import("dark.zig");
 const epub = @import("Document/epub.zig");
 const Edit = @import("Document/Edit.zig");
 const Read = @import("Document/Read.zig");
+const Write = @import("Document/Write.zig");
 const Document = @This();
 
 const MAX_CACHED_DISPLAY_LISTS: usize = 32;
@@ -651,15 +652,41 @@ fn fail(self: *Document, err: anytype) @TypeOf(err) {
 fn editStep(self: *Document, name: [*:0]const u8, merge: bool, err: anytype, comptime f: anytype, args: anytype) @TypeOf(err)!EditResult(f) {
     mc.tpz_doc_lock(self.doc);
     defer mc.tpz_doc_unlock(self.doc);
-    if (mc.tpz_doc_begin_step(self.root_ctx, self.doc, name, @intFromBool(merge)) != 0) return self.fail(err);
+    const fz = mupdf.context(self.root_ctx);
+    const pdf = self.needPdf() catch return self.fail(err);
+    beginStep(fz, pdf, name, merge) catch return self.fail(err);
     const result = @call(.auto, f, .{self.editor()} ++ args) catch |e| {
         // The failed call's message, before undoing the step may replace it
         copyZ(&self.last_error, if (e == error.OutOfMemory) "Out of memory" else mupdf.caughtMessage(self.root_ctx));
-        mc.tpz_doc_abandon_step(self.root_ctx, self.doc);
+        mupdf.call(fz, .pdf_abandon_operation, .{pdf}) catch {};
         return err;
     };
-    if (mc.tpz_doc_end_step(self.root_ctx, self.doc) != 0) return self.fail(err);
+    mupdf.call(fz, .pdf_end_operation, .{pdf}) catch return self.fail(err);
     return result;
+}
+
+/// Begin an undo step named `name`, or with `merge` go on with the last one
+fn beginStep(fz: *mc.fz_context, pdf: *mc.pdf_document, name: [*:0]const u8, merge: bool) mupdf.Error!void {
+    try mupdf.call(fz, .pdf_enable_journal, .{pdf});
+    if (merge and mc.pdf_can_undo(fz, pdf) != 0) {
+        try mupdf.call(fz, .pdf_begin_implicit_operation, .{pdf});
+    } else {
+        try mupdf.call(fz, .pdf_begin_operation, .{ pdf, name });
+    }
+}
+
+/// The document's PDF, failing for any other document
+fn needPdf(self: *Document) mupdf.Error!*mc.pdf_document {
+    return mc.tpz_doc_pdf(self.root_ctx, self.doc) orelse mupdf.fail(mupdf.context(self.root_ctx), "not a PDF document");
+}
+
+/// `f(fz, pdf, args...)` on the document's PDF under its lock; a failure, with why kept for
+/// `lastError`, fails with `err`
+fn withPdf(self: *Document, err: anytype, comptime f: anytype, args: anytype) @TypeOf(err)!void {
+    mc.tpz_doc_lock(self.doc);
+    defer mc.tpz_doc_unlock(self.doc);
+    const pdf = self.needPdf() catch return self.fail(err);
+    @call(.auto, f, .{ mupdf.context(self.root_ctx), pdf } ++ args) catch return self.fail(err);
 }
 
 /// Change the pages, as `editStep`, showing the annotation edited in place again first, as
@@ -1152,7 +1179,8 @@ pub fn fonts(self: *Document, allocator: Allocator) ![]FontInfo {
 
 /// Whether the PDF is linearized ("optimized" for the web)
 pub fn isLinearized(self: *Document) bool {
-    return mc.tpz_doc_is_linearized(self.root_ctx, self.doc) != 0;
+    const pdf = mc.tpz_doc_pdf(self.root_ctx, self.doc) orelse return false;
+    return mc.pdf_doc_was_linearized(mupdf.context(self.root_ctx), pdf) != 0;
 }
 
 /// Whether the PDF holds JavaScript, which this viewer never runs
@@ -1391,11 +1419,17 @@ pub fn isEncrypted(self: *Document) bool {
 }
 
 pub fn hasUnsavedChanges(self: *Document) bool {
-    return mc.tpz_doc_has_unsaved_changes(self.root_ctx, self.doc) != 0;
+    mc.tpz_doc_lock(self.doc);
+    defer mc.tpz_doc_unlock(self.doc);
+    const pdf = mc.tpz_doc_pdf(self.root_ctx, self.doc) orelse return false;
+    return mc.pdf_has_unsaved_changes(mupdf.context(self.root_ctx), pdf) != 0;
 }
 
 pub fn canSaveIncrementally(self: *Document) bool {
-    return mc.tpz_doc_can_save_incrementally(self.root_ctx, self.doc) != 0;
+    mc.tpz_doc_lock(self.doc);
+    defer mc.tpz_doc_unlock(self.doc);
+    const pdf = mc.tpz_doc_pdf(self.root_ctx, self.doc) orelse return false;
+    return (mupdf.call(mupdf.context(self.root_ctx), .pdf_can_be_saved_incrementally, .{pdf}) catch 0) != 0;
 }
 
 fn dropCachedAnnots(self: *Document, page_index: usize) void {
@@ -1524,7 +1558,10 @@ pub const UndoState = struct { current: c_int, steps: c_int };
 
 pub fn undoState(self: *Document) UndoState {
     var st: UndoState = .{ .current = 0, .steps = 0 };
-    mc.tpz_doc_undo_state(self.root_ctx, self.doc, &st.current, &st.steps);
+    mc.tpz_doc_lock(self.doc);
+    defer mc.tpz_doc_unlock(self.doc);
+    const pdf = mc.tpz_doc_pdf(self.root_ctx, self.doc) orelse return st;
+    st.current = mc.pdf_undoredo_state(mupdf.context(self.root_ctx), pdf, &st.steps);
     return st;
 }
 
@@ -1561,11 +1598,10 @@ pub fn undo(self: *Document) !Changed {
     const step = self.stepAt(self.undoState().current - 1);
     // Back to where each page was: the step's map turned round
     const map: ?[]?usize = if (step.changed == .pages) invertPageMap(self.allocator, step.page_map, self.pageCount()) else null;
-    const rc = mc.tpz_doc_undo(self.root_ctx, self.doc, 0);
-    if (rc != 0) {
+    self.withPdf(error.UndoFailed, undoStep, .{false}) catch |e| {
         if (map) |m| self.allocator.free(m);
-        return self.fail(error.UndoFailed);
-    }
+        return e;
+    };
     self.undo_pos = self.undoState().current;
     try self.invalidate(step.changed, map, step.turned);
     self.notifyStep(step.changed);
@@ -1576,15 +1612,32 @@ pub fn undo(self: *Document) !Changed {
 pub fn redo(self: *Document) !Changed {
     const step = self.stepAt(self.undoState().current);
     const map: ?[]?usize = if (step.page_map) |m| self.allocator.dupe(?usize, m) catch null else null;
-    const rc = mc.tpz_doc_undo(self.root_ctx, self.doc, 1);
-    if (rc != 0) {
+    self.withPdf(error.RedoFailed, undoStep, .{true}) catch |e| {
         if (map) |m| self.allocator.free(m);
-        return self.fail(error.RedoFailed);
-    }
+        return e;
+    };
     self.undo_pos = self.undoState().current;
     try self.invalidate(step.changed, map, step.turned);
     self.notifyStep(step.changed);
     return step.changed;
+}
+
+/// Undo the last step, or with `redo` redo the next
+fn undoStep(fz: *mc.fz_context, pdf: *mc.pdf_document, redo_it: bool) mupdf.Error!void {
+    if (redo_it) {
+        if (mc.pdf_can_redo(fz, pdf) == 0) return mupdf.fail(fz, "nothing to redo");
+        try mupdf.call(fz, .pdf_redo, .{pdf});
+    } else {
+        if (mc.pdf_can_undo(fz, pdf) == 0) return mupdf.fail(fz, "nothing to undo");
+        try mupdf.call(fz, .pdf_undo, .{pdf});
+    }
+}
+
+/// The pages counted again, after a change to them or an undo or redo
+fn recountPages(self: *Document) mupdf.Error!usize {
+    mc.tpz_doc_lock(self.doc);
+    defer mc.tpz_doc_unlock(self.doc);
+    return @intCast(try mupdf.call(mupdf.context(self.root_ctx), .fz_count_pages, .{mc.tpz_doc_fz(self.doc)}));
 }
 
 fn notifyStep(self: *Document, changed: Changed) void {
@@ -1690,8 +1743,7 @@ fn refreshPages(self: *Document, map: ?[]?usize, turned: []const usize) Allocato
     if (self.hidden_annot) |h| self.dropDrawing(h.page_index);
     self.hidden_annot = null;
 
-    const counted = mc.tpz_doc_recount_pages(self.root_ctx, self.doc);
-    const count: c_int = if (counted >= 0) counted else @intCast(self.pageCount());
+    const count: c_int = @intCast(self.recountPages() catch self.pageCount());
     const tables = PageTables.load(self.allocator, self.root_ctx, self.doc, count, false) catch |err| switch (err) {
         error.OutOfMemory => {
             self.invalidateAllPages();
@@ -1928,7 +1980,7 @@ pub fn insertFiles(self: *Document, at: usize, paths: []const [*:0]const u8) !us
     if (at > self.pageCount()) return error.NoSuchPage;
     if (paths.len == 0) return 0;
     try self.pagesStep("Insert Pages", error.PagesFailed, Edit.insertFiles, .{ at, paths });
-    const after: usize = @intCast(@max(0, mc.tpz_doc_recount_pages(self.root_ctx, self.doc)));
+    const after = self.recountPages() catch 0;
     const inserted = after -| self.pageCount();
     try self.pagesChanged(self.shiftedPageMap(at, inserted), &.{});
     return inserted;
@@ -1938,7 +1990,7 @@ pub fn insertFiles(self: *Document, at: usize, paths: []const [*:0]const u8) !us
 pub fn extractPages(self: *Document, pages: []const usize, dest: [:0]const u8) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
-    if (mc.tpz_doc_extract_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), dest.ptr) != 0) return self.fail(error.ExtractFailed);
+    try self.withPdf(error.ExtractFailed, Write.extractPages, .{ idx, dest.ptr });
 }
 
 /// Sign the annotations made from now on, in any document, with `name`; empty for no one
@@ -2468,7 +2520,7 @@ pub fn save(
     if (self.hasUnsavedChanges() and !self.mod_date_set) {
         self.setDate("info:ModDate", Io.Clock.real.now(self.io).toSeconds()) catch {};
     }
-    if (mc.tpz_doc_save(self.root_ctx, self.doc, dest_path_z.ptr, @intFromBool(incremental)) != 0) return self.fail(error.SaveFailed);
+    try self.withPdf(error.SaveFailed, Write.save, .{ dest_path_z.ptr, incremental });
     self.mod_date_set = false;
 }
 
@@ -2611,51 +2663,52 @@ pub fn rewriteFile(
             @field(images, kind ++ "_image_recompress_quality") = quality.ptr;
         }
     }
-    const rw: mc.TpzRewrite = .{
+    const rw: Write.Rewrite = .{
         .images = if (co.image_dpi != null or co.jpeg_quality != null) &images else null,
-        .subset_fonts = @intFromBool(co.subset_fonts),
-        .grayscale = @intFromBool(co.grayscale),
-        .bake_annots = @intFromBool(opts.bake_annots),
-        .bake_widgets = @intFromBool(opts.bake_widgets),
-        .redraw_widgets = @intFromBool(opts.redraw_fields),
+        .subset_fonts = co.subset_fonts,
+        .grayscale = co.grayscale,
+        .bake_annots = opts.bake_annots,
+        .bake_widgets = opts.bake_widgets,
+        .redraw_widgets = opts.redraw_fields,
     };
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
-    if (mc.tpz_rewrite_file(ctx, src_path_z.ptr, pw, dest_path_z.ptr, &rw, &w) != 0) return error.RewriteFailed;
+    Write.rewrite(mupdf.context(ctx), src_path_z.ptr, pw, dest_path_z.ptr, rw, &w) catch return error.RewriteFailed;
 }
 
 /// Pages being written, one at a time, to another format
-pub const Export = *mc.TpzExport;
+pub const Export = *Write.Export;
 
 /// Start writing to `path_z` as `format` ("png", "text", "docx", "odt", "pdf") with
 /// MuPDF's writer `options`; for images, a %d in the path takes each page's number
 pub fn exportBegin(self: *Document, path_z: [:0]const u8, format: [*:0]const u8, options: [*:0]const u8) !Export {
-    return mc.tpz_export_begin(self.root_ctx, path_z.ptr, format, options) orelse self.fail(error.ExportFailed);
+    return Write.Export.begin(self.allocator, mupdf.context(self.root_ctx), path_z, format, options) catch |e| switch (e) {
+        error.OutOfMemory => e,
+        error.MuPdf => self.fail(error.ExportFailed),
+    };
 }
 
 /// Write page `page_index` as it is shown, annotations and all
 pub fn exportPage(self: *Document, ex: Export, page_index: usize) !void {
-    if (mc.tpz_export_page(self.root_ctx, self.doc, ex, @intCast(page_index)) != 0) return self.fail(error.ExportFailed);
+    mc.tpz_doc_lock(self.doc);
+    defer mc.tpz_doc_unlock(self.doc);
+    ex.page(mupdf.context(self.root_ctx), mc.tpz_doc_fz(self.doc), page_index) catch return self.fail(error.ExportFailed);
 }
 
 /// Finish writing; `ex` is gone either way
 pub fn exportEnd(self: *Document, ex: Export) !void {
-    if (mc.tpz_export_end(self.root_ctx, ex) != 0) return self.fail(error.ExportFailed);
+    ex.end(self.allocator, mupdf.context(self.root_ctx)) catch return self.fail(error.ExportFailed);
 }
 
 /// Stop writing, leaving what was written
 pub fn exportAbandon(self: *Document, ex: Export) void {
-    mc.tpz_export_abandon(self.root_ctx, ex);
+    ex.abandon(self.allocator, mupdf.context(self.root_ctx));
 }
 
 /// Whether the PDF file at `path_z` is broken, and MuPDF repaired it to read it: then
 /// `rewrite` writes a whole one
 pub fn needsRepair(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
-    return switch (mc.tpz_file_needs_repair(self.root_ctx, path_z.ptr, pw)) {
-        0 => false,
-        1 => true,
-        else => self.fail(error.OpenFailed),
-    };
+    return Write.needsRepair(mupdf.context(self.root_ctx), path_z.ptr, pw) catch self.fail(error.OpenFailed);
 }
 
 /// Whether the PDF file at `path_z`, opened with `password_z`, withholds nothing from its
@@ -2663,11 +2716,7 @@ pub fn needsRepair(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const
 /// `rewrite` change or remove its password.
 pub fn isUnrestricted(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
-    return switch (mc.tpz_file_unrestricted(self.root_ctx, path_z.ptr, pw)) {
-        0 => false,
-        1 => true,
-        else => self.fail(error.OpenFailed),
-    };
+    return Write.isUnrestricted(mupdf.context(self.root_ctx), path_z.ptr, pw) catch self.fail(error.OpenFailed);
 }
 
 /// Create a per-thread cloned MuPDF context sharing the document's resource store.
