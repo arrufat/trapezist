@@ -51,11 +51,13 @@ jobs:
             cp "$f" "/ucrt64/lib/${n#lib}.lib"
           done
 
+      # For any x86-64 CPU, not the runner's: a native build runs into illegal
+      # instructions on older machines
       - name: Build
-        run: zig build -Doptimize=safe
+        run: zig build -Dcpu=baseline -Doptimize=safe
 
       - name: Test
-        run: zig build test
+        run: zig build test -Dcpu=baseline
 
       - name: Bundle
         run: |
