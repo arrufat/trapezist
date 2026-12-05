@@ -64,6 +64,44 @@ pub fn isBase14Font(fz: *Context, name: [*:0]const u8) bool {
     return c.fz_lookup_base14_font(fz, name, &len) != null;
 }
 
+/// The size of `image`, in points at its resolution
+pub fn imageSize(image: *Image) Point {
+    var xres: c_int = 96;
+    var yres: c_int = 96;
+    c.fz_image_resolution(image, &xres, &yres);
+    // fz_image is opaque to Zig for its bitfields, which come after its size
+    const Head = extern struct { key_storable: c.fz_key_storable, w: c_int, h: c_int };
+    const head: *const Head = @ptrCast(@alignCast(image));
+    const w: f32 = @floatFromInt(head.w);
+    const h: f32 = @floatFromInt(head.h);
+    return .{ .x = w * 72 / @as(f32, @floatFromInt(if (xres > 0) xres else 96)), .y = h * 72 / @as(f32, @floatFromInt(if (yres > 0) yres else 96)) };
+}
+
+/// The width, in ems, of UTF-8 `text` on one line, as MuPDF lays it out in a FreeText's
+/// appearance in the standard font it names `font_name` ("Helv", "TiRo"…)
+pub fn freeTextWidth(fz: *Context, font_name: []const u8, text: []const u8) Error!f32 {
+    // As pdf-appearance.c names them for FreeText; any other name is drawn in Helvetica
+    const fonts = [_][2][:0]const u8{
+        .{ "Cour", "Courier" }, .{ "TiRo", "Times-Roman" }, .{ "Symb", "Symbol" }, .{ "ZaDb", "ZapfDingbats" },
+    };
+    var name: [:0]const u8 = "Helvetica";
+    for (fonts) |f| if (std.mem.eql(u8, font_name, f[0])) {
+        name = f[1];
+    };
+    const font = try call(fz, .fz_new_base14_font, .{name.ptr}) orelse return fail(fz, "no such font");
+    defer c.fz_drop_font(fz, font);
+    var width: f32 = 0;
+    var i: usize = 0;
+    while (i < text.len) {
+        var rune: c_int = undefined;
+        i += @intCast(c.fz_chartorunen(&rune, text[i..].ptr, text.len - i));
+        const gid = try call(fz, .fz_encode_character, .{ font, rune });
+        // What the font lacks, CJK above all, MuPDF sets in other fonts an em wide
+        width += if (gid != 0) try call(fz, .fz_advance_glyph, .{ font, gid, @as(c_int, 0) }) else 1;
+    }
+    return width;
+}
+
 /// A MuPDF call failed: why is left for `caughtMessage`
 pub const Error = error{MuPdf};
 

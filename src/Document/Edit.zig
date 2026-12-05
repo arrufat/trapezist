@@ -140,7 +140,7 @@ fn createAnnot(self: Edit, page: *Page, t: AnnotType) mupdf.Error!*Annot {
 /// Where `image` goes on `page`: at its own size scaled down to fit `box`, its top-left
 /// corner at the box's as far as it fits on the page
 fn fitImage(self: Edit, page: *Page, image: *mc.fz_image, box: Rect) mupdf.Error!Rect {
-    const size = mc.tpz_image_size(image);
+    const size = mupdf.imageSize(image);
     const s = @min(1, @min((box.x1 - box.x0) / size.x, (box.y1 - box.y0) / size.y));
     const w = size.x * s;
     const h = size.y * s;
@@ -211,7 +211,7 @@ pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, sp
         const path = spec.image_path.?;
         const image: *mc.fz_image = (try self.call(.fz_new_image_from_file, .{path})).?;
         defer mc.fz_drop_image(self.fz, image);
-        const size = mc.tpz_image_size(image);
+        const size = mupdf.imageSize(image);
         const r = try self.call(.pdf_annot_rect, .{annot});
         if (size.x > 0 and size.y > 0)
             try self.call(.pdf_set_annot_rect, .{ annot, makeRect(r.x0, r.y0, r.x1, r.y0 + (r.x1 - r.x0) * size.y / size.x) });

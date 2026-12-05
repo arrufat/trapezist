@@ -28,22 +28,53 @@ pub const RenderedPixmap = struct {
         std.c.free(self.samples);
     }
 
-    /// `dl` drawn through `ctm` onto the device pixels of `bbox` (TPZ_RENDER_* `flags`)
-    fn draw(ctx: *mc.TpzContext, dl: *mc.fz_display_list, ctm: mupdf.Matrix, bbox: mupdf.IRect, flags: c_int, recolor_dark: bool) ?RenderedPixmap {
+    /// How `draw` lays out its pixels
+    const Layout = struct {
+        /// BGRA, Cairo's byte order on little-endian; else RGBA
+        bgr: bool = false,
+        /// Premultiplied over transparency; else over white
+        transparent: bool = false,
+        /// An opaque render then has its luminance inverted and is tinted as dark mode
+        /// reads
+        dark: bool = false,
+    };
+
+    /// `dl` drawn through `ctm` onto the device pixels of `bbox`, 4 bytes each.
+    /// Thread-safe with a context of the thread's own.
+    fn draw(ctx: *mc.TpzContext, dl: *mc.fz_display_list, ctm: mupdf.Matrix, bbox: mupdf.IRect, layout: Layout) ?RenderedPixmap {
         const w = bbox.x1 - bbox.x0;
         const h = bbox.y1 - bbox.y0;
         const stride = w * 4;
         const len = @as(usize, @intCast(stride)) * @as(usize, @intCast(h));
         const samples: [*]u8 = @ptrCast(std.c.malloc(len) orelse return null);
-        if (mc.tpz_render(ctx, dl, &ctm, bbox, flags, if (recolor_dark) &dark_tint else null, samples) != 0) {
+        render(mupdf.context(ctx), dl, ctm, bbox, layout, samples) catch {
             std.c.free(samples);
             return null;
-        }
+        };
         return .{ .samples = samples, .len = len, .width = w, .height = h, .stride = stride };
     }
-};
 
-const dark_tint: mc.TpzTint = .{ .black = dark.tint.black, .white = dark.tint.white };
+    fn render(fz: *mc.fz_context, dl: *mc.fz_display_list, ctm: mupdf.Matrix, area: mupdf.IRect, layout: Layout, samples: [*]u8) mupdf.Error!void {
+        const cs = if (layout.bgr) mc.fz_device_bgr(fz) else mc.fz_device_rgb(fz);
+        const pix = try mupdf.call(fz, .fz_new_pixmap_with_bbox_and_data, .{ cs, area, null, @as(c_int, 1), samples });
+        defer mc.fz_drop_pixmap(fz, pix);
+        if (layout.transparent) {
+            try mupdf.call(fz, .fz_clear_pixmap, .{pix});
+        } else {
+            try mupdf.call(fz, .fz_clear_pixmap_with_value, .{ pix, @as(c_int, 255) });
+        }
+        {
+            const dev = try mupdf.call(fz, .fz_new_draw_device, .{ mc.fz_identity, pix });
+            defer mc.fz_drop_device(fz, dev);
+            try mupdf.call(fz, .fz_run_display_list, .{ dl, dev, ctm, mc.fz_rect_from_irect(area), null });
+            try mupdf.call(fz, .fz_close_device, .{dev});
+        }
+        if (layout.dark) {
+            try mupdf.call(fz, .fz_invert_pixmap_luminance, .{pix});
+            try mupdf.call(fz, .fz_tint_pixmap, .{ pix, @as(c_int, dark.tint.black), @as(c_int, dark.tint.white) });
+        }
+    }
+};
 
 /// The transform drawing a page at `scale`, turned `rotation_deg` clockwise
 fn pageTransform(scale: f32, rotation_deg: i32) mupdf.Matrix {
@@ -207,23 +238,6 @@ fn copyZ(buf: []u8, s: []const u8) void {
     const n = @min(s.len, buf.len - 1);
     @memcpy(buf[0..n], s[0..n]);
     buf[n] = 0;
-}
-
-/// Collects what a shim listing call emits into `list`, each C item turned into a T by
-/// `convert` (null leaves it out). Strings in an item die with the call, so are copied.
-fn Gather(comptime C: type, comptime T: type, comptime convert: fn (Allocator, *const C) Allocator.Error!?T) type {
-    return struct {
-        allocator: Allocator,
-        list: *std.ArrayList(T),
-
-        fn emit(user: ?*anyopaque, item: ?*const anyopaque) callconv(.c) c_int {
-            const self: *@This() = @ptrCast(@alignCast(user));
-            self.list.ensureUnusedCapacity(self.allocator, 1) catch return 1;
-            const converted = convert(self.allocator, @ptrCast(@alignCast(item))) catch return 1;
-            if (converted) |t| self.list.appendAssumeCapacity(t);
-            return 0;
-        }
-    };
 }
 
 /// The name of a standard paper size `w` × `h` points, either way round
@@ -1007,18 +1021,23 @@ pub fn getPageLinks(self: *Document, page_index: usize) []const PageLink {
 
 /// Whether `needle_z` can be searched for with `options` (a regexp may not compile)
 pub fn searchNeedleValid(self: *Document, needle_z: [:0]const u8, options: SearchOptions) bool {
-    return mc.tpz_search_needle_valid(self.root_ctx, needle_z.ptr, options.flags()) != 0;
+    const fz = mupdf.context(self.root_ctx);
+    const search = mupdf.call(fz, .fz_new_search, .{ needle_z.ptr, @as(mc.fz_search_options, @intCast(options.flags())) }) catch return false;
+    mc.fz_drop_search(fz, search);
+    return true;
 }
 
-fn searchMatch(allocator: Allocator, hit: *const mc.TpzSearchHit) Allocator.Error!?SearchMatch {
-    const rects: []const SelectionRect = @ptrCast(hit.rects[0..@intCast(hit.rect_count)]);
-    const more = try allocator.dupe(SelectionRect, rects[1..]);
+/// The match `m`, on page `page_index`: a rectangle per line it runs over
+fn searchMatch(allocator: Allocator, page_index: usize, m: *const mc.fz_search_match) Allocator.Error!SearchMatch {
+    const quads = m.quads[0..@intCast(m.num_quads)];
+    const more = try allocator.alloc(SelectionRect, quads.len - 1);
     errdefer allocator.free(more);
+    for (quads[1..], more) |q, *r| r.* = as(SelectionRect, mc.fz_rect_from_quad(q.quad));
     // The context is optional: a match keeps its place without one
-    const context: ?mupdf.MatchContext = mupdf.matchContext(allocator, @ptrCast(@alignCast(hit.begin_line)), @ptrCast(@alignCast(hit.begin_ch)), @ptrCast(@alignCast(hit.end_line)), @ptrCast(@alignCast(hit.end_ch))) catch null;
+    const context: ?mupdf.MatchContext = mupdf.matchContext(allocator, m.begin.line, m.begin.ch, m.end.line, m.end.ch) catch null;
     return .{
-        .page_index = undefined,
-        .rect = rects[0],
+        .page_index = page_index,
+        .rect = as(SelectionRect, mc.fz_rect_from_quad(quads[0].quad)),
         .more = more,
         .context = if (context) |cx| cx.text else null,
         .match_start = if (context) |cx| cx.start else 0,
@@ -1053,11 +1072,23 @@ fn searchStext(
     options: SearchOptions,
     out: *std.ArrayList(SearchMatch),
 ) !void {
-    const first = out.items.len;
-    var gather: Gather(mc.TpzSearchHit, SearchMatch, searchMatch) = .{ .allocator = allocator, .list = out };
-    const rc = mc.tpz_stext_search(self.root_ctx, stext, needle_z.ptr, options.flags(), @TypeOf(gather).emit, &gather);
-    for (out.items[first..]) |*m| m.page_index = page_index;
-    if (rc != 0) return error.SearchFailed;
+    const fz = mupdf.context(self.root_ctx);
+    const search = mupdf.call(fz, .fz_new_search, .{ needle_z.ptr, @as(mc.fz_search_options, @intCast(options.flags())) }) catch return error.SearchFailed;
+    defer mc.fz_drop_search(fz, search);
+    // The search drops the reference it is fed
+    mupdf.call(fz, .fz_feed_search, .{ search, mc.fz_keep_stext_page(fz, stext), @as(c_int, 0) }) catch return error.SearchFailed;
+    while (true) {
+        const res = mupdf.call(fz, .fz_search_forwards, .{search}) catch return error.SearchFailed;
+        if (res.reason == mc.FZ_SEARCH_MORE_INPUT) {
+            mupdf.call(fz, .fz_feed_search, .{ search, null, res.u.seq_needed }) catch return error.SearchFailed;
+            continue;
+        }
+        if (res.reason != mc.FZ_SEARCH_MATCH) break;
+        const m: *const mc.fz_search_match = res.u.match orelse continue;
+        if (m.num_quads <= 0) continue;
+        try out.ensureUnusedCapacity(allocator, 1);
+        out.appendAssumeCapacity(try searchMatch(allocator, page_index, m));
+    }
 }
 
 /// Whether an image of `page_index` holds (x_pt, y_pt)
@@ -1073,7 +1104,7 @@ pub fn extractImage(self: *Document, allocator: Allocator, page_index: usize, x_
     const stext = self.stextFor(page_index) orelse return error.NoImage;
     const image = mupdf.imageAt(stext, .{ .x = x_pt, .y = y_pt }) orelse return error.NoImage;
     if (mupdf.embeddedJpeg(self.root_ctx, image)) |jpeg| return .{ .bytes = try allocator.dupe(u8, jpeg), .format = .jpeg };
-    const png = mc.tpz_image_png(self.root_ctx, image) orelse return error.NoImage;
+    const png = (mupdf.call(mupdf.context(self.root_ctx), .fz_new_buffer_from_image_as_png, .{ image, mc.fz_default_color_params }) catch null) orelse return error.NoImage;
     return .{ .bytes = try mupdf.takeBuffer(self.root_ctx, allocator, png), .format = .png };
 }
 
@@ -1180,10 +1211,11 @@ pub fn copySelection(
     shape: SelectionShape,
 ) !?[:0]u8 {
     const stext = self.stextFor(page_index) orelse return null;
+    const fz = mupdf.context(self.root_ctx);
     const text = switch (shape) {
-        .flow => mc.tpz_stext_copy(self.root_ctx, stext, .{ .x = ax, .y = ay }, .{ .x = bx, .y = by }),
-        .block => mc.tpz_stext_copy_area(self.root_ctx, stext, as(mupdf.Rect, SelectionRect.spanning(.{ .x = ax, .y = ay }, .{ .x = bx, .y = by }))),
-    } orelse return error.OutOfMemory;
+        .flow => mupdf.call(fz, .fz_copy_selection, .{ stext, mupdf.Point{ .x = ax, .y = ay }, mupdf.Point{ .x = bx, .y = by }, @as(c_int, 0) }),
+        .block => mupdf.call(fz, .fz_copy_rectangle, .{ stext, as(mupdf.Rect, SelectionRect.spanning(.{ .x = ax, .y = ay }, .{ .x = bx, .y = by })), @as(c_int, 0) }),
+    } catch return error.OutOfMemory;
     return mupdf.takeString(self.root_ctx, allocator, text);
 }
 
@@ -1401,7 +1433,8 @@ fn newStext(self: *Document, page_index: usize, cache_dl: bool) ?*mc.fz_stext_pa
         break :blk kept orelse return self.read(self.root_ctx, Read.pageText, .{page_index}) catch null;
     };
     defer if (dl) |d| mupdf.dropDisplayList(self.root_ctx, d);
-    return mc.tpz_stext_new(self.root_ctx, dl orelse return null);
+    const opts: mc.fz_stext_options = .{ .flags = mc.FZ_STEXT_PRESERVE_IMAGES };
+    return mupdf.call(mupdf.context(self.root_ctx), .fz_new_stext_page_from_display_list, .{ dl orelse return null, &opts }) catch null;
 }
 
 /// Drop the cached text of `page_index`, or of every page
@@ -2248,7 +2281,7 @@ pub fn freeTextSize(self: *Document, text: []const u8, font_name: [:0]const u8) 
     // Lines end at "\n", "\r" or "\r\n", and the last needs none
     while (rest.len > 0) : (lines += 1) {
         const end = std.mem.findAny(u8, rest, "\r\n") orelse rest.len;
-        width = @max(width, mc.tpz_free_text_width(self.root_ctx, font_name.ptr, rest.ptr, end));
+        width = @max(width, mupdf.freeTextWidth(mupdf.context(self.root_ctx), font_name, rest[0..end]) catch 0);
         const crlf = std.mem.startsWith(u8, rest[end..], "\r\n");
         rest = rest[@min(rest.len, end + @as(usize, if (crlf) 2 else 1))..];
     }
@@ -2376,7 +2409,7 @@ pub fn renderAnnot(self: *Document, page_index: usize, obj_num: i32, scale: f32,
     const w = bbox.x1 - bbox.x0;
     const h = bbox.y1 - bbox.y0;
     if (w < 1 or h < 1 or w > 8192 or h > 8192) return null;
-    const pix = RenderedPixmap.draw(self.root_ctx, dl, ctm, bbox, mc.TPZ_RENDER_TRANSPARENT, false) orelse return null;
+    const pix = RenderedPixmap.draw(self.root_ctx, dl, ctm, bbox, .{ .transparent = true }) orelse return null;
     if (recolor_dark) dark.premultiplied(pix.samples, @intCast(pix.width), @intCast(pix.height), @intCast(pix.stride));
     return pix;
 }
@@ -2733,7 +2766,7 @@ pub fn renderPageForPrint(self: *Document, page_index: usize, scale: f32, rotati
     const dl = self.read(self.root_ctx, Read.displayList, .{page_index}) catch return null;
     defer mupdf.dropDisplayList(self.root_ctx, dl);
     const at = placePage(self.root_ctx, dl, scale, rotation_deg, null) orelse return null;
-    return .draw(self.root_ctx, dl, at.ctm, at.bbox, mc.TPZ_RENDER_BGR, false);
+    return .draw(self.root_ctx, dl, at.ctm, at.bbox, .{ .bgr = true });
 }
 
 /// Render a page (or, with `clip`, one physical-pixel tile of it) to an RGBA8888
@@ -2751,5 +2784,5 @@ pub fn renderPage(
     defer mupdf.dropDisplayList(worker_ctx, dl);
 
     const at = placePage(worker_ctx, dl, scale, rotation_deg, clip) orelse return null;
-    return .draw(worker_ctx, dl, at.ctm, at.bbox, 0, recolor_dark);
+    return .draw(worker_ctx, dl, at.ctm, at.bbox, .{ .dark = recolor_dark });
 }

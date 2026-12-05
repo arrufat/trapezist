@@ -117,39 +117,12 @@ void tpz_context_free(TpzContext *ctx) {
     free(ctx);
 }
 
-/* ---- Running MuPDF calls ---- */
-
-typedef void (*DocFn)(fz_context *fz, TpzDoc *doc, void *args);
-
-/* Run `fn` under the document's lock (none when `doc` is NULL), turning a MuPDF error
- * into -1, its message left for fz_caught_message; 0 on success */
-static int run(TpzContext *ctx, TpzDoc *doc, DocFn fn, void *args) {
-    int status = 0;
-    if (doc) pthread_mutex_lock(&doc->doc_mutex);
-    fz_try(ctx->fz) {
-        fn(ctx->fz, doc, args);
-    } fz_catch(ctx->fz) {
-        status = -1;
-    }
-    if (doc) pthread_mutex_unlock(&doc->doc_mutex);
-    return status;
-}
-
 pdf_document *tpz_doc_pdf(TpzContext *ctx, TpzDoc *doc) {
     return pdf_specifics(ctx->fz, doc->doc);
 }
 
 fz_document *tpz_doc_fz(TpzDoc *doc) {
     return doc->doc;
-}
-
-typedef struct Emitter {
-    TpzEmit fn;
-    void *user;
-} Emitter;
-
-static void emit(fz_context *fz, const Emitter *e, const void *item) {
-    if (e->fn(e->user, item)) fz_throw(fz, FZ_ERROR_SYSTEM, "out of memory");
 }
 
 /* ---- Document ---- */
@@ -208,137 +181,8 @@ void tpz_doc_close(TpzContext *ctx, TpzDoc *doc) {
     free(doc);
 }
 
-typedef struct RenderArgs {
-    fz_display_list *dl;
-    fz_matrix ctm;
-    fz_irect area;
-    int flags;
-    const TpzTint *dark;
-    unsigned char *samples;
-} RenderArgs;
-
-static void do_render(fz_context *fz, TpzDoc *doc, void *args) {
-    (void)doc;
-    const RenderArgs *a = args;
-    fz_colorspace *cs = a->flags & TPZ_RENDER_BGR ? fz_device_bgr(fz) : fz_device_rgb(fz);
-    fz_pixmap *pix = fz_new_pixmap_with_bbox_and_data(fz, cs, a->area, NULL, 1, a->samples);
-    fz_device *dev = NULL;
-    fz_var(dev);
-    fz_try(fz) {
-        if (a->flags & TPZ_RENDER_TRANSPARENT)
-            fz_clear_pixmap(fz, pix);
-        else
-            fz_clear_pixmap_with_value(fz, pix, 255);
-        dev = fz_new_draw_device(fz, fz_identity, pix);
-        fz_run_display_list(fz, a->dl, dev, a->ctm, fz_rect_from_irect(a->area), NULL);
-        fz_close_device(fz, dev);
-        if (a->dark) {
-            fz_invert_pixmap_luminance(fz, pix);
-            fz_tint_pixmap(fz, pix, a->dark->black, a->dark->white);
-        }
-    } fz_always(fz) {
-        fz_drop_device(fz, dev);
-        fz_drop_pixmap(fz, pix);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
-int tpz_render(TpzContext *ctx, fz_display_list *dl, const fz_matrix *ctm, fz_irect area, int flags, const TpzTint *dark, unsigned char *samples) {
-    RenderArgs a = { dl, *ctm, area, flags, dark, samples };
-    return run(ctx, NULL, do_render, &a);
-}
-
 /* ---- Structured text: search, selection, images ---- */
 
-
-typedef struct SearchArgs {
-    fz_stext_page *st;
-    const char *needle;
-    int options;
-    Emitter out;
-} SearchArgs;
-
-static void do_needle_valid(fz_context *fz, TpzDoc *doc, void *args) {
-    (void)doc;
-    const SearchArgs *a = args;
-    fz_drop_search(fz, fz_new_search(fz, a->needle, (fz_search_options)a->options));
-}
-
-int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options) {
-    SearchArgs a = { NULL, needle, options, { NULL, NULL } };
-    return run(ctx, NULL, do_needle_valid, &a) == 0;
-}
-
-static void do_search(fz_context *fz, TpzDoc *doc, void *args) {
-    (void)doc;
-    const SearchArgs *a = args;
-    fz_search *search = fz_new_search(fz, a->needle, (fz_search_options)a->options);
-    fz_rect *rects = NULL;
-    int rect_max = 0;
-    fz_var(rects);
-    fz_var(rect_max);
-    fz_try(fz) {
-        fz_feed_search(fz, search, fz_keep_stext_page(fz, a->st), 0);
-        for (;;) {
-            fz_search_result res = fz_search_forwards(fz, search);
-            if (res.reason == FZ_SEARCH_MORE_INPUT) {
-                fz_feed_search(fz, search, NULL, res.u.seq_needed);
-                continue;
-            }
-            if (res.reason != FZ_SEARCH_MATCH) break;
-            const fz_search_match *m = res.u.match;
-            if (m->num_quads == 0) continue;
-            if (m->num_quads > rect_max) {
-                rects = fz_realloc_array(fz, rects, m->num_quads, fz_rect);
-                rect_max = m->num_quads;
-            }
-            for (int i = 0; i < m->num_quads; i++) rects[i] = fz_rect_from_quad(m->quads[i].quad);
-            TpzSearchHit hit = { rects, m->num_quads, m->begin.line, m->begin.ch, m->end.line, m->end.ch };
-            emit(fz, &a->out, &hit);
-        }
-    } fz_always(fz) {
-        fz_free(fz, rects);
-        fz_drop_search(fz, search);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
-int tpz_stext_search(TpzContext *ctx, fz_stext_page *st, const char *needle, int options, TpzEmit emit_rect, void *user) {
-    if (!needle[0]) return -1;
-    SearchArgs a = { st, needle, options, { emit_rect, user } };
-    return run(ctx, NULL, do_search, &a);
-}
-
-fz_stext_page *tpz_stext_new(TpzContext *ctx, fz_display_list *dl) {
-    fz_stext_options opts = { .flags = FZ_STEXT_PRESERVE_IMAGES };
-    fz_stext_page *stext = NULL;
-    fz_try(ctx->fz) stext = fz_new_stext_page_from_display_list(ctx->fz, dl, &opts);
-    fz_catch(ctx->fz) stext = NULL;
-    return stext;
-}
-
-fz_buffer *tpz_image_png(TpzContext *ctx, fz_image *image) {
-    fz_buffer *png = NULL;
-    fz_try(ctx->fz) png = fz_new_buffer_from_image_as_png(ctx->fz, image, fz_default_color_params);
-    fz_catch(ctx->fz) png = NULL;
-    return png;
-}
-
-char *tpz_stext_copy(TpzContext *ctx, fz_stext_page *st, fz_point a, fz_point b) {
-    char *text = NULL;
-    fz_try(ctx->fz) text = fz_copy_selection(ctx->fz, st, a, b, 0);
-    fz_catch(ctx->fz) text = NULL;
-    return text;
-}
-
-char *tpz_stext_copy_area(TpzContext *ctx, fz_stext_page *st, fz_rect area) {
-    char *text = NULL;
-    fz_try(ctx->fz) text = fz_copy_rectangle(ctx->fz, st, area, 0);
-    fz_catch(ctx->fz) text = NULL;
-    return text;
-}
 
 
 /* ---- Undo steps ---- */
@@ -351,52 +195,8 @@ void tpz_doc_unlock(TpzDoc *doc) {
     pthread_mutex_unlock(&doc->doc_mutex);
 }
 
-/* The image's own size, in points at its resolution */
-fz_point tpz_image_size(fz_image *image) {
-    int xres = 96, yres = 96;
-    fz_image_resolution(image, &xres, &yres);
-    return fz_make_point(image->w * 72.0f / (xres > 0 ? xres : 96), image->h * 72.0f / (yres > 0 ? yres : 96));
-}
-
 
 /* ---- Text measurement ---- */
-
-typedef struct WidthArgs {
-    const char *font_name;
-    const char *text;
-    size_t len;
-    float width;
-} WidthArgs;
-
-static void do_free_text_width(fz_context *fz, TpzDoc *doc, void *args) {
-    WidthArgs *a = args;
-    /* As pdf-appearance.c names them for FreeText; any other name is drawn in Helvetica */
-    static const char *const fonts[][2] = {
-        { "Cour", "Courier" }, { "TiRo", "Times-Roman" }, { "Symb", "Symbol" }, { "ZaDb", "ZapfDingbats" },
-    };
-    const char *name = "Helvetica";
-    for (size_t i = 0; i < nelem(fonts); i++)
-        if (strcmp(a->font_name, fonts[i][0]) == 0) name = fonts[i][1];
-    fz_font *font = fz_new_base14_font(fz, name);
-    fz_try(fz) {
-        for (size_t i = 0; i < a->len;) {
-            int u;
-            i += fz_chartorunen(&u, a->text + i, a->len - i);
-            int gid = fz_encode_character(fz, font, u);
-            /* What the font lacks, CJK above all, MuPDF sets in other fonts an em wide */
-            a->width += gid ? fz_advance_glyph(fz, font, gid, 0) : 1;
-        }
-    } fz_always(fz) {
-        fz_drop_font(fz, font);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
-float tpz_free_text_width(TpzContext *ctx, const char *font_name, const char *text, size_t len) {
-    WidthArgs a = { font_name, text, len, 0 };
-    return run(ctx, NULL, do_free_text_width, &a) == 0 ? a.width : 0;
-}
 
 /* ---- MuPDF calls that may throw, made from Zig ---- */
 

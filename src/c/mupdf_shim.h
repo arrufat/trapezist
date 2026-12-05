@@ -25,10 +25,6 @@ typedef struct TpzContext {
     struct TpzLocks *locks;
 } TpzContext;
 
-/* Receives each item a listing call finds. The item, and any string it points to, live
- * only for the call; nonzero stops the listing, which then fails. */
-typedef int (*TpzEmit)(void *user, const void *item);
-
 /* A call that fails leaves why for fz_caught_message on its context */
 
 /* Root & worker context lifecycle */
@@ -58,47 +54,6 @@ TpzDoc *tpz_doc_open(
 );
 void tpz_doc_close(TpzContext *ctx, TpzDoc *doc);
 
-/* tpz_render flags */
-enum {
-    TPZ_RENDER_BGR = 1,         /* BGRA, Cairo's byte order on little-endian; else RGBA */
-    TPZ_RENDER_TRANSPARENT = 2, /* Premultiplied over transparency; else over white */
-};
-
-/* Colours, as 0xRRGGBB, that fz_tint_pixmap maps black and white to */
-typedef struct TpzTint {
-    int black, white;
-} TpzTint;
-
-/* Draw `dl` through `ctm` into `samples`, the pixels of `area`, 4 bytes each and rows
- * 4 bytes per pixel of its width apart. With `dark`, an opaque render then has its luminance
- * inverted and is tinted by it. Thread-safe with a context of the thread's own. */
-int tpz_render(TpzContext *ctx, fz_display_list *dl, const fz_matrix *ctm, fz_irect area, int flags, const TpzTint *dark, unsigned char *samples);
-
-
-
-/* A match: a rectangle per line it spans, and its first and last characters
- * (fz_stext_line, fz_stext_char), which live as long as the structured text */
-typedef struct TpzSearchHit {
-    const fz_rect *rects;
-    int rect_count;
-    const void *begin_line, *begin_ch, *end_line, *end_ch;
-} TpzSearchHit;
-/* Emits a TpzSearchHit for each match of `needle` under `options` (fz_search_options);
- * 0 on success */
-int tpz_stext_search(TpzContext *ctx, fz_stext_page *st, const char *needle, int options, TpzEmit emit, void *user);
-/* 1 if `needle` compiles under `options` (a regexp may not), else 0 */
-int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options);
-
-/* Structured text, recorded from a display list; it needs no document lock */
-fz_stext_page *tpz_stext_new(TpzContext *ctx, fz_display_list *dl);
-/* The UTF-8 text read from a to b, or of each line's characters in `area`; the caller
- * fz_frees it. NULL on error. */
-char *tpz_stext_copy(TpzContext *ctx, fz_stext_page *st, fz_point a, fz_point b);
-char *tpz_stext_copy_area(TpzContext *ctx, fz_stext_page *st, fz_rect area);
-/* `image` as a PNG at its full resolution; NULL on error */
-fz_buffer *tpz_image_png(TpzContext *ctx, fz_image *image);
-
-
 /* ---- The document, for the MuPDF calls below, made with it locked ---- */
 
 void tpz_doc_lock(TpzDoc *doc);
@@ -106,12 +61,6 @@ void tpz_doc_unlock(TpzDoc *doc);
 /* The document's PDF, or NULL if it is not one */
 pdf_document *tpz_doc_pdf(TpzContext *ctx, TpzDoc *doc);
 fz_document *tpz_doc_fz(TpzDoc *doc);
-
-/* ---- Text measurement ---- */
-
-/* The width, in ems, of `len` bytes of UTF-8 `text` on one line, as MuPDF lays it out in
- * a FreeText's appearance in the standard font it names `font_name` ("Helv", "TiRo"…) */
-float tpz_free_text_width(TpzContext *ctx, const char *font_name, const char *text, size_t len);
 
 /* ---- MuPDF calls that may throw, made from Zig ----
  * tpz_<call>(fz, args..., [&result]) makes MuPDF's <call>(fz, args...) under fz_try:
@@ -210,6 +159,19 @@ float tpz_free_text_width(TpzContext *ctx, const char *font_name, const char *te
     GET(int, pdf_is_name, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     GET(int, pdf_is_stream, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     GET(pdf_obj *, pdf_dict_gets, (fz_context *fz, pdf_obj *obj, const char *key), (fz, obj, key)) \
+    DO(fz_clear_pixmap, (fz_context *fz, fz_pixmap *pix), (fz, pix)) \
+    DO(fz_invert_pixmap_luminance, (fz_context *fz, fz_pixmap *pix), (fz, pix)) \
+    DO(fz_tint_pixmap, (fz_context *fz, fz_pixmap *pix, int black, int white), (fz, pix, black, white)) \
+    DO(fz_feed_search, (fz_context *fz, fz_search *search, fz_stext_page *page, int seq), (fz, search, page, seq)) \
+    GET(fz_pixmap *, fz_new_pixmap_with_bbox_and_data, (fz_context *fz, fz_colorspace *cs, fz_irect rect, fz_separations *seps, int alpha, unsigned char *samples), (fz, cs, rect, seps, alpha, samples)) \
+    GET(fz_search *, fz_new_search, (fz_context *fz, const char *needle, fz_search_options options), (fz, needle, options)) \
+    GET(fz_search_result, fz_search_forwards, (fz_context *fz, fz_search *search), (fz, search)) \
+    GET(fz_stext_page *, fz_new_stext_page_from_display_list, (fz_context *fz, fz_display_list *list, const fz_stext_options *options), (fz, list, options)) \
+    GET(char *, fz_copy_selection, (fz_context *fz, fz_stext_page *page, fz_point a, fz_point b, int crlf), (fz, page, a, b, crlf)) \
+    GET(fz_buffer *, fz_new_buffer_from_image_as_png, (fz_context *fz, fz_image *image, fz_color_params params), (fz, image, params)) \
+    GET(fz_font *, fz_new_base14_font, (fz_context *fz, const char *name), (fz, name)) \
+    GET(int, fz_encode_character, (fz_context *fz, fz_font *font, int unicode), (fz, font, unicode)) \
+    GET(float, fz_advance_glyph, (fz_context *fz, fz_font *font, int glyph, int wmode), (fz, font, glyph, wmode)) \
     GET(pdf_obj *, pdf_resolve_indirect, (fz_context *fz, pdf_obj *ref), (fz, ref)) \
     GET(int, pdf_array_len, (fz_context *fz, pdf_obj *array), (fz, array)) \
     GET(pdf_obj *, pdf_array_get, (fz_context *fz, pdf_obj *array, int i), (fz, array, i)) \
@@ -302,8 +264,6 @@ TPZ_CALLS(TPZ_DECLARE_DO, TPZ_DECLARE_GET)
 
 /* Fail with `msg`, which fz_caught_message then gives, as for an error MuPDF threw; -1 */
 int tpz_fail(fz_context *fz, const char *msg);
-/* The size of `image`, in points at its resolution */
-fz_point tpz_image_size(fz_image *image);
 
 #ifdef __cplusplus
 }
