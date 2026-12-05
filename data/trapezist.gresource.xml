@@ -14,6 +14,12 @@
     <file alias="shape-ellipse-symbolic.svg">icons/scalable/actions/shape-ellipse-symbolic.svg</file>
     <file alias="shape-polygon-symbolic.svg">icons/scalable/actions/shape-polygon-symbolic.svg</file>
   </gresource>
+  <!-- The app icon, for the empty window, the About dialog, and the window icon where
+       the hicolor theme doesn't have it: Windows, or an uninstalled build -->
+  <gresource prefix="/io/arrufat/trapezist/icons/scalable/apps">
+    <file alias="io.arrufat.trapezist.svg">icons/hicolor/scalable/apps/io.arrufat.trapezist.svg</file>
+    <file alias="io.arrufat.trapezist-symbolic.svg">icons/hicolor/symbolic/apps/io.arrufat.trapezist-symbolic.svg</file>
+  </gresource>
   <!-- Cursors the Adwaita cursor theme lacks, at 1x, 2x and 3x -->
   <gresource prefix="/io/arrufat/trapezist/cursors">
     <file alias="rotate-24.png">cursors/rotate-24.png</file>

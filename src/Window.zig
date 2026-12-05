@@ -253,7 +253,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const empty_page: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
     c.adw_status_page_set_title(empty_page, "Open a Document");
     c.adw_status_page_set_description(empty_page, "Drop a PDF, EPUB, XPS or comic book file here, press Ctrl+O, or pass a file path on the command line.");
-    c.adw_status_page_set_icon_name(empty_page, "application-pdf-symbolic");
+    c.adw_status_page_set_icon_name(empty_page, "io.arrufat.trapezist-symbolic");
     const empty_open_btn: *c.GtkWidget = c.gtk_button_new_with_label("Open Document…");
     c.gtk_widget_add_css_class(empty_open_btn, "pill");
     c.gtk_widget_add_css_class(empty_open_btn, "suggested-action");
