@@ -91,8 +91,26 @@ jobs:
           cp LICENSE "$dist/"
           du -sh "$dist"
 
-      - uses: actions/upload-artifact@v4
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          & $iscc /Qp "/DBundleDir=$PWD\trapezist-windows-x86_64" "/O$PWD" data\windows\trapezist.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item trapezist-setup-x86_64.exe | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v7
         with:
           name: trapezist-windows-x86_64
           # The folder, which the artifact zips once
           path: trapezist-windows-x86_64
+
+      - uses: actions/upload-artifact@v7
+        with:
+          # One file, as it is, named for itself
+          path: trapezist-setup-x86_64.exe
+          archive: false
