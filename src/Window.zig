@@ -1469,7 +1469,14 @@ fn onPageInfoIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
         if (doc.isPdf()) _ = doc.getPageAnnots(p);
         if (self.show_links) _ = doc.getPageLinks(p);
     }
+    // The pointer's page whatever it shows, for what the pointer is over
+    if (self.hitTestViewport(self.pointer_x, self.pointer_y)) |at| {
+        _ = doc.getPageAnnots(at.page_index);
+        _ = doc.getPageLinks(at.page_index);
+    }
     Canvas.queueDraw(self.canvas);
+    self.readHoveredText();
+    self.refreshHover();
     return c.G_SOURCE_REMOVE;
 }
 
@@ -1552,6 +1559,7 @@ fn onRenderCompletedIdle(userdata: ?*anyopaque) callconv(.c) void {
     const visible = self.layout.visibleRange(self.scrollPos().y, self.layout.viewport_height, 0);
     var redraw = false;
     var thumbs_rendered = false;
+    var view_rendered = false;
     for (self.completed_scratch.items) |item| {
         const tex = draw.textureFromRgba(
             item.pixmap.samples,
@@ -1573,12 +1581,14 @@ fn onRenderCompletedIdle(userdata: ?*anyopaque) callconv(.c) void {
                 if (page >= visible.start and page < visible.end) redraw = true;
                 self.cache.put(k.cache_key, t, item.pixmap.len) catch draw.unref(t);
                 self.annotator.pageRendered(page);
+                view_rendered = true;
             },
         } else {
             item.pixmap.deinit();
         }
     }
     if (redraw) Canvas.queueDraw(self.canvas);
+    if (view_rendered) self.readHoveredText();
     if (thumbs_rendered) {
         self.sidebar.thumbnailsRendered();
         self.page_grid.thumbnailsRendered();
@@ -1884,15 +1894,29 @@ fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*a
 
     // Mid-drag, the cursor stays what it was when the drag began
     if (self.annotator.pointerMoved(x, y) == .dragging) return;
-    const hover = if (self.hitTestViewport(x, y)) |at| self.hoverAt(at) else .none;
+    self.refreshHover();
+}
+
+/// Set the cursor for what the pointer is over
+fn refreshHover(self: *Window) void {
+    const hover = if (self.hitTestViewport(self.pointer_x, self.pointer_y)) |at| self.hoverAt(at) else .none;
     if (hover != self.hover) {
         self.hover = hover;
         self.updateCanvasCursor();
     }
 }
 
-/// What the pointer at page point `at` would act on, with the current tool
+/// What the pointer at page point `at` would act on, with the current tool. Only what is
+/// read of the page already is looked at, as MuPDF may be busy rendering: the rest is
+/// read when idle, and the pointer looked at again.
 fn hoverAt(self: *Window, at: Layout.HitResult) Hover {
+    const doc = self.doc orelse return .none;
+    if (doc.cachedPageAnnots(at.page_index) == null or doc.cachedPageLinks(at.page_index) == null) {
+        self.listPageInfoLater();
+        return self.hover;
+    }
+    // Text is read once the page is drawn
+    const content = doc.cachedContentAt(at.page_index, at.x_pt, at.y_pt) orelse .none;
     const annot = self.annotator.annotAt(at, false);
     const free_text = if (annot) |a| a.annot.annot_type == .free_text else false;
     // What a tool just made moves, as with Select
@@ -1900,13 +1924,26 @@ fn hoverAt(self: *Window, at: Layout.HitResult) Hover {
     return switch (self.annotator.tool) {
         .select => if (annot) |hit|
             (if (hit.annot.annot_type.can(.move)) .movable else .clickable)
-        else if (self.linkAt(at) != null) .clickable else if (self.textAt(at)) .text else if (self.imageAt(at)) .image else .none,
+        else if (self.linkAt(at) != null) .clickable else switch (content) {
+            .text => .text,
+            .image => .image,
+            .none => .none,
+        },
         .freetext => if (free_text) .clickable else .none,
         // Text added earlier, and the document's own lines
-        .edit_text => if (free_text or self.textAt(at)) .text else .none,
-        .redact => if (self.textAt(at)) .text else .none,
+        .edit_text => if (free_text or content == .text) .text else .none,
+        .redact => if (content == .text) .text else .none,
         else => if (moves) .movable else .none,
     };
+}
+
+/// Read the text of the page under the pointer, if it is drawn, and look at what the
+/// pointer is over again
+fn readHoveredText(self: *Window) void {
+    const doc = self.doc orelse return;
+    const at = self.hitTestViewport(self.pointer_x, self.pointer_y) orelse return;
+    if (doc.cachedContentAt(at.page_index, at.x_pt, at.y_pt) != null) return;
+    if (doc.readTextIfDrawn(at.page_index)) self.refreshHover();
 }
 
 fn onCanvasClick(gesture: *c.GtkGestureClick, n_press: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {

@@ -1134,6 +1134,24 @@ pub fn textAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) bool {
     return mupdf.lineAt(stext, .{ .x = x_pt, .y = y_pt }) != null;
 }
 
+/// What lies at (x_pt, y_pt) on `page_index`, if its text is read already, so the answer
+/// waits on no render: null if not
+pub fn cachedContentAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) ?enum { text, image, none } {
+    const stext = self.cachedStext(page_index) orelse return null;
+    const p: mupdf.Point = .{ .x = x_pt, .y = y_pt };
+    return if (mupdf.lineAt(stext, p) != null) .text else if (mupdf.imageAt(stext, p) != null) .image else .none;
+}
+
+/// Read the text of `page_index` for `cachedContentAt`, if its display list is built, so
+/// none is built here; whether it is read
+pub fn readTextIfDrawn(self: *Document, page_index: usize) bool {
+    if (self.cachedStext(page_index) != null) return true;
+    self.dl_mutex.lockUncancelable(self.io);
+    const drawn = self.findCachedDisplayList(page_index) != null;
+    self.dl_mutex.unlock(self.io);
+    return drawn and self.stextFor(page_index) != null;
+}
+
 pub const SnapMode = mupdf.SelectMode;
 
 /// Widen the selection from `a` to `b` on `page_index`, in place, to whole words or lines
