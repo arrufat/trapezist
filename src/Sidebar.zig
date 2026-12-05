@@ -40,28 +40,26 @@ const THUMB_HIGHLIGHT_PAD: f32 = 8.0;
 /// rather than following the page read
 const THUMB_FOLLOW_PAUSE_US: i64 = 3 * std.time.us_per_s;
 
-const JumpCallback = *const fn (userdata: ?*anyopaque, page_index: usize, y_pt: f32) void;
-/// An annotation's row was clicked: show annotation `obj_num` of page `page_index`,
-/// whose top is at `y_pt`, and select it
-const AnnotSelectCallback = *const fn (userdata: ?*anyopaque, page_index: usize, y_pt: f32, obj_num: i32) void;
-/// A thumbnail was right-clicked, at (x, y) in `canvas`
-const PageContextCallback = *const fn (userdata: ?*anyopaque, page_index: usize, canvas: *c.GtkWidget, x: f64, y: f64) void;
-/// A bookmark's row was right-clicked, at (x, y) in `list`, whose menu goes on `anchor`
-const OutlineContextCallback = *const fn (userdata: ?*anyopaque, index: usize, list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64, y: f64) void;
 /// A key asked to change the bookmark selected
 pub const OutlineKey = enum { rename, delete };
-const OutlineKeyCallback = *const fn (userdata: ?*anyopaque, index: usize, key: OutlineKey) void;
-const AnnotContextCallback = *const fn (
-    userdata: ?*anyopaque,
-    page_index: usize,
-    y_pt: f32,
-    obj_num: i32,
-    annot_type: Document.AnnotType,
-    list_widget: *c.GtkWidget,
-    anchor_parent: *c.GtkWidget,
-    x: f64,
-    y: f64,
-) void;
+
+/// What a click or key in the sidebar asks of the window. A menu goes on the sidebar's
+/// root, at (x, y) in `widget`.
+pub const Event = union(enum) {
+    /// Show `page` from `y_pt` down
+    jump: struct { page: usize, y_pt: f32 },
+    /// Show annotation `obj_num` of `page`, whose top is at `y_pt`, and select it
+    select_annot: struct { page: usize, y_pt: f32, obj_num: i32 },
+    annot_menu: struct { page: usize, y_pt: f32, obj_num: i32, annot_type: Document.AnnotType, widget: *c.GtkWidget, x: f64, y: f64 },
+    /// A thumbnail was right-clicked
+    page_menu: struct { page: usize, widget: *c.GtkWidget, x: f64, y: f64 },
+    bookmark_menu: struct { index: usize, widget: *c.GtkWidget, x: f64, y: f64 },
+    bookmark_key: struct { index: usize, key: OutlineKey },
+    /// Search result `index` was chosen
+    search_result: usize,
+    /// A search option changed: search again
+    search_options,
+};
 
 allocator: Allocator,
 root: *c.GtkWidget,
@@ -83,9 +81,6 @@ results_model: *c.GtkStringList,
 results_selection: *c.GtkSingleSelection,
 results_view: *c.GtkListView,
 search: ?*const Search = null,
-on_search_result: ?*const fn (userdata: ?*anyopaque, index: usize) void = null,
-/// Called when a search option changes, to search again
-on_search_options: ?*const fn (userdata: ?*anyopaque) void = null,
 /// Set while the selection is changed from here, so it isn't taken for a click
 selecting_result: bool = false,
 stack: *c.GtkStack,
@@ -98,13 +93,8 @@ layers: Layers,
 thumb_canvas: *c.GtkWidget,
 thumb_labels: PageLabels,
 
-on_jump: JumpCallback,
-on_annot_select: AnnotSelectCallback,
-on_annot_context: AnnotContextCallback,
-on_page_context: PageContextCallback,
-on_outline_context: ?OutlineContextCallback = null,
-on_outline_key: ?OutlineKeyCallback = null,
-jump_userdata: ?*anyopaque,
+on_event: *const fn (userdata: ?*anyopaque, event: Event) void,
+userdata: ?*anyopaque,
 /// Offered with no outline, for a PDF
 add_bookmark: *c.GtkWidget,
 
@@ -154,14 +144,15 @@ const AnnotTarget = struct {
     annot_type: Document.AnnotType,
 };
 
+fn emit(self: *Sidebar, event: Event) void {
+    self.on_event(self.userdata, event);
+}
+
 pub fn create(
     allocator: Allocator,
     thumbs: *ui.TextureCache,
-    on_jump: JumpCallback,
-    on_annot_select: AnnotSelectCallback,
-    on_annot_context: AnnotContextCallback,
-    on_page_context: PageContextCallback,
-    jump_userdata: ?*anyopaque,
+    on_event: *const fn (userdata: ?*anyopaque, event: Event) void,
+    userdata: ?*anyopaque,
 ) !*Sidebar {
     const self = try allocator.create(Sidebar);
     errdefer allocator.destroy(self);
@@ -314,11 +305,8 @@ pub fn create(
         .layers = layers,
         .thumb_canvas = thumb_canvas,
         .thumb_labels = .init(allocator, thumb_canvas),
-        .on_jump = on_jump,
-        .on_annot_select = on_annot_select,
-        .on_annot_context = on_annot_context,
-        .on_page_context = on_page_context,
-        .jump_userdata = jump_userdata,
+        .on_event = on_event,
+        .userdata = userdata,
         .add_bookmark = add_bookmark,
         .thumb_layout = Layout.init(allocator),
         .thumbs = thumbs,
@@ -1065,7 +1053,7 @@ fn searchOption(self: *const Sidebar, name: [*:0]const u8) bool {
 
 fn onSearchOptionChanged(_: *c.GObject, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Sidebar = cast(*Sidebar, userdata orelse return);
-    if (self.on_search_options) |cb| cb(self.jump_userdata);
+    self.emit(.search_options);
 }
 
 pub fn setSearchStatus(self: *Sidebar, text: [*:0]const u8) void {
@@ -1107,7 +1095,7 @@ fn onResultSelected(sel: *c.GtkSingleSelection, _: ?*c.GParamSpec, userdata: ?*a
     if (self.selecting_result) return;
     const idx = c.gtk_single_selection_get_selected(sel);
     if (idx == c.GTK_INVALID_LIST_POSITION) return;
-    if (self.on_search_result) |cb| cb(self.jump_userdata, idx);
+    self.emit(.{ .search_result = idx });
 }
 
 fn onResultSetup(_: *c.GtkSignalListItemFactory, object: *c.GObject, _: ?*anyopaque) callconv(.c) void {
@@ -1192,19 +1180,18 @@ fn onOutlineRowActivated(_: *c.GtkListBox, row: *c.GtkListBoxRow, userdata: ?*an
     const idx = rowIndex(row, self.outline_targets.items.len) orelse return;
     const target = self.outline_targets.items[idx];
     if (target.page) |p| {
-        self.on_jump(self.jump_userdata, p, target.y_pt);
+        self.emit(.{ .jump = .{ .page = p, .y_pt = target.y_pt } });
     }
 }
 
 fn onOutlineRightClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Sidebar = cast(*Sidebar, userdata orelse return);
-    const on_context = self.on_outline_context orelse return;
     const doc = self.doc orelse return;
     if (!doc.isPdf()) return;
     const row = c.gtk_list_box_get_row_at_y(self.outline_list, @intFromFloat(y)) orelse return;
     const idx = rowIndex(row, self.outline_targets.items.len) orelse return;
     c.gtk_list_box_select_row(self.outline_list, row);
-    on_context(self.jump_userdata, idx, cast(*c.GtkWidget, self.outline_list), self.root, x, y);
+    self.emit(.{ .bookmark_menu = .{ .index = idx, .widget = cast(*c.GtkWidget, self.outline_list), .x = x, .y = y } });
 }
 
 fn onOutlineKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
@@ -1226,7 +1213,6 @@ fn onOutlineKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state:
         }
         return 1;
     }
-    const on_key = self.on_outline_key orelse return 0;
     const doc = self.doc orelse return 0;
     if (!doc.isPdf()) return 0;
     const key: OutlineKey = switch (keyval) {
@@ -1235,7 +1221,7 @@ fn onOutlineKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state:
         else => return 0,
     };
     const idx = self.selectedOutline() orelse return 0;
-    on_key(self.jump_userdata, idx, key);
+    self.emit(.{ .bookmark_key = .{ .index = idx, .key = key } });
     return 1;
 }
 
@@ -1243,7 +1229,7 @@ fn onAnnotRowActivated(_: *c.GtkListBox, row: *c.GtkListBoxRow, userdata: ?*anyo
     const self: *Sidebar = cast(*Sidebar, userdata orelse return);
     const idx = rowIndex(row, self.annot_targets.items.len) orelse return;
     const target = self.annot_targets.items[idx];
-    self.on_annot_select(self.jump_userdata, target.page, target.y_pt, target.obj_num);
+    self.emit(.{ .select_annot = .{ .page = target.page, .y_pt = target.y_pt, .obj_num = target.obj_num } });
 }
 
 fn onAnnotListRightClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -1252,17 +1238,15 @@ fn onAnnotListRightClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userda
     const idx = rowIndex(row, self.annot_targets.items.len) orelse return;
     c.gtk_list_box_select_row(self.annot_list, row);
     const target = self.annot_targets.items[idx];
-    self.on_annot_context(
-        self.jump_userdata,
-        target.page,
-        target.y_pt,
-        target.obj_num,
-        target.annot_type,
-        cast(*c.GtkWidget, self.annot_list),
-        self.root,
-        x,
-        y,
-    );
+    self.emit(.{ .annot_menu = .{
+        .page = target.page,
+        .y_pt = target.y_pt,
+        .obj_num = target.obj_num,
+        .annot_type = target.annot_type,
+        .widget = cast(*c.GtkWidget, self.annot_list),
+        .x = x,
+        .y = y,
+    } });
 }
 
 fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, height: c_int) void {
@@ -1334,13 +1318,13 @@ fn onThumbScaleChanged(userdata: ?*anyopaque, scale: f64) void {
 fn onThumbClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Sidebar = cast(*Sidebar, userdata orelse return);
     const page = self.thumbAt(x, y) orelse return;
-    self.on_jump(self.jump_userdata, page, 0.0);
+    self.emit(.{ .jump = .{ .page = page, .y_pt = 0.0 } });
 }
 
 fn onThumbRightClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Sidebar = cast(*Sidebar, userdata orelse return);
     const page = self.thumbAt(x, y) orelse return;
-    self.on_page_context(self.jump_userdata, page, self.thumb_canvas, x, y);
+    self.emit(.{ .page_menu = .{ .page = page, .widget = self.thumb_canvas, .x = x, .y = y } });
 }
 
 /// The thumbnail at (x, y) in the canvas

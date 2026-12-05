@@ -6,7 +6,6 @@ const std = @import("std");
 const c = @import("c");
 
 const Document = @import("../Document.zig");
-const Sidebar = @import("../Sidebar.zig");
 const Window = @import("../Window.zig");
 const bookmarks = @import("../bookmarks.zig");
 const dialogs = @import("../dialogs.zig");
@@ -21,13 +20,6 @@ adding: ?struct { page: usize, y_pt: f32 } = null,
 
 fn window(self: *Bookmarks) *Window {
     return @alignCast(@fieldParentPtr("bookmarks", self));
-}
-
-/// Listen to the sidebar's outline
-pub fn connect(self: *Bookmarks) void {
-    const sidebar = self.window().sidebar;
-    sidebar.on_outline_context = &onContext;
-    sidebar.on_outline_key = &onKey;
 }
 
 /// The document's outline, when it is a PDF's, which can be edited
@@ -134,23 +126,15 @@ pub fn run(self: *Bookmarks, action: @import("../keymap.zig").Action) void {
     }
 }
 
-fn onContext(userdata: ?*anyopaque, index: usize, list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64, y: f64) void {
-    const w = cast(*Window, userdata orelse return);
-    const self = &w.bookmarks;
+/// The menu for bookmark `index`, right-clicked at (x, y) in `list`
+pub fn showMenu(self: *Bookmarks, index: usize, list: *c.GtkWidget, x: f64, y: f64) void {
+    const w = self.window();
     const items = self.outline() orelse return;
     self.context = index;
-    menus.showBookmarkContextMenu(w.window, list, anchor, x, y, .{
+    menus.showBookmarkContextMenu(w.window, list, w.sidebar.root, x, y, .{
         .up = bookmarks.can(items, index, .move_up),
         .down = bookmarks.can(items, index, .move_down),
         .indent = bookmarks.can(items, index, .indent),
         .outdent = bookmarks.can(items, index, .outdent),
     });
-}
-
-fn onKey(userdata: ?*anyopaque, index: usize, key: Sidebar.OutlineKey) void {
-    const w = cast(*Window, userdata orelse return);
-    switch (key) {
-        .rename => w.bookmarks.rename(index),
-        .delete => w.bookmarks.edit(index, .remove),
-    }
 }

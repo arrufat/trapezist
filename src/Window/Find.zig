@@ -43,8 +43,6 @@ fn entry(self: *Find) *c.GtkEditable {
 pub fn connect(self: *Find) void {
     const sidebar = self.window().sidebar;
     sidebar.search = &self.search;
-    sidebar.on_search_result = &onResultChosen;
-    sidebar.on_search_options = &onOptionsChanged;
     ui.connect(sidebar.search_toggle, "toggled", &onToggled, self);
     ui.connect(sidebar.search_entry, "search-changed", &onChanged, self);
     ui.connect(sidebar.search_entry, "activate", &onActivate, self);
@@ -112,7 +110,7 @@ fn updateLabel(self: *Find) void {
 
 /// Search for the entry's text. Pages are scanned from the current page onward; the
 /// first match found is selected.
-fn perform(self: *Find) void {
+pub fn perform(self: *Find) void {
     const w = self.window();
     self.stopScan();
     defer Canvas.queueDraw(w.canvas);
@@ -161,7 +159,7 @@ fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
 }
 
 /// Show match `idx` (wrapping around), a third of the way down the view
-fn select(self: *Find, idx: usize) void {
+pub fn select(self: *Find, idx: usize) void {
     const w = self.window();
     const matches = self.search.matches.items;
     if (matches.len == 0) return;
@@ -198,14 +196,6 @@ fn onToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
 }
 
 /// The sidebar's callbacks carry the window
-fn onResultChosen(userdata: ?*anyopaque, index: usize) void {
-    cast(*Window, userdata orelse return).find.select(index);
-}
-
-fn onOptionsChanged(userdata: ?*anyopaque) void {
-    cast(*Window, userdata orelse return).find.perform();
-}
-
 fn onChanged(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Find, userdata orelse return).perform();
 }

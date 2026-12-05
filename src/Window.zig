@@ -164,7 +164,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const toast_overlay: *c.AdwToastOverlay = cast(*c.AdwToastOverlay, c.adw_toast_overlay_new());
     const split_view: *c.AdwOverlaySplitView = cast(*c.AdwOverlaySplitView, c.adw_overlay_split_view_new());
 
-    const sidebar = try Sidebar.create(allocator, &self.thumbs, &onSidebarJump, &onSidebarAnnotSelect, &onSidebarAnnotContext, &onSidebarPageContext, self);
+    const sidebar = try Sidebar.create(allocator, &self.thumbs, &onSidebarEvent, self);
     errdefer sidebar.deinit();
     c.adw_overlay_split_view_set_sidebar(split_view, sidebar.root);
 
@@ -318,7 +318,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .find = Find.init(allocator),
     };
     self.find.connect();
-    self.bookmarks.connect();
     self.sidebar.layers.on_change = &onLayersChanged;
     self.sidebar.layers.userdata = self;
     self.syncLayoutToggles();
@@ -1807,28 +1806,42 @@ fn onKeyPressed(
     return 1;
 }
 
-fn onSidebarJump(userdata: ?*anyopaque, page_index: usize, y_pt: f32) void {
+fn onSidebarEvent(userdata: ?*anyopaque, event: Sidebar.Event) void {
     const self: *Window = cast(*Window, userdata orelse return);
-    self.jumpToLocation(page_index, y_pt, true);
-    _ = c.gtk_widget_grab_focus(self.canvas);
-}
-
-fn onSidebarAnnotSelect(userdata: ?*anyopaque, page_index: usize, y_pt: f32, obj_num: i32) void {
-    const self: *Window = cast(*Window, userdata orelse return);
-    self.jumpToLocation(page_index, y_pt, true);
-    // Selected as a click on it with the Select tool would, to move, restyle or delete it
-    if (self.annotator.tool != .select) self.annotator.setTool(.select);
-    self.annotator.finishPending();
-    self.annotator.select(.{ .page_index = page_index, .obj_num = obj_num });
-    _ = c.gtk_widget_grab_focus(self.canvas);
-}
-
-fn onSidebarPageContext(userdata: ?*anyopaque, page_index: usize, canvas: *c.GtkWidget, x: f64, y: f64) void {
-    const self: *Window = cast(*Window, userdata orelse return);
-    const doc = self.doc orelse return;
-    if (!doc.isPdf()) return;
-    self.context_page = page_index;
-    menus.showThumbContextMenu(self.window, canvas, x, y, doc.pageCount() > 1);
+    switch (event) {
+        .jump => |e| {
+            self.jumpToLocation(e.page, e.y_pt, true);
+            _ = c.gtk_widget_grab_focus(self.canvas);
+        },
+        .select_annot => |e| {
+            self.jumpToLocation(e.page, e.y_pt, true);
+            // Selected as a click on it with the Select tool would, to move, restyle or delete it
+            if (self.annotator.tool != .select) self.annotator.setTool(.select);
+            self.annotator.finishPending();
+            self.annotator.select(.{ .page_index = e.page, .obj_num = e.obj_num });
+            _ = c.gtk_widget_grab_focus(self.canvas);
+        },
+        .annot_menu => |e| {
+            self.context_annot = .{ .page_index = e.page, .obj_num = e.obj_num };
+            self.pointer_x = self.layout.viewport_width * 0.5;
+            self.pointer_y = 140.0;
+            self.jumpToLocation(e.page, e.y_pt, false);
+            menus.showAnnotListContextMenu(e.widget, self.sidebar.root, e.x, e.y, e.annot_type.kind());
+        },
+        .page_menu => |e| {
+            const doc = self.doc orelse return;
+            if (!doc.isPdf()) return;
+            self.context_page = e.page;
+            menus.showThumbContextMenu(self.window, e.widget, e.x, e.y, doc.pageCount() > 1);
+        },
+        .bookmark_menu => |e| self.bookmarks.showMenu(e.index, e.widget, e.x, e.y),
+        .bookmark_key => |e| switch (e.key) {
+            .rename => self.bookmarks.rename(e.index),
+            .delete => self.bookmarks.edit(e.index, .remove),
+        },
+        .search_result => |index| self.find.select(index),
+        .search_options => self.find.perform(),
+    }
 }
 
 /// Crop Margins, about page `page`
@@ -1875,25 +1888,6 @@ fn deleteContextPage(self: *Window) void {
         c.adw_toast_set_action_name(toast, "win.undo");
         c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
     }
-}
-
-fn onSidebarAnnotContext(
-    userdata: ?*anyopaque,
-    page_index: usize,
-    y_pt: f32,
-    obj_num: i32,
-    annot_type: Document.AnnotType,
-    list_widget: *c.GtkWidget,
-    anchor_parent: *c.GtkWidget,
-    x: f64,
-    y: f64,
-) void {
-    const self: *Window = cast(*Window, userdata orelse return);
-    self.context_annot = .{ .page_index = page_index, .obj_num = obj_num };
-    self.pointer_x = self.layout.viewport_width * 0.5;
-    self.pointer_y = 140.0;
-    self.jumpToLocation(page_index, y_pt, false);
-    menus.showAnnotListContextMenu(list_widget, anchor_parent, x, y, annot_type.kind());
 }
 
 fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
