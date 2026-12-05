@@ -9,6 +9,7 @@ const geometry = @import("geometry.zig");
 const dark = @import("dark.zig");
 const epub = @import("Document/epub.zig");
 const Edit = @import("Document/Edit.zig");
+const Read = @import("Document/Read.zig");
 const Document = @This();
 
 const MAX_CACHED_DISPLAY_LISTS: usize = 32;
@@ -473,6 +474,9 @@ dl_built: Io.Condition = .init,
 dl_epoch: u64 = 0,
 /// Annotation left out of rendering while it is edited in place
 hidden_annot: ?AnnotRef = null,
+/// The page of the annotation left out of rendering, kept loaded so MuPDF's later loads of
+/// it return it, with the annotation's flag; and the annotation. Under the document's lock.
+hidden: ?struct { page: *mc.pdf_page, obj_num: i32 } = null,
 /// What each undo step changed
 steps: std.ArrayList(Step) = .empty,
 /// Where each page went in the last change to the pages (its undo or redo included):
@@ -661,12 +665,28 @@ fn editStep(self: *Document, name: [*:0]const u8, merge: bool, err: anytype, com
 /// Change the pages, as `editStep`, showing the annotation edited in place again first, as
 /// its page may go
 fn pagesStep(self: *Document, name: [*:0]const u8, err: anytype, comptime f: anytype, args: anytype) @TypeOf(err)!EditResult(f) {
-    mc.tpz_doc_hide_annot(self.root_ctx, self.doc, 0, 0);
+    self.hideAnnot(null);
     return self.editStep(name, false, err, f, args);
 }
 
 fn EditResult(comptime f: anytype) type {
     return @typeInfo(@typeInfo(@TypeOf(f)).@"fn".return_type.?).error_union.payload;
+}
+
+/// Reads of the document with `ctx`; the caller holds the document's lock
+fn reader(self: *Document, ctx: *mc.TpzContext) Read {
+    return .{
+        .fz = mupdf.context(ctx),
+        .doc = mc.tpz_doc_fz(self.doc),
+        .pdf = mc.tpz_doc_pdf(ctx, self.doc),
+    };
+}
+
+/// `f(reader, args...)`, reading with `ctx` under the document's lock
+fn read(self: *Document, ctx: *mc.TpzContext, comptime f: anytype, args: anytype) @typeInfo(@TypeOf(f)).@"fn".return_type.? {
+    mc.tpz_doc_lock(self.doc);
+    defer mc.tpz_doc_unlock(self.doc);
+    return @call(.auto, f, .{self.reader(ctx)} ++ args);
 }
 
 /// Edits of the PDF, which must be one; the caller holds the document's lock
@@ -734,6 +754,7 @@ pub fn deinit(self: *Document) void {
     self.dl_building.deinit(self.allocator);
     self.allocator.free(self.page_sizes);
     if (self.epub_title) |t| self.allocator.free(t);
+    self.unhideAnnot();
     mc.tpz_doc_close(self.root_ctx, self.doc);
     mc.tpz_context_free(self.root_ctx);
     self.allocator.destroy(self);
@@ -1420,7 +1441,7 @@ fn newStext(self: *Document, page_index: usize, cache_dl: bool) ?*mc.fz_stext_pa
         const cached = self.findCachedDisplayList(page_index);
         const kept = if (cached) |entry| mupdf.keepDisplayList(self.root_ctx, entry.dl) else null;
         self.dl_mutex.unlock(self.io);
-        break :blk kept orelse return mc.tpz_doc_new_text(self.root_ctx, self.doc, @intCast(page_index));
+        break :blk kept orelse return self.read(self.root_ctx, Read.pageText, .{page_index}) catch null;
     };
     defer if (dl) |d| mupdf.dropDisplayList(self.root_ctx, d);
     return mc.tpz_stext_new(self.root_ctx, dl orelse return null);
@@ -1463,11 +1484,7 @@ fn dropDrawing(self: *Document, page_index: usize) void {
 pub fn setHiddenAnnot(self: *Document, annot: ?AnnotRef) void {
     const old = self.hidden_annot;
     self.hidden_annot = annot;
-    if (annot) |a| {
-        mc.tpz_doc_hide_annot(self.root_ctx, self.doc, @intCast(a.page_index), a.obj_num);
-    } else {
-        mc.tpz_doc_hide_annot(self.root_ctx, self.doc, 0, 0);
-    }
+    self.hideAnnot(annot);
     var pages: [2]usize = undefined;
     var n: usize = 0;
     for ([_]?AnnotRef{ old, annot }) |ref| if (ref) |r| {
@@ -1953,48 +1970,13 @@ pub fn findAnnot(self: *Document, ref: AnnotRef) ?PageAnnot {
     return null;
 }
 
-fn pageAnnot(allocator: Allocator, raw: *const mc.TpzAnnotInfo) Allocator.Error!?PageAnnot {
-    const contents = try dupeString(allocator, raw.contents);
-    errdefer if (contents) |t| allocator.free(t);
-    const author = try dupeString(allocator, raw.author);
-    errdefer if (author) |t| allocator.free(t);
-    var font_name: [16]u8 = @splat(0);
-    copyZ(&font_name, if (raw.font_name[0] != 0) std.mem.sliceTo(&raw.font_name, 0) else default_font);
-    return .{
-        .obj_num = raw.obj_num,
-        .annot_type = @fromBackingInt(@intCast(raw.type)),
-        .widget_type = if (raw.type != @backingInt(AnnotType.widget)) .none else switch (raw.widget_type) {
-            mc.PDF_WIDGET_TYPE_TEXT => .text,
-            mc.PDF_WIDGET_TYPE_CHECKBOX => .checkbox,
-            mc.PDF_WIDGET_TYPE_RADIOBUTTON => .radiobutton,
-            else => .other,
-        },
-        .is_readonly = raw.is_readonly != 0,
-        .rect = as(SelectionRect, raw.rect),
-        .color = raw.color,
-        .font_size = if (raw.font_size > 1) raw.font_size else default_font_size,
-        .font_name = font_name,
-        .border_width = raw.border_width,
-        .contents = contents,
-        .author = author,
-        .modified = raw.modified,
-        .in_reply_to = raw.in_reply_to,
-        .has_color = raw.has_color != 0,
-    };
-}
-
 /// Enumerate annotations and AcroForm widgets on `page_index` (uncached).
 /// Caller owns the returned slice and must free it with `freePageAnnots`.
 pub fn listPageAnnots(self: *Document, allocator: Allocator, page_index: usize) ![]PageAnnot {
-    var items: std.ArrayList(PageAnnot) = .empty;
-    var gather: Gather(mc.TpzAnnotInfo, PageAnnot, pageAnnot) = .{ .allocator = allocator, .list = &items };
-    const rc = mc.tpz_doc_list_page_annots(self.root_ctx, self.doc, @intCast(page_index), @TypeOf(gather).emit, &gather);
-    const owned = try items.toOwnedSlice(allocator);
-    if (rc != 0) {
-        freePageAnnots(allocator, owned);
-        return &.{};
-    }
-    return owned;
+    return self.read(self.root_ctx, Read.pageAnnots, .{ allocator, page_index }) catch |e| switch (e) {
+        error.OutOfMemory => e,
+        error.MuPdf => &.{},
+    };
 }
 
 pub const MarkedText = struct { obj_num: i32, text: [:0]u8 };
@@ -2006,24 +1988,10 @@ pub fn markedTexts(self: *Document, allocator: Allocator, page_index: usize) ![]
     for (self.getPageAnnots(page_index)) |a| {
         if (Markup.of(a.annot_type) != null) break;
     } else return &.{};
-    var items: std.ArrayList(MarkedText) = .empty;
-    var gather: Gather(mc.TpzMarkedText, MarkedText, markedText) = .{ .allocator = allocator, .list = &items };
-    const rc = mc.tpz_doc_marked_texts(self.root_ctx, self.doc, @intCast(page_index), @TypeOf(gather).emit, &gather);
-    const owned = try items.toOwnedSlice(allocator);
-    if (rc != 0) {
-        freeMarkedTexts(allocator, owned);
-        return error.TextFailed;
-    }
-    return owned;
-}
-
-fn markedText(allocator: Allocator, raw: *const mc.TpzMarkedText) Allocator.Error!?MarkedText {
-    const text = try allocator.dupeSentinel(u8, std.mem.span(raw.text), 0);
-    for (text) |*ch| switch (ch.*) {
-        '\n', '\r', '\t' => ch.* = ' ',
-        else => {},
+    return self.read(self.root_ctx, Read.markedTexts, .{ allocator, page_index }) catch |e| switch (e) {
+        error.OutOfMemory => e,
+        error.MuPdf => error.TextFailed,
     };
-    return .{ .obj_num = raw.obj_num, .text = text };
 }
 
 pub fn freeMarkedTexts(allocator: Allocator, texts: []const MarkedText) void {
@@ -2033,14 +2001,14 @@ pub fn freeMarkedTexts(allocator: Allocator, texts: []const MarkedText) void {
 
 /// Whether any page has an area marked for redaction
 pub fn hasRedactions(self: *Document) bool {
-    return mc.tpz_doc_has_redactions(self.root_ctx, self.doc) != 0;
+    return self.read(self.root_ctx, Read.hasRedactions, .{}) catch false;
 }
 
 /// How see-through a highlight is, so the text under it shows
 pub const highlight_opacity: f32 = 0.45;
 /// The standard font, and size, of FreeText that names none
-const default_font = "Helv";
-const default_font_size: f32 = 12;
+pub const default_font = "Helv";
+pub const default_font_size: f32 = 12;
 /// A note's icon, as wide as tall, the size MuPDF draws it at
 const note_icon_pt: f32 = 20;
 /// The size of a page that has none, US Letter
@@ -2387,6 +2355,30 @@ pub fn copyAnnot(self: *Document, allocator: Allocator, page_index: usize, obj_n
 
 /// Paste an annotation `copyAnnot` gave on `page_index`, its top-left corner at `at`, or
 /// where it was; either way kept on the page. Returns the new annotation.
+/// Leave `annot` out of rendering, the one left out before drawn again
+fn hideAnnot(self: *Document, annot: ?AnnotRef) void {
+    mc.tpz_doc_lock(self.doc);
+    defer mc.tpz_doc_unlock(self.doc);
+    self.unhideAnnot();
+    const a = annot orelse return;
+    const r = self.reader(self.root_ctx);
+    if (r.pdf == null or a.obj_num <= 0) return;
+    const page = r.loadPage(a.page_index) catch return;
+    const found = mupdf.findAnnot(r.fz, page, a.obj_num) orelse return mc.pdf_drop_page(r.fz, page);
+    mc.pdf_set_annot_hidden_for_editing(r.fz, found, 1);
+    self.hidden = .{ .page = page, .obj_num = a.obj_num };
+}
+
+/// Draw the annotation left out of rendering again; the caller holds the document's lock
+fn unhideAnnot(self: *Document) void {
+    const h = self.hidden orelse return;
+    self.hidden = null;
+    const fz = mupdf.context(self.root_ctx);
+    // Looked up again, as undo may have replaced the page's annotation objects
+    if (mupdf.findAnnot(fz, h.page, h.obj_num)) |a| mc.pdf_set_annot_hidden_for_editing(fz, a, 0);
+    mc.pdf_drop_page(fz, h.page);
+}
+
 pub fn pasteAnnot(self: *Document, page_index: usize, clip: []const u8, at: ?geometry.PointPt) !i32 {
     const point: ?mupdf.Point = if (at) |p| .{ .x = p.x, .y = p.y } else null;
     const obj = try self.editStep("Paste Annotation", false, error.AnnotFailed, Edit.pasteAnnot, .{ page_index, clip, point });
@@ -2398,7 +2390,7 @@ pub fn pasteAnnot(self: *Document, page_index: usize, clip: []const u8, at: ?geo
 /// `rotation_deg`: premultiplied RGBA over transparency, covering its bounds.
 pub fn renderAnnot(self: *Document, page_index: usize, obj_num: i32, scale: f32, rotation_deg: i32, recolor_dark: bool) ?RenderedPixmap {
     if (scale <= 0 or obj_num <= 0) return null;
-    const dl = mc.tpz_doc_annot_display_list(self.root_ctx, self.doc, @intCast(page_index), obj_num) orelse return null;
+    const dl = self.read(self.root_ctx, Read.drawAnnot, .{ page_index, obj_num }) catch return null;
     defer mupdf.dropDisplayList(self.root_ctx, dl);
     const ctm = pageTransform(scale, rotation_deg);
     const bbox = mupdf.roundRect(mupdf.transformRect(mupdf.boundDisplayList(self.root_ctx, dl), ctm));
@@ -2711,7 +2703,7 @@ fn acquireDisplayList(
     const epoch = self.dl_epoch;
     self.dl_mutex.unlock(self.io);
 
-    const created = mc.tpz_doc_new_display_list(worker_ctx, self.doc, @intCast(page_index));
+    const created = self.read(worker_ctx, Read.displayList, .{page_index}) catch null;
 
     // Cached unless the page was invalidated meanwhile
     self.dl_mutex.lockUncancelable(self.io);
@@ -2762,7 +2754,7 @@ fn cacheDisplayList(self: *Document, worker_ctx: *mc.TpzContext, page_index: usi
 /// Render a page to opaque BGRA bytes (Cairo RGB24 layout) for printing, without
 /// touching the shared display-list cache.
 pub fn renderPageForPrint(self: *Document, page_index: usize, scale: f32, rotation_deg: i32) ?RenderedPixmap {
-    const dl = mc.tpz_doc_new_display_list(self.root_ctx, self.doc, @intCast(page_index)) orelse return null;
+    const dl = self.read(self.root_ctx, Read.displayList, .{page_index}) catch return null;
     defer mupdf.dropDisplayList(self.root_ctx, dl);
     const at = placePage(self.root_ctx, dl, scale, rotation_deg, null) orelse return null;
     return .draw(self.root_ctx, dl, at.ctm, at.bbox, mc.TPZ_RENDER_BGR, false);

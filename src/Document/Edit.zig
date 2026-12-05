@@ -43,7 +43,7 @@ fn dropPage(self: Edit, page: *Page) void {
 }
 
 fn findAnnot(self: Edit, page: *Page, obj_num: i32) mupdf.Error!*Annot {
-    return mc.tpz_find_annot(self.fz, page, obj_num) orelse self.fail("annotation not found");
+    return mupdf.findAnnot(self.fz, page, obj_num) orelse self.fail("annotation not found");
 }
 
 fn objNum(self: Edit, annot: *Annot) i32 {
@@ -314,7 +314,7 @@ pub fn deleteAnnots(self: Edit, page_index: usize, obj_nums: []const i32) Error!
     defer self.dropPage(page);
     try self.call(.pdf_delete_annot, .{ page, try self.findAnnot(page, obj_nums[0]) });
     for (obj_nums[1..]) |obj| {
-        if (mc.tpz_find_annot(self.fz, page, obj)) |annot| try self.call(.pdf_delete_annot, .{ page, annot });
+        if (mupdf.findAnnot(self.fz, page, obj)) |annot| try self.call(.pdf_delete_annot, .{ page, annot });
     }
     try self.call(.pdf_update_page, .{page});
 }

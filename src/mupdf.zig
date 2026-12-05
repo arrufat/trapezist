@@ -98,6 +98,86 @@ pub fn pdfName(comptime n: []const u8) *c.pdf_obj {
     return @ptrFromInt(@field(c, "PDF_ENUM_NAME_" ++ n));
 }
 
+pub const Obj = c.pdf_obj;
+
+/// The value of `key` in dictionary `obj`, for PDF name `key`
+pub fn get(fz: *Context, obj: ?*Obj, comptime key: []const u8) Error!?*Obj {
+    return call(fz, .pdf_dict_get, .{ obj, pdfName(key) });
+}
+
+/// The value at `path` ("Root/AcroForm/Fields"…) from dictionary `obj`
+pub fn getPath(fz: *Context, obj: ?*Obj, path: [*:0]const u8) Error!?*Obj {
+    return call(fz, .pdf_dict_getp, .{ obj, path });
+}
+
+/// Whether `obj` is PDF name `n`
+pub fn isName(fz: *Context, obj: ?*Obj, comptime n: []const u8) Error!bool {
+    return try call(fz, .pdf_name_eq, .{ obj, pdfName(n) }) != 0;
+}
+
+/// The name `obj` is, "" if it is none
+pub fn toName(fz: *Context, obj: ?*Obj) Error![:0]const u8 {
+    return std.mem.span(try call(fz, .pdf_to_name, .{obj}));
+}
+
+/// The length of array `obj`, 0 if it is none
+pub fn arrayLen(fz: *Context, obj: ?*Obj) Error!usize {
+    return @intCast(try call(fz, .pdf_array_len, .{obj}));
+}
+
+pub fn arrayGet(fz: *Context, obj: ?*Obj, i: usize) Error!?*Obj {
+    return call(fz, .pdf_array_get, .{ obj, @as(c_int, @intCast(i)) });
+}
+
+/// Annotation or form widget `obj_num` of `page`, which MuPDF keeps apart: never throws
+pub fn findAnnot(fz: *Context, page: *c.pdf_page, obj_num: i32) ?*c.pdf_annot {
+    var a = c.pdf_first_annot(fz, page);
+    while (a) |annot| : (a = c.pdf_next_annot(fz, annot)) {
+        if (c.pdf_to_num(fz, c.pdf_annot_obj(fz, annot)) == obj_num) return annot;
+    }
+    var w = c.pdf_first_widget(fz, page);
+    while (w) |widget| : (w = c.pdf_next_widget(fz, widget)) {
+        if (c.pdf_to_num(fz, c.pdf_annot_obj(fz, widget)) == obj_num) return widget;
+    }
+    return null;
+}
+
+/// A page's annotations and form widgets together, bottom to top: in the order of its
+/// /Annots array, as Acrobat draws them. MuPDF keeps widgets in a list of their own, and
+/// draws them all above the other annotations.
+pub const AnnotsInOrder = struct {
+    fz: *Context,
+    page: *c.pdf_page,
+    annots: ?*Obj,
+    count: usize,
+    next_index: usize = 0,
+
+    pub const Item = struct { annot: *c.pdf_annot, is_widget: bool };
+
+    pub fn init(fz: *Context, page: *c.pdf_page) Error!AnnotsInOrder {
+        const annots = try get(fz, page.obj, "Annots");
+        return .{ .fz = fz, .page = page, .annots = annots, .count = try arrayLen(fz, annots) };
+    }
+
+    pub fn next(self: *AnnotsInOrder) Error!?Item {
+        const fz = self.fz;
+        while (self.next_index < self.count) {
+            const i = self.next_index;
+            self.next_index += 1;
+            const obj = try call(fz, .pdf_resolve_indirect, .{try arrayGet(fz, self.annots, i)}) orelse continue;
+            var a = c.pdf_first_annot(fz, self.page);
+            while (a) |annot| : (a = c.pdf_next_annot(fz, annot)) {
+                if (try call(fz, .pdf_resolve_indirect, .{c.pdf_annot_obj(fz, annot)}) == obj) return .{ .annot = annot, .is_widget = false };
+            }
+            var w = c.pdf_first_widget(fz, self.page);
+            while (w) |widget| : (w = c.pdf_next_widget(fz, widget)) {
+                if (try call(fz, .pdf_resolve_indirect, .{c.pdf_annot_obj(fz, widget)}) == obj) return .{ .annot = widget, .is_widget = true };
+            }
+        }
+        return null;
+    }
+};
+
 /// The message of the last error MuPDF threw in `ctx`, or a shim call failed with
 pub fn caughtMessage(ctx: *c.TpzContext) [:0]const u8 {
     return std.mem.span(c.fz_caught_message(context(ctx)));

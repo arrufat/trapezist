@@ -1,3 +1,8 @@
+/* The C between Zig and MuPDF. A MuPDF error longjmps to the innermost fz_try, which
+ * must never lie past a Zig frame, so Zig makes each MuPDF call that may throw through a
+ * wrapper here, under fz_try of its own: see TPZ_CALLS below. All the rest, what is called
+ * when, loops, cleanup and results, is Zig's. */
+
 #ifndef TPZ_MUPDF_SHIM_H
 #define TPZ_MUPDF_SHIM_H
 
@@ -65,16 +70,6 @@ typedef struct TpzSize {
 /* The bounds of the first `count` pages, as MuPDF reads them */
 int tpz_doc_load_page_sizes(TpzContext *ctx, TpzDoc *doc, TpzSize *out, int count);
 
-/* Display list (thread-safe once created; document access is mutex-guarded) */
-fz_display_list *tpz_doc_new_display_list(TpzContext *ctx, TpzDoc *doc, int page_num);
-/* Leave annotation `obj_num` on `page_num` out of rendering, while it is edited in place;
- * 0 shows the one hidden again */
-void tpz_doc_hide_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num);
-
-/* The display list of annotation `obj_num` on `page_num` alone, as the page draws it;
- * NULL on error */
-fz_display_list *tpz_doc_annot_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num);
-
 /* tpz_render flags */
 enum {
     TPZ_RENDER_BGR = 1,         /* BGRA, Cairo's byte order on little-endian; else RGBA */
@@ -134,9 +129,6 @@ int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options);
 
 /* Structured text, recorded from a display list; it needs no document lock */
 fz_stext_page *tpz_stext_new(TpzContext *ctx, fz_display_list *dl);
-/* The text of page `page_num`, without its images, read straight from the page: for a
- * search, which needs no display list */
-fz_stext_page *tpz_doc_new_text(TpzContext *ctx, TpzDoc *doc, int page_num);
 /* The UTF-8 text read from a to b, or of each line's characters in `area`; the caller
  * fz_frees it. NULL on error. */
 char *tpz_stext_copy(TpzContext *ctx, fz_stext_page *st, fz_point a, fz_point b);
@@ -147,39 +139,9 @@ fz_buffer *tpz_image_png(TpzContext *ctx, fz_image *image);
 /* ---- PDF Annotations, AcroForm Widgets & Saving ---- */
 
 
-typedef struct TpzAnnotInfo {
-    int obj_num;
-    int type;                  /* PDF_ANNOT_* */
-    int widget_type;           /* PDF_WIDGET_TYPE_*, for a widget */
-    int is_readonly;
-    fz_rect rect;
-    float color[3];            /* RGB 0..1 */
-    float font_size;           /* A FreeText's, 0 if it doesn't say */
-    char font_name[16];        /* A FreeText's base-14 font ("Helv", "TiRo"…), empty if none */
-    float border_width;        /* Of a stroked annotation */
-    const char *contents;      /* Contents, or a widget's value; NULL if empty */
-    const char *author;        /* NULL if none */
-    int has_color;             /* Whether `color` is the annotation's own */
-    int64_t modified;          /* Seconds since 1970; 0 if unknown */
-    int in_reply_to;           /* The object number of the annotation it answers; 0 if none */
-} TpzAnnotInfo;
 
 int tpz_doc_has_unsaved_changes(TpzContext *ctx, TpzDoc *doc);
 int tpz_doc_can_save_incrementally(TpzContext *ctx, TpzDoc *doc);
-
-/* Emits each TpzAnnotInfo of page `page_num`, links and popups left out; 0 on success */
-int tpz_doc_list_page_annots(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit, void *user);
-
-typedef struct TpzMarkedText {
-    int obj_num;
-    const char *text;          /* The page's own text under it, its lines apart */
-} TpzMarkedText;
-/* Emits a TpzMarkedText for each text markup of page `page_num` that marks any text;
- * 0 on success */
-int tpz_doc_marked_texts(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit, void *user);
-
-/* Whether any page has an area marked for redaction */
-int tpz_doc_has_redactions(TpzContext *ctx, TpzDoc *doc);
 
 /* What a font object says of itself */
 typedef struct TpzFontFacts {
@@ -283,7 +245,16 @@ float tpz_free_text_width(TpzContext *ctx, const char *font_name, const char *te
 /* ---- MuPDF calls that may throw, made from Zig ----
  * tpz_<call>(fz, args..., [&result]) makes MuPDF's <call>(fz, args...) under fz_try:
  * 0 on success, with its result if it gives one; -1 if it threw, why left for
- * fz_caught_message. */
+ * fz_caught_message. Zig makes them as mupdf.call(fz, .<call>, .{args...}), which gives
+ * the result or error.MuPdf.
+ *
+ * To call another MuPDF function from Zig, add a line for it: DO for one giving nothing,
+ * GET for one giving a result, its type first, the parameters as MuPDF declares them.
+ * Write no logic in C, not even a sequence of calls: a C function wrapping more than one
+ * call hides what Zig could check and clean up itself, with defer and errdefer. What
+ * never throws (a struct's fields, pdf_to_num, pdf_annot_obj, the fz_*_rect and matrix
+ * math…) Zig calls directly; anything that reads an object may resolve an indirect one,
+ * and throw, so when unsure, wrap it. */
 
 #define TPZ_ARGS(...) __VA_ARGS__
 #define TPZ_CALLS(DO, GET) \
@@ -331,6 +302,35 @@ float tpz_free_text_width(TpzContext *ctx, const char *font_name, const char *te
     DO(fz_clear_pixmap_with_value, (fz_context *fz, fz_pixmap *pix, int value), (fz, pix, value)) \
     DO(fz_run_display_list, (fz_context *fz, fz_display_list *list, fz_device *dev, fz_matrix ctm, fz_rect scissor, fz_cookie *cookie), (fz, list, dev, ctm, scissor, cookie)) \
     DO(fz_close_device, (fz_context *fz, fz_device *dev), (fz, dev)) \
+    DO(pdf_annot_color, (fz_context *fz, pdf_annot *annot, int *n, float *color), (fz, annot, n, color)) \
+    DO(pdf_annot_default_appearance, (fz_context *fz, pdf_annot *annot, const char **font, float *size, int *n, float *color), (fz, annot, font, size, n, color)) \
+    DO(fz_convert_color, (fz_context *fz, fz_colorspace *ss, const float *sv, fz_colorspace *ds, float *dv, fz_colorspace *is, fz_color_params params), (fz, ss, sv, ds, dv, is, params)) \
+    DO(pdf_run_annot, (fz_context *fz, pdf_annot *annot, fz_device *dev, fz_matrix ctm, fz_cookie *cookie), (fz, annot, dev, ctm, cookie)) \
+    DO(pdf_run_page_contents, (fz_context *fz, pdf_page *page, fz_device *dev, fz_matrix ctm, fz_cookie *cookie), (fz, page, dev, ctm, cookie)) \
+    DO(fz_run_page, (fz_context *fz, fz_page *page, fz_device *dev, fz_matrix ctm, fz_cookie *cookie), (fz, page, dev, ctm, cookie)) \
+    GET(pdf_obj *, pdf_resolve_indirect, (fz_context *fz, pdf_obj *ref), (fz, ref)) \
+    GET(int, pdf_array_len, (fz_context *fz, pdf_obj *array), (fz, array)) \
+    GET(pdf_obj *, pdf_array_get, (fz_context *fz, pdf_obj *array, int i), (fz, array, i)) \
+    GET(const char *, pdf_to_name, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
+    GET(pdf_obj *, pdf_dict_getp, (fz_context *fz, pdf_obj *obj, const char *path), (fz, obj, path)) \
+    GET(int, pdf_annot_has_author, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(const char *, pdf_annot_author, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(int64_t, pdf_annot_modification_date, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(int64_t, pdf_annot_creation_date, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(int, pdf_annot_has_default_appearance, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(const char *, pdf_annot_contents, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(enum pdf_widget_type, pdf_widget_type, (fz_context *fz, pdf_annot *widget), (fz, widget)) \
+    GET(int, pdf_widget_is_readonly, (fz_context *fz, pdf_annot *widget), (fz, widget)) \
+    GET(const char *, pdf_annot_field_value, (fz_context *fz, pdf_annot *widget), (fz, widget)) \
+    GET(fz_display_list *, pdf_new_display_list_from_annot, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(fz_page *, fz_load_page, (fz_context *fz, fz_document *doc, int number), (fz, doc, number)) \
+    GET(fz_rect, fz_bound_page, (fz_context *fz, fz_page *page), (fz, page)) \
+    GET(fz_display_list *, fz_new_display_list, (fz_context *fz, fz_rect mediabox), (fz, mediabox)) \
+    GET(fz_device *, fz_new_list_device, (fz_context *fz, fz_display_list *list), (fz, list)) \
+    GET(fz_stext_page *, fz_new_stext_page, (fz_context *fz, fz_rect mediabox), (fz, mediabox)) \
+    GET(fz_device *, fz_new_stext_device, (fz_context *fz, fz_stext_page *page, const fz_stext_options *options), (fz, page, options)) \
+    GET(fz_stext_page *, fz_new_stext_page_from_page, (fz_context *fz, fz_page *page, const fz_stext_options *options), (fz, page, options)) \
+    GET(char *, fz_copy_rectangle, (fz_context *fz, fz_stext_page *page, fz_rect area, int crlf), (fz, page, area, crlf)) \
     GET(fz_outline_iterator *, fz_new_outline_iterator, (fz_context *fz, fz_document *doc), (fz, doc)) \
     GET(fz_outline_item *, fz_outline_iterator_item, (fz_context *fz, fz_outline_iterator *iter), (fz, iter)) \
     GET(int, fz_outline_iterator_next, (fz_context *fz, fz_outline_iterator *iter), (fz, iter)) \
@@ -400,8 +400,6 @@ TPZ_CALLS(TPZ_DECLARE_DO, TPZ_DECLARE_GET)
 
 /* Fail with `msg`, which fz_caught_message then gives, as for an error MuPDF threw; -1 */
 int tpz_fail(fz_context *fz, const char *msg);
-/* Annotation or widget `obj_num` of `page`, or NULL; it never throws */
-pdf_annot *tpz_find_annot(fz_context *fz, pdf_page *page, int obj_num);
 /* The size of `image`, in points at its resolution */
 fz_point tpz_image_size(fz_image *image);
 

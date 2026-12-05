@@ -21,26 +21,8 @@ typedef struct TpzLocks {
 struct TpzDoc {
     fz_document *doc;
     pthread_mutex_t doc_mutex;
-    /* The annotation hidden while edited in place, and its page: holding the page keeps it
-     * loaded, so MuPDF's later loads return it, with the annotation's flag */
-    int hidden_obj_num;
-    pdf_page *hidden_page;
 };
 
-
-/* Caller must hold doc->doc_mutex. Looks the annotation up again, as undo may have
- * replaced the page's annotation objects. */
-static void unhide_annot_locked(fz_context *fz, TpzDoc *doc) {
-    if (!doc->hidden_page) return;
-    fz_try(fz) {
-        pdf_annot *annot = tpz_find_annot(fz, doc->hidden_page, doc->hidden_obj_num);
-        if (annot) pdf_set_annot_hidden_for_editing(fz, annot, 0);
-    } fz_catch(fz) {
-    }
-    pdf_drop_page(fz, doc->hidden_page);
-    doc->hidden_page = NULL;
-    doc->hidden_obj_num = 0;
-}
 
 static void lock_mutex(void *user, int lock) {
     TpzLocks *locks = (TpzLocks *)user;
@@ -227,7 +209,6 @@ TpzDoc *tpz_doc_open(
 }
 
 void tpz_doc_close(TpzContext *ctx, TpzDoc *doc) {
-    unhide_annot_locked(ctx->fz, doc);
     fz_drop_document(ctx->fz, doc->doc);
     pthread_mutex_destroy(&doc->doc_mutex);
     free(doc);
@@ -317,163 +298,8 @@ int tpz_doc_load_page_sizes(TpzContext *ctx, TpzDoc *doc, TpzSize *out, int coun
 
 typedef struct PageArgs {
     int page;
-    int obj_num;
     Emitter out;
-    void *result;
 } PageArgs;
-
-typedef void (*AnnotVisit)(fz_context *fz, pdf_annot *annot, int is_widget, void *ud);
-
-/* Visit the page's annotations and form widgets together, bottom to top: in the
- * order of its /Annots array, as Acrobat draws them. MuPDF keeps widgets in a list
- * of their own, and draws them all above the other annotations. */
-static void each_annot_in_order(fz_context *fz, pdf_page *page, AnnotVisit visit, void *ud) {
-    pdf_obj *arr = pdf_dict_get(fz, page->obj, PDF_NAME(Annots));
-    int n = pdf_array_len(fz, arr);
-    for (int i = 0; i < n; i++) {
-        pdf_obj *obj = pdf_resolve_indirect(fz, pdf_array_get(fz, arr, i));
-        if (!obj) continue;
-        pdf_annot *found = NULL;
-        int is_widget = 0;
-        for (pdf_annot *a = pdf_first_annot(fz, page); a && !found; a = pdf_next_annot(fz, a)) {
-            if (pdf_resolve_indirect(fz, pdf_annot_obj(fz, a)) == obj) found = a;
-        }
-        for (pdf_annot *w = pdf_first_widget(fz, page); w && !found; w = pdf_next_widget(fz, w)) {
-            if (pdf_resolve_indirect(fz, pdf_annot_obj(fz, w)) == obj) {
-                found = w;
-                is_widget = 1;
-            }
-        }
-        if (found) visit(fz, found, is_widget, ud);
-    }
-}
-
-/* The object number of the annotation `annot` answers; 0 if none */
-static int reply_parent(fz_context *fz, pdf_annot *annot) {
-    return pdf_to_num(fz, pdf_dict_get(fz, pdf_annot_obj(fz, annot), PDF_NAME(IRT)));
-}
-
-/* A reply is a note shown with what it answers, as Acrobat shows it, not an icon of its own */
-static int is_reply_note(fz_context *fz, pdf_annot *annot) {
-    return pdf_annot_type(fz, annot) == PDF_ANNOT_TEXT && reply_parent(fz, annot) > 0;
-}
-
-static void run_annot_visit(fz_context *fz, pdf_annot *annot, int is_widget, void *ud) {
-    if (!is_widget && is_reply_note(fz, annot)) return;
-    pdf_run_annot(fz, annot, ud, fz_identity, NULL);
-}
-
-/* What a page draws, into a device made for its bounds, which is closed after: a PDF's
- * annotations among its form fields as they are listed */
-typedef fz_device *(*NewDevice)(fz_context *fz, fz_rect bounds, void **result);
-
-static void *run_page(fz_context *fz, TpzDoc *doc, int page_num, NewDevice new_device) {
-    fz_page *page = fz_load_page(fz, doc->doc, page_num);
-    pdf_page *pdf_page = pdf_page_from_fz_page(fz, page);
-    void *result = NULL;
-    fz_device *dev = NULL;
-    fz_var(dev);
-    fz_try(fz) {
-        dev = new_device(fz, fz_bound_page(fz, page), &result);
-        if (pdf_page) {
-            pdf_run_page_contents(fz, pdf_page, dev, fz_identity, NULL);
-            each_annot_in_order(fz, pdf_page, run_annot_visit, dev);
-        } else {
-            fz_run_page(fz, page, dev, fz_identity, NULL);
-        }
-        fz_close_device(fz, dev);
-    } fz_always(fz) {
-        fz_drop_device(fz, dev);
-        fz_drop_page(fz, page);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-    return result;
-}
-
-static fz_device *new_list_device(fz_context *fz, fz_rect bounds, void **result) {
-    fz_display_list *list = fz_new_display_list(fz, bounds);
-    fz_device *dev = NULL;
-    fz_try(fz) dev = fz_new_list_device(fz, list);
-    fz_catch(fz) {
-        fz_drop_display_list(fz, list);
-        fz_rethrow(fz);
-    }
-    *result = list;
-    return dev;
-}
-
-static fz_device *new_text_device(fz_context *fz, fz_rect bounds, void **result) {
-    fz_stext_page *text = fz_new_stext_page(fz, bounds);
-    fz_device *dev = NULL;
-    fz_try(fz) dev = fz_new_stext_device(fz, text, NULL);
-    fz_catch(fz) {
-        fz_drop_stext_page(fz, text);
-        fz_rethrow(fz);
-    }
-    *result = text;
-    return dev;
-}
-
-static void do_new_display_list(fz_context *fz, TpzDoc *doc, void *args) {
-    PageArgs *a = args;
-    a->result = run_page(fz, doc, a->page, new_list_device);
-}
-
-static void do_new_text(fz_context *fz, TpzDoc *doc, void *args) {
-    PageArgs *a = args;
-    a->result = run_page(fz, doc, a->page, new_text_device);
-}
-
-fz_display_list *tpz_doc_new_display_list(TpzContext *ctx, TpzDoc *doc, int page_num) {
-    PageArgs a = { .page = page_num };
-    run(ctx, doc, do_new_display_list, &a);
-    return a.result;
-}
-
-fz_stext_page *tpz_doc_new_text(TpzContext *ctx, TpzDoc *doc, int page_num) {
-    PageArgs a = { .page = page_num };
-    run(ctx, doc, do_new_text, &a);
-    return a.result;
-}
-
-typedef void (*PdfPageOpFn)(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud);
-
-/* Run `fn` on page `page_num`, with its annotation `obj_num` if > 0, which must exist */
-static void with_page(fz_context *fz, pdf_document *pdf, int page_num, int obj_num, PdfPageOpFn fn, void *ud) {
-    pdf_page *page = pdf_load_page(fz, pdf, page_num);
-    fz_try(fz) {
-        pdf_annot *target = NULL;
-        if (obj_num > 0) {
-            target = tpz_find_annot(fz, page, obj_num);
-            if (!target) fz_throw(fz, FZ_ERROR_ARGUMENT, "annotation not found");
-        }
-        fn(fz, pdf, page, target, ud);
-    } fz_always(fz) {
-        pdf_drop_page(fz, page);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
-static void hide_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
-    TpzDoc *doc = ud;
-    pdf_set_annot_hidden_for_editing(fz, annot, 1);
-    doc->hidden_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
-    doc->hidden_page = pdf_keep_page(fz, page);
-}
-
-static void do_hide_annot(fz_context *fz, TpzDoc *doc, void *args) {
-    PageArgs *a = args;
-    unhide_annot_locked(fz, doc);
-    pdf_document *pdf = pdf_specifics(fz, doc->doc);
-    if (pdf && a->obj_num > 0) with_page(fz, pdf, a->page, a->obj_num, hide_annot, doc);
-}
-
-void tpz_doc_hide_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num) {
-    PageArgs a = { .page = page_num, .obj_num = obj_num };
-    run(ctx, doc, do_hide_annot, &a);
-}
 
 typedef struct RenderArgs {
     fz_display_list *dl;
@@ -514,21 +340,6 @@ static void do_render(fz_context *fz, TpzDoc *doc, void *args) {
 int tpz_render(TpzContext *ctx, fz_display_list *dl, const fz_matrix *ctm, fz_irect area, int flags, const TpzTint *dark, unsigned char *samples) {
     RenderArgs a = { dl, *ctm, area, flags, dark, samples };
     return run(ctx, NULL, do_render, &a);
-}
-
-static void annot_display_list(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
-    *(fz_display_list **)ud = pdf_new_display_list_from_annot(fz, annot);
-}
-
-static void do_annot_display_list(fz_context *fz, TpzDoc *doc, void *args) {
-    PageArgs *a = args;
-    with_page(fz, need_pdf(fz, doc), a->page, a->obj_num, annot_display_list, &a->result);
-}
-
-fz_display_list *tpz_doc_annot_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num) {
-    PageArgs a = { .page = page_num, .obj_num = obj_num };
-    run(ctx, doc, do_annot_display_list, &a);
-    return a.result;
 }
 
 /* ---- Layers, links ---- */
@@ -815,16 +626,6 @@ static int field_has_js(fz_context *fz, pdf_obj *field, int depth) {
         if (field_has_js(fz, pdf_array_get(fz, kids, i), depth + 1)) return 1;
     return 0;
 }
-/* An annotation's colour, of 1 to 4 components, as RGB */
-static void rgb_color(fz_context *fz, int ncomp, const float src[4], float dst[3]) {
-    if (ncomp == 3) {
-        memcpy(dst, src, 3 * sizeof(float));
-    } else if (ncomp == 1 || ncomp == 4) {
-        fz_colorspace *cs = ncomp == 1 ? fz_device_gray(fz) : fz_device_cmyk(fz);
-        fz_convert_color(fz, cs, src, fz_device_rgb(fz), dst, NULL, fz_default_color_params);
-    }
-}
-
 static void do_has_javascript(fz_context *fz, TpzDoc *doc, void *args) {
     int *found = args;
     pdf_document *pdf = pdf_specifics(fz, doc->doc);
@@ -852,17 +653,6 @@ int tpz_doc_has_javascript(TpzContext *ctx, TpzDoc *doc) {
 /* ---- PDF Annotations, AcroForm Widgets & Saving ---- */
 
 
-/* MuPDF keeps a page's form widgets apart from its other annotations */
-pdf_annot *tpz_find_annot(fz_context *fz, pdf_page *page, int obj_num) {
-    for (pdf_annot *a = pdf_first_annot(fz, page); a != NULL; a = pdf_next_annot(fz, a)) {
-        if (pdf_to_num(fz, pdf_annot_obj(fz, a)) == obj_num) return a;
-    }
-    for (pdf_annot *w = pdf_first_widget(fz, page); w != NULL; w = pdf_next_widget(fz, w)) {
-        if (pdf_to_num(fz, pdf_annot_obj(fz, w)) == obj_num) return w;
-    }
-    return NULL;
-}
-
 typedef struct QueryArgs {
     int (*fn)(fz_context *fz, pdf_document *pdf);
     int result;
@@ -889,171 +679,6 @@ int tpz_doc_can_save_incrementally(TpzContext *ctx, TpzDoc *doc) {
 
 int tpz_doc_is_linearized(TpzContext *ctx, TpzDoc *doc) {
     return query(ctx, doc, pdf_doc_was_linearized);
-}
-
-/* Whether annotations of `type` are drawn with a line of a width of their own */
-static int is_stroked(enum pdf_annot_type type) {
-    return type == PDF_ANNOT_INK || type == PDF_ANNOT_LINE || type == PDF_ANNOT_SQUARE || type == PDF_ANNOT_CIRCLE ||
-           type == PDF_ANNOT_POLYGON || type == PDF_ANNOT_POLY_LINE;
-}
-
-static void annot_info(fz_context *fz, pdf_annot *a, enum pdf_annot_type type, TpzAnnotInfo *info) {
-    memset(info, 0, sizeof(*info));
-    info->obj_num = pdf_to_num(fz, pdf_annot_obj(fz, a));
-    info->type = type;
-    info->rect = pdf_bound_annot(fz, a);
-
-    int ncomp = 0;
-    float col[4] = { 0, 0, 0, 0 };
-    pdf_annot_color(fz, a, &ncomp, col);
-    rgb_color(fz, ncomp, col, info->color);
-    info->has_color = ncomp > 0;
-    if (type != PDF_ANNOT_WIDGET && pdf_annot_has_author(fz, a)) {
-        const char *author = pdf_annot_author(fz, a);
-        info->author = author && author[0] ? author : NULL;
-    }
-    if (type != PDF_ANNOT_WIDGET) {
-        info->in_reply_to = reply_parent(fz, a);
-        fz_try(fz) {
-            info->modified = pdf_annot_modification_date(fz, a);
-            if (info->modified <= 0) info->modified = pdf_annot_creation_date(fz, a);
-        } fz_catch(fz) {
-            info->modified = 0;
-        }
-        if (info->modified < 0) info->modified = 0;
-    }
-
-    if (type == PDF_ANNOT_FREE_TEXT && pdf_annot_has_default_appearance(fz, a)) {
-        const char *font = NULL;
-        pdf_annot_default_appearance(fz, a, &font, &info->font_size, &ncomp, col);
-        if (font) snprintf(info->font_name, sizeof(info->font_name), "%s", font);
-        rgb_color(fz, ncomp, col, info->color);
-    }
-    if (is_stroked(type)) info->border_width = pdf_annot_border_width(fz, a);
-
-    const char *text;
-    if (type == PDF_ANNOT_WIDGET) {
-        info->widget_type = pdf_widget_type(fz, a);
-        info->is_readonly = pdf_widget_is_readonly(fz, a) != 0;
-        text = pdf_annot_field_value(fz, a);
-    } else {
-        text = pdf_annot_contents(fz, a);
-    }
-    info->contents = text && text[0] ? text : NULL;
-}
-
-/* Whether annotations of `type` mark a run of the page's text */
-static int marks_text(enum pdf_annot_type type) {
-    return type == PDF_ANNOT_HIGHLIGHT || type == PDF_ANNOT_UNDERLINE ||
-        type == PDF_ANNOT_STRIKE_OUT || type == PDF_ANNOT_SQUIGGLY;
-}
-
-/* The page text under text markup `a`, its lines apart, or NULL; the caller frees it */
-static char *marked_text(fz_context *fz, fz_stext_page *stext, pdf_annot *a) {
-    int n = pdf_annot_quad_point_count(fz, a);
-    if (n <= 0) return NULL;
-    fz_buffer *buf = fz_new_buffer(fz, 64);
-    char *line = NULL;
-    char *out = NULL;
-    fz_var(line);
-    fz_try(fz) {
-        for (int i = 0; i < n; i++) {
-            fz_quad q = pdf_annot_quad_point(fz, a, i);
-            line = fz_copy_rectangle(fz, stext, fz_rect_from_quad(q), 0);
-            if (line[0]) {
-                if (fz_buffer_storage(fz, buf, NULL) > 0) fz_append_byte(fz, buf, '\n');
-                fz_append_string(fz, buf, line);
-            }
-            fz_free(fz, line);
-            line = NULL;
-        }
-        if (fz_buffer_storage(fz, buf, NULL) > 0) {
-            fz_terminate_buffer(fz, buf);
-            unsigned char *data;
-            fz_buffer_storage(fz, buf, &data);
-            out = fz_strdup(fz, (const char *)data);
-        }
-    } fz_always(fz) {
-        fz_free(fz, line);
-        fz_drop_buffer(fz, buf);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-    return out;
-}
-
-static void list_annot_visit(fz_context *fz, pdf_annot *annot, int is_widget, void *ud) {
-    PageArgs *a = ud;
-    if (pdf_to_num(fz, pdf_annot_obj(fz, annot)) <= 0) return;
-    enum pdf_annot_type type = is_widget ? PDF_ANNOT_WIDGET : pdf_annot_type(fz, annot);
-    if (type == PDF_ANNOT_LINK || type == PDF_ANNOT_POPUP) return;
-    TpzAnnotInfo info;
-    annot_info(fz, annot, type, &info);
-    emit(fz, &a->out, &info);
-}
-
-static void do_page_annots(fz_context *fz, TpzDoc *doc, void *args) {
-    PageArgs *a = args;
-    pdf_document *pdf = pdf_specifics(fz, doc->doc);
-    if (!pdf) return;
-    pdf_page *page = pdf_load_page(fz, pdf, a->page);
-    fz_try(fz) each_annot_in_order(fz, page, list_annot_visit, a);
-    fz_always(fz) pdf_drop_page(fz, page);
-    fz_catch(fz) fz_rethrow(fz);
-}
-
-int tpz_doc_list_page_annots(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit_annot, void *user) {
-    PageArgs a = { .page = page_num, .out = { emit_annot, user } };
-    return run(ctx, doc, do_page_annots, &a);
-}
-
-static void do_marked_texts(fz_context *fz, TpzDoc *doc, void *args) {
-    PageArgs *a = args;
-    pdf_document *pdf = pdf_specifics(fz, doc->doc);
-    if (!pdf) return;
-    pdf_page *page = pdf_load_page(fz, pdf, a->page);
-    fz_stext_page *stext = NULL;
-    char *text = NULL;
-    fz_var(stext);
-    fz_var(text);
-    fz_try(fz) {
-        for (pdf_annot *annot = pdf_first_annot(fz, page); annot; annot = pdf_next_annot(fz, annot)) {
-            if (!marks_text(pdf_annot_type(fz, annot))) continue;
-            if (!stext) stext = fz_new_stext_page_from_page(fz, (fz_page *)page, NULL);
-            text = marked_text(fz, stext, annot);
-            TpzMarkedText item = { pdf_to_num(fz, pdf_annot_obj(fz, annot)), text };
-            if (text) emit(fz, &a->out, &item);
-            fz_free(fz, text);
-            text = NULL;
-        }
-    } fz_always(fz) {
-        fz_free(fz, text);
-        fz_drop_stext_page(fz, stext);
-        pdf_drop_page(fz, page);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
-}
-
-int tpz_doc_marked_texts(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit_text, void *user) {
-    PageArgs a = { .page = page_num, .out = { emit_text, user } };
-    return run(ctx, doc, do_marked_texts, &a);
-}
-
-static void do_has_redactions(fz_context *fz, TpzDoc *doc, void *args) {
-    int *found = args;
-    pdf_document *pdf = pdf_specifics(fz, doc->doc);
-    if (!pdf) return;
-    for (int p = 0, n = pdf_count_pages(fz, pdf); !*found && p < n; p++) {
-        pdf_obj *annots = pdf_dict_get(fz, pdf_lookup_page_obj(fz, pdf, p), PDF_NAME(Annots));
-        for (int i = 0, na = pdf_array_len(fz, annots); !*found && i < na; i++)
-            *found = pdf_name_eq(fz, pdf_dict_get(fz, pdf_array_get(fz, annots, i), PDF_NAME(Subtype)), PDF_NAME(Redact));
-    }
-}
-
-int tpz_doc_has_redactions(TpzContext *ctx, TpzDoc *doc) {
-    int found = 0;
-    return run(ctx, doc, do_has_redactions, &found) == 0 && found;
 }
 
 /* ---- Undo steps ---- */
