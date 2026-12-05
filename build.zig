@@ -104,10 +104,14 @@ pub fn build(b: *std.Build) void {
             },
         });
     } else {
-        // Desktop entry and hicolor SVG app icons
+        // Desktop entry, AppStream metainfo and hicolor SVG app icons
         b.installFile(
             "data/io.arrufat.trapezist.desktop",
             "share/applications/io.arrufat.trapezist.desktop",
+        );
+        b.installFile(
+            "data/io.arrufat.trapezist.metainfo.xml",
+            "share/metainfo/io.arrufat.trapezist.metainfo.xml",
         );
         b.installFile(
             "data/icons/hicolor/scalable/apps/io.arrufat.trapezist.svg",

@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.arrufat.trapezist</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+
+  <name>Trapezist</name>
+  <summary>Read and edit PDFs, ebooks and comics</summary>
+  <developer id="io.arrufat">
+    <name>Adrià Arrufat</name>
+  </developer>
+
+  <description>
+    <p>
+      Trapezist is a fast viewer for PDF, EPUB, MOBI, FB2, XPS and CBZ files, built on MuPDF.
+      Besides reading and annotating, it edits PDFs in ways usually found only in paid apps:
+    </p>
+    <ul>
+      <li>Redaction that deletes the text, images and drawings under a mark</li>
+      <li>Reordering, rotating, deleting, extracting and inserting pages</li>
+      <li>Cropping margins to what is drawn on each page</li>
+      <li>Compressing, repairing and password protecting files</li>
+      <li>Flattening annotations and form fields into the page</li>
+      <li>Editing bookmarks and document properties</li>
+      <li>Exporting to Word, OpenDocument, HTML, text or images</li>
+    </ul>
+    <p>
+      It highlights and comments, fills in forms, places saved signatures, and has a dark mode
+      that keeps colours recognizable.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.arrufat.trapezist.desktop</launchable>
+  <provides>
+    <binary>tpz</binary>
+  </provides>
+
+  <url type="homepage">https://github.com/arrufat/trapezist</url>
+  <url type="bugtracker">https://github.com/arrufat/trapezist/issues</url>
+  <url type="vcs-browser">https://github.com/arrufat/trapezist</url>
+
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+
+  <content_rating type="oars-1.1"/>
+
+  <categories>
+    <category>Office</category>
+    <category>Viewer</category>
+  </categories>
+  <keywords>
+    <keyword>PDF</keyword>
+    <keyword>EPUB</keyword>
+    <keyword>ebook</keyword>
+    <keyword>comic</keyword>
+    <keyword>annotate</keyword>
+    <keyword>redact</keyword>
+  </keywords>
+</component>
