@@ -215,92 +215,73 @@ pub const Action = enum {
     }
 };
 
-/// Map a GDK keyval + modifier mask to a viewer Action.
-/// Supports both Vim-style bindings and standard desktop shortcuts.
+/// The action of key `keyval` pressed with modifiers `mods`, as the shortcuts list them:
+/// with exactly those modifiers, or else without Shift, which typing a symbol may take,
+/// as may a lowercase letter typed with Ctrl
 pub fn mapKey(keyval: u32, mods: u32) Action {
-    const ctrl = (mods & Mod.CONTROL) != 0;
-    const shift = (mods & Mod.SHIFT) != 0;
-    const alt = (mods & Mod.ALT) != 0;
-
-    if (alt) {
-        return switch (keyval) {
-            Key.Left => .history_back,
-            Key.Right => .history_forward,
-            Key.Return => .show_properties,
-            else => .none,
-        };
+    var key = keyval;
+    var held = mods & (Mod.CONTROL | Mod.SHIFT | Mod.ALT);
+    // Alt's keys are the same with Ctrl
+    if (held & Mod.ALT != 0) held &= ~Mod.CONTROL;
+    const capital = key >= 'A' and key <= 'Z';
+    if (capital) key += 'a' - 'A';
+    const letter = key >= 'a' and key <= 'z';
+    // A letter typed alone is shifted as its case says, Caps Lock or not
+    if (letter and held & Mod.CONTROL == 0) held &= ~Mod.SHIFT;
+    if (capital) held |= Mod.SHIFT;
+    for ([_]u32{ held, held & ~Mod.SHIFT }, 0..) |m, i| {
+        if (i == 1 and letter and (capital or held & Mod.CONTROL == 0)) break;
+        for (bindings) |b| if (b.keyval == key and b.mods == m) return b.action;
     }
-
-    if (ctrl) {
-        return switch (keyval) {
-            Key.o => if (shift) .organize_pages else .open_file,
-            Key.O => .organize_pages,
-            Key.s => if (shift) .save_file_as else .save_file,
-            Key.S => .save_file_as,
-            Key.z => if (shift) .redo else .undo,
-            Key.Z, Key.y => .redo,
-            Key.p => .print_document,
-            Key.c => .copy_selection,
-            Key.x => .cut,
-            Key.v => if (shift) .paste_in_place else .paste,
-            Key.V => .paste_in_place,
-            Key.d => .toggle_dual_page,
-            Key.f => .open_search,
-            Key.g => if (shift) .search_prev else .search_next,
-            Key.G => .search_prev,
-            Key.l => .focus_page_entry,
-            Key.comma => .show_preferences,
-            Key.h => .toggle_chrome,
-            Key.b => .toggle_sidebar,
-            Key.q, Key.w => .quit,
-            // Ctrl+?, which some layouts report as Ctrl+Shift+/
-            Key.question => .show_shortcuts,
-            Key.slash => if (shift) .show_shortcuts else .none,
-            Key.plus, Key.equal, Key.KP_Add => .zoom_in,
-            Key.minus, Key.KP_Subtract => .zoom_out,
-            Key.@"0", Key.KP_0 => .zoom_reset,
-            else => .none,
-        };
-    }
-
-    return switch (keyval) {
-        Key.j, Key.Down => .scroll_down,
-        Key.k, Key.Up => .scroll_up,
-        Key.h, Key.Left => .scroll_left,
-        Key.l, Key.Right => .scroll_right,
-        Key.d => .half_page_down,
-        Key.u => .half_page_up,
-        Key.f, Key.Page_Down => .page_down,
-        Key.b, Key.Page_Up => .page_up,
-        Key.space => if (shift) .page_up else .page_down,
-        Key.n => .next_page,
-        Key.N => .search_prev,
-        Key.p => .prev_page,
-        Key.slash => .open_search,
-        Key.F3 => if (shift) .search_prev else .search_next,
-        Key.g, Key.Home => .first_page,
-        Key.G, Key.End => .last_page,
-        Key.plus, Key.equal, Key.KP_Add => .zoom_in,
-        Key.minus, Key.KP_Subtract => .zoom_out,
-        Key.@"0", Key.KP_0 => .zoom_reset,
-        Key.s, Key.w => .zoom_fit_width,
-        Key.a => .zoom_fit_page,
-        Key.F10 => .open_main_menu,
-        Key.F11 => .toggle_fullscreen,
-        Key.Tab => .toggle_sidebar,
-        Key.i => .toggle_dark_mode,
-        Key.L => .toggle_link_highlights,
-        Key.e => .toggle_annotate,
-        Key.D => .toggle_dual_page,
-        Key.c => .toggle_continuous,
-        Key.r => .rotate_cw,
-        Key.R => .rotate_ccw,
-        Key.bracketleft => .history_back,
-        Key.bracketright => .history_forward,
-        Key.q => .quit,
-        else => .none,
-    };
+    return .none;
 }
+
+const Binding = struct { keyval: u32, mods: u32, action: Action };
+
+/// Every key the shortcuts bind, parsed from their accelerators
+const bindings = blk: {
+    @setEvalBranchQuota(200_000);
+    var list: []const Binding = &.{};
+    for (shortcut_sections) |sec| for (sec[1]) |sc| if (sc.action != .none and sc.bound) {
+        list = list ++ parseAccels(sc.accel, sc.action);
+    };
+    for (unlisted) |u| list = list ++ parseAccels(u[0], u[1]);
+    const out = list[0..list.len].*;
+    break :blk out;
+};
+
+/// Each of the space-separated accelerators in `accels`, as gtk_accelerator_parse() reads
+/// them, bound to `action`
+fn parseAccels(comptime accels: []const u8, comptime action: Action) []const Binding {
+    var list: []const Binding = &.{};
+    var it = std.mem.tokenizeScalar(u8, accels, ' ');
+    while (it.next()) |accel| {
+        var rest = accel;
+        var mods: u32 = 0;
+        while (rest.len > 0 and rest[0] == '<') {
+            const end = std.mem.indexOfScalar(u8, rest, '>').?;
+            const name = rest[1..end];
+            mods |= if (std.mem.eql(u8, name, "Control")) Mod.CONTROL else if (std.mem.eql(u8, name, "Shift")) Mod.SHIFT else if (std.mem.eql(u8, name, "Alt")) Mod.ALT else @compileError("modifier " ++ name);
+            rest = rest[end + 1 ..];
+        }
+        list = list ++ .{Binding{ .keyval = @field(Key, rest), .mods = mods, .action = action }};
+    }
+    return list;
+}
+
+/// Keys bound besides those the shortcuts list: other ways to type them, and keys
+/// listed together for several actions
+const unlisted = [_]struct { []const u8, Action }{
+    .{ "Down j", .scroll_down },
+    .{ "Up k", .scroll_up },
+    .{ "Left h", .scroll_left },
+    .{ "Right l", .scroll_right },
+    .{ "equal KP_Add <Control>equal <Control>KP_Add", .zoom_in },
+    .{ "KP_Subtract <Control>KP_Subtract", .zoom_out },
+    .{ "KP_0 <Control>KP_0", .zoom_reset },
+    // Ctrl+?, which some layouts report as Ctrl+Shift+/
+    .{ "<Control><Shift>slash", .show_shortcuts },
+};
 
 pub const Shortcut = struct {
     title: [*:0]const u8,
@@ -308,11 +289,14 @@ pub const Shortcut = struct {
     /// shown in menus
     accel: [:0]const u8,
     subtitle: ?[*:0]const u8 = null,
-    /// The menu item it is shown beside, if any
+    /// What the keys do, shown beside its menu item; .none when the view they are pressed
+    /// in handles them
     action: Action = .none,
+    /// Whether the window binds the keys to `action`, else the view they are pressed in
+    bound: bool = true,
 };
 
-/// The keys `mapKey` knows, as the shortcuts dialog lists them
+/// The keys, as the shortcuts dialog lists them: `mapKey` binds those with an action
 pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
     .{ "Document", &.{
         .{ .title = "Open", .accel = "<Control>o", .action = .open_file },
@@ -320,29 +304,29 @@ pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
         .{ .title = "Save As", .accel = "<Control><Shift>s", .action = .save_file_as },
         .{ .title = "Print", .accel = "<Control>p", .action = .print_document },
         .{ .title = "Properties", .accel = "<Alt>Return", .action = .show_properties },
-        .{ .title = "Quit", .accel = "<Control>q <Control>w q" },
-        .{ .title = "Main Menu", .accel = "F10" },
+        .{ .title = "Quit", .accel = "<Control>q <Control>w q", .action = .quit },
+        .{ .title = "Main Menu", .accel = "F10", .action = .open_main_menu },
         .{ .title = "Preferences", .accel = "<Control>comma", .action = .show_preferences },
         .{ .title = "Keyboard Shortcuts", .accel = "<Control>question", .action = .show_shortcuts },
     } },
     .{ "Navigation", &.{
         .{ .title = "Scroll", .accel = "Up Down Left Right", .subtitle = "Or h, j, k and l" },
-        .{ .title = "Half a Page Down", .accel = "d" },
-        .{ .title = "Half a Page Up", .accel = "u" },
-        .{ .title = "Screen Down", .accel = "Page_Down space f" },
-        .{ .title = "Screen Up", .accel = "Page_Up <Shift>space b" },
-        .{ .title = "Next Page", .accel = "n" },
-        .{ .title = "Previous Page", .accel = "p" },
-        .{ .title = "First Page", .accel = "Home g" },
-        .{ .title = "Last Page", .accel = "End <Shift>g" },
-        .{ .title = "Go to Page", .accel = "<Control>l" },
+        .{ .title = "Half a Page Down", .accel = "d", .action = .half_page_down },
+        .{ .title = "Half a Page Up", .accel = "u", .action = .half_page_up },
+        .{ .title = "Screen Down", .accel = "Page_Down space f", .action = .page_down },
+        .{ .title = "Screen Up", .accel = "Page_Up <Shift>space b", .action = .page_up },
+        .{ .title = "Next Page", .accel = "n", .action = .next_page },
+        .{ .title = "Previous Page", .accel = "p", .action = .prev_page },
+        .{ .title = "First Page", .accel = "Home g", .action = .first_page },
+        .{ .title = "Last Page", .accel = "End <Shift>g", .action = .last_page },
+        .{ .title = "Go to Page", .accel = "<Control>l", .action = .focus_page_entry },
         .{ .title = "Back", .accel = "<Alt>Left bracketleft", .action = .history_back },
         .{ .title = "Forward", .accel = "<Alt>Right bracketright", .action = .history_forward },
     } },
     .{ "Search", &.{
         .{ .title = "Find", .accel = "<Control>f slash", .action = .open_search },
-        .{ .title = "Next Match", .accel = "<Control>g F3" },
-        .{ .title = "Previous Match", .accel = "<Control><Shift>g <Shift>F3 <Shift>n" },
+        .{ .title = "Next Match", .accel = "<Control>g F3", .action = .search_next },
+        .{ .title = "Previous Match", .accel = "<Control><Shift>g <Shift>F3 <Shift>n", .action = .search_prev },
     } },
     .{ "View", &.{
         .{ .title = "Zoom In", .accel = "<Control>plus plus", .action = .zoom_in },
@@ -356,22 +340,22 @@ pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
         .{ .title = "Highlight Links", .accel = "<Shift>l", .action = .toggle_link_highlights },
         .{ .title = "Rotate Clockwise", .accel = "r", .action = .rotate_cw },
         .{ .title = "Rotate Counter-Clockwise", .accel = "<Shift>r", .action = .rotate_ccw },
-        .{ .title = "Sidebar", .accel = "<Control>b Tab" },
+        .{ .title = "Sidebar", .accel = "<Control>b Tab", .action = .toggle_sidebar },
         .{ .title = "Headerbar", .accel = "<Control>h", .action = .toggle_chrome },
         .{ .title = "Fullscreen", .accel = "F11", .action = .toggle_fullscreen },
     } },
     .{ "Annotations", &.{
-        .{ .title = "Annotation Toolbar", .accel = "e" },
-        .{ .title = "Undo", .accel = "<Control>z" },
-        .{ .title = "Redo", .accel = "<Control><Shift>z <Control>y" },
+        .{ .title = "Annotation Toolbar", .accel = "e", .action = .toggle_annotate },
+        .{ .title = "Undo", .accel = "<Control>z", .action = .undo },
+        .{ .title = "Redo", .accel = "<Control><Shift>z <Control>y", .action = .redo },
         .{ .title = "Copy Selected Text or Annotation", .accel = "<Control>c", .action = .copy_selection },
         .{ .title = "Select Text in a Box", .accel = "", .subtitle = "Drag with Alt held: one column, or part of a table" },
-        .{ .title = "Cut Selected Annotation", .accel = "<Control>x" },
-        .{ .title = "Paste Annotation", .accel = "<Control>v", .subtitle = "At the pointer" },
-        .{ .title = "Paste Annotation in Place", .accel = "<Control><Shift>v", .subtitle = "On the current page" },
+        .{ .title = "Cut Selected Annotation", .accel = "<Control>x", .action = .cut },
+        .{ .title = "Paste Annotation", .accel = "<Control>v", .subtitle = "At the pointer", .action = .paste },
+        .{ .title = "Paste Annotation in Place", .accel = "<Control><Shift>v", .subtitle = "On the current page", .action = .paste_in_place },
         .{ .title = "Move Selected Annotation", .accel = "Up Down Left Right", .subtitle = "Shift: faster; Ctrl or Alt: by a pixel" },
         .{ .title = "Edit Selected Text", .accel = "Return" },
-        .{ .title = "Delete Selected Annotation", .accel = "Delete BackSpace", .action = .delete_annot },
+        .{ .title = "Delete Selected Annotation", .accel = "Delete BackSpace", .action = .delete_annot, .bound = false },
         .{ .title = "Finish Typing or Drawing", .accel = "Escape <Control>Return" },
     } },
     .{ "Organize Pages", &.{
