@@ -53,15 +53,16 @@ pub const Dialog = struct {
         return .{ .dialog = dialog, .page = page, .ok = h.action };
     }
 
-    /// Show it over `parent`, freeing `state` (with an `allocator` field) once it closes
+    /// Show it over `parent`, freeing `state` (with an `allocator` field) once it is gone:
+    /// not once it closes, as its rows still tell of changes while they go
     pub fn present(self: Dialog, parent: *c.GtkWidget, comptime S: type, state: *S) void {
         const Free = struct {
-            fn onClosed(_: *c.AdwDialog, data: ?*anyopaque) callconv(.c) void {
+            fn onGone(data: ?*anyopaque, _: ?*c.GObject) callconv(.c) void {
                 const s = ui.cast(*S, data.?);
                 s.allocator.destroy(s);
             }
         };
-        ui.connect(self.dialog, "closed", &Free.onClosed, state);
+        c.g_object_weak_ref(ui.cast(*c.GObject, self.dialog), &Free.onGone, state);
         c.adw_dialog_present(self.dialog, parent);
     }
 
