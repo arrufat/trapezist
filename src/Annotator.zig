@@ -1669,7 +1669,6 @@ fn activateTransform(self: *Annotator, t: *Transform) void {
         t.texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples);
     }
     doc.setHiddenAnnot(t.ref);
-    w.rerenderPages(&.{t.ref.page_index});
 }
 
 fn updateTransform(self: *Annotator, t: *Transform, x: f64, y: f64, shift: bool) void {
@@ -1741,8 +1740,7 @@ fn applyTransform(self: *Annotator, t: *Transform) void {
         .resize => @abs(t.sx - 1.0) > 0.001 or @abs(t.sy - 1.0) > 0.001,
         .rotate => @abs(t.angle) > 0.001,
     };
-    // Shown again by the edit, else here
-    if (!changed and t.page == page) return w.rerenderPages(&.{page});
+    if (!changed and t.page == page) return;
     if (t.kind == .move and t.page != page) return self.moveToPage(t);
 
     if (t.kind == .resize and t.annot_type == .free_text) {
@@ -1790,7 +1788,6 @@ fn dropTransform(self: *Annotator) void {
     if (t.active and !t.applied) {
         const w = self.window();
         if (w.doc) |doc| doc.setHiddenAnnot(null);
-        w.rerenderPages(&.{t.ref.page_index});
     }
 }
 
@@ -1836,7 +1833,6 @@ fn beginInlineText(self: *Annotator, target: InlineText.Target, initial_text: []
     const doc = w.doc orelse return;
     if (target.obj_num != 0) {
         doc.setHiddenAnnot(.{ .page_index = target.page_index, .obj_num = target.obj_num });
-        w.rerenderPages(&.{target.page_index});
     }
     self.finishField();
     // Show the text in the colour the page will draw it in
@@ -1930,10 +1926,7 @@ fn commitInlineText(self: *Annotator) ?AnnotRef {
     if (t.page_index >= w.layout.page_sizes_pt.len) return null;
     var ref: AnnotRef = .{ .page_index = t.page_index, .obj_num = t.obj_num };
 
-    if (editing and !done.modified) {
-        w.rerenderPages(&.{t.page_index});
-        return ref;
-    }
+    if (editing and !done.modified) return ref;
     if (done.isBlank()) {
         if (!editing) return null;
         doc.deleteAnnot(t.page_index, t.obj_num, false) catch {

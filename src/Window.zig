@@ -318,8 +318,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .find = Find.init(allocator),
     };
     self.find.connect();
-    self.sidebar.layers.on_change = &onLayersChanged;
-    self.sidebar.layers.userdata = self;
     self.syncLayoutToggles();
     self.layout.fit_width_padding = 0;
 
@@ -991,8 +989,9 @@ fn onDocChanged(context: *anyopaque, change: Document.Change) void {
     switch (change) {
         .pages => |pages| self.invalidateAndRerenderPages(pages),
         .all_pages => self.invalidateAndRerenderAll(),
+        .drawing => |pages| return self.rerenderPages(pages),
         .layout => self.pagesChanged(),
-        .metadata => {},
+        .metadata => self.updateWindowTitle(),
         .outline => self.outlineChanged(),
     }
     self.session.setDirty(doc.hasUnsavedChanges());
@@ -1074,10 +1073,6 @@ pub fn leaveOrganize(self: *Window, page: ?usize) void {
 
 fn onOrganizeDone(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Window, userdata orelse return).leaveOrganize(null);
-}
-
-fn onLayersChanged(userdata: ?*anyopaque) void {
-    cast(*Window, userdata orelse return).invalidateAndRerenderAll();
 }
 
 /// After a change that may touch any page, as undoing an edit MuPDF can't place

@@ -21,9 +21,6 @@ entries: std.ArrayList(Entry) = .empty,
 doc: ?*Document = null,
 /// Set while the check boxes are set from the document, which isn't a click
 syncing: bool = false,
-/// After a layer was shown or hidden, to draw the pages again
-on_change: ?*const fn (userdata: ?*anyopaque) void = null,
-userdata: ?*anyopaque = null,
 
 const Entry = struct {
     button: ?*c.GtkCheckButton,
@@ -121,5 +118,4 @@ fn onToggled(button: *c.GtkCheckButton, data: ?*anyopaque) callconv(.c) void {
     if (self.entries.items[index].kind == .radio and c.gtk_check_button_get_active(button) == 0) return;
     doc.toggleLayer(index) catch {};
     self.sync();
-    if (self.on_change) |f| f(self.userdata);
 }

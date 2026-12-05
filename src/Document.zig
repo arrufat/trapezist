@@ -686,6 +686,9 @@ pub const Change = union(enum) {
     pages: []const usize,
     /// The content of any page
     all_pages,
+    /// Only how these pages are drawn, not the PDF: an annotation left out while edited
+    /// in place, or shown again
+    drawing: []const usize,
     /// The pages themselves: their number, order, sizes or rotation; `page_map` and
     /// `render_map` tell where each went
     layout,
@@ -966,6 +969,7 @@ pub fn freeLayers(allocator: Allocator, items: []const Layer) void {
 pub fn toggleLayer(self: *Document, index: usize) !void {
     if (mc.tpz_doc_toggle_layer(self.root_ctx, self.doc, @intCast(index)) != 0) return error.LayerFailed;
     self.invalidateAllPages();
+    self.notify(.all_pages);
 }
 
 fn pageLink(allocator: Allocator, raw: *const mc.TpzLink) Allocator.Error!?PageLink {
@@ -1457,8 +1461,14 @@ pub fn setHiddenAnnot(self: *Document, annot: ?AnnotRef) void {
     } else {
         mc.tpz_doc_hide_annot(self.root_ctx, self.doc, 0, 0);
     }
-    if (old) |o| self.dropDrawing(o.page_index);
-    if (annot) |a| self.dropDrawing(a.page_index);
+    var pages: [2]usize = undefined;
+    var n: usize = 0;
+    for ([_]?AnnotRef{ old, annot }) |ref| if (ref) |r| {
+        self.dropDrawing(r.page_index);
+        pages[n] = r.page_index;
+        n += 1;
+    };
+    if (n > 0) self.notify(.{ .drawing = pages[0..n] });
 }
 
 /// Evict all cached display lists (e.g. after document-level undo/redo).

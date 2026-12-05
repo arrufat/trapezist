@@ -753,12 +753,13 @@ test "every change is told to on_change, once" {
     _ = try doc.undo();
     try doc.rotatePages(&.{1}, 90);
     try doc.setMetadata("info:Title", "Told");
-    // Hiding an annotation while it is dragged is no change
+    // Hiding an annotation while it is dragged changes how its page is drawn only
     doc.setHiddenAnnot(.{ .page_index = 0, .obj_num = text });
     doc.setHiddenAnnot(null);
+    doc.setHiddenAnnot(null);
 
-    try std.testing.expectEqual(@as(usize, 5), heard.n);
-    try std.testing.expectEqualSlices(std.meta.Tag(Change), &.{ .pages, .pages, .all_pages, .layout, .metadata }, heard.tags[0..5]);
+    try std.testing.expectEqual(@as(usize, 7), heard.n);
+    try std.testing.expectEqualSlices(std.meta.Tag(Change), &.{ .pages, .pages, .all_pages, .layout, .metadata, .drawing, .drawing }, heard.tags[0..7]);
     try std.testing.expectEqualSlices(usize, &.{ 1, 2 }, heard.pages[0..2]);
 }
 
