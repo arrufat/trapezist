@@ -2,17 +2,17 @@
 <gresources>
   <!-- GtkApplication adds <resource base path>/icons to the icon theme -->
   <gresource prefix="/io/arrufat/trapezist/icons/scalable/actions">
-    <file preprocess="xml-stripblanks" alias="pointer-symbolic.svg">icons/scalable/actions/pointer-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="marker-symbolic.svg">icons/scalable/actions/marker-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="redact-symbolic.svg">icons/scalable/actions/redact-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="sticky-note-symbolic.svg">icons/scalable/actions/sticky-note-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="insert-caret-symbolic.svg">icons/scalable/actions/insert-caret-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="layers-symbolic.svg">icons/scalable/actions/layers-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="shapes-symbolic.svg">icons/scalable/actions/shapes-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="shape-arrow-symbolic.svg">icons/scalable/actions/shape-arrow-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="shape-rectangle-symbolic.svg">icons/scalable/actions/shape-rectangle-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="shape-ellipse-symbolic.svg">icons/scalable/actions/shape-ellipse-symbolic.svg</file>
-    <file preprocess="xml-stripblanks" alias="shape-polygon-symbolic.svg">icons/scalable/actions/shape-polygon-symbolic.svg</file>
+    <file alias="pointer-symbolic.svg">icons/scalable/actions/pointer-symbolic.svg</file>
+    <file alias="marker-symbolic.svg">icons/scalable/actions/marker-symbolic.svg</file>
+    <file alias="redact-symbolic.svg">icons/scalable/actions/redact-symbolic.svg</file>
+    <file alias="sticky-note-symbolic.svg">icons/scalable/actions/sticky-note-symbolic.svg</file>
+    <file alias="insert-caret-symbolic.svg">icons/scalable/actions/insert-caret-symbolic.svg</file>
+    <file alias="layers-symbolic.svg">icons/scalable/actions/layers-symbolic.svg</file>
+    <file alias="shapes-symbolic.svg">icons/scalable/actions/shapes-symbolic.svg</file>
+    <file alias="shape-arrow-symbolic.svg">icons/scalable/actions/shape-arrow-symbolic.svg</file>
+    <file alias="shape-rectangle-symbolic.svg">icons/scalable/actions/shape-rectangle-symbolic.svg</file>
+    <file alias="shape-ellipse-symbolic.svg">icons/scalable/actions/shape-ellipse-symbolic.svg</file>
+    <file alias="shape-polygon-symbolic.svg">icons/scalable/actions/shape-polygon-symbolic.svg</file>
   </gresource>
   <!-- Cursors the Adwaita cursor theme lacks, at 1x, 2x and 3x -->
   <gresource prefix="/io/arrufat/trapezist/cursors">
