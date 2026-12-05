@@ -36,7 +36,6 @@ jobs:
             pkgconf:p
             librsvg:p
             adwaita-icon-theme:p
-          install: zip
 
       # The version in build.zig.zon's minimum_zig_version
       - uses: mlugg/setup-zig@v2
@@ -90,10 +89,10 @@ jobs:
           gtk4-update-icon-cache -q -t -f "$dist/share/icons/Adwaita" || true
 
           cp LICENSE "$dist/"
-          zip -qr "$dist.zip" "$dist"
-          du -sh "$dist" "$dist.zip"
+          du -sh "$dist"
 
       - uses: actions/upload-artifact@v4
         with:
           name: trapezist-windows-x86_64
-          path: trapezist-windows-x86_64.zip
+          # The folder, which the artifact zips once
+          path: trapezist-windows-x86_64
