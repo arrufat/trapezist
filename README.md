@@ -41,27 +41,6 @@ zig build run -- document.pdf   # build and run
 zig build test                  # run the tests
 ```
 
-## Code signing policy
-
-Windows releases aren't signed yet.
-
-Every release is built from this repository by
-[GitHub Actions](.github/workflows/windows.yml), from the commit its tag points to. The
-installer and the zip contain Trapezist and the open-source libraries it uses, unchanged
-from [MSYS2](https://www.msys2.org).
-
-Team roles:
-
-- Committers and reviewers: [Adrià Arrufat](https://github.com/arrufat)
-- Approvers: [Adrià Arrufat](https://github.com/arrufat)
-
-### Privacy policy
-
-This program will not transfer any information to other networked systems unless
-specifically requested by the user or the person installing or operating it. Trapezist
-makes no network connections of its own; it opens a web page in your browser only when you
-click a link.
-
 ## License
 
 [GNU Affero General Public License v3.0](LICENSE)
