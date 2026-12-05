@@ -1410,7 +1410,8 @@ fn cachedStext(self: *Document, page_index: usize) ?*mc.fz_stext_page {
 }
 
 /// A new structured text of `page_index`, which the caller drops. With `cache_dl` the
-/// page's display list is kept for rendering too; else a cached one is only reused.
+/// page's display list is kept for rendering too; else a cached one is reused, or the
+/// text, without images, read from the page.
 fn newStext(self: *Document, page_index: usize, cache_dl: bool) ?*mc.fz_stext_page {
     if (page_index >= self.pageCount()) return null;
     const dl = if (cache_dl) self.acquireDisplayList(self.root_ctx, page_index) else blk: {
@@ -1418,7 +1419,7 @@ fn newStext(self: *Document, page_index: usize, cache_dl: bool) ?*mc.fz_stext_pa
         const cached = self.findCachedDisplayList(page_index);
         const kept = if (cached) |entry| mupdf.keepDisplayList(self.root_ctx, entry.dl) else null;
         self.dl_mutex.unlock(self.io);
-        break :blk kept orelse mc.tpz_doc_new_display_list(self.root_ctx, self.doc, @intCast(page_index), null, 0);
+        break :blk kept orelse return mc.tpz_doc_new_text(self.root_ctx, self.doc, @intCast(page_index));
     };
     defer if (dl) |d| mupdf.dropDisplayList(self.root_ctx, d);
     return mc.tpz_stext_new(self.root_ctx, dl orelse return null);

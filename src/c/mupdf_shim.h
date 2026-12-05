@@ -156,6 +156,9 @@ int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options);
 
 /* Structured text, recorded from a display list; it needs no document lock */
 fz_stext_page *tpz_stext_new(TpzContext *ctx, fz_display_list *dl);
+/* The text of page `page_num`, without its images, read straight from the page: for a
+ * search, which needs no display list */
+fz_stext_page *tpz_doc_new_text(TpzContext *ctx, TpzDoc *doc, int page_num);
 /* Emits the UTF-8 text, as one const char, read from a to b, or else, if `block`, of
  * each line's characters in the box with corners a and b; 0 on success */
 int tpz_stext_copy(TpzContext *ctx, fz_stext_page *st, fz_point a, fz_point b, int block, TpzEmit emit, void *user);

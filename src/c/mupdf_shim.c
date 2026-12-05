@@ -353,38 +353,77 @@ static void run_annot_visit(fz_context *fz, pdf_annot *annot, int is_widget, voi
     pdf_run_annot(fz, annot, ud, fz_identity, NULL);
 }
 
-static void do_new_display_list(fz_context *fz, TpzDoc *doc, void *args) {
-    PageArgs *a = args;
-    pdf_document *pdf = pdf_specifics(fz, doc->doc);
-    if (!pdf) {
-        a->result = fz_new_display_list_from_page_number(fz, doc->doc, a->page);
-        return;
-    }
-    pdf_page *page = pdf_load_page(fz, pdf, a->page);
-    fz_display_list *list = NULL;
+/* What a page draws, into a device made for its bounds, which is closed after: a PDF's
+ * annotations among its form fields as they are listed */
+typedef fz_device *(*NewDevice)(fz_context *fz, fz_rect bounds, void **result);
+
+static void *run_page(fz_context *fz, TpzDoc *doc, int page_num, NewDevice new_device) {
+    fz_page *page = fz_load_page(fz, doc->doc, page_num);
+    pdf_page *pdf_page = pdf_page_from_fz_page(fz, page);
+    void *result = NULL;
     fz_device *dev = NULL;
-    fz_var(list);
     fz_var(dev);
     fz_try(fz) {
-        list = fz_new_display_list(fz, fz_bound_page(fz, (fz_page *)page));
-        dev = fz_new_list_device(fz, list);
-        pdf_run_page_contents(fz, page, dev, fz_identity, NULL);
-        each_annot_in_order(fz, page, run_annot_visit, dev);
+        dev = new_device(fz, fz_bound_page(fz, page), &result);
+        if (pdf_page) {
+            pdf_run_page_contents(fz, pdf_page, dev, fz_identity, NULL);
+            each_annot_in_order(fz, pdf_page, run_annot_visit, dev);
+        } else {
+            fz_run_page(fz, page, dev, fz_identity, NULL);
+        }
         fz_close_device(fz, dev);
-        a->result = list;
-        list = NULL;
     } fz_always(fz) {
         fz_drop_device(fz, dev);
-        fz_drop_display_list(fz, list);
-        pdf_drop_page(fz, page);
+        fz_drop_page(fz, page);
     } fz_catch(fz) {
         fz_rethrow(fz);
     }
+    return result;
+}
+
+static fz_device *new_list_device(fz_context *fz, fz_rect bounds, void **result) {
+    fz_display_list *list = fz_new_display_list(fz, bounds);
+    fz_device *dev = NULL;
+    fz_try(fz) dev = fz_new_list_device(fz, list);
+    fz_catch(fz) {
+        fz_drop_display_list(fz, list);
+        fz_rethrow(fz);
+    }
+    *result = list;
+    return dev;
+}
+
+static fz_device *new_text_device(fz_context *fz, fz_rect bounds, void **result) {
+    fz_stext_page *text = fz_new_stext_page(fz, bounds);
+    fz_device *dev = NULL;
+    fz_try(fz) dev = fz_new_stext_device(fz, text, NULL);
+    fz_catch(fz) {
+        fz_drop_stext_page(fz, text);
+        fz_rethrow(fz);
+    }
+    *result = text;
+    return dev;
+}
+
+static void do_new_display_list(fz_context *fz, TpzDoc *doc, void *args) {
+    PageArgs *a = args;
+    a->result = run_page(fz, doc, a->page, new_list_device);
+}
+
+static void do_new_text(fz_context *fz, TpzDoc *doc, void *args) {
+    PageArgs *a = args;
+    a->result = run_page(fz, doc, a->page, new_text_device);
 }
 
 fz_display_list *tpz_doc_new_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, char *err_buf, size_t err_len) {
     PageArgs a = { .page = page_num };
     run(ctx, doc, do_new_display_list, &a, err_buf, err_len);
+    return a.result;
+}
+
+fz_stext_page *tpz_doc_new_text(TpzContext *ctx, TpzDoc *doc, int page_num) {
+    PageArgs a = { .page = page_num };
+    run(ctx, doc, do_new_text, &a, NULL, 0);
     return a.result;
 }
 
