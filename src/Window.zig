@@ -2177,6 +2177,7 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.page_info_idle = 0;
     if (self.floating_hide_timer != 0) _ = c.g_source_remove(self.floating_hide_timer);
     self.floating_hide_timer = 0;
+    self.tools.deinit();
     self.closeDocument(false);
     self.session.deinit();
     self.annot_bar.destroy();

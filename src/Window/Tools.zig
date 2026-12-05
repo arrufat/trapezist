@@ -7,6 +7,8 @@ const std = @import("std");
 const c = @import("c");
 
 const Document = @import("../Document.zig");
+const mc = @import("mupdf_c");
+const mupdf = @import("mupdf");
 pub const Export = @import("Tools/Export.zig");
 const Window = @import("../Window.zig");
 const dialogs = @import("../dialogs.zig");
@@ -30,6 +32,17 @@ pub const Kind = enum {
             .repair => "repaired",
             .protect => "protected",
             .unprotect => "unlocked",
+        };
+    }
+
+    /// What the toast says while the copy is written
+    fn progress(kind: Kind) [*:0]const u8 {
+        return switch (kind) {
+            .compress => "Compressing…",
+            .flatten => "Flattening…",
+            .repair => "Repairing…",
+            .protect => "Protecting…",
+            .unprotect => "Removing the password…",
         };
     }
 
@@ -57,6 +70,8 @@ export_page: usize = 0,
 /// The owner password, asked for to change the password of a PDF that restricts
 /// its readers; empty when the file's own password is enough
 owner: tools.password.Secret = .{},
+/// The copy being written, if any
+job: ?*Job = null,
 
 fn window(self: *Tools) *Window {
     return @alignCast(@fieldParentPtr("tools", self));
@@ -65,6 +80,10 @@ fn window(self: *Tools) *Window {
 /// Whether a tool can run: a PDF read from a file is open
 fn ready(self: *Tools) bool {
     const w = self.window();
+    if (self.job != null) {
+        w.showToast("Wait for the copy being written");
+        return false;
+    }
     _ = w.session.prepareSave() orelse return false;
     return w.session.path != null;
 }
@@ -296,52 +315,142 @@ fn chooseDest(self: *Tools, kind: Kind, opts: Document.RewriteOptions) void {
 }
 
 fn onDestChosen(self: *Tools, dest: [:0]const u8) void {
-    defer self.forget();
     const w = self.window();
     const session = &w.session;
-    if (dest.len == 0) return;
+    if (dest.len == 0 or self.job != null) return self.forget();
     if (session.dirty) {
         session.save();
-        if (session.dirty) return;
+        if (session.dirty) return self.forget();
     }
-    // Saving may have reopened it
-    const doc = w.doc orelse return;
-    const src = session.path orelse return;
-    const before = ui.fileSize(src);
-
-    // Written beside the file and then moved over it, as it may be the open one
-    var tmp_buf: [4096]u8 = undefined;
-    const tmp_path = std.mem.printSentinel(&tmp_buf, "{s}.tpz.tmp", .{dest}, 0) catch {
-        w.showToast("Path too long to save");
-        return;
-    };
-    session.watch(null);
-    const password = if (self.owner.len > 0) self.owner.slice() else session.password;
-    doc.rewrite(src, tmp_path, password, self.opts) catch {
-        std.Io.Dir.deleteFileAbsolute(w.io, tmp_path) catch {};
-        session.watch(session.path);
-        w.showDocError("Failed to write the PDF");
-        return;
-    };
-    std.Io.Dir.renameAbsolute(tmp_path, dest, w.io) catch {
-        std.Io.Dir.deleteFileAbsolute(w.io, tmp_path) catch {};
-        session.watch(session.path);
+    const src = session.path orelse return self.forget();
+    self.startJob(src, dest) catch {
+        self.forget();
         w.showToast("Failed to write the PDF");
-        return;
     };
+}
 
-    // It opens with the password just given, or the file's, which a rewrite keeps; copied,
-    // as opening forgets the file's
-    var reopen: tools.password.Secret = .{};
-    defer reopen.clear();
-    switch (self.kind) {
-        .protect => reopen = self.secrets.user,
-        .unprotect => {},
-        else => if (password) |p| reopen.set(p),
+/// A copy being written on a thread of its own, from the file, so the window goes on
+const Job = struct {
+    tools: *Tools,
+    thread: std.Thread = undefined,
+    /// A MuPDF context of its own: the document may close meanwhile
+    ctx: *mc.TpzContext,
+    src: [:0]u8,
+    dest: [:0]u8,
+    /// Written here, beside `dest`, and then moved over it, as it may be the open file
+    tmp: [:0]u8,
+    password: tools.password.Secret = .{},
+    before: ?u64,
+    toast: *c.AdwToast,
+    /// Set on the thread
+    failed: bool = false,
+    message: [256]u8 = @splat(0),
+    /// The idle that finishes it, once the thread queued it
+    idle: std.atomic.Value(c_uint) = .init(0),
+
+    fn run(job: *Job) void {
+        const t = job.tools;
+        const password: ?[:0]const u8 = if (job.password.len > 0) job.password.slice() else null;
+        Document.rewriteFile(job.ctx, job.src, job.tmp, password, t.opts) catch {
+            job.failed = true;
+            const msg = mupdf.caughtMessage(job.ctx);
+            const n = @min(msg.len, job.message.len - 1);
+            @memcpy(job.message[0..n], msg[0..n]);
+        };
+        job.idle.store(c.g_idle_add_once(&onJobDone, job), .release);
     }
-    session.openUnlocked(dest, if (reopen.len > 0) reopen.slice() else null);
+};
+
+fn startJob(self: *Tools, src: [:0]const u8, dest: [:0]const u8) !void {
+    const w = self.window();
+    const a = w.allocator;
+    const ctx = Document.newContext() orelse return error.OutOfMemory;
+    errdefer Document.freeContext(ctx);
+    const job = try a.create(Job);
+    errdefer a.destroy(job);
+    const src_copy = try a.dupeSentinel(u8, src, 0);
+    errdefer a.free(src_copy);
+    const dest_copy = try a.dupeSentinel(u8, dest, 0);
+    errdefer a.free(dest_copy);
+    const tmp = try std.mem.concatWithSentinel(a, u8, &.{ dest, ".tpz.tmp" }, 0);
+    errdefer a.free(tmp);
+    job.* = .{
+        .tools = self,
+        .ctx = ctx,
+        .src = src_copy,
+        .dest = dest_copy,
+        .tmp = tmp,
+        .before = ui.fileSize(src),
+        .toast = undefined,
+    };
+    if (if (self.owner.len > 0) self.owner.slice() else w.session.password) |p| job.password.set(p);
+    errdefer job.password.clear();
+    job.thread = try std.Thread.spawn(.{}, Job.run, .{job});
+    self.job = job;
+    job.toast = c.adw_toast_new(self.kind.progress()).?;
+    c.adw_toast_set_timeout(job.toast, 0);
+    _ = c.g_object_ref(job.toast);
+    c.adw_toast_overlay_add_toast(w.toast_overlay, job.toast);
+    w.session.watch(null);
+}
+
+/// Wait for the copy being written, if any, without opening it: the window is going
+pub fn deinit(self: *Tools) void {
+    const job = self.job orelse return;
+    job.thread.join();
+    const idle = job.idle.load(.acquire);
+    if (idle != 0) _ = c.g_source_remove(idle);
+    std.Io.Dir.deleteFileAbsolute(self.window().io, job.tmp) catch {};
+    self.endJob(job);
+}
+
+fn endJob(self: *Tools, job: *Job) void {
+    const a = self.window().allocator;
+    self.job = null;
+    self.forget();
+    c.adw_toast_dismiss(job.toast);
+    c.g_object_unref(job.toast);
+    Document.freeContext(job.ctx);
+    job.password.clear();
+    a.free(job.src);
+    a.free(job.dest);
+    a.free(job.tmp);
+    a.destroy(job);
+}
+
+fn onJobDone(data: ?*anyopaque) callconv(.c) void {
+    const job = cast(*Job, data.?);
+    const self = job.tools;
+    job.thread.join();
+    defer self.endJob(job);
+    const w = self.window();
+    const session = &w.session;
+    // It was written from this file: still open, it opens the copy in its place
+    const same = if (session.path) |p| std.mem.eql(u8, p, job.src) else false;
+    if (same) session.watch(session.path);
+    if (job.failed) {
+        std.Io.Dir.deleteFileAbsolute(w.io, job.tmp) catch {};
+        const msg = std.mem.sliceTo(&job.message, 0);
+        return w.showToast(if (msg.len > 0) msg else "Failed to write the PDF");
+    }
+    std.Io.Dir.renameAbsolute(job.tmp, job.dest, w.io) catch {
+        std.Io.Dir.deleteFileAbsolute(w.io, job.tmp) catch {};
+        return w.showToast("Failed to write the PDF");
+    };
+    if (same) {
+        // It opens with the password just given, or the file's, which a rewrite keeps;
+        // copied, as opening forgets the file's
+        var reopen: tools.password.Secret = .{};
+        defer reopen.clear();
+        switch (self.kind) {
+            .protect => reopen = self.secrets.user,
+            .unprotect => {},
+            else => reopen = job.password,
+        }
+        session.openUnlocked(job.dest, if (reopen.len > 0) reopen.slice() else null);
+    }
     switch (self.kind) {
-        .compress => showSizes(w, before, ui.fileSize(dest)),
+        .compress => showSizes(w, job.before, ui.fileSize(job.dest)),
         .flatten => w.showToast("Flattened PDF"),
         .repair => w.showToast("Repaired PDF"),
         .protect => w.showToast("Protected PDF"),

@@ -2518,6 +2518,26 @@ pub fn rewrite(
     password_z: ?[:0]const u8,
     opts: RewriteOptions,
 ) !void {
+    rewriteFile(self.root_ctx, src_path_z, dest_path_z, password_z, opts) catch |e| return switch (e) {
+        error.RewriteFailed => self.fail(e),
+        else => e,
+    };
+}
+
+/// A MuPDF context of its own, for work on another thread that outlives no document,
+/// such as `rewriteFile`; free it with `freeContext`
+pub fn newContext() ?*mc.TpzContext {
+    return mc.tpz_context_new(0);
+}
+
+/// As `rewrite`, in `ctx`, on any thread: why it failed is left for `mupdf.caughtMessage`
+pub fn rewriteFile(
+    ctx: *mc.TpzContext,
+    src_path_z: [:0]const u8,
+    dest_path_z: [:0]const u8,
+    password_z: ?[:0]const u8,
+    opts: RewriteOptions,
+) !void {
     const co = opts.compress;
     var w = mc.pdf_default_write_options;
     defer std.crypto.secureZero(u8, std.mem.asBytes(&w));
@@ -2577,7 +2597,7 @@ pub fn rewrite(
         .redraw_widgets = @intFromBool(opts.redraw_fields),
     };
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
-    if (mc.tpz_rewrite_file(self.root_ctx, src_path_z.ptr, pw, dest_path_z.ptr, &rw, &w) != 0) return self.fail(error.RewriteFailed);
+    if (mc.tpz_rewrite_file(ctx, src_path_z.ptr, pw, dest_path_z.ptr, &rw, &w) != 0) return error.RewriteFailed;
 }
 
 /// Pages being written, one at a time, to another format
