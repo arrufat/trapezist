@@ -1396,11 +1396,11 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
         if (self.show_links) if (self.doc) |doc| self.drawLinks(snapshot, doc, p, rx, ry);
 
         while (match_cursor < matches.len and matches[match_cursor].page_index == p) : (match_cursor += 1) {
-            const hr = self.layout.pageRectToScreen(p, rx, ry, matches[match_cursor].rect, 2.0);
-            if (self.find.search.current == match_cursor) {
-                draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ 1.0, 0.48, 0.0, 0.55 });
-            } else {
-                draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, .{ 1.0, 0.85, 0.0, 0.35 });
+            const m = matches[match_cursor];
+            const color: draw.Color = if (self.find.search.current == match_cursor) .{ 1.0, 0.48, 0.0, 0.55 } else .{ 1.0, 0.85, 0.0, 0.35 };
+            for (0..1 + m.more.len) |k| {
+                const hr = self.layout.pageRectToScreen(p, rx, ry, if (k == 0) m.rect else m.more[k - 1], 2.0);
+                draw.rect(snapshot, hr.x, hr.y, hr.w, hr.h, color);
             }
         }
 

@@ -42,7 +42,7 @@ pub fn deinit(self: *Search) void {
 }
 
 fn freeContexts(self: *Search, matches: []const SearchMatch) void {
-    for (matches) |m| if (m.context) |ctx| self.allocator.free(ctx);
+    for (matches) |m| m.deinit(self.allocator);
 }
 
 pub fn clear(self: *Search) void {

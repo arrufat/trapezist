@@ -321,12 +321,21 @@ pub const SearchOptions = struct {
 
 pub const SearchMatch = struct {
     page_index: usize,
+    /// Around the match on its first line
     rect: SelectionRect,
-    /// The text of the match's line, owned by whoever holds the match (see `Search`)
+    /// Around it on each further line it spans
+    more: []const SelectionRect = &.{},
+    /// The text of the match's first line
     context: ?[:0]u8 = null,
     /// Byte range of the match within `context`
     match_start: usize = 0,
     match_len: usize = 0,
+
+    /// Free what the match owns: `more` and `context`
+    pub fn deinit(self: SearchMatch, allocator: Allocator) void {
+        allocator.free(self.more);
+        if (self.context) |cx| allocator.free(cx);
+    }
 };
 
 /// An annotation's PDF subtype, numbered as MuPDF's `enum pdf_annot_type`
@@ -1032,8 +1041,20 @@ pub fn searchNeedleValid(self: *Document, needle_z: [:0]const u8, options: Searc
     return mc.tpz_search_needle_valid(self.root_ctx, needle_z.ptr, options.flags()) != 0;
 }
 
-fn searchMatch(_: Allocator, rect: *const mc.TpzRect) Allocator.Error!?SearchMatch {
-    return .{ .page_index = undefined, .rect = as(SelectionRect, rect.*) };
+fn searchMatch(allocator: Allocator, hit: *const mc.TpzSearchHit) Allocator.Error!?SearchMatch {
+    const rects: []const SelectionRect = @ptrCast(hit.rects[0..@intCast(hit.rect_count)]);
+    const more = try allocator.dupe(SelectionRect, rects[1..]);
+    errdefer allocator.free(more);
+    // The context is optional: a match keeps its place without one
+    const context: ?mupdf.MatchContext = mupdf.matchContext(allocator, @ptrCast(@alignCast(hit.begin_line)), @ptrCast(@alignCast(hit.begin_ch)), @ptrCast(@alignCast(hit.end_line)), @ptrCast(@alignCast(hit.end_ch))) catch null;
+    return .{
+        .page_index = undefined,
+        .rect = rects[0],
+        .more = more,
+        .context = if (context) |cx| cx.text else null,
+        .match_start = if (context) |cx| cx.start else 0,
+        .match_len = if (context) |cx| cx.len else 0,
+    };
 }
 
 /// Search `page_index` for `needle_z`, appending the matches to `out`
@@ -1064,16 +1085,9 @@ fn searchStext(
     out: *std.ArrayList(SearchMatch),
 ) !void {
     const first = out.items.len;
-    var gather: Gather(mc.TpzRect, SearchMatch, searchMatch) = .{ .allocator = allocator, .list = out };
+    var gather: Gather(mc.TpzSearchHit, SearchMatch, searchMatch) = .{ .allocator = allocator, .list = out };
     const rc = mc.tpz_stext_search(self.root_ctx, stext, needle_z.ptr, options.flags(), @TypeOf(gather).emit, &gather);
-    for (out.items[first..]) |*m| {
-        m.page_index = page_index;
-        // The context is optional: a match keeps its place without one
-        const context = (mupdf.matchContext(allocator, mupdf.stextPage(stext), as(mupdf.Rect, m.rect)) catch null) orelse continue;
-        m.context = context.text;
-        m.match_start = context.start;
-        m.match_len = context.len;
-    }
+    for (out.items[first..]) |*m| m.page_index = page_index;
     if (rc != 0) return error.SearchFailed;
 }
 
@@ -1243,7 +1257,7 @@ const PLACE_RADIUS = .{ .pages = 20, .divisor = 16 };
 pub fn findNear(self: *Document, allocator: Allocator, words: [:0]const u8, near: usize) ?SearchMatch {
     var found: std.ArrayList(SearchMatch) = .empty;
     defer {
-        for (found.items) |m| if (m.context) |ctx| allocator.free(ctx);
+        for (found.items) |m| m.deinit(allocator);
         found.deinit(allocator);
     }
     const buf = allocator.allocSentinel(u8, words.len, 0) catch return null;
@@ -1265,6 +1279,7 @@ pub fn findNear(self: *Document, allocator: Allocator, words: [:0]const u8, near
                 if (found.items.len > 0) {
                     var first = found.items[0];
                     first.context = null; // freed with the rest
+                    first.more = &.{};
                     return first;
                 }
                 len = std.mem.lastIndexOfScalar(u8, words[0..len], ' ') orelse break;
@@ -3820,7 +3835,7 @@ test "a search matches over lines and soft hyphens, but not pages, which wordsFr
 
     var found: std.ArrayList(SearchMatch) = .empty;
     defer {
-        for (found.items) |hit| if (hit.context) |cx| allocator.free(cx);
+        for (found.items) |hit| hit.deinit(allocator);
         found.deinit(allocator);
     }
     for ([_]struct { [:0]const u8, ?usize }{
@@ -3833,10 +3848,26 @@ test "a search matches over lines and soft hyphens, but not pages, which wordsFr
         .{ "expialidocious at the end", null },
         .{ "chi2", 1 },
     }) |case| {
-        for (found.items) |hit| if (hit.context) |cx| allocator.free(cx);
+        for (found.items) |hit| hit.deinit(allocator);
         found.clearRetainingCapacity();
         for (0..doc.pageCount()) |p| try doc.searchPage(allocator, p, case[0], .{}, &found);
         try std.testing.expectEqual(case[1], if (found.items.len > 0) found.items[0].page_index else null);
+    }
+
+    // A match over lines is one, with a box on each line, and its first line for context
+    {
+        var over: std.ArrayList(SearchMatch) = .empty;
+        defer {
+            for (over.items) |hit| hit.deinit(allocator);
+            over.deinit(allocator);
+        }
+        try doc.searchPage(allocator, 0, "beta gamma delta epsilon zeta eta theta", .{}, &over);
+        try std.testing.expectEqual(@as(usize, 1), over.items.len);
+        const hit = over.items[0];
+        try std.testing.expect(hit.more.len > 0);
+        const cx = hit.context.?;
+        try std.testing.expect(std.mem.startsWith(u8, cx[hit.match_start..], "beta"));
+        try std.testing.expectEqual(cx.len, hit.match_start + hit.match_len);
     }
 
     // Six words from the line of "chi2", over the lines and hyphens after it
@@ -4646,7 +4677,7 @@ test "flattening draws the annotations into the page, where they are no longer a
     // Its text is now the page's own
     var hits: std.ArrayList(SearchMatch) = .empty;
     defer {
-        for (hits.items) |hit| if (hit.context) |cx| alloc.free(cx);
+        for (hits.items) |hit| hit.deinit(alloc);
         hits.deinit(alloc);
     }
     try flat.searchPage(alloc, 0, "Flattened", .{}, &hits);

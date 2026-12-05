@@ -43,8 +43,6 @@ pub fn rotateAbout(degrees: f32, cx: f32, cy: f32) Matrix {
 
 const isPointInsideRect = c.fz_is_point_inside_rect;
 const intersectRect = c.fz_intersect_rect;
-const isValidRect = c.fz_is_valid_rect;
-const expandRect = c.fz_expand_rect;
 
 /// The MuPDF version built against; the library refuses a context for any other
 pub const version = c.FZ_VERSION;
@@ -190,50 +188,24 @@ pub fn imageAt(page: *StextPage, p: Point) ?*Image {
     return found;
 }
 
-fn charInside(ch: *const StextChar, area: Rect) bool {
-    const mid: Point = .{ .x = (ch.quad.ul.x + ch.quad.lr.x) * 0.5, .y = (ch.quad.ul.y + ch.quad.lr.y) * 0.5 };
-    return isPointInsideRect(mid, area) != 0;
-}
-
-/// The line holding `area`: the first with a character centred inside it
-fn lineHolding(page: *StextPage, area: Rect) ?*StextLine {
-    var blocks: Blocks = .init(page);
-    while (blocks.next()) |block| {
-        if (block.type != c.FZ_STEXT_BLOCK_TEXT or isValidRect(intersectRect(block.bbox, area)) == 0) continue;
-        var line = block.u.t.first_line;
-        while (line != null) : (line = line.*.next) {
-            if (isValidRect(intersectRect(line.*.bbox, area)) == 0) continue;
-            var ch = line.*.first_char;
-            while (ch != null) : (ch = ch.*.next) {
-                if (charInside(ch, area)) return line;
-            }
-        }
-    }
-    return null;
-}
-
-/// The text of the line holding a match, and the byte range of the match in it
+/// The text of the line a match begins on, and the byte range of the match in it
 pub const MatchContext = struct { text: [:0]u8, start: usize, len: usize };
 
-/// The context of the match `rect` bounds, by the characters centred inside it; null if
-/// none are
-pub fn matchContext(allocator: Allocator, page: *StextPage, rect: Rect) Allocator.Error!?MatchContext {
-    // A little slack, so characters drawn at the box's edge count
-    const area = expandRect(rect, 0.5);
-    const line = lineHolding(page, area) orelse return null;
+/// The context of the match from `begin` on `begin_line` to `end`, inclusive, on
+/// `end_line`: to the end of the line if it goes on to another
+pub fn matchContext(allocator: Allocator, begin_line: *const StextLine, begin: *const StextChar, end_line: *const StextLine, end: *const StextChar) Allocator.Error!MatchContext {
     var text: std.ArrayList(u8) = .empty;
     errdefer text.deinit(allocator);
-    var start: ?usize = null;
-    var end: usize = 0;
-    var ch = line.first_char;
+    var start: usize = 0;
+    var stop: ?usize = null;
+    var ch = begin_line.first_char;
     while (ch != null) : (ch = ch.*.next) {
-        const inside = charInside(ch, area);
-        if (inside and start == null) start = text.items.len;
+        if (ch == begin) start = text.items.len;
         try appendRune(allocator, &text, ch.*.c);
-        if (inside) end = text.items.len;
+        if (ch == end and begin_line == end_line) stop = text.items.len;
     }
-    const from = start orelse 0;
-    return .{ .text = try text.toOwnedSliceSentinel(allocator, 0), .start = from, .len = end - from };
+    const len = (stop orelse text.items.len) - start;
+    return .{ .text = try text.toOwnedSliceSentinel(allocator, 0), .start = start, .len = len };
 }
 
 /// The UTF-8 text of `line`

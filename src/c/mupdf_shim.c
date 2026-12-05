@@ -663,11 +663,35 @@ int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options) {
 static void do_search(fz_context *fz, TpzDoc *doc, void *args) {
     (void)doc;
     const SearchArgs *a = args;
-    fz_quad quads[512];
-    int n = fz_match_stext_page(fz, (fz_stext_page *)a->st, a->needle, NULL, quads, 512, (fz_search_options)a->options);
-    for (int i = 0; i < n; i++) {
-        fz_rect r = fz_rect_from_quad(quads[i]);
-        emit(fz, &a->out, &r);
+    fz_search *search = fz_new_search(fz, a->needle, (fz_search_options)a->options);
+    fz_rect *rects = NULL;
+    int rect_max = 0;
+    fz_var(rects);
+    fz_var(rect_max);
+    fz_try(fz) {
+        fz_feed_search(fz, search, fz_keep_stext_page(fz, (fz_stext_page *)a->st), 0);
+        for (;;) {
+            fz_search_result res = fz_search_forwards(fz, search);
+            if (res.reason == FZ_SEARCH_MORE_INPUT) {
+                fz_feed_search(fz, search, NULL, res.u.seq_needed);
+                continue;
+            }
+            if (res.reason != FZ_SEARCH_MATCH) break;
+            const fz_search_match *m = res.u.match;
+            if (m->num_quads == 0) continue;
+            if (m->num_quads > rect_max) {
+                rects = fz_realloc_array(fz, rects, m->num_quads, fz_rect);
+                rect_max = m->num_quads;
+            }
+            for (int i = 0; i < m->num_quads; i++) rects[i] = fz_rect_from_quad(m->quads[i].quad);
+            TpzSearchHit hit = { rects, m->num_quads, m->begin.line, m->begin.ch, m->end.line, m->end.ch };
+            emit(fz, &a->out, &hit);
+        }
+    } fz_always(fz) {
+        fz_free(fz, rects);
+        fz_drop_search(fz, search);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
     }
 }
 

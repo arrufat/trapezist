@@ -168,8 +168,15 @@ enum {
     TPZ_SEARCH_REGEXP = 4,
 };
 
-/* Emits the TpzRect of each match of `needle` under `options` (TPZ_SEARCH_* flags), one
- * per line it spans; 0 on success */
+/* A match: a rectangle per line it spans, and its first and last characters
+ * (fz_stext_line, fz_stext_char), which live as long as the structured text */
+typedef struct TpzSearchHit {
+    const TpzRect *rects;
+    int rect_count;
+    const void *begin_line, *begin_ch, *end_line, *end_ch;
+} TpzSearchHit;
+/* Emits a TpzSearchHit for each match of `needle` under `options` (TPZ_SEARCH_* flags);
+ * 0 on success */
 int tpz_stext_search(TpzContext *ctx, TpzStext *st, const char *needle, int options, TpzEmit emit, void *user);
 /* 1 if `needle` compiles under `options` (a regexp may not), else 0 */
 int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options);
