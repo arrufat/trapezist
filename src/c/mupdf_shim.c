@@ -2354,41 +2354,9 @@ typedef struct RewriteArgs {
     const char *src_path;
     const char *password;
     const char *dest_path;
-    const TpzRewriteOptions *opts;
+    const TpzRewrite *rw;
+    const pdf_write_options *write;
 } RewriteArgs;
-
-static void set_image_options(pdf_image_rewriter_options *img, const TpzRewriteOptions *o, char *quality) {
-    if (o->image_dpi > 0) {
-        int threshold = o->image_dpi + o->image_dpi / 2;
-        img->color_lossless_image_subsample_method = FZ_SUBSAMPLE_BICUBIC;
-        img->color_lossy_image_subsample_method = FZ_SUBSAMPLE_BICUBIC;
-        img->gray_lossless_image_subsample_method = FZ_SUBSAMPLE_BICUBIC;
-        img->gray_lossy_image_subsample_method = FZ_SUBSAMPLE_BICUBIC;
-        img->bitonal_image_subsample_method = FZ_SUBSAMPLE_BICUBIC;
-        img->color_lossless_image_subsample_threshold = threshold;
-        img->color_lossy_image_subsample_threshold = threshold;
-        img->gray_lossless_image_subsample_threshold = threshold;
-        img->gray_lossy_image_subsample_threshold = threshold;
-        img->bitonal_image_subsample_threshold = threshold;
-        img->color_lossless_image_subsample_to = o->image_dpi;
-        img->color_lossy_image_subsample_to = o->image_dpi;
-        img->gray_lossless_image_subsample_to = o->image_dpi;
-        img->gray_lossy_image_subsample_to = o->image_dpi;
-        img->bitonal_image_subsample_to = o->image_dpi;
-    }
-    if (o->jpeg_quality > 0) {
-        snprintf(quality, 8, "%d", o->jpeg_quality > 100 ? 100 : o->jpeg_quality);
-        img->color_lossless_image_recompress_method = FZ_RECOMPRESS_JPEG;
-        img->color_lossy_image_recompress_method = FZ_RECOMPRESS_JPEG;
-        img->gray_lossless_image_recompress_method = FZ_RECOMPRESS_JPEG;
-        img->gray_lossy_image_recompress_method = FZ_RECOMPRESS_JPEG;
-        img->color_lossless_image_recompress_quality = quality;
-        img->color_lossy_image_recompress_quality = quality;
-        img->gray_lossless_image_recompress_quality = quality;
-        img->gray_lossy_image_recompress_quality = quality;
-    }
-    img->recompress_when = FZ_RECOMPRESS_WHEN_SMALLER;
-}
 
 static pdf_document *open_unlocked(fz_context *fz, const char *path, const char *password) {
     pdf_document *doc = pdf_open_document(fz, path);
@@ -2489,59 +2457,32 @@ int tpz_file_needs_repair(TpzContext *ctx, const char *path, const char *passwor
 static void do_rewrite(fz_context *fz, TpzDoc *unused, void *args) {
     (void)unused;
     const RewriteArgs *a = args;
-    const TpzRewriteOptions *o = a->opts;
+    const TpzRewrite *rw = a->rw;
     pdf_document *copy = NULL;
     int *pages = NULL;
     fz_var(copy);
     fz_var(pages);
     fz_try(fz) {
         copy = open_unlocked(fz, a->src_path, a->password);
-        if (o->encrypt != TPZ_ENCRYPT_KEEP && !unrestricted(fz, copy))
+        if (a->write->do_encrypt != PDF_ENCRYPT_KEEP && !unrestricted(fz, copy))
             fz_throw(fz, FZ_ERROR_ARGUMENT, "The owner password is needed to change the password");
 
-        if (o->redraw_widgets) redraw_widgets(fz, copy);
-        if (o->bake_annots || o->bake_widgets) pdf_bake_document(fz, copy, o->bake_annots, o->bake_widgets);
-        if (o->grayscale) {
+        if (rw->redraw_widgets) redraw_widgets(fz, copy);
+        if (rw->bake_annots || rw->bake_widgets) pdf_bake_document(fz, copy, rw->bake_annots, rw->bake_widgets);
+        if (rw->grayscale) {
             pdf_recolor_options gray = { 1 };
             int n = pdf_count_pages(fz, copy);
             for (int i = 0; i < n; i++) pdf_recolor_page(fz, copy, i, &gray);
             pdf_remove_output_intents(fz, copy);
         }
-        if (o->image_dpi > 0 || o->jpeg_quality > 0) {
-            pdf_image_rewriter_options img = { 0 };
-            char quality[8];
-            set_image_options(&img, o, quality);
-            pdf_rewrite_images(fz, copy, &img);
-        }
-        if (o->subset_fonts) {
+        if (rw->images) pdf_rewrite_images(fz, copy, (pdf_image_rewriter_options *)rw->images);
+        if (rw->subset_fonts) {
             int n = pdf_count_pages(fz, copy);
             pages = fz_malloc_array(fz, n, int);
             for (int i = 0; i < n; i++) pages[i] = i;
             pdf_subset_fonts(fz, copy, n, pages);
         }
-
-        pdf_write_options w = pdf_default_write_options;
-        w.do_compress = 1;
-        w.do_compress_images = 1;
-        w.do_compress_fonts = 1;
-        w.do_garbage = o->garbage < 0 ? 0 : o->garbage > 4 ? 4 : o->garbage;
-        w.do_use_objstms = o->object_streams;
-        w.compression_effort = o->max_effort ? 100 : 0;
-        w.do_clean = o->clean_content;
-        w.do_sanitize = o->sanitize;
-        switch (o->encrypt) {
-        case TPZ_ENCRYPT_NONE: w.do_encrypt = PDF_ENCRYPT_NONE; break;
-        case TPZ_ENCRYPT_AES_256:
-            w.do_encrypt = PDF_ENCRYPT_AES_256;
-            w.permissions = o->permissions;
-            fz_strlcpy(w.upwd_utf8, o->user_password, sizeof w.upwd_utf8);
-            fz_strlcpy(w.opwd_utf8, o->owner_password[0] ? o->owner_password : o->user_password, sizeof w.opwd_utf8);
-            break;
-        default: w.do_encrypt = PDF_ENCRYPT_KEEP; break;
-        }
-        pdf_save_document(fz, copy, a->dest_path, &w);
-        memset(w.upwd_utf8, 0, sizeof w.upwd_utf8);
-        memset(w.opwd_utf8, 0, sizeof w.opwd_utf8);
+        pdf_save_document(fz, copy, a->dest_path, a->write);
     } fz_always(fz) {
         fz_free(fz, pages);
         pdf_drop_document(fz, copy);
@@ -2550,8 +2491,8 @@ static void do_rewrite(fz_context *fz, TpzDoc *unused, void *args) {
     }
 }
 
-int tpz_rewrite_file(TpzContext *ctx, const char *src_path, const char *password, const char *dest_path, const TpzRewriteOptions *opts, char *err_buf, size_t err_len) {
-    RewriteArgs a = { src_path, password, dest_path, opts };
+int tpz_rewrite_file(TpzContext *ctx, const char *src_path, const char *password, const char *dest_path, const TpzRewrite *rw, const pdf_write_options *write, char *err_buf, size_t err_len) {
+    RewriteArgs a = { src_path, password, dest_path, rw, write };
     return run(ctx, NULL, do_rewrite, &a, err_buf, err_len);
 }
 

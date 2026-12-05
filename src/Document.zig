@@ -2517,38 +2517,65 @@ pub fn rewrite(
     opts: RewriteOptions,
 ) !void {
     const co = opts.compress;
-    var c_opts: mc.TpzRewriteOptions = .{
-        .garbage = co.garbage,
-        .object_streams = @intFromBool(co.object_streams),
-        .max_effort = @intFromBool(co.max_effort),
-        .clean_content = @intFromBool(co.clean_content),
-        .sanitize = @intFromBool(co.sanitize),
+    var w = mc.pdf_default_write_options;
+    defer std.crypto.secureZero(u8, std.mem.asBytes(&w));
+    w.do_compress = 1;
+    w.do_compress_images = 1;
+    w.do_compress_fonts = 1;
+    w.do_garbage = @min(co.garbage, 4);
+    w.do_use_objstms = @intFromBool(co.object_streams);
+    w.compression_effort = if (co.max_effort) 100 else 0;
+    w.do_clean = @intFromBool(co.clean_content);
+    w.do_sanitize = @intFromBool(co.sanitize);
+    switch (opts.encryption) {
+        .keep => w.do_encrypt = mc.PDF_ENCRYPT_KEEP,
+        .remove => w.do_encrypt = mc.PDF_ENCRYPT_NONE,
+        .protect => |p| {
+            if (p.user_password.len > MAX_PASSWORD or p.owner_password.len > MAX_PASSWORD) return error.PasswordTooLong;
+            w.do_encrypt = mc.PDF_ENCRYPT_AES_256;
+            var perms: c_int = ~@as(c_int, 0);
+            if (!p.allow.print) perms &= ~@as(c_int, mc.PDF_PERM_PRINT | mc.PDF_PERM_PRINT_HQ);
+            if (!p.allow.copy) perms &= ~@as(c_int, mc.PDF_PERM_COPY);
+            if (!p.allow.edit) perms &= ~@as(c_int, mc.PDF_PERM_MODIFY | mc.PDF_PERM_ANNOTATE | mc.PDF_PERM_FORM | mc.PDF_PERM_ASSEMBLE);
+            w.permissions = perms;
+            const owner = if (p.owner_password.len > 0) p.owner_password else p.user_password;
+            @memcpy(w.upwd_utf8[0..p.user_password.len], p.user_password);
+            w.upwd_utf8[p.user_password.len] = 0;
+            @memcpy(w.opwd_utf8[0..owner.len], owner);
+            w.opwd_utf8[owner.len] = 0;
+        },
+    }
+
+    // Images above 1.5 times the resolution brought down to it, and recompressed as
+    // JPEG where that is smaller
+    var quality_buf: [4]u8 = undefined;
+    var images: mc.pdf_image_rewriter_options = std.mem.zeroes(mc.pdf_image_rewriter_options);
+    images.recompress_when = mc.FZ_RECOMPRESS_WHEN_SMALLER;
+    if (co.image_dpi) |dpi| {
+        const to: c_int = dpi;
+        inline for (.{ "color_lossless", "color_lossy", "gray_lossless", "gray_lossy", "bitonal" }) |kind| {
+            @field(images, kind ++ "_image_subsample_method") = mc.FZ_SUBSAMPLE_BICUBIC;
+            @field(images, kind ++ "_image_subsample_threshold") = to + @divTrunc(to, 2);
+            @field(images, kind ++ "_image_subsample_to") = to;
+        }
+    }
+    if (co.jpeg_quality) |q| {
+        const quality = std.fmt.bufPrintSentinel(&quality_buf, "{d}", .{@min(q, 100)}, 0) catch unreachable;
+        inline for (.{ "color_lossless", "color_lossy", "gray_lossless", "gray_lossy" }) |kind| {
+            @field(images, kind ++ "_image_recompress_method") = mc.FZ_RECOMPRESS_JPEG;
+            @field(images, kind ++ "_image_recompress_quality") = quality.ptr;
+        }
+    }
+    const rw: mc.TpzRewrite = .{
+        .images = if (co.image_dpi != null or co.jpeg_quality != null) &images else null,
         .subset_fonts = @intFromBool(co.subset_fonts),
-        .image_dpi = co.image_dpi orelse 0,
-        .jpeg_quality = co.jpeg_quality orelse 0,
         .grayscale = @intFromBool(co.grayscale),
         .bake_annots = @intFromBool(opts.bake_annots),
         .bake_widgets = @intFromBool(opts.bake_widgets),
         .redraw_widgets = @intFromBool(opts.redraw_fields),
     };
-    defer std.crypto.secureZero(u8, std.mem.asBytes(&c_opts));
-    switch (opts.encryption) {
-        .keep => c_opts.encrypt = mc.TPZ_ENCRYPT_KEEP,
-        .remove => c_opts.encrypt = mc.TPZ_ENCRYPT_NONE,
-        .protect => |p| {
-            if (p.user_password.len > MAX_PASSWORD or p.owner_password.len > MAX_PASSWORD) return error.PasswordTooLong;
-            c_opts.encrypt = mc.TPZ_ENCRYPT_AES_256;
-            var perms: c_int = ~@as(c_int, 0);
-            if (!p.allow.print) perms &= ~@as(c_int, mc.TPZ_PERM_PRINT);
-            if (!p.allow.copy) perms &= ~@as(c_int, mc.TPZ_PERM_COPY);
-            if (!p.allow.edit) perms &= ~@as(c_int, mc.TPZ_PERM_EDIT);
-            c_opts.permissions = perms;
-            @memcpy(c_opts.user_password[0..p.user_password.len], p.user_password);
-            @memcpy(c_opts.owner_password[0..p.owner_password.len], p.owner_password);
-        },
-    }
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
-    if (mc.tpz_rewrite_file(self.root_ctx, src_path_z.ptr, pw, dest_path_z.ptr, &c_opts, self.errBuf(), self.last_error.len) != 0) return error.RewriteFailed;
+    if (mc.tpz_rewrite_file(self.root_ctx, src_path_z.ptr, pw, dest_path_z.ptr, &rw, &w, self.errBuf(), self.last_error.len) != 0) return error.RewriteFailed;
 }
 
 /// Pages being written, one at a time, to another format
