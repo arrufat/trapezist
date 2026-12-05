@@ -3,6 +3,7 @@
 //! goes through `call`, under the shim's fz_try; only what never throws is called directly.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const c = @import("mupdf_c");
 
@@ -215,6 +216,29 @@ pub const AnnotsInOrder = struct {
     }
 };
 
+/// A lock for MuPDF's callbacks, which get no `Io` to take an `Io.Mutex` with: a pthread
+/// mutex, or an SRW lock on Windows. Needs no deinit.
+pub const Mutex = struct {
+    impl: Impl = .{},
+
+    const windows = std.os.windows;
+    const Impl = if (builtin.os.tag == .windows) windows.SRWLOCK else std.c.pthread_mutex_t;
+
+    pub fn lock(m: *Mutex) void {
+        if (builtin.os.tag == .windows)
+            windows.ntdll.RtlAcquireSRWLockExclusive(&m.impl)
+        else
+            _ = std.c.pthread_mutex_lock(&m.impl);
+    }
+
+    pub fn unlock(m: *Mutex) void {
+        if (builtin.os.tag == .windows)
+            windows.ntdll.RtlReleaseSRWLockExclusive(&m.impl)
+        else
+            _ = std.c.pthread_mutex_unlock(&m.impl);
+    }
+};
+
 /// A MuPDF context for one thread. The root one owns the locks it shares with its clones,
 /// which MuPDF takes around what they share: allocation, the resource store, glyphs.
 pub const Ctx = struct {
@@ -223,17 +247,17 @@ pub const Ctx = struct {
     locks: ?*Locks,
 
     const Locks = struct {
-        mutexes: [c.FZ_LOCK_MAX]std.c.pthread_mutex_t = @splat(.{}),
+        mutexes: [c.FZ_LOCK_MAX]Mutex = @splat(.{}),
         fz: c.fz_locks_context = undefined,
 
         fn lock(user: ?*anyopaque, i: c_int) callconv(.c) void {
             const locks: *Locks = @ptrCast(@alignCast(user));
-            _ = std.c.pthread_mutex_lock(&locks.mutexes[@intCast(i)]);
+            locks.mutexes[@intCast(i)].lock();
         }
 
         fn unlock(user: ?*anyopaque, i: c_int) callconv(.c) void {
             const locks: *Locks = @ptrCast(@alignCast(user));
-            _ = std.c.pthread_mutex_unlock(&locks.mutexes[@intCast(i)]);
+            locks.mutexes[@intCast(i)].unlock();
         }
     };
 
@@ -284,7 +308,6 @@ pub const Ctx = struct {
     pub fn deinit(ctx: *Ctx) void {
         c.fz_drop_context(ctx.fz);
         if (ctx.locks) |locks| {
-            for (&locks.mutexes) |*m| _ = std.c.pthread_mutex_destroy(m);
             gpa.destroy(locks);
         }
         gpa.destroy(ctx);

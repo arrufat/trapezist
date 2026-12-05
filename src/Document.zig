@@ -583,7 +583,7 @@ const PageTables = struct {
 /// calls of an undo step take it again.
 const Doc = struct {
     fz: *mc.fz_document,
-    mutex: std.c.pthread_mutex_t = .{},
+    mutex: mupdf.Mutex = .{},
     /// The thread holding the lock, 0 for none, and how many times it took it
     owner: std.atomic.Value(std.Thread.Id) = .init(0),
     depth: u32 = 0,
@@ -592,7 +592,7 @@ const Doc = struct {
         const me = std.Thread.getCurrentId();
         // Only this thread can have set the owner to itself
         if (d.owner.load(.monotonic) != me) {
-            _ = std.c.pthread_mutex_lock(&d.mutex);
+            d.mutex.lock();
             d.owner.store(me, .monotonic);
         }
         d.depth += 1;
@@ -602,7 +602,7 @@ const Doc = struct {
         d.depth -= 1;
         if (d.depth > 0) return;
         d.owner.store(0, .monotonic);
-        _ = std.c.pthread_mutex_unlock(&d.mutex);
+        d.mutex.unlock();
     }
 
     /// The document's PDF, or null if it is not one
@@ -841,7 +841,6 @@ pub fn deinit(self: *Document) void {
     if (self.epub_title) |t| self.allocator.free(t);
     self.unhideAnnot();
     mc.fz_drop_document(self.root_ctx.fz, self.doc.fz);
-    _ = std.c.pthread_mutex_destroy(&self.doc.mutex);
     self.root_ctx.deinit();
     self.allocator.destroy(self);
 }
