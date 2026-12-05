@@ -695,9 +695,6 @@ pub fn insertFiles(self: Edit, at: usize, paths: []const [*:0]const u8) Error!vo
 
 // ---- Outline ----
 
-/// Outlines nested deeper are flattened to this depth
-const max_outline_depth = 64;
-
 /// Make the PDF's outline `items`, depth first. An item from the outline keeps what else
 /// it holds (its action, color, style); a new one goes to its page. None leaves the PDF
 /// without an outline.
@@ -729,11 +726,11 @@ pub fn setOutline(self: Edit, items: []const Document.OutlineItem) Error!void {
     var taken: std.AutoHashMapUnmanaged(i32, void) = .empty;
     defer taken.deinit(self.allocator);
     var root_last: ?usize = null;
-    var stack: [max_outline_depth]usize = undefined;
+    var stack: [Document.max_outline_depth]usize = undefined;
     var depth: usize = 0;
     for (items, nodes, 0..) |item, *node, i| {
         // At most one deeper than the item before
-        const d = @min(item.depth, if (i == 0) 0 else depth + 1, max_outline_depth - 1);
+        const d = @min(item.depth, if (i == 0) 0 else depth + 1, Document.max_outline_depth - 1);
         depth = d;
         stack[d] = i;
         node.parent = if (d > 0) stack[d - 1] else null;

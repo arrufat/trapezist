@@ -91,19 +91,6 @@ typedef struct TpzTint {
  * inverted and is tinted by it. Thread-safe with a context of the thread's own. */
 int tpz_render(TpzContext *ctx, fz_display_list *dl, const fz_matrix *ctm, fz_irect area, int flags, const TpzTint *dark, unsigned char *samples);
 
-/* Document Table of Contents (flattened outline tree) */
-typedef struct TpzOutlineItem {
-    const char *title;
-    int page;       /* 0-based page index, or -1 if unresolved */
-    float y_pt;
-    int depth;      /* 0 = top level */
-    int obj_num;    /* A PDF's outline item, or 0 */
-    int open;       /* Its children shown */
-} TpzOutlineItem;
-
-/* Emits each TpzOutlineItem, depth first; 0 on success */
-int tpz_doc_load_outline(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user);
-
 /* An entry of a PDF's layer list, as its optional content configuration shows it */
 typedef struct TpzLayer {
     const char *text;
@@ -225,6 +212,8 @@ void tpz_doc_lock(TpzDoc *doc);
 void tpz_doc_unlock(TpzDoc *doc);
 /* The document's PDF, or NULL if it is not one */
 pdf_document *tpz_doc_pdf(TpzContext *ctx, TpzDoc *doc);
+/* The document itself, for the MuPDF calls below while it is locked */
+fz_document *tpz_doc_fz(TpzDoc *doc);
 /* Begin an undo step named `name`, or with `merge` go on with the last one; 0 on success */
 int tpz_doc_begin_step(TpzContext *ctx, TpzDoc *doc, const char *name, int merge);
 /* End the step begun, keeping its changes; 0 on success */
@@ -342,6 +331,13 @@ float tpz_free_text_width(TpzContext *ctx, const char *font_name, const char *te
     DO(fz_clear_pixmap_with_value, (fz_context *fz, fz_pixmap *pix, int value), (fz, pix, value)) \
     DO(fz_run_page, (fz_context *fz, fz_page *page, fz_device *dev, fz_matrix ctm, fz_cookie *cookie), (fz, page, dev, ctm, cookie)) \
     DO(fz_close_device, (fz_context *fz, fz_device *dev), (fz, dev)) \
+    GET(fz_outline_iterator *, fz_new_outline_iterator, (fz_context *fz, fz_document *doc), (fz, doc)) \
+    GET(fz_outline_item *, fz_outline_iterator_item, (fz_context *fz, fz_outline_iterator *iter), (fz, iter)) \
+    GET(int, fz_outline_iterator_next, (fz_context *fz, fz_outline_iterator *iter), (fz, iter)) \
+    GET(int, fz_outline_iterator_down, (fz_context *fz, fz_outline_iterator *iter), (fz, iter)) \
+    GET(int, fz_outline_iterator_up, (fz_context *fz, fz_outline_iterator *iter), (fz, iter)) \
+    GET(fz_location, fz_resolve_link, (fz_context *fz, fz_document *doc, const char *uri, float *x, float *y), (fz, doc, uri, x, y)) \
+    GET(int, fz_page_number_from_location, (fz_context *fz, fz_document *doc, fz_location loc), (fz, doc, loc)) \
     GET(pdf_annot *, pdf_create_annot, (fz_context *fz, pdf_page *page, enum pdf_annot_type type), (fz, page, type)) \
     GET(pdf_annot *, pdf_create_annot_raw, (fz_context *fz, pdf_page *page, enum pdf_annot_type type), (fz, page, type)) \
     GET(enum pdf_annot_type, pdf_annot_type, (fz_context *fz, pdf_annot *annot), (fz, annot)) \

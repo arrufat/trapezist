@@ -157,6 +157,10 @@ pdf_document *tpz_doc_pdf(TpzContext *ctx, TpzDoc *doc) {
     return pdf_specifics(ctx->fz, doc->doc);
 }
 
+fz_document *tpz_doc_fz(TpzDoc *doc) {
+    return doc->doc;
+}
+
 static pdf_document *need_pdf(fz_context *fz, TpzDoc *doc) {
     pdf_document *pdf = pdf_specifics(fz, doc->doc);
     if (!pdf) fz_throw(fz, FZ_ERROR_ARGUMENT, "not a PDF document");
@@ -527,103 +531,7 @@ fz_display_list *tpz_doc_annot_display_list(TpzContext *ctx, TpzDoc *doc, int pa
     return a.result;
 }
 
-/* ---- Outline, links ---- */
-
-static void emit_outline(fz_context *fz, fz_document *doc, fz_outline *node, int depth, const Emitter *out) {
-    for (fz_outline *it = node; it != NULL; it = it->next) {
-        TpzOutlineItem item = { it->title ? it->title : "", -1, 0.0f, depth, 0, it->is_open };
-        if (it->page.page >= 0) {
-            item.page = fz_page_number_from_location(fz, doc, it->page);
-            item.y_pt = it->y;
-        } else if (it->uri && !fz_is_external_link(fz, it->uri)) {
-            float xp = 0.0f;
-            fz_location loc = fz_resolve_link(fz, doc, it->uri, &xp, &item.y_pt);
-            if (loc.page >= 0) item.page = fz_page_number_from_location(fz, doc, loc);
-        }
-        if (item.y_pt < 0.0f) item.y_pt = 0.0f;
-        emit(fz, out, &item);
-        if (it->down) emit_outline(fz, doc, it->down, depth + 1, out);
-    }
-}
-
-/* Deeper items are left out, rather than recursing without end */
-#define MAX_OUTLINE_DEPTH 64
-
-/* The page `dest` goes to, and in `y` how far down it, or -1 */
-static int dest_page(fz_context *fz, pdf_document *pdf, pdf_obj *dest, float *y) {
-    *y = 0.0f;
-    if (pdf_is_name(fz, dest) || pdf_is_string(fz, dest)) dest = pdf_lookup_dest(fz, pdf, dest);
-    if (pdf_is_dict(fz, dest)) dest = pdf_dict_get(fz, dest, PDF_NAME(D));
-    if (!pdf_is_array(fz, dest)) return -1;
-    pdf_obj *target = pdf_array_get(fz, dest, 0);
-    int page = pdf_is_int(fz, target) ? pdf_to_int(fz, target) : pdf_lookup_page_number(fz, pdf, target);
-    if (page < 0 || page >= pdf_count_pages(fz, pdf)) return -1;
-
-    pdf_obj *kind = pdf_array_get(fz, dest, 1);
-    pdf_obj *top = NULL;
-    if (pdf_name_eq(fz, kind, PDF_NAME(XYZ))) top = pdf_array_get(fz, dest, 3);
-    else if (pdf_name_eq(fz, kind, PDF_NAME(FitH)) || pdf_name_eq(fz, kind, PDF_NAME(FitBH))) top = pdf_array_get(fz, dest, 2);
-    else if (pdf_name_eq(fz, kind, PDF_NAME(FitR))) top = pdf_array_get(fz, dest, 5);
-    if (pdf_is_number(fz, top)) {
-        fz_rect box;
-        fz_matrix ctm;
-        pdf_page_obj_transform(fz, pdf_lookup_page_obj(fz, pdf, page), &box, &ctm);
-        *y = fz_transform_point_xy(0, pdf_to_real(fz, top), ctm).y;
-    }
-    return page;
-}
-
-/* The page an outline item goes to, by its destination or GoTo action, or -1 */
-static int item_page(fz_context *fz, pdf_document *pdf, pdf_obj *node, float *y) {
-    *y = 0.0f;
-    pdf_obj *dest = pdf_dict_get(fz, node, PDF_NAME(Dest));
-    if (!dest) {
-        pdf_obj *action = pdf_dict_get(fz, node, PDF_NAME(A));
-        if (!pdf_name_eq(fz, pdf_dict_get(fz, action, PDF_NAME(S)), PDF_NAME(GoTo))) return -1;
-        dest = pdf_dict_get(fz, action, PDF_NAME(D));
-    }
-    return dest_page(fz, pdf, dest, y);
-}
-
-/* A PDF's outline from its own objects, so each item is known by its object to edit it */
-static void emit_pdf_outline(fz_context *fz, pdf_document *pdf, pdf_obj *first, int depth, pdf_mark_list *seen, const Emitter *out) {
-    for (pdf_obj *node = first; pdf_is_dict(fz, node); node = pdf_dict_get(fz, node, PDF_NAME(Next))) {
-        if (pdf_mark_list_push(fz, seen, node)) break;
-        TpzOutlineItem item = { pdf_dict_get_text_string(fz, node, PDF_NAME(Title)), -1, 0.0f, depth, pdf_to_num(fz, node), 0 };
-        fz_var(item);
-        fz_try(fz) item.page = item_page(fz, pdf, node, &item.y_pt);
-        fz_catch(fz) {
-            fz_rethrow_if(fz, FZ_ERROR_SYSTEM);
-            item.page = -1;
-        }
-        if (item.y_pt < 0.0f) item.y_pt = 0.0f;
-        item.open = pdf_dict_get_int(fz, node, PDF_NAME(Count)) > 0;
-        emit(fz, out, &item);
-        if (depth + 1 < MAX_OUTLINE_DEPTH) emit_pdf_outline(fz, pdf, pdf_dict_get(fz, node, PDF_NAME(First)), depth + 1, seen, out);
-    }
-}
-
-static void do_outline(fz_context *fz, TpzDoc *doc, void *args) {
-    pdf_document *pdf = pdf_specifics(fz, doc->doc);
-    if (pdf) {
-        pdf_obj *outlines = pdf_dict_getp(fz, pdf_trailer(fz, pdf), "Root/Outlines");
-        pdf_mark_list seen;
-        pdf_mark_list_init(fz, &seen);
-        fz_try(fz) emit_pdf_outline(fz, pdf, pdf_dict_get(fz, outlines, PDF_NAME(First)), 0, &seen, args);
-        fz_always(fz) pdf_mark_list_free(fz, &seen);
-        fz_catch(fz) fz_rethrow(fz);
-        return;
-    }
-    fz_outline *outline = fz_load_outline(fz, doc->doc);
-    fz_try(fz) emit_outline(fz, doc->doc, outline, 0, args);
-    fz_always(fz) fz_drop_outline(fz, outline);
-    fz_catch(fz) fz_rethrow(fz);
-}
-
-int tpz_doc_load_outline(TpzContext *ctx, TpzDoc *doc, TpzEmit emit_item, void *user) {
-    Emitter out = { emit_item, user };
-    return run(ctx, doc, do_outline, &out);
-}
+/* ---- Layers, links ---- */
 
 static void do_layers(fz_context *fz, TpzDoc *doc, void *args) {
     const Emitter *out = args;

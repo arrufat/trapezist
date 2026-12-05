@@ -2065,6 +2065,31 @@ test "bookmarks are written as one undo step each, keeping what else an item hol
     _ = try doc.undo();
     try std.testing.expectEqualStrings("Intro", doc.getOutline()[0].title);
     try std.testing.expectEqual(1, doc.getOutline().len);
+
+    // Nested: each item read back at its depth, by its own object, opened as it was
+    const nested = [_]Document.OutlineItem{
+        .{ .title = "A", .page = 0, .y_pt = 0, .depth = 0, .open = true },
+        .{ .title = "A1", .page = 1, .y_pt = 50, .depth = 1 },
+        .{ .title = "A1a", .page = 1, .y_pt = 60, .depth = 2 },
+        .{ .title = "A2", .page = 2, .y_pt = 0, .depth = 1 },
+        .{ .title = "B", .page = 2, .y_pt = 200, .depth = 0 },
+        .{ .title = "B1", .page = 0, .y_pt = 0, .depth = 1 },
+    };
+    try doc.setOutline(&nested);
+    const read = doc.getOutline();
+    try std.testing.expectEqual(nested.len, read.len);
+    for (nested, read) |want, got| {
+        try std.testing.expectEqualStrings(want.title, got.title);
+        try std.testing.expectEqual(want.depth, got.depth);
+        try std.testing.expectEqual(want.page, got.page);
+        try std.testing.expectApproxEqAbs(want.y_pt, got.y_pt, 0.5);
+        try std.testing.expect(got.obj > 0);
+    }
+    try std.testing.expect(read[0].open and !read[4].open);
+    // Edited again, every item keeps its object
+    const objs = [_]i32{ read[0].obj, read[1].obj, read[2].obj, read[3].obj, read[4].obj, read[5].obj };
+    try doc.setOutline(read);
+    for (doc.getOutline(), objs) |got, obj| try std.testing.expectEqual(obj, got.obj);
 }
 
 test "a book is laid out without its own stylesheets when asked" {

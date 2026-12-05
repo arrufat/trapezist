@@ -832,17 +832,6 @@ pub fn findPageLabel(self: *Document, label: []const u8) ?usize {
     return null;
 }
 
-fn outlineItem(allocator: Allocator, raw: *const mc.TpzOutlineItem) Allocator.Error!?OutlineItem {
-    return .{
-        .title = (try dupeString(allocator, raw.title)).?,
-        .page = if (raw.page >= 0) @intCast(raw.page) else null,
-        .y_pt = raw.y_pt,
-        .depth = @intCast(@max(raw.depth, 0)),
-        .obj = raw.obj_num,
-        .open = raw.open != 0,
-    };
-}
-
 fn freeOutline(allocator: Allocator, items: []const OutlineItem) void {
     for (items) |it| allocator.free(it.title);
     allocator.free(items);
@@ -851,20 +840,75 @@ fn freeOutline(allocator: Allocator, items: []const OutlineItem) void {
 /// Load and cache the document's Table of Contents (main thread).
 pub fn getOutline(self: *Document) []const OutlineItem {
     if (self.outline) |cached| return cached;
+    mc.tpz_doc_lock(self.doc);
+    defer mc.tpz_doc_unlock(self.doc);
+    self.outline = self.readOutline() catch &.{};
+    return self.outline.?;
+}
+
+/// Outlines nested deeper are cut there, and longer ones (a PDF's may loop) cut short
+pub const max_outline_depth = 64;
+const max_outline_items = 100_000;
+
+/// The outline as MuPDF's iterator walks it, depth first, with a PDF's own objects
+/// followed alongside, so each item is known by its object to edit it
+fn readOutline(self: *Document) (mupdf.Error || Allocator.Error)![]OutlineItem {
+    const fz = mupdf.context(self.root_ctx);
+    const doc = mc.tpz_doc_fz(self.doc);
     var items: std.ArrayList(OutlineItem) = .empty;
-    var gather: Gather(mc.TpzOutlineItem, OutlineItem, outlineItem) = .{ .allocator = self.allocator, .list = &items };
-    const rc = mc.tpz_doc_load_outline(self.root_ctx, self.doc, @TypeOf(gather).emit, &gather);
-    const owned = items.toOwnedSlice(self.allocator) catch {
+    defer {
         for (items.items) |it| self.allocator.free(it.title);
         items.deinit(self.allocator);
-        self.outline = &.{};
-        return &.{};
-    };
-    if (rc != 0) {
-        freeOutline(self.allocator, owned);
-        self.outline = &.{};
-    } else self.outline = owned;
-    return self.outline.?;
+    }
+    const it = try mupdf.call(fz, .fz_new_outline_iterator, .{doc}) orelse return &.{};
+    defer mc.fz_drop_outline_iterator(fz, it);
+    var objs: [max_outline_depth]?*mc.pdf_obj = @splat(null);
+    if (mc.tpz_doc_pdf(self.root_ctx, self.doc)) |pdf| {
+        const root = try mupdf.call(fz, .pdf_dict_get, .{ try mupdf.call(fz, .pdf_trailer, .{pdf}), mupdf.pdfName("Root") });
+        const outlines = try mupdf.call(fz, .pdf_dict_get, .{ root, mupdf.pdfName("Outlines") });
+        objs[0] = try mupdf.call(fz, .pdf_dict_get, .{ outlines, mupdf.pdfName("First") });
+    }
+    var depth: usize = 0;
+    walk: while (items.items.len < max_outline_items) {
+        const item: *mc.fz_outline_item = try mupdf.call(fz, .fz_outline_iterator_item, .{it}) orelse break;
+        var page: ?usize = null;
+        var y: f32 = 0;
+        if (item.uri != null and mc.fz_is_external_link(fz, item.uri) == 0) {
+            var x: f32 = undefined;
+            const loc = mupdf.call(fz, .fz_resolve_link, .{ doc, item.uri, &x, &y }) catch mc.fz_location{ .chapter = -1, .page = -1 };
+            page = std.math.cast(usize, mupdf.call(fz, .fz_page_number_from_location, .{ doc, loc }) catch -1);
+        }
+        try items.ensureUnusedCapacity(self.allocator, 1);
+        items.appendAssumeCapacity(.{
+            .title = try self.allocator.dupeSentinel(u8, if (item.title != null) std.mem.span(item.title) else "", 0),
+            .page = page,
+            .y_pt = if (page != null and y > 0) y else 0,
+            .depth = @intCast(depth),
+            .obj = if (objs[depth]) |obj| mc.pdf_to_num(fz, obj) else 0,
+            .open = item.is_open != 0,
+        });
+
+        if (depth + 1 < max_outline_depth) switch (try mupdf.call(fz, .fz_outline_iterator_down, .{it})) {
+            mc.FZ_OUTLINE_ITERATOR_AT_ITEM => {
+                depth += 1;
+                objs[depth] = try mupdf.call(fz, .pdf_dict_get, .{ objs[depth - 1], mupdf.pdfName("First") });
+                continue;
+            },
+            // Below a childless item: back to it
+            mc.FZ_OUTLINE_ITERATOR_AT_EMPTY => _ = try mupdf.call(fz, .fz_outline_iterator_up, .{it}),
+            else => {},
+        };
+        // On to the next item, or its parent's, or theirs
+        while (true) {
+            const at = try mupdf.call(fz, .fz_outline_iterator_next, .{it});
+            objs[depth] = try mupdf.call(fz, .pdf_dict_get, .{ objs[depth], mupdf.pdfName("Next") });
+            if (at == mc.FZ_OUTLINE_ITERATOR_AT_ITEM) continue :walk;
+            if (depth == 0) break :walk;
+            _ = try mupdf.call(fz, .fz_outline_iterator_up, .{it});
+            depth -= 1;
+        }
+    }
+    return items.toOwnedSlice(self.allocator);
 }
 
 /// An entry of a PDF's layer list: a heading, or a layer turned on or off alone or, as a
