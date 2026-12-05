@@ -42,12 +42,12 @@ pub fn show(
     const d = tools.Dialog.create("Crop Margins", "_Crop", false);
 
     const g = d.group("", null);
-    const to_content = rows.switchRow(g, "Crop to Content", "Off, the pages go back to their full size", !last.crop.full);
-    const margin = rows.spinRow(g, "Margin", "Millimeters kept around it", 0, 50, @round(last.crop.margin / MM));
+    const to_content = rows.switchRow(g, "Crop to Content", "Off restores the full pages", !last.crop.full);
+    const margin = rows.spinRow(g, "Margin", "Millimeters around the content", 0, 50, @round(last.crop.margin / MM));
 
     const pg = d.group("", null);
     const pages = PagePicker.add(pg, last.pages, page_count);
-    const same_size = rows.switchRow(pg, "Same Size", "One crop holding the content of them all, so pages don't change size as you read", last.crop.same_size);
+    const same_size = rows.switchRow(pg, "Same Size", "One crop for all pages", last.crop.same_size);
 
     state.* = .{
         .allocator = allocator,
