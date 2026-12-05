@@ -28,7 +28,7 @@ pub fn save(fz: *Context, pdf: *Pdf, path: [*:0]const u8, incremental: bool) mup
 
 /// Write a new PDF at `path` holding copies of `pages` of `pdf`, in that order
 pub fn extractPages(fz: *Context, pdf: *Pdf, pages: []const c_int, path: [*:0]const u8) mupdf.Error!void {
-    const dst = try mupdf.call(fz, .pdf_create_document, .{}) orelse return mupdf.fail(fz, "out of memory");
+    const dst = try mupdf.call(fz, .pdf_create_document, .{}) orelse return mupdf.fail(fz, "Out of memory");
     defer mc.pdf_drop_document(fz, dst);
     const map = try mupdf.call(fz, .pdf_new_graft_map, .{dst});
     defer mc.pdf_drop_graft_map(fz, map);
@@ -39,7 +39,7 @@ pub fn extractPages(fz: *Context, pdf: *Pdf, pages: []const c_int, path: [*:0]co
 
 /// The PDF at `path`, unlocked with `password`: the caller drops it
 fn openUnlocked(fz: *Context, path: [*:0]const u8, password: ?[*:0]const u8) mupdf.Error!*Pdf {
-    const doc = try mupdf.call(fz, .pdf_open_document, .{path}) orelse return mupdf.fail(fz, "cannot open the document");
+    const doc = try mupdf.call(fz, .pdf_open_document, .{path}) orelse return mupdf.fail(fz, "Couldn't open the document");
     errdefer mc.pdf_drop_document(fz, doc);
     // Asking authenticates with an empty password, so the one given comes last, for the
     // owner's to be in force
@@ -50,7 +50,7 @@ fn openUnlocked(fz: *Context, path: [*:0]const u8, password: ?[*:0]const u8) mup
         // A wrong owner password for a PDF that opens without one
         if (!ok and !needs) ok = try mupdf.call(fz, .pdf_authenticate_password, .{ doc, "" }) != 0;
     };
-    if (!ok) return mupdf.fail(fz, "cannot unlock the document");
+    if (!ok) return mupdf.fail(fz, "Couldn't unlock the document");
     return doc;
 }
 
@@ -106,7 +106,7 @@ pub fn rewrite(fz: *Context, src: [*:0]const u8, password: ?[*:0]const u8, dest:
     const doc = try openUnlocked(fz, src, password);
     defer mc.pdf_drop_document(fz, doc);
     if (write.do_encrypt != mc.PDF_ENCRYPT_KEEP and !unrestricted(fz, doc))
-        return mupdf.fail(fz, "The owner password is needed to change the password");
+        return mupdf.fail(fz, "Changing the password needs the owner password");
 
     if (rw.redraw_widgets) try redrawWidgets(fz, doc);
     if (rw.bake_annots or rw.bake_widgets) try mupdf.call(fz, .pdf_bake_document, .{ doc, @as(c_int, @intFromBool(rw.bake_annots)), @as(c_int, @intFromBool(rw.bake_widgets)) });
@@ -167,7 +167,7 @@ pub const Export = struct {
 
     /// Write page `index` of `doc`, as it is shown, annotations and all
     pub fn page(ex: *Export, fz: *Context, doc: *mc.fz_document, index: usize) mupdf.Error!void {
-        const p = try mupdf.call(fz, .fz_load_page, .{ doc, @as(c_int, @intCast(index)) }) orelse return mupdf.fail(fz, "no such page");
+        const p = try mupdf.call(fz, .fz_load_page, .{ doc, @as(c_int, @intCast(index)) }) orelse return mupdf.fail(fz, "No such page");
         defer mc.fz_drop_page(fz, p);
         if (ex.png_path) |fmt| {
             var path: [4096]u8 = undefined;

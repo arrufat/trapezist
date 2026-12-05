@@ -76,12 +76,12 @@ pub fn show(
     const d = tools.Dialog.create("Protect PDF", "_Protect…", unsaved);
 
     const open = d.group("Opening", null);
-    const require = rows.expanderRow(open, "Require a Password", "Without it, the PDF can't be opened", last.require);
+    const require = rows.expanderRow(open, "Require a Password", "Needed to open the PDF", last.require);
     c.adw_expander_row_set_expanded(require, @intFromBool(last.require));
     const password = rows.passwordRow(require, "Password");
     const confirm = rows.passwordRow(require, "Confirm Password");
 
-    const limits = d.group("Restrictions", "Most apps enforce them, but some ignore them");
+    const limits = d.group("Restrictions", "Some apps ignore them");
     const restrict = rows.expanderRow(limits, "Limit What Readers Can Do", "The owner password lifts the limits", last.restrict);
     c.adw_expander_row_set_expanded(restrict, @intFromBool(last.restrict));
     const print = rows.switchRow(restrict, "Allow Printing", null, last.allow.print);

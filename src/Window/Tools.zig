@@ -80,7 +80,7 @@ fn window(self: *Tools) *Window {
 fn ready(self: *Tools) bool {
     const w = self.window();
     if (self.job != null) {
-        w.showToast("Wait for the copy being written");
+        w.showToast("Wait for the current copy to finish");
         return false;
     }
     _ = w.session.prepareSave() orelse return false;
@@ -117,7 +117,7 @@ pub fn repair(self: *Tools) void {
     const w = self.window();
     const doc = w.doc orelse return;
     const path = w.session.path orelse return;
-    const broken = doc.needsRepair(path, w.session.password) catch return w.showDocError("Failed to read the PDF");
+    const broken = doc.needsRepair(path, w.session.password) catch return w.showDocError("Couldn't read the PDF");
     tools.repair.show(w.allocator, self.parent(), w.session.dirty, broken, Tools, self, onRepairChosen);
 }
 
@@ -146,7 +146,7 @@ fn unlock(self: *Tools, kind: Kind) void {
     const doc = w.doc orelse return;
     const path = w.session.path orelse return;
     if (doc.isUnrestricted(path, w.session.password) catch false) return self.unlocked();
-    dialogs.promptPassword(self.parent(), "This PDF restricts what readers can do. Enter its owner password to change how it is protected.", Tools, self, onOwnerPassword);
+    dialogs.promptPassword(self.parent(), "Enter the owner password to change the protection", Tools, self, onOwnerPassword);
 }
 
 fn onOwnerPassword(self: *Tools, pw: [:0]const u8) void {
@@ -225,7 +225,7 @@ fn onExtractFile(self: *Tools, dest: [:0]const u8) void {
     const doc = w.doc orelse return;
     const pages = self.exportPages(doc) orelse return;
     defer w.allocator.free(pages);
-    if (self.isOpenFile(dest)) return w.showToast("Choose another file than the one open");
+    if (self.isOpenFile(dest)) return w.showToast("Choose a file other than the open one");
     doc.extractPages(pages, dest) catch return w.showDocError("Couldn't export the pages");
     var buf: [300]u8 = undefined;
     w.showToast(std.fmt.bufPrint(&buf, "Exported {s}", .{std.Io.Dir.path.basename(dest)}) catch "Exported");
@@ -313,7 +313,7 @@ fn onDestChosen(self: *Tools, dest: [:0]const u8) void {
     const src = session.path orelse return self.forget();
     self.startJob(src, dest) catch {
         self.forget();
-        w.showToast("Failed to write the PDF");
+        w.showToast("Couldn't write the PDF");
     };
 }
 
@@ -419,11 +419,11 @@ fn onJobDone(data: ?*anyopaque) callconv(.c) void {
     if (job.failed) {
         std.Io.Dir.deleteFileAbsolute(w.io, job.tmp) catch {};
         const msg = std.mem.sliceTo(&job.message, 0);
-        return w.showToast(if (msg.len > 0) msg else "Failed to write the PDF");
+        return w.showToast(if (msg.len > 0) msg else "Couldn't write the PDF");
     }
     std.Io.Dir.renameAbsolute(job.tmp, job.dest, w.io) catch {
         std.Io.Dir.deleteFileAbsolute(w.io, job.tmp) catch {};
-        return w.showToast("Failed to write the PDF");
+        return w.showToast("Couldn't write the PDF");
     };
     if (same) {
         // It opens with the password just given, or the file's, which a rewrite keeps;

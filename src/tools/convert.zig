@@ -33,14 +33,14 @@ pub const Format = enum {
 
     /// What it keeps, as the document's `own` format or not
     fn describe(f: Format, own: ?Format) [*:0]const u8 {
-        if (f == own) return "The pages copied as they are, links, forms and annotations too";
+        if (f == own) return "Pages as they are, with links, forms and annotations";
         return switch (f) {
-            .pdf => "The pages as they are laid out now",
-            .png => "One image for each page, in a folder",
-            .cbz => "An image of each page in one file, for ebook readers",
-            .text => "The words alone, without the layout",
-            .html => "The text and its layout, for a browser",
-            .docx, .odt => "Editable, with the layout approximated",
+            .pdf => "Pages as laid out now",
+            .png => "One image per page, in a folder",
+            .cbz => "Page images in one file, for comic readers",
+            .text => "Text without the layout",
+            .html => "Text and layout, for browsers",
+            .docx, .odt => "Editable, with an approximate layout",
         };
     }
 

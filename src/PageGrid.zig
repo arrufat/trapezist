@@ -425,7 +425,7 @@ pub fn deletePages(self: *PageGrid, pages: []const usize) bool {
     const d = self.doc() orelse return false;
     if (pages.len == 0) return false;
     if (pages.len >= d.pageCount()) {
-        self.window.showToast("A document keeps at least one page");
+        self.window.showToast("A document needs at least one page");
         return false;
     }
     d.deletePages(pages) catch {

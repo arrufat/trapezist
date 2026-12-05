@@ -149,16 +149,16 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
         .{ "_Continuous", "win.continuous" },
         .{ "_Dual", "win.dual-page" },
         .{ "_Odd Pages Left", "win.odd-left" },
-        .{ "Right to _Left Document", "win.rtl" },
+        .{ "Right _to Left", "win.rtl" },
     });
     appendSection(root, &.{
         .{ "Dark _Reading Mode", "win.dark-mode" },
         .{ "Highlight _Links", "win.highlight-links" },
-        .{ "Rotate _Clockwise", "win.rotate-cw" },
-        .{ "Rotate Counter-Clockwise", "win.rotate-ccw" },
+        .{ "Rotate _Right", "win.rotate-cw" },
+        .{ "Rotate _Left", "win.rotate-ccw" },
     });
     appendSection(root, &.{
-        .{ "Toggle _Headerbar", "win.toggle-chrome" },
+        .{ "Hide _Header Bar", "win.toggle-chrome" },
         .{ "_Fullscreen", "win.fullscreen" },
     });
     appendSection(root, &.{
@@ -352,8 +352,8 @@ pub fn showThumbContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidge
     const turns = c.g_menu_new().?;
     defer c.g_object_unref(turns);
     for ([_][3][*:0]const u8{
-        .{ "Rotate Counter-Clockwise", "win.page-rotate-ccw", "object-rotate-left-symbolic" },
-        .{ "Rotate Clockwise", "win.page-rotate-cw", "object-rotate-right-symbolic" },
+        .{ "Rotate Left", "win.page-rotate-ccw", "object-rotate-left-symbolic" },
+        .{ "Rotate Right", "win.page-rotate-cw", "object-rotate-right-symbolic" },
     }) |t| {
         const item = c.g_menu_item_new(t[0], t[1]);
         defer c.g_object_unref(item);
@@ -371,7 +371,7 @@ pub fn showThumbContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidge
         .{ "_Extract Page…", "win.page-extract" },
         .{ "_Insert Pages From File…", "win.page-insert-file" },
     });
-    appendSection(root, &.{.{ "Or_ganize Pages…", "win.organize-at" }});
+    appendSection(root, &.{.{ "Or_ganize Pages", "win.organize-at" }});
     _ = popupMenuAt(canvas, root, x, y);
 }
 

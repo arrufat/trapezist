@@ -180,11 +180,11 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
 
     const window = rows.group(page, "Window", null);
-    const deco_row = rows.switchRow(window, "Window Manager Decorations", "Let the window manager draw the window frame; on by default outside GNOME", decorations.serverSide());
+    const deco_row = rows.switchRow(window, "Window Manager Decorations", "Let the system draw the window frame", decorations.serverSide());
     ui.connect(deco_row, "notify::active", &onDecorationsChanged, null);
 
     const books = rows.group(page, "Books", null);
-    const size_row = rows.spinRow(books, "Font Size", "Text size, in points, for EPUB, MOBI and FB2 books", ebook_font_sizes.min, ebook_font_sizes.max, @floatFromInt(current.ebook_font_size));
+    const size_row = rows.spinRow(books, "Font Size", "In points, for EPUB, MOBI and FB2 books", ebook_font_sizes.min, ebook_font_sizes.max, @floatFromInt(current.ebook_font_size));
     ui.connect(size_row, "notify::value", &onFontSizeChanged, null);
 
     const annots = rows.group(page, "Annotations", null);
@@ -194,7 +194,7 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     ui.connect(author_row, "apply", &onAuthorApplied, null);
 
     const images = rows.group(page, "Images", null);
-    const drag_row = rows.switchRow(images, "Drag Images as Image Data", "For apps that don't take files; file managers then save a PNG", current.drag_image_data);
+    const drag_row = rows.switchRow(images, "Drag Images as Image Data", "For apps that don't accept files", current.drag_image_data);
     ui.connect(drag_row, "notify::active", &onDragImageDataChanged, null);
 
     c.adw_dialog_present(ui.pageDialog("Preferences", &.{c.adw_header_bar_new()}, page, 560), parent);

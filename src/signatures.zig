@@ -156,7 +156,7 @@ pub fn showManager(allocator: std.mem.Allocator, parent: *c.GtkWidget) void {
     const actions = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
     c.gtk_widget_set_valign(actions, c.GTK_ALIGN_CENTER);
     const draw_btn = ui.iconButton("document-edit-symbolic", "Draw a Signature", &.{"flat"});
-    const import_btn = ui.iconButton("document-open-symbolic", "Import a Picture of a Signature: a white background turns transparent", &.{"flat"});
+    const import_btn = ui.iconButton("document-open-symbolic", "Import a Picture", &.{"flat"});
     c.gtk_box_append(ui.cast(*c.GtkBox, actions), draw_btn);
     c.gtk_box_append(ui.cast(*c.GtkBox, actions), import_btn);
     c.adw_preferences_group_set_header_suffix(group, actions);
@@ -176,7 +176,7 @@ fn refresh(m: *Manager) void {
     m.rows.clearRetainingCapacity();
     const paths = list(m.allocator);
     defer freeList(m.allocator, paths);
-    c.adw_preferences_group_set_description(m.group, if (paths.len == 0) "None yet: draw one, or import a picture of one" else null);
+    c.adw_preferences_group_set_description(m.group, if (paths.len == 0) "Draw a signature or import a picture of one" else null);
     for (paths) |path| {
         const row = c.adw_action_row_new();
         const pic = thumbnail(path, 240, 72);
@@ -238,7 +238,7 @@ fn onImport(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 }
 
 fn onImportChosen(m: *Manager, path: [:0]const u8) void {
-    if (!import(path)) return dialogs.showMessage(ui.cast(*c.GtkWidget, m.dialog), "Can't Import the Picture", "It couldn't be read, or it is all white.");
+    if (!import(path)) return dialogs.showMessage(ui.cast(*c.GtkWidget, m.dialog), "Couldn't Import the Picture", "The picture is unreadable or blank");
     refresh(m);
 }
 

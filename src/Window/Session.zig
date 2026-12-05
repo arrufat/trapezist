@@ -89,14 +89,14 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
             if (self.pending_pw_path) |old| w.allocator.free(old);
             self.pending_pw_path = w.allocator.dupeSentinel(u8, path_z, 0) catch return;
             const body: [*:0]const u8 = if (password_z != null)
-                "Incorrect password. Please try again."
+                "Incorrect password"
             else
-                "This document is encrypted. Enter the password to unlock it.";
+                "Enter the password to open this document";
             dialogs.promptPassword(cast(*c.GtkWidget, w.window), body, Session, self, onPasswordSubmitted);
             return;
         }
         const msg = std.mem.sliceTo(&err_buf, 0);
-        if (!reloading) w.showToast(if (msg.len > 0) msg else "Failed to open document");
+        if (!reloading) w.showToast(if (msg.len > 0) msg else "Couldn't open the document");
         return;
     };
 
@@ -123,11 +123,11 @@ pub fn watch(self: *Session, path: ?[:0]const u8) void {
 fn onChangedOnDisk(userdata: ?*anyopaque) void {
     const self: *Session = cast(*Session, userdata orelse return);
     if (self.dirty) {
-        self.window().showToast("File changed on disk (unsaved edits preserved)");
+        self.window().showToast("File changed on disk, your edits are kept");
         return;
     }
     self.reload();
-    self.window().showToast("Reloaded document");
+    self.window().showToast("Document reloaded");
 }
 
 /// Reopen a book (EPUB, MOBI, FB2…) at the text size and typeface in the settings, with
@@ -173,7 +173,7 @@ pub fn prepareSave(self: *Session) ?*Document {
     w.annotator.finishPending();
     const doc = w.doc orelse return null;
     if (!doc.isPdf()) {
-        w.showToast("Saving is only supported for PDF documents");
+        w.showToast("Only PDFs can be saved");
         return null;
     }
     return doc;
@@ -191,11 +191,11 @@ pub fn save(self: *Session) void {
 
     if (doc.canSaveIncrementally()) {
         doc.save(path, true) catch {
-            w.showDocError("Failed to save PDF");
+            w.showDocError("Couldn't save the PDF");
             return;
         };
         self.setDirty(false);
-        w.showToast("Saved PDF");
+        w.showToast("PDF saved");
         return;
     }
 
@@ -206,19 +206,19 @@ pub fn save(self: *Session) void {
         return;
     };
     doc.save(tmp_path, false) catch {
-        w.showDocError("Failed to save PDF");
+        w.showDocError("Couldn't save the PDF");
         return;
     };
     std.Io.Dir.renameAbsolute(tmp_path, path, w.io) catch {
         std.Io.Dir.deleteFileAbsolute(w.io, tmp_path) catch {};
-        w.showToast("Failed to replace PDF file");
+        w.showToast("Couldn't replace the file");
         return;
     };
 
     resume_monitor = false;
     self.setDirty(false);
     self.reload();
-    w.showToast("Saved PDF");
+    w.showToast("PDF saved");
 }
 
 pub fn saveAs(self: *Session) void {
@@ -240,7 +240,7 @@ fn onSaveAsChosen(self: *Session, dest: [:0]const u8) void {
     self.watch(null);
     doc.save(dest, false) catch {
         self.watch(self.path);
-        w.showDocError("Failed to save PDF");
+        w.showDocError("Couldn't save the PDF");
         return;
     };
 
@@ -248,7 +248,7 @@ fn onSaveAsChosen(self: *Session, dest: [:0]const u8) void {
     self.path = w.allocator.dupeSentinel(u8, dest, 0) catch null;
     self.watch(self.path);
     self.setDirty(false);
-    w.showToast("Saved PDF");
+    w.showToast("PDF saved");
 }
 
 pub fn showOpenDialog(self: *Session) void {

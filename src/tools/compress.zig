@@ -15,7 +15,7 @@ const garbage_levels = [_][*:0]const u8{
     "Remove unused objects",
     "Remove unused objects and renumber the rest",
     "Also merge duplicate objects",
-    "Also merge duplicate streams; slowest",
+    "Also merge duplicate streams, slowest",
 };
 
 const DEFAULT_DPI = 150;
@@ -91,21 +91,21 @@ pub fn show(
     ui.connect(scale, "value-changed", &onGarbageChanged, state);
 
     const object_streams = rows.switchRow(objects, "Object Streams", "Pack objects into compressed streams", last.object_streams);
-    const max_effort = rows.switchRow(objects, "Maximum Effort", "Slower, for slightly smaller streams", last.max_effort);
+    const max_effort = rows.switchRow(objects, "Maximum Effort", "Slower, slightly smaller", last.max_effort);
 
     const content = d.group("Content", null);
-    const clean_content = rows.switchRow(content, "Clean Content Streams", "Rewrite page drawing in a tidier form", last.clean_content);
-    const sanitize = rows.switchRow(content, "Remove Invisible Content", "Drop drawing that has no effect on the page", last.sanitize);
-    const subset_fonts = rows.switchRow(content, "Subset Fonts", "Keep only the characters used; experimental", last.subset_fonts);
+    const clean_content = rows.switchRow(content, "Clean Content Streams", "Rewrite page drawing more compactly", last.clean_content);
+    const sanitize = rows.switchRow(content, "Remove Invisible Content", "Drop drawing that isn't seen", last.sanitize);
+    const subset_fonts = rows.switchRow(content, "Subset Fonts", "Keep only the characters used, experimental", last.subset_fonts);
 
-    const images = d.group("Images", "Each image is replaced only where the new one is smaller");
-    const downsample = rows.expanderRow(images, "Downsample", "Bring sharper images down to a resolution", last.image_dpi != null);
-    const dpi = rows.spinRow(downsample, "Resolution", "Dots per inch; images above 1.5× this are reduced", 36, 600, @floatFromInt(last.image_dpi orelse DEFAULT_DPI));
+    const images = d.group("Images", "An image is replaced only if the new one is smaller");
+    const downsample = rows.expanderRow(images, "Downsample", "Reduce images to a resolution", last.image_dpi != null);
+    const dpi = rows.spinRow(downsample, "Resolution", "Dots per inch, for images above 1.5× this", 36, 600, @floatFromInt(last.image_dpi orelse DEFAULT_DPI));
     const recompress = rows.expanderRow(images, "Recompress as JPEG", "Lossy, for color and gray images", last.jpeg_quality != null);
-    const quality = rows.spinRow(recompress, "Quality", "From 1, the smallest, to 100", 1, 100, @floatFromInt(last.jpeg_quality orelse DEFAULT_QUALITY));
+    const quality = rows.spinRow(recompress, "Quality", "1 is the smallest, 100 the best", 1, 100, @floatFromInt(last.jpeg_quality orelse DEFAULT_QUALITY));
 
     const color = d.group("Color", null);
-    const grayscale = rows.switchRow(color, "Grayscale", "Turn every color gray, for printing in black", last.grayscale);
+    const grayscale = rows.switchRow(color, "Grayscale", "Turn colors gray, for black and white printing", last.grayscale);
 
     state.* = .{
         .allocator = allocator,

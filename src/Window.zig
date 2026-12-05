@@ -186,7 +186,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_editable_set_width_chars(cast(*c.GtkEditable, page_entry), 4);
     c.gtk_editable_set_max_width_chars(cast(*c.GtkEditable, page_entry), 5);
     c.gtk_editable_set_alignment(cast(*c.GtkEditable, page_entry), 0.5);
-    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, page_entry), "Jump to page (Ctrl+L)");
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, page_entry), "Go to Page (Ctrl+L)");
     const page_total_label: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new("/ 0"));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, page_total_label), "dim-label");
     // "(364 of 1200)" grows as you read on: let it shorten instead of widening the header
@@ -252,7 +252,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     const empty_page: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
     c.adw_status_page_set_title(empty_page, "Open a Document");
-    c.adw_status_page_set_description(empty_page, "Drop a PDF, EPUB, XPS or comic book file here, press Ctrl+O, or pass a file path on the command line.");
+    c.adw_status_page_set_description(empty_page, "Drop a PDF, ebook or comic here");
     c.adw_status_page_set_icon_name(empty_page, "io.arrufat.trapezist-symbolic");
     const empty_open_btn: *c.GtkWidget = c.gtk_button_new_with_label("Open Document…");
     c.gtk_widget_add_css_class(empty_open_btn, "pill");
@@ -421,7 +421,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
 
     self.renderer = Renderer.init(self.allocator, self.io, new_doc, &onRenderCompletedIdle, self) catch {
         self.closeDocument(true);
-        self.showToast("Failed to start render workers");
+        self.showToast("Couldn't start rendering");
         return;
     };
 
@@ -614,7 +614,7 @@ fn onZoomLabelIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
         // Adwaita has no Fit Width icon: its double arrow says "as wide as it goes"
         .manual => .{ "Zoom", "Fit Width", "object-flip-horizontal-symbolic" },
     };
-    const tip_z = std.mem.printSentinel(&buf, "{s} {d}% — click for {s} (s / a / 0)", .{ now, pct, next }, 0) catch return c.G_SOURCE_REMOVE;
+    const tip_z = std.mem.printSentinel(&buf, "{s} {d}%, Next: {s} (s / a / 0)", .{ now, pct, next }, 0) catch return c.G_SOURCE_REMOVE;
     c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, self.zoom_button), tip_z.ptr);
     c.gtk_button_set_icon_name(self.zoom_button, icon);
     return c.G_SOURCE_REMOVE;
@@ -1194,13 +1194,13 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .copy_selection => if (!self.selection.isEmpty()) {
             self.copySelectionToClipboard();
         } else if (self.annotator.selected) |ref| {
-            if (self.annotator.copy(ref)) self.showToast("Copied annotation");
+            if (self.annotator.copy(ref)) self.showToast("Annotation copied");
         },
         .cut => if (self.annotator.selected) |ref| self.annotator.cut(ref),
         .paste => self.annotator.paste(.{ self.pointer_x, self.pointer_y }),
         .paste_in_place => self.annotator.paste(null),
         .copy_annot => if (self.context_annot) |ref| {
-            if (self.annotator.copy(ref)) self.showToast("Copied annotation");
+            if (self.annotator.copy(ref)) self.showToast("Annotation copied");
         },
         .cut_annot => if (self.context_annot) |ref| {
             self.context_annot = null;

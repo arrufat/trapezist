@@ -109,7 +109,7 @@ fn prevStart(items: []const Document.OutlineItem, index: usize) usize {
 fn write(self: *Bookmarks, items: []const Document.OutlineItem, select: usize) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    doc.setOutline(items) catch return w.showDocError("Failed to edit the bookmarks");
+    doc.setOutline(items) catch return w.showDocError("Couldn't edit the bookmarks");
     if (items.len > 0) w.sidebar.selectOutline(select);
 }
 

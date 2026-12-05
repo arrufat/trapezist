@@ -201,7 +201,7 @@ fn onPageChanged(stack: *c.AdwViewStack, _: ?*c.GParamSpec, data: ?*anyopaque) c
 /// The fonts of `doc`, with a line saying whether any may show differently elsewhere
 fn fillFonts(page: *c.AdwPreferencesPage, doc: *Document) void {
     const fonts = doc.fonts(doc.allocator) catch {
-        c.adw_preferences_page_set_description(page, "The fonts could not be read.");
+        c.adw_preferences_page_set_description(page, "Couldn't read the fonts");
         return;
     };
     defer doc.allocator.free(fonts);
@@ -211,11 +211,11 @@ fn fillFonts(page: *c.AdwPreferencesPage, doc: *Document) void {
         if (f.embedded == 0 and f.standard == 0) portable = false;
     }
     c.adw_preferences_page_set_description(page, if (fonts.len == 0)
-        "This document uses no fonts."
+        "This document uses no fonts"
     else if (portable)
-        "All fonts are either standard or embedded."
+        "All fonts are standard or embedded"
     else
-        "Some fonts are neither standard nor embedded, and may look different elsewhere.");
+        "Some fonts aren't embedded and may look different elsewhere");
     if (fonts.len == 0) return;
 
     const g = rows.group(page, null, null);

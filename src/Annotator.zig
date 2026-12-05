@@ -421,7 +421,7 @@ pub fn setMarkupKind(self: *Annotator, kind: Document.Markup) void {
     const doc = w.doc orelse return;
     const ref = sel.ref();
     const obj = doc.remark(ref.page_index, ref.obj_num, kind, sel.annot.color, self.joinsLastEdit(.restyle, ref)) catch {
-        return w.showDocError("Failed to change the markup");
+        return w.showDocError("Couldn't change the markup");
     };
     // A new annotation in its place, still selected
     const now: AnnotRef = .{ .page_index = ref.page_index, .obj_num = obj };
@@ -565,7 +565,7 @@ fn restyleFreeTextAt(self: *Annotator, sel: AnnotHit, font_name: [16]u8, font_si
         InlineText.fitTextRect(doc, text, origin.x, origin.y, name_z, font_size).shiftedOnto(w.layout.page_sizes_pt[page]);
     const ref = sel.ref();
     doc.updateFreeText(page, a.obj_num, rect, text, name_z, font_size, color, join and self.joinsLastEdit(.restyle, ref)) catch {
-        w.showDocError("Failed to restyle text annotation");
+        w.showDocError("Couldn't restyle the text");
         // Shown again, if it was hidden while resized
         return w.rerenderPages(&.{page});
     };
@@ -578,7 +578,7 @@ fn restyle(self: *Annotator, sel: AnnotHit, rgb: ?[3]f32, border_width: ?f32) vo
     const doc = w.doc orelse return;
     const ref = sel.ref();
     doc.setAnnotStyle(ref.page_index, ref.obj_num, rgb, border_width, self.joinsLastEdit(.restyle, ref)) catch {
-        w.showDocError("Failed to restyle annotation");
+        w.showDocError("Couldn't restyle the annotation");
         return;
     };
     self.noteEdit(.restyle, ref);
@@ -601,7 +601,7 @@ fn nudgeSelected(self: *Annotator, dx_view: f32, dy_view: f32) void {
     if (dx == 0.0 and dy == 0.0) return;
     const ref = sel.ref();
     doc.transformAnnot(page, ref.obj_num, mupdf.translate(dx, dy), 1.0, self.joinsLastEdit(.move, ref)) catch {
-        w.showDocError("Failed to move annotation");
+        w.showDocError("Couldn't move the annotation");
         return;
     };
     self.noteEdit(.move, ref);
@@ -612,7 +612,7 @@ pub fn delete(self: *Annotator, ref: AnnotRef) void {
     self.finishInlineText();
     const doc = w.doc orelse return;
     doc.deleteAnnot(ref.page_index, ref.obj_num, false) catch {
-        w.showDocError("Failed to delete annotation");
+        w.showDocError("Couldn't delete the annotation");
         return;
     };
 }
@@ -687,7 +687,7 @@ pub fn markSelectionAs(self: *Annotator, kind: Document.Markup, rgb: [3]f32) voi
     if (self.menu_markup) |m| {
         const doc = w.doc orelse return;
         const obj = doc.remark(m.page_index, m.obj_num, kind, rgb, true) catch {
-            return w.showDocError("Failed to change the markup");
+            return w.showDocError("Couldn't change the markup");
         };
         self.menu_markup = .{ .page_index = m.page_index, .obj_num = obj };
         return;
@@ -707,7 +707,7 @@ fn addMarkup(self: *Annotator, kind: Document.Markup, rgb: [3]f32) ?AnnotRef {
     const page = w.selection.page orelse return null;
     if (w.selection.isEmpty()) return null;
     const obj = doc.addTextMarkup(page, kind, w.selection.rects, rgb) catch {
-        w.showDocError("Failed to mark the text");
+        w.showDocError("Couldn't mark the text");
         return null;
     };
     w.selection.clear(w.allocator);
@@ -726,7 +726,7 @@ fn onImageChosen(self: *Annotator, path: [:0]const u8) void {
     if (target.page >= w.layout.page_sizes_pt.len) return;
     const size = w.layout.page_sizes_pt[target.page];
     const obj = doc.addImageStamp(target.page, path, target.at.x, target.at.y, size.width / 2.0, size.height / 2.0) catch {
-        return w.showDocError("Failed to add the image");
+        return w.showDocError("Couldn't add the image");
     };
     self.keepAdded(.{ .page_index = target.page, .obj_num = obj });
     _ = c.gtk_widget_grab_focus(w.canvas);
@@ -741,7 +741,7 @@ pub fn addSignatureAtContext(self: *Annotator, path: [:0]const u8) void {
     if (p.page >= w.layout.page_sizes_pt.len) return;
     const size = w.layout.page_sizes_pt[p.page];
     const obj = doc.addSignature(p.page, path, p.at.x, p.at.y, size.width / 3.0, size.height / 6.0) catch {
-        return w.showDocError("Failed to add the signature");
+        return w.showDocError("Couldn't add the signature");
     };
     self.keepAdded(.{ .page_index = p.page, .obj_num = obj });
     var label_buf: [16]u8 = undefined;
@@ -763,7 +763,7 @@ fn onImageReplaced(self: *Annotator, path: [:0]const u8) void {
     self.image_change = null;
     const doc = w.doc orelse return;
     doc.setStampImage(ref.page_index, ref.obj_num, path) catch {
-        return w.showDocError("Failed to change the image");
+        return w.showDocError("Couldn't change the image");
     };
     // The selection outline follows its new height
     Canvas.queueDraw(w.canvas);
@@ -776,7 +776,7 @@ pub fn addNote(self: *Annotator, page: usize, at: PointPt) void {
     const w = self.window();
     const doc = w.doc orelse return;
     const obj = doc.addNote(page, at.x, at.y, self.colors.get(.note), "") catch {
-        return w.showDocError("Failed to add the note");
+        return w.showDocError("Couldn't add the note");
     };
     self.justAdded(.{ .page_index = page, .obj_num = obj });
 }
@@ -796,7 +796,7 @@ pub fn addCaret(self: *Annotator, page: usize, at: PointPt) void {
     const half = size * 0.3;
     const rect: SelectionRect = .{ .x0 = at.x - half, .y0 = base - size * 0.1, .x1 = at.x + half, .y1 = base + size * 0.4 };
     const obj = doc.addCaret(page, rect, self.colors.get(.caret)) catch {
-        return w.showDocError("Failed to mark the insertion");
+        return w.showDocError("Couldn't mark the insertion");
     };
     self.justAdded(.{ .page_index = page, .obj_num = obj });
 }
@@ -821,7 +821,7 @@ pub fn showComments(self: *Annotator, ref: AnnotRef, fresh: bool, to_reply: bool
 fn onCommentsDone(owner: ?*anyopaque, err: ?[]const u8) void {
     const self: *Annotator = cast(*Annotator, owner orelse return);
     const w = self.window();
-    if (err) |msg| w.showToast(if (msg.len > 0) msg else "Failed to save the comments");
+    if (err) |msg| w.showToast(if (msg.len > 0) msg else "Couldn't save the comments");
     _ = c.gtk_widget_grab_focus(w.canvas);
 }
 
@@ -846,7 +846,7 @@ pub fn copy(self: *Annotator, ref: AnnotRef) bool {
     const hit = self.findAnnot(ref) orelse return false;
     if (hit.annot.annot_type == .widget) return false;
     const clip = doc.copyAnnot(w.allocator, ref.page_index, ref.obj_num) catch {
-        w.showToast("Failed to copy annotation");
+        w.showToast("Couldn't copy the annotation");
         return false;
     };
     defer w.allocator.free(clip);
@@ -911,7 +911,7 @@ fn onClipboardRead(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque
     defer if (err) |e| c.g_error_free(e);
     if (cancelled(err)) return;
     const self = cast(*Annotator, data.?);
-    const input = stream orelse return self.window().showToast("Failed to read the clipboard");
+    const input = stream orelse return self.window().showToast("Couldn't read the clipboard");
     defer c.g_object_unref(input);
     // Read it all, then paste
     const out = c.g_memory_output_stream_new_resizable();
@@ -935,7 +935,7 @@ fn onClipboardSpliced(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopa
     if (cancelled(err)) return;
     const self = cast(*Annotator, data.?);
     self.cancelPaste();
-    if (n < 0) return self.window().showToast("Failed to read the clipboard");
+    if (n < 0) return self.window().showToast("Couldn't read the clipboard");
     const bytes = c.g_memory_output_stream_steal_as_bytes(cast(*c.GMemoryOutputStream, out)).?;
     defer c.g_bytes_unref(bytes);
     var len: usize = 0;
@@ -949,7 +949,7 @@ fn pasteClip(self: *Annotator, clip: []const u8) void {
     const target = self.paste_target;
     if (target.page >= doc.pageCount()) return;
     const obj = doc.pasteAnnot(target.page, clip, target.at) catch {
-        w.showDocError("Failed to paste annotation");
+        w.showDocError("Couldn't paste the annotation");
         return;
     };
     // Selected, to move it on with the arrow keys or the pointer
@@ -972,7 +972,7 @@ fn markRedaction(self: *Annotator) void {
     const w = self.window();
     const page = self.redactablePage() orelse return;
     const obj = w.doc.?.addRedaction(page, w.selection.rects) catch {
-        w.showDocError("Failed to mark text for redaction");
+        w.showDocError("Couldn't mark the text for redaction");
         return;
     };
     w.selection.clear(w.allocator);
@@ -985,7 +985,7 @@ pub fn redactSelection(self: *Annotator) void {
     const w = self.window();
     const page = self.redactablePage() orelse return;
     w.doc.?.redact(page, w.selection.rects) catch {
-        w.showDocError("Failed to redact the text");
+        w.showDocError("Couldn't redact the text");
         return;
     };
     w.selection.clear(w.allocator);
@@ -1007,7 +1007,7 @@ fn commitRedactArea(self: *Annotator) void {
     const rect: SelectionRect = .spanning(area.start, area.end);
     if (rect.x1 - rect.x0 < MIN_REDACT_PT or rect.y1 - rect.y0 < MIN_REDACT_PT) return;
     const obj = doc.addRedaction(area.page, &.{rect}) catch {
-        w.showDocError("Failed to mark area for redaction");
+        w.showDocError("Couldn't mark the area for redaction");
         return;
     };
     self.keepAdded(.{ .page_index = area.page, .obj_num = obj });
@@ -1029,7 +1029,7 @@ fn onRedactionConfirmed(self: *Annotator) void {
     const w = self.window();
     const doc = w.doc orelse return;
     const pages = doc.applyRedactions() catch {
-        w.showDocError("Failed to apply redactions");
+        w.showDocError("Couldn't apply the redactions");
         return;
     };
     self.last_edit = null;
@@ -1086,7 +1086,7 @@ fn commitShape(self: *Annotator) void {
     };
     if (!big_enough) return;
     const obj = doc.addShape(d.page, self.shape_kind, d.start, d.end, self.colors.get(.shape), self.shape_width) catch {
-        return w.showDocError("Failed to add the shape");
+        return w.showDocError("Couldn't add the shape");
     };
     self.keepAdded(.{ .page_index = d.page, .obj_num = obj });
 }
@@ -1124,7 +1124,7 @@ fn finishPolygon(self: *Annotator) void {
     if (p.n < 3) return;
     const doc = w.doc orelse return;
     const obj = doc.addPolygon(p.page, p.corners(), self.colors.get(.shape), self.shape_width) catch {
-        return w.showDocError("Failed to add the shape");
+        return w.showDocError("Couldn't add the shape");
     };
     self.keepAdded(.{ .page_index = p.page, .obj_num = obj });
 }
@@ -1290,7 +1290,7 @@ pub fn click(self: *Annotator, n_press: c_int, x: f64, y: f64) bool {
             .checkbox, .radiobutton => {
                 const doc = w.doc orelse return true;
                 doc.toggleWidget(hit.page_index, hit.annot.obj_num) catch {
-                    w.showDocError("Failed to toggle form field");
+                    w.showDocError("Couldn't change the field");
                     return true;
                 };
                 return true;
@@ -1758,7 +1758,7 @@ fn applyTransform(self: *Annotator, t: *Transform) void {
     };
     const border_scale = if (t.kind == .resize) @sqrt(t.sx * t.sy) else 1.0;
     doc.transformAnnot(page, t.ref.obj_num, m, border_scale, false) catch {
-        w.showDocError("Failed to change annotation");
+        w.showDocError("Couldn't change the annotation");
         return w.invalidateAndRerenderPage(page);
     };
 }
@@ -1770,7 +1770,7 @@ fn moveToPage(self: *Annotator, t: *Transform) void {
     const from = t.ref.page_index;
     const was_selected = if (self.selected) |s| s.eql(t.ref) else false;
     const moved = doc.moveAnnotToPage(from, t.ref.obj_num, t.page, mupdf.translate(t.dx, t.dy)) catch {
-        w.showDocError("Failed to move annotation");
+        w.showDocError("Couldn't move the annotation");
         return w.invalidateAndRerenderPage(from);
     };
     const ref: AnnotRef = .{ .page_index = t.page, .obj_num = moved };
@@ -1802,7 +1802,7 @@ fn commitInk(self: *Annotator) void {
     if (!self.ink.hasStrokes()) return;
 
     const obj = doc.addInk(page, self.ink.strokes.items, self.ink.points.items, self.ink_stroke_width, self.colors.get(.ink), 1.0) catch {
-        return w.showDocError("Failed to add ink annotation");
+        return w.showDocError("Couldn't add the drawing");
     };
     self.keepAdded(.{ .page_index = page, .obj_num = obj });
 }
@@ -1930,7 +1930,7 @@ fn commitInlineText(self: *Annotator) ?AnnotRef {
     if (done.isBlank()) {
         if (!editing) return null;
         doc.deleteAnnot(t.page_index, t.obj_num, false) catch {
-            w.showDocError("Failed to delete text annotation");
+            w.showDocError("Couldn't delete the text");
             w.invalidateAndRerenderPage(t.page_index);
             return ref;
         };
@@ -1946,7 +1946,7 @@ fn commitInlineText(self: *Annotator) ?AnnotRef {
         ref.obj_num = obj_num;
     } else |e| e;
     _ = result catch {
-        w.showDocError("Failed to save text annotation");
+        w.showDocError("Couldn't save the text");
         w.invalidateAndRerenderPage(t.page_index);
         return if (editing) ref else null;
     };
@@ -1963,7 +1963,7 @@ fn commitLineEdit(self: *Annotator, done: InlineText.Committed) ?AnnotRef {
     const doc = w.doc orelse return null;
     const text: [:0]const u8 = if (done.isBlank()) "" else done.text;
     const obj = doc.replaceText(t.page_index, t.replaces.?.band, done.annotRect(), text, t.fontName(), t.font_size, t.color) catch {
-        w.showDocError("Failed to edit text");
+        w.showDocError("Couldn't edit the text");
         return null;
     };
     return if (obj) |o| .{ .page_index = t.page_index, .obj_num = o } else null;
@@ -2044,7 +2044,7 @@ fn onFieldAction(userdata: ?*anyopaque, action: FieldEditor.Action) void {
         .toggle => {
             const doc = w.doc orelse return;
             doc.toggleWidget(f.page_index, f.obj_num) catch {
-                return w.showDocError("Failed to toggle form field");
+                return w.showDocError("Couldn't change the field");
             };
         },
     }
@@ -2102,7 +2102,7 @@ fn finishField(self: *Annotator) void {
     if (!done.modified) return;
     const doc = w.doc orelse return;
     doc.setTextWidgetValue(done.field.page_index, done.field.obj_num, done.text) catch {
-        return w.showDocError("Failed to update form field");
+        return w.showDocError("Couldn't change the field");
     };
 }
 

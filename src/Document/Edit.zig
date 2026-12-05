@@ -43,7 +43,7 @@ fn dropPage(self: Edit, page: *Page) void {
 }
 
 fn findAnnot(self: Edit, page: *Page, obj_num: i32) mupdf.Error!*Annot {
-    return mupdf.findAnnot(self.fz, page, obj_num) orelse self.fail("annotation not found");
+    return mupdf.findAnnot(self.fz, page, obj_num) orelse self.fail("Annotation not found");
 }
 
 fn objNum(self: Edit, annot: *Annot) i32 {
@@ -207,7 +207,7 @@ pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, sp
     defer self.dropPage(page);
     const annot = try self.findAnnot(page, obj_num);
     if (fields.image) {
-        if (try self.annotType(annot) != mc.PDF_ANNOT_STAMP) return self.fail("not a stamp");
+        if (try self.annotType(annot) != mc.PDF_ANNOT_STAMP) return self.fail("Not an image");
         const path = spec.image_path.?;
         const image: *mc.fz_image = (try self.call(.fz_new_image_from_file, .{path})).?;
         defer mc.fz_drop_image(self.fz, image);
@@ -293,7 +293,7 @@ pub fn remark(self: Edit, page_index: usize, obj_num: i32, t: AnnotType, rgb: [3
         return obj_num;
     }
     const n = try self.call(.pdf_annot_quad_point_count, .{target});
-    if (n <= 0) return self.fail("not text markup");
+    if (n <= 0) return self.fail("Not a text markup");
     const quads = try self.allocator.alloc(mc.fz_quad, @intCast(n));
     defer self.allocator.free(quads);
     for (quads, 0..) |*q, i| q.* = try self.call(.pdf_annot_quad_point, .{ target, @as(c_int, @intCast(i)) });
@@ -551,7 +551,7 @@ pub fn clipAnnot(self: Edit, allocator: Allocator, page_index: usize, obj_num: i
 /// top-left corner at `at`, or where it was, and moved onto the page if need be. Returns
 /// the new annotation.
 pub fn pasteAnnot(self: Edit, page_index: usize, data: []const u8, at: ?Point) Error!i32 {
-    if (data.len == 0) return self.fail("nothing to paste");
+    if (data.len == 0) return self.fail("Nothing to paste");
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
     const stm = try self.call(.fz_open_memory, .{ data.ptr, data.len });
@@ -560,7 +560,7 @@ pub fn pasteAnnot(self: Edit, page_index: usize, data: []const u8, at: ?Point) E
     defer mc.pdf_drop_document(self.fz, clip);
     const clip_page = try self.loadPage(clip, 0);
     defer self.dropPage(clip_page);
-    const src = mc.pdf_first_annot(self.fz, clip_page) orelse return self.fail("no annotation to paste");
+    const src = mc.pdf_first_annot(self.fz, clip_page) orelse return self.fail("No annotation to paste");
     const map = try self.call(.pdf_new_graft_map, .{self.pdf});
     defer mc.pdf_drop_graft_map(self.fz, map);
     const copy = try self.copyAnnot(mc.pdf_annot_obj(self.fz, src), page, map);
@@ -686,7 +686,7 @@ pub fn insertFiles(self: Edit, at: usize, paths: []const [*:0]const u8) Error!vo
     for (paths) |path| {
         const src: *mc.pdf_document = (try self.call(.pdf_open_document, .{path})).?;
         defer mc.pdf_drop_document(self.fz, src);
-        if (try self.call(.pdf_needs_password, .{src}) != 0) return self.fail("the document is password-protected");
+        if (try self.call(.pdf_needs_password, .{src}) != 0) return self.fail("The document is password-protected");
         const map = try self.call(.pdf_new_graft_map, .{self.pdf});
         defer mc.pdf_drop_graft_map(self.fz, map);
         for (0..@intCast(try self.call(.pdf_count_pages, .{src}))) |i| {

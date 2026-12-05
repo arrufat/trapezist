@@ -195,11 +195,11 @@ pub fn promptUnsavedChanges(
     };
     const alert = alertDialog(
         "Save Changes?",
-        "This PDF has unsaved annotations or form edits. Changes that are not saved will be permanently lost.",
+        "Unsaved changes will be permanently lost",
     );
-    c.adw_alert_dialog_add_response(alert, "discard", "Discard");
-    c.adw_alert_dialog_add_response(alert, "cancel", "Cancel");
-    c.adw_alert_dialog_add_response(alert, "save", "Save");
+    c.adw_alert_dialog_add_response(alert, "discard", "_Discard");
+    c.adw_alert_dialog_add_response(alert, "cancel", "_Cancel");
+    c.adw_alert_dialog_add_response(alert, "save", "_Save");
     c.adw_alert_dialog_set_response_appearance(alert, "discard", c.ADW_RESPONSE_DESTRUCTIVE);
     c.adw_alert_dialog_set_response_appearance(alert, "save", c.ADW_RESPONSE_SUGGESTED);
     c.adw_alert_dialog_set_default_response(alert, "save");
@@ -222,10 +222,10 @@ pub fn confirmRedaction(
     };
     const alert = alertDialog(
         "Apply Redactions?",
-        "The text, images and drawings under the marks will be removed from the document and blacked out. Once the PDF is saved, they cannot be recovered.",
+        "Text, images and drawings under the marks are blacked out and removed. Once the PDF is saved, they can't be recovered.",
     );
-    c.adw_alert_dialog_add_response(alert, "cancel", "Cancel");
-    c.adw_alert_dialog_add_response(alert, "apply", "Apply");
+    c.adw_alert_dialog_add_response(alert, "cancel", "_Cancel");
+    c.adw_alert_dialog_add_response(alert, "apply", "_Apply");
     c.adw_alert_dialog_set_response_appearance(alert, "apply", c.ADW_RESPONSE_DESTRUCTIVE);
     c.adw_alert_dialog_set_default_response(alert, "cancel");
     c.adw_alert_dialog_set_close_response(alert, "cancel");
@@ -257,7 +257,7 @@ pub fn showAbout(parent: *c.GtkWidget) void {
         c.adw_get_micro_version(),
     }, 0) catch "";
     c.adw_about_dialog_set_debug_info(about, debug_info.ptr);
-    c.adw_about_dialog_set_comments(about, "Read PDF, EPUB, XPS and comic book files; fill in and annotate PDFs.");
+    c.adw_about_dialog_set_comments(about, "Read and edit PDFs, ebooks and comics");
     c.adw_about_dialog_set_website(about, "https://github.com/arrufat/trapezist");
     c.adw_about_dialog_set_issue_url(about, "https://github.com/arrufat/trapezist/issues");
     var developers = [_:null]?[*:0]const u8{"Adrià Arrufat https://github.com/arrufat"};

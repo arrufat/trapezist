@@ -245,7 +245,7 @@ pub fn create(
         "Outline",
         "view-list-symbolic",
         "No Outline",
-        "This document has no table of contents.",
+        "This document has no table of contents",
     );
     const add_bookmark = c.gtk_button_new_with_mnemonic("_Add Bookmark…");
     c.gtk_widget_add_css_class(add_bookmark, "pill");
@@ -260,7 +260,7 @@ pub fn create(
         "Annotations",
         "document-edit-symbolic",
         "No Annotations",
-        "Highlights, text notes, and drawings will appear here.",
+        "Highlights, notes and drawings appear here",
     );
 
     // Layers, for documents that have them

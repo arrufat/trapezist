@@ -34,13 +34,13 @@ pub fn show(
 ) void {
     const state = allocator.create(State) catch return;
     const d = tools.Dialog.create("Flatten PDF", "_Flatten…", unsaved);
-    const g = d.group("Make Part of the Pages", "They look the same, but can no longer be moved, edited or deleted");
+    const g = d.group("Merge into the Pages", "They look the same but can no longer be edited");
     state.* = .{
         .allocator = allocator,
         .dialog = d,
         .chosen = .init(T, target, onChosen),
         .annotations = rows.switchRow(g, "Annotations", "Highlights, notes, drawings, pictures and signatures", last.annotations),
-        .form_fields = rows.switchRow(g, "Form Fields", "With what was filled in", last.form_fields),
+        .form_fields = rows.switchRow(g, "Form Fields", "With their values", last.form_fields),
     };
     for ([_]*c.AdwSwitchRow{ state.annotations, state.form_fields }) |row| ui.connect(row, "notify::active", &onToggled, state);
     ui.connect(d.ok, "clicked", &onFlatten, state);

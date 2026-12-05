@@ -62,7 +62,7 @@ pub fn create() *c.GtkWidget {
     c.gtk_box_append(ui.cast(*c.GtkBox, styles_box), styles_title);
     const styles = c.gtk_switch_new();
     c.gtk_widget_set_valign(styles, c.GTK_ALIGN_CENTER);
-    c.gtk_widget_set_tooltip_text(styles, "Lay the book out with its own stylesheets");
+    c.gtk_widget_set_tooltip_text(styles, "Use the Book's Own Styles");
     c.gtk_label_set_mnemonic_widget(ui.cast(*c.GtkLabel, styles_title), styles);
     c.gtk_box_append(ui.cast(*c.GtkBox, styles_box), styles);
     c.gtk_box_append(ui.cast(*c.GtkBox, box), styles_box);

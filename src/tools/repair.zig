@@ -36,12 +36,12 @@ pub fn show(
     const d = tools.Dialog.create("Repair PDF", "_Repair…", unsaved);
 
     _ = if (broken)
-        d.group("Damaged File", "Parts of this PDF are broken; the copy is written whole, so other apps can open it too")
+        d.group("Damaged File", "The repaired copy opens in other apps too")
     else
-        d.group("No Damage Found", "The file itself is sound");
+        d.group("No Damage Found", "The file is intact");
 
     const forms = d.group("Forms", null);
-    const redraw = rows.switchRow(forms, "Redraw Form Fields", "Draw each field anew from what was filled in, for apps that show it blank", last.redraw_fields);
+    const redraw = rows.switchRow(forms, "Redraw Form Fields", "For apps that show fields blank", last.redraw_fields);
 
     state.* = .{
         .allocator = allocator,

@@ -22,7 +22,7 @@ fn call(self: Read, comptime f: @TypeOf(.enum_literal), args: anytype) mupdf.Err
 }
 
 fn needPdf(self: Read) mupdf.Error!*mc.pdf_document {
-    return self.pdf orelse mupdf.fail(self.fz, "not a PDF document");
+    return self.pdf orelse mupdf.fail(self.fz, "Not a PDF");
 }
 
 // ---- Drawing ----
@@ -41,19 +41,19 @@ fn Recorded(comptime kind: Recording) type {
 /// as it lists them, and replies, shown with what they answer, left out
 fn drawPage(self: Read, index: usize, comptime kind: Recording) mupdf.Error!Recorded(kind) {
     const fz = self.fz;
-    const page = try self.call(.fz_load_page, .{ self.doc, @as(c_int, @intCast(index)) }) orelse return mupdf.fail(fz, "no such page");
+    const page = try self.call(.fz_load_page, .{ self.doc, @as(c_int, @intCast(index)) }) orelse return mupdf.fail(fz, "No such page");
     defer mc.fz_drop_page(fz, page);
     const bounds = try self.call(.fz_bound_page, .{page});
     const result: Recorded(kind), const dev = switch (kind) {
         .display_list => blk: {
-            const list = try self.call(.fz_new_display_list, .{bounds}) orelse return mupdf.fail(fz, "out of memory");
+            const list = try self.call(.fz_new_display_list, .{bounds}) orelse return mupdf.fail(fz, "Out of memory");
             errdefer mc.fz_drop_display_list(fz, list);
-            break :blk .{ list, try self.call(.fz_new_list_device, .{list}) orelse return mupdf.fail(fz, "out of memory") };
+            break :blk .{ list, try self.call(.fz_new_list_device, .{list}) orelse return mupdf.fail(fz, "Out of memory") };
         },
         .text => blk: {
-            const text = try self.call(.fz_new_stext_page, .{bounds}) orelse return mupdf.fail(fz, "out of memory");
+            const text = try self.call(.fz_new_stext_page, .{bounds}) orelse return mupdf.fail(fz, "Out of memory");
             errdefer mc.fz_drop_stext_page(fz, text);
-            break :blk .{ text, try self.call(.fz_new_stext_device, .{ text, null }) orelse return mupdf.fail(fz, "out of memory") };
+            break :blk .{ text, try self.call(.fz_new_stext_device, .{ text, null }) orelse return mupdf.fail(fz, "Out of memory") };
         },
     };
     errdefer switch (kind) {
@@ -90,12 +90,12 @@ pub fn pageText(self: Read, index: usize) mupdf.Error!*mc.fz_stext_page {
 pub fn drawAnnot(self: Read, index: usize, obj_num: i32) mupdf.Error!*mc.fz_display_list {
     const page = try self.loadPage(index);
     defer mc.pdf_drop_page(self.fz, page);
-    const annot = mupdf.findAnnot(self.fz, page, obj_num) orelse return mupdf.fail(self.fz, "annotation not found");
-    return try self.call(.pdf_new_display_list_from_annot, .{annot}) orelse mupdf.fail(self.fz, "out of memory");
+    const annot = mupdf.findAnnot(self.fz, page, obj_num) orelse return mupdf.fail(self.fz, "Annotation not found");
+    return try self.call(.pdf_new_display_list_from_annot, .{annot}) orelse mupdf.fail(self.fz, "Out of memory");
 }
 
 pub fn loadPage(self: Read, index: usize) mupdf.Error!*mc.pdf_page {
-    return try self.call(.pdf_load_page, .{ try self.needPdf(), @as(c_int, @intCast(index)) }) orelse mupdf.fail(self.fz, "no such page");
+    return try self.call(.pdf_load_page, .{ try self.needPdf(), @as(c_int, @intCast(index)) }) orelse mupdf.fail(self.fz, "No such page");
 }
 
 // ---- Annotations ----
@@ -476,11 +476,11 @@ pub fn fonts(self: Read, allocator: Allocator) Error![]Document.FontInfo {
     var scan: FontScan = .{
         .fz = self.fz,
         .allocator = allocator,
-        .fonts = try self.call(.pdf_new_mark_bits, .{pdf}) orelse return mupdf.fail(self.fz, "out of memory"),
+        .fonts = try self.call(.pdf_new_mark_bits, .{pdf}) orelse return mupdf.fail(self.fz, "Out of memory"),
         .forms = undefined,
     };
     defer mc.pdf_drop_mark_bits(self.fz, scan.fonts);
-    scan.forms = try self.call(.pdf_new_mark_bits, .{pdf}) orelse return mupdf.fail(self.fz, "out of memory");
+    scan.forms = try self.call(.pdf_new_mark_bits, .{pdf}) orelse return mupdf.fail(self.fz, "Out of memory");
     defer mc.pdf_drop_mark_bits(self.fz, scan.forms);
     errdefer scan.list.deinit(allocator);
 

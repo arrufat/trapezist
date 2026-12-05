@@ -43,7 +43,7 @@ pub fn start(
     self.stop(false);
     const handle = doc.exportBegin(path, format, options) catch {
         w.allocator.free(pages);
-        return w.showDocError("Failed to export");
+        return w.showDocError("Couldn't export");
     };
     self.* = .{
         .window = w,
@@ -126,7 +126,7 @@ fn fail(self: *Export) c.gboolean {
     self.idle = 0;
     if (self.handle) |h| self.doc.?.exportAbandon(h);
     self.discard();
-    self.window.?.showDocError("Failed to export");
+    self.window.?.showDocError("Couldn't export");
     return c.G_SOURCE_REMOVE;
 }
 

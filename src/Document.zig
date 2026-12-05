@@ -625,7 +625,7 @@ fn openFile(fz: *mc.fz_context, path: [*:0]const u8, password: ?[*:0]const u8, b
     // Read when the document is laid out
     mc.fz_set_use_document_css(fz, @intFromBool(book.document_css));
     if (book.css) |css| try mupdf.call(fz, .fz_set_user_css, .{css});
-    const doc = try mupdf.call(fz, .fz_open_document, .{path}) orelse return mupdf.fail(fz, "cannot open the document");
+    const doc = try mupdf.call(fz, .fz_open_document, .{path}) orelse return mupdf.fail(fz, "Couldn't open the document");
     errdefer mc.fz_drop_document(fz, doc);
     if (try mupdf.call(fz, .fz_needs_password, .{doc}) != 0) {
         const ok = if (password) |p| try mupdf.call(fz, .fz_authenticate_password, .{ doc, p }) != 0 else false;
@@ -735,7 +735,7 @@ fn beginStep(fz: *mc.fz_context, pdf: *mc.pdf_document, name: [*:0]const u8, mer
 
 /// The document's PDF, failing for any other document
 fn needPdf(self: *Document) mupdf.Error!*mc.pdf_document {
-    return self.doc.pdf(self.root_ctx.fz) orelse mupdf.fail(mupdf.context(self.root_ctx), "not a PDF document");
+    return self.doc.pdf(self.root_ctx.fz) orelse mupdf.fail(mupdf.context(self.root_ctx), "Not a PDF");
 }
 
 /// `f(fz, pdf, args...)` on the document's PDF under its lock; a failure, with why kept for
@@ -1634,10 +1634,10 @@ pub fn redo(self: *Document) !Changed {
 /// Undo the last step, or with `redo` redo the next
 fn undoStep(fz: *mc.fz_context, pdf: *mc.pdf_document, redo_it: bool) mupdf.Error!void {
     if (redo_it) {
-        if (mc.pdf_can_redo(fz, pdf) == 0) return mupdf.fail(fz, "nothing to redo");
+        if (mc.pdf_can_redo(fz, pdf) == 0) return mupdf.fail(fz, "Nothing to redo");
         try mupdf.call(fz, .pdf_redo, .{pdf});
     } else {
-        if (mc.pdf_can_undo(fz, pdf) == 0) return mupdf.fail(fz, "nothing to undo");
+        if (mc.pdf_can_undo(fz, pdf) == 0) return mupdf.fail(fz, "Nothing to undo");
         try mupdf.call(fz, .pdf_undo, .{pdf});
     }
 }
@@ -1960,7 +1960,7 @@ pub fn cropPages(self: *Document, pages: []const usize, crop: Crop) !void {
 pub fn cropPagesTo(self: *Document, pages: []const usize, boxes: []const ?mc.fz_rect, crop: Crop) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
-    try self.pagesStep(if (crop.full) "Uncrop Pages" else "Crop Pages", error.PagesFailed, Edit.cropPages, .{ idx, boxes, crop });
+    try self.pagesStep(if (crop.full) "Restore Full Pages" else "Crop Pages", error.PagesFailed, Edit.cropPages, .{ idx, boxes, crop });
     try self.pagesChanged(self.identityPageMap(self.pageCount()), pages);
 }
 
