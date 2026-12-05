@@ -59,7 +59,19 @@ The releases aren't signed yet, so Windows SmartScreen warns about them: choose
 
 ### Linux
 
-Build it from source. You need Zig 0.17.1, GTK 4, libadwaita and MuPDF, with their
+Download the Flatpak bundle from the
+[latest release](https://github.com/arrufat/trapezist/releases/latest/download/trapezist-x86_64.flatpak)
+and install it. It needs the GNOME runtime from Flathub, which most distributions already
+have set up; the first command adds Flathub if yours doesn't.
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user trapezist-x86_64.flatpak
+```
+
+The bundle doesn't update itself: install a newer one the same way.
+
+Or build it from source. You need Zig 0.17.1, GTK 4, libadwaita and MuPDF, with their
 development files.
 
 ```sh
