@@ -59,6 +59,7 @@ pub const Dialog = struct {
         const Free = struct {
             fn onGone(data: ?*anyopaque, _: ?*c.GObject) callconv(.c) void {
                 const s = ui.cast(*S, data.?);
+                if (@hasDecl(S, "deinit")) s.deinit();
                 s.allocator.destroy(s);
             }
         };

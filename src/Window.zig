@@ -1836,7 +1836,9 @@ fn showCrop(self: *Window, page: usize) void {
     if (page >= doc.pageCount()) return;
     self.annotator.finishPending();
     self.crop_page = page;
-    crop.show(self.allocator, cast(*c.GtkWidget, self.window), doc.pageCount(), Window, self, onCropChosen);
+    // Unknown, as for a document MuPDF can't read, they may all be
+    const cropped = doc.croppedPages(self.allocator) catch null;
+    crop.show(self.allocator, cast(*c.GtkWidget, self.window), page, doc.pageCount(), cropped, Window, self, onCropChosen);
 }
 
 fn onCropChosen(self: *Window, opts: crop.Options) void {

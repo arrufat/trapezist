@@ -1965,6 +1965,18 @@ pub fn cropPagesTo(self: *Document, pages: []const usize, boxes: []const ?mc.fz_
     try self.pagesChanged(self.identityPageMap(self.pageCount()), pages);
 }
 
+/// Which pages are cropped, by index from 0; owned
+pub fn croppedPages(self: *Document, allocator: std.mem.Allocator) ![]bool {
+    if (!self.is_pdf) return error.NotPdf;
+    const cropped = try allocator.alloc(bool, self.pageCount());
+    errdefer allocator.free(cropped);
+    self.doc.lock();
+    defer self.doc.unlock();
+    const ed = self.editor();
+    for (cropped, 0..) |*is, i| is.* = ed.isCropped(i) catch return self.fail(error.PagesFailed);
+    return cropped;
+}
+
 /// What is drawn on page `page`, in PDF space, beyond any crop, for `cropPagesTo`: null if
 /// it is blank. From its drawing, kept for the pages shown.
 pub fn contentBox(self: *Document, page: usize) !?mc.fz_rect {

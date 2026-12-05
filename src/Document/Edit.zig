@@ -610,14 +610,29 @@ pub fn cropPages(self: Edit, pages: []const c_int, boxes: []const ?Rect, crop: D
         const media = try self.call(.pdf_dict_get_inheritable_rect, .{ page, name("MediaBox") });
         // Set on the page itself, as one it inherits may be shared by others
         if (crop.full) {
-            // A margin wider than the page leaves it whole
+            // A margin wider than the page leaves it whole; without one, a page with no
+            // crop is left as it is
             const inset = mc.fz_expand_rect(media, -crop.margin);
+            if (crop.margin == 0 and !try self.isCropped(@intCast(p))) continue;
             try self.call(.pdf_dict_put_rect, .{ page, name("CropBox"), if (isEmpty(inset)) media else inset });
         } else if (boxes[i]) |b| {
             const cropped = mc.fz_intersect_rect(if (crop.same_size) all else mc.fz_expand_rect(b, crop.margin), media);
             if (!isEmpty(cropped)) try self.call(.pdf_dict_put_rect, .{ page, name("CropBox"), cropped });
         }
     }
+}
+
+/// Whether page `index` shows less than its whole MediaBox: a CropBox inside it
+pub fn isCropped(self: Edit, index: usize) mupdf.Error!bool {
+    const page = try self.call(.pdf_lookup_page_obj, .{ self.pdf, @as(c_int, @intCast(index)) });
+    const media = try self.call(.pdf_dict_get_inheritable_rect, .{ page, name("MediaBox") });
+    const cropbox = try self.call(.pdf_dict_get_inheritable_rect, .{ page, name("CropBox") });
+    if (isEmpty(cropbox)) return false;
+    // Only the part on the MediaBox shows; a hundredth of a point is no crop
+    const shown = mc.fz_intersect_rect(cropbox, media);
+    const tolerance = 0.01;
+    return shown.x0 - media.x0 > tolerance or shown.y0 - media.y0 > tolerance or
+        media.x1 - shown.x1 > tolerance or media.y1 - shown.y1 > tolerance;
 }
 
 /// Where page `index` may be drawn on: its whole MediaBox, beyond any crop, where the

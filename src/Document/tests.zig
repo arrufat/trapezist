@@ -1915,9 +1915,19 @@ test "cropping trims the pages to what is drawn on them, and undoing brings them
     try near(270, doc.page_sizes[0].height);
     try near(420, doc.page_sizes[1].width);
 
+    {
+        const cropped = try doc.croppedPages(alloc);
+        defer alloc.free(cropped);
+        try std.testing.expectEqualSlices(bool, &.{ true, true, false }, cropped);
+    }
     try doc.cropPages(&.{0}, .{ .full = true, .margin = 0 });
     try near(612, doc.page_sizes[0].width);
     try near(792, doc.page_sizes[0].height);
+    {
+        const cropped = try doc.croppedPages(alloc);
+        defer alloc.free(cropped);
+        try std.testing.expectEqualSlices(bool, &.{ false, true, false }, cropped);
+    }
 
     // From the whole page, the margin off each edge
     try doc.cropPages(&.{0}, .{ .full = true, .margin = 36 });
