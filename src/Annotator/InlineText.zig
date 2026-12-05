@@ -92,9 +92,11 @@ pub const Committed = struct {
 /// named `name` in its default appearance with. MuPDF knows only Helv, TiRo and Cour, and
 /// draws any other name (bold and italic variants included) in Helvetica.
 fn familyForBase14(name: []const u8) [:0]const u8 {
-    if (std.mem.eql(u8, name, "TiRo")) return "Liberation Serif, Tinos, Nimbus Roman, Times New Roman, serif";
-    if (std.mem.eql(u8, name, "Cour")) return "Liberation Mono, Cousine, Nimbus Mono PS, Courier New, monospace";
-    return "Liberation Sans, Arimo, Nimbus Sans, Helvetica, Arial, sans-serif";
+    return switch (Document.FreeTextFont.of(name)) {
+        .sans => "Liberation Sans, Arimo, Nimbus Sans, Helvetica, Arial, sans-serif",
+        .serif => "Liberation Serif, Tinos, Nimbus Roman, Times New Roman, serif",
+        .mono => "Liberation Mono, Cousine, Nimbus Mono PS, Courier New, monospace",
+    };
 }
 
 canvas: ?*c.GtkWidget = null,
@@ -272,7 +274,7 @@ pub fn cancel(self: *InlineText, detach: bool) void {
         Canvas.setOverlay(canvas, null, null, null);
     };
     // This can run inside the view's own key handler: release it once that returns
-    _ = c.g_idle_add_once(&unrefIdle, view);
+    ui.unrefLater(view);
     self.* = .{ .canvas = self.canvas };
 }
 
@@ -361,10 +363,6 @@ fn onKeyPressed(
         return 1;
     }
     return 0;
-}
-
-fn unrefIdle(data: ?*anyopaque) callconv(.c) void {
-    c.g_object_unref(data);
 }
 
 fn toByte(v: f32) u8 {

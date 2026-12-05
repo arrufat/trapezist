@@ -7,12 +7,17 @@ const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
 const MarkupPicker = @import("MarkupPicker.zig");
+const FreeTextFont = @import("../Document.zig").FreeTextFont;
 const Bar = @This();
 
 pub const Tool = enum(u8) { select, highlight, freetext, note, caret, edit_text, ink, shape, image, redact };
 
-/// The PDF standard fonts MuPDF draws text annotations with, in the font menu's order
+/// The font menu, in FreeTextFont's order
 const font_families = [_][*:0]const u8{ "Sans", "Serif", "Mono" };
+
+comptime {
+    std.debug.assert(font_families.len == std.enums.values(FreeTextFont).len);
+}
 
 pub const Event = union(enum) {
     tool: Tool,
@@ -21,8 +26,7 @@ pub const Event = union(enum) {
     markup: u8,
     /// What the Shapes tool draws, in the order of `shape_specs`
     shape: u8,
-    /// `family` indexes `font_families`
-    font: struct { family: usize, size: f32 },
+    font: struct { family: FreeTextFont, size: f32 },
     stroke_width: f32,
     change_image,
     apply_redactions,
@@ -322,10 +326,10 @@ pub fn setMarkup(self: *Bar, index: u8) void {
     c.adw_toggle_group_set_active(self.markup_group, index);
 }
 
-pub fn setFont(self: *Bar, family: usize, size_pt: f32) void {
+pub fn setFont(self: *Bar, family: FreeTextFont, size_pt: f32) void {
     self.updating = true;
     defer self.updating = false;
-    c.gtk_drop_down_set_selected(self.font_family, @intCast(if (family < font_families.len) family else 0));
+    c.gtk_drop_down_set_selected(self.font_family, @backingInt(family));
     c.gtk_spin_button_set_value(self.font_size, size_pt);
     updateFontSizeStep(self.font_size);
 }
@@ -356,7 +360,7 @@ fn emit(self: *Bar, event: Event) void {
 
 fn emitFont(self: *Bar) void {
     self.emit(.{ .font = .{
-        .family = c.gtk_drop_down_get_selected(self.font_family),
+        .family = @fromBackingInt(@intCast(c.gtk_drop_down_get_selected(self.font_family))),
         .size = @floatCast(c.gtk_spin_button_get_value(self.font_size)),
     } });
 }

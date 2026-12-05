@@ -18,7 +18,6 @@ typedef struct TpzLocks {
 struct TpzDoc {
     fz_document *doc;
     pthread_mutex_t doc_mutex;
-    int page_count;
     /* The annotation hidden while edited in place, and its page: holding the page keeps it
      * loaded, so MuPDF's later loads return it, with the annotation's flag */
     int hidden_obj_num;
@@ -57,10 +56,11 @@ static void noop_log_cb(void *user, const char *message) {
     (void)message;
 }
 
-static void write_err(char *err_buf, size_t err_len, const char *msg) {
-    if (!err_buf || err_len == 0) return;
-    if (!msg) msg = "unknown mupdf error";
-    snprintf(err_buf, err_len, "%s", msg);
+/* Fail with `msg`, which fz_caught_message then gives, as for an error MuPDF threw */
+static int fail(TpzContext *ctx, const char *msg) {
+    fz_try(ctx->fz) fz_throw(ctx->fz, FZ_ERROR_ARGUMENT, "%s", msg);
+    fz_catch(ctx->fz) {}
+    return -1;
 }
 
 TpzContext *tpz_context_new(size_t max_store_bytes) {
@@ -140,14 +140,13 @@ void tpz_context_free(TpzContext *ctx) {
 typedef void (*DocFn)(fz_context *fz, TpzDoc *doc, void *args);
 
 /* Run `fn` under the document's lock (none when `doc` is NULL), turning a MuPDF error
- * into -1, with its message in `err_buf`; 0 on success */
-static int run(TpzContext *ctx, TpzDoc *doc, DocFn fn, void *args, char *err_buf, size_t err_len) {
+ * into -1, its message left for fz_caught_message; 0 on success */
+static int run(TpzContext *ctx, TpzDoc *doc, DocFn fn, void *args) {
     int status = 0;
     if (doc) pthread_mutex_lock(&doc->doc_mutex);
     fz_try(ctx->fz) {
         fn(ctx->fz, doc, args);
     } fz_catch(ctx->fz) {
-        write_err(err_buf, err_len, fz_caught_message(ctx->fz));
         status = -1;
     }
     if (doc) pthread_mutex_unlock(&doc->doc_mutex);
@@ -178,9 +177,7 @@ TpzDoc *tpz_doc_open(
     float em,
     int document_css,
     const char *user_css,
-    TpzDocInfo *out_info,
-    char *err_buf,
-    size_t err_len
+    TpzDocInfo *out_info
 ) {
     *out_info = (TpzDocInfo){ 0 };
     fz_document *fz_doc = NULL;
@@ -201,7 +198,6 @@ TpzDoc *tpz_doc_open(
         out_info->is_pdf = pdf_specifics(ctx->fz, fz_doc) != NULL;
         out_info->is_reflowable = fz_is_document_reflowable(ctx->fz, fz_doc);
     } fz_catch(ctx->fz) {
-        write_err(err_buf, err_len, fz_caught_message(ctx->fz));
         fz_drop_document(ctx->fz, fz_doc);
         return NULL;
     }
@@ -209,11 +205,10 @@ TpzDoc *tpz_doc_open(
     TpzDoc *doc = (TpzDoc *)calloc(1, sizeof(TpzDoc));
     if (!doc) {
         fz_drop_document(ctx->fz, fz_doc);
-        write_err(err_buf, err_len, "out of memory");
+        fail(ctx, "out of memory");
         return NULL;
     }
     doc->doc = fz_doc;
-    doc->page_count = out_info->page_count;
     pthread_mutex_init(&doc->doc_mutex, NULL);
     return doc;
 }
@@ -240,7 +235,7 @@ static void do_metadata(fz_context *fz, TpzDoc *doc, void *args) {
 int tpz_doc_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, char *buf, size_t size) {
     MetadataArgs a = { key, buf, size, 0 };
     if (size == 0) return 0;
-    if (run(ctx, doc, do_metadata, &a, NULL, 0) != 0 || !a.found) {
+    if (run(ctx, doc, do_metadata, &a) != 0 || !a.found) {
         buf[0] = 0;
         return 0;
     }
@@ -254,7 +249,7 @@ static void do_set_metadata(fz_context *fz, TpzDoc *doc, void *args) {
 
 int tpz_doc_set_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, const char *value) {
     const char *kv[2] = { key, value };
-    return run(ctx, doc, do_set_metadata, kv, NULL, 0);
+    return run(ctx, doc, do_set_metadata, kv);
 }
 
 static void do_page_labels(fz_context *fz, TpzDoc *doc, void *args) {
@@ -262,7 +257,8 @@ static void do_page_labels(fz_context *fz, TpzDoc *doc, void *args) {
     /* Without /PageLabels MuPDF would number pages itself: emit none instead */
     if (!pdf_dict_getp(fz, pdf_trailer(fz, pdf), "Root/PageLabels")) return;
     char label[64];
-    for (int i = 0; i < doc->page_count; i++) {
+    int n = pdf_count_pages(fz, pdf);
+    for (int i = 0; i < n; i++) {
         pdf_page_label(fz, pdf, i, label, sizeof label);
         emit(fz, args, label);
     }
@@ -270,7 +266,7 @@ static void do_page_labels(fz_context *fz, TpzDoc *doc, void *args) {
 
 int tpz_doc_page_labels(TpzContext *ctx, TpzDoc *doc, TpzEmit emit_label, void *user) {
     Emitter out = { emit_label, user };
-    return run(ctx, doc, do_page_labels, &out, NULL, 0);
+    return run(ctx, doc, do_page_labels, &out);
 }
 
 typedef struct SizesArgs {
@@ -281,7 +277,8 @@ typedef struct SizesArgs {
 static void do_page_sizes(fz_context *fz, TpzDoc *doc, void *args) {
     SizesArgs *a = args;
     pdf_document *pdf = pdf_specifics(fz, doc->doc);
-    int limit = a->count < doc->page_count ? a->count : doc->page_count;
+    int n = fz_count_pages(fz, doc->doc);
+    int limit = a->count < n ? a->count : n;
     for (int i = 0; i < limit; i++) {
         fz_rect r;
         if (pdf) {
@@ -300,9 +297,9 @@ static void do_page_sizes(fz_context *fz, TpzDoc *doc, void *args) {
     }
 }
 
-int tpz_doc_load_page_sizes(TpzContext *ctx, TpzDoc *doc, TpzSize *out, int count, char *err_buf, size_t err_len) {
+int tpz_doc_load_page_sizes(TpzContext *ctx, TpzDoc *doc, TpzSize *out, int count) {
     SizesArgs a = { out, count };
-    return run(ctx, doc, do_page_sizes, &a, err_buf, err_len);
+    return run(ctx, doc, do_page_sizes, &a);
 }
 
 typedef struct PageArgs {
@@ -415,92 +412,109 @@ static void do_new_text(fz_context *fz, TpzDoc *doc, void *args) {
     a->result = run_page(fz, doc, a->page, new_text_device);
 }
 
-fz_display_list *tpz_doc_new_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, char *err_buf, size_t err_len) {
+fz_display_list *tpz_doc_new_display_list(TpzContext *ctx, TpzDoc *doc, int page_num) {
     PageArgs a = { .page = page_num };
-    run(ctx, doc, do_new_display_list, &a, err_buf, err_len);
+    run(ctx, doc, do_new_display_list, &a);
     return a.result;
 }
 
 fz_stext_page *tpz_doc_new_text(TpzContext *ctx, TpzDoc *doc, int page_num) {
     PageArgs a = { .page = page_num };
-    run(ctx, doc, do_new_text, &a, NULL, 0);
+    run(ctx, doc, do_new_text, &a);
     return a.result;
+}
+
+typedef void (*PdfPageOpFn)(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud);
+
+/* Run `fn` on page `page_num`, with its annotation `obj_num` if > 0, which must exist */
+static void with_page(fz_context *fz, pdf_document *pdf, int page_num, int obj_num, PdfPageOpFn fn, void *ud) {
+    pdf_page *page = pdf_load_page(fz, pdf, page_num);
+    fz_try(fz) {
+        pdf_annot *target = NULL;
+        if (obj_num > 0) {
+            target = find_annot_by_obj_num(fz, page, obj_num);
+            if (!target) fz_throw(fz, FZ_ERROR_ARGUMENT, "annotation not found");
+        }
+        fn(fz, pdf, page, target, ud);
+    } fz_always(fz) {
+        pdf_drop_page(fz, page);
+    } fz_catch(fz) {
+        fz_rethrow(fz);
+    }
+}
+
+static void hide_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
+    TpzDoc *doc = ud;
+    pdf_set_annot_hidden_for_editing(fz, annot, 1);
+    doc->hidden_obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
+    doc->hidden_page = pdf_keep_page(fz, page);
 }
 
 static void do_hide_annot(fz_context *fz, TpzDoc *doc, void *args) {
     PageArgs *a = args;
     unhide_annot_locked(fz, doc);
     pdf_document *pdf = pdf_specifics(fz, doc->doc);
-    if (!pdf || a->obj_num <= 0) return;
-    pdf_page *page = pdf_load_page(fz, pdf, a->page);
-    fz_try(fz) {
-        pdf_annot *annot = find_annot_by_obj_num(fz, page, a->obj_num);
-        if (annot) {
-            pdf_set_annot_hidden_for_editing(fz, annot, 1);
-            doc->hidden_obj_num = a->obj_num;
-            doc->hidden_page = pdf_keep_page(fz, page);
-        }
-    } fz_always(fz) {
-        pdf_drop_page(fz, page);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
+    if (pdf && a->obj_num > 0) with_page(fz, pdf, a->page, a->obj_num, hide_annot, doc);
 }
 
 void tpz_doc_hide_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num) {
     PageArgs a = { .page = page_num, .obj_num = obj_num };
-    run(ctx, doc, do_hide_annot, &a, NULL, 0);
+    run(ctx, doc, do_hide_annot, &a);
 }
 
-int tpz_render(TpzContext *ctx, fz_display_list *dl, const fz_matrix *ctm, TpzIRect area, int flags, const TpzTint *dark, unsigned char *samples, char *err_buf, size_t err_len) {
-    fz_context *fz = ctx->fz;
-    fz_irect bbox = { area.x, area.y, area.x + area.w, area.y + area.h };
-    fz_pixmap *pix = NULL;
+typedef struct RenderArgs {
+    fz_display_list *dl;
+    fz_matrix ctm;
+    fz_irect area;
+    int flags;
+    const TpzTint *dark;
+    unsigned char *samples;
+} RenderArgs;
+
+static void do_render(fz_context *fz, TpzDoc *doc, void *args) {
+    (void)doc;
+    const RenderArgs *a = args;
+    fz_colorspace *cs = a->flags & TPZ_RENDER_BGR ? fz_device_bgr(fz) : fz_device_rgb(fz);
+    fz_pixmap *pix = fz_new_pixmap_with_bbox_and_data(fz, cs, a->area, NULL, 1, a->samples);
     fz_device *dev = NULL;
-    int status = 0;
-    fz_var(pix);
     fz_var(dev);
     fz_try(fz) {
-        fz_colorspace *cs = flags & TPZ_RENDER_BGR ? fz_device_bgr(fz) : fz_device_rgb(fz);
-        pix = fz_new_pixmap_with_bbox_and_data(fz, cs, bbox, NULL, 1, samples);
-        if (flags & TPZ_RENDER_TRANSPARENT)
+        if (a->flags & TPZ_RENDER_TRANSPARENT)
             fz_clear_pixmap(fz, pix);
         else
             fz_clear_pixmap_with_value(fz, pix, 255);
         dev = fz_new_draw_device(fz, fz_identity, pix);
-        fz_run_display_list(fz, dl, dev, *ctm, fz_rect_from_irect(bbox), NULL);
+        fz_run_display_list(fz, a->dl, dev, a->ctm, fz_rect_from_irect(a->area), NULL);
         fz_close_device(fz, dev);
-        if (dark) {
+        if (a->dark) {
             fz_invert_pixmap_luminance(fz, pix);
-            fz_tint_pixmap(fz, pix, dark->black, dark->white);
+            fz_tint_pixmap(fz, pix, a->dark->black, a->dark->white);
         }
     } fz_always(fz) {
         fz_drop_device(fz, dev);
         fz_drop_pixmap(fz, pix);
     } fz_catch(fz) {
-        write_err(err_buf, err_len, fz_caught_message(fz));
-        status = -1;
-    }
-    return status;
-}
-
-static void do_annot_display_list(fz_context *fz, TpzDoc *doc, void *args) {
-    PageArgs *a = args;
-    pdf_page *page = pdf_load_page(fz, need_pdf(fz, doc), a->page);
-    fz_try(fz) {
-        pdf_annot *annot = find_annot_by_obj_num(fz, page, a->obj_num);
-        if (!annot) fz_throw(fz, FZ_ERROR_ARGUMENT, "annotation not found");
-        a->result = pdf_new_display_list_from_annot(fz, annot);
-    } fz_always(fz) {
-        pdf_drop_page(fz, page);
-    } fz_catch(fz) {
         fz_rethrow(fz);
     }
 }
 
+int tpz_render(TpzContext *ctx, fz_display_list *dl, const fz_matrix *ctm, fz_irect area, int flags, const TpzTint *dark, unsigned char *samples) {
+    RenderArgs a = { dl, *ctm, area, flags, dark, samples };
+    return run(ctx, NULL, do_render, &a);
+}
+
+static void annot_display_list(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
+    *(fz_display_list **)ud = pdf_new_display_list_from_annot(fz, annot);
+}
+
+static void do_annot_display_list(fz_context *fz, TpzDoc *doc, void *args) {
+    PageArgs *a = args;
+    with_page(fz, need_pdf(fz, doc), a->page, a->obj_num, annot_display_list, &a->result);
+}
+
 fz_display_list *tpz_doc_annot_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num) {
     PageArgs a = { .page = page_num, .obj_num = obj_num };
-    run(ctx, doc, do_annot_display_list, &a, NULL, 0);
+    run(ctx, doc, do_annot_display_list, &a);
     return a.result;
 }
 
@@ -599,7 +613,7 @@ static void do_outline(fz_context *fz, TpzDoc *doc, void *args) {
 
 int tpz_doc_load_outline(TpzContext *ctx, TpzDoc *doc, TpzEmit emit_item, void *user) {
     Emitter out = { emit_item, user };
-    return run(ctx, doc, do_outline, &out, NULL, 0);
+    return run(ctx, doc, do_outline, &out);
 }
 
 static void do_layers(fz_context *fz, TpzDoc *doc, void *args) {
@@ -623,7 +637,7 @@ static void do_layers(fz_context *fz, TpzDoc *doc, void *args) {
 
 int tpz_doc_layers(TpzContext *ctx, TpzDoc *doc, TpzEmit emit_item, void *user) {
     Emitter out = { emit_item, user };
-    return run(ctx, doc, do_layers, &out, NULL, 0);
+    return run(ctx, doc, do_layers, &out);
 }
 
 static void do_toggle_layer(fz_context *fz, TpzDoc *doc, void *args) {
@@ -631,7 +645,7 @@ static void do_toggle_layer(fz_context *fz, TpzDoc *doc, void *args) {
 }
 
 int tpz_doc_toggle_layer(TpzContext *ctx, TpzDoc *doc, int index) {
-    return run(ctx, doc, do_toggle_layer, &index, NULL, 0);
+    return run(ctx, doc, do_toggle_layer, &index);
 }
 
 static void do_page_links(fz_context *fz, TpzDoc *doc, void *args) {
@@ -665,7 +679,7 @@ static void do_page_links(fz_context *fz, TpzDoc *doc, void *args) {
 
 int tpz_doc_load_page_links(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit_item, void *user) {
     PageArgs a = { .page = page_num, .out = { emit_item, user } };
-    return run(ctx, doc, do_page_links, &a, NULL, 0);
+    return run(ctx, doc, do_page_links, &a);
 }
 
 /* ---- Structured text: search, selection, images ---- */
@@ -678,13 +692,6 @@ typedef struct SearchArgs {
     Emitter out;
 } SearchArgs;
 
-typedef struct CopyArgs {
-    fz_stext_page *st;
-    fz_point a, b;
-    int block;
-    Emitter out;
-} CopyArgs;
-
 static void do_needle_valid(fz_context *fz, TpzDoc *doc, void *args) {
     (void)doc;
     const SearchArgs *a = args;
@@ -693,7 +700,7 @@ static void do_needle_valid(fz_context *fz, TpzDoc *doc, void *args) {
 
 int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options) {
     SearchArgs a = { NULL, needle, options, { NULL, NULL } };
-    return run(ctx, NULL, do_needle_valid, &a, NULL, 0) == 0;
+    return run(ctx, NULL, do_needle_valid, &a) == 0;
 }
 
 static void do_search(fz_context *fz, TpzDoc *doc, void *args) {
@@ -734,7 +741,7 @@ static void do_search(fz_context *fz, TpzDoc *doc, void *args) {
 int tpz_stext_search(TpzContext *ctx, fz_stext_page *st, const char *needle, int options, TpzEmit emit_rect, void *user) {
     if (!needle[0]) return -1;
     SearchArgs a = { st, needle, options, { emit_rect, user } };
-    return run(ctx, NULL, do_search, &a, NULL, 0);
+    return run(ctx, NULL, do_search, &a);
 }
 
 fz_stext_page *tpz_stext_new(TpzContext *ctx, fz_display_list *dl) {
@@ -745,45 +752,25 @@ fz_stext_page *tpz_stext_new(TpzContext *ctx, fz_display_list *dl) {
     return stext;
 }
 
-typedef struct ImageArgs {
-    fz_image *image;
-    Emitter out;
-} ImageArgs;
-
-static void do_image_png(fz_context *fz, TpzDoc *doc, void *args) {
-    (void)doc;
-    const ImageArgs *a = args;
-    fz_buffer *png = fz_new_buffer_from_image_as_png(fz, a->image, fz_default_color_params);
-    fz_try(fz) {
-        TpzBytes bytes = { png->data, png->len };
-        emit(fz, &a->out, &bytes);
-    } fz_always(fz) {
-        fz_drop_buffer(fz, png);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
+fz_buffer *tpz_image_png(TpzContext *ctx, fz_image *image) {
+    fz_buffer *png = NULL;
+    fz_try(ctx->fz) png = fz_new_buffer_from_image_as_png(ctx->fz, image, fz_default_color_params);
+    fz_catch(ctx->fz) png = NULL;
+    return png;
 }
 
-int tpz_image_png(TpzContext *ctx, fz_image *image, TpzEmit emit_bytes, void *user) {
-    ImageArgs a = { image, { emit_bytes, user } };
-    return run(ctx, NULL, do_image_png, &a, NULL, 0);
+char *tpz_stext_copy(TpzContext *ctx, fz_stext_page *st, fz_point a, fz_point b) {
+    char *text = NULL;
+    fz_try(ctx->fz) text = fz_copy_selection(ctx->fz, st, a, b, 0);
+    fz_catch(ctx->fz) text = NULL;
+    return text;
 }
 
-static void do_copy(fz_context *fz, TpzDoc *doc, void *args) {
-    (void)doc;
-    const CopyArgs *a = args;
-    fz_stext_page *page = a->st;
-    char *text = a->block
-        ? fz_copy_rectangle(fz, page, fz_make_rect(fminf(a->a.x, a->b.x), fminf(a->a.y, a->b.y), fmaxf(a->a.x, a->b.x), fmaxf(a->a.y, a->b.y)), 0)
-        : fz_copy_selection(fz, page, a->a, a->b, 0);
-    fz_try(fz) emit(fz, &a->out, text);
-    fz_always(fz) fz_free(fz, text);
-    fz_catch(fz) fz_rethrow(fz);
-}
-
-int tpz_stext_copy(TpzContext *ctx, fz_stext_page *st, fz_point a, fz_point b, int block, TpzEmit emit_text, void *user) {
-    CopyArgs args = { st, a, b, block, { emit_text, user } };
-    return run(ctx, NULL, do_copy, &args, NULL, 0);
+char *tpz_stext_copy_area(TpzContext *ctx, fz_stext_page *st, fz_rect area) {
+    char *text = NULL;
+    fz_try(ctx->fz) text = fz_copy_rectangle(ctx->fz, st, area, 0);
+    fz_catch(ctx->fz) text = NULL;
+    return text;
 }
 
 /* ---- Fonts ---- */
@@ -887,7 +874,7 @@ static void do_list_fonts(fz_context *fz, TpzDoc *doc, void *args) {
 
 int tpz_doc_list_fonts(TpzContext *ctx, TpzDoc *doc, TpzEmit emit_font, void *user) {
     FontScan scan = { { emit_font, user }, NULL, NULL };
-    return run(ctx, doc, do_list_fonts, &scan, NULL, 0);
+    return run(ctx, doc, do_list_fonts, &scan);
 }
 
 static int action_is_js(fz_context *fz, pdf_obj *action) {
@@ -942,7 +929,7 @@ static void do_has_javascript(fz_context *fz, TpzDoc *doc, void *args) {
 
 int tpz_doc_has_javascript(TpzContext *ctx, TpzDoc *doc) {
     int found = 0;
-    return run(ctx, doc, do_has_javascript, &found, NULL, 0) == 0 && found;
+    return run(ctx, doc, do_has_javascript, &found) == 0 && found;
 }
 
 /* ---- PDF Annotations, AcroForm Widgets & Saving ---- */
@@ -1005,7 +992,7 @@ static void do_query(fz_context *fz, TpzDoc *doc, void *args) {
 
 static int query(TpzContext *ctx, TpzDoc *doc, int (*fn)(fz_context *fz, pdf_document *pdf)) {
     QueryArgs a = { fn, 0 };
-    return run(ctx, doc, do_query, &a, NULL, 0) == 0 && a.result;
+    return run(ctx, doc, do_query, &a) == 0 && a.result;
 }
 
 int tpz_doc_has_unsaved_changes(TpzContext *ctx, TpzDoc *doc) {
@@ -1133,7 +1120,7 @@ static void do_page_annots(fz_context *fz, TpzDoc *doc, void *args) {
 
 int tpz_doc_list_page_annots(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit_annot, void *user) {
     PageArgs a = { .page = page_num, .out = { emit_annot, user } };
-    return run(ctx, doc, do_page_annots, &a, NULL, 0);
+    return run(ctx, doc, do_page_annots, &a);
 }
 
 static void do_marked_texts(fz_context *fz, TpzDoc *doc, void *args) {
@@ -1166,7 +1153,7 @@ static void do_marked_texts(fz_context *fz, TpzDoc *doc, void *args) {
 
 int tpz_doc_marked_texts(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit_text, void *user) {
     PageArgs a = { .page = page_num, .out = { emit_text, user } };
-    return run(ctx, doc, do_marked_texts, &a, NULL, 0);
+    return run(ctx, doc, do_marked_texts, &a);
 }
 
 static void do_has_redactions(fz_context *fz, TpzDoc *doc, void *args) {
@@ -1182,10 +1169,8 @@ static void do_has_redactions(fz_context *fz, TpzDoc *doc, void *args) {
 
 int tpz_doc_has_redactions(TpzContext *ctx, TpzDoc *doc) {
     int found = 0;
-    return run(ctx, doc, do_has_redactions, &found, NULL, 0) == 0 && found;
+    return run(ctx, doc, do_has_redactions, &found) == 0 && found;
 }
-
-typedef void (*PdfPageOpFn)(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud);
 
 typedef struct PageOp {
     int page;
@@ -1218,19 +1203,7 @@ static void pdf_op(fz_context *fz, TpzDoc *doc, const char *name, int merge, Pdf
 
 static void page_op(fz_context *fz, pdf_document *pdf, void *ud) {
     PageOp *op = ud;
-    pdf_page *page = pdf_load_page(fz, pdf, op->page);
-    fz_try(fz) {
-        pdf_annot *target = NULL;
-        if (op->target_obj_num > 0) {
-            target = find_annot_by_obj_num(fz, page, op->target_obj_num);
-            if (!target) fz_throw(fz, FZ_ERROR_ARGUMENT, "annotation not found");
-        }
-        op->fn(fz, pdf, page, target, op->ud);
-    } fz_always(fz) {
-        pdf_drop_page(fz, page);
-    } fz_catch(fz) {
-        fz_rethrow(fz);
-    }
+    with_page(fz, pdf, op->page, op->target_obj_num, op->fn, op->ud);
 }
 
 static void do_page_op(fz_context *fz, TpzDoc *doc, void *args) {
@@ -1246,12 +1219,10 @@ static int run_pdf_page_op(
     int merge,
     int target_obj_num,
     PdfPageOpFn fn,
-    void *ud,
-    char *err_buf,
-    size_t err_len
+    void *ud
 ) {
     PageOp op = { page_num, op_name, merge, target_obj_num, fn, ud };
-    return run(ctx, doc, do_page_op, &op, err_buf, err_len);
+    return run(ctx, doc, do_page_op, &op);
 }
 /* Any text touching a mark goes, and so do the image pixels and vector graphics it covers */
 static pdf_redact_options redact_options(void) {
@@ -1304,8 +1275,7 @@ static fz_rect fit_image(fz_context *fz, pdf_page *page, fz_image *image, fz_rec
 
 static void set_stamp_image(fz_context *fz, pdf_annot *annot, fz_image *image, const char *path) {
     pdf_set_annot_stamp_image(fz, annot, image);
-    const char *name = strrchr(path, '/');
-    pdf_set_annot_contents(fz, annot, name ? name + 1 : path);
+    pdf_set_annot_contents(fz, annot, fz_basename(path));
 }
 
 typedef struct AddOp {
@@ -1371,9 +1341,9 @@ static void op_add_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_
     }
 }
 
-int tpz_doc_add_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const TpzAnnotSpec *spec, char *err_buf, size_t err_len) {
+int tpz_doc_add_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const TpzAnnotSpec *spec) {
     AddOp op = { spec, 0 };
-    int status = run_pdf_page_op(ctx, doc, page_num, spec->step, spec->merge, spec->in_reply_to, op_add_annot, &op, err_buf, err_len);
+    int status = run_pdf_page_op(ctx, doc, page_num, spec->step, spec->merge, spec->in_reply_to, op_add_annot, &op);
     return status == 0 ? op.obj_num : -1;
 }
 
@@ -1418,13 +1388,10 @@ static void op_edit_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf
     }
 }
 
-int tpz_doc_edit_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, int fields, const TpzAnnotSpec *spec, char *err_buf, size_t err_len) {
-    if (obj_num <= 0) {
-        write_err(err_buf, err_len, "no annotation to edit");
-        return -1;
-    }
+int tpz_doc_edit_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, int fields, const TpzAnnotSpec *spec) {
+    if (obj_num <= 0) return fail(ctx, "no annotation to edit");
     EditOp op = { fields, spec };
-    return run_pdf_page_op(ctx, doc, page_num, spec->step, spec->merge, obj_num, op_edit_annot, &op, err_buf, err_len);
+    return run_pdf_page_op(ctx, doc, page_num, spec->step, spec->merge, obj_num, op_edit_annot, &op);
 }
 
 static void op_apply_redactions(fz_context *fz, pdf_document *pdf, void *ud) {
@@ -1450,9 +1417,9 @@ static void do_apply_redactions(fz_context *fz, TpzDoc *doc, void *args) {
     pdf_op(fz, doc, "Apply Redactions", 0, op_apply_redactions, args);
 }
 
-int tpz_doc_apply_redactions(TpzContext *ctx, TpzDoc *doc, int *out_pages, char *err_buf, size_t err_len) {
+int tpz_doc_apply_redactions(TpzContext *ctx, TpzDoc *doc, int *out_pages) {
     int pages = 0;
-    int status = run(ctx, doc, do_apply_redactions, &pages, err_buf, err_len);
+    int status = run(ctx, doc, do_apply_redactions, &pages);
     *out_pages = status == 0 ? pages : 0;
     return status;
 }
@@ -1563,16 +1530,14 @@ static void op_transform_annot(fz_context *fz, pdf_document *pdf, pdf_page *page
             fz_var(counts);
             fz_var(pts);
             fz_try(fz) {
-                counts = (int *)malloc((size_t)nstrokes * sizeof(int));
-                if (!counts) fz_throw(fz, FZ_ERROR_SYSTEM, "out of memory");
+                counts = fz_malloc_array(fz, nstrokes, int);
                 size_t total = 0;
                 for (int i = 0; i < nstrokes; i++) {
                     counts[i] = pdf_annot_ink_list_stroke_count(fz, annot, i);
                     if (counts[i] > 0) total += (size_t)counts[i];
                 }
                 if (total > 0) {
-                    pts = (fz_point *)malloc(total * sizeof(fz_point));
-                    if (!pts) fz_throw(fz, FZ_ERROR_SYSTEM, "out of memory");
+                    pts = fz_malloc_array(fz, total, fz_point);
                     size_t idx = 0;
                     for (int i = 0; i < nstrokes; i++) {
                         for (int k = 0; k < counts[i]; k++) {
@@ -1586,8 +1551,8 @@ static void op_transform_annot(fz_context *fz, pdf_document *pdf, pdf_page *page
                     pdf_set_annot_border_width(fz, annot, pdf_annot_border_width(fz, annot) * op->border_scale);
                 }
             } fz_always(fz) {
-                free(pts);
-                free(counts);
+                fz_free(fz, pts);
+                fz_free(fz, counts);
             } fz_catch(fz) {
                 fz_rethrow(fz);
             }
@@ -1719,22 +1684,19 @@ static void do_move_annot(fz_context *fz, TpzDoc *doc, void *args) {
     pdf_op(fz, doc, "Move Annotation", 0, op_move_annot, args);
 }
 
-int tpz_doc_move_annot(TpzContext *ctx, TpzDoc *doc, int src_page, int obj_num, int dst_page, const fz_matrix *m, char *err_buf, size_t err_len) {
+int tpz_doc_move_annot(TpzContext *ctx, TpzDoc *doc, int src_page, int obj_num, int dst_page, const fz_matrix *m) {
     MoveAnnotArgs a = { src_page, obj_num, dst_page, *m, 0 };
-    return run(ctx, doc, do_move_annot, &a, err_buf, err_len) == 0 ? a.out_obj_num : -1;
+    return run(ctx, doc, do_move_annot, &a) == 0 ? a.out_obj_num : -1;
 }
 
-static void do_copy_annot(fz_context *fz, TpzDoc *doc, void *args) {
-    const PageArgs *a = args;
-    pdf_document *pdf = need_pdf(fz, doc);
-    pdf_page *page = NULL, *clip_page = NULL;
+static void copy_annot_to_buffer(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
+    pdf_page *clip_page = NULL;
     pdf_document *clip = NULL;
     pdf_graft_map *map = NULL;
     pdf_obj *page_obj = NULL;
     pdf_annot *copy = NULL;
     fz_buffer *buf = NULL;
     fz_output *out = NULL;
-    fz_var(page);
     fz_var(clip_page);
     fz_var(clip);
     fz_var(map);
@@ -1743,9 +1705,6 @@ static void do_copy_annot(fz_context *fz, TpzDoc *doc, void *args) {
     fz_var(buf);
     fz_var(out);
     fz_try(fz) {
-        page = pdf_load_page(fz, pdf, a->page);
-        pdf_annot *annot = find_annot_by_obj_num(fz, page, a->obj_num);
-        if (!annot) fz_throw(fz, FZ_ERROR_ARGUMENT, "annotation not found");
         /* A one-page PDF holding a copy of the annotation, on a page like its own */
         clip = pdf_create_document(fz);
         page_obj = pdf_add_page(fz, clip, pdf_bound_page(fz, page, FZ_MEDIA_BOX), 0, NULL, NULL);
@@ -1759,8 +1718,7 @@ static void do_copy_annot(fz_context *fz, TpzDoc *doc, void *args) {
         opts.do_compress = 1;
         pdf_write_document(fz, clip, out, &opts);
         fz_close_output(fz, out);
-        TpzBytes bytes = { buf->data, buf->len };
-        emit(fz, &a->out, &bytes);
+        *(fz_buffer **)ud = fz_keep_buffer(fz, buf);
     } fz_always(fz) {
         fz_drop_output(fz, out);
         fz_drop_buffer(fz, buf);
@@ -1769,15 +1727,20 @@ static void do_copy_annot(fz_context *fz, TpzDoc *doc, void *args) {
         pdf_drop_page(fz, clip_page);
         pdf_drop_obj(fz, page_obj);
         pdf_drop_document(fz, clip);
-        pdf_drop_page(fz, page);
     } fz_catch(fz) {
         fz_rethrow(fz);
     }
 }
 
-int tpz_doc_copy_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, TpzEmit emit_bytes, void *user) {
-    PageArgs a = { page_num, obj_num, { emit_bytes, user }, NULL };
-    return run(ctx, doc, do_copy_annot, &a, NULL, 0);
+static void do_copy_annot(fz_context *fz, TpzDoc *doc, void *args) {
+    PageArgs *a = args;
+    with_page(fz, need_pdf(fz, doc), a->page, a->obj_num, copy_annot_to_buffer, &a->result);
+}
+
+fz_buffer *tpz_doc_copy_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num) {
+    PageArgs a = { .page = page_num, .obj_num = obj_num };
+    run(ctx, doc, do_copy_annot, &a);
+    return a.result;
 }
 
 typedef struct PasteOp {
@@ -1832,13 +1795,10 @@ static void op_paste_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pd
     }
 }
 
-int tpz_doc_paste_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const unsigned char *data, size_t len, const fz_point *at, char *err_buf, size_t err_len) {
-    if (len == 0) {
-        write_err(err_buf, err_len, "nothing to paste");
-        return -1;
-    }
+int tpz_doc_paste_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const unsigned char *data, size_t len, const fz_point *at) {
+    if (len == 0) return fail(ctx, "nothing to paste");
     PasteOp op = { data, len, at, 0 };
-    int status = run_pdf_page_op(ctx, doc, page_num, "Paste Annotation", 0, 0, op_paste_annot, &op, err_buf, err_len);
+    int status = run_pdf_page_op(ctx, doc, page_num, "Paste Annotation", 0, 0, op_paste_annot, &op);
     return status == 0 ? op.out_obj_num : -1;
 }
 
@@ -1849,16 +1809,11 @@ int tpz_doc_transform_annot(
     int obj_num,
     const fz_matrix *m,
     float border_scale,
-    int merge,
-    char *err_buf,
-    size_t err_len
+    int merge
 ) {
-    if (obj_num <= 0 || !(border_scale > 0.0f)) {
-        write_err(err_buf, err_len, "invalid transform arguments");
-        return -1;
-    }
+    if (obj_num <= 0 || !(border_scale > 0.0f)) return fail(ctx, "invalid transform arguments");
     TransformOp op = { *m, border_scale };
-    return run_pdf_page_op(ctx, doc, page_num, "Transform Annotation", merge, obj_num, op_transform_annot, &op, err_buf, err_len);
+    return run_pdf_page_op(ctx, doc, page_num, "Transform Annotation", merge, obj_num, op_transform_annot, &op);
 }
 
 typedef struct RemarkOp {
@@ -1911,16 +1866,11 @@ int tpz_doc_remark(
     int type,
     const float rgb[3],
     float opacity,
-    int merge,
-    char *err_buf,
-    size_t err_len
+    int merge
 ) {
-    if (!marks_text(type) || obj_num <= 0) {
-        write_err(err_buf, err_len, "invalid markup arguments");
-        return -1;
-    }
+    if (!marks_text(type) || obj_num <= 0) return fail(ctx, "invalid markup arguments");
     RemarkOp op = { type, rgb, opacity, 0 };
-    int status = run_pdf_page_op(ctx, doc, page_num, "Change Markup", merge, obj_num, op_remark, &op, err_buf, err_len);
+    int status = run_pdf_page_op(ctx, doc, page_num, "Change Markup", merge, obj_num, op_remark, &op);
     return status == 0 ? op.out_obj_num : -1;
 }
 
@@ -1940,25 +1890,22 @@ static void op_delete_annots(fz_context *fz, pdf_document *pdf, pdf_page *page, 
     pdf_update_page(fz, page);
 }
 
-int tpz_doc_delete_annots(TpzContext *ctx, TpzDoc *doc, int page_num, const int *obj_nums, int count, int merge, char *err_buf, size_t err_len) {
-    if (count <= 0 || obj_nums[0] <= 0) {
-        write_err(err_buf, err_len, "invalid delete arguments");
-        return -1;
-    }
+int tpz_doc_delete_annots(TpzContext *ctx, TpzDoc *doc, int page_num, const int *obj_nums, int count, int merge) {
+    if (count <= 0 || obj_nums[0] <= 0) return fail(ctx, "invalid delete arguments");
     DeleteOp op = { obj_nums, count };
-    return run_pdf_page_op(ctx, doc, page_num, "Delete Annotation", merge, obj_nums[0], op_delete_annots, &op, err_buf, err_len);
+    return run_pdf_page_op(ctx, doc, page_num, "Delete Annotation", merge, obj_nums[0], op_delete_annots, &op);
 }
 
 /* ---- Pages ---- */
 
 static void do_recount_pages(fz_context *fz, TpzDoc *doc, void *args) {
-    (void)args;
-    doc->page_count = fz_count_pages(fz, doc->doc);
+    *(int *)args = fz_count_pages(fz, doc->doc);
 }
 
 int tpz_doc_recount_pages(TpzContext *ctx, TpzDoc *doc) {
-    run(ctx, doc, do_recount_pages, NULL, NULL, 0);
-    return doc->page_count;
+    int n = -1;
+    run(ctx, doc, do_recount_pages, &n);
+    return n;
 }
 
 typedef struct PageTreeOp {
@@ -1974,9 +1921,9 @@ static void do_page_tree_op(fz_context *fz, TpzDoc *doc, void *args) {
     pdf_op(fz, doc, op->name, 0, op->fn, op->ud);
 }
 
-static int run_page_tree_op(TpzContext *ctx, TpzDoc *doc, const char *name, PdfOpFn fn, void *ud, char *err_buf, size_t err_len) {
+static int run_page_tree_op(TpzContext *ctx, TpzDoc *doc, const char *name, PdfOpFn fn, void *ud) {
     PageTreeOp op = { name, fn, ud };
-    return run(ctx, doc, do_page_tree_op, &op, err_buf, err_len);
+    return run(ctx, doc, do_page_tree_op, &op);
 }
 
 typedef struct PagesArgs {
@@ -1991,9 +1938,9 @@ static void op_rearrange_pages(fz_context *fz, pdf_document *pdf, void *ud) {
     pdf_rearrange_pages(fz, pdf, a->count, a->pages, PDF_CLEAN_STRUCTURE_KEEP);
 }
 
-int tpz_doc_rearrange_pages(TpzContext *ctx, TpzDoc *doc, const int *order, int count, char *err_buf, size_t err_len) {
+int tpz_doc_rearrange_pages(TpzContext *ctx, TpzDoc *doc, const int *order, int count) {
     PagesArgs a = { order, count, 0, NULL };
-    return run_page_tree_op(ctx, doc, "Rearrange Pages", op_rearrange_pages, &a, err_buf, err_len);
+    return run_page_tree_op(ctx, doc, "Rearrange Pages", op_rearrange_pages, &a);
 }
 
 static void op_rotate_pages(fz_context *fz, pdf_document *pdf, void *ud) {
@@ -2006,9 +1953,9 @@ static void op_rotate_pages(fz_context *fz, pdf_document *pdf, void *ud) {
     }
 }
 
-int tpz_doc_rotate_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, int degrees, char *err_buf, size_t err_len) {
+int tpz_doc_rotate_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, int degrees) {
     PagesArgs a = { pages, count, degrees, NULL };
-    return run_page_tree_op(ctx, doc, "Rotate Pages", op_rotate_pages, &a, err_buf, err_len);
+    return run_page_tree_op(ctx, doc, "Rotate Pages", op_rotate_pages, &a);
 }
 
 typedef struct CropArgs {
@@ -2104,9 +2051,9 @@ static void op_crop_pages(fz_context *fz, pdf_document *pdf, void *ud) {
     }
 }
 
-int tpz_doc_crop_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, float margin, int same_size, int full, char *err_buf, size_t err_len) {
+int tpz_doc_crop_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, float margin, int same_size, int full) {
     CropArgs a = { pages, count, margin, same_size, full };
-    return run_page_tree_op(ctx, doc, full ? "Uncrop Pages" : "Crop Pages", op_crop_pages, &a, err_buf, err_len);
+    return run_page_tree_op(ctx, doc, full ? "Uncrop Pages" : "Crop Pages", op_crop_pages, &a);
 }
 
 typedef struct OutlineArgs {
@@ -2247,9 +2194,9 @@ static void op_set_outline(fz_context *fz, pdf_document *pdf, void *ud) {
     }
 }
 
-int tpz_doc_set_outline(TpzContext *ctx, TpzDoc *doc, const TpzOutlineItem *items, int count, char *err_buf, size_t err_len) {
+int tpz_doc_set_outline(TpzContext *ctx, TpzDoc *doc, const TpzOutlineItem *items, int count) {
     OutlineArgs a = { items, count };
-    return run_page_tree_op(ctx, doc, "Edit Bookmarks", op_set_outline, &a, err_buf, err_len);
+    return run_page_tree_op(ctx, doc, "Edit Bookmarks", op_set_outline, &a);
 }
 
 typedef struct InsertArgs {
@@ -2272,9 +2219,9 @@ static void op_insert_blank_page(fz_context *fz, pdf_document *pdf, void *ud) {
     }
 }
 
-int tpz_doc_insert_blank_page(TpzContext *ctx, TpzDoc *doc, int at, float width_pt, float height_pt, char *err_buf, size_t err_len) {
+int tpz_doc_insert_blank_page(TpzContext *ctx, TpzDoc *doc, int at, float width_pt, float height_pt) {
     InsertArgs a = { at, width_pt, height_pt, NULL, 0 };
-    return run_page_tree_op(ctx, doc, "Insert Page", op_insert_blank_page, &a, err_buf, err_len);
+    return run_page_tree_op(ctx, doc, "Insert Page", op_insert_blank_page, &a);
 }
 
 /* Insert the pages of the PDF at `path` before page `at`; returns how many */
@@ -2305,9 +2252,9 @@ static void op_insert_files(fz_context *fz, pdf_document *pdf, void *ud) {
     for (int i = 0; i < a->count; i++) at += insert_file(fz, pdf, at, a->paths[i]);
 }
 
-int tpz_doc_insert_files(TpzContext *ctx, TpzDoc *doc, int at, const char *const *paths, int count, char *err_buf, size_t err_len) {
+int tpz_doc_insert_files(TpzContext *ctx, TpzDoc *doc, int at, const char *const *paths, int count) {
     InsertArgs a = { at, 0, 0, paths, count };
-    return run_page_tree_op(ctx, doc, "Insert Pages", op_insert_files, &a, err_buf, err_len);
+    return run_page_tree_op(ctx, doc, "Insert Pages", op_insert_files, &a);
 }
 
 /* As saving a whole new file: compressed, unused objects dropped */
@@ -2339,9 +2286,9 @@ static void do_extract_pages(fz_context *fz, TpzDoc *doc, void *args) {
     }
 }
 
-int tpz_doc_extract_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, const char *dest_path, char *err_buf, size_t err_len) {
+int tpz_doc_extract_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, const char *dest_path) {
     PagesArgs a = { pages, count, 0, dest_path };
-    return run(ctx, doc, do_extract_pages, &a, err_buf, err_len);
+    return run(ctx, doc, do_extract_pages, &a);
 }
 
 static void do_undo_state(fz_context *fz, TpzDoc *doc, void *args) {
@@ -2352,7 +2299,7 @@ static void do_undo_state(fz_context *fz, TpzDoc *doc, void *args) {
 
 void tpz_doc_undo_state(TpzContext *ctx, TpzDoc *doc, int *out_current, int *out_steps) {
     int state[2] = { 0, 0 };
-    if (run(ctx, doc, do_undo_state, state, NULL, 0) != 0) state[0] = state[1] = 0;
+    if (run(ctx, doc, do_undo_state, state) != 0) state[0] = state[1] = 0;
     *out_current = state[0];
     *out_steps = state[1];
 }
@@ -2368,8 +2315,8 @@ static void do_undo(fz_context *fz, TpzDoc *doc, void *args) {
         pdf_undo(fz, pdf);
 }
 
-int tpz_doc_undo(TpzContext *ctx, TpzDoc *doc, int redo, char *err_buf, size_t err_len) {
-    return run(ctx, doc, do_undo, &redo, err_buf, err_len);
+int tpz_doc_undo(TpzContext *ctx, TpzDoc *doc, int redo) {
+    return run(ctx, doc, do_undo, &redo);
 }
 
 typedef struct SaveArgs {
@@ -2384,9 +2331,9 @@ static void do_save(fz_context *fz, TpzDoc *doc, void *args) {
     pdf_save_document(fz, need_pdf(fz, doc), a->path, &opts);
 }
 
-int tpz_doc_save(TpzContext *ctx, TpzDoc *doc, const char *dest_path, int incremental, char *err_buf, size_t err_len) {
+int tpz_doc_save(TpzContext *ctx, TpzDoc *doc, const char *dest_path, int incremental) {
     SaveArgs a = { dest_path, incremental };
-    return run(ctx, doc, do_save, &a, err_buf, err_len);
+    return run(ctx, doc, do_save, &a);
 }
 
 typedef struct RewriteArgs {
@@ -2443,9 +2390,9 @@ static void do_file_unrestricted(fz_context *fz, TpzDoc *unused, void *args) {
     pdf_drop_document(fz, doc);
 }
 
-int tpz_file_unrestricted(TpzContext *ctx, const char *path, const char *password, char *err_buf, size_t err_len) {
+int tpz_file_unrestricted(TpzContext *ctx, const char *path, const char *password) {
     FileArgs a = { path, password, 0 };
-    if (run(ctx, NULL, do_file_unrestricted, &a, err_buf, err_len) != 0) return -1;
+    if (run(ctx, NULL, do_file_unrestricted, &a) != 0) return -1;
     return a.result;
 }
 
@@ -2485,9 +2432,9 @@ static void do_file_needs_repair(fz_context *fz, TpzDoc *unused, void *args) {
     }
 }
 
-int tpz_file_needs_repair(TpzContext *ctx, const char *path, const char *password, char *err_buf, size_t err_len) {
+int tpz_file_needs_repair(TpzContext *ctx, const char *path, const char *password) {
     FileArgs a = { path, password, 0 };
-    if (run(ctx, NULL, do_file_needs_repair, &a, err_buf, err_len) != 0) return -1;
+    if (run(ctx, NULL, do_file_needs_repair, &a) != 0) return -1;
     return a.result;
 }
 
@@ -2498,9 +2445,7 @@ static void do_rewrite(fz_context *fz, TpzDoc *unused, void *args) {
     const RewriteArgs *a = args;
     const TpzRewrite *rw = a->rw;
     pdf_document *copy = NULL;
-    int *pages = NULL;
     fz_var(copy);
-    fz_var(pages);
     fz_try(fz) {
         copy = open_unlocked(fz, a->src_path, a->password);
         if (a->write->do_encrypt != PDF_ENCRYPT_KEEP && !unrestricted(fz, copy))
@@ -2515,24 +2460,18 @@ static void do_rewrite(fz_context *fz, TpzDoc *unused, void *args) {
             pdf_remove_output_intents(fz, copy);
         }
         if (rw->images) pdf_rewrite_images(fz, copy, (pdf_image_rewriter_options *)rw->images);
-        if (rw->subset_fonts) {
-            int n = pdf_count_pages(fz, copy);
-            pages = fz_malloc_array(fz, n, int);
-            for (int i = 0; i < n; i++) pages[i] = i;
-            pdf_subset_fonts(fz, copy, n, pages);
-        }
+        if (rw->subset_fonts) pdf_subset_fonts(fz, copy, 0, NULL);
         pdf_save_document(fz, copy, a->dest_path, a->write);
     } fz_always(fz) {
-        fz_free(fz, pages);
         pdf_drop_document(fz, copy);
     } fz_catch(fz) {
         fz_rethrow(fz);
     }
 }
 
-int tpz_rewrite_file(TpzContext *ctx, const char *src_path, const char *password, const char *dest_path, const TpzRewrite *rw, const pdf_write_options *write, char *err_buf, size_t err_len) {
+int tpz_rewrite_file(TpzContext *ctx, const char *src_path, const char *password, const char *dest_path, const TpzRewrite *rw, const pdf_write_options *write) {
     RewriteArgs a = { src_path, password, dest_path, rw, write };
-    return run(ctx, NULL, do_rewrite, &a, err_buf, err_len);
+    return run(ctx, NULL, do_rewrite, &a);
 }
 
 /* ---- Export ---- */
@@ -2579,9 +2518,9 @@ static void do_export_begin(fz_context *fz, TpzDoc *unused, void *args) {
     }
 }
 
-TpzExport *tpz_export_begin(TpzContext *ctx, const char *path, const char *format, const char *options, char *err_buf, size_t err_len) {
+TpzExport *tpz_export_begin(TpzContext *ctx, const char *path, const char *format, const char *options) {
     ExportBeginArgs a = { path, format, options, NULL };
-    if (run(ctx, NULL, do_export_begin, &a, err_buf, err_len) != 0) return NULL;
+    if (run(ctx, NULL, do_export_begin, &a) != 0) return NULL;
     return a.ex;
 }
 
@@ -2616,9 +2555,9 @@ static void do_export_page(fz_context *fz, TpzDoc *doc, void *args) {
     }
 }
 
-int tpz_export_page(TpzContext *ctx, TpzDoc *doc, TpzExport *ex, int page, char *err_buf, size_t err_len) {
+int tpz_export_page(TpzContext *ctx, TpzDoc *doc, TpzExport *ex, int page) {
     ExportPageArgs a = { ex, page };
-    return run(ctx, doc, do_export_page, &a, err_buf, err_len);
+    return run(ctx, doc, do_export_page, &a);
 }
 
 static void do_export_end(fz_context *fz, TpzDoc *unused, void *args) {
@@ -2635,8 +2574,8 @@ static void do_export_end(fz_context *fz, TpzDoc *unused, void *args) {
     }
 }
 
-int tpz_export_end(TpzContext *ctx, TpzExport *ex, char *err_buf, size_t err_len) {
-    return run(ctx, NULL, do_export_end, ex, err_buf, err_len);
+int tpz_export_end(TpzContext *ctx, TpzExport *ex) {
+    return run(ctx, NULL, do_export_end, ex);
 }
 
 void tpz_export_abandon(TpzContext *ctx, TpzExport *ex) {
@@ -2681,5 +2620,5 @@ static void do_free_text_width(fz_context *fz, TpzDoc *doc, void *args) {
 
 float tpz_free_text_width(TpzContext *ctx, const char *font_name, const char *text, size_t len) {
     WidthArgs a = { font_name, text, len, 0 };
-    return run(ctx, NULL, do_free_text_width, &a, NULL, 0) == 0 ? a.width : 0;
+    return run(ctx, NULL, do_free_text_width, &a) == 0 ? a.width : 0;
 }

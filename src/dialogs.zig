@@ -67,6 +67,13 @@ fn present(dialog: anytype, parent: *c.GtkWidget) void {
     c.adw_dialog_present(ui.cast(*c.AdwDialog, dialog), parent);
 }
 
+/// Tell why something failed, with only a Close button
+pub fn showMessage(parent: *c.GtkWidget, heading: [*:0]const u8, body: [*:0]const u8) void {
+    const alert = alertDialog(heading, body);
+    c.adw_alert_dialog_add_response(alert, "close", "_Close");
+    present(alert, parent);
+}
+
 /// Ask for the password of an encrypted PDF; `onSubmit` gets it unless the user cancels.
 pub fn promptPassword(
     parent: *c.GtkWidget,
@@ -233,7 +240,7 @@ pub fn showAbout(parent: *c.GtkWidget) void {
     c.adw_about_dialog_set_application_name(about, "Trapezist");
     c.adw_about_dialog_set_application_icon(about, "io.arrufat.trapezist");
     c.adw_about_dialog_set_developer_name(about, "Adrià Arrufat");
-    const mupdf_version = Document.mupdfVersion();
+    const mupdf_version = @import("mupdf").version;
     var version_buf: [64]u8 = undefined;
     const version = std.fmt.bufPrintSentinel(&version_buf, "{s} · MuPDF {s}", .{ app_version, mupdf_version }, 0) catch app_version;
     c.adw_about_dialog_set_version(about, version.ptr);
@@ -395,8 +402,6 @@ pub const NarrowTier = struct {
     max_width_sp: f64,
     /// Hidden here and in every narrower tier
     hide: []const *c.GtkWidget = &.{},
-    /// Widgets given a smaller width request, as (widget, width)
-    shrink: []const struct { *c.GtkWidget, c_int } = &.{},
 };
 
 /// Dock the sidebar when the window is wide and overlay it in every tier, and drop what
@@ -425,13 +430,6 @@ pub fn setupAdaptiveLayout(window: *c.AdwApplicationWindow, split_view: *c.AdwOv
         c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, split_view), "collapsed", &yes);
         for (tiers[0 .. i + 1]) |wider| {
             for (wider.hide) |w| c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, w), "visible", &no);
-        }
-        for (tier.shrink) |s| {
-            var width = std.mem.zeroes(c.GValue);
-            _ = c.g_value_init(&width, c.G_TYPE_INT);
-            defer c.g_value_unset(&width);
-            c.g_value_set_int(&width, s[1]);
-            c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, s[0]), "width-request", &width);
         }
         c.adw_application_window_add_breakpoint(window, bp);
         narrowest = bp;

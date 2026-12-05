@@ -213,7 +213,7 @@ pub fn cancel(self: *FieldEditor, allocator: Allocator, detach: bool) void {
         Canvas.setOverlay(canvas, null, null, null);
     };
     // This can run inside the box's own key handler: release it once that returns
-    _ = c.g_idle_add_once(&unrefIdle, box);
+    ui.unrefLater(box);
     self.* = .{ .canvas = self.canvas };
 }
 
@@ -243,8 +243,4 @@ fn onKeyPressed(
     };
     if (self.on_action) |f| f(self.owner, action);
     return 1;
-}
-
-fn unrefIdle(data: ?*anyopaque) callconv(.c) void {
-    c.g_object_unref(data);
 }

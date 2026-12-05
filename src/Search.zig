@@ -157,39 +157,22 @@ pub fn firstOnOrAfter(self: *const Search, page_index: usize) usize {
 
 /// Write a minimal PDF with one Helvetica text line per page (test fixture).
 fn writeTextPdf(io: std.Io, path: []const u8, page_texts: []const []const u8) !void {
-    var buf: [4096]u8 = undefined;
-    var w: std.Io.Writer = .fixed(&buf);
-    var offsets: [16]usize = undefined;
-    const n = page_texts.len;
     // Objects: 1 catalog, 2 pages, 3 font, then (page, content) pairs
-    const n_objs = 3 + 2 * n;
-
-    try w.writeAll("%PDF-1.4\n");
-    offsets[1] = w.end;
-    try w.writeAll("1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n");
-    offsets[2] = w.end;
-    try w.writeAll("2 0 obj << /Type /Pages /Kids [");
-    for (0..n) |i| try w.print(" {d} 0 R", .{4 + 2 * i});
-    try w.print(" ] /Count {d} >> endobj\n", .{n});
-    offsets[3] = w.end;
-    try w.writeAll("3 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> endobj\n");
+    var objs: [16][]const u8 = undefined;
+    var bufs: [16][256]u8 = undefined;
+    var kids: std.Io.Writer = .fixed(&bufs[0]);
+    for (0..page_texts.len) |i| try kids.print(" {d} 0 R", .{4 + 2 * i});
+    objs[0] = "<< /Type /Catalog /Pages 2 0 R >>";
+    objs[1] = try std.fmt.bufPrint(&bufs[1], "<< /Type /Pages /Kids [{s} ] /Count {d} >>", .{ kids.buffered(), page_texts.len });
+    objs[2] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
     for (page_texts, 0..) |text, i| {
         const page_obj = 4 + 2 * i;
-        offsets[page_obj] = w.end;
-        try w.print("{d} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {d} 0 R >> endobj\n", .{ page_obj, page_obj + 1 });
-        var stream_buf: [256]u8 = undefined;
+        objs[page_obj - 1] = try std.fmt.bufPrint(&bufs[page_obj - 1], "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {d} 0 R >>", .{page_obj + 1});
+        var stream_buf: [128]u8 = undefined;
         const stream = try std.fmt.bufPrint(&stream_buf, "BT /F1 14 Tf 72 700 Td ({s}) Tj ET", .{text});
-        offsets[page_obj + 1] = w.end;
-        try w.print("{d} 0 obj << /Length {d} >> stream\n{s}\nendstream endobj\n", .{ page_obj + 1, stream.len, stream });
+        objs[page_obj] = try std.fmt.bufPrint(&bufs[page_obj], "<< /Length {d} >> stream\n{s}\nendstream", .{ stream.len, stream });
     }
-    const xref_at = w.end;
-    try w.print("xref\n0 {d}\n0000000000 65535 f \n", .{n_objs + 1});
-    for (1..n_objs + 1) |i| try w.print("{d:0>10} 00000 n \n", .{offsets[i]});
-    try w.print("trailer << /Size {d} /Root 1 0 R >>\nstartxref\n{d}\n%%EOF\n", .{ n_objs + 1, xref_at });
-
-    const file = try std.Io.Dir.createFileAbsolute(io, path, .{});
-    defer file.close(io);
-    try file.writeStreamingAll(io, w.buffered());
+    try @import("Document/tests.zig").writePdf(io, path, objs[0 .. 3 + 2 * page_texts.len]);
 }
 
 test "search scans from the anchor, keeps matches sorted, and refines" {

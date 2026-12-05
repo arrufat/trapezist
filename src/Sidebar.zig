@@ -618,6 +618,10 @@ pub fn refreshAnnotations(self: *Sidebar) void {
 pub fn refreshPageAnnotations(self: *Sidebar, page_index: usize) void {
     // A pending full rebuild will pick this page up as well
     if (self.annots_stale) return;
+    if (!self.tabShown("annots")) {
+        self.annots_stale = true;
+        return;
+    }
     const doc = self.doc orelse return;
 
     const start = std.sort.partitionPoint(AnnotTarget, self.annot_targets.items, page_index, struct {
@@ -1124,46 +1128,30 @@ fn onResultBind(_: *c.GtkSignalListItemFactory, object: *c.GObject, userdata: ?*
     if (pos >= search.matches.items.len) return;
     const m = search.matches.items[pos];
 
-    var markup_buf: [512]u8 = undefined;
-    c.gtk_label_set_markup(text, resultMarkup(&markup_buf, m.context, m.match_start, m.match_len).ptr);
+    setResultText(text, m.context orelse "", m.match_start, m.match_len);
 
     var num_buf: [24]u8 = undefined;
     c.gtk_label_set_text(page, ui.pageLabel(self.doc, m.page_index, &num_buf).ptr);
 }
 
 /// The match in bold within its line, from a few words before it, as Pango markup
-fn resultMarkup(buf: []u8, context: ?[:0]const u8, match_start: usize, match_len: usize) [:0]const u8 {
-    const line = context orelse return "";
-    if (match_start + match_len > line.len) return "";
+/// Show `line` from shortly before its match, the match in bold
+fn setResultText(label: *c.GtkLabel, line: [:0]const u8, match_start: usize, match_len: usize) void {
+    if (match_start + match_len > line.len) return c.gtk_label_set_text(label, "");
     // Start up to ~24 bytes before the match, at a word, never inside a character
     var from = match_start -| 24;
     if (from > 0) {
         if (std.mem.indexOfScalarPos(u8, line[0..match_start], from, ' ')) |sp| from = sp + 1;
         while (from < match_start and (line[from] & 0xC0) == 0x80) from += 1;
     }
-    var w: std.Io.Writer = .fixed(buf[0 .. buf.len - 1]);
-    writeEscaped(&w, line[from..match_start]);
-    w.writeAll("<b>") catch {};
-    writeEscaped(&w, line[match_start..][0..match_len]);
-    w.writeAll("</b>") catch {};
-    writeEscaped(&w, line[match_start + match_len ..]);
-    const n = w.end;
-    buf[n] = 0;
-    return buf[0..n :0];
-}
-
-fn writeEscaped(w: *std.Io.Writer, s: []const u8) void {
-    for (s) |ch| {
-        const done = switch (ch) {
-            '<' => w.writeAll("&lt;"),
-            '>' => w.writeAll("&gt;"),
-            '&' => w.writeAll("&amp;"),
-            '\'' => w.writeAll("&apos;"),
-            '"' => w.writeAll("&quot;"),
-            else => w.writeByte(ch),
-        };
-        done catch return;
-    }
+    c.gtk_label_set_text(label, line[from..].ptr);
+    const attrs = c.pango_attr_list_new();
+    defer c.pango_attr_list_unref(attrs);
+    const bold = c.pango_attr_weight_new(c.PANGO_WEIGHT_BOLD);
+    bold.*.start_index = @intCast(match_start - from);
+    bold.*.end_index = @intCast(match_start - from + match_len);
+    c.pango_attr_list_insert(attrs, bold);
+    c.gtk_label_set_attributes(label, attrs);
 }
 
 // ---------------- Callbacks ----------------

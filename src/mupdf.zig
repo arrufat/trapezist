@@ -64,6 +64,11 @@ pub fn isBase14Font(ctx: *c.TpzContext, name: [*:0]const u8) bool {
     return c.fz_lookup_base14_font(context(ctx), name, &len) != null;
 }
 
+/// The message of the last error MuPDF threw in `ctx`, or a shim call failed with
+pub fn caughtMessage(ctx: *c.TpzContext) [:0]const u8 {
+    return std.mem.span(c.fz_caught_message(context(ctx)));
+}
+
 /// The MuPDF context of a shim one
 pub fn context(ctx: *c.TpzContext) *Context {
     return ctx.fz.?;
@@ -83,6 +88,21 @@ pub fn boundDisplayList(ctx: *c.TpzContext, dl: *c.fz_display_list) Rect {
 
 pub fn dropStext(ctx: *c.TpzContext, st: *c.fz_stext_page) void {
     c.fz_drop_stext_page(context(ctx), st);
+}
+
+/// A copy of `buf`'s bytes, which it drops
+pub fn takeBuffer(ctx: *c.TpzContext, allocator: Allocator, buf: *c.fz_buffer) Allocator.Error![]u8 {
+    defer c.fz_drop_buffer(context(ctx), buf);
+    var data: [*c]u8 = undefined;
+    const len = c.fz_buffer_storage(context(ctx), buf, &data);
+    return allocator.dupe(u8, data[0..len]);
+}
+
+/// A copy of `text`, which it frees; null if empty
+pub fn takeString(ctx: *c.TpzContext, allocator: Allocator, text: [*:0]u8) Allocator.Error!?[:0]u8 {
+    defer c.fz_free(context(ctx), text);
+    const s = std.mem.span(text);
+    return if (s.len == 0) null else try allocator.dupeSentinel(u8, s, 0);
 }
 
 /// The bytes of `image` as its file embeds them, if a JPEG: they need no re-encoding

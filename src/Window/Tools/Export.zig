@@ -27,10 +27,6 @@ file: ?[:0]u8 = null,
 done: [256]u8 = undefined,
 done_len: usize = 0,
 
-pub fn running(self: *const Export) bool {
-    return self.handle != null;
-}
-
 /// Write `pages` (owned, taken even on failure) of `doc` to `path` as `format` with the
 /// writer's `options`; `file` says it is one file, rather than images
 pub fn start(
@@ -73,12 +69,16 @@ pub fn start(
 /// Stop writing, removing the file begun; `told` says so in a toast
 pub fn stop(self: *Export, told: bool) void {
     const handle = self.handle orelse return;
-    const w = self.window.?;
     self.doc.?.exportAbandon(handle);
+    self.discard();
+    if (told) self.window.?.showToast("Stopped exporting");
+}
+
+/// Remove the file begun, its writer already gone
+fn discard(self: *Export) void {
     self.handle = null;
-    if (self.file) |f| std.Io.Dir.deleteFileAbsolute(w.io, f) catch {};
+    if (self.file) |f| std.Io.Dir.deleteFileAbsolute(self.window.?.io, f) catch {};
     self.finish();
-    if (told) w.showToast("Stopped exporting");
 }
 
 fn finish(self: *Export) void {
@@ -115,25 +115,18 @@ fn onIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
 
     self.handle = null;
     self.idle = 0;
-    doc.exportEnd(handle) catch {
-        if (self.file) |f| std.Io.Dir.deleteFileAbsolute(w.io, f) catch {};
-        self.finish();
-        w.showDocError("Failed to export");
-        return c.G_SOURCE_REMOVE;
-    };
+    doc.exportEnd(handle) catch return self.fail();
     self.finish();
     w.showToast(self.done[0..self.done_len]);
     return c.G_SOURCE_REMOVE;
 }
 
+/// From the idle, which this removes
 fn fail(self: *Export) c.gboolean {
-    const w = self.window.?;
     self.idle = 0;
-    self.doc.?.exportAbandon(self.handle.?);
-    self.handle = null;
-    if (self.file) |f| std.Io.Dir.deleteFileAbsolute(w.io, f) catch {};
-    self.finish();
-    w.showDocError("Failed to export");
+    if (self.handle) |h| self.doc.?.exportAbandon(h);
+    self.discard();
+    self.window.?.showDocError("Failed to export");
     return c.G_SOURCE_REMOVE;
 }
 

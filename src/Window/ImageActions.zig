@@ -75,8 +75,7 @@ pub fn saveContext(self: *ImageActions) void {
 
 /// "report-page-3.png", after the document `path` and the page
 fn fileName(buf: []u8, path: ?[]const u8, page_index: usize, img: ExtractedImage) ![:0]u8 {
-    const base = std.Io.Dir.path.basename(path orelse "document.pdf");
-    const stem = if (std.mem.lastIndexOfScalar(u8, base, '.')) |dot| base[0..dot] else base;
+    const stem = std.Io.Dir.path.stem(path orelse "document.pdf");
     return std.fmt.bufPrintSentinel(buf, "{s}-page-{d}.{s}", .{ stem, page_index + 1, img.format.extension() }, 0);
 }
 

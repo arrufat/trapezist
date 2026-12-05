@@ -346,8 +346,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(win, "close-request", &Session.onCloseRequest, &self.session);
     connect(win, "destroy", &onWindowDestroy, self);
 
-    // Keyboard controller on window (capture phase lets Ctrl shortcuts work anywhere;
-    // single-key Vim shortcuts are skipped when an editable entry has focus)
+    // Single-key shortcuts are skipped when an editable entry has focus
     ui.onKey(win, false, &onKeyPressed, self);
 
     // The pointer position anchors Ctrl+Scroll zoom
@@ -1769,26 +1768,22 @@ fn onKeyPressed(
 
     if (self.organizing()) {
         if (self.page_grid.onKey(keyval, state)) return 1;
-        const action = keymap.mapKey(keyval, state);
-        if (action == .none) return 0;
-        self.executeAction(action);
-        return 1;
-    }
-
-    if (self.annotator.onKey(keyval, state)) return 1;
-    if (keyval == keymap.Key.Escape) {
-        if (!self.selection.isEmpty()) {
-            self.selection.clear(self.allocator);
-            Canvas.queueDraw(self.canvas);
-            return 1;
-        }
-        if (self.find.active) {
-            self.find.leave(false);
-            return 1;
-        }
-        if (self.annotator.tool != .select) {
-            self.annotator.setTool(.select);
-            return 1;
+    } else {
+        if (self.annotator.onKey(keyval, state)) return 1;
+        if (keyval == keymap.Key.Escape) {
+            if (!self.selection.isEmpty()) {
+                self.selection.clear(self.allocator);
+                Canvas.queueDraw(self.canvas);
+                return 1;
+            }
+            if (self.find.active) {
+                self.find.leave(false);
+                return 1;
+            }
+            if (self.annotator.tool != .select) {
+                self.annotator.setTool(.select);
+                return 1;
+            }
         }
     }
 

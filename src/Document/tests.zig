@@ -268,7 +268,7 @@ fn writeImagePdf(io: std.Io, path: []const u8, dict: []const u8, data: []const u
 }
 
 /// A PDF of `objs`, numbered from 1; the first is the catalog
-fn writePdf(io: std.Io, path: []const u8, objs: []const []const u8) !void {
+pub fn writePdf(io: std.Io, path: []const u8, objs: []const []const u8) !void {
     try writePdfWithTrailer(io, path, objs, "");
 }
 

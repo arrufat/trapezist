@@ -109,6 +109,16 @@ fn filePath(buf: []u8) ?[:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, "{s}/trapezist/settings.ini", .{std.mem.span(c.g_get_user_config_dir())}, 0) catch null;
 }
 
+fn readBool(kf: *c.GKeyFile, key: [*:0]const u8) ?bool {
+    var err: ?*c.GError = null;
+    const v = c.g_key_file_get_boolean(kf, GROUP, key, &err);
+    if (err) |e| {
+        c.g_error_free(e);
+        return null;
+    }
+    return v != 0;
+}
+
 /// Read the preferences file; missing keys, or a missing file, keep the defaults
 pub fn load() void {
     defer Document.setAnnotAuthor(annotAuthor());
@@ -117,25 +127,17 @@ pub fn load() void {
     const kf = c.g_key_file_new().?;
     defer c.g_key_file_free(kf);
     if (c.g_key_file_load_from_file(kf, path.ptr, c.G_KEY_FILE_NONE, null) == 0) return;
+    if (readBool(kf, "drag-image-data")) |v| current.drag_image_data = v;
+    if (readBool(kf, "server-decorations")) |v| current.server_decorations = v;
+    if (readBool(kf, "show-sidebar")) |v| current.show_sidebar = v;
     var err: ?*c.GError = null;
-    const v = c.g_key_file_get_boolean(kf, GROUP, "drag-image-data", &err);
-    if (err) |e| c.g_error_free(e) else current.drag_image_data = v != 0;
-    err = null;
-    const ssd = c.g_key_file_get_boolean(kf, GROUP, "server-decorations", &err);
-    if (err) |e| c.g_error_free(e) else current.server_decorations = ssd != 0;
-    err = null;
-    const sidebar = c.g_key_file_get_boolean(kf, GROUP, "show-sidebar", &err);
-    if (err) |e| c.g_error_free(e) else current.show_sidebar = sidebar != 0;
-    err = null;
     const size = c.g_key_file_get_integer(kf, GROUP, "ebook-font-size", &err);
     if (err) |e| c.g_error_free(e) else current.ebook_font_size = @intCast(std.math.clamp(size, ebook_font_sizes.min, ebook_font_sizes.max));
     if (c.g_key_file_get_string(kf, GROUP, "ebook-font-family", null)) |name| {
         defer c.g_free(name);
         if (std.meta.stringToEnum(BookFont, std.mem.span(name))) |f| current.ebook_font_family = f;
     }
-    err = null;
-    const styles = c.g_key_file_get_boolean(kf, GROUP, "ebook-publisher-styles", &err);
-    if (err) |e| c.g_error_free(e) else current.ebook_publisher_styles = styles != 0;
+    if (readBool(kf, "ebook-publisher-styles")) |v| current.ebook_publisher_styles = v;
     if (c.g_key_file_get_string(kf, GROUP, "annotation-author", null)) |name| {
         defer c.g_free(name);
         const span = std.mem.span(name);

@@ -238,12 +238,7 @@ fn onImport(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 }
 
 fn onImportChosen(m: *Manager, path: [:0]const u8) void {
-    if (!import(path)) {
-        const toast = c.adw_alert_dialog_new("Can't Import the Picture", "It couldn't be read, or it is all white.");
-        c.adw_alert_dialog_add_response(ui.cast(*c.AdwAlertDialog, toast), "close", "_Close");
-        c.adw_dialog_present(ui.cast(*c.AdwDialog, toast), ui.cast(*c.GtkWidget, m.dialog));
-        return;
-    }
+    if (!import(path)) return dialogs.showMessage(ui.cast(*c.GtkWidget, m.dialog), "Can't Import the Picture", "It couldn't be read, or it is all white.");
     refresh(m);
 }
 

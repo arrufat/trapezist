@@ -23,6 +23,8 @@ typedef struct TpzContext {
  * only for the call; nonzero stops the listing, which then fails. */
 typedef int (*TpzEmit)(void *user, const void *item);
 
+/* A call that fails leaves why for fz_caught_message on its context */
+
 /* Root & worker context lifecycle */
 TpzContext *tpz_context_new(size_t max_store_bytes);
 TpzContext *tpz_context_clone(TpzContext *root);
@@ -46,9 +48,7 @@ TpzDoc *tpz_doc_open(
     float em,
     int document_css,
     const char *user_css,
-    TpzDocInfo *out_info,
-    char *err_buf,
-    size_t err_len
+    TpzDocInfo *out_info
 );
 void tpz_doc_close(TpzContext *ctx, TpzDoc *doc);
 /* MuPDF metadata `key` ("format", "encryption", "info:Author"…) into `buf`; 1 if found */
@@ -63,10 +63,10 @@ typedef struct TpzSize {
     float width, height;
 } TpzSize;
 /* The bounds of the first `count` pages, as MuPDF reads them */
-int tpz_doc_load_page_sizes(TpzContext *ctx, TpzDoc *doc, TpzSize *out, int count, char *err_buf, size_t err_len);
+int tpz_doc_load_page_sizes(TpzContext *ctx, TpzDoc *doc, TpzSize *out, int count);
 
 /* Display list (thread-safe once created; document access is mutex-guarded) */
-fz_display_list *tpz_doc_new_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, char *err_buf, size_t err_len);
+fz_display_list *tpz_doc_new_display_list(TpzContext *ctx, TpzDoc *doc, int page_num);
 /* Leave annotation `obj_num` on `page_num` out of rendering, while it is edited in place;
  * 0 shows the one hidden again */
 void tpz_doc_hide_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num);
@@ -74,11 +74,6 @@ void tpz_doc_hide_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num)
 /* The display list of annotation `obj_num` on `page_num` alone, as the page draws it;
  * NULL on error */
 fz_display_list *tpz_doc_annot_display_list(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num);
-
-/* Pixels in device space: from (x, y), w wide and h high */
-typedef struct TpzIRect {
-    int x, y, w, h;
-} TpzIRect;
 
 /* tpz_render flags */
 enum {
@@ -92,9 +87,9 @@ typedef struct TpzTint {
 } TpzTint;
 
 /* Draw `dl` through `ctm` into `samples`, the pixels of `area`, 4 bytes each and rows
- * `area.w * 4` bytes apart. With `dark`, an opaque render then has its luminance
+ * 4 bytes per pixel of its width apart. With `dark`, an opaque render then has its luminance
  * inverted and is tinted by it. Thread-safe with a context of the thread's own. */
-int tpz_render(TpzContext *ctx, fz_display_list *dl, const fz_matrix *ctm, TpzIRect area, int flags, const TpzTint *dark, unsigned char *samples, char *err_buf, size_t err_len);
+int tpz_render(TpzContext *ctx, fz_display_list *dl, const fz_matrix *ctm, fz_irect area, int flags, const TpzTint *dark, unsigned char *samples);
 
 /* Document Table of Contents (flattened outline tree) */
 typedef struct TpzOutlineItem {
@@ -127,7 +122,7 @@ int tpz_doc_toggle_layer(TpzContext *ctx, TpzDoc *doc, int index);
 /* Make a PDF's outline `items`, depth first, as one undo step. An item with an `obj_num`
  * from the outline keeps what else it holds (its action, color, style); one without is
  * new, going to `page` at `y_pt`. None leaves the PDF without an outline. */
-int tpz_doc_set_outline(TpzContext *ctx, TpzDoc *doc, const TpzOutlineItem *items, int count, char *err_buf, size_t err_len);
+int tpz_doc_set_outline(TpzContext *ctx, TpzDoc *doc, const TpzOutlineItem *items, int count);
 
 /* A link on a page: to a URI, or within the document */
 typedef struct TpzLink {
@@ -159,15 +154,12 @@ fz_stext_page *tpz_stext_new(TpzContext *ctx, fz_display_list *dl);
 /* The text of page `page_num`, without its images, read straight from the page: for a
  * search, which needs no display list */
 fz_stext_page *tpz_doc_new_text(TpzContext *ctx, TpzDoc *doc, int page_num);
-/* Emits the UTF-8 text, as one const char, read from a to b, or else, if `block`, of
- * each line's characters in the box with corners a and b; 0 on success */
-int tpz_stext_copy(TpzContext *ctx, fz_stext_page *st, fz_point a, fz_point b, int block, TpzEmit emit, void *user);
-typedef struct TpzBytes {
-    const unsigned char *data;
-    size_t len;
-} TpzBytes;
-/* Emits `image` as TpzBytes: a PNG at its full resolution; 0 on success */
-int tpz_image_png(TpzContext *ctx, fz_image *image, TpzEmit emit, void *user);
+/* The UTF-8 text read from a to b, or of each line's characters in `area`; the caller
+ * fz_frees it. NULL on error. */
+char *tpz_stext_copy(TpzContext *ctx, fz_stext_page *st, fz_point a, fz_point b);
+char *tpz_stext_copy_area(TpzContext *ctx, fz_stext_page *st, fz_rect area);
+/* `image` as a PNG at its full resolution; NULL on error */
+fz_buffer *tpz_image_png(TpzContext *ctx, fz_image *image);
 
 /* ---- PDF Annotations, AcroForm Widgets & Saving ---- */
 
@@ -258,7 +250,7 @@ typedef struct TpzAnnotSpec {
 
 /* Make an annotation on `page_num`, as one undo step; returns its object number, 0 if
  * none was made, -1 on error */
-int tpz_doc_add_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const TpzAnnotSpec *spec, char *err_buf, size_t err_len);
+int tpz_doc_add_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const TpzAnnotSpec *spec);
 
 /* Which parts of a TpzAnnotSpec tpz_doc_edit_annot sets */
 enum {
@@ -275,12 +267,12 @@ enum {
 
 /* Change the `fields` (TPZ_EDIT_*) of annotation `obj_num` on `page_num` to `spec`'s, as
  * its step says; 0 on success */
-int tpz_doc_edit_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, int fields, const TpzAnnotSpec *spec, char *err_buf, size_t err_len);
+int tpz_doc_edit_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, int fields, const TpzAnnotSpec *spec);
 
 /* Apply every Redact annotation, as one undo step: remove the text, images and vector
  * graphics under each, and paint it black. `out_pages` gets the number of pages changed.
  * The document can then no longer be saved incrementally. */
-int tpz_doc_apply_redactions(TpzContext *ctx, TpzDoc *doc, int *out_pages, char *err_buf, size_t err_len);
+int tpz_doc_apply_redactions(TpzContext *ctx, TpzDoc *doc, int *out_pages);
 
 /* Transform an annotation by `m` in page space: an Ink annotation's strokes point by
  * point, with their width multiplied by border_scale, or else the bounds of its rectangle.
@@ -292,23 +284,21 @@ int tpz_doc_transform_annot(
     int obj_num,
     const fz_matrix *m,
     float border_scale,
-    int merge,
-    char *err_buf,
-    size_t err_len
+    int merge
 );
 
 /* Move annotation `obj_num` from page `src_page` to page `dst_page`, transformed there by
  * `m`, as one undo step; returns its object number there, or -1 */
-int tpz_doc_move_annot(TpzContext *ctx, TpzDoc *doc, int src_page, int obj_num, int dst_page, const fz_matrix *m, char *err_buf, size_t err_len);
+int tpz_doc_move_annot(TpzContext *ctx, TpzDoc *doc, int src_page, int obj_num, int dst_page, const fz_matrix *m);
 
-/* Emits annotation `obj_num` as TpzBytes: a one-page PDF holding a copy of it, for the
- * clipboard; 0 on success */
-int tpz_doc_copy_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, TpzEmit emit_bytes, void *user);
+/* Annotation `obj_num`, as a one-page PDF holding a copy of it, for the clipboard; NULL
+ * on error */
+fz_buffer *tpz_doc_copy_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num);
 
 /* Paste the annotation `data` holds, as tpz_doc_copy_annot made it, on page `page_num`:
  * its top-left corner at `at`, or where it was if NULL, and moved onto the page if need
  * be. One undo step; returns its object number, or -1. */
-int tpz_doc_paste_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const unsigned char *data, size_t len, const fz_point *at, char *err_buf, size_t err_len);
+int tpz_doc_paste_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const unsigned char *data, size_t len, const fz_point *at);
 
 /* Give text markup `obj_num` `type` (text markup's) in `rgb` at `opacity`: recoloured, or
  * replaced over the same text. One undo step, or with `merge` part of the last. Returns
@@ -321,41 +311,39 @@ int tpz_doc_remark(
     int type,
     const float rgb[3],
     float opacity,
-    int merge,
-    char *err_buf,
-    size_t err_len
+    int merge
 );
 
 /* Delete annotations `obj_nums` of `page_num`, the first of which must be there, as one
  * undo step, or with `merge` part of the last */
-int tpz_doc_delete_annots(TpzContext *ctx, TpzDoc *doc, int page_num, const int *obj_nums, int count, int merge, char *err_buf, size_t err_len);
+int tpz_doc_delete_annots(TpzContext *ctx, TpzDoc *doc, int page_num, const int *obj_nums, int count, int merge);
 
 /* Position in the undo history (0 = as opened) and the number of steps in it */
 void tpz_doc_undo_state(TpzContext *ctx, TpzDoc *doc, int *out_current, int *out_steps);
 /* Undo the last step, or with `redo` redo the next */
-int tpz_doc_undo(TpzContext *ctx, TpzDoc *doc, int redo, char *err_buf, size_t err_len);
+int tpz_doc_undo(TpzContext *ctx, TpzDoc *doc, int redo);
 
 /* ---- Pages (PDF only). Each change below but extracting is one undo step. ---- */
 
-/* Count the pages again, after a change to them or an undo or redo; returns the count */
+/* Count the pages again, after a change to them or an undo or redo; -1 on error */
 int tpz_doc_recount_pages(TpzContext *ctx, TpzDoc *doc);
 /* Make the document's pages those at `order` (indices into the current ones), in that
  * order: leaving a page out deletes it */
-int tpz_doc_rearrange_pages(TpzContext *ctx, TpzDoc *doc, const int *order, int count, char *err_buf, size_t err_len);
+int tpz_doc_rearrange_pages(TpzContext *ctx, TpzDoc *doc, const int *order, int count);
 /* Turn each of `pages` by `degrees`, a multiple of 90, clockwise */
-int tpz_doc_rotate_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, int degrees, char *err_buf, size_t err_len);
+int tpz_doc_rotate_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, int degrees);
 /* Crop `pages` to what is drawn on them, `margin` points around it, as one undo step:
  * each to its own, or with `same_size` all to one box holding all of it. A blank page is
  * left as it is. With `full`, the crop is taken away instead. */
-int tpz_doc_crop_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, float margin, int same_size, int full, char *err_buf, size_t err_len);
+int tpz_doc_crop_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, float margin, int same_size, int full);
 /* Insert a blank page of width_pt x height_pt before page `at` (the page count: at the end) */
-int tpz_doc_insert_blank_page(TpzContext *ctx, TpzDoc *doc, int at, float width_pt, float height_pt, char *err_buf, size_t err_len);
+int tpz_doc_insert_blank_page(TpzContext *ctx, TpzDoc *doc, int at, float width_pt, float height_pt);
 /* Insert every page of the PDFs at `paths`, in that order, before page `at` */
-int tpz_doc_insert_files(TpzContext *ctx, TpzDoc *doc, int at, const char *const *paths, int count, char *err_buf, size_t err_len);
+int tpz_doc_insert_files(TpzContext *ctx, TpzDoc *doc, int at, const char *const *paths, int count);
 /* Write a new PDF at `dest_path` holding copies of `pages`, in that order */
-int tpz_doc_extract_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, const char *dest_path, char *err_buf, size_t err_len);
+int tpz_doc_extract_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, const char *dest_path);
 
-int tpz_doc_save(TpzContext *ctx, TpzDoc *doc, const char *dest_path, int incremental, char *err_buf, size_t err_len);
+int tpz_doc_save(TpzContext *ctx, TpzDoc *doc, const char *dest_path, int incremental);
 
 /* What tpz_rewrite_file changes in the PDF before writing it */
 typedef struct TpzRewrite {
@@ -371,14 +359,14 @@ typedef struct TpzRewrite {
  * `password` unlocks an encrypted one, and must be the owner's to change its encryption.
  * It works on its own copy: writing renumbers and merges the objects of the document
  * written, so an open one would be changed. */
-int tpz_rewrite_file(TpzContext *ctx, const char *src_path, const char *password, const char *dest_path, const TpzRewrite *rw, const pdf_write_options *write, char *err_buf, size_t err_len);
+int tpz_rewrite_file(TpzContext *ctx, const char *src_path, const char *password, const char *dest_path, const TpzRewrite *rw, const pdf_write_options *write);
 /* 1 if the PDF at `path` is broken, as MuPDF finds it reading it, and was repaired to be
  * read: a rewrite then writes it whole; 0 if not; -1 on error */
-int tpz_file_needs_repair(TpzContext *ctx, const char *path, const char *password, char *err_buf, size_t err_len);
+int tpz_file_needs_repair(TpzContext *ctx, const char *path, const char *password);
 /* 1 if the PDF at `path`, opened with `password`, withholds nothing from its reader: it
  * has no restrictions, or `password` is the owner's; 0 if it does; -1 on error. Only an
  * unrestricted PDF can have its password changed or removed. */
-int tpz_file_unrestricted(TpzContext *ctx, const char *path, const char *password, char *err_buf, size_t err_len);
+int tpz_file_unrestricted(TpzContext *ctx, const char *path, const char *password);
 
 /* ---- Export ---- */
 
@@ -388,11 +376,11 @@ typedef struct TpzExport TpzExport;
 /* Start writing to `path` as `format` ("png", "text", "docx", "odt", "pdf"…) with the
  * writer's `options`. PNG images are a file for each page, a %d in `path` taking the
  * page's number, from 1, and `options` "resolution=N" */
-TpzExport *tpz_export_begin(TpzContext *ctx, const char *path, const char *format, const char *options, char *err_buf, size_t err_len);
+TpzExport *tpz_export_begin(TpzContext *ctx, const char *path, const char *format, const char *options);
 /* Write page `page` of `doc`, as it is shown, annotations and all */
-int tpz_export_page(TpzContext *ctx, TpzDoc *doc, TpzExport *ex, int page, char *err_buf, size_t err_len);
+int tpz_export_page(TpzContext *ctx, TpzDoc *doc, TpzExport *ex, int page);
 /* Finish writing and free `ex`, which is freed even when finishing fails */
-int tpz_export_end(TpzContext *ctx, TpzExport *ex, char *err_buf, size_t err_len);
+int tpz_export_end(TpzContext *ctx, TpzExport *ex);
 /* Stop writing and free `ex`, leaving what was written as it is */
 void tpz_export_abandon(TpzContext *ctx, TpzExport *ex);
 

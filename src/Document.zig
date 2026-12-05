@@ -14,10 +14,6 @@ const MAX_CACHED_DISPLAY_LISTS: usize = 32;
 
 const StextEntry = struct { page_index: usize, stext: *mc.fz_stext_page, last_used: u64 };
 
-fn errBufPtr(err_buf: []u8) [*c]u8 {
-    return if (err_buf.len > 0) @ptrCast(err_buf.ptr) else null;
-}
-
 pub const RenderedPixmap = struct {
     samples: [*]u8,
     len: usize,
@@ -31,15 +27,16 @@ pub const RenderedPixmap = struct {
 
     /// `dl` drawn through `ctm` onto the device pixels of `bbox` (TPZ_RENDER_* `flags`)
     fn draw(ctx: *mc.TpzContext, dl: *mc.fz_display_list, ctm: mupdf.Matrix, bbox: mupdf.IRect, flags: c_int, recolor_dark: bool) ?RenderedPixmap {
-        const area: mc.TpzIRect = .{ .x = bbox.x0, .y = bbox.y0, .w = bbox.x1 - bbox.x0, .h = bbox.y1 - bbox.y0 };
-        const stride = area.w * 4;
-        const len = @as(usize, @intCast(stride)) * @as(usize, @intCast(area.h));
+        const w = bbox.x1 - bbox.x0;
+        const h = bbox.y1 - bbox.y0;
+        const stride = w * 4;
+        const len = @as(usize, @intCast(stride)) * @as(usize, @intCast(h));
         const samples: [*]u8 = @ptrCast(std.c.malloc(len) orelse return null);
-        if (mc.tpz_render(ctx, dl, &ctm, area, flags, if (recolor_dark) &dark_tint else null, samples, null, 0) != 0) {
+        if (mc.tpz_render(ctx, dl, &ctm, bbox, flags, if (recolor_dark) &dark_tint else null, samples) != 0) {
             std.c.free(samples);
             return null;
         }
-        return .{ .samples = samples, .len = len, .width = area.w, .height = area.h, .stride = stride };
+        return .{ .samples = samples, .len = len, .width = w, .height = h, .stride = stride };
     }
 };
 
@@ -77,14 +74,33 @@ fn placePage(ctx: *mc.TpzContext, dl: *mc.fz_display_list, scale: f32, rotation_
     return .{ .ctm = ctm, .bbox = bbox };
 }
 
-pub fn mupdfVersion() []const u8 {
-    return mupdf.version;
-}
-
 /// Frees `RenderedPixmap.samples` once handed over, as to a GdkTexture
 pub fn freeSamples(samples: ?*anyopaque) callconv(.c) void {
     std.c.free(samples);
 }
+
+/// The standard fonts MuPDF draws FreeText annotations in, in the toolbar's order; it
+/// draws any other font name in Helvetica
+pub const FreeTextFont = enum(u8) {
+    sans,
+    serif,
+    mono,
+
+    /// The name MuPDF knows it by
+    pub fn pdfName(self: FreeTextFont) [:0]const u8 {
+        return switch (self) {
+            .sans => "Helv",
+            .serif => "TiRo",
+            .mono => "Cour",
+        };
+    }
+
+    /// The font MuPDF draws `name` in
+    pub fn of(name: []const u8) FreeTextFont {
+        for ([_]FreeTextFont{ .serif, .mono }) |f| if (std.mem.eql(u8, name, f.pdfName())) return f;
+        return .sans;
+    }
+};
 
 pub const OutlineItem = struct {
     title: [:0]const u8,
@@ -118,15 +134,6 @@ comptime {
             if (@offsetOf(Z, name) != @offsetOf(C, name)) @compileError(@typeName(Z) ++ " layout mismatch");
         }
     }
-}
-
-/// For Gather: a C item laid out as T
-fn sameLayout(comptime C: type, comptime T: type) fn (Allocator, *const C) Allocator.Error!?T {
-    return struct {
-        fn convert(_: Allocator, raw: *const C) Allocator.Error!?T {
-            return as(T, raw.*);
-        }
-    }.convert;
 }
 
 /// `value` as T, laid out alike
@@ -219,20 +226,6 @@ fn Gather(comptime C: type, comptime T: type, comptime convert: fn (Allocator, *
             self.list.ensureUnusedCapacity(self.allocator, 1) catch return 1;
             const converted = convert(self.allocator, @ptrCast(@alignCast(item))) catch return 1;
             if (converted) |t| self.list.appendAssumeCapacity(t);
-            return 0;
-        }
-    };
-}
-
-/// As Gather, for a shim call that emits at most one item, as its last step
-fn GatherOne(comptime C: type, comptime T: type, comptime convert: fn (Allocator, *const C) Allocator.Error!?T) type {
-    return struct {
-        allocator: Allocator,
-        item: ?T = null,
-
-        fn emit(user: ?*anyopaque, item: ?*const anyopaque) callconv(.c) c_int {
-            const self: *@This() = @ptrCast(@alignCast(user));
-            self.item = convert(self.allocator, @ptrCast(@alignCast(item))) catch return 1;
             return 0;
         }
     };
@@ -432,7 +425,7 @@ pub const PageAnnot = struct {
 };
 
 /// Physical-pixel tile clip rectangle for `Document.renderPage`.
-pub const Clip = mc.TpzIRect;
+pub const Clip = struct { x: i32, y: i32, w: i32, h: i32 };
 
 pub fn freePageAnnots(allocator: Allocator, annots: []PageAnnot) void {
     for (annots) |a| {
@@ -543,17 +536,16 @@ const PageTables = struct {
     links: []?[]PageLink,
     annots: []?[]PageAnnot,
 
-    /// Tables for `count_i` pages, sized from the document. With `err_buf` null, sizes
-    /// that can't be read are `fallback_page_size` rather than an error.
-    fn load(allocator: Allocator, root_ctx: *mc.TpzContext, c_doc: *mc.TpzDoc, count_i: c_int, err_buf: ?[]u8) error{ OutOfMemory, PageSizeFailed }!PageTables {
+    /// Tables for `count_i` pages, sized from the document. Unless `strict`, sizes that
+    /// can't be read are `fallback_page_size` rather than an error.
+    fn load(allocator: Allocator, root_ctx: *mc.TpzContext, c_doc: *mc.TpzDoc, count_i: c_int, strict: bool) error{ OutOfMemory, PageSizeFailed }!PageTables {
         const count: usize = if (count_i > 0) @intCast(count_i) else 0;
         const sizes = try allocator.alloc(geometry.PageSizePt, count);
         errdefer allocator.free(sizes);
         @memset(sizes, fallback_page_size);
         if (count > 0) {
-            const eb: []u8 = err_buf orelse &.{};
-            if (mc.tpz_doc_load_page_sizes(root_ctx, c_doc, @ptrCast(sizes.ptr), count_i, errBufPtr(eb), eb.len) != 0) {
-                if (err_buf != null) return error.PageSizeFailed;
+            if (mc.tpz_doc_load_page_sizes(root_ctx, c_doc, @ptrCast(sizes.ptr), count_i) != 0) {
+                if (strict) return error.PageSizeFailed;
                 @memset(sizes, fallback_page_size);
             }
         }
@@ -598,15 +590,17 @@ pub fn openWithLayout(
         @intFromBool(book.document_css),
         book.css,
         &info,
-        errBufPtr(err_buf),
-        err_buf.len,
     ) orelse {
+        if (err_buf.len > 0) copyZ(err_buf, mupdf.caughtMessage(root_ctx));
         if (info.needs_password != 0) return error.NeedsPassword;
         return error.OpenFailed;
     };
     errdefer mc.tpz_doc_close(root_ctx, c_doc);
 
-    const tables = try PageTables.load(allocator, root_ctx, c_doc, info.page_count, err_buf);
+    const tables = PageTables.load(allocator, root_ctx, c_doc, info.page_count, true) catch |err| {
+        if (err == error.PageSizeFailed and err_buf.len > 0) copyZ(err_buf, mupdf.caughtMessage(root_ctx));
+        return err;
+    };
     errdefer tables.free(allocator);
 
     const self = try allocator.create(Document);
@@ -638,10 +632,10 @@ pub fn clearError(self: *Document) void {
     self.last_error[0] = 0;
 }
 
-/// `last_error`, cleared, for a shim call to fill
-fn errBuf(self: *Document) [*c]u8 {
-    self.clearError();
-    return &self.last_error;
+/// `err`, for a shim call that failed, keeping MuPDF's message for `lastError`
+fn fail(self: *Document, err: anytype) @TypeOf(err) {
+    copyZ(&self.last_error, mupdf.caughtMessage(self.root_ctx));
+    return err;
 }
 
 /// What a change touched, as told to `on_change`
@@ -1001,9 +995,8 @@ pub fn extractImage(self: *Document, allocator: Allocator, page_index: usize, x_
     const stext = self.stextFor(page_index) orelse return error.NoImage;
     const image = mupdf.imageAt(stext, .{ .x = x_pt, .y = y_pt }) orelse return error.NoImage;
     if (mupdf.embeddedJpeg(self.root_ctx, image)) |jpeg| return .{ .bytes = try allocator.dupe(u8, jpeg), .format = .jpeg };
-    var one: GatherOne(mc.TpzBytes, []u8, dupeBytes) = .{ .allocator = allocator };
-    if (mc.tpz_image_png(self.root_ctx, image, @TypeOf(one).emit, &one) != 0) return error.NoImage;
-    return .{ .bytes = one.item orelse return error.NoImage, .format = .png };
+    const png = mc.tpz_image_png(self.root_ctx, image) orelse return error.NoImage;
+    return .{ .bytes = try mupdf.takeBuffer(self.root_ctx, allocator, png), .format = .png };
 }
 
 /// The fonts the document uses (empty if not a PDF), each once however many objects
@@ -1082,14 +1075,9 @@ pub fn highlightSelection(
     const stext = self.stextFor(page_index) orelse return &.{};
     const rects = switch (shape) {
         .flow => try mupdf.highlightSelection(allocator, self.root_ctx, stext, .{ .x = ax, .y = ay }, .{ .x = bx, .y = by }),
-        .block => try mupdf.highlightArea(allocator, stext, .{ .x0 = @min(ax, bx), .y0 = @min(ay, by), .x1 = @max(ax, bx), .y1 = @max(ay, by) }),
+        .block => try mupdf.highlightArea(allocator, stext, as(mupdf.Rect, SelectionRect.spanning(.{ .x = ax, .y = ay }, .{ .x = bx, .y = by }))),
     };
     return @ptrCast(rects);
-}
-
-fn selectionText(allocator: Allocator, text: *const u8) Allocator.Error!?[:0]u8 {
-    const s = std.mem.span(@as([*:0]const u8, @ptrCast(text)));
-    return if (s.len == 0) null else try allocator.dupeSentinel(u8, s, 0);
 }
 
 /// Extract UTF-8 text for a selection on `page_index` (in PDF points).
@@ -1105,9 +1093,11 @@ pub fn copySelection(
     shape: SelectionShape,
 ) !?[:0]u8 {
     const stext = self.stextFor(page_index) orelse return null;
-    var one: GatherOne(u8, [:0]u8, selectionText) = .{ .allocator = allocator };
-    if (mc.tpz_stext_copy(self.root_ctx, stext, .{ .x = ax, .y = ay }, .{ .x = bx, .y = by }, @intFromBool(shape == .block), @TypeOf(one).emit, &one) != 0) return error.OutOfMemory;
-    return one.item;
+    const text = switch (shape) {
+        .flow => mc.tpz_stext_copy(self.root_ctx, stext, .{ .x = ax, .y = ay }, .{ .x = bx, .y = by }),
+        .block => mc.tpz_stext_copy_area(self.root_ctx, stext, as(mupdf.Rect, SelectionRect.spanning(.{ .x = ax, .y = ay }, .{ .x = bx, .y = by }))),
+    } orelse return error.OutOfMemory;
+    return mupdf.takeString(self.root_ctx, allocator, text);
 }
 
 /// How many words `wordsFrom` takes: enough to be found once in a book
@@ -1194,8 +1184,7 @@ pub const TextLine = struct {
     origin: geometry.PointPt,
     size: f32,
     color: [3]f32,
-    /// In the order of the toolbar's font families
-    family: enum(u8) { sans, serif, mono },
+    family: FreeTextFont,
     text: [:0]u8,
 
     /// The band across the line's characters between its baseline and their x-height,
@@ -1434,10 +1423,10 @@ pub fn undo(self: *Document) !Changed {
     const step = self.stepAt(self.undoState().current - 1);
     // Back to where each page was: the step's map turned round
     const map: ?[]?usize = if (step.changed == .pages) invertPageMap(self.allocator, step.page_map, self.pageCount()) else null;
-    const rc = mc.tpz_doc_undo(self.root_ctx, self.doc, 0, self.errBuf(), self.last_error.len);
+    const rc = mc.tpz_doc_undo(self.root_ctx, self.doc, 0);
     if (rc != 0) {
         if (map) |m| self.allocator.free(m);
-        return error.UndoFailed;
+        return self.fail(error.UndoFailed);
     }
     self.undo_pos = self.undoState().current;
     try self.invalidate(step.changed, map, step.turned);
@@ -1449,10 +1438,10 @@ pub fn undo(self: *Document) !Changed {
 pub fn redo(self: *Document) !Changed {
     const step = self.stepAt(self.undoState().current);
     const map: ?[]?usize = if (step.page_map) |m| self.allocator.dupe(?usize, m) catch null else null;
-    const rc = mc.tpz_doc_undo(self.root_ctx, self.doc, 1, self.errBuf(), self.last_error.len);
+    const rc = mc.tpz_doc_undo(self.root_ctx, self.doc, 1);
     if (rc != 0) {
         if (map) |m| self.allocator.free(m);
-        return error.RedoFailed;
+        return self.fail(error.RedoFailed);
     }
     self.undo_pos = self.undoState().current;
     try self.invalidate(step.changed, map, step.turned);
@@ -1562,7 +1551,9 @@ fn refreshPages(self: *Document, map: ?[]?usize, turned: []const usize) Allocato
     self.invalidateAllPages();
     self.hidden_annot = null;
 
-    const tables = PageTables.load(self.allocator, self.root_ctx, self.doc, mc.tpz_doc_recount_pages(self.root_ctx, self.doc), null) catch |err| switch (err) {
+    const counted = mc.tpz_doc_recount_pages(self.root_ctx, self.doc);
+    const count: c_int = if (counted >= 0) counted else @intCast(self.pageCount());
+    const tables = PageTables.load(self.allocator, self.root_ctx, self.doc, count, false) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.PageSizeFailed => unreachable,
     };
@@ -1606,7 +1597,7 @@ pub fn setOutline(self: *Document, items: []const OutlineItem) !void {
         .obj_num = it.obj,
         .open = @intFromBool(it.open),
     };
-    if (mc.tpz_doc_set_outline(self.root_ctx, self.doc, raw.ptr, @intCast(raw.len), self.errBuf(), self.last_error.len) != 0) return error.OutlineFailed;
+    if (mc.tpz_doc_set_outline(self.root_ctx, self.doc, raw.ptr, @intCast(raw.len)) != 0) return self.fail(error.OutlineFailed);
     self.dropOutline();
     self.noteStep(.outline, null, &.{});
     self.notify(.outline);
@@ -1659,7 +1650,7 @@ fn rearrangePages(self: *Document, order: []const usize) !void {
     if (order.len == 0) return error.PagesFailed;
     const idx = try self.pageIndices(order);
     defer self.allocator.free(idx);
-    if (mc.tpz_doc_rearrange_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), self.errBuf(), self.last_error.len) != 0) return error.PagesFailed;
+    if (mc.tpz_doc_rearrange_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len)) != 0) return self.fail(error.PagesFailed);
     const map: ?[]?usize = self.allocator.alloc(?usize, self.pageCount()) catch null;
     if (map) |m| {
         @memset(m, null);
@@ -1704,7 +1695,7 @@ pub fn movePages(self: *Document, pages: []const usize, before: usize) !void {
 pub fn rotatePages(self: *Document, pages: []const usize, degrees: i32) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
-    if (mc.tpz_doc_rotate_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), degrees, self.errBuf(), self.last_error.len) != 0) return error.PagesFailed;
+    if (mc.tpz_doc_rotate_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), degrees) != 0) return self.fail(error.PagesFailed);
     try self.pagesChanged(self.identityPageMap(self.pageCount()), pages);
 }
 
@@ -1722,7 +1713,7 @@ pub const Crop = struct {
 pub fn cropPages(self: *Document, pages: []const usize, crop: Crop) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
-    if (mc.tpz_doc_crop_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), crop.margin, @intFromBool(crop.same_size), @intFromBool(crop.full), self.errBuf(), self.last_error.len) != 0) return error.PagesFailed;
+    if (mc.tpz_doc_crop_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), crop.margin, @intFromBool(crop.same_size), @intFromBool(crop.full)) != 0) return self.fail(error.PagesFailed);
     try self.pagesChanged(self.identityPageMap(self.pageCount()), pages);
 }
 
@@ -1730,7 +1721,7 @@ pub fn cropPages(self: *Document, pages: []const usize, crop: Crop) !void {
 /// undo step
 pub fn insertBlankPage(self: *Document, at: usize, size: geometry.PageSizePt) !void {
     if (at > self.pageCount()) return error.NoSuchPage;
-    if (mc.tpz_doc_insert_blank_page(self.root_ctx, self.doc, @intCast(at), size.width, size.height, self.errBuf(), self.last_error.len) != 0) return error.PagesFailed;
+    if (mc.tpz_doc_insert_blank_page(self.root_ctx, self.doc, @intCast(at), size.width, size.height) != 0) return self.fail(error.PagesFailed);
     try self.pagesChanged(self.shiftedPageMap(at, 1), &.{});
 }
 
@@ -1739,7 +1730,7 @@ pub fn insertBlankPage(self: *Document, at: usize, size: geometry.PageSizePt) !v
 pub fn insertFiles(self: *Document, at: usize, paths: []const [*:0]const u8) !usize {
     if (at > self.pageCount()) return error.NoSuchPage;
     if (paths.len == 0) return 0;
-    if (mc.tpz_doc_insert_files(self.root_ctx, self.doc, @intCast(at), @ptrCast(paths.ptr), @intCast(paths.len), self.errBuf(), self.last_error.len) != 0) return error.PagesFailed;
+    if (mc.tpz_doc_insert_files(self.root_ctx, self.doc, @intCast(at), @ptrCast(paths.ptr), @intCast(paths.len)) != 0) return self.fail(error.PagesFailed);
     const after: usize = @intCast(@max(0, mc.tpz_doc_recount_pages(self.root_ctx, self.doc)));
     const inserted = after -| self.pageCount();
     try self.pagesChanged(self.shiftedPageMap(at, inserted), &.{});
@@ -1750,7 +1741,7 @@ pub fn insertFiles(self: *Document, at: usize, paths: []const [*:0]const u8) !us
 pub fn extractPages(self: *Document, pages: []const usize, dest: [:0]const u8) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
-    if (mc.tpz_doc_extract_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), dest.ptr, self.errBuf(), self.last_error.len) != 0) return error.ExtractFailed;
+    if (mc.tpz_doc_extract_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), dest.ptr) != 0) return self.fail(error.ExtractFailed);
 }
 
 /// Sign the annotations made from now on, in any document, with `name`; empty for no one
@@ -1758,14 +1749,14 @@ pub fn setAnnotAuthor(name: [:0]const u8) void {
     mc.tpz_set_annot_author(name.ptr);
 }
 
-/// Annotations and AcroForm widgets on `page_index`, cached until the page is next
-/// modified. The slice (and each `contents`) is owned by the document and stays
-/// valid until then. GTK main thread only.
 /// The annotations of `page_index` if they are listed already: nothing is read
 pub fn cachedPageAnnots(self: *const Document, page_index: usize) ?[]const PageAnnot {
     return if (page_index < self.page_annots.len) self.page_annots[page_index] else null;
 }
 
+/// Annotations and AcroForm widgets on `page_index`, cached until the page is next
+/// modified. The slice (and each `contents`) is owned by the document and stays
+/// valid until then. GTK main thread only.
 pub fn getPageAnnots(self: *Document, page_index: usize) []const PageAnnot {
     if (page_index >= self.page_annots.len) return &.{};
     if (self.page_annots[page_index]) |cached| return cached;
@@ -1877,19 +1868,19 @@ const fallback_page_size: geometry.PageSizePt = .{ .width = 612, .height = 792 }
 
 /// Make the annotation `spec` describes on `page_index`; returns it
 fn addAnnot(self: *Document, page_index: usize, spec: mc.TpzAnnotSpec) !i32 {
-    const obj = mc.tpz_doc_add_annot(self.root_ctx, self.doc, @intCast(page_index), &spec, self.errBuf(), self.last_error.len);
+    const obj = mc.tpz_doc_add_annot(self.root_ctx, self.doc, @intCast(page_index), &spec);
     try self.annotEdited(page_index, @min(obj, 0));
     return obj;
 }
 
 /// Set the `fields` (mc.TPZ_EDIT_*) of annotation `obj_num` of `page_index` to `spec`'s
 fn editAnnot(self: *Document, page_index: usize, obj_num: i32, fields: c_int, spec: mc.TpzAnnotSpec) !void {
-    try self.annotEdited(page_index, mc.tpz_doc_edit_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, fields, &spec, self.errBuf(), self.last_error.len));
+    try self.annotEdited(page_index, mc.tpz_doc_edit_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, fields, &spec));
 }
 
 /// After an annotation edit of `page_index` that returned `rc`
 fn annotEdited(self: *Document, page_index: usize, rc: c_int) !void {
-    if (rc != 0) return error.AnnotFailed;
+    if (rc != 0) return self.fail(error.AnnotFailed);
     self.edited(page_index);
 }
 
@@ -2056,7 +2047,7 @@ pub fn addTextMarkup(self: *Document, page_index: usize, kind: Markup, rects: []
 /// joining the last undo step with `merge`. Returns the markup now there, a new one when
 /// the kind changes.
 pub fn remark(self: *Document, page_index: usize, obj_num: i32, kind: Markup, rgb: [3]f32, merge: bool) !i32 {
-    const obj = mc.tpz_doc_remark(self.root_ctx, self.doc, @intCast(page_index), obj_num, kind.annotType(), &rgb, kind.opacity(), @intFromBool(merge), self.errBuf(), self.last_error.len);
+    const obj = mc.tpz_doc_remark(self.root_ctx, self.doc, @intCast(page_index), obj_num, kind.annotType(), &rgb, kind.opacity(), @intFromBool(merge));
     try self.annotEdited(page_index, @min(obj, 0));
     return obj;
 }
@@ -2128,7 +2119,7 @@ pub fn redact(self: *Document, page_index: usize, rects: []const SelectionRect) 
 /// then rewrites the whole file, so the removed content is not left in it.
 pub fn applyRedactions(self: *Document) !usize {
     var pages: c_int = 0;
-    if (mc.tpz_doc_apply_redactions(self.root_ctx, self.doc, &pages, self.errBuf(), self.last_error.len) != 0) return error.RedactFailed;
+    if (mc.tpz_doc_apply_redactions(self.root_ctx, self.doc, &pages) != 0) return self.fail(error.RedactFailed);
     if (pages > 0) {
         self.invalidateAllPages();
         self.noteStep(.any, null, &.{});
@@ -2218,14 +2209,14 @@ pub fn transformAnnot(
     border_scale: f32,
     merge: bool,
 ) !void {
-    try self.annotEdited(page_index, mc.tpz_doc_transform_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, &m, border_scale, @intFromBool(merge), self.errBuf(), self.last_error.len));
+    try self.annotEdited(page_index, mc.tpz_doc_transform_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, &m, border_scale, @intFromBool(merge)));
 }
 
 /// Move annotation `obj_num` from `src_page` to `dst_page`, transformed there by `m`, as one
 /// undo step. Returns the annotation on its new page.
 pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page: usize, m: Matrix) !i32 {
-    const moved = mc.tpz_doc_move_annot(self.root_ctx, self.doc, @intCast(src_page), obj_num, @intCast(dst_page), &m, self.errBuf(), self.last_error.len);
-    if (moved < 0) return error.AnnotFailed;
+    const moved = mc.tpz_doc_move_annot(self.root_ctx, self.doc, @intCast(src_page), obj_num, @intCast(dst_page), &m);
+    if (moved < 0) return self.fail(error.AnnotFailed);
     self.invalidatePage(src_page);
     self.invalidatePage(dst_page);
     self.noteStep(.any, null, &.{});
@@ -2233,22 +2224,17 @@ pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page:
     return moved;
 }
 
-fn dupeBytes(allocator: Allocator, raw: *const mc.TpzBytes) Allocator.Error!?[]u8 {
-    return try allocator.dupe(u8, raw.data[0..raw.len]);
-}
-
 /// Annotation `obj_num` of `page_index` for the clipboard: a one-page PDF holding a copy
 /// of it, which `pasteAnnot` of this or another document takes. The caller owns it.
 pub fn copyAnnot(self: *Document, allocator: Allocator, page_index: usize, obj_num: i32) ![]u8 {
-    var one: GatherOne(mc.TpzBytes, []u8, dupeBytes) = .{ .allocator = allocator };
-    if (mc.tpz_doc_copy_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, @TypeOf(one).emit, &one) != 0) return error.CopyFailed;
-    return one.item orelse error.CopyFailed;
+    const buf = mc.tpz_doc_copy_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num) orelse return error.CopyFailed;
+    return mupdf.takeBuffer(self.root_ctx, allocator, buf);
 }
 
 /// Paste an annotation `copyAnnot` gave on `page_index`, its top-left corner at `at`, or
 /// where it was; either way kept on the page. Returns the new annotation.
 pub fn pasteAnnot(self: *Document, page_index: usize, clip: []const u8, at: ?geometry.PointPt) !i32 {
-    const obj = mc.tpz_doc_paste_annot(self.root_ctx, self.doc, @intCast(page_index), clip.ptr, clip.len, if (at) |*p| @ptrCast(p) else null, self.errBuf(), self.last_error.len);
+    const obj = mc.tpz_doc_paste_annot(self.root_ctx, self.doc, @intCast(page_index), clip.ptr, clip.len, if (at) |*p| @ptrCast(p) else null);
     try self.annotEdited(page_index, @min(obj, 0));
     return obj;
 }
@@ -2309,7 +2295,7 @@ pub fn deleteAnnot(
             try gone.append(self.allocator, a.obj_num);
         }
     };
-    try self.annotEdited(page_index, mc.tpz_doc_delete_annots(self.root_ctx, self.doc, @intCast(page_index), gone.items.ptr, @intCast(gone.items.len), @intFromBool(merge), self.errBuf(), self.last_error.len));
+    try self.annotEdited(page_index, mc.tpz_doc_delete_annots(self.root_ctx, self.doc, @intCast(page_index), gone.items.ptr, @intCast(gone.items.len), @intFromBool(merge)));
 }
 
 /// Check or uncheck checkbox or radio button `obj_num` of `page_index`
@@ -2339,15 +2325,7 @@ pub fn save(
     if (self.hasUnsavedChanges() and !self.mod_date_set) {
         self.setDate("info:ModDate", Io.Clock.real.now(self.io).toSeconds()) catch {};
     }
-    const rc = mc.tpz_doc_save(
-        self.root_ctx,
-        self.doc,
-        dest_path_z.ptr,
-        if (incremental) 1 else 0,
-        self.errBuf(),
-        self.last_error.len,
-    );
-    if (rc != 0) return error.SaveFailed;
+    if (mc.tpz_doc_save(self.root_ctx, self.doc, dest_path_z.ptr, @intFromBool(incremental)) != 0) return self.fail(error.SaveFailed);
     self.mod_date_set = false;
 }
 
@@ -2479,7 +2457,7 @@ pub fn rewrite(
         .redraw_widgets = @intFromBool(opts.redraw_fields),
     };
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
-    if (mc.tpz_rewrite_file(self.root_ctx, src_path_z.ptr, pw, dest_path_z.ptr, &rw, &w, self.errBuf(), self.last_error.len) != 0) return error.RewriteFailed;
+    if (mc.tpz_rewrite_file(self.root_ctx, src_path_z.ptr, pw, dest_path_z.ptr, &rw, &w) != 0) return self.fail(error.RewriteFailed);
 }
 
 /// Pages being written, one at a time, to another format
@@ -2488,17 +2466,17 @@ pub const Export = *mc.TpzExport;
 /// Start writing to `path_z` as `format` ("png", "text", "docx", "odt", "pdf") with
 /// MuPDF's writer `options`; for images, a %d in the path takes each page's number
 pub fn exportBegin(self: *Document, path_z: [:0]const u8, format: [*:0]const u8, options: [*:0]const u8) !Export {
-    return mc.tpz_export_begin(self.root_ctx, path_z.ptr, format, options, self.errBuf(), self.last_error.len) orelse error.ExportFailed;
+    return mc.tpz_export_begin(self.root_ctx, path_z.ptr, format, options) orelse self.fail(error.ExportFailed);
 }
 
 /// Write page `page_index` as it is shown, annotations and all
 pub fn exportPage(self: *Document, ex: Export, page_index: usize) !void {
-    if (mc.tpz_export_page(self.root_ctx, self.doc, ex, @intCast(page_index), self.errBuf(), self.last_error.len) != 0) return error.ExportFailed;
+    if (mc.tpz_export_page(self.root_ctx, self.doc, ex, @intCast(page_index)) != 0) return self.fail(error.ExportFailed);
 }
 
 /// Finish writing; `ex` is gone either way
 pub fn exportEnd(self: *Document, ex: Export) !void {
-    if (mc.tpz_export_end(self.root_ctx, ex, self.errBuf(), self.last_error.len) != 0) return error.ExportFailed;
+    if (mc.tpz_export_end(self.root_ctx, ex) != 0) return self.fail(error.ExportFailed);
 }
 
 /// Stop writing, leaving what was written
@@ -2510,10 +2488,10 @@ pub fn exportAbandon(self: *Document, ex: Export) void {
 /// `rewrite` writes a whole one
 pub fn needsRepair(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
-    return switch (mc.tpz_file_needs_repair(self.root_ctx, path_z.ptr, pw, self.errBuf(), self.last_error.len)) {
+    return switch (mc.tpz_file_needs_repair(self.root_ctx, path_z.ptr, pw)) {
         0 => false,
         1 => true,
-        else => error.OpenFailed,
+        else => self.fail(error.OpenFailed),
     };
 }
 
@@ -2522,10 +2500,10 @@ pub fn needsRepair(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const
 /// `rewrite` change or remove its password.
 pub fn isUnrestricted(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
-    return switch (mc.tpz_file_unrestricted(self.root_ctx, path_z.ptr, pw, self.errBuf(), self.last_error.len)) {
+    return switch (mc.tpz_file_unrestricted(self.root_ctx, path_z.ptr, pw)) {
         0 => false,
         1 => true,
-        else => error.OpenFailed,
+        else => self.fail(error.OpenFailed),
     };
 }
 
@@ -2562,7 +2540,7 @@ fn acquireDisplayList(
     const epoch = self.dl_epoch;
     self.dl_mutex.unlock(self.io);
 
-    const created = mc.tpz_doc_new_display_list(worker_ctx, self.doc, @intCast(page_index), null, 0);
+    const created = mc.tpz_doc_new_display_list(worker_ctx, self.doc, @intCast(page_index));
 
     // Cached unless the page was invalidated meanwhile
     self.dl_mutex.lockUncancelable(self.io);
@@ -2613,7 +2591,7 @@ fn cacheDisplayList(self: *Document, worker_ctx: *mc.TpzContext, page_index: usi
 /// Render a page to opaque BGRA bytes (Cairo RGB24 layout) for printing, without
 /// touching the shared display-list cache.
 pub fn renderPageForPrint(self: *Document, page_index: usize, scale: f32, rotation_deg: i32) ?RenderedPixmap {
-    const dl = mc.tpz_doc_new_display_list(self.root_ctx, self.doc, @intCast(page_index), null, 0) orelse return null;
+    const dl = mc.tpz_doc_new_display_list(self.root_ctx, self.doc, @intCast(page_index)) orelse return null;
     defer mupdf.dropDisplayList(self.root_ctx, dl);
     const at = placePage(self.root_ctx, dl, scale, rotation_deg, null) orelse return null;
     return .draw(self.root_ctx, dl, at.ctm, at.bbox, mc.TPZ_RENDER_BGR, false);

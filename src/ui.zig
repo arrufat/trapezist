@@ -105,10 +105,8 @@ pub fn setCursor(widget: *c.GtkWidget, name: ?[*:0]const u8) void {
             rotate_cursor = c.gdk_cursor_new_from_callback(&rotateCursorTexture, null, null, fallback);
         }
         c.gtk_widget_set_cursor(widget, rotate_cursor);
-    } else if (n[0] != 0) {
-        c.gtk_widget_set_cursor_from_name(widget, n);
     } else {
-        c.gtk_widget_set_cursor(widget, null);
+        c.gtk_widget_set_cursor_from_name(widget, n);
     }
 }
 
@@ -189,6 +187,15 @@ pub fn pointAt(popover: *c.GtkPopover, x: f32, y: f32, w: f32, h: f32) void {
 /// Unparent `widget` from an idle, as it can't be from within its own signal handler
 pub fn unparentLater(widget: anytype) void {
     _ = c.g_idle_add(&unparentIdle, c.g_object_ref(widget));
+}
+
+/// Drop a reference to `object` from an idle, as from within its own signal handler
+pub fn unrefLater(object: anytype) void {
+    _ = c.g_idle_add_once(&unrefIdle, object);
+}
+
+fn unrefIdle(data: ?*anyopaque) callconv(.c) void {
+    c.g_object_unref(data);
 }
 
 fn unparentIdle(data: ?*anyopaque) callconv(.c) c.gboolean {

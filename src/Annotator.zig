@@ -46,10 +46,6 @@ const MAX_FONT_PT = 300.0;
 /// How long after one edit a like one still joins its undo step
 const EDIT_MERGE_US = 2_000_000;
 
-/// The standard fonts MuPDF draws text annotations with, in the toolbar's family order
-/// (Sans, Serif, Mono). It draws any other font name in Helvetica.
-const FONT_NAMES = [_][]const u8{ "Helv", "TiRo", "Cour" };
-
 /// Strokes this close (pt) to a drawing in progress join it
 const INK_GROUP_PROXIMITY_PT: f32 = 80.0;
 
@@ -186,7 +182,7 @@ area: ?AreaDraft = null,
 polygon: ?PolygonDraft = null,
 /// The comments of an annotation, being read and written
 comments: Comments = .{},
-freetext_font_name: [16]u8 = fontNameBuf(0),
+freetext_font_name: [16]u8 = fontNameBuf(.sans),
 freetext_font_size: f32 = 12.0,
 ink_stroke_width: f32 = 2.0,
 /// Form field being filled in on the page
@@ -238,14 +234,12 @@ pub fn reset(self: *Annotator, update_ui: bool) void {
     self.image_change = null;
 }
 
-fn fontFamilyIndex(font_name: *const [16]u8) usize {
-    const name = std.mem.sliceTo(font_name, 0);
-    for (FONT_NAMES, 0..) |n, i| if (std.mem.eql(u8, n, name)) return i;
-    return 0;
+fn fontFamily(font_name: *const [16]u8) Document.FreeTextFont {
+    return .of(std.mem.sliceTo(font_name, 0));
 }
 
-fn fontNameBuf(family: usize) [16]u8 {
-    const name = FONT_NAMES[if (family < FONT_NAMES.len) family else 0];
+fn fontNameBuf(family: Document.FreeTextFont) [16]u8 {
+    const name = family.pdfName();
     var buf: [16]u8 = @splat(0);
     @memcpy(buf[0..name.len], name);
     return buf;
@@ -281,8 +275,9 @@ pub fn finishPending(self: *Annotator) void {
 pub fn updateUndoRedoState(self: *Annotator) void {
     const w = self.window();
     const has_ink_strokes = self.ink.hasStrokes();
-    const can_undo = has_ink_strokes or (if (w.doc) |d| d.canUndo() else false);
-    const can_redo = !has_ink_strokes and (if (w.doc) |d| d.canRedo() else false);
+    const st: Document.UndoState = if (w.doc) |d| d.undoState() else .{ .current = 0, .steps = 0 };
+    const can_undo = has_ink_strokes or st.current > 0;
+    const can_redo = !has_ink_strokes and st.current < st.steps;
     w.annot_bar.setUndoRedo(can_undo, can_redo);
     const actions = ui.cast(*c.GActionMap, w.window);
     ui.setActionEnabled(actions, "undo", can_undo);
@@ -322,7 +317,7 @@ pub fn syncBar(self: *Annotator) void {
     if (self.inline_text.isActive()) {
         const t = self.inline_text.target;
         bar.showOptions(.freetext);
-        bar.setFont(fontFamilyIndex(&t.font_name), t.font_size);
+        bar.setFont(fontFamily(&t.font_name), t.font_size);
         bar.setColor(t.color);
         return;
     }
@@ -335,7 +330,7 @@ pub fn syncBar(self: *Annotator) void {
             if (a.annot_type == .stamp) bar.showChangeImage();
             bar.setColor(a.color);
             if (markup) |m| bar.setMarkup(@backingInt(m));
-            if (kind == .freetext) bar.setFont(fontFamilyIndex(&a.font_name), a.font_size);
+            if (kind == .freetext) bar.setFont(fontFamily(&a.font_name), a.font_size);
             if ((kind == .ink or kind == .shape) and a.border_width > 0.0) bar.setStrokeWidth(a.border_width);
             return;
         }
@@ -345,7 +340,7 @@ pub fn syncBar(self: *Annotator) void {
     bar.showOptions(self.tool);
     bar.setColor(self.colors.get(colorTool(self.tool)));
     bar.setMarkup(@backingInt(self.markup_kind));
-    bar.setFont(fontFamilyIndex(&self.freetext_font_name), self.freetext_font_size);
+    bar.setFont(fontFamily(&self.freetext_font_name), self.freetext_font_size);
     bar.setShape(@backingInt(self.shape_kind));
     bar.setStrokeWidth(if (self.tool == .shape) self.shape_width else self.ink_stroke_width);
 }
@@ -401,7 +396,7 @@ pub fn setColor(self: *Annotator, rgb: [3]f32) void {
     self.restyle(sel, rgb, null);
 }
 
-pub fn setFont(self: *Annotator, family: usize, size_pt: f32) void {
+pub fn setFont(self: *Annotator, family: Document.FreeTextFont, size_pt: f32) void {
     defer self.refocusAfterToolbar();
     const name = fontNameBuf(family);
     if (self.inline_text.isActive()) {
@@ -1865,7 +1860,7 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
         .x_pt = line.origin.x,
         // The editor's first baseline lands on the line's
         .y_pt = line.origin.y - size * InlineText.BASELINE_EM,
-        .font_name = fontNameBuf(@backingInt(line.family)),
+        .font_name = fontNameBuf(line.family),
         .font_size = size,
         .color = line.color,
         .replaces = .{ .bbox = line.rect, .band = line.band() },

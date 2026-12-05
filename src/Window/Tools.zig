@@ -220,10 +220,7 @@ fn isOpenFile(self: *Tools, dest: []const u8) bool {
 
 /// The file's name without its extension
 fn stem(self: *Tools) []const u8 {
-    const path = self.window().session.path orelse return "document";
-    const base = std.Io.Dir.path.basename(path);
-    const dot = std.mem.lastIndexOfScalar(u8, base, '.') orelse return base;
-    return if (dot > 0) base[0..dot] else base;
+    return std.Io.Dir.path.stem(self.window().session.path orelse return "document");
 }
 
 /// The pages chosen to export, owned; null if there are none now, as the document changed
