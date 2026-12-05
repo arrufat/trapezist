@@ -6,6 +6,14 @@ on:
     tags: ["*"]
   workflow_dispatch:
 
+# A new push to a branch cancels its run still in progress; each tag runs to the end
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: windows-latest
@@ -114,3 +122,41 @@ jobs:
           # One file, as it is, named for itself
           path: trapezist-setup-x86_64.exe
           archive: false
+
+  # On a tag, a GitHub Release with the installer and the zip. The names stay the same
+  # from one release to the next, so releases/latest/download/<name> always works
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd artifacts
+          # The zip holds the folder, so it unpacks into one
+          zip -qr trapezist-windows-x86_64.zip trapezist-windows-x86_64
+          # The installer, uploaded unzipped, sits where download-artifact put it
+          setup=$(find . -type f -name trapezist-setup-x86_64.exe -print -quit)
+          [[ -n "$setup" ]] || { echo "no installer among the artifacts"; exit 1; }
+          files=("$setup" trapezist-windows-x86_64.zip)
+          ls -l "${files[@]}"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            # A version with a pre-release part, such as 0.2.0-rc.1, makes a pre-release
+            prerelease=()
+            [[ "$TAG" == *-* ]] && prerelease=(--prerelease)
+            gh release create "$TAG" "${files[@]}" --verify-tag --generate-notes \
+              --title "Trapezist $TAG" "${prerelease[@]}"
+          fi
