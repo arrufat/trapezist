@@ -42,7 +42,7 @@ pub fn show(
     const d = tools.Dialog.create("Crop Margins", "_Crop", false);
 
     const g = d.group("", null);
-    const to_content = rows.switchRow(g, "Crop to Content", "Off restores the full pages", !last.crop.full);
+    const to_content = rows.switchRow(g, "Crop to Content", "Turn off to remove any crop", !last.crop.full);
     const margin = rows.spinRow(g, "Margin", "Millimeters around the content", 0, 50, @round(last.crop.margin / MM));
 
     const pg = d.group("", null);
