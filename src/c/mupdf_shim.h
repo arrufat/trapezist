@@ -57,19 +57,6 @@ TpzDoc *tpz_doc_open(
     TpzDocInfo *out_info
 );
 void tpz_doc_close(TpzContext *ctx, TpzDoc *doc);
-/* MuPDF metadata `key` ("format", "encryption", "info:Author"…) into `buf`; 1 if found */
-int tpz_doc_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, char *buf, size_t size);
-/* Set MuPDF metadata `key` ("info:Author"…) to `value`; 0 on success */
-int tpz_doc_set_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, const char *value);
-/* Emits every page's label (e.g. "iv"), as a const char, if the PDF has page labels;
- * 0 on success */
-int tpz_doc_page_labels(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user);
-
-typedef struct TpzSize {
-    float width, height;
-} TpzSize;
-/* The bounds of the first `count` pages, as MuPDF reads them */
-int tpz_doc_load_page_sizes(TpzContext *ctx, TpzDoc *doc, TpzSize *out, int count);
 
 /* tpz_render flags */
 enum {
@@ -87,32 +74,6 @@ typedef struct TpzTint {
  * inverted and is tinted by it. Thread-safe with a context of the thread's own. */
 int tpz_render(TpzContext *ctx, fz_display_list *dl, const fz_matrix *ctm, fz_irect area, int flags, const TpzTint *dark, unsigned char *samples);
 
-/* An entry of a PDF's layer list, as its optional content configuration shows it */
-typedef struct TpzLayer {
-    const char *text;
-    int depth;      /* 0 = top level */
-    int kind;       /* PDF_LAYER_UI_* */
-    int shown;      /* Its layer is drawn */
-    int locked;     /* It can't be turned on or off */
-} TpzLayer;
-
-/* Emits each TpzLayer of a PDF, none for other documents; 0 on success */
-int tpz_doc_layers(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user);
-/* Show layer entry `index` or hide it, as a click on it does (picking a radio hides the
- * others in its group). Only how the pages are drawn changes, not the PDF. */
-int tpz_doc_toggle_layer(TpzContext *ctx, TpzDoc *doc, int index);
-
-
-/* A link on a page: to a URI, or within the document */
-typedef struct TpzLink {
-    fz_rect rect;
-    int target_page;    /* 0-based page index if internal, -1 otherwise */
-    float target_y_pt;
-    const char *uri;    /* Non-NULL for external links */
-} TpzLink;
-
-/* Emits each TpzLink of page `page_num`; 0 on success */
-int tpz_doc_load_page_links(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit, void *user);
 
 
 /* A match: a rectangle per line it spans, and its first and last characters
@@ -137,29 +98,6 @@ char *tpz_stext_copy_area(TpzContext *ctx, fz_stext_page *st, fz_rect area);
 /* `image` as a PNG at its full resolution; NULL on error */
 fz_buffer *tpz_image_png(TpzContext *ctx, fz_image *image);
 
-/* ---- PDF Annotations, AcroForm Widgets & Saving ---- */
-
-
-
-
-/* What a font object says of itself */
-typedef struct TpzFontFacts {
-    const char *name;          /* Its BaseFont, else its Name, with any subset prefix */
-    const char *subtype;       /* "Type1", "TrueType", "Type0", "Type3"… */
-    const char *cid_subtype;   /* A Type0 font's descendant's: "CIDFontType0" or "CIDFontType2" */
-    int font_file;             /* The FontFile its descriptor embeds: 1, 2 or 3; 0 for none */
-    int open_type;             /* Its FontFile3 is OpenType */
-    const char *encoding;      /* Its encoding's name, or its CMap's; "" if custom, NULL if built in */
-    int cmap;                  /* `encoding` names an embedded CMap */
-} TpzFontFacts;
-
-/* Emits the TpzFontFacts of each font of every page, their form XObjects and annotation
- * appearances, in the order first met, each font object once; 0 on success */
-int tpz_doc_list_fonts(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user);
-
-/* Whether the PDF holds JavaScript: document scripts, an open action, or field and
- * annotation actions */
-int tpz_doc_has_javascript(TpzContext *ctx, TpzDoc *doc);
 
 /* ---- The document, for the MuPDF calls below, made with it locked ---- */
 
@@ -261,6 +199,17 @@ float tpz_free_text_width(TpzContext *ctx, const char *font_name, const char *te
     GET(fz_pixmap *, fz_new_pixmap_from_page, (fz_context *fz, fz_page *page, fz_matrix ctm, fz_colorspace *cs, int alpha), (fz, page, ctm, cs, alpha)) \
     GET(fz_document_writer *, fz_new_document_writer, (fz_context *fz, const char *path, const char *format, const char *options), (fz, path, format, options)) \
     GET(fz_device *, fz_begin_page, (fz_context *fz, fz_document_writer *wri, fz_rect mediabox), (fz, wri, mediabox)) \
+    DO(pdf_layer_config_ui_info, (fz_context *fz, pdf_document *doc, int ui, pdf_layer_config_ui *info), (fz, doc, ui, info)) \
+    DO(pdf_toggle_layer_config_ui, (fz_context *fz, pdf_document *doc, int ui), (fz, doc, ui)) \
+    DO(pdf_page_label, (fz_context *fz, pdf_document *doc, int page, char *buf, size_t size), (fz, doc, page, buf, size)) \
+    DO(fz_set_metadata, (fz_context *fz, fz_document *doc, const char *key, const char *value), (fz, doc, key, value)) \
+    GET(int, fz_lookup_metadata, (fz_context *fz, fz_document *doc, const char *key, char *buf, size_t size), (fz, doc, key, buf, size)) \
+    GET(int, pdf_count_layer_config_ui, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    GET(fz_link *, fz_load_links, (fz_context *fz, fz_page *page), (fz, page)) \
+    GET(pdf_mark_bits *, pdf_new_mark_bits, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    GET(int, pdf_is_name, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
+    GET(int, pdf_is_stream, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
+    GET(pdf_obj *, pdf_dict_gets, (fz_context *fz, pdf_obj *obj, const char *key), (fz, obj, key)) \
     GET(pdf_obj *, pdf_resolve_indirect, (fz_context *fz, pdf_obj *ref), (fz, ref)) \
     GET(int, pdf_array_len, (fz_context *fz, pdf_obj *array), (fz, array)) \
     GET(pdf_obj *, pdf_array_get, (fz_context *fz, pdf_obj *array, int i), (fz, array, i)) \

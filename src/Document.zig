@@ -130,7 +130,7 @@ pub const Matrix = mupdf.Matrix;
 
 // The shim's geometry is MuPDF's, which these share
 comptime {
-    for ([_][2]type{ .{ SelectionRect, mc.fz_rect }, .{ geometry.PointPt, mc.fz_point }, .{ geometry.PageSizePt, mc.TpzSize } }) |pair| {
+    for ([_][2]type{ .{ SelectionRect, mc.fz_rect }, .{ geometry.PointPt, mc.fz_point } }) |pair| {
         const Z, const C = pair;
         if (@sizeOf(Z) != @sizeOf(C)) @compileError(@typeName(Z) ++ " layout mismatch");
         for (@typeInfo(C).@"struct".field_names) |name| {
@@ -162,14 +162,14 @@ pub const FontInfo = struct {
     /// One of the 14 fonts every reader has, not embedded
     standard: c_int = 0,
 
-    fn fromFacts(ctx: *mc.TpzContext, ff: *const mc.TpzFontFacts) FontInfo {
-        const subtype = spanOrEmpty(ff.subtype);
+    pub fn fromFacts(fz: *mc.fz_context, ff: Read.FontFacts) FontInfo {
+        const subtype = ff.subtype;
         const file3 = ff.font_file == 3;
-        const otf = ff.open_type != 0;
+        const otf = ff.open_type;
         var fi: FontInfo = .{};
         fi.embedded = @intFromBool(std.mem.eql(u8, subtype, "Type3") or ff.font_file != 0);
         const kind = if (std.mem.eql(u8, subtype, "Type0"))
-            if (otf) "OpenType (CID)" else if (std.mem.eql(u8, spanOrEmpty(ff.cid_subtype), "CIDFontType2")) "TrueType (CID)" else if (file3) "Type 1C (CID)" else "Type 1 (CID)"
+            if (otf) "OpenType (CID)" else if (std.mem.eql(u8, ff.cid_subtype, "CIDFontType2")) "TrueType (CID)" else if (file3) "Type 1C (CID)" else "Type 1 (CID)"
         else if (std.mem.eql(u8, subtype, "Type3"))
             "Type 3"
         else if (std.mem.eql(u8, subtype, "TrueType"))
@@ -177,7 +177,7 @@ pub const FontInfo = struct {
         else if (otf) "OpenType" else if (file3) "Type 1C" else "Type 1";
         copyZ(&fi.type, kind);
 
-        var name = spanOrEmpty(ff.name);
+        var name: []const u8 = ff.name;
         const prefixed = name.len > 6 and name[6] == '+' and for (name[0..6]) |ch| {
             if (ch < 'A' or ch > 'Z') break false;
         } else true;
@@ -186,16 +186,12 @@ pub const FontInfo = struct {
             name = name[7..];
         }
         copyZ(&fi.name, if (name.len > 0) name else "Unnamed");
-        fi.standard = @intFromBool(fi.embedded == 0 and mupdf.isBase14Font(ctx, ff.name + @as(usize, if (prefixed) 7 else 0)));
+        fi.standard = @intFromBool(fi.embedded == 0 and mupdf.isBase14Font(fz, ff.name[if (prefixed) 7 else 0..].ptr));
 
-        const encoding: []const u8 = if (ff.encoding == null)
-            "Built-in"
-        else if (ff.encoding[0] == 0)
-            "Custom"
-        else if (ff.cmap != 0)
-            std.mem.span(ff.encoding)
+        const encoding: []const u8 = if (ff.encoding) |e|
+            if (e.len == 0) "Custom" else if (ff.cmap) e else trimEncoding(e)
         else
-            trimEncoding(std.mem.span(ff.encoding));
+            "Built-in";
         copyZ(&fi.encoding, encoding);
         return fi;
     }
@@ -205,10 +201,6 @@ pub const FontInfo = struct {
         return if (name.len > 8 and std.mem.endsWith(u8, name, "Encoding")) name[0 .. name.len - 8] else name;
     }
 };
-
-fn spanOrEmpty(s: [*c]const u8) []const u8 {
-    return if (s == null) "" else std.mem.span(s);
-}
 
 /// Copy `s` into `buf`, as much as fits before a NUL
 fn copyZ(buf: []u8, s: []const u8) void {
@@ -232,11 +224,6 @@ fn Gather(comptime C: type, comptime T: type, comptime convert: fn (Allocator, *
             return 0;
         }
     };
-}
-
-fn dupeString(allocator: Allocator, s: [*c]const u8) Allocator.Error!?[:0]u8 {
-    if (s == null) return null;
-    return try allocator.dupeSentinel(u8, std.mem.span(s), 0);
 }
 
 /// The name of a standard paper size `w` × `h` points, either way round
@@ -547,13 +534,13 @@ const PageTables = struct {
 
     /// Tables for `count_i` pages, sized from the document. Unless `strict`, sizes that
     /// can't be read are `fallback_page_size` rather than an error.
-    fn load(allocator: Allocator, root_ctx: *mc.TpzContext, c_doc: *mc.TpzDoc, count_i: c_int, strict: bool) error{ OutOfMemory, PageSizeFailed }!PageTables {
+    fn load(allocator: Allocator, r: Read, count_i: c_int, strict: bool) error{ OutOfMemory, PageSizeFailed }!PageTables {
         const count: usize = if (count_i > 0) @intCast(count_i) else 0;
         const sizes = try allocator.alloc(geometry.PageSizePt, count);
         errdefer allocator.free(sizes);
         @memset(sizes, fallback_page_size);
         if (count > 0) {
-            if (mc.tpz_doc_load_page_sizes(root_ctx, c_doc, @ptrCast(sizes.ptr), count_i) != 0) {
+            if (std.meta.isError(r.pageSizes(sizes))) {
                 if (strict) return error.PageSizeFailed;
                 @memset(sizes, fallback_page_size);
             }
@@ -606,7 +593,7 @@ pub fn openWithLayout(
     };
     errdefer mc.tpz_doc_close(root_ctx, c_doc);
 
-    const tables = PageTables.load(allocator, root_ctx, c_doc, info.page_count, true) catch |err| {
+    const tables = PageTables.load(allocator, readerOf(root_ctx, c_doc), info.page_count, true) catch |err| {
         if (err == error.PageSizeFailed and err_buf.len > 0) copyZ(err_buf, mupdf.caughtMessage(root_ctx));
         return err;
     };
@@ -702,10 +689,14 @@ fn EditResult(comptime f: anytype) type {
 
 /// Reads of the document with `ctx`; the caller holds the document's lock
 fn reader(self: *Document, ctx: *mc.TpzContext) Read {
+    return readerOf(ctx, self.doc);
+}
+
+fn readerOf(ctx: *mc.TpzContext, c_doc: *mc.TpzDoc) Read {
     return .{
         .fz = mupdf.context(ctx),
-        .doc = mc.tpz_doc_fz(self.doc),
-        .pdf = mc.tpz_doc_pdf(ctx, self.doc),
+        .doc = mc.tpz_doc_fz(c_doc),
+        .pdf = mc.tpz_doc_pdf(ctx, c_doc),
     };
 }
 
@@ -794,7 +785,11 @@ pub fn title(self: *Document, buf: []u8) ?[]const u8 {
 
 /// Set metadata `key` ("info:Author"…) to `value`, a change to save like any other
 pub fn setMetadata(self: *Document, key: [*:0]const u8, value: [:0]const u8) !void {
-    if (mc.tpz_doc_set_metadata(self.root_ctx, self.doc, key, value.ptr) != 0) return error.MetadataFailed;
+    {
+        mc.tpz_doc_lock(self.doc);
+        defer mc.tpz_doc_unlock(self.doc);
+        mupdf.call(mupdf.context(self.root_ctx), .fz_set_metadata, .{ mc.tpz_doc_fz(self.doc), key, value.ptr }) catch return error.MetadataFailed;
+    }
     if (std.mem.eql(u8, std.mem.span(key), "info:ModDate")) self.mod_date_set = true;
     self.notify(.metadata);
 }
@@ -822,8 +817,7 @@ pub fn metadata(self: *Document, key: [*:0]const u8, buf: []u8) ?[]const u8 {
         @memcpy(buf[0..n], self.epub_title.?[0..n]);
         break :text buf[0..n];
     } else text: {
-        if (mc.tpz_doc_metadata(self.root_ctx, self.doc, key, buf.ptr, buf.len) == 0) return null;
-        break :text std.mem.sliceTo(buf, 0);
+        break :text (self.read(self.root_ctx, Read.metadata, .{ key, buf }) catch null) orelse return null;
     };
     const t = std.mem.trim(u8, text, " \t\r\n");
     return if (t.len > 0) t else null;
@@ -832,35 +826,15 @@ pub fn metadata(self: *Document, key: [*:0]const u8, buf: []u8) ?[]const u8 {
 fn loadPageLabels(self: *Document) void {
     if (self.page_labels_loaded) return;
     self.page_labels_loaded = true;
-    var list: std.ArrayList(?[:0]u8) = .empty;
-    var gather: Gather(u8, ?[:0]u8, pageLabelItem) = .{ .allocator = self.allocator, .list = &list };
-    const rc = mc.tpz_doc_page_labels(self.root_ctx, self.doc, @TypeOf(gather).emit, &gather);
-    const labels = list.toOwnedSlice(self.allocator) catch {
-        for (list.items) |l| if (l) |s| self.allocator.free(s);
-        list.deinit(self.allocator);
-        return;
-    };
-    if (rc == 0 and labels.len == self.pageCount()) {
-        // Only labels that differ from the page number are kept
-        var any = false;
-        for (labels, 1..) |*l, num| {
-            var num_buf: [24]u8 = undefined;
-            if (std.mem.eql(u8, l.*.?, std.fmt.bufPrint(&num_buf, "{d}", .{num}) catch "")) {
-                self.allocator.free(l.*.?);
-                l.* = null;
-            } else any = true;
-        }
-        if (any) {
-            self.page_labels = labels;
-            return;
-        }
-    }
-    for (labels) |l| if (l) |s| self.allocator.free(s);
-    self.allocator.free(labels);
+    const labels = (self.read(self.root_ctx, Read.pageLabels, .{self.allocator}) catch null) orelse return;
+    if (labels.len == self.pageCount()) {
+        self.page_labels = labels;
+    } else freePageLabels(self.allocator, labels);
 }
 
-fn pageLabelItem(allocator: Allocator, label: *const u8) Allocator.Error!??[:0]u8 {
-    return try allocator.dupeSentinel(u8, std.mem.span(@as([*:0]const u8, @ptrCast(label))), 0);
+pub fn freePageLabels(allocator: Allocator, labels: []const ?[:0]u8) void {
+    for (labels) |l| if (l) |s| allocator.free(s);
+    allocator.free(labels);
 }
 
 /// Page `index`'s label, such as "iv" or "A-3", or null when the PDF has no labels or
@@ -982,36 +956,12 @@ pub const Layer = struct {
     pub const Kind = enum { label, checkbox, radio };
 };
 
-fn layer(allocator: Allocator, raw: *const mc.TpzLayer) Allocator.Error!?Layer {
-    return .{
-        .text = try allocator.dupeSentinel(u8, std.mem.span(raw.text), 0),
-        .depth = @intCast(@max(0, raw.depth)),
-        .kind = switch (raw.kind) {
-            mc.PDF_LAYER_UI_CHECKBOX => .checkbox,
-            mc.PDF_LAYER_UI_RADIOBOX => .radio,
-            else => .label,
-        },
-        .shown = raw.shown != 0,
-        .locked = raw.locked != 0,
-    };
-}
-
 /// The PDF's layer list, none for other documents; free it with `freeLayers`
 pub fn layers(self: *Document, allocator: Allocator) ![]Layer {
-    var items: std.ArrayList(Layer) = .empty;
-    var gather: Gather(mc.TpzLayer, Layer, layer) = .{ .allocator = allocator, .list = &items };
-    const rc = mc.tpz_doc_layers(self.root_ctx, self.doc, @TypeOf(gather).emit, &gather);
-    const owned = items.toOwnedSlice(allocator) catch |err| {
-        for (items.items) |it| allocator.free(it.text);
-        items.deinit(allocator);
-        return err;
+    return self.read(self.root_ctx, Read.layers, .{allocator}) catch |e| switch (e) {
+        error.OutOfMemory => e,
+        error.MuPdf => error.LayersFailed,
     };
-    if (rc != 0) {
-        freeLayers(allocator, owned);
-        allocator.free(owned);
-        return error.LayersFailed;
-    }
-    return owned;
 }
 
 pub fn freeLayers(allocator: Allocator, items: []const Layer) void {
@@ -1022,22 +972,17 @@ pub fn freeLayers(allocator: Allocator, items: []const Layer) void {
 /// Show layer entry `index` or hide it, as a click on its check box does; only the
 /// drawing of the pages changes, which are to be rendered again
 pub fn toggleLayer(self: *Document, index: usize) !void {
-    if (mc.tpz_doc_toggle_layer(self.root_ctx, self.doc, @intCast(index)) != 0) return error.LayerFailed;
+    {
+        mc.tpz_doc_lock(self.doc);
+        defer mc.tpz_doc_unlock(self.doc);
+        const pdf = self.needPdf() catch return error.LayerFailed;
+        mupdf.call(mupdf.context(self.root_ctx), .pdf_toggle_layer_config_ui, .{ pdf, @as(c_int, @intCast(index)) }) catch return error.LayerFailed;
+    }
     self.invalidateAllPages();
     self.notify(.all_pages);
 }
 
-fn pageLink(allocator: Allocator, raw: *const mc.TpzLink) Allocator.Error!?PageLink {
-    return .{
-        .rect = as(SelectionRect, raw.rect),
-        .target = if (try dupeString(allocator, raw.uri)) |uri|
-            .{ .external = uri }
-        else
-            .{ .internal = .{ .page = @intCast(raw.target_page), .y_pt = raw.target_y_pt } },
-    };
-}
-
-fn freeLinks(allocator: Allocator, links: []const PageLink) void {
+pub fn freeLinks(allocator: Allocator, links: []const PageLink) void {
     for (links) |lnk| switch (lnk.target) {
         .external => |uri| allocator.free(uri),
         .internal => {},
@@ -1054,22 +999,10 @@ pub fn cachedPageLinks(self: *const Document, page_index: usize) ?[]const PageLi
 pub fn getPageLinks(self: *Document, page_index: usize) []const PageLink {
     if (page_index >= self.page_links.len) return &.{};
     if (self.page_links[page_index]) |cached| return cached;
-    var links: std.ArrayList(PageLink) = .empty;
-    var gather: Gather(mc.TpzLink, PageLink, pageLink) = .{ .allocator = self.allocator, .list = &links };
-    const rc = mc.tpz_doc_load_page_links(self.root_ctx, self.doc, @intCast(page_index), @TypeOf(gather).emit, &gather);
-    const owned = links.toOwnedSlice(self.allocator) catch {
-        for (links.items) |lnk| if (lnk.target == .external) self.allocator.free(lnk.target.external);
-        links.deinit(self.allocator);
-        self.page_links[page_index] = &.{};
-        return &.{};
-    };
-    if (rc != 0) {
-        freeLinks(self.allocator, owned);
-        self.page_links[page_index] = &.{};
-        return &.{};
-    }
-    self.page_links[page_index] = owned;
-    return owned;
+    // A failure is kept too, so a draw doesn't ask again and again
+    const links: []PageLink = self.read(self.root_ctx, Read.pageLinks, .{ self.allocator, page_index }) catch &.{};
+    self.page_links[page_index] = links;
+    return links;
 }
 
 /// Whether `needle_z` can be searched for with `options` (a regexp may not compile)
@@ -1147,22 +1080,12 @@ pub fn extractImage(self: *Document, allocator: Allocator, page_index: usize, x_
 /// The fonts the document uses (empty if not a PDF), each once however many objects
 /// share it, as subsets of one font often do. The caller frees the slice with `allocator`.
 pub fn fonts(self: *Document, allocator: Allocator) ![]FontInfo {
-    const Collect = struct {
-        allocator: Allocator,
-        ctx: *mc.TpzContext,
-        list: std.ArrayList(FontInfo) = .empty,
-
-        fn emit(user: ?*anyopaque, item: ?*const anyopaque) callconv(.c) c_int {
-            const c: *@This() = @ptrCast(@alignCast(user));
-            const fi: FontInfo = .fromFacts(c.ctx, @ptrCast(@alignCast(item)));
-            c.list.append(c.allocator, fi) catch return 1;
-            return 0;
-        }
-    };
-    var collect: Collect = .{ .allocator = allocator, .ctx = self.root_ctx };
-    const list = &collect.list;
+    var found: std.ArrayList(FontInfo) = .fromOwnedSlice(self.read(self.root_ctx, Read.fonts, .{allocator}) catch |e| switch (e) {
+        error.OutOfMemory => return e,
+        error.MuPdf => return error.FontsFailed,
+    });
+    const list = &found;
     errdefer list.deinit(allocator);
-    if (mc.tpz_doc_list_fonts(self.root_ctx, self.doc, Collect.emit, &collect) != 0) return error.FontsFailed;
     var n: usize = 0;
     for (list.items) |f| {
         const seen = for (list.items[0..n]) |kept| {
@@ -1185,7 +1108,7 @@ pub fn isLinearized(self: *Document) bool {
 
 /// Whether the PDF holds JavaScript, which this viewer never runs
 pub fn hasJavaScript(self: *Document) bool {
-    return mc.tpz_doc_has_javascript(self.root_ctx, self.doc) != 0;
+    return self.read(self.root_ctx, Read.hasJavaScript, .{}) catch false;
 }
 
 /// Whether (x_pt, y_pt) on `page_index` lies on a line of text, which a drag would select
@@ -1744,7 +1667,11 @@ fn refreshPages(self: *Document, map: ?[]?usize, turned: []const usize) Allocato
     self.hidden_annot = null;
 
     const count: c_int = @intCast(self.recountPages() catch self.pageCount());
-    const tables = PageTables.load(self.allocator, self.root_ctx, self.doc, count, false) catch |err| switch (err) {
+    const tables = blk: {
+        mc.tpz_doc_lock(self.doc);
+        defer mc.tpz_doc_unlock(self.doc);
+        break :blk PageTables.load(self.allocator, self.reader(self.root_ctx), count, false);
+    } catch |err| switch (err) {
         error.OutOfMemory => {
             self.invalidateAllPages();
             return error.OutOfMemory;

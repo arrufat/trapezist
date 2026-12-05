@@ -59,9 +59,9 @@ pub fn formatDate(ctx: *c.TpzContext, time: i64, buf: []u8) ?[:0]const u8 {
 }
 
 /// Whether `name` is one of the 14 standard fonts
-pub fn isBase14Font(ctx: *c.TpzContext, name: [*:0]const u8) bool {
+pub fn isBase14Font(fz: *Context, name: [*:0]const u8) bool {
     var len: c_int = undefined;
-    return c.fz_lookup_base14_font(context(ctx), name, &len) != null;
+    return c.fz_lookup_base14_font(fz, name, &len) != null;
 }
 
 /// A MuPDF call failed: why is left for `caughtMessage`
