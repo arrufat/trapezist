@@ -1124,10 +1124,10 @@ fn snapToPixel(v: f32, scale: f32) f32 {
 fn executeAction(self: *Window, action: keymap.Action) void {
     const vh = self.layout.viewport_height;
 
-    if (action.pdfOnly() and !self.hasPdf()) return;
+    if (action.info().pdf and !self.hasPdf()) return;
     // Organizing pages, the page view's own actions are the grid's or none
     if (self.organizing()) {
-        if (!action.inOrganize()) return;
+        if (!action.info().organize) return;
         switch (action) {
             .zoom_in => return self.page_grid.zoom(ZOOM_STEP_FACTOR),
             .zoom_out => return self.page_grid.zoom(1.0 / ZOOM_STEP_FACTOR),

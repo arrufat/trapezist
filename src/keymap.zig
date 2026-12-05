@@ -188,29 +188,111 @@ pub const Action = enum {
     outdent_bookmark,
     delete_bookmark,
 
-    /// Whether it needs a PDF: to annotate, to change the pages or the outline, or to
-    /// write a PDF changed
-    pub fn pdfOnly(a: Action) bool {
-        return switch (a) {
-            .toggle_annotate, .cut, .paste, .paste_in_place, .highlight_selection, .redact_selection => true,
-            .copy_annot, .cut_annot, .change_image, .add_note, .reply_annot, .edit_annot, .delete_annot => true,
-            .organize_pages, .organize_at, .page_rotate_cw, .page_rotate_ccw, .page_delete, .page_extract, .page_insert_file => true,
-            .page_crop, .crop_pages, .add_bookmark, .add_bookmark_here => true,
-            .compress_document, .flatten_document, .repair_document, .protect_document, .unprotect_document => true,
-            else => false,
-        };
-    }
+    /// What an action is, besides what it does
+    pub const Info = struct {
+        /// Its `win.*` action, for menus
+        menu: ?[:0]const u8 = null,
+        /// The `win.*` action shows a check mark, set with `menus.setToggle`
+        toggle: bool = false,
+        /// It needs a PDF: to annotate, to change the pages or the outline, or to write a
+        /// PDF changed
+        pdf: bool = false,
+        /// It is taken while organizing pages, by the grid or the window, rather than
+        /// being the page view's own
+        organize: bool = false,
+    };
 
-    /// Whether it is taken while organizing pages, by the grid or the window, rather than
-    /// being the page view's own
-    pub fn inOrganize(a: Action) bool {
+    pub fn info(a: Action) Info {
         return switch (a) {
-            .zoom_in, .zoom_out, .zoom_reset, .zoom_fit_width, .zoom_fit_page, .rotate_cw, .rotate_ccw => true,
-            .open_file, .organize_pages, .organize_at, .page_rotate_cw, .page_rotate_ccw, .page_delete, .page_extract, .page_insert_file, .page_crop => true,
-            .save_file, .save_file_as, .compress_document, .flatten_document, .export_document, .repair_document, .protect_document, .unprotect_document, .print_document, .undo, .redo => true,
-            .toggle_fullscreen, .toggle_chrome, .toggle_sidebar, .toggle_dark_mode, .focus_page_entry => true,
-            .quit, .show_shortcuts, .show_properties, .show_preferences, .open_main_menu, .about => true,
-            else => false,
+            .none => .{},
+            .scroll_down => .{},
+            .scroll_up => .{},
+            .scroll_left => .{},
+            .scroll_right => .{},
+            .half_page_down => .{},
+            .half_page_up => .{},
+            .page_down => .{},
+            .page_up => .{},
+            .next_page => .{},
+            .prev_page => .{},
+            .first_page => .{},
+            .last_page => .{},
+            .zoom_in => .{ .menu = "zoom-in", .organize = true },
+            .zoom_out => .{ .menu = "zoom-out", .organize = true },
+            .zoom_reset => .{ .menu = "zoom-reset", .organize = true },
+            .zoom_fit_width => .{ .menu = "fit-width", .organize = true },
+            .zoom_fit_page => .{ .menu = "fit-page", .organize = true },
+            .open_file => .{ .menu = "open", .organize = true },
+            .organize_pages => .{ .menu = "organize-pages", .toggle = true, .pdf = true, .organize = true },
+            .organize_at => .{ .menu = "organize-at", .pdf = true, .organize = true },
+            .page_rotate_cw => .{ .menu = "page-rotate-cw", .pdf = true, .organize = true },
+            .page_rotate_ccw => .{ .menu = "page-rotate-ccw", .pdf = true, .organize = true },
+            .page_delete => .{ .menu = "page-delete", .pdf = true, .organize = true },
+            .page_extract => .{ .menu = "page-extract", .pdf = true, .organize = true },
+            .page_insert_file => .{ .menu = "page-insert-file", .pdf = true, .organize = true },
+            .page_crop => .{ .menu = "page-crop", .pdf = true, .organize = true },
+            .crop_pages => .{ .menu = "crop-pages", .pdf = true },
+            .save_file => .{ .menu = "save", .organize = true },
+            .save_file_as => .{ .menu = "save-as", .organize = true },
+            .compress_document => .{ .menu = "compress", .pdf = true, .organize = true },
+            .flatten_document => .{ .menu = "flatten", .pdf = true, .organize = true },
+            .export_document => .{ .menu = "export", .organize = true },
+            .repair_document => .{ .menu = "repair", .pdf = true, .organize = true },
+            .protect_document => .{ .menu = "protect", .pdf = true, .organize = true },
+            .unprotect_document => .{ .menu = "remove-password", .pdf = true, .organize = true },
+            .print_document => .{ .menu = "print", .organize = true },
+            .toggle_annotate => .{ .menu = "toggle-annotate", .pdf = true },
+            .undo => .{ .menu = "undo", .organize = true },
+            .redo => .{ .menu = "redo", .organize = true },
+            .open_search => .{ .menu = "search" },
+            .search_next => .{},
+            .search_prev => .{},
+            .copy_selection => .{ .menu = "copy" },
+            .cut => .{ .pdf = true },
+            .paste => .{ .menu = "paste", .pdf = true },
+            .paste_in_place => .{ .pdf = true },
+            .focus_page_entry => .{ .organize = true },
+            .toggle_fullscreen => .{ .menu = "fullscreen", .organize = true },
+            .toggle_chrome => .{ .menu = "toggle-chrome", .organize = true },
+            .toggle_sidebar => .{ .organize = true },
+            .toggle_dark_mode => .{ .menu = "dark-mode", .toggle = true, .organize = true },
+            .toggle_link_highlights => .{ .menu = "highlight-links", .toggle = true },
+            .toggle_dual_page => .{ .menu = "dual-page", .toggle = true },
+            .toggle_continuous => .{ .menu = "continuous", .toggle = true },
+            .toggle_odd_left => .{ .menu = "odd-left", .toggle = true },
+            .toggle_rtl => .{ .menu = "rtl", .toggle = true },
+            .rotate_cw => .{ .menu = "rotate-cw", .organize = true },
+            .rotate_ccw => .{ .menu = "rotate-ccw", .organize = true },
+            .history_back => .{ .menu = "history-back" },
+            .history_forward => .{ .menu = "history-forward" },
+            .quit => .{ .organize = true },
+            .show_shortcuts => .{ .menu = "shortcuts", .organize = true },
+            .show_properties => .{ .menu = "properties", .organize = true },
+            .show_preferences => .{ .menu = "preferences", .organize = true },
+            .open_main_menu => .{ .organize = true },
+            .highlight_selection => .{ .menu = "highlight-selection", .pdf = true },
+            .redact_selection => .{ .menu = "redact-selection", .pdf = true },
+            .copy_annot => .{ .menu = "copy-annot", .pdf = true },
+            .cut_annot => .{ .menu = "cut-annot", .pdf = true },
+            .change_image => .{ .menu = "change-image", .pdf = true },
+            .add_note => .{ .menu = "add-note", .pdf = true },
+            .manage_signatures => .{ .menu = "manage-signatures" },
+            .reply_annot => .{ .menu = "reply-annot", .pdf = true },
+            .edit_annot => .{ .menu = "edit-annot", .pdf = true },
+            .delete_annot => .{ .menu = "delete-annot", .pdf = true },
+            .open_context_link => .{ .menu = "open-context-link" },
+            .copy_context_link => .{ .menu = "copy-context-link" },
+            .copy_image => .{ .menu = "copy-image" },
+            .save_image => .{ .menu = "save-image" },
+            .about => .{ .menu = "about", .organize = true },
+            .add_bookmark => .{ .menu = "add-bookmark", .pdf = true },
+            .add_bookmark_here => .{ .menu = "add-bookmark-here", .pdf = true },
+            .rename_bookmark => .{ .menu = "rename-bookmark" },
+            .move_bookmark_up => .{ .menu = "move-bookmark-up" },
+            .move_bookmark_down => .{ .menu = "move-bookmark-down" },
+            .indent_bookmark => .{ .menu = "indent-bookmark" },
+            .outdent_bookmark => .{ .menu = "outdent-bookmark" },
+            .delete_bookmark => .{ .menu = "delete-bookmark" },
         };
     }
 };

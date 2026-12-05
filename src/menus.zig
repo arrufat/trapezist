@@ -10,78 +10,13 @@ const keymap = @import("keymap.zig");
 
 pub const Entry = struct { [*:0]const u8, [*:0]const u8 };
 
-/// A `win.*` action: what it runs, and whether it shows a check mark, set with `setToggle`
-const WinAction = struct { name: [:0]const u8, action: keymap.Action, toggle: bool = false };
-
-const win_actions = [_]WinAction{
-    .{ .name = "open", .action = .open_file },
-    .{ .name = "save", .action = .save_file },
-    .{ .name = "save-as", .action = .save_file_as },
-    .{ .name = "compress", .action = .compress_document },
-    .{ .name = "flatten", .action = .flatten_document },
-    .{ .name = "repair", .action = .repair_document },
-    .{ .name = "export", .action = .export_document },
-    .{ .name = "protect", .action = .protect_document },
-    .{ .name = "remove-password", .action = .unprotect_document },
-    .{ .name = "print", .action = .print_document },
-    .{ .name = "search", .action = .open_search },
-    .{ .name = "toggle-annotate", .action = .toggle_annotate },
-    .{ .name = "copy", .action = .copy_selection },
-    .{ .name = "highlight-selection", .action = .highlight_selection },
-    .{ .name = "redact-selection", .action = .redact_selection },
-    .{ .name = "edit-annot", .action = .edit_annot },
-    .{ .name = "delete-annot", .action = .delete_annot },
-    .{ .name = "copy-annot", .action = .copy_annot },
-    .{ .name = "cut-annot", .action = .cut_annot },
-    .{ .name = "paste", .action = .paste },
-    .{ .name = "change-image", .action = .change_image },
-    .{ .name = "add-note", .action = .add_note },
-    .{ .name = "manage-signatures", .action = .manage_signatures },
-    .{ .name = "reply-annot", .action = .reply_annot },
-    .{ .name = "open-context-link", .action = .open_context_link },
-    .{ .name = "copy-context-link", .action = .copy_context_link },
-    .{ .name = "copy-image", .action = .copy_image },
-    .{ .name = "save-image", .action = .save_image },
-    .{ .name = "zoom-in", .action = .zoom_in },
-    .{ .name = "zoom-out", .action = .zoom_out },
-    .{ .name = "fit-width", .action = .zoom_fit_width },
-    .{ .name = "fit-page", .action = .zoom_fit_page },
-    .{ .name = "zoom-reset", .action = .zoom_reset },
-    .{ .name = "rotate-cw", .action = .rotate_cw },
-    .{ .name = "rotate-ccw", .action = .rotate_ccw },
-    .{ .name = "fullscreen", .action = .toggle_fullscreen },
-    .{ .name = "toggle-chrome", .action = .toggle_chrome },
-    .{ .name = "history-back", .action = .history_back },
-    .{ .name = "history-forward", .action = .history_forward },
-    .{ .name = "undo", .action = .undo },
-    .{ .name = "redo", .action = .redo },
-    .{ .name = "organize-at", .action = .organize_at },
-    .{ .name = "page-rotate-cw", .action = .page_rotate_cw },
-    .{ .name = "page-rotate-ccw", .action = .page_rotate_ccw },
-    .{ .name = "page-delete", .action = .page_delete },
-    .{ .name = "page-extract", .action = .page_extract },
-    .{ .name = "page-crop", .action = .page_crop },
-    .{ .name = "crop-pages", .action = .crop_pages },
-    .{ .name = "page-insert-file", .action = .page_insert_file },
-    .{ .name = "shortcuts", .action = .show_shortcuts },
-    .{ .name = "about", .action = .about },
-    .{ .name = "properties", .action = .show_properties },
-    .{ .name = "preferences", .action = .show_preferences },
-    .{ .name = "continuous", .action = .toggle_continuous, .toggle = true },
-    .{ .name = "dual-page", .action = .toggle_dual_page, .toggle = true },
-    .{ .name = "odd-left", .action = .toggle_odd_left, .toggle = true },
-    .{ .name = "rtl", .action = .toggle_rtl, .toggle = true },
-    .{ .name = "dark-mode", .action = .toggle_dark_mode, .toggle = true },
-    .{ .name = "highlight-links", .action = .toggle_link_highlights, .toggle = true },
-    .{ .name = "organize-pages", .action = .organize_pages, .toggle = true },
-    .{ .name = "add-bookmark", .action = .add_bookmark },
-    .{ .name = "add-bookmark-here", .action = .add_bookmark_here },
-    .{ .name = "rename-bookmark", .action = .rename_bookmark },
-    .{ .name = "move-bookmark-up", .action = .move_bookmark_up },
-    .{ .name = "move-bookmark-down", .action = .move_bookmark_down },
-    .{ .name = "indent-bookmark", .action = .indent_bookmark },
-    .{ .name = "outdent-bookmark", .action = .outdent_bookmark },
-    .{ .name = "delete-bookmark", .action = .delete_bookmark },
+/// The actions with a `win.*` action
+const win_actions = blk: {
+    var list: []const keymap.Action = &.{};
+    for (std.enums.values(keymap.Action)) |a| if (a.info().menu != null) {
+        list = list ++ .{a};
+    };
+    break :blk list;
 };
 
 /// Show `on` in the check mark of toggle action `name`, and enable it or not
@@ -94,7 +29,7 @@ pub fn setToggle(window: *c.AdwApplicationWindow, name: [*:0]const u8, on: bool,
 
 /// Enable the actions that need a PDF, or not
 pub fn enablePdfOnly(window: *c.AdwApplicationWindow, enabled: bool) void {
-    inline for (win_actions) |a| if (comptime a.action.pdfOnly()) setEnabled(window, a.name, enabled);
+    inline for (win_actions) |a| if (comptime a.info().pdf) setEnabled(window, a.info().menu.?, enabled);
 }
 
 /// The shortcut menus show beside each `win.*` action, as GNOME apps do: display only, as
@@ -102,9 +37,9 @@ pub fn enablePdfOnly(window: *c.AdwApplicationWindow, enabled: bool) void {
 const accels = blk: {
     @setEvalBranchQuota(100_000);
     var list: []const struct { []const u8, [:0]const u8 } = &.{};
-    for (win_actions) |a| for (keymap.shortcut_sections) |sec| for (sec[1]) |s| if (s.action == a.action) {
+    for (win_actions) |a| for (keymap.shortcut_sections) |sec| for (sec[1]) |s| if (s.action == a) {
         const first = s.accel[0 .. std.mem.indexOfScalar(u8, s.accel, ' ') orelse s.accel.len];
-        list = list ++ .{.{ "win." ++ a.name, std.fmt.comptimePrint("{s}", .{first}) }};
+        list = list ++ .{.{ "win." ++ a.info().menu.?, std.fmt.comptimePrint("{s}", .{first}) }};
     };
     break :blk list;
 };
@@ -142,13 +77,14 @@ pub fn primaryMenuButton(
     inline for (win_actions) |a| {
         const Handler = struct {
             fn activate(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
-                onAction(ui.cast(*T, data.?), a.action);
+                onAction(ui.cast(*T, data.?), a);
             }
         };
-        const act = if (a.toggle)
-            c.g_simple_action_new_stateful(a.name, null, c.g_variant_new_boolean(0))
+        const name = comptime a.info().menu.?;
+        const act = if (comptime a.info().toggle)
+            c.g_simple_action_new_stateful(name, null, c.g_variant_new_boolean(0))
         else
-            c.g_simple_action_new(a.name, null);
+            c.g_simple_action_new(name, null);
         defer c.g_object_unref(act);
         ui.connect(act, "activate", &Handler.activate, target);
         c.g_action_map_add_action(map, ui.cast(*c.GAction, act));
