@@ -1168,7 +1168,7 @@ test "a search matches over lines and soft hyphens, but not pages, which wordsFr
         try std.testing.expectEqual(case[1], if (found.items.len > 0) found.items[0].page_index else null);
     }
 
-    // A match over lines is one, with a box on each line, and its first line for context
+    // A match over lines is one, with a box on each line, and the lines for context
     {
         var over: std.ArrayList(SearchMatch) = .empty;
         defer {
@@ -1179,9 +1179,17 @@ test "a search matches over lines and soft hyphens, but not pages, which wordsFr
         try std.testing.expectEqual(@as(usize, 1), over.items.len);
         const hit = over.items[0];
         try std.testing.expect(hit.more.len > 0);
-        const cx = hit.context.?;
-        try std.testing.expect(std.mem.startsWith(u8, cx[hit.match_start..], "beta"));
-        try std.testing.expectEqual(cx.len, hit.match_start + hit.match_len);
+        try std.testing.expectEqualStrings("beta gamma delta epsilon zeta eta theta", hit.context.?[hit.match_start..][0..hit.match_len]);
+    }
+    {
+        var over: std.ArrayList(SearchMatch) = .empty;
+        defer {
+            for (over.items) |hit| hit.deinit(allocator);
+            over.deinit(allocator);
+        }
+        try doc.searchPage(allocator, 1, "supercalifragilistic expialidocious", .{}, &over);
+        const hit = over.items[0];
+        try std.testing.expectEqualStrings("supercalifragilistic expialidocious", hit.context.?[hit.match_start..][0..hit.match_len]);
     }
 
     // Six words from the line of "chi2", over the lines and hyphens after it

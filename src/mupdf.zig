@@ -181,19 +181,26 @@ pub fn imageAt(page: *StextPage, p: Point) ?*Image {
 pub const MatchContext = struct { text: [:0]u8, start: usize, len: usize };
 
 /// The context of the match from `begin` on `begin_line` to `end`, inclusive, on
-/// `end_line`: to the end of the line if it goes on to another
+/// `end_line`: the lines it runs over, joined as the search joins them, with a space or,
+/// after a hyphen, with none
 pub fn matchContext(allocator: Allocator, begin_line: *const StextLine, begin: *const StextChar, end_line: *const StextLine, end: *const StextChar) Allocator.Error!MatchContext {
     var text: std.ArrayList(u8) = .empty;
     errdefer text.deinit(allocator);
     var start: usize = 0;
     var stop: ?usize = null;
-    var ch = begin_line.first_char;
-    while (ch != null) : (ch = ch.*.next) {
-        if (ch == begin) start = text.items.len;
-        try appendRune(allocator, &text, ch.*.c);
-        if (ch == end and begin_line == end_line) stop = text.items.len;
+    var line: ?*const StextLine = begin_line;
+    while (line) |l| : (line = if (l == end_line) null else l.next) {
+        if (l != begin_line) {
+            if (std.mem.endsWith(u8, text.items, "-")) text.items.len -= 1 else if (std.mem.endsWith(u8, text.items, "\u{AD}")) text.items.len -= 2 else try text.append(allocator, ' ');
+        }
+        var ch = l.first_char;
+        while (ch != null) : (ch = ch.*.next) {
+            if (ch == begin) start = text.items.len;
+            try appendRune(allocator, &text, ch.*.c);
+            if (ch == end) stop = text.items.len;
+        }
     }
-    const len = (stop orelse text.items.len) - start;
+    const len = @min(stop orelse text.items.len, text.items.len) - start;
     return .{ .text = try text.toOwnedSliceSentinel(allocator, 0), .start = start, .len = len };
 }
 
