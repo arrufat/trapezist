@@ -9,6 +9,7 @@
 //! that protocol leave the window bare.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const c = @import("c");
 const ui = @import("ui.zig");
 const settings = @import("settings.zig");
@@ -37,6 +38,10 @@ fn isGnome(desktops: ?[*:0]const u8) bool {
 pub fn setup(win: *c.GtkWindow) void {
     ui.connect(win, "realize", &onRealize, null);
     apply(win);
+    if (builtin.os.tag == .windows and !title_bars_follow_style) {
+        title_bars_follow_style = true;
+        ui.connect(c.adw_style_manager_get_default(), "notify::dark", &onDarkChanged, null);
+    }
 }
 
 /// Apply a changed preference to every open window
@@ -74,7 +79,32 @@ fn requestFrame(win: *c.GtkWindow) void {
 
 fn onRealize(win: *c.GtkWindow, _: ?*anyopaque) callconv(.c) void {
     requestFrame(win);
+    matchTitleBar(win);
 }
+
+/// Whether the style manager tells every window when the app turns dark or light
+var title_bars_follow_style = false;
+
+/// Windows draws the title bar of its frame light unless asked, though the app is dark
+fn matchTitleBar(win: *c.GtkWindow) void {
+    if (builtin.os.tag != .windows) return;
+    const surface = c.gtk_native_get_surface(ui.cast(*c.GtkNative, win)) orelse return;
+    const hwnd = gdk_win32_surface_get_handle(surface) orelse return;
+    const dark: c_int = c.adw_style_manager_get_dark(c.adw_style_manager_get_default());
+    _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, @sizeOf(c_int));
+}
+
+fn onDarkChanged(_: *c.AdwStyleManager, _: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
+    const list = c.gtk_window_list_toplevels();
+    defer c.g_list_free(list);
+    var node: ?*c.GList = list;
+    while (node) |n| : (node = n.next) matchTitleBar(ui.cast(*c.GtkWindow, n.data));
+}
+
+/// Windows 10 20H1 and later
+const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+extern "dwmapi" fn DwmSetWindowAttribute(hwnd: *anyopaque, attribute: u32, value: *const anyopaque, size: u32) callconv(.winapi) i32;
+extern fn gdk_win32_surface_get_handle(surface: *c.GdkSurface) callconv(.c) ?*anyopaque;
 
 /// Show or hide the window buttons of every header bar in the window, the sidebar's too
 fn setTitleButtons(widget: *c.GtkWidget, show: bool) void {
