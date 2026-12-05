@@ -1652,23 +1652,68 @@ fn freeStep(allocator: Allocator, step: Step) void {
 /// annotations, text, display lists, labels, outline)
 fn refreshPages(self: *Document, map: ?[]?usize, turned: []const usize) Allocator.Error!void {
     self.setPageMap(map, turned);
-    self.invalidateAllPages();
+    // Its page was drawn without it, and it is shown again
+    if (self.hidden_annot) |h| self.dropDrawing(h.page_index);
     self.hidden_annot = null;
 
     const counted = mc.tpz_doc_recount_pages(self.root_ctx, self.doc);
     const count: c_int = if (counted >= 0) counted else @intCast(self.pageCount());
     const tables = PageTables.load(self.allocator, self.root_ctx, self.doc, count, false) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
+        error.OutOfMemory => {
+            self.invalidateAllPages();
+            return error.OutOfMemory;
+        },
         error.PageSizeFailed => unreachable,
     };
+    self.remapCaches(tables.annots);
+    // Links are dropped, as those within the document go by page number
     for (self.page_links) |maybe_links| if (maybe_links) |links| freeLinks(self.allocator, links);
-    // page_annots was emptied by invalidateAllPages
     (PageTables{ .sizes = self.page_sizes, .links = self.page_links, .annots = self.page_annots }).free(self.allocator);
     self.page_sizes = tables.sizes;
     self.page_links = tables.links;
     self.page_annots = tables.annots;
 
     self.dropLabelsAndOutline();
+}
+
+/// Keep what is cached of each page (its display list, text and annotations, these into
+/// `annots`, the new pages' table) with it where it went, as `render_map` says, and drop
+/// the rest
+fn remapCaches(self: *Document, annots: []?[]PageAnnot) void {
+    const map = self.render_map orelse return self.invalidateAllPages();
+    const to = struct {
+        fn page(m: []const ?usize, from: usize, count: usize) ?usize {
+            const p = (if (from < m.len) m[from] else null) orelse return null;
+            return if (p < count) p else null;
+        }
+    }.page;
+
+    for (self.page_annots, 0..) |cached, from| if (cached) |list| {
+        if (to(map, from, annots.len)) |p| annots[p] = list else freePageAnnots(self.allocator, list);
+    };
+    @memset(self.page_annots, null);
+
+    for (&self.stext_cache) |*e| if (e.*) |*entry| {
+        if (to(map, entry.page_index, annots.len)) |p| entry.page_index = p else {
+            mupdf.dropStext(self.root_ctx, entry.stext);
+            e.* = null;
+        }
+    };
+
+    self.dl_mutex.lockUncancelable(self.io);
+    defer self.dl_mutex.unlock(self.io);
+    // Builds begun for the old pages are not cached
+    self.dl_epoch += 1;
+    var i: usize = 0;
+    while (i < self.dl_cache.items.len) {
+        const entry = &self.dl_cache.items[i];
+        if (to(map, entry.page_index, annots.len)) |p| {
+            entry.page_index = p;
+            i += 1;
+        } else {
+            mupdf.dropDisplayList(self.root_ctx, self.dl_cache.swapRemove(i).dl);
+        }
+    }
 }
 
 fn dropLabelsAndOutline(self: *Document) void {

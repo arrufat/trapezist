@@ -1060,6 +1060,8 @@ test "pages are moved, deleted, rotated and inserted, each undoably, and saved" 
         try doc.movePages(&.{2}, 0);
         try expectWidths(doc, &.{ 300, 100, 200, 400 });
         try std.testing.expectEqualSlices(?usize, &.{ 1, 2, 0, 3 }, doc.page_map.?);
+        // Its text read before went with it, not read again
+        try std.testing.expectEqual(.text, doc.cachedContentAt(0, 80, 85).?);
         try std.testing.expect(doc.textAt(0, 80, 85));
         try std.testing.expect(!doc.textAt(2, 80, 85));
 
