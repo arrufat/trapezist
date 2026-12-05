@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const c = @import("c");
@@ -12,6 +13,9 @@ io: Io,
 icons_configured: bool = false,
 
 pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
+    // On Windows GSettings, which only GTK's own dialogs use, keeps its values in the
+    // registry, where uninstalling leaves them behind; keep them in memory instead
+    if (builtin.os.tag == .windows) _ = c.g_setenv("GSETTINGS_BACKEND", "memory", 0);
     const adw_app = c.adw_application_new(
         "io.arrufat.trapezist",
         c.G_APPLICATION_HANDLES_OPEN | c.G_APPLICATION_NON_UNIQUE,

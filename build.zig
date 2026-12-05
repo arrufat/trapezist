@@ -65,7 +65,8 @@ pub fn build(b: *std.Build) void {
     });
     root_mod.addIncludePath(b.path("src/c"));
     const build_options = b.addOptions();
-    build_options.addOption([]const u8, "version", b.fmt("{f}", .{resolveVersion(b)}));
+    const version = resolveVersion(b);
+    build_options.addOption([]const u8, "version", b.fmt("{f}", .{version}));
     root_mod.addOptions("build_options", build_options);
     root_mod.addCSourceFile(.{
         .file = b.path("src/c/mupdf_shim.c"),
@@ -93,7 +94,15 @@ pub fn build(b: *std.Build) void {
     if (target.result.os.tag == .windows) {
         // A GUI app: no console window, and the icon in Explorer and the taskbar
         exe.subsystem = .windows;
-        root_mod.addWin32ResourceFile(.{ .file = b.path("data/windows/trapezist.rc") });
+        root_mod.addWin32ResourceFile(.{
+            .file = b.path("data/windows/trapezist.rc"),
+            .flags = &.{
+                b.fmt("/dTPZ_VERSION=\"{f}\"", .{version}),
+                b.fmt("/dTPZ_MAJOR={d}", .{version.major}),
+                b.fmt("/dTPZ_MINOR={d}", .{version.minor}),
+                b.fmt("/dTPZ_PATCH={d}", .{version.patch}),
+            },
+        });
     } else {
         // Desktop entry and hicolor SVG app icons
         b.installFile(

@@ -1,2 +1,29 @@
-// Windows resources for tpz.exe: the icon Explorer and the taskbar show
+// Windows resources for tpz.exe: the icon Explorer and the taskbar show, and the version
+// its Properties show and the installer reads. build.zig defines the TPZ_ macros.
+
 1 ICON "trapezist.ico"
+
+1 VERSIONINFO
+FILEVERSION TPZ_MAJOR, TPZ_MINOR, TPZ_PATCH, 0
+PRODUCTVERSION TPZ_MAJOR, TPZ_MINOR, TPZ_PATCH, 0
+FILEOS 0x40004 // VOS_NT_WINDOWS32
+FILETYPE 0x1 // VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0" // US English, Unicode
+    BEGIN
+      VALUE "CompanyName", "Trapezist"
+      VALUE "FileDescription", "Trapezist"
+      VALUE "FileVersion", TPZ_VERSION
+      VALUE "InternalName", "tpz"
+      VALUE "OriginalFilename", "tpz.exe"
+      VALUE "ProductName", "Trapezist"
+      VALUE "ProductVersion", TPZ_VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
