@@ -195,16 +195,7 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     const drag_row = rows.switchRow(images, "Drag Images as Image Data", "For apps that don't take files; file managers then save a PNG", current.drag_image_data);
     ui.connect(drag_row, "notify::active", &onDragImageDataChanged, null);
 
-    // A plain dialog, as the tools' are: a preferences dialog's own pages and search
-    // don't pass its width on, so it took the page's height at a width it isn't shown at
-    const toolbar = c.adw_toolbar_view_new();
-    c.adw_toolbar_view_add_top_bar(ui.cast(*c.AdwToolbarView, toolbar), c.adw_header_bar_new());
-    c.adw_toolbar_view_set_content(ui.cast(*c.AdwToolbarView, toolbar), ui.cast(*c.GtkWidget, page));
-    const dialog = ui.cast(*c.AdwDialog, c.adw_dialog_new());
-    c.adw_dialog_set_title(dialog, "Preferences");
-    c.adw_dialog_set_child(dialog, toolbar);
-    ui.fitDialog(dialog, page, 560);
-    c.adw_dialog_present(dialog, parent);
+    c.adw_dialog_present(ui.pageDialog("Preferences", &.{c.adw_header_bar_new()}, page, 560), parent);
 }
 
 fn onDragImageDataChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {

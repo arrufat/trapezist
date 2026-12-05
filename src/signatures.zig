@@ -161,13 +161,7 @@ pub fn showManager(allocator: std.mem.Allocator, parent: *c.GtkWidget) void {
     c.gtk_box_append(ui.cast(*c.GtkBox, actions), import_btn);
     c.adw_preferences_group_set_header_suffix(group, actions);
 
-    const toolbar = c.adw_toolbar_view_new();
-    c.adw_toolbar_view_add_top_bar(ui.cast(*c.AdwToolbarView, toolbar), c.adw_header_bar_new());
-    c.adw_toolbar_view_set_content(ui.cast(*c.AdwToolbarView, toolbar), ui.cast(*c.GtkWidget, page));
-    const dialog = ui.cast(*c.AdwDialog, c.adw_dialog_new());
-    c.adw_dialog_set_title(dialog, "Manage Signatures");
-    c.adw_dialog_set_child(dialog, toolbar);
-    ui.fitDialog(dialog, page, 440);
+    const dialog = ui.pageDialog("Manage Signatures", &.{c.adw_header_bar_new()}, page, 440);
 
     m.* = .{ .allocator = allocator, .dialog = dialog, .group = group };
     refresh(m);

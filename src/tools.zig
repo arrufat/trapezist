@@ -42,32 +42,15 @@ pub const Dialog = struct {
     /// `unsaved`: the document has changes not saved, which the tool saves first
     pub fn create(title: [*:0]const u8, action: [*:0]const u8, unsaved: bool) Dialog {
         const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
-        const header = c.adw_header_bar_new();
-        const hb = ui.cast(*c.AdwHeaderBar, header);
-        c.adw_header_bar_set_show_start_title_buttons(hb, 0);
-        c.adw_header_bar_set_show_end_title_buttons(hb, 0);
-        const cancel = c.gtk_button_new_with_mnemonic("_Cancel");
-        c.adw_header_bar_pack_start(hb, cancel);
-        const ok = c.gtk_button_new_with_mnemonic(action);
-        c.gtk_widget_add_css_class(ok, "suggested-action");
-        c.adw_header_bar_pack_end(hb, ok);
-
-        const toolbar = c.adw_toolbar_view_new();
-        c.adw_toolbar_view_add_top_bar(ui.cast(*c.AdwToolbarView, toolbar), header);
-        if (unsaved) {
+        const h = ui.actionHeader(action);
+        const dialog = if (unsaved) dialog: {
             const banner = c.adw_banner_new("Unsaved changes will be saved first");
             c.adw_banner_set_revealed(ui.cast(*c.AdwBanner, banner), 1);
-            c.adw_toolbar_view_add_top_bar(ui.cast(*c.AdwToolbarView, toolbar), banner);
-        }
-        c.adw_toolbar_view_set_content(ui.cast(*c.AdwToolbarView, toolbar), ui.cast(*c.GtkWidget, page));
-
-        const dialog = ui.cast(*c.AdwDialog, c.adw_dialog_new());
-        c.adw_dialog_set_title(dialog, title);
-        c.adw_dialog_set_child(dialog, toolbar);
-        ui.fitDialog(dialog, page, 480);
-        c.adw_dialog_set_default_widget(dialog, ok);
-        ui.connect(cancel, "clicked", &onCancel, dialog);
-        return .{ .dialog = dialog, .page = page, .ok = ok };
+            break :dialog ui.pageDialog(title, &.{ h.header, banner }, page, 480);
+        } else ui.pageDialog(title, &.{h.header}, page, 480);
+        c.adw_dialog_set_default_widget(dialog, h.action);
+        ui.connect(h.cancel, "clicked", &onCancel, dialog);
+        return .{ .dialog = dialog, .page = page, .ok = h.action };
     }
 
     /// Show it over `parent`, freeing `state` (with an `allocator` field) once it closes

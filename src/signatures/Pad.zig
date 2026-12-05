@@ -63,19 +63,13 @@ pub fn show(
     c.gtk_widget_set_margin_top(box, 6);
     c.gtk_widget_set_margin_bottom(box, 18);
 
-    const header = c.adw_header_bar_new();
-    const hb = ui.cast(*c.AdwHeaderBar, header);
-    c.adw_header_bar_set_show_start_title_buttons(hb, 0);
-    c.adw_header_bar_set_show_end_title_buttons(hb, 0);
-    const cancel = c.gtk_button_new_with_mnemonic("_Cancel");
-    c.adw_header_bar_pack_start(hb, cancel);
-    const save = c.gtk_button_new_with_mnemonic("_Save");
-    c.gtk_widget_add_css_class(save, "suggested-action");
+    const h = ui.actionHeader("_Save");
+    const cancel = h.cancel;
+    const save = h.action;
     c.gtk_widget_set_sensitive(save, 0);
-    c.adw_header_bar_pack_end(hb, save);
 
     const toolbar = c.adw_toolbar_view_new();
-    c.adw_toolbar_view_add_top_bar(ui.cast(*c.AdwToolbarView, toolbar), header);
+    c.adw_toolbar_view_add_top_bar(ui.cast(*c.AdwToolbarView, toolbar), h.header);
     c.adw_toolbar_view_set_content(ui.cast(*c.AdwToolbarView, toolbar), box);
     const dialog = ui.cast(*c.AdwDialog, c.adw_dialog_new());
     c.adw_dialog_set_title(dialog, "Draw Signature");

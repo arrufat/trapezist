@@ -112,16 +112,41 @@ pub fn setCursor(widget: *c.GtkWidget, name: ?[*:0]const u8) void {
     }
 }
 
-/// Size `dialog` by what it holds, `width` wide, growing as rows show, and scrolling once
-/// it reaches the window's height: the scrolled window of `page` otherwise asks no height
-/// of its own
-pub fn fitDialog(dialog: *c.AdwDialog, page: *c.AdwPreferencesPage, width: c_int) void {
+/// A dialog showing `page` under the `bars`, a header first, `width` wide and as tall as
+/// the page's rows: growing as rows show, and scrolling once it reaches the window's
+/// height. A plain dialog, as a preferences dialog's own pages and search don't pass its
+/// width on, and take the page's height at a width it isn't shown at.
+pub fn pageDialog(title: [*:0]const u8, bars: []const *c.GtkWidget, page: *c.AdwPreferencesPage, width: c_int) *c.AdwDialog {
+    // The page's scrolled window otherwise asks no height of its own
     if (c.gtk_widget_get_first_child(cast(*c.GtkWidget, page))) |child| {
         if (c.g_type_check_instance_is_a(@ptrCast(child), c.gtk_scrolled_window_get_type()) != 0)
             c.gtk_scrolled_window_set_propagate_natural_height(cast(*c.GtkScrolledWindow, child), 1);
     }
+    const toolbar = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
+    for (bars) |bar| c.adw_toolbar_view_add_top_bar(toolbar, bar);
+    c.adw_toolbar_view_set_content(toolbar, cast(*c.GtkWidget, page));
+    c.gtk_widget_set_size_request(cast(*c.GtkWidget, toolbar), width, -1);
+    const dialog = cast(*c.AdwDialog, c.adw_dialog_new());
+    c.adw_dialog_set_title(dialog, title);
+    c.adw_dialog_set_child(dialog, cast(*c.GtkWidget, toolbar));
     c.adw_dialog_set_follows_content_size(dialog, 1);
-    if (c.adw_dialog_get_child(dialog)) |child| c.gtk_widget_set_size_request(child, width, -1);
+    return dialog;
+}
+
+/// A header with Cancel and a suggested `action` button, for a dialog that does one thing
+pub const ActionHeader = struct { header: *c.GtkWidget, cancel: *c.GtkWidget, action: *c.GtkWidget };
+
+pub fn actionHeader(action: [*:0]const u8) ActionHeader {
+    const header = c.adw_header_bar_new();
+    const hb = cast(*c.AdwHeaderBar, header);
+    c.adw_header_bar_set_show_start_title_buttons(hb, 0);
+    c.adw_header_bar_set_show_end_title_buttons(hb, 0);
+    const cancel = c.gtk_button_new_with_mnemonic("_Cancel");
+    c.adw_header_bar_pack_start(hb, cancel);
+    const button = c.gtk_button_new_with_mnemonic(action);
+    c.gtk_widget_add_css_class(button, "suggested-action");
+    c.adw_header_bar_pack_end(hb, button);
+    return .{ .header = header, .cancel = cancel, .action = button };
 }
 
 pub fn launchUri(window: ?*c.GtkWindow, uri: [*:0]const u8) void {
