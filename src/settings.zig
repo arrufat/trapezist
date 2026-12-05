@@ -4,6 +4,7 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
+const rows = @import("rows.zig");
 const decorations = @import("decorations.zig");
 const Window = @import("Window.zig");
 const Document = @import("Document.zig");
@@ -179,54 +180,24 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     c.adw_preferences_page_set_title(page, "General");
     c.adw_preferences_page_set_icon_name(page, "preferences-system-symbolic");
 
-    const images = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
-    c.adw_preferences_group_set_title(images, "Images");
-    const drag_row = c.adw_switch_row_new();
-    const pref = ui.cast(*c.AdwPreferencesRow, drag_row);
-    c.adw_preferences_row_set_title(pref, "Drag Images as Image Data");
-    c.adw_action_row_set_subtitle(
-        ui.cast(*c.AdwActionRow, drag_row),
-        "For apps that don't take files; file managers then save a PNG",
-    );
-    c.adw_switch_row_set_active(ui.cast(*c.AdwSwitchRow, drag_row), @intFromBool(current.drag_image_data));
-    ui.connect(drag_row, "notify::active", &onDragImageDataChanged, null);
-    c.adw_preferences_group_add(images, drag_row);
-
-    const window = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
-    c.adw_preferences_group_set_title(window, "Window");
-    const deco_row = c.adw_switch_row_new();
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, deco_row), "Window Manager Decorations");
-    c.adw_action_row_set_subtitle(
-        ui.cast(*c.AdwActionRow, deco_row),
-        "Let the window manager draw the window frame; on by default outside GNOME",
-    );
-    c.adw_switch_row_set_active(ui.cast(*c.AdwSwitchRow, deco_row), @intFromBool(decorations.serverSide()));
+    const window = rows.group(page, "Window", null);
+    const deco_row = rows.switchRow(window, "Window Manager Decorations", "Let the window manager draw the window frame; on by default outside GNOME", decorations.serverSide());
     ui.connect(deco_row, "notify::active", &onDecorationsChanged, null);
-    c.adw_preferences_group_add(window, deco_row);
 
-    const books = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
-    c.adw_preferences_group_set_title(books, "Books");
-    const size_row = c.adw_spin_row_new_with_range(ebook_font_sizes.min, ebook_font_sizes.max, 1);
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, size_row), "Font Size");
-    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, size_row), "Text size, in points, for EPUB, MOBI and FB2 books");
-    c.adw_spin_row_set_value(ui.cast(*c.AdwSpinRow, size_row), @floatFromInt(current.ebook_font_size));
+    const books = rows.group(page, "Books", null);
+    const size_row = rows.spinRow(books, "Font Size", "Text size, in points, for EPUB, MOBI and FB2 books", ebook_font_sizes.min, ebook_font_sizes.max, @floatFromInt(current.ebook_font_size));
     ui.connect(size_row, "notify::value", &onFontSizeChanged, null);
-    c.adw_preferences_group_add(books, size_row);
 
-    const annots = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
-    c.adw_preferences_group_set_title(annots, "Annotations");
-    const author_row = c.adw_entry_row_new();
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, author_row), "Author");
-    c.gtk_editable_set_text(ui.cast(*c.GtkEditable, author_row), annotAuthor().ptr);
+    const annots = rows.group(page, "Annotations", null);
+    const author_row = rows.entryRow(annots, "Author", annotAuthor().ptr);
     // Kept when applied, not at each key
-    c.adw_entry_row_set_show_apply_button(ui.cast(*c.AdwEntryRow, author_row), 1);
+    c.adw_entry_row_set_show_apply_button(author_row, 1);
     ui.connect(author_row, "apply", &onAuthorApplied, null);
-    c.adw_preferences_group_add(annots, author_row);
 
-    c.adw_preferences_page_add(page, window);
-    c.adw_preferences_page_add(page, books);
-    c.adw_preferences_page_add(page, annots);
-    c.adw_preferences_page_add(page, images);
+    const images = rows.group(page, "Images", null);
+    const drag_row = rows.switchRow(images, "Drag Images as Image Data", "For apps that don't take files; file managers then save a PNG", current.drag_image_data);
+    ui.connect(drag_row, "notify::active", &onDragImageDataChanged, null);
+
     c.adw_preferences_dialog_add(ui.cast(*c.AdwPreferencesDialog, dialog), page);
     ui.fitDialog(ui.cast(*c.AdwDialog, dialog), page, 560);
     c.adw_dialog_present(ui.cast(*c.AdwDialog, dialog), parent);

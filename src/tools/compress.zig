@@ -4,6 +4,7 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
 const Document = @import("../Document.zig");
 pub const Options = Document.CompressOptions;
@@ -43,11 +44,11 @@ const State = struct {
     fn options(self: *const State) Options {
         return .{
             .garbage = garbageLevel(self.garbage_scale),
-            .object_streams = tools.isOn(self.object_streams),
-            .max_effort = tools.isOn(self.max_effort),
-            .clean_content = tools.isOn(self.clean_content),
-            .sanitize = tools.isOn(self.sanitize),
-            .subset_fonts = tools.isOn(self.subset_fonts),
+            .object_streams = rows.isOn(self.object_streams),
+            .max_effort = rows.isOn(self.max_effort),
+            .clean_content = rows.isOn(self.clean_content),
+            .sanitize = rows.isOn(self.sanitize),
+            .subset_fonts = rows.isOn(self.subset_fonts),
             .image_dpi = if (c.adw_expander_row_get_enable_expansion(self.downsample) != 0)
                 @intFromFloat(c.adw_spin_row_get_value(self.dpi))
             else
@@ -56,7 +57,7 @@ const State = struct {
                 @intFromFloat(c.adw_spin_row_get_value(self.quality))
             else
                 null,
-            .grayscale = tools.isOn(self.grayscale),
+            .grayscale = rows.isOn(self.grayscale),
         };
     }
 };
@@ -89,22 +90,22 @@ pub fn show(
     c.adw_action_row_set_subtitle(garbage_row, garbage_levels[last.garbage]);
     ui.connect(scale, "value-changed", &onGarbageChanged, state);
 
-    const object_streams = tools.switchRow(objects, "Object Streams", "Pack objects into compressed streams", last.object_streams);
-    const max_effort = tools.switchRow(objects, "Maximum Effort", "Slower, for slightly smaller streams", last.max_effort);
+    const object_streams = rows.switchRow(objects, "Object Streams", "Pack objects into compressed streams", last.object_streams);
+    const max_effort = rows.switchRow(objects, "Maximum Effort", "Slower, for slightly smaller streams", last.max_effort);
 
     const content = d.group("Content", null);
-    const clean_content = tools.switchRow(content, "Clean Content Streams", "Rewrite page drawing in a tidier form", last.clean_content);
-    const sanitize = tools.switchRow(content, "Remove Invisible Content", "Drop drawing that has no effect on the page", last.sanitize);
-    const subset_fonts = tools.switchRow(content, "Subset Fonts", "Keep only the characters used; experimental", last.subset_fonts);
+    const clean_content = rows.switchRow(content, "Clean Content Streams", "Rewrite page drawing in a tidier form", last.clean_content);
+    const sanitize = rows.switchRow(content, "Remove Invisible Content", "Drop drawing that has no effect on the page", last.sanitize);
+    const subset_fonts = rows.switchRow(content, "Subset Fonts", "Keep only the characters used; experimental", last.subset_fonts);
 
     const images = d.group("Images", "Each image is replaced only where the new one is smaller");
-    const downsample = tools.expanderRow(images, "Downsample", "Bring sharper images down to a resolution", last.image_dpi != null);
-    const dpi = tools.spinRow(downsample, "Resolution", "Dots per inch; images above 1.5× this are reduced", 36, 600, last.image_dpi orelse DEFAULT_DPI);
-    const recompress = tools.expanderRow(images, "Recompress as JPEG", "Lossy, for color and gray images", last.jpeg_quality != null);
-    const quality = tools.spinRow(recompress, "Quality", "From 1, the smallest, to 100", 1, 100, last.jpeg_quality orelse DEFAULT_QUALITY);
+    const downsample = rows.expanderRow(images, "Downsample", "Bring sharper images down to a resolution", last.image_dpi != null);
+    const dpi = rows.spinRow(downsample, "Resolution", "Dots per inch; images above 1.5× this are reduced", 36, 600, @floatFromInt(last.image_dpi orelse DEFAULT_DPI));
+    const recompress = rows.expanderRow(images, "Recompress as JPEG", "Lossy, for color and gray images", last.jpeg_quality != null);
+    const quality = rows.spinRow(recompress, "Quality", "From 1, the smallest, to 100", 1, 100, @floatFromInt(last.jpeg_quality orelse DEFAULT_QUALITY));
 
     const color = d.group("Color", null);
-    const grayscale = tools.switchRow(color, "Grayscale", "Turn every color gray, for printing in black", last.grayscale);
+    const grayscale = rows.switchRow(color, "Grayscale", "Turn every color gray, for printing in black", last.grayscale);
 
     state.* = .{
         .allocator = allocator,

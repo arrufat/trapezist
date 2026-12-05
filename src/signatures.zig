@@ -5,6 +5,7 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
+const rows = @import("rows.zig");
 const dialogs = @import("dialogs.zig");
 pub const Pad = @import("signatures/Pad.zig");
 
@@ -149,8 +150,7 @@ const PATH_KEY = "tpz-signature-path";
 pub fn showManager(allocator: std.mem.Allocator, parent: *c.GtkWidget) void {
     const m = allocator.create(Manager) catch return;
     const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
-    const group = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
-    c.adw_preferences_group_set_title(group, "Signatures");
+    const group = rows.group(page, "Signatures", null);
     // Small icons, as the file buttons in Properties: text buttons would stretch to the
     // title and description beside them
     const actions = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
@@ -160,7 +160,6 @@ pub fn showManager(allocator: std.mem.Allocator, parent: *c.GtkWidget) void {
     c.gtk_box_append(ui.cast(*c.GtkBox, actions), draw_btn);
     c.gtk_box_append(ui.cast(*c.GtkBox, actions), import_btn);
     c.adw_preferences_group_set_header_suffix(group, actions);
-    c.adw_preferences_page_add(page, group);
 
     const toolbar = c.adw_toolbar_view_new();
     c.adw_toolbar_view_add_top_bar(ui.cast(*c.AdwToolbarView, toolbar), c.adw_header_bar_new());

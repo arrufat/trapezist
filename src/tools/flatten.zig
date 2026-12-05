@@ -5,6 +5,7 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
 
 pub const Options = struct {
@@ -38,8 +39,8 @@ pub fn show(
         .allocator = allocator,
         .dialog = d,
         .chosen = .init(T, target, onChosen),
-        .annotations = tools.switchRow(g, "Annotations", "Highlights, notes, drawings, pictures and signatures", last.annotations),
-        .form_fields = tools.switchRow(g, "Form Fields", "With what was filled in", last.form_fields),
+        .annotations = rows.switchRow(g, "Annotations", "Highlights, notes, drawings, pictures and signatures", last.annotations),
+        .form_fields = rows.switchRow(g, "Form Fields", "With what was filled in", last.form_fields),
     };
     for ([_]*c.AdwSwitchRow{ state.annotations, state.form_fields }) |row| ui.connect(row, "notify::active", &onToggled, state);
     ui.connect(d.ok, "clicked", &onFlatten, state);
@@ -49,12 +50,12 @@ pub fn show(
 /// With neither, there is nothing to flatten
 fn onToggled(_: *c.AdwSwitchRow, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
-    c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(tools.isOn(state.annotations) or tools.isOn(state.form_fields)));
+    c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(rows.isOn(state.annotations) or rows.isOn(state.form_fields)));
 }
 
 fn onFlatten(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
-    last = .{ .annotations = tools.isOn(state.annotations), .form_fields = tools.isOn(state.form_fields) };
+    last = .{ .annotations = rows.isOn(state.annotations), .form_fields = rows.isOn(state.form_fields) };
     const chosen = state.chosen;
     state.dialog.close();
     chosen.run(last);

@@ -4,6 +4,7 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
 
 pub const Options = struct {
@@ -40,7 +41,7 @@ pub fn show(
         d.group("No Damage Found", "The file itself is sound");
 
     const forms = d.group("Forms", null);
-    const redraw = tools.switchRow(forms, "Redraw Form Fields", "Draw each field anew from what was filled in, for apps that show it blank", last.redraw_fields);
+    const redraw = rows.switchRow(forms, "Redraw Form Fields", "Draw each field anew from what was filled in, for apps that show it blank", last.redraw_fields);
 
     state.* = .{
         .allocator = allocator,
@@ -57,7 +58,7 @@ pub fn show(
 
 /// With the file whole and the fields left alone, there is nothing to do
 fn validate(state: *State) void {
-    c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(state.broken or tools.isOn(state.redraw_fields)));
+    c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(state.broken or rows.isOn(state.redraw_fields)));
 }
 
 fn onToggled(_: *c.AdwSwitchRow, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
@@ -66,7 +67,7 @@ fn onToggled(_: *c.AdwSwitchRow, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(
 
 fn onRepair(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
-    last = .{ .redraw_fields = tools.isOn(state.redraw_fields) };
+    last = .{ .redraw_fields = rows.isOn(state.redraw_fields) };
     const chosen = state.chosen;
     state.dialog.close();
     chosen.run(last);

@@ -5,6 +5,7 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
 const dialogs = @import("../dialogs.zig");
 const page_ranges = @import("../page_ranges.zig");
@@ -132,17 +133,6 @@ const State = struct {
 /// The document's own among them, as a copy of its pages
 const formats = [_]Format{ .pdf, .png, .cbz, .text, .html, .docx, .odt };
 
-fn comboRow(g: *c.AdwPreferencesGroup, title: [*:0]const u8, labels: [*:null]const ?[*:0]const u8, selected: usize) *c.AdwComboRow {
-    const model = c.gtk_string_list_new(@ptrCast(labels));
-    const combo = ui.cast(*c.AdwComboRow, c.adw_combo_row_new());
-    c.adw_combo_row_set_model(combo, ui.cast(*c.GListModel, model));
-    c.g_object_unref(model);
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, combo), title);
-    c.adw_combo_row_set_selected(combo, @intCast(selected));
-    c.adw_preferences_group_add(g, ui.cast(*c.GtkWidget, combo));
-    return combo;
-}
-
 /// Show the dialog over `parent`, for a document of `page_count` pages in its `own` format,
 /// if Export writes it, from the last choices or `preset`. Choosing Export closes it and
 /// calls `onChosen`.
@@ -171,22 +161,15 @@ pub fn show(
     const fg = d.group("", null);
     var labels: [formats.len:null]?[*:0]const u8 = @splat(null);
     for (formats, 0..) |f, i| labels[i] = f.label();
-    const combo = comboRow(fg, "Format", &labels, std.mem.indexOfScalar(Format, &formats, start.format) orelse 0);
-    const dpi_row = c.adw_spin_row_new_with_range(36, 600, 1);
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, dpi_row), "Resolution");
-    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, dpi_row), "Dots per inch");
-    c.adw_spin_row_set_value(ui.cast(*c.AdwSpinRow, dpi_row), @floatFromInt(start.dpi));
-    c.adw_preferences_group_add(fg, dpi_row);
+    const combo = rows.comboRow(fg, "Format", &labels, std.mem.indexOfScalar(Format, &formats, start.format) orelse 0);
+    const dpi_row = rows.spinRow(fg, "Resolution", "Dots per inch", 36, 600, @floatFromInt(start.dpi));
 
     const pg = d.group("", null);
     const which_labels = [_:null]?[*:0]const u8{ "All", "Current Page", "Range" };
-    const which = comboRow(pg, "Pages", &which_labels, @backingInt(start.which));
-    const range = c.adw_entry_row_new();
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, range), "Range, as 1-3, 7");
+    const which = rows.comboRow(pg, "Pages", &which_labels, @backingInt(start.which));
     var range_buf: [start.range.len + 1]u8 = @splat(0);
     @memcpy(range_buf[0..start.range_len], start.rangeText());
-    c.gtk_editable_set_text(ui.cast(*c.GtkEditable, range), &range_buf);
-    c.adw_preferences_group_add(pg, range);
+    const range = rows.entryRow(pg, "Range, as 1-3, 7", range_buf[0..start.range_len :0]);
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, pg), @intFromBool(page_count > 1));
 
     state.* = .{

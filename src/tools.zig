@@ -4,6 +4,7 @@
 
 const c = @import("c");
 const ui = @import("ui.zig");
+const rows = @import("rows.zig");
 pub const compress = @import("tools/compress.zig");
 pub const flatten = @import("tools/flatten.zig");
 pub const password = @import("tools/password.zig");
@@ -91,48 +92,10 @@ pub const Dialog = struct {
     }
 
     pub fn group(self: Dialog, title: [*:0]const u8, description: ?[*:0]const u8) *c.AdwPreferencesGroup {
-        const g = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
-        c.adw_preferences_group_set_title(g, title);
-        if (description) |d| c.adw_preferences_group_set_description(g, d);
-        c.adw_preferences_page_add(self.page, g);
-        return g;
+        return rows.group(self.page, title, description);
     }
 };
 
 fn onCancel(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     _ = c.adw_dialog_close(ui.cast(*c.AdwDialog, data.?));
-}
-
-pub fn switchRow(g: *c.AdwPreferencesGroup, title: [*:0]const u8, subtitle: [*:0]const u8, active: bool) *c.AdwSwitchRow {
-    const row = c.adw_switch_row_new();
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title);
-    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, row), subtitle);
-    c.adw_switch_row_set_active(ui.cast(*c.AdwSwitchRow, row), @intFromBool(active));
-    c.adw_preferences_group_add(g, row);
-    return ui.cast(*c.AdwSwitchRow, row);
-}
-
-pub fn isOn(row: *c.AdwSwitchRow) bool {
-    return c.adw_switch_row_get_active(row) != 0;
-}
-
-/// A row that opens on its switch, to set what it turns on
-pub fn expanderRow(g: *c.AdwPreferencesGroup, title: [*:0]const u8, subtitle: [*:0]const u8, enabled: bool) *c.AdwExpanderRow {
-    const row = c.adw_expander_row_new();
-    const er = ui.cast(*c.AdwExpanderRow, row);
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title);
-    c.adw_expander_row_set_subtitle(er, subtitle);
-    c.adw_expander_row_set_show_enable_switch(er, 1);
-    c.adw_expander_row_set_enable_expansion(er, @intFromBool(enabled));
-    c.adw_preferences_group_add(g, row);
-    return er;
-}
-
-pub fn spinRow(parent: *c.AdwExpanderRow, title: [*:0]const u8, subtitle: [*:0]const u8, min: f64, max: f64, value: anytype) *c.AdwSpinRow {
-    const row = c.adw_spin_row_new_with_range(min, max, 1);
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title);
-    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, row), subtitle);
-    c.adw_spin_row_set_value(ui.cast(*c.AdwSpinRow, row), @floatFromInt(value));
-    c.adw_expander_row_add_row(parent, row);
-    return ui.cast(*c.AdwSpinRow, row);
 }

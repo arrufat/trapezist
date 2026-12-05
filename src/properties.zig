@@ -5,6 +5,7 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
+const rows = @import("rows.zig");
 const decorations = @import("decorations.zig");
 const Document = @import("Document.zig");
 
@@ -78,7 +79,7 @@ pub fn show(
     state.toasts = ui.cast(*c.AdwToastOverlay, c.adw_toast_overlay_new());
 
     // The file, as in Papers, with buttons to open it elsewhere or show it in its folder
-    const file = group(page, "File");
+    const file = rows.group(page, "File", null);
     const actions = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
     const file_actions = [_]struct { [*:0]const u8, [*:0]const u8, *const fn (*c.GtkButton, ?*anyopaque) callconv(.c) void }{
         .{ "adw-external-link-symbolic", "Open With…", &onOpenWith },
@@ -102,13 +103,13 @@ pub fn show(
     }
 
     // The metadata, shown when set and all of it when editing
-    const content = group(page, "Content");
+    const content = rows.group(page, "Content", null);
     state.content_group = ui.cast(*c.GtkWidget, content);
     for (text_fields, 0..) |field, i| {
         state.text_views[i] = addRow(content, field[0], "");
         state.text_edits[i] = entryRow(content, field[0]);
     }
-    const dates = group(page, "Date &amp; Time");
+    const dates = rows.group(page, "Date &amp; Time", null);
     state.dates_group = ui.cast(*c.GtkWidget, dates);
     for (date_fields, 0..) |field, i| {
         state.date_views[i] = addRow(dates, field[0], "");
@@ -118,7 +119,7 @@ pub fn show(
     for (&state.date_edits) |*d| d.connectSignals();
     state.reload();
 
-    const format = group(page, "Format");
+    const format = rows.group(page, "Format", null);
     if (doc.metadata("format", &buf)) |value| _ = addRow(format, "Format", value);
     var count_buf: [32]u8 = undefined;
     _ = addRow(format, "Pages", std.fmt.bufPrint(&count_buf, "{d}", .{doc.pageCount()}) catch "?");
@@ -217,7 +218,7 @@ fn fillFonts(page: *c.AdwPreferencesPage, doc: *Document) void {
         "Some fonts are neither standard nor embedded, and may look different elsewhere.");
     if (fonts.len == 0) return;
 
-    const g = group(page, null);
+    const g = rows.group(page, null, null);
     for (fonts) |*f| {
         const row = c.adw_action_row_new();
         const pref = ui.cast(*c.AdwPreferencesRow, row);
@@ -283,14 +284,12 @@ fn onDestroy(_: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
 /// An editable row with a button to clear it, without the row's pencil (the header's
 /// Edit toggle says the rows are editable)
 fn entryRow(g: *c.AdwPreferencesGroup, title: [*:0]const u8) *c.GtkWidget {
-    const row = c.adw_entry_row_new();
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title);
+    const row = rows.entryRow(g, title, "");
     const clear = ui.iconButton("edit-clear-symbolic", "Clear", &.{"flat"});
     c.gtk_widget_set_valign(clear, c.GTK_ALIGN_CENTER);
     ui.connect(clear, "clicked", &onClearClicked, row);
-    c.adw_entry_row_add_suffix(ui.cast(*c.AdwEntryRow, row), clear);
-    c.adw_preferences_group_add(g, row);
-    return row;
+    c.adw_entry_row_add_suffix(row, clear);
+    return ui.cast(*c.GtkWidget, row);
 }
 
 fn onClearClicked(_: *c.GtkButton, row: ?*anyopaque) callconv(.c) void {
@@ -403,13 +402,6 @@ fn onOpenLocation(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
 
 fn rootWindow(w: *c.GtkButton) ?*c.GtkWindow {
     return ui.cast(*c.GtkWindow, c.gtk_widget_get_root(ui.cast(*c.GtkWidget, w)) orelse return null);
-}
-
-fn group(page: *c.AdwPreferencesPage, title: ?[*:0]const u8) *c.AdwPreferencesGroup {
-    const g = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
-    if (title) |t| c.adw_preferences_group_set_title(g, t);
-    c.adw_preferences_page_add(page, g);
-    return g;
 }
 
 /// A row with the value under a small title, selectable for copying, as Papers shows them

@@ -4,6 +4,7 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
 const Document = @import("../Document.zig");
 
@@ -75,20 +76,20 @@ pub fn show(
     const d = tools.Dialog.create("Protect PDF", "_Protect…", unsaved);
 
     const open = d.group("Opening", null);
-    const require = tools.expanderRow(open, "Require a Password", "Without it, the PDF can't be opened", last.require);
+    const require = rows.expanderRow(open, "Require a Password", "Without it, the PDF can't be opened", last.require);
     c.adw_expander_row_set_expanded(require, @intFromBool(last.require));
-    const password = passwordRow(require, "Password");
-    const confirm = passwordRow(require, "Confirm Password");
+    const password = rows.passwordRow(require, "Password");
+    const confirm = rows.passwordRow(require, "Confirm Password");
 
     const limits = d.group("Restrictions", "Most apps enforce them, but some ignore them");
-    const restrict = tools.expanderRow(limits, "Limit What Readers Can Do", "The owner password lifts the limits", last.restrict);
+    const restrict = rows.expanderRow(limits, "Limit What Readers Can Do", "The owner password lifts the limits", last.restrict);
     c.adw_expander_row_set_expanded(restrict, @intFromBool(last.restrict));
-    const print = allowRow(restrict, "Allow Printing", last.allow.print);
-    const copy = allowRow(restrict, "Allow Copying", last.allow.copy);
+    const print = rows.switchRow(restrict, "Allow Printing", null, last.allow.print);
+    const copy = rows.switchRow(restrict, "Allow Copying", null, last.allow.copy);
     c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, copy), "Text and images");
-    const edit = allowRow(restrict, "Allow Editing", last.allow.edit);
+    const edit = rows.switchRow(restrict, "Allow Editing", null, last.allow.edit);
     c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, edit), "Annotations, forms and pages");
-    const owner = passwordRow(restrict, "Owner Password");
+    const owner = rows.passwordRow(restrict, "Owner Password");
 
     state.* = .{
         .allocator = allocator,
@@ -108,21 +109,6 @@ pub fn show(
     ui.connect(d.ok, "clicked", &onProtect, state);
     validate(state);
     d.present(parent, State, state);
-}
-
-fn passwordRow(parent: *c.AdwExpanderRow, title: [*:0]const u8) *c.GtkEditable {
-    const row = c.adw_password_entry_row_new();
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title);
-    c.adw_expander_row_add_row(parent, row);
-    return ui.cast(*c.GtkEditable, row);
-}
-
-fn allowRow(parent: *c.AdwExpanderRow, title: [*:0]const u8, active: bool) *c.AdwSwitchRow {
-    const row = c.adw_switch_row_new();
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title);
-    c.adw_switch_row_set_active(ui.cast(*c.AdwSwitchRow, row), @intFromBool(active));
-    c.adw_expander_row_add_row(parent, row);
-    return ui.cast(*c.AdwSwitchRow, row);
 }
 
 fn text(e: *c.GtkEditable) []const u8 {
@@ -174,7 +160,7 @@ fn onProtect(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     last = .{
         .require = isEnabled(state.require),
         .restrict = restrict,
-        .allow = .{ .print = tools.isOn(state.print), .copy = tools.isOn(state.copy), .edit = tools.isOn(state.edit) },
+        .allow = .{ .print = rows.isOn(state.print), .copy = rows.isOn(state.copy), .edit = rows.isOn(state.edit) },
     };
     var opts: Options = .{ .allow = if (restrict) last.allow else .{} };
     if (last.require) opts.user.set(text(state.password));
