@@ -10,6 +10,38 @@ and written in [Zig](https://ziglang.org).
 
 It opens PDF, EPUB, MOBI, FB2, XPS, OpenXPS and CBZ files.
 
+## Features
+
+Viewers built on Poppler, such as Evince, Papers and Okular, can add annotations and form
+data to a PDF, but Poppler can't rewrite one. MuPDF can, so Trapezist edits PDFs in ways
+usually found only in paid apps such as Adobe Acrobat Pro:
+
+- **Redaction that removes content**: the text, image pixels and drawings under a mark are
+  deleted from the file, not hidden under a black box.
+- **Page organization**: reorder, rotate, delete and extract pages, or insert pages from
+  another document.
+- **Crop margins**, measured from what is drawn on each page.
+- **Compression**: rewrite a PDF smaller, removing unused and duplicate objects.
+- **Password protection** with AES-256, with permissions for what readers may do, or its
+  removal.
+- **Flattening**: draw annotations and form fields into the page, so a signed form can no
+  longer be changed.
+- **Repair** of damaged files.
+- **Bookmark editing**: add, rename, move, indent and delete.
+- **Export** to Word (DOCX), OpenDocument (ODT), HTML, plain text, PNG images or a comic
+  book; books can be saved as PDF.
+- **Undo and redo** for every change.
+
+And for everyday reading and review:
+
+- Highlights, underlines, strike-outs, sticky notes, text typed on the page, lines,
+  arrows, rectangles, ellipses, polygons, freehand drawing, pictures and stamps, with
+  replies to comments.
+- Forms filled in from the keyboard, and saved signatures placed with a click.
+- A dark mode that keeps colours recognizable.
+- Ebooks with a choice of typeface and text size.
+- Editable document metadata, PDF layers, dual pages and right-to-left reading.
+
 ## Install
 
 ### Windows
