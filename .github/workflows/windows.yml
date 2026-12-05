@@ -1,0 +1,82 @@
+name: Windows
+
+on:
+  push:
+    branches: [master]
+    tags: ["*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Tags, for the version string
+          fetch-depth: 0
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          # Zig comes from setup-zig, on the Windows PATH
+          path-type: inherit
+          pacboy: >-
+            gtk4:p
+            libadwaita:p
+            libmupdf:p
+            pkgconf:p
+            librsvg:p
+            adwaita-icon-theme:p
+          install: zip
+
+      # The version in build.zig.zon's minimum_zig_version
+      - uses: mlugg/setup-zig@v2
+
+      - name: Build
+        run: zig build -Doptimize=ReleaseSafe
+
+      - name: Test
+        run: zig build test
+
+      - name: Bundle
+        run: |
+          set -euo pipefail
+          dist=trapezist-windows-x86_64
+          mkdir -p "$dist/bin" "$dist/lib" "$dist/share/glib-2.0/schemas" "$dist/share/icons"
+          cp zig-out/bin/tpz.exe "$dist/bin/"
+
+          # gdk-pixbuf loaders, the SVG one included, for icons
+          cp -r /ucrt64/lib/gdk-pixbuf-2.0 "$dist/lib/"
+          rm -f "$dist"/lib/gdk-pixbuf-2.0/2.10.0/loaders/*.a
+
+          # Every MSYS2 DLL the exe and the loaders load, and the DLLs those load
+          for f in "$dist/bin/tpz.exe" "$dist"/lib/gdk-pixbuf-2.0/2.10.0/loaders/*.dll; do
+            ldd "$f" | awk '$3 ~ /^\/ucrt64\// { print $3 }'
+          done | sort -u | xargs -r cp -t "$dist/bin/"
+
+          # The loader cache, with paths relative to the bundle's top, which gdk-pixbuf
+          # resolves on Windows against the folder above bin/
+          (cd "$dist" && GDK_PIXBUF_MODULEDIR=lib/gdk-pixbuf-2.0/2.10.0/loaders \
+            gdk-pixbuf-query-loaders > lib/gdk-pixbuf-2.0/2.10.0/loaders.cache)
+          cat "$dist/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache" | grep -v '^#' | head -5
+
+          # GSettings schemas (GTK's file chooser and color chooser read theirs)
+          cp /ucrt64/share/glib-2.0/schemas/org.gtk.gtk4.*.xml "$dist/share/glib-2.0/schemas/"
+          glib-compile-schemas "$dist/share/glib-2.0/schemas"
+
+          # Icon themes
+          cp -r /ucrt64/share/icons/Adwaita /ucrt64/share/icons/hicolor "$dist/share/icons/"
+          gtk4-update-icon-cache -q -t -f "$dist/share/icons/Adwaita" || true
+
+          cp LICENSE "$dist/"
+          zip -qr "$dist.zip" "$dist"
+          du -sh "$dist" "$dist.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trapezist-windows-x86_64
+          path: trapezist-windows-x86_64.zip
