@@ -244,11 +244,7 @@ const BOOK_FONT_SHOWN_KEY = "tpz-book-font-shown";
 const BOOK_FONT_ID = "book-font";
 
 fn appendOrganize(section: *c.GMenu) void {
-    const action = "win.organize-pages";
-    const item = c.g_menu_item_new("Or_ganize Pages", action).?;
-    defer c.g_object_unref(item);
-    if (accelFor(action)) |accel| c.g_menu_item_set_attribute_value(item, "accel", c.g_variant_new_string(accel));
-    c.g_menu_append_item(section, item);
+    appendItem(section, .{ "Or_ganize Pages", "win.organize-pages" });
 }
 
 /// Show, in document menu `button`, the book text controls it was made with in place of
@@ -263,10 +259,7 @@ pub fn showBookFont(button: *c.GtkWidget, show: bool) void {
     c.g_menu_remove_all(slot);
     if (!show) return appendOrganize(slot);
 
-    const item = c.g_menu_item_new(null, null).?;
-    defer c.g_object_unref(item);
-    c.g_menu_item_set_attribute_value(item, "custom", c.g_variant_new_string(BOOK_FONT_ID));
-    c.g_menu_append_item(slot, item);
+    appendCustom(slot, BOOK_FONT_ID);
     const popover = ui.cast(*c.GtkPopoverMenu, c.gtk_menu_button_get_popover(ui.cast(*c.GtkMenuButton, button)));
     const controls = ui.cast(*c.GtkWidget, c.g_object_get_data(obj, BOOK_FONT_KEY).?);
     if (c.gtk_popover_menu_add_child(popover, controls, BOOK_FONT_ID) == 0) std.log.err("book font controls not added", .{});
@@ -394,11 +387,24 @@ const SIGNATURES_ID = "signatures";
 fn appendCustomSection(root: *c.GMenu, id: [*:0]const u8) void {
     const section = c.g_menu_new().?;
     defer c.g_object_unref(section);
+    appendCustom(section, id);
+    c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, section));
+}
+
+/// A slot for the child widget added to the popover under `id`
+fn appendCustom(menu: *c.GMenu, id: [*:0]const u8) void {
     const item = c.g_menu_item_new(null, null).?;
     defer c.g_object_unref(item);
     c.g_menu_item_set_attribute_value(item, "custom", c.g_variant_new_string(id));
-    c.g_menu_append_item(section, item);
-    c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, section));
+    c.g_menu_append_item(menu, item);
+}
+
+/// Pop `root` up from `anchor` at (x, y) in `list`
+fn popupMenuFrom(list: *c.GtkWidget, anchor: *c.GtkWidget, root: *c.GMenu, x: f64, y: f64) void {
+    const src: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
+    var dst = src;
+    _ = c.gtk_widget_compute_point(list, anchor, &src, &dst);
+    _ = popupMenuAt(anchor, root, dst.x, dst.y);
 }
 
 /// The menu for a thumbnail in the sidebar, at (x, y) in `canvas`: changes to that page,
@@ -478,18 +484,12 @@ pub fn showBookmarkContextMenu(window: *c.AdwApplicationWindow, list: *c.GtkWidg
     });
     appendSection(root, &.{.{ "_Add Bookmark…", "win.add-bookmark" }});
     appendSection(root, &.{.{ "_Delete", "win.delete-bookmark" }});
-    const src: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
-    var dst = src;
-    _ = c.gtk_widget_compute_point(list, anchor, &src, &dst);
-    _ = popupMenuAt(anchor, root, dst.x, dst.y);
+    popupMenuFrom(list, anchor, root, x, y);
 }
 
 /// The menu for an annotation row in the sidebar, at (x, y) in `list`, attached to `anchor`.
 pub fn showAnnotListContextMenu(list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64, y: f64, kind: Document.AnnotType.Kind) void {
     const root = c.g_menu_new().?;
     appendAnnotSection(root, kind);
-    const src: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
-    var dst = src;
-    _ = c.gtk_widget_compute_point(list, anchor, &src, &dst);
-    _ = popupMenuAt(anchor, root, dst.x, dst.y);
+    popupMenuFrom(list, anchor, root, x, y);
 }

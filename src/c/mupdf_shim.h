@@ -46,8 +46,6 @@ typedef int (*TpzEmit)(void *user, const void *item);
 TpzContext *tpz_context_new(size_t max_store_bytes);
 TpzContext *tpz_context_clone(TpzContext *root);
 void tpz_context_free(TpzContext *ctx);
-/* The MuPDF version built against, e.g. "1.28.7"; the library refuses a context for any other */
-const char *tpz_mupdf_version(void);
 
 typedef struct TpzDocInfo {
     int page_count;
@@ -76,10 +74,6 @@ void tpz_doc_close(TpzContext *ctx, TpzDoc *doc);
 int tpz_doc_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, char *buf, size_t size);
 /* Set MuPDF metadata `key` ("info:Author"…) to `value`; 0 on success */
 int tpz_doc_set_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, const char *value);
-/* A PDF date ("D:20250520123456+02'00'"…) as seconds since 1970; 0 or less if it isn't one */
-int64_t tpz_parse_date(TpzContext *ctx, const char *text);
-/* `time`, seconds since 1970, as a PDF date in UTC into `buf`; NULL if it doesn't fit */
-const char *tpz_format_date(TpzContext *ctx, int64_t time, char *buf, size_t size);
 /* Emits every page's label (e.g. "iv"), as a const char, if the PDF has page labels;
  * 0 on success */
 int tpz_doc_page_labels(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user);
@@ -182,20 +176,9 @@ int tpz_search_needle_valid(TpzContext *ctx, const char *needle, int options);
 
 /* Structured text, recorded from a display list; it needs no document lock */
 TpzStext *tpz_stext_new(TpzContext *ctx, TpzDisplayList *dl);
-/* Emits each TpzRect highlighting the selection from a to b; 0 on success */
-int tpz_stext_highlight(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit, void *user);
-/* FZ_SELECT_* */
-enum { TPZ_SELECT_CHARS = 0, TPZ_SELECT_WORDS = 1, TPZ_SELECT_LINES = 2 };
-/* Widen the selection from `a` to `b`, in place, to whole words or lines (TPZ_SELECT_*);
- * 0 on success */
-int tpz_stext_snap(TpzContext *ctx, TpzStext *st, TpzPoint *a, TpzPoint *b, int mode);
-/* Emits the selection's UTF-8 text, as one const char; 0 on success */
-int tpz_stext_copy(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit, void *user);
-/* As tpz_stext_highlight and tpz_stext_copy, for the characters in the box with corners
- * a and b, whatever the reading order: a column, or part of a table. Each line's
- * characters in it make one TpzRect, and one line of the text. */
-int tpz_stext_highlight_block(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit, void *user);
-int tpz_stext_copy_block(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit, void *user);
+/* Emits the UTF-8 text, as one const char, read from a to b, or else, if `block`, of
+ * each line's characters in the box with corners a and b; 0 on success */
+int tpz_stext_copy(TpzContext *ctx, TpzStext *st, TpzPoint a, TpzPoint b, int block, TpzEmit emit, void *user);
 typedef struct TpzBytes {
     const unsigned char *data;
     size_t len;
@@ -281,8 +264,6 @@ typedef struct TpzFontFacts {
 /* Emits the TpzFontFacts of each font of every page, their form XObjects and annotation
  * appearances, in the order first met, each font object once; 0 on success */
 int tpz_doc_list_fonts(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user);
-/* Whether `name` is one of the 14 standard fonts */
-int tpz_is_base14_font(TpzContext *ctx, const char *name);
 
 /* Whether the PDF is linearized, for fast viewing over the web */
 int tpz_doc_is_linearized(TpzContext *ctx, TpzDoc *doc);

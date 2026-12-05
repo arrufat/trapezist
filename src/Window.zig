@@ -347,9 +347,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     // Keyboard controller on window (capture phase lets Ctrl shortcuts work anywhere;
     // single-key Vim shortcuts are skipped when an editable entry has focus)
-    const key_ctrl: *c.GtkEventController = c.gtk_event_controller_key_new().?;
-    connect(key_ctrl, "key-pressed", &onKeyPressed, self);
-    c.gtk_widget_add_controller(cast(*c.GtkWidget, win), key_ctrl);
+    ui.onKey(win, false, &onKeyPressed, self);
 
     // The pointer position anchors Ctrl+Scroll zoom
     const motion_ctrl: *c.GtkEventController = c.gtk_event_controller_motion_new().?;
@@ -373,23 +371,17 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(flip_ctrl, "scroll-end", &onFlipScrollEnd, self);
     c.gtk_widget_add_controller(canvas, flip_ctrl);
 
-    // Wayland touchpad pinch-to-zoom gesture
+    // Touchpad pinch to zoom
     const zoom_gesture: *c.GtkGesture = c.gtk_gesture_zoom_new().?;
     connect(zoom_gesture, "begin", &onPinchBegin, self);
     connect(zoom_gesture, "scale-changed", &onPinchScaleChanged, self);
     c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, zoom_gesture));
 
-    // Primary click on canvas (follow internal/external links + focus canvas)
-    // All buttons: 1 follows links, 8 and 9 go back and forward
+    // Any button: 1 follows links and focuses the canvas, 8 and 9 go back and forward
     const click_gesture = ui.onClick(canvas, 0, &onCanvasClick, self);
 
     // Primary-button drag for text selection
-    const select_drag: *c.GtkGesture = c.gtk_gesture_drag_new().?;
-    c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, select_drag), 1);
-    connect(select_drag, "drag-begin", &onSelectDragBegin, self);
-    connect(select_drag, "drag-update", &onSelectDragUpdate, self);
-    connect(select_drag, "drag-end", &onSelectDragEnd, self);
-    c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, select_drag));
+    const select_drag = ui.onDrag(canvas, 1, &onSelectDragBegin, &onSelectDragUpdate, &onSelectDragEnd, self);
     // Grouped, so a press the drag claims still counts towards double clicks
     c.gtk_gesture_group(click_gesture, select_drag);
 
@@ -400,12 +392,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, image_drag));
 
     // Middle-click drag-to-pan gesture
-    const drag_gesture: *c.GtkGesture = c.gtk_gesture_drag_new().?;
-    c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, drag_gesture), 2); // Middle button
-    connect(drag_gesture, "drag-begin", &onDragBegin, self);
-    connect(drag_gesture, "drag-update", &onDragUpdate, self);
-    connect(drag_gesture, "drag-end", &onDragEnd, self);
-    c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, drag_gesture));
+    _ = ui.onDrag(canvas, 2, &onDragBegin, &onDragUpdate, &onDragEnd, self);
 
     // Drag-and-drop documents onto window
     const drop_target: *c.GtkDropTarget = c.gtk_drop_target_new(c.g_file_get_type(), c.GDK_ACTION_COPY).?;
@@ -520,7 +507,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
 }
 
 /// Only PDFs take annotations: EPUB, XPS and comic books are read only
-pub fn canAnnotate(self: *const Window) bool {
+fn canAnnotate(self: *const Window) bool {
     const doc = self.doc orelse return false;
     return doc.isPdf();
 }
@@ -1433,7 +1420,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
         if (self.selection.shape == .block and self.selection.dragging and self.selection.page == p) {
             const a = self.selection.anchor;
             const b = self.selection.to;
-            const box: SelectionRect = .{ .x0 = @min(a.x, b.x), .y0 = @min(a.y, b.y), .x1 = @max(a.x, b.x), .y1 = @max(a.y, b.y) };
+            const box: SelectionRect = .spanning(a, b);
             const r = self.layout.pageRectToScreen(p, rx, ry, box, 0.0);
             const color = self.annotator.selectionColor();
             draw.rectOutline(snapshot, r.x, r.y, r.w, r.h, 1.0, .{ color[0], color[1], color[2], 0.9 });
@@ -1447,8 +1434,8 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
 /// Tint the form fields of page `page` (drawn at rx, ry) that a click fills in, ticks or
 /// picks, and outline them, as other PDF readers do
 fn drawFillableFields(self: *Window, snapshot: draw.Snapshot, doc: *Document, page: usize, rx: f32, ry: f32) void {
-    const fill = [4]f32{ 0.21, 0.52, 0.89, 0.12 };
-    const edge = [4]f32{ 0.21, 0.52, 0.89, 0.55 };
+    const fill = draw.rgba3(draw.accent, 0.12);
+    const edge = draw.rgba3(draw.accent, 0.55);
     for (doc.getPageAnnots(page)) |a| {
         if (a.annot_type != .widget or a.is_readonly) continue;
         switch (a.widget_type) {
@@ -1602,9 +1589,9 @@ fn onSplitViewShowSidebarNotify(sv: *c.AdwOverlaySplitView, _: ?*c.GParamSpec, u
 }
 
 fn popupMenuWhenShown(widget: [*c]c.GtkWidget, _: ?*c.GdkFrameClock, _: ?*anyopaque) callconv(.c) c.gboolean {
-    if (c.gtk_widget_get_mapped(widget) == 0 or c.gtk_widget_get_width(widget) == 0) return 1; // G_SOURCE_CONTINUE
+    if (c.gtk_widget_get_mapped(widget) == 0 or c.gtk_widget_get_width(widget) == 0) return @intFromBool(c.G_SOURCE_CONTINUE);
     c.gtk_menu_button_popup(cast(*c.GtkMenuButton, widget));
-    return 0; // G_SOURCE_REMOVE
+    return c.G_SOURCE_REMOVE;
 }
 
 fn onZoomCycleClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {

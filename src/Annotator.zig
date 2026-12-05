@@ -8,6 +8,7 @@ const Allocator = std.mem.Allocator;
 const c = @import("c");
 
 const Document = @import("Document.zig");
+const mupdf = @import("mupdf");
 const PageAnnot = Document.PageAnnot;
 const AnnotType = Document.AnnotType;
 const AnnotRef = Document.AnnotRef;
@@ -74,7 +75,7 @@ const SELECTION_PAD = 3.0;
 /// of that corner's handle, as in Papers
 const DELETE_RADIUS = 9.0;
 
-const ACCENT = [3]f32{ 0.21, 0.52, 0.89 };
+const ACCENT = draw.accent;
 
 /// Text or a box being marked for redaction
 const REDACT_FILL = [4]f32{ 0.0, 0.0, 0.0, 0.3 };
@@ -469,7 +470,7 @@ pub fn annotAtViewport(self: *Annotator, vx: f64, vy: f64, include_widgets: bool
 /// The top-most annotation at page point `hit`
 pub fn annotAt(self: *Annotator, hit: Layout.HitResult, include_widgets: bool) ?AnnotHit {
     const doc = self.window().doc orelse return null;
-    // Iterate in reverse so the top-most (most recently created) annotation wins
+    // Listed bottom to top: the last hit is the top-most
     const annots = doc.getPageAnnots(hit.page_index);
     var i: usize = annots.len;
     while (i > 0) {
@@ -484,7 +485,7 @@ pub fn annotAt(self: *Annotator, hit: Layout.HitResult, include_widgets: bool) ?
 }
 
 /// The FreeText annotation under viewport point (vx, vy), if the top-most annotation there is one.
-pub fn freeTextAtViewport(self: *Annotator, vx: f64, vy: f64) ?AnnotHit {
+fn freeTextAtViewport(self: *Annotator, vx: f64, vy: f64) ?AnnotHit {
     const hit = self.annotAtViewport(vx, vy, false) orelse return null;
     return if (hit.annot.annot_type == .free_text) hit else null;
 }
@@ -605,7 +606,7 @@ fn nudgeSelected(self: *Annotator, dx_view: f32, dy_view: f32) void {
     const dy = std.math.clamp(d.y - o.y, @min(0.0, -r.y0), @max(0.0, size.height - r.y1));
     if (dx == 0.0 and dy == 0.0) return;
     const ref = sel.ref();
-    doc.transformAnnot(page, ref.obj_num, .translate(dx, dy), 1.0, self.joinsLastEdit(.move, ref)) catch {
+    doc.transformAnnot(page, ref.obj_num, mupdf.translate(dx, dy), 1.0, self.joinsLastEdit(.move, ref)) catch {
         w.showDocError("Failed to move annotation");
         return;
     };
@@ -616,7 +617,7 @@ pub fn delete(self: *Annotator, ref: AnnotRef) void {
     const w = self.window();
     self.finishInlineText();
     const doc = w.doc orelse return;
-    doc.deleteAnnot(ref.page_index, ref.obj_num) catch {
+    doc.deleteAnnot(ref.page_index, ref.obj_num, false) catch {
         w.showDocError("Failed to delete annotation");
         return;
     };
@@ -1493,7 +1494,7 @@ pub fn selectionColor(self: *const Annotator) draw.Color {
     return switch (self.tool) {
         .highlight => draw.rgba3(self.highlightColor(), Document.highlight_opacity),
         .redact => REDACT_FILL,
-        else => .{ 0.21, 0.52, 0.89, 0.35 },
+        else => draw.rgba3(ACCENT, 0.35),
     };
 }
 
@@ -1775,9 +1776,9 @@ fn applyTransform(self: *Annotator, t: *Transform) void {
     }
     const r = t.rect;
     const m: Matrix = switch (t.kind) {
-        .move => .translate(t.dx, t.dy),
-        .resize => .scaleAbout(t.sx, t.sy, t.anchor.x, t.anchor.y),
-        .rotate => .rotateAbout(t.angle, (r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0),
+        .move => mupdf.translate(t.dx, t.dy),
+        .resize => mupdf.scaleAbout(t.sx, t.sy, t.anchor.x, t.anchor.y),
+        .rotate => mupdf.rotateAbout(std.math.radiansToDegrees(t.angle), (r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0),
     };
     const border_scale = if (t.kind == .resize) @sqrt(t.sx * t.sy) else 1.0;
     doc.transformAnnot(page, t.ref.obj_num, m, border_scale, false) catch {
@@ -1792,7 +1793,7 @@ fn moveToPage(self: *Annotator, t: *Transform) void {
     const doc = w.doc orelse return;
     const from = t.ref.page_index;
     const was_selected = if (self.selected) |s| s.eql(t.ref) else false;
-    const moved = doc.moveAnnotToPage(from, t.ref.obj_num, t.page, .translate(t.dx, t.dy)) catch {
+    const moved = doc.moveAnnotToPage(from, t.ref.obj_num, t.page, mupdf.translate(t.dx, t.dy)) catch {
         w.showDocError("Failed to move annotation");
         return w.invalidateAndRerenderPage(from);
     };
@@ -1957,7 +1958,7 @@ fn commitInlineText(self: *Annotator) ?AnnotRef {
     }
     if (done.isBlank()) {
         if (!editing) return null;
-        doc.deleteAnnot(t.page_index, t.obj_num) catch {
+        doc.deleteAnnot(t.page_index, t.obj_num, false) catch {
             w.showDocError("Failed to delete text annotation");
             w.invalidateAndRerenderPage(t.page_index);
             return ref;

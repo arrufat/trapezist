@@ -28,11 +28,44 @@ pub const transformRect = c.fz_transform_rect;
 pub const roundRect = c.fz_round_rect;
 pub const intersectIRect = c.fz_intersect_irect;
 pub const isEmptyIRect = c.fz_is_empty_irect;
+pub const translate = c.fz_translate;
+pub const transformPoint = c.fz_transform_point;
+
+/// Scale by (sx, sy) about (ox, oy)
+pub fn scaleAbout(sx: f32, sy: f32, ox: f32, oy: f32) Matrix {
+    return c.fz_concat(c.fz_concat(c.fz_translate(-ox, -oy), c.fz_scale(sx, sy)), c.fz_translate(ox, oy));
+}
+
+/// Turn by `degrees` about (cx, cy): clockwise as seen, y pointing down
+pub fn rotateAbout(degrees: f32, cx: f32, cy: f32) Matrix {
+    return c.fz_concat(c.fz_concat(c.fz_translate(-cx, -cy), c.fz_rotate(degrees)), c.fz_translate(cx, cy));
+}
 
 const isPointInsideRect = c.fz_is_point_inside_rect;
 const intersectRect = c.fz_intersect_rect;
 const isValidRect = c.fz_is_valid_rect;
 const expandRect = c.fz_expand_rect;
+
+/// The MuPDF version built against; the library refuses a context for any other
+pub const version = c.FZ_VERSION;
+
+/// A PDF date ("D:20250520123456+02'00'"…) as seconds since 1970, or null
+pub fn parseDate(ctx: *mc.TpzContext, text: [*:0]const u8) ?i64 {
+    const t = c.pdf_parse_date(context(ctx), text);
+    return if (t > 0) t else null;
+}
+
+/// `time`, seconds since 1970, as a PDF date in UTC
+pub fn formatDate(ctx: *mc.TpzContext, time: i64, buf: []u8) ?[:0]const u8 {
+    const text = c.pdf_format_date(context(ctx), time, buf.ptr, buf.len) orelse return null;
+    return std.mem.span(text);
+}
+
+/// Whether `name` is one of the 14 standard fonts
+pub fn isBase14Font(ctx: *mc.TpzContext, name: [*:0]const u8) bool {
+    var len: c_int = undefined;
+    return c.fz_lookup_base14_font(context(ctx), name, &len) != null;
+}
 
 /// The MuPDF context of a shim one
 pub fn context(ctx: *mc.TpzContext) *Context {
@@ -91,6 +124,48 @@ const Blocks = struct {
 };
 
 // ---- Structured text lookups ----
+
+pub const SelectMode = enum(c_int) {
+    chars = c.FZ_SELECT_CHARS,
+    words = c.FZ_SELECT_WORDS,
+    lines = c.FZ_SELECT_LINES,
+};
+
+/// Widen the selection from `a` to `b`, in place, to whole words or lines
+pub fn snapSelection(ctx: *mc.TpzContext, page: *StextPage, a: *Point, b: *Point, mode: SelectMode) void {
+    _ = c.fz_snap_selection(context(ctx), page, a, b, @backingInt(mode));
+}
+
+/// The rectangles highlighting the text read from `a` to `b`
+pub fn highlightSelection(allocator: Allocator, ctx: *mc.TpzContext, page: *StextPage, a: Point, b: Point) Allocator.Error![]Rect {
+    var quads: [1024]c.fz_quad = undefined;
+    const n: usize = @intCast(c.fz_highlight_selection(context(ctx), page, a, b, &quads, quads.len));
+    const rects = try allocator.alloc(Rect, n);
+    for (quads[0..n], rects) |q, *r| r.* = c.fz_rect_from_quad(q);
+    return rects;
+}
+
+/// One rectangle per line, around its characters in `area`, as fz_copy_rectangle takes
+/// them: top-level blocks only
+pub fn highlightArea(allocator: Allocator, page: *StextPage, area: Rect) Allocator.Error![]Rect {
+    var rects: std.ArrayList(Rect) = .empty;
+    errdefer rects.deinit(allocator);
+    var block = page.first_block;
+    while (block != null) : (block = block.*.next) {
+        if (block.*.type != c.FZ_STEXT_BLOCK_TEXT) continue;
+        var line = block.*.u.t.first_line;
+        while (line != null) : (line = line.*.next) {
+            var r = c.fz_empty_rect;
+            var ch = line.*.first_char;
+            while (ch != null) : (ch = ch.*.next) {
+                const cr = c.fz_rect_from_quad(ch.*.quad);
+                if (c.fz_is_empty_rect(intersectRect(cr, area)) == 0) r = c.fz_union_rect(r, cr);
+            }
+            if (c.fz_is_empty_rect(r) == 0) try rects.append(allocator, r);
+        }
+    }
+    return rects.toOwnedSlice(allocator);
+}
 
 /// The line of text holding `p`
 pub fn lineAt(page: *StextPage, p: Point) ?*StextLine {

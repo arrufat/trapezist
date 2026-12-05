@@ -8,7 +8,7 @@ const ui = @import("ui.zig");
 const decorations = @import("decorations.zig");
 const Document = @import("Document.zig");
 
-const PT_PER_MM: f32 = 72.0 / 25.4;
+const PT_PER_MM = @import("geometry.zig").PT_PER_MM;
 
 /// The metadata fields, in Papers' order: row title and MuPDF key
 const text_fields = [_]struct { [*:0]const u8, [*:0]const u8 }{

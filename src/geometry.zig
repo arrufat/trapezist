@@ -5,6 +5,7 @@ const std = @import("std");
 
 /// Standard CSS reference DPI divided by PDF point DPI (96 / 72).
 pub const PT_TO_CSS_PX: f64 = 96.0 / 72.0;
+pub const PT_PER_MM: f32 = 72.0 / 25.4;
 
 pub const PageSizePt = struct {
     width: f32,

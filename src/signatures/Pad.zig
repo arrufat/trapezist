@@ -47,10 +47,7 @@ pub fn show(
     c.gtk_widget_add_css_class(area, "tpz-signature-pad");
     c.gtk_widget_set_cursor_from_name(area, "crosshair");
     c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, area), &onDraw, self, null);
-    const drag = c.gtk_gesture_drag_new();
-    ui.connect(drag, "drag-begin", &onDragBegin, self);
-    ui.connect(drag, "drag-update", &onDragUpdate, self);
-    c.gtk_widget_add_controller(area, ui.cast(*c.GtkEventController, drag));
+    _ = ui.onDrag(area, 1, &onDragBegin, &onDragUpdate, null, self);
 
     const hint = c.gtk_label_new("Sign above");
     c.gtk_widget_add_css_class(hint, "dim-label");

@@ -87,6 +87,8 @@ pub fn paper(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, color: Color) void 
 }
 
 pub const white: Color = .{ 1.0, 1.0, 1.0, 1.0 };
+/// The blue of selections, links and handles
+pub const accent = [3]f32{ 0.21, 0.52, 0.89 };
 
 /// `trilinear` smooths a texture drawn far from its own size, such as a fallback page.
 pub fn texture(snap: Snapshot, tex: Texture, x: f32, y: f32, w: f32, h: f32, trilinear: bool) void {

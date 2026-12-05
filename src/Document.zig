@@ -77,7 +77,7 @@ fn placePage(ctx: *mc.TpzContext, dl: *mc.TpzDisplayList, scale: f32, rotation_d
 }
 
 pub fn mupdfVersion() []const u8 {
-    return std.mem.span(mc.tpz_mupdf_version());
+    return mupdf.version;
 }
 
 /// Frees `RenderedPixmap.samples` once handed over, as to a GdkTexture
@@ -106,43 +106,15 @@ pub const LinkTarget = union(enum) {
 
 pub const SelectionRect = geometry.RectPt;
 
-/// Affine map of page points, as MuPDF's fz_matrix: (x, y) -> (a x + c y + e, b x + d y + f)
-pub const Matrix = extern struct {
-    a: f32 = 1.0,
-    b: f32 = 0.0,
-    c: f32 = 0.0,
-    d: f32 = 1.0,
-    e: f32 = 0.0,
-    f: f32 = 0.0,
-
-    pub fn translate(dx: f32, dy: f32) Matrix {
-        return .{ .e = dx, .f = dy };
-    }
-
-    /// Scale by (sx, sy) about point (ox, oy)
-    pub fn scaleAbout(sx: f32, sy: f32, ox: f32, oy: f32) Matrix {
-        return .{ .a = sx, .d = sy, .e = ox - ox * sx, .f = oy - oy * sy };
-    }
-
-    /// Turn by `radians` about point (cx, cy): clockwise as seen, y pointing down
-    pub fn rotateAbout(radians: f32, cx: f32, cy: f32) Matrix {
-        const cs = @cos(radians);
-        const sn = @sin(radians);
-        return .{ .a = cs, .b = sn, .c = -sn, .d = cs, .e = cx - cx * cs + cy * sn, .f = cy - cx * sn - cy * cs };
-    }
-
-    pub fn apply(m: Matrix, x: f32, y: f32) [2]f32 {
-        return .{ m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f };
-    }
-};
+pub const Matrix = mupdf.Matrix;
 
 test "Matrix rotates and scales about a point" {
-    const r = Matrix.rotateAbout(std.math.pi / 2.0, 10.0, 10.0).apply(20.0, 10.0);
-    try std.testing.expectApproxEqAbs(@as(f32, 10.0), r[0], 1e-4);
-    try std.testing.expectApproxEqAbs(@as(f32, 20.0), r[1], 1e-4);
-    const s = Matrix.scaleAbout(2.0, 3.0, 10.0, 10.0).apply(20.0, 20.0);
-    try std.testing.expectApproxEqAbs(@as(f32, 30.0), s[0], 1e-4);
-    try std.testing.expectApproxEqAbs(@as(f32, 40.0), s[1], 1e-4);
+    const r = mupdf.transformPoint(.{ .x = 20.0, .y = 10.0 }, mupdf.rotateAbout(90.0, 10.0, 10.0));
+    try std.testing.expectApproxEqAbs(@as(f32, 10.0), r.x, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 20.0), r.y, 1e-4);
+    const s = mupdf.transformPoint(.{ .x = 20.0, .y = 20.0 }, mupdf.scaleAbout(2.0, 3.0, 10.0, 10.0));
+    try std.testing.expectApproxEqAbs(@as(f32, 30.0), s.x, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 40.0), s.y, 1e-4);
 }
 
 // The shim's geometry is MuPDF's, which these share
@@ -212,7 +184,7 @@ pub const FontInfo = struct {
             name = name[7..];
         }
         copyZ(&fi.name, if (name.len > 0) name else "Unnamed");
-        fi.standard = @intFromBool(fi.embedded == 0 and mc.tpz_is_base14_font(ctx, ff.name + @as(usize, if (prefixed) 7 else 0)) != 0);
+        fi.standard = @intFromBool(fi.embedded == 0 and mupdf.isBase14Font(ctx, ff.name + @as(usize, if (prefixed) 7 else 0)));
 
         const encoding: []const u8 = if (ff.encoding == null)
             "Built-in"
@@ -738,15 +710,14 @@ pub fn date(self: *Document, key: [*:0]const u8) ?i64 {
     var buf: [64]u8 = undefined;
     const text = self.metadata(key, &buf) orelse return null;
     // metadata() trims, but the text is still within buf, NUL-terminated after it
-    const t = mc.tpz_parse_date(self.root_ctx, @ptrCast(text.ptr));
-    return if (t > 0) t else null;
+    return mupdf.parseDate(self.root_ctx, @ptrCast(text.ptr));
 }
 
 /// Set metadata `key` to the PDF date `seconds` since 1970, as setMetadata does
 pub fn setDate(self: *Document, key: [*:0]const u8, seconds: i64) !void {
     var buf: [32]u8 = undefined;
-    const text = mc.tpz_format_date(self.root_ctx, seconds, &buf, buf.len) orelse return error.MetadataFailed;
-    try self.setMetadata(key, std.mem.span(text));
+    const text = mupdf.formatDate(self.root_ctx, seconds, &buf) orelse return error.MetadataFailed;
+    try self.setMetadata(key, text);
 }
 
 /// MuPDF metadata `key` ("format", "encryption", "info:Author"…), trimmed, or null
@@ -1173,16 +1144,12 @@ pub fn textAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) bool {
     return mupdf.lineAt(mupdf.stextPage(stext), .{ .x = x_pt, .y = y_pt }) != null;
 }
 
-pub const SnapMode = enum(c_int) {
-    chars = mc.TPZ_SELECT_CHARS,
-    words = mc.TPZ_SELECT_WORDS,
-    lines = mc.TPZ_SELECT_LINES,
-};
+pub const SnapMode = mupdf.SelectMode;
 
 /// Widen the selection from `a` to `b` on `page_index`, in place, to whole words or lines
 pub fn snapSelection(self: *Document, page_index: usize, a: *geometry.PointPt, b: *geometry.PointPt, mode: SnapMode) void {
     const stext = self.stextFor(page_index) orelse return;
-    _ = mc.tpz_stext_snap(self.root_ctx, stext, @ptrCast(a), @ptrCast(b), @backingInt(mode));
+    mupdf.snapSelection(self.root_ctx, mupdf.stextPage(stext), @ptrCast(a), @ptrCast(b), mode);
 }
 
 /// What a selection from one point to another takes: the text read between them, or that in
@@ -1201,13 +1168,12 @@ pub fn highlightSelection(
     by: f32,
     shape: SelectionShape,
 ) ![]SelectionRect {
-    const stext = self.stextFor(page_index) orelse return &.{};
-    var rects: std.ArrayList(SelectionRect) = .empty;
-    errdefer rects.deinit(allocator);
-    var gather: Gather(mc.TpzRect, SelectionRect, sameLayout(mc.TpzRect, SelectionRect)) = .{ .allocator = allocator, .list = &rects };
-    const highlight = if (shape == .block) &mc.tpz_stext_highlight_block else &mc.tpz_stext_highlight;
-    if (highlight(self.root_ctx, stext, ax, ay, bx, by, @TypeOf(gather).emit, &gather) != 0) return error.OutOfMemory;
-    return rects.toOwnedSlice(allocator);
+    const stext = mupdf.stextPage(self.stextFor(page_index) orelse return &.{});
+    const rects = switch (shape) {
+        .flow => try mupdf.highlightSelection(allocator, self.root_ctx, stext, .{ .x = ax, .y = ay }, .{ .x = bx, .y = by }),
+        .block => try mupdf.highlightArea(allocator, stext, .{ .x0 = @min(ax, bx), .y0 = @min(ay, by), .x1 = @max(ax, bx), .y1 = @max(ay, by) }),
+    };
+    return @ptrCast(rects);
 }
 
 fn selectionText(allocator: Allocator, text: *const u8) Allocator.Error!?[:0]u8 {
@@ -1229,8 +1195,7 @@ pub fn copySelection(
 ) !?[:0]u8 {
     const stext = self.stextFor(page_index) orelse return null;
     var one: GatherOne(u8, [:0]u8, selectionText) = .{ .allocator = allocator };
-    const copy = if (shape == .block) &mc.tpz_stext_copy_block else &mc.tpz_stext_copy;
-    if (copy(self.root_ctx, stext, ax, ay, bx, by, @TypeOf(one).emit, &one) != 0) return error.OutOfMemory;
+    if (mc.tpz_stext_copy(self.root_ctx, stext, .{ .x = ax, .y = ay }, .{ .x = bx, .y = by }, @intFromBool(shape == .block), @TypeOf(one).emit, &one) != 0) return error.OutOfMemory;
     return one.item;
 }
 
@@ -1777,7 +1742,7 @@ fn pageIndices(self: *const Document, pages: []const usize) ![]c_int {
 
 /// Make the pages those at `order`, in that order, as one undo step: a page left out
 /// is deleted. At least one page has to stay.
-pub fn rearrangePages(self: *Document, order: []const usize) !void {
+fn rearrangePages(self: *Document, order: []const usize) !void {
     if (order.len == 0) return error.PagesFailed;
     const idx = try self.pageIndices(order);
     defer self.allocator.free(idx);
@@ -2018,24 +1983,22 @@ fn fontOrDefault(font_name: [:0]const u8) [*:0]const u8 {
 /// corner at (x_pt, y_pt) as far as it fits, at its own size scaled down to fit
 /// `max_w` x `max_h` points. Returns the annotation.
 pub fn addImageStamp(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32) !i32 {
-    if (!(max_w > 0 and max_h > 0)) return error.AnnotFailed;
-    return self.addAnnot(page_index, .{
-        .type = mc.TPZ_ANNOT_STAMP,
-        .step = "Add Image",
-        .rect = .{ .x0 = x_pt, .y0 = y_pt, .x1 = x_pt + max_w, .y1 = y_pt + max_h },
-        .image_path = path.ptr,
-    });
+    return self.addStamp(page_index, path, x_pt, y_pt, max_w, max_h, false);
 }
 
 /// Put signature picture `path` on `page_index` as addImageStamp does, named "Signature"
 pub fn addSignature(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32) !i32 {
+    return self.addStamp(page_index, path, x_pt, y_pt, max_w, max_h, true);
+}
+
+fn addStamp(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32, signature: bool) !i32 {
     if (!(max_w > 0 and max_h > 0)) return error.AnnotFailed;
     return self.addAnnot(page_index, .{
         .type = mc.TPZ_ANNOT_STAMP,
-        .step = "Add Signature",
+        .step = if (signature) "Add Signature" else "Add Image",
         .rect = .{ .x0 = x_pt, .y0 = y_pt, .x1 = x_pt + max_w, .y1 = y_pt + max_h },
         .image_path = path.ptr,
-        .contents = "Signature",
+        .contents = if (signature) "Signature" else null,
     });
 }
 
@@ -2409,17 +2372,9 @@ pub fn setAnnotStyle(
     });
 }
 
-pub fn deleteAnnot(
-    self: *Document,
-    page_index: usize,
-    obj_num: i32,
-) !void {
-    return self.deleteAnnotMerged(page_index, obj_num, false);
-}
-
 /// Delete annotation `obj_num` of `page_index`, with its replies, and theirs, as an undo
 /// step of its own, or with `merge` as part of the last one
-pub fn deleteAnnotMerged(
+pub fn deleteAnnot(
     self: *Document,
     page_index: usize,
     obj_num: i32,
@@ -2640,7 +2595,7 @@ pub fn freeContext(ctx: *mc.TpzContext) void {
 /// Obtain a retained display list for `page_index` (thread-safe).
 /// Caller must call `mupdf.dropDisplayList(worker_ctx, dl)` when done.
 /// Concurrent requests for the same uncached page wait for a single build.
-pub fn acquireDisplayList(
+fn acquireDisplayList(
     self: *Document,
     worker_ctx: *mc.TpzContext,
     page_index: usize,
@@ -2736,14 +2691,14 @@ pub fn renderPage(
     return .draw(worker_ctx, dl, at.ctm, at.bbox, 0, recolor_dark);
 }
 
-// ---------------- Headless Smoke Test ----------------
+// ---------------- Unit Tests ----------------
 
 test "mupdf_shim safely handles missing file without aborting" {
     var err_buf: [256]u8 = @splat(0);
     const io = std.Io.Threaded.global_single_threaded.io();
     const res = Document.open(std.testing.allocator, io, "/nonexistent/tpz_test_missing.pdf", null, &err_buf);
     try std.testing.expectError(Document.OpenError.OpenFailed, res);
-    // Error message should be populated by fz_caught_message
+    // MuPDF's message is passed on
     const err_msg = std.mem.sliceTo(&err_buf, 0);
     try std.testing.expect(err_msg.len > 0);
 }
@@ -2767,7 +2722,6 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         try std.testing.expect(doc.isPdf());
         try std.testing.expect(!doc.hasUnsavedChanges());
 
-        // 1. Add FreeText
         const ft_id = try doc.addFreeText(
             0,
             .{ .x0 = 72.0, .y0 = 100.0, .x1 = 260.0, .y1 = 130.0 },
@@ -2778,12 +2732,10 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         );
         try std.testing.expect(ft_id > 0);
 
-        // 2. Add Highlight
         const hl_rects = [_]SelectionRect{.{ .x0 = 72.0, .y0 = 200.0, .x1 = 220.0, .y1 = 216.0 }};
         const hl_id = try doc.addTextMarkup(0, .highlight, &hl_rects, .{ 1.0, 0.92, 0.25 });
         try std.testing.expect(hl_id > 0);
 
-        // 3. Add multi-stroke Ink signature
         const counts = [_]c_int{ 3, 2 };
         const pts = [_]geometry.PointPt{
             .{ .x = 100.0, .y = 300.0 },
@@ -2796,7 +2748,6 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         try std.testing.expect(ink_id > 0);
         try std.testing.expect(doc.hasUnsavedChanges());
 
-        // List all 3 annotations
         const annots = try doc.listPageAnnots(alloc, 0);
         defer freePageAnnots(alloc, annots);
         try std.testing.expectEqual(@as(usize, 3), annots.len);
@@ -2816,15 +2767,15 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         );
         // A merged edit joins the previous undo step
         const before_move = doc.undoState();
-        try doc.transformAnnot(0, ink_id, .translate(10.0, 5.0), 1.0, false);
-        try doc.transformAnnot(0, ink_id, .translate(10.0, 10.0), 1.0, true);
+        try doc.transformAnnot(0, ink_id, mupdf.translate(10.0, 5.0), 1.0, false);
+        try doc.transformAnnot(0, ink_id, mupdf.translate(10.0, 10.0), 1.0, true);
         try doc.setAnnotStyle(0, ink_id, .{ 0.8, 0.1, 0.1 }, 3.0, true);
         try std.testing.expectEqual(before_move.steps + 1, doc.undoState().steps);
         // Scaling about a corner keeps that corner and scales the stroke width
         const before_scale = for (doc.getPageAnnots(0)) |a| {
             if (a.obj_num == ink_id) break a;
         } else unreachable;
-        try doc.transformAnnot(0, ink_id, .scaleAbout(2.0, 2.0, before_scale.rect.x0, before_scale.rect.y0), 2.0, false);
+        try doc.transformAnnot(0, ink_id, mupdf.scaleAbout(2.0, 2.0, before_scale.rect.x0, before_scale.rect.y0), 2.0, false);
         // It renders alone, over transparency
         const annot_pix = doc.renderAnnot(0, ink_id, 1.0, 0, false) orelse return error.TestUnexpectedResult;
         defer annot_pix.deinit();
@@ -2838,7 +2789,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         for (doc.getPageAnnots(0)) |a| if (a.obj_num == ink_id) {
             try std.testing.expectApproxEqAbs(@as(f32, 3.0), a.border_width, 0.01);
         };
-        try doc.deleteAnnot(0, hl_id);
+        try doc.deleteAnnot(0, hl_id, false);
         try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
 
         // Verify Undo / Redo restores deleted Highlight and re-applies deletion
@@ -2891,11 +2842,10 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         }
         try std.testing.expect(blue_pixels > 20);
 
-        // Save to destination PDF
         try doc.save(dst_path, false);
     }
 
-    // Reopen saved PDF and verify persistence
+    // The edits survive saving
     {
         const reloaded = try Document.open(alloc, io, dst_path, null, &err_buf);
         defer reloaded.deinit();
@@ -3327,7 +3277,7 @@ test "JavaScript is found in field actions" {
     try std.testing.expect(!doc2.hasJavaScript());
 }
 
-test "dark mode recolours pages as UI colours are, and as before within rounding" {
+test "dark mode recolours pages as UI colours are" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
@@ -3351,20 +3301,6 @@ test "dark mode recolours pages as UI colours are, and as before within rounding
     const night = doc.renderPage(doc.root_ctx, 0, 1.0, 0, true, null).?;
     defer night.deinit();
 
-    const Old = struct {
-        /// The per-pixel recolouring dark mode had before MuPDF's
-        fn pixel(p: [3]u8) [3]u8 {
-            const paper = [3]i32{ 30, 30, 34 };
-            const ink = [3]i32{ 232, 232, 228 };
-            const lum = (77 * @as(i32, p[0]) + 150 * @as(i32, p[1]) + 29 * @as(i32, p[2])) >> 8;
-            var out: [3]u8 = undefined;
-            for (&out, p, paper, ink) |*o, v, pa, in| {
-                const inv = @min(255, @max(0, @as(i32, v) + 255 - 2 * lum));
-                o.* = @intCast(pa + ((inv * (in - pa)) >> 8));
-            }
-            return out;
-        }
-    };
     for ([_][2]usize{ .{ 25, 75 }, .{ 75, 75 }, .{ 25, 25 }, .{ 75, 25 } }) |xy| {
         const at = xy[1] * @as(usize, @intCast(light.stride)) + xy[0] * 4;
         const src = light.samples[at..][0..3].*;
@@ -3372,7 +3308,6 @@ test "dark mode recolours pages as UI colours are, and as before within rounding
         dark.pixel(&ui);
         const got = night.samples[at..][0..3].*;
         try std.testing.expectEqual(ui, got);
-        for (got, Old.pixel(src)) |g, o| try std.testing.expect(@abs(@as(i32, g) - o) <= 4);
     }
 }
 
@@ -3441,8 +3376,8 @@ test "undo and redo tell which page they changed" {
     const first = try doc.addFreeText(0, rect, "one", "Helv", 12, .{ 0, 0, 0 });
     _ = try doc.addFreeText(1, rect, "two", "Helv", 12, .{ 0, 0, 0 });
     // A merged move joins the step that made the annotation on page 0
-    try doc.transformAnnot(0, first, .translate(5, 5), 1.0, false);
-    try doc.transformAnnot(0, first, .translate(5, 5), 1.0, true);
+    try doc.transformAnnot(0, first, mupdf.translate(5, 5), 1.0, false);
+    try doc.transformAnnot(0, first, mupdf.translate(5, 5), 1.0, true);
 
     try std.testing.expectEqual(Changed{ .page = 0 }, try doc.undo());
     try std.testing.expectEqual(Changed{ .page = 1 }, try doc.undo());
@@ -3485,7 +3420,7 @@ test "every change is told to on_change, once" {
 
     const rect: SelectionRect = .{ .x0 = 100, .y0 = 100, .x1 = 300, .y1 = 130 };
     const text = try doc.addFreeText(0, rect, "one", "Helv", 12, .{ 0, 0, 0 });
-    _ = try doc.moveAnnotToPage(0, text, 1, .translate(0, 50));
+    _ = try doc.moveAnnotToPage(0, text, 1, mupdf.translate(0, 50));
     _ = try doc.undo();
     try doc.rotatePages(&.{1}, 90);
     try doc.setMetadata("info:Title", "Told");
@@ -3666,7 +3601,7 @@ test "annotations move to another page, and are copied and pasted within and acr
     try std.testing.expect(doc.lastError().len > 0);
 
     // Dragged onto page 2, lower down: gone from page 1, there as one undo step
-    const moved = try doc.moveAnnotToPage(0, text, 1, .translate(0, 50));
+    const moved = try doc.moveAnnotToPage(0, text, 1, mupdf.translate(0, 50));
     try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
     const on_two = doc.getPageAnnots(1);
     try std.testing.expectEqual(@as(usize, 1), on_two.len);
@@ -4149,14 +4084,14 @@ test "a note is answered, and its replies go with it" {
 
     // Deleting a reply, with the one answering it, as part of the last edit
     try doc.setAnnotContents(0, note, "Why not?", false);
-    try doc.deleteAnnotMerged(0, reply, true);
+    try doc.deleteAnnot(0, reply, true);
     try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
     _ = try doc.undo();
     try std.testing.expectEqual(@as(usize, 3), doc.getPageAnnots(0).len);
     try std.testing.expectEqualStrings("Why?", doc.getPageAnnots(0)[0].contents.?);
     _ = try doc.redo();
 
-    try doc.deleteAnnot(0, note);
+    try doc.deleteAnnot(0, note, false);
     try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(0).len);
 }
 
@@ -4188,14 +4123,14 @@ test "shapes are drawn, moved, resized and restyled" {
     // The arrow spans its ends, and its head
     try std.testing.expect(annots[2].rect.x0 <= 100 and annots[2].rect.x1 >= 300);
 
-    try doc.transformAnnot(0, arrow, .translate(10, 20), 1.0, false);
+    try doc.transformAnnot(0, arrow, mupdf.translate(10, 20), 1.0, false);
     annots = doc.getPageAnnots(0);
     try std.testing.expect(annots[2].rect.x0 <= 110 and annots[2].rect.x1 >= 310);
     try std.testing.expect(annots[2].rect.y0 <= 420 and annots[2].rect.y1 >= 520);
     try std.testing.expect(annots[2].rect.x0 > 100);
 
     // Twice as big: its line too
-    try doc.transformAnnot(0, ring, .scaleAbout(2, 2, 300, 300), 2.0, false);
+    try doc.transformAnnot(0, ring, mupdf.scaleAbout(2, 2, 300, 300), 2.0, false);
     try doc.setAnnotStyle(0, box, null, 5, false);
     annots = doc.getPageAnnots(0);
     try std.testing.expect(annots[1].rect.x1 >= 499);
@@ -4220,14 +4155,14 @@ test "polygons are drawn, and a rectangle turned becomes one, keeping its replie
     try std.testing.expectEqual(tri, a.obj_num);
     try std.testing.expectEqual(AnnotType.polygon, a.annot_type);
     try std.testing.expect(a.rect.x0 <= 100 and a.rect.x1 >= 200 and a.rect.y1 >= 180);
-    try doc.transformAnnot(0, tri, .translate(50, 0), 1.0, false);
+    try doc.transformAnnot(0, tri, mupdf.translate(50, 0), 1.0, false);
     a = doc.getPageAnnots(0)[0];
     try std.testing.expect(a.rect.x0 > 140 and a.rect.x1 >= 250);
 
     const box = try doc.addShape(0, .rectangle, .{ .x = 300, .y = 300 }, .{ .x = 400, .y = 340 }, blue, 2);
     _ = try doc.addReply(0, box, "Turn it", false);
     // A quarter turn about its middle: as tall as it was wide
-    try doc.transformAnnot(0, box, .rotateAbout(std.math.pi / 2.0, 350, 320), 1.0, false);
+    try doc.transformAnnot(0, box, mupdf.rotateAbout(90.0, 350, 320), 1.0, false);
     const annots = doc.getPageAnnots(0);
     try std.testing.expectEqual(@as(usize, 3), annots.len);
     try std.testing.expectEqual(box, annots[1].obj_num);
@@ -4414,7 +4349,7 @@ test "a picture turns about its centre, keeps its size when moved, and turns bac
     const cy = (r0.y0 + r0.y1) / 2;
 
     // A quarter turn: 100 wide, 200 high, about the same centre
-    try doc.transformAnnot(0, obj, .rotateAbout(std.math.pi / 2.0, cx, cy), 1.0, false);
+    try doc.transformAnnot(0, obj, mupdf.rotateAbout(90.0, cx, cy), 1.0, false);
     const r1 = doc.getPageAnnots(0)[0].rect;
     try std.testing.expectApproxEqAbs(@as(f32, 100), r1.x1 - r1.x0, 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 200), r1.y1 - r1.y0, 0.5);
@@ -4422,14 +4357,14 @@ test "a picture turns about its centre, keeps its size when moved, and turns bac
     try std.testing.expectApproxEqAbs(cy, (r1.y0 + r1.y1) / 2, 0.5);
 
     // Moved, it stays as turned
-    try doc.transformAnnot(0, obj, .translate(10, 20), 1.0, false);
+    try doc.transformAnnot(0, obj, mupdf.translate(10, 20), 1.0, false);
     const r2 = doc.getPageAnnots(0)[0].rect;
     try std.testing.expectApproxEqAbs(@as(f32, 100), r2.x1 - r2.x0, 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 200), r2.y1 - r2.y0, 0.5);
     try std.testing.expectApproxEqAbs(r1.x0 + 10, r2.x0, 0.5);
 
     // Turned back, it is upright and as it was
-    try doc.transformAnnot(0, obj, .rotateAbout(-std.math.pi / 2.0, cx + 10, cy + 20), 1.0, false);
+    try doc.transformAnnot(0, obj, mupdf.rotateAbout(-90.0, cx + 10, cy + 20), 1.0, false);
     const r3 = doc.getPageAnnots(0)[0].rect;
     try std.testing.expectApproxEqAbs(@as(f32, 200), r3.x1 - r3.x0, 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 100), r3.y1 - r3.y0, 0.5);

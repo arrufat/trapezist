@@ -231,7 +231,7 @@ pub fn create(
     c.adw_toolbar_view_add_bottom_bar(toolbar_view, switcher_w);
     c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
 
-    // --- Tab 1: Lazy GPU Thumbnails ---
+    // Thumbnails
     const cb: Canvas.Callbacks = .{
         .on_snapshot = onThumbSnapshot,
         .on_resize = onThumbResize,
@@ -247,7 +247,7 @@ pub fn create(
     const pages_page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, thumb_scrolled), "pages", "Pages");
     c.gtk_stack_page_set_icon_name(pages_page, "view-grid-symbolic");
 
-    // --- Tab 2: Outline (TOC) ---
+    // Outline
     const outline_tab = createListTab(
         stack,
         "outline",
@@ -262,7 +262,7 @@ pub fn create(
     c.gtk_actionable_set_action_name(cast(*c.GtkActionable, add_bookmark), "win.add-bookmark");
     c.adw_status_page_set_child(cast(*c.AdwStatusPage, c.gtk_stack_get_child_by_name(outline_tab.stack, "empty")), add_bookmark);
 
-    // --- Tab 3: Annotations ---
+    // Annotations
     const annot_tab = createListTab(
         stack,
         "annots",
@@ -272,7 +272,7 @@ pub fn create(
         "Highlights, text notes, and drawings will appear here.",
     );
 
-    // --- Tab 4: Layers, for documents that have them ---
+    // Layers, for documents that have them
     const layers: Layers = .create(allocator, stack);
 
     // Search results: a list view, as there can be thousands
@@ -344,9 +344,7 @@ pub fn create(
 
     _ = ui.onClick(annot_tab.list, 3, &onAnnotListRightClick, self);
     _ = ui.onClick(outline_tab.list, 3, &onOutlineRightClick, self);
-    const outline_keys = c.gtk_event_controller_key_new();
-    connect(outline_keys, "key-pressed", &onOutlineKey, self);
-    c.gtk_widget_add_controller(cast(*c.GtkWidget, outline_tab.list), outline_keys);
+    ui.onKey(outline_tab.list, false, &onOutlineKey, self);
 
     _ = ui.onClick(thumb_canvas, 1, &onThumbClick, self);
 
@@ -392,7 +390,6 @@ pub fn loadDocument(self: *Sidebar, doc: *Document, renderer: *Renderer, surface
     self.doc = doc;
     self.surface_scale = surface_scale;
 
-    // Populate thumbnail layout
     self.thumb_layout.setPages(doc.page_sizes) catch {};
     const vp = Canvas.getViewport(self.thumb_canvas);
     if (vp.w > 40 and vp.h > 40) {
@@ -458,16 +455,20 @@ fn showChapter(self: *Sidebar) void {
     self.outline_behind = false;
     const targets = self.outline_targets.items;
     const current: ?usize = if (self.outline_current) |i| (if (i < targets.len) i else null) else null;
+    var refilter = false;
     for (targets, 0..) |*t, i| if (t.auto and t.expanded and !self.holds(i, current)) {
         t.auto = false;
-        self.setOutlineExpanded(i, false);
+        refilter = self.markOutlineExpanded(i, false) or refilter;
     };
+    if (current) |i| {
+        var at = i;
+        while (targets[at].parent) |p| : (at = p) if (!targets[p].expanded) {
+            refilter = self.markOutlineExpanded(p, true) or refilter;
+            targets[p].auto = true;
+        };
+    }
+    if (refilter) c.gtk_list_box_invalidate_filter(self.outline_list);
     const i = current orelse return c.gtk_list_box_unselect_all(self.outline_list);
-    var at = i;
-    while (targets[at].parent) |p| : (at = p) if (!targets[p].expanded) {
-        self.setOutlineExpanded(p, true);
-        targets[p].auto = true;
-    };
     const row = c.gtk_list_box_get_row_at_index(self.outline_list, @intCast(i)) orelse return;
     c.gtk_list_box_select_row(self.outline_list, row);
     // Once the rows unfolded are laid out
@@ -520,7 +521,9 @@ fn showOutline(self: *Sidebar, doc: *Document) bool {
 pub fn selectOutline(self: *Sidebar, index: usize) void {
     if (!self.tabShown("outline") or index >= self.outline_targets.items.len) return;
     var at = index;
-    while (self.outline_targets.items[at].parent) |p| : (at = p) self.setOutlineExpanded(p, true);
+    var refilter = false;
+    while (self.outline_targets.items[at].parent) |p| : (at = p) refilter = self.markOutlineExpanded(p, true) or refilter;
+    if (refilter) c.gtk_list_box_invalidate_filter(self.outline_list);
     const row = c.gtk_list_box_get_row_at_index(self.outline_list, @intCast(index)) orelse return;
     c.gtk_list_box_select_row(self.outline_list, row);
     _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, row));
@@ -1006,14 +1009,20 @@ fn outlineRowShown(row: ?*c.GtkListBoxRow, data: ?*anyopaque) callconv(.c) c.gbo
 
 /// Fold or unfold bookmark `index`'s children
 fn setOutlineExpanded(self: *Sidebar, index: usize, expanded: bool) void {
-    if (index >= self.outline_targets.items.len) return;
+    if (self.markOutlineExpanded(index, expanded)) c.gtk_list_box_invalidate_filter(self.outline_list);
+}
+
+/// Fold or unfold item `index`, leaving the rows shown to the caller to filter again;
+/// whether it changed
+fn markOutlineExpanded(self: *Sidebar, index: usize, expanded: bool) bool {
+    if (index >= self.outline_targets.items.len) return false;
     const t = &self.outline_targets.items[index];
-    const arrow = t.arrow orelse return;
-    if (t.expanded == expanded) return;
+    const arrow = t.arrow orelse return false;
+    if (t.expanded == expanded) return false;
     t.expanded = expanded;
     c.gtk_button_set_icon_name(cast(*c.GtkButton, arrow), arrowIcon(expanded));
     c.gtk_widget_set_tooltip_text(arrow, if (expanded) "Fold" else "Unfold");
-    c.gtk_list_box_invalidate_filter(self.outline_list);
+    return true;
 }
 
 fn onOutlineArrowClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
@@ -1254,7 +1263,7 @@ fn onAnnotListRightClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userda
     );
 }
 
-fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int, height: c_int) void {
+fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, height: c_int) void {
     const self: *Sidebar = cast(*Sidebar, userdata orelse return);
     if (self.thumb_layout.pageCount() == 0) return;
 
@@ -1265,7 +1274,6 @@ fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int,
     const s_key = self.thumb_layout.scaleKey(self.surface_scale);
     // From one row above, so a label or highlight reaching into view is drawn
     const vis = self.thumb_layout.visibleRange(@max(0.0, sy - THUMB_GAP), @as(f64, @floatFromInt(height)) + THUMB_GAP, 0);
-    _ = width;
     var fg: c.GdkRGBA = undefined;
     c.gtk_widget_get_color(self.thumb_canvas, &fg);
 

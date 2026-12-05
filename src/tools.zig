@@ -2,7 +2,6 @@
 //! they share, then each tool's in tools/. Choosing a dialog's action closes it and calls
 //! back with the options, and the window asks where to write the copy.
 
-const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
 pub const compress = @import("tools/compress.zig");

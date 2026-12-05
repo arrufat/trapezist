@@ -121,10 +121,7 @@ pub fn begin(
         },
     }
 
-    const keys = c.gtk_event_controller_key_new().?;
-    c.gtk_event_controller_set_propagation_phase(keys, c.GTK_PHASE_CAPTURE);
-    ui.connect(keys, "key-pressed", &onKeyPressed, self);
-    c.gtk_widget_add_controller(box, keys);
+    ui.onKey(box, true, &onKeyPressed, self);
 
     self.* = .{
         .canvas = canvas,

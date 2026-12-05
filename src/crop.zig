@@ -7,7 +7,7 @@ const ui = @import("ui.zig");
 const tools = @import("tools.zig");
 const Document = @import("Document.zig");
 
-const MM = 72.0 / 25.4;
+const MM = @import("geometry.zig").PT_PER_MM;
 
 pub const Options = struct {
     /// Every page, or only the one asked about

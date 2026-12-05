@@ -144,10 +144,7 @@ pub fn begin(
     c.gtk_box_append(ui.cast(*c.GtkBox, box), reply);
     c.gtk_popover_set_child(pop, box);
 
-    const keys = c.gtk_event_controller_key_new();
-    c.gtk_event_controller_set_propagation_phase(keys, c.GTK_PHASE_CAPTURE);
-    ui.connect(keys, "key-pressed", &onKey, self);
-    c.gtk_widget_add_controller(pop_w, keys);
+    ui.onKey(pop_w, true, &onKey, self);
     ui.connect(pop_w, "closed", &onClosed, self);
 
     c.gtk_popover_popup(pop);
@@ -312,7 +309,7 @@ fn save(self: *Comments, texts: []const Text, replies: []const Reply) !void {
     // Each reply deleted that answers one kept goes with those answering it
     for (replies) |r| {
         if (!r.gone or goneIn(replies, r.parent)) continue;
-        try self.doc.deleteAnnotMerged(self.ref.page_index, r.obj_num, self.fresh or wrote);
+        try self.doc.deleteAnnot(self.ref.page_index, r.obj_num, self.fresh or wrote);
         wrote = true;
     }
     const entry = ui.cast(*c.GtkEditable, self.reply.?);

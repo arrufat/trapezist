@@ -164,18 +164,8 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     };
     connect(c.adw_style_manager_get_default(), "notify::accent-color-rgba", &onAccentChanged, self);
 
-    const click: *c.GtkGesture = c.gtk_gesture_click_new().?;
-    c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, click), 0);
-    connect(click, "pressed", &onPressed, self);
-    connect(click, "released", &onReleased, self);
-    c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, click));
-
-    const drag: *c.GtkGesture = c.gtk_gesture_drag_new().?;
-    c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, drag), 1);
-    connect(drag, "drag-begin", &onDragBegin, self);
-    connect(drag, "drag-update", &onDragUpdate, self);
-    connect(drag, "drag-end", &onDragEnd, self);
-    c.gtk_widget_add_controller(canvas, cast(*c.GtkEventController, drag));
+    connect(ui.onClick(canvas, 0, &onPressed, self), "released", &onReleased, self);
+    _ = ui.onDrag(canvas, 1, &onDragBegin, &onDragUpdate, &onDragEnd, self);
 
     // Ctrl+scroll sizes the thumbnails
     const scroll = c.gtk_event_controller_scroll_new(c.GTK_EVENT_CONTROLLER_SCROLL_VERTICAL).?;

@@ -75,43 +75,7 @@ pub fn promptPassword(
     target: *T,
     comptime onSubmit: fn (*T, [:0]const u8) void,
 ) void {
-    const Prompt = struct {
-        entry: *c.GtkWidget,
-        target: *T,
-
-        fn response(alert: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
-            const self = ui.cast(*@This(), data.?);
-            // Enter answers and then closes, and closing answers again
-            _ = c.g_signal_handlers_disconnect_matched(alert, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
-            defer gpa.destroy(self);
-            if (std.mem.orderZ(u8, name, "unlock") == .eq) {
-                onSubmit(self.target, std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, self.entry))));
-            }
-        }
-
-        fn activate(_: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
-            const alert = ui.cast(*c.AdwAlertDialog, data.?);
-            c.g_signal_emit_by_name(alert, "response", "unlock");
-            _ = c.adw_dialog_force_close(ui.cast(*c.AdwDialog, alert));
-        }
-    };
-    const prompt = gpa.create(Prompt) catch return;
-    const alert = alertDialog("Password Required", body);
-    c.adw_alert_dialog_add_response(alert, "cancel", "Cancel");
-    c.adw_alert_dialog_add_response(alert, "unlock", "Unlock");
-    c.adw_alert_dialog_set_response_appearance(alert, "unlock", c.ADW_RESPONSE_SUGGESTED);
-    c.adw_alert_dialog_set_default_response(alert, "unlock");
-    c.adw_alert_dialog_set_close_response(alert, "cancel");
-
-    const entry = c.gtk_password_entry_new();
-    c.gtk_password_entry_set_show_peek_icon(ui.cast(*c.GtkPasswordEntry, entry), 1);
-    c.adw_alert_dialog_set_extra_child(alert, entry);
-    prompt.* = .{ .entry = entry, .target = target };
-
-    ui.connect(alert, "response", &Prompt.response, prompt);
-    ui.connect(entry, "activate", &Prompt.activate, alert);
-    present(alert, parent);
-    _ = c.gtk_widget_grab_focus(entry);
+    prompt(parent, .{ .heading = "Password Required", .body = body, .accept = "_Unlock", .password = true }, T, target, onSubmit);
 }
 
 /// Ask for a line of text, starting from `text`, selected; `accept` (as "_Rename") calls
@@ -126,7 +90,25 @@ pub fn promptText(
     target: *T,
     comptime onSubmit: fn (*T, [:0]const u8) void,
 ) void {
-    const Prompt = struct {
+    prompt(parent, .{ .heading = heading, .accept = accept, .text = text }, T, target, onSubmit);
+}
+
+const Prompt = struct {
+    heading: [*:0]const u8,
+    body: ?[*:0]const u8 = null,
+    accept: [*:0]const u8,
+    text: [*:0]const u8 = "",
+    password: bool = false,
+};
+
+fn prompt(
+    parent: *c.GtkWidget,
+    p: Prompt,
+    comptime T: type,
+    target: *T,
+    comptime onSubmit: fn (*T, [:0]const u8) void,
+) void {
+    const State = struct {
         entry: *c.GtkWidget,
         target: *T,
         /// The text accepted, owned
@@ -143,7 +125,10 @@ pub fn promptText(
             const self = ui.cast(*@This(), data.?);
             defer gpa.destroy(self);
             const value = self.accepted orelse return;
-            defer gpa.free(value);
+            defer {
+                std.crypto.secureZero(u8, value);
+                gpa.free(value);
+            }
             onSubmit(self.target, value);
         }
 
@@ -159,23 +144,28 @@ pub fn promptText(
             c.adw_alert_dialog_set_response_enabled(alert, "accept", @intFromBool(c.gtk_editable_get_text(entry)[0] != 0));
         }
     };
-    const prompt = gpa.create(Prompt) catch return;
-    const alert = alertDialog(heading, null);
+    const state = gpa.create(State) catch return;
+    const alert = alertDialog(p.heading, p.body);
     c.adw_alert_dialog_add_response(alert, "cancel", "_Cancel");
-    c.adw_alert_dialog_add_response(alert, "accept", accept);
+    c.adw_alert_dialog_add_response(alert, "accept", p.accept);
     c.adw_alert_dialog_set_response_appearance(alert, "accept", c.ADW_RESPONSE_SUGGESTED);
     c.adw_alert_dialog_set_default_response(alert, "accept");
     c.adw_alert_dialog_set_close_response(alert, "cancel");
 
-    const entry = c.gtk_entry_new();
-    c.gtk_editable_set_text(ui.cast(*c.GtkEditable, entry), text);
+    const entry = if (p.password) entry: {
+        const e = c.gtk_password_entry_new();
+        c.gtk_password_entry_set_show_peek_icon(ui.cast(*c.GtkPasswordEntry, e), 1);
+        break :entry e;
+    } else c.gtk_entry_new();
+    c.gtk_editable_set_text(ui.cast(*c.GtkEditable, entry), p.text);
+    c.adw_alert_dialog_set_response_enabled(alert, "accept", @intFromBool(p.text[0] != 0));
     c.adw_alert_dialog_set_extra_child(alert, entry);
-    prompt.* = .{ .entry = entry, .target = target };
+    state.* = .{ .entry = entry, .target = target };
 
-    ui.connect(alert, "response", &Prompt.response, prompt);
-    ui.connect(alert, "closed", &Prompt.closed, prompt);
-    ui.connect(entry, "activate", &Prompt.activate, alert);
-    ui.connect(entry, "changed", &Prompt.changed, alert);
+    ui.connect(alert, "response", &State.response, state);
+    ui.connect(alert, "closed", &State.closed, state);
+    ui.connect(entry, "activate", &State.activate, alert);
+    ui.connect(entry, "changed", &State.changed, alert);
     present(alert, parent);
     _ = c.gtk_widget_grab_focus(entry);
     c.gtk_editable_select_region(ui.cast(*c.GtkEditable, entry), 0, -1);

@@ -619,7 +619,6 @@ test "fit_width and manual zoom layout" {
     try std.testing.expectEqual(@as(usize, 3), layout.pageCount());
     try std.testing.expect(layout.page_rects[1].y > layout.page_rects[0].y + layout.page_rects[0].height);
 
-    // Switch to manual 100%
     layout.setManualZoom(1.0);
     try std.testing.expectApproxEqAbs(@as(f64, 1.0), layout.zoom, 1e-6);
     try std.testing.expectApproxEqAbs(@as(f64, 816.0), layout.page_rects[0].width, 1.0);
@@ -672,12 +671,10 @@ test "visibleRange binary search and prefetch" {
     layout.setManualZoom(1.0);
     try layout.setPages(&pages);
 
-    // Top of document
     const r0 = layout.visibleRange(0, 900, 0);
     try std.testing.expectEqual(@as(usize, 0), r0.start);
     try std.testing.expectEqual(@as(usize, 1), r0.end);
 
-    // With prefetch = 2
     const r0p = layout.visibleRange(0, 900, 2);
     try std.testing.expectEqual(@as(usize, 0), r0p.start);
     try std.testing.expectEqual(@as(usize, 3), r0p.end);

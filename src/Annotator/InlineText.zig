@@ -168,10 +168,7 @@ pub fn begin(
     c.gtk_text_buffer_get_end_iter(buffer, &end);
     c.gtk_text_buffer_place_cursor(buffer, &end);
 
-    const keys = c.gtk_event_controller_key_new().?;
-    c.gtk_event_controller_set_propagation_phase(keys, c.GTK_PHASE_CAPTURE);
-    ui.connect(keys, "key-pressed", &onKeyPressed, self);
-    c.gtk_widget_add_controller(view, keys);
+    ui.onKey(view, true, &onKeyPressed, self);
     // The view does not ask for more room as it fills up: re-place it on every edit
     ui.connect(buffer, "changed", &onBufferChanged, self);
 

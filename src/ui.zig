@@ -29,6 +29,26 @@ pub fn onClick(widget: anytype, button: c.guint, on_pressed: anytype, data: ?*an
     return gesture;
 }
 
+/// Call each of `on_begin`, `on_update` and `on_end` not null as `widget` is dragged
+/// with `button`
+pub fn onDrag(widget: anytype, button: c.guint, on_begin: anytype, on_update: anytype, on_end: anytype, data: ?*anyopaque) *c.GtkGesture {
+    const gesture: *c.GtkGesture = c.gtk_gesture_drag_new().?;
+    c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, gesture), button);
+    if (@TypeOf(on_begin) != @TypeOf(null)) connect(gesture, "drag-begin", on_begin, data);
+    if (@TypeOf(on_update) != @TypeOf(null)) connect(gesture, "drag-update", on_update, data);
+    if (@TypeOf(on_end) != @TypeOf(null)) connect(gesture, "drag-end", on_end, data);
+    c.gtk_widget_add_controller(cast(*c.GtkWidget, widget), cast(*c.GtkEventController, gesture));
+    return gesture;
+}
+
+/// Call `on_pressed` for the keys pressed in `widget`; with `capture`, before its children
+pub fn onKey(widget: anytype, capture: bool, on_pressed: anytype, data: ?*anyopaque) void {
+    const keys: *c.GtkEventController = c.gtk_event_controller_key_new().?;
+    if (capture) c.gtk_event_controller_set_propagation_phase(keys, c.GTK_PHASE_CAPTURE);
+    connect(keys, "key-pressed", on_pressed, data);
+    c.gtk_widget_add_controller(cast(*c.GtkWidget, widget), keys);
+}
+
 pub const TextureCache = PageCache(draw.Texture, draw.unref);
 
 /// Enable or disable the simple action `name` of `map`

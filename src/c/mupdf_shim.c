@@ -121,10 +121,6 @@ TpzContext *tpz_context_clone(TpzContext *root) {
     return clone;
 }
 
-const char *tpz_mupdf_version(void) {
-    return FZ_VERSION;
-}
-
 void tpz_context_free(TpzContext *ctx) {
     if (!ctx) return;
     if (ctx->fz) {
@@ -261,14 +257,6 @@ int tpz_doc_set_metadata(TpzContext *ctx, TpzDoc *doc, const char *key, const ch
     return run(ctx, doc, do_set_metadata, kv, NULL, 0);
 }
 
-int64_t tpz_parse_date(TpzContext *ctx, const char *text) {
-    return pdf_parse_date(ctx->fz, text);
-}
-
-const char *tpz_format_date(TpzContext *ctx, int64_t time, char *buf, size_t size) {
-    return pdf_format_date(ctx->fz, time, buf, size);
-}
-
 static void do_page_labels(fz_context *fz, TpzDoc *doc, void *args) {
     pdf_document *pdf = need_pdf(fz, doc);
     /* Without /PageLabels MuPDF would number pages itself: emit none instead */
@@ -350,10 +338,6 @@ static void each_annot_in_order(fz_context *fz, pdf_page *page, AnnotVisit visit
     }
 }
 
-typedef struct RunAnnotArgs {
-    fz_device *dev;
-} RunAnnotArgs;
-
 /* The object number of the annotation `annot` answers; 0 if none */
 static int reply_parent(fz_context *fz, pdf_annot *annot) {
     return pdf_to_num(fz, pdf_dict_get(fz, pdf_annot_obj(fz, annot), PDF_NAME(IRT)));
@@ -366,7 +350,7 @@ static int is_reply_note(fz_context *fz, pdf_annot *annot) {
 
 static void run_annot_visit(fz_context *fz, pdf_annot *annot, int is_widget, void *ud) {
     if (!is_widget && is_reply_note(fz, annot)) return;
-    pdf_run_annot(fz, annot, ((RunAnnotArgs *)ud)->dev, fz_identity, NULL);
+    pdf_run_annot(fz, annot, ud, fz_identity, NULL);
 }
 
 static void do_new_display_list(fz_context *fz, TpzDoc *doc, void *args) {
@@ -385,8 +369,7 @@ static void do_new_display_list(fz_context *fz, TpzDoc *doc, void *args) {
         list = fz_new_display_list(fz, fz_bound_page(fz, (fz_page *)page));
         dev = fz_new_list_device(fz, list);
         pdf_run_page_contents(fz, page, dev, fz_identity, NULL);
-        RunAnnotArgs r = { dev };
-        each_annot_in_order(fz, page, run_annot_visit, &r);
+        each_annot_in_order(fz, page, run_annot_visit, dev);
         fz_close_device(fz, dev);
         a->result = list;
         list = NULL;
@@ -659,11 +642,12 @@ typedef struct SearchArgs {
     Emitter out;
 } SearchArgs;
 
-typedef struct SelectionArgs {
+typedef struct CopyArgs {
     TpzStext *st;
     fz_point a, b;
+    int block;
     Emitter out;
-} SelectionArgs;
+} CopyArgs;
 
 static void do_needle_valid(fz_context *fz, TpzDoc *doc, void *args) {
     (void)doc;
@@ -725,93 +709,21 @@ int tpz_image_png(TpzContext *ctx, TpzImage *image, TpzEmit emit_bytes, void *us
     return run(ctx, NULL, do_image_png, &a, NULL, 0);
 }
 
-static void do_highlight(fz_context *fz, TpzDoc *doc, void *args) {
-    (void)doc;
-    const SelectionArgs *a = args;
-    fz_quad quads[1024];
-    int n = fz_highlight_selection(fz, (fz_stext_page *)a->st, a->a, a->b, quads, 1024);
-    for (int i = 0; i < n; i++) {
-        fz_rect r = fz_rect_from_quad(quads[i]);
-        emit(fz, &a->out, &r);
-    }
-}
-
-int tpz_stext_highlight(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit_rect, void *user) {
-    SelectionArgs a = { st, { ax, ay }, { bx, by }, { emit_rect, user } };
-    return run(ctx, NULL, do_highlight, &a, NULL, 0);
-}
-
-typedef struct SnapArgs {
-    TpzStext *st;
-    fz_point a, b;
-    int mode;
-} SnapArgs;
-
-static void do_snap(fz_context *fz, TpzDoc *doc, void *args) {
-    (void)doc;
-    SnapArgs *s = args;
-    fz_snap_selection(fz, (fz_stext_page *)s->st, &s->a, &s->b, s->mode);
-}
-
-int tpz_stext_snap(TpzContext *ctx, TpzStext *st, TpzPoint *a, TpzPoint *b, int mode) {
-    SnapArgs s = { st, *a, *b, mode };
-    int status = run(ctx, NULL, do_snap, &s, NULL, 0);
-    *a = s.a, *b = s.b;
-    return status;
-}
-
 static void do_copy(fz_context *fz, TpzDoc *doc, void *args) {
     (void)doc;
-    const SelectionArgs *a = args;
-    char *text = fz_copy_selection(fz, (fz_stext_page *)a->st, a->a, a->b, 0);
+    const CopyArgs *a = args;
+    fz_stext_page *page = (fz_stext_page *)a->st;
+    char *text = a->block
+        ? fz_copy_rectangle(fz, page, fz_make_rect(fminf(a->a.x, a->b.x), fminf(a->a.y, a->b.y), fmaxf(a->a.x, a->b.x), fmaxf(a->a.y, a->b.y)), 0)
+        : fz_copy_selection(fz, page, a->a, a->b, 0);
     fz_try(fz) emit(fz, &a->out, text);
     fz_always(fz) fz_free(fz, text);
     fz_catch(fz) fz_rethrow(fz);
 }
 
-int tpz_stext_copy(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit_text, void *user) {
-    SelectionArgs a = { st, { ax, ay }, { bx, by }, { emit_text, user } };
-    return run(ctx, NULL, do_copy, &a, NULL, 0);
-}
-static fz_rect block_area(const SelectionArgs *a) {
-    return (fz_rect){ fminf(a->a.x, a->b.x), fminf(a->a.y, a->b.y), fmaxf(a->a.x, a->b.x), fmaxf(a->a.y, a->b.y) };
-}
-
-/* Each line's characters in the box, as fz_copy_rectangle takes them */
-static void do_highlight_block(fz_context *fz, TpzDoc *doc, void *args) {
-    (void)doc;
-    const SelectionArgs *a = args;
-    fz_rect area = block_area(a);
-    for (fz_stext_block *block = ((fz_stext_page *)a->st)->first_block; block; block = block->next) {
-        if (block->type != FZ_STEXT_BLOCK_TEXT) continue;
-        for (fz_stext_line *line = block->u.t.first_line; line; line = line->next) {
-            fz_rect r = fz_empty_rect;
-            for (fz_stext_char *ch = line->first_char; ch; ch = ch->next) {
-                fz_rect cr = fz_rect_from_quad(ch->quad);
-                if (!fz_is_empty_rect(fz_intersect_rect(cr, area))) r = fz_union_rect(r, cr);
-            }
-            if (!fz_is_empty_rect(r)) emit(fz, &a->out, &r);
-        }
-    }
-}
-
-int tpz_stext_highlight_block(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit_rect, void *user) {
-    SelectionArgs a = { st, { ax, ay }, { bx, by }, { emit_rect, user } };
-    return run(ctx, NULL, do_highlight_block, &a, NULL, 0);
-}
-
-static void do_copy_block(fz_context *fz, TpzDoc *doc, void *args) {
-    (void)doc;
-    const SelectionArgs *a = args;
-    char *text = fz_copy_rectangle(fz, (fz_stext_page *)a->st, block_area(a), 0);
-    fz_try(fz) emit(fz, &a->out, text);
-    fz_always(fz) fz_free(fz, text);
-    fz_catch(fz) fz_rethrow(fz);
-}
-
-int tpz_stext_copy_block(TpzContext *ctx, TpzStext *st, float ax, float ay, float bx, float by, TpzEmit emit_text, void *user) {
-    SelectionArgs a = { st, { ax, ay }, { bx, by }, { emit_text, user } };
-    return run(ctx, NULL, do_copy_block, &a, NULL, 0);
+int tpz_stext_copy(TpzContext *ctx, TpzStext *st, TpzPoint a, TpzPoint b, int block, TpzEmit emit_text, void *user) {
+    CopyArgs args = { st, a, b, block, { emit_text, user } };
+    return run(ctx, NULL, do_copy, &args, NULL, 0);
 }
 
 /* ---- Fonts ---- */
@@ -916,11 +828,6 @@ static void do_list_fonts(fz_context *fz, TpzDoc *doc, void *args) {
 int tpz_doc_list_fonts(TpzContext *ctx, TpzDoc *doc, TpzEmit emit_font, void *user) {
     FontScan scan = { { emit_font, user }, NULL, NULL };
     return run(ctx, doc, do_list_fonts, &scan, NULL, 0);
-}
-
-int tpz_is_base14_font(TpzContext *ctx, const char *name) {
-    int len;
-    return fz_lookup_base14_font(ctx->fz, name, &len) != NULL;
 }
 
 static int action_is_js(fz_context *fz, pdf_obj *action) {
@@ -1772,14 +1679,8 @@ int tpz_doc_move_annot(TpzContext *ctx, TpzDoc *doc, int src_page, int obj_num, 
     return run(ctx, doc, do_move_annot, &a, err_buf, err_len) == 0 ? a.out_obj_num : -1;
 }
 
-typedef struct CopyAnnotArgs {
-    int page;
-    int obj_num;
-    Emitter out;
-} CopyAnnotArgs;
-
 static void do_copy_annot(fz_context *fz, TpzDoc *doc, void *args) {
-    const CopyAnnotArgs *a = args;
+    const PageArgs *a = args;
     pdf_document *pdf = need_pdf(fz, doc);
     pdf_page *page = NULL, *clip_page = NULL;
     pdf_document *clip = NULL;
@@ -1830,7 +1731,7 @@ static void do_copy_annot(fz_context *fz, TpzDoc *doc, void *args) {
 }
 
 int tpz_doc_copy_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, TpzEmit emit_bytes, void *user) {
-    CopyAnnotArgs a = { page_num, obj_num, { emit_bytes, user } };
+    PageArgs a = { page_num, obj_num, { emit_bytes, user }, NULL };
     return run(ctx, doc, do_copy_annot, &a, NULL, 0);
 }
 
@@ -2515,22 +2416,22 @@ static int unrestricted(fz_context *fz, pdf_document *doc) {
     return 1;
 }
 
-typedef struct UnrestrictedArgs {
+typedef struct FileArgs {
     const char *path;
     const char *password;
     int result;
-} UnrestrictedArgs;
+} FileArgs;
 
 static void do_file_unrestricted(fz_context *fz, TpzDoc *unused, void *args) {
     (void)unused;
-    UnrestrictedArgs *a = args;
+    FileArgs *a = args;
     pdf_document *doc = open_unlocked(fz, a->path, a->password);
     a->result = unrestricted(fz, doc);
     pdf_drop_document(fz, doc);
 }
 
 int tpz_file_unrestricted(TpzContext *ctx, const char *path, const char *password, char *err_buf, size_t err_len) {
-    UnrestrictedArgs a = { path, password, 0 };
+    FileArgs a = { path, password, 0 };
     if (run(ctx, NULL, do_file_unrestricted, &a, err_buf, err_len) != 0) return -1;
     return a.result;
 }
@@ -2554,17 +2455,11 @@ static void redraw_widgets(fz_context *fz, pdf_document *doc) {
     }
 }
 
-typedef struct RepairArgs {
-    const char *path;
-    const char *password;
-    int result;
-} RepairArgs;
-
 /* MuPDF repairs a broken file as it reads it: on opening, or on reaching an object it
  * can't find, so every page is looked up */
 static void do_file_needs_repair(fz_context *fz, TpzDoc *unused, void *args) {
     (void)unused;
-    RepairArgs *a = args;
+    FileArgs *a = args;
     pdf_document *doc = open_unlocked(fz, a->path, a->password);
     fz_try(fz) {
         int n = pdf_count_pages(fz, doc);
@@ -2578,7 +2473,7 @@ static void do_file_needs_repair(fz_context *fz, TpzDoc *unused, void *args) {
 }
 
 int tpz_file_needs_repair(TpzContext *ctx, const char *path, const char *password, char *err_buf, size_t err_len) {
-    RepairArgs a = { path, password, 0 };
+    FileArgs a = { path, password, 0 };
     if (run(ctx, NULL, do_file_needs_repair, &a, err_buf, err_len) != 0) return -1;
     return a.result;
 }
