@@ -1,8 +1,8 @@
 /* The C between Zig and MuPDF. A MuPDF error longjmps to the innermost fz_try, which
  * must never lie past a Zig frame. So C holds only one-call fz_try wrappers (TPZ_CALLS
- * below), plus tpz_fail and the context setup. Every sequence of calls, every loop and
- * every cleanup goes in Zig, through mupdf.call. A call that may throw is always wrapped,
- * and only a pure accessor is called directly. */
+ * below), plus tpz_fail. Every sequence of calls, every loop and every cleanup goes in
+ * Zig, through mupdf.call. A call that may throw is always wrapped, and only a pure
+ * accessor is called directly. */
 
 #ifndef TPZ_MUPDF_SHIM_H
 #define TPZ_MUPDF_SHIM_H
@@ -16,51 +16,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-typedef struct TpzDoc TpzDoc;
-
-/* A MuPDF context, with the locks it shares with its clones if it is the root one */
-typedef struct TpzContext {
-    fz_context *fz;
-    struct TpzLocks *locks;
-} TpzContext;
-
-/* A call that fails leaves why for fz_caught_message on its context */
-
-/* Root & worker context lifecycle */
-TpzContext *tpz_context_new(size_t max_store_bytes);
-TpzContext *tpz_context_clone(TpzContext *root);
-void tpz_context_free(TpzContext *ctx);
-
-typedef struct TpzDocInfo {
-    int page_count;
-    int is_pdf;
-    /* Laid out by MuPDF (EPUB, MOBI, FB2…) */
-    int is_reflowable;
-    int needs_password;
-} TpzDocInfo;
-
-/* Open the document at `path`. Reflowable documents are laid out on A5 pages with text
- * `em` points high, 0 for MuPDF's default, styled by their own stylesheets when
- * `document_css`, and by `user_css` over them, when not NULL. */
-TpzDoc *tpz_doc_open(
-    TpzContext *ctx,
-    const char *path,
-    const char *password,
-    float em,
-    int document_css,
-    const char *user_css,
-    TpzDocInfo *out_info
-);
-void tpz_doc_close(TpzContext *ctx, TpzDoc *doc);
-
-/* ---- The document, for the MuPDF calls below, made with it locked ---- */
-
-void tpz_doc_lock(TpzDoc *doc);
-void tpz_doc_unlock(TpzDoc *doc);
-/* The document's PDF, or NULL if it is not one */
-pdf_document *tpz_doc_pdf(TpzContext *ctx, TpzDoc *doc);
-fz_document *tpz_doc_fz(TpzDoc *doc);
 
 /* ---- MuPDF calls that may throw, made from Zig ----
  * tpz_<call>(fz, args..., [&result]) makes MuPDF's <call>(fz, args...) under fz_try:
@@ -256,6 +211,13 @@ fz_document *tpz_doc_fz(TpzDoc *doc);
     GET(fz_buffer *, fz_new_buffer_from_copied_data, (fz_context *fz, const unsigned char *data, size_t len), (fz, data, len)) \
     GET(fz_output *, fz_new_output_with_buffer, (fz_context *fz, fz_buffer *buf), (fz, buf)) \
     GET(fz_pixmap *, fz_new_pixmap_with_bbox, (fz_context *fz, fz_colorspace *cs, fz_irect bbox, fz_separations *seps, int alpha), (fz, cs, bbox, seps, alpha)) \
+    DO(fz_register_document_handlers, (fz_context *fz), (fz)) \
+    DO(fz_set_user_css, (fz_context *fz, const char *text), (fz, text)) \
+    GET(fz_document *, fz_open_document, (fz_context *fz, const char *filename), (fz, filename)) \
+    GET(int, fz_needs_password, (fz_context *fz, fz_document *doc), (fz, doc)) \
+    GET(int, fz_authenticate_password, (fz_context *fz, fz_document *doc, const char *password), (fz, doc, password)) \
+    GET(int, fz_is_document_reflowable, (fz_context *fz, fz_document *doc), (fz, doc)) \
+    DO(fz_layout_document, (fz_context *fz, fz_document *doc, float w, float h, float em), (fz, doc, w, h, em)) \
     GET(fz_device *, fz_new_draw_device, (fz_context *fz, fz_matrix ctm, fz_pixmap *pix), (fz, ctm, pix))
 
 #define TPZ_DECLARE_DO(f, params, args) int tpz_##f params;

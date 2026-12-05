@@ -1,7 +1,6 @@
-//! The part of MuPDF that Zig calls itself: its data, functions that never throw, and
-//! lookups in structured text built on them. A MuPDF error longjmps to the innermost
-//! fz_try, past any Zig frame between, which is undefined behaviour: whatever may throw,
-//! allocation included, is called from the C shim, under its fz_try.
+//! MuPDF as Zig calls it. A MuPDF error longjmps to the innermost fz_try, past any Zig
+//! frame between, which is undefined behaviour: whatever may throw, allocation included,
+//! goes through `call`, under the shim's fz_try; only what never throws is called directly.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -47,13 +46,13 @@ const intersectRect = c.fz_intersect_rect;
 pub const version = c.FZ_VERSION;
 
 /// A PDF date ("D:20250520123456+02'00'"…) as seconds since 1970, or null
-pub fn parseDate(ctx: *c.TpzContext, text: [*:0]const u8) ?i64 {
+pub fn parseDate(ctx: *Ctx, text: [*:0]const u8) ?i64 {
     const t = c.pdf_parse_date(context(ctx), text);
     return if (t > 0) t else null;
 }
 
 /// `time`, seconds since 1970, as a PDF date in UTC
-pub fn formatDate(ctx: *c.TpzContext, time: i64, buf: []u8) ?[:0]const u8 {
+pub fn formatDate(ctx: *Ctx, time: i64, buf: []u8) ?[:0]const u8 {
     const text = c.pdf_format_date(context(ctx), time, buf.ptr, buf.len) orelse return null;
     return std.mem.span(text);
 }
@@ -216,34 +215,110 @@ pub const AnnotsInOrder = struct {
     }
 };
 
+/// A MuPDF context for one thread. The root one owns the locks it shares with its clones,
+/// which MuPDF takes around what they share: allocation, the resource store, glyphs.
+pub const Ctx = struct {
+    fz: *Context,
+    /// Null in a clone
+    locks: ?*Locks,
+
+    const Locks = struct {
+        mutexes: [c.FZ_LOCK_MAX]std.c.pthread_mutex_t = @splat(.{}),
+        fz: c.fz_locks_context = undefined,
+
+        fn lock(user: ?*anyopaque, i: c_int) callconv(.c) void {
+            const locks: *Locks = @ptrCast(@alignCast(user));
+            _ = std.c.pthread_mutex_lock(&locks.mutexes[@intCast(i)]);
+        }
+
+        fn unlock(user: ?*anyopaque, i: c_int) callconv(.c) void {
+            const locks: *Locks = @ptrCast(@alignCast(user));
+            _ = std.c.pthread_mutex_unlock(&locks.mutexes[@intCast(i)]);
+        }
+    };
+
+    const gpa = std.heap.c_allocator;
+
+    fn quiet(_: ?*anyopaque, _: [*c]const u8) callconv(.c) void {}
+
+    fn wrap(fz: *Context, locks: ?*Locks) ?*Ctx {
+        const ctx = gpa.create(Ctx) catch return null;
+        ctx.* = .{ .fz = fz, .locks = locks };
+        c.fz_set_warning_callback(fz, quiet, null);
+        c.fz_set_error_callback(fz, quiet, null);
+        return ctx;
+    }
+
+    /// A root context, opening every kind of document MuPDF can, its store holding up to
+    /// `max_store` bytes, or MuPDF's default for 0. Free it with `deinit`.
+    pub fn init(max_store: usize) ?*Ctx {
+        const locks = gpa.create(Locks) catch return null;
+        locks.* = .{};
+        locks.fz = .{ .user = locks, .lock = Locks.lock, .unlock = Locks.unlock };
+        const store = if (max_store > 0) max_store else c.FZ_STORE_DEFAULT;
+        const fz = c.fz_new_context_imp(null, &locks.fz, store, version) orelse {
+            gpa.destroy(locks);
+            return null;
+        };
+        const ctx = wrap(fz, locks) orelse {
+            c.fz_drop_context(fz);
+            gpa.destroy(locks);
+            return null;
+        };
+        call(fz, .fz_register_document_handlers, .{}) catch {
+            ctx.deinit();
+            return null;
+        };
+        return ctx;
+    }
+
+    /// A context for another thread, sharing `root`'s store; free it before `root`
+    pub fn clone(root: *Ctx) ?*Ctx {
+        const fz = c.fz_clone_context(root.fz) orelse return null;
+        return wrap(fz, null) orelse {
+            c.fz_drop_context(fz);
+            return null;
+        };
+    }
+
+    pub fn deinit(ctx: *Ctx) void {
+        c.fz_drop_context(ctx.fz);
+        if (ctx.locks) |locks| {
+            for (&locks.mutexes) |*m| _ = std.c.pthread_mutex_destroy(m);
+            gpa.destroy(locks);
+        }
+        gpa.destroy(ctx);
+    }
+};
+
 /// The message of the last error MuPDF threw in `ctx`, or a shim call failed with
-pub fn caughtMessage(ctx: *c.TpzContext) [:0]const u8 {
-    return std.mem.span(c.fz_caught_message(context(ctx)));
+pub fn caughtMessage(ctx: *Ctx) [:0]const u8 {
+    return std.mem.span(c.fz_caught_message(ctx.fz));
 }
 
-/// The MuPDF context of a shim one
-pub fn context(ctx: *c.TpzContext) *Context {
-    return ctx.fz.?;
+/// The MuPDF context of `ctx`
+pub fn context(ctx: *Ctx) *Context {
+    return ctx.fz;
 }
 
-pub fn keepDisplayList(ctx: *c.TpzContext, dl: *c.fz_display_list) ?*c.fz_display_list {
+pub fn keepDisplayList(ctx: *Ctx, dl: *c.fz_display_list) ?*c.fz_display_list {
     return c.fz_keep_display_list(context(ctx), dl);
 }
 
-pub fn dropDisplayList(ctx: *c.TpzContext, dl: *c.fz_display_list) void {
+pub fn dropDisplayList(ctx: *Ctx, dl: *c.fz_display_list) void {
     c.fz_drop_display_list(context(ctx), dl);
 }
 
-pub fn boundDisplayList(ctx: *c.TpzContext, dl: *c.fz_display_list) Rect {
+pub fn boundDisplayList(ctx: *Ctx, dl: *c.fz_display_list) Rect {
     return c.fz_bound_display_list(context(ctx), dl);
 }
 
-pub fn dropStext(ctx: *c.TpzContext, st: *c.fz_stext_page) void {
+pub fn dropStext(ctx: *Ctx, st: *c.fz_stext_page) void {
     c.fz_drop_stext_page(context(ctx), st);
 }
 
 /// A copy of `buf`'s bytes, which it drops
-pub fn takeBuffer(ctx: *c.TpzContext, allocator: Allocator, buf: *c.fz_buffer) Allocator.Error![]u8 {
+pub fn takeBuffer(ctx: *Ctx, allocator: Allocator, buf: *c.fz_buffer) Allocator.Error![]u8 {
     defer c.fz_drop_buffer(context(ctx), buf);
     var data: [*c]u8 = undefined;
     const len = c.fz_buffer_storage(context(ctx), buf, &data);
@@ -251,14 +326,14 @@ pub fn takeBuffer(ctx: *c.TpzContext, allocator: Allocator, buf: *c.fz_buffer) A
 }
 
 /// A copy of `text`, which it frees; null if empty
-pub fn takeString(ctx: *c.TpzContext, allocator: Allocator, text: [*:0]u8) Allocator.Error!?[:0]u8 {
+pub fn takeString(ctx: *Ctx, allocator: Allocator, text: [*:0]u8) Allocator.Error!?[:0]u8 {
     defer c.fz_free(context(ctx), text);
     const s = std.mem.span(text);
     return if (s.len == 0) null else try allocator.dupeSentinel(u8, s, 0);
 }
 
 /// The bytes of `image` as its file embeds them, if a JPEG: they need no re-encoding
-pub fn embeddedJpeg(ctx: *c.TpzContext, image: *Image) ?[]const u8 {
+pub fn embeddedJpeg(ctx: *Ctx, image: *Image) ?[]const u8 {
     const cbuf = c.fz_compressed_image_buffer(context(ctx), image);
     if (cbuf == null or cbuf.*.buffer == null or cbuf.*.params.type != c.FZ_IMAGE_JPEG) return null;
     var data: [*c]u8 = undefined;
@@ -291,12 +366,12 @@ pub const SelectMode = enum(c_int) {
 };
 
 /// Widen the selection from `a` to `b`, in place, to whole words or lines
-pub fn snapSelection(ctx: *c.TpzContext, page: *StextPage, a: *Point, b: *Point, mode: SelectMode) void {
+pub fn snapSelection(ctx: *Ctx, page: *StextPage, a: *Point, b: *Point, mode: SelectMode) void {
     _ = c.fz_snap_selection(context(ctx), page, a, b, @backingInt(mode));
 }
 
 /// The rectangles highlighting the text read from `a` to `b`
-pub fn highlightSelection(allocator: Allocator, ctx: *c.TpzContext, page: *StextPage, a: Point, b: Point) Allocator.Error![]Rect {
+pub fn highlightSelection(allocator: Allocator, ctx: *Ctx, page: *StextPage, a: Point, b: Point) Allocator.Error![]Rect {
     var quads: [1024]c.fz_quad = undefined;
     const n: usize = @intCast(c.fz_highlight_selection(context(ctx), page, a, b, &quads, quads.len));
     const rects = try allocator.alloc(Rect, n);

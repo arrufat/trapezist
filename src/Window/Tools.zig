@@ -334,7 +334,7 @@ const Job = struct {
     tools: *Tools,
     thread: std.Thread = undefined,
     /// A MuPDF context of its own: the document may close meanwhile
-    ctx: *mc.TpzContext,
+    ctx: *mupdf.Ctx,
     src: [:0]u8,
     dest: [:0]u8,
     /// Written here, beside `dest`, and then moved over it, as it may be the open file

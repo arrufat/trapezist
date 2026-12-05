@@ -41,7 +41,7 @@ pub const RenderedPixmap = struct {
 
     /// `dl` drawn through `ctm` onto the device pixels of `bbox`, 4 bytes each.
     /// Thread-safe with a context of the thread's own.
-    fn draw(ctx: *mc.TpzContext, dl: *mc.fz_display_list, ctm: mupdf.Matrix, bbox: mupdf.IRect, layout: Layout) ?RenderedPixmap {
+    fn draw(ctx: *mupdf.Ctx, dl: *mc.fz_display_list, ctm: mupdf.Matrix, bbox: mupdf.IRect, layout: Layout) ?RenderedPixmap {
         const w = bbox.x1 - bbox.x0;
         const h = bbox.y1 - bbox.y0;
         const stride = w * 4;
@@ -86,7 +86,7 @@ const MAX_PAGE_PIXELS = 16384;
 
 /// Where page display list `dl` lands drawn at `scale`, turned `rotation_deg`: through
 /// `ctm`, onto the device pixels `bbox`, or with `clip` those of one tile of it
-fn placePage(ctx: *mc.TpzContext, dl: *mc.fz_display_list, scale: f32, rotation_deg: i32, clip: ?Clip) ?struct { ctm: mupdf.Matrix, bbox: mupdf.IRect } {
+fn placePage(ctx: *mupdf.Ctx, dl: *mc.fz_display_list, scale: f32, rotation_deg: i32, clip: ?Clip) ?struct { ctm: mupdf.Matrix, bbox: mupdf.IRect } {
     if (scale <= 0) return null;
     const bounds = mupdf.boundDisplayList(ctx, dl);
     var ctm = pageTransform(scale, rotation_deg);
@@ -447,8 +447,8 @@ const DisplayListEntry = struct {
 
 allocator: Allocator,
 io: Io,
-root_ctx: *mc.TpzContext,
-doc: *mc.TpzDoc,
+root_ctx: *mupdf.Ctx,
+doc: Doc,
 page_sizes: []geometry.PageSizePt,
 outline: ?[]OutlineItem = null,
 /// Each page's label, looked up once on first use (main thread); null when the PDF has
@@ -579,6 +579,72 @@ const PageTables = struct {
     }
 };
 
+/// The open document, and the lock the calls on it are made under. It is recursive, as the
+/// calls of an undo step take it again.
+const Doc = struct {
+    fz: *mc.fz_document,
+    mutex: std.c.pthread_mutex_t = .{},
+    /// The thread holding the lock, 0 for none, and how many times it took it
+    owner: std.atomic.Value(std.Thread.Id) = .init(0),
+    depth: u32 = 0,
+
+    fn lock(d: *Doc) void {
+        const me = std.Thread.getCurrentId();
+        // Only this thread can have set the owner to itself
+        if (d.owner.load(.monotonic) != me) {
+            _ = std.c.pthread_mutex_lock(&d.mutex);
+            d.owner.store(me, .monotonic);
+        }
+        d.depth += 1;
+    }
+
+    fn unlock(d: *Doc) void {
+        d.depth -= 1;
+        if (d.depth > 0) return;
+        d.owner.store(0, .monotonic);
+        _ = std.c.pthread_mutex_unlock(&d.mutex);
+    }
+
+    /// The document's PDF, or null if it is not one
+    fn pdf(d: *const Doc, fz: *mc.fz_context) ?*mc.pdf_document {
+        return mc.pdf_specifics(fz, d.fz);
+    }
+};
+
+const OpenedFile = struct {
+    doc: *mc.fz_document,
+    page_count: c_int,
+    is_pdf: bool,
+    is_reflowable: bool,
+};
+
+/// Open the document at `path` in `fz`, whose context is its alone. Reflowable documents
+/// are laid out on A5 pages as `book` says. `needs_password` is set when it fails for want
+/// of the right password.
+fn openFile(fz: *mc.fz_context, path: [*:0]const u8, password: ?[*:0]const u8, book: BookLayout, needs_password: *bool) mupdf.Error!OpenedFile {
+    // Read when the document is laid out
+    mc.fz_set_use_document_css(fz, @intFromBool(book.document_css));
+    if (book.css) |css| try mupdf.call(fz, .fz_set_user_css, .{css});
+    const doc = try mupdf.call(fz, .fz_open_document, .{path}) orelse return mupdf.fail(fz, "cannot open the document");
+    errdefer mc.fz_drop_document(fz, doc);
+    if (try mupdf.call(fz, .fz_needs_password, .{doc}) != 0) {
+        const ok = if (password) |p| try mupdf.call(fz, .fz_authenticate_password, .{ doc, p }) != 0 else false;
+        if (!ok) {
+            needs_password.* = true;
+            return mupdf.fail(fz, if (password != null) "Incorrect password" else "Document is password-protected");
+        }
+    }
+    const reflowable = try mupdf.call(fz, .fz_is_document_reflowable, .{doc}) != 0;
+    if (book.em > 0 and reflowable)
+        try mupdf.call(fz, .fz_layout_document, .{ doc, @as(f32, mc.FZ_DEFAULT_LAYOUT_W), @as(f32, mc.FZ_DEFAULT_LAYOUT_H), book.em });
+    return .{
+        .doc = doc,
+        .page_count = try mupdf.call(fz, .fz_count_pages, .{doc}),
+        .is_pdf = mc.pdf_specifics(fz, doc) != null,
+        .is_reflowable = reflowable,
+    };
+}
+
 /// Open `path_z`, laying it out as `book` says when it is reflowable
 pub fn openWithLayout(
     allocator: Allocator,
@@ -588,26 +654,17 @@ pub fn openWithLayout(
     book: BookLayout,
     err_buf: []u8,
 ) OpenError!*Document {
-    const root_ctx = mc.tpz_context_new(256 * 1024 * 1024) orelse return error.ContextInitFailed;
-    errdefer mc.tpz_context_free(root_ctx);
+    const root_ctx = mupdf.Ctx.init(256 * 1024 * 1024) orelse return error.ContextInitFailed;
+    errdefer root_ctx.deinit();
 
-    var info: mc.TpzDocInfo = .{};
-    const c_doc = mc.tpz_doc_open(
-        root_ctx,
-        path_z.ptr,
-        if (password_z) |pw| pw.ptr else null,
-        book.em,
-        @intFromBool(book.document_css),
-        book.css,
-        &info,
-    ) orelse {
+    var needs_password = false;
+    const info = openFile(root_ctx.fz, path_z.ptr, if (password_z) |pw| pw.ptr else null, book, &needs_password) catch {
         if (err_buf.len > 0) copyZ(err_buf, mupdf.caughtMessage(root_ctx));
-        if (info.needs_password != 0) return error.NeedsPassword;
-        return error.OpenFailed;
+        return if (needs_password) error.NeedsPassword else error.OpenFailed;
     };
-    errdefer mc.tpz_doc_close(root_ctx, c_doc);
+    errdefer mc.fz_drop_document(root_ctx.fz, info.doc);
 
-    const tables = PageTables.load(allocator, readerOf(root_ctx, c_doc), info.page_count, true) catch |err| {
+    const tables = PageTables.load(allocator, readerOf(root_ctx, info.doc), info.page_count, true) catch |err| {
         if (err == error.PageSizeFailed and err_buf.len > 0) copyZ(err_buf, mupdf.caughtMessage(root_ctx));
         return err;
     };
@@ -618,12 +675,12 @@ pub fn openWithLayout(
         .allocator = allocator,
         .io = io,
         .root_ctx = root_ctx,
-        .doc = c_doc,
+        .doc = .{ .fz = info.doc },
         .page_sizes = tables.sizes,
         .page_links = tables.links,
         .page_annots = tables.annots,
-        .is_pdf = info.is_pdf != 0,
-        .is_reflowable = info.is_reflowable != 0,
+        .is_pdf = info.is_pdf,
+        .is_reflowable = info.is_reflowable,
     };
     var format_buf: [16]u8 = undefined;
     const format = self.metadata("format", &format_buf) orelse "";
@@ -651,8 +708,8 @@ fn fail(self: *Document, err: anytype) @TypeOf(err) {
 /// Make a change of the PDF, `f` given an Edit and `args`, as one undo step named `name`,
 /// or with `merge` as part of the last one: undone if it fails, failing with `err`
 fn editStep(self: *Document, name: [*:0]const u8, merge: bool, err: anytype, comptime f: anytype, args: anytype) @TypeOf(err)!EditResult(f) {
-    mc.tpz_doc_lock(self.doc);
-    defer mc.tpz_doc_unlock(self.doc);
+    self.doc.lock();
+    defer self.doc.unlock();
     const fz = mupdf.context(self.root_ctx);
     const pdf = self.needPdf() catch return self.fail(err);
     beginStep(fz, pdf, name, merge) catch return self.fail(err);
@@ -678,14 +735,14 @@ fn beginStep(fz: *mc.fz_context, pdf: *mc.pdf_document, name: [*:0]const u8, mer
 
 /// The document's PDF, failing for any other document
 fn needPdf(self: *Document) mupdf.Error!*mc.pdf_document {
-    return mc.tpz_doc_pdf(self.root_ctx, self.doc) orelse mupdf.fail(mupdf.context(self.root_ctx), "not a PDF document");
+    return self.doc.pdf(self.root_ctx.fz) orelse mupdf.fail(mupdf.context(self.root_ctx), "not a PDF document");
 }
 
 /// `f(fz, pdf, args...)` on the document's PDF under its lock; a failure, with why kept for
 /// `lastError`, fails with `err`
 fn withPdf(self: *Document, err: anytype, comptime f: anytype, args: anytype) @TypeOf(err)!void {
-    mc.tpz_doc_lock(self.doc);
-    defer mc.tpz_doc_unlock(self.doc);
+    self.doc.lock();
+    defer self.doc.unlock();
     const pdf = self.needPdf() catch return self.fail(err);
     @call(.auto, f, .{ mupdf.context(self.root_ctx), pdf } ++ args) catch return self.fail(err);
 }
@@ -702,22 +759,18 @@ fn EditResult(comptime f: anytype) type {
 }
 
 /// Reads of the document with `ctx`; the caller holds the document's lock
-fn reader(self: *Document, ctx: *mc.TpzContext) Read {
-    return readerOf(ctx, self.doc);
+fn reader(self: *Document, ctx: *mupdf.Ctx) Read {
+    return readerOf(ctx, self.doc.fz);
 }
 
-fn readerOf(ctx: *mc.TpzContext, c_doc: *mc.TpzDoc) Read {
-    return .{
-        .fz = mupdf.context(ctx),
-        .doc = mc.tpz_doc_fz(c_doc),
-        .pdf = mc.tpz_doc_pdf(ctx, c_doc),
-    };
+fn readerOf(ctx: *mupdf.Ctx, doc: *mc.fz_document) Read {
+    return .{ .fz = ctx.fz, .doc = doc, .pdf = mc.pdf_specifics(ctx.fz, doc) };
 }
 
 /// `f(reader, args...)`, reading with `ctx` under the document's lock
-fn read(self: *Document, ctx: *mc.TpzContext, comptime f: anytype, args: anytype) @typeInfo(@TypeOf(f)).@"fn".return_type.? {
-    mc.tpz_doc_lock(self.doc);
-    defer mc.tpz_doc_unlock(self.doc);
+fn read(self: *Document, ctx: *mupdf.Ctx, comptime f: anytype, args: anytype) @typeInfo(@TypeOf(f)).@"fn".return_type.? {
+    self.doc.lock();
+    defer self.doc.unlock();
     return @call(.auto, f, .{self.reader(ctx)} ++ args);
 }
 
@@ -725,7 +778,7 @@ fn read(self: *Document, ctx: *mc.TpzContext, comptime f: anytype, args: anytype
 fn editor(self: *Document) Edit {
     return .{
         .fz = mupdf.context(self.root_ctx),
-        .pdf = mc.tpz_doc_pdf(self.root_ctx, self.doc).?,
+        .pdf = self.doc.pdf(self.root_ctx.fz).?,
         .allocator = self.allocator,
         .now = Io.Clock.real.now(self.io).toSeconds(),
         .author = std.mem.sliceTo(&annot_author, 0),
@@ -787,8 +840,9 @@ pub fn deinit(self: *Document) void {
     self.allocator.free(self.page_sizes);
     if (self.epub_title) |t| self.allocator.free(t);
     self.unhideAnnot();
-    mc.tpz_doc_close(self.root_ctx, self.doc);
-    mc.tpz_context_free(self.root_ctx);
+    mc.fz_drop_document(self.root_ctx.fz, self.doc.fz);
+    _ = std.c.pthread_mutex_destroy(&self.doc.mutex);
+    self.root_ctx.deinit();
     self.allocator.destroy(self);
 }
 
@@ -800,9 +854,9 @@ pub fn title(self: *Document, buf: []u8) ?[]const u8 {
 /// Set metadata `key` ("info:Author"…) to `value`, a change to save like any other
 pub fn setMetadata(self: *Document, key: [*:0]const u8, value: [:0]const u8) !void {
     {
-        mc.tpz_doc_lock(self.doc);
-        defer mc.tpz_doc_unlock(self.doc);
-        mupdf.call(mupdf.context(self.root_ctx), .fz_set_metadata, .{ mc.tpz_doc_fz(self.doc), key, value.ptr }) catch return error.MetadataFailed;
+        self.doc.lock();
+        defer self.doc.unlock();
+        mupdf.call(mupdf.context(self.root_ctx), .fz_set_metadata, .{ self.doc.fz, key, value.ptr }) catch return error.MetadataFailed;
     }
     if (std.mem.eql(u8, std.mem.span(key), "info:ModDate")) self.mod_date_set = true;
     self.notify(.metadata);
@@ -886,8 +940,8 @@ fn freeOutline(allocator: Allocator, items: []const OutlineItem) void {
 /// Load and cache the document's Table of Contents (main thread).
 pub fn getOutline(self: *Document) []const OutlineItem {
     if (self.outline) |cached| return cached;
-    mc.tpz_doc_lock(self.doc);
-    defer mc.tpz_doc_unlock(self.doc);
+    self.doc.lock();
+    defer self.doc.unlock();
     self.outline = self.readOutline() catch &.{};
     return self.outline.?;
 }
@@ -900,7 +954,7 @@ const max_outline_items = 100_000;
 /// followed alongside, so each item is known by its object to edit it
 fn readOutline(self: *Document) (mupdf.Error || Allocator.Error)![]OutlineItem {
     const fz = mupdf.context(self.root_ctx);
-    const doc = mc.tpz_doc_fz(self.doc);
+    const doc = self.doc.fz;
     var items: std.ArrayList(OutlineItem) = .empty;
     defer {
         for (items.items) |it| self.allocator.free(it.title);
@@ -909,7 +963,7 @@ fn readOutline(self: *Document) (mupdf.Error || Allocator.Error)![]OutlineItem {
     const it = try mupdf.call(fz, .fz_new_outline_iterator, .{doc}) orelse return &.{};
     defer mc.fz_drop_outline_iterator(fz, it);
     var objs: [max_outline_depth]?*mc.pdf_obj = @splat(null);
-    if (mc.tpz_doc_pdf(self.root_ctx, self.doc)) |pdf| {
+    if (self.doc.pdf(self.root_ctx.fz)) |pdf| {
         const root = try mupdf.call(fz, .pdf_dict_get, .{ try mupdf.call(fz, .pdf_trailer, .{pdf}), mupdf.pdfName("Root") });
         const outlines = try mupdf.call(fz, .pdf_dict_get, .{ root, mupdf.pdfName("Outlines") });
         objs[0] = try mupdf.call(fz, .pdf_dict_get, .{ outlines, mupdf.pdfName("First") });
@@ -987,8 +1041,8 @@ pub fn freeLayers(allocator: Allocator, items: []const Layer) void {
 /// drawing of the pages changes, which are to be rendered again
 pub fn toggleLayer(self: *Document, index: usize) !void {
     {
-        mc.tpz_doc_lock(self.doc);
-        defer mc.tpz_doc_unlock(self.doc);
+        self.doc.lock();
+        defer self.doc.unlock();
         const pdf = self.needPdf() catch return error.LayerFailed;
         mupdf.call(mupdf.context(self.root_ctx), .pdf_toggle_layer_config_ui, .{ pdf, @as(c_int, @intCast(index)) }) catch return error.LayerFailed;
     }
@@ -1133,7 +1187,7 @@ pub fn fonts(self: *Document, allocator: Allocator) ![]FontInfo {
 
 /// Whether the PDF is linearized ("optimized" for the web)
 pub fn isLinearized(self: *Document) bool {
-    const pdf = mc.tpz_doc_pdf(self.root_ctx, self.doc) orelse return false;
+    const pdf = self.doc.pdf(self.root_ctx.fz) orelse return false;
     return mc.pdf_doc_was_linearized(mupdf.context(self.root_ctx), pdf) != 0;
 }
 
@@ -1374,16 +1428,16 @@ pub fn isEncrypted(self: *Document) bool {
 }
 
 pub fn hasUnsavedChanges(self: *Document) bool {
-    mc.tpz_doc_lock(self.doc);
-    defer mc.tpz_doc_unlock(self.doc);
-    const pdf = mc.tpz_doc_pdf(self.root_ctx, self.doc) orelse return false;
+    self.doc.lock();
+    defer self.doc.unlock();
+    const pdf = self.doc.pdf(self.root_ctx.fz) orelse return false;
     return mc.pdf_has_unsaved_changes(mupdf.context(self.root_ctx), pdf) != 0;
 }
 
 pub fn canSaveIncrementally(self: *Document) bool {
-    mc.tpz_doc_lock(self.doc);
-    defer mc.tpz_doc_unlock(self.doc);
-    const pdf = mc.tpz_doc_pdf(self.root_ctx, self.doc) orelse return false;
+    self.doc.lock();
+    defer self.doc.unlock();
+    const pdf = self.doc.pdf(self.root_ctx.fz) orelse return false;
     return (mupdf.call(mupdf.context(self.root_ctx), .pdf_can_be_saved_incrementally, .{pdf}) catch 0) != 0;
 }
 
@@ -1514,9 +1568,9 @@ pub const UndoState = struct { current: c_int, steps: c_int };
 
 pub fn undoState(self: *Document) UndoState {
     var st: UndoState = .{ .current = 0, .steps = 0 };
-    mc.tpz_doc_lock(self.doc);
-    defer mc.tpz_doc_unlock(self.doc);
-    const pdf = mc.tpz_doc_pdf(self.root_ctx, self.doc) orelse return st;
+    self.doc.lock();
+    defer self.doc.unlock();
+    const pdf = self.doc.pdf(self.root_ctx.fz) orelse return st;
     st.current = mc.pdf_undoredo_state(mupdf.context(self.root_ctx), pdf, &st.steps);
     return st;
 }
@@ -1591,9 +1645,9 @@ fn undoStep(fz: *mc.fz_context, pdf: *mc.pdf_document, redo_it: bool) mupdf.Erro
 
 /// The pages counted again, after a change to them or an undo or redo
 fn recountPages(self: *Document) mupdf.Error!usize {
-    mc.tpz_doc_lock(self.doc);
-    defer mc.tpz_doc_unlock(self.doc);
-    return @intCast(try mupdf.call(mupdf.context(self.root_ctx), .fz_count_pages, .{mc.tpz_doc_fz(self.doc)}));
+    self.doc.lock();
+    defer self.doc.unlock();
+    return @intCast(try mupdf.call(mupdf.context(self.root_ctx), .fz_count_pages, .{self.doc.fz}));
 }
 
 fn notifyStep(self: *Document, changed: Changed) void {
@@ -1701,8 +1755,8 @@ fn refreshPages(self: *Document, map: ?[]?usize, turned: []const usize) Allocato
 
     const count: c_int = @intCast(self.recountPages() catch self.pageCount());
     const tables = blk: {
-        mc.tpz_doc_lock(self.doc);
-        defer mc.tpz_doc_unlock(self.doc);
+        self.doc.lock();
+        defer self.doc.unlock();
         break :blk PageTables.load(self.allocator, self.reader(self.root_ctx), count, false);
     } catch |err| switch (err) {
         error.OutOfMemory => {
@@ -1917,8 +1971,8 @@ pub fn contentBox(self: *Document, page: usize) !?mc.fz_rect {
     if (page >= self.pageCount()) return error.NoSuchPage;
     const fz = mupdf.context(self.root_ctx);
     const area = blk: {
-        mc.tpz_doc_lock(self.doc);
-        defer mc.tpz_doc_unlock(self.doc);
+        self.doc.lock();
+        defer self.doc.unlock();
         break :blk self.editor().pageArea(page) catch return self.fail(error.PagesFailed);
     };
     const dl = self.acquireDisplayList(self.root_ctx, page) orelse return self.fail(error.PagesFailed);
@@ -2357,8 +2411,8 @@ pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page:
 /// of it, which `pasteAnnot` of this or another document takes. The caller owns it.
 pub fn copyAnnot(self: *Document, allocator: Allocator, page_index: usize, obj_num: i32) ![]u8 {
     if (!self.is_pdf) return error.CopyFailed;
-    mc.tpz_doc_lock(self.doc);
-    defer mc.tpz_doc_unlock(self.doc);
+    self.doc.lock();
+    defer self.doc.unlock();
     return self.editor().clipAnnot(allocator, page_index, obj_num) catch |e| switch (e) {
         error.OutOfMemory => e,
         error.MuPdf => self.fail(error.CopyFailed),
@@ -2369,8 +2423,8 @@ pub fn copyAnnot(self: *Document, allocator: Allocator, page_index: usize, obj_n
 /// where it was; either way kept on the page. Returns the new annotation.
 /// Leave `annot` out of rendering, the one left out before drawn again
 fn hideAnnot(self: *Document, annot: ?AnnotRef) void {
-    mc.tpz_doc_lock(self.doc);
-    defer mc.tpz_doc_unlock(self.doc);
+    self.doc.lock();
+    defer self.doc.unlock();
     self.unhideAnnot();
     const a = annot orelse return;
     const r = self.reader(self.root_ctx);
@@ -2561,13 +2615,13 @@ pub fn rewrite(
 
 /// A MuPDF context of its own, for work on another thread that outlives no document,
 /// such as `rewriteFile`; free it with `freeContext`
-pub fn newContext() ?*mc.TpzContext {
-    return mc.tpz_context_new(0);
+pub fn newContext() ?*mupdf.Ctx {
+    return mupdf.Ctx.init(0);
 }
 
 /// As `rewrite`, in `ctx`, on any thread: why it failed is left for `mupdf.caughtMessage`
 pub fn rewriteFile(
-    ctx: *mc.TpzContext,
+    ctx: *mupdf.Ctx,
     src_path_z: [:0]const u8,
     dest_path_z: [:0]const u8,
     password_z: ?[:0]const u8,
@@ -2649,9 +2703,9 @@ pub fn exportBegin(self: *Document, path_z: [:0]const u8, format: [*:0]const u8,
 
 /// Write page `page_index` as it is shown, annotations and all
 pub fn exportPage(self: *Document, ex: Export, page_index: usize) !void {
-    mc.tpz_doc_lock(self.doc);
-    defer mc.tpz_doc_unlock(self.doc);
-    ex.page(mupdf.context(self.root_ctx), mc.tpz_doc_fz(self.doc), page_index) catch return self.fail(error.ExportFailed);
+    self.doc.lock();
+    defer self.doc.unlock();
+    ex.page(mupdf.context(self.root_ctx), self.doc.fz, page_index) catch return self.fail(error.ExportFailed);
 }
 
 /// Finish writing; `ex` is gone either way
@@ -2680,12 +2734,12 @@ pub fn isUnrestricted(self: *Document, path_z: [:0]const u8, password_z: ?[:0]co
 }
 
 /// Create a per-thread cloned MuPDF context sharing the document's resource store.
-pub fn cloneContext(self: *Document) ?*mc.TpzContext {
-    return mc.tpz_context_clone(self.root_ctx);
+pub fn cloneContext(self: *Document) ?*mupdf.Ctx {
+    return self.root_ctx.clone();
 }
 
-pub fn freeContext(ctx: *mc.TpzContext) void {
-    mc.tpz_context_free(ctx);
+pub fn freeContext(ctx: *mupdf.Ctx) void {
+    ctx.deinit();
 }
 
 /// Obtain a retained display list for `page_index` (thread-safe).
@@ -2693,7 +2747,7 @@ pub fn freeContext(ctx: *mc.TpzContext) void {
 /// Concurrent requests for the same uncached page wait for a single build.
 fn acquireDisplayList(
     self: *Document,
-    worker_ctx: *mc.TpzContext,
+    worker_ctx: *mupdf.Ctx,
     page_index: usize,
 ) ?*mc.fz_display_list {
     if (page_index >= self.page_sizes.len) return null;
@@ -2741,7 +2795,7 @@ fn findCachedDisplayList(self: *Document, page_index: usize) ?*DisplayListEntry 
 }
 
 /// Insert a new reference to `dl` into the LRU, evicting the oldest entry if full. Requires dl_mutex.
-fn cacheDisplayList(self: *Document, worker_ctx: *mc.TpzContext, page_index: usize, dl: *mc.fz_display_list) void {
+fn cacheDisplayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize, dl: *mc.fz_display_list) void {
     if (self.dl_cache.items.len >= MAX_CACHED_DISPLAY_LISTS) {
         const oldest = std.sort.argMin(DisplayListEntry, self.dl_cache.items, {}, struct {
             fn lessThan(_: void, a: DisplayListEntry, b: DisplayListEntry) bool {
@@ -2773,7 +2827,7 @@ pub fn renderPageForPrint(self: *Document, page_index: usize, scale: f32, rotati
 /// buffer using `worker_ctx` (thread-safe).
 pub fn renderPage(
     self: *Document,
-    worker_ctx: *mc.TpzContext,
+    worker_ctx: *mupdf.Ctx,
     page_index: usize,
     scale: f32,
     rotation_deg: i32,
