@@ -18,7 +18,7 @@
     <ul>
       <li>Redaction that deletes the text, images and drawings under a mark</li>
       <li>Reordering, rotating, deleting, extracting and inserting pages</li>
-      <li>Cropping margins to what is drawn on each page</li>
+      <li>Cropping pages to their content</li>
       <li>Compressing, repairing and password protecting files</li>
       <li>Flattening annotations and form fields into the page</li>
       <li>Editing bookmarks and document properties</li>

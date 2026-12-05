@@ -47,7 +47,7 @@ pub fn show(
     const d = tools.Dialog.create("Crop Margins", "_Crop", false);
 
     const g = d.group("Margins", null);
-    const labels = [_:null]?[*:0]const u8{ "To What Is Drawn", "Not at All" };
+    const labels = [_:null]?[*:0]const u8{ "To Content", "Not at All" };
     const mode = rows.comboRow(g, "Crop", &labels, @intFromBool(last.crop.full));
     const margin = rows.spinRow(g, "Margin", "Millimeters kept around it", 0, 50, @round(last.crop.margin / MM));
 
@@ -57,7 +57,7 @@ pub fn show(
     const pages = d.group("Pages", null);
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, pages), @intFromBool(page_count > 1));
     const every_page = rows.switchRow(pages, "Every Page", only.ptr, last.every_page or page_count == 1);
-    const same_size = rows.switchRow(pages, "Same Size", "One crop holding what is drawn on them all, so pages don't change size as you read", last.crop.same_size);
+    const same_size = rows.switchRow(pages, "Same Size", "One crop holding the content of them all, so pages don't change size as you read", last.crop.same_size);
 
     state.* = .{
         .allocator = allocator,
