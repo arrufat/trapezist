@@ -180,7 +180,7 @@ test "search scans from the anchor, keeps matches sorted, and refines" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_search_test.pdf";
+    const path = @import("Document/tests.zig").tmpPath("trapezist_search_test.pdf");
     try writeTextPdf(io, path, &.{ "alpha beta", "alpha", "gamma alpha beta" });
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
 
@@ -237,7 +237,7 @@ test "whole words, regexps and accents" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_search_regex_test.pdf";
+    const path = @import("Document/tests.zig").tmpPath("trapezist_search_regex_test.pdf");
     // WinAnsi 0xE9 is "é"
     try writeTextPdf(io, path, &.{ "alpha beta", "alphabet", "gamma a.pha", "caf\xe9 cafe" });
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
@@ -290,7 +290,7 @@ test "textAt finds lines of text, not blank page" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_text_at_test.pdf";
+    const path = @import("Document/tests.zig").tmpPath("trapezist_text_at_test.pdf");
     try writeTextPdf(io, path, &.{"alpha beta"});
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     const doc = try Document.open(alloc, io, path, null, &err_buf);

@@ -90,19 +90,25 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(exe);
 
-    // Install desktop entry and hicolor SVG app icons
-    b.installFile(
-        "data/io.arrufat.trapezist.desktop",
-        "share/applications/io.arrufat.trapezist.desktop",
-    );
-    b.installFile(
-        "data/icons/hicolor/scalable/apps/io.arrufat.trapezist.svg",
-        "share/icons/hicolor/scalable/apps/io.arrufat.trapezist.svg",
-    );
-    b.installFile(
-        "data/icons/hicolor/symbolic/apps/io.arrufat.trapezist-symbolic.svg",
-        "share/icons/hicolor/symbolic/apps/io.arrufat.trapezist-symbolic.svg",
-    );
+    if (target.result.os.tag == .windows) {
+        // A GUI app: no console window, and the icon in Explorer and the taskbar
+        exe.subsystem = .windows;
+        root_mod.addWin32ResourceFile(.{ .file = b.path("data/windows/trapezist.rc") });
+    } else {
+        // Desktop entry and hicolor SVG app icons
+        b.installFile(
+            "data/io.arrufat.trapezist.desktop",
+            "share/applications/io.arrufat.trapezist.desktop",
+        );
+        b.installFile(
+            "data/icons/hicolor/scalable/apps/io.arrufat.trapezist.svg",
+            "share/icons/hicolor/scalable/apps/io.arrufat.trapezist.svg",
+        );
+        b.installFile(
+            "data/icons/hicolor/symbolic/apps/io.arrufat.trapezist-symbolic.svg",
+            "share/icons/hicolor/symbolic/apps/io.arrufat.trapezist-symbolic.svg",
+        );
+    }
 
     const run_step = b.step("run", "Run Trapezist (tpz)");
     const run_cmd = b.addRunArtifact(exe);

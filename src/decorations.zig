@@ -1,6 +1,6 @@
 //! Who draws the window frame. On GNOME, libadwaita does (client-side, with the window
-//! buttons in the header bar); elsewhere the window manager does, and header bars are
-//! plain toolbars. A switch in the Preferences sets it either way.
+//! buttons in the header bar), and on Windows too; elsewhere the window manager does,
+//! and header bars are plain toolbars. A switch in the Preferences sets it either way.
 //!
 //! AdwWindow refuses gtk_window_set_titlebar(), so GTK keeps believing it decorates the
 //! window. Instead, as Ghostty does, the window is undecorated for GTK, which drops its
@@ -9,6 +9,7 @@
 //! that protocol leave the window bare.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const c = @import("c");
 const ui = @import("ui.zig");
 const settings = @import("settings.zig");
@@ -18,8 +19,9 @@ pub fn serverSide() bool {
     return settings.current.server_decorations orelse serverSideByDefault();
 }
 
-/// Without a preference: everywhere but GNOME
+/// Without a preference: everywhere but GNOME and Windows
 pub fn serverSideByDefault() bool {
+    if (builtin.os.tag == .windows) return false;
     return !isGnome(c.g_getenv("XDG_CURRENT_DESKTOP"));
 }
 

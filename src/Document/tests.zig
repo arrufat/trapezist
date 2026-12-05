@@ -13,6 +13,13 @@ const PageAnnot = Document.PageAnnot;
 const SearchMatch = Document.SearchMatch;
 const SelectionRect = Document.SelectionRect;
 
+/// `name` in the system's temp folder: $TMPDIR, %TEMP% on Windows, else /tmp. Never freed,
+/// so the testing allocator's leak check doesn't see it
+pub fn tmpPath(comptime name: []const u8) [:0]const u8 {
+    const dir = if (std.c.getenv("TMPDIR") orelse std.c.getenv("TEMP")) |d| std.mem.span(d) else "/tmp";
+    return std.fs.path.joinZ(std.heap.page_allocator, &.{ dir, name }) catch @panic("OOM");
+}
+
 test "Matrix rotates and scales about a point" {
     const r = mupdf.transformPoint(.{ .x = 20.0, .y = 10.0 }, mupdf.rotateAbout(90.0, 10.0, 10.0));
     try std.testing.expectApproxEqAbs(@as(f32, 10.0), r.x, 1e-4);
@@ -37,8 +44,8 @@ test "mupdf annotations create, update, move, delete, save and reload" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const src_path = "/tmp/trapezist_annot_test_src.pdf";
-    const dst_path = "/tmp/trapezist_annot_test_dst.pdf";
+    const src_path = tmpPath("trapezist_annot_test_src.pdf");
+    const dst_path = tmpPath("trapezist_annot_test_dst.pdf");
 
     try writeBlankPdf(io, src_path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
@@ -207,7 +214,7 @@ test "title and page labels come from the PDF, or are absent" {
     var err_buf: [256]u8 = @splat(0);
 
     // Three pages labelled i, ii, 1, and a title padded with spaces
-    const path = "/tmp/trapezist_labels_test.pdf";
+    const path = tmpPath("trapezist_labels_test.pdf");
     try writePdfWithTrailer(io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 2 << /S /D >>] >> >>",
         "<< /Type /Pages /Kids [4 0 R 5 0 R 6 0 R] /Count 3 >>",
@@ -233,7 +240,7 @@ test "title and page labels come from the PDF, or are absent" {
     }
 
     // A PDF without either
-    const blank_path = "/tmp/trapezist_labels_test_blank.pdf";
+    const blank_path = tmpPath("trapezist_labels_test_blank.pdf");
     try writeBlankPdf(io, blank_path, 2);
     defer std.Io.Dir.deleteFileAbsolute(io, blank_path) catch {};
     {
@@ -388,7 +395,7 @@ test "FreeText is measured in the standard font MuPDF draws it in" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
-    const path = "/tmp/trapezist_free_text_size_test.pdf";
+    const path = tmpPath("trapezist_free_text_size_test.pdf");
     try writeBlankPdf(io, path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     const doc = try Document.open(alloc, io, path, null, &err_buf);
@@ -412,7 +419,7 @@ test "an EPUB's title is read whole, which MuPDF's isn't" {
     var err_buf: [256]u8 = @splat(0);
     var buf: [256]u8 = undefined;
 
-    const path = "/tmp/trapezist_epub_title_test.epub";
+    const path = tmpPath("trapezist_epub_title_test.epub");
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     try writeEpub(io, path, "<dc:titles>No</dc:titles><dc:title id='t'> Café &amp; L&#224; &#x263A; &bogus;</dc:title>", "<p>Hi</p>");
     {
@@ -431,7 +438,7 @@ test "an image is found under a point, and extracted at its own size" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_image_test.pdf";
+    const path = tmpPath("trapezist_image_test.pdf");
     // A 2×2 RGB image as raw pixels
     try writeImagePdf(io, path, "/Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8", "\xff\x00\x00\x00\xff\x00\x00\x00\xff\xff\xff\xff");
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
@@ -460,7 +467,7 @@ test "an embedded JPEG is extracted byte for byte" {
 
     // A 2×2 red JPEG
     const jpeg = "\xff\xd8\xff\xe0\x00\x10\x4a\x46\x49\x46\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xdb\x00\x43\x00\x10\x0b\x0c\x0e\x0c\x0a\x10\x0e\x0d\x0e\x12\x11\x10\x13\x18\x28\x1a\x18\x16\x16\x18\x31\x23\x25\x1d\x28\x3a\x33\x3d\x3c\x39\x33\x38\x37\x40\x48\x5c\x4e\x40\x44\x57\x45\x37\x38\x50\x6d\x51\x57\x5f\x62\x67\x68\x67\x3e\x4d\x71\x79\x70\x64\x78\x5c\x65\x67\x63\xff\xdb\x00\x43\x01\x11\x12\x12\x18\x15\x18\x2f\x1a\x1a\x2f\x63\x42\x38\x42\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\x63\xff\xc0\x00\x11\x08\x00\x02\x00\x02\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01\xff\xc4\x00\x15\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x05\xff\xc4\x00\x14\x10\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xc4\x00\x15\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x05\x06\xff\xc4\x00\x14\x11\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xda\x00\x0c\x03\x01\x00\x02\x11\x03\x11\x00\x3f\x00\x8a\x00\xb5\xe3\xff\xd9";
-    const path = "/tmp/trapezist_jpeg_test.pdf";
+    const path = tmpPath("trapezist_jpeg_test.pdf");
     try writeImagePdf(io, path, "/Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode", jpeg);
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
 
@@ -477,7 +484,7 @@ test "metadata can be set, even without an Info dictionary" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_metadata_test.pdf";
+    const path = tmpPath("trapezist_metadata_test.pdf");
     try writeImagePdf(io, path, "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", "\x80");
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
 
@@ -505,7 +512,7 @@ test "saving changes updates the modification date, unless it was set by hand" {
     var err_buf: [256]u8 = @splat(0);
     var buf: [256]u8 = undefined;
 
-    const path = "/tmp/trapezist_moddate_test.pdf";
+    const path = tmpPath("trapezist_moddate_test.pdf");
     try writeImagePdf(io, path, "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", "\x80");
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     const rect = [_]SelectionRect{.{ .x0 = 0, .y0 = 0, .x1 = 1, .y1 = 1 }};
@@ -540,7 +547,7 @@ test "fonts are listed from pages and their forms, once each" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_fonts_test.pdf";
+    const path = tmpPath("trapezist_fonts_test.pdf");
     try writePdf(io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 /Resources << /Font << /F1 5 0 R /F2 5 0 R /F3 9 0 R >> /XObject << /X1 6 0 R >> >> >>",
@@ -584,7 +591,7 @@ test "JavaScript is found in field actions" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_js_test.pdf";
+    const path = tmpPath("trapezist_js_test.pdf");
     try writePdf(io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -598,7 +605,7 @@ test "JavaScript is found in field actions" {
     try std.testing.expect(doc.hasJavaScript());
     try std.testing.expect(!doc.isLinearized());
 
-    const plain = "/tmp/trapezist_nojs_test.pdf";
+    const plain = tmpPath("trapezist_nojs_test.pdf");
     try writeImagePdf(io, plain, "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", "\x80");
     defer std.Io.Dir.deleteFileAbsolute(io, plain) catch {};
     const doc2 = try Document.open(alloc, io, plain, null, &err_buf);
@@ -611,7 +618,7 @@ test "dark mode recolours pages as UI colours are" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_dark_test.pdf";
+    const path = tmpPath("trapezist_dark_test.pdf");
     // Black, red and teal squares, and white paper, on a 100 pt page
     const content = "0 0 0 rg 0 0 50 50 re f 1 0 0 rg 50 0 50 50 re f 0.2 0.6 0.8 rg 0 50 50 50 re f";
     var stream_buf: [256]u8 = undefined;
@@ -645,7 +652,7 @@ test "an annotation hidden for editing is left out of rendering" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_hidden_test.pdf";
+    const path = tmpPath("trapezist_hidden_test.pdf");
     try writeBlankPdf(io, path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     const doc = try Document.open(alloc, io, path, null, &err_buf);
@@ -677,7 +684,7 @@ test "text under the pointer follows edits and undo" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_stext_test.pdf";
+    const path = tmpPath("trapezist_stext_test.pdf");
     try writeBlankPdf(io, path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     const doc = try Document.open(alloc, io, path, null, &err_buf);
@@ -695,7 +702,7 @@ test "undo and redo tell which page they changed" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_undo_pages_test.pdf";
+    const path = tmpPath("trapezist_undo_pages_test.pdf");
     try writeBlankPdf(io, path, 2);
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     const doc = try Document.open(alloc, io, path, null, &err_buf);
@@ -723,7 +730,7 @@ test "every change is told to on_change, once" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_on_change_test.pdf";
+    const path = tmpPath("trapezist_on_change_test.pdf");
     try writeBlankPdf(io, path, 2);
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     const doc = try Document.open(alloc, io, path, null, &err_buf);
@@ -768,8 +775,8 @@ test "redaction marks remove what lies under them once applied, undoably, and sa
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const src_path = "/tmp/trapezist_redact_test_src.pdf";
-    const dst_path = "/tmp/trapezist_redact_test_dst.pdf";
+    const src_path = tmpPath("trapezist_redact_test_src.pdf");
+    const dst_path = tmpPath("trapezist_redact_test_dst.pdf");
     const content = "BT /F1 24 Tf 72 700 Td (Secret) Tj 228 0 Td (Public) Tj ET";
     try writePdf(io, src_path, &.{
         "<< /Type /Catalog /Pages 2 0 R >>",
@@ -838,7 +845,7 @@ test "a line of page text is found, and replaced alone, as one undo step" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_replace_test.pdf";
+    const path = tmpPath("trapezist_replace_test.pdf");
     // Three lines 14 pt apart at 12 pt, tightly set; the middle one over a grey band
     const content =
         "0.8 g 60 680 300 16 re f 0 g " ++
@@ -914,8 +921,8 @@ test "annotations move to another page, and are copied and pasted within and acr
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_clip_test.pdf";
-    const other_path = "/tmp/trapezist_clip_other_test.pdf";
+    const path = tmpPath("trapezist_clip_test.pdf");
+    const other_path = tmpPath("trapezist_clip_other_test.pdf");
     try writeBlankPdf(io, path, 2);
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     try writeBlankPdf(io, other_path, 1);
@@ -976,7 +983,7 @@ test "a selection snaps to the word or the line around a point" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_snap_test.pdf";
+    const path = tmpPath("trapezist_snap_test.pdf");
     const content =
         "BT /F1 12 Tf 72 700 Td (First line, above.) Tj ET " ++
         "BT /F1 12 Tf 72 686 Td (Meeting on Thursday.) Tj ET";
@@ -1043,9 +1050,9 @@ test "pages are moved, deleted, rotated and inserted, each undoably, and saved" 
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_pages_test.pdf";
-    const other = "/tmp/trapezist_pages_other_test.pdf";
-    const saved = "/tmp/trapezist_pages_saved_test.pdf";
+    const path = tmpPath("trapezist_pages_test.pdf");
+    const other = tmpPath("trapezist_pages_other_test.pdf");
+    const saved = tmpPath("trapezist_pages_saved_test.pdf");
     try writePagesPdf(io, path);
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     try writeBlankPdf(io, other, 2);
@@ -1118,8 +1125,8 @@ test "pages are extracted to a new PDF, leaving the document as it was" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_extract_test.pdf";
-    const dest = "/tmp/trapezist_extract_dest_test.pdf";
+    const path = tmpPath("trapezist_extract_test.pdf");
+    const dest = tmpPath("trapezist_extract_dest_test.pdf");
     try writePagesPdf(io, path);
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, dest) catch {};
@@ -1140,7 +1147,7 @@ test "a search matches over lines and soft hyphens, but not pages, which wordsFr
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var err_buf: [256]u8 = undefined;
-    const path = "/tmp/trapezist_search_lines_test.epub";
+    const path = tmpPath("trapezist_search_lines_test.epub");
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     // At 30pt a few words fit on a line, the long ones broken at their soft hyphens
     try writeEpub(io, path, "",
@@ -1254,7 +1261,7 @@ test "form fields are listed with the page's annotations, and filled in" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_form_test.pdf";
+    const path = tmpPath("trapezist_form_test.pdf");
     try writePdf(io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] /DA (/Helv 0 Tf 0 g) >> >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -1295,7 +1302,7 @@ test "annotations and form fields are listed together, bottom to top as /Annots 
     var err_buf: [256]u8 = @splat(0);
 
     // A stamp under a field, and another over it, as when a picture is put on a form
-    const path = "/tmp/trapezist_annot_order_test.pdf";
+    const path = tmpPath("trapezist_annot_order_test.pdf");
     try writePdf(io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -1328,7 +1335,7 @@ test "a highlight is listed with the text it marks, its colour and its kind" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_marked_text_test.pdf";
+    const path = tmpPath("trapezist_marked_text_test.pdf");
     const content = "BT /F1 24 Tf 72 700 Td (Secret) Tj 228 0 Td (Public) Tj ET";
     try writePdf(io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R >>",
@@ -1385,7 +1392,7 @@ test "a note is put on a page, kept on it, and given new text" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_note_test.pdf";
+    const path = tmpPath("trapezist_note_test.pdf");
     try writeBlankPdf(io, path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
 
@@ -1417,7 +1424,7 @@ test "a note is answered, and its replies go with it" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_reply_test.pdf";
+    const path = tmpPath("trapezist_reply_test.pdf");
     try writeBlankPdf(io, path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
 
@@ -1458,7 +1465,7 @@ test "shapes are drawn, moved, resized and restyled" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_shape_test.pdf";
+    const path = tmpPath("trapezist_shape_test.pdf");
     try writeBlankPdf(io, path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
 
@@ -1501,7 +1508,7 @@ test "polygons are drawn, and a rectangle turned becomes one, keeping its replie
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_polygon_test.pdf";
+    const path = tmpPath("trapezist_polygon_test.pdf");
     try writeBlankPdf(io, path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
 
@@ -1535,7 +1542,7 @@ test "a caret marks where text goes, and says what" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_caret_test.pdf";
+    const path = tmpPath("trapezist_caret_test.pdf");
     try writeBlankPdf(io, path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
 
@@ -1560,8 +1567,8 @@ test "an image is put on a page as a stamp, scaled down to fit and kept on the p
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const pdf_path = "/tmp/trapezist_stamp_test.pdf";
-    const img_path = "/tmp/trapezist_stamp_test.ppm";
+    const pdf_path = tmpPath("trapezist_stamp_test.pdf");
+    const img_path = tmpPath("trapezist_stamp_test.ppm");
     try writeBlankPdf(io, pdf_path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, pdf_path) catch {};
     // 400 x 200 pixels of red
@@ -1591,7 +1598,7 @@ test "an image is put on a page as a stamp, scaled down to fit and kept on the p
     try std.testing.expectApproxEqAbs(@as(f32, 50), a.rect.y0, 1.0);
 
     // Another image, square: as wide, from the same corner, as tall as it is wide
-    const square_path = "/tmp/trapezist_stamp_square.ppm";
+    const square_path = tmpPath("trapezist_stamp_square.ppm");
     ppm.clearRetainingCapacity();
     try ppm.appendSlice(alloc, "P6\n10 10\n255\n");
     for (0..10 * 10) |_| try ppm.appendSlice(alloc, &.{ 0, 0, 255 });
@@ -1612,9 +1619,9 @@ test "compress writes a copy of the file and leaves the open document alone" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const src_path = "/tmp/trapezist_compress_test_src.pdf";
-    const dst_path = "/tmp/trapezist_compress_test_dst.pdf";
-    const saved_path = "/tmp/trapezist_compress_test_saved.pdf";
+    const src_path = tmpPath("trapezist_compress_test_src.pdf");
+    const dst_path = tmpPath("trapezist_compress_test_dst.pdf");
+    const saved_path = tmpPath("trapezist_compress_test_saved.pdf");
     try writeBlankPdf(io, src_path, 2);
     defer std.Io.Dir.deleteFileAbsolute(io, saved_path) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
@@ -1657,8 +1664,8 @@ test "a signature is put on a page as a stamp named Signature" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const pdf_path = "/tmp/trapezist_signature_test.pdf";
-    const img_path = "/tmp/trapezist_signature_test.ppm";
+    const pdf_path = tmpPath("trapezist_signature_test.pdf");
+    const img_path = tmpPath("trapezist_signature_test.ppm");
     try writeBlankPdf(io, pdf_path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, pdf_path) catch {};
     // 300 x 100 pixels of black
@@ -1685,8 +1692,8 @@ test "a picture turns about its centre, keeps its size when moved, and turns bac
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const pdf_path = "/tmp/trapezist_turn_stamp_test.pdf";
-    const img_path = "/tmp/trapezist_turn_stamp_test.ppm";
+    const pdf_path = tmpPath("trapezist_turn_stamp_test.pdf");
+    const img_path = tmpPath("trapezist_turn_stamp_test.ppm");
     try writeBlankPdf(io, pdf_path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, pdf_path) catch {};
     // 200 x 100 pixels
@@ -1733,9 +1740,9 @@ test "protecting asks for the password to open, and removing it takes it away" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const src_path = "/tmp/trapezist_protect_test_src.pdf";
-    const locked_path = "/tmp/trapezist_protect_test_locked.pdf";
-    const open_path = "/tmp/trapezist_protect_test_open.pdf";
+    const src_path = tmpPath("trapezist_protect_test_src.pdf");
+    const locked_path = tmpPath("trapezist_protect_test_locked.pdf");
+    const open_path = tmpPath("trapezist_protect_test_open.pdf");
     try writeBlankPdf(io, src_path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, locked_path) catch {};
@@ -1786,8 +1793,8 @@ test "compressing to grayscale turns the page's colors gray" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const src_path = "/tmp/trapezist_gray_test_src.pdf";
-    const dst_path = "/tmp/trapezist_gray_test_dst.pdf";
+    const src_path = tmpPath("trapezist_gray_test_src.pdf");
+    const dst_path = tmpPath("trapezist_gray_test_dst.pdf");
     defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, dst_path) catch {};
     const red = "1 0 0 rg 0 0 612 792 re f";
@@ -1824,11 +1831,11 @@ test "exporting writes each page as an image, and the text as text" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const src_path = "/tmp/trapezist_export_test.pdf";
-    const text_path = "/tmp/trapezist_export_test.txt";
-    const docx_path = "/tmp/trapezist_export_test.docx";
-    const png_pattern = "/tmp/trapezist_export_test-%d.png";
-    const pngs = [_][]const u8{ "/tmp/trapezist_export_test-1.png", "/tmp/trapezist_export_test-2.png" };
+    const src_path = tmpPath("trapezist_export_test.pdf");
+    const text_path = tmpPath("trapezist_export_test.txt");
+    const docx_path = tmpPath("trapezist_export_test.docx");
+    const png_pattern = tmpPath("trapezist_export_test-%d.png");
+    const pngs = [_][]const u8{ tmpPath("trapezist_export_test-1.png"), tmpPath("trapezist_export_test-2.png") };
     const hello = "BT /F1 24 Tf 72 700 Td (Hello export) Tj ET";
     try writePdf(io, src_path, &.{
         "<< /Type /Catalog /Pages 2 0 R >>",
@@ -1873,7 +1880,7 @@ test "cropping trims the pages to what is drawn on them, and undoing brings them
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_crop_test.pdf";
+    const path = tmpPath("trapezist_crop_test.pdf");
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     const small = "0 g 100 100 100 100 re f";
     const wide = "0 g 50 300 400 50 re f";
@@ -1925,8 +1932,8 @@ test "repairing a broken file writes a whole one" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const src_path = "/tmp/trapezist_repair_test_src.pdf";
-    const dst_path = "/tmp/trapezist_repair_test_dst.pdf";
+    const src_path = tmpPath("trapezist_repair_test_src.pdf");
+    const dst_path = tmpPath("trapezist_repair_test_dst.pdf");
     defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, dst_path) catch {};
     // No cross-reference table, nor where to find one
@@ -1959,8 +1966,8 @@ test "repairing redraws form fields that have a value but no appearance" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const src_path = "/tmp/trapezist_redraw_test_src.pdf";
-    const dst_path = "/tmp/trapezist_redraw_test_dst.pdf";
+    const src_path = tmpPath("trapezist_redraw_test_src.pdf");
+    const dst_path = tmpPath("trapezist_redraw_test_dst.pdf");
     defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, dst_path) catch {};
     try writePdf(io, src_path, &.{
@@ -1984,8 +1991,8 @@ test "flattening draws the annotations into the page, where they are no longer a
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const src_path = "/tmp/trapezist_flatten_test_src.pdf";
-    const dst_path = "/tmp/trapezist_flatten_test_dst.pdf";
+    const src_path = tmpPath("trapezist_flatten_test_src.pdf");
+    const dst_path = tmpPath("trapezist_flatten_test_dst.pdf");
     try writeBlankPdf(io, src_path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, dst_path) catch {};
@@ -2017,7 +2024,7 @@ test "bookmarks are written as one undo step each, keeping what else an item hol
     const bookmarks = @import("../bookmarks.zig");
     var err_buf: [256]u8 = @splat(0);
 
-    const path = "/tmp/trapezist_bookmarks_test.pdf";
+    const path = tmpPath("trapezist_bookmarks_test.pdf");
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     try writePdf(io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
@@ -2125,7 +2132,7 @@ test "a PDF's layers are listed, and hiding one leaves its text out" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;
     var err_buf: [256]u8 = undefined;
-    const path = "/tmp/trapezist_layers_test.pdf";
+    const path = tmpPath("trapezist_layers_test.pdf");
     const content = "/OC /oc1 BDC BT /F1 24 Tf 72 700 Td (Shown) Tj ET EMC /OC /oc2 BDC BT /F1 24 Tf 72 600 Td (Hidden) Tj ET EMC";
     try writePdf(io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R 6 0 R] /D << /Order [(Notes) [5 0 R 6 0 R]] /OFF [6 0 R] >> >> >>",
@@ -2167,7 +2174,7 @@ test "a box selects one column of text, line by line" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;
     var err_buf: [256]u8 = undefined;
-    const path = "/tmp/trapezist_block_select_test.pdf";
+    const path = tmpPath("trapezist_block_select_test.pdf");
     const content = "BT /F1 18 Tf 72 700 Td (Left one) Tj 228 0 Td (Right one) Tj -228 -30 Td (Left two) Tj 228 0 Td (Right two) Tj ET";
     try writePdf(io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R >>",
