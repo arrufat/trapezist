@@ -119,10 +119,6 @@ int tpz_doc_layers(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user);
  * others in its group). Only how the pages are drawn changes, not the PDF. */
 int tpz_doc_toggle_layer(TpzContext *ctx, TpzDoc *doc, int index);
 
-/* Make a PDF's outline `items`, depth first. An item with an `obj_num`
- * from the outline keeps what else it holds (its action, color, style); one without is
- * new, going to `page` at `y_pt`. None leaves the PDF without an outline. */
-int tpz_doc_set_outline(TpzContext *ctx, TpzDoc *doc, const TpzOutlineItem *items, int count);
 
 /* A link on a page: to a URI, or within the document */
 typedef struct TpzLink {
@@ -184,9 +180,6 @@ typedef struct TpzAnnotInfo {
 int tpz_doc_has_unsaved_changes(TpzContext *ctx, TpzDoc *doc);
 int tpz_doc_can_save_incrementally(TpzContext *ctx, TpzDoc *doc);
 
-/* Sign the annotations made from now on with `author`; "" for no one */
-void tpz_set_annot_author(const char *author);
-
 /* Emits each TpzAnnotInfo of page `page_num`, links and popups left out; 0 on success */
 int tpz_doc_list_page_annots(TpzContext *ctx, TpzDoc *doc, int page_num, TpzEmit emit, void *user);
 
@@ -225,95 +218,19 @@ int tpz_doc_has_javascript(TpzContext *ctx, TpzDoc *doc);
 /* ---- Undo steps ----
  * A change of a PDF is made between tpz_doc_begin_step and tpz_doc_end_step, or
  * tpz_doc_abandon_step when a call in it failed, with the document locked from before
- * the one to after the other. The calls in between take the lock again, as it is
- * recursive. */
+ * the one to after the other: the changes between are made through the MuPDF calls
+ * below, on its PDF. */
 
 void tpz_doc_lock(TpzDoc *doc);
 void tpz_doc_unlock(TpzDoc *doc);
+/* The document's PDF, or NULL if it is not one */
+pdf_document *tpz_doc_pdf(TpzContext *ctx, TpzDoc *doc);
 /* Begin an undo step named `name`, or with `merge` go on with the last one; 0 on success */
 int tpz_doc_begin_step(TpzContext *ctx, TpzDoc *doc, const char *name, int merge);
 /* End the step begun, keeping its changes; 0 on success */
 int tpz_doc_end_step(TpzContext *ctx, TpzDoc *doc);
 /* End the step begun, undoing what it changed */
 void tpz_doc_abandon_step(TpzContext *ctx, TpzDoc *doc);
-
-/* An annotation to make, or what to change of one. Each part is set when given: not
- * NULL, nonzero or, for `rect`, not empty. */
-typedef struct TpzAnnotSpec {
-    int type;                   /* PDF_ANNOT_* */
-    fz_rect rect;               /* A Stamp's image fits it, top-left first */
-    const fz_rect *quads;       /* Text markup, and Redact annotations */
-    int quad_count;
-    const fz_point *points;     /* A Line's ends (an arrow), a Polygon's corners, Ink's strokes */
-    int point_count;
-    const int *strokes;         /* Points in each Ink stroke */
-    int stroke_count;
-    const float *rgb;           /* A FreeText's text colour */
-    float opacity;
-    float border_width;
-    const char *contents;       /* Or a text field's value */
-    const char *icon;           /* A note's */
-    int in_reply_to;
-    const char *font_name;      /* A FreeText's, at font_size */
-    float font_size;
-    const char *image_path;     /* A Stamp's; its contents name the file */
-} TpzAnnotSpec;
-
-/* Make an annotation on `page_num`; returns its object number, or -1 */
-int tpz_doc_add_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const TpzAnnotSpec *spec);
-
-/* Which parts of a TpzAnnotSpec tpz_doc_edit_annot sets */
-enum {
-    TPZ_EDIT_RECT = 1 << 0,
-    TPZ_EDIT_FONT = 1 << 1,     /* A FreeText's font, size and colour */
-    TPZ_EDIT_CONTENTS = 1 << 2,
-    TPZ_EDIT_DATE = 1 << 3,     /* Dated as changed now */
-    TPZ_EDIT_COLOR = 1 << 4,
-    TPZ_EDIT_BORDER = 1 << 5,   /* Of a stroked annotation */
-    TPZ_EDIT_IMAGE = 1 << 6,    /* A Stamp's, as wide as before and as tall as it makes it */
-    TPZ_EDIT_TOGGLE = 1 << 7,   /* A checkbox or radio button */
-    TPZ_EDIT_VALUE = 1 << 8,    /* A text field's, from `contents` */
-};
-
-/* Change the `fields` (TPZ_EDIT_*) of annotation `obj_num` on `page_num` to `spec`'s;
- * 0 on success */
-int tpz_doc_edit_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, int fields, const TpzAnnotSpec *spec);
-
-/* Remove the page text overlapping `area` on `page_num`, and nothing else under it, such
- * as a background; 0 on success */
-int tpz_doc_erase_text(TpzContext *ctx, TpzDoc *doc, int page_num, fz_rect area);
-
-/* Apply Redact annotation `obj_num` of `page_num`: remove the text, images and vector
- * graphics under it, and paint it black; 0 on success */
-int tpz_doc_redact(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num);
-
-/* Apply every Redact annotation, as tpz_doc_redact does. `out_pages` gets the number of
- * pages changed. The document can then no longer be saved incrementally. */
-int tpz_doc_apply_redactions(TpzContext *ctx, TpzDoc *doc, int *out_pages);
-
-/* Transform an annotation by `m` in page space: an Ink annotation's strokes point by
- * point, with their width multiplied by border_scale, or else the bounds of its rectangle */
-int tpz_doc_transform_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, const fz_matrix *m, float border_scale);
-
-/* Move annotation `obj_num` from page `src_page` to page `dst_page`, transformed there by
- * `m`; returns its object number there, or -1 */
-int tpz_doc_move_annot(TpzContext *ctx, TpzDoc *doc, int src_page, int obj_num, int dst_page, const fz_matrix *m);
-
-/* Annotation `obj_num`, as a one-page PDF holding a copy of it, for the clipboard; NULL
- * on error */
-fz_buffer *tpz_doc_copy_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num);
-
-/* Paste the annotation `data` holds, as tpz_doc_copy_annot made it, on page `page_num`:
- * its top-left corner at `at`, or where it was if NULL, and moved onto the page if need
- * be. Returns its object number, or -1. */
-int tpz_doc_paste_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const unsigned char *data, size_t len, const fz_point *at);
-
-/* Give text markup `obj_num` `type` (text markup's) in `rgb` at `opacity`: recoloured, or
- * replaced over the same text. Returns the markup now there, or -1. */
-int tpz_doc_remark(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, int type, const float rgb[3], float opacity);
-
-/* Delete annotations `obj_nums` of `page_num`, the first of which must be there */
-int tpz_doc_delete_annots(TpzContext *ctx, TpzDoc *doc, int page_num, const int *obj_nums, int count);
 
 /* Position in the undo history (0 = as opened) and the number of steps in it */
 void tpz_doc_undo_state(TpzContext *ctx, TpzDoc *doc, int *out_current, int *out_steps);
@@ -324,19 +241,6 @@ int tpz_doc_undo(TpzContext *ctx, TpzDoc *doc, int redo);
 
 /* Count the pages again, after a change to them or an undo or redo; -1 on error */
 int tpz_doc_recount_pages(TpzContext *ctx, TpzDoc *doc);
-/* Make the document's pages those at `order` (indices into the current ones), in that
- * order: leaving a page out deletes it */
-int tpz_doc_rearrange_pages(TpzContext *ctx, TpzDoc *doc, const int *order, int count);
-/* Turn each of `pages` by `degrees`, a multiple of 90, clockwise */
-int tpz_doc_rotate_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, int degrees);
-/* Crop `pages` to what is drawn on them, `margin` points around it:
- * each to its own, or with `same_size` all to one box holding all of it. A blank page is
- * left as it is. With `full`, the crop is taken away instead. */
-int tpz_doc_crop_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, float margin, int same_size, int full);
-/* Insert a blank page of width_pt x height_pt before page `at` (the page count: at the end) */
-int tpz_doc_insert_blank_page(TpzContext *ctx, TpzDoc *doc, int at, float width_pt, float height_pt);
-/* Insert every page of the PDFs at `paths`, in that order, before page `at` */
-int tpz_doc_insert_files(TpzContext *ctx, TpzDoc *doc, int at, const char *const *paths, int count);
 /* Write a new PDF at `dest_path` holding copies of `pages`, in that order */
 int tpz_doc_extract_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, const char *dest_path);
 
@@ -386,6 +290,124 @@ void tpz_export_abandon(TpzContext *ctx, TpzExport *ex);
 /* The width, in ems, of `len` bytes of UTF-8 `text` on one line, as MuPDF lays it out in
  * a FreeText's appearance in the standard font it names `font_name` ("Helv", "TiRo"…) */
 float tpz_free_text_width(TpzContext *ctx, const char *font_name, const char *text, size_t len);
+
+/* ---- MuPDF calls that may throw, made from Zig ----
+ * tpz_<call>(fz, args..., [&result]) makes MuPDF's <call>(fz, args...) under fz_try:
+ * 0 on success, with its result if it gives one; -1 if it threw, why left for
+ * fz_caught_message. */
+
+#define TPZ_ARGS(...) __VA_ARGS__
+#define TPZ_CALLS(DO, GET) \
+    DO(pdf_set_annot_rect, (fz_context *fz, pdf_annot *annot, fz_rect rect), (fz, annot, rect)) \
+    DO(pdf_set_annot_author, (fz_context *fz, pdf_annot *annot, const char *author), (fz, annot, author)) \
+    DO(pdf_set_annot_creation_date, (fz_context *fz, pdf_annot *annot, int64_t time), (fz, annot, time)) \
+    DO(pdf_set_annot_modification_date, (fz_context *fz, pdf_annot *annot, int64_t time), (fz, annot, time)) \
+    DO(pdf_set_annot_stamp_image, (fz_context *fz, pdf_annot *annot, fz_image *image), (fz, annot, image)) \
+    DO(pdf_set_annot_contents, (fz_context *fz, pdf_annot *annot, const char *text), (fz, annot, text)) \
+    DO(pdf_set_annot_quad_points, (fz_context *fz, pdf_annot *annot, int n, const fz_quad *quads), (fz, annot, n, quads)) \
+    DO(pdf_set_annot_line, (fz_context *fz, pdf_annot *annot, fz_point a, fz_point b), (fz, annot, a, b)) \
+    DO(pdf_set_annot_line_ending_styles, (fz_context *fz, pdf_annot *annot, enum pdf_line_ending start, enum pdf_line_ending end), (fz, annot, start, end)) \
+    DO(pdf_set_annot_ink_list, (fz_context *fz, pdf_annot *annot, int n, const int *counts, const fz_point *points), (fz, annot, n, counts, points)) \
+    DO(pdf_set_annot_vertices, (fz_context *fz, pdf_annot *annot, int n, const fz_point *points), (fz, annot, n, points)) \
+    DO(pdf_set_annot_intent, (fz_context *fz, pdf_annot *annot, enum pdf_intent intent), (fz, annot, intent)) \
+    DO(pdf_set_annot_border_width, (fz_context *fz, pdf_annot *annot, float width), (fz, annot, width)) \
+    DO(pdf_set_annot_color, (fz_context *fz, pdf_annot *annot, int n, const float *color), (fz, annot, n, color)) \
+    DO(pdf_set_annot_default_appearance, (fz_context *fz, pdf_annot *annot, const char *font, float size, int n, const float *color), (fz, annot, font, size, n, color)) \
+    DO(pdf_set_annot_opacity, (fz_context *fz, pdf_annot *annot, float opacity), (fz, annot, opacity)) \
+    DO(pdf_set_annot_icon_name, (fz_context *fz, pdf_annot *annot, const char *name), (fz, annot, name)) \
+    DO(pdf_set_annot_appearance, (fz_context *fz, pdf_annot *annot, const char *appearance, const char *state, fz_matrix ctm, fz_rect bbox, pdf_obj *res, fz_buffer *contents), (fz, annot, appearance, state, ctm, bbox, res, contents)) \
+    DO(pdf_set_annot_field_value, (fz_context *fz, pdf_document *doc, pdf_annot *annot, const char *text, int ignore_triggers), (fz, doc, annot, text, ignore_triggers)) \
+    DO(pdf_annot_line, (fz_context *fz, pdf_annot *annot, fz_point *a, fz_point *b), (fz, annot, a, b)) \
+    DO(pdf_update_annot, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    DO(pdf_toggle_widget, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    DO(pdf_apply_redaction, (fz_context *fz, pdf_annot *annot, pdf_redact_options *opts), (fz, annot, opts)) \
+    DO(pdf_delete_annot, (fz_context *fz, pdf_page *page, pdf_annot *annot), (fz, page, annot)) \
+    DO(pdf_update_page, (fz_context *fz, pdf_page *page), (fz, page)) \
+    DO(pdf_page_transform, (fz_context *fz, pdf_page *page, fz_rect *box, fz_matrix *ctm), (fz, page, box, ctm)) \
+    DO(pdf_page_obj_transform, (fz_context *fz, pdf_obj *page, fz_rect *box, fz_matrix *ctm), (fz, page, box, ctm)) \
+    DO(pdf_dict_put, (fz_context *fz, pdf_obj *obj, pdf_obj *key, pdf_obj *val), (fz, obj, key, val)) \
+    DO(pdf_dict_put_drop, (fz_context *fz, pdf_obj *obj, pdf_obj *key, pdf_obj *val), (fz, obj, key, val)) \
+    DO(pdf_dict_del, (fz_context *fz, pdf_obj *obj, pdf_obj *key), (fz, obj, key)) \
+    DO(pdf_dict_put_int, (fz_context *fz, pdf_obj *obj, pdf_obj *key, int64_t x), (fz, obj, key, x)) \
+    DO(pdf_dict_put_real, (fz_context *fz, pdf_obj *obj, pdf_obj *key, double x), (fz, obj, key, x)) \
+    DO(pdf_dict_put_rect, (fz_context *fz, pdf_obj *obj, pdf_obj *key, fz_rect x), (fz, obj, key, x)) \
+    DO(pdf_dict_put_text_string, (fz_context *fz, pdf_obj *obj, pdf_obj *key, const char *x), (fz, obj, key, x)) \
+    DO(pdf_array_push, (fz_context *fz, pdf_obj *array, pdf_obj *obj), (fz, array, obj)) \
+    DO(pdf_array_push_real, (fz_context *fz, pdf_obj *array, double x), (fz, array, x)) \
+    DO(pdf_rearrange_pages, (fz_context *fz, pdf_document *doc, int count, const int *pages, pdf_clean_options_structure structure), (fz, doc, count, pages, structure)) \
+    DO(pdf_insert_page, (fz_context *fz, pdf_document *doc, int at, pdf_obj *page), (fz, doc, at, page)) \
+    DO(pdf_graft_mapped_page, (fz_context *fz, pdf_graft_map *map, int to, pdf_document *src, int from), (fz, map, to, src, from)) \
+    DO(pdf_write_document, (fz_context *fz, pdf_document *doc, fz_output *out, const pdf_write_options *opts), (fz, doc, out, opts)) \
+    DO(fz_close_output, (fz_context *fz, fz_output *out), (fz, out)) \
+    DO(fz_clear_pixmap_with_value, (fz_context *fz, fz_pixmap *pix, int value), (fz, pix, value)) \
+    DO(fz_run_page, (fz_context *fz, fz_page *page, fz_device *dev, fz_matrix ctm, fz_cookie *cookie), (fz, page, dev, ctm, cookie)) \
+    DO(fz_close_device, (fz_context *fz, fz_device *dev), (fz, dev)) \
+    GET(pdf_annot *, pdf_create_annot, (fz_context *fz, pdf_page *page, enum pdf_annot_type type), (fz, page, type)) \
+    GET(pdf_annot *, pdf_create_annot_raw, (fz_context *fz, pdf_page *page, enum pdf_annot_type type), (fz, page, type)) \
+    GET(enum pdf_annot_type, pdf_annot_type, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(fz_rect, pdf_annot_rect, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(fz_rect, pdf_bound_annot, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(float, pdf_annot_border_width, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(int, pdf_annot_ink_list_count, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(int, pdf_annot_ink_list_stroke_count, (fz_context *fz, pdf_annot *annot, int i), (fz, annot, i)) \
+    GET(fz_point, pdf_annot_ink_list_stroke_vertex, (fz_context *fz, pdf_annot *annot, int i, int k), (fz, annot, i, k)) \
+    GET(int, pdf_annot_has_vertices, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(int, pdf_annot_vertex_count, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(fz_point, pdf_annot_vertex, (fz_context *fz, pdf_annot *annot, int i), (fz, annot, i)) \
+    GET(int, pdf_annot_has_quad_points, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(int, pdf_annot_quad_point_count, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(fz_quad, pdf_annot_quad_point, (fz_context *fz, pdf_annot *annot, int i), (fz, annot, i)) \
+    GET(pdf_obj *, pdf_annot_stamp_image_obj, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    GET(pdf_page *, pdf_load_page, (fz_context *fz, pdf_document *doc, int number), (fz, doc, number)) \
+    GET(fz_rect, pdf_bound_page, (fz_context *fz, pdf_page *page, fz_box_type box), (fz, page, box)) \
+    GET(int, pdf_count_pages, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    GET(int, pdf_redact_page, (fz_context *fz, pdf_document *doc, pdf_page *page, pdf_redact_options *opts), (fz, doc, page, opts)) \
+    GET(pdf_obj *, pdf_lookup_page_obj, (fz_context *fz, pdf_document *doc, int number), (fz, doc, number)) \
+    GET(pdf_obj *, pdf_add_page, (fz_context *fz, pdf_document *doc, fz_rect mediabox, int rotate, pdf_obj *resources, fz_buffer *contents), (fz, doc, mediabox, rotate, resources, contents)) \
+    GET(pdf_obj *, pdf_trailer, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    GET(pdf_obj *, pdf_new_dict, (fz_context *fz, pdf_document *doc, int capacity), (fz, doc, capacity)) \
+    GET(pdf_obj *, pdf_add_new_dict, (fz_context *fz, pdf_document *doc, int capacity), (fz, doc, capacity)) \
+    GET(pdf_obj *, pdf_new_array, (fz_context *fz, pdf_document *doc, int capacity), (fz, doc, capacity)) \
+    GET(pdf_obj *, pdf_new_indirect, (fz_context *fz, pdf_document *doc, int64_t num, int gen), (fz, doc, num, gen)) \
+    GET(pdf_obj *, pdf_deep_copy_obj, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
+    GET(int, pdf_is_dict, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
+    GET(int, pdf_objcmp, (fz_context *fz, pdf_obj *a, pdf_obj *b), (fz, a, b)) \
+    GET(int, pdf_name_eq, (fz_context *fz, pdf_obj *a, pdf_obj *b), (fz, a, b)) \
+    GET(int, pdf_to_int, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
+    GET(int, pdf_dict_len, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
+    GET(pdf_obj *, pdf_dict_get_key, (fz_context *fz, pdf_obj *obj, int i), (fz, obj, i)) \
+    GET(pdf_obj *, pdf_dict_get_val, (fz_context *fz, pdf_obj *obj, int i), (fz, obj, i)) \
+    GET(pdf_obj *, pdf_dict_get, (fz_context *fz, pdf_obj *obj, pdf_obj *key), (fz, obj, key)) \
+    GET(pdf_obj *, pdf_dict_get_inheritable, (fz_context *fz, pdf_obj *obj, pdf_obj *key), (fz, obj, key)) \
+    GET(pdf_obj *, pdf_dict_put_dict, (fz_context *fz, pdf_obj *obj, pdf_obj *key, int capacity), (fz, obj, key, capacity)) \
+    GET(const char *, pdf_dict_get_name, (fz_context *fz, pdf_obj *obj, pdf_obj *key), (fz, obj, key)) \
+    GET(float, pdf_dict_get_real, (fz_context *fz, pdf_obj *obj, pdf_obj *key), (fz, obj, key)) \
+    GET(fz_rect, pdf_dict_get_rect, (fz_context *fz, pdf_obj *obj, pdf_obj *key), (fz, obj, key)) \
+    GET(fz_rect, pdf_dict_get_inheritable_rect, (fz_context *fz, pdf_obj *obj, pdf_obj *key), (fz, obj, key)) \
+    GET(pdf_document *, pdf_create_document, (fz_context *fz), (fz)) \
+    GET(pdf_document *, pdf_open_document, (fz_context *fz, const char *path), (fz, path)) \
+    GET(pdf_document *, pdf_open_document_with_stream, (fz_context *fz, fz_stream *stream), (fz, stream)) \
+    GET(int, pdf_needs_password, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    GET(pdf_graft_map *, pdf_new_graft_map, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    GET(pdf_obj *, pdf_graft_mapped_object, (fz_context *fz, pdf_graft_map *map, pdf_obj *obj), (fz, map, obj)) \
+    GET(fz_image *, fz_new_image_from_file, (fz_context *fz, const char *path), (fz, path)) \
+    GET(fz_stream *, fz_open_memory, (fz_context *fz, const unsigned char *data, size_t len), (fz, data, len)) \
+    GET(fz_buffer *, fz_new_buffer, (fz_context *fz, size_t capacity), (fz, capacity)) \
+    GET(fz_buffer *, fz_new_buffer_from_copied_data, (fz_context *fz, const unsigned char *data, size_t len), (fz, data, len)) \
+    GET(fz_output *, fz_new_output_with_buffer, (fz_context *fz, fz_buffer *buf), (fz, buf)) \
+    GET(fz_pixmap *, fz_new_pixmap_with_bbox, (fz_context *fz, fz_colorspace *cs, fz_irect bbox, fz_separations *seps, int alpha), (fz, cs, bbox, seps, alpha)) \
+    GET(fz_device *, fz_new_draw_device, (fz_context *fz, fz_matrix ctm, fz_pixmap *pix), (fz, ctm, pix))
+
+#define TPZ_DECLARE_DO(f, params, args) int tpz_##f params;
+#define TPZ_DECLARE_GET(T, f, params, args) int tpz_##f(TPZ_ARGS params, T *out);
+TPZ_CALLS(TPZ_DECLARE_DO, TPZ_DECLARE_GET)
+
+/* Fail with `msg`, which fz_caught_message then gives, as for an error MuPDF threw; -1 */
+int tpz_fail(fz_context *fz, const char *msg);
+/* Annotation or widget `obj_num` of `page`, or NULL; it never throws */
+pdf_annot *tpz_find_annot(fz_context *fz, pdf_page *page, int obj_num);
+/* The size of `image`, in points at its resolution */
+fz_point tpz_image_size(fz_image *image);
 
 #ifdef __cplusplus
 }

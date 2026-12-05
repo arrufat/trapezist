@@ -8,6 +8,7 @@ const mupdf = @import("mupdf");
 const geometry = @import("geometry.zig");
 const dark = @import("dark.zig");
 const epub = @import("Document/epub.zig");
+const Edit = @import("Document/Edit.zig");
 const Document = @This();
 
 const MAX_CACHED_DISPLAY_LISTS: usize = 32;
@@ -638,35 +639,46 @@ fn fail(self: *Document, err: anytype) @TypeOf(err) {
     return err;
 }
 
-/// Begin a change of the PDF as one undo step named `name`, or with `merge` as part of
-/// the last one, failing with `err`. The document stays locked until `endStep`, so only
-/// shim calls may come between.
-fn beginStep(self: *Document, name: [*:0]const u8, merge: bool, err: anytype) @TypeOf(err)!void {
+/// Make a change of the PDF, `f` given an Edit and `args`, as one undo step named `name`,
+/// or with `merge` as part of the last one: undone if it fails, failing with `err`
+fn editStep(self: *Document, name: [*:0]const u8, merge: bool, err: anytype, comptime f: anytype, args: anytype) @TypeOf(err)!EditResult(f) {
     mc.tpz_doc_lock(self.doc);
-    if (mc.tpz_doc_begin_step(self.root_ctx, self.doc, name, @intFromBool(merge)) == 0) return;
-    mc.tpz_doc_unlock(self.doc);
-    return self.fail(err);
-}
-
-/// Begin a step changing the pages, as `beginStep`, showing the annotation edited in
-/// place again first, as its page may go
-fn beginPagesStep(self: *Document, name: [*:0]const u8, err: anytype) @TypeOf(err)!void {
-    mc.tpz_doc_hide_annot(self.root_ctx, self.doc, 0, 0);
-    return self.beginStep(name, false, err);
-}
-
-/// End the step `beginStep` began: kept if every call in it succeeded (`ok`), else
-/// undone, failing with `err`
-fn endStep(self: *Document, ok: bool, err: anytype) @TypeOf(err)!void {
     defer mc.tpz_doc_unlock(self.doc);
-    if (!ok) {
+    if (mc.tpz_doc_begin_step(self.root_ctx, self.doc, name, @intFromBool(merge)) != 0) return self.fail(err);
+    const result = @call(.auto, f, .{self.editor()} ++ args) catch |e| {
         // The failed call's message, before undoing the step may replace it
-        const e = self.fail(err);
+        copyZ(&self.last_error, if (e == error.OutOfMemory) "Out of memory" else mupdf.caughtMessage(self.root_ctx));
         mc.tpz_doc_abandon_step(self.root_ctx, self.doc);
-        return e;
-    }
+        return err;
+    };
     if (mc.tpz_doc_end_step(self.root_ctx, self.doc) != 0) return self.fail(err);
+    return result;
 }
+
+/// Change the pages, as `editStep`, showing the annotation edited in place again first, as
+/// its page may go
+fn pagesStep(self: *Document, name: [*:0]const u8, err: anytype, comptime f: anytype, args: anytype) @TypeOf(err)!EditResult(f) {
+    mc.tpz_doc_hide_annot(self.root_ctx, self.doc, 0, 0);
+    return self.editStep(name, false, err, f, args);
+}
+
+fn EditResult(comptime f: anytype) type {
+    return @typeInfo(@typeInfo(@TypeOf(f)).@"fn".return_type.?).error_union.payload;
+}
+
+/// Edits of the PDF, which must be one; the caller holds the document's lock
+fn editor(self: *Document) Edit {
+    return .{
+        .fz = mupdf.context(self.root_ctx),
+        .pdf = mc.tpz_doc_pdf(self.root_ctx, self.doc).?,
+        .allocator = self.allocator,
+        .now = Io.Clock.real.now(self.io).toSeconds(),
+        .author = std.mem.sliceTo(&annot_author, 0),
+    };
+}
+
+/// Who annotations made are by, in any document; empty for no one. Main thread only.
+var annot_author: [255:0]u8 = @splat(0);
 
 /// What a change touched, as told to `on_change`
 pub const Change = union(enum) {
@@ -1617,18 +1629,7 @@ fn dropOutline(self: *Document) void {
 /// items may be those of `getOutline`, which this frees.
 pub fn setOutline(self: *Document, items: []const OutlineItem) !void {
     if (!self.is_pdf) return error.NotPdf;
-    const raw = try self.allocator.alloc(mc.TpzOutlineItem, items.len);
-    defer self.allocator.free(raw);
-    for (items, raw) |it, *r| r.* = .{
-        .title = it.title.ptr,
-        .page = if (it.page) |p| @intCast(p) else -1,
-        .y_pt = it.y_pt,
-        .depth = @intCast(it.depth),
-        .obj_num = it.obj,
-        .open = @intFromBool(it.open),
-    };
-    try self.beginPagesStep("Edit Bookmarks", error.OutlineFailed);
-    try self.endStep(mc.tpz_doc_set_outline(self.root_ctx, self.doc, raw.ptr, @intCast(raw.len)) == 0, error.OutlineFailed);
+    try self.pagesStep("Edit Bookmarks", error.OutlineFailed, Edit.setOutline, .{items});
     self.dropOutline();
     self.noteStep(.outline, null, &.{});
     self.notify(.outline);
@@ -1681,8 +1682,7 @@ fn rearrangePages(self: *Document, order: []const usize) !void {
     if (order.len == 0) return error.PagesFailed;
     const idx = try self.pageIndices(order);
     defer self.allocator.free(idx);
-    try self.beginPagesStep("Rearrange Pages", error.PagesFailed);
-    try self.endStep(mc.tpz_doc_rearrange_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len)) == 0, error.PagesFailed);
+    try self.pagesStep("Rearrange Pages", error.PagesFailed, Edit.rearrangePages, .{idx});
     const map: ?[]?usize = self.allocator.alloc(?usize, self.pageCount()) catch null;
     if (map) |m| {
         @memset(m, null);
@@ -1727,8 +1727,7 @@ pub fn movePages(self: *Document, pages: []const usize, before: usize) !void {
 pub fn rotatePages(self: *Document, pages: []const usize, degrees: i32) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
-    try self.beginPagesStep("Rotate Pages", error.PagesFailed);
-    try self.endStep(mc.tpz_doc_rotate_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), degrees) == 0, error.PagesFailed);
+    try self.pagesStep("Rotate Pages", error.PagesFailed, Edit.rotatePages, .{ idx, degrees });
     try self.pagesChanged(self.identityPageMap(self.pageCount()), pages);
 }
 
@@ -1746,8 +1745,7 @@ pub const Crop = struct {
 pub fn cropPages(self: *Document, pages: []const usize, crop: Crop) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
-    try self.beginPagesStep(if (crop.full) "Uncrop Pages" else "Crop Pages", error.PagesFailed);
-    try self.endStep(mc.tpz_doc_crop_pages(self.root_ctx, self.doc, idx.ptr, @intCast(idx.len), crop.margin, @intFromBool(crop.same_size), @intFromBool(crop.full)) == 0, error.PagesFailed);
+    try self.pagesStep(if (crop.full) "Uncrop Pages" else "Crop Pages", error.PagesFailed, Edit.cropPages, .{ idx, crop });
     try self.pagesChanged(self.identityPageMap(self.pageCount()), pages);
 }
 
@@ -1755,8 +1753,7 @@ pub fn cropPages(self: *Document, pages: []const usize, crop: Crop) !void {
 /// undo step
 pub fn insertBlankPage(self: *Document, at: usize, size: geometry.PageSizePt) !void {
     if (at > self.pageCount()) return error.NoSuchPage;
-    try self.beginPagesStep("Insert Page", error.PagesFailed);
-    try self.endStep(mc.tpz_doc_insert_blank_page(self.root_ctx, self.doc, @intCast(at), size.width, size.height) == 0, error.PagesFailed);
+    try self.pagesStep("Insert Page", error.PagesFailed, Edit.insertBlankPage, .{ at, size.width, size.height });
     try self.pagesChanged(self.shiftedPageMap(at, 1), &.{});
 }
 
@@ -1765,8 +1762,7 @@ pub fn insertBlankPage(self: *Document, at: usize, size: geometry.PageSizePt) !v
 pub fn insertFiles(self: *Document, at: usize, paths: []const [*:0]const u8) !usize {
     if (at > self.pageCount()) return error.NoSuchPage;
     if (paths.len == 0) return 0;
-    try self.beginPagesStep("Insert Pages", error.PagesFailed);
-    try self.endStep(mc.tpz_doc_insert_files(self.root_ctx, self.doc, @intCast(at), @ptrCast(paths.ptr), @intCast(paths.len)) == 0, error.PagesFailed);
+    try self.pagesStep("Insert Pages", error.PagesFailed, Edit.insertFiles, .{ at, paths });
     const after: usize = @intCast(@max(0, mc.tpz_doc_recount_pages(self.root_ctx, self.doc)));
     const inserted = after -| self.pageCount();
     try self.pagesChanged(self.shiftedPageMap(at, inserted), &.{});
@@ -1782,7 +1778,7 @@ pub fn extractPages(self: *Document, pages: []const usize, dest: [:0]const u8) !
 
 /// Sign the annotations made from now on, in any document, with `name`; empty for no one
 pub fn setAnnotAuthor(name: [:0]const u8) void {
-    mc.tpz_set_annot_author(name.ptr);
+    copyZ(&annot_author, name);
 }
 
 /// The annotations of `page_index` if they are listed already: nothing is read
@@ -1903,19 +1899,15 @@ const note_icon_pt: f32 = 20;
 const fallback_page_size: geometry.PageSizePt = .{ .width = 612, .height = 792 };
 
 /// Make the annotation `spec` describes on `page_index`, as undo step `step`; returns it
-fn addAnnot(self: *Document, page_index: usize, step: [*:0]const u8, merge: bool, spec: mc.TpzAnnotSpec) !i32 {
-    try self.beginStep(step, merge, error.AnnotFailed);
-    const obj = mc.tpz_doc_add_annot(self.root_ctx, self.doc, @intCast(page_index), &spec);
-    try self.endStep(obj > 0, error.AnnotFailed);
+fn addAnnot(self: *Document, page_index: usize, step: [*:0]const u8, merge: bool, spec: Edit.AnnotSpec) !i32 {
+    const obj = try self.editStep(step, merge, error.AnnotFailed, Edit.addAnnot, .{ page_index, spec });
     self.edited(page_index);
     return obj;
 }
 
-/// Set the `fields` (mc.TPZ_EDIT_*) of annotation `obj_num` of `page_index` to `spec`'s,
-/// as undo step `step`
-fn editAnnot(self: *Document, page_index: usize, obj_num: i32, step: [*:0]const u8, merge: bool, fields: c_int, spec: mc.TpzAnnotSpec) !void {
-    try self.beginStep(step, merge, error.AnnotFailed);
-    try self.endStep(mc.tpz_doc_edit_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, fields, &spec) == 0, error.AnnotFailed);
+/// Set the `fields` of annotation `obj_num` of `page_index` to `spec`'s, as undo step `step`
+fn editAnnot(self: *Document, page_index: usize, obj_num: i32, step: [*:0]const u8, merge: bool, fields: Edit.Fields, spec: Edit.AnnotSpec) !void {
+    try self.editStep(step, merge, error.AnnotFailed, Edit.editAnnot, .{ page_index, obj_num, fields, spec });
     self.edited(page_index);
 }
 
@@ -1949,7 +1941,7 @@ fn addStamp(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y
 /// Show the image in file `path` in Stamp annotation `obj_num` of `page_index`, in place
 /// of its own, as wide as before and as tall as the new image's proportions make it
 pub fn setStampImage(self: *Document, page_index: usize, obj_num: i32, path: [:0]const u8) !void {
-    try self.editAnnot(page_index, obj_num, "Change Image", false, mc.TPZ_EDIT_IMAGE, .{ .image_path = path.ptr });
+    try self.editAnnot(page_index, obj_num, "Change Image", false, .{ .image = true }, .{ .image_path = path.ptr });
 }
 
 /// Put a note holding `text` on `page_index` in `rgb`, its icon's top-left corner at
@@ -1963,7 +1955,7 @@ pub fn addNote(self: *Document, page_index: usize, x_pt: f32, y_pt: f32, rgb: [3
         .type = mc.PDF_ANNOT_TEXT,
         .icon = "Note",
         .rect = .{ .x0 = x, .y0 = y, .x1 = x + note_icon_pt, .y1 = y + note_icon_pt },
-        .rgb = &rgb,
+        .rgb = rgb,
         .contents = text.ptr,
     });
 }
@@ -1995,9 +1987,9 @@ pub fn addShape(self: *Document, page_index: usize, shape: Shape, a: geometry.Po
             .ellipse => mc.PDF_ANNOT_CIRCLE,
             .rectangle, .polygon => mc.PDF_ANNOT_SQUARE,
         },
-        .points = if (shape == .arrow) @ptrCast(&ends) else null,
-        .rect = if (shape == .arrow) .{} else .{ .x0 = @min(a.x, b.x), .y0 = @min(a.y, b.y), .x1 = @max(a.x, b.x), .y1 = @max(a.y, b.y) },
-        .rgb = &rgb,
+        .points = if (shape == .arrow) @ptrCast(&ends) else &.{},
+        .rect = if (shape == .arrow) null else .{ .x0 = @min(a.x, b.x), .y0 = @min(a.y, b.y), .x1 = @max(a.x, b.x), .y1 = @max(a.y, b.y) },
+        .rgb = rgb,
         .border_width = width,
     });
 }
@@ -2008,9 +2000,8 @@ pub fn addPolygon(self: *Document, page_index: usize, points: []const geometry.P
     if (points.len < 3 or !(width > 0)) return error.AnnotFailed;
     return self.addAnnot(page_index, "Add Shape", false, .{
         .type = mc.PDF_ANNOT_POLYGON,
-        .points = @ptrCast(points.ptr),
-        .point_count = @intCast(points.len),
-        .rgb = &rgb,
+        .points = @ptrCast(points),
+        .rgb = rgb,
         .border_width = width,
     });
 }
@@ -2018,13 +2009,13 @@ pub fn addPolygon(self: *Document, page_index: usize, points: []const geometry.P
 /// Mark where text is to be inserted on `page_index` with a caret filling `rect`.
 /// Returns the annotation.
 pub fn addCaret(self: *Document, page_index: usize, rect: SelectionRect, rgb: [3]f32) !i32 {
-    return self.addAnnot(page_index, "Mark Insertion", false, .{ .type = mc.PDF_ANNOT_CARET, .rect = as(mc.fz_rect, rect), .rgb = &rgb });
+    return self.addAnnot(page_index, "Mark Insertion", false, .{ .type = mc.PDF_ANNOT_CARET, .rect = as(mc.fz_rect, rect), .rgb = rgb });
 }
 
 /// Give annotation `obj_num` of `page_index` the text `text`, as an undo step of its own,
 /// or with `merge` as part of the last one
 pub fn setAnnotContents(self: *Document, page_index: usize, obj_num: i32, text: [:0]const u8, merge: bool) !void {
-    try self.editAnnot(page_index, obj_num, "Edit Note", merge, mc.TPZ_EDIT_CONTENTS | mc.TPZ_EDIT_DATE, .{ .contents = text.ptr });
+    try self.editAnnot(page_index, obj_num, "Edit Note", merge, .{ .contents = true, .date = true }, .{ .contents = text.ptr });
 }
 
 /// How text is marked
@@ -2034,13 +2025,13 @@ pub const Markup = enum(u8) {
     underline,
     squiggly,
 
-    fn annotType(self: Markup) c_int {
-        return @backingInt(switch (self) {
+    fn annotType(self: Markup) Edit.AnnotType {
+        return @intCast(@backingInt(switch (self) {
             .highlight => AnnotType.highlight,
             .strike_out => .strike_out,
             .underline => .underline,
             .squiggly => .squiggly,
-        });
+        }));
     }
 
     /// How annotations of `t` mark their text, if they are text markup
@@ -2069,34 +2060,26 @@ pub fn addTextMarkup(self: *Document, page_index: usize, kind: Markup, rects: []
         .underline => "Add Underline",
         .squiggly => "Add Squiggly Underline",
     };
-    return self.addMarkup(page_index, kind.annotType(), step, rects, &rgb, kind.opacity());
+    return self.addMarkup(page_index, kind.annotType(), step, rects, rgb, kind.opacity());
 }
 
 /// Make text markup `obj_num` of `page_index` mark its text as `kind` in `rgb` instead,
 /// joining the last undo step with `merge`. Returns the markup now there, a new one when
 /// the kind changes.
 pub fn remark(self: *Document, page_index: usize, obj_num: i32, kind: Markup, rgb: [3]f32, merge: bool) !i32 {
-    try self.beginStep("Change Markup", merge, error.AnnotFailed);
-    const obj = mc.tpz_doc_remark(self.root_ctx, self.doc, @intCast(page_index), obj_num, kind.annotType(), &rgb, kind.opacity());
-    try self.endStep(obj > 0, error.AnnotFailed);
+    const obj = try self.editStep("Change Markup", merge, error.AnnotFailed, Edit.remark, .{ page_index, obj_num, kind.annotType(), rgb, kind.opacity() });
     self.edited(page_index);
     return obj;
 }
 
 /// Mark `rects` of `page_index` for redaction, as one Redact annotation
 pub fn addRedaction(self: *Document, page_index: usize, rects: []const SelectionRect) !i32 {
-    return self.addMarkup(page_index, mc.PDF_ANNOT_REDACT, "Mark for Redaction", rects, null, 0);
+    return self.addMarkup(page_index, mc.PDF_ANNOT_REDACT, "Mark for Redaction", rects, null, null);
 }
 
-fn addMarkup(self: *Document, page_index: usize, annot_type: c_int, step: [*:0]const u8, rects: []const SelectionRect, rgb: ?*const [3]f32, opacity: f32) !i32 {
+fn addMarkup(self: *Document, page_index: usize, annot_type: Edit.AnnotType, step: [*:0]const u8, rects: []const SelectionRect, rgb: ?[3]f32, opacity: ?f32) !i32 {
     if (rects.len == 0) return error.InvalidArgument;
-    return self.addAnnot(page_index, step, false, .{
-        .type = annot_type,
-        .quads = @ptrCast(rects.ptr),
-        .quad_count = @intCast(rects.len),
-        .rgb = if (rgb) |c| c else null,
-        .opacity = opacity,
-    });
+    return self.addAnnot(page_index, step, false, .{ .type = annot_type, .quads = @ptrCast(rects), .rgb = rgb, .opacity = opacity });
 }
 
 /// Replace page text, as one undo step: remove the text overlapping `remove` on
@@ -2112,22 +2095,18 @@ pub fn replaceText(
     font_size: f32,
     rgb: [3]f32,
 ) !?i32 {
-    const spec = freeTextSpec(rect, text, font_name, font_size, &rgb);
-    try self.beginStep("Edit Text", false, error.AnnotFailed);
-    const erased = mc.tpz_doc_erase_text(self.root_ctx, self.doc, @intCast(page_index), as(mc.fz_rect, remove)) == 0;
-    const obj = if (erased and text.len > 0) mc.tpz_doc_add_annot(self.root_ctx, self.doc, @intCast(page_index), &spec) else 0;
-    try self.endStep(erased and obj >= 0, error.AnnotFailed);
+    const spec = freeTextSpec(rect, text, font_name, font_size, rgb);
+    const obj = try self.editStep("Edit Text", false, error.AnnotFailed, Edit.replaceText, .{ page_index, as(mc.fz_rect, remove), spec });
     self.edited(page_index);
-    return if (obj > 0) obj else null;
+    return obj;
 }
 
-fn freeTextSpec(rect: SelectionRect, text: [:0]const u8, font_name: [:0]const u8, font_size: f32, rgb: *const [3]f32) mc.TpzAnnotSpec {
+fn freeTextSpec(rect: SelectionRect, text: [:0]const u8, font_name: [:0]const u8, font_size: f32, rgb: [3]f32) Edit.AnnotSpec {
     return .{
         .type = mc.PDF_ANNOT_FREE_TEXT,
         .rect = as(mc.fz_rect, rect),
         .contents = text.ptr,
-        .font_name = fontOrDefault(font_name),
-        .font_size = if (font_size > 1) font_size else default_font_size,
+        .font = .{ .name = fontOrDefault(font_name), .size = if (font_size > 1) font_size else default_font_size },
         .rgb = rgb,
     };
 }
@@ -2136,14 +2115,7 @@ fn freeTextSpec(rect: SelectionRect, text: [:0]const u8, font_name: [:0]const u8
 /// removed from the document and painted over in black. Other marks are left as they are.
 pub fn redact(self: *Document, page_index: usize, rects: []const SelectionRect) !void {
     if (rects.len == 0) return error.RedactFailed;
-    const spec: mc.TpzAnnotSpec = .{
-        .type = mc.PDF_ANNOT_REDACT,
-        .quads = @ptrCast(rects.ptr),
-        .quad_count = @intCast(rects.len),
-    };
-    try self.beginStep("Redact", false, error.RedactFailed);
-    const obj = mc.tpz_doc_add_annot(self.root_ctx, self.doc, @intCast(page_index), &spec);
-    try self.endStep(obj > 0 and mc.tpz_doc_redact(self.root_ctx, self.doc, @intCast(page_index), obj) == 0, error.RedactFailed);
+    try self.editStep("Redact", false, error.RedactFailed, Edit.redactNow, .{ page_index, Edit.AnnotSpec{ .type = mc.PDF_ANNOT_REDACT, .quads = @ptrCast(rects) } });
     self.edited(page_index);
 }
 
@@ -2151,15 +2123,13 @@ pub fn redact(self: *Document, page_index: usize, rects: []const SelectionRect) 
 /// the document and painted over in black. Returns the number of pages changed. Saving
 /// then rewrites the whole file, so the removed content is not left in it.
 pub fn applyRedactions(self: *Document) !usize {
-    var pages: c_int = 0;
-    try self.beginStep("Apply Redactions", false, error.RedactFailed);
-    try self.endStep(mc.tpz_doc_apply_redactions(self.root_ctx, self.doc, &pages) == 0, error.RedactFailed);
+    const pages = try self.editStep("Apply Redactions", false, error.RedactFailed, Edit.applyRedactions, .{});
     if (pages > 0) {
         self.invalidateAllPages();
         self.noteStep(.any, null, &.{});
         self.notify(.all_pages);
     }
-    return @intCast(pages);
+    return pages;
 }
 
 pub fn addFreeText(
@@ -2171,7 +2141,7 @@ pub fn addFreeText(
     font_size: f32,
     rgb: [3]f32,
 ) !i32 {
-    return self.addAnnot(page_index, "Add Text", false, freeTextSpec(rect, text_z, font_name_z, font_size, &rgb));
+    return self.addAnnot(page_index, "Add Text", false, freeTextSpec(rect, text_z, font_name_z, font_size, rgb));
 }
 
 /// FreeText `text` in standard font `font_name` ("Helv"…), as MuPDF lays it out unwrapped:
@@ -2201,7 +2171,7 @@ pub fn updateFreeText(
     rgb: [3]f32,
     merge: bool,
 ) !void {
-    try self.editAnnot(page_index, obj_num, "Edit Text", merge, mc.TPZ_EDIT_RECT | mc.TPZ_EDIT_FONT | mc.TPZ_EDIT_CONTENTS, freeTextSpec(rect, text_z, font_name_z, font_size, &rgb));
+    try self.editAnnot(page_index, obj_num, "Edit Text", merge, .{ .rect = true, .font = true, .contents = true }, freeTextSpec(rect, text_z, font_name_z, font_size, rgb));
 }
 
 /// Draw the strokes of `points`, `stroke_counts` in each, on `page_index`: `stroke_width`
@@ -2220,11 +2190,10 @@ pub fn addInk(
     if (total == 0 or points.len == 0) return error.InvalidArgument;
     return self.addAnnot(page_index, "Add Drawing", false, .{
         .type = mc.PDF_ANNOT_INK,
-        .strokes = stroke_counts.ptr,
-        .stroke_count = @intCast(stroke_counts.len),
-        .points = @ptrCast(points.ptr),
+        .strokes = stroke_counts,
+        .points = @ptrCast(points),
         .border_width = if (stroke_width > 0.2) stroke_width else 2.0,
-        .rgb = &rgb,
+        .rgb = rgb,
         .opacity = if (opacity > 0) opacity else 1.0,
     });
 }
@@ -2240,17 +2209,15 @@ pub fn transformAnnot(
     border_scale: f32,
     merge: bool,
 ) !void {
-    try self.beginStep("Transform Annotation", merge, error.AnnotFailed);
-    try self.endStep(mc.tpz_doc_transform_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num, &m, border_scale) == 0, error.AnnotFailed);
+    if (!(border_scale > 0)) return error.AnnotFailed;
+    try self.editStep("Transform Annotation", merge, error.AnnotFailed, Edit.transformAnnot, .{ page_index, obj_num, m, border_scale });
     self.edited(page_index);
 }
 
 /// Move annotation `obj_num` from `src_page` to `dst_page`, transformed there by `m`, as one
 /// undo step. Returns the annotation on its new page.
 pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page: usize, m: Matrix) !i32 {
-    try self.beginStep("Move Annotation", false, error.AnnotFailed);
-    const moved = mc.tpz_doc_move_annot(self.root_ctx, self.doc, @intCast(src_page), obj_num, @intCast(dst_page), &m);
-    try self.endStep(moved > 0, error.AnnotFailed);
+    const moved = try self.editStep("Move Annotation", false, error.AnnotFailed, Edit.moveAnnot, .{ src_page, obj_num, dst_page, m });
     self.invalidatePage(src_page);
     self.invalidatePage(dst_page);
     self.noteStep(.any, null, &.{});
@@ -2261,16 +2228,20 @@ pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page:
 /// Annotation `obj_num` of `page_index` for the clipboard: a one-page PDF holding a copy
 /// of it, which `pasteAnnot` of this or another document takes. The caller owns it.
 pub fn copyAnnot(self: *Document, allocator: Allocator, page_index: usize, obj_num: i32) ![]u8 {
-    const buf = mc.tpz_doc_copy_annot(self.root_ctx, self.doc, @intCast(page_index), obj_num) orelse return error.CopyFailed;
-    return mupdf.takeBuffer(self.root_ctx, allocator, buf);
+    if (!self.is_pdf) return error.CopyFailed;
+    mc.tpz_doc_lock(self.doc);
+    defer mc.tpz_doc_unlock(self.doc);
+    return self.editor().clipAnnot(allocator, page_index, obj_num) catch |e| switch (e) {
+        error.OutOfMemory => e,
+        error.MuPdf => self.fail(error.CopyFailed),
+    };
 }
 
 /// Paste an annotation `copyAnnot` gave on `page_index`, its top-left corner at `at`, or
 /// where it was; either way kept on the page. Returns the new annotation.
 pub fn pasteAnnot(self: *Document, page_index: usize, clip: []const u8, at: ?geometry.PointPt) !i32 {
-    try self.beginStep("Paste Annotation", false, error.AnnotFailed);
-    const obj = mc.tpz_doc_paste_annot(self.root_ctx, self.doc, @intCast(page_index), clip.ptr, clip.len, if (at) |*p| @ptrCast(p) else null);
-    try self.endStep(obj > 0, error.AnnotFailed);
+    const point: ?mupdf.Point = if (at) |p| .{ .x = p.x, .y = p.y } else null;
+    const obj = try self.editStep("Paste Annotation", false, error.AnnotFailed, Edit.pasteAnnot, .{ page_index, clip, point });
     self.edited(page_index);
     return obj;
 }
@@ -2302,11 +2273,8 @@ pub fn setAnnotStyle(
     merge: bool,
 ) !void {
     const width = border_width orelse 0;
-    var fields: c_int = 0;
-    if (rgb != null) fields |= mc.TPZ_EDIT_COLOR;
-    if (width > 0) fields |= mc.TPZ_EDIT_BORDER;
-    try self.editAnnot(page_index, obj_num, "Restyle Annotation", merge, fields, .{
-        .rgb = if (rgb) |*col| col else null,
+    try self.editAnnot(page_index, obj_num, "Restyle Annotation", merge, .{ .color = rgb != null, .border = width > 0 }, .{
+        .rgb = rgb,
         .border_width = width,
     });
 }
@@ -2319,18 +2287,17 @@ pub fn deleteAnnot(
     obj_num: i32,
     merge: bool,
 ) !void {
-    var gone: std.ArrayList(c_int) = .empty;
+    var gone: std.ArrayList(i32) = .empty;
     defer gone.deinit(self.allocator);
     try gone.append(self.allocator, obj_num);
     const annots = self.getPageAnnots(page_index);
     var i: usize = 0;
     while (i < gone.items.len) : (i += 1) for (annots) |a| {
-        if (a.in_reply_to == gone.items[i] and std.mem.indexOfScalar(c_int, gone.items, a.obj_num) == null) {
+        if (a.in_reply_to == gone.items[i] and std.mem.indexOfScalar(i32, gone.items, a.obj_num) == null) {
             try gone.append(self.allocator, a.obj_num);
         }
     };
-    try self.beginStep("Delete Annotation", merge, error.AnnotFailed);
-    try self.endStep(mc.tpz_doc_delete_annots(self.root_ctx, self.doc, @intCast(page_index), gone.items.ptr, @intCast(gone.items.len)) == 0, error.AnnotFailed);
+    try self.editStep("Delete Annotation", merge, error.AnnotFailed, Edit.deleteAnnots, .{ page_index, gone.items });
     self.edited(page_index);
 }
 
@@ -2340,7 +2307,7 @@ pub fn toggleWidget(
     page_index: usize,
     obj_num: i32,
 ) !void {
-    try self.editAnnot(page_index, obj_num, "Toggle Field", false, mc.TPZ_EDIT_TOGGLE, .{});
+    try self.editAnnot(page_index, obj_num, "Toggle Field", false, .{ .toggle = true }, .{});
 }
 
 pub fn setTextWidgetValue(
@@ -2349,7 +2316,7 @@ pub fn setTextWidgetValue(
     obj_num: i32,
     text_z: [:0]const u8,
 ) !void {
-    try self.editAnnot(page_index, obj_num, "Edit Field", false, mc.TPZ_EDIT_VALUE, .{ .contents = text_z.ptr });
+    try self.editAnnot(page_index, obj_num, "Edit Field", false, .{ .value = true }, .{ .contents = text_z.ptr });
 }
 
 pub fn save(

@@ -64,6 +64,40 @@ pub fn isBase14Font(ctx: *c.TpzContext, name: [*:0]const u8) bool {
     return c.fz_lookup_base14_font(context(ctx), name, &len) != null;
 }
 
+/// A MuPDF call failed: why is left for `caughtMessage`
+pub const Error = error{MuPdf};
+
+/// Make MuPDF call `f` with `args` (the context first) through the shim's tpz_<f>, under
+/// fz_try: its result, if it gives one
+pub fn call(fz: *Context, comptime f: @TypeOf(.enum_literal), args: anytype) Error!Result(f, @TypeOf(args)) {
+    const func = @field(c, "tpz_" ++ @tagName(f));
+    const R = Result(f, @TypeOf(args));
+    if (R == void) {
+        if (@call(.auto, func, .{fz} ++ args) != 0) return error.MuPdf;
+    } else {
+        var out: R = undefined;
+        if (@call(.auto, func, .{fz} ++ args ++ .{&out}) != 0) return error.MuPdf;
+        return out;
+    }
+}
+
+pub fn Result(comptime f: @TypeOf(.enum_literal), comptime Args: type) type {
+    const params = @typeInfo(@TypeOf(@field(c, "tpz_" ++ @tagName(f)))).@"fn".param_types;
+    const n = @typeInfo(Args).@"struct".field_names.len;
+    return if (params.len == n + 1) void else @typeInfo(params[n + 1].?).pointer.child;
+}
+
+/// Fail with `msg` for `caughtMessage`, as if MuPDF had thrown it
+pub fn fail(fz: *Context, msg: [*:0]const u8) Error {
+    _ = c.tpz_fail(fz, msg);
+    return error.MuPdf;
+}
+
+/// PDF name `n`, as MuPDF's PDF_NAME(n)
+pub fn pdfName(comptime n: []const u8) *c.pdf_obj {
+    return @ptrFromInt(@field(c, "PDF_ENUM_NAME_" ++ n));
+}
+
 /// The message of the last error MuPDF threw in `ctx`, or a shim call failed with
 pub fn caughtMessage(ctx: *c.TpzContext) [:0]const u8 {
     return std.mem.span(c.fz_caught_message(context(ctx)));

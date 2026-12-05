@@ -1,0 +1,819 @@
+//! Changes to a PDF, made inside an undo step Document begins and ends. Each MuPDF call
+//! that may throw goes through the shim, under fz_try, failing with error.MuPdf.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const mc = @import("mupdf_c");
+const mupdf = @import("mupdf");
+const name = mupdf.pdfName;
+const Document = @import("../Document.zig");
+const Edit = @This();
+
+const Rect = mc.fz_rect;
+const Point = mc.fz_point;
+const Matrix = mc.fz_matrix;
+const Annot = mc.pdf_annot;
+const Page = mc.pdf_page;
+const Obj = mc.pdf_obj;
+pub const AnnotType = mc.enum_pdf_annot_type;
+pub const Error = mupdf.Error || Allocator.Error;
+
+fz: *mc.fz_context,
+pdf: *mc.pdf_document,
+allocator: Allocator,
+/// Seconds since 1970, to date annotations by
+now: i64,
+/// Who annotations made are by; empty for no one
+author: [:0]const u8,
+
+fn call(self: Edit, comptime f: @TypeOf(.enum_literal), args: anytype) mupdf.Error!mupdf.Result(f, @TypeOf(args)) {
+    return mupdf.call(self.fz, f, args);
+}
+
+fn fail(self: Edit, msg: [*:0]const u8) mupdf.Error {
+    return mupdf.fail(self.fz, msg);
+}
+
+fn loadPage(self: Edit, doc: *mc.pdf_document, index: usize) mupdf.Error!*Page {
+    return try self.call(.pdf_load_page, .{ doc, @as(c_int, @intCast(index)) });
+}
+
+fn dropPage(self: Edit, page: *Page) void {
+    mc.pdf_drop_page(self.fz, page);
+}
+
+fn findAnnot(self: Edit, page: *Page, obj_num: i32) mupdf.Error!*Annot {
+    return mc.tpz_find_annot(self.fz, page, obj_num) orelse self.fail("annotation not found");
+}
+
+fn objNum(self: Edit, annot: *Annot) i32 {
+    return mc.pdf_to_num(self.fz, mc.pdf_annot_obj(self.fz, annot));
+}
+
+fn annotType(self: Edit, annot: *Annot) mupdf.Error!AnnotType {
+    return self.call(.pdf_annot_type, .{annot});
+}
+
+fn makeRect(x0: f32, y0: f32, x1: f32, y1: f32) Rect {
+    return .{ .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1 };
+}
+
+fn isEmpty(r: Rect) bool {
+    return mc.fz_is_empty_rect(r) != 0;
+}
+
+fn turns(m: Matrix) bool {
+    return m.b != 0 or m.c != 0;
+}
+
+/// Whether annotations of `t` are drawn with a line of a width of their own
+fn isStroked(t: AnnotType) bool {
+    return switch (t) {
+        mc.PDF_ANNOT_INK, mc.PDF_ANNOT_LINE, mc.PDF_ANNOT_SQUARE, mc.PDF_ANNOT_CIRCLE, mc.PDF_ANNOT_POLYGON, mc.PDF_ANNOT_POLY_LINE => true,
+        else => false,
+    };
+}
+
+// ---- Annotations ----
+
+/// An annotation to make, or what to change of one
+pub const AnnotSpec = struct {
+    type: AnnotType = mc.PDF_ANNOT_UNKNOWN,
+    /// A Stamp's image fits it, top-left first
+    rect: ?Rect = null,
+    /// Text markup's, and Redact annotations'
+    quads: []const Rect = &.{},
+    /// A Line's ends (an arrow), a Polygon's corners, Ink's strokes
+    points: []const Point = &.{},
+    /// Points in each Ink stroke
+    strokes: []const c_int = &.{},
+    /// A FreeText's text colour
+    rgb: ?[3]f32 = null,
+    opacity: ?f32 = null,
+    border_width: ?f32 = null,
+    /// Or a text field's value
+    contents: ?[*:0]const u8 = null,
+    /// A note's
+    icon: ?[*:0]const u8 = null,
+    in_reply_to: ?i32 = null,
+    /// A FreeText's
+    font: ?struct { name: [*:0]const u8, size: f32 } = null,
+    /// A Stamp's; its contents name the file
+    image_path: ?[*:0]const u8 = null,
+};
+
+/// Which parts of an AnnotSpec `editAnnot` sets
+pub const Fields = packed struct {
+    rect: bool = false,
+    /// A FreeText's font, size and colour
+    font: bool = false,
+    contents: bool = false,
+    /// Dated as changed now
+    date: bool = false,
+    color: bool = false,
+    /// Of a stroked annotation
+    border: bool = false,
+    /// A Stamp's, as wide as before and as tall as it makes it
+    image: bool = false,
+    /// A checkbox or radio button
+    toggle: bool = false,
+    /// A text field's, from `contents`
+    value: bool = false,
+};
+
+/// Date `annot` as changed now, and as made now if `made`; MuPDF dates neither
+fn date(self: Edit, annot: *Annot, made: bool) void {
+    // Not every kind holds dates
+    if (made) self.call(.pdf_set_annot_creation_date, .{ annot, self.now }) catch {};
+    self.call(.pdf_set_annot_modification_date, .{ annot, self.now }) catch {};
+}
+
+/// A new annotation of `t` on `page`, signed with the author's name and dated
+fn createAnnot(self: Edit, page: *Page, t: AnnotType) mupdf.Error!*Annot {
+    const annot: *Annot = (try self.call(.pdf_create_annot, .{ page, t })).?;
+    errdefer mc.pdf_drop_annot(self.fz, annot);
+    if (self.author.len > 0) try self.call(.pdf_set_annot_author, .{ annot, self.author.ptr });
+    self.date(annot, true);
+    return annot;
+}
+
+/// Where `image` goes on `page`: at its own size scaled down to fit `box`, its top-left
+/// corner at the box's as far as it fits on the page
+fn fitImage(self: Edit, page: *Page, image: *mc.fz_image, box: Rect) mupdf.Error!Rect {
+    const size = mc.tpz_image_size(image);
+    const s = @min(1, @min((box.x1 - box.x0) / size.x, (box.y1 - box.y0) / size.y));
+    const w = size.x * s;
+    const h = size.y * s;
+    const bounds = try self.call(.pdf_bound_page, .{ page, mc.FZ_CROP_BOX });
+    const x = @max(bounds.x0, @min(box.x0, bounds.x1 - w));
+    const y = @max(bounds.y0, @min(box.y0, bounds.y1 - h));
+    return makeRect(x, y, x + w, y + h);
+}
+
+fn setStampImage(self: Edit, annot: *Annot, image: *mc.fz_image, path: [*:0]const u8) mupdf.Error!void {
+    try self.call(.pdf_set_annot_stamp_image, .{ annot, image });
+    try self.call(.pdf_set_annot_contents, .{ annot, mc.fz_basename(path) });
+}
+
+/// Make the annotation `spec` describes on page `page_index`; returns it
+pub fn addAnnot(self: Edit, page_index: usize, spec: AnnotSpec) Error!i32 {
+    const page = try self.loadPage(self.pdf, page_index);
+    defer self.dropPage(page);
+    const parent = if (spec.in_reply_to) |obj| try self.findAnnot(page, obj) else null;
+    const image: ?*mc.fz_image = if (spec.image_path) |path| try self.call(.fz_new_image_from_file, .{path}) else null;
+    defer mc.fz_drop_image(self.fz, image);
+    const annot = try self.createAnnot(page, spec.type);
+    defer mc.pdf_drop_annot(self.fz, annot);
+
+    const rect = if (image) |i| try self.fitImage(page, i, spec.rect.?) else spec.rect;
+    if (rect) |r| if (!isEmpty(r)) try self.call(.pdf_set_annot_rect, .{ annot, r });
+    if (image) |i| try self.setStampImage(annot, i, spec.image_path.?);
+    if (spec.quads.len > 0) {
+        const quads = try self.allocator.alloc(mc.fz_quad, spec.quads.len);
+        defer self.allocator.free(quads);
+        for (spec.quads, quads) |r, *q| q.* = mc.fz_quad_from_rect(r);
+        try self.call(.pdf_set_annot_quad_points, .{ annot, @as(c_int, @intCast(quads.len)), quads.ptr });
+    }
+    if (spec.type == mc.PDF_ANNOT_LINE) {
+        try self.call(.pdf_set_annot_line, .{ annot, spec.points[0], spec.points[1] });
+        try self.call(.pdf_set_annot_line_ending_styles, .{ annot, mc.PDF_ANNOT_LE_NONE, mc.PDF_ANNOT_LE_OPEN_ARROW });
+    } else if (spec.type == mc.PDF_ANNOT_INK) {
+        try self.call(.pdf_set_annot_ink_list, .{ annot, @as(c_int, @intCast(spec.strokes.len)), spec.strokes.ptr, spec.points.ptr });
+    } else if (spec.points.len > 0) {
+        try self.call(.pdf_set_annot_vertices, .{ annot, @as(c_int, @intCast(spec.points.len)), spec.points.ptr });
+    }
+    if (spec.type == mc.PDF_ANNOT_FREE_TEXT) {
+        // Typed text on no background, in the colour of its appearance
+        const font = spec.font.?;
+        try self.call(.pdf_set_annot_intent, .{ annot, mc.PDF_ANNOT_IT_FREETEXT_TYPEWRITER });
+        try self.call(.pdf_set_annot_border_width, .{ annot, @as(f32, 0) });
+        try self.call(.pdf_set_annot_color, .{ annot, @as(c_int, 0), &[1]f32{0} });
+        try self.call(.pdf_set_annot_default_appearance, .{ annot, font.name, font.size, @as(c_int, 3), &spec.rgb.? });
+    } else if (spec.rgb) |*rgb| {
+        try self.call(.pdf_set_annot_color, .{ annot, @as(c_int, 3), rgb });
+    }
+    if (spec.border_width) |w| try self.call(.pdf_set_annot_border_width, .{ annot, w });
+    if (spec.opacity) |o| try self.call(.pdf_set_annot_opacity, .{ annot, o });
+    if (spec.icon) |icon| try self.call(.pdf_set_annot_icon_name, .{ annot, icon });
+    if (parent) |p| try self.call(.pdf_dict_put, .{ mc.pdf_annot_obj(self.fz, annot), name("IRT"), mc.pdf_annot_obj(self.fz, p) });
+    if (spec.contents) |text| try self.call(.pdf_set_annot_contents, .{ annot, text });
+    try self.call(.pdf_update_annot, .{annot});
+    return self.objNum(annot);
+}
+
+/// Change the `fields` of annotation `obj_num` on page `page_index` to `spec`'s
+pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, spec: AnnotSpec) Error!void {
+    const page = try self.loadPage(self.pdf, page_index);
+    defer self.dropPage(page);
+    const annot = try self.findAnnot(page, obj_num);
+    if (fields.image) {
+        if (try self.annotType(annot) != mc.PDF_ANNOT_STAMP) return self.fail("not a stamp");
+        const path = spec.image_path.?;
+        const image: *mc.fz_image = (try self.call(.fz_new_image_from_file, .{path})).?;
+        defer mc.fz_drop_image(self.fz, image);
+        const size = mc.tpz_image_size(image);
+        const r = try self.call(.pdf_annot_rect, .{annot});
+        if (size.x > 0 and size.y > 0)
+            try self.call(.pdf_set_annot_rect, .{ annot, makeRect(r.x0, r.y0, r.x1, r.y0 + (r.x1 - r.x0) * size.y / size.x) });
+        try self.setStampImage(annot, image, path);
+    }
+    if (fields.rect) try self.call(.pdf_set_annot_rect, .{ annot, spec.rect.? });
+    if (fields.font) try self.call(.pdf_set_annot_default_appearance, .{ annot, spec.font.?.name, spec.font.?.size, @as(c_int, 3), &spec.rgb.? });
+    if (fields.contents) try self.call(.pdf_set_annot_contents, .{ annot, spec.contents });
+    if (fields.date) self.date(annot, false);
+    if (fields.color) try self.call(.pdf_set_annot_color, .{ annot, @as(c_int, 3), &spec.rgb.? });
+    if (fields.border and isStroked(try self.annotType(annot))) try self.call(.pdf_set_annot_border_width, .{ annot, spec.border_width.? });
+    if (fields.toggle) try self.call(.pdf_toggle_widget, .{annot});
+    if (fields.value) try self.call(.pdf_set_annot_field_value, .{ self.pdf, annot, spec.contents, @as(c_int, 1) });
+    if (fields.toggle or fields.value) {
+        try self.call(.pdf_update_page, .{page});
+    } else {
+        try self.call(.pdf_update_annot, .{annot});
+        // Changed, a turned picture was drawn upright
+        try self.drawTurnedStamp(annot);
+    }
+}
+
+/// Any text touching a mark goes, and so do the image pixels and vector graphics it covers
+fn redactOptions() mc.pdf_redact_options {
+    var opts = std.mem.zeroes(mc.pdf_redact_options);
+    opts.black_boxes = 1;
+    opts.image_method = mc.PDF_REDACT_IMAGE_PIXELS;
+    opts.line_art = mc.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED;
+    opts.text = mc.PDF_REDACT_TEXT_REMOVE;
+    return opts;
+}
+
+/// Remove the page text overlapping `area` on page `page_index`, and nothing else under
+/// it, such as a background
+pub fn eraseText(self: Edit, page_index: usize, area: Rect) Error!void {
+    const page = try self.loadPage(self.pdf, page_index);
+    defer self.dropPage(page);
+    var opts = std.mem.zeroes(mc.pdf_redact_options);
+    opts.image_method = mc.PDF_REDACT_IMAGE_NONE;
+    opts.line_art = mc.PDF_REDACT_LINE_ART_NONE;
+    opts.text = mc.PDF_REDACT_TEXT_REMOVE;
+    const mark: *Annot = (try self.call(.pdf_create_annot, .{ page, mc.PDF_ANNOT_REDACT })).?;
+    defer mc.pdf_drop_annot(self.fz, mark);
+    try self.call(.pdf_set_annot_rect, .{ mark, area });
+    try self.call(.pdf_apply_redaction, .{ mark, &opts });
+}
+
+/// Apply Redact annotation `obj_num` of page `page_index`: remove the text, images and
+/// vector graphics under it, and paint it black
+pub fn redact(self: Edit, page_index: usize, obj_num: i32) Error!void {
+    const page = try self.loadPage(self.pdf, page_index);
+    defer self.dropPage(page);
+    var opts = redactOptions();
+    try self.call(.pdf_apply_redaction, .{ try self.findAnnot(page, obj_num), &opts });
+}
+
+/// Apply every Redact annotation, as `redact` does; returns the number of pages changed
+pub fn applyRedactions(self: Edit) Error!usize {
+    var opts = redactOptions();
+    var changed: usize = 0;
+    for (0..@intCast(try self.call(.pdf_count_pages, .{self.pdf}))) |i| {
+        const page = try self.loadPage(self.pdf, i);
+        defer self.dropPage(page);
+        if (try self.call(.pdf_redact_page, .{ self.pdf, page, &opts }) != 0) changed += 1;
+    }
+    return changed;
+}
+
+/// Give text markup `obj_num` type `t` (text markup's) in `rgb` at `opacity`: recoloured,
+/// or replaced over the same text. Returns the markup now there.
+pub fn remark(self: Edit, page_index: usize, obj_num: i32, t: AnnotType, rgb: [3]f32, opacity: f32) Error!i32 {
+    const page = try self.loadPage(self.pdf, page_index);
+    defer self.dropPage(page);
+    const target = try self.findAnnot(page, obj_num);
+    if (try self.annotType(target) == t) {
+        try self.call(.pdf_set_annot_color, .{ target, @as(c_int, 3), &rgb });
+        try self.call(.pdf_set_annot_opacity, .{ target, opacity });
+        try self.call(.pdf_update_annot, .{target});
+        return obj_num;
+    }
+    const n = try self.call(.pdf_annot_quad_point_count, .{target});
+    if (n <= 0) return self.fail("not text markup");
+    const quads = try self.allocator.alloc(mc.fz_quad, @intCast(n));
+    defer self.allocator.free(quads);
+    for (quads, 0..) |*q, i| q.* = try self.call(.pdf_annot_quad_point, .{ target, @as(c_int, @intCast(i)) });
+    const annot = try self.createAnnot(page, t);
+    defer mc.pdf_drop_annot(self.fz, annot);
+    try self.call(.pdf_set_annot_quad_points, .{ annot, n, quads.ptr });
+    try self.call(.pdf_set_annot_color, .{ annot, @as(c_int, 3), &rgb });
+    try self.call(.pdf_set_annot_opacity, .{ annot, opacity });
+    try self.call(.pdf_update_annot, .{annot});
+    try self.call(.pdf_delete_annot, .{ page, target });
+    try self.call(.pdf_update_page, .{page});
+    return self.objNum(annot);
+}
+
+/// Delete annotations `obj_nums` of page `page_index`, the first of which must be there
+pub fn deleteAnnots(self: Edit, page_index: usize, obj_nums: []const i32) Error!void {
+    const page = try self.loadPage(self.pdf, page_index);
+    defer self.dropPage(page);
+    try self.call(.pdf_delete_annot, .{ page, try self.findAnnot(page, obj_nums[0]) });
+    for (obj_nums[1..]) |obj| {
+        if (mc.tpz_find_annot(self.fz, page, obj)) |annot| try self.call(.pdf_delete_annot, .{ page, annot });
+    }
+    try self.call(.pdf_update_page, .{page});
+}
+
+/// Transform annotation `obj_num` of page `page_index` by `m` in page space, as
+/// `transform` does
+pub fn transformAnnot(self: Edit, page_index: usize, obj_num: i32, m: Matrix, border_scale: f32) Error!void {
+    const page = try self.loadPage(self.pdf, page_index);
+    defer self.dropPage(page);
+    try self.transform(try self.findAnnot(page, obj_num), m, border_scale);
+}
+
+/// Transform `annot` by `m` in page space. Ink strokes are transformed point by point,
+/// and their width multiplied by `border_scale`; any other annotation gets the bounds of
+/// its transformed rectangle, and its vertices or quad points (a highlight's, a redaction
+/// mark's) are transformed too.
+fn transform(self: Edit, annot: *Annot, m: Matrix, border_scale: f32) Error!void {
+    const t = try self.annotType(annot);
+    if (t == mc.PDF_ANNOT_INK) {
+        const strokes: usize = @intCast(@max(0, try self.call(.pdf_annot_ink_list_count, .{annot})));
+        if (strokes > 0) {
+            const counts = try self.allocator.alloc(c_int, strokes);
+            defer self.allocator.free(counts);
+            var points: std.ArrayList(Point) = .empty;
+            defer points.deinit(self.allocator);
+            for (counts, 0..) |*n, i| {
+                n.* = try self.call(.pdf_annot_ink_list_stroke_count, .{ annot, @as(c_int, @intCast(i)) });
+                for (0..@intCast(@max(0, n.*))) |k| {
+                    const p = try self.call(.pdf_annot_ink_list_stroke_vertex, .{ annot, @as(c_int, @intCast(i)), @as(c_int, @intCast(k)) });
+                    try points.append(self.allocator, mc.fz_transform_point(p, m));
+                }
+            }
+            if (points.items.len > 0) try self.call(.pdf_set_annot_ink_list, .{ annot, @as(c_int, @intCast(strokes)), counts.ptr, points.items.ptr });
+            if (border_scale != 1) try self.scaleBorder(annot, border_scale);
+        }
+    } else if (t == mc.PDF_ANNOT_SQUARE and turns(m)) {
+        // Turned, a rectangle's box would no longer be upright: it becomes the polygon of
+        // its corners, where its line runs, keeping what it is (its replies...)
+        const r = try self.call(.pdf_annot_rect, .{annot});
+        const inset = try self.call(.pdf_annot_border_width, .{annot}) / 2;
+        var v = [4]Point{
+            .{ .x = r.x0 + inset, .y = r.y0 + inset }, .{ .x = r.x1 - inset, .y = r.y0 + inset },
+            .{ .x = r.x1 - inset, .y = r.y1 - inset }, .{ .x = r.x0 + inset, .y = r.y1 - inset },
+        };
+        for (&v) |*p| p.* = mc.fz_transform_point(p.*, m);
+        const obj = mc.pdf_annot_obj(self.fz, annot);
+        try self.call(.pdf_dict_put, .{ obj, name("Subtype"), name("Polygon") });
+        try self.call(.pdf_dict_del, .{ obj, name("RD") });
+        try self.call(.pdf_set_annot_vertices, .{ annot, @as(c_int, 4), &v });
+    } else if (try self.call(.pdf_annot_has_vertices, .{annot}) != 0 and try self.call(.pdf_annot_vertex_count, .{annot}) > 0) {
+        const v = try self.allocator.alloc(Point, @intCast(try self.call(.pdf_annot_vertex_count, .{annot})));
+        defer self.allocator.free(v);
+        for (v, 0..) |*p, i| p.* = mc.fz_transform_point(try self.call(.pdf_annot_vertex, .{ annot, @as(c_int, @intCast(i)) }), m);
+        try self.call(.pdf_set_annot_vertices, .{ annot, @as(c_int, @intCast(v.len)), v.ptr });
+    } else if (t == mc.PDF_ANNOT_LINE) {
+        var a: Point = undefined;
+        var b: Point = undefined;
+        try self.call(.pdf_annot_line, .{ annot, &a, &b });
+        try self.call(.pdf_set_annot_line, .{ annot, mc.fz_transform_point(a, m), mc.fz_transform_point(b, m) });
+    } else if (try self.call(.pdf_annot_has_quad_points, .{annot}) != 0 and try self.call(.pdf_annot_quad_point_count, .{annot}) > 0) {
+        const quads = try self.allocator.alloc(mc.fz_quad, @intCast(try self.call(.pdf_annot_quad_point_count, .{annot})));
+        defer self.allocator.free(quads);
+        for (quads, 0..) |*q, i| q.* = mc.fz_transform_quad(try self.call(.pdf_annot_quad_point, .{ annot, @as(c_int, @intCast(i)) }), m);
+        try self.call(.pdf_set_annot_quad_points, .{ annot, @as(c_int, @intCast(quads.len)), quads.ptr });
+    } else if (try self.stampAngle(annot)) |stamp| {
+        if (turns(m)) try self.turnStamp(annot, stamp, m) else try self.call(.pdf_set_annot_rect, .{ annot, mc.fz_transform_rect(try self.call(.pdf_annot_rect, .{annot}), m) });
+    } else {
+        try self.call(.pdf_set_annot_rect, .{ annot, mc.fz_transform_rect(try self.call(.pdf_annot_rect, .{annot}), m) });
+    }
+    const now_type = try self.annotType(annot);
+    if (border_scale != 1 and now_type != mc.PDF_ANNOT_INK and isStroked(now_type)) try self.scaleBorder(annot, border_scale);
+    try self.call(.pdf_update_annot, .{annot});
+    try self.drawTurnedStamp(annot);
+}
+
+fn scaleBorder(self: Edit, annot: *Annot, by: f32) mupdf.Error!void {
+    try self.call(.pdf_set_annot_border_width, .{ annot, try self.call(.pdf_annot_border_width, .{annot}) * by });
+}
+
+// ---- Turned pictures ----
+// A Stamp's picture can be turned. MuPDF draws them upright, so a turned one keeps its
+// angle in /Rotate, degrees counter-clockwise as Acrobat keeps it, and an appearance of
+// its own: the picture at its own size, in a form whose /Matrix turns it, which viewers
+// fit to the Rect around it.
+
+const Stamp = struct { image: *Obj, deg: f32 };
+
+/// A Stamp's picture, and its angle; null if not a picture
+fn stampAngle(self: Edit, annot: *Annot) mupdf.Error!?Stamp {
+    if (try self.annotType(annot) != mc.PDF_ANNOT_STAMP) return null;
+    const image: *Obj = try self.call(.pdf_annot_stamp_image_obj, .{annot}) orelse return null;
+    return .{ .image = image, .deg = try self.call(.pdf_dict_get_real, .{ mc.pdf_annot_obj(self.fz, annot), name("Rotate") }) };
+}
+
+/// The size of a picture `aspect` wide for each unit high, turned by `deg`, whose box is
+/// `box_w` wide
+fn unturnedSize(box_w: f32, deg: f32, aspect: f32) Point {
+    const rad = std.math.degreesToRadians(deg);
+    const h = box_w / (aspect * @abs(@cos(rad)) + @abs(@sin(rad)));
+    return .{ .x = aspect * h, .y = h };
+}
+
+fn imageAspect(self: Edit, image: *Obj) mupdf.Error!f32 {
+    const w = try self.call(.pdf_dict_get_real, .{ image, name("Width") });
+    const h = try self.call(.pdf_dict_get_real, .{ image, name("Height") });
+    return if (w > 0 and h > 0) w / h else 1;
+}
+
+/// A box `size` turned by `deg`, about `centre`
+fn turnedBox(size: Point, deg: f32, centre: Point) Rect {
+    const box = mc.fz_transform_rect(makeRect(0, 0, size.x, size.y), mc.fz_rotate(deg));
+    const w = box.x1 - box.x0;
+    const h = box.y1 - box.y0;
+    return makeRect(centre.x - w / 2, centre.y - h / 2, centre.x + w / 2, centre.y + h / 2);
+}
+
+/// Give a turned picture its appearance, and a Rect that fits it, about the same centre
+/// and as wide. Call after pdf_update_annot, which draws it upright.
+fn drawTurnedStamp(self: Edit, annot: *Annot) Error!void {
+    const stamp = try self.stampAngle(annot) orelse return;
+    if (stamp.deg == 0) return;
+    const obj = mc.pdf_annot_obj(self.fz, annot);
+    const r = try self.call(.pdf_dict_get_rect, .{ obj, name("Rect") });
+    const size = unturnedSize(r.x1 - r.x0, stamp.deg, try self.imageAspect(stamp.image));
+    const centre: Point = .{ .x = (r.x0 + r.x1) / 2, .y = (r.y0 + r.y1) / 2 };
+    try self.call(.pdf_dict_put_rect, .{ obj, name("Rect"), turnedBox(size, stamp.deg, centre) });
+
+    const res: *Obj = (try self.call(.pdf_new_dict, .{ self.pdf, @as(c_int, 1) })).?;
+    defer mc.pdf_drop_obj(self.fz, res);
+    const xobjects = try self.call(.pdf_dict_put_dict, .{ res, name("XObject"), @as(c_int, 1) });
+    try self.call(.pdf_dict_put, .{ xobjects, name("I"), stamp.image });
+    var text: [96]u8 = undefined;
+    const content = std.fmt.bufPrint(&text, "q {d} 0 0 {d} 0 0 cm /I Do Q\n", .{ size.x, size.y }) catch unreachable;
+    const buf = try self.call(.fz_new_buffer_from_copied_data, .{ content.ptr, content.len });
+    defer mc.fz_drop_buffer(self.fz, buf);
+    try self.call(.pdf_set_annot_appearance, .{ annot, "N", null, mc.fz_rotate(stamp.deg), makeRect(0, 0, size.x, size.y), res, buf });
+}
+
+/// Turn a picture by the turn in page-space `m`, about its centre: its box grows to fit
+fn turnStamp(self: Edit, annot: *Annot, stamp: Stamp, m: Matrix) Error!void {
+    const r = try self.call(.pdf_annot_rect, .{annot});
+    const size = unturnedSize(r.x1 - r.x0, stamp.deg, try self.imageAspect(stamp.image));
+    // Page space runs down the page: a turn there is the other way round in PDF's
+    const turn = std.math.radiansToDegrees(std.math.atan2(m.b, m.a));
+    var next = stamp.deg - turn;
+    next -= 360 * @round(next / 360);
+    if (@abs(next) < 0.05) next = 0;
+    const centre = mc.fz_transform_point(.{ .x = (r.x0 + r.x1) / 2, .y = (r.y0 + r.y1) / 2 }, m);
+    const obj = mc.pdf_annot_obj(self.fz, annot);
+    if (next == 0)
+        try self.call(.pdf_dict_del, .{ obj, name("Rotate") })
+    else
+        try self.call(.pdf_dict_put_real, .{ obj, name("Rotate"), @as(f64, next) });
+    // Dirty, so it is drawn anew: upright, or turned once updated
+    try self.call(.pdf_set_annot_rect, .{ annot, turnedBox(size, next, centre) });
+}
+
+// ---- Moving annotations between pages, and copying them through the clipboard ----
+
+/// Whether a copy of an annotation leaves entry `key` behind: those tying it to its page,
+/// its popup, the annotation it replies to and its name, and the type, which it is made with
+fn copySkips(self: Edit, key: *Obj) mupdf.Error!bool {
+    inline for (.{ "P", "Popup", "IRT", "NM", "Parent", "Type", "Subtype" }) |n| {
+        if (try self.call(.pdf_name_eq, .{ key, name(n) }) != 0) return true;
+    }
+    return false;
+}
+
+/// A copy of annotation `src` on `page`. With `map`, from another document, grafting what
+/// it refers to, such as its appearance; else from the same one, sharing it.
+fn copyAnnot(self: Edit, src: ?*Obj, page: *Page, map: ?*mc.pdf_graft_map) mupdf.Error!*Annot {
+    const subtype = try self.call(.pdf_dict_get_name, .{ src, name("Subtype") });
+    const annot: *Annot = (try self.call(.pdf_create_annot_raw, .{ page, mc.pdf_annot_type_from_string(self.fz, subtype) })).?;
+    errdefer mc.pdf_drop_annot(self.fz, annot);
+    const dst = mc.pdf_annot_obj(self.fz, annot);
+    for (0..@intCast(try self.call(.pdf_dict_len, .{src}))) |i| {
+        const key = (try self.call(.pdf_dict_get_key, .{ src, @as(c_int, @intCast(i)) })).?;
+        if (try self.copySkips(key)) continue;
+        const val = try self.call(.pdf_dict_get_val, .{ src, @as(c_int, @intCast(i)) });
+        const copy = if (map) |g| try self.call(.pdf_graft_mapped_object, .{ g, val }) else try self.call(.pdf_deep_copy_obj, .{val});
+        try self.call(.pdf_dict_put_drop, .{ dst, key, copy });
+    }
+    return annot;
+}
+
+/// Move annotation `obj_num` from page `src_page` to page `dst_page`, transformed there by
+/// `m`; returns it there
+pub fn moveAnnot(self: Edit, src_page: usize, obj_num: i32, dst_page: usize, m: Matrix) Error!i32 {
+    const src = try self.loadPage(self.pdf, src_page);
+    defer self.dropPage(src);
+    const annot = try self.findAnnot(src, obj_num);
+    const dst = try self.loadPage(self.pdf, dst_page);
+    defer self.dropPage(dst);
+    const copy = try self.copyAnnot(mc.pdf_annot_obj(self.fz, annot), dst, null);
+    defer mc.pdf_drop_annot(self.fz, copy);
+    try self.transform(copy, m, 1);
+    try self.call(.pdf_delete_annot, .{ src, annot });
+    try self.call(.pdf_update_page, .{src});
+    try self.call(.pdf_update_page, .{dst});
+    return self.objNum(copy);
+}
+
+/// Annotation `obj_num` of page `page_index` for the clipboard: a one-page PDF, on a
+/// page like its own, holding a copy of it; the caller owns it
+pub fn clipAnnot(self: Edit, allocator: Allocator, page_index: usize, obj_num: i32) Error![]u8 {
+    const page = try self.loadPage(self.pdf, page_index);
+    defer self.dropPage(page);
+    const annot = try self.findAnnot(page, obj_num);
+    const clip: *mc.pdf_document = (try self.call(.pdf_create_document, .{})).?;
+    defer mc.pdf_drop_document(self.fz, clip);
+    const page_obj = try self.call(.pdf_add_page, .{ clip, try self.call(.pdf_bound_page, .{ page, mc.FZ_MEDIA_BOX }), @as(c_int, 0), null, null });
+    defer mc.pdf_drop_obj(self.fz, page_obj);
+    try self.call(.pdf_insert_page, .{ clip, @as(c_int, -1), page_obj });
+    const clip_page = try self.loadPage(clip, 0);
+    defer self.dropPage(clip_page);
+    const map = try self.call(.pdf_new_graft_map, .{clip});
+    defer mc.pdf_drop_graft_map(self.fz, map);
+    mc.pdf_drop_annot(self.fz, try self.copyAnnot(mc.pdf_annot_obj(self.fz, annot), clip_page, map));
+
+    const buf: *mc.fz_buffer = (try self.call(.fz_new_buffer, .{@as(usize, 4096)})).?;
+    defer mc.fz_drop_buffer(self.fz, buf);
+    const out = try self.call(.fz_new_output_with_buffer, .{buf});
+    defer mc.fz_drop_output(self.fz, out);
+    var opts = mc.pdf_default_write_options;
+    opts.do_compress = 1;
+    try self.call(.pdf_write_document, .{ clip, out, &opts });
+    try self.call(.fz_close_output, .{out});
+    var data: [*c]u8 = undefined;
+    const len = mc.fz_buffer_storage(self.fz, buf, &data);
+    return allocator.dupe(u8, data[0..len]);
+}
+
+/// Paste the annotation `data` holds, as `clipAnnot` made it, on page `page_index`: its
+/// top-left corner at `at`, or where it was, and moved onto the page if need be. Returns
+/// the new annotation.
+pub fn pasteAnnot(self: Edit, page_index: usize, data: []const u8, at: ?Point) Error!i32 {
+    if (data.len == 0) return self.fail("nothing to paste");
+    const page = try self.loadPage(self.pdf, page_index);
+    defer self.dropPage(page);
+    const stm = try self.call(.fz_open_memory, .{ data.ptr, data.len });
+    defer mc.fz_drop_stream(self.fz, stm);
+    const clip: *mc.pdf_document = (try self.call(.pdf_open_document_with_stream, .{stm})).?;
+    defer mc.pdf_drop_document(self.fz, clip);
+    const clip_page = try self.loadPage(clip, 0);
+    defer self.dropPage(clip_page);
+    const src = mc.pdf_first_annot(self.fz, clip_page) orelse return self.fail("no annotation to paste");
+    const map = try self.call(.pdf_new_graft_map, .{self.pdf});
+    defer mc.pdf_drop_graft_map(self.fz, map);
+    const copy = try self.copyAnnot(mc.pdf_annot_obj(self.fz, src), page, map);
+    defer mc.pdf_drop_annot(self.fz, copy);
+    // Its top-left corner at the point given, else where it was, and on the page
+    const r = try self.call(.pdf_bound_annot, .{copy});
+    const bounds = try self.call(.pdf_bound_page, .{ page, mc.FZ_CROP_BOX });
+    var dx = if (at) |p| p.x - r.x0 else 0;
+    var dy = if (at) |p| p.y - r.y0 else 0;
+    if (r.x1 + dx > bounds.x1) dx = bounds.x1 - r.x1;
+    if (r.y1 + dy > bounds.y1) dy = bounds.y1 - r.y1;
+    if (r.x0 + dx < bounds.x0) dx = bounds.x0 - r.x0;
+    if (r.y0 + dy < bounds.y0) dy = bounds.y0 - r.y0;
+    try self.transform(copy, mc.fz_translate(dx, dy), 1);
+    try self.call(.pdf_update_page, .{page});
+    return self.objNum(copy);
+}
+
+// ---- Pages ----
+
+/// Make the document's pages those at `order` (indices into the current ones), in that
+/// order: leaving a page out deletes it
+pub fn rearrangePages(self: Edit, order: []const c_int) Error!void {
+    try self.call(.pdf_rearrange_pages, .{ self.pdf, @as(c_int, @intCast(order.len)), order.ptr, mc.PDF_CLEAN_STRUCTURE_KEEP });
+}
+
+/// Turn each of `pages` by `degrees`, a multiple of 90, clockwise
+pub fn rotatePages(self: Edit, pages: []const c_int, degrees: i32) Error!void {
+    for (pages) |p| {
+        const page = try self.call(.pdf_lookup_page_obj, .{ self.pdf, p });
+        // Set on the page itself, as one it inherits may be shared by others
+        const rotate = try self.call(.pdf_to_int, .{try self.call(.pdf_dict_get_inheritable, .{ page, name("Rotate") })});
+        try self.call(.pdf_dict_put_int, .{ page, name("Rotate"), @as(i64, @mod(rotate + degrees, 360)) });
+    }
+}
+
+/// Crop `pages` to what is drawn on them, as `crop` says
+pub fn cropPages(self: Edit, pages: []const c_int, crop: Document.Crop) Error!void {
+    const boxes = try self.allocator.alloc(?Rect, pages.len);
+    defer self.allocator.free(boxes);
+    var all = mc.fz_empty_rect;
+    for (pages, boxes) |p, *box| {
+        box.* = if (crop.full) null else try self.contentBox(@intCast(p));
+        if (box.*) |*b| {
+            b.* = mc.fz_expand_rect(b.*, crop.margin);
+            all = mc.fz_union_rect(all, b.*);
+        }
+    }
+    for (pages, boxes) |p, box| {
+        const page = try self.call(.pdf_lookup_page_obj, .{ self.pdf, p });
+        const media = try self.call(.pdf_dict_get_inheritable_rect, .{ page, name("MediaBox") });
+        // Set on the page itself, as one it inherits may be shared by others
+        if (crop.full) {
+            try self.call(.pdf_dict_put_rect, .{ page, name("CropBox"), media });
+        } else if (box) |b| {
+            const cropped = mc.fz_intersect_rect(if (crop.same_size) all else b, media);
+            if (!isEmpty(cropped)) try self.call(.pdf_dict_put_rect, .{ page, name("CropBox"), cropped });
+        }
+    }
+}
+
+/// Where page `index` is drawn on, in PDF space: its whole MediaBox drawn small and gray,
+/// beyond any crop, and the bounds of what isn't near white. Null if it is blank.
+fn contentBox(self: Edit, index: usize) mupdf.Error!?Rect {
+    const page = try self.loadPage(self.pdf, index);
+    defer self.dropPage(page);
+    const media = try self.call(.pdf_dict_get_inheritable_rect, .{ page.obj, name("MediaBox") });
+    var shown: Rect = undefined;
+    var page_ctm: Matrix = undefined;
+    try self.call(.pdf_page_transform, .{ page, &shown, &page_ctm });
+    const area = mc.fz_transform_rect(media, page_ctm);
+    const scale = 0.5; // 36 dpi: a pixel is two points
+    const ctm = mc.fz_concat(mc.fz_translate(-area.x0, -area.y0), mc.fz_scale(scale, scale));
+    const bbox = mc.fz_round_rect(mc.fz_transform_rect(area, ctm));
+    const pix = try self.call(.fz_new_pixmap_with_bbox, .{ mc.fz_device_gray(self.fz), bbox, null, @as(c_int, 0) });
+    defer mc.fz_drop_pixmap(self.fz, pix);
+    try self.call(.fz_clear_pixmap_with_value, .{ pix, @as(c_int, 255) });
+    {
+        const dev = try self.call(.fz_new_draw_device, .{ mc.fz_identity, pix });
+        defer mc.fz_drop_device(self.fz, dev);
+        try self.call(.fz_run_page, .{ @as(*mc.fz_page, @ptrCast(page)), dev, ctm, null });
+        try self.call(.fz_close_device, .{dev});
+    }
+
+    const w: usize = @intCast(mc.fz_pixmap_width(self.fz, pix));
+    const h: usize = @intCast(mc.fz_pixmap_height(self.fz, pix));
+    const stride: usize = @intCast(mc.fz_pixmap_stride(self.fz, pix));
+    const samples = mc.fz_pixmap_samples(self.fz, pix);
+    var x0: usize = w;
+    var y0: usize = h;
+    var x1: usize = 0;
+    var y1: usize = 0;
+    for (0..h) |y| for (samples[y * stride ..][0..w], 0..) |v, x| {
+        if (v >= 224) continue;
+        x0 = @min(x0, x);
+        x1 = @max(x1, x + 1);
+        y0 = @min(y0, y);
+        y1 = @max(y1, y + 1);
+    };
+    if (x1 == 0) return null;
+    const px = makeRect(
+        @floatFromInt(bbox.x0 + @as(c_int, @intCast(x0))),
+        @floatFromInt(bbox.y0 + @as(c_int, @intCast(y0))),
+        @floatFromInt(bbox.x0 + @as(c_int, @intCast(x1))),
+        @floatFromInt(bbox.y0 + @as(c_int, @intCast(y1))),
+    );
+    return mc.fz_transform_rect(px, mc.fz_invert_matrix(mc.fz_concat(page_ctm, ctm)));
+}
+
+/// Insert a blank page of `width` x `height` points before page `at`
+pub fn insertBlankPage(self: Edit, at: usize, width: f32, height: f32) Error!void {
+    const page = try self.call(.pdf_add_page, .{ self.pdf, makeRect(0, 0, width, height), @as(c_int, 0), null, null });
+    defer mc.pdf_drop_obj(self.fz, page);
+    try self.call(.pdf_insert_page, .{ self.pdf, @as(c_int, @intCast(at)), page });
+}
+
+/// Insert every page of the PDFs at `paths`, in that order, before page `at`
+pub fn insertFiles(self: Edit, at: usize, paths: []const [*:0]const u8) Error!void {
+    var to = at;
+    for (paths) |path| {
+        const src: *mc.pdf_document = (try self.call(.pdf_open_document, .{path})).?;
+        defer mc.pdf_drop_document(self.fz, src);
+        if (try self.call(.pdf_needs_password, .{src}) != 0) return self.fail("the document is password-protected");
+        const map = try self.call(.pdf_new_graft_map, .{self.pdf});
+        defer mc.pdf_drop_graft_map(self.fz, map);
+        for (0..@intCast(try self.call(.pdf_count_pages, .{src}))) |i| {
+            try self.call(.pdf_graft_mapped_page, .{ map, @as(c_int, @intCast(to)), src, @as(c_int, @intCast(i)) });
+            to += 1;
+        }
+    }
+}
+
+// ---- Outline ----
+
+/// Outlines nested deeper are flattened to this depth
+const max_outline_depth = 64;
+
+/// Make the PDF's outline `items`, depth first. An item from the outline keeps what else
+/// it holds (its action, color, style); a new one goes to its page. None leaves the PDF
+/// without an outline.
+pub fn setOutline(self: Edit, items: []const Document.OutlineItem) Error!void {
+    const root = try self.call(.pdf_dict_get, .{ try self.call(.pdf_trailer, .{self.pdf}), name("Root") });
+    if (items.len == 0) return self.call(.pdf_dict_del, .{ root, name("Outlines") });
+    var outlines = try self.call(.pdf_dict_get, .{ root, name("Outlines") });
+    if (try self.call(.pdf_is_dict, .{outlines}) == 0) {
+        outlines = try self.call(.pdf_add_new_dict, .{ self.pdf, @as(c_int, 4) });
+        try self.call(.pdf_dict_put_drop, .{ root, name("Outlines"), outlines });
+    }
+    try self.call(.pdf_dict_put, .{ outlines, name("Type"), name("Outlines") });
+    try self.call(.pdf_dict_del, .{ outlines, name("First") });
+    try self.call(.pdf_dict_del, .{ outlines, name("Last") });
+
+    const Node = struct {
+        obj: ?*Obj = null,
+        parent: ?usize = null,
+        last: ?usize = null,
+        /// How many items show under it, opened
+        shown: i64 = 0,
+    };
+    const nodes = try self.allocator.alloc(Node, items.len);
+    defer {
+        for (nodes) |n| mc.pdf_drop_obj(self.fz, n.obj);
+        self.allocator.free(nodes);
+    }
+    @memset(nodes, .{});
+    var taken: std.AutoHashMapUnmanaged(i32, void) = .empty;
+    defer taken.deinit(self.allocator);
+    var root_last: ?usize = null;
+    var stack: [max_outline_depth]usize = undefined;
+    var depth: usize = 0;
+    for (items, nodes, 0..) |item, *node, i| {
+        // At most one deeper than the item before
+        const d = @min(item.depth, if (i == 0) 0 else depth + 1, max_outline_depth - 1);
+        depth = d;
+        stack[d] = i;
+        node.parent = if (d > 0) stack[d - 1] else null;
+        node.obj = try self.outlineObject(item, outlines, &taken);
+
+        const p_obj = if (node.parent) |p| nodes[p].obj else outlines;
+        const p_last = if (node.parent) |p| &nodes[p].last else &root_last;
+        try self.call(.pdf_dict_put, .{ node.obj, name("Parent"), p_obj });
+        if (p_last.*) |prev| {
+            try self.call(.pdf_dict_put, .{ nodes[prev].obj, name("Next"), node.obj });
+            try self.call(.pdf_dict_put, .{ node.obj, name("Prev"), nodes[prev].obj });
+        } else {
+            try self.call(.pdf_dict_put, .{ p_obj, name("First"), node.obj });
+        }
+        try self.call(.pdf_dict_put, .{ p_obj, name("Last"), node.obj });
+        p_last.* = i;
+    }
+    // Children come after their parents: counted backwards, each is counted whole before
+    // its parent
+    var root_shown: i64 = 0;
+    var i = items.len;
+    while (i > 0) {
+        i -= 1;
+        const node = nodes[i];
+        const adds = 1 + if (items[i].open) node.shown else 0;
+        if (node.parent) |p| nodes[p].shown += adds else root_shown += adds;
+        if (node.last != null) try self.call(.pdf_dict_put_int, .{ node.obj, name("Count"), if (items[i].open) node.shown else -node.shown });
+    }
+    try self.call(.pdf_dict_put_int, .{ outlines, name("Count"), root_shown });
+}
+
+/// The item's object, emptied of its place in the tree: its own, if it is an outline item
+/// not taken yet, else a new one going to its page
+fn outlineObject(self: Edit, item: Document.OutlineItem, outlines: ?*Obj, taken: *std.AutoHashMapUnmanaged(i32, void)) Error!*Obj {
+    var found: ?*Obj = null;
+    if (item.obj > 0 and item.obj < mc.pdf_xref_len(self.fz, self.pdf)) {
+        const obj = try self.call(.pdf_new_indirect, .{ self.pdf, @as(i64, item.obj), @as(c_int, 0) });
+        const usable = try self.call(.pdf_is_dict, .{obj}) != 0 and try self.call(.pdf_objcmp, .{ obj, outlines }) != 0 and
+            !(try taken.getOrPut(self.allocator, item.obj)).found_existing;
+        if (usable) found = obj else mc.pdf_drop_obj(self.fz, obj);
+    }
+    const obj: *Obj = found orelse (try self.call(.pdf_add_new_dict, .{ self.pdf, @as(c_int, 4) })).?;
+    errdefer mc.pdf_drop_obj(self.fz, obj);
+    if (found == null) {
+        if (item.page) |p| if (p < try self.call(.pdf_count_pages, .{self.pdf}))
+            try self.call(.pdf_dict_put_drop, .{ obj, name("Dest"), try self.newDest(p, item.y_pt) });
+    }
+    inline for (.{ "Parent", "Prev", "Next", "First", "Last", "Count" }) |key| try self.call(.pdf_dict_del, .{ obj, name(key) });
+    try self.call(.pdf_dict_put_text_string, .{ obj, name("Title"), item.title.ptr });
+    return obj;
+}
+
+/// A destination for a new item: the top of page `page`, from `y` down it
+fn newDest(self: Edit, page: usize, y: f32) mupdf.Error!*Obj {
+    const page_obj = try self.call(.pdf_lookup_page_obj, .{ self.pdf, @as(c_int, @intCast(page)) });
+    var box: Rect = undefined;
+    var ctm: Matrix = undefined;
+    try self.call(.pdf_page_obj_transform, .{ page_obj, &box, &ctm });
+    const top = mc.fz_transform_point_xy(0, y, mc.fz_invert_matrix(ctm));
+    const dest: *Obj = (try self.call(.pdf_new_array, .{ self.pdf, @as(c_int, 5) })).?;
+    errdefer mc.pdf_drop_obj(self.fz, dest);
+    try self.call(.pdf_array_push, .{ dest, page_obj });
+    try self.call(.pdf_array_push, .{ dest, name("XYZ") });
+    try self.call(.pdf_array_push, .{ dest, null });
+    try self.call(.pdf_array_push_real, .{ dest, @as(f64, top.y) });
+    try self.call(.pdf_array_push, .{ dest, null });
+    return dest;
+}
+
+// ---- Text ----
+
+/// Remove the page text overlapping `remove` on page `page_index`, as `eraseText` does,
+/// then write FreeText `spec` unless it holds no text. Returns that annotation, if any.
+pub fn replaceText(self: Edit, page_index: usize, remove: Rect, spec: AnnotSpec) Error!?i32 {
+    try self.eraseText(page_index, remove);
+    if (std.mem.len(spec.contents.?) == 0) return null;
+    return try self.addAnnot(page_index, spec);
+}
+
+/// Mark `spec`'s area for redaction and apply it at once
+pub fn redactNow(self: Edit, page_index: usize, spec: AnnotSpec) Error!void {
+    try self.redact(page_index, try self.addAnnot(page_index, spec));
+}
