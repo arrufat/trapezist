@@ -104,6 +104,8 @@ history: JumpHistory,
 find: Find,
 /// Pending zoom label update, see `updateZoomLabel`
 zoom_label_idle: c.guint = 0,
+/// Lists the annotations and links that pages on screen were drawn without
+page_info_idle: c.guint = 0,
 /// Where the primary-button drag began (widget px)
 press_x: f64 = 0.0,
 press_y: f64 = 0.0,
@@ -1438,7 +1440,8 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
 fn drawFillableFields(self: *Window, snapshot: draw.Snapshot, doc: *Document, page: usize, rx: f32, ry: f32) void {
     const fill = draw.rgba3(draw.accent, 0.12);
     const edge = draw.rgba3(draw.accent, 0.55);
-    for (doc.getPageAnnots(page)) |a| {
+    const annots = doc.cachedPageAnnots(page) orelse return self.listPageInfoLater();
+    for (annots) |a| {
         if (a.annot_type != .widget or a.is_readonly) continue;
         switch (a.widget_type) {
             .text, .checkbox, .radiobutton => {},
@@ -1454,11 +1457,30 @@ fn drawFillableFields(self: *Window, snapshot: draw.Snapshot, doc: *Document, pa
 fn drawLinks(self: *Window, snapshot: draw.Snapshot, doc: *Document, page: usize, rx: f32, ry: f32) void {
     const fill = [4]f32{ 0.15, 0.64, 0.41, 0.12 };
     const edge = [4]f32{ 0.15, 0.64, 0.41, 0.7 };
-    for (doc.getPageLinks(page)) |lnk| {
+    const links = doc.cachedPageLinks(page) orelse return self.listPageInfoLater();
+    for (links) |lnk| {
         const r = self.layout.pageRectToScreen(page, rx, ry, lnk.rect, 0.0);
         draw.rect(snapshot, r.x, r.y, r.w, r.h, fill);
         draw.border(snapshot, r.x, r.y, r.w, r.h, 1.0, edge);
     }
+}
+
+/// List what a draw went without, MuPDF's work being too slow for a frame, and draw again
+fn listPageInfoLater(self: *Window) void {
+    if (self.page_info_idle == 0) self.page_info_idle = c.g_idle_add(&onPageInfoIdle, self);
+}
+
+fn onPageInfoIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Window = cast(*Window, userdata orelse return c.G_SOURCE_REMOVE);
+    self.page_info_idle = 0;
+    const doc = self.doc orelse return c.G_SOURCE_REMOVE;
+    const vis = self.layout.visibleRange(self.scrollPos().y, self.layout.viewport_height, 0);
+    for (vis.start..vis.end) |p| {
+        if (doc.isPdf()) _ = doc.getPageAnnots(p);
+        if (self.show_links) _ = doc.getPageLinks(p);
+    }
+    Canvas.queueDraw(self.canvas);
+    return c.G_SOURCE_REMOVE;
 }
 
 /// Widget rectangle of page rect `r` on page `page`, each side at least `min_size_pt`
@@ -2138,6 +2160,8 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     if (self.zoom_label_idle != 0) _ = c.g_source_remove(self.zoom_label_idle);
     self.zoom_label_idle = 0;
+    if (self.page_info_idle != 0) _ = c.g_source_remove(self.page_info_idle);
+    self.page_info_idle = 0;
     if (self.floating_hide_timer != 0) _ = c.g_source_remove(self.floating_hide_timer);
     self.floating_hide_timer = 0;
     self.closeDocument(false);

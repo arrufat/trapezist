@@ -1016,6 +1016,11 @@ fn freeLinks(allocator: Allocator, links: []const PageLink) void {
 }
 
 /// Lazily load and cache interactive links for `page_index` (main thread).
+/// The links of `page_index` if they are listed already: nothing is read
+pub fn cachedPageLinks(self: *const Document, page_index: usize) ?[]const PageLink {
+    return if (page_index < self.page_links.len) self.page_links[page_index] else null;
+}
+
 pub fn getPageLinks(self: *Document, page_index: usize) []const PageLink {
     if (page_index >= self.page_links.len) return &.{};
     if (self.page_links[page_index]) |cached| return cached;
@@ -1025,6 +1030,7 @@ pub fn getPageLinks(self: *Document, page_index: usize) []const PageLink {
     const owned = links.toOwnedSlice(self.allocator) catch {
         for (links.items) |lnk| if (lnk.target == .external) self.allocator.free(lnk.target.external);
         links.deinit(self.allocator);
+        self.page_links[page_index] = &.{};
         return &.{};
     };
     if (rc != 0) {
@@ -1864,10 +1870,16 @@ pub fn setAnnotAuthor(name: [:0]const u8) void {
 /// Annotations and AcroForm widgets on `page_index`, cached until the page is next
 /// modified. The slice (and each `contents`) is owned by the document and stays
 /// valid until then. GTK main thread only.
+/// The annotations of `page_index` if they are listed already: nothing is read
+pub fn cachedPageAnnots(self: *const Document, page_index: usize) ?[]const PageAnnot {
+    return if (page_index < self.page_annots.len) self.page_annots[page_index] else null;
+}
+
 pub fn getPageAnnots(self: *Document, page_index: usize) []const PageAnnot {
     if (page_index >= self.page_annots.len) return &.{};
     if (self.page_annots[page_index]) |cached| return cached;
-    const annots = self.listPageAnnots(self.allocator, page_index) catch return &.{};
+    // A failure is kept too, so a draw doesn't ask again and again
+    const annots: []PageAnnot = self.listPageAnnots(self.allocator, page_index) catch &.{};
     self.page_annots[page_index] = annots;
     return annots;
 }
