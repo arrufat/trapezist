@@ -43,8 +43,7 @@ zig build test                  # run the tests
 
 ## Code signing policy
 
-Windows releases aren't signed yet. We intend to sign them with a certificate from the
-[SignPath Foundation](https://signpath.org), through [SignPath.io](https://signpath.io).
+Windows releases aren't signed yet.
 
 Every release is built from this repository by
 [GitHub Actions](.github/workflows/windows.yml), from the commit its tag points to. The
