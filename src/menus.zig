@@ -38,7 +38,7 @@ const accels = blk: {
     @setEvalBranchQuota(100_000);
     var list: []const struct { []const u8, [:0]const u8 } = &.{};
     for (win_actions) |a| for (keymap.shortcut_sections) |sec| for (sec[1]) |s| if (s.action == a) {
-        const first = s.accel[0 .. std.mem.indexOfScalar(u8, s.accel, ' ') orelse s.accel.len];
+        const first = s.accel[0 .. std.mem.findScalar(u8, s.accel, ' ') orelse s.accel.len];
         list = list ++ .{.{ "win." ++ a.info().menu.?, std.fmt.comptimePrint("{s}", .{first}) }};
     };
     break :blk list;

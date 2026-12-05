@@ -10,7 +10,7 @@ pub fn parse(allocator: std.mem.Allocator, text: []const u8, count: usize) error
     var any = false;
     var parts = std.mem.tokenizeAny(u8, text, ", ");
     while (parts.next()) |part| {
-        const dash = std.mem.indexOfScalar(u8, part, '-');
+        const dash = std.mem.findScalar(u8, part, '-');
         const first_text = if (dash) |d| part[0..d] else part;
         const last_text = if (dash) |d| part[d + 1 ..] else part;
         const from = if (first_text.len == 0) 1 else std.fmt.parseInt(usize, first_text, 10) catch return null;

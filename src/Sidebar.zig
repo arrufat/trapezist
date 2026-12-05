@@ -791,7 +791,7 @@ fn replyCount(annots: []const PageAnnot, obj_num: i32) usize {
     var n: usize = 1;
     for (annots) |a| {
         if (a.in_reply_to == 0 or n == ids.len) continue;
-        if (std.mem.indexOfScalar(i32, ids[0..n], a.in_reply_to) == null) continue;
+        if (std.mem.findScalar(i32, ids[0..n], a.in_reply_to) == null) continue;
         ids[n] = a.obj_num;
         n += 1;
     }
@@ -1135,7 +1135,7 @@ fn setResultText(label: *c.GtkLabel, line: [:0]const u8, match_start: usize, mat
     // Start up to ~24 bytes before the match, at a word, never inside a character
     var from = match_start -| 24;
     if (from > 0) {
-        if (std.mem.indexOfScalarPos(u8, line[0..match_start], from, ' ')) |sp| from = sp + 1;
+        if (std.mem.findScalarPos(u8, line[0..match_start], from, ' ')) |sp| from = sp + 1;
         while (from < match_start and (line[from] & 0xC0) == 0x80) from += 1;
     }
     c.gtk_label_set_text(label, line[from..].ptr);

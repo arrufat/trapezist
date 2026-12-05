@@ -555,7 +555,7 @@ fn restyleFreeTextAt(self: *Annotator, sel: AnnotHit, font_name: [16]u8, font_si
     const page = sel.page_index;
     if (page >= w.layout.page_sizes_pt.len) return;
     const text: [:0]const u8 = a.contents orelse "";
-    const name_len = std.mem.indexOfScalar(u8, &font_name, 0) orelse return;
+    const name_len = std.mem.findScalar(u8, &font_name, 0) orelse return;
     const name_z: [:0]const u8 = font_name[0..name_len :0];
     const same_font = std.mem.eql(u8, std.mem.sliceTo(&a.font_name, 0), name_z) and a.font_size == font_size;
     const rect = if (same_font and origin.x == a.rect.x0 and origin.y == a.rect.y0)

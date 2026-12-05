@@ -1229,7 +1229,7 @@ test "a place in a book is found again once its text is laid out larger, even ov
     const page = small.pageCount() / 2;
     const words = small.wordsFrom(allocator, page, small.page_sizes[page].height / 2) orelse return error.NoWords;
     defer allocator.free(words);
-    const two = words[0..std.mem.indexOfScalarPos(u8, words, std.mem.indexOfScalar(u8, words, ' ').? + 1, ' ').?];
+    const two = words[0..std.mem.findScalarPos(u8, words, std.mem.findScalar(u8, words, ' ').? + 1, ' ').?];
 
     // At 16pt the words are found whole; at 48pt a page breaks within them, and the
     // first ones are found at the end of the page
@@ -1245,7 +1245,7 @@ test "a place in a book is found again once its text is laid out larger, even ov
         defer allocator.free(rest);
         std.mem.replaceScalar(u8, rest, '\n', ' ');
         try std.testing.expect(std.mem.startsWith(u8, rest, two));
-        try std.testing.expectEqual(em == 16, std.mem.indexOf(u8, rest, words) != null);
+        try std.testing.expectEqual(em == 16, std.mem.find(u8, rest, words) != null);
     }
 }
 
@@ -1758,7 +1758,7 @@ test "protecting asks for the password to open, and removing it takes it away" {
         defer doc.deinit();
         try std.testing.expect(doc.isEncrypted());
         var buf: [128]u8 = undefined;
-        try std.testing.expect(std.mem.indexOf(u8, doc.metadata("encryption", &buf).?, "AES") != null);
+        try std.testing.expect(std.mem.find(u8, doc.metadata("encryption", &buf).?, "AES") != null);
         // Kept as it was by any other rewrite
         try doc.rewrite(locked_path, open_path, "sesame", .{});
     }
@@ -1862,7 +1862,7 @@ test "exporting writes each page as an image, and the text as text" {
     }
     const text = try std.Io.Dir.cwd().readFileAlloc(io, text_path, alloc, .limited(1 << 20));
     defer alloc.free(text);
-    try std.testing.expect(std.mem.indexOf(u8, text, "Hello export") != null);
+    try std.testing.expect(std.mem.find(u8, text, "Hello export") != null);
     const docx = try std.Io.Dir.cwd().readFileAlloc(io, docx_path, alloc, .limited(1 << 20));
     defer alloc.free(docx);
     try std.testing.expect(std.mem.startsWith(u8, docx, "PK"));
@@ -1976,7 +1976,7 @@ test "repairing redraws form fields that have a value but no appearance" {
 
     const file = try std.Io.Dir.cwd().readFileAlloc(io, dst_path, alloc, .limited(1 << 20));
     defer alloc.free(file);
-    try std.testing.expect(std.mem.indexOf(u8, file, "/AP") != null);
+    try std.testing.expect(std.mem.find(u8, file, "/AP") != null);
 }
 
 test "flattening draws the annotations into the page, where they are no longer annotations" {
@@ -2191,5 +2191,5 @@ test "a box selects one column of text, line by line" {
     // The same points read in order take the right column's first line too
     const flow = (try doc.copySelection(alloc, 0, 60, 75, 200, 130, .flow)) orelse return error.NoText;
     defer alloc.free(flow);
-    try std.testing.expect(std.mem.indexOf(u8, flow, "Right one") != null);
+    try std.testing.expect(std.mem.find(u8, flow, "Right one") != null);
 }

@@ -33,7 +33,7 @@ pub const Target = struct {
 
     /// `font_name` up to its NUL
     pub fn fontName(t: *const Target) [:0]const u8 {
-        const len = std.mem.indexOfScalar(u8, &t.font_name, 0) orelse 0;
+        const len = std.mem.findScalar(u8, &t.font_name, 0) orelse 0;
         return t.font_name[0..len :0];
     }
 };
@@ -129,7 +129,7 @@ pub fn setStyle(self: *InlineText, font_name: [16]u8, font_size: f32, color: [3]
     self.target.font_name = font_name;
     self.target.font_size = font_size;
     self.target.color = color;
-    const name_len = std.mem.indexOfScalar(u8, &font_name, 0) orelse font_name.len;
+    const name_len = std.mem.findScalar(u8, &font_name, 0) orelse font_name.len;
     self.family = familyForBase14(font_name[0..name_len]);
     self.rgb = .{ toByte(display_rgb[0]), toByte(display_rgb[1]), toByte(display_rgb[2]) };
     // Rebuild the style at the next placement, which the redraw below triggers
@@ -181,7 +181,7 @@ pub fn begin(
         c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
 
-    const name_len = std.mem.indexOfScalar(u8, &target.font_name, 0) orelse target.font_name.len;
+    const name_len = std.mem.findScalar(u8, &target.font_name, 0) orelse target.font_name.len;
     self.* = .{
         .canvas = canvas,
         .view = view,

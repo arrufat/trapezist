@@ -284,7 +284,7 @@ pub const SearchOptions = struct {
         errdefer out.deinit(allocator);
         try out.appendSlice(allocator, "\\b(?:");
         for (query) |ch| {
-            if (!self.regex and std.mem.indexOfScalar(u8, "\\^$.|?*+()[]{}", ch) != null) {
+            if (!self.regex and std.mem.findScalar(u8, "\\^$.|?*+()[]{}", ch) != null) {
                 try out.append(allocator, '\\');
             }
             try out.append(allocator, ch);
@@ -1256,8 +1256,8 @@ pub fn findNear(self: *Document, allocator: Allocator, words: [:0]const u8, near
                     first.more = &.{};
                     return first;
                 }
-                len = std.mem.lastIndexOfScalar(u8, words[0..len], ' ') orelse break;
-                if (std.mem.indexOfScalar(u8, words[0..len], ' ') == null) break;
+                len = std.mem.findScalarLast(u8, words[0..len], ' ') orelse break;
+                if (std.mem.findScalar(u8, words[0..len], ' ') == null) break;
             }
         }
     }
@@ -2247,7 +2247,7 @@ pub fn freeTextSize(self: *Document, text: []const u8, font_name: [:0]const u8) 
     var rest = text;
     // Lines end at "\n", "\r" or "\r\n", and the last needs none
     while (rest.len > 0) : (lines += 1) {
-        const end = std.mem.indexOfAny(u8, rest, "\r\n") orelse rest.len;
+        const end = std.mem.findAny(u8, rest, "\r\n") orelse rest.len;
         width = @max(width, mc.tpz_free_text_width(self.root_ctx, font_name.ptr, rest.ptr, end));
         const crlf = std.mem.startsWith(u8, rest[end..], "\r\n");
         rest = rest[@min(rest.len, end + @as(usize, if (crlf) 2 else 1))..];
@@ -2412,7 +2412,7 @@ pub fn deleteAnnot(
     const annots = self.getPageAnnots(page_index);
     var i: usize = 0;
     while (i < gone.items.len) : (i += 1) for (annots) |a| {
-        if (a.in_reply_to == gone.items[i] and std.mem.indexOfScalar(i32, gone.items, a.obj_num) == null) {
+        if (a.in_reply_to == gone.items[i] and std.mem.findScalar(i32, gone.items, a.obj_num) == null) {
             try gone.append(self.allocator, a.obj_num);
         }
     };
@@ -2672,7 +2672,7 @@ fn acquireDisplayList(
             self.dl_mutex.unlock(self.io);
             return kept;
         }
-        if (std.mem.indexOfScalar(usize, self.dl_building.items, page_index) == null) break;
+        if (std.mem.findScalar(usize, self.dl_building.items, page_index) == null) break;
         self.dl_built.waitUncancelable(self.io, &self.dl_mutex);
     }
     const claimed = if (self.dl_building.append(self.allocator, page_index)) true else |_| false;
@@ -2685,7 +2685,7 @@ fn acquireDisplayList(
     self.dl_mutex.lockUncancelable(self.io);
     defer self.dl_mutex.unlock(self.io);
     if (claimed) {
-        if (std.mem.indexOfScalar(usize, self.dl_building.items, page_index)) |i| _ = self.dl_building.swapRemove(i);
+        if (std.mem.findScalar(usize, self.dl_building.items, page_index)) |i| _ = self.dl_building.swapRemove(i);
         self.dl_built.broadcast(self.io);
     }
     const dl = created orelse return null;

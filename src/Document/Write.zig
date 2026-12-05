@@ -152,9 +152,9 @@ pub const Export = struct {
         ex.* = .{};
         if (std.mem.eql(u8, std.mem.span(format), "png")) {
             const opts = std.mem.span(options);
-            if (std.mem.indexOf(u8, opts, "resolution=")) |at| {
+            if (std.mem.find(u8, opts, "resolution=")) |at| {
                 const rest = opts[at + "resolution=".len ..];
-                const stop = std.mem.indexOfScalar(u8, rest, ',') orelse rest.len;
+                const stop = std.mem.findScalar(u8, rest, ',') orelse rest.len;
                 ex.png_dpi = std.fmt.parseFloat(f32, rest[0..stop]) catch 72;
                 if (!(ex.png_dpi > 0)) ex.png_dpi = 72;
             }

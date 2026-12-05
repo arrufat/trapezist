@@ -42,7 +42,7 @@ fn zipEntry(allocator: Allocator, reader: *Io.File.Reader, name: []const u8) ?[]
 /// What follows the name of the first element `tag` in `xml`
 fn xmlFind(xml: []const u8, tag: []const u8) ?[]const u8 {
     var i: usize = 0;
-    while (std.mem.indexOfScalarPos(u8, xml, i, '<')) |at| : (i = at + 1) {
+    while (std.mem.findScalarPos(u8, xml, i, '<')) |at| : (i = at + 1) {
         const rest = xml[at + 1 ..];
         if (!std.mem.startsWith(u8, rest, tag) or rest.len == tag.len) continue;
         // Not a longer name that starts alike
@@ -57,15 +57,15 @@ fn xmlFind(xml: []const u8, tag: []const u8) ?[]const u8 {
 /// The value of attribute `attr` of the first element `tag` in `xml`, as written
 fn xmlAttr(xml: []const u8, tag: []const u8, attr: []const u8) ?[]const u8 {
     const rest = xmlFind(xml, tag) orelse return null;
-    const head = rest[0 .. std.mem.indexOfScalar(u8, rest, '>') orelse return null];
+    const head = rest[0 .. std.mem.findScalar(u8, rest, '>') orelse return null];
     var i: usize = 0;
-    while (std.mem.indexOfPos(u8, head, i, attr)) |at| : (i = at + 1) {
+    while (std.mem.findPos(u8, head, i, attr)) |at| : (i = at + 1) {
         if (at == 0 or !std.ascii.isWhitespace(head[at - 1])) continue;
         const after = std.mem.trimStart(u8, head[at + attr.len ..], " \t\r\n");
         if (after.len == 0 or after[0] != '=') continue;
         const value = std.mem.trimStart(u8, after[1..], " \t\r\n");
         if (value.len == 0 or (value[0] != '"' and value[0] != '\'')) return null;
-        const end = std.mem.indexOfScalarPos(u8, value, 1, value[0]) orelse return null;
+        const end = std.mem.findScalarPos(u8, value, 1, value[0]) orelse return null;
         return value[1..end];
     }
     return null;
@@ -74,10 +74,10 @@ fn xmlAttr(xml: []const u8, tag: []const u8, attr: []const u8) ?[]const u8 {
 /// The text of the first element `tag` in `xml`, as written
 fn xmlText(xml: []const u8, tag: []const u8) ?[]const u8 {
     const rest = xmlFind(xml, tag) orelse return null;
-    const open_end = std.mem.indexOfScalar(u8, rest, '>') orelse return null;
+    const open_end = std.mem.findScalar(u8, rest, '>') orelse return null;
     if (open_end > 0 and rest[open_end - 1] == '/') return null;
     const body = rest[open_end + 1 ..];
-    return body[0 .. std.mem.indexOfScalar(u8, body, '<') orelse return null];
+    return body[0 .. std.mem.findScalar(u8, body, '<') orelse return null];
 }
 
 /// `text` with its character and entity references replaced
@@ -85,8 +85,8 @@ fn xmlUnescape(allocator: Allocator, text: []const u8) ?[]u8 {
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(allocator);
     var i: usize = 0;
-    while (std.mem.indexOfScalarPos(u8, text, i, '&')) |amp| {
-        const end = std.mem.indexOfScalarPos(u8, text, amp, ';') orelse break;
+    while (std.mem.findScalarPos(u8, text, i, '&')) |amp| {
+        const end = std.mem.findScalarPos(u8, text, amp, ';') orelse break;
         const ref = text[amp + 1 .. end];
         const entities = [_]struct { []const u8, []const u8 }{ .{ "amp", "&" }, .{ "lt", "<" }, .{ "gt", ">" }, .{ "quot", "\"" }, .{ "apos", "'" } };
         var buf: [4]u8 = undefined;

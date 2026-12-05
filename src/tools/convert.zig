@@ -161,7 +161,7 @@ pub fn show(
     const fg = d.group("", null);
     var labels: [formats.len:null]?[*:0]const u8 = @splat(null);
     for (formats, 0..) |f, i| labels[i] = f.label();
-    const combo = rows.comboRow(fg, "Format", &labels, std.mem.indexOfScalar(Format, &formats, start.format) orelse 0);
+    const combo = rows.comboRow(fg, "Format", &labels, std.mem.findScalar(Format, &formats, start.format) orelse 0);
     const dpi_row = rows.spinRow(fg, "Resolution", "Dots per inch", 36, 600, @floatFromInt(start.dpi));
 
     const pg = d.group("", null);

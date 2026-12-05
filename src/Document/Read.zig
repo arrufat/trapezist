@@ -293,7 +293,7 @@ pub fn metadata(self: Read, key: [*:0]const u8, buf: []u8) mupdf.Error!?[:0]cons
     if (buf.len == 0) return null;
     buf[0] = 0;
     if (try self.call(.fz_lookup_metadata, .{ self.doc, key, buf.ptr, buf.len }) <= 1) return null;
-    const len = std.mem.indexOfScalar(u8, buf, 0) orelse return null;
+    const len = std.mem.findScalar(u8, buf, 0) orelse return null;
     return buf[0..len :0];
 }
 

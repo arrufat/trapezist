@@ -341,7 +341,7 @@ fn parseAccels(comptime accels: []const u8, comptime action: Action) []const Bin
         var rest = accel;
         var mods: u32 = 0;
         while (rest.len > 0 and rest[0] == '<') {
-            const end = std.mem.indexOfScalar(u8, rest, '>').?;
+            const end = std.mem.findScalar(u8, rest, '>').?;
             const name = rest[1..end];
             mods |= if (std.mem.eql(u8, name, "Control")) Mod.CONTROL else if (std.mem.eql(u8, name, "Shift")) Mod.SHIFT else if (std.mem.eql(u8, name, "Alt")) Mod.ALT else @compileError("modifier " ++ name);
             rest = rest[end + 1 ..];
