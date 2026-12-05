@@ -492,6 +492,9 @@ epub_title: ?[]u8 = null,
 last_error: [256]u8 = @splat(0),
 /// Told of every change made through this handle, once it is made
 on_change: ?ChangeListener = null,
+/// Counts the changes to what pages show or where they are, so work begun before one can
+/// tell it is out of date
+content_changes: u64 = 0,
 
 pub const AnnotRef = struct {
     page_index: usize,
@@ -703,6 +706,10 @@ pub const ChangeListener = struct {
 };
 
 fn notify(self: *Document, change: Change) void {
+    switch (change) {
+        .pages, .all_pages, .layout => self.content_changes +%= 1,
+        .drawing, .metadata, .outline => {},
+    }
     if (self.on_change) |l| l.func(l.context, change);
 }
 
@@ -1860,10 +1867,34 @@ pub const Crop = struct {
 
 /// Crop `pages` to what is drawn on them, as one undo step; a blank page is left as is
 pub fn cropPages(self: *Document, pages: []const usize, crop: Crop) !void {
+    const boxes = try self.allocator.alloc(?mc.fz_rect, if (crop.full) 0 else pages.len);
+    defer self.allocator.free(boxes);
+    for (boxes, pages[0..boxes.len]) |*box, p| box.* = try self.contentBox(p);
+    try self.cropPagesTo(pages, boxes, crop);
+}
+
+/// Crop `pages` to `boxes`, what `contentBox` measured of each, as one undo step; or,
+/// with `crop.full`, take their crop away, `boxes` empty
+pub fn cropPagesTo(self: *Document, pages: []const usize, boxes: []const ?mc.fz_rect, crop: Crop) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
-    try self.pagesStep(if (crop.full) "Uncrop Pages" else "Crop Pages", error.PagesFailed, Edit.cropPages, .{ idx, crop });
+    try self.pagesStep(if (crop.full) "Uncrop Pages" else "Crop Pages", error.PagesFailed, Edit.cropPages, .{ idx, boxes, crop });
     try self.pagesChanged(self.identityPageMap(self.pageCount()), pages);
+}
+
+/// What is drawn on page `page`, in PDF space, beyond any crop, for `cropPagesTo`: null if
+/// it is blank. From its drawing, kept for the pages shown.
+pub fn contentBox(self: *Document, page: usize) !?mc.fz_rect {
+    if (page >= self.pageCount()) return error.NoSuchPage;
+    const fz = mupdf.context(self.root_ctx);
+    const area = blk: {
+        mc.tpz_doc_lock(self.doc);
+        defer mc.tpz_doc_unlock(self.doc);
+        break :blk self.editor().pageArea(page) catch return self.fail(error.PagesFailed);
+    };
+    const dl = self.acquireDisplayList(self.root_ctx, page) orelse return self.fail(error.PagesFailed);
+    defer mupdf.dropDisplayList(self.root_ctx, dl);
+    return Edit.contentIn(fz, dl, area) catch self.fail(error.PagesFailed);
 }
 
 /// Insert a blank page of `size` before page `at` (the page count: at the end), as one

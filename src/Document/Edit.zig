@@ -597,58 +597,61 @@ pub fn rotatePages(self: Edit, pages: []const c_int, degrees: i32) Error!void {
     }
 }
 
-/// Crop `pages` to what is drawn on them, as `crop` says
-pub fn cropPages(self: Edit, pages: []const c_int, crop: Document.Crop) Error!void {
-    const boxes = try self.allocator.alloc(?Rect, pages.len);
-    defer self.allocator.free(boxes);
+/// Crop `pages` to `boxes`, what is drawn on each in PDF space as `contentIn` measured it,
+/// null for a blank page, left as is; or, with `crop.full`, take their crop away
+pub fn cropPages(self: Edit, pages: []const c_int, boxes: []const ?Rect, crop: Document.Crop) Error!void {
     var all = mc.fz_empty_rect;
-    for (pages, boxes) |p, *box| {
-        box.* = if (crop.full) null else try self.contentBox(@intCast(p));
-        if (box.*) |*b| {
-            b.* = mc.fz_expand_rect(b.*, crop.margin);
-            all = mc.fz_union_rect(all, b.*);
-        }
-    }
-    for (pages, boxes) |p, box| {
+    if (!crop.full) for (boxes) |box| {
+        if (box) |b| all = mc.fz_union_rect(all, mc.fz_expand_rect(b, crop.margin));
+    };
+    for (pages, 0..) |p, i| {
         const page = try self.call(.pdf_lookup_page_obj, .{ self.pdf, p });
         const media = try self.call(.pdf_dict_get_inheritable_rect, .{ page, name("MediaBox") });
         // Set on the page itself, as one it inherits may be shared by others
         if (crop.full) {
             try self.call(.pdf_dict_put_rect, .{ page, name("CropBox"), media });
-        } else if (box) |b| {
-            const cropped = mc.fz_intersect_rect(if (crop.same_size) all else b, media);
+        } else if (boxes[i]) |b| {
+            const cropped = mc.fz_intersect_rect(if (crop.same_size) all else mc.fz_expand_rect(b, crop.margin), media);
             if (!isEmpty(cropped)) try self.call(.pdf_dict_put_rect, .{ page, name("CropBox"), cropped });
         }
     }
 }
 
-/// Where page `index` is drawn on, in PDF space: its whole MediaBox drawn small and gray,
-/// beyond any crop, and the bounds of what isn't near white. Null if it is blank.
-fn contentBox(self: Edit, index: usize) mupdf.Error!?Rect {
+/// Where page `index` may be drawn on: its whole MediaBox, beyond any crop, where the
+/// page is drawn (`area`), and how PDF space maps there (`ctm`)
+pub const PageArea = struct { area: Rect, ctm: Matrix };
+
+pub fn pageArea(self: Edit, index: usize) mupdf.Error!PageArea {
     const page = try self.loadPage(self.pdf, index);
     defer self.dropPage(page);
     const media = try self.call(.pdf_dict_get_inheritable_rect, .{ page.obj, name("MediaBox") });
     var shown: Rect = undefined;
-    var page_ctm: Matrix = undefined;
-    try self.call(.pdf_page_transform, .{ page, &shown, &page_ctm });
-    const area = mc.fz_transform_rect(media, page_ctm);
+    var ctm: Matrix = undefined;
+    try self.call(.pdf_page_transform, .{ page, &shown, &ctm });
+    return .{ .area = mc.fz_transform_rect(media, ctm), .ctm = ctm };
+}
+
+/// What of page `area` the page's display list `dl` draws on, in PDF space: drawn small
+/// and gray, the bounds of what isn't near white. Null if it is blank.
+pub fn contentIn(fz: *mc.fz_context, dl: *mc.fz_display_list, page: PageArea) mupdf.Error!?Rect {
+    const area = page.area;
     const scale = 0.5; // 36 dpi: a pixel is two points
     const ctm = mc.fz_concat(mc.fz_translate(-area.x0, -area.y0), mc.fz_scale(scale, scale));
     const bbox = mc.fz_round_rect(mc.fz_transform_rect(area, ctm));
-    const pix = try self.call(.fz_new_pixmap_with_bbox, .{ mc.fz_device_gray(self.fz), bbox, null, @as(c_int, 0) });
-    defer mc.fz_drop_pixmap(self.fz, pix);
-    try self.call(.fz_clear_pixmap_with_value, .{ pix, @as(c_int, 255) });
+    const pix = try mupdf.call(fz, .fz_new_pixmap_with_bbox, .{ mc.fz_device_gray(fz), bbox, null, @as(c_int, 0) });
+    defer mc.fz_drop_pixmap(fz, pix);
+    try mupdf.call(fz, .fz_clear_pixmap_with_value, .{ pix, @as(c_int, 255) });
     {
-        const dev = try self.call(.fz_new_draw_device, .{ mc.fz_identity, pix });
-        defer mc.fz_drop_device(self.fz, dev);
-        try self.call(.fz_run_page, .{ @as(*mc.fz_page, @ptrCast(page)), dev, ctm, null });
-        try self.call(.fz_close_device, .{dev});
+        const dev = try mupdf.call(fz, .fz_new_draw_device, .{ mc.fz_identity, pix });
+        defer mc.fz_drop_device(fz, dev);
+        try mupdf.call(fz, .fz_run_display_list, .{ dl, dev, ctm, mc.fz_infinite_rect, null });
+        try mupdf.call(fz, .fz_close_device, .{dev});
     }
 
-    const w: usize = @intCast(mc.fz_pixmap_width(self.fz, pix));
-    const h: usize = @intCast(mc.fz_pixmap_height(self.fz, pix));
-    const stride: usize = @intCast(mc.fz_pixmap_stride(self.fz, pix));
-    const samples = mc.fz_pixmap_samples(self.fz, pix);
+    const w: usize = @intCast(mc.fz_pixmap_width(fz, pix));
+    const h: usize = @intCast(mc.fz_pixmap_height(fz, pix));
+    const stride: usize = @intCast(mc.fz_pixmap_stride(fz, pix));
+    const samples = mc.fz_pixmap_samples(fz, pix);
     var x0: usize = w;
     var y0: usize = h;
     var x1: usize = 0;
@@ -667,7 +670,7 @@ fn contentBox(self: Edit, index: usize) mupdf.Error!?Rect {
         @floatFromInt(bbox.x0 + @as(c_int, @intCast(x1))),
         @floatFromInt(bbox.y0 + @as(c_int, @intCast(y1))),
     );
-    return mc.fz_transform_rect(px, mc.fz_invert_matrix(mc.fz_concat(page_ctm, ctm)));
+    return mc.fz_transform_rect(px, mc.fz_invert_matrix(mc.fz_concat(page.ctm, ctm)));
 }
 
 /// Insert a blank page of `width` x `height` points before page `at`

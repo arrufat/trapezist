@@ -329,7 +329,7 @@ float tpz_free_text_width(TpzContext *ctx, const char *font_name, const char *te
     DO(pdf_write_document, (fz_context *fz, pdf_document *doc, fz_output *out, const pdf_write_options *opts), (fz, doc, out, opts)) \
     DO(fz_close_output, (fz_context *fz, fz_output *out), (fz, out)) \
     DO(fz_clear_pixmap_with_value, (fz_context *fz, fz_pixmap *pix, int value), (fz, pix, value)) \
-    DO(fz_run_page, (fz_context *fz, fz_page *page, fz_device *dev, fz_matrix ctm, fz_cookie *cookie), (fz, page, dev, ctm, cookie)) \
+    DO(fz_run_display_list, (fz_context *fz, fz_display_list *list, fz_device *dev, fz_matrix ctm, fz_rect scissor, fz_cookie *cookie), (fz, list, dev, ctm, scissor, cookie)) \
     DO(fz_close_device, (fz_context *fz, fz_device *dev), (fz, dev)) \
     GET(fz_outline_iterator *, fz_new_outline_iterator, (fz_context *fz, fz_document *doc), (fz, doc)) \
     GET(fz_outline_item *, fz_outline_iterator_item, (fz_context *fz, fz_outline_iterator *iter), (fz, iter)) \

@@ -20,6 +20,7 @@ const Annotator = @import("Annotator.zig");
 const Session = @import("Window/Session.zig");
 const ImageActions = @import("Window/ImageActions.zig");
 const Tools = @import("Window/Tools.zig");
+const Cropping = @import("Window/Cropping.zig");
 const Bookmarks = @import("Window/Bookmarks.zig");
 const Find = @import("Window/Find.zig");
 const TextSelection = @import("Window/TextSelection.zig");
@@ -94,6 +95,7 @@ selection: TextSelection = .{},
 images: ImageActions = .{},
 /// The Tools menu's rewrites of the PDF
 tools: Tools = .{},
+cropping: Cropping = .{},
 bookmarks: Bookmarks = .{},
 layout: Layout,
 cache: ui.TextureCache,
@@ -461,8 +463,9 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
 }
 
 pub fn closeDocument(self: *Window, update_ui: bool) void {
-    // It writes this document's pages
+    // They read this document's pages
     self.tools.exporting.stop(update_ui);
+    self.cropping.stop(false);
     // The Properties dialog edits this document: it goes first
     if (self.properties_dialog) |dialog| c.gtk_window_close(dialog);
     if (update_ui) self.leaveOrganize(null) else self.page_grid.close();
@@ -1847,14 +1850,11 @@ fn showCrop(self: *Window, page: usize) void {
 
 fn onCropChosen(self: *Window, opts: crop.Options) void {
     const doc = self.doc orelse return;
-    var one = [_]usize{self.crop_page};
-    const pages: []const usize = if (opts.every_page) blk: {
-        const all = self.allocator.alloc(usize, doc.pageCount()) catch return;
-        for (all, 0..) |*p, i| p.* = i;
-        break :blk all;
-    } else &one;
-    defer if (opts.every_page) self.allocator.free(pages);
-    doc.cropPages(pages, opts.crop) catch return self.showDocError("Couldn't crop the pages");
+    const pages = self.allocator.alloc(usize, if (opts.every_page) doc.pageCount() else 1) catch return;
+    if (opts.every_page) {
+        for (pages, 0..) |*p, i| p.* = i;
+    } else pages[0] = self.crop_page;
+    self.cropping.start(self, pages, opts.crop);
 }
 
 fn rotateContextPage(self: *Window, degrees: i32) void {
