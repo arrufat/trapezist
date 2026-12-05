@@ -1915,10 +1915,16 @@ test "cropping trims the pages to what is drawn on them, and undoing brings them
     try near(270, doc.page_sizes[0].height);
     try near(420, doc.page_sizes[1].width);
 
-    try doc.cropPages(&.{0}, .{ .full = true });
+    try doc.cropPages(&.{0}, .{ .full = true, .margin = 0 });
     try near(612, doc.page_sizes[0].width);
     try near(792, doc.page_sizes[0].height);
 
+    // From the whole page, the margin off each edge
+    try doc.cropPages(&.{0}, .{ .full = true, .margin = 36 });
+    try near(540, doc.page_sizes[0].width);
+    try near(720, doc.page_sizes[0].height);
+
+    _ = try doc.undo();
     _ = try doc.undo();
     try near(420, doc.page_sizes[0].width);
     _ = try doc.undo();

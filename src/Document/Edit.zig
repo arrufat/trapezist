@@ -598,7 +598,8 @@ pub fn rotatePages(self: Edit, pages: []const c_int, degrees: i32) Error!void {
 }
 
 /// Crop `pages` to `boxes`, what is drawn on each in PDF space as `contentIn` measured it,
-/// null for a blank page, left as is; or, with `crop.full`, take their crop away
+/// null for a blank page, left as is; or, with `crop.full`, the whole page less the
+/// margin, the crop taken away with none
 pub fn cropPages(self: Edit, pages: []const c_int, boxes: []const ?Rect, crop: Document.Crop) Error!void {
     var all = mc.fz_empty_rect;
     if (!crop.full) for (boxes) |box| {
@@ -609,7 +610,9 @@ pub fn cropPages(self: Edit, pages: []const c_int, boxes: []const ?Rect, crop: D
         const media = try self.call(.pdf_dict_get_inheritable_rect, .{ page, name("MediaBox") });
         // Set on the page itself, as one it inherits may be shared by others
         if (crop.full) {
-            try self.call(.pdf_dict_put_rect, .{ page, name("CropBox"), media });
+            // A margin wider than the page leaves it whole
+            const inset = mc.fz_expand_rect(media, -crop.margin);
+            try self.call(.pdf_dict_put_rect, .{ page, name("CropBox"), if (isEmpty(inset)) media else inset });
         } else if (boxes[i]) |b| {
             const cropped = mc.fz_intersect_rect(if (crop.same_size) all else mc.fz_expand_rect(b, crop.margin), media);
             if (!isEmpty(cropped)) try self.call(.pdf_dict_put_rect, .{ page, name("CropBox"), cropped });

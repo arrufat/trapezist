@@ -1939,11 +1939,12 @@ pub fn rotatePages(self: *Document, pages: []const usize, degrees: i32) !void {
 
 /// How `cropPages` crops
 pub const Crop = struct {
-    /// Points kept around what is drawn
+    /// Points kept around what is drawn; with `full`, taken off the page's edges
     margin: f32 = 14,
     /// One box for all the pages, so they keep one size
     same_size: bool = false,
-    /// The crop taken away, showing the whole page
+    /// From the whole page, not what is drawn: the margin off its edges, or with none
+    /// the crop taken away
     full: bool = false,
 };
 
@@ -1956,11 +1957,11 @@ pub fn cropPages(self: *Document, pages: []const usize, crop: Crop) !void {
 }
 
 /// Crop `pages` to `boxes`, what `contentBox` measured of each, as one undo step; or,
-/// with `crop.full`, take their crop away, `boxes` empty
+/// with `crop.full`, from the whole page, `boxes` empty
 pub fn cropPagesTo(self: *Document, pages: []const usize, boxes: []const ?mc.fz_rect, crop: Crop) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
-    try self.pagesStep(if (crop.full) "Restore Full Pages" else "Crop Pages", error.PagesFailed, Edit.cropPages, .{ idx, boxes, crop });
+    try self.pagesStep(if (crop.full and crop.margin == 0) "Restore Full Pages" else "Crop Pages", error.PagesFailed, Edit.cropPages, .{ idx, boxes, crop });
     try self.pagesChanged(self.identityPageMap(self.pageCount()), pages);
 }
 

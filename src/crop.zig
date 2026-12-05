@@ -1,5 +1,6 @@
 //! The Crop Margins dialog: crop pages to their content, a margin around it, as one undo
-//! step; or take the crop away. The choices are kept while the app runs.
+//! step; or from the whole page, the margin off its edges, none taking the crop away.
+//! The choices are kept while the app runs.
 
 const std = @import("std");
 const c = @import("c");
@@ -43,7 +44,7 @@ pub fn show(
 
     const g = d.group("", null);
     const to_content = rows.switchRow(g, "Crop to Content", null, !last.crop.full);
-    const margin = rows.spinRow(g, "Margin", "Millimeters around the content", 0, 50, @round(last.crop.margin / MM));
+    const margin = rows.spinRow(g, "Margin", null, 0, 50, @round(last.crop.margin / MM));
 
     const pg = d.group("", null);
     const pages = PagePicker.add(pg, last.pages, page_count);
@@ -59,24 +60,31 @@ pub fn show(
         .same_size = same_size,
     };
     ui.connect(to_content, "notify::active", &onChanged, state);
+    ui.connect(margin, "notify::value", &onChanged, state);
     pages.connect(&onChanged, state);
     ui.connect(d.ok, "clicked", &onCrop, state);
     update(state);
     d.present(parent, State, state);
 }
 
-/// The margin and one size are for cropping, one size for more than one page; the
-/// pages must be there. The switch says what the button will do.
+/// One size is for cropping to content, for more than one page; the pages must be
+/// there. The rows say what the button will do: without content or margin, restore.
 fn update(state: *State) void {
-    const cropping = rows.isOn(state.to_content);
+    const to_content = rows.isOn(state.to_content);
+    const restoring = !to_content and c.adw_spin_row_get_value(state.margin) == 0;
     const pages_ok = state.pages.update(state.allocator);
-    c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, state.margin), @intFromBool(cropping));
-    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.same_size), @intFromBool(cropping and state.pages.many()));
-    c.gtk_button_set_label(ui.cast(*c.GtkButton, state.dialog.ok), if (cropping) "_Crop" else "_Restore");
-    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.to_content), if (cropping)
-        "Hide the margins around what is drawn"
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.same_size), @intFromBool(to_content and state.pages.many()));
+    c.gtk_button_set_label(ui.cast(*c.GtkButton, state.dialog.ok), if (restoring) "_Restore" else "_Crop");
+    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.to_content), if (to_content)
+        "Crop around what is drawn"
+    else if (restoring)
+        "Show each whole page, with what a crop hid"
     else
-        "Show the whole page, with what a crop hid");
+        "Crop in from the edges of each whole page");
+    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.margin), if (to_content)
+        "Millimeters around the content"
+    else
+        "Millimeters off each edge");
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(pages_ok));
 }
 
