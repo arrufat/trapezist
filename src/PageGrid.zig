@@ -291,14 +291,9 @@ pub fn scheduleVisible(self: *PageGrid) void {
     const h: f64 = @floatFromInt(vp.h);
     const vis = self.layout.visibleRange(scroll.y, h, PREFETCH_ROWS);
     const center = self.layout.visibleRange(scroll.y + h / 2.0, 0.0, 0).start;
-    r.beginQueue(.grid);
-    defer r.endQueue(.grid);
-    for (vis.start..vis.end) |p| {
-        const key = self.keyFor(p);
-        if (self.window.thumbs.hasFresh(key)) continue;
-        const dist: u32 = @intCast(if (p > center) p - center else center - p);
-        r.enqueue(.{ .target = .grid, .cache_key = key }, self.renderScale(p), PRIORITY_BASE + dist, null);
-    }
+    const q = r.queue(.grid, &self.window.thumbs, center, PRIORITY_BASE);
+    defer q.end();
+    for (vis.start..vis.end) |p| q.page(p, self.keyFor(p), self.renderScale(p), null);
 }
 
 fn renderScale(self: *const PageGrid, p: usize) f32 {

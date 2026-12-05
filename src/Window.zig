@@ -753,27 +753,18 @@ fn scheduleVisibleRenders(self: *Window) void {
     const range = self.layout.visibleRange(sy, self.layout.viewport_height, PREFETCH_PAGES);
     const center_page = self.layout.currentPage(sy, self.layout.viewport_height);
 
-    r.beginQueue(.view);
-    defer r.endQueue(.view);
-    var p = range.start;
-    while (p < range.end) : (p += 1) {
-        const dist: u32 = @intCast(if (p >= center_page) p - center_page else center_page - p);
+    const q = r.queue(.view, &self.cache, center_page, 0);
+    defer q.end();
+    for (range.start..range.end) |p| {
         const size = self.layout.pagePixelSize(p, self.surface_scale);
         const key = self.viewKey(p, s_key);
-
         if (!size.needsTiles()) {
-            if (self.cache.hasFresh(key)) continue;
-            r.enqueue(.{ .cache_key = key }, eff_scale, dist, null);
+            q.page(p, key, eff_scale, null);
             continue;
         }
-
         // Deep zoom: render only viewport-visible tiles
         var tiles = self.layout.visibleTiles(p, size, sx, sy);
-        while (tiles.next()) |t| {
-            const tile_key = key.tile(t.x, t.y);
-            if (self.cache.hasFresh(tile_key)) continue;
-            r.enqueue(.{ .cache_key = tile_key }, eff_scale, dist, .{ .x = t.clip_x, .y = t.clip_y, .w = t.clip_w, .h = t.clip_h });
-        }
+        while (tiles.next()) |t| q.page(p, key.tile(t.x, t.y), eff_scale, .{ .x = t.clip_x, .y = t.clip_y, .w = t.clip_w, .h = t.clip_h });
     }
 }
 

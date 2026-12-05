@@ -596,15 +596,9 @@ pub fn scheduleVisibleThumbnails(self: *Sidebar) void {
     const range = self.thumb_layout.visibleRange(sy, self.thumb_layout.viewport_height, THUMB_PREFETCH);
     const center = self.thumb_layout.currentPage(sy, self.thumb_layout.viewport_height);
 
-    r.beginQueue(.thumb);
-    defer r.endQueue(.thumb);
-    var p = range.start;
-    while (p < range.end) : (p += 1) {
-        const key: CacheKey = .{ .page_index = p, .scale_key = s_key };
-        if (self.thumbs.hasFresh(key)) continue;
-        const dist: u32 = @intCast(if (p >= center) p - center else center - p);
-        r.enqueue(.{ .target = .thumb, .cache_key = key }, eff_scale, THUMB_PRIORITY_BASE + dist, null);
-    }
+    const q = r.queue(.thumb, self.thumbs, center, THUMB_PRIORITY_BASE);
+    defer q.end();
+    for (range.start..range.end) |p| q.page(p, .{ .page_index = p, .scale_key = s_key }, eff_scale, null);
 }
 
 /// Mark the annotations list out of date (document load, undo/redo). It is rebuilt

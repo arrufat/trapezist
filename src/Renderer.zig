@@ -8,6 +8,7 @@ const c = @import("c");
 const Document = @import("Document.zig");
 const RenderedPixmap = Document.RenderedPixmap;
 const CacheKey = @import("cache.zig").CacheKey;
+const TextureCache = @import("ui.zig").TextureCache;
 
 /// Which consumer a render belongs to: the main page view, the sidebar thumbnails, or
 /// the Organize Pages grid.
@@ -141,9 +142,37 @@ pub fn invalidateContent(self: *Renderer) void {
     self.content_gen += 1;
 }
 
-/// Start queueing all that `target` wants now: what it queued before and doesn't queue
-/// again by `endQueue` is dropped, and what it does takes its new priority
-pub fn beginQueue(self: *Renderer, target: Target) void {
+/// All that a target wants rendered now, queued page by page: what it queued before and
+/// doesn't queue again by `end` is dropped, and what it does takes its new priority
+pub const Queue = struct {
+    renderer: *Renderer,
+    target: Target,
+    /// Where the renders go: one already fresh there isn't queued
+    cache: *const TextureCache,
+    /// The page at the viewport's center, rendered first, and the priority it takes
+    center: usize,
+    base: u32,
+
+    /// Queue `key` of page `p` at `scale` (a tile of it when `clip` is set)
+    pub fn page(q: Queue, p: usize, key: CacheKey, scale: f32, clip: ?Clip) void {
+        if (q.cache.hasFresh(key)) return;
+        const dist: u32 = @intCast(if (p >= q.center) p - q.center else q.center - p);
+        q.renderer.enqueue(.{ .target = q.target, .cache_key = key }, scale, q.base + dist, clip);
+    }
+
+    pub fn end(q: Queue) void {
+        q.renderer.endQueue(q.target);
+    }
+};
+
+/// Start queueing all that `target` wants now, for `cache`, nearest page `center` first
+/// at priority `base`
+pub fn queue(self: *Renderer, target: Target, cache: *const TextureCache, center: usize, base: u32) Queue {
+    self.beginQueue(target);
+    return .{ .renderer = self, .target = target, .cache = cache, .center = center, .base = base };
+}
+
+fn beginQueue(self: *Renderer, target: Target) void {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     for (self.pending.values()) |*job| {
@@ -151,7 +180,7 @@ pub fn beginQueue(self: *Renderer, target: Target) void {
     }
 }
 
-pub fn endQueue(self: *Renderer, target: Target) void {
+fn endQueue(self: *Renderer, target: Target) void {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     var i: usize = 0;
