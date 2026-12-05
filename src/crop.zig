@@ -42,7 +42,7 @@ pub fn show(
     const d = tools.Dialog.create("Crop Margins", "_Crop", false);
 
     const g = d.group("", null);
-    const to_content = rows.switchRow(g, "Crop to Content", "Turn off to remove any crop", !last.crop.full);
+    const to_content = rows.switchRow(g, "Crop to Content", null, !last.crop.full);
     const margin = rows.spinRow(g, "Margin", "Millimeters around the content", 0, 50, @round(last.crop.margin / MM));
 
     const pg = d.group("", null);
@@ -66,13 +66,17 @@ pub fn show(
 }
 
 /// The margin and one size are for cropping, one size for more than one page; the
-/// pages must be there
+/// pages must be there. The switch says what the button will do.
 fn update(state: *State) void {
     const cropping = rows.isOn(state.to_content);
     const pages_ok = state.pages.update(state.allocator);
     c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, state.margin), @intFromBool(cropping));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.same_size), @intFromBool(cropping and state.pages.many()));
     c.gtk_button_set_label(ui.cast(*c.GtkButton, state.dialog.ok), if (cropping) "_Crop" else "_Restore");
+    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.to_content), if (cropping)
+        "Hide the margins around what is drawn"
+    else
+        "Show the whole page, with what a crop hid");
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(pages_ok));
 }
 
