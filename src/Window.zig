@@ -434,10 +434,9 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     if (!pdf) c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 1);
     c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.annot_bar.toggle), @intFromBool(pdf));
-    menus.enableAnnotating(self.window, pdf);
+    menus.enablePdfOnly(self.window, pdf);
     menus.showBookFont(self.doc_menu_btn, new_doc.isReflowable());
     menus.setToggle(self.window, "organize-pages", false, pdf);
-    for ([_][*:0]const u8{ "compress", "flatten", "repair", "protect", "crop-pages", "page-crop", "add-bookmark", "add-bookmark-here" }) |name| ui.setActionEnabled(cast(*c.GActionMap, self.window), name, pdf);
     ui.setActionEnabled(cast(*c.GActionMap, self.window), "remove-password", pdf and new_doc.isEncrypted());
     self.showPageTotal(new_doc.pageCount());
 
@@ -507,8 +506,8 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     }
 }
 
-/// Only PDFs take annotations: EPUB, XPS and comic books are read only
-fn canAnnotate(self: *const Window) bool {
+/// Only PDFs are changed: EPUB, XPS and comic books are read only
+fn hasPdf(self: *const Window) bool {
     const doc = self.doc orelse return false;
     return doc.isPdf();
 }
@@ -1049,8 +1048,6 @@ fn organizing(self: *const Window) bool {
 
 /// Show Organize Pages in place of the page view, on `page`
 fn enterOrganize(self: *Window, page: usize) void {
-    const doc = self.doc orelse return;
-    if (!doc.isPdf()) return;
     self.annotator.finishPending();
     c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 0);
@@ -1133,20 +1130,19 @@ fn snapToPixel(v: f32, scale: f32) f32 {
 fn executeAction(self: *Window, action: keymap.Action) void {
     const vh = self.layout.viewport_height;
 
+    if (action.pdfOnly() and !self.hasPdf()) return;
     // Organizing pages, the page view's own actions are the grid's or none
-    if (self.organizing()) switch (action) {
-        .zoom_in => return self.page_grid.zoom(ZOOM_STEP_FACTOR),
-        .zoom_out => return self.page_grid.zoom(1.0 / ZOOM_STEP_FACTOR),
-        .zoom_reset, .zoom_fit_width, .zoom_fit_page => return self.page_grid.zoom(null),
-        .rotate_cw => return self.page_grid.rotateSelection(90),
-        .rotate_ccw => return self.page_grid.rotateSelection(-90),
-        .open_file, .organize_pages, .organize_at, .page_rotate_cw, .page_rotate_ccw, .page_delete, .page_extract, .page_insert_file, .page_crop, .save_file, .save_file_as, .compress_document, .flatten_document, .export_document, .repair_document, .protect_document, .unprotect_document, .print_document, .undo, .redo => {},
-        .toggle_fullscreen, .toggle_chrome, .toggle_sidebar, .toggle_dark_mode, .focus_page_entry => {},
-        .quit, .show_shortcuts, .show_properties, .show_preferences, .open_main_menu, .about => {},
-        else => return,
-    };
-
-    if (action.annotates() and !self.canAnnotate()) return;
+    if (self.organizing()) {
+        if (!action.inOrganize()) return;
+        switch (action) {
+            .zoom_in => return self.page_grid.zoom(ZOOM_STEP_FACTOR),
+            .zoom_out => return self.page_grid.zoom(1.0 / ZOOM_STEP_FACTOR),
+            .zoom_reset, .zoom_fit_width, .zoom_fit_page => return self.page_grid.zoom(null),
+            .rotate_cw => return self.page_grid.rotateSelection(90),
+            .rotate_ccw => return self.page_grid.rotateSelection(-90),
+            else => {},
+        }
+    }
     switch (action) {
         .none => {},
         .organize_pages => if (self.organizing()) self.leaveOrganize(null) else self.enterOrganize(self.currentPage()),
@@ -1629,7 +1625,7 @@ fn onZoomCycleClicked(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void 
 fn onAnnotToggleChanged(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     const active = c.gtk_toggle_button_get_active(btn) != 0;
-    if (active and !self.canAnnotate()) return c.gtk_toggle_button_set_active(btn, 0);
+    if (active and !self.hasPdf()) return c.gtk_toggle_button_set_active(btn, 0);
     self.annot_bar.setRevealed(active);
     if (!active) self.annotator.setTool(.select);
 }
@@ -1847,7 +1843,7 @@ fn onSidebarEvent(userdata: ?*anyopaque, event: Sidebar.Event) void {
 /// Crop Margins, about page `page`
 fn showCrop(self: *Window, page: usize) void {
     const doc = self.doc orelse return;
-    if (!doc.isPdf() or page >= doc.pageCount()) return;
+    if (page >= doc.pageCount()) return;
     self.annotator.finishPending();
     self.crop_page = page;
     crop.show(self.allocator, cast(*c.GtkWidget, self.window), page, doc.pageCount(), Window, self, onCropChosen);
@@ -1971,7 +1967,7 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
         self.context_annot = hit.ref();
         annot_kind = hit.annot.annot_type.kind();
     }
-    const pdf = self.canAnnotate();
+    const pdf = self.hasPdf();
     self.context_point = null;
     if (pdf and annot_kind == null) if (self.hitTestViewport(x, y)) |hit| {
         self.context_point = .{ .page = hit.page_index, .at = .{ .x = hit.x_pt, .y = hit.y_pt } };

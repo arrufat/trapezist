@@ -92,9 +92,9 @@ pub fn setToggle(window: *c.AdwApplicationWindow, name: [*:0]const u8, on: bool,
     c.g_simple_action_set_enabled(simple, @intFromBool(enabled));
 }
 
-/// Enable the actions that annotate, or not
-pub fn enableAnnotating(window: *c.AdwApplicationWindow, enabled: bool) void {
-    inline for (win_actions) |a| if (comptime a.action.annotates()) setEnabled(window, a.name, enabled);
+/// Enable the actions that need a PDF, or not
+pub fn enablePdfOnly(window: *c.AdwApplicationWindow, enabled: bool) void {
+    inline for (win_actions) |a| if (comptime a.action.pdfOnly()) setEnabled(window, a.name, enabled);
 }
 
 /// The shortcut menus show beside each `win.*` action, as GNOME apps do: display only, as

@@ -188,11 +188,28 @@ pub const Action = enum {
     outdent_bookmark,
     delete_bookmark,
 
-    /// Whether it adds, changes or removes annotations, which only PDFs have
-    pub fn annotates(a: Action) bool {
+    /// Whether it needs a PDF: to annotate, to change the pages or the outline, or to
+    /// write a PDF changed
+    pub fn pdfOnly(a: Action) bool {
         return switch (a) {
             .toggle_annotate, .cut, .paste, .paste_in_place, .highlight_selection, .redact_selection => true,
             .copy_annot, .cut_annot, .change_image, .add_note, .reply_annot, .edit_annot, .delete_annot => true,
+            .organize_pages, .organize_at, .page_rotate_cw, .page_rotate_ccw, .page_delete, .page_extract, .page_insert_file => true,
+            .page_crop, .crop_pages, .add_bookmark, .add_bookmark_here => true,
+            .compress_document, .flatten_document, .repair_document, .protect_document, .unprotect_document => true,
+            else => false,
+        };
+    }
+
+    /// Whether it is taken while organizing pages, by the grid or the window, rather than
+    /// being the page view's own
+    pub fn inOrganize(a: Action) bool {
+        return switch (a) {
+            .zoom_in, .zoom_out, .zoom_reset, .zoom_fit_width, .zoom_fit_page, .rotate_cw, .rotate_ccw => true,
+            .open_file, .organize_pages, .organize_at, .page_rotate_cw, .page_rotate_ccw, .page_delete, .page_extract, .page_insert_file, .page_crop => true,
+            .save_file, .save_file_as, .compress_document, .flatten_document, .export_document, .repair_document, .protect_document, .unprotect_document, .print_document, .undo, .redo => true,
+            .toggle_fullscreen, .toggle_chrome, .toggle_sidebar, .toggle_dark_mode, .focus_page_entry => true,
+            .quit, .show_shortcuts, .show_properties, .show_preferences, .open_main_menu, .about => true,
             else => false,
         };
     }
