@@ -1356,11 +1356,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
         const size = self.layout.pagePixelSize(p, self.surface_scale);
         const key = self.viewKey(p, s_key);
         if (!size.needsTiles()) {
-            if (self.cache.get(key)) |tex| {
-                draw.texture(snapshot, tex, rx, ry, rw, rh, false);
-            } else if (self.cache.getBestFallback(key)) |fb| {
-                draw.texture(snapshot, fb.handle, rx, ry, rw, rh, true);
-            }
+            ui.drawCached(snapshot, &self.cache, key, rx, ry, rw, rh, false);
         } else {
             const tiles = self.layout.visibleTiles(p, size, sx, sy);
             // Draw a full-page fallback underneath only while some visible tile is still streaming in

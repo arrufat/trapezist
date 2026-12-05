@@ -884,14 +884,7 @@ fn drawPage(self: *PageGrid, snapshot: draw.Snapshot, p: usize, x: f32, y: f32, 
     const w: f32 = @as(f32, @floatCast(r.width)) * scale;
     const h: f32 = @as(f32, @floatCast(r.height)) * scale;
     draw.paper(snapshot, x, y, w, h, draw.white);
-    const key = self.keyFor(p);
-    const thumbs = &self.window.thumbs;
-    if (thumbs.get(key)) |tex| {
-        draw.texture(snapshot, tex, x, y, w, h, scale != 1.0);
-    } else if (thumbs.getBestFallback(key)) |fb| {
-        // Until its own thumbnail renders, the page's at another size, as the sidebar's
-        draw.texture(snapshot, fb.handle, x, y, w, h, true);
-    }
+    ui.drawCached(snapshot, &self.window.thumbs, self.keyFor(p), x, y, w, h, scale != 1.0);
 }
 
 /// Where the pages dragged or files dropped would go, and the dragged pages under the

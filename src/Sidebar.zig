@@ -1284,11 +1284,7 @@ fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, hei
         draw.paper(snapshot, rx, ry, rw, rh, draw.white);
 
         const key: CacheKey = .{ .page_index = p, .scale_key = s_key };
-        if (self.thumbs.get(key)) |tex| {
-            draw.texture(snapshot, tex, rx, ry, rw, rh, false);
-        } else if (self.thumbs.getBestFallback(key)) |fb| {
-            draw.texture(snapshot, fb.handle, rx, ry, rw, rh, true);
-        }
+        ui.drawCached(snapshot, self.thumbs, key, rx, ry, rw, rh, false);
 
         if (label) |l| draw.layout(snapshot, l.layout, rx + (rw - l.w) * 0.5, label_y, .{ fg.red, fg.green, fg.blue, 0.7 });
     }

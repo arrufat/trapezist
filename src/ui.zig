@@ -2,6 +2,7 @@ const std = @import("std");
 const c = @import("c");
 const draw = @import("draw.zig");
 const PageCache = @import("cache.zig").PageCache;
+const CacheKey = @import("cache.zig").CacheKey;
 const Document = @import("Document.zig");
 
 pub fn cast(comptime T: type, ptr: anytype) T {
@@ -50,6 +51,16 @@ pub fn onKey(widget: anytype, capture: bool, on_pressed: anytype, data: ?*anyopa
 }
 
 pub const TextureCache = PageCache(draw.Texture, draw.unref);
+
+/// Draw page `key` from `cache`, or, until it renders, the page at the size nearest
+/// it; `scaled` when its own texture is drawn at another size than rendered
+pub fn drawCached(snapshot: draw.Snapshot, cache: *TextureCache, key: CacheKey, x: f32, y: f32, w: f32, h: f32, scaled: bool) void {
+    if (cache.get(key)) |tex| {
+        draw.texture(snapshot, tex, x, y, w, h, scaled);
+    } else if (cache.getBestFallback(key)) |fb| {
+        draw.texture(snapshot, fb.handle, x, y, w, h, true);
+    }
+}
 
 /// Enable or disable the simple action `name` of `map`
 pub fn setActionEnabled(map: *c.GActionMap, name: [*:0]const u8, enabled: bool) void {
