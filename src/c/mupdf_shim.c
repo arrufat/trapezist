@@ -1,3 +1,6 @@
+/* For recursive mutexes, outside strict C11 */
+#define _XOPEN_SOURCE 700
+
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
 
@@ -209,7 +212,12 @@ TpzDoc *tpz_doc_open(
         return NULL;
     }
     doc->doc = fz_doc;
-    pthread_mutex_init(&doc->doc_mutex, NULL);
+    /* Recursive, as calls in an undo step take it again */
+    pthread_mutexattr_t attr;
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&doc->doc_mutex, &attr);
+    pthread_mutexattr_destroy(&attr);
     return doc;
 }
 
@@ -1172,58 +1180,90 @@ int tpz_doc_has_redactions(TpzContext *ctx, TpzDoc *doc) {
     return run(ctx, doc, do_has_redactions, &found) == 0 && found;
 }
 
-typedef struct PageOp {
-    int page;
+/* ---- Undo steps ---- */
+
+void tpz_doc_lock(TpzDoc *doc) {
+    pthread_mutex_lock(&doc->doc_mutex);
+}
+
+void tpz_doc_unlock(TpzDoc *doc) {
+    pthread_mutex_unlock(&doc->doc_mutex);
+}
+
+typedef struct StepArgs {
     const char *name;
     int merge;
+} StepArgs;
+
+static void do_begin_step(fz_context *fz, TpzDoc *doc, void *args) {
+    const StepArgs *a = args;
+    pdf_document *pdf = need_pdf(fz, doc);
+    if (!pdf->journal) pdf_enable_journal(fz, pdf);
+    if (a->merge && pdf_can_undo(fz, pdf))
+        pdf_begin_implicit_operation(fz, pdf);
+    else
+        pdf_begin_operation(fz, pdf, a->name);
+}
+
+int tpz_doc_begin_step(TpzContext *ctx, TpzDoc *doc, const char *name, int merge) {
+    StepArgs a = { name, merge };
+    return run(ctx, doc, do_begin_step, &a);
+}
+
+static void do_end_step(fz_context *fz, TpzDoc *doc, void *args) {
+    (void)args;
+    pdf_end_operation(fz, need_pdf(fz, doc));
+}
+
+int tpz_doc_end_step(TpzContext *ctx, TpzDoc *doc) {
+    return run(ctx, doc, do_end_step, NULL);
+}
+
+static void do_abandon_step(fz_context *fz, TpzDoc *doc, void *args) {
+    (void)args;
+    pdf_abandon_operation(fz, need_pdf(fz, doc));
+}
+
+void tpz_doc_abandon_step(TpzContext *ctx, TpzDoc *doc) {
+    run(ctx, doc, do_abandon_step, NULL);
+}
+
+typedef void (*PdfOpFn)(fz_context *fz, pdf_document *pdf, void *ud);
+
+typedef struct PdfOp {
+    PdfOpFn fn;
+    void *ud;
+} PdfOp;
+
+static void do_pdf_op(fz_context *fz, TpzDoc *doc, void *args) {
+    const PdfOp *op = args;
+    op->fn(fz, need_pdf(fz, doc), op->ud);
+}
+
+/* Run `fn` on the PDF */
+static int run_pdf_op(TpzContext *ctx, TpzDoc *doc, PdfOpFn fn, void *ud) {
+    PdfOp op = { fn, ud };
+    return run(ctx, doc, do_pdf_op, &op);
+}
+
+typedef struct PageOp {
+    int page;
     int target_obj_num;
     PdfPageOpFn fn;
     void *ud;
 } PageOp;
 
-typedef void (*PdfOpFn)(fz_context *fz, pdf_document *pdf, void *ud);
-
-/* Run `fn` as one undo step, or with `merge` as part of the last one */
-static void pdf_op(fz_context *fz, TpzDoc *doc, const char *name, int merge, PdfOpFn fn, void *ud) {
-    pdf_document *pdf = need_pdf(fz, doc);
-    if (!pdf->journal) pdf_enable_journal(fz, pdf);
-    if (merge && pdf_can_undo(fz, pdf)) {
-        pdf_begin_implicit_operation(fz, pdf);
-    } else {
-        pdf_begin_operation(fz, pdf, name);
-    }
-    fz_try(fz) {
-        fn(fz, pdf, ud);
-    } fz_catch(fz) {
-        pdf_abandon_operation(fz, pdf);
-        fz_rethrow(fz);
-    }
-    pdf_end_operation(fz, pdf);
-}
-
-static void page_op(fz_context *fz, pdf_document *pdf, void *ud) {
-    PageOp *op = ud;
-    with_page(fz, pdf, op->page, op->target_obj_num, op->fn, op->ud);
-}
-
 static void do_page_op(fz_context *fz, TpzDoc *doc, void *args) {
     PageOp *op = args;
-    pdf_op(fz, doc, op->name, op->merge, page_op, op);
+    with_page(fz, need_pdf(fz, doc), op->page, op->target_obj_num, op->fn, op->ud);
 }
 
-static int run_pdf_page_op(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    const char *op_name,
-    int merge,
-    int target_obj_num,
-    PdfPageOpFn fn,
-    void *ud
-) {
-    PageOp op = { page_num, op_name, merge, target_obj_num, fn, ud };
+/* Run `fn` on page `page_num`, with its annotation `target_obj_num` if > 0 */
+static int run_page_op(TpzContext *ctx, TpzDoc *doc, int page_num, int target_obj_num, PdfPageOpFn fn, void *ud) {
+    PageOp op = { page_num, target_obj_num, fn, ud };
     return run(ctx, doc, do_page_op, &op);
 }
+
 /* Any text touching a mark goes, and so do the image pixels and vector graphics it covers */
 static pdf_redact_options redact_options(void) {
     pdf_redact_options opts = {
@@ -1235,8 +1275,8 @@ static pdf_redact_options redact_options(void) {
     return opts;
 }
 
-/* Remove the page text overlapping `area`, and nothing else under it, such as a background */
-static void erase_text(fz_context *fz, pdf_page *page, fz_rect area) {
+static void erase_text(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *target, void *ud) {
+    fz_rect area = *(const fz_rect *)ud;
     pdf_redact_options opts = {
         .black_boxes = 0,
         .image_method = PDF_REDACT_IMAGE_NONE,
@@ -1252,6 +1292,20 @@ static void erase_text(fz_context *fz, pdf_page *page, fz_rect area) {
     } fz_catch(fz) {
         fz_rethrow(fz);
     }
+}
+
+int tpz_doc_erase_text(TpzContext *ctx, TpzDoc *doc, int page_num, fz_rect area) {
+    return run_page_op(ctx, doc, page_num, 0, erase_text, &area);
+}
+
+static void redact(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
+    pdf_redact_options opts = redact_options();
+    pdf_apply_redaction(fz, annot, &opts);
+}
+
+int tpz_doc_redact(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num) {
+    if (obj_num <= 0) return fail(ctx, "no redaction to apply");
+    return run_page_op(ctx, doc, page_num, obj_num, redact, NULL);
 }
 
 /* The image's own size, in points at its resolution */
@@ -1287,8 +1341,6 @@ static void op_add_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_
     (void)pdf;
     AddOp *op = ud;
     const TpzAnnotSpec *s = op->spec;
-    if (s->erase) erase_text(fz, page, *s->erase);
-    if (s->type == PDF_ANNOT_UNKNOWN) return;
     fz_image *image = s->image_path ? fz_new_image_from_file(fz, s->image_path) : NULL;
     fz_quad *quads = NULL;
     pdf_annot *annot = NULL;
@@ -1328,10 +1380,6 @@ static void op_add_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_
         if (s->contents) pdf_set_annot_contents(fz, annot, s->contents);
         pdf_update_annot(fz, annot);
         op->obj_num = pdf_to_num(fz, pdf_annot_obj(fz, annot));
-        if (s->redact_now) {
-            pdf_redact_options opts = redact_options();
-            pdf_apply_redaction(fz, annot, &opts);
-        }
     } fz_always(fz) {
         pdf_drop_annot(fz, annot);
         fz_free(fz, quads);
@@ -1343,8 +1391,7 @@ static void op_add_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_
 
 int tpz_doc_add_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const TpzAnnotSpec *spec) {
     AddOp op = { spec, 0 };
-    int status = run_pdf_page_op(ctx, doc, page_num, spec->step, spec->merge, spec->in_reply_to, op_add_annot, &op);
-    return status == 0 ? op.obj_num : -1;
+    return run_page_op(ctx, doc, page_num, spec->in_reply_to, op_add_annot, &op) == 0 ? op.obj_num : -1;
 }
 
 typedef struct EditOp {
@@ -1391,7 +1438,7 @@ static void op_edit_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf
 int tpz_doc_edit_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, int fields, const TpzAnnotSpec *spec) {
     if (obj_num <= 0) return fail(ctx, "no annotation to edit");
     EditOp op = { fields, spec };
-    return run_pdf_page_op(ctx, doc, page_num, spec->step, spec->merge, obj_num, op_edit_annot, &op);
+    return run_page_op(ctx, doc, page_num, obj_num, op_edit_annot, &op);
 }
 
 static void op_apply_redactions(fz_context *fz, pdf_document *pdf, void *ud) {
@@ -1413,13 +1460,9 @@ static void op_apply_redactions(fz_context *fz, pdf_document *pdf, void *ud) {
     }
 }
 
-static void do_apply_redactions(fz_context *fz, TpzDoc *doc, void *args) {
-    pdf_op(fz, doc, "Apply Redactions", 0, op_apply_redactions, args);
-}
-
 int tpz_doc_apply_redactions(TpzContext *ctx, TpzDoc *doc, int *out_pages) {
     int pages = 0;
-    int status = run(ctx, doc, do_apply_redactions, &pages);
+    int status = run_pdf_op(ctx, doc, op_apply_redactions, &pages);
     *out_pages = status == 0 ? pages : 0;
     return status;
 }
@@ -1680,13 +1723,9 @@ static void op_move_annot(fz_context *fz, pdf_document *pdf, void *ud) {
     }
 }
 
-static void do_move_annot(fz_context *fz, TpzDoc *doc, void *args) {
-    pdf_op(fz, doc, "Move Annotation", 0, op_move_annot, args);
-}
-
 int tpz_doc_move_annot(TpzContext *ctx, TpzDoc *doc, int src_page, int obj_num, int dst_page, const fz_matrix *m) {
     MoveAnnotArgs a = { src_page, obj_num, dst_page, *m, 0 };
-    return run(ctx, doc, do_move_annot, &a) == 0 ? a.out_obj_num : -1;
+    return run_pdf_op(ctx, doc, op_move_annot, &a) == 0 ? a.out_obj_num : -1;
 }
 
 static void copy_annot_to_buffer(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_annot *annot, void *ud) {
@@ -1798,22 +1837,13 @@ static void op_paste_annot(fz_context *fz, pdf_document *pdf, pdf_page *page, pd
 int tpz_doc_paste_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const unsigned char *data, size_t len, const fz_point *at) {
     if (len == 0) return fail(ctx, "nothing to paste");
     PasteOp op = { data, len, at, 0 };
-    int status = run_pdf_page_op(ctx, doc, page_num, "Paste Annotation", 0, 0, op_paste_annot, &op);
-    return status == 0 ? op.out_obj_num : -1;
+    return run_page_op(ctx, doc, page_num, 0, op_paste_annot, &op) == 0 ? op.out_obj_num : -1;
 }
 
-int tpz_doc_transform_annot(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    int obj_num,
-    const fz_matrix *m,
-    float border_scale,
-    int merge
-) {
+int tpz_doc_transform_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, const fz_matrix *m, float border_scale) {
     if (obj_num <= 0 || !(border_scale > 0.0f)) return fail(ctx, "invalid transform arguments");
     TransformOp op = { *m, border_scale };
-    return run_pdf_page_op(ctx, doc, page_num, "Transform Annotation", merge, obj_num, op_transform_annot, &op);
+    return run_page_op(ctx, doc, page_num, obj_num, op_transform_annot, &op);
 }
 
 typedef struct RemarkOp {
@@ -1858,20 +1888,10 @@ static void op_remark(fz_context *fz, pdf_document *pdf, pdf_page *page, pdf_ann
     }
 }
 
-int tpz_doc_remark(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    int obj_num,
-    int type,
-    const float rgb[3],
-    float opacity,
-    int merge
-) {
+int tpz_doc_remark(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, int type, const float rgb[3], float opacity) {
     if (!marks_text(type) || obj_num <= 0) return fail(ctx, "invalid markup arguments");
     RemarkOp op = { type, rgb, opacity, 0 };
-    int status = run_pdf_page_op(ctx, doc, page_num, "Change Markup", merge, obj_num, op_remark, &op);
-    return status == 0 ? op.out_obj_num : -1;
+    return run_page_op(ctx, doc, page_num, obj_num, op_remark, &op) == 0 ? op.out_obj_num : -1;
 }
 
 typedef struct DeleteOp {
@@ -1890,10 +1910,10 @@ static void op_delete_annots(fz_context *fz, pdf_document *pdf, pdf_page *page, 
     pdf_update_page(fz, page);
 }
 
-int tpz_doc_delete_annots(TpzContext *ctx, TpzDoc *doc, int page_num, const int *obj_nums, int count, int merge) {
+int tpz_doc_delete_annots(TpzContext *ctx, TpzDoc *doc, int page_num, const int *obj_nums, int count) {
     if (count <= 0 || obj_nums[0] <= 0) return fail(ctx, "invalid delete arguments");
     DeleteOp op = { obj_nums, count };
-    return run_pdf_page_op(ctx, doc, page_num, "Delete Annotation", merge, obj_nums[0], op_delete_annots, &op);
+    return run_page_op(ctx, doc, page_num, obj_nums[0], op_delete_annots, &op);
 }
 
 /* ---- Pages ---- */
@@ -1906,24 +1926,6 @@ int tpz_doc_recount_pages(TpzContext *ctx, TpzDoc *doc) {
     int n = -1;
     run(ctx, doc, do_recount_pages, &n);
     return n;
-}
-
-typedef struct PageTreeOp {
-    const char *name;
-    PdfOpFn fn;
-    void *ud;
-} PageTreeOp;
-
-/* The annotation edited in place is shown again first, as its page may go */
-static void do_page_tree_op(fz_context *fz, TpzDoc *doc, void *args) {
-    const PageTreeOp *op = args;
-    unhide_annot_locked(fz, doc);
-    pdf_op(fz, doc, op->name, 0, op->fn, op->ud);
-}
-
-static int run_page_tree_op(TpzContext *ctx, TpzDoc *doc, const char *name, PdfOpFn fn, void *ud) {
-    PageTreeOp op = { name, fn, ud };
-    return run(ctx, doc, do_page_tree_op, &op);
 }
 
 typedef struct PagesArgs {
@@ -1940,7 +1942,7 @@ static void op_rearrange_pages(fz_context *fz, pdf_document *pdf, void *ud) {
 
 int tpz_doc_rearrange_pages(TpzContext *ctx, TpzDoc *doc, const int *order, int count) {
     PagesArgs a = { order, count, 0, NULL };
-    return run_page_tree_op(ctx, doc, "Rearrange Pages", op_rearrange_pages, &a);
+    return run_pdf_op(ctx, doc, op_rearrange_pages, &a);
 }
 
 static void op_rotate_pages(fz_context *fz, pdf_document *pdf, void *ud) {
@@ -1955,7 +1957,7 @@ static void op_rotate_pages(fz_context *fz, pdf_document *pdf, void *ud) {
 
 int tpz_doc_rotate_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, int degrees) {
     PagesArgs a = { pages, count, degrees, NULL };
-    return run_page_tree_op(ctx, doc, "Rotate Pages", op_rotate_pages, &a);
+    return run_pdf_op(ctx, doc, op_rotate_pages, &a);
 }
 
 typedef struct CropArgs {
@@ -2053,7 +2055,7 @@ static void op_crop_pages(fz_context *fz, pdf_document *pdf, void *ud) {
 
 int tpz_doc_crop_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, float margin, int same_size, int full) {
     CropArgs a = { pages, count, margin, same_size, full };
-    return run_page_tree_op(ctx, doc, full ? "Uncrop Pages" : "Crop Pages", op_crop_pages, &a);
+    return run_pdf_op(ctx, doc, op_crop_pages, &a);
 }
 
 typedef struct OutlineArgs {
@@ -2196,7 +2198,7 @@ static void op_set_outline(fz_context *fz, pdf_document *pdf, void *ud) {
 
 int tpz_doc_set_outline(TpzContext *ctx, TpzDoc *doc, const TpzOutlineItem *items, int count) {
     OutlineArgs a = { items, count };
-    return run_page_tree_op(ctx, doc, "Edit Bookmarks", op_set_outline, &a);
+    return run_pdf_op(ctx, doc, op_set_outline, &a);
 }
 
 typedef struct InsertArgs {
@@ -2221,7 +2223,7 @@ static void op_insert_blank_page(fz_context *fz, pdf_document *pdf, void *ud) {
 
 int tpz_doc_insert_blank_page(TpzContext *ctx, TpzDoc *doc, int at, float width_pt, float height_pt) {
     InsertArgs a = { at, width_pt, height_pt, NULL, 0 };
-    return run_page_tree_op(ctx, doc, "Insert Page", op_insert_blank_page, &a);
+    return run_pdf_op(ctx, doc, op_insert_blank_page, &a);
 }
 
 /* Insert the pages of the PDF at `path` before page `at`; returns how many */
@@ -2254,7 +2256,7 @@ static void op_insert_files(fz_context *fz, pdf_document *pdf, void *ud) {
 
 int tpz_doc_insert_files(TpzContext *ctx, TpzDoc *doc, int at, const char *const *paths, int count) {
     InsertArgs a = { at, 0, 0, paths, count };
-    return run_page_tree_op(ctx, doc, "Insert Pages", op_insert_files, &a);
+    return run_pdf_op(ctx, doc, op_insert_files, &a);
 }
 
 /* As saving a whole new file: compressed, unused objects dropped */

@@ -119,7 +119,7 @@ int tpz_doc_layers(TpzContext *ctx, TpzDoc *doc, TpzEmit emit, void *user);
  * others in its group). Only how the pages are drawn changes, not the PDF. */
 int tpz_doc_toggle_layer(TpzContext *ctx, TpzDoc *doc, int index);
 
-/* Make a PDF's outline `items`, depth first, as one undo step. An item with an `obj_num`
+/* Make a PDF's outline `items`, depth first. An item with an `obj_num`
  * from the outline keeps what else it holds (its action, color, style); one without is
  * new, going to `page` at `y_pt`. None leaves the PDF without an outline. */
 int tpz_doc_set_outline(TpzContext *ctx, TpzDoc *doc, const TpzOutlineItem *items, int count);
@@ -222,14 +222,25 @@ int tpz_doc_is_linearized(TpzContext *ctx, TpzDoc *doc);
  * annotation actions */
 int tpz_doc_has_javascript(TpzContext *ctx, TpzDoc *doc);
 
+/* ---- Undo steps ----
+ * A change of a PDF is made between tpz_doc_begin_step and tpz_doc_end_step, or
+ * tpz_doc_abandon_step when a call in it failed, with the document locked from before
+ * the one to after the other. The calls in between take the lock again, as it is
+ * recursive. */
+
+void tpz_doc_lock(TpzDoc *doc);
+void tpz_doc_unlock(TpzDoc *doc);
+/* Begin an undo step named `name`, or with `merge` go on with the last one; 0 on success */
+int tpz_doc_begin_step(TpzContext *ctx, TpzDoc *doc, const char *name, int merge);
+/* End the step begun, keeping its changes; 0 on success */
+int tpz_doc_end_step(TpzContext *ctx, TpzDoc *doc);
+/* End the step begun, undoing what it changed */
+void tpz_doc_abandon_step(TpzContext *ctx, TpzDoc *doc);
+
 /* An annotation to make, or what to change of one. Each part is set when given: not
  * NULL, nonzero or, for `rect`, not empty. */
 typedef struct TpzAnnotSpec {
-    int type;                   /* PDF_ANNOT_*; PDF_ANNOT_UNKNOWN makes none */
-    const char *step;           /* The undo step's name */
-    int merge;                  /* Join the last undo step */
-    const fz_rect *erase;       /* Page text removed first, and nothing else under it */
-    int redact_now;             /* Apply a Redact annotation once made */
+    int type;                   /* PDF_ANNOT_* */
     fz_rect rect;               /* A Stamp's image fits it, top-left first */
     const fz_rect *quads;       /* Text markup, and Redact annotations */
     int quad_count;
@@ -248,8 +259,7 @@ typedef struct TpzAnnotSpec {
     const char *image_path;     /* A Stamp's; its contents name the file */
 } TpzAnnotSpec;
 
-/* Make an annotation on `page_num`, as one undo step; returns its object number, 0 if
- * none was made, -1 on error */
+/* Make an annotation on `page_num`; returns its object number, or -1 */
 int tpz_doc_add_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const TpzAnnotSpec *spec);
 
 /* Which parts of a TpzAnnotSpec tpz_doc_edit_annot sets */
@@ -265,30 +275,28 @@ enum {
     TPZ_EDIT_VALUE = 1 << 8,    /* A text field's, from `contents` */
 };
 
-/* Change the `fields` (TPZ_EDIT_*) of annotation `obj_num` on `page_num` to `spec`'s, as
- * its step says; 0 on success */
+/* Change the `fields` (TPZ_EDIT_*) of annotation `obj_num` on `page_num` to `spec`'s;
+ * 0 on success */
 int tpz_doc_edit_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, int fields, const TpzAnnotSpec *spec);
 
-/* Apply every Redact annotation, as one undo step: remove the text, images and vector
- * graphics under each, and paint it black. `out_pages` gets the number of pages changed.
- * The document can then no longer be saved incrementally. */
+/* Remove the page text overlapping `area` on `page_num`, and nothing else under it, such
+ * as a background; 0 on success */
+int tpz_doc_erase_text(TpzContext *ctx, TpzDoc *doc, int page_num, fz_rect area);
+
+/* Apply Redact annotation `obj_num` of `page_num`: remove the text, images and vector
+ * graphics under it, and paint it black; 0 on success */
+int tpz_doc_redact(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num);
+
+/* Apply every Redact annotation, as tpz_doc_redact does. `out_pages` gets the number of
+ * pages changed. The document can then no longer be saved incrementally. */
 int tpz_doc_apply_redactions(TpzContext *ctx, TpzDoc *doc, int *out_pages);
 
 /* Transform an annotation by `m` in page space: an Ink annotation's strokes point by
- * point, with their width multiplied by border_scale, or else the bounds of its rectangle.
- * One undo step, or with `merge` part of the last. */
-int tpz_doc_transform_annot(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    int obj_num,
-    const fz_matrix *m,
-    float border_scale,
-    int merge
-);
+ * point, with their width multiplied by border_scale, or else the bounds of its rectangle */
+int tpz_doc_transform_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, const fz_matrix *m, float border_scale);
 
 /* Move annotation `obj_num` from page `src_page` to page `dst_page`, transformed there by
- * `m`, as one undo step; returns its object number there, or -1 */
+ * `m`; returns its object number there, or -1 */
 int tpz_doc_move_annot(TpzContext *ctx, TpzDoc *doc, int src_page, int obj_num, int dst_page, const fz_matrix *m);
 
 /* Annotation `obj_num`, as a one-page PDF holding a copy of it, for the clipboard; NULL
@@ -297,33 +305,22 @@ fz_buffer *tpz_doc_copy_annot(TpzContext *ctx, TpzDoc *doc, int page_num, int ob
 
 /* Paste the annotation `data` holds, as tpz_doc_copy_annot made it, on page `page_num`:
  * its top-left corner at `at`, or where it was if NULL, and moved onto the page if need
- * be. One undo step; returns its object number, or -1. */
+ * be. Returns its object number, or -1. */
 int tpz_doc_paste_annot(TpzContext *ctx, TpzDoc *doc, int page_num, const unsigned char *data, size_t len, const fz_point *at);
 
 /* Give text markup `obj_num` `type` (text markup's) in `rgb` at `opacity`: recoloured, or
- * replaced over the same text. One undo step, or with `merge` part of the last. Returns
- * the markup now there, or -1. */
-int tpz_doc_remark(
-    TpzContext *ctx,
-    TpzDoc *doc,
-    int page_num,
-    int obj_num,
-    int type,
-    const float rgb[3],
-    float opacity,
-    int merge
-);
+ * replaced over the same text. Returns the markup now there, or -1. */
+int tpz_doc_remark(TpzContext *ctx, TpzDoc *doc, int page_num, int obj_num, int type, const float rgb[3], float opacity);
 
-/* Delete annotations `obj_nums` of `page_num`, the first of which must be there, as one
- * undo step, or with `merge` part of the last */
-int tpz_doc_delete_annots(TpzContext *ctx, TpzDoc *doc, int page_num, const int *obj_nums, int count, int merge);
+/* Delete annotations `obj_nums` of `page_num`, the first of which must be there */
+int tpz_doc_delete_annots(TpzContext *ctx, TpzDoc *doc, int page_num, const int *obj_nums, int count);
 
 /* Position in the undo history (0 = as opened) and the number of steps in it */
 void tpz_doc_undo_state(TpzContext *ctx, TpzDoc *doc, int *out_current, int *out_steps);
 /* Undo the last step, or with `redo` redo the next */
 int tpz_doc_undo(TpzContext *ctx, TpzDoc *doc, int redo);
 
-/* ---- Pages (PDF only). Each change below but extracting is one undo step. ---- */
+/* ---- Pages (PDF only) ---- */
 
 /* Count the pages again, after a change to them or an undo or redo; -1 on error */
 int tpz_doc_recount_pages(TpzContext *ctx, TpzDoc *doc);
@@ -332,7 +329,7 @@ int tpz_doc_recount_pages(TpzContext *ctx, TpzDoc *doc);
 int tpz_doc_rearrange_pages(TpzContext *ctx, TpzDoc *doc, const int *order, int count);
 /* Turn each of `pages` by `degrees`, a multiple of 90, clockwise */
 int tpz_doc_rotate_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, int degrees);
-/* Crop `pages` to what is drawn on them, `margin` points around it, as one undo step:
+/* Crop `pages` to what is drawn on them, `margin` points around it:
  * each to its own, or with `same_size` all to one box holding all of it. A blank page is
  * left as it is. With `full`, the crop is taken away instead. */
 int tpz_doc_crop_pages(TpzContext *ctx, TpzDoc *doc, const int *pages, int count, float margin, int same_size, int full);

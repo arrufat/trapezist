@@ -925,9 +925,11 @@ test "annotations move to another page, and are copied and pasted within and acr
     const text = try doc.addFreeText(0, .{ .x0 = 100, .y0 = 100, .x1 = 200, .y1 = 120 }, "Moved", "Helv", 12, .{ 0, 0, 0 });
     const hl = try doc.addTextMarkup(0, .highlight, &.{.{ .x0 = 100, .y0 = 300, .x1 = 200, .y1 = 316 }}, .{ 1, 1, 0 });
     try std.testing.expectEqualStrings("", doc.lastError());
-    // A failed edit says why
+    // A failed edit says why, and leaves no undo step behind
+    const steps = doc.undoState().steps;
     try std.testing.expectError(error.AnnotFailed, doc.addImageStamp(0, "/nonexistent/tpz.png", 0, 0, 100, 100));
     try std.testing.expect(doc.lastError().len > 0);
+    try std.testing.expectEqual(steps, doc.undoState().steps);
 
     // Dragged onto page 2, lower down: gone from page 1, there as one undo step
     const moved = try doc.moveAnnotToPage(0, text, 1, mupdf.translate(0, 50));
