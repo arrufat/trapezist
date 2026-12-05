@@ -1,5 +1,5 @@
-//! The Crop Margins dialog: crop pages to what is drawn on them, a margin around it, as
-//! one undo step; or take the crop away. The choices are kept while the app runs.
+//! The Crop Margins dialog: crop pages to their content, a margin around it, as one undo
+//! step; or take the crop away. The choices are kept while the app runs.
 
 const std = @import("std");
 const c = @import("c");
@@ -7,12 +7,12 @@ const ui = @import("ui.zig");
 const rows = @import("rows.zig");
 const tools = @import("tools.zig");
 const Document = @import("Document.zig");
+const PagePicker = @import("PagePicker.zig");
 
 const MM = @import("geometry.zig").PT_PER_MM;
 
 pub const Options = struct {
-    /// Every page, or only the one asked about
-    every_page: bool = false,
+    pages: PagePicker.Choice = .{ .which = .current },
     crop: Document.Crop = .{},
 };
 
@@ -22,22 +22,17 @@ const State = struct {
     allocator: std.mem.Allocator,
     dialog: tools.Dialog,
     chosen: tools.Callback(Options),
-    mode: *c.AdwComboRow,
+    to_content: *c.AdwSwitchRow,
     margin: *c.AdwSpinRow,
-    every_page: *c.AdwSwitchRow,
+    pages: PagePicker,
     same_size: *c.AdwSwitchRow,
-
-    fn full(self: *const State) bool {
-        return c.adw_combo_row_get_selected(self.mode) == 1;
-    }
 };
 
-/// Show the dialog over `parent`, about page `page_index` (from 0) of `page_count`;
-/// choosing Crop closes it and calls `onChosen`
+/// Show the dialog over `parent`, for a document of `page_count` pages; choosing Crop
+/// closes it and calls `onChosen`
 pub fn show(
     allocator: std.mem.Allocator,
     parent: *c.GtkWidget,
-    page_index: usize,
     page_count: usize,
     comptime T: type,
     target: *T,
@@ -46,41 +41,39 @@ pub fn show(
     const state = allocator.create(State) catch return;
     const d = tools.Dialog.create("Crop Margins", "_Crop", false);
 
-    const g = d.group("Margins", null);
-    const labels = [_:null]?[*:0]const u8{ "To Content", "Not at All" };
-    const mode = rows.comboRow(g, "Crop", &labels, @intFromBool(last.crop.full));
+    const g = d.group("", null);
+    const to_content = rows.switchRow(g, "Crop to Content", "Off, the pages go back to their full size", !last.crop.full);
     const margin = rows.spinRow(g, "Margin", "Millimeters kept around it", 0, 50, @round(last.crop.margin / MM));
 
-    var page_buf: [64]u8 = undefined;
-    const only = std.fmt.bufPrintSentinel(&page_buf, "Otherwise page {d} only", .{page_index + 1}, 0) catch "Otherwise this page only";
-    // With one page, there are no others to crop
-    const pages = d.group("Pages", null);
-    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, pages), @intFromBool(page_count > 1));
-    const every_page = rows.switchRow(pages, "Every Page", only.ptr, last.every_page or page_count == 1);
-    const same_size = rows.switchRow(pages, "Same Size", "One crop holding the content of them all, so pages don't change size as you read", last.crop.same_size);
+    const pg = d.group("", null);
+    const pages = PagePicker.add(pg, last.pages, page_count);
+    const same_size = rows.switchRow(pg, "Same Size", "One crop holding the content of them all, so pages don't change size as you read", last.crop.same_size);
 
     state.* = .{
         .allocator = allocator,
         .dialog = d,
         .chosen = .init(T, target, onChosen),
-        .mode = mode,
+        .to_content = to_content,
         .margin = ui.cast(*c.AdwSpinRow, margin),
-        .every_page = every_page,
+        .pages = pages,
         .same_size = same_size,
     };
-    ui.connect(mode, "notify::selected", &onChanged, state);
-    ui.connect(every_page, "notify::active", &onChanged, state);
+    ui.connect(to_content, "notify::active", &onChanged, state);
+    pages.connect(&onChanged, state);
     ui.connect(d.ok, "clicked", &onCrop, state);
     update(state);
     d.present(parent, State, state);
 }
 
-/// The margin and one size are for cropping, one size for more than one page
+/// The margin and one size are for cropping, one size for more than one page; the
+/// pages must be there
 fn update(state: *State) void {
-    const cropping = !state.full();
+    const cropping = rows.isOn(state.to_content);
+    const pages_ok = state.pages.update(state.allocator);
     c.gtk_widget_set_sensitive(ui.cast(*c.GtkWidget, state.margin), @intFromBool(cropping));
-    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.same_size), @intFromBool(cropping and rows.isOn(state.every_page)));
-    c.gtk_button_set_label(ui.cast(*c.GtkButton, state.dialog.ok), if (cropping) "_Crop" else "_Uncrop");
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.same_size), @intFromBool(cropping and state.pages.many()));
+    c.gtk_button_set_label(ui.cast(*c.GtkButton, state.dialog.ok), if (cropping) "_Crop" else "_Restore");
+    c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(pages_ok));
 }
 
 fn onChanged(_: *c.GObject, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
@@ -90,11 +83,11 @@ fn onChanged(_: *c.GObject, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) v
 fn onCrop(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     last = .{
-        .every_page = rows.isOn(state.every_page),
+        .pages = state.pages.choice(),
         .crop = .{
             .margin = @as(f32, @floatCast(c.adw_spin_row_get_value(state.margin))) * MM,
             .same_size = rows.isOn(state.same_size),
-            .full = state.full(),
+            .full = !rows.isOn(state.to_content),
         },
     };
     const chosen = state.chosen;

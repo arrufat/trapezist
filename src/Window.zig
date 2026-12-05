@@ -1836,15 +1836,15 @@ fn showCrop(self: *Window, page: usize) void {
     if (page >= doc.pageCount()) return;
     self.annotator.finishPending();
     self.crop_page = page;
-    crop.show(self.allocator, cast(*c.GtkWidget, self.window), page, doc.pageCount(), Window, self, onCropChosen);
+    crop.show(self.allocator, cast(*c.GtkWidget, self.window), doc.pageCount(), Window, self, onCropChosen);
 }
 
 fn onCropChosen(self: *Window, opts: crop.Options) void {
     const doc = self.doc orelse return;
-    const pages = self.allocator.alloc(usize, if (opts.every_page) doc.pageCount() else 1) catch return;
-    if (opts.every_page) {
-        for (pages, 0..) |*p, i| p.* = i;
-    } else pages[0] = self.crop_page;
+    const pages = opts.pages.pages(self.allocator, self.crop_page, doc.pageCount()) orelse {
+        self.showToast("Those pages are no longer there");
+        return;
+    };
     self.cropping.start(self, pages, opts.crop);
 }
 

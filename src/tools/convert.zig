@@ -8,7 +8,7 @@ const ui = @import("../ui.zig");
 const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
 const dialogs = @import("../dialogs.zig");
-const page_ranges = @import("../page_ranges.zig");
+const PagePicker = @import("../PagePicker.zig");
 
 pub const Format = enum {
     pdf,
@@ -83,20 +83,11 @@ pub const Format = enum {
     }
 };
 
-pub const Which = enum { all, current, range };
-
 pub const Options = struct {
     format: Format = .png,
     /// For images
     dpi: u16 = 150,
-    which: Which = .all,
-    /// With `which` .range: pages from 1, as "1-3, 7"
-    range: [256]u8 = @splat(0),
-    range_len: usize = 0,
-
-    pub fn rangeText(self: *const Options) []const u8 {
-        return self.range[0..self.range_len];
-    }
+    pages: PagePicker.Choice = .{},
 };
 
 /// What to start from instead of the last choices, as to extract pages: those `pages`,
@@ -117,16 +108,11 @@ const State = struct {
     own: ?Format,
     combo: *c.AdwComboRow,
     dpi: *c.AdwSpinRow,
-    which: *c.AdwComboRow,
-    range: *c.GtkEditable,
+    pages: PagePicker,
 
     fn format(self: *const State) Format {
         const i = c.adw_combo_row_get_selected(self.combo);
         return if (i < formats.len) formats[i] else formats[0];
-    }
-
-    fn whichPages(self: *const State) Which {
-        return @fromBackingInt(@intCast(@min(c.adw_combo_row_get_selected(self.which), 2)));
     }
 };
 
@@ -150,9 +136,7 @@ pub fn show(
     var start = last;
     if (preset) |p| {
         start.format = p.format;
-        start.which = .range;
-        const text = page_ranges.format(&start.range, p.pages) orelse "";
-        start.range_len = text.len;
+        start.pages = .of(p.pages);
     }
     const d = tools.Dialog.create("Export", "_Export…", false);
     // Room for the formats' names beside their row's title
@@ -164,13 +148,7 @@ pub fn show(
     const combo = rows.comboRow(fg, "Format", &labels, std.mem.findScalar(Format, &formats, start.format) orelse 0);
     const dpi_row = rows.spinRow(fg, "Resolution", "Dots per inch", 36, 600, @floatFromInt(start.dpi));
 
-    const pg = d.group("", null);
-    const which_labels = [_:null]?[*:0]const u8{ "All", "Current Page", "Range" };
-    const which = rows.comboRow(pg, "Pages", &which_labels, @backingInt(start.which));
-    var range_buf: [start.range.len + 1]u8 = @splat(0);
-    @memcpy(range_buf[0..start.range_len], start.rangeText());
-    const range = rows.entryRow(pg, "Range, as 1-3, 7", range_buf[0..start.range_len :0]);
-    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, pg), @intFromBool(page_count > 1));
+    const pages = PagePicker.add(d.group("", null), start.pages, page_count);
 
     state.* = .{
         .allocator = allocator,
@@ -180,56 +158,35 @@ pub fn show(
         .own = own,
         .combo = combo,
         .dpi = ui.cast(*c.AdwSpinRow, dpi_row),
-        .which = which,
-        .range = ui.cast(*c.GtkEditable, range),
+        .pages = pages,
     };
     ui.connect(combo, "notify::selected", &onNotify, state);
-    ui.connect(which, "notify::selected", &onNotify, state);
-    ui.connect(range, "changed", &onChanged, state);
+    pages.connect(&onNotify, state);
     ui.connect(d.ok, "clicked", &onExport, state);
     update(state);
     d.present(parent, State, state);
 }
 
-/// Say what the format keeps, ask the resolution of images only, and the range when
-/// pages are chosen by it, which must name some
+/// Say what the format keeps, ask the resolution of images only, and the pages, which
+/// must be there
 fn update(state: *State) void {
     const f = state.format();
     c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.combo), f.describe(state.own));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.dpi), @intFromBool(f.drawn()));
-
-    const by_range = state.whichPages() == .range and state.page_count > 1;
-    const range_w = ui.cast(*c.GtkWidget, state.range);
-    c.gtk_widget_set_visible(range_w, @intFromBool(by_range));
-    var ok = true;
-    if (by_range) {
-        const text = std.mem.span(c.gtk_editable_get_text(state.range));
-        const pages = page_ranges.parse(state.allocator, text, state.page_count) catch null;
-        ok = pages != null and text.len <= last.range.len;
-        if (pages) |p| state.allocator.free(p);
-        if (ok or text.len == 0) c.gtk_widget_remove_css_class(range_w, "error") else c.gtk_widget_add_css_class(range_w, "error");
-    }
-    c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(ok));
+    c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(state.pages.update(state.allocator)));
 }
 
 fn onNotify(_: *c.GObject, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
     update(ui.cast(*State, data.?));
 }
 
-fn onChanged(_: *c.GtkEditable, data: ?*anyopaque) callconv(.c) void {
-    update(ui.cast(*State, data.?));
-}
-
 fn onExport(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
-    const text = std.mem.span(c.gtk_editable_get_text(state.range));
     last = .{
         .format = state.format(),
         .dpi = @intFromFloat(c.adw_spin_row_get_value(state.dpi)),
-        .which = if (state.page_count > 1) state.whichPages() else .all,
-        .range_len = @min(text.len, last.range.len),
+        .pages = state.pages.choice(),
     };
-    @memcpy(last.range[0..last.range_len], text[0..last.range_len]);
     const chosen = state.chosen;
     state.dialog.close();
     chosen.run(last);

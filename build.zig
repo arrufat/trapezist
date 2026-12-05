@@ -146,6 +146,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "dark-tests", .path = "src/dark.zig" },
         .{ .name = "signatures-tests", .path = "src/signatures.zig" },
         .{ .name = "page-ranges-tests", .path = "src/page_ranges.zig" },
+        .{ .name = "page-picker-tests", .path = "src/PagePicker.zig" },
     };
     for (unit_tests) |t| {
         const test_exe = b.addTest(.{

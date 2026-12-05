@@ -13,7 +13,6 @@ pub const Export = @import("Tools/Export.zig");
 const Window = @import("../Window.zig");
 const dialogs = @import("../dialogs.zig");
 const tools = @import("../tools.zig");
-const page_ranges = @import("../page_ranges.zig");
 const ui = @import("../ui.zig");
 const cast = ui.cast;
 
@@ -246,18 +245,7 @@ fn stem(self: *Tools) []const u8 {
 fn exportPages(self: *Tools, doc: *Document) ?[]usize {
     const w = self.window();
     const count = doc.pageCount();
-    const pages = switch (self.convert.which) {
-        .all, .current => blk: {
-            const one = self.convert.which == .current;
-            if (one and self.export_page >= count) break :blk null;
-            const pages = w.allocator.alloc(usize, if (one) 1 else count) catch return null;
-            if (one) pages[0] = self.export_page else for (pages, 0..) |*p, i| {
-                p.* = i;
-            }
-            break :blk pages;
-        },
-        .range => page_ranges.parse(w.allocator, self.convert.rangeText(), count) catch null,
-    };
+    const pages = self.convert.pages.pages(w.allocator, self.export_page, count);
     if (pages == null) w.showToast("Those pages are no longer there");
     return pages;
 }
