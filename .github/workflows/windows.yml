@@ -132,6 +132,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
@@ -139,24 +143,12 @@ jobs:
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          cd artifacts
           # The zip holds the folder, so it unpacks into one
-          zip -qr trapezist-windows-x86_64.zip trapezist-windows-x86_64
+          (cd artifacts && zip -qr trapezist-windows-x86_64.zip trapezist-windows-x86_64)
           # The installer, uploaded unzipped, sits where download-artifact put it
-          setup=$(find . -type f -name trapezist-setup-x86_64.exe -print -quit)
+          setup=$(find artifacts -type f -name trapezist-setup-x86_64.exe -print -quit)
           [[ -n "$setup" ]] || { echo "no installer among the artifacts"; exit 1; }
-          files=("$setup" trapezist-windows-x86_64.zip)
-          ls -l "${files[@]}"
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" "${files[@]}" --clobber
-          else
-            # A version with a pre-release part, such as 0.2.0-rc.1, makes a pre-release
-            prerelease=()
-            [[ "$TAG" == *-* ]] && prerelease=(--prerelease)
-            gh release create "$TAG" "${files[@]}" --verify-tag --generate-notes \
-              --title "Trapezist $TAG" "${prerelease[@]}"
-          fi
+          .github/scripts/release.sh "$setup" artifacts/trapezist-windows-x86_64.zip

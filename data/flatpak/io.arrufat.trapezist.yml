@@ -1,0 +1,89 @@
+# Flatpak manifest for the bundle CI attaches to releases (.github/workflows/flatpak.yml).
+# Locally: flatpak-builder --user --install --force-clean build data/flatpak/io.arrufat.trapezist.yml
+id: io.arrufat.trapezist
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: tpz
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+# No filesystem access: files are opened and saved through the file chooser portal, and
+# dropped files come through the document portal
+
+modules:
+  # MuPDF as a shared library, with the runtime's FreeType, HarfBuzz, zlib, libjpeg and
+  # Brotli, the copies GTK uses, so no library is in the process twice; the rest of its
+  # third-party libraries, and its fonts, come with it
+  - name: mupdf
+    buildsystem: simple
+    build-commands:
+      - >-
+        make -j"$FLATPAK_BUILDER_N_JOBS" build=release shared=yes prefix=/app
+        USE_SYSTEM_FREETYPE=yes USE_SYSTEM_HARFBUZZ=yes USE_SYSTEM_ZLIB=yes
+        USE_SYSTEM_LIBJPEG=yes USE_SYSTEM_BROTLI=yes
+        install-libs
+      # MuPDF installs no pkg-config file, which build.zig looks MuPDF up with
+      - |
+        install -d /app/lib/pkgconfig
+        cat > /app/lib/pkgconfig/mupdf.pc <<'EOF'
+        prefix=/app
+        libdir=${prefix}/lib
+        includedir=${prefix}/include
+
+        Name: mupdf
+        Description: MuPDF
+        Version: 1.28.7
+        Libs: -L${libdir} -lmupdf
+        Cflags: -I${includedir}
+        EOF
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+    sources:
+      - type: archive
+        url: https://mupdf.com/downloads/archive/mupdf-1.28.7-source.tar.gz
+        sha256: 4052527c5064dc15033f8c2d842665afd409be520c9f52945ef703e5dec9d3ea
+
+  - name: trapezist
+    buildsystem: simple
+    build-options:
+      env:
+        ZIG_GLOBAL_CACHE_DIR: /run/build/trapezist/.zig-global-cache
+    build-commands:
+      # --system: the Zig packages below, as no package is fetched in a Flatpak build
+      - ./zig/zig build --system "$PWD/zig-deps" -Dcpu=baseline -Doptimize=fast --prefix /app
+      - install -Dm644 LICENSE /app/share/licenses/io.arrufat.trapezist/LICENSE
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .zig-cache
+          - zig-out
+          - zig-pkg
+          - .flatpak-builder
+          - flatpak_app
+          - build
+          - repo
+      # Zig itself, used only to build: it is not installed
+      - type: archive
+        only-arches: [x86_64]
+        url: https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+        sha256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+        dest: zig
+      - type: archive
+        only-arches: [aarch64]
+        url: https://ziglang.org/download/0.17.1/zig-aarch64-linux-0.17.1.tar.xz
+        sha256: a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
+        dest: zig
+      # The Zig packages build.zig.zon names, each in the folder named for its hash
+      - type: git
+        url: https://codeberg.org/ziglang/translate-c
+        commit: 875969d3493e245e01bf5d7860f792d8f3eb9ef5
+        dest: zig-deps/translate_c-0.0.0-Q_BUWoFOBwAhz77Zd15HCVuhTKzdUKc94kezmCeJ7IC_
+      - type: git
+        url: https://codeberg.org/ziglang/arocc
+        commit: d0c8c4d9c55daa7ef6e40cf0f630a5b5e900989b
+        dest: zig-deps/aro-0.0.0-JSD1QtuBNwCASyBtNF3pqTl_W3oAJQGEVyFAtrBSE_Pa

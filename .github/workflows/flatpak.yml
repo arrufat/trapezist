@@ -1,0 +1,62 @@
+name: Flatpak
+
+on:
+  push:
+    branches: [master]
+    tags: ["*"]
+  workflow_dispatch:
+
+# A new push to a branch cancels its run still in progress; each tag runs to the end
+concurrency:
+  group: flatpak-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      # The GNOME SDK the manifest builds with, already installed
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Tags, for the version string
+          fetch-depth: 0
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: data/flatpak/io.arrufat.trapezist.yml
+          bundle: trapezist-x86_64.flatpak
+          artifact-name: trapezist-x86_64.flatpak
+          cache-key: flatpak-builder-${{ github.sha }}
+
+  # On a tag, the bundle goes to the GitHub Release, next to the Windows files
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: trapezist-x86_64.flatpak
+          path: artifacts
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          bundle=$(find artifacts -type f -name trapezist-x86_64.flatpak -print -quit)
+          [[ -n "$bundle" ]] || { echo "no bundle among the artifacts"; exit 1; }
+          .github/scripts/release.sh "$bundle"
