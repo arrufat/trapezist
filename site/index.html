@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trapezist</title>
+  <meta name="description" content="Read and edit PDFs, ebooks and comics">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <img src="icon.svg" width="128" height="128" alt="">
+    <h1>Trapezist</h1>
+    <p class="summary">Read and edit PDFs, ebooks and comics</p>
+    <p class="buttons">
+      <a class="button suggested" href="#install">Download</a>
+      <a class="button" href="https://github.com/arrufat/trapezist">Source Code</a>
+    </p>
+  </header>
+
+  <main>
+    <picture>
+      <source srcset="hero-dark.webp" media="(prefers-color-scheme: dark)">
+      <img class="screenshot" src="hero-light.webp" width="1280" height="713"
+           alt="Trapezist showing two pages of a paper side by side, with its outline in the sidebar">
+    </picture>
+
+    <p>
+      Trapezist is a fast viewer for PDF, EPUB, MOBI, FB2, XPS and CBZ files, built on
+      <a href="https://mupdf.com">MuPDF</a>, GTK 4 and libadwaita. Besides reading and
+      annotating, it edits PDFs in ways usually found only in paid apps.
+    </p>
+
+    <h2>Edit PDFs</h2>
+    <ul class="card">
+      <li><strong>Redaction</strong> deletes the text, images and drawings under a mark, not just covers them</li>
+      <li><strong>Pages</strong> can be reordered, rotated, deleted, extracted and inserted from other documents</li>
+      <li><strong>Cropping</strong> to the content or in from the edges, and removal of earlier crops</li>
+      <li><strong>Compression, repair</strong> and <strong>password protection</strong> with AES-256</li>
+      <li><strong>Flattening</strong> of annotations and form fields into the page</li>
+      <li><strong>Bookmarks</strong> and document properties</li>
+      <li><strong>Export</strong> to Word, OpenDocument, HTML, text or images</li>
+      <li><strong>Undo and redo</strong> for every change</li>
+    </ul>
+
+    <h2>Read and Review</h2>
+    <img class="screenshot" src="annotations.webp" width="1280" height="713" loading="lazy"
+         alt="A paper with highlights, a framed figure and a note, listed in the sidebar">
+    <ul class="card">
+      <li>Highlights, notes, shapes, freehand drawing, pictures and stamps, with replies</li>
+      <li>Forms filled in from the keyboard, and saved signatures placed with a click</li>
+      <li>A dark mode that keeps colours recognizable</li>
+      <li>Ebooks with a choice of typeface and text size</li>
+      <li>Dual pages and right-to-left reading</li>
+    </ul>
+
+    <h2 id="install">Install</h2>
+    <div class="card install">
+      <section>
+        <h3>Linux</h3>
+        <p>
+          The <a href="https://github.com/arrufat/trapezist/releases/latest/download/trapezist-x86_64.flatpak">Flatpak bundle</a>
+          needs the GNOME runtime from Flathub:
+        </p>
+        <pre>flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user trapezist-x86_64.flatpak</pre>
+        <p>
+          Or the <a href="https://github.com/arrufat/trapezist/releases/latest/download/Trapezist-x86_64.AppImage">AppImage</a>,
+          a single file that runs without installing, on Ubuntu 26.04, Fedora 43 or newer.
+        </p>
+      </section>
+      <section>
+        <h3>Windows</h3>
+        <p>
+          The <a href="https://github.com/arrufat/trapezist/releases/latest/download/trapezist-setup-x86_64.exe">installer</a>
+          needs no admin rights. There is also a
+          <a href="https://github.com/arrufat/trapezist/releases/latest/download/trapezist-windows-x86_64.zip">portable zip</a>.
+          The releases aren't signed yet: when SmartScreen warns, choose
+          <em>More info &gt; Run anyway</em>.
+        </p>
+      </section>
+    </div>
+  </main>
+
+  <footer>
+    <p class="credits">
+      Papers shown: Vaswani et al., <a href="https://arxiv.org/abs/1706.03762">Attention Is All You Need</a>;
+      Redmon et al., <a href="https://arxiv.org/abs/1506.02640">You Only Look Once</a>
+    </p>
+    <p>
+      <a href="https://github.com/arrufat/trapezist/releases">Releases</a> ·
+      <a href="https://github.com/arrufat/trapezist/issues">Report an Issue</a> ·
+      <a href="https://github.com/arrufat/trapezist/blob/master/LICENSE">AGPL-3.0</a>
+    </p>
+  </footer>
+</body>
+</html>
