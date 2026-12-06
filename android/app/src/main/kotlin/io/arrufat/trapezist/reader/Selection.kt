@@ -97,6 +97,7 @@ internal fun BoxScope.SelectionOverlay(
     dragging: Boolean,
     onDrag: (end: Boolean, to: Offset) -> Unit,
     onDragging: (Boolean) -> Unit,
+    onHighlight: (() -> Unit)?,
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onSelectPage: () -> Unit,
@@ -113,27 +114,14 @@ internal fun BoxScope.SelectionOverlay(
     Handle(start, end = false, line = startLine, placement, onDrag, onDragging)
     Handle(end, end = true, line = endLine, placement, onDrag, onDragging)
     if (!dragging) {
-        val density = LocalDensity.current
-        val above = placement.y(r[1]) - with(density) { 8.dp.toPx() }
-        val below = placement.y(r[last + 3]) + with(density) { (HandleSize + 8.dp).toPx() }
-        val middle = (placement.x(r.indices.step(4).minOf { r[it] }) + placement.x(r.indices.step(4).maxOf { r[it + 2] })) / 2
-        val minTop = with(density) { clearTop.toPx() }
-        val margin = with(density) { 8.dp.toPx() }
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
             shadowElevation = 6.dp,
-            modifier = Modifier.layout { measurable, constraints ->
-                val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
-                layout(placeable.width, placeable.height) {
-                    // Above the selection if there's room under the title, else below it
-                    val top = if (above - placeable.height >= minTop) above - placeable.height else below
-                    val left = (middle - placeable.width / 2f).coerceIn(margin, maxOf(margin, constraints.maxWidth - placeable.width - margin))
-                    placeable.place(left.roundToInt(), top.roundToInt())
-                }
-            },
+            modifier = Modifier.floatBeside(placement, r, clearTop, below = HandleSize),
         ) {
             Row(Modifier.padding(horizontal = 4.dp)) {
+                if (onHighlight != null) Action(R.string.highlight, onHighlight)
                 Action(R.string.copy, onCopy)
                 Action(R.string.share, onShare)
                 Action(R.string.select_page, onSelectPage)
@@ -143,9 +131,32 @@ internal fun BoxScope.SelectionOverlay(
     }
 }
 
+/**
+ * Places what it modifies by lines on a page, [rects] as `x0, y0, x1, y1` in its points:
+ * above them if there's room under [clearTop], else [below] under them; centered across,
+ * within the screen's margins
+ */
+@Composable
+internal fun Modifier.floatBeside(placement: Placement, rects: FloatArray, clearTop: Dp, below: Dp = 0.dp): Modifier {
+    val density = LocalDensity.current
+    val gap = with(density) { 8.dp.toPx() }
+    val above = placement.y(rects.indices.step(4).minOf { rects[it + 1] }) - gap
+    val under = placement.y(rects.indices.step(4).maxOf { rects[it + 3] }) + gap + with(density) { below.toPx() }
+    val middle = (placement.x(rects.indices.step(4).minOf { rects[it] }) + placement.x(rects.indices.step(4).maxOf { rects[it + 2] })) / 2
+    val minTop = with(density) { clearTop.toPx() }
+    return layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+        layout(placeable.width, placeable.height) {
+            val top = if (above - placeable.height >= minTop) above - placeable.height else under
+            val left = (middle - placeable.width / 2f).coerceIn(gap, maxOf(gap, constraints.maxWidth - placeable.width - gap))
+            placeable.place(left.roundToInt(), top.roundToInt())
+        }
+    }
+}
+
 @Composable
 private fun Action(label: Int, onClick: () -> Unit) {
-    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 12.dp)) {
+    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 10.dp)) {
         Text(stringResource(label), style = MaterialTheme.typography.labelLarge)
     }
 }

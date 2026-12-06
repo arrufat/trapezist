@@ -83,4 +83,15 @@
     <string name="overwrite">Overwrite</string>
     <string name="save_failed">Couldn’t save</string>
     <string name="save_failed_body">The file couldn’t be written.</string>
+    <string name="annotate">Annotate</string>
+    <string name="done">Done</string>
+    <string name="hand">Scroll</string>
+    <string name="undo">Undo</string>
+    <string name="redo">Redo</string>
+    <string name="highlight">Highlight</string>
+    <string name="strike_out">Strike out</string>
+    <string name="underline">Underline</string>
+    <string name="squiggly">Squiggly underline</string>
+    <string name="delete">Delete</string>
+    <string name="cant_edit">Couldn’t change the document</string>
 </resources>

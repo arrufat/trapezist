@@ -1,5 +1,6 @@
 package io.arrufat.trapezist.reader
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -61,6 +62,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -98,10 +100,13 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Opened
 import io.arrufat.trapezist.R
+import io.arrufat.trapezist.core.Changed
+import io.arrufat.trapezist.core.Markup
 import io.arrufat.trapezist.core.OutlineItem
 import io.arrufat.trapezist.core.SearchMatch
 import io.arrufat.trapezist.core.Selection
 import io.arrufat.trapezist.data.Position
+import java.io.IOException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
@@ -114,6 +119,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** The widest a page is drawn, Material's limit for comfortable reading */
 internal val MaxPageWidth = 840.dp
@@ -181,6 +188,55 @@ fun Reader(
     val drags = remember { Channel<Pair<Boolean, Offset>>(Channel.CONFLATED) }
     var dragging by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
+    // Annotating: the tool fingers use, what the marker makes, and markup chosen to change
+    var annotating by rememberSaveable { mutableStateOf(false) }
+    var tool by rememberSaveable { mutableStateOf(Tool.Marker) }
+    var markKind by rememberSaveable { mutableStateOf(Markup.Highlight) }
+    var markColor by rememberSaveable { mutableIntStateOf(MarkupColors[0]) }
+    var picked by remember { mutableStateOf<Picked?>(null) }
+    // One edit at a time, so each sees the ids the last one left
+    val editing = remember { Mutex() }
+    val cantEdit = stringResource(R.string.cant_edit)
+    val edit: (suspend () -> Unit) -> Unit = { block ->
+        scope.launch {
+            try {
+                editing.withLock { block() }
+            } catch (e: IOException) {
+                Toast.makeText(context, e.message ?: cantEdit, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    // Marks [selected] as the marker would; [pick] to show what it can become after
+    val mark: (Selection, Boolean) -> Unit = { selected, pick ->
+        val kind = markKind
+        val color = markColor
+        edit {
+            val id = document.addMarkup(selected.page, kind, selected.rects, color)
+            opened.edits.apply(document, Changed(selected.page), opened.thumbnails)
+            if (pick) picked = Picked(selected.page, id, kind, color, selected.rects)
+        }
+    }
+    val repick: (Markup, Int) -> Unit = { kind, color ->
+        markKind = kind
+        markColor = color
+        edit {
+            val was = picked ?: return@edit
+            val id = document.remark(was.page, was.id, kind, color)
+            opened.edits.apply(document, Changed(was.page), opened.thumbnails)
+            picked = Picked(was.page, id, kind, color, was.rects)
+        }
+    }
+    val undoOrRedo: (Boolean) -> Unit = { redo ->
+        picked = null
+        selection = null
+        edit { opened.edits.apply(document, if (redo) document.redo() else document.undo(), opened.thumbnails) }
+    }
+    // Where the marker was drawn from and to, the latest only
+    val marking = remember { Channel<Pair<Offset, Offset>>(Channel.CONFLATED) }
+    var marked by remember { mutableStateOf<Pair<Offset, Offset>?>(null) }
+    LaunchedEffect(document, rows) {
+        marking.receiveAsFlow().collectLatest { (from, to) -> selection = markedText(document, rows, list, zoom, from, to) }
+    }
     LaunchedEffect(document) {
         drags.receiveAsFlow().collectLatest { (end, to) ->
             val was = selection ?: return@collectLatest
@@ -259,8 +315,10 @@ fun Reader(
             }
         }
         BackHandler(enabled = history.isNotEmpty()) { back() }
-        // Before going back, a search closes, and before it a selection
+        // Before going back, annotating ends, a search closes, and before them a selection
+        BackHandler(enabled = annotating) { annotating = false }
         BackHandler(enabled = search.active) { search.close() }
+        BackHandler(enabled = picked != null) { picked = null }
         BackHandler(enabled = selection != null) { selection = null }
         Row(Modifier.fillMaxSize()) {
             AnimatedVisibility(
@@ -276,21 +334,47 @@ fun Reader(
                     .fillMaxHeight()
                     .nestedScroll(hideOnScroll)
                     .pinchToZoom(onPinch = { factor, from, to -> zoom.zoomBy(factor, from, to, list) }, onEnd = zoom::settle)
+                    .drawing(
+                        rows,
+                        enabled = annotating && tool == Tool.Marker,
+                        onDrag = { from, to ->
+                            marked = from to to
+                            marking.trySend(from to to)
+                        },
+                        onEnd = {
+                            val (from, to) = marked ?: return@drawing
+                            marked = null
+                            scope.launch {
+                                val selected = markedText(document, rows, list, zoom, from, to)
+                                selection = null
+                                if (selected != null) mark(selected, false)
+                            }
+                        },
+                        onCancel = {
+                            marked = null
+                            selection = null
+                        },
+                    )
                     .scrollable(rememberScrollableState(zoom::panBy), Orientation.Horizontal, enabled = canPan)
                     .pointerInput(rows) {
                         detectTapGestures(
                             // A link first, else the chrome comes and goes
                             onTap = { at ->
                                 focusManager.clearFocus()
-                                if (selection != null) {
+                                if (selection != null || picked != null) {
                                     selection = null
+                                    picked = null
                                     return@detectTapGestures
                                 }
                                 scope.launch {
                                     val link = linkAt(document, rows, list, zoom, at)
                                     val uri = link?.uri
                                     when {
-                                        link == null -> chrome = !chrome
+                                        link == null -> {
+                                            // Markup to change, else the chrome comes and goes
+                                            val markup = markupAt(document, rows, list, zoom, at)
+                                            if (markup != null) picked = markup else chrome = !chrome
+                                        }
                                         uri == null -> jump(link.page, link.y)
                                         isSafe(uri) -> openUri(context, uri)
                                         else -> confirming = uri
@@ -397,12 +481,38 @@ fun Reader(
                         dragging = dragging,
                         onDrag = { end, to -> drags.trySend(end to to) },
                         onDragging = { dragging = it },
+                        onHighlight = if (document.isPdf) {
+                            {
+                                mark(selected, true)
+                                selection = null
+                            }
+                        } else {
+                            null
+                        },
                         onCopy = withText { copyText(context, document.name, it) },
                         onShare = withText { shareText(context, it) },
                         onSelectPage = { scope.launch { selection = document.selectPage(selected.page).takeUnless { it.isEmpty } ?: selected } },
                         onSearch = withText {
                             search.query = it.replace(Regex("\\s+"), " ").trim().take(MaxSearchFromSelection)
                             search.active = true
+                        },
+                    )
+                }
+
+                picked?.let { chosen ->
+                    val placement = placementOf(rows, list, zoom, chosen.page) ?: return@let
+                    MarkupPicker(
+                        chosen,
+                        placement,
+                        clearTop = clearTop,
+                        onKind = { repick(it, chosen.color) },
+                        onColor = { repick(chosen.kind, it) },
+                        onDelete = {
+                            picked = null
+                            edit {
+                                document.deleteAnnot(chosen.page, chosen.id)
+                                opened.edits.apply(document, Changed(chosen.page), opened.thumbnails)
+                            }
                         },
                     )
                 }
@@ -420,7 +530,7 @@ fun Reader(
                 val toolbarModifier = Modifier.padding(bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset)
                 // Kept in view while searching
                 Chrome(
-                    chrome || search.active,
+                    chrome || search.active || annotating,
                     title = {
                         if (search.active) {
                             SearchBar(search, document.pageCount, onSubmit = { focusManager.clearFocus() }, titleModifier)
@@ -438,6 +548,23 @@ fun Reader(
                             onResultsChange = {
                                 if (it) tab = PanelTab.Results
                                 panel = it
+                            },
+                            modifier = toolbarModifier,
+                        )
+                    } else if (annotating) {
+                        AnnotateToolbar(
+                            tool = tool,
+                            onTool = { tool = it },
+                            kind = markKind,
+                            color = markColor,
+                            onKind = { markKind = it },
+                            onColor = { markColor = it },
+                            edits = opened.edits,
+                            onUndo = { undoOrRedo(false) },
+                            onRedo = { undoOrRedo(true) },
+                            onDone = {
+                                annotating = false
+                                picked = null
                             },
                             modifier = toolbarModifier,
                         )
@@ -459,6 +586,7 @@ fun Reader(
                             dark = dark,
                             onDarkChange = { darkChoice = it },
                             onOpen = onOpen,
+                            onAnnotate = if (document.isPdf) ({ annotating = true }) else null,
                             modifier = toolbarModifier,
                         )
                     }
@@ -666,15 +794,23 @@ private fun Toolbar(
     dark: Boolean,
     onDarkChange: (Boolean) -> Unit,
     onOpen: () -> Unit,
+    onAnnotate: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     HorizontalFloatingToolbar(
         expanded = true,
         modifier = modifier,
         colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+        // Annotating PDFs; opening another document then moves to the menu
         floatingActionButton = {
-            VibrantFloatingActionButton(onClick = onOpen) {
-                Icon(painterResource(R.drawable.ic_folder_open), contentDescription = stringResource(R.string.open))
+            if (onAnnotate != null) {
+                VibrantFloatingActionButton(onClick = onAnnotate) {
+                    Icon(painterResource(R.drawable.ic_draw), contentDescription = stringResource(R.string.annotate))
+                }
+            } else {
+                VibrantFloatingActionButton(onClick = onOpen) {
+                    Icon(painterResource(R.drawable.ic_folder_open), contentDescription = stringResource(R.string.open))
+                }
             }
         },
     ) {
@@ -725,6 +861,16 @@ private fun Toolbar(
                 Icon(painterResource(R.drawable.ic_more_vert), contentDescription = stringResource(R.string.more_options))
             }
             DropdownMenu(expanded = menu, onDismissRequest = { onMenuChange(false) }) {
+                if (onAnnotate != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.open)) },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_folder_open), contentDescription = null) },
+                        onClick = {
+                            onMenuChange(false)
+                            onOpen()
+                        },
+                    )
+                }
                 if (onTextSize != null) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.text_size)) },
