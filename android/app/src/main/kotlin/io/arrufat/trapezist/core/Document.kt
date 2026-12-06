@@ -159,6 +159,19 @@ class Document private constructor(
     /** A text field's value */
     suspend fun fill(page: Int, id: Int, text: String) = onThread { Native.setTextWidgetValue(handle, page, id, text) }
 
+    /** The signature picture at [path], fitted in the box at ([x], [y]) [width] by [height] points */
+    suspend fun addSignature(page: Int, path: String, x: Float, y: Float, width: Float, height: Float): Int = onThread {
+        Native.addSignature(handle, page, path, x, y, width, height)
+    }
+
+    /** Moves and scales an annotation, so the box at [from] goes to [to], as x0, y0, x1, y1 in points */
+    suspend fun reframe(page: Int, id: Int, from: FloatArray, to: FloatArray) = onThread {
+        val sx = (to[2] - to[0]) / (from[2] - from[0])
+        val sy = (to[3] - to[1]) / (from[3] - from[1])
+        val matrix = floatArrayOf(sx, 0f, 0f, sy, to[0] - from[0] * sx, to[1] - from[1] * sy)
+        Native.transformAnnot(handle, page, id, matrix, (sx + sy) / 2)
+    }
+
     /** A new [color], null to keep it, and stroke [width], 0 to keep it */
     suspend fun restyle(page: Int, id: Int, color: Int?, width: Float = 0f) = onThread {
         Native.setAnnotStyle(handle, page, id, color?.let(::rgb), width)

@@ -107,6 +107,8 @@ import io.arrufat.trapezist.core.OutlineItem
 import io.arrufat.trapezist.core.SearchMatch
 import io.arrufat.trapezist.core.Selection
 import io.arrufat.trapezist.data.Position
+import io.arrufat.trapezist.data.Signatures
+import java.io.File
 import java.io.IOException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.FlowPreview
@@ -207,6 +209,11 @@ fun Reader(
     var noting by remember { mutableStateOf<Noting?>(null) }
     // A text field being filled in
     var filling by remember { mutableStateOf<Listed?>(null) }
+    // A signature being put on a page or moved, and the kept ones being chosen from or one drawn
+    var placing by remember { mutableStateOf<Placing?>(null) }
+    var signing by rememberSaveable { mutableStateOf(false) }
+    var padding by rememberSaveable { mutableStateOf(false) }
+    val signatures = remember { Signatures(context) }
     // Once a stylus has drawn, fingers only scroll and zoom: a palm resting on the screen draws nothing
     var stylusSeen by rememberSaveable { mutableStateOf(false) }
     // One edit at a time, so each sees the ids the last one left
@@ -280,8 +287,25 @@ fun Reader(
             }
         }
     }
+    // The signature put where it was moved to, if [keep], else left as it was
+    val endPlacing: (Boolean) -> Unit = { keep ->
+        val done = placing
+        placing = null
+        if (keep && done != null && (done.id == 0 || done.moved)) {
+            edit {
+                val (x0, y0, x1, y1) = done.box
+                if (done.id == 0) {
+                    document.addSignature(done.page, done.file!!.path, x0, y0, x1 - x0, y1 - y0)
+                } else {
+                    document.reframe(done.page, done.id, done.from, done.box)
+                }
+                opened.edits.apply(document, Changed(done.page), opened.thumbnails)
+            }
+        }
+    }
     val undoOrRedo: (Boolean) -> Unit = { redo ->
         picked = null
+        placing = null
         selection = null
         val drawn = sketch
         if (!redo && drawn != null && !drawn.isEmpty) {
@@ -294,8 +318,25 @@ fun Reader(
     }
     val stopAnnotating = {
         addSketch()
+        endPlacing(true)
         annotating = false
         picked = null
+    }
+    // A kept signature put in the middle of the page in view, a third of its width at most
+    val placeSignature: (File) -> Unit = { file ->
+        scope.launch {
+            val aspect = aspectOf(file).takeIf { it > 0 } ?: return@launch
+            val viewport = list.layoutInfo.viewportSize
+            val center = pagePointAt(rows, list, zoom, Offset(viewport.width / 2f, viewport.height / 2f))
+            val on = center?.page ?: page
+            val size = document.pageSizes[on]
+            val width = minOf(size.width / 3, size.height / 6 * aspect)
+            val height = width / aspect
+            val x = ((center?.x ?: (size.width / 2)) - width / 2).coerceIn(0f, size.width - width)
+            val y = ((center?.y ?: (size.height / 2)) - height / 2).coerceIn(0f, size.height - height)
+            endPlacing(true)
+            placing = Placing(on, 0, file, floatArrayOf(x, y, x + width, y + height), aspect, size)
+        }
     }
     // Where the marker was drawn from and to, the latest only
     val marking = remember { Channel<Pair<Offset, Offset>>(Channel.CONFLATED) }
@@ -391,6 +432,7 @@ fun Reader(
         BackHandler(enabled = annotating) { stopAnnotating() }
         BackHandler(enabled = search.active) { search.close() }
         BackHandler(enabled = picked != null) { picked = null }
+        BackHandler(enabled = placing != null) { endPlacing(false) }
         BackHandler(enabled = selection != null) { selection = null }
         Row(Modifier.fillMaxSize()) {
             AnimatedVisibility(
@@ -408,7 +450,7 @@ fun Reader(
                     .pinchToZoom(onPinch = { factor, from, to -> zoom.zoomBy(factor, from, to, list) }, onEnd = zoom::settle)
                     .drawing(
                         document to rows,
-                        enabled = annotating,
+                        enabled = annotating && placing == null,
                         draws = { type ->
                             if (type == PointerType.Stylus) stylusSeen = true
                             (tool == Tool.Marker || tool == Tool.Pen) && (type == PointerType.Stylus || !stylusSeen)
@@ -471,10 +513,11 @@ fun Reader(
                             // A link first, else the chrome comes and goes
                             onTap = { at ->
                                 focusManager.clearFocus()
-                                if (selection != null || picked != null || filling != null) {
-                                    // A field being filled in is done, losing focus
+                                if (selection != null || picked != null || filling != null || placing != null) {
+                                    // A field being filled in is done, losing focus, and a signature put where it was moved
                                     selection = null
                                     picked = null
+                                    endPlacing(true)
                                     return@detectTapGestures
                                 }
                                 scope.launch {
@@ -511,6 +554,10 @@ fun Reader(
                                             when {
                                                 hit == null -> chrome = !chrome
                                                 hit.annot.type == Annot.NOTE -> noting = hit.annot.noting(hit.page, editable = true)
+                                                hit.annot.type == Annot.STAMP -> hit.annot.let {
+                                                    val box = floatArrayOf(it.x0, it.y0, it.x1, it.y1)
+                                                    placing = Placing(hit.page, it.id, null, box, (it.x1 - it.x0) / (it.y1 - it.y0), document.pageSizes[hit.page])
+                                                }
                                                 else -> picked = hit.annot.picked(hit.page)
                                             }
                                         }
@@ -662,6 +709,29 @@ fun Reader(
                     )
                 }
 
+                placing?.let { put ->
+                    val placement = placementOf(rows, list, zoom, put.page) ?: return@let
+                    SignaturePlacer(
+                        put,
+                        placement,
+                        dark,
+                        clearTop = clearTop,
+                        onDone = { endPlacing(true) },
+                        onCancel = { endPlacing(false) },
+                        onDelete = if (put.id != 0) {
+                            {
+                                placing = null
+                                edit {
+                                    document.deleteAnnot(put.page, put.id)
+                                    opened.edits.apply(document, Changed(put.page), opened.thumbnails)
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                    )
+                }
+
                 filling?.let { field ->
                     val placement = placementOf(rows, list, zoom, field.page) ?: return@let
                     FieldEditor(field, placement, dark) { text ->
@@ -742,6 +812,7 @@ fun Reader(
                             tool = tool,
                             onTool = {
                                 addSketch()
+                                endPlacing(true)
                                 tool = it
                             },
                             styles = styles,
@@ -749,6 +820,11 @@ fun Reader(
                             canRedo = opened.edits.canRedo && sketch == null,
                             onUndo = { undoOrRedo(false) },
                             onRedo = { undoOrRedo(true) },
+                            onSign = {
+                                addSketch()
+                                endPlacing(true)
+                                signing = true
+                            },
                             onDone = stopAnnotating,
                             modifier = toolbarModifier,
                         )
@@ -776,6 +852,33 @@ fun Reader(
                     }
                 }
             }
+        }
+        if (signing) {
+            SignatureSheet(
+                signatures,
+                onPick = {
+                    signing = false
+                    placeSignature(it)
+                },
+                onDraw = {
+                    signing = false
+                    padding = true
+                },
+                onDismiss = { signing = false },
+            )
+        }
+        if (padding) {
+            val cantSave = stringResource(R.string.cant_save_signature)
+            SignaturePad(
+                onSave = { picture ->
+                    padding = false
+                    scope.launch {
+                        val file = signatures.save(picture)
+                        if (file != null) placeSignature(file) else Toast.makeText(context, cantSave, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onDismiss = { padding = false },
+            )
         }
         if (!wide && panel) {
             PanelSheet(panelContent, shownTab, onTab = { tab = it }, onJump = jump, onResult = onResult, onAnnot = onAnnot, onClose = { panel = false })

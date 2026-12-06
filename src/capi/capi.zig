@@ -659,6 +659,32 @@ export fn tpz_set_annot_contents(doc: *Document, page: i32, id: i32, text: [*:0]
     return .ok;
 }
 
+/// A picture of a signature, from the image file at `path`, fitted in the box at (x, y)
+/// `max_w` by `max_h`: as wide or as high as it is
+export fn tpz_add_signature(doc: *Document, page: i32, path: [*:0]const u8, x: f32, y: f32, max_w: f32, max_h: f32, id: *i32) Status {
+    id.* = 0;
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    if (!(max_w > 0 and max_h > 0)) return .invalid_argument;
+    id.* = doc.addSignature(i, std.mem.span(path), x, y, max_w, max_h) catch return .edit_failed;
+    return .ok;
+}
+
+/// Moves, scales or turns an annotation by the matrix `m` (a, b, c, d, e, f), in page
+/// points; a drawing's lines get `border_scale` times as wide
+export fn tpz_transform_annot(doc: *Document, page: i32, id: i32, m: *const [6]f32, border_scale: f32) Status {
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    if (!(border_scale > 0)) return .invalid_argument;
+    const matrix: mupdf.Matrix = .{ .a = m[0], .b = m[1], .c = m[2], .d = m[3], .e = m[4], .f = m[5] };
+    doc.transformAnnot(i, id, matrix, border_scale, false) catch return .edit_failed;
+    return .ok;
+}
+
 /// Checks or unchecks a checkbox, or chooses a radio button: one in its group, maybe on
 /// other pages
 export fn tpz_toggle_widget(doc: *Document, page: i32, id: i32) Status {
@@ -1171,6 +1197,48 @@ test "C API fills a form's text field and checks its checkbox" {
         const value = std.mem.span(a.contents.?);
         try std.testing.expectEqualStrings(if (a.id == text) "Ada ✓" else "Yes", value);
     }
+}
+
+test "C API adds a signature, then moves and scales it" {
+    const tests = @import("core").testing;
+    const pdf_path = tests.tmpPath("trapezist_capi_signature.pdf");
+    const img_path = tests.tmpPath("trapezist_capi_signature.ppm");
+    try tests.writeBlankPdf(io(), pdf_path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io(), pdf_path) catch {};
+    // 200 x 100 pixels of black
+    var ppm: std.ArrayList(u8) = .empty;
+    defer ppm.deinit(std.testing.allocator);
+    try ppm.appendSlice(std.testing.allocator, "P6\n200 100\n255\n");
+    try ppm.appendNTimes(std.testing.allocator, 0, 200 * 100 * 3);
+    try std.Io.Dir.cwd().writeFile(io(), .{ .sub_path = img_path, .data = ppm.items });
+    defer std.Io.Dir.deleteFileAbsolute(io(), img_path) catch {};
+
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(pdf_path.ptr, null, &doc, null, 0));
+    const d = doc.?;
+    defer tpz_close(d);
+    var id: i32 = -1;
+    try std.testing.expectEqual(Status.invalid_argument, tpz_add_signature(d, 0, img_path.ptr, 100, 100, 0, 100, &id));
+    try std.testing.expectEqual(@as(i32, 0), id);
+    try std.testing.expectEqual(Status.out_of_range, tpz_add_signature(d, 1, img_path.ptr, 100, 100, 200, 200, &id));
+    try std.testing.expectEqual(Status.edit_failed, tpz_add_signature(d, 0, "/nonexistent/tpz.png", 100, 100, 200, 200, &id));
+    try std.testing.expectEqual(Status.ok, tpz_add_signature(d, 0, img_path.ptr, 100, 100, 200, 200, &id));
+    try std.testing.expect(id > 0);
+
+    // Twice as big about its corner, then 10 right
+    const m = [6]f32{ 2, 0, 0, 2, -100 + 10, -100 };
+    try std.testing.expectEqual(Status.invalid_argument, tpz_transform_annot(d, 0, id, &m, 0));
+    try std.testing.expectEqual(Status.ok, tpz_transform_annot(d, 0, id, &m, 1));
+    var annots: ?[*]Annot = null;
+    var count: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 0, &annots, &count));
+    defer tpz_free(annots);
+    try std.testing.expectEqual(@as(i32, 1), count);
+    const r = annots.?[0].rect;
+    try std.testing.expectApproxEqAbs(@as(f32, 110), r.x0, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 100), r.y0, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 400), r.x1 - r.x0, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 200), r.y1 - r.y0, 0.5);
 }
 
 test "C API marks text up, changes it, undoes, redoes, deletes and saves it" {

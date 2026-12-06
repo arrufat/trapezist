@@ -666,6 +666,31 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_setTextWidgetValue(
     if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't fill the field in");
 }
 
+JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addSignature(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                          jstring path, jfloat x, jfloat y, jfloat max_w,
+                                                                          jfloat max_h) {
+    char *p = jstring_to_utf8(env, path);
+    if (!p) return 0;
+    int32_t id;
+    tpz_status st = tpz_add_signature(DOC(doc), page, p, x, y, max_w, max_h, &id);
+    free(p);
+    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't add the signature");
+    return id;
+}
+
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_transformAnnot(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                           jint id, jfloatArray matrix,
+                                                                           jfloat border_scale) {
+    float m[6];
+    if (!matrix || (*env)->GetArrayLength(env, matrix) != 6) {
+        throw_status(env, TPZ_INVALID_ARGUMENT, NULL, "A matrix has six numbers");
+        return;
+    }
+    (*env)->GetFloatArrayRegion(env, matrix, 0, 6, m);
+    tpz_status st = tpz_transform_annot(DOC(doc), page, id, m, border_scale);
+    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't move the annotation");
+}
+
 JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_canUndo(JNIEnv *env, jclass cls, jlong doc) {
     return tpz_can_undo(DOC(doc));
 }

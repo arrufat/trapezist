@@ -69,7 +69,7 @@ internal val Markup.label: Int
  */
 internal class Picked(val page: Int, val id: Int, val kind: Markup?, val color: Int, val width: Float, val rects: FloatArray, val comment: String = "")
 
-/** The markup, drawing or note under [at], a point in the pages' box, topmost first; null if none */
+/** The markup, drawing, note or picture under [at], a point in the pages' box, topmost first; null if none */
 internal suspend fun annotAt(document: Document, rows: Rows, list: LazyListState, zoom: ZoomState, at: Offset): Listed? {
     if (!document.isPdf) return null
     val point = pagePointAt(rows, list, zoom, at) ?: return null
@@ -77,7 +77,7 @@ internal suspend fun annotAt(document: Document, rows: Rows, list: LazyListState
     val slop = 8 * Resources.getSystem().displayMetrics.density * point.pointsPerPixel
     val annot = document.annots(point.page).lastOrNull {
         when {
-            it.markup != null -> it.contains(point.x, point.y)
+            it.markup != null || it.type == Annot.STAMP -> it.contains(point.x, point.y)
             it.type == Annot.INK || it.type == Annot.NOTE -> it.contains(point.x, point.y, slop)
             else -> false
         }

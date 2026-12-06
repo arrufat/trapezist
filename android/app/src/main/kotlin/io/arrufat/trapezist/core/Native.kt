@@ -84,6 +84,10 @@ internal object Native {
 
     @JvmStatic external fun setTextWidgetValue(doc: Long, page: Int, id: Int, text: String)
 
+    @JvmStatic external fun addSignature(doc: Long, page: Int, path: String, x: Float, y: Float, maxW: Float, maxH: Float): Int
+
+    @JvmStatic external fun transformAnnot(doc: Long, page: Int, id: Int, matrix: FloatArray, borderScale: Float)
+
     @JvmStatic external fun canUndo(doc: Long): Boolean
 
     @JvmStatic external fun canRedo(doc: Long): Boolean

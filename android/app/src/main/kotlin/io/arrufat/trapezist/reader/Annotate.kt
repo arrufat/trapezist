@@ -44,7 +44,7 @@ import io.arrufat.trapezist.core.Selection
 
 /** What a finger does on the pages while annotating */
 enum class Tool {
-    /** Scrolls, as when reading */
+    /** Scrolls, as when reading: no tool chosen */
     Hand,
 
     /** Marks the text it's drawn over */
@@ -81,8 +81,8 @@ internal class Styles {
 }
 
 /**
- * While annotating, the reader's toolbar: the tools, the marker's or the pen's style, undo
- * and redo; its button ends annotating
+ * While annotating, the reader's toolbar: the tools, the chosen one tapped again to scroll,
+ * signatures, the marker's or the pen's style, undo and redo; its button ends annotating
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -94,6 +94,7 @@ internal fun AnnotateToolbar(
     canRedo: Boolean,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
+    onSign: () -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -113,16 +114,8 @@ internal fun AnnotateToolbar(
         },
     ) {
         IconToggleButton(
-            checked = tool == Tool.Hand,
-            onCheckedChange = { onTool(Tool.Hand) },
-            shapes = IconButtonDefaults.toggleableShapes(),
-            colors = toggleColors,
-        ) {
-            Icon(painterResource(R.drawable.ic_pan_tool), contentDescription = stringResource(R.string.hand))
-        }
-        IconToggleButton(
             checked = tool == Tool.Marker,
-            onCheckedChange = { onTool(Tool.Marker) },
+            onCheckedChange = { onTool(if (it) Tool.Marker else Tool.Hand) },
             shapes = IconButtonDefaults.toggleableShapes(),
             colors = toggleColors,
         ) {
@@ -130,7 +123,7 @@ internal fun AnnotateToolbar(
         }
         IconToggleButton(
             checked = tool == Tool.Pen,
-            onCheckedChange = { onTool(Tool.Pen) },
+            onCheckedChange = { onTool(if (it) Tool.Pen else Tool.Hand) },
             shapes = IconButtonDefaults.toggleableShapes(),
             colors = toggleColors,
         ) {
@@ -138,11 +131,14 @@ internal fun AnnotateToolbar(
         }
         IconToggleButton(
             checked = tool == Tool.Note,
-            onCheckedChange = { onTool(Tool.Note) },
+            onCheckedChange = { onTool(if (it) Tool.Note else Tool.Hand) },
             shapes = IconButtonDefaults.toggleableShapes(),
             colors = toggleColors,
         ) {
             Icon(painterResource(R.drawable.ic_sticky_note_2), contentDescription = stringResource(R.string.note))
+        }
+        IconButton(onClick = onSign) {
+            Icon(painterResource(R.drawable.ic_signature), contentDescription = stringResource(R.string.signature))
         }
         // The pen's color, else the marker's, and a menu of its colors and kinds or widths
         val pen = tool == Tool.Pen

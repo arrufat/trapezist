@@ -278,6 +278,16 @@ tpz_status tpz_add_note(tpz_document *doc, int32_t page, float x, float y, const
 /* A note's text, or any annotation's comment */
 tpz_status tpz_set_annot_contents(tpz_document *doc, int32_t page, int32_t id, const char *text);
 
+/* A picture of a signature from the image file at path, fitted in the box at (x, y), max_w by
+ * max_h, keeping its proportions */
+tpz_status tpz_add_signature(tpz_document *doc, int32_t page, const char *path, float x, float y,
+                             float max_w, float max_h, int32_t *id);
+/* Moves, scales or turns an annotation by the matrix m = {a, b, c, d, e, f}, which takes a
+ * point (x, y) to (a x + c y + e, b x + d y + f) in page points; a drawing's lines get
+ * border_scale times as wide */
+tpz_status tpz_transform_annot(tpz_document *doc, int32_t page, int32_t id, const float m[6],
+                               float border_scale);
+
 /* Form fields, whose tpz_annot.contents is their value. Checks or unchecks a checkbox, or
  * chooses a radio button, which unchooses the others in its group: on any page. */
 tpz_status tpz_toggle_widget(tpz_document *doc, int32_t page, int32_t id);

@@ -85,7 +85,13 @@
     <string name="save_failed_body">The file couldn’t be written.</string>
     <string name="annotate">Annotate</string>
     <string name="done">Done</string>
-    <string name="hand">Scroll</string>
+    <string name="signature">Signature</string>
+    <string name="signatures">Signatures</string>
+    <string name="draw_signature">Draw a signature</string>
+    <string name="sign_here">Sign here</string>
+    <string name="no_signatures">Draw a signature to sign documents with</string>
+    <string name="delete_signature">Delete signature</string>
+    <string name="cant_save_signature">Couldn’t keep the signature</string>
     <string name="undo">Undo</string>
     <string name="redo">Redo</string>
     <string name="pen">Pen</string>
