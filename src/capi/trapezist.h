@@ -108,6 +108,22 @@ void tpz_pixmap_free(tpz_pixmap *pix);
 /* MuPDF's message for the last failed render on ctx's thread; may be empty */
 const char *tpz_render_error(tpz_render_context *ctx);
 
+/* ---- Navigation ---- */
+
+typedef struct {
+    const char *title; /* UTF-8 */
+    int32_t page;      /* -1 for an item that goes nowhere */
+    float y;           /* points from the page's top, as displayed */
+    int32_t depth;
+} tpz_outline_item;
+
+/* The table of contents, depth first: an item's children follow it, one deeper. *out is
+ * one block for tpz_free, NULL when there are none. */
+tpz_status tpz_outline(tpz_document *doc, tpz_outline_item **out, int32_t *count);
+/* Each page's label, as "iv" or "A-3", NULL for a page without one; *out is one block for
+ * tpz_free, NULL when the document labels no pages */
+tpz_status tpz_page_labels(tpz_document *doc, const char ***out, int32_t *count);
+
 /* An incremental save must go to the file that was opened */
 tpz_status tpz_save(tpz_document *doc, const char *path, bool incremental);
 

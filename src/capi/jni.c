@@ -25,6 +25,9 @@ static struct {
     jclass out_of_memory;
     jclass bitmap;
     jmethodID bitmap_create;
+    jclass string;
+    jclass outline_item;
+    jmethodID outline_item_new;
     jobject argb_8888;
 } J;
 
@@ -44,8 +47,12 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
         !(J.index_exception = global_class(env, "java/lang/IndexOutOfBoundsException")) ||
         !(J.argument_exception = global_class(env, "java/lang/IllegalArgumentException")) ||
         !(J.out_of_memory = global_class(env, "java/lang/OutOfMemoryError")) ||
-        !(J.bitmap = global_class(env, "android/graphics/Bitmap")))
+        !(J.bitmap = global_class(env, "android/graphics/Bitmap")) ||
+        !(J.string = global_class(env, "java/lang/String")) ||
+        !(J.outline_item = global_class(env, "io/arrufat/trapezist/core/OutlineItem")))
         return JNI_ERR;
+    J.outline_item_new = (*env)->GetMethodID(env, J.outline_item, "<init>", "(Ljava/lang/String;IFI)V");
+    if (!J.outline_item_new) return JNI_ERR;
     J.bitmap_create = (*env)->GetStaticMethodID(env, J.bitmap, "createBitmap",
                                                 "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;");
     jclass config = (*env)->FindClass(env, "android/graphics/Bitmap$Config");
@@ -281,4 +288,49 @@ JNIEXPORT jobject JNICALL Java_io_arrufat_trapezist_core_Native_renderThumbnail(
     jobject bitmap = pixmap_to_bitmap(env, &pix);
     tpz_pixmap_free(&pix);
     return bitmap;
+}
+
+JNIEXPORT jobjectArray JNICALL Java_io_arrufat_trapezist_core_Native_outline(JNIEnv *env, jclass cls, jlong doc) {
+    tpz_outline_item *items;
+    int32_t n;
+    tpz_status st = tpz_outline(DOC(doc), &items, &n);
+    if (st != TPZ_OK) {
+        throw_status(env, st, NULL, "Can't read the contents");
+        return NULL;
+    }
+    jobjectArray array = (*env)->NewObjectArray(env, n, J.outline_item, NULL);
+    for (int32_t i = 0; array && i < n; i++) {
+        jstring title = cstr_to_jstring(env, items[i].title);
+        if (!title) { array = NULL; break; }
+        jobject item = (*env)->NewObject(env, J.outline_item, J.outline_item_new, title, items[i].page, items[i].y,
+                                         items[i].depth);
+        (*env)->DeleteLocalRef(env, title);
+        if (!item) { array = NULL; break; }
+        (*env)->SetObjectArrayElement(env, array, i, item);
+        (*env)->DeleteLocalRef(env, item);
+    }
+    tpz_free(items);
+    return array;
+}
+
+/* Null when the document labels no pages */
+JNIEXPORT jobjectArray JNICALL Java_io_arrufat_trapezist_core_Native_pageLabels(JNIEnv *env, jclass cls, jlong doc) {
+    const char **labels;
+    int32_t n;
+    tpz_status st = tpz_page_labels(DOC(doc), &labels, &n);
+    if (st != TPZ_OK) {
+        throw_status(env, st, NULL, "Can't read the page labels");
+        return NULL;
+    }
+    if (!labels) return NULL;
+    jobjectArray array = (*env)->NewObjectArray(env, n, J.string, NULL);
+    for (int32_t i = 0; array && i < n; i++) {
+        if (!labels[i]) continue;
+        jstring label = cstr_to_jstring(env, labels[i]);
+        if (!label) { array = NULL; break; }
+        (*env)->SetObjectArrayElement(env, array, i, label);
+        (*env)->DeleteLocalRef(env, label);
+    }
+    tpz_free((void *)labels);
+    return array;
 }

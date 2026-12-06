@@ -23,6 +23,12 @@ internal object Native {
     /** MuPDF's metadata for [key], such as `info:Title`; null if absent */
     @JvmStatic external fun metadata(doc: Long, key: String): String?
 
+    /** The table of contents, depth first */
+    @JvmStatic external fun outline(doc: Long): Array<OutlineItem>
+
+    /** Each page's label, null for one without; null if the document labels no pages */
+    @JvmStatic external fun pageLabels(doc: Long): Array<String?>?
+
     /** Each page's width and height in points, as displayed: `[w0, h0, w1, h1, ...]` */
     @JvmStatic external fun pageSizes(doc: Long): FloatArray
 

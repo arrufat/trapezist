@@ -219,6 +219,80 @@ export fn tpz_save(doc: *Document, path: ?[*:0]const u8, incremental: bool) Stat
     return .ok;
 }
 
+/// Mirrors `tpz_outline_item`
+pub const OutlineItem = extern struct {
+    title: [*:0]const u8,
+    /// -1 for an item that goes nowhere
+    page: i32,
+    /// Points from the page's top, as displayed
+    y: f32,
+    depth: i32,
+};
+
+/// The table of contents, depth first: an item's children follow it, one deeper. `out` is
+/// one block for `tpz_free`, NULL when there are none.
+export fn tpz_outline(doc: *Document, out: *?[*]OutlineItem, count: *i32) Status {
+    out.* = null;
+    count.* = 0;
+    const items = doc.getOutline();
+    if (items.len == 0) return .ok;
+    var strings: usize = 0;
+    for (items) |item| strings += item.title.len + 1;
+    const block = Block(OutlineItem).alloc(items.len, strings) orelse return .out_of_memory;
+    for (items, block.items) |item, *dst| dst.* = .{
+        .title = block.string(item.title),
+        .page = if (item.page) |p| @intCast(p) else -1,
+        .y = item.y_pt,
+        .depth = @intCast(item.depth),
+    };
+    out.* = block.items.ptr;
+    count.* = @intCast(items.len);
+    return .ok;
+}
+
+/// Each page's label, as "iv" or "A-3", NULL for a page without one; `out` is one block for
+/// `tpz_free`, NULL when the document labels no pages
+export fn tpz_page_labels(doc: *Document, out: *?[*]?[*:0]const u8, count: *i32) Status {
+    out.* = null;
+    count.* = 0;
+    if (!doc.hasPageLabels()) return .ok;
+    const n = doc.pageCount();
+    var strings: usize = 0;
+    for (0..n) |i| if (doc.pageLabel(i)) |l| {
+        strings += l.len + 1;
+    };
+    const block = Block(?[*:0]const u8).alloc(n, strings) orelse return .out_of_memory;
+    for (block.items, 0..) |*dst, i| dst.* = if (doc.pageLabel(i)) |l| block.string(l) else null;
+    out.* = block.items.ptr;
+    count.* = @intCast(n);
+    return .ok;
+}
+
+/// One malloc block for `tpz_free`: an array of `T`, then the strings its items point to
+fn Block(comptime T: type) type {
+    return struct {
+        items: []T,
+        rest: []u8,
+
+        fn alloc(n: usize, string_bytes: usize) ?@This() {
+            comptime std.debug.assert(@alignOf(T) <= @alignOf(std.c.max_align_t));
+            const head = n * @sizeOf(T);
+            const raw: [*]u8 = @ptrCast(std.c.malloc(head + string_bytes) orelse return null);
+            return .{ .items = @as([*]T, @ptrCast(@alignCast(raw)))[0..n], .rest = raw[head .. head + string_bytes] };
+        }
+
+        /// Copies `s` in, NUL-terminated
+        fn string(self: *const @This(), s: []const u8) [*:0]const u8 {
+            const self_mut: *@This() = @constCast(self);
+            const dst = self_mut.rest[0 .. s.len + 1];
+            @memcpy(dst[0..s.len], s);
+            dst[s.len] = 0;
+            self_mut.rest = self_mut.rest[s.len + 1 ..];
+            return dst[0..s.len :0];
+        }
+    };
+}
+
 fn pageIndex(doc: *const Document, page: i32) ?usize {
     if (page < 0 or page >= doc.pageCount()) return null;
     return @intCast(page);
@@ -319,4 +393,63 @@ test "C API opens a protected PDF only with its password" {
     try std.testing.expectEqual(Status.ok, tpz_open_with_options(locked.ptr, &options, &doc, null, 0));
     defer tpz_close(doc);
     try std.testing.expectEqual(@as(i32, 1), tpz_page_count(doc.?));
+}
+
+test "C API reads the outline and page labels into one block each" {
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_outline.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
+    try tests.writePdf(io(), path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R /PageLabels << /Nums [0 << /S /r >> 2 << /S /D >>] >> >>",
+        "<< /Type /Pages /Kids [ 3 0 R 4 0 R 5 0 R ] /Count 3 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        "<< /Type /Outlines /First 7 0 R /Last 9 0 R /Count 3 >>",
+        "<< /Title (Front) /Parent 6 0 R /Next 9 0 R /First 8 0 R /Last 8 0 R /Count 1 /Dest [ 3 0 R /XYZ null 792 null ] >>",
+        // Outside the BMP: two UTF-16 units, four UTF-8 bytes
+        "<< /Title <FEFF0050D83DDE00> /Parent 7 0 R /Dest [ 4 0 R /XYZ null 692 null ] >>",
+        "<< /Title (Body) /Parent 6 0 R /Prev 7 0 R /Dest [ 5 0 R /XYZ null 792 null ] >>",
+    });
+
+    var err_buf: [256]u8 = undefined;
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, &err_buf, err_buf.len));
+    defer tpz_close(doc);
+    const d = doc.?;
+
+    var outline: ?[*]OutlineItem = undefined;
+    var n: i32 = undefined;
+    try std.testing.expectEqual(Status.ok, tpz_outline(d, &outline, &n));
+    defer tpz_free(outline);
+    try std.testing.expectEqual(3, n);
+    const items = outline.?[0..3];
+    try std.testing.expectEqualStrings("Front", std.mem.span(items[0].title));
+    try std.testing.expectEqualStrings("P\u{1F600}", std.mem.span(items[1].title));
+    try std.testing.expectEqual(1, items[1].depth);
+    try std.testing.expectEqual(1, items[1].page);
+    try std.testing.expectApproxEqAbs(@as(f32, 100), items[1].y, 0.5);
+    try std.testing.expectEqualStrings("Body", std.mem.span(items[2].title));
+    try std.testing.expectEqual(2, items[2].page);
+
+    var labels: ?[*]?[*:0]const u8 = undefined;
+    try std.testing.expectEqual(Status.ok, tpz_page_labels(d, &labels, &n));
+    defer tpz_free(@ptrCast(labels));
+    try std.testing.expectEqual(3, n);
+    try std.testing.expectEqualStrings("i", std.mem.span(labels.?[0].?));
+    try std.testing.expectEqualStrings("ii", std.mem.span(labels.?[1].?));
+    try std.testing.expectEqualStrings("1", std.mem.span(labels.?[2].?));
+
+    // A document without either
+    const blank = tests.tmpPath("trapezist_capi_no_outline.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io(), blank) catch {};
+    try tests.writeBlankPdf(io(), blank, 1);
+    var plain: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(blank.ptr, null, &plain, &err_buf, err_buf.len));
+    defer tpz_close(plain);
+    try std.testing.expectEqual(Status.ok, tpz_outline(plain.?, &outline, &n));
+    try std.testing.expectEqual(null, outline);
+    try std.testing.expectEqual(0, n);
+    try std.testing.expectEqual(Status.ok, tpz_page_labels(plain.?, &labels, &n));
+    try std.testing.expectEqual(null, labels);
 }

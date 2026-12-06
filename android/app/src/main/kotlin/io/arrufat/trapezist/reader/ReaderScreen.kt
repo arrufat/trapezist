@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -68,6 +69,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Opened
+import io.arrufat.trapezist.core.OutlineItem
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Row
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.expandHorizontally
 import io.arrufat.trapezist.R
 import io.arrufat.trapezist.data.Position
 import kotlinx.coroutines.FlowPreview
@@ -105,6 +112,9 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
     val canPan by remember { derivedStateOf { zoom.canPan } }
     val scope = rememberCoroutineScope()
     val zoomSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    var panel by rememberSaveable { mutableStateOf(false) }
+    val outline by produceState<List<OutlineItem>?>(null, document) { value = document.outline() }
+    val labels by produceState<List<String?>?>(null, document) { value = document.pageLabels() }
     val hideOnScroll = remember {
         object : NestedScrollConnection {
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
@@ -114,82 +124,94 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
         }
     }
 
-    BoxWithConstraints(
-        Modifier
-            .fillMaxSize()
-            .nestedScroll(hideOnScroll)
-            .pinchToZoom(onPinch = { factor, from, to -> zoom.zoomBy(factor, from, to, list) }, onEnd = zoom::settle)
-            .scrollable(rememberScrollableState(zoom::panBy), Orientation.Horizontal, enabled = canPan)
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { chrome = !chrome },
-                    onDoubleTap = { at ->
-                        scope.launch {
-                            val target = if (zoom.zoom > 1.01f) 1f else DoubleTapZoom
-                            animate(zoom.zoom, target, animationSpec = zoomSpec) { value, _ ->
-                                zoom.zoomBy(value / zoom.zoom, at, at, list)
-                            }
-                            zoom.settle()
-                        }
+    // At expanded widths the panel is a pane beside the pages, else a sheet over them
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 840.dp
+        val panelContent = PanelContent(outline, labels, page)
+        val jump = { item: OutlineItem ->
+            scope.launch {
+                val size = document.pageSizes[item.page]
+                list.scrollToItem(item.page, (item.y * zoom.pageWidth / size.width).roundToInt())
+            }
+            Unit
+        }
+        Row(Modifier.fillMaxSize()) {
+            AnimatedVisibility(
+                visible = wide && panel,
+                enter = expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
+                exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
+            ) {
+                PanelPane(panelContent, onJump = jump, onClose = { panel = false })
+            }
+            BoxWithConstraints(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .nestedScroll(hideOnScroll)
+                    .pinchToZoom(onPinch = { factor, from, to -> zoom.zoomBy(factor, from, to, list) }, onEnd = zoom::settle)
+                    .scrollable(rememberScrollableState(zoom::panBy), Orientation.Horizontal, enabled = canPan)
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = { chrome = !chrome },
+                            onDoubleTap = { at ->
+                                scope.launch {
+                                    val target = if (zoom.zoom > 1.01f) 1f else DoubleTapZoom
+                                    animate(zoom.zoom, target, animationSpec = zoomSpec) { value, _ ->
+                                        zoom.zoomBy(value / zoom.zoom, at, at, list)
+                                    }
+                                    zoom.settle()
+                                }
+                            },
+                        )
                     },
-                )
-            },
-    ) {
-        val margin = 12.dp
-        val density = LocalDensity.current
-        // Fitting the width, but a comfortable reading width on tablets and in landscape
-        val fitWidth = with(density) { minOf(maxWidth - margin * 2, MaxPageWidth).roundToPx() }
-        zoom.fitWidth = fitWidth
-        zoom.margin = with(density) { margin.roundToPx() }
-        zoom.viewport = constraints.maxWidth
-        val viewport = IntSize(constraints.maxWidth, constraints.maxHeight)
-        val bars = WindowInsets.statusBars.asPaddingValues()
-        val nav = WindowInsets.navigationBars.asPaddingValues()
-        LazyColumn(
-            state = list,
-            contentPadding = PaddingValues(
-                top = bars.calculateTopPadding() + 72.dp,
-                bottom = nav.calculateBottomPadding() + ToolbarRoom,
-            ),
-            verticalArrangement = Arrangement.spacedBy(margin),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            items(document.pageCount) { index ->
-                // As wide as the zoom makes it, and panned: read at layout, so a pinch only relays out
-                val zoomed = Modifier.fillMaxWidth().layout { measurable, constraints ->
-                    val placeable = measurable.measure(Constraints.fixedWidth(zoom.pageWidth))
-                    layout(constraints.maxWidth, placeable.height) { placeable.place(zoom.pageLeft, 0) }
+            ) {
+                val margin = 12.dp
+                val density = LocalDensity.current
+                // Fitting the width, but a comfortable reading width on tablets and in landscape
+                val fitWidth = with(density) { minOf(maxWidth - margin * 2, MaxPageWidth).roundToPx() }
+                zoom.fitWidth = fitWidth
+                zoom.margin = with(density) { margin.roundToPx() }
+                zoom.viewport = constraints.maxWidth
+                val viewport = IntSize(constraints.maxWidth, constraints.maxHeight)
+                val bars = WindowInsets.statusBars.asPaddingValues()
+                val nav = WindowInsets.navigationBars.asPaddingValues()
+                LazyColumn(
+                    state = list,
+                    contentPadding = PaddingValues(
+                        top = bars.calculateTopPadding() + 72.dp,
+                        bottom = nav.calculateBottomPadding() + ToolbarRoom,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(margin),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    items(document.pageCount) { index ->
+                        // As wide as the zoom makes it, and panned: read at layout, so a pinch only relays out
+                        val zoomed = Modifier.fillMaxWidth().layout { measurable, constraints ->
+                            val placeable = measurable.measure(Constraints.fixedWidth(zoom.pageWidth))
+                            layout(constraints.maxWidth, placeable.height) { placeable.place(zoom.pageLeft, 0) }
+                        }
+                        Page(opened, index, fitWidth, zoom.settled, dark, viewport, zoomed)
+                    }
                 }
-                Page(opened, index, fitWidth, zoom.settled, dark, viewport, zoomed)
+
+                StatusBarScrim(bars.calculateTopPadding())
+
+                Chrome(chrome, document.name, top = bars.calculateTopPadding()) {
+                    Toolbar(
+                        page = page,
+                        label = labels?.getOrNull(page),
+                        pageCount = document.pageCount,
+                        panel = panel,
+                        onPanelChange = { panel = it },
+                        dark = dark,
+                        onDarkChange = { darkChoice = it },
+                        onOpen = onOpen,
+                        modifier = Modifier.padding(bottom = nav.calculateBottomPadding() + FloatingToolbarDefaults.ScreenOffset),
+                    )
+                }
             }
         }
-
-        StatusBarScrim(bars.calculateTopPadding())
-
-        AnimatedVisibility(
-            visible = chrome,
-            modifier = Modifier.align(Alignment.TopCenter),
-            enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { -it } + fadeIn(),
-            exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { -it } + fadeOut(),
-        ) {
-            TitlePill(document.name, Modifier.padding(top = bars.calculateTopPadding() + 12.dp, start = 24.dp, end = 24.dp))
-        }
-
-        AnimatedVisibility(
-            visible = chrome,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } + fadeIn(),
-            exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } + fadeOut(),
-        ) {
-            Toolbar(
-                page = page,
-                pageCount = document.pageCount,
-                dark = dark,
-                onDarkChange = { darkChoice = it },
-                onOpen = onOpen,
-                modifier = Modifier.padding(bottom = nav.calculateBottomPadding() + FloatingToolbarDefaults.ScreenOffset),
-            )
-        }
+        if (!wide && panel) PanelSheet(panelContent, onJump = jump, onClose = { panel = false })
     }
 }
 
@@ -222,6 +244,30 @@ private fun positionOf(list: LazyListState): Position? {
     val first = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex } ?: return null
     if (first.size <= 0) return null
     return Position(first.index, (list.firstVisibleItemScrollOffset.toFloat() / first.size).coerceIn(0f, 1f))
+}
+
+/**
+ * The title at the top and [toolbar] at the bottom, sliding in and out. A function of its
+ * own, so only the pages' Box scope is about: the panel's Row would claim AnimatedVisibility.
+ */
+@Composable
+private fun BoxScope.Chrome(visible: Boolean, title: String, top: Dp, toolbar: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = Modifier.align(Alignment.TopCenter),
+        enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { -it } + fadeIn(),
+        exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { -it } + fadeOut(),
+    ) {
+        TitlePill(title, Modifier.padding(top = top + 12.dp, start = 24.dp, end = 24.dp))
+    }
+    AnimatedVisibility(
+        visible = visible,
+        modifier = Modifier.align(Alignment.BottomCenter),
+        enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } + fadeIn(),
+        exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } + fadeOut(),
+    ) {
+        toolbar()
+    }
 }
 
 /** Keeps the status bar's icons legible over pages of any color */
@@ -266,7 +312,10 @@ private fun TitlePill(title: String, modifier: Modifier = Modifier) {
 @Composable
 private fun Toolbar(
     page: Int,
+    label: String?,
     pageCount: Int,
+    panel: Boolean,
+    onPanelChange: (Boolean) -> Unit,
     dark: Boolean,
     onDarkChange: (Boolean) -> Unit,
     onOpen: () -> Unit,
@@ -282,8 +331,24 @@ private fun Toolbar(
             }
         },
     ) {
+        IconToggleButton(
+            checked = panel,
+            onCheckedChange = onPanelChange,
+            shapes = IconButtonDefaults.toggleableShapes(),
+            colors = IconButtonDefaults.iconToggleButtonVibrantColors(
+                checkedContainerColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                checkedContentColor = MaterialTheme.colorScheme.primaryContainer,
+            ),
+        ) {
+            Icon(painterResource(R.drawable.ic_toc), contentDescription = stringResource(R.string.contents))
+        }
         Text(
-            stringResource(R.string.page_of, page + 1, pageCount),
+            // A label that says more than the number, as "iv", comes first
+            if (label != null && label != (page + 1).toString()) {
+                stringResource(R.string.label_page_of, label, page + 1, pageCount)
+            } else {
+                stringResource(R.string.page_of, page + 1, pageCount)
+            },
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.padding(horizontal = 12.dp),
         )

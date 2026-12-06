@@ -43,6 +43,24 @@ class Document private constructor(
     /** Runs [block] on the document's thread, where every call but rendering belongs */
     internal suspend fun <T> onThread(block: () -> T): T = withContext(thread) { block() }
 
+    private var outlineRead: List<OutlineItem>? = null
+    private var labelsRead: List<String?>? = null
+    private var labelsDone = false
+
+    /** The table of contents, depth first; read once */
+    suspend fun outline(): List<OutlineItem> = onThread {
+        outlineRead ?: Native.outline(handle).asList().also { outlineRead = it }
+    }
+
+    /** Each page's label, as "iv", null for a page without; null if it labels none. Read once. */
+    suspend fun pageLabels(): List<String?>? = onThread {
+        if (!labelsDone) {
+            labelsRead = Native.pageLabels(handle)?.asList()
+            labelsDone = true
+        }
+        labelsRead
+    }
+
     /** MuPDF's metadata, such as `info:Title` or `format`; null if absent */
     suspend fun metadata(key: String): String? = onThread { Native.metadata(handle, key) }
 
