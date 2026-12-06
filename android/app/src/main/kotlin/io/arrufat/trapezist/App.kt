@@ -106,7 +106,9 @@ fun Viewer(model: ViewerModel) {
                     }
                 }
                 1 -> Opening()
-                is Opened -> {
+                // Gone as soon as it isn't the one open, not when it has faded: its document is
+                // being closed or opened again, and nothing may draw from it meanwhile
+                is Opened -> if ((model.viewing as? Viewing.Open)?.opened === target) {
                     val saveCopy = {
                         model.beginCopy()
                         copier.launch("${target.document.name}.pdf")
