@@ -65,6 +65,16 @@ class Opened private constructor(
 
     override fun close() = document.close()
 
+    /**
+     * The same document, renderers and edits, whose pages changed: a new one, so nothing drawn
+     * or read by page number before carries over. This one isn't closed, as they're shared.
+     */
+    fun reshaped(at: Position): Opened {
+        val count = document.pageCount
+        val start = if (at.page < count) at else Position((count - 1).coerceAtLeast(0))
+        return Opened(document, uri, start, stamp, renderer, thumbs).also { it.edits.carryOn(edits) }
+    }
+
     companion object {
         suspend fun create(document: Document, uri: Uri, start: Position, stamp: Source.Stamp): Opened = coroutineScope {
             val pages = async { document.renderer("pages") }
@@ -134,6 +144,14 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
     var saveProblem by mutableStateOf<SaveProblem?>(null)
         private set
 
+    /**
+     * The page being read when organizing pages began, while they're organized; and how many
+     * changes were made then, to tell whether organizing changed anything
+     */
+    var organizing by mutableStateOf<Int?>(null)
+        private set
+    private var changesBeforeOrganizing = 0
+
     /** What to do once the changes are saved or discarded, while asking which */
     var leaving by mutableStateOf<(() -> Unit)?>(null)
         private set
@@ -178,6 +196,36 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         job?.cancel()
         close()
         saved.remove<Uri>(URI)
+    }
+
+    /** Organizes the pages of the PDF open, from [page] */
+    fun organize(page: Int) {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (!opened.document.isPdf) return
+        changesBeforeOrganizing = opened.edits.changes
+        organizing = page
+    }
+
+    /** Back to reading, at [page] if the pages changed */
+    fun doneOrganizing(page: Int) {
+        val opened = (viewing as? Viewing.Open)?.opened
+        organizing = null
+        if (opened != null && opened.edits.changes != changesBeforeOrganizing) pagesChanged(opened, Position(page))
+    }
+
+    /**
+     * Reads [opened] anew, at [at], as its pages changed: their count, order or sizes. Everything
+     * the reader keeps by page number goes with the old one.
+     */
+    fun pagesChanged(opened: Opened, at: Position) {
+        if ((viewing as? Viewing.Open)?.opened !== opened) return
+        val again = opened.reshaped(at)
+        position = again.start
+        viewing = Viewing.Open(again)
+        viewModelScope.launch {
+            recents.moved(again.uri, again.start)
+            remember(again)
+        }
     }
 
     fun dismissFailure() {
@@ -371,6 +419,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
     /** Shows [meanwhile], unless null, then what [load] gives */
     private fun start(meanwhile: Viewing?, load: suspend () -> Viewing) {
         job?.cancel()
+        organizing = null
         if (meanwhile != null) {
             close()
             viewing = meanwhile
@@ -476,6 +525,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
 
     private fun close() {
         val was = viewing
+        organizing = null
         viewing = Viewing.Nothing
         discard(was)
     }

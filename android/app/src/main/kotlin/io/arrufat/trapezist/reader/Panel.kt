@@ -32,13 +32,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -97,6 +100,8 @@ internal class PanelContent(
     val dark: Boolean,
     val search: SearchState?,
     val annots: (suspend (Int) -> List<Annot>)?,
+    /** PDFs' pages can be organized */
+    val onOrganize: (() -> Unit)?,
 ) {
     fun label(page: Int): String = labels.pageLabel(page)
 }
@@ -223,10 +228,12 @@ private fun Body(content: PanelContent, tab: PanelTab, onJump: Jump, onResult: (
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PageGrid(content: PanelContent, onJump: (Int) -> Unit, modifier: Modifier = Modifier) {
     val grid = rememberLazyGridState()
-    LaunchedEffect(Unit) { grid.scrollToUpperThird(content.page) }
+    // Past the button to organize them, if there is one
+    LaunchedEffect(Unit) { grid.scrollToUpperThird(content.page + if (content.onOrganize != null) 1 else 0) }
     LazyVerticalGrid(
         state = grid,
         columns = GridCells.Adaptive(96.dp),
@@ -235,6 +242,17 @@ private fun PageGrid(content: PanelContent, onJump: (Int) -> Unit, modifier: Mod
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        val organize = content.onOrganize
+        if (organize != null) {
+            item(key = "organize", span = { GridItemSpan(maxLineSpan) }) {
+                Box(contentAlignment = Alignment.CenterEnd) {
+                    FilledTonalButton(onClick = organize, shapes = ButtonDefaults.shapes()) {
+                        Icon(painterResource(R.drawable.ic_edit_document), contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(18.dp))
+                        Text(stringResource(R.string.organize_pages))
+                    }
+                }
+            }
+        }
         items(content.sizes.size, key = { it }) { page ->
             Thumbnail(content, page, current = page == content.page, onClick = { onJump(page) })
         }

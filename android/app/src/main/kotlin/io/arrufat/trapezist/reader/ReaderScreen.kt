@@ -129,6 +129,9 @@ fun Reader(
     onMoved: (Position) -> Unit,
     onTextSize: (Float, Position) -> Unit,
     onSpreads: (Spreads) -> Unit,
+    onOrganize: (page: Int) -> Unit,
+    /** The pages themselves changed, as an undo of organizing them: read them anew from there */
+    onPagesChanged: (Position) -> Unit,
 ) {
     val document = opened.document
     var chrome by rememberSaveable { mutableStateOf(true) }
@@ -276,13 +279,29 @@ fun Reader(
             drawn.removeLast()
             if (drawn.isEmpty) sketch = null
         } else {
-            edit { opened.edits.apply(if (redo) document.redo() else document.undo()) }
+            edit {
+                val changed = if (redo) document.redo() else document.undo()
+                opened.edits.apply(changed)
+                if (changed.pages) onPagesChanged(positionOf(list, rows) ?: Position())
+            }
         }
     }
     // Keeps the drawing in progress and puts the signature being placed where it is
     val settle = {
         addSketch()
         endPlacing(true)
+    }
+    val organize: (() -> Unit)? = if (document.isPdf) {
+        {
+            settle()
+            // Once what settling began is in the document: leaving would cancel it
+            scope.launch {
+                editing.withLock {}
+                onOrganize(currentPage.value)
+            }
+        }
+    } else {
+        null
     }
     val stopAnnotating = {
         settle()
@@ -466,7 +485,7 @@ fun Reader(
             exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
         ) {
             PanelPane(
-                PanelContent(outline, labels, currentPage.value, document.pageSizes, opened.thumbnails, opened.edits, dark, search.takeIf { it.active }, document::annots.takeIf { document.isPdf }),
+                PanelContent(outline, labels, currentPage.value, document.pageSizes, opened.thumbnails, opened.edits, dark, search.takeIf { it.active }, document::annots.takeIf { document.isPdf }, organize),
                 shownTab,
                 onTab = { tab = it },
                 onJump = jump,
@@ -840,6 +859,7 @@ fun Reader(
                                 onSearch = { search.active = true },
                                 onDisplay = { display = true },
                                 onSaveCopy = if (document.isPdf) onSaveCopy else null,
+                                onOrganize = organize,
                                 onOpen = onOpen,
                                 onAnnotate = if (document.isPdf) ({ annotating = true }) else null,
                                 modifier = toolbarModifier,
@@ -883,7 +903,7 @@ fun Reader(
     }
     if (!wide && panel) {
         PanelSheet(
-            PanelContent(outline, labels, currentPage.value, document.pageSizes, opened.thumbnails, opened.edits, dark, search.takeIf { it.active }, document::annots.takeIf { document.isPdf }),
+            PanelContent(outline, labels, currentPage.value, document.pageSizes, opened.thumbnails, opened.edits, dark, search.takeIf { it.active }, document::annots.takeIf { document.isPdf }, organize),
             shownTab,
             onTab = { tab = it },
             onJump = jump,

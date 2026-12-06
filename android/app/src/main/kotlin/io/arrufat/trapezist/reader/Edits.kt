@@ -38,6 +38,13 @@ class Edits(private val document: Document, private val thumbnails: Thumbnails) 
     var saving by mutableStateOf(false)
         internal set
 
+    /** Carries on from [before], of the same document whose pages changed, as one with its pages anew */
+    internal fun carryOn(before: Edits) {
+        canUndo = before.canUndo
+        canRedo = before.canRedo
+        unsaved = before.unsaved
+    }
+
     /** Bumped whenever [page] changes, to draw it again */
     fun revision(page: Int): Long = all.toLong() shl 32 or (pages[page] ?: 0).toLong()
 

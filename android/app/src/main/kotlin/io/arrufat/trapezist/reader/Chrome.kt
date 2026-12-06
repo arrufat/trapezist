@@ -161,12 +161,13 @@ internal fun Toolbar(
     onSearch: () -> Unit,
     onDisplay: () -> Unit,
     onSaveCopy: (() -> Unit)?,
+    onOrganize: (() -> Unit)?,
     onOpen: () -> Unit,
     onAnnotate: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     var menu by remember { mutableStateOf(false) }
-    val hasMenu = onAnnotate != null || onSaveCopy != null
+    val hasMenu = onAnnotate != null || onSaveCopy != null || onOrganize != null
     HorizontalFloatingToolbar(
         expanded = true,
         modifier = modifier,
@@ -233,6 +234,16 @@ internal fun Toolbar(
                             onClick = {
                                 menu = false
                                 onSaveCopy()
+                            },
+                        )
+                    }
+                    if (onOrganize != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.organize_pages)) },
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_edit_document), contentDescription = null) },
+                            onClick = {
+                                menu = false
+                                onOrganize()
                             },
                         )
                     }

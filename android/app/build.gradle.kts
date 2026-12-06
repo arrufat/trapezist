@@ -79,6 +79,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.datastore)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.reorderable)
 }
 
 /** A MuPDF prefix per ABI for `zig build -Dmupdf-prefix`: include/ and lib/libmupdf_java.so */

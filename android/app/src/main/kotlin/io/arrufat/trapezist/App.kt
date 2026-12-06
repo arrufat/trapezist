@@ -49,6 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.arrufat.trapezist.home.Home
 import io.arrufat.trapezist.home.PasswordDialog
 import io.arrufat.trapezist.reader.LeaveDialog
+import io.arrufat.trapezist.reader.OrganizePages
 import io.arrufat.trapezist.reader.Reader
 import io.arrufat.trapezist.reader.SaveProblemDialog
 
@@ -79,7 +80,7 @@ fun Viewer(model: ViewerModel) {
         val screenKey: Any = when (val viewing = model.viewing) {
             Viewing.Nothing, is Viewing.Failed, is Viewing.NeedsPassword -> 0
             Viewing.Opening -> 1
-            is Viewing.Open -> viewing.opened
+            is Viewing.Open -> if (model.organizing != null) Organizing(viewing.opened) else viewing.opened
         }
         AnimatedContent(
             targetState = screenKey,
@@ -108,7 +109,10 @@ fun Viewer(model: ViewerModel) {
                 1 -> Opening()
                 // Gone as soon as it isn't the one open, not when it has faded: its document is
                 // being closed or opened again, and nothing may draw from it meanwhile
-                is Opened -> if ((model.viewing as? Viewing.Open)?.opened === target) {
+                is Organizing -> if ((model.viewing as? Viewing.Open)?.opened === target.opened) {
+                    model.organizing?.let { page -> OrganizePages(target.opened, page, onDone = model::doneOrganizing) }
+                }
+                is Opened -> if ((model.viewing as? Viewing.Open)?.opened === target && model.organizing == null) {
                     val saveCopy = {
                         model.beginCopy()
                         copier.launch("${target.document.name}.pdf")
@@ -126,6 +130,8 @@ fun Viewer(model: ViewerModel) {
                         onMoved = { model.moved(target, it) },
                         onTextSize = model::changeTextSize,
                         onSpreads = model::changeSpreads,
+                        onOrganize = model::organize,
+                        onPagesChanged = { model.pagesChanged(target, it) },
                     )
                 }
             }
@@ -218,3 +224,6 @@ private fun Prompt(onOpen: () -> Unit, failure: Viewing.Failed? = null) = BoxWit
         }
     }
 }
+
+/** The screen that organizes [opened]'s pages, told apart from reading it */
+private data class Organizing(val opened: Opened)
