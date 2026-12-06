@@ -1,6 +1,7 @@
 package io.arrufat.trapezist.reader
 
 import android.util.SizeF
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
@@ -36,14 +37,16 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
@@ -51,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -107,6 +111,7 @@ private fun PanelContent.tabs(): List<PanelTab> =
 internal typealias Jump = (page: Int, y: Float) -> Unit
 
 /** Beside the pages, at expanded widths: stays open while reading */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun PanelPane(
     content: PanelContent,
@@ -126,7 +131,7 @@ internal fun PanelPane(
         Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Start))) {
             Row(Modifier.fillMaxWidth().padding(end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Tabs(content, tab, onTab, Modifier.weight(1f))
-                IconButton(onClick = onClose) {
+                IconButton(onClick = onClose, shapes = IconButtonDefaults.shapes()) {
                     Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close))
                 }
             }
@@ -176,7 +181,8 @@ internal fun PanelSheet(
 @Composable
 private fun Tabs(content: PanelContent, tab: PanelTab, onTab: (PanelTab) -> Unit, modifier: Modifier = Modifier) {
     val tabs = content.tabs()
-    PrimaryTabRow(selectedTabIndex = tabs.indexOf(tab).coerceAtLeast(0), modifier = modifier, containerColor = Color.Transparent) {
+    val selected = tabs.indexOf(tab).coerceAtLeast(0)
+    val tabItems: @Composable () -> Unit = {
         for (each in tabs) {
             Tab(
                 selected = each == tab,
@@ -191,10 +197,17 @@ private fun Tabs(content: PanelContent, tab: PanelTab, onTab: (PanelTab) -> Unit
                                 PanelTab.Results -> R.string.results
                             },
                         ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 },
             )
         }
+    }
+    if (tabs.size > 3) {
+        PrimaryScrollableTabRow(selectedTabIndex = selected, modifier = modifier, containerColor = Color.Transparent, edgePadding = 12.dp, tabs = tabItems)
+    } else {
+        PrimaryTabRow(selectedTabIndex = selected, modifier = modifier, containerColor = Color.Transparent, tabs = tabItems)
     }
 }
 
@@ -241,16 +254,22 @@ private fun Thumbnail(content: PanelContent, page: Int, current: Boolean, onClic
         }
     }
     val size = content.sizes[page]
-    val shape = RoundedCornerShape(8.dp)
+    val shape = MaterialTheme.shapes.small
     Column(
-        Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(4.dp),
+        Modifier.clip(MaterialTheme.shapes.medium).clickable(onClick = onClick).padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(size.width / size.height)
-                .then(if (current) Modifier.border(3.dp, colors.primary, shape) else Modifier)
+                .then(
+                    when {
+                        current -> Modifier.border(3.dp, colors.primary, shape)
+                        !content.dark -> Modifier.border(1.dp, colors.outlineVariant, shape)
+                        else -> Modifier
+                    },
+                )
                 .padding(if (current) 3.dp else 0.dp)
                 .clip(shape)
                 .background(if (content.dark) DarkPaper else Color.White),
@@ -280,7 +299,7 @@ private fun Contents(content: PanelContent, onJump: (OutlineItem) -> Unit, modif
         return
     }
     if (items.isEmpty()) {
-        PanelEmptyState(R.string.no_contents, modifier)
+        PanelEmptyState(R.string.no_contents, modifier, icon = R.drawable.ic_toc)
         return
     }
     val tree = remember(items) { Tree(items) }
@@ -318,6 +337,7 @@ private fun Contents(content: PanelContent, onJump: (OutlineItem) -> Unit, modif
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Entry(
     item: OutlineItem,
@@ -342,7 +362,7 @@ private fun Entry(
     ) {
         if (branch) {
             val turn = animateFloatAsState(if (isOpen) 90f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "chevron")
-            IconButton(onClick = onToggle) {
+            IconButton(onClick = onToggle, shapes = IconButtonDefaults.shapes()) {
                 Icon(
                     painterResource(R.drawable.ic_chevron_right),
                     contentDescription = stringResource(if (isOpen) R.string.collapse else R.string.expand),
@@ -407,9 +427,30 @@ private class Tree(private val items: List<OutlineItem>) {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun PanelEmptyState(@StringRes message: Int, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+internal fun PanelEmptyState(@StringRes message: Int, modifier: Modifier = Modifier, @DrawableRes icon: Int? = null) {
+    Column(
+        modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (icon != null) {
+            Box(
+                Modifier
+                    .size(80.dp)
+                    .clip(MaterialShapes.Cookie9Sided.toShape())
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(icon),
+                    contentDescription = null,
+                    modifier = Modifier.size(32.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         Text(
             stringResource(message),
             style = MaterialTheme.typography.bodyLarge,

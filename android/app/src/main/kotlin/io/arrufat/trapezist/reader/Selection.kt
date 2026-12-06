@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,8 +16,12 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -115,7 +121,15 @@ internal fun BoxScope.SelectionOverlay(
     Handle(start, end = false, line = startLine, placement, onDrag, onDragging)
     Handle(end, end = true, line = endLine, placement, onDrag, onDragging)
     if (!dragging) {
-        FloatingBar(placement, r, clearTop, below = HandleSize, padding = PaddingValues(horizontal = 4.dp)) {
+        FloatingBar(
+            placement,
+            r,
+            clearTop,
+            below = HandleSize,
+            shape = CircleShape,
+            padding = PaddingValues(horizontal = 4.dp),
+            rowModifier = Modifier.horizontalScroll(rememberScrollState()),
+        ) {
             if (onHighlight != null) Action(R.string.highlight, onHighlight)
             Action(R.string.copy, onCopy)
             Action(R.string.share, onShare)
@@ -131,16 +145,18 @@ internal fun FloatingBar(
     rects: FloatArray,
     clearTop: Dp,
     below: Dp = 0.dp,
+    shape: Shape = MaterialTheme.shapes.extraLarge,
     padding: PaddingValues = PaddingValues(4.dp),
+    rowModifier: Modifier = Modifier,
     content: @Composable RowScope.() -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         shadowElevation = 6.dp,
         modifier = Modifier.floatBeside(placement, rects, clearTop, below),
     ) {
-        Row(Modifier.padding(padding), verticalAlignment = Alignment.CenterVertically, content = content)
+        Row(rowModifier.padding(padding), verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }
 
@@ -176,10 +192,11 @@ private fun Modifier.floatBeside(placement: Placement, rects: FloatArray, clearT
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Action(label: Int, onClick: () -> Unit) {
-    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 10.dp)) {
-        Text(stringResource(label), style = MaterialTheme.typography.labelLarge)
+    TextButton(onClick = onClick, shapes = ButtonDefaults.shapes(), contentPadding = PaddingValues(horizontal = 10.dp)) {
+        Text(stringResource(label), style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }
 

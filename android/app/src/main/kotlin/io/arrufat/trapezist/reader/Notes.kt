@@ -180,7 +180,7 @@ internal fun AnnotationList(content: PanelContent, annots: suspend (Int) -> List
     Box(modifier.fillMaxSize()) {
         val list = found
         if (list != null && list.isEmpty() && scanned >= 1f) {
-            PanelEmptyState(R.string.no_annotations)
+            PanelEmptyState(R.string.no_annotations, icon = R.drawable.ic_draw)
         }
         LazyColumn(
             contentPadding = panelListPadding(top = 8.dp, extraBottom = 16.dp),

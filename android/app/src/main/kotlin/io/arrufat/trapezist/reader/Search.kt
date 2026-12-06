@@ -341,7 +341,7 @@ internal fun SearchToolbar(
 internal fun Results(search: SearchState, label: (Int) -> String, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val matches = search.matches
     if (matches.isEmpty()) {
-        PanelEmptyState(if (search.scanning) R.string.searching else R.string.no_matches, modifier)
+        PanelEmptyState(if (search.scanning) R.string.searching else R.string.no_matches, modifier, icon = R.drawable.ic_search)
         return
     }
     val list = rememberLazyListState()
