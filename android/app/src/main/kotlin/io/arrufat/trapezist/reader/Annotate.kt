@@ -134,9 +134,9 @@ internal fun AnnotateToolbar(
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var choosing by remember { mutableStateOf(false) }
     val styled = tool == Tool.Marker || tool == Tool.Pen
-    if (!styled) choosing = false
+    // Closed again whenever the style button goes away
+    var choosing by remember(styled) { mutableStateOf(false) }
     HorizontalFloatingToolbar(
         expanded = true,
         modifier = modifier,
