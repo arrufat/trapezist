@@ -90,6 +90,8 @@
     <string name="save_failed_body">The file couldn’t be written.</string>
     <string name="annotate">Annotate</string>
     <string name="done">Done</string>
+    <string name="scroll">Scroll</string>
+    <string name="style">Style</string>
     <string name="signature">Signature</string>
     <string name="signatures">Signatures</string>
     <string name="draw_signature">Draw a signature</string>

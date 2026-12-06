@@ -764,30 +764,40 @@ fun Reader(
             val titleModifier = Modifier.padding(top = bars.calculateTopPadding() + 12.dp, start = 16.dp, end = 16.dp)
             val toolbarModifier = Modifier.padding(bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset)
             val motion = MaterialTheme.motionScheme
+            val chromeMode = when {
+                search.active -> 1
+                annotating -> 2
+                else -> 0
+            }
             Chrome(
                 // Kept in view while searching or annotating
                 chromeVisible,
                 title = {
                     AnimatedContent(
-                        targetState = search.active,
+                        targetState = chromeMode,
                         transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
                         label = "topChrome",
-                    ) { searching ->
-                        if (searching) {
-                            SearchBar(search, document.pageCount, onSubmit = { focusManager.clearFocus() }, titleModifier)
-                        } else {
-                            TitlePill(document.name, opened.edits, onBack, onSave, titleModifier.padding(horizontal = 8.dp))
+                    ) { activeMode ->
+                        when (activeMode) {
+                            1 -> SearchBar(search, document.pageCount, onSubmit = { focusManager.clearFocus() }, titleModifier)
+                            2 -> AnnotateBar(
+                                tool = tool,
+                                settings = settings,
+                                edits = opened.edits,
+                                canUndo = opened.edits.canUndo || sketch?.isEmpty == false,
+                                canRedo = opened.edits.canRedo && sketch == null,
+                                onUndo = { undoOrRedo(false) },
+                                onRedo = { undoOrRedo(true) },
+                                onSave = onSave,
+                                modifier = titleModifier.padding(horizontal = 8.dp),
+                            )
+                            else -> TitlePill(document.name, opened.edits, onBack, onSave, titleModifier.padding(horizontal = 8.dp))
                         }
                     }
                 },
             ) {
-                val mode = when {
-                    search.active -> 1
-                    annotating -> 2
-                    else -> 0
-                }
                 AnimatedContent(
-                    targetState = mode,
+                    targetState = chromeMode,
                     transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
                     label = "bottomChrome",
                 ) { activeMode ->
@@ -811,10 +821,6 @@ fun Reader(
                             },
                             settings = settings,
                             onUpdateSettings = onUpdateSettings,
-                            canUndo = opened.edits.canUndo || sketch?.isEmpty == false,
-                            canRedo = opened.edits.canRedo && sketch == null,
-                            onUndo = { undoOrRedo(false) },
-                            onRedo = { undoOrRedo(true) },
                             onSign = {
                                 settle()
                                 signing = true

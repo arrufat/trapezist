@@ -6,19 +6,21 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,14 +93,14 @@ internal fun Annot.picked(page: Int): Picked {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun MarkupChoices(kind: Markup, color: Int, onKind: (Markup) -> Unit, onColor: (Int) -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row {
-            for (choice in Markup.entries) {
-                IconToggleButton(
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+            Markup.entries.forEachIndexed { index, choice ->
+                ToggleButton(
                     checked = choice == kind,
                     onCheckedChange = { onKind(choice) },
-                    shapes = IconButtonDefaults.toggleableShapes(),
-                    colors = choiceColors(),
+                    shapes = connectedChoiceShapes(index, Markup.entries.lastIndex),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                 ) {
                     Icon(painterResource(choice.icon), contentDescription = stringResource(choice.label))
                 }
@@ -111,15 +113,15 @@ internal fun MarkupChoices(kind: Markup, color: Int, onKind: (Markup) -> Unit, o
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun InkChoices(width: Float, color: Int, onWidth: (Float) -> Unit, onColor: (Int) -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row {
-            for (choice in PenWidths) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+            PenWidths.forEachIndexed { index, choice ->
                 val label = pluralStringResource(R.plurals.width_points, choice.roundToInt(), choice.roundToInt())
-                IconToggleButton(
+                ToggleButton(
                     checked = choice == width,
                     onCheckedChange = { onWidth(choice) },
-                    shapes = IconButtonDefaults.toggleableShapes(),
-                    colors = choiceColors(),
+                    shapes = connectedChoiceShapes(index, PenWidths.lastIndex),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
                     modifier = Modifier.semantics { contentDescription = label },
                 ) {
                     Box(
@@ -135,11 +137,13 @@ internal fun InkChoices(width: Float, color: Int, onWidth: (Float) -> Unit, onCo
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun choiceColors() = IconButtonDefaults.iconToggleButtonColors(
-    checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-    checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-)
+private fun connectedChoiceShapes(index: Int, lastIndex: Int) = when (index) {
+    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+    lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+}
 
 @Composable
 private fun ColorChoices(colors: List<Int>, color: Int, onColor: (Int) -> Unit) {
@@ -166,6 +170,7 @@ private fun Swatch(color: Int, chosen: Boolean, onClick: () -> Unit) {
 }
 
 /** Over [picked], what it can become, and a way to delete it; every choice applies at once */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun BoxScope.MarkupPicker(
     picked: Picked,
@@ -177,17 +182,21 @@ internal fun BoxScope.MarkupPicker(
     onComment: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    FloatingBar(placement, picked.rects, clearTop) {
+    FloatingBar(placement, picked.rects, clearTop, padding = PaddingValues(8.dp)) {
         if (picked.kind != null) {
             MarkupChoices(picked.kind, picked.color, onKind, onColor)
         } else {
             InkChoices(picked.width, picked.color, onWidth, onColor)
         }
-        Column {
-            IconButton(onClick = onComment) {
+        Column(Modifier.padding(start = 4.dp)) {
+            IconButton(onClick = onComment, shapes = IconButtonDefaults.shapes()) {
                 Icon(painterResource(R.drawable.ic_add_comment), contentDescription = stringResource(R.string.comment))
             }
-            IconButton(onClick = onDelete) {
+            IconButton(
+                onClick = onDelete,
+                shapes = IconButtonDefaults.shapes(),
+                colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) {
                 Icon(painterResource(R.drawable.ic_delete), contentDescription = stringResource(R.string.delete))
             }
         }

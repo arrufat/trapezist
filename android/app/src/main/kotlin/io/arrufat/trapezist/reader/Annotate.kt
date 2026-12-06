@@ -1,27 +1,43 @@
 package io.arrufat.trapezist.reader
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.FloatingToolbarDefaults.VibrantFloatingActionButton
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -31,6 +47,8 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.R
 import io.arrufat.trapezist.core.Document
@@ -40,9 +58,69 @@ import io.arrufat.trapezist.data.Settings
 /** What a finger does on the pages while annotating; [Hand] scrolls, as when reading */
 enum class Tool { Hand, Marker, Pen, Note }
 
+/** Top pill while annotating: active tool state, undo/redo, and save when modified */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun AnnotateBar(
+    tool: Tool,
+    settings: Settings,
+    edits: Edits,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onSave: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val label = stringResource(
+        when (tool) {
+            Tool.Hand -> R.string.scroll
+            Tool.Marker -> settings.markKind.label
+            Tool.Pen -> R.string.pen
+            Tool.Note -> R.string.note
+        },
+    )
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        shadowElevation = 3.dp,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.animateContentSize().padding(start = 18.dp, end = 6.dp)) {
+            Text(
+                label,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (tool == Tool.Hand) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(end = 4.dp),
+            )
+            IconButton(onClick = onUndo, enabled = canUndo, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(R.drawable.ic_undo), contentDescription = stringResource(R.string.undo))
+            }
+            IconButton(onClick = onRedo, enabled = canRedo, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(R.drawable.ic_redo), contentDescription = stringResource(R.string.redo))
+            }
+            if (edits.unsaved) {
+                FilledTonalButton(
+                    onClick = onSave,
+                    enabled = !edits.saving,
+                    shapes = ButtonDefaults.shapes(),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    modifier = Modifier.padding(start = 4.dp).heightIn(min = 40.dp),
+                ) {
+                    if (edits.saving) {
+                        LoadingIndicator(Modifier.size(24.dp))
+                    } else {
+                        Text(stringResource(R.string.save))
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
- * The tools, the chosen one tapped again to scroll; signatures, the marker's or pen's style, undo
- * and redo; its button ends annotating
+ * The tools, the chosen one tapped again to scroll; signatures, and the marker's or pen's style
+ * when either is active; its button ends annotating
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -51,15 +129,13 @@ internal fun AnnotateToolbar(
     onTool: (Tool) -> Unit,
     settings: Settings,
     onUpdateSettings: ((Settings) -> Settings) -> Unit,
-    canUndo: Boolean,
-    canRedo: Boolean,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
     onSign: () -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var choosing by remember { mutableStateOf(false) }
+    val styled = tool == Tool.Marker || tool == Tool.Pen
+    if (!styled) choosing = false
     HorizontalFloatingToolbar(
         expanded = true,
         modifier = modifier,
@@ -73,58 +149,63 @@ internal fun AnnotateToolbar(
         VibrantToggleButton(tool == Tool.Marker, { onTool(if (it) Tool.Marker else Tool.Hand) }, settings.markKind.icon, settings.markKind.label)
         VibrantToggleButton(tool == Tool.Pen, { onTool(if (it) Tool.Pen else Tool.Hand) }, R.drawable.ic_stylus, R.string.pen)
         VibrantToggleButton(tool == Tool.Note, { onTool(if (it) Tool.Note else Tool.Hand) }, R.drawable.ic_sticky_note_2, R.string.note)
-        IconButton(onClick = onSign) {
+        IconButton(onClick = onSign, shapes = IconButtonDefaults.shapes()) {
             Icon(painterResource(R.drawable.ic_signature), contentDescription = stringResource(R.string.signature))
         }
-        val pen = tool == Tool.Pen
-        val color = if (pen) settings.penColor else settings.markColor
-        Box {
-            IconButton(onClick = { choosing = true }) {
-                Box(
-                    Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onPrimaryContainer)
-                        .padding(2.dp)
-                        .clip(CircleShape)
-                        .background(Color(color)),
-                )
-            }
-            DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
-                if (pen) {
-                    InkChoices(
-                        settings.penWidth,
-                        color,
-                        onWidth = { width -> onUpdateSettings { it.copy(penWidth = width) } },
-                        onColor = { chosen ->
-                            onUpdateSettings { it.copy(penColor = chosen) }
-                            choosing = false
-                        },
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                } else {
-                    MarkupChoices(
-                        settings.markKind,
-                        color,
-                        onKind = { kind ->
-                            onUpdateSettings { it.copy(markKind = kind) }
-                            onTool(Tool.Marker)
-                        },
-                        onColor = { chosen ->
-                            onUpdateSettings { it.copy(markColor = chosen) }
-                            onTool(Tool.Marker)
-                            choosing = false
-                        },
-                        modifier = Modifier.padding(horizontal = 4.dp),
+        AnimatedVisibility(
+            visible = styled,
+            enter = expandHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeIn(),
+            exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
+        ) {
+            val pen = tool == Tool.Pen
+            val color = if (pen) settings.penColor else settings.markColor
+            val styleLabel = stringResource(R.string.style)
+            Box {
+                IconButton(
+                    onClick = { choosing = true },
+                    shapes = IconButtonDefaults.shapes(),
+                    modifier = Modifier.semantics { contentDescription = styleLabel },
+                ) {
+                    Box(
+                        Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.onPrimaryContainer)
+                            .padding(2.dp)
+                            .clip(CircleShape)
+                            .background(Color(color)),
                     )
                 }
+                DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                    if (pen) {
+                        InkChoices(
+                            settings.penWidth,
+                            color,
+                            onWidth = { width -> onUpdateSettings { it.copy(penWidth = width) } },
+                            onColor = { chosen ->
+                                onUpdateSettings { it.copy(penColor = chosen) }
+                                choosing = false
+                            },
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                    } else {
+                        MarkupChoices(
+                            settings.markKind,
+                            color,
+                            onKind = { kind ->
+                                onUpdateSettings { it.copy(markKind = kind) }
+                                onTool(Tool.Marker)
+                            },
+                            onColor = { chosen ->
+                                onUpdateSettings { it.copy(markColor = chosen) }
+                                onTool(Tool.Marker)
+                                choosing = false
+                            },
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                    }
+                }
             }
-        }
-        IconButton(onClick = onUndo, enabled = canUndo) {
-            Icon(painterResource(R.drawable.ic_undo), contentDescription = stringResource(R.string.undo))
-        }
-        IconButton(onClick = onRedo, enabled = canRedo) {
-            Icon(painterResource(R.drawable.ic_redo), contentDescription = stringResource(R.string.redo))
         }
     }
 }
