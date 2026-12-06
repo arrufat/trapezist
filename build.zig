@@ -48,7 +48,8 @@ pub fn build(b: *std.Build) void {
     mupdf_translator.defineCMacro("TPZ_TRANSLATE_C", null);
     if (android) |a| {
         // Clang defines these from a versioned triple, which translate-c doesn't pass;
-        // NDK r30's headers refuse to build without them
+        // NDK r30's headers refuse to build without them. Aro defines them since 2acd4ac;
+        // drop these once translate_c pins an Aro that has it.
         const level = b.fmt("{d}", .{a.api_level});
         mupdf_translator.defineCMacro("__ANDROID_API__", level);
         mupdf_translator.defineCMacro("__ANDROID_MIN_SDK_VERSION__", level);
