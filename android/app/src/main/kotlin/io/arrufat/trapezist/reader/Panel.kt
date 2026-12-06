@@ -1,21 +1,10 @@
 package io.arrufat.trapezist.reader
 
 import android.util.SizeF
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Tab
-import androidx.compose.runtime.produceState
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import java.io.IOException
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,11 +15,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -38,9 +28,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -48,13 +42,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -65,13 +62,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.R
+import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.OutlineItem
+import java.io.IOException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -91,15 +92,17 @@ internal class PanelContent(
     val dark: Boolean,
     /** While searching */
     val search: SearchState?,
+    /** A page's annotations, in a PDF */
+    val annots: (suspend (Int) -> List<Annot>)?,
 ) {
     fun label(page: Int): String = labels?.getOrNull(page) ?: (page + 1).toString()
 }
 
-internal enum class PanelTab { Contents, Pages, Results }
+internal enum class PanelTab { Contents, Pages, Annotations, Results }
 
-/** Results only while searching */
+/** Annotations only in PDFs, Results only while searching */
 private fun PanelContent.tabs(): List<PanelTab> =
-    if (search != null) PanelTab.entries else PanelTab.entries - PanelTab.Results
+    PanelTab.entries.filter { (it != PanelTab.Results || search != null) && (it != PanelTab.Annotations || annots != null) }
 
 /** Somewhere to go: a page, and a point down it in points */
 internal typealias Jump = (page: Int, y: Float) -> Unit
@@ -112,6 +115,7 @@ internal fun PanelPane(
     onTab: (PanelTab) -> Unit,
     onJump: Jump,
     onResult: (Int) -> Unit,
+    onAnnot: (Listed) -> Unit,
     onClose: () -> Unit,
 ) {
     Surface(
@@ -127,7 +131,7 @@ internal fun PanelPane(
                     Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close_panel))
                 }
             }
-            Body(content, tab, onJump, onResult, Modifier.weight(1f))
+            Body(content, tab, onJump, onResult, onAnnot, Modifier.weight(1f))
         }
     }
 }
@@ -141,6 +145,7 @@ internal fun PanelSheet(
     onTab: (PanelTab) -> Unit,
     onJump: Jump,
     onResult: (Int) -> Unit,
+    onAnnot: (Listed) -> Unit,
     onClose: () -> Unit,
 ) {
     // Fully open: a table of contents wants the height
@@ -158,6 +163,10 @@ internal fun PanelSheet(
             },
             onResult = {
                 onResult(it)
+                hide()
+            },
+            onAnnot = {
+                onAnnot(it)
                 hide()
             },
             Modifier.fillMaxHeight(),
@@ -180,6 +189,7 @@ private fun Tabs(content: PanelContent, tab: PanelTab, onTab: (PanelTab) -> Unit
                             when (each) {
                                 PanelTab.Contents -> R.string.contents
                                 PanelTab.Pages -> R.string.pages
+                                PanelTab.Annotations -> R.string.annotations
                                 PanelTab.Results -> R.string.results
                             },
                         ),
@@ -191,9 +201,11 @@ private fun Tabs(content: PanelContent, tab: PanelTab, onTab: (PanelTab) -> Unit
 }
 
 @Composable
-private fun Body(content: PanelContent, tab: PanelTab, onJump: Jump, onResult: (Int) -> Unit, modifier: Modifier = Modifier) {
+private fun Body(content: PanelContent, tab: PanelTab, onJump: Jump, onResult: (Int) -> Unit, onAnnot: (Listed) -> Unit, modifier: Modifier = Modifier) {
     val search = content.search
+    val annots = content.annots
     when {
+        tab == PanelTab.Annotations && annots != null -> AnnotationList(content, annots, onAnnot, modifier)
         tab == PanelTab.Pages -> PageGrid(content, onJump = { onJump(it, 0f) }, modifier)
         tab == PanelTab.Results && search != null -> Results(search, content::label, onResult, modifier)
         else -> Contents(content, onJump = { onJump(it.page, it.y) }, modifier)

@@ -63,26 +63,31 @@ internal val Markup.label: Int
 
 /**
  * Markup or a drawing chosen on [page], to change: [kind] null for a drawing, [width] its
- * stroke; its [rects] as the lines it was made over, or its box
+ * stroke, [comment] what's written about it; its [rects] as the lines it was made over, or
+ * its box
  */
-internal class Picked(val page: Int, val id: Int, val kind: Markup?, val color: Int, val width: Float, val rects: FloatArray)
+internal class Picked(val page: Int, val id: Int, val kind: Markup?, val color: Int, val width: Float, val rects: FloatArray, val comment: String = "")
 
-/** The markup or drawing under [at], a point in the pages' box, topmost first; null if none */
-internal suspend fun pickAt(document: Document, rows: Rows, list: LazyListState, zoom: ZoomState, at: Offset): Picked? {
+/** The markup, drawing or note under [at], a point in the pages' box, topmost first; null if none */
+internal suspend fun annotAt(document: Document, rows: Rows, list: LazyListState, zoom: ZoomState, at: Offset): Listed? {
     if (!document.isPdf) return null
     val point = pagePointAt(rows, list, zoom, at) ?: return null
-    // Some of a finger's width around thin strokes
+    // Some of a finger's width around thin strokes and small icons
     val slop = 8 * Resources.getSystem().displayMetrics.density * point.pointsPerPixel
     val annot = document.annots(point.page).lastOrNull {
-        (it.markup != null && it.contains(point.x, point.y)) || (it.type == Annot.INK && it.contains(point.x, point.y, slop))
+        when {
+            it.markup != null -> it.contains(point.x, point.y)
+            it.type == Annot.INK || it.type == Annot.NOTE -> it.contains(point.x, point.y, slop)
+            else -> false
+        }
     } ?: return null
-    return annot.picked(point.page)
+    return Listed(point.page, annot)
 }
 
 internal fun Annot.picked(page: Int): Picked {
     val fallback = if (type == Annot.INK) PenColors[0] else MarkupColors[0]
     val color = if (hasColor) android.graphics.Color.rgb((red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt()) else fallback
-    return Picked(page, id, markup, color, borderWidth, floatArrayOf(x0, y0, x1, y1))
+    return Picked(page, id, markup, color, borderWidth, floatArrayOf(x0, y0, x1, y1), contents.orEmpty())
 }
 
 /**
@@ -179,6 +184,7 @@ internal fun BoxScope.MarkupPicker(
     onKind: (Markup) -> Unit,
     onWidth: (Float) -> Unit,
     onColor: (Int) -> Unit,
+    onComment: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Surface(
@@ -193,9 +199,13 @@ internal fun BoxScope.MarkupPicker(
             } else {
                 InkChoices(picked.width, picked.color, onWidth, onColor)
             }
-            val delete = stringResource(R.string.delete)
-            IconButton(onClick = onDelete, modifier = Modifier.semantics { contentDescription = delete }) {
-                Icon(painterResource(R.drawable.ic_delete), contentDescription = null)
+            Column {
+                IconButton(onClick = onComment) {
+                    Icon(painterResource(R.drawable.ic_add_comment), contentDescription = stringResource(R.string.comment))
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(painterResource(R.drawable.ic_delete), contentDescription = stringResource(R.string.delete))
+                }
             }
         }
     }

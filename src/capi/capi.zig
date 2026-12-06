@@ -627,6 +627,26 @@ export fn tpz_set_annot_style(doc: *Document, page: i32, id: i32, rgb: ?*const [
     return .ok;
 }
 
+/// Its icon's top-left corner at (x, y), kept on the page; `text` UTF-8
+export fn tpz_add_note(doc: *Document, page: i32, x: f32, y: f32, rgb: *const [3]f32, text: [*:0]const u8, id: *i32) Status {
+    id.* = 0;
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    id.* = doc.addNote(i, x, y, rgb.*, std.mem.span(text)) catch return .edit_failed;
+    return .ok;
+}
+
+export fn tpz_set_annot_contents(doc: *Document, page: i32, id: i32, text: [*:0]const u8) Status {
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    doc.setAnnotContents(i, id, std.mem.span(text), false) catch return .edit_failed;
+    return .ok;
+}
+
 /// Mirrors `tpz_changed`
 pub const Changed = extern struct { kind: i32, page: i32 };
 
@@ -1164,6 +1184,25 @@ test "C API marks text up, changes it, undoes, redoes, deletes and saves it" {
         try std.testing.expect(a.rect.x0 <= 100 and a.rect.y0 <= 300 and a.rect.x1 >= 200 and a.rect.y1 >= 420);
     }
     try std.testing.expectEqual(Status.ok, tpz_delete_annot(d, 1, ink));
+
+    // A note, then its text changed
+    var note: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_add_note(d, 1, 50, 60, &yellow, "Café ☕", &note));
+    try std.testing.expectEqual(Status.ok, tpz_set_annot_contents(d, 1, note, "Tea"));
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 1, &annots, &count));
+    {
+        defer tpz_free(annots);
+        const a = annots.?[@intCast(count - 1)];
+        try std.testing.expectEqual(note, a.id);
+        try std.testing.expectEqual(@as(i32, 0), a.type);
+        try std.testing.expectEqualStrings("Tea", std.mem.span(a.contents.?));
+        try std.testing.expect(a.rect.x0 >= 50 and a.rect.y0 >= 60);
+    }
+    try std.testing.expectEqual(Status.ok, tpz_undo(d, &what));
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 1, &annots, &count));
+    try std.testing.expectEqualStrings("Café ☕", std.mem.span(annots.?[@intCast(count - 1)].contents.?));
+    tpz_free(annots);
+    try std.testing.expectEqual(Status.ok, tpz_delete_annot(d, 1, note));
 
     // Deleted and undone, so one is saved
     try std.testing.expectEqual(Status.ok, tpz_delete_annot(d, 1, changed_id));

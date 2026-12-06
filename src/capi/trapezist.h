@@ -271,6 +271,11 @@ tpz_status tpz_add_ink(tpz_document *doc, int32_t page, const int32_t *stroke_co
 /* A new color, rgb NULL to keep it, and stroke width, 0 to keep it: ink's and shapes' */
 tpz_status tpz_set_annot_style(tpz_document *doc, int32_t page, int32_t id, const float rgb[3],
                                float border_width);
+/* A note with its icon's top-left corner at (x, y), kept on the page */
+tpz_status tpz_add_note(tpz_document *doc, int32_t page, float x, float y, const float rgb[3],
+                        const char *text, int32_t *id);
+/* A note's text, or any annotation's comment */
+tpz_status tpz_set_annot_contents(tpz_document *doc, int32_t page, int32_t id, const char *text);
 
 /* What an undo or a redo changed */
 typedef enum {

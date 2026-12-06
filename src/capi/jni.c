@@ -628,6 +628,29 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_setAnnotStyle(JNIEn
     if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't change the annotation");
 }
 
+/* Returns the new note's id */
+JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addNote(JNIEnv *env, jclass cls, jlong doc, jint page, jfloat x,
+                                                                     jfloat y, jfloatArray rgb, jstring text) {
+    float color[3];
+    if (!read_rgb(env, rgb, color)) return 0;
+    char *t = jstring_to_utf8(env, text);
+    if (!t) return 0;
+    int32_t id;
+    tpz_status st = tpz_add_note(DOC(doc), page, x, y, color, t, &id);
+    free(t);
+    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't add the note");
+    return id;
+}
+
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_setAnnotContents(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                              jint id, jstring text) {
+    char *t = jstring_to_utf8(env, text);
+    if (!t) return;
+    tpz_status st = tpz_set_annot_contents(DOC(doc), page, id, t);
+    free(t);
+    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't change the note");
+}
+
 JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_canUndo(JNIEnv *env, jclass cls, jlong doc) {
     return tpz_can_undo(DOC(doc));
 }

@@ -89,6 +89,16 @@
     <string name="undo">Undo</string>
     <string name="redo">Redo</string>
     <string name="pen">Pen</string>
+    <string name="note">Note</string>
+    <string name="new_note">New note</string>
+    <string name="comment">Comment</string>
+    <string name="close">Close</string>
+    <string name="annotations">Notes</string>
+    <string name="no_annotations">No annotations yet</string>
+    <string name="drawing">Drawing</string>
+    <string name="text_box">Text box</string>
+    <string name="stamp">Stamp</string>
+    <string name="annotation">Annotation</string>
     <string name="width_points">%1$d points wide</string>
     <string name="highlight">Highlight</string>
     <string name="strike_out">Strike out</string>

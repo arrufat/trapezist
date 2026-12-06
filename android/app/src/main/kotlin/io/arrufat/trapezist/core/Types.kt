@@ -88,6 +88,7 @@ class Annot(
 
     companion object {
         const val NOTE = 0
+        const val LINK = 1
         const val FREE_TEXT = 2
         const val HIGHLIGHT = 8
         const val UNDERLINE = 9
@@ -95,6 +96,7 @@ class Annot(
         const val STRIKE_OUT = 11
         const val STAMP = 13
         const val INK = 15
+        const val POPUP = 16
         const val WIDGET = 20
 
         const val WIDGET_TEXT = 1

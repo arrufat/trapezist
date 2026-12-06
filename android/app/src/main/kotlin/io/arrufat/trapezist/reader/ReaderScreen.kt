@@ -100,6 +100,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Opened
 import io.arrufat.trapezist.R
+import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.Changed
 import io.arrufat.trapezist.core.Markup
 import io.arrufat.trapezist.core.OutlineItem
@@ -134,6 +135,9 @@ private const val MaxSearchFromSelection = 100
 
 /** Where a double tap zooms in to */
 private const val DoubleTapZoom = 2.5f
+
+/** A note's icon's size, in points, as the core makes it */
+private const val NoteIcon = 20f
 
 /** How long the pen rests before its strokes become a drawing, in milliseconds */
 private const val PenRest = 1000L
@@ -200,6 +204,7 @@ fun Reader(
     var tool by rememberSaveable { mutableStateOf(Tool.Marker) }
     val styles = rememberSaveable(saver = Styles.Saver) { Styles() }
     var picked by remember { mutableStateOf<Picked?>(null) }
+    var noting by remember { mutableStateOf<Noting?>(null) }
     // Once a stylus has drawn, fingers only scroll and zoom: a palm resting on the screen draws nothing
     var stylusSeen by rememberSaveable { mutableStateOf(false) }
     // One edit at a time, so each sees the ids the last one left
@@ -351,7 +356,7 @@ fun Reader(
     // At expanded widths the panel is a pane beside the pages, else a sheet over them
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
-        val panelContent = PanelContent(outline, labels, page, document.pageSizes, opened.thumbnails, opened.edits, dark, search.takeIf { it.active })
+        val panelContent = PanelContent(outline, labels, page, document.pageSizes, opened.thumbnails, opened.edits, dark, search.takeIf { it.active }, document::annots.takeIf { document.isPdf })
         val shownTab = if (tab == PanelTab.Results && !search.active) PanelTab.Contents else tab
         val onResult: (Int) -> Unit = { i -> search.select(i)?.let(showMatch) }
         // Every jump can be gone back from
@@ -373,6 +378,12 @@ fun Reader(
                 }
             }
         }
+        // A note is opened too
+        val onAnnot: (Listed) -> Unit = { listed ->
+            // Clear of the title above it
+            jump(listed.page, maxOf(0f, listed.annot.y0 - 72f))
+            if (listed.annot.type == Annot.NOTE) noting = listed.annot.noting(listed.page, editable = true)
+        }
         BackHandler(enabled = history.isNotEmpty()) { back() }
         // Before going back, annotating ends, a search closes, and before them a selection
         BackHandler(enabled = annotating) { stopAnnotating() }
@@ -385,7 +396,7 @@ fun Reader(
                 enter = expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
                 exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
             ) {
-                PanelPane(panelContent, shownTab, onTab = { tab = it }, onJump = jump, onResult = onResult, onClose = { panel = false })
+                PanelPane(panelContent, shownTab, onTab = { tab = it }, onJump = jump, onResult = onResult, onAnnot = onAnnot, onClose = { panel = false })
             }
             BoxWithConstraints(
                 Modifier
@@ -398,7 +409,7 @@ fun Reader(
                         enabled = annotating,
                         draws = { type ->
                             if (type == PointerType.Stylus) stylusSeen = true
-                            tool != Tool.Hand && (type == PointerType.Stylus || !stylusSeen)
+                            (tool == Tool.Marker || tool == Tool.Pen) && (type == PointerType.Stylus || !stylusSeen)
                         },
                         onDrag = { from, to ->
                             if (tool == Tool.Pen) {
@@ -446,8 +457,8 @@ fun Reader(
                         },
                         onErase = { at ->
                             edit {
-                                val hit = pickAt(document, rows, list, zoom, at)?.takeIf { it.kind == null } ?: return@edit
-                                document.deleteAnnot(hit.page, hit.id)
+                                val hit = annotAt(document, rows, list, zoom, at)?.takeIf { it.annot.type == Annot.INK } ?: return@edit
+                                document.deleteAnnot(hit.page, hit.annot.id)
                                 opened.edits.apply(document, Changed(hit.page), opened.thumbnails)
                             }
                         },
@@ -463,14 +474,28 @@ fun Reader(
                                     picked = null
                                     return@detectTapGestures
                                 }
+                                if (annotating && tool == Tool.Note) {
+                                    // A note opened, else a new one, its icon centered where it's tapped
+                                    val point = pagePointAt(rows, list, zoom, at) ?: return@detectTapGestures
+                                    scope.launch {
+                                        val hit = annotAt(document, rows, list, zoom, at)?.takeIf { it.annot.type == Annot.NOTE }
+                                        noting = hit?.annot?.noting(hit.page, editable = true)
+                                            ?: Noting(point.page, 0, "", point.x - NoteIcon / 2, point.y - NoteIcon / 2)
+                                    }
+                                    return@detectTapGestures
+                                }
                                 scope.launch {
                                     val link = linkAt(document, rows, list, zoom, at)
                                     val uri = link?.uri
                                     when {
                                         link == null -> {
-                                            // Markup to change, else the chrome comes and goes
-                                            val markup = pickAt(document, rows, list, zoom, at)
-                                            if (markup != null) picked = markup else chrome = !chrome
+                                            // A note to read, markup or a drawing to change, else the chrome comes and goes
+                                            val hit = annotAt(document, rows, list, zoom, at)
+                                            when {
+                                                hit == null -> chrome = !chrome
+                                                hit.annot.type == Annot.NOTE -> noting = hit.annot.noting(hit.page, editable = true)
+                                                else -> picked = hit.annot.picked(hit.page)
+                                            }
                                         }
                                         uri == null -> jump(link.page, link.y)
                                         isSafe(uri) -> openUri(context, uri)
@@ -606,6 +631,10 @@ fun Reader(
                         onKind = { restyle(it, chosen.color, chosen.width) },
                         onWidth = { restyle(null, chosen.color, it) },
                         onColor = { restyle(chosen.kind, it, chosen.width) },
+                        onComment = {
+                            picked = null
+                            noting = Noting(chosen.page, chosen.id, chosen.comment, isNote = false)
+                        },
                         onDelete = {
                             picked = null
                             edit {
@@ -613,6 +642,31 @@ fun Reader(
                                 opened.edits.apply(document, Changed(chosen.page), opened.thumbnails)
                             }
                         },
+                    )
+                }
+
+                noting?.let { note ->
+                    NoteSheet(
+                        note,
+                        onSave = { text ->
+                            noting = null
+                            edit {
+                                if (note.id == 0) {
+                                    document.addNote(note.page, note.x, note.y, NoteColor, text)
+                                } else {
+                                    document.setContents(note.page, note.id, text)
+                                }
+                                opened.edits.apply(document, Changed(note.page), opened.thumbnails)
+                            }
+                        },
+                        onDelete = {
+                            noting = null
+                            edit {
+                                document.deleteAnnot(note.page, note.id)
+                                opened.edits.apply(document, Changed(note.page), opened.thumbnails)
+                            }
+                        },
+                        onDismiss = { noting = null },
                     )
                 }
 
@@ -691,7 +745,7 @@ fun Reader(
             }
         }
         if (!wide && panel) {
-            PanelSheet(panelContent, shownTab, onTab = { tab = it }, onJump = jump, onResult = onResult, onClose = { panel = false })
+            PanelSheet(panelContent, shownTab, onTab = { tab = it }, onJump = jump, onResult = onResult, onAnnot = onAnnot, onClose = { panel = false })
         }
         confirming?.let { uri ->
             ConfirmLink(

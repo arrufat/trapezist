@@ -75,6 +75,11 @@ internal object Native {
     /** [rgb] null keeps the color, [width] 0 the stroke */
     @JvmStatic external fun setAnnotStyle(doc: Long, page: Int, id: Int, rgb: FloatArray?, width: Float)
 
+    /** The new note's id */
+    @JvmStatic external fun addNote(doc: Long, page: Int, x: Float, y: Float, rgb: FloatArray, text: String): Int
+
+    @JvmStatic external fun setAnnotContents(doc: Long, page: Int, id: Int, text: String)
+
     @JvmStatic external fun canUndo(doc: Long): Boolean
 
     @JvmStatic external fun canRedo(doc: Long): Boolean

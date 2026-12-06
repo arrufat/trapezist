@@ -145,6 +145,14 @@ class Document private constructor(
         Native.addInk(handle, page, strokes, points, width, rgb(color), android.graphics.Color.alpha(color) / 255f)
     }
 
+    /** A note with its icon's corner at ([x], [y]) in page points; its id */
+    suspend fun addNote(page: Int, x: Float, y: Float, color: Int, text: String): Int = onThread {
+        Native.addNote(handle, page, x, y, rgb(color), text)
+    }
+
+    /** A note's text, or another annotation's comment */
+    suspend fun setContents(page: Int, id: Int, text: String) = onThread { Native.setAnnotContents(handle, page, id, text) }
+
     /** A new [color], null to keep it, and stroke [width], 0 to keep it */
     suspend fun restyle(page: Int, id: Int, color: Int?, width: Float = 0f) = onThread {
         Native.setAnnotStyle(handle, page, id, color?.let(::rgb), width)

@@ -52,6 +52,9 @@ enum class Tool {
 
     /** Draws */
     Pen,
+
+    /** Puts a note where it taps */
+    Note,
 }
 
 /** What the marker makes and how the pen draws, as last chosen */
@@ -132,6 +135,14 @@ internal fun AnnotateToolbar(
             colors = toggleColors,
         ) {
             Icon(painterResource(R.drawable.ic_stylus), contentDescription = stringResource(R.string.pen))
+        }
+        IconToggleButton(
+            checked = tool == Tool.Note,
+            onCheckedChange = { onTool(Tool.Note) },
+            shapes = IconButtonDefaults.toggleableShapes(),
+            colors = toggleColors,
+        ) {
+            Icon(painterResource(R.drawable.ic_sticky_note_2), contentDescription = stringResource(R.string.note))
         }
         // The pen's color, else the marker's, and a menu of its colors and kinds or widths
         val pen = tool == Tool.Pen

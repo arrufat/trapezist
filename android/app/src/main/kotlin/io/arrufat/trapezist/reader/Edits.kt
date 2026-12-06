@@ -23,6 +23,10 @@ class Edits {
     var canRedo by mutableStateOf(false)
         private set
 
+    /** Bumped by every change, to look at the annotations again */
+    var changes by mutableIntStateOf(0)
+        private set
+
     /** Changed since the original was last written */
     var unsaved by mutableStateOf(false)
         private set
@@ -39,6 +43,7 @@ class Edits {
         val page = changed.page
         if (page == null) all++ else pages[page] = (pages[page] ?: 0) + 1
         thumbnails?.forget(page)
+        changes++
         unsaved = true
         val (undo, redo) = document.undoable()
         canUndo = undo
