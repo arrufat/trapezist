@@ -7,13 +7,14 @@ const c = @import("c");
 
 const Window = @import("../Window.zig");
 const recents = @import("../recents.zig");
+const Cover = @import("StartPage/Cover.zig");
 const ui = @import("../ui.zig");
 const cast = ui.cast;
 
 /// Cards hold the path of their document under this key
 const PATH_KEY = "tpz-path";
-/// and the stack of their pictures under this one
-const PICTURES_KEY = "tpz-pictures";
+/// and their cover under this one, unless a placeholder stands for it
+const COVER_KEY = "tpz-cover";
 /// Cover box, in CSS px; covers fit in it, standing on its bottom edge
 const cover_size = .{ .w = 132, .h = 186 };
 const shown_max = 24;
@@ -111,24 +112,18 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
     c.gtk_widget_add_css_class(card, "tpz-recent");
     c.gtk_widget_set_tooltip_text(card, e.path.ptr);
 
-    // The cover, or the page where reading stopped on hover, with the reading progress over
-    // its foot and a remove button
+    // The cover, opening on hover onto the page where reading stopped, with the reading
+    // progress over its foot and a remove button
     const cover_box = c.gtk_overlay_new();
     c.gtk_widget_set_size_request(cover_box, cover_size.w, cover_size.h);
-    const cover = pictureWidget(e.path, .cover);
-    const pictures: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
-    c.gtk_stack_set_transition_type(pictures, c.GTK_STACK_TRANSITION_TYPE_CROSSFADE);
-    c.gtk_stack_set_transition_duration(pictures, 150);
-    _ = c.gtk_stack_add_named(pictures, cover.widget, "cover");
-    if (e.position.page > 0 and hasPicture(e.path, .page)) {
-        _ = c.gtk_stack_add_named(pictures, pictureWidget(e.path, .page).widget, "page");
+    const cover = self.coverWidget(e);
+    if (cover.cover) |opens| if (opens.page != null) {
         const motion = c.gtk_event_controller_motion_new().?;
-        ui.connect(motion, "enter", &onCardEnter, pictures);
-        ui.connect(motion, "leave", &onCardLeave, pictures);
+        ui.connect(motion, "enter", &onCardEnter, opens);
+        ui.connect(motion, "leave", &onCardLeave, opens);
         c.gtk_widget_add_controller(card, motion);
-    }
-    c.gtk_stack_set_visible_child_name(pictures, "cover");
-    c.gtk_overlay_set_child(cast(*c.GtkOverlay, cover_box), cast(*c.GtkWidget, pictures));
+    };
+    c.gtk_overlay_set_child(cast(*c.GtkOverlay, cover_box), cover.widget);
     if (e.page_count > 0) {
         const bar = c.gtk_progress_bar_new();
         const page: f64 = @floatFromInt(@min(e.position.page + 1, e.page_count));
@@ -176,62 +171,52 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
     const child = c.gtk_flow_box_child_new();
     c.gtk_flow_box_child_set_child(cast(*c.GtkFlowBoxChild, child), card);
     c.g_object_set_data_full(cast(*c.GObject, child), PATH_KEY, c.g_strdup(e.path.ptr), &c.g_free);
-    c.g_object_set_data(cast(*c.GObject, child), PICTURES_KEY, pictures);
+    if (cover.cover) |cv| c.g_object_set_data(cast(*c.GObject, child), COVER_KEY, cv);
     c.gtk_flow_box_append(self.grid, child);
 }
 
-fn hasPicture(path: []const u8, kind: recents.Picture) bool {
+fn loadPicture(path: []const u8, kind: recents.Picture) ?*c.GdkTexture {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const file = recents.picturePath(&buf, path, kind) orelse return false;
-    return c.g_file_test(file.ptr, c.G_FILE_TEST_EXISTS) != 0;
+    const file = recents.picturePath(&buf, path, kind) orelse return null;
+    if (c.g_file_test(file.ptr, c.G_FILE_TEST_EXISTS) == 0) return null;
+    return c.gdk_texture_new_from_filename(file.ptr, null);
 }
 
 fn onCardEnter(_: *c.GtkEventControllerMotion, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
-    c.gtk_stack_set_visible_child_name(cast(*c.GtkStack, userdata orelse return), "page");
+    cast(*Cover, userdata orelse return).swing(true, c.ADW_EASE_OUT_CUBIC);
 }
 
 fn onCardLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
-    c.gtk_stack_set_visible_child_name(cast(*c.GtkStack, userdata orelse return), "cover");
+    cast(*Cover, userdata orelse return).swing(false, c.ADW_EASE_OUT_CUBIC);
 }
 
-/// The picture drawn of `path`, else a placeholder; either one is sized to stand at the
-/// bottom of the cover box
-fn pictureWidget(path: []const u8, kind: recents.Picture) struct { widget: *c.GtkWidget, width: c_int } {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const texture: ?*c.GdkTexture = if (recents.picturePath(&buf, path, kind)) |file|
-        c.gdk_texture_new_from_filename(file.ptr, null)
-    else
-        null;
-    var width: c_int = cover_size.w;
-    const widget = if (texture) |t| blk: {
-        defer c.g_object_unref(t);
+/// The cover drawn of `e`, over the page where reading stopped, else a placeholder; either
+/// one is sized to stand at the bottom of the cover box
+fn coverWidget(self: *StartPage, e: recents.Entry) struct { widget: *c.GtkWidget, width: c_int, cover: ?*Cover } {
+    const texture = loadPicture(e.path, .cover);
+    defer if (texture) |t| c.g_object_unref(t);
+    const page = if (e.position.page > 0) loadPicture(e.path, .page) else null;
+    defer if (page) |t| c.g_object_unref(t);
+    if (texture) |t| {
         const tw: f64 = @floatFromInt(c.gdk_texture_get_width(t));
         const th: f64 = @floatFromInt(c.gdk_texture_get_height(t));
         const scale = @min(cover_size.w / tw, cover_size.h / th);
-        const picture = c.gtk_picture_new_for_paintable(cast(*c.GdkPaintable, t));
-        c.gtk_picture_set_content_fit(cast(*c.GtkPicture, picture), c.GTK_CONTENT_FIT_FILL);
-        width = @intFromFloat(@round(tw * scale));
-        c.gtk_widget_set_size_request(picture, width, @intFromFloat(@round(th * scale)));
-        c.gtk_widget_add_css_class(picture, "tpz-cover");
-        // Rounded corners
-        c.gtk_widget_set_overflow(picture, c.GTK_OVERFLOW_HIDDEN);
-        // Pictures ask for their texture's size, here twice the cover's
-        const clamp = c.adw_clamp_new();
-        c.adw_clamp_set_maximum_size(cast(*c.AdwClamp, clamp), width);
-        c.adw_clamp_set_tightening_threshold(cast(*c.AdwClamp, clamp), width);
-        c.adw_clamp_set_child(cast(*c.AdwClamp, clamp), picture);
-        break :blk clamp;
-    } else blk: {
-        const icon = c.gtk_image_new_from_icon_name("x-office-document-symbolic");
-        c.gtk_image_set_pixel_size(cast(*c.GtkImage, icon), 48);
-        c.gtk_widget_add_css_class(icon, "dim-label");
-        c.gtk_widget_set_size_request(icon, cover_size.w, cover_size.h);
-        c.gtk_widget_add_css_class(icon, "tpz-cover");
-        break :blk icon;
-    };
-    c.gtk_widget_set_halign(widget, c.GTK_ALIGN_CENTER);
-    c.gtk_widget_set_valign(widget, c.GTK_ALIGN_END);
-    return .{ .widget = widget, .width = width };
+        const width: c_int = @intFromFloat(@round(tw * scale));
+        const height: c_int = @intFromFloat(@round(th * scale));
+        if (Cover.create(self.window().allocator, t, page, width, height)) |cover| {
+            c.gtk_widget_set_halign(cover.widget, c.GTK_ALIGN_CENTER);
+            c.gtk_widget_set_valign(cover.widget, c.GTK_ALIGN_END);
+            return .{ .widget = cover.widget, .width = width, .cover = cover };
+        }
+    }
+    const icon = c.gtk_image_new_from_icon_name("x-office-document-symbolic");
+    c.gtk_image_set_pixel_size(cast(*c.GtkImage, icon), 48);
+    c.gtk_widget_add_css_class(icon, "dim-label");
+    c.gtk_widget_set_size_request(icon, cover_size.w, cover_size.h);
+    c.gtk_widget_add_css_class(icon, "tpz-cover");
+    c.gtk_widget_set_halign(icon, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_valign(icon, c.GTK_ALIGN_END);
+    return .{ .widget = icon, .width = cover_size.w, .cover = null };
 }
 
 /// NUL-terminated within `path`, which is
@@ -245,11 +230,6 @@ fn childPath(child: *c.GtkWidget) ?[:0]const u8 {
     return std.mem.span(@as([*:0]const u8, @ptrCast(data)));
 }
 
-/// The picture on the card of `path`, unless missing or a placeholder
-pub fn pictureOf(self: *StartPage, path: []const u8) ?*c.GtkWidget {
-    return shownPicture(self.cardOf(path) orelse return null);
-}
-
 fn cardOf(self: *StartPage, path: []const u8) ?*c.GtkWidget {
     var i: c_int = 0;
     while (c.gtk_flow_box_get_child_at_index(self.grid, i)) |child| : (i += 1) {
@@ -259,57 +239,32 @@ fn cardOf(self: *StartPage, path: []const u8) ?*c.GtkWidget {
     return null;
 }
 
-fn picturesOf(self: *StartPage, path: []const u8) ?*c.GtkStack {
-    const card = self.cardOf(path) orelse return null;
-    return cast(*c.GtkStack, c.g_object_get_data(cast(*c.GObject, card), PICTURES_KEY) orelse return null);
+fn coverOfCard(card: *c.GtkWidget) ?*Cover {
+    return cast(*Cover, c.g_object_get_data(cast(*c.GObject, card), COVER_KEY) orelse return null);
 }
 
-/// Show the page where reading stopped on the card of `path`, for the page closing into
+fn coverOf(self: *StartPage, path: []const u8) ?*Cover {
+    return coverOfCard(self.cardOf(path) orelse return null);
+}
+
+/// What shows on the card of `path`, unless a placeholder, and where, in `relative_to`'s
+/// coordinates
+pub fn shownOn(self: *StartPage, path: []const u8, relative_to: *c.GtkWidget) ?Cover.Shown {
+    return (self.coverOf(path) orelse return null).shown(relative_to);
+}
+
+/// Open the card of `path` on the page where reading stopped, for that page closing into
 /// it; false when it has none but its cover
-pub fn showReadingPage(self: *StartPage, path: []const u8) bool {
-    const pictures = self.picturesOf(path) orelse return false;
-    if (c.gtk_stack_get_child_by_name(pictures, "page") == null) return false;
-    c.gtk_stack_set_visible_child_full(pictures, "page", c.GTK_STACK_TRANSITION_TYPE_NONE);
+pub fn openCover(self: *StartPage, path: []const u8) bool {
+    const cover = self.coverOf(path) orelse return false;
+    if (cover.page == null) return false;
+    cover.setOpen();
     return true;
 }
 
-/// Show the cover on the card of `path`, as the turn to it ends
-pub fn showCover(self: *StartPage, path: []const u8) void {
-    const pictures = self.picturesOf(path) orelse return;
-    c.gtk_stack_set_visible_child_full(pictures, "cover", c.GTK_STACK_TRANSITION_TYPE_NONE);
-}
-
-/// The cover on the card of `path`, unless a placeholder, and where it shows once turned
-/// to, in `relative_to`'s coordinates
-pub fn coverOf(self: *StartPage, path: []const u8, relative_to: *c.GtkWidget) ?struct { texture: *c.GdkTexture, rect: c.graphene_rect_t } {
-    const pictures = self.picturesOf(path) orelse return null;
-    const cover = c.gtk_stack_get_child_by_name(pictures, "cover") orelse return null;
-    if (c.g_type_check_instance_is_a(cast(*c.GTypeInstance, cover), c.adw_clamp_get_type()) == 0) return null;
-    const picture = c.adw_clamp_get_child(cast(*c.AdwClamp, cover)) orelse return null;
-    const paintable = c.gtk_picture_get_paintable(cast(*c.GtkPicture, picture)) orelse return null;
-    // Hidden, so laid out as the stack it stands in: centred on its bottom edge
-    var box: c.graphene_rect_t = undefined;
-    if (c.gtk_widget_compute_bounds(cast(*c.GtkWidget, pictures), relative_to, &box) == 0) return null;
-    var w: c_int = 0;
-    var h: c_int = 0;
-    c.gtk_widget_get_size_request(picture, &w, &h);
-    const fw: f32 = @floatFromInt(w);
-    const fh: f32 = @floatFromInt(h);
-    return .{
-        .texture = cast(*c.GdkTexture, paintable),
-        .rect = .{
-            .origin = .{ .x = box.origin.x + (box.size.width - fw) / 2, .y = box.origin.y + box.size.height - fh },
-            .size = .{ .width = fw, .height = fh },
-        },
-    };
-}
-
-/// The card's picture on screen, unless a placeholder
-fn shownPicture(child: *c.GtkWidget) ?*c.GtkWidget {
-    const data = c.g_object_get_data(cast(*c.GObject, child), PICTURES_KEY) orelse return null;
-    const shown = c.gtk_stack_get_visible_child(cast(*c.GtkStack, data)) orelse return null;
-    if (c.g_type_check_instance_is_a(cast(*c.GTypeInstance, shown), c.adw_clamp_get_type()) == 0) return null;
-    return c.adw_clamp_get_child(cast(*c.AdwClamp, shown));
+/// Close the card of `path` on its cover, as a book
+pub fn closeCover(self: *StartPage, path: []const u8) void {
+    (self.coverOf(path) orelse return).swing(false, c.ADW_EASE_IN_OUT_CUBIC);
 }
 
 fn onCardActivated(_: *c.GtkFlowBox, child: *c.GtkFlowBoxChild, userdata: ?*anyopaque) callconv(.c) void {
@@ -319,7 +274,7 @@ fn onCardActivated(_: *c.GtkFlowBox, child: *c.GtkFlowBoxChild, userdata: ?*anyo
     const w = self.window();
     const copy = w.allocator.dupeSentinel(u8, path, 0) catch return;
     defer w.allocator.free(copy);
-    if (shownPicture(cast(*c.GtkWidget, child))) |picture| w.page_zoom.open(picture);
+    if (coverOfCard(cast(*c.GtkWidget, child))) |cover| if (cover.shown(w.page_zoom.widget)) |picture| w.page_zoom.open(picture.texture, picture.rect);
     w.session.open(copy);
     // Asking for a password, or failed
     if (w.doc == null) w.page_zoom.stop();

@@ -559,14 +559,14 @@ pub fn backToStart(self: *Window) void {
     c.adw_window_title_set_title(self.window_title, "Trapezist");
     c.gtk_window_set_title(cast(*c.GtkWindow, self.window), "Trapezist");
     self.start_page.refresh();
-    const turning = if (path) |p| self.start_page.showReadingPage(p) else false;
+    const turning = if (path) |p| self.start_page.openCover(p) else false;
     // The page shrinking into its card stands in for the view: fading that too shows it twice
     const transition: c.GtkStackTransitionType = if (zoom_texture != null) c.GTK_STACK_TRANSITION_TYPE_NONE else c.GTK_STACK_TRANSITION_TYPE_CROSSFADE;
     c.gtk_stack_set_visible_child_full(self.stack, "empty", transition);
     if (zoom_texture) |t| {
         self.page_zoom.close(t, zoom_from.?, path.?, turning);
     } else if (turning) {
-        self.page_zoom.turn(path.?);
+        self.start_page.closeCover(path.?);
     }
 }
 

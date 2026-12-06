@@ -34,7 +34,7 @@ fn rgba(color: Color) c.GdkRGBA {
     return .{ .red = color[0], .green = color[1], .blue = color[2], .alpha = color[3] };
 }
 
-fn roundedRectShape(x: f32, y: f32, w: f32, h: f32, radius: f32) c.GskRoundedRect {
+pub fn roundedRectShape(x: f32, y: f32, w: f32, h: f32, radius: f32) c.GskRoundedRect {
     var outline: c.GskRoundedRect = undefined;
     const r = bounds(x, y, w, h);
     _ = c.gsk_rounded_rect_init_from_rect(&outline, &r, radius);
