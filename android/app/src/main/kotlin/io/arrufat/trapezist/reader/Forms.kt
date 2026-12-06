@@ -72,7 +72,7 @@ internal fun BoxScope.FieldEditor(field: Listed, placement: Placement, dark: Boo
     val multiline = annot.y1 - annot.y0 > OneLine
     // The field's own size, else most of its height
     val fontPoints = if (annot.fontSize > 0) annot.fontSize else minOf(annot.y1 - annot.y0, OneLine) * 0.65f
-    val color = if (dark) Color(0xFFE8E8E4) else Color.Black
+    val color = if (dark) DarkInk else Color.Black
     with(density) {
         BasicTextField(
             value = value,

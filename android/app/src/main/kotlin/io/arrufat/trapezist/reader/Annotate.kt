@@ -28,8 +28,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.listSaver
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -93,18 +91,6 @@ internal class Styles {
         private const val MARK_COLOR = "mark_color"
         private const val PEN_WIDTH = "pen_width"
         private const val PEN_COLOR = "pen_color"
-
-        val Saver = listSaver<Styles, Any>(
-            save = { listOf(it.markKind.ordinal, it.markColor, it.penWidth, it.penColor) },
-            restore = {
-                Styles().apply {
-                    markKind = Markup.entries[it[0] as Int]
-                    markColor = it[1] as Int
-                    penWidth = it[2] as Float
-                    penColor = it[3] as Int
-                }
-            },
-        )
     }
 }
 
@@ -113,7 +99,7 @@ internal class Styles {
 internal fun rememberStyles(): Styles {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
-    val styles = rememberSaveable(saver = Styles.Saver) { Styles().load(prefs) }
+    val styles = remember { Styles().load(prefs) }
     LaunchedEffect(styles) {
         snapshotFlow { listOf(styles.markKind, styles.markColor, styles.penWidth, styles.penColor) }.drop(1).collect { styles.store(prefs) }
     }
@@ -139,10 +125,7 @@ internal fun AnnotateToolbar(
     modifier: Modifier = Modifier,
 ) {
     var choosing by remember { mutableStateOf(false) }
-    val toggleColors = IconButtonDefaults.iconToggleButtonVibrantColors(
-        checkedContainerColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        checkedContentColor = MaterialTheme.colorScheme.primaryContainer,
-    )
+    val toggleColors = vibrantToggleColors()
     HorizontalFloatingToolbar(
         expanded = true,
         modifier = modifier,

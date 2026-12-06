@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
@@ -22,6 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -114,20 +116,33 @@ internal fun BoxScope.SelectionOverlay(
     Handle(start, end = false, line = startLine, placement, onDrag, onDragging)
     Handle(end, end = true, line = endLine, placement, onDrag, onDragging)
     if (!dragging) {
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            shadowElevation = 6.dp,
-            modifier = Modifier.floatBeside(placement, r, clearTop, below = HandleSize),
-        ) {
-            Row(Modifier.padding(horizontal = 4.dp)) {
-                if (onHighlight != null) Action(R.string.highlight, onHighlight)
-                Action(R.string.copy, onCopy)
-                Action(R.string.share, onShare)
-                Action(R.string.select_page, onSelectPage)
-                Action(R.string.search, onSearch)
-            }
+        FloatingBar(placement, r, clearTop, below = HandleSize, padding = PaddingValues(horizontal = 4.dp)) {
+            if (onHighlight != null) Action(R.string.highlight, onHighlight)
+            Action(R.string.copy, onCopy)
+            Action(R.string.share, onShare)
+            Action(R.string.select_page, onSelectPage)
+            Action(R.string.search, onSearch)
         }
+    }
+}
+
+/** A bar of actions floating over a page beside [rects], as [floatBeside] places it */
+@Composable
+internal fun FloatingBar(
+    placement: Placement,
+    rects: FloatArray,
+    clearTop: Dp,
+    below: Dp = 0.dp,
+    padding: PaddingValues = PaddingValues(4.dp),
+    content: @Composable RowScope.() -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        shadowElevation = 6.dp,
+        modifier = Modifier.floatBeside(placement, rects, clearTop, below),
+    ) {
+        Row(Modifier.padding(padding), verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }
 

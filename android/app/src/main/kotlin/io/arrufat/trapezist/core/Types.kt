@@ -2,6 +2,7 @@ package io.arrufat.trapezist.core
 
 import androidx.annotation.Keep
 import java.io.IOException
+import kotlin.math.roundToInt
 
 /**
  * An entry in the table of contents, which lists them depth first: an entry's children
@@ -85,6 +86,12 @@ class Annot(
 
     /** Text markup, as highlights, if it's that */
     val markup: Markup? get() = Markup.entries.firstOrNull { it.type == type }
+
+    /** Its color, opaque; null if it has none */
+    val color: Int? get() = if (hasColor) android.graphics.Color.rgb((red * 255).roundToInt(), (green * 255).roundToInt(), (blue * 255).roundToInt()) else null
+
+    /** Its rectangle as x0, y0, x1, y1 */
+    val rect: FloatArray get() = floatArrayOf(x0, y0, x1, y1)
 
     companion object {
         const val NOTE = 0

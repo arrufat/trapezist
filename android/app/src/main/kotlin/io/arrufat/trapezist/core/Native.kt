@@ -97,7 +97,6 @@ internal object Native {
 
     @JvmStatic external fun redo(doc: Long): IntArray
 
-    @JvmStatic external fun hasUnsavedChanges(doc: Long): Boolean
 
     @JvmStatic external fun canSaveIncrementally(doc: Long): Boolean
 

@@ -35,12 +35,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -53,11 +51,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -71,11 +66,11 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.createBitmap
 import io.arrufat.trapezist.R
 import io.arrufat.trapezist.data.Signatures
+import java.io.File
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import kotlin.math.roundToInt
 
 /** Signatures are drawn and shown on light paper, as on pages, dark or not */
 private val Paper = Color(0xFFFAFAF8)
@@ -89,8 +84,7 @@ private val PadLine = 3.dp
  */
 @Composable
 internal fun SignaturePad(onSave: (Bitmap) -> Unit, onDismiss: () -> Unit) {
-    val strokes = remember { mutableStateListOf<List<Offset>>() }
-    val stroke = remember { mutableStateListOf<Offset>() }
+    val ink = remember { Strokes() }
     val line = with(LocalDensity.current) { PadLine.toPx() }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -100,8 +94,8 @@ internal fun SignaturePad(onSave: (Bitmap) -> Unit, onDismiss: () -> Unit) {
                         Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close))
                     }
                     Text(stringResource(R.string.draw_signature), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 8.dp))
-                    TextButton(onClick = { strokes.clear() }, enabled = strokes.isNotEmpty()) { Text(stringResource(R.string.clear)) }
-                    Button(onClick = { picture(strokes, line)?.let(onSave) }, enabled = strokes.isNotEmpty()) { Text(stringResource(R.string.save)) }
+                    TextButton(onClick = ink::clear, enabled = ink.strokes.isNotEmpty()) { Text(stringResource(R.string.clear)) }
+                    Button(onClick = { picture(ink.strokes, line)?.let(onSave) }, enabled = ink.strokes.isNotEmpty()) { Text(stringResource(R.string.save)) }
                 }
                 Box(
                     Modifier
@@ -112,18 +106,15 @@ internal fun SignaturePad(onSave: (Bitmap) -> Unit, onDismiss: () -> Unit) {
                         .pointerInput(Unit) {
                             awaitEachGesture {
                                 val down = awaitFirstDown()
-                                stroke += down.position
+                                ink.stroke += down.position
                                 while (true) {
                                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                                     if (!change.pressed) break
                                     change.consume()
-                                    for (past in change.historical) stroke += past.position
-                                    stroke += change.position
+                                    for (past in change.historical) ink.stroke += past.position
+                                    ink.stroke += change.position
                                 }
-                                // A dot is a stroke too
-                                if (stroke.size == 1) stroke += stroke[0] + Offset(0.01f, 0.01f)
-                                strokes += stroke.toList()
-                                stroke.clear()
+                                ink.lift()
                             }
                         },
                 ) {
@@ -131,13 +122,9 @@ internal fun SignaturePad(onSave: (Bitmap) -> Unit, onDismiss: () -> Unit) {
                         // A line to sign on
                         val baseline = size.height * 0.7f
                         drawLine(Color(0x33000000), Offset(24.dp.toPx(), baseline), Offset(size.width - 24.dp.toPx(), baseline), 1.dp.toPx())
-                        val style = Stroke(line, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        for (s in strokes + listOf(stroke.toList())) {
-                            if (s.isEmpty()) continue
-                            drawPath(Path().apply { moveTo(s[0].x, s[0].y); for (p in s.drop(1)) lineTo(p.x, p.y) }, Color.Black, style = style)
-                        }
+                        drawStrokes(ink, 1f, Color.Black, line)
                     }
-                    if (strokes.isEmpty() && stroke.isEmpty()) {
+                    if (ink.isEmpty) {
                         Text(
                             stringResource(R.string.sign_here),
                             style = MaterialTheme.typography.bodyLarge,
@@ -168,12 +155,7 @@ private fun picture(strokes: List<List<Offset>>, line: Float): Bitmap? {
         strokeJoin = Paint.Join.ROUND
         color = android.graphics.Color.BLACK
     }
-    for (stroke in strokes) {
-        val path = android.graphics.Path()
-        path.moveTo(stroke[0].x, stroke[0].y)
-        for (p in stroke.drop(1)) path.lineTo(p.x, p.y)
-        canvas.drawPath(path, paint)
-    }
+    for (stroke in strokes) canvas.drawPath(pathOf(stroke, 1f).asAndroidPath(), paint)
     return bitmap
 }
 
@@ -195,12 +177,12 @@ internal suspend fun aspectOf(file: File): Float = withContext(Dispatchers.IO) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SignatureSheet(signatures: Signatures, onPick: (File) -> Unit, onDraw: () -> Unit, onDismiss: () -> Unit) {
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheet = rememberSheet()
+    val close = sheet::close
     val scope = rememberCoroutineScope()
     var changes by remember { mutableIntStateOf(0) }
     val kept by produceState<List<File>?>(null, changes) { value = signatures.list() }
-    val close: (() -> Unit) -> Unit = { then -> scope.launch { sheet.hide() }.invokeOnCompletion { then() } }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet.state) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -321,7 +303,7 @@ internal fun BoxScope.SignaturePlacer(placing: Placing, placement: Placement, da
             ) {
                 picture?.let {
                     // Black ink, as the page will show it
-                    val ink = if (dark) ColorFilter.tint(Color(darkColor(android.graphics.Color.BLACK))) else null
+                    val ink = if (dark) ColorFilter.tint(DarkInk) else null
                     Image(it, contentDescription = null, contentScale = ContentScale.Fit, colorFilter = ink, modifier = Modifier.fillMaxSize())
                 }
             }
@@ -336,24 +318,17 @@ internal fun BoxScope.SignaturePlacer(placing: Placing, placement: Placement, da
             )
         }
     }
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        shadowElevation = 6.dp,
-        modifier = Modifier.floatBeside(placement, box, clearTop, below = Handle),
-    ) {
-        Row(Modifier.padding(4.dp)) {
-            if (onDelete != null) {
-                IconButton(onClick = onDelete) {
-                    Icon(painterResource(R.drawable.ic_delete), contentDescription = stringResource(R.string.delete))
-                }
+    FloatingBar(placement, box, clearTop, below = Handle) {
+        if (onDelete != null) {
+            IconButton(onClick = onDelete) {
+                Icon(painterResource(R.drawable.ic_delete), contentDescription = stringResource(R.string.delete))
             }
-            IconButton(onClick = onCancel) {
-                Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(android.R.string.cancel))
-            }
-            IconButton(onClick = onDone) {
-                Icon(painterResource(R.drawable.ic_check), contentDescription = stringResource(R.string.done))
-            }
+        }
+        IconButton(onClick = onCancel) {
+            Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(android.R.string.cancel))
+        }
+        IconButton(onClick = onDone) {
+            Icon(painterResource(R.drawable.ic_check), contentDescription = stringResource(R.string.done))
         }
     }
 }

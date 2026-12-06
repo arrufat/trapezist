@@ -43,6 +43,7 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -73,6 +74,7 @@ import io.arrufat.trapezist.R
 import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.OutlineItem
 import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -149,10 +151,9 @@ internal fun PanelSheet(
     onClose: () -> Unit,
 ) {
     // Fully open: a table of contents wants the height
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet) {
-        val hide = { scope.launch { sheet.hide() }.invokeOnCompletion { onClose() } }
+    val sheet = rememberSheet()
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet.state) {
+        val hide = { sheet.close(onClose) }
         Tabs(content, tab, onTab)
         Body(
             content,
@@ -264,7 +265,7 @@ private fun Thumbnail(content: PanelContent, page: Int, current: Boolean, onClic
                 .then(if (current) Modifier.border(3.dp, colors.primary, shape) else Modifier)
                 .padding(if (current) 3.dp else 0.dp)
                 .clip(shape)
-                .background(if (content.dark) Color(0xFF1E1E1E) else Color.White),
+                .background(if (content.dark) DarkPaper else Color.White),
         ) {
             image?.let {
                 Image(it, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
@@ -431,4 +432,21 @@ private class Tree(private val items: List<OutlineItem>) {
         }
         return shown
     }
+}
+
+/** A bottom sheet's state, fully open, and a way to close it */
+@OptIn(ExperimentalMaterial3Api::class)
+internal class Sheet(val state: SheetState, private val scope: CoroutineScope) {
+    /** Slides it away, then [then], as closing it from inside should */
+    fun close(then: () -> Unit) {
+        scope.launch { state.hide() }.invokeOnCompletion { then() }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun rememberSheet(): Sheet {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    return remember(state, scope) { Sheet(state, scope) }
 }

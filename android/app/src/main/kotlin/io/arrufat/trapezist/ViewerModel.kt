@@ -59,7 +59,7 @@ class Opened(val document: Document, uri: Uri, val start: Position, internal var
 
     val thumbnails = Thumbnails(thumbs)
 
-    val edits = Edits()
+    val edits = Edits(document, thumbnails)
 
     override fun close() = document.close()
 }
@@ -265,7 +265,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
                 } else {
                     opened.uri = target
                     opened.stamp = stamp
-                    opened.edits.saved()
+                    opened.edits.unsaved = false
                     if (to != null) remember(opened)
                 }
                 forgetRecovery()
@@ -413,7 +413,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         val start = recents.find(uri)?.position ?: Position()
         position = start
         val opened = Opened(Document.open(copy, password, options()), uri, start, stamp)
-        if (recovered) opened.edits.recovered()
+        if (recovered) opened.edits.unsaved = true
         Viewing.Open(opened)
     } catch (_: PasswordException) {
         Viewing.NeedsPassword(uri, copy, stamp, recovered, wrong = password != null)

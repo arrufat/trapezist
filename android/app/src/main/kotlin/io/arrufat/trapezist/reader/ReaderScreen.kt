@@ -3,23 +3,17 @@ package io.arrufat.trapezist.reader
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -37,28 +30,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
-import androidx.compose.material3.FloatingToolbarDefaults.VibrantFloatingActionButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.HorizontalFloatingToolbar
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.IconToggleButton
-import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -68,15 +42,11 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -89,13 +59,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Opened
@@ -111,16 +76,11 @@ import io.arrufat.trapezist.data.Signatures
 import java.io.File
 import java.io.IOException
 import kotlin.math.roundToInt
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -180,7 +140,7 @@ fun Reader(
     // Where reading is, as a page, so it's kept when the rows, the list's items, change
     var anchor by rememberSaveable(stateSaver = PositionSaver) { mutableStateOf(opened.start) }
     val list = remember { LazyListState(rows.rowOf(anchor.page)) }
-    Remembering(list, rows, anchor, onAnchor = { anchor = it }, onMoved)
+    Remembering(list, rows, { anchor }, onAnchor = { anchor = it }, onMoved)
     val page by remember(rows) { derivedStateOf { centerPage(list, rows) } }
     val zoom = rememberSaveable(saver = ZoomState.Saver) { ZoomState() }
     val canPan by remember { derivedStateOf { zoom.canPan } }
@@ -190,7 +150,6 @@ fun Reader(
     var tab by rememberSaveable { mutableStateOf(PanelTab.Contents) }
     var goTo by rememberSaveable { mutableStateOf(false) }
     var sizing by rememberSaveable { mutableStateOf(false) }
-    var menu by remember { mutableStateOf(false) }
     val history = rememberSaveable(saver = HistorySaver) { mutableStateListOf() }
     // A link to something other than the web or mail, waiting to be confirmed
     var confirming by rememberSaveable { mutableStateOf<String?>(null) }
@@ -228,13 +187,19 @@ fun Reader(
             }
         }
     }
+    val delete: (Int, Int) -> Unit = { page, id ->
+        edit {
+            document.deleteAnnot(page, id)
+            opened.edits.apply(Changed(page))
+        }
+    }
     // Marks [selected] as the marker would; [pick] to show what it can become after
     val mark: (Selection, Boolean) -> Unit = { selected, pick ->
         val kind = styles.markKind
         val color = styles.markColor
         edit {
             val id = document.addMarkup(selected.page, kind, selected.rects, color)
-            opened.edits.apply(document, Changed(selected.page), opened.thumbnails)
+            opened.edits.apply(Changed(selected.page))
             if (pick) picked = Picked(selected.page, id, kind, color, 0f, selected.rects)
         }
     }
@@ -257,7 +222,7 @@ fun Reader(
                 }
                 else -> return@edit
             }
-            opened.edits.apply(document, Changed(was.page), opened.thumbnails)
+            opened.edits.apply(Changed(was.page))
             picked = Picked(was.page, id, kind, color, width, was.rects)
         }
     }
@@ -276,7 +241,7 @@ fun Reader(
             edit {
                 try {
                     document.addInk(done.page, done.counts(), done.points(), done.width, done.color)
-                    opened.edits.apply(document, Changed(done.page), opened.thumbnails)
+                    opened.edits.apply(Changed(done.page))
                 } finally {
                     // Until the page is drawn again with it
                     scope.launch {
@@ -299,7 +264,7 @@ fun Reader(
                 } else {
                     document.reframe(done.page, done.id, done.from, done.box)
                 }
-                opened.edits.apply(document, Changed(done.page), opened.thumbnails)
+                opened.edits.apply(Changed(done.page))
             }
         }
     }
@@ -313,7 +278,7 @@ fun Reader(
             drawn.strokes.removeAt(drawn.strokes.lastIndex)
             if (drawn.isEmpty) sketch = null
         } else {
-            edit { opened.edits.apply(document, if (redo) document.redo() else document.undo(), opened.thumbnails) }
+            edit { opened.edits.apply(if (redo) document.redo() else document.undo()) }
         }
     }
     val stopAnnotating = {
@@ -425,7 +390,7 @@ fun Reader(
         val onAnnot: (Listed) -> Unit = { listed ->
             // Clear of the title above it
             jump(listed.page, maxOf(0f, listed.annot.y0 - 72f))
-            if (listed.annot.type == Annot.NOTE) noting = listed.annot.noting(listed.page, editable = true)
+            if (listed.annot.type == Annot.NOTE) noting = listed.annot.noting(listed.page)
         }
         BackHandler(enabled = history.isNotEmpty()) { back() }
         // Before going back, annotating ends, a search closes, and before them a selection
@@ -503,7 +468,7 @@ fun Reader(
                             edit {
                                 val hit = annotAt(document, rows, list, zoom, at)?.takeIf { it.annot.type == Annot.INK } ?: return@edit
                                 document.deleteAnnot(hit.page, hit.annot.id)
-                                opened.edits.apply(document, Changed(hit.page), opened.thumbnails)
+                                opened.edits.apply(Changed(hit.page))
                             }
                         },
                     )
@@ -532,7 +497,7 @@ fun Reader(
                                                 document.toggle(field.page, field.annot.id)
                                                 // A radio button's group may be on other pages too
                                                 val changed = Changed(field.page.takeIf { field.annot.widget == Annot.WIDGET_CHECKBOX })
-                                                opened.edits.apply(document, changed, opened.thumbnails)
+                                                opened.edits.apply(changed)
                                             }
                                         }
                                         return@launch
@@ -541,7 +506,7 @@ fun Reader(
                                         // A note opened, else a new one, its icon centered where it's tapped
                                         val point = pagePointAt(rows, list, zoom, at) ?: return@launch
                                         val hit = annotAt(document, rows, list, zoom, at)?.takeIf { it.annot.type == Annot.NOTE }
-                                        noting = hit?.annot?.noting(hit.page, editable = true)
+                                        noting = hit?.annot?.noting(hit.page)
                                             ?: Noting(point.page, 0, "", point.x - NoteIcon / 2, point.y - NoteIcon / 2)
                                         return@launch
                                     }
@@ -553,10 +518,9 @@ fun Reader(
                                             val hit = annotAt(document, rows, list, zoom, at)
                                             when {
                                                 hit == null -> chrome = !chrome
-                                                hit.annot.type == Annot.NOTE -> noting = hit.annot.noting(hit.page, editable = true)
+                                                hit.annot.type == Annot.NOTE -> noting = hit.annot.noting(hit.page)
                                                 hit.annot.type == Annot.STAMP -> hit.annot.let {
-                                                    val box = floatArrayOf(it.x0, it.y0, it.x1, it.y1)
-                                                    placing = Placing(hit.page, it.id, null, box, (it.x1 - it.x0) / (it.y1 - it.y0), document.pageSizes[hit.page])
+                                                    placing = Placing(hit.page, it.id, null, it.rect, (it.x1 - it.x0) / (it.y1 - it.y0), document.pageSizes[hit.page])
                                                 }
                                                 else -> picked = hit.annot.picked(hit.page)
                                             }
@@ -701,10 +665,7 @@ fun Reader(
                         },
                         onDelete = {
                             picked = null
-                            edit {
-                                document.deleteAnnot(chosen.page, chosen.id)
-                                opened.edits.apply(document, Changed(chosen.page), opened.thumbnails)
-                            }
+                            delete(chosen.page, chosen.id)
                         },
                     )
                 }
@@ -721,10 +682,7 @@ fun Reader(
                         onDelete = if (put.id != 0) {
                             {
                                 placing = null
-                                edit {
-                                    document.deleteAnnot(put.page, put.id)
-                                    opened.edits.apply(document, Changed(put.page), opened.thumbnails)
-                                }
+                                delete(put.page, put.id)
                             }
                         } else {
                             null
@@ -741,7 +699,7 @@ fun Reader(
                             if (text != field.annot.contents.orEmpty()) {
                                 edit {
                                     document.fill(field.page, field.annot.id, text)
-                                    opened.edits.apply(document, Changed(field.page), opened.thumbnails)
+                                    opened.edits.apply(Changed(field.page))
                                 }
                             }
                         }
@@ -759,15 +717,12 @@ fun Reader(
                                 } else {
                                     document.setContents(note.page, note.id, text)
                                 }
-                                opened.edits.apply(document, Changed(note.page), opened.thumbnails)
+                                opened.edits.apply(Changed(note.page))
                             }
                         },
                         onDelete = {
                             noting = null
-                            edit {
-                                document.deleteAnnot(note.page, note.id)
-                                opened.edits.apply(document, Changed(note.page), opened.thumbnails)
-                            }
+                            delete(note.page, note.id)
                         },
                         onDismiss = { noting = null },
                     )
@@ -837,8 +792,6 @@ fun Reader(
                             onPanelChange = { panel = it },
                             onCounter = { goTo = true },
                             onSearch = { search.active = true },
-                            menu = menu,
-                            onMenuChange = { menu = it },
                             onTextSize = if (document.isReflowable) ({ sizing = true }) else null,
                             onSaveCopy = if (document.isPdf) onSaveCopy else null,
                             spreads = spreads,
@@ -913,286 +866,6 @@ fun Reader(
                 },
                 onDismiss = { goTo = false },
             )
-        }
-    }
-}
-
-/**
- * Scrolls [list] to [anchor], when it begins and whenever its [rows] change; then follows
- * where reading is with [onAnchor], and reports it with [onMoved] as it settles, and when
- * leaving
- */
-@OptIn(FlowPreview::class)
-@Composable
-private fun Remembering(list: LazyListState, rows: Rows, anchor: Position, onAnchor: (Position) -> Unit, onMoved: (Position) -> Unit) {
-    val report by rememberUpdatedState(onMoved)
-    val currentRows by rememberUpdatedState(rows)
-    LaunchedEffect(rows) {
-        val row = rows.rowOf(anchor.page)
-        if (list.firstVisibleItemIndex != row) list.scrollToItem(row)
-        if (anchor.offset > 0f) {
-            val item = snapshotFlow { list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == row } }.filterNotNull().first()
-            list.scrollToItem(row, (item.size * anchor.offset).roundToInt())
-        }
-        snapshotFlow { positionOf(list, rows) }.filterNotNull().distinctUntilChanged().onEach(onAnchor).debounce(500).collect { report(it) }
-    }
-    DisposableEffect(list) {
-        onDispose { positionOf(list, currentRows)?.let(report) }
-    }
-}
-
-/** Saves a [Position] as its page and offset */
-private val PositionSaver = listSaver<Position, Float>(
-    save = { listOf(it.page.toFloat(), it.offset) },
-    restore = { Position(it[0].toInt(), it[1]) },
-)
-
-/** The first page of the row at the top of [list] and how far down it the top is; null before layout */
-private fun positionOf(list: LazyListState, rows: Rows): Position? {
-    val first = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex } ?: return null
-    if (first.size <= 0) return null
-    return Position(rows.first(first.index), (list.firstVisibleItemScrollOffset.toFloat() / first.size).coerceIn(0f, 1f))
-}
-
-/**
- * [title] at the top and [toolbar] at the bottom, sliding in and out. A function of its
- * own, so only the pages' Box scope is about: the panel's Row would claim AnimatedVisibility.
- */
-@Composable
-private fun BoxScope.Chrome(visible: Boolean, title: @Composable () -> Unit, toolbar: @Composable () -> Unit) {
-    AnimatedVisibility(
-        visible = visible,
-        modifier = Modifier.align(Alignment.TopCenter),
-        enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { -it } + fadeIn(),
-        exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { -it } + fadeOut(),
-    ) {
-        title()
-    }
-    AnimatedVisibility(
-        visible = visible,
-        modifier = Modifier.align(Alignment.BottomCenter),
-        enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } + fadeIn(),
-        exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } + fadeOut(),
-    ) {
-        toolbar()
-    }
-}
-
-/** Keeps the status bar's icons legible over pages of any color */
-@Composable
-private fun StatusBarScrim(height: Dp) {
-    val ground = MaterialTheme.colorScheme.surfaceContainer
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(height + 16.dp)
-            .background(Brush.verticalGradient(0.6f to ground, 1f to ground.copy(alpha = 0f))),
-    )
-}
-
-/** What the fast scroller's bubble says of [page]: its label, and the section it's in */
-private fun describe(page: Int, labels: List<String?>?, outline: List<OutlineItem>?): String {
-    val label = labels?.getOrNull(page) ?: (page + 1).toString()
-    val section = outline?.lastOrNull { it.page in 0..page }?.title
-    return if (section != null) "$label · $section" else label
-}
-
-private val SpreadLabels = listOf(
-    Spreads.Auto to R.string.pages_auto,
-    Spreads.Single to R.string.pages_single,
-    Spreads.Pairs to R.string.pages_pairs,
-    Spreads.Cover to R.string.pages_cover,
-)
-
-/** The first page of the row under the middle of the viewport */
-private fun centerPage(list: LazyListState, rows: Rows): Int {
-    val info = list.layoutInfo
-    val middle = (info.viewportStartOffset + info.viewportEndOffset) / 2
-    val row = info.visibleItemsInfo.firstOrNull { it.offset <= middle && it.offset + it.size > middle }?.index
-        ?: list.firstVisibleItemIndex
-    return rows.first(row)
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun TitlePill(title: String, edits: Edits, onSave: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        shadowElevation = 3.dp,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.animateContentSize()) {
-            if (edits.unsaved) {
-                // A dot for what's not saved yet, and a way to save it
-                val unsaved = stringResource(R.string.unsaved)
-                Box(
-                    Modifier
-                        .padding(start = 18.dp)
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                        .semantics { contentDescription = unsaved },
-                )
-            }
-            Text(
-                title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.MiddleEllipsis,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .padding(start = if (edits.unsaved) 10.dp else 20.dp, end = if (edits.unsaved) 8.dp else 20.dp, top = 10.dp, bottom = 10.dp),
-            )
-            if (edits.unsaved) {
-                FilledTonalButton(
-                    onClick = onSave,
-                    enabled = !edits.saving,
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    modifier = Modifier.padding(end = 4.dp).heightIn(min = 40.dp),
-                ) {
-                    if (edits.saving) {
-                        LoadingIndicator(Modifier.size(24.dp))
-                    } else {
-                        Text(stringResource(R.string.save))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Toolbar(
-    page: Int,
-    label: String?,
-    pageCount: Int,
-    panel: Boolean,
-    onPanelChange: (Boolean) -> Unit,
-    onCounter: () -> Unit,
-    onSearch: () -> Unit,
-    menu: Boolean,
-    onMenuChange: (Boolean) -> Unit,
-    onTextSize: (() -> Unit)?,
-    onSaveCopy: (() -> Unit)?,
-    spreads: Spreads,
-    onSpreads: (Spreads) -> Unit,
-    dark: Boolean,
-    onDarkChange: (Boolean) -> Unit,
-    onOpen: () -> Unit,
-    onAnnotate: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    HorizontalFloatingToolbar(
-        expanded = true,
-        modifier = modifier,
-        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-        // Annotating PDFs; opening another document then moves to the menu
-        floatingActionButton = {
-            if (onAnnotate != null) {
-                VibrantFloatingActionButton(onClick = onAnnotate) {
-                    Icon(painterResource(R.drawable.ic_draw), contentDescription = stringResource(R.string.annotate))
-                }
-            } else {
-                VibrantFloatingActionButton(onClick = onOpen) {
-                    Icon(painterResource(R.drawable.ic_folder_open), contentDescription = stringResource(R.string.open))
-                }
-            }
-        },
-    ) {
-        IconToggleButton(
-            checked = panel,
-            onCheckedChange = onPanelChange,
-            shapes = IconButtonDefaults.toggleableShapes(),
-            colors = IconButtonDefaults.iconToggleButtonVibrantColors(
-                checkedContainerColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                checkedContentColor = MaterialTheme.colorScheme.primaryContainer,
-            ),
-        ) {
-            Icon(painterResource(R.drawable.ic_toc), contentDescription = stringResource(R.string.contents))
-        }
-        // Tapped, it asks which page to go to
-        TextButton(
-            onClick = onCounter,
-            shapes = ButtonDefaults.shapes(),
-            colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
-        ) {
-            Text(
-                // A label that says more than the number, as "iv", comes first
-                if (label != null && label != (page + 1).toString()) {
-                    stringResource(R.string.label_page_of, label, page + 1, pageCount)
-                } else {
-                    stringResource(R.string.page_of, page + 1, pageCount)
-                },
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-        IconButton(onClick = onSearch) {
-            Icon(painterResource(R.drawable.ic_search), contentDescription = stringResource(R.string.search))
-        }
-        IconToggleButton(
-            checked = dark,
-            onCheckedChange = onDarkChange,
-            shapes = IconButtonDefaults.toggleableShapes(),
-            // Filled in the toolbar's colors, inverted, so "on" reads at a glance
-            colors = IconButtonDefaults.iconToggleButtonVibrantColors(
-                checkedContainerColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                checkedContentColor = MaterialTheme.colorScheme.primaryContainer,
-            ),
-        ) {
-            Icon(painterResource(R.drawable.ic_contrast), contentDescription = stringResource(R.string.dark_pages))
-        }
-        Box {
-            IconButton(onClick = { onMenuChange(true) }) {
-                Icon(painterResource(R.drawable.ic_more_vert), contentDescription = stringResource(R.string.more_options))
-            }
-            DropdownMenu(expanded = menu, onDismissRequest = { onMenuChange(false) }) {
-                if (onAnnotate != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.open)) },
-                        leadingIcon = { Icon(painterResource(R.drawable.ic_folder_open), contentDescription = null) },
-                        onClick = {
-                            onMenuChange(false)
-                            onOpen()
-                        },
-                    )
-                }
-                if (onTextSize != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.text_size)) },
-                        leadingIcon = { Icon(painterResource(R.drawable.ic_format_size), contentDescription = null) },
-                        onClick = {
-                            onMenuChange(false)
-                            onTextSize()
-                        },
-                    )
-                    HorizontalDivider()
-                }
-                if (onSaveCopy != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.save_copy)) },
-                        leadingIcon = { Icon(painterResource(R.drawable.ic_save_as), contentDescription = null) },
-                        onClick = {
-                            onMenuChange(false)
-                            onSaveCopy()
-                        },
-                    )
-                    HorizontalDivider()
-                }
-                for ((choice, label) in SpreadLabels) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(label)) },
-                        leadingIcon = {
-                            if (choice == spreads) Icon(painterResource(R.drawable.ic_check), contentDescription = null)
-                        },
-                        onClick = {
-                            onMenuChange(false)
-                            onSpreads(choice)
-                        },
-                    )
-                }
-            }
         }
     }
 }

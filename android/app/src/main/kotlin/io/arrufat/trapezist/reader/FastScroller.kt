@@ -42,9 +42,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.core.OutlineItem
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import kotlin.math.roundToInt
 
 /** The thumb's height, and the width its touch target takes at the edge */
 private val ThumbHeight = 56.dp
@@ -138,4 +139,11 @@ private fun Bubble(text: String) {
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
         )
     }
+}
+
+/** What the fast scroller's bubble says of [page]: its label, and the section it's in */
+internal fun describe(page: Int, labels: List<String?>?, outline: List<OutlineItem>?): String {
+    val label = labels?.getOrNull(page) ?: (page + 1).toString()
+    val section = outline?.lastOrNull { it.page in 0..page }?.title
+    return if (section != null) "$label · $section" else label
 }

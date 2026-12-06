@@ -16,22 +16,23 @@ internal val PenColors = listOf(0xFF241F31, 0xFFE01C24, 0xFF3685E3, 0xFF33D17A, 
 /** In points; the desktop app's default is the second */
 internal val PenWidths = listOf(1f, 2f, 4f, 8f)
 
-/**
- * Strokes drawn on [page] and not yet added to the document, in its points: they become
- * one drawing when the pen rests
- */
+/** Strokes being drawn: those the pen lifted from, then the one it's drawing */
 @Stable
-internal class Sketch(val page: Int, val color: Int, val width: Float) {
-    /** The strokes the pen lifted from, then the one it's drawing */
+internal open class Strokes {
     val strokes = mutableStateListOf<List<Offset>>()
     val stroke = mutableStateListOf<Offset>()
 
     val isEmpty get() = strokes.isEmpty() && stroke.isEmpty()
 
     fun lift() {
-        // A dot is a stroke too: MuPDF draws one point as nothing
+        // A dot is a stroke too: one point draws as nothing
         if (stroke.size == 1) stroke += stroke[0] + Offset(0.01f, 0.01f)
         if (stroke.isNotEmpty()) strokes += stroke.toList()
+        stroke.clear()
+    }
+
+    fun clear() {
+        strokes.clear()
         stroke.clear()
     }
 
@@ -52,18 +53,34 @@ internal class Sketch(val page: Int, val color: Int, val width: Float) {
     }
 }
 
+/**
+ * Strokes drawn on [page] and not yet added to the document, in its points: they become
+ * one drawing when the pen rests
+ */
+@Stable
+internal class Sketch(val page: Int, val color: Int, val width: Float) : Strokes()
+
 /** [sketch] on its page drawn [scale] pixels a point, recolored as dark pages are if [dark] */
 internal fun DrawScope.drawSketch(sketch: Sketch, scale: Float, dark: Boolean) {
     val color = Color(if (dark) darkColor(sketch.color) else sketch.color)
-    val style = Stroke(width = maxOf(1f, sketch.width * scale), cap = StrokeCap.Round, join = StrokeJoin.Round)
-    for (stroke in sketch.strokes) drawPath(pathOf(stroke, scale), color, style = style)
-    if (sketch.stroke.isNotEmpty()) drawPath(pathOf(sketch.stroke, scale), color, style = style)
+    drawStrokes(sketch, scale, color, maxOf(1f, sketch.width * scale))
 }
 
-private fun pathOf(points: List<Offset>, scale: Float) = Path().apply {
+/** [strokes] drawn [scale] pixels a point, [width] pixels wide and round */
+internal fun DrawScope.drawStrokes(strokes: Strokes, scale: Float, color: Color, width: Float) {
+    val style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    for (stroke in strokes.strokes) drawPath(pathOf(stroke, scale), color, style = style)
+    if (strokes.stroke.isNotEmpty()) drawPath(pathOf(strokes.stroke, scale), color, style = style)
+}
+
+internal fun pathOf(points: List<Offset>, scale: Float) = Path().apply {
     moveTo(points[0].x * scale, points[0].y * scale)
     for (i in 1 until points.size) lineTo(points[i].x * scale, points[i].y * scale)
 }
+
+/** White paper and black ink as dark pages show them */
+internal val DarkPaper = Color(darkColor(android.graphics.Color.WHITE))
+internal val DarkInk = Color(darkColor(android.graphics.Color.BLACK))
 
 /**
  * [color] as dark pages show it: its luminance inverted onto charcoal paper and

@@ -731,10 +731,6 @@ JNIEXPORT jintArray JNICALL Java_io_arrufat_trapezist_core_Native_redo(JNIEnv *e
 
 /* ---- Saving ---- */
 
-JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_hasUnsavedChanges(JNIEnv *env, jclass cls, jlong doc) {
-    return tpz_has_unsaved_changes(DOC(doc));
-}
-
 JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_canSaveIncrementally(JNIEnv *env, jclass cls,
                                                                                       jlong doc) {
     return tpz_can_save_incrementally(DOC(doc));

@@ -120,7 +120,7 @@ internal fun Page(
             }
             .shadow(2.dp, shape)
             .clip(shape)
-            .background(if (dark) Color(0xFF1E1E1E) else Color.White),
+            .background(if (dark) DarkPaper else Color.White),
     ) {
         base?.let {
             Image(

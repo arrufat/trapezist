@@ -30,14 +30,12 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,7 +51,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.R
 import io.arrufat.trapezist.core.Annot
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
 /** Yellow, as the desktop app's notes */
@@ -77,8 +74,8 @@ internal class Noting(
     val isNote: Boolean = true,
 )
 
-internal fun Annot.noting(page: Int, editable: Boolean) =
-    Noting(page, id, contents.orEmpty(), x0, y0, author, modified, editable && !readonly, isNote = type == Annot.NOTE)
+internal fun Annot.noting(page: Int) =
+    Noting(page, id, contents.orEmpty(), x0, y0, author, modified, editable = !readonly, isNote = type == Annot.NOTE)
 
 /** Who wrote a note and when, as far as it says */
 @Composable
@@ -97,12 +94,11 @@ private fun byline(author: String?, modified: Long): String? {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NoteSheet(noting: Noting, onSave: (String) -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
+    val sheet = rememberSheet()
+    val close = sheet::close
     var text by rememberSaveable(noting.page, noting.id) { mutableStateOf(noting.text) }
-    val close: (() -> Unit) -> Unit = { then -> scope.launch { sheet.hide() }.invokeOnCompletion { then() } }
     val focus = remember { FocusRequester() }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet.state) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -223,13 +219,13 @@ private fun Item(listed: Listed, label: String, onClick: () -> Unit) {
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(painterResource(annot.icon), contentDescription = null, tint = colors.onSurfaceVariant)
-            if (annot.hasColor) {
+            annot.color?.let { color ->
                 Box(
                     Modifier
                         .align(Alignment.BottomEnd)
                         .size(10.dp)
                         .clip(CircleShape)
-                        .background(Color(red = annot.red, green = annot.green, blue = annot.blue)),
+                        .background(Color(color)),
                 )
             }
         }

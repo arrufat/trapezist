@@ -7,14 +7,14 @@ import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.SizeF
 import io.arrufat.trapezist.data.Position
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.IOException
-import java.util.concurrent.Executors
 
 /**
  * An open document. The C API wants one thread for every call but rendering, so each document

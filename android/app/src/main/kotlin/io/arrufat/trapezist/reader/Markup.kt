@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -21,9 +20,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -87,8 +84,7 @@ internal suspend fun annotAt(document: Document, rows: Rows, list: LazyListState
 
 internal fun Annot.picked(page: Int): Picked {
     val fallback = if (type == Annot.INK) PenColors[0] else MarkupColors[0]
-    val color = if (hasColor) android.graphics.Color.rgb((red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt()) else fallback
-    return Picked(page, id, markup, color, borderWidth, floatArrayOf(x0, y0, x1, y1), contents.orEmpty())
+    return Picked(page, id, markup, color ?: fallback, borderWidth, rect, contents.orEmpty())
 }
 
 /**
@@ -188,25 +184,18 @@ internal fun BoxScope.MarkupPicker(
     onComment: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        shadowElevation = 6.dp,
-        modifier = Modifier.floatBeside(placement, picked.rects, clearTop),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
-            if (picked.kind != null) {
-                MarkupChoices(picked.kind, picked.color, onKind, onColor)
-            } else {
-                InkChoices(picked.width, picked.color, onWidth, onColor)
+    FloatingBar(placement, picked.rects, clearTop) {
+        if (picked.kind != null) {
+            MarkupChoices(picked.kind, picked.color, onKind, onColor)
+        } else {
+            InkChoices(picked.width, picked.color, onWidth, onColor)
+        }
+        Column {
+            IconButton(onClick = onComment) {
+                Icon(painterResource(R.drawable.ic_add_comment), contentDescription = stringResource(R.string.comment))
             }
-            Column {
-                IconButton(onClick = onComment) {
-                    Icon(painterResource(R.drawable.ic_add_comment), contentDescription = stringResource(R.string.comment))
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(painterResource(R.drawable.ic_delete), contentDescription = stringResource(R.string.delete))
-                }
+            IconButton(onClick = onDelete) {
+                Icon(painterResource(R.drawable.ic_delete), contentDescription = stringResource(R.string.delete))
             }
         }
     }

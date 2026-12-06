@@ -14,7 +14,7 @@ import io.arrufat.trapezist.core.Document
  * whether there's something to undo, to redo, or to save
  */
 @Stable
-class Edits {
+class Edits(private val document: Document, private val thumbnails: Thumbnails) {
     private val pages = mutableStateMapOf<Int, Int>()
     private var all by mutableIntStateOf(0)
 
@@ -27,9 +27,9 @@ class Edits {
     var changes by mutableIntStateOf(0)
         private set
 
-    /** Changed since the original was last written */
+    /** Changed since the original was last written, or opened with changes a checkpoint kept */
     var unsaved by mutableStateOf(false)
-        private set
+        internal set
 
     /** While it's written */
     var saving by mutableStateOf(false)
@@ -38,24 +38,15 @@ class Edits {
     /** Bumped whenever [page] changes, to draw it again when it does */
     fun revision(page: Int): Long = all.toLong() shl 32 or (pages[page] ?: 0).toLong()
 
-    /** Notes [changed], and asks [document] what can be undone now */
-    suspend fun apply(document: Document, changed: Changed, thumbnails: Thumbnails? = null) {
+    /** Notes [changed], and asks the document what can be undone now */
+    suspend fun apply(changed: Changed) {
         val page = changed.page
         if (page == null) all++ else pages[page] = (pages[page] ?: 0) + 1
-        thumbnails?.forget(page)
+        thumbnails.forget(page)
         changes++
         unsaved = true
         val (undo, redo) = document.undoable()
         canUndo = undo
         canRedo = redo
-    }
-
-    fun saved() {
-        unsaved = false
-    }
-
-    /** Opened with changes not yet written to the original, as a checkpoint kept them */
-    fun recovered() {
-        unsaved = true
     }
 }

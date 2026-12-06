@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -133,7 +132,6 @@ internal class SearchState(active: Boolean = false, query: String = "", options:
      * current and goes to [onFirst].
      */
     suspend fun scan(document: Document, anchor: Int, onFirst: (SearchMatch) -> Unit) {
-        reset()
         val count = document.pageCount
         if (count == 0) return
         scanning = true
@@ -340,10 +338,7 @@ internal fun SearchToolbar(
             onCheckedChange = onResultsChange,
             enabled = any,
             shapes = IconButtonDefaults.toggleableShapes(),
-            colors = IconButtonDefaults.iconToggleButtonVibrantColors(
-                checkedContainerColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                checkedContentColor = MaterialTheme.colorScheme.primaryContainer,
-            ),
+            colors = vibrantToggleColors(),
         ) {
             Icon(painterResource(R.drawable.ic_list), contentDescription = stringResource(R.string.results))
         }
