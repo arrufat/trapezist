@@ -20,7 +20,7 @@ android {
     namespace = "io.arrufat.trapezist"
     compileSdk {
         version = release(37) {
-            minorApiLevel = 1
+            minorApiLevel = 2
         }
     }
     ndkVersion = libs.versions.ndk.get()
@@ -28,7 +28,7 @@ android {
     defaultConfig {
         applicationId = "io.arrufat.trapezist"
         minSdk = 33
-        targetSdk = 36
+        targetSdk = 37
         versionName = zigVersion
         versionCode = 1
         // The MuPDF AAR also carries 32-bit libraries, which libtrapezist isn't built for
@@ -70,6 +70,7 @@ dependencies {
     implementation(libs.mupdf.fitz)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.foundation)

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The window before Compose draws: the launch screen's colors in light and dark -->
+    <style name="Theme.Trapezist" parent="@android:style/Theme.Material.Light.NoActionBar" />
+</resources>

@@ -13,7 +13,12 @@ import java.io.IOException
 import java.util.concurrent.Executors
 
 /** An open document; safe to use from any thread. Close its [Renderer]s first. */
-class Document private constructor(private val handle: Long, private val copy: File) : AutoCloseable {
+class Document private constructor(
+    private val handle: Long,
+    private val copy: File,
+    /** The name its provider gives it, for display */
+    val name: String,
+) : AutoCloseable {
     val pageCount: Int = Native.pageCount(handle)
 
     /** In points, as displayed */
@@ -45,23 +50,25 @@ class Document private constructor(private val handle: Long, private val copy: F
 
     companion object {
         /**
-         * Opens a copy in the cache, under the document's own name, as MuPDF tells formats
-         * by extension. MuPDF opens paths, and reopening the URI's file descriptor as
-         * /proc/self/fd/N needs read access to the file behind it, which apps lack.
+         * Opens a copy in the cache. MuPDF opens paths, and reopening the URI's file
+         * descriptor as /proc/self/fd/N needs read access to the file behind it, which apps
+         * lack. The copy keeps the name's extension, by which MuPDF tells formats, and
+         * nothing else: JNI's strings mangle characters outside the BMP, such as emoji.
          */
         @Throws(IOException::class)
         fun open(context: Context, uri: Uri): Document {
             val resolver = context.contentResolver
             val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else null
-            }?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "document.pdf"
+            }?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty()
+            val extension = name.substringAfterLast('.', "pdf").lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.ifEmpty { "pdf" }
             val dir = File(context.cacheDir, "open").apply { mkdirs() }
-            val copy = File.createTempFile("doc", "-$name", dir)
+            val copy = File.createTempFile("doc", ".$extension", dir)
             try {
                 val input = resolver.openInputStream(uri) ?: throw IOException("Can't read $uri")
                 input.use { from -> copy.outputStream().use { to -> from.copyTo(to) } }
-                return Document(Native.open(copy.path), copy)
-            } catch (e: IOException) {
+                return Document(Native.open(copy.path), copy, name.substringBeforeLast('.').ifBlank { name })
+            } catch (e: Exception) {
                 copy.delete()
                 throw e
             }

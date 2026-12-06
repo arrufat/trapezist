@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Trapezist</string>
+    <string name="open">Open</string>
+    <string name="open_document">Open a document</string>
+    <string name="open_another">Open another</string>
+    <string name="formats">PDF, EPUB, XPS or comic book</string>
+    <string name="dark_pages">Dark pages</string>
+    <string name="page_of">%1$d / %2$d</string>
+    <string name="page_n">Page %1$d</string>
+    <string name="cant_open">Can\'t open this document</string>
+    <string name="no_access">Trapezist may no longer read this document. Open it again.</string>
+</resources>
