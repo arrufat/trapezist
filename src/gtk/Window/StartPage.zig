@@ -273,13 +273,35 @@ pub fn showReadingPage(self: *StartPage, path: []const u8) bool {
     return true;
 }
 
-/// Close the card of `path` from the page where reading stopped back to its cover
-pub fn turnToCover(self: *StartPage, path: []const u8) void {
+/// Show the cover on the card of `path`, as the turn to it ends
+pub fn showCover(self: *StartPage, path: []const u8) void {
     const pictures = self.picturesOf(path) orelse return;
-    // As a book closes, its cover coming from the left; hovering still crossfades
-    c.gtk_stack_set_transition_duration(pictures, 450);
-    c.gtk_stack_set_visible_child_full(pictures, "cover", c.GTK_STACK_TRANSITION_TYPE_ROTATE_RIGHT);
-    c.gtk_stack_set_transition_duration(pictures, 150);
+    c.gtk_stack_set_visible_child_full(pictures, "cover", c.GTK_STACK_TRANSITION_TYPE_NONE);
+}
+
+/// The cover on the card of `path`, unless a placeholder, and where it shows once turned
+/// to, in `relative_to`'s coordinates
+pub fn coverOf(self: *StartPage, path: []const u8, relative_to: *c.GtkWidget) ?struct { texture: *c.GdkTexture, rect: c.graphene_rect_t } {
+    const pictures = self.picturesOf(path) orelse return null;
+    const cover = c.gtk_stack_get_child_by_name(pictures, "cover") orelse return null;
+    if (c.g_type_check_instance_is_a(cast(*c.GTypeInstance, cover), c.adw_clamp_get_type()) == 0) return null;
+    const picture = c.adw_clamp_get_child(cast(*c.AdwClamp, cover)) orelse return null;
+    const paintable = c.gtk_picture_get_paintable(cast(*c.GtkPicture, picture)) orelse return null;
+    // Hidden, so laid out as the stack it stands in: centred on its bottom edge
+    var box: c.graphene_rect_t = undefined;
+    if (c.gtk_widget_compute_bounds(cast(*c.GtkWidget, pictures), relative_to, &box) == 0) return null;
+    var w: c_int = 0;
+    var h: c_int = 0;
+    c.gtk_widget_get_size_request(picture, &w, &h);
+    const fw: f32 = @floatFromInt(w);
+    const fh: f32 = @floatFromInt(h);
+    return .{
+        .texture = cast(*c.GdkTexture, paintable),
+        .rect = .{
+            .origin = .{ .x = box.origin.x + (box.size.width - fw) / 2, .y = box.origin.y + box.size.height - fh },
+            .size = .{ .width = fw, .height = fh },
+        },
+    };
 }
 
 /// The card's picture on screen, unless a placeholder

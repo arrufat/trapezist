@@ -566,7 +566,7 @@ pub fn backToStart(self: *Window) void {
     if (zoom_texture) |t| {
         self.page_zoom.close(t, zoom_from.?, path.?, turning);
     } else if (turning) {
-        self.start_page.turnToCover(path.?);
+        self.page_zoom.turn(path.?);
     }
 }
 

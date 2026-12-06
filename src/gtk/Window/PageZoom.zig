@@ -1,5 +1,6 @@
 //! The page growing out of its card on the start page into its place in the view as the
-//! document opens, and shrinking back into it as the document closes
+//! document opens, and shrinking back into it as the document closes, the card then
+//! closing on its cover as a book does
 const PageZoom = @This();
 
 const std = @import("std");
@@ -12,7 +13,10 @@ const ui = @import("../ui.zig");
 const dark = @import("core").dark;
 const cast = ui.cast;
 
-const duration_ms = 300;
+const zoom_ms = 300;
+const turn_ms = 450;
+/// Inside of the cover, seen as it turns
+const inside_cover: draw.Color = .{ 0.93, 0.93, 0.91, 1.0 };
 
 /// Over the start page and the view, showing only while zooming
 widget: *c.GtkWidget,
@@ -21,13 +25,15 @@ texture: ?*c.GdkTexture = null,
 from: c.graphene_rect_t = undefined,
 /// 0 at `from`, 1 at the target; eased
 progress: f64 = 0.0,
-direction: enum { opening, closing } = .opening,
+direction: enum { opening, closing, turning } = .opening,
 /// Closing: the document, to find its card
 path: ?[:0]u8 = null,
 /// Closing onto the page where reading stopped, which the card then turns to its cover
 turning: bool = false,
 /// Opening, arrived before the view drew the page: stays until it does, or this times out
 hold_timeout: c.guint = 0,
+/// Closing, the page in: the turn to the cover starts, out of the zoom's own signal
+turn_idle: c.guint = 0,
 animation: ?*c.AdwAnimation = null,
 
 fn window(self: *PageZoom) *Window {
@@ -67,7 +73,7 @@ pub fn open(self: *PageZoom, picture: *c.GtkWidget) void {
     if (self.texture == null) self.texture = cast(*c.GdkTexture, c.g_object_ref(light));
     self.from = from;
     self.direction = .opening;
-    self.play();
+    self.play(zoom_ms, c.ADW_EASE_OUT_CUBIC);
 }
 
 /// Shrink `texture`, the page at `from` of the document at `path` about to close, into its
@@ -83,15 +89,49 @@ pub fn close(self: *PageZoom, texture: *c.GdkTexture, from: c.graphene_rect_t, p
     self.from = from;
     self.turning = turning;
     self.direction = .closing;
-    self.play();
+    self.play(zoom_ms, c.ADW_EASE_OUT_CUBIC);
 }
 
-fn play(self: *PageZoom) void {
+/// Close the card of `path` from the page where reading stopped onto its cover
+pub fn turn(self: *PageZoom, path: []const u8) void {
+    self.stop();
+    self.path = self.window().allocator.dupeSentinel(u8, path, 0) catch return;
+    self.startTurn();
+}
+
+/// The cover swings over the page on the card's left edge, as a book's spine
+fn startTurn(self: *PageZoom) void {
+    const w = self.window();
+    const path = self.path orelse return self.stop();
+    const cover = w.start_page.coverOf(path, self.widget) orelse {
+        w.start_page.showCover(path);
+        return self.stop();
+    };
+    if (self.texture) |t| c.g_object_unref(t);
+    self.texture = cast(*c.GdkTexture, c.g_object_ref(cover.texture));
+    self.from = cover.rect;
+    self.direction = .turning;
+    self.play(turn_ms, c.ADW_EASE_IN_OUT_CUBIC);
+}
+
+fn onTurnIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *PageZoom = cast(*PageZoom, userdata orelse return c.G_SOURCE_REMOVE);
+    self.turn_idle = 0;
+    self.startTurn();
+    return c.G_SOURCE_REMOVE;
+}
+
+fn play(self: *PageZoom, duration_ms: c.guint, easing: c.AdwEasing) void {
+    if (self.animation) |a| {
+        self.animation = null;
+        _ = c.g_signal_handlers_disconnect_matched(a, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
+        c.g_object_unref(a);
+    }
     self.progress = 0.0;
     c.gtk_widget_set_visible(self.widget, 1);
     const animation_target = c.adw_callback_animation_target_new(&onValue, self, null);
     const animation = c.adw_timed_animation_new(self.widget, 0.0, 1.0, duration_ms, animation_target);
-    c.adw_timed_animation_set_easing(cast(*c.AdwTimedAnimation, animation), c.ADW_EASE_OUT_CUBIC);
+    c.adw_timed_animation_set_easing(cast(*c.AdwTimedAnimation, animation), easing);
     ui.connect(animation, "done", &onDone, self);
     self.animation = animation;
     c.adw_animation_play(animation);
@@ -125,6 +165,8 @@ fn onHoldTimeout(userdata: ?*anyopaque) callconv(.c) c.gboolean {
 fn release(self: *PageZoom) void {
     if (self.hold_timeout != 0) _ = c.g_source_remove(self.hold_timeout);
     self.hold_timeout = 0;
+    if (self.turn_idle != 0) _ = c.g_source_remove(self.turn_idle);
+    self.turn_idle = 0;
     if (self.animation) |a| {
         self.animation = null;
         _ = c.g_signal_handlers_disconnect_matched(a, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
@@ -150,8 +192,14 @@ fn onDone(_: *c.AdwAnimation, userdata: ?*anyopaque) callconv(.c) void {
         self.hold_timeout = c.g_timeout_add(1500, &onHoldTimeout, self);
         return;
     }
-    if (self.direction == .closing and self.turning) {
-        if (self.path) |p| self.window().start_page.turnToCover(p);
+    switch (self.direction) {
+        .closing => if (self.turning and self.turn_idle == 0) {
+            // Keeps the page drawn there until the turn takes over
+            self.turn_idle = c.g_idle_add(&onTurnIdle, self);
+            return;
+        },
+        .turning => if (self.path) |p| self.window().start_page.showCover(p),
+        .opening => {},
     }
     self.stop();
 }
@@ -161,6 +209,7 @@ fn onDone(_: *c.AdwAnimation, userdata: ?*anyopaque) callconv(.c) void {
 fn target(self: *PageZoom) ?c.graphene_rect_t {
     switch (self.direction) {
         .opening => return self.pageInView(),
+        .turning => return self.from,
         .closing => {
             const picture = self.window().start_page.pictureOf(self.path orelse return null) orelse return null;
             var bounds: c.graphene_rect_t = undefined;
@@ -191,6 +240,7 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, _: c_int
     const w: *Window = cast(*Window, userdata orelse return);
     const self = &w.page_zoom;
     const texture = self.texture orelse return;
+    if (self.direction == .turning) return turnSnapshot(self, snapshot, texture);
     const to = self.target() orelse self.from;
     const t: f32 = @floatCast(self.progress);
     const a = self.from;
@@ -207,6 +257,40 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, _: c_int
     draw.paper(snapshot, x, y, width, height, if (w.dark_mode) dark_paper else draw.white);
     const bounds: c.graphene_rect_t = .{ .origin = .{ .x = x, .y = y }, .size = .{ .width = width, .height = height } };
     c.gtk_snapshot_append_texture(snapshot, texture, &bounds);
+}
+
+/// The cover lying open left of the card's left edge, turning over onto the page:
+/// its inside shows until it stands upright, then its front
+fn turnSnapshot(self: *PageZoom, snapshot: draw.Snapshot, texture: *c.GdkTexture) void {
+    const r = self.from;
+    const angle: f32 = 180.0 * (1.0 - @as(f32, @floatCast(self.progress)));
+    var buf: [48]u8 = undefined;
+    const rotation = std.fmt.bufPrintSentinel(&buf, "rotateY({d:.2}deg)", .{angle}, 0) catch return;
+    var transform: ?*c.GskTransform = null;
+    if (c.gsk_transform_parse(rotation.ptr, &transform) == 0) return;
+    defer c.gsk_transform_unref(transform);
+
+    c.gtk_snapshot_save(snapshot);
+    defer c.gtk_snapshot_restore(snapshot);
+    // Seen from in front of the card's middle
+    const middle: c.graphene_point_t = .{ .x = r.origin.x + r.size.width / 2, .y = r.origin.y + r.size.height / 2 };
+    c.gtk_snapshot_translate(snapshot, &middle);
+    c.gtk_snapshot_perspective(snapshot, 4 * r.size.width);
+    const spine: c.graphene_point_t = .{ .x = -r.size.width / 2, .y = -r.size.height / 2 };
+    c.gtk_snapshot_translate(snapshot, &spine);
+    c.gtk_snapshot_transform(snapshot, transform);
+
+    const w = r.size.width;
+    const h = r.size.height;
+    if (angle > 90.0) {
+        draw.rect(snapshot, 0, 0, w, h, inside_cover);
+    } else {
+        const bounds: c.graphene_rect_t = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = w, .height = h } };
+        c.gtk_snapshot_append_texture(snapshot, texture, &bounds);
+    }
+    // Darker as it stands edge on
+    const edge_on = @sin(std.math.degreesToRadians(angle));
+    draw.rect(snapshot, 0, 0, w, h, .{ 0, 0, 0, 0.35 * edge_on });
 }
 
 /// As `dark.pixel` turns white
