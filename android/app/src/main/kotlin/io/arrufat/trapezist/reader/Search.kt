@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Checkbox
@@ -25,6 +24,7 @@ import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -239,13 +239,13 @@ internal fun SearchBar(search: SearchState, pageCount: Int, onSubmit: () -> Unit
     LaunchedEffect(Unit) { if (search.query.isEmpty()) focus.requestFocus() }
     Surface(
         modifier = modifier.widthIn(max = 560.dp).fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         shadowElevation = 3.dp,
     ) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = search::close, modifier = Modifier.padding(start = 4.dp)) {
+                IconButton(onClick = search::close, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
                     Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.close_search))
                 }
                 TextField(
@@ -264,15 +264,18 @@ internal fun SearchBar(search: SearchState, pageCount: Int, onSubmit: () -> Unit
                     modifier = Modifier.weight(1f).focusRequester(focus),
                 )
                 if (search.query.isNotEmpty()) {
-                    IconButton(onClick = {
-                        search.query = ""
-                        focus.requestFocus()
-                    }) {
+                    IconButton(
+                        onClick = {
+                            search.query = ""
+                            focus.requestFocus()
+                        },
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
                         Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.clear))
                     }
                 }
                 Box(Modifier.padding(end = 4.dp)) {
-                    IconButton(onClick = { menu = true }) {
+                    IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
                         Icon(painterResource(R.drawable.ic_tune), contentDescription = stringResource(R.string.search_options))
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -315,7 +318,7 @@ internal fun SearchToolbar(
     val count = search.matches.size
     val any = count > 0
     HorizontalFloatingToolbar(expanded = true, modifier = modifier, colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()) {
-        IconButton(onClick = onPrevious, enabled = any) {
+        IconButton(onClick = onPrevious, enabled = any, shapes = IconButtonDefaults.shapes()) {
             Icon(painterResource(R.drawable.ic_keyboard_arrow_up), contentDescription = stringResource(R.string.previous_match))
         }
         Text(
@@ -330,7 +333,7 @@ internal fun SearchToolbar(
             textAlign = TextAlign.Center,
             modifier = Modifier.align(Alignment.CenterVertically).widthIn(min = 72.dp).padding(horizontal = 8.dp),
         )
-        IconButton(onClick = onNext, enabled = any) {
+        IconButton(onClick = onNext, enabled = any, shapes = IconButtonDefaults.shapes()) {
             Icon(painterResource(R.drawable.ic_keyboard_arrow_down), contentDescription = stringResource(R.string.next_match))
         }
         VibrantToggleButton(results, onResultsChange, R.drawable.ic_list, R.string.results, enabled = any)
@@ -369,7 +372,7 @@ internal fun Results(search: SearchState, label: (Int) -> String, onSelect: (Int
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(MaterialTheme.shapes.large)
                         .background(if (current) colors.secondaryContainer else Color.Transparent)
                         .clickable { onSelect(i) }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
