@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -121,7 +122,7 @@ internal fun InkChoices(width: Float, color: Int, onWidth: (Float) -> Unit, onCo
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row {
             for (choice in PenWidths) {
-                val label = stringResource(R.string.width_points, choice.roundToInt())
+                val label = pluralStringResource(R.plurals.width_points, choice.roundToInt(), choice.roundToInt())
                 IconToggleButton(
                     checked = choice == width,
                     onCheckedChange = { onWidth(choice) },

@@ -99,7 +99,10 @@
     <string name="text_box">Text box</string>
     <string name="stamp">Stamp</string>
     <string name="annotation">Annotation</string>
-    <string name="width_points">%1$d points wide</string>
+    <plurals name="width_points">
+        <item quantity="one">%1$d point wide</item>
+        <item quantity="other">%1$d points wide</item>
+    </plurals>
     <string name="highlight">Highlight</string>
     <string name="strike_out">Strike out</string>
     <string name="underline">Underline</string>
