@@ -46,7 +46,6 @@ export fn tpz_version() [*:0]const u8 {
     return version_z;
 }
 
-/// On Android, a content URI opens as `/proc/self/fd/N` from a ParcelFileDescriptor
 export fn tpz_open(
     path: ?[*:0]const u8,
     password: ?[*:0]const u8,

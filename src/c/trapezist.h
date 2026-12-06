@@ -45,7 +45,8 @@ typedef struct {
 const char *tpz_version(void);
 
 /* password may be NULL. err_buf, if not NULL, receives MuPDF's message on failure.
- * On Android, open a content URI as /proc/self/fd/N from a ParcelFileDescriptor. */
+ * On Android, copy a content URI to a file first: reopening /proc/self/fd/N needs read
+ * access to the file behind it, which apps lack for the media provider's files. */
 tpz_status tpz_open(const char *path, const char *password, tpz_document **out_doc,
                     char *err_buf, size_t err_len);
 void tpz_close(tpz_document *doc);

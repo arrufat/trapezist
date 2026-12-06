@@ -33,7 +33,7 @@ pub fn build(b: *std.Build) void {
         .lib_name = b.option([]const u8, "mupdf-lib", "MuPDF's library name (default: mupdf)") orelse "mupdf",
         .recolor = b.option(bool, "mupdf-recolor", "MuPDF has pdf_recolor_page, for grayscale compression (default: true)") orelse true,
     };
-    const android_libc = androidLibc(b, target);
+    const android = androidNdk(b, target);
 
     // src/mupdf.zig exposes the MuPDF calls safe outside fz_try; the app calls the shim
     const mupdf_translator: Translator = .init(translate_c, .{
@@ -42,7 +42,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .default_init = true,
         .link_system_libs = if (mupdf.prefix == null) &.{.{ .name = "mupdf" }} else &.{},
-        .libc_file = android_libc,
+        .libc_file = if (android) |a| a.libc_file else null,
     });
     mupdf_translator.addIncludePath(b.path("src/c"));
     mupdf_translator.defineCMacro("TPZ_TRANSLATE_C", null);
@@ -157,7 +157,13 @@ pub fn build(b: *std.Build) void {
         .linkage = .dynamic,
         .root_module = lib_mod,
     });
-    lib.setLibCFile(android_libc);
+    if (android) |a| {
+        lib.setLibCFile(a.libc_file);
+        // The Android app's JNI glue; it copies pages into Bitmaps
+        lib_mod.addCSourceFile(.{ .file = b.path("android/app/src/main/c/trapezist_jni.c"), .flags = c_flags });
+        lib_mod.addLibraryPath(.{ .cwd_relative = a.lib_dir });
+        lib_mod.linkSystemLibrary("jnigraphics", .{ .use_pkg_config = .no });
+    }
     const lib_step = b.step("lib", "Build libtrapezist, the document core as a C library");
     lib_step.dependOn(&b.addInstallArtifact(lib, .{}).step);
     lib_step.dependOn(&b.addInstallHeaderFile(b.path("src/c/trapezist.h"), "trapezist.h").step);
@@ -232,9 +238,15 @@ const MuPdf = struct {
     }
 };
 
-/// A libc file for the NDK's sysroot, from -Dandroid-ndk; null for other targets. Zig
-/// doesn't ship Android's libc.
-fn androidLibc(b: *std.Build, target: std.Build.ResolvedTarget) ?std.Build.LazyPath {
+const AndroidNdk = struct {
+    /// Zig doesn't ship Android's libc
+    libc_file: std.Build.LazyPath,
+    /// The target API level's system libraries
+    lib_dir: []const u8,
+};
+
+/// The NDK's sysroot from -Dandroid-ndk, for the target's API level; null for other targets
+fn androidNdk(b: *std.Build, target: std.Build.ResolvedTarget) ?AndroidNdk {
     const ndk = b.option([]const u8, "android-ndk", "Android NDK, to build the library for Android") orelse {
         if (target.result.abi.isAndroid()) std.debug.panic("Building for Android needs -Dandroid-ndk=<path to the NDK>", .{});
         return null;
@@ -255,18 +267,18 @@ fn androidLibc(b: *std.Build, target: std.Build.ResolvedTarget) ?std.Build.LazyP
         else => |arch| std.debug.panic("No Android NDK for {t}", .{arch}),
     };
     const sysroot = b.pathJoin(&.{ ndk, "toolchains", "llvm", "prebuilt", host, "sysroot", "usr" });
-    const api_level = t.os.version_range.linux.android;
+    const lib_dir = b.fmt("{s}/lib/{s}/{d}", .{ sysroot, triple, t.os.version_range.linux.android });
     const contents = b.fmt(
         \\include_dir={0s}/include
         \\sys_include_dir={0s}/include/{1s}
-        \\crt_dir={0s}/lib/{1s}/{2d}
+        \\crt_dir={2s}
         \\msvc_lib_dir=
         \\kernel32_lib_dir=
-        \\cc_dir={0s}/lib/{1s}/{2d}
+        \\cc_dir={2s}
         \\darwin_sdk_dir=
         \\
-    , .{ sysroot, triple, api_level });
-    return b.addWriteFiles().add("android-libc.txt", contents);
+    , .{ sysroot, triple, lib_dir });
+    return .{ .libc_file = b.addWriteFiles().add("android-libc.txt", contents), .lib_dir = lib_dir };
 }
 
 /// build.zig.zon's version, plus `-dev.N+HASH` off a tag, where N counts commits since
