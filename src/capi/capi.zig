@@ -1,8 +1,8 @@
 //! C API over Document, for frontends other than GTK (Android through JNI, iOS through
 //! Swift). Declared in c/trapezist.h; built by `zig build lib` without GTK.
 //!
-//! A document handle may be used from any thread. Rendering needs a render context per
-//! thread, made from the document with `tpz_render_context_new`.
+//! Threading: see trapezist.h. In short, a document has one thread that makes every call
+//! but rendering, and each rendering thread has a render context of its own.
 
 const std = @import("std");
 const mupdf = @import("core").mupdf;
@@ -24,6 +24,9 @@ pub const Status = enum(c_int) {
     render_failed = 5,
     save_failed = 6,
     invalid_argument = 7,
+    edit_failed = 8,
+    read_failed = 9,
+    not_pdf = 10,
 };
 
 /// Mirrors `tpz_pixmap`: RGBA8888, not premultiplied, opaque
@@ -68,7 +71,12 @@ export fn tpz_open(
     return .ok;
 }
 
-/// Free the document's render contexts first
+/// Frees what a call returned in one block: lists, and strings
+export fn tpz_free(p: ?*anyopaque) void {
+    std.c.free(p);
+}
+
+/// Free the document's render contexts first, after their last render
 export fn tpz_close(doc: ?*Document) void {
     if (doc) |d| d.deinit();
 }
@@ -127,6 +135,11 @@ export fn tpz_render_page(
     const pix = doc.renderPage(ctx, i, scale, rotation, dark, tile) orelse return .render_failed;
     out.* = .{ .samples = pix.samples, .len = pix.len, .width = pix.width, .height = pix.height, .stride = pix.stride };
     return .ok;
+}
+
+/// MuPDF's message for the last failed render on `ctx`'s thread; may be empty
+export fn tpz_render_error(ctx: *RenderContext) [*:0]const u8 {
+    return mupdf.caughtMessage(ctx).ptr;
 }
 
 export fn tpz_pixmap_free(pix: ?*Pixmap) void {

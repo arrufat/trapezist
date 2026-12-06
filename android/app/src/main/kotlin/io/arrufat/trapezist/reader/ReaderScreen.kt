@@ -1,0 +1,260 @@
+package io.arrufat.trapezist.reader
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.FloatingToolbarDefaults.VibrantFloatingActionButton
+import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.Opened
+import io.arrufat.trapezist.R
+import kotlinx.coroutines.launch
+
+/** The widest a page is drawn, Material's limit for comfortable reading */
+internal val MaxPageWidth = 840.dp
+
+/** Room the floating toolbar takes at the bottom, so the last page can scroll clear of it */
+private val ToolbarRoom = 96.dp
+
+/** Where a double tap zooms in to */
+private const val DoubleTapZoom = 2.5f
+
+/**
+ * The pages, edge to edge, with a title at the top and a floating toolbar at the bottom.
+ * Both slide away while scrolling down and come back scrolling up or on a tap.
+ */
+@Composable
+fun Reader(opened: Opened, onOpen: () -> Unit) {
+    val document = opened.document
+    var chrome by rememberSaveable { mutableStateOf(true) }
+    // Null follows the system's theme
+    var darkChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val dark = darkChoice ?: isSystemInDarkTheme()
+    val list = rememberLazyListState()
+    val page by remember { derivedStateOf { centerPage(list) } }
+    val zoom = rememberSaveable(saver = ZoomState.Saver) { ZoomState() }
+    val canPan by remember { derivedStateOf { zoom.canPan } }
+    val scope = rememberCoroutineScope()
+    val zoomSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val hideOnScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (consumed.y < -4f) chrome = false else if (consumed.y > 4f) chrome = true
+                return Offset.Zero
+            }
+        }
+    }
+
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .nestedScroll(hideOnScroll)
+            .pinchToZoom(onPinch = { factor, from, to -> zoom.zoomBy(factor, from, to, list) }, onEnd = zoom::settle)
+            .scrollable(rememberScrollableState(zoom::panBy), Orientation.Horizontal, enabled = canPan)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { chrome = !chrome },
+                    onDoubleTap = { at ->
+                        scope.launch {
+                            val target = if (zoom.zoom > 1.01f) 1f else DoubleTapZoom
+                            animate(zoom.zoom, target, animationSpec = zoomSpec) { value, _ ->
+                                zoom.zoomBy(value / zoom.zoom, at, at, list)
+                            }
+                            zoom.settle()
+                        }
+                    },
+                )
+            },
+    ) {
+        val margin = 12.dp
+        val density = LocalDensity.current
+        // Fitting the width, but a comfortable reading width on tablets and in landscape
+        val fitWidth = with(density) { minOf(maxWidth - margin * 2, MaxPageWidth).roundToPx() }
+        zoom.fitWidth = fitWidth
+        zoom.margin = with(density) { margin.roundToPx() }
+        zoom.viewport = constraints.maxWidth
+        val viewport = IntSize(constraints.maxWidth, constraints.maxHeight)
+        val bars = WindowInsets.statusBars.asPaddingValues()
+        val nav = WindowInsets.navigationBars.asPaddingValues()
+        LazyColumn(
+            state = list,
+            contentPadding = PaddingValues(
+                top = bars.calculateTopPadding() + 72.dp,
+                bottom = nav.calculateBottomPadding() + ToolbarRoom,
+            ),
+            verticalArrangement = Arrangement.spacedBy(margin),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            items(document.pageCount) { index ->
+                // As wide as the zoom makes it, and panned: read at layout, so a pinch only relays out
+                val zoomed = Modifier.fillMaxWidth().layout { measurable, constraints ->
+                    val placeable = measurable.measure(Constraints.fixedWidth(zoom.pageWidth))
+                    layout(constraints.maxWidth, placeable.height) { placeable.place(zoom.pageLeft, 0) }
+                }
+                Page(opened, index, fitWidth, zoom.settled, dark, viewport, zoomed)
+            }
+        }
+
+        StatusBarScrim(bars.calculateTopPadding())
+
+        AnimatedVisibility(
+            visible = chrome,
+            modifier = Modifier.align(Alignment.TopCenter),
+            enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { -it } + fadeIn(),
+            exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { -it } + fadeOut(),
+        ) {
+            TitlePill(document.name, Modifier.padding(top = bars.calculateTopPadding() + 12.dp, start = 24.dp, end = 24.dp))
+        }
+
+        AnimatedVisibility(
+            visible = chrome,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } + fadeIn(),
+            exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } + fadeOut(),
+        ) {
+            Toolbar(
+                page = page,
+                pageCount = document.pageCount,
+                dark = dark,
+                onDarkChange = { darkChoice = it },
+                onOpen = onOpen,
+                modifier = Modifier.padding(bottom = nav.calculateBottomPadding() + FloatingToolbarDefaults.ScreenOffset),
+            )
+        }
+    }
+}
+
+/** Keeps the status bar's icons legible over pages of any color */
+@Composable
+private fun StatusBarScrim(height: Dp) {
+    val ground = MaterialTheme.colorScheme.surfaceContainer
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(height + 16.dp)
+            .background(Brush.verticalGradient(0.6f to ground, 1f to ground.copy(alpha = 0f))),
+    )
+}
+
+/** The page under the middle of the viewport */
+private fun centerPage(list: LazyListState): Int {
+    val info = list.layoutInfo
+    val middle = (info.viewportStartOffset + info.viewportEndOffset) / 2
+    return info.visibleItemsInfo.firstOrNull { it.offset <= middle && it.offset + it.size > middle }?.index
+        ?: list.firstVisibleItemIndex
+}
+
+@Composable
+private fun TitlePill(title: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        shadowElevation = 3.dp,
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+        )
+    }
+}
+
+@Composable
+private fun Toolbar(
+    page: Int,
+    pageCount: Int,
+    dark: Boolean,
+    onDarkChange: (Boolean) -> Unit,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    HorizontalFloatingToolbar(
+        expanded = true,
+        modifier = modifier,
+        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+        floatingActionButton = {
+            VibrantFloatingActionButton(onClick = onOpen) {
+                Icon(painterResource(R.drawable.ic_folder_open), contentDescription = stringResource(R.string.open))
+            }
+        },
+    ) {
+        Text(
+            stringResource(R.string.page_of, page + 1, pageCount),
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
+        IconToggleButton(
+            checked = dark,
+            onCheckedChange = onDarkChange,
+            shapes = IconButtonDefaults.toggleableShapes(),
+            // Filled in the toolbar's colors, inverted, so "on" reads at a glance
+            colors = IconButtonDefaults.iconToggleButtonVibrantColors(
+                checkedContainerColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                checkedContentColor = MaterialTheme.colorScheme.primaryContainer,
+            ),
+        ) {
+            Icon(painterResource(R.drawable.ic_contrast), contentDescription = stringResource(R.string.dark_pages))
+        }
+    }
+}

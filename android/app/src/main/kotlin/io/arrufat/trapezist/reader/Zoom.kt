@@ -1,4 +1,4 @@
-package io.arrufat.trapezist
+package io.arrufat.trapezist.reader
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown

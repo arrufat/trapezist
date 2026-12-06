@@ -8,22 +8,22 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import io.arrufat.trapezist.core.Document
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-/** An open document and its renderer, closed together */
+/** An open document and the renderer for its pages; closing the document closes it too */
 class Opened(val document: Document) : AutoCloseable {
-    val renderer = document.Renderer()
+    val renderer = document.renderer("pages")
 
-    override fun close() {
-        renderer.close()
-        document.close()
-    }
+    override fun close() = document.close()
 }
 
 sealed interface Viewing {
@@ -63,16 +63,16 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         viewing = Viewing.Opening
         job = viewModelScope.launch {
             // Not cancellable midway, so an Opened is never dropped unclosed
-            val result = withContext(NonCancellable + Dispatchers.IO) { load(uri, quiet) }
+            val result = withContext(NonCancellable) { load(uri, quiet) }
             if (isActive) {
                 viewing = result
             } else {
-                (result as? Viewing.Open)?.opened?.close()
+                (result as? Viewing.Open)?.opened?.let(::closeLater)
             }
         }
     }
 
-    private fun load(uri: Uri, quiet: Boolean): Viewing = try {
+    private suspend fun load(uri: Uri, quiet: Boolean): Viewing = try {
         Viewing.Open(Opened(Document.open(getApplication(), uri)))
     } catch (e: IOException) {
         Viewing.Failed(R.string.cant_open, e.message)
@@ -86,8 +86,14 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
     }
 
     private fun close() {
-        (viewing as? Viewing.Open)?.opened?.close()
+        val open = viewing as? Viewing.Open
         viewing = Viewing.Nothing
+        open?.opened?.let(::closeLater)
+    }
+
+    /** Off the main thread: closing waits for the renders in progress */
+    private fun closeLater(opened: Opened) {
+        closing.launch { opened.close() }
     }
 
     override fun onCleared() {
@@ -97,5 +103,8 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
 
     private companion object {
         const val URI = "uri"
+
+        /** Outlives the model, which is cleared before its document is closed */
+        val closing = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

@@ -1,21 +1,25 @@
-package io.arrufat.trapezist
+package io.arrufat.trapezist.core
 
 import android.graphics.Bitmap
 
-/** libtrapezist's JNI glue, src/main/c/trapezist_jni.c. Handles are native pointers. */
+/**
+ * libtrapezist's JNI glue, src/capi/jni.c in the repository. Handles are native pointers.
+ * Only [Document] and [Renderer] call it, each on the thread the C API wants.
+ */
 internal object Native {
     init {
         System.loadLibrary("trapezist")
     }
 
+    /** @throws PasswordException if it needs one */
     @JvmStatic external fun open(path: String): Long
 
     @JvmStatic external fun close(doc: Long)
 
     @JvmStatic external fun pageCount(doc: Long): Int
 
-    /** Width and height in points, or null past the last page */
-    @JvmStatic external fun pageSize(doc: Long, page: Int): FloatArray?
+    /** Each page's width and height in points, as displayed: `[w0, h0, w1, h1, ...]` */
+    @JvmStatic external fun pageSizes(doc: Long): FloatArray
 
     @JvmStatic external fun newRenderContext(doc: Long): Long
 

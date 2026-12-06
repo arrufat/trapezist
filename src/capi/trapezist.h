@@ -1,7 +1,16 @@
 /* Trapezist's document core, without GTK: src/capi/capi.zig. Build with `zig build lib`.
  *
- * A document may be used from any thread. Rendering takes a render context per thread,
- * made from the document; free those before closing it. */
+ * Threading. Each document has one document thread, which makes every call on it one at a
+ * time, except:
+ *   - tpz_version, tpz_page_count, tpz_page_size and tpz_is_pdf, safe from any thread, as
+ *     a document's pages never change in count or size;
+ *   - rendering (tpz_render_page, tpz_render_error), from any thread with a render context
+ *     of its own, made with tpz_render_context_new, alongside the document thread. A render
+ *     that started before an edit may draw the page as it was: render it again.
+ * tpz_close runs on the document thread once every render has returned and every render
+ * context is freed.
+ *
+ * Lists and strings that calls return come in one block each: free it with tpz_free. */
 
 #ifndef TRAPEZIST_H
 #define TRAPEZIST_H
@@ -26,6 +35,9 @@ typedef enum {
     TPZ_RENDER_FAILED = 5,
     TPZ_SAVE_FAILED = 6,
     TPZ_INVALID_ARGUMENT = 7,
+    TPZ_EDIT_FAILED = 8,
+    TPZ_READ_FAILED = 9,
+    TPZ_NOT_PDF = 10,
 } tpz_status;
 
 /* RGBA8888, opaque; free with tpz_pixmap_free */
@@ -43,6 +55,7 @@ typedef struct {
 } tpz_clip;
 
 const char *tpz_version(void);
+void tpz_free(void *p);
 
 /* password may be NULL. err_buf, if not NULL, receives MuPDF's message on failure.
  * On Android, copy a content URI to a file first: reopening /proc/self/fd/N needs read
@@ -70,6 +83,8 @@ tpz_status tpz_render_page(tpz_document *doc, tpz_render_context *ctx, int32_t p
                            float scale, int32_t rotation, bool dark, const tpz_clip *clip,
                            tpz_pixmap *out);
 void tpz_pixmap_free(tpz_pixmap *pix);
+/* MuPDF's message for the last failed render on ctx's thread; may be empty */
+const char *tpz_render_error(tpz_render_context *ctx);
 
 /* An incremental save must go to the file that was opened */
 tpz_status tpz_save(tpz_document *doc, const char *path, bool incremental);

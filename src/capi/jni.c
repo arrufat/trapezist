@@ -1,8 +1,12 @@
-/* JNI glue for io.arrufat.trapezist.Native, over trapezist.h. Built into libtrapezist.so by
- * `zig build lib` for Android targets. Handles cross as jlong. */
+/* JNI glue for io.arrufat.trapezist.core.Native, over trapezist.h. Built into
+ * libtrapezist.so by `zig build lib` for Android targets. Handles cross as jlong.
+ *
+ * Strings cross as real UTF-16 (NewString, GetStringChars): JNI's "UTF" calls use modified
+ * UTF-8, which mangles characters outside the BMP, such as emoji. */
 
 #include <jni.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <android/bitmap.h>
@@ -12,90 +16,223 @@
 #define DOC(h) ((tpz_document *)(intptr_t)(h))
 #define CTX(h) ((tpz_render_context *)(intptr_t)(h))
 
-static void throw_io(JNIEnv *env, const char *msg) {
-    jclass cls = (*env)->FindClass(env, "java/io/IOException");
-    if (cls) (*env)->ThrowNew(env, cls, msg);
+/* Looked up once in JNI_OnLoad, so a missing class fails at load rather than mid-read */
+static struct {
+    jclass io_exception;
+    jclass password_exception;
+    jclass index_exception;
+    jclass argument_exception;
+    jclass out_of_memory;
+    jclass bitmap;
+    jmethodID bitmap_create;
+    jobject argb_8888;
+} J;
+
+static jclass global_class(JNIEnv *env, const char *name) {
+    jclass local = (*env)->FindClass(env, name);
+    if (!local) return NULL;
+    jclass global = (*env)->NewGlobalRef(env, local);
+    (*env)->DeleteLocalRef(env, local);
+    return global;
 }
 
-/* An ARGB_8888 Bitmap, whose bytes are RGBA in memory like a tpz_pixmap's */
-static jobject new_bitmap(JNIEnv *env, int32_t width, int32_t height) {
-    jclass config_cls = (*env)->FindClass(env, "android/graphics/Bitmap$Config");
-    if (!config_cls) return NULL;
-    jfieldID argb = (*env)->GetStaticFieldID(env, config_cls, "ARGB_8888", "Landroid/graphics/Bitmap$Config;");
-    if (!argb) return NULL;
-    jobject config = (*env)->GetStaticObjectField(env, config_cls, argb);
-    jclass bitmap_cls = (*env)->FindClass(env, "android/graphics/Bitmap");
-    if (!bitmap_cls) return NULL;
-    jmethodID create = (*env)->GetStaticMethodID(env, bitmap_cls, "createBitmap",
-                                                 "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;");
-    if (!create) return NULL;
-    return (*env)->CallStaticObjectMethod(env, bitmap_cls, create, width, height, config);
+JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
+    JNIEnv *env;
+    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+    if (!(J.io_exception = global_class(env, "java/io/IOException")) ||
+        !(J.password_exception = global_class(env, "io/arrufat/trapezist/core/PasswordException")) ||
+        !(J.index_exception = global_class(env, "java/lang/IndexOutOfBoundsException")) ||
+        !(J.argument_exception = global_class(env, "java/lang/IllegalArgumentException")) ||
+        !(J.out_of_memory = global_class(env, "java/lang/OutOfMemoryError")) ||
+        !(J.bitmap = global_class(env, "android/graphics/Bitmap")))
+        return JNI_ERR;
+    J.bitmap_create = (*env)->GetStaticMethodID(env, J.bitmap, "createBitmap",
+                                                "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;");
+    jclass config = (*env)->FindClass(env, "android/graphics/Bitmap$Config");
+    if (!J.bitmap_create || !config) return JNI_ERR;
+    jfieldID argb = (*env)->GetStaticFieldID(env, config, "ARGB_8888", "Landroid/graphics/Bitmap$Config;");
+    if (!argb) return JNI_ERR;
+    J.argb_8888 = (*env)->NewGlobalRef(env, (*env)->GetStaticObjectField(env, config, argb));
+    return JNI_VERSION_1_6;
 }
 
-JNIEXPORT jlong JNICALL Java_io_arrufat_trapezist_Native_open(JNIEnv *env, jclass cls, jstring path) {
-    const char *p = (*env)->GetStringUTFChars(env, path, NULL);
+/* ---- Strings ---- */
+
+/* A Java string from UTF-8, decoded to UTF-16 by hand; invalid bytes become U+FFFD */
+static jstring utf8_to_jstring(JNIEnv *env, const char *s, size_t len) {
+    jchar stack[256];
+    jchar *out = len <= 256 ? stack : malloc(len * sizeof(jchar));
+    if (!out) return NULL;
+    size_t n = 0;
+    const unsigned char *p = (const unsigned char *)s, *end = p + len;
+    while (p < end) {
+        uint32_t c = *p++;
+        int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+        if (c >= 0x80 && extra == 0) c = 0xFFFD;
+        else if (extra) {
+            c &= 0x3F >> extra;
+            for (int i = 0; i < extra; i++) {
+                if (p >= end || (*p & 0xC0) != 0x80) { c = 0xFFFD; break; }
+                c = (c << 6) | (*p++ & 0x3F);
+            }
+        }
+        if (c >= 0x10000 && c <= 0x10FFFF) {
+            c -= 0x10000;
+            out[n++] = (jchar)(0xD800 + (c >> 10));
+            out[n++] = (jchar)(0xDC00 + (c & 0x3FF));
+        } else {
+            out[n++] = (jchar)(c > 0x10FFFF ? 0xFFFD : c);
+        }
+    }
+    jstring str = (*env)->NewString(env, out, (jsize)n);
+    if (out != stack) free(out);
+    return str;
+}
+
+static jstring cstr_to_jstring(JNIEnv *env, const char *s) {
+    return s ? utf8_to_jstring(env, s, strlen(s)) : NULL;
+}
+
+/* UTF-8 for a Java string, NUL-terminated; free it. NULL for a null string, or on OOM
+ * with OutOfMemoryError thrown. */
+static char *jstring_to_utf8(JNIEnv *env, jstring str) {
+    if (!str) return NULL;
+    jsize len = (*env)->GetStringLength(env, str);
+    const jchar *chars = (*env)->GetStringChars(env, str, NULL);
+    if (!chars) return NULL;
+    char *out = malloc((size_t)len * 3 + 1);
+    if (!out) {
+        (*env)->ReleaseStringChars(env, str, chars);
+        (*env)->ThrowNew(env, J.out_of_memory, "No memory for a string");
+        return NULL;
+    }
+    size_t n = 0;
+    for (jsize i = 0; i < len; i++) {
+        uint32_t c = chars[i];
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < len && chars[i + 1] >= 0xDC00 && chars[i + 1] < 0xE000) {
+            c = 0x10000 + ((c - 0xD800) << 10) + (chars[++i] - 0xDC00);
+        } else if (c >= 0xD800 && c < 0xE000) {
+            c = 0xFFFD;
+        }
+        if (c < 0x80) out[n++] = (char)c;
+        else if (c < 0x800) {
+            out[n++] = (char)(0xC0 | (c >> 6));
+            out[n++] = (char)(0x80 | (c & 0x3F));
+        } else if (c < 0x10000) {
+            out[n++] = (char)(0xE0 | (c >> 12));
+            out[n++] = (char)(0x80 | ((c >> 6) & 0x3F));
+            out[n++] = (char)(0x80 | (c & 0x3F));
+        } else {
+            out[n++] = (char)(0xF0 | (c >> 18));
+            out[n++] = (char)(0x80 | ((c >> 12) & 0x3F));
+            out[n++] = (char)(0x80 | ((c >> 6) & 0x3F));
+            out[n++] = (char)(0x80 | (c & 0x3F));
+        }
+    }
+    out[n] = 0;
+    (*env)->ReleaseStringChars(env, str, chars);
+    return out;
+}
+
+/* ---- Errors ---- */
+
+static void throw_message(JNIEnv *env, jclass cls, const char *msg) {
+    jstring text = cstr_to_jstring(env, msg);
+    jmethodID init = (*env)->GetMethodID(env, cls, "<init>", "(Ljava/lang/String;)V");
+    jthrowable error = init && text ? (*env)->NewObject(env, cls, init, text) : NULL;
+    if (error) (*env)->Throw(env, error);
+    else (*env)->ThrowNew(env, cls, "");
+}
+
+/* The exception for a failed status; `detail` is MuPDF's message, if any */
+static void throw_status(JNIEnv *env, tpz_status st, const char *detail, const char *fallback) {
+    const char *msg = detail && detail[0] ? detail : fallback;
+    switch (st) {
+    case TPZ_NEEDS_PASSWORD: throw_message(env, J.password_exception, msg); break;
+    case TPZ_OUT_OF_RANGE: throw_message(env, J.index_exception, msg); break;
+    case TPZ_INVALID_ARGUMENT: throw_message(env, J.argument_exception, msg); break;
+    case TPZ_OUT_OF_MEMORY: (*env)->ThrowNew(env, J.out_of_memory, msg); break;
+    default: throw_message(env, J.io_exception, msg); break;
+    }
+}
+
+/* ---- Documents ---- */
+
+JNIEXPORT jlong JNICALL Java_io_arrufat_trapezist_core_Native_open(JNIEnv *env, jclass cls, jstring path) {
+    char *p = jstring_to_utf8(env, path);
     if (!p) return 0;
     char err[256] = "";
     tpz_document *doc = NULL;
     tpz_status st = tpz_open(p, NULL, &doc, err, sizeof err);
-    (*env)->ReleaseStringUTFChars(env, path, p);
+    free(p);
     if (st == TPZ_OK) return (jlong)(intptr_t)doc;
-    if (st == TPZ_NEEDS_PASSWORD) throw_io(env, "This document needs a password");
-    else throw_io(env, err[0] ? err : "Can't open this document");
+    throw_status(env, st, err, "Can't open this document");
     return 0;
 }
 
-JNIEXPORT void JNICALL Java_io_arrufat_trapezist_Native_close(JNIEnv *env, jclass cls, jlong doc) {
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_close(JNIEnv *env, jclass cls, jlong doc) {
     tpz_close(DOC(doc));
 }
 
-JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_Native_pageCount(JNIEnv *env, jclass cls, jlong doc) {
+JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_pageCount(JNIEnv *env, jclass cls, jlong doc) {
     return tpz_page_count(DOC(doc));
 }
 
-/* Width and height in points, or null past the last page */
-JNIEXPORT jfloatArray JNICALL Java_io_arrufat_trapezist_Native_pageSize(JNIEnv *env, jclass cls, jlong doc, jint page) {
-    float size[2];
-    if (tpz_page_size(DOC(doc), page, &size[0], &size[1]) != TPZ_OK) return NULL;
-    jfloatArray out = (*env)->NewFloatArray(env, 2);
-    if (out) (*env)->SetFloatArrayRegion(env, out, 0, 2, size);
+/* Each page's width and height in points, as [w0, h0, w1, h1, ...] */
+JNIEXPORT jfloatArray JNICALL Java_io_arrufat_trapezist_core_Native_pageSizes(JNIEnv *env, jclass cls, jlong doc) {
+    int32_t count = tpz_page_count(DOC(doc));
+    jfloatArray out = (*env)->NewFloatArray(env, count * 2);
+    if (!out) return NULL;
+    float *sizes = (*env)->GetFloatArrayElements(env, out, NULL);
+    if (!sizes) return NULL;
+    for (int32_t i = 0; i < count; i++) tpz_page_size(DOC(doc), i, &sizes[2 * i], &sizes[2 * i + 1]);
+    (*env)->ReleaseFloatArrayElements(env, out, sizes, 0);
     return out;
 }
 
-JNIEXPORT jlong JNICALL Java_io_arrufat_trapezist_Native_newRenderContext(JNIEnv *env, jclass cls, jlong doc) {
+/* ---- Rendering ---- */
+
+JNIEXPORT jlong JNICALL Java_io_arrufat_trapezist_core_Native_newRenderContext(JNIEnv *env, jclass cls, jlong doc) {
     tpz_render_context *ctx = tpz_render_context_new(DOC(doc));
-    if (!ctx) throw_io(env, "Can't make a render context");
+    if (!ctx) throw_status(env, TPZ_OUT_OF_MEMORY, NULL, "Can't make a render context");
     return (jlong)(intptr_t)ctx;
 }
 
-JNIEXPORT void JNICALL Java_io_arrufat_trapezist_Native_freeRenderContext(JNIEnv *env, jclass cls, jlong ctx) {
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_freeRenderContext(JNIEnv *env, jclass cls, jlong ctx) {
     tpz_render_context_free(CTX(ctx));
 }
 
-JNIEXPORT jobject JNICALL Java_io_arrufat_trapezist_Native_renderPage(JNIEnv *env, jclass cls, jlong doc, jlong ctx,
-                                                                      jint page, jfloat scale, jboolean dark,
-                                                                      jint clip_x, jint clip_y, jint clip_w, jint clip_h) {
-    // A width of 0 draws the whole page
-    tpz_clip clip = {clip_x, clip_y, clip_w, clip_h};
-    tpz_pixmap pix;
-    if (tpz_render_page(DOC(doc), CTX(ctx), page, scale, 0, dark, clip_w > 0 ? &clip : NULL, &pix) != TPZ_OK) {
-        const char *msg = tpz_last_error(DOC(doc));
-        throw_io(env, msg[0] ? msg : "Can't draw this page");
-        return NULL;
-    }
-    jobject bitmap = new_bitmap(env, pix.width, pix.height);
+/* An ARGB_8888 Bitmap holding `pix`, whose bytes are RGBA in memory as a Bitmap's are */
+static jobject pixmap_to_bitmap(JNIEnv *env, const tpz_pixmap *pix) {
+    jobject bitmap = (*env)->CallStaticObjectMethod(env, J.bitmap, J.bitmap_create, pix->width, pix->height, J.argb_8888);
+    if (!bitmap) return NULL;
     AndroidBitmapInfo info;
     void *pixels;
-    if (bitmap && AndroidBitmap_getInfo(env, bitmap, &info) == ANDROID_BITMAP_RESULT_SUCCESS &&
-        AndroidBitmap_lockPixels(env, bitmap, &pixels) == ANDROID_BITMAP_RESULT_SUCCESS) {
-        for (int32_t y = 0; y < pix.height; y++) {
-            memcpy((uint8_t *)pixels + (size_t)y * info.stride, pix.samples + (size_t)y * pix.stride, (size_t)pix.width * 4);
-        }
-        AndroidBitmap_unlockPixels(env, bitmap);
-    } else if (bitmap) {
-        bitmap = NULL;
-        throw_io(env, "Can't fill the page's bitmap");
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
+        AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) {
+        throw_status(env, TPZ_RENDER_FAILED, NULL, "Can't fill the page's bitmap");
+        return NULL;
     }
+    for (int32_t y = 0; y < pix->height; y++) {
+        memcpy((uint8_t *)pixels + (size_t)y * info.stride, pix->samples + (size_t)y * pix->stride, (size_t)pix->width * 4);
+    }
+    AndroidBitmap_unlockPixels(env, bitmap);
+    return bitmap;
+}
+
+/* The page, or with a positive clip_w only that tile, at `scale` pixels per point */
+JNIEXPORT jobject JNICALL Java_io_arrufat_trapezist_core_Native_renderPage(JNIEnv *env, jclass cls, jlong doc, jlong ctx,
+                                                                           jint page, jfloat scale, jboolean dark,
+                                                                           jint clip_x, jint clip_y, jint clip_w, jint clip_h) {
+    tpz_clip clip = {clip_x, clip_y, clip_w, clip_h};
+    tpz_pixmap pix;
+    tpz_status st = tpz_render_page(DOC(doc), CTX(ctx), page, scale, 0, dark, clip_w > 0 ? &clip : NULL, &pix);
+    if (st != TPZ_OK) {
+        // The render context's own message: the document's belongs to its thread
+        throw_status(env, st, st == TPZ_RENDER_FAILED ? tpz_render_error(CTX(ctx)) : NULL, "Can't draw this page");
+        return NULL;
+    }
+    jobject bitmap = pixmap_to_bitmap(env, &pix);
     tpz_pixmap_free(&pix);
     return bitmap;
 }
