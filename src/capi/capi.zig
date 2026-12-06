@@ -597,6 +597,36 @@ export fn tpz_delete_annot(doc: *Document, page: i32, id: i32) Status {
     return .ok;
 }
 
+/// `points` as x, y pairs, `stroke_counts[i]` of them in stroke i
+export fn tpz_add_ink(doc: *Document, page: i32, stroke_counts: ?[*]const i32, strokes: i32, points: ?[*]const f32, point_count: i32, width: f32, rgb: *const [3]f32, opacity: f32, id: *i32) Status {
+    id.* = 0;
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    if (strokes <= 0 or point_count <= 0) return .invalid_argument;
+    const counts = (stroke_counts orelse return .invalid_argument)[0..@intCast(strokes)];
+    var total: i64 = 0;
+    for (counts) |n| {
+        if (n <= 0) return .invalid_argument;
+        total += n;
+    }
+    if (total != point_count) return .invalid_argument;
+    const xy: [*]const Point = @ptrCast(points orelse return .invalid_argument);
+    id.* = doc.addInk(i, @ptrCast(counts), xy[0..@intCast(point_count)], width, rgb.*, opacity) catch return .edit_failed;
+    return .ok;
+}
+
+export fn tpz_set_annot_style(doc: *Document, page: i32, id: i32, rgb: ?*const [3]f32, border_width: f32) Status {
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    if (rgb == null and !(border_width > 0)) return .invalid_argument;
+    doc.setAnnotStyle(i, id, if (rgb) |c| c.* else null, if (border_width > 0) border_width else null, false) catch return .edit_failed;
+    return .ok;
+}
+
 /// Mirrors `tpz_changed`
 pub const Changed = extern struct { kind: i32, page: i32 };
 
@@ -1111,6 +1141,29 @@ test "C API marks text up, changes it, undoes, redoes, deletes and saves it" {
     try std.testing.expectEqual(Status.ok, tpz_redo(d, &what));
     try std.testing.expectEqual(Changed{ .kind = 0, .page = 1 }, what);
     try std.testing.expect(!tpz_can_redo(d));
+
+    // Ink: two strokes, then thicker and red
+    const counts = [_]i32{ 2, 3 };
+    const xy = [_]f32{ 100, 300, 200, 320, 100, 400, 150, 380, 200, 420 };
+    const red = [3]f32{ 1, 0, 0 };
+    var ink: i32 = 0;
+    try std.testing.expectEqual(Status.invalid_argument, tpz_add_ink(d, 1, &counts, 2, &xy, 4, 3, &red, 1, &ink));
+    try std.testing.expectEqual(Status.ok, tpz_add_ink(d, 1, &counts, 2, &xy, 5, 3, &yellow, 1, &ink));
+    try std.testing.expect(ink > 0);
+    try std.testing.expectEqual(Status.invalid_argument, tpz_set_annot_style(d, 1, ink, null, 0));
+    try std.testing.expectEqual(Status.ok, tpz_set_annot_style(d, 1, ink, &red, 6));
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 1, &annots, &count));
+    try std.testing.expectEqual(@as(i32, 2), count);
+    {
+        defer tpz_free(annots);
+        const a = annots.?[1];
+        try std.testing.expectEqual(ink, a.id);
+        try std.testing.expectEqual(@as(i32, 15), a.type);
+        try std.testing.expectApproxEqAbs(@as(f32, 6), a.border_width, 0.01);
+        try std.testing.expectApproxEqAbs(@as(f32, 0), a.color[1], 0.01);
+        try std.testing.expect(a.rect.x0 <= 100 and a.rect.y0 <= 300 and a.rect.x1 >= 200 and a.rect.y1 >= 420);
+    }
+    try std.testing.expectEqual(Status.ok, tpz_delete_annot(d, 1, ink));
 
     // Deleted and undone, so one is saved
     try std.testing.expectEqual(Status.ok, tpz_delete_annot(d, 1, changed_id));

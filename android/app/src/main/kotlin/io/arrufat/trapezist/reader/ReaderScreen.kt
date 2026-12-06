@@ -62,7 +62,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -82,6 +81,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
@@ -109,6 +109,7 @@ import io.arrufat.trapezist.data.Position
 import java.io.IOException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -133,6 +134,12 @@ private const val MaxSearchFromSelection = 100
 
 /** Where a double tap zooms in to */
 private const val DoubleTapZoom = 2.5f
+
+/** How long the pen rests before its strokes become a drawing, in milliseconds */
+private const val PenRest = 1000L
+
+/** How long a drawing just added stays drawn over its page, until the page shows it */
+private const val SketchFade = 600L
 
 /**
  * The pages, edge to edge, with a title at the top and a floating toolbar at the bottom.
@@ -188,12 +195,13 @@ fun Reader(
     val drags = remember { Channel<Pair<Boolean, Offset>>(Channel.CONFLATED) }
     var dragging by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
-    // Annotating: the tool fingers use, what the marker makes, and markup chosen to change
+    // Annotating: the tool, what the marker makes and how the pen draws, and what's chosen to change
     var annotating by rememberSaveable { mutableStateOf(false) }
     var tool by rememberSaveable { mutableStateOf(Tool.Marker) }
-    var markKind by rememberSaveable { mutableStateOf(Markup.Highlight) }
-    var markColor by rememberSaveable { mutableIntStateOf(MarkupColors[0]) }
+    val styles = rememberSaveable(saver = Styles.Saver) { Styles() }
     var picked by remember { mutableStateOf<Picked?>(null) }
+    // Once a stylus has drawn, fingers only scroll and zoom: a palm resting on the screen draws nothing
+    var stylusSeen by rememberSaveable { mutableStateOf(false) }
     // One edit at a time, so each sees the ids the last one left
     val editing = remember { Mutex() }
     val cantEdit = stringResource(R.string.cant_edit)
@@ -208,28 +216,79 @@ fun Reader(
     }
     // Marks [selected] as the marker would; [pick] to show what it can become after
     val mark: (Selection, Boolean) -> Unit = { selected, pick ->
-        val kind = markKind
-        val color = markColor
+        val kind = styles.markKind
+        val color = styles.markColor
         edit {
             val id = document.addMarkup(selected.page, kind, selected.rects, color)
             opened.edits.apply(document, Changed(selected.page), opened.thumbnails)
-            if (pick) picked = Picked(selected.page, id, kind, color, selected.rects)
+            if (pick) picked = Picked(selected.page, id, kind, color, 0f, selected.rects)
         }
     }
-    val repick: (Markup, Int) -> Unit = { kind, color ->
-        markKind = kind
-        markColor = color
+    // What's picked made another kind, color or width; the marker or the pen then makes the same
+    val restyle: (Markup?, Int, Float) -> Unit = { kind, color, width ->
+        if (kind != null) {
+            styles.markKind = kind
+            styles.markColor = color
+        } else {
+            styles.penColor = color
+            styles.penWidth = width
+        }
         edit {
             val was = picked ?: return@edit
-            val id = document.remark(was.page, was.id, kind, color)
+            val id = when {
+                kind != null -> document.remark(was.page, was.id, kind, color)
+                color != was.color || width != was.width -> {
+                    document.restyle(was.page, was.id, color.takeIf { it != was.color }, if (width != was.width) width else 0f)
+                    was.id
+                }
+                else -> return@edit
+            }
             opened.edits.apply(document, Changed(was.page), opened.thumbnails)
-            picked = Picked(was.page, id, kind, color, was.rects)
+            picked = Picked(was.page, id, kind, color, width, was.rects)
+        }
+    }
+    // Strokes drawn since the pen last rested, and those added and not yet drawn by the page
+    var sketch by remember { mutableStateOf<Sketch?>(null) }
+    val added = remember { mutableStateListOf<Sketch>() }
+    var resting by remember { mutableStateOf<Job?>(null) }
+    // Where the page a stroke began on was when it did: the pages don't move while it's drawn
+    var strokeOn by remember { mutableStateOf<Placement?>(null) }
+    val addSketch: () -> Unit = {
+        resting?.cancel()
+        val done = sketch?.takeUnless { it.isEmpty }
+        sketch = null
+        if (done != null) {
+            added += done
+            edit {
+                try {
+                    document.addInk(done.page, done.counts(), done.points(), done.width, done.color)
+                    opened.edits.apply(document, Changed(done.page), opened.thumbnails)
+                } finally {
+                    // Until the page is drawn again with it
+                    scope.launch {
+                        delay(SketchFade)
+                        added -= done
+                    }
+                }
+            }
         }
     }
     val undoOrRedo: (Boolean) -> Unit = { redo ->
         picked = null
         selection = null
-        edit { opened.edits.apply(document, if (redo) document.redo() else document.undo(), opened.thumbnails) }
+        val drawn = sketch
+        if (!redo && drawn != null && !drawn.isEmpty) {
+            // The last stroke, not yet a drawing
+            drawn.strokes.removeAt(drawn.strokes.lastIndex)
+            if (drawn.isEmpty) sketch = null
+        } else {
+            edit { opened.edits.apply(document, if (redo) document.redo() else document.undo(), opened.thumbnails) }
+        }
+    }
+    val stopAnnotating = {
+        addSketch()
+        annotating = false
+        picked = null
     }
     // Where the marker was drawn from and to, the latest only
     val marking = remember { Channel<Pair<Offset, Offset>>(Channel.CONFLATED) }
@@ -316,7 +375,7 @@ fun Reader(
         }
         BackHandler(enabled = history.isNotEmpty()) { back() }
         // Before going back, annotating ends, a search closes, and before them a selection
-        BackHandler(enabled = annotating) { annotating = false }
+        BackHandler(enabled = annotating) { stopAnnotating() }
         BackHandler(enabled = search.active) { search.close() }
         BackHandler(enabled = picked != null) { picked = null }
         BackHandler(enabled = selection != null) { selection = null }
@@ -335,13 +394,39 @@ fun Reader(
                     .nestedScroll(hideOnScroll)
                     .pinchToZoom(onPinch = { factor, from, to -> zoom.zoomBy(factor, from, to, list) }, onEnd = zoom::settle)
                     .drawing(
-                        rows,
-                        enabled = annotating && tool == Tool.Marker,
+                        document to rows,
+                        enabled = annotating,
+                        draws = { type ->
+                            if (type == PointerType.Stylus) stylusSeen = true
+                            tool != Tool.Hand && (type == PointerType.Stylus || !stylusSeen)
+                        },
                         onDrag = { from, to ->
-                            marked = from to to
-                            marking.trySend(from to to)
+                            if (tool == Tool.Pen) {
+                                if (strokeOn == null) {
+                                    val start = pagePointAt(rows, list, zoom, from) ?: return@drawing
+                                    val was = sketch
+                                    if (was != null && (was.page != start.page || was.color != styles.penColor || was.width != styles.penWidth)) addSketch()
+                                    resting?.cancel()
+                                    strokeOn = placementOf(rows, list, zoom, start.page) ?: return@drawing
+                                    sketch = sketch ?: Sketch(start.page, styles.penColor, styles.penWidth)
+                                    sketch!!.stroke += strokeOn!!.toPoints(from)
+                                }
+                                sketch?.stroke?.add(strokeOn!!.toPoints(to))
+                            } else {
+                                marked = from to to
+                                marking.trySend(from to to)
+                            }
                         },
                         onEnd = {
+                            if (tool == Tool.Pen) {
+                                strokeOn = null
+                                sketch?.lift()
+                                resting = scope.launch {
+                                    delay(PenRest)
+                                    addSketch()
+                                }
+                                return@drawing
+                            }
                             val (from, to) = marked ?: return@drawing
                             marked = null
                             scope.launch {
@@ -351,8 +436,20 @@ fun Reader(
                             }
                         },
                         onCancel = {
+                            strokeOn = null
+                            sketch?.let {
+                                it.stroke.clear()
+                                if (it.isEmpty) sketch = null
+                            }
                             marked = null
                             selection = null
+                        },
+                        onErase = { at ->
+                            edit {
+                                val hit = pickAt(document, rows, list, zoom, at)?.takeIf { it.kind == null } ?: return@edit
+                                document.deleteAnnot(hit.page, hit.id)
+                                opened.edits.apply(document, Changed(hit.page), opened.thumbnails)
+                            }
                         },
                     )
                     .scrollable(rememberScrollableState(zoom::panBy), Orientation.Horizontal, enabled = canPan)
@@ -372,7 +469,7 @@ fun Reader(
                                     when {
                                         link == null -> {
                                             // Markup to change, else the chrome comes and goes
-                                            val markup = markupAt(document, rows, list, zoom, at)
+                                            val markup = pickAt(document, rows, list, zoom, at)
                                             if (markup != null) picked = markup else chrome = !chrome
                                         }
                                         uri == null -> jump(link.page, link.y)
@@ -437,6 +534,7 @@ fun Reader(
                                         matches = search.byPage[index],
                                         current = search.currentMatch?.takeIf { it.page == index },
                                         selected = selection?.takeIf { it.page == index }?.rects,
+                                        sketches = (added + listOfNotNull(sketch)).filter { it.page == index },
                                     )
                                 }
                             },
@@ -505,8 +603,9 @@ fun Reader(
                         chosen,
                         placement,
                         clearTop = clearTop,
-                        onKind = { repick(it, chosen.color) },
-                        onColor = { repick(chosen.kind, it) },
+                        onKind = { restyle(it, chosen.color, chosen.width) },
+                        onWidth = { restyle(null, chosen.color, it) },
+                        onColor = { restyle(chosen.kind, it, chosen.width) },
                         onDelete = {
                             picked = null
                             edit {
@@ -554,18 +653,16 @@ fun Reader(
                     } else if (annotating) {
                         AnnotateToolbar(
                             tool = tool,
-                            onTool = { tool = it },
-                            kind = markKind,
-                            color = markColor,
-                            onKind = { markKind = it },
-                            onColor = { markColor = it },
-                            edits = opened.edits,
+                            onTool = {
+                                addSketch()
+                                tool = it
+                            },
+                            styles = styles,
+                            canUndo = opened.edits.canUndo || sketch?.isEmpty == false,
+                            canRedo = opened.edits.canRedo && sketch == null,
                             onUndo = { undoOrRedo(false) },
                             onRedo = { undoOrRedo(true) },
-                            onDone = {
-                                annotating = false
-                                picked = null
-                            },
+                            onDone = stopAnnotating,
                             modifier = toolbarModifier,
                         )
                     } else {

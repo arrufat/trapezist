@@ -88,6 +88,8 @@
     <string name="hand">Scroll</string>
     <string name="undo">Undo</string>
     <string name="redo">Redo</string>
+    <string name="pen">Pen</string>
+    <string name="width_points">%1$d points wide</string>
     <string name="highlight">Highlight</string>
     <string name="strike_out">Strike out</string>
     <string name="underline">Underline</string>

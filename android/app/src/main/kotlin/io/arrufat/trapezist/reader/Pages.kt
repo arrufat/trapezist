@@ -64,6 +64,7 @@ internal fun Page(
     matches: List<SearchMatch>? = null,
     current: SearchMatch? = null,
     selected: FloatArray? = null,
+    sketches: List<Sketch> = emptyList(),
 ) {
     val points = remember(index) { opened.document.pageSizes[index] }
     val baseWidth = (fitWidth * minOf(zoom, BaseZoom)).roundToInt()
@@ -146,6 +147,9 @@ internal fun Page(
         if (selected != null) {
             val color = LocalTextSelectionColors.current.backgroundColor
             Canvas(Modifier.fillMaxSize()) { drawSelection(selected, size.width / points.width, color) }
+        }
+        if (sketches.isNotEmpty()) {
+            Canvas(Modifier.fillMaxSize()) { for (sketch in sketches) drawSketch(sketch, size.width / points.width, dark) }
         }
     }
 }

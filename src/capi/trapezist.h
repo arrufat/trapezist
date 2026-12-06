@@ -263,6 +263,14 @@ tpz_status tpz_add_text_markup(tpz_document *doc, int32_t page, int32_t kind, co
 /* Makes markup another kind or color; *id may change */
 tpz_status tpz_remark(tpz_document *doc, int32_t page, int32_t *id, int32_t kind, const float rgb[3]);
 tpz_status tpz_delete_annot(tpz_document *doc, int32_t page, int32_t id);
+/* A drawing of strokes: points holds x, y pairs, stroke_counts[i] of them in stroke i, and
+ * point_count in all. A width under 0.2 becomes 2 points; an opacity of 0, opaque. */
+tpz_status tpz_add_ink(tpz_document *doc, int32_t page, const int32_t *stroke_counts, int32_t strokes,
+                       const float *points, int32_t point_count, float width, const float rgb[3],
+                       float opacity, int32_t *id);
+/* A new color, rgb NULL to keep it, and stroke width, 0 to keep it: ink's and shapes' */
+tpz_status tpz_set_annot_style(tpz_document *doc, int32_t page, int32_t id, const float rgb[3],
+                               float border_width);
 
 /* What an undo or a redo changed */
 typedef enum {

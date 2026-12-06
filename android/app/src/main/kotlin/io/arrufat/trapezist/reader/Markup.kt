@@ -1,5 +1,6 @@
 package io.arrufat.trapezist.reader
 
+import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -37,6 +39,7 @@ import io.arrufat.trapezist.R
 import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Markup
+import kotlin.math.roundToInt
 
 /** Yellow, orange, red, purple, blue and green, as the desktop app offers them */
 internal val MarkupColors = listOf(0xFFF5D42E, 0xFFF57800, 0xFFE01C24, 0xFFBF61D9, 0xFF3685E3, 0xFF33D17A).map { it.toInt() }
@@ -58,20 +61,28 @@ internal val Markup.label: Int
         Markup.Squiggly -> R.string.squiggly
     }
 
-/** Markup chosen on [page], to change: its [rects] as the lines it was made over, or its box */
-internal class Picked(val page: Int, val id: Int, val kind: Markup, val color: Int, val rects: FloatArray)
+/**
+ * Markup or a drawing chosen on [page], to change: [kind] null for a drawing, [width] its
+ * stroke; its [rects] as the lines it was made over, or its box
+ */
+internal class Picked(val page: Int, val id: Int, val kind: Markup?, val color: Int, val width: Float, val rects: FloatArray)
 
-/** The markup under [at], a point in the pages' box, topmost first; null if none */
-internal suspend fun markupAt(document: Document, rows: Rows, list: LazyListState, zoom: ZoomState, at: Offset): Picked? {
+/** The markup or drawing under [at], a point in the pages' box, topmost first; null if none */
+internal suspend fun pickAt(document: Document, rows: Rows, list: LazyListState, zoom: ZoomState, at: Offset): Picked? {
     if (!document.isPdf) return null
     val point = pagePointAt(rows, list, zoom, at) ?: return null
-    val annot = document.annots(point.page).lastOrNull { it.markup != null && it.contains(point.x, point.y) } ?: return null
+    // Some of a finger's width around thin strokes
+    val slop = 8 * Resources.getSystem().displayMetrics.density * point.pointsPerPixel
+    val annot = document.annots(point.page).lastOrNull {
+        (it.markup != null && it.contains(point.x, point.y)) || (it.type == Annot.INK && it.contains(point.x, point.y, slop))
+    } ?: return null
     return annot.picked(point.page)
 }
 
 internal fun Annot.picked(page: Int): Picked {
-    val color = if (hasColor) android.graphics.Color.rgb((red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt()) else MarkupColors[0]
-    return Picked(page, id, markup ?: Markup.Highlight, color, floatArrayOf(x0, y0, x1, y1))
+    val fallback = if (type == Annot.INK) PenColors[0] else MarkupColors[0]
+    val color = if (hasColor) android.graphics.Color.rgb((red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt()) else fallback
+    return Picked(page, id, markup, color, borderWidth, floatArrayOf(x0, y0, x1, y1))
 }
 
 /**
@@ -88,18 +99,54 @@ internal fun MarkupChoices(kind: Markup, color: Int, onKind: (Markup) -> Unit, o
                     checked = choice == kind,
                     onCheckedChange = { onKind(choice) },
                     shapes = IconButtonDefaults.toggleableShapes(),
-                    colors = IconButtonDefaults.iconToggleButtonColors(
-                        checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    ),
+                    colors = choiceColors(),
                 ) {
                     Icon(painterResource(choice.icon), contentDescription = stringResource(choice.label))
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
-            for (choice in MarkupColors) Swatch(choice, choice == color) { onColor(choice) }
+        ColorChoices(MarkupColors, color, onColor)
+    }
+}
+
+/** What a drawing can be: a row of widths and one of colors, [width] and [color] marked */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun InkChoices(width: Float, color: Int, onWidth: (Float) -> Unit, onColor: (Int) -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row {
+            for (choice in PenWidths) {
+                val label = stringResource(R.string.width_points, choice.roundToInt())
+                IconToggleButton(
+                    checked = choice == width,
+                    onCheckedChange = { onWidth(choice) },
+                    shapes = IconButtonDefaults.toggleableShapes(),
+                    colors = choiceColors(),
+                    modifier = Modifier.semantics { contentDescription = label },
+                ) {
+                    Box(
+                        Modifier
+                            .size((3 + choice * 2).dp)
+                            .clip(CircleShape)
+                            .background(LocalContentColor.current),
+                    )
+                }
+            }
         }
+        ColorChoices(PenColors, color, onColor)
+    }
+}
+
+@Composable
+private fun choiceColors() = IconButtonDefaults.iconToggleButtonColors(
+    checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+    checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+)
+
+@Composable
+private fun ColorChoices(colors: List<Int>, color: Int, onColor: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
+        for (choice in colors) Swatch(choice, choice == color) { onColor(choice) }
     }
 }
 
@@ -114,7 +161,9 @@ private fun Swatch(color: Int, chosen: Boolean, onClick: () -> Unit) {
             .selectable(selected = chosen, role = Role.RadioButton, onClick = onClick)
             .padding(7.dp)
             .clip(CircleShape)
-            .background(Color(color)),
+            .background(Color(color))
+            // Black stays visible on dark menus
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
     )
 }
 
@@ -128,6 +177,7 @@ internal fun BoxScope.MarkupPicker(
     placement: Placement,
     clearTop: Dp,
     onKind: (Markup) -> Unit,
+    onWidth: (Float) -> Unit,
     onColor: (Int) -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -138,7 +188,11 @@ internal fun BoxScope.MarkupPicker(
         modifier = Modifier.floatBeside(placement, picked.rects, clearTop),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
-            MarkupChoices(picked.kind, picked.color, onKind, onColor)
+            if (picked.kind != null) {
+                MarkupChoices(picked.kind, picked.color, onKind, onColor)
+            } else {
+                InkChoices(picked.width, picked.color, onWidth, onColor)
+            }
             val delete = stringResource(R.string.delete)
             IconButton(onClick = onDelete, modifier = Modifier.semantics { contentDescription = delete }) {
                 Icon(painterResource(R.drawable.ic_delete), contentDescription = null)

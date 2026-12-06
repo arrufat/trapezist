@@ -19,15 +19,20 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -44,22 +49,46 @@ enum class Tool {
 
     /** Marks the text it's drawn over */
     Marker,
+
+    /** Draws */
+    Pen,
+}
+
+/** What the marker makes and how the pen draws, as last chosen */
+@Stable
+internal class Styles {
+    var markKind by mutableStateOf(Markup.Highlight)
+    var markColor by mutableIntStateOf(MarkupColors[0])
+    var penWidth by mutableFloatStateOf(PenWidths[1])
+    var penColor by mutableIntStateOf(PenColors[0])
+
+    companion object {
+        val Saver = listSaver<Styles, Any>(
+            save = { listOf(it.markKind.ordinal, it.markColor, it.penWidth, it.penColor) },
+            restore = {
+                Styles().apply {
+                    markKind = Markup.entries[it[0] as Int]
+                    markColor = it[1] as Int
+                    penWidth = it[2] as Float
+                    penColor = it[3] as Int
+                }
+            },
+        )
+    }
 }
 
 /**
- * While annotating, the reader's toolbar: the tools, the marker's kind and color, undo and
- * redo; its button ends annotating
+ * While annotating, the reader's toolbar: the tools, the marker's or the pen's style, undo
+ * and redo; its button ends annotating
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AnnotateToolbar(
     tool: Tool,
     onTool: (Tool) -> Unit,
-    kind: Markup,
-    color: Int,
-    onKind: (Markup) -> Unit,
-    onColor: (Int) -> Unit,
-    edits: Edits,
+    styles: Styles,
+    canUndo: Boolean,
+    canRedo: Boolean,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onDone: () -> Unit,
@@ -94,9 +123,19 @@ internal fun AnnotateToolbar(
             shapes = IconButtonDefaults.toggleableShapes(),
             colors = toggleColors,
         ) {
-            Icon(painterResource(kind.icon), contentDescription = stringResource(kind.label))
+            Icon(painterResource(styles.markKind.icon), contentDescription = stringResource(styles.markKind.label))
         }
-        // The marker's color, and a menu of colors and kinds
+        IconToggleButton(
+            checked = tool == Tool.Pen,
+            onCheckedChange = { onTool(Tool.Pen) },
+            shapes = IconButtonDefaults.toggleableShapes(),
+            colors = toggleColors,
+        ) {
+            Icon(painterResource(R.drawable.ic_stylus), contentDescription = stringResource(R.string.pen))
+        }
+        // The pen's color, else the marker's, and a menu of its colors and kinds or widths
+        val pen = tool == Tool.Pen
+        val color = if (pen) styles.penColor else styles.markColor
         Box {
             IconButton(onClick = { choosing = true }) {
                 Box(
@@ -110,44 +149,78 @@ internal fun AnnotateToolbar(
                 )
             }
             DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
-                MarkupChoices(
-                    kind,
-                    color,
-                    onKind = {
-                        onKind(it)
-                        onTool(Tool.Marker)
-                    },
-                    onColor = {
-                        onColor(it)
-                        onTool(Tool.Marker)
-                        choosing = false
-                    },
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
+                if (pen) {
+                    InkChoices(
+                        styles.penWidth,
+                        color,
+                        onWidth = { styles.penWidth = it },
+                        onColor = {
+                            styles.penColor = it
+                            choosing = false
+                        },
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                } else {
+                    MarkupChoices(
+                        styles.markKind,
+                        color,
+                        onKind = {
+                            styles.markKind = it
+                            onTool(Tool.Marker)
+                        },
+                        onColor = {
+                            styles.markColor = it
+                            onTool(Tool.Marker)
+                            choosing = false
+                        },
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
             }
         }
-        IconButton(onClick = onUndo, enabled = edits.canUndo) {
+        IconButton(onClick = onUndo, enabled = canUndo) {
             Icon(painterResource(R.drawable.ic_undo), contentDescription = stringResource(R.string.undo))
         }
-        IconButton(onClick = onRedo, enabled = edits.canRedo) {
+        IconButton(onClick = onRedo, enabled = canRedo) {
             Icon(painterResource(R.drawable.ic_redo), contentDescription = stringResource(R.string.redo))
         }
     }
 }
 
 /**
- * One finger drawn across the pages, from where it touched to where it is, as [onDrag]
- * hears it, then [onEnd] when it lifts; [onCancel] if a second finger comes to pinch or
- * scroll, which this leaves to the gestures before it. Restarts when [key] changes, as the
- * callbacks may then.
+ * A finger or a stylus drawn across the pages, if [draws] takes its kind, from where it
+ * touched to where it is, as [onDrag] hears it, then [onEnd] when it lifts; [onCancel] if a
+ * second finger comes to pinch or scroll, which this leaves to the gestures before it. A
+ * stylus's eraser end goes to [onErase] wherever it touches. Restarts when [key] changes, as
+ * the callbacks may then.
  */
-internal fun Modifier.drawing(key: Any?, enabled: Boolean, onDrag: (from: Offset, to: Offset) -> Unit, onEnd: () -> Unit, onCancel: () -> Unit): Modifier =
+internal fun Modifier.drawing(
+    key: Any?,
+    enabled: Boolean,
+    draws: (PointerType) -> Boolean,
+    onDrag: (from: Offset, to: Offset) -> Unit,
+    onEnd: () -> Unit,
+    onCancel: () -> Unit,
+    onErase: (Offset) -> Unit,
+): Modifier =
     if (!enabled) {
         this
     } else {
         pointerInput(key) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                if (down.type == PointerType.Eraser) {
+                    down.consume()
+                    onErase(down.position)
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        change.consume()
+                        onErase(change.position)
+                    }
+                    return@awaitEachGesture
+                }
+                if (!draws(down.type)) return@awaitEachGesture
                 val from = down.position
                 var moved = false
                 while (true) {
@@ -162,6 +235,8 @@ internal fun Modifier.drawing(key: Any?, enabled: Boolean, onDrag: (from: Offset
                         // Taken before the list scrolls with it
                         change.consume()
                         moved = true
+                        // Points between frames too, for smooth strokes
+                        for (past in change.historical) onDrag(from, past.position)
                         onDrag(from, change.position)
                     }
                 }

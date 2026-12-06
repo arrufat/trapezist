@@ -140,6 +140,16 @@ class Document private constructor(
 
     suspend fun deleteAnnot(page: Int, id: Int) = onThread { Native.deleteAnnot(handle, page, id) }
 
+    /** A drawing: [points] as x, y pairs in page points, [strokes] of them in each stroke; its id */
+    suspend fun addInk(page: Int, strokes: IntArray, points: FloatArray, width: Float, color: Int): Int = onThread {
+        Native.addInk(handle, page, strokes, points, width, rgb(color), android.graphics.Color.alpha(color) / 255f)
+    }
+
+    /** A new [color], null to keep it, and stroke [width], 0 to keep it */
+    suspend fun restyle(page: Int, id: Int, color: Int?, width: Float = 0f) = onThread {
+        Native.setAnnotStyle(handle, page, id, color?.let(::rgb), width)
+    }
+
     /** Whether there's an edit to undo, and one to redo */
     suspend fun undoable(): Pair<Boolean, Boolean> = onThread { Native.canUndo(handle) to Native.canRedo(handle) }
 

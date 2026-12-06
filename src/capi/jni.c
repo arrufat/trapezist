@@ -596,6 +596,38 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_deleteAnnot(JNIEnv 
     if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't delete the annotation");
 }
 
+/* points as x, y pairs, strokes[i] of them in stroke i; returns the new annotation's id */
+JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addInk(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                    jintArray strokes, jfloatArray points, jfloat width,
+                                                                    jfloatArray rgb, jfloat opacity) {
+    float color[3];
+    if (!read_rgb(env, rgb, color)) return 0;
+    jsize n = (*env)->GetArrayLength(env, strokes);
+    jsize len = (*env)->GetArrayLength(env, points);
+    jint *counts = (*env)->GetIntArrayElements(env, strokes, NULL);
+    if (!counts) return 0;
+    jfloat *xy = (*env)->GetFloatArrayElements(env, points, NULL);
+    if (!xy) {
+        (*env)->ReleaseIntArrayElements(env, strokes, counts, JNI_ABORT);
+        return 0;
+    }
+    int32_t id;
+    tpz_status st = tpz_add_ink(DOC(doc), page, (const int32_t *)counts, n, xy, len / 2, width, color, opacity, &id);
+    (*env)->ReleaseFloatArrayElements(env, points, xy, JNI_ABORT);
+    (*env)->ReleaseIntArrayElements(env, strokes, counts, JNI_ABORT);
+    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't add the drawing");
+    return id;
+}
+
+/* rgb null keeps the color, width 0 the stroke */
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_setAnnotStyle(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                           jint id, jfloatArray rgb, jfloat width) {
+    float color[3];
+    if (rgb && !read_rgb(env, rgb, color)) return;
+    tpz_status st = tpz_set_annot_style(DOC(doc), page, id, rgb ? color : NULL, width);
+    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't change the annotation");
+}
+
 JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_canUndo(JNIEnv *env, jclass cls, jlong doc) {
     return tpz_can_undo(DOC(doc));
 }

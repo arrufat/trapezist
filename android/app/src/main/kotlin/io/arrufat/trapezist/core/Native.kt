@@ -69,6 +69,12 @@ internal object Native {
 
     @JvmStatic external fun deleteAnnot(doc: Long, page: Int, id: Int)
 
+    /** [points] as x, y pairs, [strokes] of them in each stroke; the new annotation's id */
+    @JvmStatic external fun addInk(doc: Long, page: Int, strokes: IntArray, points: FloatArray, width: Float, rgb: FloatArray, opacity: Float): Int
+
+    /** [rgb] null keeps the color, [width] 0 the stroke */
+    @JvmStatic external fun setAnnotStyle(doc: Long, page: Int, id: Int, rgb: FloatArray?, width: Float)
+
     @JvmStatic external fun canUndo(doc: Long): Boolean
 
     @JvmStatic external fun canRedo(doc: Long): Boolean
