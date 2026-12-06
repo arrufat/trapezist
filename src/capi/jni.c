@@ -193,6 +193,25 @@ static void throw_status(JNIEnv *env, tpz_status st, const char *detail, const c
     }
 }
 
+/* Exactly n floats from `array` into `out`; false, with an exception thrown, if it isn't that */
+static bool read_floats(JNIEnv *env, jfloatArray array, jsize n, float *out, const char *what) {
+    if (!array || (*env)->GetArrayLength(env, array) != n) {
+        throw_message(env, J.argument_exception, what);
+        return false;
+    }
+    (*env)->GetFloatArrayRegion(env, array, 0, n, out);
+    return true;
+}
+
+static bool read_rgb(JNIEnv *env, jfloatArray rgb, float out[3]) {
+    return read_floats(env, rgb, 3, out, "A color is three floats");
+}
+
+/* The exception for a failed edit, undo or save, with the message the core kept for it */
+static void throw_doc(JNIEnv *env, tpz_status st, jlong doc, const char *fallback) {
+    throw_status(env, st, tpz_last_error(DOC(doc)), fallback);
+}
+
 /* ---- Documents ---- */
 
 /* password may be null; em 0 keeps MuPDF's text size; max_store 0 its default cache */
@@ -435,11 +454,7 @@ JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_textAt(JNIEnv *
 JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_snapSelection(JNIEnv *env, jclass cls, jlong doc,
                                                                            jint page, jfloatArray points, jint mode) {
     jfloat p[4];
-    if ((*env)->GetArrayLength(env, points) != 4) {
-        throw_status(env, TPZ_INVALID_ARGUMENT, NULL, "Four coordinates, please");
-        return;
-    }
-    (*env)->GetFloatArrayRegion(env, points, 0, 4, p);
+    if (!read_floats(env, points, 4, p, "Four coordinates, please")) return;
     tpz_status st = tpz_snap_selection(DOC(doc), page, &p[0], &p[1], &p[2], &p[3], (tpz_select_mode)mode);
     if (st != TPZ_OK) {
         throw_status(env, st, NULL, "Can't select there");
@@ -554,16 +569,6 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_setAnnotAuthor(JNIE
     free(n);
 }
 
-/* rgb as three floats; false, with an exception thrown, if it isn't */
-static bool read_rgb(JNIEnv *env, jfloatArray rgb, float out[3]) {
-    if (!rgb || (*env)->GetArrayLength(env, rgb) != 3) {
-        throw_message(env, J.argument_exception, "A color is three floats");
-        return false;
-    }
-    (*env)->GetFloatArrayRegion(env, rgb, 0, 3, out);
-    return true;
-}
-
 /* rects as x0, y0, x1, y1 each; returns the new annotation's id */
 JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addTextMarkup(JNIEnv *env, jclass cls, jlong doc, jint page,
                                                                            jint kind, jfloatArray rects, jfloatArray rgb) {
@@ -575,7 +580,7 @@ JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addTextMarkup(JNIEn
     int32_t id;
     tpz_status st = tpz_add_text_markup(DOC(doc), page, kind, (const tpz_rect *)points, len / 4, color, &id);
     if (points) (*env)->ReleaseFloatArrayElements(env, rects, points, JNI_ABORT);
-    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't mark the text up");
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't mark the text up");
     return id;
 }
 
@@ -586,14 +591,14 @@ JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_remark(JNIEnv *env,
     if (!read_rgb(env, rgb, color)) return 0;
     int32_t changed = id;
     tpz_status st = tpz_remark(DOC(doc), page, &changed, kind, color);
-    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't change the markup");
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't change the markup");
     return changed;
 }
 
 JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_deleteAnnot(JNIEnv *env, jclass cls, jlong doc, jint page,
                                                                          jint id) {
     tpz_status st = tpz_delete_annot(DOC(doc), page, id);
-    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't delete the annotation");
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't delete the annotation");
 }
 
 /* points as x, y pairs, strokes[i] of them in stroke i; returns the new annotation's id */
@@ -615,7 +620,7 @@ JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addInk(JNIEnv *env,
     tpz_status st = tpz_add_ink(DOC(doc), page, (const int32_t *)counts, n, xy, len / 2, width, color, opacity, &id);
     (*env)->ReleaseFloatArrayElements(env, points, xy, JNI_ABORT);
     (*env)->ReleaseIntArrayElements(env, strokes, counts, JNI_ABORT);
-    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't add the drawing");
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't add the drawing");
     return id;
 }
 
@@ -625,7 +630,7 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_setAnnotStyle(JNIEn
     float color[3];
     if (rgb && !read_rgb(env, rgb, color)) return;
     tpz_status st = tpz_set_annot_style(DOC(doc), page, id, rgb ? color : NULL, width);
-    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't change the annotation");
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't change the annotation");
 }
 
 /* Returns the new note's id */
@@ -638,7 +643,7 @@ JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addNote(JNIEnv *env
     int32_t id;
     tpz_status st = tpz_add_note(DOC(doc), page, x, y, color, t, &id);
     free(t);
-    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't add the note");
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't add the note");
     return id;
 }
 
@@ -648,13 +653,13 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_setAnnotContents(JN
     if (!t) return;
     tpz_status st = tpz_set_annot_contents(DOC(doc), page, id, t);
     free(t);
-    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't change the note");
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't change the note");
 }
 
 JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_toggleWidget(JNIEnv *env, jclass cls, jlong doc, jint page,
                                                                           jint id) {
     tpz_status st = tpz_toggle_widget(DOC(doc), page, id);
-    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't change the field");
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't change the field");
 }
 
 JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_setTextWidgetValue(JNIEnv *env, jclass cls, jlong doc,
@@ -663,7 +668,7 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_setTextWidgetValue(
     if (!t) return;
     tpz_status st = tpz_set_text_widget_value(DOC(doc), page, id, t);
     free(t);
-    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't fill the field in");
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't fill the field in");
 }
 
 JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addSignature(JNIEnv *env, jclass cls, jlong doc, jint page,
@@ -674,7 +679,7 @@ JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addSignature(JNIEnv
     int32_t id;
     tpz_status st = tpz_add_signature(DOC(doc), page, p, x, y, max_w, max_h, &id);
     free(p);
-    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't add the signature");
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't add the signature");
     return id;
 }
 
@@ -682,13 +687,9 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_transformAnnot(JNIE
                                                                            jint id, jfloatArray matrix,
                                                                            jfloat border_scale) {
     float m[6];
-    if (!matrix || (*env)->GetArrayLength(env, matrix) != 6) {
-        throw_status(env, TPZ_INVALID_ARGUMENT, NULL, "A matrix has six numbers");
-        return;
-    }
-    (*env)->GetFloatArrayRegion(env, matrix, 0, 6, m);
+    if (!read_floats(env, matrix, 6, m, "A matrix has six numbers")) return;
     tpz_status st = tpz_transform_annot(DOC(doc), page, id, m, border_scale);
-    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't move the annotation");
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't move the annotation");
 }
 
 JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_canUndo(JNIEnv *env, jclass cls, jlong doc) {
@@ -713,7 +714,7 @@ JNIEXPORT jintArray JNICALL Java_io_arrufat_trapezist_core_Native_undo(JNIEnv *e
     tpz_changed c;
     tpz_status st = tpz_undo(DOC(doc), &c);
     if (st != TPZ_OK) {
-        throw_status(env, st, tpz_last_error(DOC(doc)), "Can't undo");
+        throw_doc(env, st, doc, "Can't undo");
         return NULL;
     }
     return changed_array(env, c);
@@ -723,7 +724,7 @@ JNIEXPORT jintArray JNICALL Java_io_arrufat_trapezist_core_Native_redo(JNIEnv *e
     tpz_changed c;
     tpz_status st = tpz_redo(DOC(doc), &c);
     if (st != TPZ_OK) {
-        throw_status(env, st, tpz_last_error(DOC(doc)), "Can't redo");
+        throw_doc(env, st, doc, "Can't redo");
         return NULL;
     }
     return changed_array(env, c);
@@ -742,7 +743,7 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_save(JNIEnv *env, j
     if (!p) return;
     tpz_status st = tpz_save(DOC(doc), p, incremental);
     free(p);
-    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't save the PDF");
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't save the PDF");
 }
 
 JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_isPdf(JNIEnv *env, jclass cls, jlong doc) {

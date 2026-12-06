@@ -130,7 +130,7 @@ internal fun PanelPane(
             Row(Modifier.fillMaxWidth().padding(end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Tabs(content, tab, onTab, Modifier.weight(1f))
                 IconButton(onClick = onClose) {
-                    Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close_panel))
+                    Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close))
                 }
             }
             Body(content, tab, onJump, onResult, onAnnot, Modifier.weight(1f))

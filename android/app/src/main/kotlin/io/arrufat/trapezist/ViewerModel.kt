@@ -37,6 +37,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** The SharedPreferences that keep the app's settings */
+const val SETTINGS = "settings"
+
 /** MuPDF's own text size for books, in points */
 const val DefaultTextSize = 12f
 
@@ -117,7 +120,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
 
     private var job: Job? = null
 
-    private val settings = application.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val settings = application.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)
 
     /** The open document's copy, checkpointed with changes not yet saved, so a new process finds them */
     private val recovery = application.getSharedPreferences("recovery", Context.MODE_PRIVATE)
@@ -330,23 +333,13 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         if (!opened.document.isReflowable) return
         job?.cancel()
         viewing = Viewing.Opening
-        job = viewModelScope.launch {
-            val result = withContext(NonCancellable) {
-                try {
-                    val again = opened.document.reopen(options(), at)
-                    Viewing.Open(Opened(again.document, opened.uri, again.start, opened.stamp))
-                } catch (e: IOException) {
-                    Viewing.Failed(R.string.cant_open, e.message)
-                }
-            }
-            if (!isActive) {
-                discard(result)
-                return@launch
-            }
-            viewing = result
-            if (result is Viewing.Open) {
-                remember(result.opened)
-                recents.moved(opened.uri, result.opened.start)
+        start(null) {
+            try {
+                val again = opened.document.reopen(options(), at)
+                recents.moved(opened.uri, again.start)
+                Viewing.Open(Opened(again.document, opened.uri, again.start, opened.stamp))
+            } catch (e: IOException) {
+                Viewing.Failed(R.string.cant_open, e.message)
             }
         }
     }

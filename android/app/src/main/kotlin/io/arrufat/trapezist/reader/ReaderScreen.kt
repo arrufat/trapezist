@@ -281,9 +281,13 @@ fun Reader(
             edit { opened.edits.apply(if (redo) document.redo() else document.undo()) }
         }
     }
-    val stopAnnotating = {
+    // Keeps the drawing in progress and puts the signature being placed where it is
+    val settle = {
         addSketch()
         endPlacing(true)
+    }
+    val stopAnnotating = {
+        settle()
         annotating = false
         picked = null
     }
@@ -587,7 +591,7 @@ fun Reader(
                                         matches = search.byPage[index],
                                         current = search.currentMatch?.takeIf { it.page == index },
                                         selected = selection?.takeIf { it.page == index }?.rects,
-                                        sketches = (added + listOfNotNull(sketch)).filter { it.page == index },
+                                        sketches = if (added.isEmpty() && sketch == null) emptyList() else (added + listOfNotNull(sketch)).filter { it.page == index },
                                     )
                                 }
                             },
@@ -766,8 +770,7 @@ fun Reader(
                         AnnotateToolbar(
                             tool = tool,
                             onTool = {
-                                addSketch()
-                                endPlacing(true)
+                                settle()
                                 tool = it
                             },
                             styles = styles,
@@ -776,8 +779,7 @@ fun Reader(
                             onUndo = { undoOrRedo(false) },
                             onRedo = { undoOrRedo(true) },
                             onSign = {
-                                addSketch()
-                                endPlacing(true)
+                                settle()
                                 signing = true
                             },
                             onDone = stopAnnotating,

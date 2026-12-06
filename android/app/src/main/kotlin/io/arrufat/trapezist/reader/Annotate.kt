@@ -43,6 +43,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import io.arrufat.trapezist.R
+import io.arrufat.trapezist.SETTINGS
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Markup
 import io.arrufat.trapezist.core.Selection
@@ -98,7 +99,7 @@ internal class Styles {
 @Composable
 internal fun rememberStyles(): Styles {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    val prefs = remember { context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE) }
     val styles = remember { Styles().load(prefs) }
     LaunchedEffect(styles) {
         snapshotFlow { listOf(styles.markKind, styles.markColor, styles.penWidth, styles.penColor) }.drop(1).collect { styles.store(prefs) }
@@ -136,29 +137,21 @@ internal fun AnnotateToolbar(
             }
         },
     ) {
-        IconToggleButton(
-            checked = tool == Tool.Marker,
-            onCheckedChange = { onTool(if (it) Tool.Marker else Tool.Hand) },
-            shapes = IconButtonDefaults.toggleableShapes(),
-            colors = toggleColors,
-        ) {
-            Icon(painterResource(styles.markKind.icon), contentDescription = stringResource(styles.markKind.label))
-        }
-        IconToggleButton(
-            checked = tool == Tool.Pen,
-            onCheckedChange = { onTool(if (it) Tool.Pen else Tool.Hand) },
-            shapes = IconButtonDefaults.toggleableShapes(),
-            colors = toggleColors,
-        ) {
-            Icon(painterResource(R.drawable.ic_stylus), contentDescription = stringResource(R.string.pen))
-        }
-        IconToggleButton(
-            checked = tool == Tool.Note,
-            onCheckedChange = { onTool(if (it) Tool.Note else Tool.Hand) },
-            shapes = IconButtonDefaults.toggleableShapes(),
-            colors = toggleColors,
-        ) {
-            Icon(painterResource(R.drawable.ic_sticky_note_2), contentDescription = stringResource(R.string.note))
+        val tools = listOf(
+            Triple(Tool.Marker, styles.markKind.icon, styles.markKind.label),
+            Triple(Tool.Pen, R.drawable.ic_stylus, R.string.pen),
+            Triple(Tool.Note, R.drawable.ic_sticky_note_2, R.string.note),
+        )
+        // Each toggles back to the hand
+        for ((choice, icon, label) in tools) {
+            IconToggleButton(
+                checked = tool == choice,
+                onCheckedChange = { onTool(if (it) choice else Tool.Hand) },
+                shapes = IconButtonDefaults.toggleableShapes(),
+                colors = toggleColors,
+            ) {
+                Icon(painterResource(icon), contentDescription = stringResource(label))
+            }
         }
         IconButton(onClick = onSign) {
             Icon(painterResource(R.drawable.ic_signature), contentDescription = stringResource(R.string.signature))
