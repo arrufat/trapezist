@@ -454,6 +454,33 @@ export fn tpz_selection_text(doc: *Document, page: i32, ax: f32, ay: f32, bx: f3
     return .ok;
 }
 
+/// The first few words from `y` points down `page`, as UTF-8 for `tpz_free`, to find the
+/// place again with `tpz_find_near` once a book is laid out anew; NULL if too few
+export fn tpz_words_from(doc: *Document, page: i32, y: f32, out: *?[*:0]u8) Status {
+    out.* = null;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const words = doc.wordsFrom(allocator, i, y) orelse return .ok;
+    defer allocator.free(words);
+    const block = Block(u8).alloc(words.len + 1, 0) orelse return .out_of_memory;
+    @memcpy(block.items[0..words.len], words);
+    block.items[words.len] = 0;
+    out.* = block.items[0..words.len :0].ptr;
+    return .ok;
+}
+
+/// Where `words`, from `tpz_words_from`, are on the page nearest `near`: `page` -1 if
+/// nowhere near, else the page and the points down it
+export fn tpz_find_near(doc: *Document, words: ?[*:0]const u8, near: i32, page: *i32, y: *f32) Status {
+    page.* = -1;
+    y.* = 0;
+    const w = std.mem.span(words orelse return .invalid_argument);
+    const n = pageIndex(doc, near) orelse return .out_of_range;
+    const found = doc.findNear(allocator, w, n) orelse return .ok;
+    page.* = @intCast(found.page_index);
+    y.* = found.rect.y0;
+    return .ok;
+}
+
 fn rect(r: Document.SelectionRect) Rect {
     return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
 }
@@ -825,4 +852,50 @@ test "C API selects a word, then the page, and copies the text" {
     try std.testing.expectEqual(null, text_out);
     try std.testing.expectEqual(Status.invalid_argument, tpz_snap_selection(d, 0, &ax, &ay, &bx, &by, 3));
     try std.testing.expectEqual(Status.out_of_range, tpz_selection_rects(d, 1, 0, 0, 1, 1, &rects, &n));
+}
+
+test "C API finds a place again by its words" {
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_place.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
+    const first = "BT /F1 14 Tf 72 700 Td (one two three four five six seven) Tj ET";
+    const second = "BT /F1 14 Tf 72 700 Td (alpha beta) Tj 0 -300 Td (gamma delta epsilon zeta eta theta iota) Tj ET";
+    try tests.writePdf(io(), path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [ 3 0 R 5 0 R ] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 4 0 R >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ first.len, first }),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ second.len, second }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    });
+
+    var err_buf: [256]u8 = undefined;
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, &err_buf, err_buf.len));
+    defer tpz_close(doc);
+    const d = doc.?;
+
+    // From halfway down the second page: its second line, 392 points down
+    var words: ?[*:0]u8 = undefined;
+    try std.testing.expectEqual(Status.ok, tpz_words_from(d, 1, 300, &words));
+    defer tpz_free(words);
+    try std.testing.expectEqualStrings("gamma delta epsilon zeta eta theta", std.mem.span(words.?));
+
+    var page: i32 = undefined;
+    var y: f32 = undefined;
+    try std.testing.expectEqual(Status.ok, tpz_find_near(d, words, 0, &page, &y));
+    try std.testing.expectEqual(1, page);
+    try std.testing.expect(y > 370 and y < 395);
+
+    try std.testing.expectEqual(Status.ok, tpz_find_near(d, "nothing like this here", 0, &page, &y));
+    try std.testing.expectEqual(-1, page);
+    // Too few words to be sure of a place
+    var none: ?[*:0]u8 = undefined;
+    try std.testing.expectEqual(Status.ok, tpz_words_from(d, 1, 0, &none));
+    try std.testing.expect(none != null);
+    tpz_free(none);
+    try std.testing.expectEqual(Status.ok, tpz_words_from(d, 1, 600, &none));
+    try std.testing.expectEqual(null, none);
+    try std.testing.expectEqual(Status.out_of_range, tpz_find_near(d, "x", 2, &page, &y));
 }

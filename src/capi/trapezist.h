@@ -183,6 +183,15 @@ tpz_status tpz_selection_rects(tpz_document *doc, int32_t page, float ax, float 
 tpz_status tpz_selection_text(tpz_document *doc, int32_t page, float ax, float ay, float bx, float by,
                               char **out);
 
+/* ---- Books ---- */
+
+/* The first few words from y points down page, as UTF-8 for tpz_free, to find the place
+ * again with tpz_find_near once a book is laid out anew; NULL if there are too few */
+tpz_status tpz_words_from(tpz_document *doc, int32_t page, float y, char **out);
+/* Where words are on the page nearest near: *page is -1 if nowhere near, else the page,
+ * and *y the points down it */
+tpz_status tpz_find_near(tpz_document *doc, const char *words, int32_t near, int32_t *page, float *y);
+
 /* An incremental save must go to the file that was opened */
 tpz_status tpz_save(tpz_document *doc, const char *path, bool incremental);
 

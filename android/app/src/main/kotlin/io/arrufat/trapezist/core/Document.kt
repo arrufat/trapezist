@@ -6,6 +6,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.SizeF
+import io.arrufat.trapezist.data.Position
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -96,18 +97,51 @@ class Document private constructor(
     private fun selectionOf(page: Int, ax: Float, ay: Float, bx: Float, by: Float) =
         Selection(page, ax, ay, bx, by, Native.selectionRects(handle, page, ax, ay, bx, by))
 
+    /**
+     * Closes this and opens its copy again with [options], as a book laid out anew at another
+     * text size, finding the words at [at] in it; where they are is its [Reopened.start]
+     */
+    @Throws(IOException::class)
+    suspend fun reopen(options: Options, at: Position): Reopened {
+        val words = onThread { Native.wordsFrom(handle, at.page, at.offset * pageSizes[at.page].height) }
+        val count = pageCount
+        withContext(Dispatchers.IO) { release() }
+        val document = try {
+            open(copy, null, options)
+        } catch (e: Exception) {
+            copy.close()
+            throw e
+        }
+        // Pages move in proportion, roughly
+        val guess = if (document.pageCount == 0) 0 else minOf(document.pageCount - 1, at.page * document.pageCount / maxOf(count, 1))
+        val found = words?.let { document.onThread { Native.findNear(document.handle, it, guess) } }
+        val start = if (found != null) {
+            val page = found[0].toInt()
+            Position(page, found[1] / document.pageSizes[page].height)
+        } else {
+            Position(guess)
+        }
+        return Reopened(document, start)
+    }
+
+    class Reopened(val document: Document, val start: Position)
+
     /** MuPDF's metadata, such as `info:Title` or `format`; null if absent */
     suspend fun metadata(key: String): String? = onThread { Native.metadata(handle, key) }
 
-    /** Its renderers first, then the document on its own thread */
+    /** Its renderers first, then the document on its own thread, then its copy */
     override fun close() {
+        release()
+        copy.close()
+    }
+
+    private fun release() {
         synchronized(renderers) {
             renderers.forEach { it.close() }
             renderers.clear()
         }
         runBlocking(thread) { Native.close(handle) }
         thread.close()
-        copy.close()
     }
 
     /**

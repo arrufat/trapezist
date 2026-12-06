@@ -471,3 +471,38 @@ JNIEXPORT jstring JNICALL Java_io_arrufat_trapezist_core_Native_selectionText(JN
     tpz_free(text);
     return str;
 }
+
+JNIEXPORT jstring JNICALL Java_io_arrufat_trapezist_core_Native_wordsFrom(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                          jfloat y) {
+    char *words;
+    tpz_status st = tpz_words_from(DOC(doc), page, y, &words);
+    if (st != TPZ_OK) {
+        throw_status(env, st, NULL, "Can't read the page");
+        return NULL;
+    }
+    jstring str = cstr_to_jstring(env, words);
+    tpz_free(words);
+    return str;
+}
+
+/* [page, y] where the words are near page near, or null if nowhere near */
+JNIEXPORT jfloatArray JNICALL Java_io_arrufat_trapezist_core_Native_findNear(JNIEnv *env, jclass cls, jlong doc,
+                                                                             jstring words, jint near) {
+    char *w = jstring_to_utf8(env, words);
+    if (!w) return NULL;
+    int32_t page;
+    float y;
+    tpz_status st = tpz_find_near(DOC(doc), w, near, &page, &y);
+    free(w);
+    if (st != TPZ_OK) {
+        throw_status(env, st, NULL, "Can't search the document");
+        return NULL;
+    }
+    if (page < 0) return NULL;
+    jfloatArray found = (*env)->NewFloatArray(env, 2);
+    if (found) {
+        jfloat both[2] = {(jfloat)page, y};
+        (*env)->SetFloatArrayRegion(env, found, 0, 2, both);
+    }
+    return found;
+}

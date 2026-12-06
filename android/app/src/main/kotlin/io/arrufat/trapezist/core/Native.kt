@@ -47,6 +47,12 @@ internal object Native {
     /** The text between the points; null if none */
     @JvmStatic external fun selectionText(doc: Long, page: Int, ax: Float, ay: Float, bx: Float, by: Float): String?
 
+    /** The first few words from [y] points down [page], to find the place again after a relayout; null if too few */
+    @JvmStatic external fun wordsFrom(doc: Long, page: Int, y: Float): String?
+
+    /** `[page, y]` where [words] are on the page nearest [near]; null if nowhere near */
+    @JvmStatic external fun findNear(doc: Long, words: String, near: Int): FloatArray?
+
     /** Each page's width and height in points, as displayed: `[w0, h0, w1, h1, ...]` */
     @JvmStatic external fun pageSizes(doc: Long): FloatArray
 

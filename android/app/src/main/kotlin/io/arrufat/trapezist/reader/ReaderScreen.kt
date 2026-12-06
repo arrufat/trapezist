@@ -119,7 +119,13 @@ private const val DoubleTapZoom = 2.5f
  * Both slide away while scrolling down and come back scrolling up or on a tap.
  */
 @Composable
-fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
+fun Reader(
+    opened: Opened,
+    onOpen: () -> Unit,
+    onMoved: (Position) -> Unit,
+    textSize: Float,
+    onTextSize: (Float, Position) -> Unit,
+) {
     val document = opened.document
     var chrome by rememberSaveable { mutableStateOf(true) }
     // Null follows the system's theme
@@ -135,6 +141,7 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
     var panel by rememberSaveable { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf(PanelTab.Contents) }
     var goTo by rememberSaveable { mutableStateOf(false) }
+    var sizing by rememberSaveable { mutableStateOf(false) }
     val history = rememberSaveable(saver = HistorySaver) { mutableStateListOf() }
     // A link to something other than the web or mail, waiting to be confirmed
     var confirming by rememberSaveable { mutableStateOf<String?>(null) }
@@ -407,6 +414,7 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
                             onPanelChange = { panel = it },
                             onCounter = { goTo = true },
                             onSearch = { search.active = true },
+                            onTextSize = if (document.isReflowable) ({ sizing = true }) else null,
                             dark = dark,
                             onDarkChange = { darkChoice = it },
                             onOpen = onOpen,
@@ -427,6 +435,16 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
                     openUri(context, uri)
                 },
                 onDismiss = { confirming = null },
+            )
+        }
+        if (sizing) {
+            TextSizeSheet(
+                textSize,
+                onSize = { size ->
+                    sizing = false
+                    onTextSize(size, positionOf(list) ?: Position())
+                },
+                onDismiss = { sizing = false },
             )
         }
         if (goTo) {
@@ -553,6 +571,7 @@ private fun Toolbar(
     onPanelChange: (Boolean) -> Unit,
     onCounter: () -> Unit,
     onSearch: () -> Unit,
+    onTextSize: (() -> Unit)?,
     dark: Boolean,
     onDarkChange: (Boolean) -> Unit,
     onOpen: () -> Unit,
@@ -597,6 +616,11 @@ private fun Toolbar(
         }
         IconButton(onClick = onSearch) {
             Icon(painterResource(R.drawable.ic_search), contentDescription = stringResource(R.string.search))
+        }
+        if (onTextSize != null) {
+            IconButton(onClick = onTextSize) {
+                Icon(painterResource(R.drawable.ic_format_size), contentDescription = stringResource(R.string.text_size))
+            }
         }
         IconToggleButton(
             checked = dark,

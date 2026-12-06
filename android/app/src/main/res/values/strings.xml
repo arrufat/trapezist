@@ -59,4 +59,9 @@
     <string name="copy">Copy</string>
     <string name="share">Share</string>
     <string name="select_page">Select page</string>
+    <string name="text_size">Text size</string>
+    <string name="points">%1$d pt</string>
+    <string name="default_size">Default</string>
+    <string name="smaller">Smaller</string>
+    <string name="larger">Larger</string>
 </resources>

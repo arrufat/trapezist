@@ -89,7 +89,13 @@ fun Viewer(model: ViewerModel) {
             Viewing.Opening -> Opening()
             is Viewing.Open -> {
                 BackHandler(onBack = model::closeDocument)
-                Reader(viewing.opened, onOpen = pick, onMoved = { model.moved(viewing.opened, it) })
+                Reader(
+                    viewing.opened,
+                    onOpen = pick,
+                    onMoved = { model.moved(viewing.opened, it) },
+                    textSize = model.textSize,
+                    onTextSize = model::changeTextSize,
+                )
             }
         }
     }

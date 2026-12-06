@@ -2,11 +2,14 @@ package io.arrufat.trapezist
 
 import android.app.ActivityManager
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -28,6 +31,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+
+/** MuPDF's own text size for books, in points */
+const val DefaultTextSize = 12f
+
+/** The text sizes offered for books */
+val TextSizes = 8f..32f
 
 /**
  * An open document, where it came from and where reading stopped last time, with renderers
@@ -83,6 +92,12 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
 
     private var job: Job? = null
 
+    private val settings = application.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    /** Books' text size in points, the same for every book */
+    var textSize by mutableFloatStateOf(settings.getFloat(TEXT_SIZE, DefaultTextSize))
+        private set
+
     init {
         background.launch { Document.sweepCopies(application) }
         saved.get<Uri>(URI)?.let { open(it, quiet = true) }
@@ -116,6 +131,39 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
     /** Where reading is, to start there next time */
     fun moved(opened: Opened, position: Position) {
         background.launch { recents.moved(opened.uri, position) }
+    }
+
+    /**
+     * Lays the open book out again at [size] points, keeping the words at [at] in view; the
+     * size stays for other books
+     */
+    fun changeTextSize(size: Float, at: Position) {
+        if (size == textSize) return
+        textSize = size
+        settings.edit { putFloat(TEXT_SIZE, size) }
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (!opened.document.isReflowable) return
+        job?.cancel()
+        viewing = Viewing.Opening
+        job = viewModelScope.launch {
+            val result = withContext(NonCancellable) {
+                try {
+                    val again = opened.document.reopen(options(), at)
+                    Viewing.Open(Opened(again.document, opened.uri, again.start))
+                } catch (e: IOException) {
+                    Viewing.Failed(R.string.cant_open, e.message)
+                }
+            }
+            if (!isActive) {
+                discard(result)
+                return@launch
+            }
+            viewing = result
+            if (result is Viewing.Open) {
+                remember(result.opened)
+                recents.moved(opened.uri, result.opened.start)
+            }
+        }
     }
 
     /** Tries [password] on the document waiting for one; never kept */
@@ -205,7 +253,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
     private fun options(): Document.Options {
         val activities = getApplication<Application>().getSystemService(ActivityManager::class.java)
         val megabytes = (activities.memoryClass / 2).coerceIn(32, 256)
-        return Document.Options(maxStore = megabytes * 1024L * 1024L)
+        return Document.Options(em = textSize, maxStore = megabytes * 1024L * 1024L)
     }
 
     private fun close() {
@@ -230,6 +278,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
 
     private companion object {
         const val URI = "uri"
+        const val TEXT_SIZE = "text_size"
 
         /** Covers in pixels: two columns of a phone's grid, at its density */
         const val CoverWidth = 360
