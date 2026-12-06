@@ -2,12 +2,15 @@ package io.arrufat.trapezist.reader
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberScrollableState
@@ -119,6 +122,7 @@ fun Reader(
     opened: Opened,
     settings: Settings,
     onUpdateSettings: ((Settings) -> Settings) -> Unit,
+    onBack: () -> Unit,
     onOpen: () -> Unit,
     onSave: () -> Unit,
     onSaveCopy: () -> Unit,
@@ -744,78 +748,102 @@ fun Reader(
 
             StatusBarScrim(bars.calculateTopPadding())
 
+            val chromeVisible = chrome || search.active || annotating
+            val backPillBottom by animateDpAsState(
+                bottomInset + FloatingToolbarDefaults.ScreenOffset + if (chromeVisible) 80.dp else 0.dp,
+                MaterialTheme.motionScheme.defaultSpatialSpec(),
+                label = "backPillBottom",
+            )
             BackPill(
                 label = history.lastOrNull()?.let { labels?.getOrNull(it.page) ?: stringResource(R.string.page_short, it.page + 1) },
-                bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset + 80.dp,
+                bottom = backPillBottom,
                 onBack = back,
                 onForget = { history.clear() },
             )
 
             val titleModifier = Modifier.padding(top = bars.calculateTopPadding() + 12.dp, start = 16.dp, end = 16.dp)
             val toolbarModifier = Modifier.padding(bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset)
+            val motion = MaterialTheme.motionScheme
             Chrome(
                 // Kept in view while searching or annotating
-                chrome || search.active || annotating,
+                chromeVisible,
                 title = {
-                    if (search.active) {
-                        SearchBar(search, document.pageCount, onSubmit = { focusManager.clearFocus() }, titleModifier)
-                    } else {
-                        TitlePill(document.name, opened.edits, onSave, titleModifier.padding(horizontal = 8.dp))
+                    AnimatedContent(
+                        targetState = search.active,
+                        transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
+                        label = "topChrome",
+                    ) { searching ->
+                        if (searching) {
+                            SearchBar(search, document.pageCount, onSubmit = { focusManager.clearFocus() }, titleModifier)
+                        } else {
+                            TitlePill(document.name, opened.edits, onBack, onSave, titleModifier.padding(horizontal = 8.dp))
+                        }
                     }
                 },
             ) {
-                if (search.active) {
-                    SearchToolbar(
-                        search,
-                        results = panel && shownTab == PanelTab.Results,
-                        onPrevious = { search.step(-1)?.let(showMatch) },
-                        onNext = { search.step(1)?.let(showMatch) },
-                        onResultsChange = {
-                            if (it) tab = PanelTab.Results
-                            panel = it
-                        },
-                        modifier = toolbarModifier,
-                    )
-                } else if (annotating) {
-                    AnnotateToolbar(
-                        tool = tool,
-                        onTool = {
-                            settle()
-                            tool = it
-                        },
-                        settings = settings,
-                        onUpdateSettings = onUpdateSettings,
-                        canUndo = opened.edits.canUndo || sketch?.isEmpty == false,
-                        canRedo = opened.edits.canRedo && sketch == null,
-                        onUndo = { undoOrRedo(false) },
-                        onRedo = { undoOrRedo(true) },
-                        onSign = {
-                            settle()
-                            signing = true
-                        },
-                        onDone = stopAnnotating,
-                        modifier = toolbarModifier,
-                    )
-                } else {
-                    val page = currentPage.value
-                    Toolbar(
-                        page = page,
-                        label = labels?.getOrNull(page),
-                        pageCount = document.pageCount,
-                        panel = panel,
-                        onPanelChange = { panel = it },
-                        onCounter = { goTo = true },
-                        onSearch = { search.active = true },
-                        onTextSize = if (document.isReflowable) ({ sizing = true }) else null,
-                        onSaveCopy = if (document.isPdf) onSaveCopy else null,
-                        spreads = spreads,
-                        onSpreads = onSpreads,
-                        dark = dark,
-                        onDarkChange = { darkChoice = it },
-                        onOpen = onOpen,
-                        onAnnotate = if (document.isPdf) ({ annotating = true }) else null,
-                        modifier = toolbarModifier,
-                    )
+                val mode = when {
+                    search.active -> 1
+                    annotating -> 2
+                    else -> 0
+                }
+                AnimatedContent(
+                    targetState = mode,
+                    transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
+                    label = "bottomChrome",
+                ) { activeMode ->
+                    when (activeMode) {
+                        1 -> SearchToolbar(
+                            search,
+                            results = panel && shownTab == PanelTab.Results,
+                            onPrevious = { search.step(-1)?.let(showMatch) },
+                            onNext = { search.step(1)?.let(showMatch) },
+                            onResultsChange = {
+                                if (it) tab = PanelTab.Results
+                                panel = it
+                            },
+                            modifier = toolbarModifier,
+                        )
+                        2 -> AnnotateToolbar(
+                            tool = tool,
+                            onTool = {
+                                settle()
+                                tool = it
+                            },
+                            settings = settings,
+                            onUpdateSettings = onUpdateSettings,
+                            canUndo = opened.edits.canUndo || sketch?.isEmpty == false,
+                            canRedo = opened.edits.canRedo && sketch == null,
+                            onUndo = { undoOrRedo(false) },
+                            onRedo = { undoOrRedo(true) },
+                            onSign = {
+                                settle()
+                                signing = true
+                            },
+                            onDone = stopAnnotating,
+                            modifier = toolbarModifier,
+                        )
+                        else -> {
+                            val page = currentPage.value
+                            Toolbar(
+                                page = page,
+                                label = labels?.getOrNull(page),
+                                pageCount = document.pageCount,
+                                panel = panel,
+                                onPanelChange = { panel = it },
+                                onCounter = { goTo = true },
+                                onSearch = { search.active = true },
+                                onTextSize = if (document.isReflowable) ({ sizing = true }) else null,
+                                onSaveCopy = if (document.isPdf) onSaveCopy else null,
+                                spreads = spreads,
+                                onSpreads = onSpreads,
+                                dark = dark,
+                                onDarkChange = { darkChoice = it },
+                                onOpen = onOpen,
+                                onAnnotate = if (document.isPdf) ({ annotating = true }) else null,
+                                modifier = toolbarModifier,
+                            )
+                        }
+                    }
                 }
             }
         }

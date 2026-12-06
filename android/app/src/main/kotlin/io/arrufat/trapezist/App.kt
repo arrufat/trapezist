@@ -3,6 +3,10 @@ package io.arrufat.trapezist
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,51 +75,74 @@ fun Viewer(model: ViewerModel) {
     val recents by model.recentItems.collectAsStateWithLifecycle(initialValue = null)
     // A Surface, so text everywhere takes the theme's content color
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) {
-        when (val viewing = model.viewing) {
-            Viewing.Nothing, is Viewing.Failed, is Viewing.NeedsPassword -> {
-                val failure = viewing as? Viewing.Failed
-                val list = recents
-                when {
-                    list == null -> {}
-                    list.isEmpty() -> Prompt(onOpen = pick, failure = failure)
-                    else -> Home(
-                        recents = list,
-                        failure = failure,
-                        onOpen = pick,
-                        onPick = { model.open(it.uri.toUri()) },
-                        onForget = model::forget,
-                        onDismissFailure = model::dismissFailure,
+        val motion = MaterialTheme.motionScheme
+        val screenKey: Any = when (val viewing = model.viewing) {
+            Viewing.Nothing, is Viewing.Failed, is Viewing.NeedsPassword -> 0
+            Viewing.Opening -> 1
+            is Viewing.Open -> viewing.opened
+        }
+        AnimatedContent(
+            targetState = screenKey,
+            transitionSpec = {
+                fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
+            },
+            label = "viewer",
+        ) { target ->
+            when (target) {
+                0 -> {
+                    val failure = model.viewing as? Viewing.Failed
+                    val list = recents
+                    when {
+                        list == null -> {}
+                        list.isEmpty() -> Prompt(onOpen = pick, failure = failure)
+                        else -> Home(
+                            recents = list,
+                            failure = failure,
+                            onOpen = pick,
+                            onPick = { model.open(it.uri.toUri()) },
+                            onForget = model::forget,
+                            onDismissFailure = model::dismissFailure,
+                        )
+                    }
+                }
+                1 -> Opening()
+                is Opened -> {
+                    val saveCopy = {
+                        model.beginCopy()
+                        copier.launch("${target.document.name}.pdf")
+                    }
+                    val leave = { model.leave(model::closeDocument) }
+                    BackHandler(onBack = leave)
+                    Reader(
+                        target,
+                        settings = model.settings,
+                        onUpdateSettings = model::updateSettings,
+                        onBack = leave,
+                        onOpen = { model.leave(pick) },
+                        onSave = { model.save() },
+                        onSaveCopy = saveCopy,
+                        onMoved = { model.moved(target, it) },
+                        onTextSize = model::changeTextSize,
+                        onSpreads = model::changeSpreads,
                     )
                 }
-                if (viewing is Viewing.NeedsPassword) {
-                    PasswordDialog(viewing, onSubmit = model::submitPassword, onCancel = model::cancelPassword)
-                }
             }
-            Viewing.Opening -> Opening()
-            is Viewing.Open -> {
-                val opened = viewing.opened
-                val saveCopy = {
-                    model.beginCopy()
-                    copier.launch("${opened.document.name}.pdf")
-                }
-                BackHandler { model.leave(model::closeDocument) }
-                Reader(
-                    opened,
-                    settings = model.settings,
-                    onUpdateSettings = model::updateSettings,
-                    onOpen = { model.leave(pick) },
-                    onSave = { model.save() },
-                    onSaveCopy = saveCopy,
-                    onMoved = { model.moved(viewing.opened, it) },
-                    onTextSize = model::changeTextSize,
-                    onSpreads = model::changeSpreads,
-                )
-                if (model.leaving != null) {
-                    LeaveDialog(opened.document.name, onSave = model::saveAndLeave, onDiscard = model::discardAndLeave, onStay = model::stay)
-                }
-                model.saveProblem?.let { problem ->
-                    SaveProblemDialog(problem, onOverwrite = { model.save(overwrite = true) }, onSaveCopy = saveCopy, onDismiss = model::dismissSaveProblem)
-                }
+        }
+        val viewing = model.viewing
+        if (viewing is Viewing.NeedsPassword) {
+            PasswordDialog(viewing, onSubmit = model::submitPassword, onCancel = model::cancelPassword)
+        }
+        if (viewing is Viewing.Open) {
+            val opened = viewing.opened
+            val saveCopy = {
+                model.beginCopy()
+                copier.launch("${opened.document.name}.pdf")
+            }
+            if (model.leaving != null) {
+                LeaveDialog(opened.document.name, onSave = model::saveAndLeave, onDiscard = model::discardAndLeave, onStay = model::stay)
+            }
+            model.saveProblem?.let { problem ->
+                SaveProblemDialog(problem, onOverwrite = { model.save(overwrite = true) }, onSaveCopy = saveCopy, onDismiss = model::dismissSaveProblem)
             }
         }
     }

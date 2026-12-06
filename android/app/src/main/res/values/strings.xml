@@ -98,6 +98,7 @@
     <string name="new_note">New note</string>
     <string name="comment">Comment</string>
     <string name="close">Close</string>
+    <string name="back">Back</string>
     <string name="annotations">Notes</string>
     <string name="no_annotations">No annotations yet</string>
     <string name="drawing">Drawing</string>

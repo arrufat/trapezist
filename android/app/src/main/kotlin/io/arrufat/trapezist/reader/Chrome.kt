@@ -102,7 +102,7 @@ private val SpreadLabels = listOf(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun TitlePill(title: String, edits: Edits, onSave: () -> Unit, modifier: Modifier = Modifier) {
+internal fun TitlePill(title: String, edits: Edits, onBack: () -> Unit, onSave: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
         shape = CircleShape,
@@ -110,11 +110,13 @@ internal fun TitlePill(title: String, edits: Edits, onSave: () -> Unit, modifier
         shadowElevation = 3.dp,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.animateContentSize()) {
+            IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
+                Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
+            }
             if (edits.unsaved) {
                 val unsaved = stringResource(R.string.unsaved)
                 Box(
                     Modifier
-                        .padding(start = 18.dp)
                         .size(8.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primary)
@@ -129,14 +131,15 @@ internal fun TitlePill(title: String, edits: Edits, onSave: () -> Unit, modifier
                 overflow = TextOverflow.MiddleEllipsis,
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .padding(start = if (edits.unsaved) 10.dp else 20.dp, end = if (edits.unsaved) 8.dp else 20.dp, top = 10.dp, bottom = 10.dp),
+                    .padding(start = if (edits.unsaved) 8.dp else 4.dp, end = if (edits.unsaved) 8.dp else 20.dp, top = 10.dp, bottom = 10.dp),
             )
             if (edits.unsaved) {
                 FilledTonalButton(
                     onClick = onSave,
                     enabled = !edits.saving,
+                    shapes = ButtonDefaults.shapes(),
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    modifier = Modifier.padding(end = 4.dp).heightIn(min = 40.dp),
+                    modifier = Modifier.padding(end = 6.dp).heightIn(min = 40.dp),
                 ) {
                     if (edits.saving) {
                         LoadingIndicator(Modifier.size(24.dp))
