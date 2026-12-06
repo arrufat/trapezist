@@ -1723,6 +1723,8 @@ fn actionSignal(comptime action: keymap.Action) *const fn (*anyopaque, ?*anyopaq
 fn onSplitViewShowSidebarNotify(sv: *c.AdwOverlaySplitView, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     const shown = c.adw_overlay_split_view_get_show_sidebar(sv) != 0;
+    // The start page has none, though widening a narrow window shows it again
+    if (shown and self.doc == null) return c.adw_overlay_split_view_set_show_sidebar(sv, 0);
     self.sidebar.setVisible(shown);
 }
 
