@@ -1293,6 +1293,37 @@ test "form fields are listed with the page's annotations, and filled in" {
     };
 }
 
+test "a radio button refreshes the pages its group spans" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_radio_test.pdf");
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [6 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [7 0 R] >>",
+        "<< /FT /Btn /Ff 49152 /T (Size) /V /Off /Kids [6 0 R 7 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [72 650 90 668] /P 3 0 R /F 4 /AS /Off /AP << /N << /M 8 0 R /Off 8 0 R >> >> >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [72 650 90 668] /P 4 0 R /F 4 /AS /Off /AP << /N << /L 8 0 R /Off 8 0 R >> >> >>",
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 18 18] /Length 0 >> stream\n\nendstream",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const m = doc.getPageAnnots(0)[0];
+    const l = doc.getPageAnnots(1)[0];
+    try std.testing.expectEqual(Document.WidgetType.radiobutton, m.widget_type);
+    try doc.toggleWidget(0, m.obj_num);
+    _ = doc.getPageAnnots(0);
+    try doc.toggleWidget(1, l.obj_num);
+    // The first page's cached annotations went with the button it unchose
+    try std.testing.expect(doc.cachedPageAnnots(0) == null);
+    try std.testing.expectEqual(Document.Changed.any, try doc.undo());
+}
+
 test "annotations and form fields are listed together, bottom to top as /Annots has them" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();

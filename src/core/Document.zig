@@ -2409,12 +2409,18 @@ pub fn deleteAnnot(
     self.edited(page_index);
 }
 
+/// A radio button's group may have buttons on other pages, which change with it
 pub fn toggleWidget(
     self: *Document,
     page_index: usize,
     obj_num: i32,
 ) !void {
-    try self.editAnnot(page_index, obj_num, "Toggle Field", false, .{ .toggle = true }, .{});
+    const radio = if (self.findAnnot(.{ .page_index = page_index, .obj_num = obj_num })) |a| a.widget_type == .radiobutton else false;
+    if (!radio) return self.editAnnot(page_index, obj_num, "Toggle Field", false, .{ .toggle = true }, .{});
+    try self.editStep("Toggle Field", false, error.AnnotFailed, Edit.editAnnot, .{ page_index, obj_num, Edit.Fields{ .toggle = true }, Edit.AnnotSpec{} });
+    self.invalidateAllPages();
+    self.noteStep(.any, null, &.{});
+    self.notify(.all_pages);
 }
 
 pub fn setTextWidgetValue(
