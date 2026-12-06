@@ -775,6 +775,7 @@ fun Reader(
                     AnimatedContent(
                         targetState = chromeMode,
                         transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
+                        contentAlignment = Alignment.TopCenter,
                         label = "topChrome",
                     ) { activeMode ->
                         when (activeMode) {
@@ -797,6 +798,7 @@ fun Reader(
                 AnimatedContent(
                     targetState = chromeMode,
                     transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
+                    contentAlignment = Alignment.BottomCenter,
                     label = "bottomChrome",
                 ) { activeMode ->
                     when (activeMode) {
