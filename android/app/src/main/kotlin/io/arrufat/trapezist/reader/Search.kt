@@ -229,8 +229,8 @@ internal fun DrawScope.drawMatches(matches: List<SearchMatch>, current: SearchMa
 }
 
 /**
- * In the top bar's place: the query, a way out and the options, over a wavy line while pages are
- * being searched
+ * In the top bar's place: the query, a way out and the options, with a wavy line along its lower
+ * edge while pages are being searched
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -242,7 +242,8 @@ internal fun SearchTopBar(search: SearchState, pageCount: Int, onSubmit: () -> U
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
-        Column(Modifier.statusBarsPadding()) {
+        // Over the lower edge, so the bar keeps its height and the pages their room
+        Box(Modifier.statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = search::close, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
                     Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.close_search))
@@ -288,7 +289,7 @@ internal fun SearchTopBar(search: SearchState, pageCount: Int, onSubmit: () -> U
             if (search.scanning && pageCount > 0) {
                 LinearWavyProgressIndicator(
                     progress = { search.scanned.toFloat() / pageCount },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp),
                 )
             }
         }
