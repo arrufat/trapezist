@@ -204,7 +204,7 @@ fun Reader(
     // Annotating: the tool, what the marker makes and how the pen draws, and what's chosen to change
     var annotating by rememberSaveable { mutableStateOf(false) }
     var tool by rememberSaveable { mutableStateOf(Tool.Marker) }
-    val styles = rememberSaveable(saver = Styles.Saver) { Styles() }
+    val styles = rememberStyles()
     var picked by remember { mutableStateOf<Picked?>(null) }
     var noting by remember { mutableStateOf<Noting?>(null) }
     // A text field being filled in

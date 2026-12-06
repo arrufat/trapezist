@@ -1,5 +1,7 @@
 package io.arrufat.trapezist.reader
 
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -19,6 +21,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -26,7 +29,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -34,13 +39,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import io.arrufat.trapezist.R
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Markup
 import io.arrufat.trapezist.core.Selection
+import kotlinx.coroutines.flow.drop
 
 /** What a finger does on the pages while annotating */
 enum class Tool {
@@ -65,7 +73,27 @@ internal class Styles {
     var penWidth by mutableFloatStateOf(PenWidths[1])
     var penColor by mutableIntStateOf(PenColors[0])
 
+    /** As [prefs] keep them, from the last document annotated */
+    fun load(prefs: SharedPreferences) = apply {
+        markKind = Markup.entries.firstOrNull { it.name == prefs.getString(MARK_KIND, null) } ?: markKind
+        markColor = prefs.getInt(MARK_COLOR, markColor)
+        penWidth = prefs.getFloat(PEN_WIDTH, penWidth)
+        penColor = prefs.getInt(PEN_COLOR, penColor)
+    }
+
+    fun store(prefs: SharedPreferences) = prefs.edit {
+        putString(MARK_KIND, markKind.name)
+        putInt(MARK_COLOR, markColor)
+        putFloat(PEN_WIDTH, penWidth)
+        putInt(PEN_COLOR, penColor)
+    }
+
     companion object {
+        private const val MARK_KIND = "mark_kind"
+        private const val MARK_COLOR = "mark_color"
+        private const val PEN_WIDTH = "pen_width"
+        private const val PEN_COLOR = "pen_color"
+
         val Saver = listSaver<Styles, Any>(
             save = { listOf(it.markKind.ordinal, it.markColor, it.penWidth, it.penColor) },
             restore = {
@@ -78,6 +106,18 @@ internal class Styles {
             },
         )
     }
+}
+
+/** The styles last chosen, in any document, kept as they change */
+@Composable
+internal fun rememberStyles(): Styles {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    val styles = rememberSaveable(saver = Styles.Saver) { Styles().load(prefs) }
+    LaunchedEffect(styles) {
+        snapshotFlow { listOf(styles.markKind, styles.markColor, styles.penWidth, styles.penColor) }.drop(1).collect { styles.store(prefs) }
+    }
+    return styles
 }
 
 /**
