@@ -1,6 +1,6 @@
-//! The page growing out of its card on the start page into its place in the view, as the
-//! document opens
-const OpenZoom = @This();
+//! The page growing out of its card on the start page into its place in the view as the
+//! document opens, and shrinking back into it as the document closes
+const PageZoom = @This();
 
 const std = @import("std");
 const c = @import("c");
@@ -17,18 +17,25 @@ const duration_ms = 300;
 /// Over the start page and the view, showing only while zooming
 widget: *c.GtkWidget,
 texture: ?*c.GdkTexture = null,
-/// The card's picture, in `widget`'s coordinates
+/// Where the zoom starts, in `widget`'s coordinates
 from: c.graphene_rect_t = undefined,
-/// 0 at the card, 1 at the page; eased
+/// 0 at `from`, 1 at the target; eased
 progress: f64 = 0.0,
+direction: enum { opening, closing } = .opening,
+/// Closing: the document, to find its card
+path: ?[:0]u8 = null,
+/// Closing onto the page where reading stopped, which the card then turns to its cover
+turning: bool = false,
+/// Opening, arrived before the view drew the page: stays until it does, or this times out
+hold_timeout: c.guint = 0,
 animation: ?*c.AdwAnimation = null,
 
-fn window(self: *OpenZoom) *Window {
-    return @alignCast(@fieldParentPtr("open_zoom", self));
+fn window(self: *PageZoom) *Window {
+    return @alignCast(@fieldParentPtr("page_zoom", self));
 }
 
 /// Connect once the zoom has its place in the window
-pub fn create(owner: *Window) OpenZoom {
+pub fn create(owner: *Window) PageZoom {
     const cb: Canvas.Callbacks = .{
         .on_snapshot = onSnapshot,
         .on_resize = ignoreResize,
@@ -43,12 +50,12 @@ pub fn create(owner: *Window) OpenZoom {
 }
 
 /// As the window goes, its widgets gone already
-pub fn deinit(self: *OpenZoom) void {
+pub fn deinit(self: *PageZoom) void {
     self.release();
 }
 
 /// Grow `picture`, showing a page of the document about to open, from where it is
-pub fn start(self: *OpenZoom, picture: *c.GtkWidget) void {
+pub fn open(self: *PageZoom, picture: *c.GtkWidget) void {
     self.stop();
     const paintable = c.gtk_picture_get_paintable(cast(*c.GtkPicture, picture)) orelse return;
     if (c.g_type_check_instance_is_a(cast(*c.GTypeInstance, paintable), c.gdk_texture_get_type()) == 0) return;
@@ -59,6 +66,27 @@ pub fn start(self: *OpenZoom, picture: *c.GtkWidget) void {
     self.texture = if (self.window().dark_mode) darkCopy(light) else null;
     if (self.texture == null) self.texture = cast(*c.GdkTexture, c.g_object_ref(light));
     self.from = from;
+    self.direction = .opening;
+    self.play();
+}
+
+/// Shrink `texture`, the page at `from` of the document at `path` about to close, into its
+/// card on the start page; takes `texture`. `turning`: the card shows that page, to turn
+/// to its cover once the page is in
+pub fn close(self: *PageZoom, texture: *c.GdkTexture, from: c.graphene_rect_t, path: []const u8, turning: bool) void {
+    self.stop();
+    self.path = self.window().allocator.dupeSentinel(u8, path, 0) catch {
+        c.g_object_unref(texture);
+        return;
+    };
+    self.texture = texture;
+    self.from = from;
+    self.turning = turning;
+    self.direction = .closing;
+    self.play();
+}
+
+fn play(self: *PageZoom) void {
     self.progress = 0.0;
     c.gtk_widget_set_visible(self.widget, 1);
     const animation_target = c.adw_callback_animation_target_new(&onValue, self, null);
@@ -70,12 +98,33 @@ pub fn start(self: *OpenZoom, picture: *c.GtkWidget) void {
 }
 
 /// Back to showing nothing
-pub fn stop(self: *OpenZoom) void {
+pub fn stop(self: *PageZoom) void {
     self.release();
     c.gtk_widget_set_visible(self.widget, 0);
 }
 
-fn release(self: *OpenZoom) void {
+/// The view drew pages: the page held there may be one
+pub fn viewRendered(self: *PageZoom) void {
+    if (self.hold_timeout != 0 and self.pageDrawn()) self.stop();
+}
+
+fn pageDrawn(self: *PageZoom) bool {
+    const w = self.window();
+    if (w.doc == null) return true;
+    const pos = w.readingPosition() orelse return true;
+    return w.pageDrawn(pos.page);
+}
+
+fn onHoldTimeout(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *PageZoom = cast(*PageZoom, userdata orelse return c.G_SOURCE_REMOVE);
+    self.hold_timeout = 0;
+    self.stop();
+    return c.G_SOURCE_REMOVE;
+}
+
+fn release(self: *PageZoom) void {
+    if (self.hold_timeout != 0) _ = c.g_source_remove(self.hold_timeout);
+    self.hold_timeout = 0;
     if (self.animation) |a| {
         self.animation = null;
         _ = c.g_signal_handlers_disconnect_matched(a, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
@@ -84,21 +133,45 @@ fn release(self: *OpenZoom) void {
     }
     if (self.texture) |t| c.g_object_unref(t);
     self.texture = null;
+    if (self.path) |p| self.window().allocator.free(p);
+    self.path = null;
 }
 
 fn onValue(value: f64, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *OpenZoom = cast(*OpenZoom, userdata orelse return);
+    const self: *PageZoom = cast(*PageZoom, userdata orelse return);
     self.progress = value;
     c.gtk_widget_queue_draw(self.widget);
 }
 
 fn onDone(_: *c.AdwAnimation, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*OpenZoom, userdata orelse return).stop();
+    const self: *PageZoom = cast(*PageZoom, userdata orelse return);
+    // Hiding before the view draws the page would flash it blank
+    if (self.direction == .opening and !self.pageDrawn()) {
+        self.hold_timeout = c.g_timeout_add(1500, &onHoldTimeout, self);
+        return;
+    }
+    if (self.direction == .closing and self.turning) {
+        if (self.path) |p| self.window().start_page.turnToCover(p);
+    }
+    self.stop();
 }
 
-/// Where the page at the top of the view is now, in `widget`'s coordinates; the view may
-/// still be laying itself out
-fn target(self: *OpenZoom) ?c.graphene_rect_t {
+/// Where the zoom goes, in `widget`'s coordinates, as the view or the start page may still
+/// be laying itself out
+fn target(self: *PageZoom) ?c.graphene_rect_t {
+    switch (self.direction) {
+        .opening => return self.pageInView(),
+        .closing => {
+            const picture = self.window().start_page.pictureOf(self.path orelse return null) orelse return null;
+            var bounds: c.graphene_rect_t = undefined;
+            if (c.gtk_widget_compute_bounds(picture, self.widget, &bounds) == 0) return null;
+            return bounds;
+        },
+    }
+}
+
+/// Where the page at the top of the view is now, in `widget`'s coordinates
+pub fn pageInView(self: *PageZoom) ?c.graphene_rect_t {
     const w = self.window();
     if (w.doc == null) return null;
     const pos = w.readingPosition() orelse return null;
@@ -116,7 +189,7 @@ fn target(self: *OpenZoom) ?c.graphene_rect_t {
 
 fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, _: c_int) void {
     const w: *Window = cast(*Window, userdata orelse return);
-    const self = &w.open_zoom;
+    const self = &w.page_zoom;
     const texture = self.texture orelse return;
     const to = self.target() orelse self.from;
     const t: f32 = @floatCast(self.progress);
@@ -125,6 +198,12 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, _: c_int
     const y = a.origin.y + (to.origin.y - a.origin.y) * t;
     const width = a.size.width + (to.size.width - a.size.width) * t;
     const height = a.size.height + (to.size.height - a.size.height) * t;
+    // Closing onto a picture drawn light, or onto the cover, fade into it once nearly there
+    const fade_from = 0.6;
+    const fades = self.direction == .closing and (w.dark_mode or !self.turning);
+    const opacity: f64 = if (fades and t > fade_from) (1.0 - t) / (1.0 - fade_from) else 1.0;
+    c.gtk_snapshot_push_opacity(snapshot, opacity);
+    defer c.gtk_snapshot_pop(snapshot);
     draw.paper(snapshot, x, y, width, height, if (w.dark_mode) dark_paper else draw.white);
     const bounds: c.graphene_rect_t = .{ .origin = .{ .x = x, .y = y }, .size = .{ .width = width, .height = height } };
     c.gtk_snapshot_append_texture(snapshot, texture, &bounds);

@@ -25,7 +25,7 @@ const Bookmarks = @import("Window/Bookmarks.zig");
 const Find = @import("Window/Find.zig");
 const TextSelection = @import("Window/TextSelection.zig");
 const StartPage = @import("Window/StartPage.zig");
-const OpenZoom = @import("Window/OpenZoom.zig");
+const PageZoom = @import("Window/PageZoom.zig");
 const recents = @import("recents.zig");
 const keymap = @import("keymap.zig");
 const ui = @import("ui.zig");
@@ -91,7 +91,8 @@ page_slot: *c.GtkWidget,
 organize_done: *c.GtkWidget,
 /// Shown without a document
 start_page: StartPage,
-open_zoom: OpenZoom,
+/// Between a card on the start page and its page in the view
+page_zoom: PageZoom,
 sidebar: *Sidebar,
 /// Organize Pages, shown in place of the page view
 page_grid: *PageGrid,
@@ -167,7 +168,9 @@ drag_start_scroll_y: f64 = 0.0,
 /// The page is being moved with the middle button
 panning: bool = false,
 
-pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
+/// `opening`: a document opens at once, so the start page leaves the sidebar alone; showing
+/// and hiding it before the first layout makes the split view allocate it a negative width
+pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication, opening: bool) !*Window {
     const self = try allocator.create(Window);
     errdefer allocator.destroy(self);
 
@@ -297,10 +300,10 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_stack_set_visible_child_name(stack, "empty");
 
     // The page zooming from its card on the start page goes over both
-    const open_zoom = OpenZoom.create(self);
+    const page_zoom = PageZoom.create(self);
     const stack_overlay = c.gtk_overlay_new();
     c.gtk_overlay_set_child(cast(*c.GtkOverlay, stack_overlay), cast(*c.GtkWidget, stack));
-    c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, stack_overlay), open_zoom.widget);
+    c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, stack_overlay), page_zoom.widget);
     c.adw_toolbar_view_set_content(toolbar_view, stack_overlay);
     c.adw_overlay_split_view_set_content(split_view, cast(*c.GtkWidget, toolbar_view));
     c.adw_toast_overlay_set_child(toast_overlay, cast(*c.GtkWidget, split_view));
@@ -330,7 +333,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .page_slot = page_slot,
         .organize_done = organize_done,
         .start_page = start_page,
-        .open_zoom = open_zoom,
+        .page_zoom = page_zoom,
         .sidebar = sidebar,
         .page_grid = page_grid,
         .layout = Layout.init(allocator),
@@ -362,13 +365,15 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(page_entry, "activate", &onPageEntryActivate, self);
     connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
     // Setting the initial state may not notify: tell the sidebar directly
-    c.adw_overlay_split_view_set_show_sidebar(split_view, @intFromBool(settings.current.show_sidebar));
-    sidebar.setVisible(settings.current.show_sidebar);
+    const sidebar_shown = opening and settings.current.show_sidebar;
+    c.adw_overlay_split_view_set_show_sidebar(split_view, @intFromBool(sidebar_shown));
+    sidebar.setVisible(sidebar_shown);
     self.showStartChrome(true);
     connect(overlay_motion, "motion", &onOverlayMotion, self);
     connect(overlay_motion, "leave", &onOverlayLeave, self);
     connect(win, "close-request", &Session.onCloseRequest, &self.session);
     connect(win, "destroy", &onWindowDestroy, self);
+    connect(win, "map", &onWindowMap, self);
 
     // Single-key shortcuts are skipped when an editable entry has focus
     ui.onKey(win, false, &onKeyPressed, self);
@@ -538,7 +543,15 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
 
 /// Close the document for the start page, where it is now first
 pub fn backToStart(self: *Window) void {
-    if (self.doc == null) return;
+    const doc = self.doc orelse return;
+    // Drawn while the document is open, to shrink into its card
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path: ?[]const u8 = if (self.session.path) |p| blk: {
+        @memcpy(path_buf[0..p.len], p);
+        break :blk path_buf[0..p.len];
+    } else null;
+    const zoom_from = self.page_zoom.pageInView();
+    const zoom_texture = if (zoom_from != null and path != null) self.drawPageInView(doc, zoom_from.?) else null;
     self.closeDocument(true);
     c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 0);
@@ -546,7 +559,27 @@ pub fn backToStart(self: *Window) void {
     c.adw_window_title_set_title(self.window_title, "Trapezist");
     c.gtk_window_set_title(cast(*c.GtkWindow, self.window), "Trapezist");
     self.start_page.refresh();
-    c.gtk_stack_set_visible_child_full(self.stack, "empty", c.GTK_STACK_TRANSITION_TYPE_CROSSFADE);
+    const turning = if (path) |p| self.start_page.showReadingPage(p) else false;
+    // The page shrinking into its card stands in for the view: fading that too shows it twice
+    const transition: c.GtkStackTransitionType = if (zoom_texture != null) c.GTK_STACK_TRANSITION_TYPE_NONE else c.GTK_STACK_TRANSITION_TYPE_CROSSFADE;
+    c.gtk_stack_set_visible_child_full(self.stack, "empty", transition);
+    if (zoom_texture) |t| {
+        self.page_zoom.close(t, zoom_from.?, path.?, turning);
+    } else if (turning) {
+        self.start_page.turnToCover(path.?);
+    }
+}
+
+/// The page at the top of the view, as large as it is on screen; null when rotated, as
+/// it is drawn upright
+fn drawPageInView(self: *Window, doc: *Document, rect: c.graphene_rect_t) ?*c.GdkTexture {
+    if (self.layout.rotation_deg != 0) return null;
+    const pos = self.readingPosition() orelse return null;
+    const scale: f32 = @floatCast(self.surface_scale);
+    const w: u31 = @intFromFloat(@min(4096, @max(1, rect.size.width * scale)));
+    const h: u31 = @intFromFloat(@min(4096, @max(1, rect.size.height * scale)));
+    const pix = doc.renderPageTransient(doc.root_ctx, pos.page, w, h, self.dark_mode) orelse return null;
+    return draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples);
 }
 
 /// The start page has no sidebar, page indicator or document menu; the main menu moves to
@@ -556,7 +589,9 @@ fn showStartChrome(self: *Window, start: bool) void {
     c.gtk_widget_set_visible(self.page_slot, @intFromBool(!start));
     c.gtk_widget_set_visible(self.doc_menu_btn, @intFromBool(!start));
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.start_menu_btn), @intFromBool(start));
-    // Hidden here without forgetting the setting; narrow windows overlay it, so it waits
+    // Hidden here without forgetting the setting; narrow windows overlay it, so it waits.
+    // Not yet: a new window opening a document starts with it as it will be
+    if (c.gtk_widget_get_mapped(cast(*c.GtkWidget, self.window)) == 0) return;
     const collapsed = c.adw_overlay_split_view_get_collapsed(self.split_view) != 0;
     const show = !start and settings.current.show_sidebar and !collapsed;
     c.adw_overlay_split_view_set_show_sidebar(self.split_view, @intFromBool(show));
@@ -782,6 +817,19 @@ fn applyZoom(self: *Window, new_mode: ZoomMode, manual_zoom: f64, anchor_x: f64,
 }
 
 /// Cache key for page `page_index` as currently displayed (rotation, dark mode).
+/// Whether the view has page `page_index` drawn as on screen, every visible tile of it
+pub fn pageDrawn(self: *Window, page_index: usize) bool {
+    const size = self.layout.pagePixelSize(page_index, self.surface_scale);
+    const key = self.viewKey(page_index, self.layout.scaleKey(self.surface_scale));
+    if (!size.needsTiles()) return self.cache.get(key) != null;
+    const scroll = self.scrollPos();
+    var tiles = self.layout.visibleTiles(page_index, size, scroll.x, scroll.y);
+    while (tiles.next()) |t| {
+        if (self.cache.get(key.tile(t.x, t.y)) == null) return false;
+    }
+    return true;
+}
+
 fn viewKey(self: *const Window, page_index: usize, scale_key: u32) CacheKey {
     return .{
         .page_index = page_index,
@@ -1702,7 +1750,10 @@ fn onRenderCompletedIdle(userdata: ?*anyopaque) callconv(.c) void {
         }
     }
     if (redraw) Canvas.queueDraw(self.canvas);
-    if (view_rendered) self.readHoveredText();
+    if (view_rendered) {
+        self.readHoveredText();
+        self.page_zoom.viewRendered();
+    }
     if (thumbs_rendered) {
         self.sidebar.thumbnailsRendered();
         self.page_grid.thumbnailsRendered();
@@ -2284,11 +2335,17 @@ fn onDragUpdate(_: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*
     );
 }
 
+/// A window made to open a document that didn't, or awaits its password, hides its sidebar
+fn onWindowMap(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Window = cast(*Window, userdata orelse return);
+    if (self.doc == null) self.showStartChrome(true);
+}
+
 fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     // Out of `refreshRecents` and `reflowAllBooks`
     c.g_object_set_data(cast(*c.GObject, self.window), WINDOW_KEY, null);
-    self.open_zoom.deinit();
+    self.page_zoom.deinit();
     if (self.zoom_label_idle != 0) _ = c.g_source_remove(self.zoom_label_idle);
     self.zoom_label_idle = 0;
     if (self.page_info_idle != 0) _ = c.g_source_remove(self.page_info_idle);

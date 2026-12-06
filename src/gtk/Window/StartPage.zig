@@ -245,6 +245,43 @@ fn childPath(child: *c.GtkWidget) ?[:0]const u8 {
     return std.mem.span(@as([*:0]const u8, @ptrCast(data)));
 }
 
+/// The picture on the card of `path`, unless missing or a placeholder
+pub fn pictureOf(self: *StartPage, path: []const u8) ?*c.GtkWidget {
+    return shownPicture(self.cardOf(path) orelse return null);
+}
+
+fn cardOf(self: *StartPage, path: []const u8) ?*c.GtkWidget {
+    var i: c_int = 0;
+    while (c.gtk_flow_box_get_child_at_index(self.grid, i)) |child| : (i += 1) {
+        const p = childPath(cast(*c.GtkWidget, child)) orelse continue;
+        if (std.mem.eql(u8, p, path)) return cast(*c.GtkWidget, child);
+    }
+    return null;
+}
+
+fn picturesOf(self: *StartPage, path: []const u8) ?*c.GtkStack {
+    const card = self.cardOf(path) orelse return null;
+    return cast(*c.GtkStack, c.g_object_get_data(cast(*c.GObject, card), PICTURES_KEY) orelse return null);
+}
+
+/// Show the page where reading stopped on the card of `path`, for the page closing into
+/// it; false when it has none but its cover
+pub fn showReadingPage(self: *StartPage, path: []const u8) bool {
+    const pictures = self.picturesOf(path) orelse return false;
+    if (c.gtk_stack_get_child_by_name(pictures, "page") == null) return false;
+    c.gtk_stack_set_visible_child_full(pictures, "page", c.GTK_STACK_TRANSITION_TYPE_NONE);
+    return true;
+}
+
+/// Close the card of `path` from the page where reading stopped back to its cover
+pub fn turnToCover(self: *StartPage, path: []const u8) void {
+    const pictures = self.picturesOf(path) orelse return;
+    // As a book closes, its cover coming from the left; hovering still crossfades
+    c.gtk_stack_set_transition_duration(pictures, 450);
+    c.gtk_stack_set_visible_child_full(pictures, "cover", c.GTK_STACK_TRANSITION_TYPE_ROTATE_RIGHT);
+    c.gtk_stack_set_transition_duration(pictures, 150);
+}
+
 /// The card's picture on screen, unless a placeholder
 fn shownPicture(child: *c.GtkWidget) ?*c.GtkWidget {
     const data = c.g_object_get_data(cast(*c.GObject, child), PICTURES_KEY) orelse return null;
@@ -260,10 +297,10 @@ fn onCardActivated(_: *c.GtkFlowBox, child: *c.GtkFlowBoxChild, userdata: ?*anyo
     const w = self.window();
     const copy = w.allocator.dupeSentinel(u8, path, 0) catch return;
     defer w.allocator.free(copy);
-    if (shownPicture(cast(*c.GtkWidget, child))) |picture| w.open_zoom.start(picture);
+    if (shownPicture(cast(*c.GtkWidget, child))) |picture| w.page_zoom.open(picture);
     w.session.open(copy);
     // Asking for a password, or failed
-    if (w.doc == null) w.open_zoom.stop();
+    if (w.doc == null) w.page_zoom.stop();
 }
 
 fn onRemoveClicked(button: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
