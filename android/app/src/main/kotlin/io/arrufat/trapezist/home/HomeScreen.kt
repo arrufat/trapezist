@@ -28,6 +28,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -90,14 +91,14 @@ fun Home(
     }
     Scaffold(
         modifier = Modifier.nestedScroll(bar.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text(stringResource(R.string.app_name)) },
                 subtitle = { Text(stringResource(R.string.recent)) },
                 scrollBehavior = bar,
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    containerColor = MaterialTheme.colorScheme.surface,
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
             )
@@ -148,6 +149,7 @@ private fun RecentCard(recent: Recent, onClick: () -> Unit, onForget: () -> Unit
                 Text(
                     recent.name,
                     style = MaterialTheme.typography.titleSmall,
+                    minLines = 2,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(end = 12.dp),
@@ -166,7 +168,7 @@ private fun RecentCard(recent: Recent, onClick: () -> Unit, onForget: () -> Unit
                         modifier = Modifier.weight(1f),
                     )
                     Box {
-                        IconButton(onClick = { menu = true }) {
+                        IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
                             Icon(painterResource(R.drawable.ic_more_vert), contentDescription = stringResource(R.string.more))
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
