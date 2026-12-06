@@ -1,5 +1,19 @@
 package io.arrufat.trapezist.reader
 
+import android.util.SizeF
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import java.io.IOException
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -70,11 +84,21 @@ internal class PanelContent(
     val labels: List<String?>?,
     /** The page being read */
     val page: Int,
-)
+    val sizes: List<SizeF>,
+    val thumbnails: Thumbnails,
+    val dark: Boolean,
+) {
+    fun label(page: Int): String = labels?.getOrNull(page) ?: (page + 1).toString()
+}
+
+internal enum class PanelTab { Contents, Pages }
+
+/** Somewhere to go: a page, and a point down it in points */
+internal typealias Jump = (page: Int, y: Float) -> Unit
 
 /** Beside the pages, at expanded widths: stays open while reading */
 @Composable
-internal fun PanelPane(content: PanelContent, onJump: (OutlineItem) -> Unit, onClose: () -> Unit) {
+internal fun PanelPane(content: PanelContent, tab: PanelTab, onTab: (PanelTab) -> Unit, onJump: Jump, onClose: () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier
@@ -82,13 +106,13 @@ internal fun PanelPane(content: PanelContent, onJump: (OutlineItem) -> Unit, onC
             .fillMaxHeight(),
     ) {
         Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Start))) {
-            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.contents), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth().padding(end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Tabs(tab, onTab, Modifier.weight(1f))
                 IconButton(onClick = onClose) {
                     Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close_panel))
                 }
             }
-            Contents(content, onJump, Modifier.weight(1f))
+            Body(content, tab, onJump, Modifier.weight(1f))
         }
     }
 }
@@ -96,23 +120,120 @@ internal fun PanelPane(content: PanelContent, onJump: (OutlineItem) -> Unit, onC
 /** Over the pages, on phones: a jump closes it */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PanelSheet(content: PanelContent, onJump: (OutlineItem) -> Unit, onClose: () -> Unit) {
+internal fun PanelSheet(content: PanelContent, tab: PanelTab, onTab: (PanelTab) -> Unit, onJump: Jump, onClose: () -> Unit) {
     // Fully open: a table of contents wants the height
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet) {
-        Text(
-            stringResource(R.string.contents),
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.padding(start = 24.dp, bottom = 8.dp),
-        )
-        Contents(
+        Tabs(tab, onTab)
+        Body(
             content,
-            onJump = { item ->
-                onJump(item)
+            tab,
+            onJump = { page, y ->
+                onJump(page, y)
                 scope.launch { sheet.hide() }.invokeOnCompletion { onClose() }
             },
             Modifier.fillMaxHeight(),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Tabs(tab: PanelTab, onTab: (PanelTab) -> Unit, modifier: Modifier = Modifier) {
+    PrimaryTabRow(selectedTabIndex = tab.ordinal, modifier = modifier, containerColor = Color.Transparent) {
+        for (each in PanelTab.entries) {
+            Tab(
+                selected = each == tab,
+                onClick = { onTab(each) },
+                text = {
+                    Text(
+                        stringResource(
+                            when (each) {
+                                PanelTab.Contents -> R.string.contents
+                                PanelTab.Pages -> R.string.pages
+                            },
+                        ),
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun Body(content: PanelContent, tab: PanelTab, onJump: Jump, modifier: Modifier = Modifier) {
+    when (tab) {
+        PanelTab.Contents -> Contents(content, onJump = { onJump(it.page, it.y) }, modifier)
+        PanelTab.Pages -> PageGrid(content, onJump = { onJump(it, 0f) }, modifier)
+    }
+}
+
+/** Every page small, labelled, the one being read outlined */
+@Composable
+private fun PageGrid(content: PanelContent, onJump: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val grid = rememberLazyGridState()
+    LaunchedEffect(Unit) {
+        val height = snapshotFlow { grid.layoutInfo.viewportSize.height }.first { it > 0 }
+        grid.scrollToItem(content.page, -height / 3)
+    }
+    LazyVerticalGrid(
+        state = grid,
+        columns = GridCells.Adaptive(96.dp),
+        modifier = modifier,
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 8.dp,
+            bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        items(content.sizes.size, key = { it }) { page ->
+            Thumbnail(content, page, current = page == content.page, onClick = { onJump(page) })
+        }
+    }
+}
+
+@Composable
+private fun Thumbnail(content: PanelContent, page: Int, current: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val image by produceState(content.thumbnails.cached(page, content.dark)?.asImageBitmap(), page, content.dark) {
+        if (value == null) {
+            value = try {
+                content.thumbnails.get(page, content.dark).asImageBitmap()
+            } catch (_: IOException) {
+                null
+            }
+        }
+    }
+    val size = content.sizes[page]
+    val shape = RoundedCornerShape(8.dp)
+    Column(
+        Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(size.width / size.height)
+                .then(if (current) Modifier.border(3.dp, colors.primary, shape) else Modifier)
+                .padding(if (current) 3.dp else 0.dp)
+                .clip(shape)
+                .background(if (content.dark) Color(0xFF1E1E1E) else Color.White),
+        ) {
+            image?.let {
+                Image(it, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
+            }
+        }
+        Text(
+            content.label(page),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (current) FontWeight.Bold else null,
+            color = if (current) colors.primary else colors.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.padding(top = 6.dp),
         )
     }
 }
@@ -166,10 +287,7 @@ private fun Contents(content: PanelContent, onJump: (OutlineItem) -> Unit, modif
             val item = items[i]
             Entry(
                 item = item,
-                label = when {
-                    item.page < 0 -> null
-                    else -> content.labels?.getOrNull(item.page) ?: (item.page + 1).toString()
-                },
+                label = if (item.page < 0) null else content.label(item.page),
                 branch = tree.hasChildren(i),
                 isOpen = i in open,
                 current = i == current,

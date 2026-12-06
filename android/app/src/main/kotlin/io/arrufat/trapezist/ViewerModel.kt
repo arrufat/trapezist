@@ -16,6 +16,7 @@ import io.arrufat.trapezist.core.PasswordException
 import io.arrufat.trapezist.data.Position
 import io.arrufat.trapezist.data.Recent
 import io.arrufat.trapezist.data.Recents
+import io.arrufat.trapezist.reader.Thumbnails
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +38,8 @@ class Opened(val document: Document, val uri: Uri, val start: Position) : AutoCl
 
     /** Apart, so thumbnails never wait behind the page being read */
     val thumbs = document.renderer("thumbs")
+
+    val thumbnails = Thumbnails(thumbs)
 
     override fun close() = document.close()
 }

@@ -26,4 +26,11 @@
     <string name="expand">Expand</string>
     <string name="collapse">Collapse</string>
     <string name="label_page_of">%1$s (%2$d / %3$d)</string>
+    <string name="pages">Pages</string>
+    <string name="go_to_page">Go to page</string>
+    <string name="page_number">Page number</string>
+    <string name="page_or_label">Page number or label</string>
+    <string name="page_range">1 to %1$d</string>
+    <string name="no_such_page">No such page</string>
+    <string name="go">Go</string>
 </resources>

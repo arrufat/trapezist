@@ -69,6 +69,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Opened
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.ButtonDefaults
 import io.arrufat.trapezist.core.OutlineItem
 import androidx.compose.runtime.produceState
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -113,6 +116,8 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
     val scope = rememberCoroutineScope()
     val zoomSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     var panel by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf(PanelTab.Contents) }
+    var goTo by rememberSaveable { mutableStateOf(false) }
     val outline by produceState<List<OutlineItem>?>(null, document) { value = document.outline() }
     val labels by produceState<List<String?>?>(null, document) { value = document.pageLabels() }
     val hideOnScroll = remember {
@@ -127,13 +132,12 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
     // At expanded widths the panel is a pane beside the pages, else a sheet over them
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
-        val panelContent = PanelContent(outline, labels, page)
-        val jump = { item: OutlineItem ->
+        val panelContent = PanelContent(outline, labels, page, document.pageSizes, opened.thumbnails, dark)
+        val jump: Jump = { target, y ->
             scope.launch {
-                val size = document.pageSizes[item.page]
-                list.scrollToItem(item.page, (item.y * zoom.pageWidth / size.width).roundToInt())
+                val size = document.pageSizes[target]
+                list.scrollToItem(target, (y * zoom.pageWidth / size.width).roundToInt())
             }
-            Unit
         }
         Row(Modifier.fillMaxSize()) {
             AnimatedVisibility(
@@ -141,7 +145,7 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
                 enter = expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
                 exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
             ) {
-                PanelPane(panelContent, onJump = jump, onClose = { panel = false })
+                PanelPane(panelContent, tab, onTab = { tab = it }, onJump = jump, onClose = { panel = false })
             }
             BoxWithConstraints(
                 Modifier
@@ -194,6 +198,19 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
                     }
                 }
 
+                if (document.pageCount > 3) {
+                    val map = remember(fitWidth, zoom.settled, document) {
+                        ScrollMap(document.pageSizes, (fitWidth * zoom.settled).roundToInt(), with(density) { margin.roundToPx() })
+                    }
+                    FastScroller(
+                        list,
+                        map,
+                        top = bars.calculateTopPadding() + 72.dp,
+                        bottom = nav.calculateBottomPadding() + ToolbarRoom,
+                        describe = { at -> describe(at, labels, outline) },
+                    )
+                }
+
                 StatusBarScrim(bars.calculateTopPadding())
 
                 Chrome(chrome, document.name, top = bars.calculateTopPadding()) {
@@ -203,6 +220,7 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
                         pageCount = document.pageCount,
                         panel = panel,
                         onPanelChange = { panel = it },
+                        onCounter = { goTo = true },
                         dark = dark,
                         onDarkChange = { darkChoice = it },
                         onOpen = onOpen,
@@ -211,7 +229,18 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
                 }
             }
         }
-        if (!wide && panel) PanelSheet(panelContent, onJump = jump, onClose = { panel = false })
+        if (!wide && panel) PanelSheet(panelContent, tab, onTab = { tab = it }, onJump = jump, onClose = { panel = false })
+        if (goTo) {
+            GoToPage(
+                document.pageCount,
+                labels,
+                onGo = {
+                    goTo = false
+                    jump(it, 0f)
+                },
+                onDismiss = { goTo = false },
+            )
+        }
     }
 }
 
@@ -282,6 +311,13 @@ private fun StatusBarScrim(height: Dp) {
     )
 }
 
+/** What the fast scroller's bubble says of [page]: its label, and the section it's in */
+private fun describe(page: Int, labels: List<String?>?, outline: List<OutlineItem>?): String {
+    val label = labels?.getOrNull(page) ?: (page + 1).toString()
+    val section = outline?.lastOrNull { it.page in 0..page }?.title
+    return if (section != null) "$label · $section" else label
+}
+
 /** The page under the middle of the viewport */
 private fun centerPage(list: LazyListState): Int {
     val info = list.layoutInfo
@@ -316,6 +352,7 @@ private fun Toolbar(
     pageCount: Int,
     panel: Boolean,
     onPanelChange: (Boolean) -> Unit,
+    onCounter: () -> Unit,
     dark: Boolean,
     onDarkChange: (Boolean) -> Unit,
     onOpen: () -> Unit,
@@ -342,16 +379,22 @@ private fun Toolbar(
         ) {
             Icon(painterResource(R.drawable.ic_toc), contentDescription = stringResource(R.string.contents))
         }
-        Text(
-            // A label that says more than the number, as "iv", comes first
-            if (label != null && label != (page + 1).toString()) {
-                stringResource(R.string.label_page_of, label, page + 1, pageCount)
-            } else {
-                stringResource(R.string.page_of, page + 1, pageCount)
-            },
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
+        // Tapped, it asks which page to go to
+        TextButton(
+            onClick = onCounter,
+            shapes = ButtonDefaults.shapes(),
+            colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
+        ) {
+            Text(
+                // A label that says more than the number, as "iv", comes first
+                if (label != null && label != (page + 1).toString()) {
+                    stringResource(R.string.label_page_of, label, page + 1, pageCount)
+                } else {
+                    stringResource(R.string.page_of, page + 1, pageCount)
+                },
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
         IconToggleButton(
             checked = dark,
             onCheckedChange = onDarkChange,
