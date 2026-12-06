@@ -9,6 +9,7 @@ const Window = @import("../Window.zig");
 const Canvas = @import("../Canvas.zig");
 const draw = @import("../draw.zig");
 const ui = @import("../ui.zig");
+const dark = @import("core").dark;
 const cast = ui.cast;
 
 const duration_ms = 300;
@@ -54,7 +55,9 @@ pub fn start(self: *OpenZoom, picture: *c.GtkWidget) void {
     var from: c.graphene_rect_t = undefined;
     if (c.gtk_widget_compute_bounds(picture, self.widget, &from) == 0) return;
 
-    self.texture = cast(*c.GdkTexture, c.g_object_ref(paintable));
+    const light = cast(*c.GdkTexture, paintable);
+    self.texture = if (self.window().dark_mode) darkCopy(light) else null;
+    if (self.texture == null) self.texture = cast(*c.GdkTexture, c.g_object_ref(light));
     self.from = from;
     self.progress = 0.0;
     c.gtk_widget_set_visible(self.widget, 1);
@@ -122,9 +125,28 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, _: c_int
     const y = a.origin.y + (to.origin.y - a.origin.y) * t;
     const width = a.size.width + (to.size.width - a.size.width) * t;
     const height = a.size.height + (to.size.height - a.size.height) * t;
-    draw.paper(snapshot, x, y, width, height, draw.white);
+    draw.paper(snapshot, x, y, width, height, if (w.dark_mode) dark_paper else draw.white);
     const bounds: c.graphene_rect_t = .{ .origin = .{ .x = x, .y = y }, .size = .{ .width = width, .height = height } };
     c.gtk_snapshot_append_texture(snapshot, texture, &bounds);
+}
+
+/// As `dark.pixel` turns white
+const dark_paper: draw.Color = .{ 30.0 / 255.0, 30.0 / 255.0, 34.0 / 255.0, 1.0 };
+
+/// Pictures are drawn light: in dark mode, a copy recoloured as the view does its pages
+fn darkCopy(texture: *c.GdkTexture) ?*c.GdkTexture {
+    const width: usize = @intCast(c.gdk_texture_get_width(texture));
+    const height: usize = @intCast(c.gdk_texture_get_height(texture));
+    const stride = width * 4;
+    const len = stride * height;
+    const buf: [*]u8 = @ptrCast(c.g_malloc(len) orelse return null);
+    const downloader = c.gdk_texture_downloader_new(texture).?;
+    defer c.gdk_texture_downloader_free(downloader);
+    c.gdk_texture_downloader_set_format(downloader, c.GDK_MEMORY_R8G8B8A8);
+    c.gdk_texture_downloader_download_into(downloader, buf, stride);
+    var i: usize = 0;
+    while (i < len) : (i += 4) dark.pixel(buf[i..][0..3]);
+    return draw.textureFromRgba(buf, len, @intCast(width), @intCast(height), @intCast(stride), false, &c.g_free);
 }
 
 fn ignoreResize(_: ?*anyopaque, _: c_int, _: c_int) void {}

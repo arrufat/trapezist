@@ -74,6 +74,9 @@ page_entry: *c.GtkEntry,
 page_total_label: *c.GtkLabel,
 /// In the sidebar's header
 main_menu_btn: *c.GtkMenuButton,
+/// The same menu in the header bar on the start page, where the sidebar hides
+start_menu_btn: *c.GtkMenuButton,
+sidebar_btn: *c.GtkWidget,
 zoom_button: *c.GtkButton,
 /// Zoom buttons and annotation toolbar over the page; fade in when the pointer nears
 floating: *c.GtkWidget,
@@ -205,15 +208,12 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_box_append(page_box, cast(*c.GtkWidget, page_total_label));
     const page_slot = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_box_append(cast(*c.GtkBox, page_slot), cast(*c.GtkWidget, page_box));
-    c.gtk_widget_set_visible(page_slot, 0);
     c.adw_header_bar_pack_start(header_bar, page_slot);
 
     // Document menu rightmost, then Annotate for PDFs. The main menu and search are in
     // the sidebar, as in Papers and Nautilus
     const doc_menu_btn = menus.documentMenuButton(BookFont.create());
     c.adw_header_bar_pack_end(header_bar, doc_menu_btn);
-    // Nothing to act on until a document opens
-    c.gtk_widget_set_visible(doc_menu_btn, 0);
 
     const annot_bar = try Annotator.Bar.create(&onAnnotBarEvent, self);
     errdefer annot_bar.destroy();
@@ -233,6 +233,11 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     const main_menu_btn = menus.primaryMenuButton(win, Window, self, executeAction);
     c.adw_header_bar_pack_end(sidebar.header, main_menu_btn);
+    const start_menu_btn: *c.GtkMenuButton = cast(*c.GtkMenuButton, c.gtk_menu_button_new());
+    c.gtk_menu_button_set_menu_model(start_menu_btn, c.gtk_menu_button_get_menu_model(cast(*c.GtkMenuButton, main_menu_btn)));
+    c.gtk_menu_button_set_icon_name(start_menu_btn, "open-menu-symbolic");
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, start_menu_btn), "Main Menu (F10)");
+    c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, start_menu_btn));
 
     // Narrow windows drop controls also in menus or keys, to fit down to 360px
     const narrow = dialogs.setupAdaptiveLayout(win, split_view, &.{
@@ -316,6 +321,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .page_entry = page_entry,
         .page_total_label = page_total_label,
         .main_menu_btn = cast(*c.GtkMenuButton, main_menu_btn),
+        .start_menu_btn = start_menu_btn,
+        .sidebar_btn = sidebar_btn,
         .zoom_button = zoom_button,
         .floating = cast(*c.GtkWidget, floating),
         .annot_bar = annot_bar,
@@ -357,6 +364,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     // Setting the initial state may not notify: tell the sidebar directly
     c.adw_overlay_split_view_set_show_sidebar(split_view, @intFromBool(settings.current.show_sidebar));
     sidebar.setVisible(settings.current.show_sidebar);
+    self.showStartChrome(true);
     connect(overlay_motion, "motion", &onOverlayMotion, self);
     connect(overlay_motion, "leave", &onOverlayLeave, self);
     connect(win, "close-request", &Session.onCloseRequest, &self.session);
@@ -451,8 +459,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.annot_bar.toggle), @intFromBool(pdf));
     menus.enablePdfOnly(self.window, pdf);
     menus.showBookFont(self.doc_menu_btn, new_doc.isReflowable());
-    c.gtk_widget_set_visible(self.doc_menu_btn, 1);
-    c.gtk_widget_set_visible(self.page_slot, 1);
+    self.showStartChrome(false);
     menus.setToggle(self.window, "organize-pages", false, pdf);
     ui.setActionEnabled(cast(*c.GActionMap, self.window), "remove-password", pdf and new_doc.isEncrypted());
     self.showPageTotal(new_doc.pageCount());
@@ -535,12 +542,24 @@ pub fn backToStart(self: *Window) void {
     self.closeDocument(true);
     c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 0);
-    c.gtk_widget_set_visible(self.doc_menu_btn, 0);
-    c.gtk_widget_set_visible(self.page_slot, 0);
+    self.showStartChrome(true);
     c.adw_window_title_set_title(self.window_title, "Trapezist");
     c.gtk_window_set_title(cast(*c.GtkWindow, self.window), "Trapezist");
     self.start_page.refresh();
     c.gtk_stack_set_visible_child_full(self.stack, "empty", c.GTK_STACK_TRANSITION_TYPE_CROSSFADE);
+}
+
+/// The start page has no sidebar, page indicator or document menu; the main menu moves to
+/// the header bar
+fn showStartChrome(self: *Window, start: bool) void {
+    c.gtk_widget_set_visible(self.sidebar_btn, @intFromBool(!start));
+    c.gtk_widget_set_visible(self.page_slot, @intFromBool(!start));
+    c.gtk_widget_set_visible(self.doc_menu_btn, @intFromBool(!start));
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.start_menu_btn), @intFromBool(start));
+    // Hidden here without forgetting the setting; narrow windows overlay it, so it waits
+    const collapsed = c.adw_overlay_split_view_get_collapsed(self.split_view) != 0;
+    const show = !start and settings.current.show_sidebar and !collapsed;
+    c.adw_overlay_split_view_set_show_sidebar(self.split_view, @intFromBool(show));
 }
 
 /// EPUB, XPS and comic books are read only
@@ -1324,6 +1343,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         },
         .toggle_chrome => self.setChromeVisible(!self.chrome_visible),
         .toggle_sidebar => {
+            if (self.doc == null) return;
             // notify::show-sidebar forwards visibility to the sidebar
             const shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;
             c.adw_overlay_split_view_set_show_sidebar(self.split_view, @intFromBool(!shown));
@@ -1397,6 +1417,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
             c.g_object_add_weak_pointer(@ptrCast(dialog), @ptrCast(&self.properties_dialog));
         },
         .open_main_menu => {
+            if (self.doc == null) return c.gtk_menu_button_popup(self.start_menu_btn);
             // The main menu is in the sidebar: show it, then open the menu once on screen
             c.adw_overlay_split_view_set_show_sidebar(self.split_view, 1);
             _ = c.gtk_widget_add_tick_callback(cast(*c.GtkWidget, self.main_menu_btn), &popupMenuWhenShown, null, null);
