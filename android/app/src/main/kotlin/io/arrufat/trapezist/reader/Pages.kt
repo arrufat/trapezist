@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +63,7 @@ internal fun Page(
     modifier: Modifier = Modifier,
     matches: List<SearchMatch>? = null,
     current: SearchMatch? = null,
+    selected: FloatArray? = null,
 ) {
     val points = remember(index) { opened.document.pageSizes[index] }
     val baseWidth = (fitWidth * minOf(zoom, BaseZoom)).roundToInt()
@@ -138,6 +140,10 @@ internal fun Page(
         }
         if (matches != null) {
             Canvas(Modifier.fillMaxSize()) { drawMatches(matches, current, size.width / points.width) }
+        }
+        if (selected != null) {
+            val color = LocalTextSelectionColors.current.backgroundColor
+            Canvas(Modifier.fillMaxSize()) { drawSelection(selected, size.width / points.width, color) }
         }
     }
 }

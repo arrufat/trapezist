@@ -56,4 +56,7 @@
         <item quantity="one">%1$d match</item>
         <item quantity="other">%1$d matches</item>
     </plurals>
+    <string name="copy">Copy</string>
+    <string name="share">Share</string>
+    <string name="select_page">Select page</string>
 </resources>

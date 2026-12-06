@@ -419,3 +419,55 @@ JNIEXPORT jobjectArray JNICALL Java_io_arrufat_trapezist_core_Native_searchPage(
     tpz_free(found);
     return array;
 }
+
+JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_textAt(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                        jfloat x, jfloat y) {
+    return tpz_text_at(DOC(doc), page, x, y);
+}
+
+/* points is [ax, ay, bx, by], widened in place */
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_snapSelection(JNIEnv *env, jclass cls, jlong doc,
+                                                                           jint page, jfloatArray points, jint mode) {
+    jfloat p[4];
+    if ((*env)->GetArrayLength(env, points) != 4) {
+        throw_status(env, TPZ_INVALID_ARGUMENT, NULL, "Four coordinates, please");
+        return;
+    }
+    (*env)->GetFloatArrayRegion(env, points, 0, 4, p);
+    tpz_status st = tpz_snap_selection(DOC(doc), page, &p[0], &p[1], &p[2], &p[3], (tpz_select_mode)mode);
+    if (st != TPZ_OK) {
+        throw_status(env, st, NULL, "Can't select there");
+        return;
+    }
+    (*env)->SetFloatArrayRegion(env, points, 0, 4, p);
+}
+
+JNIEXPORT jfloatArray JNICALL Java_io_arrufat_trapezist_core_Native_selectionRects(JNIEnv *env, jclass cls, jlong doc,
+                                                                                   jint page, jfloat ax, jfloat ay,
+                                                                                   jfloat bx, jfloat by) {
+    tpz_rect *rects;
+    int32_t n;
+    tpz_status st = tpz_selection_rects(DOC(doc), page, ax, ay, bx, by, &rects, &n);
+    if (st != TPZ_OK) {
+        throw_status(env, st, NULL, "Can't select there");
+        return NULL;
+    }
+    jfloatArray array = (*env)->NewFloatArray(env, n * 4);
+    if (array && n > 0) (*env)->SetFloatArrayRegion(env, array, 0, n * 4, (const jfloat *)rects);
+    tpz_free(rects);
+    return array;
+}
+
+JNIEXPORT jstring JNICALL Java_io_arrufat_trapezist_core_Native_selectionText(JNIEnv *env, jclass cls, jlong doc,
+                                                                              jint page, jfloat ax, jfloat ay,
+                                                                              jfloat bx, jfloat by) {
+    char *text;
+    tpz_status st = tpz_selection_text(DOC(doc), page, ax, ay, bx, by, &text);
+    if (st != TPZ_OK) {
+        throw_status(env, st, NULL, "Can't copy the text");
+        return NULL;
+    }
+    jstring str = cstr_to_jstring(env, text);
+    tpz_free(text);
+    return str;
+}

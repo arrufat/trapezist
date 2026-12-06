@@ -35,6 +35,14 @@ class SearchMatch(val page: Int, val rects: FloatArray, val context: String?, va
     val bottom: Float get() = rects[rects.size - 1]
 }
 
+/**
+ * Text selected on [page], in reading order from (ax, ay) to (bx, by) in its points, with a
+ * rectangle per line of it in [rects] as `x0, y0, x1, y1`
+ */
+class Selection(val page: Int, val ax: Float, val ay: Float, val bx: Float, val by: Float, val rects: FloatArray) {
+    val isEmpty: Boolean get() = rects.isEmpty()
+}
+
 /** How a search matches; accents are ignored by default, being a chore to type on a phone */
 data class SearchOptions(val matchCase: Boolean = false, val wholeWords: Boolean = false, val ignoreAccents: Boolean = true) {
     /** As `TPZ_SEARCH_*` */

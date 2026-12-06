@@ -73,6 +73,29 @@ class Document private constructor(
         Native.searchPage(handle, page, query, options.flags).asList()
     }
 
+    /** The word at the point, in [page]'s points; null if it's not on text */
+    suspend fun selectWord(page: Int, x: Float, y: Float): Selection? = onThread {
+        if (!Native.textAt(handle, page, x, y)) return@onThread null
+        val points = floatArrayOf(x, y, x, y)
+        Native.snapSelection(handle, page, points, 1)
+        selectionOf(page, points[0], points[1], points[2], points[3])
+    }
+
+    /** The text on [page] from (ax, ay) to (bx, by), in reading order */
+    suspend fun select(page: Int, ax: Float, ay: Float, bx: Float, by: Float): Selection = onThread {
+        selectionOf(page, ax, ay, bx, by)
+    }
+
+    /** Every word on [page] */
+    suspend fun selectPage(page: Int): Selection = select(page, 0f, 0f, pageSizes[page].width, pageSizes[page].height)
+
+    suspend fun text(selection: Selection): String? = onThread {
+        with(selection) { Native.selectionText(handle, page, ax, ay, bx, by) }
+    }
+
+    private fun selectionOf(page: Int, ax: Float, ay: Float, bx: Float, by: Float) =
+        Selection(page, ax, ay, bx, by, Native.selectionRects(handle, page, ax, ay, bx, by))
+
     /** MuPDF's metadata, such as `info:Title` or `format`; null if absent */
     suspend fun metadata(key: String): String? = onThread { Native.metadata(handle, key) }
 

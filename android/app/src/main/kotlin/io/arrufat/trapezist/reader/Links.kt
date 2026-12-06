@@ -67,18 +67,10 @@ private const val Slop = 24f
  * where the zoom puts it across
  */
 internal suspend fun linkAt(document: Document, list: LazyListState, zoom: ZoomState, at: Offset): Link? {
-    val info = list.layoutInfo
-    val item = info.visibleItemsInfo.firstOrNull {
-        val top = it.offset - info.viewportStartOffset
-        at.y >= top && at.y < top + it.size
-    } ?: return null
-    val size = document.pageSizes[item.index]
-    // Points per pixel
-    val scale = size.width / zoom.pageWidth
-    val x = (at.x - zoom.pageLeft) * scale
-    val y = (at.y - (item.offset - info.viewportStartOffset)) * scale
-    val links = document.links(item.index)
-    return links.firstOrNull { it.contains(x, y) } ?: links.firstOrNull { it.contains(x, y, Slop * scale) }
+    val point = pagePointAt(document, list, zoom, at) ?: return null
+    val links = document.links(point.page)
+    return links.firstOrNull { it.contains(point.x, point.y) }
+        ?: links.firstOrNull { it.contains(point.x, point.y, Slop * point.pointsPerPixel) }
 }
 
 /** Schemes opened without asking: the web and mail */

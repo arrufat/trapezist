@@ -35,6 +35,18 @@ internal object Native {
     /** Where [query] occurs on [page], with [SearchOptions.flags]; a bad regexp throws IllegalArgumentException */
     @JvmStatic external fun searchPage(doc: Long, page: Int, query: String, flags: Int): Array<SearchMatch>
 
+    /** Whether the point, in [page]'s points, is on a line of text */
+    @JvmStatic external fun textAt(doc: Long, page: Int, x: Float, y: Float): Boolean
+
+    /** Widens [points], `[ax, ay, bx, by]`, in place to whole characters, words or lines: 0, 1 or 2 */
+    @JvmStatic external fun snapSelection(doc: Long, page: Int, points: FloatArray, mode: Int)
+
+    /** A rectangle per line of the text between the points, as `x0, y0, x1, y1` */
+    @JvmStatic external fun selectionRects(doc: Long, page: Int, ax: Float, ay: Float, bx: Float, by: Float): FloatArray
+
+    /** The text between the points; null if none */
+    @JvmStatic external fun selectionText(doc: Long, page: Int, ax: Float, ay: Float, bx: Float, by: Float): String?
+
     /** Each page's width and height in points, as displayed: `[w0, h0, w1, h1, ...]` */
     @JvmStatic external fun pageSizes(doc: Long): FloatArray
 

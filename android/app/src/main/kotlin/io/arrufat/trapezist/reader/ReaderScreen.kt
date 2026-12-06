@@ -67,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -75,6 +76,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,14 +88,18 @@ import io.arrufat.trapezist.Opened
 import io.arrufat.trapezist.R
 import io.arrufat.trapezist.core.OutlineItem
 import io.arrufat.trapezist.core.SearchMatch
+import io.arrufat.trapezist.core.Selection
 import io.arrufat.trapezist.data.Position
 import kotlin.math.roundToInt
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 /** The widest a page is drawn, Material's limit for comfortable reading */
@@ -101,6 +107,9 @@ internal val MaxPageWidth = 840.dp
 
 /** Room the floating toolbar takes at the bottom, so the last page can scroll clear of it */
 private val ToolbarRoom = 96.dp
+
+/** The most of a selection a search looks for */
+private const val MaxSearchFromSelection = 100
 
 /** Where a double tap zooms in to */
 private const val DoubleTapZoom = 2.5f
@@ -131,6 +140,27 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
     var confirming by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val search = rememberSaveable(saver = SearchState.Saver) { SearchState() }
+    var selection by remember { mutableStateOf<Selection?>(null) }
+    // Where a handle is dragged to, the latest only
+    val drags = remember { Channel<Pair<Boolean, Offset>>(Channel.CONFLATED) }
+    var dragging by remember { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(document) {
+        drags.receiveAsFlow().collectLatest { (end, to) ->
+            val was = selection ?: return@collectLatest
+            val moved = if (end) {
+                document.select(was.page, was.ax, was.ay, to.x, to.y)
+            } else {
+                document.select(was.page, to.x, to.y, was.bx, was.by)
+            }
+            if (!moved.isEmpty && selection != null) {
+                if (moved.rects.size != was.rects.size || moved.rects.first() != was.rects.first() || moved.rects.last() != was.rects.last()) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                selection = moved
+            }
+        }
+    }
     val focusManager = LocalFocusManager.current
     val outline by produceState<List<OutlineItem>?>(null, document) { value = document.outline() }
     val labels by produceState<List<String?>?>(null, document) { value = document.pageLabels() }
@@ -194,8 +224,9 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
             }
         }
         BackHandler(enabled = history.isNotEmpty()) { back() }
-        // Before going back, a search closes
+        // Before going back, a search closes, and before it a selection
         BackHandler(enabled = search.active) { search.close() }
+        BackHandler(enabled = selection != null) { selection = null }
         Row(Modifier.fillMaxSize()) {
             AnimatedVisibility(
                 visible = wide && panel,
@@ -216,6 +247,10 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
                             // A link first, else the chrome comes and goes
                             onTap = { at ->
                                 focusManager.clearFocus()
+                                if (selection != null) {
+                                    selection = null
+                                    return@detectTapGestures
+                                }
                                 scope.launch {
                                     val link = linkAt(document, list, zoom, at)
                                     val uri = link?.uri
@@ -224,6 +259,17 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
                                         uri == null -> jump(link.page, link.y)
                                         isSafe(uri) -> openUri(context, uri)
                                         else -> confirming = uri
+                                    }
+                                }
+                            },
+                            // A word, to select more or less of from there
+                            onLongPress = { at ->
+                                scope.launch {
+                                    val point = pagePointAt(document, list, zoom, at) ?: return@launch
+                                    val word = document.selectWord(point.page, point.x, point.y)
+                                    if (word != null && !word.isEmpty) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        selection = word
                                     }
                                 }
                             },
@@ -272,6 +318,7 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
                             zoomed,
                             matches = search.byPage[index],
                             current = search.currentMatch?.takeIf { it.page == index },
+                            selected = selection?.takeIf { it.page == index }?.rects,
                         )
                     }
                 }
@@ -286,6 +333,34 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
                         top = bars.calculateTopPadding() + 72.dp,
                         bottom = nav.calculateBottomPadding() + ToolbarRoom,
                         describe = { at -> describe(at, labels, outline) },
+                    )
+                }
+
+                selection?.let { selected ->
+                    val placement = placementOf(document, list, zoom, selected.page) ?: return@let
+                    // What's done with the text ends the selection
+                    val withText: (suspend (String) -> Unit) -> () -> Unit = { use ->
+                        {
+                            scope.launch {
+                                document.text(selected)?.let { use(it) }
+                                selection = null
+                            }
+                        }
+                    }
+                    SelectionOverlay(
+                        selected,
+                        placement,
+                        clearTop = clearTop,
+                        dragging = dragging,
+                        onDrag = { end, to -> drags.trySend(end to to) },
+                        onDragging = { dragging = it },
+                        onCopy = withText { copyText(context, document.name, it) },
+                        onShare = withText { shareText(context, it) },
+                        onSelectPage = { scope.launch { selection = document.selectPage(selected.page).takeUnless { it.isEmpty } ?: selected } },
+                        onSearch = withText {
+                            search.query = it.replace(Regex("\\s+"), " ").trim().take(MaxSearchFromSelection)
+                            search.active = true
+                        },
                     )
                 }
 

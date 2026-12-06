@@ -161,6 +161,28 @@ typedef struct {
 tpz_status tpz_search_page(tpz_document *doc, int32_t page, const char *query, uint32_t flags,
                            tpz_search_match **out, int32_t *count);
 
+/* ---- Selection ---- */
+
+/* Whether (x, y), in page's points as displayed, is on a line of text */
+bool tpz_text_at(tpz_document *doc, int32_t page, float x, float y);
+
+typedef enum {
+    TPZ_SELECT_CHARS = 0,
+    TPZ_SELECT_WORDS = 1,
+    TPZ_SELECT_LINES = 2,
+} tpz_select_mode;
+
+/* Widens the selection from (ax, ay) to (bx, by), in place, to whole words or lines */
+tpz_status tpz_snap_selection(tpz_document *doc, int32_t page, float *ax, float *ay, float *bx, float *by,
+                              tpz_select_mode mode);
+/* The text from (ax, ay) to (bx, by) in reading order, a rectangle per line of it. *out is
+ * one block for tpz_free, NULL when it holds no text. */
+tpz_status tpz_selection_rects(tpz_document *doc, int32_t page, float ax, float ay, float bx, float by,
+                               tpz_rect **out, int32_t *count);
+/* That text, as UTF-8 for tpz_free; NULL when there is none */
+tpz_status tpz_selection_text(tpz_document *doc, int32_t page, float ax, float ay, float bx, float by,
+                              char **out);
+
 /* An incremental save must go to the file that was opened */
 tpz_status tpz_save(tpz_document *doc, const char *path, bool incremental);
 

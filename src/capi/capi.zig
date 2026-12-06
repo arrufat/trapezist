@@ -395,6 +395,65 @@ export fn tpz_search_page(doc: *Document, page: i32, query: ?[*:0]const u8, flag
     return .ok;
 }
 
+/// Whether (x, y), in `page`'s points, is on a line of text
+export fn tpz_text_at(doc: *Document, page: i32, x: f32, y: f32) bool {
+    const i = pageIndex(doc, page) orelse return false;
+    return doc.textAt(i, x, y);
+}
+
+/// Mirrors `tpz_select_mode`
+const SelectMode = enum(c_int) { chars = 0, words = 1, lines = 2 };
+
+/// Widens the selection from (ax, ay) to (bx, by), in place, to whole words or lines
+export fn tpz_snap_selection(doc: *Document, page: i32, ax: *f32, ay: *f32, bx: *f32, by: *f32, mode: c_int) Status {
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const m = std.enums.fromInt(SelectMode, mode) orelse return .invalid_argument;
+    var a: Point = .{ .x = ax.*, .y = ay.* };
+    var b: Point = .{ .x = bx.*, .y = by.* };
+    doc.snapSelection(i, &a, &b, switch (m) {
+        .chars => .chars,
+        .words => .words,
+        .lines => .lines,
+    });
+    ax.* = a.x;
+    ay.* = a.y;
+    bx.* = b.x;
+    by.* = b.y;
+    return .ok;
+}
+
+const Point = @import("core").geometry.PointPt;
+
+/// The text from (ax, ay) to (bx, by) in reading order, a rectangle per line of it. `out`
+/// is one block for `tpz_free`, NULL when it holds no text.
+export fn tpz_selection_rects(doc: *Document, page: i32, ax: f32, ay: f32, bx: f32, by: f32, out: *?[*]Rect, count: *i32) Status {
+    out.* = null;
+    count.* = 0;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const rects = doc.highlightSelection(allocator, i, ax, ay, bx, by, .flow) catch return .out_of_memory;
+    defer allocator.free(rects);
+    if (rects.len == 0) return .ok;
+    const block = Block(Rect).alloc(rects.len, 0) orelse return .out_of_memory;
+    for (rects, block.items) |r, *dst| dst.* = rect(r);
+    out.* = block.items.ptr;
+    count.* = @intCast(rects.len);
+    return .ok;
+}
+
+/// The text from (ax, ay) to (bx, by) in reading order, as UTF-8 for `tpz_free`; NULL when
+/// there is none
+export fn tpz_selection_text(doc: *Document, page: i32, ax: f32, ay: f32, bx: f32, by: f32, out: *?[*:0]u8) Status {
+    out.* = null;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const text = (doc.copySelection(allocator, i, ax, ay, bx, by, .flow) catch return .out_of_memory) orelse return .ok;
+    defer allocator.free(text);
+    const block = Block(u8).alloc(text.len + 1, 0) orelse return .out_of_memory;
+    @memcpy(block.items[0..text.len], text);
+    block.items[text.len] = 0;
+    out.* = block.items[0..text.len :0].ptr;
+    return .ok;
+}
+
 fn rect(r: Document.SelectionRect) Rect {
     return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
 }
@@ -704,4 +763,66 @@ test "C API searches a page, across lines, with flags" {
     try std.testing.expectEqual(Status.ok, tpz_search_page(d, 1, "alpha", 0, &none, &n));
     try std.testing.expectEqual(0, n);
     try std.testing.expectEqual(Status.out_of_range, tpz_search_page(d, 2, "alpha", 0, &none, &n));
+}
+
+test "C API selects a word, then the page, and copies the text" {
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_select.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
+    // Two lines, the first 92 points down to its baseline, the second 20 below
+    const text = "BT /F1 14 Tf 72 700 Td (alpha beta gamma) Tj 0 -20 Td (delta) Tj ET";
+    try tests.writePdf(io(), path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [ 3 0 R ] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ text.len, text }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    });
+
+    var err_buf: [256]u8 = undefined;
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, &err_buf, err_buf.len));
+    defer tpz_close(doc);
+    const d = doc.?;
+
+    // Helvetica's "alpha " is about 40 points wide at 14: x 120 falls in "beta"
+    try std.testing.expect(tpz_text_at(d, 0, 120, 88));
+    try std.testing.expect(!tpz_text_at(d, 0, 120, 400));
+    try std.testing.expect(!tpz_text_at(d, 1, 120, 88));
+
+    var ax: f32 = 120;
+    var ay: f32 = 88;
+    var bx: f32 = 120;
+    var by: f32 = 88;
+    try std.testing.expectEqual(Status.ok, tpz_snap_selection(d, 0, &ax, &ay, &bx, &by, 1));
+    try std.testing.expect(ax < 120 and bx > 120);
+
+    var text_out: ?[*:0]u8 = undefined;
+    try std.testing.expectEqual(Status.ok, tpz_selection_text(d, 0, ax, ay, bx, by, &text_out));
+    try std.testing.expectEqualStrings("beta", std.mem.span(text_out.?));
+    tpz_free(text_out);
+
+    var rects: ?[*]Rect = undefined;
+    var n: i32 = undefined;
+    try std.testing.expectEqual(Status.ok, tpz_selection_rects(d, 0, ax, ay, bx, by, &rects, &n));
+    try std.testing.expectEqual(1, n);
+    try std.testing.expectApproxEqAbs(ax, rects.?[0].x0, 0.5);
+    tpz_free(rects);
+
+    // The whole page: a rect per line, the lines' text
+    try std.testing.expectEqual(Status.ok, tpz_selection_rects(d, 0, 0, 0, 612, 792, &rects, &n));
+    try std.testing.expectEqual(2, n);
+    try std.testing.expect(rects.?[1].y0 > rects.?[0].y1 - 1);
+    tpz_free(rects);
+    try std.testing.expectEqual(Status.ok, tpz_selection_text(d, 0, 0, 0, 612, 792, &text_out));
+    try std.testing.expectEqualStrings("alpha beta gamma\ndelta", std.mem.trimEnd(u8, std.mem.span(text_out.?), "\n"));
+    tpz_free(text_out);
+
+    // Nothing there
+    try std.testing.expectEqual(Status.ok, tpz_selection_rects(d, 0, 0, 300, 612, 400, &rects, &n));
+    try std.testing.expectEqual(null, rects);
+    try std.testing.expectEqual(Status.ok, tpz_selection_text(d, 0, 0, 300, 612, 400, &text_out));
+    try std.testing.expectEqual(null, text_out);
+    try std.testing.expectEqual(Status.invalid_argument, tpz_snap_selection(d, 0, &ax, &ay, &bx, &by, 3));
+    try std.testing.expectEqual(Status.out_of_range, tpz_selection_rects(d, 1, 0, 0, 1, 1, &rects, &n));
 }
