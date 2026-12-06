@@ -130,6 +130,37 @@ pub fn build(b: *std.Build) void {
     const check_step = b.step("check", "Check compilation without installing");
     check_step.dependOn(&exe.step);
 
+    // The document core as a C library, without GTK, for other frontends
+    const lib_mod = b.createModule(.{
+        .root_source_file = b.path("src/capi.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .strip = optimize == .fast or optimize == .small,
+        .imports = &.{
+            .{ .name = "mupdf_c", .module = mupdf_translator.mod },
+            .{ .name = "mupdf", .module = mupdf_mod },
+        },
+    });
+    lib_mod.addIncludePath(b.path("src/c"));
+    lib_mod.addOptions("build_options", build_options);
+    // Only the tpz_ calls of capi.zig are the library's API, not the shim's
+    lib_mod.addCSourceFile(.{
+        .file = b.path("src/c/mupdf_shim.c"),
+        .flags = c_flags ++ .{"-fvisibility=hidden"},
+    });
+    lib_mod.linkSystemLibrary("mupdf", .{});
+
+    const lib = b.addLibrary(.{
+        .name = "trapezist",
+        .linkage = .dynamic,
+        .root_module = lib_mod,
+    });
+    const lib_step = b.step("lib", "Build libtrapezist, the document core as a C library");
+    lib_step.dependOn(&b.addInstallArtifact(lib, .{}).step);
+    lib_step.dependOn(&b.addInstallHeaderFile(b.path("src/c/trapezist.h"), "trapezist.h").step);
+    check_step.dependOn(&lib.step);
+
     // Pure Zig, without GTK or MuPDF
     const test_step = b.step("test", "Run unit tests");
 
@@ -170,6 +201,7 @@ pub fn build(b: *std.Build) void {
         },
     });
     doc_tests_mod.addIncludePath(b.path("src/c"));
+    doc_tests_mod.addOptions("build_options", build_options);
     doc_tests_mod.addCSourceFile(.{
         .file = b.path("src/c/mupdf_shim.c"),
         .flags = c_flags,

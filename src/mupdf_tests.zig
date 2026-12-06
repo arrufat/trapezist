@@ -3,4 +3,5 @@ test {
     _ = @import("Document/tests.zig");
     _ = @import("Search.zig");
     _ = @import("bookmarks.zig");
+    _ = @import("capi.zig");
 }

@@ -279,7 +279,7 @@ pub fn writePdf(io: std.Io, path: []const u8, objs: []const []const u8) !void {
 }
 
 /// A PDF of blank Letter pages
-fn writeBlankPdf(io: std.Io, path: []const u8, comptime pages: usize) !void {
+pub fn writeBlankPdf(io: std.Io, path: []const u8, comptime pages: usize) !void {
     comptime var kids: []const u8 = "";
     inline for (0..pages) |i| kids = kids ++ std.fmt.comptimePrint(" {d} 0 R", .{i + 3});
     var objs: [pages + 2][]const u8 = undefined;
