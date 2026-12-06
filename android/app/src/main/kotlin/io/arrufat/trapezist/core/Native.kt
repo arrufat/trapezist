@@ -11,12 +11,17 @@ internal object Native {
         System.loadLibrary("trapezist")
     }
 
-    /** @throws PasswordException if it needs one */
-    @JvmStatic external fun open(path: String): Long
+    /** @throws PasswordException if [password] is needed, or wrong */
+    @JvmStatic external fun open(path: String, password: String?, em: Float, publisherStyles: Boolean, maxStore: Long): Long
 
     @JvmStatic external fun close(doc: Long)
 
     @JvmStatic external fun pageCount(doc: Long): Int
+
+    @JvmStatic external fun isReflowable(doc: Long): Boolean
+
+    /** MuPDF's metadata for [key], such as `info:Title`; null if absent */
+    @JvmStatic external fun metadata(doc: Long, key: String): String?
 
     /** Each page's width and height in points, as displayed: `[w0, h0, w1, h1, ...]` */
     @JvmStatic external fun pageSizes(doc: Long): FloatArray

@@ -2,6 +2,8 @@ package io.arrufat.trapezist.core
 
 import android.content.Context
 import android.net.Uri
+import android.os.Process
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.SizeF
 import kotlinx.coroutines.Dispatchers
@@ -20,11 +22,15 @@ import java.util.concurrent.Executors
 class Document private constructor(
     internal val handle: Long,
     private val thread: ExecutorCoroutineDispatcher,
-    private val copy: File,
-    /** The name its provider gives it, for display */
-    val name: String,
+    private val copy: Copy,
 ) : AutoCloseable {
+    /** The name its provider gives it, for display */
+    val name: String get() = copy.name
+
     val pageCount: Int = Native.pageCount(handle)
+
+    /** EPUB, FB2 and the like, laid out to a text size rather than with fixed pages */
+    val isReflowable: Boolean = Native.isReflowable(handle)
 
     /** In points, as displayed; pages never change size */
     val pageSizes: List<SizeF> = Native.pageSizes(handle).let { flat -> List(pageCount) { SizeF(flat[2 * it], flat[2 * it + 1]) } }
@@ -37,6 +43,9 @@ class Document private constructor(
     /** Runs [block] on the document's thread, where every call but rendering belongs */
     internal suspend fun <T> onThread(block: () -> T): T = withContext(thread) { block() }
 
+    /** MuPDF's metadata, such as `info:Title` or `format`; null if absent */
+    suspend fun metadata(key: String): String? = onThread { Native.metadata(handle, key) }
+
     /** Its renderers first, then the document on its own thread */
     override fun close() {
         synchronized(renderers) {
@@ -45,41 +54,70 @@ class Document private constructor(
         }
         runBlocking(thread) { Native.close(handle) }
         thread.close()
-        copy.delete()
+        copy.close()
+    }
+
+    /**
+     * How to open. [em] is a reflowable document's text size in points, 0 for MuPDF's;
+     * [maxStore] the bytes MuPDF may cache, 0 for its default.
+     */
+    data class Options(val em: Float = 0f, val publisherStyles: Boolean = true, val maxStore: Long = 0)
+
+    /**
+     * A document copied to the cache: MuPDF opens paths, and reopening a content URI's file
+     * descriptor as /proc/self/fd/N needs read access to the file behind it, which apps lack.
+     * Kept between attempts at a password; deleted when closed.
+     */
+    class Copy internal constructor(internal val file: File, val name: String) : AutoCloseable {
+        override fun close() {
+            file.delete()
+        }
     }
 
     companion object {
         /**
-         * Opens a copy in the cache. MuPDF opens paths, and reopening the URI's file
-         * descriptor as /proc/self/fd/N needs read access to the file behind it, which apps
-         * lack. The copy keeps the name's extension, by which MuPDF tells formats.
+         * Deletes the copies a process that died left behind: those older than this one, so
+         * never a copy that is being made or is open.
+         */
+        suspend fun sweepCopies(context: Context) = withContext(Dispatchers.IO) {
+            val started = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime())
+            File(context.cacheDir, "open").listFiles()?.forEach { if (it.lastModified() < started) it.delete() }
+        }
+
+        /** The copy keeps the name's extension, by which MuPDF tells formats */
+        @Throws(IOException::class)
+        suspend fun copy(context: Context, uri: Uri): Copy = withContext(Dispatchers.IO) {
+            val resolver = context.contentResolver
+            val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty()
+            val extension = name.substringAfterLast('.', "pdf").lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.ifEmpty { "pdf" }
+            val dir = File(context.cacheDir, "open").apply { mkdirs() }
+            val file = File.createTempFile("doc", ".$extension", dir)
+            try {
+                val input = resolver.openInputStream(uri) ?: throw IOException("Can't read $uri")
+                input.use { from -> file.outputStream().use { to -> from.copyTo(to) } }
+            } catch (e: Exception) {
+                file.delete()
+                throw e
+            }
+            Copy(file, name.substringBeforeLast('.').ifBlank { name })
+        }
+
+        /**
+         * Opens [copy], which the document then owns; on failure it stays the caller's.
+         * @throws PasswordException if [password] is needed, or wrong
          */
         @Throws(IOException::class)
-        suspend fun open(context: Context, uri: Uri): Document {
-            val resolver = context.contentResolver
-            val (name, copy) = withContext(Dispatchers.IO) {
-                val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                    if (cursor.moveToFirst()) cursor.getString(0) else null
-                }?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty()
-                val extension = name.substringAfterLast('.', "pdf").lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.ifEmpty { "pdf" }
-                val dir = File(context.cacheDir, "open").apply { mkdirs() }
-                val copy = File.createTempFile("doc", ".$extension", dir)
-                try {
-                    val input = resolver.openInputStream(uri) ?: throw IOException("Can't read $uri")
-                    input.use { from -> copy.outputStream().use { to -> from.copyTo(to) } }
-                } catch (e: Exception) {
-                    copy.delete()
-                    throw e
-                }
-                name to copy
-            }
+        suspend fun open(copy: Copy, password: String? = null, options: Options = Options()): Document {
             val thread = Executors.newSingleThreadExecutor { Thread(it, "tpz-doc") }.asCoroutineDispatcher()
             try {
-                val handle = withContext(thread) { Native.open(copy.path) }
-                return Document(handle, thread, copy, name.substringBeforeLast('.').ifBlank { name })
+                val handle = withContext(thread) {
+                    Native.open(copy.file.path, password, options.em, options.publisherStyles, options.maxStore)
+                }
+                return Document(handle, thread, copy)
             } catch (e: Exception) {
                 thread.close()
-                copy.delete()
                 throw e
             }
         }

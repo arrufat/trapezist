@@ -513,8 +513,11 @@ pub fn open(
     password_z: ?[:0]const u8,
     err_buf: []u8,
 ) OpenError!*Document {
-    return openWithLayout(allocator, io, path_z, password_z, .{}, err_buf);
+    return openWithLayout(allocator, io, path_z, password_z, .{}, default_store, err_buf);
 }
+
+/// How much MuPDF may keep of fonts, images and display lists, unless told otherwise
+pub const default_store = 256 * 1024 * 1024;
 
 /// Layout for reflowable documents (EPUB, MOBI, FB2…)
 pub const BookLayout = struct {
@@ -633,9 +636,11 @@ pub fn openWithLayout(
     path_z: [:0]const u8,
     password_z: ?[:0]const u8,
     book: BookLayout,
+    /// Bytes MuPDF may keep in its store; see `default_store`
+    store: usize,
     err_buf: []u8,
 ) OpenError!*Document {
-    const root_ctx = mupdf.Ctx.init(256 * 1024 * 1024) orelse return error.ContextInitFailed;
+    const root_ctx = mupdf.Ctx.init(store) orelse return error.ContextInitFailed;
     errdefer root_ctx.deinit();
 
     var needs_password = false;

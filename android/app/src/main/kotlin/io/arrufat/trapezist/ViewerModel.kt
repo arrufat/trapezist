@@ -1,5 +1,6 @@
 package io.arrufat.trapezist
 
+import android.app.ActivityManager
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.getValue
@@ -9,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import io.arrufat.trapezist.core.Document
+import io.arrufat.trapezist.core.PasswordException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,6 +35,14 @@ sealed interface Viewing {
 
     class Open(val opened: Opened) : Viewing
 
+    /**
+     * The copy waits for a password: [wrong] after a failed attempt, [checking] while one is
+     * tried
+     */
+    class NeedsPassword(internal val copy: Document.Copy, val wrong: Boolean = false, val checking: Boolean = false) : Viewing {
+        val name: String get() = copy.name
+    }
+
     /** A string resource saying why */
     class Failed(val message: Int, val detail: String? = null) : Viewing
 }
@@ -48,6 +58,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
     private var job: Job? = null
 
     init {
+        closing.launch { Document.sweepCopies(application) }
         saved.get<Uri>(URI)?.let { open(it, quiet = true) }
     }
 
@@ -57,23 +68,43 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
      * nothing rather than an error.
      */
     fun open(uri: Uri, quiet: Boolean = false) {
+        saved[URI] = uri
+        start(Viewing.Opening) { load(uri, quiet) }
+    }
+
+    /** Tries [password] on the document waiting for one; never kept */
+    fun submitPassword(password: String) {
+        val pending = viewing as? Viewing.NeedsPassword ?: return
+        if (pending.checking) return
+        job?.cancel()
+        viewing = Viewing.NeedsPassword(pending.copy, checking = true)
+        start(null) { attempt(pending.copy, password) }
+    }
+
+    /** Gives up on the document waiting for a password */
+    fun cancelPassword() {
+        if (viewing !is Viewing.NeedsPassword) return
         job?.cancel()
         close()
-        saved[URI] = uri
-        viewing = Viewing.Opening
+        saved.remove<Uri>(URI)
+    }
+
+    /** Shows [meanwhile], unless null, and then what [load] gives */
+    private fun start(meanwhile: Viewing?, load: suspend () -> Viewing) {
+        job?.cancel()
+        if (meanwhile != null) {
+            close()
+            viewing = meanwhile
+        }
         job = viewModelScope.launch {
-            // Not cancellable midway, so an Opened is never dropped unclosed
-            val result = withContext(NonCancellable) { load(uri, quiet) }
-            if (isActive) {
-                viewing = result
-            } else {
-                (result as? Viewing.Open)?.opened?.let(::closeLater)
-            }
+            // Not cancellable midway, so a document or its copy is never dropped unclosed
+            val result = withContext(NonCancellable) { load() }
+            if (isActive) viewing = result else discard(result)
         }
     }
 
     private suspend fun load(uri: Uri, quiet: Boolean): Viewing = try {
-        Viewing.Open(Opened(Document.open(getApplication(), uri)))
+        attempt(Document.copy(getApplication(), uri), null)
     } catch (e: IOException) {
         Viewing.Failed(R.string.cant_open, e.message)
     } catch (_: SecurityException) {
@@ -85,10 +116,38 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         }
     }
 
+    /** Opens [copy], which is closed unless it opens or waits for a password */
+    private suspend fun attempt(copy: Document.Copy, password: String?): Viewing = try {
+        Viewing.Open(Opened(Document.open(copy, password, options())))
+    } catch (_: PasswordException) {
+        Viewing.NeedsPassword(copy, wrong = password != null)
+    } catch (e: IOException) {
+        copy.close()
+        Viewing.Failed(R.string.cant_open, e.message)
+    }
+
+    /**
+     * MuPDF's cache sized to the device: half the heap Android gives apps like this one, a
+     * fair measure of its memory, between 32 and 256 MB
+     */
+    private fun options(): Document.Options {
+        val activities = getApplication<Application>().getSystemService(ActivityManager::class.java)
+        val megabytes = (activities.memoryClass / 2).coerceIn(32, 256)
+        return Document.Options(maxStore = megabytes * 1024L * 1024L)
+    }
+
     private fun close() {
-        val open = viewing as? Viewing.Open
+        val was = viewing
         viewing = Viewing.Nothing
-        open?.opened?.let(::closeLater)
+        discard(was)
+    }
+
+    private fun discard(viewing: Viewing) {
+        when (viewing) {
+            is Viewing.Open -> closeLater(viewing.opened)
+            is Viewing.NeedsPassword -> closing.launch { viewing.copy.close() }
+            else -> {}
+        }
     }
 
     /** Off the main thread: closing waits for the renders in progress */

@@ -38,6 +38,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.home.PasswordDialog
 import io.arrufat.trapezist.reader.Reader
 import kotlinx.coroutines.launch
 
@@ -64,6 +65,10 @@ fun Viewer(model: ViewerModel) {
             Viewing.Opening -> Opening()
             is Viewing.Failed -> Prompt(onOpen = pick, failure = viewing)
             is Viewing.Open -> Reader(viewing.opened, onOpen = pick)
+            is Viewing.NeedsPassword -> {
+                Prompt(onOpen = pick)
+                PasswordDialog(viewing, onSubmit = model::submitPassword, onCancel = model::cancelPassword)
+            }
         }
     }
 }

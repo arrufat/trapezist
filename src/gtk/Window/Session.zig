@@ -83,7 +83,7 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
         .document_css = settings.current.ebook_publisher_styles,
         .css = settings.current.ebook_font_family.css(),
     };
-    const doc = Document.openWithLayout(w.allocator, w.io, path_z, password_z, book, &err_buf) catch |err| {
+    const doc = Document.openWithLayout(w.allocator, w.io, path_z, password_z, book, Document.default_store, &err_buf) catch |err| {
         if (err == Document.OpenError.NeedsPassword and !reloading) {
             if (self.pending_pw_path) |old| w.allocator.free(old);
             self.pending_pw_path = w.allocator.dupeSentinel(u8, path_z, 0) catch return;

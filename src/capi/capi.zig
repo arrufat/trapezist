@@ -49,6 +49,15 @@ export fn tpz_version() [*:0]const u8 {
     return version_z;
 }
 
+/// Mirrors `tpz_open_options`
+pub const OpenOptions = extern struct {
+    password: ?[*:0]const u8 = null,
+    em: f32 = 0,
+    publisher_styles: bool = true,
+    css: ?[*:0]const u8 = null,
+    max_store: usize = 0,
+};
+
 export fn tpz_open(
     path: ?[*:0]const u8,
     password: ?[*:0]const u8,
@@ -56,14 +65,28 @@ export fn tpz_open(
     err_buf: ?[*]u8,
     err_len: usize,
 ) Status {
+    const options: OpenOptions = .{ .password = password };
+    return tpz_open_with_options(path, &options, out_doc, err_buf, err_len);
+}
+
+export fn tpz_open_with_options(
+    path: ?[*:0]const u8,
+    options: ?*const OpenOptions,
+    out_doc: ?*?*Document,
+    err_buf: ?[*]u8,
+    err_len: usize,
+) Status {
     const out = out_doc orelse return .invalid_argument;
     out.* = null;
     const p = path orelse return .invalid_argument;
+    const o: OpenOptions = if (options) |opts| opts.* else .{};
     var scratch: [1]u8 = undefined;
     const buf: []u8 = if (err_buf) |b| b[0..err_len] else scratch[0..0];
     if (buf.len > 0) buf[0] = 0;
-    const pw: ?[:0]const u8 = if (password) |s| std.mem.span(s) else null;
-    out.* = Document.open(allocator, io(), std.mem.span(p), pw, buf) catch |err| return switch (err) {
+    const pw: ?[:0]const u8 = if (o.password) |s| std.mem.span(s) else null;
+    const book: Document.BookLayout = .{ .em = o.em, .document_css = o.publisher_styles, .css = o.css };
+    const store = if (o.max_store == 0) Document.default_store else o.max_store;
+    out.* = Document.openWithLayout(allocator, io(), std.mem.span(p), pw, book, store, buf) catch |err| return switch (err) {
         error.NeedsPassword => .needs_password,
         error.OutOfMemory => .out_of_memory,
         error.ContextInitFailed, error.OpenFailed, error.PageSizeFailed => .open_failed,
@@ -92,6 +115,25 @@ export fn tpz_page_count(doc: *const Document) i32 {
 
 export fn tpz_is_pdf(doc: *const Document) bool {
     return doc.isPdf();
+}
+
+/// EPUB, FB2 and the like, laid out by MuPDF rather than with fixed pages
+export fn tpz_is_reflowable(doc: *const Document) bool {
+    return doc.isReflowable();
+}
+
+/// `key` as MuPDF's: "format", "encryption", "info:Title", "info:Author"... Writes the
+/// value to `buf`, NUL-terminated and cut to fit; false, with `buf` empty, if absent.
+export fn tpz_metadata(doc: *Document, key: ?[*:0]const u8, buf: ?[*]u8, len: usize) bool {
+    const out = (buf orelse return false)[0..len];
+    if (out.len == 0) return false;
+    out[0] = 0;
+    const k = key orelse return false;
+    const value = doc.metadata(k, out[0 .. out.len - 1]) orelse return false;
+    // metadata() may return a slice of its own buffer, trimmed, or of `out`
+    std.mem.copyForwards(u8, out[0..value.len], value);
+    out[value.len] = 0;
+    return true;
 }
 
 export fn tpz_has_unsaved_changes(doc: *Document) bool {
@@ -212,7 +254,35 @@ test "C API opens, measures, renders and saves a PDF" {
     defer tpz_close(reopened);
     try std.testing.expectEqual(@as(i32, 2), tpz_page_count(reopened.?));
 
+    var title: [64]u8 = undefined;
+    try std.testing.expect(tpz_metadata(d, "format", &title, title.len));
+    try std.testing.expect(std.mem.startsWith(u8, std.mem.span(@as([*:0]u8, @ptrCast(&title))), "PDF"));
+    try std.testing.expect(!tpz_metadata(d, "info:Title", &title, title.len));
+    try std.testing.expectEqual(@as(u8, 0), title[0]);
+    try std.testing.expect(!tpz_is_reflowable(d));
+
     var missing: ?*Document = null;
     try std.testing.expectEqual(Status.open_failed, tpz_open("/nonexistent/tpz_capi.pdf", null, &missing, &err_buf, err_buf.len));
     try std.testing.expect(missing == null);
+}
+
+test "C API opens a protected PDF only with its password" {
+    const tests = @import("core").testing;
+    const plain = tests.tmpPath("trapezist_capi_plain.pdf");
+    const locked = tests.tmpPath("trapezist_capi_locked.pdf");
+    try tests.writeBlankPdf(io(), plain, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io(), plain) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io(), locked) catch {};
+    const ctx = Document.newContext() orelse return error.NoContext;
+    defer ctx.deinit();
+    try Document.rewriteFile(ctx, plain, locked, null, .{ .encryption = .{ .protect = .{ .user_password = "s\u{e9}same" } } });
+
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.needs_password, tpz_open(locked.ptr, null, &doc, null, 0));
+    try std.testing.expect(doc == null);
+    try std.testing.expectEqual(Status.needs_password, tpz_open(locked.ptr, "wrong", &doc, null, 0));
+    const options: OpenOptions = .{ .password = "s\u{e9}same", .max_store = 16 * 1024 * 1024 };
+    try std.testing.expectEqual(Status.ok, tpz_open_with_options(locked.ptr, &options, &doc, null, 0));
+    defer tpz_close(doc);
+    try std.testing.expectEqual(@as(i32, 1), tpz_page_count(doc.?));
 }

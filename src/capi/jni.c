@@ -158,13 +158,31 @@ static void throw_status(JNIEnv *env, tpz_status st, const char *detail, const c
 
 /* ---- Documents ---- */
 
-JNIEXPORT jlong JNICALL Java_io_arrufat_trapezist_core_Native_open(JNIEnv *env, jclass cls, jstring path) {
+/* password may be null; em 0 keeps MuPDF's text size; max_store 0 its default cache */
+JNIEXPORT jlong JNICALL Java_io_arrufat_trapezist_core_Native_open(JNIEnv *env, jclass cls, jstring path, jstring password,
+                                                                   jfloat em, jboolean publisher_styles, jlong max_store) {
     char *p = jstring_to_utf8(env, path);
     if (!p) return 0;
+    char *pw = jstring_to_utf8(env, password);
+    if (password && !pw) {
+        free(p);
+        return 0;
+    }
+    tpz_open_options options = {
+        .password = pw,
+        .em = em,
+        .publisher_styles = publisher_styles,
+        .max_store = max_store > 0 ? (size_t)max_store : 0,
+    };
     char err[256] = "";
     tpz_document *doc = NULL;
-    tpz_status st = tpz_open(p, NULL, &doc, err, sizeof err);
+    tpz_status st = tpz_open_with_options(p, &options, &doc, err, sizeof err);
     free(p);
+    if (pw) {
+        // Not left lying around in the heap
+        memset(pw, 0, strlen(pw));
+        free(pw);
+    }
     if (st == TPZ_OK) return (jlong)(intptr_t)doc;
     throw_status(env, st, err, "Can't open this document");
     return 0;
@@ -176,6 +194,20 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_close(JNIEnv *env, 
 
 JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_pageCount(JNIEnv *env, jclass cls, jlong doc) {
     return tpz_page_count(DOC(doc));
+}
+
+JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_isReflowable(JNIEnv *env, jclass cls, jlong doc) {
+    return tpz_is_reflowable(DOC(doc));
+}
+
+/* MuPDF's metadata for key, such as "info:Title"; null if absent */
+JNIEXPORT jstring JNICALL Java_io_arrufat_trapezist_core_Native_metadata(JNIEnv *env, jclass cls, jlong doc, jstring key) {
+    char *k = jstring_to_utf8(env, key);
+    if (!k) return NULL;
+    char value[1024];
+    bool found = tpz_metadata(DOC(doc), k, value, sizeof value);
+    free(k);
+    return found ? cstr_to_jstring(env, value) : NULL;
 }
 
 /* Each page's width and height in points, as [w0, h0, w1, h1, ...] */

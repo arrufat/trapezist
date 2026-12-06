@@ -62,6 +62,19 @@ void tpz_free(void *p);
  * access to the file behind it, which apps lack for the media provider's files. */
 tpz_status tpz_open(const char *path, const char *password, tpz_document **out_doc,
                     char *err_buf, size_t err_len);
+
+/* How to open; zero-initialize, then set what's needed */
+typedef struct {
+    const char *password;  /* NULL for none */
+    float em;              /* reflowable documents' text size in points; 0: MuPDF's default */
+    bool publisher_styles; /* reflowable documents' own stylesheets */
+    const char *css;       /* applied over them; NULL for none */
+    size_t max_store;      /* bytes MuPDF may cache; 0: 256 MB */
+} tpz_open_options;
+
+/* TPZ_NEEDS_PASSWORD when the password is missing or wrong */
+tpz_status tpz_open_with_options(const char *path, const tpz_open_options *options,
+                                 tpz_document **out_doc, char *err_buf, size_t err_len);
 void tpz_close(tpz_document *doc);
 
 /* MuPDF's message for the last failed call on doc; empty when there is none */
@@ -70,6 +83,11 @@ const char *tpz_last_error(const tpz_document *doc);
 int32_t tpz_page_count(const tpz_document *doc);
 bool tpz_is_pdf(const tpz_document *doc);
 bool tpz_has_unsaved_changes(tpz_document *doc);
+/* EPUB, FB2 and the like, laid out by MuPDF rather than with fixed pages */
+bool tpz_is_reflowable(const tpz_document *doc);
+/* key as MuPDF's: "format", "encryption", "info:Title", "info:Author"... Writes the value to
+ * buf, NUL-terminated and cut to fit; false, with buf empty, if absent */
+bool tpz_metadata(tpz_document *doc, const char *key, char *buf, size_t len);
 
 /* In points, as displayed (page rotation applied) */
 tpz_status tpz_page_size(const tpz_document *doc, int32_t page, float *width, float *height);

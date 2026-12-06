@@ -1153,7 +1153,7 @@ test "a search matches over lines and soft hyphens, but not pages, which wordsFr
         \\kappa2 lambda2 mu2 nu2 xi2 omicron2 pi2 rho2 sigma2 tau2 upsilon2 phi2 chi2 psi2 omega2
         \\super&#173;cali&#173;fragi&#173;listic expi&#173;ali&#173;docious</p><p>at the end</p>
     );
-    const doc = try Document.openWithLayout(allocator, io, path, null, .{ .em = 30 }, &err_buf);
+    const doc = try Document.openWithLayout(allocator, io, path, null, .{ .em = 30 }, Document.default_store, &err_buf);
     defer doc.deinit();
 
     var found: std.ArrayList(SearchMatch) = .empty;
@@ -1227,7 +1227,7 @@ test "a place in a book is found again once its text is laid out larger, even ov
     defer allocator.free(path);
 
     var err_buf: [256]u8 = undefined;
-    const small = try Document.openWithLayout(allocator, io, path, null, .{ .em = 10 }, &err_buf);
+    const small = try Document.openWithLayout(allocator, io, path, null, .{ .em = 10 }, Document.default_store, &err_buf);
     defer small.deinit();
     try std.testing.expect(small.isReflowable());
     const page = small.pageCount() / 2;
@@ -1238,7 +1238,7 @@ test "a place in a book is found again once its text is laid out larger, even ov
     // At 16pt the words are found whole; at 48pt a page break splits them and the
     // first ones are found at the page end
     for ([_]f32{ 16, 48 }) |em| {
-        const large = try Document.openWithLayout(allocator, io, path, null, .{ .em = em }, &err_buf);
+        const large = try Document.openWithLayout(allocator, io, path, null, .{ .em = em }, Document.default_store, &err_buf);
         defer large.deinit();
         try std.testing.expect(large.pageCount() > small.pageCount());
         const guess = page * large.pageCount() / small.pageCount();
@@ -2133,9 +2133,9 @@ test "a book is laid out without its own stylesheets when asked" {
     defer allocator.free(path);
 
     var err_buf: [256]u8 = undefined;
-    const styled = try Document.openWithLayout(allocator, io, path, null, .{ .em = 11 }, &err_buf);
+    const styled = try Document.openWithLayout(allocator, io, path, null, .{ .em = 11 }, Document.default_store, &err_buf);
     defer styled.deinit();
-    const plain = try Document.openWithLayout(allocator, io, path, null, .{ .em = 11, .document_css = false }, &err_buf);
+    const plain = try Document.openWithLayout(allocator, io, path, null, .{ .em = 11, .document_css = false }, Document.default_store, &err_buf);
     defer plain.deinit();
     try std.testing.expect(plain.pageCount() * 3 < styled.pageCount());
 }

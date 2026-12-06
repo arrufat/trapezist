@@ -10,4 +10,10 @@
     <string name="page_n">Page %1$d</string>
     <string name="cant_open">Can\'t open this document</string>
     <string name="no_access">Trapezist may no longer read this document. Open it again.</string>
+    <string name="password_title">Protected document</string>
+    <string name="password_prompt">Enter the password for “%1$s”.</string>
+    <string name="password">Password</string>
+    <string name="wrong_password">Wrong password</string>
+    <string name="show_password">Show password</string>
+    <string name="hide_password">Hide password</string>
 </resources>
