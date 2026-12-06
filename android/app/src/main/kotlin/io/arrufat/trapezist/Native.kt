@@ -21,6 +21,19 @@ internal object Native {
 
     @JvmStatic external fun freeRenderContext(ctx: Long)
 
-    /** At [scale] pixels per point; `ctx` must be used on one thread only */
-    @JvmStatic external fun renderPage(doc: Long, ctx: Long, page: Int, scale: Float, dark: Boolean): Bitmap
+    /**
+     * At [scale] pixels per point, only the tile `clipX, clipY, clipW, clipH` in those pixels if
+     * `clipW` is positive; `ctx` must be used on one thread only
+     */
+    @JvmStatic external fun renderPage(
+        doc: Long,
+        ctx: Long,
+        page: Int,
+        scale: Float,
+        dark: Boolean,
+        clipX: Int,
+        clipY: Int,
+        clipW: Int,
+        clipH: Int,
+    ): Bitmap
 }

@@ -1,6 +1,25 @@
 package io.arrufat.trapezist
 
 import android.content.Intent
+import android.graphics.Rect
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -35,7 +54,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -105,6 +123,15 @@ private val MaxPageWidth = 840.dp
 
 /** Room the floating toolbar takes at the bottom, so the last page can scroll clear of it */
 private val ToolbarRoom = 96.dp
+
+/** Where a double tap zooms in to */
+private const val DoubleTapZoom = 2.5f
+
+/**
+ * The most a whole page is rendered at, from fitting the width. Past it a page's bitmap would take
+ * hundreds of megabytes, so a sharp tile covers only what's on screen.
+ */
+private const val BaseZoom = 2f
 
 class MainActivity : ComponentActivity() {
     private val model: ViewerModel by viewModels()
@@ -226,6 +253,10 @@ private fun Reader(opened: Opened, onOpen: () -> Unit) {
     val dark = darkChoice ?: isSystemInDarkTheme()
     val list = rememberLazyListState()
     val page by remember { derivedStateOf { centerPage(list) } }
+    val zoom = rememberSaveable(saver = ZoomState.Saver) { ZoomState() }
+    val canPan by remember { derivedStateOf { zoom.canPan } }
+    val scope = rememberCoroutineScope()
+    val zoomSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val hideOnScroll = remember {
         object : NestedScrollConnection {
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
@@ -239,19 +270,36 @@ private fun Reader(opened: Opened, onOpen: () -> Unit) {
         Modifier
             .fillMaxSize()
             .nestedScroll(hideOnScroll)
-            .pointerInput(Unit) { detectTapGestures(onTap = { chrome = !chrome }) },
+            .pinchToZoom(onPinch = { factor, from, to -> zoom.zoomBy(factor, from, to, list) }, onEnd = zoom::settle)
+            .scrollable(rememberScrollableState(zoom::panBy), Orientation.Horizontal, enabled = canPan)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { chrome = !chrome },
+                    onDoubleTap = { at ->
+                        scope.launch {
+                            val target = if (zoom.zoom > 1.01f) 1f else DoubleTapZoom
+                            animate(zoom.zoom, target, animationSpec = zoomSpec) { value, _ ->
+                                zoom.zoomBy(value / zoom.zoom, at, at, list)
+                            }
+                            zoom.settle()
+                        }
+                    },
+                )
+            },
     ) {
         val margin = 12.dp
-        // A comfortable reading width on tablets and in landscape
-        val pageWidth = minOf(maxWidth - margin * 2, MaxPageWidth)
-        val widthPx = with(LocalDensity.current) { pageWidth.roundToPx() }
+        val density = LocalDensity.current
+        // Fitting the width, but a comfortable reading width on tablets and in landscape
+        val fitWidth = with(density) { minOf(maxWidth - margin * 2, MaxPageWidth).roundToPx() }
+        zoom.fitWidth = fitWidth
+        zoom.margin = with(density) { margin.roundToPx() }
+        zoom.viewport = constraints.maxWidth
+        val viewport = IntSize(constraints.maxWidth, constraints.maxHeight)
         val bars = WindowInsets.statusBars.asPaddingValues()
         val nav = WindowInsets.navigationBars.asPaddingValues()
         LazyColumn(
             state = list,
             contentPadding = PaddingValues(
-                start = margin,
-                end = margin,
                 top = bars.calculateTopPadding() + 72.dp,
                 bottom = nav.calculateBottomPadding() + ToolbarRoom,
             ),
@@ -259,7 +307,12 @@ private fun Reader(opened: Opened, onOpen: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             items(document.pageCount) { index ->
-                Page(opened, index, widthPx, dark, Modifier.width(pageWidth))
+                // As wide as the zoom makes it, and panned: read at layout, so a pinch only relays out
+                val zoomed = Modifier.fillMaxWidth().layout { measurable, constraints ->
+                    val placeable = measurable.measure(Constraints.fixedWidth(zoom.pageWidth))
+                    layout(constraints.maxWidth, placeable.height) { placeable.place(zoom.pageLeft, 0) }
+                }
+                Page(opened, index, fitWidth, zoom.settled, dark, viewport, zoomed)
             }
         }
 
@@ -370,27 +423,103 @@ private fun Toolbar(
     }
 }
 
-/** One page at the column's width; a blank sheet until it's drawn */
+/** A sharp part of a page: [rect] in the pixels of the page drawn [pageWidth] wide */
+private class Tile(val bitmap: ImageBitmap, val rect: Rect, val pageWidth: Int)
+
+/**
+ * One page, a blank sheet until it's drawn. Its bitmap stops getting sharper at [BaseZoom]; past it
+ * a [Tile] covers what's on screen, rendered again once scrolling rests somewhere it doesn't.
+ */
 @Composable
-private fun Page(opened: Opened, index: Int, widthPx: Int, dark: Boolean, modifier: Modifier = Modifier) {
-    val size = remember(index) { opened.document.pageSize(index) }
-    val bitmap by produceState<ImageBitmap?>(null, index, widthPx, dark) {
+private fun Page(
+    opened: Opened,
+    index: Int,
+    fitWidth: Int,
+    zoom: Float,
+    dark: Boolean,
+    viewport: IntSize,
+    modifier: Modifier = Modifier,
+) {
+    val points = remember(index) { opened.document.pageSize(index) }
+    val baseWidth = (fitWidth * minOf(zoom, BaseZoom)).roundToInt()
+    val base by produceState<ImageBitmap?>(null, index, baseWidth, dark) {
         value = try {
-            opened.renderer.render(index, widthPx / size.width, dark).asImageBitmap()
+            opened.renderer.render(index, baseWidth / points.width, dark).asImageBitmap()
         } catch (_: IOException) {
             null
+        }
+    }
+    // Where the page is on screen, in pixels; read only below, so scrolling doesn't recompose
+    var placed by remember { mutableStateOf<Rect?>(null) }
+    val tile by produceState<Tile?>(null, index, fitWidth, zoom, dark, viewport) {
+        if (zoom <= BaseZoom) {
+            value = null
+            return@produceState
+        }
+        val width = (fitWidth * zoom).roundToInt()
+        snapshotFlow { placed?.let { onScreen(it, viewport) } }.collectLatest { visible ->
+            val current = value
+            when {
+                visible == null -> value = null
+                // Mid-pinch, the page isn't at the zoom it would render for
+                placed?.width() != width -> {}
+                current != null && current.pageWidth == width && current.rect.contains(visible) -> {}
+                else -> {
+                    delay(100)
+                    // A margin around the screen, so short scrolls stay sharp
+                    val rect = Rect(visible).apply {
+                        inset(-viewport.width / 4, -viewport.height / 4)
+                        intersect(0, 0, width, placed!!.height())
+                    }
+                    value = try {
+                        Tile(opened.renderer.render(index, width / points.width, dark, rect).asImageBitmap(), rect, width)
+                    } catch (_: IOException) {
+                        null
+                    }
+                }
+            }
         }
     }
     val shape = RoundedCornerShape(12.dp)
     Box(
         modifier
-            .aspectRatio(size.width / size.height)
+            .aspectRatio(points.width / points.height)
+            .onGloballyPositioned { coordinates ->
+                val at = coordinates.positionInRoot()
+                val left = at.x.roundToInt()
+                val top = at.y.roundToInt()
+                placed = Rect(left, top, left + coordinates.size.width, top + coordinates.size.height)
+            }
             .shadow(2.dp, shape)
             .clip(shape)
             .background(if (dark) Color(0xFF1E1E1E) else Color.White),
     ) {
-        bitmap?.let {
-            Image(it, contentDescription = stringResource(R.string.page_n, index + 1), modifier = Modifier.fillMaxSize())
+        base?.let {
+            Image(
+                it,
+                contentDescription = stringResource(R.string.page_n, index + 1),
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        tile?.let { tile ->
+            Canvas(Modifier.fillMaxSize()) {
+                // Scaled, while a pinch moves away from the zoom it was rendered for
+                val scale = size.width / tile.pageWidth
+                drawImage(
+                    tile.bitmap,
+                    dstOffset = IntOffset((tile.rect.left * scale).roundToInt(), (tile.rect.top * scale).roundToInt()),
+                    dstSize = IntSize((tile.rect.width() * scale).roundToInt(), (tile.rect.height() * scale).roundToInt()),
+                )
+            }
         }
     }
+}
+
+/** The part of a page [placed] on screen that the screen shows, in the page's pixels */
+private fun onScreen(placed: Rect, viewport: IntSize): Rect? {
+    val visible = Rect(0, 0, viewport.width, viewport.height)
+    if (!visible.intersect(placed)) return null
+    visible.offset(-placed.left, -placed.top)
+    return visible
 }

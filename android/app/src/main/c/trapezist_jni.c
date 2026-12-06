@@ -73,9 +73,12 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_Native_freeRenderContext(JNIEnv
 }
 
 JNIEXPORT jobject JNICALL Java_io_arrufat_trapezist_Native_renderPage(JNIEnv *env, jclass cls, jlong doc, jlong ctx,
-                                                                      jint page, jfloat scale, jboolean dark) {
+                                                                      jint page, jfloat scale, jboolean dark,
+                                                                      jint clip_x, jint clip_y, jint clip_w, jint clip_h) {
+    // A width of 0 draws the whole page
+    tpz_clip clip = {clip_x, clip_y, clip_w, clip_h};
     tpz_pixmap pix;
-    if (tpz_render_page(DOC(doc), CTX(ctx), page, scale, 0, dark, NULL, &pix) != TPZ_OK) {
+    if (tpz_render_page(DOC(doc), CTX(ctx), page, scale, 0, dark, clip_w > 0 ? &clip : NULL, &pix) != TPZ_OK) {
         const char *msg = tpz_last_error(DOC(doc));
         throw_io(env, msg[0] ? msg : "Can't draw this page");
         return NULL;

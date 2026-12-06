@@ -2,6 +2,7 @@ package io.arrufat.trapezist
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.SizeF
@@ -38,8 +39,13 @@ class Document private constructor(
         private val dispatcher = executor.asCoroutineDispatcher()
         private val ctx: Long = executor.submit<Long> { Native.newRenderContext(handle) }.get()
 
-        suspend fun render(page: Int, scale: Float, dark: Boolean): Bitmap = withContext(dispatcher) {
-            Native.renderPage(handle, ctx, page, scale, dark)
+        /** The page at [scale] pixels per point, or only [tile] of it, in those pixels */
+        suspend fun render(page: Int, scale: Float, dark: Boolean, tile: Rect? = null): Bitmap = withContext(dispatcher) {
+            if (tile == null) {
+                Native.renderPage(handle, ctx, page, scale, dark, 0, 0, 0, 0)
+            } else {
+                Native.renderPage(handle, ctx, page, scale, dark, tile.left, tile.top, tile.width(), tile.height())
+            }
         }
 
         override fun close() {
