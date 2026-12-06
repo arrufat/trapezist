@@ -52,6 +52,9 @@ import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateSet
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,7 +119,13 @@ fun OrganizePages(opened: Opened, page: Int, onDone: (Int) -> Unit) {
 
     val ids = remember { Ids() }
     val items = remember { mutableStateListOf<PageItem>().apply { addAll(document.pageSizes.map { PageItem(ids.next(), it) }) } }
-    val selected = remember { mutableStateSetOf<Long>() }
+    // By page number across a configuration change, as the ids are new then
+    val selected = rememberSaveable(
+        saver = Saver<SnapshotStateSet<Long>, IntArray>(
+            save = { set -> items.indices.filter { items[it].id in set }.toIntArray() },
+            restore = { pages -> mutableStateSetOf<Long>().apply { pages.forEach { p -> items.getOrNull(p)?.let { add(it.id) } } } },
+        ),
+    ) { mutableStateSetOf() }
     val thumbs = remember { ThumbCache() }
     val editing = remember { Mutex() }
     var busy by remember { mutableStateOf(false) }
