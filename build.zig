@@ -46,6 +46,13 @@ pub fn build(b: *std.Build) void {
     });
     mupdf_translator.addIncludePath(b.path("src/c"));
     mupdf_translator.defineCMacro("TPZ_TRANSLATE_C", null);
+    if (android) |a| {
+        // Clang defines these from a versioned triple, which translate-c doesn't pass;
+        // NDK r30's headers refuse to build without them
+        const level = b.fmt("{d}", .{a.api_level});
+        mupdf_translator.defineCMacro("__ANDROID_API__", level);
+        mupdf_translator.defineCMacro("__ANDROID_MIN_SDK_VERSION__", level);
+    }
     if (mupdf.prefix) |prefix| mupdf_translator.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "include" }) });
     if (!mupdf.recolor) mupdf_translator.defineCMacro("TPZ_NO_RECOLOR", null);
 
@@ -243,6 +250,7 @@ const AndroidNdk = struct {
     libc_file: std.Build.LazyPath,
     /// The target API level's system libraries
     lib_dir: []const u8,
+    api_level: u32,
 };
 
 /// The NDK's sysroot from -Dandroid-ndk, for the target's API level; null for other targets
@@ -267,7 +275,8 @@ fn androidNdk(b: *std.Build, target: std.Build.ResolvedTarget) ?AndroidNdk {
         else => |arch| std.debug.panic("No Android NDK for {t}", .{arch}),
     };
     const sysroot = b.pathJoin(&.{ ndk, "toolchains", "llvm", "prebuilt", host, "sysroot", "usr" });
-    const lib_dir = b.fmt("{s}/lib/{s}/{d}", .{ sysroot, triple, t.os.version_range.linux.android });
+    const api_level = t.os.version_range.linux.android;
+    const lib_dir = b.fmt("{s}/lib/{s}/{d}", .{ sysroot, triple, api_level });
     const contents = b.fmt(
         \\include_dir={0s}/include
         \\sys_include_dir={0s}/include/{1s}
@@ -278,7 +287,7 @@ fn androidNdk(b: *std.Build, target: std.Build.ResolvedTarget) ?AndroidNdk {
         \\darwin_sdk_dir=
         \\
     , .{ sysroot, triple, lib_dir });
-    return .{ .libc_file = b.addWriteFiles().add("android-libc.txt", contents), .lib_dir = lib_dir };
+    return .{ .libc_file = b.addWriteFiles().add("android-libc.txt", contents), .lib_dir = lib_dir, .api_level = api_level };
 }
 
 /// build.zig.zon's version, plus `-dev.N+HASH` off a tag, where N counts commits since
