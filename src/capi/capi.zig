@@ -179,6 +179,28 @@ export fn tpz_render_page(
     return .ok;
 }
 
+/// The page fitted into `width` by `height` pixels, for thumbnails and covers: unlike
+/// `tpz_render_page`, a page not drawn already isn't kept for drawing again. Free `out` with
+/// `tpz_pixmap_free`.
+export fn tpz_render_thumbnail(
+    doc: *Document,
+    ctx: *RenderContext,
+    page: i32,
+    width: i32,
+    height: i32,
+    dark: bool,
+    out: *Pixmap,
+) Status {
+    out.* = .{ .samples = null, .len = 0, .width = 0, .height = 0, .stride = 0 };
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    if (width <= 0 or height <= 0) return .invalid_argument;
+    const size = doc.page_sizes[i];
+    const scale = @min(@as(f32, @floatFromInt(width)) / size.width, @as(f32, @floatFromInt(height)) / size.height);
+    const pix = doc.renderPageTransient(ctx, i, scale, dark) orelse return .render_failed;
+    out.* = .{ .samples = pix.samples, .len = pix.len, .width = pix.width, .height = pix.height, .stride = pix.stride };
+    return .ok;
+}
+
 /// MuPDF's message for the last failed render on `ctx`'s thread; may be empty
 export fn tpz_render_error(ctx: *RenderContext) [*:0]const u8 {
     return mupdf.caughtMessage(ctx).ptr;
@@ -228,6 +250,18 @@ test "C API opens, measures, renders and saves a PDF" {
 
     const ctx = tpz_render_context_new(d) orelse return error.NoContext;
     defer tpz_render_context_free(ctx);
+
+    // A thumbnail fits the box and leaves the display list cache alone
+    var thumb: Pixmap = undefined;
+    try std.testing.expectEqual(Status.ok, tpz_render_thumbnail(d, ctx, 0, 100, 100, false, &thumb));
+    defer tpz_pixmap_free(&thumb);
+    try std.testing.expectEqual(@as(i32, 100), thumb.height);
+    try std.testing.expect(thumb.width >= 77 and thumb.width <= 78);
+    try std.testing.expectEqual(@as(usize, 0), d.dl_cache.items.len);
+    var none: Pixmap = undefined;
+    try std.testing.expectEqual(Status.out_of_range, tpz_render_thumbnail(d, ctx, 2, 100, 100, false, &none));
+    try std.testing.expectEqual(Status.invalid_argument, tpz_render_thumbnail(d, ctx, 0, 0, 100, false, &none));
+    try std.testing.expectEqual(@as(?[*]u8, null), none.samples);
 
     var pix: Pixmap = undefined;
     try std.testing.expectEqual(Status.ok, tpz_render_page(d, ctx, 0, 0.5, 90, false, null, &pix));

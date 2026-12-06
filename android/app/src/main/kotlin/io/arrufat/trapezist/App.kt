@@ -1,5 +1,6 @@
 package io.arrufat.trapezist
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -31,6 +32,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,9 +42,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.home.Home
 import io.arrufat.trapezist.home.PasswordDialog
 import io.arrufat.trapezist.reader.Reader
-import kotlinx.coroutines.launch
 
 /** What the file picker offers: the formats MuPDF opens */
 private val documentTypes = arrayOf(
@@ -58,16 +62,34 @@ fun Viewer(model: ViewerModel) {
         if (picked != null) model.open(picked)
     }
     val pick = { picker.launch(documentTypes) }
+    // Null until read from storage, so the prompt doesn't flash before them
+    val recents by model.recentItems.collectAsStateWithLifecycle(initialValue = null)
     // A Surface, so text everywhere takes the theme's content color
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) {
         when (val viewing = model.viewing) {
-            Viewing.Nothing -> Prompt(onOpen = pick)
+            Viewing.Nothing, is Viewing.Failed, is Viewing.NeedsPassword -> {
+                val failure = viewing as? Viewing.Failed
+                val list = recents
+                when {
+                    list == null -> {}
+                    list.isEmpty() -> Prompt(onOpen = pick, failure = failure)
+                    else -> Home(
+                        recents = list,
+                        failure = failure,
+                        onOpen = pick,
+                        onPick = { model.open(it.uri.toUri()) },
+                        onForget = model::forget,
+                        onDismissFailure = model::dismissFailure,
+                    )
+                }
+                if (viewing is Viewing.NeedsPassword) {
+                    PasswordDialog(viewing, onSubmit = model::submitPassword, onCancel = model::cancelPassword)
+                }
+            }
             Viewing.Opening -> Opening()
-            is Viewing.Failed -> Prompt(onOpen = pick, failure = viewing)
-            is Viewing.Open -> Reader(viewing.opened, onOpen = pick)
-            is Viewing.NeedsPassword -> {
-                Prompt(onOpen = pick)
-                PasswordDialog(viewing, onSubmit = model::submitPassword, onCancel = model::cancelPassword)
+            is Viewing.Open -> {
+                BackHandler(onBack = model::closeDocument)
+                Reader(viewing.opened, onOpen = pick, onMoved = { model.moved(viewing.opened, it) })
             }
         }
     }

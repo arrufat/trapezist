@@ -2712,6 +2712,23 @@ pub fn renderPageForPrint(self: *Document, page_index: usize, scale: f32, rotati
     return .draw(self.root_ctx, dl, at.ctm, at.bbox, .{ .bgr = true });
 }
 
+/// As `renderPage`, of the whole page, but a page not drawn already stays out of the display
+/// list cache, which holds the pages being read; for thumbnails and covers. Thread-safe.
+pub fn renderPageTransient(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize, scale: f32, recolor_dark: bool) ?RenderedPixmap {
+    if (page_index >= self.page_sizes.len) return null;
+    const cached = blk: {
+        self.dl_mutex.lockUncancelable(self.io);
+        defer self.dl_mutex.unlock(self.io);
+        const entry = self.findCachedDisplayList(page_index) orelse break :blk null;
+        break :blk mupdf.keepDisplayList(worker_ctx, entry.dl);
+    };
+    const dl = cached orelse self.read(worker_ctx, Read.displayList, .{page_index}) catch return null;
+    defer mupdf.dropDisplayList(worker_ctx, dl);
+
+    const at = placePage(worker_ctx, dl, scale, 0, null) orelse return null;
+    return .draw(worker_ctx, dl, at.ctm, at.bbox, .{ .dark = recolor_dark });
+}
+
 /// RGBA8888, of the whole page or one physical-pixel `clip` tile. Thread-safe.
 pub fn renderPage(
     self: *Document,

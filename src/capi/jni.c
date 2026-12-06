@@ -268,3 +268,17 @@ JNIEXPORT jobject JNICALL Java_io_arrufat_trapezist_core_Native_renderPage(JNIEn
     tpz_pixmap_free(&pix);
     return bitmap;
 }
+
+JNIEXPORT jobject JNICALL Java_io_arrufat_trapezist_core_Native_renderThumbnail(JNIEnv *env, jclass cls, jlong doc, jlong ctx,
+                                                                                jint page, jint width, jint height,
+                                                                                jboolean dark) {
+    tpz_pixmap pix;
+    tpz_status st = tpz_render_thumbnail(DOC(doc), CTX(ctx), page, width, height, dark, &pix);
+    if (st != TPZ_OK) {
+        throw_status(env, st, st == TPZ_RENDER_FAILED ? tpz_render_error(CTX(ctx)) : NULL, "Can't draw this page");
+        return NULL;
+    }
+    jobject bitmap = pixmap_to_bitmap(env, &pix);
+    tpz_pixmap_free(&pix);
+    return bitmap;
+}

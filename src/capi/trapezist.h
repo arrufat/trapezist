@@ -4,7 +4,7 @@
  * time, except:
  *   - tpz_version, tpz_page_count, tpz_page_size and tpz_is_pdf, safe from any thread, as
  *     a document's pages never change in count or size;
- *   - rendering (tpz_render_page, tpz_render_error), from any thread with a render context
+ *   - rendering (tpz_render_page, tpz_render_thumbnail, tpz_render_error), from any thread with a render context
  *     of its own, made with tpz_render_context_new, alongside the document thread. A render
  *     that started before an edit may draw the page as it was: render it again.
  * tpz_close runs on the document thread once every render has returned and every render
@@ -100,6 +100,10 @@ void tpz_render_context_free(tpz_render_context *ctx);
 tpz_status tpz_render_page(tpz_document *doc, tpz_render_context *ctx, int32_t page,
                            float scale, int32_t rotation, bool dark, const tpz_clip *clip,
                            tpz_pixmap *out);
+/* The page fitted into width by height pixels, for thumbnails and covers; unlike
+ * tpz_render_page, a page not drawn already isn't kept for drawing again */
+tpz_status tpz_render_thumbnail(tpz_document *doc, tpz_render_context *ctx, int32_t page,
+                                int32_t width, int32_t height, bool dark, tpz_pixmap *out);
 void tpz_pixmap_free(tpz_pixmap *pix);
 /* MuPDF's message for the last failed render on ctx's thread; may be empty */
 const char *tpz_render_error(tpz_render_context *ctx);

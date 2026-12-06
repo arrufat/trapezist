@@ -45,4 +45,7 @@ internal object Native {
         clipW: Int,
         clipH: Int,
     ): Bitmap
+
+    /** The page fitted into [width] by [height] pixels, not kept for drawing again */
+    @JvmStatic external fun renderThumbnail(doc: Long, ctx: Long, page: Int, width: Int, height: Int, dark: Boolean): Bitmap
 }

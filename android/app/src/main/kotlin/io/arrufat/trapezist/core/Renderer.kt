@@ -25,6 +25,11 @@ class Renderer internal constructor(private val document: Document, name: String
         }
     }
 
+    /** The page fitted into [width] by [height] pixels, for thumbnails and covers */
+    suspend fun thumbnail(page: Int, width: Int, height: Int, dark: Boolean = false): Bitmap = withContext(dispatcher) {
+        Native.renderThumbnail(document.handle, ctx, page, width, height, dark)
+    }
+
     /** Waits for the render in progress, if any */
     override fun close() {
         runBlocking(dispatcher) { Native.freeRenderContext(ctx) }

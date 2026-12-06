@@ -2,33 +2,47 @@ package io.arrufat.trapezist
 
 import android.app.ActivityManager
 import android.app.Application
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.PasswordException
+import io.arrufat.trapezist.data.Position
+import io.arrufat.trapezist.data.Recent
+import io.arrufat.trapezist.data.Recents
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-/** An open document and the renderer for its pages; closing the document closes it too */
-class Opened(val document: Document) : AutoCloseable {
+/**
+ * An open document, where it came from and where reading stopped last time, with renderers
+ * for its pages and for thumbnails; closing the document closes them too
+ */
+class Opened(val document: Document, val uri: Uri, val start: Position) : AutoCloseable {
     val renderer = document.renderer("pages")
+
+    /** Apart, so thumbnails never wait behind the page being read */
+    val thumbs = document.renderer("thumbs")
 
     override fun close() = document.close()
 }
 
 sealed interface Viewing {
+    /** The recent documents */
     data object Nothing : Viewing
 
     data object Opening : Viewing
@@ -39,7 +53,12 @@ sealed interface Viewing {
      * The copy waits for a password: [wrong] after a failed attempt, [checking] while one is
      * tried
      */
-    class NeedsPassword(internal val copy: Document.Copy, val wrong: Boolean = false, val checking: Boolean = false) : Viewing {
+    class NeedsPassword(
+        internal val uri: Uri,
+        internal val copy: Document.Copy,
+        val wrong: Boolean = false,
+        val checking: Boolean = false,
+    ) : Viewing {
         val name: String get() = copy.name
     }
 
@@ -48,17 +67,21 @@ sealed interface Viewing {
 }
 
 /**
- * The document on screen, kept open across configuration changes. Its URI is saved, so a new
- * process opens it again, if its read grant survived.
+ * The document on screen, kept open across configuration changes, and the recent ones. Its
+ * URI is saved, so a new process opens it again, if its read grant survived.
  */
 class ViewerModel(application: Application, private val saved: SavedStateHandle) : AndroidViewModel(application) {
     var viewing: Viewing by mutableStateOf(Viewing.Nothing)
         private set
 
+    private val recents = Recents.get(application)
+
+    val recentItems: Flow<List<Recent>> = recents.items
+
     private var job: Job? = null
 
     init {
-        closing.launch { Document.sweepCopies(application) }
+        background.launch { Document.sweepCopies(application) }
         saved.get<Uri>(URI)?.let { open(it, quiet = true) }
     }
 
@@ -72,21 +95,38 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         start(Viewing.Opening) { load(uri, quiet) }
     }
 
+    /** Back to the recent documents */
+    fun closeDocument() {
+        job?.cancel()
+        close()
+        saved.remove<Uri>(URI)
+    }
+
+    fun dismissFailure() {
+        if (viewing is Viewing.Failed) viewing = Viewing.Nothing
+    }
+
+    fun forget(recent: Recent) {
+        background.launch { recents.remove(recent.uri.toUri()) }
+    }
+
+    /** Where reading is, to start there next time */
+    fun moved(opened: Opened, position: Position) {
+        background.launch { recents.moved(opened.uri, position) }
+    }
+
     /** Tries [password] on the document waiting for one; never kept */
     fun submitPassword(password: String) {
         val pending = viewing as? Viewing.NeedsPassword ?: return
         if (pending.checking) return
         job?.cancel()
-        viewing = Viewing.NeedsPassword(pending.copy, checking = true)
-        start(null) { attempt(pending.copy, password) }
+        viewing = Viewing.NeedsPassword(pending.uri, pending.copy, checking = true)
+        start(null) { attempt(pending.uri, pending.copy, password) }
     }
 
     /** Gives up on the document waiting for a password */
     fun cancelPassword() {
-        if (viewing !is Viewing.NeedsPassword) return
-        job?.cancel()
-        close()
-        saved.remove<Uri>(URI)
+        if (viewing is Viewing.NeedsPassword) closeDocument()
     }
 
     /** Shows [meanwhile], unless null, and then what [load] gives */
@@ -99,15 +139,23 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         job = viewModelScope.launch {
             // Not cancellable midway, so a document or its copy is never dropped unclosed
             val result = withContext(NonCancellable) { load() }
-            if (isActive) viewing = result else discard(result)
+            if (!isActive) {
+                discard(result)
+                return@launch
+            }
+            viewing = result
+            if (result is Viewing.Open) remember(result.opened)
         }
     }
 
     private suspend fun load(uri: Uri, quiet: Boolean): Viewing = try {
-        attempt(Document.copy(getApplication(), uri), null)
+        recents.keepGrant(uri)
+        attempt(uri, Document.copy(getApplication(), uri), null)
     } catch (e: IOException) {
         Viewing.Failed(R.string.cant_open, e.message)
     } catch (_: SecurityException) {
+        // A recent document whose grant is gone can't be opened again
+        recents.remove(uri)
         if (quiet) {
             saved.remove<Uri>(URI)
             Viewing.Nothing
@@ -117,13 +165,32 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
     }
 
     /** Opens [copy], which is closed unless it opens or waits for a password */
-    private suspend fun attempt(copy: Document.Copy, password: String?): Viewing = try {
-        Viewing.Open(Opened(Document.open(copy, password, options())))
+    private suspend fun attempt(uri: Uri, copy: Document.Copy, password: String?): Viewing = try {
+        val start = recents.find(uri)?.position ?: Position()
+        Viewing.Open(Opened(Document.open(copy, password, options()), uri, start))
     } catch (_: PasswordException) {
-        Viewing.NeedsPassword(copy, wrong = password != null)
+        Viewing.NeedsPassword(uri, copy, wrong = password != null)
     } catch (e: IOException) {
         copy.close()
         Viewing.Failed(R.string.cant_open, e.message)
+    }
+
+    /** Puts it first among the recent documents, with a cover the first time */
+    private suspend fun remember(opened: Opened) {
+        val document = opened.document
+        recents.opened(opened.uri, document.name, document.pageCount, System.currentTimeMillis())
+        if (recents.cover(opened.uri.toString()).exists() || document.pageCount == 0) return
+        try {
+            val cover = opened.thumbs.thumbnail(0, CoverWidth, CoverHeight)
+            withContext(Dispatchers.IO) {
+                recents.saveCover(opened.uri) { cover.compress(Bitmap.CompressFormat.WEBP_LOSSY, 85, it) }
+            }
+            cover.recycle()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Closed meanwhile, or the page didn't draw: no cover, then
+        }
     }
 
     /**
@@ -144,15 +211,11 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
 
     private fun discard(viewing: Viewing) {
         when (viewing) {
-            is Viewing.Open -> closeLater(viewing.opened)
-            is Viewing.NeedsPassword -> closing.launch { viewing.copy.close() }
+            // Off the main thread: closing waits for the renders in progress
+            is Viewing.Open -> background.launch { viewing.opened.close() }
+            is Viewing.NeedsPassword -> background.launch { viewing.copy.close() }
             else -> {}
         }
-    }
-
-    /** Off the main thread: closing waits for the renders in progress */
-    private fun closeLater(opened: Opened) {
-        closing.launch { opened.close() }
     }
 
     override fun onCleared() {
@@ -163,7 +226,11 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
     private companion object {
         const val URI = "uri"
 
+        /** Covers in pixels: two columns of a phone's grid, at its density */
+        const val CoverWidth = 360
+        const val CoverHeight = 480
+
         /** Outlives the model, which is cleared before its document is closed */
-        val closing = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

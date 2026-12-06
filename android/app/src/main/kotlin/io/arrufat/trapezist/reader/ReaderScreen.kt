@@ -39,6 +39,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +69,13 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Opened
 import io.arrufat.trapezist.R
+import io.arrufat.trapezist.data.Position
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /** The widest a page is drawn, Material's limit for comfortable reading */
@@ -81,13 +92,14 @@ private const val DoubleTapZoom = 2.5f
  * Both slide away while scrolling down and come back scrolling up or on a tap.
  */
 @Composable
-fun Reader(opened: Opened, onOpen: () -> Unit) {
+fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
     val document = opened.document
     var chrome by rememberSaveable { mutableStateOf(true) }
     // Null follows the system's theme
     var darkChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val dark = darkChoice ?: isSystemInDarkTheme()
-    val list = rememberLazyListState()
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = opened.start.page.coerceIn(0, maxOf(document.pageCount - 1, 0)))
+    Remembering(list, opened.start, onMoved)
     val page by remember { derivedStateOf { centerPage(list) } }
     val zoom = rememberSaveable(saver = ZoomState.Saver) { ZoomState() }
     val canPan by remember { derivedStateOf { zoom.canPan } }
@@ -179,6 +191,37 @@ fun Reader(opened: Opened, onOpen: () -> Unit) {
             )
         }
     }
+}
+
+/**
+ * Scrolls [list] down [start]'s page, which it begins at, the first time only; then reports
+ * where reading is as it settles, and when leaving
+ */
+@OptIn(FlowPreview::class)
+@Composable
+private fun Remembering(list: LazyListState, start: Position, onMoved: (Position) -> Unit) {
+    var placed by rememberSaveable { mutableStateOf(false) }
+    val report by rememberUpdatedState(onMoved)
+    LaunchedEffect(list) {
+        if (!placed) {
+            if (start.offset > 0f) {
+                val item = snapshotFlow { list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == start.page } }.filterNotNull().first()
+                list.scrollToItem(start.page, (item.size * start.offset).roundToInt())
+            }
+            placed = true
+        }
+        snapshotFlow { positionOf(list) }.filterNotNull().distinctUntilChanged().debounce(500).collect { report(it) }
+    }
+    DisposableEffect(list) {
+        onDispose { if (placed) positionOf(list)?.let(report) }
+    }
+}
+
+/** The page at the top of [list] and how far down it the top is; null before layout */
+private fun positionOf(list: LazyListState): Position? {
+    val first = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex } ?: return null
+    if (first.size <= 0) return null
+    return Position(first.index, (list.firstVisibleItemScrollOffset.toFloat() / first.size).coerceIn(0f, 1f))
 }
 
 /** Keeps the status bar's icons legible over pages of any color */
