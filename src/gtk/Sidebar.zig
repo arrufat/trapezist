@@ -365,6 +365,9 @@ pub fn clear(self: *Sidebar, update_ui: bool) void {
         c.gtk_list_box_remove_all(self.annot_list);
         c.gtk_stack_set_visible_child_name(self.annot_stack, "empty");
         self.layers.load(null);
+        // Back to the start page, no document replaces them
+        Canvas.setVirtualSize(self.thumb_canvas, 0.0, 0.0);
+        Canvas.queueDraw(self.thumb_canvas);
     }
 }
 
@@ -1264,6 +1267,8 @@ fn onThumbResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
     if (width < 40 or height < 40) return;
     self.thumb_layout.setViewport(@floatFromInt(width), @floatFromInt(height));
     Canvas.setVirtualSize(self.thumb_canvas, self.thumb_layout.total_width, self.thumb_layout.total_height);
+    // A document opened at a later page before the sidebar had a size
+    self.followPage();
     self.scheduleVisibleThumbnails();
 }
 

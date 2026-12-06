@@ -106,6 +106,7 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
         .{ "_Save", "win.save" },
         .{ "Save _As…", "win.save-as" },
         .{ "_Print…", "win.print" },
+        .{ "_Close", "win.close-document" },
     });
     // Export works on any document; the rest need a PDF
     const tools = c.g_menu_new().?;

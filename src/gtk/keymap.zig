@@ -146,6 +146,7 @@ pub const Action = enum {
     rotate_ccw,
     history_back,
     history_forward,
+    close_document,
     quit,
     show_shortcuts,
     show_properties,
@@ -252,6 +253,7 @@ pub const Action = enum {
             .rotate_ccw => .{ .menu = "rotate-ccw", .organize = true },
             .history_back => .{ .menu = "history-back" },
             .history_forward => .{ .menu = "history-forward" },
+            .close_document => .{ .menu = "close-document", .organize = true },
             .quit => .{ .organize = true },
             .show_shortcuts => .{ .menu = "shortcuts", .organize = true },
             .show_properties => .{ .menu = "properties", .organize = true },
@@ -367,7 +369,8 @@ pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
         .{ .title = "Save As", .accel = "<Control><Shift>s", .action = .save_file_as },
         .{ .title = "Print", .accel = "<Control>p", .action = .print_document },
         .{ .title = "Properties", .accel = "<Alt>Return", .action = .show_properties },
-        .{ .title = "Quit", .accel = "<Control>q <Control>w q", .action = .quit },
+        .{ .title = "Close Document", .subtitle = "Back to the recent documents", .accel = "<Control>w", .action = .close_document },
+        .{ .title = "Quit", .accel = "<Control>q q", .action = .quit },
         .{ .title = "Main Menu", .accel = "F10", .action = .open_main_menu },
         .{ .title = "Preferences", .accel = "<Control>comma", .action = .show_preferences },
         .{ .title = "Keyboard Shortcuts", .accel = "<Control>question", .action = .show_shortcuts },
@@ -464,5 +467,5 @@ test "keymap vim and desktop bindings" {
     try std.testing.expectEqual(Action.redo, mapKey(Key.y, Mod.CONTROL));
     try std.testing.expectEqual(Action.toggle_chrome, mapKey(Key.h, Mod.CONTROL));
     try std.testing.expectEqual(Action.quit, mapKey(Key.q, 0));
-    try std.testing.expectEqual(Action.quit, mapKey(Key.w, Mod.CONTROL));
+    try std.testing.expectEqual(Action.close_document, mapKey(Key.w, Mod.CONTROL));
 }

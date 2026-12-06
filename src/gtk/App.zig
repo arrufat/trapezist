@@ -26,6 +26,9 @@ pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
         .io = io,
     };
 
+    // The main loop can end with windows still open
+    defer Window.saveAllPositions();
+
     ui.connect(adw_app, "activate", &onActivate, &app_state);
     ui.connect(adw_app, "open", &onOpen, &app_state);
 
@@ -77,6 +80,12 @@ fn loadStyle() void {
         \\.tpz-field-editor > menubutton > button:hover { opacity: 1; }
         \\.tpz-signature { background-color: white; border-radius: 6px; padding: 4px; }
         \\.tpz-signature-pad { background-color: white; border-radius: 12px; }
+        \\.tpz-cover { border-radius: 6px; box-shadow: 0 1px 3px alpha(black, 0.3); }
+        \\image.tpz-cover { background-color: alpha(currentColor, 0.08); box-shadow: none; }
+        \\.tpz-recent .tpz-recent-remove { opacity: 0; transition: opacity 150ms ease-out; }
+        \\flowboxchild:hover .tpz-recent-remove, .tpz-recent-remove:focus-visible { opacity: 1; }
+        \\flowboxchild { border-radius: 12px; padding: 6px; }
+        \\.tpz-recent progressbar > trough { min-width: 0; }
     );
     c.gtk_style_context_add_provider_for_display(display, ui.cast(*c.GtkStyleProvider, css), c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     c.g_object_unref(css);
