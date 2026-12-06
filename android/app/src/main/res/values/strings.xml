@@ -64,10 +64,16 @@
     <string name="smaller">Smaller</string>
     <string name="larger">Larger</string>
     <string name="more_options">More options</string>
+    <string name="display_options">Display options</string>
+    <string name="page_layout">Page layout</string>
     <string name="pages_auto">Automatic</string>
     <string name="pages_single">One page</string>
     <string name="pages_pairs">Two pages</string>
     <string name="pages_cover">Two pages, cover alone</string>
+    <string name="pages_auto_short">Auto</string>
+    <string name="pages_single_short">Single</string>
+    <string name="pages_pairs_short">Pairs</string>
+    <string name="pages_cover_short">Cover</string>
     <string name="save">Save</string>
     <string name="save_copy">Save a copy</string>
     <string name="saved">Saved</string>

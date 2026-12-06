@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -26,7 +27,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.FloatingToolbarDefaults.VibrantFloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,7 +55,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.R
-import io.arrufat.trapezist.data.Spreads
 
 /**
  * [title] at the top and [toolbar] at the bottom, sliding in and out. A function of its
@@ -92,13 +91,6 @@ internal fun StatusBarScrim(height: Dp) {
             .background(Brush.verticalGradient(0.6f to ground, 1f to ground.copy(alpha = 0f))),
     )
 }
-
-private val SpreadLabels = listOf(
-    Spreads.Auto to R.string.pages_auto,
-    Spreads.Single to R.string.pages_single,
-    Spreads.Pairs to R.string.pages_pairs,
-    Spreads.Cover to R.string.pages_cover,
-)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -152,6 +144,7 @@ internal fun TitlePill(title: String, edits: Edits, onBack: () -> Unit, onSave: 
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun Toolbar(
     page: Int,
@@ -161,17 +154,14 @@ internal fun Toolbar(
     onPanelChange: (Boolean) -> Unit,
     onCounter: () -> Unit,
     onSearch: () -> Unit,
-    onTextSize: (() -> Unit)?,
+    onDisplay: () -> Unit,
     onSaveCopy: (() -> Unit)?,
-    spreads: Spreads,
-    onSpreads: (Spreads) -> Unit,
-    dark: Boolean,
-    onDarkChange: (Boolean) -> Unit,
     onOpen: () -> Unit,
     onAnnotate: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val hasMenu = onAnnotate != null || onSaveCopy != null
     HorizontalFloatingToolbar(
         expanded = true,
         modifier = modifier,
@@ -194,6 +184,8 @@ internal fun Toolbar(
             onClick = onCounter,
             shapes = ButtonDefaults.shapes(),
             colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
+            contentPadding = PaddingValues(horizontal = 10.dp),
+            modifier = Modifier.widthIn(max = 128.dp),
         ) {
             Text(
                 // A label that says more than the number, as "iv", comes first
@@ -203,60 +195,42 @@ internal fun Toolbar(
                     stringResource(R.string.page_of, page + 1, pageCount)
                 },
                 style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        IconButton(onClick = onSearch) {
+        IconButton(onClick = onSearch, shapes = IconButtonDefaults.shapes()) {
             Icon(painterResource(R.drawable.ic_search), contentDescription = stringResource(R.string.search))
         }
-        VibrantToggleButton(dark, onDarkChange, R.drawable.ic_contrast, R.string.dark_pages)
-        Box {
-            IconButton(onClick = { menu = true }) {
-                Icon(painterResource(R.drawable.ic_more_vert), contentDescription = stringResource(R.string.more_options))
-            }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                if (onAnnotate != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.open)) },
-                        leadingIcon = { Icon(painterResource(R.drawable.ic_folder_open), contentDescription = null) },
-                        onClick = {
-                            menu = false
-                            onOpen()
-                        },
-                    )
+        IconButton(onClick = onDisplay, shapes = IconButtonDefaults.shapes()) {
+            Icon(painterResource(R.drawable.ic_tune), contentDescription = stringResource(R.string.display_options))
+        }
+        if (hasMenu) {
+            Box {
+                IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(R.drawable.ic_more_vert), contentDescription = stringResource(R.string.more_options))
                 }
-                if (onTextSize != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.text_size)) },
-                        leadingIcon = { Icon(painterResource(R.drawable.ic_format_size), contentDescription = null) },
-                        onClick = {
-                            menu = false
-                            onTextSize()
-                        },
-                    )
-                    HorizontalDivider()
-                }
-                if (onSaveCopy != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.save_copy)) },
-                        leadingIcon = { Icon(painterResource(R.drawable.ic_save_as), contentDescription = null) },
-                        onClick = {
-                            menu = false
-                            onSaveCopy()
-                        },
-                    )
-                    HorizontalDivider()
-                }
-                for ((choice, label) in SpreadLabels) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(label)) },
-                        leadingIcon = {
-                            if (choice == spreads) Icon(painterResource(R.drawable.ic_check), contentDescription = null)
-                        },
-                        onClick = {
-                            menu = false
-                            onSpreads(choice)
-                        },
-                    )
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (onAnnotate != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.open)) },
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_folder_open), contentDescription = null) },
+                            onClick = {
+                                menu = false
+                                onOpen()
+                            },
+                        )
+                    }
+                    if (onSaveCopy != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.save_copy)) },
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_save_as), contentDescription = null) },
+                            onClick = {
+                                menu = false
+                                onSaveCopy()
+                            },
+                        )
+                    }
                 }
             }
         }

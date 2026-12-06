@@ -158,7 +158,7 @@ fun Reader(
     var panel by rememberSaveable { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf(PanelTab.Contents) }
     var goTo by rememberSaveable { mutableStateOf(false) }
-    var sizing by rememberSaveable { mutableStateOf(false) }
+    var display by rememberSaveable { mutableStateOf(false) }
     val history = rememberSaveable(saver = HistorySaver) { mutableStateListOf() }
     // A link to something other than the web or mail, waiting to be confirmed
     var confirming by rememberSaveable { mutableStateOf<String?>(null) }
@@ -832,12 +832,8 @@ fun Reader(
                                 onPanelChange = { panel = it },
                                 onCounter = { goTo = true },
                                 onSearch = { search.active = true },
-                                onTextSize = if (document.isReflowable) ({ sizing = true }) else null,
+                                onDisplay = { display = true },
                                 onSaveCopy = if (document.isPdf) onSaveCopy else null,
-                                spreads = spreads,
-                                onSpreads = onSpreads,
-                                dark = dark,
-                                onDarkChange = { darkChoice = it },
                                 onOpen = onOpen,
                                 onAnnotate = if (document.isPdf) ({ annotating = true }) else null,
                                 modifier = toolbarModifier,
@@ -900,14 +896,19 @@ fun Reader(
             onDismiss = { confirming = null },
         )
     }
-    if (sizing) {
-        TextSizeSheet(
-            settings.textSize,
-            onSize = { size ->
-                sizing = false
-                onTextSize(size, positionOf(list, rows) ?: Position())
+    if (display) {
+        DisplaySheet(
+            dark = dark,
+            onDarkChange = { darkChoice = it },
+            spreads = spreads,
+            onSpreads = onSpreads,
+            textSize = if (document.isReflowable) settings.textSize else null,
+            onTextSize = if (document.isReflowable) {
+                { size -> onTextSize(size, positionOf(list, rows) ?: Position()) }
+            } else {
+                null
             },
-            onDismiss = { sizing = false },
+            onDismiss = { display = false },
         )
     }
     if (goTo) {
