@@ -192,7 +192,103 @@ tpz_status tpz_words_from(tpz_document *doc, int32_t page, float y, char **out);
  * and *y the points down it */
 tpz_status tpz_find_near(tpz_document *doc, const char *words, int32_t near, int32_t *page, float *y);
 
-/* An incremental save must go to the file that was opened */
+/* ---- Annotations ---- */
+
+/* MuPDF's annotation subtypes, as tpz_annot.type gives them; those the apps know */
+enum {
+    TPZ_ANNOT_TEXT = 0, /* a note */
+    TPZ_ANNOT_FREE_TEXT = 2,
+    TPZ_ANNOT_LINE = 3,
+    TPZ_ANNOT_SQUARE = 4,
+    TPZ_ANNOT_CIRCLE = 5,
+    TPZ_ANNOT_POLYGON = 6,
+    TPZ_ANNOT_POLYLINE = 7,
+    TPZ_ANNOT_HIGHLIGHT = 8,
+    TPZ_ANNOT_UNDERLINE = 9,
+    TPZ_ANNOT_SQUIGGLY = 10,
+    TPZ_ANNOT_STRIKE_OUT = 11,
+    TPZ_ANNOT_REDACT = 12,
+    TPZ_ANNOT_STAMP = 13,
+    TPZ_ANNOT_CARET = 14,
+    TPZ_ANNOT_INK = 15,
+    TPZ_ANNOT_FILE_ATTACHMENT = 17,
+    TPZ_ANNOT_WIDGET = 20,
+};
+
+/* A widget's kind of form field */
+enum {
+    TPZ_WIDGET_NONE = 0,
+    TPZ_WIDGET_TEXT = 1,
+    TPZ_WIDGET_CHECKBOX = 2,
+    TPZ_WIDGET_RADIO = 3,
+    TPZ_WIDGET_OTHER = 4,
+};
+
+/* Text markup, as tpz_add_text_markup and tpz_remark take it */
+enum {
+    TPZ_MARKUP_HIGHLIGHT = 0,
+    TPZ_MARKUP_STRIKE_OUT = 1,
+    TPZ_MARKUP_UNDERLINE = 2,
+    TPZ_MARKUP_SQUIGGLY = 3,
+};
+
+typedef struct {
+    int32_t id;   /* its object number: which annotation the calls below take */
+    int32_t type; /* TPZ_ANNOT_* */
+    int32_t widget; /* TPZ_WIDGET_* */
+    bool readonly;
+    bool has_color; /* else color is a default */
+    tpz_rect rect;  /* in points as displayed */
+    float color[3]; /* RGB, 0 to 1 */
+    float border_width; /* ink's and shapes' stroke, in points */
+    float font_size;
+    const char *contents; /* NULL for none */
+    const char *author;   /* NULL for none */
+    int64_t modified;     /* Unix seconds; 0 if unknown */
+    int32_t in_reply_to;  /* the id a reply answers; 0 if it's not one */
+} tpz_annot;
+
+/* The annotations on page, in the order they're drawn; one block, NULL when there are none */
+tpz_status tpz_page_annots(tpz_document *doc, int32_t page, tpz_annot **out, int32_t *count);
+
+/* The author new annotations get, for every document; NULL or empty for none */
+void tpz_set_annot_author(const char *name);
+
+/* Every edit below changes only the page it's given. A non-PDF gives TPZ_NOT_PDF. */
+
+/* One annotation over the rects, one per line, as tpz_selection_rects gives them; *id is
+ * the new annotation */
+tpz_status tpz_add_text_markup(tpz_document *doc, int32_t page, int32_t kind, const tpz_rect *rects,
+                               int32_t count, const float rgb[3], int32_t *id);
+/* Makes markup another kind or color; *id may change */
+tpz_status tpz_remark(tpz_document *doc, int32_t page, int32_t *id, int32_t kind, const float rgb[3]);
+tpz_status tpz_delete_annot(tpz_document *doc, int32_t page, int32_t id);
+
+/* What an undo or a redo changed */
+typedef enum {
+    TPZ_CHANGED_PAGE = 0, /* the page in tpz_changed.page */
+    TPZ_CHANGED_ANY = 1,  /* any page */
+    TPZ_CHANGED_PAGES = 2, /* the pages themselves: their count, order or sizes */
+    TPZ_CHANGED_OUTLINE = 3,
+} tpz_changed_kind;
+
+typedef struct {
+    int32_t kind; /* tpz_changed_kind */
+    int32_t page; /* -1 unless kind is TPZ_CHANGED_PAGE */
+} tpz_changed;
+
+bool tpz_can_undo(tpz_document *doc);
+bool tpz_can_redo(tpz_document *doc);
+/* TPZ_INVALID_ARGUMENT when there's nothing to undo or redo */
+tpz_status tpz_undo(tpz_document *doc, tpz_changed *out);
+tpz_status tpz_redo(tpz_document *doc, tpz_changed *out);
+
+/* ---- Saving ---- */
+
+/* Whether tpz_save may append the changes to the file opened, rather than write it anew */
+bool tpz_can_save_incrementally(tpz_document *doc);
+/* An incremental save must go to the file that was opened. A full save to it would write
+ * over what the document reads: save elsewhere, then replace the file and open it again. */
 tpz_status tpz_save(tpz_document *doc, const char *path, bool incremental);
 
 #ifdef __cplusplus

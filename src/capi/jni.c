@@ -32,6 +32,8 @@ static struct {
     jmethodID link_new;
     jclass search_match;
     jmethodID search_match_new;
+    jclass annot;
+    jmethodID annot_new;
     jobject argb_8888;
 } J;
 
@@ -55,7 +57,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
         !(J.string = global_class(env, "java/lang/String")) ||
         !(J.outline_item = global_class(env, "io/arrufat/trapezist/core/OutlineItem")) ||
         !(J.link = global_class(env, "io/arrufat/trapezist/core/Link")) ||
-        !(J.search_match = global_class(env, "io/arrufat/trapezist/core/SearchMatch")))
+        !(J.search_match = global_class(env, "io/arrufat/trapezist/core/SearchMatch")) ||
+        !(J.annot = global_class(env, "io/arrufat/trapezist/core/Annot")))
         return JNI_ERR;
     J.link_new = (*env)->GetMethodID(env, J.link, "<init>", "(FFFFIFLjava/lang/String;)V");
     if (!J.link_new) return JNI_ERR;
@@ -63,6 +66,9 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     if (!J.search_match_new) return JNI_ERR;
     J.outline_item_new = (*env)->GetMethodID(env, J.outline_item, "<init>", "(Ljava/lang/String;IFI)V");
     if (!J.outline_item_new) return JNI_ERR;
+    J.annot_new = (*env)->GetMethodID(env, J.annot, "<init>",
+                                      "(IIIZZFFFFFFFFFLjava/lang/String;Ljava/lang/String;JI)V");
+    if (!J.annot_new) return JNI_ERR;
     J.bitmap_create = (*env)->GetStaticMethodID(env, J.bitmap, "createBitmap",
                                                 "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;");
     jclass config = (*env)->FindClass(env, "android/graphics/Bitmap$Config");
@@ -505,4 +511,149 @@ JNIEXPORT jfloatArray JNICALL Java_io_arrufat_trapezist_core_Native_findNear(JNI
         (*env)->SetFloatArrayRegion(env, found, 0, 2, both);
     }
     return found;
+}
+
+/* ---- Annotations ---- */
+
+JNIEXPORT jobjectArray JNICALL Java_io_arrufat_trapezist_core_Native_pageAnnots(JNIEnv *env, jclass cls, jlong doc,
+                                                                                jint page) {
+    tpz_annot *annots;
+    int32_t n;
+    tpz_status st = tpz_page_annots(DOC(doc), page, &annots, &n);
+    if (st != TPZ_OK) {
+        throw_status(env, st, NULL, "Can't read the page's annotations");
+        return NULL;
+    }
+    jobjectArray array = (*env)->NewObjectArray(env, n, J.annot, NULL);
+    for (int32_t i = 0; array && i < n; i++) {
+        tpz_annot *a = &annots[i];
+        jstring contents = NULL, author = NULL;
+        if ((a->contents && !(contents = cstr_to_jstring(env, a->contents))) ||
+            (a->author && !(author = cstr_to_jstring(env, a->author)))) {
+            array = NULL;
+            break;
+        }
+        jobject annot = (*env)->NewObject(env, J.annot, J.annot_new, a->id, a->type, a->widget, (jboolean)a->readonly,
+                                          (jboolean)a->has_color, a->rect.x0, a->rect.y0, a->rect.x1, a->rect.y1,
+                                          a->color[0], a->color[1], a->color[2], a->border_width, a->font_size,
+                                          contents, author, (jlong)a->modified, a->in_reply_to);
+        if (contents) (*env)->DeleteLocalRef(env, contents);
+        if (author) (*env)->DeleteLocalRef(env, author);
+        if (!annot) { array = NULL; break; }
+        (*env)->SetObjectArrayElement(env, array, i, annot);
+        (*env)->DeleteLocalRef(env, annot);
+    }
+    tpz_free(annots);
+    return array;
+}
+
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_setAnnotAuthor(JNIEnv *env, jclass cls, jstring name) {
+    char *n = jstring_to_utf8(env, name);
+    if (name && !n) return;
+    tpz_set_annot_author(n);
+    free(n);
+}
+
+/* rgb as three floats; false, with an exception thrown, if it isn't */
+static bool read_rgb(JNIEnv *env, jfloatArray rgb, float out[3]) {
+    if (!rgb || (*env)->GetArrayLength(env, rgb) != 3) {
+        throw_message(env, J.argument_exception, "A color is three floats");
+        return false;
+    }
+    (*env)->GetFloatArrayRegion(env, rgb, 0, 3, out);
+    return true;
+}
+
+/* rects as x0, y0, x1, y1 each; returns the new annotation's id */
+JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addTextMarkup(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                           jint kind, jfloatArray rects, jfloatArray rgb) {
+    float color[3];
+    if (!read_rgb(env, rgb, color)) return 0;
+    jsize len = rects ? (*env)->GetArrayLength(env, rects) : 0;
+    jfloat *points = len ? (*env)->GetFloatArrayElements(env, rects, NULL) : NULL;
+    if (len && !points) return 0;
+    int32_t id;
+    tpz_status st = tpz_add_text_markup(DOC(doc), page, kind, (const tpz_rect *)points, len / 4, color, &id);
+    if (points) (*env)->ReleaseFloatArrayElements(env, rects, points, JNI_ABORT);
+    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't mark the text up");
+    return id;
+}
+
+/* Returns the annotation's id, which may change */
+JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_remark(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                    jint id, jint kind, jfloatArray rgb) {
+    float color[3];
+    if (!read_rgb(env, rgb, color)) return 0;
+    int32_t changed = id;
+    tpz_status st = tpz_remark(DOC(doc), page, &changed, kind, color);
+    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't change the markup");
+    return changed;
+}
+
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_deleteAnnot(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                         jint id) {
+    tpz_status st = tpz_delete_annot(DOC(doc), page, id);
+    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't delete the annotation");
+}
+
+JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_canUndo(JNIEnv *env, jclass cls, jlong doc) {
+    return tpz_can_undo(DOC(doc));
+}
+
+JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_canRedo(JNIEnv *env, jclass cls, jlong doc) {
+    return tpz_can_redo(DOC(doc));
+}
+
+/* [kind, page] of what changed */
+static jintArray changed_array(JNIEnv *env, tpz_changed c) {
+    jintArray array = (*env)->NewIntArray(env, 2);
+    if (array) {
+        jint both[2] = {c.kind, c.page};
+        (*env)->SetIntArrayRegion(env, array, 0, 2, both);
+    }
+    return array;
+}
+
+JNIEXPORT jintArray JNICALL Java_io_arrufat_trapezist_core_Native_undo(JNIEnv *env, jclass cls, jlong doc) {
+    tpz_changed c;
+    tpz_status st = tpz_undo(DOC(doc), &c);
+    if (st != TPZ_OK) {
+        throw_status(env, st, tpz_last_error(DOC(doc)), "Can't undo");
+        return NULL;
+    }
+    return changed_array(env, c);
+}
+
+JNIEXPORT jintArray JNICALL Java_io_arrufat_trapezist_core_Native_redo(JNIEnv *env, jclass cls, jlong doc) {
+    tpz_changed c;
+    tpz_status st = tpz_redo(DOC(doc), &c);
+    if (st != TPZ_OK) {
+        throw_status(env, st, tpz_last_error(DOC(doc)), "Can't redo");
+        return NULL;
+    }
+    return changed_array(env, c);
+}
+
+/* ---- Saving ---- */
+
+JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_hasUnsavedChanges(JNIEnv *env, jclass cls, jlong doc) {
+    return tpz_has_unsaved_changes(DOC(doc));
+}
+
+JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_canSaveIncrementally(JNIEnv *env, jclass cls,
+                                                                                      jlong doc) {
+    return tpz_can_save_incrementally(DOC(doc));
+}
+
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_save(JNIEnv *env, jclass cls, jlong doc, jstring path,
+                                                                  jboolean incremental) {
+    char *p = jstring_to_utf8(env, path);
+    if (!p) return;
+    tpz_status st = tpz_save(DOC(doc), p, incremental);
+    free(p);
+    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't save the PDF");
+}
+
+JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_isPdf(JNIEnv *env, jclass cls, jlong doc) {
+    return tpz_is_pdf(DOC(doc));
 }

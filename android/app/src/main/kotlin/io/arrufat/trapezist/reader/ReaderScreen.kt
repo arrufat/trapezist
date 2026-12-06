@@ -2,6 +2,7 @@ package io.arrufat.trapezist.reader
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -38,6 +40,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.FloatingToolbarDefaults.VibrantFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -46,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -68,6 +73,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -83,6 +89,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -127,6 +135,8 @@ private const val DoubleTapZoom = 2.5f
 fun Reader(
     opened: Opened,
     onOpen: () -> Unit,
+    onSave: () -> Unit,
+    onSaveCopy: () -> Unit,
     onMoved: (Position) -> Unit,
     textSize: Float,
     onTextSize: (Float, Position) -> Unit,
@@ -226,7 +236,7 @@ fun Reader(
     // At expanded widths the panel is a pane beside the pages, else a sheet over them
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
-        val panelContent = PanelContent(outline, labels, page, document.pageSizes, opened.thumbnails, dark, search.takeIf { it.active })
+        val panelContent = PanelContent(outline, labels, page, document.pageSizes, opened.thumbnails, opened.edits, dark, search.takeIf { it.active })
         val shownTab = if (tab == PanelTab.Results && !search.active) PanelTab.Contents else tab
         val onResult: (Int) -> Unit = { i -> search.select(i)?.let(showMatch) }
         // Every jump can be gone back from
@@ -415,7 +425,7 @@ fun Reader(
                         if (search.active) {
                             SearchBar(search, document.pageCount, onSubmit = { focusManager.clearFocus() }, titleModifier)
                         } else {
-                            TitlePill(document.name, titleModifier.padding(horizontal = 8.dp))
+                            TitlePill(document.name, opened.edits, onSave, titleModifier.padding(horizontal = 8.dp))
                         }
                     },
                 ) {
@@ -443,6 +453,7 @@ fun Reader(
                             menu = menu,
                             onMenuChange = { menu = it },
                             onTextSize = if (document.isReflowable) ({ sizing = true }) else null,
+                            onSaveCopy = if (document.isPdf) onSaveCopy else null,
                             spreads = spreads,
                             onSpreads = onSpreads,
                             dark = dark,
@@ -587,22 +598,53 @@ private fun centerPage(list: LazyListState, rows: Rows): Int {
     return rows.first(row)
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun TitlePill(title: String, modifier: Modifier = Modifier) {
+private fun TitlePill(title: String, edits: Edits, onSave: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         shadowElevation = 3.dp,
     ) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.MiddleEllipsis,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.animateContentSize()) {
+            if (edits.unsaved) {
+                // A dot for what's not saved yet, and a way to save it
+                val unsaved = stringResource(R.string.unsaved)
+                Box(
+                    Modifier
+                        .padding(start = 18.dp)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                        .semantics { contentDescription = unsaved },
+                )
+            }
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.MiddleEllipsis,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(start = if (edits.unsaved) 10.dp else 20.dp, end = if (edits.unsaved) 8.dp else 20.dp, top = 10.dp, bottom = 10.dp),
+            )
+            if (edits.unsaved) {
+                FilledTonalButton(
+                    onClick = onSave,
+                    enabled = !edits.saving,
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    modifier = Modifier.padding(end = 4.dp).heightIn(min = 40.dp),
+                ) {
+                    if (edits.saving) {
+                        LoadingIndicator(Modifier.size(24.dp))
+                    } else {
+                        Text(stringResource(R.string.save))
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -618,6 +660,7 @@ private fun Toolbar(
     menu: Boolean,
     onMenuChange: (Boolean) -> Unit,
     onTextSize: (() -> Unit)?,
+    onSaveCopy: (() -> Unit)?,
     spreads: Spreads,
     onSpreads: (Spreads) -> Unit,
     dark: Boolean,
@@ -689,6 +732,17 @@ private fun Toolbar(
                         onClick = {
                             onMenuChange(false)
                             onTextSize()
+                        },
+                    )
+                    HorizontalDivider()
+                }
+                if (onSaveCopy != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.save_copy)) },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_save_as), contentDescription = null) },
+                        onClick = {
+                            onMenuChange(false)
+                            onSaveCopy()
                         },
                     )
                     HorizontalDivider()

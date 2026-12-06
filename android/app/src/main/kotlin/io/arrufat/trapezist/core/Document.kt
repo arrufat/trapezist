@@ -24,6 +24,8 @@ class Document private constructor(
     internal val handle: Long,
     private val thread: ExecutorCoroutineDispatcher,
     private val copy: Copy,
+    /** Kept to open the copy again once it's saved anew */
+    private val password: String?,
 ) : AutoCloseable {
     /** The name its provider gives it, for display */
     val name: String get() = copy.name
@@ -32,6 +34,9 @@ class Document private constructor(
 
     /** EPUB, FB2 and the like, laid out to a text size rather than with fixed pages */
     val isReflowable: Boolean = Native.isReflowable(handle)
+
+    /** Only PDFs take annotations and are saved */
+    val isPdf: Boolean = Native.isPdf(handle)
 
     /** In points, as displayed; pages never change size */
     val pageSizes: List<SizeF> = Native.pageSizes(handle).let { flat -> List(pageCount) { SizeF(flat[2 * it], flat[2 * it + 1]) } }
@@ -105,13 +110,7 @@ class Document private constructor(
     suspend fun reopen(options: Options, at: Position): Reopened {
         val words = onThread { Native.wordsFrom(handle, at.page, at.offset * pageSizes[at.page].height) }
         val count = pageCount
-        withContext(Dispatchers.IO) { release() }
-        val document = try {
-            open(copy, null, options)
-        } catch (e: Exception) {
-            copy.close()
-            throw e
-        }
+        val document = reload(options)
         // Pages move in proportion, roughly
         val guess = if (document.pageCount == 0) 0 else minOf(document.pageCount - 1, at.page * document.pageCount / maxOf(count, 1))
         val found = words?.let { document.onThread { Native.findNear(document.handle, it, guess) } }
@@ -125,6 +124,66 @@ class Document private constructor(
     }
 
     class Reopened(val document: Document, val start: Position)
+
+    /** The annotations on [page], in drawing order; read anew each time, as edits change them */
+    suspend fun annots(page: Int): List<Annot> = onThread { Native.pageAnnots(handle, page).asList() }
+
+    /** One annotation over [rects], a selection's; its id */
+    suspend fun addMarkup(page: Int, kind: Markup, rects: FloatArray, color: Int): Int = onThread {
+        Native.addTextMarkup(handle, page, kind.ordinal, rects, rgb(color))
+    }
+
+    /** Makes markup another kind or color; its id, which may change */
+    suspend fun remark(page: Int, id: Int, kind: Markup, color: Int): Int = onThread {
+        Native.remark(handle, page, id, kind.ordinal, rgb(color))
+    }
+
+    suspend fun deleteAnnot(page: Int, id: Int) = onThread { Native.deleteAnnot(handle, page, id) }
+
+    /** Whether there's an edit to undo, and one to redo */
+    suspend fun undoable(): Pair<Boolean, Boolean> = onThread { Native.canUndo(handle) to Native.canRedo(handle) }
+
+    suspend fun undo(): Changed = onThread { changed(Native.undo(handle)) }
+
+    suspend fun redo(): Changed = onThread { changed(Native.redo(handle)) }
+
+    private fun changed(kindAndPage: IntArray) = Changed(kindAndPage[1].takeIf { kindAndPage[0] == 0 })
+
+    /**
+     * Writes the changes to its copy: appended to it when MuPDF can, else the whole file
+     * anew, which the document can't read on from: [reload] it then, as this returns true
+     */
+    @Throws(IOException::class)
+    suspend fun saveToCopy(): Boolean = onThread {
+        if (Native.canSaveIncrementally(handle)) {
+            Native.save(handle, copy.file.path, true)
+            false
+        } else {
+            val whole = File(copy.file.path + ".new")
+            try {
+                Native.save(handle, whole.path, false)
+                if (!whole.renameTo(copy.file)) throw IOException("Can't replace ${copy.file}")
+            } finally {
+                whole.delete()
+            }
+            true
+        }
+    }
+
+    /** The copy, as saved, which it was last written to; read it, not the document, meanwhile */
+    val file: File get() = copy.file
+
+    /** Closes this and opens its copy again, as saved */
+    @Throws(IOException::class)
+    suspend fun reload(options: Options): Document {
+        withContext(Dispatchers.IO) { release() }
+        return try {
+            open(copy, password, options)
+        } catch (e: Exception) {
+            copy.close()
+            throw e
+        }
+    }
 
     /** MuPDF's metadata, such as `info:Title` or `format`; null if absent */
     suspend fun metadata(key: String): String? = onThread { Native.metadata(handle, key) }
@@ -162,6 +221,15 @@ class Document private constructor(
     }
 
     companion object {
+        /** The author new annotations get, in every document; null for none */
+        fun setAnnotAuthor(name: String?) = Native.setAnnotAuthor(name)
+
+        private fun rgb(color: Int) = floatArrayOf(
+            android.graphics.Color.red(color) / 255f,
+            android.graphics.Color.green(color) / 255f,
+            android.graphics.Color.blue(color) / 255f,
+        )
+
         /**
          * Deletes the copies a process that died left behind: those older than this one, so
          * never a copy that is being made or is open.
@@ -202,7 +270,7 @@ class Document private constructor(
                 val handle = withContext(thread) {
                     Native.open(copy.file.path, password, options.em, options.publisherStyles, options.maxStore)
                 }
-                return Document(handle, thread, copy)
+                return Document(handle, thread, copy, password)
             } catch (e: Exception) {
                 thread.close()
                 throw e

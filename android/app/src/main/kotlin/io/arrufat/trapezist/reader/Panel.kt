@@ -86,6 +86,8 @@ internal class PanelContent(
     val page: Int,
     val sizes: List<SizeF>,
     val thumbnails: Thumbnails,
+    /** Which pages changed, to draw them again */
+    val edits: Edits,
     val dark: Boolean,
     /** While searching */
     val search: SearchState?,
@@ -228,13 +230,13 @@ private fun PageGrid(content: PanelContent, onJump: (Int) -> Unit, modifier: Mod
 @Composable
 private fun Thumbnail(content: PanelContent, page: Int, current: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val image by produceState(content.thumbnails.cached(page, content.dark)?.asImageBitmap(), page, content.dark) {
-        if (value == null) {
-            value = try {
-                content.thumbnails.get(page, content.dark).asImageBitmap()
-            } catch (_: IOException) {
-                null
-            }
+    val revision = content.edits.revision(page)
+    // The page as it was stays until it's drawn again
+    val image by produceState(content.thumbnails.cached(page, content.dark)?.asImageBitmap(), page, content.dark, revision) {
+        value = content.thumbnails.cached(page, content.dark)?.asImageBitmap() ?: try {
+            content.thumbnails.get(page, content.dark).asImageBitmap()
+        } catch (_: IOException) {
+            value
         }
     }
     val size = content.sizes[page]

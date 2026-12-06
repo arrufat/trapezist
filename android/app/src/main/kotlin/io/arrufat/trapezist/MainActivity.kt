@@ -31,7 +31,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.data?.let(model::open)
+        intent.data?.let { uri -> model.leave { model.open(uri) } }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

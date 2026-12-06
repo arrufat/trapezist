@@ -44,7 +44,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.home.Home
 import io.arrufat.trapezist.home.PasswordDialog
+import io.arrufat.trapezist.reader.LeaveDialog
 import io.arrufat.trapezist.reader.Reader
+import io.arrufat.trapezist.reader.SaveProblemDialog
 
 /** What the file picker offers: the formats MuPDF opens */
 private val documentTypes = arrayOf(
@@ -62,6 +64,9 @@ fun Viewer(model: ViewerModel) {
         if (picked != null) model.open(picked)
     }
     val pick = { picker.launch(documentTypes) }
+    val copier = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { target ->
+        if (target != null) model.save(to = target) else model.dismissSaveProblem()
+    }
     // Null until read from storage, so the prompt doesn't flash before them
     val recents by model.recentItems.collectAsStateWithLifecycle(initialValue = null)
     // A Surface, so text everywhere takes the theme's content color
@@ -88,16 +93,29 @@ fun Viewer(model: ViewerModel) {
             }
             Viewing.Opening -> Opening()
             is Viewing.Open -> {
-                BackHandler(onBack = model::closeDocument)
+                val opened = viewing.opened
+                val saveCopy = {
+                    model.beginCopy()
+                    copier.launch("${opened.document.name}.pdf")
+                }
+                BackHandler { model.leave(model::closeDocument) }
                 Reader(
-                    viewing.opened,
-                    onOpen = pick,
+                    opened,
+                    onOpen = { model.leave(pick) },
+                    onSave = { model.save() },
+                    onSaveCopy = saveCopy,
                     onMoved = { model.moved(viewing.opened, it) },
                     textSize = model.textSize,
                     onTextSize = model::changeTextSize,
                     spreads = model.spreads,
                     onSpreads = model::changeSpreads,
                 )
+                if (model.leaving != null) {
+                    LeaveDialog(opened.document.name, onSave = model::saveAndLeave, onDiscard = model::discardAndLeave, onStay = model::stay)
+                }
+                model.saveProblem?.let { problem ->
+                    SaveProblemDialog(problem, onOverwrite = { model.save(overwrite = true) }, onSaveCopy = saveCopy, onDismiss = model::dismissSaveProblem)
+                }
             }
         }
     }

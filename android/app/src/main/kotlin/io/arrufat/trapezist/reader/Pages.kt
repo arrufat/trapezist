@@ -46,7 +46,7 @@ import kotlinx.coroutines.flow.collectLatest
 private const val BaseZoom = 2f
 
 /** A sharp part of a page: [rect] in the pixels of the page drawn [pageWidth] wide */
-private class Tile(val bitmap: ImageBitmap, val rect: Rect, val pageWidth: Int)
+private class Tile(val bitmap: ImageBitmap, val rect: Rect, val pageWidth: Int, val revision: Long)
 
 /**
  * One page, a blank sheet until it's drawn. Its bitmap stops getting sharper at [BaseZoom]; past it
@@ -67,16 +67,18 @@ internal fun Page(
 ) {
     val points = remember(index) { opened.document.pageSizes[index] }
     val baseWidth = (fitWidth * minOf(zoom, BaseZoom)).roundToInt()
-    val base by produceState<ImageBitmap?>(null, index, baseWidth, dark) {
+    // Drawn again when an edit changes it, the page as it was showing meanwhile
+    val revision = opened.edits.revision(index)
+    val base by produceState<ImageBitmap?>(null, index, baseWidth, dark, revision) {
         value = try {
             opened.renderer.render(index, baseWidth / points.width, dark).asImageBitmap()
         } catch (_: IOException) {
-            null
+            value
         }
     }
     // Where the page is on screen, in pixels; read only below, so scrolling doesn't recompose
     var placed by remember { mutableStateOf<Rect?>(null) }
-    val tile by produceState<Tile?>(null, index, fitWidth, zoom, dark, viewport) {
+    val tile by produceState<Tile?>(null, index, fitWidth, zoom, dark, viewport, revision) {
         if (zoom <= BaseZoom) {
             value = null
             return@produceState
@@ -88,7 +90,7 @@ internal fun Page(
                 visible == null -> value = null
                 // Mid-pinch, the page isn't at the zoom it would render for
                 placed?.width() != width -> {}
-                current != null && current.pageWidth == width && current.rect.contains(visible) -> {}
+                current != null && current.revision == revision && current.pageWidth == width && current.rect.contains(visible) -> {}
                 else -> {
                     delay(100)
                     // A margin around the screen, so short scrolls stay sharp
@@ -97,7 +99,7 @@ internal fun Page(
                         intersect(0, 0, width, placed!!.height())
                     }
                     value = try {
-                        Tile(opened.renderer.render(index, width / points.width, dark, rect).asImageBitmap(), rect, width)
+                        Tile(opened.renderer.render(index, width / points.width, dark, rect).asImageBitmap(), rect, width, revision)
                     } catch (_: IOException) {
                         null
                     }

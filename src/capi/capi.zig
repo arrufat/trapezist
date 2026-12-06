@@ -212,6 +212,10 @@ export fn tpz_pixmap_free(pix: ?*Pixmap) void {
     p.* = .{ .samples = null, .len = 0, .width = 0, .height = 0, .stride = 0 };
 }
 
+export fn tpz_can_save_incrementally(doc: *Document) bool {
+    return doc.canSaveIncrementally();
+}
+
 /// Incremental saves append to the original file; `path` must then be the opened file
 export fn tpz_save(doc: *Document, path: ?[*:0]const u8, incremental: bool) Status {
     const p = path orelse return .invalid_argument;
@@ -478,6 +482,152 @@ export fn tpz_find_near(doc: *Document, words: ?[*:0]const u8, near: i32, page: 
     const found = doc.findNear(allocator, w, n) orelse return .ok;
     page.* = @intCast(found.page_index);
     y.* = found.rect.y0;
+    return .ok;
+}
+
+/// Mirrors `tpz_annot`
+pub const Annot = extern struct {
+    id: i32,
+    type: i32,
+    widget: i32,
+    readonly: bool,
+    has_color: bool,
+    rect: Rect,
+    color: [3]f32,
+    border_width: f32,
+    font_size: f32,
+    contents: ?[*:0]const u8,
+    author: ?[*:0]const u8,
+    modified: i64,
+    in_reply_to: i32,
+};
+
+/// The annotations on `page`, in drawing order: one block for `tpz_free`, NULL when there
+/// are none
+export fn tpz_page_annots(doc: *Document, page: i32, out: *?[*]Annot, count: *i32) Status {
+    out.* = null;
+    count.* = 0;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const annots = doc.getPageAnnots(i);
+    if (annots.len == 0) return .ok;
+    var bytes: usize = 0;
+    for (annots) |a| {
+        if (a.contents) |s| bytes += s.len + 1;
+        if (a.author) |s| bytes += s.len + 1;
+    }
+    var block = Block(Annot).alloc(annots.len, bytes) orelse return .out_of_memory;
+    for (annots, block.items) |a, *item| {
+        item.* = .{
+            .id = a.obj_num,
+            .type = @intFromEnum(a.annot_type),
+            .widget = switch (a.widget_type) {
+                .none => 0,
+                .text => 1,
+                .checkbox => 2,
+                .radiobutton => 3,
+                .other => 4,
+            },
+            .readonly = a.is_readonly,
+            .has_color = a.has_color,
+            .rect = rect(a.rect),
+            .color = a.color,
+            .border_width = a.border_width,
+            .font_size = a.font_size,
+            .contents = if (a.contents) |s| block.string(s) else null,
+            .author = if (a.author) |s| block.string(s) else null,
+            .modified = a.modified,
+            .in_reply_to = a.in_reply_to,
+        };
+    }
+    out.* = block.items.ptr;
+    count.* = @intCast(annots.len);
+    return .ok;
+}
+
+export fn tpz_set_annot_author(name: ?[*:0]const u8) void {
+    Document.setAnnotAuthor(if (name) |n| std.mem.span(n) else "");
+}
+
+fn markup(kind: i32) ?Document.Markup {
+    return switch (kind) {
+        0 => .highlight,
+        1 => .strike_out,
+        2 => .underline,
+        3 => .squiggly,
+        else => null,
+    };
+}
+
+/// The page an edit may change: a PDF's, in range
+fn editPage(doc: *Document, page: i32) union(enum) { index: usize, status: Status } {
+    if (!doc.isPdf()) return .{ .status = .not_pdf };
+    return if (pageIndex(doc, page)) |i| .{ .index = i } else .{ .status = .out_of_range };
+}
+
+export fn tpz_add_text_markup(doc: *Document, page: i32, kind: i32, rects: ?[*]const Rect, count: i32, rgb: *const [3]f32, id: *i32) Status {
+    id.* = 0;
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    const k = markup(kind) orelse return .invalid_argument;
+    if (count <= 0) return .invalid_argument;
+    const r = rects orelse return .invalid_argument;
+    const many: []const Document.SelectionRect = @ptrCast(r[0..@intCast(count)]);
+    id.* = doc.addTextMarkup(i, k, many, rgb.*) catch return .edit_failed;
+    return .ok;
+}
+
+export fn tpz_remark(doc: *Document, page: i32, id: *i32, kind: i32, rgb: *const [3]f32) Status {
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    const k = markup(kind) orelse return .invalid_argument;
+    id.* = doc.remark(i, id.*, k, rgb.*, false) catch return .edit_failed;
+    return .ok;
+}
+
+export fn tpz_delete_annot(doc: *Document, page: i32, id: i32) Status {
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    doc.deleteAnnot(i, id, false) catch return .edit_failed;
+    return .ok;
+}
+
+/// Mirrors `tpz_changed`
+pub const Changed = extern struct { kind: i32, page: i32 };
+
+fn changed(c: Document.Changed) Changed {
+    return switch (c) {
+        .page => |p| .{ .kind = 0, .page = @intCast(p) },
+        .any => .{ .kind = 1, .page = -1 },
+        .pages => .{ .kind = 2, .page = -1 },
+        .outline => .{ .kind = 3, .page = -1 },
+    };
+}
+
+export fn tpz_can_undo(doc: *Document) bool {
+    return doc.canUndo();
+}
+
+export fn tpz_can_redo(doc: *Document) bool {
+    return doc.canRedo();
+}
+
+export fn tpz_undo(doc: *Document, out: *Changed) Status {
+    out.* = .{ .kind = 1, .page = -1 };
+    if (!doc.canUndo()) return .invalid_argument;
+    out.* = changed(doc.undo() catch return .edit_failed);
+    return .ok;
+}
+
+export fn tpz_redo(doc: *Document, out: *Changed) Status {
+    out.* = .{ .kind = 1, .page = -1 };
+    if (!doc.canRedo()) return .invalid_argument;
+    out.* = changed(doc.redo() catch return .edit_failed);
     return .ok;
 }
 
@@ -898,4 +1048,83 @@ test "C API finds a place again by its words" {
     try std.testing.expectEqual(Status.ok, tpz_words_from(d, 1, 600, &none));
     try std.testing.expectEqual(null, none);
     try std.testing.expectEqual(Status.out_of_range, tpz_find_near(d, "x", 2, &page, &y));
+}
+
+test "C API marks text up, changes it, undoes, redoes, deletes and saves it" {
+    const tests = @import("core").testing;
+    const src_path = tests.tmpPath("trapezist_capi_annots_src.pdf");
+    const dst_path = tests.tmpPath("trapezist_capi_annots_dst.pdf");
+    try tests.writeBlankPdf(io(), src_path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(io(), src_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io(), dst_path) catch {};
+
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(src_path.ptr, null, &doc, null, 0));
+    const d = doc.?;
+    defer tpz_close(d);
+    tpz_set_annot_author("Tester");
+    defer tpz_set_annot_author(null);
+
+    var annots: ?[*]Annot = null;
+    var count: i32 = -1;
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 1, &annots, &count));
+    try std.testing.expectEqual(@as(i32, 0), count);
+    try std.testing.expect(annots == null);
+    try std.testing.expectEqual(Status.out_of_range, tpz_page_annots(d, 2, &annots, &count));
+    try std.testing.expect(!tpz_can_undo(d));
+    var what: Changed = undefined;
+    try std.testing.expectEqual(Status.invalid_argument, tpz_undo(d, &what));
+
+    const lines = [_]Rect{ .{ .x0 = 72, .y0 = 100, .x1 = 300, .y1 = 114 }, .{ .x0 = 72, .y0 = 116, .x1 = 200, .y1 = 130 } };
+    const yellow = [3]f32{ 1, 0.9, 0 };
+    var id: i32 = 0;
+    try std.testing.expectEqual(Status.invalid_argument, tpz_add_text_markup(d, 1, 9, &lines, 2, &yellow, &id));
+    try std.testing.expectEqual(Status.ok, tpz_add_text_markup(d, 1, 0, &lines, 2, &yellow, &id));
+    try std.testing.expect(id > 0);
+    try std.testing.expect(tpz_has_unsaved_changes(d));
+
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 1, &annots, &count));
+    try std.testing.expectEqual(@as(i32, 1), count);
+    {
+        const a = annots.?[0];
+        defer tpz_free(annots);
+        try std.testing.expectEqual(id, a.id);
+        try std.testing.expectEqual(@as(i32, 8), a.type);
+        try std.testing.expect(a.has_color);
+        try std.testing.expectApproxEqAbs(@as(f32, 0.9), a.color[1], 0.01);
+        try std.testing.expect(a.rect.x0 <= 72 and a.rect.y0 <= 100 and a.rect.x1 >= 300 and a.rect.y1 >= 130);
+        try std.testing.expectEqualStrings("Tester", std.mem.span(a.author.?));
+    }
+
+    // Underlined instead, then undone, back to the highlight, and redone
+    var changed_id = id;
+    try std.testing.expectEqual(Status.ok, tpz_remark(d, 1, &changed_id, 2, &yellow));
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 1, &annots, &count));
+    try std.testing.expectEqual(@as(i32, 9), annots.?[0].type);
+    tpz_free(annots);
+    try std.testing.expectEqual(Status.ok, tpz_undo(d, &what));
+    try std.testing.expectEqual(Changed{ .kind = 0, .page = 1 }, what);
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 1, &annots, &count));
+    try std.testing.expectEqual(@as(i32, 8), annots.?[0].type);
+    tpz_free(annots);
+    try std.testing.expect(tpz_can_redo(d));
+    try std.testing.expectEqual(Status.ok, tpz_redo(d, &what));
+    try std.testing.expectEqual(Changed{ .kind = 0, .page = 1 }, what);
+    try std.testing.expect(!tpz_can_redo(d));
+
+    // Deleted and undone, so one is saved
+    try std.testing.expectEqual(Status.ok, tpz_delete_annot(d, 1, changed_id));
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 1, &annots, &count));
+    try std.testing.expectEqual(@as(i32, 0), count);
+    try std.testing.expectEqual(Status.ok, tpz_undo(d, &what));
+
+    _ = tpz_can_save_incrementally(d);
+    try std.testing.expectEqual(Status.ok, tpz_save(d, dst_path.ptr, false));
+    var saved: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(dst_path.ptr, null, &saved, null, 0));
+    defer tpz_close(saved);
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(saved.?, 1, &annots, &count));
+    defer tpz_free(annots);
+    try std.testing.expectEqual(@as(i32, 1), count);
+    try std.testing.expectEqual(@as(i32, 9), annots.?[0].type);
 }

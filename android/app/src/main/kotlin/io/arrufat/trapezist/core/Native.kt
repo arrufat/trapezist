@@ -53,6 +53,38 @@ internal object Native {
     /** `[page, y]` where [words] are on the page nearest [near]; null if nowhere near */
     @JvmStatic external fun findNear(doc: Long, words: String, near: Int): FloatArray?
 
+    @JvmStatic external fun isPdf(doc: Long): Boolean
+
+    /** The annotations on [page], in drawing order */
+    @JvmStatic external fun pageAnnots(doc: Long, page: Int): Array<Annot>
+
+    /** The author new annotations get; null for none */
+    @JvmStatic external fun setAnnotAuthor(name: String?)
+
+    /** One annotation of [kind], a [Markup] ordinal, over [rects] as `x0, y0, x1, y1`; returns its id */
+    @JvmStatic external fun addTextMarkup(doc: Long, page: Int, kind: Int, rects: FloatArray, rgb: FloatArray): Int
+
+    /** Makes markup another kind or color; returns its id, which may change */
+    @JvmStatic external fun remark(doc: Long, page: Int, id: Int, kind: Int, rgb: FloatArray): Int
+
+    @JvmStatic external fun deleteAnnot(doc: Long, page: Int, id: Int)
+
+    @JvmStatic external fun canUndo(doc: Long): Boolean
+
+    @JvmStatic external fun canRedo(doc: Long): Boolean
+
+    /** `[kind, page]` of what changed, kind as `TPZ_CHANGED_*` */
+    @JvmStatic external fun undo(doc: Long): IntArray
+
+    @JvmStatic external fun redo(doc: Long): IntArray
+
+    @JvmStatic external fun hasUnsavedChanges(doc: Long): Boolean
+
+    @JvmStatic external fun canSaveIncrementally(doc: Long): Boolean
+
+    /** An incremental save must go to the file that was opened */
+    @JvmStatic external fun save(doc: Long, path: String, incremental: Boolean)
+
     /** Each page's width and height in points, as displayed: `[w0, h0, w1, h1, ...]` */
     @JvmStatic external fun pageSizes(doc: Long): FloatArray
 

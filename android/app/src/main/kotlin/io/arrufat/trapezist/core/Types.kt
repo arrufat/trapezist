@@ -52,3 +52,64 @@ data class SearchOptions(val matchCase: Boolean = false, val wholeWords: Boolean
 /** The document needs a password, or the one given was wrong. Thrown from JNI. */
 @Keep
 class PasswordException(message: String) : IOException(message)
+
+/**
+ * An annotation on a page, its rectangle in the page's points as displayed; [id] names it to
+ * the calls that change it. [type] is MuPDF's subtype, as the constants below; [widget] a
+ * form field's kind. Made by JNI.
+ */
+@Keep
+class Annot(
+    val id: Int,
+    val type: Int,
+    val widget: Int,
+    val readonly: Boolean,
+    val hasColor: Boolean,
+    val x0: Float,
+    val y0: Float,
+    val x1: Float,
+    val y1: Float,
+    val red: Float,
+    val green: Float,
+    val blue: Float,
+    val borderWidth: Float,
+    val fontSize: Float,
+    val contents: String?,
+    val author: String?,
+    /** Unix seconds; 0 if unknown */
+    val modified: Long,
+    /** The id of the annotation a reply answers; 0 if it's not one */
+    val inReplyTo: Int,
+) {
+    fun contains(x: Float, y: Float, slop: Float = 0f): Boolean = x in x0 - slop..x1 + slop && y in y0 - slop..y1 + slop
+
+    /** Text markup, as highlights, if it's that */
+    val markup: Markup? get() = Markup.entries.firstOrNull { it.type == type }
+
+    companion object {
+        const val NOTE = 0
+        const val FREE_TEXT = 2
+        const val HIGHLIGHT = 8
+        const val UNDERLINE = 9
+        const val SQUIGGLY = 10
+        const val STRIKE_OUT = 11
+        const val STAMP = 13
+        const val INK = 15
+        const val WIDGET = 20
+
+        const val WIDGET_TEXT = 1
+        const val WIDGET_CHECKBOX = 2
+        const val WIDGET_RADIO = 3
+    }
+}
+
+/** Text markup, in `TPZ_MARKUP_*` order, with the annotation subtype each makes */
+enum class Markup(val type: Int) {
+    Highlight(Annot.HIGHLIGHT),
+    StrikeOut(Annot.STRIKE_OUT),
+    Underline(Annot.UNDERLINE),
+    Squiggly(Annot.SQUIGGLY),
+}
+
+/** What an edit, an undo or a redo changed: [page], or any page when it's null */
+class Changed(val page: Int?)
