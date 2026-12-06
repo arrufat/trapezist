@@ -72,6 +72,16 @@ flatpak install --user trapezist-x86_64.flatpak
 
 The bundle doesn't update itself: install a newer one the same way.
 
+Or download the
+[AppImage](https://github.com/arrufat/trapezist/releases/latest/download/Trapezist-x86_64.AppImage),
+a single file that runs without installing. It needs a system as new as Ubuntu 26.04 or
+Fedora 43; on older ones, use the Flatpak.
+
+```sh
+chmod +x Trapezist-x86_64.AppImage
+./Trapezist-x86_64.AppImage
+```
+
 Or build it from source. You need Zig 0.17.1, GTK 4, libadwaita and MuPDF, with their
 development files.
 
