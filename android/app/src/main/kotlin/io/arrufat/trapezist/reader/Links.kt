@@ -66,8 +66,8 @@ private const val Slop = 24f
  * The link under [at], a point in the pages' box: its page found among those laid out,
  * where the zoom puts it across
  */
-internal suspend fun linkAt(document: Document, list: LazyListState, zoom: ZoomState, at: Offset): Link? {
-    val point = pagePointAt(document, list, zoom, at) ?: return null
+internal suspend fun linkAt(document: Document, rows: Rows, list: LazyListState, zoom: ZoomState, at: Offset): Link? {
+    val point = pagePointAt(rows, list, zoom, at) ?: return null
     val links = document.links(point.page)
     return links.firstOrNull { it.contains(point.x, point.y) }
         ?: links.firstOrNull { it.contains(point.x, point.y, Slop * point.pointsPerPixel) }

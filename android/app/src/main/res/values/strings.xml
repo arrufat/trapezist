@@ -64,4 +64,9 @@
     <string name="default_size">Default</string>
     <string name="smaller">Smaller</string>
     <string name="larger">Larger</string>
+    <string name="more_options">More options</string>
+    <string name="pages_auto">Automatic</string>
+    <string name="pages_single">One page</string>
+    <string name="pages_pairs">Two pages</string>
+    <string name="pages_cover">Two pages, cover alone</string>
 </resources>

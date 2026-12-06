@@ -1,6 +1,5 @@
 package io.arrufat.trapezist.reader
 
-import android.util.SizeF
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -191,20 +190,22 @@ internal class SearchState(active: Boolean = false, query: String = "", options:
  * Scrolls [match] into view, a third of the way down, unless it's on screen already
  * between [top] and [bottom] pixels from the viewport's edges; pans to it too when zoomed
  */
-internal suspend fun reveal(list: LazyListState, zoom: ZoomState, size: SizeF, match: SearchMatch, top: Int, bottom: Int) {
+internal suspend fun reveal(list: LazyListState, zoom: ZoomState, rows: Rows, match: SearchMatch, top: Int, bottom: Int) {
     // Pixels per point
-    val scale = zoom.pageWidth / size.width
-    val x0 = match.rects[0] * scale + zoom.pageLeft
-    val x1 = match.rects[2] * scale + zoom.pageLeft
+    val scale = rows.scale(match.page, zoom)
+    val left = rows.left(match.page, zoom)
+    val x0 = match.rects[0] * scale + left
+    val x1 = match.rects[2] * scale + left
     if (x0 < 0 || x1 > zoom.viewport) zoom.panBy(zoom.viewport / 2f - (x0 + x1) / 2f)
     val info = list.layoutInfo
     val height = info.viewportSize.height
-    val item = info.visibleItemsInfo.firstOrNull { it.index == match.page }
+    val row = rows.rowOf(match.page)
+    val item = info.visibleItemsInfo.firstOrNull { it.index == row }
     if (item != null) {
         val pageTop = item.offset - info.viewportStartOffset
         if (pageTop + match.top * scale >= top && pageTop + match.bottom * scale <= height - bottom) return
     }
-    list.scrollToItem(match.page, (match.top * scale - height / 3f + info.beforeContentPadding).roundToInt())
+    list.scrollToItem(row, (match.top * scale - height / 3f + info.beforeContentPadding).roundToInt())
 }
 
 /** A highlighter's amber for matches, and orange for the current one: legible on any page, light or dark */

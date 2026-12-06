@@ -1,22 +1,19 @@
 package io.arrufat.trapezist.reader
 
-import android.util.SizeF
 import androidx.compose.foundation.lazy.LazyListState
 
 /**
- * Where each page sits in the column of pages, in pixels: they are all laid out alike, as
- * wide as [pageWidth] and [spacing] apart, so their heights are known before they're laid out.
+ * Where each row sits in the column of pages, in pixels: they are all laid out alike, as
+ * wide as [rowWidth] and [spacing] apart, so their heights are known before they're laid out.
  * Maps the scroll position to a fraction of the whole and back.
  */
-internal class ScrollMap(sizes: List<SizeF>, pageWidth: Int, private val spacing: Int) {
-    /** Where each page starts, and past the last, where the last ends */
-    private val starts = LongArray(sizes.size + 1).also { starts ->
-        for ((i, size) in sizes.withIndex()) {
-            starts[i + 1] = starts[i] + (pageWidth * size.height / size.width).toLong() + spacing
-        }
-    }
+internal class ScrollMap(rows: Rows, rowWidth: Int, private val spacing: Int) {
+    private val count = rows.rowCount
 
-    private val count = sizes.size
+    /** Where each row starts, and past the last, where the last ends */
+    private val starts = LongArray(count + 1).also { starts ->
+        for (i in 0 until count) starts[i + 1] = starts[i] + rows.height(i, rowWidth) + spacing
+    }
 
     /** How far [list] can scroll, given its viewport and padding */
     private fun range(list: LazyListState): Long {
@@ -33,7 +30,7 @@ internal class ScrollMap(sizes: List<SizeF>, pageWidth: Int, private val spacing
         return (scrolled.toFloat() / range(list)).coerceIn(0f, 1f)
     }
 
-    /** The page and offset into it that put [list] at [fraction] of the way down */
+    /** The row and offset into it that put [list] at [fraction] of the way down */
     fun at(list: LazyListState, fraction: Float): Pair<Int, Int> {
         if (count == 0) return 0 to 0
         val target = (fraction.coerceIn(0f, 1f) * range(list)).toLong()

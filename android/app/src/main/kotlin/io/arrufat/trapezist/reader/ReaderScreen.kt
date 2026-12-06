@@ -34,11 +34,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.FloatingToolbarDefaults.VibrantFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +62,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -72,11 +75,12 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,6 +103,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
@@ -125,15 +130,28 @@ fun Reader(
     onMoved: (Position) -> Unit,
     textSize: Float,
     onTextSize: (Float, Position) -> Unit,
+    spreads: Spreads,
+    onSpreads: (Spreads) -> Unit,
 ) {
     val document = opened.document
     var chrome by rememberSaveable { mutableStateOf(true) }
     // Null follows the system's theme
     var darkChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val dark = darkChoice ?: isSystemInDarkTheme()
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = opened.start.page.coerceIn(0, maxOf(document.pageCount - 1, 0)))
-    Remembering(list, opened.start, onMoved)
-    val page by remember { derivedStateOf { centerPage(list) } }
+    // Two pages to a row in landscape on a wide screen, or as chosen
+    val window = LocalWindowInfo.current.containerSize
+    val portrait = remember(document) { Rows.mostlyPortrait(document.pageSizes) }
+    val dual = when (spreads) {
+        Spreads.Auto -> portrait && window.width > window.height && with(LocalDensity.current) { window.width.toDp() } >= 840.dp
+        Spreads.Single -> false
+        Spreads.Pairs, Spreads.Cover -> true
+    }
+    val rows = remember(document, dual, spreads) { Rows(document.pageSizes, dual, coverAlone = spreads != Spreads.Pairs) }
+    // Where reading is, as a page, so it's kept when the rows, the list's items, change
+    var anchor by rememberSaveable(stateSaver = PositionSaver) { mutableStateOf(opened.start) }
+    val list = remember { LazyListState(rows.rowOf(anchor.page)) }
+    Remembering(list, rows, anchor, onAnchor = { anchor = it }, onMoved)
+    val page by remember(rows) { derivedStateOf { centerPage(list, rows) } }
     val zoom = rememberSaveable(saver = ZoomState.Saver) { ZoomState() }
     val canPan by remember { derivedStateOf { zoom.canPan } }
     val scope = rememberCoroutineScope()
@@ -142,6 +160,7 @@ fun Reader(
     var tab by rememberSaveable { mutableStateOf(PanelTab.Contents) }
     var goTo by rememberSaveable { mutableStateOf(false) }
     var sizing by rememberSaveable { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     val history = rememberSaveable(saver = HistorySaver) { mutableStateListOf() }
     // A link to something other than the web or mail, waiting to be confirmed
     var confirming by rememberSaveable { mutableStateOf<String?>(null) }
@@ -192,7 +211,7 @@ fun Reader(
     val clearBottom = bottomInset + ToolbarRoom
     val showMatch: (SearchMatch) -> Unit = { match ->
         scope.launch {
-            with(density) { reveal(list, zoom, document.pageSizes[match.page], match, clearTop.roundToPx(), clearBottom.roundToPx()) }
+            with(density) { reveal(list, zoom, rows, match, clearTop.roundToPx(), clearBottom.roundToPx()) }
         }
     }
     val showFirst by rememberUpdatedState(showMatch)
@@ -212,21 +231,20 @@ fun Reader(
         val onResult: (Int) -> Unit = { i -> search.select(i)?.let(showMatch) }
         // Every jump can be gone back from
         val jump: Jump = { target, y ->
-            positionOf(list)?.let {
+            positionOf(list, rows)?.let {
                 history += it
                 if (history.size > HistoryDepth) history.removeAt(0)
             }
             scope.launch {
-                val size = document.pageSizes[target]
-                list.scrollToItem(target, (y * zoom.pageWidth / size.width).roundToInt())
+                list.scrollToItem(rows.rowOf(target), (y * rows.scale(target, zoom)).roundToInt())
             }
         }
         val back = {
             val to = history.removeLastOrNull()
             if (to != null) {
                 scope.launch {
-                    val size = document.pageSizes[to.page]
-                    list.scrollToItem(to.page, (to.offset * zoom.pageWidth * size.height / size.width).roundToInt())
+                    val row = rows.rowOf(to.page)
+                    list.scrollToItem(row, (to.offset * rows.height(row, zoom.pageWidth)).roundToInt())
                 }
             }
         }
@@ -249,7 +267,7 @@ fun Reader(
                     .nestedScroll(hideOnScroll)
                     .pinchToZoom(onPinch = { factor, from, to -> zoom.zoomBy(factor, from, to, list) }, onEnd = zoom::settle)
                     .scrollable(rememberScrollableState(zoom::panBy), Orientation.Horizontal, enabled = canPan)
-                    .pointerInput(Unit) {
+                    .pointerInput(rows) {
                         detectTapGestures(
                             // A link first, else the chrome comes and goes
                             onTap = { at ->
@@ -259,7 +277,7 @@ fun Reader(
                                     return@detectTapGestures
                                 }
                                 scope.launch {
-                                    val link = linkAt(document, list, zoom, at)
+                                    val link = linkAt(document, rows, list, zoom, at)
                                     val uri = link?.uri
                                     when {
                                         link == null -> chrome = !chrome
@@ -272,7 +290,7 @@ fun Reader(
                             // A word, to select more or less of from there
                             onLongPress = { at ->
                                 scope.launch {
-                                    val point = pagePointAt(document, list, zoom, at) ?: return@launch
+                                    val point = pagePointAt(rows, list, zoom, at) ?: return@launch
                                     val word = document.selectWord(point.page, point.x, point.y)
                                     if (word != null && !word.isEmpty) {
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -294,7 +312,7 @@ fun Reader(
             ) {
                 val margin = 12.dp
                 // Fitting the width, but a comfortable reading width on tablets and in landscape
-                val fitWidth = with(density) { minOf(maxWidth - margin * 2, MaxPageWidth).roundToPx() }
+                val fitWidth = with(density) { minOf(maxWidth - margin * 2, if (rows.isDual) MaxPageWidth * 2 else MaxPageWidth).roundToPx() }
                 zoom.fitWidth = fitWidth
                 zoom.margin = with(density) { margin.roundToPx() }
                 zoom.viewport = constraints.maxWidth
@@ -309,42 +327,50 @@ fun Reader(
                     verticalArrangement = Arrangement.spacedBy(margin),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    items(document.pageCount) { index ->
-                        // As wide as the zoom makes it, and panned: read at layout, so a pinch only relays out
-                        val zoomed = Modifier.fillMaxWidth().layout { measurable, constraints ->
-                            val placeable = measurable.measure(Constraints.fixedWidth(zoom.pageWidth))
-                            layout(constraints.maxWidth, placeable.height) { placeable.place(zoom.pageLeft, 0) }
+                    items(rows.rowCount) { row ->
+                        val pages = rows.pages(row)
+                        // As wide as the zoom makes them, and panned: read at layout, so a pinch only relays out
+                        Layout(
+                            content = {
+                                for (index in pages) {
+                                    Page(
+                                        opened,
+                                        index,
+                                        rows.widthIn(index, fitWidth),
+                                        zoom.settled,
+                                        dark,
+                                        viewport,
+                                        matches = search.byPage[index],
+                                        current = search.currentMatch?.takeIf { it.page == index },
+                                        selected = selection?.takeIf { it.page == index }?.rects,
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { measurables, constraints ->
+                            val placeables = measurables.mapIndexed { i, it -> it.measure(Constraints.fixedWidth(rows.width(pages.first + i, zoom))) }
+                            layout(constraints.maxWidth, placeables.maxOf { it.height }) {
+                                placeables.forEachIndexed { i, it -> it.place(rows.left(pages.first + i, zoom), 0) }
+                            }
                         }
-                        Page(
-                            opened,
-                            index,
-                            fitWidth,
-                            zoom.settled,
-                            dark,
-                            viewport,
-                            zoomed,
-                            matches = search.byPage[index],
-                            current = search.currentMatch?.takeIf { it.page == index },
-                            selected = selection?.takeIf { it.page == index }?.rects,
-                        )
                     }
                 }
 
                 if (document.pageCount > 3) {
-                    val map = remember(fitWidth, zoom.settled, document) {
-                        ScrollMap(document.pageSizes, (fitWidth * zoom.settled).roundToInt(), with(density) { margin.roundToPx() })
+                    val map = remember(fitWidth, zoom.settled, rows) {
+                        ScrollMap(rows, (fitWidth * zoom.settled).roundToInt(), with(density) { margin.roundToPx() })
                     }
                     FastScroller(
                         list,
                         map,
                         top = bars.calculateTopPadding() + 72.dp,
                         bottom = nav.calculateBottomPadding() + ToolbarRoom,
-                        describe = { at -> describe(at, labels, outline) },
+                        describe = { row -> describe(rows.first(row), labels, outline) },
                     )
                 }
 
                 selection?.let { selected ->
-                    val placement = placementOf(document, list, zoom, selected.page) ?: return@let
+                    val placement = placementOf(rows, list, zoom, selected.page) ?: return@let
                     // What's done with the text ends the selection
                     val withText: (suspend (String) -> Unit) -> () -> Unit = { use ->
                         {
@@ -414,7 +440,11 @@ fun Reader(
                             onPanelChange = { panel = it },
                             onCounter = { goTo = true },
                             onSearch = { search.active = true },
+                            menu = menu,
+                            onMenuChange = { menu = it },
                             onTextSize = if (document.isReflowable) ({ sizing = true }) else null,
+                            spreads = spreads,
+                            onSpreads = onSpreads,
                             dark = dark,
                             onDarkChange = { darkChoice = it },
                             onOpen = onOpen,
@@ -442,7 +472,7 @@ fun Reader(
                 textSize,
                 onSize = { size ->
                     sizing = false
-                    onTextSize(size, positionOf(list) ?: Position())
+                    onTextSize(size, positionOf(list, rows) ?: Position())
                 },
                 onDismiss = { sizing = false },
             )
@@ -462,34 +492,40 @@ fun Reader(
 }
 
 /**
- * Scrolls [list] down [start]'s page, which it begins at, the first time only; then reports
- * where reading is as it settles, and when leaving
+ * Scrolls [list] to [anchor], when it begins and whenever its [rows] change; then follows
+ * where reading is with [onAnchor], and reports it with [onMoved] as it settles, and when
+ * leaving
  */
 @OptIn(FlowPreview::class)
 @Composable
-private fun Remembering(list: LazyListState, start: Position, onMoved: (Position) -> Unit) {
-    var placed by rememberSaveable { mutableStateOf(false) }
+private fun Remembering(list: LazyListState, rows: Rows, anchor: Position, onAnchor: (Position) -> Unit, onMoved: (Position) -> Unit) {
     val report by rememberUpdatedState(onMoved)
-    LaunchedEffect(list) {
-        if (!placed) {
-            if (start.offset > 0f) {
-                val item = snapshotFlow { list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == start.page } }.filterNotNull().first()
-                list.scrollToItem(start.page, (item.size * start.offset).roundToInt())
-            }
-            placed = true
+    val currentRows by rememberUpdatedState(rows)
+    LaunchedEffect(rows) {
+        val row = rows.rowOf(anchor.page)
+        if (list.firstVisibleItemIndex != row) list.scrollToItem(row)
+        if (anchor.offset > 0f) {
+            val item = snapshotFlow { list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == row } }.filterNotNull().first()
+            list.scrollToItem(row, (item.size * anchor.offset).roundToInt())
         }
-        snapshotFlow { positionOf(list) }.filterNotNull().distinctUntilChanged().debounce(500).collect { report(it) }
+        snapshotFlow { positionOf(list, rows) }.filterNotNull().distinctUntilChanged().onEach(onAnchor).debounce(500).collect { report(it) }
     }
     DisposableEffect(list) {
-        onDispose { if (placed) positionOf(list)?.let(report) }
+        onDispose { positionOf(list, currentRows)?.let(report) }
     }
 }
 
-/** The page at the top of [list] and how far down it the top is; null before layout */
-private fun positionOf(list: LazyListState): Position? {
+/** Saves a [Position] as its page and offset */
+private val PositionSaver = listSaver<Position, Float>(
+    save = { listOf(it.page.toFloat(), it.offset) },
+    restore = { Position(it[0].toInt(), it[1]) },
+)
+
+/** The first page of the row at the top of [list] and how far down it the top is; null before layout */
+private fun positionOf(list: LazyListState, rows: Rows): Position? {
     val first = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex } ?: return null
     if (first.size <= 0) return null
-    return Position(first.index, (list.firstVisibleItemScrollOffset.toFloat() / first.size).coerceIn(0f, 1f))
+    return Position(rows.first(first.index), (list.firstVisibleItemScrollOffset.toFloat() / first.size).coerceIn(0f, 1f))
 }
 
 /**
@@ -535,12 +571,20 @@ private fun describe(page: Int, labels: List<String?>?, outline: List<OutlineIte
     return if (section != null) "$label · $section" else label
 }
 
-/** The page under the middle of the viewport */
-private fun centerPage(list: LazyListState): Int {
+private val SpreadLabels = listOf(
+    Spreads.Auto to R.string.pages_auto,
+    Spreads.Single to R.string.pages_single,
+    Spreads.Pairs to R.string.pages_pairs,
+    Spreads.Cover to R.string.pages_cover,
+)
+
+/** The first page of the row under the middle of the viewport */
+private fun centerPage(list: LazyListState, rows: Rows): Int {
     val info = list.layoutInfo
     val middle = (info.viewportStartOffset + info.viewportEndOffset) / 2
-    return info.visibleItemsInfo.firstOrNull { it.offset <= middle && it.offset + it.size > middle }?.index
+    val row = info.visibleItemsInfo.firstOrNull { it.offset <= middle && it.offset + it.size > middle }?.index
         ?: list.firstVisibleItemIndex
+    return rows.first(row)
 }
 
 @Composable
@@ -571,7 +615,11 @@ private fun Toolbar(
     onPanelChange: (Boolean) -> Unit,
     onCounter: () -> Unit,
     onSearch: () -> Unit,
+    menu: Boolean,
+    onMenuChange: (Boolean) -> Unit,
     onTextSize: (() -> Unit)?,
+    spreads: Spreads,
+    onSpreads: (Spreads) -> Unit,
     dark: Boolean,
     onDarkChange: (Boolean) -> Unit,
     onOpen: () -> Unit,
@@ -617,11 +665,6 @@ private fun Toolbar(
         IconButton(onClick = onSearch) {
             Icon(painterResource(R.drawable.ic_search), contentDescription = stringResource(R.string.search))
         }
-        if (onTextSize != null) {
-            IconButton(onClick = onTextSize) {
-                Icon(painterResource(R.drawable.ic_format_size), contentDescription = stringResource(R.string.text_size))
-            }
-        }
         IconToggleButton(
             checked = dark,
             onCheckedChange = onDarkChange,
@@ -633,6 +676,36 @@ private fun Toolbar(
             ),
         ) {
             Icon(painterResource(R.drawable.ic_contrast), contentDescription = stringResource(R.string.dark_pages))
+        }
+        Box {
+            IconButton(onClick = { onMenuChange(true) }) {
+                Icon(painterResource(R.drawable.ic_more_vert), contentDescription = stringResource(R.string.more_options))
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { onMenuChange(false) }) {
+                if (onTextSize != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.text_size)) },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_format_size), contentDescription = null) },
+                        onClick = {
+                            onMenuChange(false)
+                            onTextSize()
+                        },
+                    )
+                    HorizontalDivider()
+                }
+                for ((choice, label) in SpreadLabels) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(label)) },
+                        leadingIcon = {
+                            if (choice == spreads) Icon(painterResource(R.drawable.ic_check), contentDescription = null)
+                        },
+                        onClick = {
+                            onMenuChange(false)
+                            onSpreads(choice)
+                        },
+                    )
+                }
+            }
         }
     }
 }

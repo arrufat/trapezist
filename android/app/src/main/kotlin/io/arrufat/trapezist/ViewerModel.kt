@@ -19,6 +19,7 @@ import io.arrufat.trapezist.core.PasswordException
 import io.arrufat.trapezist.data.Position
 import io.arrufat.trapezist.data.Recent
 import io.arrufat.trapezist.data.Recents
+import io.arrufat.trapezist.reader.Spreads
 import io.arrufat.trapezist.reader.Thumbnails
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -97,6 +98,15 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
     /** Books' text size in points, the same for every book */
     var textSize by mutableFloatStateOf(settings.getFloat(TEXT_SIZE, DefaultTextSize))
         private set
+
+    /** How pages are laid out, the same for every document */
+    var spreads by mutableStateOf(settings.getString(SPREADS, null)?.let { name -> Spreads.entries.firstOrNull { it.name == name } } ?: Spreads.Auto)
+        private set
+
+    fun changeSpreads(choice: Spreads) {
+        spreads = choice
+        settings.edit { putString(SPREADS, choice.name) }
+    }
 
     init {
         background.launch { Document.sweepCopies(application) }
@@ -279,6 +289,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
     private companion object {
         const val URI = "uri"
         const val TEXT_SIZE = "text_size"
+        const val SPREADS = "spreads"
 
         /** Covers in pixels: two columns of a phone's grid, at its density */
         const val CoverWidth = 360

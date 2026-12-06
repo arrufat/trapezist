@@ -95,6 +95,8 @@ fun Viewer(model: ViewerModel) {
                     onMoved = { model.moved(viewing.opened, it) },
                     textSize = model.textSize,
                     onTextSize = model::changeTextSize,
+                    spreads = model.spreads,
+                    onSpreads = model::changeSpreads,
                 )
             }
         }

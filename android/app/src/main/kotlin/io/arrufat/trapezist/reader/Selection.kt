@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.R
-import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Selection
 import kotlin.math.roundToInt
 
@@ -48,15 +47,16 @@ private val HandleTarget = 48.dp
 internal class PagePoint(val page: Int, val x: Float, val y: Float, val pointsPerPixel: Float)
 
 /** The point of a page under [at], a point in the pages' box; null between pages */
-internal fun pagePointAt(document: Document, list: LazyListState, zoom: ZoomState, at: Offset): PagePoint? {
+internal fun pagePointAt(rows: Rows, list: LazyListState, zoom: ZoomState, at: Offset): PagePoint? {
     val info = list.layoutInfo
     val item = info.visibleItemsInfo.firstOrNull {
         val top = it.offset - info.viewportStartOffset
         at.y >= top && at.y < top + it.size
     } ?: return null
-    val scale = document.pageSizes[item.index].width / zoom.pageWidth
+    val page = rows.pageAt(item.index, at.x, zoom) ?: return null
+    val perPixel = 1f / rows.scale(page, zoom)
     val top = item.offset - info.viewportStartOffset
-    return PagePoint(item.index, (at.x - zoom.pageLeft) * scale, (at.y - top) * scale, scale)
+    return PagePoint(page, (at.x - rows.left(page, zoom)) * perPixel, (at.y - top) * perPixel, perPixel)
 }
 
 /** Where a page is in the pages' box: its corner, and how many pixels a point is */
@@ -67,10 +67,10 @@ internal class Placement(val left: Float, val top: Float, val scale: Float) {
 }
 
 /** Where [page] is laid out; null when it's off screen */
-internal fun placementOf(document: Document, list: LazyListState, zoom: ZoomState, page: Int): Placement? {
+internal fun placementOf(rows: Rows, list: LazyListState, zoom: ZoomState, page: Int): Placement? {
     val info = list.layoutInfo
-    val item = info.visibleItemsInfo.firstOrNull { it.index == page } ?: return null
-    return Placement(zoom.pageLeft.toFloat(), (item.offset - info.viewportStartOffset).toFloat(), zoom.pageWidth / document.pageSizes[page].width)
+    val item = info.visibleItemsInfo.firstOrNull { it.index == rows.rowOf(page) } ?: return null
+    return Placement(rows.left(page, zoom).toFloat(), (item.offset - info.viewportStartOffset).toFloat(), rows.scale(page, zoom))
 }
 
 /** The selected lines on a page drawn [scale] pixels a point */

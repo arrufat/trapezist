@@ -52,7 +52,7 @@ private val ThumbTarget = 48.dp
 
 /**
  * A thumb on the end edge, between [top] and [bottom], that shows while scrolling and drags
- * through the whole document; while dragged, a bubble says where with [describe]
+ * through the whole document; while dragged, a bubble says which row with [describe]
  */
 @Composable
 internal fun BoxScope.FastScroller(list: LazyListState, map: ScrollMap, top: Dp, bottom: Dp, describe: (Int) -> String) {
@@ -102,8 +102,8 @@ internal fun BoxScope.FastScroller(list: LazyListState, map: ScrollMap, top: Dp,
                             ) { change, dy ->
                                 change.consume()
                                 dragged = (dragged + dy / track).coerceIn(0f, 1f)
-                                val (page, offset) = currentMap.at(list, dragged)
-                                list.requestScrollToItem(page, offset)
+                                val (row, offset) = currentMap.at(list, dragged)
+                                list.requestScrollToItem(row, offset)
                             }
                         },
                     contentAlignment = Alignment.Center,
