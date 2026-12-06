@@ -313,12 +313,12 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
                     // Written anew, so read anew; the old one is closed
                     val again = Opened.create(reloaded, target, position, stamp)
                     viewing = Viewing.Open(again)
-                    remember(again)
+                    remember(again, saved = true)
                 } else {
                     opened.uri = target
                     opened.stamp = stamp
                     opened.edits.unsaved = false
-                    if (to != null) remember(opened)
+                    remember(opened, saved = true)
                 }
                 recoveryJob?.cancel()
                 recoveryStore.clear()
@@ -490,18 +490,16 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         Viewing.Failed(R.string.cant_open, e.message)
     }
 
-    /** Puts it first among the recent documents, with a cover the first time */
-    private suspend fun remember(opened: Opened) {
+    /** Puts it first among the recent documents, with a cover the first time, or [saved] anew */
+    private suspend fun remember(opened: Opened, saved: Boolean = false) {
         val document = opened.document
         recents.opened(opened.uri, document.name, document.pageCount)
-        val hasCover = withContext(Dispatchers.IO) { recents.cover(opened.uri.toString()).exists() }
+        val hasCover = !saved && withContext(Dispatchers.IO) { recents.cover(opened.uri.toString()).exists() }
         if (hasCover || document.pageCount == 0) return
         try {
             val cover = opened.thumbs.thumbnail(0, CoverWidth, CoverHeight)
             try {
-                withContext(Dispatchers.IO) {
-                    recents.saveCover(opened.uri) { cover.compress(Bitmap.CompressFormat.WEBP_LOSSY, 85, it) }
-                }
+                recents.saveCover(opened.uri) { cover.compress(Bitmap.CompressFormat.WEBP_LOSSY, 85, it) }
             } finally {
                 cover.recycle()
             }

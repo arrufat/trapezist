@@ -189,18 +189,20 @@ private fun RecentCard(recent: Recent, onClick: () -> Unit, onForget: () -> Unit
 
 private val coverCache = LruCache<String, ImageBitmap>(60)
 
-/** The first page as saved on first opening; an icon until then */
+/** The first page as last saved; an icon until drawn */
 @Composable
 private fun Cover(recent: Recent, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val cover by produceState(remember(recent.uri) { coverCache.get(recent.uri) }, recent.uri) {
+    // Drawn again: the one cached is stale
+    val key = "${recent.cover}:${recent.uri}"
+    val cover by produceState(remember(key) { coverCache.get(key) }, key) {
         if (value != null) return@produceState
         val decoded = withContext(Dispatchers.IO) {
             val file = Recents.get(context).cover(recent.uri)
             BitmapFactory.decodeFile(file.path)?.asImageBitmap()
         }
         if (decoded != null) {
-            coverCache.put(recent.uri, decoded)
+            coverCache.put(key, decoded)
             value = decoded
         }
     }

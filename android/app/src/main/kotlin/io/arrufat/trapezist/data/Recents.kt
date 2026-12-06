@@ -12,9 +12,11 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import java.io.File
 import java.io.OutputStream
 import java.security.MessageDigest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
 /** Where reading stopped: a page, and how far down it the top of the screen was, 0 to 1 */
@@ -27,6 +29,8 @@ data class Recent(
     val name: String,
     val pageCount: Int,
     val position: Position = Position(),
+    /** Counts the times its cover was drawn, for one drawn again to replace the one shown */
+    val cover: Int = 0,
 ) {
     /** Read up to the page shown, 0 to 1 */
     val progress: Float get() = if (pageCount > 0) (position.page + 1f) / pageCount else 0f
@@ -88,16 +92,22 @@ class Recents private constructor(private val context: Context) {
     /** Where [uri]'s cover is kept, if it has one yet */
     fun cover(uri: String): File = File(covers, digest(uri) + ".webp")
 
-    fun saveCover(uri: Uri, write: (OutputStream) -> Unit) {
-        covers.mkdirs()
-        val atomic = AtomicFile(cover(uri.toString()))
-        val out = atomic.startWrite()
-        try {
-            write(out)
-            atomic.finishWrite(out)
-        } catch (e: Exception) {
-            atomic.failWrite(out)
-            throw e
+    suspend fun saveCover(uri: Uri, write: (OutputStream) -> Unit) {
+        val key = uri.toString()
+        withContext(Dispatchers.IO) {
+            covers.mkdirs()
+            val atomic = AtomicFile(cover(key))
+            val out = atomic.startWrite()
+            try {
+                write(out)
+                atomic.finishWrite(out)
+            } catch (e: Exception) {
+                atomic.failWrite(out)
+                throw e
+            }
+        }
+        store.updateData { list ->
+            RecentList(list.items.map { if (it.uri == key) it.copy(cover = it.cover + 1) else it })
         }
     }
 
