@@ -177,9 +177,9 @@ private fun Prompt(onOpen: () -> Unit, failure: Viewing.Failed? = null) = BoxWit
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painterResource(R.drawable.ic_description),
+                painterResource(if (failure == null) R.drawable.ic_launcher_monochrome else R.drawable.ic_description),
                 contentDescription = null,
-                modifier = Modifier.size(72.dp),
+                modifier = Modifier.size(if (failure == null) 148.dp else 72.dp),
                 tint = if (failure == null) colors.onPrimaryContainer else colors.onErrorContainer,
             )
         }
