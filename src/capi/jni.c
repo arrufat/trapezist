@@ -28,6 +28,8 @@ static struct {
     jclass string;
     jclass outline_item;
     jmethodID outline_item_new;
+    jclass link;
+    jmethodID link_new;
     jobject argb_8888;
 } J;
 
@@ -49,8 +51,11 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
         !(J.out_of_memory = global_class(env, "java/lang/OutOfMemoryError")) ||
         !(J.bitmap = global_class(env, "android/graphics/Bitmap")) ||
         !(J.string = global_class(env, "java/lang/String")) ||
-        !(J.outline_item = global_class(env, "io/arrufat/trapezist/core/OutlineItem")))
+        !(J.outline_item = global_class(env, "io/arrufat/trapezist/core/OutlineItem")) ||
+        !(J.link = global_class(env, "io/arrufat/trapezist/core/Link")))
         return JNI_ERR;
+    J.link_new = (*env)->GetMethodID(env, J.link, "<init>", "(FFFFIFLjava/lang/String;)V");
+    if (!J.link_new) return JNI_ERR;
     J.outline_item_new = (*env)->GetMethodID(env, J.outline_item, "<init>", "(Ljava/lang/String;IFI)V");
     if (!J.outline_item_new) return JNI_ERR;
     J.bitmap_create = (*env)->GetStaticMethodID(env, J.bitmap, "createBitmap",
@@ -332,5 +337,29 @@ JNIEXPORT jobjectArray JNICALL Java_io_arrufat_trapezist_core_Native_pageLabels(
         (*env)->DeleteLocalRef(env, label);
     }
     tpz_free((void *)labels);
+    return array;
+}
+
+JNIEXPORT jobjectArray JNICALL Java_io_arrufat_trapezist_core_Native_pageLinks(JNIEnv *env, jclass cls, jlong doc,
+                                                                               jint page) {
+    tpz_link *links;
+    int32_t n;
+    tpz_status st = tpz_page_links(DOC(doc), page, &links, &n);
+    if (st != TPZ_OK) {
+        throw_status(env, st, NULL, "Can't read the page's links");
+        return NULL;
+    }
+    jobjectArray array = (*env)->NewObjectArray(env, n, J.link, NULL);
+    for (int32_t i = 0; array && i < n; i++) {
+        tpz_link *l = &links[i];
+        jstring uri = NULL;
+        if (l->uri && !(uri = cstr_to_jstring(env, l->uri))) { array = NULL; break; }
+        jobject link = (*env)->NewObject(env, J.link, J.link_new, l->x0, l->y0, l->x1, l->y1, l->page, l->y, uri);
+        if (uri) (*env)->DeleteLocalRef(env, uri);
+        if (!link) { array = NULL; break; }
+        (*env)->SetObjectArrayElement(env, array, i, link);
+        (*env)->DeleteLocalRef(env, link);
+    }
+    tpz_free(links);
     return array;
 }

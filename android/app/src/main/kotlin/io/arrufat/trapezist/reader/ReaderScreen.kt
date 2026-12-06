@@ -69,6 +69,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Opened
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.mutableStateListOf
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ButtonDefaults
@@ -118,6 +121,10 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
     var panel by rememberSaveable { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf(PanelTab.Contents) }
     var goTo by rememberSaveable { mutableStateOf(false) }
+    val history = rememberSaveable(saver = HistorySaver) { mutableStateListOf() }
+    // A link to something other than the web or mail, waiting to be confirmed
+    var confirming by rememberSaveable { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
     val outline by produceState<List<OutlineItem>?>(null, document) { value = document.outline() }
     val labels by produceState<List<String?>?>(null, document) { value = document.pageLabels() }
     val hideOnScroll = remember {
@@ -133,12 +140,27 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
         val panelContent = PanelContent(outline, labels, page, document.pageSizes, opened.thumbnails, dark)
+        // Every jump can be gone back from
         val jump: Jump = { target, y ->
+            positionOf(list)?.let {
+                history += it
+                if (history.size > HistoryDepth) history.removeAt(0)
+            }
             scope.launch {
                 val size = document.pageSizes[target]
                 list.scrollToItem(target, (y * zoom.pageWidth / size.width).roundToInt())
             }
         }
+        val back = {
+            val to = history.removeLastOrNull()
+            if (to != null) {
+                scope.launch {
+                    val size = document.pageSizes[to.page]
+                    list.scrollToItem(to.page, (to.offset * zoom.pageWidth * size.height / size.width).roundToInt())
+                }
+            }
+        }
+        BackHandler(enabled = history.isNotEmpty()) { back() }
         Row(Modifier.fillMaxSize()) {
             AnimatedVisibility(
                 visible = wide && panel,
@@ -156,7 +178,19 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
                     .scrollable(rememberScrollableState(zoom::panBy), Orientation.Horizontal, enabled = canPan)
                     .pointerInput(Unit) {
                         detectTapGestures(
-                            onTap = { chrome = !chrome },
+                            // A link first, else the chrome comes and goes
+                            onTap = { at ->
+                                scope.launch {
+                                    val link = linkAt(document, list, zoom, at)
+                                    val uri = link?.uri
+                                    when {
+                                        link == null -> chrome = !chrome
+                                        uri == null -> jump(link.page, link.y)
+                                        isSafe(uri) -> openUri(context, uri)
+                                        else -> confirming = uri
+                                    }
+                                }
+                            },
                             onDoubleTap = { at ->
                                 scope.launch {
                                     val target = if (zoom.zoom > 1.01f) 1f else DoubleTapZoom
@@ -213,7 +247,14 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
 
                 StatusBarScrim(bars.calculateTopPadding())
 
-                Chrome(chrome, document.name, top = bars.calculateTopPadding()) {
+                BackPill(
+            label = history.lastOrNull()?.let { labels?.getOrNull(it.page) ?: stringResource(R.string.page_short, it.page + 1) },
+            bottom = nav.calculateBottomPadding() + FloatingToolbarDefaults.ScreenOffset + 80.dp,
+            onBack = back,
+            onForget = { history.clear() },
+        )
+
+        Chrome(chrome, document.name, top = bars.calculateTopPadding()) {
                     Toolbar(
                         page = page,
                         label = labels?.getOrNull(page),
@@ -230,6 +271,16 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
             }
         }
         if (!wide && panel) PanelSheet(panelContent, tab, onTab = { tab = it }, onJump = jump, onClose = { panel = false })
+        confirming?.let { uri ->
+            ConfirmLink(
+                uri,
+                onOpen = {
+                    confirming = null
+                    openUri(context, uri)
+                },
+                onDismiss = { confirming = null },
+            )
+        }
         if (goTo) {
             GoToPage(
                 document.pageCount,

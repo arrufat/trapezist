@@ -29,6 +29,9 @@ internal object Native {
     /** Each page's label, null for one without; null if the document labels no pages */
     @JvmStatic external fun pageLabels(doc: Long): Array<String?>?
 
+    /** The links on [page] */
+    @JvmStatic external fun pageLinks(doc: Long, page: Int): Array<Link>
+
     /** Each page's width and height in points, as displayed: `[w0, h0, w1, h1, ...]` */
     @JvmStatic external fun pageSizes(doc: Long): FloatArray
 

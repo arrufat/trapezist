@@ -33,4 +33,9 @@
     <string name="page_range">1 to %1$d</string>
     <string name="no_such_page">No such page</string>
     <string name="go">Go</string>
+    <string name="page_short">p. %1$d</string>
+    <string name="back_to">Back to %1$s</string>
+    <string name="forget_back">Don\'t go back</string>
+    <string name="open_link">Open this link?</string>
+    <string name="no_app_for_link">No app opens this link</string>
 </resources>

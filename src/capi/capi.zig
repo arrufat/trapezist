@@ -268,6 +268,49 @@ export fn tpz_page_labels(doc: *Document, out: *?[*]?[*:0]const u8, count: *i32)
     return .ok;
 }
 
+/// Mirrors `tpz_link`
+pub const Link = extern struct {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    /// The page it goes to, -1 for a URI
+    page: i32,
+    /// Points down that page
+    y: f32,
+    /// Null for a link within the document
+    uri: ?[*:0]const u8,
+};
+
+/// The links on `page`, in its points as displayed. `out` is one block for `tpz_free`, NULL
+/// when there are none.
+export fn tpz_page_links(doc: *Document, page: i32, out: *?[*]Link, count: *i32) Status {
+    out.* = null;
+    count.* = 0;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const links = doc.getPageLinks(i);
+    if (links.len == 0) return .ok;
+    var strings: usize = 0;
+    for (links) |l| switch (l.target) {
+        .external => |uri| strings += uri.len + 1,
+        .internal => {},
+    };
+    const block = Block(Link).alloc(links.len, strings) orelse return .out_of_memory;
+    for (links, block.items) |l, *dst| {
+        dst.* = .{ .x0 = l.rect.x0, .y0 = l.rect.y0, .x1 = l.rect.x1, .y1 = l.rect.y1, .page = -1, .y = 0, .uri = null };
+        switch (l.target) {
+            .internal => |t| {
+                dst.page = @intCast(t.page);
+                dst.y = t.y_pt;
+            },
+            .external => |uri| dst.uri = block.string(uri),
+        }
+    }
+    out.* = block.items.ptr;
+    count.* = @intCast(links.len);
+    return .ok;
+}
+
 /// One malloc block for `tpz_free`: an array of `T`, then the strings its items point to
 fn Block(comptime T: type) type {
     return struct {
@@ -452,4 +495,48 @@ test "C API reads the outline and page labels into one block each" {
     try std.testing.expectEqual(0, n);
     try std.testing.expectEqual(Status.ok, tpz_page_labels(plain.?, &labels, &n));
     try std.testing.expectEqual(null, labels);
+}
+
+test "C API lists a page's links, within the document and out of it" {
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_links.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
+    try tests.writePdf(io(), path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [ 3 0 R 4 0 R ] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [ 5 0 R 6 0 R ] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        // To the second page, 200 points down
+        "<< /Type /Annot /Subtype /Link /Rect [ 72 692 272 712 ] /Border [0 0 0] /Dest [ 4 0 R /XYZ null 592 null ] >>",
+        "<< /Type /Annot /Subtype /Link /Rect [ 72 100 272 120 ] /Border [0 0 0] /A << /S /URI /URI (https://example.org/a) >> >>",
+    });
+
+    var err_buf: [256]u8 = undefined;
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, &err_buf, err_buf.len));
+    defer tpz_close(doc);
+    const d = doc.?;
+
+    var links: ?[*]Link = undefined;
+    var n: i32 = undefined;
+    try std.testing.expectEqual(Status.ok, tpz_page_links(d, 0, &links, &n));
+    defer tpz_free(links);
+    try std.testing.expectEqual(2, n);
+    var internal: ?Link = null;
+    var external: ?Link = null;
+    for (links.?[0..2]) |l| {
+        if (l.uri == null) internal = l else external = l;
+    }
+    // Displayed points run down from the top: the PDF's y 692 to 712 becomes 80 to 100
+    try std.testing.expectApproxEqAbs(@as(f32, 80), internal.?.y0, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 100), internal.?.y1, 0.5);
+    try std.testing.expectEqual(1, internal.?.page);
+    try std.testing.expectApproxEqAbs(@as(f32, 200), internal.?.y, 0.5);
+    try std.testing.expectEqual(-1, external.?.page);
+    try std.testing.expectEqualStrings("https://example.org/a", std.mem.span(external.?.uri.?));
+
+    var none: ?[*]Link = undefined;
+    try std.testing.expectEqual(Status.ok, tpz_page_links(d, 1, &none, &n));
+    try std.testing.expectEqual(null, none);
+    try std.testing.expectEqual(Status.out_of_range, tpz_page_links(d, 2, &none, &n));
 }

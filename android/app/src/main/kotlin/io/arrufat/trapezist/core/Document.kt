@@ -61,6 +61,13 @@ class Document private constructor(
         labelsRead
     }
 
+    private val linksRead = HashMap<Int, List<Link>>()
+
+    /** The links on [page]; read once */
+    suspend fun links(page: Int): List<Link> = onThread {
+        linksRead.getOrPut(page) { Native.pageLinks(handle, page).asList() }
+    }
+
     /** MuPDF's metadata, such as `info:Title` or `format`; null if absent */
     suspend fun metadata(key: String): String? = onThread { Native.metadata(handle, key) }
 

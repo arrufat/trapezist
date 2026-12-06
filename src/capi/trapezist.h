@@ -124,6 +124,16 @@ tpz_status tpz_outline(tpz_document *doc, tpz_outline_item **out, int32_t *count
  * tpz_free, NULL when the document labels no pages */
 tpz_status tpz_page_labels(tpz_document *doc, const char ***out, int32_t *count);
 
+typedef struct {
+    float x0, y0, x1, y1; /* in the page's points as displayed */
+    int32_t page;         /* where it goes; -1 for a URI */
+    float y;              /* points down that page */
+    const char *uri;      /* UTF-8; NULL for a link within the document */
+} tpz_link;
+
+/* The links on page. *out is one block for tpz_free, NULL when there are none. */
+tpz_status tpz_page_links(tpz_document *doc, int32_t page, tpz_link **out, int32_t *count);
+
 /* An incremental save must go to the file that was opened */
 tpz_status tpz_save(tpz_document *doc, const char *path, bool incremental);
 
