@@ -12,15 +12,19 @@ import androidx.core.os.BundleCompat
 class MainActivity : ComponentActivity() {
     private val model: ViewerModel by viewModels()
 
+    /** The documents intents brought, opened already */
+    private var handled = ArrayList<Uri>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        savedInstanceState?.let { BundleCompat.getParcelableArrayList(it, HANDLED, Uri::class.java) }?.let { handled = it }
         // Restored, the activity may come back with a new intent, which a dead process never
-        // saw: one but the last handled is opened
-        val handled = savedInstanceState?.let { BundleCompat.getParcelable(it, HANDLED, Uri::class.java) }
+        // saw, or with the one that started its task, long handled: only the first is opened
         val data = intent?.data
         // Without saved state, it may be the task's old intent, its read grant gone with the last process
-        if (data != null && (savedInstanceState == null || data != handled)) model.open(data, quiet = savedInstanceState == null)
+        if (data != null && data !in handled) model.open(data, quiet = savedInstanceState == null)
+        data?.let(::handle)
         setContent {
             TrapezistTheme {
                 Viewer(model)
@@ -31,16 +35,27 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.data?.let { uri -> model.leave { model.open(uri) } }
+        intent.data?.let { uri ->
+            handle(uri)
+            model.leave { model.open(uri) }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        intent?.data?.let { outState.putParcelable(HANDLED, it) }
+        outState.putParcelableArrayList(HANDLED, handled)
+    }
+
+    private fun handle(uri: Uri) {
+        if (handled.firstOrNull() == uri) return
+        handled.remove(uri)
+        handled += uri
+        // A handful is plenty: only the task's first intent, kept first, and the last come back
+        while (handled.size > 8) handled.removeAt(1)
     }
 
     private companion object {
-        /** The data of the last intent handled */
+        /** The data of the intents handled, oldest first */
         const val HANDLED = "handled"
     }
 }
