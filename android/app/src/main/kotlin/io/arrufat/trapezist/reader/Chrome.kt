@@ -13,16 +13,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
@@ -35,9 +38,10 @@ import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,46 +96,47 @@ internal fun StatusBarScrim(height: Dp) {
     )
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun TitlePill(title: String, edits: Edits, onBack: () -> Unit, onSave: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(
+internal fun ReaderTopBar(title: String, edits: Edits, onBack: () -> Unit, onSave: () -> Unit, modifier: Modifier = Modifier) {
+    TopAppBar(
         modifier = modifier,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        shadowElevation = 3.dp,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.animateContentSize()) {
-            IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
+        windowInsets = WindowInsets.statusBars,
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        navigationIcon = {
+            IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
                 Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
             }
-            if (edits.unsaved) {
-                val unsaved = stringResource(R.string.unsaved)
-                Box(
-                    Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                        .semantics { contentDescription = unsaved },
+        },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.animateContentSize()) {
+                if (edits.unsaved) {
+                    val unsaved = stringResource(R.string.unsaved)
+                    Box(
+                        Modifier
+                            .padding(end = 8.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .semantics { contentDescription = unsaved },
+                    )
+                }
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
                 )
             }
-            Text(
-                title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.MiddleEllipsis,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .padding(start = if (edits.unsaved) 8.dp else 4.dp, end = if (edits.unsaved) 8.dp else 20.dp, top = 10.dp, bottom = 10.dp),
-            )
+        },
+        actions = {
             if (edits.unsaved) {
                 FilledTonalButton(
                     onClick = onSave,
                     enabled = !edits.saving,
                     shapes = ButtonDefaults.shapes(),
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    modifier = Modifier.padding(end = 6.dp).heightIn(min = 40.dp),
+                    modifier = Modifier.padding(end = 8.dp).heightIn(min = 40.dp),
                 ) {
                     if (edits.saving) {
                         LoadingIndicator(Modifier.size(24.dp))
@@ -140,8 +145,8 @@ internal fun TitlePill(title: String, edits: Edits, onBack: () -> Unit, onSave: 
                     }
                 }
             }
-        }
-    }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

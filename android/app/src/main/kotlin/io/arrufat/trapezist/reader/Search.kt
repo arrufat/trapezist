@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -228,23 +229,21 @@ internal fun DrawScope.drawMatches(matches: List<SearchMatch>, current: SearchMa
 }
 
 /**
- * In the title's place: the query, a way out and the options, over a wavy line while pages are
+ * In the top bar's place: the query, a way out and the options, over a wavy line while pages are
  * being searched
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun SearchBar(search: SearchState, pageCount: Int, onSubmit: () -> Unit, modifier: Modifier = Modifier) {
+internal fun SearchTopBar(search: SearchState, pageCount: Int, onSubmit: () -> Unit, modifier: Modifier = Modifier) {
     val focus = remember { FocusRequester() }
     var menu by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (search.query.isEmpty()) focus.requestFocus() }
     Surface(
-        modifier = modifier.widthIn(max = 560.dp).fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        shadowElevation = 3.dp,
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.statusBarsPadding()) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = search::close, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
                     Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.close_search))
                 }
@@ -289,7 +288,7 @@ internal fun SearchBar(search: SearchState, pageCount: Int, onSubmit: () -> Unit
             if (search.scanning && pageCount > 0) {
                 LinearWavyProgressIndicator(
                     progress = { search.scanned.toFloat() / pageCount },
-                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
         }

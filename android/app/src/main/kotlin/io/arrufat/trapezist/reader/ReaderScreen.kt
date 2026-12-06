@@ -355,7 +355,7 @@ fun Reader(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // The keyboard while searching, else the navigation bar
     val bottomInset = maxOf(navBottom, WindowInsets.ime.asPaddingValues().calculateBottomPadding())
-    val clearTop = bars.calculateTopPadding() + 72.dp
+    val clearTop = bars.calculateTopPadding() + 64.dp
     val listBottom = navBottom + ToolbarRoom
     val clearBottom = bottomInset + ToolbarRoom
     val showMatch: (SearchMatch) -> Unit = { match ->
@@ -761,7 +761,6 @@ fun Reader(
                 onForget = { history.clear() },
             )
 
-            val titleModifier = Modifier.padding(top = bars.calculateTopPadding() + 12.dp, start = 16.dp, end = 16.dp)
             val toolbarModifier = Modifier.padding(bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset)
             val motion = MaterialTheme.motionScheme
             val chromeMode = when {
@@ -779,8 +778,8 @@ fun Reader(
                         label = "topChrome",
                     ) { activeMode ->
                         when (activeMode) {
-                            1 -> SearchBar(search, document.pageCount, onSubmit = { focusManager.clearFocus() }, titleModifier)
-                            2 -> AnnotateBar(
+                            1 -> SearchTopBar(search, document.pageCount, onSubmit = { focusManager.clearFocus() })
+                            2 -> AnnotateTopBar(
                                 tool = tool,
                                 settings = settings,
                                 edits = opened.edits,
@@ -789,9 +788,8 @@ fun Reader(
                                 onUndo = { undoOrRedo(false) },
                                 onRedo = { undoOrRedo(true) },
                                 onSave = onSave,
-                                modifier = titleModifier.padding(horizontal = 8.dp),
                             )
-                            else -> TitlePill(document.name, opened.edits, onBack, onSave, titleModifier.padding(horizontal = 8.dp))
+                            else -> ReaderTopBar(document.name, opened.edits, onBack, onSave)
                         }
                     }
                 },

@@ -1,7 +1,6 @@
 package io.arrufat.trapezist.reader
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,14 +11,16 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
@@ -30,8 +31,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,10 +60,10 @@ import io.arrufat.trapezist.data.Settings
 /** What a finger does on the pages while annotating; [Hand] scrolls, as when reading */
 enum class Tool { Hand, Marker, Pen, Note }
 
-/** Top pill while annotating: active tool state, undo/redo, and save when modified */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** Top app bar while annotating: active tool state, undo/redo, and save when modified */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun AnnotateBar(
+internal fun AnnotateTopBar(
     tool: Tool,
     settings: Settings,
     edits: Edits,
@@ -80,19 +82,18 @@ internal fun AnnotateBar(
             Tool.Note -> R.string.note
         },
     )
-    Surface(
+    TopAppBar(
         modifier = modifier,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        shadowElevation = 3.dp,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.animateContentSize().padding(start = 18.dp, end = 6.dp)) {
+        windowInsets = WindowInsets.statusBars,
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        title = {
             Text(
                 label,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleMedium,
                 color = if (tool == Tool.Hand) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(end = 4.dp),
             )
+        },
+        actions = {
             IconButton(onClick = onUndo, enabled = canUndo, shapes = IconButtonDefaults.shapes()) {
                 Icon(painterResource(R.drawable.ic_undo), contentDescription = stringResource(R.string.undo))
             }
@@ -105,7 +106,7 @@ internal fun AnnotateBar(
                     enabled = !edits.saving,
                     shapes = ButtonDefaults.shapes(),
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    modifier = Modifier.padding(start = 4.dp).heightIn(min = 40.dp),
+                    modifier = Modifier.padding(end = 8.dp).heightIn(min = 40.dp),
                 ) {
                     if (edits.saving) {
                         LoadingIndicator(Modifier.size(24.dp))
@@ -114,8 +115,8 @@ internal fun AnnotateBar(
                     }
                 }
             }
-        }
-    }
+        },
+    )
 }
 
 /**
