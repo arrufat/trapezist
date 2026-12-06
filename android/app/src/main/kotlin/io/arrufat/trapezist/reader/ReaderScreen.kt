@@ -205,6 +205,8 @@ fun Reader(
     val styles = rememberSaveable(saver = Styles.Saver) { Styles() }
     var picked by remember { mutableStateOf<Picked?>(null) }
     var noting by remember { mutableStateOf<Noting?>(null) }
+    // A text field being filled in
+    var filling by remember { mutableStateOf<Listed?>(null) }
     // Once a stylus has drawn, fingers only scroll and zoom: a palm resting on the screen draws nothing
     var stylusSeen by rememberSaveable { mutableStateOf(false) }
     // One edit at a time, so each sees the ids the last one left
@@ -469,22 +471,37 @@ fun Reader(
                             // A link first, else the chrome comes and goes
                             onTap = { at ->
                                 focusManager.clearFocus()
-                                if (selection != null || picked != null) {
+                                if (selection != null || picked != null || filling != null) {
+                                    // A field being filled in is done, losing focus
                                     selection = null
                                     picked = null
                                     return@detectTapGestures
                                 }
-                                if (annotating && tool == Tool.Note) {
-                                    // A note opened, else a new one, its icon centered where it's tapped
-                                    val point = pagePointAt(rows, list, zoom, at) ?: return@detectTapGestures
-                                    scope.launch {
+                                scope.launch {
+                                    // A form field first
+                                    val field = fieldAt(document, rows, list, zoom, at)
+                                    if (field != null) {
+                                        if (field.annot.widget == Annot.WIDGET_TEXT) {
+                                            revealField(list, rows, zoom, field)
+                                            filling = field
+                                        } else {
+                                            edit {
+                                                document.toggle(field.page, field.annot.id)
+                                                // A radio button's group may be on other pages too
+                                                val changed = Changed(field.page.takeIf { field.annot.widget == Annot.WIDGET_CHECKBOX })
+                                                opened.edits.apply(document, changed, opened.thumbnails)
+                                            }
+                                        }
+                                        return@launch
+                                    }
+                                    if (annotating && tool == Tool.Note) {
+                                        // A note opened, else a new one, its icon centered where it's tapped
+                                        val point = pagePointAt(rows, list, zoom, at) ?: return@launch
                                         val hit = annotAt(document, rows, list, zoom, at)?.takeIf { it.annot.type == Annot.NOTE }
                                         noting = hit?.annot?.noting(hit.page, editable = true)
                                             ?: Noting(point.page, 0, "", point.x - NoteIcon / 2, point.y - NoteIcon / 2)
+                                        return@launch
                                     }
-                                    return@detectTapGestures
-                                }
-                                scope.launch {
                                     val link = linkAt(document, rows, list, zoom, at)
                                     val uri = link?.uri
                                     when {
@@ -643,6 +660,22 @@ fun Reader(
                             }
                         },
                     )
+                }
+
+                filling?.let { field ->
+                    val placement = placementOf(rows, list, zoom, field.page) ?: return@let
+                    FieldEditor(field, placement, dark) { text ->
+                        // Once, though both the keyboard's Done and losing focus end it
+                        if (filling === field) {
+                            filling = null
+                            if (text != field.annot.contents.orEmpty()) {
+                                edit {
+                                    document.fill(field.page, field.annot.id, text)
+                                    opened.edits.apply(document, Changed(field.page), opened.thumbnails)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 noting?.let { note ->

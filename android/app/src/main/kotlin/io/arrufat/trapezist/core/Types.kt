@@ -97,7 +97,7 @@ class Annot(
         const val STAMP = 13
         const val INK = 15
         const val POPUP = 16
-        const val WIDGET = 20
+        const val WIDGET = 21
 
         const val WIDGET_TEXT = 1
         const val WIDGET_CHECKBOX = 2

@@ -211,8 +211,9 @@ enum {
     TPZ_ANNOT_STAMP = 13,
     TPZ_ANNOT_CARET = 14,
     TPZ_ANNOT_INK = 15,
+    TPZ_ANNOT_POPUP = 16,
     TPZ_ANNOT_FILE_ATTACHMENT = 17,
-    TPZ_ANNOT_WIDGET = 20,
+    TPZ_ANNOT_WIDGET = 21,
 };
 
 /* A widget's kind of form field */
@@ -276,6 +277,11 @@ tpz_status tpz_add_note(tpz_document *doc, int32_t page, float x, float y, const
                         const char *text, int32_t *id);
 /* A note's text, or any annotation's comment */
 tpz_status tpz_set_annot_contents(tpz_document *doc, int32_t page, int32_t id, const char *text);
+
+/* Form fields, whose tpz_annot.contents is their value. Checks or unchecks a checkbox, or
+ * chooses a radio button, which unchooses the others in its group: on any page. */
+tpz_status tpz_toggle_widget(tpz_document *doc, int32_t page, int32_t id);
+tpz_status tpz_set_text_widget_value(tpz_document *doc, int32_t page, int32_t id, const char *text);
 
 /* What an undo or a redo changed */
 typedef enum {

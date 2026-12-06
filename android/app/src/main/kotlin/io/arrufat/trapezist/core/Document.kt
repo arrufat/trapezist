@@ -153,6 +153,12 @@ class Document private constructor(
     /** A note's text, or another annotation's comment */
     suspend fun setContents(page: Int, id: Int, text: String) = onThread { Native.setAnnotContents(handle, page, id, text) }
 
+    /** Checks or unchecks a checkbox, or chooses a radio button, which unchooses others in its group on any page */
+    suspend fun toggle(page: Int, id: Int) = onThread { Native.toggleWidget(handle, page, id) }
+
+    /** A text field's value */
+    suspend fun fill(page: Int, id: Int, text: String) = onThread { Native.setTextWidgetValue(handle, page, id, text) }
+
     /** A new [color], null to keep it, and stroke [width], 0 to keep it */
     suspend fun restyle(page: Int, id: Int, color: Int?, width: Float = 0f) = onThread {
         Native.setAnnotStyle(handle, page, id, color?.let(::rgb), width)

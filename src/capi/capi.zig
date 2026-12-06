@@ -519,7 +519,7 @@ export fn tpz_page_annots(doc: *Document, page: i32, out: *?[*]Annot, count: *i3
     for (annots, block.items) |a, *item| {
         item.* = .{
             .id = a.obj_num,
-            .type = @intFromEnum(a.annot_type),
+            .type = @backingInt(a.annot_type),
             .widget = switch (a.widget_type) {
                 .none => 0,
                 .text => 1,
@@ -542,6 +542,18 @@ export fn tpz_page_annots(doc: *Document, page: i32, out: *?[*]Annot, count: *i3
     out.* = block.items.ptr;
     count.* = @intCast(annots.len);
     return .ok;
+}
+
+// trapezist.h's TPZ_ANNOT_* are MuPDF's numbers, which a new MuPDF may move
+comptime {
+    const T = Document.AnnotType;
+    for ([_]struct { T, c_int }{
+        .{ .note, 0 },      .{ .free_text, 2 }, .{ .line, 3 },        .{ .square, 4 },
+        .{ .circle, 5 },    .{ .polygon, 6 },   .{ .polyline, 7 },    .{ .highlight, 8 },
+        .{ .underline, 9 }, .{ .squiggly, 10 }, .{ .strike_out, 11 }, .{ .redact, 12 },
+        .{ .stamp, 13 },    .{ .caret, 14 },    .{ .ink, 15 },        .{ .file_attachment, 17 },
+        .{ .widget, 21 },
+    }) |pair| if (@backingInt(pair[0]) != pair[1]) @compileError("TPZ_ANNOT_" ++ @tagName(pair[0]) ++ " moved in MuPDF");
 }
 
 export fn tpz_set_annot_author(name: ?[*:0]const u8) void {
@@ -644,6 +656,26 @@ export fn tpz_set_annot_contents(doc: *Document, page: i32, id: i32, text: [*:0]
         .status => |st| return st,
     };
     doc.setAnnotContents(i, id, std.mem.span(text), false) catch return .edit_failed;
+    return .ok;
+}
+
+/// Checks or unchecks a checkbox, or chooses a radio button: one in its group, maybe on
+/// other pages
+export fn tpz_toggle_widget(doc: *Document, page: i32, id: i32) Status {
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    doc.toggleWidget(i, id) catch return .edit_failed;
+    return .ok;
+}
+
+export fn tpz_set_text_widget_value(doc: *Document, page: i32, id: i32, text: [*:0]const u8) Status {
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    doc.setTextWidgetValue(i, id, std.mem.span(text)) catch return .edit_failed;
     return .ok;
 }
 
@@ -1098,6 +1130,47 @@ test "C API finds a place again by its words" {
     try std.testing.expectEqual(Status.ok, tpz_words_from(d, 1, 600, &none));
     try std.testing.expectEqual(null, none);
     try std.testing.expectEqual(Status.out_of_range, tpz_find_near(d, "x", 2, &page, &y));
+}
+
+test "C API fills a form's text field and checks its checkbox" {
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_form.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
+    try tests.writePdf(io(), path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] /DA (/Helv 0 Tf 0 g) >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R 5 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /Rect [72 700 300 720] /P 3 0 R /F 4 /DA (/Helv 0 Tf 0 g) >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Btn /T (Agree) /Rect [72 650 90 668] /P 3 0 R /F 4 /V /Off /AS /Off /AP << /N << /Yes 6 0 R /Off 6 0 R >> >> >>",
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 18 18] /Length 0 >> stream\n\nendstream",
+    });
+
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, null, 0));
+    const d = doc.?;
+    defer tpz_close(d);
+    var annots: ?[*]Annot = null;
+    var count: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 0, &annots, &count));
+    var text: i32 = 0;
+    var check: i32 = 0;
+    for (annots.?[0..@intCast(count)]) |a| switch (a.widget) {
+        1 => text = a.id,
+        2 => check = a.id,
+        else => {},
+    };
+    tpz_free(annots);
+    try std.testing.expect(text > 0 and check > 0);
+
+    try std.testing.expectEqual(Status.ok, tpz_set_text_widget_value(d, 0, text, "Ada ✓"));
+    try std.testing.expectEqual(Status.ok, tpz_toggle_widget(d, 0, check));
+    try std.testing.expectEqual(Status.out_of_range, tpz_toggle_widget(d, 1, check));
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 0, &annots, &count));
+    defer tpz_free(annots);
+    for (annots.?[0..@intCast(count)]) |a| {
+        const value = std.mem.span(a.contents.?);
+        try std.testing.expectEqualStrings(if (a.id == text) "Ada ✓" else "Yes", value);
+    }
 }
 
 test "C API marks text up, changes it, undoes, redoes, deletes and saves it" {

@@ -651,6 +651,21 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_setAnnotContents(JN
     if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't change the note");
 }
 
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_toggleWidget(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                          jint id) {
+    tpz_status st = tpz_toggle_widget(DOC(doc), page, id);
+    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't change the field");
+}
+
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_setTextWidgetValue(JNIEnv *env, jclass cls, jlong doc,
+                                                                                jint page, jint id, jstring text) {
+    char *t = jstring_to_utf8(env, text);
+    if (!t) return;
+    tpz_status st = tpz_set_text_widget_value(DOC(doc), page, id, t);
+    free(t);
+    if (st != TPZ_OK) throw_status(env, st, tpz_last_error(DOC(doc)), "Can't fill the field in");
+}
+
 JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_canUndo(JNIEnv *env, jclass cls, jlong doc) {
     return tpz_can_undo(DOC(doc));
 }

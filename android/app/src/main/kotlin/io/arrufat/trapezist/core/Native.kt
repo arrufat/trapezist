@@ -80,6 +80,10 @@ internal object Native {
 
     @JvmStatic external fun setAnnotContents(doc: Long, page: Int, id: Int, text: String)
 
+    @JvmStatic external fun toggleWidget(doc: Long, page: Int, id: Int)
+
+    @JvmStatic external fun setTextWidgetValue(doc: Long, page: Int, id: Int, text: String)
+
     @JvmStatic external fun canUndo(doc: Long): Boolean
 
     @JvmStatic external fun canRedo(doc: Long): Boolean
