@@ -22,7 +22,8 @@ such as Adobe Acrobat Pro:
   deleted from the file, not hidden under a black box.
 - **Page organization**: reorder, rotate, delete and extract pages, or insert pages from
   another document.
-- **Crop to content**, with a margin around it, page by page or one size for all.
+- **Cropping**: to the content, with a margin around it, page by page or one size for all;
+  a margin off the page edges; or the removal of crops made earlier, by any app.
 - **Compression**: rewrite a PDF smaller, removing unused and duplicate objects.
 - **Password protection** with AES-256, with permissions for what readers may do, or its
   removal.
