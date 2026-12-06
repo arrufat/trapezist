@@ -30,6 +30,8 @@ static struct {
     jmethodID outline_item_new;
     jclass link;
     jmethodID link_new;
+    jclass search_match;
+    jmethodID search_match_new;
     jobject argb_8888;
 } J;
 
@@ -52,10 +54,13 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
         !(J.bitmap = global_class(env, "android/graphics/Bitmap")) ||
         !(J.string = global_class(env, "java/lang/String")) ||
         !(J.outline_item = global_class(env, "io/arrufat/trapezist/core/OutlineItem")) ||
-        !(J.link = global_class(env, "io/arrufat/trapezist/core/Link")))
+        !(J.link = global_class(env, "io/arrufat/trapezist/core/Link")) ||
+        !(J.search_match = global_class(env, "io/arrufat/trapezist/core/SearchMatch")))
         return JNI_ERR;
     J.link_new = (*env)->GetMethodID(env, J.link, "<init>", "(FFFFIFLjava/lang/String;)V");
     if (!J.link_new) return JNI_ERR;
+    J.search_match_new = (*env)->GetMethodID(env, J.search_match, "<init>", "(I[FLjava/lang/String;II)V");
+    if (!J.search_match_new) return JNI_ERR;
     J.outline_item_new = (*env)->GetMethodID(env, J.outline_item, "<init>", "(Ljava/lang/String;IFI)V");
     if (!J.outline_item_new) return JNI_ERR;
     J.bitmap_create = (*env)->GetStaticMethodID(env, J.bitmap, "createBitmap",
@@ -99,6 +104,20 @@ static jstring utf8_to_jstring(JNIEnv *env, const char *s, size_t len) {
     jstring str = (*env)->NewString(env, out, (jsize)n);
     if (out != stack) free(out);
     return str;
+}
+
+/* How many UTF-16 units len bytes of UTF-8 make, as utf8_to_jstring decodes them */
+static jint utf16_length(const char *s, size_t len) {
+    jint n = 0;
+    const unsigned char *p = (const unsigned char *)s, *end = p + len;
+    while (p < end) {
+        uint32_t c = *p++;
+        int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+        int i = 0;
+        while (i < extra && p < end && (*p & 0xC0) == 0x80) { p++; i++; }
+        n += extra == 3 && i == 3 ? 2 : 1;
+    }
+    return n;
 }
 
 static jstring cstr_to_jstring(JNIEnv *env, const char *s) {
@@ -361,5 +380,42 @@ JNIEXPORT jobjectArray JNICALL Java_io_arrufat_trapezist_core_Native_pageLinks(J
         (*env)->DeleteLocalRef(env, link);
     }
     tpz_free(links);
+    return array;
+}
+
+JNIEXPORT jobjectArray JNICALL Java_io_arrufat_trapezist_core_Native_searchPage(JNIEnv *env, jclass cls, jlong doc,
+                                                                                jint page, jstring query, jint flags) {
+    char *q = jstring_to_utf8(env, query);
+    if (!q) return NULL;
+    tpz_search_match *found;
+    int32_t n;
+    tpz_status st = tpz_search_page(DOC(doc), page, q, (uint32_t)flags, &found, &n);
+    free(q);
+    if (st != TPZ_OK) {
+        throw_status(env, st, NULL, "Can't search the page");
+        return NULL;
+    }
+    jobjectArray array = (*env)->NewObjectArray(env, n, J.search_match, NULL);
+    for (int32_t i = 0; array && i < n; i++) {
+        tpz_search_match *m = &found[i];
+        jfloatArray rects = (*env)->NewFloatArray(env, m->rect_count * 4);
+        if (!rects) { array = NULL; break; }
+        (*env)->SetFloatArrayRegion(env, rects, 0, m->rect_count * 4, (const jfloat *)m->rects);
+        jstring context = NULL;
+        jint start = 0, length = 0;
+        if (m->context) {
+            if (!(context = cstr_to_jstring(env, m->context))) { array = NULL; break; }
+            /* Bytes become UTF-16 indices, as Kotlin counts them */
+            start = utf16_length(m->context, (size_t)m->match_start);
+            length = utf16_length(m->context + m->match_start, (size_t)m->match_len);
+        }
+        jobject match = (*env)->NewObject(env, J.search_match, J.search_match_new, page, rects, context, start, length);
+        (*env)->DeleteLocalRef(env, rects);
+        if (context) (*env)->DeleteLocalRef(env, context);
+        if (!match) { array = NULL; break; }
+        (*env)->SetObjectArrayElement(env, array, i, match);
+        (*env)->DeleteLocalRef(env, match);
+    }
+    tpz_free(found);
     return array;
 }

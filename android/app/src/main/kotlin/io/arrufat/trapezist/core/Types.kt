@@ -21,6 +21,26 @@ class Link(val x0: Float, val y0: Float, val x1: Float, val y1: Float, val page:
     fun contains(x: Float, y: Float, slop: Float = 0f): Boolean = x in x0 - slop..x1 + slop && y in y0 - slop..y1 + slop
 }
 
+/**
+ * Where a search matched on [page]: a rectangle per line it spans, as `x0, y0, x1, y1` in the
+ * page's points as displayed, and the lines' text as [context], the match being [length]
+ * characters from [start]. Made by JNI.
+ */
+@Keep
+class SearchMatch(val page: Int, val rects: FloatArray, val context: String?, val start: Int, val length: Int) {
+    /** The top of its first line, in points */
+    val top: Float get() = rects[1]
+
+    /** The bottom of its last line, in points */
+    val bottom: Float get() = rects[rects.size - 1]
+}
+
+/** How a search matches; accents are ignored by default, being a chore to type on a phone */
+data class SearchOptions(val matchCase: Boolean = false, val wholeWords: Boolean = false, val ignoreAccents: Boolean = true) {
+    /** As `TPZ_SEARCH_*` */
+    val flags: Int get() = (if (matchCase) 1 else 0) or (if (wholeWords) 2 else 0) or (if (ignoreAccents) 4 else 0)
+}
+
 /** The document needs a password, or the one given was wrong. Thrown from JNI. */
 @Keep
 class PasswordException(message: String) : IOException(message)

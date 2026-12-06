@@ -68,6 +68,11 @@ class Document private constructor(
         linksRead.getOrPut(page) { Native.pageLinks(handle, page).asList() }
     }
 
+    /** Where [query] occurs on [page], in reading order */
+    suspend fun search(page: Int, query: String, options: SearchOptions): List<SearchMatch> = onThread {
+        Native.searchPage(handle, page, query, options.flags).asList()
+    }
+
     /** MuPDF's metadata, such as `info:Title` or `format`; null if absent */
     suspend fun metadata(key: String): String? = onThread { Native.metadata(handle, key) }
 

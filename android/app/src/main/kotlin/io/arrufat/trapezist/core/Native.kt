@@ -32,6 +32,9 @@ internal object Native {
     /** The links on [page] */
     @JvmStatic external fun pageLinks(doc: Long, page: Int): Array<Link>
 
+    /** Where [query] occurs on [page], with [SearchOptions.flags]; a bad regexp throws IllegalArgumentException */
+    @JvmStatic external fun searchPage(doc: Long, page: Int, query: String, flags: Int): Array<SearchMatch>
+
     /** Each page's width and height in points, as displayed: `[w0, h0, w1, h1, ...]` */
     @JvmStatic external fun pageSizes(doc: Long): FloatArray
 

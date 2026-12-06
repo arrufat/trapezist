@@ -238,7 +238,7 @@ export fn tpz_outline(doc: *Document, out: *?[*]OutlineItem, count: *i32) Status
     if (items.len == 0) return .ok;
     var strings: usize = 0;
     for (items) |item| strings += item.title.len + 1;
-    const block = Block(OutlineItem).alloc(items.len, strings) orelse return .out_of_memory;
+    var block = Block(OutlineItem).alloc(items.len, strings) orelse return .out_of_memory;
     for (items, block.items) |item, *dst| dst.* = .{
         .title = block.string(item.title),
         .page = if (item.page) |p| @intCast(p) else -1,
@@ -261,7 +261,7 @@ export fn tpz_page_labels(doc: *Document, out: *?[*]?[*:0]const u8, count: *i32)
     for (0..n) |i| if (doc.pageLabel(i)) |l| {
         strings += l.len + 1;
     };
-    const block = Block(?[*:0]const u8).alloc(n, strings) orelse return .out_of_memory;
+    var block = Block(?[*:0]const u8).alloc(n, strings) orelse return .out_of_memory;
     for (block.items, 0..) |*dst, i| dst.* = if (doc.pageLabel(i)) |l| block.string(l) else null;
     out.* = block.items.ptr;
     count.* = @intCast(n);
@@ -295,7 +295,7 @@ export fn tpz_page_links(doc: *Document, page: i32, out: *?[*]Link, count: *i32)
         .external => |uri| strings += uri.len + 1,
         .internal => {},
     };
-    const block = Block(Link).alloc(links.len, strings) orelse return .out_of_memory;
+    var block = Block(Link).alloc(links.len, strings) orelse return .out_of_memory;
     for (links, block.items) |l, *dst| {
         dst.* = .{ .x0 = l.rect.x0, .y0 = l.rect.y0, .x1 = l.rect.x1, .y1 = l.rect.y1, .page = -1, .y = 0, .uri = null };
         switch (l.target) {
@@ -311,7 +311,96 @@ export fn tpz_page_links(doc: *Document, page: i32, out: *?[*]Link, count: *i32)
     return .ok;
 }
 
-/// One malloc block for `tpz_free`: an array of `T`, then the strings its items point to
+/// Mirrors `tpz_rect`
+pub const Rect = extern struct { x0: f32, y0: f32, x1: f32, y1: f32 };
+
+/// Mirrors the `TPZ_SEARCH_*` flags
+const SearchFlags = packed struct(u32) {
+    case_sensitive: bool = false,
+    whole_words: bool = false,
+    ignore_accents: bool = false,
+    regex: bool = false,
+    _: u28 = 0,
+};
+
+/// Mirrors `tpz_search_match`
+pub const SearchMatch = extern struct {
+    /// One per line the match spans
+    rects: [*]const Rect,
+    rect_count: i32,
+    /// The lines it spans, joined; null if they couldn't be read
+    context: ?[*:0]const u8,
+    /// The match, in bytes within `context`
+    match_start: i32,
+    match_len: i32,
+};
+
+/// Where `query` occurs on `page`, in reading order, in the page's points as displayed.
+/// `out` is one block for `tpz_free`, NULL when there are none; an empty query finds
+/// nothing, and a regexp that doesn't compile is an invalid argument.
+export fn tpz_search_page(doc: *Document, page: i32, query: ?[*:0]const u8, flags: u32, out: *?[*]SearchMatch, count: *i32) Status {
+    out.* = null;
+    count.* = 0;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const q = std.mem.span(query orelse return .invalid_argument);
+    const f: SearchFlags = @bitCast(flags);
+    if (f._ != 0) return .invalid_argument;
+    if (q.len == 0) return .ok;
+    const options: Document.SearchOptions = .{
+        .case_sensitive = f.case_sensitive,
+        .whole_words = f.whole_words,
+        .ignore_accents = f.ignore_accents,
+        .regex = f.regex,
+    };
+    const needle = options.needle(allocator, q) catch return .out_of_memory;
+    defer allocator.free(needle);
+    if (options.usesRegex() and !doc.searchNeedleValid(needle, options)) return .invalid_argument;
+
+    var found: std.ArrayList(Document.SearchMatch) = .empty;
+    defer {
+        for (found.items) |m| m.deinit(allocator);
+        found.deinit(allocator);
+    }
+    doc.searchPage(allocator, i, needle, options, &found) catch |e| switch (e) {
+        error.OutOfMemory => return .out_of_memory,
+        else => return .read_failed,
+    };
+    if (found.items.len == 0) return .ok;
+
+    var rects: usize = 0;
+    var strings: usize = 0;
+    for (found.items) |m| {
+        rects += 1 + m.more.len;
+        if (m.context) |cx| strings += cx.len + 1;
+    }
+    var block = Block(SearchMatch).alloc(found.items.len, rects * @sizeOf(Rect) + strings) orelse return .out_of_memory;
+    // Rects first, while what's left of the block is still aligned for them
+    const all = block.take(Rect, rects);
+    var next: usize = 0;
+    for (found.items, block.items) |m, *dst| {
+        const mine = all[next .. next + 1 + m.more.len];
+        next += mine.len;
+        mine[0] = rect(m.rect);
+        for (m.more, mine[1..]) |r, *d| d.* = rect(r);
+        dst.* = .{
+            .rects = mine.ptr,
+            .rect_count = @intCast(mine.len),
+            .context = if (m.context) |cx| block.string(cx) else null,
+            .match_start = @intCast(m.match_start),
+            .match_len = @intCast(m.match_len),
+        };
+    }
+    out.* = block.items.ptr;
+    count.* = @intCast(found.items.len);
+    return .ok;
+}
+
+fn rect(r: Document.SelectionRect) Rect {
+    return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
+}
+
+/// One malloc block for `tpz_free`: an array of `T`, then what its items point to: arrays
+/// taken first, then strings
 fn Block(comptime T: type) type {
     return struct {
         items: []T,
@@ -324,13 +413,21 @@ fn Block(comptime T: type) type {
             return .{ .items = @as([*]T, @ptrCast(@alignCast(raw)))[0..n], .rest = raw[head .. head + string_bytes] };
         }
 
+        /// Room for `n` of `U` from what's left; before any string, so it stays aligned
+        fn take(self: *@This(), comptime U: type, n: usize) []U {
+            comptime std.debug.assert(@sizeOf(T) % @alignOf(U) == 0);
+            std.debug.assert(std.mem.isAligned(@intFromPtr(self.rest.ptr), @alignOf(U)));
+            const bytes = self.rest[0 .. n * @sizeOf(U)];
+            self.rest = self.rest[bytes.len..];
+            return @as([*]U, @ptrCast(@alignCast(bytes.ptr)))[0..n];
+        }
+
         /// Copies `s` in, NUL-terminated
-        fn string(self: *const @This(), s: []const u8) [*:0]const u8 {
-            const self_mut: *@This() = @constCast(self);
-            const dst = self_mut.rest[0 .. s.len + 1];
+        fn string(self: *@This(), s: []const u8) [*:0]const u8 {
+            const dst = self.rest[0 .. s.len + 1];
             @memcpy(dst[0..s.len], s);
             dst[s.len] = 0;
-            self_mut.rest = self_mut.rest[s.len + 1 ..];
+            self.rest = self.rest[s.len + 1 ..];
             return dst[0..s.len :0];
         }
     };
@@ -539,4 +636,72 @@ test "C API lists a page's links, within the document and out of it" {
     try std.testing.expectEqual(Status.ok, tpz_page_links(d, 1, &none, &n));
     try std.testing.expectEqual(null, none);
     try std.testing.expectEqual(Status.out_of_range, tpz_page_links(d, 2, &none, &n));
+}
+
+test "C API searches a page, across lines, with flags" {
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_search.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
+    // WinAnsi 0xE9 is "é"; the second line starts 20 points below the first
+    const text = "BT /F1 14 Tf 72 700 Td (alpha beta caf\xe9) Tj 0 -20 Td (beta gamma) Tj ET";
+    try tests.writePdf(io(), path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [ 3 0 R 5 0 R ] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> >> /Contents 4 0 R >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ text.len, text }),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    });
+
+    var err_buf: [256]u8 = undefined;
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, &err_buf, err_buf.len));
+    defer tpz_close(doc);
+    const d = doc.?;
+
+    var found: ?[*]SearchMatch = undefined;
+    var n: i32 = undefined;
+    try std.testing.expectEqual(Status.ok, tpz_search_page(d, 0, "BETA", 0, &found, &n));
+    try std.testing.expectEqual(2, n);
+    const first = found.?[0];
+    try std.testing.expectEqual(1, first.rect_count);
+    // 700 up from the bottom of 792 is 92 down; the glyphs sit above the baseline
+    try std.testing.expect(first.rects[0].y0 < 92 and first.rects[0].y1 > 85);
+    try std.testing.expect(found.?[1].rects[0].y0 > first.rects[0].y0 + 10);
+    tpz_free(found);
+
+    // Across the line break: a rect per line, and the lines joined for the context
+    try std.testing.expectEqual(Status.ok, tpz_search_page(d, 0, "caf\xc3\xa9 beta", 0, &found, &n));
+    try std.testing.expectEqual(1, n);
+    const across = found.?[0];
+    try std.testing.expectEqual(2, across.rect_count);
+    const context = std.mem.span(across.context.?);
+    const start: usize = @intCast(across.match_start);
+    try std.testing.expectEqualStrings("caf\xc3\xa9 beta", context[start..][0..@intCast(across.match_len)]);
+    tpz_free(found);
+
+    const case_sensitive = 1;
+    const whole_words = 2;
+    const ignore_accents = 4;
+    const regex = 8;
+    try std.testing.expectEqual(Status.ok, tpz_search_page(d, 0, "BETA", case_sensitive, &found, &n));
+    try std.testing.expectEqual(null, found);
+    try std.testing.expectEqual(Status.ok, tpz_search_page(d, 0, "alp", whole_words, &found, &n));
+    try std.testing.expectEqual(0, n);
+    try std.testing.expectEqual(Status.ok, tpz_search_page(d, 0, "cafe", ignore_accents, &found, &n));
+    try std.testing.expectEqual(1, n);
+    tpz_free(found);
+    try std.testing.expectEqual(Status.ok, tpz_search_page(d, 0, "g.m+a", regex, &found, &n));
+    try std.testing.expectEqual(1, n);
+    tpz_free(found);
+
+    var none: ?[*]SearchMatch = undefined;
+    try std.testing.expectEqual(Status.invalid_argument, tpz_search_page(d, 0, "al(", regex, &none, &n));
+    try std.testing.expectEqual(null, none);
+    try std.testing.expectEqual(Status.invalid_argument, tpz_search_page(d, 0, "a", 1 << 9, &none, &n));
+    try std.testing.expectEqual(Status.ok, tpz_search_page(d, 0, "", 0, &none, &n));
+    try std.testing.expectEqual(null, none);
+    try std.testing.expectEqual(Status.ok, tpz_search_page(d, 1, "alpha", 0, &none, &n));
+    try std.testing.expectEqual(0, n);
+    try std.testing.expectEqual(Status.out_of_range, tpz_search_page(d, 2, "alpha", 0, &none, &n));
 }

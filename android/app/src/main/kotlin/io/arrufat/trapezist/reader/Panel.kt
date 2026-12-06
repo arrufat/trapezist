@@ -87,18 +87,31 @@ internal class PanelContent(
     val sizes: List<SizeF>,
     val thumbnails: Thumbnails,
     val dark: Boolean,
+    /** While searching */
+    val search: SearchState?,
 ) {
     fun label(page: Int): String = labels?.getOrNull(page) ?: (page + 1).toString()
 }
 
-internal enum class PanelTab { Contents, Pages }
+internal enum class PanelTab { Contents, Pages, Results }
+
+/** Results only while searching */
+private fun PanelContent.tabs(): List<PanelTab> =
+    if (search != null) PanelTab.entries else PanelTab.entries - PanelTab.Results
 
 /** Somewhere to go: a page, and a point down it in points */
 internal typealias Jump = (page: Int, y: Float) -> Unit
 
 /** Beside the pages, at expanded widths: stays open while reading */
 @Composable
-internal fun PanelPane(content: PanelContent, tab: PanelTab, onTab: (PanelTab) -> Unit, onJump: Jump, onClose: () -> Unit) {
+internal fun PanelPane(
+    content: PanelContent,
+    tab: PanelTab,
+    onTab: (PanelTab) -> Unit,
+    onJump: Jump,
+    onResult: (Int) -> Unit,
+    onClose: () -> Unit,
+) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier
@@ -107,12 +120,12 @@ internal fun PanelPane(content: PanelContent, tab: PanelTab, onTab: (PanelTab) -
     ) {
         Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Start))) {
             Row(Modifier.fillMaxWidth().padding(end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Tabs(tab, onTab, Modifier.weight(1f))
+                Tabs(content, tab, onTab, Modifier.weight(1f))
                 IconButton(onClick = onClose) {
                     Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close_panel))
                 }
             }
-            Body(content, tab, onJump, Modifier.weight(1f))
+            Body(content, tab, onJump, onResult, Modifier.weight(1f))
         }
     }
 }
@@ -120,18 +133,30 @@ internal fun PanelPane(content: PanelContent, tab: PanelTab, onTab: (PanelTab) -
 /** Over the pages, on phones: a jump closes it */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PanelSheet(content: PanelContent, tab: PanelTab, onTab: (PanelTab) -> Unit, onJump: Jump, onClose: () -> Unit) {
+internal fun PanelSheet(
+    content: PanelContent,
+    tab: PanelTab,
+    onTab: (PanelTab) -> Unit,
+    onJump: Jump,
+    onResult: (Int) -> Unit,
+    onClose: () -> Unit,
+) {
     // Fully open: a table of contents wants the height
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet) {
-        Tabs(tab, onTab)
+        val hide = { scope.launch { sheet.hide() }.invokeOnCompletion { onClose() } }
+        Tabs(content, tab, onTab)
         Body(
             content,
             tab,
             onJump = { page, y ->
                 onJump(page, y)
-                scope.launch { sheet.hide() }.invokeOnCompletion { onClose() }
+                hide()
+            },
+            onResult = {
+                onResult(it)
+                hide()
             },
             Modifier.fillMaxHeight(),
         )
@@ -140,9 +165,10 @@ internal fun PanelSheet(content: PanelContent, tab: PanelTab, onTab: (PanelTab) 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Tabs(tab: PanelTab, onTab: (PanelTab) -> Unit, modifier: Modifier = Modifier) {
-    PrimaryTabRow(selectedTabIndex = tab.ordinal, modifier = modifier, containerColor = Color.Transparent) {
-        for (each in PanelTab.entries) {
+private fun Tabs(content: PanelContent, tab: PanelTab, onTab: (PanelTab) -> Unit, modifier: Modifier = Modifier) {
+    val tabs = content.tabs()
+    PrimaryTabRow(selectedTabIndex = tabs.indexOf(tab).coerceAtLeast(0), modifier = modifier, containerColor = Color.Transparent) {
+        for (each in tabs) {
             Tab(
                 selected = each == tab,
                 onClick = { onTab(each) },
@@ -152,6 +178,7 @@ private fun Tabs(tab: PanelTab, onTab: (PanelTab) -> Unit, modifier: Modifier = 
                             when (each) {
                                 PanelTab.Contents -> R.string.contents
                                 PanelTab.Pages -> R.string.pages
+                                PanelTab.Results -> R.string.results
                             },
                         ),
                     )
@@ -162,10 +189,12 @@ private fun Tabs(tab: PanelTab, onTab: (PanelTab) -> Unit, modifier: Modifier = 
 }
 
 @Composable
-private fun Body(content: PanelContent, tab: PanelTab, onJump: Jump, modifier: Modifier = Modifier) {
-    when (tab) {
-        PanelTab.Contents -> Contents(content, onJump = { onJump(it.page, it.y) }, modifier)
-        PanelTab.Pages -> PageGrid(content, onJump = { onJump(it, 0f) }, modifier)
+private fun Body(content: PanelContent, tab: PanelTab, onJump: Jump, onResult: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val search = content.search
+    when {
+        tab == PanelTab.Pages -> PageGrid(content, onJump = { onJump(it, 0f) }, modifier)
+        tab == PanelTab.Results && search != null -> Results(search, content::label, onResult, modifier)
+        else -> Contents(content, onJump = { onJump(it.page, it.y) }, modifier)
     }
 }
 

@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Opened
 import io.arrufat.trapezist.R
+import io.arrufat.trapezist.core.SearchMatch
 import java.io.IOException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -59,6 +60,8 @@ internal fun Page(
     dark: Boolean,
     viewport: IntSize,
     modifier: Modifier = Modifier,
+    matches: List<SearchMatch>? = null,
+    current: SearchMatch? = null,
 ) {
     val points = remember(index) { opened.document.pageSizes[index] }
     val baseWidth = (fitWidth * minOf(zoom, BaseZoom)).roundToInt()
@@ -132,6 +135,9 @@ internal fun Page(
                     dstSize = IntSize((tile.rect.width() * scale).roundToInt(), (tile.rect.height() * scale).roundToInt()),
                 )
             }
+        }
+        if (matches != null) {
+            Canvas(Modifier.fillMaxSize()) { drawMatches(matches, current, size.width / points.width) }
         }
     }
 }

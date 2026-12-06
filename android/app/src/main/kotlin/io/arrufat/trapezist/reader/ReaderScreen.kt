@@ -1,9 +1,12 @@
 package io.arrufat.trapezist.reader
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -17,11 +20,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,27 +36,33 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.FloatingToolbarDefaults.VibrantFloatingActionButton
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -60,7 +72,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,26 +83,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Opened
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.runtime.mutableStateListOf
-import androidx.activity.compose.BackHandler
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.ButtonDefaults
-import io.arrufat.trapezist.core.OutlineItem
-import androidx.compose.runtime.produceState
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.Row
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.expandHorizontally
 import io.arrufat.trapezist.R
+import io.arrufat.trapezist.core.OutlineItem
+import io.arrufat.trapezist.core.SearchMatch
 import io.arrufat.trapezist.data.Position
+import kotlin.math.roundToInt
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /** The widest a page is drawn, Material's limit for comfortable reading */
@@ -125,6 +130,8 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
     // A link to something other than the web or mail, waiting to be confirmed
     var confirming by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val search = rememberSaveable(saver = SearchState.Saver) { SearchState() }
+    val focusManager = LocalFocusManager.current
     val outline by produceState<List<OutlineItem>?>(null, document) { value = document.outline() }
     val labels by produceState<List<String?>?>(null, document) { value = document.pageLabels() }
     val hideOnScroll = remember {
@@ -136,10 +143,36 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
         }
     }
 
+    val density = LocalDensity.current
+    val bars = WindowInsets.statusBars.asPaddingValues()
+    // The keyboard, while searching, else the navigation bar
+    val bottomInset = maxOf(
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+        WindowInsets.ime.asPaddingValues().calculateBottomPadding(),
+    )
+    // Clear of the title and the toolbar
+    val clearTop = bars.calculateTopPadding() + 72.dp
+    val clearBottom = bottomInset + ToolbarRoom
+    val showMatch: (SearchMatch) -> Unit = { match ->
+        scope.launch {
+            with(density) { reveal(list, zoom, document.pageSizes[match.page], match, clearTop.roundToPx(), clearBottom.roundToPx()) }
+        }
+    }
+    val showFirst by rememberUpdatedState(showMatch)
+    // Typing pauses before each search; the page being read is searched first
+    LaunchedEffect(search.active, search.query, search.options) {
+        search.reset()
+        if (!search.active || search.query.isBlank()) return@LaunchedEffect
+        delay(300)
+        search.scan(document, page) { showFirst(it) }
+    }
+
     // At expanded widths the panel is a pane beside the pages, else a sheet over them
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
-        val panelContent = PanelContent(outline, labels, page, document.pageSizes, opened.thumbnails, dark)
+        val panelContent = PanelContent(outline, labels, page, document.pageSizes, opened.thumbnails, dark, search.takeIf { it.active })
+        val shownTab = if (tab == PanelTab.Results && !search.active) PanelTab.Contents else tab
+        val onResult: (Int) -> Unit = { i -> search.select(i)?.let(showMatch) }
         // Every jump can be gone back from
         val jump: Jump = { target, y ->
             positionOf(list)?.let {
@@ -161,13 +194,15 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
             }
         }
         BackHandler(enabled = history.isNotEmpty()) { back() }
+        // Before going back, a search closes
+        BackHandler(enabled = search.active) { search.close() }
         Row(Modifier.fillMaxSize()) {
             AnimatedVisibility(
                 visible = wide && panel,
                 enter = expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
                 exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
             ) {
-                PanelPane(panelContent, tab, onTab = { tab = it }, onJump = jump, onClose = { panel = false })
+                PanelPane(panelContent, shownTab, onTab = { tab = it }, onJump = jump, onResult = onResult, onClose = { panel = false })
             }
             BoxWithConstraints(
                 Modifier
@@ -180,6 +215,7 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
                         detectTapGestures(
                             // A link first, else the chrome comes and goes
                             onTap = { at ->
+                                focusManager.clearFocus()
                                 scope.launch {
                                     val link = linkAt(document, list, zoom, at)
                                     val uri = link?.uri
@@ -204,14 +240,12 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
                     },
             ) {
                 val margin = 12.dp
-                val density = LocalDensity.current
                 // Fitting the width, but a comfortable reading width on tablets and in landscape
                 val fitWidth = with(density) { minOf(maxWidth - margin * 2, MaxPageWidth).roundToPx() }
                 zoom.fitWidth = fitWidth
                 zoom.margin = with(density) { margin.roundToPx() }
                 zoom.viewport = constraints.maxWidth
                 val viewport = IntSize(constraints.maxWidth, constraints.maxHeight)
-                val bars = WindowInsets.statusBars.asPaddingValues()
                 val nav = WindowInsets.navigationBars.asPaddingValues()
                 LazyColumn(
                     state = list,
@@ -228,7 +262,17 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
                             val placeable = measurable.measure(Constraints.fixedWidth(zoom.pageWidth))
                             layout(constraints.maxWidth, placeable.height) { placeable.place(zoom.pageLeft, 0) }
                         }
-                        Page(opened, index, fitWidth, zoom.settled, dark, viewport, zoomed)
+                        Page(
+                            opened,
+                            index,
+                            fitWidth,
+                            zoom.settled,
+                            dark,
+                            viewport,
+                            zoomed,
+                            matches = search.byPage[index],
+                            current = search.currentMatch?.takeIf { it.page == index },
+                        )
                     }
                 }
 
@@ -248,29 +292,58 @@ fun Reader(opened: Opened, onOpen: () -> Unit, onMoved: (Position) -> Unit) {
                 StatusBarScrim(bars.calculateTopPadding())
 
                 BackPill(
-            label = history.lastOrNull()?.let { labels?.getOrNull(it.page) ?: stringResource(R.string.page_short, it.page + 1) },
-            bottom = nav.calculateBottomPadding() + FloatingToolbarDefaults.ScreenOffset + 80.dp,
-            onBack = back,
-            onForget = { history.clear() },
-        )
+                    label = history.lastOrNull()?.let { labels?.getOrNull(it.page) ?: stringResource(R.string.page_short, it.page + 1) },
+                    bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset + 80.dp,
+                    onBack = back,
+                    onForget = { history.clear() },
+                )
 
-        Chrome(chrome, document.name, top = bars.calculateTopPadding()) {
-                    Toolbar(
-                        page = page,
-                        label = labels?.getOrNull(page),
-                        pageCount = document.pageCount,
-                        panel = panel,
-                        onPanelChange = { panel = it },
-                        onCounter = { goTo = true },
-                        dark = dark,
-                        onDarkChange = { darkChoice = it },
-                        onOpen = onOpen,
-                        modifier = Modifier.padding(bottom = nav.calculateBottomPadding() + FloatingToolbarDefaults.ScreenOffset),
-                    )
+                val titleModifier = Modifier.padding(top = bars.calculateTopPadding() + 12.dp, start = 16.dp, end = 16.dp)
+                val toolbarModifier = Modifier.padding(bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset)
+                // Kept in view while searching
+                Chrome(
+                    chrome || search.active,
+                    title = {
+                        if (search.active) {
+                            SearchBar(search, document.pageCount, onSubmit = { focusManager.clearFocus() }, titleModifier)
+                        } else {
+                            TitlePill(document.name, titleModifier.padding(horizontal = 8.dp))
+                        }
+                    },
+                ) {
+                    if (search.active) {
+                        SearchToolbar(
+                            search,
+                            results = panel && shownTab == PanelTab.Results,
+                            onPrevious = { search.step(-1)?.let(showMatch) },
+                            onNext = { search.step(1)?.let(showMatch) },
+                            onResultsChange = {
+                                if (it) tab = PanelTab.Results
+                                panel = it
+                            },
+                            modifier = toolbarModifier,
+                        )
+                    } else {
+                        Toolbar(
+                            page = page,
+                            label = labels?.getOrNull(page),
+                            pageCount = document.pageCount,
+                            panel = panel,
+                            onPanelChange = { panel = it },
+                            onCounter = { goTo = true },
+                            onSearch = { search.active = true },
+                            dark = dark,
+                            onDarkChange = { darkChoice = it },
+                            onOpen = onOpen,
+                            modifier = toolbarModifier,
+                        )
+                    }
                 }
             }
         }
-        if (!wide && panel) PanelSheet(panelContent, tab, onTab = { tab = it }, onJump = jump, onClose = { panel = false })
+        if (!wide && panel) {
+            PanelSheet(panelContent, shownTab, onTab = { tab = it }, onJump = jump, onResult = onResult, onClose = { panel = false })
+        }
         confirming?.let { uri ->
             ConfirmLink(
                 uri,
@@ -327,18 +400,18 @@ private fun positionOf(list: LazyListState): Position? {
 }
 
 /**
- * The title at the top and [toolbar] at the bottom, sliding in and out. A function of its
+ * [title] at the top and [toolbar] at the bottom, sliding in and out. A function of its
  * own, so only the pages' Box scope is about: the panel's Row would claim AnimatedVisibility.
  */
 @Composable
-private fun BoxScope.Chrome(visible: Boolean, title: String, top: Dp, toolbar: @Composable () -> Unit) {
+private fun BoxScope.Chrome(visible: Boolean, title: @Composable () -> Unit, toolbar: @Composable () -> Unit) {
     AnimatedVisibility(
         visible = visible,
         modifier = Modifier.align(Alignment.TopCenter),
         enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { -it } + fadeIn(),
         exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { -it } + fadeOut(),
     ) {
-        TitlePill(title, Modifier.padding(top = top + 12.dp, start = 24.dp, end = 24.dp))
+        title()
     }
     AnimatedVisibility(
         visible = visible,
@@ -404,6 +477,7 @@ private fun Toolbar(
     panel: Boolean,
     onPanelChange: (Boolean) -> Unit,
     onCounter: () -> Unit,
+    onSearch: () -> Unit,
     dark: Boolean,
     onDarkChange: (Boolean) -> Unit,
     onOpen: () -> Unit,
@@ -445,6 +519,9 @@ private fun Toolbar(
                 },
                 style = MaterialTheme.typography.labelLarge,
             )
+        }
+        IconButton(onClick = onSearch) {
+            Icon(painterResource(R.drawable.ic_search), contentDescription = stringResource(R.string.search))
         }
         IconToggleButton(
             checked = dark,

@@ -134,6 +134,33 @@ typedef struct {
 /* The links on page. *out is one block for tpz_free, NULL when there are none. */
 tpz_status tpz_page_links(tpz_document *doc, int32_t page, tpz_link **out, int32_t *count);
 
+/* ---- Search ---- */
+
+typedef struct {
+    float x0, y0, x1, y1;
+} tpz_rect;
+
+enum {
+    TPZ_SEARCH_CASE_SENSITIVE = 1 << 0,
+    TPZ_SEARCH_WHOLE_WORDS = 1 << 1,
+    TPZ_SEARCH_IGNORE_ACCENTS = 1 << 2, /* "cafe" finds "café" */
+    TPZ_SEARCH_REGEX = 1 << 3,
+};
+
+typedef struct {
+    const tpz_rect *rects; /* one per line the match spans, in points as displayed */
+    int32_t rect_count;
+    const char *context;   /* UTF-8: the lines it spans, joined; NULL if unreadable */
+    int32_t match_start;   /* the match, in bytes within context */
+    int32_t match_len;
+} tpz_search_match;
+
+/* Where query (UTF-8) occurs on page, in reading order, with TPZ_SEARCH_* flags. *out is
+ * one block for tpz_free, NULL when there are none. An empty query finds nothing; a
+ * regular expression that doesn't compile is TPZ_INVALID_ARGUMENT. */
+tpz_status tpz_search_page(tpz_document *doc, int32_t page, const char *query, uint32_t flags,
+                           tpz_search_match **out, int32_t *count);
+
 /* An incremental save must go to the file that was opened */
 tpz_status tpz_save(tpz_document *doc, const char *path, bool incremental);
 
