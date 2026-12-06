@@ -4,6 +4,11 @@
 #ifndef TPZ_MUPDF_SHIM_H
 #define TPZ_MUPDF_SHIM_H
 
+/* translate-c can't parse bionic's fortified overloads; the C compile keeps them */
+#if defined(TPZ_TRANSLATE_C) && defined(__ANDROID__)
+#undef _FORTIFY_SOURCE
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -22,6 +27,16 @@ extern "C" {
  * wrapper; reading a PDF object may resolve an indirect one and throw. */
 
 #define TPZ_ARGS(...) __VA_ARGS__
+
+/* Builds against MuPDF's Android AAR define TPZ_NO_RECOLOR: it leaves these out */
+#ifdef TPZ_NO_RECOLOR
+#define TPZ_RECOLOR_CALLS(DO, GET)
+#else
+#define TPZ_RECOLOR_CALLS(DO, GET) \
+    DO(pdf_recolor_page, (fz_context *fz, pdf_document *doc, int number, const pdf_recolor_options *opts), (fz, doc, number, opts)) \
+    DO(pdf_remove_output_intents, (fz_context *fz, pdf_document *doc), (fz, doc))
+#endif
+
 #define TPZ_CALLS(DO, GET) \
     DO(pdf_set_annot_rect, (fz_context *fz, pdf_annot *annot, fz_rect rect), (fz, annot, rect)) \
     DO(pdf_set_annot_author, (fz_context *fz, pdf_annot *annot, const char *author), (fz, annot, author)) \
@@ -75,8 +90,7 @@ extern "C" {
     DO(fz_run_page, (fz_context *fz, fz_page *page, fz_device *dev, fz_matrix ctm, fz_cookie *cookie), (fz, page, dev, ctm, cookie)) \
     DO(pdf_save_document, (fz_context *fz, pdf_document *doc, const char *filename, const pdf_write_options *opts), (fz, doc, filename, opts)) \
     DO(pdf_bake_document, (fz_context *fz, pdf_document *doc, int bake_annots, int bake_widgets), (fz, doc, bake_annots, bake_widgets)) \
-    DO(pdf_recolor_page, (fz_context *fz, pdf_document *doc, int number, const pdf_recolor_options *opts), (fz, doc, number, opts)) \
-    DO(pdf_remove_output_intents, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    TPZ_RECOLOR_CALLS(DO, GET) \
     DO(pdf_rewrite_images, (fz_context *fz, pdf_document *doc, pdf_image_rewriter_options *opts), (fz, doc, opts)) \
     DO(pdf_subset_fonts, (fz_context *fz, pdf_document *doc, int pages_len, const int *pages), (fz, doc, pages_len, pages)) \
     DO(pdf_enable_journal, (fz_context *fz, pdf_document *doc), (fz, doc)) \

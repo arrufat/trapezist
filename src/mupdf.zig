@@ -45,6 +45,9 @@ const intersectRect = c.fz_intersect_rect;
 /// The MuPDF version built against; contexts fail with any other library version
 pub const version = c.FZ_VERSION;
 
+/// False in builds against MuPDF's Android AAR, which lacks pdf_recolor_page
+pub const can_recolor = @hasDecl(c, "tpz_pdf_recolor_page");
+
 /// A PDF date ("D:20250520123456+02'00'"…) as seconds since 1970, or null
 pub fn parseDate(ctx: *Ctx, text: [*:0]const u8) ?i64 {
     const t = c.pdf_parse_date(context(ctx), text);

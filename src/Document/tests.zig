@@ -1784,6 +1784,7 @@ test "protecting asks for the password to open, and removing it takes it away" {
 }
 
 test "compressing to grayscale turns the page's colors gray" {
+    if (!mupdf.can_recolor) return error.SkipZigTest;
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);

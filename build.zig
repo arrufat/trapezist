@@ -28,17 +28,26 @@ pub fn build(b: *std.Build) void {
     });
     c_translator.addIncludePath(b.path("src/c"));
 
+    const mupdf: MuPdf = .{
+        .prefix = b.option([]const u8, "mupdf-prefix", "MuPDF with include/ and lib/ here instead of the system's"),
+        .lib_name = b.option([]const u8, "mupdf-lib", "MuPDF's library name (default: mupdf)") orelse "mupdf",
+        .recolor = b.option(bool, "mupdf-recolor", "MuPDF has pdf_recolor_page, for grayscale compression (default: true)") orelse true,
+    };
+    const android_libc = androidLibc(b, target);
+
     // src/mupdf.zig exposes the MuPDF calls safe outside fz_try; the app calls the shim
     const mupdf_translator: Translator = .init(translate_c, .{
         .c_source_file = b.path("src/c/mupdf_shim.h"),
         .target = target,
         .optimize = optimize,
         .default_init = true,
-        .link_system_libs = &.{
-            .{ .name = "mupdf" },
-        },
+        .link_system_libs = if (mupdf.prefix == null) &.{.{ .name = "mupdf" }} else &.{},
+        .libc_file = android_libc,
     });
     mupdf_translator.addIncludePath(b.path("src/c"));
+    mupdf_translator.defineCMacro("TPZ_TRANSLATE_C", null);
+    if (mupdf.prefix) |prefix| mupdf_translator.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "include" }) });
+    if (!mupdf.recolor) mupdf_translator.defineCMacro("TPZ_NO_RECOLOR", null);
 
     const mupdf_mod = b.createModule(.{
         .root_source_file = b.path("src/mupdf.zig"),
@@ -67,10 +76,7 @@ pub fn build(b: *std.Build) void {
     const version = resolveVersion(b);
     build_options.addOption([]const u8, "version", b.fmt("{f}", .{version}));
     root_mod.addOptions("build_options", build_options);
-    root_mod.addCSourceFile(.{
-        .file = b.path("src/c/mupdf_shim.c"),
-        .flags = c_flags,
-    });
+    mupdf.addShim(b, root_mod, c_flags);
     // Bundled icons, as a GResource that registers itself at startup
     const gresource = b.addSystemCommand(&.{ "glib-compile-resources", "--generate-source", "--sourcedir" });
     gresource.addDirectoryArg(b.path("data"));
@@ -82,7 +88,6 @@ pub fn build(b: *std.Build) void {
     root_mod.addCSourceFile(.{ .file = gresource_c, .flags = &.{"-std=c11"} });
 
     root_mod.linkSystemLibrary("adwaita-1", .{});
-    root_mod.linkSystemLibrary("mupdf", .{});
 
     const exe = b.addExecutable(.{
         .name = "tpz",
@@ -145,17 +150,14 @@ pub fn build(b: *std.Build) void {
     lib_mod.addIncludePath(b.path("src/c"));
     lib_mod.addOptions("build_options", build_options);
     // Only the tpz_ calls of capi.zig are the library's API, not the shim's
-    lib_mod.addCSourceFile(.{
-        .file = b.path("src/c/mupdf_shim.c"),
-        .flags = c_flags ++ .{"-fvisibility=hidden"},
-    });
-    lib_mod.linkSystemLibrary("mupdf", .{});
+    mupdf.addShim(b, lib_mod, c_flags ++ .{"-fvisibility=hidden"});
 
     const lib = b.addLibrary(.{
         .name = "trapezist",
         .linkage = .dynamic,
         .root_module = lib_mod,
     });
+    lib.setLibCFile(android_libc);
     const lib_step = b.step("lib", "Build libtrapezist, the document core as a C library");
     lib_step.dependOn(&b.addInstallArtifact(lib, .{}).step);
     lib_step.dependOn(&b.addInstallHeaderFile(b.path("src/c/trapezist.h"), "trapezist.h").step);
@@ -202,17 +204,69 @@ pub fn build(b: *std.Build) void {
     });
     doc_tests_mod.addIncludePath(b.path("src/c"));
     doc_tests_mod.addOptions("build_options", build_options);
-    doc_tests_mod.addCSourceFile(.{
-        .file = b.path("src/c/mupdf_shim.c"),
-        .flags = c_flags,
-    });
-    doc_tests_mod.linkSystemLibrary("mupdf", .{});
+    mupdf.addShim(b, doc_tests_mod, c_flags);
 
     const mupdf_tests = b.addTest(.{
         .name = "mupdf-tests",
         .root_module = doc_tests_mod,
     });
     test_step.dependOn(&b.addRunArtifact(mupdf_tests).step);
+}
+
+/// Where MuPDF comes from: the system's, by pkg-config, or a prefix such as one made from
+/// MuPDF's Android AAR
+const MuPdf = struct {
+    prefix: ?[]const u8,
+    lib_name: []const u8,
+    recolor: bool,
+
+    /// The shim's C source, built against this MuPDF and linked with it
+    fn addShim(m: MuPdf, b: *std.Build, mod: *std.Build.Module, flags: []const []const u8) void {
+        if (m.prefix) |prefix| {
+            mod.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "include" }) });
+            mod.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "lib" }) });
+        }
+        const all_flags = if (m.recolor) flags else std.mem.concat(b.allocator, []const u8, &.{ flags, &.{"-DTPZ_NO_RECOLOR"} }) catch @panic("OOM");
+        mod.addCSourceFile(.{ .file = b.path("src/c/mupdf_shim.c"), .flags = all_flags });
+        mod.linkSystemLibrary(m.lib_name, .{ .use_pkg_config = if (m.prefix == null) .yes else .no });
+    }
+};
+
+/// A libc file for the NDK's sysroot, from -Dandroid-ndk; null for other targets. Zig
+/// doesn't ship Android's libc.
+fn androidLibc(b: *std.Build, target: std.Build.ResolvedTarget) ?std.Build.LazyPath {
+    const ndk = b.option([]const u8, "android-ndk", "Android NDK, to build the library for Android") orelse {
+        if (target.result.abi.isAndroid()) std.debug.panic("Building for Android needs -Dandroid-ndk=<path to the NDK>", .{});
+        return null;
+    };
+    const t = target.result;
+    if (!t.abi.isAndroid()) return null;
+    const host = switch (b.graph.host.result.os.tag) {
+        .linux => "linux-x86_64",
+        .macos => "darwin-x86_64",
+        .windows => "windows-x86_64",
+        else => |tag| std.debug.panic("No Android NDK for {t} hosts", .{tag}),
+    };
+    const triple = switch (t.cpu.arch) {
+        .aarch64 => "aarch64-linux-android",
+        .arm => "arm-linux-androideabi",
+        .x86_64 => "x86_64-linux-android",
+        .x86 => "i686-linux-android",
+        else => |arch| std.debug.panic("No Android NDK for {t}", .{arch}),
+    };
+    const sysroot = b.pathJoin(&.{ ndk, "toolchains", "llvm", "prebuilt", host, "sysroot", "usr" });
+    const api_level = t.os.version_range.linux.android;
+    const contents = b.fmt(
+        \\include_dir={0s}/include
+        \\sys_include_dir={0s}/include/{1s}
+        \\crt_dir={0s}/lib/{1s}/{2d}
+        \\msvc_lib_dir=
+        \\kernel32_lib_dir=
+        \\cc_dir={0s}/lib/{1s}/{2d}
+        \\darwin_sdk_dir=
+        \\
+    , .{ sysroot, triple, api_level });
+    return b.addWriteFiles().add("android-libc.txt", contents);
 }
 
 /// build.zig.zon's version, plus `-dev.N+HASH` off a tag, where N counts commits since

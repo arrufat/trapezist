@@ -107,6 +107,7 @@ pub fn rewrite(fz: *Context, src: [*:0]const u8, password: ?[*:0]const u8, dest:
     if (rw.redraw_widgets) try redrawWidgets(fz, doc);
     if (rw.bake_annots or rw.bake_widgets) try mupdf.call(fz, .pdf_bake_document, .{ doc, @as(c_int, @intFromBool(rw.bake_annots)), @as(c_int, @intFromBool(rw.bake_widgets)) });
     if (rw.grayscale) {
+        if (comptime !mupdf.can_recolor) return mupdf.fail(fz, "This build of MuPDF can't convert colors to gray");
         const gray: mc.pdf_recolor_options = .{ .num_comp = 1 };
         const pages = try mupdf.call(fz, .pdf_count_pages, .{doc});
         for (0..@intCast(pages)) |i| try mupdf.call(fz, .pdf_recolor_page, .{ doc, @as(c_int, @intCast(i)), &gray });
