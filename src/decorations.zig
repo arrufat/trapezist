@@ -1,12 +1,5 @@
-//! Who draws the window frame. On GNOME, libadwaita does (client-side, with the window
-//! buttons in the header bar); elsewhere the window manager does, Windows included, and
-//! header bars are plain toolbars. A switch in the Preferences sets it either way.
-//!
-//! AdwWindow refuses gtk_window_set_titlebar(), so GTK keeps believing it decorates the
-//! window. Instead, as Ghostty does, the window is undecorated for GTK, which drops its
-//! frame and shadow, and its surface then asks for the window manager's frame:
-//! _MOTIF_WM_HINTS on X11, org_kde_kwin_server_decoration on Wayland. Compositors without
-//! that protocol leave the window bare.
+//! Client-side decorations on GNOME, the window manager's frame elsewhere; Preferences
+//! can override it
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -14,17 +7,15 @@ const c = @import("c");
 const ui = @import("ui.zig");
 const settings = @import("settings.zig");
 
-/// True when the window manager, not the app, should draw the frame
 pub fn serverSide() bool {
     return settings.current.server_decorations orelse serverSideByDefault();
 }
 
-/// Without a preference: everywhere but GNOME
 pub fn serverSideByDefault() bool {
     return !isGnome(c.g_getenv("XDG_CURRENT_DESKTOP"));
 }
 
-/// GNOME and its variants: "GNOME", "ubuntu:GNOME", "GNOME-Classic:GNOME", "GNOME-Flashback"
+/// Matches "GNOME", "ubuntu:GNOME", "GNOME-Classic:GNOME", "GNOME-Flashback"
 fn isGnome(desktops: ?[*:0]const u8) bool {
     const value = std.mem.span(desktops orelse return false);
     var it = std.mem.tokenizeScalar(u8, value, ':');
@@ -34,7 +25,6 @@ fn isGnome(desktops: ?[*:0]const u8) bool {
     return false;
 }
 
-/// Decorate `win` as the preference says, now and whenever it gets a surface
 pub fn setup(win: *c.GtkWindow) void {
     ui.connect(win, "realize", &onRealize, null);
     apply(win);
@@ -44,7 +34,6 @@ pub fn setup(win: *c.GtkWindow) void {
     }
 }
 
-/// Apply a changed preference to every open window
 pub fn applyAll() void {
     const list = c.gtk_window_list_toplevels();
     defer c.g_list_free(list);
@@ -59,17 +48,20 @@ pub fn applyAll() void {
     }
 }
 
+/// AdwWindow refuses gtk_window_set_titlebar(), so for server-side frames the window is
+/// undecorated for GTK and its surface asks for a frame (_MOTIF_WM_HINTS on X11,
+/// org_kde_kwin_server_decoration on Wayland; other compositors leave it bare)
 fn apply(win: *c.GtkWindow) void {
     const ssd = serverSide();
     c.gtk_window_set_decorated(win, @intFromBool(!ssd));
-    // The window manager's frame is square, and has its own border
+    // The window manager's frame is square, with its own border
     const widget = ui.cast(*c.GtkWidget, win);
     if (ssd) c.gtk_widget_add_css_class(widget, "tpz-ssd") else c.gtk_widget_remove_css_class(widget, "tpz-ssd");
     setTitleButtons(widget, !ssd);
     requestFrame(win);
 }
 
-/// GTK tells the surface it is undecorated on realize, and on set_decorated; ask again
+/// GTK resets the surface to undecorated on realize and set_decorated
 fn requestFrame(win: *c.GtkWindow) void {
     if (!serverSide()) return;
     const surface = c.gtk_native_get_surface(ui.cast(*c.GtkNative, win)) orelse return;
@@ -82,10 +74,10 @@ fn onRealize(win: *c.GtkWindow, _: ?*anyopaque) callconv(.c) void {
     matchTitleBar(win);
 }
 
-/// Whether the style manager tells every window when the app turns dark or light
+/// Whether onDarkChanged is connected
 var title_bars_follow_style = false;
 
-/// Windows draws the title bar of its frame light unless asked, though the app is dark
+/// Windows draws the frame's title bar light unless asked
 fn matchTitleBar(win: *c.GtkWindow) void {
     if (builtin.os.tag != .windows) return;
     const surface = c.gtk_native_get_surface(ui.cast(*c.GtkNative, win)) orelse return;
@@ -106,7 +98,7 @@ const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 extern "dwmapi" fn DwmSetWindowAttribute(hwnd: *anyopaque, attribute: u32, value: *const anyopaque, size: u32) callconv(.winapi) i32;
 extern fn gdk_win32_surface_get_handle(surface: *c.GdkSurface) callconv(.c) ?*anyopaque;
 
-/// Show or hide the window buttons of every header bar in the window, the sidebar's too
+/// For every header bar in the window, the sidebar's too
 fn setTitleButtons(widget: *c.GtkWidget, show: bool) void {
     // A dialog's close button closes the dialog, not the window
     if (isA(widget, c.adw_dialog_get_type())) return;

@@ -1,5 +1,5 @@
-//! An export under way: pages written a few at a time between frames, so the window
-//! stays responsive, with a toast telling how far it got and a button to stop it.
+//! Export in progress: pages written in slices between frames, with a progress toast and
+//! Stop button
 const Export = @This();
 
 const std = @import("std");
@@ -10,25 +10,25 @@ const Window = @import("../../Window.zig");
 const ui = @import("../../ui.zig");
 const cast = ui.cast;
 
-/// How long a turn of writing may hold the main loop
+/// Max main-loop time per writing turn
 const SLICE_US = 30_000;
 
 window: ?*Window = null,
 doc: ?*Document = null,
 handle: ?Document.Export = null,
-/// The pages to write, owned, and how many are written
+/// Pages to write (owned) and how many are written
 pages: []usize = &.{},
 next: usize = 0,
 idle: c_uint = 0,
 toast: ?*c.AdwToast = null,
-/// The file written, removed if the export stops; null for images, written to a folder
+/// File written, removed if stopped; null for images written to a folder
 file: ?[:0]u8 = null,
-/// What the toast says once done
+/// Toast text once done
 done: [256]u8 = undefined,
 done_len: usize = 0,
 
-/// Write `pages` (owned, taken even on failure) of `doc` to `path` as `format` with the
-/// writer's `options`; `file` says it is one file, rather than images
+/// Write `pages` (owned, taken even on failure) of `doc` to `path`; `file` is false
+/// for images
 pub fn start(
     self: *Export,
     w: *Window,
@@ -66,7 +66,7 @@ pub fn start(
     self.idle = c.g_idle_add(&onIdle, self);
 }
 
-/// Stop writing, removing the file begun; `told` says so in a toast
+/// Stop and remove the partial file; `told` shows a toast
 pub fn stop(self: *Export, told: bool) void {
     const handle = self.handle orelse return;
     self.doc.?.exportAbandon(handle);
@@ -74,7 +74,7 @@ pub fn stop(self: *Export, told: bool) void {
     if (told) self.window.?.showToast("Stopped exporting");
 }
 
-/// Remove the file begun, its writer already gone
+/// Remove the partial file; its writer is already gone
 fn discard(self: *Export) void {
     self.handle = null;
     if (self.file) |f| std.Io.Dir.deleteFileAbsolute(self.window.?.io, f) catch {};
@@ -121,7 +121,7 @@ fn onIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
     return c.G_SOURCE_REMOVE;
 }
 
-/// From the idle, which this removes
+/// Called from the idle, which this removes
 fn fail(self: *Export) c.gboolean {
     self.idle = 0;
     if (self.handle) |h| self.doc.?.exportAbandon(h);
@@ -134,7 +134,7 @@ fn onStopClicked(_: *c.AdwToast, data: ?*anyopaque) callconv(.c) void {
     cast(*Export, data.?).stop(true);
 }
 
-/// Closing the toast leaves the export going, without telling its progress
+/// Dismissing the toast keeps exporting, without progress
 fn onDismissed(toast: *c.AdwToast, data: ?*anyopaque) callconv(.c) void {
     const self = cast(*Export, data.?);
     if (self.toast == toast) self.toast = null;

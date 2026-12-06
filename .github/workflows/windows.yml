@@ -6,7 +6,7 @@ on:
     tags: ["*"]
   workflow_dispatch:
 
-# A new push to a branch cancels its run still in progress; each tag runs to the end
+# Newer pushes cancel older runs; tags always finish
 concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -18,8 +18,7 @@ jobs:
   build:
     runs-on: windows-latest
     env:
-      # MSYS2's mupdf.pc gives only -I/ucrt64/include and -L/ucrt64/lib, which pkgconf
-      # drops as system folders; Zig, unlike MSYS2's GCC, doesn't search them on its own
+      # pkgconf drops mupdf.pc's system -I/-L flags, and Zig doesn't search them itself
       PKG_CONFIG_ALLOW_SYSTEM_CFLAGS: 1
       PKG_CONFIG_ALLOW_SYSTEM_LIBS: 1
     defaults:
@@ -28,14 +27,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Tags, for the version string
+          # Tags for the version string
           fetch-depth: 0
 
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: true
-          # Zig comes from setup-zig, on the Windows PATH
+          # For setup-zig's Zig
           path-type: inherit
           pacboy: >-
             gtk4:p
@@ -45,12 +44,10 @@ jobs:
             librsvg:p
             adwaita-icon-theme:p
 
-      # The version in build.zig.zon's minimum_zig_version
+      # Uses build.zig.zon's minimum_zig_version
       - uses: mlugg/setup-zig@v2
 
-      # Zig looks for X.lib and libX.a, not MSYS2's import libraries libX.dll.a, and
-      # would link the static libX.a of GLib and others next to GTK's DLL copies. As
-      # X.lib, the import library comes first
+      # Zig ignores libX.dll.a and would link static libX.a; as X.lib it finds the import library first
       - name: Name the import libraries for Zig
         run: |
           for f in /ucrt64/lib/lib*.dll.a; do
@@ -58,8 +55,7 @@ jobs:
             cp "$f" "/ucrt64/lib/${n#lib}.lib"
           done
 
-      # For any x86-64 CPU, not the runner's: a native build runs into illegal
-      # instructions on older machines
+      # A native build hits illegal instructions on older CPUs
       - name: Build
         run: zig build -Dcpu=baseline -Doptimize=fast
 
@@ -73,26 +69,24 @@ jobs:
           mkdir -p "$dist/bin" "$dist/lib" "$dist/share/glib-2.0/schemas" "$dist/share/icons"
           cp zig-out/bin/tpz.exe "$dist/bin/"
 
-          # gdk-pixbuf loaders, the SVG one included, for icons
+          # gdk-pixbuf loaders, including SVG, for icons
           cp -r /ucrt64/lib/gdk-pixbuf-2.0 "$dist/lib/"
           rm -f "$dist"/lib/gdk-pixbuf-2.0/2.10.0/loaders/*.a
 
-          # Every MSYS2 DLL the exe and the loaders load, and the DLLs those load
+          # MSYS2 DLLs the exe and loaders depend on
           for f in "$dist/bin/tpz.exe" "$dist"/lib/gdk-pixbuf-2.0/2.10.0/loaders/*.dll; do
             ldd "$f" | awk '$3 ~ /^\/ucrt64\// { print $3 }'
           done | sort -u | xargs -r cp -t "$dist/bin/"
 
-          # The loader cache, with paths relative to the bundle's top, which gdk-pixbuf
-          # resolves on Windows against the folder above bin/
+          # Relative paths, which gdk-pixbuf resolves against the folder above bin/
           (cd "$dist" && GDK_PIXBUF_MODULEDIR=lib/gdk-pixbuf-2.0/2.10.0/loaders \
             gdk-pixbuf-query-loaders > lib/gdk-pixbuf-2.0/2.10.0/loaders.cache)
           cat "$dist/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache" | grep -v '^#' | head -5
 
-          # GSettings schemas (GTK's file chooser and color chooser read theirs)
+          # GTK's file and color choosers read their schemas
           cp /ucrt64/share/glib-2.0/schemas/org.gtk.gtk4.*.xml "$dist/share/glib-2.0/schemas/"
           glib-compile-schemas "$dist/share/glib-2.0/schemas"
 
-          # Icon themes
           cp -r /ucrt64/share/icons/Adwaita /ucrt64/share/icons/hicolor "$dist/share/icons/"
           gtk4-update-icon-cache -q -t -f "$dist/share/icons/Adwaita" || true
 
@@ -114,17 +108,15 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: trapezist-windows-x86_64
-          # The folder, which the artifact zips once
           path: trapezist-windows-x86_64
 
       - uses: actions/upload-artifact@v7
         with:
-          # One file, as it is, named for itself
+          # Unzipped
           path: trapezist-setup-x86_64.exe
           archive: false
 
-  # On a tag, a GitHub Release with the installer and the zip. The names stay the same
-  # from one release to the next, so releases/latest/download/<name> always works
+  # Asset names stay fixed so releases/latest/download/<name> works
   release:
     if: startsWith(github.ref, 'refs/tags/')
     needs: build
@@ -146,9 +138,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          # The zip holds the folder, so it unpacks into one
+          # Zip the folder so it unpacks into one
           (cd artifacts && zip -qr trapezist-windows-x86_64.zip trapezist-windows-x86_64)
-          # The installer, uploaded unzipped, sits where download-artifact put it
           setup=$(find artifacts -type f -name trapezist-setup-x86_64.exe -print -quit)
           [[ -n "$setup" ]] || { echo "no installer among the artifacts"; exit 1; }
           .github/scripts/release.sh "$setup" artifacts/trapezist-windows-x86_64.zip

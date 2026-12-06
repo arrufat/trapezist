@@ -1,6 +1,5 @@
-//! The Crop Margins dialog: crop pages to their content, a margin around it, as one undo
-//! step; or from the whole page, the margin off its edges, none taking the crop away.
-//! The choices are kept while the app runs, a margin for each way.
+//! Crop Margins dialog: crop to content or in from the page edges, as one undo step.
+//! A zero margin off the edges restores the page
 
 const std = @import("std");
 const c = @import("c");
@@ -18,8 +17,7 @@ pub const Options = struct {
 };
 
 var last: Options = .{};
-/// Millimeters, off the edges of the whole page and around the content: by
-/// `@intFromBool(to_content)`
+/// Millimeters, indexed by `@intFromBool(to_content)`
 var margins: [2]f64 = .{ 0, 5 };
 
 const State = struct {
@@ -31,7 +29,7 @@ const State = struct {
     pages: PagePicker,
     same_size: *c.AdwSwitchRow,
     current: usize,
-    /// Which pages are cropped, null if that is unknown; owned
+    /// Owned; null if unknown
     cropped: ?[]bool,
 
     pub fn deinit(self: *State) void {
@@ -39,8 +37,7 @@ const State = struct {
     }
 };
 
-/// Show the dialog over `parent`, about page `current` of `page_count`, `cropped` saying
-/// which are cropped (owned, null if unknown); choosing Crop closes it and calls `onChosen`
+/// Takes ownership of `cropped` (null if unknown); Crop closes it and calls `onChosen`
 pub fn show(
     allocator: std.mem.Allocator,
     parent: *c.GtkWidget,
@@ -84,7 +81,7 @@ pub fn show(
     d.present(parent, State, state);
 }
 
-/// Whether any of the chosen pages is cropped, or may be
+/// True if unknown
 fn anyCropped(state: *State) bool {
     const cropped = state.cropped orelse return true;
     const chosen = state.pages.choice().pages(state.allocator, state.current, cropped.len) orelse return true;
@@ -95,9 +92,7 @@ fn anyCropped(state: *State) bool {
     return false;
 }
 
-/// One size is for cropping to content, for more than one page; the pages must be
-/// there, and to restore, cropped. The rows say what the button will do: without
-/// content or margin, restore.
+/// Restoring is cropping off the edges with no margin; it needs a cropped page
 fn update(state: *State) void {
     const to_content = rows.isOn(state.to_content);
     const restoring = !to_content and c.adw_spin_row_get_value(state.margin) == 0;
@@ -126,7 +121,7 @@ fn onChanged(_: *c.GObject, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) v
     update(ui.cast(*State, data.?));
 }
 
-/// Each way keeps its own margin: show the one for the way chosen now
+/// Each way of cropping keeps its own margin
 fn onToggled(_: *c.GObject, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     c.adw_spin_row_set_value(state.margin, margins[@intFromBool(rows.isOn(state.to_content))]);

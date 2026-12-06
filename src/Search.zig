@@ -1,10 +1,5 @@
-//! Resumable full-document text search.
-//!
-//! `start` plans a scan and `stepPage` searches one page at a time, so the caller can
-//! spread the work over idle time. Pages are scanned from an anchor page forward,
-//! wrapping around, so matches near the reader are found first; `matches` is kept
-//! sorted by page regardless. When a query extends the previous, completed one, only
-//! the pages that matched before are rescanned.
+//! Resumable text search, one page per `stepPage`, from an anchor page forward with
+//! wraparound. `matches` stays sorted by page.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -88,8 +83,8 @@ pub fn start(self: *Search, page_count: usize, query: []const u8, anchor_page: u
     self.next_pending = 0;
     const anchor = if (anchor_page < page_count) anchor_page else 0;
     if (refine) {
-        // A match of the longer query contains a match of the shorter one,
-        // so only pages that matched before can match now (once each; matches are sorted)
+        // Only pages that matched the shorter query can match now (once each; matches are
+        // sorted)
         for (self.matches.items) |m| {
             const items = self.pending.items;
             if (items.len == 0 or items[items.len - 1] != m.page_index) {

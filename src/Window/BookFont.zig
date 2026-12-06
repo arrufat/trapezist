@@ -1,6 +1,5 @@
-//! The text size, typeface and styles of books (EPUB, MOBI, FB2…), in the document menu in place
-//! of Organize Pages while one is open. The settings are the same for every window, so the controls
-//! read them each time the menu opens.
+//! Text size, typeface and publisher styles for books, in the document menu. Settings are
+//! shared by all windows, so the controls re-read them whenever the menu opens
 
 const std = @import("std");
 const c = @import("c");
@@ -14,7 +13,6 @@ const SIZE_LABEL_KEY = "tpz-size-label";
 const FAMILY_GROUP_KEY = "tpz-family-group";
 const STYLES_SWITCH_KEY = "tpz-styles-switch";
 
-/// The controls, for the document menu to show
 pub fn create() *c.GtkWidget {
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
     for ([_]*const fn (?*c.GtkWidget, c_int) callconv(.c) void{
@@ -31,7 +29,7 @@ pub fn create() *c.GtkWidget {
     const stepper = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(stepper, "linked");
     const smaller = ui.iconButton("list-remove-symbolic", "Smaller Text", &.{});
-    // The size itself resets it, as the zoom in GNOME Text Editor's menu does
+    // Clicking the size resets it, as in GNOME Text Editor's zoom
     const size_label = c.gtk_label_new("");
     c.gtk_label_set_width_chars(ui.cast(*c.GtkLabel, size_label), 6);
     c.gtk_widget_add_css_class(size_label, "numeric");
@@ -73,7 +71,6 @@ pub fn create() *c.GtkWidget {
     c.g_object_set_data(obj, STYLES_SWITCH_KEY, styles);
     sync(box);
 
-    // Shown each time the menu opens
     ui.connect(box, "map", &onMap, null);
     ui.connect(smaller, "clicked", &onSmaller, box);
     ui.connect(larger, "clicked", &onLarger, box);
@@ -83,7 +80,6 @@ pub fn create() *c.GtkWidget {
     return box;
 }
 
-/// Show the settings in the controls
 fn sync(box: *c.GtkWidget) void {
     const obj = ui.cast(*c.GObject, box);
     const label = ui.cast(*c.GtkLabel, c.g_object_get_data(obj, SIZE_LABEL_KEY).?);
@@ -91,7 +87,7 @@ fn sync(box: *c.GtkWidget) void {
     const text = std.fmt.bufPrintSentinel(&buf, "{d} pt", .{settings.current.ebook_font_size}, 0) catch return;
     c.gtk_label_set_text(label, text.ptr);
     const group = ui.cast(*c.AdwToggleGroup, c.g_object_get_data(obj, FAMILY_GROUP_KEY).?);
-    // Setting the same typeface changes nothing, so this lays nothing out again
+    // Setting the same typeface is a no-op, so this causes no relayout
     c.adw_toggle_group_set_active(group, @backingInt(settings.current.ebook_font_family));
     const styles = ui.cast(*c.GtkSwitch, c.g_object_get_data(obj, STYLES_SWITCH_KEY).?);
     c.gtk_switch_set_active(styles, @intFromBool(settings.current.ebook_publisher_styles));

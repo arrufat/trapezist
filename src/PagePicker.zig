@@ -1,6 +1,5 @@
-//! Which pages a tool works on, as Export and Crop Margins ask it: every page, the current
-//! one, or a range typed as "1-3, 7". The rows go in a dialog's group; the `Choice` they
-//! make outlives the dialog, as the tool's last choice.
+//! Rows choosing the pages a tool works on: all, current, or a range like "1-3, 7".
+//! `Choice` outlives the dialog to remember the last choice
 
 const std = @import("std");
 const c = @import("c");
@@ -17,7 +16,7 @@ pub const Which = enum { all, current, range };
 
 pub const Choice = struct {
     which: Which = .all,
-    /// With `which` .range: pages from 1, as "1-3, 7"
+    /// 1-based, as "1-3, 7"
     range: [256]u8 = @splat(0),
     range_len: usize = 0,
 
@@ -25,7 +24,7 @@ pub const Choice = struct {
         return self.range[0..self.range_len];
     }
 
-    /// A range naming `pages`, from 0, as to extract them
+    /// A range naming 0-based `indices`
     pub fn of(indices: []const usize) Choice {
         var chosen: Choice = .{ .which = .range };
         const text = page_ranges.format(&chosen.range, indices) orelse "";
@@ -33,8 +32,7 @@ pub const Choice = struct {
         return chosen;
     }
 
-    /// The pages chosen, as indices from 0 into `count` pages, `current` the current one;
-    /// owned. Null if they are no longer there, as the document changed.
+    /// Owned 0-based indices; null if they no longer exist in `count` pages
     pub fn pages(self: *const Choice, allocator: std.mem.Allocator, current: usize, count: usize) ?[]usize {
         return switch (self.which) {
             .all => blk: {
@@ -53,8 +51,7 @@ pub const Choice = struct {
     }
 };
 
-/// The rows in `group`, set to `start`, for a document of `page_count` pages; with one page
-/// there is nothing to choose, and the group is hidden
+/// Hides `group` when there is only one page
 pub fn add(group: *c.AdwPreferencesGroup, start: Choice, page_count: usize) PagePicker {
     const labels = [_:null]?[*:0]const u8{ "All", "Current Page", "Range" };
     const which_row = rows.comboRow(group, "Pages", &labels, @backingInt(start.which));
@@ -65,25 +62,22 @@ pub fn add(group: *c.AdwPreferencesGroup, start: Choice, page_count: usize) Page
     return .{ .which_row = which_row, .range_row = ui.cast(*c.GtkEditable, range_row), .page_count = page_count };
 }
 
-/// Call `onChange` with `data` whenever the choice changes
 pub fn connect(self: PagePicker, onChange: anytype, data: ?*anyopaque) void {
     ui.connect(self.which_row, "notify::selected", onChange, data);
     ui.connect(self.range_row, "notify::text", onChange, data);
 }
 
-/// How pages are chosen now; with one page, all of them
+/// Always .all with one page
 pub fn which(self: PagePicker) Which {
     if (self.page_count <= 1) return .all;
     return @fromBackingInt(@intCast(@min(c.adw_combo_row_get_selected(self.which_row), 2)));
 }
 
-/// Whether more than one page may be chosen
 pub fn many(self: PagePicker) bool {
     return self.page_count > 1 and self.which() != .current;
 }
 
-/// Show the range only when pages are chosen by it, marked when it names none; false if
-/// the choice can't be used
+/// Show the range row only when used, marked if invalid; false if the choice is unusable
 pub fn update(self: PagePicker, allocator: std.mem.Allocator) bool {
     const by_range = self.which() == .range;
     const range_w = ui.cast(*c.GtkWidget, self.range_row);
@@ -97,7 +91,6 @@ pub fn update(self: PagePicker, allocator: std.mem.Allocator) bool {
     return ok;
 }
 
-/// What the rows say now
 pub fn choice(self: PagePicker) Choice {
     const text = std.mem.span(c.gtk_editable_get_text(self.range_row));
     var chosen: Choice = .{ .which = self.which() };

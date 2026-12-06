@@ -1,5 +1,5 @@
-//! Where the page view, or the sidebar's thumbnails, puts each page at a zoom, rotation
-//! and page mode. All coordinates are in logical GTK CSS pixels.
+//! Page positions for the page view and thumbnails at a zoom, rotation and page mode.
+//! Coordinates are in logical GTK CSS pixels.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -18,8 +18,7 @@ const Layout = @This();
 allocator: Allocator,
 page_sizes_pt: []PageSizePt = &.{},
 page_rects: []PageRect = &.{},
-/// The span each page's row owns: when not continuous, a row's slot is at least a
-/// viewport tall, so scrolling within it shows no other row
+/// Each row's slot; at least a viewport tall when not continuous, so no other row shows
 page_slots: []Band = &.{},
 
 zoom_mode: ZoomMode = .fit_width,
@@ -31,22 +30,22 @@ zoom: f64 = 1.0,
 rotation_deg: i32 = 0,
 viewport_width: f64 = 800.0,
 viewport_height: f64 = 600.0,
-/// Space left and right of the pages at Fit Width; 0 puts them edge to edge
+/// Space beside the pages at Fit Width; 0 for edge to edge
 fit_width_padding: f64 = OUTER_PADDING,
 /// Space between pages, and below the last one when wider than the padding
 page_gap: f64 = PAGE_GAP,
-/// Pages follow each other; otherwise a row of pages is shown at a time
+/// Otherwise one row of pages is shown at a time
 continuous: bool = true,
-/// In dual mode, pair pages 1|2, 3|4…; otherwise page 1 is alone, like a cover
+/// In dual mode, pair pages 1|2, 3|4…; otherwise page 1 is alone as a cover
 odd_left: bool = false,
-/// Space between the two pages of a dual row; unset, the page gap
+/// Space between the pages of a dual row; null uses `page_gap`
 pair_gap: ?f64 = null,
-/// Right to left: dual rows run from the right
+/// Dual rows run right to left
 rtl: bool = false,
 
 total_width: f64 = 0.0,
 total_height: f64 = 0.0,
-/// Bumped by every `recompute`, for what is cached from the layout to tell it is stale
+/// Bumped by every `recompute`, to detect stale cached data
 generation: u32 = 0,
 
 pub fn init(allocator: Allocator) Layout {
@@ -117,7 +116,7 @@ pub fn rowEnd(self: *const Layout, row_start: usize) usize {
     return @min(n, row_start + 2);
 }
 
-/// The span the row of `page_index` owns (see `page_slots`)
+/// Slot of the row holding `page_index`
 pub fn rowBand(self: *const Layout, page_index: usize) Band {
     if (self.page_slots.len == 0) return .{ .top = 0, .bottom = self.total_height };
     return self.page_slots[@min(page_index, self.page_slots.len - 1)];
@@ -249,11 +248,10 @@ pub fn recompute(self: *Layout) void {
 
     const px_per_pt = self.pxPerPt();
     const max_row_w = if (is_dual) (max_w_css * self.zoom * 2.0 + self.pairGap()) else (max_w_css * self.zoom);
-    // Rounded, so a row that fits exactly doesn't scroll sideways by a rounding error
+    // Rounded so an exact fit doesn't scroll sideways
     const canvas_w = @max(self.viewport_width, @round(max_row_w + 2.0 * side_pad));
 
-    // Continuous rows follow each other; otherwise each row gets a slot at least a
-    // viewport tall, centered in it
+    // When not continuous, each row is centered in a slot at least a viewport tall
     var y: f64 = if (self.continuous) OUTER_PADDING else 0.0;
     var i: usize = 0;
     while (i < self.page_sizes_pt.len) {
@@ -306,8 +304,7 @@ fn layoutRow(self: *Layout, start: usize, end: usize, y: f64, canvas_w: f64, px_
     const x = if (!is_dual)
         @floor((canvas_w - w[0]) * 0.5)
     else blk: {
-        // A page alone in a dual row keeps its column: the cover on the second
-        // side, a last page on the first
+        // A lone page in a dual row keeps its column (cover second, last page first)
         const cover = start == 0 and !self.odd_left;
         const right_column = cover != self.rtl;
         break :blk if (right_column) @floor(center + self.pairGap() * 0.5) else @floor(center - self.pairGap() * 0.5 - w[0]);
@@ -350,8 +347,7 @@ pub fn currentPage(self: *const Layout, scroll_y: f64, viewport_h: f64) usize {
     const n = self.page_rects.len;
     if (n == 0) return 0;
 
-    // The last page is the fallback when the center lies below every page
-    // A page counts until halfway through the gap below it
+    // A page counts until halfway through the gap below it; the last page is the fallback
     const mid_y = scroll_y + viewport_h * 0.5 - self.page_gap * 0.5;
     return std.sort.partitionPoint(PageRect, self.page_rects[0 .. n - 1], mid_y, struct {
         fn endsAbove(center_y: f64, r: PageRect) bool {
@@ -511,8 +507,7 @@ const PAGE_GAP: f64 = 12.0;
 const OUTER_PADDING: f64 = 20.0;
 
 pub const ZoomMode = enum {
-    /// Fit the width, but fit the whole page when the pages are landscape, so a slide never
-    /// runs off the bottom of the window
+    /// Fit the width, or the whole page when pages are landscape, so slides fit the window
     fit_width,
     fit_page,
     manual,

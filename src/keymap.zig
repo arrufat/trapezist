@@ -1,6 +1,6 @@
 const std = @import("std");
 
-/// Standard X11 / GDK keyval constants (from gdkkeysyms.h).
+/// From gdkkeysyms.h
 pub const Key = struct {
     pub const BackSpace: u32 = 0xff08;
     pub const Tab: u32 = 0xff09;
@@ -69,7 +69,7 @@ pub const Key = struct {
     pub const z: u32 = 0x007a;
 };
 
-/// GDK modifier mask bits (from gdkenums.h).
+/// From gdkenums.h
 pub const Mod = struct {
     pub const SHIFT: u32 = 1 << 0;
     pub const CONTROL: u32 = 1 << 2;
@@ -96,35 +96,27 @@ pub const Action = enum {
     zoom_fit_width,
     zoom_fit_page,
     open_file,
-    /// Organize Pages: the pages as a grid, to reorder, rotate, delete and insert
     organize_pages,
-    /// Organize Pages, from the page the sidebar's menu was opened on (menu only)
+    /// From the sidebar menu's page (menu only)
     organize_at,
-    /// The page the sidebar's menu was opened on, turned or deleted (menu only)
+    /// On the sidebar menu's page (menu only)
     page_rotate_cw,
     page_rotate_ccw,
     page_delete,
-    /// The page the sidebar's menu was opened on, saved as a PDF, or PDFs inserted after
-    /// it (menu only)
+    /// On the sidebar menu's page (menu only)
     page_extract,
     page_insert_file,
-    /// Crop Margins, from the page the sidebar's menu was opened on, or the current page
-    /// (menu only)
+    /// From the sidebar menu's page, or the current one (menu only)
     page_crop,
     crop_pages,
     save_file,
     save_file_as,
-    /// A compressed copy of the PDF, written to a file (menu only)
+    /// Menu only, like the tools below
     compress_document,
-    /// A copy with its annotations and form fields drawn into the pages (menu only)
     flatten_document,
-    /// Every page written in another format (menu only)
     export_document,
-    /// A copy of a broken PDF, written whole (menu only)
     repair_document,
-    /// A copy with a password to open it, or restrictions (menu only)
     protect_document,
-    /// A copy without the PDF's password (menu only)
     unprotect_document,
     print_document,
     toggle_annotate,
@@ -134,11 +126,10 @@ pub const Action = enum {
     search_next,
     search_prev,
     copy_selection,
-    /// The selected annotation, to the clipboard
     cut,
-    /// An annotation from the clipboard, at the pointer
+    /// At the pointer
     paste,
-    /// An annotation from the clipboard, where it was, on the current page
+    /// At the same spot, on the current page
     paste_in_place,
     focus_page_entry,
     toggle_fullscreen,
@@ -148,7 +139,7 @@ pub const Action = enum {
     toggle_link_highlights,
     toggle_dual_page,
     toggle_continuous,
-    // Menu-only page layout toggles
+    // Menu only
     toggle_odd_left,
     toggle_rtl,
     rotate_cw,
@@ -160,14 +151,13 @@ pub const Action = enum {
     show_properties,
     show_preferences,
     open_main_menu,
-    // Menu-only actions (no key binding)
+    // Menu only
     highlight_selection,
     redact_selection,
     copy_annot,
     cut_annot,
     change_image,
     add_note,
-    /// The visual signatures, to draw, import and delete
     manage_signatures,
     reply_annot,
     edit_annot,
@@ -177,10 +167,10 @@ pub const Action = enum {
     copy_image,
     save_image,
     about,
-    /// A bookmark where the page's menu was opened, or at the top of the view (menu only)
+    /// At the page menu's page, or the top of the view (menu only)
     add_bookmark,
     add_bookmark_here,
-    /// The bookmark the outline's menu was opened on, changed (menu only)
+    /// On the outline menu's bookmark (menu only)
     rename_bookmark,
     move_bookmark_up,
     move_bookmark_down,
@@ -188,17 +178,14 @@ pub const Action = enum {
     outdent_bookmark,
     delete_bookmark,
 
-    /// What an action is, besides what it does
     pub const Info = struct {
-        /// Its `win.*` action, for menus
+        /// `win.*` action name, for menus
         menu: ?[:0]const u8 = null,
-        /// The `win.*` action shows a check mark, set with `menus.setToggle`
+        /// Shows a check mark, set with `menus.setToggle`
         toggle: bool = false,
-        /// It needs a PDF: to annotate, to change the pages or the outline, or to write a
-        /// PDF changed
+        /// Needs a PDF
         pdf: bool = false,
-        /// It is taken while organizing pages, by the grid or the window, rather than
-        /// being the page view's own
+        /// Still active while organizing pages
         organize: bool = false,
     };
 
@@ -297,18 +284,16 @@ pub const Action = enum {
     }
 };
 
-/// The action of key `keyval` pressed with modifiers `mods`, as the shortcuts list them:
-/// with exactly those modifiers, or else without Shift, which typing a symbol may take,
-/// as may a lowercase letter typed with Ctrl
+/// Matches exact modifiers, else without Shift, which symbols and Ctrl+letter may add
 pub fn mapKey(keyval: u32, mods: u32) Action {
     var key = keyval;
     var held = mods & (Mod.CONTROL | Mod.SHIFT | Mod.ALT);
-    // Alt's keys are the same with Ctrl
+    // Ctrl+Alt+X acts as Alt+X
     if (held & Mod.ALT != 0) held &= ~Mod.CONTROL;
     const capital = key >= 'A' and key <= 'Z';
     if (capital) key += 'a' - 'A';
     const letter = key >= 'a' and key <= 'z';
-    // A letter typed alone is shifted as its case says, Caps Lock or not
+    // Without Ctrl, a letter's case already says Shift, Caps Lock or not
     if (letter and held & Mod.CONTROL == 0) held &= ~Mod.SHIFT;
     if (capital) held |= Mod.SHIFT;
     for ([_]u32{ held, held & ~Mod.SHIFT }, 0..) |m, i| {
@@ -320,7 +305,6 @@ pub fn mapKey(keyval: u32, mods: u32) Action {
 
 const Binding = struct { keyval: u32, mods: u32, action: Action };
 
-/// Every key the shortcuts bind, parsed from their accelerators
 const bindings = blk: {
     @setEvalBranchQuota(200_000);
     var list: []const Binding = &.{};
@@ -332,8 +316,7 @@ const bindings = blk: {
     break :blk out;
 };
 
-/// Each of the space-separated accelerators in `accels`, as gtk_accelerator_parse() reads
-/// them, bound to `action`
+/// `accels` is space-separated, in gtk_accelerator_parse() format
 fn parseAccels(comptime accels: []const u8, comptime action: Action) []const Binding {
     var list: []const Binding = &.{};
     var it = std.mem.tokenizeScalar(u8, accels, ' ');
@@ -351,8 +334,8 @@ fn parseAccels(comptime accels: []const u8, comptime action: Action) []const Bin
     return list;
 }
 
-/// Keys bound besides those the shortcuts list: other ways to type them, and keys
-/// listed together for several actions
+/// Bindings the shortcuts dialog doesn't list: alternate spellings, and keys shared by
+/// several listed actions
 const unlisted = [_]struct { []const u8, Action }{
     .{ "Down j", .scroll_down },
     .{ "Up k", .scroll_up },
@@ -367,18 +350,16 @@ const unlisted = [_]struct { []const u8, Action }{
 
 pub const Shortcut = struct {
     title: [*:0]const u8,
-    /// gtk_accelerator_parse() format; alternatives separated by spaces, the first
-    /// shown in menus
+    /// Space-separated gtk_accelerator_parse() strings; menus show the first
     accel: [:0]const u8,
     subtitle: ?[*:0]const u8 = null,
-    /// What the keys do, shown beside its menu item; .none when the view they are pressed
-    /// in handles them
+    /// .none when the focused view handles the keys
     action: Action = .none,
-    /// Whether the window binds the keys to `action`, else the view they are pressed in
+    /// Else the focused view handles them
     bound: bool = true,
 };
 
-/// The keys, as the shortcuts dialog lists them: `mapKey` binds those with an action
+/// As the shortcuts dialog lists them; `mapKey` binds those with an action
 pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
     .{ "Document", &.{
         .{ .title = "Open", .accel = "<Control>o", .action = .open_file },

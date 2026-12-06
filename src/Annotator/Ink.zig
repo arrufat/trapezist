@@ -1,5 +1,4 @@
-//! An uncommitted freehand drawing: strokes drawn close together on one page are
-//! grouped and later committed as a single Ink annotation.
+//! Uncommitted freehand drawing; nearby strokes on one page become a single Ink annotation
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -42,14 +41,13 @@ pub fn hasStrokes(self: *const Ink) bool {
     return self.strokes.items.len > 0;
 }
 
-/// Whether a stroke starting at `pt` on `page` belongs to this session: same page
-/// and within `proximity` points of what is already drawn.
+/// Whether a stroke at `pt` joins this drawing: same page, within `proximity` pt of it
 pub fn isNear(self: *const Ink, page: usize, pt: PointPt, proximity: f32) bool {
     const p = self.page orelse return false;
     return p == page and self.bbox.contains(pt.x, pt.y, proximity);
 }
 
-/// Start a new stroke at `pt`, opening the session on `page` if it is empty.
+/// Start a stroke, opening the session on `page` if empty
 pub fn beginStroke(self: *Ink, allocator: Allocator, page: usize, pt: PointPt) !void {
     if (self.page == null) {
         self.page = page;
@@ -60,8 +58,7 @@ pub fn beginStroke(self: *Ink, allocator: Allocator, page: usize, pt: PointPt) !
     self.dragging = true;
 }
 
-/// Extend the active stroke; points closer than MIN_POINT_DIST_PT to the last one are
-/// skipped. Returns whether the point was added.
+/// Returns whether the point was added; points within MIN_POINT_DIST_PT of the last are skipped
 pub fn addPoint(self: *Ink, allocator: Allocator, pt: PointPt) !bool {
     if (!self.dragging) return false;
     if (self.points.items.len > self.active_start) {
@@ -81,7 +78,7 @@ pub fn endStroke(self: *Ink, allocator: Allocator) void {
     if (len > 0) self.strokes.append(allocator, @intCast(len)) catch {};
 }
 
-/// Remove the last finished stroke; the session is cleared once none remain.
+/// Remove the last finished stroke; clears the session once none remain
 pub fn popStroke(self: *Ink) void {
     const count: usize = @intCast(self.strokes.pop() orelse return);
     self.points.shrinkRetainingCapacity(self.points.items.len -| count);
@@ -90,7 +87,7 @@ pub fn popStroke(self: *Ink) void {
     self.bbox = boundsOf(self.points.items);
 }
 
-/// Finished strokes followed by the one being drawn, as point slices.
+/// Finished strokes, then the one being drawn
 pub fn strokeIterator(self: *const Ink) StrokeIterator {
     return .{ .session = self };
 }

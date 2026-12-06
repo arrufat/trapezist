@@ -10,14 +10,13 @@ const RenderedPixmap = Document.RenderedPixmap;
 const CacheKey = @import("cache.zig").CacheKey;
 const TextureCache = @import("ui.zig").TextureCache;
 
-/// Which consumer a render belongs to: the main page view, the sidebar thumbnails, or
-/// the Organize Pages grid.
+/// Consumer of a render: the page view, sidebar thumbnails or Organize Pages grid
 pub const Target = enum { view, thumb, grid };
 
 /// Identity of a render; also the dedupe key for queued / in-flight jobs.
 pub const JobKey = struct {
     target: Target = .view,
-    /// What to render, and where the result is cached
+    /// What to render, and its cache slot
     cache_key: CacheKey,
 };
 
@@ -27,7 +26,7 @@ const Renderer = @This();
 const RenderJob = struct {
     key: JobKey,
     effective_scale: f32,
-    /// Lower first: the distance from the viewport's center
+    /// Lower first: distance from the viewport's center
     priority: u32,
     clip: ?Clip,
     /// Queued again since `beginQueue` for its target
@@ -49,7 +48,7 @@ notify_userdata: ?*anyopaque,
 
 mutex: Io.Mutex = .init,
 cond: Io.Condition = .init,
-/// Queued jobs by key, so queueing one already there is found at once
+/// Queued jobs by key, for O(1) dedupe
 pending: std.AutoArrayHashMapUnmanaged(JobKey, RenderJob) = .empty,
 in_flight: std.ArrayList(JobKey) = .empty,
 completed: std.ArrayList(CompletedRender) = .empty,
@@ -57,10 +56,10 @@ completed: std.ArrayList(CompletedRender) = .empty,
 /// Bumped when document content changes (guarded by `mutex`); renders started
 /// under an older value are discarded instead of being delivered.
 content_gen: u64 = 0,
-/// Set when a stale render was discarded, so its key was never delivered (guarded by `mutex`)
+/// A stale render was discarded and its key never delivered (guarded by `mutex`)
 dropped_stale: bool = false,
 idle_scheduled: std.atomic.Value(bool) = .init(false),
-/// The main-loop source of the scheduled notification, removed if the renderer goes first
+/// Main-loop source of the scheduled notification, removed on deinit
 idle_source: std.atomic.Value(c.guint) = .init(0),
 stopping: bool = false,
 
@@ -115,7 +114,7 @@ pub fn deinit(self: *Renderer) void {
 
     for (self.threads) |t| t.join();
     self.allocator.free(self.threads);
-    // A notification still to come would reach a window that may be gone by then
+    // A pending notification could reach a window that is gone
     if (self.idle_scheduled.load(.acquire)) _ = c.g_source_remove(self.idle_source.load(.acquire));
 
     for (self.completed.items) |item| {
@@ -134,22 +133,22 @@ pub fn dropQueued(self: *Renderer) void {
     self.mutex.unlock(self.io);
 }
 
-/// Discard renders currently in flight once they finish: they may have used the
-/// document's content from before an edit. Call after modifying the document.
+/// Discard in-flight renders when they finish, as they may predate an edit. Call after
+/// modifying the document
 pub fn invalidateContent(self: *Renderer) void {
     self.mutex.lockUncancelable(self.io);
     defer self.mutex.unlock(self.io);
     self.content_gen += 1;
 }
 
-/// All that a target wants rendered now, queued page by page: what it queued before and
-/// doesn't queue again by `end` is dropped, and what it does takes its new priority
+/// Everything a target wants rendered now. Jobs queued before but not again by `end`
+/// are dropped; requeued ones take their new priority
 pub const Queue = struct {
     renderer: *Renderer,
     target: Target,
-    /// Where the renders go: one already fresh there isn't queued
+    /// Render destination; keys already fresh there aren't queued
     cache: *const TextureCache,
-    /// The page at the viewport's center, rendered first, and the priority it takes
+    /// Page at the viewport's center, rendered first, and its priority
     center: usize,
     base: u32,
 
@@ -165,8 +164,8 @@ pub const Queue = struct {
     }
 };
 
-/// Start queueing all that `target` wants now, for `cache`, nearest page `center` first
-/// at priority `base`
+/// Start queueing for `target` into `cache`, nearest page `center` first at priority
+/// `base`
 pub fn queue(self: *Renderer, target: Target, cache: *const TextureCache, center: usize, base: u32) Queue {
     self.beginQueue(target);
     return .{ .renderer = self, .target = target, .cache = cache, .center = center, .base = base };

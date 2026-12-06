@@ -1,7 +1,5 @@
-//! A form field filled in on the page: a text box laid over a text field, with a menu
-//! button at its right end, or a focus ring around a checkbox or radio button, which
-//! Space ticks. Tab and Shift+Tab ask for the next and previous field, so a form is
-//! filled in from the keyboard.
+//! On-page form field editor: a text box over a text field, or a focus ring around a
+//! checkbox or radio button. Tab and Shift+Tab move between fields.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = @import("c");
@@ -13,18 +11,17 @@ const FieldEditor = @This();
 
 pub const Kind = enum { text, toggle };
 
-/// The field being filled in
 pub const Field = struct {
     page_index: usize,
     obj_num: i32,
     kind: Kind,
 };
 
-/// What a key asks of the owner
+/// Key actions reported to the owner
 pub const Action = enum {
-    /// Tab: keep the text and go on to the next field
+    /// Tab: keep the text, go to the next field
     next,
-    /// Shift+Tab: keep the text and go back to the previous field
+    /// Shift+Tab: keep the text, go to the previous field
     previous,
     /// Enter: keep the text
     done,
@@ -40,19 +37,19 @@ pub const Committed = struct {
     field: Field,
     /// Allocated with the allocator given to `finish`
     text: [:0]u8,
-    /// Whether the text differs from the field's
+    /// Text differs from the field's
     modified: bool,
 };
 
 canvas: ?*c.GtkWidget = null,
-/// The box laid over the field while editing; we hold a reference to it
+/// Overlay box while editing; owned reference
 box: ?*c.GtkWidget = null,
-/// The text box, for a text field
+/// Text fields only
 entry: ?*c.GtkWidget = null,
 field: Field = undefined,
-/// The field's text when the editor opened, owned
+/// Text when the editor opened; owned
 initial: ?[:0]u8 = null,
-/// Font size the entry is set in, CSS px
+/// Entry font size, CSS px
 font_px: f64 = 0.0,
 on_action: ?OnAction = null,
 owner: ?*anyopaque = null,
@@ -61,10 +58,8 @@ pub fn isActive(self: *const FieldEditor) bool {
     return self.box != null;
 }
 
-/// Show an editor for `field`, holding `text` if it is a text field, in the colours of a
-/// light page, or a dark one with `dark_page`. The canvas calls
-/// `place` on every allocation, scroll and redraw, which must answer with `allocate`
-/// or `hide`. Keys for the owner go to `on_action(owner, …)`.
+/// Show an editor for `field`. The canvas calls `place` on every allocation, scroll and
+/// redraw, which must answer with `allocate` or `hide`.
 pub fn begin(
     self: *FieldEditor,
     allocator: Allocator,
@@ -93,7 +88,7 @@ pub fn begin(
             c.gtk_box_append(ui.cast(*c.GtkBox, box), e);
             entry = e;
 
-            // Room for more: what the field can be filled with besides typing
+            // Other ways to fill the field besides typing
             const menu = c.g_menu_new().?;
             defer c.g_object_unref(menu);
             c.g_menu_append(menu, "_Clear", "field.clear");
@@ -115,7 +110,7 @@ pub fn begin(
             c.gtk_widget_insert_action_group(box, "field", ui.cast(*c.GActionGroup, group));
         },
         .toggle => {
-            // A ring around the box, which shows through
+            // A focus ring; the box is transparent
             c.gtk_widget_set_focusable(box, 1);
             c.gtk_widget_add_css_class(box, "tpz-field-toggle");
         },
@@ -141,13 +136,13 @@ pub fn grabFocus(self: *FieldEditor) void {
     _ = c.gtk_widget_grab_focus(target);
 }
 
-/// Lay the editor over the field, at widget rectangle `r`
+/// Lay the editor over widget rectangle `r`
 pub fn allocate(self: *FieldEditor, r: geometry.ViewRect) void {
     const box = self.box orelse return;
     if (r.w <= 0 or r.h <= 0) return self.hide();
     c.gtk_widget_set_child_visible(box, 1);
     if (self.entry) |entry| {
-        // The text fills most of the field's height, as MuPDF sets it when it is "auto"
+        // Matches MuPDF's "auto" font size
         const font_px = @max(6.0, @as(f64, r.h) * 0.62);
         if (@abs(font_px - self.font_px) > 0.01) {
             self.font_px = font_px;
@@ -157,8 +152,7 @@ pub fn allocate(self: *FieldEditor, r: geometry.ViewRect) void {
             c.gtk_text_set_attributes(ui.cast(*c.GtkText, entry), attrs);
         }
     }
-    // Never smaller than the box needs, or GTK complains; a small field gets a box
-    // spilling past it
+    // Never below the box's minimum size, or GTK warns; it may spill past a small field
     var min_w: c_int = 0;
     var min_h: c_int = 0;
     c.gtk_widget_measure(box, c.GTK_ORIENTATION_HORIZONTAL, -1, &min_w, null, null, null);
@@ -174,7 +168,6 @@ pub fn hide(self: *FieldEditor) void {
     if (self.box) |box| c.gtk_widget_set_child_visible(box, 0);
 }
 
-/// Whether widget point (x, y) is on the editor
 pub fn contains(self: *const FieldEditor, x: f64, y: f64) bool {
     const box = self.box orelse return false;
     const canvas = self.canvas orelse return false;
@@ -185,7 +178,7 @@ pub fn contains(self: *const FieldEditor, x: f64, y: f64) bool {
         y >= b.origin.y and y <= b.origin.y + b.size.height;
 }
 
-/// Close the editor and return its text (null if it was not open, or out of memory)
+/// Close the editor and return its text; null if not open or out of memory
 pub fn finish(self: *FieldEditor, allocator: Allocator) ?Committed {
     if (!self.isActive()) return null;
     const field = self.field;
@@ -200,7 +193,7 @@ pub fn finish(self: *FieldEditor, allocator: Allocator) ?Committed {
     return result;
 }
 
-/// Drop the editor and its text. Pass `detach` false when the canvas is being destroyed.
+/// Pass `detach` false when the canvas is being destroyed
 pub fn cancel(self: *FieldEditor, allocator: Allocator, detach: bool) void {
     const box = self.box orelse return;
     if (self.initial) |s| allocator.free(s);
@@ -212,7 +205,7 @@ pub fn cancel(self: *FieldEditor, allocator: Allocator, detach: bool) void {
         };
         Canvas.setOverlay(canvas, null, null, null);
     };
-    // This can run inside the box's own key handler: release it once that returns
+    // May run inside the box's own key handler, so release it later
     ui.unrefLater(box);
     self.* = .{ .canvas = self.canvas };
 }

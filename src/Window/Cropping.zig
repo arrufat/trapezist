@@ -1,6 +1,5 @@
-//! Crop Margins under way: what is drawn on each page measured a few pages at a time
-//! between frames, so the window stays responsive, with a toast telling how far it got
-//! and a button to stop it; the pages cropped once all are measured, as one undo step.
+//! Crop Margins in progress: pages measured in slices between frames with a progress
+//! toast and Stop button, then all cropped as one undo step
 const Cropping = @This();
 
 const std = @import("std");
@@ -12,11 +11,11 @@ const Window = @import("../Window.zig");
 const ui = @import("../ui.zig");
 const cast = ui.cast;
 
-/// How long a turn of measuring may hold the main loop
+/// Max main-loop time per measuring turn
 const SLICE_US = 30_000;
 
 window: ?*Window = null,
-/// The pages to crop, owned, what is drawn on each, and how many are measured
+/// Pages to crop (owned), their measured content, and how many are measured
 pages: []usize = &.{},
 boxes: []?mc.fz_rect = &.{},
 next: usize = 0,
@@ -30,7 +29,7 @@ pub fn running(self: *const Cropping) bool {
     return self.pages.len > 0;
 }
 
-/// Crop `pages` (owned, taken even on failure) of the window's document as `crop` says
+/// Crop `pages` (owned, taken even on failure) as `crop` says
 pub fn start(self: *Cropping, w: *Window, pages: []usize, crop: Document.Crop) void {
     self.stop(false);
     const doc = w.doc orelse return w.allocator.free(pages);
@@ -49,7 +48,7 @@ pub fn start(self: *Cropping, w: *Window, pages: []usize, crop: Document.Crop) v
         .crop = crop,
         .changes = doc.content_changes,
     };
-    // A page or a few are done before the window draws again, with no toast
+    // Small jobs finish before the next frame, with no toast
     if (!self.measure()) return;
     const toast = c.adw_toast_new("Cropping…");
     c.adw_toast_set_timeout(toast, 0);
@@ -61,7 +60,7 @@ pub fn start(self: *Cropping, w: *Window, pages: []usize, crop: Document.Crop) v
     self.idle = c.g_idle_add(&onIdle, self);
 }
 
-/// Stop cropping, nothing cropped; `told` says so in a toast
+/// Stop without cropping; `told` shows a toast
 pub fn stop(self: *Cropping, told: bool) void {
     if (!self.running()) return;
     self.finish();
@@ -80,7 +79,7 @@ fn finish(self: *Cropping) void {
     self.next = 0;
 }
 
-/// Measure pages for a turn, and crop them once all are: whether some are left
+/// Measure pages for one turn, cropping once all are done; returns whether any remain
 fn measure(self: *Cropping) bool {
     const w = self.window.?;
     const doc = w.doc orelse {
@@ -105,7 +104,7 @@ fn measure(self: *Cropping) bool {
     }
 
     defer self.finish();
-    // What was measured may no longer be what the pages show
+    // The pages changed since they were measured
     if (doc.content_changes != self.changes) {
         w.showToast("The pages changed, crop them again");
     } else {
@@ -116,7 +115,7 @@ fn measure(self: *Cropping) bool {
 
 fn onIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
     const self = cast(*Cropping, data.?);
-    // Not for `finish` to remove: it goes by returning so
+    // Cleared so `finish` doesn't remove it; returning does
     const idle = self.idle;
     self.idle = 0;
     if (!self.measure()) return c.G_SOURCE_REMOVE;
@@ -128,7 +127,7 @@ fn onStopClicked(_: *c.AdwToast, data: ?*anyopaque) callconv(.c) void {
     cast(*Cropping, data.?).stop(true);
 }
 
-/// Closing the toast leaves the cropping going, without telling its progress
+/// Dismissing the toast keeps cropping, without progress
 fn onDismissed(toast: *c.AdwToast, data: ?*anyopaque) callconv(.c) void {
     const self = cast(*Cropping, data.?);
     if (self.toast == toast) self.toast = null;

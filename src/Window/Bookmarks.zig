@@ -1,5 +1,4 @@
-//! Editing the bookmarks: added from the page's menu or the outline's, then renamed,
-//! moved, indented and deleted from the outline's, each change one undo step.
+//! Bookmark editing from the page and outline menus; each change is one undo step
 const Bookmarks = @This();
 
 const std = @import("std");
@@ -13,23 +12,23 @@ const menus = @import("../menus.zig");
 const ui = @import("../ui.zig");
 const cast = ui.cast;
 
-/// The bookmark the outline's menu was opened on, or that a key asked to change
+/// Bookmark the outline's menu was opened on, or a key targets
 context: usize = 0,
-/// Where a bookmark goes, waiting on its name
+/// Position of a bookmark awaiting its name
 adding: ?struct { page: usize, y_pt: f32 } = null,
 
 fn window(self: *Bookmarks) *Window {
     return @alignCast(@fieldParentPtr("bookmarks", self));
 }
 
-/// The document's outline, when it is a PDF's, which can be edited
+/// The outline, only when editable (PDFs)
 fn outline(self: *Bookmarks) ?[]const Document.OutlineItem {
     const doc = self.window().doc orelse return null;
     if (!doc.isPdf()) return null;
     return doc.getOutline();
 }
 
-/// Ask a bookmark's name, for one going to `page` at `y_pt`
+/// Ask the name of a bookmark at `y_pt` on `page`
 pub fn add(self: *Bookmarks, page: usize, y_pt: f32) void {
     const w = self.window();
     if (self.outline() == null) return;
@@ -40,8 +39,8 @@ pub fn add(self: *Bookmarks, page: usize, y_pt: f32) void {
     dialogs.promptText(cast(*c.GtkWidget, w.window), "Add Bookmark", "_Add", name.ptr, Bookmarks, self, onAddNamed);
 }
 
-/// Ask a bookmark's name, for one going to the top of the view: the line there on the
-/// page read, or that page's top when the line is on the one before
+/// Ask the name of a bookmark at the line atop the view, or the current page's top if
+/// that line is on the previous page
 pub fn addAtView(self: *Bookmarks) void {
     const w = self.window();
     const page = w.currentPage();
@@ -76,16 +75,16 @@ fn onRenamed(self: *Bookmarks, title: [:0]const u8) void {
     self.edit(self.context, .{ .rename = title });
 }
 
-/// Make `e` to bookmark `index`, keeping it selected where it went
+/// Apply `e` to bookmark `index`, keeping it selected
 pub fn edit(self: *Bookmarks, index: usize, e: bookmarks.Edit) void {
     const items = self.outline() orelse return;
     const w = self.window();
     const new = (bookmarks.apply(w.allocator, items, index, e) catch return) orelse return;
     defer w.allocator.free(new);
     const at = switch (e) {
-        // Where the one before it began
+        // Where the previous one starts
         .move_up => prevStart(items, index),
-        // Past the one after it, children and all
+        // Past the next one, children and all
         .move_down => blk: {
             const next = bookmarks.subtreeEnd(items, index);
             break :blk index + bookmarks.subtreeEnd(items, next) - next;
@@ -96,7 +95,7 @@ pub fn edit(self: *Bookmarks, index: usize, e: bookmarks.Edit) void {
     self.write(new, at);
 }
 
-/// Where the item before `index` at its depth, or above it, starts
+/// Start of the item before `index` at its depth or shallower
 fn prevStart(items: []const Document.OutlineItem, index: usize) usize {
     var j = index;
     while (j > 0) {

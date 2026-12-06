@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Attach the files given to the GitHub Release for $TAG, creating the release if there is
-# none yet. The Windows and Flatpak workflows both call it, in whichever order they finish.
+# Attach files to the GitHub Release for $TAG, creating it if needed. Several workflows
+# call this, in any order
 set -euo pipefail
 tag=${TAG:?}
 
 if ! gh release view "$tag" > /dev/null 2>&1; then
-  # A version with a pre-release part, such as 0.2.0-rc.1, makes a pre-release
+  # Tags like 0.2.0-rc.1 make a pre-release
   prerelease=()
   [[ "$tag" == *-* ]] && prerelease=(--prerelease)
-  # When the other workflow creates it first, this fails: upload to that one
+  # Fails if another workflow created it first
   gh release create "$tag" --verify-tag --generate-notes --title "Trapezist $tag" \
     "${prerelease[@]}" || gh release view "$tag" > /dev/null
 fi

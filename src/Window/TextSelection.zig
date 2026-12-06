@@ -1,4 +1,4 @@
-//! Text selected by dragging across a page, in page points.
+//! Text selected by dragging across a page, in page points
 const TextSelection = @This();
 
 const std = @import("std");
@@ -11,25 +11,23 @@ const PointPt = @import("../geometry.zig").PointPt;
 page: ?usize = null,
 /// Where the drag began
 anchor: PointPt = .{ .x = 0.0, .y = 0.0 },
-/// The ends of the selected text, snapped to words or lines with `snap`
+/// Ends of the selection, snapped per `snap`
 from: PointPt = .{ .x = 0.0, .y = 0.0 },
 to: PointPt = .{ .x = 0.0, .y = 0.0 },
-/// The selected text's highlight rectangles, owned
+/// Highlight rectangles, owned
 rects: []SelectionRect = &.{},
-/// The pointer has moved far enough to select
+/// The pointer moved far enough to select
 dragging: bool = false,
-/// What a click selects once released, or a drag from it extends by: words after a
-/// double click, lines after a triple
+/// Unit a click selects on release and a drag extends by: words after a double click,
+/// lines after a triple
 snap: Document.SnapMode = .chars,
-/// The text read from one end to the other, or that in the box they are corners of, as an
-/// Alt+drag selects
+/// Text between the ends, or (Alt+drag) in the box they span
 shape: Document.SelectionShape = .flow,
 
 pub fn isEmpty(self: TextSelection) bool {
     return self.rects.len == 0;
 }
 
-/// Whether page `page` shows the selection
 pub fn isOn(self: TextSelection, page: usize) bool {
     return self.page == page and !self.isEmpty();
 }
@@ -39,7 +37,7 @@ pub fn clear(self: *TextSelection, allocator: Allocator) void {
     self.* = .{};
 }
 
-/// A drag begins at `pt` on `page`, selecting text of `shape`
+/// Start a drag at `pt` on `page`
 pub fn begin(self: *TextSelection, page: usize, pt: PointPt, shape: Document.SelectionShape) void {
     self.page = page;
     self.shape = shape;
@@ -48,8 +46,7 @@ pub fn begin(self: *TextSelection, page: usize, pt: PointPt, shape: Document.Sel
     self.to = pt;
 }
 
-/// The drag has reached `pt`: select the text in between, by whole words or lines after
-/// a double or triple click
+/// Select up to `pt`, by words or lines after a double or triple click
 pub fn extend(self: *TextSelection, allocator: Allocator, doc: *Document, pt: PointPt) void {
     const page = self.page orelse return;
     self.dragging = true;
@@ -75,7 +72,7 @@ fn select(self: *TextSelection, allocator: Allocator, doc: *Document, page: usiz
     self.to = to;
 }
 
-/// The selected text, owned by the caller; null when nothing is selected
+/// Selected text, caller frees; null when nothing is selected
 pub fn text(self: TextSelection, allocator: Allocator, doc: *Document) ?[:0]u8 {
     const page = self.page orelse return null;
     if (self.isEmpty()) return null;

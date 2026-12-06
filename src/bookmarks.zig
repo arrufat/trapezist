@@ -1,6 +1,5 @@
-//! Editing the bookmarks: the outline as `Document.getOutline` lists it, depth first, each
-//! item's children after it and one deeper. An edit makes a new list for
-//! `Document.setOutline`, its titles borrowed from the old one or the edit.
+//! Bookmark edits on the depth-first outline list; each edit returns a new list whose
+//! titles are borrowed from the old one or the edit
 
 const std = @import("std");
 const Document = @import("Document.zig");
@@ -10,16 +9,15 @@ const Item = Document.OutlineItem;
 pub const Edit = union(enum) {
     move_up,
     move_down,
-    /// Into the item before it, as its last child
+    /// Become the previous item's last child
     indent,
-    /// Out of its parent, after it; the items after it there become its children, so the
-    /// order stays
+    /// Move after its parent, adopting its following siblings to keep the order
     outdent,
     remove,
     rename: [:0]const u8,
 };
 
-/// The end of item `i` and its children: the first item after it that is no deeper
+/// First index after item `i`'s subtree
 pub fn subtreeEnd(items: []const Item, i: usize) usize {
     var e = i + 1;
     while (e < items.len and items[e].depth > items[i].depth) e += 1;
@@ -41,7 +39,6 @@ fn nextSibling(items: []const Item, i: usize) ?usize {
     return if (e < items.len and items[e].depth == items[i].depth) e else null;
 }
 
-/// Whether `edit` can be made to item `i`
 pub fn can(items: []const Item, i: usize, edit: Edit) bool {
     if (i >= items.len) return false;
     return switch (edit) {
@@ -52,7 +49,7 @@ pub fn can(items: []const Item, i: usize, edit: Edit) bool {
     };
 }
 
-/// `items` with `edit` made to item `i`, owned; null if it can't be
+/// Owned; null if the edit can't be made
 pub fn apply(allocator: std.mem.Allocator, items: []const Item, i: usize, edit: Edit) !?[]Item {
     if (!can(items, i, edit)) return null;
     const e = subtreeEnd(items, i);
@@ -71,7 +68,7 @@ pub fn apply(allocator: std.mem.Allocator, items: []const Item, i: usize, edit: 
         .indent => {
             out.appendSliceAssumeCapacity(items);
             for (out.items[i..e]) |*it| it.depth += 1;
-            // Shown open, as the item it went into may have had no children
+            // The new parent may have had no children
             out.items[prevSibling(items, i).?].open = true;
         },
         .outdent => {
@@ -91,8 +88,7 @@ pub fn apply(allocator: std.mem.Allocator, items: []const Item, i: usize, edit: 
     return try out.toOwnedSlice(allocator);
 }
 
-/// `items` with `new` put where its page and line come in reading order: after the last
-/// item before it and that item's children, beside it; owned
+/// Owned; `new` goes in reading order, as a sibling of the item before it
 pub fn insert(allocator: std.mem.Allocator, items: []const Item, new: Item) ![]Item {
     var after: ?usize = null;
     for (items, 0..) |it, j| {

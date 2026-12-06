@@ -1,5 +1,4 @@
-//! The Protect dialog: a password to open the PDF, and what readers may do without the
-//! owner's, as `mutool clean -E aes-256` does. Passwords are not kept; the rest is.
+//! Protect dialog, as `mutool clean -E aes-256`; remembers all but the passwords
 
 const std = @import("std");
 const c = @import("c");
@@ -8,7 +7,7 @@ const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
 const Document = @import("../Document.zig");
 
-/// A password, held here as the dialog closes with its entries
+/// Outlives the dialog's entries
 pub const Secret = struct {
     buf: [Document.MAX_PASSWORD + 1]u8 = @splat(0),
     len: usize = 0,
@@ -32,7 +31,7 @@ pub const Secret = struct {
 pub const Options = struct {
     /// Empty for none
     user: Secret = .{},
-    /// Empty when nothing is restricted
+    /// Empty for no restrictions
     owner: Secret = .{},
     allow: Document.Permissions = .{},
 
@@ -63,7 +62,7 @@ const State = struct {
     owner: *c.GtkEditable,
 };
 
-/// Show the dialog over `parent`; choosing Protect closes it and calls `onChosen`
+/// Protect closes it and calls `onChosen`
 pub fn show(
     allocator: std.mem.Allocator,
     parent: *c.GtkWidget,
@@ -124,8 +123,8 @@ fn markError(e: *c.GtkEditable, wrong: bool) void {
     if (wrong) c.gtk_widget_add_css_class(w, "error") else c.gtk_widget_remove_css_class(w, "error");
 }
 
-/// Protect only with a password confirmed, or restrictions an owner password lifts, and
-/// one apart from the password to open it, which would lift them too
+/// Needs a confirmed password, or restrictions with an owner password that differs from
+/// the user password, which would lift them too
 fn validate(state: *State) void {
     const require = isEnabled(state.require);
     const restrict = isEnabled(state.restrict);

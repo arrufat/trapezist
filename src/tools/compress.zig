@@ -1,5 +1,4 @@
-//! The Compress dialog: how to rewrite a PDF smaller, with the options of `mutool clean`.
-//! The choices are kept for the next time, while the app runs.
+//! Compress dialog, with `mutool clean`'s options; choices last while the app runs
 
 const std = @import("std");
 const c = @import("c");
@@ -9,7 +8,7 @@ const tools = @import("../tools.zig");
 const Document = @import("../Document.zig");
 pub const Options = Document.CompressOptions;
 
-/// What the slider's levels do, each adding to the one before
+/// Each level adds to the one before
 const garbage_levels = [_][*:0]const u8{
     "Keep every object",
     "Remove unused objects",
@@ -21,7 +20,6 @@ const garbage_levels = [_][*:0]const u8{
 const DEFAULT_DPI = 150;
 const DEFAULT_QUALITY = 75;
 
-/// The last choices
 var last: Options = .{};
 
 const State = struct {
@@ -62,7 +60,7 @@ const State = struct {
     }
 };
 
-/// Show the dialog over `parent`; choosing Compress closes it and calls `onChosen`
+/// Compress closes it and calls `onChosen`
 pub fn show(
     allocator: std.mem.Allocator,
     parent: *c.GtkWidget,
@@ -142,7 +140,7 @@ fn onCompress(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     last = state.options();
     const chosen = state.chosen;
-    // Closing frees the state
+    // Frees the state
     state.dialog.close();
     chosen.run(last);
 }

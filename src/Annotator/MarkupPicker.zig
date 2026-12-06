@@ -1,14 +1,12 @@
-//! Two rows for the menu of selected text, as Papers has: how to mark it (highlight,
-//! strike out, underline, squiggly line) and in which colour. Either marks the text at
-//! once, the other taken from the last time; the menu stays open, and further choices
-//! change that markup until it closes.
+//! Markup kind and colour rows for the selected-text menu. Either marks the text at once;
+//! further choices change that markup until the menu closes.
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
 const Document = @import("../Document.zig");
 const Annotator = @import("../Annotator.zig");
 
-/// The colours offered, as Papers offers them: yellow, orange, red, purple, blue, green
+/// Yellow, orange, red, purple, blue, green, as in Papers
 pub const colors = [_][3]f32{
     .{ 0.96, 0.83, 0.18 },
     .{ 0.96, 0.47, 0.0 },
@@ -18,8 +16,7 @@ pub const colors = [_][3]f32{
     .{ 0.2, 0.82, 0.48 },
 };
 
-/// Each way to mark text, in the order of `Document.Markup`: its name, icon in the toolbar
-/// and sample in this menu
+/// Name, toolbar icon and menu sample of each markup kind
 pub const kinds = std.enums.EnumArray(Document.Markup, struct { name: [*:0]const u8, icon: [*:0]const u8, sample: [*:0]const u8 }).init(.{
     .highlight = .{ .name = "Highlight", .icon = "marker-symbolic", .sample = "<span background='#f6d32d80'>Aa</span>" },
     .strike_out = .{ .name = "Strike Out", .icon = "format-text-strikethrough-symbolic", .sample = "<s>Aa</s>" },
@@ -29,7 +26,6 @@ pub const kinds = std.enums.EnumArray(Document.Markup, struct { name: [*:0]const
 
 const INDEX_KEY = "tpz-index";
 
-/// The rows, marking the text selected in `annotator`'s window when clicked
 pub fn create(annotator: *Annotator) *c.GtkWidget {
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
     c.gtk_widget_set_margin_top(box, 2);
@@ -67,7 +63,7 @@ pub fn create(annotator: *Annotator) *c.GtkWidget {
         c.gtk_box_append(ui.cast(*c.GtkBox, swatches), btn);
     }
     c.gtk_box_append(ui.cast(*c.GtkBox, box), swatches);
-    // Closed, the markup is done with: the next menu marks text anew
+    // Once closed, the next menu adds a new markup
     ui.connect(box, "unmap", &onUnmap, annotator);
     return box;
 }
@@ -80,7 +76,7 @@ fn indexOf(widget: anytype) usize {
     return @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, widget), INDEX_KEY)) - 1;
 }
 
-/// Mark the text, and show the choices now made in the rows `btn` is in
+/// Mark the text and update both rows
 fn mark(btn: *c.GtkButton, annotator: *Annotator, kind: Document.Markup, rgb: [3]f32) void {
     annotator.markSelectionAs(kind, rgb);
     const row = c.gtk_widget_get_parent(ui.cast(*c.GtkWidget, btn)) orelse return;
@@ -116,7 +112,7 @@ fn drawSwatch(area: ?*c.GtkDrawingArea, cr: ?*c.cairo_t, w: c_int, h: c_int, dat
     const cy = @as(f64, @floatFromInt(h)) / 2.0;
     const r = @min(cx, cy);
     c.cairo_set_source_rgb(cr, color[0], color[1], color[2]);
-    // The current colour is ringed, as in Papers
+    // Ring the current colour, as in Papers
     const current = std.meta.eql(color, annotator.highlightColor());
     c.cairo_arc(cr, cx, cy, if (current) r - 5.0 else r - 1.0, 0, 2 * std.math.pi);
     c.cairo_fill(cr);

@@ -1,4 +1,4 @@
-//! Images in the document: copied or saved from the context menu, or dragged out.
+//! Copy, save or drag out document images
 const ImageActions = @This();
 
 const std = @import("std");
@@ -13,10 +13,10 @@ const settings = @import("../settings.zig");
 const ui = @import("../ui.zig");
 const cast = ui.cast;
 
-/// The longest side of the picture under the pointer while dragging an image out, in px
+/// Longest side of the drag icon, in px
 const DRAG_ICON_PX: f32 = 160.0;
 
-/// The image under the last right-click, in page points
+/// Image under the last right-click, in page points
 context: ?Layout.HitResult = null,
 /// Extracted for Save Image As, until saved or dropped
 pending: ?ExtractedImage = null,
@@ -25,7 +25,7 @@ fn window(self: *ImageActions) *Window {
     return @fieldParentPtr("images", self);
 }
 
-/// Forget the right-clicked image, and any waiting to be saved
+/// Forget the right-clicked image and any pending save
 pub fn clear(self: *ImageActions) void {
     self.context = null;
     self.dropPending();
@@ -56,8 +56,8 @@ pub fn copyContext(self: *ImageActions) void {
     w.showToast("Image copied to clipboard");
 }
 
-/// Ask where to save the image under the right-click, named after the document and page,
-/// in the format it is extracted in
+/// Ask where to save the right-clicked image, named after document and page, in its
+/// extracted format
 pub fn saveContext(self: *ImageActions) void {
     const w = self.window();
     const at = self.context orelse return;
@@ -97,10 +97,9 @@ fn dropPending(self: *ImageActions) void {
     self.pending = null;
 }
 
-/// A drag from an image starts dragging it out, as a file written to the cache folder as
-/// extracted (an embedded JPEG stays one). Only as a file, unless the preferences say
-/// otherwise: offered image data, Files and others turn into a texture and save as PNG.
-/// Never from a press the page's own drags claimed (see `Window.onSelectDragBegin`).
+/// Drag an image out as a file in the cache folder, as extracted (JPEG stays JPEG). Image
+/// data is offered only if the preferences allow: Files and others save it as PNG. Never
+/// from a press the page's own drags claimed (see `Window.onSelectDragBegin`)
 pub fn onDragPrepare(source: *c.GtkDragSource, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) ?*c.GdkContentProvider {
     const w: *Window = cast(*Window, userdata orelse return null);
     if (w.annotator.tool != .select) return null;
@@ -117,7 +116,7 @@ pub fn onDragPrepare(source: *c.GtkDragSource, x: f64, y: f64, userdata: ?*anyop
 
     const mime: [*:0]const u8 = if (img.format == .jpeg) "image/jpeg" else "image/png";
     const file = writeDragFile(w.session.path, img, hit.page_index) orelse {
-        // Without a file, the bytes as extracted
+        // No file: offer the extracted bytes
         return c.gdk_content_provider_new_for_bytes(mime, bytes);
     };
     defer c.g_object_unref(file);
@@ -130,7 +129,7 @@ pub fn onDragPrepare(source: *c.GtkDragSource, x: f64, y: f64, userdata: ?*anyop
     return c.gdk_content_provider_new_union(@ptrCast(&providers), providers.len);
 }
 
-/// The picture under the pointer while dragging: the image, scaled down to fit
+/// Drag icon: the image scaled down to fit
 fn setDragIcon(source: *c.GtkDragSource, texture: *c.GdkTexture) void {
     const tw: f32 = @floatFromInt(c.gdk_texture_get_width(texture));
     const th: f32 = @floatFromInt(c.gdk_texture_get_height(texture));
@@ -146,7 +145,7 @@ fn setDragIcon(source: *c.GtkDragSource, texture: *c.GdkTexture) void {
     c.gtk_drag_source_set_icon(source, paintable, @intFromFloat(w / 2), @intFromFloat(h / 2));
 }
 
-/// Write a dragged image to the cache folder, named as Save Image As would name it
+/// Write a dragged image to the cache folder, named as Save Image As would
 fn writeDragFile(doc_path: ?[]const u8, img: ExtractedImage, page_index: usize) ?*c.GFile {
     var name_buf: [320]u8 = undefined;
     const name = fileName(&name_buf, doc_path, page_index, img) catch return null;

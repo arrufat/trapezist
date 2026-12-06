@@ -1,5 +1,5 @@
-//! The Repair dialog: whether the file is damaged, which any rewrite mends, and whether to
-//! redraw its form fields, as `mutool clean -AA` does for every annotation.
+//! Repair dialog: any rewrite mends damage; optionally redraw form fields, as
+//! `mutool clean -AA` does for every annotation
 
 const std = @import("std");
 const c = @import("c");
@@ -21,8 +21,7 @@ const State = struct {
     redraw_fields: *c.AdwSwitchRow,
 };
 
-/// Show the dialog over `parent`, for a file `broken` or not; choosing Repair closes it and
-/// calls `onChosen`
+/// Repair closes it and calls `onChosen`
 pub fn show(
     allocator: std.mem.Allocator,
     parent: *c.GtkWidget,
@@ -56,7 +55,7 @@ pub fn show(
     d.present(parent, State, state);
 }
 
-/// With the file whole and the fields left alone, there is nothing to do
+/// Nothing to do for a whole file with fields left alone
 fn validate(state: *State) void {
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(state.broken or rows.isOn(state.redraw_fields)));
 }

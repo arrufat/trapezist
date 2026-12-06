@@ -1,5 +1,4 @@
-//! User preferences, shared by all windows and kept in $XDG_CONFIG_HOME/trapezist/settings.ini.
-//! Also the Preferences dialog that edits them.
+//! User preferences in $XDG_CONFIG_HOME/trapezist/settings.ini, and the Preferences dialog
 
 const std = @import("std");
 const c = @import("c");
@@ -10,26 +9,22 @@ const Window = @import("Window.zig");
 const Document = @import("Document.zig");
 
 pub const Settings = struct {
-    /// Dragging an image out also offers the picture itself, for apps that take image data
-    /// but not files. Files and others then save that instead of the file, as a PNG.
+    /// Image drags also offer the image data, which apps like Files then save as a PNG
     drag_image_data: bool = false,
-    /// The window manager draws the window frame; unset, it does except on GNOME
+    /// Unset: everywhere but GNOME
     server_decorations: ?bool = null,
-    /// New windows open with the sidebar docked; hiding it in a wide window clears this
+    /// For new windows; hiding it in a wide window clears this
     show_sidebar: bool = true,
-    /// Text size, in points, that books (EPUB, MOBI, FB2…) are laid out at; MuPDF's own
-    /// default for its A5 pages
+    /// Points; MuPDF's default for its A5 pages
     ebook_font_size: u8 = 11,
-    /// The typeface books are set in, over their own
     ebook_font_family: BookFont = .original,
-    /// Books are styled by their own stylesheets: their margins, colors, indents and fonts
+    /// Use the books' own stylesheets
     ebook_publisher_styles: bool = true,
-    /// Who new annotations are signed with, NUL-terminated; empty for the user's full name
+    /// NUL-terminated; empty for the user's full name
     annot_author: [128]u8 = @splat(0),
 };
 
-/// The name new annotations are signed with: the one set, else the user's full name, else
-/// their user name
+/// The one set, else the user's full name, else their user name
 pub fn annotAuthor() [:0]const u8 {
     const set = std.mem.sliceTo(&current.annot_author, 0);
     if (set.len > 0) return current.annot_author[0..set.len :0];
@@ -38,12 +33,12 @@ pub fn annotAuthor() [:0]const u8 {
 
 fn defaultAuthor() [:0]const u8 {
     const real = std.mem.span(c.g_get_real_name());
-    // GLib's answer when the system has no full name for the user
+    // GLib's answer when there is no full name
     if (real.len > 0 and !std.mem.eql(u8, real, "Unknown")) return real;
     return std.mem.span(c.g_get_user_name());
 }
 
-/// Sign the annotations made from now on with `name`, kept unless it is the default
+/// Saved unless it is the default
 fn setAnnotAuthor(name: []const u8) void {
     const trimmed = std.mem.trim(u8, name, " \t");
     current.annot_author = @splat(0);
@@ -57,14 +52,12 @@ fn setAnnotAuthor(name: []const u8) void {
 
 pub const ebook_font_sizes = .{ .min = 6, .max = 48 };
 
-/// MuPDF's built-in typefaces, or the book's own
 pub const BookFont = enum {
     original,
     serif,
     sans,
     monospace,
 
-    /// The stylesheet that sets the book in this typeface, over its own
     pub fn css(self: BookFont) ?[*:0]const u8 {
         return switch (self) {
             .original => null,
@@ -75,8 +68,6 @@ pub const BookFont = enum {
     }
 };
 
-/// Set the books' text size and typeface, then lay open books out again once the
-/// changes stop coming: each takes a moment
 pub fn setBookFont(size: u8, family: BookFont) void {
     const s = std.math.clamp(size, ebook_font_sizes.min, ebook_font_sizes.max);
     if (s == current.ebook_font_size and family == current.ebook_font_family) return;
@@ -86,7 +77,6 @@ pub fn setBookFont(size: u8, family: BookFont) void {
     reflowSoon();
 }
 
-/// Style books by their own stylesheets or not, laying open ones out again
 pub fn setPublisherStyles(on: bool) void {
     if (on == current.ebook_publisher_styles) return;
     current.ebook_publisher_styles = on;
@@ -94,13 +84,13 @@ pub fn setPublisherStyles(on: bool) void {
     reflowSoon();
 }
 
-/// Lay open books out again once the changes stop coming: each takes a moment
+/// Reflow open books once changes settle, as each reflow is slow
 fn reflowSoon() void {
     if (reflow_timeout != 0) _ = c.g_source_remove(reflow_timeout);
     reflow_timeout = c.g_timeout_add(400, &onReflowTimeout, null);
 }
 
-/// The current preferences: defaults until `load`
+/// Defaults until `load`
 pub var current: Settings = .{};
 
 const GROUP = "General";
@@ -119,7 +109,7 @@ fn readBool(kf: *c.GKeyFile, key: [*:0]const u8) ?bool {
     return v != 0;
 }
 
-/// Read the preferences file; missing keys, or a missing file, keep the defaults
+/// Missing keys or file keep the defaults
 pub fn load() void {
     defer Document.setAnnotAuthor(annotAuthor());
     var buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -146,7 +136,6 @@ pub fn load() void {
     }
 }
 
-/// Write the preferences file
 pub fn save() void {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const path = filePath(&buf) orelse return;
@@ -175,7 +164,7 @@ pub fn save() void {
     _ = c.g_key_file_save_to_file(kf, path.ptr, null);
 }
 
-/// The Preferences dialog, over `parent`; changes apply and are saved at once
+/// Changes apply and save at once
 pub fn showDialog(parent: *c.GtkWidget) void {
     const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
 
@@ -189,7 +178,7 @@ pub fn showDialog(parent: *c.GtkWidget) void {
 
     const annots = rows.group(page, "Annotations", null);
     const author_row = rows.entryRow(annots, "Author", annotAuthor().ptr);
-    // Kept when applied, not at each key
+    // Saved on apply, not at each key
     c.adw_entry_row_set_show_apply_button(author_row, 1);
     ui.connect(author_row, "apply", &onAuthorApplied, null);
 
@@ -207,12 +196,12 @@ fn onDragImageDataChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaqu
 
 fn onAuthorApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) void {
     setAnnotAuthor(std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, row))));
-    // Emptied, it shows the name it falls back to
+    // When emptied, show the fallback name
     c.gtk_editable_set_text(ui.cast(*c.GtkEditable, row), annotAuthor().ptr);
 }
 
 fn onDecorationsChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
-    // Back on the default, follow the desktop again
+    // Back on the default, follow the desktop
     const active = c.adw_switch_row_get_active(row) != 0;
     current.server_decorations = if (active == decorations.serverSideByDefault()) null else active;
     save();

@@ -1,6 +1,5 @@
-//! The sidebar's Layers tab: a PDF's optional content as its layer list shows it, each
-//! layer shown or hidden by its check box. Only documents with layers have the tab, and
-//! showing or hiding one changes how the pages are drawn, not the PDF.
+//! The sidebar's Layers tab: a PDF's optional content, toggled by check boxes. Only
+//! shown for documents with layers; toggling changes rendering, not the PDF.
 const Layers = @This();
 
 const std = @import("std");
@@ -10,16 +9,16 @@ const ui = @import("../ui.zig");
 const cast = ui.cast;
 
 const INDEX_KEY = "tpz-layer-index";
-/// Each level of the list, indented
+/// Indent per list level
 const INDENT = 18;
 
 allocator: std.mem.Allocator,
 page: *c.GtkStackPage,
 list: *c.GtkListBox,
-/// One for each entry of the list, in its order; no button for a heading
+/// One per list entry, in order; no button for a heading
 entries: std.ArrayList(Entry) = .empty,
 doc: ?*Document = null,
-/// Set while the check boxes are set from the document, which isn't a click
+/// Set while syncing check boxes from the document, so it isn't taken for a click
 syncing: bool = false,
 
 const Entry = struct {
@@ -27,7 +26,7 @@ const Entry = struct {
     kind: Document.Layer.Kind,
 };
 
-/// The tab, in `stack`, hidden until a document with layers is shown
+/// Create the tab in `stack`, hidden until a document with layers is shown
 pub fn create(allocator: std.mem.Allocator, stack: *c.GtkStack) Layers {
     const list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, list), "navigation-sidebar");
@@ -45,7 +44,7 @@ pub fn deinit(self: *Layers) void {
     self.entries.deinit(self.allocator);
 }
 
-/// List the layers of `doc`, showing the tab if it has any; null lists none
+/// List the layers of `doc`, showing the tab if any; null clears it
 pub fn load(self: *Layers, doc: ?*Document) void {
     self.doc = doc;
     self.entries.clearRetainingCapacity();
@@ -56,7 +55,7 @@ pub fn load(self: *Layers, doc: ?*Document) void {
 
     self.syncing = true;
     defer self.syncing = false;
-    // The radios one after another at a depth are one group, as GTK draws radios
+    // Consecutive radios at one depth form a group
     var group: ?*c.GtkCheckButton = null;
     for (items, 0..) |it, i| {
         const widget: *c.GtkWidget = switch (it.kind) {
@@ -84,7 +83,7 @@ pub fn load(self: *Layers, doc: ?*Document) void {
         };
         c.gtk_widget_set_margin_start(widget, @intCast(6 + INDENT * @as(u32, @min(it.depth, 8))));
         c.gtk_list_box_append(self.list, widget);
-        // Nothing to do on the row itself: its check box takes the clicks
+        // The row itself does nothing; its check box takes the clicks
         const row = c.gtk_widget_get_parent(widget);
         c.gtk_list_box_row_set_activatable(cast(*c.GtkListBoxRow, row), 0);
         self.entries.appendAssumeCapacity(.{
@@ -95,7 +94,7 @@ pub fn load(self: *Layers, doc: ?*Document) void {
     c.gtk_stack_page_set_visible(self.page, @intFromBool(items.len > 0));
 }
 
-/// Set the check boxes from the document, as a change to one can change others
+/// Set the check boxes from the document, as toggling one can change others
 fn sync(self: *Layers) void {
     const doc = self.doc orelse return;
     const items = doc.layers(self.allocator) catch return;
@@ -114,7 +113,7 @@ fn onToggled(button: *c.GtkCheckButton, data: ?*anyopaque) callconv(.c) void {
     const doc = self.doc orelse return;
     const index = @intFromPtr(c.g_object_get_data(cast(*c.GObject, button), INDEX_KEY)) -| 1;
     if (index >= self.entries.items.len) return;
-    // A radio turned off is one another in its group was picked over
+    // A radio turned off means another in its group was picked
     if (self.entries.items[index].kind == .radio and c.gtk_check_button_get_active(button) == 0) return;
     doc.toggleLayer(index) catch {};
     self.sync();

@@ -1,8 +1,5 @@
-/* The C between Zig and MuPDF. A MuPDF error longjmps to the innermost fz_try, which
- * must never lie past a Zig frame. So C holds only one-call fz_try wrappers (TPZ_CALLS
- * below), plus tpz_fail. Every sequence of calls, every loop and every cleanup goes in
- * Zig, through mupdf.call. A call that may throw is always wrapped, and only a pure
- * accessor is called directly. */
+/* One-call fz_try wrappers, so a MuPDF longjmp never crosses a Zig frame. Logic stays
+ * in Zig; call anything that may throw through mupdf.call. */
 
 #ifndef TPZ_MUPDF_SHIM_H
 #define TPZ_MUPDF_SHIM_H
@@ -17,16 +14,12 @@
 extern "C" {
 #endif
 
-/* ---- MuPDF calls that may throw, made from Zig ----
- * tpz_<call>(fz, args..., [&result]) makes MuPDF's <call>(fz, args...) under fz_try:
- * 0 on success, with its result if it gives one; -1 if it threw, why left for
- * fz_caught_message. Zig makes them as mupdf.call(fz, .<call>, .{args...}), which gives
- * the result or error.MuPdf.
+/* ---- MuPDF calls that may throw ----
+ * tpz_<call>(fz, args..., [&result]): 0 on success, -1 if it threw (see
+ * fz_caught_message). From Zig: mupdf.call(fz, .<call>, .{args...}).
  *
- * To call another MuPDF function from Zig, add a line for it: DO for one giving nothing,
- * GET for one giving a result, its type first, the parameters as MuPDF declares them.
- * A pure accessor (a struct's field, pdf_to_num, pdf_annot_obj, the fz_*_rect and matrix
- * math) needs none; anything reading a PDF object may resolve an indirect one and throw. */
+ * Add DO for void calls, GET (result type first) for the rest. Pure accessors need no
+ * wrapper; reading a PDF object may resolve an indirect one and throw. */
 
 #define TPZ_ARGS(...) __VA_ARGS__
 #define TPZ_CALLS(DO, GET) \
@@ -224,7 +217,7 @@ extern "C" {
 #define TPZ_DECLARE_GET(T, f, params, args) int tpz_##f(TPZ_ARGS params, T *out);
 TPZ_CALLS(TPZ_DECLARE_DO, TPZ_DECLARE_GET)
 
-/* Fail with `msg`, which fz_caught_message then gives, as for an error MuPDF threw; -1 */
+/* Fail with `msg`, as if MuPDF threw it; returns -1 */
 int tpz_fail(fz_context *fz, const char *msg);
 
 #ifdef __cplusplus

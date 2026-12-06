@@ -1,5 +1,5 @@
-//! The file behind the open document: opening it (with its password), watching it for
-//! changes, saving it, and asking about unsaved changes before closing.
+//! The open document's file: opening (with password), watching, saving, and asking about
+//! unsaved changes on close
 const Session = @This();
 
 const std = @import("std");
@@ -16,12 +16,11 @@ const cast = ui.cast;
 
 path: ?[:0]u8 = null,
 password: ?[:0]u8 = null,
-/// A file waiting for its password
+/// File awaiting its password
 pending_pw_path: ?[:0]u8 = null,
 monitor: ?*dialogs.FileMonitor = null,
-/// Changes not saved yet
 dirty: bool = false,
-/// Close even with unsaved changes: the user chose to
+/// The user chose to close despite unsaved changes
 force_close: bool = false,
 
 fn window(self: *Session) *Window {
@@ -34,7 +33,7 @@ pub fn deinit(self: *Session) void {
     self.pending_pw_path = null;
 }
 
-/// Forget the file, as its document closes
+/// Forget the file as its document closes
 pub fn forget(self: *Session) void {
     const allocator = self.window().allocator;
     self.watch(null);
@@ -49,12 +48,12 @@ pub fn open(self: *Session, path_z: [:0]const u8) void {
     self.load(path_z, null, false);
 }
 
-/// Open `path_z` with its password, known already, as for a copy just protected
+/// Open `path_z` with an already known password, e.g. a copy just protected
 pub fn openUnlocked(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8) void {
     self.load(path_z, password_z, false);
 }
 
-/// Open a local GFile; returns false if it has no local path.
+/// Returns false if `file` has no local path
 pub fn openGFile(self: *Session, file: *c.GFile) bool {
     const path_ptr = c.g_file_get_path(file) orelse return false;
     defer c.g_free(path_ptr);
@@ -72,8 +71,8 @@ fn reload(self: *Session) void {
     self.load(copy, pw_copy, true);
 }
 
-/// Open `path_z`, asking for its password if need be. Reloading keeps the view where it
-/// was, and stays quiet when the file can't be read.
+/// Open `path_z`, asking for a password if needed. Reloading keeps the view and stays
+/// quiet if the file can't be read
 fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloading: bool) void {
     const w = self.window();
     const prev = if (reloading) Canvas.getScroll(w.canvas) else geometry.ScrollPos{ .x = 0.0, .y = 0.0 };
@@ -114,7 +113,7 @@ fn onPasswordSubmitted(self: *Session, pw: [:0]const u8) void {
     self.load(path, pw, false);
 }
 
-/// Watch `path` for external changes (auto-reload), replacing any previous watch.
+/// Watch `path` for external changes to auto-reload, replacing any previous watch
 pub fn watch(self: *Session, path: ?[:0]const u8) void {
     if (self.monitor) |fm| fm.destroy();
     self.monitor = if (path) |p| dialogs.FileMonitor.create(p.ptr, &onChangedOnDisk, self) else null;
@@ -130,9 +129,8 @@ fn onChangedOnDisk(userdata: ?*anyopaque) void {
     self.window().showToast("Document reloaded");
 }
 
-/// Reopen a book (EPUB, MOBI, FB2…) at the text size and typeface in the settings, with
-/// the words the reader was at back at the top of the view: its pages are all laid out
-/// anew, so the page number alone would land elsewhere
+/// Reopen a book with the settings' text size and typeface, keeping the words at the
+/// top of the view; page numbers change on reflow
 pub fn reflow(self: *Session) void {
     const w = self.window();
     const doc = w.doc orelse return;
@@ -140,7 +138,7 @@ pub fn reflow(self: *Session) void {
     const old_count = w.layout.pageCount();
     if (old_count == 0) return;
 
-    // The reading position: the top of the view, or the top of the page shown
+    // Reading position: the top of the view, or of the page shown
     const top = w.hitTestViewport(w.layout.viewport_width * 0.5, 1.0);
     const old_page = if (top) |h| h.page_index else w.currentPage();
     const from_y: f32 = if (top) |h| h.y_pt else 0.0;
@@ -166,8 +164,7 @@ pub fn setDirty(self: *Session, dirty: bool) void {
     w.annotator.updateUndoRedoState();
 }
 
-/// Whether saving is possible: a PDF is open. Any text being typed or drawing is added
-/// first.
+/// Null unless a PDF is open; commits any text being typed or drawing first
 pub fn prepareSave(self: *Session) ?*Document {
     const w = self.window();
     w.annotator.finishPending();
@@ -184,7 +181,7 @@ pub fn save(self: *Session) void {
     const doc = self.prepareSave() orelse return;
     const path = self.path orelse return;
 
-    // Pause file monitor across our own write so we don't trigger auto-reload
+    // Unwatch during our own write to avoid auto-reload
     self.watch(null);
     var resume_monitor = true;
     defer if (resume_monitor) self.watch(path);
@@ -199,7 +196,7 @@ pub fn save(self: *Session) void {
         return;
     }
 
-    // Non-incremental fallback: write to sibling temp file, atomically rename, and reload
+    // Non-incremental fallback: write a sibling temp file, rename atomically, reload
     var tmp_buf: [4096]u8 = undefined;
     const tmp_path = std.mem.printSentinel(&tmp_buf, "{s}.tpz.tmp", .{path}, 0) catch {
         w.showToast("Path too long to save");
@@ -256,10 +253,9 @@ pub fn showOpenDialog(self: *Session) void {
     dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog("Open Document", .documents), Session, self, open);
 }
 
-/// A file dropped on the window opens
 pub fn onFileDrop(target: *c.GtkDropTarget, value: *const c.GValue, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Session = cast(*Session, userdata orelse return 0);
-    // An image dragged out of a document isn't one to open
+    // Ignore images dragged out of a document
     if (c.gtk_drop_target_get_current_drop(target)) |drop| {
         if (c.gdk_drop_get_drag(drop) != null) return 0;
     }
@@ -267,7 +263,7 @@ pub fn onFileDrop(target: *c.GtkDropTarget, value: *const c.GValue, _: f64, _: f
     return @intFromBool(self.openGFile(cast(*c.GFile, obj)));
 }
 
-/// Closing the window with unsaved changes asks first
+/// Asks first when closing with unsaved changes
 pub fn onCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Session = cast(*Session, userdata orelse return 0);
     if (self.force_close) return 0;

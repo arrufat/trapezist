@@ -1,6 +1,5 @@
 //! The Tools menu: each tool asks how, then where, to write a rewritten copy of the PDF,
-//! which then opens, as Save As's copy does. The copy is made from the file, so changes
-//! not saved yet are saved first.
+//! then opens it. Copies are made from the file, so unsaved changes are saved first
 const Tools = @This();
 
 const std = @import("std");
@@ -23,7 +22,7 @@ pub const Kind = enum {
     protect,
     unprotect,
 
-    /// The copy's name after the file's, and the save dialog's title
+    /// Suffix for the copy's name, also the save dialog's title
     fn suffix(kind: Kind) []const u8 {
         return switch (kind) {
             .compress => "compressed",
@@ -34,7 +33,7 @@ pub const Kind = enum {
         };
     }
 
-    /// What the toast says while the copy is written
+    /// Toast text while the copy is written
     fn progress(kind: Kind) [*:0]const u8 {
         return switch (kind) {
             .compress => "Compressing…",
@@ -56,27 +55,26 @@ pub const Kind = enum {
     }
 };
 
-/// The tool chosen, and how it rewrites, while the file to write is chosen
+/// The chosen tool, kept while the destination is chosen
 kind: Kind = .compress,
 opts: Document.RewriteOptions = .{},
-/// The new passwords, which `opts` points to, while protecting
+/// New passwords while protecting; `opts` points into them
 secrets: tools.password.Options = .{},
-/// The export under way, and how it was asked for while its destination is chosen
+/// Export in progress, or its request while the destination is chosen
 exporting: Export = .{},
 convert: tools.convert.Options = .{},
-/// The page shown when Export was asked for
+/// Page shown when Export was requested
 export_page: usize = 0,
-/// The owner password, asked for to change the password of a PDF that restricts
-/// its readers; empty when the file's own password is enough
+/// Owner password, needed to change protection on a PDF with restrictions; empty when
+/// the file's own password suffices
 owner: tools.password.Secret = .{},
-/// The copy being written, if any
 job: ?*Job = null,
 
 fn window(self: *Tools) *Window {
     return @alignCast(@fieldParentPtr("tools", self));
 }
 
-/// Whether a tool can run: a PDF read from a file is open
+/// A PDF read from a file is open
 fn ready(self: *Tools) bool {
     const w = self.window();
     if (self.job != null) {
@@ -111,7 +109,7 @@ fn onFlattenChosen(self: *Tools, opts: tools.flatten.Options) void {
     self.chooseDest(.flatten, .{ .bake_annots = opts.annotations, .bake_widgets = opts.form_fields });
 }
 
-/// A broken file is read by repairing it, so any rewrite writes it whole
+/// MuPDF repairs a broken file on load, so any rewrite writes it whole
 pub fn repair(self: *Tools) void {
     if (!self.ready()) return;
     const w = self.window();
@@ -137,8 +135,7 @@ pub fn removePassword(self: *Tools) void {
     self.unlock(.unprotect);
 }
 
-/// Changing how a PDF is protected takes its owner password, when it restricts its
-/// readers; then go on to `kind`
+/// Ask for the owner password if the PDF has restrictions, then go on to `kind`
 fn unlock(self: *Tools, kind: Kind) void {
     const w = self.window();
     self.forget();
@@ -176,13 +173,12 @@ fn onProtectChosen(self: *Tools, opts: tools.password.Options) void {
     } } });
 }
 
-/// Write the pages in another format, the open document's pages as they are shown,
-/// changes not saved included
+/// Write the pages in another format as shown, unsaved changes included
 pub fn exportDocument(self: *Tools) void {
     self.showExport(null);
 }
 
-/// Export `pages`, from 0 in order, as a PDF of them to start with: Extract Pages
+/// Extract Pages: export `pages` (0-based, in order), defaulting to PDF
 pub fn extractPages(self: *Tools, pages: []const usize) void {
     if (pages.len == 0) return;
     self.showExport(.{ .format = .pdf, .pages = pages });
@@ -205,7 +201,7 @@ fn onConvertChosen(self: *Tools, opts: tools.convert.Options) void {
         return dialogs.showFolderDialog(gw, c.gtk_file_dialog_new().?, Tools, self, onExportFolder);
     var name_buf: [256]u8 = undefined;
     const doc = w.doc orelse return;
-    // A PDF's own pages, copied, are named for them, as the file can't be written over
+    // Copied PDF pages are named apart, as the open file can't be overwritten
     if (opts.format == .pdf and doc.isPdf()) {
         const pages = self.exportPages(doc) orelse return;
         defer w.allocator.free(pages);
@@ -219,7 +215,7 @@ fn onConvertChosen(self: *Tools, opts: tools.convert.Options) void {
     dialogs.showSaveDialog(gw, dialogs.fileDialog("Export", opts.format.files()), name.ptr, Tools, self, onExportFile);
 }
 
-/// A PDF's pages copied whole into a new one, so links, forms and annotations stay
+/// Copy whole pages into a new PDF, keeping links, forms and annotations
 fn onExtractFile(self: *Tools, dest: [:0]const u8) void {
     const w = self.window();
     const doc = w.doc orelse return;
@@ -236,12 +232,12 @@ fn isOpenFile(self: *Tools, dest: []const u8) bool {
     return std.mem.eql(u8, path, dest);
 }
 
-/// The file's name without its extension
+/// The file name without its extension
 fn stem(self: *Tools) []const u8 {
     return std.Io.Dir.path.stem(self.window().session.path orelse return "document");
 }
 
-/// The pages chosen to export, owned; null if there are none now, as the document changed
+/// Pages chosen to export, owned; null if none remain after a document change
 fn exportPages(self: *Tools, doc: *Document) ?[]usize {
     const w = self.window();
     const count = doc.pageCount();
@@ -250,7 +246,7 @@ fn exportPages(self: *Tools, doc: *Document) ?[]usize {
     return pages;
 }
 
-/// The writer's options: the resolution of images, or compressed PDF
+/// Image resolution, or PDF compression
 fn writerOptions(self: *Tools, buf: []u8) [:0]const u8 {
     const f = self.convert.format;
     if (f.drawn()) return std.fmt.bufPrintSentinel(buf, "resolution={d}", .{self.convert.dpi}, 0) catch "";
@@ -267,7 +263,7 @@ fn onExportFile(self: *Tools, dest: [:0]const u8) void {
     self.exporting.start(w, doc, pages, dest, self.convert.format.writer(), self.writerOptions(&opt_buf), true, done);
 }
 
-/// Images are named after the file and numbered by page, zero-padded to sort in order
+/// Images are named after the file and page number, zero-padded to sort
 fn onExportFolder(self: *Tools, folder: [:0]const u8) void {
     const w = self.window();
     const doc = w.doc orelse return;
@@ -285,7 +281,7 @@ fn onExportFolder(self: *Tools, folder: [:0]const u8) void {
     self.exporting.start(w, doc, pages, path, "png", self.writerOptions(&opt_buf), false, done);
 }
 
-/// Wipe the passwords held for a tool
+/// Wipe held passwords
 fn forget(self: *Tools) void {
     self.secrets.clear();
     self.owner.clear();
@@ -317,15 +313,15 @@ fn onDestChosen(self: *Tools, dest: [:0]const u8) void {
     };
 }
 
-/// A copy being written on a thread of its own, from the file, so the window goes on
+/// Writes a copy from the file on its own thread
 const Job = struct {
     tools: *Tools,
     thread: std.Thread = undefined,
-    /// A MuPDF context of its own: the document may close meanwhile
+    /// Own MuPDF context: the document may close meanwhile
     ctx: *mupdf.Ctx,
     src: [:0]u8,
     dest: [:0]u8,
-    /// Written here, beside `dest`, and then moved over it, as it may be the open file
+    /// Written beside `dest`, then moved over it, as `dest` may be the open file
     tmp: [:0]u8,
     password: tools.password.Secret = .{},
     before: ?u64,
@@ -333,7 +329,7 @@ const Job = struct {
     /// Set on the thread
     failed: bool = false,
     message: [256]u8 = @splat(0),
-    /// The idle that finishes it, once the thread queued it
+    /// The idle that finishes the job, set once the thread queued it
     idle: std.atomic.Value(c_uint) = .init(0),
 
     fn run(job: *Job) void {
@@ -382,7 +378,7 @@ fn startJob(self: *Tools, src: [:0]const u8, dest: [:0]const u8) !void {
     w.session.watch(null);
 }
 
-/// Wait for the copy being written, if any, without opening it: the window is going
+/// Wait for any copy being written, without opening it
 pub fn deinit(self: *Tools) void {
     const job = self.job orelse return;
     job.thread.join();
@@ -413,7 +409,7 @@ fn onJobDone(data: ?*anyopaque) callconv(.c) void {
     defer self.endJob(job);
     const w = self.window();
     const session = &w.session;
-    // It was written from this file: still open, it opens the copy in its place
+    // Written from the open file: reopen as the copy
     const same = if (session.path) |p| std.mem.eql(u8, p, job.src) else false;
     if (same) session.watch(session.path);
     if (job.failed) {
@@ -426,8 +422,8 @@ fn onJobDone(data: ?*anyopaque) callconv(.c) void {
         return w.showToast("Couldn't write the PDF");
     };
     if (same) {
-        // It opens with the password just given, or the file's, which a rewrite keeps;
-        // copied, as opening forgets the file's
+        // Reopen with the new password, or the file's (kept by the rewrite); copied, as
+        // opening forgets the file's
         var reopen: tools.password.Secret = .{};
         defer reopen.clear();
         switch (self.kind) {
@@ -446,7 +442,7 @@ fn onJobDone(data: ?*anyopaque) callconv(.c) void {
     }
 }
 
-/// How much smaller compressing made the file
+/// Toast how much compression shrank the file
 fn showSizes(w: *Window, before: ?u64, after_size: ?u64) void {
     const after = after_size orelse return w.showToast("Compressed PDF");
     const after_text = c.g_format_size(after);

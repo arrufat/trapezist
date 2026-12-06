@@ -1,6 +1,4 @@
-//! Visual signatures, as Papers has: pictures of the user's signature, drawn or imported
-//! once and put on any PDF from the page's menu. Each is a PNG with a transparent
-//! background in the app's data folder; the dialog to manage them is here too.
+//! Visual signatures: transparent PNGs in the app's data folder, and their manager dialog
 
 const std = @import("std");
 const c = @import("c");
@@ -9,21 +7,21 @@ const rows = @import("rows.zig");
 const dialogs = @import("dialogs.zig");
 pub const Pad = @import("signatures/Pad.zig");
 
-/// The folder holding the signatures, made if missing
+/// Made if missing
 fn dirPath(buf: []u8) ?[:0]const u8 {
     const path = std.fmt.bufPrintSentinel(buf, "{s}/trapezist/signatures", .{std.mem.span(c.g_get_user_data_dir())}, 0) catch return null;
     if (c.g_mkdir_with_parents(path.ptr, 0o700) != 0) return null;
     return path;
 }
 
-/// A path for a new signature, named for the time, so the names sort by age
+/// Named for the time, so names sort by age
 pub fn newPath(buf: []u8) ?[:0]const u8 {
     var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
     const dir = dirPath(&dir_buf) orelse return null;
     return std.fmt.bufPrintSentinel(buf, "{s}/{d}.png", .{ dir, c.g_get_real_time() }, 0) catch null;
 }
 
-/// The paths of the signatures, newest first; free with `freeList`
+/// Newest first; free with `freeList`
 pub fn list(allocator: std.mem.Allocator) [][:0]u8 {
     var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
     const dir_path = dirPath(&dir_buf) orelse return &.{};
@@ -45,7 +43,7 @@ pub fn list(allocator: std.mem.Allocator) [][:0]u8 {
 }
 
 fn newerFirst(_: void, a: [:0]u8, b: [:0]u8) bool {
-    // Same folder, names of digits: the longer, or the greater, is the newer
+    // Names are digits: longer, or else greater, is newer
     if (a.len != b.len) return a.len > b.len;
     return std.mem.order(u8, a, b) == .gt;
 }
@@ -55,8 +53,7 @@ pub fn freeList(allocator: std.mem.Allocator, paths: []const [:0]u8) void {
     if (paths.len > 0) allocator.free(paths);
 }
 
-/// Make a signature of the picture in `src`: its white background turned transparent, as
-/// for a scan or photo of a signature on paper, and cut to the ink
+/// Keys out the white background of a scan or photo, and crops to the ink
 pub fn import(src: [:0]const u8) bool {
     const file = c.g_file_new_for_path(src.ptr) orelse return false;
     defer c.g_object_unref(file);
@@ -66,7 +63,7 @@ pub fn import(src: [:0]const u8) bool {
     const h = c.gdk_texture_get_height(texture);
     if (w <= 0 or h <= 0) return false;
 
-    // Cairo's ARGB32 is GTK's default memory format: premultiplied, native byte order
+    // Same as GTK's default memory format: premultiplied, native byte order
     const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, w, h) orelse return false;
     defer c.cairo_surface_destroy(surface);
     const stride: usize = @intCast(c.cairo_image_surface_get_stride(surface));
@@ -78,7 +75,7 @@ pub fn import(src: [:0]const u8) bool {
 
     const cut = c.cairo_surface_create_for_rectangle(surface, @floatFromInt(box.x), @floatFromInt(box.y), @floatFromInt(box.w), @floatFromInt(box.h)) orelse return false;
     defer c.cairo_surface_destroy(cut);
-    // A sub-surface can't be written out itself: drawn onto one of its own
+    // A sub-surface can't be written out directly
     const out = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, @intCast(box.w), @intCast(box.h)) orelse return false;
     defer c.cairo_surface_destroy(out);
     const cr = c.cairo_create(out) orelse return false;
@@ -93,8 +90,7 @@ pub fn import(src: [:0]const u8) bool {
 
 const Box = struct { x: usize, y: usize, w: usize, h: usize };
 
-/// Fade out light pixels of premultiplied BGRA `pixels`: white goes, ink stays, and the
-/// greys between fade, for smooth edges. Returns the box around what is left, if any.
+/// Fade light pixels of premultiplied BGRA, keeping smooth edges; returns the ink's box
 fn keyOutWhite(pixels: []u8, w: usize, h: usize, stride: usize) ?Box {
     // Lighter than `clear` is gone, darker than `solid` is kept
     const clear = 235.0;
@@ -140,19 +136,16 @@ const Manager = struct {
     allocator: std.mem.Allocator,
     dialog: *c.AdwDialog,
     group: *c.AdwPreferencesGroup,
-    /// The rows shown, removed to list the signatures anew
     rows: std.ArrayList(*c.GtkWidget) = .empty,
 };
 
 const PATH_KEY = "tpz-signature-path";
 
-/// The signatures, to draw, import and delete, over `parent`
 pub fn showManager(allocator: std.mem.Allocator, parent: *c.GtkWidget) void {
     const m = allocator.create(Manager) catch return;
     const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
     const group = rows.group(page, "Signatures", null);
-    // Small icons, as the file buttons in Properties: text buttons would stretch to the
-    // title and description beside them
+    // Text buttons would stretch to the title and description beside them
     const actions = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
     c.gtk_widget_set_valign(actions, c.GTK_ALIGN_CENTER);
     const draw_btn = ui.iconButton("document-edit-symbolic", "Draw a Signature", &.{"flat"});
@@ -194,16 +187,14 @@ fn refresh(m: *Manager) void {
     }
 }
 
-/// The picture of signature `path`, fitted to `w` x `h` pixels, on light paper in a dark
-/// theme too, as it is put on pages
+/// Fitted to `w` x `h`, on light paper even in a dark theme, as on pages
 pub fn thumbnail(path: [:0]const u8, w: c_int, h: c_int) *c.GtkWidget {
     const pic = c.gtk_picture_new_for_filename(path.ptr);
     c.gtk_picture_set_content_fit(ui.cast(*c.GtkPicture, pic), c.GTK_CONTENT_FIT_CONTAIN);
     c.gtk_picture_set_can_shrink(ui.cast(*c.GtkPicture, pic), 1);
     c.gtk_widget_set_size_request(pic, w, h);
     c.gtk_widget_add_css_class(pic, "tpz-signature");
-    // A picture asks for its own size, three times the pad's: clamped both ways, or a
-    // menu it is in grows as wide
+    // Clamp both ways, or a picture asks for its full size and widens its menu
     var widget = pic;
     for ([_]struct { c.GtkOrientation, c_int }{ .{ c.GTK_ORIENTATION_HORIZONTAL, w }, .{ c.GTK_ORIENTATION_VERTICAL, h } }) |dim| {
         const clamp = c.adw_clamp_new();

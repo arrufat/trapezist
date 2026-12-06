@@ -13,8 +13,8 @@ const PageAnnot = Document.PageAnnot;
 const SearchMatch = Document.SearchMatch;
 const SelectionRect = Document.SelectionRect;
 
-/// `name` in the system's temp folder: $TMPDIR, %TEMP% on Windows, else /tmp. Never freed,
-/// so the testing allocator's leak check doesn't see it
+/// `name` in $TMPDIR, %TEMP% on Windows, else /tmp. Never freed, so kept off the
+/// testing allocator
 pub fn tmpPath(comptime name: []const u8) [:0]const u8 {
     const dir = if (std.c.getenv("TMPDIR") orelse std.c.getenv("TEMP")) |d| std.mem.span(d) else "/tmp";
     return std.fs.path.joinZ(std.heap.page_allocator, &.{ dir, name }) catch @panic("OOM");
@@ -87,7 +87,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         const annots = try doc.listPageAnnots(alloc, 0);
         defer Document.freePageAnnots(alloc, annots);
         try std.testing.expectEqual(@as(usize, 3), annots.len);
-        // The cached view agrees, and is refreshed by edits and undo/redo
+        // The cache matches and is refreshed by edits and undo/redo
         try std.testing.expectEqual(@as(usize, 3), doc.getPageAnnots(0).len);
 
         // Update FreeText, move Ink, delete Highlight
@@ -128,7 +128,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         try doc.deleteAnnot(0, hl_id, false);
         try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
 
-        // Verify Undo / Redo restores deleted Highlight and re-applies deletion
+        // Undo restores the deleted Highlight; redo deletes it again
         try std.testing.expect(doc.canUndo());
         try std.testing.expect(!doc.canRedo());
         _ = try doc.undo();
@@ -147,13 +147,13 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         }
         try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
 
-        // Render page to verify MuPDF appearance streams rasterize cleanly
+        // Appearance streams rasterize
         const pix = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null).?;
         defer pix.deinit();
         try std.testing.expect(pix.width > 0 and pix.height > 0);
 
-        // Verify high-zoom tiled rendering allocates only a 512x512 tile at 1200% scale
-        // and actually rasterizes non-white content (FreeText at x=72..280, y=100..130 -> 864..3360, 1200..1560)
+        // At 1200% a tile is only 512x512 and has content (FreeText at x=72..280,
+        // y=100..130 -> 864..3360, 1200..1560)
         const tile = doc.renderPage(doc.root_ctx, 0, 12.0, 0, false, .{ .x = 1024, .y = 1024, .w = 512, .h = 512 }).?;
         defer tile.deinit();
         try std.testing.expectEqual(@as(i32, 512), tile.width);
@@ -167,7 +167,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         }
         try std.testing.expect(non_white_pixels > 100);
 
-        // Print rendering yields BGRA: the dark-blue FreeText (rgb 0,0,0.8) has blue in byte 0
+        // Print rendering is BGRA: the blue FreeText (rgb 0,0,0.8) has blue in byte 0
         const print_pix = doc.renderPageForPrint(0, 2.0, 0).?;
         defer print_pix.deinit();
         try std.testing.expectEqual(print_pix.width * 4, print_pix.stride);
@@ -260,8 +260,7 @@ test "paperName knows A4 and Letter either way round" {
     try std.testing.expect(Document.paperName(500, 500) == null);
 }
 
-/// Write a one-page PDF drawing an image XObject (`dict` entries, `data` its stream) 200pt
-/// square, its corner 100pt from the page's top-left (test fixture)
+/// One-page PDF drawing an image XObject 200pt square, 100pt from the top-left
 fn writeImagePdf(io: std.Io, path: []const u8, dict: []const u8, data: []const u8) !void {
     const content = "q 200 0 0 200 100 492 cm /Im1 Do Q";
     var obj_bufs: [2][1024]u8 = undefined;
@@ -310,8 +309,7 @@ fn writePdfWithTrailer(io: std.Io, path: []const u8, objs: []const []const u8, e
     try file.writeStreamingAll(io, w.buffered());
 }
 
-/// Write an EPUB whose package file holds `meta` and whose one chapter's body is
-/// `body`, as an uncompressed zip (test fixture)
+/// Uncompressed EPUB with `meta` in the package file and one chapter of `body`
 fn writeEpub(io: std.Io, path: []const u8, meta: []const u8, body: []const u8) !void {
     var bufs: [2][4096]u8 = undefined;
     const entries = [_]struct { []const u8, []const u8 }{
@@ -405,11 +403,11 @@ test "FreeText is measured in the standard font MuPDF draws it in" {
     const hello = doc.freeTextSize("Hello", "Helv");
     try std.testing.expectApproxEqAbs(@as(f32, 2.278), hello.width_em, 0.001);
     try std.testing.expectEqual(@as(usize, 1), hello.lines);
-    // Courier is fixed-width; the widest line counts, and a last line break adds none
+    // Courier is fixed-width; the widest line counts; a trailing line break adds no line
     const lines = doc.freeTextSize("ab\r\nabcd\rx\n", "Cour");
     try std.testing.expectApproxEqAbs(@as(f32, 2.4), lines.width_em, 0.001);
     try std.testing.expectEqual(@as(usize, 3), lines.lines);
-    // Bold and italic names are drawn, and measured, as Helvetica
+    // Bold and italic names fall back to Helvetica
     try std.testing.expectEqual(hello.width_em, doc.freeTextSize("Hello", "HeBo").width_em);
 }
 
@@ -455,7 +453,7 @@ test "an image is found under a point, and extracted at its own size" {
     try std.testing.expectEqual(.png, img.format);
     const png = img.bytes;
     try std.testing.expectEqualStrings("\x89PNG", png[0..4]);
-    // IHDR's width and height: the image's own 2×2, not the 200pt it is drawn at
+    // IHDR size is the image's own 2×2, not its 200pt drawn size
     try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, png[16..20], .big));
     try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, png[20..24], .big));
 }
@@ -530,7 +528,7 @@ test "saving changes updates the modification date, unless it was set by hand" {
     {
         const doc = try Document.open(alloc, io, path, null, &err_buf);
         defer doc.deinit();
-        // Some time after this test was written
+        // After this test was written
         try std.testing.expect(doc.date("info:ModDate").? > 1_790_000_000);
         // A date set by hand is kept, even with other changes
         try doc.setMetadata("info:ModDate", "D:20200101000000+00'00'");
@@ -760,7 +758,7 @@ test "every change is told to on_change, once" {
     _ = try doc.undo();
     try doc.rotatePages(&.{1}, 90);
     try doc.setMetadata("info:Title", "Told");
-    // Hiding an annotation while it is dragged changes how its page is drawn only
+    // Hiding a dragged annotation changes only rendering
     doc.setHiddenAnnot(.{ .page_index = 0, .obj_num = text });
     doc.setHiddenAnnot(null);
     doc.setHiddenAnnot(null);
@@ -788,7 +786,7 @@ test "redaction marks remove what lies under them once applied, undoably, and sa
     defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, dst_path) catch {};
 
-    // "Secret" is drawn from (72, 92) on the page as MuPDF sees it, "Public" from (300, 92)
+    // "Secret" at (72, 92) and "Public" at (300, 92) in MuPDF page space
     const secret: SelectionRect = .{ .x0 = 70, .y0 = 70, .x1 = 150, .y1 = 100 };
     {
         const doc = try Document.open(alloc, io, src_path, null, &err_buf);
@@ -822,7 +820,7 @@ test "redaction marks remove what lies under them once applied, undoably, and sa
         // Nothing left to apply
         try std.testing.expectEqual(@as(usize, 0), try doc.applyRedactions());
 
-        // Redacted at once, "Public" goes too, without a mark to apply, as one undo step
+        // Immediate redaction removes "Public" as one undo step, with no mark left
         const public: SelectionRect = .{ .x0 = 298, .y0 = 70, .x1 = 380, .y1 = 100 };
         try doc.redact(0, &.{public});
         try std.testing.expect(!doc.textAt(0, 320, 85));
@@ -846,7 +844,7 @@ test "a line of page text is found, and replaced alone, as one undo step" {
     var err_buf: [256]u8 = @splat(0);
 
     const path = tmpPath("trapezist_replace_test.pdf");
-    // Three lines 14 pt apart at 12 pt, tightly set; the middle one over a grey band
+    // Three 12 pt lines 14 pt apart; the middle one over a grey band
     const content =
         "0.8 g 60 680 300 16 re f 0 g " ++
         "BT /F1 12 Tf 72 700 Td (First line, above.) Tj ET " ++
@@ -864,7 +862,7 @@ test "a line of page text is found, and replaced alone, as one undo step" {
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
 
-    // Baselines at y = 92, 106 and 120 as MuPDF sees the page
+    // Baselines at y = 92, 106 and 120 in MuPDF page space
     try std.testing.expect(doc.lineAt(alloc, 0, 300, 103) == null);
     const line = doc.lineAt(alloc, 0, 80, 102) orelse return error.TestUnexpectedResult;
     defer line.deinit(alloc);
@@ -939,7 +937,7 @@ test "annotations move to another page, and are copied and pasted within and acr
     try std.testing.expect(doc.lastError().len > 0);
     try std.testing.expectEqual(steps, doc.undoState().steps);
 
-    // Dragged onto page 2, lower down: gone from page 1, there as one undo step
+    // Moved to page 2 as one undo step
     const moved = try doc.moveAnnotToPage(0, text, 1, mupdf.translate(0, 50));
     try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
     const on_two = doc.getPageAnnots(1);
@@ -953,7 +951,7 @@ test "annotations move to another page, and are copied and pasted within and acr
     try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(1).len);
     _ = try doc.redo();
 
-    // The highlight, copied and pasted at a point on page 2, takes its quads along
+    // Pasting a highlight at a point on page 2 moves its quads too
     const clip = try doc.copyAnnot(alloc, 0, hl);
     defer alloc.free(clip);
     const pasted = try doc.pasteAnnot(1, clip, .{ .x = 300, .y = 500 });
@@ -966,7 +964,7 @@ test "annotations move to another page, and are copied and pasted within and acr
     _ = try doc.pasteAnnot(0, clip, null);
     try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
 
-    // Into another document, kept on its page however far off the point is
+    // Into another document, clamped onto the page
     const other = try Document.open(alloc, io, other_path, null, &err_buf);
     defer other.deinit();
     const text_clip = try doc.copyAnnot(alloc, 1, moved);
@@ -998,7 +996,7 @@ test "a selection snaps to the word or the line around a point" {
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
 
-    // Inside "on", on the second line (baseline at y = 106 as MuPDF sees the page)
+    // Inside "on", second line (baseline y = 106 in MuPDF page space)
     const at: geometry.PointPt = .{ .x = 122, .y = 102 };
     const expected = [_]struct { Document.SnapMode, []const u8 }{ .{ .words, "on" }, .{ .lines, "Meeting on Thursday." } };
     for (expected) |e| {
@@ -1010,7 +1008,7 @@ test "a selection snaps to the word or the line around a point" {
         try std.testing.expectEqualStrings(e[1], std.mem.trim(u8, text, " \n"));
     }
 
-    // Dragged from inside "on" into "Thursday", either way, by whole words
+    // From inside "on" into "Thursday", either direction, snapped to words
     const into: geometry.PointPt = .{ .x = 150, .y = 102 };
     for ([_][2]geometry.PointPt{ .{ at, into }, .{ into, at } }) |ends| {
         var a = ends[0];
@@ -1022,8 +1020,7 @@ test "a selection snaps to the word or the line around a point" {
     }
 }
 
-/// A PDF of four pages told apart by width (100, 200, 300, 400 pt), the third with
-/// a word at (72, 700)
+/// Four pages 100, 200, 300 and 400 pt wide; the third has a word at (72, 700)
 fn writePagesPdf(io: std.Io, path: []const u8) !void {
     const content = "BT /F1 24 Tf 72 700 Td (Third) Tj ET";
     var buf: [128]u8 = undefined;
@@ -1039,7 +1036,7 @@ fn writePagesPdf(io: std.Io, path: []const u8) !void {
     });
 }
 
-/// The pages' widths, which tell `writePagesPdf`'s pages apart
+/// Identifies `writePagesPdf`'s pages
 fn expectWidths(doc: *const Document, widths: []const f32) !void {
     try std.testing.expectEqual(widths.len, doc.pageCount());
     for (widths, doc.page_sizes) |w, s| try std.testing.expectEqual(w, s.width);
@@ -1068,7 +1065,7 @@ test "pages are moved, deleted, rotated and inserted, each undoably, and saved" 
         try doc.movePages(&.{2}, 0);
         try expectWidths(doc, &.{ 300, 100, 200, 400 });
         try std.testing.expectEqualSlices(?usize, &.{ 1, 2, 0, 3 }, doc.page_map.?);
-        // Its text read before went with it, not read again
+        // Its cached text moved with it
         try std.testing.expectEqual(.text, doc.cachedContentAt(0, 80, 85).?);
         try std.testing.expect(doc.textAt(0, 80, 85));
         try std.testing.expect(!doc.textAt(2, 80, 85));
@@ -1082,7 +1079,7 @@ test "pages are moved, deleted, rotated and inserted, each undoably, and saved" 
         try std.testing.expectEqualSlices(?usize, &.{ null, 0, null, 1 }, doc.page_map.?);
         try std.testing.expectError(error.PagesFailed, doc.deletePages(&.{ 0, 1 }));
 
-        // Turned a quarter, a page is as wide as it was tall
+        // A quarter turn swaps width and height
         try doc.rotatePages(&.{1}, 90);
         try expectWidths(doc, &.{ 400, 792 });
         try std.testing.expectEqualSlices(?usize, &.{ 0, 1 }, doc.page_map.?);
@@ -1094,10 +1091,10 @@ test "pages are moved, deleted, rotated and inserted, each undoably, and saved" 
         try std.testing.expectEqual(@as(usize, 4), try doc.insertFiles(3, &.{ other, other }));
         try expectWidths(doc, &.{ 400, 500, 792, 612, 612, 612, 612 });
 
-        // Each change is one step, undone and redone with the pages as they were
+        // Each change is one undo step
         try std.testing.expectEqual(Changed.pages, try doc.undo());
         try expectWidths(doc, &.{ 400, 500, 792 });
-        // Undone, the pages go back where they were, and the inserted ones go
+        // Undo restores the order and removes inserted pages
         try std.testing.expectEqualSlices(?usize, &.{ 0, 1, 2, null, null, null, null }, doc.page_map.?);
         _ = try doc.undo();
         _ = try doc.undo();
@@ -1149,7 +1146,7 @@ test "a search matches over lines and soft hyphens, but not pages, which wordsFr
     var err_buf: [256]u8 = undefined;
     const path = tmpPath("trapezist_search_lines_test.epub");
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
-    // At 30pt a few words fit on a line, the long ones broken at their soft hyphens
+    // At 30pt a few words fit per line; long ones break at soft hyphens
     try writeEpub(io, path, "",
         \\<p>alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho
         \\sigma tau upsilon phi chi psi omega alpha2 beta2 gamma2 delta2 epsilon2 zeta2 eta2 theta2 iota2
@@ -1165,11 +1162,11 @@ test "a search matches over lines and soft hyphens, but not pages, which wordsFr
         found.deinit(allocator);
     }
     for ([_]struct { [:0]const u8, ?usize }{
-        // Over lines, so a place's words needn't be on one line
+        // Matches across lines
         .{ "beta gamma delta epsilon zeta eta theta", 0 },
-        // Words hyphenated over lines whole, as wordsFrom gives them
+        // Hyphenated words matched whole, as wordsFrom gives them
         .{ "supercalifragilistic expialidocious", 1 },
-        // Not over a page break, which findNear looks for the words before
+        // Not across a page break; findNear tries the words before it
         .{ "the end", 2 },
         .{ "expialidocious at the end", null },
         .{ "chi2", 1 },
@@ -1180,7 +1177,7 @@ test "a search matches over lines and soft hyphens, but not pages, which wordsFr
         try std.testing.expectEqual(case[1], if (found.items.len > 0) found.items[0].page_index else null);
     }
 
-    // A match over lines is one, with a box on each line, and the lines for context
+    // A multi-line match has a box per line and its first line as context
     {
         var over: std.ArrayList(SearchMatch) = .empty;
         defer {
@@ -1204,7 +1201,7 @@ test "a search matches over lines and soft hyphens, but not pages, which wordsFr
         try std.testing.expectEqualStrings("supercalifragilistic expialidocious", hit.context.?[hit.match_start..][0..hit.match_len]);
     }
 
-    // Six words from the line of "chi2", over the lines and hyphens after it
+    // Six words from "chi2" on, across lines and hyphens
     const chi = found.items[0];
     const words = doc.wordsFrom(allocator, chi.page_index, chi.rect.y0) orelse return error.NoWords;
     defer allocator.free(words);
@@ -1238,8 +1235,8 @@ test "a place in a book is found again once its text is laid out larger, even ov
     defer allocator.free(words);
     const two = words[0..std.mem.findScalarPos(u8, words, std.mem.findScalar(u8, words, ' ').? + 1, ' ').?];
 
-    // At 16pt the words are found whole; at 48pt a page breaks within them, and the
-    // first ones are found at the end of the page
+    // At 16pt the words are found whole; at 48pt a page break splits them and the
+    // first ones are found at the page end
     for ([_]f32{ 16, 48 }) |em| {
         const large = try Document.openWithLayout(allocator, io, path, null, .{ .em = em }, &err_buf);
         defer large.deinit();
@@ -1301,7 +1298,7 @@ test "annotations and form fields are listed together, bottom to top as /Annots 
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    // A stamp under a field, and another over it, as when a picture is put on a form
+    // Stamps under and over a field
     const path = tmpPath("trapezist_annot_order_test.pdf");
     try writePdf(io, path, &.{
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>",
@@ -1348,7 +1345,7 @@ test "a highlight is listed with the text it marks, its colour and its kind" {
 
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
-    // "Secret" is drawn from (72, 92) on the page as MuPDF sees it
+    // "Secret" at (72, 92) in MuPDF page space
     _ = try doc.addTextMarkup(0, .highlight, &.{.{ .x0 = 70, .y0 = 70, .x1 = 150, .y1 = 100 }}, .{ 1.0, 0.9, 0.2 });
     const annots = doc.getPageAnnots(0);
     try std.testing.expectEqual(@as(usize, 1), annots.len);
@@ -1365,7 +1362,7 @@ test "a highlight is listed with the text it marks, its colour and its kind" {
     try std.testing.expectEqual(AnnotType.strike_out, listed[1].annot_type);
     try expectMarked(doc, 0, &.{ "Secret", "Public" });
 
-    // Recoloured in place, then made an underline over the same word, in one undo step
+    // Recoloured, then turned into an underline, in one undo step
     const red = try doc.remark(0, struck, .strike_out, .{ 0.2, 0.8, 0.4 }, true);
     try std.testing.expectEqual(struck, red);
     const under = try doc.remark(0, red, .underline, .{ 0.2, 0.8, 0.4 }, true);
@@ -1377,7 +1374,7 @@ test "a highlight is listed with the text it marks, its colour and its kind" {
     _ = try doc.undo();
     try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
 
-    // Signed once there is a name to sign with
+    // Author set once a name is given
     Document.setAnnotAuthor("Ada Lovelace");
     defer Document.setAnnotAuthor("");
     _ = try doc.addTextMarkup(0, .highlight, &.{.{ .x0 = 298, .y0 = 70, .x1 = 380, .y1 = 100 }}, .{ 1.0, 0.9, 0.2 });
@@ -1398,7 +1395,7 @@ test "a note is put on a page, kept on it, and given new text" {
 
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
-    // At the right edge, its icon moves left to stay on the page
+    // At the right edge, the icon is kept on the page
     const size = doc.page_sizes[0];
     const obj = try doc.addNote(0, size.width, 100, .{ 0.96, 0.83, 0.18 }, "First");
     var a = doc.getPageAnnots(0)[0];
@@ -1406,7 +1403,6 @@ test "a note is put on a page, kept on it, and given new text" {
     try std.testing.expectEqual(AnnotType.note, a.annot_type);
     try std.testing.expect(a.annot_type.can(.move));
     try std.testing.expectEqualStrings("First", a.contents.?);
-    // Dated, for who reads it in a review
     try std.testing.expect(a.modified > 0);
     try std.testing.expect(a.rect.x1 <= size.width + 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 100), a.rect.y0, 0.5);
@@ -1447,7 +1443,7 @@ test "a note is answered, and its replies go with it" {
     try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
     _ = try doc.redo();
 
-    // Deleting a reply, with the one answering it, as part of the last edit
+    // Deleting a reply also deletes its reply, merged into the last edit
     try doc.setAnnotContents(0, note, "Why not?", false);
     try doc.deleteAnnot(0, reply, true);
     try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
@@ -1481,7 +1477,7 @@ test "shapes are drawn, moved, resized and restyled" {
         try std.testing.expectEqual(t, a.annot_type);
         try std.testing.expect(a.annot_type.can(.move));
     }
-    // The box between the corners, whichever way it was drawn
+    // Normalized box, whichever way it was drawn
     try std.testing.expect(annots[0].rect.x0 <= 100.5 and annots[0].rect.x1 >= 199.5);
     try std.testing.expect(annots[0].rect.y0 <= 200.5 and annots[0].rect.y1 >= 299.5);
     try std.testing.expectApproxEqAbs(@as(f32, 3), annots[2].border_width, 0.01);
@@ -1494,7 +1490,7 @@ test "shapes are drawn, moved, resized and restyled" {
     try std.testing.expect(annots[2].rect.y0 <= 420 and annots[2].rect.y1 >= 520);
     try std.testing.expect(annots[2].rect.x0 > 100);
 
-    // Twice as big: its line too
+    // Scaled 2x, line width included
     try doc.transformAnnot(0, ring, mupdf.scaleAbout(2, 2, 300, 300), 2.0, false);
     try doc.setAnnotStyle(0, box, null, 5, false);
     annots = doc.getPageAnnots(0);
@@ -1526,7 +1522,7 @@ test "polygons are drawn, and a rectangle turned becomes one, keeping its replie
 
     const box = try doc.addShape(0, .rectangle, .{ .x = 300, .y = 300 }, .{ .x = 400, .y = 340 }, blue, 2);
     _ = try doc.addReply(0, box, "Turn it", false);
-    // A quarter turn about its middle: as tall as it was wide
+    // A quarter turn about its centre swaps width and height
     try doc.transformAnnot(0, box, mupdf.rotateAbout(90.0, 350, 320), 1.0, false);
     const annots = doc.getPageAnnots(0);
     try std.testing.expectEqual(@as(usize, 3), annots.len);
@@ -1553,7 +1549,7 @@ test "a caret marks where text goes, and says what" {
     const a = doc.getPageAnnots(0)[0];
     try std.testing.expectEqual(AnnotType.caret, a.annot_type);
     try std.testing.expectEqualStrings("not ", a.contents.?);
-    // MuPDF draws it with some room around
+    // MuPDF adds padding
     try std.testing.expect(a.rect.x0 <= 100 and a.rect.x1 >= 106);
     try std.testing.expect(a.rect.y0 <= 200 and a.rect.y1 >= 206);
     try std.testing.expect(a.rect.x1 - a.rect.x0 < 30);
@@ -1581,8 +1577,7 @@ test "an image is put on a page as a stamp, scaled down to fit and kept on the p
 
     const doc = try Document.open(alloc, io, pdf_path, null, &err_buf);
     defer doc.deinit();
-    // Near the right edge, and no more than 100pt wide: it keeps its proportions, and
-    // moves left to stay on the page
+    // Near the right edge, at most 100pt wide: proportions kept, moved onto the page
     const size = doc.page_sizes[0];
     const obj = try doc.addImageStamp(0, img_path, size.width - 10, 50, 100, 300);
     const annots = doc.getPageAnnots(0);
@@ -1597,7 +1592,7 @@ test "an image is put on a page as a stamp, scaled down to fit and kept on the p
     try std.testing.expect(a.rect.x1 <= size.width + 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 50), a.rect.y0, 1.0);
 
-    // Another image, square: as wide, from the same corner, as tall as it is wide
+    // A square image: same width and corner, height equal to width
     const square_path = tmpPath("trapezist_stamp_square.ppm");
     ppm.clearRetainingCapacity();
     try ppm.appendSlice(alloc, "P6\n10 10\n255\n");
@@ -1766,14 +1761,14 @@ test "protecting asks for the password to open, and removing it takes it away" {
         try std.testing.expect(doc.isEncrypted());
         var buf: [128]u8 = undefined;
         try std.testing.expect(std.mem.find(u8, doc.metadata("encryption", &buf).?, "AES") != null);
-        // Kept as it was by any other rewrite
+        // Other rewrites keep it
         try doc.rewrite(locked_path, open_path, "sesame", .{});
     }
     try std.testing.expectError(OpenError.NeedsPassword, Document.open(alloc, io, open_path, null, &err_buf));
     {
         const doc = try Document.open(alloc, io, locked_path, "owner", &err_buf);
         defer doc.deinit();
-        // Its restrictions hold for whoever has only the password to open it
+        // Restrictions apply with only the user password
         try std.testing.expect(!try doc.isUnrestricted(locked_path, "sesame"));
         try std.testing.expectError(error.RewriteFailed, doc.rewrite(locked_path, open_path, "sesame", .{ .encryption = .remove }));
         try std.testing.expectError(error.RewriteFailed, doc.rewrite(locked_path, open_path, "sesame", .{ .encryption = .{ .protect = .{ .user_password = "x" } } }));
@@ -1783,7 +1778,7 @@ test "protecting asks for the password to open, and removing it takes it away" {
     const doc = try Document.open(alloc, io, open_path, null, &err_buf);
     defer doc.deinit();
     try std.testing.expect(!doc.isEncrypted());
-    // With only a password to open it, that password is the owner's too
+    // With only a user password, it is also the owner password
     try doc.rewrite(open_path, locked_path, null, .{ .encryption = .{ .protect = .{ .user_password = "sesame" } } });
     try std.testing.expect(try doc.isUnrestricted(locked_path, "sesame"));
 }
@@ -1909,7 +1904,7 @@ test "cropping trims the pages to what is drawn on them, and undoing brings them
     // Blank, so left whole
     try near(612, doc.page_sizes[2].width);
 
-    // Cropping again measures the whole page, not what the crop left
+    // Recropping measures the whole page, not the cropped area
     try doc.cropPages(&.{ 0, 1 }, .{ .margin = 10, .same_size = true });
     try near(420, doc.page_sizes[0].width);
     try near(270, doc.page_sizes[0].height);
@@ -1929,7 +1924,7 @@ test "cropping trims the pages to what is drawn on them, and undoing brings them
         try std.testing.expectEqualSlices(bool, &.{ false, true, false }, cropped);
     }
 
-    // From the whole page, the margin off each edge
+    // From the whole page, inset by the margin
     try doc.cropPages(&.{0}, .{ .full = true, .margin = 36 });
     try near(540, doc.page_sizes[0].width);
     try near(720, doc.page_sizes[0].height);
@@ -1952,7 +1947,7 @@ test "repairing a broken file writes a whole one" {
     const dst_path = tmpPath("trapezist_repair_test_dst.pdf");
     defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, dst_path) catch {};
-    // No cross-reference table, nor where to find one
+    // No xref table or startxref
     {
         const file = try std.Io.Dir.createFileAbsolute(io, src_path, .{});
         defer file.close(io);
@@ -2049,7 +2044,7 @@ test "bookmarks are written as one undo step each, keeping what else an item hol
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
         "<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >>",
-        // Going by an action, to the page's top
+        // An action to the page's top
         "<< /Title (Intro) /Parent 6 0 R /A << /S /GoTo /D [ 4 0 R /XYZ null 792 null ] >> /C [1 0 0] >>",
     });
     const doc = try Document.open(alloc, io, path, null, &err_buf);
@@ -2070,7 +2065,7 @@ test "bookmarks are written as one undo step each, keeping what else an item hol
     try std.testing.expectEqual(2, two[1].page.?);
     try std.testing.expectApproxEqAbs(100, two[1].y_pt, 0.5);
 
-    // Renamed and moved, the first still goes where its action does
+    // Renamed and moved, the first keeps its action target
     const renamed = (try bookmarks.apply(alloc, two, 0, .{ .rename = "Start" })).?;
     defer alloc.free(renamed);
     const moved = (try bookmarks.apply(alloc, renamed, 0, .move_down)).?;
@@ -2092,7 +2087,7 @@ test "bookmarks are written as one undo step each, keeping what else an item hol
     try std.testing.expectEqualStrings("Intro", doc.getOutline()[0].title);
     try std.testing.expectEqual(1, doc.getOutline().len);
 
-    // Nested: each item read back at its depth, by its own object, opened as it was
+    // Nested items read back with depth, object and open state
     const nested = [_]Document.OutlineItem{
         .{ .title = "A", .page = 0, .y_pt = 0, .depth = 0, .open = true },
         .{ .title = "A1", .page = 1, .y_pt = 50, .depth = 1 },
@@ -2124,7 +2119,7 @@ test "a book is laid out without its own stylesheets when asked" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    // Its own style sets the text four times as large
+    // Its stylesheet makes the text four times as large
     var html: std.ArrayList(u8) = .empty;
     defer html.deinit(allocator);
     try html.appendSlice(allocator, "<html><head><style>p { font-size: 400%; }</style></head><body>");
@@ -2182,7 +2177,7 @@ test "a PDF's layers are listed, and hiding one leaves its text out" {
     try std.testing.expect(!after[1].shown and after[2].shown);
     try std.testing.expect(!doc.textAt(0, 90, 85));
     try std.testing.expect(doc.textAt(0, 90, 185));
-    // Seen otherwise, the PDF itself is as it was
+    // The PDF itself is unchanged
     try std.testing.expect(!doc.hasUnsavedChanges());
 }
 
@@ -2202,7 +2197,7 @@ test "a box selects one column of text, line by line" {
 
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
-    // From the bottom right of the left column to its top left: the corners either way
+    // Left column, bottom right to top left: the box either way
     const text = (try doc.copySelection(alloc, 0, 200, 130, 60, 75, .block)) orelse return error.NoText;
     defer alloc.free(text);
     try std.testing.expectEqualStrings("Left one\nLeft two", text);
@@ -2211,7 +2206,7 @@ test "a box selects one column of text, line by line" {
     try std.testing.expectEqual(2, rects.len);
     for (rects) |r| try std.testing.expect(r.x1 < 300);
 
-    // The same points read in order take the right column's first line too
+    // Reading order between the same points includes the right column's first line
     const flow = (try doc.copySelection(alloc, 0, 60, 75, 200, 130, .flow)) orelse return error.NoText;
     defer alloc.free(flow);
     try std.testing.expect(std.mem.find(u8, flow, "Right one") != null);

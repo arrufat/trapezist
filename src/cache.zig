@@ -39,8 +39,8 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             handle: Handle,
             byte_size: usize,
             last_used: u64,
-            /// Rendered from content that has since changed: still drawn until a fresh
-            /// render replaces it, so the page does not flash blank meanwhile
+            /// Rendered from content that has since changed; still drawn until replaced, so the
+            /// page doesn't flash blank
             stale: bool = false,
         };
 
@@ -75,8 +75,8 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             self.used_bytes = 0;
         }
 
-        /// Mark every rendering of a page stale (e.g. after editing annotations): it needs
-        /// re-rendering (`hasFresh` is false) but stays drawable until replaced.
+        /// Mark every rendering of a page stale (e.g. after editing annotations); still drawn
+        /// until replaced
         pub fn invalidatePage(self: *Self, page_index: usize) void {
             for (self.entries.keys(), self.entries.values()) |k, *entry| {
                 if (k.page_index == page_index) entry.stale = true;
@@ -88,9 +88,8 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             for (self.entries.values()) |*entry| entry.stale = true;
         }
 
-        /// After the pages changed: page `i`'s renderings become page `map[i]`'s, stale
-        /// so they show until rendered again, or go where it is null. With no map, all go.
-        /// `map` must not send two pages to one.
+        /// Move page `i`'s renderings to page `map[i]` as stale, dropping them where null; no
+        /// map drops all. `map` must not send two pages to one
         pub fn remapPages(self: *Self, map: ?[]const ?usize) void {
             const m = map orelse return self.clear();
             var moved: std.AutoArrayHashMapUnmanaged(CacheKey, Entry) = .empty;
@@ -126,9 +125,8 @@ pub fn PageCache(comptime Handle: type, comptime releaseFn: fn (Handle) void) ty
             return entry.handle;
         }
 
-        /// Returns the closest already-cached full-page scale of `key`'s page and look (preferring
-        /// higher resolution over lower resolution when equally distant) so the UI can draw
-        /// a smooth GPU-scaled preview while the target resolution or tiles render.
+        /// Closest cached full-page scale of `key`'s page and look, preferring higher resolution
+        /// on ties, to draw scaled while the target renders
         pub fn getBestFallback(self: *Self, key: CacheKey) ?FallbackResult {
             var best_idx: ?usize = null;
             var best_dist: u64 = std.math.maxInt(u64);

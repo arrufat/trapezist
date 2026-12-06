@@ -1,6 +1,5 @@
-//! The main and document menus, and the context menus. Menu items activate `win.*` actions.
-//! As in GNOME Papers and Nautilus, the main menu (in the sidebar) holds what concerns the
-//! app, and the document menu (on the page's header bar) what concerns the open document.
+//! Main, document and context menus, whose items activate `win.*` actions. The main menu
+//! holds app items, the document menu document items
 
 const std = @import("std");
 const c = @import("c");
@@ -10,7 +9,6 @@ const keymap = @import("keymap.zig");
 
 pub const Entry = struct { [*:0]const u8, [*:0]const u8 };
 
-/// The actions with a `win.*` action
 const win_actions = blk: {
     var list: []const keymap.Action = &.{};
     for (std.enums.values(keymap.Action)) |a| if (a.info().menu != null) {
@@ -19,7 +17,6 @@ const win_actions = blk: {
     break :blk list;
 };
 
-/// Show `on` in the check mark of toggle action `name`, and enable it or not
 pub fn setToggle(window: *c.AdwApplicationWindow, name: [*:0]const u8, on: bool, enabled: bool) void {
     const act = c.g_action_map_lookup_action(ui.cast(*c.GActionMap, window), name) orelse return;
     const simple = ui.cast(*c.GSimpleAction, act);
@@ -27,13 +24,11 @@ pub fn setToggle(window: *c.AdwApplicationWindow, name: [*:0]const u8, on: bool,
     c.g_simple_action_set_enabled(simple, @intFromBool(enabled));
 }
 
-/// Enable the actions that need a PDF, or not
 pub fn enablePdfOnly(window: *c.AdwApplicationWindow, enabled: bool) void {
     inline for (win_actions) |a| if (comptime a.info().pdf) setEnabled(window, a.info().menu.?, enabled);
 }
 
-/// The shortcut menus show beside each `win.*` action, as GNOME apps do: display only, as
-/// the keymap handles the keys. The first the shortcuts dialog lists for it.
+/// Display only; the keymap handles the keys
 const accels = blk: {
     @setEvalBranchQuota(100_000);
     var list: []const struct { []const u8, [:0]const u8 } = &.{};
@@ -57,7 +52,6 @@ pub fn appendSection(root: *c.GMenu, entries: []const Entry) void {
     c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, sec));
 }
 
-/// Item `e`, with the shortcut of its action
 fn appendItem(menu: *c.GMenu, e: Entry) void {
     const item = c.g_menu_item_new(e[0], e[1]);
     defer c.g_object_unref(item);
@@ -65,8 +59,7 @@ fn appendItem(menu: *c.GMenu, e: Entry) void {
     c.g_menu_append_item(menu, item);
 }
 
-/// Adds the `win.*` actions to `window`, each calling `onAction(target, action)`, and
-/// returns the main menu button, for the sidebar's header bar.
+/// Also adds the `win.*` actions to `window`, each calling `onAction(target, action)`
 pub fn primaryMenuButton(
     window: *c.AdwApplicationWindow,
     comptime T: type,
@@ -105,8 +98,7 @@ pub fn primaryMenuButton(
     return btn;
 }
 
-/// The document menu button, for the page's header bar; its items are `win.*` actions
-/// `primaryMenuButton` added
+/// Its actions are added by `primaryMenuButton`
 pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     const root = c.g_menu_new().?;
     defer c.g_object_unref(root);
@@ -115,7 +107,7 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
         .{ "Save _As…", "win.save-as" },
         .{ "_Print…", "win.print" },
     });
-    // Export writes any document's pages in another format; the rest are PDFs' own
+    // Export works on any document; the rest need a PDF
     const tools = c.g_menu_new().?;
     defer c.g_object_unref(tools);
     appendSection(tools, &.{.{ "_Export…", "win.export" }});
@@ -133,7 +125,7 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     defer c.g_object_unref(tools_section);
     c.g_menu_append_submenu(tools_section, "_Tools", ui.cast(*c.GMenuModel, tools));
     c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, tools_section));
-    // Organize Pages for PDFs, or the text size and typeface for books: never both
+    // Organize Pages for PDFs, or book text controls
     const slot = c.g_menu_new().?;
     defer c.g_object_unref(slot);
     appendOrganize(slot);
@@ -172,8 +164,7 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     return btn;
 }
 
-/// What a document menu button keeps: the section that has Organize Pages or the book
-/// text controls, the controls, and whether they are shown
+/// Data keys on a document menu button
 const SLOT_KEY = "tpz-slot";
 const BOOK_FONT_KEY = "tpz-book-font";
 const BOOK_FONT_SHOWN_KEY = "tpz-book-font-shown";
@@ -183,9 +174,7 @@ fn appendOrganize(section: *c.GMenu) void {
     appendItem(section, .{ "Or_ganize Pages", "win.organize-pages" });
 }
 
-/// Show, in document menu `button`, the book text controls it was made with in place of
-/// Organize Pages, or the other way round: books (EPUB, MOBI, FB2…) are laid out from
-/// their text, PDFs have pages to organize
+/// Swap Organize Pages for the book text controls, or back
 pub fn showBookFont(button: *c.GtkWidget, show: bool) void {
     const obj = ui.cast(*c.GObject, button);
     const shown = c.g_object_get_data(obj, BOOK_FONT_SHOWN_KEY) != null;
@@ -210,7 +199,7 @@ fn menuButton(menu: *c.GMenu, icon: [*:0]const u8, tooltip: [*:0]const u8) *c.Gt
     return btn;
 }
 
-/// Pop `menu` up at (x, y) in `parent`, whose ancestors' action groups its items use
+/// Items use the action groups of `parent`'s ancestors
 pub fn popupMenuAt(parent: *c.GtkWidget, menu: *c.GMenu, x: f64, y: f64) *c.GtkPopoverMenu {
     defer c.g_object_unref(menu);
     const popover = c.gtk_popover_menu_new_from_model(ui.cast(*c.GMenuModel, menu));
@@ -220,12 +209,10 @@ pub fn popupMenuAt(parent: *c.GtkWidget, menu: *c.GMenu, x: f64, y: f64) *c.GtkP
     c.gtk_popover_set_position(pop, c.GTK_POS_BOTTOM);
     c.gtk_widget_set_halign(popover, c.GTK_ALIGN_START);
     ui.pointAt(pop, @floatCast(x), @floatCast(y), 1, 1);
-    // Unparented once closed: deferred, so GTK can still walk the parent chain to
-    // activate the `win.*` action of the item that closed it
+    // Unparent later, so GTK can still find the parent chain to activate the item
     ui.connect(popover, "closed", &onPopupClosed, null);
-    // A menu shows the separators between its sections from an idle: popping up
-    // after it, the popover is sized with them, as a parent that doesn't present
-    // its popovers (AdwToolbarView) never sizes it again
+    // Separators appear from an idle; pop up after it so the size includes them, since
+    // AdwToolbarView never resizes its popovers
     _ = c.g_idle_add(&popupIdle, c.g_object_ref(popover));
     return ui.cast(*c.GtkPopoverMenu, popover);
 }
@@ -243,27 +230,22 @@ fn popupIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
 
 pub const ContextMenu = struct {
     has_selection: bool,
-    /// Ways to mark the selected text, for a PDF
+    /// PDF only
     markup_picker: ?*c.GtkWidget = null,
     has_external_link: bool,
-    /// The kind of annotation under the pointer, if any
+    /// Under the pointer
     annot: ?Document.AnnotType.Kind = null,
-    /// A note, or a signature, can be put where the menu was opened
+    /// Also allows a signature
     can_add_note: bool = false,
-    /// The saved signatures to pick from, if any
     signature_picker: ?*c.GtkWidget = null,
-    /// A bookmark can go where the menu was opened
     can_add_bookmark: bool = false,
     has_image: bool,
-    /// An annotation is on the clipboard
     can_paste: bool,
     can_go_back: bool,
     can_go_forward: bool,
 };
 
-/// The page view's right-click menu, at (x, y) on `canvas`: what can be done with what
-/// is under the pointer, then going back and forth. The view and document options are
-/// in the document menu.
+/// Actions on what is under the pointer, then history
 pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x: f64, y: f64, m: ContextMenu) void {
     const root = c.g_menu_new().?;
     if (m.has_selection) {
@@ -284,7 +266,6 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
         if (m.can_paste) appendItem(section, .{ "_Paste", "win.paste" });
         if (m.can_add_note) {
             appendItem(section, .{ "Add _Note", "win.add-note" });
-            // The signatures, then the way to make them, as Papers has
             const sigs = c.g_menu_new().?;
             defer c.g_object_unref(sigs);
             if (m.signature_picker != null) appendCustomSection(sigs, SIGNATURES_ID);
@@ -310,7 +291,7 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
         .{ m.signature_picker, SIGNATURES_ID },
     }) |custom| if (custom[0]) |widget| {
         if (c.gtk_popover_menu_add_child(menu, widget, custom[1]) == 0) {
-            // Not taken: it was never shown, so drop it
+            // Never shown, so drop the floating ref
             c.g_object_unref(c.g_object_ref_sink(widget));
         }
     };
@@ -319,7 +300,7 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
 const MARKUP_ID = "markup";
 const SIGNATURES_ID = "signatures";
 
-/// A section holding only the custom child `id`, added with gtk_popover_menu_add_child
+/// For a child added with gtk_popover_menu_add_child
 fn appendCustomSection(root: *c.GMenu, id: [*:0]const u8) void {
     const section = c.g_menu_new().?;
     defer c.g_object_unref(section);
@@ -327,7 +308,6 @@ fn appendCustomSection(root: *c.GMenu, id: [*:0]const u8) void {
     c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, section));
 }
 
-/// A slot for the child widget added to the popover under `id`
 fn appendCustom(menu: *c.GMenu, id: [*:0]const u8) void {
     const item = c.g_menu_item_new(null, null).?;
     defer c.g_object_unref(item);
@@ -335,7 +315,6 @@ fn appendCustom(menu: *c.GMenu, id: [*:0]const u8) void {
     c.g_menu_append_item(menu, item);
 }
 
-/// Pop `root` up from `anchor` at (x, y) in `list`
 fn popupMenuFrom(list: *c.GtkWidget, anchor: *c.GtkWidget, root: *c.GMenu, x: f64, y: f64) void {
     const src: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
     var dst = src;
@@ -343,12 +322,10 @@ fn popupMenuFrom(list: *c.GtkWidget, anchor: *c.GtkWidget, root: *c.GMenu, x: f6
     _ = popupMenuAt(anchor, root, dst.x, dst.y);
 }
 
-/// The menu for a thumbnail in the sidebar, at (x, y) in `canvas`: changes to that page,
-/// which `can_delete` unless it is the only one, then the grid for more
+/// `can_delete` is false for the only page
 pub fn showThumbContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x: f64, y: f64, can_delete: bool) void {
     const root = c.g_menu_new().?;
-    // The turns as a row of icon buttons, as Nautilus has for cut, copy and paste; their
-    // labels become the tooltips
+    // Icon buttons, whose labels become tooltips
     const turns = c.g_menu_new().?;
     defer c.g_object_unref(turns);
     for ([_][3][*:0]const u8{
@@ -396,7 +373,6 @@ fn appendAnnotSection(root: *c.GMenu, kind: Document.AnnotType.Kind) void {
     });
 }
 
-/// What can be done to the bookmark an outline row's menu is opened on
 pub const BookmarkMenu = struct {
     up: bool,
     down: bool,
@@ -404,7 +380,6 @@ pub const BookmarkMenu = struct {
     outdent: bool,
 };
 
-/// The menu for a bookmark row in the sidebar, at (x, y) in `list`, attached to `anchor`
 pub fn showBookmarkContextMenu(window: *c.AdwApplicationWindow, list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64, y: f64, m: BookmarkMenu) void {
     const root = c.g_menu_new().?;
     appendSection(root, &.{.{ "_Rename…", "win.rename-bookmark" }});
@@ -423,7 +398,6 @@ pub fn showBookmarkContextMenu(window: *c.AdwApplicationWindow, list: *c.GtkWidg
     popupMenuFrom(list, anchor, root, x, y);
 }
 
-/// The menu for an annotation row in the sidebar, at (x, y) in `list`, attached to `anchor`.
 pub fn showAnnotListContextMenu(list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64, y: f64, kind: Document.AnnotType.Kind) void {
     const root = c.g_menu_new().?;
     appendAnnotSection(root, kind);

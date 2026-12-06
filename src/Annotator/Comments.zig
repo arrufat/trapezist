@@ -1,8 +1,5 @@
-//! An annotation's comments, in a popover beside it, as reviews are read: what it says
-//! under who wrote it and when, then the replies to it, each the same way, and a box to
-//! answer. Closing it, by clicking away, Esc or Ctrl+Enter, keeps what was written.
-//! Only what we wrote can be changed, as in an Acrobat shared review: what others signed
-//! is shown as they wrote it.
+//! Popover with an annotation's comment thread and a reply box; closing it saves. Only our
+//! own texts are editable, as in an Acrobat shared review.
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
@@ -12,23 +9,22 @@ const Document = @import("../Document.zig");
 const PageAnnot = Document.PageAnnot;
 const Comments = @This();
 
-/// The popover closed; `err` says what failed, if anything did
+/// `err` is set if saving failed
 pub const OnDone = *const fn (owner: ?*anyopaque, err: ?[]const u8) void;
 
-/// A text written in the popover, of annotation `obj_num`
+/// Editable text of annotation `obj_num`
 const Text = struct {
     obj_num: i32,
     view: *c.GtkTextView,
-    /// What it said when the popover opened, owned
+    /// Text when the popover opened; owned
     initial: [:0]u8,
 };
 
-/// A reply shown in the popover, and whether it was deleted there
 const Reply = struct {
     obj_num: i32,
-    /// What it answers
+    /// Object number of the annotation it answers
     parent: i32,
-    /// Its separator, header and text, hidden once deleted
+    /// Separator, header and text; hidden once deleted
     box: *c.GtkWidget,
     gone: bool = false,
 };
@@ -37,7 +33,7 @@ const allocator = std.heap.c_allocator;
 
 const INDEX_KEY = "tpz-index";
 
-/// Most texts written at once: the annotation's, and its replies'
+/// Max editable texts (the annotation's and its replies') and replies shown
 const MAX_TEXTS = 64;
 
 popover: ?*c.GtkWidget = null,
@@ -49,7 +45,7 @@ n_texts: usize = 0,
 replies: [MAX_TEXTS]Reply = undefined,
 n_replies: usize = 0,
 reply: ?*c.GtkWidget = null,
-/// Who we sign as, owned
+/// Our author name; owned
 me: ?[:0]u8 = null,
 on_done: ?OnDone = null,
 owner: ?*anyopaque = null,
@@ -58,8 +54,7 @@ pub fn isActive(self: *const Comments) bool {
     return self.popover != null;
 }
 
-/// Whether what annotation `a` says is a comment, written here: not the text added to
-/// the page, or a picture's file name
+/// Whether `a`'s contents are a comment, not page text or a picture's file name
 fn commentable(a: PageAnnot) bool {
     return switch (a.annot_type.kind()) {
         .free_text, .stamp, .redact, .widget => false,
@@ -67,14 +62,12 @@ fn commentable(a: PageAnnot) bool {
     };
 }
 
-/// Whether annotation `a` can be answered
 pub fn answerable(a: PageAnnot) bool {
     return a.annot_type != .redact and a.annot_type != .widget;
 }
 
-/// Show the comments of annotation `ref` of `doc`, in a popover on `canvas` pointing at
-/// `at`: which was just put on the page if `fresh`, and to be answered if `to_reply`.
-/// Texts signed by `me`, or by no one, can be changed.
+/// Show `ref`'s comments in a popover pointing at `at`. `fresh`: just added; `to_reply`:
+/// focus the reply box. Texts signed by `me`, or unsigned, are editable.
 pub fn begin(
     self: *Comments,
     doc: *Document,
@@ -111,7 +104,7 @@ pub fn begin(
     var first: ?*c.GtkWidget = null;
     if (commentable(annot)) first = self.addText(thread, annot, 80);
 
-    // Its replies, and theirs, in the order they were written
+    // Replies, and replies to them, in document order
     for (doc.getPageAnnots(ref.page_index)) |a| {
         if (a.in_reply_to == 0 or self.n_replies == self.replies.len) continue;
         if (a.in_reply_to != annot.obj_num and self.replyIndex(a.in_reply_to) == null) continue;
@@ -137,8 +130,7 @@ pub fn begin(
     c.gtk_scrolled_window_set_child(sw, ui.cast(*c.GtkWidget, thread));
 
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 8);
-    // A text view can be squeezed to nothing: with a width of its own, the popover is
-    // moved where it fits rather than shrunk
+    // A fixed width makes GTK move the popover to fit rather than squeeze the text view
     c.gtk_widget_set_size_request(box, 300, -1);
     c.gtk_box_append(ui.cast(*c.GtkBox, box), scroller);
     c.gtk_box_append(ui.cast(*c.GtkBox, box), reply);
@@ -151,15 +143,14 @@ pub fn begin(
     _ = c.gtk_widget_grab_focus(if (to_reply) reply else first orelse reply);
 }
 
-/// Whether we wrote annotation `a`, or no one says who did
+/// Whether we wrote `a`, or it is unsigned
 fn ours(self: *const Comments, a: PageAnnot) bool {
     const author = a.author orelse return true;
     const me = self.me orelse return false;
     return std.mem.eql(u8, author, me);
 }
 
-/// A text box for what annotation `a` says, at least `min_height` px tall, appended to
-/// `thread`; or, if someone else wrote it, its text. Null if not a text box.
+/// Append an editable text view for `a`, or a label if someone else wrote it; returns the view
 fn addText(self: *Comments, thread: *c.GtkBox, a: PageAnnot, min_height: c_int) ?*c.GtkWidget {
     const text = if (a.contents) |s| s else "";
     if (!self.ours(a)) {
@@ -192,14 +183,12 @@ fn addText(self: *Comments, thread: *c.GtkBox, a: PageAnnot, min_height: c_int) 
     return view;
 }
 
-/// Which of the replies shown is `obj_num`
 fn replyIndex(self: *const Comments, obj_num: i32) ?usize {
     for (self.replies[0..self.n_replies], 0..) |r, i| if (r.obj_num == obj_num) return i;
     return null;
 }
 
-/// Who wrote `annot`, and when it last changed; and for our own reply, `reply` of those
-/// shown, a button to delete it
+/// Author and modification date; for our own reply (index `reply`), a delete button
 fn header(self: *Comments, annot: PageAnnot, reply: ?usize) *c.GtkWidget {
     const row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 12);
     c.gtk_widget_set_margin_start(row, 4);
@@ -236,19 +225,19 @@ pub fn finish(self: *Comments) void {
     if (self.popover) |p| c.gtk_popover_popdown(ui.cast(*c.GtkPopover, p));
 }
 
-/// Close the popover, dropping what was written, as the document goes
+/// Close the popover without saving, e.g. when the document closes
 pub fn cancel(self: *Comments) void {
     self.on_done = null;
     self.finish();
 }
 
-/// Delete a reply, and the replies to it, once the popover closes
+/// Mark a reply and its descendants for deletion when the popover closes
 fn onDeleteClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*Comments, data.?);
     const index = @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, btn), INDEX_KEY)) - 1;
     if (index >= self.n_replies) return;
     self.replies[index].gone = true;
-    // Replies come after what they answer
+    // Replies come after what they answer, so one pass suffices
     for (self.replies[index + 1 .. self.n_replies]) |*r| {
         if (self.replyIndex(r.parent)) |p| if (self.replies[p].gone) {
             r.gone = true;
@@ -294,8 +283,7 @@ fn onClosed(pop: *c.GtkPopover, data: ?*anyopaque) callconv(.c) void {
     ui.unparentLater(pop);
 }
 
-/// Write the texts changed and the reply, in one undo step, which adding a fresh
-/// annotation began
+/// Save changed texts, deletions and the reply in one undo step (begun by adding a fresh annotation)
 fn save(self: *Comments, texts: []const Text, replies: []const Reply) !void {
     var wrote = false;
     for (texts) |t| {
@@ -306,7 +294,7 @@ fn save(self: *Comments, texts: []const Text, replies: []const Reply) !void {
         try self.doc.setAnnotContents(self.ref.page_index, t.obj_num, text, self.fresh or wrote);
         wrote = true;
     }
-    // Each reply deleted that answers one kept goes with those answering it
+    // Delete only the topmost deleted replies; descendants go with them
     for (replies) |r| {
         if (!r.gone or goneIn(replies, r.parent)) continue;
         try self.doc.deleteAnnot(self.ref.page_index, r.obj_num, self.fresh or wrote);
@@ -321,7 +309,6 @@ fn save(self: *Comments, texts: []const Text, replies: []const Reply) !void {
     }
 }
 
-/// Whether `obj_num` is among the replies deleted
 fn goneIn(replies: []const Reply, obj_num: i32) bool {
     for (replies) |r| if (r.obj_num == obj_num) return r.gone;
     return false;

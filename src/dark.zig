@@ -1,12 +1,11 @@
 //! Dark mode: pages keep their hues with luminance inverted, onto charcoal paper (#1e1e22)
 //! with warm off-white ink (#e8e8e4)
 
-/// The colours fz_tint_pixmap maps black and white to, after fz_invert_pixmap_luminance.
-/// That leaves white at 4, not 0: black sits that far below the paper, for white to land
-/// on it.
+/// fz_tint_pixmap targets; fz_invert_pixmap_luminance leaves white at 4, so black sits
+/// that far below the paper
 pub const tint = .{ .black = 0x1b1b1f, .white = 0xe8e8e4 };
 
-/// Recolour one 8-bit RGB pixel as MuPDF recolours pages, so UI colours match them
+/// Recolour one pixel as MuPDF recolours pages, so UI colours match
 pub fn pixel(p: *[3]u8) void {
     const r: i32 = p[0];
     const g: i32 = p[1];
@@ -21,15 +20,14 @@ pub fn pixel(p: *[3]u8) void {
     }
 }
 
-/// a * b / 255, rounded as MuPDF's fz_mul255
+/// Rounded as MuPDF's fz_mul255
 fn mul255(a: i32, b: i32) i32 {
     var x = a * b + 128;
     x += x >> 8;
     return x >> 8;
 }
 
-/// Recolour a buffer of premultiplied RGBA, such as an annotation drawn over transparency,
-/// which MuPDF only recolours as opaque
+/// Premultiplied RGBA, which MuPDF only recolours as opaque
 pub fn premultiplied(buf: [*]u8, width: usize, height: usize, stride: usize) void {
     for (0..height) |y| {
         var p = buf + y * stride;
@@ -44,7 +42,7 @@ pub fn premultiplied(buf: [*]u8, width: usize, height: usize, stride: usize) voi
     }
 }
 
-/// The colour a page drawn in `rgb` (0..1) shows in dark mode
+/// `rgb` in 0..1
 pub fn color(rgb: [3]f32) [3]f32 {
     var p: [3]u8 = undefined;
     for (&p, rgb) |*v, f| v.* = @intFromFloat(@round(@min(1, @max(0, f)) * 255));

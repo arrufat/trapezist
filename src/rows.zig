@@ -1,5 +1,4 @@
-//! Preference groups and the rows dialogs build them from. A row goes into `parent`: a
-//! preferences group, or an expander row it opens.
+//! Preference rows; `parent` is a preferences group or an expander row
 
 const c = @import("c");
 const ui = @import("ui.zig");
@@ -34,7 +33,7 @@ pub fn isOn(row: *c.AdwSwitchRow) bool {
     return c.adw_switch_row_get_active(row) != 0;
 }
 
-/// A row that opens on its switch, to set what it turns on
+/// Opens when switched on
 pub fn expanderRow(g: *c.AdwPreferencesGroup, title: [*:0]const u8, subtitle: [*:0]const u8, enabled: bool) *c.AdwExpanderRow {
     const row = ui.cast(*c.AdwExpanderRow, c.adw_expander_row_new());
     c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), title);
@@ -45,7 +44,7 @@ pub fn expanderRow(g: *c.AdwPreferencesGroup, title: [*:0]const u8, subtitle: [*
     return row;
 }
 
-/// A whole number from `min` to `max`
+/// Whole numbers
 pub fn spinRow(parent: anytype, title: [*:0]const u8, subtitle: ?[*:0]const u8, min: f64, max: f64, value: f64) *c.AdwSpinRow {
     const row = ui.cast(*c.AdwSpinRow, c.adw_spin_row_new_with_range(min, max, 1));
     c.adw_spin_row_set_value(row, value);
@@ -53,7 +52,6 @@ pub fn spinRow(parent: anytype, title: [*:0]const u8, subtitle: ?[*:0]const u8, 
     return row;
 }
 
-/// One of `labels`, `selected` at first
 pub fn comboRow(parent: anytype, title: [*:0]const u8, labels: [*:null]const ?[*:0]const u8, selected: usize) *c.AdwComboRow {
     const model = c.gtk_string_list_new(@ptrCast(labels));
     const row = ui.cast(*c.AdwComboRow, c.adw_combo_row_new());

@@ -1,6 +1,5 @@
-//! Where Organize Pages puts each page: thumbnails in a grid of square cells, as many
-//! columns as fit, each page fit into its cell with its label under it. Sizes are in
-//! CSS px, the content's origin at its top left.
+//! Organize Pages layout: thumbnails in square cells, as many columns as fit, a label
+//! under each. Sizes in CSS px, origin at the content's top left.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -21,8 +20,8 @@ const MIN_CELL: f64 = 96.0;
 const MAX_CELL: f64 = 480.0;
 pub const DEFAULT_CELL: f64 = 180.0;
 
-/// Where a dragged page would go: before page `index` (the page count: at the end),
-/// marked by a vertical bar at `x` from `y` down `height`
+/// Drop position before page `index` (page count for the end), drawn as a vertical bar
+/// at `x` from `y` down `height`
 pub const Insertion = struct {
     index: usize,
     x: f64,
@@ -34,11 +33,11 @@ allocator: Allocator,
 sizes: []PageSizePt = &.{},
 /// Each page's thumbnail
 rects: []PageRect = &.{},
-/// A cell's side, which a page's longer side is shown at
+/// Cell side; a page's longer side is fit to it
 cell: f64 = DEFAULT_CELL,
 viewport_width: f64 = 800.0,
 columns: usize = 1,
-/// The left edge of the first column, the grid centred
+/// Left edge of the first column, centring the grid
 left: f64 = PADDING,
 total_width: f64 = 0.0,
 total_height: f64 = 0.0,
@@ -108,7 +107,7 @@ fn recompute(self: *Layout) void {
         const scale = self.pageScale(i);
         const w = @as(f64, s.width) * scale;
         const h = @as(f64, s.height) * scale;
-        // Centred across, sat on the label below
+        // Centred horizontally, bottom on the label
         r.* = .{ .x = cell.x + (self.cell - w) / 2.0, .y = cell.y + self.cell - h, .width = w, .height = h };
     }
 }
@@ -158,8 +157,8 @@ pub fn hitTest(self: *const Layout, x: f64, y: f64) ?usize {
     return i;
 }
 
-/// The pages whose thumbnails a rectangle between (x0, y0) and (x1, y1), corners either
-/// way round, touches, in order, into `out`; returns how many
+/// Pages whose thumbnails touch the rectangle with corners (x0, y0) and (x1, y1), in
+/// order, into `out`; returns the count
 pub fn pagesTouching(self: *const Layout, x0: f64, y0: f64, x1: f64, y1: f64, out: []usize) usize {
     const left = @min(x0, x1);
     const right = @max(x0, x1);
@@ -177,8 +176,7 @@ pub fn pagesTouching(self: *const Layout, x0: f64, y0: f64, x1: f64, y1: f64, ou
     return n;
 }
 
-/// Where pages dropped at (x, y) would go: between the two cells nearest across, in
-/// the row there
+/// Drop position for (x, y): between the nearest cells across, in that row
 pub fn insertionAt(self: *const Layout, x: f64, y: f64) Insertion {
     const n = self.rects.len;
     if (n == 0) return .{ .index = 0, .x = PADDING, .y = PADDING, .height = self.rowHeight() };
@@ -196,8 +194,8 @@ pub fn insertionAt(self: *const Layout, x: f64, y: f64) Insertion {
     };
 }
 
-/// Scroll position that brings page `i`'s row into a view `height` tall from
-/// `scroll_y`, moving as little as it can
+/// Scroll position that minimally brings page `i`'s row into a view `height` tall at
+/// `scroll_y`
 pub fn scrollToShow(self: *const Layout, i: usize, scroll_y: f64, height: f64) f64 {
     const cell = self.cellRect(i);
     const top = cell.y - GAP / 2.0;

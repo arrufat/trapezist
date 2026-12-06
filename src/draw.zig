@@ -6,17 +6,15 @@ pub const Snapshot = *c.GtkSnapshot;
 pub const Texture = *c.GdkTexture;
 pub const Color = [4]f32;
 
-/// `rgb` at opacity `alpha`
 pub fn rgba3(rgb: [3]f32, alpha: f32) Color {
     return .{ rgb[0], rgb[1], rgb[2], alpha };
 }
 
-/// GTK colour `color` at opacity `alpha`
 pub fn withAlpha(color: c.GdkRGBA, alpha: f32) Color {
     return .{ color.red, color.green, color.blue, alpha };
 }
 
-/// A texture over `samples`, which `free_fn` releases once GTK no longer needs them.
+/// `free_fn` releases `samples` once GTK is done with them
 pub fn textureFromRgba(samples: [*]u8, len: usize, width: c_int, height: c_int, stride: c_int, premultiplied: bool, free_fn: *const fn (?*anyopaque) callconv(.c) void) ?Texture {
     const bytes = c.g_bytes_new_with_free_func(samples, len, free_fn, samples);
     defer c.g_bytes_unref(bytes);
@@ -43,7 +41,7 @@ fn roundedRectShape(x: f32, y: f32, w: f32, h: f32, radius: f32) c.GskRoundedRec
     return outline;
 }
 
-/// Draw what follows turned clockwise by `degrees` about (cx, cy), until `restore`.
+/// Rotate what follows clockwise about (cx, cy) until `restore`
 pub fn pushRotation(snap: Snapshot, cx: f32, cy: f32, degrees: f32) void {
     c.gtk_snapshot_save(snap);
     c.gtk_snapshot_translate(snap, &c.graphene_point_t{ .x = cx, .y = cy });
@@ -61,7 +59,6 @@ pub fn rect(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, color: Color) void {
     c.gtk_snapshot_append_color(snap, &col, &r);
 }
 
-/// A filled rectangle with rounded corners
 pub fn roundedRect(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) void {
     const outline = roundedRectShape(x, y, w, h, radius);
     c.gtk_snapshot_push_rounded_clip(snap, &outline);
@@ -69,7 +66,7 @@ pub fn roundedRect(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, radius: f32, 
     c.gtk_snapshot_pop(snap);
 }
 
-/// Text laid out by `pango_layout`, its top left corner at (x, y)
+/// (x, y) is the top left corner
 pub fn layout(snap: Snapshot, pango_layout: *c.PangoLayout, x: f32, y: f32, color: Color) void {
     c.gtk_snapshot_save(snap);
     c.gtk_snapshot_translate(snap, &c.graphene_point_t{ .x = x, .y = y });
@@ -78,7 +75,7 @@ pub fn layout(snap: Snapshot, pango_layout: *c.PangoLayout, x: f32, y: f32, colo
     c.gtk_snapshot_restore(snap);
 }
 
-/// A blank page of colour `paper`, with its shadow
+/// A blank page with its shadow
 pub fn paper(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, color: Color) void {
     const outline = roundedRectShape(x, y, w, h, 0);
     const col = rgba(.{ 0, 0, 0, 0.28 });
@@ -87,10 +84,10 @@ pub fn paper(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, color: Color) void 
 }
 
 pub const white: Color = .{ 1.0, 1.0, 1.0, 1.0 };
-/// The blue of selections, links and handles
+/// Selections, links and handles
 pub const accent = [3]f32{ 0.21, 0.52, 0.89 };
 
-/// `trilinear` smooths a texture drawn far from its own size, such as a fallback page.
+/// `trilinear` smooths a texture drawn far from its own size
 pub fn texture(snap: Snapshot, tex: Texture, x: f32, y: f32, w: f32, h: f32, trilinear: bool) void {
     const r = bounds(x, y, w, h);
     if (trilinear) {
@@ -100,7 +97,7 @@ pub fn texture(snap: Snapshot, tex: Texture, x: f32, y: f32, w: f32, h: f32, tri
     }
 }
 
-/// A rounded frame of `thickness` drawn inside (x, y, w, h).
+/// Drawn inside (x, y, w, h)
 pub fn border(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, thickness: f32, color: Color) void {
     const outline = roundedRectShape(x, y, w, h, 3);
     const widths = [4]f32{ thickness, thickness, thickness, thickness };
@@ -109,7 +106,7 @@ pub fn border(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, thickness: f32, co
     c.gtk_snapshot_append_border(snap, &outline, &widths, &colors);
 }
 
-/// A round-capped line through `xy` (x0, y0, x1, y1, ...); a single point draws a dot.
+/// `xy` is x0, y0, x1, y1, ...; a single point draws a dot
 pub fn polyline(snap: Snapshot, xy: []const f32, line_width: f32, color: Color) void {
     if (xy.len < 2) return;
     const builder = c.gsk_path_builder_new();
@@ -123,7 +120,6 @@ pub fn polyline(snap: Snapshot, xy: []const f32, line_width: f32, color: Color) 
     strokePath(snap, builder, line_width, color, .round);
 }
 
-/// The outline of the ellipse filling (x, y, w, h), `line_width` wide
 pub fn ellipse(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, line_width: f32, color: Color) void {
     const builder = c.gsk_path_builder_new();
     const cx = x + w / 2.0;
@@ -139,7 +135,7 @@ pub fn ellipse(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, line_width: f32, 
     strokePath(snap, builder, line_width, color, .miter);
 }
 
-/// The outline of the rectangle (x, y, w, h), square-cornered, `line_width` wide
+/// Square-cornered
 pub fn rectOutline(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, line_width: f32, color: Color) void {
     const builder = c.gsk_path_builder_new();
     const r = bounds(x, y, w, h);
@@ -147,7 +143,7 @@ pub fn rectOutline(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, line_width: f
     strokePath(snap, builder, line_width, color, .miter);
 }
 
-/// Round strokes have round caps and joins; mitred ones, butt caps and sharp corners
+/// Mitred strokes have butt caps
 const Joins = enum { round, miter };
 
 fn strokePath(snap: Snapshot, builder: ?*c.GskPathBuilder, line_width: f32, color: Color, joins: Joins) void {

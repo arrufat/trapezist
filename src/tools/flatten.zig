@@ -1,6 +1,4 @@
-//! The Flatten dialog: which of a PDF's annotations and form fields to draw into its pages,
-//! where they look the same but can no longer be changed, as `mutool bake` does: for a
-//! signed form, so nobody can move the signature or edit what was filled in.
+//! Flatten dialog: bake annotations and form fields into the pages, as `mutool bake` does
 
 const std = @import("std");
 const c = @import("c");
@@ -23,7 +21,7 @@ const State = struct {
     form_fields: *c.AdwSwitchRow,
 };
 
-/// Show the dialog over `parent`; choosing Flatten closes it and calls `onChosen`
+/// Flatten closes it and calls `onChosen`
 pub fn show(
     allocator: std.mem.Allocator,
     parent: *c.GtkWidget,
@@ -47,7 +45,6 @@ pub fn show(
     d.present(parent, State, state);
 }
 
-/// With neither, there is nothing to flatten
 fn onToggled(_: *c.AdwSwitchRow, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(rows.isOn(state.annotations) or rows.isOn(state.form_fields)));

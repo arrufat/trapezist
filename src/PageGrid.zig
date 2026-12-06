@@ -1,6 +1,5 @@
-//! Organize Pages: the document's pages as a grid of thumbnails, shown in place of the
-//! page view, to select, reorder by dragging, rotate, delete, extract, and insert pages
-//! from blank or from other PDFs. Each change is one undo step of the document's.
+//! Organize Pages: a thumbnail grid replacing the page view, to select, reorder, rotate,
+//! delete, extract and insert pages. Each change is one undo step.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -26,10 +25,10 @@ const PRIORITY_BASE: u32 = 1000;
 const ZOOM_STEP: f64 = 1.25;
 /// How far the selection card reaches around a cell and its label
 const CARD_PAD: f32 = 8.0;
-/// Pointer this close to the top or bottom while dragging scrolls
+/// Distance from the top or bottom edge at which a drag autoscrolls
 const AUTOSCROLL_EDGE: f64 = 48.0;
 
-/// The grid's actions, in the "grid" group: the action bar's buttons and the context menu
+/// Actions in the "grid" group, for the action bar and context menu
 const grid_actions = [_]struct { [*:0]const u8, *const fn (*PageGrid) void }{
     .{ "insert-blank", insertBlank },
     .{ "insert-file", chooseFileToInsertAfterSelection },
@@ -56,31 +55,29 @@ window: *Window,
 root: *c.GtkWidget,
 canvas: *c.GtkWidget,
 labels: PageLabels,
-/// How many pages are dragged
+/// Badge with the number of dragged pages
 badge: *c.PangoLayout,
 status: *c.GtkLabel,
 actions: *c.GActionMap,
 layout: Layout,
 surface_scale: f64 = 1.0,
-/// The style's accent colour, kept up to date
+/// The style's accent colour
 accent: c.GdkRGBA,
 shown: bool = false,
-/// Opened before the canvas had its size: centre the focused page once it has
+/// Opened before the canvas had a size; centre the focused page once it has
 reveal_pending: bool = false,
 
-/// Selected pages, as a mask over the page indices
+/// Selected page indices
 selected: std.DynamicBitSetUnmanaged = .{},
-/// The page arrow keys move from, and Shift extends the selection from `anchor` to
+/// Arrow keys move from here; Shift extends the selection from `anchor` to it
 focus: usize = 0,
 anchor: usize = 0,
-/// The page the view showed when the grid opened, marked in the grid
+/// Page the view showed when the grid opened
 current: usize = 0,
 
-/// Pressed on a selected page without modifiers: the selection is narrowed to it on
-/// release, unless the press starts a drag of them all
+/// Selected page pressed without modifiers; narrowed to on release unless dragged
 narrow_on_release: ?usize = null,
-/// Where a drag began (canvas px), the page under it, and whether it moved far enough
-/// to be one
+/// Drag origin (canvas px), the page under it, and whether it passed the threshold
 drag_start_x: f64 = 0.0,
 drag_start_y: f64 = 0.0,
 drag_page: ?usize = null,
@@ -88,12 +85,12 @@ drag_mode: DragMode = .none,
 /// The pointer while dragging, in canvas px
 drag_x: f64 = 0.0,
 drag_y: f64 = 0.0,
-/// Where the band began, in content px, and the selection it adds to (Ctrl) or none
+/// Band origin (content px), and the selection it adds to with Ctrl
 band_x: f64 = 0.0,
 band_y: f64 = 0.0,
 band_base: std.DynamicBitSetUnmanaged = .{},
 autoscroll_source: c.guint = 0,
-/// Where the PDFs chosen in the open file dialog go
+/// Insertion point for PDFs chosen in the file dialog
 insert_at: usize = 0,
 
 pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
@@ -112,7 +109,7 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     c.gtk_scrolled_window_set_child(scrolled, canvas);
     c.gtk_widget_set_vexpand(cast(*c.GtkWidget, scrolled), 1);
 
-    // Undo, redo and adding pages at the start, changing the selected ones at the end
+    // Undo, redo and add pages at the start; selection actions at the end
     const bar: *c.GtkActionBar = cast(*c.GtkActionBar, c.gtk_action_bar_new());
     const history = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(history, "linked");
@@ -210,7 +207,7 @@ fn pageCount(self: *const PageGrid) usize {
 
 // ---------------- Showing ----------------
 
-/// Show the grid, `current` the page the view was on, selected and scrolled to
+/// Show the grid with `current` selected and scrolled to
 pub fn open(self: *PageGrid, current: usize) void {
     self.shown = true;
     self.surface_scale = Canvas.getSurfaceScale(self.canvas);
@@ -222,7 +219,7 @@ pub fn open(self: *PageGrid, current: usize) void {
     _ = c.gtk_widget_grab_focus(self.canvas);
 }
 
-/// Hide the grid, letting its thumbnails go
+/// Hide the grid and release its thumbnails
 pub fn close(self: *PageGrid) void {
     self.shown = false;
     self.reveal_pending = false;
@@ -233,8 +230,7 @@ pub fn close(self: *PageGrid) void {
     self.selected.resize(self.allocator, 0, false) catch {};
 }
 
-/// After the document's pages changed, or when the grid opens: lay them out again, and
-/// keep the same pages selected. Their renders are left to the caller.
+/// Relayout, keeping the same pages selected; the caller requests renders
 pub fn pagesChanged(self: *PageGrid) void {
     if (!self.shown) return;
     const d = self.doc() orelse return;
@@ -262,7 +258,7 @@ fn relayout(self: *PageGrid) void {
     self.scheduleVisible();
 }
 
-/// Select, focus and mark the same pages, wherever `map` sent them among `count`; by
+/// Keep the same pages selected, focused and marked wherever `map` moved them; by
 /// position with no map
 fn followPages(self: *PageGrid, map: ?[]const ?usize, count: usize) void {
     const m = map orelse return;
@@ -329,7 +325,7 @@ fn revealFocus(self: *PageGrid, center: bool) void {
     Canvas.setScroll(self.canvas, 0.0, y);
 }
 
-/// Select page `page` alone and show it, as the page entry asks
+/// Select and show only `page`, for the page entry
 pub fn showPage(self: *PageGrid, page: usize) void {
     if (page >= self.pageCount()) return;
     self.selectOnly(page);
@@ -372,7 +368,7 @@ fn selectionChanged(self: *PageGrid) void {
     Canvas.queueDraw(self.canvas);
 }
 
-/// The selected pages, in order; the caller frees them
+/// The selected pages, in order; caller frees
 fn selection(self: *const PageGrid) ![]usize {
     const pages = try self.allocator.alloc(usize, self.selected.count());
     var it = self.selected.iterator(.{});
@@ -398,8 +394,7 @@ fn syncActions(self: *PageGrid) void {
 
 // ---------------- Changes ----------------
 
-/// After the document's pages changed, which the window shows everywhere: select
-/// `first` and the `count` pages after it
+/// After the pages changed, select `first` and the `count` pages after it
 fn changed(self: *PageGrid, first: usize, count: usize) void {
     if (first >= self.pageCount()) return;
     self.selected.unsetAll();
@@ -410,17 +405,16 @@ fn changed(self: *PageGrid, first: usize, count: usize) void {
     self.revealFocus(false);
 }
 
-/// Turn `pages` by `degrees` clockwise. The sidebar's page menu calls this too, with the
-/// grid hidden.
+/// Rotate `pages` clockwise by `degrees`; also used by the sidebar's page menu
 pub fn rotatePages(self: *PageGrid, pages: []const usize, degrees: i32) void {
     const d = self.doc() orelse return;
     if (pages.len == 0) return;
-    // The pages stay where they were, and selected
+    // The pages stay in place and selected
     d.rotatePages(pages, degrees) catch return self.window.showDocError("Couldn't rotate the pages");
 }
 
-/// Delete `pages`, the page after the first of them then selected; false if they
-/// weren't. The sidebar's page menu calls this too, with the grid hidden.
+/// Delete `pages` and select the page after the first; false on failure. Also used by
+/// the sidebar's page menu
 pub fn deletePages(self: *PageGrid, pages: []const usize) bool {
     const d = self.doc() orelse return false;
     if (pages.len == 0) return false;
@@ -436,7 +430,7 @@ pub fn deletePages(self: *PageGrid, pages: []const usize) bool {
     return true;
 }
 
-/// Turn the selected pages by `degrees` clockwise
+/// Rotate the selected pages clockwise by `degrees`
 pub fn rotateSelection(self: *PageGrid, degrees: i32) void {
     const pages = self.selection() catch return;
     defer self.allocator.free(pages);
@@ -460,17 +454,17 @@ fn deleteSelection(self: *PageGrid) void {
 fn extractSelection(self: *PageGrid) void {
     const pages = self.selection() catch return;
     defer self.allocator.free(pages);
-    // In Export, as a PDF of those pages to start with
+    // Opens Export, preset to a PDF of those pages
     self.window.tools.extractPages(pages);
 }
 
-/// Move the selected pages to stand before page `before`
+/// Move the selected pages before page `before`
 fn moveSelection(self: *PageGrid, before: usize) void {
     const d = self.doc() orelse return;
     const pages = self.selection() catch return;
     defer self.allocator.free(pages);
     if (pages.len == 0) return;
-    // Already there, together: nothing to do
+    // Already contiguous and in place
     const contiguous = pages[pages.len - 1] - pages[0] + 1 == pages.len;
     if (contiguous and before >= pages[0] and before <= pages[pages.len - 1] + 1) return;
     d.movePages(pages, before) catch return self.window.showDocError("Couldn't move the pages");
@@ -501,8 +495,7 @@ fn chooseFileToInsertAfterSelection(self: *PageGrid) void {
     self.chooseFileToInsert(self.insertionPoint());
 }
 
-/// Ask for PDFs to insert before page `at`. The sidebar's page menu calls this too, with
-/// the grid hidden.
+/// Ask for PDFs to insert before page `at`; also used by the sidebar's page menu
 pub fn chooseFileToInsert(self: *PageGrid, at: usize) void {
     self.insert_at = at;
     const dialog = dialogs.fileDialog("Insert Pages From", .pdf);
@@ -517,8 +510,7 @@ fn onInsertChosen(source: ?*c.GObject, result: ?*c.GAsyncResult, userdata: ?*any
     self.insertFileList(self.insert_at, cast(*c.GListModel, files));
 }
 
-/// Insert the local files of `files` (GFiles) before page `at`, in that order, as one
-/// undo step
+/// Insert the local files in `files` (GFiles) before page `at`, in order, as one undo step
 fn insertFileList(self: *PageGrid, at: usize, files: *c.GListModel) void {
     const d = self.doc() orelse return;
     var paths: std.ArrayList([*:0]const u8) = .empty;
@@ -660,7 +652,7 @@ fn showContextMenu(self: *PageGrid, x: f64, y: f64) void {
     menus.appendSection(root, &.{ .{ "_Extract Pages…", "grid.extract" }, .{ "_Delete Pages", "grid.delete" } });
     menus.appendSection(root, &.{ .{ "Insert _Blank Page", "grid.insert-blank" }, .{ "_Insert Pages From File…", "grid.insert-file" } });
     menus.appendSection(root, &.{.{ "Select _All", "grid.select-all" }});
-    // On the canvas, inside the action group's widget, so the menu finds the "grid" actions
+    // On the canvas, inside the action group's widget, so it finds the "grid" actions
     _ = menus.popupMenuAt(self.canvas, root, x, y);
 }
 
@@ -689,8 +681,8 @@ fn onDragUpdate(gesture: *c.GtkGestureDrag, dx: f64, dy: f64, userdata: ?*anyopa
         if (c.gtk_drag_check_threshold(self.canvas, @intFromFloat(self.drag_start_x), @intFromFloat(self.drag_start_y), @intFromFloat(x), @intFromFloat(y)) == 0) return;
         _ = c.gtk_gesture_set_state(cast(*c.GtkGesture, gesture), c.GTK_EVENT_SEQUENCE_CLAIMED);
         if (self.drag_page) |page| {
-            // Pressing a page with modifiers already chose the selection; without, a
-            // page outside it is dragged alone
+            // Modifier presses already set the selection; otherwise an unselected page is
+            // dragged alone
             if (!self.selected.isSet(page)) self.selectOnly(page);
             self.drag_mode = .pages;
         } else self.drag_mode = .band;
@@ -711,7 +703,7 @@ fn onDragEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callco
     self.moveSelection(before);
 }
 
-/// Select what the band touches, with what it adds to
+/// Select the pages the band touches, plus the base selection
 fn updateBand(self: *PageGrid) void {
     if (self.band_base.bit_length != self.pageCount()) return;
     const pt = self.contentPoint(self.drag_x, self.drag_y);
@@ -725,7 +717,7 @@ fn updateBand(self: *PageGrid) void {
         const n = self.layout.pagesTouching(self.band_x, y0, pt.x, y1, &buf);
         for (buf[0..n]) |p| self.selected.set(p);
         if (n < buf.len) break;
-        // Go on below the last row the slice reached
+        // Continue below the last row this slice reached
         y0 = self.layout.rects[buf[n - 1]].y + self.layout.rects[buf[n - 1]].height + 1.0;
         if (y0 > y1) break;
     }
@@ -742,7 +734,7 @@ fn endDrag(self: *PageGrid) void {
     Canvas.queueDraw(self.canvas);
 }
 
-/// Forget the drag without redrawing, which `close` can't do when the window is going
+/// Forget the drag without redrawing; `close` can't redraw during window teardown
 fn dropDrag(self: *PageGrid) void {
     self.drag_mode = .none;
     self.drag_page = null;
@@ -882,8 +874,7 @@ fn drawPage(self: *PageGrid, snapshot: draw.Snapshot, p: usize, x: f32, y: f32, 
     ui.drawCached(snapshot, &self.window.thumbs, self.keyFor(p), x, y, w, h, scale != 1.0);
 }
 
-/// Where the pages dragged or files dropped would go, and the dragged pages under the
-/// pointer
+/// Draw the drop marker, and the dragged pages under the pointer
 fn drawDrop(self: *PageGrid, snapshot: draw.Snapshot, accent: c.GdkRGBA) void {
     const scroll = Canvas.getScroll(self.canvas);
     const pt = self.contentPoint(self.drag_x, self.drag_y);
@@ -891,7 +882,7 @@ fn drawDrop(self: *PageGrid, snapshot: draw.Snapshot, accent: c.GdkRGBA) void {
     draw.roundedRect(snapshot, @floatCast(ins.x - 2.0 - scroll.x), @floatCast(ins.y - scroll.y), 4.0, @floatCast(ins.height), 2.0, draw.withAlpha(accent, 1.0));
     if (self.drag_mode != .pages) return;
 
-    // The page grabbed, half size, with how many are moving
+    // The grabbed page at half size, with a count badge
     const page = self.drag_page orelse self.focus;
     const r = self.layout.rects[page];
     const scale: f32 = 0.5;

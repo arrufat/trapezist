@@ -1,6 +1,5 @@
-//! What is read of a document: its pages' drawing and annotations, with the document
-//! locked by the caller. Each MuPDF call that may throw goes through the shim, under
-//! fz_try, failing with error.MuPdf.
+//! Reading pages, annotations and metadata; the caller holds the document lock.
+//! Throwing MuPDF calls go through the shim and fail with error.MuPdf.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -14,7 +13,6 @@ pub const Error = mupdf.Error || Allocator.Error;
 
 fz: *mc.fz_context,
 doc: *mc.fz_document,
-/// The document's PDF, if it is one
 pdf: ?*mc.pdf_document,
 
 fn call(self: Read, comptime f: @TypeOf(.enum_literal), args: anytype) mupdf.Error!mupdf.Result(f, @TypeOf(args)) {
@@ -27,7 +25,6 @@ fn needPdf(self: Read) mupdf.Error!*mc.pdf_document {
 
 // ---- Drawing ----
 
-/// What `drawPage` records a page's drawing into
 pub const Recording = enum { display_list, text };
 
 fn Recorded(comptime kind: Recording) type {
@@ -37,8 +34,7 @@ fn Recorded(comptime kind: Recording) type {
     };
 }
 
-/// What page `index` draws, recorded as `kind`: a PDF's annotations among its form fields
-/// as it lists them, and replies, shown with what they answer, left out
+/// Annotations drawn in widget list order; replies left out, as they show with their parent
 fn drawPage(self: Read, index: usize, comptime kind: Recording) mupdf.Error!Recorded(kind) {
     const fz = self.fz;
     const page = try self.call(.fz_load_page, .{ self.doc, @as(c_int, @intCast(index)) }) orelse return mupdf.fail(fz, "No such page");
@@ -75,18 +71,16 @@ fn drawPage(self: Read, index: usize, comptime kind: Recording) mupdf.Error!Reco
     return result;
 }
 
-/// What page `index` draws, as a display list
 pub fn displayList(self: Read, index: usize) mupdf.Error!*mc.fz_display_list {
     return self.drawPage(index, .display_list);
 }
 
-/// The text of page `index`, without its images, read straight from the page: for a
-/// search, which needs no display list
+/// Page text without images, read without a display list, for search
 pub fn pageText(self: Read, index: usize) mupdf.Error!*mc.fz_stext_page {
     return self.drawPage(index, .text);
 }
 
-/// The display list of annotation `obj_num` of page `index` alone, as the page draws it
+/// Display list of one annotation alone
 pub fn drawAnnot(self: Read, index: usize, obj_num: i32) mupdf.Error!*mc.fz_display_list {
     const page = try self.loadPage(index);
     defer mc.pdf_drop_page(self.fz, page);
@@ -100,18 +94,18 @@ pub fn loadPage(self: Read, index: usize) mupdf.Error!*mc.pdf_page {
 
 // ---- Annotations ----
 
-/// The object number of the annotation `annot` answers; 0 if none
+/// Object number of the annotation `annot` replies to; 0 if none
 fn replyParent(self: Read, annot: *mc.pdf_annot) mupdf.Error!i32 {
     return mc.pdf_to_num(self.fz, try mupdf.get(self.fz, mc.pdf_annot_obj(self.fz, annot), "IRT"));
 }
 
-/// A reply is a note shown with what it answers, as Acrobat shows it, not an icon of its own
+/// Replies show with their parent, as in Acrobat, not as icons of their own
 fn isReplyNote(self: Read, annot: *mc.pdf_annot) mupdf.Error!bool {
     return try self.call(.pdf_annot_type, .{annot}) == mc.PDF_ANNOT_TEXT and try self.replyParent(annot) > 0;
 }
 
-/// The annotations and form widgets of page `index`, as it lists them, links and popups
-/// left out; none if the document is no PDF. Free with `Document.freePageAnnots`.
+/// Annotations and widgets in page order, without links and popups; empty if not a
+/// PDF. Free with `Document.freePageAnnots`.
 pub fn pageAnnots(self: Read, allocator: Allocator, index: usize) Error![]Document.PageAnnot {
     if (self.pdf == null) return &.{};
     const page = try self.loadPage(index);
@@ -185,7 +179,7 @@ fn pageAnnot(self: Read, allocator: Allocator, a: *mc.pdf_annot, kind: mc.enum_p
         info.is_readonly = try self.call(.pdf_widget_is_readonly, .{a}) != 0;
     } else {
         info.in_reply_to = try self.replyParent(a);
-        // A date it can't read is no date
+        // Unreadable dates count as none
         info.modified = self.call(.pdf_annot_modification_date, .{a}) catch 0;
         if (info.modified <= 0) info.modified = self.call(.pdf_annot_creation_date, .{a}) catch 0;
         info.modified = @max(0, info.modified);
@@ -200,7 +194,7 @@ fn pageAnnot(self: Read, allocator: Allocator, a: *mc.pdf_annot, kind: mc.enum_p
     return info;
 }
 
-/// An annotation's color, of `n` components (none, gray, RGB or CMYK), as RGB
+/// `n` is 0 (none), 1 (gray), 3 (RGB) or 4 (CMYK)
 fn rgb(self: Read, n: c_int, color: [4]f32) mupdf.Error![3]f32 {
     var out: [3]f32 = @splat(0);
     switch (n) {
@@ -219,8 +213,8 @@ fn dupeNonEmpty(allocator: Allocator, s: [*c]const u8) Allocator.Error!?[:0]u8 {
     return try allocator.dupeSentinel(u8, std.mem.span(s), 0);
 }
 
-/// The page text each text markup of page `index` marks, its lines and any tabs run
-/// together; markups over no text left out. Free with `Document.freeMarkedTexts`.
+/// Text under each text markup, lines and tabs joined; markups over no text left out.
+/// Free with `Document.freeMarkedTexts`.
 pub fn markedTexts(self: Read, allocator: Allocator, index: usize) Error![]Document.MarkedText {
     const fz = self.fz;
     if (self.pdf == null) return &.{};
@@ -271,7 +265,6 @@ pub fn markedTexts(self: Read, allocator: Allocator, index: usize) Error![]Docum
     return list.toOwnedSlice(allocator);
 }
 
-/// Whether any page has an area marked for redaction
 pub fn hasRedactions(self: Read) mupdf.Error!bool {
     const fz = self.fz;
     const pdf = self.pdf orelse return false;
@@ -286,9 +279,9 @@ pub fn hasRedactions(self: Read) mupdf.Error!bool {
     return false;
 }
 
-// ---- What the document says of itself ----
+// ---- Metadata ----
 
-/// Metadata `key` ("format", "encryption", "info:Author"…) into `buf`; null if it has none
+/// `key` is "format", "encryption", "info:Author"…; null if absent
 pub fn metadata(self: Read, key: [*:0]const u8, buf: []u8) mupdf.Error!?[:0]const u8 {
     if (buf.len == 0) return null;
     buf[0] = 0;
@@ -297,12 +290,12 @@ pub fn metadata(self: Read, key: [*:0]const u8, buf: []u8) mupdf.Error!?[:0]cons
     return buf[0..len :0];
 }
 
-/// The size of each page, as MuPDF reads them, into `out`, for as many pages as it holds
+/// Fills at most as many entries of `out` as there are pages
 pub fn pageSizes(self: Read, out: []geometry.PageSizePt) mupdf.Error!void {
     const count: usize = @intCast(try self.call(.fz_count_pages, .{self.doc}));
     for (out[0..@min(out.len, count)], 0..) |*size, i| {
         const r = if (self.pdf) |pdf| r: {
-            // A PDF page's bounds from its object (as pdf_bound_page), without loading it
+            // As pdf_bound_page, without loading the page
             var box: mc.fz_rect = undefined;
             var ctm: mc.fz_matrix = undefined;
             const page = try self.call(.pdf_lookup_page_obj, .{ pdf, @as(c_int, @intCast(i)) });
@@ -317,11 +310,10 @@ pub fn pageSizes(self: Read, out: []geometry.PageSizePt) mupdf.Error!void {
     }
 }
 
-/// Each page's label (e.g. "iv"), null where it is just the page's number; null if the
-/// PDF has no page labels, or none other than numbers
+/// Labels such as "iv", null where plain numbers; null if the PDF has none but numbers
 pub fn pageLabels(self: Read, allocator: Allocator) Error!?[]?[:0]u8 {
     const pdf = self.pdf orelse return null;
-    // Without /PageLabels MuPDF would number pages itself
+    // Without /PageLabels MuPDF makes up numeric labels
     if (try mupdf.getPath(self.fz, try self.call(.pdf_trailer, .{pdf}), "Root/PageLabels") == null) return null;
     const count: usize = @intCast(try self.call(.pdf_count_pages, .{pdf}));
     const labels = try allocator.alloc(?[:0]u8, count);
@@ -341,8 +333,7 @@ pub fn pageLabels(self: Read, allocator: Allocator) Error!?[]?[:0]u8 {
     return if (any) labels else null;
 }
 
-/// The links of page `index`: to a URI, or within the document. Free with
-/// `Document.freeLinks`.
+/// Free with `Document.freeLinks`
 pub fn pageLinks(self: Read, allocator: Allocator, index: usize) Error![]Document.PageLink {
     const fz = self.fz;
     const page = try self.call(.fz_load_page, .{ self.doc, @as(c_int, @intCast(index)) }) orelse return &.{};
@@ -373,8 +364,7 @@ pub fn pageLinks(self: Read, allocator: Allocator, index: usize) Error![]Documen
     return list.toOwnedSlice(allocator);
 }
 
-/// The PDF's layer list, as its optional content configuration shows it; none for other
-/// documents. Free with `Document.freeLayers`.
+/// Optional content UI list; empty if not a PDF. Free with `Document.freeLayers`.
 pub fn layers(self: Read, allocator: Allocator) Error![]Document.Layer {
     const pdf = self.pdf orelse return &.{};
     const count: usize = @intCast(try self.call(.pdf_count_layer_config_ui, .{pdf}));
@@ -402,8 +392,7 @@ pub fn layers(self: Read, allocator: Allocator) Error![]Document.Layer {
     return list.toOwnedSlice(allocator);
 }
 
-/// Whether the PDF holds JavaScript: document scripts, an open action, or field and
-/// annotation actions
+/// Checks document scripts, the open action, and field and annotation actions
 pub fn hasJavaScript(self: Read) mupdf.Error!bool {
     const fz = self.fz;
     const pdf = self.pdf orelse return false;
@@ -430,7 +419,7 @@ fn actionIsJs(fz: *mc.fz_context, action: ?*mupdf.Obj) mupdf.Error!bool {
     return mupdf.isName(fz, try mupdf.get(fz, action, "S"), "JavaScript");
 }
 
-/// An action, or any of an additional-actions dictionary's, runs JavaScript
+/// Also checks additional-actions dictionaries
 fn actionsHaveJs(fz: *mc.fz_context, obj: ?*mupdf.Obj) mupdf.Error!bool {
     if (try actionIsJs(fz, try mupdf.get(fz, obj, "A"))) return true;
     const aa = try mupdf.get(fz, obj, "AA");
@@ -451,26 +440,25 @@ fn fieldHasJs(fz: *mc.fz_context, field: ?*mupdf.Obj, depth: usize) mupdf.Error!
     return false;
 }
 
-/// What a font object says of itself; its strings are the document's, while it is locked
+/// Strings borrow from the document; valid while it is locked
 pub const FontFacts = struct {
-    /// Its BaseFont, else its Name, with any subset prefix
+    /// BaseFont, else Name, subset prefix kept
     name: [:0]const u8 = "",
     /// "Type1", "TrueType", "Type0", "Type3"…
     subtype: []const u8 = "",
-    /// A Type0 font's descendant's: "CIDFontType0" or "CIDFontType2"
+    /// Of a Type0 font's descendant: "CIDFontType0" or "CIDFontType2"
     cid_subtype: []const u8 = "",
-    /// The FontFile its descriptor embeds: 1, 2 or 3; 0 for none
+    /// Embedded FontFile 1, 2 or 3; 0 for none
     font_file: u2 = 0,
-    /// Its FontFile3 is OpenType
+    /// FontFile3 is OpenType
     open_type: bool = false,
-    /// Its encoding's name, or its CMap's; "" if custom, null if built in
+    /// Encoding or CMap name; "" if custom, null if built in
     encoding: ?[]const u8 = null,
     /// `encoding` names an embedded CMap
     cmap: bool = false,
 };
 
-/// The fonts of every page, their form XObjects and annotation appearances, in the order
-/// first met, each font object once
+/// Fonts of all pages, form XObjects and appearances, deduplicated, in first-seen order
 pub fn fonts(self: Read, allocator: Allocator) Error![]Document.FontInfo {
     const pdf = self.pdf orelse return &.{};
     var scan: FontScan = .{
@@ -495,7 +483,7 @@ pub fn fonts(self: Read, allocator: Allocator) Error![]Document.FontInfo {
             if (try self.call(.pdf_is_stream, .{normal}) != 0) {
                 try scan.form(normal, 0);
             } else {
-                // One appearance per state, as a checkbox's on and off
+                // One appearance per state, e.g. checkbox on and off
                 const states: usize = @intCast(try self.call(.pdf_dict_len, .{normal}));
                 for (0..states) |s| try scan.form(try self.call(.pdf_dict_get_val, .{ normal, @as(c_int, @intCast(s)) }), 0);
             }
@@ -511,7 +499,7 @@ const FontScan = struct {
     forms: *mc.pdf_mark_bits,
     list: std.ArrayList(Document.FontInfo) = .empty,
 
-    /// Whether `obj` is met for the first time; direct objects always are
+    /// Direct objects always count as first visits
     fn firstVisit(scan: *FontScan, seen: *mc.pdf_mark_bits, obj: ?*mupdf.Obj) bool {
         return mc.pdf_is_indirect(scan.fz, obj) == 0 or mc.pdf_mark_bits_set(scan.fz, seen, obj) == 0;
     }

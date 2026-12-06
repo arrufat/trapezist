@@ -1,5 +1,5 @@
-//! The sidebar, as in GNOME Papers: a header bar of its own, page thumbnails, the outline
-//! and the annotations, switched between at the bottom.
+//! The sidebar: its own header bar, with page thumbnails, outline and annotations
+//! switched at the bottom
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -21,7 +21,7 @@ const cast = ui.cast;
 const connect = ui.connect;
 const Sidebar = @This();
 
-/// The search options menu: label and action name, in the "search" group
+/// Search options menu: label and action name in the "search" group
 const search_option_items = [_]struct { [*:0]const u8, [:0]const u8 }{
     .{ "_Case Sensitive", "case-sensitive" },
     .{ "_Whole Words Only", "whole-words" },
@@ -36,15 +36,14 @@ const THUMB_LABEL_GAP: f64 = 6.0;
 const THUMB_GAP: f64 = 42.0;
 /// How far the current page's highlight reaches around its thumbnail
 const THUMB_HIGHLIGHT_PAD: f32 = 8.0;
-/// After the thumbnails are scrolled by hand, how long they are left where they are
-/// rather than following the page read
+/// How long hand-scrolled thumbnails stop following the current page
 const THUMB_FOLLOW_PAUSE_US: i64 = 3 * std.time.us_per_s;
 
-/// A key asked to change the bookmark selected
+/// Key request for the selected bookmark
 pub const OutlineKey = enum { rename, delete };
 
-/// What a click or key in the sidebar asks of the window. A menu goes on the sidebar's
-/// root, at (x, y) in `widget`.
+/// A sidebar click or key request for the window; menus go on the sidebar's root at
+/// (x, y) in `widget`
 pub const Event = union(enum) {
     /// Show `page` from `y_pt` down
     jump: struct { page: usize, y_pt: f32 },
@@ -57,7 +56,7 @@ pub const Event = union(enum) {
     bookmark_key: struct { index: usize, key: OutlineKey },
     /// Search result `index` was chosen
     search_result: usize,
-    /// A search option changed: search again
+    /// A search option changed; search again
     search_options,
 };
 
@@ -66,8 +65,7 @@ root: *c.GtkWidget,
 /// The window adds its main menu button here
 header: *c.AdwHeaderBar,
 toolbar_view: *c.AdwToolbarView,
-/// Search, as in Papers: the toggle and entry, with results listed in place of the views.
-/// The window drives the search itself and connects to these.
+/// Search toggle and entry; results replace the views. The window drives the search
 search_toggle: *c.GtkToggleButton,
 search_entry: *c.GtkSearchEntry,
 search_bar: *c.GtkWidget,
@@ -76,47 +74,47 @@ search_count: *c.GtkLabel,
 search_options: *c.GActionMap,
 /// The views (pages, outline, annotations) or the search results
 content: *c.GtkStack,
-/// One item per match in `search.matches`, in step with it; the rows read the matches
+/// One item per match in `search.matches`, kept in step; rows read the matches
 results_model: *c.GtkStringList,
 results_selection: *c.GtkSingleSelection,
 results_view: *c.GtkListView,
 search: ?*const Search = null,
-/// Set while the selection is changed from here, so it isn't taken for a click
+/// Set while selecting programmatically, so it isn't taken for a click
 selecting_result: bool = false,
 stack: *c.GtkStack,
 outline_stack: *c.GtkStack,
 outline_list: *c.GtkListBox,
 annot_stack: *c.GtkStack,
 annot_list: *c.GtkListBox,
-/// A PDF's layers, in a tab of their own
+/// A PDF's layers, in their own tab
 layers: Layers,
 thumb_canvas: *c.GtkWidget,
 thumb_labels: PageLabels,
 
 on_event: *const fn (userdata: ?*anyopaque, event: Event) void,
 userdata: ?*anyopaque,
-/// Offered with no outline, for a PDF
+/// Offered for a PDF without an outline
 add_bookmark: *c.GtkWidget,
 
 outline_targets: std.ArrayList(OutlineTarget) = .empty,
 annot_targets: std.ArrayList(AnnotTarget) = .empty,
 thumb_layout: Layout,
-/// The window's, shared with Organize Pages
+/// Owned by the window, shared with Organize Pages
 thumbs: *ui.TextureCache,
 renderer: ?*Renderer = null,
 doc: ?*Document = null,
 annots_stale: bool = false,
-/// The outline list is out of date, and is listed again when its tab is next shown
+/// Outline is out of date; relisted when its tab is next shown
 outline_stale: bool = false,
-/// The bookmark of the chapter being read, which the outline shows
+/// Bookmark of the chapter being read
 outline_current: ?usize = null,
 /// The outline shows another chapter than `outline_current`
 outline_behind: bool = false,
-/// A scroll to the selected bookmark waits on the list's new layout
+/// A scroll to the selected bookmark is waiting for the list's relayout
 outline_scroll: c.guint = 0,
 surface_scale: f64 = 1.0,
 active_page: usize = 0,
-/// The thumbnails are being scrolled to follow the page read, not by hand
+/// Thumbnails are scrolling to follow the current page, not by hand
 thumb_following: bool = false,
 /// When the thumbnails were last scrolled by hand
 thumb_scrolled_at: i64 = 0,
@@ -125,15 +123,14 @@ visible: bool = false,
 const OutlineTarget = struct {
     page: ?usize,
     y_pt: f32,
-    /// A PDF's item, by its object, to keep it folded or not as the outline is listed
-    /// again; 0 for none
+    /// The PDF item's object number, to keep its fold state across relisting; 0 for none
     obj: i32,
     parent: ?usize,
-    /// Its children shown, when it has any
+    /// Children shown, if any
     expanded: bool,
-    /// Unfolded to show the chapter being read, to fold again once it is left
+    /// Unfolded to show the current chapter; folded again once it is left
     auto: bool = false,
-    /// Folds and unfolds its children, when it has any
+    /// Fold toggle, if it has children
     arrow: ?*c.GtkWidget,
 };
 
@@ -179,8 +176,7 @@ pub fn create(
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_count), "dim-label");
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_count), "numeric");
     c.gtk_box_append(search_bar, cast(*c.GtkWidget, search_count));
-    // The search options, in an overflow menu as in Papers. Check buttons rather than
-    // a menu model, so the popover stays open while options are toggled.
+    // Check buttons rather than a menu model keep the popover open while toggling
     const options_group = c.g_simple_action_group_new().?;
     const options_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0));
     for (search_option_items) |item| {
@@ -210,7 +206,7 @@ pub fn create(
     const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
     c.gtk_widget_set_vexpand(cast(*c.GtkWidget, stack), 1);
 
-    // View switcher along the bottom, its buttons sharing the width
+    // View switcher along the bottom, buttons sharing the width
     const switcher: *c.GtkStackSwitcher = cast(*c.GtkStackSwitcher, c.gtk_stack_switcher_new());
     c.gtk_stack_switcher_set_stack(switcher, stack);
     const switcher_w = cast(*c.GtkWidget, switcher);
@@ -336,7 +332,7 @@ pub fn create(
 
     _ = ui.onClick(thumb_canvas, 1, &onThumbClick, self);
 
-    // Right-click on a thumbnail offers what concerns that page
+    // Right-click on a thumbnail opens its page menu
     _ = ui.onClick(thumb_canvas, 3, &onThumbRightClick, self);
 
     return self;
@@ -389,7 +385,7 @@ pub fn loadDocument(self: *Sidebar, doc: *Document, renderer: *Renderer, surface
     self.layers.load(doc);
     c.gtk_stack_set_visible_child_name(self.stack, if (self.showOutline(doc)) "outline" else "pages");
 
-    // Annotations list is built lazily, when its tab is first shown
+    // Built lazily, when its tab is first shown
     self.refreshAnnotations();
 
     if (self.visible) {
@@ -398,9 +394,8 @@ pub fn loadDocument(self: *Sidebar, doc: *Document, renderer: *Renderer, surface
     Canvas.queueDraw(self.thumb_canvas);
 }
 
-/// After the document's pages changed (their number, order, sizes or rotation): lay the
-/// thumbnails out again, and list the outline and annotations again, keeping the tab
-/// shown. Their renders are left to the caller.
+/// Relayout thumbnails and relist the outline and annotations after the pages changed,
+/// keeping the tab shown; the caller requests renders
 pub fn pagesChanged(self: *Sidebar) void {
     const doc = self.doc orelse return;
     self.thumb_layout.setPages(doc.page_sizes) catch {};
@@ -412,7 +407,7 @@ pub fn pagesChanged(self: *Sidebar) void {
     if (self.visible) Canvas.queueDraw(self.thumb_canvas);
 }
 
-/// After the bookmarks changed: list them again
+/// Relist the bookmarks after they changed
 pub fn outlineChanged(self: *Sidebar) void {
     self.outline_stale = true;
     self.outline_behind = true;
@@ -436,9 +431,8 @@ pub fn followChapter(self: *Sidebar, index: ?usize) void {
     if (self.tabShown("outline") and !self.outline_stale) self.showChapter();
 }
 
-/// Show the chapter's bookmark: the items it is in unfolded, and those unfolded for the
-/// chapter before folded again, unless they hold this one too; it is selected, without
-/// taking the focus from the page
+/// Unfold the items holding the chapter's bookmark, refold those auto-unfolded for the
+/// previous one, and select it without taking focus from the page
 fn showChapter(self: *Sidebar) void {
     self.outline_behind = false;
     const targets = self.outline_targets.items;
@@ -459,7 +453,7 @@ fn showChapter(self: *Sidebar) void {
     const i = current orelse return c.gtk_list_box_unselect_all(self.outline_list);
     const row = c.gtk_list_box_get_row_at_index(self.outline_list, @intCast(i)) orelse return;
     c.gtk_list_box_select_row(self.outline_list, row);
-    // Once the rows unfolded are laid out
+    // Once the unfolded rows are laid out
     if (self.outline_scroll == 0) self.outline_scroll = c.g_idle_add(&scrollToSelected, self);
 }
 
@@ -486,7 +480,7 @@ fn scrollToSelected(data: ?*anyopaque) callconv(.c) c.gboolean {
     const bottom = top + bounds.size.height;
     const value = c.gtk_adjustment_get_value(adj);
     const page = c.gtk_adjustment_get_page_size(adj);
-    // Kept clear of the edges, as the page scrolls on
+    // Keep a margin from the edges, as the page scrolls on
     if (top < value) {
         c.gtk_adjustment_set_value(adj, top - bounds.size.height);
     } else if (bottom > value + page) {
@@ -504,8 +498,7 @@ fn showOutline(self: *Sidebar, doc: *Document) bool {
     return outline.len > 0;
 }
 
-/// Select bookmark `index` and show its row, as after it was changed; with the outline
-/// tab not shown, there is nothing to select
+/// Select bookmark `index` and show its row; no-op unless the outline tab is shown
 pub fn selectOutline(self: *Sidebar, index: usize) void {
     if (!self.tabShown("outline") or index >= self.outline_targets.items.len) return;
     var at = index;
@@ -529,8 +522,7 @@ fn refreshThumbsIfVisible(self: *Sidebar) void {
     Canvas.queueDraw(self.thumb_canvas);
 }
 
-/// Lay the thumbnails out as the pages are: side by side in dual mode, with or without
-/// a cover, and from the right
+/// Lay the thumbnails out like the pages: dual, cover and right to left
 pub fn setPageLayout(self: *Sidebar, dual: bool, odd_left: bool, rtl: bool) void {
     self.thumb_layout.dual = dual;
     self.thumb_layout.odd_left = odd_left;
@@ -558,8 +550,7 @@ pub fn setActivePage(self: *Sidebar, page_index: usize) void {
     }
 }
 
-/// Scroll the thumbnails to keep the page read in view, unless they were just scrolled
-/// by hand
+/// Keep the current page's thumbnail in view, unless just scrolled by hand
 fn followPage(self: *Sidebar) void {
     if (!self.tabShown("pages")) return;
     if (c.g_get_monotonic_time() - self.thumb_scrolled_at < THUMB_FOLLOW_PAUSE_US) return;
@@ -567,7 +558,7 @@ fn followPage(self: *Sidebar) void {
     if (self.active_page >= rects.len) return;
     const r = rects[self.active_page];
     const pad: f64 = THUMB_HIGHLIGHT_PAD;
-    // The highlight around it, and its label under it
+    // Include the highlight and the label
     const top = r.y - pad;
     const bottom = r.y + r.height + THUMB_GAP - pad;
     const pos = Canvas.getScroll(self.thumb_canvas);
@@ -684,7 +675,7 @@ fn insertPageRows(self: *Sidebar, doc: *Document, page_idx: usize, pos: usize) v
     }
 }
 
-/// What annotations of type `t` are called, and their icon
+/// Name and icon for annotations of type `t`
 fn annotKind(t: Document.AnnotType) struct { [*:0]const u8, [*:0]const u8 } {
     return switch (t) {
         .highlight => .{ "Highlight", "marker-symbolic" },
@@ -707,8 +698,8 @@ fn annotKind(t: Document.AnnotType) struct { [*:0]const u8, [*:0]const u8 } {
     };
 }
 
-/// A row for annotation `a` of page `page_idx`, as Papers lists them: the page and who
-/// wrote it, then `text` (what it says, or marks) beside a bar of its colour
+/// A row for annotation `a`: page and author, then `text` (its content or marked text)
+/// beside a bar of its colour
 fn annotRow(doc: *Document, page_idx: usize, a: PageAnnot, text: ?[:0]const u8, replies: usize) *c.GtkWidget {
     const row = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 4);
     c.gtk_widget_set_margin_start(row, 8);
@@ -747,7 +738,7 @@ fn annotRow(doc: *Document, page_idx: usize, a: PageAnnot, text: ?[:0]const u8, 
         c.gtk_drawing_area_set_draw_func(cast(*c.GtkDrawingArea, bar), &drawColorBar, @ptrFromInt(packColor(a.color)), null);
         c.gtk_box_append(body, bar);
     }
-    // A picture shows itself, named in its tooltip
+    // Pictures show a preview, named in the tooltip
     if (a.annot_type == .stamp) if (stampPreview(doc, page_idx, a)) |picture| {
         if (a.contents) |file| c.gtk_widget_set_tooltip_text(picture, file.ptr);
         c.gtk_box_append(body, picture);
@@ -784,7 +775,7 @@ fn appendReplyCount(row: *c.GtkBox, replies: usize) void {
     c.gtk_box_append(row, lbl);
 }
 
-/// How many replies answer annotation `obj_num`, or its replies, among `annots`
+/// Replies to annotation `obj_num` in `annots`, nested ones included
 fn replyCount(annots: []const PageAnnot, obj_num: i32) usize {
     var ids: [64]i32 = undefined;
     ids[0] = obj_num;
@@ -798,26 +789,25 @@ fn replyCount(annots: []const PageAnnot, obj_num: i32) usize {
     return n - 1;
 }
 
-/// How big a picture's preview in its row is at most, in pixels
+/// Max size of a picture's preview, in pixels
 const PREVIEW_MAX = .{ .w = 72.0, .h = 72.0 };
 
-/// Picture annotation `a` of page `page_idx`, drawn small: at most `PREVIEW_MAX`, and
-/// never larger than on the page at 100%
+/// Picture annotation `a` drawn at most `PREVIEW_MAX`, never larger than at 100%
 fn stampPreview(doc: *Document, page_idx: usize, a: PageAnnot) ?*c.GtkWidget {
     const w_pt = a.rect.x1 - a.rect.x0;
     const h_pt = a.rect.y1 - a.rect.y0;
     if (w_pt <= 0 or h_pt <= 0) return null;
     const fit = @min(1.0, @min(PREVIEW_MAX.w / w_pt, PREVIEW_MAX.h / h_pt));
-    // Twice the pixels, sharp on a HiDPI screen
+    // Twice the pixels, for HiDPI
     const pix = doc.renderAnnot(page_idx, a.obj_num, fit * 2.0, 0, false) orelse return null;
-    // The texture owns the pixels, even when it can't be made
+    // The texture owns the pixels, even on failure
     const texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples) orelse return null;
     defer draw.unref(texture);
     const picture = c.gtk_picture_new_for_paintable(@ptrCast(texture));
     c.gtk_picture_set_content_fit(cast(*c.GtkPicture, picture), c.GTK_CONTENT_FIT_CONTAIN);
     c.gtk_picture_set_can_shrink(cast(*c.GtkPicture, picture), 1);
-    // A picture asks for as many pixels as its texture has, twice too many here: the
-    // clamp holds it to its width, and it keeps its proportions in height
+    // A picture requests its texture's size, twice too big here; the clamp limits the
+    // width and the height keeps the aspect ratio
     const width: c_int = @intFromFloat(@round(w_pt * fit));
     const clamp = c.adw_clamp_new();
     c.adw_clamp_set_maximum_size(cast(*c.AdwClamp, clamp), width);
@@ -839,7 +829,7 @@ fn oneLine(buf: []u8, text: []const u8) [:0]const u8 {
     return buf[0..len :0];
 }
 
-/// An RGB colour in a pointer's worth of bits, for a draw function's user data
+/// An RGB colour packed into a usize, for draw-function user data
 fn packColor(rgb: [3]f32) usize {
     var v: usize = 0;
     for (rgb) |ch| v = (v << 8) | @as(usize, @intFromFloat(@round(std.math.clamp(ch, 0.0, 1.0) * 255.0)));
@@ -908,7 +898,7 @@ fn rowIndex(row: *c.GtkListBoxRow, len: usize) ?usize {
     return if (idx < len) idx else null;
 }
 
-/// List `items`, each folded as the document says, or as it was if it was listed before
+/// List `items`, folded as before if listed before, else as the document says
 fn populateOutline(self: *Sidebar, items: []const OutlineItem) void {
     const Fold = struct { expanded: bool, auto: bool };
     var was = std.AutoHashMap(i32, Fold).init(self.allocator);
@@ -920,7 +910,7 @@ fn populateOutline(self: *Sidebar, items: []const OutlineItem) void {
     self.outline_targets.clearRetainingCapacity();
     self.outline_targets.ensureTotalCapacity(self.allocator, items.len) catch return;
 
-    // The items each depth is in, to find each one's parent
+    // Ancestor at each depth, to find each item's parent
     var path: [64]usize = undefined;
     var path_len: usize = 0;
     for (items, 0..) |it, i| {
@@ -939,8 +929,7 @@ fn populateOutline(self: *Sidebar, items: []const OutlineItem) void {
         c.gtk_widget_set_margin_top(cast(*c.GtkWidget, row_box), 4);
         c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, row_box), 4);
 
-        // An arrow for the items with children, room for one for the rest, so titles
-        // line up by depth
+        // An arrow for items with children, room for one otherwise, so titles line up
         const fold: Fold = if (it.obj != 0) was.get(it.obj) orelse .{ .expanded = it.open, .auto = false } else .{ .expanded = it.open, .auto = false };
         const expanded = fold.expanded;
         var arrow: ?*c.GtkWidget = null;
@@ -1000,8 +989,7 @@ fn setOutlineExpanded(self: *Sidebar, index: usize, expanded: bool) void {
     if (self.markOutlineExpanded(index, expanded)) c.gtk_list_box_invalidate_filter(self.outline_list);
 }
 
-/// Fold or unfold item `index`, leaving the rows shown to the caller to filter again;
-/// whether it changed
+/// Fold or unfold item `index` without refiltering rows; whether it changed
 fn markOutlineExpanded(self: *Sidebar, index: usize, expanded: bool) bool {
     if (index >= self.outline_targets.items.len) return false;
     const t = &self.outline_targets.items[index];
@@ -1128,7 +1116,6 @@ fn onResultBind(_: *c.GtkSignalListItemFactory, object: *c.GObject, userdata: ?*
     c.gtk_label_set_text(page, ui.pageLabel(self.doc, m.page_index, &num_buf).ptr);
 }
 
-/// The match in bold within its line, from a few words before it, as Pango markup
 /// Show `line` from shortly before its match, the match in bold
 fn setResultText(label: *c.GtkLabel, line: [:0]const u8, match_start: usize, match_len: usize) void {
     if (match_start + match_len > line.len) return c.gtk_label_set_text(label, "");
@@ -1179,7 +1166,7 @@ fn onOutlineRightClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata
 fn onOutlineKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Sidebar = cast(*Sidebar, userdata orelse return 0);
     if (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK) != 0) return 0;
-    // Left folds, or goes to the item it is in; Right unfolds
+    // Left folds or goes to the parent; Right unfolds
     if (keyval == c.GDK_KEY_Left or keyval == c.GDK_KEY_Right) {
         const idx = self.selectedOutline() orelse return 0;
         const t = self.outline_targets.items[idx];
@@ -1240,7 +1227,7 @@ fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, hei
     const sy = scroll.y;
 
     const s_key = self.thumb_layout.scaleKey(self.surface_scale);
-    // From one row above, so a label or highlight reaching into view is drawn
+    // From one row above, so labels and highlights reaching into view are drawn
     const vis = self.thumb_layout.visibleRange(@max(0.0, sy - THUMB_GAP), @as(f64, @floatFromInt(height)) + THUMB_GAP, 0);
     var fg: c.GdkRGBA = undefined;
     c.gtk_widget_get_color(self.thumb_canvas, &fg);
@@ -1256,7 +1243,7 @@ fn onThumbSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, hei
         const label = self.thumb_labels.get(self.doc, p);
         const label_y = ry + rh + @as(f32, @floatCast(THUMB_LABEL_GAP));
         if (p == self.active_page) {
-            // A rounded card behind the current page and its label, as in Papers
+            // A rounded card behind the current page and its label
             const pad = THUMB_HIGHLIGHT_PAD;
             const label_h = if (label) |l| l.h else 0.0;
             const card_h = label_y + label_h + pad * 0.5 - (ry - pad);

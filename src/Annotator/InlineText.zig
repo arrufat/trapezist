@@ -1,5 +1,5 @@
-//! Text typed directly on the page: a transparent GtkTextView laid over the canvas, styled
-//! and positioned so it matches the FreeText annotation MuPDF draws once it is committed.
+//! On-page text editor: a transparent GtkTextView over the canvas, laid out to match the
+//! FreeText annotation MuPDF will draw
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = @import("c");
@@ -11,12 +11,10 @@ const geometry = @import("../geometry.zig");
 const RectPt = geometry.RectPt;
 const InlineText = @This();
 
-/// MuPDF draws FreeText with the first baseline 0.8 em below the top of the annotation
-/// rectangle and 1.2 em between baselines, starting at its left edge.
+/// MuPDF puts FreeText's first baseline 0.8 em below the rectangle top, lines 1.2 em apart
 pub const BASELINE_EM = 0.8;
 const LINE_HEIGHT_EM = 1.2;
 
-/// Where and how the text goes on the page.
 pub const Target = struct {
     page_index: usize,
     x_pt: f32,
@@ -25,23 +23,19 @@ pub const Target = struct {
     font_name: [16]u8,
     font_size: f32,
     color: [3]f32,
-    /// The FreeText annotation being edited, or 0 for a new one
+    /// FreeText annotation being edited, or 0 for a new one
     obj_num: i32 = 0,
-    /// The line of page text being retyped, if any: it is covered while the editor is
-    /// open, and the text overlapping `band` is removed once the edit is committed
+    /// Page line being retyped: covered while editing; text overlapping `band` is removed on commit
     replaces: ?struct { bbox: RectPt, band: RectPt } = null,
 
-    /// `font_name` up to its NUL
     pub fn fontName(t: *const Target) [:0]const u8 {
         const len = std.mem.findScalar(u8, &t.font_name, 0) orelse 0;
         return t.font_name[0..len :0];
     }
 };
 
-/// Annotation rectangle holding text of `width_pt` x `height_pt` at (x_pt, y_pt). It is as
-/// big as the text even past the page's edge, with a little slack, because MuPDF wraps
-/// lines that do not fit their rectangle and the editor never does: line breaks are the
-/// writer's.
+/// Rectangle for text of `width_pt` x `height_pt` at (x_pt, y_pt), with slack and even past
+/// the page edge: MuPDF wraps lines that don't fit, and the editor never wraps
 fn textRect(x_pt: f32, y_pt: f32, width_pt: f32, height_pt: f32, font_size: f32) RectPt {
     const h = @max(height_pt, font_size * LINE_HEIGHT_EM);
     return .{
@@ -52,9 +46,8 @@ fn textRect(x_pt: f32, y_pt: f32, width_pt: f32, height_pt: f32, font_size: f32)
     };
 }
 
-/// The rectangle for FreeText `text` with its top-left corner at (x_pt, y_pt), drawn in
-/// standard font `font_name` at `font_size`: what committing it from the editor would give.
-/// Measured by MuPDF in the font it draws the text in, so the two agree.
+/// Rectangle committing `text` from the editor would give; measured by MuPDF in the font
+/// it draws with, so the two agree
 pub fn fitTextRect(
     doc: *Document,
     text: []const u8,
@@ -72,9 +65,9 @@ pub const Committed = struct {
     target: Target,
     /// Allocated with the allocator given to `finish`
     text: [:0]u8,
-    /// Whether the text differs from what the editor started with
+    /// Text or style changed since the editor opened
     modified: bool,
-    /// Size of the typed text, in page points
+    /// Typed text size, page points
     width_pt: f32,
     height_pt: f32,
 
@@ -88,9 +81,8 @@ pub const Committed = struct {
     }
 };
 
-/// An installed family metric-compatible with the standard font MuPDF draws an annotation
-/// named `name` in its default appearance with. MuPDF knows only Helv, TiRo and Cour, and
-/// draws any other name (bold and italic variants included) in Helvetica.
+/// Installed families metric-compatible with the font MuPDF draws `name` in. MuPDF knows
+/// only Helv, TiRo and Cour; any other name (bold and italic included) draws as Helvetica.
 fn familyForBase14(name: []const u8) [:0]const u8 {
     return switch (Document.FreeTextFont.of(name)) {
         .sans => "Liberation Sans, Arimo, Nimbus Sans, Helvetica, Arial, sans-serif",
@@ -100,14 +92,13 @@ fn familyForBase14(name: []const u8) [:0]const u8 {
 }
 
 canvas: ?*c.GtkWidget = null,
-/// The GtkTextView while editing; we hold a reference to it
+/// GtkTextView while editing; owned reference
 view: ?*c.GtkWidget = null,
 css: ?*c.GtkCssProvider = null,
 target: Target = undefined,
 family: [:0]const u8 = undefined,
 rgb: [3]u8 = .{ 0, 0, 0 },
-/// Font size the CSS was built for, that font's ascent, and the distance between
-/// lines (CSS px)
+/// Font size the CSS was built for, its ascent, and line spacing (CSS px)
 font_px: f64 = 0.0,
 ascent_px: f64 = 0.0,
 line_px: f64 = 0.0,
@@ -122,8 +113,7 @@ pub fn grabFocus(self: *InlineText) void {
     if (self.view) |view| _ = c.gtk_widget_grab_focus(view);
 }
 
-/// Switch the text being edited to another font, size or colour (shown in
-/// `display_rgb`). The change counts as an edit when it is committed.
+/// Restyle the text, shown in `display_rgb`; counts as a modification
 pub fn setStyle(self: *InlineText, font_name: [16]u8, font_size: f32, color: [3]f32, display_rgb: [3]f32) void {
     const view = self.view orelse return;
     self.target.font_name = font_name;
@@ -132,15 +122,14 @@ pub fn setStyle(self: *InlineText, font_name: [16]u8, font_size: f32, color: [3]
     const name_len = std.mem.findScalar(u8, &font_name, 0) orelse font_name.len;
     self.family = familyForBase14(font_name[0..name_len]);
     self.rgb = .{ toByte(display_rgb[0]), toByte(display_rgb[1]), toByte(display_rgb[2]) };
-    // Rebuild the style at the next placement, which the redraw below triggers
+    // Rebuild the style at the next placement, triggered by the redraw below
     self.font_px = 0.0;
     c.gtk_text_buffer_set_modified(c.gtk_text_view_get_buffer(ui.cast(*c.GtkTextView, view)), 1);
     if (self.canvas) |canvas| Canvas.queueDraw(canvas);
 }
 
-/// Show an editor holding `initial_text` for `target`, drawn in `display_rgb`. The
-/// canvas calls `place` on every allocation, scroll and redraw, which must answer with
-/// `allocate` or `hide`. Esc and Ctrl+Enter call `on_finish(owner)`.
+/// Show an editor for `target`. The canvas calls `place` on every allocation, scroll and
+/// redraw, which must answer with `allocate` or `hide`. Esc and Ctrl+Enter call `on_finish`.
 pub fn begin(
     self: *InlineText,
     canvas: *c.GtkWidget,
@@ -171,7 +160,7 @@ pub fn begin(
     c.gtk_text_buffer_place_cursor(buffer, &end);
 
     ui.onKey(view, true, &onKeyPressed, self);
-    // The view does not ask for more room as it fills up: re-place it on every edit
+    // The view doesn't request more room as it fills, so re-place it on every edit
     ui.connect(buffer, "changed", &onBufferChanged, self);
 
     const css = c.gtk_css_provider_new().?;
@@ -197,8 +186,7 @@ pub fn begin(
     _ = c.gtk_widget_grab_focus(view);
 }
 
-/// Put the text's top-left corner at widget position (x, y), with the font at `font_px`
-/// and the text turned clockwise by `rotation_deg` along with the page.
+/// Place the text's top-left at widget (x, y), rotated clockwise by `rotation_deg` with the page
 pub fn allocate(self: *InlineText, x: f64, y: f64, font_px: f64, rotation_deg: i32) void {
     const view = self.view orelse return;
     if (font_px <= 0.0) return self.hide();
@@ -209,8 +197,7 @@ pub fn allocate(self: *InlineText, x: f64, y: f64, font_px: f64, rotation_deg: i
     // Room for the caret, and a visible box while empty
     const width: c_int = @intFromFloat(@ceil(@max(size.w + 2.0, font_px * 0.5)));
     const height: c_int = @intFromFloat(@ceil(size.h));
-    // Lines are drawn from the top of the view, so shift it up or down to put the first
-    // baseline where MuPDF will
+    // Shift the view so its first baseline lands where MuPDF's will
     const baseline_shift: f32 = @floatCast(font_px * BASELINE_EM - self.ascent_px);
     var t = c.gsk_transform_translate(null, &c.graphene_point_t{ .x = @floatCast(x), .y = @floatCast(y) });
     t = c.gsk_transform_rotate(t, @floatFromInt(rotation_deg));
@@ -222,7 +209,7 @@ pub fn hide(self: *InlineText) void {
     if (self.view) |view| c.gtk_widget_set_child_visible(view, 0);
 }
 
-/// Whether widget point (x, y) is on the editor, with a small margin.
+/// Whether widget point (x, y) is on the editor, with a small margin
 pub fn contains(self: *const InlineText, x: f64, y: f64) bool {
     const view = self.view orelse return false;
     const canvas = self.canvas orelse return false;
@@ -234,7 +221,7 @@ pub fn contains(self: *const InlineText, x: f64, y: f64) bool {
         y >= b.origin.y - m and y <= b.origin.y + b.size.height + m;
 }
 
-/// Close the editor and return its text (null if it was not open, or out of memory).
+/// Close the editor and return its text; null if not open or out of memory
 pub fn finish(self: *InlineText, allocator: Allocator) ?Committed {
     const view = self.view orelse return null;
     const buf = c.gtk_text_view_get_buffer(ui.cast(*c.GtkTextView, view));
@@ -262,7 +249,7 @@ pub fn finish(self: *InlineText, allocator: Allocator) ?Committed {
     };
 }
 
-/// Drop the editor and its text. Pass `detach` false when the canvas is being destroyed.
+/// Pass `detach` false when the canvas is being destroyed
 pub fn cancel(self: *InlineText, detach: bool) void {
     const view = self.view orelse return;
     if (self.css) |css| {
@@ -273,7 +260,7 @@ pub fn cancel(self: *InlineText, detach: bool) void {
         if (c.gtk_widget_has_focus(view) != 0) _ = c.gtk_widget_grab_focus(canvas);
         Canvas.setOverlay(canvas, null, null, null);
     };
-    // This can run inside the view's own key handler: release it once that returns
+    // May run inside the view's own key handler, so release it later
     ui.unrefLater(view);
     self.* = .{ .canvas = self.canvas };
 }
@@ -299,7 +286,7 @@ fn applyStyle(self: *InlineText, font_px: f64) void {
     }, 0) catch return;
     c.gtk_css_provider_load_from_string(css, rule.ptr);
 
-    // Pad each line out to MuPDF's line height, and note where the first baseline falls
+    // Pad lines to MuPDF's line height, and note the first baseline
     const desc = self.fontDescription();
     defer c.pango_font_description_free(desc);
     const metrics = c.pango_context_get_metrics(c.gtk_widget_get_pango_context(view), desc, null);
@@ -312,7 +299,6 @@ fn applyStyle(self: *InlineText, font_px: f64) void {
     self.line_px = ascent + descent + @as(f64, @floatFromInt(gap));
 }
 
-/// The editor's font at the current size
 fn fontDescription(self: *const InlineText) ?*c.PangoFontDescription {
     const desc = c.pango_font_description_new();
     c.pango_font_description_set_family(desc, self.family.ptr);
@@ -320,7 +306,7 @@ fn fontDescription(self: *const InlineText) ?*c.PangoFontDescription {
     return desc;
 }
 
-/// Size of the typed text in CSS px: its widest line, and its lines at MuPDF's spacing.
+/// Typed text size in CSS px: widest line, and line count at MuPDF's spacing
 fn textSize(self: *const InlineText) struct { w: f64, h: f64 } {
     const view = self.view orelse return .{ .w = 0.0, .h = 0.0 };
     if (self.font_px <= 0.0) return .{ .w = 0.0, .h = 0.0 };

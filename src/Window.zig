@@ -49,8 +49,7 @@ const ZOOM_STEP_FACTOR: f64 = 1.15;
 
 const Window = @This();
 
-/// What the pointer is over: something a click acts on (a link or annotation with the Select
-/// tool, text to edit with the Text tool), or an annotation that drags to move
+/// clickable: a link or annotation (Select tool), or text (Text tool)
 const Hover = enum { none, clickable, movable, text, image };
 
 const FlipDir = enum { next, prev };
@@ -73,15 +72,14 @@ page_total_label: *c.GtkLabel,
 /// In the sidebar's header
 main_menu_btn: *c.GtkMenuButton,
 zoom_button: *c.GtkButton,
-/// Zoom buttons and annotation toolbar over the page, hidden with the header. They fade
-/// in when the pointer comes near and out once it leaves
+/// Zoom buttons and annotation toolbar over the page; fade in when the pointer nears
 floating: *c.GtkWidget,
 floating_shown: bool = true,
 floating_hide_timer: c.guint = 0,
 annot_bar: *Annotator.Bar,
-/// The document menu, which has the text size and typeface for books
+/// Has the text size and typeface for books
 doc_menu_btn: *c.GtkWidget,
-/// Shown while organizing pages, to leave
+/// Leaves Organize Pages
 organize_done: *c.GtkWidget,
 sidebar: *Sidebar,
 /// Organize Pages, shown in place of the page view
@@ -99,8 +97,8 @@ cropping: Cropping = .{},
 bookmarks: Bookmarks = .{},
 layout: Layout,
 cache: ui.TextureCache,
-/// Thumbnails, for the sidebar and Organize Pages alike, at the sizes each shows them:
-/// rendered again once after an edit, and either's stands in until the other's renders
+/// Thumbnails at both the sidebar's and Organize Pages' sizes; either stands in until
+/// the other renders
 thumbs: ui.TextureCache,
 history: JumpHistory,
 find: Find,
@@ -113,33 +111,33 @@ press_x: f64 = 0.0,
 press_y: f64 = 0.0,
 context_link_uri: ?[:0]u8 = null,
 context_annot: ?Document.AnnotRef = null,
-/// Where on a page the context menu was opened, for a note put there
+/// Page point the context menu opened at, for a new note
 context_point: ?struct { page: usize, at: PointPt } = null,
-/// Where the page's menu was opened, on a PDF, for a bookmark
+/// Where the page menu opened on a PDF, for a new bookmark
 bookmark_point: ?struct { page: usize, y_pt: f32 } = null,
 /// The page whose thumbnail the sidebar's menu was opened on
 context_page: usize = 0,
 /// The page Crop Margins was asked about
 crop_page: usize = 0,
-/// The open Properties dialog, closed with the document it shows (a weak pointer)
+/// Open Properties dialog (weak), closed with its document
 properties_dialog: ?*c.GtkWindow = null,
 completed_scratch: std.ArrayList(CompletedRender) = .empty,
 
 surface_scale: f64 = 1.0,
 chrome_visible: bool = true,
 dark_mode: bool = false,
-/// Every link is outlined, to see where a click goes somewhere
+/// Outline every link
 show_links: bool = false,
-/// Not continuous: a page of the row shown, whose slot scrolling stays within
+/// Not continuous: a page of the shown row
 shown_row: usize = 0,
-/// Touchpad scrolling pushed past the shown row's edge, towards flipping a row
+/// Touchpad scroll past the shown row's edge, accumulated towards a flip
 flip_accum: f64 = 0.0,
-/// A touchpad gesture flipped a row: no more flips until it ends
+/// A touchpad gesture flipped a row; no more flips until it ends
 flip_blocked: bool = false,
 /// What the pointer is over, for the cursor
 hover: Hover = .none,
 last_reported_page: usize = std.math.maxInt(usize),
-/// The outline entry being read, named under the title
+/// Outline entry being read, shown under the title
 chapter: ?usize = null,
 /// The outline's headings by scroll position, for layout `chapter_marks_gen`
 chapter_marks: std.ArrayList(ChapterMark) = .empty,
@@ -176,7 +174,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const window_title: *c.AdwWindowTitle = cast(*c.AdwWindowTitle, c.adw_window_title_new("Trapezist", ""));
     c.adw_header_bar_set_title_widget(header_bar, cast(*c.GtkWidget, window_title));
 
-    // Left header controls: Sidebar toggle (Open is in the main menu)
+    // Left header controls (Open is in the main menu)
     const sidebar_btn = ui.iconButton("sidebar-show-symbolic", "Toggle Sidebar (Ctrl+B / Tab)", &.{});
     c.adw_header_bar_pack_start(header_bar, sidebar_btn);
 
@@ -189,15 +187,14 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, page_entry), "Go to Page (Ctrl+L)");
     const page_total_label: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new("/ 0"));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, page_total_label), "dim-label");
-    // "(364 of 1200)" grows as you read on: let it shorten instead of widening the header
+    // Ellipsize rather than widen the header as the label grows
     c.gtk_label_set_ellipsize(page_total_label, c.PANGO_ELLIPSIZE_END);
     c.gtk_box_append(page_box, cast(*c.GtkWidget, page_entry));
     c.gtk_box_append(page_box, cast(*c.GtkWidget, page_total_label));
     c.adw_header_bar_pack_start(header_bar, cast(*c.GtkWidget, page_box));
 
-    // Right header controls: the document menu (rightmost, with the text size and
-    // typeface for books), then Annotate for PDFs. The main menu, for the app, and search
-    // are in the sidebar, as in Papers and Nautilus; Ctrl+F and / open it to search.
+    // Document menu rightmost, then Annotate for PDFs. The main menu and search are in
+    // the sidebar, as in Papers and Nautilus
     const doc_menu_btn = menus.documentMenuButton(BookFont.create());
     c.adw_header_bar_pack_end(header_bar, doc_menu_btn);
 
@@ -205,7 +202,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     errdefer annot_bar.destroy();
     c.gtk_widget_set_visible(cast(*c.GtkWidget, annot_bar.toggle), 0);
     c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, annot_bar.toggle));
-    // Organizing pages, a way back in Annotate's place, as Escape and Enter are
+    // Takes Annotate's place while organizing pages
     const organize_done = c.gtk_button_new_with_mnemonic("_Done");
     c.gtk_widget_add_css_class(organize_done, "suggested-action");
     c.gtk_widget_set_tooltip_text(organize_done, "Back to Reading (Escape)");
@@ -213,22 +210,21 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.adw_header_bar_pack_end(header_bar, organize_done);
 
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
-    // The annotation tools, under the header bar while annotating
+    // Annotation tools, shown while annotating
     c.adw_toolbar_view_add_top_bar(toolbar_view, annot_bar.widget());
     c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
 
     const main_menu_btn = menus.primaryMenuButton(win, Window, self, executeAction);
     c.adw_header_bar_pack_end(sidebar.header, main_menu_btn);
 
-    // Narrow windows drop the controls the menu and keys also offer, so everything fits
-    // down to Adwaita's 360px minimum
+    // Narrow windows drop controls also in menus or keys, to fit down to 360px
     const narrow = dialogs.setupAdaptiveLayout(win, split_view, &.{
-        // The docked sidebar (260px at least) plus the full header (about 370px)
+        // Docked sidebar (>= 260px) plus the full header (~370px)
         .{ .max_width_sp = 680.0 },
         .{ .max_width_sp = 500.0, .hide = &.{cast(*c.GtkWidget, page_box)} },
     });
 
-    // Floating zoom buttons over the page, bottom right, styled in App.zig
+    // Floating zoom buttons, bottom right, styled in App.zig
     const zoom_col: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 8));
     c.gtk_widget_set_halign(cast(*c.GtkWidget, zoom_col), c.GTK_ALIGN_END);
     const floating_classes: []const [*:0]const u8 = &.{ "circular", "tpz-floating" };
@@ -328,7 +324,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(zoom_in_btn, "clicked", actionSignal(.zoom_in), self);
     connect(zoom_out_btn, "clicked", actionSignal(.zoom_out), self);
     connect(zoom_button, "clicked", &onZoomCycleClicked, self);
-    // A narrow window, as a phone's, has the annotation tools at the bottom, in thumb's reach
+    // Narrow windows put the annotation tools at the bottom
     if (narrow) |bp| {
         connect(bp, "apply", &onNarrowApply, self);
         connect(bp, "unapply", &onNarrowUnapply, self);
@@ -337,8 +333,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(organize_done, "clicked", &onOrganizeDone, self);
     connect(page_entry, "activate", &onPageEntryActivate, self);
     connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
-    // The split view shows its sidebar from the start, so setting it may change nothing
-    // and notify no one: tell the sidebar too
+    // Setting the initial state may not notify: tell the sidebar directly
     c.adw_overlay_split_view_set_show_sidebar(split_view, @intFromBool(settings.current.show_sidebar));
     sidebar.setVisible(settings.current.show_sidebar);
     connect(overlay_motion, "motion", &onOverlayMotion, self);
@@ -362,8 +357,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(scroll_ctrl, "scroll", &onCtrlScroll, self);
     c.gtk_widget_add_controller(cast(*c.GtkWidget, scrolled), scroll_ctrl);
 
-    // Not continuous: scrolling on past a row's edge flips to the next row. On the
-    // canvas, so it sees scrolling before the scrolled window does.
+    // Not continuous: scrolling past a row's edge flips rows. On the canvas, to see
+    // scrolling before the scrolled window
     const flip_ctrl: *c.GtkEventController = c.gtk_event_controller_scroll_new(
         c.GTK_EVENT_CONTROLLER_SCROLL_VERTICAL,
     ).?;
@@ -385,7 +380,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     // Grouped, so a press the drag claims still counts towards double clicks
     c.gtk_gesture_group(click_gesture, select_drag);
 
-    // Images drag out of the document, to a folder or another app
+    // Images drag out to a folder or another app
     const image_drag: *c.GtkDragSource = c.gtk_drag_source_new().?;
     c.gtk_drag_source_set_actions(image_drag, c.GDK_ACTION_COPY);
     connect(image_drag, "prepare", &ImageActions.onDragPrepare, self);
@@ -445,7 +440,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
         self.scrollToView(pos.x, pos.y, null);
     } else {
         self.scrollToView(0.0, 0.0, 0);
-        // Show the floating controls for a moment, so a new document shows where they are
+        // Briefly show the floating controls so a new document reveals them
         self.showFloating();
         self.hideFloatingLater(2000);
     }
@@ -466,7 +461,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     // They read this document's pages
     self.tools.exporting.stop(update_ui);
     self.cropping.stop(false);
-    // The Properties dialog edits this document: it goes first
+    // The Properties dialog edits this document, so close it first
     if (self.properties_dialog) |dialog| c.gtk_window_close(dialog);
     if (update_ui) self.leaveOrganize(null) else self.page_grid.close();
     self.session.forget();
@@ -506,7 +501,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     }
 }
 
-/// Only PDFs are changed: EPUB, XPS and comic books are read only
+/// EPUB, XPS and comic books are read only
 fn hasPdf(self: *const Window) bool {
     const doc = self.doc orelse return false;
     return doc.isPdf();
@@ -534,7 +529,7 @@ pub fn showToast(self: *Window, msg: []const u8) void {
     c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
 }
 
-/// Toast why the last change to the document failed, as MuPDF told, else `fallback`
+/// Toast MuPDF's reason the last document change failed, else `fallback`
 pub fn showDocError(self: *Window, fallback: []const u8) void {
     const doc = self.doc orelse return self.showToast(fallback);
     const msg = doc.lastError();
@@ -542,10 +537,8 @@ pub fn showDocError(self: *Window, fallback: []const u8) void {
     doc.clearError();
 }
 
-/// Title the window with the PDF's own title, as Papers does, and the file name below
-/// it; or with the file name when the PDF has no title. A dot before it marks unsaved
-/// changes, as in Papers. The chapter being read, when the outline tells, takes the
-/// file name's place.
+/// Title is the PDF's title (else the file name), subtitle the file name or current
+/// chapter; a leading dot marks unsaved changes
 pub fn updateWindowTitle(self: *Window) void {
     const path = self.session.path orelse return;
     const basename = std.Io.Dir.path.basename(path);
@@ -594,9 +587,8 @@ fn onNarrowUnapply(_: *c.AdwBreakpoint, userdata: ?*anyopaque) callconv(.c) void
     cast(*Window, userdata orelse return).placeAnnotBar(false);
 }
 
-/// Retitle the zoom button once the current layout pass is over: fitted zoom changes
-/// while the window resizes, and GTK must not be asked to change widgets in the middle of
-/// allocating the window.
+/// Retitle the zoom button after the layout pass: fitted zoom changes on resize, and
+/// GTK widgets must not change during allocation
 fn updateZoomLabel(self: *Window) void {
     if (self.zoom_label_idle == 0) self.zoom_label_idle = c.g_idle_add(&onZoomLabelIdle, self);
 }
@@ -606,12 +598,11 @@ fn onZoomLabelIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     self.zoom_label_idle = 0;
     var buf: [96]u8 = undefined;
     const pct: u32 = @intFromFloat(@round(self.layout.zoom * 100.0));
-    // The button cycles Fit Width, Fit Page, 100%: name the zoom now and the next one,
-    // whose icon it shows
+    // Name the current zoom and the next, whose icon the button shows
     const now, const next, const icon = switch (self.layout.zoom_mode) {
         .fit_width => .{ "Fit Width", "Fit Page", "zoom-fit-best-symbolic" },
         .fit_page => .{ "Fit Page", "100%", "zoom-original-symbolic" },
-        // Adwaita has no Fit Width icon: its double arrow says "as wide as it goes"
+        // Adwaita has no Fit Width icon
         .manual => .{ "Zoom", "Fit Width", "object-flip-horizontal-symbolic" },
     };
     const tip_z = std.mem.printSentinel(&buf, "{s} {d}%, Next: {s} (s / a / 0)", .{ now, pct, next }, 0) catch return c.G_SOURCE_REMOVE;
@@ -622,8 +613,8 @@ fn onZoomLabelIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
 
 const ChapterMark = struct { y: f64, outline_index: usize };
 
-/// The outline's headings sorted by scroll position, and of those on the same line the
-/// later, deeper one last: outlines are mostly in reading order, but not always
+/// Outline headings by scroll position, deeper ones last on a shared line; outlines
+/// are not always in reading order
 fn chapterMarks(self: *Window) []const ChapterMark {
     if (self.chapter_marks_gen == self.layout.generation) return self.chapter_marks.items;
     self.chapter_marks_gen = self.layout.generation;
@@ -644,7 +635,7 @@ fn chapterMarks(self: *Window) []const ChapterMark {
     return self.chapter_marks.items;
 }
 
-/// After the bookmarks changed: list them again, and the chapter being read
+/// Relist bookmarks and the current chapter
 fn outlineChanged(self: *Window) void {
     self.sidebar.outlineChanged();
     self.chapter_marks_gen = null;
@@ -653,8 +644,7 @@ fn outlineChanged(self: *Window) void {
     self.updateWindowTitle();
 }
 
-/// Follow the outline: the chapter is the last heading that has reached the top third
-/// of the view
+/// The chapter is the last heading to reach the top third of the view
 fn updateChapter(self: *Window, scroll_y: f64) void {
     if (self.doc == null or self.layout.pageCount() == 0) return;
     const reading_y = scroll_y + self.layout.viewport_height / 3.0;
@@ -780,8 +770,7 @@ fn jumpToLocation(self: *Window, page_index: usize, y_pt: f32, record_history: b
     self.scrollToView(scroll.x, y, page_index);
 }
 
-/// Reopen books (EPUB, MOBI, FB2…) in every window at the text size and typeface in the
-/// settings
+/// Reflow books in every window to the settings' text size and typeface
 pub fn reflowAllBooks() void {
     const list = c.gtk_window_list_toplevels();
     defer c.g_list_free(list);
@@ -792,7 +781,7 @@ pub fn reflowAllBooks() void {
     }
 }
 
-/// Where a GtkWindow keeps its Window, for the code that has only the former
+/// GtkWindow data key holding its Window
 const WINDOW_KEY = "tpz-window";
 
 /// Show page `page_index` from its top, without a stop in the jump history
@@ -800,8 +789,7 @@ pub fn showPage(self: *Window, page_index: usize) void {
     self.jumpToLocation(page_index, 0.0, false);
 }
 
-/// Show the line at `y_pt` of page `page_index` at the top, without a stop in the jump
-/// history
+/// Show the line at `y_pt` of `page_index` at the top, without a jump history stop
 pub fn showPageAt(self: *Window, page_index: usize, y_pt: f32) void {
     self.jumpToLocation(page_index, y_pt, false);
 }
@@ -872,9 +860,8 @@ fn restartRenders(self: *Window) void {
     self.scheduleAllRenders();
 }
 
-/// Apply a layout change (zoom, rotation, page mode): resize the canvas, move to
-/// `(scroll_x, scroll_y)` and re-render. Queued work is dropped before the scroll
-/// so the scroll-triggered scheduling already targets the new layout.
+/// Apply a layout change: resize the canvas, scroll and re-render. Queued work is
+/// dropped before scrolling so new scheduling targets the new layout
 fn relayout(self: *Window, scroll_x: f64, scroll_y: f64) void {
     if (self.renderer) |r| r.dropQueued();
     Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
@@ -891,8 +878,7 @@ fn applyBand(self: *Window) void {
     Canvas.setBand(self.canvas, self.layout.rowBand(self.shown_row));
 }
 
-/// Scroll to (x, y), to go somewhere: when not continuous, the row of `page` is shown,
-/// or else the row there
+/// Scroll to (x, y); when not continuous, show the row of `page`, else the row there
 pub fn scrollToView(self: *Window, x: f64, y: f64, page: ?usize) void {
     if (!self.layout.continuous) self.shown_row = page orelse self.layout.pageAtY(y);
     self.applyBand();
@@ -905,8 +891,7 @@ fn scrollVertically(self: *Window, dy: f64) void {
     Canvas.scrollBy(self.canvas, 0.0, dy);
 }
 
-/// Not continuous, and the shown row can scroll no further towards `dy`: the
-/// direction to flip rows in
+/// Direction to flip rows when not continuous and the shown row can't scroll towards `dy`
 fn edgeDirection(self: *Window, dy: f64) ?FlipDir {
     if (self.layout.continuous or self.layout.pageCount() == 0) return null;
     const y = self.scrollPos().y;
@@ -955,8 +940,7 @@ fn syncLayoutToggles(self: *Window) void {
     self.sidebar.setPageLayout(dual, self.layout.odd_left, self.layout.rtl);
 }
 
-/// Render `pages` again in the main view only, for a change nothing else shows, such as
-/// an annotation hidden while it is dragged or typed in
+/// Re-render `pages` in the main view only, e.g. for an annotation hidden while dragged
 pub fn rerenderPages(self: *Window, pages: []const usize) void {
     if (self.renderer) |r| r.invalidateContent();
     for (pages) |p| self.cache.invalidatePage(p);
@@ -975,8 +959,7 @@ fn invalidateAndRerenderPages(self: *Window, pages: []const usize) void {
     self.rerenderPages(pages);
 }
 
-/// Show any change to the document, wherever it was made: on the pages, in the sidebar,
-/// thumbnails and page grid, and in the unsaved mark and the toolbar
+/// Show a document change on pages, sidebar, page grid, unsaved mark and toolbar
 fn onDocChanged(context: *anyopaque, change: Document.Change) void {
     const self: *Window = cast(*Window, context);
     const doc = self.doc orelse return;
@@ -992,9 +975,8 @@ fn onDocChanged(context: *anyopaque, change: Document.Change) void {
     self.annotator.syncBar();
 }
 
-/// After the document's pages changed (their number, order, sizes or rotation), and
-/// `doc` with them: lay them out again, staying on the same page number as far as it
-/// still exists, and drop everything kept by page (renders, search, selection, jumps)
+/// After pages changed in number, order, size or rotation: relayout on the same page
+/// number where possible and drop per-page state (renders, search, selection, jumps)
 fn pagesChanged(self: *Window) void {
     const doc = self.doc orelse return;
     const keep_page = self.currentPage();
@@ -1003,7 +985,7 @@ fn pagesChanged(self: *Window) void {
         return;
     };
     if (self.renderer) |r| r.invalidateContent();
-    // The pages' renders go with them, shown until rendered again
+    // Old renders are shown until re-rendered
     self.cache.remapPages(doc.render_map);
     self.thumbs.remapPages(doc.render_map);
     self.annotator.reset(true);
@@ -1016,7 +998,7 @@ fn pagesChanged(self: *Window) void {
 
     self.showPageTotal(doc.pageCount());
 
-    // Laid out first: relayout schedules the renders of all three
+    // Before relayout, which schedules renders for all three
     self.sidebar.pagesChanged();
     self.page_grid.pagesChanged();
     self.last_reported_page = std.math.maxInt(usize);
@@ -1069,7 +1051,7 @@ fn onOrganizeDone(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Window, userdata orelse return).leaveOrganize(null);
 }
 
-/// After a change that may touch any page, as undoing an edit MuPDF can't place
+/// After a change that may touch any page, e.g. an undo MuPDF can't localize
 fn invalidateAndRerenderAll(self: *Window) void {
     if (self.renderer) |r| r.invalidateContent();
     self.cache.invalidateAll();
@@ -1119,7 +1101,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
     const vh = self.layout.viewport_height;
 
     if (action.info().pdf and !self.hasPdf()) return;
-    // Organizing pages, the page view's own actions are the grid's or none
+    // While organizing, page view actions go to the grid or nowhere
     if (self.organizing()) {
         if (!action.info().organize) return;
         switch (action) {
@@ -1152,7 +1134,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .page_up => self.scrollVertically(-vh * 0.92),
         .next_page => {
             if (self.find.hasMatches()) return self.find.step(1);
-            // The next row: in dual mode, the page beside this one is already shown
+            // In dual mode the page beside this one is already shown
             const next = self.layout.rowEnd(self.layout.rowStart(self.currentPage()));
             if (next < self.layout.pageCount()) self.jumpToPage(next);
         },
@@ -1220,8 +1202,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
             // notify::show-sidebar forwards visibility to the sidebar
             const shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;
             c.adw_overlay_split_view_set_show_sidebar(self.split_view, @intFromBool(!shown));
-            // Remembered for new windows only where it docks: in a narrow window it
-            // slides over the page, and closing it says nothing about wide ones
+            // Remembered only when docked; a narrow window's sidebar overlays the page
             if (c.adw_overlay_split_view_get_collapsed(self.split_view) == 0) {
                 settings.current.show_sidebar = !shown;
                 settings.save();
@@ -1290,8 +1271,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
             c.g_object_add_weak_pointer(@ptrCast(dialog), @ptrCast(&self.properties_dialog));
         },
         .open_main_menu => {
-            // The main menu lives in the sidebar's header: bring the sidebar out first,
-            // and open the menu once its button is on screen
+            // The main menu is in the sidebar: show it, then open the menu once on screen
             c.adw_overlay_split_view_set_show_sidebar(self.split_view, 1);
             _ = c.gtk_widget_add_tick_callback(cast(*c.GtkWidget, self.main_menu_btn), &popupMenuWhenShown, null, null);
         },
@@ -1363,8 +1343,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
             var it = tiles;
             while (it.next()) |t| {
                 const tile_tex = self.cache.get(key.tile(t.x, t.y)) orelse continue;
-                // Edges on whole device pixels: a tile edge partly covering a pixel is
-                // antialiased, and two such edges side by side let the paper show through
+                // Snap edges to device pixels: adjacent antialiased tile edges let the paper show through
                 const ds: f32 = @floatCast(self.surface_scale);
                 const dx0 = snapToPixel(rx + @as(f32, @floatCast(t.dest_x0)), ds);
                 const dy0 = snapToPixel(ry + @as(f32, @floatCast(t.dest_y0)), ds);
@@ -1374,7 +1353,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
             }
         }
 
-        // Form fields that can be filled in, so they stand out from the page around them
+        // Highlight fillable form fields
         if (self.doc) |doc| if (doc.isPdf()) self.drawFillableFields(snapshot, doc, p, rx, ry);
         if (self.show_links) if (self.doc) |doc| self.drawLinks(snapshot, doc, p, rx, ry);
 
@@ -1387,9 +1366,8 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
             }
         }
 
-        // Selection, or the highlight being dragged. Line boxes reach into the lines
-        // above and below, so they are drawn solid and made see-through together: where
-        // two overlap is no darker.
+        // Selection or dragged highlight. Line boxes overlap, so draw them solid and apply
+        // opacity to the group, keeping overlaps no darker
         if (self.selection.isOn(p)) {
             const color = self.annotator.selectionColor();
             c.gtk_snapshot_push_opacity(snapshot, color[3]);
@@ -1399,7 +1377,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
             }
             c.gtk_snapshot_pop(snapshot);
         }
-        // The box an Alt+drag selects in, as it is dragged
+        // Alt+drag selection box, while dragging
         if (self.selection.shape == .block and self.selection.dragging and self.selection.page == p) {
             const a = self.selection.anchor;
             const b = self.selection.to;
@@ -1414,8 +1392,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
     self.annotator.drawSelection(snapshot);
 }
 
-/// Tint the form fields of page `page` (drawn at rx, ry) that a click fills in, ticks or
-/// picks, and outline them, as other PDF readers do
+/// Tint and outline the fillable form fields of `page` (drawn at rx, ry)
 fn drawFillableFields(self: *Window, snapshot: draw.Snapshot, doc: *Document, page: usize, rx: f32, ry: f32) void {
     const fill = draw.rgba3(draw.accent, 0.12);
     const edge = draw.rgba3(draw.accent, 0.55);
@@ -1444,7 +1421,7 @@ fn drawLinks(self: *Window, snapshot: draw.Snapshot, doc: *Document, page: usize
     }
 }
 
-/// List what a draw went without, MuPDF's work being too slow for a frame, and draw again
+/// List what a draw skipped because MuPDF was too slow for a frame, then redraw
 fn listPageInfoLater(self: *Window) void {
     if (self.page_info_idle == 0) self.page_info_idle = c.g_idle_add(&onPageInfoIdle, self);
 }
@@ -1458,7 +1435,7 @@ fn onPageInfoIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
         if (doc.isPdf()) _ = doc.getPageAnnots(p);
         if (self.show_links) _ = doc.getPageLinks(p);
     }
-    // The pointer's page whatever it shows, for what the pointer is over
+    // The page under the pointer, for hover
     if (self.hitTestViewport(self.pointer_x, self.pointer_y)) |at| {
         _ = doc.getPageAnnots(at.page_index);
         _ = doc.getPageLinks(at.page_index);
@@ -1494,8 +1471,8 @@ fn onCanvasResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
         // Slots are a viewport tall: keep the same place in the shown row
         self.relayout(pos.x, self.layout.rowBand(self.shown_row).top + (pos.y - old_top));
     } else if (@abs(self.layout.zoom - old_zoom) > 1e-4) {
-        // Fitted zooms follow the window: keep the line at the top of the view, as the
-        // same scroll offset now falls elsewhere in the document
+        // Fitted zooms follow the window: keep the top line in place, as the old offset now
+        // falls elsewhere
         self.relayout(pos.x, self.anchorScrollY(anchor));
     } else {
         Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
@@ -1503,7 +1480,7 @@ fn onCanvasResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
     }
 }
 
-/// Where the top of the view is in the document: a page, and how far down it
+/// Top of the view: a page and the fraction down it
 const ReadingAnchor = struct { page: usize, fraction: f64 };
 
 fn readingAnchor(self: *const Window, scroll_y: f64) ?ReadingAnchor {
@@ -1643,7 +1620,7 @@ fn hideFloatingLater(self: *Window, delay_ms: c.guint) void {
     self.floating_hide_timer = c.g_timeout_add(delay_ms, &onFloatingHideTimeout, self);
 }
 
-/// The controls stay while they're in use: keyboard focus among them
+/// Keyboard focus among the controls keeps them shown
 fn floatingInUse(self: *Window) bool {
     const focused = c.gtk_root_get_focus(cast(*c.GtkRoot, self.window)) orelse return false;
     return c.gtk_widget_is_ancestor(focused, self.floating) != 0;
@@ -1712,8 +1689,7 @@ fn onPageEntryActivate(entry: *c.GtkEntry, userdata: ?*anyopaque) callconv(.c) v
     _ = c.gtk_widget_grab_focus(if (self.organizing()) self.page_grid.canvas else self.canvas);
 }
 
-/// The page the page entry names: a printed label first, as in Papers ("1" is the page
-/// labelled 1, after the front matter), else its number
+/// Page named in the page entry: a printed label first, as in Papers, else its number
 fn pageFromEntry(self: *const Window, txt: []const u8) ?usize {
     const doc = self.doc orelse return null;
     if (doc.hasPageLabels()) if (doc.findPageLabel(txt)) |page| return page;
@@ -1801,7 +1777,7 @@ fn onSidebarEvent(userdata: ?*anyopaque, event: Sidebar.Event) void {
         },
         .select_annot => |e| {
             self.jumpToLocation(e.page, e.y_pt, true);
-            // Selected as a click on it with the Select tool would, to move, restyle or delete it
+            // Select it, as a Select tool click would, to move, restyle or delete
             if (self.annotator.tool != .select) self.annotator.setTool(.select);
             self.annotator.finishPending();
             self.annotator.select(.{ .page_index = e.page, .obj_num = e.obj_num });
@@ -1836,7 +1812,7 @@ fn showCrop(self: *Window, page: usize) void {
     if (page >= doc.pageCount()) return;
     self.annotator.finishPending();
     self.crop_page = page;
-    // Unknown, as for a document MuPDF can't read, they may all be
+    // Unknown (e.g. a document MuPDF can't read): any may be
     const cropped = doc.croppedPages(self.allocator) catch null;
     crop.show(self.allocator, cast(*c.GtkWidget, self.window), page, doc.pageCount(), cropped, Window, self, onCropChosen);
 }
@@ -1862,8 +1838,7 @@ fn deleteContextPage(self: *Window) void {
     if (self.context_page >= doc.pageCount()) return;
     self.annotator.finishPending();
     if (!self.page_grid.deletePages(&.{self.context_page})) return;
-    // With no Undo button in sight (the grid and the annotation bar have one), a deleted
-    // page can be brought back from a toast
+    // No Undo button in sight outside the grid and annotation bar: offer one in the toast
     const editing = c.gtk_toggle_button_get_active(self.annot_bar.toggle) != 0;
     if (!self.organizing() and !editing) {
         var buf: [64]u8 = undefined;
@@ -1894,9 +1869,8 @@ fn refreshHover(self: *Window) void {
     }
 }
 
-/// What the pointer at page point `at` would act on, with the current tool. Only what is
-/// read of the page already is looked at, as MuPDF may be busy rendering: the rest is
-/// read when idle, and the pointer looked at again.
+/// What the pointer at `at` would act on with the current tool. Only reads cached
+/// page content, as MuPDF may be busy rendering; the rest is read when idle
 fn hoverAt(self: *Window, at: Layout.HitResult) Hover {
     const doc = self.doc orelse return .none;
     if (doc.cachedPageAnnots(at.page_index) == null or doc.cachedPageLinks(at.page_index) == null) {
@@ -1907,7 +1881,7 @@ fn hoverAt(self: *Window, at: Layout.HitResult) Hover {
     const content = doc.cachedContentAt(at.page_index, at.x_pt, at.y_pt) orelse .none;
     const annot = self.annotator.annotAt(at, false);
     const free_text = if (annot) |a| a.annot.annot_type == .free_text else false;
-    // What a tool just made moves, as with Select
+    // A just-made annotation moves, as with Select
     const moves = if (annot) |a| a.annot.annot_type.can(.move) and self.annotator.isSelected(a.ref()) else false;
     return switch (self.annotator.tool) {
         .select => if (annot) |hit|
@@ -1925,8 +1899,7 @@ fn hoverAt(self: *Window, at: Layout.HitResult) Hover {
     };
 }
 
-/// Read the text of the page under the pointer, if it is drawn, and look at what the
-/// pointer is over again
+/// Read the hovered page's text if drawn, then refresh the hover
 fn readHoveredText(self: *Window) void {
     const doc = self.doc orelse return;
     const at = self.hitTestViewport(self.pointer_x, self.pointer_y) orelse return;
@@ -1965,8 +1938,7 @@ fn onCanvasClick(gesture: *c.GtkGestureClick, n_press: c_int, x: f64, y: f64, us
     }
 }
 
-/// The context menu for what is under (x, y): a link, an annotation, an image, the
-/// selected text
+/// Context menu for what is under (x, y): link, annotation, image or selected text
 fn showContextMenu(self: *Window, x: f64, y: f64) void {
     if (self.context_link_uri) |old| {
         self.allocator.free(old);
@@ -2102,7 +2074,7 @@ fn onSelectDragBegin(gesture: *c.GtkGestureDrag, start_x: f64, start_y: f64, use
         _ = c.gtk_gesture_set_state(claim, c.GTK_EVENT_SEQUENCE_CLAIMED);
         return;
     }
-    // Text and annotations keep their drags over an image: a scanned page's text layer
+    // Text and annotations over an image keep their drags; a scanned page's text layer
     // covers it
     if (self.textAtViewport(start_x, start_y) or self.annotator.annotAtViewport(start_x, start_y, false) != null) {
         _ = c.gtk_gesture_set_state(claim, c.GTK_EVENT_SEQUENCE_CLAIMED);

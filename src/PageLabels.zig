@@ -1,5 +1,4 @@
-//! The page labels under thumbnails, in the sidebar and Organize Pages: each laid out
-//! once, rather than shaped again every frame.
+//! Page labels under thumbnails, laid out once instead of every frame
 const PageLabels = @This();
 
 const std = @import("std");
@@ -13,10 +12,9 @@ pub const Label = struct { layout: *c.PangoLayout, w: f32, h: f32 };
 
 allocator: Allocator,
 widget: *c.GtkWidget,
-/// By page, laid out when first drawn
+/// By page, laid out lazily
 layouts: std.ArrayList(?*c.PangoLayout) = .empty,
-/// The serial of the widget's Pango context they were laid out with, which a change of
-/// font or scale bumps
+/// Pango context serial at layout time; font or scale changes bump it
 serial: c.guint = 0,
 
 pub fn init(allocator: Allocator, widget: *c.GtkWidget) PageLabels {
@@ -28,13 +26,11 @@ pub fn deinit(self: *PageLabels) void {
     self.layouts.deinit(self.allocator);
 }
 
-/// Forget the labels, as the pages or their labels changed
 pub fn clear(self: *PageLabels) void {
     for (self.layouts.items) |l| if (l) |layout| c.g_object_unref(layout);
     self.layouts.clearRetainingCapacity();
 }
 
-/// Page `page`'s label, as `doc` names it
 pub fn get(self: *PageLabels, doc: ?*Document, page: usize) ?Label {
     const serial = c.pango_context_get_serial(c.gtk_widget_get_pango_context(self.widget));
     if (serial != self.serial) {

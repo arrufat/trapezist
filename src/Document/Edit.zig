@@ -1,5 +1,5 @@
-//! Changes to a PDF, made inside an undo step Document begins and ends. Each MuPDF call
-//! that may throw goes through the shim, under fz_try, failing with error.MuPdf.
+//! PDF edits, made inside an undo step that Document begins and ends.
+//! Throwing MuPDF calls go through the shim and fail with error.MuPdf.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -21,9 +21,9 @@ pub const Error = mupdf.Error || Allocator.Error;
 fz: *mc.fz_context,
 pdf: *mc.pdf_document,
 allocator: Allocator,
-/// Seconds since 1970, to date annotations by
+/// Unix seconds, for annotation dates
 now: i64,
-/// Who annotations made are by; empty for no one
+/// Author of new annotations; empty for none
 author: [:0]const u8,
 
 fn call(self: Edit, comptime f: @TypeOf(.enum_literal), args: anytype) mupdf.Error!mupdf.Result(f, @TypeOf(args)) {
@@ -66,7 +66,7 @@ fn turns(m: Matrix) bool {
     return m.b != 0 or m.c != 0;
 }
 
-/// Whether annotations of `t` are drawn with a line of a width of their own
+/// Whether `t` has its own border width
 fn isStroked(t: AnnotType) bool {
     return switch (t) {
         mc.PDF_ANNOT_INK, mc.PDF_ANNOT_LINE, mc.PDF_ANNOT_SQUARE, mc.PDF_ANNOT_CIRCLE, mc.PDF_ANNOT_POLYGON, mc.PDF_ANNOT_POLY_LINE => true,
@@ -76,59 +76,59 @@ fn isStroked(t: AnnotType) bool {
 
 // ---- Annotations ----
 
-/// An annotation to make, or what to change of one
+/// A new annotation, or the changes to one
 pub const AnnotSpec = struct {
     type: AnnotType = mc.PDF_ANNOT_UNKNOWN,
-    /// A Stamp's image fits it, top-left first
+    /// A Stamp's image is fitted top-left first
     rect: ?Rect = null,
-    /// Text markup's, and Redact annotations'
+    /// Text markup and Redact
     quads: []const Rect = &.{},
-    /// A Line's ends (an arrow), a Polygon's corners, Ink's strokes
+    /// Line ends, Polygon corners, Ink strokes
     points: []const Point = &.{},
     /// Points in each Ink stroke
     strokes: []const c_int = &.{},
-    /// A FreeText's text colour
+    /// Text colour for FreeText
     rgb: ?[3]f32 = null,
     opacity: ?f32 = null,
     border_width: ?f32 = null,
-    /// Or a text field's value
+    /// Also a text field's value
     contents: ?[*:0]const u8 = null,
-    /// A note's
+    /// Notes only
     icon: ?[*:0]const u8 = null,
     in_reply_to: ?i32 = null,
-    /// A FreeText's
+    /// FreeText only
     font: ?struct { name: [*:0]const u8, size: f32 } = null,
-    /// A Stamp's; its contents name the file
+    /// Stamp only; the file name goes in its contents
     image_path: ?[*:0]const u8 = null,
 };
 
 /// Which parts of an AnnotSpec `editAnnot` sets
 pub const Fields = packed struct {
     rect: bool = false,
-    /// A FreeText's font, size and colour
+    /// FreeText font, size and colour
     font: bool = false,
     contents: bool = false,
-    /// Dated as changed now
+    /// Set modification date to now
     date: bool = false,
     color: bool = false,
-    /// Of a stroked annotation
+    /// Stroked annotations only
     border: bool = false,
-    /// A Stamp's, as wide as before and as tall as it makes it
+    /// Stamp image, keeping the width; height follows the image
     image: bool = false,
-    /// A checkbox or radio button
+    /// Toggle a checkbox or radio button
     toggle: bool = false,
-    /// A text field's, from `contents`
+    /// Text field value, from `contents`
     value: bool = false,
 };
 
-/// Date `annot` as changed now, and as made now if `made`; MuPDF dates neither
+/// MuPDF sets neither date itself
 fn date(self: Edit, annot: *Annot, made: bool) void {
-    // Not every kind holds dates
+    // Not every type holds dates
     if (made) self.call(.pdf_set_annot_creation_date, .{ annot, self.now }) catch {};
     self.call(.pdf_set_annot_modification_date, .{ annot, self.now }) catch {};
 }
 
-/// A new annotation of `t` on `page`, signed with the author's name and dated
+/// Sets author and dates
 fn createAnnot(self: Edit, page: *Page, t: AnnotType) mupdf.Error!*Annot {
     const annot: *Annot = (try self.call(.pdf_create_annot, .{ page, t })).?;
     errdefer mc.pdf_drop_annot(self.fz, annot);
@@ -137,8 +137,7 @@ fn createAnnot(self: Edit, page: *Page, t: AnnotType) mupdf.Error!*Annot {
     return annot;
 }
 
-/// Where `image` goes on `page`: at its own size scaled down to fit `box`, its top-left
-/// corner at the box's as far as it fits on the page
+/// Natural size scaled down to fit `box`, top-left at the box's, kept on the page
 fn fitImage(self: Edit, page: *Page, image: *mc.fz_image, box: Rect) mupdf.Error!Rect {
     const size = mupdf.imageSize(image);
     const s = @min(1, @min((box.x1 - box.x0) / size.x, (box.y1 - box.y0) / size.y));
@@ -155,7 +154,7 @@ fn setStampImage(self: Edit, annot: *Annot, image: *mc.fz_image, path: [*:0]cons
     try self.call(.pdf_set_annot_contents, .{ annot, mc.fz_basename(path) });
 }
 
-/// Make the annotation `spec` describes on page `page_index`; returns it
+/// Returns the new annotation's object number
 pub fn addAnnot(self: Edit, page_index: usize, spec: AnnotSpec) Error!i32 {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
@@ -183,7 +182,7 @@ pub fn addAnnot(self: Edit, page_index: usize, spec: AnnotSpec) Error!i32 {
         try self.call(.pdf_set_annot_vertices, .{ annot, @as(c_int, @intCast(spec.points.len)), spec.points.ptr });
     }
     if (spec.type == mc.PDF_ANNOT_FREE_TEXT) {
-        // Typed text on no background, in the colour of its appearance
+        // Typewriter: no border or background
         const font = spec.font.?;
         try self.call(.pdf_set_annot_intent, .{ annot, mc.PDF_ANNOT_IT_FREETEXT_TYPEWRITER });
         try self.call(.pdf_set_annot_border_width, .{ annot, @as(f32, 0) });
@@ -201,7 +200,6 @@ pub fn addAnnot(self: Edit, page_index: usize, spec: AnnotSpec) Error!i32 {
     return self.objNum(annot);
 }
 
-/// Change the `fields` of annotation `obj_num` on page `page_index` to `spec`'s
 pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, spec: AnnotSpec) Error!void {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
@@ -229,12 +227,12 @@ pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, sp
         try self.call(.pdf_update_page, .{page});
     } else {
         try self.call(.pdf_update_annot, .{annot});
-        // Changed, a turned picture was drawn upright
+        // pdf_update_annot redraws turned pictures upright
         try self.drawTurnedStamp(annot);
     }
 }
 
-/// Any text touching a mark goes, and so do the image pixels and vector graphics it covers
+/// Removes text touching the mark, covered image pixels and covered vector graphics
 fn redactOptions() mc.pdf_redact_options {
     var opts = std.mem.zeroes(mc.pdf_redact_options);
     opts.black_boxes = 1;
@@ -244,8 +242,7 @@ fn redactOptions() mc.pdf_redact_options {
     return opts;
 }
 
-/// Remove the page text overlapping `area` on page `page_index`, and nothing else under
-/// it, such as a background
+/// Remove only text overlapping `area`, leaving images and graphics
 pub fn eraseText(self: Edit, page_index: usize, area: Rect) Error!void {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
@@ -259,8 +256,7 @@ pub fn eraseText(self: Edit, page_index: usize, area: Rect) Error!void {
     try self.call(.pdf_apply_redaction, .{ mark, &opts });
 }
 
-/// Apply Redact annotation `obj_num` of page `page_index`: remove the text, images and
-/// vector graphics under it, and paint it black
+/// Apply a Redact annotation, painting it black
 pub fn redact(self: Edit, page_index: usize, obj_num: i32) Error!void {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
@@ -268,7 +264,7 @@ pub fn redact(self: Edit, page_index: usize, obj_num: i32) Error!void {
     try self.call(.pdf_apply_redaction, .{ try self.findAnnot(page, obj_num), &opts });
 }
 
-/// Apply every Redact annotation, as `redact` does; returns the number of pages changed
+/// Returns the number of pages changed
 pub fn applyRedactions(self: Edit) Error!usize {
     var opts = redactOptions();
     var changed: usize = 0;
@@ -280,8 +276,8 @@ pub fn applyRedactions(self: Edit) Error!usize {
     return changed;
 }
 
-/// Give text markup `obj_num` type `t` (text markup's) in `rgb` at `opacity`: recoloured,
-/// or replaced over the same text. Returns the markup now there.
+/// Recolour a text markup, or replace it with one of type `t` over the same quads.
+/// Returns the resulting markup.
 pub fn remark(self: Edit, page_index: usize, obj_num: i32, t: AnnotType, rgb: [3]f32, opacity: f32) Error!i32 {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
@@ -308,7 +304,7 @@ pub fn remark(self: Edit, page_index: usize, obj_num: i32, t: AnnotType, rgb: [3
     return self.objNum(annot);
 }
 
-/// Delete annotations `obj_nums` of page `page_index`, the first of which must be there
+/// The first of `obj_nums` must exist; the rest are skipped if missing
 pub fn deleteAnnots(self: Edit, page_index: usize, obj_nums: []const i32) Error!void {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
@@ -319,18 +315,15 @@ pub fn deleteAnnots(self: Edit, page_index: usize, obj_nums: []const i32) Error!
     try self.call(.pdf_update_page, .{page});
 }
 
-/// Transform annotation `obj_num` of page `page_index` by `m` in page space, as
-/// `transform` does
+/// See `transform`
 pub fn transformAnnot(self: Edit, page_index: usize, obj_num: i32, m: Matrix, border_scale: f32) Error!void {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
     try self.transform(try self.findAnnot(page, obj_num), m, border_scale);
 }
 
-/// Transform `annot` by `m` in page space. Ink strokes are transformed point by point,
-/// and their width multiplied by `border_scale`; any other annotation gets the bounds of
-/// its transformed rectangle, and its vertices or quad points (a highlight's, a redaction
-/// mark's) are transformed too.
+/// Transform `annot` by `m` in page space. Ink widths are scaled by `border_scale`;
+/// others get the bounds of their transformed rect, plus transformed vertices or quads.
 fn transform(self: Edit, annot: *Annot, m: Matrix, border_scale: f32) Error!void {
     const t = try self.annotType(annot);
     if (t == mc.PDF_ANNOT_INK) {
@@ -351,8 +344,8 @@ fn transform(self: Edit, annot: *Annot, m: Matrix, border_scale: f32) Error!void
             if (border_scale != 1) try self.scaleBorder(annot, border_scale);
         }
     } else if (t == mc.PDF_ANNOT_SQUARE and turns(m)) {
-        // Turned, a rectangle's box would no longer be upright: it becomes the polygon of
-        // its corners, where its line runs, keeping what it is (its replies...)
+        // A rotated Square can't stay upright, so turn it into a Polygon in place,
+        // keeping its replies and other entries
         const r = try self.call(.pdf_annot_rect, .{annot});
         const inset = try self.call(.pdf_annot_border_width, .{annot}) / 2;
         var v = [4]Point{
@@ -395,22 +388,19 @@ fn scaleBorder(self: Edit, annot: *Annot, by: f32) mupdf.Error!void {
 }
 
 // ---- Turned pictures ----
-// A Stamp's picture can be turned. MuPDF draws them upright, so a turned one keeps its
-// angle in /Rotate, degrees counter-clockwise as Acrobat keeps it, and an appearance of
-// its own: the picture at its own size, in a form whose /Matrix turns it, which viewers
-// fit to the Rect around it.
+// MuPDF draws Stamp images upright. A turned one keeps its angle in /Rotate (degrees
+// counter-clockwise, as Acrobat does) and its own appearance with a rotating /Matrix.
 
 const Stamp = struct { image: *Obj, deg: f32 };
 
-/// A Stamp's picture, and its angle; null if not a picture
+/// Null if not an image Stamp
 fn stampAngle(self: Edit, annot: *Annot) mupdf.Error!?Stamp {
     if (try self.annotType(annot) != mc.PDF_ANNOT_STAMP) return null;
     const image: *Obj = try self.call(.pdf_annot_stamp_image_obj, .{annot}) orelse return null;
     return .{ .image = image, .deg = try self.call(.pdf_dict_get_real, .{ mc.pdf_annot_obj(self.fz, annot), name("Rotate") }) };
 }
 
-/// The size of a picture `aspect` wide for each unit high, turned by `deg`, whose box is
-/// `box_w` wide
+/// Unrotated size of an image of aspect `aspect` whose box, turned by `deg`, is `box_w` wide
 fn unturnedSize(box_w: f32, deg: f32, aspect: f32) Point {
     const rad = std.math.degreesToRadians(deg);
     const h = box_w / (aspect * @abs(@cos(rad)) + @abs(@sin(rad)));
@@ -423,7 +413,7 @@ fn imageAspect(self: Edit, image: *Obj) mupdf.Error!f32 {
     return if (w > 0 and h > 0) w / h else 1;
 }
 
-/// A box `size` turned by `deg`, about `centre`
+/// Bounds of `size` turned by `deg` about `centre`
 fn turnedBox(size: Point, deg: f32, centre: Point) Rect {
     const box = mc.fz_transform_rect(makeRect(0, 0, size.x, size.y), mc.fz_rotate(deg));
     const w = box.x1 - box.x0;
@@ -431,8 +421,8 @@ fn turnedBox(size: Point, deg: f32, centre: Point) Rect {
     return makeRect(centre.x - w / 2, centre.y - h / 2, centre.x + w / 2, centre.y + h / 2);
 }
 
-/// Give a turned picture its appearance, and a Rect that fits it, about the same centre
-/// and as wide. Call after pdf_update_annot, which draws it upright.
+/// Set a turned image's appearance and Rect, keeping centre and width. Call after
+/// pdf_update_annot, which draws it upright.
 fn drawTurnedStamp(self: Edit, annot: *Annot) Error!void {
     const stamp = try self.stampAngle(annot) orelse return;
     if (stamp.deg == 0) return;
@@ -453,11 +443,11 @@ fn drawTurnedStamp(self: Edit, annot: *Annot) Error!void {
     try self.call(.pdf_set_annot_appearance, .{ annot, "N", null, mc.fz_rotate(stamp.deg), makeRect(0, 0, size.x, size.y), res, buf });
 }
 
-/// Turn a picture by the turn in page-space `m`, about its centre: its box grows to fit
+/// Rotate by the rotation in page-space `m`, about the centre; the box grows to fit
 fn turnStamp(self: Edit, annot: *Annot, stamp: Stamp, m: Matrix) Error!void {
     const r = try self.call(.pdf_annot_rect, .{annot});
     const size = unturnedSize(r.x1 - r.x0, stamp.deg, try self.imageAspect(stamp.image));
-    // Page space runs down the page: a turn there is the other way round in PDF's
+    // Page space is y-down, so the angle is reversed in PDF space
     const turn = std.math.radiansToDegrees(std.math.atan2(m.b, m.a));
     var next = stamp.deg - turn;
     next -= 360 * @round(next / 360);
@@ -468,14 +458,13 @@ fn turnStamp(self: Edit, annot: *Annot, stamp: Stamp, m: Matrix) Error!void {
         try self.call(.pdf_dict_del, .{ obj, name("Rotate") })
     else
         try self.call(.pdf_dict_put_real, .{ obj, name("Rotate"), @as(f64, next) });
-    // Dirty, so it is drawn anew: upright, or turned once updated
+    // Marks it dirty so it gets redrawn
     try self.call(.pdf_set_annot_rect, .{ annot, turnedBox(size, next, centre) });
 }
 
 // ---- Moving annotations between pages, and copying them through the clipboard ----
 
-/// Whether a copy of an annotation leaves entry `key` behind: those tying it to its page,
-/// its popup, the annotation it replies to and its name, and the type, which it is made with
+/// Entries not copied: links to page, popup, parent and name, and the type set at creation
 fn copySkips(self: Edit, key: *Obj) mupdf.Error!bool {
     inline for (.{ "P", "Popup", "IRT", "NM", "Parent", "Type", "Subtype" }) |n| {
         if (try self.call(.pdf_name_eq, .{ key, name(n) }) != 0) return true;
@@ -483,8 +472,8 @@ fn copySkips(self: Edit, key: *Obj) mupdf.Error!bool {
     return false;
 }
 
-/// A copy of annotation `src` on `page`. With `map`, from another document, grafting what
-/// it refers to, such as its appearance; else from the same one, sharing it.
+/// Copy `src` onto `page`. Pass `map` when `src` is from another document, to graft what it
+/// refers to; otherwise referenced objects such as its appearance are shared
 fn copyAnnot(self: Edit, src: ?*Obj, page: *Page, map: ?*mc.pdf_graft_map) mupdf.Error!*Annot {
     const subtype = try self.call(.pdf_dict_get_name, .{ src, name("Subtype") });
     const annot: *Annot = (try self.call(.pdf_create_annot_raw, .{ page, mc.pdf_annot_type_from_string(self.fz, subtype) })).?;
@@ -500,8 +489,7 @@ fn copyAnnot(self: Edit, src: ?*Obj, page: *Page, map: ?*mc.pdf_graft_map) mupdf
     return annot;
 }
 
-/// Move annotation `obj_num` from page `src_page` to page `dst_page`, transformed there by
-/// `m`; returns it there
+/// Returns the moved annotation's object number
 pub fn moveAnnot(self: Edit, src_page: usize, obj_num: i32, dst_page: usize, m: Matrix) Error!i32 {
     const src = try self.loadPage(self.pdf, src_page);
     defer self.dropPage(src);
@@ -517,8 +505,7 @@ pub fn moveAnnot(self: Edit, src_page: usize, obj_num: i32, dst_page: usize, m: 
     return self.objNum(copy);
 }
 
-/// Annotation `obj_num` of page `page_index` for the clipboard: a one-page PDF, on a
-/// page like its own, holding a copy of it; the caller owns it
+/// One-page PDF holding a copy of the annotation, for the clipboard; caller owns it
 pub fn clipAnnot(self: Edit, allocator: Allocator, page_index: usize, obj_num: i32) Error![]u8 {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
@@ -547,9 +534,7 @@ pub fn clipAnnot(self: Edit, allocator: Allocator, page_index: usize, obj_num: i
     return allocator.dupe(u8, data[0..len]);
 }
 
-/// Paste the annotation `data` holds, as `clipAnnot` made it, on page `page_index`: its
-/// top-left corner at `at`, or where it was, and moved onto the page if need be. Returns
-/// the new annotation.
+/// Paste `clipAnnot` data with its top-left at `at` (or its old place), kept on the page
 pub fn pasteAnnot(self: Edit, page_index: usize, data: []const u8, at: ?Point) Error!i32 {
     if (data.len == 0) return self.fail("Nothing to paste");
     const page = try self.loadPage(self.pdf, page_index);
@@ -565,7 +550,6 @@ pub fn pasteAnnot(self: Edit, page_index: usize, data: []const u8, at: ?Point) E
     defer mc.pdf_drop_graft_map(self.fz, map);
     const copy = try self.copyAnnot(mc.pdf_annot_obj(self.fz, src), page, map);
     defer mc.pdf_drop_annot(self.fz, copy);
-    // Its top-left corner at the point given, else where it was, and on the page
     const r = try self.call(.pdf_bound_annot, .{copy});
     const bounds = try self.call(.pdf_bound_page, .{ page, mc.FZ_CROP_BOX });
     var dx = if (at) |p| p.x - r.x0 else 0;
@@ -581,25 +565,23 @@ pub fn pasteAnnot(self: Edit, page_index: usize, data: []const u8, at: ?Point) E
 
 // ---- Pages ----
 
-/// Make the document's pages those at `order` (indices into the current ones), in that
-/// order: leaving a page out deletes it
+/// `order` indexes current pages; pages left out are deleted
 pub fn rearrangePages(self: Edit, order: []const c_int) Error!void {
     try self.call(.pdf_rearrange_pages, .{ self.pdf, @as(c_int, @intCast(order.len)), order.ptr, mc.PDF_CLEAN_STRUCTURE_KEEP });
 }
 
-/// Turn each of `pages` by `degrees`, a multiple of 90, clockwise
+/// `degrees` is a clockwise multiple of 90
 pub fn rotatePages(self: Edit, pages: []const c_int, degrees: i32) Error!void {
     for (pages) |p| {
         const page = try self.call(.pdf_lookup_page_obj, .{ self.pdf, p });
-        // Set on the page itself, as one it inherits may be shared by others
+        // Set on the page, since an inherited value may be shared
         const rotate = try self.call(.pdf_to_int, .{try self.call(.pdf_dict_get_inheritable, .{ page, name("Rotate") })});
         try self.call(.pdf_dict_put_int, .{ page, name("Rotate"), @as(i64, @mod(rotate + degrees, 360)) });
     }
 }
 
-/// Crop `pages` to `boxes`, what is drawn on each in PDF space as `contentIn` measured it,
-/// null for a blank page, left as is; or, with `crop.full`, the whole page less the
-/// margin, the crop taken away with none
+/// Crop to `boxes` from `contentIn` (null for blank pages, left alone), or with
+/// `crop.full` to the page less the margin; zero margin removes the crop
 pub fn cropPages(self: Edit, pages: []const c_int, boxes: []const ?Rect, crop: Document.Crop) Error!void {
     var all = mc.fz_empty_rect;
     if (!crop.full) for (boxes) |box| {
@@ -608,10 +590,10 @@ pub fn cropPages(self: Edit, pages: []const c_int, boxes: []const ?Rect, crop: D
     for (pages, 0..) |p, i| {
         const page = try self.call(.pdf_lookup_page_obj, .{ self.pdf, p });
         const media = try self.call(.pdf_dict_get_inheritable_rect, .{ page, name("MediaBox") });
-        // Set on the page itself, as one it inherits may be shared by others
+        // Set on the page, since an inherited value may be shared
         if (crop.full) {
-            // A margin wider than the page leaves it whole; without one, a page with no
-            // crop is left as it is
+            // A margin wider than the page keeps it whole; with no margin, uncropped
+            // pages are skipped
             const inset = mc.fz_expand_rect(media, -crop.margin);
             if (crop.margin == 0 and !try self.isCropped(@intCast(p))) continue;
             try self.call(.pdf_dict_put_rect, .{ page, name("CropBox"), if (isEmpty(inset)) media else inset });
@@ -622,21 +604,20 @@ pub fn cropPages(self: Edit, pages: []const c_int, boxes: []const ?Rect, crop: D
     }
 }
 
-/// Whether page `index` shows less than its whole MediaBox: a CropBox inside it
+/// Whether a CropBox hides part of the MediaBox
 pub fn isCropped(self: Edit, index: usize) mupdf.Error!bool {
     const page = try self.call(.pdf_lookup_page_obj, .{ self.pdf, @as(c_int, @intCast(index)) });
     const media = try self.call(.pdf_dict_get_inheritable_rect, .{ page, name("MediaBox") });
     const cropbox = try self.call(.pdf_dict_get_inheritable_rect, .{ page, name("CropBox") });
     if (isEmpty(cropbox)) return false;
-    // Only the part on the MediaBox shows; a hundredth of a point is no crop
+    // Tolerance of a hundredth of a point
     const shown = mc.fz_intersect_rect(cropbox, media);
     const tolerance = 0.01;
     return shown.x0 - media.x0 > tolerance or shown.y0 - media.y0 > tolerance or
         media.x1 - shown.x1 > tolerance or media.y1 - shown.y1 > tolerance;
 }
 
-/// Where page `index` may be drawn on: its whole MediaBox, beyond any crop, where the
-/// page is drawn (`area`), and how PDF space maps there (`ctm`)
+/// The whole MediaBox, ignoring crops, in page space, and the PDF-to-page `ctm`
 pub const PageArea = struct { area: Rect, ctm: Matrix };
 
 pub fn pageArea(self: Edit, index: usize) mupdf.Error!PageArea {
@@ -649,11 +630,10 @@ pub fn pageArea(self: Edit, index: usize) mupdf.Error!PageArea {
     return .{ .area = mc.fz_transform_rect(media, ctm), .ctm = ctm };
 }
 
-/// What of page `area` the page's display list `dl` draws on, in PDF space: drawn small
-/// and gray, the bounds of what isn't near white. Null if it is blank.
+/// Bounds of non-white content, in PDF space, from a small gray render; null if blank
 pub fn contentIn(fz: *mc.fz_context, dl: *mc.fz_display_list, page: PageArea) mupdf.Error!?Rect {
     const area = page.area;
-    const scale = 0.5; // 36 dpi: a pixel is two points
+    const scale = 0.5; // 36 dpi
     const ctm = mc.fz_concat(mc.fz_translate(-area.x0, -area.y0), mc.fz_scale(scale, scale));
     const bbox = mc.fz_round_rect(mc.fz_transform_rect(area, ctm));
     const pix = try mupdf.call(fz, .fz_new_pixmap_with_bbox, .{ mc.fz_device_gray(fz), bbox, null, @as(c_int, 0) });
@@ -691,7 +671,7 @@ pub fn contentIn(fz: *mc.fz_context, dl: *mc.fz_display_list, page: PageArea) mu
     return mc.fz_transform_rect(px, mc.fz_invert_matrix(mc.fz_concat(page.ctm, ctm)));
 }
 
-/// Insert a blank page of `width` x `height` points before page `at`
+/// Size in points
 pub fn insertBlankPage(self: Edit, at: usize, width: f32, height: f32) Error!void {
     const page = try self.call(.pdf_add_page, .{ self.pdf, makeRect(0, 0, width, height), @as(c_int, 0), null, null });
     defer mc.pdf_drop_obj(self.fz, page);
@@ -716,9 +696,8 @@ pub fn insertFiles(self: Edit, at: usize, paths: []const [*:0]const u8) Error!vo
 
 // ---- Outline ----
 
-/// Make the PDF's outline `items`, depth first. An item from the outline keeps what else
-/// it holds (its action, color, style); a new one goes to its page. None leaves the PDF
-/// without an outline.
+/// `items` are depth first. Existing items keep their action, color and style; new
+/// ones link to their page. Empty removes the outline.
 pub fn setOutline(self: Edit, items: []const Document.OutlineItem) Error!void {
     const root = try self.call(.pdf_dict_get, .{ try self.call(.pdf_trailer, .{self.pdf}), name("Root") });
     if (items.len == 0) return self.call(.pdf_dict_del, .{ root, name("Outlines") });
@@ -735,7 +714,7 @@ pub fn setOutline(self: Edit, items: []const Document.OutlineItem) Error!void {
         obj: ?*Obj = null,
         parent: ?usize = null,
         last: ?usize = null,
-        /// How many items show under it, opened
+        /// Visible descendants when open
         shown: i64 = 0,
     };
     const nodes = try self.allocator.alloc(Node, items.len);
@@ -750,7 +729,7 @@ pub fn setOutline(self: Edit, items: []const Document.OutlineItem) Error!void {
     var stack: [Document.max_outline_depth]usize = undefined;
     var depth: usize = 0;
     for (items, nodes, 0..) |item, *node, i| {
-        // At most one deeper than the item before
+        // Clamp to one deeper than the previous item
         const d = @min(item.depth, if (i == 0) 0 else depth + 1, Document.max_outline_depth - 1);
         depth = d;
         stack[d] = i;
@@ -769,8 +748,7 @@ pub fn setOutline(self: Edit, items: []const Document.OutlineItem) Error!void {
         try self.call(.pdf_dict_put, .{ p_obj, name("Last"), node.obj });
         p_last.* = i;
     }
-    // Children come after their parents: counted backwards, each is counted whole before
-    // its parent
+    // Backwards, so each child's count is complete before its parent's
     var root_shown: i64 = 0;
     var i = items.len;
     while (i > 0) {
@@ -783,8 +761,8 @@ pub fn setOutline(self: Edit, items: []const Document.OutlineItem) Error!void {
     try self.call(.pdf_dict_put_int, .{ outlines, name("Count"), root_shown });
 }
 
-/// The item's object, emptied of its place in the tree: its own, if it is an outline item
-/// not taken yet, else a new one going to its page
+/// Reuses the item's object if unclaimed, else makes a new one to its page; tree links
+/// cleared
 fn outlineObject(self: Edit, item: Document.OutlineItem, outlines: ?*Obj, taken: *std.AutoHashMapUnmanaged(i32, void)) Error!*Obj {
     var found: ?*Obj = null;
     if (item.obj > 0 and item.obj < mc.pdf_xref_len(self.fz, self.pdf)) {
@@ -804,7 +782,7 @@ fn outlineObject(self: Edit, item: Document.OutlineItem, outlines: ?*Obj, taken:
     return obj;
 }
 
-/// A destination for a new item: the top of page `page`, from `y` down it
+/// XYZ destination at `y` points down page `page`
 fn newDest(self: Edit, page: usize, y: f32) mupdf.Error!*Obj {
     const page_obj = try self.call(.pdf_lookup_page_obj, .{ self.pdf, @as(c_int, @intCast(page)) });
     var box: Rect = undefined;
@@ -823,15 +801,13 @@ fn newDest(self: Edit, page: usize, y: f32) mupdf.Error!*Obj {
 
 // ---- Text ----
 
-/// Remove the page text overlapping `remove` on page `page_index`, as `eraseText` does,
-/// then write FreeText `spec` unless it holds no text. Returns that annotation, if any.
+/// `eraseText`, then add FreeText `spec` unless empty
 pub fn replaceText(self: Edit, page_index: usize, remove: Rect, spec: AnnotSpec) Error!?i32 {
     try self.eraseText(page_index, remove);
     if (std.mem.len(spec.contents.?) == 0) return null;
     return try self.addAnnot(page_index, spec);
 }
 
-/// Mark `spec`'s area for redaction and apply it at once
 pub fn redactNow(self: Edit, page_index: usize, spec: AnnotSpec) Error!void {
     try self.redact(page_index, try self.addAnnot(page_index, spec));
 }

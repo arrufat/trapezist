@@ -28,19 +28,16 @@ pub const RenderedPixmap = struct {
         std.c.free(self.samples);
     }
 
-    /// How `draw` lays out its pixels
     const Layout = struct {
-        /// BGRA, Cairo's byte order on little-endian; else RGBA
+        /// BGRA (Cairo's order on little-endian); else RGBA
         bgr: bool = false,
         /// Premultiplied over transparency; else over white
         transparent: bool = false,
-        /// An opaque render then has its luminance inverted and is tinted as dark mode
-        /// reads
+        /// Invert luminance and tint an opaque render for dark mode
         dark: bool = false,
     };
 
-    /// `dl` drawn through `ctm` onto the device pixels of `bbox`, 4 bytes each.
-    /// Thread-safe with a context of the thread's own.
+    /// 4 bytes per pixel. Thread-safe given a per-thread context.
     fn draw(ctx: *mupdf.Ctx, dl: *mc.fz_display_list, ctm: mupdf.Matrix, bbox: mupdf.IRect, layout: Layout) ?RenderedPixmap {
         const w = bbox.x1 - bbox.x0;
         const h = bbox.y1 - bbox.y0;
@@ -76,16 +73,15 @@ pub const RenderedPixmap = struct {
     }
 };
 
-/// The transform drawing a page at `scale`, turned `rotation_deg` clockwise
+/// `rotation_deg` is clockwise
 fn pageTransform(scale: f32, rotation_deg: i32) mupdf.Matrix {
     return mupdf.preRotate(mupdf.scale(scale, scale), @floatFromInt(rotation_deg));
 }
 
-/// Pages are drawn at most this many pixels across, which a texture can hold
+/// Largest page render side, in pixels; what a texture can hold
 const MAX_PAGE_PIXELS = 16384;
 
-/// Where page display list `dl` lands drawn at `scale`, turned `rotation_deg`: through
-/// `ctm`, onto the device pixels `bbox`, or with `clip` those of one tile of it
+/// Transform and device bbox for drawing `dl`; with `clip`, the bbox of that tile only
 fn placePage(ctx: *mupdf.Ctx, dl: *mc.fz_display_list, scale: f32, rotation_deg: i32, clip: ?Clip) ?struct { ctm: mupdf.Matrix, bbox: mupdf.IRect } {
     if (scale <= 0) return null;
     const bounds = mupdf.boundDisplayList(ctx, dl);
@@ -108,19 +104,17 @@ fn placePage(ctx: *mupdf.Ctx, dl: *mc.fz_display_list, scale: f32, rotation_deg:
     return .{ .ctm = ctm, .bbox = bbox };
 }
 
-/// Frees `RenderedPixmap.samples` once handed over, as to a GdkTexture
+/// Frees `RenderedPixmap.samples` after handing them off, e.g. to a GdkTexture
 pub fn freeSamples(samples: ?*anyopaque) callconv(.c) void {
     std.c.free(samples);
 }
 
-/// The standard fonts MuPDF draws FreeText annotations in, in the toolbar's order; it
-/// draws any other font name in Helvetica
+/// FreeText fonts, in toolbar order; MuPDF draws any other font name as Helvetica
 pub const FreeTextFont = enum(u8) {
     sans,
     serif,
     mono,
 
-    /// The name MuPDF knows it by
     pub fn pdfName(self: FreeTextFont) [:0]const u8 {
         return switch (self) {
             .sans => "Helv",
@@ -129,7 +123,6 @@ pub const FreeTextFont = enum(u8) {
         };
     }
 
-    /// The font MuPDF draws `name` in
     pub fn of(name: []const u8) FreeTextFont {
         for ([_]FreeTextFont{ .serif, .mono }) |f| if (std.mem.eql(u8, name, f.pdfName())) return f;
         return .sans;
@@ -141,9 +134,9 @@ pub const OutlineItem = struct {
     page: ?usize,
     y_pt: f32,
     depth: u32,
-    /// A PDF's item, by its object, to edit it; 0 for a new one
+    /// PDF object number; 0 for a new item
     obj: i32 = 0,
-    /// Its children shown, in other apps' outlines
+    /// Expanded in other apps
     open: bool = false,
 };
 
@@ -159,7 +152,7 @@ pub const SelectionRect = geometry.RectPt;
 
 pub const Matrix = mupdf.Matrix;
 
-// The shim's geometry is MuPDF's, which these share
+// These types must share MuPDF's layout
 comptime {
     for ([_][2]type{ .{ SelectionRect, mc.fz_rect }, .{ geometry.PointPt, mc.fz_point } }) |pair| {
         const Z, const C = pair;
@@ -170,7 +163,7 @@ comptime {
     }
 }
 
-/// `value` as T, laid out alike
+/// Reinterpret `value` as T of the same layout
 fn as(comptime T: type, value: anytype) T {
     return @as(*const T, @ptrCast(&value)).*;
 }
@@ -180,7 +173,7 @@ pub const PageLink = struct {
     target: LinkTarget,
 };
 
-/// One font the document uses, as Papers lists them
+/// A document font, described as Papers lists them
 pub const FontInfo = struct {
     /// Without a subset's "ABCDEF+" prefix
     name: [128]u8 = @splat(0),
@@ -190,7 +183,7 @@ pub const FontInfo = struct {
     encoding: [64]u8 = @splat(0),
     embedded: c_int = 0,
     subset: c_int = 0,
-    /// One of the 14 fonts every reader has, not embedded
+    /// One of the standard 14, not embedded
     standard: c_int = 0,
 
     pub fn fromFacts(fz: *mc.fz_context, ff: Read.FontFacts) FontInfo {
@@ -227,20 +220,20 @@ pub const FontInfo = struct {
         return fi;
     }
 
-    /// The name of an encoding, without the "Encoding" of "WinAnsiEncoding"
+    /// "WinAnsiEncoding" -> "WinAnsi"
     fn trimEncoding(name: []const u8) []const u8 {
         return if (name.len > 8 and std.mem.endsWith(u8, name, "Encoding")) name[0 .. name.len - 8] else name;
     }
 };
 
-/// Copy `s` into `buf`, as much as fits before a NUL
+/// Copy `s` into `buf`, truncated to fit a NUL terminator
 fn copyZ(buf: []u8, s: []const u8) void {
     const n = @min(s.len, buf.len - 1);
     @memcpy(buf[0..n], s[0..n]);
     buf[n] = 0;
 }
 
-/// The name of a standard paper size `w` × `h` points, either way round
+/// Standard paper size name for `w` × `h` points, in either orientation
 pub fn paperName(w: f32, h: f32) ?[]const u8 {
     const sizes = [_]struct { []const u8, f32, f32 }{
         .{ "A3", 842, 1191 },      .{ "A4", 595, 842 },     .{ "A5", 420, 595 },
@@ -272,11 +265,10 @@ pub const ExtractedImage = struct {
 
 pub const SearchOptions = struct {
     case_sensitive: bool = false,
-    /// Match the query only between word boundaries (a regexp MuPDF searches with)
+    /// Implemented as a regexp
     whole_words: bool = false,
     /// "cafe" finds "café"
     ignore_accents: bool = false,
-    /// The query is a regular expression
     regex: bool = false,
 
     pub fn usesRegex(self: SearchOptions) bool {
@@ -291,7 +283,7 @@ pub const SearchOptions = struct {
         return f;
     }
 
-    /// The needle MuPDF searches for `query`: the query itself, or a regexp built from it
+    /// The query, or a regexp built from it for whole words
     pub fn needle(self: SearchOptions, allocator: Allocator, query: []const u8) ![:0]u8 {
         if (!self.whole_words) return allocator.dupeSentinel(u8, query, 0);
         var out: std.ArrayList(u8) = .empty;
@@ -310,27 +302,27 @@ pub const SearchOptions = struct {
 
 pub const SearchMatch = struct {
     page_index: usize,
-    /// Around the match on its first line
+    /// Match bounds on its first line
     rect: SelectionRect,
-    /// Around it on each further line it spans
+    /// Bounds on each further line
     more: []const SelectionRect = &.{},
-    /// The text of the match's first line
+    /// Text of the match's first line
     context: ?[:0]u8 = null,
     /// Byte range of the match within `context`
     match_start: usize = 0,
     match_len: usize = 0,
 
-    /// Free what the match owns: `more` and `context`
+    /// Frees `more` and `context`
     pub fn deinit(self: SearchMatch, allocator: Allocator) void {
         allocator.free(self.more);
         if (self.context) |cx| allocator.free(cx);
     }
 };
 
-/// An annotation's PDF subtype, numbered as MuPDF's `enum pdf_annot_type`
+/// Values match MuPDF's `enum pdf_annot_type`
 pub const AnnotType = enum(c_int) {
     unknown = mc.PDF_ANNOT_UNKNOWN,
-    /// A sticky note: an icon holding text (PDF's Text)
+    /// Sticky note (PDF's Text)
     note = mc.PDF_ANNOT_TEXT,
     free_text = mc.PDF_ANNOT_FREE_TEXT,
     line = mc.PDF_ANNOT_LINE,
@@ -342,18 +334,18 @@ pub const AnnotType = enum(c_int) {
     underline = mc.PDF_ANNOT_UNDERLINE,
     squiggly = mc.PDF_ANNOT_SQUIGGLY,
     strike_out = mc.PDF_ANNOT_STRIKE_OUT,
-    /// An area marked for redaction, not yet applied
+    /// Marked for redaction, not yet applied
     redact = mc.PDF_ANNOT_REDACT,
-    /// A picture, or a rubber stamp
+    /// Image or rubber stamp
     stamp = mc.PDF_ANNOT_STAMP,
-    /// A caret marking where text is to be inserted, which its text says
+    /// Insertion point; its text is what to insert
     caret = mc.PDF_ANNOT_CARET,
     ink = mc.PDF_ANNOT_INK,
     file_attachment = mc.PDF_ANNOT_FILE_ATTACHMENT,
     widget = mc.PDF_ANNOT_WIDGET,
     _,
 
-    /// The types edited alike
+    /// Groups of types edited alike
     pub const Kind = enum { other, markup, free_text, ink, widget, redact, stamp, note, caret, shape };
 
     pub fn kind(self: AnnotType) Kind {
@@ -371,12 +363,11 @@ pub const AnnotType = enum(c_int) {
         };
     }
 
-    /// What dragging an annotation or its handles does, each allowing those before it
+    /// Each level allows those before it
     pub const Drag = enum { none, move, resize, stretch, turn };
 
-    /// Whether annotations of this type can be dragged as `drag` says. Notes and carets
-    /// keep their size; text resizes with its font; ellipses stretch but keep an upright
-    /// box; drawings, lines, polygons and pictures turn, and rectangles turn into polygons.
+    /// Free text resizes with its font; ellipses keep an upright box; rectangles become
+    /// polygons when turned
     pub fn can(self: AnnotType, drag: Drag) bool {
         const most: Drag = switch (self) {
             .note, .caret => .move,
@@ -389,12 +380,12 @@ pub const AnnotType = enum(c_int) {
     }
 };
 
-/// The shapes drawn, in the order of the toolbar's
+/// In toolbar order
 pub const Shape = enum(u8) {
     arrow,
     rectangle,
     ellipse,
-    /// Placed corner by corner, with `addPolygon`
+    /// Placed corner by corner with `addPolygon`
     polygon,
 };
 
@@ -415,16 +406,15 @@ pub const PageAnnot = struct {
     color: [3]f32,
     font_size: f32,
     font_name: [16]u8 = @splat(0),
-    /// Stroke width of an Ink annotation or a shape, in points
+    /// Ink or shape stroke width, in points
     border_width: f32 = 0.0,
     contents: ?[:0]u8,
-    /// Who wrote it, if it says
     author: ?[:0]u8 = null,
-    /// When it was last changed, in seconds since 1970; 0 if it doesn't say
+    /// Unix seconds; 0 if unknown
     modified: i64 = 0,
-    /// The annotation it answers, if it is a reply
+    /// Parent object number for replies; 0 otherwise
     in_reply_to: i32 = 0,
-    /// Whether `color` is the annotation's own
+    /// Whether `color` is set, rather than a default
     has_color: bool = false,
 };
 
@@ -451,55 +441,51 @@ root_ctx: *mupdf.Ctx,
 doc: Doc,
 page_sizes: []geometry.PageSizePt,
 outline: ?[]OutlineItem = null,
-/// Each page's label, looked up once on first use (main thread); null when the PDF has
-/// none. Drawing them shouldn't wait on the document lock the render workers hold.
+/// Loaded once on first use (main thread), so drawing labels never waits on the
+/// document lock; null when the PDF has none
 page_labels: ?[]?[:0]u8 = null,
 page_labels_loaded: bool = false,
-/// Structured text of the pages last hovered or selected (main thread only)
+/// Recently hovered or selected pages (main thread only)
 stext_cache: [4]?StextEntry = @splat(null),
 stext_tick: u64 = 0,
 page_links: []?[]PageLink,
-/// Per-page annotation cache (GTK main thread only); dropped by invalidatePage/invalidateAllPages.
+/// Main thread only; dropped by invalidatePage/invalidateAllPages
 page_annots: []?[]PageAnnot,
 is_pdf: bool,
-/// Laid out by MuPDF (EPUB, MOBI, FB2…), so its pages follow the text size
+/// EPUB, MOBI, FB2…; pages depend on the text size
 is_reflowable: bool,
 
 dl_mutex: Io.Mutex = .init,
 dl_cache: std.ArrayList(DisplayListEntry) = .empty,
 dl_tick: u64 = 0,
-/// Pages whose display list a worker is currently building (guarded by dl_mutex)
+/// Pages with a display list being built (requires dl_mutex)
 dl_building: std.ArrayList(usize) = .empty,
-/// Signalled when a build finishes, waking workers waiting on the same page
+/// Signalled when a build finishes
 dl_built: Io.Condition = .init,
-/// Bumped by every invalidation, so a build that started before one is not cached
+/// Bumped on invalidation; builds started under an older epoch are not cached
 dl_epoch: u64 = 0,
-/// Annotation left out of rendering while it is edited in place
+/// Hidden from rendering while edited in place
 hidden_annot: ?AnnotRef = null,
-/// The page of the annotation left out of rendering, kept loaded so MuPDF's later loads of
-/// it return it, with the annotation's flag; and the annotation. Under the document's lock.
+/// Page of the hidden annotation, kept loaded so MuPDF's later loads return it with the
+/// hidden flag. Requires the document lock.
 hidden: ?struct { page: *mc.pdf_page, obj_num: i32 } = null,
-/// What each undo step changed
 steps: std.ArrayList(Step) = .empty,
-/// Where each page went in the last change to the pages (its undo or redo included):
-/// page `i` before it is page `page_map[i]` after, or null if it went. Null when not
-/// known.
+/// Old page `i` is now `page_map[i]`, null if deleted, after the last page change (undo
+/// and redo included); null when unknown
 page_map: ?[]?usize = null,
-/// As `page_map`, but null too for the pages turned, whose renders no longer fit them
+/// As `page_map`, but also null for rotated pages, whose renders no longer fit
 render_map: ?[]?usize = null,
-/// The undo position after the last edit, undo or redo
 undo_pos: c_int = 0,
-/// The modification date was set by hand since the last save: saving keeps it
+/// Modification date set by hand since the last save; saving keeps it
 mod_date_set: bool = false,
-/// The title epub.title reads, in place of MuPDF's
+/// From epub.title, replacing MuPDF's
 epub_title: ?[]u8 = null,
-/// Why the last edit, undo, save or change to the pages failed, as MuPDF told. Written
-/// on the main thread only: the render workers' calls record no errors.
+/// MuPDF's message for the last failed edit, undo, save or page change. Main thread
+/// only; render workers record no errors.
 last_error: [256]u8 = @splat(0),
-/// Told of every change made through this handle, once it is made
+/// Called after every change made through this handle
 on_change: ?ChangeListener = null,
-/// Counts the changes to what pages show or where they are, so work begun before one can
-/// tell it is out of date
+/// Bumped on content or page changes, so in-flight work can detect it is stale
 content_changes: u64 = 0,
 
 pub const AnnotRef = struct {
@@ -530,24 +516,23 @@ pub fn open(
     return openWithLayout(allocator, io, path_z, password_z, .{}, err_buf);
 }
 
-/// How reflowable documents (EPUB, MOBI, FB2…) are laid out
+/// Layout for reflowable documents (EPUB, MOBI, FB2…)
 pub const BookLayout = struct {
     /// Text size, in points; 0 keeps MuPDF's default
     em: f32 = 0,
-    /// Styled by the book's own stylesheets: off, by MuPDF's alone
+    /// Use the book's stylesheets; off uses MuPDF's only
     document_css: bool = true,
-    /// A stylesheet over the book's own
+    /// Applied over the book's stylesheets
     css: ?[*:0]const u8 = null,
 };
 
-/// What is kept for each page: its size, and its links and annotations once read
+/// Per-page sizes, and links and annotations once read
 const PageTables = struct {
     sizes: []geometry.PageSizePt,
     links: []?[]PageLink,
     annots: []?[]PageAnnot,
 
-    /// Tables for `count_i` pages, sized from the document. Unless `strict`, sizes that
-    /// can't be read are `fallback_page_size` rather than an error.
+    /// Unless `strict`, unreadable sizes become `fallback_page_size` instead of an error
     fn load(allocator: Allocator, r: Read, count_i: c_int, strict: bool) error{ OutOfMemory, PageSizeFailed }!PageTables {
         const count: usize = if (count_i > 0) @intCast(count_i) else 0;
         const sizes = try allocator.alloc(geometry.PageSizePt, count);
@@ -579,12 +564,11 @@ const PageTables = struct {
     }
 };
 
-/// The open document, and the lock the calls on it are made under. It is recursive, as the
-/// calls of an undo step take it again.
+/// The document and its lock, recursive because calls within an undo step relock it
 const Doc = struct {
     fz: *mc.fz_document,
     mutex: mupdf.Mutex = .{},
-    /// The thread holding the lock, 0 for none, and how many times it took it
+    /// Holding thread (0 for none) and recursion depth
     owner: std.atomic.Value(std.Thread.Id) = .init(0),
     depth: u32 = 0,
 
@@ -605,7 +589,6 @@ const Doc = struct {
         d.mutex.unlock();
     }
 
-    /// The document's PDF, or null if it is not one
     fn pdf(d: *const Doc, fz: *mc.fz_context) ?*mc.pdf_document {
         return mc.pdf_specifics(fz, d.fz);
     }
@@ -618,11 +601,10 @@ const OpenedFile = struct {
     is_reflowable: bool,
 };
 
-/// Open the document at `path` in `fz`, whose context is its alone. Reflowable documents
-/// are laid out on A5 pages as `book` says. `needs_password` is set when it fails for want
+/// `fz` must be dedicated to this document. Sets `needs_password` when failing for lack
 /// of the right password.
 fn openFile(fz: *mc.fz_context, path: [*:0]const u8, password: ?[*:0]const u8, book: BookLayout, needs_password: *bool) mupdf.Error!OpenedFile {
-    // Read when the document is laid out
+    // Must be set before layout
     mc.fz_set_use_document_css(fz, @intFromBool(book.document_css));
     if (book.css) |css| try mupdf.call(fz, .fz_set_user_css, .{css});
     const doc = try mupdf.call(fz, .fz_open_document, .{path}) orelse return mupdf.fail(fz, "Couldn't open the document");
@@ -645,7 +627,6 @@ fn openFile(fz: *mc.fz_context, path: [*:0]const u8, password: ?[*:0]const u8, b
     };
 }
 
-/// Open `path_z`, laying it out as `book` says when it is reflowable
 pub fn openWithLayout(
     allocator: Allocator,
     io: Io,
@@ -688,25 +669,23 @@ pub fn openWithLayout(
     return self;
 }
 
-/// Why the last edit, undo, save or change to the pages failed; empty when MuPDF didn't say
+/// Empty when MuPDF gave no message
 pub fn lastError(self: *const Document) []const u8 {
     return std.mem.sliceTo(&self.last_error, 0);
 }
 
-/// Forget the last error once it has been shown, so a later failure that never reached
-/// MuPDF can't repeat it
+/// Call once shown, so a later failure outside MuPDF doesn't repeat it
 pub fn clearError(self: *Document) void {
     self.last_error[0] = 0;
 }
 
-/// `err`, for a shim call that failed, keeping MuPDF's message for `lastError`
+/// Keep MuPDF's message for `lastError` and return `err`
 fn fail(self: *Document, err: anytype) @TypeOf(err) {
     copyZ(&self.last_error, mupdf.caughtMessage(self.root_ctx));
     return err;
 }
 
-/// Make a change of the PDF, `f` given an Edit and `args`, as one undo step named `name`,
-/// or with `merge` as part of the last one: undone if it fails, failing with `err`
+/// Run `f` as undo step `name`, or merged into the last one; abandoned on failure
 fn editStep(self: *Document, name: [*:0]const u8, merge: bool, err: anytype, comptime f: anytype, args: anytype) @TypeOf(err)!EditResult(f) {
     self.doc.lock();
     defer self.doc.unlock();
@@ -714,7 +693,7 @@ fn editStep(self: *Document, name: [*:0]const u8, merge: bool, err: anytype, com
     const pdf = self.needPdf() catch return self.fail(err);
     beginStep(fz, pdf, name, merge) catch return self.fail(err);
     const result = @call(.auto, f, .{self.editor()} ++ args) catch |e| {
-        // The failed call's message, before undoing the step may replace it
+        // Copy before abandoning the operation overwrites it
         copyZ(&self.last_error, if (e == error.OutOfMemory) "Out of memory" else mupdf.caughtMessage(self.root_ctx));
         mupdf.call(fz, .pdf_abandon_operation, .{pdf}) catch {};
         return err;
@@ -723,7 +702,6 @@ fn editStep(self: *Document, name: [*:0]const u8, merge: bool, err: anytype, com
     return result;
 }
 
-/// Begin an undo step named `name`, or with `merge` go on with the last one
 fn beginStep(fz: *mc.fz_context, pdf: *mc.pdf_document, name: [*:0]const u8, merge: bool) mupdf.Error!void {
     try mupdf.call(fz, .pdf_enable_journal, .{pdf});
     if (merge and mc.pdf_can_undo(fz, pdf) != 0) {
@@ -733,13 +711,12 @@ fn beginStep(fz: *mc.fz_context, pdf: *mc.pdf_document, name: [*:0]const u8, mer
     }
 }
 
-/// The document's PDF, failing for any other document
 fn needPdf(self: *Document) mupdf.Error!*mc.pdf_document {
     return self.doc.pdf(self.root_ctx.fz) orelse mupdf.fail(mupdf.context(self.root_ctx), "Not a PDF");
 }
 
-/// `f(fz, pdf, args...)` on the document's PDF under its lock; a failure, with why kept for
-/// `lastError`, fails with `err`
+/// `f(fz, pdf, args...)` under the document lock; on failure, keeps the message and
+/// returns `err`
 fn withPdf(self: *Document, err: anytype, comptime f: anytype, args: anytype) @TypeOf(err)!void {
     self.doc.lock();
     defer self.doc.unlock();
@@ -747,8 +724,7 @@ fn withPdf(self: *Document, err: anytype, comptime f: anytype, args: anytype) @T
     @call(.auto, f, .{ mupdf.context(self.root_ctx), pdf } ++ args) catch return self.fail(err);
 }
 
-/// Change the pages, as `editStep`, showing the annotation edited in place again first, as
-/// its page may go
+/// `editStep` that first unhides the annotation being edited, since its page may go
 fn pagesStep(self: *Document, name: [*:0]const u8, err: anytype, comptime f: anytype, args: anytype) @TypeOf(err)!EditResult(f) {
     self.hideAnnot(null);
     return self.editStep(name, false, err, f, args);
@@ -758,7 +734,7 @@ fn EditResult(comptime f: anytype) type {
     return @typeInfo(@typeInfo(@TypeOf(f)).@"fn".return_type.?).error_union.payload;
 }
 
-/// Reads of the document with `ctx`; the caller holds the document's lock
+/// Requires the document lock
 fn reader(self: *Document, ctx: *mupdf.Ctx) Read {
     return readerOf(ctx, self.doc.fz);
 }
@@ -767,14 +743,14 @@ fn readerOf(ctx: *mupdf.Ctx, doc: *mc.fz_document) Read {
     return .{ .fz = ctx.fz, .doc = doc, .pdf = mc.pdf_specifics(ctx.fz, doc) };
 }
 
-/// `f(reader, args...)`, reading with `ctx` under the document's lock
+/// `f(reader, args...)` under the document lock
 fn read(self: *Document, ctx: *mupdf.Ctx, comptime f: anytype, args: anytype) @typeInfo(@TypeOf(f)).@"fn".return_type.? {
     self.doc.lock();
     defer self.doc.unlock();
     return @call(.auto, f, .{self.reader(ctx)} ++ args);
 }
 
-/// Edits of the PDF, which must be one; the caller holds the document's lock
+/// Must be a PDF. Requires the document lock.
 fn editor(self: *Document) Edit {
     return .{
         .fz = mupdf.context(self.root_ctx),
@@ -785,23 +761,20 @@ fn editor(self: *Document) Edit {
     };
 }
 
-/// Who annotations made are by, in any document; empty for no one. Main thread only.
+/// Author for new annotations in all documents; empty for none. Main thread only.
 var annot_author: [255:0]u8 = @splat(0);
 
-/// What a change touched, as told to `on_change`
 pub const Change = union(enum) {
-    /// The content (drawing, annotations) of these pages
+    /// Content (drawing, annotations) of these pages
     pages: []const usize,
     /// The content of any page
     all_pages,
-    /// Only how these pages are drawn, not the PDF: an annotation left out while edited
-    /// in place, or shown again
+    /// Rendering only, not the PDF, e.g. an annotation hidden while edited in place
     drawing: []const usize,
-    /// The pages themselves: their number, order, sizes or rotation; `page_map` and
-    /// `render_map` tell where each went
+    /// Page count, order, sizes or rotation; see `page_map` and `render_map`
     layout,
     metadata,
-    /// The bookmarks: `getOutline` reads them again
+    /// `getOutline` rereads it
     outline,
 };
 
@@ -845,12 +818,11 @@ pub fn deinit(self: *Document) void {
     self.allocator.destroy(self);
 }
 
-/// The document's own title from its metadata, trimmed, or null if it has none
 pub fn title(self: *Document, buf: []u8) ?[]const u8 {
     return self.metadata("info:Title", buf);
 }
 
-/// Set metadata `key` ("info:Author"…) to `value`, a change to save like any other
+/// `key` is "info:Author"…
 pub fn setMetadata(self: *Document, key: [*:0]const u8, value: [:0]const u8) !void {
     {
         self.doc.lock();
@@ -861,23 +833,22 @@ pub fn setMetadata(self: *Document, key: [*:0]const u8, value: [:0]const u8) !vo
     self.notify(.metadata);
 }
 
-/// Metadata `key` holding a PDF date ("info:CreationDate"…), as seconds since 1970, or
-/// null if it has none
+/// PDF date at `key` ("info:CreationDate"…) as Unix seconds
 pub fn date(self: *Document, key: [*:0]const u8) ?i64 {
     var buf: [64]u8 = undefined;
     const text = self.metadata(key, &buf) orelse return null;
-    // metadata() trims, but the text is still within buf, NUL-terminated after it
+    // Trimmed, but still NUL-terminated within buf
     return mupdf.parseDate(self.root_ctx, @ptrCast(text.ptr));
 }
 
-/// Set metadata `key` to the PDF date `seconds` since 1970, as setMetadata does
+/// `seconds` is Unix time
 pub fn setDate(self: *Document, key: [*:0]const u8, seconds: i64) !void {
     var buf: [32]u8 = undefined;
     const text = mupdf.formatDate(self.root_ctx, seconds, &buf) orelse return error.MetadataFailed;
     try self.setMetadata(key, text);
 }
 
-/// MuPDF metadata `key` ("format", "encryption", "info:Author"…), trimmed, or null
+/// `key` is "format", "encryption", "info:Author"…; trimmed, null if empty
 pub fn metadata(self: *Document, key: [*:0]const u8, buf: []u8) ?[]const u8 {
     const text = if (self.epub_title != null and std.mem.eql(u8, std.mem.span(key), "info:Title")) text: {
         const n = @min(self.epub_title.?.len, buf.len);
@@ -904,22 +875,19 @@ pub fn freePageLabels(allocator: Allocator, labels: []const ?[:0]u8) void {
     allocator.free(labels);
 }
 
-/// Page `index`'s label, such as "iv" or "A-3", or null when the PDF has no labels or
-/// the label is just the page number
+/// Such as "iv" or "A-3"; null when the PDF has none or it is the page number
 pub fn pageLabel(self: *Document, index: usize) ?[:0]const u8 {
     self.loadPageLabels();
     const labels = self.page_labels orelse return null;
     return if (index < labels.len) labels[index] else null;
 }
 
-/// Whether some page has a label other than its number
 pub fn hasPageLabels(self: *Document) bool {
     self.loadPageLabels();
     return self.page_labels != null;
 }
 
-/// The first page labelled `label`, or null if none is. Pages whose label is their
-/// number match it too.
+/// First page labelled `label`; unlabelled pages match their number
 pub fn findPageLabel(self: *Document, label: []const u8) ?usize {
     self.loadPageLabels();
     const labels = self.page_labels orelse return null;
@@ -945,12 +913,11 @@ pub fn getOutline(self: *Document) []const OutlineItem {
     return self.outline.?;
 }
 
-/// Outlines nested deeper are cut there, and longer ones (a PDF's may loop) cut short
+/// Limits on outline depth and size; a PDF's outline may loop
 pub const max_outline_depth = 64;
 const max_outline_items = 100_000;
 
-/// The outline as MuPDF's iterator walks it, depth first, with a PDF's own objects
-/// followed alongside, so each item is known by its object to edit it
+/// Depth first via MuPDF's iterator, tracking the PDF objects alongside for editing
 fn readOutline(self: *Document) (mupdf.Error || Allocator.Error)![]OutlineItem {
     const fz = mupdf.context(self.root_ctx);
     const doc = self.doc.fz;
@@ -993,11 +960,11 @@ fn readOutline(self: *Document) (mupdf.Error || Allocator.Error)![]OutlineItem {
                 objs[depth] = try mupdf.call(fz, .pdf_dict_get, .{ objs[depth - 1], mupdf.pdfName("First") });
                 continue;
             },
-            // Below a childless item: back to it
+            // Childless item: step back up
             mc.FZ_OUTLINE_ITERATOR_AT_EMPTY => _ = try mupdf.call(fz, .fz_outline_iterator_up, .{it}),
             else => {},
         };
-        // On to the next item, or its parent's, or theirs
+        // Next sibling, else climb to an ancestor's next sibling
         while (true) {
             const at = try mupdf.call(fz, .fz_outline_iterator_next, .{it});
             objs[depth] = try mupdf.call(fz, .pdf_dict_get, .{ objs[depth], mupdf.pdfName("Next") });
@@ -1010,20 +977,18 @@ fn readOutline(self: *Document) (mupdf.Error || Allocator.Error)![]OutlineItem {
     return items.toOwnedSlice(self.allocator);
 }
 
-/// An entry of a PDF's layer list: a heading, or a layer turned on or off alone or, as a
-/// radio, one of a group
+/// A layer list entry: a heading, a checkbox, or a radio in a group
 pub const Layer = struct {
     text: [:0]u8,
     depth: u32,
     kind: Kind,
     shown: bool,
-    /// It can't be turned on or off
     locked: bool,
 
     pub const Kind = enum { label, checkbox, radio };
 };
 
-/// The PDF's layer list, none for other documents; free it with `freeLayers`
+/// Empty if not a PDF; free with `freeLayers`
 pub fn layers(self: *Document, allocator: Allocator) ![]Layer {
     return self.read(self.root_ctx, Read.layers, .{allocator}) catch |e| switch (e) {
         error.OutOfMemory => e,
@@ -1036,8 +1001,7 @@ pub fn freeLayers(allocator: Allocator, items: []const Layer) void {
     allocator.free(items);
 }
 
-/// Show layer entry `index` or hide it, as a click on its check box does; only the
-/// drawing of the pages changes, which are to be rendered again
+/// As clicking its check box; only rendering changes
 pub fn toggleLayer(self: *Document, index: usize) !void {
     {
         self.doc.lock();
@@ -1057,8 +1021,7 @@ pub fn freeLinks(allocator: Allocator, links: []const PageLink) void {
     allocator.free(links);
 }
 
-/// Lazily load and cache interactive links for `page_index` (main thread).
-/// The links of `page_index` if they are listed already: nothing is read
+/// Null if not loaded yet; reads nothing
 pub fn cachedPageLinks(self: *const Document, page_index: usize) ?[]const PageLink {
     return if (page_index < self.page_links.len) self.page_links[page_index] else null;
 }
@@ -1066,13 +1029,13 @@ pub fn cachedPageLinks(self: *const Document, page_index: usize) ?[]const PageLi
 pub fn getPageLinks(self: *Document, page_index: usize) []const PageLink {
     if (page_index >= self.page_links.len) return &.{};
     if (self.page_links[page_index]) |cached| return cached;
-    // A failure is kept too, so a draw doesn't ask again and again
+    // Cache failures too, so drawing doesn't retry every frame
     const links: []PageLink = self.read(self.root_ctx, Read.pageLinks, .{ self.allocator, page_index }) catch &.{};
     self.page_links[page_index] = links;
     return links;
 }
 
-/// Whether `needle_z` can be searched for with `options` (a regexp may not compile)
+/// False if the regexp doesn't compile
 pub fn searchNeedleValid(self: *Document, needle_z: [:0]const u8, options: SearchOptions) bool {
     const fz = mupdf.context(self.root_ctx);
     const search = mupdf.call(fz, .fz_new_search, .{ needle_z.ptr, @as(mc.fz_search_options, @intCast(options.flags())) }) catch return false;
@@ -1080,13 +1043,13 @@ pub fn searchNeedleValid(self: *Document, needle_z: [:0]const u8, options: Searc
     return true;
 }
 
-/// The match `m`, on page `page_index`: a rectangle per line it runs over
+/// One rectangle per line the match spans
 fn searchMatch(allocator: Allocator, page_index: usize, m: *const mc.fz_search_match) Allocator.Error!SearchMatch {
     const quads = m.quads[0..@intCast(m.num_quads)];
     const more = try allocator.alloc(SelectionRect, quads.len - 1);
     errdefer allocator.free(more);
     for (quads[1..], more) |q, *r| r.* = as(SelectionRect, mc.fz_rect_from_quad(q.quad));
-    // The context is optional: a match keeps its place without one
+    // Context is optional
     const context: ?mupdf.MatchContext = mupdf.matchContext(allocator, m.begin.line, m.begin.ch, m.end.line, m.end.ch) catch null;
     return .{
         .page_index = page_index,
@@ -1098,7 +1061,7 @@ fn searchMatch(allocator: Allocator, page_index: usize, m: *const mc.fz_search_m
     };
 }
 
-/// Search `page_index` for `needle_z`, appending the matches to `out`
+/// Appends matches to `out`
 pub fn searchPage(
     self: *Document,
     allocator: Allocator,
@@ -1108,14 +1071,13 @@ pub fn searchPage(
     out: *std.ArrayList(SearchMatch),
 ) !void {
     if (needle_z.len == 0) return;
-    // A cached page's text, or a passing one: a search shouldn't evict what is hovered
+    // Use a temporary stext if uncached, so searching doesn't evict the hovered page
     const cached = self.cachedStext(page_index);
     const stext = cached orelse self.newStext(page_index, false) orelse return error.SearchFailed;
     defer if (cached == null) mupdf.dropStext(self.root_ctx, stext);
     return self.searchStext(allocator, stext, page_index, needle_z, options, out);
 }
 
-/// Search the text `stext` of `page_index`, as `searchPage` does
 fn searchStext(
     self: *Document,
     allocator: Allocator,
@@ -1128,7 +1090,7 @@ fn searchStext(
     const fz = mupdf.context(self.root_ctx);
     const search = mupdf.call(fz, .fz_new_search, .{ needle_z.ptr, @as(mc.fz_search_options, @intCast(options.flags())) }) catch return error.SearchFailed;
     defer mc.fz_drop_search(fz, search);
-    // The search drops the reference it is fed
+    // fz_feed_search takes ownership of a reference
     mupdf.call(fz, .fz_feed_search, .{ search, mc.fz_keep_stext_page(fz, stext), @as(c_int, 0) }) catch return error.SearchFailed;
     while (true) {
         const res = mupdf.call(fz, .fz_search_forwards, .{search}) catch return error.SearchFailed;
@@ -1144,15 +1106,13 @@ fn searchStext(
     }
 }
 
-/// Whether an image of `page_index` holds (x_pt, y_pt)
 pub fn imageAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) bool {
     const stext = self.stextFor(page_index) orelse return false;
     return mupdf.imageAt(stext, .{ .x = x_pt, .y = y_pt }) != null;
 }
 
-/// The topmost image at (x_pt, y_pt) on `page_index`: an embedded JPEG byte for byte,
-/// anything else as a PNG at its full resolution. The caller frees `bytes` with
-/// `allocator`.
+/// Topmost image at the point: embedded JPEGs as is, else full-resolution PNG. Caller
+/// frees `bytes`.
 pub fn extractImage(self: *Document, allocator: Allocator, page_index: usize, x_pt: f32, y_pt: f32) !ExtractedImage {
     const stext = self.stextFor(page_index) orelse return error.NoImage;
     const image = mupdf.imageAt(stext, .{ .x = x_pt, .y = y_pt }) orelse return error.NoImage;
@@ -1161,8 +1121,8 @@ pub fn extractImage(self: *Document, allocator: Allocator, page_index: usize, x_
     return .{ .bytes = try mupdf.takeBuffer(self.root_ctx, allocator, png), .format = .png };
 }
 
-/// The fonts the document uses (empty if not a PDF), each once however many objects
-/// share it, as subsets of one font often do. The caller frees the slice with `allocator`.
+/// Deduplicated, since subsets of one font often share it; empty if not a PDF. Caller
+/// frees.
 pub fn fonts(self: *Document, allocator: Allocator) ![]FontInfo {
     var found: std.ArrayList(FontInfo) = .fromOwnedSlice(self.read(self.root_ctx, Read.fonts, .{allocator}) catch |e| switch (e) {
         error.OutOfMemory => return e,
@@ -1184,33 +1144,32 @@ pub fn fonts(self: *Document, allocator: Allocator) ![]FontInfo {
     return list.toOwnedSlice(allocator);
 }
 
-/// Whether the PDF is linearized ("optimized" for the web)
+/// "Optimized" for the web
 pub fn isLinearized(self: *Document) bool {
     const pdf = self.doc.pdf(self.root_ctx.fz) orelse return false;
     return mc.pdf_doc_was_linearized(mupdf.context(self.root_ctx), pdf) != 0;
 }
 
-/// Whether the PDF holds JavaScript, which this viewer never runs
+/// Never run by this viewer
 pub fn hasJavaScript(self: *Document) bool {
     return self.read(self.root_ctx, Read.hasJavaScript, .{}) catch false;
 }
 
-/// Whether (x_pt, y_pt) on `page_index` lies on a line of text, which a drag would select
+/// Whether the point is on a line of text, where a drag selects
 pub fn textAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) bool {
     const stext = self.stextFor(page_index) orelse return false;
     return mupdf.lineAt(stext, .{ .x = x_pt, .y = y_pt }) != null;
 }
 
-/// What lies at (x_pt, y_pt) on `page_index`, if its text is read already, so the answer
-/// waits on no render: null if not
+/// Null unless the page text is already cached, so it never waits on a render
 pub fn cachedContentAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32) ?enum { text, image, none } {
     const stext = self.cachedStext(page_index) orelse return null;
     const p: mupdf.Point = .{ .x = x_pt, .y = y_pt };
     return if (mupdf.lineAt(stext, p) != null) .text else if (mupdf.imageAt(stext, p) != null) .image else .none;
 }
 
-/// Read the text of `page_index` for `cachedContentAt`, if its display list is built, so
-/// none is built here; whether it is read
+/// Cache page text for `cachedContentAt` only if the display list exists; returns
+/// whether the text is cached
 pub fn readTextIfDrawn(self: *Document, page_index: usize) bool {
     if (self.cachedStext(page_index) != null) return true;
     self.dl_mutex.lockUncancelable(self.io);
@@ -1221,18 +1180,16 @@ pub fn readTextIfDrawn(self: *Document, page_index: usize) bool {
 
 pub const SnapMode = mupdf.SelectMode;
 
-/// Widen the selection from `a` to `b` on `page_index`, in place, to whole words or lines
+/// Widen `a`..`b` in place to whole words or lines
 pub fn snapSelection(self: *Document, page_index: usize, a: *geometry.PointPt, b: *geometry.PointPt, mode: SnapMode) void {
     const stext = self.stextFor(page_index) orelse return;
     mupdf.snapSelection(self.root_ctx, stext, @ptrCast(a), @ptrCast(b), mode);
 }
 
-/// What a selection from one point to another takes: the text read between them, or that in
-/// the box they are corners of
+/// Text in reading order between the points, or within the box they span
 pub const SelectionShape = enum { flow, block };
 
-/// Compute highlight rectangles for a text selection on `page_index` (in PDF points).
-/// Caller owns the returned slice and must free it with `allocator.free`.
+/// In PDF points. Caller frees.
 pub fn highlightSelection(
     self: *Document,
     allocator: Allocator,
@@ -1251,8 +1208,7 @@ pub fn highlightSelection(
     return @ptrCast(rects);
 }
 
-/// Extract UTF-8 text for a selection on `page_index` (in PDF points).
-/// Caller owns the returned sentinel-terminated string and must free it with `allocator.free`.
+/// UTF-8 text of a selection in PDF points. Caller frees.
 pub fn copySelection(
     self: *Document,
     allocator: Allocator,
@@ -1272,13 +1228,11 @@ pub fn copySelection(
     return mupdf.takeString(self.root_ctx, allocator, text);
 }
 
-/// How many words `wordsFrom` takes: enough to be found once in a book
+/// Enough to be unique in a book
 const PLACE_WORDS = 6;
 
-/// The first words on `page_index` from `y_pt` down, as a search matches them: joined by
-/// single spaces over line ends too, and a word hyphenated over two lines whole. What to
-/// look for to find the place again once the document is laid out anew; null if there
-/// are fewer than three.
+/// First words from `y_pt` down, single-spaced with hyphenated words rejoined, to find the
+/// place again after relayout; null if fewer than three
 pub fn wordsFrom(self: *Document, allocator: Allocator, page_index: usize, y_pt: f32) ?[:0]u8 {
     if (page_index >= self.pageCount()) return null;
     const size = self.page_sizes[page_index];
@@ -1296,7 +1250,7 @@ pub fn wordsFrom(self: *Document, allocator: Allocator, page_index: usize, y_pt:
             if (n > 0) out.append(allocator, ' ') catch return null;
             n += 1;
         }
-        // Books are hyphenated at soft hyphens, which show where they break a line
+        // Soft hyphens mark line-break hyphenation in books
         const soft_hyphen = "\u{AD}";
         joined = std.mem.endsWith(u8, word, soft_hyphen) and it.index < text.len and text[it.index] == '\n';
         out.appendSlice(allocator, word[0 .. word.len - if (joined) soft_hyphen.len else 0]) catch return null;
@@ -1305,14 +1259,11 @@ pub fn wordsFrom(self: *Document, allocator: Allocator, page_index: usize, y_pt:
     return out.toOwnedSliceSentinel(allocator, 0) catch null;
 }
 
-/// How far from the page it is expected `findNear` looks for a place: pages, or a
-/// fraction of the document, the more
+/// `findNear` range: the larger of a page count and a fraction of the document
 const PLACE_RADIUS = .{ .pages = 20, .divisor = 16 };
 
-/// Where `words` (as `wordsFrom` gives them) are on the page closest to `near` that has
-/// them, within `PLACE_RADIUS` of it. A search matches over lines but not pages, and a
-/// new layout may break a page within the words, so the words before the break are
-/// looked for too: the most of them, down to two. The match has no context.
+/// Match for `wordsFrom` output on the page nearest `near`. Search doesn't cross pages, so
+/// shorter prefixes (down to two words) are tried too. No context.
 pub fn findNear(self: *Document, allocator: Allocator, words: [:0]const u8, near: usize) ?SearchMatch {
     var found: std.ArrayList(SearchMatch) = .empty;
     defer {
@@ -1323,7 +1274,7 @@ pub fn findNear(self: *Document, allocator: Allocator, words: [:0]const u8, near
     defer allocator.free(buf);
     const radius = @max(PLACE_RADIUS.pages, self.pageCount() / PLACE_RADIUS.divisor);
     for (0..radius + 1) |d| {
-        // `near`, then the pages after and before it in turn
+        // `near`, then alternately after and before
         for ([_]?usize{ near + d, if (d > 0 and d <= near) near - d else null }) |maybe| {
             const page = maybe orelse continue;
             if (page >= self.pageCount()) continue;
@@ -1337,7 +1288,7 @@ pub fn findNear(self: *Document, allocator: Allocator, words: [:0]const u8, near
                 self.searchStext(allocator, stext, page, buf[0..len :0], .{}, &found) catch {};
                 if (found.items.len > 0) {
                     var first = found.items[0];
-                    first.context = null; // freed with the rest
+                    first.context = null; // Freed with the rest
                     first.more = &.{};
                     return first;
                 }
@@ -1349,19 +1300,18 @@ pub fn findNear(self: *Document, allocator: Allocator, words: [:0]const u8, near
     return null;
 }
 
-/// A line of text on a page, as its first character styles it
+/// Styled as its first character
 pub const TextLine = struct {
     rect: SelectionRect,
-    /// Where the first character sits on the baseline
+    /// Baseline origin of the first character
     origin: geometry.PointPt,
     size: f32,
     color: [3]f32,
     family: FreeTextFont,
     text: [:0]u8,
 
-    /// The band across the line's characters between its baseline and their x-height,
-    /// which the lines above and below don't reach into: removing the text overlapping
-    /// it removes this line alone
+    /// Between baseline and x-height, which neighbouring lines don't reach, so erasing
+    /// text there removes only this line
     pub fn band(self: TextLine) SelectionRect {
         return .{
             .x0 = self.rect.x0,
@@ -1376,12 +1326,11 @@ pub const TextLine = struct {
     }
 };
 
-/// The horizontal line of text at (x_pt, y_pt) on `page_index`, if any. The caller owns
-/// it and frees it with `deinit`.
+/// Horizontal text line at the point. Caller frees with `deinit`.
 pub fn lineAt(self: *Document, allocator: Allocator, page_index: usize, x_pt: f32, y_pt: f32) ?TextLine {
     const stext = self.stextFor(page_index) orelse return null;
     const line = mupdf.lineAt(stext, .{ .x = x_pt, .y = y_pt }) orelse return null;
-    // Only text running left to right along the page can be retyped in place
+    // Only horizontal left-to-right text can be retyped in place
     const first: *const mupdf.StextChar = line.first_char orelse return null;
     if (line.wmode != 0 or line.dir.x < 0.99) return null;
     const text = mupdf.lineText(allocator, line) catch return null;
@@ -1418,7 +1367,7 @@ pub fn isPdf(self: *const Document) bool {
     return self.is_pdf;
 }
 
-/// Whether the PDF is encrypted, with a password to open it or restrictions
+/// Password-protected or restricted
 pub fn isEncrypted(self: *Document) bool {
     if (!self.is_pdf) return false;
     var buf: [128]u8 = undefined;
@@ -1445,8 +1394,7 @@ fn dropCachedAnnots(self: *Document, page_index: usize) void {
     self.page_annots[page_index] = null;
 }
 
-/// The structured text of `page_index`, recorded from its display list once and kept
-/// while it is among the pages last used
+/// From the display list, cached LRU
 fn stextFor(self: *Document, page_index: usize) ?*mc.fz_stext_page {
     if (self.cachedStext(page_index)) |stext| return stext;
     const stext = self.newStext(page_index, true) orelse return null;
@@ -1473,9 +1421,8 @@ fn cachedStext(self: *Document, page_index: usize) ?*mc.fz_stext_page {
     return null;
 }
 
-/// A new structured text of `page_index`, which the caller drops. With `cache_dl` the
-/// page's display list is kept for rendering too; else a cached one is reused, or the
-/// text, without images, read from the page.
+/// Caller drops it. With `cache_dl`, builds and caches the display list; otherwise
+/// reuses a cached one or reads the text without images.
 fn newStext(self: *Document, page_index: usize, cache_dl: bool) ?*mc.fz_stext_page {
     if (page_index >= self.pageCount()) return null;
     const dl = if (cache_dl) self.acquireDisplayList(self.root_ctx, page_index) else blk: {
@@ -1490,7 +1437,7 @@ fn newStext(self: *Document, page_index: usize, cache_dl: bool) ?*mc.fz_stext_pa
     return mupdf.call(mupdf.context(self.root_ctx), .fz_new_stext_page_from_display_list, .{ dl orelse return null, &opts }) catch null;
 }
 
-/// Drop the cached text of `page_index`, or of every page
+/// Null drops all pages
 fn dropStext(self: *Document, page_index: ?usize) void {
     for (&self.stext_cache) |*e| if (e.*) |entry| if (page_index == null or entry.page_index == page_index.?) {
         mupdf.dropStext(self.root_ctx, entry.stext);
@@ -1498,14 +1445,13 @@ fn dropStext(self: *Document, page_index: ?usize) void {
     };
 }
 
-/// Evict the cached display list, text and annotations of `page_index`, so later renders
-/// and lookups pick up its changes
+/// Evict the page's cached display list, text and annotations
 pub fn invalidatePage(self: *Document, page_index: usize) void {
     self.dropCachedAnnots(page_index);
     self.dropDrawing(page_index);
 }
 
-/// Evict the cached display list of `page_index`, and the text recorded from it
+/// Evict the display list and the text recorded from it
 fn dropDrawing(self: *Document, page_index: usize) void {
     self.dropStext(page_index);
 
@@ -1522,8 +1468,7 @@ fn dropDrawing(self: *Document, page_index: usize) void {
     }
 }
 
-/// Leave `annot` (or nothing, if null) out of rendering. Only the drawing of the pages
-/// affected changes, not their annotations; render them again afterwards.
+/// Hide `annot` from rendering (null for none); affected pages need re-rendering
 pub fn setHiddenAnnot(self: *Document, annot: ?AnnotRef) void {
     const old = self.hidden_annot;
     self.hidden_annot = annot;
@@ -1538,7 +1483,7 @@ pub fn setHiddenAnnot(self: *Document, annot: ?AnnotRef) void {
     if (n > 0) self.notify(.{ .drawing = pages[0..n] });
 }
 
-/// Evict all cached display lists (e.g. after document-level undo/redo).
+/// Evict all cached display lists, text and annotations
 fn invalidateAllPages(self: *Document) void {
     for (0..self.page_annots.len) |i| self.dropCachedAnnots(i);
     self.dropStext(null);
@@ -1562,7 +1507,7 @@ pub fn canRedo(self: *Document) bool {
     return st.current < st.steps;
 }
 
-/// Where the undo history stands: `current` steps applied out of `steps`.
+/// `current` of `steps` applied
 pub const UndoState = struct { current: c_int, steps: c_int };
 
 pub fn undoState(self: *Document) UndoState {
@@ -1574,38 +1519,34 @@ pub fn undoState(self: *Document) UndoState {
     return st;
 }
 
-/// What an edit, undo or redo changed: one page's content, any page's, or the pages
-/// themselves (their number, order, sizes or rotation)
+/// One page's content, any page's, or the pages themselves (count, order, size, rotation)
 pub const Changed = union(enum) {
     page: usize,
     any,
     pages,
     outline,
 
-    /// What a step holding both `a` and `b` changed
     fn join(a: Changed, b: Changed) Changed {
         if (a == .outline and b == .outline) return .outline;
-        // Laying the pages out again reads the outline again too
+        // Refreshing pages also rereads the outline
         if (a == .pages or b == .pages or a == .outline or b == .outline) return .pages;
         if (a == .page and b == .page and a.page == b.page) return a;
         return .any;
     }
 };
 
-/// An undo step: what it changed, and for a change to the pages, where each went
 const Step = struct {
     changed: Changed,
     /// As `page_map`, owned
     page_map: ?[]?usize = null,
-    /// The pages turned, owned
+    /// Rotated pages, owned
     turned: []usize = &.{},
 };
 
-/// Undo the last step; returns what it changed. When the pages changed, their sizes
-/// and count are already current again, and `page_map` tells where each went.
+/// On page changes, sizes and count are already updated and `page_map` is set
 pub fn undo(self: *Document) !Changed {
     const step = self.stepAt(self.undoState().current - 1);
-    // Back to where each page was: the step's map turned round
+    // Inverse of the step's map
     const map: ?[]?usize = if (step.changed == .pages) invertPageMap(self.allocator, step.page_map, self.pageCount()) else null;
     self.withPdf(error.UndoFailed, undoStep, .{false}) catch |e| {
         if (map) |m| self.allocator.free(m);
@@ -1617,7 +1558,7 @@ pub fn undo(self: *Document) !Changed {
     return step.changed;
 }
 
-/// Redo the next step; returns what it changed, as `undo`
+/// See `undo`
 pub fn redo(self: *Document) !Changed {
     const step = self.stepAt(self.undoState().current);
     const map: ?[]?usize = if (step.page_map) |m| self.allocator.dupe(?usize, m) catch null else null;
@@ -1631,7 +1572,6 @@ pub fn redo(self: *Document) !Changed {
     return step.changed;
 }
 
-/// Undo the last step, or with `redo` redo the next
 fn undoStep(fz: *mc.fz_context, pdf: *mc.pdf_document, redo_it: bool) mupdf.Error!void {
     if (redo_it) {
         if (mc.pdf_can_redo(fz, pdf) == 0) return mupdf.fail(fz, "Nothing to redo");
@@ -1642,7 +1582,6 @@ fn undoStep(fz: *mc.fz_context, pdf: *mc.pdf_document, redo_it: bool) mupdf.Erro
     }
 }
 
-/// The pages counted again, after a change to them or an undo or redo
 fn recountPages(self: *Document) mupdf.Error!usize {
     self.doc.lock();
     defer self.doc.unlock();
@@ -1663,7 +1602,7 @@ fn stepAt(self: *const Document, step: c_int) Step {
     return self.steps.items[@intCast(step)];
 }
 
-/// `map`, from `count` pages after a change, back to the pages before it; owned
+/// Inverse of `map` over `count` new pages; owned
 fn invertPageMap(allocator: Allocator, map: ?[]const ?usize, count: usize) ?[]?usize {
     const m = map orelse return null;
     const inverse = allocator.alloc(?usize, count) catch return null;
@@ -1696,16 +1635,14 @@ fn setPageMap(self: *Document, map: ?[]?usize, turned: []const usize) void {
     };
 }
 
-/// After an edit of `page_index`: drop what showed it, note the page against the undo
-/// step the edit made or joined, and tell `on_change`
+/// Invalidate the page, record it on the undo step and notify
 fn edited(self: *Document, page_index: usize) void {
     self.invalidatePage(page_index);
     self.noteStep(.{ .page = page_index }, null, &.{});
     self.notify(.{ .pages = &.{page_index} });
 }
 
-/// Note what an edit changed against the undo step it made or joined; takes `page_map`
-/// and `turned`
+/// Record a change on its new or joined undo step; takes `page_map` and `turned`
 fn noteStep(self: *Document, changed: Changed, page_map: ?[]?usize, turned: []usize) void {
     const pos = self.undoState().current;
     const joined = pos == self.undo_pos and pos > 0;
@@ -1715,7 +1652,7 @@ fn noteStep(self: *Document, changed: Changed, page_map: ?[]?usize, turned: []us
         self.dropSteps(n);
         const last = &self.steps.items[n - 1];
         last.changed = last.changed.join(changed);
-        // Two changes in one step: where the pages went is no longer known
+        // Merged changes make the page map unknown
         if (last.page_map) |m| self.allocator.free(m);
         last.page_map = null;
         self.allocator.free(last.turned);
@@ -1723,7 +1660,7 @@ fn noteStep(self: *Document, changed: Changed, page_map: ?[]?usize, turned: []us
         freeStep(self.allocator, .{ .changed = changed, .page_map = page_map, .turned = turned });
         return;
     }
-    // A new step, replacing any that could have been redone
+    // New step, discarding redoable ones
     const step: Step = .{ .changed = changed, .page_map = page_map, .turned = turned };
     if (n == 0) return freeStep(self.allocator, step);
     self.dropSteps(@min(self.steps.items.len, n - 1));
@@ -1731,7 +1668,6 @@ fn noteStep(self: *Document, changed: Changed, page_map: ?[]?usize, turned: []us
     self.steps.append(self.allocator, step) catch freeStep(self.allocator, step);
 }
 
-/// Drop the steps from `keep` on
 fn dropSteps(self: *Document, keep: usize) void {
     if (keep >= self.steps.items.len) return;
     for (self.steps.items[keep..]) |step| freeStep(self.allocator, step);
@@ -1743,12 +1679,11 @@ fn freeStep(allocator: Allocator, step: Step) void {
     allocator.free(step.turned);
 }
 
-/// After the pages changed, each going where `map` says (taken) and `turned` turned:
-/// count them and read their sizes again, and drop everything kept by page index (links,
-/// annotations, text, display lists, labels, outline)
+/// After a page change: recount, reread sizes, and remap or drop per-page caches. Takes
+/// `map`.
 fn refreshPages(self: *Document, map: ?[]?usize, turned: []const usize) Allocator.Error!void {
     self.setPageMap(map, turned);
-    // Its page was drawn without it, and it is shown again
+    // The hidden annotation is shown again
     if (self.hidden_annot) |h| self.dropDrawing(h.page_index);
     self.hidden_annot = null;
 
@@ -1765,7 +1700,7 @@ fn refreshPages(self: *Document, map: ?[]?usize, turned: []const usize) Allocato
         error.PageSizeFailed => unreachable,
     };
     self.remapCaches(tables.annots);
-    // Links are dropped, as those within the document go by page number
+    // Dropped, since internal links target page numbers
     for (self.page_links) |maybe_links| if (maybe_links) |links| freeLinks(self.allocator, links);
     (PageTables{ .sizes = self.page_sizes, .links = self.page_links, .annots = self.page_annots }).free(self.allocator);
     self.page_sizes = tables.sizes;
@@ -1775,9 +1710,8 @@ fn refreshPages(self: *Document, map: ?[]?usize, turned: []const usize) Allocato
     self.dropLabelsAndOutline();
 }
 
-/// Keep what is cached of each page (its display list, text and annotations, these into
-/// `annots`, the new pages' table) with it where it went, as `render_map` says, and drop
-/// the rest
+/// Move cached display lists, text and annotations (into `annots`) per `render_map`;
+/// drop the rest
 fn remapCaches(self: *Document, annots: []?[]PageAnnot) void {
     const map = self.render_map orelse return self.invalidateAllPages();
     const to = struct {
@@ -1801,7 +1735,7 @@ fn remapCaches(self: *Document, annots: []?[]PageAnnot) void {
 
     self.dl_mutex.lockUncancelable(self.io);
     defer self.dl_mutex.unlock(self.io);
-    // Builds begun for the old pages are not cached
+    // Don't cache builds started for the old pages
     self.dl_epoch += 1;
     var i: usize = 0;
     while (i < self.dl_cache.items.len) {
@@ -1830,9 +1764,8 @@ fn dropOutline(self: *Document) void {
     self.outline = null;
 }
 
-/// Make the PDF's bookmarks `items`, depth first, as one undo step. An item from
-/// `getOutline` keeps what else it holds; a new one (`obj` 0) goes to its page. The
-/// items may be those of `getOutline`, which this frees.
+/// One undo step; see `Edit.setOutline`. `items` may come from `getOutline`, which
+/// this frees.
 pub fn setOutline(self: *Document, items: []const OutlineItem) !void {
     if (!self.is_pdf) return error.NotPdf;
     try self.pagesStep("Edit Bookmarks", error.OutlineFailed, Edit.setOutline, .{items});
@@ -1841,10 +1774,10 @@ pub fn setOutline(self: *Document, items: []const OutlineItem) !void {
     self.notify(.outline);
 }
 
-/// After a change to the pages, each going where `map` says (taken), `turned` turned
+/// Takes `map`
 fn pagesChanged(self: *Document, map: ?[]?usize, turned: []const usize) Allocator.Error!void {
     const copy: ?[]?usize = if (map) |m| self.allocator.dupe(?usize, m) catch null else null;
-    // Without the turned pages noted, undo would show their old renders on them
+    // Record rotated pages, or undo would reuse their stale renders
     if (self.allocator.dupe(usize, turned)) |t| {
         self.noteStep(.pages, map, t);
     } else |_| {
@@ -1855,21 +1788,21 @@ fn pagesChanged(self: *Document, map: ?[]?usize, turned: []const usize) Allocato
     self.notify(.layout);
 }
 
-/// A map of the `count` pages, each staying where it is; owned
+/// Owned
 fn identityPageMap(self: *const Document, count: usize) ?[]?usize {
     const map = self.allocator.alloc(?usize, count) catch return null;
     for (map, 0..) |*to, i| to.* = i;
     return map;
 }
 
-/// A map of the pages, those from `at` on moving `by` further
+/// Pages from `at` on shift by `by`; owned
 fn shiftedPageMap(self: *const Document, at: usize, by: usize) ?[]?usize {
     const map = self.identityPageMap(self.pageCount()) orelse return null;
     for (map[at..]) |*to| to.* = to.*.? + by;
     return map;
 }
 
-/// `pages` as MuPDF takes them, checked to be pages of the document; the caller frees them
+/// Validated `pages` as c_int; caller frees
 fn pageIndices(self: *const Document, pages: []const usize) ![]c_int {
     const idx = try self.allocator.alloc(c_int, pages.len);
     for (pages, idx) |p, *i| {
@@ -1882,8 +1815,7 @@ fn pageIndices(self: *const Document, pages: []const usize) ![]c_int {
     return idx;
 }
 
-/// Make the pages those at `order`, in that order, as one undo step: a page left out
-/// is deleted. At least one page has to stay.
+/// One undo step; pages left out are deleted, but at least one must stay
 fn rearrangePages(self: *Document, order: []const usize) !void {
     if (order.len == 0) return error.PagesFailed;
     const idx = try self.pageIndices(order);
@@ -1897,14 +1829,13 @@ fn rearrangePages(self: *Document, order: []const usize) !void {
     try self.pagesChanged(map, &.{});
 }
 
-/// `pages` as a mask over the document's pages
 fn pageMask(self: *const Document, pages: []const usize) !std.DynamicBitSetUnmanaged {
     var mask = try std.DynamicBitSetUnmanaged.initEmpty(self.allocator, self.pageCount());
     for (pages) |p| if (p < self.pageCount()) mask.set(p);
     return mask;
 }
 
-/// Delete `pages`, as one undo step; not all of them
+/// One undo step; must not be all pages
 pub fn deletePages(self: *Document, pages: []const usize) !void {
     var mask = try self.pageMask(pages);
     defer mask.deinit(self.allocator);
@@ -1915,8 +1846,7 @@ pub fn deletePages(self: *Document, pages: []const usize) !void {
     try self.rearrangePages(order.items);
 }
 
-/// Move `pages` (in the order given) to stand before page `before`, which may be the
-/// page count, as one undo step
+/// One undo step; `before` may be the page count
 pub fn movePages(self: *Document, pages: []const usize, before: usize) !void {
     var mask = try self.pageMask(pages);
     defer mask.deinit(self.allocator);
@@ -1929,7 +1859,7 @@ pub fn movePages(self: *Document, pages: []const usize, before: usize) !void {
     try self.rearrangePages(order.items);
 }
 
-/// Turn `pages` by `degrees` (a multiple of 90) clockwise, in the document, as one undo step
+/// `degrees` is a clockwise multiple of 90. One undo step.
 pub fn rotatePages(self: *Document, pages: []const usize, degrees: i32) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
@@ -1937,18 +1867,16 @@ pub fn rotatePages(self: *Document, pages: []const usize, degrees: i32) !void {
     try self.pagesChanged(self.identityPageMap(self.pageCount()), pages);
 }
 
-/// How `cropPages` crops
 pub const Crop = struct {
-    /// Points kept around what is drawn; with `full`, taken off the page's edges
+    /// Points around the content; with `full`, inset from the page edges
     margin: f32 = 14,
-    /// One box for all the pages, so they keep one size
+    /// One box for all pages
     same_size: bool = false,
-    /// From the whole page, not what is drawn: the margin off its edges, or with none
-    /// the crop taken away
+    /// Crop from the whole page instead of the content; zero margin removes the crop
     full: bool = false,
 };
 
-/// Crop `pages` to what is drawn on them, as one undo step; a blank page is left as is
+/// Crop to content as one undo step; blank pages are left alone
 pub fn cropPages(self: *Document, pages: []const usize, crop: Crop) !void {
     const boxes = try self.allocator.alloc(?mc.fz_rect, if (crop.full) 0 else pages.len);
     defer self.allocator.free(boxes);
@@ -1956,8 +1884,7 @@ pub fn cropPages(self: *Document, pages: []const usize, crop: Crop) !void {
     try self.cropPagesTo(pages, boxes, crop);
 }
 
-/// Crop `pages` to `boxes`, what `contentBox` measured of each, as one undo step; or,
-/// with `crop.full`, from the whole page, `boxes` empty
+/// `boxes` from `contentBox`, empty with `crop.full`. One undo step.
 pub fn cropPagesTo(self: *Document, pages: []const usize, boxes: []const ?mc.fz_rect, crop: Crop) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
@@ -1965,7 +1892,7 @@ pub fn cropPagesTo(self: *Document, pages: []const usize, boxes: []const ?mc.fz_
     try self.pagesChanged(self.identityPageMap(self.pageCount()), pages);
 }
 
-/// Which pages are cropped, by index from 0; owned
+/// Owned
 pub fn croppedPages(self: *Document, allocator: std.mem.Allocator) ![]bool {
     if (!self.is_pdf) return error.NotPdf;
     const cropped = try allocator.alloc(bool, self.pageCount());
@@ -1977,8 +1904,7 @@ pub fn croppedPages(self: *Document, allocator: std.mem.Allocator) ![]bool {
     return cropped;
 }
 
-/// What is drawn on page `page`, in PDF space, beyond any crop, for `cropPagesTo`: null if
-/// it is blank. From its drawing, kept for the pages shown.
+/// Content bounds in PDF space, ignoring crops; null if blank. Caches the display list.
 pub fn contentBox(self: *Document, page: usize) !?mc.fz_rect {
     if (page >= self.pageCount()) return error.NoSuchPage;
     const fz = mupdf.context(self.root_ctx);
@@ -1992,16 +1918,14 @@ pub fn contentBox(self: *Document, page: usize) !?mc.fz_rect {
     return Edit.contentIn(fz, dl, area) catch self.fail(error.PagesFailed);
 }
 
-/// Insert a blank page of `size` before page `at` (the page count: at the end), as one
-/// undo step
+/// `at` may be the page count. One undo step.
 pub fn insertBlankPage(self: *Document, at: usize, size: geometry.PageSizePt) !void {
     if (at > self.pageCount()) return error.NoSuchPage;
     try self.pagesStep("Insert Page", error.PagesFailed, Edit.insertBlankPage, .{ at, size.width, size.height });
     try self.pagesChanged(self.shiftedPageMap(at, 1), &.{});
 }
 
-/// Insert every page of the PDFs at `paths`, in that order, before page `at`, as one
-/// undo step; returns how many
+/// One undo step; returns the number of pages inserted
 pub fn insertFiles(self: *Document, at: usize, paths: []const [*:0]const u8) !usize {
     if (at > self.pageCount()) return error.NoSuchPage;
     if (paths.len == 0) return 0;
@@ -2012,44 +1936,40 @@ pub fn insertFiles(self: *Document, at: usize, paths: []const [*:0]const u8) !us
     return inserted;
 }
 
-/// Write a new PDF at `dest` holding copies of `pages`, in that order
 pub fn extractPages(self: *Document, pages: []const usize, dest: [:0]const u8) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
     try self.withPdf(error.ExtractFailed, Write.extractPages, .{ idx, dest.ptr });
 }
 
-/// Sign the annotations made from now on, in any document, with `name`; empty for no one
+/// Author of new annotations in all documents; empty for none
 pub fn setAnnotAuthor(name: [:0]const u8) void {
     copyZ(&annot_author, name);
 }
 
-/// The annotations of `page_index` if they are listed already: nothing is read
+/// Null if not loaded yet; reads nothing
 pub fn cachedPageAnnots(self: *const Document, page_index: usize) ?[]const PageAnnot {
     return if (page_index < self.page_annots.len) self.page_annots[page_index] else null;
 }
 
-/// Annotations and AcroForm widgets on `page_index`, cached until the page is next
-/// modified. The slice (and each `contents`) is owned by the document and stays
-/// valid until then. GTK main thread only.
+/// Cached until the page changes; owned by the document and valid until then. Main
+/// thread only.
 pub fn getPageAnnots(self: *Document, page_index: usize) []const PageAnnot {
     if (page_index >= self.page_annots.len) return &.{};
     if (self.page_annots[page_index]) |cached| return cached;
-    // A failure is kept too, so a draw doesn't ask again and again
+    // Cache failures too, so drawing doesn't retry every frame
     const annots: []PageAnnot = self.listPageAnnots(self.allocator, page_index) catch &.{};
     self.page_annots[page_index] = annots;
     return annots;
 }
 
-/// Annotation `ref` as its page now lists it, if it is still there; borrowed as with
-/// `getPageAnnots`
+/// Borrowed, as with `getPageAnnots`
 pub fn findAnnot(self: *Document, ref: AnnotRef) ?PageAnnot {
     for (self.getPageAnnots(ref.page_index)) |a| if (a.obj_num == ref.obj_num) return a;
     return null;
 }
 
-/// Enumerate annotations and AcroForm widgets on `page_index` (uncached).
-/// Caller owns the returned slice and must free it with `freePageAnnots`.
+/// Uncached. Free with `freePageAnnots`.
 pub fn listPageAnnots(self: *Document, allocator: Allocator, page_index: usize) ![]PageAnnot {
     return self.read(self.root_ctx, Read.pageAnnots, .{ allocator, page_index }) catch |e| switch (e) {
         error.OutOfMemory => e,
@@ -2059,8 +1979,7 @@ pub fn listPageAnnots(self: *Document, allocator: Allocator, page_index: usize) 
 
 pub const MarkedText = struct { obj_num: i32, text: [:0]u8 };
 
-/// The page text each text markup of `page_index` marks, its lines and any tabs run
-/// together. Read from the page's own text on demand, as it costs a text layer. Free with
+/// Text under each markup, read on demand since it costs a text layer. Free with
 /// `freeMarkedTexts`.
 pub fn markedTexts(self: *Document, allocator: Allocator, page_index: usize) ![]const MarkedText {
     for (self.getPageAnnots(page_index)) |a| {
@@ -2077,47 +1996,41 @@ pub fn freeMarkedTexts(allocator: Allocator, texts: []const MarkedText) void {
     allocator.free(texts);
 }
 
-/// Whether any page has an area marked for redaction
 pub fn hasRedactions(self: *Document) bool {
     return self.read(self.root_ctx, Read.hasRedactions, .{}) catch false;
 }
 
-/// How see-through a highlight is, so the text under it shows
 pub const highlight_opacity: f32 = 0.45;
-/// The standard font, and size, of FreeText that names none
+/// FreeText font and size when none is given
 pub const default_font = "Helv";
 pub const default_font_size: f32 = 12;
-/// A note's icon, as wide as tall, the size MuPDF draws it at
+/// Note icon side, as MuPDF draws it
 const note_icon_pt: f32 = 20;
-/// The size of a page that has none, US Letter
+/// US Letter, for pages without a size
 const fallback_page_size: geometry.PageSizePt = .{ .width = 612, .height = 792 };
 
-/// Make the annotation `spec` describes on `page_index`, as undo step `step`; returns it
 fn addAnnot(self: *Document, page_index: usize, step: [*:0]const u8, merge: bool, spec: Edit.AnnotSpec) !i32 {
     const obj = try self.editStep(step, merge, error.AnnotFailed, Edit.addAnnot, .{ page_index, spec });
     self.edited(page_index);
     return obj;
 }
 
-/// Set the `fields` of annotation `obj_num` of `page_index` to `spec`'s, as undo step `step`
 fn editAnnot(self: *Document, page_index: usize, obj_num: i32, step: [*:0]const u8, merge: bool, fields: Edit.Fields, spec: Edit.AnnotSpec) !void {
     try self.editStep(step, merge, error.AnnotFailed, Edit.editAnnot, .{ page_index, obj_num, fields, spec });
     self.edited(page_index);
 }
 
-/// A FreeText's font, or the default one
 fn fontOrDefault(font_name: [:0]const u8) [*:0]const u8 {
     return if (font_name.len > 0) font_name.ptr else default_font;
 }
 
-/// Put the image in file `path` on `page_index` as a Stamp annotation, its top-left
-/// corner at (x_pt, y_pt) as far as it fits, at its own size scaled down to fit
-/// `max_w` x `max_h` points. Returns the annotation.
+/// Natural size scaled down to fit `max_w` x `max_h` points, top-left at the point,
+/// kept on the page
 pub fn addImageStamp(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32) !i32 {
     return self.addStamp(page_index, path, x_pt, y_pt, max_w, max_h, false);
 }
 
-/// Put signature picture `path` on `page_index` as addImageStamp does, named "Signature"
+/// As `addImageStamp`, with contents "Signature"
 pub fn addSignature(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32) !i32 {
     return self.addStamp(page_index, path, x_pt, y_pt, max_w, max_h, true);
 }
@@ -2132,14 +2045,12 @@ fn addStamp(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y
     });
 }
 
-/// Show the image in file `path` in Stamp annotation `obj_num` of `page_index`, in place
-/// of its own, as wide as before and as tall as the new image's proportions make it
+/// Keeps the width; height follows the new image
 pub fn setStampImage(self: *Document, page_index: usize, obj_num: i32, path: [:0]const u8) !void {
     try self.editAnnot(page_index, obj_num, "Change Image", false, .{ .image = true }, .{ .image_path = path.ptr });
 }
 
-/// Put a note holding `text` on `page_index` in `rgb`, its icon's top-left corner at
-/// (x_pt, y_pt) as far as it fits. Returns the annotation.
+/// Icon top-left at the point, kept on the page
 pub fn addNote(self: *Document, page_index: usize, x_pt: f32, y_pt: f32, rgb: [3]f32, text: [:0]const u8) !i32 {
     if (page_index >= self.pageCount()) return error.AnnotFailed;
     const size = self.page_sizes[page_index];
@@ -2154,9 +2065,7 @@ pub fn addNote(self: *Document, page_index: usize, x_pt: f32, y_pt: f32, rgb: [3
     });
 }
 
-/// Answer annotation `parent` of `page_index` with `text`, as an undo step of its own, or
-/// with `merge` as part of the last one: a note of its own, which isn't drawn, where the
-/// parent starts. Returns the reply.
+/// A hidden note at the parent's corner, replying to it
 pub fn addReply(self: *Document, page_index: usize, parent: i32, text: [:0]const u8, merge: bool) !i32 {
     const r = for (self.getPageAnnots(page_index)) |a| {
         if (a.obj_num == parent) break a.rect;
@@ -2170,8 +2079,7 @@ pub fn addReply(self: *Document, page_index: usize, parent: i32, text: [:0]const
     });
 }
 
-/// Draw `shape` on `page_index` in `rgb`, `width` points wide: an arrow from `a` to `b`,
-/// or a rectangle or ellipse filling the box between them. Returns the annotation.
+/// Arrow from `a` to `b`, or rectangle or ellipse in their box; `width` in points
 pub fn addShape(self: *Document, page_index: usize, shape: Shape, a: geometry.PointPt, b: geometry.PointPt, rgb: [3]f32, width: f32) !i32 {
     if (!(width > 0)) return error.AnnotFailed;
     const ends = [2]geometry.PointPt{ a, b };
@@ -2188,8 +2096,7 @@ pub fn addShape(self: *Document, page_index: usize, shape: Shape, a: geometry.Po
     });
 }
 
-/// Draw a closed polygon through `points` on `page_index` in `rgb`, `width` points wide.
-/// Returns the annotation.
+/// Closed; `width` in points
 pub fn addPolygon(self: *Document, page_index: usize, points: []const geometry.PointPt, rgb: [3]f32, width: f32) !i32 {
     if (points.len < 3 or !(width > 0)) return error.AnnotFailed;
     return self.addAnnot(page_index, "Add Shape", false, .{
@@ -2200,19 +2107,14 @@ pub fn addPolygon(self: *Document, page_index: usize, points: []const geometry.P
     });
 }
 
-/// Mark where text is to be inserted on `page_index` with a caret filling `rect`.
-/// Returns the annotation.
 pub fn addCaret(self: *Document, page_index: usize, rect: SelectionRect, rgb: [3]f32) !i32 {
     return self.addAnnot(page_index, "Mark Insertion", false, .{ .type = mc.PDF_ANNOT_CARET, .rect = as(mc.fz_rect, rect), .rgb = rgb });
 }
 
-/// Give annotation `obj_num` of `page_index` the text `text`, as an undo step of its own,
-/// or with `merge` as part of the last one
 pub fn setAnnotContents(self: *Document, page_index: usize, obj_num: i32, text: [:0]const u8, merge: bool) !void {
     try self.editAnnot(page_index, obj_num, "Edit Note", merge, .{ .contents = true, .date = true }, .{ .contents = text.ptr });
 }
 
-/// How text is marked
 pub const Markup = enum(u8) {
     highlight,
     strike_out,
@@ -2228,7 +2130,7 @@ pub const Markup = enum(u8) {
         }));
     }
 
-    /// How annotations of `t` mark their text, if they are text markup
+    /// Null if `t` is not text markup
     pub fn of(t: AnnotType) ?Markup {
         return switch (t) {
             .highlight => .highlight,
@@ -2239,14 +2141,12 @@ pub const Markup = enum(u8) {
         };
     }
 
-    /// A highlight see-through, so the text shows, the lines solid
+    /// Highlights are translucent; lines are opaque
     fn opacity(self: Markup) f32 {
         return if (self == .highlight) highlight_opacity else 1.0;
     }
 };
 
-/// Mark the text under `rects` of `page_index` as `kind` says, coloured `rgb`. Returns the
-/// annotation.
 pub fn addTextMarkup(self: *Document, page_index: usize, kind: Markup, rects: []const SelectionRect, rgb: [3]f32) !i32 {
     const step = switch (kind) {
         .highlight => "Add Highlight",
@@ -2257,16 +2157,14 @@ pub fn addTextMarkup(self: *Document, page_index: usize, kind: Markup, rects: []
     return self.addMarkup(page_index, kind.annotType(), step, rects, rgb, kind.opacity());
 }
 
-/// Make text markup `obj_num` of `page_index` mark its text as `kind` in `rgb` instead,
-/// joining the last undo step with `merge`. Returns the markup now there, a new one when
-/// the kind changes.
+/// Returns the resulting markup, a new one if the kind changes
 pub fn remark(self: *Document, page_index: usize, obj_num: i32, kind: Markup, rgb: [3]f32, merge: bool) !i32 {
     const obj = try self.editStep("Change Markup", merge, error.AnnotFailed, Edit.remark, .{ page_index, obj_num, kind.annotType(), rgb, kind.opacity() });
     self.edited(page_index);
     return obj;
 }
 
-/// Mark `rects` of `page_index` for redaction, as one Redact annotation
+/// One Redact annotation over all `rects`
 pub fn addRedaction(self: *Document, page_index: usize, rects: []const SelectionRect) !i32 {
     return self.addMarkup(page_index, mc.PDF_ANNOT_REDACT, "Mark for Redaction", rects, null, null);
 }
@@ -2276,9 +2174,8 @@ fn addMarkup(self: *Document, page_index: usize, annot_type: Edit.AnnotType, ste
     return self.addAnnot(page_index, step, false, .{ .type = annot_type, .quads = @ptrCast(rects), .rgb = rgb, .opacity = opacity });
 }
 
-/// Replace page text, as one undo step: remove the text overlapping `remove` on
-/// `page_index`, leaving what is drawn under it, then write `text` in a FreeText
-/// annotation at `rect` unless it is empty. Returns that annotation, if any.
+/// One undo step: erase text overlapping `remove`, keeping graphics, then add FreeText
+/// `text` at `rect` unless empty
 pub fn replaceText(
     self: *Document,
     page_index: usize,
@@ -2305,17 +2202,15 @@ fn freeTextSpec(rect: SelectionRect, text: [:0]const u8, font_name: [:0]const u8
     };
 }
 
-/// Redact `rects` on `page_index` at once, as one undo step: what lies under them is
-/// removed from the document and painted over in black. Other marks are left as they are.
+/// Redact immediately as one undo step, leaving other marks alone
 pub fn redact(self: *Document, page_index: usize, rects: []const SelectionRect) !void {
     if (rects.len == 0) return error.RedactFailed;
     try self.editStep("Redact", false, error.RedactFailed, Edit.redactNow, .{ page_index, Edit.AnnotSpec{ .type = mc.PDF_ANNOT_REDACT, .quads = @ptrCast(rects) } });
     self.edited(page_index);
 }
 
-/// Apply every redaction mark, as one undo step: what lies under each is removed from
-/// the document and painted over in black. Returns the number of pages changed. Saving
-/// then rewrites the whole file, so the removed content is not left in it.
+/// One undo step; returns the number of pages changed. Saving then rewrites the whole
+/// file so removed content doesn't linger.
 pub fn applyRedactions(self: *Document) !usize {
     const pages = try self.editStep("Apply Redactions", false, error.RedactFailed, Edit.applyRedactions, .{});
     if (pages > 0) {
@@ -2338,13 +2233,12 @@ pub fn addFreeText(
     return self.addAnnot(page_index, "Add Text", false, freeTextSpec(rect, text_z, font_name_z, font_size, rgb));
 }
 
-/// FreeText `text` in standard font `font_name` ("Helv"…), as MuPDF lays it out unwrapped:
-/// the width of its widest line, in ems, and its number of lines
+/// Widest line in ems and line count, as MuPDF lays out unwrapped FreeText
 pub fn freeTextSize(self: *Document, text: []const u8, font_name: [:0]const u8) struct { width_em: f32, lines: usize } {
     var width: f32 = 0;
     var lines: usize = 0;
     var rest = text;
-    // Lines end at "\n", "\r" or "\r\n", and the last needs none
+    // Lines end at "\n", "\r" or "\r\n"
     while (rest.len > 0) : (lines += 1) {
         const end = std.mem.findAny(u8, rest, "\r\n") orelse rest.len;
         width = @max(width, mupdf.freeTextWidth(mupdf.context(self.root_ctx), font_name, rest[0..end]) catch 0);
@@ -2368,8 +2262,7 @@ pub fn updateFreeText(
     try self.editAnnot(page_index, obj_num, "Edit Text", merge, .{ .rect = true, .font = true, .contents = true }, freeTextSpec(rect, text_z, font_name_z, font_size, rgb));
 }
 
-/// Draw the strokes of `points`, `stroke_counts` in each, on `page_index`: `stroke_width`
-/// wide, or 2 points if thinner than 0.2, at `opacity`, or opaque if 0
+/// Widths under 0.2 become 2 points; zero opacity becomes opaque
 pub fn addInk(
     self: *Document,
     page_index: usize,
@@ -2392,9 +2285,7 @@ pub fn addInk(
     });
 }
 
-/// Transform an annotation by `m` in page space: an Ink annotation's strokes point by
-/// point, their width multiplied by `border_scale`, or else the bounds of its rectangle.
-/// With `merge`, part of the last undo step.
+/// See `Edit.transform`
 pub fn transformAnnot(
     self: *Document,
     page_index: usize,
@@ -2408,8 +2299,7 @@ pub fn transformAnnot(
     self.edited(page_index);
 }
 
-/// Move annotation `obj_num` from `src_page` to `dst_page`, transformed there by `m`, as one
-/// undo step. Returns the annotation on its new page.
+/// One undo step; returns the new object number
 pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page: usize, m: Matrix) !i32 {
     const moved = try self.editStep("Move Annotation", false, error.AnnotFailed, Edit.moveAnnot, .{ src_page, obj_num, dst_page, m });
     self.invalidatePage(src_page);
@@ -2419,8 +2309,7 @@ pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page:
     return moved;
 }
 
-/// Annotation `obj_num` of `page_index` for the clipboard: a one-page PDF holding a copy
-/// of it, which `pasteAnnot` of this or another document takes. The caller owns it.
+/// One-page PDF for the clipboard, pasteable into any document. Caller owns it.
 pub fn copyAnnot(self: *Document, allocator: Allocator, page_index: usize, obj_num: i32) ![]u8 {
     if (!self.is_pdf) return error.CopyFailed;
     self.doc.lock();
@@ -2431,9 +2320,7 @@ pub fn copyAnnot(self: *Document, allocator: Allocator, page_index: usize, obj_n
     };
 }
 
-/// Paste an annotation `copyAnnot` gave on `page_index`, its top-left corner at `at`, or
-/// where it was; either way kept on the page. Returns the new annotation.
-/// Leave `annot` out of rendering, the one left out before drawn again
+/// Unhides the previous one
 fn hideAnnot(self: *Document, annot: ?AnnotRef) void {
     self.doc.lock();
     defer self.doc.unlock();
@@ -2447,16 +2334,17 @@ fn hideAnnot(self: *Document, annot: ?AnnotRef) void {
     self.hidden = .{ .page = page, .obj_num = a.obj_num };
 }
 
-/// Draw the annotation left out of rendering again; the caller holds the document's lock
+/// Requires the document lock
 fn unhideAnnot(self: *Document) void {
     const h = self.hidden orelse return;
     self.hidden = null;
     const fz = mupdf.context(self.root_ctx);
-    // Looked up again, as undo may have replaced the page's annotation objects
+    // Undo may have replaced the annotation objects
     if (mupdf.findAnnot(fz, h.page, h.obj_num)) |a| mc.pdf_set_annot_hidden_for_editing(fz, a, 0);
     mc.pdf_drop_page(fz, h.page);
 }
 
+/// Top-left at `at`, or its old place, kept on the page
 pub fn pasteAnnot(self: *Document, page_index: usize, clip: []const u8, at: ?geometry.PointPt) !i32 {
     const point: ?mupdf.Point = if (at) |p| .{ .x = p.x, .y = p.y } else null;
     const obj = try self.editStep("Paste Annotation", false, error.AnnotFailed, Edit.pasteAnnot, .{ page_index, clip, point });
@@ -2464,8 +2352,7 @@ pub fn pasteAnnot(self: *Document, page_index: usize, clip: []const u8, at: ?geo
     return obj;
 }
 
-/// Render annotation `obj_num` alone, as the page would draw it at `scale` and
-/// `rotation_deg`: premultiplied RGBA over transparency, covering its bounds.
+/// One annotation alone, as premultiplied RGBA over transparency, cropped to its bounds
 pub fn renderAnnot(self: *Document, page_index: usize, obj_num: i32, scale: f32, rotation_deg: i32, recolor_dark: bool) ?RenderedPixmap {
     if (scale <= 0 or obj_num <= 0) return null;
     const dl = self.read(self.root_ctx, Read.drawAnnot, .{ page_index, obj_num }) catch return null;
@@ -2480,8 +2367,7 @@ pub fn renderAnnot(self: *Document, page_index: usize, obj_num: i32, scale: f32,
     return pix;
 }
 
-/// Recolour a Highlight or Ink annotation and set a stroked one's width; null keeps
-/// either as it is.
+/// Null leaves colour or width unchanged; width applies to stroked annotations only
 pub fn setAnnotStyle(
     self: *Document,
     page_index: usize,
@@ -2497,8 +2383,7 @@ pub fn setAnnotStyle(
     });
 }
 
-/// Delete annotation `obj_num` of `page_index`, with its replies, and theirs, as an undo
-/// step of its own, or with `merge` as part of the last one
+/// Also deletes replies, recursively
 pub fn deleteAnnot(
     self: *Document,
     page_index: usize,
@@ -2519,7 +2404,6 @@ pub fn deleteAnnot(
     self.edited(page_index);
 }
 
-/// Check or uncheck checkbox or radio button `obj_num` of `page_index`
 pub fn toggleWidget(
     self: *Document,
     page_index: usize,
@@ -2542,7 +2426,7 @@ pub fn save(
     dest_path_z: [:0]const u8,
     incremental: bool,
 ) !void {
-    // Saving changes updates the modification date, unless it was set by hand
+    // Update the modification date unless set by hand
     if (self.hasUnsavedChanges() and !self.mod_date_set) {
         self.setDate("info:ModDate", Io.Clock.real.now(self.io).toSeconds()) catch {};
     }
@@ -2550,68 +2434,63 @@ pub fn save(
     self.mod_date_set = false;
 }
 
-/// How the Compress tool rewrites a PDF, as `mutool clean` does
+/// Compress tool options, as `mutool clean`
 pub const CompressOptions = struct {
-    /// 0 to 4: remove unused objects, renumber them, merge duplicate objects, then
-    /// duplicate streams; each level does what the ones below it do
+    /// 0 to 4, cumulative: drop unused objects, renumber, merge duplicate objects, merge
+    /// duplicate streams
     garbage: u3 = 3,
     object_streams: bool = true,
     max_effort: bool = false,
     clean_content: bool = false,
     sanitize: bool = false,
     subset_fonts: bool = false,
-    /// Images above 1.5 times this resolution brought down to it
+    /// Downsample images above 1.5 times this DPI to it
     image_dpi: ?u16 = null,
-    /// Color and gray images recompressed as JPEG at this quality, where that is smaller
+    /// Recompress colour and gray images as JPEG at this quality when smaller
     jpeg_quality: ?u8 = null,
-    /// Every color, of drawing, text and images, turned gray
+    /// Convert all colours to gray
     grayscale: bool = false,
 };
 
-/// How `rewrite` rewrites a PDF. By default, plainly: unused objects dropped and streams
-/// compressed, nothing else changed.
+/// Defaults only drop unused objects and compress streams
 pub const RewriteOptions = struct {
     compress: CompressOptions = .{ .garbage = 1, .object_streams = false },
-    /// Annotations, and form fields, drawn into the pages' content, as `mutool bake` does:
-    /// they look the same, but can no longer be changed
+    /// Bake into page content, as `mutool bake`; they can no longer be edited
     bake_annots: bool = false,
     bake_widgets: bool = false,
-    /// Form fields' appearances drawn anew from their values, for viewers that only draw
-    /// what is stored and show them blank
+    /// Regenerate field appearances, for viewers that show stale ones blank
     redraw_fields: bool = false,
     encryption: Encryption = .keep,
 };
 
-/// What happens to the copy's password: the file's kept, taken away, or a new one
 pub const Encryption = union(enum) {
     keep,
     remove,
     protect: Protection,
 };
 
-/// A password, and what readers may do without the owner's, for AES-256 encryption
+/// AES-256 encryption settings
 pub const Protection = struct {
-    /// Asked for to open the PDF; empty for none
+    /// Required to open; empty for none
     user_password: []const u8 = "",
-    /// Lifts the restrictions; empty for the user password
+    /// Lifts restrictions; empty means the user password
     owner_password: []const u8 = "",
     allow: Permissions = .{},
 };
 
-/// What readers may do; they are trusted to keep to it, as most do
+/// Advisory: enforced only by cooperating readers
 pub const Permissions = struct {
     print: bool = true,
     copy: bool = true,
-    /// Annotate, fill in forms, and change the pages
+    /// Annotate, fill forms and change pages
     edit: bool = true,
 };
 
-/// The longest password MuPDF takes, in bytes
+/// MuPDF's password limit, in bytes
 pub const MAX_PASSWORD = 127;
 
-/// Write a rewritten copy of the PDF file at `src_path_z`, which `password_z` unlocks, to
-/// `dest_path_z`. It is read anew from the file: changes not saved aren't in the copy, and
-/// the open document is left alone.
+/// Rewrite from the file on disk: unsaved changes are not included, and the open document
+/// is untouched
 pub fn rewrite(
     self: *Document,
     src_path_z: [:0]const u8,
@@ -2625,13 +2504,13 @@ pub fn rewrite(
     };
 }
 
-/// A MuPDF context of its own, for work on another thread that outlives no document,
-/// such as `rewriteFile`; free it with `freeContext`
+/// Standalone context for document-independent work on another thread, such as
+/// `rewriteFile`; free with `freeContext`
 pub fn newContext() ?*mupdf.Ctx {
     return mupdf.Ctx.init(0);
 }
 
-/// As `rewrite`, in `ctx`, on any thread: why it failed is left for `mupdf.caughtMessage`
+/// As `rewrite`, on any thread; read failures with `mupdf.caughtMessage`
 pub fn rewriteFile(
     ctx: *mupdf.Ctx,
     src_path_z: [:0]const u8,
@@ -2669,8 +2548,6 @@ pub fn rewriteFile(
         },
     }
 
-    // Images above 1.5 times the resolution brought down to it, and recompressed as
-    // JPEG where that is smaller
     var quality_buf: [4]u8 = undefined;
     var images: mc.pdf_image_rewriter_options = std.mem.zeroes(mc.pdf_image_rewriter_options);
     images.recompress_when = mc.FZ_RECOMPRESS_WHEN_SMALLER;
@@ -2701,11 +2578,10 @@ pub fn rewriteFile(
     Write.rewrite(mupdf.context(ctx), src_path_z.ptr, pw, dest_path_z.ptr, rw, &w) catch return error.RewriteFailed;
 }
 
-/// Pages being written, one at a time, to another format
 pub const Export = *Write.Export;
 
-/// Start writing to `path_z` as `format` ("png", "text", "docx", "odt", "pdf") with
-/// MuPDF's writer `options`; for images, a %d in the path takes each page's number
+/// `format` is "png", "text", "docx", "odt" or "pdf"; for images, %d in the path is the
+/// page number
 pub fn exportBegin(self: *Document, path_z: [:0]const u8, format: [*:0]const u8, options: [*:0]const u8) !Export {
     return Write.Export.begin(self.allocator, mupdf.context(self.root_ctx), path_z, format, options) catch |e| switch (e) {
         error.OutOfMemory => e,
@@ -2713,39 +2589,37 @@ pub fn exportBegin(self: *Document, path_z: [:0]const u8, format: [*:0]const u8,
     };
 }
 
-/// Write page `page_index` as it is shown, annotations and all
+/// Includes annotations
 pub fn exportPage(self: *Document, ex: Export, page_index: usize) !void {
     self.doc.lock();
     defer self.doc.unlock();
     ex.page(mupdf.context(self.root_ctx), self.doc.fz, page_index) catch return self.fail(error.ExportFailed);
 }
 
-/// Finish writing; `ex` is gone either way
+/// Frees `ex` even on failure
 pub fn exportEnd(self: *Document, ex: Export) !void {
     ex.end(self.allocator, mupdf.context(self.root_ctx)) catch return self.fail(error.ExportFailed);
 }
 
-/// Stop writing, leaving what was written
+/// Leaves partial output in place
 pub fn exportAbandon(self: *Document, ex: Export) void {
     ex.abandon(self.allocator, mupdf.context(self.root_ctx));
 }
 
-/// Whether the PDF file at `path_z` is broken, and MuPDF repaired it to read it: then
-/// `rewrite` writes a whole one
+/// Whether MuPDF had to repair the file; `rewrite` then writes a fixed one
 pub fn needsRepair(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
     return Write.needsRepair(mupdf.context(self.root_ctx), path_z.ptr, pw) catch self.fail(error.OpenFailed);
 }
 
-/// Whether the PDF file at `path_z`, opened with `password_z`, withholds nothing from its
-/// reader: it has no restrictions, or the password is the owner's. Only then may
-/// `rewrite` change or remove its password.
+/// No restrictions, or the owner password given; required for `rewrite` to change the
+/// password
 pub fn isUnrestricted(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
     return Write.isUnrestricted(mupdf.context(self.root_ctx), path_z.ptr, pw) catch self.fail(error.OpenFailed);
 }
 
-/// Create a per-thread cloned MuPDF context sharing the document's resource store.
+/// Per-thread context sharing the document's resource store
 pub fn cloneContext(self: *Document) ?*mupdf.Ctx {
     return self.root_ctx.clone();
 }
@@ -2754,9 +2628,8 @@ pub fn freeContext(ctx: *mupdf.Ctx) void {
     ctx.deinit();
 }
 
-/// Obtain a retained display list for `page_index` (thread-safe).
-/// Caller must call `mupdf.dropDisplayList(worker_ctx, dl)` when done.
-/// Concurrent requests for the same uncached page wait for a single build.
+/// Thread-safe; caller drops with `mupdf.dropDisplayList(worker_ctx, dl)`. Concurrent
+/// requests for one uncached page share a single build.
 fn acquireDisplayList(
     self: *Document,
     worker_ctx: *mupdf.Ctx,
@@ -2780,7 +2653,7 @@ fn acquireDisplayList(
 
     const created = self.read(worker_ctx, Read.displayList, .{page_index}) catch null;
 
-    // Cached unless the page was invalidated meanwhile
+    // Not cached if invalidated meanwhile
     self.dl_mutex.lockUncancelable(self.io);
     defer self.dl_mutex.unlock(self.io);
     if (claimed) {
@@ -2794,7 +2667,7 @@ fn acquireDisplayList(
     return dl;
 }
 
-/// Cached entry for `page_index`, marked as most recently used. Requires dl_mutex.
+/// Marks it most recently used. Requires dl_mutex.
 fn findCachedDisplayList(self: *Document, page_index: usize) ?*DisplayListEntry {
     for (self.dl_cache.items) |*entry| {
         if (entry.page_index == page_index) {
@@ -2806,7 +2679,7 @@ fn findCachedDisplayList(self: *Document, page_index: usize) ?*DisplayListEntry 
     return null;
 }
 
-/// Insert a new reference to `dl` into the LRU, evicting the oldest entry if full. Requires dl_mutex.
+/// Adds a new reference, evicting the oldest if full. Requires dl_mutex.
 fn cacheDisplayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize, dl: *mc.fz_display_list) void {
     if (self.dl_cache.items.len >= MAX_CACHED_DISPLAY_LISTS) {
         const oldest = std.sort.argMin(DisplayListEntry, self.dl_cache.items, {}, struct {
@@ -2826,8 +2699,7 @@ fn cacheDisplayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize, 
     }) catch mupdf.dropDisplayList(worker_ctx, cached_ref);
 }
 
-/// Render a page to opaque BGRA bytes (Cairo RGB24 layout) for printing, without
-/// touching the shared display-list cache.
+/// Opaque BGRA (Cairo RGB24) for printing; bypasses the display list cache
 pub fn renderPageForPrint(self: *Document, page_index: usize, scale: f32, rotation_deg: i32) ?RenderedPixmap {
     const dl = self.read(self.root_ctx, Read.displayList, .{page_index}) catch return null;
     defer mupdf.dropDisplayList(self.root_ctx, dl);
@@ -2835,8 +2707,7 @@ pub fn renderPageForPrint(self: *Document, page_index: usize, scale: f32, rotati
     return .draw(self.root_ctx, dl, at.ctm, at.bbox, .{ .bgr = true });
 }
 
-/// Render a page (or, with `clip`, one physical-pixel tile of it) to an RGBA8888
-/// buffer using `worker_ctx` (thread-safe).
+/// RGBA8888, of the whole page or one physical-pixel `clip` tile. Thread-safe.
 pub fn renderPage(
     self: *Document,
     worker_ctx: *mupdf.Ctx,

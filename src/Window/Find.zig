@@ -1,5 +1,5 @@
-//! Searching the document from the sidebar: the entry and its options start a search,
-//! scanned in idle-time slices, and the matches are stepped through on the page.
+//! Document search from the sidebar, scanned in idle-time slices, matches stepped
+//! through on the page
 const Find = @This();
 
 const std = @import("std");
@@ -17,9 +17,9 @@ const SLICE_US: i64 = 8_000;
 
 search: Search,
 idle: c.guint = 0,
-/// Searching: the sidebar shows the entry and matches, the page highlights them
+/// The sidebar shows the entry and matches; the page highlights them
 active: bool = false,
-/// Whether the sidebar was open when searching began, to close it again after
+/// Sidebar was open when searching began; closed again after if not
 sidebar_shown_before: bool = false,
 
 pub fn init(allocator: Allocator) Find {
@@ -39,7 +39,6 @@ fn entry(self: *Find) *c.GtkEditable {
     return cast(*c.GtkEditable, self.window().sidebar.search_entry);
 }
 
-/// Hook up the sidebar's search toggle, entry and results
 pub fn connect(self: *Find) void {
     const sidebar = self.window().sidebar;
     sidebar.search = &self.search;
@@ -49,7 +48,7 @@ pub fn connect(self: *Find) void {
     ui.connect(sidebar.search_entry, "stop-search", &onStop, self);
 }
 
-/// Search in the sidebar, opening it if need be, with the entry focused
+/// Open the sidebar if needed and focus the search entry
 pub fn enter(self: *Find) void {
     const w = self.window();
     w.setChromeVisible(true);
@@ -64,7 +63,7 @@ pub fn enter(self: *Find) void {
     c.gtk_editable_select_region(self.entry(), 0, -1);
 }
 
-/// Stop searching: the sidebar goes back to its views, or closes if it opened for search
+/// Restore the sidebar's views, or close it if it opened for search
 pub fn leave(self: *Find, focus_canvas: bool) void {
     if (!self.active) return;
     const w = self.window();
@@ -108,8 +107,7 @@ fn updateLabel(self: *Find) void {
     sidebar.setSearchStatus(txt.ptr);
 }
 
-/// Search for the entry's text. Pages are scanned from the current page onward; the
-/// first match found is selected.
+/// Scan from the current page onward; the first match found is selected
 pub fn perform(self: *Find) void {
     const w = self.window();
     self.stopScan();
@@ -158,7 +156,7 @@ fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     return @intFromBool(running);
 }
 
-/// Show match `idx` (wrapping around), a third of the way down the view
+/// Show match `idx` (wrapping), a third of the way down the view
 pub fn select(self: *Find, idx: usize) void {
     const w = self.window();
     const matches = self.search.matches.items;
@@ -176,7 +174,7 @@ pub fn select(self: *Find, idx: usize) void {
     Canvas.queueDraw(w.canvas);
 }
 
-/// Show the next match (`delta` 1) or the previous one (-1)
+/// `delta` 1 for the next match, -1 for the previous
 pub fn step(self: *Find, delta: isize) void {
     const n: isize = @intCast(self.search.matches.items.len);
     if (n == 0) return;
@@ -195,7 +193,7 @@ fn onToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
     if (active) self.enter() else self.leave(true);
 }
 
-/// The sidebar's callbacks carry the window
+/// Sidebar callbacks carry the window
 fn onChanged(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Find, userdata orelse return).perform();
 }

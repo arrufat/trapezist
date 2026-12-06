@@ -1,17 +1,16 @@
-; Inno Setup script for the Windows installer. CI builds it from the bundle folder:
 ;   ISCC /DBundleDir=<bundle> trapezist.iss
-; Everything it writes to the registry, it removes on uninstall.
+; Uninstalling removes everything this writes to the registry
 
 #ifndef BundleDir
   #define BundleDir "..\..\trapezist-windows-x86_64"
 #endif
-; The version build.zig put in tpz.exe
+; Set by build.zig
 #define AppVersion GetStringFileInfo(AddBackslash(BundleDir) + "bin\tpz.exe", "ProductVersion")
 #if AppVersion == ""
   #error tpz.exe has no ProductVersion
 #endif
 
-; The file types Trapezist offers to open, as in the .desktop file
+; As in the .desktop file
 #define TypeCount 7
 #dim Exts[TypeCount]
 #dim TypeNames[TypeCount]
@@ -36,8 +35,7 @@ AppName=Trapezist
 AppVersion={#AppVersion}
 AppVerName=Trapezist {#AppVersion}
 AppPublisherURL=https://github.com/arrufat/trapezist
-; For the current user, in %LOCALAPPDATA%\Programs, without admin rights; the first page
-; offers an install for all users instead
+; Per user, without admin rights; the first page offers an all-users install
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 DefaultDirName={autopf}\Trapezist
@@ -45,7 +43,7 @@ DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
-; Tell Explorer, after installing and uninstalling, that the file types changed
+; Tell Explorer the file types changed
 ChangesAssociations=yes
 SetupIconFile=trapezist.ico
 UninstallDisplayIcon={app}\bin\tpz.exe
@@ -69,20 +67,18 @@ Name: "{autodesktop}\Trapezist"; Filename: "{app}\bin\tpz.exe"; Tasks: desktopic
 [Run]
 Filename: "{app}\bin\tpz.exe"; Description: "{cm:LaunchProgram,Trapezist}"; Flags: nowait postinstall skipifsilent
 
-; Windows lets only the user choose the default app for a type. These entries make
-; Trapezist one of the choices: in Open with, and in Settings > Default apps. Each key the
-; installer creates is deleted on uninstall; in keys it shares, such as .pdf, only its own
-; values are.
+; Only the user can pick a type's default app; these list Trapezist in Open with and
+; Default apps. Shared keys such as .pdf lose only Trapezist's values on uninstall
 [Registry]
-; The app, for Open with
+; Open with
 Root: HKA; Subkey: "Software\Classes\Applications\tpz.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Trapezist"; Flags: uninsdeletekey; Tasks: fileassoc
 Root: HKA; Subkey: "Software\Classes\Applications\tpz.exe\shell\open\command"; ValueType: string; ValueData: """{app}\bin\tpz.exe"" ""%1"""; Tasks: fileassoc
-; The app, for Default apps
+; Default apps
 Root: HKA; Subkey: "Software\Trapezist"; Flags: uninsdeletekey; Tasks: fileassoc
 Root: HKA; Subkey: "Software\Trapezist\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Trapezist"; Tasks: fileassoc
 Root: HKA; Subkey: "Software\Trapezist\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Read and annotate PDF, EPUB, XPS and comic book files"; Tasks: fileassoc
 Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Trapezist"; ValueData: "Software\Trapezist\Capabilities"; Flags: uninsdeletevalue; Tasks: fileassoc
-; Each type: a ProgID of its own, which names the type and opens it
+; A ProgID per type
 #sub TypeEntries
 Root: HKA; Subkey: "Software\Classes\Trapezist{#Exts[I]}"; ValueType: string; ValueData: "{#TypeNames[I]}"; Flags: uninsdeletekey; Tasks: fileassoc
 Root: HKA; Subkey: "Software\Classes\Trapezist{#Exts[I]}\DefaultIcon"; ValueType: string; ValueData: "{app}\bin\tpz.exe,0"; Tasks: fileassoc

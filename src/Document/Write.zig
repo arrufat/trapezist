@@ -1,6 +1,5 @@
-//! Writing PDFs and pages out: saving, copies of pages, copies of files rewritten, and
-//! pages exported to other formats. Each MuPDF call that may throw goes through the shim,
-//! under fz_try, failing with error.MuPdf.
+//! Saving, copying and rewriting PDFs, and exporting pages to other formats.
+//! Throwing MuPDF calls go through the shim and fail with error.MuPdf.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -11,7 +10,7 @@ const Context = mc.fz_context;
 const Pdf = mc.pdf_document;
 pub const Error = mupdf.Error || Allocator.Error;
 
-/// As saving a whole new file: compressed, unused objects dropped
+/// Compressed, unused objects dropped
 fn wholeFile() mc.pdf_write_options {
     var opts = mc.pdf_default_write_options;
     opts.do_compress = 1;
@@ -37,25 +36,24 @@ pub fn extractPages(fz: *Context, pdf: *Pdf, pages: []const c_int, path: [*:0]co
     try mupdf.call(fz, .pdf_save_document, .{ dst, path, &opts });
 }
 
-/// The PDF at `path`, unlocked with `password`: the caller drops it
+/// Caller drops the result
 fn openUnlocked(fz: *Context, path: [*:0]const u8, password: ?[*:0]const u8) mupdf.Error!*Pdf {
     const doc = try mupdf.call(fz, .pdf_open_document, .{path}) orelse return mupdf.fail(fz, "Couldn't open the document");
     errdefer mc.pdf_drop_document(fz, doc);
-    // Asking authenticates with an empty password, so the one given comes last, for the
-    // owner's to be in force
+    // pdf_needs_password authenticates with an empty password, so the given one goes
+    // last to keep owner rights
     const needs = try mupdf.call(fz, .pdf_needs_password, .{doc}) != 0;
     var ok = !needs;
     if (password) |p| if (p[0] != 0) {
         ok = try mupdf.call(fz, .pdf_authenticate_password, .{ doc, p }) != 0;
-        // A wrong owner password for a PDF that opens without one
+        // Wrong owner password on a PDF that opens without one
         if (!ok and !needs) ok = try mupdf.call(fz, .pdf_authenticate_password, .{ doc, "" }) != 0;
     };
     if (!ok) return mupdf.fail(fz, "Couldn't unlock the document");
     return doc;
 }
 
-/// Whether nothing is withheld from the reader: no restrictions, or the owner's password
-/// given. Only then may its password be changed or taken away.
+/// No restrictions, or owner password given; required to change the password
 fn unrestricted(fz: *Context, doc: *Pdf) bool {
     const all = [_]c_int{
         mc.FZ_PERMISSION_PRINT,    mc.FZ_PERMISSION_PRINT_HQ, mc.FZ_PERMISSION_COPY,     mc.FZ_PERMISSION_EDIT,
@@ -65,16 +63,15 @@ fn unrestricted(fz: *Context, doc: *Pdf) bool {
     return true;
 }
 
-/// Whether the PDF at `path`, opened with `password`, withholds nothing from its reader
+/// Whether the PDF at `path` has full access with `password`
 pub fn isUnrestricted(fz: *Context, path: [*:0]const u8, password: ?[*:0]const u8) mupdf.Error!bool {
     const doc = try openUnlocked(fz, path, password);
     defer mc.pdf_drop_document(fz, doc);
     return unrestricted(fz, doc);
 }
 
-/// Whether the PDF at `path` is broken, and MuPDF repaired it to read it. It repairs a
-/// file as it reads it: on opening, or on reaching an object it can't find, so every page
-/// is looked up.
+/// Whether MuPDF had to repair the PDF at `path`. Repair can happen lazily on a missing
+/// object, so every page is loaded.
 pub fn needsRepair(fz: *Context, path: [*:0]const u8, password: ?[*:0]const u8) mupdf.Error!bool {
     const doc = try openUnlocked(fz, path, password);
     defer mc.pdf_drop_document(fz, doc);
@@ -85,23 +82,22 @@ pub fn needsRepair(fz: *Context, path: [*:0]const u8, password: ?[*:0]const u8) 
 
 /// What `rewrite` changes in a PDF before writing it
 pub const Rewrite = struct {
-    /// Images rewritten so; null to keep them
+    /// Null keeps images as they are
     images: ?*mc.pdf_image_rewriter_options = null,
     subset_fonts: bool = false,
-    /// Every color turned gray, as `mutool recolor -c gray`
+    /// As `mutool recolor -c gray`
     grayscale: bool = false,
-    /// Annotations drawn into the pages' content, as `mutool bake`
+    /// Bake annotations into page content, as `mutool bake`
     bake_annots: bool = false,
-    /// Form fields drawn into the pages' content
+    /// Bake form fields into page content
     bake_widgets: bool = false,
-    /// Form fields' appearances drawn anew from their values
+    /// Regenerate form field appearances from their values
     redraw_widgets: bool = false,
 };
 
-/// Write a copy of the PDF at `src`, changed by `rw`, to `dest` with `write`; `password`
-/// unlocks an encrypted one, and must be the owner's to change its encryption. Images and
-/// fonts are rewritten in place, and any write renumbers and merges objects, so this works
-/// on its own copy of the file, never on an open document.
+/// Write a copy of `src` changed by `rw` to `dest`. Changing encryption requires the
+/// owner password. Works on its own copy, never an open document, since it rewrites
+/// objects in place.
 pub fn rewrite(fz: *Context, src: [*:0]const u8, password: ?[*:0]const u8, dest: [*:0]const u8, rw: Rewrite, write: *const mc.pdf_write_options) mupdf.Error!void {
     const doc = try openUnlocked(fz, src, password);
     defer mc.pdf_drop_document(fz, doc);
@@ -121,8 +117,8 @@ pub fn rewrite(fz: *Context, src: [*:0]const u8, password: ?[*:0]const u8, dest:
     try mupdf.call(fz, .pdf_save_document, .{ doc, dest, write });
 }
 
-/// Some programs fill in a form field's value and leave its appearance as it was, which
-/// viewers that only draw appearances show blank
+/// Some programs set a field's value without updating its appearance, which then shows
+/// blank in viewers that only draw appearances
 fn redrawWidgets(fz: *Context, doc: *Pdf) mupdf.Error!void {
     const pages = try mupdf.call(fz, .pdf_count_pages, .{doc});
     for (0..@intCast(pages)) |i| {
@@ -136,16 +132,16 @@ fn redrawWidgets(fz: *Context, doc: *Pdf) mupdf.Error!void {
     }
 }
 
-/// Pages written one at a time with MuPDF's document writers, or for PNG images, a file
-/// for each page named after it: MuPDF's writer numbers them by count
+/// Page-by-page export. PNG is written by hand to name files by page number, since
+/// MuPDF's writer numbers them by count.
 pub const Export = struct {
     writer: ?*mc.fz_document_writer = null,
-    /// The PNG files' path, a %d in it taking each page's number, from 1
+    /// %d is replaced by the 1-based page number
     png_path: ?[:0]u8 = null,
     png_dpi: f32 = 72,
 
-    /// Start writing to `path` as `format` ("png", "text", "docx", "odt", "pdf"…) with the
-    /// writer's `options`; for PNG, "resolution=N". Free it with `end` or `abandon`.
+    /// `format` is "png", "text", "docx", "odt", "pdf"…; for PNG, `options` is
+    /// "resolution=N". Free with `end` or `abandon`.
     pub fn begin(allocator: Allocator, fz: *Context, path: [:0]const u8, format: [*:0]const u8, options: [*:0]const u8) Error!*Export {
         const ex = try allocator.create(Export);
         errdefer allocator.destroy(ex);
@@ -165,7 +161,7 @@ pub const Export = struct {
         return ex;
     }
 
-    /// Write page `index` of `doc`, as it is shown, annotations and all
+    /// Includes annotations
     pub fn page(ex: *Export, fz: *Context, doc: *mc.fz_document, index: usize) mupdf.Error!void {
         const p = try mupdf.call(fz, .fz_load_page, .{ doc, @as(c_int, @intCast(index)) }) orelse return mupdf.fail(fz, "No such page");
         defer mc.fz_drop_page(fz, p);
@@ -185,13 +181,13 @@ pub const Export = struct {
         try mupdf.call(fz, .fz_end_page, .{writer});
     }
 
-    /// Finish writing, and free `ex` even when that fails
+    /// Frees `ex` even on failure
     pub fn end(ex: *Export, allocator: Allocator, fz: *Context) mupdf.Error!void {
         defer ex.abandon(allocator, fz);
         if (ex.writer) |w| try mupdf.call(fz, .fz_close_document_writer, .{w});
     }
 
-    /// Stop writing and free `ex`, leaving what was written as it is
+    /// Frees `ex`, leaving partial output in place
     pub fn abandon(ex: *Export, allocator: Allocator, fz: *Context) void {
         if (ex.writer) |w| mc.fz_drop_document_writer(fz, w);
         if (ex.png_path) |p| allocator.free(p);

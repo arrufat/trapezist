@@ -13,8 +13,7 @@ io: Io,
 icons_configured: bool = false,
 
 pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
-    // On Windows GSettings, which only GTK's own dialogs use, keeps its values in the
-    // registry, where uninstalling leaves them behind; keep them in memory instead
+    // Windows GSettings uses the registry, which uninstalling leaves behind
     if (builtin.os.tag == .windows) _ = c.g_setenv("GSETTINGS_BACKEND", "memory", 0);
     const adw_app = c.adw_application_new(
         "io.arrufat.trapezist",
@@ -51,7 +50,7 @@ fn ensureIcons(self: *App) void {
     settings.load();
 }
 
-/// Controls floating over the page: raised like popovers, so they read over any page
+/// Floating controls styled like popovers, to read over any page
 fn loadStyle() void {
     const display = c.gdk_display_get_default() orelse return;
     const css = c.gtk_css_provider_new().?;

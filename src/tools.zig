@@ -1,6 +1,4 @@
-//! The Tools menu's dialogs, each asking how to rewrite the PDF into a new file: what
-//! they share, then each tool's in tools/. Choosing a dialog's action closes it and calls
-//! back with the options, and the window asks where to write the copy.
+//! Shared parts of the Tools dialogs in tools/, which each rewrite the PDF into a new file
 
 const c = @import("c");
 const ui = @import("ui.zig");
@@ -11,7 +9,6 @@ pub const password = @import("tools/password.zig");
 pub const repair = @import("tools/repair.zig");
 pub const convert = @import("tools/convert.zig");
 
-/// A function to call back with `Options`, on a target of any type
 pub fn Callback(comptime Options: type) type {
     return struct {
         target: *anyopaque,
@@ -32,14 +29,13 @@ pub fn Callback(comptime Options: type) type {
     };
 }
 
-/// A tool's dialog: its options as rows of a page, Cancel, and the button that applies
-/// them, `ok`, which the tool connects
+/// The tool connects `ok`
 pub const Dialog = struct {
     dialog: *c.AdwDialog,
     page: *c.AdwPreferencesPage,
     ok: *c.GtkWidget,
 
-    /// `unsaved`: the document has changes not saved, which the tool saves first
+    /// `unsaved`: the tool saves the document's changes first
     pub fn create(title: [*:0]const u8, action: [*:0]const u8, unsaved: bool) Dialog {
         const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
         const h = ui.actionHeader(action);
@@ -53,8 +49,8 @@ pub const Dialog = struct {
         return .{ .dialog = dialog, .page = page, .ok = h.action };
     }
 
-    /// Show it over `parent`, freeing `state` (with an `allocator` field) once it is gone:
-    /// not once it closes, as its rows still tell of changes while they go
+    /// Frees `state` (with an `allocator` field) once the dialog is destroyed, not closed,
+    /// as its rows still emit changes while they go
     pub fn present(self: Dialog, parent: *c.GtkWidget, comptime S: type, state: *S) void {
         const Free = struct {
             fn onGone(data: ?*anyopaque, _: ?*c.GObject) callconv(.c) void {
@@ -67,7 +63,7 @@ pub const Dialog = struct {
         c.adw_dialog_present(self.dialog, parent);
     }
 
-    /// Wider than most, for longer rows
+    /// For longer rows
     pub fn setWidth(self: Dialog, width: c_int) void {
         c.gtk_widget_set_size_request(c.adw_dialog_get_child(self.dialog), width, -1);
     }

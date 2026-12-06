@@ -1,6 +1,5 @@
-//! MuPDF as Zig calls it. A MuPDF error longjmps to the innermost fz_try, past any Zig
-//! frame between, which is undefined behaviour: whatever may throw, allocation included,
-//! goes through `call`, under the shim's fz_try; only what never throws is called directly.
+//! MuPDF bindings. MuPDF errors longjmp past Zig frames (UB), so anything that may throw,
+//! allocation included, goes through `call`; only non-throwing functions are called directly.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -43,7 +42,7 @@ pub fn rotateAbout(degrees: f32, cx: f32, cy: f32) Matrix {
 const isPointInsideRect = c.fz_is_point_inside_rect;
 const intersectRect = c.fz_intersect_rect;
 
-/// The MuPDF version built against; the library refuses a context for any other
+/// The MuPDF version built against; contexts fail with any other library version
 pub const version = c.FZ_VERSION;
 
 /// A PDF date ("D:20250520123456+02'00'"…) as seconds since 1970, or null
@@ -69,7 +68,7 @@ pub fn imageSize(image: *Image) Point {
     var xres: c_int = 96;
     var yres: c_int = 96;
     c.fz_image_resolution(image, &xres, &yres);
-    // fz_image is opaque to Zig for its bitfields, which come after its size
+    // fz_image is opaque to Zig due to its bitfields, which follow its size
     const Head = extern struct { key_storable: c.fz_key_storable, w: c_int, h: c_int };
     const head: *const Head = @ptrCast(@alignCast(image));
     const w: f32 = @floatFromInt(head.w);
@@ -77,10 +76,10 @@ pub fn imageSize(image: *Image) Point {
     return .{ .x = w * 72 / @as(f32, @floatFromInt(if (xres > 0) xres else 96)), .y = h * 72 / @as(f32, @floatFromInt(if (yres > 0) yres else 96)) };
 }
 
-/// The width, in ems, of UTF-8 `text` on one line, as MuPDF lays it out in a FreeText's
-/// appearance in the standard font it names `font_name` ("Helv", "TiRo"…)
+/// Width in ems of one line of UTF-8 `text` in a FreeText appearance, in standard font
+/// `font_name` ("Helv", "TiRo"…)
 pub fn freeTextWidth(fz: *Context, font_name: []const u8, text: []const u8) Error!f32 {
-    // As pdf-appearance.c names them for FreeText; any other name is drawn in Helvetica
+    // Names from pdf-appearance.c's FreeText; others are drawn in Helvetica
     const fonts = [_][2][:0]const u8{
         .{ "Cour", "Courier" }, .{ "TiRo", "Times-Roman" }, .{ "Symb", "Symbol" }, .{ "ZaDb", "ZapfDingbats" },
     };
@@ -96,17 +95,16 @@ pub fn freeTextWidth(fz: *Context, font_name: []const u8, text: []const u8) Erro
         var rune: c_int = undefined;
         i += @intCast(c.fz_chartorunen(&rune, text[i..].ptr, text.len - i));
         const gid = try call(fz, .fz_encode_character, .{ font, rune });
-        // What the font lacks, CJK above all, MuPDF sets in other fonts an em wide
+        // MuPDF draws missing glyphs (mostly CJK) from fallback fonts, an em wide
         width += if (gid != 0) try call(fz, .fz_advance_glyph, .{ font, gid, @as(c_int, 0) }) else 1;
     }
     return width;
 }
 
-/// A MuPDF call failed: why is left for `caughtMessage`
+/// A MuPDF call failed; see `caughtMessage`
 pub const Error = error{MuPdf};
 
-/// Make MuPDF call `f` with `args` (the context first) through the shim's tpz_<f>, under
-/// fz_try: its result, if it gives one
+/// Call MuPDF `f` with `args` (context first) via the shim's tpz_<f>, under fz_try
 pub fn call(fz: *Context, comptime f: @TypeOf(.enum_literal), args: anytype) Error!Result(f, @TypeOf(args)) {
     const func = @field(c, "tpz_" ++ @tagName(f));
     const R = Result(f, @TypeOf(args));
@@ -125,7 +123,7 @@ pub fn Result(comptime f: @TypeOf(.enum_literal), comptime Args: type) type {
     return if (params.len == n + 1) void else @typeInfo(params[n + 1].?).pointer.child;
 }
 
-/// Fail with `msg` for `caughtMessage`, as if MuPDF had thrown it
+/// Fail with `msg` for `caughtMessage`, as if MuPDF had thrown
 pub fn fail(fz: *Context, msg: [*:0]const u8) Error {
     _ = c.tpz_fail(fz, msg);
     return error.MuPdf;
@@ -138,7 +136,7 @@ pub fn pdfName(comptime n: []const u8) *c.pdf_obj {
 
 pub const Obj = c.pdf_obj;
 
-/// The value of `key` in dictionary `obj`, for PDF name `key`
+/// The value of PDF name `key` in dictionary `obj`
 pub fn get(fz: *Context, obj: ?*Obj, comptime key: []const u8) Error!?*Obj {
     return call(fz, .pdf_dict_get, .{ obj, pdfName(key) });
 }
@@ -167,7 +165,7 @@ pub fn arrayGet(fz: *Context, obj: ?*Obj, i: usize) Error!?*Obj {
     return call(fz, .pdf_array_get, .{ obj, @as(c_int, @intCast(i)) });
 }
 
-/// Annotation or form widget `obj_num` of `page`, which MuPDF keeps apart: never throws
+/// Annotation or form widget `obj_num` of `page` (MuPDF lists them apart); never throws
 pub fn findAnnot(fz: *Context, page: *c.pdf_page, obj_num: i32) ?*c.pdf_annot {
     var a = c.pdf_first_annot(fz, page);
     while (a) |annot| : (a = c.pdf_next_annot(fz, annot)) {
@@ -180,9 +178,8 @@ pub fn findAnnot(fz: *Context, page: *c.pdf_page, obj_num: i32) ?*c.pdf_annot {
     return null;
 }
 
-/// A page's annotations and form widgets together, bottom to top: in the order of its
-/// /Annots array, as Acrobat draws them. MuPDF keeps widgets in a list of their own, and
-/// draws them all above the other annotations.
+/// A page's annotations and widgets bottom to top in /Annots order, as Acrobat draws
+/// them; MuPDF lists widgets apart and draws them above other annotations
 pub const AnnotsInOrder = struct {
     fz: *Context,
     page: *c.pdf_page,
@@ -216,8 +213,8 @@ pub const AnnotsInOrder = struct {
     }
 };
 
-/// A lock for MuPDF's callbacks, which get no `Io` to take an `Io.Mutex` with: a pthread
-/// mutex, or an SRW lock on Windows. Needs no deinit.
+/// Lock for MuPDF callbacks, which get no `Io` for an `Io.Mutex`: a pthread mutex, or an
+/// SRW lock on Windows. Needs no deinit
 pub const Mutex = struct {
     impl: Impl = .{},
 
@@ -239,8 +236,8 @@ pub const Mutex = struct {
     }
 };
 
-/// A MuPDF context for one thread. The root one owns the locks it shares with its clones,
-/// which MuPDF takes around what they share: allocation, the resource store, glyphs.
+/// A MuPDF context for one thread. The root owns the locks shared with its clones
+/// (allocation, resource store, glyphs)
 pub const Ctx = struct {
     fz: *Context,
     /// Null in a clone
@@ -273,8 +270,8 @@ pub const Ctx = struct {
         return ctx;
     }
 
-    /// A root context, opening every kind of document MuPDF can, its store holding up to
-    /// `max_store` bytes, or MuPDF's default for 0. Free it with `deinit`.
+    /// A root context for all document types, its store capped at `max_store` bytes (0 for
+    /// MuPDF's default). Free with `deinit`
     pub fn init(max_store: usize) ?*Ctx {
         const locks = gpa.create(Locks) catch return null;
         locks.* = .{};
@@ -296,7 +293,7 @@ pub const Ctx = struct {
         return ctx;
     }
 
-    /// A context for another thread, sharing `root`'s store; free it before `root`
+    /// A context for another thread sharing `root`'s store; free it before `root`
     pub fn clone(root: *Ctx) ?*Ctx {
         const fz = c.fz_clone_context(root.fz) orelse return null;
         return wrap(fz, null) orelse {
@@ -319,7 +316,6 @@ pub fn caughtMessage(ctx: *Ctx) [:0]const u8 {
     return std.mem.span(c.fz_caught_message(ctx.fz));
 }
 
-/// The MuPDF context of `ctx`
 pub fn context(ctx: *Ctx) *Context {
     return ctx.fz;
 }
@@ -340,7 +336,7 @@ pub fn dropStext(ctx: *Ctx, st: *c.fz_stext_page) void {
     c.fz_drop_stext_page(context(ctx), st);
 }
 
-/// A copy of `buf`'s bytes, which it drops
+/// A copy of `buf`'s bytes; drops `buf`
 pub fn takeBuffer(ctx: *Ctx, allocator: Allocator, buf: *c.fz_buffer) Allocator.Error![]u8 {
     defer c.fz_drop_buffer(context(ctx), buf);
     var data: [*c]u8 = undefined;
@@ -348,14 +344,14 @@ pub fn takeBuffer(ctx: *Ctx, allocator: Allocator, buf: *c.fz_buffer) Allocator.
     return allocator.dupe(u8, data[0..len]);
 }
 
-/// A copy of `text`, which it frees; null if empty
+/// A copy of `text`, freeing `text`; null if empty
 pub fn takeString(ctx: *Ctx, allocator: Allocator, text: [*:0]u8) Allocator.Error!?[:0]u8 {
     defer c.fz_free(context(ctx), text);
     const s = std.mem.span(text);
     return if (s.len == 0) null else try allocator.dupeSentinel(u8, s, 0);
 }
 
-/// The bytes of `image` as its file embeds them, if a JPEG: they need no re-encoding
+/// `image`'s embedded bytes if it is a JPEG, usable without re-encoding
 pub fn embeddedJpeg(ctx: *Ctx, image: *Image) ?[]const u8 {
     const cbuf = c.fz_compressed_image_buffer(context(ctx), image);
     if (cbuf == null or cbuf.*.buffer == null or cbuf.*.params.type != c.FZ_IMAGE_JPEG) return null;
@@ -393,7 +389,7 @@ pub fn snapSelection(ctx: *Ctx, page: *StextPage, a: *Point, b: *Point, mode: Se
     _ = c.fz_snap_selection(context(ctx), page, a, b, @backingInt(mode));
 }
 
-/// The rectangles highlighting the text read from `a` to `b`
+/// Highlight rectangles for the text from `a` to `b`
 pub fn highlightSelection(allocator: Allocator, ctx: *Ctx, page: *StextPage, a: Point, b: Point) Allocator.Error![]Rect {
     var quads: [1024]c.fz_quad = undefined;
     const n: usize = @intCast(c.fz_highlight_selection(context(ctx), page, a, b, &quads, quads.len));
@@ -402,8 +398,8 @@ pub fn highlightSelection(allocator: Allocator, ctx: *Ctx, page: *StextPage, a: 
     return rects;
 }
 
-/// One rectangle per line, around its characters in `area`, as fz_copy_rectangle takes
-/// them: top-level blocks only
+/// One rectangle per line around its characters in `area`, as fz_copy_rectangle selects
+/// them; top-level blocks only
 pub fn highlightArea(allocator: Allocator, page: *StextPage, area: Rect) Allocator.Error![]Rect {
     var rects: std.ArrayList(Rect) = .empty;
     errdefer rects.deinit(allocator);
@@ -437,7 +433,7 @@ pub fn lineAt(page: *StextPage, p: Point) ?*StextLine {
     return null;
 }
 
-/// The topmost image holding `p`: the last, as later ones are drawn over earlier ones
+/// The topmost image holding `p` (the last, as later ones draw over earlier)
 pub fn imageAt(page: *StextPage, p: Point) ?*Image {
     var found: ?*Image = null;
     var blocks: Blocks = .init(page);
@@ -450,9 +446,8 @@ pub fn imageAt(page: *StextPage, p: Point) ?*Image {
 /// The text of the line a match begins on, and the byte range of the match in it
 pub const MatchContext = struct { text: [:0]u8, start: usize, len: usize };
 
-/// The context of the match from `begin` on `begin_line` to `end`, inclusive, on
-/// `end_line`: the lines it runs over, joined as the search joins them, with a space or,
-/// after a hyphen, with none
+/// Lines of the match from `begin` on `begin_line` to `end` (inclusive) on `end_line`,
+/// joined as the search does: with a space, or none after a hyphen
 pub fn matchContext(allocator: Allocator, begin_line: *const StextLine, begin: *const StextChar, end_line: *const StextLine, end: *const StextChar) Allocator.Error!MatchContext {
     var text: std.ArrayList(u8) = .empty;
     errdefer text.deinit(allocator);

@@ -1,6 +1,5 @@
-//! TpzCanvas: a scrollable widget whose content the owner draws. It scrolls a virtual area
-//! of a given size through the GtkScrollable adjustments a GtkScrolledWindow gives it,
-//! reports size, scroll and display-scale changes, and can host one child over the pages.
+//! TpzCanvas: an owner-drawn widget scrolling a virtual area via GtkScrollable
+//! adjustments; can host one child over the pages
 
 const std = @import("std");
 const c = @import("c");
@@ -10,7 +9,7 @@ const ScrollPos = @import("geometry.zig").ScrollPos;
 const Band = @import("geometry.zig").Band;
 const Canvas = @This();
 
-/// The widget's own state, kept in its GObject instance
+/// State kept in the GObject instance
 hadjustment: ?*c.GtkAdjustment = null,
 vadjustment: ?*c.GtkAdjustment = null,
 hscroll_policy: c.GtkScrollablePolicy = c.GTK_SCROLL_NATURAL,
@@ -23,7 +22,7 @@ virtual_height: f64 = 0,
 band: ?Band = null,
 cb: ?Callbacks = null,
 userdata: ?*anyopaque = null,
-/// Child drawn over the pages, e.g. an inline text editor, placed by `place`
+/// Child drawn over the pages, positioned by `place`
 overlay: ?*c.GtkWidget = null,
 place: ?PlaceFn = null,
 overlay_userdata: ?*anyopaque = null,
@@ -201,7 +200,7 @@ fn onSurfaceScaleNotify(surface: *c.GdkSurface, _: ?*c.GParamSpec, data: ?*anyop
     c.gtk_widget_queue_draw(&self.parent);
 }
 
-/// The window's surface is shared with other canvases: only drop this one's handler
+/// The surface is shared with other canvases; drops only this one's handler
 fn unwatchSurface(self: *Instance) void {
     const s = self.get();
     const surface = s.surface orelse return;
@@ -278,7 +277,6 @@ pub fn setBand(canvas: *c.GtkWidget, band: ?Band) void {
     updateAdjustments(instanceOf(canvas));
 }
 
-/// The span vertical scrolling is kept within
 pub fn getBand(canvas: *c.GtkWidget) Band {
     const s = stateOf(canvas);
     return s.band orelse .{ .top = 0.0, .bottom = s.virtual_height };
@@ -305,7 +303,7 @@ pub fn getViewport(canvas: *c.GtkWidget) struct { w: c_int, h: c_int } {
     return .{ .w = c.gtk_widget_get_width(canvas), .h = c.gtk_widget_get_height(canvas) };
 }
 
-/// The display scale the canvas is drawn at, which may be fractional.
+/// Display scale, possibly fractional
 pub fn getSurfaceScale(canvas: *c.GtkWidget) f64 {
     if (c.gtk_widget_get_native(canvas)) |native| {
         if (c.gtk_native_get_surface(native)) |surface| {
@@ -322,8 +320,8 @@ pub fn queueDraw(canvas: *c.GtkWidget) void {
     c.gtk_widget_queue_draw(canvas);
 }
 
-/// Host `child` over the pages, or remove the current one with null. The canvas calls
-/// `place(userdata, child)` whenever it is allocated, scrolled or redrawn.
+/// Host `child` over the pages, or remove it with null; `place` runs on every
+/// allocation, scroll and redraw
 pub fn setOverlay(canvas: *c.GtkWidget, child: ?*c.GtkWidget, place: ?PlaceFn, userdata: ?*anyopaque) void {
     const s = stateOf(canvas);
     if (s.overlay == child) return;

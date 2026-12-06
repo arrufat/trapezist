@@ -13,8 +13,7 @@ comptime {
     std.debug.assert(builtin.cpu.arch.endian() == .little);
 }
 
-/// Show the print dialog and print `page_count` pages, each rendered by
-/// `render(target, page_index, dpi)` as opaque BGRA with Cairo's RGB24 stride.
+/// `render(target, page_index, dpi)` gives opaque BGRA with Cairo's RGB24 stride
 pub fn printDocument(
     parent: *c.GtkWindow,
     page_count: usize,
@@ -38,7 +37,6 @@ pub fn printDocument(
             const w: f64 = @floatFromInt(pix.width);
             const h: f64 = @floatFromInt(pix.height);
 
-            // Fit the page and centre it
             const s = @min(ctx_w / w, ctx_h / h);
             c.cairo_save(cr);
             defer c.cairo_restore(cr);
@@ -57,7 +55,7 @@ pub fn printDocument(
     c.gtk_print_operation_set_embed_page_setup(op, 1);
     ui.connect(op, "draw-page", &Handler.drawPage, target);
 
-    // Runs to completion: the dialog and the printing happen within this call
+    // Blocks until printing is done
     var err: ?*c.GError = null;
     _ = c.gtk_print_operation_run(op, c.GTK_PRINT_OPERATION_ACTION_PRINT_DIALOG, parent, &err);
     if (err) |e| c.g_error_free(e);

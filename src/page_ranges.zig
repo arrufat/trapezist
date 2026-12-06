@@ -1,9 +1,8 @@
-//! Pages named as people type them, from 1: "1-3, 7, 10-".
+//! 1-based page ranges as typed: "1-3, 7, 10-"
 
 const std = @import("std");
 
-/// The pages `text` names, from 1, as "1-3, 7, 10-", in order and once each, as indices
-/// from 0 into `count` pages; null if it names none, or any not there
+/// Sorted, unique 0-based indices; null if none, or any out of range
 pub fn parse(allocator: std.mem.Allocator, text: []const u8, count: usize) error{OutOfMemory}!?[]usize {
     var chosen = try std.DynamicBitSetUnmanaged.initEmpty(allocator, count);
     defer chosen.deinit(allocator);
@@ -27,8 +26,7 @@ pub fn parse(allocator: std.mem.Allocator, text: []const u8, count: usize) error
     return pages;
 }
 
-/// `pages`, indices from 0 in order, as `parse` reads them: "1-3, 7"; null if they don't
-/// fit in `buf`
+/// Sorted 0-based `pages` as "1-3, 7"; null if `buf` is too small
 pub fn format(buf: []u8, pages: []const usize) ?[]const u8 {
     var w: std.Io.Writer = .fixed(buf);
     var i: usize = 0;

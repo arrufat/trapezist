@@ -8,8 +8,7 @@ const Document = @import("Document.zig");
 
 const gpa = std.heap.c_allocator;
 
-/// Watches a file and reports changes once they settle for 180 ms, e.g. while LaTeX or
-/// Typst rewrites it.
+/// Reports file changes once they settle for 180 ms, e.g. while LaTeX rewrites it
 pub const FileMonitor = struct {
     monitor: *c.GFileMonitor,
     timeout_id: c.guint = 0,
@@ -67,14 +66,13 @@ fn present(dialog: anytype, parent: *c.GtkWidget) void {
     c.adw_dialog_present(ui.cast(*c.AdwDialog, dialog), parent);
 }
 
-/// Tell why something failed, with only a Close button
+/// Error message with only a Close button
 pub fn showMessage(parent: *c.GtkWidget, heading: [*:0]const u8, body: [*:0]const u8) void {
     const alert = alertDialog(heading, body);
     c.adw_alert_dialog_add_response(alert, "close", "_Close");
     present(alert, parent);
 }
 
-/// Ask for the password of an encrypted PDF; `onSubmit` gets it unless the user cancels.
 pub fn promptPassword(
     parent: *c.GtkWidget,
     body: [*:0]const u8,
@@ -85,9 +83,8 @@ pub fn promptPassword(
     prompt(parent, .{ .heading = "Password Required", .body = body, .accept = "_Unlock", .password = true }, T, target, onSubmit);
 }
 
-/// Ask for a line of text, starting from `text`, selected; `accept` (as "_Rename") calls
-/// `onSubmit` with it, unless empty, once the dialog has closed, so what it focuses keeps
-/// the focus
+/// `onSubmit` runs after the dialog closes, so focus changes it makes stick; never with
+/// empty text
 pub fn promptText(
     parent: *c.GtkWidget,
     heading: [*:0]const u8,
@@ -118,7 +115,7 @@ fn prompt(
     const State = struct {
         entry: *c.GtkWidget,
         target: *T,
-        /// The text accepted, owned
+        /// Owned
         accepted: ?[:0]u8 = null,
 
         fn response(_: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
@@ -180,7 +177,6 @@ fn prompt(
 
 pub const UnsavedChoice = enum { cancel, discard, save };
 
-/// Ask whether to save the document's changes before it closes.
 pub fn promptUnsavedChanges(
     parent: *c.GtkWidget,
     comptime T: type,
@@ -208,7 +204,7 @@ pub fn promptUnsavedChanges(
     present(alert, parent);
 }
 
-/// Ask before applying the redaction marks, which removes what lies under them.
+/// Redaction removes what lies under the marks
 pub fn confirmRedaction(
     parent: *c.GtkWidget,
     comptime T: type,
@@ -275,10 +271,10 @@ pub fn showAbout(parent: *c.GtkWidget) void {
     present(about, parent);
 }
 
-/// A MIME type, and the file suffix that also says it, if any
+/// MIME type and optional suffix
 const FileType = struct { [*:0]const u8, ?[*:0]const u8 };
 
-/// The formats MuPDF opens that are offered, PDF first
+/// PDF first
 const document_types = [_]FileType{
     .{ "application/pdf", "pdf" },
     .{ "application/epub+zip", "epub" },
@@ -289,7 +285,6 @@ const document_types = [_]FileType{
     .{ "application/vnd.comicbook+zip", "cbz" },
 };
 
-/// The images MuPDF reads
 const image_types = [_]FileType{
     .{ "image/png", null },
     .{ "image/jpeg", null },
@@ -299,7 +294,7 @@ const image_types = [_]FileType{
     .{ "image/x-portable-anymap", null },
 };
 
-/// What Export writes, besides PDF
+/// Export formats besides PDF
 const export_types = [_]FileType{
     .{ "text/plain", "txt" },
     .{ "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx" },
@@ -308,10 +303,9 @@ const export_types = [_]FileType{
     .{ "application/vnd.comicbook+zip", "cbz" },
 };
 
-/// What a file dialog lists
 pub const Files = enum { pdf, documents, images, png, jpeg, text, docx, odt, html, cbz };
 
-/// A file dialog titled `title` that filters for `files`. The caller owns it.
+/// Caller owns the dialog
 pub fn fileDialog(title: [*:0]const u8, files: Files) *c.GtkFileDialog {
     const name: [*:0]const u8, const types: []const FileType = switch (files) {
         .pdf => .{ "PDF Documents", document_types[0..1] },
@@ -342,8 +336,7 @@ pub fn fileDialog(title: [*:0]const u8, files: Files) *c.GtkFileDialog {
     return dialog;
 }
 
-/// A file dialog's callback, which hands `onChosen` the path of the file chosen with
-/// `finish`, unless the user cancelled
+/// File dialog callback; skips `onChosen` on cancel
 fn ChosenPath(comptime finish: anytype, comptime T: type, comptime onChosen: fn (*T, [:0]const u8) void) type {
     return struct {
         fn cb(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
@@ -356,8 +349,7 @@ fn ChosenPath(comptime finish: anytype, comptime T: type, comptime onChosen: fn 
     };
 }
 
-/// Ask for a file to open, with `dialog` (consumed); `onChosen` gets its path unless the
-/// user cancels.
+/// Consumes `dialog`
 pub fn showOpenDialog(
     parent: *c.GtkWindow,
     dialog: *c.GtkFileDialog,
@@ -369,8 +361,7 @@ pub fn showOpenDialog(
     c.gtk_file_dialog_open(dialog, parent, null, &ChosenPath(c.gtk_file_dialog_open_finish, T, onChosen).cb, target);
 }
 
-/// Ask where to save, with `dialog` (consumed); `onChosen` gets the path unless the user
-/// cancels.
+/// Consumes `dialog`
 pub fn showSaveDialog(
     parent: *c.GtkWindow,
     dialog: *c.GtkFileDialog,
@@ -384,8 +375,7 @@ pub fn showSaveDialog(
     c.gtk_file_dialog_save(dialog, parent, null, &ChosenPath(c.gtk_file_dialog_save_finish, T, onChosen).cb, target);
 }
 
-/// Ask for a folder, with `dialog` (consumed); `onChosen` gets its path unless the user
-/// cancels.
+/// Consumes `dialog`
 pub fn showFolderDialog(
     parent: *c.GtkWindow,
     dialog: *c.GtkFileDialog,
@@ -397,17 +387,14 @@ pub fn showFolderDialog(
     c.gtk_file_dialog_select_folder(dialog, parent, null, &ChosenPath(c.gtk_file_dialog_select_folder_finish, T, onChosen).cb, target);
 }
 
-/// What a narrower window gives up, below `max_width_sp`
 pub const NarrowTier = struct {
     max_width_sp: f64,
-    /// Hidden here and in every narrower tier
+    /// Also hidden in narrower tiers
     hide: []const *c.GtkWidget = &.{},
 };
 
-/// Dock the sidebar when the window is wide and overlay it in every tier, and drop what
-/// each tier hides, so the content always fits the window. `tiers` go from wide to narrow.
-/// Returns the breakpoint of the narrowest tier, whose "apply" and "unapply" signals tell
-/// when the window gets that narrow and wider again.
+/// Overlay the sidebar and hide widgets per tier, `tiers` from wide to narrow. Returns
+/// the narrowest tier's breakpoint
 pub fn setupAdaptiveLayout(window: *c.AdwApplicationWindow, split_view: *c.AdwOverlaySplitView, tiers: []const NarrowTier) ?*c.AdwBreakpoint {
     c.adw_overlay_split_view_set_collapsed(split_view, 0);
     c.adw_overlay_split_view_set_min_sidebar_width(split_view, 260.0);

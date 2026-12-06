@@ -1,6 +1,5 @@
-//! The Export dialog: what format to write the document's pages in, as `mutool convert`
-//! does, which pages, and for images their resolution. Books can be written as PDF; a
-//! PDF's pages are copied whole into a new one, which is how pages are extracted.
+//! Export dialog, as `mutool convert`. PDF to PDF copies pages whole, which is how pages
+//! are extracted
 
 const std = @import("std");
 const c = @import("c");
@@ -31,7 +30,6 @@ pub const Format = enum {
         };
     }
 
-    /// What it keeps, as the document's `own` format or not
     fn describe(f: Format, own: ?Format) [*:0]const u8 {
         if (f == own) return "Pages as they are, with links, forms and annotations";
         return switch (f) {
@@ -44,12 +42,11 @@ pub const Format = enum {
         };
     }
 
-    /// Whether its pages are images, drawn at a resolution
+    /// Pages are images, drawn at a resolution
     pub fn drawn(f: Format) bool {
         return f == .png or f == .cbz;
     }
 
-    /// MuPDF's name for the writer
     pub fn writer(f: Format) [*:0]const u8 {
         return switch (f) {
             .pdf => "pdf",
@@ -69,7 +66,6 @@ pub const Format = enum {
         };
     }
 
-    /// What the save dialog lists
     pub fn files(f: Format) dialogs.Files {
         return switch (f) {
             .pdf => .pdf,
@@ -90,8 +86,7 @@ pub const Options = struct {
     pages: PagePicker.Choice = .{},
 };
 
-/// What to start from instead of the last choices, as to extract pages: those `pages`,
-/// from 0, as `format`
+/// Overrides the last choices, e.g. to extract 0-based `pages`
 pub const Preset = struct {
     format: Format,
     pages: []const usize,
@@ -104,7 +99,7 @@ const State = struct {
     dialog: tools.Dialog,
     chosen: tools.Callback(Options),
     page_count: usize,
-    /// The document's own format, if it is one Export writes
+    /// Null if Export can't write the document's format
     own: ?Format,
     combo: *c.AdwComboRow,
     dpi: *c.AdwSpinRow,
@@ -116,12 +111,10 @@ const State = struct {
     }
 };
 
-/// The document's own among them, as a copy of its pages
+/// The document's own format copies its pages
 const formats = [_]Format{ .pdf, .png, .cbz, .text, .html, .docx, .odt };
 
-/// Show the dialog over `parent`, for a document of `page_count` pages in its `own` format,
-/// if Export writes it, from the last choices or `preset`. Choosing Export closes it and
-/// calls `onChosen`.
+/// Starts from the last choices or `preset`; Export closes it and calls `onChosen`
 pub fn show(
     allocator: std.mem.Allocator,
     parent: *c.GtkWidget,
@@ -139,7 +132,7 @@ pub fn show(
         start.pages = .of(p.pages);
     }
     const d = tools.Dialog.create("Export", "_Export…", false);
-    // Room for the formats' names beside their row's title
+    // Room for format names beside the row title
     d.setWidth(560);
 
     const fg = d.group("", null);
@@ -167,8 +160,6 @@ pub fn show(
     d.present(parent, State, state);
 }
 
-/// Say what the format keeps, ask the resolution of images only, and the pages, which
-/// must be there
 fn update(state: *State) void {
     const f = state.format();
     c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.combo), f.describe(state.own));

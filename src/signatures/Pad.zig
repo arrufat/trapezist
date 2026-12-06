@@ -1,5 +1,4 @@
-//! A pad to draw a signature on with the mouse, pen or finger, saved as a new signature: a
-//! PNG of the ink alone, at three times the pad's size for sharp printing.
+//! Pad to draw a new signature on, saved as a PNG of the ink at 3x for sharp printing
 const Pad = @This();
 
 const std = @import("std");
@@ -12,7 +11,7 @@ const Point = struct { x: f64, y: f64 };
 const WIDTH = 480;
 const HEIGHT = 200;
 const LINE_WIDTH = 2.5;
-/// The saved picture's pixels per pad pixel
+/// Saved pixels per pad pixel
 const SCALE = 3.0;
 
 allocator: std.mem.Allocator,
@@ -22,12 +21,12 @@ save_btn: *c.GtkWidget,
 points: std.ArrayList(Point) = .empty,
 /// Where each stroke starts in `points`
 strokes: std.ArrayList(usize) = .empty,
-/// Where the drag began, which its updates are offsets from
+/// Drag start; updates are offsets from it
 origin: Point = .{ .x = 0, .y = 0 },
 target: *anyopaque,
 saved: *const fn (*anyopaque) void,
 
-/// Show the pad over `parent`; saving closes it and calls `onSaved`
+/// Saving closes it and calls `onSaved`
 pub fn show(
     allocator: std.mem.Allocator,
     parent: *c.GtkWidget,
@@ -136,13 +135,11 @@ fn onClosed(_: *c.AdwDialog, data: ?*anyopaque) callconv(.c) void {
 
 fn onDraw(_: ?*c.GtkDrawingArea, cr: ?*c.cairo_t, _: c_int, _: c_int, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*Pad, data.?);
-    // Black on the white pad, as it will be on paper
     c.cairo_set_source_rgb(cr, 0, 0, 0);
     self.stroke(cr.?);
 }
 
-/// Stroke the ink: each stroke a curve through the midpoints of its points, which smooths
-/// the corners between pointer events
+/// Curves through the midpoints of each stroke's points, smoothing pointer event corners
 fn stroke(self: *const Pad, cr: *c.cairo_t) void {
     c.cairo_set_line_width(cr, LINE_WIDTH);
     c.cairo_set_line_cap(cr, c.CAIRO_LINE_CAP_ROUND);
@@ -151,12 +148,12 @@ fn stroke(self: *const Pad, cr: *c.cairo_t) void {
         const end = if (i + 1 < self.strokes.items.len) self.strokes.items[i + 1] else self.points.items.len;
         const pts = self.points.items[start..end];
         c.cairo_move_to(cr, pts[0].x, pts[0].y);
-        // A tap leaves a dot: a round cap on a line of no length
+        // A tap: a round cap on a zero-length line
         if (pts.len == 1) c.cairo_line_to(cr, pts[0].x, pts[0].y);
         var from = pts[0];
         if (pts.len > 2) for (pts[1 .. pts.len - 1], pts[2..]) |p, next| {
             const mid: Point = .{ .x = (p.x + next.x) / 2, .y = (p.y + next.y) / 2 };
-            // The quadratic curve from `from` to `mid` about `p`, as cubic
+            // Quadratic from `from` to `mid` about `p`, as cubic
             c.cairo_curve_to(
                 cr,
                 from.x + 2.0 / 3.0 * (p.x - from.x),
@@ -173,7 +170,7 @@ fn stroke(self: *const Pad, cr: *c.cairo_t) void {
     }
 }
 
-/// Write the ink, cut to its bounds, as a new signature
+/// Cropped to the ink
 fn write(self: *const Pad) bool {
     if (self.points.items.len == 0) return false;
     var x0: f64 = std.math.inf(f64);

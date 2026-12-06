@@ -1,7 +1,5 @@
-//! The annotation toolbar, under the header bar (or at the bottom of a narrow window), which
-//! the Annotate toggle in the header bar reveals: the tools on the left, the options of the
-//! one in use in the middle, undo, redo and save on the right. In a narrow window the
-//! options take a row of their own above the tools, and Save is left to the menu.
+//! Annotation toolbar: tools, the current tool's options, undo, redo and save. In a narrow
+//! window it sits at the bottom with options on their own row and no Save button.
 
 const std = @import("std");
 const c = @import("c");
@@ -12,7 +10,7 @@ const Bar = @This();
 
 pub const Tool = enum(u8) { select, highlight, freetext, note, caret, edit_text, ink, shape, image, redact };
 
-/// The font menu, in FreeTextFont's order
+/// In FreeTextFont's order
 const font_families = [_][*:0]const u8{ "Sans", "Serif", "Mono" };
 
 comptime {
@@ -22,9 +20,9 @@ comptime {
 pub const Event = union(enum) {
     tool: Tool,
     color: [3]f32,
-    /// How the Highlight tool marks text, in the order of `markup_specs`
+    /// Index into `markup_specs`
     markup: u8,
-    /// What the Shapes tool draws, in the order of `shape_specs`
+    /// Index into `shape_specs`
     shape: u8,
     font: struct { family: FreeTextFont, size: f32 },
     stroke_width: f32,
@@ -35,25 +33,21 @@ pub const Event = union(enum) {
     save,
 };
 
-/// The bar, a revealer the window adds to its toolbar view
 revealer: *c.GtkWidget,
-/// The Annotate toggle, for the header bar: shows and hides the bar; the window listens to it
+/// Annotate toggle for the header bar; the window listens to it
 toggle: *c.GtkToggleButton,
 tools: *c.AdwToggleGroup,
-/// The row with the tools, and the options unless narrow
+/// Tools, and the options unless narrow
 main_row: *c.GtkBox,
 separator: *c.GtkWidget,
-/// The options of the tool in use, in `main_row` after `separator`, or in `options_row`
+/// In `main_row` after `separator`, or in `options_row` when narrow
 options: *c.GtkWidget,
-/// Above `main_row` in a narrow window, holding the options
+/// Holds the options above `main_row` when narrow
 options_row: *c.GtkBox,
 narrow: bool = false,
-/// Whether the options shown are any at all
 has_options: bool = false,
 color_btn: *c.GtkWidget,
-/// How the Highlight tool marks text
 markup_group: *c.AdwToggleGroup,
-/// What the Shapes tool draws
 shape_group: *c.AdwToggleGroup,
 font_box: *c.GtkWidget,
 font_family: *c.GtkDropDown,
@@ -65,15 +59,15 @@ change_image_btn: *c.GtkWidget,
 undo_btn: *c.GtkWidget,
 redo_btn: *c.GtkWidget,
 save_btn: *c.GtkWidget,
-/// Set while the setters below change the widgets, so they don't report back
+/// Set while setters change widgets, so they don't emit events
 updating: bool = false,
 on_event: *const fn (?*anyopaque, Event) void,
 userdata: ?*anyopaque,
 
-/// A choice in a toggle group: its icon and tooltip
+/// Icon and tooltip
 const ToggleSpec = struct { [*:0]const u8, [*:0]const u8 };
 
-/// The tools, each also named
+/// Icon, tooltip and name
 const tool_specs = [_]struct { [*:0]const u8, [*:0]const u8, [*:0]const u8 }{
     .{ "pointer-symbolic", "Select", "select" },
     .{ "marker-symbolic", "Highlight", "highlight" },
@@ -87,7 +81,7 @@ const tool_specs = [_]struct { [*:0]const u8, [*:0]const u8, [*:0]const u8 }{
     .{ "redact-symbolic", "Redact", "redact" },
 };
 
-/// What the Shapes tool draws, in the order of `Document.Shape`
+/// In `Document.Shape` order
 const shape_specs = [_]ToggleSpec{
     .{ "shape-arrow-symbolic", "Arrow" },
     .{ "shape-rectangle-symbolic", "Rectangle" },
@@ -95,7 +89,7 @@ const shape_specs = [_]ToggleSpec{
     .{ "shape-polygon-symbolic", "Polygon: click each corner, double-click to close" },
 };
 
-/// The ways the Highlight tool marks text, in the order of `Document.Markup`
+/// In `Document.Markup` order
 const markup_specs = blk: {
     var specs: [MarkupPicker.kinds.values.len]ToggleSpec = undefined;
     for (&specs, MarkupPicker.kinds.values) |*s, k| s.* = .{ k.icon, k.name };
@@ -121,7 +115,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     const separator = c.gtk_separator_new(c.GTK_ORIENTATION_VERTICAL);
     c.gtk_box_append(box, separator);
 
-    // The options of the tool in use; only this part of the bar changes
+    // Only this part of the bar changes with the tool
     const options_w = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
     const options = ui.cast(*c.GtkBox, options_w);
     c.gtk_box_append(box, options_w);
@@ -167,7 +161,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
 
     const undo_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(undo_box, "linked");
-    // Pushes itself and Save to the right end
+    // Pushes Save to the right end
     c.gtk_widget_set_hexpand(undo_box, 1);
     c.gtk_widget_set_halign(undo_box, c.GTK_ALIGN_END);
     const undo_btn = ui.iconButton("edit-undo-symbolic", "Undo (Ctrl+Z)", &.{});
@@ -246,9 +240,7 @@ pub fn setRevealed(self: *Bar, revealed: bool) void {
     c.gtk_revealer_set_reveal_child(ui.cast(*c.GtkRevealer, self.revealer), @intFromBool(revealed));
 }
 
-/// Lay the bar out for a narrow window, at its bottom, sliding in from below: the options
-/// in a row above the tools, and no Save button. Or else for a wide one, under the header
-/// bar, everything in one row.
+/// Narrow: at the bottom, options on a row above the tools, no Save. Wide: one row at the top
 pub fn setNarrow(self: *Bar, narrow: bool) void {
     c.gtk_revealer_set_transition_type(
         ui.cast(*c.GtkRevealer, self.revealer),
@@ -270,7 +262,6 @@ pub fn setNarrow(self: *Bar, narrow: bool) void {
     self.syncOptionsRow();
 }
 
-/// The options row shows while narrow, if there are options to show
 fn syncOptionsRow(self: *Bar) void {
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.options_row), @intFromBool(self.narrow and self.has_options));
 }
@@ -282,12 +273,11 @@ pub fn setTool(self: *Bar, tool: Tool) void {
     self.showOptions(tool);
 }
 
-/// Show the options for `kind` without changing the tool, e.g. for a selected annotation.
-/// Like the other setters, this doesn't report back.
+/// Show the options for `kind` without changing the tool, e.g. for a selected annotation
 pub fn showOptions(self: *Bar, kind: Tool) void {
     c.gtk_widget_set_visible(self.color_btn, @intFromBool(kind != .select and kind != .redact and kind != .edit_text and kind != .image));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.markup_group), @intFromBool(kind == .highlight));
-    // What the Shapes tool draws next is its own choice, not a drawn shape's
+    // Shape choice is only for the Shapes tool, not a selected shape
     const shapes_tool = c.adw_toggle_group_get_active(self.tools) == @backingInt(Tool.shape);
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.shape_group), @intFromBool(kind == .shape and shapes_tool));
     c.gtk_widget_set_visible(self.font_box, @intFromBool(kind == .freetext));
@@ -298,7 +288,7 @@ pub fn showOptions(self: *Bar, kind: Tool) void {
     self.syncOptionsRow();
 }
 
-/// Offer to change the image of the selected picture, after `showOptions`
+/// Call after `showOptions`
 pub fn showChangeImage(self: *Bar) void {
     c.gtk_widget_set_visible(self.change_image_btn, 1);
     self.has_options = true;
@@ -312,14 +302,14 @@ pub fn setColor(self: *Bar, rgb: [3]f32) void {
     c.gtk_color_dialog_button_set_rgba(ui.cast(*c.GtkColorDialogButton, self.color_btn), &rgba);
 }
 
-/// Show what the Shapes tool draws, `index` in the order of `shape_specs`
+/// `index` into `shape_specs`
 pub fn setShape(self: *Bar, index: u8) void {
     self.updating = true;
     defer self.updating = false;
     c.adw_toggle_group_set_active(self.shape_group, index);
 }
 
-/// Show how text is marked, `index` in the order of `markup_specs`
+/// `index` into `markup_specs`
 pub fn setMarkup(self: *Bar, index: u8) void {
     self.updating = true;
     defer self.updating = false;
@@ -365,7 +355,7 @@ fn emitFont(self: *Bar) void {
     } });
 }
 
-/// Bigger steps at bigger sizes, so large text is a few clicks away
+/// Bigger steps at bigger sizes
 fn updateFontSizeStep(spin: *c.GtkSpinButton) void {
     const v = c.gtk_spin_button_get_value(spin);
     const step: f64 = if (v < 24.0) 1.0 else if (v < 48.0) 2.0 else if (v < 96.0) 4.0 else 12.0;
@@ -410,7 +400,7 @@ fn onStrokeWidthChanged(spin: *c.GtkSpinButton, data: ?*anyopaque) callconv(.c) 
     ui.cast(*Bar, data.?).emit(.{ .stroke_width = @floatCast(c.gtk_spin_button_get_value(spin)) });
 }
 
-/// A toggle group of `specs`, ToggleSpecs or tools, the first active
+/// Toggle group of ToggleSpecs or tool specs, the first active
 fn toggleGroup(specs: anytype) *c.AdwToggleGroup {
     const group = ui.cast(*c.AdwToggleGroup, c.adw_toggle_group_new());
     for (specs) |spec| {

@@ -28,8 +28,7 @@ pub fn build(b: *std.Build) void {
     });
     c_translator.addIncludePath(b.path("src/c"));
 
-    // The MuPDF shim, with MuPDF itself: src/mupdf.zig picks the MuPDF calls Zig may
-    // make outside fz_try, and the rest of the app calls the shim
+    // src/mupdf.zig exposes the MuPDF calls safe outside fz_try; the app calls the shim
     const mupdf_translator: Translator = .init(translate_c, .{
         .c_source_file = b.path("src/c/mupdf_shim.h"),
         .target = target,
@@ -72,7 +71,7 @@ pub fn build(b: *std.Build) void {
         .file = b.path("src/c/mupdf_shim.c"),
         .flags = c_flags,
     });
-    // Bundled icons, compiled into a GResource that registers itself at startup
+    // Bundled icons, as a GResource that registers itself at startup
     const gresource = b.addSystemCommand(&.{ "glib-compile-resources", "--generate-source", "--sourcedir" });
     gresource.addDirectoryArg(b.path("data"));
     gresource.addArg("--dependency-file");
@@ -92,7 +91,7 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(exe);
 
     if (target.result.os.tag == .windows) {
-        // A GUI app: no console window, and the icon in Explorer and the taskbar
+        // No console window
         exe.subsystem = .windows;
         root_mod.addWin32ResourceFile(.{
             .file = b.path("data/windows/trapezist.rc"),
@@ -104,7 +103,6 @@ pub fn build(b: *std.Build) void {
             },
         });
     } else {
-        // Desktop entry, AppStream metainfo and hicolor SVG app icons
         b.installFile(
             "data/io.arrufat.trapezist.desktop",
             "share/applications/io.arrufat.trapezist.desktop",
@@ -132,7 +130,7 @@ pub fn build(b: *std.Build) void {
     const check_step = b.step("check", "Check compilation without installing");
     check_step.dependOn(&exe.step);
 
-    // Pure Zig unit tests, without GTK or MuPDF
+    // Pure Zig, without GTK or MuPDF
     const test_step = b.step("test", "Run unit tests");
 
     const unit_tests = [_]struct { name: []const u8, path: []const u8 }{
@@ -160,7 +158,7 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&b.addRunArtifact(test_exe).step);
     }
 
-    // Document tests, against MuPDF (headless)
+    // Document tests against MuPDF, headless
     const doc_tests_mod = b.createModule(.{
         .root_source_file = b.path("src/mupdf_tests.zig"),
         .target = target,
@@ -185,9 +183,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(mupdf_tests).step);
 }
 
-/// The version in build.zig.zon on its tag, or that version with `-dev.N+HASH` past it:
-/// N commits since the last release tag (ending in .0), at commit HASH. When git can't
-/// tell, the version in build.zig.zon as it is.
+/// build.zig.zon's version, plus `-dev.N+HASH` off a tag, where N counts commits since
+/// the last release tag (ending in .0)
 fn resolveVersion(b: *std.Build) std.SemanticVersion {
     const version_string = b.option([]const u8, "version-string", "Override the version of this build");
     if (version_string) |semver_string| {
@@ -198,11 +195,10 @@ fn resolveVersion(b: *std.Build) std.SemanticVersion {
 
     if (trapezist_version.pre == null and trapezist_version.build == null) return trapezist_version;
 
-    // On an exact tag, the version as it is
     if (runGit(b, &.{ "describe", "--tags", "--exact-match" }) != null) return trapezist_version;
 
     const commit_hash = runGit(b, &.{ "rev-parse", "--short", "HEAD" }) orelse return trapezist_version;
-    // Commits since the last release tag, or all of them before the first
+    // All commits before the first release tag
     const revspec = if (runGit(b, &.{ "describe", "--tags", "--match=*.0", "--abbrev=0" })) |base_tag|
         b.fmt("{s}..HEAD", .{base_tag})
     else
@@ -218,8 +214,7 @@ fn resolveVersion(b: *std.Build) std.SemanticVersion {
     };
 }
 
-/// Run a subprocess at configure time and return its trimmed stdout, or null on any
-/// failure (spawn error, non-zero exit, empty output)
+/// Trimmed stdout of a configure-time subprocess; null on any failure or empty output
 fn runCapture(b: *std.Build, argv: []const []const u8) ?[]const u8 {
     var code: u8 = undefined;
     const out = b.runAllowFail(argv, &code, .ignore) catch return null;
@@ -227,8 +222,7 @@ fn runCapture(b: *std.Build, argv: []const []const u8) ?[]const u8 {
     return if (trimmed.len == 0) null else trimmed;
 }
 
-/// Run a git command in the repo root and return its trimmed stdout, or null on failure
-/// (git missing, non-zero exit: not on a tag, not a repo)
+/// Trimmed stdout of git in the repo root; null on failure
 fn runGit(b: *std.Build, args: []const []const u8) ?[]const u8 {
     const dir = b.root.root_dir.path orelse ".";
     const full_args = std.mem.concat(b.allocator, []const u8, &.{ &.{ "git", "-C", dir }, args }) catch return null;

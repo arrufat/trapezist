@@ -1,11 +1,10 @@
-//! An EPUB's title, read from its package file: MuPDF's drops its non-ASCII letters
+//! EPUB title from the package file; MuPDF's drops non-ASCII letters
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
-/// The <dc:title> of the EPUB at `path`, from the package file META-INF/container.xml
-/// names; null when anything is missing
+/// <dc:title> from the package file named in META-INF/container.xml; null if missing
 pub fn title(allocator: Allocator, io: Io, path: []const u8) ?[]u8 {
     const file = Io.Dir.cwd().openFile(io, path, .{}) catch return null;
     defer file.close(io);
@@ -20,7 +19,7 @@ pub fn title(allocator: Allocator, io: Io, path: []const u8) ?[]u8 {
     return xmlUnescape(allocator, text);
 }
 
-/// The contents of the zip entry `name`, if there is one and it is small
+/// Null if missing or too large
 fn zipEntry(allocator: Allocator, reader: *Io.File.Reader, name: []const u8) ?[]u8 {
     var it = std.zip.Iterator.init(reader) catch return null;
     var name_buf: [256]u8 = undefined;
@@ -39,13 +38,13 @@ fn zipEntry(allocator: Allocator, reader: *Io.File.Reader, name: []const u8) ?[]
     return null;
 }
 
-/// What follows the name of the first element `tag` in `xml`
+/// Text after the first `tag` element's name
 fn xmlFind(xml: []const u8, tag: []const u8) ?[]const u8 {
     var i: usize = 0;
     while (std.mem.findScalarPos(u8, xml, i, '<')) |at| : (i = at + 1) {
         const rest = xml[at + 1 ..];
         if (!std.mem.startsWith(u8, rest, tag) or rest.len == tag.len) continue;
-        // Not a longer name that starts alike
+        // Skip longer names with the same prefix
         switch (rest[tag.len]) {
             ' ', '\t', '\r', '\n', '/', '>' => return rest[tag.len..],
             else => {},
@@ -54,7 +53,7 @@ fn xmlFind(xml: []const u8, tag: []const u8) ?[]const u8 {
     return null;
 }
 
-/// The value of attribute `attr` of the first element `tag` in `xml`, as written
+/// `attr` of the first `tag` element, still escaped
 fn xmlAttr(xml: []const u8, tag: []const u8, attr: []const u8) ?[]const u8 {
     const rest = xmlFind(xml, tag) orelse return null;
     const head = rest[0 .. std.mem.findScalar(u8, rest, '>') orelse return null];
@@ -71,7 +70,7 @@ fn xmlAttr(xml: []const u8, tag: []const u8, attr: []const u8) ?[]const u8 {
     return null;
 }
 
-/// The text of the first element `tag` in `xml`, as written
+/// Text of the first `tag` element, still escaped
 fn xmlText(xml: []const u8, tag: []const u8) ?[]const u8 {
     const rest = xmlFind(xml, tag) orelse return null;
     const open_end = std.mem.findScalar(u8, rest, '>') orelse return null;
@@ -80,7 +79,7 @@ fn xmlText(xml: []const u8, tag: []const u8) ?[]const u8 {
     return body[0 .. std.mem.findScalar(u8, body, '<') orelse return null];
 }
 
-/// `text` with its character and entity references replaced
+/// Decodes character and entity references
 fn xmlUnescape(allocator: Allocator, text: []const u8) ?[]u8 {
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(allocator);

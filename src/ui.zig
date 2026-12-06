@@ -20,8 +20,7 @@ pub fn connect(obj: anytype, signal: [*:0]const u8, cb: anytype, data: ?*anyopaq
     );
 }
 
-/// Call `on_pressed` with `data` on presses of mouse `button` (0 for any) on `widget`;
-/// returns the gesture
+/// `button` 0 means any
 pub fn onClick(widget: anytype, button: c.guint, on_pressed: anytype, data: ?*anyopaque) *c.GtkGesture {
     const gesture: *c.GtkGesture = c.gtk_gesture_click_new().?;
     c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, gesture), button);
@@ -30,8 +29,7 @@ pub fn onClick(widget: anytype, button: c.guint, on_pressed: anytype, data: ?*an
     return gesture;
 }
 
-/// Call each of `on_begin`, `on_update` and `on_end` not null as `widget` is dragged
-/// with `button`
+/// Null callbacks are skipped
 pub fn onDrag(widget: anytype, button: c.guint, on_begin: anytype, on_update: anytype, on_end: anytype, data: ?*anyopaque) *c.GtkGesture {
     const gesture: *c.GtkGesture = c.gtk_gesture_drag_new().?;
     c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, gesture), button);
@@ -42,7 +40,7 @@ pub fn onDrag(widget: anytype, button: c.guint, on_begin: anytype, on_update: an
     return gesture;
 }
 
-/// Call `on_pressed` for the keys pressed in `widget`; with `capture`, before its children
+/// With `capture`, runs before the children
 pub fn onKey(widget: anytype, capture: bool, on_pressed: anytype, data: ?*anyopaque) void {
     const keys: *c.GtkEventController = c.gtk_event_controller_key_new().?;
     if (capture) c.gtk_event_controller_set_propagation_phase(keys, c.GTK_PHASE_CAPTURE);
@@ -52,8 +50,8 @@ pub fn onKey(widget: anytype, capture: bool, on_pressed: anytype, data: ?*anyopa
 
 pub const TextureCache = PageCache(draw.Texture, draw.unref);
 
-/// Draw page `key` from `cache`, or, until it renders, the page at the size nearest
-/// it; `scaled` when its own texture is drawn at another size than rendered
+/// Falls back to the nearest cached size until rendered; `scaled` when the texture is
+/// drawn at a size other than rendered
 pub fn drawCached(snapshot: draw.Snapshot, cache: *TextureCache, key: CacheKey, x: f32, y: f32, w: f32, h: f32, scaled: bool) void {
     if (cache.get(key)) |tex| {
         draw.texture(snapshot, tex, x, y, w, h, scaled);
@@ -62,7 +60,6 @@ pub fn drawCached(snapshot: draw.Snapshot, cache: *TextureCache, key: CacheKey, 
     }
 }
 
-/// Enable or disable the simple action `name` of `map`
 pub fn setActionEnabled(map: *c.GActionMap, name: [*:0]const u8, enabled: bool) void {
     const act = c.g_action_map_lookup_action(map, name) orelse return;
     c.g_simple_action_set_enabled(cast(*c.GSimpleAction, act), @intFromBool(enabled));
@@ -95,7 +92,7 @@ fn rotateCursorTexture(
 
 var rotate_cursor: ?*c.GdkCursor = null;
 
-/// Any CSS or cursor-theme name, "tpz-rotate" for our rotation cursor, or null for the default.
+/// CSS or cursor-theme name, "tpz-rotate" for ours, or null for the default
 pub fn setCursor(widget: *c.GtkWidget, name: ?[*:0]const u8) void {
     const n = name orelse return c.gtk_widget_set_cursor(widget, null);
     if (std.mem.orderZ(u8, n, "tpz-rotate") == .eq) {
@@ -110,12 +107,10 @@ pub fn setCursor(widget: *c.GtkWidget, name: ?[*:0]const u8) void {
     }
 }
 
-/// A dialog showing `page` under the `bars`, a header first, `width` wide and as tall as
-/// the page's rows: growing as rows show, and scrolling once it reaches the window's
-/// height. A plain dialog, as a preferences dialog's own pages and search don't pass its
-/// width on, and take the page's height at a width it isn't shown at.
+/// As tall as the page's rows, scrolling past the window's height. Not an
+/// AdwPreferencesDialog, which measures the page's height at the wrong width
 pub fn pageDialog(title: [*:0]const u8, bars: []const *c.GtkWidget, page: *c.AdwPreferencesPage, width: c_int) *c.AdwDialog {
-    // The page's scrolled window otherwise asks no height of its own
+    // Otherwise the page's scrolled window requests no height
     if (c.gtk_widget_get_first_child(cast(*c.GtkWidget, page))) |child| {
         if (c.g_type_check_instance_is_a(@ptrCast(child), c.gtk_scrolled_window_get_type()) != 0)
             c.gtk_scrolled_window_set_propagate_natural_height(cast(*c.GtkScrolledWindow, child), 1);
@@ -131,7 +126,7 @@ pub fn pageDialog(title: [*:0]const u8, bars: []const *c.GtkWidget, page: *c.Adw
     return dialog;
 }
 
-/// A header with Cancel and a suggested `action` button, for a dialog that does one thing
+/// Cancel and a suggested `action` button
 pub const ActionHeader = struct { header: *c.GtkWidget, cancel: *c.GtkWidget, action: *c.GtkWidget };
 
 pub fn actionHeader(action: [*:0]const u8) ActionHeader {
@@ -157,7 +152,6 @@ pub fn setClipboardText(widget: *c.GtkWidget, text: [*:0]const u8) void {
     c.gdk_clipboard_set_text(c.gtk_widget_get_clipboard(widget), text);
 }
 
-/// A button showing `icon`, with tooltip `tip` and the CSS `classes`
 pub fn iconButton(icon: [*:0]const u8, tip: [*:0]const u8, classes: []const [*:0]const u8) *c.GtkWidget {
     const btn = c.gtk_button_new_from_icon_name(icon);
     c.gtk_widget_set_tooltip_text(btn, tip);
@@ -165,7 +159,6 @@ pub fn iconButton(icon: [*:0]const u8, tip: [*:0]const u8, classes: []const [*:0
     return btn;
 }
 
-/// A toggle button showing `icon`, with tooltip `tip`
 pub fn iconToggle(icon: [*:0]const u8, tip: [*:0]const u8) *c.GtkWidget {
     const btn = c.gtk_toggle_button_new();
     c.gtk_button_set_icon_name(cast(*c.GtkButton, btn), icon);
@@ -173,7 +166,7 @@ pub fn iconToggle(icon: [*:0]const u8, tip: [*:0]const u8) *c.GtkWidget {
     return btn;
 }
 
-/// Point `popover` at the rectangle (x, y, w, h) of its parent, at least a pixel wide and tall
+/// At least a pixel wide and tall
 pub fn pointAt(popover: *c.GtkPopover, x: f32, y: f32, w: f32, h: f32) void {
     const rect: c.GdkRectangle = .{
         .x = @intFromFloat(x),
@@ -184,12 +177,12 @@ pub fn pointAt(popover: *c.GtkPopover, x: f32, y: f32, w: f32, h: f32) void {
     c.gtk_popover_set_pointing_to(popover, &rect);
 }
 
-/// Unparent `widget` from an idle, as it can't be from within its own signal handler
+/// Can't unparent from within the widget's own signal handler
 pub fn unparentLater(widget: anytype) void {
     _ = c.g_idle_add(&unparentIdle, c.g_object_ref(widget));
 }
 
-/// Drop a reference to `object` from an idle, as from within its own signal handler
+/// For use within the object's own signal handler
 pub fn unrefLater(object: anytype) void {
     _ = c.g_idle_add_once(&unrefIdle, object);
 }
@@ -205,13 +198,13 @@ fn unparentIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
     return c.G_SOURCE_REMOVE;
 }
 
-/// Page `index`'s printed label, or its number when `doc` has none for it
+/// Printed label, else the page number
 pub fn pageLabel(doc: ?*Document, index: usize, buf: []u8) [:0]const u8 {
     if (doc) |d| if (d.pageLabel(index)) |l| return l;
     return std.fmt.bufPrintSentinel(buf, "{d}", .{index + 1}, 0) catch "";
 }
 
-/// The size of the file at `path`, in bytes
+/// Bytes
 pub fn fileSize(path: []const u8) ?u64 {
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const path_z = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0) catch return null;

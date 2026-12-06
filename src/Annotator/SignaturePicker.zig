@@ -1,5 +1,4 @@
-//! The saved signatures, for the page's menu as Papers has them: clicking one puts it
-//! where the menu was opened and closes the menu.
+//! Saved signatures for the page's context menu; clicking one places it where the menu opened
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
@@ -8,7 +7,7 @@ const Annotator = @import("../Annotator.zig");
 
 const PATH_KEY = "tpz-signature-path";
 
-/// A button for each signature, newest first; null if there are none
+/// Newest first; null if there are none
 pub fn create(allocator: std.mem.Allocator, annotator: *Annotator) ?*c.GtkWidget {
     const paths = signatures.list(allocator);
     defer signatures.freeList(allocator, paths);
