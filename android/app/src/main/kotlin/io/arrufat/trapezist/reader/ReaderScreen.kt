@@ -130,8 +130,11 @@ fun Reader(
     onTextSize: (Float, Position) -> Unit,
     onSpreads: (Spreads) -> Unit,
     onOrganize: (page: Int) -> Unit,
-    /** The pages themselves changed, as an undo of organizing them: read them anew from there */
-    onPagesChanged: (Position) -> Unit,
+    /**
+     * The pages themselves changed, as an undo of organizing them: read them anew from there,
+     * annotating on with the tool given
+     */
+    onPagesChanged: (Position, Tool?) -> Unit,
 ) {
     val document = opened.document
     var chrome by rememberSaveable { mutableStateOf(true) }
@@ -172,8 +175,9 @@ fun Reader(
     val drags = remember { Channel<Pair<Boolean, Offset>>(Channel.CONFLATED) }
     var dragging by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
-    var annotating by rememberSaveable { mutableStateOf(false) }
-    var tool by rememberSaveable { mutableStateOf(Tool.Marker) }
+    val resumed = remember(opened) { opened.annotating.also { opened.annotating = null } }
+    var annotating by rememberSaveable { mutableStateOf(resumed != null) }
+    var tool by rememberSaveable { mutableStateOf(resumed ?: Tool.Marker) }
     var picked by remember { mutableStateOf<Picked?>(null) }
     var noting by remember { mutableStateOf<Noting?>(null) }
     var filling by remember { mutableStateOf<Listed?>(null) }
@@ -282,7 +286,7 @@ fun Reader(
             edit {
                 val changed = if (redo) document.redo() else document.undo()
                 opened.edits.apply(changed)
-                if (changed.pages) onPagesChanged(positionOf(list, rows) ?: Position())
+                if (changed.pages) onPagesChanged(positionOf(list, rows) ?: Position(), tool.takeIf { annotating })
             }
         }
     }

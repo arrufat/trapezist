@@ -131,7 +131,7 @@ fun Viewer(model: ViewerModel) {
                         onTextSize = model::changeTextSize,
                         onSpreads = model::changeSpreads,
                         onOrganize = model::organize,
-                        onPagesChanged = { model.pagesChanged(target, it) },
+                        onPagesChanged = { at, tool -> model.pagesChanged(target, at, tool) },
                     )
                 }
             }

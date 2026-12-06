@@ -27,6 +27,7 @@ import io.arrufat.trapezist.data.Source
 import io.arrufat.trapezist.data.Spreads
 import io.arrufat.trapezist.reader.Edits
 import io.arrufat.trapezist.reader.Thumbnails
+import io.arrufat.trapezist.reader.Tool
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -55,7 +56,14 @@ class Opened private constructor(
     val renderer: Renderer,
     /** Apart, so thumbnails never wait behind the page being read */
     val thumbs: Renderer,
+    annotating: Tool? = null,
 ) : AutoCloseable {
+    /**
+     * The tool to go on annotating with, when the reader was annotating as the pages changed;
+     * the first reader of this takes it, as one coming back from organizing mustn't
+     */
+    internal var annotating: Tool? = annotating
+
     var uri by mutableStateOf(uri)
         internal set
 
@@ -69,10 +77,10 @@ class Opened private constructor(
      * The same document, renderers and edits, whose pages changed: a new one, so nothing drawn
      * or read by page number before carries over. This one isn't closed, as they're shared.
      */
-    fun reshaped(at: Position): Opened {
+    fun reshaped(at: Position, annotating: Tool? = null): Opened {
         val count = document.pageCount
         val start = if (at.page < count) at else Position((count - 1).coerceAtLeast(0))
-        return Opened(document, uri, start, stamp, renderer, thumbs).also { it.edits.carryOn(edits) }
+        return Opened(document, uri, start, stamp, renderer, thumbs, annotating).also { it.edits.carryOn(edits) }
     }
 
     companion object {
@@ -217,9 +225,9 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
      * Reads [opened] anew, at [at], as its pages changed: their count, order or sizes. Everything
      * the reader keeps by page number goes with the old one.
      */
-    fun pagesChanged(opened: Opened, at: Position) {
+    fun pagesChanged(opened: Opened, at: Position, annotating: Tool? = null) {
         if ((viewing as? Viewing.Open)?.opened !== opened) return
-        val again = opened.reshaped(at)
+        val again = opened.reshaped(at, annotating)
         position = again.start
         viewing = Viewing.Open(again)
         viewModelScope.launch {
