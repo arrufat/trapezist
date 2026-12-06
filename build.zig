@@ -18,7 +18,7 @@ pub fn build(b: *std.Build) void {
 
     // GTK4 + Libadwaita C bindings
     const c_translator: Translator = .init(translate_c, .{
-        .c_source_file = b.path("src/c/c.h"),
+        .c_source_file = b.path("src/gtk/c.h"),
         .target = target,
         .optimize = optimize,
         .default_init = true,
@@ -26,7 +26,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "adwaita-1" },
         },
     });
-    c_translator.addIncludePath(b.path("src/c"));
 
     const mupdf: MuPdf = .{
         .prefix = b.option([]const u8, "mupdf-prefix", "MuPDF with include/ and lib/ here instead of the system's"),
@@ -35,16 +34,16 @@ pub fn build(b: *std.Build) void {
     };
     const android = androidNdk(b, target);
 
-    // src/mupdf.zig exposes the MuPDF calls safe outside fz_try; the app calls the shim
+    // src/core/mupdf.zig exposes the MuPDF calls safe outside fz_try; the app calls the shim
     const mupdf_translator: Translator = .init(translate_c, .{
-        .c_source_file = b.path("src/c/mupdf_shim.h"),
+        .c_source_file = b.path("src/core/c/mupdf_shim.h"),
         .target = target,
         .optimize = optimize,
         .default_init = true,
         .link_system_libs = if (mupdf.prefix == null) &.{.{ .name = "mupdf" }} else &.{},
         .libc_file = if (android) |a| a.libc_file else null,
     });
-    mupdf_translator.addIncludePath(b.path("src/c"));
+    mupdf_translator.addIncludePath(b.path("src/core/c"));
     mupdf_translator.defineCMacro("TPZ_TRANSLATE_C", null);
     if (android) |a| {
         // Clang defines these from a versioned triple, which translate-c doesn't pass;
@@ -57,18 +56,11 @@ pub fn build(b: *std.Build) void {
     if (mupdf.prefix) |prefix| mupdf_translator.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "include" }) });
     if (!mupdf.recolor) mupdf_translator.defineCMacro("TPZ_NO_RECOLOR", null);
 
-    const mupdf_mod = b.createModule(.{
-        .root_source_file = b.path("src/mupdf.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "mupdf_c", .module = mupdf_translator.mod },
-        },
-    });
+    const core: Core = .{ .mupdf = mupdf, .mupdf_c = mupdf_translator.mod, .target = target, .optimize = optimize };
 
+    // The desktop app, in GTK
     const root_mod = b.createModule(.{
-        .root_source_file = b.path("src/main.zig"),
+        .root_source_file = b.path("src/gtk/main.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -76,15 +68,13 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "c", .module = c_translator.mod },
             .{ .name = "mupdf_c", .module = mupdf_translator.mod },
-            .{ .name = "mupdf", .module = mupdf_mod },
+            .{ .name = "core", .module = core.module(b, c_flags) },
         },
     });
-    root_mod.addIncludePath(b.path("src/c"));
     const build_options = b.addOptions();
     const version = resolveVersion(b);
     build_options.addOption([]const u8, "version", b.fmt("{f}", .{version}));
     root_mod.addOptions("build_options", build_options);
-    mupdf.addShim(b, root_mod, c_flags);
     // Bundled icons, as a GResource that registers itself at startup
     const gresource = b.addSystemCommand(&.{ "glib-compile-resources", "--generate-source", "--sourcedir" });
     gresource.addDirectoryArg(b.path("data"));
@@ -145,20 +135,17 @@ pub fn build(b: *std.Build) void {
 
     // The document core as a C library, without GTK, for other frontends
     const lib_mod = b.createModule(.{
-        .root_source_file = b.path("src/capi.zig"),
+        .root_source_file = b.path("src/capi/capi.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
         .strip = optimize == .fast or optimize == .small,
         .imports = &.{
-            .{ .name = "mupdf_c", .module = mupdf_translator.mod },
-            .{ .name = "mupdf", .module = mupdf_mod },
+            // Only the tpz_ calls of capi.zig are the library's API, not the shim's
+            .{ .name = "core", .module = core.module(b, c_flags ++ .{"-fvisibility=hidden"}) },
         },
     });
-    lib_mod.addIncludePath(b.path("src/c"));
     lib_mod.addOptions("build_options", build_options);
-    // Only the tpz_ calls of capi.zig are the library's API, not the shim's
-    mupdf.addShim(b, lib_mod, c_flags ++ .{"-fvisibility=hidden"});
 
     const lib = b.addLibrary(.{
         .name = "trapezist",
@@ -168,64 +155,72 @@ pub fn build(b: *std.Build) void {
     if (android) |a| {
         lib.setLibCFile(a.libc_file);
         // The Android app's JNI glue; it copies pages into Bitmaps
-        lib_mod.addCSourceFile(.{ .file = b.path("android/app/src/main/c/trapezist_jni.c"), .flags = c_flags });
+        lib_mod.addCSourceFile(.{ .file = b.path("src/capi/jni.c"), .flags = c_flags });
+        lib_mod.addIncludePath(b.path("src/capi"));
         lib_mod.addLibraryPath(.{ .cwd_relative = a.lib_dir });
         lib_mod.linkSystemLibrary("jnigraphics", .{ .use_pkg_config = .no });
     }
     const lib_step = b.step("lib", "Build libtrapezist, the document core as a C library");
     lib_step.dependOn(&b.addInstallArtifact(lib, .{}).step);
-    lib_step.dependOn(&b.addInstallHeaderFile(b.path("src/c/trapezist.h"), "trapezist.h").step);
+    lib_step.dependOn(&b.addInstallHeaderFile(b.path("src/capi/trapezist.h"), "trapezist.h").step);
     check_step.dependOn(&lib.step);
 
-    // Pure Zig, without GTK or MuPDF
+    // Without GTK
     const test_step = b.step("test", "Run unit tests");
 
     const unit_tests = [_]struct { name: []const u8, path: []const u8 }{
-        .{ .name = "layout-tests", .path = "src/Layout.zig" },
-        .{ .name = "geometry-tests", .path = "src/geometry.zig" },
-        .{ .name = "page-grid-tests", .path = "src/PageGrid.zig" },
-        .{ .name = "keymap-tests", .path = "src/keymap.zig" },
-        .{ .name = "cache-tests", .path = "src/cache.zig" },
-        .{ .name = "history-tests", .path = "src/Window/JumpHistory.zig" },
-        .{ .name = "annotator-tests", .path = "src/Annotator.zig" },
-        .{ .name = "dark-tests", .path = "src/dark.zig" },
-        .{ .name = "signatures-tests", .path = "src/signatures.zig" },
-        .{ .name = "page-ranges-tests", .path = "src/page_ranges.zig" },
-        .{ .name = "page-picker-tests", .path = "src/PagePicker.zig" },
+        .{ .name = "layout-tests", .path = "src/core/Layout.zig" },
+        .{ .name = "geometry-tests", .path = "src/core/geometry.zig" },
+        .{ .name = "cache-tests", .path = "src/core/cache.zig" },
+        .{ .name = "dark-tests", .path = "src/core/dark.zig" },
+        .{ .name = "page-ranges-tests", .path = "src/core/page_ranges.zig" },
+        .{ .name = "page-grid-tests", .path = "src/gtk/PageGrid.zig" },
+        .{ .name = "keymap-tests", .path = "src/gtk/keymap.zig" },
+        .{ .name = "history-tests", .path = "src/gtk/Window/JumpHistory.zig" },
+        .{ .name = "annotator-tests", .path = "src/gtk/Annotator.zig" },
+        .{ .name = "signatures-tests", .path = "src/gtk/signatures.zig" },
+        .{ .name = "page-picker-tests", .path = "src/gtk/PagePicker.zig" },
     };
     for (unit_tests) |t| {
-        const test_exe = b.addTest(.{
-            .name = t.name,
-            .root_module = b.createModule(.{
-                .root_source_file = b.path(t.path),
-                .target = target,
-                .optimize = optimize,
-            }),
+        const mod = b.createModule(.{
+            .root_source_file = b.path(t.path),
+            .target = target,
+            .optimize = optimize,
         });
+        // The app's tests may use the core's types
+        if (std.mem.startsWith(u8, t.path, "src/gtk/")) mod.addImport("core", core.module(b, c_flags));
+        const test_exe = b.addTest(.{ .name = t.name, .root_module = mod });
         test_step.dependOn(&b.addRunArtifact(test_exe).step);
     }
 
-    // Document tests against MuPDF, headless
-    const doc_tests_mod = b.createModule(.{
-        .root_source_file = b.path("src/mupdf_tests.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "mupdf_c", .module = mupdf_translator.mod },
-            .{ .name = "mupdf", .module = mupdf_mod },
-        },
-    });
-    doc_tests_mod.addIncludePath(b.path("src/c"));
-    doc_tests_mod.addOptions("build_options", build_options);
-    mupdf.addShim(b, doc_tests_mod, c_flags);
-
-    const mupdf_tests = b.addTest(.{
-        .name = "mupdf-tests",
-        .root_module = doc_tests_mod,
-    });
-    test_step.dependOn(&b.addRunArtifact(mupdf_tests).step);
+    // The core and the C API against MuPDF, headless
+    const core_tests = b.addTest(.{ .name = "core-tests", .root_module = core.module(b, c_flags) });
+    test_step.dependOn(&b.addRunArtifact(core_tests).step);
+    const capi_tests = b.addTest(.{ .name = "capi-tests", .root_module = lib_mod });
+    test_step.dependOn(&b.addRunArtifact(capi_tests).step);
 }
+
+/// The document core as a module: src/core, with MuPDF and its shim
+const Core = struct {
+    mupdf: MuPdf,
+    mupdf_c: *std.Build.Module,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+
+    /// A module of its own for each artifact, as the shim's C flags differ
+    fn module(c: Core, b: *std.Build, shim_flags: []const []const u8) *std.Build.Module {
+        const mod = b.createModule(.{
+            .root_source_file = b.path("src/core/root.zig"),
+            .target = c.target,
+            .optimize = c.optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "mupdf_c", .module = c.mupdf_c }},
+        });
+        mod.addIncludePath(b.path("src/core/c"));
+        c.mupdf.addShim(b, mod, shim_flags);
+        return mod;
+    }
+};
 
 /// Where MuPDF comes from: the system's, by pkg-config, or a prefix such as one made from
 /// MuPDF's Android AAR
@@ -241,7 +236,7 @@ const MuPdf = struct {
             mod.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "lib" }) });
         }
         const all_flags = if (m.recolor) flags else std.mem.concat(b.allocator, []const u8, &.{ flags, &.{"-DTPZ_NO_RECOLOR"} }) catch @panic("OOM");
-        mod.addCSourceFile(.{ .file = b.path("src/c/mupdf_shim.c"), .flags = all_flags });
+        mod.addCSourceFile(.{ .file = b.path("src/core/c/mupdf_shim.c"), .flags = all_flags });
         mod.linkSystemLibrary(m.lib_name, .{ .use_pkg_config = if (m.prefix == null) .yes else .no });
     }
 };

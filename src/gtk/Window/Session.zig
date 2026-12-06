@@ -1,0 +1,291 @@
+//! The open document's file: opening (with password), watching, saving, and asking about
+//! unsaved changes on close
+const Session = @This();
+
+const std = @import("std");
+const c = @import("c");
+
+const Document = @import("core").Document;
+const Window = @import("../Window.zig");
+const Canvas = @import("../Canvas.zig");
+const geometry = @import("core").geometry;
+const dialogs = @import("../dialogs.zig");
+const settings = @import("../settings.zig");
+const ui = @import("../ui.zig");
+const cast = ui.cast;
+
+path: ?[:0]u8 = null,
+password: ?[:0]u8 = null,
+/// File awaiting its password
+pending_pw_path: ?[:0]u8 = null,
+monitor: ?*dialogs.FileMonitor = null,
+dirty: bool = false,
+/// The user chose to close despite unsaved changes
+force_close: bool = false,
+
+fn window(self: *Session) *Window {
+    return @fieldParentPtr("session", self);
+}
+
+pub fn deinit(self: *Session) void {
+    self.forget();
+    if (self.pending_pw_path) |p| self.window().allocator.free(p);
+    self.pending_pw_path = null;
+}
+
+/// Forget the file as its document closes
+pub fn forget(self: *Session) void {
+    const allocator = self.window().allocator;
+    self.watch(null);
+    if (self.path) |p| allocator.free(p);
+    if (self.password) |pw| allocator.free(pw);
+    self.path = null;
+    self.password = null;
+    self.dirty = false;
+}
+
+pub fn open(self: *Session, path_z: [:0]const u8) void {
+    self.load(path_z, null, false);
+}
+
+/// Open `path_z` with an already known password, e.g. a copy just protected
+pub fn openUnlocked(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8) void {
+    self.load(path_z, password_z, false);
+}
+
+/// Returns false if `file` has no local path
+pub fn openGFile(self: *Session, file: *c.GFile) bool {
+    const path_ptr = c.g_file_get_path(file) orelse return false;
+    defer c.g_free(path_ptr);
+    self.open(std.mem.span(path_ptr));
+    return true;
+}
+
+fn reload(self: *Session) void {
+    const allocator = self.window().allocator;
+    const path = self.path orelse return;
+    const copy = allocator.dupeSentinel(u8, path, 0) catch return;
+    defer allocator.free(copy);
+    const pw_copy: ?[:0]u8 = if (self.password) |pw| allocator.dupeSentinel(u8, pw, 0) catch null else null;
+    defer if (pw_copy) |buf| allocator.free(buf);
+    self.load(copy, pw_copy, true);
+}
+
+/// Open `path_z`, asking for a password if needed. Reloading keeps the view and stays
+/// quiet if the file can't be read
+fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloading: bool) void {
+    const w = self.window();
+    const prev = if (reloading) Canvas.getScroll(w.canvas) else geometry.ScrollPos{ .x = 0.0, .y = 0.0 };
+
+    var err_buf: [256]u8 = @splat(0);
+    const book: Document.BookLayout = .{
+        .em = @floatFromInt(settings.current.ebook_font_size),
+        .document_css = settings.current.ebook_publisher_styles,
+        .css = settings.current.ebook_font_family.css(),
+    };
+    const doc = Document.openWithLayout(w.allocator, w.io, path_z, password_z, book, &err_buf) catch |err| {
+        if (err == Document.OpenError.NeedsPassword and !reloading) {
+            if (self.pending_pw_path) |old| w.allocator.free(old);
+            self.pending_pw_path = w.allocator.dupeSentinel(u8, path_z, 0) catch return;
+            const body: [*:0]const u8 = if (password_z != null)
+                "Incorrect password"
+            else
+                "Enter the password to open this document";
+            dialogs.promptPassword(cast(*c.GtkWidget, w.window), body, Session, self, onPasswordSubmitted);
+            return;
+        }
+        const msg = std.mem.sliceTo(&err_buf, 0);
+        if (!reloading) w.showToast(if (msg.len > 0) msg else "Couldn't open the document");
+        return;
+    };
+
+    w.closeDocument(true);
+    self.path = w.allocator.dupeSentinel(u8, path_z, 0) catch null;
+    self.password = if (password_z) |pw| w.allocator.dupeSentinel(u8, pw, 0) catch null else null;
+    self.watch(path_z);
+    w.showDocument(doc, if (reloading) prev else null);
+}
+
+fn onPasswordSubmitted(self: *Session, pw: [:0]const u8) void {
+    const path = self.pending_pw_path orelse return;
+    self.pending_pw_path = null;
+    defer self.window().allocator.free(path);
+    self.load(path, pw, false);
+}
+
+/// Watch `path` for external changes to auto-reload, replacing any previous watch
+pub fn watch(self: *Session, path: ?[:0]const u8) void {
+    if (self.monitor) |fm| fm.destroy();
+    self.monitor = if (path) |p| dialogs.FileMonitor.create(p.ptr, &onChangedOnDisk, self) else null;
+}
+
+fn onChangedOnDisk(userdata: ?*anyopaque) void {
+    const self: *Session = cast(*Session, userdata orelse return);
+    if (self.dirty) {
+        self.window().showToast("File changed on disk, your edits are kept");
+        return;
+    }
+    self.reload();
+    self.window().showToast("Document reloaded");
+}
+
+/// Reopen a book with the settings' text size and typeface, keeping the words at the
+/// top of the view; page numbers change on reflow
+pub fn reflow(self: *Session) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    if (!doc.isReflowable()) return;
+    const old_count = w.layout.pageCount();
+    if (old_count == 0) return;
+
+    // Reading position: the top of the view, or of the page shown
+    const top = w.hitTestViewport(w.layout.viewport_width * 0.5, 1.0);
+    const old_page = if (top) |h| h.page_index else w.currentPage();
+    const from_y: f32 = if (top) |h| h.y_pt else 0.0;
+    const needle = doc.wordsFrom(w.allocator, old_page, from_y);
+    defer if (needle) |n| w.allocator.free(n);
+
+    self.reload();
+    const new_doc = w.doc orelse return;
+    const new_count = w.layout.pageCount();
+    if (new_count == 0) return;
+    const guess = @min(new_count - 1, old_page * new_count / old_count);
+    if (needle) |n| if (new_doc.findNear(w.allocator, n, guess)) |m| {
+        return w.showPageAt(m.page_index, m.rect.y0);
+    };
+    w.showPage(guess);
+}
+
+pub fn setDirty(self: *Session, dirty: bool) void {
+    const w = self.window();
+    self.dirty = dirty;
+    w.updateWindowTitle();
+    w.annot_bar.setDirty(dirty);
+    w.annotator.updateUndoRedoState();
+}
+
+/// Null unless a PDF is open; commits any text being typed or drawing first
+pub fn prepareSave(self: *Session) ?*Document {
+    const w = self.window();
+    w.annotator.finishPending();
+    const doc = w.doc orelse return null;
+    if (!doc.isPdf()) {
+        w.showToast("Only PDFs can be saved");
+        return null;
+    }
+    return doc;
+}
+
+pub fn save(self: *Session) void {
+    const w = self.window();
+    const doc = self.prepareSave() orelse return;
+    const path = self.path orelse return;
+
+    // Unwatch during our own write to avoid auto-reload
+    self.watch(null);
+    var resume_monitor = true;
+    defer if (resume_monitor) self.watch(path);
+
+    if (doc.canSaveIncrementally()) {
+        doc.save(path, true) catch {
+            w.showDocError("Couldn't save the PDF");
+            return;
+        };
+        self.setDirty(false);
+        w.showToast("PDF saved");
+        return;
+    }
+
+    // Non-incremental fallback: write a sibling temp file, rename atomically, reload
+    var tmp_buf: [4096]u8 = undefined;
+    const tmp_path = std.mem.printSentinel(&tmp_buf, "{s}.tpz.tmp", .{path}, 0) catch {
+        w.showToast("Path too long to save");
+        return;
+    };
+    doc.save(tmp_path, false) catch {
+        w.showDocError("Couldn't save the PDF");
+        return;
+    };
+    std.Io.Dir.renameAbsolute(tmp_path, path, w.io) catch {
+        std.Io.Dir.deleteFileAbsolute(w.io, tmp_path) catch {};
+        w.showToast("Couldn't replace the file");
+        return;
+    };
+
+    resume_monitor = false;
+    self.setDirty(false);
+    self.reload();
+    w.showToast("PDF saved");
+}
+
+pub fn saveAs(self: *Session) void {
+    const w = self.window();
+    _ = self.prepareSave() orelse return;
+    var name_buf: [256]u8 = undefined;
+    const name_z: [:0]const u8 = if (self.path) |p|
+        std.mem.printSentinel(&name_buf, "{s}", .{std.Io.Dir.path.basename(p)}, 0) catch "document.pdf"
+    else
+        "document.pdf";
+    dialogs.showSaveDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog("Save PDF As", .pdf), name_z.ptr, Session, self, onSaveAsChosen);
+}
+
+fn onSaveAsChosen(self: *Session, dest: [:0]const u8) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    if (dest.len == 0) return;
+
+    self.watch(null);
+    doc.save(dest, false) catch {
+        self.watch(self.path);
+        w.showDocError("Couldn't save the PDF");
+        return;
+    };
+
+    if (self.path) |old| w.allocator.free(old);
+    self.path = w.allocator.dupeSentinel(u8, dest, 0) catch null;
+    self.watch(self.path);
+    self.setDirty(false);
+    w.showToast("PDF saved");
+}
+
+pub fn showOpenDialog(self: *Session) void {
+    const w = self.window();
+    dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog("Open Document", .documents), Session, self, open);
+}
+
+pub fn onFileDrop(target: *c.GtkDropTarget, value: *const c.GValue, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Session = cast(*Session, userdata orelse return 0);
+    // Ignore images dragged out of a document
+    if (c.gtk_drop_target_get_current_drop(target)) |drop| {
+        if (c.gdk_drop_get_drag(drop) != null) return 0;
+    }
+    const obj = c.g_value_get_object(value) orelse return 0;
+    return @intFromBool(self.openGFile(cast(*c.GFile, obj)));
+}
+
+/// Asks first when closing with unsaved changes
+pub fn onCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Session = cast(*Session, userdata orelse return 0);
+    if (self.force_close) return 0;
+    const w = self.window();
+    w.annotator.finishInlineText();
+    if (self.dirty or w.annotator.ink.hasPoints()) {
+        dialogs.promptUnsavedChanges(cast(*c.GtkWidget, w.window), Session, self, onUnsavedCloseChoice);
+        return 1;
+    }
+    return 0;
+}
+
+fn onUnsavedCloseChoice(self: *Session, choice: dialogs.UnsavedChoice) void {
+    switch (choice) {
+        .cancel => return,
+        .discard => {},
+        // Close only if the save succeeded
+        .save => {
+            self.save();
+            if (self.dirty) return;
+        },
+    }
+    self.force_close = true;
+    c.gtk_window_close(cast(*c.GtkWindow, self.window().window));
+}

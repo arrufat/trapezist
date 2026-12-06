@@ -1,0 +1,81 @@
+/* Trapezist's document core, without GTK: src/capi/capi.zig. Build with `zig build lib`.
+ *
+ * A document may be used from any thread. Rendering takes a render context per thread,
+ * made from the document; free those before closing it. */
+
+#ifndef TRAPEZIST_H
+#define TRAPEZIST_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct tpz_document tpz_document;
+typedef struct tpz_render_context tpz_render_context;
+
+typedef enum {
+    TPZ_OK = 0,
+    TPZ_NEEDS_PASSWORD = 1,
+    TPZ_OPEN_FAILED = 2,
+    TPZ_OUT_OF_MEMORY = 3,
+    TPZ_OUT_OF_RANGE = 4,
+    TPZ_RENDER_FAILED = 5,
+    TPZ_SAVE_FAILED = 6,
+    TPZ_INVALID_ARGUMENT = 7,
+} tpz_status;
+
+/* RGBA8888, opaque; free with tpz_pixmap_free */
+typedef struct {
+    uint8_t *samples;
+    size_t len;
+    int32_t width;
+    int32_t height;
+    int32_t stride;
+} tpz_pixmap;
+
+/* A tile in device pixels from the page's top-left corner */
+typedef struct {
+    int32_t x, y, w, h;
+} tpz_clip;
+
+const char *tpz_version(void);
+
+/* password may be NULL. err_buf, if not NULL, receives MuPDF's message on failure.
+ * On Android, copy a content URI to a file first: reopening /proc/self/fd/N needs read
+ * access to the file behind it, which apps lack for the media provider's files. */
+tpz_status tpz_open(const char *path, const char *password, tpz_document **out_doc,
+                    char *err_buf, size_t err_len);
+void tpz_close(tpz_document *doc);
+
+/* MuPDF's message for the last failed call on doc; empty when there is none */
+const char *tpz_last_error(const tpz_document *doc);
+
+int32_t tpz_page_count(const tpz_document *doc);
+bool tpz_is_pdf(const tpz_document *doc);
+bool tpz_has_unsaved_changes(tpz_document *doc);
+
+/* In points, as displayed (page rotation applied) */
+tpz_status tpz_page_size(const tpz_document *doc, int32_t page, float *width, float *height);
+
+tpz_render_context *tpz_render_context_new(tpz_document *doc);
+void tpz_render_context_free(tpz_render_context *ctx);
+
+/* scale is pixels per point; rotation is clockwise, a multiple of 90; clip may be NULL
+ * for the whole page */
+tpz_status tpz_render_page(tpz_document *doc, tpz_render_context *ctx, int32_t page,
+                           float scale, int32_t rotation, bool dark, const tpz_clip *clip,
+                           tpz_pixmap *out);
+void tpz_pixmap_free(tpz_pixmap *pix);
+
+/* An incremental save must go to the file that was opened */
+tpz_status tpz_save(tpz_document *doc, const char *path, bool incremental);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

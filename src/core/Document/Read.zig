@@ -1,0 +1,561 @@
+//! Reading pages, annotations and metadata; the caller holds the document lock.
+//! Throwing MuPDF calls go through the shim and fail with error.MuPdf.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const mc = @import("mupdf_c");
+const mupdf = @import("../mupdf.zig");
+const Document = @import("../Document.zig");
+const geometry = @import("../geometry.zig");
+const Read = @This();
+
+pub const Error = mupdf.Error || Allocator.Error;
+
+fz: *mc.fz_context,
+doc: *mc.fz_document,
+pdf: ?*mc.pdf_document,
+
+fn call(self: Read, comptime f: @TypeOf(.enum_literal), args: anytype) mupdf.Error!mupdf.Result(f, @TypeOf(args)) {
+    return mupdf.call(self.fz, f, args);
+}
+
+fn needPdf(self: Read) mupdf.Error!*mc.pdf_document {
+    return self.pdf orelse mupdf.fail(self.fz, "Not a PDF");
+}
+
+// ---- Drawing ----
+
+pub const Recording = enum { display_list, text };
+
+fn Recorded(comptime kind: Recording) type {
+    return switch (kind) {
+        .display_list => *mc.fz_display_list,
+        .text => *mc.fz_stext_page,
+    };
+}
+
+/// Annotations drawn in widget list order; replies left out, as they show with their parent
+fn drawPage(self: Read, index: usize, comptime kind: Recording) mupdf.Error!Recorded(kind) {
+    const fz = self.fz;
+    const page = try self.call(.fz_load_page, .{ self.doc, @as(c_int, @intCast(index)) }) orelse return mupdf.fail(fz, "No such page");
+    defer mc.fz_drop_page(fz, page);
+    const bounds = try self.call(.fz_bound_page, .{page});
+    const result: Recorded(kind), const dev = switch (kind) {
+        .display_list => blk: {
+            const list = try self.call(.fz_new_display_list, .{bounds}) orelse return mupdf.fail(fz, "Out of memory");
+            errdefer mc.fz_drop_display_list(fz, list);
+            break :blk .{ list, try self.call(.fz_new_list_device, .{list}) orelse return mupdf.fail(fz, "Out of memory") };
+        },
+        .text => blk: {
+            const text = try self.call(.fz_new_stext_page, .{bounds}) orelse return mupdf.fail(fz, "Out of memory");
+            errdefer mc.fz_drop_stext_page(fz, text);
+            break :blk .{ text, try self.call(.fz_new_stext_device, .{ text, null }) orelse return mupdf.fail(fz, "Out of memory") };
+        },
+    };
+    errdefer switch (kind) {
+        .display_list => mc.fz_drop_display_list(fz, result),
+        .text => mc.fz_drop_stext_page(fz, result),
+    };
+    defer mc.fz_drop_device(fz, dev);
+    if (mc.pdf_page_from_fz_page(fz, page)) |pdf_page| {
+        try self.call(.pdf_run_page_contents, .{ pdf_page, dev, mc.fz_identity, null });
+        var annots: mupdf.AnnotsInOrder = try .init(fz, pdf_page);
+        while (try annots.next()) |item| {
+            if (!item.is_widget and try self.isReplyNote(item.annot)) continue;
+            try self.call(.pdf_run_annot, .{ item.annot, dev, mc.fz_identity, null });
+        }
+    } else {
+        try self.call(.fz_run_page, .{ page, dev, mc.fz_identity, null });
+    }
+    try self.call(.fz_close_device, .{dev});
+    return result;
+}
+
+pub fn displayList(self: Read, index: usize) mupdf.Error!*mc.fz_display_list {
+    return self.drawPage(index, .display_list);
+}
+
+/// Page text without images, read without a display list, for search
+pub fn pageText(self: Read, index: usize) mupdf.Error!*mc.fz_stext_page {
+    return self.drawPage(index, .text);
+}
+
+/// Display list of one annotation alone
+pub fn drawAnnot(self: Read, index: usize, obj_num: i32) mupdf.Error!*mc.fz_display_list {
+    const page = try self.loadPage(index);
+    defer mc.pdf_drop_page(self.fz, page);
+    const annot = mupdf.findAnnot(self.fz, page, obj_num) orelse return mupdf.fail(self.fz, "Annotation not found");
+    return try self.call(.pdf_new_display_list_from_annot, .{annot}) orelse mupdf.fail(self.fz, "Out of memory");
+}
+
+pub fn loadPage(self: Read, index: usize) mupdf.Error!*mc.pdf_page {
+    return try self.call(.pdf_load_page, .{ try self.needPdf(), @as(c_int, @intCast(index)) }) orelse mupdf.fail(self.fz, "No such page");
+}
+
+// ---- Annotations ----
+
+/// Object number of the annotation `annot` replies to; 0 if none
+fn replyParent(self: Read, annot: *mc.pdf_annot) mupdf.Error!i32 {
+    return mc.pdf_to_num(self.fz, try mupdf.get(self.fz, mc.pdf_annot_obj(self.fz, annot), "IRT"));
+}
+
+/// Replies show with their parent, as in Acrobat, not as icons of their own
+fn isReplyNote(self: Read, annot: *mc.pdf_annot) mupdf.Error!bool {
+    return try self.call(.pdf_annot_type, .{annot}) == mc.PDF_ANNOT_TEXT and try self.replyParent(annot) > 0;
+}
+
+/// Annotations and widgets in page order, without links and popups; empty if not a
+/// PDF. Free with `Document.freePageAnnots`.
+pub fn pageAnnots(self: Read, allocator: Allocator, index: usize) Error![]Document.PageAnnot {
+    if (self.pdf == null) return &.{};
+    const page = try self.loadPage(index);
+    defer mc.pdf_drop_page(self.fz, page);
+    var list: std.ArrayList(Document.PageAnnot) = .empty;
+    errdefer {
+        for (list.items) |a| {
+            if (a.contents) |s| allocator.free(s);
+            if (a.author) |s| allocator.free(s);
+        }
+        list.deinit(allocator);
+    }
+    var annots: mupdf.AnnotsInOrder = try .init(self.fz, page);
+    while (try annots.next()) |item| {
+        if (mc.pdf_to_num(self.fz, mc.pdf_annot_obj(self.fz, item.annot)) <= 0) continue;
+        const kind = if (item.is_widget) mc.PDF_ANNOT_WIDGET else try self.call(.pdf_annot_type, .{item.annot});
+        if (kind == mc.PDF_ANNOT_LINK or kind == mc.PDF_ANNOT_POPUP) continue;
+        try list.ensureUnusedCapacity(allocator, 1);
+        list.appendAssumeCapacity(try self.pageAnnot(allocator, item.annot, kind));
+    }
+    return list.toOwnedSlice(allocator);
+}
+
+fn pageAnnot(self: Read, allocator: Allocator, a: *mc.pdf_annot, kind: mc.enum_pdf_annot_type) Error!Document.PageAnnot {
+    const fz = self.fz;
+    const widget = kind == mc.PDF_ANNOT_WIDGET;
+    var info: Document.PageAnnot = .{
+        .obj_num = mc.pdf_to_num(fz, mc.pdf_annot_obj(fz, a)),
+        .annot_type = @fromBackingInt(@intCast(kind)),
+        .widget_type = .none,
+        .is_readonly = false,
+        .rect = rect: {
+            const r = try self.call(.pdf_bound_annot, .{a});
+            break :rect .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
+        },
+        .color = @splat(0),
+        .font_size = Document.default_font_size,
+        .contents = null,
+    };
+    var n: c_int = 0;
+    var color: [4]f32 = @splat(0);
+    try self.call(.pdf_annot_color, .{ a, &n, &color });
+    info.color = try self.rgb(n, color);
+    info.has_color = n > 0;
+
+    var font: [*c]const u8 = null;
+    if (kind == mc.PDF_ANNOT_FREE_TEXT and try self.call(.pdf_annot_has_default_appearance, .{a}) != 0) {
+        var size: f32 = 0;
+        try self.call(.pdf_annot_default_appearance, .{ a, &font, &size, &n, &color });
+        if (size > 1) info.font_size = size;
+        info.color = try self.rgb(n, color);
+    }
+    const font_name = if (font != null and font[0] != 0) std.mem.span(font) else Document.default_font;
+    const len = @min(font_name.len, info.font_name.len - 1);
+    @memcpy(info.font_name[0..len], font_name[0..len]);
+
+    switch (kind) {
+        mc.PDF_ANNOT_INK, mc.PDF_ANNOT_LINE, mc.PDF_ANNOT_SQUARE, mc.PDF_ANNOT_CIRCLE, mc.PDF_ANNOT_POLYGON, mc.PDF_ANNOT_POLY_LINE => {
+            info.border_width = try self.call(.pdf_annot_border_width, .{a});
+        },
+        else => {},
+    }
+
+    if (widget) {
+        info.widget_type = switch (try self.call(.pdf_widget_type, .{a})) {
+            mc.PDF_WIDGET_TYPE_TEXT => .text,
+            mc.PDF_WIDGET_TYPE_CHECKBOX => .checkbox,
+            mc.PDF_WIDGET_TYPE_RADIOBUTTON => .radiobutton,
+            else => .other,
+        };
+        info.is_readonly = try self.call(.pdf_widget_is_readonly, .{a}) != 0;
+    } else {
+        info.in_reply_to = try self.replyParent(a);
+        // Unreadable dates count as none
+        info.modified = self.call(.pdf_annot_modification_date, .{a}) catch 0;
+        if (info.modified <= 0) info.modified = self.call(.pdf_annot_creation_date, .{a}) catch 0;
+        info.modified = @max(0, info.modified);
+    }
+
+    const text = if (widget) try self.call(.pdf_annot_field_value, .{a}) else try self.call(.pdf_annot_contents, .{a});
+    info.contents = try dupeNonEmpty(allocator, text);
+    errdefer if (info.contents) |s| allocator.free(s);
+    if (!widget and try self.call(.pdf_annot_has_author, .{a}) != 0) {
+        info.author = try dupeNonEmpty(allocator, try self.call(.pdf_annot_author, .{a}));
+    }
+    return info;
+}
+
+/// `n` is 0 (none), 1 (gray), 3 (RGB) or 4 (CMYK)
+fn rgb(self: Read, n: c_int, color: [4]f32) mupdf.Error![3]f32 {
+    var out: [3]f32 = @splat(0);
+    switch (n) {
+        3 => out = color[0..3].*,
+        1, 4 => {
+            const cs = if (n == 1) mc.fz_device_gray(self.fz) else mc.fz_device_cmyk(self.fz);
+            try self.call(.fz_convert_color, .{ cs, &color, mc.fz_device_rgb(self.fz), &out, null, mc.fz_default_color_params });
+        },
+        else => {},
+    }
+    return out;
+}
+
+fn dupeNonEmpty(allocator: Allocator, s: [*c]const u8) Allocator.Error!?[:0]u8 {
+    if (s == null or s[0] == 0) return null;
+    return try allocator.dupeSentinel(u8, std.mem.span(s), 0);
+}
+
+/// Text under each text markup, lines and tabs joined; markups over no text left out.
+/// Free with `Document.freeMarkedTexts`.
+pub fn markedTexts(self: Read, allocator: Allocator, index: usize) Error![]Document.MarkedText {
+    const fz = self.fz;
+    if (self.pdf == null) return &.{};
+    const page = try self.loadPage(index);
+    defer mc.pdf_drop_page(fz, page);
+    var stext: ?*mc.fz_stext_page = null;
+    defer if (stext) |st| mc.fz_drop_stext_page(fz, st);
+    var list: std.ArrayList(Document.MarkedText) = .empty;
+    errdefer {
+        for (list.items) |t| allocator.free(t.text);
+        list.deinit(allocator);
+    }
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
+
+    var a = mc.pdf_first_annot(fz, page);
+    while (a) |annot| : (a = mc.pdf_next_annot(fz, annot)) {
+        switch (try self.call(.pdf_annot_type, .{annot})) {
+            mc.PDF_ANNOT_HIGHLIGHT, mc.PDF_ANNOT_UNDERLINE, mc.PDF_ANNOT_STRIKE_OUT, mc.PDF_ANNOT_SQUIGGLY => {},
+            else => continue,
+        }
+        const st = stext orelse blk: {
+            stext = try self.call(.fz_new_stext_page_from_page, .{ @as(*mc.fz_page, @ptrCast(page)), null });
+            break :blk stext orelse continue;
+        };
+        text.clearRetainingCapacity();
+        const quads: usize = @intCast(try self.call(.pdf_annot_quad_point_count, .{annot}));
+        for (0..quads) |i| {
+            const q = try self.call(.pdf_annot_quad_point, .{ annot, @as(c_int, @intCast(i)) });
+            const line = try self.call(.fz_copy_rectangle, .{ st, mc.fz_rect_from_quad(q), @as(c_int, 0) }) orelse continue;
+            defer mc.fz_free(fz, line);
+            const s = std.mem.span(line);
+            if (s.len == 0) continue;
+            if (text.items.len > 0) try text.append(allocator, ' ');
+            try text.appendSlice(allocator, s);
+        }
+        if (text.items.len == 0) continue;
+        for (text.items) |*ch| switch (ch.*) {
+            '\n', '\r', '\t' => ch.* = ' ',
+            else => {},
+        };
+        try list.ensureUnusedCapacity(allocator, 1);
+        list.appendAssumeCapacity(.{
+            .obj_num = mc.pdf_to_num(fz, mc.pdf_annot_obj(fz, annot)),
+            .text = try allocator.dupeSentinel(u8, text.items, 0),
+        });
+    }
+    return list.toOwnedSlice(allocator);
+}
+
+pub fn hasRedactions(self: Read) mupdf.Error!bool {
+    const fz = self.fz;
+    const pdf = self.pdf orelse return false;
+    const pages: usize = @intCast(try self.call(.pdf_count_pages, .{pdf}));
+    for (0..pages) |p| {
+        const page = try self.call(.pdf_lookup_page_obj, .{ pdf, @as(c_int, @intCast(p)) });
+        const annots = try mupdf.get(fz, page, "Annots");
+        for (0..try mupdf.arrayLen(fz, annots)) |i| {
+            if (try mupdf.isName(fz, try mupdf.get(fz, try mupdf.arrayGet(fz, annots, i), "Subtype"), "Redact")) return true;
+        }
+    }
+    return false;
+}
+
+// ---- Metadata ----
+
+/// `key` is "format", "encryption", "info:Author"…; null if absent
+pub fn metadata(self: Read, key: [*:0]const u8, buf: []u8) mupdf.Error!?[:0]const u8 {
+    if (buf.len == 0) return null;
+    buf[0] = 0;
+    if (try self.call(.fz_lookup_metadata, .{ self.doc, key, buf.ptr, buf.len }) <= 1) return null;
+    const len = std.mem.findScalar(u8, buf, 0) orelse return null;
+    return buf[0..len :0];
+}
+
+/// Fills at most as many entries of `out` as there are pages
+pub fn pageSizes(self: Read, out: []geometry.PageSizePt) mupdf.Error!void {
+    const count: usize = @intCast(try self.call(.fz_count_pages, .{self.doc}));
+    for (out[0..@min(out.len, count)], 0..) |*size, i| {
+        const r = if (self.pdf) |pdf| r: {
+            // As pdf_bound_page, without loading the page
+            var box: mc.fz_rect = undefined;
+            var ctm: mc.fz_matrix = undefined;
+            const page = try self.call(.pdf_lookup_page_obj, .{ pdf, @as(c_int, @intCast(i)) });
+            try self.call(.pdf_page_obj_transform, .{ page, &box, &ctm });
+            break :r mc.fz_transform_rect(box, ctm);
+        } else r: {
+            const page = try self.call(.fz_load_page, .{ self.doc, @as(c_int, @intCast(i)) }) orelse continue;
+            defer mc.fz_drop_page(self.fz, page);
+            break :r try self.call(.fz_bound_page, .{page});
+        };
+        size.* = .{ .width = r.x1 - r.x0, .height = r.y1 - r.y0 };
+    }
+}
+
+/// Labels such as "iv", null where plain numbers; null if the PDF has none but numbers
+pub fn pageLabels(self: Read, allocator: Allocator) Error!?[]?[:0]u8 {
+    const pdf = self.pdf orelse return null;
+    // Without /PageLabels MuPDF makes up numeric labels
+    if (try mupdf.getPath(self.fz, try self.call(.pdf_trailer, .{pdf}), "Root/PageLabels") == null) return null;
+    const count: usize = @intCast(try self.call(.pdf_count_pages, .{pdf}));
+    const labels = try allocator.alloc(?[:0]u8, count);
+    @memset(labels, null);
+    var any = false;
+    defer if (!any) Document.freePageLabels(allocator, labels);
+    errdefer if (any) Document.freePageLabels(allocator, labels);
+    for (labels, 0..) |*label, i| {
+        var buf: [64]u8 = undefined;
+        try self.call(.pdf_page_label, .{ pdf, @as(c_int, @intCast(i)), &buf, buf.len });
+        const text = std.mem.sliceTo(&buf, 0);
+        var num_buf: [24]u8 = undefined;
+        if (std.mem.eql(u8, text, std.fmt.bufPrint(&num_buf, "{d}", .{i + 1}) catch "")) continue;
+        label.* = try allocator.dupeSentinel(u8, text, 0);
+        any = true;
+    }
+    return if (any) labels else null;
+}
+
+/// Free with `Document.freeLinks`
+pub fn pageLinks(self: Read, allocator: Allocator, index: usize) Error![]Document.PageLink {
+    const fz = self.fz;
+    const page = try self.call(.fz_load_page, .{ self.doc, @as(c_int, @intCast(index)) }) orelse return &.{};
+    defer mc.fz_drop_page(fz, page);
+    const links = try self.call(.fz_load_links, .{page});
+    defer mc.fz_drop_link(fz, links);
+    var list: std.ArrayList(Document.PageLink) = .empty;
+    errdefer {
+        for (list.items) |lnk| if (lnk.target == .external) allocator.free(lnk.target.external);
+        list.deinit(allocator);
+    }
+    var l = links;
+    while (l) |link| : (l = link.*.next) {
+        const uri = link.*.uri orelse continue;
+        const rect: Document.SelectionRect = .{ .x0 = link.*.rect.x0, .y0 = link.*.rect.y0, .x1 = link.*.rect.x1, .y1 = link.*.rect.y1 };
+        try list.ensureUnusedCapacity(allocator, 1);
+        if (mc.fz_is_external_link(fz, uri) != 0) {
+            list.appendAssumeCapacity(.{ .rect = rect, .target = .{ .external = try allocator.dupeSentinel(u8, std.mem.span(uri), 0) } });
+            continue;
+        }
+        var x: f32 = 0;
+        var y: f32 = 0;
+        const loc = try self.call(.fz_resolve_link, .{ self.doc, uri, &x, &y });
+        if (loc.page < 0) continue;
+        const target = try self.call(.fz_page_number_from_location, .{ self.doc, loc });
+        list.appendAssumeCapacity(.{ .rect = rect, .target = .{ .internal = .{ .page = @intCast(target), .y_pt = @max(0, y) } } });
+    }
+    return list.toOwnedSlice(allocator);
+}
+
+/// Optional content UI list; empty if not a PDF. Free with `Document.freeLayers`.
+pub fn layers(self: Read, allocator: Allocator) Error![]Document.Layer {
+    const pdf = self.pdf orelse return &.{};
+    const count: usize = @intCast(try self.call(.pdf_count_layer_config_ui, .{pdf}));
+    var list: std.ArrayList(Document.Layer) = .empty;
+    errdefer {
+        for (list.items) |it| allocator.free(it.text);
+        list.deinit(allocator);
+    }
+    try list.ensureTotalCapacity(allocator, count);
+    for (0..count) |i| {
+        var info = std.mem.zeroes(mc.pdf_layer_config_ui);
+        try self.call(.pdf_layer_config_ui_info, .{ pdf, @as(c_int, @intCast(i)), &info });
+        list.appendAssumeCapacity(.{
+            .text = try allocator.dupeSentinel(u8, if (info.text != null) std.mem.span(info.text) else "", 0),
+            .depth = @intCast(@max(0, info.depth)),
+            .kind = switch (info.type) {
+                mc.PDF_LAYER_UI_CHECKBOX => .checkbox,
+                mc.PDF_LAYER_UI_RADIOBOX => .radio,
+                else => .label,
+            },
+            .shown = info.selected != 0,
+            .locked = info.locked != 0,
+        });
+    }
+    return list.toOwnedSlice(allocator);
+}
+
+/// Checks document scripts, the open action, and field and annotation actions
+pub fn hasJavaScript(self: Read) mupdf.Error!bool {
+    const fz = self.fz;
+    const pdf = self.pdf orelse return false;
+    const root = try mupdf.get(fz, try self.call(.pdf_trailer, .{pdf}), "Root");
+    if (try mupdf.getPath(fz, root, "Names/JavaScript") != null) return true;
+    if (try actionIsJs(fz, try self.call(.pdf_dict_gets, .{ root, "OpenAction" })) or try actionsHaveJs(fz, root)) return true;
+    const fields = try mupdf.getPath(fz, root, "AcroForm/Fields");
+    for (0..try mupdf.arrayLen(fz, fields)) |i| {
+        if (try fieldHasJs(fz, try mupdf.arrayGet(fz, fields, i), 0)) return true;
+    }
+    const pages: usize = @intCast(try self.call(.pdf_count_pages, .{pdf}));
+    for (0..pages) |p| {
+        const page = try self.call(.pdf_lookup_page_obj, .{ pdf, @as(c_int, @intCast(p)) });
+        if (try actionsHaveJs(fz, page)) return true;
+        const annots = try mupdf.get(fz, page, "Annots");
+        for (0..try mupdf.arrayLen(fz, annots)) |i| {
+            if (try actionsHaveJs(fz, try mupdf.arrayGet(fz, annots, i))) return true;
+        }
+    }
+    return false;
+}
+
+fn actionIsJs(fz: *mc.fz_context, action: ?*mupdf.Obj) mupdf.Error!bool {
+    return mupdf.isName(fz, try mupdf.get(fz, action, "S"), "JavaScript");
+}
+
+/// Also checks additional-actions dictionaries
+fn actionsHaveJs(fz: *mc.fz_context, obj: ?*mupdf.Obj) mupdf.Error!bool {
+    if (try actionIsJs(fz, try mupdf.get(fz, obj, "A"))) return true;
+    const aa = try mupdf.get(fz, obj, "AA");
+    const n: usize = @intCast(try mupdf.call(fz, .pdf_dict_len, .{aa}));
+    for (0..n) |i| {
+        if (try actionIsJs(fz, try mupdf.call(fz, .pdf_dict_get_val, .{ aa, @as(c_int, @intCast(i)) }))) return true;
+    }
+    return false;
+}
+
+fn fieldHasJs(fz: *mc.fz_context, field: ?*mupdf.Obj, depth: usize) mupdf.Error!bool {
+    if (depth > 32) return false;
+    if (try actionsHaveJs(fz, field)) return true;
+    const kids = try mupdf.get(fz, field, "Kids");
+    for (0..try mupdf.arrayLen(fz, kids)) |i| {
+        if (try fieldHasJs(fz, try mupdf.arrayGet(fz, kids, i), depth + 1)) return true;
+    }
+    return false;
+}
+
+/// Strings borrow from the document; valid while it is locked
+pub const FontFacts = struct {
+    /// BaseFont, else Name, subset prefix kept
+    name: [:0]const u8 = "",
+    /// "Type1", "TrueType", "Type0", "Type3"…
+    subtype: []const u8 = "",
+    /// Of a Type0 font's descendant: "CIDFontType0" or "CIDFontType2"
+    cid_subtype: []const u8 = "",
+    /// Embedded FontFile 1, 2 or 3; 0 for none
+    font_file: u2 = 0,
+    /// FontFile3 is OpenType
+    open_type: bool = false,
+    /// Encoding or CMap name; "" if custom, null if built in
+    encoding: ?[]const u8 = null,
+    /// `encoding` names an embedded CMap
+    cmap: bool = false,
+};
+
+/// Fonts of all pages, form XObjects and appearances, deduplicated, in first-seen order
+pub fn fonts(self: Read, allocator: Allocator) Error![]Document.FontInfo {
+    const pdf = self.pdf orelse return &.{};
+    var scan: FontScan = .{
+        .fz = self.fz,
+        .allocator = allocator,
+        .fonts = try self.call(.pdf_new_mark_bits, .{pdf}) orelse return mupdf.fail(self.fz, "Out of memory"),
+        .forms = undefined,
+    };
+    defer mc.pdf_drop_mark_bits(self.fz, scan.fonts);
+    scan.forms = try self.call(.pdf_new_mark_bits, .{pdf}) orelse return mupdf.fail(self.fz, "Out of memory");
+    defer mc.pdf_drop_mark_bits(self.fz, scan.forms);
+    errdefer scan.list.deinit(allocator);
+
+    const fz = self.fz;
+    const pages: usize = @intCast(try self.call(.pdf_count_pages, .{pdf}));
+    for (0..pages) |p| {
+        const page = try self.call(.pdf_lookup_page_obj, .{ pdf, @as(c_int, @intCast(p)) });
+        try scan.resources(try self.call(.pdf_dict_get_inheritable, .{ page, mupdf.pdfName("Resources") }), 0);
+        const annots = try mupdf.get(fz, page, "Annots");
+        for (0..try mupdf.arrayLen(fz, annots)) |a| {
+            const normal = try mupdf.getPath(fz, try mupdf.arrayGet(fz, annots, a), "AP/N");
+            if (try self.call(.pdf_is_stream, .{normal}) != 0) {
+                try scan.form(normal, 0);
+            } else {
+                // One appearance per state, e.g. checkbox on and off
+                const states: usize = @intCast(try self.call(.pdf_dict_len, .{normal}));
+                for (0..states) |s| try scan.form(try self.call(.pdf_dict_get_val, .{ normal, @as(c_int, @intCast(s)) }), 0);
+            }
+        }
+    }
+    return scan.list.toOwnedSlice(allocator);
+}
+
+const FontScan = struct {
+    fz: *mc.fz_context,
+    allocator: Allocator,
+    fonts: *mc.pdf_mark_bits,
+    forms: *mc.pdf_mark_bits,
+    list: std.ArrayList(Document.FontInfo) = .empty,
+
+    /// Direct objects always count as first visits
+    fn firstVisit(scan: *FontScan, seen: *mc.pdf_mark_bits, obj: ?*mupdf.Obj) bool {
+        return mc.pdf_is_indirect(scan.fz, obj) == 0 or mc.pdf_mark_bits_set(scan.fz, seen, obj) == 0;
+    }
+
+    fn addFont(scan: *FontScan, font: ?*mupdf.Obj) Error!void {
+        if (try mupdf.call(scan.fz, .pdf_is_dict, .{font}) == 0 or !scan.firstVisit(scan.fonts, font)) return;
+        try scan.list.append(scan.allocator, .fromFacts(scan.fz, try fontFacts(scan.fz, font)));
+    }
+
+    /// A form XObject or appearance stream, once
+    fn form(scan: *FontScan, obj: ?*mupdf.Obj, depth: usize) Error!void {
+        if (try mupdf.call(scan.fz, .pdf_is_stream, .{obj}) == 0 or !scan.firstVisit(scan.forms, obj)) return;
+        try scan.resources(try mupdf.get(scan.fz, obj, "Resources"), depth + 1);
+    }
+
+    fn resources(scan: *FontScan, res: ?*mupdf.Obj, depth: usize) Error!void {
+        const fz = scan.fz;
+        if (depth > 32 or try mupdf.call(fz, .pdf_is_dict, .{res}) == 0) return;
+        const font_dict = try mupdf.get(fz, res, "Font");
+        const font_count: usize = @intCast(try mupdf.call(fz, .pdf_dict_len, .{font_dict}));
+        for (0..font_count) |i| try scan.addFont(try mupdf.call(fz, .pdf_dict_get_val, .{ font_dict, @as(c_int, @intCast(i)) }));
+        const xobjects = try mupdf.get(fz, res, "XObject");
+        const xobject_count: usize = @intCast(try mupdf.call(fz, .pdf_dict_len, .{xobjects}));
+        for (0..xobject_count) |i| {
+            const x = try mupdf.call(fz, .pdf_dict_get_val, .{ xobjects, @as(c_int, @intCast(i)) });
+            if (try mupdf.isName(fz, try mupdf.get(fz, x, "Subtype"), "Form")) try scan.form(x, depth);
+        }
+    }
+};
+
+fn fontFacts(fz: *mc.fz_context, font: ?*mupdf.Obj) mupdf.Error!FontFacts {
+    const subtype = try mupdf.get(fz, font, "Subtype");
+    var ff: FontFacts = .{ .subtype = try mupdf.toName(fz, subtype) };
+    var described = font;
+    if (try mupdf.isName(fz, subtype, "Type0")) {
+        if (try mupdf.arrayGet(fz, try mupdf.get(fz, font, "DescendantFonts"), 0)) |d| described = d;
+        ff.cid_subtype = try mupdf.toName(fz, try mupdf.get(fz, described, "Subtype"));
+    }
+    const desc = try mupdf.get(fz, described, "FontDescriptor");
+    const file3 = try mupdf.get(fz, desc, "FontFile3");
+    ff.font_file = if (file3 != null) 3 else if (try mupdf.get(fz, desc, "FontFile2") != null) 2 else if (try mupdf.get(fz, desc, "FontFile") != null) 1 else 0;
+    ff.open_type = try mupdf.isName(fz, try mupdf.get(fz, file3, "Subtype"), "OpenType");
+
+    ff.name = try mupdf.toName(fz, try mupdf.get(fz, font, "BaseFont"));
+    if (ff.name.len == 0) ff.name = try mupdf.toName(fz, try mupdf.get(fz, font, "Name"));
+
+    const enc = try mupdf.get(fz, font, "Encoding");
+    if (try mupdf.call(fz, .pdf_is_name, .{enc}) != 0) {
+        ff.encoding = try mupdf.toName(fz, enc);
+    } else if (try mupdf.call(fz, .pdf_is_stream, .{enc}) != 0) {
+        ff.encoding = try mupdf.toName(fz, try mupdf.call(fz, .pdf_dict_gets, .{ enc, "CMapName" }));
+        ff.cmap = true;
+    } else if (try mupdf.call(fz, .pdf_is_dict, .{enc}) != 0) {
+        const base = try mupdf.get(fz, enc, "BaseEncoding");
+        const custom = try mupdf.get(fz, enc, "Differences") != null or try mupdf.call(fz, .pdf_is_name, .{base}) == 0;
+        ff.encoding = if (custom) "" else try mupdf.toName(fz, base);
+    }
+    return ff;
+}

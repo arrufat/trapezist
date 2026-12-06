@@ -97,14 +97,13 @@ val mupdfPrefix = tasks.register<Sync>("mupdfPrefix") {
 
 val ndkDirectory = androidComponents.sdkComponents.ndkDirectory
 
-/** libtrapezist.so for each ABI, from the Zig core and the JNI glue in src/main/c */
+/** libtrapezist.so for each ABI: the Zig core, its C API and the JNI glue, all from ../src */
 val zigLibs = zigTargets.map { (abi, target) ->
     tasks.register<Exec>("zigLib-$abi") {
         dependsOn(mupdfPrefix)
         val out = layout.buildDirectory.dir("zig/$abi")
         val prefix = layout.buildDirectory.dir("mupdf/$abi")
         inputs.dir(trapezistRoot.resolve("src"))
-        inputs.dir("src/main/c")
         inputs.file(trapezistRoot.resolve("build.zig"))
         inputs.file(trapezistRoot.resolve("build.zig.zon"))
         outputs.dir(out)

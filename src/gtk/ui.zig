@@ -1,0 +1,216 @@
+const std = @import("std");
+const c = @import("c");
+const draw = @import("draw.zig");
+const PageCache = @import("core").cache.PageCache;
+const CacheKey = @import("core").cache.CacheKey;
+const Document = @import("core").Document;
+
+pub fn cast(comptime T: type, ptr: anytype) T {
+    return @ptrCast(@alignCast(ptr));
+}
+
+pub fn connect(obj: anytype, signal: [*:0]const u8, cb: anytype, data: ?*anyopaque) void {
+    _ = c.g_signal_connect_data(
+        @ptrCast(@alignCast(obj)),
+        signal,
+        @ptrCast(@alignCast(cb)),
+        data,
+        null,
+        0,
+    );
+}
+
+/// `button` 0 means any
+pub fn onClick(widget: anytype, button: c.guint, on_pressed: anytype, data: ?*anyopaque) *c.GtkGesture {
+    const gesture: *c.GtkGesture = c.gtk_gesture_click_new().?;
+    c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, gesture), button);
+    connect(gesture, "pressed", on_pressed, data);
+    c.gtk_widget_add_controller(cast(*c.GtkWidget, widget), cast(*c.GtkEventController, gesture));
+    return gesture;
+}
+
+/// Null callbacks are skipped
+pub fn onDrag(widget: anytype, button: c.guint, on_begin: anytype, on_update: anytype, on_end: anytype, data: ?*anyopaque) *c.GtkGesture {
+    const gesture: *c.GtkGesture = c.gtk_gesture_drag_new().?;
+    c.gtk_gesture_single_set_button(cast(*c.GtkGestureSingle, gesture), button);
+    if (@TypeOf(on_begin) != @TypeOf(null)) connect(gesture, "drag-begin", on_begin, data);
+    if (@TypeOf(on_update) != @TypeOf(null)) connect(gesture, "drag-update", on_update, data);
+    if (@TypeOf(on_end) != @TypeOf(null)) connect(gesture, "drag-end", on_end, data);
+    c.gtk_widget_add_controller(cast(*c.GtkWidget, widget), cast(*c.GtkEventController, gesture));
+    return gesture;
+}
+
+/// With `capture`, runs before the children
+pub fn onKey(widget: anytype, capture: bool, on_pressed: anytype, data: ?*anyopaque) void {
+    const keys: *c.GtkEventController = c.gtk_event_controller_key_new().?;
+    if (capture) c.gtk_event_controller_set_propagation_phase(keys, c.GTK_PHASE_CAPTURE);
+    connect(keys, "key-pressed", on_pressed, data);
+    c.gtk_widget_add_controller(cast(*c.GtkWidget, widget), keys);
+}
+
+pub const TextureCache = PageCache(draw.Texture, draw.unref);
+
+/// Falls back to the nearest cached size until rendered; `scaled` when the texture is
+/// drawn at a size other than rendered
+pub fn drawCached(snapshot: draw.Snapshot, cache: *TextureCache, key: CacheKey, x: f32, y: f32, w: f32, h: f32, scaled: bool) void {
+    if (cache.get(key)) |tex| {
+        draw.texture(snapshot, tex, x, y, w, h, scaled);
+    } else if (cache.getBestFallback(key)) |fb| {
+        draw.texture(snapshot, fb.handle, x, y, w, h, true);
+    }
+}
+
+pub fn setActionEnabled(map: *c.GActionMap, name: [*:0]const u8, enabled: bool) void {
+    const act = c.g_action_map_lookup_action(map, name) orelse return;
+    c.g_simple_action_set_enabled(cast(*c.GSimpleAction, act), @intFromBool(enabled));
+}
+
+fn rotateCursorTexture(
+    _: ?*c.GdkCursor,
+    cursor_size: c_int,
+    scale: f64,
+    width: ?*c_int,
+    height: ?*c_int,
+    hotspot_x: ?*c_int,
+    hotspot_y: ?*c_int,
+    _: ?*anyopaque,
+) callconv(.c) ?*c.GdkTexture {
+    // Drawn at 24px, like Adwaita's cursors; pick the copy for the device scale
+    const px = @as(f64, @floatFromInt(cursor_size)) * scale;
+    const res = if (px > 54.0)
+        "/io/arrufat/trapezist/cursors/rotate-72.png"
+    else if (px > 30.0)
+        "/io/arrufat/trapezist/cursors/rotate-48.png"
+    else
+        "/io/arrufat/trapezist/cursors/rotate-24.png";
+    width.?.* = cursor_size;
+    height.?.* = cursor_size;
+    hotspot_x.?.* = @divTrunc(cursor_size, 2);
+    hotspot_y.?.* = @divTrunc(cursor_size, 2);
+    return c.gdk_texture_new_from_resource(res);
+}
+
+var rotate_cursor: ?*c.GdkCursor = null;
+
+/// CSS or cursor-theme name, "tpz-rotate" for ours, or null for the default
+pub fn setCursor(widget: *c.GtkWidget, name: ?[*:0]const u8) void {
+    const n = name orelse return c.gtk_widget_set_cursor(widget, null);
+    if (std.mem.orderZ(u8, n, "tpz-rotate") == .eq) {
+        if (rotate_cursor == null) {
+            const fallback = c.gdk_cursor_new_from_name("grab", null);
+            defer c.g_object_unref(fallback);
+            rotate_cursor = c.gdk_cursor_new_from_callback(&rotateCursorTexture, null, null, fallback);
+        }
+        c.gtk_widget_set_cursor(widget, rotate_cursor);
+    } else {
+        c.gtk_widget_set_cursor_from_name(widget, n);
+    }
+}
+
+/// As tall as the page's rows, scrolling past the window's height. Not an
+/// AdwPreferencesDialog, which measures the page's height at the wrong width
+pub fn pageDialog(title: [*:0]const u8, bars: []const *c.GtkWidget, page: *c.AdwPreferencesPage, width: c_int) *c.AdwDialog {
+    // Otherwise the page's scrolled window requests no height
+    if (c.gtk_widget_get_first_child(cast(*c.GtkWidget, page))) |child| {
+        if (c.g_type_check_instance_is_a(@ptrCast(child), c.gtk_scrolled_window_get_type()) != 0)
+            c.gtk_scrolled_window_set_propagate_natural_height(cast(*c.GtkScrolledWindow, child), 1);
+    }
+    const toolbar = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
+    for (bars) |bar| c.adw_toolbar_view_add_top_bar(toolbar, bar);
+    c.adw_toolbar_view_set_content(toolbar, cast(*c.GtkWidget, page));
+    c.gtk_widget_set_size_request(cast(*c.GtkWidget, toolbar), width, -1);
+    const dialog = cast(*c.AdwDialog, c.adw_dialog_new());
+    c.adw_dialog_set_title(dialog, title);
+    c.adw_dialog_set_child(dialog, cast(*c.GtkWidget, toolbar));
+    c.adw_dialog_set_follows_content_size(dialog, 1);
+    return dialog;
+}
+
+/// Cancel and a suggested `action` button
+pub const ActionHeader = struct { header: *c.GtkWidget, cancel: *c.GtkWidget, action: *c.GtkWidget };
+
+pub fn actionHeader(action: [*:0]const u8) ActionHeader {
+    const header = c.adw_header_bar_new();
+    const hb = cast(*c.AdwHeaderBar, header);
+    c.adw_header_bar_set_show_start_title_buttons(hb, 0);
+    c.adw_header_bar_set_show_end_title_buttons(hb, 0);
+    const cancel = c.gtk_button_new_with_mnemonic("_Cancel");
+    c.adw_header_bar_pack_start(hb, cancel);
+    const button = c.gtk_button_new_with_mnemonic(action);
+    c.gtk_widget_add_css_class(button, "suggested-action");
+    c.adw_header_bar_pack_end(hb, button);
+    return .{ .header = header, .cancel = cancel, .action = button };
+}
+
+pub fn launchUri(window: ?*c.GtkWindow, uri: [*:0]const u8) void {
+    const launcher = c.gtk_uri_launcher_new(uri);
+    defer c.g_object_unref(launcher);
+    c.gtk_uri_launcher_launch(launcher, window, null, null, null);
+}
+
+pub fn setClipboardText(widget: *c.GtkWidget, text: [*:0]const u8) void {
+    c.gdk_clipboard_set_text(c.gtk_widget_get_clipboard(widget), text);
+}
+
+pub fn iconButton(icon: [*:0]const u8, tip: [*:0]const u8, classes: []const [*:0]const u8) *c.GtkWidget {
+    const btn = c.gtk_button_new_from_icon_name(icon);
+    c.gtk_widget_set_tooltip_text(btn, tip);
+    for (classes) |class| c.gtk_widget_add_css_class(btn, class);
+    return btn;
+}
+
+pub fn iconToggle(icon: [*:0]const u8, tip: [*:0]const u8) *c.GtkWidget {
+    const btn = c.gtk_toggle_button_new();
+    c.gtk_button_set_icon_name(cast(*c.GtkButton, btn), icon);
+    c.gtk_widget_set_tooltip_text(btn, tip);
+    return btn;
+}
+
+/// At least a pixel wide and tall
+pub fn pointAt(popover: *c.GtkPopover, x: f32, y: f32, w: f32, h: f32) void {
+    const rect: c.GdkRectangle = .{
+        .x = @intFromFloat(x),
+        .y = @intFromFloat(y),
+        .width = @max(1, @as(c_int, @intFromFloat(w))),
+        .height = @max(1, @as(c_int, @intFromFloat(h))),
+    };
+    c.gtk_popover_set_pointing_to(popover, &rect);
+}
+
+/// Can't unparent from within the widget's own signal handler
+pub fn unparentLater(widget: anytype) void {
+    _ = c.g_idle_add(&unparentIdle, c.g_object_ref(widget));
+}
+
+/// For use within the object's own signal handler
+pub fn unrefLater(object: anytype) void {
+    _ = c.g_idle_add_once(&unrefIdle, object);
+}
+
+fn unrefIdle(data: ?*anyopaque) callconv(.c) void {
+    c.g_object_unref(data);
+}
+
+fn unparentIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
+    const w = cast(*c.GtkWidget, data.?);
+    defer c.g_object_unref(w);
+    if (c.gtk_widget_get_parent(w) != null) c.gtk_widget_unparent(w);
+    return c.G_SOURCE_REMOVE;
+}
+
+/// Printed label, else the page number
+pub fn pageLabel(doc: ?*Document, index: usize, buf: []u8) [:0]const u8 {
+    if (doc) |d| if (d.pageLabel(index)) |l| return l;
+    return std.fmt.bufPrintSentinel(buf, "{d}", .{index + 1}, 0) catch "";
+}
+
+/// Bytes
+pub fn fileSize(path: []const u8) ?u64 {
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path_z = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0) catch return null;
+    const file = c.g_file_new_for_path(path_z.ptr) orelse return null;
+    defer c.g_object_unref(file);
+    const info = c.g_file_query_info(file, "standard::size", c.G_FILE_QUERY_INFO_NONE, null, null) orelse return null;
+    defer c.g_object_unref(info);
+    return @intCast(c.g_file_info_get_size(info));
+}

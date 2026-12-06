@@ -1,0 +1,21 @@
+//! The document core, without GTK: what the desktop app and libtrapezist share. As a module
+//! of its own, it can only import files in this folder, so no GTK code creeps in.
+
+pub const Document = @import("Document.zig");
+pub const mupdf = @import("mupdf.zig");
+pub const geometry = @import("geometry.zig");
+pub const dark = @import("dark.zig");
+pub const bookmarks = @import("bookmarks.zig");
+pub const Search = @import("Search.zig");
+pub const Layout = @import("Layout.zig");
+pub const cache = @import("cache.zig");
+pub const page_ranges = @import("page_ranges.zig");
+
+/// Small PDFs written for tests, for the C API's too
+pub const testing = @import("Document/tests.zig");
+
+test {
+    _ = testing;
+    _ = bookmarks;
+    _ = Search;
+}

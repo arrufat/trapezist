@@ -1,0 +1,405 @@
+//! Main, document and context menus, whose items activate `win.*` actions. The main menu
+//! holds app items, the document menu document items
+
+const std = @import("std");
+const c = @import("c");
+const ui = @import("ui.zig");
+const Document = @import("core").Document;
+const keymap = @import("keymap.zig");
+
+pub const Entry = struct { [*:0]const u8, [*:0]const u8 };
+
+const win_actions = blk: {
+    var list: []const keymap.Action = &.{};
+    for (std.enums.values(keymap.Action)) |a| if (a.info().menu != null) {
+        list = list ++ .{a};
+    };
+    break :blk list;
+};
+
+pub fn setToggle(window: *c.AdwApplicationWindow, name: [*:0]const u8, on: bool, enabled: bool) void {
+    const act = c.g_action_map_lookup_action(ui.cast(*c.GActionMap, window), name) orelse return;
+    const simple = ui.cast(*c.GSimpleAction, act);
+    c.g_simple_action_set_state(simple, c.g_variant_new_boolean(@intFromBool(on)));
+    c.g_simple_action_set_enabled(simple, @intFromBool(enabled));
+}
+
+pub fn enablePdfOnly(window: *c.AdwApplicationWindow, enabled: bool) void {
+    inline for (win_actions) |a| if (comptime a.info().pdf) setEnabled(window, a.info().menu.?, enabled);
+}
+
+/// Display only; the keymap handles the keys
+const accels = blk: {
+    @setEvalBranchQuota(100_000);
+    var list: []const struct { []const u8, [:0]const u8 } = &.{};
+    for (win_actions) |a| for (keymap.shortcut_sections) |sec| for (sec[1]) |s| if (s.action == a) {
+        const first = s.accel[0 .. std.mem.findScalar(u8, s.accel, ' ') orelse s.accel.len];
+        list = list ++ .{.{ "win." ++ a.info().menu.?, std.fmt.comptimePrint("{s}", .{first}) }};
+    };
+    break :blk list;
+};
+
+fn accelFor(action: [*:0]const u8) ?[*:0]const u8 {
+    const name = std.mem.span(action);
+    for (accels) |a| if (std.mem.eql(u8, a[0], name)) return a[1].ptr;
+    return null;
+}
+
+pub fn appendSection(root: *c.GMenu, entries: []const Entry) void {
+    const sec = c.g_menu_new().?;
+    defer c.g_object_unref(sec);
+    for (entries) |e| appendItem(sec, e);
+    c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, sec));
+}
+
+fn appendItem(menu: *c.GMenu, e: Entry) void {
+    const item = c.g_menu_item_new(e[0], e[1]);
+    defer c.g_object_unref(item);
+    if (accelFor(e[1])) |accel| c.g_menu_item_set_attribute_value(item, "accel", c.g_variant_new_string(accel));
+    c.g_menu_append_item(menu, item);
+}
+
+/// Also adds the `win.*` actions to `window`, each calling `onAction(target, action)`
+pub fn primaryMenuButton(
+    window: *c.AdwApplicationWindow,
+    comptime T: type,
+    target: *T,
+    comptime onAction: fn (*T, keymap.Action) void,
+) *c.GtkWidget {
+    const map = ui.cast(*c.GActionMap, window);
+    inline for (win_actions) |a| {
+        const Handler = struct {
+            fn activate(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
+                onAction(ui.cast(*T, data.?), a);
+            }
+        };
+        const name = comptime a.info().menu.?;
+        const act = if (comptime a.info().toggle)
+            c.g_simple_action_new_stateful(name, null, c.g_variant_new_boolean(0))
+        else
+            c.g_simple_action_new(name, null);
+        defer c.g_object_unref(act);
+        ui.connect(act, "activate", &Handler.activate, target);
+        c.g_action_map_add_action(map, ui.cast(*c.GAction, act));
+    }
+
+    const root = c.g_menu_new().?;
+    defer c.g_object_unref(root);
+    appendSection(root, &.{
+        .{ "_Open…", "win.open" },
+    });
+    appendSection(root, &.{
+        .{ "_Preferences", "win.preferences" },
+        .{ "_Keyboard Shortcuts", "win.shortcuts" },
+        .{ "_About Trapezist", "win.about" },
+    });
+    const btn = menuButton(root, "open-menu-symbolic", "Main Menu (F10)");
+    c.gtk_menu_button_set_primary(ui.cast(*c.GtkMenuButton, btn), 1);
+    return btn;
+}
+
+/// Its actions are added by `primaryMenuButton`
+pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
+    const root = c.g_menu_new().?;
+    defer c.g_object_unref(root);
+    appendSection(root, &.{
+        .{ "_Save", "win.save" },
+        .{ "Save _As…", "win.save-as" },
+        .{ "_Print…", "win.print" },
+    });
+    // Export works on any document; the rest need a PDF
+    const tools = c.g_menu_new().?;
+    defer c.g_object_unref(tools);
+    appendSection(tools, &.{.{ "_Export…", "win.export" }});
+    appendSection(tools, &.{
+        .{ "Co_mpress…", "win.compress" },
+        .{ "_Flatten…", "win.flatten" },
+        .{ "_Repair…", "win.repair" },
+    });
+    appendSection(tools, &.{.{ "Crop _Margins…", "win.crop-pages" }});
+    appendSection(tools, &.{
+        .{ "_Protect with Password…", "win.protect" },
+        .{ "_Remove Password…", "win.remove-password" },
+    });
+    const tools_section = c.g_menu_new().?;
+    defer c.g_object_unref(tools_section);
+    c.g_menu_append_submenu(tools_section, "_Tools", ui.cast(*c.GMenuModel, tools));
+    c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, tools_section));
+    // Organize Pages for PDFs, or book text controls
+    const slot = c.g_menu_new().?;
+    defer c.g_object_unref(slot);
+    appendOrganize(slot);
+    c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, slot));
+    appendSection(root, &.{
+        .{ "Zoom _In", "win.zoom-in" },
+        .{ "Zoom _Out", "win.zoom-out" },
+        .{ "Fit _Width", "win.fit-width" },
+        .{ "Fit _Page", "win.fit-page" },
+        .{ "_Actual Size", "win.zoom-reset" },
+    });
+    appendSection(root, &.{
+        .{ "_Continuous", "win.continuous" },
+        .{ "_Dual", "win.dual-page" },
+        .{ "_Odd Pages Left", "win.odd-left" },
+        .{ "Right _to Left", "win.rtl" },
+    });
+    appendSection(root, &.{
+        .{ "Dark _Reading Mode", "win.dark-mode" },
+        .{ "Highlight _Links", "win.highlight-links" },
+        .{ "Rotate _Right", "win.rotate-cw" },
+        .{ "Rotate _Left", "win.rotate-ccw" },
+    });
+    appendSection(root, &.{
+        .{ "Hide _Header Bar", "win.toggle-chrome" },
+        .{ "_Fullscreen", "win.fullscreen" },
+    });
+    appendSection(root, &.{
+        .{ "P_roperties", "win.properties" },
+    });
+    const btn = menuButton(root, "view-more-symbolic", "Document Menu");
+    const obj = ui.cast(*c.GObject, btn);
+    c.g_object_set_data_full(obj, SLOT_KEY, c.g_object_ref(slot), &c.g_object_unref);
+    // Kept while it is out of the menu
+    c.g_object_set_data_full(obj, BOOK_FONT_KEY, c.g_object_ref_sink(book_font), &c.g_object_unref);
+    return btn;
+}
+
+/// Data keys on a document menu button
+const SLOT_KEY = "tpz-slot";
+const BOOK_FONT_KEY = "tpz-book-font";
+const BOOK_FONT_SHOWN_KEY = "tpz-book-font-shown";
+const BOOK_FONT_ID = "book-font";
+
+fn appendOrganize(section: *c.GMenu) void {
+    appendItem(section, .{ "Or_ganize Pages", "win.organize-pages" });
+}
+
+/// Swap Organize Pages for the book text controls, or back
+pub fn showBookFont(button: *c.GtkWidget, show: bool) void {
+    const obj = ui.cast(*c.GObject, button);
+    const shown = c.g_object_get_data(obj, BOOK_FONT_SHOWN_KEY) != null;
+    if (show == shown) return;
+    c.g_object_set_data(obj, BOOK_FONT_SHOWN_KEY, if (show) @ptrCast(button) else null);
+    const slot = ui.cast(*c.GMenu, c.g_object_get_data(obj, SLOT_KEY).?);
+    c.g_menu_remove_all(slot);
+    if (!show) return appendOrganize(slot);
+
+    appendCustom(slot, BOOK_FONT_ID);
+    const popover = ui.cast(*c.GtkPopoverMenu, c.gtk_menu_button_get_popover(ui.cast(*c.GtkMenuButton, button)));
+    const controls = ui.cast(*c.GtkWidget, c.g_object_get_data(obj, BOOK_FONT_KEY).?);
+    if (c.gtk_popover_menu_add_child(popover, controls, BOOK_FONT_ID) == 0) std.log.err("book font controls not added", .{});
+}
+
+fn menuButton(menu: *c.GMenu, icon: [*:0]const u8, tooltip: [*:0]const u8) *c.GtkWidget {
+    const btn = c.gtk_menu_button_new();
+    const mb = ui.cast(*c.GtkMenuButton, btn);
+    c.gtk_menu_button_set_icon_name(mb, icon);
+    c.gtk_menu_button_set_menu_model(mb, ui.cast(*c.GMenuModel, menu));
+    c.gtk_widget_set_tooltip_text(btn, tooltip);
+    return btn;
+}
+
+/// Items use the action groups of `parent`'s ancestors
+pub fn popupMenuAt(parent: *c.GtkWidget, menu: *c.GMenu, x: f64, y: f64) *c.GtkPopoverMenu {
+    defer c.g_object_unref(menu);
+    const popover = c.gtk_popover_menu_new_from_model(ui.cast(*c.GMenuModel, menu));
+    const pop = ui.cast(*c.GtkPopover, popover);
+    c.gtk_widget_set_parent(popover, parent);
+    c.gtk_popover_set_has_arrow(pop, 0);
+    c.gtk_popover_set_position(pop, c.GTK_POS_BOTTOM);
+    c.gtk_widget_set_halign(popover, c.GTK_ALIGN_START);
+    ui.pointAt(pop, @floatCast(x), @floatCast(y), 1, 1);
+    // Unparent later, so GTK can still find the parent chain to activate the item
+    ui.connect(popover, "closed", &onPopupClosed, null);
+    // Separators appear from an idle; pop up after it so the size includes them, since
+    // AdwToolbarView never resizes its popovers
+    _ = c.g_idle_add(&popupIdle, c.g_object_ref(popover));
+    return ui.cast(*c.GtkPopoverMenu, popover);
+}
+
+fn onPopupClosed(popover: *c.GtkPopover, _: ?*anyopaque) callconv(.c) void {
+    ui.unparentLater(popover);
+}
+
+fn popupIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
+    const pop = ui.cast(*c.GtkPopover, data.?);
+    defer c.g_object_unref(pop);
+    if (c.gtk_widget_get_parent(ui.cast(*c.GtkWidget, pop)) != null) c.gtk_popover_popup(pop);
+    return 0;
+}
+
+pub const ContextMenu = struct {
+    has_selection: bool,
+    /// PDF only
+    markup_picker: ?*c.GtkWidget = null,
+    has_external_link: bool,
+    /// Under the pointer
+    annot: ?Document.AnnotType.Kind = null,
+    /// Also allows a signature
+    can_add_note: bool = false,
+    signature_picker: ?*c.GtkWidget = null,
+    can_add_bookmark: bool = false,
+    has_image: bool,
+    can_paste: bool,
+    can_go_back: bool,
+    can_go_forward: bool,
+};
+
+/// Actions on what is under the pointer, then history
+pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x: f64, y: f64, m: ContextMenu) void {
+    const root = c.g_menu_new().?;
+    if (m.has_selection) {
+        appendSection(root, &.{.{ "_Copy", "win.copy" }});
+        if (m.markup_picker != null) {
+            appendCustomSection(root, MARKUP_ID);
+            appendSection(root, &.{.{ "_Redact Selection", "win.redact-selection" }});
+        }
+    }
+    if (m.has_image) appendSection(root, &.{
+        .{ "Copy _Image", "win.copy-image" },
+        .{ "_Save Image As…", "win.save-image" },
+    });
+    if (m.annot) |kind| appendAnnotSection(root, kind);
+    if (m.can_paste or m.can_add_note) {
+        const section = c.g_menu_new().?;
+        defer c.g_object_unref(section);
+        if (m.can_paste) appendItem(section, .{ "_Paste", "win.paste" });
+        if (m.can_add_note) {
+            appendItem(section, .{ "Add _Note", "win.add-note" });
+            const sigs = c.g_menu_new().?;
+            defer c.g_object_unref(sigs);
+            if (m.signature_picker != null) appendCustomSection(sigs, SIGNATURES_ID);
+            appendSection(sigs, &.{.{ "_Manage Signatures…", "win.manage-signatures" }});
+            c.g_menu_append_submenu(section, "Add _Signature", ui.cast(*c.GMenuModel, sigs));
+        }
+        c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, section));
+    }
+    if (m.has_external_link) appendSection(root, &.{
+        .{ "Open _Link", "win.open-context-link" },
+        .{ "Copy Link _Address", "win.copy-context-link" },
+    });
+    if (m.can_add_bookmark) appendSection(root, &.{.{ "Add _Bookmark…", "win.add-bookmark-here" }});
+    setEnabled(window, "history-back", m.can_go_back);
+    setEnabled(window, "history-forward", m.can_go_forward);
+    appendSection(root, &.{
+        .{ "_Back", "win.history-back" },
+        .{ "_Forward", "win.history-forward" },
+    });
+    const menu = popupMenuAt(canvas, root, x, y);
+    for ([_]struct { ?*c.GtkWidget, [*:0]const u8 }{
+        .{ m.markup_picker, MARKUP_ID },
+        .{ m.signature_picker, SIGNATURES_ID },
+    }) |custom| if (custom[0]) |widget| {
+        if (c.gtk_popover_menu_add_child(menu, widget, custom[1]) == 0) {
+            // Never shown, so drop the floating ref
+            c.g_object_unref(c.g_object_ref_sink(widget));
+        }
+    };
+}
+
+const MARKUP_ID = "markup";
+const SIGNATURES_ID = "signatures";
+
+/// For a child added with gtk_popover_menu_add_child
+fn appendCustomSection(root: *c.GMenu, id: [*:0]const u8) void {
+    const section = c.g_menu_new().?;
+    defer c.g_object_unref(section);
+    appendCustom(section, id);
+    c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, section));
+}
+
+fn appendCustom(menu: *c.GMenu, id: [*:0]const u8) void {
+    const item = c.g_menu_item_new(null, null).?;
+    defer c.g_object_unref(item);
+    c.g_menu_item_set_attribute_value(item, "custom", c.g_variant_new_string(id));
+    c.g_menu_append_item(menu, item);
+}
+
+fn popupMenuFrom(list: *c.GtkWidget, anchor: *c.GtkWidget, root: *c.GMenu, x: f64, y: f64) void {
+    const src: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
+    var dst = src;
+    _ = c.gtk_widget_compute_point(list, anchor, &src, &dst);
+    _ = popupMenuAt(anchor, root, dst.x, dst.y);
+}
+
+/// `can_delete` is false for the only page
+pub fn showThumbContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x: f64, y: f64, can_delete: bool) void {
+    const root = c.g_menu_new().?;
+    // Icon buttons, whose labels become tooltips
+    const turns = c.g_menu_new().?;
+    defer c.g_object_unref(turns);
+    for ([_][3][*:0]const u8{
+        .{ "Rotate Left", "win.page-rotate-ccw", "object-rotate-left-symbolic" },
+        .{ "Rotate Right", "win.page-rotate-cw", "object-rotate-right-symbolic" },
+    }) |t| {
+        const item = c.g_menu_item_new(t[0], t[1]);
+        defer c.g_object_unref(item);
+        c.g_menu_item_set_attribute_value(item, "verb-icon", c.g_variant_new_string(t[2]));
+        c.g_menu_append_item(turns, item);
+    }
+    const section = c.g_menu_item_new_section(null, ui.cast(*c.GMenuModel, turns));
+    defer c.g_object_unref(section);
+    c.g_menu_item_set_attribute_value(section, "display-hint", c.g_variant_new_string("horizontal-buttons"));
+    c.g_menu_append_item(root, section);
+    setEnabled(window, "page-delete", can_delete);
+    appendSection(root, &.{.{ "_Delete Page", "win.page-delete" }});
+    appendSection(root, &.{.{ "Crop _Margins…", "win.page-crop" }});
+    appendSection(root, &.{
+        .{ "_Extract Page…", "win.page-extract" },
+        .{ "_Insert Pages From File…", "win.page-insert-file" },
+    });
+    appendSection(root, &.{.{ "Or_ganize Pages", "win.organize-at" }});
+    _ = popupMenuAt(canvas, root, x, y);
+}
+
+fn setEnabled(window: *c.AdwApplicationWindow, name: [*:0]const u8, enabled: bool) void {
+    ui.setActionEnabled(ui.cast(*c.GActionMap, window), name, enabled);
+}
+
+fn appendAnnotSection(root: *c.GMenu, kind: Document.AnnotType.Kind) void {
+    appendSection(root, &.{
+        .{ "Cu_t", "win.cut-annot" },
+        .{ "_Copy", "win.copy-annot" },
+    });
+    const reply: Entry = .{ "_Reply…", "win.reply-annot" };
+    const delete: Entry = .{ "_Delete", "win.delete-annot" };
+    appendSection(root, switch (kind) {
+        .free_text => &.{ .{ "_Edit Text…", "win.edit-annot" }, reply, delete },
+        .stamp => &.{ .{ "Change _Image…", "win.change-image" }, reply, delete },
+        .note => &.{ .{ "_Edit Note…", "win.edit-annot" }, reply, delete },
+        .caret => &.{ .{ "_Edit Insertion…", "win.edit-annot" }, reply, delete },
+        .redact, .widget => &.{delete},
+        .markup, .ink, .shape, .other => &.{ reply, delete },
+    });
+}
+
+pub const BookmarkMenu = struct {
+    up: bool,
+    down: bool,
+    indent: bool,
+    outdent: bool,
+};
+
+pub fn showBookmarkContextMenu(window: *c.AdwApplicationWindow, list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64, y: f64, m: BookmarkMenu) void {
+    const root = c.g_menu_new().?;
+    appendSection(root, &.{.{ "_Rename…", "win.rename-bookmark" }});
+    setEnabled(window, "move-bookmark-up", m.up);
+    setEnabled(window, "move-bookmark-down", m.down);
+    setEnabled(window, "indent-bookmark", m.indent);
+    setEnabled(window, "outdent-bookmark", m.outdent);
+    appendSection(root, &.{
+        .{ "Move _Up", "win.move-bookmark-up" },
+        .{ "Move _Down", "win.move-bookmark-down" },
+        .{ "_Indent", "win.indent-bookmark" },
+        .{ "_Outdent", "win.outdent-bookmark" },
+    });
+    appendSection(root, &.{.{ "_Add Bookmark…", "win.add-bookmark" }});
+    appendSection(root, &.{.{ "_Delete", "win.delete-bookmark" }});
+    popupMenuFrom(list, anchor, root, x, y);
+}
+
+pub fn showAnnotListContextMenu(list: *c.GtkWidget, anchor: *c.GtkWidget, x: f64, y: f64, kind: Document.AnnotType.Kind) void {
+    const root = c.g_menu_new().?;
+    appendAnnotSection(root, kind);
+    popupMenuFrom(list, anchor, root, x, y);
+}
