@@ -46,7 +46,10 @@ private val SpreadChoices = listOf(
     Triple(Spreads.Cover, R.string.pages_cover_short, R.string.pages_cover),
 )
 
-/** Reading display options: dark pages, page layout spreads, and text size for reflowable books */
+/**
+ * Reading display options: dark pages, page layout spreads, and text size for reflowable books.
+ * A text size closes the sheet first: the book is laid out again, which takes a moment
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun DisplaySheet(
@@ -58,7 +61,7 @@ internal fun DisplaySheet(
     onTextSize: ((Float) -> Unit)?,
     onDismiss: () -> Unit,
 ) {
-    ReaderSheet(stringResource(R.string.display_options), onDismiss) {
+    ReaderSheet(stringResource(R.string.display_options), onDismiss) { close ->
         Row(
             Modifier
                 .fillMaxWidth()
@@ -132,7 +135,7 @@ internal fun DisplaySheet(
                     TextButton(
                         onClick = {
                             sliderState.value = DefaultTextSize
-                            onTextSize(DefaultTextSize)
+                            close { onTextSize(DefaultTextSize) }
                         },
                         enabled = sliderState.value != DefaultTextSize,
                         shapes = ButtonDefaults.shapes(),
@@ -147,7 +150,7 @@ internal fun DisplaySheet(
                     Slider(
                         state = sliderState,
                         onValueChange = { sliderState.value = it },
-                        onValueChangeFinished = { onTextSize(sliderState.value) },
+                        onValueChangeFinished = { close { onTextSize(sliderState.value) } },
                         modifier = Modifier.weight(1f),
                     )
                     Text("A", fontSize = 24.sp, modifier = Modifier.semantics { contentDescription = larger })

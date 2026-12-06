@@ -908,7 +908,10 @@ fun Reader(
             onSpreads = onSpreads,
             textSize = if (document.isReflowable) settings.textSize else null,
             onTextSize = if (document.isReflowable) {
-                { size -> onTextSize(size, positionOf(list, rows) ?: Position()) }
+                { size ->
+                    display = false
+                    onTextSize(size, positionOf(list, rows) ?: Position())
+                }
             } else {
                 null
             },
