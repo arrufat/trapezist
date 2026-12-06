@@ -157,12 +157,14 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
     } catch (e: IOException) {
         Viewing.Failed(R.string.cant_open, e.message)
     } catch (_: SecurityException) {
-        // A recent document whose grant is gone can't be opened again
-        recents.remove(uri)
         if (quiet) {
+            // An old intent's grant, gone with its process; a new one may follow with the
+            // same document, whose place is kept
             saved.remove<Uri>(URI)
             Viewing.Nothing
         } else {
+            // A recent document whose grant is gone can't be opened again
+            recents.remove(uri)
             Viewing.Failed(R.string.no_access)
         }
     }
