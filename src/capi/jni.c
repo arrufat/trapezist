@@ -692,6 +692,69 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_transformAnnot(JNIE
     if (st != TPZ_OK) throw_doc(env, st, doc, "Can't move the annotation");
 }
 
+/* ---- Pages ---- */
+
+typedef tpz_status (*pages_edit)(tpz_document *doc, const int32_t *pages, int32_t count, int32_t arg);
+
+static tpz_status delete_pages(tpz_document *doc, const int32_t *pages, int32_t count, int32_t unused) {
+    (void)unused;
+    return tpz_delete_pages(doc, pages, count);
+}
+
+/* `edit` over the pages in `pages`; false, with an exception thrown, if it failed */
+static bool edit_pages(JNIEnv *env, jlong doc, jintArray pages, pages_edit edit, int32_t arg, const char *fallback) {
+    jsize n = pages ? (*env)->GetArrayLength(env, pages) : 0;
+    jint *list = pages ? (*env)->GetIntArrayElements(env, pages, NULL) : NULL;
+    if (pages && !list) return false;
+    tpz_status st = edit(DOC(doc), (const int32_t *)list, n, arg);
+    if (list) (*env)->ReleaseIntArrayElements(env, pages, list, JNI_ABORT);
+    if (st != TPZ_OK) throw_doc(env, st, doc, fallback);
+    return st == TPZ_OK;
+}
+
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_deletePages(JNIEnv *env, jclass cls, jlong doc,
+                                                                         jintArray pages) {
+    edit_pages(env, doc, pages, delete_pages, 0, "Can't delete the pages");
+}
+
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_movePages(JNIEnv *env, jclass cls, jlong doc,
+                                                                       jintArray pages, jint before) {
+    edit_pages(env, doc, pages, tpz_move_pages, before, "Can't move the pages");
+}
+
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_rotatePages(JNIEnv *env, jclass cls, jlong doc,
+                                                                         jintArray pages, jint degrees) {
+    edit_pages(env, doc, pages, tpz_rotate_pages, degrees, "Can't turn the pages");
+}
+
+/* Returns how many pages went in */
+JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_insertFile(JNIEnv *env, jclass cls, jlong doc, jint at,
+                                                                        jstring path) {
+    char *p = jstring_to_utf8(env, path);
+    if (!p) return 0;
+    int32_t inserted;
+    tpz_status st = tpz_insert_file(DOC(doc), at, p, &inserted);
+    free(p);
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't insert the pages");
+    return inserted;
+}
+
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_extractPages(JNIEnv *env, jclass cls, jlong doc,
+                                                                          jintArray pages, jstring path) {
+    char *p = jstring_to_utf8(env, path);
+    if (!p) return;
+    jsize n = pages ? (*env)->GetArrayLength(env, pages) : 0;
+    jint *list = pages ? (*env)->GetIntArrayElements(env, pages, NULL) : NULL;
+    if (pages && !list) {
+        free(p);
+        return;
+    }
+    tpz_status st = tpz_extract_pages(DOC(doc), (const int32_t *)list, n, p);
+    if (list) (*env)->ReleaseIntArrayElements(env, pages, list, JNI_ABORT);
+    free(p);
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't write the pages");
+}
+
 JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_canUndo(JNIEnv *env, jclass cls, jlong doc) {
     return tpz_can_undo(DOC(doc));
 }

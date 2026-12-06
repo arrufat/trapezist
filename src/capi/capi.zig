@@ -703,6 +703,87 @@ export fn tpz_set_text_widget_value(doc: *Document, page: i32, id: i32, text: [*
     return .ok;
 }
 
+/// `count` distinct pages of a PDF, in range, as given; caller frees
+fn pageList(doc: *Document, pages: ?[*]const i32, count: i32) union(enum) { list: []usize, status: Status } {
+    if (!doc.isPdf()) return .{ .status = .not_pdf };
+    if (count <= 0) return .{ .status = .invalid_argument };
+    const given = (pages orelse return .{ .status = .invalid_argument })[0..@intCast(count)];
+    var seen = std.DynamicBitSetUnmanaged.initEmpty(allocator, doc.pageCount()) catch return .{ .status = .out_of_memory };
+    defer seen.deinit(allocator);
+    const list = allocator.alloc(usize, given.len) catch return .{ .status = .out_of_memory };
+    for (given, list) |page, *to| {
+        const i = pageIndex(doc, page) orelse {
+            allocator.free(list);
+            return .{ .status = .out_of_range };
+        };
+        if (seen.isSet(i)) {
+            allocator.free(list);
+            return .{ .status = .invalid_argument };
+        }
+        seen.set(i);
+        to.* = i;
+    }
+    return .{ .list = list };
+}
+
+/// One undo step, as every page edit; at least one page must stay
+export fn tpz_delete_pages(doc: *Document, pages: ?[*]const i32, count: i32) Status {
+    const list = switch (pageList(doc, pages, count)) {
+        .list => |l| l,
+        .status => |st| return st,
+    };
+    defer allocator.free(list);
+    if (list.len == doc.pageCount()) return .invalid_argument;
+    doc.deletePages(list) catch return .edit_failed;
+    return .ok;
+}
+
+/// The pages, in the order given, go before page `before` as it was numbered; the page
+/// count puts them last
+export fn tpz_move_pages(doc: *Document, pages: ?[*]const i32, count: i32, before: i32) Status {
+    const list = switch (pageList(doc, pages, count)) {
+        .list => |l| l,
+        .status => |st| return st,
+    };
+    defer allocator.free(list);
+    if (before < 0 or before > doc.pageCount()) return .out_of_range;
+    doc.movePages(list, @intCast(before)) catch return .edit_failed;
+    return .ok;
+}
+
+/// `degrees` clockwise, a multiple of 90
+export fn tpz_rotate_pages(doc: *Document, pages: ?[*]const i32, count: i32, degrees: i32) Status {
+    const list = switch (pageList(doc, pages, count)) {
+        .list => |l| l,
+        .status => |st| return st,
+    };
+    defer allocator.free(list);
+    if (@mod(degrees, 90) != 0) return .invalid_argument;
+    doc.rotatePages(list, degrees) catch return .edit_failed;
+    return .ok;
+}
+
+/// Every page of the PDF at `path` before page `at`, which may be the page count
+export fn tpz_insert_file(doc: *Document, at: i32, path: [*:0]const u8, inserted: *i32) Status {
+    inserted.* = 0;
+    if (!doc.isPdf()) return .not_pdf;
+    if (at < 0 or at > doc.pageCount()) return .out_of_range;
+    const n = doc.insertFiles(@intCast(at), &.{path}) catch return .edit_failed;
+    inserted.* = @intCast(n);
+    return .ok;
+}
+
+/// The pages, in the order given, written to a new PDF at `path`; the document is unchanged
+export fn tpz_extract_pages(doc: *Document, pages: ?[*]const i32, count: i32, path: [*:0]const u8) Status {
+    const list = switch (pageList(doc, pages, count)) {
+        .list => |l| l,
+        .status => |st| return st,
+    };
+    defer allocator.free(list);
+    doc.extractPages(list, std.mem.span(path)) catch return .save_failed;
+    return .ok;
+}
+
 /// Mirrors `tpz_changed`
 pub const Changed = extern struct { kind: i32, page: i32 };
 
@@ -1358,4 +1439,87 @@ test "C API marks text up, changes it, undoes, redoes, deletes and saves it" {
     defer tpz_free(annots);
     try std.testing.expectEqual(@as(i32, 1), count);
     try std.testing.expectEqual(@as(i32, 9), annots.?[0].type);
+}
+
+test "C API deletes, moves, rotates, inserts and extracts pages, each undone in one step" {
+    const tests = @import("core").testing;
+    const src_path = tests.tmpPath("trapezist_capi_pages_src.pdf");
+    const more_path = tests.tmpPath("trapezist_capi_pages_more.pdf");
+    const out_path = tests.tmpPath("trapezist_capi_pages_out.pdf");
+    // Told apart by their widths: 100, 200, 300
+    try tests.writePdf(io(), src_path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 500] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 500] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io(), src_path) catch {};
+    try tests.writeBlankPdf(io(), more_path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(io(), more_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io(), out_path) catch {};
+
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(src_path.ptr, null, &doc, null, 0));
+    const d = doc.?;
+    defer tpz_close(d);
+
+    const widths = struct {
+        fn of(dd: *Document, buf: []f32) []f32 {
+            const n: usize = @intCast(tpz_page_count(dd));
+            for (buf[0..n], 0..) |*w, i| {
+                var h: f32 = 0;
+                _ = tpz_page_size(dd, @intCast(i), w, &h);
+            }
+            return buf[0..n];
+        }
+    }.of;
+    var buf: [8]f32 = undefined;
+    var what: Changed = undefined;
+
+    // Refused: no pages, the same page twice, out of range, all of them, a quarter turn off
+    try std.testing.expectEqual(Status.invalid_argument, tpz_delete_pages(d, null, 0));
+    try std.testing.expectEqual(Status.invalid_argument, tpz_delete_pages(d, &[_]i32{ 1, 1 }, 2));
+    try std.testing.expectEqual(Status.out_of_range, tpz_delete_pages(d, &[_]i32{3}, 1));
+    try std.testing.expectEqual(Status.invalid_argument, tpz_delete_pages(d, &[_]i32{ 0, 1, 2 }, 3));
+    try std.testing.expectEqual(Status.invalid_argument, tpz_rotate_pages(d, &[_]i32{0}, 1, 45));
+    try std.testing.expectEqual(Status.out_of_range, tpz_move_pages(d, &[_]i32{0}, 1, 4));
+    try std.testing.expect(!tpz_can_undo(d));
+
+    try std.testing.expectEqual(Status.ok, tpz_delete_pages(d, &[_]i32{1}, 1));
+    try std.testing.expectEqualSlices(f32, &.{ 100, 300 }, widths(d, &buf));
+    try std.testing.expectEqual(Status.ok, tpz_undo(d, &what));
+    try std.testing.expectEqual(@as(i32, 2), what.kind);
+    try std.testing.expectEqualSlices(f32, &.{ 100, 200, 300 }, widths(d, &buf));
+
+    // The last two, in the order given, go first
+    try std.testing.expectEqual(Status.ok, tpz_move_pages(d, &[_]i32{ 2, 1 }, 2, 0));
+    try std.testing.expectEqualSlices(f32, &.{ 300, 200, 100 }, widths(d, &buf));
+    try std.testing.expectEqual(Status.ok, tpz_undo(d, &what));
+    // The first goes last
+    try std.testing.expectEqual(Status.ok, tpz_move_pages(d, &[_]i32{0}, 1, 3));
+    try std.testing.expectEqualSlices(f32, &.{ 200, 300, 100 }, widths(d, &buf));
+    try std.testing.expectEqual(Status.ok, tpz_undo(d, &what));
+
+    // Turned a quarter, its width is its height
+    try std.testing.expectEqual(Status.ok, tpz_rotate_pages(d, &[_]i32{0}, 1, -90));
+    try std.testing.expectEqualSlices(f32, &.{ 500, 200, 300 }, widths(d, &buf));
+    try std.testing.expectEqual(Status.ok, tpz_undo(d, &what));
+
+    var inserted: i32 = -1;
+    try std.testing.expectEqual(Status.out_of_range, tpz_insert_file(d, 4, more_path.ptr, &inserted));
+    try std.testing.expectEqual(Status.ok, tpz_insert_file(d, 1, more_path.ptr, &inserted));
+    try std.testing.expectEqual(@as(i32, 2), inserted);
+    try std.testing.expectEqualSlices(f32, &.{ 100, 612, 612, 200, 300 }, widths(d, &buf));
+    try std.testing.expectEqual(Status.ok, tpz_undo(d, &what));
+    try std.testing.expectEqualSlices(f32, &.{ 100, 200, 300 }, widths(d, &buf));
+    try std.testing.expectEqual(Status.edit_failed, tpz_insert_file(d, 0, "/nonexistent.pdf", &inserted));
+
+    // Extracting leaves the document as it was
+    try std.testing.expectEqual(Status.ok, tpz_extract_pages(d, &[_]i32{ 2, 0 }, 2, out_path.ptr));
+    try std.testing.expectEqualSlices(f32, &.{ 100, 200, 300 }, widths(d, &buf));
+    var out: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(out_path.ptr, null, &out, null, 0));
+    defer tpz_close(out);
+    try std.testing.expectEqualSlices(f32, &.{ 300, 100 }, widths(out.?, &buf));
 }

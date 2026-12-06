@@ -2,11 +2,14 @@
  *
  * Threading. Each document has one document thread, which makes every call on it one at a
  * time, except:
- *   - tpz_version, tpz_page_count, tpz_page_size and tpz_is_pdf, safe from any thread, as
- *     a document's pages never change in count or size;
+ *   - tpz_version and tpz_is_pdf, safe from any thread;
  *   - rendering (tpz_render_page, tpz_render_thumbnail, tpz_render_error), from any thread with a render context
  *     of its own, made with tpz_render_context_new, alongside the document thread. A render
- *     that started before an edit may draw the page as it was: render it again.
+ *     that started before an edit may draw the page as it was: render it again. Page edits
+ *     (tpz_delete_pages and the rest) renumber pages, so a render meanwhile may draw another
+ *     page than meant, or fail with TPZ_OUT_OF_RANGE.
+ * tpz_page_count and tpz_page_size change only with page edits, or their undo or redo; read
+ * them on the document thread.
  * tpz_close runs on the document thread once every render has returned and every render
  * context is freed.
  *
@@ -292,6 +295,23 @@ tpz_status tpz_transform_annot(tpz_document *doc, int32_t page, int32_t id, cons
  * chooses a radio button, which unchooses the others in its group: on any page. */
 tpz_status tpz_toggle_widget(tpz_document *doc, int32_t page, int32_t id);
 tpz_status tpz_set_text_widget_value(tpz_document *doc, int32_t page, int32_t id, const char *text);
+
+/* ---- Pages ----
+ * PDFs only. Each edit is one undo step, whose undo or redo comes back as TPZ_CHANGED_PAGES.
+ * Lists of pages hold each page once, at most. */
+
+/* At least one page must stay */
+tpz_status tpz_delete_pages(tpz_document *doc, const int32_t *pages, int32_t count);
+/* The pages, in the order given, go before page `before` as numbered now; the page count
+ * puts them last */
+tpz_status tpz_move_pages(tpz_document *doc, const int32_t *pages, int32_t count, int32_t before);
+/* degrees clockwise, a multiple of 90 */
+tpz_status tpz_rotate_pages(tpz_document *doc, const int32_t *pages, int32_t count, int32_t degrees);
+/* Every page of the PDF at path before page `at`, which may be the page count; *inserted is
+ * how many */
+tpz_status tpz_insert_file(tpz_document *doc, int32_t at, const char *path, int32_t *inserted);
+/* The pages, in the order given, written to a new PDF at path; the document stays as it is */
+tpz_status tpz_extract_pages(tpz_document *doc, const int32_t *pages, int32_t count, const char *path);
 
 /* What an undo or a redo changed */
 typedef enum {

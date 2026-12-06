@@ -31,7 +31,10 @@ class Document private constructor(
 ) : AutoCloseable {
     val name: String get() = copy.name
 
-    val pageCount: Int = Native.pageCount(handle)
+    /** As of the last page edit, or its undo or redo; read again on the document's thread */
+    @Volatile
+    var pageCount: Int = Native.pageCount(handle)
+        private set
 
     /** EPUB, FB2 and the like, laid out to a text size rather than in fixed pages */
     val isReflowable: Boolean = Native.isReflowable(handle)
@@ -39,8 +42,12 @@ class Document private constructor(
     /** Only PDFs take annotations and are saved */
     val isPdf: Boolean = Native.isPdf(handle)
 
-    /** In points, as displayed; pages never change size */
-    val pageSizes: List<SizeF> = Native.pageSizes(handle).let { flat -> List(pageCount) { SizeF(flat[2 * it], flat[2 * it + 1]) } }
+    /** In points, as displayed; changed only with [pageCount] */
+    @Volatile
+    var pageSizes: List<SizeF> = readPageSizes()
+        private set
+
+    private fun readPageSizes(): List<SizeF> = Native.pageSizes(handle).let { flat -> List(flat.size / 2) { SizeF(flat[2 * it], flat[2 * it + 1]) } }
 
     private val renderers = mutableListOf<Renderer>()
     private val released = AtomicBoolean(false)
@@ -76,6 +83,51 @@ class Document private constructor(
     }
 
     private val linksRead = HashMap<Int, List<Link>>()
+
+    /** On the document's thread, after the pages changed: what's kept by page number is read anew */
+    private fun pagesChanged() {
+        pageSizes = readPageSizes()
+        pageCount = pageSizes.size
+        outlineRead = null
+        labelsRead = null
+        labelsDone = false
+        linksRead.clear()
+    }
+
+    /** A page edit, after which [pageCount], [pageSizes] and the rest are read anew, even if it failed */
+    private suspend fun <T> pageEdit(block: () -> T): T = onThread {
+        try {
+            block()
+        } finally {
+            pagesChanged()
+        }
+    }
+
+    /** One undo step; a page at most once, and at least one page must stay */
+    suspend fun deletePages(pages: IntArray): Changed = pageEdit {
+        Native.deletePages(handle, pages)
+        Changed(null, pages = true)
+    }
+
+    /** [pages], in that order, before page [before] as numbered now, which may be [pageCount] */
+    suspend fun movePages(pages: IntArray, before: Int): Changed = pageEdit {
+        Native.movePages(handle, pages, before)
+        Changed(null, pages = true)
+    }
+
+    /** [degrees] clockwise, a multiple of 90 */
+    suspend fun rotatePages(pages: IntArray, degrees: Int): Changed = pageEdit {
+        Native.rotatePages(handle, pages, degrees)
+        Changed(null, pages = true)
+    }
+
+    /** Every page of the PDF at [path] before page [at]; how many went in */
+    @Throws(IOException::class)
+    suspend fun insertFile(at: Int, path: String): Int = pageEdit { Native.insertFile(handle, at, path) }
+
+    /** [pages], in that order, written to a new PDF at [path] */
+    @Throws(IOException::class)
+    suspend fun extractPages(pages: IntArray, path: String) = onThread { Native.extractPages(handle, pages, path) }
 
     /** Read once */
     suspend fun links(page: Int): List<Link> = onThread {
@@ -195,7 +247,12 @@ class Document private constructor(
 
     suspend fun redo(): Changed = onThread { changed(Native.redo(handle)) }
 
-    private fun changed(kindAndPage: IntArray) = Changed(kindAndPage[1].takeIf { kindAndPage[0] == CHANGED_PAGE })
+    /** On the document's thread */
+    private fun changed(kindAndPage: IntArray): Changed {
+        val pages = kindAndPage[0] == CHANGED_PAGES
+        if (pages) pagesChanged()
+        return Changed(kindAndPage[1].takeIf { kindAndPage[0] == CHANGED_PAGE }, pages)
+    }
 
     /**
      * Writes the changes to its copy: appended to it when MuPDF can, else the whole file
@@ -285,6 +342,7 @@ class Document private constructor(
     companion object {
         private const val SNAP_WORD = 1
         private const val CHANGED_PAGE = 0
+        private const val CHANGED_PAGES = 2
 
         private fun rgb(color: Int): FloatArray {
             val c = Color.valueOf(color)
