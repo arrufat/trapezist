@@ -1,8 +1,11 @@
 package io.arrufat.trapezist.core
 
+import android.graphics.Color
 import androidx.annotation.Keep
 import java.io.IOException
-import kotlin.math.roundToInt
+
+internal fun rectContains(x0: Float, y0: Float, x1: Float, y1: Float, x: Float, y: Float, slop: Float): Boolean =
+    x in x0 - slop..x1 + slop && y in y0 - slop..y1 + slop
 
 /**
  * An entry in the table of contents, which lists them depth first: an entry's children
@@ -18,8 +21,7 @@ class OutlineItem(val title: String, val page: Int, val y: Float, val depth: Int
  */
 @Keep
 class Link(val x0: Float, val y0: Float, val x1: Float, val y1: Float, val page: Int, val y: Float, val uri: String?) {
-    /** With [slop] points to spare all round, for fingers */
-    fun contains(x: Float, y: Float, slop: Float = 0f): Boolean = x in x0 - slop..x1 + slop && y in y0 - slop..y1 + slop
+    fun contains(x: Float, y: Float, slop: Float = 0f): Boolean = rectContains(x0, y0, x1, y1, x, y, slop)
 }
 
 /**
@@ -29,10 +31,8 @@ class Link(val x0: Float, val y0: Float, val x1: Float, val y1: Float, val page:
  */
 @Keep
 class SearchMatch(val page: Int, val rects: FloatArray, val context: String?, val start: Int, val length: Int) {
-    /** The top of its first line, in points */
     val top: Float get() = rects[1]
 
-    /** The bottom of its last line, in points */
     val bottom: Float get() = rects[rects.size - 1]
 }
 
@@ -82,15 +82,12 @@ class Annot(
     /** The id of the annotation a reply answers; 0 if it's not one */
     val inReplyTo: Int,
 ) {
-    fun contains(x: Float, y: Float, slop: Float = 0f): Boolean = x in x0 - slop..x1 + slop && y in y0 - slop..y1 + slop
+    fun contains(x: Float, y: Float, slop: Float = 0f): Boolean = rectContains(x0, y0, x1, y1, x, y, slop)
 
-    /** Text markup, as highlights, if it's that */
     val markup: Markup? get() = Markup.entries.firstOrNull { it.type == type }
 
-    /** Its color, opaque; null if it has none */
-    val color: Int? get() = if (hasColor) android.graphics.Color.rgb((red * 255).roundToInt(), (green * 255).roundToInt(), (blue * 255).roundToInt()) else null
+    val color: Int? get() = if (hasColor) Color.rgb(red, green, blue) else null
 
-    /** Its rectangle as x0, y0, x1, y1 */
     val rect: FloatArray get() = floatArrayOf(x0, y0, x1, y1)
 
     companion object {

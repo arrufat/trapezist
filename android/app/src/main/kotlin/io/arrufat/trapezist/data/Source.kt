@@ -13,12 +13,7 @@ import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * Where a document came from, which saving writes back to: a content URI, as a file
- * manager, Drive or a mail app gives it
- */
 object Source {
-    /** A file's size and last change as its provider tells them, to see whether it changed meanwhile */
     data class Stamp(val size: Long?, val modified: Long?)
 
     suspend fun stamp(context: Context, uri: Uri): Stamp = withContext(Dispatchers.IO) {
@@ -37,7 +32,7 @@ object Source {
 
     /**
      * Whether [uri] may be written: granted, and a document its provider can change; a mail
-     * attachment, say, is only lent to read
+     * attachment, say, is only lent to read.
      */
     suspend fun canWrite(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {
         val granted = context.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION)

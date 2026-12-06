@@ -1,6 +1,5 @@
 package io.arrufat.trapezist.reader
 
-import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -37,12 +36,11 @@ import io.arrufat.trapezist.R
 import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Markup
+import io.arrufat.trapezist.data.MarkupColors
+import io.arrufat.trapezist.data.PenColors
+import io.arrufat.trapezist.data.PenWidths
 import kotlin.math.roundToInt
 
-/** Yellow, orange, red, purple, blue and green, as the desktop app offers them */
-internal val MarkupColors = listOf(0xFFF5D42E, 0xFFF57800, 0xFFE01C24, 0xFFBF61D9, 0xFF3685E3, 0xFF33D17A).map { it.toInt() }
-
-/** Each kind's icon and name */
 internal val Markup.icon: Int
     get() = when (this) {
         Markup.Highlight -> R.drawable.ic_ink_highlighter
@@ -59,20 +57,12 @@ internal val Markup.label: Int
         Markup.Squiggly -> R.string.squiggly
     }
 
-/**
- * Markup or a drawing chosen on [page], to change: [kind] null for a drawing, [width] its
- * stroke, [comment] what's written about it; its [rects] as the lines it was made over, or
- * its box
- */
 internal class Picked(val page: Int, val id: Int, val kind: Markup?, val color: Int, val width: Float, val rects: FloatArray, val comment: String = "")
 
-/** The markup, drawing, note or picture under [at], a point in the pages' box, topmost first; null if none */
-internal suspend fun annotAt(document: Document, rows: Rows, list: LazyListState, zoom: ZoomState, at: Offset): Listed? {
-    if (!document.isPdf) return null
-    val point = pagePointAt(rows, list, zoom, at) ?: return null
-    // Some of a finger's width around thin strokes and small icons
-    val slop = 8 * Resources.getSystem().displayMetrics.density * point.pointsPerPixel
-    val annot = document.annots(point.page).lastOrNull {
+internal fun annotAt(annots: List<Annot>, point: PagePoint, density: Float): Listed? {
+    // Extra touch slop around thin ink strokes and small note icons
+    val slop = 8 * density * point.pointsPerPixel
+    val annot = annots.lastOrNull {
         when {
             it.markup != null || it.type == Annot.STAMP -> it.contains(point.x, point.y)
             it.type == Annot.INK || it.type == Annot.NOTE -> it.contains(point.x, point.y, slop)
@@ -82,15 +72,17 @@ internal suspend fun annotAt(document: Document, rows: Rows, list: LazyListState
     return Listed(point.page, annot)
 }
 
+internal suspend fun annotAt(document: Document, rows: Rows, list: LazyListState, zoom: ZoomState, at: Offset, density: Float): Listed? {
+    if (!document.isPdf) return null
+    val point = pagePointAt(rows, list, zoom, at) ?: return null
+    return annotAt(document.annots(point.page), point, density)
+}
+
 internal fun Annot.picked(page: Int): Picked {
     val fallback = if (type == Annot.INK) PenColors[0] else MarkupColors[0]
     return Picked(page, id, markup, color ?: fallback, borderWidth, rect, contents.orEmpty())
 }
 
-/**
- * What markup can be: a row of kinds and one of colors, [kind] and [color] marked; in the
- * annotate toolbar's menu and over markup chosen
- */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun MarkupChoices(kind: Markup, color: Int, onKind: (Markup) -> Unit, onColor: (Int) -> Unit, modifier: Modifier = Modifier) {
@@ -111,7 +103,6 @@ internal fun MarkupChoices(kind: Markup, color: Int, onKind: (Markup) -> Unit, o
     }
 }
 
-/** What a drawing can be: a row of widths and one of colors, [width] and [color] marked */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun InkChoices(width: Float, color: Int, onWidth: (Float) -> Unit, onColor: (Int) -> Unit, modifier: Modifier = Modifier) {
@@ -169,10 +160,6 @@ private fun Swatch(color: Int, chosen: Boolean, onClick: () -> Unit) {
     )
 }
 
-/**
- * Over [picked], what it can become, and a way to delete it; every choice changes it at
- * once
- */
 @Composable
 internal fun BoxScope.MarkupPicker(
     picked: Picked,

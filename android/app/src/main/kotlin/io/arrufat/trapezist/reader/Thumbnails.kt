@@ -4,10 +4,6 @@ import android.graphics.Bitmap
 import android.util.LruCache
 import io.arrufat.trapezist.core.Renderer
 
-/**
- * Pages drawn small, for the Pages tab, kept while the document is open up to [budget] bytes;
- * drawn by their own renderer, so they never wait behind the page being read
- */
 class Thumbnails(private val renderer: Renderer, budget: Int = 24 * 1024 * 1024) {
     private data class Key(val page: Int, val dark: Boolean)
 
@@ -17,7 +13,6 @@ class Thumbnails(private val renderer: Renderer, budget: Int = 24 * 1024 * 1024)
 
     fun cached(page: Int, dark: Boolean): Bitmap? = cache.get(Key(page, dark))
 
-    /** Drops [page]'s, or every page's when null, as an edit changed them */
     fun forget(page: Int?) {
         if (page == null) {
             cache.evictAll()
@@ -27,7 +22,6 @@ class Thumbnails(private val renderer: Renderer, budget: Int = 24 * 1024 * 1024)
         }
     }
 
-    /** Fitted into [Width] by [Height] pixels */
     suspend fun get(page: Int, dark: Boolean): Bitmap =
         cached(page, dark) ?: renderer.thumbnail(page, Width, Height, dark).also { cache.put(Key(page, dark), it) }
 

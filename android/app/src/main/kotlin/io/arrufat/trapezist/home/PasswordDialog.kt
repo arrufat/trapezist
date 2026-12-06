@@ -36,10 +36,8 @@ import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.R
 import io.arrufat.trapezist.Viewing
 
-/**
- * Asks for [pending]'s password. After a wrong one the field keeps it, selected, so typing
- * replaces it. The password is never saved, not even across configuration changes.
- */
+// Password is kept in remember (not rememberSaveable) so it never persists across config changes;
+// after a failed attempt it stays selected so typing replaces it.
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PasswordDialog(pending: Viewing.NeedsPassword, onSubmit: (String) -> Unit, onCancel: () -> Unit) {

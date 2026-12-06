@@ -20,20 +20,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import kotlin.math.roundToInt
 
-/** The furthest pages zoom in, from fitting the width */
-const val MaxZoom = 6f
+private const val MaxZoom = 6f
 
 /**
- * How far the pages are zoomed in from fitting the width, and how far they're panned sideways.
- * Set [fitWidth], [margin] and [viewport] from the layout before using the rest; all in pixels.
+ * Zoom and horizontal pan state. Callers must keep [fitWidth], [margin], and [viewport] updated in pixels.
  */
 @Stable
 class ZoomState(zoom: Float = 1f, pan: Float = 0f) {
-    /** Live, as the layout draws it, following the fingers */
     var zoom by mutableFloatStateOf(zoom)
         private set
 
-    /** What pages are rendered for: [zoom] once a pinch ends, so a pinch doesn't redraw every frame */
+    /** Render target updated once a pinch ends, so pinching doesn't redraw every frame. */
     var settled by mutableFloatStateOf(zoom)
         private set
 
@@ -45,10 +42,8 @@ class ZoomState(zoom: Float = 1f, pan: Float = 0f) {
 
     val pageWidth: Int get() = widthAt(zoom)
 
-    /** Where pages start, from the left edge: centered if they fit, else panned */
     val pageLeft: Int get() = leftAt(zoom, pan)
 
-    /** Whether the pages are wider than the screen, so there's somewhere to pan */
     val canPan: Boolean get() = maxPanAt(zoom) > 0
 
     private fun widthAt(zoom: Float) = (fitWidth * zoom).roundToInt()
@@ -60,29 +55,23 @@ class ZoomState(zoom: Float = 1f, pan: Float = 0f) {
         return if (max == 0) (viewport - widthAt(zoom)) / 2 else margin - pan.coerceIn(0f, max.toFloat()).roundToInt()
     }
 
-    /** Pans by [delta] pixels, positive to the right, as a drag; returns how much it took */
     fun panBy(delta: Float): Float {
         val old = pan.coerceIn(0f, maxPanAt(zoom).toFloat())
         pan = (old - delta).coerceIn(0f, maxPanAt(zoom).toFloat())
         return old - pan
     }
 
-    /**
-     * Scales by [factor] keeping what was under [from] under [to], both in the list's pixels,
-     * so the pages follow the fingers as they pinch and move.
-     */
+    /** Scales by [factor] keeping the content under [from] under [to] (in list pixels). */
     fun zoomBy(factor: Float, from: Offset, to: Offset, list: LazyListState) {
         val target = (zoom * factor).coerceIn(1f, MaxZoom)
         val ratio = target / zoom
-        // Across: the page's point under `from` ends up under `to`
         val left = leftAt(zoom, pan)
         val newLeft = to.x - (from.x - left) * ratio
         pan = (margin - newLeft).coerceIn(0f, maxPanAt(target).toFloat())
-        // Down: the same for the item under `from`, through the list's scroll position
         val info = list.layoutInfo
         val before = info.beforeContentPadding
         val y = from.y - before
-        // Pointers can move twice before the list lays out again: then build on the request
+        // Pointers can move twice before the list lays out again: build on the pending request
         val anchor = pending.takeIf { pendingFrom === info }
             ?: info.visibleItemsInfo.firstOrNull { y < it.offset + it.size + info.mainAxisItemSpacing }?.let { it.index to it.offset }
             ?: info.visibleItemsInfo.lastOrNull()?.let { it.index to it.offset }
@@ -96,11 +85,9 @@ class ZoomState(zoom: Float = 1f, pan: Float = 0f) {
         zoom = target
     }
 
-    /** The item and its top, as last asked of the list, and the layout it was asked from */
     private var pending: Pair<Int, Int>? = null
     private var pendingFrom: LazyListLayoutInfo? = null
 
-    /** Pages render for the zoom they're shown at */
     fun settle() {
         settled = zoom
     }

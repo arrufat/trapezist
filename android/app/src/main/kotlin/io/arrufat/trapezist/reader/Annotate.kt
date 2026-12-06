@@ -1,10 +1,9 @@
 package io.arrufat.trapezist.reader
 
-import android.content.Context
-import android.content.SharedPreferences
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,19 +16,12 @@ import androidx.compose.material3.FloatingToolbarDefaults.VibrantFloatingActionB
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -37,86 +29,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
 import io.arrufat.trapezist.R
-import io.arrufat.trapezist.SETTINGS
 import io.arrufat.trapezist.core.Document
-import io.arrufat.trapezist.core.Markup
 import io.arrufat.trapezist.core.Selection
-import kotlinx.coroutines.flow.drop
+import io.arrufat.trapezist.data.Settings
 
-/** What a finger does on the pages while annotating */
-enum class Tool {
-    /** Scrolls, as when reading: no tool chosen */
-    Hand,
+/** What a finger does on the pages while annotating (Hand scrolls as when reading). */
+enum class Tool { Hand, Marker, Pen, Note }
 
-    /** Marks the text it's drawn over */
-    Marker,
-
-    /** Draws */
-    Pen,
-
-    /** Puts a note where it taps */
-    Note,
-}
-
-/** What the marker makes and how the pen draws, as last chosen */
-@Stable
-internal class Styles {
-    var markKind by mutableStateOf(Markup.Highlight)
-    var markColor by mutableIntStateOf(MarkupColors[0])
-    var penWidth by mutableFloatStateOf(PenWidths[1])
-    var penColor by mutableIntStateOf(PenColors[0])
-
-    /** As [prefs] keep them, from the last document annotated */
-    fun load(prefs: SharedPreferences) = apply {
-        markKind = Markup.entries.firstOrNull { it.name == prefs.getString(MARK_KIND, null) } ?: markKind
-        markColor = prefs.getInt(MARK_COLOR, markColor)
-        penWidth = prefs.getFloat(PEN_WIDTH, penWidth)
-        penColor = prefs.getInt(PEN_COLOR, penColor)
-    }
-
-    fun store(prefs: SharedPreferences) = prefs.edit {
-        putString(MARK_KIND, markKind.name)
-        putInt(MARK_COLOR, markColor)
-        putFloat(PEN_WIDTH, penWidth)
-        putInt(PEN_COLOR, penColor)
-    }
-
-    companion object {
-        private const val MARK_KIND = "mark_kind"
-        private const val MARK_COLOR = "mark_color"
-        private const val PEN_WIDTH = "pen_width"
-        private const val PEN_COLOR = "pen_color"
-    }
-}
-
-/** The styles last chosen, in any document, kept as they change */
-@Composable
-internal fun rememberStyles(): Styles {
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE) }
-    val styles = remember { Styles().load(prefs) }
-    LaunchedEffect(styles) {
-        snapshotFlow { listOf(styles.markKind, styles.markColor, styles.penWidth, styles.penColor) }.drop(1).collect { styles.store(prefs) }
-    }
-    return styles
-}
-
-/**
- * While annotating, the reader's toolbar: the tools, the chosen one tapped again to scroll,
- * signatures, the marker's or the pen's style, undo and redo; its button ends annotating
- */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AnnotateToolbar(
     tool: Tool,
     onTool: (Tool) -> Unit,
-    styles: Styles,
+    settings: Settings,
+    onUpdateSettings: ((Settings) -> Settings) -> Unit,
     canUndo: Boolean,
     canRedo: Boolean,
     onUndo: () -> Unit,
@@ -126,7 +56,6 @@ internal fun AnnotateToolbar(
     modifier: Modifier = Modifier,
 ) {
     var choosing by remember { mutableStateOf(false) }
-    val toggleColors = vibrantToggleColors()
     HorizontalFloatingToolbar(
         expanded = true,
         modifier = modifier,
@@ -137,28 +66,14 @@ internal fun AnnotateToolbar(
             }
         },
     ) {
-        val tools = listOf(
-            Triple(Tool.Marker, styles.markKind.icon, styles.markKind.label),
-            Triple(Tool.Pen, R.drawable.ic_stylus, R.string.pen),
-            Triple(Tool.Note, R.drawable.ic_sticky_note_2, R.string.note),
-        )
-        // Each toggles back to the hand
-        for ((choice, icon, label) in tools) {
-            IconToggleButton(
-                checked = tool == choice,
-                onCheckedChange = { onTool(if (it) choice else Tool.Hand) },
-                shapes = IconButtonDefaults.toggleableShapes(),
-                colors = toggleColors,
-            ) {
-                Icon(painterResource(icon), contentDescription = stringResource(label))
-            }
-        }
+        VibrantToggleButton(tool == Tool.Marker, { onTool(if (it) Tool.Marker else Tool.Hand) }, settings.markKind.icon, settings.markKind.label)
+        VibrantToggleButton(tool == Tool.Pen, { onTool(if (it) Tool.Pen else Tool.Hand) }, R.drawable.ic_stylus, R.string.pen)
+        VibrantToggleButton(tool == Tool.Note, { onTool(if (it) Tool.Note else Tool.Hand) }, R.drawable.ic_sticky_note_2, R.string.note)
         IconButton(onClick = onSign) {
             Icon(painterResource(R.drawable.ic_signature), contentDescription = stringResource(R.string.signature))
         }
-        // The pen's color, else the marker's, and a menu of its colors and kinds or widths
         val pen = tool == Tool.Pen
-        val color = if (pen) styles.penColor else styles.markColor
+        val color = if (pen) settings.penColor else settings.markColor
         Box {
             IconButton(onClick = { choosing = true }) {
                 Box(
@@ -174,25 +89,25 @@ internal fun AnnotateToolbar(
             DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
                 if (pen) {
                     InkChoices(
-                        styles.penWidth,
+                        settings.penWidth,
                         color,
-                        onWidth = { styles.penWidth = it },
-                        onColor = {
-                            styles.penColor = it
+                        onWidth = { width -> onUpdateSettings { it.copy(penWidth = width) } },
+                        onColor = { chosen ->
+                            onUpdateSettings { it.copy(penColor = chosen) }
                             choosing = false
                         },
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 } else {
                     MarkupChoices(
-                        styles.markKind,
+                        settings.markKind,
                         color,
-                        onKind = {
-                            styles.markKind = it
+                        onKind = { kind ->
+                            onUpdateSettings { it.copy(markKind = kind) }
                             onTool(Tool.Marker)
                         },
-                        onColor = {
-                            styles.markColor = it
+                        onColor = { chosen ->
+                            onUpdateSettings { it.copy(markColor = chosen) }
                             onTool(Tool.Marker)
                             choosing = false
                         },
@@ -211,11 +126,8 @@ internal fun AnnotateToolbar(
 }
 
 /**
- * A finger or a stylus drawn across the pages, if [draws] takes its kind, from where it
- * touched to where it is, as [onDrag] hears it, then [onEnd] when it lifts; [onCancel] if a
- * second finger comes to pinch or scroll, which this leaves to the gestures before it. A
- * stylus's eraser end goes to [onErase] wherever it touches. Restarts when [key] changes, as
- * the callbacks may then.
+ * Intercepts single-pointer drawing before the list scrolls; cancels when a second finger
+ * joins to pinch/scroll, and routes stylus eraser events to [onErase].
  */
 internal fun Modifier.drawing(
     key: Any?,
@@ -235,9 +147,7 @@ internal fun Modifier.drawing(
                 if (down.type == PointerType.Eraser) {
                     down.consume()
                     onErase(down.position)
-                    while (true) {
-                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
+                    drag(down.id) { change ->
                         change.consume()
                         onErase(change.position)
                     }
@@ -255,10 +165,10 @@ internal fun Modifier.drawing(
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (!change.pressed) break
                     if (change.position != change.previousPosition) {
-                        // Taken before the list scrolls with it
+                        // Consume on Initial pass before the list scrolls
                         change.consume()
                         moved = true
-                        // Points between frames too, for smooth strokes
+                        // Include historical points for smooth strokes between frames
                         for (past in change.historical) onDrag(from, past.position)
                         onDrag(from, change.position)
                     }
@@ -268,7 +178,6 @@ internal fun Modifier.drawing(
         }
     }
 
-/** The text a marker drawn [from] a point [to] another, in the pages' box, goes over: on the page it began on */
 internal suspend fun markedText(document: Document, rows: Rows, list: LazyListState, zoom: ZoomState, from: Offset, to: Offset): Selection? {
     val start = pagePointAt(rows, list, zoom, from) ?: return null
     val placement = placementOf(rows, list, zoom, start.page) ?: return null

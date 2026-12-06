@@ -25,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
@@ -36,28 +35,22 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.core.Annot
-import io.arrufat.trapezist.core.Document
 import kotlin.math.roundToInt
 
-/** A form field a tap fills in or toggles: a text field, a checkbox or a radio button, not read-only */
-internal suspend fun fieldAt(document: Document, rows: Rows, list: LazyListState, zoom: ZoomState, at: Offset): Listed? {
-    if (!document.isPdf) return null
-    val point = pagePointAt(rows, list, zoom, at) ?: return null
-    val annot = document.annots(point.page).lastOrNull {
+internal fun fieldAt(annots: List<Annot>, point: PagePoint): Listed? {
+    val annot = annots.lastOrNull {
         it.type == Annot.WIDGET && !it.readonly && it.widget in Fillable && it.contains(point.x, point.y)
     } ?: return null
     return Listed(point.page, annot)
 }
 
 private val Fillable = setOf(Annot.WIDGET_TEXT, Annot.WIDGET_CHECKBOX, Annot.WIDGET_RADIO)
+private val FieldDarkBackground = Color(0xFF2A2A30)
+private val FieldLightBackground = Color(0xFFEFF4FF)
 
-/** Taller than this, in points, a text field takes lines */
+/** Taller than this, in points, a text field takes multiple lines. */
 private const val OneLine = 30f
 
-/**
- * Over [field], a text field, where it's laid out: its value to change, then [onDone] with
- * it when the keyboard's done or it loses focus
- */
 @Composable
 internal fun BoxScope.FieldEditor(field: Listed, placement: Placement, dark: Boolean, onDone: (String) -> Unit) {
     val annot = field.annot
@@ -85,7 +78,7 @@ internal fun BoxScope.FieldEditor(field: Listed, placement: Placement, dark: Boo
             modifier = Modifier
                 .offset { IntOffset(placement.x(annot.x0).roundToInt(), placement.y(annot.y0).roundToInt()) }
                 .size(((annot.x1 - annot.x0) * placement.scale).toDp(), height.toDp())
-                .background(if (dark) Color(0xFF2A2A30) else Color(0xFFEFF4FF))
+                .background(if (dark) FieldDarkBackground else FieldLightBackground)
                 .border(2.dp, MaterialTheme.colorScheme.primary)
                 .padding(horizontal = 4.dp)
                 .focusRequester(focus)

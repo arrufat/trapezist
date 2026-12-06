@@ -27,6 +27,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,18 +48,13 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
-/** The thumb's height, and the width its touch target takes at the edge */
 private val ThumbHeight = 56.dp
 private val ThumbTarget = 48.dp
 
-/**
- * A thumb on the end edge, between [top] and [bottom], that shows while scrolling and drags
- * through the whole document; while dragged, a bubble says which row with [describe]
- */
 @Composable
 internal fun BoxScope.FastScroller(list: LazyListState, map: ScrollMap, top: Dp, bottom: Dp, describe: (Int) -> String) {
     var dragging by remember { mutableStateOf(false) }
-    // While dragging, the finger's place rather than the list's, so the thumb doesn't lag
+    // Track finger position while dragging so the thumb doesn't lag behind the list
     var dragged by remember { mutableFloatStateOf(0f) }
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(list) {
@@ -81,14 +77,19 @@ internal fun BoxScope.FastScroller(list: LazyListState, map: ScrollMap, top: Dp,
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val thumb = with(LocalDensity.current) { ThumbHeight.toPx() }
             val track = (constraints.maxHeight - thumb).coerceAtLeast(1f)
-            val fraction = if (dragging) dragged else map.fraction(list)
             Row(
                 Modifier
                     .align(Alignment.TopEnd)
-                    .offset { IntOffset(0, (fraction * track).roundToInt()) },
+                    .offset {
+                        val fraction = if (dragging) dragged else currentMap.fraction(list)
+                        IntOffset(0, (fraction * track).roundToInt())
+                    },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (dragging) Bubble(describe(map.at(list, dragged).first))
+                if (dragging) {
+                    val bubbleRow by remember(list, map) { derivedStateOf { map.at(list, dragged).first } }
+                    Bubble(describe(bubbleRow))
+                }
                 Box(
                     Modifier
                         .size(ThumbTarget, ThumbHeight)
@@ -141,9 +142,8 @@ private fun Bubble(text: String) {
     }
 }
 
-/** What the fast scroller's bubble says of [page]: its label, and the section it's in */
 internal fun describe(page: Int, labels: List<String?>?, outline: List<OutlineItem>?): String {
-    val label = labels?.getOrNull(page) ?: (page + 1).toString()
+    val label = labels.pageLabel(page)
     val section = outline?.lastOrNull { it.page in 0..page }?.title
     return if (section != null) "$label · $section" else label
 }

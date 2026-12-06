@@ -1,6 +1,8 @@
 package io.arrufat.trapezist.reader
 
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -8,22 +10,30 @@ import androidx.compose.ui.res.stringResource
 import io.arrufat.trapezist.R
 import io.arrufat.trapezist.SaveProblem
 
-/** Asks whether to save [name]'s changes before leaving it */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LeaveDialog(name: String, onSave: () -> Unit, onDiscard: () -> Unit, onStay: () -> Unit) {
     AlertDialog(
         onDismissRequest = onStay,
         title = { Text(stringResource(R.string.save_changes, name)) },
         text = { Text(stringResource(R.string.save_changes_body)) },
-        confirmButton = { TextButton(onClick = onSave) { Text(stringResource(R.string.save)) } },
+        confirmButton = {
+            TextButton(onClick = onSave, shapes = ButtonDefaults.shapes()) {
+                Text(stringResource(R.string.save))
+            }
+        },
         dismissButton = {
-            TextButton(onClick = onDiscard) { Text(stringResource(R.string.discard)) }
-            TextButton(onClick = onStay) { Text(stringResource(android.R.string.cancel)) }
+            TextButton(onClick = onDiscard, shapes = ButtonDefaults.shapes()) {
+                Text(stringResource(R.string.discard))
+            }
+            TextButton(onClick = onStay, shapes = ButtonDefaults.shapes()) {
+                Text(stringResource(android.R.string.cancel))
+            }
         },
     )
 }
 
-/** Says why a save stopped short, offering what can be done instead */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SaveProblemDialog(problem: SaveProblem, onOverwrite: () -> Unit, onSaveCopy: () -> Unit, onDismiss: () -> Unit) {
     val (title, body) = when (problem) {
@@ -35,10 +45,20 @@ fun SaveProblemDialog(problem: SaveProblem, onOverwrite: () -> Unit, onSaveCopy:
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(body) },
-        confirmButton = { TextButton(onClick = onSaveCopy) { Text(stringResource(R.string.save_copy)) } },
+        confirmButton = {
+            TextButton(onClick = onSaveCopy, shapes = ButtonDefaults.shapes()) {
+                Text(stringResource(R.string.save_copy))
+            }
+        },
         dismissButton = {
-            if (problem == SaveProblem.Changed) TextButton(onClick = onOverwrite) { Text(stringResource(R.string.overwrite)) }
-            TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
+            if (problem == SaveProblem.Changed) {
+                TextButton(onClick = onOverwrite, shapes = ButtonDefaults.shapes()) {
+                    Text(stringResource(R.string.overwrite))
+                }
+            }
+            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
+                Text(stringResource(android.R.string.cancel))
+            }
         },
     )
 }

@@ -9,7 +9,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
-/** Material 3 Expressive in the wallpaper's colors (minSdk 33 always has them) */
+// minSdk 33 always has dynamic colors
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TrapezistTheme(content: @Composable () -> Unit) {

@@ -7,8 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.runtime.Composable
@@ -45,13 +43,8 @@ import kotlinx.coroutines.flow.collectLatest
  */
 private const val BaseZoom = 2f
 
-/** A sharp part of a page: [rect] in the pixels of the page drawn [pageWidth] wide */
 private class Tile(val bitmap: ImageBitmap, val rect: Rect, val pageWidth: Int, val revision: Long)
 
-/**
- * One page, a blank sheet until it's drawn. Its bitmap stops getting sharper at [BaseZoom]; past it
- * a [Tile] covers what's on screen, rendered again once scrolling rests somewhere it doesn't.
- */
 @Composable
 internal fun Page(
     opened: Opened,
@@ -77,10 +70,11 @@ internal fun Page(
             value
         }
     }
-    // Where the page is on screen, in pixels; read only below, so scrolling doesn't recompose
+    // Where the page is on screen, in pixels; read only inside produceState so scrolling doesn't recompose
     var placed by remember { mutableStateOf<Rect?>(null) }
     val tile by produceState<Tile?>(null, index, fitWidth, zoom, dark, viewport, revision) {
         if (zoom <= BaseZoom) {
+            placed = null
             value = null
             return@produceState
         }
@@ -109,15 +103,20 @@ internal fun Page(
         }
     }
     val shape = RoundedCornerShape(12.dp)
+    val trackPosition = if (zoom > BaseZoom) {
+        Modifier.onGloballyPositioned { coordinates ->
+            val at = coordinates.positionInRoot()
+            val left = at.x.roundToInt()
+            val top = at.y.roundToInt()
+            placed = Rect(left, top, left + coordinates.size.width, top + coordinates.size.height)
+        }
+    } else {
+        Modifier
+    }
     Box(
         modifier
             .aspectRatio(points.width / points.height)
-            .onGloballyPositioned { coordinates ->
-                val at = coordinates.positionInRoot()
-                val left = at.x.roundToInt()
-                val top = at.y.roundToInt()
-                placed = Rect(left, top, left + coordinates.size.width, top + coordinates.size.height)
-            }
+            .then(trackPosition)
             .shadow(2.dp, shape)
             .clip(shape)
             .background(if (dark) DarkPaper else Color.White),
@@ -132,7 +131,7 @@ internal fun Page(
         }
         tile?.let { tile ->
             Canvas(Modifier.fillMaxSize()) {
-                // Scaled, while a pinch moves away from the zoom it was rendered for
+                // Scaled while a pinch moves away from the zoom it was rendered for
                 val scale = size.width / tile.pageWidth
                 drawImage(
                     tile.bitmap,
@@ -141,20 +140,18 @@ internal fun Page(
                 )
             }
         }
-        if (matches != null) {
-            Canvas(Modifier.fillMaxSize()) { drawMatches(matches, current, size.width / points.width) }
-        }
-        if (selected != null) {
-            val color = LocalTextSelectionColors.current.backgroundColor
-            Canvas(Modifier.fillMaxSize()) { drawSelection(selected, size.width / points.width, color) }
-        }
-        if (sketches.isNotEmpty()) {
-            Canvas(Modifier.fillMaxSize()) { for (sketch in sketches) drawSketch(sketch, size.width / points.width, dark) }
+        if (matches != null || selected != null || sketches.isNotEmpty()) {
+            val selectionColor = if (selected != null) LocalTextSelectionColors.current.backgroundColor else Color.Unspecified
+            Canvas(Modifier.fillMaxSize()) {
+                val scale = size.width / points.width
+                if (matches != null) drawMatches(matches, current, scale)
+                if (selected != null) drawSelection(selected, scale, selectionColor)
+                for (sketch in sketches) drawSketch(sketch, scale, dark)
+            }
         }
     }
 }
 
-/** The part of a page [placed] on screen that the screen shows, in the page's pixels */
 private fun onScreen(placed: Rect, viewport: IntSize): Rect? {
     val visible = Rect(0, 0, viewport.width, viewport.height)
     if (!visible.intersect(placed)) return null

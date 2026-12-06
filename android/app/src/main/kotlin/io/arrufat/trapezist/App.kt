@@ -48,7 +48,6 @@ import io.arrufat.trapezist.reader.LeaveDialog
 import io.arrufat.trapezist.reader.Reader
 import io.arrufat.trapezist.reader.SaveProblemDialog
 
-/** What the file picker offers: the formats MuPDF opens */
 private val documentTypes = arrayOf(
     "application/pdf",
     "application/epub+zip",
@@ -101,13 +100,13 @@ fun Viewer(model: ViewerModel) {
                 BackHandler { model.leave(model::closeDocument) }
                 Reader(
                     opened,
+                    settings = model.settings,
+                    onUpdateSettings = model::updateSettings,
                     onOpen = { model.leave(pick) },
                     onSave = { model.save() },
                     onSaveCopy = saveCopy,
                     onMoved = { model.moved(viewing.opened, it) },
-                    textSize = model.textSize,
                     onTextSize = model::changeTextSize,
-                    spreads = model.spreads,
                     onSpreads = model::changeSpreads,
                 )
                 if (model.leaving != null) {
@@ -129,7 +128,6 @@ private fun Opening() {
     }
 }
 
-/** Nothing open yet, or it failed: a big invitation to open something */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Prompt(onOpen: () -> Unit, failure: Viewing.Failed? = null) = BoxWithConstraints(

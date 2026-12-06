@@ -23,10 +23,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import io.arrufat.trapezist.R
 
-/**
- * Asks for a page by number, or by label where the document has them, as "iv". A label wins
- * over a number, as it's what the document prints.
- */
+// A label wins over a page number, as it matches what the document prints.
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun GoToPage(pageCount: Int, labels: List<String?>?, onGo: (Int) -> Unit, onDismiss: () -> Unit) {
@@ -76,8 +73,7 @@ internal fun GoToPage(pageCount: Int, labels: List<String?>?, onGo: (Int) -> Uni
     )
 }
 
-/** The page labelled [text], ignoring case, else numbered so; null if none */
-internal fun findPage(text: String, pageCount: Int, labels: List<String?>?): Int? {
+private fun findPage(text: String, pageCount: Int, labels: List<String?>?): Int? {
     if (text.isEmpty()) return null
     labels?.indexOfFirst { it.equals(text, ignoreCase = true) }?.takeIf { it >= 0 }?.let { return it }
     return text.toIntOrNull()?.minus(1)?.takeIf { it in 0 until pageCount }

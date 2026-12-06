@@ -1,5 +1,7 @@
 package io.arrufat.trapezist.reader
 
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
@@ -53,7 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.R
-import kotlinx.coroutines.flow.first
+import io.arrufat.trapezist.data.Spreads
 
 /**
  * [title] at the top and [toolbar] at the bottom, sliding in and out. A function of its
@@ -91,7 +93,7 @@ internal fun StatusBarScrim(height: Dp) {
     )
 }
 
-internal val SpreadLabels = listOf(
+private val SpreadLabels = listOf(
     Spreads.Auto to R.string.pages_auto,
     Spreads.Single to R.string.pages_single,
     Spreads.Pairs to R.string.pages_pairs,
@@ -109,7 +111,6 @@ internal fun TitlePill(title: String, edits: Edits, onSave: () -> Unit, modifier
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.animateContentSize()) {
             if (edits.unsaved) {
-                // A dot for what's not saved yet, and a way to save it
                 val unsaved = stringResource(R.string.unsaved)
                 Box(
                     Modifier
@@ -172,7 +173,6 @@ internal fun Toolbar(
         expanded = true,
         modifier = modifier,
         colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-        // Annotating PDFs; opening another document then moves to the menu
         floatingActionButton = {
             if (onAnnotate != null) {
                 VibrantFloatingActionButton(onClick = onAnnotate) {
@@ -185,22 +185,13 @@ internal fun Toolbar(
             }
         },
     ) {
-        IconToggleButton(
-            checked = panel,
-            onCheckedChange = onPanelChange,
-            shapes = IconButtonDefaults.toggleableShapes(),
-            colors = vibrantToggleColors(),
-        ) {
-            Icon(painterResource(R.drawable.ic_toc), contentDescription = stringResource(R.string.contents))
-        }
-        // Tapped, it asks which page to go to
+        VibrantToggleButton(panel, onPanelChange, R.drawable.ic_toc, R.string.contents)
         TextButton(
             onClick = onCounter,
             shapes = ButtonDefaults.shapes(),
             colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
         ) {
             Text(
-                // A label that says more than the number, as "iv", comes first
                 if (label != null && label != (page + 1).toString()) {
                     stringResource(R.string.label_page_of, label, page + 1, pageCount)
                 } else {
@@ -212,14 +203,7 @@ internal fun Toolbar(
         IconButton(onClick = onSearch) {
             Icon(painterResource(R.drawable.ic_search), contentDescription = stringResource(R.string.search))
         }
-        IconToggleButton(
-            checked = dark,
-            onCheckedChange = onDarkChange,
-            shapes = IconButtonDefaults.toggleableShapes(),
-            colors = vibrantToggleColors(),
-        ) {
-            Icon(painterResource(R.drawable.ic_contrast), contentDescription = stringResource(R.string.dark_pages))
-        }
+        VibrantToggleButton(dark, onDarkChange, R.drawable.ic_contrast, R.string.dark_pages)
         Box {
             IconButton(onClick = { menu = true }) {
                 Icon(painterResource(R.drawable.ic_more_vert), contentDescription = stringResource(R.string.more_options))
@@ -274,9 +258,26 @@ internal fun Toolbar(
     }
 }
 
-/** A toggle in a vibrant toolbar, filled in its colors inverted when on, so "on" reads at a glance */
+/** Toggle button in a vibrant toolbar, inverted when checked so the active state reads at a glance. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun vibrantToggleColors() = IconButtonDefaults.iconToggleButtonVibrantColors(
-    checkedContainerColor = MaterialTheme.colorScheme.onPrimaryContainer,
-    checkedContentColor = MaterialTheme.colorScheme.primaryContainer,
-)
+internal fun VibrantToggleButton(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    @DrawableRes icon: Int,
+    @StringRes contentDescription: Int,
+    enabled: Boolean = true,
+) {
+    IconToggleButton(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        enabled = enabled,
+        shapes = IconButtonDefaults.toggleableShapes(),
+        colors = IconButtonDefaults.iconToggleButtonVibrantColors(
+            checkedContainerColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            checkedContentColor = MaterialTheme.colorScheme.primaryContainer,
+        ),
+    ) {
+        Icon(painterResource(icon), contentDescription = stringResource(contentDescription))
+    }
+}

@@ -1,6 +1,7 @@
 package io.arrufat.trapezist.home
 
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -62,10 +63,6 @@ import io.arrufat.trapezist.data.Recents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * The documents opened lately, as covers in a grid as wide as the window allows, newest
- * first, each with how far it has been read. [failure], if any, shows in a snackbar.
- */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun Home(
@@ -184,14 +181,20 @@ private fun RecentCard(recent: Recent, onClick: () -> Unit, onForget: () -> Unit
     }
 }
 
-/** The first page, as saved when the document was first opened; an icon until then */
+private val coverCache = LruCache<String, ImageBitmap>(60)
+
 @Composable
 private fun Cover(recent: Recent, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val cover by produceState<ImageBitmap?>(null, recent.uri) {
-        value = withContext(Dispatchers.IO) {
+    val cover by produceState(remember(recent.uri) { coverCache.get(recent.uri) }, recent.uri) {
+        if (value != null) return@produceState
+        val decoded = withContext(Dispatchers.IO) {
             val file = Recents.get(context).cover(recent.uri)
-            if (file.exists()) BitmapFactory.decodeFile(file.path)?.asImageBitmap() else null
+            BitmapFactory.decodeFile(file.path)?.asImageBitmap()
+        }
+        if (decoded != null) {
+            coverCache.put(recent.uri, decoded)
+            value = decoded
         }
     }
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {

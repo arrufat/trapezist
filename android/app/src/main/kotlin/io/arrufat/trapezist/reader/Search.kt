@@ -5,14 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,8 +25,6 @@ import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -41,15 +34,14 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,38 +70,28 @@ import io.arrufat.trapezist.core.SearchMatch
 import io.arrufat.trapezist.core.SearchOptions
 import java.io.IOException
 import kotlin.math.roundToInt
-import kotlinx.coroutines.flow.first
 
-/** Characters of context kept before a match in the results */
 private const val ContextBefore = 32
 
-/**
- * A search through the document: what is looked for, and the matches found so far, in page
- * order, one of them [current]. Only the query and its options are saved; the matches are
- * found again.
- */
 @Stable
 internal class SearchState(active: Boolean = false, query: String = "", options: SearchOptions = SearchOptions()) {
     var active by mutableStateOf(active)
     var query by mutableStateOf(query)
     var options by mutableStateOf(options)
 
-    /** In page order, then reading order */
     val matches = mutableStateListOf<SearchMatch>()
 
-    /** The index in [matches] of the one shown */
     var current by mutableStateOf<Int?>(null)
         private set
 
-    /** Pages searched so far, of the document's */
     var scanned by mutableIntStateOf(0)
         private set
 
     var scanning by mutableStateOf(false)
         private set
 
-    /** The matches on each page */
-    val byPage: Map<Int, List<SearchMatch>> by derivedStateOf { matches.groupBy { it.page } }
+    private val _byPage = mutableStateMapOf<Int, List<SearchMatch>>()
+    val byPage: Map<Int, List<SearchMatch>> get() = _byPage
 
     val currentMatch: SearchMatch? get() = current?.let { matches.getOrNull(it) }
 
@@ -121,15 +103,14 @@ internal class SearchState(active: Boolean = false, query: String = "", options:
 
     fun reset() {
         matches.clear()
+        _byPage.clear()
         current = null
         scanned = 0
         scanning = false
     }
 
     /**
-     * Searches every page, from [anchor] on and round to it again, a page at a time so
-     * other calls get the document's thread in between. The first match found becomes
-     * current and goes to [onFirst].
+     * Searches page-by-page starting from [anchor] so other calls can interleave on the document thread.
      */
     suspend fun scan(document: Document, anchor: Int, onFirst: (SearchMatch) -> Unit) {
         val count = document.pageCount
@@ -144,7 +125,8 @@ internal class SearchState(active: Boolean = false, query: String = "", options:
                     emptyList()
                 }
                 if (found.isNotEmpty()) {
-                    val at = matches.indexOfFirst { it.page > page }.let { if (it < 0) matches.size else it }
+                    _byPage[page] = found
+                    val at = insertionIndex(page)
                     matches.addAll(at, found)
                     val was = current
                     if (was == null) {
@@ -154,19 +136,28 @@ internal class SearchState(active: Boolean = false, query: String = "", options:
                         current = was + found.size
                     }
                 }
-                scanned = k + 1
+                if (k % 16 == 15 || k == count - 1) scanned = k + 1
             }
         } finally {
             scanning = false
         }
     }
 
-    /** The match [by] places on from the current one, round the ends; null if none */
+    private fun insertionIndex(page: Int): Int {
+        var lo = 0
+        var hi = matches.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (matches[mid].page <= page) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
     fun step(by: Int): SearchMatch? {
         val n = matches.size
         val from = current ?: return null
         if (n == 0) return null
-        return select(((from + by) % n + n) % n)
+        return select((from + by).mod(n))
     }
 
     fun select(index: Int): SearchMatch? {
@@ -184,12 +175,7 @@ internal class SearchState(active: Boolean = false, query: String = "", options:
     }
 }
 
-/**
- * Scrolls [match] into view, a third of the way down, unless it's on screen already
- * between [top] and [bottom] pixels from the viewport's edges; pans to it too when zoomed
- */
 internal suspend fun reveal(list: LazyListState, zoom: ZoomState, rows: Rows, match: SearchMatch, top: Int, bottom: Int) {
-    // Pixels per point
     val scale = rows.scale(match.page, zoom)
     val left = rows.left(match.page, zoom)
     val x0 = match.rects[0] * scale + left
@@ -206,30 +192,28 @@ internal suspend fun reveal(list: LazyListState, zoom: ZoomState, rows: Rows, ma
     list.scrollToItem(row, (match.top * scale - height / 3f + info.beforeContentPadding).roundToInt())
 }
 
-/** A highlighter's amber for matches, and orange for the current one: legible on any page, light or dark */
-private val MatchColor = Color(0xFFFFC107)
+/** Amber/orange remains legible over both light and dark pages. */
+private val MatchFill = Color(0xFFFFC107).copy(alpha = 0.4f)
 private val CurrentColor = Color(0xFFFF6D00)
+private val CurrentFill = CurrentColor.copy(alpha = 0.45f)
 
-/** Every match on a page drawn [scale] pixels a point, the current one stronger */
 internal fun DrawScope.drawMatches(matches: List<SearchMatch>, current: SearchMatch?, scale: Float) {
     val pad = 2.dp.toPx()
     val corner = CornerRadius(3.dp.toPx())
+    val stroke = Stroke(2.dp.toPx())
     for (match in matches) {
         val isCurrent = match === current
+        val fill = if (isCurrent) CurrentFill else MatchFill
         val r = match.rects
         for (i in r.indices step 4) {
             val at = Offset(r[i] * scale - pad, r[i + 1] * scale - pad)
             val extent = Size((r[i + 2] - r[i]) * scale + pad * 2, (r[i + 3] - r[i + 1]) * scale + pad * 2)
-            drawRoundRect(if (isCurrent) CurrentColor.copy(alpha = 0.45f) else MatchColor.copy(alpha = 0.4f), at, extent, corner)
-            if (isCurrent) drawRoundRect(CurrentColor, at, extent, corner, style = Stroke(2.dp.toPx()))
+            drawRoundRect(fill, at, extent, corner)
+            if (isCurrent) drawRoundRect(CurrentColor, at, extent, corner, style = stroke)
         }
     }
 }
 
-/**
- * Where the title was: the query, a way out, and the options, over a wavy line while pages
- * are still being searched
- */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SearchBar(search: SearchState, pageCount: Int, onSubmit: () -> Unit, modifier: Modifier = Modifier) {
@@ -301,7 +285,6 @@ private fun Option(label: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
     )
 }
 
-/** In place of the reader's toolbar while searching: where among the matches, and on */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SearchToolbar(
@@ -333,37 +316,21 @@ internal fun SearchToolbar(
         IconButton(onClick = onNext, enabled = any) {
             Icon(painterResource(R.drawable.ic_keyboard_arrow_down), contentDescription = stringResource(R.string.next_match))
         }
-        IconToggleButton(
-            checked = results,
-            onCheckedChange = onResultsChange,
-            enabled = any,
-            shapes = IconButtonDefaults.toggleableShapes(),
-            colors = vibrantToggleColors(),
-        ) {
-            Icon(painterResource(R.drawable.ic_list), contentDescription = stringResource(R.string.results))
-        }
+        VibrantToggleButton(results, onResultsChange, R.drawable.ic_list, R.string.results, enabled = any)
     }
 }
 
-/** Every match with the text around it, the current one standing out */
 @Composable
 internal fun Results(search: SearchState, label: (Int) -> String, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val matches = search.matches
     if (matches.isEmpty()) {
-        Box(modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-            Text(
-                stringResource(if (search.scanning) R.string.searching else R.string.no_matches),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        PanelEmptyState(if (search.scanning) R.string.searching else R.string.no_matches, modifier)
         return
     }
     val list = rememberLazyListState()
     LaunchedEffect(Unit) {
         val row = search.current ?: return@LaunchedEffect
-        val height = snapshotFlow { list.layoutInfo.viewportSize.height }.first { it > 0 }
-        list.scrollToItem(row, -height / 3)
+        list.scrollToUpperThird(row)
     }
     val colors = MaterialTheme.colorScheme
     val mark = SpanStyle(fontWeight = FontWeight.Bold, background = colors.tertiaryContainer, color = colors.onTertiaryContainer)
@@ -376,11 +343,7 @@ internal fun Results(search: SearchState, label: (Int) -> String, onSelect: (Int
         )
         LazyColumn(
             state = list,
-            contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp,
-            ),
+            contentPadding = panelListPadding(),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             itemsIndexed(matches) { i, match ->
@@ -417,7 +380,6 @@ internal fun Results(search: SearchState, label: (Int) -> String, onSelect: (Int
     }
 }
 
-/** The match in its context, cut short before it so it shows */
 private fun snippet(match: SearchMatch, mark: SpanStyle) = buildAnnotatedString {
     val text = match.context ?: return@buildAnnotatedString
     val start = match.start.coerceIn(0, text.length)

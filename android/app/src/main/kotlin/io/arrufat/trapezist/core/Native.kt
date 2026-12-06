@@ -23,13 +23,11 @@ internal object Native {
     /** MuPDF's metadata for [key], such as `info:Title`; null if absent */
     @JvmStatic external fun metadata(doc: Long, key: String): String?
 
-    /** The table of contents, depth first */
     @JvmStatic external fun outline(doc: Long): Array<OutlineItem>
 
     /** Each page's label, null for one without; null if the document labels no pages */
     @JvmStatic external fun pageLabels(doc: Long): Array<String?>?
 
-    /** The links on [page] */
     @JvmStatic external fun pageLinks(doc: Long, page: Int): Array<Link>
 
     /** Where [query] occurs on [page], with [SearchOptions.flags]; a bad regexp throws IllegalArgumentException */
@@ -55,7 +53,6 @@ internal object Native {
 
     @JvmStatic external fun isPdf(doc: Long): Boolean
 
-    /** The annotations on [page], in drawing order */
     @JvmStatic external fun pageAnnots(doc: Long, page: Int): Array<Annot>
 
     /** The author new annotations get; null for none */
@@ -75,7 +72,6 @@ internal object Native {
     /** [rgb] null keeps the color, [width] 0 the stroke */
     @JvmStatic external fun setAnnotStyle(doc: Long, page: Int, id: Int, rgb: FloatArray?, width: Float)
 
-    /** The new note's id */
     @JvmStatic external fun addNote(doc: Long, page: Int, x: Float, y: Float, rgb: FloatArray, text: String): Int
 
     @JvmStatic external fun setAnnotContents(doc: Long, page: Int, id: Int, text: String)

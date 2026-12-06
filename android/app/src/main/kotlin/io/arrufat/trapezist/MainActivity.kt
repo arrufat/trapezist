@@ -12,7 +12,6 @@ import androidx.core.os.BundleCompat
 class MainActivity : ComponentActivity() {
     private val model: ViewerModel by viewModels()
 
-    /** The documents intents brought, opened already */
     private var handled = ArrayList<Uri>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,12 +54,12 @@ class MainActivity : ComponentActivity() {
         if (handled.firstOrNull() == uri) return
         handled.remove(uri)
         handled += uri
-        // A handful is plenty: only the task's first intent, kept first, and the last come back
-        while (handled.size > 8) handled.removeAt(1)
+        // Keep the task's initial intent at index 0 and cap recent intents
+        while (handled.size > MAX_HANDLED_INTENTS) handled.removeAt(1)
     }
 
     private companion object {
-        /** The data of the intents handled, oldest first */
         const val HANDLED = "handled"
+        const val MAX_HANDLED_INTENTS = 8
     }
 }
