@@ -2718,9 +2718,11 @@ pub fn renderPageForPrint(self: *Document, page_index: usize, scale: f32, rotati
     return .draw(self.root_ctx, dl, at.ctm, at.bbox, .{ .bgr = true });
 }
 
-/// As `renderPage`, of the whole page, but a page not drawn already stays out of the display
-/// list cache, which holds the pages being read; for thumbnails and covers. Thread-safe.
-pub fn renderPageTransient(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize, scale: f32, recolor_dark: bool) ?RenderedPixmap {
+/// As `renderPage`, of the whole page fitted into `width` by `height` pixels, but a page not
+/// drawn already stays out of the display list cache, which holds the pages being read; for
+/// thumbnails and covers. Measured by its display list, not `page_sizes`, which page edits
+/// replace meanwhile. Thread-safe.
+pub fn renderPageTransient(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize, width: u31, height: u31, recolor_dark: bool) ?RenderedPixmap {
     if (page_index >= self.page_sizes.len) return null;
     const cached = blk: {
         self.dl_mutex.lockUncancelable(self.io);
@@ -2731,6 +2733,11 @@ pub fn renderPageTransient(self: *Document, worker_ctx: *mupdf.Ctx, page_index: 
     const dl = cached orelse self.read(worker_ctx, Read.displayList, .{page_index}) catch return null;
     defer mupdf.dropDisplayList(worker_ctx, dl);
 
+    const bounds = mupdf.boundDisplayList(worker_ctx, dl);
+    const w = bounds.x1 - bounds.x0;
+    const h = bounds.y1 - bounds.y0;
+    if (!(w > 0 and h > 0) or width == 0 or height == 0) return null;
+    const scale = @min(@as(f32, @floatFromInt(width)) / w, @as(f32, @floatFromInt(height)) / h);
     const at = placePage(worker_ctx, dl, scale, 0, null) orelse return null;
     return .draw(worker_ctx, dl, at.ctm, at.bbox, .{ .dark = recolor_dark });
 }

@@ -194,9 +194,7 @@ export fn tpz_render_thumbnail(
     out.* = .{ .samples = null, .len = 0, .width = 0, .height = 0, .stride = 0 };
     const i = pageIndex(doc, page) orelse return .out_of_range;
     if (width <= 0 or height <= 0) return .invalid_argument;
-    const size = doc.page_sizes[i];
-    const scale = @min(@as(f32, @floatFromInt(width)) / size.width, @as(f32, @floatFromInt(height)) / size.height);
-    const pix = doc.renderPageTransient(ctx, i, scale, dark) orelse return .render_failed;
+    const pix = doc.renderPageTransient(ctx, i, @intCast(width), @intCast(height), dark) orelse return .render_failed;
     out.* = .{ .samples = pix.samples, .len = pix.len, .width = pix.width, .height = pix.height, .stride = pix.stride };
     return .ok;
 }
