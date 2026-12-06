@@ -24,6 +24,8 @@ import io.arrufat.trapezist.data.Source
 import io.arrufat.trapezist.reader.Edits
 import io.arrufat.trapezist.reader.Spreads
 import io.arrufat.trapezist.reader.Thumbnails
+import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +36,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.IOException
 
 /** MuPDF's own text size for books, in points */
 const val DefaultTextSize = 12f
@@ -79,6 +80,8 @@ sealed interface Viewing {
         internal val uri: Uri,
         internal val copy: Document.Copy,
         internal val stamp: Source.Stamp,
+        /** The copy holds changes a checkpoint kept */
+        internal val recovered: Boolean,
         val wrong: Boolean = false,
         val checking: Boolean = false,
     ) : Viewing {
@@ -116,6 +119,9 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
 
     private val settings = application.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    /** The open document's copy, checkpointed with changes not yet saved, so a new process finds them */
+    private val recovery = application.getSharedPreferences("recovery", Context.MODE_PRIVATE)
+
     /** Books' text size in points, the same for every book */
     var textSize by mutableFloatStateOf(settings.getFloat(TEXT_SIZE, DefaultTextSize))
         private set
@@ -143,7 +149,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
     private var position = Position()
 
     init {
-        background.launch { Document.sweepCopies(application) }
+        background.launch { Document.sweepCopies(application, recovery.getString(R_PATH, null)?.let(::File)) }
         saved.get<Uri>(URI)?.let { open(it, quiet = true) }
     }
 
@@ -153,12 +159,15 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
      * nothing rather than an error.
      */
     fun open(uri: Uri, quiet: Boolean = false) {
+        // What was open was saved or its changes discarded first
+        if (viewing is Viewing.Open) forgetRecovery()
         saved[URI] = uri
         start(Viewing.Opening) { load(uri, quiet) }
     }
 
     /** Back to the recent documents */
     fun closeDocument() {
+        forgetRecovery()
         job?.cancel()
         close()
         saved.remove<Uri>(URI)
@@ -193,6 +202,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
     fun discardAndLeave() {
         val then = leaving ?: return
         leaving = null
+        forgetRecovery()
         then()
     }
 
@@ -258,6 +268,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
                     opened.edits.saved()
                     if (to != null) remember(opened)
                 }
+                forgetRecovery()
                 Toast.makeText(context, R.string.saved, Toast.LENGTH_SHORT).show()
                 then?.invoke()
             } catch (e: Exception) {
@@ -268,6 +279,43 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
                 opened.edits.saving = false
             }
         }
+    }
+
+    /**
+     * Keeps the changes not yet saved as the app goes out of sight, in the document's copy,
+     * for a process Android stops meanwhile to open again with them
+     */
+    fun checkpoint() {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (!opened.edits.unsaved || opened.edits.saving || !opened.document.isPdf) return
+        background.launch {
+            try {
+                // Saved meanwhile, there's nothing to keep
+                if (!opened.document.checkpoint() || !opened.edits.unsaved) return@launch
+                recovery.edit(commit = true) {
+                    putString(R_URI, opened.uri.toString())
+                    putString(R_PATH, opened.document.file.path)
+                    putString(R_NAME, opened.document.name)
+                    putLong(R_SIZE, opened.stamp.size ?: -1)
+                    putLong(R_MODIFIED, opened.stamp.modified ?: -1)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Closed meanwhile, or not written: as if never kept
+            }
+        }
+    }
+
+    private fun forgetRecovery() = recovery.edit { clear() }
+
+    /** [uri]'s copy as a checkpoint kept it, and how the original was then; null if none */
+    private fun recovered(uri: Uri): Pair<Document.Copy, Source.Stamp>? {
+        if (recovery.getString(R_URI, null) != uri.toString()) return null
+        val path = recovery.getString(R_PATH, null) ?: return null
+        val copy = Document.copyOf(getApplication(), File(path), recovery.getString(R_NAME, null).orEmpty()) ?: return null
+        fun long(key: String) = recovery.getLong(key, -1).takeIf { it >= 0 }
+        return copy to Source.Stamp(long(R_SIZE), long(R_MODIFIED))
     }
 
     /**
@@ -308,8 +356,8 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         val pending = viewing as? Viewing.NeedsPassword ?: return
         if (pending.checking) return
         job?.cancel()
-        viewing = Viewing.NeedsPassword(pending.uri, pending.copy, pending.stamp, checking = true)
-        start(null) { attempt(pending.uri, pending.copy, password, pending.stamp) }
+        viewing = Viewing.NeedsPassword(pending.uri, pending.copy, pending.stamp, pending.recovered, checking = true)
+        start(null) { attempt(pending.uri, pending.copy, password, pending.stamp, pending.recovered) }
     }
 
     /** Gives up on the document waiting for a password */
@@ -338,8 +386,13 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
 
     private suspend fun load(uri: Uri, quiet: Boolean): Viewing = try {
         recents.keepGrant(uri)
-        val stamp = Source.stamp(getApplication(), uri)
-        attempt(uri, Document.copy(getApplication(), uri), null, stamp)
+        val kept = recovered(uri)
+        if (kept != null) {
+            attempt(uri, kept.first, null, kept.second, recovered = true)
+        } else {
+            val stamp = Source.stamp(getApplication(), uri)
+            attempt(uri, Document.copy(getApplication(), uri), null, stamp, recovered = false)
+        }
     } catch (e: IOException) {
         Viewing.Failed(R.string.cant_open, e.message)
     } catch (_: SecurityException) {
@@ -356,12 +409,14 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
     }
 
     /** Opens [copy], which is closed unless it opens or waits for a password */
-    private suspend fun attempt(uri: Uri, copy: Document.Copy, password: String?, stamp: Source.Stamp): Viewing = try {
+    private suspend fun attempt(uri: Uri, copy: Document.Copy, password: String?, stamp: Source.Stamp, recovered: Boolean): Viewing = try {
         val start = recents.find(uri)?.position ?: Position()
         position = start
-        Viewing.Open(Opened(Document.open(copy, password, options()), uri, start, stamp))
+        val opened = Opened(Document.open(copy, password, options()), uri, start, stamp)
+        if (recovered) opened.edits.recovered()
+        Viewing.Open(opened)
     } catch (_: PasswordException) {
-        Viewing.NeedsPassword(uri, copy, stamp, wrong = password != null)
+        Viewing.NeedsPassword(uri, copy, stamp, recovered, wrong = password != null)
     } catch (e: IOException) {
         copy.close()
         Viewing.Failed(R.string.cant_open, e.message)
@@ -419,6 +474,11 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         const val URI = "uri"
         const val TEXT_SIZE = "text_size"
         const val SPREADS = "spreads"
+        const val R_URI = "uri"
+        const val R_PATH = "path"
+        const val R_NAME = "name"
+        const val R_SIZE = "size"
+        const val R_MODIFIED = "modified"
 
         /** Covers in pixels: two columns of a phone's grid, at its density */
         const val CoverWidth = 360

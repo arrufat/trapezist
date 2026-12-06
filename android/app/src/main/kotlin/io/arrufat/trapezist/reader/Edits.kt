@@ -53,4 +53,9 @@ class Edits {
     fun saved() {
         unsaved = false
     }
+
+    /** Opened with changes not yet written to the original, as a checkpoint kept them */
+    fun recovered() {
+        unsaved = true
+    }
 }

@@ -210,6 +210,19 @@ class Document private constructor(
     /** The copy, as saved, which it was last written to; read it, not the document, meanwhile */
     val file: File get() = copy.file
 
+    /**
+     * Writes the changes to the copy, where opening it again finds them, without writing
+     * the original; false if the copy can't take them as they are, saved incrementally
+     */
+    suspend fun checkpoint(): Boolean = onThread {
+        Native.canSaveIncrementally(handle).also {
+            if (it) {
+                Native.save(handle, copy.file.path, true)
+                copy.kept = true
+            }
+        }
+    }
+
     /** Closes this and opens its copy again, as saved */
     @Throws(IOException::class)
     suspend fun reload(options: Options): Document {
@@ -252,8 +265,12 @@ class Document private constructor(
      * Kept between attempts at a password; deleted when closed.
      */
     class Copy internal constructor(internal val file: File, val name: String) : AutoCloseable {
+        /** Holds a checkpoint, which outlives the document: [sweepCopies] deletes it once it's forgotten */
+        @Volatile
+        internal var kept = false
+
         override fun close() {
-            file.delete()
+            if (!kept) file.delete()
         }
     }
 
@@ -267,14 +284,23 @@ class Document private constructor(
             android.graphics.Color.blue(color) / 255f,
         )
 
+        /** In the app's files, which Android doesn't clear as it may a cache, for copies to outlive the process */
+        private fun copies(context: Context) = File(context.filesDir, "open")
+
         /**
          * Deletes the copies a process that died left behind: those older than this one, so
-         * never a copy that is being made or is open.
+         * never a copy that is being made or is open, and but [keep].
          */
-        suspend fun sweepCopies(context: Context) = withContext(Dispatchers.IO) {
+        suspend fun sweepCopies(context: Context, keep: File?) = withContext(Dispatchers.IO) {
             val started = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime())
-            File(context.cacheDir, "open").listFiles()?.forEach { if (it.lastModified() < started) it.delete() }
+            copies(context).listFiles()?.forEach { if (it.lastModified() < started && it != keep) it.delete() }
+            // Where copies were once made
+            File(context.cacheDir, "open").deleteRecursively()
         }
+
+        /** A copy made before, that a document had [checkpoint]ed, named [name]; null if it's gone */
+        fun copyOf(context: Context, file: File, name: String): Copy? =
+            Copy(file, name).takeIf { file.parentFile == copies(context) && file.isFile }?.apply { kept = true }
 
         /** The copy keeps the name's extension, by which MuPDF tells formats */
         @Throws(IOException::class)
@@ -284,7 +310,7 @@ class Document private constructor(
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty()
             val extension = name.substringAfterLast('.', "pdf").lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.ifEmpty { "pdf" }
-            val dir = File(context.cacheDir, "open").apply { mkdirs() }
+            val dir = copies(context).apply { mkdirs() }
             val file = File.createTempFile("doc", ".$extension", dir)
             try {
                 val input = resolver.openInputStream(uri) ?: throw IOException("Can't read $uri")
