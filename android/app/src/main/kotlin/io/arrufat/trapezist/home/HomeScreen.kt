@@ -32,8 +32,8 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumExtendedFloatingActionButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallExtendedFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -104,7 +104,7 @@ fun Home(
             )
         },
         floatingActionButton = {
-            MediumExtendedFloatingActionButton(
+            SmallExtendedFloatingActionButton(
                 onClick = onOpen,
                 expanded = atTop,
                 icon = { Icon(painterResource(R.drawable.ic_folder_open), contentDescription = null) },
@@ -121,7 +121,7 @@ fun Home(
                 end = 16.dp,
                 top = padding.calculateTopPadding() + 8.dp,
                 // Clear of the button
-                bottom = padding.calculateBottomPadding() + 112.dp,
+                bottom = padding.calculateBottomPadding() + 88.dp,
             ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
