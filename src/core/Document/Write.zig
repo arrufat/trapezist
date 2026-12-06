@@ -23,6 +23,13 @@ pub fn save(fz: *Context, pdf: *Pdf, path: [*:0]const u8, incremental: bool) mup
     var opts = if (incremental) mc.pdf_default_write_options else wholeFile();
     opts.do_incremental = @intFromBool(incremental);
     try mupdf.call(fz, .pdf_save_document, .{ pdf, path, &opts });
+    // MuPDF keeps the length the file had when opened, and the next incremental save cuts
+    // the file back to it, losing this one's changes. Measured again as opening does, it
+    // stays the same after a save to another file.
+    if (incremental) if (pdf.file) |file| {
+        try mupdf.call(fz, .fz_seek, .{ file, @as(i64, 0), @as(c_int, mc.SEEK_END) });
+        pdf.file_size = try mupdf.call(fz, .fz_tell, .{file});
+    };
 }
 
 /// Write a new PDF at `path` holding copies of `pages` of `pdf`, in that order

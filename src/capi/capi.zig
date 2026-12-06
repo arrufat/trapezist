@@ -1523,3 +1523,34 @@ test "C API deletes, moves, rotates, inserts and extracts pages, each undone in 
     defer tpz_close(out);
     try std.testing.expectEqualSlices(f32, &.{ 300, 100 }, widths(out.?, &buf));
 }
+
+test "C API saves incrementally twice without losing the first save" {
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_twice.pdf");
+    try tests.writePdf(io(), path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 500] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 500] >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
+
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, null, 0));
+    try std.testing.expectEqual(Status.ok, tpz_rotate_pages(doc.?, &[_]i32{0}, 1, 90));
+    try std.testing.expectEqual(Status.ok, tpz_save(doc.?, path.ptr, true));
+    try std.testing.expectEqual(Status.ok, tpz_rotate_pages(doc.?, &[_]i32{1}, 1, 90));
+    try std.testing.expectEqual(Status.ok, tpz_save(doc.?, path.ptr, true));
+    tpz_close(doc.?);
+
+    var again: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &again, null, 0));
+    defer tpz_close(again.?);
+    // Both turned: their widths are their heights
+    for (0..2) |i| {
+        var w: f32 = 0;
+        var h: f32 = 0;
+        try std.testing.expectEqual(Status.ok, tpz_page_size(again.?, @intCast(i), &w, &h));
+        try std.testing.expectEqual(@as(f32, 500), w);
+    }
+}
