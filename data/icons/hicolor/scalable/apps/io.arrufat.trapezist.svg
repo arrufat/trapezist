@@ -1,73 +1,39 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
   <defs>
-    <!-- Deep GNOME Dark 4/3 stage backdrop -->
-    <linearGradient id="stage-bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#241f31"/>
-      <stop offset="100%" stop-color="#3d3846"/>
-    </linearGradient>
     <!-- 3D bottom extrusion (GNOME HIG) -->
-    <linearGradient id="stage-edge" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#14111c"/>
-      <stop offset="10%" stop-color="#1d1928"/>
-      <stop offset="90%" stop-color="#1d1928"/>
-      <stop offset="100%" stop-color="#14111c"/>
-    </linearGradient>
-    <!-- Warm spotlight glow -->
-    <radialGradient id="spotlight" cx="50%" cy="22%" r="68%">
-      <stop offset="0%" stop-color="#f8e45c" stop-opacity="0.24"/>
-      <stop offset="65%" stop-color="#e01b24" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#241f31" stop-opacity="0"/>
-    </radialGradient>
-    <!-- GNOME Yellow/Gold trapeze bar -->
-    <linearGradient id="gold-bar" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#f9f06b"/>
-      <stop offset="55%" stop-color="#f6d32d"/>
-      <stop offset="100%" stop-color="#e5a50a"/>
-    </linearGradient>
-    <!-- GNOME Red sweeping acrobatic ribbon -->
-    <linearGradient id="red-arc" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#f66151"/>
-      <stop offset="50%" stop-color="#e01b24"/>
-      <stop offset="100%" stop-color="#a51d2d"/>
+    <linearGradient id="tile-edge" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#00474c"/>
+      <stop offset="10%" stop-color="#00565c"/>
+      <stop offset="90%" stop-color="#00565c"/>
+      <stop offset="100%" stop-color="#00474c"/>
     </linearGradient>
     <clipPath id="tile-clip">
       <rect x="12" y="10" width="104" height="104" rx="18" ry="18"/>
     </clipPath>
-    <filter id="bar-shadow" x="-20%" y="-20%" width="140%" height="160%">
-      <feDropShadow dx="0" dy="3" stdDeviation="2.4" flood-color="#000000" flood-opacity="0.4"/>
-    </filter>
   </defs>
 
   <!-- Ground shadow -->
   <rect x="12" y="17" width="104" height="104" rx="18" ry="18" fill="#000000" fill-opacity="0.18"/>
 
   <!-- 3D bottom extrusion -->
-  <rect x="12" y="15" width="104" height="104" rx="18" ry="18" fill="url(#stage-edge)"/>
+  <rect x="12" y="15" width="104" height="104" rx="18" ry="18" fill="url(#tile-edge)"/>
 
   <!-- Main rounded square tile -->
   <g clip-path="url(#tile-clip)">
-    <rect x="12" y="10" width="104" height="104" fill="url(#stage-bg)"/>
-    <rect x="12" y="10" width="104" height="104" fill="url(#spotlight)"/>
+    <rect x="12" y="10" width="104" height="104" fill="#007d85"/>
 
-    <!-- Sweeping GNOME-red acrobatic flight arc -->
-    <path d="M 6 97 C 35 90, 53 68, 67 49 C 79 34, 96 29, 122 36 L 122 52 C 100 47, 86 52, 74 66 C 58 86, 38 106, 6 113 Z"
-          fill="url(#red-arc)"/>
-
-    <!-- Trapeze ropes -->
-    <g stroke="#deddda" stroke-width="3.6" stroke-linecap="round" stroke-opacity="0.92">
-      <line x1="41" y1="8" x2="34" y2="63"/>
-      <line x1="87" y1="8" x2="94" y2="63"/>
+    <!-- Italic three-loop T ribbon -->
+    <g transform="translate(65.5 65) scale(1.42) translate(-53 -54)">
+      <path d="M 40.5 41.2 C 49.2 40.5, 57.8 39.7, 66.0 39.0 C 74.2 38.3, 79.8 34.4, 76.2 29.8 C 72.6 25.2, 68.0 32.0, 64.2 40.2 C 59.2 46.0, 55.2 53.0, 51.8 62.5 C 48.0 71.5, 42.2 78.8, 49.2 79.2 C 56.2 79.6, 55.6 71.0, 51.6 62.2 C 49.4 53.0, 47.4 45.6, 42.0 41.2 C 36.6 36.2, 33.8 28.4, 29.4 32.2 C 25.0 36.0, 31.2 41.9, 40.5 41.2 Z"
+            fill="none"
+            stroke="#ffffff"
+            stroke-width="4.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"/>
     </g>
 
-    <!-- Trapeze bar -->
-    <g filter="url(#bar-shadow)">
-      <rect x="26" y="58" width="76" height="11" rx="5.5" ry="5.5" fill="url(#gold-bar)"/>
-      <circle cx="34" cy="63.5" r="3.4" fill="#c64600"/>
-      <circle cx="94" cy="63.5" r="3.4" fill="#c64600"/>
-    </g>
-
-    <!-- Subtle top specular highlight -->
-    <rect x="13" y="10.5" width="102" height="2" rx="1" fill="#ffffff" fill-opacity="0.12"/>
+    <!-- Subtle top specular highlight & rim -->
+    <rect x="12.5" y="10.5" width="103" height="103" rx="17.5" ry="17.5" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="1"/>
   </g>
 </svg>

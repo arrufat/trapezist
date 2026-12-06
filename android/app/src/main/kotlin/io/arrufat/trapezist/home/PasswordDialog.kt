@@ -3,15 +3,17 @@ package io.arrufat.trapezist.home
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.selectAll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,12 +28,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.R
 import io.arrufat.trapezist.Viewing
@@ -43,14 +41,14 @@ import io.arrufat.trapezist.Viewing
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PasswordDialog(pending: Viewing.NeedsPassword, onSubmit: (String) -> Unit, onCancel: () -> Unit) {
-    var password by remember(pending.name) { mutableStateOf(TextFieldValue()) }
+    val password = remember(pending.name) { TextFieldState() }
     var visible by rememberSaveable { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(pending.wrong) {
-        if (pending.wrong) password = password.copy(selection = TextRange(0, password.text.length))
+        if (pending.wrong) password.edit { selectAll() }
         focus.requestFocus()
     }
-    val submit = { if (password.text.isNotEmpty() && !pending.checking) onSubmit(password.text) }
+    val submit = { if (password.text.isNotEmpty() && !pending.checking) onSubmit(password.text.toString()) }
     AlertDialog(
         onDismissRequest = onCancel,
         icon = { Icon(painterResource(R.drawable.ic_lock), contentDescription = null) },
@@ -58,11 +56,9 @@ fun PasswordDialog(pending: Viewing.NeedsPassword, onSubmit: (String) -> Unit, o
         text = {
             Column {
                 Text(stringResource(R.string.password_prompt, pending.name))
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
+                OutlinedSecureTextField(
+                    state = password,
                     label = { Text(stringResource(R.string.password)) },
-                    singleLine = true,
                     enabled = !pending.checking,
                     isError = pending.wrong,
                     supportingText = if (pending.wrong) {
@@ -70,13 +66,13 @@ fun PasswordDialog(pending: Viewing.NeedsPassword, onSubmit: (String) -> Unit, o
                     } else {
                         null
                     },
-                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                    textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Password,
                         imeAction = ImeAction.Done,
                         autoCorrectEnabled = false,
                     ),
-                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    onKeyboardAction = { submit() },
                     trailingIcon = {
                         IconButton(onClick = { visible = !visible }) {
                             Icon(
