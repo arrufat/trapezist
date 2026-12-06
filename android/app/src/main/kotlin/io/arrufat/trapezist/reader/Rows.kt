@@ -3,11 +3,13 @@ package io.arrufat.trapezist.reader
 import android.util.SizeF
 import kotlin.math.roundToInt
 
+/** Space between the two pages of a spread, from the row's width */
 private const val Gap = 0.012f
 
 /**
- * Maps document pages to list rows (1 or 2 pages per row). In dual mode every page is
- * scaled by the widest page so a lone page keeps its column.
+ * Pages in rows, one each, or two in [dual] rows with the first alone if [coverAlone]. Each row is
+ * a list item. In dual rows every page is scaled alike, so a lone page keeps its column, as the
+ * desktop app lays them out.
  */
 internal class Rows(private val sizes: List<SizeF>, dual: Boolean, coverAlone: Boolean) {
     private val count = sizes.size
@@ -62,18 +64,24 @@ internal class Rows(private val sizes: List<SizeF>, dual: Boolean, coverAlone: B
 
     fun pages(row: Int): IntRange = firsts[row] until firsts[row + 1]
 
+    /** In pixels, in a row [rowWidth] wide */
     fun widthIn(page: Int, rowWidth: Int): Int = (rowWidth * share[page]).roundToInt()
 
     fun width(page: Int, zoom: ZoomState): Int = (widthIn(page, zoom.fitWidth) * zoom.zoom).roundToInt()
 
+    /** From the pages' left edge */
     fun left(page: Int, zoom: ZoomState): Int = zoom.pageLeft + offset(page, zoom)
 
+    /** From its row's left edge */
     fun offset(page: Int, zoom: ZoomState): Int = (zoom.pageWidth * start[page]).roundToInt()
 
+    /** Pixels per point of [page], as drawn now */
     fun scale(page: Int, zoom: ZoomState): Float = width(page, zoom) / sizes[page].width
 
+    /** Its tallest page's height in a row [rowWidth] wide */
     fun height(row: Int, rowWidth: Int): Int = pages(row).maxOf { (widthIn(it, rowWidth) * sizes[it].height / sizes[it].width).toInt() }
 
+    /** The page under [x], from the pages' left edge; null beside them */
     fun pageAt(row: Int, x: Float, zoom: ZoomState): Int? = pages(row).firstOrNull {
         val left = left(it, zoom)
         x >= left && x < left + width(it, zoom)

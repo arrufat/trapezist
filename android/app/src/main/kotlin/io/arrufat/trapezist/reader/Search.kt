@@ -71,16 +71,23 @@ import io.arrufat.trapezist.core.SearchOptions
 import java.io.IOException
 import kotlin.math.roundToInt
 
+/** Characters of context kept before a match in the results */
 private const val ContextBefore = 32
 
+/**
+ * What is looked for and the matches so far, in page order. Only the query and options are saved;
+ * the matches are found again.
+ */
 @Stable
 internal class SearchState(active: Boolean = false, query: String = "", options: SearchOptions = SearchOptions()) {
     var active by mutableStateOf(active)
     var query by mutableStateOf(query)
     var options by mutableStateOf(options)
 
+    /** In page order, then reading order */
     val matches = mutableStateListOf<SearchMatch>()
 
+    /** The index in [matches] of the one shown */
     var current by mutableStateOf<Int?>(null)
         private set
 
@@ -110,7 +117,8 @@ internal class SearchState(active: Boolean = false, query: String = "", options:
     }
 
     /**
-     * Searches page-by-page starting from [anchor] so other calls can interleave on the document thread.
+     * From [anchor] round to it again, a page at a time so other calls get the document's thread in
+     * between. The first match becomes current and goes to [onFirst].
      */
     suspend fun scan(document: Document, anchor: Int, onFirst: (SearchMatch) -> Unit) {
         val count = document.pageCount
@@ -153,6 +161,7 @@ internal class SearchState(active: Boolean = false, query: String = "", options:
         return lo
     }
 
+    /** [by] matches on from the current one, round the ends; null if none */
     fun step(by: Int): SearchMatch? {
         val n = matches.size
         val from = current ?: return null
@@ -175,6 +184,10 @@ internal class SearchState(active: Boolean = false, query: String = "", options:
     }
 }
 
+/**
+ * Scrolls [match] a third of the way down, unless it's already on screen between [top] and
+ * [bottom]; pans to it too when zoomed
+ */
 internal suspend fun reveal(list: LazyListState, zoom: ZoomState, rows: Rows, match: SearchMatch, top: Int, bottom: Int) {
     val scale = rows.scale(match.page, zoom)
     val left = rows.left(match.page, zoom)
@@ -192,7 +205,7 @@ internal suspend fun reveal(list: LazyListState, zoom: ZoomState, rows: Rows, ma
     list.scrollToItem(row, (match.top * scale - height / 3f + info.beforeContentPadding).roundToInt())
 }
 
-/** Amber/orange remains legible over both light and dark pages. */
+/** Amber for matches and orange for the current one, legible on light and dark pages */
 private val MatchFill = Color(0xFFFFC107).copy(alpha = 0.4f)
 private val CurrentColor = Color(0xFFFF6D00)
 private val CurrentFill = CurrentColor.copy(alpha = 0.45f)
@@ -214,6 +227,10 @@ internal fun DrawScope.drawMatches(matches: List<SearchMatch>, current: SearchMa
     }
 }
 
+/**
+ * In the title's place: the query, a way out and the options, over a wavy line while pages are
+ * being searched
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SearchBar(search: SearchState, pageCount: Int, onSubmit: () -> Unit, modifier: Modifier = Modifier) {
@@ -380,6 +397,7 @@ internal fun Results(search: SearchState, label: (Int) -> String, onSelect: (Int
     }
 }
 
+/** The match in its context, cut short before it so it shows */
 private fun snippet(match: SearchMatch, mark: SpanStyle) = buildAnnotatedString {
     val text = match.context ?: return@buildAnnotatedString
     val start = match.start.coerceIn(0, text.length)

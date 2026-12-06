@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 
-/** Page index and normalized vertical offset (0..1) where reading stopped. */
+/** Where reading stopped: a page, and how far down it the top of the screen was, 0 to 1 */
 @Serializable
 data class Position(val page: Int = 0, val offset: Float = 0f)
 
@@ -28,6 +28,7 @@ data class Recent(
     val pageCount: Int,
     val position: Position = Position(),
 ) {
+    /** Read up to the page shown, 0 to 1 */
     val progress: Float get() = if (pageCount > 0) (position.page + 1f) / pageCount else 0f
 }
 
@@ -35,7 +36,8 @@ data class Recent(
 private data class RecentList(val items: List<Recent> = emptyList())
 
 /**
- * Recently opened documents, newest first, with covers and persisted URI permissions.
+ * The documents opened lately, newest first, with their covers and where reading stopped. Holds
+ * their read grants and lets go of them as they leave the list.
  */
 class Recents private constructor(private val context: Context) {
     private val store: DataStore<RecentList> = DataStoreFactory.create(
@@ -50,6 +52,7 @@ class Recents private constructor(private val context: Context) {
 
     suspend fun find(uri: Uri): Recent? = items.first().firstOrNull { it.uri == uri.toString() }
 
+    /** Puts [uri] first, keeping where reading stopped */
     suspend fun opened(uri: Uri, name: String, pageCount: Int) {
         var dropped = emptyList<Recent>()
         store.updateData { list ->
@@ -82,6 +85,7 @@ class Recents private constructor(private val context: Context) {
         removed?.let(::forget)
     }
 
+    /** Where [uri]'s cover is kept, if it has one yet */
     fun cover(uri: String): File = File(covers, digest(uri) + ".webp")
 
     fun saveCover(uri: Uri, write: (OutputStream) -> Unit) {
@@ -97,7 +101,10 @@ class Recents private constructor(private val context: Context) {
         }
     }
 
-    /** Persists read (and write, where offered) grants so [uri] reopens after restart. */
+    /**
+     * Keeps the grant to read [uri], and to write it where the provider allows, so it opens again
+     * after a restart; not every grant can be kept
+     */
     fun keepGrant(uri: Uri) {
         val resolver = context.contentResolver
         for (flags in intArrayOf(READ or WRITE, READ)) {
@@ -126,7 +133,7 @@ class Recents private constructor(private val context: Context) {
         private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
         private const val WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
-        // Holds the application's context only
+        // Holds the application's context only, which lives as long
         @SuppressLint("StaticFieldLeak")
         @Volatile
         private var instance: Recents? = null

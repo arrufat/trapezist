@@ -81,6 +81,7 @@ import kotlinx.coroutines.launch
 
 private val PaneWidth = 360.dp
 
+/** What the panel shows, as a pane beside the pages or a sheet over them */
 internal class PanelContent(
     val outline: List<OutlineItem>?,
     val labels: List<String?>?,
@@ -97,11 +98,14 @@ internal class PanelContent(
 
 internal enum class PanelTab { Contents, Pages, Annotations, Results }
 
+/** Annotations only in PDFs, Results only while searching */
 private fun PanelContent.tabs(): List<PanelTab> =
     PanelTab.entries.filter { (it != PanelTab.Results || search != null) && (it != PanelTab.Annotations || annots != null) }
 
+/** A page, and a point down it in points */
 internal typealias Jump = (page: Int, y: Float) -> Unit
 
+/** Beside the pages, at expanded widths: stays open while reading */
 @Composable
 internal fun PanelPane(
     content: PanelContent,
@@ -130,6 +134,7 @@ internal fun PanelPane(
     }
 }
 
+/** Over the pages, on phones: a jump closes it */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PanelSheet(
@@ -226,7 +231,7 @@ private fun PageGrid(content: PanelContent, onJump: (Int) -> Unit, modifier: Mod
 private fun Thumbnail(content: PanelContent, page: Int, current: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val revision = content.edits.revision(page)
-    // Keep the old thumbnail visible while re-rendering
+    // The page as it was stays until it's drawn again
     val image by produceState(remember(page, content.dark) { content.thumbnails.cached(page, content.dark)?.asImageBitmap() }, page, content.dark, revision) {
         value = content.thumbnails.cached(page, content.dark)?.asImageBitmap() ?: try {
             content.thumbnails.get(page, content.dark).asImageBitmap()
@@ -264,6 +269,7 @@ private fun Thumbnail(content: PanelContent, page: Int, current: Boolean, onClic
     }
 }
 
+/** The outline as a tree, opened down to the section being read, which stands out */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Contents(content: PanelContent, onJump: (OutlineItem) -> Unit, modifier: Modifier = Modifier) {
@@ -278,6 +284,7 @@ private fun Contents(content: PanelContent, onJump: (OutlineItem) -> Unit, modif
     }
     val tree = remember(items) { Tree(items) }
     val current = remember(tree, content.page) { tree.current(content.page) }
+    // Indices of open branches, opened down to the current section at first
     var open by rememberSaveable(items) { mutableStateOf(tree.ancestors(current)) }
     val openSet = remember(open) { open.toSet() }
     val rows = remember(tree, openSet) { tree.visible(openSet) }
@@ -368,8 +375,10 @@ private fun Entry(
 private class Tree(private val items: List<OutlineItem>) {
     fun hasChildren(i: Int): Boolean = i + 1 < items.size && items[i + 1].depth > items[i].depth
 
+    /** The last entry at or before [page]; -1 if none */
     fun current(page: Int): Int = items.indexOfLast { it.page in 0..page }
 
+    /** The branches that must be open to show [i] */
     fun ancestors(i: Int): List<Int> {
         if (i < 0) return emptyList()
         val found = mutableListOf<Int>()
@@ -385,6 +394,7 @@ private class Tree(private val items: List<OutlineItem>) {
 
     fun visible(open: Set<Int>): List<Int> {
         val shown = mutableListOf<Int>()
+        // Entries deeper than this are inside a closed branch
         var hiddenBelow = Int.MAX_VALUE
         for ((i, item) in items.withIndex()) {
             if (item.depth > hiddenBelow) continue
@@ -417,6 +427,7 @@ internal fun panelListPadding(horizontal: Dp = 12.dp, top: Dp = 0.dp, extraBotto
 
 @OptIn(ExperimentalMaterial3Api::class)
 internal class Sheet(val state: SheetState, private val scope: CoroutineScope) {
+    /** Slides it away, then [then], as closing it from inside should */
     fun close(then: () -> Unit) {
         scope.launch { state.hide() }.invokeOnCompletion { then() }
     }

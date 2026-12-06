@@ -57,10 +57,15 @@ internal val Markup.label: Int
         Markup.Squiggly -> R.string.squiggly
     }
 
+/**
+ * Markup or a drawing chosen to change: [kind] null for a drawing; [rects] the lines it was made
+ * over, or its box
+ */
 internal class Picked(val page: Int, val id: Int, val kind: Markup?, val color: Int, val width: Float, val rects: FloatArray, val comment: String = "")
 
+/** The markup, drawing, note or picture under [point], topmost first; null if none */
 internal fun annotAt(annots: List<Annot>, point: PagePoint, density: Float): Listed? {
-    // Extra touch slop around thin ink strokes and small note icons
+    // Some of a finger's width around thin strokes and small icons
     val slop = 8 * density * point.pointsPerPixel
     val annot = annots.lastOrNull {
         when {
@@ -160,6 +165,7 @@ private fun Swatch(color: Int, chosen: Boolean, onClick: () -> Unit) {
     )
 }
 
+/** Over [picked], what it can become, and a way to delete it; every choice applies at once */
 @Composable
 internal fun BoxScope.MarkupPicker(
     picked: Picked,

@@ -21,6 +21,7 @@ internal class ScrollMap(rows: Rows, rowWidth: Int, private val spacing: Int) {
         return (content - info.viewportSize.height).coerceAtLeast(1)
     }
 
+    /** How far down [list] is, 0 to 1 */
     fun fraction(list: LazyListState): Float {
         if (count == 0) return 0f
         val index = list.firstVisibleItemIndex.coerceIn(0, count - 1)
@@ -28,6 +29,7 @@ internal class ScrollMap(rows: Rows, rowWidth: Int, private val spacing: Int) {
         return (scrolled.toFloat() / range(list)).coerceIn(0f, 1f)
     }
 
+    /** The row and offset into it that put [list] at [fraction] of the way down */
     fun at(list: LazyListState, fraction: Float): Pair<Int, Int> {
         if (count == 0) return 0 to 0
         val target = (fraction.coerceIn(0f, 1f) * range(list)).toLong()

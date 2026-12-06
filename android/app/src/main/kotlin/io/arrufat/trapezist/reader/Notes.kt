@@ -49,8 +49,13 @@ import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.data.MarkupColors
 import kotlinx.coroutines.yield
 
+/** Yellow, as the desktop app's notes */
 internal val NoteColor = MarkupColors[0]
 
+/**
+ * A note opened to read or write, or another annotation's comment: [id] 0 for a note not yet added,
+ * its icon's corner at ([x], [y])
+ */
 internal class Noting(
     val page: Int,
     val id: Int,
@@ -58,8 +63,10 @@ internal class Noting(
     val x: Float = 0f,
     val y: Float = 0f,
     val author: String? = null,
+    /** Unix seconds; 0 if unknown */
     val modified: Long = 0,
     val editable: Boolean = true,
+    /** A note's own text, else a comment on markup or a drawing */
     val isNote: Boolean = true,
 )
 
@@ -116,14 +123,16 @@ internal fun NoteSheet(noting: Noting, onSave: (String) -> Unit, onDelete: () ->
             }
         }
     }
-    // Focus immediately for a new or empty note
+    // A new note, or nothing written yet, is for writing
     LaunchedEffect(Unit) { if (noting.editable && noting.text.isEmpty()) focus.requestFocus() }
 }
 
 internal class Listed(val page: Int, val annot: Annot)
 
+/** Not form fields, links or popups, nor replies */
 private fun Annot.isListed() = type != Annot.WIDGET && type != Annot.LINK && type != Annot.POPUP && inReplyTo == 0
 
+/** Every annotation, page by page, found again after each edit */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AnnotationList(content: PanelContent, annots: suspend (Int) -> List<Annot>, onOpen: (Listed) -> Unit, modifier: Modifier = Modifier) {
@@ -158,7 +167,8 @@ internal fun AnnotationList(content: PanelContent, annots: suspend (Int) -> List
         for (page in 0 until count) {
             if (page % 16 == 0) scanned = page / count.toFloat()
             annots(page).filter { it.isListed() }.mapTo(next) { Listed(page, it) }
-            // Stream partial results on initial scan; keep old list during full rescans
+            // Shows what's found so far the first time, then the old list until it's all found
+            // again
             if (found == null && page % 16 == 15) found = next.toList()
             yield()
         }

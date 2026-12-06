@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.core.Annot
 import kotlin.math.roundToInt
 
+/** A form field a tap fills in or toggles: a text field, checkbox or radio button, not read-only */
 internal fun fieldAt(annots: List<Annot>, point: PagePoint): Listed? {
     val annot = annots.lastOrNull {
         it.type == Annot.WIDGET && !it.readonly && it.widget in Fillable && it.contains(point.x, point.y)
@@ -48,9 +49,13 @@ private val Fillable = setOf(Annot.WIDGET_TEXT, Annot.WIDGET_CHECKBOX, Annot.WID
 private val FieldDarkBackground = Color(0xFF2A2A30)
 private val FieldLightBackground = Color(0xFFEFF4FF)
 
-/** Taller than this, in points, a text field takes multiple lines. */
+/** Taller than this, in points, a text field takes lines */
 private const val OneLine = 30f
 
+/**
+ * Over a text [field]: its value to change, then [onDone] when the keyboard's done or it loses
+ * focus
+ */
 @Composable
 internal fun BoxScope.FieldEditor(field: Listed, placement: Placement, dark: Boolean, onDone: (String) -> Unit) {
     val annot = field.annot

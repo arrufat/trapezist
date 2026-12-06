@@ -18,6 +18,10 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 
+/**
+ * Scrolls [list] to [anchor] at first and whenever [rows] change; then follows reading with
+ * [onAnchor], and reports it with [onMoved] as it settles and when leaving
+ */
 @OptIn(FlowPreview::class)
 @Composable
 internal fun Remembering(list: LazyListState, rows: Rows, anchor: () -> Position, onAnchor: (Position) -> Unit, onMoved: (Position) -> Unit) {
@@ -44,12 +48,16 @@ internal val PositionSaver = listSaver<Position, Float>(
     restore = { Position(it[0].toInt(), it[1]) },
 )
 
+/**
+ * The first page of the row at the top of [list] and how far down it the top is; null before layout
+ */
 internal fun positionOf(list: LazyListState, rows: Rows): Position? {
     val first = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex } ?: return null
     if (first.size <= 0) return null
     return Position(rows.first(first.index), (list.firstVisibleItemScrollOffset.toFloat() / first.size).coerceIn(0f, 1f))
 }
 
+/** The first page of the row under the middle of the viewport */
 internal fun centerPage(list: LazyListState, rows: Rows): Int {
     val info = list.layoutInfo
     val middle = (info.viewportStartOffset + info.viewportEndOffset) / 2

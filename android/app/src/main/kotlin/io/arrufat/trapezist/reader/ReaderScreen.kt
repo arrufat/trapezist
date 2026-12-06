@@ -87,19 +87,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Material's comfortable reading width and expanded-layout breakpoint. */
+/** Material's comfortable reading width, and its expanded-layout breakpoint */
 private val WideBreakpoint = 840.dp
 
-/** Bottom clearance so the last page can scroll past the floating toolbar. */
+/** Room the floating toolbar takes, so the last page can scroll clear of it */
 private val ToolbarRoom = 96.dp
 private const val MaxSearchFromSelection = 100
 private const val DoubleTapZoom = 2.5f
 
-/** Note icon size in points, matching the native core. */
+/** A note's icon's size in points, as the core makes it */
 private const val NoteIcon = 20f
+/** How long the pen rests before its strokes become a drawing, in milliseconds */
 private const val PenRest = 1000L
 
-/** Keeps a newly committed sketch visible briefly until the page re-renders with it. */
+/** How long a drawing just added stays over its page, until the page shows it */
 private const val SketchFade = 600L
 private val Whitespace = Regex("\\s+")
 
@@ -109,6 +110,10 @@ private class DrawSession(
     var marked: Pair<Offset, Offset>? = null,
 )
 
+/**
+ * The pages edge to edge, a title at the top and a floating toolbar at the bottom; both slide away
+ * scrolling down and come back scrolling up or on a tap
+ */
 @Composable
 fun Reader(
     opened: Opened,
@@ -123,6 +128,7 @@ fun Reader(
 ) {
     val document = opened.document
     var chrome by rememberSaveable { mutableStateOf(true) }
+    // Null follows the system's theme
     var darkChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val dark = darkChoice ?: isSystemInDarkTheme()
     val density = LocalDensity.current
@@ -136,6 +142,7 @@ fun Reader(
         Spreads.Pairs, Spreads.Cover -> true
     }
     val rows = remember(document, dual, spreads) { Rows(document.pageSizes, dual, coverAlone = spreads != Spreads.Pairs) }
+    // Where reading is, as a page, so it's kept when the rows change
     var anchor by rememberSaveable(stateSaver = PositionSaver) { mutableStateOf(opened.start) }
     val list = remember { LazyListState(rows.rowOf(anchor.page)) }
     Remembering(list, rows, { anchor }, onAnchor = { anchor = it }, onMoved)
@@ -149,10 +156,12 @@ fun Reader(
     var goTo by rememberSaveable { mutableStateOf(false) }
     var sizing by rememberSaveable { mutableStateOf(false) }
     val history = rememberSaveable(saver = HistorySaver) { mutableStateListOf() }
+    // A link to something other than the web or mail, waiting to be confirmed
     var confirming by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val search = rememberSaveable(saver = SearchState.Saver) { SearchState() }
     var selection by remember { mutableStateOf<Selection?>(null) }
+    // Where a handle is dragged to, the latest only
     val drags = remember { Channel<Pair<Boolean, Offset>>(Channel.CONFLATED) }
     var dragging by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
@@ -165,9 +174,9 @@ fun Reader(
     var signing by rememberSaveable { mutableStateOf(false) }
     var signingPad by rememberSaveable { mutableStateOf(false) }
     val signatures = remember { Signatures(context) }
-    // Once a stylus draws, fingers only scroll and zoom (palm rejection)
+    // Once a stylus has drawn, fingers only scroll and zoom: a resting palm draws nothing
     var stylusSeen by rememberSaveable { mutableStateOf(false) }
-    // Serialize document edits so annotation ids stay consistent
+    // One edit at a time, so each sees the ids the last one left
     val editing = remember { Mutex() }
     val cantEdit = stringResource(R.string.cant_edit)
     val edit: (suspend () -> Unit) -> Unit = { block ->
@@ -187,6 +196,7 @@ fun Reader(
     }
     val currentSettings by rememberUpdatedState(settings)
     val delete: (Int, Int) -> Unit = { page, id -> editPage(page) { document.deleteAnnot(page, id) } }
+    // Marks [selected] as the marker would; [pick] to show what it can become after
     val mark: (Selection, Boolean) -> Unit = { selected, pick ->
         val kind = currentSettings.markKind
         val color = currentSettings.markColor
@@ -195,6 +205,7 @@ fun Reader(
             if (pick) picked = Picked(selected.page, id, kind, color, 0f, selected.rects)
         }
     }
+    // What's picked made another kind, color or width; the marker or pen then makes the same
     val restyle: (Markup?, Int, Float) -> Unit = { kind, color, width ->
         if (kind != null) {
             onUpdateSettings { it.copy(markKind = kind, markColor = color) }
@@ -215,6 +226,7 @@ fun Reader(
             picked = Picked(was.page, id, kind, color, width, was.rects)
         }
     }
+    // Strokes since the pen last rested, and those added but not yet drawn by the page
     var sketch by remember { mutableStateOf<Sketch?>(null) }
     val added = remember { mutableStateListOf<Sketch>() }
     val drawSession = remember { DrawSession() }
@@ -263,6 +275,7 @@ fun Reader(
             edit { opened.edits.apply(if (redo) document.redo() else document.undo()) }
         }
     }
+    // Keeps the drawing in progress and puts the signature being placed where it is
     val settle = {
         addSketch()
         endPlacing(true)
@@ -272,6 +285,7 @@ fun Reader(
         annotating = false
         picked = null
     }
+    // A kept signature in the middle of the page in view, a third of its width at most
     val placeSignature: (File) -> Unit = { file ->
         scope.launch {
             val aspect = aspectOf(file).takeIf { it > 0 } ?: return@launch
@@ -335,6 +349,7 @@ fun Reader(
 
     val bars = WindowInsets.statusBars.asPaddingValues()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // The keyboard while searching, else the navigation bar
     val bottomInset = maxOf(navBottom, WindowInsets.ime.asPaddingValues().calculateBottomPadding())
     val clearTop = bars.calculateTopPadding() + 72.dp
     val listBottom = navBottom + ToolbarRoom
@@ -345,6 +360,7 @@ fun Reader(
         }
     }
     val showFirst by rememberUpdatedState(showMatch)
+    // Typing pauses before each search; the page being read is searched first
     LaunchedEffect(search.active, search.query, search.options) {
         search.reset()
         if (!search.active || search.query.isBlank()) return@LaunchedEffect
@@ -354,6 +370,7 @@ fun Reader(
 
     val shownTab = if (tab == PanelTab.Results && !search.active) PanelTab.Contents else tab
     val onResult: (Int) -> Unit = { i -> search.select(i)?.let(showMatch) }
+    // Every jump can be gone back from
     val jump: Jump = { target, y ->
         positionOf(list, rows)?.let {
             history += it
@@ -373,6 +390,7 @@ fun Reader(
         }
     }
     val onAnnot: (Listed) -> Unit = { listed ->
+        // Clear of the title above it
         jump(listed.page, maxOf(0f, listed.annot.y0 - 72f))
         if (listed.annot.type == Annot.NOTE) noting = listed.annot.noting(listed.page)
     }
@@ -384,6 +402,8 @@ fun Reader(
             return
         }
         val annots = if (document.isPdf) document.annots(point.page) else emptyList()
+        // A form field first, then the note tool, a link, an annotation, else the chrome comes and
+        // goes
         val field = if (document.isPdf) fieldAt(annots, point) else null
         if (field != null) {
             if (field.annot.widget == Annot.WIDGET_TEXT) {
@@ -401,6 +421,7 @@ fun Reader(
         }
         if (annotating && tool == Tool.Note) {
             val hit = annotAt(annots, point, density.density)?.takeIf { it.annot.type == Annot.NOTE }
+            // A note opened, else a new one centered where it's tapped
             noting = hit?.annot?.noting(hit.page)
                 ?: Noting(point.page, 0, "", point.x - NoteIcon / 2, point.y - NoteIcon / 2)
             return
@@ -427,6 +448,7 @@ fun Reader(
     }
 
     BackHandler(enabled = history.isNotEmpty()) { back() }
+    // Before going back: a selection clears, then a search closes, then annotating ends
     BackHandler(enabled = annotating) { stopAnnotating() }
     BackHandler(enabled = search.active) { search.close() }
     BackHandler(enabled = picked != null) { picked = null }
@@ -517,6 +539,8 @@ fun Reader(
                     detectTapGestures(
                         onTap = { at ->
                             focusManager.clearFocus()
+                            // A field being filled is done, losing focus, and a signature is put
+                            // where it was moved
                             if (selection != null || picked != null || filling != null || placing != null) {
                                 selection = null
                                 picked = null
@@ -548,6 +572,7 @@ fun Reader(
                 },
         ) {
             val margin = 12.dp
+            // Fitting the width, but a comfortable reading width on tablets and in landscape
             val fitWidth = with(density) { minOf(maxWidth - margin * 2, if (rows.isDual) WideBreakpoint * 2 else WideBreakpoint).roundToPx() }
             zoom.fitWidth = fitWidth
             zoom.margin = with(density) { margin.roundToPx() }
@@ -561,7 +586,8 @@ fun Reader(
             ) {
                 items(rows.rowCount, key = { rows.first(it) }) { row ->
                     val pages = rows.pages(row)
-                    // Read zoom in layout so pinching only re-lays out instead of recomposing
+                    // As wide as the zoom makes them, and panned: read at layout, so a pinch only
+                    // relays out
                     Layout(
                         content = {
                             for (index in pages) {
@@ -603,6 +629,7 @@ fun Reader(
             }
 
             selection?.let { selected ->
+                // What's done with the text ends the selection
                 val withText: (suspend (String) -> Unit) -> () -> Unit = { use ->
                     {
                         scope.launch {
@@ -683,7 +710,7 @@ fun Reader(
             filling?.let { field ->
                 PlacedOverlay(field.page, rows, list, zoom) { placement ->
                     FieldEditor(field, placement, dark) { text ->
-                        // Guard against both IME Done and focus loss firing for the same edit
+                        // Once, though both the keyboard's Done and losing focus end it
                         if (filling === field) {
                             filling = null
                             if (text != field.annot.contents.orEmpty()) {
@@ -727,6 +754,7 @@ fun Reader(
             val titleModifier = Modifier.padding(top = bars.calculateTopPadding() + 12.dp, start = 16.dp, end = 16.dp)
             val toolbarModifier = Modifier.padding(bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset)
             Chrome(
+                // Kept in view while searching or annotating
                 chrome || search.active || annotating,
                 title = {
                     if (search.active) {

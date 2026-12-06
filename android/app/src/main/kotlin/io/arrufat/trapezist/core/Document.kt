@@ -33,8 +33,10 @@ class Document private constructor(
 
     val pageCount: Int = Native.pageCount(handle)
 
+    /** EPUB, FB2 and the like, laid out to a text size rather than in fixed pages */
     val isReflowable: Boolean = Native.isReflowable(handle)
 
+    /** Only PDFs take annotations and are saved */
     val isPdf: Boolean = Native.isPdf(handle)
 
     /** In points, as displayed; pages never change size */
@@ -43,22 +45,28 @@ class Document private constructor(
     private val renderers = mutableListOf<Renderer>()
     private val released = AtomicBoolean(false)
 
+    /** A renderer on a thread of its own, closed with the document */
     suspend fun renderer(name: String): Renderer {
         val created = Renderer.create(this, name)
         synchronized(renderers) { renderers += created }
         return created
     }
 
+    /** Runs [block] on the document's thread, where every call but rendering belongs */
     internal suspend fun <T> onThread(block: () -> T): T = withContext(thread) { block() }
 
     private var outlineRead: List<OutlineItem>? = null
     private var labelsRead: List<String?>? = null
     private var labelsDone = false
 
+    /** Depth first; read once */
     suspend fun outline(): List<OutlineItem> = onThread {
         outlineRead ?: Native.outline(handle).asList().also { outlineRead = it }
     }
 
+    /**
+     * Each page's label, as "iv", null for a page without; null if none are labelled. Read once.
+     */
     suspend fun pageLabels(): List<String?>? = onThread {
         if (!labelsDone) {
             labelsRead = Native.pageLabels(handle)?.asList()
@@ -69,15 +77,17 @@ class Document private constructor(
 
     private val linksRead = HashMap<Int, List<Link>>()
 
+    /** Read once */
     suspend fun links(page: Int): List<Link> = onThread {
         linksRead.getOrPut(page) { Native.pageLinks(handle, page).asList() }
     }
 
+    /** In reading order */
     suspend fun search(page: Int, query: String, options: SearchOptions): List<SearchMatch> = onThread {
         Native.searchPage(handle, page, query, options.flags).asList()
     }
 
-    /** Null if ([x], [y]) in page points is not on text. */
+    /** The word at ([x], [y]) in page points; null if it's not on text */
     suspend fun selectWord(page: Int, x: Float, y: Float): Selection? = onThread {
         if (!Native.textAt(handle, page, x, y)) return@onThread null
         val points = floatArrayOf(x, y, x, y)
@@ -121,38 +131,51 @@ class Document private constructor(
 
     class Reopened(val document: Document, val start: Position)
 
+    /** In drawing order; read anew each time, as edits change them */
     suspend fun annots(page: Int): List<Annot> = onThread { Native.pageAnnots(handle, page).asList() }
 
+    /** One annotation over a selection's [rects]; its id */
     suspend fun addMarkup(page: Int, kind: Markup, rects: FloatArray, color: Int): Int = onThread {
         Native.addTextMarkup(handle, page, kind.ordinal, rects, rgb(color))
     }
 
-    /** Returns the annotation id, which MuPDF may change when changing markup kind. */
+    /** Another kind or color for markup; its id, which may change */
     suspend fun remark(page: Int, id: Int, kind: Markup, color: Int): Int = onThread {
         Native.remark(handle, page, id, kind.ordinal, rgb(color))
     }
 
     suspend fun deleteAnnot(page: Int, id: Int) = onThread { Native.deleteAnnot(handle, page, id) }
 
+    /** [points] as x, y pairs in page points, [strokes] of them in each stroke; its id */
     suspend fun addInk(page: Int, strokes: IntArray, points: FloatArray, width: Float, color: Int): Int = onThread {
         val c = Color.valueOf(color)
         Native.addInk(handle, page, strokes, points, width, floatArrayOf(c.red(), c.green(), c.blue()), c.alpha())
     }
 
+    /** Its icon's corner at ([x], [y]) in page points; its id */
     suspend fun addNote(page: Int, x: Float, y: Float, color: Int, text: String): Int = onThread {
         Native.addNote(handle, page, x, y, rgb(color), text)
     }
 
+    /** A note's text, or another annotation's comment */
     suspend fun setContents(page: Int, id: Int, text: String) = onThread { Native.setAnnotContents(handle, page, id, text) }
 
+    /**
+     * Checks or unchecks a checkbox, or chooses a radio button, unchoosing others in its group on
+     * any page
+     */
     suspend fun toggle(page: Int, id: Int) = onThread { Native.toggleWidget(handle, page, id) }
 
     suspend fun fill(page: Int, id: Int, text: String) = onThread { Native.setTextWidgetValue(handle, page, id, text) }
 
+    /** The picture at [path], fitted in the box at ([x], [y]), [width] by [height] points */
     suspend fun addSignature(page: Int, path: String, x: Float, y: Float, width: Float, height: Float): Int = onThread {
         Native.addSignature(handle, page, path, x, y, width, height)
     }
 
+    /**
+     * Moves and scales an annotation so the box [from] goes to [to], as x0, y0, x1, y1 in points
+     */
     suspend fun reframe(page: Int, id: Int, from: FloatArray, to: FloatArray) = onThread {
         val sx = (to[2] - to[0]) / (from[2] - from[0])
         val sy = (to[3] - to[1]) / (from[3] - from[1])
@@ -160,10 +183,12 @@ class Document private constructor(
         Native.transformAnnot(handle, page, id, matrix, (sx + sy) / 2)
     }
 
+    /** [color] null keeps it, [width] 0 keeps it */
     suspend fun restyle(page: Int, id: Int, color: Int?, width: Float = 0f) = onThread {
         Native.setAnnotStyle(handle, page, id, color?.let(::rgb), width)
     }
 
+    /** Whether there's an edit to undo, and one to redo */
     suspend fun undoable(): Pair<Boolean, Boolean> = onThread { Native.canUndo(handle) to Native.canRedo(handle) }
 
     suspend fun undo(): Changed = onThread { changed(Native.undo(handle)) }
@@ -209,6 +234,7 @@ class Document private constructor(
         }
     }
 
+    /** Closes this and opens its copy again, as saved */
     @Throws(IOException::class)
     suspend fun reload(options: Options): Document {
         withContext(Dispatchers.IO) { release() }
@@ -275,9 +301,11 @@ class Document private constructor(
         suspend fun sweepCopies(context: Context, keep: File?) = withContext(Dispatchers.IO) {
             val started = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime())
             copies(context).listFiles()?.forEach { if (it.lastModified() < started && it != keep) it.delete() }
+            // Where copies were once made
             File(context.cacheDir, "open").deleteRecursively()
         }
 
+        /** A copy a document [checkpoint]ed before, named [name]; null if it's gone */
         fun copyOf(context: Context, file: File, name: String): Copy? =
             Copy(file, name).takeIf { file.parentFile == copies(context) && file.isFile }?.apply { kept = true }
 

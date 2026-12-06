@@ -43,13 +43,17 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * An open document, where it came from and where reading stopped, with its renderers; closing the
+ * document closes them. [stamp] is how the source was when last read or written.
+ */
 class Opened private constructor(
     val document: Document,
     uri: Uri,
     val start: Position,
     internal var stamp: Source.Stamp,
     val renderer: Renderer,
-    /** Separate from [renderer] so thumbnails never wait behind page renders. */
+    /** Apart, so thumbnails never wait behind the page being read */
     val thumbs: Renderer,
 ) : AutoCloseable {
     var uri by mutableStateOf(uri)
@@ -77,11 +81,12 @@ sealed interface Viewing {
 
     class Open(val opened: Opened) : Viewing
 
+    /** [wrong] after a failed attempt, [checking] while one is tried */
     class NeedsPassword(
         internal val uri: Uri,
         internal val copy: Document.Copy,
         internal val stamp: Source.Stamp,
-        /** True when [copy] holds checkpointed unsaved edits. */
+        /** The copy holds changes a checkpoint kept */
         internal val recovered: Boolean,
         val wrong: Boolean = false,
         val checking: Boolean = false,
@@ -92,6 +97,7 @@ sealed interface Viewing {
     class Failed(@param:StringRes val message: Int, val detail: String? = null) : Viewing
 }
 
+/** Why a save stopped short, for the reader to ask what next */
 sealed interface SaveProblem {
     /** The original can't be written, as a mail attachment: a copy can. */
     data object ReadOnly : SaveProblem
@@ -102,6 +108,10 @@ sealed interface SaveProblem {
     class Failed(val detail: String?) : SaveProblem
 }
 
+/**
+ * The document on screen, kept across configuration changes, and the recent ones. Its URI is saved,
+ * so a new process opens it again if its read grant survived.
+ */
 class ViewerModel(application: Application, private val saved: SavedStateHandle) : AndroidViewModel(application) {
     var viewing: Viewing by mutableStateOf(Viewing.Nothing)
         private set
@@ -124,9 +134,11 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
     var saveProblem by mutableStateOf<SaveProblem?>(null)
         private set
 
+    /** What to do once the changes are saved or discarded, while asking which */
     var leaving by mutableStateOf<(() -> Unit)?>(null)
         private set
 
+    /** What follows a save that stopped short to ask something */
     private var afterSave: (() -> Unit)? = null
     private var position = Position()
 
@@ -151,8 +163,8 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
     fun changeSpreads(choice: Spreads) = updateSettings { it.copy(spreads = choice) }
 
     /**
-     * [quiet] is for URIs not just chosen by the user (process restoration or a task's old intent):
-     * a lost read grant silently returns to Nothing instead of showing an error.
+     * [quiet] for a URI the user didn't just choose (restored after process death, or a task's old
+     * intent): a lost read grant then shows nothing rather than an error.
      */
     fun open(uri: Uri, quiet: Boolean = false) {
         // Any previous document was already saved or discarded
@@ -181,6 +193,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         background.launch { recents.moved(opened.uri, position) }
     }
 
+    /** Does [then] now, or first asks through [leaving] if there are changes to save */
     fun leave(then: () -> Unit) {
         val opened = (viewing as? Viewing.Open)?.opened
         if (opened != null && opened.edits.unsaved) leaving = then else then()
@@ -208,11 +221,16 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         afterSave = null
     }
 
-    /** Clears [saveProblem] while keeping [afterSave] pending for the Save As picker result. */
+    /** While a place for a copy is chosen; what was to follow the save still does */
     fun beginCopy() {
         saveProblem = null
     }
 
+    /**
+     * Writes the changes to the source, or to [to], which becomes the source. Stops short with
+     * [saveProblem] if the source can't be written, or changed meanwhile unless [overwrite]; [then]
+     * follows success.
+     */
     fun save(overwrite: Boolean = false, to: Uri? = null, then: (() -> Unit)? = afterSave) {
         val opened = (viewing as? Viewing.Open)?.opened ?: return
         if (opened.edits.saving || !opened.document.isPdf) return
@@ -231,11 +249,11 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
                         return@launch
                     }
                 }
-                // Once begun, finish so the copy and original never diverge
+                // Once begun, finished: the copy and the original must agree
                 val reload = withContext(NonCancellable) {
                     opened.document.saveToCopy().also { Source.write(context, target, opened.document.file) }
                 }
-                // Stop rendering before closing and reloading the document
+                // Nothing may draw from the document while it's opened again
                 if (reload) viewing = Viewing.Opening
                 val reloaded = if (reload) withContext(NonCancellable) { opened.document.reload(options()) } else null
                 if (to != null) {
@@ -244,6 +262,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
                 }
                 val stamp = Source.stamp(context, target)
                 if (reloaded != null) {
+                    // Written anew, so read anew; the old one is closed
                     val again = Opened.create(reloaded, target, position, stamp)
                     viewing = Viewing.Open(again)
                     remember(again)
@@ -259,7 +278,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
                 then?.invoke()
             } catch (e: Exception) {
                 if (e !is IOException && e !is SecurityException) throw e
-                // Saved, but failed to reopen
+                // Saved, but not opened again
                 if (viewing == Viewing.Opening) viewing = Viewing.Failed(R.string.cant_open, e.message) else saveProblem = SaveProblem.Failed(e.message)
             } finally {
                 opened.edits.saving = false
@@ -275,6 +294,10 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         null
     }
 
+    /**
+     * Keeps unsaved changes in the document's copy as the app goes out of sight, for a process
+     * Android stops meanwhile to open again with them
+     */
     fun checkpoint() {
         val opened = (viewing as? Viewing.Open)?.opened ?: return
         if (!opened.edits.unsaved || opened.edits.saving || !opened.document.isPdf) return
@@ -282,7 +305,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         recoveryJob = background.launch {
             previous?.join()
             try {
-                // Skip if saved while checkpoint was running
+                // Saved meanwhile: nothing to keep
                 if (!opened.document.checkpoint() || !opened.edits.unsaved) return@launch
                 recoveryStore.save(
                     Recovery(
@@ -296,7 +319,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // Closed meanwhile or write failed
+                // Closed meanwhile, or not written: as if never kept
             }
         }
     }
@@ -306,6 +329,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         recoveryJob = background.launch { recoveryStore.clear() }
     }
 
+    /** [uri]'s copy as a checkpoint kept it, and how the original was then; null if none */
     private suspend fun recovered(uri: Uri): Pair<Document.Copy, Source.Stamp>? = withContext(Dispatchers.IO) {
         recoveryJob?.join()
         val entry = recoveryStore.get() ?: return@withContext null
@@ -314,6 +338,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         copy to Source.Stamp(entry.size, entry.modified)
     }
 
+    /** Lays the open book out again at [size] points, keeping the words at [at] in view */
     fun changeTextSize(size: Float, at: Position) {
         if (size == settings.textSize) return
         updateSettings { it.copy(textSize = size) }
@@ -331,6 +356,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         }
     }
 
+    /** Tries [password]; never kept */
     fun submitPassword(password: String) {
         val pending = viewing as? Viewing.NeedsPassword ?: return
         if (pending.checking) return
@@ -342,6 +368,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         if (viewing is Viewing.NeedsPassword) closeDocument()
     }
 
+    /** Shows [meanwhile], unless null, then what [load] gives */
     private fun start(meanwhile: Viewing?, load: suspend () -> Viewing) {
         job?.cancel()
         if (meanwhile != null) {
@@ -349,7 +376,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
             viewing = meanwhile
         }
         job = viewModelScope.launch {
-            // NonCancellable ensures opened documents and copies are always returned for cleanup
+            // Not cancellable midway, so a document or its copy is never dropped unclosed
             val result = withContext(NonCancellable) { load() }
             if (!isActive) {
                 discard(result)
@@ -385,16 +412,18 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         Viewing.Failed(R.string.cant_open, e.message)
     } catch (_: SecurityException) {
         if (quiet) {
-            // Old intent's grant expired with its process; keep its recent entry in case a fresh intent follows
+            // An old intent's grant, gone with its process; a new one may follow with the same
+            // document, whose place is kept
             saved.remove<Uri>(URI)
             Viewing.Nothing
         } else {
-            // Persisted grant was revoked; drop from recents
+            // A recent document whose grant is gone can't be opened again
             recents.remove(uri)
             Viewing.Failed(R.string.no_access)
         }
     }
 
+    /** Opens [copy], which is closed unless it opens or waits for a password */
     private suspend fun attempt(uri: Uri, copy: Document.Copy, password: String?, stamp: Source.Stamp, recovered: Boolean): Viewing = try {
         val (start, document) = coroutineScope {
             val recentDeferred = async { recents.find(uri)?.position ?: Position() }
@@ -412,6 +441,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         Viewing.Failed(R.string.cant_open, e.message)
     }
 
+    /** Puts it first among the recent documents, with a cover the first time */
     private suspend fun remember(opened: Opened) {
         val document = opened.document
         recents.opened(opened.uri, document.name, document.pageCount)
@@ -429,11 +459,11 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // Closed meanwhile or render failed
+            // Closed meanwhile, or the page didn't draw: no cover then
         }
     }
 
-    /** Sizes MuPDF's store to half the app's heap class, clamped to 32..256 MB. */
+    /** MuPDF's cache: half the heap Android gives the app, between 32 and 256 MB */
     private suspend fun options(): Document.Options {
         if (!settingsLoaded) {
             settings = settingsStore.data.first()
@@ -452,7 +482,7 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
 
     private fun discard(viewing: Viewing) {
         when (viewing) {
-            // Off the main thread: closing waits for renders in progress
+            // Off the main thread: closing waits for the renders in progress
             is Viewing.Open -> background.launch { viewing.opened.close() }
             is Viewing.NeedsPassword -> background.launch { viewing.copy.close() }
             else -> {}
@@ -466,10 +496,11 @@ class ViewerModel(application: Application, private val saved: SavedStateHandle)
 
     private companion object {
         const val URI = "uri"
+        /** In pixels: two columns of a phone's grid, at its density */
         const val CoverWidth = 360
         const val CoverHeight = 480
 
-        /** Outlives the ViewModel, which is cleared before its document finishes closing. */
+        /** Outlives the model, which is cleared before its document is closed */
         val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

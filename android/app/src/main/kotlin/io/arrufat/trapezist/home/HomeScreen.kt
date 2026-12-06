@@ -63,6 +63,10 @@ import io.arrufat.trapezist.data.Recents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/**
+ * The recent documents as covers, newest first, each with how far it's been read; [failure], if
+ * any, in a snackbar
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun Home(
@@ -183,6 +187,7 @@ private fun RecentCard(recent: Recent, onClick: () -> Unit, onForget: () -> Unit
 
 private val coverCache = LruCache<String, ImageBitmap>(60)
 
+/** The first page as saved on first opening; an icon until then */
 @Composable
 private fun Cover(recent: Recent, modifier: Modifier = Modifier) {
     val context = LocalContext.current

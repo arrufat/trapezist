@@ -43,8 +43,13 @@ import kotlinx.coroutines.flow.collectLatest
  */
 private const val BaseZoom = 2f
 
+/** A sharp part of a page: [rect] in the pixels of the page drawn [pageWidth] wide */
 private class Tile(val bitmap: ImageBitmap, val rect: Rect, val pageWidth: Int, val revision: Long)
 
+/**
+ * One page, blank until drawn. Its bitmap stops getting sharper at [BaseZoom]; past it a [Tile]
+ * covers what's on screen, rendered again once scrolling rests.
+ */
 @Composable
 internal fun Page(
     opened: Opened,
@@ -70,7 +75,8 @@ internal fun Page(
             value
         }
     }
-    // Where the page is on screen, in pixels; read only inside produceState so scrolling doesn't recompose
+    // Where the page is on screen, in pixels; read only in produceState, so scrolling doesn't
+    // recompose
     var placed by remember { mutableStateOf<Rect?>(null) }
     val tile by produceState<Tile?>(null, index, fitWidth, zoom, dark, viewport, revision) {
         if (zoom <= BaseZoom) {

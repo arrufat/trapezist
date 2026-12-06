@@ -173,6 +173,7 @@ internal fun Toolbar(
         expanded = true,
         modifier = modifier,
         colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+        // Annotating PDFs; opening another document then moves to the menu
         floatingActionButton = {
             if (onAnnotate != null) {
                 VibrantFloatingActionButton(onClick = onAnnotate) {
@@ -192,6 +193,7 @@ internal fun Toolbar(
             colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
         ) {
             Text(
+                // A label that says more than the number, as "iv", comes first
                 if (label != null && label != (page + 1).toString()) {
                     stringResource(R.string.label_page_of, label, page + 1, pageCount)
                 } else {

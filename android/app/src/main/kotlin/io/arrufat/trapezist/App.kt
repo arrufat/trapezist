@@ -48,6 +48,7 @@ import io.arrufat.trapezist.reader.LeaveDialog
 import io.arrufat.trapezist.reader.Reader
 import io.arrufat.trapezist.reader.SaveProblemDialog
 
+/** The formats MuPDF opens */
 private val documentTypes = arrayOf(
     "application/pdf",
     "application/epub+zip",
@@ -128,6 +129,7 @@ private fun Opening() {
     }
 }
 
+/** Nothing open yet, or it failed: an invitation to open something */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Prompt(onOpen: () -> Unit, failure: Viewing.Failed? = null) = BoxWithConstraints(

@@ -23,7 +23,7 @@ import io.arrufat.trapezist.data.DefaultTextSize
 import io.arrufat.trapezist.data.TextSizes
 import kotlin.math.roundToInt
 
-// Reflowing a book takes a moment, so apply the new size on slider release rather than every tick.
+/** A book's text size in points, applied when the finger lifts: laying it out again takes a moment */
 @Composable
 internal fun TextSizeSheet(size: Float, onSize: (Float) -> Unit, onDismiss: () -> Unit) {
     var value by remember { mutableFloatStateOf(size) }

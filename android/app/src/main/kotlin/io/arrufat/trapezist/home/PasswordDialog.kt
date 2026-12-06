@@ -36,8 +36,10 @@ import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.R
 import io.arrufat.trapezist.Viewing
 
-// Password is kept in remember (not rememberSaveable) so it never persists across config changes;
-// after a failed attempt it stays selected so typing replaces it.
+/**
+ * After a wrong password the field keeps it, selected, so typing replaces it. The password is never
+ * saved, not even across configuration changes.
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PasswordDialog(pending: Viewing.NeedsPassword, onSubmit: (String) -> Unit, onCancel: () -> Unit) {

@@ -71,11 +71,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Signatures are drawn and shown on light paper, dark pages or not */
 private val Paper = Color(0xFFFAFAF8)
+/** The ink of a signature on the pad */
 private val PadLine = 3.dp
 private val BaselineColor = Color(0x33000000)
 private val HintColor = Color(0x99000000)
 
+/** A full-screen pad to sign on: [onSave] with the signature, transparent and cropped to its ink */
 @Composable
 internal fun SignaturePad(onSave: (Bitmap) -> Unit, onDismiss: () -> Unit) {
     val ink = remember { Strokes() }
@@ -139,6 +142,7 @@ internal fun SignaturePad(onSave: (Bitmap) -> Unit, onDismiss: () -> Unit) {
     }
 }
 
+/** [strokes] in black on transparent, cropped to the ink; null if there are none */
 private fun picture(strokes: List<List<Offset>>, line: Float): Bitmap? {
     val points = strokes.flatten().takeIf { it.isNotEmpty() } ?: return null
     val x0 = points.minOf { it.x } - line
@@ -165,6 +169,7 @@ private fun pictureOf(file: File): ImageBitmap? =
         value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(file.path)?.asImageBitmap() }
     }.value
 
+/** Width for height of the picture at [file]; 0 if it can't be read */
 internal suspend fun aspectOf(file: File): Float = withContext(Dispatchers.IO) {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, bounds)
@@ -211,6 +216,10 @@ internal fun SignatureSheet(signatures: Signatures, onPick: (File) -> Unit, onDr
     }
 }
 
+/**
+ * A signature being put on [page], new from [file] with [id] 0, or moved from [from]; its [box],
+ * x0, y0, x1, y1 in points, keeps [aspect] and stays on the page
+ */
 @Stable
 internal class Placing(val page: Int, val id: Int, val file: File?, val from: FloatArray, val aspect: Float, val size: SizeF) {
     var box by mutableStateOf(from)
@@ -233,7 +242,9 @@ internal class Placing(val page: Int, val id: Int, val file: File?, val from: Fl
     val moved get() = !box.contentEquals(from)
 }
 
+/** How narrow a signature can be made, in points */
 private const val MinWidth = 24f
+/** How far around the box its corner is caught */
 private val Handle = 16.dp
 
 @Composable
@@ -252,6 +263,7 @@ internal fun BoxScope.SignaturePlacer(placing: Placing, placement: Placement, da
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         down.consume()
+                        // By the corner it's sized, anywhere else it's moved
                         val sizing = down.position.x > size.width - 3 * handle && down.position.y > size.height - 3 * handle
                         drag(down.id) { change ->
                             change.consume()

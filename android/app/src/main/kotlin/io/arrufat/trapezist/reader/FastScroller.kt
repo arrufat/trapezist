@@ -48,13 +48,18 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
+/** The thumb's height, and the width its touch target takes at the edge */
 private val ThumbHeight = 56.dp
 private val ThumbTarget = 48.dp
 
+/**
+ * A thumb on the end edge that shows while scrolling and drags through the whole document, with a
+ * bubble from [describe] while dragged
+ */
 @Composable
 internal fun BoxScope.FastScroller(list: LazyListState, map: ScrollMap, top: Dp, bottom: Dp, describe: (Int) -> String) {
     var dragging by remember { mutableStateOf(false) }
-    // Track finger position while dragging so the thumb doesn't lag behind the list
+    // While dragging, the finger's place rather than the list's, so the thumb doesn't lag
     var dragged by remember { mutableFloatStateOf(0f) }
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(list) {
@@ -142,6 +147,7 @@ private fun Bubble(text: String) {
     }
 }
 
+/** The bubble's text for [page]: its label, and the section it's in */
 internal fun describe(page: Int, labels: List<String?>?, outline: List<OutlineItem>?): String {
     val label = labels.pageLabel(page)
     val section = outline?.lastOrNull { it.page in 0..page }?.title

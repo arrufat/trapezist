@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 
+/** Those the pen lifted from, then the one it's drawing */
 @Stable
 internal open class Strokes {
     val strokes = mutableStateListOf<List<Offset>>()
@@ -21,7 +22,7 @@ internal open class Strokes {
     val isEmpty get() = strokes.isEmpty() && stroke.isEmpty()
 
     fun lift() {
-        // A single point draws nothing, so extend a tap into a tiny dot segment
+        // A dot is a stroke too: one point draws as nothing
         if (stroke.size == 1) stroke += stroke[0] + Offset(0.01f, 0.01f)
         if (stroke.isNotEmpty()) {
             val done = stroke.toList()
@@ -45,6 +46,7 @@ internal open class Strokes {
 
     fun counts() = IntArray(strokes.size) { strokes[it].size }
 
+    /** Every stroke's points as x, y pairs, one after the other */
     fun points(): FloatArray {
         val out = FloatArray(strokes.sumOf { it.size } * 2)
         var i = 0
@@ -58,6 +60,10 @@ internal open class Strokes {
     }
 }
 
+/**
+ * Strokes drawn on [page], in its points, not yet in the document: they become one drawing when the
+ * pen rests
+ */
 @Stable
 internal class Sketch(val page: Int, val color: Int, val width: Float) : Strokes()
 
@@ -66,6 +72,7 @@ internal fun DrawScope.drawSketch(sketch: Sketch, scale: Float, dark: Boolean) {
     drawStrokes(sketch, scale, color, maxOf(1f, sketch.width * scale))
 }
 
+/** [strokes] drawn [scale] pixels a point, [width] pixels wide and round */
 internal fun DrawScope.drawStrokes(strokes: Strokes, scale: Float, color: Color, width: Float) {
     if (scale <= 0f) return
     val style = Stroke(width / scale, cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -88,11 +95,13 @@ internal fun pathOf(points: List<Offset>, scale: Float) = Path().apply {
     for (i in 1 until points.size) lineTo(points[i].x * scale, points[i].y * scale)
 }
 
+/** White paper and black ink as dark pages show them */
 internal val DarkPaper = Color(darkColor(android.graphics.Color.WHITE))
 internal val DarkInk = Color(darkColor(android.graphics.Color.BLACK))
 
 /**
- * Inverts luminance onto charcoal paper and off-white ink, matching src/core/dark.zig.
+ * [color] as dark pages show it: luminance inverted onto charcoal paper and off-white ink, as
+ * src/core/dark.zig does
  */
 internal fun darkColor(color: Int): Int {
     val r = android.graphics.Color.red(color)

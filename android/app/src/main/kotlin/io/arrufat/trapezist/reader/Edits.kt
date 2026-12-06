@@ -9,6 +9,10 @@ import androidx.compose.runtime.setValue
 import io.arrufat.trapezist.core.Changed
 import io.arrufat.trapezist.core.Document
 
+/**
+ * What's been done to an open document: which pages to draw again, and whether there's something to
+ * undo, redo or save
+ */
 @Stable
 class Edits(private val document: Document, private val thumbnails: Thumbnails) {
     private val pages = mutableStateMapOf<Int, Int>()
@@ -19,18 +23,22 @@ class Edits(private val document: Document, private val thumbnails: Thumbnails) 
     var canRedo by mutableStateOf(false)
         private set
 
+    /** Bumped by every change, to look at the annotations again */
     var changes by mutableIntStateOf(0)
         private set
 
+    /** The page the last change was on; null if it was on several */
     var lastChangedPage by mutableStateOf<Int?>(null)
         private set
 
+    /** Changed since last written, or opened with changes a checkpoint kept */
     var unsaved by mutableStateOf(false)
         internal set
 
     var saving by mutableStateOf(false)
         internal set
 
+    /** Bumped whenever [page] changes, to draw it again */
     fun revision(page: Int): Long = all.toLong() shl 32 or (pages[page] ?: 0).toLong()
 
     suspend fun apply(changed: Changed) {

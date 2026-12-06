@@ -23,7 +23,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import io.arrufat.trapezist.R
 
-// A label wins over a page number, as it matches what the document prints.
+// A label wins over a number, as it's what the document prints
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun GoToPage(pageCount: Int, labels: List<String?>?, onGo: (Int) -> Unit, onDismiss: () -> Unit) {

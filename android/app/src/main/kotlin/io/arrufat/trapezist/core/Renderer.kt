@@ -10,7 +10,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /**
- * Draws [document]'s pages on a dedicated thread and MuPDF render context. Close before [document].
+ * Draws [document]'s pages on a thread and render context of its own, beside the document thread.
+ * Close it before the document.
  */
 class Renderer private constructor(
     private val document: Document,
@@ -19,6 +20,7 @@ class Renderer private constructor(
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
 
+    /** At [scale] pixels per point, or only [tile] of it, in those pixels */
     suspend fun render(page: Int, scale: Float, dark: Boolean, tile: Rect? = null): Bitmap = withContext(dispatcher) {
         if (tile == null) {
             Native.renderPage(document.handle, ctx, page, scale, dark, 0, 0, 0, 0)
@@ -27,11 +29,12 @@ class Renderer private constructor(
         }
     }
 
+    /** Fitted into [width] by [height] pixels */
     suspend fun thumbnail(page: Int, width: Int, height: Int, dark: Boolean = false): Bitmap = withContext(dispatcher) {
         Native.renderThumbnail(document.handle, ctx, page, width, height, dark)
     }
 
-    /** Waits for any in-flight render before freeing the native context. */
+    /** Waits for the render in progress, if any */
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         runBlocking(dispatcher) { Native.freeRenderContext(ctx) }

@@ -13,7 +13,12 @@ import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/**
+ * Where a document came from, which saving writes back to: a content URI from a file manager, Drive
+ * or a mail app
+ */
 object Source {
+    /** Size and last change as the provider tells them, to see whether it changed meanwhile */
     data class Stamp(val size: Long?, val modified: Long?)
 
     suspend fun stamp(context: Context, uri: Uri): Stamp = withContext(Dispatchers.IO) {

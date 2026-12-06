@@ -4,6 +4,7 @@ import android.graphics.Color
 import androidx.annotation.Keep
 import java.io.IOException
 
+/** With [slop] points to spare all round, for fingers */
 internal fun rectContains(x0: Float, y0: Float, x1: Float, y1: Float, x: Float, y: Float, slop: Float): Boolean =
     x in x0 - slop..x1 + slop && y in y0 - slop..y1 + slop
 
@@ -31,8 +32,10 @@ class Link(val x0: Float, val y0: Float, val x1: Float, val y1: Float, val page:
  */
 @Keep
 class SearchMatch(val page: Int, val rects: FloatArray, val context: String?, val start: Int, val length: Int) {
+    /** The top of its first line, in points */
     val top: Float get() = rects[1]
 
+    /** The bottom of its last line, in points */
     val bottom: Float get() = rects[rects.size - 1]
 }
 
@@ -86,6 +89,7 @@ class Annot(
 
     val markup: Markup? get() = Markup.entries.firstOrNull { it.type == type }
 
+    /** Opaque; null if it has none */
     val color: Int? get() = if (hasColor) Color.rgb(red, green, blue) else null
 
     val rect: FloatArray get() = floatArrayOf(x0, y0, x1, y1)

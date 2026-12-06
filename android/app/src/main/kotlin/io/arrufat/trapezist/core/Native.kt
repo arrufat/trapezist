@@ -23,6 +23,7 @@ internal object Native {
     /** MuPDF's metadata for [key], such as `info:Title`; null if absent */
     @JvmStatic external fun metadata(doc: Long, key: String): String?
 
+    /** Depth first */
     @JvmStatic external fun outline(doc: Long): Array<OutlineItem>
 
     /** Each page's label, null for one without; null if the document labels no pages */
@@ -53,6 +54,7 @@ internal object Native {
 
     @JvmStatic external fun isPdf(doc: Long): Boolean
 
+    /** In drawing order */
     @JvmStatic external fun pageAnnots(doc: Long, page: Int): Array<Annot>
 
     /** The author new annotations get; null for none */

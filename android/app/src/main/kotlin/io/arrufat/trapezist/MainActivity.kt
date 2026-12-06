@@ -54,11 +54,12 @@ class MainActivity : ComponentActivity() {
         if (handled.firstOrNull() == uri) return
         handled.remove(uri)
         handled += uri
-        // Keep the task's initial intent at index 0 and cap recent intents
+        // Only the task's first intent, kept first, and the last come back
         while (handled.size > MAX_HANDLED_INTENTS) handled.removeAt(1)
     }
 
     private companion object {
+        /** The intents handled, oldest first */
         const val HANDLED = "handled"
         const val MAX_HANDLED_INTENTS = 8
     }

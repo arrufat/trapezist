@@ -47,6 +47,7 @@ import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Link
 import io.arrufat.trapezist.data.Position
 
+/** Where reading was before each jump, last first to go back to */
 internal typealias History = SnapshotStateList<Position>
 
 internal val HistorySaver = listSaver<History, Float>(
@@ -56,7 +57,9 @@ internal val HistorySaver = listSaver<History, Float>(
 
 internal const val HistoryDepth = 50
 
+/** A finger's slack around a link, in pixels on screen */
 private const val Slop = 24f
+/** Opened without asking: the web and mail */
 private val SafeSchemes = setOf("http", "https", "mailto")
 
 internal suspend fun linkAt(document: Document, point: PagePoint): Link? {
@@ -87,9 +90,13 @@ internal fun ConfirmLink(uri: String, onOpen: () -> Unit, onDismiss: () -> Unit)
     )
 }
 
+/**
+ * "Back to iv" above the toolbar while there's somewhere to go back to; its cross forgets the way
+ * back
+ */
 @Composable
 internal fun BoxScope.BackPill(label: String?, bottom: Dp, onBack: () -> Unit, onForget: () -> Unit) {
-    // Keep last non-null label while animating out
+    // Kept while it hides, so the text doesn't vanish before the pill
     var shown by remember { mutableStateOf(label) }
     if (label != null) shown = label
     AnimatedVisibility(

@@ -20,17 +20,22 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import kotlin.math.roundToInt
 
+/** From fitting the width */
 private const val MaxZoom = 6f
 
 /**
- * Zoom and horizontal pan state. Callers must keep [fitWidth], [margin], and [viewport] updated in pixels.
+ * How far pages are zoomed from fitting the width, and panned sideways. Set [fitWidth], [margin]
+ * and [viewport] from the layout first; all in pixels.
  */
 @Stable
 class ZoomState(zoom: Float = 1f, pan: Float = 0f) {
+    /** Live, following the fingers */
     var zoom by mutableFloatStateOf(zoom)
         private set
 
-    /** Render target updated once a pinch ends, so pinching doesn't redraw every frame. */
+    /**
+     * What pages are rendered for: [zoom] once a pinch ends, so a pinch doesn't redraw every frame
+     */
     var settled by mutableFloatStateOf(zoom)
         private set
 
@@ -42,6 +47,7 @@ class ZoomState(zoom: Float = 1f, pan: Float = 0f) {
 
     val pageWidth: Int get() = widthAt(zoom)
 
+    /** Centered if they fit, else panned */
     val pageLeft: Int get() = leftAt(zoom, pan)
 
     val canPan: Boolean get() = maxPanAt(zoom) > 0
@@ -55,19 +61,24 @@ class ZoomState(zoom: Float = 1f, pan: Float = 0f) {
         return if (max == 0) (viewport - widthAt(zoom)) / 2 else margin - pan.coerceIn(0f, max.toFloat()).roundToInt()
     }
 
+    /** By [delta] pixels, positive to the right; returns how much it took */
     fun panBy(delta: Float): Float {
         val old = pan.coerceIn(0f, maxPanAt(zoom).toFloat())
         pan = (old - delta).coerceIn(0f, maxPanAt(zoom).toFloat())
         return old - pan
     }
 
-    /** Scales by [factor] keeping the content under [from] under [to] (in list pixels). */
+    /**
+     * Keeps what was under [from] under [to], in the list's pixels, so the pages follow the fingers
+     */
     fun zoomBy(factor: Float, from: Offset, to: Offset, list: LazyListState) {
         val target = (zoom * factor).coerceIn(1f, MaxZoom)
         val ratio = target / zoom
+        // Across: the point under `from` ends up under `to`
         val left = leftAt(zoom, pan)
         val newLeft = to.x - (from.x - left) * ratio
         pan = (margin - newLeft).coerceIn(0f, maxPanAt(target).toFloat())
+        // Down: the same for the item under `from`, through the list's scroll
         val info = list.layoutInfo
         val before = info.beforeContentPadding
         val y = from.y - before
@@ -85,6 +96,7 @@ class ZoomState(zoom: Float = 1f, pan: Float = 0f) {
         zoom = target
     }
 
+    /** The item and its top as last asked of the list, and the layout it was asked from */
     private var pending: Pair<Int, Int>? = null
     private var pendingFrom: LazyListLayoutInfo? = null
 

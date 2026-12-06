@@ -37,9 +37,13 @@ import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Selection
 import io.arrufat.trapezist.data.Settings
 
-/** What a finger does on the pages while annotating (Hand scrolls as when reading). */
+/** What a finger does on the pages while annotating; [Hand] scrolls, as when reading */
 enum class Tool { Hand, Marker, Pen, Note }
 
+/**
+ * The tools, the chosen one tapped again to scroll; signatures, the marker's or pen's style, undo
+ * and redo; its button ends annotating
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AnnotateToolbar(
@@ -126,8 +130,9 @@ internal fun AnnotateToolbar(
 }
 
 /**
- * Intercepts single-pointer drawing before the list scrolls; cancels when a second finger
- * joins to pinch/scroll, and routes stylus eraser events to [onErase].
+ * A finger or stylus drawn across the pages, if [draws] takes its kind; [onCancel] if a second
+ * finger comes to pinch or scroll. A stylus's eraser goes to [onErase]. Restarts when [key]
+ * changes, as the callbacks may then.
  */
 internal fun Modifier.drawing(
     key: Any?,
@@ -165,10 +170,10 @@ internal fun Modifier.drawing(
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (!change.pressed) break
                     if (change.position != change.previousPosition) {
-                        // Consume on Initial pass before the list scrolls
+                        // Taken before the list scrolls with it
                         change.consume()
                         moved = true
-                        // Include historical points for smooth strokes between frames
+                        // Points between frames too, for smooth strokes
                         for (past in change.historical) onDrag(from, past.position)
                         onDrag(from, change.position)
                     }
@@ -178,6 +183,7 @@ internal fun Modifier.drawing(
         }
     }
 
+/** The text a marker drawn [from] a point [to] another goes over, on the page it began on */
 internal suspend fun markedText(document: Document, rows: Rows, list: LazyListState, zoom: ZoomState, from: Offset, to: Offset): Selection? {
     val start = pagePointAt(rows, list, zoom, from) ?: return null
     val placement = placementOf(rows, list, zoom, start.page) ?: return null
