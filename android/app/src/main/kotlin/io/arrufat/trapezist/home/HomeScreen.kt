@@ -28,7 +28,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
-import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumExtendedFloatingActionButton
 import androidx.compose.material3.Scaffold
@@ -151,8 +151,10 @@ private fun RecentCard(recent: Recent, onClick: () -> Unit, onForget: () -> Unit
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(end = 12.dp),
                 )
-                LinearWavyProgressIndicator(
+                // Flat: a place in the document, not work going on
+                LinearProgressIndicator(
                     progress = { recent.progress },
+                    drawStopIndicator = {},
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp, end = 12.dp),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
