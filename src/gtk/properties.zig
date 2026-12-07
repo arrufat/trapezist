@@ -69,12 +69,7 @@ pub fn buildSidebarGroups(
     const dir = std.fs.path.dirname(path) orelse "/";
     actionRow(file, "Name", std.fs.path.basename(path), path, "adw-external-link-symbolic", "Open With…", &onOpenWith);
     actionRow(file, "Folder", std.fs.path.basename(dir), path, "folder-open-symbolic", "Open Location", &onOpenLocation);
-    copyRow(toasts, file, "Path", path, path, "Copy Path");
-    if (ui.fileSize(path)) |size| {
-        const text = c.g_format_size(size);
-        defer c.g_free(text);
-        _ = addRow(file, "Size", std.mem.span(text));
-    }
+    pathAndSize(toasts, file, path);
     if (extra.last_read) |lr| _ = addRow(file, "Last Read", lr);
     if (extra.annotations) |n| if (n > 0) {
         var abuf: [16]u8 = undefined;
@@ -83,6 +78,15 @@ pub fn buildSidebarGroups(
         } else |_| {}
     };
     c.gtk_box_append(container, ui.cast(*c.GtkWidget, file));
+}
+
+/// The rows the sidebar and the dialog share
+fn pathAndSize(toasts: *c.AdwToastOverlay, g: *c.AdwPreferencesGroup, path: []const u8) void {
+    copyRow(toasts, g, "Path", path, path, "Copy Path");
+    const size = ui.fileSize(path) orelse return;
+    const text = c.g_format_size(size);
+    defer c.g_free(text);
+    _ = addRow(g, "Size", std.mem.span(text));
 }
 
 fn actionRow(
@@ -154,12 +158,7 @@ pub fn show(
     const dir = std.fs.path.dirname(path) orelse "/";
     copyRow(state.toasts, file, "Name", std.fs.path.basename(path), std.fs.path.basename(path), "Copy Name");
     copyRow(state.toasts, file, "Folder", std.fs.path.basename(dir), dir, "Copy Folder Path");
-    copyRow(state.toasts, file, "Path", path, path, "Copy Path");
-    if (ui.fileSize(path)) |size| {
-        const text = c.g_format_size(size);
-        defer c.g_free(text);
-        _ = addRow(file, "Size", std.mem.span(text));
-    }
+    pathAndSize(state.toasts, file, path);
 
     // Fields show when set, all of them when editing
     const content = rows.group(page, "Content", null);
