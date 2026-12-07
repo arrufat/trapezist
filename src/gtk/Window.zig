@@ -281,10 +281,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     _ = c.gtk_stack_add_named(sidebar_stack, preview_sidebar.root, "start");
     // The main menu in the start page's sidebar, as in the document's
     c.adw_header_bar_pack_end(preview_sidebar.header, cast(*c.GtkWidget, start_menu_btn));
-    // The tools, which the document's sidebar has in its document menu
-    const tools_menu = menus.toolsMenu();
-    defer c.g_object_unref(tools_menu);
-    c.adw_header_bar_pack_start(preview_sidebar.header, menus.menuButton(tools_menu, "applications-utilities-symbolic", "Tools"));
     // Start page header controls (shown only when listing recent documents)
     c.adw_header_bar_pack_start(header_bar, start_page.open_header_btn);
     c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, start_page.filter_btn));

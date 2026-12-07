@@ -90,9 +90,15 @@ pub fn primaryMenuButton(
 
     const root = c.g_menu_new().?;
     defer c.g_object_unref(root);
-    appendSection(root, &.{
-        .{ "_Open…", "win.open" },
-    });
+    // The tools work on the document open, else on the documents selected or asked for, so
+    // they are here, the same with a document or without
+    const tools = toolsMenu();
+    defer c.g_object_unref(tools);
+    const files = c.g_menu_new().?;
+    defer c.g_object_unref(files);
+    appendItem(files, .{ "_Open…", "win.open" });
+    c.g_menu_append_submenu(files, "_Tools", ui.cast(*c.GMenuModel, tools));
+    c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, files));
     appendSection(root, &.{
         .{ "_Preferences", "win.preferences" },
         .{ "_Keyboard Shortcuts", "win.shortcuts" },
@@ -113,13 +119,6 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
         .{ "_Print…", "win.print" },
         .{ "_Close", "win.close-document" },
     });
-    // Export and Merge work anywhere; the rest need a PDF (or pick one on the start page)
-    const tools = toolsMenu();
-    defer c.g_object_unref(tools);
-    const tools_section = c.g_menu_new().?;
-    defer c.g_object_unref(tools_section);
-    c.g_menu_append_submenu(tools_section, "_Tools", ui.cast(*c.GMenuModel, tools));
-    c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, tools_section));
     // Organize Pages for PDFs, or book text controls
     const slot = c.g_menu_new().?;
     defer c.g_object_unref(slot);
@@ -187,7 +186,7 @@ pub fn showBookFont(button: *c.GtkWidget, show: bool) void {
 
 /// Shared Tools menu used by both Document → Tools and the start page sidebar;
 /// caller unrefs the returned GMenu
-pub fn toolsMenu() *c.GMenu {
+fn toolsMenu() *c.GMenu {
     const tools = c.g_menu_new().?;
     appendSection(tools, &.{.{ "_Export…", "win.export" }});
     appendSection(tools, &.{
