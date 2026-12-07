@@ -320,6 +320,46 @@ fn turn(self: *Cover, degrees: f32, w: f32, h: f32, out_scale: f32) ?struct { te
     };
 }
 
+const GrapheneMatrix = opaque {};
+const GrapheneVec4 = opaque {};
+extern "c" fn graphene_matrix_alloc() ?*GrapheneMatrix;
+extern "c" fn graphene_matrix_init_scale(m: *GrapheneMatrix, x: f32, y: f32, z: f32) *GrapheneMatrix;
+extern "c" fn graphene_matrix_free(m: *GrapheneMatrix) void;
+extern "c" fn graphene_vec4_zero() *const GrapheneVec4;
+extern "c" fn gtk_snapshot_push_color_matrix(snapshot: *c.GtkSnapshot, color_matrix: *const GrapheneMatrix, color_offset: *const GrapheneVec4) void;
+
+/// Opt in to GSK's 3D transform with `TRAPEZIST_GPU_TURN=1`, to re-test on newer GTK releases
+fn useGpuTurn() bool {
+    const val = c.g_getenv("TRAPEZIST_GPU_TURN") orelse return false;
+    return val[0] != 0 and val[0] != '0';
+}
+
+/// The cover turned on the GPU via GSK's 3D transform; currently hits upstream partial-redraw
+/// bugs in GSK's GPU renderers (see `zig build test-gsk-turn`)
+fn turnGpu(snapshot: draw.Snapshot, cover: *c.GdkTexture, degrees: f32, w: f32, h: f32) void {
+    var buf: [48]u8 = undefined;
+    // Toward the viewer; degrees without a unit, as GSK's parser takes no CSS units
+    const rotation = std.fmt.bufPrintSentinel(&buf, "rotateY({d:.2})", .{-degrees}, 0) catch return;
+    var transform: ?*c.GskTransform = null;
+    if (c.gsk_transform_parse(rotation.ptr, &transform) == 0) return;
+    defer c.gsk_transform_unref(transform);
+
+    const color_matrix = graphene_matrix_alloc() orelse return;
+    defer graphene_matrix_free(color_matrix);
+    const shade = 1.0 - 0.3 * @sin(std.math.degreesToRadians(degrees));
+    _ = graphene_matrix_init_scale(color_matrix, shade, shade, shade);
+
+    c.gtk_snapshot_save(snapshot);
+    defer c.gtk_snapshot_restore(snapshot);
+    gtk_snapshot_push_color_matrix(snapshot, color_matrix, graphene_vec4_zero());
+    defer c.gtk_snapshot_pop(snapshot);
+    c.gtk_snapshot_translate(snapshot, &.{ .x = w / 2, .y = h / 2 });
+    c.gtk_snapshot_perspective(snapshot, distance * w);
+    c.gtk_snapshot_translate(snapshot, &.{ .x = -w / 2, .y = -h / 2 });
+    c.gtk_snapshot_transform(snapshot, transform);
+    draw.texture(snapshot, cover, 0, 0, w, h, true);
+}
+
 fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int, height: c_int) void {
     const self: *Cover = cast(*Cover, userdata orelse return);
     const w: f32 = @floatFromInt(width);
@@ -334,6 +374,8 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int, heig
         return picture(snapshot, self.cover, whole);
     }
     roundedPicture(snapshot, page, fit(page, w, h));
+
+    if (useGpuTurn()) return turnGpu(snapshot, self.cover, @floatCast(self.angle), w, h);
 
     // As many pixels as the screen shows, none finer than the cover's own
     const cover_scale = @as(f32, @floatFromInt(c.gdk_texture_get_width(self.cover))) / w;
