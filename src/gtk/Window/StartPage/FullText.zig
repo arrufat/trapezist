@@ -27,6 +27,8 @@ const Entry = struct {
     /// Its search for the query started, and is over
     started: bool = false,
     done: bool = false,
+    /// What the search before found, told until this one is done
+    last_count: ?usize = null,
 
     fn deinit(self: *Entry, allocator: std.mem.Allocator) void {
         self.search.deinit();
@@ -101,6 +103,7 @@ pub fn start(self: *FullText, paths: []const [:0]const u8, query: []const u8, op
     const same = if (self.query) |q| std.mem.eql(u8, q, query) and std.meta.eql(self.options, options) else false;
     for (self.entries.items) |*e| {
         if (same and e.done) continue;
+        if (e.done and !e.failed) e.last_count = e.search.matches.items.len;
         e.started = false;
         e.done = e.failed;
     }
@@ -116,11 +119,13 @@ pub fn running(self: *const FullText) bool {
     return self.idle != 0;
 }
 
-/// How many times the document at `path` holds the query; null until searched
+/// How many times the document at `path` holds the query; until searched, as many as the
+/// search before found, for the cards to stay as they were; null if it never was
 pub fn count(self: *const FullText, path: []const u8) ?usize {
+    if (self.invalid) return null;
     for (self.entries.items) |e| if (std.mem.eql(u8, e.path, path)) {
-        if (!e.done or e.failed) return null;
-        return e.search.matches.items.len;
+        if (e.failed) return null;
+        return if (e.done) e.search.matches.items.len else e.last_count;
     };
     return null;
 }
