@@ -104,15 +104,8 @@ pub fn primaryMenuButton(
 
     const root = c.g_menu_new().?;
     defer c.g_object_unref(root);
-    // The tools work on the document open, else on the documents selected or asked for, so
-    // they are here, the same with a document or without
-    const tools = toolsMenu();
-    defer c.g_object_unref(tools);
-    const files = c.g_menu_new().?;
-    defer c.g_object_unref(files);
-    appendItem(files, .{ i18n.mark("_Open…"), "win.open" });
-    c.g_menu_append_submenu(files, tr("_Tools"), ui.cast(*c.GMenuModel, tools));
-    c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, files));
+    // What is about the app; the tools are the document's, or the selected documents'
+    appendSection(root, &.{.{ i18n.mark("_Open…"), "win.open" }});
     appendSection(root, &.{
         .{ i18n.mark("_Preferences"), "win.preferences" },
         .{ i18n.mark("_Keyboard Shortcuts"), "win.shortcuts" },
@@ -138,6 +131,12 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     defer c.g_object_unref(slot);
     appendOrganize(slot);
     c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, slot));
+    const tools = toolsMenu();
+    defer c.g_object_unref(tools);
+    const tools_section = c.g_menu_new().?;
+    defer c.g_object_unref(tools_section);
+    c.g_menu_append_submenu(tools_section, tr("_Tools"), ui.cast(*c.GMenuModel, tools));
+    c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, tools_section));
     appendButtons(root, &.{
         .{ i18n.mark("Zoom Out"), "win.zoom-out", "zoom-out-symbolic" },
         .{ i18n.mark("Actual Size"), "win.zoom-reset", "zoom-original-symbolic" },
@@ -202,8 +201,7 @@ pub fn showBookFont(button: *c.GtkWidget, show: bool) void {
     if (c.gtk_popover_menu_add_child(popover, controls, BOOK_FONT_ID) == 0) std.log.err("book font controls not added", .{});
 }
 
-/// Shared Tools menu used by both Document → Tools and the start page sidebar;
-/// caller unrefs the returned GMenu
+/// The document menu's Tools; caller unrefs the returned GMenu
 fn toolsMenu() *c.GMenu {
     const tools = c.g_menu_new().?;
     appendSection(tools, &.{.{ i18n.mark("_Export…"), "win.export" }});
