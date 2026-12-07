@@ -60,6 +60,7 @@ recents_stack: *c.GtkStack,
 search_entry: *c.GtkSearchEntry = undefined,
 /// What is searched, atop the search options while searching; Names, then Content
 scope_box: *c.GtkWidget,
+scope_names: *c.GtkCheckButton,
 scope_content: *c.GtkCheckButton,
 /// How the full-text search goes, over the grid
 search_status: *c.GtkLabel,
@@ -235,6 +236,7 @@ pub fn create() StartPage {
         .recents_stack = recents_stack,
         .search_status = search_status,
         .scope_box = scope_box,
+        .scope_names = cast(*c.GtkCheckButton, scope_names),
         .scope_content = cast(*c.GtkCheckButton, scope_content),
         .open_header_btn = open_header_btn,
         .filter_btn = filter_btn,
@@ -536,7 +538,8 @@ fn syncSearchButtons(self: *StartPage) void {
     c.gtk_widget_set_visible(self.scope_box, @intFromBool(self.search_mode != null));
     // The options are for the content
     c.gtk_widget_set_sensitive(w.header_search.option_checks, @intFromBool(self.search_mode != .name));
-    if (self.search_mode) |mode| c.gtk_check_button_set_active(self.scope_content, @intFromBool(mode == .text));
+    // Unsetting one of a group sets none
+    if (self.search_mode) |mode| c.gtk_check_button_set_active(if (mode == .text) self.scope_content else self.scope_names, 1);
     c.gtk_toggle_button_set_active(self.window().preview.sidebar.search_toggle, @intFromBool(self.search_mode == .text));
 }
 
