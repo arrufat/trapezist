@@ -10,6 +10,8 @@ const Tools = @import("Tools.zig");
 const recents = @import("../recents.zig");
 const Cover = @import("StartPage/Cover.zig");
 const Details = @import("StartPage/Details.zig");
+const FullText = @import("StartPage/FullText.zig");
+const Sidebar = @import("../Sidebar.zig");
 const ui = @import("../ui.zig");
 const menus = @import("../menus.zig");
 const i18n = @import("../i18n.zig");
@@ -20,6 +22,9 @@ const cast = ui.cast;
 const PATH_KEY = "tpz-path";
 /// and their cover under this one, unless a placeholder stands for it
 const COVER_KEY = "tpz-cover";
+/// and the labels for where reading stopped, if any, and for its full-text matches
+const PAGE_KEY = "tpz-page-label";
+const MATCHES_KEY = "tpz-matches-label";
 /// Cover box, in CSS px; covers fit in it, standing on its bottom edge
 const cover_size = .{ .w = 184, .h = 260 };
 const shown_max = 24;
@@ -30,6 +35,13 @@ pub const Filter = enum {
     books,
     annotated,
     in_progress,
+};
+
+/// What the search entry searches: the header bar's search button looks for names, the
+/// sidebar's for text in the documents, as in Files
+pub const SearchMode = enum {
+    name,
+    text,
 };
 
 pub const Sort = enum {
@@ -43,8 +55,22 @@ pub const Sort = enum {
 root: *c.GtkStack,
 /// Switches between "grid" and "no-matches" inside "recents"
 recents_stack: *c.GtkStack,
-search_bar: *c.GtkSearchBar,
+/// The search entry, and the options of a full-text search, in place of the window's title
+search_box: *c.GtkWidget,
 search_entry: *c.GtkSearchEntry,
+options_btn: *c.GtkWidget,
+/// Shows the window's title, or `search_box` while searching; the window sets it
+title_stack: *c.GtkStack = undefined,
+/// How the full-text search goes, over the grid
+search_status: *c.GtkLabel,
+/// Null while not searching
+search_mode: ?SearchMode = null,
+/// Set while the search buttons are set to match `search_mode`
+syncing_search: bool = false,
+/// Set in `connect`
+full_text: FullText = undefined,
+/// Set while the grid is built again, to leave its selection changes be
+rebuilding: bool = false,
 /// Start page header controls (packed into the window's header bar)
 open_header_btn: *c.GtkWidget,
 search_btn: *c.GtkToggleButton,
@@ -146,18 +172,27 @@ pub fn create() StartPage {
     _ = c.gtk_stack_add_named(recents_stack, cast(*c.GtkWidget, no_matches), "no-matches");
     c.gtk_stack_set_visible_child_name(recents_stack, "grid");
 
-    const search_bar: *c.GtkSearchBar = cast(*c.GtkSearchBar, c.gtk_search_bar_new());
     const search_entry: *c.GtkSearchEntry = cast(*c.GtkSearchEntry, c.gtk_search_entry_new());
     c.gtk_search_entry_set_placeholder_text(search_entry, tr("Search recent documents…"));
     c.gtk_widget_set_hexpand(cast(*c.GtkWidget, search_entry), 1);
-    const search_clamp = c.adw_clamp_new();
-    c.adw_clamp_set_maximum_size(cast(*c.AdwClamp, search_clamp), 420);
-    c.adw_clamp_set_child(cast(*c.AdwClamp, search_clamp), cast(*c.GtkWidget, search_entry));
-    c.gtk_search_bar_set_child(search_bar, search_clamp);
-    c.gtk_search_bar_connect_entry(search_bar, cast(*c.GtkEditable, search_entry));
+    c.gtk_widget_set_valign(cast(*c.GtkWidget, search_entry), c.GTK_ALIGN_CENTER);
+    const options_btn = Sidebar.searchOptionsButton();
+    c.gtk_widget_set_visible(options_btn, 0);
+    const search_row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
+    c.gtk_box_append(cast(*c.GtkBox, search_row), cast(*c.GtkWidget, search_entry));
+    c.gtk_box_append(cast(*c.GtkBox, search_row), options_btn);
+    const search_box = c.adw_clamp_new();
+    c.adw_clamp_set_maximum_size(cast(*c.AdwClamp, search_box), 400);
+    c.adw_clamp_set_child(cast(*c.AdwClamp, search_box), search_row);
+
+    const search_status = cast(*c.GtkLabel, c.gtk_label_new(""));
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_status), "caption");
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_status), "dim-label");
+    c.gtk_widget_set_margin_top(cast(*c.GtkWidget, search_status), 6);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, search_status), 0);
 
     const recents_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
-    c.gtk_box_append(cast(*c.GtkBox, recents_box), cast(*c.GtkWidget, search_bar));
+    c.gtk_box_append(cast(*c.GtkBox, recents_box), cast(*c.GtkWidget, search_status));
     c.gtk_box_append(cast(*c.GtkBox, recents_box), cast(*c.GtkWidget, recents_stack));
     _ = c.gtk_stack_add_named(root, recents_box, "recents");
 
@@ -166,7 +201,7 @@ pub fn create() StartPage {
 
     const search_btn: *c.GtkToggleButton = cast(*c.GtkToggleButton, c.gtk_toggle_button_new());
     c.gtk_button_set_icon_name(cast(*c.GtkButton, search_btn), "edit-find-symbolic");
-    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, search_btn), tr("Search Recent Documents"));
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, search_btn), tr("Search Document Names"));
 
     const filter_menu = createFilterMenu();
     defer c.g_object_unref(filter_menu);
@@ -191,8 +226,10 @@ pub fn create() StartPage {
     return .{
         .root = root,
         .recents_stack = recents_stack,
-        .search_bar = search_bar,
+        .search_box = search_box,
         .search_entry = search_entry,
+        .options_btn = options_btn,
+        .search_status = search_status,
         .open_header_btn = open_header_btn,
         .search_btn = search_btn,
         .filter_btn = filter_btn,
@@ -242,12 +279,19 @@ fn openButton() *c.GtkWidget {
 }
 
 pub fn connect(self: *StartPage) void {
+    const w = self.window();
+    self.full_text = .init(w.allocator, w.io, &onFullTextUpdate, self);
     ui.connect(self.grid, "child-activated", &onCardActivated, self);
     ui.connect(self.grid, "selected-children-changed", &onSelectionChanged, self);
-    // The bar, its entry connected, focuses it as it opens, empties it as it closes, and
-    // closes on Escape
-    _ = c.g_object_bind_property(self.search_btn, "active", self.search_bar, "search-mode-enabled", c.G_BINDING_BIDIRECTIONAL | c.G_BINDING_SYNC_CREATE);
+    ui.connect(self.search_btn, "toggled", &onNameSearchToggled, self);
+    ui.connect(w.preview.sidebar.search_toggle, "toggled", &onTextSearchToggled, self);
     ui.connect(self.search_entry, "search-changed", &onSearchChanged, self);
+    ui.connect(self.search_entry, "activate", &onSearchActivate, self);
+    ui.connect(self.search_entry, "stop-search", &onSearchStop, self);
+    // The preview's options, as the preview searches the same
+    const options = cast(*c.GActionGroup, w.preview.sidebar.search_options);
+    c.gtk_widget_insert_action_group(self.options_btn, "search", options);
+    ui.connect(options, "action-state-changed", &onSearchOptionChanged, self);
     ui.connect(self.reset_filter_btn, "clicked", &onResetFilters, self);
     ui.connect(self.filter_action, "change-state", &onFilterChanged, self);
     ui.connect(self.sort_action, "change-state", &onSortChanged, self);
@@ -414,28 +458,140 @@ pub fn rewriteFromTools(self: *StartPage, kind: Tools.Kind) void {
 
 /// Its buttons in the window's header bar, while it shows and lists some
 pub fn showHeaderButtons(self: *StartPage, shown: bool) void {
-    if (!shown) self.toggleSearch(false);
+    if (!shown) self.closeSearch();
     const visible = @intFromBool(shown and self.listing());
     c.gtk_widget_set_visible(self.open_header_btn, visible);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.search_btn), visible);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.filter_btn), visible);
 }
 
-pub fn toggleSearch(self: *StartPage, active: bool) void {
-    if (active and !self.has_listable) return;
-    c.gtk_search_bar_set_search_mode(self.search_bar, @intFromBool(active));
-    // Already open, the bar wouldn't
-    if (active) _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.search_entry));
+/// Search names, or the text in the documents; the entry keeps what it has
+pub fn openSearch(self: *StartPage, mode: SearchMode) void {
+    if (!self.has_listable) return;
+    const changed = self.search_mode != mode;
+    self.search_mode = mode;
+    self.syncSearchButtons();
+    const text = mode == .text;
+    c.gtk_widget_set_visible(self.options_btn, @intFromBool(text));
+    c.gtk_search_entry_set_placeholder_text(self.search_entry, if (text) tr("Search text in recent documents…") else tr("Search recent documents…"));
+    c.gtk_stack_set_visible_child(self.title_stack, self.search_box);
+    _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.search_entry));
+    if (changed) self.searchChanged();
+}
+
+pub fn closeSearch(self: *StartPage) void {
+    if (self.search_mode == null) return;
+    self.search_mode = null;
+    self.syncSearchButtons();
+    c.gtk_stack_set_visible_child_name(self.title_stack, "title");
+    // Its change searches again, as for nothing
+    c.gtk_editable_set_text(cast(*c.GtkEditable, self.search_entry), "");
+    self.searchChanged();
+}
+
+/// Each search button pressed while searching what it searches
+fn syncSearchButtons(self: *StartPage) void {
+    self.syncing_search = true;
+    defer self.syncing_search = false;
+    c.gtk_toggle_button_set_active(self.search_btn, @intFromBool(self.search_mode == .name));
+    c.gtk_toggle_button_set_active(self.window().preview.sidebar.search_toggle, @intFromBool(self.search_mode == .text));
+}
+
+fn onNameSearchToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*StartPage, userdata orelse return).searchToggled(.name, c.gtk_toggle_button_get_active(btn) != 0);
+}
+
+fn onTextSearchToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*StartPage, userdata orelse return).searchToggled(.text, c.gtk_toggle_button_get_active(btn) != 0);
+}
+
+fn searchToggled(self: *StartPage, mode: SearchMode, active: bool) void {
+    if (self.syncing_search) return;
+    if (active) return self.openSearch(mode);
+    if (self.search_mode == mode) self.closeSearch();
+}
+
+fn onSearchStop(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*StartPage, userdata orelse return).closeSearch();
 }
 
 fn onSearchChanged(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*StartPage, userdata orelse return).rebuildGrid();
+    cast(*StartPage, userdata orelse return).searchChanged();
+}
+
+fn onSearchOptionChanged(_: *c.GActionGroup, _: [*:0]const u8, _: *c.GVariant, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    if (self.fullTextQuery() != null) self.searchChanged();
+}
+
+/// Enter opens the selected document, at its first match for a full-text search
+fn onSearchActivate(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    if (self.selectedCount() != 1) return;
+    self.openSelected();
+}
+
+fn searchChanged(self: *StartPage) void {
+    self.updateFullText();
+    self.rebuildGrid();
+}
+
+/// What to look for inside the documents, if searching them
+fn fullTextQuery(self: *StartPage) ?[]const u8 {
+    if (self.search_mode != .text) return null;
+    const query = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry))), " \t\r\n");
+    return if (query.len > 0) query else null;
+}
+
+/// Search the documents listed for the search bar's text, or stop
+fn updateFullText(self: *StartPage) void {
+    const w = self.window();
+    const query = self.fullTextQuery() orelse {
+        self.full_text.clear();
+        w.preview.setQuery(null);
+        self.updateSearchStatus();
+        return;
+    };
+    const list = self.listed orelse return;
+    var paths: [recents.max][:0]const u8 = undefined;
+    var n: usize = 0;
+    for (list.items.items, 0..) |e, i| {
+        if (!self.present[i] or !matchesFilter(e, self.filter)) continue;
+        paths[n] = e.path;
+        n += 1;
+    }
+    self.full_text.start(paths[0..n], query, w.preview.sidebar.searchOptions()) catch self.full_text.clear();
+    w.preview.setQuery(query);
+    self.updateSearchStatus();
+}
+
+fn onFullTextUpdate(userdata: ?*anyopaque) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    self.rebuildGrid();
+    self.updateSearchStatus();
+}
+
+fn updateSearchStatus(self: *StartPage) void {
+    var buf: [128]u8 = undefined;
+    const text: [*:0]const u8 = blk: {
+        if (self.fullTextQuery() == null) break :blk "";
+        if (self.full_text.invalid) break :blk tr("Invalid pattern");
+        const p = self.full_text.progress();
+        if (self.full_text.running()) {
+            break :blk i18n.print(&buf, tr("Searching %d of %d…"), .{ @as(c_int, @intCast(@min(p.searched + 1, p.total))), @as(c_int, @intCast(p.total)) }).ptr;
+        }
+        if (p.failed > 0) {
+            break :blk i18n.print(&buf, i18n.trn("%d document couldn't be searched", "%d documents couldn't be searched", p.failed), .{@as(c_int, @intCast(p.failed))}).ptr;
+        }
+        break :blk "";
+    };
+    c.gtk_label_set_text(self.search_status, text);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.search_status), @intFromBool(text[0] != 0));
 }
 
 fn onResetFilters(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
     const self: *StartPage = cast(*StartPage, userdata orelse return);
-    c.gtk_editable_set_text(cast(*c.GtkEditable, self.search_entry), "");
-    self.toggleSearch(false);
+    self.closeSearch();
     // Rebuilds the grid
     c.g_action_change_state(cast(*c.GAction, self.filter_action), c.g_variant_new_string("all"));
 }
@@ -451,7 +607,7 @@ fn onFilterChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*an
     } else {
         c.gtk_widget_remove_css_class(cast(*c.GtkWidget, self.filter_btn), "accent");
     }
-    self.rebuildGrid();
+    self.searchChanged();
 }
 
 fn onSortChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyopaque) callconv(.c) void {
@@ -464,6 +620,7 @@ fn onSortChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyo
 }
 
 pub fn deinit(self: *StartPage) void {
+    self.full_text.deinit();
     self.forgetCards();
     if (self.listed) |*l| l.deinit();
     self.listed = null;
@@ -501,24 +658,31 @@ pub fn refresh(self: *StartPage) void {
     if (self.listed) |*l| l.deinit();
     self.listed = list;
     for (list.items.items, 0..) |e, i| self.present[i] = listable(e);
-    self.rebuildGrid();
+    self.searchChanged();
 }
 
 fn rebuildGrid(self: *StartPage) void {
     const list = self.listed orelse return;
     // Selected again once listed, else the newest
-    var selected_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const selected: ?[]const u8 = if (self.selectedCard()) |card| blk: {
-        const p = childPath(card) orelse break :blk null;
-        @memcpy(selected_buf[0..p.len], p);
-        break :blk selected_buf[0..p.len];
-    } else null;
+    var was_selected: std.StaticBitSet(recents.max) = .empty;
+    if (c.gtk_flow_box_get_selected_children(self.grid)) |sel| {
+        defer c.g_list_free(sel);
+        var node: ?*c.GList = sel;
+        while (node) |n| : (node = n.next) {
+            const path = childPath(cast(*c.GtkWidget, n.data orelse continue)) orelse continue;
+            if (list.find(path)) |i| was_selected.set(i);
+        }
+    }
 
-    const query = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry))), " \t\r\n");
-    const filtering = query.len > 0 or self.filter != .all or self.sort != .recent;
+    // Searching the text, the documents holding it; else those named so
+    const full_text = self.fullTextQuery() != null;
+    const typed = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry))), " \t\r\n");
+    const query = if (self.search_mode == .name) typed else "";
+    const filtering = full_text or query.len > 0 or self.filter != .all or self.sort != .recent;
 
     const Candidate = struct {
         index: usize,
+        matches: ?usize = null,
         size: u64 = 0,
         modified: i64 = 0,
     };
@@ -532,6 +696,11 @@ fn rebuildGrid(self: *StartPage) void {
         if (!matchesFilter(e, self.filter)) continue;
         if (query.len > 0 and !matchesQuery(e, query)) continue;
         var cand: Candidate = .{ .index = i };
+        if (full_text) {
+            const n = self.full_text.count(e.path) orelse continue;
+            if (n == 0) continue;
+            cand.matches = n;
+        }
         if (self.sort == .size) {
             if (self.sizes[i] == null) self.sizes[i] = ui.fileSize(e.path) orelse 0;
             cand.size = self.sizes[i].?;
@@ -566,29 +735,53 @@ fn rebuildGrid(self: *StartPage) void {
         }.lessThan),
     }
 
+    // The selection as it was, told once the grid is done
+    self.rebuilding = true;
+    defer {
+        self.rebuilding = false;
+        self.showSelected();
+    }
     // Unselected first: cards kept would come back thinking they still are
     c.gtk_flow_box_unselect_all(self.grid);
     c.gtk_flow_box_remove_all(self.grid);
     const limit = if (filtering) slice.len else @min(slice.len, shown_max);
+    var reselected = false;
     for (slice[0..limit]) |cand| {
         if (self.cards[cand.index] == null) self.cards[cand.index] = self.newCard(list.items.items[cand.index]);
-        c.gtk_flow_box_append(self.grid, self.cards[cand.index].?);
+        const card = self.cards[cand.index].?;
+        showMatches(card, cand.matches);
+        c.gtk_flow_box_append(self.grid, card);
+        if (was_selected.isSet(cand.index)) {
+            c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
+            reselected = true;
+        }
     }
 
     c.gtk_stack_set_visible_child_name(self.root, if (any_listable) "recents" else "none");
     if (!any_listable) {
-        self.toggleSearch(false);
+        self.closeSearch();
         self.details.showNone(false);
         return;
     }
-    c.gtk_stack_set_visible_child_name(self.recents_stack, if (limit > 0) "grid" else "no-matches");
-    if (limit == 0) {
-        self.details.showNone(true);
-        return;
+    // Still searching the text, more may come
+    const pending = full_text and self.full_text.running();
+    c.gtk_stack_set_visible_child_name(self.recents_stack, if (limit > 0 or pending) "grid" else "no-matches");
+    if (reselected) return;
+    const first = c.gtk_flow_box_get_child_at_index(self.grid, 0) orelse return;
+    c.gtk_flow_box_select_child(self.grid, first);
+}
+
+/// A card's full-text matches, if searching the text, in place of where reading stopped
+fn showMatches(card: *c.GtkWidget, matches: ?usize) void {
+    const obj = cast(*c.GObject, card);
+    const label = cast(*c.GtkWidget, c.g_object_get_data(obj, MATCHES_KEY) orelse return);
+    if (matches) |n| {
+        var buf: [64]u8 = undefined;
+        const text = i18n.print(&buf, i18n.trn("%d match", "%d matches", n), .{@as(c_int, @intCast(n))});
+        c.gtk_label_set_text(cast(*c.GtkLabel, label), text.ptr);
     }
-    const card = (if (selected) |p| self.cardOf(p) else null) orelse
-        cast(*c.GtkWidget, c.gtk_flow_box_get_child_at_index(self.grid, 0) orelse return);
-    c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
+    c.gtk_widget_set_visible(label, @intFromBool(matches != null));
+    if (c.g_object_get_data(obj, PAGE_KEY)) |page| c.gtk_widget_set_visible(cast(*c.GtkWidget, page), @intFromBool(matches == null));
 }
 
 pub fn isPdfEntry(e: recents.Entry) bool {
@@ -667,7 +860,8 @@ fn selectedCard(self: *StartPage) ?*c.GtkWidget {
 }
 
 fn onSelectionChanged(_: *c.GtkFlowBox, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*StartPage, userdata orelse return).showSelected();
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    if (!self.rebuilding) self.showSelected();
 }
 
 /// The selected card's details, or batch actions when multiple cards are selected
@@ -920,20 +1114,31 @@ fn newCard(self: *StartPage, e: recents.Entry) *c.GtkWidget {
     c.gtk_widget_set_hexpand(title, 1);
     c.gtk_box_append(cast(*c.GtkBox, column), title);
 
+    var page_label: ?*c.GtkWidget = null;
     if (progress) |p| {
         var buf: [96]u8 = undefined;
         const text = i18n.print(&buf, tr("Page %d of %d"), .{ @as(c_int, @intCast(p.page)), @as(c_int, @intCast(e.page_count)) });
-        const sub = c.gtk_label_new(text.ptr);
-        c.gtk_widget_add_css_class(sub, "caption");
-        c.gtk_widget_add_css_class(sub, "dim-label");
-        c.gtk_box_append(cast(*c.GtkBox, column), sub);
+        page_label = captionLabel(text.ptr);
+        c.gtk_box_append(cast(*c.GtkBox, column), page_label.?);
     }
+    const matches_label = captionLabel("");
+    c.gtk_widget_set_visible(matches_label, 0);
+    c.gtk_box_append(cast(*c.GtkBox, column), matches_label);
 
     const child = c.gtk_flow_box_child_new();
+    c.g_object_set_data(cast(*c.GObject, child), MATCHES_KEY, matches_label);
+    if (page_label) |l| c.g_object_set_data(cast(*c.GObject, child), PAGE_KEY, l);
     c.gtk_flow_box_child_set_child(cast(*c.GtkFlowBoxChild, child), card);
     c.g_object_set_data_full(cast(*c.GObject, child), PATH_KEY, c.g_strdup(e.path.ptr), &c.g_free);
     if (cover.cover) |cv| c.g_object_set_data(cast(*c.GObject, child), COVER_KEY, cv);
     return cast(*c.GtkWidget, c.g_object_ref_sink(child));
+}
+
+fn captionLabel(text: [*:0]const u8) *c.GtkWidget {
+    const label = c.gtk_label_new(text);
+    c.gtk_widget_add_css_class(label, "caption");
+    c.gtk_widget_add_css_class(label, "dim-label");
+    return label;
 }
 
 /// Open while the pointer is over the cover itself, not the box around it
@@ -1023,8 +1228,10 @@ fn onCardActivated(_: *c.GtkFlowBox, child: *c.GtkFlowBoxChild, userdata: ?*anyo
 
 fn openCard(self: *StartPage, child: *c.GtkWidget) void {
     const path = childPath(child) orelse return;
-    // The card goes as the grid refreshes
     const w = self.window();
+    // Searching its text: at the first match, the search going on
+    if (self.fullTextQuery() != null and w.preview.matchesIn(path) > 0) return w.preview.openAtFirstMatch();
+    // The card goes as the grid refreshes
     const copy = w.allocator.dupeSentinel(u8, path, 0) catch return;
     defer w.allocator.free(copy);
     if (coverOfCard(child)) |cover| if (cover.shown(w.page_zoom.widget)) |picture| w.page_zoom.open(picture.texture, picture.rect);

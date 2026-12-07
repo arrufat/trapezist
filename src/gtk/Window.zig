@@ -199,7 +199,10 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const header_bar: *c.AdwHeaderBar = cast(*c.AdwHeaderBar, c.adw_header_bar_new());
     // The document's title, or "Recent Documents"; the sidebar has the app's name
     const window_title: *c.AdwWindowTitle = cast(*c.AdwWindowTitle, c.adw_window_title_new("", ""));
-    c.adw_header_bar_set_title_widget(header_bar, cast(*c.GtkWidget, window_title));
+    // or, searching the recent documents, the search entry
+    const title_stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
+    _ = c.gtk_stack_add_named(title_stack, cast(*c.GtkWidget, window_title), "title");
+    c.adw_header_bar_set_title_widget(header_bar, cast(*c.GtkWidget, title_stack));
 
     // Left header controls (Open is in the main menu)
     const sidebar_btn = ui.iconButton("sidebar-show-symbolic", tr("Toggle Sidebar"), &.{});
@@ -280,7 +283,10 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
 
-    const start_page = StartPage.create();
+    var start_page = StartPage.create();
+    _ = c.gtk_stack_add_named(title_stack, start_page.search_box, "search");
+    c.gtk_stack_set_visible_child_name(title_stack, "title");
+    start_page.title_stack = title_stack;
     _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, start_page.root), "empty");
     const preview_sidebar = try Sidebar.create(allocator, &self.preview.thumbs, start_page.details.root, &Preview.onSidebarEvent, &self.preview);
     _ = c.gtk_stack_add_named(sidebar_stack, preview_sidebar.root, "start");
@@ -1433,7 +1439,8 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         },
         .undo => self.annotator.undo(),
         .redo => self.annotator.redo(),
-        .open_search => if (self.doc != null) self.find.enter() else self.start_page.toggleSearch(true),
+        .open_search => if (self.doc != null) self.find.enter() else self.start_page.openSearch(.name),
+        .search_text => if (self.doc != null) self.find.enter() else self.start_page.openSearch(.text),
         .search_next => self.find.step(1),
         .search_prev => self.find.step(-1),
         // The selected text, else the selected annotation

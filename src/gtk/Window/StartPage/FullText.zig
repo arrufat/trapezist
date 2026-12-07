@@ -1,0 +1,185 @@
+//! The start page's full-text search: the text searched for in each recent document, a
+//! slice at a time on the main thread. Each document opens as its turn comes and stays
+//! open with its matches until the search ends, so a longer query looks again only where
+//! the shorter one matched.
+const FullText = @This();
+
+const std = @import("std");
+const c = @import("c");
+
+const Document = @import("core").Document;
+const Search = @import("core").Search;
+const Session = @import("../Session.zig");
+
+const log = std.log.scoped(.full_text);
+
+/// Main-thread time spent per idle callback before yielding to the UI
+const SLICE_US: i64 = 8_000;
+/// What MuPDF may keep per document: only text is read
+const STORE_BYTES = 8 * 1024 * 1024;
+
+const Entry = struct {
+    path: [:0]u8,
+    doc: ?*Document = null,
+    /// Couldn't be opened, as with a password
+    failed: bool = false,
+    search: Search,
+    /// Its search for the query started, and is over
+    started: bool = false,
+    done: bool = false,
+
+    fn deinit(self: *Entry, allocator: std.mem.Allocator) void {
+        self.search.deinit();
+        if (self.doc) |d| d.deinit();
+        allocator.free(self.path);
+    }
+};
+
+allocator: std.mem.Allocator,
+io: std.Io,
+/// In the order searched
+entries: std.ArrayList(Entry) = .empty,
+query: ?[:0]u8 = null,
+options: Search.Options = .{},
+/// The first entry not searched yet
+next: usize = 0,
+idle: c.guint = 0,
+/// The query isn't a valid regular expression
+invalid: bool = false,
+/// Told as each document is searched, and as the search ends
+on_update: *const fn (?*anyopaque) void,
+userdata: ?*anyopaque,
+
+pub fn init(allocator: std.mem.Allocator, io: std.Io, on_update: *const fn (?*anyopaque) void, userdata: ?*anyopaque) FullText {
+    return .{ .allocator = allocator, .io = io, .on_update = on_update, .userdata = userdata };
+}
+
+pub fn deinit(self: *FullText) void {
+    self.clear();
+    self.entries.deinit(self.allocator);
+}
+
+/// Stop, and close the documents
+pub fn clear(self: *FullText) void {
+    self.stop();
+    for (self.entries.items) |*e| e.deinit(self.allocator);
+    self.entries.clearRetainingCapacity();
+    if (self.query) |q| self.allocator.free(q);
+    self.query = null;
+    self.invalid = false;
+}
+
+fn stop(self: *FullText) void {
+    if (self.idle != 0) _ = c.g_source_remove(self.idle);
+    self.idle = 0;
+}
+
+/// Search `paths`, in that order, for `query`; documents already open stay so
+pub fn start(self: *FullText, paths: []const [:0]const u8, query: []const u8, options: Search.Options) !void {
+    self.stop();
+    var kept: std.ArrayList(Entry) = try .initCapacity(self.allocator, paths.len);
+    errdefer kept.deinit(self.allocator);
+    const copy = try self.allocator.dupeSentinel(u8, query, 0);
+    errdefer self.allocator.free(copy);
+    for (paths) |p| {
+        const found = for (self.entries.items, 0..) |e, i| {
+            if (std.mem.eql(u8, e.path, p)) break i;
+        } else null;
+        if (found) |i| {
+            kept.appendAssumeCapacity(self.entries.swapRemove(i));
+        } else {
+            const path = try self.allocator.dupeSentinel(u8, p, 0);
+            kept.appendAssumeCapacity(.{ .path = path, .search = .init(self.allocator) });
+        }
+    }
+    // Those no longer searched
+    for (self.entries.items) |*e| e.deinit(self.allocator);
+    self.entries.deinit(self.allocator);
+    self.entries = kept;
+    for (self.entries.items) |*e| {
+        e.started = false;
+        e.done = e.failed;
+    }
+    if (self.query) |q| self.allocator.free(q);
+    self.query = copy;
+    self.options = options;
+    self.invalid = false;
+    self.next = 0;
+    self.idle = c.g_idle_add(&onIdle, self);
+}
+
+pub fn running(self: *const FullText) bool {
+    return self.idle != 0;
+}
+
+/// How many times the document at `path` holds the query; null until searched
+pub fn count(self: *const FullText, path: []const u8) ?usize {
+    for (self.entries.items) |e| if (std.mem.eql(u8, e.path, path)) {
+        if (!e.done or e.failed) return null;
+        return e.search.matches.items.len;
+    };
+    return null;
+}
+
+pub const Progress = struct { searched: usize, total: usize, failed: usize };
+
+pub fn progress(self: *const FullText) Progress {
+    var p: Progress = .{ .searched = 0, .total = self.entries.items.len, .failed = 0 };
+    for (self.entries.items) |e| {
+        if (e.done) p.searched += 1;
+        if (e.failed) p.failed += 1;
+    }
+    return p;
+}
+
+fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *FullText = @ptrCast(@alignCast(userdata orelse return c.G_SOURCE_REMOVE));
+    const deadline = c.g_get_monotonic_time() + SLICE_US;
+    const query = self.query orelse "";
+    while (self.next < self.entries.items.len) {
+        const e = &self.entries.items[self.next];
+        if (!e.done) {
+            const doc = e.doc orelse self.open(e) orelse {
+                e.failed = true;
+                e.done = true;
+                continue;
+            };
+            if (!e.started) {
+                e.started = true;
+                e.search.start(doc.pageCount(), query, 0, self.options) catch {
+                    e.done = true;
+                    continue;
+                };
+                if (!doc.searchNeedleValid(e.search.needleText(), self.options)) {
+                    // The same for every document
+                    self.invalid = true;
+                    self.idle = 0;
+                    self.on_update(self.userdata);
+                    return c.G_SOURCE_REMOVE;
+                }
+            }
+            while (e.search.isRunning()) {
+                _ = e.search.stepPage(doc);
+                if (c.g_get_monotonic_time() >= deadline) return @intFromBool(c.G_SOURCE_CONTINUE);
+            }
+            e.done = true;
+            self.next += 1;
+            self.on_update(self.userdata);
+        } else self.next += 1;
+        if (c.g_get_monotonic_time() >= deadline) return @intFromBool(c.G_SOURCE_CONTINUE);
+    }
+    self.idle = 0;
+    self.on_update(self.userdata);
+    return c.G_SOURCE_REMOVE;
+}
+
+/// Laid out as the preview does, for the same page numbers
+fn open(self: *FullText, e: *Entry) ?*Document {
+    var err_buf: [256]u8 = @splat(0);
+    const doc = Document.openWithLayout(self.allocator, self.io, e.path, null, Session.bookLayout(), STORE_BYTES, &err_buf) catch |err| {
+        log.info("can't search {s}: {s}", .{ e.path, @errorName(err) });
+        return null;
+    };
+    e.doc = doc;
+    return doc;
+}

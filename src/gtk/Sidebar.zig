@@ -170,7 +170,8 @@ pub fn create(
     c.adw_header_bar_set_title_widget(header, c.adw_window_title_new("Trapezist", ""));
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header));
 
-    const search_toggle_w = ui.iconToggle("system-search-symbolic", tr("Search Document"));
+    // A preview's searches the text in all the recent documents
+    const search_toggle_w = ui.iconToggle("system-search-symbolic", if (details == null) tr("Search Document") else tr("Search Text in Documents"));
     c.adw_header_bar_pack_start(header, search_toggle_w);
 
     // The search entry, under the header while searching
@@ -187,27 +188,13 @@ pub fn create(
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_count), "dim-label");
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_count), "numeric");
     c.gtk_box_append(search_bar, cast(*c.GtkWidget, search_count));
-    // Check buttons rather than a menu model keep the popover open while toggling
     const options_group = c.g_simple_action_group_new().?;
-    const options_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0));
     for (search_option_items) |item| {
         const act = c.g_simple_action_new_stateful(item[1], null, c.g_variant_new_boolean(0));
         defer c.g_object_unref(act);
         c.g_action_map_add_action(cast(*c.GActionMap, options_group), cast(*c.GAction, act));
-        var detailed: [64]u8 = undefined;
-        const name = std.fmt.bufPrintSentinel(&detailed, "search.{s}", .{item[1]}, 0) catch unreachable;
-        const check = c.gtk_check_button_new_with_mnemonic(tr(item[0]));
-        c.gtk_actionable_set_action_name(cast(*c.GtkActionable, check), name.ptr);
-        c.gtk_box_append(options_box, check);
     }
-    const options_popover = c.gtk_popover_new();
-    c.gtk_popover_set_child(cast(*c.GtkPopover, options_popover), cast(*c.GtkWidget, options_box));
-    const options_btn = c.gtk_menu_button_new();
-    c.gtk_menu_button_set_icon_name(cast(*c.GtkMenuButton, options_btn), "view-more-symbolic");
-    c.gtk_menu_button_set_popover(cast(*c.GtkMenuButton, options_btn), options_popover);
-    c.gtk_widget_add_css_class(options_btn, "flat");
-    c.gtk_widget_set_tooltip_text(options_btn, tr("Search Options"));
-    c.gtk_widget_set_valign(options_btn, c.GTK_ALIGN_CENTER);
+    const options_btn = searchOptionsButton();
     c.gtk_box_append(search_bar, options_btn);
     c.gtk_widget_insert_action_group(cast(*c.GtkWidget, toolbar_view), "search", cast(*c.GActionGroup, options_group));
     c.g_object_unref(options_group);
@@ -654,7 +641,8 @@ pub fn refreshPageAnnotations(self: *Sidebar, page_index: usize) void {
 /// its Details
 pub fn showDocumentTabs(self: *Sidebar, shown: bool) void {
     c.gtk_widget_set_visible(self.switcher, @intFromBool(shown));
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.search_toggle), @intFromBool(shown));
+    // A preview's searches every document, there for none or several
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.search_toggle), @intFromBool(shown or self.preview));
     if (!shown) c.gtk_stack_set_visible_child_name(self.stack, "details");
 }
 
@@ -1049,14 +1037,38 @@ fn onOutlineArrowClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void
 
 // ---------------- Search results ----------------
 
-/// Show the search entry and results in place of the views, or go back to them
+/// Show the search entry and results in place of the views, or go back to them; a preview
+/// shows only the results, of the start page's search, which drives its toggle
 pub fn setSearchMode(self: *Sidebar, on: bool) void {
-    c.gtk_widget_set_visible(self.search_bar, @intFromBool(on));
+    c.gtk_widget_set_visible(self.search_bar, @intFromBool(on and !self.preview));
     c.gtk_stack_set_visible_child_name(self.content, if (on) "search" else "views");
     c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, @intFromBool(!on));
+    if (self.preview) return;
     if ((c.gtk_toggle_button_get_active(self.search_toggle) != 0) != on) {
         c.gtk_toggle_button_set_active(self.search_toggle, @intFromBool(on));
     }
+}
+
+/// A button for the search options, as actions in a "search" group above it
+pub fn searchOptionsButton() *c.GtkWidget {
+    // Check buttons rather than a menu model keep the popover open while toggling
+    const options_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0));
+    for (search_option_items) |item| {
+        var detailed: [64]u8 = undefined;
+        const name = std.fmt.bufPrintSentinel(&detailed, "search.{s}", .{item[1]}, 0) catch unreachable;
+        const check = c.gtk_check_button_new_with_mnemonic(tr(item[0]));
+        c.gtk_actionable_set_action_name(cast(*c.GtkActionable, check), name.ptr);
+        c.gtk_box_append(options_box, check);
+    }
+    const options_popover = c.gtk_popover_new();
+    c.gtk_popover_set_child(cast(*c.GtkPopover, options_popover), cast(*c.GtkWidget, options_box));
+    const options_btn = c.gtk_menu_button_new();
+    c.gtk_menu_button_set_icon_name(cast(*c.GtkMenuButton, options_btn), "view-more-symbolic");
+    c.gtk_menu_button_set_popover(cast(*c.GtkMenuButton, options_btn), options_popover);
+    c.gtk_widget_add_css_class(options_btn, "flat");
+    c.gtk_widget_set_tooltip_text(options_btn, tr("Search Options"));
+    c.gtk_widget_set_valign(options_btn, c.GTK_ALIGN_CENTER);
+    return options_btn;
 }
 
 pub fn searchOptions(self: *const Sidebar) Search.Options {

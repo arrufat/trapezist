@@ -126,6 +126,8 @@ pub const Action = enum {
     undo,
     redo,
     open_search,
+    /// On the start page, in the recent documents
+    search_text,
     search_next,
     search_prev,
     copy_selection,
@@ -240,6 +242,7 @@ pub const Action = enum {
             .undo => .{ .menu = "undo", .organize = true },
             .redo => .{ .menu = "redo", .organize = true },
             .open_search => .{ .menu = "search" },
+            .search_text => .{ .menu = "search-text" },
             .search_next => .{},
             .search_prev => .{},
             .copy_selection => .{ .menu = "copy" },
@@ -399,6 +402,7 @@ pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
     } },
     .{ i18n.mark("Search"), &.{
         .{ .title = i18n.mark("Find"), .accel = "<Control>f slash", .action = .open_search },
+        .{ .title = i18n.mark("Search Text in Recent Documents"), .accel = "<Control><Shift>f", .action = .search_text },
         .{ .title = i18n.mark("Next Match"), .accel = "<Control>g F3", .action = .search_next },
         .{ .title = i18n.mark("Previous Match"), .accel = "<Control><Shift>g <Shift>F3 <Shift>n", .action = .search_prev },
     } },
