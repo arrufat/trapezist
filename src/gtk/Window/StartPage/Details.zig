@@ -31,6 +31,7 @@ format_row: *c.AdwActionRow,
 size_row: *c.AdwActionRow,
 modified_row: *c.AdwActionRow,
 read_row: *c.AdwActionRow,
+annotations_row: *c.AdwActionRow,
 open_btn: *c.GtkWidget,
 folder_btn: *c.GtkWidget,
 remove_btn: *c.GtkWidget,
@@ -87,6 +88,7 @@ pub fn create() Details {
     const size_row = propertyRow(list, "Size");
     const modified_row = propertyRow(list, "Modified");
     const read_row = propertyRow(list, "Last Read");
+    const annotations_row = propertyRow(list, "Annotations");
     c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, list));
 
     // Along the bottom, as the document's sidebar has its views
@@ -141,6 +143,7 @@ pub fn create() Details {
         .size_row = size_row,
         .modified_row = modified_row,
         .read_row = read_row,
+        .annotations_row = annotations_row,
         .open_btn = open_btn,
         .folder_btn = folder_btn,
         .remove_btn = remove_btn,
@@ -245,6 +248,10 @@ pub fn show(self: *Details, e: recents.Entry, texture: ?*c.GdkTexture) void {
     } else {
         setRow(self.read_row, null);
     }
+    // Only when there are some
+    var annotations_buf: [16]u8 = undefined;
+    const annotations = if (e.annotations) |n| if (n > 0) std.fmt.bufPrintSentinel(&annotations_buf, "{d}", .{n}, 0) catch null else null else null;
+    setRow(self.annotations_row, if (annotations) |a| a.ptr else null);
 }
 
 /// "Today, 14:05", "Yesterday, 09:30", else the date

@@ -32,6 +32,8 @@ pub const Entry = struct {
     format: ?[:0]u8 = null,
     /// Unix seconds, 0 if unknown
     opened: i64 = 0,
+    /// As last saved; null if unknown, or not a PDF
+    annotations: ?u32 = null,
 
     pub const Progress = struct {
         /// From 1
@@ -196,6 +198,7 @@ pub fn load(allocator: Allocator) List {
             .author = readString(allocator, kf, group, "author"),
             .format = readString(allocator, kf, group, "format"),
             .opened = if (err_opened == null) @max(opened_at, 0) else 0,
+            .annotations = if (readInt(kf, group, "annotations")) |n| @intCast(@max(n, 0)) else null,
         };
         list.items.append(allocator, entry) catch {
             entry.free(allocator);
@@ -227,6 +230,7 @@ fn save(list: *const List) void {
         if (e.author) |a| c.g_key_file_set_string(kf, group.ptr, "author", a.ptr);
         if (e.format) |f| c.g_key_file_set_string(kf, group.ptr, "format", f.ptr);
         if (e.opened > 0) c.g_key_file_set_int64(kf, group.ptr, "opened", e.opened);
+        if (e.annotations) |n| c.g_key_file_set_integer(kf, group.ptr, "annotations", @intCast(n));
     }
     _ = c.g_key_file_save_to_file(kf, path.ptr, null);
 }
@@ -248,6 +252,7 @@ pub fn opened(allocator: Allocator, path: []const u8, page_count: usize, info: I
     if (list.find(path)) |i| {
         found = list.items.items[i].position;
         entry.position = found.?;
+        entry.annotations = list.items.items[i].annotations;
         list.items.orderedRemove(i).free(allocator);
     }
     list.items.insert(allocator, 0, entry) catch {
@@ -269,6 +274,17 @@ pub fn moved(allocator: Allocator, path: []const u8, position: Position) bool {
     e.position = position;
     save(&list);
     return true;
+}
+
+/// Remembers how many annotations `path` has, if it is listed
+pub fn annotated(allocator: Allocator, path: []const u8, annotations: ?u32) void {
+    var list = load(allocator);
+    defer list.deinit();
+    const i = list.find(path) orelse return;
+    const e = &list.items.items[i];
+    if (e.annotations == annotations) return;
+    e.annotations = annotations;
+    save(&list);
 }
 
 pub fn remove(allocator: Allocator, path: []const u8) void {

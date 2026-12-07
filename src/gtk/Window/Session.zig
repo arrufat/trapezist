@@ -145,8 +145,11 @@ fn onCoverIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     return c.G_SOURCE_REMOVE;
 }
 
+/// And counts its annotations, as saved too
 fn drawCover(self: *Session) void {
     self.drawPicture(.cover, 0);
+    const w = self.window();
+    if (w.doc) |doc| if (self.path) |path| recents.annotated(w.allocator, path, doc.annotationCount());
     Window.refreshRecents();
 }
 

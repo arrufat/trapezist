@@ -149,6 +149,8 @@ fn shownStamp(list: recents.List) u64 {
         h.update(std.mem.asBytes(&e.page_count));
         h.update(std.mem.asBytes(&e.position.page));
         h.update(std.mem.asBytes(&e.opened));
+        const annotations: u64 = e.annotations orelse std.math.maxInt(u64);
+        h.update(std.mem.asBytes(&annotations));
         for ([_]?[:0]u8{ e.title, e.author, e.format }) |text| {
             // Its length first, so that no text runs into the next
             const t = text orelse "";

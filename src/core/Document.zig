@@ -2005,6 +2005,12 @@ pub fn hasRedactions(self: *Document) bool {
     return self.read(self.root_ctx, Read.hasRedactions, .{}) catch false;
 }
 
+/// As the annotations sidebar lists them; null when not a PDF, or unreadable
+pub fn annotationCount(self: *Document) ?u32 {
+    if (!self.isPdf()) return null;
+    return self.read(self.root_ctx, Read.annotationCount, .{}) catch null;
+}
+
 pub const highlight_opacity: f32 = 0.45;
 /// FreeText font and size when none is given
 pub const default_font = "Helv";
