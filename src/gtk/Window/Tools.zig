@@ -271,12 +271,12 @@ fn unlock(self: *Tools) void {
     if (self.from_doc) {
         const doc = w.doc orelse return;
         if (doc.isUnrestricted(path, w.session.password) catch false) return self.unlocked();
-        return dialogs.promptPassword(self.parent(), "Enter the owner password to change the protection", Tools, self, onOwnerPassword);
+        return dialogs.promptPassword(self.parent(), "Enter the owner password to change the protection.", Tools, self, onOwnerPassword);
     }
     if (self.kind == .unprotect and self.sources.items.len == 1) if (Document.newContext()) |ctx| {
         defer Document.freeContext(ctx);
         if (Document.inspectFile(ctx, path)) |info| if (info.needs_password)
-            return dialogs.promptPassword(self.parent(), "Enter the password to remove protection", Tools, self, onFilePassword);
+            return dialogs.promptPassword(self.parent(), "Enter the password to remove protection.", Tools, self, onFilePassword);
     };
     self.unlocked();
 }

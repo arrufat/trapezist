@@ -93,9 +93,9 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
             if (self.pending_pw_path) |old| w.allocator.free(old);
             self.pending_pw_path = w.allocator.dupeSentinel(u8, path_z, 0) catch return;
             const body: [*:0]const u8 = if (password_z != null)
-                "Incorrect password"
+                "Incorrect password. Try again."
             else
-                "Enter the password to open this document";
+                "Enter the password to open this document.";
             dialogs.promptPassword(cast(*c.GtkWidget, w.window), body, Session, self, onPasswordSubmitted);
             return;
         }

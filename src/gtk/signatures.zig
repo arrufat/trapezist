@@ -229,7 +229,7 @@ fn onImport(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 }
 
 fn onImportChosen(m: *Manager, path: [:0]const u8) void {
-    if (!import(path)) return dialogs.showMessage(ui.cast(*c.GtkWidget, m.dialog), "Couldn't Import the Picture", "The picture is unreadable or blank");
+    if (!import(path)) return dialogs.showMessage(ui.cast(*c.GtkWidget, m.dialog), "Couldn't Import the Picture", "The picture is unreadable or blank.");
     refresh(m);
 }
 
