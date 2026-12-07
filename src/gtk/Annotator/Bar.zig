@@ -86,7 +86,7 @@ const shape_specs = [_]ToggleSpec{
     .{ "shape-arrow-symbolic", "Arrow" },
     .{ "shape-rectangle-symbolic", "Rectangle" },
     .{ "shape-ellipse-symbolic", "Ellipse" },
-    .{ "shape-polygon-symbolic", "Polygon: click each corner, double-click to close" },
+    .{ "shape-polygon-symbolic", "Polygon" },
 };
 
 /// In `Document.Markup` order

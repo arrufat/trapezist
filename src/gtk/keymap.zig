@@ -426,6 +426,7 @@ pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
         .{ .title = "Paste Annotation", .accel = "<Control>v", .subtitle = "At the pointer", .action = .paste },
         .{ .title = "Paste Annotation in Place", .accel = "<Control><Shift>v", .subtitle = "On the current page", .action = .paste_in_place },
         .{ .title = "Move Selected Annotation", .accel = "Up Down Left Right", .subtitle = "Shift moves faster, Ctrl or Alt by a pixel" },
+        .{ .title = "Draw a Polygon", .accel = "", .subtitle = "Click each corner, double-click to close" },
         .{ .title = "Edit Selected Text", .accel = "Return" },
         .{ .title = "Delete Selected Annotation", .accel = "Delete BackSpace", .action = .delete_annot, .bound = false },
         .{ .title = "Finish Typing or Drawing", .accel = "Escape <Control>Return" },
