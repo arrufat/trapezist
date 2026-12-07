@@ -71,6 +71,7 @@
     <string name="pages_cover">Two pages, cover alone</string>
     <string name="save">Save</string>
     <string name="save_copy">Save a copy</string>
+    <string name="download_copy">Download a copy</string>
     <string name="saved">Saved</string>
     <string name="unsaved">Unsaved changes</string>
     <string name="save_changes">Save changes to “%1$s”?</string>
@@ -78,6 +79,7 @@
     <string name="discard">Discard</string>
     <string name="read_only">Can’t save here</string>
     <string name="read_only_body">This file can’t be changed where it is, as an app shared it only to read. Save a copy instead?</string>
+    <string name="read_only_body_download">A browser can’t change a file where it is. Download a copy instead?</string>
     <string name="changed_elsewhere">Changed elsewhere</string>
     <string name="changed_elsewhere_body">The file changed since it was opened. Write over it, or save a copy?</string>
     <string name="overwrite">Overwrite</string>

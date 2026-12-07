@@ -34,6 +34,10 @@ import kotlinx.serialization.json.Json
 object WebPlatform : Platform {
     override val io: CoroutineDispatcher = Dispatchers.Default
 
+    override val backLeavesDocument = false
+
+    override val savesByDownload = true
+
     override val documents: Documents = WebDocuments
 
     override val settings: JsonStore<Settings> = LocalStorageJson("trapezist.settings", Settings.serializer(), Settings())

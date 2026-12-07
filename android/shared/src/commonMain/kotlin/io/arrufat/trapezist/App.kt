@@ -87,7 +87,7 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                     model.beginCopy()
                     copier("${opened.document.name}.pdf")
                 }
-                BackHandler { model.leave(model::closeDocument) }
+                BackHandler(enabled = model.platform.backLeavesDocument) { model.leave(model::closeDocument) }
                 Reader(
                     opened,
                     settings = model.settings,

@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import org.jetbrains.compose.resources.stringResource
+import io.arrufat.trapezist.LocalPlatform
 import io.arrufat.trapezist.SaveProblem
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -36,8 +37,9 @@ fun LeaveDialog(name: String, onSave: () -> Unit, onDiscard: () -> Unit, onStay:
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SaveProblemDialog(problem: SaveProblem, onOverwrite: () -> Unit, onSaveCopy: () -> Unit, onDismiss: () -> Unit) {
+    val download = LocalPlatform.current.savesByDownload
     val (title, body) = when (problem) {
-        SaveProblem.ReadOnly -> stringResource(Res.string.read_only) to stringResource(Res.string.read_only_body)
+        SaveProblem.ReadOnly -> stringResource(Res.string.read_only) to stringResource(if (download) Res.string.read_only_body_download else Res.string.read_only_body)
         SaveProblem.Changed -> stringResource(Res.string.changed_elsewhere) to stringResource(Res.string.changed_elsewhere_body)
         is SaveProblem.Failed -> stringResource(Res.string.save_failed) to (problem.detail ?: stringResource(Res.string.save_failed_body))
     }
@@ -47,7 +49,7 @@ fun SaveProblemDialog(problem: SaveProblem, onOverwrite: () -> Unit, onSaveCopy:
         text = { Text(body) },
         confirmButton = {
             TextButton(onClick = onSaveCopy, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(Res.string.save_copy))
+                Text(stringResource(if (download) Res.string.download_copy else Res.string.save_copy))
             }
         },
         dismissButton = {

@@ -53,6 +53,10 @@ import kotlinx.serialization.builtins.nullable
 class AndroidPlatform private constructor(private val context: Context) : Platform {
     override val io: CoroutineDispatcher = Dispatchers.IO
 
+    override val backLeavesDocument = true
+
+    override val savesByDownload = false
+
     override val documents: Documents = AndroidDocuments(context)
 
     override val settings: JsonStore<Settings> =

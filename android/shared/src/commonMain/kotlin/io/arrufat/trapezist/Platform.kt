@@ -113,6 +113,15 @@ interface Platform {
 
     /** Where files are read and written */
     val io: CoroutineDispatcher
+
+    /**
+     * Whether back leaves the document. On the web only Escape goes back, and it shouldn't
+     * close what was being read.
+     */
+    val backLeavesDocument: Boolean
+
+    /** Whether a file that can't be written in place is saved as a downloaded copy */
+    val savesByDownload: Boolean
 }
 
 val LocalPlatform = staticCompositionLocalOf<Platform> { error("No platform") }
