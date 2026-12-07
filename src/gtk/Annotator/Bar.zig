@@ -141,14 +141,14 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_box_append(ui.cast(*c.GtkBox, font_box), font_family);
     const font_size = c.gtk_spin_button_new_with_range(6.0, 300.0, 1.0);
     c.gtk_spin_button_set_value(ui.cast(*c.GtkSpinButton, font_size), 12.0);
-    c.gtk_widget_set_tooltip_text(font_size, "Font Size (pt)");
+    c.gtk_widget_set_tooltip_text(font_size, "Font Size");
     c.gtk_box_append(ui.cast(*c.GtkBox, font_box), font_size);
     c.gtk_box_append(options, font_box);
 
     const width_spin = c.gtk_spin_button_new_with_range(0.5, 12.0, 0.5);
     c.gtk_spin_button_set_value(ui.cast(*c.GtkSpinButton, width_spin), 2.0);
     c.gtk_spin_button_set_digits(ui.cast(*c.GtkSpinButton, width_spin), 1);
-    c.gtk_widget_set_tooltip_text(width_spin, "Stroke Width (pt)");
+    c.gtk_widget_set_tooltip_text(width_spin, "Line Width");
     c.gtk_box_append(options, width_spin);
 
     const apply_btn = c.gtk_button_new_with_label("Apply");
