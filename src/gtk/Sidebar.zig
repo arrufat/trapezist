@@ -720,7 +720,7 @@ fn annotKind(t: Document.AnnotType) struct { [*:0]const u8, [*:0]const u8 } {
         .squiggly => .{ "Squiggly Underline", "format-text-underline-symbolic" },
         .free_text => .{ "Text", "insert-text-symbolic" },
         .note => .{ "Note", "sticky-note-symbolic" },
-        .caret => .{ "Insertion", "insert-caret-symbolic" },
+        .caret => .{ "Insertion Mark", "insert-caret-symbolic" },
         .ink => .{ "Drawing", "document-edit-symbolic" },
         .stamp => .{ "Stamp", "image-x-generic-symbolic" },
         .square => .{ "Rectangle", "shape-rectangle-symbolic" },

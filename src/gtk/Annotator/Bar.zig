@@ -73,7 +73,7 @@ const tool_specs = [_]struct { [*:0]const u8, [*:0]const u8, [*:0]const u8 }{
     .{ "marker-symbolic", "Highlight", "highlight" },
     .{ "insert-text-symbolic", "Add Text", "text" },
     .{ "sticky-note-symbolic", "Add Note", "note" },
-    .{ "insert-caret-symbolic", "Mark Insertion", "caret" },
+    .{ "insert-caret-symbolic", "Insertion Mark", "caret" },
     .{ "text-editor-symbolic", "Edit Text", "edit-text" },
     .{ "document-edit-symbolic", "Draw", "draw" },
     .{ "shapes-symbolic", "Draw Shapes", "shapes" },

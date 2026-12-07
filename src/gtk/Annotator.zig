@@ -769,7 +769,7 @@ pub fn addCaret(self: *Annotator, page: usize, at: PointPt) void {
     const half = size * 0.3;
     const rect: SelectionRect = .{ .x0 = at.x - half, .y0 = base - size * 0.1, .x1 = at.x + half, .y1 = base + size * 0.4 };
     const obj = doc.addCaret(page, rect, self.colors.get(.caret)) catch {
-        return w.showDocError("Couldn't mark the insertion");
+        return w.showDocError("Couldn't add the insertion mark");
     };
     self.justAdded(.{ .page_index = page, .obj_num = obj });
 }
