@@ -30,6 +30,17 @@
     </p>
   </description>
 
+  <screenshots>
+    <screenshot type="default">
+      <caption>A document, with its pages in the sidebar</caption>
+      <image>https://raw.githubusercontent.com/arrufat/trapezist/master/data/screenshots/reading.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Organizing the pages of a PDF</caption>
+      <image>https://raw.githubusercontent.com/arrufat/trapezist/master/data/screenshots/organize-pages.png</image>
+    </screenshot>
+  </screenshots>
+
   <launchable type="desktop-id">io.arrufat.trapezist.desktop</launchable>
   <provides>
     <binary>tpz</binary>
