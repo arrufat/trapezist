@@ -1,7 +1,7 @@
 //! The start page's full-text search: the text searched for in each recent document, a
-//! slice at a time on the main thread. Each document opens as its turn comes and stays
-//! open with its matches until the search ends, so a longer query looks again only where
-//! the shorter one matched.
+//! slice at a time on the main thread. Each document opens as its turn comes, on a thread
+//! of its own as a book may take long to lay out, and stays open with its matches until
+//! the search ends, so a longer query looks again only where the shorter one matched.
 const FullText = @This();
 
 const std = @import("std");
@@ -48,6 +48,10 @@ next: usize = 0,
 idle: c.guint = 0,
 /// The query isn't a valid regular expression
 invalid: bool = false,
+/// A document being opened, one at a time
+opener: ?*Opener = null,
+/// The search goes on once `opener` is done
+waiting: bool = false,
 /// Told as each document is searched, and as the search ends
 on_update: *const fn (?*anyopaque) void,
 userdata: ?*anyopaque,
@@ -57,6 +61,12 @@ pub fn init(allocator: std.mem.Allocator, io: std.Io, on_update: *const fn (?*an
 }
 
 pub fn deinit(self: *FullText) void {
+    if (self.opener) |op| {
+        defer op.deinit();
+        op.thread.join();
+        const idle = op.idle.load(.acquire);
+        if (idle != 0) _ = c.g_source_remove(idle);
+    }
     self.clear();
     self.entries.deinit(self.allocator);
 }
@@ -74,6 +84,7 @@ pub fn clear(self: *FullText) void {
 fn stop(self: *FullText) void {
     if (self.idle != 0) _ = c.g_source_remove(self.idle);
     self.idle = 0;
+    self.waiting = false;
 }
 
 /// Search `paths`, in that order, for `query`; documents already open stay so, and those
@@ -116,7 +127,7 @@ pub fn start(self: *FullText, paths: []const [:0]const u8, query: []const u8, op
 }
 
 pub fn running(self: *const FullText) bool {
-    return self.idle != 0;
+    return self.idle != 0 or self.waiting;
 }
 
 /// How many times the document at `path` holds the query; until searched, as many as the
@@ -162,11 +173,17 @@ fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
         if (c.g_get_monotonic_time() >= deadline) return @intFromBool(c.G_SOURCE_CONTINUE);
         const e = &self.entries.items[self.next];
         if (e.done) continue;
-        const doc = e.doc orelse self.open(e) orelse {
-            e.failed = true;
-            e.done = true;
-            updated = true;
-            continue;
+        const doc = e.doc orelse {
+            if (self.opener == null) self.open(e.path) catch {
+                e.failed = true;
+                e.done = true;
+                updated = true;
+                continue;
+            };
+            // Back once it's open
+            self.idle = 0;
+            self.waiting = true;
+            return c.G_SOURCE_REMOVE;
         };
         if (!e.started) {
             e.started = true;
@@ -195,13 +212,68 @@ fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     return c.G_SOURCE_REMOVE;
 }
 
-/// Laid out as the preview does, for the same page numbers
-fn open(self: *FullText, e: *Entry) ?*Document {
-    var err_buf: [256]u8 = @splat(0);
-    const doc = Document.openWithLayout(self.allocator, self.io, e.path, null, Session.bookLayout(), STORE_BYTES, &err_buf) catch |err| {
-        log.info("can't search {s}: {s}", .{ e.path, @errorName(err) });
-        return null;
+/// Open the document at `path` on a thread, for `onOpened`
+fn open(self: *FullText, path: [:0]const u8) !void {
+    const op = try self.allocator.create(Opener);
+    errdefer self.allocator.destroy(op);
+    op.* = .{
+        .full_text = self,
+        .path = try self.allocator.dupeSentinel(u8, path, 0),
+        // Laid out as the preview does, for the same page numbers
+        .book = Session.bookLayout(),
     };
-    e.doc = doc;
-    return doc;
+    errdefer self.allocator.free(op.path);
+    op.thread = try std.Thread.spawn(.{}, Opener.run, .{op});
+    self.opener = op;
 }
+
+fn onOpened(userdata: ?*anyopaque) callconv(.c) void {
+    const op: *Opener = @ptrCast(@alignCast(userdata orelse return));
+    const self = op.full_text;
+    op.thread.join();
+    self.opener = null;
+    defer op.deinit();
+    // Still searched; else let go
+    for (self.entries.items) |*e| if (std.mem.eql(u8, e.path, op.path) and e.doc == null) {
+        if (op.doc) |d| {
+            e.doc = d;
+            op.doc = null;
+        } else {
+            e.failed = true;
+            e.done = true;
+        }
+        break;
+    };
+    if (!self.waiting) return;
+    self.waiting = false;
+    self.idle = c.g_idle_add(&onIdle, self);
+}
+
+const Opener = struct {
+    full_text: *FullText,
+    /// Owned
+    path: [:0]u8,
+    book: Document.BookLayout,
+    thread: std.Thread = undefined,
+    /// Set on the thread
+    doc: ?*Document = null,
+    /// The idle that hands `doc` over, set once the thread queued it
+    idle: std.atomic.Value(c_uint) = .init(0),
+
+    fn run(op: *Opener) void {
+        const self = op.full_text;
+        var err_buf: [256]u8 = @splat(0);
+        op.doc = Document.openWithLayout(self.allocator, self.io, op.path, null, op.book, STORE_BYTES, &err_buf) catch |err| blk: {
+            log.info("can't search {s}: {s}", .{ op.path, @errorName(err) });
+            break :blk null;
+        };
+        op.idle.store(c.g_idle_add_once(&onOpened, op), .release);
+    }
+
+    fn deinit(op: *Opener) void {
+        const allocator = op.full_text.allocator;
+        if (op.doc) |d| d.deinit();
+        allocator.free(op.path);
+        allocator.destroy(op);
+    }
+};
