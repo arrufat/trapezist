@@ -187,7 +187,7 @@ pub fn watch(self: *Session, path: ?[:0]const u8) void {
 fn onChangedOnDisk(userdata: ?*anyopaque) void {
     const self: *Session = cast(*Session, userdata orelse return);
     if (self.dirty) {
-        self.window().showToast("File changed on disk, your edits are kept");
+        self.window().showToast("File changed on disk. Your edits are kept.");
         return;
     }
     self.reload();
