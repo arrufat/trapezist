@@ -9,6 +9,13 @@
 #undef _FORTIFY_SOURCE
 #endif
 
+/* wasi-libc leaves wchar_t to the compiler's stddef.h, but translate-c finds musl's
+ * generic one first, which leaves it to wasi-libc */
+#if defined(TPZ_TRANSLATE_C) && defined(__wasi__)
+typedef __WCHAR_TYPE__ wchar_t;
+#define __DEFINED_wchar_t
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 

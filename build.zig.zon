@@ -8,11 +8,18 @@
             .url = "git+https://codeberg.org/ziglang/translate-c#875969d3493e245e01bf5d7860f792d8f3eb9ef5",
             .hash = "translate_c-0.0.0-Q_BUWoFOBwAhz77Zd15HCVuhTKzdUKc94kezmCeJ7IC_",
         },
+        .mupdf = .{
+            .url = "https://mupdf.com/downloads/archive/mupdf-1.28.7-source.tar.gz",
+            .hash = "N-V-__8AAGhL_grz6WTJ3ZUPB6gAq9vWsS0ioBLEOrVdax1D",
+            // Built from source only for wasm32-wasi: elsewhere it's the system's, or the AAR's
+            .lazy = true,
+        },
     },
     .paths = .{
         "build.zig",
         "build.zig.zon",
         "LICENSE",
+        "mupdf.zig",
         "data",
         "src",
     },

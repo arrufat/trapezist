@@ -1,20 +1,18 @@
 const std = @import("std");
 const Translator = @import("translate_c").Translator;
+const mupdf_source = @import("mupdf.zig");
 
 const trapezist_version = std.SemanticVersion.parse(@import("build.zig.zon").version) catch unreachable;
 
 pub fn build(b: *std.Build) void {
-    const target = b.standardTargetOptions(.{});
+    const target = withWasmExceptions(b, b.standardTargetOptions(.{}));
     const optimize = b.standardOptimizeOption(.{});
 
     const translate_c = b.dependency("translate_c", .{ .optimize = optimize });
 
-    const c_flags: []const []const u8 = &.{
-        "-std=c11",
-        "-Wall",
-        "-Wextra",
-        "-Wno-unused-parameter",
-    };
+    // The web: a wasm module for the browser, with MuPDF built from source
+    const wasi = target.result.os.tag == .wasi;
+    const c_flags: []const []const u8 = if (wasi) &(base_c_flags ++ wasm_sjlj_flags) else &base_c_flags;
 
     // GTK4 + Libadwaita C bindings
     const c_translator: Translator = .init(translate_c, .{
@@ -27,7 +25,7 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    const mupdf: MuPdf = .{
+    const mupdf: MuPdf = if (wasi) MuPdf.fromSource(b, target, optimize) orelse return else .{
         .prefix = b.option([]const u8, "mupdf-prefix", "MuPDF with include/ and lib/ here instead of the system's"),
         .lib_name = b.option([]const u8, "mupdf-lib", "MuPDF's library name (default: mupdf)") orelse "mupdf",
         .recolor = b.option(bool, "mupdf-recolor", "MuPDF has pdf_recolor_page, for grayscale compression (default: true)") orelse true,
@@ -40,7 +38,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .default_init = true,
-        .link_system_libs = if (mupdf.prefix == null) &.{.{ .name = "mupdf" }} else &.{},
+        .link_system_libs = if (mupdf.prefix == null and mupdf.lib == null) &.{.{ .name = "mupdf" }} else &.{},
         .libc_file = if (android) |a| a.libc_file else null,
     });
     mupdf_translator.addIncludePath(b.path("src/core/c"));
@@ -54,6 +52,7 @@ pub fn build(b: *std.Build) void {
         mupdf_translator.defineCMacro("__ANDROID_MIN_SDK_VERSION__", level);
     }
     if (mupdf.prefix) |prefix| mupdf_translator.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "include" }) });
+    if (mupdf.lib) |lib| mupdf_translator.addIncludePath(lib.include);
     if (!mupdf.recolor) mupdf_translator.defineCMacro("TPZ_NO_RECOLOR", null);
 
     const core: Core = .{ .mupdf = mupdf, .mupdf_c = mupdf_translator.mod, .target = target, .optimize = optimize };
@@ -142,16 +141,24 @@ pub fn build(b: *std.Build) void {
         .strip = optimize == .fast or optimize == .small,
         .imports = &.{
             // Only the tpz_ calls of capi.zig are the library's API, not the shim's
-            .{ .name = "core", .module = core.module(b, c_flags ++ .{"-fvisibility=hidden"}) },
+            .{ .name = "core", .module = core.module(b, std.mem.concat(b.allocator, []const u8, &.{ c_flags, &.{"-fvisibility=hidden"} }) catch @panic("OOM")) },
         },
     });
     lib_mod.addOptions("build_options", build_options);
 
-    const lib = b.addLibrary(.{
+    // For the web, a wasm module with no entry point that exports the tpz_ calls
+    const lib = if (wasi) b.addExecutable(.{ .name = "trapezist", .root_module = lib_mod }) else b.addLibrary(.{
         .name = "trapezist",
         .linkage = .dynamic,
         .root_module = lib_mod,
     });
+    if (wasi) {
+        lib.entry = .disabled;
+        lib.wasi_exec_model = .reactor;
+        // Only the C API, not every symbol MuPDF's libraries make visible
+        lib.root_module.export_symbol_names = cApiNames(b);
+        lib_mod.addCSourceFile(.{ .file = b.path("src/capi/wasi.c"), .flags = c_flags });
+    }
     if (android) |a| {
         lib.setLibCFile(a.libc_file);
         // The Android app's JNI glue; it copies pages into Bitmaps
@@ -200,6 +207,43 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(capi_tests).step);
 }
 
+const base_c_flags = [_][]const u8{
+    "-std=c11",
+    "-Wall",
+    "-Wextra",
+    "-Wno-unused-parameter",
+};
+
+/// setjmp and longjmp on wasm exceptions, for MuPDF's fz_try
+const wasm_sjlj_flags = [_][]const u8{
+    "-mllvm",
+    "-wasm-enable-sjlj",
+    "-mexception-handling",
+};
+
+/// The calls trapezist.h declares, by the last word before each declaration's parenthesis
+fn cApiNames(b: *std.Build) []const []const u8 {
+    const header = b.root.root_dir.handle.readFileAlloc(b.graph.io, "src/capi/trapezist.h", b.allocator, .unlimited) catch |err|
+        std.debug.panic("Reading trapezist.h: {t}", .{err});
+    var names: std.ArrayList([]const u8) = .empty;
+    var lines = std.mem.splitScalar(u8, header, '\n');
+    while (lines.next()) |line| {
+        if (line.len == 0 or line[0] == ' ' or line[0] == '#' or line[0] == '/' or line[0] == '*') continue;
+        const open = std.mem.findScalar(u8, line, '(') orelse continue;
+        const start = (std.mem.findLastAny(u8, line[0..open], " *") orelse continue) + 1;
+        if (std.mem.startsWith(u8, line[start..open], "tpz_")) names.append(b.allocator, line[start..open]) catch @panic("OOM");
+    }
+    return names.items;
+}
+
+/// The target, with wasm exceptions on wasm32-wasi: setjmp needs them
+fn withWasmExceptions(b: *std.Build, target: std.Build.ResolvedTarget) std.Build.ResolvedTarget {
+    if (target.result.os.tag != .wasi) return target;
+    var query = target.query;
+    query.cpu_features_add.addFeature(@backingInt(std.Target.wasm.Feature.exception_handling));
+    return b.resolveTargetQuery(query);
+}
+
 /// The document core as a module: src/core, with MuPDF and its shim
 const Core = struct {
     mupdf: MuPdf,
@@ -222,15 +266,31 @@ const Core = struct {
     }
 };
 
-/// Where MuPDF comes from: the system's, by pkg-config, or a prefix such as one made from
-/// MuPDF's Android AAR
+/// Where MuPDF comes from: the system's, by pkg-config, a prefix such as one made from
+/// MuPDF's Android AAR, or for the web its source, built here
 const MuPdf = struct {
-    prefix: ?[]const u8,
-    lib_name: []const u8,
-    recolor: bool,
+    prefix: ?[]const u8 = null,
+    lib_name: []const u8 = "mupdf",
+    recolor: bool = true,
+    /// Built from source, by mupdf.zig
+    lib: ?struct { artifact: *std.Build.Step.Compile, include: std.Build.LazyPath } = null,
+
+    /// null until the build runner has fetched the source
+    fn fromSource(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) ?MuPdf {
+        const dep = b.lazyDependency("mupdf", .{}) orelse return null;
+        const flags = wasm_sjlj_flags ++ .{ "-include", b.pathJoin(&.{ b.root.root_dir.path orelse ".", "src/capi/wasi_mupdf.h" }) };
+        const artifact = mupdf_source.build(b, dep, target, optimize, &flags);
+        return .{ .lib = .{ .artifact = artifact, .include = dep.path("include") } };
+    }
 
     /// The shim's C source, built against this MuPDF and linked with it
     fn addShim(m: MuPdf, b: *std.Build, mod: *std.Build.Module, flags: []const []const u8) void {
+        if (m.lib) |lib| {
+            mod.addIncludePath(lib.include);
+            mod.addCSourceFile(.{ .file = b.path("src/core/c/mupdf_shim.c"), .flags = flags });
+            mod.linkLibrary(lib.artifact);
+            return;
+        }
         if (m.prefix) |prefix| {
             mod.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "include" }) });
             mod.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "lib" }) });

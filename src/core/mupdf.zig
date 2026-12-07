@@ -216,26 +216,32 @@ pub const AnnotsInOrder = struct {
     }
 };
 
-/// Lock for MuPDF callbacks, which get no `Io` for an `Io.Mutex`: a pthread mutex, or an
-/// SRW lock on Windows. Needs no deinit
+/// Lock for MuPDF callbacks, which get no `Io` for an `Io.Mutex`: a pthread mutex, an SRW
+/// lock on Windows, or nothing on WASI, which has one thread. Needs no deinit
 pub const Mutex = struct {
     impl: Impl = .{},
 
     const windows = std.os.windows;
-    const Impl = if (builtin.os.tag == .windows) windows.SRWLOCK else std.c.pthread_mutex_t;
+    const Impl = switch (builtin.os.tag) {
+        .windows => windows.SRWLOCK,
+        .wasi => struct {},
+        else => std.c.pthread_mutex_t,
+    };
 
     pub fn lock(m: *Mutex) void {
-        if (builtin.os.tag == .windows)
-            windows.ntdll.RtlAcquireSRWLockExclusive(&m.impl)
-        else
-            _ = std.c.pthread_mutex_lock(&m.impl);
+        switch (builtin.os.tag) {
+            .windows => windows.ntdll.RtlAcquireSRWLockExclusive(&m.impl),
+            .wasi => {},
+            else => _ = std.c.pthread_mutex_lock(&m.impl),
+        }
     }
 
     pub fn unlock(m: *Mutex) void {
-        if (builtin.os.tag == .windows)
-            windows.ntdll.RtlReleaseSRWLockExclusive(&m.impl)
-        else
-            _ = std.c.pthread_mutex_unlock(&m.impl);
+        switch (builtin.os.tag) {
+            .windows => windows.ntdll.RtlReleaseSRWLockExclusive(&m.impl),
+            .wasi => {},
+            else => _ = std.c.pthread_mutex_unlock(&m.impl),
+        }
     }
 };
 
