@@ -821,8 +821,13 @@ pub fn pageDrawn(self: *Window, page_index: usize) bool {
     const key = self.viewKey(page_index, self.layout.scaleKey(self.surface_scale));
     if (!size.needsTiles()) return self.cache.get(key) != null;
     const scroll = self.scrollPos();
-    var tiles = self.layout.visibleTiles(page_index, size, scroll.x, scroll.y);
-    while (tiles.next()) |t| {
+    return self.tilesDrawn(key, self.layout.visibleTiles(page_index, size, scroll.x, scroll.y));
+}
+
+/// Whether every one of `tiles` of the page of `key` is in the cache
+fn tilesDrawn(self: *Window, key: CacheKey, tiles: anytype) bool {
+    var it = tiles;
+    while (it.next()) |t| {
         if (self.cache.get(key.tile(t.x, t.y)) == null) return false;
     }
     return true;
@@ -1530,14 +1535,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
         } else {
             const tiles = self.layout.visibleTiles(p, size, sx, sy);
             // Draw a full-page fallback underneath only while some visible tile is still streaming in
-            const missing_tile = blk: {
-                var it = tiles;
-                while (it.next()) |t| {
-                    if (self.cache.get(key.tile(t.x, t.y)) == null) break :blk true;
-                }
-                break :blk false;
-            };
-            if (missing_tile) {
+            if (!self.tilesDrawn(key, tiles)) {
                 if (self.cache.getBestFallback(key)) |fb| {
                     draw.texture(snapshot, fb.handle, rx, ry, rw, rh, true);
                 }
