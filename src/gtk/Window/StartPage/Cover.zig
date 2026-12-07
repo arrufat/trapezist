@@ -24,10 +24,11 @@ cover: *c.GdkTexture,
 /// The cover's, premultiplied RGBA, for turning it; none without a page to turn onto
 pixels: ?Pixels,
 page: ?*c.GdkTexture,
-/// The cover as last turned, and where it shows
+/// The cover as last turned, and where it shows, turned how far and drawn for what scale
 turned: ?*c.GdkTexture = null,
 turned_rect: c.graphene_rect_t = undefined,
 turned_angle: f64 = -1.0,
+turned_scale: f32 = 0.0,
 /// Degrees, from 0 when shut to `open_angle`
 angle: f64 = 0.0,
 animation: ?*c.AdwAnimation = null,
@@ -250,12 +251,15 @@ const Pixels = struct {
 /// The cover turned `degrees` toward the viewer on its left edge, seen in perspective
 /// from in front of the middle of its `w` by `h` box, drawn into pixels of its own: GSK
 /// draws a 3D transform in pieces as only part of the window redraws, seams showing
-/// between them
-fn turn(self: *Cover, degrees: f32, w: f32, h: f32) ?struct { texture: *c.GdkTexture, rect: c.graphene_rect_t } {
+/// between them. Drawn `out_scale` pixels per box unit
+fn turn(self: *Cover, degrees: f32, w: f32, h: f32, out_scale: f32) ?struct { texture: *c.GdkTexture, rect: c.graphene_rect_t } {
     const px = self.pixels orelse return null;
-    // Its pixels per box unit, kept as it turns
+    // The cover's pixels per box unit
     const scale = @as(f32, @floatFromInt(px.width)) / w;
     const v_scale = @as(f32, @floatFromInt(px.height)) / h;
+    // Its rows per row drawn, averaged over as it is drawn smaller
+    const rows: usize = std.math.clamp(@as(usize, @intFromFloat(@ceil(v_scale / out_scale - 0.01))), 1, 4);
+    const m: f32 = @floatFromInt(rows);
     const theta = std.math.degreesToRadians(degrees);
     const sin = @sin(theta);
     const cos = @cos(theta);
@@ -266,40 +270,42 @@ fn turn(self: *Cover, degrees: f32, w: f32, h: f32) ?struct { texture: *c.GdkTex
     const left = @min(-w / 2, edge);
     const right = @max(-w / 2, edge);
     const half_h = h / 2 * grown;
-    // In its pixels, a pixel around for the edges' smoothing
-    const ox = @floor(left * scale) - 1;
-    const oy = @floor(-half_h * scale) - 1;
-    const ow: usize = @intFromFloat(@ceil(right * scale) - ox + 1);
-    const oh: usize = @intFromFloat(@ceil(half_h * scale) - oy + 1);
+    // In pixels drawn, a pixel around for the edges' smoothing
+    const ox = @floor(left * out_scale) - 1;
+    const oy = @floor(-half_h * out_scale) - 1;
+    const ow: usize = @intFromFloat(@ceil(right * out_scale) - ox + 1);
+    const oh: usize = @intFromFloat(@ceil(half_h * out_scale) - oy + 1);
     const stride = ow * 4;
     const len = stride * oh;
     const out: [*]u8 = @ptrCast(c.g_malloc0(len) orelse return null);
     const shade = 1.0 - 0.3 * sin;
     for (0..ow) |i| {
-        const x = (ox + @as(f32, @floatFromInt(i)) + 0.5) / scale;
-        // Along the cover, and how far it runs across the pixel, to average over it
+        const x = (ox + @as(f32, @floatFromInt(i)) + 0.5) / out_scale;
+        // Along the cover, and how many of its pixels run across the pixel, to average over
         const denominator = d * cos + x * sin;
         if (denominator <= 0) continue;
         const du = (d * d * cos - d * w / 2 * sin) / (denominator * denominator);
-        const samples: usize = std.math.clamp(@as(usize, @intFromFloat(@ceil(du))), 1, 8);
+        const samples: usize = std.math.clamp(@as(usize, @intFromFloat(@ceil(du * scale / out_scale - 0.01))), 1, 8);
         const n: f32 = @floatFromInt(samples);
         // Where each sample falls along the cover, the same down the column, and how much
         // nearer the viewer it is there
         var tx: [8]f32 = undefined;
         var far: [8]f32 = undefined;
         for (0..samples) |k| {
-            const sx = x + ((@as(f32, @floatFromInt(k)) + 0.5) / n - 0.5) / scale;
+            const sx = x + ((@as(f32, @floatFromInt(k)) + 0.5) / n - 0.5) / out_scale;
             const u = (sx * d + d * w / 2) / (d * cos + sx * sin);
             tx[k] = u * scale;
             far[k] = (d - u * sin) / d;
         }
         for (0..oh) |j| {
-            const y = (oy + @as(f32, @floatFromInt(j)) + 0.5) / scale;
             var acc: [4]f32 = .{ 0, 0, 0, 0 };
-            for (0..samples) |k| px.sample(tx[k], (y * far[k] + h / 2) * v_scale, &acc);
+            for (0..rows) |l| {
+                const y = (oy + @as(f32, @floatFromInt(j)) + (@as(f32, @floatFromInt(l)) + 0.5) / m) / out_scale;
+                for (0..samples) |k| px.sample(tx[k], (y * far[k] + h / 2) * v_scale, &acc);
+            }
             const at = j * stride + i * 4;
             for (out[at..][0..4], acc, 0..) |*o, a, ch| {
-                const value = a / n * (if (ch < 3) shade else 1.0);
+                const value = a / (n * m) * (if (ch < 3) shade else 1.0);
                 o.* = @intFromFloat(std.math.clamp(@round(value), 0, 255));
             }
         }
@@ -308,8 +314,8 @@ fn turn(self: *Cover, degrees: f32, w: f32, h: f32) ?struct { texture: *c.GdkTex
     return .{
         .texture = texture,
         .rect = .{
-            .origin = .{ .x = w / 2 + ox / scale, .y = h / 2 + oy / scale },
-            .size = .{ .width = @as(f32, @floatFromInt(ow)) / scale, .height = @as(f32, @floatFromInt(oh)) / scale },
+            .origin = .{ .x = w / 2 + ox / out_scale, .y = h / 2 + oy / out_scale },
+            .size = .{ .width = @as(f32, @floatFromInt(ow)) / out_scale, .height = @as(f32, @floatFromInt(oh)) / out_scale },
         },
     };
 }
@@ -329,11 +335,15 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int, heig
     }
     roundedPicture(snapshot, page, fit(page, w, h));
 
-    if (self.turned_angle != self.angle) {
+    // As many pixels as the screen shows, none finer than the cover's own
+    const cover_scale = @as(f32, @floatFromInt(c.gdk_texture_get_width(self.cover))) / w;
+    const out_scale = @min(@as(f32, @floatCast(Canvas.getSurfaceScale(self.widget))), cover_scale);
+    if (self.turned_angle != self.angle or self.turned_scale != out_scale) {
         if (self.turned) |t| c.g_object_unref(t);
         self.turned = null;
         self.turned_angle = self.angle;
-        if (self.turn(@floatCast(self.angle), w, h)) |turned| {
+        self.turned_scale = out_scale;
+        if (self.turn(@floatCast(self.angle), w, h, out_scale)) |turned| {
             self.turned = turned.texture;
             self.turned_rect = turned.rect;
         }
