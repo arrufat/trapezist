@@ -65,6 +65,8 @@ scope_content: *c.GtkCheckButton,
 search_status: *c.GtkLabel,
 /// Null while not searching
 search_mode: ?SearchMode = null,
+/// What the last search searched, for typing to search the same
+last_mode: SearchMode = .name,
 /// Set while the search buttons are set to match `search_mode`
 syncing_search: bool = false,
 /// Set in `connect`
@@ -472,6 +474,7 @@ pub fn openSearch(self: *StartPage, mode: SearchMode) void {
 fn setSearchScope(self: *StartPage, mode: SearchMode) void {
     const changed = self.search_mode != mode;
     self.search_mode = mode;
+    self.last_mode = mode;
     self.syncSearchButtons();
     const w = self.window();
     // Holding what is searched
@@ -480,6 +483,30 @@ fn setSearchScope(self: *StartPage, mode: SearchMode) void {
     c.gtk_search_entry_set_placeholder_text(self.search_entry, if (mode == .text) tr("Search document content…") else tr("Search document names…"));
     w.showHeaderSearch(true);
     if (changed) self.searchChanged();
+}
+
+/// A printable key, typed with no shortcut modifier, starts a search with it, or adds it to
+/// the search going on
+pub fn typeToSearch(self: *StartPage, keyval: c.guint, state: c.GdkModifierType) bool {
+    if ((state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SUPER_MASK)) != 0) return false;
+    const ch = c.gdk_keyval_to_unicode(keyval);
+    // Space selects cards, as do the arrows and Enter
+    if (ch <= ' ' or ch == 0x7f) return false;
+    if (!self.has_listable) return false;
+    var buf: [8]u8 = undefined;
+    const len = std.unicode.utf8Encode(@intCast(ch), &buf) catch return false;
+    const editable = cast(*c.GtkEditable, self.search_entry);
+    if (self.search_mode == null) {
+        c.gtk_editable_set_text(editable, "");
+        self.openSearch(self.last_mode);
+    } else {
+        _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.search_entry));
+    }
+    // At the end, in characters
+    var pos: c_int = @intCast(c.g_utf8_strlen(c.gtk_editable_get_text(editable), -1));
+    c.gtk_editable_insert_text(editable, &buf, @intCast(len), &pos);
+    c.gtk_editable_set_position(editable, -1);
+    return true;
 }
 
 pub fn closeSearch(self: *StartPage) void {
