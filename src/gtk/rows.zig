@@ -1,8 +1,11 @@
-//! Preference rows; `parent` is a preferences group or an expander row
+//! Preference rows; `parent` is a preferences group or an expander row. Titles and
+//! subtitles come translated, except `comboRow`'s labels.
 
 const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
+const i18n = @import("i18n.zig");
+const tr = i18n.tr;
 
 pub fn group(page: *c.AdwPreferencesPage, title: ?[*:0]const u8, description: ?[*:0]const u8) *c.AdwPreferencesGroup {
     const g = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
@@ -89,8 +92,11 @@ fn findSpinButton(widget: *c.GtkWidget) ?*c.GtkSpinButton {
     return null;
 }
 
+/// `labels` are marked with `i18n.mark` and translated here
 pub fn comboRow(parent: anytype, title: [*:0]const u8, labels: [*:null]const ?[*:0]const u8, selected: usize) *c.AdwComboRow {
-    const model = c.gtk_string_list_new(@ptrCast(labels));
+    const model = c.gtk_string_list_new(null);
+    var i: usize = 0;
+    while (labels[i]) |label| : (i += 1) c.gtk_string_list_append(model, tr(label));
     const row = ui.cast(*c.AdwComboRow, c.adw_combo_row_new());
     c.adw_combo_row_set_model(row, ui.cast(*c.GListModel, model));
     c.g_object_unref(model);

@@ -4,10 +4,12 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const settings = @import("../settings.zig");
 
 /// In the order of `settings.BookFont`
-const family_names = [_][*:0]const u8{ "Original", "Serif", "Sans", "Mono" };
+const family_names = [_][*:0]const u8{ i18n.mark("Original"), i18n.mark("Serif"), i18n.mark("Sans"), i18n.mark("Mono") };
 
 const SIZE_LABEL_KEY = "tpz-size-label";
 const FAMILY_GROUP_KEY = "tpz-family-group";
@@ -22,21 +24,21 @@ pub fn create() *c.GtkWidget {
 
     // Size: [−] 11 pt [+]
     const size_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 12);
-    const size_title = c.gtk_label_new("Size");
+    const size_title = c.gtk_label_new(tr("Size"));
     c.gtk_widget_set_hexpand(size_title, 1);
     c.gtk_label_set_xalign(ui.cast(*c.GtkLabel, size_title), 0.0);
     c.gtk_box_append(ui.cast(*c.GtkBox, size_box), size_title);
     const stepper = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(stepper, "linked");
-    const smaller = ui.iconButton("list-remove-symbolic", "Smaller Text", &.{});
+    const smaller = ui.iconButton("list-remove-symbolic", tr("Smaller Text"), &.{});
     // Clicking the size resets it, as in GNOME Text Editor's zoom
     const size_label = c.gtk_label_new("");
     c.gtk_label_set_width_chars(ui.cast(*c.GtkLabel, size_label), 6);
     c.gtk_widget_add_css_class(size_label, "numeric");
     const reset = c.gtk_button_new();
     c.gtk_button_set_child(ui.cast(*c.GtkButton, reset), size_label);
-    c.gtk_widget_set_tooltip_text(reset, "Reset Text Size");
-    const larger = ui.iconButton("list-add-symbolic", "Larger Text", &.{});
+    c.gtk_widget_set_tooltip_text(reset, tr("Reset Text Size"));
+    const larger = ui.iconButton("list-add-symbolic", tr("Larger Text"), &.{});
     c.gtk_box_append(ui.cast(*c.GtkBox, stepper), smaller);
     c.gtk_box_append(ui.cast(*c.GtkBox, stepper), reset);
     c.gtk_box_append(ui.cast(*c.GtkBox, stepper), larger);
@@ -47,20 +49,20 @@ pub fn create() *c.GtkWidget {
     const group = ui.cast(*c.AdwToggleGroup, c.adw_toggle_group_new());
     for (family_names) |name| {
         const t = c.adw_toggle_new();
-        c.adw_toggle_set_label(t, name);
+        c.adw_toggle_set_label(t, tr(name));
         c.adw_toggle_group_add(group, t);
     }
     c.gtk_box_append(ui.cast(*c.GtkBox, box), ui.cast(*c.GtkWidget, group));
 
     // Publisher Styles: the book's own margins, colors, indents and fonts
     const styles_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 12);
-    const styles_title = c.gtk_label_new_with_mnemonic("_Publisher Styles");
+    const styles_title = c.gtk_label_new_with_mnemonic(tr("_Publisher Styles"));
     c.gtk_widget_set_hexpand(styles_title, 1);
     c.gtk_label_set_xalign(ui.cast(*c.GtkLabel, styles_title), 0.0);
     c.gtk_box_append(ui.cast(*c.GtkBox, styles_box), styles_title);
     const styles = c.gtk_switch_new();
     c.gtk_widget_set_valign(styles, c.GTK_ALIGN_CENTER);
-    c.gtk_widget_set_tooltip_text(styles, "Use the Book's Own Styles");
+    c.gtk_widget_set_tooltip_text(styles, tr("Use the Book's Own Styles"));
     c.gtk_label_set_mnemonic_widget(ui.cast(*c.GtkLabel, styles_title), styles);
     c.gtk_box_append(ui.cast(*c.GtkBox, styles_box), styles);
     c.gtk_box_append(ui.cast(*c.GtkBox, box), styles_box);
@@ -83,8 +85,10 @@ pub fn create() *c.GtkWidget {
 fn sync(box: *c.GtkWidget) void {
     const obj = ui.cast(*c.GObject, box);
     const label = ui.cast(*c.GtkLabel, c.g_object_get_data(obj, SIZE_LABEL_KEY).?);
-    var buf: [16]u8 = undefined;
-    const text = std.fmt.bufPrintSentinel(&buf, "{d} pt", .{settings.current.ebook_font_size}, 0) catch return;
+    var buf: [32]u8 = undefined;
+    // Translators: the books' text size in points
+    const text = i18n.print(&buf, tr("%d pt"), .{@as(c_int, settings.current.ebook_font_size)});
+
     c.gtk_label_set_text(label, text.ptr);
     const group = ui.cast(*c.AdwToggleGroup, c.g_object_get_data(obj, FAMILY_GROUP_KEY).?);
     // Setting the same typeface is a no-op, so this causes no relayout

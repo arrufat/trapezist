@@ -4,6 +4,8 @@ const Pad = @This();
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const signatures = @import("../signatures.zig");
 
 const Point = struct { x: f64, y: f64 };
@@ -48,9 +50,9 @@ pub fn show(
     c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, area), &onDraw, self, null);
     _ = ui.onDrag(area, 1, &onDragBegin, &onDragUpdate, null, self);
 
-    const hint = c.gtk_label_new("Sign above");
+    const hint = c.gtk_label_new(tr("Sign above"));
     c.gtk_widget_add_css_class(hint, "dim-label");
-    const clear = c.gtk_button_new_with_mnemonic("C_lear");
+    const clear = c.gtk_button_new_with_mnemonic(tr("C_lear"));
     c.gtk_widget_set_halign(clear, c.GTK_ALIGN_END);
     const below = c.gtk_center_box_new();
     c.gtk_center_box_set_center_widget(ui.cast(*c.GtkCenterBox, below), hint);
@@ -62,7 +64,7 @@ pub fn show(
     c.gtk_widget_set_margin_top(box, 6);
     c.gtk_widget_set_margin_bottom(box, 18);
 
-    const h = ui.actionHeader("_Save");
+    const h = ui.actionHeader(tr("_Save"));
     const cancel = h.cancel;
     const save = h.action;
     c.gtk_widget_set_sensitive(save, 0);
@@ -71,7 +73,7 @@ pub fn show(
     c.adw_toolbar_view_add_top_bar(ui.cast(*c.AdwToolbarView, toolbar), h.header);
     c.adw_toolbar_view_set_content(ui.cast(*c.AdwToolbarView, toolbar), box);
     const dialog = ui.cast(*c.AdwDialog, c.adw_dialog_new());
-    c.adw_dialog_set_title(dialog, "Draw Signature");
+    c.adw_dialog_set_title(dialog, tr("Draw Signature"));
     c.adw_dialog_set_child(dialog, toolbar);
 
     self.* = .{

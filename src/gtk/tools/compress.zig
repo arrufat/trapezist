@@ -4,18 +4,20 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
 const Document = @import("core").Document;
 pub const Options = Document.CompressOptions;
 
-/// Each level adds to the one before
+/// Each level adds to the one before; marked for translation
 const garbage_levels = [_][*:0]const u8{
-    "Keep every object",
-    "Remove unused objects",
-    "Remove unused objects and renumber the rest",
-    "Also merge duplicate objects",
-    "Also merge duplicate streams, slowest",
+    i18n.mark("Keep every object"),
+    i18n.mark("Remove unused objects"),
+    i18n.mark("Remove unused objects and renumber the rest"),
+    i18n.mark("Also merge duplicate objects"),
+    i18n.mark("Also merge duplicate streams, slowest"),
 };
 
 const DEFAULT_DPI = 150;
@@ -27,14 +29,14 @@ const Level = enum(u2) {
     smallest,
     custom,
 
-    const labels = [_:null]?[*:0]const u8{ "Lossless", "Balanced", "Smallest", "Custom" };
+    const labels = [_:null]?[*:0]const u8{ i18n.mark("Lossless"), i18n.mark("Balanced"), i18n.mark("Smallest"), i18n.mark("Custom") };
 
     fn subtitle(self: Level) [*:0]const u8 {
         return switch (self) {
-            .lossless => "Pages look the same",
-            .balanced => "Images at 150 dpi",
-            .smallest => "Images at 100 dpi, in lower quality",
-            .custom => "Choose each step",
+            .lossless => tr("Pages look the same"),
+            .balanced => tr("Images at 150 dpi"),
+            .smallest => tr("Images at 100 dpi, in lower quality"),
+            .custom => tr("Choose each step"),
         };
     }
 
@@ -103,15 +105,15 @@ pub fn show(
     comptime onChosen: fn (*T, Options) void,
 ) void {
     const state = allocator.create(State) catch return;
-    const d = tools.Dialog.create("Compress PDF", "C_ompress…", unsaved);
+    const d = tools.Dialog.create(tr("Compress PDF"), tr("C_ompress…"), unsaved);
 
     const levels = d.group(null, null);
-    const level_row = rows.comboRow(levels, "Compression", &Level.labels, @intFromEnum(last_level));
-    const grayscale = rows.switchRow(levels, "Grayscale", "Turn colors gray, for black and white printing", last.grayscale);
+    const level_row = rows.comboRow(levels, tr("Compression"), &Level.labels, @backingInt(last_level));
+    const grayscale = rows.switchRow(levels, tr("Grayscale"), tr("Turn colors gray, for black and white printing"), last.grayscale);
 
-    const objects = d.group("Objects", null);
+    const objects = d.group(tr("Objects"), null);
     const garbage_row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, garbage_row), "Garbage Collection");
+    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, garbage_row), tr("Garbage Collection"));
     const scale = c.gtk_scale_new_with_range(c.GTK_ORIENTATION_HORIZONTAL, 0, garbage_levels.len - 1, 1);
     const range = ui.cast(*c.GtkRange, scale);
     c.gtk_scale_set_draw_value(ui.cast(*c.GtkScale, scale), 0);
@@ -122,23 +124,22 @@ pub fn show(
     c.gtk_range_set_value(range, @floatFromInt(last.garbage));
     c.adw_action_row_add_suffix(garbage_row, scale);
     c.adw_preferences_group_add(objects, ui.cast(*c.GtkWidget, garbage_row));
-    c.adw_action_row_set_subtitle(garbage_row, garbage_levels[last.garbage]);
+    c.adw_action_row_set_subtitle(garbage_row, tr(garbage_levels[last.garbage]));
     ui.connect(scale, "value-changed", &onGarbageChanged, state);
 
-    const object_streams = rows.switchRow(objects, "Object Streams", "Pack objects into compressed streams", last.object_streams);
-    const max_effort = rows.switchRow(objects, "Maximum Effort", "Slower, slightly smaller", last.max_effort);
+    const object_streams = rows.switchRow(objects, tr("Object Streams"), tr("Pack objects into compressed streams"), last.object_streams);
+    const max_effort = rows.switchRow(objects, tr("Maximum Effort"), tr("Slower, slightly smaller"), last.max_effort);
 
-    const content = d.group("Content", null);
-    const clean_content = rows.switchRow(content, "Clean Content Streams", "Rewrite page drawing more compactly", last.clean_content);
-    const sanitize = rows.switchRow(content, "Remove Invisible Content", "Drop drawing that isn't seen", last.sanitize);
-    const subset_fonts = rows.switchRow(content, "Subset Fonts", "Keep only the characters used, experimental", last.subset_fonts);
+    const content = d.group(tr("Content"), null);
+    const clean_content = rows.switchRow(content, tr("Clean Content Streams"), tr("Rewrite page drawing more compactly"), last.clean_content);
+    const sanitize = rows.switchRow(content, tr("Remove Invisible Content"), tr("Drop drawing that isn't seen"), last.sanitize);
+    const subset_fonts = rows.switchRow(content, tr("Subset Fonts"), tr("Keep only the characters used, experimental"), last.subset_fonts);
 
-    const images = d.group("Images", "An image is replaced only if the new one is smaller");
-    const downsample = rows.expanderRow(images, "Downsample", "Reduce images to a resolution", last.image_dpi != null);
-    const dpi = rows.spinRow(downsample, "Resolution", "Dots per inch, for images above 1.5× this", 36, 600, @floatFromInt(last.image_dpi orelse DEFAULT_DPI));
-    const recompress = rows.expanderRow(images, "Recompress as JPEG", "Lossy, for color and gray images", last.jpeg_quality != null);
-    const quality = rows.spinRow(recompress, "Quality", "1 is the smallest, 100 the best", 1, 100, @floatFromInt(last.jpeg_quality orelse DEFAULT_QUALITY));
-
+    const images = d.group(tr("Images"), tr("An image is replaced only if the new one is smaller"));
+    const downsample = rows.expanderRow(images, tr("Downsample"), tr("Reduce images to a resolution"), last.image_dpi != null);
+    const dpi = rows.spinRow(downsample, tr("Resolution"), tr("Dots per inch, for images above 1.5× this"), 36, 600, @floatFromInt(last.image_dpi orelse DEFAULT_DPI));
+    const recompress = rows.expanderRow(images, tr("Recompress as JPEG"), tr("Lossy, for color and gray images"), last.jpeg_quality != null);
+    const quality = rows.spinRow(recompress, tr("Quality"), tr("1 is the smallest, 100 the best"), 1, 100, @floatFromInt(last.jpeg_quality orelse DEFAULT_QUALITY));
 
     state.* = .{
         .allocator = allocator,
@@ -166,7 +167,7 @@ pub fn show(
 }
 
 fn level(state: *const State) Level {
-    return @enumFromInt(@min(c.adw_combo_row_get_selected(state.level_row), @intFromEnum(Level.custom)));
+    return @fromBackingInt(@intCast(@min(c.adw_combo_row_get_selected(state.level_row), @backingInt(Level.custom))));
 }
 
 /// The steps show only for a custom level
@@ -203,7 +204,7 @@ fn garbageLevel(range: *c.GtkRange) u3 {
 
 fn onGarbageChanged(range: *c.GtkRange, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
-    c.adw_action_row_set_subtitle(state.garbage_row, garbage_levels[garbageLevel(range)]);
+    c.adw_action_row_set_subtitle(state.garbage_row, tr(garbage_levels[garbageLevel(range)]));
 }
 
 fn onCompress(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {

@@ -4,6 +4,8 @@ const Progress = @This();
 
 const c = @import("c");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 
 banner: *c.AdwBanner,
 /// The task shown, which alone can change or hide the banner
@@ -26,7 +28,7 @@ pub fn show(self: *Progress, owner: *anyopaque, title: [*:0]const u8, on_stop: ?
     self.owner = owner;
     self.on_stop = on_stop;
     c.adw_banner_set_title(self.banner, title);
-    c.adw_banner_set_button_label(self.banner, if (on_stop != null) "_Stop" else null);
+    c.adw_banner_set_button_label(self.banner, if (on_stop != null) tr("_Stop") else null);
     c.adw_banner_set_revealed(self.banner, 1);
 }
 

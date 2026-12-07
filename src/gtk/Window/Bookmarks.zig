@@ -10,6 +10,8 @@ const bookmarks = @import("core").bookmarks;
 const dialogs = @import("../dialogs.zig");
 const menus = @import("../menus.zig");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const cast = ui.cast;
 
 /// Bookmark the outline's menu was opened on, or a key targets
@@ -34,9 +36,10 @@ pub fn add(self: *Bookmarks, page: usize, y_pt: f32) void {
     if (self.outline() == null) return;
     self.adding = .{ .page = page, .y_pt = y_pt };
     var page_buf: [24]u8 = undefined;
-    var name_buf: [48]u8 = undefined;
-    const name = std.fmt.bufPrintSentinel(&name_buf, "Page {s}", .{ui.pageLabel(w.doc, page, &page_buf)}, 0) catch "Bookmark";
-    dialogs.promptText(cast(*c.GtkWidget, w.window), "Add Bookmark", "_Add", name.ptr, Bookmarks, self, onAddNamed);
+    var name_buf: [128]u8 = undefined;
+    // Translators: a new bookmark's name, with the page's number or printed label
+    const name = i18n.print(&name_buf, tr("Page %s"), .{ui.pageLabel(w.doc, page, &page_buf).ptr});
+    dialogs.promptText(cast(*c.GtkWidget, w.window), tr("Add Bookmark"), tr("_Add"), name.ptr, Bookmarks, self, onAddNamed);
 }
 
 /// Ask the name of a bookmark at the line atop the view, or the current page's top if
@@ -68,7 +71,7 @@ pub fn rename(self: *Bookmarks, index: usize) void {
     if (index >= items.len) return;
     self.context = index;
     const w = self.window();
-    dialogs.promptText(cast(*c.GtkWidget, w.window), "Rename Bookmark", "_Rename", items[index].title.ptr, Bookmarks, self, onRenamed);
+    dialogs.promptText(cast(*c.GtkWidget, w.window), tr("Rename Bookmark"), tr("_Rename"), items[index].title.ptr, Bookmarks, self, onRenamed);
 }
 
 fn onRenamed(self: *Bookmarks, title: [:0]const u8) void {
@@ -108,7 +111,7 @@ fn prevStart(items: []const Document.OutlineItem, index: usize) usize {
 fn write(self: *Bookmarks, items: []const Document.OutlineItem, select: usize) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    doc.setOutline(items) catch return w.showDocError("Couldn't edit the bookmarks");
+    doc.setOutline(items) catch return w.showDocError(tr("Couldn't edit the bookmarks"));
     if (items.len > 0) w.sidebar.selectOutline(select);
 }
 

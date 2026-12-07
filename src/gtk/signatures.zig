@@ -3,6 +3,8 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
+const i18n = @import("i18n.zig");
+const tr = i18n.tr;
 const rows = @import("rows.zig");
 const dialogs = @import("dialogs.zig");
 pub const Pad = @import("signatures/Pad.zig");
@@ -144,17 +146,17 @@ const PATH_KEY = "tpz-signature-path";
 pub fn showManager(allocator: std.mem.Allocator, parent: *c.GtkWidget) void {
     const m = allocator.create(Manager) catch return;
     const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
-    const group = rows.group(page, "Signatures", null);
+    const group = rows.group(page, tr("Signatures"), null);
     // Text buttons would stretch to the title and description beside them
     const actions = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
     c.gtk_widget_set_valign(actions, c.GTK_ALIGN_CENTER);
-    const draw_btn = ui.iconButton("document-edit-symbolic", "Draw a Signature", &.{"flat"});
-    const import_btn = ui.iconButton("document-open-symbolic", "Import a Picture", &.{"flat"});
+    const draw_btn = ui.iconButton("document-edit-symbolic", tr("Draw a Signature"), &.{"flat"});
+    const import_btn = ui.iconButton("document-open-symbolic", tr("Import a Picture"), &.{"flat"});
     c.gtk_box_append(ui.cast(*c.GtkBox, actions), draw_btn);
     c.gtk_box_append(ui.cast(*c.GtkBox, actions), import_btn);
     c.adw_preferences_group_set_header_suffix(group, actions);
 
-    const dialog = ui.pageDialog("Manage Signatures", &.{c.adw_header_bar_new()}, page, 440);
+    const dialog = ui.pageDialog(tr("Manage Signatures"), &.{c.adw_header_bar_new()}, page, 440);
 
     m.* = .{ .allocator = allocator, .dialog = dialog, .group = group };
     refresh(m);
@@ -169,7 +171,7 @@ fn refresh(m: *Manager) void {
     m.rows.clearRetainingCapacity();
     const paths = list(m.allocator);
     defer freeList(m.allocator, paths);
-    c.adw_preferences_group_set_description(m.group, if (paths.len == 0) "Draw a signature or import a picture of one" else null);
+    c.adw_preferences_group_set_description(m.group, if (paths.len == 0) tr("Draw a signature or import a picture of one") else null);
     for (paths) |path| {
         const row = c.adw_action_row_new();
         const pic = thumbnail(path, 240, 72);
@@ -177,7 +179,7 @@ fn refresh(m: *Manager) void {
         c.gtk_widget_set_margin_top(pic, 6);
         c.gtk_widget_set_margin_bottom(pic, 6);
         c.adw_action_row_add_prefix(ui.cast(*c.AdwActionRow, row), pic);
-        const del = ui.iconButton("user-trash-symbolic", "Delete Signature", &.{"flat"});
+        const del = ui.iconButton("user-trash-symbolic", tr("Delete Signature"), &.{"flat"});
         c.gtk_widget_set_valign(del, c.GTK_ALIGN_CENTER);
         c.g_object_set_data_full(ui.cast(*c.GObject, del), PATH_KEY, c.g_strdup(path.ptr), &c.g_free);
         ui.connect(del, "clicked", &onDelete, m);
@@ -225,11 +227,11 @@ fn onDraw(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 fn onImport(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const m = ui.cast(*Manager, data.?);
     const root = c.gtk_widget_get_root(ui.cast(*c.GtkWidget, m.dialog)) orelse return;
-    dialogs.showOpenDialog(ui.cast(*c.GtkWindow, root), dialogs.fileDialog("Import Signature", .images), Manager, m, onImportChosen);
+    dialogs.showOpenDialog(ui.cast(*c.GtkWindow, root), dialogs.fileDialog(tr("Import Signature"), .images), Manager, m, onImportChosen);
 }
 
 fn onImportChosen(m: *Manager, path: [:0]const u8) void {
-    if (!import(path)) return dialogs.showMessage(ui.cast(*c.GtkWidget, m.dialog), "Couldn't Import the Picture", "The picture is unreadable or blank.");
+    if (!import(path)) return dialogs.showMessage(ui.cast(*c.GtkWidget, m.dialog), tr("Couldn't Import the Picture"), tr("The picture is unreadable or blank."));
     refresh(m);
 }
 

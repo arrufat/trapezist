@@ -3,6 +3,8 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
+const i18n = @import("i18n.zig");
+const tr = i18n.tr;
 const rows = @import("rows.zig");
 const decorations = @import("decorations.zig");
 const Window = @import("Window.zig");
@@ -171,27 +173,27 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     // GNOME apps draw their own title bar; on GNOME the choice shows only once changed,
     // so it can be changed back
     if (!decorations.onGnome() or current.server_decorations != null) {
-        const window = rows.group(page, "Window", null);
-        const deco_row = rows.switchRow(window, "System Title Bar", "Let the system draw the window frame", decorations.serverSide());
+        const window = rows.group(page, tr("Window"), null);
+        const deco_row = rows.switchRow(window, tr("System Title Bar"), tr("Let the system draw the window frame"), decorations.serverSide());
         ui.connect(deco_row, "notify::active", &onDecorationsChanged, null);
     }
 
-    const books = rows.group(page, "Books", null);
-    const size_row = rows.spinRow(books, "Font Size", "For EPUB, MOBI and FB2 books", ebook_font_sizes.min, ebook_font_sizes.max, @floatFromInt(current.ebook_font_size));
+    const books = rows.group(page, tr("Books"), null);
+    const size_row = rows.spinRow(books, tr("Font Size"), tr("For EPUB, MOBI and FB2 books"), ebook_font_sizes.min, ebook_font_sizes.max, @floatFromInt(current.ebook_font_size));
     rows.setUnit(size_row, "pt");
     ui.connect(size_row, "notify::value", &onFontSizeChanged, null);
 
-    const annots = rows.group(page, "Annotations", null);
-    const author_row = rows.entryRow(annots, "Author", annotAuthor().ptr);
+    const annots = rows.group(page, tr("Annotations"), null);
+    const author_row = rows.entryRow(annots, tr("Author"), annotAuthor().ptr);
     // Saved on apply, not at each key
     c.adw_entry_row_set_show_apply_button(author_row, 1);
     ui.connect(author_row, "apply", &onAuthorApplied, null);
 
-    const images = rows.group(page, "Images", null);
-    const drag_row = rows.switchRow(images, "Drag Image Data", "For apps that don't accept files", current.drag_image_data);
+    const images = rows.group(page, tr("Images"), null);
+    const drag_row = rows.switchRow(images, tr("Drag Image Data"), tr("For apps that don't accept files"), current.drag_image_data);
     ui.connect(drag_row, "notify::active", &onDragImageDataChanged, null);
 
-    c.adw_dialog_present(ui.pageDialog("Preferences", &.{c.adw_header_bar_new()}, page, 560), parent);
+    c.adw_dialog_present(ui.pageDialog(tr("Preferences"), &.{c.adw_header_bar_new()}, page, 560), parent);
 }
 
 fn onDragImageDataChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {

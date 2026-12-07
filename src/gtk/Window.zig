@@ -31,6 +31,8 @@ const PageZoom = @import("Window/PageZoom.zig");
 const recents = @import("recents.zig");
 const keymap = @import("keymap.zig");
 const ui = @import("ui.zig");
+const i18n = @import("i18n.zig");
+const tr = i18n.tr;
 const draw = @import("draw.zig");
 const Canvas = @import("Canvas.zig");
 const dialogs = @import("dialogs.zig");
@@ -200,7 +202,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.adw_header_bar_set_title_widget(header_bar, cast(*c.GtkWidget, window_title));
 
     // Left header controls (Open is in the main menu)
-    const sidebar_btn = ui.iconButton("sidebar-show-symbolic", "Toggle Sidebar", &.{});
+    const sidebar_btn = ui.iconButton("sidebar-show-symbolic", tr("Toggle Sidebar"), &.{});
     c.adw_header_bar_pack_start(header_bar, sidebar_btn);
 
     // Page indicator: [ entry ] / N
@@ -209,7 +211,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_editable_set_width_chars(cast(*c.GtkEditable, page_entry), 4);
     c.gtk_editable_set_max_width_chars(cast(*c.GtkEditable, page_entry), 5);
     c.gtk_editable_set_alignment(cast(*c.GtkEditable, page_entry), 0.5);
-    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, page_entry), "Go to Page");
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, page_entry), tr("Go to Page"));
     const page_total_label: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new("/ 0"));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, page_total_label), "dim-label");
     // Ellipsize rather than widen the header as the label grows
@@ -230,7 +232,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_widget_set_visible(cast(*c.GtkWidget, annot_bar.toggle), 0);
     c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, annot_bar.toggle));
     // Takes Annotate's place while organizing pages
-    const organize_done = c.gtk_button_new_with_mnemonic("_Done");
+    const organize_done = c.gtk_button_new_with_mnemonic(tr("_Done"));
     c.gtk_widget_add_css_class(organize_done, "suggested-action");
     c.gtk_widget_set_visible(organize_done, 0);
     c.adw_header_bar_pack_end(header_bar, organize_done);
@@ -247,7 +249,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const start_menu_btn: *c.GtkMenuButton = cast(*c.GtkMenuButton, c.gtk_menu_button_new());
     c.gtk_menu_button_set_menu_model(start_menu_btn, c.gtk_menu_button_get_menu_model(cast(*c.GtkMenuButton, main_menu_btn)));
     c.gtk_menu_button_set_icon_name(start_menu_btn, "open-menu-symbolic");
-    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, start_menu_btn), "Main Menu");
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, start_menu_btn), tr("Main Menu"));
 
     // Narrow windows drop controls also in menus or keys, to fit down to 360px
     const narrow = dialogs.setupAdaptiveLayout(win, split_view, &.{
@@ -260,10 +262,10 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const zoom_col: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 8));
     c.gtk_widget_set_halign(cast(*c.GtkWidget, zoom_col), c.GTK_ALIGN_END);
     const floating_classes: []const [*:0]const u8 = &.{ "circular", "tpz-floating" };
-    const zoom_btn_w = ui.iconButton("zoom-fit-best-symbolic", "Fit Page", floating_classes);
+    const zoom_btn_w = ui.iconButton("zoom-fit-best-symbolic", tr("Fit Page"), floating_classes);
     const zoom_button: *c.GtkButton = cast(*c.GtkButton, zoom_btn_w);
-    const zoom_in_btn = ui.iconButton("zoom-in-symbolic", "Zoom In", floating_classes);
-    const zoom_out_btn = ui.iconButton("zoom-out-symbolic", "Zoom Out", floating_classes);
+    const zoom_in_btn = ui.iconButton("zoom-in-symbolic", tr("Zoom In"), floating_classes);
+    const zoom_out_btn = ui.iconButton("zoom-out-symbolic", tr("Zoom Out"), floating_classes);
     c.gtk_box_append(zoom_col, zoom_btn_w);
     c.gtk_box_append(zoom_col, zoom_in_btn);
     c.gtk_box_append(zoom_col, zoom_out_btn);
@@ -458,7 +460,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     self.layout.setPages(new_doc.page_sizes) catch |err| {
         std.log.err("couldn't lay out the document: {s}", .{@errorName(err)});
         self.closeDocument(true);
-        self.showToast("Couldn't open the document");
+        self.showToast(tr("Couldn't open the document"));
         return;
     };
 
@@ -471,7 +473,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     self.renderer = Renderer.init(self.allocator, self.io, new_doc, &onRenderCompletedIdle, self) catch |err| {
         std.log.err("couldn't start rendering: {s}", .{@errorName(err)});
         self.closeDocument(true);
-        self.showToast("Couldn't open the document");
+        self.showToast(tr("Couldn't open the document"));
         return;
     };
 
@@ -656,16 +658,14 @@ pub fn hitTestViewport(self: *const Window, vx: f64, vy: f64) ?Layout.HitResult 
     return self.layout.hitTest(vx + pos.x, vy + pos.y);
 }
 
-pub fn showToast(self: *Window, msg: []const u8) void {
-    var buf: [300]u8 = undefined;
-    const msg_z = std.mem.printSentinel(&buf, "{s}", .{msg}, 0) catch "Error";
-    const toast = c.adw_toast_new(msg_z.ptr);
+pub fn showToast(self: *Window, msg: [*:0]const u8) void {
+    const toast = c.adw_toast_new(msg);
     c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
 }
 
 /// Toast `msg` for a failed document change; MuPDF's reason goes to the log, as it is
 /// technical and in English only
-pub fn showDocError(self: *Window, msg: []const u8) void {
+pub fn showDocError(self: *Window, msg: [*:0]const u8) void {
     self.showToast(msg);
     const doc = self.doc orelse return;
     const reason = doc.lastError();
@@ -735,13 +735,14 @@ fn onZoomLabelIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     var buf: [96]u8 = undefined;
     const pct: u32 = @intFromFloat(@round(self.layout.zoom * 100.0));
     // Name the current zoom and the next, whose icon the button shows
-    const now, const next, const icon = switch (self.layout.zoom_mode) {
-        .fit_width => .{ "Fit Width", "Fit Page", "zoom-fit-best-symbolic" },
-        .fit_page => .{ "Fit Page", "100%", "zoom-original-symbolic" },
+    const now: [*:0]const u8, const next: [*:0]const u8, const icon: [*:0]const u8 = switch (self.layout.zoom_mode) {
+        .fit_width => .{ tr("Fit Width"), tr("Fit Page"), "zoom-fit-best-symbolic" },
+        .fit_page => .{ tr("Fit Page"), "100%", "zoom-original-symbolic" },
         // Adwaita has no Fit Width icon
-        .manual => .{ "Zoom", "Fit Width", "object-flip-horizontal-symbolic" },
+        .manual => .{ tr("Zoom"), tr("Fit Width"), "object-flip-horizontal-symbolic" },
     };
-    const tip_z = std.mem.printSentinel(&buf, "{s} {d}%, Next: {s}", .{ now, pct, next }, 0) catch return c.G_SOURCE_REMOVE;
+    // Translators: the zoom button's tooltip, e.g. "Fit Width 85%, Next: Fit Page"
+    const tip_z = i18n.print(&buf, tr("%s %d%%, Next: %s"), .{ now, @as(c_int, @intCast(pct)), next });
     c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, self.zoom_button), tip_z.ptr);
     c.gtk_button_set_icon_name(self.zoom_button, icon);
     return c.G_SOURCE_REMOVE;
@@ -810,7 +811,8 @@ fn updatePageIndicator(self: *Window, scroll_y: f64) void {
     c.gtk_editable_set_text(cast(*c.GtkEditable, self.page_entry), ui.pageLabel(doc, cur, &buf).ptr);
     if (!doc.hasPageLabels()) return;
     var total_buf: [48]u8 = undefined;
-    const total = std.mem.printSentinel(&total_buf, "({d} of {d})", .{ cur + 1, self.layout.pageCount() }, 0) catch return;
+    // Translators: the page number beside its printed label, as in "iv (4 of 120)"
+    const total = i18n.print(&total_buf, tr("(%d of %d)"), .{ @as(c_int, @intCast(cur + 1)), @as(c_int, @intCast(self.layout.pageCount())) });
     c.gtk_label_set_text(self.page_total_label, total.ptr);
 }
 
@@ -961,7 +963,7 @@ fn refreshStartPage(self: *Window) void {
 /// "Recent Documents" over the cards, none over the prompt to open one
 fn syncStartTitle(self: *Window) void {
     const has_items = self.start_page.listing();
-    c.adw_window_title_set_title(self.window_title, if (has_items) "Recent Documents" else "");
+    c.adw_window_title_set_title(self.window_title, if (has_items) tr("Recent Documents") else "");
     self.start_page.showHeaderButtons(true);
 }
 
@@ -1172,7 +1174,7 @@ fn flipRow(self: *Window, dir: FlipDir) void {
 }
 
 /// Change how pages are laid out (continuous, dual…), staying on the current page
-fn changePageLayout(self: *Window, comptime field: []const u8, toast_on: [:0]const u8, toast_off: [:0]const u8) void {
+fn changePageLayout(self: *Window, comptime field: []const u8, toast_on: [*:0]const u8, toast_off: [*:0]const u8) void {
     const on = !@field(self.layout, field);
     @field(self.layout, field) = on;
     self.syncLayoutToggles();
@@ -1236,7 +1238,7 @@ fn pagesChanged(self: *Window) void {
     const keep_page = self.currentPage();
     self.layout.setPages(doc.page_sizes) catch |err| {
         std.log.err("couldn't lay out the pages: {s}", .{@errorName(err)});
-        self.showToast("Couldn't show the changed pages");
+        self.showToast(tr("Couldn't show the changed pages"));
         return;
     };
     if (self.renderer) |r| r.invalidateContent();
@@ -1344,7 +1346,7 @@ fn copySelectionToClipboard(self: *Window) void {
     const text = self.selection.text(self.allocator, doc) orelse return;
     defer self.allocator.free(text);
     ui.setClipboardText(self.canvas, text.ptr);
-    self.showToast("Text copied");
+    self.showToast(tr("Text copied"));
 }
 
 /// `v` (CSS px) moved to the nearest device-pixel boundary at `scale`
@@ -1438,13 +1440,13 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .copy_selection => if (!self.selection.isEmpty()) {
             self.copySelectionToClipboard();
         } else if (self.annotator.selected) |ref| {
-            if (self.annotator.copy(ref)) self.showToast("Annotation copied");
+            if (self.annotator.copy(ref)) self.showToast(tr("Annotation copied"));
         },
         .cut => if (self.annotator.selected) |ref| self.annotator.cut(ref),
         .paste => self.annotator.paste(.{ self.pointer_x, self.pointer_y }),
         .paste_in_place => self.annotator.paste(null),
         .copy_annot => if (self.context_annot) |ref| {
-            if (self.annotator.copy(ref)) self.showToast("Annotation copied");
+            if (self.annotator.copy(ref)) self.showToast(tr("Annotation copied"));
         },
         .cut_annot => if (self.context_annot) |ref| {
             self.context_annot = null;
@@ -1481,10 +1483,10 @@ fn executeAction(self: *Window, action: keymap.Action) void {
             menus.setToggle(self.window, "highlight-links", self.show_links, true);
             Canvas.queueDraw(self.canvas);
         },
-        .toggle_dual_page => self.changePageLayout("dual", "Dual-page view", "Single-page view"),
-        .toggle_continuous => self.changePageLayout("continuous", "Continuous scrolling", "One page at a time"),
-        .toggle_odd_left => self.changePageLayout("odd_left", "Odd pages on the left", "Odd pages on the right"),
-        .toggle_rtl => self.changePageLayout("rtl", "Right to left", "Left to right"),
+        .toggle_dual_page => self.changePageLayout("dual", tr("Dual-page view"), tr("Single-page view")),
+        .toggle_continuous => self.changePageLayout("continuous", tr("Continuous scrolling"), tr("One page at a time")),
+        .toggle_odd_left => self.changePageLayout("odd_left", tr("Odd pages on the left"), tr("Odd pages on the right")),
+        .toggle_rtl => self.changePageLayout("rtl", tr("Right to left"), tr("Left to right")),
         .rotate_cw => self.rotatePages(90),
         .rotate_ccw => self.rotatePages(-90),
         .history_back, .history_forward => {
@@ -1517,7 +1519,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .save_image => self.images.saveContext(),
         .copy_context_link => if (self.context_link_uri) |uri| {
             ui.setClipboardText(self.canvas, uri.ptr);
-            self.showToast("Link copied");
+            self.showToast(tr("Link copied"));
         },
         .about => dialogs.showAbout(cast(*c.GtkWidget, self.window)),
         .show_shortcuts => dialogs.showShortcuts(cast(*c.GtkWidget, self.window)),
@@ -2083,7 +2085,7 @@ fn showCrop(self: *Window, page: usize) void {
 fn onCropChosen(self: *Window, opts: crop.Options) void {
     const doc = self.doc orelse return;
     const pages = opts.pages.pages(self.allocator, self.crop_page, doc.pageCount()) orelse {
-        self.showToast("Pages no longer exist");
+        self.showToast(tr("Pages no longer exist"));
         return;
     };
     self.cropping.start(self, pages, opts.crop);
@@ -2105,9 +2107,10 @@ fn deleteContextPage(self: *Window) void {
     const editing = c.gtk_toggle_button_get_active(self.annot_bar.toggle) != 0;
     if (!self.organizing() and !editing) {
         var buf: [64]u8 = undefined;
-        const msg = std.fmt.bufPrintSentinel(&buf, "Page {d} deleted", .{self.context_page + 1}, 0) catch "Page deleted";
+        const msg = i18n.print(&buf, tr("Page %d deleted"), .{@as(c_int, @intCast(self.context_page + 1))});
         const toast = c.adw_toast_new(msg.ptr);
-        c.adw_toast_set_button_label(toast, "_Undo");
+        c.adw_toast_set_button_label(toast, tr("_Undo"));
+
         c.adw_toast_set_action_name(toast, "win.undo");
         c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
     }

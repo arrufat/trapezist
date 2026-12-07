@@ -11,6 +11,8 @@ const recents = @import("../recents.zig");
 const Cover = @import("StartPage/Cover.zig");
 const Details = @import("StartPage/Details.zig");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const cast = ui.cast;
 
 /// Cards hold the path of their document under this key
@@ -92,8 +94,8 @@ pub fn create() StartPage {
 
     // Nothing opened yet
     const none: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
-    c.adw_status_page_set_title(none, "Open a Document");
-    c.adw_status_page_set_description(none, "Drop a PDF, ebook or comic here");
+    c.adw_status_page_set_title(none, tr("Open a Document"));
+    c.adw_status_page_set_description(none, tr("Drop a PDF, ebook or comic here"));
     const none_open = openButton();
     c.adw_status_page_set_child(none, none_open);
     _ = c.gtk_stack_add_named(root, cast(*c.GtkWidget, none), "none");
@@ -130,9 +132,9 @@ pub fn create() StartPage {
 
     const no_matches: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
     c.adw_status_page_set_icon_name(no_matches, "edit-find-symbolic");
-    c.adw_status_page_set_title(no_matches, "No Matching Documents");
-    c.adw_status_page_set_description(no_matches, "Try a different search or filter");
-    const reset_filter_btn = c.gtk_button_new_with_mnemonic("_Reset Filters");
+    c.adw_status_page_set_title(no_matches, tr("No Matching Documents"));
+    c.adw_status_page_set_description(no_matches, tr("Try a different search or filter"));
+    const reset_filter_btn = c.gtk_button_new_with_mnemonic(tr("_Reset Filters"));
     c.gtk_widget_add_css_class(reset_filter_btn, "pill");
     c.gtk_widget_set_halign(reset_filter_btn, c.GTK_ALIGN_CENTER);
     c.adw_status_page_set_child(no_matches, reset_filter_btn);
@@ -145,7 +147,7 @@ pub fn create() StartPage {
 
     const search_bar: *c.GtkSearchBar = cast(*c.GtkSearchBar, c.gtk_search_bar_new());
     const search_entry: *c.GtkSearchEntry = cast(*c.GtkSearchEntry, c.gtk_search_entry_new());
-    c.gtk_search_entry_set_placeholder_text(search_entry, "Search recent documents…");
+    c.gtk_search_entry_set_placeholder_text(search_entry, tr("Search recent documents…"));
     c.gtk_widget_set_hexpand(cast(*c.GtkWidget, search_entry), 1);
     const search_clamp = c.adw_clamp_new();
     c.adw_clamp_set_maximum_size(cast(*c.AdwClamp, search_clamp), 420);
@@ -159,18 +161,18 @@ pub fn create() StartPage {
     _ = c.gtk_stack_add_named(root, recents_box, "recents");
 
     // Header bar controls for the start page
-    const open_header_btn = ui.iconButton("document-open-symbolic", "Open Document…", &.{});
+    const open_header_btn = ui.iconButton("document-open-symbolic", tr("Open Document…"), &.{});
 
     const search_btn: *c.GtkToggleButton = cast(*c.GtkToggleButton, c.gtk_toggle_button_new());
     c.gtk_button_set_icon_name(cast(*c.GtkButton, search_btn), "edit-find-symbolic");
-    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, search_btn), "Search Recent Documents");
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, search_btn), tr("Search Recent Documents"));
 
     const filter_menu = createFilterMenu();
     defer c.g_object_unref(filter_menu);
     const filter_btn: *c.GtkMenuButton = cast(*c.GtkMenuButton, c.gtk_menu_button_new());
     c.gtk_menu_button_set_icon_name(filter_btn, "view-sort-descending-symbolic");
     c.gtk_menu_button_set_menu_model(filter_btn, cast(*c.GMenuModel, filter_menu));
-    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, filter_btn), "Filter & Sort");
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, filter_btn), tr("Filter & Sort"));
 
     const group = c.g_simple_action_group_new().?;
     defer c.g_object_unref(group);
@@ -209,28 +211,28 @@ fn createFilterMenu() *c.GMenu {
     const filter_sec = c.g_menu_new().?;
     defer c.g_object_unref(filter_sec);
     for ([_][2][*:0]const u8{
-        .{ "All Documents", "start.filter::all" },
-        .{ "PDFs", "start.filter::pdf" },
-        .{ "Books & Comics", "start.filter::books" },
-        .{ "Annotated", "start.filter::annotated" },
-        .{ "In Progress", "start.filter::in_progress" },
+        .{ tr("All Documents"), "start.filter::all" },
+        .{ tr("PDFs"), "start.filter::pdf" },
+        .{ tr("Books & Comics"), "start.filter::books" },
+        .{ tr("Annotated"), "start.filter::annotated" },
+        .{ tr("In Progress"), "start.filter::in_progress" },
     }) |item| c.g_menu_append(filter_sec, item[0], item[1]);
-    c.g_menu_append_section(root, "Filter", cast(*c.GMenuModel, filter_sec));
+    c.g_menu_append_section(root, tr("Filter"), cast(*c.GMenuModel, filter_sec));
 
     const sort_sec = c.g_menu_new().?;
     defer c.g_object_unref(sort_sec);
     for ([_][2][*:0]const u8{
-        .{ "Last Opened", "start.sort::recent" },
-        .{ "Name", "start.sort::name" },
-        .{ "Last Modified", "start.sort::modified" },
-        .{ "File Size", "start.sort::size" },
+        .{ tr("Last Opened"), "start.sort::recent" },
+        .{ tr("Name"), "start.sort::name" },
+        .{ tr("Last Modified"), "start.sort::modified" },
+        .{ tr("File Size"), "start.sort::size" },
     }) |item| c.g_menu_append(sort_sec, item[0], item[1]);
-    c.g_menu_append_section(root, "Sort By", cast(*c.GMenuModel, sort_sec));
+    c.g_menu_append_section(root, tr("Sort By"), cast(*c.GMenuModel, sort_sec));
     return root;
 }
 
 fn openButton() *c.GtkWidget {
-    const button = c.gtk_button_new_with_mnemonic("_Open Document…");
+    const button = c.gtk_button_new_with_mnemonic(tr("_Open Document…"));
     c.gtk_widget_add_css_class(button, "pill");
     c.gtk_widget_add_css_class(button, "suggested-action");
     c.gtk_widget_set_halign(button, c.GTK_ALIGN_CENTER);
@@ -806,8 +808,8 @@ fn newCard(self: *StartPage, e: recents.Entry) *c.GtkWidget {
     c.gtk_box_append(cast(*c.GtkBox, column), title);
 
     if (progress) |p| {
-        var buf: [48]u8 = undefined;
-        const text = std.fmt.bufPrintSentinel(&buf, "Page {d} of {d}", .{ p.page, e.page_count }, 0) catch "";
+        var buf: [96]u8 = undefined;
+        const text = i18n.print(&buf, tr("Page %d of %d"), .{ @as(c_int, @intCast(p.page)), @as(c_int, @intCast(e.page_count)) });
         const sub = c.gtk_label_new(text.ptr);
         c.gtk_widget_add_css_class(sub, "caption");
         c.gtk_widget_add_css_class(sub, "dim-label");

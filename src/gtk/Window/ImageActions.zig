@@ -11,6 +11,8 @@ const Window = @import("../Window.zig");
 const dialogs = @import("../dialogs.zig");
 const settings = @import("../settings.zig");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const cast = ui.cast;
 
 /// Longest side of the drag icon, in px
@@ -36,7 +38,7 @@ fn extractContext(self: *ImageActions) ?ExtractedImage {
     const doc = w.doc orelse return null;
     const at = self.context orelse return null;
     return doc.extractImage(w.allocator, at.page_index, at.x_pt, at.y_pt) catch {
-        w.showToast("Couldn't extract the image");
+        w.showToast(tr("Couldn't extract the image"));
         return null;
     };
 }
@@ -48,12 +50,12 @@ pub fn copyContext(self: *ImageActions) void {
     const bytes = c.g_bytes_new(img.bytes.ptr, img.bytes.len);
     defer c.g_bytes_unref(bytes);
     const texture = c.gdk_texture_new_from_bytes(bytes, null) orelse {
-        w.showToast("Couldn't read the image");
+        w.showToast(tr("Couldn't read the image"));
         return;
     };
     defer c.g_object_unref(texture);
     c.gdk_clipboard_set_texture(c.gtk_widget_get_clipboard(w.canvas), texture);
-    w.showToast("Image copied");
+    w.showToast(tr("Image copied"));
 }
 
 /// Ask where to save the right-clicked image, named after document and page, in its
@@ -66,7 +68,7 @@ pub fn saveContext(self: *ImageActions) void {
     self.pending = img;
     var name_buf: [320]u8 = undefined;
     const name_z = fileName(&name_buf, w.session.path, at.page_index, img) catch "image";
-    const dialog = dialogs.fileDialog("Save Image As", switch (img.format) {
+    const dialog = dialogs.fileDialog(tr("Save Image As"), switch (img.format) {
         .png => .png,
         .jpeg => .jpeg,
     });
@@ -86,10 +88,10 @@ fn onSaveChosen(self: *ImageActions, dest: [:0]const u8) void {
     var err: ?*c.GError = null;
     if (c.g_file_set_contents(dest.ptr, img.bytes.ptr, @intCast(img.bytes.len), &err) == 0) {
         if (err) |e| c.g_error_free(e);
-        w.showToast("Couldn't save the image");
+        w.showToast(tr("Couldn't save the image"));
         return;
     }
-    w.showToast("Image saved");
+    w.showToast(tr("Image saved"));
 }
 
 fn dropPending(self: *ImageActions) void {

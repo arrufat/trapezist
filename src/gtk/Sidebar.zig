@@ -20,14 +20,16 @@ const PageLabels = @import("PageLabels.zig");
 const Layers = @import("Sidebar/Layers.zig");
 const cast = ui.cast;
 const connect = ui.connect;
+const i18n = @import("i18n.zig");
+const tr = i18n.tr;
 const Sidebar = @This();
 
-/// Search options menu: label and action name in the "search" group
+/// Search options menu: label (marked with `i18n.mark`) and action name in the "search" group
 const search_option_items = [_]struct { [*:0]const u8, [:0]const u8 }{
-    .{ "_Case Sensitive", "case-sensitive" },
-    .{ "_Whole Words Only", "whole-words" },
-    .{ "Ignore _Accents", "ignore-accents" },
-    .{ "_Regular Expression", "regex" },
+    .{ i18n.mark("_Case Sensitive"), "case-sensitive" },
+    .{ i18n.mark("_Whole Words Only"), "whole-words" },
+    .{ i18n.mark("Ignore _Accents"), "ignore-accents" },
+    .{ i18n.mark("_Regular Expression"), "regex" },
 };
 
 const THUMB_PREFETCH: usize = 4;
@@ -168,7 +170,7 @@ pub fn create(
     c.adw_header_bar_set_title_widget(header, c.adw_window_title_new("Trapezist", ""));
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header));
 
-    const search_toggle_w = ui.iconToggle("system-search-symbolic", "Search Document");
+    const search_toggle_w = ui.iconToggle("system-search-symbolic", tr("Search Document"));
     c.adw_header_bar_pack_start(header, search_toggle_w);
 
     // The search entry, under the header while searching
@@ -194,7 +196,7 @@ pub fn create(
         c.g_action_map_add_action(cast(*c.GActionMap, options_group), cast(*c.GAction, act));
         var detailed: [64]u8 = undefined;
         const name = std.fmt.bufPrintSentinel(&detailed, "search.{s}", .{item[1]}, 0) catch unreachable;
-        const check = c.gtk_check_button_new_with_mnemonic(item[0]);
+        const check = c.gtk_check_button_new_with_mnemonic(tr(item[0]));
         c.gtk_actionable_set_action_name(cast(*c.GtkActionable, check), name.ptr);
         c.gtk_box_append(options_box, check);
     }
@@ -204,7 +206,7 @@ pub fn create(
     c.gtk_menu_button_set_icon_name(cast(*c.GtkMenuButton, options_btn), "view-more-symbolic");
     c.gtk_menu_button_set_popover(cast(*c.GtkMenuButton, options_btn), options_popover);
     c.gtk_widget_add_css_class(options_btn, "flat");
-    c.gtk_widget_set_tooltip_text(options_btn, "Search Options");
+    c.gtk_widget_set_tooltip_text(options_btn, tr("Search Options"));
     c.gtk_widget_set_valign(options_btn, c.GTK_ALIGN_CENTER);
     c.gtk_box_append(search_bar, options_btn);
     c.gtk_widget_insert_action_group(cast(*c.GtkWidget, toolbar_view), "search", cast(*c.GActionGroup, options_group));
@@ -228,7 +230,7 @@ pub fn create(
     c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
 
     if (details) |w| {
-        const page = c.gtk_stack_add_titled(stack, w, "details", "Details");
+        const page = c.gtk_stack_add_titled(stack, w, "details", tr("Details"));
         c.gtk_stack_page_set_icon_name(page, "document-properties-symbolic");
     }
 
@@ -245,19 +247,19 @@ pub fn create(
     c.gtk_scrolled_window_set_policy(thumb_scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
     c.gtk_scrolled_window_set_kinetic_scrolling(thumb_scrolled, 1);
     c.gtk_scrolled_window_set_child(thumb_scrolled, thumb_canvas);
-    const pages_page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, thumb_scrolled), "pages", "Pages");
+    const pages_page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, thumb_scrolled), "pages", tr("Pages"));
     c.gtk_stack_page_set_icon_name(pages_page, "view-grid-symbolic");
 
     // Outline
     const outline_tab = createListTab(
         stack,
         "outline",
-        "Outline",
+        tr("Outline"),
         "view-list-symbolic",
-        "No Outline",
-        "This document has no table of contents",
+        tr("No Outline"),
+        tr("This document has no table of contents"),
     );
-    const add_bookmark = c.gtk_button_new_with_mnemonic("_Add Bookmark…");
+    const add_bookmark = c.gtk_button_new_with_mnemonic(tr("_Add Bookmark…"));
     c.gtk_widget_add_css_class(add_bookmark, "pill");
     c.gtk_widget_set_halign(add_bookmark, c.GTK_ALIGN_CENTER);
     c.gtk_actionable_set_action_name(cast(*c.GtkActionable, add_bookmark), "win.add-bookmark");
@@ -267,10 +269,10 @@ pub fn create(
     const annot_tab = createListTab(
         stack,
         "annots",
-        "Annotations",
+        tr("Annotations"),
         "document-edit-symbolic",
-        "No Annotations",
-        "Highlights, notes and drawings appear here",
+        tr("No Annotations"),
+        tr("Highlights, notes and drawings appear here"),
     );
 
     // Layers, for documents that have them
@@ -711,26 +713,26 @@ fn insertPageRows(self: *Sidebar, doc: *Document, page_idx: usize, pos: usize) v
     }
 }
 
-/// Name and icon for annotations of type `t`
+/// Translated name and icon for annotations of type `t`
 fn annotKind(t: Document.AnnotType) struct { [*:0]const u8, [*:0]const u8 } {
     return switch (t) {
-        .highlight => .{ "Highlight", "marker-symbolic" },
-        .underline => .{ "Underline", "format-text-underline-symbolic" },
-        .strike_out => .{ "Strikeout", "format-text-strikethrough-symbolic" },
-        .squiggly => .{ "Squiggly Underline", "format-text-underline-symbolic" },
-        .free_text => .{ "Text", "insert-text-symbolic" },
-        .note => .{ "Note", "sticky-note-symbolic" },
-        .caret => .{ "Insertion Mark", "insert-caret-symbolic" },
-        .ink => .{ "Drawing", "document-edit-symbolic" },
-        .stamp => .{ "Stamp", "image-x-generic-symbolic" },
-        .square => .{ "Rectangle", "shape-rectangle-symbolic" },
-        .circle => .{ "Ellipse", "shape-ellipse-symbolic" },
-        .line => .{ "Line", "shape-arrow-symbolic" },
-        .polygon => .{ "Polygon", "shape-polygon-symbolic" },
-        .polyline => .{ "Polyline", "shape-polygon-symbolic" },
-        .file_attachment => .{ "Attachment", "mail-attachment-symbolic" },
-        .redact => .{ "Redaction", "redact-symbolic" },
-        else => .{ "Annotation", "bookmark-new-symbolic" },
+        .highlight => .{ tr("Highlight"), "marker-symbolic" },
+        .underline => .{ tr("Underline"), "format-text-underline-symbolic" },
+        .strike_out => .{ tr("Strikeout"), "format-text-strikethrough-symbolic" },
+        .squiggly => .{ tr("Squiggly Underline"), "format-text-underline-symbolic" },
+        .free_text => .{ tr("Text"), "insert-text-symbolic" },
+        .note => .{ tr("Note"), "sticky-note-symbolic" },
+        .caret => .{ tr("Insertion Mark"), "insert-caret-symbolic" },
+        .ink => .{ tr("Drawing"), "document-edit-symbolic" },
+        .stamp => .{ tr("Stamp"), "image-x-generic-symbolic" },
+        .square => .{ tr("Rectangle"), "shape-rectangle-symbolic" },
+        .circle => .{ tr("Ellipse"), "shape-ellipse-symbolic" },
+        .line => .{ tr("Line"), "shape-arrow-symbolic" },
+        .polygon => .{ tr("Polygon"), "shape-polygon-symbolic" },
+        .polyline => .{ tr("Polyline"), "shape-polygon-symbolic" },
+        .file_attachment => .{ tr("Attachment"), "mail-attachment-symbolic" },
+        .redact => .{ tr("Redaction"), "redact-symbolic" },
+        else => .{ tr("Annotation"), "bookmark-new-symbolic" },
     };
 }
 
@@ -749,7 +751,7 @@ fn annotRow(doc: *Document, page_idx: usize, a: PageAnnot, text: ?[:0]const u8, 
     const header = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6));
     var nbuf: [24]u8 = undefined;
     var pbuf: [80]u8 = undefined;
-    const page_txt = std.fmt.bufPrintSentinel(&pbuf, "Page {s}", .{ui.pageLabel(doc, page_idx, &nbuf)}, 0) catch "";
+    const page_txt = i18n.print(&pbuf, tr("Page %s"), .{ui.pageLabel(doc, page_idx, &nbuf).ptr});
     const page_lbl = c.gtk_label_new(page_txt.ptr);
     c.gtk_widget_add_css_class(page_lbl, "heading");
     c.gtk_box_append(header, page_lbl);
@@ -803,7 +805,7 @@ fn annotRow(doc: *Document, page_idx: usize, a: PageAnnot, text: ?[:0]const u8, 
 fn appendReplyCount(row: *c.GtkBox, replies: usize) void {
     if (replies == 0) return;
     var buf: [32]u8 = undefined;
-    const txt = std.fmt.bufPrintSentinel(&buf, "{d} {s}", .{ replies, if (replies == 1) "reply" else "replies" }, 0) catch return;
+    const txt = i18n.print(&buf, i18n.trn("%d reply", "%d replies", replies), .{@as(c_int, @intCast(replies))});
     const lbl = c.gtk_label_new(txt.ptr);
     c.gtk_widget_add_css_class(lbl, "dim-label");
     c.gtk_widget_add_css_class(lbl, "caption");
@@ -974,7 +976,7 @@ fn populateOutline(self: *Sidebar, items: []const OutlineItem) void {
             c.gtk_widget_add_css_class(btn, "flat");
             c.gtk_widget_add_css_class(btn, "tpz-outline-arrow");
             c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
-            c.gtk_widget_set_tooltip_text(btn, if (expanded) "Fold" else "Unfold");
+            c.gtk_widget_set_tooltip_text(btn, if (expanded) tr("Fold") else tr("Unfold"));
             connect(btn, "clicked", &onOutlineArrowClicked, self);
             c.gtk_box_append(row_box, btn);
             arrow = btn;
@@ -1033,7 +1035,7 @@ fn markOutlineExpanded(self: *Sidebar, index: usize, expanded: bool) bool {
     if (t.expanded == expanded) return false;
     t.expanded = expanded;
     c.gtk_button_set_icon_name(cast(*c.GtkButton, arrow), arrowIcon(expanded));
-    c.gtk_widget_set_tooltip_text(arrow, if (expanded) "Fold" else "Unfold");
+    c.gtk_widget_set_tooltip_text(arrow, if (expanded) tr("Fold") else tr("Unfold"));
     return true;
 }
 

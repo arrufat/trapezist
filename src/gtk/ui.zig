@@ -1,5 +1,7 @@
 const std = @import("std");
 const c = @import("c");
+const i18n = @import("i18n.zig");
+const tr = i18n.tr;
 const draw = @import("draw.zig");
 const PageCache = @import("core").cache.PageCache;
 const CacheKey = @import("core").cache.CacheKey;
@@ -134,7 +136,7 @@ pub fn actionHeader(action: [*:0]const u8) ActionHeader {
     const hb = cast(*c.AdwHeaderBar, header);
     c.adw_header_bar_set_show_start_title_buttons(hb, 0);
     c.adw_header_bar_set_show_end_title_buttons(hb, 0);
-    const cancel = c.gtk_button_new_with_mnemonic("_Cancel");
+    const cancel = c.gtk_button_new_with_mnemonic(tr("_Cancel"));
     c.adw_header_bar_pack_start(hb, cancel);
     const button = c.gtk_button_new_with_mnemonic(action);
     c.gtk_widget_add_css_class(button, "suggested-action");

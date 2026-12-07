@@ -13,6 +13,8 @@ const keymap = @import("keymap.zig");
 const menus = @import("menus.zig");
 const dialogs = @import("dialogs.zig");
 const ui = @import("ui.zig");
+const i18n = @import("i18n.zig");
+const tr = i18n.tr;
 const draw = @import("draw.zig");
 const Canvas = @import("Canvas.zig");
 const PageLabels = @import("PageLabels.zig");
@@ -113,20 +115,20 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     const bar: *c.GtkActionBar = cast(*c.GtkActionBar, c.gtk_action_bar_new());
     const history = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(history, "linked");
-    c.gtk_box_append(cast(*c.GtkBox, history), barButton("edit-undo-symbolic", "Undo", "win.undo"));
-    c.gtk_box_append(cast(*c.GtkBox, history), barButton("edit-redo-symbolic", "Redo", "win.redo"));
+    c.gtk_box_append(cast(*c.GtkBox, history), barButton("edit-undo-symbolic", tr("Undo"), "win.undo"));
+    c.gtk_box_append(cast(*c.GtkBox, history), barButton("edit-redo-symbolic", tr("Redo"), "win.redo"));
     c.gtk_action_bar_pack_start(bar, history);
-    c.gtk_action_bar_pack_start(bar, barButton("document-new-symbolic", "Insert Blank Page", "grid.insert-blank"));
-    c.gtk_action_bar_pack_start(bar, barButton("list-add-symbolic", "Insert Pages From File…", "grid.insert-file"));
+    c.gtk_action_bar_pack_start(bar, barButton("document-new-symbolic", tr("Insert Blank Page"), "grid.insert-blank"));
+    c.gtk_action_bar_pack_start(bar, barButton("list-add-symbolic", tr("Insert Pages From File…"), "grid.insert-file"));
     const status: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, status), "dim-label");
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, status), "numeric");
     c.gtk_action_bar_set_center_widget(bar, cast(*c.GtkWidget, status));
-    const delete_btn = barButton("user-trash-symbolic", "Delete Pages", "grid.delete");
+    const delete_btn = barButton("user-trash-symbolic", tr("Delete Pages"), "grid.delete");
     c.gtk_action_bar_pack_end(bar, delete_btn);
-    c.gtk_action_bar_pack_end(bar, barButton("document-save-as-symbolic", "Extract Pages…", "grid.extract"));
-    c.gtk_action_bar_pack_end(bar, barButton("object-rotate-right-symbolic", "Rotate Right", "grid.rotate-right"));
-    c.gtk_action_bar_pack_end(bar, barButton("object-rotate-left-symbolic", "Rotate Left", "grid.rotate-left"));
+    c.gtk_action_bar_pack_end(bar, barButton("document-save-as-symbolic", tr("Extract Pages…"), "grid.extract"));
+    c.gtk_action_bar_pack_end(bar, barButton("object-rotate-right-symbolic", tr("Rotate Right"), "grid.rotate-right"));
+    c.gtk_action_bar_pack_end(bar, barButton("object-rotate-left-symbolic", tr("Rotate Left"), "grid.rotate-left"));
 
     const box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0));
     c.gtk_box_append(box, cast(*c.GtkWidget, scrolled));
@@ -191,6 +193,7 @@ pub fn deinit(self: *PageGrid) void {
     self.allocator.destroy(self);
 }
 
+/// `tip` is already translated
 fn barButton(icon: [*:0]const u8, tip: [*:0]const u8, action: [*:0]const u8) *c.GtkWidget {
     const btn = ui.iconButton(icon, tip, &.{});
     c.gtk_actionable_set_action_name(cast(*c.GtkActionable, btn), action);
@@ -386,9 +389,9 @@ fn syncActions(self: *PageGrid) void {
     ui.setActionEnabled(self.actions, "delete", n > 0 and n < total);
     var buf: [64]u8 = undefined;
     const text = if (n == 0)
-        std.fmt.bufPrintSentinel(&buf, "{d} pages", .{total}, 0) catch ""
+        i18n.print(&buf, i18n.trn("%d page", "%d pages", total), .{@as(c_int, @intCast(total))})
     else
-        std.fmt.bufPrintSentinel(&buf, "{d} of {d} selected", .{ n, total }, 0) catch "";
+        i18n.print(&buf, i18n.trn("%d of %d selected", "%d of %d selected", n), .{ @as(c_int, @intCast(n)), @as(c_int, @intCast(total)) });
     c.gtk_label_set_text(self.status, text.ptr);
 }
 
@@ -410,7 +413,7 @@ pub fn rotatePages(self: *PageGrid, pages: []const usize, degrees: i32) void {
     const d = self.doc() orelse return;
     if (pages.len == 0) return;
     // The pages stay in place and selected
-    d.rotatePages(pages, degrees) catch return self.window.showDocError("Couldn't rotate the pages");
+    d.rotatePages(pages, degrees) catch return self.window.showDocError(tr("Couldn't rotate the pages"));
 }
 
 /// Delete `pages` and select the page after the first; false on failure. Also used by
@@ -419,11 +422,11 @@ pub fn deletePages(self: *PageGrid, pages: []const usize) bool {
     const d = self.doc() orelse return false;
     if (pages.len == 0) return false;
     if (pages.len >= d.pageCount()) {
-        self.window.showToast("A document needs at least one page");
+        self.window.showToast(tr("A document needs at least one page"));
         return false;
     }
     d.deletePages(pages) catch {
-        self.window.showDocError("Couldn't delete the pages");
+        self.window.showDocError(tr("Couldn't delete the pages"));
         return false;
     };
     self.changed(@min(pages[0], d.pageCount() - 1), 1);
@@ -467,7 +470,7 @@ fn moveSelection(self: *PageGrid, before: usize) void {
     // Already contiguous and in place
     const contiguous = pages[pages.len - 1] - pages[0] + 1 == pages.len;
     if (contiguous and before >= pages[0] and before <= pages[pages.len - 1] + 1) return;
-    d.movePages(pages, before) catch return self.window.showDocError("Couldn't move the pages");
+    d.movePages(pages, before) catch return self.window.showDocError(tr("Couldn't move the pages"));
     var first = before;
     for (pages) |p| {
         if (p < before) first -= 1;
@@ -487,7 +490,7 @@ fn insertionPoint(self: *const PageGrid) usize {
 fn insertBlank(self: *PageGrid) void {
     const d = self.doc() orelse return;
     const at = self.insertionPoint();
-    d.insertBlankPage(at, d.page_sizes[at -| 1]) catch return self.window.showDocError("Couldn't insert a page");
+    d.insertBlankPage(at, d.page_sizes[at -| 1]) catch return self.window.showDocError(tr("Couldn't insert a page"));
     self.changed(at, 1);
 }
 
@@ -498,7 +501,7 @@ fn chooseFileToInsertAfterSelection(self: *PageGrid) void {
 /// Ask for PDFs to insert before page `at`; also used by the sidebar's page menu
 pub fn chooseFileToInsert(self: *PageGrid, at: usize) void {
     self.insert_at = at;
-    const dialog = dialogs.fileDialog("Insert Pages From", .pdf);
+    const dialog = dialogs.fileDialog(tr("Insert Pages From"), .pdf);
     defer c.g_object_unref(dialog);
     c.gtk_file_dialog_open_multiple(dialog, cast(*c.GtkWindow, self.window.window), null, &onInsertChosen, self);
 }
@@ -528,7 +531,7 @@ fn insertFileList(self: *PageGrid, at: usize, files: *c.GListModel) void {
         };
     }
     const inserted = d.insertFiles(at, paths.items) catch
-        return self.window.showDocError("Couldn't insert the PDFs");
+        return self.window.showDocError(tr("Couldn't insert the PDFs"));
     if (inserted > 0) self.changed(at, inserted);
 }
 
@@ -648,10 +651,10 @@ fn onReleased(_: *c.GtkGestureClick, _: c_int, _: f64, _: f64, userdata: ?*anyop
 
 fn showContextMenu(self: *PageGrid, x: f64, y: f64) void {
     const root = c.g_menu_new().?;
-    menus.appendSection(root, &.{ .{ "Rotate _Left", "grid.rotate-left" }, .{ "Rotate _Right", "grid.rotate-right" } });
-    menus.appendSection(root, &.{ .{ "_Extract Pages…", "grid.extract" }, .{ "_Delete Pages", "grid.delete" } });
-    menus.appendSection(root, &.{ .{ "Insert _Blank Page", "grid.insert-blank" }, .{ "_Insert Pages From File…", "grid.insert-file" } });
-    menus.appendSection(root, &.{.{ "Select _All", "grid.select-all" }});
+    menus.appendSection(root, &.{ .{ i18n.mark("Rotate _Left"), "grid.rotate-left" }, .{ i18n.mark("Rotate _Right"), "grid.rotate-right" } });
+    menus.appendSection(root, &.{ .{ i18n.mark("_Extract Pages…"), "grid.extract" }, .{ i18n.mark("_Delete Pages"), "grid.delete" } });
+    menus.appendSection(root, &.{ .{ i18n.mark("Insert _Blank Page"), "grid.insert-blank" }, .{ i18n.mark("_Insert Pages From File…"), "grid.insert-file" } });
+    menus.appendSection(root, &.{.{ i18n.mark("Select _All"), "grid.select-all" }});
     // On the canvas, inside the action group's widget, so it finds the "grid" actions
     _ = menus.popupMenuAt(self.canvas, root, x, y);
 }

@@ -3,6 +3,8 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
 const Document = @import("core").Document;
@@ -72,23 +74,23 @@ pub fn show(
     comptime onChosen: fn (*T, Options) void,
 ) void {
     const state = allocator.create(State) catch return;
-    const d = tools.Dialog.create("Protect PDF", "_Protect…", unsaved);
+    const d = tools.Dialog.create(tr("Protect PDF"), tr("_Protect…"), unsaved);
 
-    const open = d.group("Opening", null);
-    const require = rows.expanderRow(open, "Require a Password", "Needed to open the PDF", last.require);
+    const open = d.group(tr("Opening"), null);
+    const require = rows.expanderRow(open, tr("Require a Password"), tr("Needed to open the PDF"), last.require);
     c.adw_expander_row_set_expanded(require, @intFromBool(last.require));
-    const password = rows.passwordRow(require, "Password");
-    const confirm = rows.passwordRow(require, "Confirm Password");
+    const password = rows.passwordRow(require, tr("Password"));
+    const confirm = rows.passwordRow(require, tr("Confirm Password"));
 
-    const limits = d.group("Restrictions", "Some apps ignore them");
-    const restrict = rows.expanderRow(limits, "Restrict Permissions", "A password lifts them", last.restrict);
+    const limits = d.group(tr("Restrictions"), tr("Some apps ignore them"));
+    const restrict = rows.expanderRow(limits, tr("Restrict Permissions"), tr("A password lifts them"), last.restrict);
     c.adw_expander_row_set_expanded(restrict, @intFromBool(last.restrict));
-    const print = rows.switchRow(restrict, "Allow Printing", null, last.allow.print);
-    const copy = rows.switchRow(restrict, "Allow Copying", null, last.allow.copy);
-    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, copy), "Text and images");
-    const edit = rows.switchRow(restrict, "Allow Editing", null, last.allow.edit);
-    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, edit), "Annotations, forms and pages");
-    const owner = rows.passwordRow(restrict, "Permissions Password");
+    const print = rows.switchRow(restrict, tr("Allow Printing"), null, last.allow.print);
+    const copy = rows.switchRow(restrict, tr("Allow Copying"), null, last.allow.copy);
+    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, copy), tr("Text and images"));
+    const edit = rows.switchRow(restrict, tr("Allow Editing"), null, last.allow.edit);
+    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, edit), tr("Annotations, forms and pages"));
+    const owner = rows.passwordRow(restrict, tr("Permissions Password"));
 
     state.* = .{
         .allocator = allocator,

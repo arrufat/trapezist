@@ -15,6 +15,8 @@ const Session = @import("Session.zig");
 const Search = @import("core").Search;
 const draw = @import("../draw.zig");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const cast = ui.cast;
 
 const log = std.log.scoped(.preview);
@@ -320,7 +322,8 @@ fn performSearch(self: *Preview) void {
     self.sidebar.searchCleared();
     if (!doc.searchNeedleValid(self.search.needleText(), options)) {
         self.clearSearch();
-        self.sidebar.setSearchStatus("Invalid pattern");
+        self.sidebar.setSearchStatus(tr("Invalid pattern"));
+
         return;
     }
     self.updateSearchStatus();
@@ -350,7 +353,7 @@ fn updateSearchStatus(self: *Preview) void {
     const running = self.search.isRunning();
     if (n == 0) {
         const q = std.mem.span(c.gtk_editable_get_text(self.entry()));
-        self.sidebar.setSearchStatus(if (q.len == 0) "" else if (running) "Searching…" else "No matches");
+        self.sidebar.setSearchStatus(if (q.len == 0) "" else if (running) tr("Searching…") else tr("No matches"));
         return;
     }
     var buf: [32]u8 = undefined;

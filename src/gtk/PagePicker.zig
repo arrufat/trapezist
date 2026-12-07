@@ -4,6 +4,8 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
+const i18n = @import("i18n.zig");
+const tr = i18n.tr;
 const rows = @import("rows.zig");
 const page_ranges = @import("core").page_ranges;
 const PagePicker = @This();
@@ -53,11 +55,11 @@ pub const Choice = struct {
 
 /// Hides `group` when there is only one page
 pub fn add(group: *c.AdwPreferencesGroup, start: Choice, page_count: usize) PagePicker {
-    const labels = [_:null]?[*:0]const u8{ "All", "Current Page", "Range" };
-    const which_row = rows.comboRow(group, "Pages", &labels, @backingInt(start.which));
+    const labels = [_:null]?[*:0]const u8{ i18n.mark("All"), i18n.mark("Current Page"), i18n.mark("Range") };
+    const which_row = rows.comboRow(group, tr("Pages"), &labels, @backingInt(start.which));
     var range_buf: [start.range.len + 1]u8 = @splat(0);
     @memcpy(range_buf[0..start.range_len], start.rangeText());
-    const range_row = rows.entryRow(group, "Pages, like 1-3, 7", range_buf[0..start.range_len :0]);
+    const range_row = rows.entryRow(group, tr("Pages, like 1-3, 7"), range_buf[0..start.range_len :0]);
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, group), @intFromBool(page_count > 1));
     return .{ .which_row = which_row, .range_row = ui.cast(*c.GtkEditable, range_row), .page_count = page_count };
 }

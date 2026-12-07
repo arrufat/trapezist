@@ -3,6 +3,8 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const geometry = @import("core").geometry;
 const keymap = @import("../keymap.zig");
 const Document = @import("core").Document;
@@ -118,7 +120,7 @@ pub fn begin(
     }
 
     const reply = c.gtk_entry_new();
-    c.gtk_entry_set_placeholder_text(ui.cast(*c.GtkEntry, reply), "Reply…");
+    c.gtk_entry_set_placeholder_text(ui.cast(*c.GtkEntry, reply), tr("Reply…"));
     ui.connect(reply, "activate", &onReplyActivate, self);
     self.reply = reply;
 
@@ -193,7 +195,7 @@ fn header(self: *Comments, annot: PageAnnot, reply: ?usize) *c.GtkWidget {
     const row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 12);
     c.gtk_widget_set_margin_start(row, 4);
     c.gtk_widget_set_margin_end(row, 4);
-    const name = c.gtk_label_new(if (annot.author) |a| a.ptr else "Unknown Author");
+    const name = c.gtk_label_new(if (annot.author) |a| a.ptr else tr("Unknown Author"));
     c.gtk_widget_add_css_class(name, "heading");
     if (annot.author == null) c.gtk_widget_add_css_class(name, "dim-label");
     c.gtk_label_set_ellipsize(ui.cast(*c.GtkLabel, name), c.PANGO_ELLIPSIZE_END);
@@ -211,7 +213,7 @@ fn header(self: *Comments, annot: PageAnnot, reply: ?usize) *c.GtkWidget {
         }
     };
     if (reply) |index| if (self.ours(annot)) {
-        const btn = ui.iconButton("user-trash-symbolic", "Delete Reply", &.{ "flat", "circular" });
+        const btn = ui.iconButton("user-trash-symbolic", tr("Delete Reply"), &.{ "flat", "circular" });
         c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
         c.g_object_set_data(ui.cast(*c.GObject, btn), INDEX_KEY, @ptrFromInt(index + 1));
         ui.connect(btn, "clicked", &onDeleteClicked, self);

@@ -4,6 +4,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = @import("c");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const Canvas = @import("../Canvas.zig");
 const keymap = @import("../keymap.zig");
 const geometry = @import("core").geometry;
@@ -91,11 +93,11 @@ pub fn begin(
             // Other ways to fill the field besides typing
             const menu = c.g_menu_new().?;
             defer c.g_object_unref(menu);
-            c.g_menu_append(menu, "_Clear", "field.clear");
+            c.g_menu_append(menu, tr("_Clear"), "field.clear");
             const more = c.gtk_menu_button_new();
             c.gtk_menu_button_set_icon_name(ui.cast(*c.GtkMenuButton, more), "view-more-symbolic");
             c.gtk_menu_button_set_menu_model(ui.cast(*c.GtkMenuButton, more), ui.cast(*c.GMenuModel, menu));
-            c.gtk_widget_set_tooltip_text(more, "Field Options");
+            c.gtk_widget_set_tooltip_text(more, tr("Field Options"));
             c.gtk_widget_set_focus_on_click(more, 0);
             c.gtk_widget_add_css_class(more, "flat");
             c.gtk_widget_set_valign(more, c.GTK_ALIGN_CENTER);

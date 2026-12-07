@@ -4,6 +4,8 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
+const i18n = @import("i18n.zig");
+const tr = i18n.tr;
 const rows = @import("rows.zig");
 const tools = @import("tools.zig");
 const Document = @import("core").Document;
@@ -52,16 +54,16 @@ pub fn show(
         if (cropped) |p| allocator.free(p);
         return;
     };
-    const d = tools.Dialog.create("Crop Margins", "_Crop", false);
+    const d = tools.Dialog.create(tr("Crop Margins"), tr("_Crop"), false);
 
     const g = d.group("", null);
-    const to_content = rows.switchRow(g, "Crop to Content", null, !last.crop.full);
-    const margin = rows.spinRow(g, "Margin", null, 0, 50, margins[@intFromBool(!last.crop.full)]);
+    const to_content = rows.switchRow(g, tr("Crop to Content"), null, !last.crop.full);
+    const margin = rows.spinRow(g, tr("Margin"), null, 0, 50, margins[@intFromBool(!last.crop.full)]);
     rows.setUnit(margin, "mm");
 
     const pg = d.group("", null);
     const pages = PagePicker.add(pg, last.pages, page_count);
-    const same_size = rows.switchRow(pg, "Same Size", "One crop for all pages", last.crop.same_size);
+    const same_size = rows.switchRow(pg, tr("Same Size"), tr("One crop for all pages"), last.crop.same_size);
 
     state.* = .{
         .allocator = allocator,
@@ -100,21 +102,21 @@ fn update(state: *State) void {
     const pages_ok = state.pages.update(state.allocator);
     const nothing_to_restore = restoring and pages_ok and !anyCropped(state);
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.same_size), @intFromBool(to_content and state.pages.many()));
-    c.gtk_button_set_label(ui.cast(*c.GtkButton, state.dialog.ok), if (restoring) "_Restore" else "_Crop");
+    c.gtk_button_set_label(ui.cast(*c.GtkButton, state.dialog.ok), if (restoring) tr("_Restore") else tr("_Crop"));
     c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.to_content), if (to_content)
-        "Trim to the visible content"
+        tr("Trim to the visible content")
     else if (nothing_to_restore and std.mem.findScalar(bool, state.cropped.?, true) == null)
-        "This PDF has no crops"
+        tr("This PDF has no crops")
     else if (nothing_to_restore)
-        if (state.pages.many()) "These pages aren't cropped" else "This page isn't cropped"
+        if (state.pages.many()) tr("These pages aren't cropped") else tr("This page isn't cropped")
     else if (restoring)
-        "Show the full pages again"
+        tr("Show the full pages again")
     else
-        "Trim from the edges of each page");
+        tr("Trim from the edges of each page"));
     c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.margin), if (to_content)
-        "Around the content"
+        tr("Around the content")
     else
-        "Off each edge");
+        tr("Off each edge"));
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(pages_ok and !nothing_to_restore));
 }
 

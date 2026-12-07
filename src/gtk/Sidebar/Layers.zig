@@ -6,6 +6,8 @@ const std = @import("std");
 const c = @import("c");
 const Document = @import("core").Document;
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const cast = ui.cast;
 
 const INDEX_KEY = "tpz-layer-index";
@@ -34,7 +36,7 @@ pub fn create(allocator: std.mem.Allocator, stack: *c.GtkStack) Layers {
     const scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
     c.gtk_scrolled_window_set_policy(scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
     c.gtk_scrolled_window_set_child(scrolled, cast(*c.GtkWidget, list));
-    const page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, scrolled), "layers", "Layers").?;
+    const page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, scrolled), "layers", tr("Layers")).?;
     c.gtk_stack_page_set_icon_name(page, "layers-symbolic");
     c.gtk_stack_page_set_visible(page, 0);
     return .{ .allocator = allocator, .page = page, .list = list };

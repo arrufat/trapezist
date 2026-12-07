@@ -3,6 +3,8 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
 
@@ -31,14 +33,14 @@ pub fn show(
     comptime onChosen: fn (*T, Options) void,
 ) void {
     const state = allocator.create(State) catch return;
-    const d = tools.Dialog.create("Flatten PDF", "_Flatten…", unsaved);
-    const g = d.group(null, "Flattened items look the same but can't be edited");
+    const d = tools.Dialog.create(tr("Flatten PDF"), tr("_Flatten…"), unsaved);
+    const g = d.group(null, tr("Flattened items look the same but can't be edited"));
     state.* = .{
         .allocator = allocator,
         .dialog = d,
         .chosen = .init(T, target, onChosen),
-        .annotations = rows.switchRow(g, "Annotations", "Highlights, notes, drawings, pictures and signatures", last.annotations),
-        .form_fields = rows.switchRow(g, "Form Fields", "With their values", last.form_fields),
+        .annotations = rows.switchRow(g, tr("Annotations"), tr("Highlights, notes, drawings, pictures and signatures"), last.annotations),
+        .form_fields = rows.switchRow(g, tr("Form Fields"), tr("With their values"), last.form_fields),
     };
     for ([_]*c.AdwSwitchRow{ state.annotations, state.form_fields }) |row| ui.connect(row, "notify::active", &onToggled, state);
     ui.connect(d.ok, "clicked", &onFlatten, state);

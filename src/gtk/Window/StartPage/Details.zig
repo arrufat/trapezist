@@ -10,6 +10,8 @@ const recents = @import("../../recents.zig");
 const properties = @import("../../properties.zig");
 const keymap = @import("../../keymap.zig");
 const ui = @import("../../ui.zig");
+const i18n = @import("../../i18n.zig");
+const tr = i18n.tr;
 const cast = ui.cast;
 
 /// The start page sidebar's Details tab
@@ -67,7 +69,7 @@ pub fn create() Details {
     c.gtk_box_append(cast(*c.GtkBox, progress_box), cast(*c.GtkWidget, progress_label));
     c.gtk_box_append(cast(*c.GtkBox, box), progress_box);
 
-    const open_btn = c.gtk_button_new_with_mnemonic("_Open");
+    const open_btn = c.gtk_button_new_with_mnemonic(tr("_Open"));
     c.gtk_widget_add_css_class(open_btn, "pill");
     c.gtk_widget_add_css_class(open_btn, "suggested-action");
     c.gtk_widget_set_halign(open_btn, c.GTK_ALIGN_CENTER);
@@ -104,9 +106,9 @@ pub fn create() Details {
 
     const sel_btns = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
     c.gtk_widget_set_halign(sel_btns, c.GTK_ALIGN_CENTER);
-    const select_all_btn = c.gtk_button_new_with_mnemonic("Select _All");
+    const select_all_btn = c.gtk_button_new_with_mnemonic(tr("Select _All"));
     c.gtk_widget_add_css_class(select_all_btn, "pill");
-    const clear_sel_btn = c.gtk_button_new_with_mnemonic("_Clear");
+    const clear_sel_btn = c.gtk_button_new_with_mnemonic(tr("_Clear"));
     c.gtk_widget_add_css_class(clear_sel_btn, "pill");
     c.gtk_box_append(cast(*c.GtkBox, sel_btns), select_all_btn);
     c.gtk_box_append(cast(*c.GtkBox, sel_btns), clear_sel_btn);
@@ -115,12 +117,12 @@ pub fn create() Details {
     const batch_list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
     c.gtk_list_box_set_selection_mode(batch_list, c.GTK_SELECTION_NONE);
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, batch_list), "boxed-list");
-    const batch_export_row = toolRow(batch_list, "Export All…", .export_document);
-    const batch_merge_row = toolRow(batch_list, "Merge PDFs…", .merge_documents);
-    const batch_compress_row = toolRow(batch_list, "Compress All…", .compress_document);
-    const batch_flatten_row = toolRow(batch_list, "Flatten All…", .flatten_document);
-    const batch_protect_row = toolRow(batch_list, "Protect All…", .protect_document);
-    const batch_repair_row = toolRow(batch_list, "Repair All…", .repair_document);
+    const batch_export_row = toolRow(batch_list, tr("Export All…"), .export_document);
+    const batch_merge_row = toolRow(batch_list, tr("Merge PDFs…"), .merge_documents);
+    const batch_compress_row = toolRow(batch_list, tr("Compress All…"), .compress_document);
+    const batch_flatten_row = toolRow(batch_list, tr("Flatten All…"), .flatten_document);
+    const batch_protect_row = toolRow(batch_list, tr("Protect All…"), .protect_document);
+    const batch_repair_row = toolRow(batch_list, tr("Repair All…"), .repair_document);
     c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, batch_list));
 
     const multi_scrolled = c.gtk_scrolled_window_new();
@@ -134,14 +136,14 @@ pub fn create() Details {
     // Nothing listed
     const none: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
     c.adw_status_page_set_icon_name(none, "io.arrufat.trapezist");
-    c.adw_status_page_set_title(none, "No Recent Documents");
-    c.adw_status_page_set_description(none, "Documents you open show here");
+    c.adw_status_page_set_title(none, tr("No Recent Documents"));
+    c.adw_status_page_set_description(none, tr("Documents you open show here"));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, none), "compact");
     // Recent documents exist, none selected
     const unselected: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
     c.adw_status_page_set_icon_name(unselected, "io.arrufat.trapezist");
-    c.adw_status_page_set_title(unselected, "No Document Selected");
-    c.adw_status_page_set_description(unselected, "Select one to preview it, or several to work on them all");
+    c.adw_status_page_set_title(unselected, tr("No Document Selected"));
+    c.adw_status_page_set_description(unselected, tr("Select one to preview it, or several to work on them all"));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, unselected), "compact");
     const content: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
     _ = c.gtk_stack_add_named(content, scrolled, "details");
@@ -228,8 +230,10 @@ pub fn show(self: *Details, e: recents.Entry) void {
     const progress = e.progress();
     if (progress) |p| {
         c.gtk_progress_bar_set_fraction(self.progress, p.fraction);
-        var buf: [64]u8 = undefined;
-        const text = std.fmt.bufPrintSentinel(&buf, "Page {d} of {d} · {d}%", .{ p.page, e.page_count, @as(u32, @intFromFloat(@round(p.fraction * 100))) }, 0) catch "";
+        var buf: [128]u8 = undefined;
+        const pct: c_int = @intFromFloat(@round(p.fraction * 100));
+        // Translators: the reading position, then how far through in percent
+        const text = i18n.print(&buf, tr("Page %d of %d · %d%%"), .{ @as(c_int, @intCast(p.page)), @as(c_int, @intCast(e.page_count)), pct });
         c.gtk_label_set_text(self.progress_label, text.ptr);
     }
     c.gtk_widget_set_visible(c.gtk_widget_get_parent(cast(*c.GtkWidget, self.progress)), @intFromBool(progress != null));
@@ -267,19 +271,20 @@ pub fn show(self: *Details, e: recents.Entry) void {
 pub fn showMulti(self: *Details, total: usize, pdf_count: usize) void {
     c.gtk_stack_set_visible_child_name(self.content, "multi");
 
-    var title_buf: [64]u8 = undefined;
-    const title_z = std.fmt.bufPrintSentinel(&title_buf, "{d} Documents Selected", .{total}, 0) catch "Selected";
+    var title_buf: [128]u8 = undefined;
+    const title_z = i18n.print(&title_buf, i18n.trn("%d Document Selected", "%d Documents Selected", total), .{@as(c_int, @intCast(total))});
     c.gtk_label_set_text(self.multi_title, title_z.ptr);
 
-    var sub_buf: [64]u8 = undefined;
-    const sub_z: ?[:0]const u8 = if (pdf_count == total)
-        std.fmt.bufPrintSentinel(&sub_buf, "{d} {s}", .{ pdf_count, if (pdf_count == 1) "PDF" else "PDFs" }, 0) catch null
+    var sub_buf: [128]u8 = undefined;
+    const pdfs_c: c_int = @intCast(pdf_count);
+    const sub_z: [:0]const u8 = if (pdf_count == total)
+        i18n.print(&sub_buf, i18n.trn("%d PDF", "%d PDFs", pdf_count), .{pdfs_c})
     else if (pdf_count == 0)
-        "PDF tools need a PDF"
+        std.mem.span(tr("PDF tools need a PDF"))
     else
-        std.fmt.bufPrintSentinel(&sub_buf, "{d} {s} · {d} other", .{ pdf_count, if (pdf_count == 1) "PDF" else "PDFs", total - pdf_count }, 0) catch null;
-    c.gtk_label_set_text(self.multi_subtitle, if (sub_z) |s| s.ptr else "");
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.multi_subtitle), @intFromBool(sub_z != null));
+        // Translators: how many of the documents selected are PDFs, then how many aren't
+        i18n.print(&sub_buf, i18n.trn("%d PDF · %d other", "%d PDFs · %d other", pdf_count), .{ pdfs_c, @as(c_int, @intCast(total - pdf_count)) });
+    c.gtk_label_set_text(self.multi_subtitle, sub_z.ptr);
 
     c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_export_row), @intFromBool(total >= 1));
     c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_merge_row), @intFromBool(pdf_count >= 2));
@@ -298,9 +303,16 @@ fn when(time: *c.GDateTime, buf: []u8) ?[*:0]const u8 {
     defer c.g_date_time_unref(now);
     const days = daysBetween(local, now) orelse return null;
     const format: [*:0]const u8 = switch (days) {
-        0 => "Today, %R",
-        1 => "Yesterday, %R",
-        else => if (c.g_date_time_get_year(local) == c.g_date_time_get_year(now)) "%-e %B, %R" else "%-e %B %Y",
+        // Translators: a time today, as strftime's %R
+        0 => tr("Today, %R"),
+        // Translators: a time yesterday, as strftime's %R
+        1 => tr("Yesterday, %R"),
+        else => if (c.g_date_time_get_year(local) == c.g_date_time_get_year(now))
+            // Translators: a date this year and its time, in g_date_time_format's codes
+            tr("%-e %B, %R")
+        else
+            // Translators: a date in another year, in g_date_time_format's codes
+            tr("%-e %B %Y"),
     };
     const text = c.g_date_time_format(local, format) orelse return null;
     defer c.g_free(text);

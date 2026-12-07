@@ -3,6 +3,8 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const Document = @import("core").Document;
 const Annotator = @import("../Annotator.zig");
 
@@ -16,12 +18,12 @@ pub const colors = [_][3]f32{
     .{ 0.2, 0.82, 0.48 },
 };
 
-/// Name, toolbar icon and menu sample of each markup kind
+/// Name (marked with `i18n.mark`, translate where shown), toolbar icon and menu sample of each markup kind
 pub const kinds = std.enums.EnumArray(Document.Markup, struct { name: [*:0]const u8, icon: [*:0]const u8, sample: [*:0]const u8 }).init(.{
-    .highlight = .{ .name = "Highlight", .icon = "marker-symbolic", .sample = "<span background='#f6d32d80'>Aa</span>" },
-    .strike_out = .{ .name = "Strikeout", .icon = "format-text-strikethrough-symbolic", .sample = "<s>Aa</s>" },
-    .underline = .{ .name = "Underline", .icon = "format-text-underline-symbolic", .sample = "<u>Aa</u>" },
-    .squiggly = .{ .name = "Squiggly Underline", .icon = "tools-check-spelling-symbolic", .sample = "<span underline='error'>Aa</span>" },
+    .highlight = .{ .name = i18n.mark("Highlight"), .icon = "marker-symbolic", .sample = "<span background='#f6d32d80'>Aa</span>" },
+    .strike_out = .{ .name = i18n.mark("Strikeout"), .icon = "format-text-strikethrough-symbolic", .sample = "<s>Aa</s>" },
+    .underline = .{ .name = i18n.mark("Underline"), .icon = "format-text-underline-symbolic", .sample = "<u>Aa</u>" },
+    .squiggly = .{ .name = i18n.mark("Squiggly Underline"), .icon = "tools-check-spelling-symbolic", .sample = "<span underline='error'>Aa</span>" },
 });
 
 const INDEX_KEY = "tpz-index";
@@ -39,7 +41,7 @@ pub fn create(annotator: *Annotator) *c.GtkWidget {
         const btn = c.gtk_toggle_button_new();
         c.gtk_button_set_child(ui.cast(*c.GtkButton, btn), label);
         c.gtk_widget_add_css_class(btn, "flat");
-        c.gtk_widget_set_tooltip_text(btn, kind.name);
+        c.gtk_widget_set_tooltip_text(btn, tr(kind.name));
         c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, btn), @intFromBool(@backingInt(annotator.markup_kind) == i));
         c.g_object_set_data(ui.cast(*c.GObject, btn), INDEX_KEY, @ptrFromInt(i + 1));
         ui.connect(btn, "clicked", &onKindClicked, annotator);

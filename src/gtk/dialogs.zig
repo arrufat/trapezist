@@ -1,9 +1,12 @@
-//! Dialogs, the file monitor and the adaptive sidebar setup.
+//! Dialogs, the file monitor and the adaptive sidebar setup. Headings, bodies and titles
+//! passed in come translated.
 
 const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
 const keymap = @import("keymap.zig");
+const i18n = @import("i18n.zig");
+const tr = i18n.tr;
 const Document = @import("core").Document;
 
 const gpa = std.heap.c_allocator;
@@ -69,7 +72,7 @@ fn present(dialog: anytype, parent: *c.GtkWidget) void {
 /// Error message with only a Close button
 pub fn showMessage(parent: *c.GtkWidget, heading: [*:0]const u8, body: [*:0]const u8) void {
     const alert = alertDialog(heading, body);
-    c.adw_alert_dialog_add_response(alert, "close", "_Close");
+    c.adw_alert_dialog_add_response(alert, "close", tr("_Close"));
     present(alert, parent);
 }
 
@@ -80,7 +83,7 @@ pub fn promptPassword(
     target: *T,
     comptime onSubmit: fn (*T, [:0]const u8) void,
 ) void {
-    prompt(parent, .{ .heading = "Password Required", .body = body, .accept = "_Unlock", .password = true }, T, target, onSubmit);
+    prompt(parent, .{ .heading = tr("Password Required"), .body = body, .accept = tr("_Unlock"), .password = true }, T, target, onSubmit);
 }
 
 /// `onSubmit` runs after the dialog closes, so focus changes it makes stick; never with
@@ -150,7 +153,7 @@ fn prompt(
     };
     const state = gpa.create(State) catch return;
     const alert = alertDialog(p.heading, p.body);
-    c.adw_alert_dialog_add_response(alert, "cancel", "_Cancel");
+    c.adw_alert_dialog_add_response(alert, "cancel", tr("_Cancel"));
     c.adw_alert_dialog_add_response(alert, "accept", p.accept);
     c.adw_alert_dialog_set_response_appearance(alert, "accept", c.ADW_RESPONSE_SUGGESTED);
     c.adw_alert_dialog_set_default_response(alert, "accept");
@@ -190,13 +193,14 @@ pub fn promptUnsavedChanges(
             onChoice(ui.cast(*T, data.?), choice);
         }
     };
+    var name_buf: [256]u8 = undefined;
+    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}", .{file_name[0..@min(file_name.len, name_buf.len - 1)]}, 0) catch unreachable;
     var body_buf: [512]u8 = undefined;
-    const body = std.fmt.bufPrintSentinel(&body_buf, "“{s}” has unsaved changes. Changes that aren't saved will be lost.", .{file_name}, 0) catch
-        "Changes that aren't saved will be lost.";
-    const alert = alertDialog("Save Changes?", body.ptr);
-    c.adw_alert_dialog_add_response(alert, "discard", "_Discard");
-    c.adw_alert_dialog_add_response(alert, "cancel", "_Cancel");
-    c.adw_alert_dialog_add_response(alert, "save", "_Save");
+    const body = i18n.print(&body_buf, tr("“%s” has unsaved changes. Changes that aren't saved will be lost."), .{name.ptr});
+    const alert = alertDialog(tr("Save Changes?"), body.ptr);
+    c.adw_alert_dialog_add_response(alert, "discard", tr("_Discard"));
+    c.adw_alert_dialog_add_response(alert, "cancel", tr("_Cancel"));
+    c.adw_alert_dialog_add_response(alert, "save", tr("_Save"));
     c.adw_alert_dialog_set_response_appearance(alert, "discard", c.ADW_RESPONSE_DESTRUCTIVE);
     c.adw_alert_dialog_set_response_appearance(alert, "save", c.ADW_RESPONSE_SUGGESTED);
     c.adw_alert_dialog_set_default_response(alert, "save");
@@ -218,11 +222,11 @@ pub fn confirmRedaction(
         }
     };
     const alert = alertDialog(
-        "Apply Redactions?",
-        "Everything under the marks is removed. Once saved, it can't be recovered.",
+        tr("Apply Redactions?"),
+        tr("Everything under the marks is removed. Once saved, it can't be recovered."),
     );
-    c.adw_alert_dialog_add_response(alert, "cancel", "_Cancel");
-    c.adw_alert_dialog_add_response(alert, "apply", "_Apply");
+    c.adw_alert_dialog_add_response(alert, "cancel", tr("_Cancel"));
+    c.adw_alert_dialog_add_response(alert, "apply", tr("_Apply"));
     c.adw_alert_dialog_set_response_appearance(alert, "apply", c.ADW_RESPONSE_DESTRUCTIVE);
     c.adw_alert_dialog_set_default_response(alert, "cancel");
     c.adw_alert_dialog_set_close_response(alert, "cancel");
@@ -254,7 +258,10 @@ pub fn showAbout(parent: *c.GtkWidget) void {
         c.adw_get_micro_version(),
     }, 0) catch "";
     c.adw_about_dialog_set_debug_info(about, debug_info.ptr);
-    c.adw_about_dialog_set_comments(about, "Read and edit PDFs and ebooks");
+    c.adw_about_dialog_set_comments(about, tr("Read and edit PDFs and ebooks"));
+    // Translators: your names, one per line, with an optional email or website, as
+    // "Name <email>" or "Name https://example.org"
+    c.adw_about_dialog_set_translator_credits(about, tr("translator-credits"));
     c.adw_about_dialog_set_website(about, "https://github.com/arrufat/trapezist");
     c.adw_about_dialog_set_issue_url(about, "https://github.com/arrufat/trapezist/issues");
     var developers = [_:null]?[*:0]const u8{"Adrià Arrufat https://github.com/arrufat"};
@@ -267,7 +274,7 @@ pub fn showAbout(parent: *c.GtkWidget) void {
         "Libadwaita https://gnome.pages.gitlab.gnome.org/libadwaita/",
         "Zig https://ziglang.org",
     };
-    c.adw_about_dialog_add_acknowledgement_section(about, "Built With", @ptrCast(&built_with));
+    c.adw_about_dialog_add_acknowledgement_section(about, tr("Built With"), @ptrCast(&built_with));
     c.adw_about_dialog_add_legal_section(about, "MuPDF", "© Artifex Software, Inc.", c.GTK_LICENSE_AGPL_3_0, null);
     present(about, parent);
 }
@@ -309,16 +316,16 @@ pub const Files = enum { pdf, documents, images, png, jpeg, text, docx, odt, htm
 /// Caller owns the dialog
 pub fn fileDialog(title: [*:0]const u8, files: Files) *c.GtkFileDialog {
     const name: [*:0]const u8, const types: []const FileType = switch (files) {
-        .pdf => .{ "PDF Documents", document_types[0..1] },
-        .documents => .{ "Documents", &document_types },
-        .images => .{ "Images", &image_types },
-        .png => .{ "PNG Images", image_types[0..1] },
-        .jpeg => .{ "JPEG Images", image_types[1..2] },
-        .text => .{ "Text Files", export_types[0..1] },
-        .docx => .{ "Word Documents", export_types[1..2] },
-        .odt => .{ "OpenDocument Text", export_types[2..3] },
-        .html => .{ "Web Pages", export_types[3..4] },
-        .cbz => .{ "Comic Books", export_types[4..5] },
+        .pdf => .{ tr("PDF Documents"), document_types[0..1] },
+        .documents => .{ tr("Documents"), &document_types },
+        .images => .{ tr("Images"), &image_types },
+        .png => .{ tr("PNG Images"), image_types[0..1] },
+        .jpeg => .{ tr("JPEG Images"), image_types[1..2] },
+        .text => .{ tr("Text Files"), export_types[0..1] },
+        .docx => .{ tr("Word Documents"), export_types[1..2] },
+        .odt => .{ tr("OpenDocument Text"), export_types[2..3] },
+        .html => .{ tr("Web Pages"), export_types[3..4] },
+        .cbz => .{ tr("Comic Books"), export_types[4..5] },
     };
     const filter = c.gtk_file_filter_new();
     defer c.g_object_unref(filter);
@@ -470,10 +477,10 @@ pub fn setupAdaptiveLayout(window: *c.AdwApplicationWindow, split_view: *c.AdwOv
 pub fn showShortcuts(parent: *c.GtkWidget) void {
     const dialog = c.adw_shortcuts_dialog_new();
     for (keymap.shortcut_sections) |sec| {
-        const section = c.adw_shortcuts_section_new(sec[0]);
+        const section = c.adw_shortcuts_section_new(tr(sec[0]));
         for (sec[1]) |s| {
-            const item = c.adw_shortcuts_item_new(s.title, s.accel.ptr);
-            if (s.subtitle) |sub| c.adw_shortcuts_item_set_subtitle(item, sub);
+            const item = c.adw_shortcuts_item_new(tr(s.title), s.accel.ptr);
+            if (s.subtitle) |sub| c.adw_shortcuts_item_set_subtitle(item, tr(sub));
             c.adw_shortcuts_section_add(section, item);
         }
         c.adw_shortcuts_dialog_add(ui.cast(*c.AdwShortcutsDialog, dialog), section);

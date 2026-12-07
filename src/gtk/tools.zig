@@ -2,6 +2,8 @@
 
 const c = @import("c");
 const ui = @import("ui.zig");
+const i18n = @import("i18n.zig");
+const tr = i18n.tr;
 const rows = @import("rows.zig");
 pub const compress = @import("tools/compress.zig");
 pub const flatten = @import("tools/flatten.zig");
@@ -42,7 +44,7 @@ pub const Dialog = struct {
         const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
         const h = ui.actionHeader(action);
         const dialog = if (unsaved) dialog: {
-            const banner = c.adw_banner_new("Unsaved changes will be saved first");
+            const banner = c.adw_banner_new(tr("Unsaved changes will be saved first"));
             c.adw_banner_set_revealed(ui.cast(*c.AdwBanner, banner), 1);
             break :dialog ui.pageDialog(title, &.{ h.header, banner }, page, 480);
         } else ui.pageDialog(title, &.{h.header}, page, 480);

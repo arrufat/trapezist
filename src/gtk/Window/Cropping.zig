@@ -9,6 +9,8 @@ const mc = @import("mupdf_c");
 const Document = @import("core").Document;
 const Window = @import("../Window.zig");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const cast = ui.cast;
 
 /// Max main-loop time per measuring turn
@@ -34,11 +36,11 @@ pub fn start(self: *Cropping, w: *Window, pages: []usize, crop: Document.Crop) v
     const doc = w.doc orelse return w.allocator.free(pages);
     if (crop.full) {
         defer w.allocator.free(pages);
-        return doc.cropPagesTo(pages, &.{}, crop) catch w.showDocError("Couldn't crop the pages");
+        return doc.cropPagesTo(pages, &.{}, crop) catch w.showDocError(tr("Couldn't crop the pages"));
     }
     const boxes = w.allocator.alloc(?mc.fz_rect, pages.len) catch {
         w.allocator.free(pages);
-        return w.showToast("Couldn't crop the pages");
+        return w.showToast(tr("Couldn't crop the pages"));
     };
     self.* = .{
         .window = w,
@@ -49,7 +51,7 @@ pub fn start(self: *Cropping, w: *Window, pages: []usize, crop: Document.Crop) v
     };
     // Small jobs finish before the next frame, with no banner
     if (!self.measure()) return;
-    w.progress.show(self, "Cropping…", &onStop);
+    w.progress.show(self, tr("Cropping…"), &onStop);
     self.idle = c.g_idle_add(&onIdle, self);
 }
 
@@ -57,7 +59,7 @@ pub fn start(self: *Cropping, w: *Window, pages: []usize, crop: Document.Crop) v
 pub fn stop(self: *Cropping, told: bool) void {
     if (!self.running()) return;
     self.finish();
-    if (told) self.window.?.showToast("Stopped cropping");
+    if (told) self.window.?.showToast(tr("Stopped cropping"));
 }
 
 fn finish(self: *Cropping) void {
@@ -83,15 +85,16 @@ fn measure(self: *Cropping) bool {
     while (self.next < self.pages.len) {
         self.boxes[self.next] = doc.contentBox(self.pages[self.next]) catch {
             self.finish();
-            w.showDocError("Couldn't crop the pages");
+            w.showDocError(tr("Couldn't crop the pages"));
             return false;
         };
         self.next += 1;
         if (c.g_get_monotonic_time() >= deadline) break;
     }
     if (self.next < self.pages.len) {
-        var buf: [64]u8 = undefined;
-        const msg = std.fmt.bufPrintSentinel(&buf, "Cropping page {d} of {d}…", .{ self.next + 1, self.pages.len }, 0) catch "Cropping…";
+        var buf: [128]u8 = undefined;
+        const msg = i18n.print(&buf, tr("Cropping page %d of %d…"), .{ @as(c_int, @intCast(self.next + 1)), @as(c_int, @intCast(self.pages.len)) });
+
         w.progress.update(self, msg.ptr);
         return true;
     }
@@ -99,9 +102,9 @@ fn measure(self: *Cropping) bool {
     defer self.finish();
     // The pages changed since they were measured
     if (doc.content_changes != self.changes) {
-        w.showToast("Pages changed. Crop again.");
+        w.showToast(tr("Pages changed. Crop again."));
     } else {
-        doc.cropPagesTo(self.pages, self.boxes, self.crop) catch w.showDocError("Couldn't crop the pages");
+        doc.cropPagesTo(self.pages, self.boxes, self.crop) catch w.showDocError(tr("Couldn't crop the pages"));
     }
     return false;
 }

@@ -10,6 +10,8 @@ const Canvas = @import("../Canvas.zig");
 const Search = @import("core").Search;
 const Window = @import("../Window.zig");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const cast = ui.cast;
 
 /// Main-thread time spent searching per idle callback before yielding to the UI
@@ -100,13 +102,14 @@ fn updateLabel(self: *Find) void {
     const running = self.search.isRunning();
     if (n == 0) {
         const q = std.mem.span(c.gtk_editable_get_text(self.entry()));
-        sidebar.setSearchStatus(if (q.len == 0) "" else if (running) "Searching…" else "No matches");
+        sidebar.setSearchStatus(if (q.len == 0) "" else if (running) tr("Searching…") else tr("No matches"));
         return;
     }
-    var buf: [32]u8 = undefined;
+    var buf: [64]u8 = undefined;
     const idx = (self.search.current orelse 0) + 1;
-    const more = if (running) "+" else "";
-    const txt = std.mem.printSentinel(&buf, "{d} of {d}{s}", .{ idx, n, more }, 0) catch "";
+    // Translators: the match shown and how many; "+" while more are being searched for
+    const format = if (running) tr("%d of %d+") else tr("%d of %d");
+    const txt = i18n.print(&buf, format, .{ @as(c_int, @intCast(idx)), @as(c_int, @intCast(n)) });
     sidebar.setSearchStatus(txt.ptr);
 }
 
@@ -128,7 +131,8 @@ pub fn perform(self: *Find) void {
     // A regexp being typed, like "a(", doesn't compile yet
     if (!doc.searchNeedleValid(self.search.needleText(), options)) {
         self.clear(true);
-        w.sidebar.setSearchStatus("Invalid pattern");
+        w.sidebar.setSearchStatus(tr("Invalid pattern"));
+
         return;
     }
     self.updateLabel();

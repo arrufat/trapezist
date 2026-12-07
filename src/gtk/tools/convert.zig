@@ -4,6 +4,8 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
 const dialogs = @import("../dialogs.zig");
@@ -18,27 +20,28 @@ pub const Format = enum {
     docx,
     odt,
 
+    /// Marked for translation, as `rows.comboRow` takes it
     fn label(f: Format) [*:0]const u8 {
         return switch (f) {
             .pdf => "PDF",
-            .png => "Images (PNG)",
-            .cbz => "Comic Book (CBZ)",
-            .text => "Plain Text",
-            .html => "Web Page (HTML)",
-            .docx => "Word (DOCX)",
-            .odt => "OpenDocument (ODT)",
+            .png => i18n.mark("Images (PNG)"),
+            .cbz => i18n.mark("Comic Book (CBZ)"),
+            .text => i18n.mark("Plain Text"),
+            .html => i18n.mark("Web Page (HTML)"),
+            .docx => i18n.mark("Word (DOCX)"),
+            .odt => i18n.mark("OpenDocument (ODT)"),
         };
     }
 
     fn describe(f: Format, own: ?Format) [*:0]const u8 {
-        if (f == own) return "Pages as they are, with links, forms and annotations";
+        if (f == own) return tr("Pages as they are, with links, forms and annotations");
         return switch (f) {
-            .pdf => "Pages as laid out now",
-            .png => "One image per page, in a folder",
-            .cbz => "Page images in one file, for comic readers",
-            .text => "Text without the layout",
-            .html => "Text and layout, for browsers",
-            .docx, .odt => "Editable, with an approximate layout",
+            .pdf => tr("Pages as laid out now"),
+            .png => tr("One image per page, in a folder"),
+            .cbz => tr("Page images in one file, for comic readers"),
+            .text => tr("Text without the layout"),
+            .html => tr("Text and layout, for browsers"),
+            .docx, .odt => tr("Editable, with an approximate layout"),
         };
     }
 
@@ -137,15 +140,15 @@ pub fn show(
         start.format = p.format;
         start.pages = .of(p.pages);
     }
-    const d = tools.Dialog.create("Export", "_Export…", false);
+    const d = tools.Dialog.create(tr("Export"), tr("_Export…"), false);
     // Room for format names beside the row title
     d.setWidth(560);
 
     const fg = d.group("", null);
     var labels: [formats.len:null]?[*:0]const u8 = @splat(null);
     for (formats, 0..) |f, i| labels[i] = f.label();
-    const combo = rows.comboRow(fg, "Format", &labels, std.mem.findScalar(Format, &formats, start.format) orelse 0);
-    const dpi_row = rows.spinRow(fg, "Resolution", "Dots per inch", 36, 600, @floatFromInt(start.dpi));
+    const combo = rows.comboRow(fg, tr("Format"), &labels, std.mem.findScalar(Format, &formats, start.format) orelse 0);
+    const dpi_row = rows.spinRow(fg, tr("Resolution"), tr("Dots per inch"), 36, 600, @floatFromInt(start.dpi));
 
     const pages = PagePicker.add(d.group("", null), start.pages, page_count);
 

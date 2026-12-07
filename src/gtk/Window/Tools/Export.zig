@@ -8,6 +8,8 @@ const c = @import("c");
 const Document = @import("core").Document;
 const Window = @import("../../Window.zig");
 const ui = @import("../../ui.zig");
+const i18n = @import("../../i18n.zig");
+const tr = i18n.tr;
 const cast = ui.cast;
 
 /// Max main-loop time per writing turn
@@ -22,7 +24,7 @@ next: usize = 0,
 idle: c_uint = 0,
 /// File written, removed if stopped; null for images written to a folder
 file: ?[:0]u8 = null,
-/// Toast text once done
+/// Toast text once done, null-terminated
 done: [256]u8 = undefined,
 done_len: usize = 0,
 
@@ -42,7 +44,7 @@ pub fn start(
     self.stop(false);
     const handle = doc.exportBegin(path, format, options) catch {
         w.allocator.free(pages);
-        return w.showDocError("Couldn't export");
+        return w.showDocError(tr("Couldn't export"));
     };
     self.* = .{
         .window = w,
@@ -51,11 +53,12 @@ pub fn start(
         .pages = pages,
         .file = if (file) w.allocator.dupeSentinel(u8, path, 0) catch null else null,
     };
-    const n = @min(done.len, self.done.len);
+    const n = @min(done.len, self.done.len - 1);
     @memcpy(self.done[0..n], done[0..n]);
+    self.done[n] = 0;
     self.done_len = n;
 
-    w.progress.show(self, "Exporting…", &onStop);
+    w.progress.show(self, tr("Exporting…"), &onStop);
     self.idle = c.g_idle_add(&onIdle, self);
 }
 
@@ -64,7 +67,7 @@ pub fn stop(self: *Export, told: bool) void {
     const handle = self.handle orelse return;
     self.doc.?.exportAbandon(handle);
     self.discard();
-    if (told) self.window.?.showToast("Stopped exporting");
+    if (told) self.window.?.showToast(tr("Stopped exporting"));
 }
 
 /// Remove the partial file; its writer is already gone
@@ -100,8 +103,8 @@ fn onIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
         if (c.g_get_monotonic_time() >= deadline) break;
     }
     if (self.next < count) {
-        var buf: [64]u8 = undefined;
-        const msg = std.fmt.bufPrintSentinel(&buf, "Exporting page {d} of {d}…", .{ self.next + 1, count }, 0) catch "Exporting…";
+        var buf: [128]u8 = undefined;
+        const msg = i18n.print(&buf, tr("Exporting page %d of %d…"), .{ @as(c_int, @intCast(self.next + 1)), @as(c_int, @intCast(count)) });
         w.progress.update(self, msg.ptr);
         return @intFromBool(true);
     }
@@ -110,7 +113,8 @@ fn onIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
     self.idle = 0;
     doc.exportEnd(handle) catch return self.fail();
     self.finish();
-    w.showToast(self.done[0..self.done_len]);
+    w.showToast(self.done[0..self.done_len :0]);
+
     return c.G_SOURCE_REMOVE;
 }
 
@@ -119,7 +123,7 @@ fn fail(self: *Export) c.gboolean {
     self.idle = 0;
     if (self.handle) |h| self.doc.?.exportAbandon(h);
     self.discard();
-    self.window.?.showDocError("Couldn't export");
+    self.window.?.showDocError(tr("Couldn't export"));
     return c.G_SOURCE_REMOVE;
 }
 

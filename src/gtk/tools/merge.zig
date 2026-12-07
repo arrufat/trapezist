@@ -3,6 +3,8 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const dialogs = @import("../dialogs.zig");
 const tools = @import("../tools.zig");
 
@@ -30,7 +32,7 @@ const State = struct {
         c.gtk_list_box_remove_all(self.list);
         if (self.paths.items.len == 0) {
             const empty = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
-            c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, empty), "Add at least two PDFs to merge");
+            c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, empty), tr("Add at least two PDFs to merge"));
             c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, empty), "dim-label");
             c.gtk_list_box_append(self.list, ui.cast(*c.GtkWidget, empty));
         } else {
@@ -46,21 +48,21 @@ const State = struct {
                     } else |_| {}
                 }
 
-                const up_btn = ui.iconButton("go-up-symbolic", "Move Up", &.{"flat"});
+                const up_btn = ui.iconButton("go-up-symbolic", tr("Move Up"), &.{"flat"});
                 c.gtk_widget_set_valign(up_btn, c.GTK_ALIGN_CENTER);
                 c.gtk_widget_set_sensitive(up_btn, @intFromBool(i > 0));
                 c.g_object_set_data(ui.cast(*c.GObject, up_btn), ROW_INDEX_KEY, @ptrFromInt(i + 1));
                 ui.connect(up_btn, "clicked", &onMoveUp, self);
                 c.adw_action_row_add_suffix(row, up_btn);
 
-                const down_btn = ui.iconButton("go-down-symbolic", "Move Down", &.{"flat"});
+                const down_btn = ui.iconButton("go-down-symbolic", tr("Move Down"), &.{"flat"});
                 c.gtk_widget_set_valign(down_btn, c.GTK_ALIGN_CENTER);
                 c.gtk_widget_set_sensitive(down_btn, @intFromBool(i + 1 < count));
                 c.g_object_set_data(ui.cast(*c.GObject, down_btn), ROW_INDEX_KEY, @ptrFromInt(i + 1));
                 ui.connect(down_btn, "clicked", &onMoveDown, self);
                 c.adw_action_row_add_suffix(row, down_btn);
 
-                const rm_btn = ui.iconButton("list-remove-symbolic", "Remove", &.{"flat"});
+                const rm_btn = ui.iconButton("list-remove-symbolic", tr("Remove"), &.{"flat"});
                 c.gtk_widget_set_valign(rm_btn, c.GTK_ALIGN_CENTER);
                 c.g_object_set_data(ui.cast(*c.GObject, rm_btn), ROW_INDEX_KEY, @ptrFromInt(i + 1));
                 ui.connect(rm_btn, "clicked", &onRemove, self);
@@ -94,11 +96,11 @@ pub fn show(
     comptime onChosen: fn (*T, Options) void,
 ) void {
     const state = allocator.create(State) catch return;
-    const d = tools.Dialog.create("Merge PDFs", "_Merge…", false);
+    const d = tools.Dialog.create(tr("Merge PDFs"), tr("_Merge…"), false);
     d.setWidth(540);
 
-    const group = d.group("Documents", "Merged in the order shown below");
-    const add_btn = c.gtk_button_new_with_mnemonic("_Add PDFs…");
+    const group = d.group(tr("Documents"), tr("Merged in the order shown below"));
+    const add_btn = c.gtk_button_new_with_mnemonic(tr("_Add PDFs…"));
     c.gtk_widget_add_css_class(add_btn, "flat");
     c.adw_preferences_group_set_header_suffix(group, add_btn);
 
@@ -131,7 +133,7 @@ fn onAddClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const root = c.gtk_widget_get_root(state.parent) orelse return;
     dialogs.showOpenMultipleDialog(
         ui.cast(*c.GtkWindow, root),
-        dialogs.fileDialog("Add PDFs to Merge", .pdf),
+        dialogs.fileDialog(tr("Add PDFs to Merge"), .pdf),
         State,
         state,
         State.addPaths,

@@ -3,6 +3,8 @@
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
 const page_ranges = @import("core").page_ranges;
@@ -59,30 +61,30 @@ pub fn show(
     comptime onChosen: fn (*T, Options) void,
 ) void {
     const state = allocator.create(State) catch return;
-    const d = tools.Dialog.create("Split PDF", "_Split…", false);
+    const d = tools.Dialog.create(tr("Split PDF"), tr("_Split…"), false);
     d.setWidth(500);
 
     var desc_buf: [64]u8 = undefined;
-    const desc = std.fmt.bufPrintSentinel(&desc_buf, "{d} {s}", .{ page_count, if (page_count == 1) "page" else "pages" }, 0) catch "";
+    const desc = i18n.print(&desc_buf, i18n.trn("%d page", "%d pages", page_count), .{@as(c_int, @intCast(page_count))});
     const group = d.group(filename, desc.ptr);
 
     const labels = [_:null]?[*:0]const u8{
-        "Extract Page Range",
-        "Split Every Few Pages",
-        "One PDF per Page",
+        i18n.mark("Extract Page Range"),
+        i18n.mark("Split Every Few Pages"),
+        i18n.mark("One PDF per Page"),
     };
-    const mode_row = rows.comboRow(group, "Method", &labels, @backingInt(last_mode));
+    const mode_row = rows.comboRow(group, tr("Method"), &labels, @backingInt(last_mode));
 
     var default_range_buf: [32]u8 = undefined;
     const default_range = if (page_count > 1)
         std.fmt.bufPrintSentinel(&default_range_buf, "1-{d}", .{page_count}, 0) catch "1"
     else
         "1";
-    const range_row = rows.entryRow(group, "Pages, like 1-3, 7", default_range.ptr);
+    const range_row = rows.entryRow(group, tr("Pages, like 1-3, 7"), default_range.ptr);
 
     const max_every: f64 = @floatFromInt(@max(page_count, 1));
     const init_every: f64 = @floatFromInt(std.math.clamp(last_every_n, 1, @max(page_count, 1)));
-    const every_row = rows.spinRow(group, "Pages per File", "Written into a chosen folder", 1, max_every, init_every);
+    const every_row = rows.spinRow(group, tr("Pages per File"), tr("Written into a chosen folder"), 1, max_every, init_every);
 
     state.* = .{
         .allocator = allocator,

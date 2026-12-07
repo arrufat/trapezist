@@ -14,6 +14,8 @@ const settings = @import("../settings.zig");
 const recents = @import("../recents.zig");
 const draw = @import("../draw.zig");
 const ui = @import("../ui.zig");
+const i18n = @import("../i18n.zig");
+const tr = i18n.tr;
 const cast = ui.cast;
 
 path: ?[:0]u8 = null,
@@ -93,15 +95,15 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
             if (self.pending_pw_path) |old| w.allocator.free(old);
             self.pending_pw_path = w.allocator.dupeSentinel(u8, path_z, 0) catch return;
             const body: [*:0]const u8 = if (password_z != null)
-                "Incorrect password. Try again."
+                tr("Incorrect password. Try again.")
             else
-                "Enter the password to open this document.";
+                tr("Enter the password to open this document.");
             dialogs.promptPassword(cast(*c.GtkWidget, w.window), body, Session, self, onPasswordSubmitted);
             return;
         }
         const reason = std.mem.sliceTo(&err_buf, 0);
         std.log.warn("couldn't open {s}: {s}", .{ path_z, if (reason.len > 0) reason else @errorName(err) });
-        if (!reloading) w.showToast("Couldn't open the document");
+        if (!reloading) w.showToast(tr("Couldn't open the document"));
         return;
     };
 
@@ -188,7 +190,7 @@ pub fn watch(self: *Session, path: ?[:0]const u8) void {
 fn onChangedOnDisk(userdata: ?*anyopaque) void {
     const self: *Session = cast(*Session, userdata orelse return);
     if (self.dirty) {
-        self.window().showToast("File changed on disk. Your edits are kept.");
+        self.window().showToast(tr("File changed on disk. Your edits are kept."));
         return;
     }
     self.reload();
@@ -235,7 +237,7 @@ pub fn prepareSave(self: *Session) ?*Document {
     w.annotator.finishPending();
     const doc = w.doc orelse return null;
     if (!doc.isPdf()) {
-        w.showToast("Only PDFs can be saved");
+        w.showToast(tr("Only PDFs can be saved"));
         return null;
     }
     return doc;
@@ -253,7 +255,7 @@ pub fn save(self: *Session) void {
 
     if (doc.canSaveIncrementally()) {
         doc.save(path, true) catch {
-            w.showDocError("Couldn't save the PDF");
+            w.showDocError(tr("Couldn't save the PDF"));
             return;
         };
         self.setDirty(false);
@@ -263,7 +265,7 @@ pub fn save(self: *Session) void {
 
     // Else written whole, moved over the file, which the document can't read on from
     doc.save(path, false) catch {
-        w.showDocError("Couldn't save the PDF");
+        w.showDocError(tr("Couldn't save the PDF"));
         return;
     };
 
@@ -281,7 +283,7 @@ pub fn saveAs(self: *Session) void {
         std.mem.printSentinel(&name_buf, "{s}", .{std.Io.Dir.path.basename(p)}, 0) catch "document.pdf"
     else
         "document.pdf";
-    dialogs.showSaveDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog("Save PDF As", .pdf), name_z.ptr, Session, self, onSaveAsChosen);
+    dialogs.showSaveDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog(tr("Save PDF As"), .pdf), name_z.ptr, Session, self, onSaveAsChosen);
 }
 
 fn onSaveAsChosen(self: *Session, dest: [:0]const u8) void {
@@ -292,7 +294,7 @@ fn onSaveAsChosen(self: *Session, dest: [:0]const u8) void {
     self.watch(null);
     doc.save(dest, false) catch {
         self.watch(self.path);
-        w.showDocError("Couldn't save the PDF");
+        w.showDocError(tr("Couldn't save the PDF"));
         return;
     };
 
@@ -305,7 +307,7 @@ fn onSaveAsChosen(self: *Session, dest: [:0]const u8) void {
 
 pub fn showOpenDialog(self: *Session) void {
     const w = self.window();
-    dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog("Open Document", .documents), Session, self, open);
+    dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog(tr("Open Document"), .documents), Session, self, open);
 }
 
 pub fn onFileDrop(target: *c.GtkDropTarget, value: *const c.GValue, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) c.gboolean {
@@ -336,7 +338,7 @@ pub fn onCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gbo
 
 /// The file name, for messages
 fn displayName(self: *const Session) []const u8 {
-    return std.Io.Dir.path.basename(self.path orelse return "The document");
+    return std.Io.Dir.path.basename(self.path orelse return std.mem.span(tr("The document")));
 }
 
 fn hasUnsaved(self: *Session) bool {
