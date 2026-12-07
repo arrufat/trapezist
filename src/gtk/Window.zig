@@ -1372,11 +1372,11 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .save_file => self.session.save(),
         .save_file_as => self.session.saveAs(),
         .merge_documents => if (self.doc != null) {
-            if (self.hasPdf()) if (self.session.path) |p| return self.start_page.batch.merge(&.{p});
-            self.start_page.batch.merge(&.{});
+            if (self.hasPdf()) if (self.session.path) |p| return self.tools.merge(&.{p});
+            self.tools.merge(&.{});
         } else self.start_page.mergeFromTools(),
         .split_document => if (self.doc != null) {
-            if (self.hasPdf()) if (self.session.path) |p| self.start_page.batch.split(p, self.session.password);
+            if (self.hasPdf()) self.tools.splitDocument();
         } else self.start_page.splitFromTools(),
         .compress_document => if (self.doc != null) self.tools.compress() else self.start_page.rewriteFromTools(.compress),
         .flatten_document => if (self.doc != null) self.tools.flatten() else self.start_page.rewriteFromTools(.flatten),

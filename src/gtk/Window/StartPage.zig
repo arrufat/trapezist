@@ -6,10 +6,10 @@ const std = @import("std");
 const c = @import("c");
 
 const Window = @import("../Window.zig");
+const Tools = @import("Tools.zig");
 const recents = @import("../recents.zig");
 const Cover = @import("StartPage/Cover.zig");
 const Details = @import("StartPage/Details.zig");
-const BatchTools = @import("StartPage/BatchTools.zig");
 const ui = @import("../ui.zig");
 const cast = ui.cast;
 
@@ -57,8 +57,6 @@ grid: *c.GtkFlowBox,
 open_button: *c.GtkWidget,
 /// The selected card's, in the window's sidebar
 details: Details,
-/// Background PDF tool runner for start page actions
-batch: BatchTools = .{},
 /// As last read, for the cards' details
 listed: ?recents.List = null,
 /// What the cards show of `listed`, to leave them be while it stays the same
@@ -376,7 +374,7 @@ pub fn exportFromTools(self: *StartPage) void {
     const a = self.window().allocator;
     var paths = self.selectedPaths(a, false);
     defer paths.deinit(a);
-    self.batch.exportDocs(paths.items);
+    self.window().tools.exportFiles(paths.items);
 }
 
 /// Merges the selected PDFs, with more to add
@@ -384,7 +382,7 @@ pub fn mergeFromTools(self: *StartPage) void {
     const a = self.window().allocator;
     var pdfs = self.selectedPaths(a, true);
     defer pdfs.deinit(a);
-    self.batch.merge(pdfs.items);
+    self.window().tools.merge(pdfs.items);
 }
 
 /// Splits the selected PDF, if just one, else asks for it
@@ -392,15 +390,15 @@ pub fn splitFromTools(self: *StartPage) void {
     const a = self.window().allocator;
     var pdfs = self.selectedPaths(a, true);
     defer pdfs.deinit(a);
-    self.batch.split(if (pdfs.items.len == 1) pdfs.items[0] else null, null);
+    self.window().tools.splitFile(if (pdfs.items.len == 1) pdfs.items[0] else null);
 }
 
 /// Rewrites the selected PDFs, or asks for some
-pub fn rewriteFromTools(self: *StartPage, kind: BatchTools.RewriteKind) void {
+pub fn rewriteFromTools(self: *StartPage, kind: Tools.Kind) void {
     const a = self.window().allocator;
     var pdfs = self.selectedPaths(a, true);
     defer pdfs.deinit(a);
-    self.batch.rewrite(kind, pdfs.items);
+    self.window().tools.rewriteFiles(kind, pdfs.items);
 }
 
 /// Its buttons in the window's header bar, while it shows and lists some
@@ -455,7 +453,6 @@ fn onSortChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyo
 }
 
 pub fn deinit(self: *StartPage) void {
-    self.batch.deinit();
     self.forgetCards();
     if (self.listed) |*l| l.deinit();
     self.listed = null;
