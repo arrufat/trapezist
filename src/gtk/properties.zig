@@ -68,7 +68,7 @@ pub fn buildSidebarGroups(
     c.adw_preferences_group_set_title(file, "File");
     const dir = std.fs.path.dirname(path) orelse "/";
     actionRow(file, "Name", std.fs.path.basename(path), path, "adw-external-link-symbolic", "Open With…", &onOpenWith);
-    actionRow(file, "Folder", std.fs.path.basename(dir), path, "folder-open-symbolic", "Open Location", &onOpenLocation);
+    actionRow(file, "Folder", std.fs.path.basename(dir), path, "folder-open-symbolic", "Open File Location", &onOpenLocation);
     pathAndSize(toasts, file, path);
     if (extra.last_read) |lr| _ = addRow(file, "Last Read", lr);
     if (extra.annotations) |n| if (n > 0) {
