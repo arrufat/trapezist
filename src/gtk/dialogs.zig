@@ -179,6 +179,7 @@ pub const UnsavedChoice = enum { cancel, discard, save };
 
 pub fn promptUnsavedChanges(
     parent: *c.GtkWidget,
+    file_name: []const u8,
     comptime T: type,
     target: *T,
     comptime onChoice: fn (*T, UnsavedChoice) void,
@@ -189,10 +190,10 @@ pub fn promptUnsavedChanges(
             onChoice(ui.cast(*T, data.?), choice);
         }
     };
-    const alert = alertDialog(
-        "Save Changes?",
-        "Unsaved changes will be permanently lost",
-    );
+    var body_buf: [512]u8 = undefined;
+    const body = std.fmt.bufPrintSentinel(&body_buf, "“{s}” has unsaved changes. Changes that aren't saved will be lost.", .{file_name}, 0) catch
+        "Changes that aren't saved will be lost.";
+    const alert = alertDialog("Save Changes?", body.ptr);
     c.adw_alert_dialog_add_response(alert, "discard", "_Discard");
     c.adw_alert_dialog_add_response(alert, "cancel", "_Cancel");
     c.adw_alert_dialog_add_response(alert, "save", "_Save");

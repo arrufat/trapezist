@@ -331,10 +331,15 @@ pub fn onCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gbo
     w.annotator.finishInlineText();
     if (self.hasUnsaved()) {
         self.closing = .window;
-        dialogs.promptUnsavedChanges(cast(*c.GtkWidget, w.window), Session, self, onUnsavedCloseChoice);
+        dialogs.promptUnsavedChanges(cast(*c.GtkWidget, w.window), self.displayName(), Session, self, onUnsavedCloseChoice);
         return 1;
     }
     return 0;
+}
+
+/// The file name, for messages
+fn displayName(self: *const Session) []const u8 {
+    return std.Io.Dir.path.basename(self.path orelse return "The document");
 }
 
 fn hasUnsaved(self: *Session) bool {
@@ -349,7 +354,7 @@ pub fn closeDocument(self: *Session) void {
     w.annotator.finishInlineText();
     if (self.hasUnsaved()) {
         self.closing = .document;
-        dialogs.promptUnsavedChanges(cast(*c.GtkWidget, w.window), Session, self, onUnsavedCloseChoice);
+        dialogs.promptUnsavedChanges(cast(*c.GtkWidget, w.window), self.displayName(), Session, self, onUnsavedCloseChoice);
         return;
     }
     w.backToStart();
