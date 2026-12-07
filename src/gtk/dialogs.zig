@@ -361,6 +361,47 @@ pub fn showOpenDialog(
     c.gtk_file_dialog_open(dialog, parent, null, &ChosenPath(c.gtk_file_dialog_open_finish, T, onChosen).cb, target);
 }
 
+/// Consumes `dialog`; skips `onChosen` on cancel or when no local paths are chosen
+pub fn showOpenMultipleDialog(
+    parent: *c.GtkWindow,
+    dialog: *c.GtkFileDialog,
+    comptime T: type,
+    target: *T,
+    comptime onChosen: fn (*T, []const [:0]const u8) void,
+) void {
+    const Handler = struct {
+        fn cb(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
+            const list = c.gtk_file_dialog_open_multiple_finish(ui.cast(*c.GtkFileDialog, source.?), res, null) orelse return;
+            defer c.g_object_unref(list);
+            const n = c.g_list_model_get_n_items(list);
+            if (n == 0) return;
+            var paths: std.ArrayList([:0]u8) = .empty;
+            defer {
+                for (paths.items) |p| gpa.free(p);
+                paths.deinit(gpa);
+            }
+            for (0..n) |i| {
+                const item = c.g_list_model_get_item(list, @intCast(i)) orelse continue;
+                defer c.g_object_unref(item);
+                const raw = c.g_file_get_path(ui.cast(*c.GFile, item)) orelse continue;
+                defer c.g_free(raw);
+                const dup = gpa.dupeSentinel(u8, std.mem.span(raw), 0) catch continue;
+                paths.append(gpa, dup) catch {
+                    gpa.free(dup);
+                    continue;
+                };
+            }
+            if (paths.items.len == 0) return;
+            const slices = gpa.alloc([:0]const u8, paths.items.len) catch return;
+            defer gpa.free(slices);
+            for (paths.items, slices) |p, *s| s.* = p;
+            onChosen(ui.cast(*T, data.?), slices);
+        }
+    };
+    defer c.g_object_unref(dialog);
+    c.gtk_file_dialog_open_multiple(dialog, parent, null, &Handler.cb, target);
+}
+
 /// Consumes `dialog`
 pub fn showSaveDialog(
     parent: *c.GtkWindow,
