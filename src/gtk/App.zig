@@ -6,6 +6,7 @@ const c = @import("c");
 const ui = @import("ui.zig");
 const Window = @import("Window.zig");
 const settings = @import("settings.zig");
+const i18n = @import("i18n.zig");
 const App = @This();
 
 allocator: Allocator,
@@ -13,6 +14,7 @@ io: Io,
 icons_configured: bool = false,
 
 pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
+    i18n.init(io);
     // Windows GSettings uses the registry, which uninstalling leaves behind
     if (builtin.os.tag == .windows) _ = c.g_setenv("GSETTINGS_BACKEND", "memory", 0);
     const adw_app = c.adw_application_new(

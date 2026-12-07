@@ -3,3 +3,5 @@ zig-out/
 zig-pkg/
 build/
 *.AppImage
+po/POTFILES
+po/trapezist.pot

@@ -85,12 +85,28 @@ pub fn build(b: *std.Build) void {
     root_mod.addCSourceFile(.{ .file = gresource_c, .flags = &.{"-std=c11"} });
 
     root_mod.linkSystemLibrary("adwaita-1", .{});
+    // gettext; glibc has it elsewhere
+    if (target.result.os.tag == .windows) root_mod.linkSystemLibrary("intl", .{});
 
     const exe = b.addExecutable(.{
         .name = "tpz",
         .root_module = root_mod,
     });
     b.installArtifact(exe);
+
+    // Translations, for the languages in po/LINGUAS
+    const linguas = readLinguas(b);
+    for (linguas) |lang| {
+        const msgfmt = b.addSystemCommand(&.{ "msgfmt", "--check", "-o" });
+        const mo = msgfmt.addOutputFileArg(b.fmt("{s}.mo", .{lang}));
+        msgfmt.addFileArg(b.path(b.fmt("po/{s}.po", .{lang})));
+        b.getInstallStep().dependOn(&b.addInstallFile(mo, b.fmt("share/locale/{s}/LC_MESSAGES/trapezist.mo", .{lang})).step);
+    }
+    const pot_step = b.step("pot", "Gather the strings to translate into po/trapezist.pot");
+    const pot = b.addSystemCommand(&.{"sh"});
+    pot.addFileArg(b.path("po/update-pot.sh"));
+    pot.has_side_effects = true;
+    pot_step.dependOn(&pot.step);
 
     if (target.result.os.tag == .windows) {
         // No console window
@@ -105,14 +121,8 @@ pub fn build(b: *std.Build) void {
             },
         });
     } else {
-        b.installFile(
-            "data/io.arrufat.trapezist.desktop",
-            "share/applications/io.arrufat.trapezist.desktop",
-        );
-        b.installFile(
-            "data/io.arrufat.trapezist.metainfo.xml",
-            "share/metainfo/io.arrufat.trapezist.metainfo.xml",
-        );
+        installTranslated(b, linguas, "--desktop", "data/io.arrufat.trapezist.desktop", "share/applications/io.arrufat.trapezist.desktop");
+        installTranslated(b, linguas, "--xml", "data/io.arrufat.trapezist.metainfo.xml", "share/metainfo/io.arrufat.trapezist.metainfo.xml");
         b.installFile(
             "data/icons/hicolor/scalable/apps/io.arrufat.trapezist.svg",
             "share/icons/hicolor/scalable/apps/io.arrufat.trapezist.svg",
@@ -373,6 +383,31 @@ fn androidNdk(b: *std.Build, target: std.Build.ResolvedTarget) ?AndroidNdk {
 
 /// build.zig.zon's version, plus `-dev.N+HASH` off a tag, where N counts commits since
 /// the last release tag (ending in .0)
+/// The languages translated, one per line in po/LINGUAS
+fn readLinguas(b: *std.Build) []const []const u8 {
+    const text = b.root.root_dir.handle.readFileAlloc(b.graph.io, "po/LINGUAS", b.allocator, .unlimited) catch return &.{};
+    var langs: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.tokenizeAny(u8, text, " \r\n");
+    while (it.next()) |lang| {
+        if (lang[0] == '#') continue;
+        langs.append(b.allocator, lang) catch @panic("OOM");
+    }
+    return langs.items;
+}
+
+/// Install `src` at `dest`, with the translations of its strings merged in by msgfmt in
+/// `mode`, --desktop or --xml
+fn installTranslated(b: *std.Build, linguas: []const []const u8, mode: []const u8, src: []const u8, dest: []const u8) void {
+    if (linguas.len == 0) return b.installFile(src, dest);
+    const msgfmt = b.addSystemCommand(&.{ "msgfmt", mode, "-d" });
+    msgfmt.addDirectoryArg(b.path("po"));
+    msgfmt.addArg("--template");
+    msgfmt.addFileArg(b.path(src));
+    msgfmt.addArg("-o");
+    const out = msgfmt.addOutputFileArg(std.fs.path.basename(src));
+    b.getInstallStep().dependOn(&b.addInstallFile(out, dest).step);
+}
+
 fn resolveVersion(b: *std.Build) std.SemanticVersion {
     const version_string = b.option([]const u8, "version-string", "Override the version of this build");
     if (version_string) |semver_string| {
