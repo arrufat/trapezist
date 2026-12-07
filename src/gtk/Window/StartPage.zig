@@ -82,8 +82,8 @@ band_start_x: f64 = 0,
 band_start_y: f64 = 0,
 band_cur_x: f64 = 0,
 band_cur_y: f64 = 0,
-band_base: [recents.max]bool = @splat(false),
-accent: c.GdkRGBA = .{ .red = 0.21, .green = 0.52, .blue = 0.89, .alpha = 1.0 },
+/// Selected as the drag began with Ctrl, staying so
+band_base: std.StaticBitSet(recents.max) = .empty,
 
 pub fn window(self: *StartPage) *Window {
     return @alignCast(@fieldParentPtr("start_page", self));
@@ -203,7 +203,6 @@ pub fn create() StartPage {
         .grid = grid,
         .open_button = none_open,
         .details = Details.create(),
-        .accent = ui.accentColor(),
     };
 }
 
@@ -251,19 +250,12 @@ pub fn connect(self: *StartPage) void {
     ui.connect(self.reset_filter_btn, "clicked", &onResetFilters, self);
     ui.connect(self.filter_action, "change-state", &onFilterChanged, self);
     ui.connect(self.sort_action, "change-state", &onSortChanged, self);
-    ui.connect(c.adw_style_manager_get_default(), "notify::accent-color-rgba", &onAccentChanged, self);
     c.gtk_drawing_area_set_draw_func(cast(*c.GtkDrawingArea, self.band_canvas), &onBandDraw, self, null);
     _ = ui.onDrag(self.scrolled, 1, &onBandBegin, &onBandUpdate, &onBandEnd, self);
     const keys = c.gtk_event_controller_key_new().?;
     ui.connect(keys, "key-pressed", &onGridKey, self);
     c.gtk_widget_add_controller(cast(*c.GtkWidget, self.grid), keys);
     self.details.connect();
-}
-
-fn onAccentChanged(_: *c.AdwStyleManager, _: *c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *StartPage = cast(*StartPage, userdata orelse return);
-    self.accent = ui.accentColor();
-    c.gtk_widget_queue_draw(self.band_canvas);
 }
 
 fn onBandBegin(gesture: *c.GtkGestureDrag, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
@@ -274,11 +266,11 @@ fn onBandBegin(gesture: *c.GtkGestureDrag, x: f64, y: f64, userdata: ?*anyopaque
     }
     const state = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
     const ctrl = (state & c.GDK_CONTROL_MASK) != 0;
-    self.band_base = @splat(false);
+    self.band_base = .empty;
     if (ctrl) {
         var i: usize = 0;
         while (c.gtk_flow_box_get_child_at_index(self.grid, @intCast(i))) |child| : (i += 1) {
-            if (i < self.band_base.len) self.band_base[i] = c.gtk_flow_box_child_is_selected(child) != 0;
+            self.band_base.setValue(i, c.gtk_flow_box_child_is_selected(child) != 0);
         }
     } else {
         c.gtk_flow_box_unselect_all(self.grid);
@@ -313,7 +305,7 @@ fn onBandUpdate(_: *c.GtkGestureDrag, dx: f64, dy: f64, userdata: ?*anyopaque) c
             const cy1 = cy0 + bounds.size.height;
             hit = cx0 <= bx1 and cx1 >= bx0 and cy0 <= by1 and cy1 >= by0;
         }
-        const want = hit or (i < self.band_base.len and self.band_base[i]);
+        const want = hit or self.band_base.isSet(i);
         const is_sel = c.gtk_flow_box_child_is_selected(child) != 0;
         if (want and !is_sel) {
             c.gtk_flow_box_select_child(self.grid, child);
@@ -341,11 +333,13 @@ fn onBandDraw(_: [*c]c.GtkDrawingArea, cr: ?*c.cairo_t, _: c_int, _: c_int, user
     const h = @abs(self.band_cur_y - self.band_start_y);
     if (w < 1.0 and h < 1.0) return;
 
-    c.cairo_set_source_rgba(ctx, self.accent.red, self.accent.green, self.accent.blue, 0.2);
+    // Only drawn while dragging, so asked as drawn
+    const accent = ui.accentColor();
+    c.cairo_set_source_rgba(ctx, accent.red, accent.green, accent.blue, 0.2);
     c.cairo_rectangle(ctx, x, y, w, h);
     c.cairo_fill(ctx);
 
-    c.cairo_set_source_rgba(ctx, self.accent.red, self.accent.green, self.accent.blue, 0.8);
+    c.cairo_set_source_rgba(ctx, accent.red, accent.green, accent.blue, 0.8);
     c.cairo_set_line_width(ctx, 1.0);
     c.cairo_rectangle(ctx, x + 0.5, y + 0.5, @max(w - 1.0, 0.0), @max(h - 1.0, 0.0));
     c.cairo_stroke(ctx);
