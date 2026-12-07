@@ -492,28 +492,29 @@ fn setSearchScope(self: *StartPage, mode: SearchMode) void {
     if (changed) self.searchChanged();
 }
 
-/// A printable key, typed with no shortcut modifier, starts a search with it, or adds it to
-/// the search going on
-pub fn typeToSearch(self: *StartPage, keyval: c.guint, state: c.GdkModifierType) bool {
+/// A key that types, with no shortcut modifier, starts a search, or goes on with the one
+/// open: the entry takes it as typed there, through the input method for accents and the like
+pub fn typeToSearch(self: *StartPage, keys: *c.GtkEventControllerKey, keyval: c.guint, state: c.GdkModifierType) bool {
     if ((state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SUPER_MASK)) != 0) return false;
-    const ch = c.gdk_keyval_to_unicode(keyval);
-    // Space selects cards, as do the arrows and Enter
-    if (ch <= ' ' or ch == 0x7f) return false;
-    if (!self.has_listable) return false;
-    var buf: [8]u8 = undefined;
-    const len = std.unicode.utf8Encode(@intCast(ch), &buf) catch return false;
+    if (!self.has_listable or !typesText(keyval)) return false;
     const editable = cast(*c.GtkEditable, self.search_entry);
     if (self.search_mode == null) {
         c.gtk_editable_set_text(editable, "");
-        self.openSearch(self.last_mode);
-    } else {
-        _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.search_entry));
+        self.setSearchScope(self.last_mode);
     }
-    // At the end, in characters
-    var pos: c_int = @intCast(c.g_utf8_strlen(c.gtk_editable_get_text(editable), -1));
-    c.gtk_editable_insert_text(editable, &buf, @intCast(len), &pos);
+    // At the end of what's there, not selecting it to type over
+    const text = c.gtk_editable_get_delegate(editable) orelse return false;
+    _ = c.gtk_text_grab_focus_without_selecting(cast(*c.GtkText, text));
     c.gtk_editable_set_position(editable, -1);
-    return true;
+    return c.gtk_event_controller_key_forward(keys, cast(*c.GtkWidget, text)) != 0;
+}
+
+/// A character but a space, which selects cards as do the arrows and Enter; or a key
+/// composing one, as for an accent
+fn typesText(keyval: c.guint) bool {
+    const ch = c.gdk_keyval_to_unicode(keyval);
+    if (ch > ' ' and ch != 0x7f) return true;
+    return (keyval >= c.GDK_KEY_dead_grave and keyval <= c.GDK_KEY_dead_longsolidusoverlay) or keyval == c.GDK_KEY_Multi_key;
 }
 
 pub fn closeSearch(self: *StartPage) void {

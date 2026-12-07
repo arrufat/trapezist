@@ -2004,7 +2004,7 @@ fn isTextInput(widget: *c.GtkWidget) bool {
 }
 
 fn onKeyPressed(
-    _: *c.GtkEventControllerKey,
+    keys: *c.GtkEventControllerKey,
     keyval: c.guint,
     _: c.guint,
     state: c.GdkModifierType,
@@ -2016,7 +2016,7 @@ fn onKeyPressed(
     if (self.doc == null and c.gtk_widget_get_visible(cast(*c.GtkWidget, self.start_page.root)) != 0) {
         const focused = c.gtk_window_get_focus(cast(*c.GtkWindow, self.window));
         const typing = if (focused) |f| !isTextInput(f) else true;
-        if (typing and self.start_page.typeToSearch(keyval, state)) return 1;
+        if (typing and self.start_page.typeToSearch(keys, keyval, state)) return 1;
     }
 
     // If a text entry, text view, or spin button is focused, let text input pass through
