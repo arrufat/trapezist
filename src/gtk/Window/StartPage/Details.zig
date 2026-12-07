@@ -275,7 +275,7 @@ pub fn showMulti(self: *Details, total: usize, pdf_count: usize) void {
     const sub_z: ?[:0]const u8 = if (pdf_count == total)
         std.fmt.bufPrintSentinel(&sub_buf, "{d} {s}", .{ pdf_count, if (pdf_count == 1) "PDF" else "PDFs" }, 0) catch null
     else if (pdf_count == 0)
-        "PDF tools require at least one PDF"
+        "PDF tools need a PDF"
     else
         std.fmt.bufPrintSentinel(&sub_buf, "{d} {s} · {d} other", .{ pdf_count, if (pdf_count == 1) "PDF" else "PDFs", total - pdf_count }, 0) catch null;
     c.gtk_label_set_text(self.multi_subtitle, if (sub_z) |s| s.ptr else "");
