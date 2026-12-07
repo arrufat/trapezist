@@ -567,23 +567,19 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
     errdefer self.sources = .fromOwnedSlice(sources);
 
     const n = sources.len;
-    var toast_buf: [96]u8 = undefined;
-    const toast_text: [:0]const u8 = switch (task) {
+    var title_buf: [96]u8 = undefined;
+    const title: [:0]const u8 = switch (task) {
         .rewrite => |rw| if (n == 1)
             rw.kind.progress()
         else
-            std.fmt.bufPrintSentinel(&toast_buf, "{s} {d} PDFs…", .{ rw.kind.verb(), n }, 0) catch "Working…",
+            std.fmt.bufPrintSentinel(&title_buf, "{s} {d} PDFs…", .{ rw.kind.verb(), n }, 0) catch "Working…",
         .merge => "Merging PDFs…",
         .split => "Splitting PDF…",
         .export_files => if (n == 1)
             "Exporting…"
         else
-            std.fmt.bufPrintSentinel(&toast_buf, "Exporting {d} documents…", .{n}, 0) catch "Exporting…",
+            std.fmt.bufPrintSentinel(&title_buf, "Exporting {d} documents…", .{n}, 0) catch "Exporting…",
     };
-    const toast = c.adw_toast_new(toast_text.ptr).?;
-    c.adw_toast_set_timeout(toast, 0);
-    _ = c.g_object_ref(toast);
-    errdefer c.g_object_unref(toast);
 
     job.* = .{
         .owner = self,
@@ -595,12 +591,11 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
         .dest = dest_copy,
         .password = if (self.owner.len > 0) self.owner else self.password,
         .before = if (n == 1) ui.fileSize(sources[0]) else null,
-        .toast = toast,
     };
     errdefer job.password.clear();
     job.thread = try std.Thread.spawn(.{}, Job.run, .{job});
     self.job = job;
-    c.adw_toast_overlay_add_toast(w.toast_overlay, toast);
+    w.progress.show(job, title.ptr, null);
     // Not reloading the open file as it is written over
     if (self.from_doc) w.session.watch(null);
 }
@@ -620,8 +615,7 @@ pub fn deinit(self: *Tools) void {
 fn endJob(self: *Tools, job: *Job) void {
     const a = job.allocator;
     self.job = null;
-    c.adw_toast_dismiss(job.toast);
-    c.g_object_unref(job.toast);
+    self.window().progress.hide(job);
     Document.freeContext(job.ctx);
     job.password.clear();
     for (job.sources) |s| a.free(s);

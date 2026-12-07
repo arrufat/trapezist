@@ -21,6 +21,7 @@ const Session = @import("Window/Session.zig");
 const ImageActions = @import("Window/ImageActions.zig");
 const Tools = @import("Window/Tools.zig");
 const Cropping = @import("Window/Cropping.zig");
+const Progress = @import("Window/Progress.zig");
 const Bookmarks = @import("Window/Bookmarks.zig");
 const Find = @import("Window/Find.zig");
 const TextSelection = @import("Window/TextSelection.zig");
@@ -85,6 +86,7 @@ floating: *c.GtkWidget,
 floating_shown: bool = true,
 floating_hide_timer: c.guint = 0,
 annot_bar: *Annotator.Bar,
+progress: Progress,
 /// Has the text size and typeface for books
 doc_menu_btn: *c.GtkWidget,
 /// Holds the page indicator, hidden without a document; narrow windows hide the indicator
@@ -236,6 +238,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
     // Annotation tools, shown while annotating
+    // Work going on, right under the header bar
+    const progress = Progress.create(toolbar_view);
     c.adw_toolbar_view_add_top_bar(toolbar_view, annot_bar.widget());
     c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
 
@@ -341,6 +345,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .zoom_button = zoom_button,
         .floating = cast(*c.GtkWidget, floating),
         .annot_bar = annot_bar,
+        .progress = progress,
         .doc_menu_btn = doc_menu_btn,
         .page_slot = page_slot,
         .organize_done = organize_done,
@@ -356,6 +361,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .find = Find.init(allocator),
     };
     self.find.connect();
+    self.progress.connect();
     self.syncLayoutToggles();
     self.layout.fit_width_padding = 0;
 

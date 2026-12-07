@@ -1,5 +1,5 @@
 //! Crop Margins in progress: pages measured in slices between frames with a progress
-//! toast and Stop button, then all cropped as one undo step
+//! banner and Stop button, then all cropped as one undo step
 const Cropping = @This();
 
 const std = @import("std");
@@ -23,7 +23,6 @@ crop: Document.Crop = .{},
 /// The document's `content_changes` when measuring began
 changes: u64 = 0,
 idle: c_uint = 0,
-toast: ?*c.AdwToast = null,
 
 pub fn running(self: *const Cropping) bool {
     return self.pages.len > 0;
@@ -48,15 +47,9 @@ pub fn start(self: *Cropping, w: *Window, pages: []usize, crop: Document.Crop) v
         .crop = crop,
         .changes = doc.content_changes,
     };
-    // Small jobs finish before the next frame, with no toast
+    // Small jobs finish before the next frame, with no banner
     if (!self.measure()) return;
-    const toast = c.adw_toast_new("Cropping…");
-    c.adw_toast_set_timeout(toast, 0);
-    c.adw_toast_set_button_label(toast, "Stop");
-    ui.connect(toast, "button-clicked", &onStopClicked, self);
-    ui.connect(toast, "dismissed", &onDismissed, self);
-    self.toast = cast(*c.AdwToast, c.g_object_ref(toast));
-    c.adw_toast_overlay_add_toast(w.toast_overlay, toast);
+    w.progress.show(self, "Cropping…", &onStop);
     self.idle = c.g_idle_add(&onIdle, self);
 }
 
@@ -71,7 +64,7 @@ fn finish(self: *Cropping) void {
     const a = self.window.?.allocator;
     if (self.idle != 0) _ = c.g_source_remove(self.idle);
     self.idle = 0;
-    if (self.toast) |t| c.adw_toast_dismiss(t);
+    self.window.?.progress.hide(self);
     a.free(self.pages);
     a.free(self.boxes);
     self.pages = &.{};
@@ -99,7 +92,7 @@ fn measure(self: *Cropping) bool {
     if (self.next < self.pages.len) {
         var buf: [64]u8 = undefined;
         const msg = std.fmt.bufPrintSentinel(&buf, "Cropping page {d} of {d}…", .{ self.next + 1, self.pages.len }, 0) catch "Cropping…";
-        if (self.toast) |t| c.adw_toast_set_title(t, msg.ptr);
+        w.progress.update(self, msg.ptr);
         return true;
     }
 
@@ -123,13 +116,6 @@ fn onIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
     return @intFromBool(true);
 }
 
-fn onStopClicked(_: *c.AdwToast, data: ?*anyopaque) callconv(.c) void {
-    cast(*Cropping, data.?).stop(true);
-}
-
-/// Dismissing the toast keeps cropping, without progress
-fn onDismissed(toast: *c.AdwToast, data: ?*anyopaque) callconv(.c) void {
-    const self = cast(*Cropping, data.?);
-    if (self.toast == toast) self.toast = null;
-    c.g_object_unref(toast);
+fn onStop(data: *anyopaque) void {
+    cast(*Cropping, data).stop(true);
 }

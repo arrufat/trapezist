@@ -1,4 +1,4 @@
-//! Export in progress: pages written in slices between frames, with a progress toast and
+//! Export in progress: pages written in slices between frames, with a progress banner and
 //! Stop button
 const Export = @This();
 
@@ -20,7 +20,6 @@ handle: ?Document.Export = null,
 pages: []usize = &.{},
 next: usize = 0,
 idle: c_uint = 0,
-toast: ?*c.AdwToast = null,
 /// File written, removed if stopped; null for images written to a folder
 file: ?[:0]u8 = null,
 /// Toast text once done
@@ -56,13 +55,7 @@ pub fn start(
     @memcpy(self.done[0..n], done[0..n]);
     self.done_len = n;
 
-    const toast = c.adw_toast_new("Exporting…");
-    c.adw_toast_set_timeout(toast, 0);
-    c.adw_toast_set_button_label(toast, "Stop");
-    ui.connect(toast, "button-clicked", &onStopClicked, self);
-    ui.connect(toast, "dismissed", &onDismissed, self);
-    self.toast = cast(*c.AdwToast, c.g_object_ref(toast));
-    c.adw_toast_overlay_add_toast(w.toast_overlay, toast);
+    w.progress.show(self, "Exporting…", &onStop);
     self.idle = c.g_idle_add(&onIdle, self);
 }
 
@@ -85,7 +78,7 @@ fn finish(self: *Export) void {
     const w = self.window.?;
     if (self.idle != 0) _ = c.g_source_remove(self.idle);
     self.idle = 0;
-    if (self.toast) |t| c.adw_toast_dismiss(t);
+    w.progress.hide(self);
     if (self.file) |f| w.allocator.free(f);
     self.file = null;
     w.allocator.free(self.pages);
@@ -109,7 +102,7 @@ fn onIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
     if (self.next < count) {
         var buf: [64]u8 = undefined;
         const msg = std.fmt.bufPrintSentinel(&buf, "Exporting page {d} of {d}…", .{ self.next + 1, count }, 0) catch "Exporting…";
-        if (self.toast) |t| c.adw_toast_set_title(t, msg.ptr);
+        w.progress.update(self, msg.ptr);
         return @intFromBool(true);
     }
 
@@ -130,13 +123,6 @@ fn fail(self: *Export) c.gboolean {
     return c.G_SOURCE_REMOVE;
 }
 
-fn onStopClicked(_: *c.AdwToast, data: ?*anyopaque) callconv(.c) void {
-    cast(*Export, data.?).stop(true);
-}
-
-/// Dismissing the toast keeps exporting, without progress
-fn onDismissed(toast: *c.AdwToast, data: ?*anyopaque) callconv(.c) void {
-    const self = cast(*Export, data.?);
-    if (self.toast == toast) self.toast = null;
-    c.g_object_unref(toast);
+fn onStop(data: *anyopaque) void {
+    cast(*Export, data).stop(true);
 }

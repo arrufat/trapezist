@@ -36,7 +36,6 @@ dest: [:0]u8,
 password: tools.password.Secret = .{},
 /// The one source's size, before it may be written over
 before: ?u64 = null,
-toast: *c.AdwToast,
 /// Set on the thread: sources done and not, and files written
 succeeded: usize = 0,
 failed: usize = 0,
