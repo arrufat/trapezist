@@ -112,6 +112,8 @@ pub const Action = enum {
     save_file,
     save_file_as,
     /// Menu only, like the tools below
+    merge_documents,
+    split_document,
     compress_document,
     flatten_document,
     export_document,
@@ -222,6 +224,8 @@ pub const Action = enum {
             .crop_pages => .{ .menu = "crop-pages", .pdf = true },
             .save_file => .{ .menu = "save", .organize = true },
             .save_file_as => .{ .menu = "save-as", .organize = true },
+            .merge_documents => .{ .menu = "merge", .organize = true },
+            .split_document => .{ .menu = "split", .pdf = true, .organize = true },
             .compress_document => .{ .menu = "compress", .pdf = true, .organize = true },
             .flatten_document => .{ .menu = "flatten", .pdf = true, .organize = true },
             .export_document => .{ .menu = "export", .organize = true },

@@ -9,6 +9,7 @@ const Window = @import("../Window.zig");
 const recents = @import("../recents.zig");
 const Cover = @import("StartPage/Cover.zig");
 const Details = @import("StartPage/Details.zig");
+const BatchTools = @import("StartPage/BatchTools.zig");
 const ui = @import("../ui.zig");
 const cast = ui.cast;
 
@@ -48,11 +49,16 @@ filter_btn: *c.GtkMenuButton,
 reset_filter_btn: *c.GtkWidget,
 filter_action: *c.GSimpleAction,
 sort_action: *c.GSimpleAction,
+scrolled: *c.GtkWidget,
+/// Transparent overlay over `scrolled` that draws the rubberband selection rectangle
+band_canvas: *c.GtkWidget,
 grid: *c.GtkFlowBox,
 /// Runs Open Document, nothing listed; once some are, the header bar and main menu have it
 open_button: *c.GtkWidget,
 /// The selected card's, in the window's sidebar
 details: Details,
+/// Background PDF tool runner for start page actions
+batch: BatchTools = .{},
 /// As last read, for the cards' details
 listed: ?recents.List = null,
 /// What the cards show of `listed`, to leave them be while it stays the same
@@ -60,8 +66,16 @@ listed_stamp: u64 = 0,
 has_listable: bool = false,
 filter: Filter = .all,
 sort: Sort = .recent,
+/// Rubberband drag on empty space (same style as Organize Pages)
+band_active: bool = false,
+band_start_x: f64 = 0,
+band_start_y: f64 = 0,
+band_cur_x: f64 = 0,
+band_cur_y: f64 = 0,
+band_base: [recents.max]bool = @splat(false),
+accent: c.GdkRGBA = .{ .red = 0.21, .green = 0.52, .blue = 0.89, .alpha = 1.0 },
 
-fn window(self: *StartPage) *Window {
+pub fn window(self: *StartPage) *Window {
     return @alignCast(@fieldParentPtr("start_page", self));
 }
 
@@ -78,26 +92,33 @@ pub fn create() StartPage {
 
     // Recent documents
     const grid: *c.GtkFlowBox = cast(*c.GtkFlowBox, c.gtk_flow_box_new());
-    // A click selects, for its details; a double click or Enter opens
-    c.gtk_flow_box_set_selection_mode(grid, c.GTK_SELECTION_SINGLE);
+    // Single click selects; Ctrl/Shift+click or rubberband drag selects multiple; double click or Enter opens
+    c.gtk_flow_box_set_selection_mode(grid, c.GTK_SELECTION_MULTIPLE);
     c.gtk_flow_box_set_activate_on_single_click(grid, 0);
     c.gtk_flow_box_set_homogeneous(grid, 1);
     c.gtk_flow_box_set_min_children_per_line(grid, 2);
-    c.gtk_flow_box_set_max_children_per_line(grid, 8);
+    c.gtk_flow_box_set_max_children_per_line(grid, 20);
     c.gtk_flow_box_set_column_spacing(grid, 12);
     c.gtk_flow_box_set_row_spacing(grid, 24);
+    c.gtk_widget_set_halign(cast(*c.GtkWidget, grid), c.GTK_ALIGN_START);
     c.gtk_widget_set_valign(cast(*c.GtkWidget, grid), c.GTK_ALIGN_START);
     c.gtk_widget_set_margin_top(cast(*c.GtkWidget, grid), 24);
     c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, grid), 24);
-    c.gtk_widget_set_margin_start(cast(*c.GtkWidget, grid), 12);
-    c.gtk_widget_set_margin_end(cast(*c.GtkWidget, grid), 12);
-    const clamp = c.adw_clamp_new();
-    c.adw_clamp_set_maximum_size(cast(*c.AdwClamp, clamp), 1000);
-    c.adw_clamp_set_child(cast(*c.AdwClamp, clamp), cast(*c.GtkWidget, grid));
+    c.gtk_widget_set_margin_start(cast(*c.GtkWidget, grid), 24);
+    c.gtk_widget_set_margin_end(cast(*c.GtkWidget, grid), 24);
+
     const scrolled = c.gtk_scrolled_window_new();
     c.gtk_scrolled_window_set_policy(cast(*c.GtkScrolledWindow, scrolled), c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
-    c.gtk_scrolled_window_set_child(cast(*c.GtkScrolledWindow, scrolled), clamp);
+    c.gtk_scrolled_window_set_child(cast(*c.GtkScrolledWindow, scrolled), cast(*c.GtkWidget, grid));
     c.gtk_widget_set_vexpand(scrolled, 1);
+
+    const band_overlay: *c.GtkOverlay = cast(*c.GtkOverlay, c.gtk_overlay_new());
+    c.gtk_overlay_set_child(band_overlay, scrolled);
+    const band_canvas = c.gtk_drawing_area_new();
+    c.gtk_widget_set_can_target(band_canvas, 0);
+    c.gtk_widget_set_hexpand(band_canvas, 1);
+    c.gtk_widget_set_vexpand(band_canvas, 1);
+    c.gtk_overlay_add_overlay(band_overlay, band_canvas);
 
     const no_matches: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
     c.adw_status_page_set_icon_name(no_matches, "edit-find-symbolic");
@@ -110,7 +131,7 @@ pub fn create() StartPage {
 
     const recents_stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
     c.gtk_widget_set_vexpand(cast(*c.GtkWidget, recents_stack), 1);
-    _ = c.gtk_stack_add_named(recents_stack, scrolled, "grid");
+    _ = c.gtk_stack_add_named(recents_stack, cast(*c.GtkWidget, band_overlay), "grid");
     _ = c.gtk_stack_add_named(recents_stack, cast(*c.GtkWidget, no_matches), "no-matches");
     c.gtk_stack_set_visible_child_name(recents_stack, "grid");
 
@@ -131,6 +152,7 @@ pub fn create() StartPage {
 
     // Header bar controls for the start page
     const open_header_btn = ui.iconButton("document-open-symbolic", "Open Document…", &.{});
+
     const search_btn: *c.GtkToggleButton = cast(*c.GtkToggleButton, c.gtk_toggle_button_new());
     c.gtk_button_set_icon_name(cast(*c.GtkButton, search_btn), "edit-find-symbolic");
     c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, search_btn), "Search Recent Documents");
@@ -166,10 +188,19 @@ pub fn create() StartPage {
         .reset_filter_btn = reset_filter_btn,
         .filter_action = filter_action,
         .sort_action = sort_action,
+        .scrolled = scrolled,
+        .band_canvas = band_canvas,
         .grid = grid,
         .open_button = none_open,
         .details = Details.create(),
+        .accent = accentColor(),
     };
+}
+
+fn accentColor() c.GdkRGBA {
+    const rgba = c.adw_style_manager_get_accent_color_rgba(c.adw_style_manager_get_default());
+    defer c.gdk_rgba_free(rgba);
+    return rgba.*;
 }
 
 fn createFilterMenu() *c.GMenu {
@@ -216,10 +247,195 @@ pub fn connect(self: *StartPage) void {
     ui.connect(self.reset_filter_btn, "clicked", &onResetFilters, self);
     ui.connect(self.filter_action, "change-state", &onFilterChanged, self);
     ui.connect(self.sort_action, "change-state", &onSortChanged, self);
+    ui.connect(c.adw_style_manager_get_default(), "notify::accent-color-rgba", &onAccentChanged, self);
+    c.gtk_drawing_area_set_draw_func(cast(*c.GtkDrawingArea, self.band_canvas), &onBandDraw, self, null);
+    _ = ui.onDrag(self.scrolled, 1, &onBandBegin, &onBandUpdate, &onBandEnd, self);
     const keys = c.gtk_event_controller_key_new().?;
     ui.connect(keys, "key-pressed", &onGridKey, self);
     c.gtk_widget_add_controller(cast(*c.GtkWidget, self.grid), keys);
     self.details.connect();
+}
+
+fn onAccentChanged(_: *c.AdwStyleManager, _: *c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    self.accent = accentColor();
+    c.gtk_widget_queue_draw(self.band_canvas);
+}
+
+fn onBandBegin(gesture: *c.GtkGestureDrag, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    // Only rubberband when starting on empty space, not on a document card
+    if (c.gtk_widget_pick(self.scrolled, x, y, c.GTK_PICK_DEFAULT)) |hit| {
+        if (c.gtk_widget_get_ancestor(hit, c.gtk_flow_box_child_get_type()) != null) return;
+    }
+    const state = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
+    const ctrl = (state & c.GDK_CONTROL_MASK) != 0;
+    self.band_base = @splat(false);
+    if (ctrl) {
+        var i: usize = 0;
+        while (c.gtk_flow_box_get_child_at_index(self.grid, @intCast(i))) |child| : (i += 1) {
+            if (i < self.band_base.len) self.band_base[i] = c.gtk_flow_box_child_is_selected(child) != 0;
+        }
+    } else {
+        c.gtk_flow_box_unselect_all(self.grid);
+    }
+    self.band_active = true;
+    self.band_start_x = x;
+    self.band_start_y = y;
+    self.band_cur_x = x;
+    self.band_cur_y = y;
+    c.gtk_widget_queue_draw(self.band_canvas);
+}
+
+fn onBandUpdate(_: *c.GtkGestureDrag, dx: f64, dy: f64, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    if (!self.band_active) return;
+    self.band_cur_x = self.band_start_x + dx;
+    self.band_cur_y = self.band_start_y + dy;
+
+    const bx0: f32 = @floatCast(@min(self.band_start_x, self.band_cur_x));
+    const by0: f32 = @floatCast(@min(self.band_start_y, self.band_cur_y));
+    const bx1: f32 = @floatCast(@max(self.band_start_x, self.band_cur_x));
+    const by1: f32 = @floatCast(@max(self.band_start_y, self.band_cur_y));
+
+    var i: usize = 0;
+    while (c.gtk_flow_box_get_child_at_index(self.grid, @intCast(i))) |child| : (i += 1) {
+        var bounds: c.graphene_rect_t = undefined;
+        var hit = false;
+        if (c.gtk_widget_compute_bounds(cast(*c.GtkWidget, child), self.scrolled, &bounds) != 0) {
+            const cx0 = bounds.origin.x;
+            const cy0 = bounds.origin.y;
+            const cx1 = cx0 + bounds.size.width;
+            const cy1 = cy0 + bounds.size.height;
+            hit = cx0 <= bx1 and cx1 >= bx0 and cy0 <= by1 and cy1 >= by0;
+        }
+        const want = hit or (i < self.band_base.len and self.band_base[i]);
+        const is_sel = c.gtk_flow_box_child_is_selected(child) != 0;
+        if (want and !is_sel) {
+            c.gtk_flow_box_select_child(self.grid, child);
+        } else if (!want and is_sel) {
+            c.gtk_flow_box_unselect_child(self.grid, child);
+        }
+    }
+    c.gtk_widget_queue_draw(self.band_canvas);
+}
+
+fn onBandEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    if (!self.band_active) return;
+    self.band_active = false;
+    c.gtk_widget_queue_draw(self.band_canvas);
+}
+
+fn onBandDraw(_: [*c]c.GtkDrawingArea, cr: ?*c.cairo_t, _: c_int, _: c_int, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    if (!self.band_active) return;
+    const ctx = cr orelse return;
+    const x = @min(self.band_start_x, self.band_cur_x);
+    const y = @min(self.band_start_y, self.band_cur_y);
+    const w = @abs(self.band_cur_x - self.band_start_x);
+    const h = @abs(self.band_cur_y - self.band_start_y);
+    if (w < 1.0 and h < 1.0) return;
+
+    c.cairo_set_source_rgba(ctx, self.accent.red, self.accent.green, self.accent.blue, 0.2);
+    c.cairo_rectangle(ctx, x, y, w, h);
+    c.cairo_fill(ctx);
+
+    c.cairo_set_source_rgba(ctx, self.accent.red, self.accent.green, self.accent.blue, 0.8);
+    c.cairo_set_line_width(ctx, 1.0);
+    c.cairo_rectangle(ctx, x + 0.5, y + 0.5, @max(w - 1.0, 0.0), @max(h - 1.0, 0.0));
+    c.cairo_stroke(ctx);
+}
+
+pub fn selectAll(self: *StartPage) void {
+    c.gtk_flow_box_select_all(self.grid);
+}
+
+pub fn clearSelection(self: *StartPage) void {
+    c.gtk_flow_box_unselect_all(self.grid);
+}
+
+fn collectSelectedPaths(self: *StartPage, allocator: std.mem.Allocator) std.ArrayList([:0]const u8) {
+    var out: std.ArrayList([:0]const u8) = .empty;
+    const sel = c.gtk_flow_box_get_selected_children(self.grid) orelse return out;
+    defer c.g_list_free(sel);
+    var node: ?*c.GList = sel;
+    while (node) |n| : (node = n.next) {
+        const card = cast(*c.GtkWidget, n.data orelse continue);
+        const path = childPath(card) orelse continue;
+        out.append(allocator, path) catch break;
+    }
+    return out;
+}
+
+pub fn exportSelected(self: *StartPage) void {
+    const a = self.window().allocator;
+    var paths = self.collectSelectedPaths(a);
+    defer paths.deinit(a);
+    if (paths.items.len == 0) return;
+    self.batch.exportDocs(paths.items);
+}
+
+/// From the sidebar's bottom Tools menu: exports selected document(s) if any, else asks
+pub fn exportFromTools(self: *StartPage) void {
+    const a = self.window().allocator;
+    var paths = self.collectSelectedPaths(a);
+    defer paths.deinit(a);
+    self.batch.exportDocs(paths.items);
+}
+
+fn collectSelectedPdfPaths(self: *StartPage, allocator: std.mem.Allocator) std.ArrayList([:0]const u8) {
+    var out: std.ArrayList([:0]const u8) = .empty;
+    const list_recents = self.listed orelse return out;
+    const sel = c.gtk_flow_box_get_selected_children(self.grid) orelse return out;
+    defer c.g_list_free(sel);
+    var node: ?*c.GList = sel;
+    while (node) |n| : (node = n.next) {
+        const card = cast(*c.GtkWidget, n.data orelse continue);
+        const path = childPath(card) orelse continue;
+        const i = list_recents.find(path) orelse continue;
+        if (isPdfEntry(list_recents.items.items[i])) out.append(allocator, path) catch break;
+    }
+    return out;
+}
+
+pub fn mergeSelected(self: *StartPage) void {
+    const a = self.window().allocator;
+    var pdfs = self.collectSelectedPdfPaths(a);
+    defer pdfs.deinit(a);
+    self.batch.merge(pdfs.items);
+}
+
+pub fn rewriteSelected(self: *StartPage, kind: BatchTools.RewriteKind) void {
+    const a = self.window().allocator;
+    var pdfs = self.collectSelectedPdfPaths(a);
+    defer pdfs.deinit(a);
+    if (pdfs.items.len == 0) return;
+    self.batch.rewrite(kind, pdfs.items);
+}
+
+/// From the sidebar's bottom Tools menu: pre-fills selected PDF(s) if any
+pub fn mergeFromTools(self: *StartPage) void {
+    const a = self.window().allocator;
+    var pdfs = self.collectSelectedPdfPaths(a);
+    defer pdfs.deinit(a);
+    self.batch.merge(pdfs.items);
+}
+
+/// From the sidebar's bottom Tools menu: uses the selected PDF if one is selected, else asks
+pub fn splitFromTools(self: *StartPage) void {
+    const a = self.window().allocator;
+    var pdfs = self.collectSelectedPdfPaths(a);
+    defer pdfs.deinit(a);
+    self.batch.split(if (pdfs.items.len == 1) pdfs.items[0] else null);
+}
+
+/// From the sidebar's bottom Tools menu: uses selected PDF(s) if any, else asks
+pub fn rewriteFromTools(self: *StartPage, kind: BatchTools.RewriteKind) void {
+    const a = self.window().allocator;
+    var pdfs = self.collectSelectedPdfPaths(a);
+    defer pdfs.deinit(a);
+    self.batch.rewrite(kind, pdfs.items);
 }
 
 pub fn toggleSearch(self: *StartPage, active: bool) void {
@@ -291,6 +507,7 @@ fn onSortChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyo
 }
 
 pub fn deinit(self: *StartPage) void {
+    self.batch.deinit();
     if (self.listed) |*l| l.deinit();
     self.listed = null;
 }
@@ -380,7 +597,7 @@ fn rebuildGrid(self: *StartPage) void {
     }
     c.gtk_stack_set_visible_child_name(self.recents_stack, if (limit > 0) "grid" else "no-matches");
     if (limit == 0) {
-        self.details.clear();
+        self.details.showUnselected();
         return;
     }
     const card = (if (selected) |p| self.cardOf(p) else null) orelse
@@ -486,17 +703,62 @@ fn onSelectionChanged(_: *c.GtkFlowBox, userdata: ?*anyopaque) callconv(.c) void
     cast(*StartPage, userdata orelse return).showSelected();
 }
 
-/// The selected card's details, in the sidebar
+/// The selected card's details, or batch actions when multiple cards are selected
 fn showSelected(self: *StartPage) void {
-    const card = self.selectedCard() orelse return;
-    const list = self.listed orelse return;
-    const i = list.find(childPath(card) orelse return) orelse return;
-    self.details.show(list.items.items[i]);
+    const list = self.listed orelse return self.details.clear();
+    const sel = c.gtk_flow_box_get_selected_children(self.grid) orelse {
+        if (self.has_listable) self.details.showUnselected() else self.details.clear();
+        return;
+    };
+    defer c.g_list_free(sel);
+
+    var total: usize = 0;
+    var pdfs: usize = 0;
+    var first_entry: ?recents.Entry = null;
+    var node: ?*c.GList = sel;
+    while (node) |n| : (node = n.next) {
+        const card = cast(*c.GtkWidget, n.data orelse continue);
+        const path = childPath(card) orelse continue;
+        total += 1;
+        if (list.find(path)) |i| {
+            const entry = list.items.items[i];
+            if (first_entry == null) first_entry = entry;
+            if (isPdfEntry(entry)) pdfs += 1;
+        }
+    }
+    if (total == 0) {
+        if (self.has_listable) self.details.showUnselected() else self.details.clear();
+        return;
+    }
+    if (total == 1) {
+        if (first_entry) |e| self.details.show(e) else self.details.showUnselected();
+        return;
+    }
+    self.details.showMulti(total, pdfs);
+}
+
+fn selectedCount(self: *StartPage) usize {
+    const sel = c.gtk_flow_box_get_selected_children(self.grid) orelse return 0;
+    defer c.g_list_free(sel);
+    return @intCast(c.g_list_length(sel));
 }
 
 fn onGridKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *StartPage = cast(*StartPage, userdata orelse return 0);
+    if ((state & c.GDK_CONTROL_MASK) != 0 and (state & (c.GDK_ALT_MASK | c.GDK_SHIFT_MASK)) == 0) {
+        if (keyval == c.GDK_KEY_a or keyval == c.GDK_KEY_A) {
+            self.selectAll();
+            return 1;
+        }
+        return 0;
+    }
     if (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SHIFT_MASK) != 0) return 0;
+    if (keyval == c.GDK_KEY_Escape and self.selectedCount() > 1) {
+        const first = self.selectedCard();
+        c.gtk_flow_box_unselect_all(self.grid);
+        if (first) |card| c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
+        return 1;
+    }
     if (keyval != c.GDK_KEY_Delete and keyval != c.GDK_KEY_KP_Delete) return 0;
     self.removeSelected();
     return 1;
@@ -508,8 +770,28 @@ pub fn openSelected(self: *StartPage) void {
     self.openCard(card);
 }
 
-/// Forget the selected card's document, selecting the one after it
+/// Forget the selected document(s); for a single card, selects the one after it
 pub fn removeSelected(self: *StartPage) void {
+    const allocator = self.window().allocator;
+    if (self.selectedCount() > 1) {
+        const sel = c.gtk_flow_box_get_selected_children(self.grid) orelse return;
+        defer c.g_list_free(sel);
+        var paths: std.ArrayList([:0]u8) = .empty;
+        defer {
+            for (paths.items) |p| allocator.free(p);
+            paths.deinit(allocator);
+        }
+        var node: ?*c.GList = sel;
+        while (node) |n| : (node = n.next) {
+            const card = cast(*c.GtkWidget, n.data orelse continue);
+            const path = childPath(card) orelse continue;
+            const copy = allocator.dupeSentinel(u8, path, 0) catch continue;
+            paths.append(allocator, copy) catch allocator.free(copy);
+        }
+        for (paths.items) |p| recents.remove(allocator, p);
+        Window.refreshRecents();
+        return;
+    }
     const card = self.selectedCard() orelse return;
     const path = childPath(card) orelse return;
     const index = c.gtk_flow_box_child_get_index(cast(*c.GtkFlowBoxChild, card));
@@ -517,14 +799,13 @@ pub fn removeSelected(self: *StartPage) void {
     const next = c.gtk_flow_box_get_child_at_index(self.grid, index + 1) orelse
         (if (index > 0) c.gtk_flow_box_get_child_at_index(self.grid, index - 1) else null);
     if (next) |n| c.gtk_flow_box_select_child(self.grid, n);
-    recents.remove(self.window().allocator, path);
+    recents.remove(allocator, path);
     Window.refreshRecents();
     if (self.selectedCard()) |selected| _ = c.gtk_widget_grab_focus(selected);
 }
 
 fn addCard(self: *StartPage, e: recents.Entry) void {
-    // Over the rest of the card, the cover, which grows past it turning toward the viewer,
-    // and over that, a remove button
+    // Over the rest of the card, the cover, which grows past it turning toward the viewer
     const card = c.gtk_overlay_new();
     c.gtk_widget_add_css_class(card, "tpz-recent");
     const column = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
@@ -548,13 +829,6 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
     c.gtk_widget_set_valign(cover.widget, c.GTK_ALIGN_START);
     c.gtk_widget_set_margin_top(cover.widget, @max(cover_size.h - cover_h, 0));
     c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, card), cover.widget);
-    const remove_btn = ui.iconButton("window-close-symbolic", "Remove From Recent", &.{ "circular", "osd", "tpz-recent-remove" });
-    c.gtk_widget_set_halign(remove_btn, c.GTK_ALIGN_END);
-    c.gtk_widget_set_valign(remove_btn, c.GTK_ALIGN_START);
-    c.gtk_widget_set_margin_top(remove_btn, 6);
-    c.gtk_widget_set_margin_end(remove_btn, 6);
-    c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, card), remove_btn);
-    ui.connect(remove_btn, "clicked", &onRemoveClicked, self);
 
     // The reading progress, under the cover as wide as it; holding its place unknown, for
     // the titles to line up
@@ -697,12 +971,4 @@ fn openCard(self: *StartPage, child: *c.GtkWidget) void {
     w.session.open(copy);
     // Asking for a password, or failed
     if (w.doc == null) w.page_zoom.stop();
-}
-
-fn onRemoveClicked(button: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *StartPage = cast(*StartPage, userdata orelse return);
-    const child = c.gtk_widget_get_ancestor(button, c.gtk_flow_box_child_get_type()) orelse return;
-    const path = childPath(child) orelse return;
-    recents.remove(self.window().allocator, path);
-    Window.refreshRecents();
 }

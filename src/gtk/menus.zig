@@ -108,20 +108,9 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
         .{ "_Print…", "win.print" },
         .{ "_Close", "win.close-document" },
     });
-    // Export works on any document; the rest need a PDF
-    const tools = c.g_menu_new().?;
+    // Export and Merge work anywhere; the rest need a PDF (or pick one on the start page)
+    const tools = toolsMenu();
     defer c.g_object_unref(tools);
-    appendSection(tools, &.{.{ "_Export…", "win.export" }});
-    appendSection(tools, &.{
-        .{ "Co_mpress…", "win.compress" },
-        .{ "_Flatten…", "win.flatten" },
-        .{ "_Repair…", "win.repair" },
-    });
-    appendSection(tools, &.{.{ "Crop _Margins…", "win.crop-pages" }});
-    appendSection(tools, &.{
-        .{ "_Protect with Password…", "win.protect" },
-        .{ "_Remove Password…", "win.remove-password" },
-    });
     const tools_section = c.g_menu_new().?;
     defer c.g_object_unref(tools_section);
     c.g_menu_append_submenu(tools_section, "_Tools", ui.cast(*c.GMenuModel, tools));
@@ -189,6 +178,28 @@ pub fn showBookFont(button: *c.GtkWidget, show: bool) void {
     const popover = ui.cast(*c.GtkPopoverMenu, c.gtk_menu_button_get_popover(ui.cast(*c.GtkMenuButton, button)));
     const controls = ui.cast(*c.GtkWidget, c.g_object_get_data(obj, BOOK_FONT_KEY).?);
     if (c.gtk_popover_menu_add_child(popover, controls, BOOK_FONT_ID) == 0) std.log.err("book font controls not added", .{});
+}
+
+/// Shared Tools menu used by both Document → Tools and the start page sidebar;
+/// caller unrefs the returned GMenu
+pub fn toolsMenu() *c.GMenu {
+    const tools = c.g_menu_new().?;
+    appendSection(tools, &.{.{ "_Export…", "win.export" }});
+    appendSection(tools, &.{
+        .{ "_Merge PDFs…", "win.merge" },
+        .{ "_Split PDF…", "win.split" },
+    });
+    appendSection(tools, &.{
+        .{ "Co_mpress…", "win.compress" },
+        .{ "_Flatten…", "win.flatten" },
+        .{ "_Repair…", "win.repair" },
+    });
+    appendSection(tools, &.{.{ "Crop _Margins…", "win.crop-pages" }});
+    appendSection(tools, &.{
+        .{ "_Protect with Password…", "win.protect" },
+        .{ "_Remove Password…", "win.remove-password" },
+    });
+    return tools;
 }
 
 fn menuButton(menu: *c.GMenu, icon: [*:0]const u8, tooltip: [*:0]const u8) *c.GtkWidget {

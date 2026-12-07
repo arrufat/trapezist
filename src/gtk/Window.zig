@@ -599,6 +599,11 @@ fn showStartChrome(self: *Window, start: bool) void {
     c.gtk_widget_set_visible(self.doc_menu_btn, @intFromBool(!start));
     if (start) {
         self.syncStartTitle();
+        menus.enablePdfOnly(self.window, false);
+        const map = cast(*c.GActionMap, self.window);
+        for ([_][*:0]const u8{ "merge", "split", "compress", "flatten", "repair", "protect", "remove-password" }) |name| {
+            ui.setActionEnabled(map, name, true);
+        }
     } else {
         self.start_page.toggleSearch(false);
         c.gtk_widget_set_visible(self.start_page.open_header_btn, 0);
@@ -1321,7 +1326,11 @@ fn snapToPixel(v: f32, scale: f32) f32 {
 fn executeAction(self: *Window, action: keymap.Action) void {
     const vh = self.layout.viewport_height;
 
-    if (action.info().pdf and !self.hasPdf()) return;
+    const start_tool = switch (action) {
+        .merge_documents, .split_document, .compress_document, .flatten_document, .repair_document, .export_document, .protect_document, .unprotect_document => true,
+        else => false,
+    };
+    if (action.info().pdf and !self.hasPdf() and !(self.doc == null and start_tool)) return;
     // While organizing, page view actions go to the grid or nowhere
     if (self.organizing()) {
         if (!action.info().organize) return;
@@ -1375,12 +1384,19 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .open_file => self.session.showOpenDialog(),
         .save_file => self.session.save(),
         .save_file_as => self.session.saveAs(),
-        .compress_document => self.tools.compress(),
-        .flatten_document => self.tools.flatten(),
-        .repair_document => self.tools.repair(),
-        .export_document => self.tools.exportDocument(),
-        .protect_document => self.tools.protect(),
-        .unprotect_document => self.tools.removePassword(),
+        .merge_documents => if (self.doc != null) {
+            if (self.hasPdf()) if (self.session.path) |p| return self.start_page.batch.merge(&.{p});
+            self.start_page.batch.merge(&.{});
+        } else self.start_page.mergeFromTools(),
+        .split_document => if (self.doc != null) {
+            if (self.hasPdf()) if (self.session.path) |p| self.start_page.batch.split(p);
+        } else self.start_page.splitFromTools(),
+        .compress_document => if (self.doc != null) self.tools.compress() else self.start_page.rewriteFromTools(.compress),
+        .flatten_document => if (self.doc != null) self.tools.flatten() else self.start_page.rewriteFromTools(.flatten),
+        .repair_document => if (self.doc != null) self.tools.repair() else self.start_page.rewriteFromTools(.repair),
+        .export_document => if (self.doc != null) self.tools.exportDocument() else self.start_page.exportFromTools(),
+        .protect_document => if (self.doc != null) self.tools.protect() else self.start_page.rewriteFromTools(.protect),
+        .unprotect_document => if (self.doc != null) self.tools.removePassword() else self.start_page.rewriteFromTools(.unprotect),
         .print_document => self.printDocument(),
         .toggle_annotate => {
             self.setChromeVisible(true);

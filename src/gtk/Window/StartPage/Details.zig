@@ -7,6 +7,8 @@ const c = @import("c");
 
 const StartPage = @import("../StartPage.zig");
 const recents = @import("../../recents.zig");
+const properties = @import("../../properties.zig");
+const menus = @import("../../menus.zig");
 const ui = @import("../../ui.zig");
 const cast = ui.cast;
 
@@ -15,22 +17,31 @@ root: *c.GtkWidget,
 /// Holds the main menu
 header: *c.AdwHeaderBar,
 toolbar_view: *c.AdwToolbarView,
-/// Switches between "details" and "none"
+/// Switches between "details", "multi", and "none"
 content: *c.GtkStack,
+details_scrolled: *c.GtkScrolledWindow,
 title: *c.GtkLabel,
 author: *c.GtkLabel,
 progress: *c.GtkProgressBar,
 progress_label: *c.GtkLabel,
-file_row: *c.AdwActionRow,
-folder_row: *c.AdwActionRow,
-format_row: *c.AdwActionRow,
-size_row: *c.AdwActionRow,
-modified_row: *c.AdwActionRow,
-read_row: *c.AdwActionRow,
-annotations_row: *c.AdwActionRow,
+props_box: *c.GtkBox,
+/// Path currently rendered in `props_box`, to avoid tearing it down on focus refresh
+shown_path: [std.fs.max_path_bytes]u8 = undefined,
+shown_path_len: usize = 0,
 open_btn: *c.GtkWidget,
-folder_btn: *c.GtkWidget,
+tools_btn: *c.GtkMenuButton,
 remove_btn: *c.GtkWidget,
+// Multi-select batch actions page
+multi_title: *c.GtkLabel,
+multi_subtitle: *c.GtkLabel,
+select_all_btn: *c.GtkWidget,
+clear_sel_btn: *c.GtkWidget,
+batch_export_row: *c.AdwActionRow,
+batch_merge_row: *c.AdwActionRow,
+batch_compress_row: *c.AdwActionRow,
+batch_flatten_row: *c.AdwActionRow,
+batch_protect_row: *c.AdwActionRow,
+batch_repair_row: *c.AdwActionRow,
 
 fn startPage(self: *Details) *StartPage {
     return @alignCast(@fieldParentPtr("details", self));
@@ -67,33 +78,82 @@ pub fn create() Details {
     c.gtk_widget_set_halign(open_btn, c.GTK_ALIGN_CENTER);
     c.gtk_box_append(cast(*c.GtkBox, box), open_btn);
 
-    const list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
-    c.gtk_list_box_set_selection_mode(list, c.GTK_SELECTION_NONE);
-    c.gtk_widget_add_css_class(cast(*c.GtkWidget, list), "boxed-list");
-    const file_row = propertyRow(list, "File");
-    const folder_row = propertyRow(list, "Folder");
-    const format_row = propertyRow(list, "Format");
-    const size_row = propertyRow(list, "Size");
-    const modified_row = propertyRow(list, "Modified");
-    const read_row = propertyRow(list, "Last Read");
-    const annotations_row = propertyRow(list, "Annotations");
-    c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, list));
+    const props_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 18));
+    c.gtk_widget_set_margin_top(cast(*c.GtkWidget, props_box), 6);
+    c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, props_box));
 
     // Along the bottom, as the document's sidebar has its views
     const actions = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
     c.gtk_widget_add_css_class(actions, "toolbar");
-    const folder_btn = ui.iconButton("folder-open-symbolic", "Show in Folder", &.{"flat"});
-    c.gtk_box_append(cast(*c.GtkBox, actions), folder_btn);
+    const tools_menu = menus.toolsMenu();
+    defer c.g_object_unref(tools_menu);
+    const tools_btn: *c.GtkMenuButton = cast(*c.GtkMenuButton, c.gtk_menu_button_new());
+    c.gtk_menu_button_set_icon_name(tools_btn, "applications-utilities-symbolic");
+    c.gtk_menu_button_set_direction(tools_btn, c.GTK_ARROW_UP);
+    c.gtk_menu_button_set_menu_model(tools_btn, cast(*c.GMenuModel, tools_menu));
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, tools_btn), "flat");
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, tools_btn), "Tools");
+    c.gtk_box_append(cast(*c.GtkBox, actions), cast(*c.GtkWidget, tools_btn));
     const spacer = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_set_hexpand(spacer, 1);
     c.gtk_box_append(cast(*c.GtkBox, actions), spacer);
     const remove_btn = ui.iconButton("list-remove-symbolic", "Remove From Recent", &.{"flat"});
+    c.gtk_widget_set_visible(remove_btn, 0);
     c.gtk_box_append(cast(*c.GtkBox, actions), remove_btn);
 
     const scrolled = c.gtk_scrolled_window_new();
     c.gtk_scrolled_window_set_policy(cast(*c.GtkScrolledWindow, scrolled), c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
     c.gtk_scrolled_window_set_child(cast(*c.GtkScrolledWindow, scrolled), box);
+    if (c.gtk_scrolled_window_get_child(cast(*c.GtkScrolledWindow, scrolled))) |vp| {
+        c.gtk_viewport_set_scroll_to_focus(cast(*c.GtkViewport, vp), 0);
+    }
     c.gtk_widget_set_vexpand(scrolled, 1);
+
+    // Multi-select batch actions page
+    const multi_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
+    c.gtk_widget_set_margin_top(multi_box, 18);
+    c.gtk_widget_set_margin_bottom(multi_box, 18);
+    c.gtk_widget_set_margin_start(multi_box, 12);
+    c.gtk_widget_set_margin_end(multi_box, 12);
+
+    const multi_title: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, multi_title), "title-3");
+    wrapCentered(multi_title);
+    c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, multi_title));
+
+    const multi_subtitle: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, multi_subtitle), "dim-label");
+    wrapCentered(multi_subtitle);
+    c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, multi_subtitle));
+
+    const sel_btns = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
+    c.gtk_widget_set_halign(sel_btns, c.GTK_ALIGN_CENTER);
+    const select_all_btn = c.gtk_button_new_with_mnemonic("Select _All");
+    c.gtk_widget_add_css_class(select_all_btn, "pill");
+    const clear_sel_btn = c.gtk_button_new_with_mnemonic("_Clear");
+    c.gtk_widget_add_css_class(clear_sel_btn, "pill");
+    c.gtk_box_append(cast(*c.GtkBox, sel_btns), select_all_btn);
+    c.gtk_box_append(cast(*c.GtkBox, sel_btns), clear_sel_btn);
+    c.gtk_box_append(cast(*c.GtkBox, multi_box), sel_btns);
+
+    const batch_list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
+    c.gtk_list_box_set_selection_mode(batch_list, c.GTK_SELECTION_NONE);
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, batch_list), "boxed-list");
+    const batch_export_row = toolRow(batch_list, "Export All…");
+    const batch_merge_row = toolRow(batch_list, "Merge PDFs…");
+    const batch_compress_row = toolRow(batch_list, "Compress All…");
+    const batch_flatten_row = toolRow(batch_list, "Flatten All…");
+    const batch_protect_row = toolRow(batch_list, "Protect All…");
+    const batch_repair_row = toolRow(batch_list, "Repair All…");
+    c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, batch_list));
+
+    const multi_scrolled = c.gtk_scrolled_window_new();
+    c.gtk_scrolled_window_set_policy(cast(*c.GtkScrolledWindow, multi_scrolled), c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
+    c.gtk_scrolled_window_set_child(cast(*c.GtkScrolledWindow, multi_scrolled), multi_box);
+    if (c.gtk_scrolled_window_get_child(cast(*c.GtkScrolledWindow, multi_scrolled))) |vp| {
+        c.gtk_viewport_set_scroll_to_focus(cast(*c.GtkViewport, vp), 0);
+    }
+    c.gtk_widget_set_vexpand(multi_scrolled, 1);
 
     const toolbar_view: *c.AdwToolbarView = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
     const header: *c.AdwHeaderBar = cast(*c.AdwHeaderBar, c.adw_header_bar_new());
@@ -101,46 +161,75 @@ pub fn create() Details {
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header));
     // Nothing listed
     const none: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
-    c.adw_status_page_set_icon_name(none, "document-open-recent-symbolic");
+    c.adw_status_page_set_icon_name(none, "io.arrufat.trapezist");
     c.adw_status_page_set_title(none, "No Recent Documents");
     c.adw_status_page_set_description(none, "Documents you open show here");
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, none), "compact");
+    // Recent documents exist, none selected
+    const unselected: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
+    c.adw_status_page_set_icon_name(unselected, "io.arrufat.trapezist");
+    c.adw_status_page_set_title(unselected, "No Document Selected");
+    c.adw_status_page_set_description(unselected, "Select a document to inspect it, or select multiple for batch actions");
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, unselected), "compact");
     const content: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
     _ = c.gtk_stack_add_named(content, scrolled, "details");
+    _ = c.gtk_stack_add_named(content, multi_scrolled, "multi");
+    _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, unselected), "unselected");
     _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, none), "none");
     c.gtk_stack_set_visible_child_name(content, "none");
     c.adw_toolbar_view_set_content(toolbar_view, cast(*c.GtkWidget, content));
     c.adw_toolbar_view_add_bottom_bar(toolbar_view, actions);
     c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
-    // Nothing to act on until a document shows
-    c.adw_toolbar_view_set_reveal_bottom_bars(toolbar_view, 0);
 
     return .{
         .root = cast(*c.GtkWidget, toolbar_view),
         .header = header,
         .toolbar_view = toolbar_view,
         .content = content,
+        .details_scrolled = cast(*c.GtkScrolledWindow, scrolled),
         .title = title,
         .author = author,
         .progress = progress,
         .progress_label = progress_label,
-        .file_row = file_row,
-        .folder_row = folder_row,
-        .format_row = format_row,
-        .size_row = size_row,
-        .modified_row = modified_row,
-        .read_row = read_row,
-        .annotations_row = annotations_row,
+        .props_box = props_box,
         .open_btn = open_btn,
-        .folder_btn = folder_btn,
+        .tools_btn = tools_btn,
         .remove_btn = remove_btn,
+        .multi_title = multi_title,
+        .multi_subtitle = multi_subtitle,
+        .select_all_btn = select_all_btn,
+        .clear_sel_btn = clear_sel_btn,
+        .batch_export_row = batch_export_row,
+        .batch_merge_row = batch_merge_row,
+        .batch_compress_row = batch_compress_row,
+        .batch_flatten_row = batch_flatten_row,
+        .batch_protect_row = batch_protect_row,
+        .batch_repair_row = batch_repair_row,
     };
 }
 
 pub fn connect(self: *Details) void {
     ui.connect(self.open_btn, "clicked", &onOpenClicked, self);
-    ui.connect(self.folder_btn, "clicked", &onFolderClicked, self);
     ui.connect(self.remove_btn, "clicked", &onRemoveClicked, self);
+    ui.connect(self.select_all_btn, "clicked", &onSelectAllClicked, self);
+    ui.connect(self.clear_sel_btn, "clicked", &onClearSelClicked, self);
+    ui.connect(self.batch_export_row, "activated", &onBatchExport, self);
+    ui.connect(self.batch_merge_row, "activated", &onBatchMerge, self);
+    ui.connect(self.batch_compress_row, "activated", &onBatchCompress, self);
+    ui.connect(self.batch_flatten_row, "activated", &onBatchFlatten, self);
+    ui.connect(self.batch_protect_row, "activated", &onBatchProtect, self);
+    ui.connect(self.batch_repair_row, "activated", &onBatchRepair, self);
+}
+
+fn toolRow(list: *c.GtkListBox, title: [*:0]const u8) *c.AdwActionRow {
+    const row: *c.AdwActionRow = cast(*c.AdwActionRow, c.adw_action_row_new());
+    c.adw_preferences_row_set_title(cast(*c.AdwPreferencesRow, row), title);
+    c.gtk_list_box_row_set_activatable(cast(*c.GtkListBoxRow, row), 1);
+    const arrow = c.gtk_image_new_from_icon_name("go-next-symbolic");
+    c.gtk_widget_add_css_class(arrow, "dim-label");
+    c.adw_action_row_add_suffix(row, arrow);
+    c.gtk_list_box_append(list, cast(*c.GtkWidget, row));
+    return row;
 }
 
 fn wrapCentered(label: *c.GtkLabel) void {
@@ -151,33 +240,33 @@ fn wrapCentered(label: *c.GtkLabel) void {
     c.gtk_widget_set_hexpand(cast(*c.GtkWidget, label), 1);
 }
 
-fn propertyRow(list: *c.GtkListBox, title: [*:0]const u8) *c.AdwActionRow {
-    const row: *c.AdwActionRow = cast(*c.AdwActionRow, c.adw_action_row_new());
-    c.adw_preferences_row_set_title(cast(*c.AdwPreferencesRow, row), title);
-    // The value stands out, as in Files' properties
-    c.gtk_widget_add_css_class(cast(*c.GtkWidget, row), "property");
-    c.adw_action_row_set_subtitle_selectable(row, 1);
-    c.adw_preferences_row_set_use_markup(cast(*c.AdwPreferencesRow, row), 0);
-    c.gtk_list_box_append(list, cast(*c.GtkWidget, row));
-    return row;
-}
-
-/// Shown only when it has a value
-fn setRow(row: *c.AdwActionRow, value: ?[*:0]const u8) void {
-    c.adw_action_row_set_subtitle(row, value orelse "");
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, row), @intFromBool(value != null));
+fn clearBox(box: *c.GtkBox) void {
+    while (c.gtk_widget_get_first_child(cast(*c.GtkWidget, box))) |child| {
+        c.gtk_box_remove(box, child);
+    }
 }
 
 /// Nothing listed, so nothing to show
 pub fn clear(self: *Details) void {
+    self.shown_path_len = 0;
+    clearBox(self.props_box);
     c.gtk_stack_set_visible_child_name(self.content, "none");
-    c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, 0);
+    c.gtk_widget_set_visible(self.remove_btn, 0);
+}
+
+/// Documents are listed, but none are selected
+pub fn showUnselected(self: *Details) void {
+    self.shown_path_len = 0;
+    clearBox(self.props_box);
+    c.gtk_stack_set_visible_child_name(self.content, "unselected");
+    c.gtk_widget_set_visible(self.remove_btn, 0);
 }
 
 /// Show `e`, as listed now
 pub fn show(self: *Details, e: recents.Entry) void {
     c.gtk_stack_set_visible_child_name(self.content, "details");
-    c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, 1);
+    c.gtk_widget_set_visible(self.remove_btn, 1);
+    c.gtk_widget_set_sensitive(self.remove_btn, 1);
 
     const name = StartPage.basename(e.path);
     c.gtk_label_set_text(self.title, if (e.title) |t| t.ptr else name.ptr);
@@ -194,41 +283,70 @@ pub fn show(self: *Details, e: recents.Entry) void {
     }
     c.gtk_widget_set_visible(c.gtk_widget_get_parent(cast(*c.GtkWidget, self.progress)), @intFromBool(progress != null));
 
-    // File
-    setRow(self.file_row, name.ptr);
-    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const dir = if (std.fs.path.dirname(e.path)) |d| (std.fmt.bufPrintSentinel(&dir_buf, "{s}", .{d}, 0) catch null) else null;
-    setRow(self.folder_row, if (dir) |d| d.ptr else null);
-    setRow(self.format_row, if (e.format) |f| f.ptr else null);
+    // Keep existing property rows when refreshing the same document (e.g. popover/window focus)
+    if (self.shown_path_len == e.path.len and std.mem.eql(u8, self.shown_path[0..self.shown_path_len], e.path)) return;
+    const n = @min(e.path.len, self.shown_path.len);
+    @memcpy(self.shown_path[0..n], e.path[0..n]);
+    self.shown_path_len = n;
+    if (c.gtk_scrolled_window_get_vadjustment(self.details_scrolled)) |adj| {
+        c.gtk_adjustment_set_value(adj, 0);
+    }
 
-    const file = c.g_file_new_for_path(e.path.ptr);
-    defer c.g_object_unref(file);
-    const info = c.g_file_query_info(file, "standard::size,time::modified", c.G_FILE_QUERY_INFO_NONE, null, null);
-    defer if (info) |i| c.g_object_unref(i);
-    if (info) |i| {
-        const size = c.g_format_size(@intCast(c.g_file_info_get_size(i)));
-        defer c.g_free(size);
-        setRow(self.size_row, size);
-        const modified = c.g_file_info_get_modification_date_time(i);
-        defer if (modified) |m| c.g_date_time_unref(m);
-        var when_buf: [64]u8 = undefined;
-        setRow(self.modified_row, if (modified) |m| when(m, &when_buf) else null);
-    } else {
-        setRow(self.size_row, null);
-        setRow(self.modified_row, null);
-    }
-    if (e.opened > 0) {
-        const opened = c.g_date_time_new_from_unix_local(e.opened);
-        defer if (opened) |o| c.g_date_time_unref(o);
-        var when_buf: [64]u8 = undefined;
-        setRow(self.read_row, if (opened) |o| when(o, &when_buf) else null);
-    } else {
-        setRow(self.read_row, null);
-    }
-    // Only when there are some
-    var annotations_buf: [16]u8 = undefined;
-    const annotations = if (e.annotations) |n| if (n > 0) std.fmt.bufPrintSentinel(&annotations_buf, "{d}", .{n}, 0) catch null else null else null;
-    setRow(self.annotations_row, if (annotations) |a| a.ptr else null);
+    // File properties (reused from the Properties dialog)
+    clearBox(self.props_box);
+    var when_buf: [64]u8 = undefined;
+    const last_read: ?[]const u8 = if (e.opened > 0) blk: {
+        const opened = c.g_date_time_new_from_unix_local(e.opened) orelse break :blk null;
+        defer c.g_date_time_unref(opened);
+        break :blk if (when(opened, &when_buf)) |z| std.mem.span(z) else null;
+    } else null;
+
+    properties.buildSidebarGroups(
+        self.props_box,
+        self.startPage().window().toast_overlay,
+        e.path,
+        .{
+            .last_read = last_read,
+            .annotations = e.annotations,
+        },
+    );
+}
+
+/// Show batch actions for multi-selection in select mode
+pub fn showMulti(self: *Details, total: usize, pdf_count: usize) void {
+    c.gtk_stack_set_visible_child_name(self.content, "multi");
+    c.gtk_widget_set_visible(self.remove_btn, @intFromBool(total > 0));
+    c.gtk_widget_set_sensitive(self.remove_btn, @intFromBool(total > 0));
+
+    var title_buf: [64]u8 = undefined;
+    const title_z = if (total == 0)
+        "No Documents Selected"
+    else if (total == 1)
+        "1 Document Selected"
+    else
+        std.fmt.bufPrintSentinel(&title_buf, "{d} Documents Selected", .{total}, 0) catch "Selected";
+    c.gtk_label_set_text(self.multi_title, title_z.ptr);
+
+    var sub_buf: [64]u8 = undefined;
+    const sub_z: ?[:0]const u8 = if (total == 0)
+        "Click cards to select them for batch actions"
+    else if (pdf_count == total)
+        std.fmt.bufPrintSentinel(&sub_buf, "{d} {s}", .{ pdf_count, if (pdf_count == 1) "PDF" else "PDFs" }, 0) catch null
+    else if (pdf_count == 0)
+        "PDF tools require at least one PDF"
+    else
+        std.fmt.bufPrintSentinel(&sub_buf, "{d} {s} · {d} other", .{ pdf_count, if (pdf_count == 1) "PDF" else "PDFs", total - pdf_count }, 0) catch null;
+    c.gtk_label_set_text(self.multi_subtitle, if (sub_z) |s| s.ptr else "");
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.multi_subtitle), @intFromBool(sub_z != null));
+
+    c.gtk_widget_set_sensitive(self.clear_sel_btn, @intFromBool(total > 0));
+    c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_export_row), @intFromBool(total >= 1));
+    c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_merge_row), @intFromBool(pdf_count >= 2));
+    const has_pdf = @intFromBool(pdf_count >= 1);
+    c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_compress_row), has_pdf);
+    c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_flatten_row), has_pdf);
+    c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_protect_row), has_pdf);
+    c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_repair_row), has_pdf);
 }
 
 /// "Today, 14:05", "Yesterday, 09:30", else the date
@@ -276,14 +394,39 @@ fn onOpenClicked(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.startPage().openSelected();
 }
 
-fn onFolderClicked(button: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *Details = cast(*Details, userdata orelse return);
-    const path = self.startPage().selectedPath() orelse return;
-    const root = c.gtk_widget_get_root(button);
-    ui.showInFolder(if (root) |r| cast(*c.GtkWindow, r) else null, path.ptr);
-}
-
 fn onRemoveClicked(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Details = cast(*Details, userdata orelse return);
     self.startPage().removeSelected();
+}
+
+fn onSelectAllClicked(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Details, userdata orelse return).startPage().selectAll();
+}
+
+fn onClearSelClicked(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Details, userdata orelse return).startPage().clearSelection();
+}
+
+fn onBatchExport(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Details, userdata orelse return).startPage().exportSelected();
+}
+
+fn onBatchMerge(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Details, userdata orelse return).startPage().mergeSelected();
+}
+
+fn onBatchCompress(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Details, userdata orelse return).startPage().rewriteSelected(.compress);
+}
+
+fn onBatchFlatten(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Details, userdata orelse return).startPage().rewriteSelected(.flatten);
+}
+
+fn onBatchProtect(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Details, userdata orelse return).startPage().rewriteSelected(.protect);
+}
+
+fn onBatchRepair(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Details, userdata orelse return).startPage().rewriteSelected(.repair);
 }

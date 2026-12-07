@@ -51,6 +51,72 @@ const State = struct {
     const apply = stateApply;
 };
 
+pub const SidebarExtra = struct {
+    last_read: ?[]const u8 = null,
+    annotations: ?u32 = null,
+};
+
+/// Populate `container` with the File property group from the Properties dialog
+/// (Name with Open With, Folder with Open Location, Path with Copy, Size, Last Read, Annotations)
+pub fn buildSidebarGroups(
+    container: *c.GtkBox,
+    toasts: *c.AdwToastOverlay,
+    path: []const u8,
+    extra: SidebarExtra,
+) void {
+    const file = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
+    c.adw_preferences_group_set_title(file, "File");
+    const dir = std.fs.path.dirname(path) orelse "/";
+    actionRow(file, "Name", std.fs.path.basename(path), path, "adw-external-link-symbolic", "Open With…", &onOpenWith);
+    actionRow(file, "Folder", std.fs.path.basename(dir), path, "folder-open-symbolic", "Open Location", &onOpenLocation);
+    copyRowTo(toasts, file, "Path", path, path, "Copy Path");
+    if (ui.fileSize(path)) |size| {
+        const text = c.g_format_size(size);
+        defer c.g_free(text);
+        _ = addRow(file, "Size", std.mem.span(text));
+    }
+    if (extra.last_read) |lr| _ = addRow(file, "Last Read", lr);
+    if (extra.annotations) |n| if (n > 0) {
+        var abuf: [16]u8 = undefined;
+        if (std.fmt.bufPrint(&abuf, "{d}", .{n})) |s| {
+            _ = addRow(file, "Annotations", s);
+        } else |_| {}
+    };
+    c.gtk_box_append(container, ui.cast(*c.GtkWidget, file));
+}
+
+fn actionRow(
+    g: *c.AdwPreferencesGroup,
+    title: [*:0]const u8,
+    value: []const u8,
+    action_path: []const u8,
+    icon: [*:0]const u8,
+    tip: [*:0]const u8,
+    cb: *const fn (*c.GtkButton, ?*anyopaque) callconv(.c) void,
+) void {
+    const row = addRow(g, title, value);
+    const btn = ui.iconButton(icon, tip, &.{"flat"});
+    c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
+    setText(btn, action_path);
+    ui.connect(btn, "clicked", cb, null);
+    c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), btn);
+}
+
+fn copyRowTo(toasts: *c.AdwToastOverlay, g: *c.AdwPreferencesGroup, title: [*:0]const u8, value: []const u8, copy: []const u8, tip: [*:0]const u8) void {
+    const row = addRow(g, title, value);
+    const btn = ui.iconButton("edit-copy-symbolic", tip, &.{"flat"});
+    c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
+    setText(btn, copy);
+    ui.connect(btn, "clicked", &onCopyToToast, toasts);
+    c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), btn);
+}
+
+fn onCopyToToast(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    const toasts = ui.cast(*c.AdwToastOverlay, data.?);
+    ui.setClipboardText(ui.cast(*c.GtkWidget, btn), getText(btn));
+    c.adw_toast_overlay_add_toast(toasts, c.adw_toast_new("Copied to clipboard"));
+}
+
 /// The window must close before `doc` does, as closing applies pending edits
 pub fn show(
     allocator: std.mem.Allocator,
