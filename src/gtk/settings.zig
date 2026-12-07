@@ -173,7 +173,8 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     ui.connect(deco_row, "notify::active", &onDecorationsChanged, null);
 
     const books = rows.group(page, "Books", null);
-    const size_row = rows.spinRow(books, "Font Size", "In points, for EPUB, MOBI and FB2 books", ebook_font_sizes.min, ebook_font_sizes.max, @floatFromInt(current.ebook_font_size));
+    const size_row = rows.spinRow(books, "Font Size", "For EPUB, MOBI and FB2 books", ebook_font_sizes.min, ebook_font_sizes.max, @floatFromInt(current.ebook_font_size));
+    rows.setUnit(size_row, "pt");
     ui.connect(size_row, "notify::value", &onFontSizeChanged, null);
 
     const annots = rows.group(page, "Annotations", null);
