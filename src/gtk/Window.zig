@@ -200,8 +200,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     // Left header controls (Open is in the main menu)
     const sidebar_btn = ui.iconButton("sidebar-show-symbolic", "Toggle Sidebar (Ctrl+B / Tab)", &.{});
     c.adw_header_bar_pack_start(header_bar, sidebar_btn);
-    const start_open_btn = c.gtk_button_new_with_mnemonic("_Open…");
-    c.gtk_widget_set_tooltip_text(start_open_btn, "Open Document (Ctrl+O)");
+    const start_open_btn = ui.iconButton("document-open-symbolic", "Open Document (Ctrl+O)", &.{});
     c.gtk_widget_set_visible(start_open_btn, 0);
     c.adw_header_bar_pack_start(header_bar, start_open_btn);
 
