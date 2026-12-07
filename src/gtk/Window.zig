@@ -66,6 +66,8 @@ io: Io,
 window: *c.AdwApplicationWindow,
 toast_overlay: *c.AdwToastOverlay,
 split_view: *c.AdwOverlaySplitView,
+/// The split view's sidebar: the document's, or the start page's details
+sidebar_stack: *c.GtkStack,
 toolbar_view: *c.AdwToolbarView,
 window_title: *c.AdwWindowTitle,
 stack: *c.GtkStack,
@@ -74,7 +76,7 @@ page_entry: *c.GtkEntry,
 page_total_label: *c.GtkLabel,
 /// In the sidebar's header
 main_menu_btn: *c.GtkMenuButton,
-/// The same menu in the header bar on the start page, where the sidebar hides
+/// The same menu in the start page's sidebar
 start_menu_btn: *c.GtkMenuButton,
 sidebar_btn: *c.GtkWidget,
 zoom_button: *c.GtkButton,
@@ -168,9 +170,7 @@ drag_start_scroll_y: f64 = 0.0,
 /// The page is being moved with the middle button
 panning: bool = false,
 
-/// `opening`: a document opens at once, so the start page leaves the sidebar alone; showing
-/// and hiding it before the first layout makes the split view allocate it a negative width
-pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication, opening: bool) !*Window {
+pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const self = try allocator.create(Window);
     errdefer allocator.destroy(self);
 
@@ -184,7 +184,9 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication, opening: boo
 
     const sidebar = try Sidebar.create(allocator, &self.thumbs, &onSidebarEvent, self);
     errdefer sidebar.deinit();
-    c.adw_overlay_split_view_set_sidebar(split_view, sidebar.root);
+    const sidebar_stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
+    _ = c.gtk_stack_add_named(sidebar_stack, sidebar.root, "document");
+    c.adw_overlay_split_view_set_sidebar(split_view, cast(*c.GtkWidget, sidebar_stack));
 
     const toolbar_view: *c.AdwToolbarView = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
     c.adw_toolbar_view_set_top_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
@@ -240,7 +242,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication, opening: boo
     c.gtk_menu_button_set_menu_model(start_menu_btn, c.gtk_menu_button_get_menu_model(cast(*c.GtkMenuButton, main_menu_btn)));
     c.gtk_menu_button_set_icon_name(start_menu_btn, "open-menu-symbolic");
     c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, start_menu_btn), "Main Menu (F10)");
-    c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, start_menu_btn));
 
     // Narrow windows drop controls also in menus or keys, to fit down to 360px
     const narrow = dialogs.setupAdaptiveLayout(win, split_view, &.{
@@ -273,6 +274,9 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication, opening: boo
 
     const start_page = StartPage.create();
     _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, start_page.root), "empty");
+    _ = c.gtk_stack_add_named(sidebar_stack, start_page.details.root, "start");
+    // The main menu in the start page's sidebar, as in the document's
+    c.adw_header_bar_pack_end(start_page.details.header, cast(*c.GtkWidget, start_menu_btn));
 
     const cb: Canvas.Callbacks = .{
         .on_snapshot = onCanvasSnapshot,
@@ -317,6 +321,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication, opening: boo
         .window = win,
         .toast_overlay = toast_overlay,
         .split_view = split_view,
+        .sidebar_stack = sidebar_stack,
         .toolbar_view = toolbar_view,
         .window_title = window_title,
         .stack = stack,
@@ -365,7 +370,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication, opening: boo
     connect(page_entry, "activate", &onPageEntryActivate, self);
     connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
     // Setting the initial state may not notify: tell the sidebar directly
-    const sidebar_shown = opening and settings.current.show_sidebar;
+    // Shown or hidden before the first layout, the split view allocates it a negative width
+    const sidebar_shown = settings.current.show_sidebar;
     c.adw_overlay_split_view_set_show_sidebar(split_view, @intFromBool(sidebar_shown));
     sidebar.setVisible(sidebar_shown);
     self.showStartChrome(true);
@@ -555,10 +561,12 @@ pub fn backToStart(self: *Window) void {
     self.closeDocument(true);
     c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 0);
-    self.showStartChrome(true);
     c.adw_window_title_set_title(self.window_title, "Trapezist");
     c.gtk_window_set_title(cast(*c.GtkWindow, self.window), "Trapezist");
+    // Listing it first, selected, for the sidebar to show its details
     self.start_page.refresh();
+    if (path) |p| self.start_page.select(p);
+    self.showStartChrome(true);
     const turning = if (path) |p| self.start_page.openCover(p) else false;
     // The page shrinking into its card stands in for the view: fading that too shows it twice
     const transition: c.GtkStackTransitionType = if (zoom_texture != null) c.GTK_STACK_TRANSITION_TYPE_NONE else c.GTK_STACK_TRANSITION_TYPE_CROSSFADE;
@@ -582,19 +590,13 @@ fn drawPageInView(self: *Window, doc: *Document, rect: c.graphene_rect_t) ?*c.Gd
     return draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples);
 }
 
-/// The start page has no sidebar, page indicator or document menu; the main menu moves to
-/// the header bar
+/// The start page has no page indicator or document menu, and its sidebar shows the
+/// selected document's details, with the main menu as the document's does
 fn showStartChrome(self: *Window, start: bool) void {
-    c.gtk_widget_set_visible(self.sidebar_btn, @intFromBool(!start));
+    c.gtk_stack_set_visible_child_name(self.sidebar_stack, if (start) "start" else "document");
     c.gtk_widget_set_visible(self.page_slot, @intFromBool(!start));
     c.gtk_widget_set_visible(self.doc_menu_btn, @intFromBool(!start));
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.start_menu_btn), @intFromBool(start));
-    // Hidden here without forgetting the setting; narrow windows overlay it, so it waits.
-    // Not yet: a new window opening a document starts with it as it will be
-    if (c.gtk_widget_get_mapped(cast(*c.GtkWidget, self.window)) == 0) return;
-    const collapsed = c.adw_overlay_split_view_get_collapsed(self.split_view) != 0;
-    const show = !start and settings.current.show_sidebar and !collapsed;
-    c.adw_overlay_split_view_set_show_sidebar(self.split_view, @intFromBool(show));
+    self.sidebar.setVisible(!start and c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0);
 }
 
 /// EPUB, XPS and comic books are read only
@@ -898,9 +900,12 @@ pub fn refreshRecents() void {
     while (node) |n| : (node = n.next) {
         const data = c.g_object_get_data(cast(*c.GObject, n.data), WINDOW_KEY) orelse continue;
         const w = cast(*Window, data);
-        // Windows never go back to the start page
-        if (w.doc == null) w.start_page.refresh();
+        if (w.doc == null) w.refreshStartPage();
     }
+}
+
+fn refreshStartPage(self: *Window) void {
+    self.start_page.refresh();
 }
 
 /// Where reading is in every window, for when the app quits without closing them
@@ -916,7 +921,7 @@ pub fn saveAllPositions() void {
 
 fn onActiveChanged(win: *c.GtkWindow, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
-    if (c.gtk_window_is_active(win) != 0 and self.doc == null) self.start_page.refresh();
+    if (c.gtk_window_is_active(win) != 0 and self.doc == null) self.refreshStartPage();
 }
 
 /// Not only on close: the app may not get to close
@@ -1391,7 +1396,6 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         },
         .toggle_chrome => self.setChromeVisible(!self.chrome_visible),
         .toggle_sidebar => {
-            if (self.doc == null) return;
             // notify::show-sidebar forwards visibility to the sidebar
             const shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;
             c.adw_overlay_split_view_set_show_sidebar(self.split_view, @intFromBool(!shown));
@@ -1465,10 +1469,10 @@ fn executeAction(self: *Window, action: keymap.Action) void {
             c.g_object_add_weak_pointer(@ptrCast(dialog), @ptrCast(&self.properties_dialog));
         },
         .open_main_menu => {
-            if (self.doc == null) return c.gtk_menu_button_popup(self.start_menu_btn);
             // The main menu is in the sidebar: show it, then open the menu once on screen
             c.adw_overlay_split_view_set_show_sidebar(self.split_view, 1);
-            _ = c.gtk_widget_add_tick_callback(cast(*c.GtkWidget, self.main_menu_btn), &popupMenuWhenShown, null, null);
+            const button: *c.GtkWidget = if (self.doc == null) cast(*c.GtkWidget, self.start_menu_btn) else cast(*c.GtkWidget, self.main_menu_btn);
+            _ = c.gtk_widget_add_tick_callback(button, &popupMenuWhenShown, null, null);
         },
     }
 }
@@ -1774,9 +1778,7 @@ fn actionSignal(comptime action: keymap.Action) *const fn (*anyopaque, ?*anyopaq
 fn onSplitViewShowSidebarNotify(sv: *c.AdwOverlaySplitView, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     const shown = c.adw_overlay_split_view_get_show_sidebar(sv) != 0;
-    // The start page has none, though widening a narrow window shows it again
-    if (shown and self.doc == null) return c.adw_overlay_split_view_set_show_sidebar(sv, 0);
-    self.sidebar.setVisible(shown);
+    self.sidebar.setVisible(shown and self.doc != null);
 }
 
 fn popupMenuWhenShown(widget: [*c]c.GtkWidget, _: ?*c.GdkFrameClock, _: ?*anyopaque) callconv(.c) c.gboolean {
@@ -2358,6 +2360,7 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.annot_bar.destroy();
     self.annotator.deinit(self.allocator);
     self.sidebar.deinit();
+    self.start_page.deinit();
     self.page_grid.deinit();
     self.history.deinit();
     self.find.deinit();

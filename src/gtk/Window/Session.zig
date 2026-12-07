@@ -120,7 +120,14 @@ fn remember(self: *Session, restore: bool) void {
     const w = self.window();
     const path = self.path orelse return;
     const doc = w.doc orelse return;
-    const pos = recents.opened(w.allocator, path, doc.pageCount());
+    var title_buf: [512]u8 = undefined;
+    var author_buf: [256]u8 = undefined;
+    var format_buf: [64]u8 = undefined;
+    const pos = recents.opened(w.allocator, path, doc.pageCount(), .{
+        .title = doc.title(&title_buf),
+        .author = doc.metadata("info:Author", &author_buf),
+        .format = doc.metadata("format", &format_buf),
+    });
     if (restore) if (pos) |p| w.showReadingPosition(p);
     Window.refreshRecents();
     self.drawCoverSoon();

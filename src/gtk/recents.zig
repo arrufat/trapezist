@@ -15,10 +15,30 @@ pub const Position = struct {
     fraction: f32 = 0.0,
 };
 
+/// From the document itself, as last opened
+pub const Info = struct {
+    title: ?[]const u8 = null,
+    author: ?[]const u8 = null,
+    /// "PDF 1.7", "EPUB"…
+    format: ?[]const u8 = null,
+};
+
 pub const Entry = struct {
     path: [:0]u8,
     page_count: u32,
     position: Position,
+    title: ?[:0]u8 = null,
+    author: ?[:0]u8 = null,
+    format: ?[:0]u8 = null,
+    /// Unix seconds, 0 if unknown
+    opened: i64 = 0,
+
+    fn free(self: Entry, allocator: Allocator) void {
+        allocator.free(self.path);
+        if (self.title) |t| allocator.free(t);
+        if (self.author) |a| allocator.free(a);
+        if (self.format) |f| allocator.free(f);
+    }
 };
 
 pub const List = struct {
@@ -26,11 +46,11 @@ pub const List = struct {
     items: std.ArrayList(Entry) = .empty,
 
     pub fn deinit(self: *List) void {
-        for (self.items.items) |e| self.allocator.free(e.path);
+        for (self.items.items) |e| e.free(self.allocator);
         self.items.deinit(self.allocator);
     }
 
-    fn find(self: *const List, path: []const u8) ?usize {
+    pub fn find(self: *const List, path: []const u8) ?usize {
         for (self.items.items, 0..) |e, i| {
             if (std.mem.eql(u8, e.path, path)) return i;
         }
@@ -39,10 +59,10 @@ pub const List = struct {
 
     /// Its cover goes too
     fn removeAt(self: *List, i: usize) void {
-        const path = self.items.orderedRemove(i).path;
-        deletePicture(path, .cover);
-        deletePicture(path, .page);
-        self.allocator.free(path);
+        const e = self.items.orderedRemove(i);
+        deletePicture(e.path, .cover);
+        deletePicture(e.path, .page);
+        e.free(self.allocator);
     }
 };
 
@@ -51,7 +71,7 @@ fn filePath(buf: []u8) ?[:0]const u8 {
 }
 
 /// Covers are drawn this many pixels across at most, for 2x screens
-pub const cover_px = .{ .w = 264, .h = 372 };
+pub const cover_px = .{ .w = 368, .h = 520 };
 
 /// The first page, or the one where reading stopped
 pub const Picture = enum { cover, page };
@@ -94,6 +114,20 @@ fn readInt(kf: *c.GKeyFile, group: [*:0]const u8, key: [*:0]const u8) ?c_int {
     return v;
 }
 
+fn readString(allocator: Allocator, kf: *c.GKeyFile, group: [*:0]const u8, key: [*:0]const u8) ?[:0]u8 {
+    const v = c.g_key_file_get_string(kf, group, key, null) orelse return null;
+    defer c.g_free(v);
+    const span = std.mem.span(v);
+    if (span.len == 0) return null;
+    return allocator.dupeSentinel(u8, span, 0) catch null;
+}
+
+fn dupeZ(allocator: Allocator, text: ?[]const u8) ?[:0]u8 {
+    const t = text orelse return null;
+    if (t.len == 0) return null;
+    return allocator.dupeSentinel(u8, t, 0) catch null;
+}
+
 /// Empty when there is no file
 pub fn load(allocator: Allocator) List {
     var list: List = .{ .allocator = allocator };
@@ -117,16 +151,23 @@ pub fn load(allocator: Allocator) List {
         var err: ?*c.GError = null;
         const fraction = c.g_key_file_get_double(kf, group, "fraction", &err);
         if (err) |e| c.g_error_free(e);
-        const owned = allocator.dupeSentinel(u8, span, 0) catch break;
-        list.items.append(allocator, .{
-            .path = owned,
+        var err_opened: ?*c.GError = null;
+        const opened_at = c.g_key_file_get_int64(kf, group, "opened", &err_opened);
+        if (err_opened) |e| c.g_error_free(e);
+        const entry: Entry = .{
+            .path = allocator.dupeSentinel(u8, span, 0) catch break,
             .page_count = @intCast(@max(pages, 0)),
             .position = .{
                 .page = @intCast(@max(page, 0)),
                 .fraction = if (err == null) @floatCast(std.math.clamp(fraction, 0.0, 1.0)) else 0.0,
             },
-        }) catch {
-            allocator.free(owned);
+            .title = readString(allocator, kf, group, "title"),
+            .author = readString(allocator, kf, group, "author"),
+            .format = readString(allocator, kf, group, "format"),
+            .opened = if (err_opened == null) @max(opened_at, 0) else 0,
+        };
+        list.items.append(allocator, entry) catch {
+            entry.free(allocator);
             break;
         };
         if (list.items.items.len == max) break;
@@ -151,27 +192,35 @@ fn save(list: *const List) void {
         c.g_key_file_set_integer(kf, group.ptr, "pages", @intCast(e.page_count));
         c.g_key_file_set_integer(kf, group.ptr, "page", @intCast(e.position.page));
         c.g_key_file_set_double(kf, group.ptr, "fraction", e.position.fraction);
+        if (e.title) |t| c.g_key_file_set_string(kf, group.ptr, "title", t.ptr);
+        if (e.author) |a| c.g_key_file_set_string(kf, group.ptr, "author", a.ptr);
+        if (e.format) |f| c.g_key_file_set_string(kf, group.ptr, "format", f.ptr);
+        if (e.opened > 0) c.g_key_file_set_int64(kf, group.ptr, "opened", e.opened);
     }
     _ = c.g_key_file_save_to_file(kf, path.ptr, null);
 }
 
-/// Puts `path` first and returns where reading stopped in it, if it was there
-pub fn opened(allocator: Allocator, path: []const u8, page_count: usize) ?Position {
+/// Puts `path` first, opened now, and returns where reading stopped in it, if it was there
+pub fn opened(allocator: Allocator, path: []const u8, page_count: usize, info: Info) ?Position {
     var list = load(allocator);
     defer list.deinit();
     var entry: Entry = .{
         .path = allocator.dupeSentinel(u8, path, 0) catch return null,
         .page_count = @intCast(page_count),
         .position = .{},
+        .title = dupeZ(allocator, info.title),
+        .author = dupeZ(allocator, info.author),
+        .format = dupeZ(allocator, info.format),
+        .opened = @divTrunc(c.g_get_real_time(), std.time.us_per_s),
     };
     var found: ?Position = null;
     if (list.find(path)) |i| {
         found = list.items.items[i].position;
         entry.position = found.?;
-        allocator.free(list.items.orderedRemove(i).path);
+        list.items.orderedRemove(i).free(allocator);
     }
     list.items.insert(allocator, 0, entry) catch {
-        allocator.free(entry.path);
+        entry.free(allocator);
         return found;
     };
     while (list.items.items.len > max) list.removeAt(list.items.items.len - 1);

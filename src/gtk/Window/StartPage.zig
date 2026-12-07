@@ -8,6 +8,7 @@ const c = @import("c");
 const Window = @import("../Window.zig");
 const recents = @import("../recents.zig");
 const Cover = @import("StartPage/Cover.zig");
+const Details = @import("StartPage/Details.zig");
 const ui = @import("../ui.zig");
 const cast = ui.cast;
 
@@ -16,7 +17,7 @@ const PATH_KEY = "tpz-path";
 /// and their cover under this one, unless a placeholder stands for it
 const COVER_KEY = "tpz-cover";
 /// Cover box, in CSS px; covers fit in it, standing on its bottom edge
-const cover_size = .{ .w = 132, .h = 186 };
+const cover_size = .{ .w = 184, .h = 260 };
 const shown_max = 24;
 
 /// Switches between "none" and "recents"
@@ -24,6 +25,8 @@ root: *c.GtkStack,
 grid: *c.GtkFlowBox,
 /// Both run Open Document
 open_buttons: [2]*c.GtkWidget,
+/// The selected card's, in the window's sidebar
+details: Details,
 
 fn window(self: *StartPage) *Window {
     return @alignCast(@fieldParentPtr("start_page", self));
@@ -51,7 +54,9 @@ pub fn create() StartPage {
     c.gtk_box_append(cast(*c.GtkBox, header), recents_open);
 
     const grid: *c.GtkFlowBox = cast(*c.GtkFlowBox, c.gtk_flow_box_new());
-    c.gtk_flow_box_set_selection_mode(grid, c.GTK_SELECTION_NONE);
+    // A click selects, for its details; a double click or Enter opens
+    c.gtk_flow_box_set_selection_mode(grid, c.GTK_SELECTION_SINGLE);
+    c.gtk_flow_box_set_activate_on_single_click(grid, 0);
     c.gtk_flow_box_set_homogeneous(grid, 1);
     c.gtk_flow_box_set_min_children_per_line(grid, 2);
     c.gtk_flow_box_set_max_children_per_line(grid, 8);
@@ -75,7 +80,7 @@ pub fn create() StartPage {
     _ = c.gtk_stack_add_named(root, scrolled, "recents");
 
     c.gtk_stack_set_visible_child_name(root, "none");
-    return .{ .root = root, .grid = grid, .open_buttons = .{ none_open, recents_open } };
+    return .{ .root = root, .grid = grid, .open_buttons = .{ none_open, recents_open }, .details = Details.create() };
 }
 
 fn openButton() *c.GtkWidget {
@@ -89,11 +94,28 @@ fn openButton() *c.GtkWidget {
 
 pub fn connect(self: *StartPage) void {
     ui.connect(self.grid, "child-activated", &onCardActivated, self);
+    ui.connect(self.grid, "selected-children-changed", &onSelectionChanged, self);
+    const keys = c.gtk_event_controller_key_new().?;
+    ui.connect(keys, "key-pressed", &onGridKey, self);
+    c.gtk_widget_add_controller(cast(*c.GtkWidget, self.grid), keys);
+    self.details.connect();
 }
+
+pub fn deinit(self: *StartPage) void {
+    self.details.deinit(self.window().allocator);
+}
+
 
 /// List the documents still on disk
 pub fn refresh(self: *StartPage) void {
     const w = self.window();
+    // Selected again once listed, else the newest
+    var selected_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const selected: ?[]const u8 = if (self.selectedCard()) |card| blk: {
+        const p = childPath(card) orelse break :blk null;
+        @memcpy(selected_buf[0..p.len], p);
+        break :blk selected_buf[0..p.len];
+    } else null;
     c.gtk_flow_box_remove_all(self.grid);
     var list = recents.load(w.allocator);
     defer list.deinit();
@@ -105,6 +127,61 @@ pub fn refresh(self: *StartPage) void {
         shown += 1;
     }
     c.gtk_stack_set_visible_child_name(self.root, if (shown > 0) "recents" else "none");
+    if (shown == 0) self.details.clear(w.allocator);
+    const card = (if (selected) |p| self.cardOf(p) else null) orelse
+        cast(*c.GtkWidget, c.gtk_flow_box_get_child_at_index(self.grid, 0) orelse return);
+    c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
+}
+
+/// Select the card of `path`, if listed
+pub fn select(self: *StartPage, path: []const u8) void {
+    const card = self.cardOf(path) orelse return;
+    c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
+}
+
+fn selectedCard(self: *StartPage) ?*c.GtkWidget {
+    const list = c.gtk_flow_box_get_selected_children(self.grid) orelse return null;
+    defer c.g_list_free(list);
+    return cast(*c.GtkWidget, list.*.data orelse return null);
+}
+
+fn onSelectionChanged(_: *c.GtkFlowBox, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    const card = self.selectedCard() orelse return;
+    const path = childPath(card) orelse return;
+    const w = self.window();
+    var list = recents.load(w.allocator);
+    defer list.deinit();
+    const i = list.find(path) orelse return;
+    self.details.show(w.allocator, list.items.items[i]);
+}
+
+fn onGridKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *StartPage = cast(*StartPage, userdata orelse return 0);
+    if (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SHIFT_MASK) != 0) return 0;
+    if (keyval != c.GDK_KEY_Delete and keyval != c.GDK_KEY_KP_Delete) return 0;
+    self.removeSelected();
+    return 1;
+}
+
+/// Open the selected card's document, as if activated
+pub fn openSelected(self: *StartPage) void {
+    const card = self.selectedCard() orelse return;
+    self.openCard(card);
+}
+
+/// Forget the selected card's document, selecting the one after it
+pub fn removeSelected(self: *StartPage) void {
+    const card = self.selectedCard() orelse return;
+    const path = childPath(card) orelse return;
+    const index = c.gtk_flow_box_child_get_index(cast(*c.GtkFlowBoxChild, card));
+    // The next one takes its place, or else the one before
+    const next = c.gtk_flow_box_get_child_at_index(self.grid, index + 1) orelse
+        (if (index > 0) c.gtk_flow_box_get_child_at_index(self.grid, index - 1) else null);
+    if (next) |n| c.gtk_flow_box_select_child(self.grid, n);
+    recents.remove(self.window().allocator, path);
+    Window.refreshRecents();
+    if (self.selectedCard()) |selected| _ = c.gtk_widget_grab_focus(selected);
 }
 
 fn addCard(self: *StartPage, e: recents.Entry) void {
@@ -112,7 +189,6 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
     // and over that, a remove button
     const card = c.gtk_overlay_new();
     c.gtk_widget_add_css_class(card, "tpz-recent");
-    c.gtk_widget_set_tooltip_text(card, e.path.ptr);
     const column = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
     c.gtk_overlay_set_child(cast(*c.GtkOverlay, card), column);
 
@@ -286,12 +362,16 @@ pub fn closeCover(self: *StartPage, path: []const u8) void {
 
 fn onCardActivated(_: *c.GtkFlowBox, child: *c.GtkFlowBoxChild, userdata: ?*anyopaque) callconv(.c) void {
     const self: *StartPage = cast(*StartPage, userdata orelse return);
-    const path = childPath(cast(*c.GtkWidget, child)) orelse return;
+    self.openCard(cast(*c.GtkWidget, child));
+}
+
+fn openCard(self: *StartPage, child: *c.GtkWidget) void {
+    const path = childPath(child) orelse return;
     // The card goes as the grid refreshes
     const w = self.window();
     const copy = w.allocator.dupeSentinel(u8, path, 0) catch return;
     defer w.allocator.free(copy);
-    if (coverOfCard(cast(*c.GtkWidget, child))) |cover| if (cover.shown(w.page_zoom.widget)) |picture| w.page_zoom.open(picture.texture, picture.rect);
+    if (coverOfCard(child)) |cover| if (cover.shown(w.page_zoom.widget)) |picture| w.page_zoom.open(picture.texture, picture.rect);
     w.session.open(copy);
     // Asking for a password, or failed
     if (w.doc == null) w.page_zoom.stop();
