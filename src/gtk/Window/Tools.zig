@@ -531,7 +531,8 @@ fn onExportFolder(self: *Tools, folder: [:0]const u8) void {
     const digits = std.math.log10_int(@max(doc.pageCount(), 1)) + 1;
     var path_buf: [4096]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}-%0{d}d.png", .{ folder, self.docStem(), digits }, 0) catch {
-        w.showToast("Path too long to export");
+        std.log.warn("export path too long in {s}", .{folder});
+        w.showToast("Couldn't export");
         return;
     };
     const pages = self.exportPages(doc) orelse return;
@@ -545,9 +546,10 @@ fn onExportFolder(self: *Tools, folder: [:0]const u8) void {
 // ---- Background job ----
 
 fn start(self: *Tools, task: Job.Task, dest: [:0]const u8) void {
-    self.startJob(task, dest) catch {
+    self.startJob(task, dest) catch |err| {
+        std.log.err("couldn't start the tool: {s}", .{@errorName(err)});
         self.forget();
-        self.window().showToast("Couldn't start the task");
+        self.window().showToast("Couldn't run the tool");
     };
 }
 

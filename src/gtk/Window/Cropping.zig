@@ -39,7 +39,7 @@ pub fn start(self: *Cropping, w: *Window, pages: []usize, crop: Document.Crop) v
     }
     const boxes = w.allocator.alloc(?mc.fz_rect, pages.len) catch {
         w.allocator.free(pages);
-        return w.showToast("Out of memory");
+        return w.showToast("Couldn't crop the pages");
     };
     self.* = .{
         .window = w,

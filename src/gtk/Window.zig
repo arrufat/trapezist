@@ -450,9 +450,10 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos) void {
     self.doc = new_doc;
     new_doc.on_change = .{ .context = self, .func = onDocChanged };
-    self.layout.setPages(new_doc.page_sizes) catch {
+    self.layout.setPages(new_doc.page_sizes) catch |err| {
+        std.log.err("couldn't lay out the document: {s}", .{@errorName(err)});
         self.closeDocument(true);
-        self.showToast("Out of memory loading document layout");
+        self.showToast("Couldn't open the document");
         return;
     };
 
@@ -462,9 +463,10 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     }
     self.surface_scale = Canvas.getSurfaceScale(self.canvas);
 
-    self.renderer = Renderer.init(self.allocator, self.io, new_doc, &onRenderCompletedIdle, self) catch {
+    self.renderer = Renderer.init(self.allocator, self.io, new_doc, &onRenderCompletedIdle, self) catch |err| {
+        std.log.err("couldn't start rendering: {s}", .{@errorName(err)});
         self.closeDocument(true);
-        self.showToast("Couldn't start rendering");
+        self.showToast("Couldn't open the document");
         return;
     };
 
@@ -1214,8 +1216,9 @@ fn onDocChanged(context: *anyopaque, change: Document.Change) void {
 fn pagesChanged(self: *Window) void {
     const doc = self.doc orelse return;
     const keep_page = self.currentPage();
-    self.layout.setPages(doc.page_sizes) catch {
-        self.showToast("Out of memory laying out the pages");
+    self.layout.setPages(doc.page_sizes) catch |err| {
+        std.log.err("couldn't lay out the pages: {s}", .{@errorName(err)});
+        self.showToast("Couldn't show the changed pages");
         return;
     };
     if (self.renderer) |r| r.invalidateContent();
