@@ -81,14 +81,14 @@ pub fn show(
     const confirm = rows.passwordRow(require, "Confirm Password");
 
     const limits = d.group("Restrictions", "Some apps ignore them");
-    const restrict = rows.expanderRow(limits, "Limit What Readers Can Do", "The owner password lifts the limits", last.restrict);
+    const restrict = rows.expanderRow(limits, "Restrict Permissions", "A password lifts them", last.restrict);
     c.adw_expander_row_set_expanded(restrict, @intFromBool(last.restrict));
     const print = rows.switchRow(restrict, "Allow Printing", null, last.allow.print);
     const copy = rows.switchRow(restrict, "Allow Copying", null, last.allow.copy);
     c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, copy), "Text and images");
     const edit = rows.switchRow(restrict, "Allow Editing", null, last.allow.edit);
     c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, edit), "Annotations, forms and pages");
-    const owner = rows.passwordRow(restrict, "Owner Password");
+    const owner = rows.passwordRow(restrict, "Permissions Password");
 
     state.* = .{
         .allocator = allocator,

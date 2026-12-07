@@ -271,7 +271,7 @@ fn unlock(self: *Tools) void {
     if (self.from_doc) {
         const doc = w.doc orelse return;
         if (doc.isUnrestricted(path, w.session.password) catch false) return self.unlocked();
-        return dialogs.promptPassword(self.parent(), "Enter the owner password to change the protection.", Tools, self, onOwnerPassword);
+        return dialogs.promptPassword(self.parent(), "Enter the permissions password to change the protection.", Tools, self, onOwnerPassword);
     }
     if (self.kind == .unprotect and self.sources.items.len == 1) if (Document.newContext()) |ctx| {
         defer Document.freeContext(ctx);
@@ -284,7 +284,7 @@ fn unlock(self: *Tools) void {
 fn onOwnerPassword(self: *Tools, pw: [:0]const u8) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    if (!(doc.isUnrestricted(self.sources.items[0], pw) catch false)) return w.showToast("Incorrect owner password");
+    if (!(doc.isUnrestricted(self.sources.items[0], pw) catch false)) return w.showToast("Incorrect permissions password");
     self.owner.set(pw);
     self.unlocked();
 }
