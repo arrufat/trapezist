@@ -2361,6 +2361,7 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.annot_bar.destroy();
     self.annotator.deinit(self.allocator);
     self.sidebar.deinit();
+    self.start_page.deinit();
     self.page_grid.deinit();
     self.history.deinit();
     self.find.deinit();

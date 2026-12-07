@@ -178,13 +178,11 @@ pub fn clear(self: *Details) void {
     c.gtk_stack_set_visible_child_name(self.content, "none");
 }
 
-/// Show `e`, as listed now
-pub fn show(self: *Details, e: recents.Entry) void {
+/// Show `e`, as listed now, with its cover `texture` as its card has it, if any
+pub fn show(self: *Details, e: recents.Entry, texture: ?*c.GdkTexture) void {
     c.gtk_stack_set_visible_child_name(self.content, "details");
 
     // Cover
-    const texture = recents.loadPicture(e.path, .cover);
-    defer if (texture) |t| c.g_object_unref(t);
     c.gtk_picture_set_paintable(self.picture, if (texture) |t| cast(*c.GdkPaintable, t) else null);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.picture), @intFromBool(texture != null));
     if (texture) |t| {

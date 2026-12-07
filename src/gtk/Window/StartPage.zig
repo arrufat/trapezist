@@ -27,6 +27,8 @@ grid: *c.GtkFlowBox,
 open_button: *c.GtkWidget,
 /// The selected card's, in the window's sidebar
 details: Details,
+/// As last read, for the cards' details
+listed: ?recents.List = null,
 
 fn window(self: *StartPage) *Window {
     return @alignCast(@fieldParentPtr("start_page", self));
@@ -88,6 +90,11 @@ pub fn connect(self: *StartPage) void {
     self.details.connect();
 }
 
+pub fn deinit(self: *StartPage) void {
+    if (self.listed) |*l| l.deinit();
+    self.listed = null;
+}
+
 /// List the documents still on disk
 pub fn refresh(self: *StartPage) void {
     const w = self.window();
@@ -99,10 +106,10 @@ pub fn refresh(self: *StartPage) void {
         break :blk selected_buf[0..p.len];
     } else null;
     c.gtk_flow_box_remove_all(self.grid);
-    var list = recents.load(w.allocator);
-    defer list.deinit();
+    if (self.listed) |*l| l.deinit();
+    self.listed = recents.load(w.allocator);
     var shown: usize = 0;
-    for (list.items.items) |e| {
+    for (self.listed.?.items.items) |e| {
         if (shown == shown_max) break;
         if (c.g_file_test(e.path.ptr, c.G_FILE_TEST_EXISTS) == 0) continue;
         self.addCard(e);
@@ -139,11 +146,10 @@ fn selectedCard(self: *StartPage) ?*c.GtkWidget {
 
 fn onSelectionChanged(_: *c.GtkFlowBox, userdata: ?*anyopaque) callconv(.c) void {
     const self: *StartPage = cast(*StartPage, userdata orelse return);
-    const path = self.selectedPath() orelse return;
-    var list = recents.load(self.window().allocator);
-    defer list.deinit();
-    const i = list.find(path) orelse return;
-    self.details.show(list.items.items[i]);
+    const card = self.selectedCard() orelse return;
+    const list = &(self.listed orelse return);
+    const i = list.find(childPath(card) orelse return) orelse return;
+    self.details.show(list.items.items[i], if (coverOfCard(card)) |cover| cover.cover else null);
 }
 
 fn onGridKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
