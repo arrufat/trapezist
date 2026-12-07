@@ -153,7 +153,6 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
 
     const apply_btn = c.gtk_button_new_with_label("Apply");
     c.gtk_widget_add_css_class(apply_btn, "destructive-action");
-    c.gtk_widget_set_tooltip_text(apply_btn, "Apply Redactions");
     c.gtk_box_append(options, apply_btn);
 
     const change_image_btn = c.gtk_button_new_with_label("Change Image…");

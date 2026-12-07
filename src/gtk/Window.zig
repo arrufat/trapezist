@@ -232,7 +232,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     // Takes Annotate's place while organizing pages
     const organize_done = c.gtk_button_new_with_mnemonic("_Done");
     c.gtk_widget_add_css_class(organize_done, "suggested-action");
-    c.gtk_widget_set_tooltip_text(organize_done, "Back to Reading");
     c.gtk_widget_set_visible(organize_done, 0);
     c.adw_header_bar_pack_end(header_bar, organize_done);
 
