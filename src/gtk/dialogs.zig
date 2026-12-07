@@ -219,7 +219,7 @@ pub fn confirmRedaction(
     };
     const alert = alertDialog(
         "Apply Redactions?",
-        "Text, images and drawings under the marks are blacked out and removed. Once the PDF is saved, they can't be recovered.",
+        "Everything under the marks is removed. Once saved, it can't be recovered.",
     );
     c.adw_alert_dialog_add_response(alert, "cancel", "_Cancel");
     c.adw_alert_dialog_add_response(alert, "apply", "_Apply");
