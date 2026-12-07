@@ -19,7 +19,7 @@ pub const colors = [_][3]f32{
 /// Name, toolbar icon and menu sample of each markup kind
 pub const kinds = std.enums.EnumArray(Document.Markup, struct { name: [*:0]const u8, icon: [*:0]const u8, sample: [*:0]const u8 }).init(.{
     .highlight = .{ .name = "Highlight", .icon = "marker-symbolic", .sample = "<span background='#f6d32d80'>Aa</span>" },
-    .strike_out = .{ .name = "Strike Out", .icon = "format-text-strikethrough-symbolic", .sample = "<s>Aa</s>" },
+    .strike_out = .{ .name = "Strikeout", .icon = "format-text-strikethrough-symbolic", .sample = "<s>Aa</s>" },
     .underline = .{ .name = "Underline", .icon = "format-text-underline-symbolic", .sample = "<u>Aa</u>" },
     .squiggly = .{ .name = "Squiggly Underline", .icon = "tools-check-spelling-symbolic", .sample = "<span underline='error'>Aa</span>" },
 });
