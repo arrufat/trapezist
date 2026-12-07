@@ -1160,7 +1160,7 @@ test "mergeFiles and extractPagesFromFile operate on PDFs on disk" {
 
     try std.testing.expectEqual(@as(usize, 4), try Document.pageCountOfFile(ctx, src_a, null));
     try Document.extractPagesFromFile(alloc, io, ctx, src_a, null, &.{ 0, 3 }, src_b);
-    try Document.mergeFiles(io, ctx, &.{ src_b.ptr, src_a.ptr }, merged);
+    try Document.mergeFiles(io, ctx, &.{ src_b.ptr, src_a.ptr }, null, merged);
 
     const out = try Document.open(alloc, io, merged, null, &err_buf);
     defer out.deinit();
@@ -1170,6 +1170,30 @@ test "mergeFiles and extractPagesFromFile operate on PDFs on disk" {
     const split_doc = try Document.open(alloc, io, split, null, &err_buf);
     defer split_doc.deinit();
     try expectWidths(split_doc, &.{ 400, 100 });
+}
+
+test "mergeFiles opens protected PDFs with the password given" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const plain = tmpPath("trapezist_merge_plain.pdf");
+    const locked = tmpPath("trapezist_merge_locked.pdf");
+    const merged = tmpPath("trapezist_merge_with_locked.pdf");
+    try writePagesPdf(io, plain);
+    defer std.Io.Dir.deleteFileAbsolute(io, plain) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, locked) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, merged) catch {};
+
+    const ctx = Document.newContext().?;
+    defer Document.freeContext(ctx);
+    try Document.rewriteFile(io, ctx, plain, locked, null, .{ .encryption = .{ .protect = .{ .user_password = "secret" } } });
+
+    try std.testing.expectError(error.MergeFailed, Document.mergeFiles(io, ctx, &.{ locked.ptr, plain.ptr }, null, merged));
+    try Document.mergeFiles(io, ctx, &.{ locked.ptr, plain.ptr }, "secret", merged);
+    const doc = try Document.open(alloc, io, merged, null, &err_buf);
+    defer doc.deinit();
+    try expectWidths(doc, &.{ 100, 200, 300, 400, 100, 200, 300, 400 });
 }
 
 test "rewriteFile writes over its own source, leaving nothing beside it" {

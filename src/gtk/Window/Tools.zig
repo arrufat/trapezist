@@ -158,9 +158,11 @@ fn forget(self: *Tools) void {
     self.opts = .{};
 }
 
-/// Run on `paths`, copied
+/// Run on `paths`, copied, instead
 fn setSources(self: *Tools, paths: []const [:0]const u8) bool {
     const a = self.window().allocator;
+    for (self.sources.items) |p| a.free(p);
+    self.sources.clearRetainingCapacity();
     for (paths) |p| {
         const dup = a.dupeSentinel(u8, p, 0) catch return false;
         self.sources.append(a, dup) catch {
@@ -334,6 +336,12 @@ fn onRewriteDest(self: *Tools, dest: [:0]const u8) void {
 pub fn merge(self: *Tools, paths: []const [:0]const u8) void {
     if (!self.ready()) return;
     tools.merge.show(self.window().allocator, self.parent(), paths, Tools, self, onMergeChosen);
+}
+
+/// Merge PDFs, starting with the open one, opened with its password
+pub fn mergeDocument(self: *Tools) void {
+    if (!self.useDocument()) return;
+    tools.merge.show(self.window().allocator, self.parent(), &.{self.sources.items[0]}, Tools, self, onMergeChosen);
 }
 
 fn onMergeChosen(self: *Tools, opts: tools.merge.Options) void {
@@ -628,10 +636,10 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
     job.thread.join();
     defer self.endJob(job);
 
-    // Written from the open file: watched again, and reopened as the copy
+    // Written from the open file: watched again, and reopened as a copy of it
     const session = &w.session;
+    if (self.from_doc) session.watch(session.path);
     const same = self.from_doc and if (session.path) |p| std.mem.eql(u8, p, job.sources[0]) else false;
-    if (same) session.watch(session.path);
 
     if (job.succeeded == 0) return w.showToast(job.reason() orelse "Couldn't write the file");
     var buf: [256]u8 = undefined;

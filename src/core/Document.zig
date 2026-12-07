@@ -2617,12 +2617,13 @@ pub fn rewriteFile(
 }
 
 /// Merge all pages of `sources`, in order, into a new PDF at `dest_path_z`, written beside
-/// it, then moved over it; on any thread
-pub fn mergeFiles(io: Io, ctx: *mupdf.Ctx, sources: []const [*:0]const u8, dest_path_z: [:0]const u8) !void {
+/// it, then moved over it; on any thread. Protected sources open with `password_z`
+pub fn mergeFiles(io: Io, ctx: *mupdf.Ctx, sources: []const [*:0]const u8, password_z: ?[:0]const u8, dest_path_z: [:0]const u8) !void {
+    const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
     var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
     const tmp = try besideDest(&tmp_buf, dest_path_z);
     errdefer Io.Dir.deleteFileAbsolute(io, tmp) catch {};
-    Write.mergeFiles(mupdf.context(ctx), sources, tmp.ptr) catch return error.MergeFailed;
+    Write.mergeFiles(mupdf.context(ctx), sources, pw, tmp.ptr) catch return error.MergeFailed;
     Io.Dir.renameAbsolute(tmp, dest_path_z, io) catch return error.MergeFailed;
 }
 

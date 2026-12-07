@@ -50,12 +50,13 @@ pub fn extractPagesFromFile(fz: *Context, src: [*:0]const u8, password: ?[*:0]co
     try extractPages(fz, doc, pages, dest);
 }
 
-/// Merge all pages of `sources`, in order, into a new PDF at `dest`
-pub fn mergeFiles(fz: *Context, sources: []const [*:0]const u8, dest: [*:0]const u8) mupdf.Error!void {
+/// Merge all pages of `sources`, in order, into a new PDF at `dest`, opening any protected
+/// ones with `password`
+pub fn mergeFiles(fz: *Context, sources: []const [*:0]const u8, password: ?[*:0]const u8, dest: [*:0]const u8) mupdf.Error!void {
     const dst = try mupdf.call(fz, .pdf_create_document, .{}) orelse return mupdf.fail(fz, "Out of memory");
     defer mc.pdf_drop_document(fz, dst);
     for (sources) |src_path| {
-        const src = try openUnlocked(fz, src_path, null);
+        const src = try openUnlocked(fz, src_path, password);
         defer mc.pdf_drop_document(fz, src);
         const map = try mupdf.call(fz, .pdf_new_graft_map, .{dst});
         defer mc.pdf_drop_graft_map(fz, map);

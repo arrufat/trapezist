@@ -102,7 +102,7 @@ fn runMerge(job: *Job) void {
     defer job.allocator.free(ptrs);
     for (job.sources, ptrs) |s, *p| p.* = s.ptr;
 
-    Document.mergeFiles(job.io, job.ctx, ptrs, job.dest) catch {
+    Document.mergeFiles(job.io, job.ctx, ptrs, job.pw(), job.dest) catch {
         job.failed = 1;
         job.setError();
         return;

@@ -1372,7 +1372,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .save_file => self.session.save(),
         .save_file_as => self.session.saveAs(),
         .merge_documents => if (self.doc != null) {
-            if (self.hasPdf()) if (self.session.path) |p| return self.tools.merge(&.{p});
+            if (self.hasPdf()) return self.tools.mergeDocument();
             self.tools.merge(&.{});
         } else self.start_page.mergeFromTools(),
         .split_document => if (self.doc != null) {
