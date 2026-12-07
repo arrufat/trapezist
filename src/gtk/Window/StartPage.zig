@@ -377,7 +377,7 @@ fn selectedPaths(self: *StartPage, allocator: std.mem.Allocator, pdf_only: bool)
     return out;
 }
 
-/// Exports the selected documents, or asks for some
+/// Exports the selected documents
 pub fn exportFromTools(self: *StartPage) void {
     const a = self.window().allocator;
     var paths = self.selectedPaths(a, false);
@@ -393,15 +393,15 @@ pub fn mergeFromTools(self: *StartPage) void {
     self.window().tools.merge(pdfs.items);
 }
 
-/// Splits the selected PDF, if just one, else asks for it
+/// Splits the selected PDF, if just one
 pub fn splitFromTools(self: *StartPage) void {
     const a = self.window().allocator;
     var pdfs = self.selectedPaths(a, true);
     defer pdfs.deinit(a);
-    self.window().tools.splitFile(if (pdfs.items.len == 1) pdfs.items[0] else null);
+    if (pdfs.items.len == 1) self.window().tools.splitFile(pdfs.items[0]);
 }
 
-/// Rewrites the selected PDFs, or asks for some
+/// Rewrites the selected PDFs
 pub fn rewriteFromTools(self: *StartPage, kind: Tools.Kind) void {
     const a = self.window().allocator;
     var pdfs = self.selectedPaths(a, true);

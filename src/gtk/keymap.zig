@@ -227,7 +227,7 @@ pub const Action = enum {
             .crop_pages => .{ .menu = "crop-pages", .pdf = true },
             .save_file => .{ .menu = "save", .organize = true },
             .save_file_as => .{ .menu = "save-as", .organize = true },
-            .merge_documents => .{ .menu = "merge", .organize = true, .files = true },
+            .merge_documents => .{ .menu = "merge", .pdf = true, .organize = true, .files = true },
             .split_document => .{ .menu = "split", .pdf = true, .organize = true, .files = true },
             .compress_document => .{ .menu = "compress", .pdf = true, .organize = true, .files = true },
             .flatten_document => .{ .menu = "flatten", .pdf = true, .organize = true, .files = true },

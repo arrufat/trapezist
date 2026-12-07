@@ -100,16 +100,6 @@ pub const Kind = enum {
             .unprotect => tr("Save PDF Without Password"),
         };
     }
-
-    fn openTitle(kind: Kind) [*:0]const u8 {
-        return switch (kind) {
-            .compress => tr("Choose PDFs to Compress"),
-            .flatten => tr("Choose PDFs to Flatten"),
-            .repair => tr("Choose PDFs to Repair"),
-            .protect => tr("Choose PDFs to Protect"),
-            .unprotect => tr("Choose PDFs to Unlock"),
-        };
-    }
 };
 
 /// The chosen tool, kept while the destination is chosen
@@ -231,16 +221,11 @@ pub fn removePassword(self: *Tools) void {
     if (self.useDocument()) self.showRewrite(.unprotect);
 }
 
-/// `kind` on `paths`, or on PDFs asked for if none
+/// `kind` on `paths`, the documents selected on the start page
 pub fn rewriteFiles(self: *Tools, kind: Kind, paths: []const [:0]const u8) void {
-    if (!self.ready()) return;
+    if (paths.len == 0 or !self.ready()) return;
     self.kind = kind;
-    if (paths.len == 0) return dialogs.showOpenMultipleDialog(self.parentWindow(), dialogs.fileDialog(kind.openTitle(), .pdf), Tools, self, onRewriteFilesChosen);
     if (self.setSources(paths)) self.showRewrite(kind);
-}
-
-fn onRewriteFilesChosen(self: *Tools, paths: []const [:0]const u8) void {
-    if (self.setSources(paths)) self.showRewrite(self.kind);
 }
 
 fn showRewrite(self: *Tools, kind: Kind) void {
@@ -371,14 +356,9 @@ pub fn splitDocument(self: *Tools) void {
     self.showSplit();
 }
 
-/// Split `path`, or a PDF asked for
-pub fn splitFile(self: *Tools, path: ?[:0]const u8) void {
+/// Split `path`, the PDF selected on the start page
+pub fn splitFile(self: *Tools, path: [:0]const u8) void {
     if (!self.ready()) return;
-    const p = path orelse return dialogs.showOpenDialog(self.parentWindow(), dialogs.fileDialog(tr("Choose PDF to Split"), .pdf), Tools, self, onSplitFileChosen);
-    self.onSplitFileChosen(p);
-}
-
-fn onSplitFileChosen(self: *Tools, path: [:0]const u8) void {
     if (self.setSources(&.{path})) self.showSplit();
 }
 
@@ -426,10 +406,9 @@ pub fn extractPages(self: *Tools, pages: []const usize) void {
     self.showExport(.{ .format = .pdf, .pages = pages });
 }
 
-/// Export `paths`, or documents asked for if none
+/// Export `paths`, the documents selected on the start page
 pub fn exportFiles(self: *Tools, paths: []const [:0]const u8) void {
-    if (!self.ready()) return;
-    if (paths.len == 0) return dialogs.showOpenMultipleDialog(self.parentWindow(), dialogs.fileDialog(tr("Choose Documents to Export"), .documents), Tools, self, onExportFilesChosen);
+    if (paths.len == 0 or !self.ready()) return;
     self.onExportFilesChosen(paths);
 }
 
