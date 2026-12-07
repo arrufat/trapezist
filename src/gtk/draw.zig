@@ -84,6 +84,13 @@ pub fn paper(snap: Snapshot, x: f32, y: f32, w: f32, h: f32, color: Color) void 
 }
 
 pub const white: Color = .{ 1.0, 1.0, 1.0, 1.0 };
+/// White as `dark.pixel` turns it
+pub const dark_paper: Color = .{ 30.0 / 255.0, 30.0 / 255.0, 34.0 / 255.0, 1.0 };
+
+/// A page's paper, as the view draws it
+pub fn paperColor(dark: bool) Color {
+    return if (dark) dark_paper else white;
+}
 /// Selections, links and handles
 pub const accent = [3]f32{ 0.21, 0.52, 0.89 };
 

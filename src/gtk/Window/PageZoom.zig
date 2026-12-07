@@ -192,12 +192,9 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, _: c_int
     const opacity: f64 = if (fades and t > fade_from) (1.0 - t) / (1.0 - fade_from) else 1.0;
     c.gtk_snapshot_push_opacity(snapshot, opacity);
     defer c.gtk_snapshot_pop(snapshot);
-    draw.paper(snapshot, x, y, width, height, if (w.dark_mode) dark_paper else draw.white);
+    draw.paper(snapshot, x, y, width, height, draw.paperColor(w.dark_mode));
     draw.texture(snapshot, texture, x, y, width, height, false);
 }
-
-/// As `dark.pixel` turns white
-const dark_paper: draw.Color = .{ 30.0 / 255.0, 30.0 / 255.0, 34.0 / 255.0, 1.0 };
 
 /// Pictures are drawn light: in dark mode, a copy recoloured as the view does its pages
 fn darkCopy(texture: *c.GdkTexture) ?*c.GdkTexture {

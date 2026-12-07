@@ -1550,7 +1550,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
         const rw: f32 = @floatCast(rect.width);
         const rh: f32 = @floatCast(rect.height);
 
-        draw.paper(snapshot, rx, ry, rw, rh, if (self.dark_mode) .{ 0.118, 0.118, 0.133, 1.0 } else draw.white);
+        draw.paper(snapshot, rx, ry, rw, rh, draw.paperColor(self.dark_mode));
 
         const size = self.layout.pagePixelSize(p, self.surface_scale);
         const key = self.viewKey(p, s_key);
