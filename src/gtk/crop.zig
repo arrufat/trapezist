@@ -102,15 +102,15 @@ fn update(state: *State) void {
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.same_size), @intFromBool(to_content and state.pages.many()));
     c.gtk_button_set_label(ui.cast(*c.GtkButton, state.dialog.ok), if (restoring) "_Restore" else "_Crop");
     c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.to_content), if (to_content)
-        "Crop around what is drawn"
+        "Trim to the visible content"
     else if (nothing_to_restore and std.mem.findScalar(bool, state.cropped.?, true) == null)
         "This PDF has no crops"
     else if (nothing_to_restore)
         if (state.pages.many()) "These pages aren't cropped" else "This page isn't cropped"
     else if (restoring)
-        "Show each whole page, with what a crop hid"
+        "Show the full pages again"
     else
-        "Crop in from the edges of each whole page");
+        "Trim from the edges of each page");
     c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.margin), if (to_content)
         "Around the content"
     else
