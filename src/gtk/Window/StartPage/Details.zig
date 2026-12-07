@@ -99,7 +99,7 @@ pub fn create() Details {
     const spacer = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_set_hexpand(spacer, 1);
     c.gtk_box_append(cast(*c.GtkBox, actions), spacer);
-    const remove_btn = ui.iconButton("list-remove-symbolic", "Remove From Recent (Delete)", &.{"flat"});
+    const remove_btn = ui.iconButton("list-remove-symbolic", "Remove From Recent", &.{"flat"});
     c.gtk_box_append(cast(*c.GtkBox, actions), remove_btn);
 
     const scrolled = c.gtk_scrolled_window_new();

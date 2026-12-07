@@ -159,7 +159,7 @@ pub fn create(
     c.adw_header_bar_set_title_widget(header, c.adw_window_title_new("Trapezist", ""));
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header));
 
-    const search_toggle_w = ui.iconToggle("system-search-symbolic", "Search Document (/ or Ctrl+F)");
+    const search_toggle_w = ui.iconToggle("system-search-symbolic", "Search Document");
     c.adw_header_bar_pack_start(header, search_toggle_w);
 
     // The search entry, under the header while searching

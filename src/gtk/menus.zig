@@ -93,7 +93,7 @@ pub fn primaryMenuButton(
         .{ "_Keyboard Shortcuts", "win.shortcuts" },
         .{ "_About Trapezist", "win.about" },
     });
-    const btn = menuButton(root, "open-menu-symbolic", "Main Menu (F10)");
+    const btn = menuButton(root, "open-menu-symbolic", "Main Menu");
     c.gtk_menu_button_set_primary(ui.cast(*c.GtkMenuButton, btn), 1);
     return btn;
 }

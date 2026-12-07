@@ -113,8 +113,8 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     const bar: *c.GtkActionBar = cast(*c.GtkActionBar, c.gtk_action_bar_new());
     const history = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(history, "linked");
-    c.gtk_box_append(cast(*c.GtkBox, history), barButton("edit-undo-symbolic", "Undo (Ctrl+Z)", "win.undo"));
-    c.gtk_box_append(cast(*c.GtkBox, history), barButton("edit-redo-symbolic", "Redo (Ctrl+Shift+Z)", "win.redo"));
+    c.gtk_box_append(cast(*c.GtkBox, history), barButton("edit-undo-symbolic", "Undo", "win.undo"));
+    c.gtk_box_append(cast(*c.GtkBox, history), barButton("edit-redo-symbolic", "Redo", "win.redo"));
     c.gtk_action_bar_pack_start(bar, history);
     c.gtk_action_bar_pack_start(bar, barButton("document-new-symbolic", "Insert Blank Page", "grid.insert-blank"));
     c.gtk_action_bar_pack_start(bar, barButton("list-add-symbolic", "Insert Pages From File…", "grid.insert-file"));
@@ -122,11 +122,11 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, status), "dim-label");
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, status), "numeric");
     c.gtk_action_bar_set_center_widget(bar, cast(*c.GtkWidget, status));
-    const delete_btn = barButton("user-trash-symbolic", "Delete Pages (Delete)", "grid.delete");
+    const delete_btn = barButton("user-trash-symbolic", "Delete Pages", "grid.delete");
     c.gtk_action_bar_pack_end(bar, delete_btn);
     c.gtk_action_bar_pack_end(bar, barButton("document-save-as-symbolic", "Extract Pages…", "grid.extract"));
-    c.gtk_action_bar_pack_end(bar, barButton("object-rotate-right-symbolic", "Rotate Right (r)", "grid.rotate-right"));
-    c.gtk_action_bar_pack_end(bar, barButton("object-rotate-left-symbolic", "Rotate Left (Shift+R)", "grid.rotate-left"));
+    c.gtk_action_bar_pack_end(bar, barButton("object-rotate-right-symbolic", "Rotate Right", "grid.rotate-right"));
+    c.gtk_action_bar_pack_end(bar, barButton("object-rotate-left-symbolic", "Rotate Left", "grid.rotate-left"));
 
     const box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0));
     c.gtk_box_append(box, cast(*c.GtkWidget, scrolled));

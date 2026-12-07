@@ -195,7 +195,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.adw_header_bar_set_title_widget(header_bar, cast(*c.GtkWidget, window_title));
 
     // Left header controls (Open is in the main menu)
-    const sidebar_btn = ui.iconButton("sidebar-show-symbolic", "Toggle Sidebar (Ctrl+B / Tab)", &.{});
+    const sidebar_btn = ui.iconButton("sidebar-show-symbolic", "Toggle Sidebar", &.{});
     c.adw_header_bar_pack_start(header_bar, sidebar_btn);
 
     // Page indicator: [ entry ] / N
@@ -204,7 +204,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_editable_set_width_chars(cast(*c.GtkEditable, page_entry), 4);
     c.gtk_editable_set_max_width_chars(cast(*c.GtkEditable, page_entry), 5);
     c.gtk_editable_set_alignment(cast(*c.GtkEditable, page_entry), 0.5);
-    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, page_entry), "Go to Page (Ctrl+L)");
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, page_entry), "Go to Page");
     const page_total_label: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new("/ 0"));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, page_total_label), "dim-label");
     // Ellipsize rather than widen the header as the label grows
@@ -227,7 +227,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     // Takes Annotate's place while organizing pages
     const organize_done = c.gtk_button_new_with_mnemonic("_Done");
     c.gtk_widget_add_css_class(organize_done, "suggested-action");
-    c.gtk_widget_set_tooltip_text(organize_done, "Back to Reading (Escape)");
+    c.gtk_widget_set_tooltip_text(organize_done, "Back to Reading");
     c.gtk_widget_set_visible(organize_done, 0);
     c.adw_header_bar_pack_end(header_bar, organize_done);
 
@@ -241,7 +241,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const start_menu_btn: *c.GtkMenuButton = cast(*c.GtkMenuButton, c.gtk_menu_button_new());
     c.gtk_menu_button_set_menu_model(start_menu_btn, c.gtk_menu_button_get_menu_model(cast(*c.GtkMenuButton, main_menu_btn)));
     c.gtk_menu_button_set_icon_name(start_menu_btn, "open-menu-symbolic");
-    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, start_menu_btn), "Main Menu (F10)");
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, start_menu_btn), "Main Menu");
 
     // Narrow windows drop controls also in menus or keys, to fit down to 360px
     const narrow = dialogs.setupAdaptiveLayout(win, split_view, &.{
@@ -254,10 +254,10 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const zoom_col: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 8));
     c.gtk_widget_set_halign(cast(*c.GtkWidget, zoom_col), c.GTK_ALIGN_END);
     const floating_classes: []const [*:0]const u8 = &.{ "circular", "tpz-floating" };
-    const zoom_btn_w = ui.iconButton("zoom-fit-best-symbolic", "Fit Page (s / a / 0)", floating_classes);
+    const zoom_btn_w = ui.iconButton("zoom-fit-best-symbolic", "Fit Page", floating_classes);
     const zoom_button: *c.GtkButton = cast(*c.GtkButton, zoom_btn_w);
-    const zoom_in_btn = ui.iconButton("zoom-in-symbolic", "Zoom In (+)", floating_classes);
-    const zoom_out_btn = ui.iconButton("zoom-out-symbolic", "Zoom Out (-)", floating_classes);
+    const zoom_in_btn = ui.iconButton("zoom-in-symbolic", "Zoom In", floating_classes);
+    const zoom_out_btn = ui.iconButton("zoom-out-symbolic", "Zoom Out", floating_classes);
     c.gtk_box_append(zoom_col, zoom_btn_w);
     c.gtk_box_append(zoom_col, zoom_in_btn);
     c.gtk_box_append(zoom_col, zoom_out_btn);
@@ -700,7 +700,7 @@ fn onZoomLabelIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
         // Adwaita has no Fit Width icon
         .manual => .{ "Zoom", "Fit Width", "object-flip-horizontal-symbolic" },
     };
-    const tip_z = std.mem.printSentinel(&buf, "{s} {d}%, Next: {s} (s / a / 0)", .{ now, pct, next }, 0) catch return c.G_SOURCE_REMOVE;
+    const tip_z = std.mem.printSentinel(&buf, "{s} {d}%, Next: {s}", .{ now, pct, next }, 0) catch return c.G_SOURCE_REMOVE;
     c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, self.zoom_button), tip_z.ptr);
     c.gtk_button_set_icon_name(self.zoom_button, icon);
     return c.G_SOURCE_REMOVE;
