@@ -141,7 +141,7 @@ pub fn create() Details {
     const unselected: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
     c.adw_status_page_set_icon_name(unselected, "io.arrufat.trapezist");
     c.adw_status_page_set_title(unselected, "No Document Selected");
-    c.adw_status_page_set_description(unselected, "Select a document to inspect it, or select multiple for batch actions");
+    c.adw_status_page_set_description(unselected, "Select one to preview it, or several to work on them all");
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, unselected), "compact");
     const content: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
     _ = c.gtk_stack_add_named(content, scrolled, "details");
