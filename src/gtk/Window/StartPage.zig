@@ -108,12 +108,16 @@ pub fn refresh(self: *StartPage) void {
 }
 
 fn addCard(self: *StartPage, e: recents.Entry) void {
-    const card = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
+    // Over the rest of the card, the cover, which grows past it turning toward the viewer,
+    // and over that, a remove button
+    const card = c.gtk_overlay_new();
     c.gtk_widget_add_css_class(card, "tpz-recent");
     c.gtk_widget_set_tooltip_text(card, e.path.ptr);
+    const column = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
+    c.gtk_overlay_set_child(cast(*c.GtkOverlay, card), column);
 
-    // The cover, opening on hover onto the page where reading stopped, with a remove button
-    const cover_box = c.gtk_overlay_new();
+    // Where the cover stands, opening on hover onto the page where reading stopped
+    const cover_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
     c.gtk_widget_set_size_request(cover_box, cover_size.w, cover_size.h);
     const cover = self.coverWidget(e);
     if (cover.cover) |opens| if (opens.page != null) {
@@ -121,17 +125,23 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
         ui.connect(motion, "enter", &onCoverMotion, opens);
         ui.connect(motion, "motion", &onCoverMotion, opens);
         ui.connect(motion, "leave", &onCoverLeave, opens);
-        c.gtk_widget_add_controller(cover_box, motion);
+        c.gtk_widget_add_controller(card, motion);
     };
-    c.gtk_overlay_set_child(cast(*c.GtkOverlay, cover_box), cover.widget);
+    c.gtk_box_append(cast(*c.GtkBox, column), cover_box);
+    // On the bottom of its box
+    var cover_h: c_int = 0;
+    c.gtk_widget_get_size_request(cover.widget, null, &cover_h);
+    c.gtk_widget_set_valign(cover.widget, c.GTK_ALIGN_START);
+    c.gtk_widget_set_margin_top(cover.widget, @max(cover_size.h - cover_h, 0));
+    c.gtk_widget_set_can_target(cover.widget, 0);
+    c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, card), cover.widget);
     const remove_btn = ui.iconButton("window-close-symbolic", "Remove From Recent Documents", &.{ "circular", "osd", "tpz-recent-remove" });
     c.gtk_widget_set_halign(remove_btn, c.GTK_ALIGN_END);
     c.gtk_widget_set_valign(remove_btn, c.GTK_ALIGN_START);
     c.gtk_widget_set_margin_top(remove_btn, 6);
     c.gtk_widget_set_margin_end(remove_btn, 6);
-    c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, cover_box), remove_btn);
+    c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, card), remove_btn);
     ui.connect(remove_btn, "clicked", &onRemoveClicked, self);
-    c.gtk_box_append(cast(*c.GtkBox, card), cover_box);
 
     // The reading progress, under the cover as wide as it; holding its place unknown, for
     // the titles to line up
@@ -145,7 +155,7 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
     c.gtk_widget_set_halign(bar, c.GTK_ALIGN_CENTER);
     c.gtk_widget_set_size_request(bar, cover.width, -1);
     c.gtk_widget_set_can_target(bar, 0);
-    c.gtk_box_append(cast(*c.GtkBox, card), bar);
+    c.gtk_box_append(cast(*c.GtkBox, column), bar);
 
     const title = c.gtk_label_new(basename(e.path).ptr);
     const title_label = cast(*c.GtkLabel, title);
@@ -157,7 +167,7 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
     c.gtk_label_set_justify(title_label, c.GTK_JUSTIFY_CENTER);
     c.gtk_label_set_max_width_chars(title_label, 1);
     c.gtk_widget_set_hexpand(title, 1);
-    c.gtk_box_append(cast(*c.GtkBox, card), title);
+    c.gtk_box_append(cast(*c.GtkBox, column), title);
 
     if (e.page_count > 0) {
         var buf: [48]u8 = undefined;
@@ -166,7 +176,7 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
         const sub = c.gtk_label_new(text.ptr);
         c.gtk_widget_add_css_class(sub, "caption");
         c.gtk_widget_add_css_class(sub, "dim-label");
-        c.gtk_box_append(cast(*c.GtkBox, card), sub);
+        c.gtk_box_append(cast(*c.GtkBox, column), sub);
     }
 
     const child = c.gtk_flow_box_child_new();
