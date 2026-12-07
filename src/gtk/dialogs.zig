@@ -254,7 +254,7 @@ pub fn showAbout(parent: *c.GtkWidget) void {
         c.adw_get_micro_version(),
     }, 0) catch "";
     c.adw_about_dialog_set_debug_info(about, debug_info.ptr);
-    c.adw_about_dialog_set_comments(about, "Read and edit PDFs, ebooks and comics");
+    c.adw_about_dialog_set_comments(about, "Read and edit PDFs and ebooks");
     c.adw_about_dialog_set_website(about, "https://github.com/arrufat/trapezist");
     c.adw_about_dialog_set_issue_url(about, "https://github.com/arrufat/trapezist/issues");
     var developers = [_:null]?[*:0]const u8{"Adrià Arrufat https://github.com/arrufat"};

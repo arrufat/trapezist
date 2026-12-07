@@ -5,7 +5,7 @@
   <project_license>AGPL-3.0-or-later</project_license>
 
   <name>Trapezist</name>
-  <summary>Read and edit PDFs, ebooks and comics</summary>
+  <summary>Read and edit PDFs and ebooks</summary>
   <developer id="io.arrufat">
     <name>Adrià Arrufat</name>
   </developer>
