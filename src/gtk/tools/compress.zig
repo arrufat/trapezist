@@ -1,4 +1,5 @@
-//! Compress dialog, with `mutool clean`'s options; choices last while the app runs
+//! Compress dialog: a level of compression, or `mutool clean`'s options one by one; choices
+//! last while the app runs
 
 const std = @import("std");
 const c = @import("c");
@@ -20,12 +21,44 @@ const garbage_levels = [_][*:0]const u8{
 const DEFAULT_DPI = 150;
 const DEFAULT_QUALITY = 75;
 
-var last: Options = .{};
+const Level = enum(u2) {
+    lossless,
+    balanced,
+    smallest,
+    custom,
+
+    const labels = [_:null]?[*:0]const u8{ "Lossless", "Balanced", "Smallest", "Custom" };
+
+    fn subtitle(self: Level) [*:0]const u8 {
+        return switch (self) {
+            .lossless => "Pages look the same",
+            .balanced => "Images at 150 dpi",
+            .smallest => "Images at 100 dpi, in lower quality",
+            .custom => "Choose each step",
+        };
+    }
+
+    /// Null for custom
+    fn options(self: Level) ?Options {
+        return switch (self) {
+            .lossless => .{},
+            .balanced => .{ .clean_content = true, .image_dpi = DEFAULT_DPI, .jpeg_quality = DEFAULT_QUALITY },
+            .smallest => .{ .garbage = 4, .max_effort = true, .clean_content = true, .sanitize = true, .image_dpi = 100, .jpeg_quality = 50 },
+            .custom => null,
+        };
+    }
+};
+
+var last: Options = Level.balanced.options().?;
+var last_level: Level = .balanced;
 
 const State = struct {
     allocator: std.mem.Allocator,
     dialog: tools.Dialog,
     chosen: tools.Callback(Options),
+    level_row: *c.AdwComboRow,
+    /// Shown for a custom level
+    steps: [3]*c.AdwPreferencesGroup,
     garbage_row: *c.AdwActionRow,
     garbage_scale: *c.GtkRange,
     object_streams: *c.AdwSwitchRow,
@@ -72,6 +105,10 @@ pub fn show(
     const state = allocator.create(State) catch return;
     const d = tools.Dialog.create("Compress PDF", "C_ompress…", unsaved);
 
+    const levels = d.group(null, null);
+    const level_row = rows.comboRow(levels, "Compression", &Level.labels, @intFromEnum(last_level));
+    const grayscale = rows.switchRow(levels, "Grayscale", "Turn colors gray, for black and white printing", last.grayscale);
+
     const objects = d.group("Objects", null);
     const garbage_row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
     c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, garbage_row), "Garbage Collection");
@@ -102,13 +139,13 @@ pub fn show(
     const recompress = rows.expanderRow(images, "Recompress as JPEG", "Lossy, for color and gray images", last.jpeg_quality != null);
     const quality = rows.spinRow(recompress, "Quality", "1 is the smallest, 100 the best", 1, 100, @floatFromInt(last.jpeg_quality orelse DEFAULT_QUALITY));
 
-    const color = d.group("Color", null);
-    const grayscale = rows.switchRow(color, "Grayscale", "Turn colors gray, for black and white printing", last.grayscale);
 
     state.* = .{
         .allocator = allocator,
         .dialog = d,
         .chosen = .init(T, target, onChosen),
+        .level_row = level_row,
+        .steps = .{ objects, content, images },
         .garbage_row = garbage_row,
         .garbage_scale = range,
         .object_streams = object_streams,
@@ -122,8 +159,41 @@ pub fn show(
         .quality = quality,
         .grayscale = grayscale,
     };
+    showLevel(state);
+    ui.connect(level_row, "notify::selected", &onLevelChanged, state);
     ui.connect(d.ok, "clicked", &onCompress, state);
     d.present(parent, State, state);
+}
+
+fn level(state: *const State) Level {
+    return @enumFromInt(@min(c.adw_combo_row_get_selected(state.level_row), @intFromEnum(Level.custom)));
+}
+
+/// The steps show only for a custom level
+fn showLevel(state: *State) void {
+    const l = level(state);
+    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.level_row), l.subtitle());
+    for (state.steps) |g| c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, g), @intFromBool(l == .custom));
+}
+
+/// A level sets the steps, which a custom level starts from
+fn onLevelChanged(_: *c.GObject, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
+    const state = ui.cast(*State, data.?);
+    if (level(state).options()) |o| {
+        c.gtk_range_set_value(state.garbage_scale, @floatFromInt(o.garbage));
+        for ([_]struct { *c.AdwSwitchRow, bool }{
+            .{ state.object_streams, o.object_streams },
+            .{ state.max_effort, o.max_effort },
+            .{ state.clean_content, o.clean_content },
+            .{ state.sanitize, o.sanitize },
+            .{ state.subset_fonts, o.subset_fonts },
+        }) |s| c.adw_switch_row_set_active(s[0], @intFromBool(s[1]));
+        c.adw_expander_row_set_enable_expansion(state.downsample, @intFromBool(o.image_dpi != null));
+        if (o.image_dpi) |v| c.adw_spin_row_set_value(state.dpi, @floatFromInt(v));
+        c.adw_expander_row_set_enable_expansion(state.recompress, @intFromBool(o.jpeg_quality != null));
+        if (o.jpeg_quality) |v| c.adw_spin_row_set_value(state.quality, @floatFromInt(v));
+    }
+    showLevel(state);
 }
 
 fn garbageLevel(range: *c.GtkRange) u3 {
@@ -139,6 +209,7 @@ fn onGarbageChanged(range: *c.GtkRange, data: ?*anyopaque) callconv(.c) void {
 fn onCompress(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     last = state.options();
+    last_level = level(state);
     const chosen = state.chosen;
     // Frees the state
     state.dialog.close();
