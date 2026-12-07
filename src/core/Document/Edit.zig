@@ -100,6 +100,8 @@ pub const AnnotSpec = struct {
     font: ?struct { name: [*:0]const u8, size: f32 } = null,
     /// Stamp only; the file name goes in its contents
     image_path: ?[*:0]const u8 = null,
+    /// Stamp only, in place of `image_path`: an image file's bytes, as PNG or JPEG
+    image_data: ?[]const u8 = null,
 };
 
 /// Which parts of an AnnotSpec `editAnnot` sets
@@ -149,9 +151,19 @@ fn fitImage(self: Edit, page: *Page, image: *mc.fz_image, box: Rect) mupdf.Error
     return makeRect(x, y, x + w, y + h);
 }
 
-fn setStampImage(self: Edit, annot: *Annot, image: *mc.fz_image, path: [*:0]const u8) mupdf.Error!void {
+/// The stamp's picture, from its file or its bytes
+fn newImage(self: Edit, spec: AnnotSpec) mupdf.Error!?*mc.fz_image {
+    if (spec.image_path) |path| return try self.call(.fz_new_image_from_file, .{path});
+    const data = spec.image_data orelse return null;
+    const buffer = try self.call(.fz_new_buffer_from_copied_data, .{ data.ptr, data.len });
+    defer mc.fz_drop_buffer(self.fz, buffer);
+    return try self.call(.fz_new_image_from_buffer, .{buffer});
+}
+
+/// The file's name, if any, goes in the contents
+fn setStampImage(self: Edit, annot: *Annot, image: *mc.fz_image, path: ?[*:0]const u8) mupdf.Error!void {
     try self.call(.pdf_set_annot_stamp_image, .{ annot, image });
-    try self.call(.pdf_set_annot_contents, .{ annot, mc.fz_basename(path) });
+    if (path) |p| try self.call(.pdf_set_annot_contents, .{ annot, mc.fz_basename(p) });
 }
 
 /// Returns the new annotation's object number
@@ -159,14 +171,14 @@ pub fn addAnnot(self: Edit, page_index: usize, spec: AnnotSpec) Error!i32 {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
     const parent = if (spec.in_reply_to) |obj| try self.findAnnot(page, obj) else null;
-    const image: ?*mc.fz_image = if (spec.image_path) |path| try self.call(.fz_new_image_from_file, .{path}) else null;
+    const image = try self.newImage(spec);
     defer mc.fz_drop_image(self.fz, image);
     const annot = try self.createAnnot(page, spec.type);
     defer mc.pdf_drop_annot(self.fz, annot);
 
     const rect = if (image) |i| try self.fitImage(page, i, spec.rect.?) else spec.rect;
     if (rect) |r| if (!isEmpty(r)) try self.call(.pdf_set_annot_rect, .{ annot, r });
-    if (image) |i| try self.setStampImage(annot, i, spec.image_path.?);
+    if (image) |i| try self.setStampImage(annot, i, spec.image_path);
     if (spec.quads.len > 0) {
         const quads = try self.allocator.alloc(mc.fz_quad, spec.quads.len);
         defer self.allocator.free(quads);

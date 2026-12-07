@@ -289,6 +289,9 @@ tpz_status tpz_set_annot_contents(tpz_document *doc, int32_t page, int32_t id, c
  * max_h, keeping its proportions */
 tpz_status tpz_add_signature(tpz_document *doc, int32_t page, const char *path, float x, float y,
                              float max_w, float max_h, int32_t *id);
+/* The same from an image file's len bytes at data, PNG or JPEG, which stay the caller's */
+tpz_status tpz_add_signature_memory(tpz_document *doc, int32_t page, const uint8_t *data, size_t len,
+                                    float x, float y, float max_w, float max_h, int32_t *id);
 /* Moves, scales or turns an annotation by the matrix m = {a, b, c, d, e, f}, which takes a
  * point (x, y) to (a x + c y + e, b x + d y + f) in page points; a drawing's lines get
  * border_scale times as wide */

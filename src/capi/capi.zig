@@ -713,6 +713,18 @@ export fn tpz_add_signature(doc: *Document, page: i32, path: [*:0]const u8, x: f
     return .ok;
 }
 
+/// As `tpz_add_signature`, from the image file's `len` bytes at `data`, which stay the caller's
+export fn tpz_add_signature_memory(doc: *Document, page: i32, data: [*]const u8, len: usize, x: f32, y: f32, max_w: f32, max_h: f32, id: *i32) Status {
+    id.* = 0;
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    if (!(max_w > 0 and max_h > 0) or len == 0) return .invalid_argument;
+    id.* = doc.addSignatureData(i, data[0..len], x, y, max_w, max_h) catch return .edit_failed;
+    return .ok;
+}
+
 /// Moves, scales or turns an annotation by the matrix `m` (a, b, c, d, e, f), in page
 /// points; a drawing's lines get `border_scale` times as wide
 export fn tpz_transform_annot(doc: *Document, page: i32, id: i32, m: *const [6]f32, border_scale: f32) Status {
@@ -1332,6 +1344,13 @@ test "C API adds a signature, then moves and scales it" {
     try std.testing.expectEqual(Status.edit_failed, tpz_add_signature(d, 0, "/nonexistent/tpz.png", 100, 100, 200, 200, &id));
     try std.testing.expectEqual(Status.ok, tpz_add_signature(d, 0, img_path.ptr, 100, 100, 200, 200, &id));
     try std.testing.expect(id > 0);
+    // The same picture from memory, at the foot of the page
+    var from_memory: i32 = -1;
+    try std.testing.expectEqual(Status.invalid_argument, tpz_add_signature_memory(d, 0, ppm.items.ptr, 0, 100, 400, 200, 200, &from_memory));
+    try std.testing.expectEqual(Status.edit_failed, tpz_add_signature_memory(d, 0, "not an image", 12, 100, 400, 200, 200, &from_memory));
+    try std.testing.expectEqual(Status.ok, tpz_add_signature_memory(d, 0, ppm.items.ptr, ppm.items.len, 100, 400, 200, 200, &from_memory));
+    try std.testing.expect(from_memory > 0 and from_memory != id);
+    try std.testing.expectEqual(Status.ok, tpz_delete_annot(d, 0, from_memory));
 
     // Twice as big about its corner, then 10 right
     const m = [6]f32{ 2, 0, 0, 2, -100 + 10, -100 };

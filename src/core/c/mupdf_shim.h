@@ -221,6 +221,7 @@ extern "C" {
     GET(pdf_graft_map *, pdf_new_graft_map, (fz_context *fz, pdf_document *doc), (fz, doc)) \
     GET(pdf_obj *, pdf_graft_mapped_object, (fz_context *fz, pdf_graft_map *map, pdf_obj *obj), (fz, map, obj)) \
     GET(fz_image *, fz_new_image_from_file, (fz_context *fz, const char *path), (fz, path)) \
+    GET(fz_image *, fz_new_image_from_buffer, (fz_context *fz, fz_buffer *buffer), (fz, buffer)) \
     GET(fz_stream *, fz_open_memory, (fz_context *fz, const unsigned char *data, size_t len), (fz, data, len)) \
     GET(fz_buffer *, fz_new_buffer, (fz_context *fz, size_t capacity), (fz, capacity)) \
     GET(fz_buffer *, fz_new_buffer_from_copied_data, (fz_context *fz, const unsigned char *data, size_t len), (fz, data, len)) \

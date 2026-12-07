@@ -28,8 +28,8 @@ import kotlinx.serialization.json.Json
 
 /**
  * The browser's side. Documents are files the page was given, held while it's open, or
- * addresses to fetch; saving downloads a copy. Settings outlive the page in localStorage;
- * the recent documents last as long as the page, as their files do.
+ * addresses to fetch; saving downloads a copy. Settings and signatures outlive the page in
+ * localStorage; the recent documents last as long as the page, as their files do.
  */
 object WebPlatform : Platform {
     override val io: CoroutineDispatcher = Dispatchers.Default
@@ -66,8 +66,7 @@ object WebPlatform : Platform {
         covers.remove(place.key)
     }
 
-    /** Not yet: the core puts a signature on a page from a file */
-    override val signatures: Signatures? = null
+    override val signatures: Signatures = WebSignatures
 
     override fun notify(message: String) = showNotice(message)
 

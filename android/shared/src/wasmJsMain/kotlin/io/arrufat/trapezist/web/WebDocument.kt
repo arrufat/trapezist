@@ -14,8 +14,10 @@ import io.arrufat.trapezist.core.SearchMatch
 import io.arrufat.trapezist.core.SearchOptions
 import io.arrufat.trapezist.core.Signature
 import io.arrufat.trapezist.core.Size
+import kotlinx.io.IOException
 import org.khronos.webgl.Float32Array
 import org.khronos.webgl.Int32Array
+import org.khronos.webgl.Uint8Array
 import org.khronos.webgl.get
 import org.khronos.webgl.set
 
@@ -128,8 +130,11 @@ internal class WebDocument private constructor(
     }
 
     /** The web keeps no signatures yet: the core takes them from a file */
-    override suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float): Int =
-        throw UnsupportedOperationException("No signatures on the web")
+    override suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float): Int {
+        val png = WebSignatures.png(signature) ?: throw IOException("The signature is gone")
+        val bytes = Uint8Array(png.size).also { array -> png.forEachIndexed { i, b -> array[i] = b } }
+        return int(js.invoke("addSignature", page.toJsNumber(), bytes, x.js, y.js, width.js, height.js))
+    }
 
     override suspend fun transformAnnot(page: Int, id: Int, matrix: FloatArray, borderScale: Float) {
         js.invoke("transformAnnot", page.toJsNumber(), id.toJsNumber(), floats(matrix), borderScale.js)

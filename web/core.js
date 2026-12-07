@@ -331,6 +331,18 @@ export class Core {
         }
     }
 
+    /** A picture of a signature from an image file's bytes, PNG or JPEG, fitted in the box at
+     * (x, y) maxW by maxH; its id */
+    addSignature(handle, page, image, x, y, maxW, maxH) {
+        const data = this.#malloc(image.length);
+        try {
+            this.#bytes().set(image, data);
+            return this.#id(handle, (id) => this.#x.tpz_add_signature_memory(handle, page, data, image.length, x, y, maxW, maxH, id));
+        } finally {
+            this.#x.free(data);
+        }
+    }
+
     setAnnotContents(handle, page, id, text) {
         const t = this.#cString(text);
         try {

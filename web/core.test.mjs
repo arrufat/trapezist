@@ -128,6 +128,40 @@ test('saves to memory, whole or appended, and opens the result', () => {
     core.close(again.handle);
 });
 
+test('signs from an image\'s bytes, undoes, redoes and keeps it saved', () => {
+    // 200 by 100 pixels of black, as a PNM file
+    const header = new TextEncoder().encode('P6\n200 100\n255\n');
+    const image = new Uint8Array(header.length + 200 * 100 * 3);
+    image.set(header);
+    const doc = core.open(samplePdf(), 'sample.pdf');
+    let saved;
+    try {
+        assert.throws(() => core.addSignature(doc.handle, 0, new TextEncoder().encode('not an image'), 100, 100, 200, 200),
+            (e) => e instanceof TrapezistError && e.status === 'edit_failed');
+        assert.throws(() => core.addSignature(doc.handle, 2, image, 100, 100, 200, 200),
+            (e) => e instanceof TrapezistError && e.status === 'out_of_range');
+        // As wide as the box, so half as high
+        const id = core.addSignature(doc.handle, 0, image, 100, 300, 100, 100);
+        const signature = () => core.pageAnnots(doc.handle, 0).find((a) => a.id === id);
+        assert.equal(signature().contents, 'Signature');
+        assert.equal(signature().x1 - signature().x0, 100);
+        assert.equal(signature().y1 - signature().y0, 50);
+        assert.deepEqual(core.undo(doc.handle).page, 0);
+        assert.equal(signature(), undefined);
+        core.redo(doc.handle);
+        assert.ok(signature());
+        saved = core.save(doc.handle, false);
+    } finally {
+        core.close(doc.handle);
+    }
+    const again = core.open(saved, 'sample.pdf');
+    try {
+        assert.ok(core.pageAnnots(again.handle, 0).some((a) => a.contents === 'Signature'));
+    } finally {
+        core.close(again.handle);
+    }
+});
+
 test('fails with a status and MuPDF\'s message', () => {
     assert.throws(
         () => core.open(new TextEncoder().encode('%PDF-1.7\ngarbage'), 'bad.pdf'),

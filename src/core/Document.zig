@@ -2085,20 +2085,34 @@ fn fontOrDefault(font_name: [:0]const u8) [*:0]const u8 {
 /// Natural size scaled down to fit `max_w` x `max_h` points, top-left at the point,
 /// kept on the page
 pub fn addImageStamp(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32) !i32 {
-    return self.addStamp(page_index, path, x_pt, y_pt, max_w, max_h, false);
+    return self.addStamp(page_index, .{ .path = path }, x_pt, y_pt, max_w, max_h, false);
 }
 
 /// As `addImageStamp`, with contents "Signature"
 pub fn addSignature(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32) !i32 {
-    return self.addStamp(page_index, path, x_pt, y_pt, max_w, max_h, true);
+    return self.addStamp(page_index, .{ .path = path }, x_pt, y_pt, max_w, max_h, true);
 }
 
-fn addStamp(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32, signature: bool) !i32 {
+/// As `addSignature`, from the image file's bytes, where there are no files
+pub fn addSignatureData(self: *Document, page_index: usize, data: []const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32) !i32 {
+    return self.addStamp(page_index, .{ .data = data }, x_pt, y_pt, max_w, max_h, true);
+}
+
+const StampImage = union(enum) { path: [:0]const u8, data: []const u8 };
+
+fn addStamp(self: *Document, page_index: usize, image: StampImage, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32, signature: bool) !i32 {
     if (!(max_w > 0 and max_h > 0)) return error.AnnotFailed;
     return self.addAnnot(page_index, if (signature) "Add Signature" else "Add Image", false, .{
         .type = mc.PDF_ANNOT_STAMP,
         .rect = .{ .x0 = x_pt, .y0 = y_pt, .x1 = x_pt + max_w, .y1 = y_pt + max_h },
-        .image_path = path.ptr,
+        .image_path = switch (image) {
+            .path => |p| p.ptr,
+            .data => null,
+        },
+        .image_data = switch (image) {
+            .path => null,
+            .data => |d| d,
+        },
         .contents = if (signature) "Signature" else null,
     });
 }
