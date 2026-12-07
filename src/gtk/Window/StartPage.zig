@@ -196,7 +196,7 @@ fn showSelected(self: *StartPage) void {
     const card = self.selectedCard() orelse return;
     const list = self.listed orelse return;
     const i = list.find(childPath(card) orelse return) orelse return;
-    self.details.show(list.items.items[i], if (coverOfCard(card)) |cover| cover.cover else null);
+    self.details.show(list.items.items[i]);
 }
 
 fn onGridKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {

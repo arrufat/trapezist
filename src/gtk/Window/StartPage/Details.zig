@@ -1,5 +1,5 @@
-//! The start page's sidebar: the recent document selected, by its cover and what is known
-//! of it, to open, find among its files, or forget
+//! The start page's sidebar: the recent document selected and what is known of it, to
+//! open, find among its files, or forget
 const Details = @This();
 
 const std = @import("std");
@@ -10,9 +10,6 @@ const recents = @import("../../recents.zig");
 const ui = @import("../../ui.zig");
 const cast = ui.cast;
 
-/// The cover shows this wide at most
-const cover_w = 220;
-
 /// Into the window's split view
 root: *c.GtkWidget,
 /// Holds the main menu
@@ -20,7 +17,6 @@ header: *c.AdwHeaderBar,
 toolbar_view: *c.AdwToolbarView,
 /// Switches between "details" and "none"
 content: *c.GtkStack,
-picture: *c.GtkPicture,
 title: *c.GtkLabel,
 author: *c.GtkLabel,
 progress: *c.GtkProgressBar,
@@ -46,14 +42,6 @@ pub fn create() Details {
     c.gtk_widget_set_margin_bottom(box, 18);
     c.gtk_widget_set_margin_start(box, 12);
     c.gtk_widget_set_margin_end(box, 12);
-
-    const picture: *c.GtkPicture = cast(*c.GtkPicture, c.gtk_picture_new());
-    c.gtk_picture_set_content_fit(picture, c.GTK_CONTENT_FIT_CONTAIN);
-    c.gtk_picture_set_can_shrink(picture, 1);
-    c.gtk_widget_add_css_class(cast(*c.GtkWidget, picture), "tpz-cover");
-    c.gtk_widget_set_overflow(cast(*c.GtkWidget, picture), c.GTK_OVERFLOW_HIDDEN);
-    c.gtk_widget_set_halign(cast(*c.GtkWidget, picture), c.GTK_ALIGN_CENTER);
-    c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, picture));
 
     const title: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, title), "title-3");
@@ -132,7 +120,6 @@ pub fn create() Details {
         .header = header,
         .toolbar_view = toolbar_view,
         .content = content,
-        .picture = picture,
         .title = title,
         .author = author,
         .progress = progress,
@@ -183,24 +170,14 @@ fn setRow(row: *c.AdwActionRow, value: ?[*:0]const u8) void {
 
 /// Nothing listed, so nothing to show
 pub fn clear(self: *Details) void {
-    c.gtk_picture_set_paintable(self.picture, null);
     c.gtk_stack_set_visible_child_name(self.content, "none");
     c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, 0);
 }
 
-/// Show `e`, as listed now, with its cover `texture` as its card has it, if any
-pub fn show(self: *Details, e: recents.Entry, texture: ?*c.GdkTexture) void {
+/// Show `e`, as listed now
+pub fn show(self: *Details, e: recents.Entry) void {
     c.gtk_stack_set_visible_child_name(self.content, "details");
     c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, 1);
-
-    // Cover
-    c.gtk_picture_set_paintable(self.picture, if (texture) |t| cast(*c.GdkPaintable, t) else null);
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.picture), @intFromBool(texture != null));
-    if (texture) |t| {
-        const tw: f64 = @floatFromInt(c.gdk_texture_get_width(t));
-        const th: f64 = @floatFromInt(c.gdk_texture_get_height(t));
-        c.gtk_widget_set_size_request(cast(*c.GtkWidget, self.picture), cover_w, @intFromFloat(@round(cover_w * th / tw)));
-    }
 
     const name = StartPage.basename(e.path);
     c.gtk_label_set_text(self.title, if (e.title) |t| t.ptr else name.ptr);
