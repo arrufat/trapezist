@@ -106,7 +106,7 @@ fn measure(self: *Cropping) bool {
     defer self.finish();
     // The pages changed since they were measured
     if (doc.content_changes != self.changes) {
-        w.showToast("The pages changed, crop them again");
+        w.showToast("Pages changed. Crop again.");
     } else {
         doc.cropPagesTo(self.pages, self.boxes, self.crop) catch w.showDocError("Couldn't crop the pages");
     }
