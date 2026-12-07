@@ -11,6 +11,7 @@ const recents = @import("../recents.zig");
 const Cover = @import("StartPage/Cover.zig");
 const Details = @import("StartPage/Details.zig");
 const ui = @import("../ui.zig");
+const menus = @import("../menus.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
@@ -254,6 +255,8 @@ pub fn connect(self: *StartPage) void {
     // Before the flow box, whose own gestures take the drag otherwise
     const band = ui.onDrag(self.scrolled, 1, &onBandBegin, &onBandUpdate, &onBandEnd, self);
     c.gtk_event_controller_set_propagation_phase(cast(*c.GtkEventController, band), c.GTK_PHASE_CAPTURE);
+    _ = ui.onClick(self.grid, c.GDK_BUTTON_SECONDARY, &onGridRightClick, self);
+    self.addCardActions();
     const keys = c.gtk_event_controller_key_new().?;
     ui.connect(keys, "key-pressed", &onGridKey, self);
     c.gtk_widget_add_controller(cast(*c.GtkWidget, self.grid), keys);
@@ -710,6 +713,105 @@ fn selectedCount(self: *StartPage) usize {
     return @intCast(c.g_list_length(sel));
 }
 
+// ---- The cards' context menu ----
+
+/// "card.*", for the selected documents
+fn addCardActions(self: *StartPage) void {
+    const group = c.g_simple_action_group_new().?;
+    defer c.g_object_unref(group);
+    inline for (.{
+        .{ "open", openSelected },
+        .{ "open-location", openSelectedLocation },
+        .{ "remove", removeSelected },
+    }) |a| {
+        const Handler = struct {
+            fn activate(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
+                a[1](cast(*StartPage, data.?));
+            }
+        };
+        const act = c.g_simple_action_new(a[0], null).?;
+        defer c.g_object_unref(act);
+        ui.connect(act, "activate", &Handler.activate, self);
+        c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, act));
+    }
+    // Where the menu pops up from
+    c.gtk_widget_insert_action_group(self.scrolled, "card", cast(*c.GActionGroup, group));
+}
+
+fn openSelectedLocation(self: *StartPage) void {
+    const card = self.selectedCard() orelse return;
+    const path = childPath(card) orelse return;
+    ui.showInFolder(cast(*c.GtkWindow, self.window().window), path.ptr);
+}
+
+/// A card right-clicked joins the selection if it's in it, else is selected alone, as in Files
+fn onGridRightClick(gesture: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    const hit = c.gtk_widget_pick(cast(*c.GtkWidget, self.grid), x, y, c.GTK_PICK_DEFAULT) orelse return;
+    const card = c.gtk_widget_get_ancestor(hit, c.gtk_flow_box_child_get_type()) orelse return;
+    _ = c.gtk_gesture_set_state(cast(*c.GtkGesture, gesture), c.GTK_EVENT_SEQUENCE_CLAIMED);
+    if (c.gtk_flow_box_child_is_selected(cast(*c.GtkFlowBoxChild, card)) == 0) {
+        c.gtk_flow_box_unselect_all(self.grid);
+        c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
+    }
+    _ = c.gtk_widget_grab_focus(card);
+    self.showCardMenu(x, y);
+}
+
+/// The menu for the selected cards, at `x`, `y` in the grid: opening, the tools that fit
+/// them, and forgetting them
+fn showCardMenu(self: *StartPage, x: f64, y: f64) void {
+    const a = self.window().allocator;
+    const total = self.selectedCount();
+    if (total == 0) return;
+    var pdfs = self.selectedPaths(a, true);
+    const pdf_count = pdfs.items.len;
+    pdfs.deinit(a);
+
+    const root = c.g_menu_new().?;
+    if (total == 1) menus.appendSection(root, &.{.{ i18n.mark("_Open"), "card.open" }});
+
+    var tools: [8]menus.Entry = undefined;
+    var n: usize = 0;
+    tools[n] = .{ i18n.mark("_Export…"), "win.export" };
+    n += 1;
+    if (pdf_count >= 2) {
+        tools[n] = .{ i18n.mark("_Merge PDFs…"), "win.merge" };
+        n += 1;
+    }
+    if (pdf_count == 1 and total == 1) {
+        tools[n] = .{ i18n.mark("_Split PDF…"), "win.split" };
+        n += 1;
+    }
+    if (pdf_count >= 1) for ([_]menus.Entry{
+        .{ i18n.mark("Co_mpress…"), "win.compress" },
+        .{ i18n.mark("_Flatten…"), "win.flatten" },
+        .{ i18n.mark("_Repair…"), "win.repair" },
+        .{ i18n.mark("_Protect with Password…"), "win.protect" },
+    }) |e| {
+        tools[n] = e;
+        n += 1;
+    };
+    menus.appendSection(root, tools[0..n]);
+
+    if (total == 1) menus.appendSection(root, &.{.{ i18n.mark("Open File _Location"), "card.open-location" }});
+    menus.appendSection(root, &.{.{ i18n.mark("_Remove from Recent Documents"), "card.remove" }});
+    // From the scrolled window: a popover in the flow box would be taken for a card as it
+    // refreshes
+    const src: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
+    var dst = src;
+    _ = c.gtk_widget_compute_point(cast(*c.GtkWidget, self.grid), self.scrolled, &src, &dst);
+    _ = menus.popupMenuAt(self.scrolled, root, dst.x, dst.y);
+}
+
+/// The menu from the keyboard, under the focused card
+fn showCardMenuForKeyboard(self: *StartPage) void {
+    const card = self.selectedCard() orelse return;
+    var bounds: c.graphene_rect_t = undefined;
+    if (c.gtk_widget_compute_bounds(card, cast(*c.GtkWidget, self.grid), &bounds) == 0) return;
+    self.showCardMenu(bounds.origin.x + bounds.size.width / 2, bounds.origin.y + bounds.size.height / 2);
+}
+
 fn onGridKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *StartPage = cast(*StartPage, userdata orelse return 0);
     if ((state & c.GDK_CONTROL_MASK) != 0 and (state & (c.GDK_ALT_MASK | c.GDK_SHIFT_MASK)) == 0) {
@@ -718,6 +820,11 @@ fn onGridKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.
             return 1;
         }
         return 0;
+    }
+    // The context menu's keys
+    if (keyval == c.GDK_KEY_Menu or (keyval == c.GDK_KEY_F10 and (state & c.GDK_SHIFT_MASK) != 0)) {
+        self.showCardMenuForKeyboard();
+        return 1;
     }
     if (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SHIFT_MASK) != 0) return 0;
     if (keyval == c.GDK_KEY_Escape and self.selectedCount() > 1) {
