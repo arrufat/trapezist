@@ -2060,7 +2060,7 @@ fn showCrop(self: *Window, page: usize) void {
 fn onCropChosen(self: *Window, opts: crop.Options) void {
     const doc = self.doc orelse return;
     const pages = opts.pages.pages(self.allocator, self.crop_page, doc.pageCount()) orelse {
-        self.showToast("Those pages are no longer there");
+        self.showToast("Pages no longer exist");
         return;
     };
     self.cropping.start(self, pages, opts.crop);

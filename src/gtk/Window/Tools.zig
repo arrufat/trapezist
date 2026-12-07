@@ -510,7 +510,7 @@ fn exportPages(self: *Tools, doc: *Document) ?[]usize {
     const w = self.window();
     const count = doc.pageCount();
     const pages = self.convert.pages.pages(w.allocator, self.export_page, count);
-    if (pages == null) w.showToast("Those pages are no longer there");
+    if (pages == null) w.showToast("Pages no longer exist");
     return pages;
 }
 
