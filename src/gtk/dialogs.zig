@@ -416,15 +416,16 @@ pub fn showSaveDialog(
     c.gtk_file_dialog_save(dialog, parent, null, &ChosenPath(c.gtk_file_dialog_save_finish, T, onChosen).cb, target);
 }
 
-/// Consumes `dialog`
 pub fn showFolderDialog(
     parent: *c.GtkWindow,
-    dialog: *c.GtkFileDialog,
+    title: ?[*:0]const u8,
     comptime T: type,
     target: *T,
     comptime onChosen: fn (*T, [:0]const u8) void,
 ) void {
+    const dialog = c.gtk_file_dialog_new().?;
     defer c.g_object_unref(dialog);
+    if (title) |t| c.gtk_file_dialog_set_title(dialog, t);
     c.gtk_file_dialog_select_folder(dialog, parent, null, &ChosenPath(c.gtk_file_dialog_select_folder_finish, T, onChosen).cb, target);
 }
 

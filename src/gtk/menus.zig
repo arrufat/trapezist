@@ -28,6 +28,11 @@ pub fn enablePdfOnly(window: *c.AdwApplicationWindow, enabled: bool) void {
     inline for (win_actions) |a| if (comptime a.info().pdf) setEnabled(window, a.info().menu.?, enabled);
 }
 
+/// With no document open: of the actions needing a PDF, those that run on files
+pub fn enableForFiles(window: *c.AdwApplicationWindow) void {
+    inline for (win_actions) |a| if (comptime a.info().pdf) setEnabled(window, a.info().menu.?, a.info().files);
+}
+
 /// Display only; the keymap handles the keys
 const accels = blk: {
     @setEvalBranchQuota(100_000);
@@ -202,7 +207,7 @@ pub fn toolsMenu() *c.GMenu {
     return tools;
 }
 
-fn menuButton(menu: *c.GMenu, icon: [*:0]const u8, tooltip: [*:0]const u8) *c.GtkWidget {
+pub fn menuButton(menu: *c.GMenu, icon: [*:0]const u8, tooltip: [*:0]const u8) *c.GtkWidget {
     const btn = c.gtk_menu_button_new();
     const mb = ui.cast(*c.GtkMenuButton, btn);
     c.gtk_menu_button_set_icon_name(mb, icon);

@@ -190,6 +190,8 @@ pub const Action = enum {
         pdf: bool = false,
         /// Still active while organizing pages
         organize: bool = false,
+        /// Also runs on files from the start page, with no document open
+        files: bool = false,
     };
 
     pub fn info(a: Action) Info {
@@ -224,14 +226,14 @@ pub const Action = enum {
             .crop_pages => .{ .menu = "crop-pages", .pdf = true },
             .save_file => .{ .menu = "save", .organize = true },
             .save_file_as => .{ .menu = "save-as", .organize = true },
-            .merge_documents => .{ .menu = "merge", .organize = true },
-            .split_document => .{ .menu = "split", .pdf = true, .organize = true },
-            .compress_document => .{ .menu = "compress", .pdf = true, .organize = true },
-            .flatten_document => .{ .menu = "flatten", .pdf = true, .organize = true },
-            .export_document => .{ .menu = "export", .organize = true },
-            .repair_document => .{ .menu = "repair", .pdf = true, .organize = true },
-            .protect_document => .{ .menu = "protect", .pdf = true, .organize = true },
-            .unprotect_document => .{ .menu = "remove-password", .pdf = true, .organize = true },
+            .merge_documents => .{ .menu = "merge", .organize = true, .files = true },
+            .split_document => .{ .menu = "split", .pdf = true, .organize = true, .files = true },
+            .compress_document => .{ .menu = "compress", .pdf = true, .organize = true, .files = true },
+            .flatten_document => .{ .menu = "flatten", .pdf = true, .organize = true, .files = true },
+            .export_document => .{ .menu = "export", .organize = true, .files = true },
+            .repair_document => .{ .menu = "repair", .pdf = true, .organize = true, .files = true },
+            .protect_document => .{ .menu = "protect", .pdf = true, .organize = true, .files = true },
+            .unprotect_document => .{ .menu = "remove-password", .pdf = true, .organize = true, .files = true },
             .print_document => .{ .menu = "print", .organize = true },
             .toggle_annotate => .{ .menu = "toggle-annotate", .pdf = true },
             .undo => .{ .menu = "undo", .organize = true },

@@ -16,7 +16,6 @@ const cast = ui.cast;
 root: *c.GtkWidget,
 /// Holds the main menu
 header: *c.AdwHeaderBar,
-toolbar_view: *c.AdwToolbarView,
 /// Switches between "details", "multi", and "none"
 content: *c.GtkStack,
 details_scrolled: *c.GtkScrolledWindow,
@@ -29,7 +28,6 @@ props_box: *c.GtkBox,
 shown_path: [std.fs.max_path_bytes]u8 = undefined,
 shown_path_len: usize = 0,
 open_btn: *c.GtkWidget,
-tools_btn: *c.GtkMenuButton,
 remove_btn: *c.GtkWidget,
 // Multi-select batch actions page
 multi_title: *c.GtkLabel,
@@ -87,13 +85,10 @@ pub fn create() Details {
     c.gtk_widget_add_css_class(actions, "toolbar");
     const tools_menu = menus.toolsMenu();
     defer c.g_object_unref(tools_menu);
-    const tools_btn: *c.GtkMenuButton = cast(*c.GtkMenuButton, c.gtk_menu_button_new());
-    c.gtk_menu_button_set_icon_name(tools_btn, "applications-utilities-symbolic");
-    c.gtk_menu_button_set_direction(tools_btn, c.GTK_ARROW_UP);
-    c.gtk_menu_button_set_menu_model(tools_btn, cast(*c.GMenuModel, tools_menu));
-    c.gtk_widget_add_css_class(cast(*c.GtkWidget, tools_btn), "flat");
-    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, tools_btn), "Tools");
-    c.gtk_box_append(cast(*c.GtkBox, actions), cast(*c.GtkWidget, tools_btn));
+    const tools_btn = menus.menuButton(tools_menu, "applications-utilities-symbolic", "Tools");
+    c.gtk_menu_button_set_direction(cast(*c.GtkMenuButton, tools_btn), c.GTK_ARROW_UP);
+    c.gtk_widget_add_css_class(tools_btn, "flat");
+    c.gtk_box_append(cast(*c.GtkBox, actions), tools_btn);
     const spacer = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_set_hexpand(spacer, 1);
     c.gtk_box_append(cast(*c.GtkBox, actions), spacer);
@@ -184,7 +179,6 @@ pub fn create() Details {
     return .{
         .root = cast(*c.GtkWidget, toolbar_view),
         .header = header,
-        .toolbar_view = toolbar_view,
         .content = content,
         .details_scrolled = cast(*c.GtkScrolledWindow, scrolled),
         .title = title,
@@ -193,7 +187,6 @@ pub fn create() Details {
         .progress_label = progress_label,
         .props_box = props_box,
         .open_btn = open_btn,
-        .tools_btn = tools_btn,
         .remove_btn = remove_btn,
         .multi_title = multi_title,
         .multi_subtitle = multi_subtitle,
@@ -246,19 +239,11 @@ fn clearBox(box: *c.GtkBox) void {
     }
 }
 
-/// Nothing listed, so nothing to show
-pub fn clear(self: *Details) void {
+/// No document selected, of those `listed` if any
+pub fn showNone(self: *Details, listed: bool) void {
     self.shown_path_len = 0;
     clearBox(self.props_box);
-    c.gtk_stack_set_visible_child_name(self.content, "none");
-    c.gtk_widget_set_visible(self.remove_btn, 0);
-}
-
-/// Documents are listed, but none are selected
-pub fn showUnselected(self: *Details) void {
-    self.shown_path_len = 0;
-    clearBox(self.props_box);
-    c.gtk_stack_set_visible_child_name(self.content, "unselected");
+    c.gtk_stack_set_visible_child_name(self.content, if (listed) "unselected" else "none");
     c.gtk_widget_set_visible(self.remove_btn, 0);
 }
 
@@ -268,7 +253,7 @@ pub fn show(self: *Details, e: recents.Entry) void {
     c.gtk_widget_set_visible(self.remove_btn, 1);
     c.gtk_widget_set_sensitive(self.remove_btn, 1);
 
-    const name = StartPage.basename(e.path);
+    const name = ui.basename(e.path);
     c.gtk_label_set_text(self.title, if (e.title) |t| t.ptr else name.ptr);
     c.gtk_label_set_text(self.author, if (e.author) |a| a.ptr else "");
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.author), @intFromBool(e.author != null));
@@ -312,25 +297,18 @@ pub fn show(self: *Details, e: recents.Entry) void {
     );
 }
 
-/// Show batch actions for multi-selection in select mode
+/// Batch actions for the `total` (two or more) documents selected
 pub fn showMulti(self: *Details, total: usize, pdf_count: usize) void {
     c.gtk_stack_set_visible_child_name(self.content, "multi");
-    c.gtk_widget_set_visible(self.remove_btn, @intFromBool(total > 0));
-    c.gtk_widget_set_sensitive(self.remove_btn, @intFromBool(total > 0));
+    c.gtk_widget_set_visible(self.remove_btn, 1);
+    c.gtk_widget_set_sensitive(self.remove_btn, 1);
 
     var title_buf: [64]u8 = undefined;
-    const title_z = if (total == 0)
-        "No Documents Selected"
-    else if (total == 1)
-        "1 Document Selected"
-    else
-        std.fmt.bufPrintSentinel(&title_buf, "{d} Documents Selected", .{total}, 0) catch "Selected";
+    const title_z = std.fmt.bufPrintSentinel(&title_buf, "{d} Documents Selected", .{total}, 0) catch "Selected";
     c.gtk_label_set_text(self.multi_title, title_z.ptr);
 
     var sub_buf: [64]u8 = undefined;
-    const sub_z: ?[:0]const u8 = if (total == 0)
-        "Click cards to select them for batch actions"
-    else if (pdf_count == total)
+    const sub_z: ?[:0]const u8 = if (pdf_count == total)
         std.fmt.bufPrintSentinel(&sub_buf, "{d} {s}", .{ pdf_count, if (pdf_count == 1) "PDF" else "PDFs" }, 0) catch null
     else if (pdf_count == 0)
         "PDF tools require at least one PDF"
@@ -339,7 +317,6 @@ pub fn showMulti(self: *Details, total: usize, pdf_count: usize) void {
     c.gtk_label_set_text(self.multi_subtitle, if (sub_z) |s| s.ptr else "");
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.multi_subtitle), @intFromBool(sub_z != null));
 
-    c.gtk_widget_set_sensitive(self.clear_sel_btn, @intFromBool(total > 0));
     c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_export_row), @intFromBool(total >= 1));
     c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_merge_row), @intFromBool(pdf_count >= 2));
     const has_pdf = @intFromBool(pdf_count >= 1);
@@ -408,25 +385,25 @@ fn onClearSelClicked(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
 }
 
 fn onBatchExport(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Details, userdata orelse return).startPage().exportSelected();
+    cast(*Details, userdata orelse return).startPage().exportFromTools();
 }
 
 fn onBatchMerge(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Details, userdata orelse return).startPage().mergeSelected();
+    cast(*Details, userdata orelse return).startPage().mergeFromTools();
 }
 
 fn onBatchCompress(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Details, userdata orelse return).startPage().rewriteSelected(.compress);
+    cast(*Details, userdata orelse return).startPage().rewriteFromTools(.compress);
 }
 
 fn onBatchFlatten(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Details, userdata orelse return).startPage().rewriteSelected(.flatten);
+    cast(*Details, userdata orelse return).startPage().rewriteFromTools(.flatten);
 }
 
 fn onBatchProtect(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Details, userdata orelse return).startPage().rewriteSelected(.protect);
+    cast(*Details, userdata orelse return).startPage().rewriteFromTools(.protect);
 }
 
 fn onBatchRepair(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Details, userdata orelse return).startPage().rewriteSelected(.repair);
+    cast(*Details, userdata orelse return).startPage().rewriteFromTools(.repair);
 }

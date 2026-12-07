@@ -223,3 +223,27 @@ pub fn fileSize(path: []const u8) ?u64 {
     defer c.g_object_unref(info);
     return @intCast(c.g_file_info_get_size(info));
 }
+
+/// Unix time of the file's last change
+pub fn fileModified(path: [:0]const u8) ?i64 {
+    const file = c.g_file_new_for_path(path.ptr) orelse return null;
+    defer c.g_object_unref(file);
+    const info = c.g_file_query_info(file, "time::modified", c.G_FILE_QUERY_INFO_NONE, null, null) orelse return null;
+    defer c.g_object_unref(info);
+    const time = c.g_file_info_get_modification_date_time(info) orelse return null;
+    defer c.g_date_time_unref(time);
+    return c.g_date_time_to_unix(time);
+}
+
+/// NUL-terminated within `path`, which is
+pub fn basename(path: [:0]const u8) [:0]const u8 {
+    const name = std.fs.path.basename(path);
+    return path[path.len - name.len ..];
+}
+
+/// The style's accent colour
+pub fn accentColor() c.GdkRGBA {
+    const rgba = c.adw_style_manager_get_accent_color_rgba(c.adw_style_manager_get_default());
+    defer c.gdk_rgba_free(rgba);
+    return rgba.*;
+}

@@ -19,7 +19,6 @@ const State = struct {
     dialog: tools.Dialog,
     chosen: tools.Callback(Options),
     list: *c.GtkListBox,
-    empty_row: *c.AdwActionRow,
     paths: std.ArrayList([:0]u8) = .empty,
 
     pub fn deinit(self: *State) void {
@@ -34,14 +33,11 @@ const State = struct {
             c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, empty), "Add at least two PDFs to merge");
             c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, empty), "dim-label");
             c.gtk_list_box_append(self.list, ui.cast(*c.GtkWidget, empty));
-            self.empty_row = empty;
         } else {
             const count = self.paths.items.len;
             for (self.paths.items, 0..) |path, i| {
                 const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
-                const base = std.fs.path.basename(path);
-                const base_z = path[path.len - base.len ..];
-                c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), base_z.ptr);
+                c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), ui.basename(path).ptr);
                 c.adw_preferences_row_set_use_markup(ui.cast(*c.AdwPreferencesRow, row), 0);
                 if (std.fs.path.dirname(path)) |dir| {
                     var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -117,7 +113,6 @@ pub fn show(
         .dialog = d,
         .chosen = .init(T, target, onChosen),
         .list = list,
-        .empty_row = undefined,
     };
     state.addPaths(initial_paths);
 

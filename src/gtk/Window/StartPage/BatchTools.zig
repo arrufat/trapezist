@@ -10,78 +10,44 @@ const mupdf = @import("core").mupdf;
 const page_ranges = @import("core").page_ranges;
 const Window = @import("../../Window.zig");
 const StartPage = @import("../StartPage.zig");
+const Tools = @import("../Tools.zig");
 const dialogs = @import("../../dialogs.zig");
 const tools = @import("../../tools.zig");
 const ui = @import("../../ui.zig");
 const cast = ui.cast;
 
-pub const RewriteKind = enum {
-    compress,
-    flatten,
-    protect,
-    unprotect,
-    repair,
+pub const RewriteKind = Tools.Kind;
 
-    fn suffix(k: RewriteKind) []const u8 {
-        return switch (k) {
-            .compress => "compressed",
-            .flatten => "flattened",
-            .protect => "protected",
-            .unprotect => "unlocked",
-            .repair => "repaired",
-        };
-    }
+fn progressVerb(k: RewriteKind) []const u8 {
+    return switch (k) {
+        .compress => "Compressing",
+        .flatten => "Flattening",
+        .protect => "Protecting",
+        .unprotect => "Removing password from",
+        .repair => "Repairing",
+    };
+}
 
-    fn progressVerb(k: RewriteKind) []const u8 {
-        return switch (k) {
-            .compress => "Compressing",
-            .flatten => "Flattening",
-            .protect => "Protecting",
-            .unprotect => "Removing password from",
-            .repair => "Repairing",
-        };
-    }
+fn doneVerb(k: RewriteKind) []const u8 {
+    return switch (k) {
+        .compress => "Compressed",
+        .flatten => "Flattened",
+        .protect => "Protected",
+        .unprotect => "Unlocked",
+        .repair => "Repaired",
+    };
+}
 
-    fn doneVerb(k: RewriteKind) []const u8 {
-        return switch (k) {
-            .compress => "Compressed",
-            .flatten => "Flattened",
-            .protect => "Protected",
-            .unprotect => "Unlocked",
-            .repair => "Repaired",
-        };
-    }
+fn openTitle(k: RewriteKind) [*:0]const u8 {
+    return switch (k) {
+        .compress => "Choose PDFs to Compress",
+        .flatten => "Choose PDFs to Flatten",
+        .protect => "Choose PDFs to Protect",
+        .unprotect => "Choose PDFs to Unlock",
+        .repair => "Choose PDFs to Repair",
+    };
+}
 
-    fn saveTitle(k: RewriteKind) [*:0]const u8 {
-        return switch (k) {
-            .compress => "Save Compressed PDF",
-            .flatten => "Save Flattened PDF",
-            .protect => "Save Protected PDF",
-            .unprotect => "Save PDF Without Password",
-            .repair => "Save Repaired PDF",
-        };
-    }
-
-    fn openTitle(k: RewriteKind) [*:0]const u8 {
-        return switch (k) {
-            .compress => "Choose PDFs to Compress",
-            .flatten => "Choose PDFs to Flatten",
-            .protect => "Choose PDFs to Protect",
-            .unprotect => "Choose PDFs to Unlock",
-            .repair => "Choose PDFs to Repair",
-        };
-    }
-};
-
-const PendingKind = enum {
-    none,
-    merge,
-    split,
-    rewrite,
-    export_doc,
-};
-
-pending: PendingKind = .none,
 rewrite_kind: RewriteKind = .compress,
 rewrite_opts: Document.RewriteOptions = .{},
 secrets: tools.password.Options = .{},
@@ -128,7 +94,6 @@ fn clearPending(self: *BatchTools) void {
     self.secrets.clear();
     self.unlock_password.clear();
     self.rewrite_opts = .{};
-    self.pending = .none;
 }
 
 fn ready(self: *BatchTools) bool {
@@ -158,7 +123,6 @@ fn setSources(self: *BatchTools, paths: []const [:0]const u8) bool {
 pub fn merge(self: *BatchTools, initial_paths: []const [:0]const u8) void {
     if (!self.ready()) return;
     self.clearPending();
-    self.pending = .merge;
     tools.merge.show(self.window().allocator, self.parentWidget(), initial_paths, BatchTools, self, onMergeChosen);
 }
 
@@ -181,7 +145,6 @@ fn onMergeDest(self: *BatchTools, dest: [:0]const u8) void {
 pub fn split(self: *BatchTools, path: ?[:0]const u8) void {
     if (!self.ready()) return;
     self.clearPending();
-    self.pending = .split;
     if (path) |p| {
         self.openSplitDialog(p);
     } else {
@@ -202,7 +165,7 @@ fn openSplitDialog(self: *BatchTools, path: [:0]const u8) void {
     }
     if (!self.setSources(&.{path})) return self.clearPending();
     self.split_page_count = count;
-    const base = StartPage.basename(path);
+    const base = ui.basename(path);
     tools.split.show(self.window().allocator, self.parentWidget(), base.ptr, count, BatchTools, self, onSplitChosen);
 }
 
@@ -215,9 +178,7 @@ fn onSplitChosen(self: *BatchTools, opts: tools.split.Options) void {
         const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-pages.pdf", .{stem}, 0) catch "pages.pdf";
         dialogs.showSaveDialog(self.parentWindow(), dialogs.fileDialog("Save Extracted Pages", .pdf), name.ptr, BatchTools, self, onSplitDest);
     } else {
-        const dlg = c.gtk_file_dialog_new().?;
-        c.gtk_file_dialog_set_title(dlg, "Choose Output Folder");
-        dialogs.showFolderDialog(self.parentWindow(), dlg, BatchTools, self, onSplitDest);
+        dialogs.showFolderDialog(self.parentWindow(), "Choose Output Folder", BatchTools, self, onSplitDest);
     }
 }
 
@@ -234,13 +195,12 @@ fn onSplitDest(self: *BatchTools, dest: [:0]const u8) void {
 pub fn rewrite(self: *BatchTools, kind: RewriteKind, paths: []const [:0]const u8) void {
     if (!self.ready()) return;
     self.clearPending();
-    self.pending = .rewrite;
     self.rewrite_kind = kind;
     if (paths.len > 0) {
         if (!self.setSources(paths)) return self.clearPending();
         self.showRewriteDialog();
     } else {
-        dialogs.showOpenMultipleDialog(self.parentWindow(), dialogs.fileDialog(kind.openTitle(), .pdf), BatchTools, self, onRewriteFilesChosen);
+        dialogs.showOpenMultipleDialog(self.parentWindow(), dialogs.fileDialog(openTitle(kind), .pdf), BatchTools, self, onRewriteFilesChosen);
     }
 }
 
@@ -310,11 +270,9 @@ fn chooseRewriteDest(self: *BatchTools, opts: Document.RewriteOptions) void {
         var name_buf: [256]u8 = undefined;
         const stem = std.Io.Dir.path.stem(self.sources.items[0]);
         const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-{s}.pdf", .{ stem, self.rewrite_kind.suffix() }, 0) catch "document.pdf";
-        dialogs.showSaveDialog(self.parentWindow(), dialogs.fileDialog(self.rewrite_kind.saveTitle(), .pdf), name.ptr, BatchTools, self, onRewriteDest);
+        dialogs.showSaveDialog(self.parentWindow(), dialogs.fileDialog(self.rewrite_kind.title(), .pdf), name.ptr, BatchTools, self, onRewriteDest);
     } else {
-        const dlg = c.gtk_file_dialog_new().?;
-        c.gtk_file_dialog_set_title(dlg, "Choose Output Folder");
-        dialogs.showFolderDialog(self.parentWindow(), dlg, BatchTools, self, onRewriteDest);
+        dialogs.showFolderDialog(self.parentWindow(), "Choose Output Folder", BatchTools, self, onRewriteDest);
     }
 }
 
@@ -331,7 +289,6 @@ fn onRewriteDest(self: *BatchTools, dest: [:0]const u8) void {
 pub fn exportDocs(self: *BatchTools, paths: []const [:0]const u8) void {
     if (!self.ready()) return;
     self.clearPending();
-    self.pending = .export_doc;
     if (paths.len > 0) {
         if (!self.setSources(paths)) return self.clearPending();
         self.showExportDialog();
@@ -368,9 +325,7 @@ fn onExportChosen(self: *BatchTools, opts: tools.convert.Options) void {
     if (self.sources.items.len == 0) return self.clearPending();
     self.export_opts = opts;
     if (opts.format == .png or self.sources.items.len > 1) {
-        const dlg = c.gtk_file_dialog_new().?;
-        c.gtk_file_dialog_set_title(dlg, "Choose Output Folder");
-        dialogs.showFolderDialog(self.parentWindow(), dlg, BatchTools, self, onExportDest);
+        dialogs.showFolderDialog(self.parentWindow(), "Choose Output Folder", BatchTools, self, onExportDest);
     } else {
         var name_buf: [256]u8 = undefined;
         const stem = std.Io.Dir.path.stem(self.sources.items[0]);
@@ -429,6 +384,33 @@ const Job = struct {
         @memcpy(job.message[0..n], msg[0..n]);
     }
 
+    /// `dest` with a suffix, for writing before moving it into place; owned
+    fn tmpFor(job: *Job, dest: [:0]const u8) ?[:0]u8 {
+        return std.mem.concatWithSentinel(job.allocator, u8, &.{ dest, ".tpz.tmp" }, 0) catch null;
+    }
+
+    /// Moves `tmp` to `dest` once `written`, or removes it
+    fn commit(job: *Job, tmp: [:0]const u8, dest: [:0]const u8, written: anyerror!void) bool {
+        written catch {
+            job.setError();
+            std.Io.Dir.deleteFileAbsolute(job.io, tmp) catch {};
+            return false;
+        };
+        std.Io.Dir.renameAbsolute(tmp, dest, job.io) catch {
+            std.Io.Dir.deleteFileAbsolute(job.io, tmp) catch {};
+            return false;
+        };
+        return true;
+    }
+
+    /// Counts one output file
+    fn tally(job: *Job, ok: bool) void {
+        if (ok) {
+            job.succeeded += 1;
+            job.created += 1;
+        } else job.failed += 1;
+    }
+
     fn runMerge(job: *Job) void {
         const ptrs = job.allocator.alloc([*:0]const u8, job.sources.len) catch {
             job.failed = 1;
@@ -437,23 +419,15 @@ const Job = struct {
         defer job.allocator.free(ptrs);
         for (job.sources, ptrs) |s, *p| p.* = s.ptr;
 
-        const tmp = std.mem.concatWithSentinel(job.allocator, u8, &.{ job.dest, ".tpz.tmp" }, 0) catch {
+        const tmp = job.tmpFor(job.dest) orelse {
             job.failed = 1;
             return;
         };
         defer job.allocator.free(tmp);
-
-        Document.mergeFiles(job.ctx, ptrs, tmp) catch {
+        if (!job.commit(tmp, job.dest, Document.mergeFiles(job.ctx, ptrs, tmp))) {
             job.failed = 1;
-            job.setError();
-            std.Io.Dir.deleteFileAbsolute(job.io, tmp) catch {};
             return;
-        };
-        std.Io.Dir.renameAbsolute(tmp, job.dest, job.io) catch {
-            job.failed = 1;
-            std.Io.Dir.deleteFileAbsolute(job.io, tmp) catch {};
-            return;
-        };
+        }
         job.succeeded = job.sources.len;
         job.created = 1;
     }
@@ -462,32 +436,14 @@ const Job = struct {
         const src = job.sources[0];
         switch (opts.mode) {
             .range => {
-                const pages = (page_ranges.parse(job.allocator, opts.rangeText(), page_count) catch {
-                    job.failed = 1;
-                    return;
-                }) orelse {
+                const pages = (page_ranges.parse(job.allocator, opts.rangeText(), page_count) catch null) orelse {
                     job.failed = 1;
                     return;
                 };
                 defer job.allocator.free(pages);
-                const tmp = std.mem.concatWithSentinel(job.allocator, u8, &.{ job.dest, ".tpz.tmp" }, 0) catch {
-                    job.failed = 1;
-                    return;
-                };
+                const tmp = job.tmpFor(job.dest) orelse return job.tally(false);
                 defer job.allocator.free(tmp);
-                Document.extractPagesFromFile(job.allocator, job.ctx, src, null, pages, tmp) catch {
-                    job.failed = 1;
-                    job.setError();
-                    std.Io.Dir.deleteFileAbsolute(job.io, tmp) catch {};
-                    return;
-                };
-                std.Io.Dir.renameAbsolute(tmp, job.dest, job.io) catch {
-                    job.failed = 1;
-                    std.Io.Dir.deleteFileAbsolute(job.io, tmp) catch {};
-                    return;
-                };
-                job.succeeded = 1;
-                job.created = 1;
+                job.tally(job.commit(tmp, job.dest, Document.extractPagesFromFile(job.allocator, job.ctx, src, null, pages, tmp)));
             },
             .every_n, .each_page => {
                 const step: usize = if (opts.mode == .each_page) 1 else @max(opts.every_n, 1);
@@ -510,7 +466,7 @@ const Job = struct {
                     for (pages, 0..) |*p, i| p.* = start + i;
 
                     var out_buf: [std.fs.max_path_bytes]u8 = undefined;
-                    const out_path = formatPartPath(&out_buf, job.dest, stem, label, part + 1, digits) orelse {
+                    const out_path = std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}-{s}-{d:0>[4]}.pdf", .{ job.dest, stem, label, part + 1, digits }, 0) catch {
                         job.failed += 1;
                         continue;
                     };
@@ -519,137 +475,73 @@ const Job = struct {
                         job.setError();
                         continue;
                     };
-                    job.succeeded += 1;
-                    job.created += 1;
+                    job.tally(true);
                 }
             },
         }
     }
 
+    /// One file to `dest`, or several into the folder `dest`
     fn runRewrite(job: *Job, kind: RewriteKind, opts: Document.RewriteOptions) void {
         const pw: ?[:0]const u8 = if (job.password.len > 0) job.password.slice() else null;
-        if (job.sources.len == 1) {
-            const tmp = std.mem.concatWithSentinel(job.allocator, u8, &.{ job.dest, ".tpz.tmp" }, 0) catch {
-                job.failed = 1;
-                return;
-            };
-            defer job.allocator.free(tmp);
-            Document.rewriteFile(job.ctx, job.sources[0], tmp, pw, opts) catch {
-                job.failed = 1;
-                job.setError();
-                std.Io.Dir.deleteFileAbsolute(job.io, tmp) catch {};
-                return;
-            };
-            std.Io.Dir.renameAbsolute(tmp, job.dest, job.io) catch {
-                job.failed = 1;
-                std.Io.Dir.deleteFileAbsolute(job.io, tmp) catch {};
-                return;
-            };
-            job.succeeded = 1;
-            job.created = 1;
-            return;
-        }
-        // Multiple files into destination folder
         for (job.sources) |src| {
-            const stem = std.Io.Dir.path.stem(src);
             var out_buf: [std.fs.max_path_bytes]u8 = undefined;
-            const out_path = std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}-{s}.pdf", .{ job.dest, stem, kind.suffix() }, 0) catch {
+            const out_path = if (job.sources.len == 1) job.dest else std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}-{s}.pdf", .{ job.dest, std.Io.Dir.path.stem(src), kind.suffix() }, 0) catch {
                 job.failed += 1;
                 continue;
             };
-            const tmp = std.mem.concatWithSentinel(job.allocator, u8, &.{ out_path, ".tpz.tmp" }, 0) catch {
+            const tmp = job.tmpFor(out_path) orelse {
                 job.failed += 1;
                 continue;
             };
             defer job.allocator.free(tmp);
-            Document.rewriteFile(job.ctx, src, tmp, pw, opts) catch {
-                job.failed += 1;
-                job.setError();
-                std.Io.Dir.deleteFileAbsolute(job.io, tmp) catch {};
-                continue;
-            };
-            std.Io.Dir.renameAbsolute(tmp, out_path, job.io) catch {
-                job.failed += 1;
-                std.Io.Dir.deleteFileAbsolute(job.io, tmp) catch {};
-                continue;
-            };
-            job.succeeded += 1;
-            job.created += 1;
+            job.tally(job.commit(tmp, out_path, Document.rewriteFile(job.ctx, src, tmp, pw, opts)));
         }
     }
 
+    /// One file to `dest`, or images or several files into the folder `dest`
     fn runExport(job: *Job, opts: tools.convert.Options, page_count: usize) void {
         var opt_buf: [32]u8 = undefined;
-        const w_opts: [:0]const u8 = if (opts.format.drawn())
-            std.fmt.bufPrintSentinel(&opt_buf, "resolution={d}", .{opts.dpi}, 0) catch ""
-        else if (opts.format == .pdf)
-            "compress"
-        else
-            "";
+        const w_opts = opts.writerOptions(&opt_buf);
 
-        const single_pages: ?[]usize = if (job.sources.len == 1 and opts.pages.which != .all)
+        const single = job.sources.len == 1;
+        const pages: ?[]usize = if (single and opts.pages.which != .all)
             opts.pages.pages(job.allocator, 0, page_count)
         else
             null;
-        defer if (single_pages) |p| job.allocator.free(p);
+        defer if (pages) |p| job.allocator.free(p);
 
-        if (job.sources.len == 1 and opts.format != .png) {
-            const tmp = std.mem.concatWithSentinel(job.allocator, u8, &.{ job.dest, ".tpz.tmp" }, 0) catch {
-                job.failed = 1;
-                return;
-            };
-            defer job.allocator.free(tmp);
-            Document.exportFile(job.allocator, job.ctx, job.sources[0], single_pages, tmp, opts.format.writer(), w_opts.ptr) catch {
-                job.failed = 1;
-                job.setError();
-                std.Io.Dir.deleteFileAbsolute(job.io, tmp) catch {};
-                return;
-            };
-            std.Io.Dir.renameAbsolute(tmp, job.dest, job.io) catch {
-                job.failed = 1;
-                std.Io.Dir.deleteFileAbsolute(job.io, tmp) catch {};
-                return;
-            };
-            job.succeeded = 1;
-            job.created = 1;
-            return;
-        }
-
-        // PNG (one or more files) or multiple files into destination folder
         for (job.sources) |src| {
             const stem = std.Io.Dir.path.stem(src);
             var out_buf: [std.fs.max_path_bytes]u8 = undefined;
-            const out_path = if (opts.format == .png) blk: {
+            // Images are named after the file and page number, zero-padded to sort
+            if (opts.format == .png) {
                 const digits = std.math.log10_int(@max(page_count, 1)) + 1;
-                break :blk std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}-%0{d}d.png", .{ job.dest, stem, digits }, 0) catch {
+                const pattern = std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}-%0{d}d.png", .{ job.dest, stem, digits }, 0) catch {
                     job.failed += 1;
                     continue;
                 };
-            } else std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}.{s}", .{ job.dest, stem, opts.format.extension() }, 0) catch {
+                Document.exportFile(job.allocator, job.ctx, src, pages, pattern, opts.format.writer(), w_opts.ptr) catch {
+                    job.failed += 1;
+                    job.setError();
+                    continue;
+                };
+                job.tally(true);
+                continue;
+            }
+            const out_path = if (single) job.dest else std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}.{s}", .{ job.dest, stem, opts.format.extension() }, 0) catch {
                 job.failed += 1;
                 continue;
             };
-            const pages = if (job.sources.len == 1) single_pages else null;
-            Document.exportFile(job.allocator, job.ctx, src, pages, out_path, opts.format.writer(), w_opts.ptr) catch {
+            const tmp = job.tmpFor(out_path) orelse {
                 job.failed += 1;
-                job.setError();
                 continue;
             };
-            job.succeeded += 1;
-            job.created += 1;
+            defer job.allocator.free(tmp);
+            job.tally(job.commit(tmp, out_path, Document.exportFile(job.allocator, job.ctx, src, pages, tmp, opts.format.writer(), w_opts.ptr)));
         }
     }
 };
-
-fn formatPartPath(buf: []u8, folder: []const u8, stem: []const u8, label: []const u8, num: usize, digits: usize) ?[:0]const u8 {
-    var num_buf: [32]u8 = undefined;
-    const raw = std.fmt.bufPrint(&num_buf, "{d}", .{num}) catch return null;
-    var padded: [32]u8 = @splat('0');
-    const pad = if (digits > raw.len) @min(digits - raw.len, padded.len - raw.len) else 0;
-    @memcpy(padded[pad .. pad + raw.len], raw);
-    const num_str = padded[0 .. pad + raw.len];
-    return std.fmt.bufPrintSentinel(buf, "{s}/{s}-{s}-{s}.pdf", .{ folder, stem, label, num_str }, 0) catch null;
-}
 
 fn startJob(self: *BatchTools, task: Task, dest: [:0]const u8) !void {
     const w = self.window();
@@ -674,9 +566,9 @@ fn startJob(self: *BatchTools, task: Task, dest: [:0]const u8) !void {
         .merge => "Merging PDFs…",
         .split => "Splitting PDF…",
         .rewrite => |rw| if (sources_copy.len == 1)
-            std.fmt.bufPrintSentinel(&toast_buf, "{s} PDF…", .{rw.kind.progressVerb()}, 0) catch "Working…"
+            std.fmt.bufPrintSentinel(&toast_buf, "{s} PDF…", .{progressVerb(rw.kind)}, 0) catch "Working…"
         else
-            std.fmt.bufPrintSentinel(&toast_buf, "{s} {d} PDFs…", .{ rw.kind.progressVerb(), sources_copy.len }, 0) catch "Working…",
+            std.fmt.bufPrintSentinel(&toast_buf, "{s} {d} PDFs…", .{ progressVerb(rw.kind), sources_copy.len }, 0) catch "Working…",
         .export_doc => if (sources_copy.len == 1)
             "Exporting…"
         else
@@ -739,12 +631,12 @@ fn onJobDone(data: ?*anyopaque) callconv(.c) void {
             },
             .rewrite => |rw| {
                 if (job.sources.len == 1) {
-                    break :blk std.fmt.bufPrint(&msg_buf, "{s} {s}", .{ rw.kind.doneVerb(), std.Io.Dir.path.basename(job.dest) }) catch "Done";
+                    break :blk std.fmt.bufPrint(&msg_buf, "{s} {s}", .{ doneVerb(rw.kind), std.Io.Dir.path.basename(job.dest) }) catch "Done";
                 }
                 if (job.failed > 0) {
-                    break :blk std.fmt.bufPrint(&msg_buf, "{s} {d} of {d} PDFs", .{ rw.kind.doneVerb(), job.succeeded, job.sources.len }) catch "Done";
+                    break :blk std.fmt.bufPrint(&msg_buf, "{s} {d} of {d} PDFs", .{ doneVerb(rw.kind), job.succeeded, job.sources.len }) catch "Done";
                 }
-                break :blk std.fmt.bufPrint(&msg_buf, "{s} {d} PDFs in {s}", .{ rw.kind.doneVerb(), job.succeeded, std.Io.Dir.path.basename(job.dest) }) catch "Done";
+                break :blk std.fmt.bufPrint(&msg_buf, "{s} {d} PDFs in {s}", .{ doneVerb(rw.kind), job.succeeded, std.Io.Dir.path.basename(job.dest) }) catch "Done";
             },
             .export_doc => |ex| {
                 if (job.sources.len == 1 and ex.opts.format != .png) {

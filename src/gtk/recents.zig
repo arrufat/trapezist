@@ -288,9 +288,18 @@ pub fn annotated(allocator: Allocator, path: []const u8, annotations: ?u32) void
 }
 
 pub fn remove(allocator: Allocator, path: []const u8) void {
+    removeMany(allocator, &.{path});
+}
+
+/// Forget `paths`, in one write
+pub fn removeMany(allocator: Allocator, paths: []const []const u8) void {
     var list = load(allocator);
     defer list.deinit();
-    const i = list.find(path) orelse return;
-    list.removeAt(i);
-    save(&list);
+    var removed = false;
+    for (paths) |path| {
+        const i = list.find(path) orelse continue;
+        list.removeAt(i);
+        removed = true;
+    }
+    if (removed) save(&list);
 }

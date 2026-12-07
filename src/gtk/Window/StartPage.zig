@@ -193,14 +193,8 @@ pub fn create() StartPage {
         .grid = grid,
         .open_button = none_open,
         .details = Details.create(),
-        .accent = accentColor(),
+        .accent = ui.accentColor(),
     };
-}
-
-fn accentColor() c.GdkRGBA {
-    const rgba = c.adw_style_manager_get_accent_color_rgba(c.adw_style_manager_get_default());
-    defer c.gdk_rgba_free(rgba);
-    return rgba.*;
 }
 
 fn createFilterMenu() *c.GMenu {
@@ -258,7 +252,7 @@ pub fn connect(self: *StartPage) void {
 
 fn onAccentChanged(_: *c.AdwStyleManager, _: *c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
     const self: *StartPage = cast(*StartPage, userdata orelse return);
-    self.accent = accentColor();
+    self.accent = ui.accentColor();
     c.gtk_widget_queue_draw(self.band_canvas);
 }
 
@@ -355,85 +349,52 @@ pub fn clearSelection(self: *StartPage) void {
     c.gtk_flow_box_unselect_all(self.grid);
 }
 
-fn collectSelectedPaths(self: *StartPage, allocator: std.mem.Allocator) std.ArrayList([:0]const u8) {
+/// Paths of the selected cards, borrowed from them; only PDFs if `pdf_only`
+fn selectedPaths(self: *StartPage, allocator: std.mem.Allocator, pdf_only: bool) std.ArrayList([:0]const u8) {
     var out: std.ArrayList([:0]const u8) = .empty;
+    const list = self.listed orelse return out;
     const sel = c.gtk_flow_box_get_selected_children(self.grid) orelse return out;
     defer c.g_list_free(sel);
     var node: ?*c.GList = sel;
     while (node) |n| : (node = n.next) {
-        const card = cast(*c.GtkWidget, n.data orelse continue);
-        const path = childPath(card) orelse continue;
+        const path = childPath(cast(*c.GtkWidget, n.data orelse continue)) orelse continue;
+        if (pdf_only) {
+            const i = list.find(path) orelse continue;
+            if (!isPdfEntry(list.items.items[i])) continue;
+        }
         out.append(allocator, path) catch break;
     }
     return out;
 }
 
-pub fn exportSelected(self: *StartPage) void {
-    const a = self.window().allocator;
-    var paths = self.collectSelectedPaths(a);
-    defer paths.deinit(a);
-    if (paths.items.len == 0) return;
-    self.batch.exportDocs(paths.items);
-}
-
-/// From the sidebar's bottom Tools menu: exports selected document(s) if any, else asks
+/// Exports the selected documents, or asks for some
 pub fn exportFromTools(self: *StartPage) void {
     const a = self.window().allocator;
-    var paths = self.collectSelectedPaths(a);
+    var paths = self.selectedPaths(a, false);
     defer paths.deinit(a);
     self.batch.exportDocs(paths.items);
 }
 
-fn collectSelectedPdfPaths(self: *StartPage, allocator: std.mem.Allocator) std.ArrayList([:0]const u8) {
-    var out: std.ArrayList([:0]const u8) = .empty;
-    const list_recents = self.listed orelse return out;
-    const sel = c.gtk_flow_box_get_selected_children(self.grid) orelse return out;
-    defer c.g_list_free(sel);
-    var node: ?*c.GList = sel;
-    while (node) |n| : (node = n.next) {
-        const card = cast(*c.GtkWidget, n.data orelse continue);
-        const path = childPath(card) orelse continue;
-        const i = list_recents.find(path) orelse continue;
-        if (isPdfEntry(list_recents.items.items[i])) out.append(allocator, path) catch break;
-    }
-    return out;
-}
-
-pub fn mergeSelected(self: *StartPage) void {
-    const a = self.window().allocator;
-    var pdfs = self.collectSelectedPdfPaths(a);
-    defer pdfs.deinit(a);
-    self.batch.merge(pdfs.items);
-}
-
-pub fn rewriteSelected(self: *StartPage, kind: BatchTools.RewriteKind) void {
-    const a = self.window().allocator;
-    var pdfs = self.collectSelectedPdfPaths(a);
-    defer pdfs.deinit(a);
-    if (pdfs.items.len == 0) return;
-    self.batch.rewrite(kind, pdfs.items);
-}
-
-/// From the sidebar's bottom Tools menu: pre-fills selected PDF(s) if any
+/// Merges the selected PDFs, with more to add
 pub fn mergeFromTools(self: *StartPage) void {
     const a = self.window().allocator;
-    var pdfs = self.collectSelectedPdfPaths(a);
+    var pdfs = self.selectedPaths(a, true);
     defer pdfs.deinit(a);
     self.batch.merge(pdfs.items);
 }
 
-/// From the sidebar's bottom Tools menu: uses the selected PDF if one is selected, else asks
+/// Splits the selected PDF, if just one, else asks for it
 pub fn splitFromTools(self: *StartPage) void {
     const a = self.window().allocator;
-    var pdfs = self.collectSelectedPdfPaths(a);
+    var pdfs = self.selectedPaths(a, true);
     defer pdfs.deinit(a);
     self.batch.split(if (pdfs.items.len == 1) pdfs.items[0] else null);
 }
 
-/// From the sidebar's bottom Tools menu: uses selected PDF(s) if any, else asks
+/// Rewrites the selected PDFs, or asks for some
 pub fn rewriteFromTools(self: *StartPage, kind: BatchTools.RewriteKind) void {
     const a = self.window().allocator;
-    var pdfs = self.collectSelectedPdfPaths(a);
+    var pdfs = self.selectedPaths(a, true);
     defer pdfs.deinit(a);
     self.batch.rewrite(kind, pdfs.items);
 }
@@ -475,12 +436,10 @@ fn onStopSearch(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
 
 fn onResetFilters(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
     const self: *StartPage = cast(*StartPage, userdata orelse return);
-    self.filter = .all;
-    c.g_simple_action_set_state(self.filter_action, c.g_variant_new_string("all"));
-    c.gtk_widget_remove_css_class(cast(*c.GtkWidget, self.filter_btn), "accent");
     c.gtk_editable_set_text(cast(*c.GtkEditable, self.search_entry), "");
     self.toggleSearch(false);
-    self.rebuildGrid();
+    // Rebuilds the grid
+    c.g_action_change_state(cast(*c.GAction, self.filter_action), c.g_variant_new_string("all"));
 }
 
 fn onFilterChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyopaque) callconv(.c) void {
@@ -558,7 +517,7 @@ fn rebuildGrid(self: *StartPage) void {
         if (query.len > 0 and !matchesQuery(e, query)) continue;
         var cand: Candidate = .{ .index = i };
         if (self.sort == .size) cand.size = ui.fileSize(e.path) orelse 0;
-        if (self.sort == .modified) cand.modified = fileModified(e.path);
+        if (self.sort == .modified) cand.modified = ui.fileModified(e.path) orelse 0;
         candidates[count] = cand;
         count += 1;
         if (count == candidates.len) break;
@@ -592,12 +551,12 @@ fn rebuildGrid(self: *StartPage) void {
     c.gtk_stack_set_visible_child_name(self.root, if (any_listable) "recents" else "none");
     if (!any_listable) {
         self.toggleSearch(false);
-        self.details.clear();
+        self.details.showNone(false);
         return;
     }
     c.gtk_stack_set_visible_child_name(self.recents_stack, if (limit > 0) "grid" else "no-matches");
     if (limit == 0) {
-        self.details.showUnselected();
+        self.details.showNone(true);
         return;
     }
     const card = (if (selected) |p| self.cardOf(p) else null) orelse
@@ -621,31 +580,11 @@ fn matchesFilter(e: recents.Entry, filter: Filter) bool {
 }
 
 fn matchesQuery(e: recents.Entry, query: []const u8) bool {
-    if (containsIgnoreCase(basename(e.path), query)) return true;
-    if (e.title) |t| if (containsIgnoreCase(t, query)) return true;
-    if (e.author) |a| if (containsIgnoreCase(a, query)) return true;
-    if (std.fs.path.dirname(e.path)) |d| if (containsIgnoreCase(d, query)) return true;
+    if (std.ascii.findIgnoreCase(basename(e.path), query) != null) return true;
+    if (e.title) |t| if (std.ascii.findIgnoreCase(t, query) != null) return true;
+    if (e.author) |a| if (std.ascii.findIgnoreCase(a, query) != null) return true;
+    if (std.fs.path.dirname(e.path)) |d| if (std.ascii.findIgnoreCase(d, query) != null) return true;
     return false;
-}
-
-fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
-    if (needle.len == 0) return true;
-    if (needle.len > haystack.len) return false;
-    var i: usize = 0;
-    while (i + needle.len <= haystack.len) : (i += 1) {
-        if (std.ascii.eqlIgnoreCase(haystack[i .. i + needle.len], needle)) return true;
-    }
-    return false;
-}
-
-fn fileModified(path: [:0]const u8) i64 {
-    const file = c.g_file_new_for_path(path.ptr);
-    defer c.g_object_unref(file);
-    const info = c.g_file_query_info(file, "time::modified", c.G_FILE_QUERY_INFO_NONE, null, null) orelse return 0;
-    defer c.g_object_unref(info);
-    const dt = c.g_file_info_get_modification_date_time(info) orelse return 0;
-    defer c.g_date_time_unref(dt);
-    return c.g_date_time_to_unix(dt);
 }
 
 fn listable(e: recents.Entry) bool {
@@ -688,11 +627,6 @@ pub fn select(self: *StartPage, path: []const u8) void {
     c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
 }
 
-/// The selected card's document
-pub fn selectedPath(self: *StartPage) ?[:0]const u8 {
-    return childPath(self.selectedCard() orelse return null);
-}
-
 fn selectedCard(self: *StartPage) ?*c.GtkWidget {
     const list = c.gtk_flow_box_get_selected_children(self.grid) orelse return null;
     defer c.g_list_free(list);
@@ -705,9 +639,9 @@ fn onSelectionChanged(_: *c.GtkFlowBox, userdata: ?*anyopaque) callconv(.c) void
 
 /// The selected card's details, or batch actions when multiple cards are selected
 fn showSelected(self: *StartPage) void {
-    const list = self.listed orelse return self.details.clear();
+    const list = self.listed orelse return self.details.showNone(false);
     const sel = c.gtk_flow_box_get_selected_children(self.grid) orelse {
-        if (self.has_listable) self.details.showUnselected() else self.details.clear();
+        self.details.showNone(self.has_listable);
         return;
     };
     defer c.g_list_free(sel);
@@ -727,11 +661,11 @@ fn showSelected(self: *StartPage) void {
         }
     }
     if (total == 0) {
-        if (self.has_listable) self.details.showUnselected() else self.details.clear();
+        self.details.showNone(self.has_listable);
         return;
     }
     if (total == 1) {
-        if (first_entry) |e| self.details.show(e) else self.details.showUnselected();
+        if (first_entry) |e| self.details.show(e) else self.details.showNone(true);
         return;
     }
     self.details.showMulti(total, pdfs);
@@ -774,21 +708,10 @@ pub fn openSelected(self: *StartPage) void {
 pub fn removeSelected(self: *StartPage) void {
     const allocator = self.window().allocator;
     if (self.selectedCount() > 1) {
-        const sel = c.gtk_flow_box_get_selected_children(self.grid) orelse return;
-        defer c.g_list_free(sel);
-        var paths: std.ArrayList([:0]u8) = .empty;
-        defer {
-            for (paths.items) |p| allocator.free(p);
-            paths.deinit(allocator);
-        }
-        var node: ?*c.GList = sel;
-        while (node) |n| : (node = n.next) {
-            const card = cast(*c.GtkWidget, n.data orelse continue);
-            const path = childPath(card) orelse continue;
-            const copy = allocator.dupeSentinel(u8, path, 0) catch continue;
-            paths.append(allocator, copy) catch allocator.free(copy);
-        }
-        for (paths.items) |p| recents.remove(allocator, p);
+        // Borrowed from the cards, which stay until the refresh
+        var paths = self.selectedPaths(allocator, false);
+        defer paths.deinit(allocator);
+        recents.removeMany(allocator, @ptrCast(paths.items));
         Window.refreshRecents();
         return;
     }
@@ -911,11 +834,7 @@ fn coverWidget(self: *StartPage, e: recents.Entry) struct { widget: *c.GtkWidget
     return .{ .widget = icon, .width = cover_size.w, .cover = null };
 }
 
-/// NUL-terminated within `path`, which is
-pub fn basename(path: [:0]const u8) [:0]const u8 {
-    const name = std.fs.path.basename(path);
-    return path[path.len - name.len ..];
-}
+const basename = ui.basename;
 
 fn childPath(child: *c.GtkWidget) ?[:0]const u8 {
     const data = c.g_object_get_data(cast(*c.GObject, child), PATH_KEY) orelse return null;

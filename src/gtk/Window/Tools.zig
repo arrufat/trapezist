@@ -23,7 +23,7 @@ pub const Kind = enum {
     unprotect,
 
     /// Suffix for the copy's name, also the save dialog's title
-    fn suffix(kind: Kind) []const u8 {
+    pub fn suffix(kind: Kind) []const u8 {
         return switch (kind) {
             .compress => "compressed",
             .flatten => "flattened",
@@ -44,7 +44,7 @@ pub const Kind = enum {
         };
     }
 
-    fn title(kind: Kind) [*:0]const u8 {
+    pub fn title(kind: Kind) [*:0]const u8 {
         return switch (kind) {
             .compress => "Save Compressed PDF",
             .flatten => "Save Flattened PDF",
@@ -198,7 +198,7 @@ fn onConvertChosen(self: *Tools, opts: tools.convert.Options) void {
     self.convert = opts;
     const gw = cast(*c.GtkWindow, w.window);
     if (opts.format == .png)
-        return dialogs.showFolderDialog(gw, c.gtk_file_dialog_new().?, Tools, self, onExportFolder);
+        return dialogs.showFolderDialog(gw, null, Tools, self, onExportFolder);
     var name_buf: [256]u8 = undefined;
     const doc = w.doc orelse return;
     // Copied PDF pages are named apart, as the open file can't be overwritten
@@ -246,13 +246,6 @@ fn exportPages(self: *Tools, doc: *Document) ?[]usize {
     return pages;
 }
 
-/// Image resolution, or PDF compression
-fn writerOptions(self: *Tools, buf: []u8) [:0]const u8 {
-    const f = self.convert.format;
-    if (f.drawn()) return std.fmt.bufPrintSentinel(buf, "resolution={d}", .{self.convert.dpi}, 0) catch "";
-    return if (f == .pdf) "compress" else "";
-}
-
 fn onExportFile(self: *Tools, dest: [:0]const u8) void {
     const w = self.window();
     const doc = w.doc orelse return;
@@ -260,7 +253,7 @@ fn onExportFile(self: *Tools, dest: [:0]const u8) void {
     var opt_buf: [32]u8 = undefined;
     var done_buf: [300]u8 = undefined;
     const done = std.fmt.bufPrint(&done_buf, "Exported {s}", .{std.Io.Dir.path.basename(dest)}) catch "Exported";
-    self.exporting.start(w, doc, pages, dest, self.convert.format.writer(), self.writerOptions(&opt_buf), true, done);
+    self.exporting.start(w, doc, pages, dest, self.convert.format.writer(), self.convert.writerOptions(&opt_buf), true, done);
 }
 
 /// Images are named after the file and page number, zero-padded to sort
@@ -278,7 +271,7 @@ fn onExportFolder(self: *Tools, folder: [:0]const u8) void {
     var done_buf: [300]u8 = undefined;
     const n = pages.len;
     const done = std.fmt.bufPrint(&done_buf, "Exported {d} {s} to {s}", .{ n, if (n == 1) "image" else "images", std.Io.Dir.path.basename(folder) }) catch "Exported";
-    self.exporting.start(w, doc, pages, path, "png", self.writerOptions(&opt_buf), false, done);
+    self.exporting.start(w, doc, pages, path, "png", self.convert.writerOptions(&opt_buf), false, done);
 }
 
 /// Wipe held passwords

@@ -329,9 +329,16 @@ extern "c" fn graphene_vec4_zero() *const GrapheneVec4;
 extern "c" fn gtk_snapshot_push_color_matrix(snapshot: *c.GtkSnapshot, color_matrix: *const GrapheneMatrix, color_offset: *const GrapheneVec4) void;
 
 /// Opt in to GSK's 3D transform with `TRAPEZIST_GPU_TURN=1`, to re-test on newer GTK releases
+/// Read once, as it is asked on every frame
 fn useGpuTurn() bool {
-    const val = c.g_getenv("TRAPEZIST_GPU_TURN") orelse return false;
-    return val[0] != 0 and val[0] != '0';
+    const S = struct {
+        var gpu: ?bool = null;
+    };
+    if (S.gpu == null) {
+        const val = c.g_getenv("TRAPEZIST_GPU_TURN");
+        S.gpu = if (val) |v| v[0] != 0 and v[0] != '0' else false;
+    }
+    return S.gpu.?;
 }
 
 /// The cover turned on the GPU via GSK's 3D transform; currently hits upstream partial-redraw

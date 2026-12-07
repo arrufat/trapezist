@@ -71,7 +71,7 @@ pub fn show(
         "Split Every N Pages",
         "One PDF per Page",
     };
-    const mode_row = rows.comboRow(group, "Method", &labels, @intFromEnum(last_mode));
+    const mode_row = rows.comboRow(group, "Method", &labels, @backingInt(last_mode));
 
     var default_range_buf: [32]u8 = undefined;
     const default_range = if (page_count > 1)

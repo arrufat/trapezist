@@ -193,8 +193,7 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, _: c_int
     c.gtk_snapshot_push_opacity(snapshot, opacity);
     defer c.gtk_snapshot_pop(snapshot);
     draw.paper(snapshot, x, y, width, height, if (w.dark_mode) dark_paper else draw.white);
-    const bounds: c.graphene_rect_t = .{ .origin = .{ .x = x, .y = y }, .size = .{ .width = width, .height = height } };
-    c.gtk_snapshot_append_texture(snapshot, texture, &bounds);
+    draw.texture(snapshot, texture, x, y, width, height, false);
 }
 
 /// As `dark.pixel` turns white

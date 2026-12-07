@@ -599,11 +599,7 @@ fn showStartChrome(self: *Window, start: bool) void {
     c.gtk_widget_set_visible(self.doc_menu_btn, @intFromBool(!start));
     if (start) {
         self.syncStartTitle();
-        menus.enablePdfOnly(self.window, false);
-        const map = cast(*c.GActionMap, self.window);
-        for ([_][*:0]const u8{ "merge", "split", "compress", "flatten", "repair", "protect", "remove-password" }) |name| {
-            ui.setActionEnabled(map, name, true);
-        }
+        menus.enableForFiles(self.window);
     } else {
         self.start_page.toggleSearch(false);
         c.gtk_widget_set_visible(self.start_page.open_header_btn, 0);
@@ -1326,11 +1322,7 @@ fn snapToPixel(v: f32, scale: f32) f32 {
 fn executeAction(self: *Window, action: keymap.Action) void {
     const vh = self.layout.viewport_height;
 
-    const start_tool = switch (action) {
-        .merge_documents, .split_document, .compress_document, .flatten_document, .repair_document, .export_document, .protect_document, .unprotect_document => true,
-        else => false,
-    };
-    if (action.info().pdf and !self.hasPdf() and !(self.doc == null and start_tool)) return;
+    if (action.info().pdf and !self.hasPdf() and !(self.doc == null and action.info().files)) return;
     // While organizing, page view actions go to the grid or nowhere
     if (self.organizing()) {
         if (!action.info().organize) return;

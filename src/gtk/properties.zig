@@ -69,7 +69,7 @@ pub fn buildSidebarGroups(
     const dir = std.fs.path.dirname(path) orelse "/";
     actionRow(file, "Name", std.fs.path.basename(path), path, "adw-external-link-symbolic", "Open With…", &onOpenWith);
     actionRow(file, "Folder", std.fs.path.basename(dir), path, "folder-open-symbolic", "Open Location", &onOpenLocation);
-    copyRowTo(toasts, file, "Path", path, path, "Copy Path");
+    copyRow(toasts, file, "Path", path, path, "Copy Path");
     if (ui.fileSize(path)) |size| {
         const text = c.g_format_size(size);
         defer c.g_free(text);
@@ -102,16 +102,16 @@ fn actionRow(
     c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), btn);
 }
 
-fn copyRowTo(toasts: *c.AdwToastOverlay, g: *c.AdwPreferencesGroup, title: [*:0]const u8, value: []const u8, copy: []const u8, tip: [*:0]const u8) void {
+fn copyRow(toasts: *c.AdwToastOverlay, g: *c.AdwPreferencesGroup, title: [*:0]const u8, value: []const u8, copy: []const u8, tip: [*:0]const u8) void {
     const row = addRow(g, title, value);
     const btn = ui.iconButton("edit-copy-symbolic", tip, &.{"flat"});
     c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
     setText(btn, copy);
-    ui.connect(btn, "clicked", &onCopyToToast, toasts);
+    ui.connect(btn, "clicked", &onCopyClicked, toasts);
     c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), btn);
 }
 
-fn onCopyToToast(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+fn onCopyClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const toasts = ui.cast(*c.AdwToastOverlay, data.?);
     ui.setClipboardText(ui.cast(*c.GtkWidget, btn), getText(btn));
     c.adw_toast_overlay_add_toast(toasts, c.adw_toast_new("Copied to clipboard"));
@@ -152,9 +152,9 @@ pub fn show(
     }
     c.adw_preferences_group_set_header_suffix(file, actions);
     const dir = std.fs.path.dirname(path) orelse "/";
-    copyRow(state, file, "Name", std.fs.path.basename(path), std.fs.path.basename(path), "Copy Name");
-    copyRow(state, file, "Folder", std.fs.path.basename(dir), dir, "Copy Folder Path");
-    copyRow(state, file, "Path", path, path, "Copy Path");
+    copyRow(state.toasts, file, "Name", std.fs.path.basename(path), std.fs.path.basename(path), "Copy Name");
+    copyRow(state.toasts, file, "Folder", std.fs.path.basename(dir), dir, "Copy Folder Path");
+    copyRow(state.toasts, file, "Path", path, path, "Copy Path");
     if (ui.fileSize(path)) |size| {
         const text = c.g_format_size(size);
         defer c.g_free(text);
@@ -404,15 +404,6 @@ fn findClamp(w: *c.GtkWidget) ?*c.AdwClamp {
     return null;
 }
 
-fn copyRow(state: *State, g: *c.AdwPreferencesGroup, title: [*:0]const u8, value: []const u8, copy: []const u8, tip: [*:0]const u8) void {
-    const row = addRow(g, title, value);
-    const btn = ui.iconButton("edit-copy-symbolic", tip, &.{"flat"});
-    c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
-    setText(btn, copy);
-    ui.connect(btn, "clicked", &onCopyClicked, state);
-    c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), btn);
-}
-
 fn setText(obj: *c.GtkWidget, text: []const u8) void {
     const dup = c.g_strndup(text.ptr, text.len);
     c.g_object_set_data_full(@ptrCast(obj), "tpz-text", dup, &c.g_free);
@@ -420,12 +411,6 @@ fn setText(obj: *c.GtkWidget, text: []const u8) void {
 
 fn getText(obj: *c.GtkButton) [*:0]const u8 {
     return @ptrCast(c.g_object_get_data(@ptrCast(obj), "tpz-text").?);
-}
-
-fn onCopyClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
-    const state = ui.cast(*State, data.?);
-    ui.setClipboardText(ui.cast(*c.GtkWidget, btn), getText(btn));
-    c.adw_toast_overlay_add_toast(state.toasts, c.adw_toast_new("Copied to clipboard"));
 }
 
 fn fileLauncher(btn: *c.GtkButton) *c.GtkFileLauncher {

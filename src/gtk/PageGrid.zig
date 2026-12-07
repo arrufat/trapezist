@@ -157,7 +157,7 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
         .status = status,
         .actions = cast(*c.GActionMap, group),
         .layout = Layout.init(allocator),
-        .accent = accentColor(),
+        .accent = ui.accentColor(),
     };
     connect(c.adw_style_manager_get_default(), "notify::accent-color-rgba", &onAccentChanged, self);
 
@@ -911,15 +911,8 @@ fn drawDrop(self: *PageGrid, snapshot: draw.Snapshot, accent: c.GdkRGBA) void {
 
 fn onAccentChanged(_: *c.AdwStyleManager, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
     const self: *PageGrid = cast(*PageGrid, userdata orelse return);
-    self.accent = accentColor();
+    self.accent = ui.accentColor();
     Canvas.queueDraw(self.canvas);
-}
-
-fn accentColor() c.GdkRGBA {
-    const manager = c.adw_style_manager_get_default();
-    const rgba = c.adw_style_manager_get_accent_color_rgba(manager);
-    defer c.gdk_rgba_free(rgba);
-    return rgba.*;
 }
 
 fn onResize(userdata: ?*anyopaque, width: c_int, _: c_int) void {
