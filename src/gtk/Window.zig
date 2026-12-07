@@ -980,11 +980,12 @@ fn refreshStartPage(self: *Window) void {
 
 /// The search entry in place of the title, or the title again
 pub fn showHeaderSearch(self: *Window, on: bool) void {
-    const was_on = std.mem.orderZ(u8, c.gtk_stack_get_visible_child_name(self.title_stack), "search") == .eq;
+    if (self.header_search.shown == on) return;
+    self.header_search.shown = on;
     c.gtk_stack_set_visible_child_name(self.title_stack, if (on) "search" else "title");
     // A narrow window lays the sidebar over the header: get it out of the way of the entry,
     // as Files does. The matches stay a sidebar away.
-    if (on and !was_on and c.adw_overlay_split_view_get_collapsed(self.split_view) != 0)
+    if (on and c.adw_overlay_split_view_get_collapsed(self.split_view) != 0)
         c.adw_overlay_split_view_set_show_sidebar(self.split_view, 0);
 }
 

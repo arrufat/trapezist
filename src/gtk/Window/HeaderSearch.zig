@@ -29,6 +29,8 @@ options_box: *c.GtkBox,
 option_checks: *c.GtkWidget,
 /// The options, as stateful boolean actions in the "search" group
 options: *c.GActionMap,
+/// In place of the title
+shown: bool = false,
 
 pub fn create() HeaderSearch {
     const bar: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6));
