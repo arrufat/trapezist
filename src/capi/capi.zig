@@ -76,9 +76,40 @@ export fn tpz_open_with_options(
     err_buf: ?[*]u8,
     err_len: usize,
 ) Status {
-    const out = out_doc orelse return .invalid_argument;
-    out.* = null;
     const p = path orelse return .invalid_argument;
+    return open(.{ .path = std.mem.span(p) }, options, out_doc, err_buf, err_len);
+}
+
+/// Takes `data`, from malloc, in every case
+export fn tpz_open_memory(
+    data: ?[*]u8,
+    len: usize,
+    magic: ?[*:0]const u8,
+    options: ?*const OpenOptions,
+    out_doc: ?*?*Document,
+    err_buf: ?[*]u8,
+    err_len: usize,
+) Status {
+    const d = data orelse return .invalid_argument;
+    const m = magic orelse {
+        std.c.free(d);
+        return .invalid_argument;
+    };
+    return open(.{ .memory = .{ .data = d, .len = len, .magic = std.mem.span(m) } }, options, out_doc, err_buf, err_len);
+}
+
+fn open(
+    source: Document.Source,
+    options: ?*const OpenOptions,
+    out_doc: ?*?*Document,
+    err_buf: ?[*]u8,
+    err_len: usize,
+) Status {
+    const out = out_doc orelse {
+        if (source == .memory) std.c.free(source.memory.data);
+        return .invalid_argument;
+    };
+    out.* = null;
     const o: OpenOptions = if (options) |opts| opts.* else .{};
     var scratch: [1]u8 = undefined;
     const buf: []u8 = if (err_buf) |b| b[0..err_len] else scratch[0..0];
@@ -86,7 +117,7 @@ export fn tpz_open_with_options(
     const pw: ?[:0]const u8 = if (o.password) |s| std.mem.span(s) else null;
     const book: Document.BookLayout = .{ .em = o.em, .document_css = o.publisher_styles, .css = o.css };
     const store = if (o.max_store == 0) Document.default_store else o.max_store;
-    out.* = Document.openWithLayout(allocator, io(), std.mem.span(p), pw, book, store, buf) catch |err| return switch (err) {
+    out.* = Document.openSource(allocator, io(), source, pw, book, store, buf) catch |err| return switch (err) {
         error.NeedsPassword => .needs_password,
         error.OutOfMemory => .out_of_memory,
         error.ContextInitFailed, error.OpenFailed, error.PageSizeFailed => .open_failed,
@@ -220,6 +251,16 @@ export fn tpz_can_save_incrementally(doc: *Document) bool {
 export fn tpz_save(doc: *Document, path: ?[*:0]const u8, incremental: bool) Status {
     const p = path orelse return .invalid_argument;
     doc.save(std.mem.span(p), incremental) catch return .save_failed;
+    return .ok;
+}
+
+/// `out` is for `tpz_free`
+export fn tpz_save_memory(doc: *Document, incremental: bool, out: *?[*]u8, len: *usize) Status {
+    out.* = null;
+    len.* = 0;
+    const bytes = doc.saveToMemory(incremental) catch return .save_failed;
+    out.* = bytes.ptr;
+    len.* = bytes.len;
     return .ok;
 }
 
@@ -856,6 +897,73 @@ test "C API opens, measures, renders and saves a PDF" {
     var missing: ?*Document = null;
     try std.testing.expectEqual(Status.open_failed, tpz_open("/nonexistent/tpz_capi.pdf", null, &missing, &err_buf, err_buf.len));
     try std.testing.expect(missing == null);
+}
+
+test "C API opens from memory and saves to memory, appending the changes" {
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_memory.pdf");
+    try tests.writeBlankPdf(io(), path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
+    const file = try std.Io.Dir.cwd().readFileAlloc(io(), path, std.testing.allocator, .unlimited);
+    defer std.testing.allocator.free(file);
+
+    // The document takes a malloc copy, as the web passes it
+    const data: [*]u8 = @ptrCast(std.c.malloc(file.len) orelse return error.OutOfMemory);
+    @memcpy(data[0..file.len], file);
+    var doc: ?*Document = null;
+    var err_buf: [256]u8 = undefined;
+    try std.testing.expectEqual(Status.ok, tpz_open_memory(data, file.len, "doc.pdf", null, &doc, &err_buf, err_buf.len));
+    defer tpz_close(doc);
+    const d = doc.?;
+    try std.testing.expectEqual(@as(i32, 2), tpz_page_count(d));
+
+    var id: i32 = 0;
+    const yellow = [3]f32{ 1, 1, 0 };
+    try std.testing.expectEqual(Status.ok, tpz_add_note(d, 1, 100, 100, &yellow, "From memory", &id));
+    try std.testing.expect(tpz_can_save_incrementally(d));
+
+    // Incremental: the file as it was, then the changes. First, as a save leaves nothing
+    // more to append
+    var appended: ?[*]u8 = null;
+    var appended_len: usize = 0;
+    try std.testing.expectEqual(Status.ok, tpz_save_memory(d, true, &appended, &appended_len));
+    defer tpz_free(appended);
+    try std.testing.expect(appended_len > file.len);
+    try std.testing.expectEqualSlices(u8, file, appended.?[0..file.len]);
+    var whole: ?[*]u8 = null;
+    var whole_len: usize = 0;
+    try std.testing.expectEqual(Status.ok, tpz_save_memory(d, false, &whole, &whole_len));
+    defer tpz_free(whole);
+
+    // Both open again with the note
+    for ([_][]const u8{ whole.?[0..whole_len], appended.?[0..appended_len] }) |bytes| {
+        const copy: [*]u8 = @ptrCast(std.c.malloc(bytes.len) orelse return error.OutOfMemory);
+        @memcpy(copy[0..bytes.len], bytes);
+        var again: ?*Document = null;
+        try std.testing.expectEqual(Status.ok, tpz_open_memory(copy, bytes.len, "application/pdf", null, &again, null, 0));
+        defer tpz_close(again);
+        var annots: ?[*]Annot = null;
+        var count: i32 = 0;
+        try std.testing.expectEqual(Status.ok, tpz_page_annots(again.?, 1, &annots, &count));
+        defer tpz_free(annots);
+        try std.testing.expectEqual(@as(i32, 1), count);
+    }
+
+    // Taken and freed on failure too
+    const junk: [*]u8 = @ptrCast(std.c.malloc(7) orelse return error.OutOfMemory);
+    @memcpy(junk[0..7], "garbage");
+    var bad: ?*Document = null;
+    try std.testing.expectEqual(Status.open_failed, tpz_open_memory(junk, 7, "doc.pdf", null, &bad, &err_buf, err_buf.len));
+    try std.testing.expect(bad == null);
+
+    // A document from a file has no bytes to append to
+    var from_file: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &from_file, null, 0));
+    defer tpz_close(from_file);
+    var none: ?[*]u8 = null;
+    var none_len: usize = 0;
+    try std.testing.expectEqual(Status.save_failed, tpz_save_memory(from_file.?, true, &none, &none_len));
+    try std.testing.expect(none == null);
 }
 
 test "C API opens a protected PDF only with its password" {

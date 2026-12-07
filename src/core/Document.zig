@@ -480,6 +480,8 @@ undo_pos: c_int = 0,
 mod_date_set: bool = false,
 /// From epub.title, replacing MuPDF's
 epub_title: ?[]u8 = null,
+/// The bytes a document opened from memory reads, for incremental saves to memory
+memory: ?*mc.fz_buffer = null,
 /// MuPDF's message for the last failed edit, undo, save or page change. Main thread
 /// only; render workers record no errors.
 last_error: [256]u8 = @splat(0),
@@ -597,8 +599,24 @@ const Doc = struct {
     }
 };
 
+/// Where a document's bytes come from
+pub const Source = union(enum) {
+    path: [:0]const u8,
+    memory: Memory,
+
+    /// Bytes from malloc, which the document takes in every case and frees once closed
+    pub const Memory = struct {
+        data: [*]u8,
+        len: usize,
+        /// A file name or MIME type, for the format: "doc.pdf", "application/epub+zip"
+        magic: [:0]const u8,
+    };
+};
+
 const OpenedFile = struct {
     doc: *mc.fz_document,
+    /// For a document opened from memory, a reference to its bytes
+    memory: ?*mc.fz_buffer,
     page_count: c_int,
     is_pdf: bool,
     is_reflowable: bool,
@@ -606,11 +624,24 @@ const OpenedFile = struct {
 
 /// `fz` must be dedicated to this document. Sets `needs_password` when failing for lack
 /// of the right password.
-fn openFile(fz: *mc.fz_context, path: [*:0]const u8, password: ?[*:0]const u8, book: BookLayout, needs_password: *bool) mupdf.Error!OpenedFile {
+fn openFile(fz: *mc.fz_context, source: Source, password: ?[*:0]const u8, book: BookLayout, needs_password: *bool) mupdf.Error!OpenedFile {
+    // First, so the bytes are MuPDF's to free whatever fails next
+    const memory = switch (source) {
+        .path => null,
+        .memory => |m| try mupdf.call(fz, .fz_new_buffer_from_data, .{ m.data, m.len }) orelse return mupdf.fail(fz, "Out of memory"),
+    };
+    errdefer if (memory) |buf| mc.fz_drop_buffer(fz, buf);
     // Must be set before layout
     mc.fz_set_use_document_css(fz, @intFromBool(book.document_css));
     if (book.css) |css| try mupdf.call(fz, .fz_set_user_css, .{css});
-    const doc = try mupdf.call(fz, .fz_open_document, .{path}) orelse return mupdf.fail(fz, "Couldn't open the document");
+    const doc = switch (source) {
+        .path => |path| try mupdf.call(fz, .fz_open_document, .{path.ptr}),
+        .memory => |m| doc: {
+            const stream = try mupdf.call(fz, .fz_open_buffer, .{memory.?}) orelse return mupdf.fail(fz, "Out of memory");
+            defer mc.fz_drop_stream(fz, stream);
+            break :doc try mupdf.call(fz, .fz_open_document_with_stream, .{ m.magic.ptr, stream });
+        },
+    } orelse return mupdf.fail(fz, "Couldn't open the document");
     errdefer mc.fz_drop_document(fz, doc);
     if (try mupdf.call(fz, .fz_needs_password, .{doc}) != 0) {
         const ok = if (password) |p| try mupdf.call(fz, .fz_authenticate_password, .{ doc, p }) != 0 else false;
@@ -624,6 +655,7 @@ fn openFile(fz: *mc.fz_context, path: [*:0]const u8, password: ?[*:0]const u8, b
         try mupdf.call(fz, .fz_layout_document, .{ doc, @as(f32, mc.FZ_DEFAULT_LAYOUT_W), @as(f32, mc.FZ_DEFAULT_LAYOUT_H), book.em });
     return .{
         .doc = doc,
+        .memory = memory,
         .page_count = try mupdf.call(fz, .fz_count_pages, .{doc}),
         .is_pdf = mc.pdf_specifics(fz, doc) != null,
         .is_reflowable = reflowable,
@@ -640,15 +672,33 @@ pub fn openWithLayout(
     store: usize,
     err_buf: []u8,
 ) OpenError!*Document {
-    const root_ctx = mupdf.Ctx.init(store) orelse return error.ContextInitFailed;
+    return openSource(allocator, io, .{ .path = path_z }, password_z, book, store, err_buf);
+}
+
+/// From a file or from memory; see `Source.Memory` for who frees the bytes
+pub fn openSource(
+    allocator: Allocator,
+    io: Io,
+    source: Source,
+    password_z: ?[:0]const u8,
+    book: BookLayout,
+    /// Bytes MuPDF may keep in its store; see `default_store`
+    store: usize,
+    err_buf: []u8,
+) OpenError!*Document {
+    const root_ctx = mupdf.Ctx.init(store) orelse {
+        if (source == .memory) std.c.free(source.memory.data);
+        return error.ContextInitFailed;
+    };
     errdefer root_ctx.deinit();
 
     var needs_password = false;
-    const info = openFile(root_ctx.fz, path_z.ptr, if (password_z) |pw| pw.ptr else null, book, &needs_password) catch {
+    const info = openFile(root_ctx.fz, source, if (password_z) |pw| pw.ptr else null, book, &needs_password) catch {
         if (err_buf.len > 0) copyZ(err_buf, mupdf.caughtMessage(root_ctx));
         return if (needs_password) error.NeedsPassword else error.OpenFailed;
     };
     errdefer mc.fz_drop_document(root_ctx.fz, info.doc);
+    errdefer if (info.memory) |buf| mc.fz_drop_buffer(root_ctx.fz, buf);
 
     const tables = PageTables.load(allocator, readerOf(root_ctx, info.doc), info.page_count, true) catch |err| {
         if (err == error.PageSizeFailed and err_buf.len > 0) copyZ(err_buf, mupdf.caughtMessage(root_ctx));
@@ -667,10 +717,12 @@ pub fn openWithLayout(
         .page_annots = tables.annots,
         .is_pdf = info.is_pdf,
         .is_reflowable = info.is_reflowable,
+        .memory = info.memory,
     };
     var format_buf: [16]u8 = undefined;
     const format = self.metadata("format", &format_buf) orelse "";
-    if (std.mem.startsWith(u8, format, "EPUB")) self.epub_title = epub.title(allocator, io, path_z);
+    // From memory, MuPDF's title stands
+    if (std.mem.startsWith(u8, format, "EPUB") and source == .path) self.epub_title = epub.title(allocator, io, source.path);
     return self;
 }
 
@@ -819,6 +871,7 @@ pub fn deinit(self: *Document) void {
     if (self.epub_title) |t| self.allocator.free(t);
     self.unhideAnnot();
     mc.fz_drop_document(self.root_ctx.fz, self.doc.fz);
+    if (self.memory) |buf| mc.fz_drop_buffer(self.root_ctx.fz, buf);
     self.root_ctx.deinit();
     self.allocator.destroy(self);
 }
@@ -2437,12 +2490,27 @@ pub fn save(
     dest_path_z: [:0]const u8,
     incremental: bool,
 ) !void {
-    // Update the modification date unless set by hand
+    self.touchModDate();
+    try self.withPdf(error.SaveFailed, Write.save, .{ dest_path_z.ptr, incremental });
+    self.mod_date_set = false;
+}
+
+/// The document as PDF bytes, for `std.c.free`. `incremental` needs a document opened
+/// from memory, and gives the bytes it was opened from followed by its changes.
+pub fn saveToMemory(self: *Document, incremental: bool) error{SaveFailed}![]u8 {
+    if (incremental and self.memory == null) return error.SaveFailed;
+    self.touchModDate();
+    var bytes: []u8 = &.{};
+    try self.withPdf(error.SaveFailed, Write.saveToMemory, .{ if (incremental) self.memory else null, &bytes });
+    self.mod_date_set = false;
+    return bytes;
+}
+
+/// Update the modification date before a save, unless set by hand
+fn touchModDate(self: *Document) void {
     if (self.hasUnsavedChanges() and !self.mod_date_set) {
         self.setDate("info:ModDate", Io.Clock.real.now(self.io).toSeconds()) catch {};
     }
-    try self.withPdf(error.SaveFailed, Write.save, .{ dest_path_z.ptr, incremental });
-    self.mod_date_set = false;
 }
 
 /// Compress tool options, as `mutool clean`

@@ -86,6 +86,7 @@ extern "C" {
     DO(pdf_graft_mapped_page, (fz_context *fz, pdf_graft_map *map, int to, pdf_document *src, int from), (fz, map, to, src, from)) \
     DO(pdf_write_document, (fz_context *fz, pdf_document *doc, fz_output *out, const pdf_write_options *opts), (fz, doc, out, opts)) \
     DO(fz_close_output, (fz_context *fz, fz_output *out), (fz, out)) \
+    DO(fz_write_buffer, (fz_context *fz, fz_output *out, fz_buffer *buf), (fz, out, buf)) \
     DO(fz_clear_pixmap_with_value, (fz_context *fz, fz_pixmap *pix, int value), (fz, pix, value)) \
     DO(fz_run_display_list, (fz_context *fz, fz_display_list *list, fz_device *dev, fz_matrix ctm, fz_rect scissor, fz_cookie *cookie), (fz, list, dev, ctm, scissor, cookie)) \
     DO(fz_close_device, (fz_context *fz, fz_device *dev), (fz, dev)) \
@@ -223,11 +224,14 @@ extern "C" {
     GET(fz_stream *, fz_open_memory, (fz_context *fz, const unsigned char *data, size_t len), (fz, data, len)) \
     GET(fz_buffer *, fz_new_buffer, (fz_context *fz, size_t capacity), (fz, capacity)) \
     GET(fz_buffer *, fz_new_buffer_from_copied_data, (fz_context *fz, const unsigned char *data, size_t len), (fz, data, len)) \
+    GET(fz_buffer *, fz_new_buffer_from_data, (fz_context *fz, unsigned char *data, size_t len), (fz, data, len)) \
+    GET(fz_stream *, fz_open_buffer, (fz_context *fz, fz_buffer *buf), (fz, buf)) \
     GET(fz_output *, fz_new_output_with_buffer, (fz_context *fz, fz_buffer *buf), (fz, buf)) \
     GET(fz_pixmap *, fz_new_pixmap_with_bbox, (fz_context *fz, fz_colorspace *cs, fz_irect bbox, fz_separations *seps, int alpha), (fz, cs, bbox, seps, alpha)) \
     DO(fz_register_document_handlers, (fz_context *fz), (fz)) \
     DO(fz_set_user_css, (fz_context *fz, const char *text), (fz, text)) \
     GET(fz_document *, fz_open_document, (fz_context *fz, const char *filename), (fz, filename)) \
+    GET(fz_document *, fz_open_document_with_stream, (fz_context *fz, const char *magic, fz_stream *stream), (fz, magic, stream)) \
     GET(int, fz_needs_password, (fz_context *fz, fz_document *doc), (fz, doc)) \
     GET(int, fz_authenticate_password, (fz_context *fz, fz_document *doc, const char *password), (fz, doc, password)) \
     GET(int, fz_is_document_reflowable, (fz_context *fz, fz_document *doc), (fz, doc)) \

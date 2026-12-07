@@ -1,0 +1,143 @@
+// The bridge's calls in Node, without a worker:
+//   zig build web -Dtarget=wasm32-wasi && node --test web/core.test.mjs
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { Core } from './core.js';
+import { TrapezistError } from './error.js';
+
+const wasm = new URL('../zig-out/web/trapezist.wasm', import.meta.url);
+const core = await Core.load(fs.readFileSync(wasm));
+
+/** Two pages, labelled i and ii: text, a link to the second page and one out, an outline */
+function samplePdf() {
+    const text = 'BT /F1 24 Tf 72 700 Td (Hello trapezist world) Tj ET';
+    const objects = [
+        '<< /Type /Catalog /Pages 2 0 R /Outlines 7 0 R /PageLabels << /Nums [0 << /S /r >>] >> >>',
+        '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 6 0 R >> >> /Annots [9 0 R 10 0 R] >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>',
+        `<< /Length ${text.length} >>\nstream\n${text}\nendstream`,
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+        '<< /Type /Outlines /First 8 0 R /Last 8 0 R /Count 1 >>',
+        '<< /Title (Second page) /Parent 7 0 R /Dest [4 0 R /XYZ 0 792 0] >>',
+        '<< /Type /Annot /Subtype /Link /Rect [72 690 300 730] /Border [0 0 0] /Dest [4 0 R /XYZ 0 792 0] >>',
+        '<< /Type /Annot /Subtype /Link /Rect [72 600 300 640] /Border [0 0 0] /A << /S /URI /URI (https://example.com/) >> >>',
+    ];
+    let pdf = '%PDF-1.7\n';
+    const offsets = [];
+    objects.forEach((body, i) => {
+        offsets.push(pdf.length);
+        pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    });
+    const xref = pdf.length;
+    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    for (const o of offsets) pdf += `${String(o).padStart(10, '0')} 00000 n \n`;
+    pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    return new TextEncoder().encode(pdf);
+}
+
+test('opens from memory and reads what the reader needs', () => {
+    const doc = core.open(samplePdf(), 'sample.pdf');
+    try {
+        assert.equal(doc.pageCount, 2);
+        assert.ok(doc.isPdf);
+        assert.ok(!doc.isReflowable);
+        assert.deepEqual(Array.from(doc.pageSizes), [612, 792, 612, 792]);
+        assert.match(core.metadata(doc.handle, 'format'), /^PDF/);
+        assert.equal(core.metadata(doc.handle, 'info:Title'), null);
+
+        assert.deepEqual(core.outline(doc.handle), [{ title: 'Second page', page: 1, y: 0, depth: 0 }]);
+        assert.deepEqual(core.pageLabels(doc.handle), ['i', 'ii']);
+
+        const links = core.pageLinks(doc.handle, 0);
+        assert.equal(links.length, 2);
+        const [inside, out] = links.sort((a, b) => a.y0 - b.y0);
+        assert.equal(inside.page, 1);
+        assert.equal(inside.uri, null);
+        assert.equal(out.page, -1);
+        assert.equal(out.uri, 'https://example.com/');
+        assert.deepEqual(core.pageLinks(doc.handle, 1), []);
+
+        const [match] = core.search(doc.handle, 0, 'TRAPEZIST');
+        assert.equal(match.context.slice(match.matchStart, match.matchStart + match.matchLen), 'trapezist');
+        assert.equal(match.rects.length, 1);
+        assert.deepEqual(core.search(doc.handle, 0, 'missing'), []);
+
+        // Text 24 points high from 92 points down
+        const y = 92 - 8;
+        assert.ok(core.textAt(doc.handle, 0, 100, y));
+        assert.ok(!core.textAt(doc.handle, 0, 100, 400));
+        const word = core.snapSelection(doc.handle, 0, 80, y, 80, y, 1);
+        assert.ok(word[0] <= 80 && word[2] > 80);
+        assert.equal(core.selectionText(doc.handle, 0, word[0], word[1], word[2], word[3]), 'Hello');
+        assert.equal(core.selectionRects(doc.handle, 0, word[0], word[1], word[2], word[3]).length, 1);
+        assert.equal(core.selectionText(doc.handle, 0, 100, 400, 200, 400), null);
+
+        assert.match(core.wordsFrom(doc.handle, 0, 80), /^Hello trapezist/);
+        assert.equal(core.findNear(doc.handle, 'Hello trapezist world', 1).page, 0);
+        assert.equal(core.findNear(doc.handle, 'not on any page', 0), null);
+    } finally {
+        core.close(doc.handle);
+    }
+});
+
+test('renders pages, tiles and thumbnails', () => {
+    const doc = core.open(samplePdf(), 'application/pdf');
+    try {
+        const page = core.renderPage(doc.handle, 0, { scale: 0.5 });
+        assert.equal(page.width, 306);
+        assert.equal(page.height, 396);
+        assert.equal(page.pixels.length, 306 * 396 * 4);
+        assert.deepEqual(Array.from(page.pixels.subarray(0, 4)), [255, 255, 255, 255]);
+        // Some ink where the text is
+        assert.ok(page.pixels.some((v, i) => i % 4 !== 3 && v < 128));
+
+        const turned = core.renderPage(doc.handle, 0, { scale: 0.5, rotation: 90 });
+        assert.equal(turned.width, 396);
+        const tile = core.renderPage(doc.handle, 0, { scale: 2, clip: { x: 10, y: 20, w: 64, h: 32 } });
+        assert.deepEqual([tile.width, tile.height], [64, 32]);
+        const dark = core.renderPage(doc.handle, 1, { scale: 0.25, dark: true });
+        assert.ok(dark.pixels[0] < 64);
+
+        const thumb = core.renderThumbnail(doc.handle, 1, 100, 100);
+        assert.equal(thumb.height, 100);
+        assert.throws(() => core.renderPage(doc.handle, 2), (e) => e instanceof TrapezistError && e.status === 'out_of_range');
+    } finally {
+        core.close(doc.handle);
+    }
+});
+
+test('saves to memory, whole or appended, and opens the result', () => {
+    const bytes = samplePdf();
+    const doc = core.open(bytes.slice(), 'sample.pdf');
+    let saved;
+    try {
+        assert.ok(!core.hasUnsavedChanges(doc.handle));
+        assert.ok(core.canSaveIncrementally(doc.handle));
+        const appended = core.save(doc.handle, true);
+        assert.deepEqual(appended.subarray(0, bytes.length), bytes);
+        saved = core.save(doc.handle, false);
+        assert.match(new TextDecoder().decode(saved.subarray(0, 8)), /^%PDF-/);
+    } finally {
+        core.close(doc.handle);
+    }
+    const again = core.open(saved, 'sample.pdf');
+    assert.equal(again.pageCount, 2);
+    core.close(again.handle);
+});
+
+test('fails with a status and MuPDF\'s message', () => {
+    assert.throws(
+        () => core.open(new TextEncoder().encode('%PDF-1.7\ngarbage'), 'bad.pdf'),
+        (e) => e instanceof TrapezistError && e.status === 'open_failed' && e.message.length > 0,
+    );
+    // tpz_open_memory frees what it failed to open: 200 MB of failures leave memory as it was
+    assert.throws(() => core.open(new Uint8Array(1 << 20), 'bad.pdf'));
+    const before = core.memorySize;
+    for (let i = 0; i < 200; i++) {
+        assert.throws(() => core.open(new Uint8Array(1 << 20), 'bad.pdf'));
+    }
+    assert.ok(core.memorySize - before < 4 << 20, `memory grew from ${before} to ${core.memorySize}`);
+});

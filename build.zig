@@ -158,6 +158,16 @@ pub fn build(b: *std.Build) void {
         // Only the C API, not every symbol MuPDF's libraries make visible
         lib.root_module.export_symbol_names = cApiNames(b);
         lib_mod.addCSourceFile(.{ .file = b.path("src/capi/wasi.c"), .flags = c_flags });
+
+        // The module and web/'s worker bridge together, ready to serve
+        const web_step = b.step("web", "Build the web bridge into zig-out/web (with -Dtarget=wasm32-wasi)");
+        web_step.dependOn(&b.addInstallDirectory(.{
+            .source_dir = b.path("web"),
+            .install_dir = .prefix,
+            .install_subdir = "web",
+            .exclude_extensions = &.{".test.mjs"},
+        }).step);
+        web_step.dependOn(&b.addInstallArtifact(lib, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
     }
     if (android) |a| {
         lib.setLibCFile(a.libc_file);

@@ -25,6 +25,28 @@ pub fn save(fz: *Context, pdf: *Pdf, path: [*:0]const u8, incremental: bool) mup
     try mupdf.call(fz, .pdf_save_document, .{ pdf, path, &opts });
 }
 
+/// `pdf` as PDF bytes in `out`, for `std.c.free`: the whole file rewritten, or with
+/// `original`, the bytes `pdf` was opened from followed by its changes
+pub fn saveToMemory(fz: *Context, pdf: *Pdf, original: ?*mc.fz_buffer, out: *[]u8) mupdf.Error!void {
+    const buf = try mupdf.call(fz, .fz_new_buffer, .{@as(usize, 64 * 1024)}) orelse return mupdf.fail(fz, "Out of memory");
+    defer mc.fz_drop_buffer(fz, buf);
+    const output = try mupdf.call(fz, .fz_new_output_with_buffer, .{buf}) orelse return mupdf.fail(fz, "Out of memory");
+    defer mc.fz_drop_output(fz, output);
+    var opts = if (original != null) mc.pdf_default_write_options else wholeFile();
+    if (original) |o| {
+        // As pdf_save_document appends to the file: the changes' offsets count from the
+        // original's start
+        opts.do_incremental = 1;
+        try mupdf.call(fz, .fz_write_buffer, .{ output, o });
+    }
+    try mupdf.call(fz, .pdf_write_document, .{ pdf, output, &opts });
+    try mupdf.call(fz, .fz_close_output, .{output});
+    // The buffer's storage, from MuPDF's allocator, which is malloc
+    var data: [*c]u8 = null;
+    const len = mc.fz_buffer_extract(fz, buf, &data);
+    out.* = if (data) |d| d[0..len] else &.{};
+}
+
 /// Write a new PDF at `path` holding copies of `pages` of `pdf`, in that order
 pub fn extractPages(fz: *Context, pdf: *Pdf, pages: []const c_int, path: [*:0]const u8) mupdf.Error!void {
     const dst = try mupdf.call(fz, .pdf_create_document, .{}) orelse return mupdf.fail(fz, "Out of memory");

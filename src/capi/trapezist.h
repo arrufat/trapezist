@@ -75,6 +75,13 @@ typedef struct {
 /* TPZ_NEEDS_PASSWORD when the password is missing or wrong */
 tpz_status tpz_open_with_options(const char *path, const tpz_open_options *options,
                                  tpz_document **out_doc, char *err_buf, size_t err_len);
+/* From memory, for when there is no file, as in a browser. data comes from malloc and is
+ * the document's in every case, failure included: it frees it once closed. magic names
+ * the format, as a file name or MIME type: "doc.pdf", "application/epub+zip". options
+ * may be NULL. */
+tpz_status tpz_open_memory(uint8_t *data, size_t len, const char *magic,
+                           const tpz_open_options *options, tpz_document **out_doc,
+                           char *err_buf, size_t err_len);
 void tpz_close(tpz_document *doc);
 
 /* MuPDF's message for the last failed call on doc; empty when there is none */
@@ -319,6 +326,10 @@ bool tpz_can_save_incrementally(tpz_document *doc);
 /* An incremental save must go to the file that was opened. A full save to it would write
  * over what the document reads: save elsewhere, then replace the file and open it again. */
 tpz_status tpz_save(tpz_document *doc, const char *path, bool incremental);
+/* The document as a PDF file in *out, *len bytes; free it with tpz_free. incremental
+ * needs a document from tpz_open_memory, and gives the bytes it was opened from followed
+ * by the changes. Open the result to save again. */
+tpz_status tpz_save_memory(tpz_document *doc, bool incremental, uint8_t **out, size_t *len);
 
 #ifdef __cplusplus
 }
