@@ -641,7 +641,10 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
     if (self.from_doc) session.watch(session.path);
     const same = self.from_doc and if (session.path) |p| std.mem.eql(u8, p, job.sources[0]) else false;
 
-    if (job.succeeded == 0) return w.showToast(job.reason() orelse "Couldn't write the file");
+    if (job.succeeded == 0) {
+        if (job.reason()) |r| std.log.warn("task failed: {s}", .{r});
+        return w.showToast("Couldn't write the file");
+    }
     var buf: [256]u8 = undefined;
     const name = std.Io.Dir.path.basename(job.dest);
     const n = job.sources.len;

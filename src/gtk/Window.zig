@@ -643,11 +643,13 @@ pub fn showToast(self: *Window, msg: []const u8) void {
     c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
 }
 
-/// Toast MuPDF's reason the last document change failed, else `fallback`
-pub fn showDocError(self: *Window, fallback: []const u8) void {
-    const doc = self.doc orelse return self.showToast(fallback);
-    const msg = doc.lastError();
-    self.showToast(if (msg.len > 0) msg else fallback);
+/// Toast `msg` for a failed document change; MuPDF's reason goes to the log, as it is
+/// technical and in English only
+pub fn showDocError(self: *Window, msg: []const u8) void {
+    self.showToast(msg);
+    const doc = self.doc orelse return;
+    const reason = doc.lastError();
+    if (reason.len > 0) std.log.warn("{s}: {s}", .{ msg, reason });
     doc.clearError();
 }
 

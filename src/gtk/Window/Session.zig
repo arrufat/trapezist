@@ -99,8 +99,9 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
             dialogs.promptPassword(cast(*c.GtkWidget, w.window), body, Session, self, onPasswordSubmitted);
             return;
         }
-        const msg = std.mem.sliceTo(&err_buf, 0);
-        if (!reloading) w.showToast(if (msg.len > 0) msg else "Couldn't open the document");
+        const reason = std.mem.sliceTo(&err_buf, 0);
+        std.log.warn("couldn't open {s}: {s}", .{ path_z, if (reason.len > 0) reason else @errorName(err) });
+        if (!reloading) w.showToast("Couldn't open the document");
         return;
     };
 

@@ -793,7 +793,10 @@ pub fn showComments(self: *Annotator, ref: AnnotRef, fresh: bool, to_reply: bool
 fn onCommentsDone(owner: ?*anyopaque, err: ?[]const u8) void {
     const self: *Annotator = cast(*Annotator, owner orelse return);
     const w = self.window();
-    if (err) |msg| w.showToast(if (msg.len > 0) msg else "Couldn't save the comments");
+    if (err) |reason| {
+        if (reason.len > 0) std.log.warn("couldn't save the comments: {s}", .{reason});
+        w.showToast("Couldn't save the comments");
+    }
     _ = c.gtk_widget_grab_focus(w.canvas);
 }
 

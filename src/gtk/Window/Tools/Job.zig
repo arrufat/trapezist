@@ -56,7 +56,7 @@ pub fn run(job: *Job) void {
     job.idle.store(c.g_idle_add_once(&Tools.onJobDone, job), .release);
 }
 
-/// MuPDF's reason, for the toast
+/// MuPDF's reason, for the log
 pub fn reason(job: *const Job) ?[]const u8 {
     const msg = std.mem.sliceTo(&job.message, 0);
     return if (msg.len > 0) msg else null;
