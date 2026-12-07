@@ -185,10 +185,7 @@ fn close(self: *Preview, update_ui: bool) void {
     const allocator = self.window().allocator;
     self.stopSearchScan();
     self.search.clear();
-    if (update_ui) {
-        self.sidebar.searchCleared();
-        self.sidebar.setSearchStatus("");
-    }
+    if (update_ui) self.sidebar.searchCleared();
     self.sidebar.clear(update_ui);
     if (self.renderer) |r| r.deinit();
     self.renderer = null;
@@ -313,7 +310,6 @@ fn clearSearch(self: *Preview) void {
     self.stopSearchScan();
     self.search.clear();
     self.sidebar.searchCleared();
-    self.sidebar.setSearchStatus("");
 }
 
 /// Search the document open for the entry's text, all of it from the first page

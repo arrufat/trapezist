@@ -64,7 +64,6 @@ fn activate(self: *Find) void {
     if (self.active) return;
     const w = self.window();
     self.active = true;
-    c.gtk_widget_set_visible(w.sidebar.search_options_btn, 1);
     c.gtk_search_entry_set_placeholder_text(w.sidebar.search_entry, tr("Search document…"));
     w.sidebar.setSearchMode(true);
     w.showHeaderSearch(true);

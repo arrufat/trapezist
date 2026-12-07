@@ -74,7 +74,8 @@ fn stop(self: *FullText) void {
     self.idle = 0;
 }
 
-/// Search `paths`, in that order, for `query`; documents already open stay so
+/// Search `paths`, in that order, for `query`; documents already open stay so, and those
+/// already searched for it keep their matches
 pub fn start(self: *FullText, paths: []const [:0]const u8, query: []const u8, options: Search.Options) !void {
     self.stop();
     var kept: std.ArrayList(Entry) = try .initCapacity(self.allocator, paths.len);
@@ -96,7 +97,10 @@ pub fn start(self: *FullText, paths: []const [:0]const u8, query: []const u8, op
     for (self.entries.items) |*e| e.deinit(self.allocator);
     self.entries.deinit(self.allocator);
     self.entries = kept;
+    // The same search keeps what it found; only documents new to it are searched
+    const same = if (self.query) |q| std.mem.eql(u8, q, query) and std.meta.eql(self.options, options) else false;
     for (self.entries.items) |*e| {
+        if (same and e.done) continue;
         e.started = false;
         e.done = e.failed;
     }

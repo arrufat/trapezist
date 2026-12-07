@@ -76,7 +76,6 @@ search_toggle: *c.GtkToggleButton,
 search_entry: *c.GtkSearchEntry,
 search_bar: *c.GtkWidget,
 search_count: *c.GtkLabel,
-search_options_btn: *c.GtkWidget,
 /// The options popover's content, where the start page adds what it searches, and its
 /// check buttons for the options
 search_options_box: *c.GtkBox,
@@ -187,7 +186,6 @@ pub fn create(
     const search_entry: *c.GtkSearchEntry = cast(*c.GtkSearchEntry, c.gtk_search_entry_new());
     c.gtk_widget_set_hexpand(cast(*c.GtkWidget, search_entry), 1);
     c.gtk_editable_set_width_chars(cast(*c.GtkEditable, search_entry), 6);
-    c.gtk_search_entry_set_placeholder_text(search_entry, tr("Search document…"));
     c.gtk_box_append(search_bar, cast(*c.GtkWidget, search_entry));
     const search_count: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_count), "dim-label");
@@ -200,8 +198,7 @@ pub fn create(
         c.g_action_map_add_action(cast(*c.GActionMap, options_group), cast(*c.GAction, act));
     }
     const options = searchOptionsButton();
-    const options_btn = options.button;
-    c.gtk_box_append(search_bar, options_btn);
+    c.gtk_box_append(search_bar, options.button);
     c.gtk_widget_insert_action_group(search_bar_w, "search", cast(*c.GActionGroup, options_group));
     c.g_object_unref(options_group);
 
@@ -295,7 +292,6 @@ pub fn create(
         .search_entry = search_entry,
         .search_bar = search_bar_w,
         .search_count = search_count,
-        .search_options_btn = options_btn,
         .search_options_box = options.box,
         .search_option_checks = options.checks,
         .search_options = cast(*c.GActionMap, options_group),

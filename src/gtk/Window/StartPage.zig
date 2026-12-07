@@ -182,9 +182,7 @@ pub fn create() StartPage {
     _ = c.gtk_stack_add_named(recents_stack, cast(*c.GtkWidget, no_matches), "no-matches");
     c.gtk_stack_set_visible_child_name(recents_stack, "grid");
 
-    const search_status = cast(*c.GtkLabel, c.gtk_label_new(""));
-    c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_status), "caption");
-    c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_status), "dim-label");
+    const search_status = cast(*c.GtkLabel, captionLabel(""));
     c.gtk_widget_set_margin_top(cast(*c.GtkWidget, search_status), 6);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, search_status), 0);
 
@@ -488,8 +486,6 @@ fn setSearchScope(self: *StartPage, mode: SearchMode) void {
     self.last_mode = mode;
     self.syncSearchButtons();
     const w = self.window();
-    // Holding what is searched
-    c.gtk_widget_set_visible(w.sidebar.search_options_btn, 1);
     w.sidebar.setSearchStatus("");
     c.gtk_search_entry_set_placeholder_text(self.search_entry, if (mode == .text) tr("Search document content…") else tr("Search document names…"));
     w.showHeaderSearch(true);
@@ -551,13 +547,10 @@ fn onScopeToggled(check: *c.GtkCheckButton, userdata: ?*anyopaque) callconv(.c) 
 }
 
 fn onTextSearchToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*StartPage, userdata orelse return).searchToggled(.text, c.gtk_toggle_button_get_active(btn) != 0);
-}
-
-fn searchToggled(self: *StartPage, mode: SearchMode, active: bool) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
     if (self.syncing_search) return;
-    if (active) return self.openSearch(mode);
-    if (self.search_mode == mode) self.closeSearch();
+    if (c.gtk_toggle_button_get_active(btn) != 0) return self.openSearch(.text);
+    if (self.search_mode == .text) self.closeSearch();
 }
 
 fn onSearchStop(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
@@ -587,10 +580,15 @@ fn searchChanged(self: *StartPage) void {
     self.rebuildGrid();
 }
 
+/// The search entry's text, trimmed
+fn typed(self: *StartPage) []const u8 {
+    return std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry))), " \t\r\n");
+}
+
 /// What to look for inside the documents, if searching them
 fn fullTextQuery(self: *StartPage) ?[]const u8 {
     if (self.search_mode != .text) return null;
-    const query = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry))), " \t\r\n");
+    const query = self.typed();
     return if (query.len > 0) query else null;
 }
 
@@ -731,8 +729,7 @@ fn rebuildGrid(self: *StartPage) void {
 
     // Searching the text, the documents holding it; else those named so
     const full_text = self.fullTextQuery() != null;
-    const typed = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry))), " \t\r\n");
-    const query = if (self.search_mode == .name) typed else "";
+    const query = if (self.search_mode == .name) self.typed() else "";
     const filtering = full_text or query.len > 0 or self.filter != .all or self.sort != .recent;
 
     const Candidate = struct {

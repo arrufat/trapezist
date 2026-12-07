@@ -974,7 +974,6 @@ fn refreshStartPage(self: *Window) void {
     self.syncStartTitle();
 }
 
-/// "Recent Documents" over the cards, none over the prompt to open one
 /// The search entry in place of the title, or the title again
 pub fn showHeaderSearch(self: *Window, on: bool) void {
     const was_on = std.mem.orderZ(u8, c.gtk_stack_get_visible_child_name(self.title_stack), "search") == .eq;
@@ -985,6 +984,7 @@ pub fn showHeaderSearch(self: *Window, on: bool) void {
         c.adw_overlay_split_view_set_show_sidebar(self.split_view, 0);
 }
 
+/// "Recent Documents" over the cards, none over the prompt to open one
 fn syncStartTitle(self: *Window) void {
     const has_items = self.start_page.listing();
     c.adw_window_title_set_title(self.window_title, if (has_items) tr("Recent Documents") else "");
