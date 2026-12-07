@@ -323,10 +323,10 @@ pub fn shownOn(self: *StartPage, path: []const u8, relative_to: *c.GtkWidget) ?C
     return (self.coverOf(path) orelse return null).shown(relative_to);
 }
 
-/// Open the card of `path` on the page where reading stopped, for that page closing into
-/// it; false when it has none but its cover
-pub fn openCover(self: *StartPage, path: []const u8) bool {
-    return (self.coverOf(path) orelse return false).setOpen();
+/// Open the card of `path` on the page where reading stopped, if any, for that page
+/// closing into it
+pub fn openCover(self: *StartPage, path: []const u8) void {
+    (self.coverOf(path) orelse return).setOpen();
 }
 
 /// Close the card of `path` on its cover, as a book

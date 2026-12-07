@@ -81,13 +81,12 @@ fn onDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.allocator.destroy(self);
 }
 
-/// Open at once, for the page closing into it; false when it has no page to open on
-pub fn setOpen(self: *Cover) bool {
-    if (self.page == null) return false;
+/// Open at once, for the page closing into it
+pub fn setOpen(self: *Cover) void {
+    if (self.page == null) return;
     self.stopSwing();
     self.angle = open_angle;
     c.gtk_widget_queue_draw(self.widget);
-    return true;
 }
 
 /// Swing open or shut, from wherever it is
@@ -131,7 +130,12 @@ fn onValue(value: f64, userdata: ?*anyopaque) callconv(.c) void {
     c.gtk_widget_queue_draw(self.widget);
 }
 
-pub const Shown = struct { texture: *c.GdkTexture, rect: c.graphene_rect_t };
+pub const Shown = struct {
+    texture: *c.GdkTexture,
+    rect: c.graphene_rect_t,
+    /// The page where reading stopped, not the cover
+    page: bool,
+};
 
 /// What shows of the cover, mostly: the page once it is half open, else the cover; and
 /// where, in `relative_to`'s coordinates
@@ -143,9 +147,10 @@ pub fn shown(self: *Cover, relative_to: *c.GtkWidget) ?Shown {
         return .{
             .texture = page,
             .rect = .{ .origin = .{ .x = box.origin.x + r.origin.x, .y = box.origin.y + r.origin.y }, .size = r.size },
+            .page = true,
         };
     };
-    return .{ .texture = self.cover, .rect = box };
+    return .{ .texture = self.cover, .rect = box, .page = false };
 }
 
 /// Where `texture` shows in a box `w` by `h`: as large as fits, standing on its bottom edge

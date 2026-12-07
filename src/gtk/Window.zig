@@ -564,14 +564,14 @@ pub fn backToStart(self: *Window) void {
     self.start_page.refresh();
     if (path) |p| self.start_page.select(p);
     self.showStartChrome(true);
-    const turning = if (path) |p| self.start_page.openCover(p) else false;
+    if (path) |p| self.start_page.openCover(p);
     // The page shrinking into its card stands in for the view: fading that too shows it twice
     const transition: c.GtkStackTransitionType = if (zoom_texture != null) c.GTK_STACK_TRANSITION_TYPE_NONE else c.GTK_STACK_TRANSITION_TYPE_CROSSFADE;
     c.gtk_stack_set_visible_child_full(self.stack, "empty", transition);
     if (zoom_texture) |t| {
-        self.page_zoom.close(t, zoom_from.?, path.?, turning);
-    } else if (turning) {
-        self.start_page.closeCover(path.?);
+        self.page_zoom.close(t, zoom_from.?, path.?);
+    } else if (path) |p| {
+        self.start_page.closeCover(p);
     }
 }
 

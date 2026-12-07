@@ -24,8 +24,6 @@ progress: f64 = 0.0,
 direction: enum { opening, closing } = .opening,
 /// Closing: the document, to find its card
 path: ?[:0]u8 = null,
-/// Closing onto the page where reading stopped, which the card then closes on
-turning: bool = false,
 /// Opening, arrived before the view drew the page: stays until it does, or this times out
 hold_timeout: c.guint = 0,
 animation: ?*c.AdwAnimation = null,
@@ -62,9 +60,8 @@ pub fn open(self: *PageZoom, texture: *c.GdkTexture, from: c.graphene_rect_t) vo
 }
 
 /// Shrink `texture`, the page at `from` of the document at `path` about to close, into its
-/// card on the start page; takes `texture`. `turning`: the card is open on that page, to
-/// close once the page is in
-pub fn close(self: *PageZoom, texture: *c.GdkTexture, from: c.graphene_rect_t, path: []const u8, turning: bool) void {
+/// card on the start page, which then closes on its cover; takes `texture`
+pub fn close(self: *PageZoom, texture: *c.GdkTexture, from: c.graphene_rect_t, path: []const u8) void {
     self.stop();
     self.path = self.window().allocator.dupeSentinel(u8, path, 0) catch {
         c.g_object_unref(texture);
@@ -72,7 +69,6 @@ pub fn close(self: *PageZoom, texture: *c.GdkTexture, from: c.graphene_rect_t, p
     };
     self.texture = texture;
     self.from = from;
-    self.turning = turning;
     self.direction = .closing;
     self.play();
 }
@@ -142,20 +138,20 @@ fn onDone(_: *c.AdwAnimation, userdata: ?*anyopaque) callconv(.c) void {
         self.hold_timeout = c.g_timeout_add(1500, &onHoldTimeout, self);
         return;
     }
-    if (self.direction == .closing and self.turning) {
+    if (self.direction == .closing) {
         if (self.path) |p| self.window().start_page.closeCover(p);
     }
     self.stop();
 }
 
 /// Where the zoom goes, in `widget`'s coordinates, as the view or the start page may still
-/// be laying itself out
-fn target(self: *PageZoom) ?c.graphene_rect_t {
+/// be laying itself out; and whether onto the page, drawn as the view does, or the cover
+fn target(self: *PageZoom) ?struct { rect: c.graphene_rect_t, page: bool } {
     switch (self.direction) {
-        .opening => return self.pageInView(),
+        .opening => return .{ .rect = self.pageInView() orelse return null, .page = true },
         .closing => {
             const shown = self.window().start_page.shownOn(self.path orelse return null, self.widget) orelse return null;
-            return shown.rect;
+            return .{ .rect = shown.rect, .page = shown.page };
         },
     }
 }
@@ -181,7 +177,8 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, _: c_int
     const w: *Window = cast(*Window, userdata orelse return);
     const self = &w.page_zoom;
     const texture = self.texture orelse return;
-    const to = self.target() orelse self.from;
+    const aim = self.target();
+    const to = if (aim) |g| g.rect else self.from;
     const t: f32 = @floatCast(self.progress);
     const a = self.from;
     const x = a.origin.x + (to.origin.x - a.origin.x) * t;
@@ -190,7 +187,8 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, _: c_int
     const height = a.size.height + (to.size.height - a.size.height) * t;
     // Closing onto a picture drawn light, or onto the cover, fades into it once nearly there
     const fade_from = 0.6;
-    const fades = self.direction == .closing and (w.dark_mode or !self.turning);
+    const onto_page = if (aim) |g| g.page else false;
+    const fades = self.direction == .closing and (w.dark_mode or !onto_page);
     const opacity: f64 = if (fades and t > fade_from) (1.0 - t) / (1.0 - fade_from) else 1.0;
     c.gtk_snapshot_push_opacity(snapshot, opacity);
     defer c.gtk_snapshot_pop(snapshot);
