@@ -222,7 +222,7 @@ fn createFilterMenu() *c.GMenu {
     for ([_][2][*:0]const u8{
         .{ "Last Opened", "start.sort::recent" },
         .{ "Name", "start.sort::name" },
-        .{ "Recently Modified", "start.sort::modified" },
+        .{ "Last Modified", "start.sort::modified" },
         .{ "File Size", "start.sort::size" },
     }) |item| c.g_menu_append(sort_sec, item[0], item[1]);
     c.g_menu_append_section(root, "Sort By", cast(*c.GMenuModel, sort_sec));
