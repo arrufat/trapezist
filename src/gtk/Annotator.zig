@@ -285,7 +285,7 @@ pub fn undo(self: *Annotator) void {
     }
     const doc = w.doc orelse return;
     if (!doc.canUndo()) return;
-    _ = doc.undo() catch return w.showDocError("Nothing to undo");
+    _ = doc.undo() catch return w.showDocError("Couldn't undo");
     self.dropTransform();
 }
 
@@ -295,7 +295,7 @@ pub fn redo(self: *Annotator) void {
     if (self.ink.hasStrokes()) return;
     const doc = w.doc orelse return;
     if (!doc.canRedo()) return;
-    _ = doc.redo() catch return w.showDocError("Nothing to redo");
+    _ = doc.redo() catch return w.showDocError("Couldn't redo");
     self.dropTransform();
 }
 
