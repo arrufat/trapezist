@@ -49,6 +49,11 @@
 
   <content_rating type="oars-1.1"/>
 
+  <branding>
+    <color type="primary" scheme_preference="light">#b3e5e8</color>
+    <color type="primary" scheme_preference="dark">#00474c</color>
+  </branding>
+
   <releases>
     <release version="0.1.0" date="2026-12-06"/>
   </releases>
