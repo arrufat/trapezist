@@ -554,7 +554,8 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
         self.annot_bar.setUndoRedo(false, false);
     }
     self.selection.clear(self.allocator);
-    self.find.clear(update_ui);
+    // Its search ends with it: the header shows the title again
+    if (update_ui) self.find.leave(false) else self.find.clear(false);
     self.sidebar.clear(update_ui);
     self.history.clear();
     if (self.hover != .none) {
