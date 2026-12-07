@@ -279,8 +279,12 @@ fn daysBetween(from: *c.GDateTime, to: *c.GDateTime) ?i64 {
     defer c.g_date_time_unref(b);
     // Rounded, as a day changing the clock is an hour shorter or longer
     const span: f64 = @floatFromInt(c.g_date_time_difference(b, a));
-    return @intFromFloat(@round(span / @as(f64, @floatFromInt(c.G_TIME_SPAN_DAY))));
+    return @intFromFloat(@round(span / time_span_day));
 }
+
+/// G_TIME_SPAN_DAY, which translate-c cannot take on Windows, where glib
+/// spells it with G_GINT64_CONSTANT's `val##LL`
+const time_span_day: f64 = 24 * 60 * 60 * std.time.us_per_s;
 
 fn midnight(time: *c.GDateTime) ?*c.GDateTime {
     var y: c_int = 0;
