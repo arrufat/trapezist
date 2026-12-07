@@ -77,6 +77,8 @@ rebuilding: bool = false,
 open_header_btn: *c.GtkWidget,
 filter_btn: *c.GtkMenuButton,
 reset_filter_btn: *c.GtkWidget,
+/// Nothing named so: look in the content instead
+search_content_btn: *c.GtkWidget,
 filter_action: *c.GSimpleAction,
 sort_action: *c.GSimpleAction,
 scrolled: *c.GtkWidget,
@@ -164,8 +166,15 @@ pub fn create() StartPage {
     c.adw_status_page_set_description(no_matches, tr("Try a different search or filter"));
     const reset_filter_btn = c.gtk_button_new_with_mnemonic(tr("_Reset Filters"));
     c.gtk_widget_add_css_class(reset_filter_btn, "pill");
-    c.gtk_widget_set_halign(reset_filter_btn, c.GTK_ALIGN_CENTER);
-    c.adw_status_page_set_child(no_matches, reset_filter_btn);
+    const search_content_btn = c.gtk_button_new_with_mnemonic(tr("Search _Content"));
+    c.gtk_widget_add_css_class(search_content_btn, "pill");
+    c.gtk_widget_add_css_class(search_content_btn, "suggested-action");
+    c.gtk_widget_set_visible(search_content_btn, 0);
+    const no_matches_btns = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 12);
+    c.gtk_widget_set_halign(no_matches_btns, c.GTK_ALIGN_CENTER);
+    c.gtk_box_append(cast(*c.GtkBox, no_matches_btns), search_content_btn);
+    c.gtk_box_append(cast(*c.GtkBox, no_matches_btns), reset_filter_btn);
+    c.adw_status_page_set_child(no_matches, no_matches_btns);
 
     const recents_stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
     c.gtk_widget_set_vexpand(cast(*c.GtkWidget, recents_stack), 1);
@@ -232,6 +241,7 @@ pub fn create() StartPage {
         .open_header_btn = open_header_btn,
         .filter_btn = filter_btn,
         .reset_filter_btn = reset_filter_btn,
+        .search_content_btn = search_content_btn,
         .filter_action = filter_action,
         .sort_action = sort_action,
         .scrolled = scrolled,
@@ -292,6 +302,7 @@ pub fn connect(self: *StartPage) void {
     // Shared by the document's search and the preview's
     ui.connect(w.sidebar.search_options, "action-state-changed", &onSearchOptionChanged, self);
     ui.connect(self.reset_filter_btn, "clicked", &onResetFilters, self);
+    ui.connect(self.search_content_btn, "clicked", &onSearchContent, self);
     ui.connect(self.filter_action, "change-state", &onFilterChanged, self);
     ui.connect(self.sort_action, "change-state", &onSortChanged, self);
     c.gtk_drawing_area_set_draw_func(cast(*c.GtkDrawingArea, self.band_canvas), &onBandDraw, self, null);
@@ -636,6 +647,10 @@ fn onResetFilters(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
     c.g_action_change_state(cast(*c.GAction, self.filter_action), c.g_variant_new_string("all"));
 }
 
+fn onSearchContent(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*StartPage, userdata orelse return).openSearch(.text);
+}
+
 fn onFilterChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyopaque) callconv(.c) void {
     const self: *StartPage = cast(*StartPage, userdata orelse return);
     const v = value orelse return;
@@ -806,6 +821,7 @@ fn rebuildGrid(self: *StartPage) void {
     // Still searching the text, more may come
     const pending = full_text and self.full_text.running();
     c.gtk_stack_set_visible_child_name(self.recents_stack, if (limit > 0 or pending) "grid" else "no-matches");
+    c.gtk_widget_set_visible(self.search_content_btn, @intFromBool(query.len > 0));
     if (reselected) return;
     const first = c.gtk_flow_box_get_child_at_index(self.grid, 0) orelse return;
     c.gtk_flow_box_select_child(self.grid, first);
