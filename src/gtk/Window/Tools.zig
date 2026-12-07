@@ -698,7 +698,7 @@ fn showSizes(w: *Window, before: ?u64, after_size: ?u64) void {
         defer c.g_free(before_text);
         break :blk std.fmt.bufPrint(&msg_buf, "Compressed from {s} to {s}, {d}% smaller", .{ std.mem.span(before_text), new_size, 100 - after * 100 / b });
     } else if (b > 0)
-        std.fmt.bufPrint(&msg_buf, "Compressed PDF is {s}, no smaller", .{new_size})
+        std.fmt.bufPrint(&msg_buf, "Couldn't make it smaller", .{})
     else
         std.fmt.bufPrint(&msg_buf, "Compressed to {s}", .{new_size});
     w.showToast(msg catch "Compressed PDF");
