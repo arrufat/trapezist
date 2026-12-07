@@ -1,0 +1,49 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
+package io.arrufat.trapezist
+
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.window.DialogProperties
+import io.arrufat.trapezist.web.downloadPlace
+import io.arrufat.trapezist.web.placeOf
+
+/** No wallpaper to take colors from: Material's own */
+@Composable
+actual fun platformColorScheme(dark: Boolean): ColorScheme = if (dark) darkColorScheme() else lightColorScheme()
+
+@Composable
+actual fun rememberOpenDocument(onPick: (Place) -> Unit): () -> Unit {
+    val current = rememberUpdatedState(onPick)
+    return remember { { pickFile { file -> current.value(placeOf(file)) } } }
+}
+
+/** A download, named as suggested: the browser asks where, or puts it with the others */
+@Composable
+actual fun rememberSaveCopy(onPick: (Place?) -> Unit): (name: String) -> Unit {
+    val current = rememberUpdatedState(onPick)
+    return remember { { name -> current.value(downloadPlace(name)) } }
+}
+
+actual fun fullScreenDialog(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false)
+
+/** The browser's file picker; [onPick] gets the File chosen. Call from a click, which it needs. */
+private fun pickFile(onPick: (JsAny) -> Unit) {
+    pickFileJs { onPick(it) }
+}
+
+private fun pickFileJs(onPick: (JsAny) -> Unit) {
+    js(
+        """{
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.pdf,.epub,.cbz,.cbr,.fb2,.mobi,.xps,.oxps,application/pdf,application/epub+zip';
+        input.onchange = () => { if (input.files[0]) onPick(input.files[0]); };
+        input.click();
+    }""",
+    )
+}

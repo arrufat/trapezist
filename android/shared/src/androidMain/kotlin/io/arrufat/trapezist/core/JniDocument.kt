@@ -1,0 +1,180 @@
+package io.arrufat.trapezist.core
+
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+
+/**
+ * A document open through JNI. The C API wants one thread for every call but rendering, so
+ * each document has a thread of its own, behind [onThread]; [JniRenderer]s draw beside it.
+ */
+internal class JniDocument private constructor(
+    internal val handle: Long,
+    private val thread: ExecutorCoroutineDispatcher,
+    override val copy: FileCopy,
+    /** Kept to open the copy again once it's saved anew */
+    private val password: String?,
+) : Document() {
+    override val pageCount: Int = Native.pageCount(handle)
+
+    override val isReflowable: Boolean = Native.isReflowable(handle)
+
+    override val isPdf: Boolean = Native.isPdf(handle)
+
+    override val pageSizes: List<Size> = Native.pageSizes(handle).let { flat -> List(pageCount) { Size(flat[2 * it], flat[2 * it + 1]) } }
+
+    private val renderers = mutableListOf<JniRenderer>()
+    private val released = AtomicBoolean(false)
+
+    override suspend fun renderer(name: String): Renderer {
+        val created = JniRenderer.create(this, name)
+        synchronized(renderers) { renderers += created }
+        return created
+    }
+
+    /** Runs [block] on the document's thread, where every call but rendering belongs */
+    private suspend fun <T> onThread(block: () -> T): T = withContext(thread) { block() }
+
+    override suspend fun readOutline() = onThread { Native.outline(handle).asList() }
+
+    override suspend fun readPageLabels() = onThread { Native.pageLabels(handle)?.asList() }
+
+    override suspend fun readLinks(page: Int) = onThread { Native.pageLinks(handle, page).asList() }
+
+    override suspend fun search(page: Int, query: String, options: SearchOptions) = onThread { Native.searchPage(handle, page, query, options.flags).asList() }
+
+    override suspend fun textAt(page: Int, x: Float, y: Float) = onThread { Native.textAt(handle, page, x, y) }
+
+    override suspend fun snapSelection(page: Int, points: FloatArray, mode: Int) = onThread {
+        points.copyOf().also { Native.snapSelection(handle, page, it, mode) }
+    }
+
+    override suspend fun selectionRects(page: Int, ax: Float, ay: Float, bx: Float, by: Float) = onThread { Native.selectionRects(handle, page, ax, ay, bx, by) }
+
+    override suspend fun selectionText(page: Int, ax: Float, ay: Float, bx: Float, by: Float) = onThread { Native.selectionText(handle, page, ax, ay, bx, by) }
+
+    override suspend fun wordsFrom(page: Int, y: Float) = onThread { Native.wordsFrom(handle, page, y) }
+
+    override suspend fun findNear(words: String, near: Int) = onThread { Native.findNear(handle, words, near) }
+
+    override suspend fun annots(page: Int) = onThread { Native.pageAnnots(handle, page).asList() }
+
+    override suspend fun addTextMarkup(page: Int, kind: Int, rects: FloatArray, rgb: FloatArray) = onThread { Native.addTextMarkup(handle, page, kind, rects, rgb) }
+
+    override suspend fun remark(page: Int, id: Int, kind: Int, rgb: FloatArray) = onThread { Native.remark(handle, page, id, kind, rgb) }
+
+    override suspend fun deleteAnnot(page: Int, id: Int) = onThread { Native.deleteAnnot(handle, page, id) }
+
+    override suspend fun addInk(page: Int, strokes: IntArray, points: FloatArray, width: Float, rgb: FloatArray, opacity: Float) =
+        onThread { Native.addInk(handle, page, strokes, points, width, rgb, opacity) }
+
+    override suspend fun addNote(page: Int, x: Float, y: Float, rgb: FloatArray, text: String) = onThread { Native.addNote(handle, page, x, y, rgb, text) }
+
+    override suspend fun setContents(page: Int, id: Int, text: String) = onThread { Native.setAnnotContents(handle, page, id, text) }
+
+    override suspend fun toggle(page: Int, id: Int) = onThread { Native.toggleWidget(handle, page, id) }
+
+    override suspend fun fill(page: Int, id: Int, text: String) = onThread { Native.setTextWidgetValue(handle, page, id, text) }
+
+    /** [signature]'s key is its picture's path */
+    override suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float) =
+        onThread { Native.addSignature(handle, page, signature.key, x, y, width, height) }
+
+    override suspend fun transformAnnot(page: Int, id: Int, matrix: FloatArray, borderScale: Float) = onThread { Native.transformAnnot(handle, page, id, matrix, borderScale) }
+
+    override suspend fun setAnnotStyle(page: Int, id: Int, rgb: FloatArray?, width: Float) = onThread { Native.setAnnotStyle(handle, page, id, rgb, width) }
+
+    override suspend fun undoable() = onThread { Native.canUndo(handle) to Native.canRedo(handle) }
+
+    override suspend fun undoEdit() = onThread { Native.undo(handle) }
+
+    override suspend fun redoEdit() = onThread { Native.redo(handle) }
+
+    override suspend fun saveToCopy(): Boolean = onThread {
+        if (Native.canSaveIncrementally(handle)) {
+            Native.save(handle, copy.file.path, true)
+            false
+        } else {
+            val whole = File(copy.file.path + ".new")
+            try {
+                Native.save(handle, whole.path, false)
+                if (!whole.renameTo(copy.file)) throw IOException("Can't replace ${copy.file}")
+            } finally {
+                whole.delete()
+            }
+            true
+        }
+    }
+
+    override suspend fun checkpoint(): Boolean = onThread {
+        Native.canSaveIncrementally(handle).also {
+            if (it) {
+                Native.save(handle, copy.file.path, true)
+                copy.kept = true
+            }
+        }
+    }
+
+    override suspend fun reload(options: Options): Document {
+        withContext(Dispatchers.IO) { release() }
+        return try {
+            open(copy, password, options)
+        } catch (e: Exception) {
+            copy.close()
+            throw e
+        }
+    }
+
+    override fun close() {
+        release()
+        copy.close()
+    }
+
+    private fun release() {
+        if (!released.compareAndSet(false, true)) return
+        synchronized(renderers) {
+            renderers.forEach { it.close() }
+            renderers.clear()
+        }
+        runBlocking(thread) { Native.close(handle) }
+        thread.close()
+    }
+
+    companion object {
+        /**
+         * Opens [copy], which the document then owns; on failure it stays the caller's.
+         * @throws PasswordException if [password] is needed, or wrong
+         */
+        @Throws(IOException::class)
+        suspend fun open(copy: FileCopy, password: String?, options: Options): Document {
+            val thread = Executors.newSingleThreadExecutor { Thread(it, "tpz-doc") }.asCoroutineDispatcher()
+            return try {
+                withContext(thread) {
+                    val handle = Native.open(copy.file.path, password, options.em, options.publisherStyles, options.maxStore)
+                    JniDocument(handle, thread, copy, password)
+                }
+            } catch (e: Exception) {
+                thread.close()
+                throw e
+            }
+        }
+    }
+}
+
+/**
+ * A document copied into the app's files: MuPDF opens paths, and reopening a content URI's
+ * file descriptor as /proc/self/fd/N needs read access to the file behind it, which apps lack
+ */
+internal class FileCopy(val file: File, name: String) : Copy(name) {
+    override val key: String get() = file.path
+
+    override fun close() {
+        if (!kept) file.delete()
+    }
+}

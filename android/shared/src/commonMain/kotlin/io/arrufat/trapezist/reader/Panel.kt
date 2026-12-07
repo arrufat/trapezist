@@ -1,0 +1,465 @@
+package io.arrufat.trapezist.reader
+
+import io.arrufat.trapezist.core.Size
+import kotlinx.io.IOException
+import io.arrufat.trapezist.resources.*
+import org.jetbrains.compose.resources.StringResource
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.core.Annot
+import io.arrufat.trapezist.core.OutlineItem
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+private val PaneWidth = 360.dp
+
+/** What the panel shows, as a pane beside the pages or a sheet over them */
+internal class PanelContent(
+    val outline: List<OutlineItem>?,
+    val labels: List<String?>?,
+    val page: Int,
+    val sizes: List<Size>,
+    val thumbnails: Thumbnails,
+    val edits: Edits,
+    val dark: Boolean,
+    val search: SearchState?,
+    val annots: (suspend (Int) -> List<Annot>)?,
+) {
+    fun label(page: Int): String = labels.pageLabel(page)
+}
+
+internal enum class PanelTab { Contents, Pages, Annotations, Results }
+
+/** Annotations only in PDFs, Results only while searching */
+private fun PanelContent.tabs(): List<PanelTab> =
+    PanelTab.entries.filter { (it != PanelTab.Results || search != null) && (it != PanelTab.Annotations || annots != null) }
+
+/** A page, and a point down it in points */
+internal typealias Jump = (page: Int, y: Float) -> Unit
+
+/** Beside the pages, at expanded widths: stays open while reading */
+@Composable
+internal fun PanelPane(
+    content: PanelContent,
+    tab: PanelTab,
+    onTab: (PanelTab) -> Unit,
+    onJump: Jump,
+    onResult: (Int) -> Unit,
+    onAnnot: (Listed) -> Unit,
+    onClose: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .width(PaneWidth)
+            .fillMaxHeight(),
+    ) {
+        Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Start))) {
+            Row(Modifier.fillMaxWidth().padding(end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Tabs(content, tab, onTab, Modifier.weight(1f))
+                IconButton(onClick = onClose) {
+                    Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.close))
+                }
+            }
+            Body(content, tab, onJump, onResult, onAnnot, Modifier.weight(1f))
+        }
+    }
+}
+
+/** Over the pages, on phones: a jump closes it */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PanelSheet(
+    content: PanelContent,
+    tab: PanelTab,
+    onTab: (PanelTab) -> Unit,
+    onJump: Jump,
+    onResult: (Int) -> Unit,
+    onAnnot: (Listed) -> Unit,
+    onClose: () -> Unit,
+) {
+    // Fully open: a table of contents wants the height
+    val sheet = rememberSheet()
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet.state) {
+        val hide = { sheet.close(onClose) }
+        Tabs(content, tab, onTab)
+        Body(
+            content,
+            tab,
+            onJump = { page, y ->
+                onJump(page, y)
+                hide()
+            },
+            onResult = {
+                onResult(it)
+                hide()
+            },
+            onAnnot = {
+                onAnnot(it)
+                hide()
+            },
+            Modifier.fillMaxHeight(),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Tabs(content: PanelContent, tab: PanelTab, onTab: (PanelTab) -> Unit, modifier: Modifier = Modifier) {
+    val tabs = content.tabs()
+    PrimaryTabRow(selectedTabIndex = tabs.indexOf(tab).coerceAtLeast(0), modifier = modifier, containerColor = Color.Transparent) {
+        for (each in tabs) {
+            Tab(
+                selected = each == tab,
+                onClick = { onTab(each) },
+                text = {
+                    Text(
+                        stringResource(
+                            when (each) {
+                                PanelTab.Contents -> Res.string.contents
+                                PanelTab.Pages -> Res.string.pages
+                                PanelTab.Annotations -> Res.string.annotations
+                                PanelTab.Results -> Res.string.results
+                            },
+                        ),
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun Body(content: PanelContent, tab: PanelTab, onJump: Jump, onResult: (Int) -> Unit, onAnnot: (Listed) -> Unit, modifier: Modifier = Modifier) {
+    val search = content.search
+    val annots = content.annots
+    when {
+        tab == PanelTab.Annotations && annots != null -> AnnotationList(content, annots, onAnnot, modifier)
+        tab == PanelTab.Pages -> PageGrid(content, onJump = { onJump(it, 0f) }, modifier)
+        tab == PanelTab.Results && search != null -> Results(search, content::label, onResult, modifier)
+        else -> Contents(content, onJump = { onJump(it.page, it.y) }, modifier)
+    }
+}
+
+@Composable
+private fun PageGrid(content: PanelContent, onJump: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val grid = rememberLazyGridState()
+    LaunchedEffect(Unit) { grid.scrollToUpperThird(content.page) }
+    LazyVerticalGrid(
+        state = grid,
+        columns = GridCells.Adaptive(96.dp),
+        modifier = modifier,
+        contentPadding = panelListPadding(horizontal = 16.dp, top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        items(content.sizes.size, key = { it }) { page ->
+            Thumbnail(content, page, current = page == content.page, onClick = { onJump(page) })
+        }
+    }
+}
+
+@Composable
+private fun Thumbnail(content: PanelContent, page: Int, current: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val revision = content.edits.revision(page)
+    // The page as it was stays until it's drawn again
+    val image by produceState(remember(page, content.dark) { content.thumbnails.cached(page, content.dark) }, page, content.dark, revision) {
+        value = content.thumbnails.cached(page, content.dark) ?: try {
+            content.thumbnails.get(page, content.dark)
+        } catch (_: IOException) {
+            value
+        }
+    }
+    val size = content.sizes[page]
+    val shape = RoundedCornerShape(8.dp)
+    Column(
+        Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(size.width / size.height)
+                .then(if (current) Modifier.border(3.dp, colors.primary, shape) else Modifier)
+                .padding(if (current) 3.dp else 0.dp)
+                .clip(shape)
+                .background(if (content.dark) DarkPaper else Color.White),
+        ) {
+            image?.let {
+                Image(it, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
+            }
+        }
+        Text(
+            content.label(page),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (current) FontWeight.Bold else null,
+            color = if (current) colors.primary else colors.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+/** The outline as a tree, opened down to the section being read, which stands out */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun Contents(content: PanelContent, onJump: (OutlineItem) -> Unit, modifier: Modifier = Modifier) {
+    val items = content.outline
+    if (items == null) {
+        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
+        return
+    }
+    if (items.isEmpty()) {
+        PanelEmptyState(Res.string.no_contents, modifier)
+        return
+    }
+    val tree = remember(items) { Tree(items) }
+    val current = remember(tree, content.page) { tree.current(content.page) }
+    // Indices of open branches, opened down to the current section at first
+    var open by rememberSaveable(items) { mutableStateOf(tree.ancestors(current)) }
+    val openSet = remember(open) { open.toSet() }
+    val rows = remember(tree, openSet) { tree.visible(openSet) }
+    val list = rememberLazyListState()
+    LaunchedEffect(tree) {
+        val row = rows.indexOf(current)
+        if (row >= 0) list.scrollToUpperThird(row)
+    }
+    LazyColumn(
+        state = list,
+        modifier = modifier,
+        contentPadding = panelListPadding(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        items(rows, key = { it }) { i ->
+            val item = items[i]
+            val isOpen = i in openSet
+            val toggle = { open = if (isOpen) open - i else open + i }
+            Entry(
+                item = item,
+                label = if (item.page < 0) null else content.label(item.page),
+                branch = tree.hasChildren(i),
+                isOpen = isOpen,
+                current = i == current,
+                onToggle = toggle,
+                onClick = { if (item.page >= 0) onJump(item) else toggle() },
+                modifier = Modifier.animateItem(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Entry(
+    item: OutlineItem,
+    label: String?,
+    branch: Boolean,
+    isOpen: Boolean,
+    current: Boolean,
+    onToggle: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(CircleShape)
+            .background(if (current) colors.secondaryContainer else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(start = (item.depth.coerceAtMost(8) * 16).dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (branch) {
+            val turn = animateFloatAsState(if (isOpen) 90f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "chevron")
+            IconButton(onClick = onToggle) {
+                Icon(
+                    painterResource(Res.drawable.ic_chevron_right),
+                    contentDescription = stringResource(if (isOpen) Res.string.collapse else Res.string.expand),
+                    modifier = Modifier.graphicsLayer { rotationZ = turn.value },
+                )
+            }
+        } else {
+            Spacer(Modifier.size(48.dp))
+        }
+        Text(
+            item.title,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (current) FontWeight.SemiBold else null,
+            color = if (current) colors.onSecondaryContainer else colors.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+        )
+        if (label != null) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (current) colors.onSecondaryContainer else colors.onSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 12.dp),
+            )
+        }
+    }
+}
+
+private class Tree(private val items: List<OutlineItem>) {
+    fun hasChildren(i: Int): Boolean = i + 1 < items.size && items[i + 1].depth > items[i].depth
+
+    /** The last entry at or before [page]; -1 if none */
+    fun current(page: Int): Int = items.indexOfLast { it.page in 0..page }
+
+    /** The branches that must be open to show [i] */
+    fun ancestors(i: Int): List<Int> {
+        if (i < 0) return emptyList()
+        val found = mutableListOf<Int>()
+        var depth = items[i].depth
+        for (j in i - 1 downTo 0) {
+            if (items[j].depth < depth) {
+                found += j
+                depth = items[j].depth
+            }
+        }
+        return found
+    }
+
+    fun visible(open: Set<Int>): List<Int> {
+        val shown = mutableListOf<Int>()
+        // Entries deeper than this are inside a closed branch
+        var hiddenBelow = Int.MAX_VALUE
+        for ((i, item) in items.withIndex()) {
+            if (item.depth > hiddenBelow) continue
+            hiddenBelow = Int.MAX_VALUE
+            shown += i
+            if (hasChildren(i) && i !in open) hiddenBelow = item.depth
+        }
+        return shown
+    }
+}
+
+@Composable
+internal fun PanelEmptyState(message: StringResource, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+        Text(
+            stringResource(message),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+internal fun panelListPadding(horizontal: Dp = 12.dp, top: Dp = 0.dp, extraBottom: Dp = 24.dp) = PaddingValues(
+    start = horizontal,
+    end = horizontal,
+    top = top,
+    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + extraBottom,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+internal class Sheet(val state: SheetState, private val scope: CoroutineScope) {
+    /** Slides it away, then [then], as closing it from inside should */
+    fun close(then: () -> Unit) {
+        scope.launch { state.hide() }.invokeOnCompletion { then() }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun rememberSheet(): Sheet {
+    val state = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
+    val scope = rememberCoroutineScope()
+    return remember(state, scope) { Sheet(state, scope) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ReaderSheet(
+    title: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.(close: (() -> Unit) -> Unit) -> Unit,
+) {
+    val sheet = rememberSheet()
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet.state) {
+        Column(
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            content(sheet::close)
+        }
+    }
+}

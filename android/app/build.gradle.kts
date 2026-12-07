@@ -1,7 +1,6 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.kotlin.serialization)
 }
 
 /** The checkout this app lives in, whose Zig core it builds */
@@ -69,6 +68,7 @@ dependencies {
 
     // Its libmupdf_java.so goes in the APK beside libtrapezist.so
     implementation(libs.mupdf.fitz)
+    implementation(project(":shared"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
@@ -76,9 +76,6 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.androidx.datastore)
-    implementation(libs.kotlinx.serialization.json)
 }
 
 /** A MuPDF prefix per ABI for `zig build -Dmupdf-prefix`: include/ and lib/libmupdf_java.so */

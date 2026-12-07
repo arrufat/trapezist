@@ -7,10 +7,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.core.os.BundleCompat
 
 class MainActivity : ComponentActivity() {
-    private val model: ViewerModel by viewModels()
+    private val model: ViewerModel by viewModels {
+        viewModelFactory {
+            initializer { ViewerModel(AndroidPlatform.get(application), createSavedStateHandle()) }
+        }
+    }
 
     private var handled = ArrayList<Uri>()
 
@@ -22,7 +29,7 @@ class MainActivity : ComponentActivity() {
         // saw, or with the one that started its task, long handled: only the first is opened
         val data = intent?.data
         // Without saved state, it may be the task's old intent, its read grant gone with the last process
-        if (data != null && data !in handled) model.open(data, quiet = savedInstanceState == null)
+        if (data != null && data !in handled) model.open(Place(data.toString()), quiet = savedInstanceState == null)
         data?.let(::handle)
         setContent {
             TrapezistTheme {
@@ -36,7 +43,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         intent.data?.let { uri ->
             handle(uri)
-            model.leave { model.open(uri) }
+            model.leave { model.open(Place(uri.toString())) }
         }
     }
 

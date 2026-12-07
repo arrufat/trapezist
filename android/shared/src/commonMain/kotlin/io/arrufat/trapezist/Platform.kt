@@ -1,0 +1,139 @@
+package io.arrufat.trapezist
+
+import androidx.compose.material3.ColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.window.DialogProperties
+import io.arrufat.trapezist.core.Copy
+import io.arrufat.trapezist.core.Document
+import io.arrufat.trapezist.core.Signature
+import io.arrufat.trapezist.data.JsonStore
+import io.arrufat.trapezist.data.RecentList
+import io.arrufat.trapezist.data.Recovery
+import io.arrufat.trapezist.data.Settings
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.io.IOException
+
+/**
+ * Where a document lives, as the platform names it: a content URI on Android, a file the page
+ * was given on the web. Opening it again, and saving to it, go through [Documents].
+ */
+data class Place(val key: String)
+
+/** Size and last change as the source tells them, to see whether it changed meanwhile */
+data class Stamp(val size: Long?, val modified: Long?)
+
+/** The source can't be read any more, as when the right to it is gone with an old process */
+class NoAccessException(message: String? = null) : IOException(message)
+
+/** Documents where they live, and the copies the core opens */
+interface Documents {
+    /** A copy of [place] for the core to open; the caller closes it */
+    @Throws(IOException::class)
+    suspend fun fetch(place: Place): Copy
+
+    suspend fun stamp(place: Place): Stamp
+
+    /** Whether [place] may be written: some are only lent to read, as a mail attachment */
+    suspend fun canWrite(place: Place): Boolean
+
+    /** Writes [copy], as saved, over [place] */
+    @Throws(IOException::class)
+    suspend fun write(copy: Copy, place: Place)
+
+    /**
+     * Opens [copy], which the document then owns; on failure it stays the caller's.
+     * @throws io.arrufat.trapezist.core.PasswordException if [password] is needed, or wrong
+     */
+    @Throws(IOException::class)
+    suspend fun open(copy: Copy, password: String?, options: Document.Options): Document
+
+    /** The copy a checkpoint kept under [key], named [name]; null if it's gone */
+    suspend fun copyOf(key: String, name: String): Copy?
+
+    /** Drops copies a process that died left behind, all but [keep] */
+    suspend fun sweepCopies(keep: String?)
+
+    /** The bytes MuPDF may cache */
+    val maxStore: Long
+}
+
+/** Pictures of signatures, kept to sign with again */
+interface Signatures {
+    /** Newest first */
+    suspend fun list(): List<Signature>
+
+    /** Null if it can't be kept */
+    suspend fun save(picture: ImageBitmap): Signature?
+
+    suspend fun delete(signature: Signature)
+
+    /** Null if it can't be read */
+    suspend fun picture(signature: Signature): ImageBitmap?
+}
+
+/** What the reader needs from the system it runs on */
+interface Platform {
+    val documents: Documents
+
+    val settings: JsonStore<Settings>
+    val recentList: JsonStore<RecentList>
+    val recovery: JsonStore<Recovery?>
+
+    /** Keeps the right to read [place], and to write it where allowed, so it opens after a restart */
+    fun keepGrant(place: Place)
+
+    /** Lets go of what [keepGrant] kept */
+    fun releaseGrant(place: Place)
+
+    suspend fun hasCover(place: Place): Boolean
+
+    suspend fun cover(place: Place): ImageBitmap?
+
+    suspend fun saveCover(place: Place, cover: ImageBitmap)
+
+    suspend fun deleteCover(place: Place)
+
+    /** Null where signatures can't be put on pages yet */
+    val signatures: Signatures?
+
+    /** Says [message] briefly, out of the way */
+    fun notify(message: String)
+
+    fun copyText(label: String, text: String)
+
+    fun shareText(text: String)
+
+    /** False if nothing can open it */
+    fun openUri(uri: String): Boolean
+
+    /** A date and time, short, in the reader's language */
+    fun formatDateTime(epochSeconds: Long): String
+
+    /** Where files are read and written */
+    val io: CoroutineDispatcher
+}
+
+val LocalPlatform = staticCompositionLocalOf<Platform> { error("No platform") }
+
+/** The theme's colors: the wallpaper's where the platform has them */
+@Composable
+expect fun platformColorScheme(dark: Boolean): ColorScheme
+
+/** Asks for a document to open; [onPick] gets it */
+@Composable
+expect fun rememberOpenDocument(onPick: (Place) -> Unit): () -> Unit
+
+/** Asks where to save a copy, suggesting a name; [onPick] gets the place, or null if none was chosen */
+@Composable
+expect fun rememberSaveCopy(onPick: (Place?) -> Unit): (name: String) -> Unit
+
+/** A dialog over the whole window, edge to edge where the platform draws behind its bars */
+expect fun fullScreenDialog(): DialogProperties
+
+/** Kept from shrinking: JNI makes these by their constructors */
+@OptIn(ExperimentalMultiplatform::class)
+@OptionalExpectation
+@Target(AnnotationTarget.CLASS)
+expect annotation class Keep()

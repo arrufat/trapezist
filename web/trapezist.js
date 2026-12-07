@@ -103,6 +103,11 @@ export class TrapezistDocument {
         return this.#tpz.call(method, [this.#handle, ...args], [], signal);
     }
 
+    /** A Core method by name for this document, as Trapezist.call, without the handle */
+    call(method, args = [], signal = null) {
+        return this.#call(method, args, signal);
+    }
+
     close() {
         return this.#call('close');
     }

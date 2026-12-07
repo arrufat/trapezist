@@ -1,0 +1,242 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
+package io.arrufat.trapezist.web
+
+import androidx.compose.ui.graphics.ImageBitmap
+import io.arrufat.trapezist.Documents
+import io.arrufat.trapezist.NoAccessException
+import io.arrufat.trapezist.Place
+import io.arrufat.trapezist.Platform
+import io.arrufat.trapezist.Signatures
+import io.arrufat.trapezist.Stamp
+import io.arrufat.trapezist.core.Copy
+import io.arrufat.trapezist.core.Document
+import io.arrufat.trapezist.data.JsonStore
+import io.arrufat.trapezist.data.RecentList
+import io.arrufat.trapezist.data.Recovery
+import io.arrufat.trapezist.data.Settings
+import kotlin.js.Promise
+import kotlinx.browser.localStorage
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.await
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.io.IOException
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.Json
+
+/**
+ * The browser's side. Documents are files the page was given, held while it's open, or
+ * addresses to fetch; saving downloads a copy. Settings outlive the page in localStorage;
+ * the recent documents last as long as the page, as their files do.
+ */
+object WebPlatform : Platform {
+    override val io: CoroutineDispatcher = Dispatchers.Default
+
+    override val documents: Documents = WebDocuments
+
+    override val settings: JsonStore<Settings> = LocalStorageJson("trapezist.settings", Settings.serializer(), Settings())
+
+    override val recentList: JsonStore<RecentList> = MemoryJson(RecentList())
+
+    override val recovery: JsonStore<Recovery?> = MemoryJson(null)
+
+    override fun keepGrant(place: Place) {}
+
+    override fun releaseGrant(place: Place) {
+        PickedFiles.forget(place)
+    }
+
+    private val covers = HashMap<String, ImageBitmap>()
+
+    override suspend fun hasCover(place: Place): Boolean = place.key in covers
+
+    override suspend fun cover(place: Place): ImageBitmap? = covers[place.key]
+
+    override suspend fun saveCover(place: Place, cover: ImageBitmap) {
+        covers[place.key] = cover
+    }
+
+    override suspend fun deleteCover(place: Place) {
+        covers.remove(place.key)
+    }
+
+    /** Not yet: the core puts a signature on a page from a file */
+    override val signatures: Signatures? = null
+
+    override fun notify(message: String) = showNotice(message)
+
+    override fun copyText(label: String, text: String) = writeClipboard(text)
+
+    override fun shareText(text: String) = shareOrCopy(text)
+
+    override fun openUri(uri: String): Boolean {
+        openWindow(uri)
+        return true
+    }
+
+    override fun formatDateTime(epochSeconds: Long): String = dateTime(epochSeconds.toDouble() * 1000)
+}
+
+/** Files picked in the page, by place, while the page lives */
+internal object PickedFiles {
+    private val files = HashMap<String, JsAny>()
+    private var next = 0
+
+    fun add(file: JsAny): Place = Place("picked:${next++}:${fileName(file)}").also { files[it.key] = file }
+
+    operator fun get(place: Place): JsAny? = files[place.key]
+
+    fun forget(place: Place) {
+        files.remove(place.key)
+    }
+}
+
+/** Where a copy is downloaded to, named for it */
+private const val DOWNLOAD = "download:"
+
+/** An address to fetch, as ?file= gives */
+private const val URL = "url:"
+
+private object WebDocuments : Documents {
+    override suspend fun fetch(place: Place): Copy {
+        val fileName: String
+        val bytes: JsAny = when {
+            place.key.startsWith("picked:") -> {
+                val file = PickedFiles[place] ?: throw NoAccessException()
+                fileName = fileName(file)
+                call { readFile(file) }
+            }
+            place.key.startsWith(URL) -> {
+                val url = place.key.removePrefix(URL)
+                fileName = url.substringAfterLast('/').substringBefore('?')
+                call { fetchBytes(url) }
+            }
+            else -> throw NoAccessException()
+        }
+        return MemoryCopy(bytes, fileName, fileName.substringBeforeLast('.').ifBlank { fileName })
+    }
+
+    override suspend fun stamp(place: Place): Stamp {
+        val file = PickedFiles[place] ?: return Stamp(null, null)
+        return Stamp(fileSize(file).toLong(), fileModified(file).toLong())
+    }
+
+    /** Only downloads: a page can't write over the file it was given */
+    override suspend fun canWrite(place: Place): Boolean = place.key.startsWith(DOWNLOAD)
+
+    override suspend fun write(copy: Copy, place: Place) {
+        if (!place.key.startsWith(DOWNLOAD)) throw IOException("Can't write ${place.key}")
+        download((copy as MemoryCopy).bytes, place.key.removePrefix(DOWNLOAD))
+    }
+
+    override suspend fun open(copy: Copy, password: String?, options: Document.Options): Document =
+        WebDocument.open(copy as MemoryCopy, password, options)
+
+    override suspend fun copyOf(key: String, name: String): Copy? = null
+
+    override suspend fun sweepCopies(keep: String?) {}
+
+    /** Of the module's 4 GB at most */
+    override val maxStore: Long = 256L * 1024 * 1024
+}
+
+/** Kept for the page's life */
+private class MemoryJson<T>(initial: T) : JsonStore<T> {
+    private val state = MutableStateFlow(initial)
+
+    override val data: Flow<T> = state
+
+    override suspend fun update(transform: (T) -> T) {
+        state.value = transform(state.value)
+    }
+}
+
+/** Kept in localStorage under [key] */
+private class LocalStorageJson<T>(private val key: String, private val serializer: KSerializer<T>, default: T) : JsonStore<T> {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val state = MutableStateFlow(
+        localStorage.getItem(key)?.let { runCatching { json.decodeFromString(serializer, it) }.getOrNull() } ?: default,
+    )
+
+    override val data: Flow<T> = state
+
+    override suspend fun update(transform: (T) -> T) {
+        val value = transform(state.value)
+        state.value = value
+        runCatching { localStorage.setItem(key, json.encodeToString(serializer, value)) }
+    }
+}
+
+/** The place a picked or dropped file opens from */
+fun placeOf(file: JsAny): Place = PickedFiles.add(file)
+
+/** The document at [url], fetched */
+fun urlPlace(url: String): Place = Place(URL + url)
+
+/** A save's place: a download named [name] */
+fun downloadPlace(name: String): Place = Place(DOWNLOAD + name)
+
+private fun fileName(file: JsAny): String = js("file.name")
+
+private fun fileSize(file: JsAny): Double = js("file.size")
+
+private fun fileModified(file: JsAny): Double = js("file.lastModified")
+
+private fun readFile(file: JsAny): Promise<JsAny> = js("file.arrayBuffer().then((b) => new Uint8Array(b))")
+
+private fun fetchBytes(url: String): Promise<JsAny> =
+    js("fetch(url).then((r) => r.ok ? r.arrayBuffer() : Promise.reject(new Error(url + ': HTTP ' + r.status))).then((b) => new Uint8Array(b))")
+
+private fun download(bytes: JsAny, name: String) {
+    js(
+        """{
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }""",
+    )
+}
+
+private fun writeClipboard(text: String) {
+    js("navigator.clipboard?.writeText(text)")
+}
+
+private fun shareOrCopy(text: String) {
+    js("navigator.share ? navigator.share({ text }).catch(() => {}) : navigator.clipboard?.writeText(text)")
+}
+
+private fun openWindow(uri: String) {
+    js("window.open(uri, '_blank', 'noopener')")
+}
+
+private fun dateTime(millis: Double): String =
+    js("new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(millis))")
+
+/** A line of text over the bottom of the page for a few seconds, as Android's toasts */
+private fun showNotice(message: String) {
+    js(
+        """{
+        const old = document.getElementById('tpz-notice');
+        if (old) old.remove();
+        const notice = document.createElement('div');
+        notice.id = 'tpz-notice';
+        notice.textContent = message;
+        notice.setAttribute('role', 'status');
+        Object.assign(notice.style, {
+            position: 'fixed', left: '50%', bottom: '32px', transform: 'translateX(-50%)',
+            maxWidth: 'min(90vw, 560px)', padding: '12px 20px', borderRadius: '24px',
+            background: 'rgba(32, 33, 36, 0.92)', color: 'white', font: '14px system-ui, sans-serif',
+            zIndex: '10', pointerEvents: 'none', transition: 'opacity 0.3s',
+        });
+        document.body.append(notice);
+        setTimeout(() => { notice.style.opacity = '0'; }, 2500);
+        setTimeout(() => notice.remove(), 2900);
+    }""",
+    )
+}

@@ -1,0 +1,240 @@
+package io.arrufat.trapezist.reader
+
+import org.jetbrains.compose.resources.StringResource
+import io.arrufat.trapezist.resources.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import org.jetbrains.compose.resources.stringResource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.core.Selection
+import kotlin.math.roundToInt
+
+/** How big a handle looks, inside a finger's target */
+private val HandleSize = 22.dp
+private val HandleTarget = 48.dp
+
+/** A point on a page in its points, and how many points a screen pixel is */
+internal class PagePoint(val page: Int, val x: Float, val y: Float, val pointsPerPixel: Float)
+
+/** The page point under [at], in the pages' box; null between pages */
+internal fun pagePointAt(rows: Rows, list: LazyListState, zoom: ZoomState, at: Offset): PagePoint? {
+    val info = list.layoutInfo
+    val item = info.visibleItemsInfo.firstOrNull {
+        val top = it.offset - info.viewportStartOffset
+        at.y >= top && at.y < top + it.size
+    } ?: return null
+    val page = rows.pageAt(item.index, at.x, zoom) ?: return null
+    val placement = placementOf(rows, list, zoom, page) ?: return null
+    val pt = placement.toPoints(at)
+    return PagePoint(page, pt.x, pt.y, 1f / placement.scale)
+}
+
+/** Where a page is in the pages' box: its corner, and pixels per point */
+internal class Placement(val left: Float, val top: Float, val scale: Float) {
+    fun x(points: Float) = left + points * scale
+    fun y(points: Float) = top + points * scale
+    fun toPoints(at: Offset) = Offset((at.x - left) / scale, (at.y - top) / scale)
+}
+
+/** Null when [page] is off screen */
+internal fun placementOf(rows: Rows, list: LazyListState, zoom: ZoomState, page: Int): Placement? {
+    val info = list.layoutInfo
+    val item = info.visibleItemsInfo.firstOrNull { it.index == rows.rowOf(page) } ?: return null
+    return Placement(rows.left(page, zoom).toFloat(), (item.offset - info.viewportStartOffset).toFloat(), rows.scale(page, zoom))
+}
+
+internal fun DrawScope.drawSelection(rects: FloatArray, scale: Float, color: Color) {
+    for (i in rects.indices step 4) {
+        drawRect(
+            color,
+            Offset(rects[i] * scale, rects[i + 1] * scale),
+            Size((rects[i + 2] - rects[i]) * scale, (rects[i + 3] - rects[i + 1]) * scale),
+        )
+    }
+}
+
+/**
+ * A handle at each end of [selection] to drag it, and above, unless a handle is held, what can be
+ * done with the text
+ */
+@Composable
+internal fun BoxScope.SelectionOverlay(
+    selection: Selection,
+    placement: Placement,
+    clearTop: Dp,
+    dragging: Boolean,
+    onDrag: (end: Boolean, to: Offset) -> Unit,
+    onDragging: (Boolean) -> Unit,
+    onHighlight: (() -> Unit)?,
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+    onSelectPage: () -> Unit,
+    onSearch: () -> Unit,
+) {
+    val r = selection.rects
+    if (r.isEmpty()) return
+    val last = r.size - 4
+    // Where the handles hang, and the middle of the line each one moves
+    val start = Offset(placement.x(r[0]), placement.y(r[3]))
+    val end = Offset(placement.x(r[last + 2]), placement.y(r[last + 3]))
+    val startLine = Offset(placement.x(r[0]), placement.y((r[1] + r[3]) / 2))
+    val endLine = Offset(placement.x(r[last + 2]), placement.y((r[last + 1] + r[last + 3]) / 2))
+    Handle(start, end = false, line = startLine, placement, onDrag, onDragging)
+    Handle(end, end = true, line = endLine, placement, onDrag, onDragging)
+    if (!dragging) {
+        FloatingBar(placement, r, clearTop, below = HandleSize, padding = PaddingValues(horizontal = 4.dp)) {
+            if (onHighlight != null) Action(Res.string.highlight, onHighlight)
+            Action(Res.string.copy, onCopy)
+            Action(Res.string.share, onShare)
+            Action(Res.string.select_page, onSelectPage)
+            Action(Res.string.search, onSearch)
+        }
+    }
+}
+
+@Composable
+internal fun FloatingBar(
+    placement: Placement,
+    rects: FloatArray,
+    clearTop: Dp,
+    below: Dp = 0.dp,
+    padding: PaddingValues = PaddingValues(4.dp),
+    content: @Composable RowScope.() -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        shadowElevation = 6.dp,
+        modifier = Modifier.floatBeside(placement, rects, clearTop, below),
+    ) {
+        Row(Modifier.padding(padding), verticalAlignment = Alignment.CenterVertically, content = content)
+    }
+}
+
+/**
+ * Above [rects] if there's room under [clearTop], else [below] under them; centered across, within
+ * the screen
+ */
+@Composable
+private fun Modifier.floatBeside(placement: Placement, rects: FloatArray, clearTop: Dp, below: Dp = 0.dp): Modifier {
+    val density = LocalDensity.current
+    val gap = with(density) { 8.dp.toPx() }
+    var minX = Float.POSITIVE_INFINITY
+    var minY = Float.POSITIVE_INFINITY
+    var maxX = Float.NEGATIVE_INFINITY
+    var maxY = Float.NEGATIVE_INFINITY
+    for (i in rects.indices step 4) {
+        if (rects[i] < minX) minX = rects[i]
+        if (rects[i + 1] < minY) minY = rects[i + 1]
+        if (rects[i + 2] > maxX) maxX = rects[i + 2]
+        if (rects[i + 3] > maxY) maxY = rects[i + 3]
+    }
+    val above = placement.y(minY) - gap
+    val under = placement.y(maxY) + gap + with(density) { below.toPx() }
+    val middle = (placement.x(minX) + placement.x(maxX)) / 2
+    val minTop = with(density) { clearTop.toPx() }
+    return layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+        layout(placeable.width, placeable.height) {
+            val top = if (above - placeable.height >= minTop) above - placeable.height else under
+            val left = (middle - placeable.width / 2f).coerceIn(gap, maxOf(gap, constraints.maxWidth - placeable.width - gap))
+            placeable.place(left.roundToInt(), top.roundToInt())
+        }
+    }
+}
+
+@Composable
+private fun Action(label: StringResource, onClick: () -> Unit) {
+    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 10.dp)) {
+        Text(stringResource(label), style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+/**
+ * A teardrop hanging from [at], pointing up at the text. Dragged, it moves its end, keeping the
+ * finger as far from [line] as it began.
+ */
+@Composable
+private fun Handle(
+    at: Offset,
+    end: Boolean,
+    line: Offset,
+    placement: Placement,
+    onDrag: (end: Boolean, to: Offset) -> Unit,
+    onDragging: (Boolean) -> Unit,
+) {
+    val color = LocalTextSelectionColors.current.handleColor
+    val latestLine by rememberUpdatedState(line)
+    val latestPlacement by rememberUpdatedState(placement)
+    val density = LocalDensity.current
+    val target = with(density) { HandleTarget.toPx() }
+    val size = with(density) { HandleSize.toPx() }
+    // The target's corner, so the teardrop's point is at [at]
+    val corner = if (end) Offset(at.x - (target - size) / 2, at.y) else Offset(at.x - (target + size) / 2, at.y)
+    Box(
+        Modifier
+            .offset { IntOffset(corner.x.roundToInt(), corner.y.roundToInt()) }
+            .size(HandleTarget)
+            .pointerInput(end) {
+                var finger = Offset.Zero
+                var fromLine = Offset.Zero
+                detectDragGestures(
+                    onDragStart = { down ->
+                        onDragging(true)
+                        finger = Offset(corner.x + down.x, corner.y + down.y)
+                        fromLine = latestLine - finger
+                    },
+                    onDragEnd = { onDragging(false) },
+                    onDragCancel = { onDragging(false) },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        finger += amount
+                        onDrag(end, latestPlacement.toPoints(finger + fromLine))
+                    },
+                )
+            },
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        val shape = if (end) {
+            RoundedCornerShape(topStartPercent = 0, topEndPercent = 50, bottomEndPercent = 50, bottomStartPercent = 50)
+        } else {
+            RoundedCornerShape(topStartPercent = 50, topEndPercent = 0, bottomEndPercent = 50, bottomStartPercent = 50)
+        }
+        Box(
+            Modifier
+                .size(HandleSize)
+                .clip(shape)
+                .background(color),
+        )
+    }
+}

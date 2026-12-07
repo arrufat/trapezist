@@ -1,0 +1,195 @@
+package io.arrufat.trapezist.reader
+
+import io.arrufat.trapezist.resources.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.FloatingToolbarDefaults.VibrantFloatingActionButton
+import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
+import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.core.Document
+import io.arrufat.trapezist.core.Selection
+import io.arrufat.trapezist.data.Settings
+
+/** What a finger does on the pages while annotating; [Hand] scrolls, as when reading */
+enum class Tool { Hand, Marker, Pen, Note }
+
+/**
+ * The tools, the chosen one tapped again to scroll; signatures, the marker's or pen's style, undo
+ * and redo; its button ends annotating
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun AnnotateToolbar(
+    tool: Tool,
+    onTool: (Tool) -> Unit,
+    settings: Settings,
+    onUpdateSettings: ((Settings) -> Settings) -> Unit,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    /** Null where signatures can't be put on pages */
+    onSign: (() -> Unit)?,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var choosing by remember { mutableStateOf(false) }
+    HorizontalFloatingToolbar(
+        expanded = true,
+        modifier = modifier,
+        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+        floatingActionButton = {
+            VibrantFloatingActionButton(onClick = onDone) {
+                Icon(painterResource(Res.drawable.ic_check), contentDescription = stringResource(Res.string.done))
+            }
+        },
+    ) {
+        VibrantToggleButton(tool == Tool.Marker, { onTool(if (it) Tool.Marker else Tool.Hand) }, settings.markKind.icon, settings.markKind.label)
+        VibrantToggleButton(tool == Tool.Pen, { onTool(if (it) Tool.Pen else Tool.Hand) }, Res.drawable.ic_stylus, Res.string.pen)
+        VibrantToggleButton(tool == Tool.Note, { onTool(if (it) Tool.Note else Tool.Hand) }, Res.drawable.ic_sticky_note_2, Res.string.note)
+        if (onSign != null) {
+            IconButton(onClick = onSign) {
+                Icon(painterResource(Res.drawable.ic_signature), contentDescription = stringResource(Res.string.signature))
+            }
+        }
+        val pen = tool == Tool.Pen
+        val color = if (pen) settings.penColor else settings.markColor
+        Box {
+            IconButton(onClick = { choosing = true }) {
+                Box(
+                    Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onPrimaryContainer)
+                        .padding(2.dp)
+                        .clip(CircleShape)
+                        .background(Color(color)),
+                )
+            }
+            DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                if (pen) {
+                    InkChoices(
+                        settings.penWidth,
+                        color,
+                        onWidth = { width -> onUpdateSettings { it.copy(penWidth = width) } },
+                        onColor = { chosen ->
+                            onUpdateSettings { it.copy(penColor = chosen) }
+                            choosing = false
+                        },
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                } else {
+                    MarkupChoices(
+                        settings.markKind,
+                        color,
+                        onKind = { kind ->
+                            onUpdateSettings { it.copy(markKind = kind) }
+                            onTool(Tool.Marker)
+                        },
+                        onColor = { chosen ->
+                            onUpdateSettings { it.copy(markColor = chosen) }
+                            onTool(Tool.Marker)
+                            choosing = false
+                        },
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+            }
+        }
+        IconButton(onClick = onUndo, enabled = canUndo) {
+            Icon(painterResource(Res.drawable.ic_undo), contentDescription = stringResource(Res.string.undo))
+        }
+        IconButton(onClick = onRedo, enabled = canRedo) {
+            Icon(painterResource(Res.drawable.ic_redo), contentDescription = stringResource(Res.string.redo))
+        }
+    }
+}
+
+/**
+ * A finger or stylus drawn across the pages, if [draws] takes its kind; [onCancel] if a second
+ * finger comes to pinch or scroll. A stylus's eraser goes to [onErase]. Restarts when [key]
+ * changes, as the callbacks may then.
+ */
+internal fun Modifier.drawing(
+    key: Any?,
+    enabled: Boolean,
+    draws: (PointerType) -> Boolean,
+    onDrag: (from: Offset, to: Offset) -> Unit,
+    onEnd: () -> Unit,
+    onCancel: () -> Unit,
+    onErase: (Offset) -> Unit,
+): Modifier =
+    if (!enabled) {
+        this
+    } else {
+        pointerInput(key) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                if (down.type == PointerType.Eraser) {
+                    down.consume()
+                    onErase(down.position)
+                    drag(down.id) { change ->
+                        change.consume()
+                        onErase(change.position)
+                    }
+                    return@awaitEachGesture
+                }
+                if (!draws(down.type)) return@awaitEachGesture
+                val from = down.position
+                var moved = false
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.changes.count { it.pressed } >= 2) {
+                        if (moved) onCancel()
+                        return@awaitEachGesture
+                    }
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    if (change.position != change.previousPosition) {
+                        // Taken before the list scrolls with it
+                        change.consume()
+                        moved = true
+                        // Points between frames too, for smooth strokes
+                        for (past in change.historical) onDrag(from, past.position)
+                        onDrag(from, change.position)
+                    }
+                }
+                if (moved) onEnd()
+            }
+        }
+    }
+
+/** The text a marker drawn [from] a point [to] another goes over, on the page it began on */
+internal suspend fun markedText(document: Document, rows: Rows, list: LazyListState, zoom: ZoomState, from: Offset, to: Offset): Selection? {
+    val start = pagePointAt(rows, list, zoom, from) ?: return null
+    val placement = placementOf(rows, list, zoom, start.page) ?: return null
+    val end = placement.toPoints(to)
+    return document.select(start.page, start.x, start.y, end.x, end.y).takeUnless { it.isEmpty }
+}

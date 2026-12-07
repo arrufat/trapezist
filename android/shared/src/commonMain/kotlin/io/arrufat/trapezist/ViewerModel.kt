@@ -1,0 +1,488 @@
+package io.arrufat.trapezist
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import io.arrufat.trapezist.core.Copy
+import io.arrufat.trapezist.core.Document
+import io.arrufat.trapezist.core.PasswordException
+import io.arrufat.trapezist.core.Renderer
+import io.arrufat.trapezist.data.Position
+import io.arrufat.trapezist.data.Recent
+import io.arrufat.trapezist.data.Recents
+import io.arrufat.trapezist.data.Recovery
+import io.arrufat.trapezist.data.Settings
+import io.arrufat.trapezist.data.Spreads
+import io.arrufat.trapezist.reader.Edits
+import io.arrufat.trapezist.reader.Thumbnails
+import io.arrufat.trapezist.resources.*
+import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.io.IOException
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
+
+/**
+ * An open document, where it came from and where reading stopped, with its renderers; closing the
+ * document closes them. [stamp] is how the source was when last read or written.
+ */
+class Opened private constructor(
+    val document: Document,
+    place: Place,
+    val start: Position,
+    internal var stamp: Stamp,
+    val renderer: Renderer,
+    /** Apart, so thumbnails never wait behind the page being read */
+    val thumbs: Renderer,
+) : AutoCloseable {
+    var place by mutableStateOf(place)
+        internal set
+
+    val thumbnails = Thumbnails(thumbs)
+
+    val edits = Edits(document, thumbnails)
+
+    override fun close() = document.close()
+
+    companion object {
+        suspend fun create(document: Document, place: Place, start: Position, stamp: Stamp): Opened = coroutineScope {
+            val pages = async { document.renderer("pages") }
+            val thumbs = async { document.renderer("thumbs") }
+            Opened(document, place, start, stamp, pages.await(), thumbs.await())
+        }
+    }
+}
+
+sealed interface Viewing {
+    data object Nothing : Viewing
+
+    data object Opening : Viewing
+
+    class Open(val opened: Opened) : Viewing
+
+    /** [wrong] after a failed attempt, [checking] while one is tried */
+    class NeedsPassword(
+        internal val place: Place,
+        internal val copy: Copy,
+        internal val stamp: Stamp,
+        /** The copy holds changes a checkpoint kept */
+        internal val recovered: Boolean,
+        val wrong: Boolean = false,
+        val checking: Boolean = false,
+    ) : Viewing {
+        val name: String get() = copy.name
+    }
+
+    class Failed(val message: StringResource, val detail: String? = null) : Viewing
+}
+
+/** Why a save stopped short, for the reader to ask what next */
+sealed interface SaveProblem {
+    /** The original can't be written, as a mail attachment: a copy can. */
+    data object ReadOnly : SaveProblem
+
+    /** The original changed since it was opened, elsewhere. */
+    data object Changed : SaveProblem
+
+    class Failed(val detail: String?) : SaveProblem
+}
+
+/**
+ * The document on screen, kept across configuration changes, and the recent ones. Its place is
+ * saved, so a new process opens it again if its read grant survived.
+ */
+class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) : ViewModel() {
+    var viewing: Viewing by mutableStateOf(Viewing.Nothing)
+        private set
+
+    private val documents = platform.documents
+    private val recents = Recents(platform)
+    private val settingsStore = platform.settings
+    private val recoveryStore = platform.recovery
+
+    /** Outlives the model, which is cleared before its document is closed */
+    private val background = CoroutineScope(SupervisorJob() + platform.io)
+
+    val recentItems: Flow<List<Recent>> = recents.items
+
+    private var job: Job? = null
+    /** Checkpoints and clears of the recovery entry, in order; joined off the main thread */
+    @Volatile
+    private var recoveryJob: Job? = null
+    private var settingsLoaded = false
+
+    var settings by mutableStateOf(Settings())
+        private set
+
+    var saveProblem by mutableStateOf<SaveProblem?>(null)
+        private set
+
+    /** What to do once the changes are saved or discarded, while asking which */
+    var leaving by mutableStateOf<(() -> Unit)?>(null)
+        private set
+
+    /** What follows a save that stopped short to ask something */
+    private var afterSave: (() -> Unit)? = null
+    private var position = Position()
+
+    init {
+        viewModelScope.launch {
+            settingsStore.data.collect {
+                settings = it
+                settingsLoaded = true
+            }
+        }
+        background.launch {
+            documents.sweepCopies(recoveryStore.data.first()?.path)
+        }
+        saved.get<String>(PLACE)?.let { open(Place(it), quiet = true) }
+    }
+
+    fun updateSettings(transform: (Settings) -> Settings) {
+        settings = transform(settings)
+        background.launch { settingsStore.update(transform) }
+    }
+
+    fun changeSpreads(choice: Spreads) = updateSettings { it.copy(spreads = choice) }
+
+    /**
+     * [quiet] for a place the user didn't just choose (restored after process death, or a task's old
+     * intent): a lost read grant then shows nothing rather than an error.
+     */
+    fun open(place: Place, quiet: Boolean = false) {
+        // Any previous document was already saved or discarded
+        if (viewing is Viewing.Open) forgetRecovery()
+        saved[PLACE] = place.key
+        start(Viewing.Opening) { load(place, quiet) }
+    }
+
+    fun closeDocument() {
+        forgetRecovery()
+        job?.cancel()
+        close()
+        saved.remove<String>(PLACE)
+    }
+
+    fun dismissFailure() {
+        if (viewing is Viewing.Failed) viewing = Viewing.Nothing
+    }
+
+    fun forget(recent: Recent) {
+        background.launch { recents.remove(recent.place) }
+    }
+
+    fun moved(opened: Opened, position: Position) {
+        this.position = position
+        background.launch { recents.moved(opened.place, position) }
+    }
+
+    /** Does [then] now, or first asks through [leaving] if there are changes to save */
+    fun leave(then: () -> Unit) {
+        val opened = (viewing as? Viewing.Open)?.opened
+        if (opened != null && opened.edits.unsaved) leaving = then else then()
+    }
+
+    fun saveAndLeave() {
+        val then = leaving ?: return
+        leaving = null
+        save(then = then)
+    }
+
+    fun discardAndLeave() {
+        val then = leaving ?: return
+        leaving = null
+        forgetRecovery()
+        then()
+    }
+
+    fun stay() {
+        leaving = null
+    }
+
+    fun dismissSaveProblem() {
+        saveProblem = null
+        afterSave = null
+    }
+
+    /** While a place for a copy is chosen; what was to follow the save still does */
+    fun beginCopy() {
+        saveProblem = null
+    }
+
+    /**
+     * Writes the changes to the source, or to [to], which becomes the source. Stops short with
+     * [saveProblem] if the source can't be written, or changed meanwhile unless [overwrite]; [then]
+     * follows success.
+     */
+    fun save(overwrite: Boolean = false, to: Place? = null, then: (() -> Unit)? = afterSave) {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (opened.edits.saving || !opened.document.isPdf) return
+        saveProblem = null
+        afterSave = null
+        opened.edits.saving = true
+        viewModelScope.launch {
+            try {
+                val target = to ?: opened.place
+                if (to == null) {
+                    val problem = checkWritable(target, opened.stamp, overwrite)
+                    if (problem != null) {
+                        saveProblem = problem
+                        afterSave = then
+                        return@launch
+                    }
+                }
+                // Once begun, finished: the copy and the original must agree
+                val reload = withContext(NonCancellable) {
+                    opened.document.saveToCopy().also { documents.write(opened.document.copy, target) }
+                }
+                // Nothing may draw from the document while it's opened again
+                if (reload) viewing = Viewing.Opening
+                val reloaded = if (reload) withContext(NonCancellable) { opened.document.reload(options()) } else null
+                if (to != null) {
+                    withContext(platform.io) { recents.keepGrant(to) }
+                    recents.moved(to, position)
+                }
+                val stamp = documents.stamp(target)
+                if (reloaded != null) {
+                    // Written anew, so read anew; the old one is closed
+                    val again = Opened.create(reloaded, target, position, stamp)
+                    viewing = Viewing.Open(again)
+                    remember(again)
+                } else {
+                    opened.place = target
+                    opened.stamp = stamp
+                    opened.edits.unsaved = false
+                    if (to != null) remember(opened)
+                }
+                recoveryJob?.cancel()
+                recoveryStore.update { null }
+                platform.notify(getString(Res.string.saved))
+                then?.invoke()
+            } catch (e: Exception) {
+                if (e !is IOException) throw e
+                // Saved, but not opened again
+                if (viewing == Viewing.Opening) viewing = Viewing.Failed(Res.string.cant_open, e.message) else saveProblem = SaveProblem.Failed(e.message)
+            } finally {
+                opened.edits.saving = false
+            }
+        }
+    }
+
+    private suspend fun checkWritable(target: Place, openedStamp: Stamp, overwrite: Boolean): SaveProblem? = coroutineScope {
+        val writable = async { documents.canWrite(target) }
+        val currentStamp = if (!overwrite) async { documents.stamp(target) } else null
+        if (!writable.await()) return@coroutineScope SaveProblem.ReadOnly
+        if (currentStamp != null && currentStamp.await() != openedStamp) return@coroutineScope SaveProblem.Changed
+        null
+    }
+
+    /**
+     * Keeps unsaved changes in the document's copy as the app goes out of sight, for a process
+     * Android stops meanwhile to open again with them
+     */
+    fun checkpoint() {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (!opened.edits.unsaved || opened.edits.saving || !opened.document.isPdf) return
+        val previous = recoveryJob
+        recoveryJob = background.launch {
+            previous?.join()
+            try {
+                // Saved meanwhile: nothing to keep
+                if (!opened.document.checkpoint() || !opened.edits.unsaved) return@launch
+                val recovery = Recovery(
+                        uri = opened.place.key,
+                        path = opened.document.copy.key,
+                        name = opened.document.name,
+                        size = opened.stamp.size,
+                        modified = opened.stamp.modified,
+                    )
+                recoveryStore.update { recovery }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Closed meanwhile, or not written: as if never kept
+            }
+        }
+    }
+
+    private fun forgetRecovery() {
+        recoveryJob?.cancel()
+        recoveryJob = background.launch { recoveryStore.update { null } }
+    }
+
+    /** [place]'s copy as a checkpoint kept it, and how the original was then; null if none */
+    private suspend fun recovered(place: Place): Pair<Copy, Stamp>? = withContext(platform.io) {
+        recoveryJob?.join()
+        val entry = recoveryStore.data.first() ?: return@withContext null
+        if (entry.uri != place.key) return@withContext null
+        val copy = documents.copyOf(entry.path, entry.name) ?: return@withContext null
+        copy to Stamp(entry.size, entry.modified)
+    }
+
+    /** Lays the open book out again at [size] points, keeping the words at [at] in view */
+    fun changeTextSize(size: Float, at: Position) {
+        if (size == settings.textSize) return
+        updateSettings { it.copy(textSize = size) }
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (!opened.document.isReflowable) return
+        viewing = Viewing.Opening
+        start(null) {
+            try {
+                val again = opened.document.reopen(options(), at)
+                recents.moved(opened.place, again.start)
+                Viewing.Open(Opened.create(again.document, opened.place, again.start, opened.stamp))
+            } catch (e: IOException) {
+                Viewing.Failed(Res.string.cant_open, e.message)
+            }
+        }
+    }
+
+    /** Tries [password]; never kept */
+    fun submitPassword(password: String) {
+        val pending = viewing as? Viewing.NeedsPassword ?: return
+        if (pending.checking) return
+        viewing = Viewing.NeedsPassword(pending.place, pending.copy, pending.stamp, pending.recovered, checking = true)
+        start(null) { attempt(pending.place, pending.copy, password, pending.stamp, pending.recovered) }
+    }
+
+    fun cancelPassword() {
+        if (viewing is Viewing.NeedsPassword) closeDocument()
+    }
+
+    /** Shows [meanwhile], unless null, then what [load] gives */
+    private fun start(meanwhile: Viewing?, load: suspend () -> Viewing) {
+        job?.cancel()
+        if (meanwhile != null) {
+            close()
+            viewing = meanwhile
+        }
+        job = viewModelScope.launch {
+            // Not cancellable midway, so a document or its copy is never dropped unclosed
+            val result = withContext(NonCancellable) { load() }
+            if (!isActive) {
+                discard(result)
+                return@launch
+            }
+            viewing = result
+            if (result is Viewing.Open) remember(result.opened)
+        }
+    }
+
+    private suspend fun load(place: Place, quiet: Boolean): Viewing = try {
+        val kept = withContext(platform.io) {
+            recents.keepGrant(place)
+            recovered(place)
+        }
+        if (kept != null) {
+            attempt(place, kept.first, null, kept.second, recovered = true)
+        } else {
+            var copied: Copy? = null
+            val (stamp, copy) = try {
+                coroutineScope {
+                    val stampDeferred = async { documents.stamp(place) }
+                    val copyDeferred = async { documents.fetch(place).also { copied = it } }
+                    stampDeferred.await() to copyDeferred.await()
+                }
+            } catch (e: Exception) {
+                copied?.close()
+                throw e
+            }
+            attempt(place, copy, null, stamp, recovered = false)
+        }
+    } catch (_: NoAccessException) {
+        if (quiet) {
+            // An old intent's grant, gone with its process; a new one may follow with the same
+            // document, whose place is kept
+            saved.remove<String>(PLACE)
+            Viewing.Nothing
+        } else {
+            // A recent document whose grant is gone can't be opened again
+            recents.remove(place)
+            Viewing.Failed(Res.string.no_access)
+        }
+    } catch (e: IOException) {
+        Viewing.Failed(Res.string.cant_open, e.message)
+    }
+
+    /** Opens [copy], which is closed unless it opens or waits for a password */
+    private suspend fun attempt(place: Place, copy: Copy, password: String?, stamp: Stamp, recovered: Boolean): Viewing = try {
+        val (start, document) = coroutineScope {
+            val recentDeferred = async { recents.find(place)?.position ?: Position() }
+            val docDeferred = async { documents.open(copy, password, options()) }
+            recentDeferred.await() to docDeferred.await()
+        }
+        position = start
+        val opened = Opened.create(document, place, start, stamp)
+        if (recovered) opened.edits.unsaved = true
+        Viewing.Open(opened)
+    } catch (_: PasswordException) {
+        Viewing.NeedsPassword(place, copy, stamp, recovered, wrong = password != null)
+    } catch (e: IOException) {
+        copy.close()
+        Viewing.Failed(Res.string.cant_open, e.message)
+    }
+
+    /** Puts it first among the recent documents, with a cover the first time */
+    private suspend fun remember(opened: Opened) {
+        val document = opened.document
+        recents.opened(opened.place, document.name, document.pageCount)
+        if (recents.hasCover(opened.place) || document.pageCount == 0) return
+        try {
+            val cover = opened.thumbs.thumbnail(0, CoverWidth, CoverHeight)
+            recents.saveCover(opened.place, cover)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Closed meanwhile, or the page didn't draw: no cover then
+        }
+    }
+
+    private suspend fun options(): Document.Options {
+        if (!settingsLoaded) {
+            settings = settingsStore.data.first()
+            settingsLoaded = true
+        }
+        return Document.Options(em = settings.textSize, maxStore = documents.maxStore)
+    }
+
+    private fun close() {
+        val was = viewing
+        viewing = Viewing.Nothing
+        discard(was)
+    }
+
+    private fun discard(viewing: Viewing) {
+        when (viewing) {
+            // Off the main thread: closing waits for the renders in progress
+            is Viewing.Open -> background.launch { viewing.opened.close() }
+            is Viewing.NeedsPassword -> background.launch { viewing.copy.close() }
+            else -> {}
+        }
+    }
+
+    override fun onCleared() {
+        job?.cancel()
+        close()
+    }
+
+    private companion object {
+        const val PLACE = "place"
+        /** In pixels: two columns of a phone's grid, at its density */
+        const val CoverWidth = 360
+        const val CoverHeight = 480
+    }
+}

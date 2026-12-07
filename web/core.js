@@ -240,6 +240,141 @@ export class Core {
         }
     }
 
+    // ---- Annotations ----
+
+    /**
+     * [{ id, type, widget, readonly, hasColor, x0, y0, x1, y1, red, green, blue, borderWidth,
+     * fontSize, contents, author, modified, inReplyTo }] in drawing order: type as
+     * TPZ_ANNOT_*, widget as TPZ_WIDGET_*, color 0 to 1, modified in Unix seconds
+     */
+    pageAnnots(handle, page) {
+        return this.#list(handle, (out, count) => this.#x.tpz_page_annots(handle, page, out, count), 80, (v, p) => {
+            const contents = v.getUint32(p + 52, true);
+            const author = v.getUint32(p + 56, true);
+            return {
+                id: v.getInt32(p, true),
+                type: v.getInt32(p + 4, true),
+                widget: v.getInt32(p + 8, true),
+                readonly: !!v.getUint8(p + 12),
+                hasColor: !!v.getUint8(p + 13),
+                ...rect(v, p + 16),
+                red: v.getFloat32(p + 32, true),
+                green: v.getFloat32(p + 36, true),
+                blue: v.getFloat32(p + 40, true),
+                borderWidth: v.getFloat32(p + 44, true),
+                fontSize: v.getFloat32(p + 48, true),
+                contents: contents ? this.#string(contents) : null,
+                author: author ? this.#string(author) : null,
+                modified: Number(v.getBigInt64(p + 64, true)),
+                inReplyTo: v.getInt32(p + 72, true),
+            };
+        });
+    }
+
+    /** The author new annotations get, in every document; null for none */
+    setAnnotAuthor(name) {
+        const n = name ? this.#cString(name) : 0;
+        try {
+            this.#x.tpz_set_annot_author(n);
+        } finally {
+            if (n) this.#x.free(n);
+        }
+    }
+
+    /** One annotation of kind, as TPZ_MARKUP_*, over rects, a flat [x0, y0, x1, y1, ...]; its id */
+    addTextMarkup(handle, page, kind, rects, rgb) {
+        return this.#withFloats([rects, rgb], ([r, c]) => this.#id(handle, (id) => this.#x.tpz_add_text_markup(handle, page, kind, r, rects.length / 4, c, id)));
+    }
+
+    /** Markup made another kind or color; its id, which may change */
+    remark(handle, page, id, kind, rgb) {
+        return this.#withFloats([rgb], ([c]) => {
+            this.#view().setInt32(this.#scratch, id, true);
+            this.#check(this.#x.tpz_remark(handle, page, this.#scratch, kind, c), handle);
+            return this.#view().getInt32(this.#scratch, true);
+        });
+    }
+
+    deleteAnnot(handle, page, id) {
+        this.#check(this.#x.tpz_delete_annot(handle, page, id), handle);
+    }
+
+    /** points: x, y pairs, strokes[i] of them in stroke i; its id */
+    addInk(handle, page, strokes, points, width, rgb, opacity) {
+        const counts = this.#malloc(strokes.length * 4);
+        try {
+            const v = this.#view();
+            strokes.forEach((n, i) => v.setInt32(counts + i * 4, n, true));
+            return this.#withFloats([points, rgb], ([p, c]) =>
+                this.#id(handle, (id) => this.#x.tpz_add_ink(handle, page, counts, strokes.length, p, points.length / 2, width, c, opacity, id)));
+        } finally {
+            this.#x.free(counts);
+        }
+    }
+
+    /** rgb null keeps the color, width 0 the stroke */
+    setAnnotStyle(handle, page, id, rgb, width) {
+        if (rgb == null) {
+            this.#check(this.#x.tpz_set_annot_style(handle, page, id, 0, width), handle);
+            return;
+        }
+        this.#withFloats([rgb], ([c]) => this.#check(this.#x.tpz_set_annot_style(handle, page, id, c, width), handle));
+    }
+
+    /** A note with its icon's corner at (x, y); its id */
+    addNote(handle, page, x, y, rgb, text) {
+        const t = this.#cString(text);
+        try {
+            return this.#withFloats([rgb], ([c]) => this.#id(handle, (id) => this.#x.tpz_add_note(handle, page, x, y, c, t, id)));
+        } finally {
+            this.#x.free(t);
+        }
+    }
+
+    setAnnotContents(handle, page, id, text) {
+        const t = this.#cString(text);
+        try {
+            this.#check(this.#x.tpz_set_annot_contents(handle, page, id, t), handle);
+        } finally {
+            this.#x.free(t);
+        }
+    }
+
+    /** m: [a, b, c, d, e, f], taking (x, y) to (a x + c y + e, b x + d y + f) */
+    transformAnnot(handle, page, id, m, borderScale) {
+        this.#withFloats([m], ([p]) => this.#check(this.#x.tpz_transform_annot(handle, page, id, p, borderScale), handle));
+    }
+
+    toggleWidget(handle, page, id) {
+        this.#check(this.#x.tpz_toggle_widget(handle, page, id), handle);
+    }
+
+    setTextWidgetValue(handle, page, id, text) {
+        const t = this.#cString(text);
+        try {
+            this.#check(this.#x.tpz_set_text_widget_value(handle, page, id, t), handle);
+        } finally {
+            this.#x.free(t);
+        }
+    }
+
+    canUndo(handle) {
+        return !!this.#x.tpz_can_undo(handle);
+    }
+
+    canRedo(handle) {
+        return !!this.#x.tpz_can_redo(handle);
+    }
+
+    /** { kind, page } of what changed: kind as TPZ_CHANGED_*, page -1 unless it's one page */
+    undo(handle) {
+        return this.#changed(handle, (out) => this.#x.tpz_undo(handle, out));
+    }
+
+    redo(handle) {
+        return this.#changed(handle, (out) => this.#x.tpz_redo(handle, out));
+    }
+
     hasUnsavedChanges(handle) {
         return !!this.#x.tpz_has_unsaved_changes(handle);
     }
@@ -350,6 +485,32 @@ export class Core {
         } finally {
             if (block) this.#x.tpz_free(block);
         }
+    }
+
+    /** Calls call with each array of numbers as floats in memory, freed after */
+    #withFloats(arrays, call) {
+        const pointers = arrays.map((a) => {
+            const p = this.#malloc(a.length * 4);
+            new Float32Array(this.#x.memory.buffer, p, a.length).set(a);
+            return p;
+        });
+        try {
+            return call(pointers);
+        } finally {
+            for (const p of pointers) this.#x.free(p);
+        }
+    }
+
+    /** A call that gives a new annotation's id through its out-parameter */
+    #id(handle, call) {
+        this.#check(call(this.#scratch), handle);
+        return this.#view().getInt32(this.#scratch, true);
+    }
+
+    #changed(handle, call) {
+        this.#check(call(this.#scratch), handle);
+        const v = this.#view();
+        return { kind: v.getInt32(this.#scratch, true), page: v.getInt32(this.#scratch + 4, true) };
     }
 
     /** A call that returns one string for tpz_free; null for none */

@@ -1,0 +1,244 @@
+package io.arrufat.trapezist.core
+
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.IntRect
+import io.arrufat.trapezist.data.Position
+import kotlin.concurrent.Volatile
+import kotlinx.io.IOException
+
+/**
+ * An open document, over libtrapezist: through JNI on Android, through the worker on the web.
+ * What both share is here; each platform makes the calls, in the order they're asked, on
+ * whatever thread its C API wants.
+ */
+abstract class Document : AutoCloseable {
+    /** The copy it was opened from, which saves go to */
+    abstract val copy: Copy
+
+    val name: String get() = copy.name
+
+    abstract val pageCount: Int
+
+    /** EPUB, FB2 and the like, laid out to a text size rather than in fixed pages */
+    abstract val isReflowable: Boolean
+
+    /** Only PDFs take annotations and are saved */
+    abstract val isPdf: Boolean
+
+    /** In points, as displayed; pages never change size */
+    abstract val pageSizes: List<Size>
+
+    /** A renderer of its own, closed with the document, so thumbnails needn't wait behind pages */
+    abstract suspend fun renderer(name: String): Renderer
+
+    private var outlineRead: List<OutlineItem>? = null
+    private var labelsRead: List<String?>? = null
+    private var labelsDone = false
+    private val linksRead = HashMap<Int, List<Link>>()
+
+    /** Depth first; read once */
+    suspend fun outline(): List<OutlineItem> = outlineRead ?: readOutline().also { outlineRead = it }
+
+    /** Each page's label, as "iv", null for a page without; null if none are labelled. Read once. */
+    suspend fun pageLabels(): List<String?>? {
+        if (!labelsDone) {
+            labelsRead = readPageLabels()
+            labelsDone = true
+        }
+        return labelsRead
+    }
+
+    /** Read once */
+    suspend fun links(page: Int): List<Link> = linksRead[page] ?: readLinks(page).also { linksRead[page] = it }
+
+    /** In reading order; a bad regular expression throws IllegalArgumentException */
+    abstract suspend fun search(page: Int, query: String, options: SearchOptions): List<SearchMatch>
+
+    /** The word at ([x], [y]) in page points; null if it's not on text */
+    suspend fun selectWord(page: Int, x: Float, y: Float): Selection? {
+        if (!textAt(page, x, y)) return null
+        val points = snapSelection(page, floatArrayOf(x, y, x, y), SNAP_WORD)
+        return select(page, points[0], points[1], points[2], points[3])
+    }
+
+    suspend fun select(page: Int, ax: Float, ay: Float, bx: Float, by: Float): Selection =
+        Selection(page, ax, ay, bx, by, selectionRects(page, ax, ay, bx, by))
+
+    suspend fun selectPage(page: Int): Selection = select(page, 0f, 0f, pageSizes[page].width, pageSizes[page].height)
+
+    suspend fun text(selection: Selection): String? = with(selection) { selectionText(page, ax, ay, bx, by) }
+
+    /**
+     * Closes this and opens its copy again with [options], as a book laid out anew at another
+     * text size, finding the words at [at] in it; where they are is its [Reopened.start]
+     */
+    @Throws(IOException::class)
+    suspend fun reopen(options: Options, at: Position): Reopened {
+        val words = wordsFrom(at.page, at.offset * pageSizes[at.page].height)
+        val count = pageCount
+        val document = reload(options)
+        // Pages move in proportion, roughly
+        val guess = if (document.pageCount == 0) 0 else minOf(document.pageCount - 1, at.page * document.pageCount / maxOf(count, 1))
+        val found = words?.let { document.findNear(it, guess) }
+        val start = if (found != null) {
+            val page = found[0].toInt()
+            Position(page, found[1] / document.pageSizes[page].height)
+        } else {
+            Position(guess)
+        }
+        return Reopened(document, start)
+    }
+
+    class Reopened(val document: Document, val start: Position)
+
+    /** In drawing order; read anew each time, as edits change them */
+    abstract suspend fun annots(page: Int): List<Annot>
+
+    /** One annotation over a selection's [rects]; its id */
+    suspend fun addMarkup(page: Int, kind: Markup, rects: FloatArray, color: Int): Int =
+        addTextMarkup(page, kind.ordinal, rects, channels(color))
+
+    /** Another kind or color for markup; its id, which may change */
+    suspend fun remark(page: Int, id: Int, kind: Markup, color: Int): Int = remark(page, id, kind.ordinal, channels(color))
+
+    abstract suspend fun deleteAnnot(page: Int, id: Int)
+
+    /** [points] as x, y pairs in page points, [strokes] of them in each stroke; its id */
+    suspend fun addInk(page: Int, strokes: IntArray, points: FloatArray, width: Float, color: Int): Int =
+        addInk(page, strokes, points, width, channels(color), alphaOf(color))
+
+    /** Its icon's corner at ([x], [y]) in page points; its id */
+    suspend fun addNote(page: Int, x: Float, y: Float, color: Int, text: String): Int = addNote(page, x, y, channels(color), text)
+
+    /** A note's text, or another annotation's comment */
+    abstract suspend fun setContents(page: Int, id: Int, text: String)
+
+    /**
+     * Checks or unchecks a checkbox, or chooses a radio button, unchoosing others in its group on
+     * any page
+     */
+    abstract suspend fun toggle(page: Int, id: Int)
+
+    abstract suspend fun fill(page: Int, id: Int, text: String)
+
+    /** [signature]'s picture, fitted in the box at ([x], [y]), [width] by [height] points */
+    abstract suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float): Int
+
+    /**
+     * Moves and scales an annotation so the box [from] goes to [to], as x0, y0, x1, y1 in points
+     */
+    suspend fun reframe(page: Int, id: Int, from: FloatArray, to: FloatArray) {
+        val sx = (to[2] - to[0]) / (from[2] - from[0])
+        val sy = (to[3] - to[1]) / (from[3] - from[1])
+        val matrix = floatArrayOf(sx, 0f, 0f, sy, to[0] - from[0] * sx, to[1] - from[1] * sy)
+        transformAnnot(page, id, matrix, (sx + sy) / 2)
+    }
+
+    /** [color] null keeps it, [width] 0 keeps it */
+    suspend fun restyle(page: Int, id: Int, color: Int?, width: Float = 0f) = setAnnotStyle(page, id, color?.let(::channels), width)
+
+    /** Whether there's an edit to undo, and one to redo */
+    abstract suspend fun undoable(): Pair<Boolean, Boolean>
+
+    suspend fun undo(): Changed = changed(undoEdit())
+
+    suspend fun redo(): Changed = changed(redoEdit())
+
+    private fun changed(kindAndPage: IntArray) = Changed(kindAndPage[1].takeIf { kindAndPage[0] == CHANGED_PAGE })
+
+    /**
+     * Writes the changes to its copy: appended to it when MuPDF can, else the whole file anew,
+     * which the document can't read on from: [reload] it then, as this returns true
+     */
+    @Throws(IOException::class)
+    abstract suspend fun saveToCopy(): Boolean
+
+    /**
+     * Writes the changes to the copy, where opening it again finds them, without writing the
+     * original; false if the copy can't take them as they are, saved incrementally
+     */
+    abstract suspend fun checkpoint(): Boolean
+
+    /** Closes this and opens its copy again, as saved */
+    @Throws(IOException::class)
+    abstract suspend fun reload(options: Options): Document
+
+    // The C API's calls, made as each platform makes them
+
+    protected abstract suspend fun readOutline(): List<OutlineItem>
+
+    protected abstract suspend fun readPageLabels(): List<String?>?
+
+    protected abstract suspend fun readLinks(page: Int): List<Link>
+
+    /** Whether the point, in [page]'s points, is on a line of text */
+    protected abstract suspend fun textAt(page: Int, x: Float, y: Float): Boolean
+
+    /** [points], `[ax, ay, bx, by]`, widened to whole characters, words or lines: 0, 1 or 2 */
+    protected abstract suspend fun snapSelection(page: Int, points: FloatArray, mode: Int): FloatArray
+
+    /** A rectangle per line of the text between the points, as `x0, y0, x1, y1` */
+    protected abstract suspend fun selectionRects(page: Int, ax: Float, ay: Float, bx: Float, by: Float): FloatArray
+
+    protected abstract suspend fun selectionText(page: Int, ax: Float, ay: Float, bx: Float, by: Float): String?
+
+    /** The first few words from [y] points down [page], to find the place again after a relayout */
+    protected abstract suspend fun wordsFrom(page: Int, y: Float): String?
+
+    /** `[page, y]` where [words] are on the page nearest [near]; null if nowhere near */
+    protected abstract suspend fun findNear(words: String, near: Int): FloatArray?
+
+    protected abstract suspend fun addTextMarkup(page: Int, kind: Int, rects: FloatArray, rgb: FloatArray): Int
+
+    protected abstract suspend fun remark(page: Int, id: Int, kind: Int, rgb: FloatArray): Int
+
+    protected abstract suspend fun addInk(page: Int, strokes: IntArray, points: FloatArray, width: Float, rgb: FloatArray, opacity: Float): Int
+
+    protected abstract suspend fun addNote(page: Int, x: Float, y: Float, rgb: FloatArray, text: String): Int
+
+    protected abstract suspend fun transformAnnot(page: Int, id: Int, matrix: FloatArray, borderScale: Float)
+
+    protected abstract suspend fun setAnnotStyle(page: Int, id: Int, rgb: FloatArray?, width: Float)
+
+    /** `[kind, page]` of what changed, kind as `TPZ_CHANGED_*` */
+    protected abstract suspend fun undoEdit(): IntArray
+
+    protected abstract suspend fun redoEdit(): IntArray
+
+    /**
+     * How to open. [em] is a reflowable document's text size in points, 0 for MuPDF's;
+     * [maxStore] the bytes MuPDF may cache, 0 for its default.
+     */
+    data class Options(val em: Float = 0f, val publisherStyles: Boolean = true, val maxStore: Long = 0)
+
+    private companion object {
+        const val SNAP_WORD = 1
+        const val CHANGED_PAGE = 0
+    }
+}
+
+/** Draws a document's pages, beside its other calls where the platform can */
+interface Renderer : AutoCloseable {
+    /** At [scale] pixels per point, or only [tile] of it, in those pixels */
+    suspend fun render(page: Int, scale: Float, dark: Boolean, tile: IntRect? = null): ImageBitmap
+
+    /** Fitted into [width] by [height] pixels */
+    suspend fun thumbnail(page: Int, width: Int, height: Int, dark: Boolean = false): ImageBitmap
+}
+
+/**
+ * A document's bytes where the core opens them, named for the reader: a file in the app's
+ * files on Android, memory on the web. Kept between attempts at a password; dropped when
+ * closed, unless a checkpoint [kept] it.
+ */
+abstract class Copy(val name: String) : AutoCloseable {
+    /** Names it to [Documents.copyOf], for a checkpoint to find it again */
+    abstract val key: String
+
+    /** Holds a checkpoint, which outlives the document */
+    @Volatile
+    var kept = false
+}
+
+/** A picture of a signature, kept to sign with again; [key] names it to the platform */
+class Signature(val key: String)

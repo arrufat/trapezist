@@ -1,0 +1,180 @@
+@file:OptIn(ExperimentalComposeUiApi::class)
+
+package io.arrufat.trapezist
+
+import io.arrufat.trapezist.resources.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.backhandler.BackHandler
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.arrufat.trapezist.home.Home
+import io.arrufat.trapezist.home.PasswordDialog
+import io.arrufat.trapezist.reader.LeaveDialog
+import io.arrufat.trapezist.reader.Reader
+import io.arrufat.trapezist.reader.SaveProblemDialog
+
+@Composable
+fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides model.platform) {
+    val pick = rememberOpenDocument { model.open(it) }
+    val copier = rememberSaveCopy { target ->
+        if (target != null) model.save(to = target) else model.dismissSaveProblem()
+    }
+    // Null until read from storage, so the prompt doesn't flash before them
+    val recents by model.recentItems.collectAsStateWithLifecycle(initialValue = null)
+    // A Surface, so text everywhere takes the theme's content color
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) {
+        when (val viewing = model.viewing) {
+            Viewing.Nothing, is Viewing.Failed, is Viewing.NeedsPassword -> {
+                val failure = viewing as? Viewing.Failed
+                val list = recents
+                when {
+                    list == null -> {}
+                    list.isEmpty() -> Prompt(onOpen = pick, failure = failure)
+                    else -> Home(
+                        recents = list,
+                        failure = failure,
+                        onOpen = pick,
+                        onPick = { model.open(it.place) },
+                        onForget = model::forget,
+                        onDismissFailure = model::dismissFailure,
+                    )
+                }
+                if (viewing is Viewing.NeedsPassword) {
+                    PasswordDialog(viewing, onSubmit = model::submitPassword, onCancel = model::cancelPassword)
+                }
+            }
+            Viewing.Opening -> Opening()
+            is Viewing.Open -> {
+                val opened = viewing.opened
+                val saveCopy = {
+                    model.beginCopy()
+                    copier("${opened.document.name}.pdf")
+                }
+                BackHandler { model.leave(model::closeDocument) }
+                Reader(
+                    opened,
+                    settings = model.settings,
+                    onUpdateSettings = model::updateSettings,
+                    onOpen = { model.leave(pick) },
+                    onSave = { model.save() },
+                    onSaveCopy = saveCopy,
+                    onMoved = { model.moved(viewing.opened, it) },
+                    onTextSize = model::changeTextSize,
+                    onSpreads = model::changeSpreads,
+                )
+                if (model.leaving != null) {
+                    LeaveDialog(opened.document.name, onSave = model::saveAndLeave, onDiscard = model::discardAndLeave, onStay = model::stay)
+                }
+                model.saveProblem?.let { problem ->
+                    SaveProblemDialog(problem, onOverwrite = { model.save(overwrite = true) }, onSaveCopy = saveCopy, onDismiss = model::dismissSaveProblem)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun Opening() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        LoadingIndicator(Modifier.size(96.dp))
+    }
+}
+
+/** Nothing open yet, or it failed: an invitation to open something */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun Prompt(onOpen: () -> Unit, failure: Viewing.Failed? = null) = BoxWithConstraints(
+    Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+) {
+    // Centered when it fits, scrolling when it doesn't, as in landscape
+    Column(
+        Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight).fillMaxWidth().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        val colors = MaterialTheme.colorScheme
+        Box(
+            Modifier
+                .size(176.dp)
+                .clip(MaterialShapes.Cookie9Sided.toShape())
+                .background(if (failure == null) colors.primaryContainer else colors.errorContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(Res.drawable.ic_description),
+                contentDescription = null,
+                modifier = Modifier.size(72.dp),
+                tint = if (failure == null) colors.onPrimaryContainer else colors.onErrorContainer,
+            )
+        }
+        Spacer(Modifier.height(32.dp))
+        Text(
+            stringResource(if (failure == null) Res.string.open_document else failure.message),
+            style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center,
+        )
+        val detail = if (failure == null) stringResource(Res.string.formats) else failure.detail
+        if (detail != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(max = 360.dp),
+            )
+        }
+        Spacer(Modifier.height(32.dp))
+        Button(
+            onClick = onOpen,
+            shapes = ButtonDefaults.shapes(),
+            contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MediumContainerHeight),
+            modifier = Modifier.height(ButtonDefaults.MediumContainerHeight),
+        ) {
+            Icon(painterResource(Res.drawable.ic_folder_open), contentDescription = null, Modifier.size(ButtonDefaults.MediumIconSize))
+            Spacer(Modifier.size(ButtonDefaults.MediumIconSpacing))
+            Text(
+                stringResource(if (failure == null) Res.string.open else Res.string.open_another),
+                style = ButtonDefaults.textStyleFor(ButtonDefaults.MediumContainerHeight),
+            )
+        }
+    }
+}

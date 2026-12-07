@@ -29,7 +29,7 @@ val bridge = tasks.register<Exec>("zigWeb") {
     }
 }
 
-// The browser app: Compose drawn on a canvas, over the bridge
+// The browser app: the shared reader, Compose drawn on a canvas, over the bridge
 kotlin {
     @OptIn(ExperimentalWasmDsl::class)
     wasmJs {
@@ -41,12 +41,10 @@ kotlin {
         wasmJsMain {
             resources.srcDir(bridge.map { it.outputs.files.singleFile })
             dependencies {
+                implementation(project(":shared"))
                 implementation(libs.compose.runtime)
-                implementation(libs.compose.foundation)
-                implementation(libs.compose.material3)
                 implementation(libs.compose.ui)
-                implementation(libs.kotlinx.browser)
-                implementation(libs.kotlinx.coroutines.core)
+                implementation(libs.jetbrains.lifecycle.viewmodel.savedstate)
             }
         }
     }
