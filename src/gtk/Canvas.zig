@@ -245,9 +245,11 @@ fn snapshot(widget: *c.GtkWidget, snap: *c.GtkSnapshot) callconv(.c) void {
     const w = c.gtk_widget_get_width(widget);
     const h = c.gtk_widget_get_height(widget);
     if (w <= 0 or h <= 0) return;
+    // Unless set to draw past its edges
+    const clips = c.gtk_widget_get_overflow(widget) == c.GTK_OVERFLOW_HIDDEN;
     const clip: c.graphene_rect_t = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = @floatFromInt(w), .height = @floatFromInt(h) } };
-    c.gtk_snapshot_push_clip(snap, &clip);
-    defer c.gtk_snapshot_pop(snap);
+    if (clips) c.gtk_snapshot_push_clip(snap, &clip);
+    defer if (clips) c.gtk_snapshot_pop(snap);
     if (s.cb) |cb| cb.on_snapshot(s.userdata, snap, w, h);
     if (s.overlay) |o| c.gtk_widget_snapshot_child(widget, o, snap);
 }
