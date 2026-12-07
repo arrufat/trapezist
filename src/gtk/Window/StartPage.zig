@@ -37,8 +37,8 @@ pub const Filter = enum {
     in_progress,
 };
 
-/// What the search entry searches: the header bar's search button looks for names, the
-/// sidebar's for text in the documents, as in Files
+/// What the search entry searches, as its Name | Content toggle says: Ctrl+F starts with
+/// names, the sidebar's search button with the text in the documents
 pub const SearchMode = enum {
     name,
     text,
@@ -58,6 +58,8 @@ recents_stack: *c.GtkStack,
 /// The window's search entry, in its header bar, shared with the document's search; set
 /// in `connect`
 search_entry: *c.GtkSearchEntry = undefined,
+/// Name | Content, by the entry while searching
+mode_group: *c.AdwToggleGroup,
 /// How the full-text search goes, over the grid
 search_status: *c.GtkLabel,
 /// Null while not searching
@@ -70,7 +72,6 @@ full_text: FullText = undefined,
 rebuilding: bool = false,
 /// Start page header controls (packed into the window's header bar)
 open_header_btn: *c.GtkWidget,
-search_btn: *c.GtkToggleButton,
 filter_btn: *c.GtkMenuButton,
 reset_filter_btn: *c.GtkWidget,
 filter_action: *c.GSimpleAction,
@@ -181,11 +182,17 @@ pub fn create() StartPage {
     _ = c.gtk_stack_add_named(root, recents_box, "recents");
 
     // Header bar controls for the start page
-    const open_header_btn = ui.iconButton("document-open-symbolic", tr("Open Document…"), &.{});
+    const mode_group = cast(*c.AdwToggleGroup, c.adw_toggle_group_new());
+    for ([_][2][*:0]const u8{ .{ tr("Name"), "name" }, .{ tr("Content"), "text" } }) |m| {
+        const t = c.adw_toggle_new();
+        c.adw_toggle_set_label(t, m[0]);
+        c.adw_toggle_set_name(t, m[1]);
+        c.adw_toggle_group_add(mode_group, t);
+    }
+    c.gtk_widget_set_valign(cast(*c.GtkWidget, mode_group), c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, mode_group), 0);
 
-    const search_btn: *c.GtkToggleButton = cast(*c.GtkToggleButton, c.gtk_toggle_button_new());
-    c.gtk_button_set_icon_name(cast(*c.GtkButton, search_btn), "edit-find-symbolic");
-    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, search_btn), tr("Search Document Names"));
+    const open_header_btn = ui.iconButton("document-open-symbolic", tr("Open Document…"), &.{});
 
     const filter_menu = createFilterMenu();
     defer c.g_object_unref(filter_menu);
@@ -211,8 +218,8 @@ pub fn create() StartPage {
         .root = root,
         .recents_stack = recents_stack,
         .search_status = search_status,
+        .mode_group = mode_group,
         .open_header_btn = open_header_btn,
-        .search_btn = search_btn,
         .filter_btn = filter_btn,
         .reset_filter_btn = reset_filter_btn,
         .filter_action = filter_action,
@@ -264,9 +271,11 @@ pub fn connect(self: *StartPage) void {
     self.full_text = .init(w.allocator, w.io, &onFullTextUpdate, self);
     ui.connect(self.grid, "child-activated", &onCardActivated, self);
     ui.connect(self.grid, "selected-children-changed", &onSelectionChanged, self);
-    ui.connect(self.search_btn, "toggled", &onNameSearchToggled, self);
     ui.connect(w.preview.sidebar.search_toggle, "toggled", &onTextSearchToggled, self);
     self.search_entry = w.sidebar.search_entry;
+    // In the entry's row, before its options
+    c.gtk_box_insert_child_after(cast(*c.GtkBox, w.sidebar.search_bar), cast(*c.GtkWidget, self.mode_group), cast(*c.GtkWidget, w.sidebar.search_count));
+    ui.connect(self.mode_group, "notify::active-name", &onModeToggled, self);
     ui.connect(self.search_entry, "search-changed", &onSearchChanged, self);
     ui.connect(self.search_entry, "activate", &onSearchActivate, self);
     ui.connect(self.search_entry, "stop-search", &onSearchStop, self);
@@ -441,7 +450,6 @@ pub fn showHeaderButtons(self: *StartPage, shown: bool) void {
     if (!shown) self.closeSearch();
     const visible = @intFromBool(shown and self.listing());
     c.gtk_widget_set_visible(self.open_header_btn, visible);
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.search_btn), visible);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.filter_btn), visible);
 }
 
@@ -471,16 +479,21 @@ pub fn closeSearch(self: *StartPage) void {
     self.searchChanged();
 }
 
-/// Each search button pressed while searching what it searches
+/// The sidebar's search button pressed while searching the text, and the toggle saying
+/// what is searched
 fn syncSearchButtons(self: *StartPage) void {
     self.syncing_search = true;
     defer self.syncing_search = false;
-    c.gtk_toggle_button_set_active(self.search_btn, @intFromBool(self.search_mode == .name));
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.mode_group), @intFromBool(self.search_mode != null));
+    if (self.search_mode) |mode| c.adw_toggle_group_set_active_name(self.mode_group, @tagName(mode));
     c.gtk_toggle_button_set_active(self.window().preview.sidebar.search_toggle, @intFromBool(self.search_mode == .text));
 }
 
-fn onNameSearchToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*StartPage, userdata orelse return).searchToggled(.name, c.gtk_toggle_button_get_active(btn) != 0);
+fn onModeToggled(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    if (self.syncing_search or self.search_mode == null) return;
+    const name = std.mem.span(c.adw_toggle_group_get_active_name(group) orelse return);
+    self.openSearch(std.meta.stringToEnum(SearchMode, name) orelse .name);
 }
 
 fn onTextSearchToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
