@@ -145,40 +145,43 @@ fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *FullText = @ptrCast(@alignCast(userdata orelse return c.G_SOURCE_REMOVE));
     const deadline = c.g_get_monotonic_time() + SLICE_US;
     const query = self.query orelse "";
-    while (self.next < self.entries.items.len) {
+    // Told once a slice, however many documents it got done
+    var updated = false;
+    defer if (updated) self.on_update(self.userdata);
+    while (self.next < self.entries.items.len) : (self.next += 1) {
+        if (c.g_get_monotonic_time() >= deadline) return @intFromBool(c.G_SOURCE_CONTINUE);
         const e = &self.entries.items[self.next];
-        if (!e.done) {
-            const doc = e.doc orelse self.open(e) orelse {
-                e.failed = true;
+        if (e.done) continue;
+        const doc = e.doc orelse self.open(e) orelse {
+            e.failed = true;
+            e.done = true;
+            updated = true;
+            continue;
+        };
+        if (!e.started) {
+            e.started = true;
+            e.search.start(doc.pageCount(), query, 0, self.options) catch {
                 e.done = true;
+                updated = true;
                 continue;
             };
-            if (!e.started) {
-                e.started = true;
-                e.search.start(doc.pageCount(), query, 0, self.options) catch {
-                    e.done = true;
-                    continue;
-                };
-                if (!doc.searchNeedleValid(e.search.needleText(), self.options)) {
-                    // The same for every document
-                    self.invalid = true;
-                    self.idle = 0;
-                    self.on_update(self.userdata);
-                    return c.G_SOURCE_REMOVE;
-                }
+            if (!doc.searchNeedleValid(e.search.needleText(), self.options)) {
+                // The same for every document
+                self.invalid = true;
+                self.idle = 0;
+                updated = true;
+                return c.G_SOURCE_REMOVE;
             }
-            while (e.search.isRunning()) {
-                _ = e.search.stepPage(doc);
-                if (c.g_get_monotonic_time() >= deadline) return @intFromBool(c.G_SOURCE_CONTINUE);
-            }
-            e.done = true;
-            self.next += 1;
-            self.on_update(self.userdata);
-        } else self.next += 1;
-        if (c.g_get_monotonic_time() >= deadline) return @intFromBool(c.G_SOURCE_CONTINUE);
+        }
+        while (e.search.isRunning()) {
+            _ = e.search.stepPage(doc);
+            if (c.g_get_monotonic_time() >= deadline) return @intFromBool(c.G_SOURCE_CONTINUE);
+        }
+        e.done = true;
+        updated = true;
     }
     self.idle = 0;
-    self.on_update(self.userdata);
+    updated = true;
     return c.G_SOURCE_REMOVE;
 }
 
