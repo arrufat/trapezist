@@ -1005,12 +1005,12 @@ fn onGridRightClick(gesture: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userd
         c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
     }
     _ = c.gtk_widget_grab_focus(card);
-    self.showCardMenu(x, y);
+    self.showCardMenu(card, x, y);
 }
 
 /// The menu for the selected cards, at `x`, `y` in the grid: opening, the tools that fit
 /// them, and forgetting them
-fn showCardMenu(self: *StartPage, x: f64, y: f64) void {
+fn showCardMenu(self: *StartPage, card: *c.GtkWidget, x: f64, y: f64) void {
     const a = self.window().allocator;
     const total = self.selectedCount();
     if (total == 0) return;
@@ -1051,7 +1051,14 @@ fn showCardMenu(self: *StartPage, x: f64, y: f64) void {
     const src: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
     var dst = src;
     _ = c.gtk_widget_compute_point(cast(*c.GtkWidget, self.grid), self.scrolled, &src, &dst);
-    _ = menus.popupMenuAt(self.scrolled, root, dst.x, dst.y);
+    const popover = menus.popupMenuAt(self.scrolled, root, dst.x, dst.y);
+    // Its cover open while the menu is up, as the pointer leaves the card for the menu
+    if (coverOfCard(card)) |cover| {
+        cover.held = true;
+        cover.swing(true, c.ADW_EASE_OUT_CUBIC);
+        // Kept, should the card go while the menu is up
+        ui.connect(popover, "closed", &onCardMenuClosed, c.g_object_ref(card));
+    }
 }
 
 /// The menu from the keyboard, under the focused card
@@ -1059,7 +1066,7 @@ fn showCardMenuForKeyboard(self: *StartPage) void {
     const card = self.selectedCard() orelse return;
     var bounds: c.graphene_rect_t = undefined;
     if (c.gtk_widget_compute_bounds(card, cast(*c.GtkWidget, self.grid), &bounds) == 0) return;
-    self.showCardMenu(bounds.origin.x + bounds.size.width / 2, bounds.origin.y + bounds.size.height / 2);
+    self.showCardMenu(card, bounds.origin.x + bounds.size.width / 2, bounds.origin.y + bounds.size.height / 2);
 }
 
 fn onGridKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
@@ -1198,8 +1205,40 @@ fn captionLabel(text: [*:0]const u8) *c.GtkWidget {
 }
 
 /// Open while the pointer is over the cover itself, not the box around it
+/// The menu gone, its card's cover follows the pointer again
+fn onCardMenuClosed(_: *c.GtkPopover, userdata: ?*anyopaque) callconv(.c) void {
+    const card: *c.GtkWidget = cast(*c.GtkWidget, userdata orelse return);
+    defer c.g_object_unref(card);
+    const cover = coverOfCard(card) orelse return;
+    cover.held = false;
+    // Still over it, the pointer's next move says where; else it shuts
+    const over = c.gtk_widget_get_parent(card) != null and pointerOver(cover.widget);
+    if (!over) cover.swing(false, c.ADW_EASE_OUT_CUBIC);
+}
+
+/// The pointer is over `widget`
+fn pointerOver(widget: *c.GtkWidget) bool {
+    const native = c.gtk_widget_get_native(widget) orelse return false;
+    const surface = c.gtk_native_get_surface(native) orelse return false;
+    const display = c.gtk_widget_get_display(widget);
+    const seat = c.gdk_display_get_default_seat(display) orelse return false;
+    const pointer = c.gdk_seat_get_pointer(seat) orelse return false;
+    var sx: f64 = 0;
+    var sy: f64 = 0;
+    if (c.gdk_surface_get_device_position(surface, pointer, &sx, &sy, null) == 0) return false;
+    // Surface to widget coordinates
+    var nx: f64 = 0;
+    var ny: f64 = 0;
+    c.gtk_native_get_surface_transform(native, &nx, &ny);
+    const src: c.graphene_point_t = .{ .x = @floatCast(sx - nx), .y = @floatCast(sy - ny) };
+    var dst: c.graphene_point_t = undefined;
+    if (c.gtk_widget_compute_point(cast(*c.GtkWidget, native), widget, &src, &dst) == 0) return false;
+    return c.gtk_widget_contains(widget, dst.x, dst.y) != 0;
+}
+
 fn onCoverMotion(motion: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const cover: *Cover = cast(*Cover, userdata orelse return);
+    if (cover.held) return;
     const box = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, motion)) orelse return;
     var bounds: c.graphene_rect_t = undefined;
     if (c.gtk_widget_compute_bounds(cover.widget, box, &bounds) == 0) return;
@@ -1208,7 +1247,8 @@ fn onCoverMotion(motion: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: 
 }
 
 fn onCoverLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Cover, userdata orelse return).swing(false, c.ADW_EASE_OUT_CUBIC);
+    const cover: *Cover = cast(*Cover, userdata orelse return);
+    if (!cover.held) cover.swing(false, c.ADW_EASE_OUT_CUBIC);
 }
 
 /// The cover drawn of `e`, over the page where reading stopped, else a placeholder; either

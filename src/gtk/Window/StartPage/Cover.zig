@@ -32,6 +32,8 @@ turned_scale: f32 = 0.0,
 /// Degrees, from 0 when shut to `open_angle`
 angle: f64 = 0.0,
 animation: ?*c.AdwAnimation = null,
+/// Held open while its card's menu is up, whatever the pointer does
+held: bool = false,
 
 /// Drawn `width` by `height`; takes a reference to the textures, `page` from where reading
 /// stopped, if anywhere past the cover
