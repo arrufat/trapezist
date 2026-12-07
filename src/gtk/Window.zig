@@ -89,6 +89,8 @@ annot_bar: *Annotator.Bar,
 doc_menu_btn: *c.GtkWidget,
 /// Holds the page indicator, hidden without a document; narrow windows hide the indicator
 page_slot: *c.GtkWidget,
+/// Open Document in the header bar, on a start page listing recent ones
+start_open_btn: *c.GtkWidget,
 /// Leaves Organize Pages
 organize_done: *c.GtkWidget,
 /// Shown without a document
@@ -191,13 +193,17 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const toolbar_view: *c.AdwToolbarView = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
     c.adw_toolbar_view_set_top_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
     const header_bar: *c.AdwHeaderBar = cast(*c.AdwHeaderBar, c.adw_header_bar_new());
-    // The document's title; the start page has its heading, by the sidebar's app name
+    // The document's title, or "Recent Documents"; the sidebar has the app's name
     const window_title: *c.AdwWindowTitle = cast(*c.AdwWindowTitle, c.adw_window_title_new("", ""));
     c.adw_header_bar_set_title_widget(header_bar, cast(*c.GtkWidget, window_title));
 
     // Left header controls (Open is in the main menu)
     const sidebar_btn = ui.iconButton("sidebar-show-symbolic", "Toggle Sidebar (Ctrl+B / Tab)", &.{});
     c.adw_header_bar_pack_start(header_bar, sidebar_btn);
+    const start_open_btn = c.gtk_button_new_with_mnemonic("_Open…");
+    c.gtk_widget_set_tooltip_text(start_open_btn, "Open Document (Ctrl+O)");
+    c.gtk_widget_set_visible(start_open_btn, 0);
+    c.adw_header_bar_pack_start(header_bar, start_open_btn);
 
     // Page indicator: [ entry ] / N
     const page_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 4));
@@ -337,6 +343,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .annot_bar = annot_bar,
         .doc_menu_btn = doc_menu_btn,
         .page_slot = page_slot,
+        .start_open_btn = start_open_btn,
         .organize_done = organize_done,
         .start_page = start_page,
         .page_zoom = page_zoom,
@@ -352,7 +359,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     self.syncLayoutToggles();
     self.layout.fit_width_padding = 0;
 
-    for (start_page.open_buttons) |button| connect(button, "clicked", actionSignal(.open_file), self);
+    connect(start_page.open_button, "clicked", actionSignal(.open_file), self);
+    connect(start_open_btn, "clicked", actionSignal(.open_file), self);
     self.start_page.connect();
     self.start_page.refresh();
     // Other instances change the list too
@@ -562,7 +570,6 @@ pub fn backToStart(self: *Window) void {
     self.closeDocument(true);
     c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 0);
-    c.adw_window_title_set_title(self.window_title, "");
     c.adw_window_title_set_subtitle(self.window_title, "");
     c.gtk_window_set_title(cast(*c.GtkWindow, self.window), "Trapezist");
     // Listing it first, selected, for the sidebar to show its details
@@ -598,6 +605,9 @@ fn showStartChrome(self: *Window, start: bool) void {
     c.gtk_stack_set_visible_child_name(self.sidebar_stack, if (start) "start" else "document");
     c.gtk_widget_set_visible(self.page_slot, @intFromBool(!start));
     c.gtk_widget_set_visible(self.doc_menu_btn, @intFromBool(!start));
+    const listing = start and self.start_page.listing();
+    c.gtk_widget_set_visible(self.start_open_btn, @intFromBool(listing));
+    if (start) c.adw_window_title_set_title(self.window_title, if (listing) "Recent Documents" else "");
     self.sidebar.setVisible(!start and c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0);
 }
 
@@ -908,6 +918,7 @@ pub fn refreshRecents() void {
 
 fn refreshStartPage(self: *Window) void {
     self.start_page.refresh();
+    self.showStartChrome(true);
 }
 
 /// Where reading is in every window, for when the app quits without closing them

@@ -23,8 +23,8 @@ const shown_max = 24;
 /// Switches between "none" and "recents"
 root: *c.GtkStack,
 grid: *c.GtkFlowBox,
-/// Both run Open Document
-open_buttons: [2]*c.GtkWidget,
+/// Runs Open Document, nothing listed; once some are, the header bar's does
+open_button: *c.GtkWidget,
 /// The selected card's, in the window's sidebar
 details: Details,
 
@@ -44,14 +44,6 @@ pub fn create() StartPage {
     _ = c.gtk_stack_add_named(root, cast(*c.GtkWidget, none), "none");
 
     // Recent documents
-    const header = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 12);
-    const heading = c.gtk_label_new("Recent Documents");
-    c.gtk_widget_add_css_class(heading, "title-2");
-    c.gtk_widget_set_halign(heading, c.GTK_ALIGN_START);
-    c.gtk_widget_set_hexpand(heading, 1);
-    c.gtk_box_append(cast(*c.GtkBox, header), heading);
-    const recents_open = openButton();
-    c.gtk_box_append(cast(*c.GtkBox, header), recents_open);
 
     const grid: *c.GtkFlowBox = cast(*c.GtkFlowBox, c.gtk_flow_box_new());
     // A click selects, for its details; a double click or Enter opens
@@ -69,7 +61,6 @@ pub fn create() StartPage {
     c.gtk_widget_set_margin_bottom(box, 24);
     c.gtk_widget_set_margin_start(box, 12);
     c.gtk_widget_set_margin_end(box, 12);
-    c.gtk_box_append(cast(*c.GtkBox, box), header);
     c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, grid));
     const clamp = c.adw_clamp_new();
     c.adw_clamp_set_maximum_size(cast(*c.AdwClamp, clamp), 1000);
@@ -80,7 +71,7 @@ pub fn create() StartPage {
     _ = c.gtk_stack_add_named(root, scrolled, "recents");
 
     c.gtk_stack_set_visible_child_name(root, "none");
-    return .{ .root = root, .grid = grid, .open_buttons = .{ none_open, recents_open }, .details = Details.create() };
+    return .{ .root = root, .grid = grid, .open_button = none_open, .details = Details.create() };
 }
 
 fn openButton() *c.GtkWidget {
@@ -131,6 +122,11 @@ pub fn refresh(self: *StartPage) void {
     const card = (if (selected) |p| self.cardOf(p) else null) orelse
         cast(*c.GtkWidget, c.gtk_flow_box_get_child_at_index(self.grid, 0) orelse return);
     c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
+}
+
+/// Listing some, under the window's title "Recent Documents"
+pub fn listing(self: *StartPage) bool {
+    return c.gtk_flow_box_get_child_at_index(self.grid, 0) != null;
 }
 
 /// Select the card of `path`, if listed
