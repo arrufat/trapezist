@@ -368,7 +368,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(organize_done, "clicked", &onOrganizeDone, self);
     connect(page_entry, "activate", &onPageEntryActivate, self);
     connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
-    // Shown or hidden before the first layout, the split view allocates it a negative width
+    // Set once: shown and hidden again before the first layout, the split view allocates it
+    // a negative width
     c.adw_overlay_split_view_set_show_sidebar(split_view, @intFromBool(settings.current.show_sidebar));
     // Tells the sidebar, as setting the initial state may not notify
     self.showStartChrome(true);
@@ -376,7 +377,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(overlay_motion, "leave", &onOverlayLeave, self);
     connect(win, "close-request", &Session.onCloseRequest, &self.session);
     connect(win, "destroy", &onWindowDestroy, self);
-    connect(win, "map", &onWindowMap, self);
 
     // Single-key shortcuts are skipped when an editable entry has focus
     ui.onKey(win, false, &onKeyPressed, self);
@@ -2336,12 +2336,6 @@ fn onDragUpdate(_: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*
         self.drag_start_scroll_x - offset_x,
         self.drag_start_scroll_y - offset_y,
     );
-}
-
-/// A window made to open a document that didn't, or awaits its password, hides its sidebar
-fn onWindowMap(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *Window = cast(*Window, userdata orelse return);
-    if (self.doc == null) self.showStartChrome(true);
 }
 
 fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
