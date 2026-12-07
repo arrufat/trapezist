@@ -53,7 +53,7 @@ pub fn copyContext(self: *ImageActions) void {
     };
     defer c.g_object_unref(texture);
     c.gdk_clipboard_set_texture(c.gtk_widget_get_clipboard(w.canvas), texture);
-    w.showToast("Image copied to clipboard");
+    w.showToast("Image copied");
 }
 
 /// Ask where to save the right-clicked image, named after document and page, in its

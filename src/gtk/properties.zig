@@ -82,7 +82,7 @@ pub fn buildSidebarGroups(
 
 /// The rows the sidebar and the dialog share
 fn pathAndSize(toasts: *c.AdwToastOverlay, g: *c.AdwPreferencesGroup, path: []const u8) void {
-    copyRow(toasts, g, "Path", path, path, "Copy Path");
+    copyRow(toasts, g, "Path", path, path, "Copy Path", "Path copied");
     const size = ui.fileSize(path) orelse return;
     const text = c.g_format_size(size);
     defer c.g_free(text);
@@ -106,9 +106,10 @@ fn actionRow(
     c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), btn);
 }
 
-fn copyRow(toasts: *c.AdwToastOverlay, g: *c.AdwPreferencesGroup, title: [*:0]const u8, value: []const u8, copy: []const u8, tip: [*:0]const u8) void {
+fn copyRow(toasts: *c.AdwToastOverlay, g: *c.AdwPreferencesGroup, title: [*:0]const u8, value: []const u8, copy: []const u8, tip: [*:0]const u8, comptime copied: [:0]const u8) void {
     const row = addRow(g, title, value);
     const btn = ui.iconButton("edit-copy-symbolic", tip, &.{"flat"});
+    c.g_object_set_data(ui.cast(*c.GObject, btn), COPIED_KEY, @constCast(copied.ptr));
     c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
     setText(btn, copy);
     ui.connect(btn, "clicked", &onCopyClicked, toasts);
@@ -118,8 +119,12 @@ fn copyRow(toasts: *c.AdwToastOverlay, g: *c.AdwPreferencesGroup, title: [*:0]co
 fn onCopyClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const toasts = ui.cast(*c.AdwToastOverlay, data.?);
     ui.setClipboardText(ui.cast(*c.GtkWidget, btn), getText(btn));
-    c.adw_toast_overlay_add_toast(toasts, c.adw_toast_new("Copied to clipboard"));
+    const copied: [*:0]const u8 = @ptrCast(c.g_object_get_data(ui.cast(*c.GObject, btn), COPIED_KEY).?);
+    c.adw_toast_overlay_add_toast(toasts, c.adw_toast_new(copied));
 }
+
+/// The toast's message, on a copy button
+const COPIED_KEY = "tpz-copied";
 
 /// The window must close before `doc` does, as closing applies pending edits
 pub fn show(
@@ -156,8 +161,8 @@ pub fn show(
     }
     c.adw_preferences_group_set_header_suffix(file, actions);
     const dir = std.fs.path.dirname(path) orelse "/";
-    copyRow(state.toasts, file, "Name", std.fs.path.basename(path), std.fs.path.basename(path), "Copy Name");
-    copyRow(state.toasts, file, "Folder", std.fs.path.basename(dir), dir, "Copy Folder Path");
+    copyRow(state.toasts, file, "Name", std.fs.path.basename(path), std.fs.path.basename(path), "Copy Name", "Name copied");
+    copyRow(state.toasts, file, "Folder", std.fs.path.basename(dir), dir, "Copy Folder Path", "Folder path copied");
     pathAndSize(state.toasts, file, path);
 
     // Fields show when set, all of them when editing

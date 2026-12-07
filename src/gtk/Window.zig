@@ -1321,7 +1321,7 @@ fn copySelectionToClipboard(self: *Window) void {
     const text = self.selection.text(self.allocator, doc) orelse return;
     defer self.allocator.free(text);
     ui.setClipboardText(self.canvas, text.ptr);
-    self.showToast("Copied to clipboard");
+    self.showToast("Text copied");
 }
 
 /// `v` (CSS px) moved to the nearest device-pixel boundary at `scale`
@@ -1494,7 +1494,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .save_image => self.images.saveContext(),
         .copy_context_link => if (self.context_link_uri) |uri| {
             ui.setClipboardText(self.canvas, uri.ptr);
-            self.showToast("Link copied to clipboard");
+            self.showToast("Link copied");
         },
         .about => dialogs.showAbout(cast(*c.GtkWidget, self.window)),
         .show_shortcuts => dialogs.showShortcuts(cast(*c.GtkWidget, self.window)),
