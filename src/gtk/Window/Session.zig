@@ -129,7 +129,7 @@ fn remember(self: *Session, restore: bool) void {
         .format = doc.metadata("format", &format_buf),
     });
     if (restore) if (pos) |p| w.showReadingPosition(p);
-    Window.refreshRecents();
+    // Start pages show it first once its cover is drawn
     self.drawCoverSoon();
 }
 
