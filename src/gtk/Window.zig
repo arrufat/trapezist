@@ -1964,12 +1964,6 @@ fn onKeyPressed(
                 return 1;
             }
             if ((state & keymap.Mod.CONTROL) == 0) return 0;
-        } else if (c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.start_page.search_entry)) != 0) {
-            if (keyval == keymap.Key.Escape) {
-                self.start_page.toggleSearch(false);
-                return 1;
-            }
-            if ((state & keymap.Mod.CONTROL) == 0) return 0;
         } else if ((focused != self.canvas and focused != self.page_grid.canvas) or c.gtk_widget_is_ancestor(focused, self.annot_bar.widget()) != 0) {
             if ((state & keymap.Mod.CONTROL) == 0) return 0;
         }
