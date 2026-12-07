@@ -108,7 +108,7 @@ pub fn create() Details {
 
     const toolbar_view: *c.AdwToolbarView = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
     const header: *c.AdwHeaderBar = cast(*c.AdwHeaderBar, c.adw_header_bar_new());
-    c.adw_header_bar_set_title_widget(header, c.adw_window_title_new("Details", ""));
+    c.adw_header_bar_set_title_widget(header, c.adw_window_title_new("Trapezist", ""));
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header));
     // Nothing listed
     const none: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());

@@ -191,7 +191,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const toolbar_view: *c.AdwToolbarView = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
     c.adw_toolbar_view_set_top_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
     const header_bar: *c.AdwHeaderBar = cast(*c.AdwHeaderBar, c.adw_header_bar_new());
-    const window_title: *c.AdwWindowTitle = cast(*c.AdwWindowTitle, c.adw_window_title_new("Trapezist", ""));
+    // The document's title; the start page has its heading, by the sidebar's app name
+    const window_title: *c.AdwWindowTitle = cast(*c.AdwWindowTitle, c.adw_window_title_new("", ""));
     c.adw_header_bar_set_title_widget(header_bar, cast(*c.GtkWidget, window_title));
 
     // Left header controls (Open is in the main menu)
@@ -561,7 +562,8 @@ pub fn backToStart(self: *Window) void {
     self.closeDocument(true);
     c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 0);
-    c.adw_window_title_set_title(self.window_title, "Trapezist");
+    c.adw_window_title_set_title(self.window_title, "");
+    c.adw_window_title_set_subtitle(self.window_title, "");
     c.gtk_window_set_title(cast(*c.GtkWindow, self.window), "Trapezist");
     // Listing it first, selected, for the sidebar to show its details
     self.start_page.refresh();
