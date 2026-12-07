@@ -78,7 +78,7 @@ pub fn show(
         std.fmt.bufPrintSentinel(&default_range_buf, "1-{d}", .{page_count}, 0) catch "1"
     else
         "1";
-    const range_row = rows.entryRow(group, "Pages, e.g. 1-3, 7", default_range.ptr);
+    const range_row = rows.entryRow(group, "Pages, like 1-3, 7", default_range.ptr);
 
     const max_every: f64 = @floatFromInt(@max(page_count, 1));
     const init_every: f64 = @floatFromInt(std.math.clamp(last_every_n, 1, @max(page_count, 1)));
