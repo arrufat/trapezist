@@ -26,8 +26,8 @@ dirty: bool = false,
 force_close: bool = false,
 /// What goes once unsaved changes are settled
 closing: enum { window, document } = .window,
-/// Pending `drawCover`
-cover_idle: c.guint = 0,
+/// Pending `updateCard`
+card_idle: c.guint = 0,
 
 fn window(self: *Session) *Window {
     return @fieldParentPtr("session", self);
@@ -43,8 +43,8 @@ pub fn deinit(self: *Session) void {
 pub fn forget(self: *Session) void {
     const allocator = self.window().allocator;
     self.watch(null);
-    if (self.cover_idle != 0) _ = c.g_source_remove(self.cover_idle);
-    self.cover_idle = 0;
+    if (self.card_idle != 0) _ = c.g_source_remove(self.card_idle);
+    self.card_idle = 0;
     if (self.path) |p| allocator.free(p);
     if (self.password) |pw| allocator.free(pw);
     self.path = null;
@@ -130,23 +130,24 @@ fn remember(self: *Session, restore: bool) void {
     });
     if (restore) if (pos) |p| w.showReadingPosition(p);
     // Start pages show it first once its cover is drawn
-    self.drawCoverSoon();
+    self.updateCardSoon();
 }
 
 /// Once the pages on screen are drawn, as a save may have changed the first page
-fn drawCoverSoon(self: *Session) void {
-    if (self.cover_idle == 0) self.cover_idle = c.g_idle_add_full(c.G_PRIORITY_LOW, &onCoverIdle, self, null);
+fn updateCardSoon(self: *Session) void {
+    if (self.card_idle == 0) self.card_idle = c.g_idle_add_full(c.G_PRIORITY_LOW, &onCardIdle, self, null);
 }
 
-fn onCoverIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+fn onCardIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Session = cast(*Session, userdata orelse return c.G_SOURCE_REMOVE);
-    self.cover_idle = 0;
-    self.drawCover();
+    self.card_idle = 0;
+    self.updateCard();
     return c.G_SOURCE_REMOVE;
 }
 
-/// And counts its annotations, as saved too
-fn drawCover(self: *Session) void {
+/// What the start page's card shows of the document as saved: its cover and how many
+/// annotations it has
+fn updateCard(self: *Session) void {
     self.drawPicture(.cover, 0);
     const w = self.window();
     if (w.doc) |doc| if (self.path) |path| recents.annotated(w.allocator, path, doc.annotationCount());
@@ -250,7 +251,7 @@ pub fn save(self: *Session) void {
             return;
         };
         self.setDirty(false);
-        self.drawCoverSoon();
+        self.updateCardSoon();
         w.showToast("PDF saved");
         return;
     }
@@ -264,7 +265,7 @@ pub fn save(self: *Session) void {
     resume_monitor = false;
     self.setDirty(false);
     self.reload();
-    self.drawCoverSoon();
+    self.updateCardSoon();
     w.showToast("PDF saved");
 }
 
