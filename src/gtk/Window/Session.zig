@@ -192,7 +192,6 @@ fn onChangedOnDisk(userdata: ?*anyopaque) void {
         return;
     }
     self.reload();
-    self.window().showToast("Document reloaded");
 }
 
 /// Reopen a book with the settings' text size and typeface, keeping the words at the
