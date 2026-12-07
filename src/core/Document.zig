@@ -2447,8 +2447,23 @@ pub fn save(
     if (self.hasUnsavedChanges() and !self.mod_date_set) {
         self.setDate("info:ModDate", Io.Clock.real.now(self.io).toSeconds()) catch {};
     }
-    try self.withPdf(error.SaveFailed, Write.save, .{ dest_path_z.ptr, incremental });
+    if (incremental) {
+        try self.withPdf(error.SaveFailed, Write.save, .{ dest_path_z.ptr, true });
+    } else {
+        // Whole, beside it, as the document may be reading from it
+        var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const tmp = try besideDest(&tmp_buf, dest_path_z);
+        errdefer Io.Dir.deleteFileAbsolute(self.io, tmp) catch {};
+        try self.withPdf(error.SaveFailed, Write.save, .{ tmp.ptr, false });
+        Io.Dir.renameAbsolute(tmp, dest_path_z, self.io) catch return error.SaveFailed;
+    }
     self.mod_date_set = false;
+}
+
+/// Where a file is written before it is moved over `dest`, so that a failure leaves `dest`
+/// as it was, and the file written may be the one read
+fn besideDest(buf: []u8, dest: []const u8) error{NameTooLong}![:0]const u8 {
+    return std.fmt.bufPrintSentinel(buf, "{s}.tpz.tmp", .{dest}, 0) catch error.NameTooLong;
 }
 
 /// Compress tool options, as `mutool clean`
@@ -2515,7 +2530,7 @@ pub fn rewrite(
     password_z: ?[:0]const u8,
     opts: RewriteOptions,
 ) !void {
-    rewriteFile(self.root_ctx, src_path_z, dest_path_z, password_z, opts) catch |e| return switch (e) {
+    rewriteFile(self.io, self.root_ctx, src_path_z, dest_path_z, password_z, opts) catch |e| return switch (e) {
         error.RewriteFailed => self.fail(e),
         else => e,
     };
@@ -2527,8 +2542,10 @@ pub fn newContext() ?*mupdf.Ctx {
     return mupdf.Ctx.init(0);
 }
 
-/// As `rewrite`, on any thread; read failures with `mupdf.caughtMessage`
+/// As `rewrite`, on any thread; read failures with `mupdf.caughtMessage`. Written beside
+/// `dest_path_z`, then moved over it, which may be the source
 pub fn rewriteFile(
+    io: Io,
     ctx: *mupdf.Ctx,
     src_path_z: [:0]const u8,
     dest_path_z: [:0]const u8,
@@ -2592,17 +2609,28 @@ pub fn rewriteFile(
         .redraw_widgets = opts.redraw_fields,
     };
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
-    Write.rewrite(mupdf.context(ctx), src_path_z.ptr, pw, dest_path_z.ptr, rw, &w) catch return error.RewriteFailed;
+    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp = try besideDest(&tmp_buf, dest_path_z);
+    errdefer Io.Dir.deleteFileAbsolute(io, tmp) catch {};
+    Write.rewrite(mupdf.context(ctx), src_path_z.ptr, pw, tmp.ptr, rw, &w) catch return error.RewriteFailed;
+    Io.Dir.renameAbsolute(tmp, dest_path_z, io) catch return error.RewriteFailed;
 }
 
-/// Merge all pages of `sources`, in order, into a new PDF at `dest_path_z`; on any thread
-pub fn mergeFiles(ctx: *mupdf.Ctx, sources: []const [*:0]const u8, dest_path_z: [:0]const u8) !void {
-    Write.mergeFiles(mupdf.context(ctx), sources, dest_path_z.ptr) catch return error.MergeFailed;
+/// Merge all pages of `sources`, in order, into a new PDF at `dest_path_z`, written beside
+/// it, then moved over it; on any thread
+pub fn mergeFiles(io: Io, ctx: *mupdf.Ctx, sources: []const [*:0]const u8, dest_path_z: [:0]const u8) !void {
+    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp = try besideDest(&tmp_buf, dest_path_z);
+    errdefer Io.Dir.deleteFileAbsolute(io, tmp) catch {};
+    Write.mergeFiles(mupdf.context(ctx), sources, tmp.ptr) catch return error.MergeFailed;
+    Io.Dir.renameAbsolute(tmp, dest_path_z, io) catch return error.MergeFailed;
 }
 
-/// Extract 0-based `pages` from `src_path_z` into a new PDF at `dest_path_z`; on any thread
+/// Extract 0-based `pages` from `src_path_z` into a new PDF at `dest_path_z`, written beside
+/// it, then moved over it; on any thread
 pub fn extractPagesFromFile(
     allocator: Allocator,
+    io: Io,
     ctx: *mupdf.Ctx,
     src_path_z: [:0]const u8,
     password_z: ?[:0]const u8,
@@ -2613,7 +2641,11 @@ pub fn extractPagesFromFile(
     defer allocator.free(idx);
     for (pages, idx) |p, *i| i.* = @intCast(p);
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
-    Write.extractPagesFromFile(mupdf.context(ctx), src_path_z.ptr, pw, idx, dest_path_z.ptr) catch return error.ExtractFailed;
+    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp = try besideDest(&tmp_buf, dest_path_z);
+    errdefer Io.Dir.deleteFileAbsolute(io, tmp) catch {};
+    Write.extractPagesFromFile(mupdf.context(ctx), src_path_z.ptr, pw, idx, tmp.ptr) catch return error.ExtractFailed;
+    Io.Dir.renameAbsolute(tmp, dest_path_z, io) catch return error.ExtractFailed;
 }
 
 /// Page count of the PDF at `src_path_z`; on any thread
@@ -2622,8 +2654,28 @@ pub fn pageCountOfFile(ctx: *mupdf.Ctx, src_path_z: [:0]const u8, password_z: ?[
     return Write.pageCountOfFile(mupdf.context(ctx), src_path_z.ptr, pw) catch return error.OpenFailed;
 }
 
-/// Export `pages` (null = all pages) of `src_path_z` to `dest_path_z` in `format`; on any thread
+/// Export `pages` (null = all pages) of `src_path_z` to `dest_path_z` in `format`; on any
+/// thread. A destination naming pages with `%d` is a file per page, each written in place;
+/// any other is written beside it, then moved over it
 pub fn exportFile(
+    allocator: Allocator,
+    io: Io,
+    ctx: *mupdf.Ctx,
+    src_path_z: [:0]const u8,
+    pages: ?[]const usize,
+    dest_path_z: [:0]const u8,
+    format: [*:0]const u8,
+    options: [*:0]const u8,
+) !void {
+    if (std.mem.findScalar(u8, dest_path_z, '%') != null) return exportTo(allocator, ctx, src_path_z, pages, dest_path_z, format, options);
+    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp = try besideDest(&tmp_buf, dest_path_z);
+    errdefer Io.Dir.deleteFileAbsolute(io, tmp) catch {};
+    try exportTo(allocator, ctx, src_path_z, pages, tmp, format, options);
+    Io.Dir.renameAbsolute(tmp, dest_path_z, io) catch return error.ExportFailed;
+}
+
+fn exportTo(
     allocator: Allocator,
     ctx: *mupdf.Ctx,
     src_path_z: [:0]const u8,

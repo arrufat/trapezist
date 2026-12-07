@@ -255,19 +255,9 @@ pub fn save(self: *Session) void {
         return;
     }
 
-    // Non-incremental fallback: write a sibling temp file, rename atomically, reload
-    var tmp_buf: [4096]u8 = undefined;
-    const tmp_path = std.mem.printSentinel(&tmp_buf, "{s}.tpz.tmp", .{path}, 0) catch {
-        w.showToast("Path too long to save");
-        return;
-    };
-    doc.save(tmp_path, false) catch {
+    // Else written whole, moved over the file, which the document can't read on from
+    doc.save(path, false) catch {
         w.showDocError("Couldn't save the PDF");
-        return;
-    };
-    std.Io.Dir.renameAbsolute(tmp_path, path, w.io) catch {
-        std.Io.Dir.deleteFileAbsolute(w.io, tmp_path) catch {};
-        w.showToast("Couldn't replace the file");
         return;
     };
 

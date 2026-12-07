@@ -1,6 +1,5 @@
 //! A tool writing new files from files on disk, on its own thread with its own MuPDF
-//! context, as the document may close meanwhile. Each file is written beside where it goes,
-//! then moved there, so a failure leaves nothing half-written
+//! context, as the document may close meanwhile
 const Job = @This();
 
 const std = @import("std");
@@ -73,31 +72,15 @@ fn setError(job: *Job) void {
     @memcpy(job.message[0..n], msg[0..n]);
 }
 
-/// `dest` with a suffix, for writing before moving it into place; owned
-fn tmpFor(job: *Job, dest: [:0]const u8) ?[:0]u8 {
-    return std.mem.concatWithSentinel(job.allocator, u8, &.{ dest, ".tpz.tmp" }, 0) catch null;
-}
-
-/// Moves `tmp` to `dest` once `written`, or removes it
-fn commit(job: *Job, tmp: [:0]const u8, dest: [:0]const u8, written: anyerror!void) bool {
+/// Counts one source, or part of it, written; `setError` on failure
+fn wrote(job: *Job, written: anyerror!void) void {
     written catch {
+        job.failed += 1;
         job.setError();
-        std.Io.Dir.deleteFileAbsolute(job.io, tmp) catch {};
-        return false;
+        return;
     };
-    std.Io.Dir.renameAbsolute(tmp, dest, job.io) catch {
-        std.Io.Dir.deleteFileAbsolute(job.io, tmp) catch {};
-        return false;
-    };
-    return true;
-}
-
-/// Counts one output file
-fn tally(job: *Job, ok: bool) void {
-    if (ok) {
-        job.succeeded += 1;
-        job.created += 1;
-    } else job.failed += 1;
+    job.succeeded += 1;
+    job.created += 1;
 }
 
 fn runRewrite(job: *Job, kind: Tools.Kind, opts: Document.RewriteOptions) void {
@@ -107,12 +90,7 @@ fn runRewrite(job: *Job, kind: Tools.Kind, opts: Document.RewriteOptions) void {
             job.failed += 1;
             continue;
         };
-        const tmp = job.tmpFor(out_path) orelse {
-            job.failed += 1;
-            continue;
-        };
-        defer job.allocator.free(tmp);
-        job.tally(job.commit(tmp, out_path, Document.rewriteFile(job.ctx, src, tmp, job.pw(), opts)));
+        job.wrote(Document.rewriteFile(job.io, job.ctx, src, out_path, job.pw(), opts));
     }
 }
 
@@ -124,15 +102,11 @@ fn runMerge(job: *Job) void {
     defer job.allocator.free(ptrs);
     for (job.sources, ptrs) |s, *p| p.* = s.ptr;
 
-    const tmp = job.tmpFor(job.dest) orelse {
+    Document.mergeFiles(job.io, job.ctx, ptrs, job.dest) catch {
         job.failed = 1;
+        job.setError();
         return;
     };
-    defer job.allocator.free(tmp);
-    if (!job.commit(tmp, job.dest, Document.mergeFiles(job.ctx, ptrs, tmp))) {
-        job.failed = 1;
-        return;
-    }
     job.succeeded = job.sources.len;
     job.created = 1;
 }
@@ -146,9 +120,7 @@ fn runSplit(job: *Job, opts: tools.split.Options, page_count: usize) void {
                 return;
             };
             defer job.allocator.free(pages);
-            const tmp = job.tmpFor(job.dest) orelse return job.tally(false);
-            defer job.allocator.free(tmp);
-            job.tally(job.commit(tmp, job.dest, Document.extractPagesFromFile(job.allocator, job.ctx, src, job.pw(), pages, tmp)));
+            job.wrote(Document.extractPagesFromFile(job.allocator, job.io, job.ctx, src, job.pw(), pages, job.dest));
         },
         .every_n, .each_page => {
             const step: usize = if (opts.mode == .each_page) 1 else @max(opts.every_n, 1);
@@ -175,12 +147,7 @@ fn runSplit(job: *Job, opts: tools.split.Options, page_count: usize) void {
                     job.failed += 1;
                     continue;
                 };
-                Document.extractPagesFromFile(job.allocator, job.ctx, src, job.pw(), pages, out_path) catch {
-                    job.failed += 1;
-                    job.setError();
-                    continue;
-                };
-                job.tally(true);
+                job.wrote(Document.extractPagesFromFile(job.allocator, job.io, job.ctx, src, job.pw(), pages, out_path));
             }
         },
     }
@@ -201,29 +168,15 @@ fn runExport(job: *Job, opts: tools.convert.Options, page_count: usize) void {
         const stem = std.Io.Dir.path.stem(src);
         var out_buf: [std.fs.max_path_bytes]u8 = undefined;
         // Images are named after the file and page number, zero-padded to sort
-        if (opts.format == .png) {
-            const digits = std.math.log10_int(@max(page_count, 1)) + 1;
-            const pattern = std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}-%0{d}d.png", .{ job.dest, stem, digits }, 0) catch {
-                job.failed += 1;
-                continue;
-            };
-            Document.exportFile(job.allocator, job.ctx, src, pages, pattern, opts.format.writer(), w_opts.ptr) catch {
-                job.failed += 1;
-                job.setError();
-                continue;
-            };
-            job.tally(true);
-            continue;
-        }
-        const out_path = if (single) job.dest else std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}.{s}", .{ job.dest, stem, opts.format.extension() }, 0) catch {
+        const out_path = (if (opts.format == .png)
+            std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}-%0{d}d.png", .{ job.dest, stem, std.math.log10_int(@max(page_count, 1)) + 1 }, 0)
+        else if (single)
+            job.dest
+        else
+            std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}.{s}", .{ job.dest, stem, opts.format.extension() }, 0)) catch {
             job.failed += 1;
             continue;
         };
-        const tmp = job.tmpFor(out_path) orelse {
-            job.failed += 1;
-            continue;
-        };
-        defer job.allocator.free(tmp);
-        job.tally(job.commit(tmp, out_path, Document.exportFile(job.allocator, job.ctx, src, pages, tmp, opts.format.writer(), w_opts.ptr)));
+        job.wrote(Document.exportFile(job.allocator, job.io, job.ctx, src, pages, out_path, opts.format.writer(), w_opts.ptr));
     }
 }

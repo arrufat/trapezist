@@ -946,7 +946,7 @@ test "C API opens a protected PDF only with its password" {
     defer std.Io.Dir.deleteFileAbsolute(io(), locked) catch {};
     const ctx = Document.newContext() orelse return error.NoContext;
     defer ctx.deinit();
-    try Document.rewriteFile(ctx, plain, locked, null, .{ .encryption = .{ .protect = .{ .user_password = "s\u{e9}same" } } });
+    try Document.rewriteFile(io(), ctx, plain, locked, null, .{ .encryption = .{ .protect = .{ .user_password = "s\u{e9}same" } } });
 
     var doc: ?*Document = null;
     try std.testing.expectEqual(Status.needs_password, tpz_open(locked.ptr, null, &doc, null, 0));

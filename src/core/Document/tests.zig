@@ -1159,17 +1159,38 @@ test "mergeFiles and extractPagesFromFile operate on PDFs on disk" {
     defer Document.freeContext(ctx);
 
     try std.testing.expectEqual(@as(usize, 4), try Document.pageCountOfFile(ctx, src_a, null));
-    try Document.extractPagesFromFile(alloc, ctx, src_a, null, &.{ 0, 3 }, src_b);
-    try Document.mergeFiles(ctx, &.{ src_b.ptr, src_a.ptr }, merged);
+    try Document.extractPagesFromFile(alloc, io, ctx, src_a, null, &.{ 0, 3 }, src_b);
+    try Document.mergeFiles(io, ctx, &.{ src_b.ptr, src_a.ptr }, merged);
 
     const out = try Document.open(alloc, io, merged, null, &err_buf);
     defer out.deinit();
     try expectWidths(out, &.{ 100, 400, 100, 200, 300, 400 });
 
-    try Document.extractPagesFromFile(alloc, ctx, merged, null, &.{ 1, 2 }, split);
+    try Document.extractPagesFromFile(alloc, io, ctx, merged, null, &.{ 1, 2 }, split);
     const split_doc = try Document.open(alloc, io, split, null, &err_buf);
     defer split_doc.deinit();
     try expectWidths(split_doc, &.{ 400, 100 });
+}
+
+test "rewriteFile writes over its own source, leaving nothing beside it" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_rewrite_self.pdf");
+    try writePagesPdf(io, path);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const ctx = Document.newContext().?;
+    defer Document.freeContext(ctx);
+    try Document.rewriteFile(io, ctx, path, path, null, .{});
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    try expectWidths(doc, &.{ 100, 200, 300, 400 });
+    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp = try std.fmt.bufPrintSentinel(&tmp_buf, "{s}.tpz.tmp", .{path}, 0);
+    try std.testing.expectError(error.FileNotFound, std.Io.Dir.accessAbsolute(io, tmp, .{}));
 }
 
 test "a search matches over lines and soft hyphens, but not pages, which wordsFrom follows" {

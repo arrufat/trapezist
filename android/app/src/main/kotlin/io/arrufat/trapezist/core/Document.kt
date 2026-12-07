@@ -264,13 +264,8 @@ class Document private constructor(
             Native.save(handle, copy.file.path, true)
             false
         } else {
-            val whole = File(copy.file.path + ".new")
-            try {
-                Native.save(handle, whole.path, false)
-                if (!whole.renameTo(copy.file)) throw IOException("Can't replace ${copy.file}")
-            } finally {
-                whole.delete()
-            }
+            // Written whole beside it, then moved over it
+            Native.save(handle, copy.file.path, false)
             true
         }
     }
