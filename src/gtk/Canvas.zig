@@ -29,9 +29,13 @@ overlay_userdata: ?*anyopaque = null,
 
 pub const Callbacks = struct {
     on_snapshot: *const fn (?*anyopaque, draw.Snapshot, width: c_int, height: c_int) void,
-    on_resize: *const fn (?*anyopaque, width: c_int, height: c_int) void,
-    on_scroll: *const fn (?*anyopaque, x: f64, y: f64) void,
-    on_scale_changed: *const fn (?*anyopaque, scale: f64) void,
+    on_resize: *const fn (?*anyopaque, width: c_int, height: c_int) void = ignoreResize,
+    on_scroll: *const fn (?*anyopaque, x: f64, y: f64) void = ignoreScroll,
+    on_scale_changed: *const fn (?*anyopaque, scale: f64) void = ignoreScale,
+
+    fn ignoreResize(_: ?*anyopaque, _: c_int, _: c_int) void {}
+    fn ignoreScroll(_: ?*anyopaque, _: f64, _: f64) void {}
+    fn ignoreScale(_: ?*anyopaque, _: f64) void {}
 };
 
 /// Gives the overlay child its allocation with gtk_widget_size_allocate.
@@ -245,9 +249,11 @@ fn snapshot(widget: *c.GtkWidget, snap: *c.GtkSnapshot) callconv(.c) void {
     const w = c.gtk_widget_get_width(widget);
     const h = c.gtk_widget_get_height(widget);
     if (w <= 0 or h <= 0) return;
+    // Unless set to draw past its edges
+    const clips = c.gtk_widget_get_overflow(widget) == c.GTK_OVERFLOW_HIDDEN;
     const clip: c.graphene_rect_t = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = @floatFromInt(w), .height = @floatFromInt(h) } };
-    c.gtk_snapshot_push_clip(snap, &clip);
-    defer c.gtk_snapshot_pop(snap);
+    if (clips) c.gtk_snapshot_push_clip(snap, &clip);
+    defer if (clips) c.gtk_snapshot_pop(snap);
     if (s.cb) |cb| cb.on_snapshot(s.userdata, snap, w, h);
     if (s.overlay) |o| c.gtk_widget_snapshot_child(widget, o, snap);
 }

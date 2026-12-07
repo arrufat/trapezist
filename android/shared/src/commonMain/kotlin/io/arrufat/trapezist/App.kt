@@ -3,6 +3,10 @@
 package io.arrufat.trapezist
 
 import io.arrufat.trapezist.resources.*
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.arrufat.trapezist.home.Home
 import io.arrufat.trapezist.home.PasswordDialog
 import io.arrufat.trapezist.reader.LeaveDialog
+import io.arrufat.trapezist.reader.OrganizePages
 import io.arrufat.trapezist.reader.Reader
 import io.arrufat.trapezist.reader.SaveProblemDialog
 
@@ -60,51 +65,81 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
     val recents by model.recentItems.collectAsStateWithLifecycle(initialValue = null)
     // A Surface, so text everywhere takes the theme's content color
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) {
-        when (val viewing = model.viewing) {
-            Viewing.Nothing, is Viewing.Failed, is Viewing.NeedsPassword -> {
-                val failure = viewing as? Viewing.Failed
-                val list = recents
-                when {
-                    list == null -> {}
-                    list.isEmpty() -> Prompt(onOpen = pick, failure = failure)
-                    else -> Home(
-                        recents = list,
-                        failure = failure,
-                        onOpen = pick,
-                        onPick = { model.open(it.place) },
-                        onForget = model::forget,
-                        onDismissFailure = model::dismissFailure,
+        val motion = MaterialTheme.motionScheme
+        val screenKey: Any = when (val viewing = model.viewing) {
+            Viewing.Nothing, is Viewing.Failed, is Viewing.NeedsPassword -> 0
+            Viewing.Opening -> 1
+            is Viewing.Open -> if (model.organizing != null) Organizing(viewing.opened) else viewing.opened
+        }
+        AnimatedContent(
+            targetState = screenKey,
+            transitionSpec = {
+                fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
+            },
+            label = "viewer",
+        ) { target ->
+            when (target) {
+                0 -> {
+                    val failure = model.viewing as? Viewing.Failed
+                    val list = recents
+                    when {
+                        list == null -> {}
+                        list.isEmpty() -> Prompt(onOpen = pick, failure = failure)
+                        else -> Home(
+                            recents = list,
+                            failure = failure,
+                            onOpen = pick,
+                            onPick = { model.open(it.place) },
+                            onForget = model::forget,
+                            onDismissFailure = model::dismissFailure,
+                        )
+                    }
+                }
+                1 -> Opening()
+                // Gone as soon as it isn't the one open, not when it has faded: its document is
+                // being closed or opened again, and nothing may draw from it meanwhile
+                is Organizing -> if ((model.viewing as? Viewing.Open)?.opened === target.opened) {
+                    model.organizing?.let { page -> OrganizePages(target.opened, page, onDone = model::doneOrganizing) }
+                }
+                is Opened -> if ((model.viewing as? Viewing.Open)?.opened === target && model.organizing == null) {
+                    val saveCopy = {
+                        model.beginCopy()
+                        copier("${target.document.name}.pdf")
+                    }
+                    val leave = { model.leave(model::closeDocument) }
+                    BackHandler(enabled = model.platform.backLeavesDocument, onBack = leave)
+                    Reader(
+                        target,
+                        settings = model.settings,
+                        onUpdateSettings = model::updateSettings,
+                        onBack = leave,
+                        onOpen = { model.leave(pick) },
+                        onSave = { model.save() },
+                        onSaveCopy = saveCopy,
+                        onMoved = { model.moved(target, it) },
+                        onTextSize = model::changeTextSize,
+                        onSpreads = model::changeSpreads,
+                        onOrganize = model::organize,
+                        onPagesChanged = { at, tool -> model.pagesChanged(target, at, tool) },
                     )
                 }
-                if (viewing is Viewing.NeedsPassword) {
-                    PasswordDialog(viewing, onSubmit = model::submitPassword, onCancel = model::cancelPassword)
-                }
             }
-            Viewing.Opening -> Opening()
-            is Viewing.Open -> {
-                val opened = viewing.opened
-                val saveCopy = {
-                    model.beginCopy()
-                    copier("${opened.document.name}.pdf")
-                }
-                BackHandler(enabled = model.platform.backLeavesDocument) { model.leave(model::closeDocument) }
-                Reader(
-                    opened,
-                    settings = model.settings,
-                    onUpdateSettings = model::updateSettings,
-                    onOpen = { model.leave(pick) },
-                    onSave = { model.save() },
-                    onSaveCopy = saveCopy,
-                    onMoved = { model.moved(viewing.opened, it) },
-                    onTextSize = model::changeTextSize,
-                    onSpreads = model::changeSpreads,
-                )
-                if (model.leaving != null) {
-                    LeaveDialog(opened.document.name, onSave = model::saveAndLeave, onDiscard = model::discardAndLeave, onStay = model::stay)
-                }
-                model.saveProblem?.let { problem ->
-                    SaveProblemDialog(problem, onOverwrite = { model.save(overwrite = true) }, onSaveCopy = saveCopy, onDismiss = model::dismissSaveProblem)
-                }
+        }
+        val viewing = model.viewing
+        if (viewing is Viewing.NeedsPassword) {
+            PasswordDialog(viewing, onSubmit = model::submitPassword, onCancel = model::cancelPassword)
+        }
+        if (viewing is Viewing.Open) {
+            val opened = viewing.opened
+            val saveCopy = {
+                model.beginCopy()
+                copier("${opened.document.name}.pdf")
+            }
+            if (model.leaving != null) {
+                LeaveDialog(opened.document.name, onSave = model::saveAndLeave, onDiscard = model::discardAndLeave, onStay = model::stay)
+            }
+            model.saveProblem?.let { problem ->
+                SaveProblemDialog(problem, onOverwrite = { model.save(overwrite = true) }, onSaveCopy = saveCopy, onDismiss = model::dismissSaveProblem)
             }
         }
     }
@@ -139,9 +174,9 @@ private fun Prompt(onOpen: () -> Unit, failure: Viewing.Failed? = null) = BoxWit
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painterResource(Res.drawable.ic_description),
+                painterResource(if (failure == null) Res.drawable.ic_launcher_monochrome else Res.drawable.ic_description),
                 contentDescription = null,
-                modifier = Modifier.size(72.dp),
+                modifier = Modifier.size(if (failure == null) 148.dp else 72.dp),
                 tint = if (failure == null) colors.onPrimaryContainer else colors.onErrorContainer,
             )
         }
@@ -178,3 +213,6 @@ private fun Prompt(onOpen: () -> Unit, failure: Viewing.Failed? = null) = BoxWit
         }
     }
 }
+
+/** The screen that organizes [opened]'s pages, told apart from reading it */
+private data class Organizing(val opened: Opened)

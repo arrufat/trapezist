@@ -23,11 +23,23 @@ pub fn save(fz: *Context, pdf: *Pdf, path: [*:0]const u8, incremental: bool) mup
     var opts = if (incremental) mc.pdf_default_write_options else wholeFile();
     opts.do_incremental = @intFromBool(incremental);
     try mupdf.call(fz, .pdf_save_document, .{ pdf, path, &opts });
+    // MuPDF keeps the length the file had when opened, and the next incremental save cuts
+    // the file back to it, losing this one's changes. Measured again as opening does, it
+    // stays the same after a save to another file.
+    if (incremental) if (pdf.file) |file| {
+        try mupdf.call(fz, .fz_seek, .{ file, @as(i64, 0), @as(c_int, mc.SEEK_END) });
+        pdf.file_size = try mupdf.call(fz, .fz_tell, .{file});
+    };
 }
 
 /// `pdf` as PDF bytes in `out`, for `std.c.free`: the whole file rewritten, or with
 /// `original`, the bytes `pdf` was opened from followed by its changes
 pub fn saveToMemory(fz: *Context, pdf: *Pdf, original: ?*mc.fz_buffer, out: *[]u8) mupdf.Error!void {
+    try writeToMemory(fz, pdf, original, out);
+}
+
+/// `pdf` as bytes from malloc: whole, or after `original` as its changes
+fn writeToMemory(fz: *Context, pdf: *Pdf, original: ?*mc.fz_buffer, out: *[]u8) mupdf.Error!void {
     const buf = try mupdf.call(fz, .fz_new_buffer, .{@as(usize, 64 * 1024)}) orelse return mupdf.fail(fz, "Out of memory");
     defer mc.fz_drop_buffer(fz, buf);
     const output = try mupdf.call(fz, .fz_new_output_with_buffer, .{buf}) orelse return mupdf.fail(fz, "Out of memory");
@@ -49,13 +61,60 @@ pub fn saveToMemory(fz: *Context, pdf: *Pdf, original: ?*mc.fz_buffer, out: *[]u
 
 /// Write a new PDF at `path` holding copies of `pages` of `pdf`, in that order
 pub fn extractPages(fz: *Context, pdf: *Pdf, pages: []const c_int, path: [*:0]const u8) mupdf.Error!void {
-    const dst = try mupdf.call(fz, .pdf_create_document, .{}) orelse return mupdf.fail(fz, "Out of memory");
+    const dst = try pagesOf(fz, pdf, pages);
     defer mc.pdf_drop_document(fz, dst);
+    const opts = wholeFile();
+    try mupdf.call(fz, .pdf_save_document, .{ dst, path, &opts });
+}
+
+/// As `extractPages`, to bytes from malloc
+pub fn extractPagesToMemory(fz: *Context, pdf: *Pdf, pages: []const c_int, out: *[]u8) mupdf.Error!void {
+    const dst = try pagesOf(fz, pdf, pages);
+    defer mc.pdf_drop_document(fz, dst);
+    try writeToMemory(fz, dst, null, out);
+}
+
+/// A new PDF holding copies of `pages` of `pdf`, in that order
+fn pagesOf(fz: *Context, pdf: *Pdf, pages: []const c_int) mupdf.Error!*Pdf {
+    const dst = try mupdf.call(fz, .pdf_create_document, .{}) orelse return mupdf.fail(fz, "Out of memory");
+    errdefer mc.pdf_drop_document(fz, dst);
     const map = try mupdf.call(fz, .pdf_new_graft_map, .{dst});
     defer mc.pdf_drop_graft_map(fz, map);
     for (pages) |p| try mupdf.call(fz, .pdf_graft_mapped_page, .{ map, @as(c_int, -1), pdf, p });
+    return dst;
+}
+
+/// Write a new PDF at `dest` holding copies of `pages` of the PDF at `src`
+pub fn extractPagesFromFile(fz: *Context, src: [*:0]const u8, password: ?[*:0]const u8, pages: []const c_int, dest: [*:0]const u8) mupdf.Error!void {
+    const doc = try openUnlocked(fz, src, password);
+    defer mc.pdf_drop_document(fz, doc);
+    try extractPages(fz, doc, pages, dest);
+}
+
+/// Merge all pages of `sources`, in order, into a new PDF at `dest`, opening any protected
+/// ones with `password`
+pub fn mergeFiles(fz: *Context, sources: []const [*:0]const u8, password: ?[*:0]const u8, dest: [*:0]const u8) mupdf.Error!void {
+    const dst = try mupdf.call(fz, .pdf_create_document, .{}) orelse return mupdf.fail(fz, "Out of memory");
+    defer mc.pdf_drop_document(fz, dst);
+    for (sources) |src_path| {
+        const src = try openUnlocked(fz, src_path, password);
+        defer mc.pdf_drop_document(fz, src);
+        const map = try mupdf.call(fz, .pdf_new_graft_map, .{dst});
+        defer mc.pdf_drop_graft_map(fz, map);
+        const count = try mupdf.call(fz, .pdf_count_pages, .{src});
+        for (0..@intCast(count)) |p| {
+            try mupdf.call(fz, .pdf_graft_mapped_page, .{ map, @as(c_int, -1), src, @as(c_int, @intCast(p)) });
+        }
+    }
     const opts = wholeFile();
-    try mupdf.call(fz, .pdf_save_document, .{ dst, path, &opts });
+    try mupdf.call(fz, .pdf_save_document, .{ dst, dest, &opts });
+}
+
+/// Page count of the PDF at `src`
+pub fn pageCountOfFile(fz: *Context, src: [*:0]const u8, password: ?[*:0]const u8) mupdf.Error!usize {
+    const doc = try openUnlocked(fz, src, password);
+    defer mc.pdf_drop_document(fz, doc);
+    return @intCast(try mupdf.call(fz, .pdf_count_pages, .{doc}));
 }
 
 /// Caller drops the result

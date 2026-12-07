@@ -387,6 +387,42 @@ export class Core {
         return this.#changed(handle, (out) => this.#x.tpz_redo(handle, out));
     }
 
+    // ---- Pages ----
+    // PDFs only, each call one undo step; pages lists page numbers, each once at most
+
+    /** At least one page must stay */
+    deletePages(handle, pages) {
+        this.#withInts(pages, (p) => this.#check(this.#x.tpz_delete_pages(handle, p, pages.length), handle));
+    }
+
+    /** In that order, before page before as numbered now; the page count puts them last */
+    movePages(handle, pages, before) {
+        this.#withInts(pages, (p) => this.#check(this.#x.tpz_move_pages(handle, p, pages.length, before), handle));
+    }
+
+    /** degrees clockwise, a multiple of 90 */
+    rotatePages(handle, pages, degrees) {
+        this.#withInts(pages, (p) => this.#check(this.#x.tpz_rotate_pages(handle, p, pages.length, degrees), handle));
+    }
+
+    /** Every page of the PDF file in bytes before page at; how many went in */
+    insertPages(handle, at, bytes) {
+        const data = this.#malloc(bytes.length);
+        try {
+            this.#bytes().set(bytes, data);
+            return this.#id(handle, (out) => this.#x.tpz_insert_memory(handle, at, data, bytes.length, out));
+        } finally {
+            this.#x.free(data);
+        }
+    }
+
+    /** pages, in that order, as a new PDF file's bytes; the document stays as it is */
+    extractPages(handle, pages) {
+        const s = this.#scratch;
+        this.#withInts(pages, (p) => this.#check(this.#x.tpz_extract_pages_memory(handle, p, pages.length, s, s + 4), handle));
+        return this.#takeBytes();
+    }
+
     hasUnsavedChanges(handle) {
         return !!this.#x.tpz_has_unsaved_changes(handle);
     }
@@ -399,14 +435,7 @@ export class Core {
     save(handle, incremental) {
         const s = this.#scratch;
         this.#check(this.#x.tpz_save_memory(handle, incremental ? 1 : 0, s, s + 4), handle);
-        const v = this.#view();
-        const ptr = v.getUint32(s, true);
-        const len = v.getUint32(s + 4, true);
-        try {
-            return this.#bytes().slice(ptr, ptr + len);
-        } finally {
-            this.#x.tpz_free(ptr);
-        }
+        return this.#takeBytes();
     }
 
     // ---- Memory ----
@@ -510,6 +539,29 @@ export class Core {
             return call(pointers);
         } finally {
             for (const p of pointers) this.#x.free(p);
+        }
+    }
+
+    /** Calls call with ints as int32s in memory, freed after */
+    #withInts(ints, call) {
+        const p = this.#malloc(ints.length * 4);
+        try {
+            new Int32Array(this.#x.memory.buffer, p, ints.length).set(ints);
+            return call(p);
+        } finally {
+            this.#x.free(p);
+        }
+    }
+
+    /** The bytes a call left in scratch, a pointer and a length, for tpz_free */
+    #takeBytes() {
+        const v = this.#view();
+        const ptr = v.getUint32(this.#scratch, true);
+        const len = v.getUint32(this.#scratch + 4, true);
+        try {
+            return this.#bytes().slice(ptr, ptr + len);
+        } finally {
+            this.#x.tpz_free(ptr);
         }
     }
 

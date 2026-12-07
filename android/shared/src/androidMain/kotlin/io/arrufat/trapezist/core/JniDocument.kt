@@ -21,13 +21,37 @@ internal class JniDocument private constructor(
     /** Kept to open the copy again once it's saved anew */
     private val password: String?,
 ) : Document() {
-    override val pageCount: Int = Native.pageCount(handle)
-
     override val isReflowable: Boolean = Native.isReflowable(handle)
 
     override val isPdf: Boolean = Native.isPdf(handle)
 
-    override val pageSizes: List<Size> = Native.pageSizes(handle).let { flat -> List(pageCount) { Size(flat[2 * it], flat[2 * it + 1]) } }
+    init {
+        pageSizes = sizesNow()
+    }
+
+    private fun sizesNow(): List<Size> = Native.pageSizes(handle).let { flat -> List(flat.size / 2) { Size(flat[2 * it], flat[2 * it + 1]) } }
+
+    override suspend fun readPageSizes() = onThread { sizesNow() }
+
+    override suspend fun removePages(pages: IntArray) = onThread { Native.deletePages(handle, pages) }
+
+    override suspend fun reorderPages(pages: IntArray, before: Int) = onThread { Native.movePages(handle, pages, before) }
+
+    override suspend fun turnPages(pages: IntArray, degrees: Int) = onThread { Native.rotatePages(handle, pages, degrees) }
+
+    override suspend fun insertCopy(at: Int, copy: Copy) = onThread { Native.insertFile(handle, at, (copy as FileCopy).file.path) }
+
+    /** Beside the copy, in the app's files, until written where the user chose */
+    override suspend fun extractPages(pages: IntArray): Copy = onThread {
+        val file = File.createTempFile("pages", ".pdf", copy.file.parentFile)
+        try {
+            Native.extractPages(handle, pages, file.path)
+        } catch (e: Exception) {
+            file.delete()
+            throw e
+        }
+        FileCopy(file, "pages")
+    }
 
     private val renderers = mutableListOf<JniRenderer>()
     private val released = AtomicBoolean(false)
@@ -101,13 +125,8 @@ internal class JniDocument private constructor(
             Native.save(handle, copy.file.path, true)
             false
         } else {
-            val whole = File(copy.file.path + ".new")
-            try {
-                Native.save(handle, whole.path, false)
-                if (!whole.renameTo(copy.file)) throw IOException("Can't replace ${copy.file}")
-            } finally {
-                whole.delete()
-            }
+            // Written whole beside it, then moved over it
+            Native.save(handle, copy.file.path, false)
             true
         }
     }

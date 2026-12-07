@@ -112,6 +112,8 @@ pub const Action = enum {
     save_file,
     save_file_as,
     /// Menu only, like the tools below
+    merge_documents,
+    split_document,
     compress_document,
     flatten_document,
     export_document,
@@ -146,6 +148,7 @@ pub const Action = enum {
     rotate_ccw,
     history_back,
     history_forward,
+    close_document,
     quit,
     show_shortcuts,
     show_properties,
@@ -187,6 +190,8 @@ pub const Action = enum {
         pdf: bool = false,
         /// Still active while organizing pages
         organize: bool = false,
+        /// Also runs on files from the start page, with no document open
+        files: bool = false,
     };
 
     pub fn info(a: Action) Info {
@@ -221,12 +226,14 @@ pub const Action = enum {
             .crop_pages => .{ .menu = "crop-pages", .pdf = true },
             .save_file => .{ .menu = "save", .organize = true },
             .save_file_as => .{ .menu = "save-as", .organize = true },
-            .compress_document => .{ .menu = "compress", .pdf = true, .organize = true },
-            .flatten_document => .{ .menu = "flatten", .pdf = true, .organize = true },
-            .export_document => .{ .menu = "export", .organize = true },
-            .repair_document => .{ .menu = "repair", .pdf = true, .organize = true },
-            .protect_document => .{ .menu = "protect", .pdf = true, .organize = true },
-            .unprotect_document => .{ .menu = "remove-password", .pdf = true, .organize = true },
+            .merge_documents => .{ .menu = "merge", .organize = true, .files = true },
+            .split_document => .{ .menu = "split", .pdf = true, .organize = true, .files = true },
+            .compress_document => .{ .menu = "compress", .pdf = true, .organize = true, .files = true },
+            .flatten_document => .{ .menu = "flatten", .pdf = true, .organize = true, .files = true },
+            .export_document => .{ .menu = "export", .organize = true, .files = true },
+            .repair_document => .{ .menu = "repair", .pdf = true, .organize = true, .files = true },
+            .protect_document => .{ .menu = "protect", .pdf = true, .organize = true, .files = true },
+            .unprotect_document => .{ .menu = "remove-password", .pdf = true, .organize = true, .files = true },
             .print_document => .{ .menu = "print", .organize = true },
             .toggle_annotate => .{ .menu = "toggle-annotate", .pdf = true },
             .undo => .{ .menu = "undo", .organize = true },
@@ -252,6 +259,7 @@ pub const Action = enum {
             .rotate_ccw => .{ .menu = "rotate-ccw", .organize = true },
             .history_back => .{ .menu = "history-back" },
             .history_forward => .{ .menu = "history-forward" },
+            .close_document => .{ .menu = "close-document", .organize = true },
             .quit => .{ .organize = true },
             .show_shortcuts => .{ .menu = "shortcuts", .organize = true },
             .show_properties => .{ .menu = "properties", .organize = true },
@@ -367,7 +375,8 @@ pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
         .{ .title = "Save As", .accel = "<Control><Shift>s", .action = .save_file_as },
         .{ .title = "Print", .accel = "<Control>p", .action = .print_document },
         .{ .title = "Properties", .accel = "<Alt>Return", .action = .show_properties },
-        .{ .title = "Quit", .accel = "<Control>q <Control>w q", .action = .quit },
+        .{ .title = "Close Document", .subtitle = "Back to the recent documents", .accel = "<Control>w", .action = .close_document },
+        .{ .title = "Quit", .accel = "<Control>q q", .action = .quit },
         .{ .title = "Main Menu", .accel = "F10", .action = .open_main_menu },
         .{ .title = "Preferences", .accel = "<Control>comma", .action = .show_preferences },
         .{ .title = "Keyboard Shortcuts", .accel = "<Control>question", .action = .show_shortcuts },
@@ -464,5 +473,5 @@ test "keymap vim and desktop bindings" {
     try std.testing.expectEqual(Action.redo, mapKey(Key.y, Mod.CONTROL));
     try std.testing.expectEqual(Action.toggle_chrome, mapKey(Key.h, Mod.CONTROL));
     try std.testing.expectEqual(Action.quit, mapKey(Key.q, 0));
-    try std.testing.expectEqual(Action.quit, mapKey(Key.w, Mod.CONTROL));
+    try std.testing.expectEqual(Action.close_document, mapKey(Key.w, Mod.CONTROL));
 }

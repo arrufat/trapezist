@@ -11,6 +11,8 @@ const Canvas = @import("../Canvas.zig");
 const geometry = @import("core").geometry;
 const dialogs = @import("../dialogs.zig");
 const settings = @import("../settings.zig");
+const recents = @import("../recents.zig");
+const draw = @import("../draw.zig");
 const ui = @import("../ui.zig");
 const cast = ui.cast;
 
@@ -22,6 +24,10 @@ monitor: ?*dialogs.FileMonitor = null,
 dirty: bool = false,
 /// The user chose to close despite unsaved changes
 force_close: bool = false,
+/// What goes once unsaved changes are settled
+closing: enum { window, document } = .window,
+/// Pending `updateCard`
+card_idle: c.guint = 0,
 
 fn window(self: *Session) *Window {
     return @fieldParentPtr("session", self);
@@ -37,6 +43,8 @@ pub fn deinit(self: *Session) void {
 pub fn forget(self: *Session) void {
     const allocator = self.window().allocator;
     self.watch(null);
+    if (self.card_idle != 0) _ = c.g_source_remove(self.card_idle);
+    self.card_idle = 0;
     if (self.path) |p| allocator.free(p);
     if (self.password) |pw| allocator.free(pw);
     self.path = null;
@@ -104,6 +112,57 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
     self.password = if (password_z) |pw| w.allocator.dupeSentinel(u8, pw, 0) catch null else null;
     self.watch(path_z);
     w.showDocument(doc, if (reloading) prev else null);
+    if (!reloading) self.remember(true);
+}
+
+/// Put the document first in the recent ones, and maybe go back to where reading stopped
+fn remember(self: *Session, restore: bool) void {
+    const w = self.window();
+    const path = self.path orelse return;
+    const doc = w.doc orelse return;
+    var title_buf: [512]u8 = undefined;
+    var author_buf: [256]u8 = undefined;
+    var format_buf: [64]u8 = undefined;
+    const pos = recents.opened(w.allocator, path, doc.pageCount(), .{
+        .title = doc.title(&title_buf),
+        .author = doc.metadata("info:Author", &author_buf),
+        .format = doc.metadata("format", &format_buf),
+    });
+    if (restore) if (pos) |p| w.showReadingPosition(p);
+    // Start pages show it first once its cover is drawn
+    self.updateCardSoon();
+}
+
+/// Once the pages on screen are drawn, as a save may have changed the first page
+fn updateCardSoon(self: *Session) void {
+    if (self.card_idle == 0) self.card_idle = c.g_idle_add_full(c.G_PRIORITY_LOW, &onCardIdle, self, null);
+}
+
+fn onCardIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Session = cast(*Session, userdata orelse return c.G_SOURCE_REMOVE);
+    self.card_idle = 0;
+    self.updateCard();
+    return c.G_SOURCE_REMOVE;
+}
+
+/// What the start page's card shows of the document as saved: its cover and how many
+/// annotations it has
+fn updateCard(self: *Session) void {
+    self.drawPicture(.cover, 0);
+    const w = self.window();
+    if (w.doc) |doc| if (self.path) |path| recents.annotated(w.allocator, path, doc.annotationCount());
+    Window.refreshRecents();
+}
+
+/// Page `page_index`, for the start page's recent documents
+pub fn drawPicture(self: *Session, picture: recents.Picture, page_index: usize) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    const path = self.path orelse return;
+    const pix = doc.renderPageTransient(doc.root_ctx, page_index, recents.cover_px.w, recents.cover_px.h, false) orelse return;
+    const texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples) orelse return;
+    defer draw.unref(texture);
+    recents.savePicture(path, picture, texture);
 }
 
 fn onPasswordSubmitted(self: *Session, pw: [:0]const u8) void {
@@ -192,29 +251,21 @@ pub fn save(self: *Session) void {
             return;
         };
         self.setDirty(false);
+        self.updateCardSoon();
         w.showToast("PDF saved");
         return;
     }
 
-    // Non-incremental fallback: write a sibling temp file, rename atomically, reload
-    var tmp_buf: [4096]u8 = undefined;
-    const tmp_path = std.mem.printSentinel(&tmp_buf, "{s}.tpz.tmp", .{path}, 0) catch {
-        w.showToast("Path too long to save");
-        return;
-    };
-    doc.save(tmp_path, false) catch {
+    // Else written whole, moved over the file, which the document can't read on from
+    doc.save(path, false) catch {
         w.showDocError("Couldn't save the PDF");
-        return;
-    };
-    std.Io.Dir.renameAbsolute(tmp_path, path, w.io) catch {
-        std.Io.Dir.deleteFileAbsolute(w.io, tmp_path) catch {};
-        w.showToast("Couldn't replace the file");
         return;
     };
 
     resume_monitor = false;
     self.setDirty(false);
     self.reload();
+    self.updateCardSoon();
     w.showToast("PDF saved");
 }
 
@@ -245,6 +296,7 @@ fn onSaveAsChosen(self: *Session, dest: [:0]const u8) void {
     self.path = w.allocator.dupeSentinel(u8, dest, 0) catch null;
     self.watch(self.path);
     self.setDirty(false);
+    self.remember(false);
     w.showToast("PDF saved");
 }
 
@@ -266,14 +318,35 @@ pub fn onFileDrop(target: *c.GtkDropTarget, value: *const c.GValue, _: f64, _: f
 /// Asks first when closing with unsaved changes
 pub fn onCloseRequest(_: *c.GtkWindow, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *Session = cast(*Session, userdata orelse return 0);
-    if (self.force_close) return 0;
     const w = self.window();
+    // While the window is whole: its teardown loses the scroll position
+    defer w.savePosition();
+    if (self.force_close) return 0;
     w.annotator.finishInlineText();
-    if (self.dirty or w.annotator.ink.hasPoints()) {
+    if (self.hasUnsaved()) {
+        self.closing = .window;
         dialogs.promptUnsavedChanges(cast(*c.GtkWidget, w.window), Session, self, onUnsavedCloseChoice);
         return 1;
     }
     return 0;
+}
+
+fn hasUnsaved(self: *Session) bool {
+    return self.dirty or self.window().annotator.ink.hasPoints();
+}
+
+/// Back to the start page, asking first about unsaved changes; without a document, close
+/// the window
+pub fn closeDocument(self: *Session) void {
+    const w = self.window();
+    if (w.doc == null) return c.gtk_window_close(cast(*c.GtkWindow, w.window));
+    w.annotator.finishInlineText();
+    if (self.hasUnsaved()) {
+        self.closing = .document;
+        dialogs.promptUnsavedChanges(cast(*c.GtkWidget, w.window), Session, self, onUnsavedCloseChoice);
+        return;
+    }
+    w.backToStart();
 }
 
 fn onUnsavedCloseChoice(self: *Session, choice: dialogs.UnsavedChoice) void {
@@ -286,6 +359,11 @@ fn onUnsavedCloseChoice(self: *Session, choice: dialogs.UnsavedChoice) void {
             if (self.dirty) return;
         },
     }
-    self.force_close = true;
-    c.gtk_window_close(cast(*c.GtkWindow, self.window().window));
+    switch (self.closing) {
+        .document => self.window().backToStart(),
+        .window => {
+            self.force_close = true;
+            c.gtk_window_close(cast(*c.GtkWindow, self.window().window));
+        },
+    }
 }

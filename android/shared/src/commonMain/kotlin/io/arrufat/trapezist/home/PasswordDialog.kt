@@ -9,10 +9,12 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.selectAll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Text
@@ -74,7 +76,7 @@ fun PasswordDialog(pending: Viewing.NeedsPassword, onSubmit: (String) -> Unit, o
                     ),
                     onKeyboardAction = { submit() },
                     trailingIcon = {
-                        IconButton(onClick = { visible = !visible }) {
+                        IconButton(onClick = { visible = !visible }, shapes = IconButtonDefaults.shapes()) {
                             Icon(
                                 painterResource(if (visible) Res.drawable.ic_visibility_off else Res.drawable.ic_visibility),
                                 contentDescription = stringResource(if (visible) Res.string.hide_password else Res.string.show_password),
@@ -86,7 +88,7 @@ fun PasswordDialog(pending: Viewing.NeedsPassword, onSubmit: (String) -> Unit, o
             }
         },
         confirmButton = {
-            TextButton(onClick = submit, enabled = password.text.isNotEmpty() && !pending.checking, shapes = ButtonDefaults.shapes()) {
+            Button(onClick = submit, enabled = password.text.isNotEmpty() && !pending.checking, shapes = ButtonDefaults.shapes()) {
                 Text(stringResource(Res.string.open))
             }
         },

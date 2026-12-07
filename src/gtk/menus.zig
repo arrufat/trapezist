@@ -28,6 +28,11 @@ pub fn enablePdfOnly(window: *c.AdwApplicationWindow, enabled: bool) void {
     inline for (win_actions) |a| if (comptime a.info().pdf) setEnabled(window, a.info().menu.?, enabled);
 }
 
+/// With no document open: of the actions needing a PDF, those that run on files
+pub fn enableForFiles(window: *c.AdwApplicationWindow) void {
+    inline for (win_actions) |a| if (comptime a.info().pdf) setEnabled(window, a.info().menu.?, a.info().files);
+}
+
 /// Display only; the keymap handles the keys
 const accels = blk: {
     @setEvalBranchQuota(100_000);
@@ -93,7 +98,7 @@ pub fn primaryMenuButton(
         .{ "_Keyboard Shortcuts", "win.shortcuts" },
         .{ "_About Trapezist", "win.about" },
     });
-    const btn = menuButton(root, "open-menu-symbolic", "Main Menu (F10)");
+    const btn = menuButton(root, "open-menu-symbolic", "Main Menu");
     c.gtk_menu_button_set_primary(ui.cast(*c.GtkMenuButton, btn), 1);
     return btn;
 }
@@ -106,21 +111,11 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
         .{ "_Save", "win.save" },
         .{ "Save _As…", "win.save-as" },
         .{ "_Print…", "win.print" },
+        .{ "_Close", "win.close-document" },
     });
-    // Export works on any document; the rest need a PDF
-    const tools = c.g_menu_new().?;
+    // Export and Merge work anywhere; the rest need a PDF (or pick one on the start page)
+    const tools = toolsMenu();
     defer c.g_object_unref(tools);
-    appendSection(tools, &.{.{ "_Export…", "win.export" }});
-    appendSection(tools, &.{
-        .{ "Co_mpress…", "win.compress" },
-        .{ "_Flatten…", "win.flatten" },
-        .{ "_Repair…", "win.repair" },
-    });
-    appendSection(tools, &.{.{ "Crop _Margins…", "win.crop-pages" }});
-    appendSection(tools, &.{
-        .{ "_Protect with Password…", "win.protect" },
-        .{ "_Remove Password…", "win.remove-password" },
-    });
     const tools_section = c.g_menu_new().?;
     defer c.g_object_unref(tools_section);
     c.g_menu_append_submenu(tools_section, "_Tools", ui.cast(*c.GMenuModel, tools));
@@ -190,7 +185,29 @@ pub fn showBookFont(button: *c.GtkWidget, show: bool) void {
     if (c.gtk_popover_menu_add_child(popover, controls, BOOK_FONT_ID) == 0) std.log.err("book font controls not added", .{});
 }
 
-fn menuButton(menu: *c.GMenu, icon: [*:0]const u8, tooltip: [*:0]const u8) *c.GtkWidget {
+/// Shared Tools menu used by both Document → Tools and the start page sidebar;
+/// caller unrefs the returned GMenu
+pub fn toolsMenu() *c.GMenu {
+    const tools = c.g_menu_new().?;
+    appendSection(tools, &.{.{ "_Export…", "win.export" }});
+    appendSection(tools, &.{
+        .{ "_Merge PDFs…", "win.merge" },
+        .{ "_Split PDF…", "win.split" },
+    });
+    appendSection(tools, &.{
+        .{ "Co_mpress…", "win.compress" },
+        .{ "_Flatten…", "win.flatten" },
+        .{ "_Repair…", "win.repair" },
+    });
+    appendSection(tools, &.{.{ "Crop _Margins…", "win.crop-pages" }});
+    appendSection(tools, &.{
+        .{ "_Protect with Password…", "win.protect" },
+        .{ "_Remove Password…", "win.remove-password" },
+    });
+    return tools;
+}
+
+pub fn menuButton(menu: *c.GMenu, icon: [*:0]const u8, tooltip: [*:0]const u8) *c.GtkWidget {
     const btn = c.gtk_menu_button_new();
     const mb = ui.cast(*c.GtkMenuButton, btn);
     c.gtk_menu_button_set_icon_name(mb, icon);

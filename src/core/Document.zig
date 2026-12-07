@@ -1994,10 +1994,29 @@ pub fn insertFiles(self: *Document, at: usize, paths: []const [*:0]const u8) !us
     return inserted;
 }
 
+/// As `insertFiles`, from one PDF file's bytes, which stay the caller's
+pub fn insertData(self: *Document, at: usize, data: []const u8) !usize {
+    if (at > self.pageCount()) return error.NoSuchPage;
+    try self.pagesStep("Insert Pages", error.PagesFailed, Edit.insertData, .{ at, data });
+    const after = self.recountPages() catch 0;
+    const inserted = after -| self.pageCount();
+    try self.pagesChanged(self.shiftedPageMap(at, inserted), &.{});
+    return inserted;
+}
+
 pub fn extractPages(self: *Document, pages: []const usize, dest: [:0]const u8) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
     try self.withPdf(error.ExtractFailed, Write.extractPages, .{ idx, dest.ptr });
+}
+
+/// As `extractPages`, to a new PDF's bytes, for `std.c.free`
+pub fn extractPagesToMemory(self: *Document, pages: []const usize) ![]u8 {
+    const idx = try self.pageIndices(pages);
+    defer self.allocator.free(idx);
+    var bytes: []u8 = &.{};
+    try self.withPdf(error.ExtractFailed, Write.extractPagesToMemory, .{ idx, &bytes });
+    return bytes;
 }
 
 /// Author of new annotations in all documents; empty for none
@@ -2056,6 +2075,12 @@ pub fn freeMarkedTexts(allocator: Allocator, texts: []const MarkedText) void {
 
 pub fn hasRedactions(self: *Document) bool {
     return self.read(self.root_ctx, Read.hasRedactions, .{}) catch false;
+}
+
+/// As the annotations sidebar lists them; null when not a PDF, or unreadable
+pub fn annotationCount(self: *Document) ?u32 {
+    if (!self.isPdf()) return null;
+    return self.read(self.root_ctx, Read.annotationCount, .{}) catch null;
 }
 
 pub const highlight_opacity: f32 = 0.45;
@@ -2505,7 +2530,16 @@ pub fn save(
     incremental: bool,
 ) !void {
     self.touchModDate();
-    try self.withPdf(error.SaveFailed, Write.save, .{ dest_path_z.ptr, incremental });
+    if (incremental) {
+        try self.withPdf(error.SaveFailed, Write.save, .{ dest_path_z.ptr, true });
+    } else {
+        // Whole, beside it, as the document may be reading from it
+        var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const tmp = try besideDest(&tmp_buf, dest_path_z);
+        errdefer Io.Dir.deleteFileAbsolute(self.io, tmp) catch {};
+        try self.withPdf(error.SaveFailed, Write.save, .{ tmp.ptr, false });
+        Io.Dir.renameAbsolute(tmp, dest_path_z, self.io) catch return error.SaveFailed;
+    }
     self.mod_date_set = false;
 }
 
@@ -2525,6 +2559,12 @@ fn touchModDate(self: *Document) void {
     if (self.hasUnsavedChanges() and !self.mod_date_set) {
         self.setDate("info:ModDate", Io.Clock.real.now(self.io).toSeconds()) catch {};
     }
+}
+
+/// Where a file is written before it is moved over `dest`, so that a failure leaves `dest`
+/// as it was, and the file written may be the one read
+fn besideDest(buf: []u8, dest: []const u8) error{NameTooLong}![:0]const u8 {
+    return std.fmt.bufPrintSentinel(buf, "{s}.tpz.tmp", .{dest}, 0) catch error.NameTooLong;
 }
 
 /// Compress tool options, as `mutool clean`
@@ -2591,7 +2631,7 @@ pub fn rewrite(
     password_z: ?[:0]const u8,
     opts: RewriteOptions,
 ) !void {
-    rewriteFile(self.root_ctx, src_path_z, dest_path_z, password_z, opts) catch |e| return switch (e) {
+    rewriteFile(self.io, self.root_ctx, src_path_z, dest_path_z, password_z, opts) catch |e| return switch (e) {
         error.RewriteFailed => self.fail(e),
         else => e,
     };
@@ -2603,8 +2643,10 @@ pub fn newContext() ?*mupdf.Ctx {
     return mupdf.Ctx.init(0);
 }
 
-/// As `rewrite`, on any thread; read failures with `mupdf.caughtMessage`
+/// As `rewrite`, on any thread; read failures with `mupdf.caughtMessage`. Written beside
+/// `dest_path_z`, then moved over it, which may be the source
 pub fn rewriteFile(
+    io: Io,
     ctx: *mupdf.Ctx,
     src_path_z: [:0]const u8,
     dest_path_z: [:0]const u8,
@@ -2668,7 +2710,217 @@ pub fn rewriteFile(
         .redraw_widgets = opts.redraw_fields,
     };
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
-    Write.rewrite(mupdf.context(ctx), src_path_z.ptr, pw, dest_path_z.ptr, rw, &w) catch return error.RewriteFailed;
+    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp = try besideDest(&tmp_buf, dest_path_z);
+    errdefer Io.Dir.deleteFileAbsolute(io, tmp) catch {};
+    Write.rewrite(mupdf.context(ctx), src_path_z.ptr, pw, tmp.ptr, rw, &w) catch return error.RewriteFailed;
+    Io.Dir.renameAbsolute(tmp, dest_path_z, io) catch return error.RewriteFailed;
+}
+
+/// Merge all pages of `sources`, in order, into a new PDF at `dest_path_z`, written beside
+/// it, then moved over it; on any thread. Protected sources open with `password_z`
+pub fn mergeFiles(io: Io, ctx: *mupdf.Ctx, sources: []const [*:0]const u8, password_z: ?[:0]const u8, dest_path_z: [:0]const u8) !void {
+    const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
+    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp = try besideDest(&tmp_buf, dest_path_z);
+    errdefer Io.Dir.deleteFileAbsolute(io, tmp) catch {};
+    Write.mergeFiles(mupdf.context(ctx), sources, pw, tmp.ptr) catch return error.MergeFailed;
+    Io.Dir.renameAbsolute(tmp, dest_path_z, io) catch return error.MergeFailed;
+}
+
+/// Extract 0-based `pages` from `src_path_z` into a new PDF at `dest_path_z`, written beside
+/// it, then moved over it; on any thread
+pub fn extractPagesFromFile(
+    allocator: Allocator,
+    io: Io,
+    ctx: *mupdf.Ctx,
+    src_path_z: [:0]const u8,
+    password_z: ?[:0]const u8,
+    pages: []const usize,
+    dest_path_z: [:0]const u8,
+) !void {
+    const idx = try allocator.alloc(c_int, pages.len);
+    defer allocator.free(idx);
+    for (pages, idx) |p, *i| i.* = @intCast(p);
+    const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
+    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp = try besideDest(&tmp_buf, dest_path_z);
+    errdefer Io.Dir.deleteFileAbsolute(io, tmp) catch {};
+    Write.extractPagesFromFile(mupdf.context(ctx), src_path_z.ptr, pw, idx, tmp.ptr) catch return error.ExtractFailed;
+    Io.Dir.renameAbsolute(tmp, dest_path_z, io) catch return error.ExtractFailed;
+}
+
+/// Page count of the PDF at `src_path_z`; on any thread
+pub fn pageCountOfFile(ctx: *mupdf.Ctx, src_path_z: [:0]const u8, password_z: ?[:0]const u8) !usize {
+    const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
+    return Write.pageCountOfFile(mupdf.context(ctx), src_path_z.ptr, pw) catch return error.OpenFailed;
+}
+
+/// Export `pages` (null = all pages) of `src_path_z` to `dest_path_z` in `format`; on any
+/// thread. A destination naming pages with `%d` is a file per page, each written in place;
+/// any other is written beside it, then moved over it
+pub fn exportFile(
+    allocator: Allocator,
+    io: Io,
+    ctx: *mupdf.Ctx,
+    src_path_z: [:0]const u8,
+    pages: ?[]const usize,
+    dest_path_z: [:0]const u8,
+    format: [*:0]const u8,
+    options: [*:0]const u8,
+) !void {
+    if (std.mem.findScalar(u8, dest_path_z, '%') != null) return exportTo(allocator, ctx, src_path_z, pages, dest_path_z, format, options);
+    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp = try besideDest(&tmp_buf, dest_path_z);
+    errdefer Io.Dir.deleteFileAbsolute(io, tmp) catch {};
+    try exportTo(allocator, ctx, src_path_z, pages, tmp, format, options);
+    Io.Dir.renameAbsolute(tmp, dest_path_z, io) catch return error.ExportFailed;
+}
+
+fn exportTo(
+    allocator: Allocator,
+    ctx: *mupdf.Ctx,
+    src_path_z: [:0]const u8,
+    pages: ?[]const usize,
+    dest_path_z: [:0]const u8,
+    format: [*:0]const u8,
+    options: [*:0]const u8,
+) !void {
+    const fz = mupdf.context(ctx);
+    const doc = (mupdf.call(fz, .fz_open_document, .{src_path_z.ptr}) catch return error.ExportFailed) orelse return error.ExportFailed;
+    defer mc.fz_drop_document(fz, doc);
+    if ((mupdf.call(fz, .fz_needs_password, .{doc}) catch 0) != 0) {
+        return mupdf.fail(fz, "Document requires a password") catch return error.ExportFailed;
+    }
+    if ((mupdf.call(fz, .fz_is_document_reflowable, .{doc}) catch 0) != 0) {
+        mupdf.call(fz, .fz_layout_document, .{ doc, @as(f32, 595), @as(f32, 842), @as(f32, 12) }) catch return error.ExportFailed;
+    }
+    const count: usize = @intCast(mupdf.call(fz, .fz_count_pages, .{doc}) catch return error.ExportFailed);
+    if (count == 0) return error.ExportFailed;
+
+    // PDF -> PDF copies pages whole, preserving links, forms and annotations
+    if (std.mem.eql(u8, std.mem.span(format), "pdf")) if (mc.pdf_specifics(fz, doc)) |pdf| {
+        const idx = try allocator.alloc(c_int, if (pages) |p| p.len else count);
+        defer allocator.free(idx);
+        if (pages) |p| {
+            for (p, idx) |pg, *dst| dst.* = @intCast(@min(pg, count - 1));
+        } else {
+            for (idx, 0..) |*dst, i| dst.* = @intCast(i);
+        }
+        Write.extractPages(fz, pdf, idx, dest_path_z.ptr) catch return error.ExportFailed;
+        return;
+    };
+
+    const ex = Write.Export.begin(allocator, fz, dest_path_z, format, options) catch return error.ExportFailed;
+    errdefer ex.abandon(allocator, fz);
+    if (pages) |p| {
+        for (p) |pg| {
+            if (pg < count) ex.page(fz, doc, pg) catch return error.ExportFailed;
+        }
+    } else {
+        for (0..count) |pg| {
+            ex.page(fz, doc, pg) catch return error.ExportFailed;
+        }
+    }
+    ex.end(allocator, fz) catch return error.ExportFailed;
+}
+
+/// Lightweight document properties read directly from a file on disk without laying out pages
+pub const FileProperties = struct {
+    pub const Value = struct {
+        buf: [512]u8 = undefined,
+        len: usize = 0,
+
+        pub fn slice(self: *const Value) ?[]const u8 {
+            return if (self.len > 0) self.buf[0..self.len] else null;
+        }
+
+        fn set(self: *Value, text: []const u8) void {
+            const trimmed = std.mem.trim(u8, text, " \t\r\n");
+            const n = @min(trimmed.len, self.buf.len - 1);
+            @memcpy(self.buf[0..n], trimmed[0..n]);
+            self.buf[n] = 0;
+            self.len = n;
+        }
+    };
+
+    is_pdf: bool = false,
+    needs_password: bool = false,
+    page_count: ?usize = null,
+    linearized: bool = false,
+    has_js: bool = false,
+    paper_size: ?geometry.PageSizePt = null,
+    format: Value = .{},
+    encryption: Value = .{},
+    /// Matches properties.zig `text_fields` order: Title, Subject, Author, Keywords, Producer, Creator
+    texts: [6]Value = @splat(.{}),
+    /// Matches properties.zig `date_fields` order: CreationDate, ModDate
+    dates: [2]?i64 = .{ null, null },
+    date_raw: [2]Value = @splat(.{}),
+};
+
+const inspect_text_keys = [6][*:0]const u8{
+    "info:Title",
+    "info:Subject",
+    "info:Author",
+    "info:Keywords",
+    "info:Producer",
+    "info:Creator",
+};
+const inspect_date_keys = [2][*:0]const u8{
+    "info:CreationDate",
+    "info:ModDate",
+};
+
+/// Read metadata and format info of `path_z` without loading/laying out the whole document
+pub fn inspectFile(ctx: *mupdf.Ctx, path_z: [:0]const u8) ?FileProperties {
+    const fz = mupdf.context(ctx);
+    const doc = mupdf.call(fz, .fz_open_document, .{path_z.ptr}) catch return null orelse return null;
+    defer mc.fz_drop_document(fz, doc);
+
+    const pdf = mc.pdf_specifics(fz, doc);
+    const r: Read = .{ .fz = fz, .doc = doc, .pdf = pdf };
+    var out: FileProperties = .{
+        .is_pdf = pdf != null,
+        .needs_password = (mupdf.call(fz, .fz_needs_password, .{doc}) catch 0) != 0,
+    };
+
+    var buf: [512]u8 = undefined;
+    if (r.metadata("format", &buf) catch null) |v| out.format.set(v);
+    if (r.metadata("encryption", &buf) catch null) |v| out.encryption.set(v);
+
+    if (!out.needs_password) {
+        for (inspect_text_keys, 0..) |key, i| {
+            if (r.metadata(key, &buf) catch null) |v| out.texts[i].set(v);
+        }
+        for (inspect_date_keys, 0..) |key, i| {
+            if (r.metadata(key, &buf) catch null) |v| {
+                out.date_raw[i].set(v);
+                if (out.date_raw[i].len > 0) {
+                    out.dates[i] = mupdf.parseDate(ctx, @ptrCast(&out.date_raw[i].buf));
+                }
+            }
+        }
+        if (pdf) |p| {
+            const count = mupdf.call(fz, .pdf_count_pages, .{p}) catch 0;
+            if (count >= 0) {
+                out.page_count = @intCast(count);
+                if (count > 0) {
+                    var box: mc.fz_rect = undefined;
+                    var ctm: mc.fz_matrix = undefined;
+                    if (mupdf.call(fz, .pdf_lookup_page_obj, .{ p, @as(c_int, 0) }) catch null) |page_obj| {
+                        if (mupdf.call(fz, .pdf_page_obj_transform, .{ page_obj, &box, &ctm })) |_| {
+                            const rect = mc.fz_transform_rect(box, ctm);
+                            out.paper_size = .{ .width = rect.x1 - rect.x0, .height = rect.y1 - rect.y0 };
+                        } else |_| {}
+                    }
+                }
+            }
+            out.linearized = mc.pdf_doc_was_linearized(fz, p) != 0;
+            out.has_js = r.hasJavaScript() catch false;
+        }
+    }
+    return out;
 }
 
 pub const Export = *Write.Export;
@@ -2800,9 +3052,11 @@ pub fn renderPageForPrint(self: *Document, page_index: usize, scale: f32, rotati
     return .draw(self.root_ctx, dl, at.ctm, at.bbox, .{ .bgr = true });
 }
 
-/// As `renderPage`, of the whole page, but a page not drawn already stays out of the display
-/// list cache, which holds the pages being read; for thumbnails and covers. Thread-safe.
-pub fn renderPageTransient(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize, scale: f32, recolor_dark: bool) ?RenderedPixmap {
+/// As `renderPage`, of the whole page fitted into `width` by `height` pixels, but a page not
+/// drawn already stays out of the display list cache, which holds the pages being read; for
+/// thumbnails and covers. Measured by its display list, not `page_sizes`, which page edits
+/// replace meanwhile. Thread-safe.
+pub fn renderPageTransient(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize, width: u31, height: u31, recolor_dark: bool) ?RenderedPixmap {
     if (page_index >= self.page_sizes.len) return null;
     const cached = blk: {
         self.dl_mutex.lockUncancelable(self.io);
@@ -2813,6 +3067,11 @@ pub fn renderPageTransient(self: *Document, worker_ctx: *mupdf.Ctx, page_index: 
     const dl = cached orelse self.read(worker_ctx, Read.displayList, .{page_index}) catch return null;
     defer mupdf.dropDisplayList(worker_ctx, dl);
 
+    const bounds = mupdf.boundDisplayList(worker_ctx, dl);
+    const w = bounds.x1 - bounds.x0;
+    const h = bounds.y1 - bounds.y0;
+    if (!(w > 0 and h > 0) or width == 0 or height == 0) return null;
+    const scale = @min(@as(f32, @floatFromInt(width)) / w, @as(f32, @floatFromInt(height)) / h);
     const at = placePage(worker_ctx, dl, scale, 0, null) orelse return null;
     return .draw(worker_ctx, dl, at.ctm, at.bbox, .{ .dark = recolor_dark });
 }

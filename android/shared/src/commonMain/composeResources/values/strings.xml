@@ -117,4 +117,30 @@
     <string name="squiggly">Squiggly underline</string>
     <string name="delete">Delete</string>
     <string name="cant_edit">Couldn’t change the document</string>
+    <string name="display_options">Display options</string>
+    <string name="page_layout">Page layout</string>
+    <string name="pages_auto_short">Auto</string>
+    <string name="pages_single_short">Single</string>
+    <string name="pages_pairs_short">Pairs</string>
+    <string name="pages_cover_short">Cover</string>
+    <string name="scroll">Scroll</string>
+    <string name="style">Style</string>
+    <string name="back">Back</string>
+    <string name="organize_pages">Organize pages</string>
+    <string name="organize_hint">Tap to select, hold to move</string>
+    <plurals name="selected_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <string name="select_all">Select all</string>
+    <string name="deselect_all">Clear selection</string>
+    <string name="rotate_left">Turn left</string>
+    <string name="rotate_right">Turn right</string>
+    <string name="delete_pages">Delete pages</string>
+    <string name="extract_pages">Save pages as a new PDF</string>
+    <string name="extracted_name">%1$s (pages)</string>
+    <string name="pages_saved">Pages saved</string>
+    <string name="insert_pages">Insert pages from a PDF</string>
+    <string name="move_earlier">Move earlier</string>
+    <string name="move_later">Move later</string>
 </resources>

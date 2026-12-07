@@ -12,12 +12,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Checkbox
@@ -28,6 +28,7 @@ import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -229,24 +230,23 @@ internal fun DrawScope.drawMatches(matches: List<SearchMatch>, current: SearchMa
 }
 
 /**
- * In the title's place: the query, a way out and the options, over a wavy line while pages are
- * being searched
+ * In the top bar's place: the query, a way out and the options, with a wavy line along its lower
+ * edge while pages are being searched
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun SearchBar(search: SearchState, pageCount: Int, onSubmit: () -> Unit, modifier: Modifier = Modifier) {
+internal fun SearchTopBar(search: SearchState, pageCount: Int, onSubmit: () -> Unit, modifier: Modifier = Modifier) {
     val focus = remember { FocusRequester() }
     var menu by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (search.query.isEmpty()) focus.requestFocus() }
     Surface(
-        modifier = modifier.widthIn(max = 560.dp).fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        shadowElevation = 3.dp,
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = search::close, modifier = Modifier.padding(start = 4.dp)) {
+        // Over the lower edge, so the bar keeps its height and the pages their room
+        Box(Modifier.statusBarsPadding()) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = search::close, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
                     Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.close_search))
                 }
                 TextField(
@@ -265,15 +265,18 @@ internal fun SearchBar(search: SearchState, pageCount: Int, onSubmit: () -> Unit
                     modifier = Modifier.weight(1f).focusRequester(focus),
                 )
                 if (search.query.isNotEmpty()) {
-                    IconButton(onClick = {
-                        search.query = ""
-                        focus.requestFocus()
-                    }) {
+                    IconButton(
+                        onClick = {
+                            search.query = ""
+                            focus.requestFocus()
+                        },
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
                         Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.clear))
                     }
                 }
                 Box(Modifier.padding(end = 4.dp)) {
-                    IconButton(onClick = { menu = true }) {
+                    IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
                         Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.search_options))
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -287,7 +290,7 @@ internal fun SearchBar(search: SearchState, pageCount: Int, onSubmit: () -> Unit
             if (search.scanning && pageCount > 0) {
                 LinearWavyProgressIndicator(
                     progress = { search.scanned.toFloat() / pageCount },
-                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 6.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp),
                 )
             }
         }
@@ -316,7 +319,7 @@ internal fun SearchToolbar(
     val count = search.matches.size
     val any = count > 0
     HorizontalFloatingToolbar(expanded = true, modifier = modifier, colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()) {
-        IconButton(onClick = onPrevious, enabled = any) {
+        IconButton(onClick = onPrevious, enabled = any, shapes = IconButtonDefaults.shapes()) {
             Icon(painterResource(Res.drawable.ic_keyboard_arrow_up), contentDescription = stringResource(Res.string.previous_match))
         }
         Text(
@@ -331,7 +334,7 @@ internal fun SearchToolbar(
             textAlign = TextAlign.Center,
             modifier = Modifier.align(Alignment.CenterVertically).widthIn(min = 72.dp).padding(horizontal = 8.dp),
         )
-        IconButton(onClick = onNext, enabled = any) {
+        IconButton(onClick = onNext, enabled = any, shapes = IconButtonDefaults.shapes()) {
             Icon(painterResource(Res.drawable.ic_keyboard_arrow_down), contentDescription = stringResource(Res.string.next_match))
         }
         VibrantToggleButton(results, onResultsChange, Res.drawable.ic_list, Res.string.results, enabled = any)
@@ -342,7 +345,7 @@ internal fun SearchToolbar(
 internal fun Results(search: SearchState, label: (Int) -> String, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val matches = search.matches
     if (matches.isEmpty()) {
-        PanelEmptyState(if (search.scanning) Res.string.searching else Res.string.no_matches, modifier)
+        PanelEmptyState(if (search.scanning) Res.string.searching else Res.string.no_matches, modifier, icon = Res.drawable.ic_search)
         return
     }
     val list = rememberLazyListState()
@@ -370,7 +373,7 @@ internal fun Results(search: SearchState, label: (Int) -> String, onSelect: (Int
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(MaterialTheme.shapes.large)
                         .background(if (current) colors.secondaryContainer else Color.Transparent)
                         .clickable { onSelect(i) }
                         .padding(horizontal = 16.dp, vertical = 10.dp),

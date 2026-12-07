@@ -4,6 +4,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntRect
 import io.arrufat.trapezist.data.Position
 import kotlin.concurrent.Volatile
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
 
 /**
@@ -17,7 +19,8 @@ abstract class Document : AutoCloseable {
 
     val name: String get() = copy.name
 
-    abstract val pageCount: Int
+    /** As of the last page edit, or its undo or redo */
+    val pageCount: Int get() = pageSizes.size
 
     /** EPUB, FB2 and the like, laid out to a text size rather than in fixed pages */
     abstract val isReflowable: Boolean
@@ -25,8 +28,10 @@ abstract class Document : AutoCloseable {
     /** Only PDFs take annotations and are saved */
     abstract val isPdf: Boolean
 
-    /** In points, as displayed; pages never change size */
-    abstract val pageSizes: List<Size>
+    /** In points, as displayed; changed only with [pageCount] */
+    @Volatile
+    var pageSizes: List<Size> = emptyList()
+        protected set
 
     /** A renderer of its own, closed with the document, so thumbnails needn't wait behind pages */
     abstract suspend fun renderer(name: String): Renderer
@@ -50,6 +55,48 @@ abstract class Document : AutoCloseable {
 
     /** Read once */
     suspend fun links(page: Int): List<Link> = linksRead[page] ?: readLinks(page).also { linksRead[page] = it }
+
+    /** After the pages changed: what's kept by page number is read anew */
+    private suspend fun pagesChanged() {
+        pageSizes = readPageSizes()
+        outlineRead = null
+        labelsRead = null
+        labelsDone = false
+        linksRead.clear()
+    }
+
+    /** A page edit, after which [pageSizes] and the rest are read anew, even if it failed */
+    private suspend fun <T> pageEdit(block: suspend () -> T): T = try {
+        block()
+    } finally {
+        withContext(NonCancellable) { pagesChanged() }
+    }
+
+    /** One undo step; a page at most once, and at least one page must stay */
+    suspend fun deletePages(pages: IntArray): Changed = pageEdit {
+        removePages(pages)
+        Changed(null, pages = true)
+    }
+
+    /** [pages], in that order, before page [before] as numbered now, which may be [pageCount] */
+    suspend fun movePages(pages: IntArray, before: Int): Changed = pageEdit {
+        reorderPages(pages, before)
+        Changed(null, pages = true)
+    }
+
+    /** [degrees] clockwise, a multiple of 90 */
+    suspend fun rotatePages(pages: IntArray, degrees: Int): Changed = pageEdit {
+        turnPages(pages, degrees)
+        Changed(null, pages = true)
+    }
+
+    /** Every page of the PDF in [copy], which stays open, before page [at]; how many went in */
+    @Throws(IOException::class)
+    suspend fun insertPages(at: Int, copy: Copy): Int = pageEdit { insertCopy(at, copy) }
+
+    /** [pages], in that order, as a new PDF, for the caller to write somewhere and close */
+    @Throws(IOException::class)
+    abstract suspend fun extractPages(pages: IntArray): Copy
 
     /** In reading order; a bad regular expression throws IllegalArgumentException */
     abstract suspend fun search(page: Int, query: String, options: SearchOptions): List<SearchMatch>
@@ -144,7 +191,11 @@ abstract class Document : AutoCloseable {
 
     suspend fun redo(): Changed = changed(redoEdit())
 
-    private fun changed(kindAndPage: IntArray) = Changed(kindAndPage[1].takeIf { kindAndPage[0] == CHANGED_PAGE })
+    private suspend fun changed(kindAndPage: IntArray): Changed {
+        val pages = kindAndPage[0] == CHANGED_PAGES
+        if (pages) withContext(NonCancellable) { pagesChanged() }
+        return Changed(kindAndPage[1].takeIf { kindAndPage[0] == CHANGED_PAGE }, pages)
+    }
 
     /**
      * Writes the changes to its copy: appended to it when MuPDF can, else the whole file anew,
@@ -164,6 +215,18 @@ abstract class Document : AutoCloseable {
     abstract suspend fun reload(options: Options): Document
 
     // The C API's calls, made as each platform makes them
+
+    /** Width and height of each page, in points */
+    protected abstract suspend fun readPageSizes(): List<Size>
+
+    protected abstract suspend fun removePages(pages: IntArray)
+
+    protected abstract suspend fun reorderPages(pages: IntArray, before: Int)
+
+    protected abstract suspend fun turnPages(pages: IntArray, degrees: Int)
+
+    /** How many went in */
+    protected abstract suspend fun insertCopy(at: Int, copy: Copy): Int
 
     protected abstract suspend fun readOutline(): List<OutlineItem>
 
@@ -214,6 +277,7 @@ abstract class Document : AutoCloseable {
     private companion object {
         const val SNAP_WORD = 1
         const val CHANGED_PAGE = 0
+        const val CHANGED_PAGES = 2
     }
 }
 

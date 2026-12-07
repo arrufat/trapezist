@@ -215,6 +215,19 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(core_tests).step);
     const capi_tests = b.addTest(.{ .name = "capi-tests", .root_module = lib_mod });
     test_step.dependOn(&b.addRunArtifact(capi_tests).step);
+
+    // Upstream GTK/GSK 3D transform partial-redraw check (needs a display and GPU)
+    const gsk_turn_mod = b.createModule(.{
+        .root_source_file = b.path("src/gtk/Window/StartPage/gsk_turn_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "c", .module = c_translator.mod }},
+    });
+    gsk_turn_mod.linkSystemLibrary("adwaita-1", .{});
+    const gsk_turn_test = b.addTest(.{ .name = "gsk-turn-tests", .root_module = gsk_turn_mod });
+    const gsk_turn_step = b.step("test-gsk-turn", "Test GSK GPU 3D transform partial redraws (needs a display)");
+    gsk_turn_step.dependOn(&b.addRunArtifact(gsk_turn_test).step);
 }
 
 const base_c_flags = [_][]const u8{

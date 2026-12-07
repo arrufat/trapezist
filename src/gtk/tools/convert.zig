@@ -84,6 +84,12 @@ pub const Options = struct {
     /// For images
     dpi: u16 = 150,
     pages: PagePicker.Choice = .{},
+
+    /// Image resolution, or PDF compression
+    pub fn writerOptions(opts: Options, buf: []u8) [:0]const u8 {
+        if (opts.format.drawn()) return std.fmt.bufPrintSentinel(buf, "resolution={d}", .{opts.dpi}, 0) catch "";
+        return if (opts.format == .pdf) "compress" else "";
+    }
 };
 
 /// Overrides the last choices, e.g. to extract 0-based `pages`

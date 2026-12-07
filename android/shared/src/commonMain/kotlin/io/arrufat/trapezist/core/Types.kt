@@ -136,5 +136,8 @@ enum class Markup(val type: Int) {
     Squiggly(Annot.SQUIGGLY),
 }
 
-/** What an edit, an undo or a redo changed: [page], or any page when it's null */
-class Changed(val page: Int?)
+/**
+ * What an edit, an undo or a redo changed: [page], or any page when it's null; with [pages], the
+ * pages themselves, their count, order or sizes, which everything read by page number must follow
+ */
+class Changed(val page: Int?, val pages: Boolean = false)

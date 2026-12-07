@@ -97,6 +97,7 @@ extern "C" {
     DO(pdf_run_page_contents, (fz_context *fz, pdf_page *page, fz_device *dev, fz_matrix ctm, fz_cookie *cookie), (fz, page, dev, ctm, cookie)) \
     DO(fz_run_page, (fz_context *fz, fz_page *page, fz_device *dev, fz_matrix ctm, fz_cookie *cookie), (fz, page, dev, ctm, cookie)) \
     DO(pdf_save_document, (fz_context *fz, pdf_document *doc, const char *filename, const pdf_write_options *opts), (fz, doc, filename, opts)) \
+    DO(fz_seek, (fz_context *fz, fz_stream *stm, int64_t offset, int whence), (fz, stm, offset, whence)) \
     DO(pdf_bake_document, (fz_context *fz, pdf_document *doc, int bake_annots, int bake_widgets), (fz, doc, bake_annots, bake_widgets)) \
     TPZ_RECOLOR_CALLS(DO, GET) \
     DO(pdf_rewrite_images, (fz_context *fz, pdf_document *doc, pdf_image_rewriter_options *opts), (fz, doc, opts)) \
@@ -114,6 +115,7 @@ extern "C" {
     DO(fz_close_document_writer, (fz_context *fz, fz_document_writer *wri), (fz, wri)) \
     GET(int, pdf_authenticate_password, (fz_context *fz, pdf_document *doc, const char *pw), (fz, doc, pw)) \
     GET(int, pdf_can_be_saved_incrementally, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    GET(int64_t, fz_tell, (fz_context *fz, fz_stream *stm), (fz, stm)) \
     GET(int, fz_count_pages, (fz_context *fz, fz_document *doc), (fz, doc)) \
     GET(fz_pixmap *, fz_new_pixmap_from_page, (fz_context *fz, fz_page *page, fz_matrix ctm, fz_colorspace *cs, int alpha), (fz, page, ctm, cs, alpha)) \
     GET(fz_document_writer *, fz_new_document_writer, (fz_context *fz, const char *path, const char *format, const char *options), (fz, path, format, options)) \

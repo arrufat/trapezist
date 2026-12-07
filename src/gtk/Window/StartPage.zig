@@ -1,0 +1,916 @@
+//! What a window without a document shows: the documents opened lately, by their covers, or
+//! a prompt to open one
+const StartPage = @This();
+
+const std = @import("std");
+const c = @import("c");
+
+const Window = @import("../Window.zig");
+const Tools = @import("Tools.zig");
+const recents = @import("../recents.zig");
+const Cover = @import("StartPage/Cover.zig");
+const Details = @import("StartPage/Details.zig");
+const ui = @import("../ui.zig");
+const cast = ui.cast;
+
+/// Cards hold the path of their document under this key
+const PATH_KEY = "tpz-path";
+/// and their cover under this one, unless a placeholder stands for it
+const COVER_KEY = "tpz-cover";
+/// Cover box, in CSS px; covers fit in it, standing on its bottom edge
+const cover_size = .{ .w = 184, .h = 260 };
+const shown_max = 24;
+
+pub const Filter = enum {
+    all,
+    pdf,
+    books,
+    annotated,
+    in_progress,
+};
+
+pub const Sort = enum {
+    recent,
+    name,
+    modified,
+    size,
+};
+
+/// Switches between "none" and "recents"
+root: *c.GtkStack,
+/// Switches between "grid" and "no-matches" inside "recents"
+recents_stack: *c.GtkStack,
+search_bar: *c.GtkSearchBar,
+search_entry: *c.GtkSearchEntry,
+/// Start page header controls (packed into the window's header bar)
+open_header_btn: *c.GtkWidget,
+search_btn: *c.GtkToggleButton,
+filter_btn: *c.GtkMenuButton,
+reset_filter_btn: *c.GtkWidget,
+filter_action: *c.GSimpleAction,
+sort_action: *c.GSimpleAction,
+scrolled: *c.GtkWidget,
+/// Transparent overlay over `scrolled` that draws the rubberband selection rectangle
+band_canvas: *c.GtkWidget,
+grid: *c.GtkFlowBox,
+/// Runs Open Document, nothing listed; once some are, the header bar and main menu have it
+open_button: *c.GtkWidget,
+/// The selected card's, in the window's sidebar
+details: Details,
+/// As last read, for the cards' details
+listed: ?recents.List = null,
+/// What the cards show of `listed`, to leave them be while it stays the same
+listed_stamp: u64 = 0,
+/// Of the files `listed` came from, and which listed documents were on disk
+files_stamp: u64 = 0,
+has_listable: bool = false,
+/// Per entry of `listed`, whether its document was there as listed
+present: [recents.max]bool = @splat(false),
+/// Per entry of `listed`, its card as first shown, owned; kept while searching, filtering
+/// and sorting, which only show others
+cards: [recents.max]?*c.GtkWidget = @splat(null),
+/// Per entry of `listed`, its file's size and time, as first sorted by them
+sizes: [recents.max]?u64 = @splat(null),
+times: [recents.max]?i64 = @splat(null),
+filter: Filter = .all,
+sort: Sort = .recent,
+/// Rubberband drag on empty space (same style as Organize Pages)
+band_active: bool = false,
+band_start_x: f64 = 0,
+band_start_y: f64 = 0,
+band_cur_x: f64 = 0,
+band_cur_y: f64 = 0,
+/// Selected as the drag began with Ctrl, staying so
+band_base: std.StaticBitSet(recents.max) = .empty,
+
+pub fn window(self: *StartPage) *Window {
+    return @alignCast(@fieldParentPtr("start_page", self));
+}
+
+pub fn create() StartPage {
+    const root: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
+
+    // Nothing opened yet
+    const none: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
+    c.adw_status_page_set_title(none, "Open a Document");
+    c.adw_status_page_set_description(none, "Drop a PDF, ebook or comic here");
+    const none_open = openButton();
+    c.adw_status_page_set_child(none, none_open);
+    _ = c.gtk_stack_add_named(root, cast(*c.GtkWidget, none), "none");
+
+    // Recent documents
+    const grid: *c.GtkFlowBox = cast(*c.GtkFlowBox, c.gtk_flow_box_new());
+    // Single click selects; Ctrl/Shift+click or rubberband drag selects multiple; double click or Enter opens
+    c.gtk_flow_box_set_selection_mode(grid, c.GTK_SELECTION_MULTIPLE);
+    c.gtk_flow_box_set_activate_on_single_click(grid, 0);
+    c.gtk_flow_box_set_homogeneous(grid, 1);
+    c.gtk_flow_box_set_min_children_per_line(grid, 2);
+    c.gtk_flow_box_set_max_children_per_line(grid, 20);
+    c.gtk_flow_box_set_column_spacing(grid, 12);
+    c.gtk_flow_box_set_row_spacing(grid, 24);
+    c.gtk_widget_set_halign(cast(*c.GtkWidget, grid), c.GTK_ALIGN_START);
+    c.gtk_widget_set_valign(cast(*c.GtkWidget, grid), c.GTK_ALIGN_START);
+    c.gtk_widget_set_margin_top(cast(*c.GtkWidget, grid), 24);
+    c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, grid), 24);
+    c.gtk_widget_set_margin_start(cast(*c.GtkWidget, grid), 24);
+    c.gtk_widget_set_margin_end(cast(*c.GtkWidget, grid), 24);
+
+    const scrolled = c.gtk_scrolled_window_new();
+    c.gtk_scrolled_window_set_policy(cast(*c.GtkScrolledWindow, scrolled), c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
+    c.gtk_scrolled_window_set_child(cast(*c.GtkScrolledWindow, scrolled), cast(*c.GtkWidget, grid));
+    c.gtk_widget_set_vexpand(scrolled, 1);
+
+    const band_overlay: *c.GtkOverlay = cast(*c.GtkOverlay, c.gtk_overlay_new());
+    c.gtk_overlay_set_child(band_overlay, scrolled);
+    const band_canvas = c.gtk_drawing_area_new();
+    c.gtk_widget_set_can_target(band_canvas, 0);
+    c.gtk_widget_set_hexpand(band_canvas, 1);
+    c.gtk_widget_set_vexpand(band_canvas, 1);
+    c.gtk_overlay_add_overlay(band_overlay, band_canvas);
+
+    const no_matches: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
+    c.adw_status_page_set_icon_name(no_matches, "edit-find-symbolic");
+    c.adw_status_page_set_title(no_matches, "No Matching Documents");
+    c.adw_status_page_set_description(no_matches, "Try a different search or filter");
+    const reset_filter_btn = c.gtk_button_new_with_mnemonic("_Reset Filters");
+    c.gtk_widget_add_css_class(reset_filter_btn, "pill");
+    c.gtk_widget_set_halign(reset_filter_btn, c.GTK_ALIGN_CENTER);
+    c.adw_status_page_set_child(no_matches, reset_filter_btn);
+
+    const recents_stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
+    c.gtk_widget_set_vexpand(cast(*c.GtkWidget, recents_stack), 1);
+    _ = c.gtk_stack_add_named(recents_stack, cast(*c.GtkWidget, band_overlay), "grid");
+    _ = c.gtk_stack_add_named(recents_stack, cast(*c.GtkWidget, no_matches), "no-matches");
+    c.gtk_stack_set_visible_child_name(recents_stack, "grid");
+
+    const search_bar: *c.GtkSearchBar = cast(*c.GtkSearchBar, c.gtk_search_bar_new());
+    const search_entry: *c.GtkSearchEntry = cast(*c.GtkSearchEntry, c.gtk_search_entry_new());
+    c.gtk_search_entry_set_placeholder_text(search_entry, "Search recent documents…");
+    c.gtk_widget_set_hexpand(cast(*c.GtkWidget, search_entry), 1);
+    const search_clamp = c.adw_clamp_new();
+    c.adw_clamp_set_maximum_size(cast(*c.AdwClamp, search_clamp), 420);
+    c.adw_clamp_set_child(cast(*c.AdwClamp, search_clamp), cast(*c.GtkWidget, search_entry));
+    c.gtk_search_bar_set_child(search_bar, search_clamp);
+    c.gtk_search_bar_connect_entry(search_bar, cast(*c.GtkEditable, search_entry));
+
+    const recents_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
+    c.gtk_box_append(cast(*c.GtkBox, recents_box), cast(*c.GtkWidget, search_bar));
+    c.gtk_box_append(cast(*c.GtkBox, recents_box), cast(*c.GtkWidget, recents_stack));
+    _ = c.gtk_stack_add_named(root, recents_box, "recents");
+
+    // Header bar controls for the start page
+    const open_header_btn = ui.iconButton("document-open-symbolic", "Open Document…", &.{});
+
+    const search_btn: *c.GtkToggleButton = cast(*c.GtkToggleButton, c.gtk_toggle_button_new());
+    c.gtk_button_set_icon_name(cast(*c.GtkButton, search_btn), "edit-find-symbolic");
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, search_btn), "Search Recent Documents");
+
+    const filter_menu = createFilterMenu();
+    defer c.g_object_unref(filter_menu);
+    const filter_btn: *c.GtkMenuButton = cast(*c.GtkMenuButton, c.gtk_menu_button_new());
+    c.gtk_menu_button_set_icon_name(filter_btn, "view-sort-descending-symbolic");
+    c.gtk_menu_button_set_menu_model(filter_btn, cast(*c.GMenuModel, filter_menu));
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, filter_btn), "Filter & Sort");
+
+    const group = c.g_simple_action_group_new().?;
+    defer c.g_object_unref(group);
+    const str_type = c.g_variant_type_new("s");
+    defer c.g_variant_type_free(str_type);
+    const filter_action = c.g_simple_action_new_stateful("filter", str_type, c.g_variant_new_string("all")).?;
+    const sort_action = c.g_simple_action_new_stateful("sort", str_type, c.g_variant_new_string("recent")).?;
+    c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, filter_action));
+    c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, sort_action));
+    c.gtk_widget_insert_action_group(cast(*c.GtkWidget, filter_btn), "start", cast(*c.GActionGroup, group));
+    c.g_object_unref(filter_action);
+    c.g_object_unref(sort_action);
+
+    c.gtk_stack_set_visible_child_name(root, "none");
+    return .{
+        .root = root,
+        .recents_stack = recents_stack,
+        .search_bar = search_bar,
+        .search_entry = search_entry,
+        .open_header_btn = open_header_btn,
+        .search_btn = search_btn,
+        .filter_btn = filter_btn,
+        .reset_filter_btn = reset_filter_btn,
+        .filter_action = filter_action,
+        .sort_action = sort_action,
+        .scrolled = scrolled,
+        .band_canvas = band_canvas,
+        .grid = grid,
+        .open_button = none_open,
+        .details = Details.create(),
+    };
+}
+
+fn createFilterMenu() *c.GMenu {
+    const root = c.g_menu_new().?;
+    const filter_sec = c.g_menu_new().?;
+    defer c.g_object_unref(filter_sec);
+    for ([_][2][*:0]const u8{
+        .{ "All Documents", "start.filter::all" },
+        .{ "PDFs", "start.filter::pdf" },
+        .{ "Books & Comics", "start.filter::books" },
+        .{ "Annotated", "start.filter::annotated" },
+        .{ "In Progress", "start.filter::in_progress" },
+    }) |item| c.g_menu_append(filter_sec, item[0], item[1]);
+    c.g_menu_append_section(root, "Filter", cast(*c.GMenuModel, filter_sec));
+
+    const sort_sec = c.g_menu_new().?;
+    defer c.g_object_unref(sort_sec);
+    for ([_][2][*:0]const u8{
+        .{ "Last Opened", "start.sort::recent" },
+        .{ "Name", "start.sort::name" },
+        .{ "Recently Modified", "start.sort::modified" },
+        .{ "File Size", "start.sort::size" },
+    }) |item| c.g_menu_append(sort_sec, item[0], item[1]);
+    c.g_menu_append_section(root, "Sort By", cast(*c.GMenuModel, sort_sec));
+    return root;
+}
+
+fn openButton() *c.GtkWidget {
+    const button = c.gtk_button_new_with_mnemonic("_Open Document…");
+    c.gtk_widget_add_css_class(button, "pill");
+    c.gtk_widget_add_css_class(button, "suggested-action");
+    c.gtk_widget_set_halign(button, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_valign(button, c.GTK_ALIGN_CENTER);
+    return button;
+}
+
+pub fn connect(self: *StartPage) void {
+    ui.connect(self.grid, "child-activated", &onCardActivated, self);
+    ui.connect(self.grid, "selected-children-changed", &onSelectionChanged, self);
+    // The bar, its entry connected, focuses it as it opens, empties it as it closes, and
+    // closes on Escape
+    _ = c.g_object_bind_property(self.search_btn, "active", self.search_bar, "search-mode-enabled", c.G_BINDING_BIDIRECTIONAL | c.G_BINDING_SYNC_CREATE);
+    ui.connect(self.search_entry, "search-changed", &onSearchChanged, self);
+    ui.connect(self.reset_filter_btn, "clicked", &onResetFilters, self);
+    ui.connect(self.filter_action, "change-state", &onFilterChanged, self);
+    ui.connect(self.sort_action, "change-state", &onSortChanged, self);
+    c.gtk_drawing_area_set_draw_func(cast(*c.GtkDrawingArea, self.band_canvas), &onBandDraw, self, null);
+    _ = ui.onDrag(self.scrolled, 1, &onBandBegin, &onBandUpdate, &onBandEnd, self);
+    const keys = c.gtk_event_controller_key_new().?;
+    ui.connect(keys, "key-pressed", &onGridKey, self);
+    c.gtk_widget_add_controller(cast(*c.GtkWidget, self.grid), keys);
+    self.details.connect();
+}
+
+fn onBandBegin(gesture: *c.GtkGestureDrag, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    // Only rubberband when starting on empty space, not on a document card
+    if (c.gtk_widget_pick(self.scrolled, x, y, c.GTK_PICK_DEFAULT)) |hit| {
+        if (c.gtk_widget_get_ancestor(hit, c.gtk_flow_box_child_get_type()) != null) return;
+    }
+    const state = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
+    const ctrl = (state & c.GDK_CONTROL_MASK) != 0;
+    self.band_base = .empty;
+    if (ctrl) {
+        var i: usize = 0;
+        while (c.gtk_flow_box_get_child_at_index(self.grid, @intCast(i))) |child| : (i += 1) {
+            self.band_base.setValue(i, c.gtk_flow_box_child_is_selected(child) != 0);
+        }
+    } else {
+        c.gtk_flow_box_unselect_all(self.grid);
+    }
+    self.band_active = true;
+    self.band_start_x = x;
+    self.band_start_y = y;
+    self.band_cur_x = x;
+    self.band_cur_y = y;
+    c.gtk_widget_queue_draw(self.band_canvas);
+}
+
+fn onBandUpdate(_: *c.GtkGestureDrag, dx: f64, dy: f64, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    if (!self.band_active) return;
+    self.band_cur_x = self.band_start_x + dx;
+    self.band_cur_y = self.band_start_y + dy;
+
+    const bx0: f32 = @floatCast(@min(self.band_start_x, self.band_cur_x));
+    const by0: f32 = @floatCast(@min(self.band_start_y, self.band_cur_y));
+    const bx1: f32 = @floatCast(@max(self.band_start_x, self.band_cur_x));
+    const by1: f32 = @floatCast(@max(self.band_start_y, self.band_cur_y));
+
+    var i: usize = 0;
+    while (c.gtk_flow_box_get_child_at_index(self.grid, @intCast(i))) |child| : (i += 1) {
+        var bounds: c.graphene_rect_t = undefined;
+        var hit = false;
+        if (c.gtk_widget_compute_bounds(cast(*c.GtkWidget, child), self.scrolled, &bounds) != 0) {
+            const cx0 = bounds.origin.x;
+            const cy0 = bounds.origin.y;
+            const cx1 = cx0 + bounds.size.width;
+            const cy1 = cy0 + bounds.size.height;
+            hit = cx0 <= bx1 and cx1 >= bx0 and cy0 <= by1 and cy1 >= by0;
+        }
+        const want = hit or self.band_base.isSet(i);
+        const is_sel = c.gtk_flow_box_child_is_selected(child) != 0;
+        if (want and !is_sel) {
+            c.gtk_flow_box_select_child(self.grid, child);
+        } else if (!want and is_sel) {
+            c.gtk_flow_box_unselect_child(self.grid, child);
+        }
+    }
+    c.gtk_widget_queue_draw(self.band_canvas);
+}
+
+fn onBandEnd(_: *c.GtkGestureDrag, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    if (!self.band_active) return;
+    self.band_active = false;
+    c.gtk_widget_queue_draw(self.band_canvas);
+}
+
+fn onBandDraw(_: [*c]c.GtkDrawingArea, cr: ?*c.cairo_t, _: c_int, _: c_int, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    if (!self.band_active) return;
+    const ctx = cr orelse return;
+    const x = @min(self.band_start_x, self.band_cur_x);
+    const y = @min(self.band_start_y, self.band_cur_y);
+    const w = @abs(self.band_cur_x - self.band_start_x);
+    const h = @abs(self.band_cur_y - self.band_start_y);
+    if (w < 1.0 and h < 1.0) return;
+
+    // Only drawn while dragging, so asked as drawn
+    const accent = ui.accentColor();
+    c.cairo_set_source_rgba(ctx, accent.red, accent.green, accent.blue, 0.2);
+    c.cairo_rectangle(ctx, x, y, w, h);
+    c.cairo_fill(ctx);
+
+    c.cairo_set_source_rgba(ctx, accent.red, accent.green, accent.blue, 0.8);
+    c.cairo_set_line_width(ctx, 1.0);
+    c.cairo_rectangle(ctx, x + 0.5, y + 0.5, @max(w - 1.0, 0.0), @max(h - 1.0, 0.0));
+    c.cairo_stroke(ctx);
+}
+
+pub fn selectAll(self: *StartPage) void {
+    c.gtk_flow_box_select_all(self.grid);
+}
+
+pub fn clearSelection(self: *StartPage) void {
+    c.gtk_flow_box_unselect_all(self.grid);
+}
+
+/// Paths of the selected cards, borrowed from them; only PDFs if `pdf_only`
+fn selectedPaths(self: *StartPage, allocator: std.mem.Allocator, pdf_only: bool) std.ArrayList([:0]const u8) {
+    var out: std.ArrayList([:0]const u8) = .empty;
+    const list = self.listed orelse return out;
+    const sel = c.gtk_flow_box_get_selected_children(self.grid) orelse return out;
+    defer c.g_list_free(sel);
+    var node: ?*c.GList = sel;
+    while (node) |n| : (node = n.next) {
+        const path = childPath(cast(*c.GtkWidget, n.data orelse continue)) orelse continue;
+        if (pdf_only) {
+            const i = list.find(path) orelse continue;
+            if (!isPdfEntry(list.items.items[i])) continue;
+        }
+        out.append(allocator, path) catch break;
+    }
+    return out;
+}
+
+/// Exports the selected documents, or asks for some
+pub fn exportFromTools(self: *StartPage) void {
+    const a = self.window().allocator;
+    var paths = self.selectedPaths(a, false);
+    defer paths.deinit(a);
+    self.window().tools.exportFiles(paths.items);
+}
+
+/// Merges the selected PDFs, with more to add
+pub fn mergeFromTools(self: *StartPage) void {
+    const a = self.window().allocator;
+    var pdfs = self.selectedPaths(a, true);
+    defer pdfs.deinit(a);
+    self.window().tools.merge(pdfs.items);
+}
+
+/// Splits the selected PDF, if just one, else asks for it
+pub fn splitFromTools(self: *StartPage) void {
+    const a = self.window().allocator;
+    var pdfs = self.selectedPaths(a, true);
+    defer pdfs.deinit(a);
+    self.window().tools.splitFile(if (pdfs.items.len == 1) pdfs.items[0] else null);
+}
+
+/// Rewrites the selected PDFs, or asks for some
+pub fn rewriteFromTools(self: *StartPage, kind: Tools.Kind) void {
+    const a = self.window().allocator;
+    var pdfs = self.selectedPaths(a, true);
+    defer pdfs.deinit(a);
+    self.window().tools.rewriteFiles(kind, pdfs.items);
+}
+
+/// Its buttons in the window's header bar, while it shows and lists some
+pub fn showHeaderButtons(self: *StartPage, shown: bool) void {
+    if (!shown) self.toggleSearch(false);
+    const visible = @intFromBool(shown and self.listing());
+    c.gtk_widget_set_visible(self.open_header_btn, visible);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.search_btn), visible);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.filter_btn), visible);
+}
+
+pub fn toggleSearch(self: *StartPage, active: bool) void {
+    if (active and !self.has_listable) return;
+    c.gtk_search_bar_set_search_mode(self.search_bar, @intFromBool(active));
+    // Already open, the bar wouldn't
+    if (active) _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.search_entry));
+}
+
+fn onSearchChanged(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*StartPage, userdata orelse return).rebuildGrid();
+}
+
+fn onResetFilters(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    c.gtk_editable_set_text(cast(*c.GtkEditable, self.search_entry), "");
+    self.toggleSearch(false);
+    // Rebuilds the grid
+    c.g_action_change_state(cast(*c.GAction, self.filter_action), c.g_variant_new_string("all"));
+}
+
+fn onFilterChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    const v = value orelse return;
+    const name = std.mem.span(c.g_variant_get_string(v, null));
+    self.filter = std.meta.stringToEnum(Filter, name) orelse .all;
+    c.g_simple_action_set_state(action, v);
+    if (self.filter != .all) {
+        c.gtk_widget_add_css_class(cast(*c.GtkWidget, self.filter_btn), "accent");
+    } else {
+        c.gtk_widget_remove_css_class(cast(*c.GtkWidget, self.filter_btn), "accent");
+    }
+    self.rebuildGrid();
+}
+
+fn onSortChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    const v = value orelse return;
+    const name = std.mem.span(c.g_variant_get_string(v, null));
+    self.sort = std.meta.stringToEnum(Sort, name) orelse .recent;
+    c.g_simple_action_set_state(action, v);
+    self.rebuildGrid();
+}
+
+pub fn deinit(self: *StartPage) void {
+    self.forgetCards();
+    if (self.listed) |*l| l.deinit();
+    self.listed = null;
+}
+
+/// As `listed` changes
+fn forgetCards(self: *StartPage) void {
+    for (&self.cards) |*card| if (card.*) |w| {
+        c.g_object_unref(w);
+        card.* = null;
+    };
+    self.sizes = @splat(null);
+    self.times = @splat(null);
+}
+
+/// List the documents still on disk
+pub fn refresh(self: *StartPage) void {
+    const w = self.window();
+    // As on most refreshes, the window coming to the front, no file changed
+    const list_version = recents.listVersion();
+    const pictures_version = recents.picturesVersion();
+    if (self.listed) |l| if (filesStamp(list_version, pictures_version, l) == self.files_stamp) return self.showSelected();
+    var list = recents.load(w.allocator);
+    self.files_stamp = filesStamp(list_version, pictures_version, list);
+    // Nor, if one did, anything shown
+    const stamp = shownStamp(list, pictures_version);
+    if (self.listed != null and stamp == self.listed_stamp) {
+        list.deinit();
+        // The file's size and times, and "Today" turning to "Yesterday", may have
+        return self.showSelected();
+    }
+    self.listed_stamp = stamp;
+    // Out of the grid as it is built again
+    self.forgetCards();
+    if (self.listed) |*l| l.deinit();
+    self.listed = list;
+    for (list.items.items, 0..) |e, i| self.present[i] = listable(e);
+    self.rebuildGrid();
+}
+
+fn rebuildGrid(self: *StartPage) void {
+    const list = self.listed orelse return;
+    // Selected again once listed, else the newest
+    var selected_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const selected: ?[]const u8 = if (self.selectedCard()) |card| blk: {
+        const p = childPath(card) orelse break :blk null;
+        @memcpy(selected_buf[0..p.len], p);
+        break :blk selected_buf[0..p.len];
+    } else null;
+
+    const query = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry))), " \t\r\n");
+    const filtering = query.len > 0 or self.filter != .all or self.sort != .recent;
+
+    const Candidate = struct {
+        index: usize,
+        size: u64 = 0,
+        modified: i64 = 0,
+    };
+    var candidates: [recents.max]Candidate = undefined;
+    var count: usize = 0;
+    var any_listable = false;
+
+    for (list.items.items, 0..) |e, i| {
+        if (!self.present[i]) continue;
+        any_listable = true;
+        if (!matchesFilter(e, self.filter)) continue;
+        if (query.len > 0 and !matchesQuery(e, query)) continue;
+        var cand: Candidate = .{ .index = i };
+        if (self.sort == .size) {
+            if (self.sizes[i] == null) self.sizes[i] = ui.fileSize(e.path) orelse 0;
+            cand.size = self.sizes[i].?;
+        }
+        if (self.sort == .modified) {
+            if (self.times[i] == null) self.times[i] = ui.fileModified(e.path) orelse 0;
+            cand.modified = self.times[i].?;
+        }
+        candidates[count] = cand;
+        count += 1;
+        if (count == candidates.len) break;
+    }
+
+    self.has_listable = any_listable;
+    const slice = candidates[0..count];
+    switch (self.sort) {
+        .recent => {},
+        .name => std.mem.sort(Candidate, slice, list.items.items, struct {
+            fn lessThan(items: []const recents.Entry, a: Candidate, b: Candidate) bool {
+                return std.ascii.orderIgnoreCase(basename(items[a.index].path), basename(items[b.index].path)) == .lt;
+            }
+        }.lessThan),
+        .modified => std.mem.sort(Candidate, slice, {}, struct {
+            fn lessThan(_: void, a: Candidate, b: Candidate) bool {
+                return a.modified > b.modified;
+            }
+        }.lessThan),
+        .size => std.mem.sort(Candidate, slice, {}, struct {
+            fn lessThan(_: void, a: Candidate, b: Candidate) bool {
+                return a.size > b.size;
+            }
+        }.lessThan),
+    }
+
+    // Unselected first: cards kept would come back thinking they still are
+    c.gtk_flow_box_unselect_all(self.grid);
+    c.gtk_flow_box_remove_all(self.grid);
+    const limit = if (filtering) slice.len else @min(slice.len, shown_max);
+    for (slice[0..limit]) |cand| {
+        if (self.cards[cand.index] == null) self.cards[cand.index] = self.newCard(list.items.items[cand.index]);
+        c.gtk_flow_box_append(self.grid, self.cards[cand.index].?);
+    }
+
+    c.gtk_stack_set_visible_child_name(self.root, if (any_listable) "recents" else "none");
+    if (!any_listable) {
+        self.toggleSearch(false);
+        self.details.showNone(false);
+        return;
+    }
+    c.gtk_stack_set_visible_child_name(self.recents_stack, if (limit > 0) "grid" else "no-matches");
+    if (limit == 0) {
+        self.details.showNone(true);
+        return;
+    }
+    const card = (if (selected) |p| self.cardOf(p) else null) orelse
+        cast(*c.GtkWidget, c.gtk_flow_box_get_child_at_index(self.grid, 0) orelse return);
+    c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
+}
+
+pub fn isPdfEntry(e: recents.Entry) bool {
+    if (e.format) |f| return std.ascii.startsWithIgnoreCase(f, "PDF");
+    return std.ascii.endsWithIgnoreCase(e.path, ".pdf");
+}
+
+fn matchesFilter(e: recents.Entry, filter: Filter) bool {
+    return switch (filter) {
+        .all => true,
+        .pdf => isPdfEntry(e),
+        .books => !isPdfEntry(e),
+        .annotated => (e.annotations orelse 0) > 0,
+        .in_progress => if (e.progress()) |p| p.page > 1 and p.page < e.page_count else false,
+    };
+}
+
+fn matchesQuery(e: recents.Entry, query: []const u8) bool {
+    if (std.ascii.findIgnoreCase(basename(e.path), query) != null) return true;
+    if (e.title) |t| if (std.ascii.findIgnoreCase(t, query) != null) return true;
+    if (e.author) |a| if (std.ascii.findIgnoreCase(a, query) != null) return true;
+    if (std.fs.path.dirname(e.path)) |d| if (std.ascii.findIgnoreCase(d, query) != null) return true;
+    return false;
+}
+
+fn listable(e: recents.Entry) bool {
+    return c.g_file_test(e.path.ptr, c.G_FILE_TEST_EXISTS) != 0;
+}
+
+/// Of all that the cards and their details show of `list`, pictures as `pictures_version`
+fn shownStamp(list: recents.List, pictures_version: i64) u64 {
+    var h: std.hash.Wyhash = .init(0);
+    for (list.items.items) |e| {
+        if (!listable(e)) continue;
+        h.update(e.path);
+        h.update(std.mem.asBytes(&e.page_count));
+        h.update(std.mem.asBytes(&e.position.page));
+        h.update(std.mem.asBytes(&e.opened));
+        const annotations: u64 = e.annotations orelse std.math.maxInt(u64);
+        h.update(std.mem.asBytes(&annotations));
+        for ([_]?[:0]u8{ e.title, e.author, e.format }) |text| {
+            // Its length first, so that no text runs into the next
+            const t = text orelse "";
+            h.update(std.mem.asBytes(&t.len));
+            h.update(t);
+        }
+    }
+    h.update(std.mem.asBytes(&pictures_version));
+    return h.final();
+}
+
+/// Of the files `list` came from, and which of its documents are on disk
+fn filesStamp(list_version: i64, pictures_version: i64, list: recents.List) u64 {
+    var h: std.hash.Wyhash = .init(0);
+    h.update(std.mem.asBytes(&list_version));
+    h.update(std.mem.asBytes(&pictures_version));
+    for (list.items.items) |e| h.update(&.{@intFromBool(listable(e))});
+    return h.final();
+}
+
+/// Listing some, under the window's title "Recent Documents"
+pub fn listing(self: *StartPage) bool {
+    return self.has_listable;
+}
+
+/// Select the card of `path`, if listed
+pub fn select(self: *StartPage, path: []const u8) void {
+    const card = self.cardOf(path) orelse return;
+    c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
+}
+
+fn selectedCard(self: *StartPage) ?*c.GtkWidget {
+    const list = c.gtk_flow_box_get_selected_children(self.grid) orelse return null;
+    defer c.g_list_free(list);
+    return cast(*c.GtkWidget, list.*.data orelse return null);
+}
+
+fn onSelectionChanged(_: *c.GtkFlowBox, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*StartPage, userdata orelse return).showSelected();
+}
+
+/// The selected card's details, or batch actions when multiple cards are selected
+fn showSelected(self: *StartPage) void {
+    const list = self.listed orelse return self.details.showNone(false);
+    const sel = c.gtk_flow_box_get_selected_children(self.grid) orelse {
+        self.details.showNone(self.has_listable);
+        return;
+    };
+    defer c.g_list_free(sel);
+
+    var total: usize = 0;
+    var pdfs: usize = 0;
+    var first_entry: ?recents.Entry = null;
+    var node: ?*c.GList = sel;
+    while (node) |n| : (node = n.next) {
+        const card = cast(*c.GtkWidget, n.data orelse continue);
+        const path = childPath(card) orelse continue;
+        total += 1;
+        if (list.find(path)) |i| {
+            const entry = list.items.items[i];
+            if (first_entry == null) first_entry = entry;
+            if (isPdfEntry(entry)) pdfs += 1;
+        }
+    }
+    if (total == 0) {
+        self.details.showNone(self.has_listable);
+        return;
+    }
+    if (total == 1) {
+        if (first_entry) |e| self.details.show(e) else self.details.showNone(true);
+        return;
+    }
+    self.details.showMulti(total, pdfs);
+}
+
+fn selectedCount(self: *StartPage) usize {
+    const sel = c.gtk_flow_box_get_selected_children(self.grid) orelse return 0;
+    defer c.g_list_free(sel);
+    return @intCast(c.g_list_length(sel));
+}
+
+fn onGridKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *StartPage = cast(*StartPage, userdata orelse return 0);
+    if ((state & c.GDK_CONTROL_MASK) != 0 and (state & (c.GDK_ALT_MASK | c.GDK_SHIFT_MASK)) == 0) {
+        if (keyval == c.GDK_KEY_a or keyval == c.GDK_KEY_A) {
+            self.selectAll();
+            return 1;
+        }
+        return 0;
+    }
+    if (state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK | c.GDK_SHIFT_MASK) != 0) return 0;
+    if (keyval == c.GDK_KEY_Escape and self.selectedCount() > 1) {
+        const first = self.selectedCard();
+        c.gtk_flow_box_unselect_all(self.grid);
+        if (first) |card| c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
+        return 1;
+    }
+    if (keyval != c.GDK_KEY_Delete and keyval != c.GDK_KEY_KP_Delete) return 0;
+    self.removeSelected();
+    return 1;
+}
+
+/// Open the selected card's document, as if activated
+pub fn openSelected(self: *StartPage) void {
+    const card = self.selectedCard() orelse return;
+    self.openCard(card);
+}
+
+/// Forget the selected document(s); for a single card, selects the one after it
+pub fn removeSelected(self: *StartPage) void {
+    const allocator = self.window().allocator;
+    if (self.selectedCount() > 1) {
+        // Borrowed from the cards, which stay until the refresh
+        var paths = self.selectedPaths(allocator, false);
+        defer paths.deinit(allocator);
+        recents.removeMany(allocator, @ptrCast(paths.items));
+        Window.refreshRecents();
+        return;
+    }
+    const card = self.selectedCard() orelse return;
+    const path = childPath(card) orelse return;
+    const index = c.gtk_flow_box_child_get_index(cast(*c.GtkFlowBoxChild, card));
+    // The next one takes its place, or else the one before
+    const next = c.gtk_flow_box_get_child_at_index(self.grid, index + 1) orelse
+        (if (index > 0) c.gtk_flow_box_get_child_at_index(self.grid, index - 1) else null);
+    if (next) |n| c.gtk_flow_box_select_child(self.grid, n);
+    recents.remove(allocator, path);
+    Window.refreshRecents();
+    if (self.selectedCard()) |selected| _ = c.gtk_widget_grab_focus(selected);
+}
+
+/// Owned
+fn newCard(self: *StartPage, e: recents.Entry) *c.GtkWidget {
+    // Over the rest of the card, the cover, which grows past it turning toward the viewer
+    const card = c.gtk_overlay_new();
+    c.gtk_widget_add_css_class(card, "tpz-recent");
+    const column = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
+    c.gtk_overlay_set_child(cast(*c.GtkOverlay, card), column);
+
+    // Where the cover stands, opening on hover onto the page where reading stopped
+    const cover_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
+    c.gtk_widget_set_size_request(cover_box, cover_size.w, cover_size.h);
+    const cover = self.coverWidget(e);
+    if (cover.cover) |opens| if (opens.page != null) {
+        const motion = c.gtk_event_controller_motion_new().?;
+        ui.connect(motion, "enter", &onCoverMotion, opens);
+        ui.connect(motion, "motion", &onCoverMotion, opens);
+        ui.connect(motion, "leave", &onCoverLeave, opens);
+        c.gtk_widget_add_controller(card, motion);
+    };
+    c.gtk_box_append(cast(*c.GtkBox, column), cover_box);
+    // On the bottom of its box
+    var cover_h: c_int = 0;
+    c.gtk_widget_get_size_request(cover.widget, null, &cover_h);
+    c.gtk_widget_set_valign(cover.widget, c.GTK_ALIGN_START);
+    c.gtk_widget_set_margin_top(cover.widget, @max(cover_size.h - cover_h, 0));
+    c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, card), cover.widget);
+
+    // The reading progress, under the cover as wide as it; holding its place unknown, for
+    // the titles to line up
+    const progress = e.progress();
+    const bar = c.gtk_progress_bar_new();
+    if (progress) |p| {
+        c.gtk_progress_bar_set_fraction(cast(*c.GtkProgressBar, bar), p.fraction);
+    } else {
+        c.gtk_widget_set_opacity(bar, 0);
+    }
+    c.gtk_widget_set_halign(bar, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_size_request(bar, cover.width, -1);
+    c.gtk_widget_set_can_target(bar, 0);
+    c.gtk_box_append(cast(*c.GtkBox, column), bar);
+
+    const title = c.gtk_label_new(basename(e.path).ptr);
+    const title_label = cast(*c.GtkLabel, title);
+    // Two lines, then cut short
+    c.gtk_label_set_wrap(title_label, 1);
+    c.gtk_label_set_wrap_mode(title_label, c.PANGO_WRAP_WORD_CHAR);
+    c.gtk_label_set_lines(title_label, 2);
+    c.gtk_label_set_ellipsize(title_label, c.PANGO_ELLIPSIZE_END);
+    c.gtk_label_set_justify(title_label, c.GTK_JUSTIFY_CENTER);
+    c.gtk_label_set_max_width_chars(title_label, 1);
+    c.gtk_widget_set_hexpand(title, 1);
+    c.gtk_box_append(cast(*c.GtkBox, column), title);
+
+    if (progress) |p| {
+        var buf: [48]u8 = undefined;
+        const text = std.fmt.bufPrintSentinel(&buf, "Page {d} of {d}", .{ p.page, e.page_count }, 0) catch "";
+        const sub = c.gtk_label_new(text.ptr);
+        c.gtk_widget_add_css_class(sub, "caption");
+        c.gtk_widget_add_css_class(sub, "dim-label");
+        c.gtk_box_append(cast(*c.GtkBox, column), sub);
+    }
+
+    const child = c.gtk_flow_box_child_new();
+    c.gtk_flow_box_child_set_child(cast(*c.GtkFlowBoxChild, child), card);
+    c.g_object_set_data_full(cast(*c.GObject, child), PATH_KEY, c.g_strdup(e.path.ptr), &c.g_free);
+    if (cover.cover) |cv| c.g_object_set_data(cast(*c.GObject, child), COVER_KEY, cv);
+    return cast(*c.GtkWidget, c.g_object_ref_sink(child));
+}
+
+/// Open while the pointer is over the cover itself, not the box around it
+fn onCoverMotion(motion: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
+    const cover: *Cover = cast(*Cover, userdata orelse return);
+    const box = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, motion)) orelse return;
+    var bounds: c.graphene_rect_t = undefined;
+    if (c.gtk_widget_compute_bounds(cover.widget, box, &bounds) == 0) return;
+    const point: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
+    cover.swing(c.graphene_rect_contains_point(&bounds, &point), c.ADW_EASE_OUT_CUBIC);
+}
+
+fn onCoverLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Cover, userdata orelse return).swing(false, c.ADW_EASE_OUT_CUBIC);
+}
+
+/// The cover drawn of `e`, over the page where reading stopped, else a placeholder; either
+/// one sized to fit the cover box
+fn coverWidget(self: *StartPage, e: recents.Entry) struct { widget: *c.GtkWidget, width: c_int, cover: ?*Cover } {
+    const texture = recents.loadPicture(e.path, .cover);
+    defer if (texture) |t| c.g_object_unref(t);
+    const page = if (e.position.page > 0) recents.loadPicture(e.path, .page) else null;
+    defer if (page) |t| c.g_object_unref(t);
+    if (texture) |t| {
+        const size = Cover.fit(t, cover_size.w, cover_size.h).size;
+        const width: c_int = @intFromFloat(@round(size.width));
+        const height: c_int = @intFromFloat(@round(size.height));
+        if (Cover.create(self.window().allocator, t, page, width, height)) |cover| {
+            c.gtk_widget_set_halign(cover.widget, c.GTK_ALIGN_CENTER);
+            return .{ .widget = cover.widget, .width = width, .cover = cover };
+        }
+    }
+    const icon = c.gtk_image_new_from_icon_name("x-office-document-symbolic");
+    c.gtk_image_set_pixel_size(cast(*c.GtkImage, icon), 48);
+    c.gtk_widget_add_css_class(icon, "dim-label");
+    c.gtk_widget_set_size_request(icon, cover_size.w, cover_size.h);
+    c.gtk_widget_add_css_class(icon, "tpz-cover");
+    c.gtk_widget_set_halign(icon, c.GTK_ALIGN_CENTER);
+    return .{ .widget = icon, .width = cover_size.w, .cover = null };
+}
+
+const basename = ui.basename;
+
+fn childPath(child: *c.GtkWidget) ?[:0]const u8 {
+    const data = c.g_object_get_data(cast(*c.GObject, child), PATH_KEY) orelse return null;
+    return std.mem.span(@as([*:0]const u8, @ptrCast(data)));
+}
+
+fn cardOf(self: *StartPage, path: []const u8) ?*c.GtkWidget {
+    var i: c_int = 0;
+    while (c.gtk_flow_box_get_child_at_index(self.grid, i)) |child| : (i += 1) {
+        const p = childPath(cast(*c.GtkWidget, child)) orelse continue;
+        if (std.mem.eql(u8, p, path)) return cast(*c.GtkWidget, child);
+    }
+    return null;
+}
+
+fn coverOfCard(card: *c.GtkWidget) ?*Cover {
+    return cast(*Cover, c.g_object_get_data(cast(*c.GObject, card), COVER_KEY) orelse return null);
+}
+
+fn coverOf(self: *StartPage, path: []const u8) ?*Cover {
+    return coverOfCard(self.cardOf(path) orelse return null);
+}
+
+/// What shows on the card of `path`, unless a placeholder, and where, in `relative_to`'s
+/// coordinates
+pub fn shownOn(self: *StartPage, path: []const u8, relative_to: *c.GtkWidget) ?Cover.Shown {
+    return (self.coverOf(path) orelse return null).shown(relative_to);
+}
+
+/// Open the card of `path` on the page where reading stopped, if any, for that page
+/// closing into it
+pub fn openCover(self: *StartPage, path: []const u8) void {
+    (self.coverOf(path) orelse return).setOpen();
+}
+
+/// Close the card of `path` on its cover, as a book
+pub fn closeCover(self: *StartPage, path: []const u8) void {
+    (self.coverOf(path) orelse return).swing(false, c.ADW_EASE_IN_OUT_CUBIC);
+}
+
+fn onCardActivated(_: *c.GtkFlowBox, child: *c.GtkFlowBoxChild, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    self.openCard(cast(*c.GtkWidget, child));
+}
+
+fn openCard(self: *StartPage, child: *c.GtkWidget) void {
+    const path = childPath(child) orelse return;
+    // The card goes as the grid refreshes
+    const w = self.window();
+    const copy = w.allocator.dupeSentinel(u8, path, 0) catch return;
+    defer w.allocator.free(copy);
+    if (coverOfCard(child)) |cover| if (cover.shown(w.page_zoom.widget)) |picture| w.page_zoom.open(picture.texture, picture.rect);
+    w.session.open(copy);
+    // Asking for a password, or failed
+    if (w.doc == null) w.page_zoom.stop();
+}

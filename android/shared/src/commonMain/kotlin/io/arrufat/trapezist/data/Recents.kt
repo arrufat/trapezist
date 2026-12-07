@@ -19,6 +19,8 @@ data class Recent(
     val name: String,
     val pageCount: Int,
     val position: Position = Position(),
+    /** Counts the times its cover was drawn, for one drawn again to replace the one shown */
+    val cover: Int = 0,
 ) {
     val place: Place get() = Place(uri)
 
@@ -72,7 +74,12 @@ class Recents(private val platform: Platform) {
 
     suspend fun hasCover(place: Place): Boolean = platform.hasCover(place)
 
-    suspend fun saveCover(place: Place, cover: ImageBitmap) = platform.saveCover(place, cover)
+    suspend fun saveCover(place: Place, cover: ImageBitmap) {
+        platform.saveCover(place, cover)
+        store.update { list ->
+            RecentList(list.items.map { if (it.uri == place.key) it.copy(cover = it.cover + 1) else it })
+        }
+    }
 
     fun keepGrant(place: Place) = platform.keepGrant(place)
 

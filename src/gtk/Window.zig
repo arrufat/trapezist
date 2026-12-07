@@ -24,6 +24,9 @@ const Cropping = @import("Window/Cropping.zig");
 const Bookmarks = @import("Window/Bookmarks.zig");
 const Find = @import("Window/Find.zig");
 const TextSelection = @import("Window/TextSelection.zig");
+const StartPage = @import("Window/StartPage.zig");
+const PageZoom = @import("Window/PageZoom.zig");
+const recents = @import("recents.zig");
 const keymap = @import("keymap.zig");
 const ui = @import("ui.zig");
 const draw = @import("draw.zig");
@@ -63,6 +66,8 @@ io: Io,
 window: *c.AdwApplicationWindow,
 toast_overlay: *c.AdwToastOverlay,
 split_view: *c.AdwOverlaySplitView,
+/// The split view's sidebar: the document's, or the start page's details
+sidebar_stack: *c.GtkStack,
 toolbar_view: *c.AdwToolbarView,
 window_title: *c.AdwWindowTitle,
 stack: *c.GtkStack,
@@ -71,6 +76,8 @@ page_entry: *c.GtkEntry,
 page_total_label: *c.GtkLabel,
 /// In the sidebar's header
 main_menu_btn: *c.GtkMenuButton,
+/// The same menu in the start page's sidebar
+start_menu_btn: *c.GtkMenuButton,
 zoom_button: *c.GtkButton,
 /// Zoom buttons and annotation toolbar over the page; fade in when the pointer nears
 floating: *c.GtkWidget,
@@ -79,8 +86,14 @@ floating_hide_timer: c.guint = 0,
 annot_bar: *Annotator.Bar,
 /// Has the text size and typeface for books
 doc_menu_btn: *c.GtkWidget,
+/// Holds the page indicator, hidden without a document; narrow windows hide the indicator
+page_slot: *c.GtkWidget,
 /// Leaves Organize Pages
 organize_done: *c.GtkWidget,
+/// Shown without a document
+start_page: StartPage,
+/// Between a card on the start page and its page in the view
+page_zoom: PageZoom,
 sidebar: *Sidebar,
 /// Organize Pages, shown in place of the page view
 page_grid: *PageGrid,
@@ -106,6 +119,10 @@ find: Find,
 zoom_label_idle: c.guint = 0,
 /// Lists the annotations and links that pages on screen were drawn without
 page_info_idle: c.guint = 0,
+/// Saves where reading is once scrolling stops
+position_timer: c.guint = 0,
+/// The page whose picture the start page shows on hover, for this document
+pictured_page: ?usize = null,
 /// Where the primary-button drag began (widget px)
 press_x: f64 = 0.0,
 press_y: f64 = 0.0,
@@ -166,16 +183,19 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     const sidebar = try Sidebar.create(allocator, &self.thumbs, &onSidebarEvent, self);
     errdefer sidebar.deinit();
-    c.adw_overlay_split_view_set_sidebar(split_view, sidebar.root);
+    const sidebar_stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
+    _ = c.gtk_stack_add_named(sidebar_stack, sidebar.root, "document");
+    c.adw_overlay_split_view_set_sidebar(split_view, cast(*c.GtkWidget, sidebar_stack));
 
     const toolbar_view: *c.AdwToolbarView = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
     c.adw_toolbar_view_set_top_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
     const header_bar: *c.AdwHeaderBar = cast(*c.AdwHeaderBar, c.adw_header_bar_new());
-    const window_title: *c.AdwWindowTitle = cast(*c.AdwWindowTitle, c.adw_window_title_new("Trapezist", ""));
+    // The document's title, or "Recent Documents"; the sidebar has the app's name
+    const window_title: *c.AdwWindowTitle = cast(*c.AdwWindowTitle, c.adw_window_title_new("", ""));
     c.adw_header_bar_set_title_widget(header_bar, cast(*c.GtkWidget, window_title));
 
     // Left header controls (Open is in the main menu)
-    const sidebar_btn = ui.iconButton("sidebar-show-symbolic", "Toggle Sidebar (Ctrl+B / Tab)", &.{});
+    const sidebar_btn = ui.iconButton("sidebar-show-symbolic", "Toggle Sidebar", &.{});
     c.adw_header_bar_pack_start(header_bar, sidebar_btn);
 
     // Page indicator: [ entry ] / N
@@ -184,14 +204,16 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_editable_set_width_chars(cast(*c.GtkEditable, page_entry), 4);
     c.gtk_editable_set_max_width_chars(cast(*c.GtkEditable, page_entry), 5);
     c.gtk_editable_set_alignment(cast(*c.GtkEditable, page_entry), 0.5);
-    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, page_entry), "Go to Page (Ctrl+L)");
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, page_entry), "Go to Page");
     const page_total_label: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new("/ 0"));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, page_total_label), "dim-label");
     // Ellipsize rather than widen the header as the label grows
     c.gtk_label_set_ellipsize(page_total_label, c.PANGO_ELLIPSIZE_END);
     c.gtk_box_append(page_box, cast(*c.GtkWidget, page_entry));
     c.gtk_box_append(page_box, cast(*c.GtkWidget, page_total_label));
-    c.adw_header_bar_pack_start(header_bar, cast(*c.GtkWidget, page_box));
+    const page_slot = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    c.gtk_box_append(cast(*c.GtkBox, page_slot), cast(*c.GtkWidget, page_box));
+    c.adw_header_bar_pack_start(header_bar, page_slot);
 
     // Document menu rightmost, then Annotate for PDFs. The main menu and search are in
     // the sidebar, as in Papers and Nautilus
@@ -205,7 +227,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     // Takes Annotate's place while organizing pages
     const organize_done = c.gtk_button_new_with_mnemonic("_Done");
     c.gtk_widget_add_css_class(organize_done, "suggested-action");
-    c.gtk_widget_set_tooltip_text(organize_done, "Back to Reading (Escape)");
+    c.gtk_widget_set_tooltip_text(organize_done, "Back to Reading");
     c.gtk_widget_set_visible(organize_done, 0);
     c.adw_header_bar_pack_end(header_bar, organize_done);
 
@@ -216,6 +238,10 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     const main_menu_btn = menus.primaryMenuButton(win, Window, self, executeAction);
     c.adw_header_bar_pack_end(sidebar.header, main_menu_btn);
+    const start_menu_btn: *c.GtkMenuButton = cast(*c.GtkMenuButton, c.gtk_menu_button_new());
+    c.gtk_menu_button_set_menu_model(start_menu_btn, c.gtk_menu_button_get_menu_model(cast(*c.GtkMenuButton, main_menu_btn)));
+    c.gtk_menu_button_set_icon_name(start_menu_btn, "open-menu-symbolic");
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, start_menu_btn), "Main Menu");
 
     // Narrow windows drop controls also in menus or keys, to fit down to 360px
     const narrow = dialogs.setupAdaptiveLayout(win, split_view, &.{
@@ -228,10 +254,10 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const zoom_col: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 8));
     c.gtk_widget_set_halign(cast(*c.GtkWidget, zoom_col), c.GTK_ALIGN_END);
     const floating_classes: []const [*:0]const u8 = &.{ "circular", "tpz-floating" };
-    const zoom_btn_w = ui.iconButton("zoom-fit-best-symbolic", "Fit Page (s / a / 0)", floating_classes);
+    const zoom_btn_w = ui.iconButton("zoom-fit-best-symbolic", "Fit Page", floating_classes);
     const zoom_button: *c.GtkButton = cast(*c.GtkButton, zoom_btn_w);
-    const zoom_in_btn = ui.iconButton("zoom-in-symbolic", "Zoom In (+)", floating_classes);
-    const zoom_out_btn = ui.iconButton("zoom-out-symbolic", "Zoom Out (-)", floating_classes);
+    const zoom_in_btn = ui.iconButton("zoom-in-symbolic", "Zoom In", floating_classes);
+    const zoom_out_btn = ui.iconButton("zoom-out-symbolic", "Zoom Out", floating_classes);
     c.gtk_box_append(zoom_col, zoom_btn_w);
     c.gtk_box_append(zoom_col, zoom_in_btn);
     c.gtk_box_append(zoom_col, zoom_out_btn);
@@ -246,16 +272,15 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
 
-    const empty_page: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
-    c.adw_status_page_set_title(empty_page, "Open a Document");
-    c.adw_status_page_set_description(empty_page, "Drop a PDF, ebook or comic here");
-    c.adw_status_page_set_icon_name(empty_page, "io.arrufat.trapezist-symbolic");
-    const empty_open_btn: *c.GtkWidget = c.gtk_button_new_with_label("Open Document…");
-    c.gtk_widget_add_css_class(empty_open_btn, "pill");
-    c.gtk_widget_add_css_class(empty_open_btn, "suggested-action");
-    c.gtk_widget_set_halign(empty_open_btn, c.GTK_ALIGN_CENTER);
-    c.adw_status_page_set_child(empty_page, empty_open_btn);
-    _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, empty_page), "empty");
+    const start_page = StartPage.create();
+    _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, start_page.root), "empty");
+    _ = c.gtk_stack_add_named(sidebar_stack, start_page.details.root, "start");
+    // The main menu in the start page's sidebar, as in the document's
+    c.adw_header_bar_pack_end(start_page.details.header, cast(*c.GtkWidget, start_menu_btn));
+    // Start page header controls (shown only when listing recent documents)
+    c.adw_header_bar_pack_start(header_bar, start_page.open_header_btn);
+    c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, start_page.filter_btn));
+    c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, start_page.search_btn));
 
     const cb: Canvas.Callbacks = .{
         .on_snapshot = onCanvasSnapshot,
@@ -282,7 +307,12 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     c.gtk_stack_set_visible_child_name(stack, "empty");
 
-    c.adw_toolbar_view_set_content(toolbar_view, cast(*c.GtkWidget, stack));
+    // The page zooming from its card on the start page goes over both
+    const page_zoom = PageZoom.create(self);
+    const stack_overlay = c.gtk_overlay_new();
+    c.gtk_overlay_set_child(cast(*c.GtkOverlay, stack_overlay), cast(*c.GtkWidget, stack));
+    c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, stack_overlay), page_zoom.widget);
+    c.adw_toolbar_view_set_content(toolbar_view, stack_overlay);
     c.adw_overlay_split_view_set_content(split_view, cast(*c.GtkWidget, toolbar_view));
     c.adw_toast_overlay_set_child(toast_overlay, cast(*c.GtkWidget, split_view));
     c.adw_application_window_set_content(win, cast(*c.GtkWidget, toast_overlay));
@@ -295,6 +325,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .window = win,
         .toast_overlay = toast_overlay,
         .split_view = split_view,
+        .sidebar_stack = sidebar_stack,
         .toolbar_view = toolbar_view,
         .window_title = window_title,
         .stack = stack,
@@ -302,11 +333,15 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .page_entry = page_entry,
         .page_total_label = page_total_label,
         .main_menu_btn = cast(*c.GtkMenuButton, main_menu_btn),
+        .start_menu_btn = start_menu_btn,
         .zoom_button = zoom_button,
         .floating = cast(*c.GtkWidget, floating),
         .annot_bar = annot_bar,
         .doc_menu_btn = doc_menu_btn,
+        .page_slot = page_slot,
         .organize_done = organize_done,
+        .start_page = start_page,
+        .page_zoom = page_zoom,
         .sidebar = sidebar,
         .page_grid = page_grid,
         .layout = Layout.init(allocator),
@@ -319,7 +354,12 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     self.syncLayoutToggles();
     self.layout.fit_width_padding = 0;
 
-    connect(empty_open_btn, "clicked", actionSignal(.open_file), self);
+    connect(start_page.open_button, "clicked", actionSignal(.open_file), self);
+    connect(start_page.open_header_btn, "clicked", actionSignal(.open_file), self);
+    self.start_page.connect();
+    self.start_page.refresh();
+    // Other instances change the list too
+    connect(win, "notify::is-active", &onActiveChanged, self);
     connect(sidebar_btn, "clicked", actionSignal(.toggle_sidebar), self);
     connect(zoom_in_btn, "clicked", actionSignal(.zoom_in), self);
     connect(zoom_out_btn, "clicked", actionSignal(.zoom_out), self);
@@ -333,9 +373,11 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(organize_done, "clicked", &onOrganizeDone, self);
     connect(page_entry, "activate", &onPageEntryActivate, self);
     connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
-    // Setting the initial state may not notify: tell the sidebar directly
+    // Set once: shown and hidden again before the first layout, the split view allocates it
+    // a negative width
     c.adw_overlay_split_view_set_show_sidebar(split_view, @intFromBool(settings.current.show_sidebar));
-    sidebar.setVisible(settings.current.show_sidebar);
+    // Tells the sidebar, as setting the initial state may not notify
+    self.showStartChrome(true);
     connect(overlay_motion, "motion", &onOverlayMotion, self);
     connect(overlay_motion, "leave", &onOverlayLeave, self);
     connect(win, "close-request", &Session.onCloseRequest, &self.session);
@@ -430,11 +472,14 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.annot_bar.toggle), @intFromBool(pdf));
     menus.enablePdfOnly(self.window, pdf);
     menus.showBookFont(self.doc_menu_btn, new_doc.isReflowable());
+    self.showStartChrome(false);
     menus.setToggle(self.window, "organize-pages", false, pdf);
     ui.setActionEnabled(cast(*c.GActionMap, self.window), "remove-password", pdf and new_doc.isEncrypted());
     self.showPageTotal(new_doc.pageCount());
 
-    c.gtk_stack_set_visible_child_name(self.stack, "viewer");
+    // Fade in from the start page
+    const from_start = c.gtk_stack_get_visible_child(self.stack) == cast(*c.GtkWidget, self.start_page.root);
+    c.gtk_stack_set_visible_child_full(self.stack, "viewer", if (from_start) c.GTK_STACK_TRANSITION_TYPE_CROSSFADE else c.GTK_STACK_TRANSITION_TYPE_NONE);
     Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
     if (keep) |pos| {
         self.scrollToView(pos.x, pos.y, null);
@@ -464,6 +509,9 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     // The Properties dialog edits this document, so close it first
     if (self.properties_dialog) |dialog| c.gtk_window_close(dialog);
     if (update_ui) self.leaveOrganize(null) else self.page_grid.close();
+    // The window is torn down by now without `update_ui`: its close request saved it
+    if (update_ui) self.savePosition() else self.cancelSavePosition();
+    self.pictured_page = null;
     self.session.forget();
     if (self.context_link_uri) |uri| {
         self.allocator.free(uri);
@@ -499,6 +547,63 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
         d.deinit();
         self.doc = null;
     }
+}
+
+/// Close the document for the start page, where it is now first
+pub fn backToStart(self: *Window) void {
+    if (self.doc == null) return;
+    // Drawn while the document is open, to shrink into its card
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path: ?[]const u8 = if (self.session.path) |p| blk: {
+        @memcpy(path_buf[0..p.len], p);
+        break :blk path_buf[0..p.len];
+    } else null;
+    const zoom_from = self.page_zoom.pageInView();
+    const zoom_texture = if (zoom_from != null and path != null) self.pageInViewTexture() else null;
+    self.closeDocument(true);
+    c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 0);
+    c.adw_window_title_set_subtitle(self.window_title, "");
+    c.gtk_window_set_title(cast(*c.GtkWindow, self.window), "Trapezist");
+    // Listing it first, selected, for the sidebar to show its details
+    self.start_page.refresh();
+    if (path) |p| self.start_page.select(p);
+    self.showStartChrome(true);
+    if (path) |p| self.start_page.openCover(p);
+    // The page shrinking into its card stands in for the view: fading that too shows it twice
+    const transition: c.GtkStackTransitionType = if (zoom_texture != null) c.GTK_STACK_TRANSITION_TYPE_NONE else c.GTK_STACK_TRANSITION_TYPE_CROSSFADE;
+    c.gtk_stack_set_visible_child_full(self.stack, "empty", transition);
+    if (zoom_texture) |t| {
+        self.page_zoom.close(t, zoom_from.?, path.?);
+    } else if (path) |p| {
+        self.start_page.closeCover(p);
+    }
+}
+
+/// The page at the top of the view as the view has it drawn, whole, or at the scale nearest
+/// when drawn in tiles; a reference of the caller's. Null when rotated, as its card is
+/// upright, or not drawn whole at any scale
+fn pageInViewTexture(self: *Window) ?*c.GdkTexture {
+    if (self.layout.rotation_deg != 0) return null;
+    const pos = self.readingPosition() orelse return null;
+    const key = self.viewKey(pos.page, self.layout.scaleKey(self.surface_scale));
+    const texture = self.cache.get(key) orelse (self.cache.getBestFallback(key) orelse return null).handle;
+    return cast(*c.GdkTexture, c.g_object_ref(texture));
+}
+
+/// The start page has no page indicator or document menu, and its sidebar shows the
+/// selected document's details, with the main menu as the document's does
+fn showStartChrome(self: *Window, start: bool) void {
+    c.gtk_stack_set_visible_child_name(self.sidebar_stack, if (start) "start" else "document");
+    c.gtk_widget_set_visible(self.page_slot, @intFromBool(!start));
+    c.gtk_widget_set_visible(self.doc_menu_btn, @intFromBool(!start));
+    if (start) {
+        self.syncStartTitle();
+        menus.enableForFiles(self.window);
+    } else {
+        self.start_page.showHeaderButtons(false);
+    }
+    self.sidebar.setVisible(!start and c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0);
 }
 
 /// EPUB, XPS and comic books are read only
@@ -605,7 +710,7 @@ fn onZoomLabelIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
         // Adwaita has no Fit Width icon
         .manual => .{ "Zoom", "Fit Width", "object-flip-horizontal-symbolic" },
     };
-    const tip_z = std.mem.printSentinel(&buf, "{s} {d}%, Next: {s} (s / a / 0)", .{ now, pct, next }, 0) catch return c.G_SOURCE_REMOVE;
+    const tip_z = std.mem.printSentinel(&buf, "{s} {d}%, Next: {s}", .{ now, pct, next }, 0) catch return c.G_SOURCE_REMOVE;
     c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, self.zoom_button), tip_z.ptr);
     c.gtk_button_set_icon_name(self.zoom_button, icon);
     return c.G_SOURCE_REMOVE;
@@ -720,6 +825,24 @@ fn applyZoom(self: *Window, new_mode: ZoomMode, manual_zoom: f64, anchor_x: f64,
     self.relayout(new_pos.x, new_pos.y);
 }
 
+/// Whether the view has page `page_index` drawn as on screen, every visible tile of it
+pub fn pageDrawn(self: *Window, page_index: usize) bool {
+    const size = self.layout.pagePixelSize(page_index, self.surface_scale);
+    const key = self.viewKey(page_index, self.layout.scaleKey(self.surface_scale));
+    if (!size.needsTiles()) return self.cache.get(key) != null;
+    const scroll = self.scrollPos();
+    return self.tilesDrawn(key, self.layout.visibleTiles(page_index, size, scroll.x, scroll.y));
+}
+
+/// Whether every one of `tiles` of the page of `key` is in the cache
+fn tilesDrawn(self: *Window, key: CacheKey, tiles: anytype) bool {
+    var it = tiles;
+    while (it.next()) |t| {
+        if (self.cache.get(key.tile(t.x, t.y)) == null) return false;
+    }
+    return true;
+}
+
 /// Cache key for page `page_index` as currently displayed (rotation, dark mode).
 fn viewKey(self: *const Window, page_index: usize, scale_key: u32) CacheKey {
     return .{
@@ -779,6 +902,100 @@ pub fn reflowAllBooks() void {
         const data = c.g_object_get_data(cast(*c.GObject, n.data), WINDOW_KEY) orelse continue;
         cast(*Window, data).session.reflow();
     }
+}
+
+/// List the recent documents again in every window
+pub fn refreshRecents() void {
+    const list = c.gtk_window_list_toplevels();
+    defer c.g_list_free(list);
+    var node: ?*c.GList = list;
+    while (node) |n| : (node = n.next) {
+        const data = c.g_object_get_data(cast(*c.GObject, n.data), WINDOW_KEY) orelse continue;
+        const w = cast(*Window, data);
+        if (w.doc == null) w.refreshStartPage();
+    }
+}
+
+fn refreshStartPage(self: *Window) void {
+    self.start_page.refresh();
+    self.syncStartTitle();
+}
+
+/// "Recent Documents" over the cards, none over the prompt to open one
+fn syncStartTitle(self: *Window) void {
+    const has_items = self.start_page.listing();
+    c.adw_window_title_set_title(self.window_title, if (has_items) "Recent Documents" else "");
+    self.start_page.showHeaderButtons(true);
+}
+
+/// Where reading is in every window, for when the app quits without closing them
+pub fn saveAllPositions() void {
+    const list = c.gtk_window_list_toplevels();
+    defer c.g_list_free(list);
+    var node: ?*c.GList = list;
+    while (node) |n| : (node = n.next) {
+        const data = c.g_object_get_data(cast(*c.GObject, n.data), WINDOW_KEY) orelse continue;
+        cast(*Window, data).savePosition();
+    }
+}
+
+fn onActiveChanged(win: *c.GtkWindow, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Window = cast(*Window, userdata orelse return);
+    if (c.gtk_window_is_active(win) != 0 and self.doc == null) self.refreshStartPage();
+}
+
+/// Not only on close: the app may not get to close
+fn savePositionSoon(self: *Window) void {
+    if (self.session.path == null) return;
+    if (self.position_timer != 0) _ = c.g_source_remove(self.position_timer);
+    self.position_timer = c.g_timeout_add(1000, &onPositionTimer, self);
+}
+
+fn onPositionTimer(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Window = cast(*Window, userdata orelse return c.G_SOURCE_REMOVE);
+    self.position_timer = 0;
+    self.savePosition();
+    return c.G_SOURCE_REMOVE;
+}
+
+fn cancelSavePosition(self: *Window) void {
+    if (self.position_timer != 0) _ = c.g_source_remove(self.position_timer);
+    self.position_timer = 0;
+}
+
+pub fn savePosition(self: *Window) void {
+    self.cancelSavePosition();
+    const path = self.session.path orelse return;
+    const pos = self.readingPosition() orelse return;
+    var changed = recents.moved(self.allocator, path, pos);
+    if (self.pictured_page != pos.page) {
+        self.pictured_page = pos.page;
+        // The first page is the cover
+        if (pos.page == 0)
+            recents.deletePicture(path, .page)
+        else
+            self.session.drawPicture(.page, pos.page);
+        changed = true;
+    }
+    if (changed) refreshRecents();
+}
+
+/// Where reading is, to come back to
+pub fn readingPosition(self: *const Window) ?recents.Position {
+    const a = self.readingAnchor(self.scrollPos().y) orelse return null;
+    return .{
+        .page = @intCast(a.page),
+        .fraction = @floatCast(std.math.clamp(a.fraction, 0.0, 1.0)),
+    };
+}
+
+/// Back to where reading stopped
+pub fn showReadingPosition(self: *Window, pos: recents.Position) void {
+    const n = self.layout.pageCount();
+    if (n == 0) return;
+    const page: usize = @min(pos.page, n - 1);
+    const y = self.anchorScrollY(.{ .page = page, .fraction = pos.fraction });
+    self.scrollToView(self.scrollPos().x, y, page);
 }
 
 /// GtkWindow data key holding its Window
@@ -1100,7 +1317,7 @@ fn snapToPixel(v: f32, scale: f32) f32 {
 fn executeAction(self: *Window, action: keymap.Action) void {
     const vh = self.layout.viewport_height;
 
-    if (action.info().pdf and !self.hasPdf()) return;
+    if (action.info().pdf and !self.hasPdf() and !(self.doc == null and action.info().files)) return;
     // While organizing, page view actions go to the grid or nowhere
     if (self.organizing()) {
         if (!action.info().organize) return;
@@ -1154,12 +1371,19 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .open_file => self.session.showOpenDialog(),
         .save_file => self.session.save(),
         .save_file_as => self.session.saveAs(),
-        .compress_document => self.tools.compress(),
-        .flatten_document => self.tools.flatten(),
-        .repair_document => self.tools.repair(),
-        .export_document => self.tools.exportDocument(),
-        .protect_document => self.tools.protect(),
-        .unprotect_document => self.tools.removePassword(),
+        .merge_documents => if (self.doc != null) {
+            if (self.hasPdf()) return self.tools.mergeDocument();
+            self.tools.merge(&.{});
+        } else self.start_page.mergeFromTools(),
+        .split_document => if (self.doc != null) {
+            if (self.hasPdf()) self.tools.splitDocument();
+        } else self.start_page.splitFromTools(),
+        .compress_document => if (self.doc != null) self.tools.compress() else self.start_page.rewriteFromTools(.compress),
+        .flatten_document => if (self.doc != null) self.tools.flatten() else self.start_page.rewriteFromTools(.flatten),
+        .repair_document => if (self.doc != null) self.tools.repair() else self.start_page.rewriteFromTools(.repair),
+        .export_document => if (self.doc != null) self.tools.exportDocument() else self.start_page.exportFromTools(),
+        .protect_document => if (self.doc != null) self.tools.protect() else self.start_page.rewriteFromTools(.protect),
+        .unprotect_document => if (self.doc != null) self.tools.removePassword() else self.start_page.rewriteFromTools(.unprotect),
         .print_document => self.printDocument(),
         .toggle_annotate => {
             self.setChromeVisible(true);
@@ -1169,7 +1393,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         },
         .undo => self.annotator.undo(),
         .redo => self.annotator.redo(),
-        .open_search => self.find.enter(),
+        .open_search => if (self.doc != null) self.find.enter() else self.start_page.toggleSearch(true),
         .search_next => self.find.step(1),
         .search_prev => self.find.step(-1),
         // The selected text, else the selected annotation
@@ -1231,6 +1455,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
             const dest = if (action == .history_back) self.history.goBack(here) else self.history.goForward(here);
             if (dest) |d| self.scrollToView(d.x, d.y, null);
         },
+        .close_document => self.session.closeDocument(),
         .quit => c.gtk_window_close(cast(*c.GtkWindow, self.window)),
         .highlight_selection => self.annotator.highlightSelection(),
         .redact_selection => self.annotator.redactSelection(),
@@ -1273,7 +1498,8 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .open_main_menu => {
             // The main menu is in the sidebar: show it, then open the menu once on screen
             c.adw_overlay_split_view_set_show_sidebar(self.split_view, 1);
-            _ = c.gtk_widget_add_tick_callback(cast(*c.GtkWidget, self.main_menu_btn), &popupMenuWhenShown, null, null);
+            const button: *c.GtkWidget = if (self.doc == null) cast(*c.GtkWidget, self.start_menu_btn) else cast(*c.GtkWidget, self.main_menu_btn);
+            _ = c.gtk_widget_add_tick_callback(button, &popupMenuWhenShown, null, null);
         },
     }
 }
@@ -1319,7 +1545,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
         const rw: f32 = @floatCast(rect.width);
         const rh: f32 = @floatCast(rect.height);
 
-        draw.paper(snapshot, rx, ry, rw, rh, if (self.dark_mode) .{ 0.118, 0.118, 0.133, 1.0 } else draw.white);
+        draw.paper(snapshot, rx, ry, rw, rh, draw.paperColor(self.dark_mode));
 
         const size = self.layout.pagePixelSize(p, self.surface_scale);
         const key = self.viewKey(p, s_key);
@@ -1328,14 +1554,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
         } else {
             const tiles = self.layout.visibleTiles(p, size, sx, sy);
             // Draw a full-page fallback underneath only while some visible tile is still streaming in
-            const missing_tile = blk: {
-                var it = tiles;
-                while (it.next()) |t| {
-                    if (self.cache.get(key.tile(t.x, t.y)) == null) break :blk true;
-                }
-                break :blk false;
-            };
-            if (missing_tile) {
+            if (!self.tilesDrawn(key, tiles)) {
                 if (self.cache.getBestFallback(key)) |fb| {
                     draw.texture(snapshot, fb.handle, rx, ry, rw, rh, true);
                 }
@@ -1500,6 +1719,7 @@ fn anchorScrollY(self: *const Window, anchor: ?ReadingAnchor) f64 {
 
 fn onCanvasScroll(userdata: ?*anyopaque, _: f64, scroll_y: f64) void {
     const self: *Window = cast(*Window, userdata orelse return);
+    self.savePositionSoon();
     self.updatePageIndicator(scroll_y);
     self.updateChapter(scroll_y);
     self.scheduleVisibleRenders();
@@ -1554,7 +1774,10 @@ fn onRenderCompletedIdle(userdata: ?*anyopaque) callconv(.c) void {
         }
     }
     if (redraw) Canvas.queueDraw(self.canvas);
-    if (view_rendered) self.readHoveredText();
+    if (view_rendered) {
+        self.readHoveredText();
+        self.page_zoom.viewRendered();
+    }
     if (thumbs_rendered) {
         self.sidebar.thumbnailsRendered();
         self.page_grid.thumbnailsRendered();
@@ -1575,7 +1798,7 @@ fn actionSignal(comptime action: keymap.Action) *const fn (*anyopaque, ?*anyopaq
 fn onSplitViewShowSidebarNotify(sv: *c.AdwOverlaySplitView, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     const shown = c.adw_overlay_split_view_get_show_sidebar(sv) != 0;
-    self.sidebar.setVisible(shown);
+    self.sidebar.setVisible(shown and self.doc != null);
 }
 
 fn popupMenuWhenShown(widget: [*c]c.GtkWidget, _: ?*c.GdkFrameClock, _: ?*anyopaque) callconv(.c) c.gboolean {
@@ -2136,6 +2359,9 @@ fn onDragUpdate(_: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*
 
 fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
+    // Out of `refreshRecents` and `reflowAllBooks`
+    c.g_object_set_data(cast(*c.GObject, self.window), WINDOW_KEY, null);
+    self.page_zoom.deinit();
     if (self.zoom_label_idle != 0) _ = c.g_source_remove(self.zoom_label_idle);
     self.zoom_label_idle = 0;
     if (self.page_info_idle != 0) _ = c.g_source_remove(self.page_info_idle);
@@ -2148,6 +2374,7 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.annot_bar.destroy();
     self.annotator.deinit(self.allocator);
     self.sidebar.deinit();
+    self.start_page.deinit();
     self.page_grid.deinit();
     self.history.deinit();
     self.find.deinit();

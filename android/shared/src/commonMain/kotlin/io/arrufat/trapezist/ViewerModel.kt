@@ -19,6 +19,7 @@ import io.arrufat.trapezist.data.Spreads
 import io.arrufat.trapezist.reader.Edits
 import io.arrufat.trapezist.reader.Thumbnails
 import io.arrufat.trapezist.resources.*
+import io.arrufat.trapezist.reader.Tool
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -48,7 +49,14 @@ class Opened private constructor(
     val renderer: Renderer,
     /** Apart, so thumbnails never wait behind the page being read */
     val thumbs: Renderer,
+    annotating: Tool? = null,
 ) : AutoCloseable {
+    /**
+     * The tool to go on annotating with, when the reader was annotating as the pages changed;
+     * the first reader of this takes it, as one coming back from organizing mustn't
+     */
+    internal var annotating: Tool? = annotating
+
     var place by mutableStateOf(place)
         internal set
 
@@ -57,6 +65,16 @@ class Opened private constructor(
     val edits = Edits(document, thumbnails)
 
     override fun close() = document.close()
+
+    /**
+     * The same document, renderers and edits, whose pages changed: a new one, so nothing drawn
+     * or read by page number before carries over. This one isn't closed, as they're shared.
+     */
+    fun reshaped(at: Position, annotating: Tool? = null): Opened {
+        val count = document.pageCount
+        val start = if (at.page < count) at else Position((count - 1).coerceAtLeast(0))
+        return Opened(document, place, start, stamp, renderer, thumbs, annotating).also { it.edits.carryOn(edits) }
+    }
 
     companion object {
         suspend fun create(document: Document, place: Place, start: Position, stamp: Stamp): Opened = coroutineScope {
@@ -131,6 +149,14 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
     var saveProblem by mutableStateOf<SaveProblem?>(null)
         private set
 
+    /**
+     * The page being read when organizing pages began, while they're organized; and how many
+     * changes were made then, to tell whether organizing changed anything
+     */
+    var organizing by mutableStateOf<Int?>(null)
+        private set
+    private var changesBeforeOrganizing = 0
+
     /** What to do once the changes are saved or discarded, while asking which */
     var leaving by mutableStateOf<(() -> Unit)?>(null)
         private set
@@ -175,6 +201,36 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         job?.cancel()
         close()
         saved.remove<String>(PLACE)
+    }
+
+    /** Organizes the pages of the PDF open, from [page] */
+    fun organize(page: Int) {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (!opened.document.isPdf) return
+        changesBeforeOrganizing = opened.edits.changes
+        organizing = page
+    }
+
+    /** Back to reading, at [page] if the pages changed */
+    fun doneOrganizing(page: Int) {
+        val opened = (viewing as? Viewing.Open)?.opened
+        organizing = null
+        if (opened != null && opened.edits.changes != changesBeforeOrganizing) pagesChanged(opened, Position(page))
+    }
+
+    /**
+     * Reads [opened] anew, at [at], as its pages changed: their count, order or sizes. Everything
+     * the reader keeps by page number goes with the old one.
+     */
+    fun pagesChanged(opened: Opened, at: Position, annotating: Tool? = null) {
+        if ((viewing as? Viewing.Open)?.opened !== opened) return
+        val again = opened.reshaped(at, annotating)
+        position = again.start
+        viewing = Viewing.Open(again)
+        viewModelScope.launch {
+            recents.moved(again.place, again.start)
+            remember(again)
+        }
     }
 
     fun dismissFailure() {
@@ -261,12 +317,12 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                     // Written anew, so read anew; the old one is closed
                     val again = Opened.create(reloaded, target, position, stamp)
                     viewing = Viewing.Open(again)
-                    remember(again)
+                    remember(again, saved = true)
                 } else {
                     opened.place = target
                     opened.stamp = stamp
                     opened.edits.unsaved = false
-                    if (to != null) remember(opened)
+                    remember(opened, saved = true)
                 }
                 recoveryJob?.cancel()
                 recoveryStore.update { null }
@@ -366,6 +422,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
     /** Shows [meanwhile], unless null, then what [load] gives */
     private fun start(meanwhile: Viewing?, load: suspend () -> Viewing) {
         job?.cancel()
+        organizing = null
         if (meanwhile != null) {
             close()
             viewing = meanwhile
@@ -436,11 +493,11 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         Viewing.Failed(Res.string.cant_open, e.message)
     }
 
-    /** Puts it first among the recent documents, with a cover the first time */
-    private suspend fun remember(opened: Opened) {
+    /** Puts it first among the recent documents, with a cover the first time, or [saved] anew */
+    private suspend fun remember(opened: Opened, saved: Boolean = false) {
         val document = opened.document
         recents.opened(opened.place, document.name, document.pageCount)
-        if (recents.hasCover(opened.place) || document.pageCount == 0) return
+        if ((!saved && recents.hasCover(opened.place)) || document.pageCount == 0) return
         try {
             val cover = opened.thumbs.thumbnail(0, CoverWidth, CoverHeight)
             recents.saveCover(opened.place, cover)
@@ -461,6 +518,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
 
     private fun close() {
         val was = viewing
+        organizing = null
         viewing = Viewing.Nothing
         discard(was)
     }

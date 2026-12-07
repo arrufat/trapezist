@@ -696,13 +696,28 @@ pub fn insertFiles(self: Edit, at: usize, paths: []const [*:0]const u8) Error!vo
     for (paths) |path| {
         const src: *mc.pdf_document = (try self.call(.pdf_open_document, .{path})).?;
         defer mc.pdf_drop_document(self.fz, src);
-        if (try self.call(.pdf_needs_password, .{src}) != 0) return self.fail("The document is password-protected");
-        const map = try self.call(.pdf_new_graft_map, .{self.pdf});
-        defer mc.pdf_drop_graft_map(self.fz, map);
-        for (0..@intCast(try self.call(.pdf_count_pages, .{src}))) |i| {
-            try self.call(.pdf_graft_mapped_page, .{ map, @as(c_int, @intCast(to)), src, @as(c_int, @intCast(i)) });
-            to += 1;
-        }
+        try self.insertPdf(&to, src);
+    }
+}
+
+/// As `insertFiles`, from a PDF file's bytes
+pub fn insertData(self: Edit, at: usize, data: []const u8) Error!void {
+    const stream = try self.call(.fz_open_memory, .{ data.ptr, data.len });
+    defer mc.fz_drop_stream(self.fz, stream);
+    const src: *mc.pdf_document = (try self.call(.pdf_open_document_with_stream, .{stream})).?;
+    defer mc.pdf_drop_document(self.fz, src);
+    var to = at;
+    try self.insertPdf(&to, src);
+}
+
+/// Every page of `src` before page `to`, which moves past them
+fn insertPdf(self: Edit, to: *usize, src: *mc.pdf_document) Error!void {
+    if (try self.call(.pdf_needs_password, .{src}) != 0) return self.fail("The document is password-protected");
+    const map = try self.call(.pdf_new_graft_map, .{self.pdf});
+    defer mc.pdf_drop_graft_map(self.fz, map);
+    for (0..@intCast(try self.call(.pdf_count_pages, .{src}))) |i| {
+        try self.call(.pdf_graft_mapped_page, .{ map, @as(c_int, @intCast(to.*)), src, @as(c_int, @intCast(i)) });
+        to.* += 1;
     }
 }
 

@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -78,7 +80,7 @@ internal fun ConfirmLink(uri: String, onOpen: () -> Unit, onDismiss: () -> Unit)
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.open_link)) },
         text = { Text(uri) },
-        confirmButton = { TextButton(onClick = onOpen, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.open)) } },
+        confirmButton = { Button(onClick = onOpen, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.open)) } },
         dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.cancel)) } },
     )
 }
@@ -87,6 +89,7 @@ internal fun ConfirmLink(uri: String, onOpen: () -> Unit, onDismiss: () -> Unit)
  * "Back to iv" above the toolbar while there's somewhere to go back to; its cross forgets the way
  * back
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun BoxScope.BackPill(label: String?, bottom: Dp, onBack: () -> Unit, onForget: () -> Unit) {
     // Kept while it hides, so the text doesn't vanish before the pill
@@ -115,7 +118,7 @@ internal fun BoxScope.BackPill(label: String?, bottom: Dp, onBack: () -> Unit, o
                     Spacer(Modifier.size(8.dp))
                     Text(stringResource(Res.string.back_to, shown ?: ""), style = MaterialTheme.typography.labelLarge)
                 }
-                IconButton(onClick = onForget) {
+                IconButton(onClick = onForget, shapes = IconButtonDefaults.shapes()) {
                     Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.forget_back), Modifier.size(20.dp))
                 }
             }

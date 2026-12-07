@@ -8,12 +8,15 @@ import kotlinx.io.IOException
 import io.arrufat.trapezist.resources.*
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.backhandler.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberScrollableState
@@ -120,12 +123,19 @@ fun Reader(
     opened: Opened,
     settings: Settings,
     onUpdateSettings: ((Settings) -> Settings) -> Unit,
+    onBack: () -> Unit,
     onOpen: () -> Unit,
     onSave: () -> Unit,
     onSaveCopy: () -> Unit,
     onMoved: (Position) -> Unit,
     onTextSize: (Float, Position) -> Unit,
     onSpreads: (Spreads) -> Unit,
+    onOrganize: (page: Int) -> Unit,
+    /**
+     * The pages themselves changed, as an undo of organizing them: read them anew from there,
+     * annotating on with the tool given
+     */
+    onPagesChanged: (Position, Tool?) -> Unit,
 ) {
     val document = opened.document
     var chrome by rememberSaveable { mutableStateOf(true) }
@@ -155,7 +165,7 @@ fun Reader(
     var panel by rememberSaveable { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf(PanelTab.Contents) }
     var goTo by rememberSaveable { mutableStateOf(false) }
-    var sizing by rememberSaveable { mutableStateOf(false) }
+    var display by rememberSaveable { mutableStateOf(false) }
     val history = rememberSaveable(saver = HistorySaver) { mutableStateListOf() }
     // A link to something other than the web or mail, waiting to be confirmed
     var confirming by rememberSaveable { mutableStateOf<String?>(null) }
@@ -167,8 +177,9 @@ fun Reader(
     val drags = remember { Channel<Pair<Boolean, Offset>>(Channel.CONFLATED) }
     var dragging by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
-    var annotating by rememberSaveable { mutableStateOf(false) }
-    var tool by rememberSaveable { mutableStateOf(Tool.Marker) }
+    val resumed = remember(opened) { opened.annotating.also { opened.annotating = null } }
+    var annotating by rememberSaveable { mutableStateOf(resumed != null) }
+    var tool by rememberSaveable { mutableStateOf(resumed ?: Tool.Marker) }
     var picked by remember { mutableStateOf<Picked?>(null) }
     var noting by remember { mutableStateOf<Noting?>(null) }
     var filling by remember { mutableStateOf<Listed?>(null) }
@@ -274,13 +285,29 @@ fun Reader(
             drawn.removeLast()
             if (drawn.isEmpty) sketch = null
         } else {
-            edit { opened.edits.apply(if (redo) document.redo() else document.undo()) }
+            edit {
+                val changed = if (redo) document.redo() else document.undo()
+                opened.edits.apply(changed)
+                if (changed.pages) onPagesChanged(positionOf(list, rows) ?: Position(), tool.takeIf { annotating })
+            }
         }
     }
     // Keeps the drawing in progress and puts the signature being placed where it is
     val settle = {
         addSketch()
         endPlacing(true)
+    }
+    val organize: (() -> Unit)? = if (document.isPdf) {
+        {
+            settle()
+            // Once what settling began is in the document: leaving would cancel it
+            scope.launch {
+                editing.withLock {}
+                onOrganize(currentPage.value)
+            }
+        }
+    } else {
+        null
     }
     val stopAnnotating = {
         settle()
@@ -353,7 +380,7 @@ fun Reader(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // The keyboard while searching, else the navigation bar
     val bottomInset = maxOf(navBottom, WindowInsets.ime.asPaddingValues().calculateBottomPadding())
-    val clearTop = bars.calculateTopPadding() + 72.dp
+    val clearTop = bars.calculateTopPadding() + 64.dp
     val listBottom = navBottom + ToolbarRoom
     val clearBottom = bottomInset + ToolbarRoom
     val showMatch: (SearchMatch) -> Unit = { match ->
@@ -464,7 +491,7 @@ fun Reader(
             exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
         ) {
             PanelPane(
-                PanelContent(outline, labels, currentPage.value, document.pageSizes, opened.thumbnails, opened.edits, dark, search.takeIf { it.active }, document::annots.takeIf { document.isPdf }),
+                PanelContent(outline, labels, currentPage.value, document.pageSizes, opened.thumbnails, opened.edits, dark, search.takeIf { it.active }, document::annots.takeIf { document.isPdf }, organize),
                 shownTab,
                 onTab = { tab = it },
                 onJump = jump,
@@ -746,78 +773,105 @@ fun Reader(
 
             StatusBarScrim(bars.calculateTopPadding())
 
+            val chromeVisible = chrome || search.active || annotating
+            val backPillBottom by animateDpAsState(
+                bottomInset + FloatingToolbarDefaults.ScreenOffset + if (chromeVisible) 80.dp else 0.dp,
+                MaterialTheme.motionScheme.defaultSpatialSpec(),
+                label = "backPillBottom",
+            )
             BackPill(
                 label = history.lastOrNull()?.let { labels?.getOrNull(it.page) ?: stringResource(Res.string.page_short, it.page + 1) },
-                bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset + 80.dp,
+                bottom = backPillBottom,
                 onBack = back,
                 onForget = { history.clear() },
             )
 
-            val titleModifier = Modifier.padding(top = bars.calculateTopPadding() + 12.dp, start = 16.dp, end = 16.dp)
             val toolbarModifier = Modifier.padding(bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset)
+            val motion = MaterialTheme.motionScheme
+            val chromeMode = when {
+                search.active -> 1
+                annotating -> 2
+                else -> 0
+            }
             Chrome(
                 // Kept in view while searching or annotating
-                chrome || search.active || annotating,
+                chromeVisible,
                 title = {
-                    if (search.active) {
-                        SearchBar(search, document.pageCount, onSubmit = { focusManager.clearFocus() }, titleModifier)
-                    } else {
-                        TitlePill(document.name, opened.edits, onSave, titleModifier.padding(horizontal = 8.dp))
+                    AnimatedContent(
+                        targetState = chromeMode,
+                        transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
+                        contentAlignment = Alignment.TopCenter,
+                        label = "topChrome",
+                    ) { activeMode ->
+                        when (activeMode) {
+                            1 -> SearchTopBar(search, document.pageCount, onSubmit = { focusManager.clearFocus() })
+                            2 -> AnnotateTopBar(
+                                tool = tool,
+                                settings = settings,
+                                edits = opened.edits,
+                                canUndo = opened.edits.canUndo || sketch?.isEmpty == false,
+                                canRedo = opened.edits.canRedo && sketch == null,
+                                onUndo = { undoOrRedo(false) },
+                                onRedo = { undoOrRedo(true) },
+                                onSave = onSave,
+                            )
+                            else -> ReaderTopBar(document.name, opened.edits, onBack, onSave)
+                        }
                     }
                 },
             ) {
-                if (search.active) {
-                    SearchToolbar(
-                        search,
-                        results = panel && shownTab == PanelTab.Results,
-                        onPrevious = { search.step(-1)?.let(showMatch) },
-                        onNext = { search.step(1)?.let(showMatch) },
-                        onResultsChange = {
-                            if (it) tab = PanelTab.Results
-                            panel = it
-                        },
-                        modifier = toolbarModifier,
-                    )
-                } else if (annotating) {
-                    AnnotateToolbar(
-                        tool = tool,
-                        onTool = {
-                            settle()
-                            tool = it
-                        },
-                        settings = settings,
-                        onUpdateSettings = onUpdateSettings,
-                        canUndo = opened.edits.canUndo || sketch?.isEmpty == false,
-                        canRedo = opened.edits.canRedo && sketch == null,
-                        onUndo = { undoOrRedo(false) },
-                        onRedo = { undoOrRedo(true) },
-                        onSign = {
-                            settle()
-                            signing = true
-                        }.takeIf { signatures != null },
-                        onDone = stopAnnotating,
-                        modifier = toolbarModifier,
-                    )
-                } else {
-                    val page = currentPage.value
-                    Toolbar(
-                        page = page,
-                        label = labels?.getOrNull(page),
-                        pageCount = document.pageCount,
-                        panel = panel,
-                        onPanelChange = { panel = it },
-                        onCounter = { goTo = true },
-                        onSearch = { search.active = true },
-                        onTextSize = if (document.isReflowable) ({ sizing = true }) else null,
-                        onSaveCopy = if (document.isPdf) onSaveCopy else null,
-                        spreads = spreads,
-                        onSpreads = onSpreads,
-                        dark = dark,
-                        onDarkChange = { darkChoice = it },
-                        onOpen = onOpen,
-                        onAnnotate = if (document.isPdf) ({ annotating = true }) else null,
-                        modifier = toolbarModifier,
-                    )
+                AnimatedContent(
+                    targetState = chromeMode,
+                    transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
+                    contentAlignment = Alignment.BottomCenter,
+                    label = "bottomChrome",
+                ) { activeMode ->
+                    when (activeMode) {
+                        1 -> SearchToolbar(
+                            search,
+                            results = panel && shownTab == PanelTab.Results,
+                            onPrevious = { search.step(-1)?.let(showMatch) },
+                            onNext = { search.step(1)?.let(showMatch) },
+                            onResultsChange = {
+                                if (it) tab = PanelTab.Results
+                                panel = it
+                            },
+                            modifier = toolbarModifier,
+                        )
+                        2 -> AnnotateToolbar(
+                            tool = tool,
+                            onTool = {
+                                settle()
+                                tool = it
+                            },
+                            settings = settings,
+                            onUpdateSettings = onUpdateSettings,
+                            onSign = {
+                                settle()
+                                signing = true
+                            }.takeIf { signatures != null },
+                            onDone = stopAnnotating,
+                            modifier = toolbarModifier,
+                        )
+                        else -> {
+                            val page = currentPage.value
+                            Toolbar(
+                                page = page,
+                                label = labels?.getOrNull(page),
+                                pageCount = document.pageCount,
+                                panel = panel,
+                                onPanelChange = { panel = it },
+                                onCounter = { goTo = true },
+                                onSearch = { search.active = true },
+                                onDisplay = { display = true },
+                                onSaveCopy = if (document.isPdf) onSaveCopy else null,
+                                onOrganize = organize,
+                                onOpen = onOpen,
+                                onAnnotate = if (document.isPdf) ({ annotating = true }) else null,
+                                modifier = toolbarModifier,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -851,7 +905,7 @@ fun Reader(
     }
     if (!wide && panel) {
         PanelSheet(
-            PanelContent(outline, labels, currentPage.value, document.pageSizes, opened.thumbnails, opened.edits, dark, search.takeIf { it.active }, document::annots.takeIf { document.isPdf }),
+            PanelContent(outline, labels, currentPage.value, document.pageSizes, opened.thumbnails, opened.edits, dark, search.takeIf { it.active }, document::annots.takeIf { document.isPdf }, organize),
             shownTab,
             onTab = { tab = it },
             onJump = jump,
@@ -870,14 +924,22 @@ fun Reader(
             onDismiss = { confirming = null },
         )
     }
-    if (sizing) {
-        TextSizeSheet(
-            settings.textSize,
-            onSize = { size ->
-                sizing = false
-                onTextSize(size, positionOf(list, rows) ?: Position())
+    if (display) {
+        DisplaySheet(
+            dark = dark,
+            onDarkChange = { darkChoice = it },
+            spreads = spreads,
+            onSpreads = onSpreads,
+            textSize = if (document.isReflowable) settings.textSize else null,
+            onTextSize = if (document.isReflowable) {
+                { size ->
+                    display = false
+                    onTextSize(size, positionOf(list, rows) ?: Position())
+                }
+            } else {
+                null
             },
-            onDismiss = { sizing = false },
+            onDismiss = { display = false },
         )
     }
     if (goTo) {

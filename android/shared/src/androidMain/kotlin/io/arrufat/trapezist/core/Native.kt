@@ -95,6 +95,21 @@ internal object Native {
 
     @JvmStatic external fun redo(doc: Long): IntArray
 
+    /** PDFs only, each one undo step; a page at most once in [pages]. At least one must stay. */
+    @JvmStatic external fun deletePages(doc: Long, pages: IntArray)
+
+    /** [pages], in that order, before page [before] as numbered now; the page count puts them last */
+    @JvmStatic external fun movePages(doc: Long, pages: IntArray, before: Int)
+
+    /** [degrees] clockwise, a multiple of 90 */
+    @JvmStatic external fun rotatePages(doc: Long, pages: IntArray, degrees: Int)
+
+    /** Every page of the PDF at [path] before page [at]; how many */
+    @JvmStatic external fun insertFile(doc: Long, at: Int, path: String): Int
+
+    /** [pages], in that order, as a new PDF at [path]; the document stays as it is */
+    @JvmStatic external fun extractPages(doc: Long, pages: IntArray, path: String)
+
 
     @JvmStatic external fun canSaveIncrementally(doc: Long): Boolean
 

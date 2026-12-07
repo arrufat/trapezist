@@ -1140,6 +1140,83 @@ test "pages are extracted to a new PDF, leaving the document as it was" {
     try std.testing.expect(out.textAt(1, 80, 85));
 }
 
+test "mergeFiles and extractPagesFromFile operate on PDFs on disk" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const src_a = tmpPath("trapezist_merge_a.pdf");
+    const src_b = tmpPath("trapezist_merge_b.pdf");
+    const merged = tmpPath("trapezist_merged.pdf");
+    const split = tmpPath("trapezist_split.pdf");
+    try writePagesPdf(io, src_a);
+    defer std.Io.Dir.deleteFileAbsolute(io, src_a) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, src_b) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, merged) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, split) catch {};
+
+    const ctx = Document.newContext().?;
+    defer Document.freeContext(ctx);
+
+    try std.testing.expectEqual(@as(usize, 4), try Document.pageCountOfFile(ctx, src_a, null));
+    try Document.extractPagesFromFile(alloc, io, ctx, src_a, null, &.{ 0, 3 }, src_b);
+    try Document.mergeFiles(io, ctx, &.{ src_b.ptr, src_a.ptr }, null, merged);
+
+    const out = try Document.open(alloc, io, merged, null, &err_buf);
+    defer out.deinit();
+    try expectWidths(out, &.{ 100, 400, 100, 200, 300, 400 });
+
+    try Document.extractPagesFromFile(alloc, io, ctx, merged, null, &.{ 1, 2 }, split);
+    const split_doc = try Document.open(alloc, io, split, null, &err_buf);
+    defer split_doc.deinit();
+    try expectWidths(split_doc, &.{ 400, 100 });
+}
+
+test "mergeFiles opens protected PDFs with the password given" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const plain = tmpPath("trapezist_merge_plain.pdf");
+    const locked = tmpPath("trapezist_merge_locked.pdf");
+    const merged = tmpPath("trapezist_merge_with_locked.pdf");
+    try writePagesPdf(io, plain);
+    defer std.Io.Dir.deleteFileAbsolute(io, plain) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, locked) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, merged) catch {};
+
+    const ctx = Document.newContext().?;
+    defer Document.freeContext(ctx);
+    try Document.rewriteFile(io, ctx, plain, locked, null, .{ .encryption = .{ .protect = .{ .user_password = "secret" } } });
+
+    try std.testing.expectError(error.MergeFailed, Document.mergeFiles(io, ctx, &.{ locked.ptr, plain.ptr }, null, merged));
+    try Document.mergeFiles(io, ctx, &.{ locked.ptr, plain.ptr }, "secret", merged);
+    const doc = try Document.open(alloc, io, merged, null, &err_buf);
+    defer doc.deinit();
+    try expectWidths(doc, &.{ 100, 200, 300, 400, 100, 200, 300, 400 });
+}
+
+test "rewriteFile writes over its own source, leaving nothing beside it" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_rewrite_self.pdf");
+    try writePagesPdf(io, path);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const ctx = Document.newContext().?;
+    defer Document.freeContext(ctx);
+    try Document.rewriteFile(io, ctx, path, path, null, .{});
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    try expectWidths(doc, &.{ 100, 200, 300, 400 });
+    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp = try std.fmt.bufPrintSentinel(&tmp_buf, "{s}.tpz.tmp", .{path}, 0);
+    try std.testing.expectError(error.FileNotFound, std.Io.Dir.accessAbsolute(io, tmp, .{}));
+}
+
 test "a search matches over lines and soft hyphens, but not pages, which wordsFrom follows" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

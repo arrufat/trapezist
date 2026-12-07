@@ -8,6 +8,8 @@ pub const flatten = @import("tools/flatten.zig");
 pub const password = @import("tools/password.zig");
 pub const repair = @import("tools/repair.zig");
 pub const convert = @import("tools/convert.zig");
+pub const merge = @import("tools/merge.zig");
+pub const split = @import("tools/split.zig");
 
 pub fn Callback(comptime Options: type) type {
     return struct {

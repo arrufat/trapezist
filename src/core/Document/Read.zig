@@ -279,6 +279,28 @@ pub fn hasRedactions(self: Read) mupdf.Error!bool {
     return false;
 }
 
+/// Annotations on every page as the annotations sidebar lists them: no form fields, links
+/// or popups, and replies counted with what they answer. Read from each page's /Annots,
+/// without loading the page
+pub fn annotationCount(self: Read) mupdf.Error!u32 {
+    const fz = self.fz;
+    const pdf = self.pdf orelse return 0;
+    const pages: usize = @intCast(try self.call(.pdf_count_pages, .{pdf}));
+    var count: u32 = 0;
+    for (0..pages) |p| {
+        const page = try self.call(.pdf_lookup_page_obj, .{ pdf, @as(c_int, @intCast(p)) });
+        const annots = try mupdf.get(fz, page, "Annots");
+        for (0..try mupdf.arrayLen(fz, annots)) |i| {
+            const annot = try mupdf.arrayGet(fz, annots, i);
+            const subtype = try mupdf.get(fz, annot, "Subtype");
+            if (try mupdf.isName(fz, subtype, "Widget") or try mupdf.isName(fz, subtype, "Link") or try mupdf.isName(fz, subtype, "Popup")) continue;
+            if (try mupdf.get(fz, annot, "IRT") != null) continue;
+            count += 1;
+        }
+    }
+    return count;
+}
+
 // ---- Metadata ----
 
 /// `key` is "format", "encryption", "info:Author"…; null if absent

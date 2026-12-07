@@ -4,6 +4,7 @@ import io.arrufat.trapezist.resources.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.OutlinedTextField
@@ -61,7 +62,7 @@ internal fun GoToPage(pageCount: Int, labels: List<String?>?, onGo: (Int) -> Uni
             )
         },
         confirmButton = {
-            TextButton(onClick = go, enabled = text.isNotBlank(), shapes = ButtonDefaults.shapes()) {
+            Button(onClick = go, enabled = text.isNotBlank(), shapes = ButtonDefaults.shapes()) {
                 Text(stringResource(Res.string.go))
             }
         },

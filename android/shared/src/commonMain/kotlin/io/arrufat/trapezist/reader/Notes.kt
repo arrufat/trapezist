@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -81,6 +83,7 @@ private fun byline(author: String?, modified: Long): String? {
     return listOfNotNull(author?.takeIf { it.isNotBlank() }, date).joinToString(" · ").ifEmpty { null }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun NoteSheet(noting: Noting, onSave: (String) -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
     var text by rememberSaveable(noting.page, noting.id) { mutableStateOf(noting.text) }
@@ -106,19 +109,24 @@ internal fun NoteSheet(noting: Noting, onSave: (String) -> Unit, onDelete: () ->
                 .fillMaxWidth()
                 .focusRequester(focus),
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (noting.id != 0 && noting.editable && noting.isNote) {
-                TextButton(onClick = { close(onDelete) }) { Text(stringResource(Res.string.delete)) }
+                TextButton(
+                    onClick = { close(onDelete) },
+                    shapes = ButtonDefaults.shapes(),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text(stringResource(Res.string.delete)) }
             }
             Spacer(Modifier.weight(1f))
             if (noting.editable) {
-                TextButton(onClick = { close(onDismiss) }) { Text(stringResource(Res.string.cancel)) }
-                TextButton(
+                TextButton(onClick = { close(onDismiss) }, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.cancel)) }
+                Button(
                     onClick = { close { onSave(text) } },
                     enabled = text != noting.text && (text.isNotBlank() || noting.id != 0),
+                    shapes = ButtonDefaults.shapes(),
                 ) { Text(stringResource(Res.string.save)) }
             } else {
-                TextButton(onClick = { close(onDismiss) }) { Text(stringResource(Res.string.close)) }
+                TextButton(onClick = { close(onDismiss) }, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.close)) }
             }
         }
     }
@@ -179,7 +187,7 @@ internal fun AnnotationList(content: PanelContent, annots: suspend (Int) -> List
     Box(modifier.fillMaxSize()) {
         val list = found
         if (list != null && list.isEmpty() && scanned >= 1f) {
-            PanelEmptyState(Res.string.no_annotations)
+            PanelEmptyState(Res.string.no_annotations, icon = Res.drawable.ic_draw)
         }
         LazyColumn(
             contentPadding = panelListPadding(top = 8.dp, extraBottom = 16.dp),

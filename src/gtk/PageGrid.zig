@@ -113,8 +113,8 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     const bar: *c.GtkActionBar = cast(*c.GtkActionBar, c.gtk_action_bar_new());
     const history = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_widget_add_css_class(history, "linked");
-    c.gtk_box_append(cast(*c.GtkBox, history), barButton("edit-undo-symbolic", "Undo (Ctrl+Z)", "win.undo"));
-    c.gtk_box_append(cast(*c.GtkBox, history), barButton("edit-redo-symbolic", "Redo (Ctrl+Shift+Z)", "win.redo"));
+    c.gtk_box_append(cast(*c.GtkBox, history), barButton("edit-undo-symbolic", "Undo", "win.undo"));
+    c.gtk_box_append(cast(*c.GtkBox, history), barButton("edit-redo-symbolic", "Redo", "win.redo"));
     c.gtk_action_bar_pack_start(bar, history);
     c.gtk_action_bar_pack_start(bar, barButton("document-new-symbolic", "Insert Blank Page", "grid.insert-blank"));
     c.gtk_action_bar_pack_start(bar, barButton("list-add-symbolic", "Insert Pages From File…", "grid.insert-file"));
@@ -122,11 +122,11 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, status), "dim-label");
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, status), "numeric");
     c.gtk_action_bar_set_center_widget(bar, cast(*c.GtkWidget, status));
-    const delete_btn = barButton("user-trash-symbolic", "Delete Pages (Delete)", "grid.delete");
+    const delete_btn = barButton("user-trash-symbolic", "Delete Pages", "grid.delete");
     c.gtk_action_bar_pack_end(bar, delete_btn);
     c.gtk_action_bar_pack_end(bar, barButton("document-save-as-symbolic", "Extract Pages…", "grid.extract"));
-    c.gtk_action_bar_pack_end(bar, barButton("object-rotate-right-symbolic", "Rotate Right (r)", "grid.rotate-right"));
-    c.gtk_action_bar_pack_end(bar, barButton("object-rotate-left-symbolic", "Rotate Left (Shift+R)", "grid.rotate-left"));
+    c.gtk_action_bar_pack_end(bar, barButton("object-rotate-right-symbolic", "Rotate Right", "grid.rotate-right"));
+    c.gtk_action_bar_pack_end(bar, barButton("object-rotate-left-symbolic", "Rotate Left", "grid.rotate-left"));
 
     const box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0));
     c.gtk_box_append(box, cast(*c.GtkWidget, scrolled));
@@ -157,7 +157,7 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
         .status = status,
         .actions = cast(*c.GActionMap, group),
         .layout = Layout.init(allocator),
-        .accent = accentColor(),
+        .accent = ui.accentColor(),
     };
     connect(c.adw_style_manager_get_default(), "notify::accent-color-rgba", &onAccentChanged, self);
 
@@ -911,15 +911,8 @@ fn drawDrop(self: *PageGrid, snapshot: draw.Snapshot, accent: c.GdkRGBA) void {
 
 fn onAccentChanged(_: *c.AdwStyleManager, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
     const self: *PageGrid = cast(*PageGrid, userdata orelse return);
-    self.accent = accentColor();
+    self.accent = ui.accentColor();
     Canvas.queueDraw(self.canvas);
-}
-
-fn accentColor() c.GdkRGBA {
-    const manager = c.adw_style_manager_get_default();
-    const rgba = c.adw_style_manager_get_accent_color_rgba(manager);
-    defer c.gdk_rgba_free(rgba);
-    return rgba.*;
 }
 
 fn onResize(userdata: ?*anyopaque, width: c_int, _: c_int) void {

@@ -164,13 +164,13 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     // Pushes Save to the right end
     c.gtk_widget_set_hexpand(undo_box, 1);
     c.gtk_widget_set_halign(undo_box, c.GTK_ALIGN_END);
-    const undo_btn = ui.iconButton("edit-undo-symbolic", "Undo (Ctrl+Z)", &.{});
-    const redo_btn = ui.iconButton("edit-redo-symbolic", "Redo (Ctrl+Shift+Z)", &.{});
+    const undo_btn = ui.iconButton("edit-undo-symbolic", "Undo", &.{});
+    const redo_btn = ui.iconButton("edit-redo-symbolic", "Redo", &.{});
     c.gtk_box_append(ui.cast(*c.GtkBox, undo_box), undo_btn);
     c.gtk_box_append(ui.cast(*c.GtkBox, undo_box), redo_btn);
     c.gtk_box_append(box, undo_box);
 
-    const save_btn = ui.iconButton("document-save-symbolic", "Save PDF (Ctrl+S)", &.{});
+    const save_btn = ui.iconButton("document-save-symbolic", "Save PDF", &.{});
     c.gtk_box_append(box, save_btn);
     for ([_]*c.GtkWidget{ undo_btn, redo_btn, save_btn }) |b| c.gtk_widget_set_sensitive(b, 0);
 
@@ -185,7 +185,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_scrolled_window_set_child(sw, rows);
     c.gtk_revealer_set_child(ui.cast(*c.GtkRevealer, revealer), scroller);
 
-    const toggle = ui.iconToggle("document-edit-symbolic", "Annotate (e)");
+    const toggle = ui.iconToggle("document-edit-symbolic", "Annotate");
 
     self.* = .{
         .revealer = revealer,

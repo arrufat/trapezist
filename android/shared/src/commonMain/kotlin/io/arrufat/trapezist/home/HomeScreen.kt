@@ -29,11 +29,12 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumExtendedFloatingActionButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallExtendedFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -85,20 +86,20 @@ fun Home(
     }
     Scaffold(
         modifier = Modifier.nestedScroll(bar.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text(stringResource(Res.string.app_name)) },
                 subtitle = { Text(stringResource(Res.string.recent)) },
                 scrollBehavior = bar,
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    containerColor = MaterialTheme.colorScheme.surface,
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
             )
         },
         floatingActionButton = {
-            MediumExtendedFloatingActionButton(
+            SmallExtendedFloatingActionButton(
                 onClick = onOpen,
                 expanded = atTop,
                 icon = { Icon(painterResource(Res.drawable.ic_folder_open), contentDescription = null) },
@@ -115,7 +116,7 @@ fun Home(
                 end = 16.dp,
                 top = padding.calculateTopPadding() + 8.dp,
                 // Clear of the button
-                bottom = padding.calculateBottomPadding() + 112.dp,
+                bottom = padding.calculateBottomPadding() + 88.dp,
             ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -143,6 +144,7 @@ private fun RecentCard(recent: Recent, onClick: () -> Unit, onForget: () -> Unit
                 Text(
                     recent.name,
                     style = MaterialTheme.typography.titleSmall,
+                    minLines = 2,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(end = 12.dp),
@@ -161,7 +163,7 @@ private fun RecentCard(recent: Recent, onClick: () -> Unit, onForget: () -> Unit
                         modifier = Modifier.weight(1f),
                     )
                     Box {
-                        IconButton(onClick = { menu = true }) {
+                        IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
                             Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more))
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -182,15 +184,17 @@ private fun RecentCard(recent: Recent, onClick: () -> Unit, onForget: () -> Unit
 
 private val coverCache = Lru<String, ImageBitmap>(60)
 
-/** The first page as saved on first opening; an icon until then */
+/** The first page as last saved; an icon until drawn */
 @Composable
 private fun Cover(recent: Recent, modifier: Modifier = Modifier) {
     val platform = LocalPlatform.current
-    val cover by produceState(remember(recent.uri) { coverCache[recent.uri] }, recent.uri) {
+    // Drawn again: the one cached is stale
+    val key = "${recent.cover}:${recent.uri}"
+    val cover by produceState(remember(key) { coverCache[key] }, key) {
         if (value != null) return@produceState
         val decoded = platform.cover(recent.place)
         if (decoded != null) {
-            coverCache.put(recent.uri, decoded)
+            coverCache.put(key, decoded)
             value = decoded
         }
     }

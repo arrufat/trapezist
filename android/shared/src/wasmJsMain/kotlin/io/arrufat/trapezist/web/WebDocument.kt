@@ -40,13 +40,33 @@ internal class WebDocument private constructor(
     override val copy: MemoryCopy,
     private val password: String?,
 ) : Document() {
-    override val pageCount: Int = js.pageCount
-
     override val isReflowable: Boolean = js.isReflowable
 
     override val isPdf: Boolean = js.isPdf
 
-    override val pageSizes: List<Size> = (js.pageSizes as Float32Array).let { flat -> List(pageCount) { Size(flat[2 * it], flat[2 * it + 1]) } }
+    init {
+        pageSizes = sizesOf(js.pageSizes)
+    }
+
+    override suspend fun readPageSizes(): List<Size> = sizesOf(js.invoke("pageSizes"))
+
+    override suspend fun removePages(pages: IntArray) {
+        js.invoke("deletePages", ints(pages))
+    }
+
+    override suspend fun reorderPages(pages: IntArray, before: Int) {
+        js.invoke("movePages", ints(pages), before.toJsNumber())
+    }
+
+    override suspend fun turnPages(pages: IntArray, degrees: Int) {
+        js.invoke("rotatePages", ints(pages), degrees.toJsNumber())
+    }
+
+    /** The worker gets a copy of the bytes */
+    override suspend fun insertCopy(at: Int, copy: Copy): Int = int(js.invoke("insertPages", at.toJsNumber(), (copy as MemoryCopy).bytes))
+
+    override suspend fun extractPages(pages: IntArray): Copy =
+        MemoryCopy(checkNotNull(js.invoke("extractPages", ints(pages))), "pages.pdf", "pages")
 
     private var closed = false
 
@@ -278,6 +298,9 @@ private external interface JsRendered : JsAny {
 private val Float.js: JsNumber get() = toDouble().toJsNumber()
 
 private fun int(value: JsAny?): Int = (value as JsNumber).toInt()
+
+/** Each page's width, then height, from a Float32Array */
+private fun sizesOf(value: JsAny?): List<Size> = (value as Float32Array).let { flat -> List(flat.length / 2) { Size(flat[2 * it], flat[2 * it + 1]) } }
 
 private fun <T> list(array: JsAny?, item: (JsAny?) -> T): List<T> {
     val items = array as JsArray<*>

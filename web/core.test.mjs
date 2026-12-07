@@ -162,6 +162,37 @@ test('signs from an image\'s bytes, undoes, redoes and keeps it saved', () => {
     }
 });
 
+test('deletes, moves, rotates, inserts and extracts pages, from and to memory', () => {
+    const doc = core.open(samplePdf(), 'sample.pdf');
+    const sizes = () => Array.from(core.pageSizes(doc.handle));
+    try {
+        core.rotatePages(doc.handle, [0], 90);
+        assert.deepEqual(sizes(), [792, 612, 612, 792]);
+        assert.equal(core.undo(doc.handle).kind, 2);
+        assert.deepEqual(sizes(), [612, 792, 612, 792]);
+
+        core.movePages(doc.handle, [1], 0);
+        assert.deepEqual(core.search(doc.handle, 1, 'trapezist').length, 1);
+        core.undo(doc.handle);
+
+        const two = core.extractPages(doc.handle, [1, 0]);
+        assert.match(new TextDecoder().decode(two.subarray(0, 8)), /^%PDF-/);
+        assert.equal(core.insertPages(doc.handle, 2, two), 2);
+        assert.equal(core.pageSizes(doc.handle).length, 8);
+        // The inserted copy of the first page, now third of four
+        assert.equal(core.search(doc.handle, 3, 'trapezist').length, 1);
+        assert.throws(() => core.insertPages(doc.handle, 0, new TextEncoder().encode('not a PDF')),
+            (e) => e instanceof TrapezistError && e.status === 'edit_failed');
+
+        core.deletePages(doc.handle, [0, 1]);
+        assert.equal(core.pageSizes(doc.handle).length, 4);
+        assert.throws(() => core.deletePages(doc.handle, [0, 1]),
+            (e) => e instanceof TrapezistError);
+    } finally {
+        core.close(doc.handle);
+    }
+});
+
 test('fails with a status and MuPDF\'s message', () => {
     assert.throws(
         () => core.open(new TextEncoder().encode('%PDF-1.7\ngarbage'), 'bad.pdf'),

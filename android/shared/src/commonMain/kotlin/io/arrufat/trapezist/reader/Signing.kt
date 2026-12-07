@@ -30,12 +30,17 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -78,6 +83,7 @@ private val BaselineColor = Color(0x33000000)
 private val HintColor = Color(0x99000000)
 
 /** A full-screen pad to sign on: [onSave] with the signature, transparent and cropped to its ink */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SignaturePad(onSave: (ImageBitmap) -> Unit, onDismiss: () -> Unit) {
     val ink = remember { Strokes() }
@@ -86,12 +92,12 @@ internal fun SignaturePad(onSave: (ImageBitmap) -> Unit, onDismiss: () -> Unit) 
     Dialog(onDismissRequest = onDismiss, properties = fullScreenDialog()) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onDismiss) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(onClick = onDismiss, shapes = IconButtonDefaults.shapes()) {
                         Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.close))
                     }
-                    Text(stringResource(Res.string.draw_signature), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 8.dp))
-                    TextButton(onClick = ink::clear, enabled = ink.strokes.isNotEmpty()) { Text(stringResource(Res.string.clear)) }
+                    Text(stringResource(Res.string.draw_signature), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                    TextButton(onClick = ink::clear, enabled = ink.strokes.isNotEmpty(), shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.clear)) }
                     Button(
                         onClick = {
                             val snapshot = ink.strokes.toList()
@@ -101,13 +107,14 @@ internal fun SignaturePad(onSave: (ImageBitmap) -> Unit, onDismiss: () -> Unit) 
                             }
                         },
                         enabled = ink.strokes.isNotEmpty(),
+                        shapes = ButtonDefaults.shapes(),
                     ) { Text(stringResource(Res.string.save)) }
                 }
                 Box(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(MaterialTheme.shapes.large)
                         .background(Paper)
                         .pointerInput(Unit) {
                             awaitEachGesture {
@@ -175,6 +182,7 @@ internal suspend fun aspectOf(signatures: Signatures, signature: Signature): Flo
     return if (picture.width > 0 && picture.height > 0) picture.width / picture.height.toFloat() else 0f
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SignatureSheet(signatures: Signatures, onPick: (Signature) -> Unit, onDraw: () -> Unit, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -184,31 +192,41 @@ internal fun SignatureSheet(signatures: Signatures, onPick: (Signature) -> Unit,
         val list = kept
         if (list != null && list.isEmpty()) {
             Text(stringResource(Res.string.no_signatures), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        for (signature in list.orEmpty()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(72.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Paper)
-                        .clickable { close { onPick(signature) } }
-                        .padding(8.dp),
-                ) {
-                    pictureOf(signature)?.let { Image(it, contentDescription = stringResource(Res.string.signature), contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
-                }
-                IconButton(onClick = {
-                    scope.launch {
-                        signatures.delete(signature)
-                        changes++
+        } else if (!list.isNullOrEmpty()) {
+            Column(
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (signature in list) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(72.dp)
+                                .clip(MaterialTheme.shapes.medium)
+                                .background(Paper)
+                                .clickable { close { onPick(signature) } }
+                                .padding(8.dp),
+                        ) {
+                            pictureOf(signature)?.let { Image(it, contentDescription = stringResource(Res.string.signature), contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
+                        }
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    signatures.delete(signature)
+                                    changes++
+                                }
+                            },
+                            shapes = IconButtonDefaults.shapes(),
+                            colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        ) {
+                            Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete_signature))
+                        }
                     }
-                }) {
-                    Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete_signature))
                 }
             }
         }
-        FilledTonalButton(onClick = { close(onDraw) }, modifier = Modifier.align(Alignment.End)) {
+        FilledTonalButton(onClick = { close(onDraw) }, shapes = ButtonDefaults.shapes(), modifier = Modifier.align(Alignment.End)) {
             Icon(painterResource(Res.drawable.ic_draw), contentDescription = null, modifier = Modifier.padding(end = 8.dp))
             Text(stringResource(Res.string.draw_signature))
         }
@@ -246,6 +264,7 @@ private const val MinWidth = 24f
 /** How far around the box its corner is caught */
 private val Handle = 16.dp
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun BoxScope.SignaturePlacer(placing: Placing, placement: Placement, dark: Boolean, clearTop: Dp, onDone: () -> Unit, onCancel: () -> Unit, onDelete: (() -> Unit)?) {
     val density = LocalDensity.current
@@ -297,16 +316,20 @@ internal fun BoxScope.SignaturePlacer(placing: Placing, placement: Placement, da
             )
         }
     }
-    FloatingBar(placement, box, clearTop, below = Handle) {
+    FloatingBar(placement, box, clearTop, below = Handle, shape = CircleShape) {
         if (onDelete != null) {
-            IconButton(onClick = onDelete) {
+            IconButton(
+                onClick = onDelete,
+                shapes = IconButtonDefaults.shapes(),
+                colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) {
                 Icon(painterResource(Res.drawable.ic_delete), contentDescription = stringResource(Res.string.delete))
             }
         }
-        IconButton(onClick = onCancel) {
+        IconButton(onClick = onCancel, shapes = IconButtonDefaults.shapes()) {
             Icon(painterResource(Res.drawable.ic_close), contentDescription = stringResource(Res.string.cancel))
         }
-        IconButton(onClick = onDone) {
+        FilledTonalIconButton(onClick = onDone, shapes = IconButtonDefaults.shapes()) {
             Icon(painterResource(Res.drawable.ic_check), contentDescription = stringResource(Res.string.done))
         }
     }

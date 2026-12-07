@@ -43,6 +43,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.kotlinx.io.core)
+            implementation(libs.reorderable)
         }
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)

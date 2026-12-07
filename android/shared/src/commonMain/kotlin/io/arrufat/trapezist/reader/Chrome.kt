@@ -14,20 +14,23 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.FloatingToolbarDefaults.VibrantFloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,9 +39,10 @@ import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,7 +59,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.arrufat.trapezist.data.Spreads
 
 /**
  * [title] at the top and [toolbar] at the bottom, sliding in and out. A function of its
@@ -93,50 +96,47 @@ internal fun StatusBarScrim(height: Dp) {
     )
 }
 
-private val SpreadLabels = listOf(
-    Spreads.Auto to Res.string.pages_auto,
-    Spreads.Single to Res.string.pages_single,
-    Spreads.Pairs to Res.string.pages_pairs,
-    Spreads.Cover to Res.string.pages_cover,
-)
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun TitlePill(title: String, edits: Edits, onSave: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(
+internal fun ReaderTopBar(title: String, edits: Edits, onBack: () -> Unit, onSave: () -> Unit, modifier: Modifier = Modifier) {
+    TopAppBar(
         modifier = modifier,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        shadowElevation = 3.dp,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.animateContentSize()) {
-            if (edits.unsaved) {
-                val unsaved = stringResource(Res.string.unsaved)
-                Box(
-                    Modifier
-                        .padding(start = 18.dp)
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                        .semantics { contentDescription = unsaved },
+        windowInsets = WindowInsets.statusBars,
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        navigationIcon = {
+            IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.back))
+            }
+        },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.animateContentSize()) {
+                if (edits.unsaved) {
+                    val unsaved = stringResource(Res.string.unsaved)
+                    Box(
+                        Modifier
+                            .padding(end = 8.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .semantics { contentDescription = unsaved },
+                    )
+                }
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
                 )
             }
-            Text(
-                title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.MiddleEllipsis,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .padding(start = if (edits.unsaved) 10.dp else 20.dp, end = if (edits.unsaved) 8.dp else 20.dp, top = 10.dp, bottom = 10.dp),
-            )
+        },
+        actions = {
             if (edits.unsaved) {
                 FilledTonalButton(
                     onClick = onSave,
                     enabled = !edits.saving,
+                    shapes = ButtonDefaults.shapes(),
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    modifier = Modifier.padding(end = 4.dp).heightIn(min = 40.dp),
+                    modifier = Modifier.padding(end = 8.dp).heightIn(min = 40.dp),
                 ) {
                     if (edits.saving) {
                         LoadingIndicator(Modifier.size(24.dp))
@@ -145,10 +145,11 @@ internal fun TitlePill(title: String, edits: Edits, onSave: () -> Unit, modifier
                     }
                 }
             }
-        }
-    }
+        },
+    )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun Toolbar(
     page: Int,
@@ -158,17 +159,15 @@ internal fun Toolbar(
     onPanelChange: (Boolean) -> Unit,
     onCounter: () -> Unit,
     onSearch: () -> Unit,
-    onTextSize: (() -> Unit)?,
+    onDisplay: () -> Unit,
     onSaveCopy: (() -> Unit)?,
-    spreads: Spreads,
-    onSpreads: (Spreads) -> Unit,
-    dark: Boolean,
-    onDarkChange: (Boolean) -> Unit,
+    onOrganize: (() -> Unit)?,
     onOpen: () -> Unit,
     onAnnotate: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val hasMenu = onAnnotate != null || onSaveCopy != null || onOrganize != null
     HorizontalFloatingToolbar(
         expanded = true,
         modifier = modifier,
@@ -191,6 +190,8 @@ internal fun Toolbar(
             onClick = onCounter,
             shapes = ButtonDefaults.shapes(),
             colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
+            contentPadding = PaddingValues(horizontal = 10.dp),
+            modifier = Modifier.widthIn(max = 128.dp),
         ) {
             Text(
                 // A label that says more than the number, as "iv", comes first
@@ -200,60 +201,52 @@ internal fun Toolbar(
                     stringResource(Res.string.page_of, page + 1, pageCount)
                 },
                 style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        IconButton(onClick = onSearch) {
+        IconButton(onClick = onSearch, shapes = IconButtonDefaults.shapes()) {
             Icon(painterResource(Res.drawable.ic_search), contentDescription = stringResource(Res.string.search))
         }
-        VibrantToggleButton(dark, onDarkChange, Res.drawable.ic_contrast, Res.string.dark_pages)
-        Box {
-            IconButton(onClick = { menu = true }) {
-                Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
-            }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                if (onAnnotate != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(Res.string.open)) },
-                        leadingIcon = { Icon(painterResource(Res.drawable.ic_folder_open), contentDescription = null) },
-                        onClick = {
-                            menu = false
-                            onOpen()
-                        },
-                    )
+        IconButton(onClick = onDisplay, shapes = IconButtonDefaults.shapes()) {
+            Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.display_options))
+        }
+        if (hasMenu) {
+            Box {
+                IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
                 }
-                if (onTextSize != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(Res.string.text_size)) },
-                        leadingIcon = { Icon(painterResource(Res.drawable.ic_format_size), contentDescription = null) },
-                        onClick = {
-                            menu = false
-                            onTextSize()
-                        },
-                    )
-                    HorizontalDivider()
-                }
-                if (onSaveCopy != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(Res.string.save_copy)) },
-                        leadingIcon = { Icon(painterResource(Res.drawable.ic_save_as), contentDescription = null) },
-                        onClick = {
-                            menu = false
-                            onSaveCopy()
-                        },
-                    )
-                    HorizontalDivider()
-                }
-                for ((choice, label) in SpreadLabels) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(label)) },
-                        leadingIcon = {
-                            if (choice == spreads) Icon(painterResource(Res.drawable.ic_check), contentDescription = null)
-                        },
-                        onClick = {
-                            menu = false
-                            onSpreads(choice)
-                        },
-                    )
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (onAnnotate != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.open)) },
+                            leadingIcon = { Icon(painterResource(Res.drawable.ic_folder_open), contentDescription = null) },
+                            onClick = {
+                                menu = false
+                                onOpen()
+                            },
+                        )
+                    }
+                    if (onSaveCopy != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.save_copy)) },
+                            leadingIcon = { Icon(painterResource(Res.drawable.ic_save_as), contentDescription = null) },
+                            onClick = {
+                                menu = false
+                                onSaveCopy()
+                            },
+                        )
+                    }
+                    if (onOrganize != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.organize_pages)) },
+                            leadingIcon = { Icon(painterResource(Res.drawable.ic_edit_document), contentDescription = null) },
+                            onClick = {
+                                menu = false
+                                onOrganize()
+                            },
+                        )
+                    }
                 }
             }
         }
