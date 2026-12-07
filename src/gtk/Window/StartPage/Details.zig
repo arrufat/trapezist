@@ -17,6 +17,7 @@ const cover_w = 220;
 root: *c.GtkWidget,
 /// Holds the main menu
 header: *c.AdwHeaderBar,
+toolbar_view: *c.AdwToolbarView,
 /// Switches between "details" and "none"
 content: *c.GtkStack,
 picture: *c.GtkPicture,
@@ -88,16 +89,16 @@ pub fn create() Details {
     const read_row = propertyRow(list, "Last Read");
     c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, list));
 
+    // Along the bottom, as the document's sidebar has its views
     const actions = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
-    c.gtk_widget_set_halign(actions, c.GTK_ALIGN_CENTER);
-    const folder_btn = c.gtk_button_new_with_mnemonic("Show in _Folder");
-    c.gtk_widget_add_css_class(folder_btn, "flat");
+    c.gtk_widget_add_css_class(actions, "toolbar");
+    const folder_btn = ui.iconButton("folder-open-symbolic", "Show in Folder", &.{"flat"});
     c.gtk_box_append(cast(*c.GtkBox, actions), folder_btn);
-    const remove_btn = c.gtk_button_new_with_mnemonic("_Remove");
-    c.gtk_widget_add_css_class(remove_btn, "flat");
-    c.gtk_widget_set_tooltip_text(remove_btn, "Remove From Recent Documents (Delete)");
+    const spacer = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    c.gtk_widget_set_hexpand(spacer, 1);
+    c.gtk_box_append(cast(*c.GtkBox, actions), spacer);
+    const remove_btn = ui.iconButton("list-remove-symbolic", "Remove From Recent Documents (Delete)", &.{"flat"});
     c.gtk_box_append(cast(*c.GtkBox, actions), remove_btn);
-    c.gtk_box_append(cast(*c.GtkBox, box), actions);
 
     const scrolled = c.gtk_scrolled_window_new();
     c.gtk_scrolled_window_set_policy(cast(*c.GtkScrolledWindow, scrolled), c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
@@ -119,10 +120,15 @@ pub fn create() Details {
     _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, none), "none");
     c.gtk_stack_set_visible_child_name(content, "none");
     c.adw_toolbar_view_set_content(toolbar_view, cast(*c.GtkWidget, content));
+    c.adw_toolbar_view_add_bottom_bar(toolbar_view, actions);
+    c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
+    // Nothing to act on until a document shows
+    c.adw_toolbar_view_set_reveal_bottom_bars(toolbar_view, 0);
 
     return .{
         .root = cast(*c.GtkWidget, toolbar_view),
         .header = header,
+        .toolbar_view = toolbar_view,
         .content = content,
         .picture = picture,
         .title = title,
@@ -176,11 +182,13 @@ fn setRow(row: *c.AdwActionRow, value: ?[*:0]const u8) void {
 pub fn clear(self: *Details) void {
     c.gtk_picture_set_paintable(self.picture, null);
     c.gtk_stack_set_visible_child_name(self.content, "none");
+    c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, 0);
 }
 
 /// Show `e`, as listed now, with its cover `texture` as its card has it, if any
 pub fn show(self: *Details, e: recents.Entry, texture: ?*c.GdkTexture) void {
     c.gtk_stack_set_visible_child_name(self.content, "details");
+    c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, 1);
 
     // Cover
     c.gtk_picture_set_paintable(self.picture, if (texture) |t| cast(*c.GdkPaintable, t) else null);
