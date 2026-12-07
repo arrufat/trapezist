@@ -168,9 +168,13 @@ pub fn save() void {
 pub fn showDialog(parent: *c.GtkWidget) void {
     const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
 
-    const window = rows.group(page, "Window", null);
-    const deco_row = rows.switchRow(window, "Window Manager Decorations", "Let the system draw the window frame", decorations.serverSide());
-    ui.connect(deco_row, "notify::active", &onDecorationsChanged, null);
+    // GNOME apps draw their own title bar; on GNOME the choice shows only once changed,
+    // so it can be changed back
+    if (!decorations.onGnome() or current.server_decorations != null) {
+        const window = rows.group(page, "Window", null);
+        const deco_row = rows.switchRow(window, "System Title Bar", "Let the system draw the window frame", decorations.serverSide());
+        ui.connect(deco_row, "notify::active", &onDecorationsChanged, null);
+    }
 
     const books = rows.group(page, "Books", null);
     const size_row = rows.spinRow(books, "Font Size", "For EPUB, MOBI and FB2 books", ebook_font_sizes.min, ebook_font_sizes.max, @floatFromInt(current.ebook_font_size));

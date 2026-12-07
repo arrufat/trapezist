@@ -12,7 +12,11 @@ pub fn serverSide() bool {
 }
 
 pub fn serverSideByDefault() bool {
-    return !isGnome(c.g_getenv("XDG_CURRENT_DESKTOP"));
+    return !onGnome();
+}
+
+pub fn onGnome() bool {
+    return isGnome(c.g_getenv("XDG_CURRENT_DESKTOP"));
 }
 
 /// Matches "GNOME", "ubuntu:GNOME", "GNOME-Classic:GNOME", "GNOME-Flashback"
