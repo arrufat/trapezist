@@ -376,9 +376,7 @@ fn onOpenWith(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
 }
 
 fn onOpenLocation(btn: *c.GtkButton, _: ?*anyopaque) callconv(.c) void {
-    const launcher = fileLauncher(btn);
-    defer c.g_object_unref(launcher);
-    c.gtk_file_launcher_open_containing_folder(launcher, rootWindow(btn), null, null, null);
+    ui.showInFolder(rootWindow(btn), getText(btn));
 }
 
 fn rootWindow(w: *c.GtkButton) ?*c.GtkWindow {

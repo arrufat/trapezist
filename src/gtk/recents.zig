@@ -33,6 +33,19 @@ pub const Entry = struct {
     /// Unix seconds, 0 if unknown
     opened: i64 = 0,
 
+    pub const Progress = struct {
+        /// From 1
+        page: u32,
+        fraction: f64,
+    };
+
+    /// Where reading stopped, unless the page count is unknown
+    pub fn progress(self: Entry) ?Progress {
+        if (self.page_count == 0) return null;
+        const page = @min(self.position.page + 1, self.page_count);
+        return .{ .page = page, .fraction = @as(f64, @floatFromInt(page)) / @as(f64, @floatFromInt(self.page_count)) };
+    }
+
     fn free(self: Entry, allocator: Allocator) void {
         allocator.free(self.path);
         if (self.title) |t| allocator.free(t);
@@ -88,6 +101,14 @@ pub fn picturePath(buf: []u8, path: []const u8, picture: Picture) ?[:0]const u8 
     return std.fmt.bufPrintSentinel(buf, "{s}/trapezist/covers/{s}{s}.png", .{ std.mem.span(c.g_get_user_state_dir()), hex, suffix }, 0) catch null;
 }
 
+/// The picture of `path` kept, if any; the caller owns it
+pub fn loadPicture(path: []const u8, picture: Picture) ?*c.GdkTexture {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const file = picturePath(&buf, path, picture) orelse return null;
+    if (c.g_file_test(file.ptr, c.G_FILE_TEST_EXISTS) == 0) return null;
+    return c.gdk_texture_new_from_filename(file.ptr, null);
+}
+
 /// Keep `texture` as a picture of `path`
 pub fn savePicture(path: []const u8, picture: Picture, texture: *c.GdkTexture) void {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -117,9 +138,7 @@ fn readInt(kf: *c.GKeyFile, group: [*:0]const u8, key: [*:0]const u8) ?c_int {
 fn readString(allocator: Allocator, kf: *c.GKeyFile, group: [*:0]const u8, key: [*:0]const u8) ?[:0]u8 {
     const v = c.g_key_file_get_string(kf, group, key, null) orelse return null;
     defer c.g_free(v);
-    const span = std.mem.span(v);
-    if (span.len == 0) return null;
-    return allocator.dupeSentinel(u8, span, 0) catch null;
+    return dupeZ(allocator, std.mem.span(v));
 }
 
 fn dupeZ(allocator: Allocator, text: ?[]const u8) ?[:0]u8 {

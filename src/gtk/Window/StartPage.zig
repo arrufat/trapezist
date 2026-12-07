@@ -44,7 +44,6 @@ pub fn create() StartPage {
     _ = c.gtk_stack_add_named(root, cast(*c.GtkWidget, none), "none");
 
     // Recent documents
-
     const grid: *c.GtkFlowBox = cast(*c.GtkFlowBox, c.gtk_flow_box_new());
     // A click selects, for its details; a double click or Enter opens
     c.gtk_flow_box_set_selection_mode(grid, c.GTK_SELECTION_SINGLE);
@@ -55,16 +54,13 @@ pub fn create() StartPage {
     c.gtk_flow_box_set_column_spacing(grid, 12);
     c.gtk_flow_box_set_row_spacing(grid, 24);
     c.gtk_widget_set_valign(cast(*c.GtkWidget, grid), c.GTK_ALIGN_START);
-
-    const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 24);
-    c.gtk_widget_set_margin_top(box, 24);
-    c.gtk_widget_set_margin_bottom(box, 24);
-    c.gtk_widget_set_margin_start(box, 12);
-    c.gtk_widget_set_margin_end(box, 12);
-    c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, grid));
+    c.gtk_widget_set_margin_top(cast(*c.GtkWidget, grid), 24);
+    c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, grid), 24);
+    c.gtk_widget_set_margin_start(cast(*c.GtkWidget, grid), 12);
+    c.gtk_widget_set_margin_end(cast(*c.GtkWidget, grid), 12);
     const clamp = c.adw_clamp_new();
     c.adw_clamp_set_maximum_size(cast(*c.AdwClamp, clamp), 1000);
-    c.adw_clamp_set_child(cast(*c.AdwClamp, clamp), box);
+    c.adw_clamp_set_child(cast(*c.AdwClamp, clamp), cast(*c.GtkWidget, grid));
     const scrolled = c.gtk_scrolled_window_new();
     c.gtk_scrolled_window_set_policy(cast(*c.GtkScrolledWindow, scrolled), c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
     c.gtk_scrolled_window_set_child(cast(*c.GtkScrolledWindow, scrolled), clamp);
@@ -92,11 +88,6 @@ pub fn connect(self: *StartPage) void {
     self.details.connect();
 }
 
-pub fn deinit(self: *StartPage) void {
-    self.details.deinit(self.window().allocator);
-}
-
-
 /// List the documents still on disk
 pub fn refresh(self: *StartPage) void {
     const w = self.window();
@@ -118,7 +109,7 @@ pub fn refresh(self: *StartPage) void {
         shown += 1;
     }
     c.gtk_stack_set_visible_child_name(self.root, if (shown > 0) "recents" else "none");
-    if (shown == 0) self.details.clear(w.allocator);
+    if (shown == 0) self.details.clear();
     const card = (if (selected) |p| self.cardOf(p) else null) orelse
         cast(*c.GtkWidget, c.gtk_flow_box_get_child_at_index(self.grid, 0) orelse return);
     c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
@@ -135,6 +126,11 @@ pub fn select(self: *StartPage, path: []const u8) void {
     c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
 }
 
+/// The selected card's document
+pub fn selectedPath(self: *StartPage) ?[:0]const u8 {
+    return childPath(self.selectedCard() orelse return null);
+}
+
 fn selectedCard(self: *StartPage) ?*c.GtkWidget {
     const list = c.gtk_flow_box_get_selected_children(self.grid) orelse return null;
     defer c.g_list_free(list);
@@ -143,13 +139,11 @@ fn selectedCard(self: *StartPage) ?*c.GtkWidget {
 
 fn onSelectionChanged(_: *c.GtkFlowBox, userdata: ?*anyopaque) callconv(.c) void {
     const self: *StartPage = cast(*StartPage, userdata orelse return);
-    const card = self.selectedCard() orelse return;
-    const path = childPath(card) orelse return;
-    const w = self.window();
-    var list = recents.load(w.allocator);
+    const path = self.selectedPath() orelse return;
+    var list = recents.load(self.window().allocator);
     defer list.deinit();
     const i = list.find(path) orelse return;
-    self.details.show(w.allocator, list.items.items[i]);
+    self.details.show(list.items.items[i]);
 }
 
 fn onGridKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
@@ -205,7 +199,6 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
     c.gtk_widget_get_size_request(cover.widget, null, &cover_h);
     c.gtk_widget_set_valign(cover.widget, c.GTK_ALIGN_START);
     c.gtk_widget_set_margin_top(cover.widget, @max(cover_size.h - cover_h, 0));
-    c.gtk_widget_set_can_target(cover.widget, 0);
     c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, card), cover.widget);
     const remove_btn = ui.iconButton("window-close-symbolic", "Remove From Recent Documents", &.{ "circular", "osd", "tpz-recent-remove" });
     c.gtk_widget_set_halign(remove_btn, c.GTK_ALIGN_END);
@@ -217,10 +210,10 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
 
     // The reading progress, under the cover as wide as it; holding its place unknown, for
     // the titles to line up
+    const progress = e.progress();
     const bar = c.gtk_progress_bar_new();
-    if (e.page_count > 0) {
-        const page: f64 = @floatFromInt(@min(e.position.page + 1, e.page_count));
-        c.gtk_progress_bar_set_fraction(cast(*c.GtkProgressBar, bar), page / @as(f64, @floatFromInt(e.page_count)));
+    if (progress) |p| {
+        c.gtk_progress_bar_set_fraction(cast(*c.GtkProgressBar, bar), p.fraction);
     } else {
         c.gtk_widget_set_opacity(bar, 0);
     }
@@ -241,10 +234,9 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
     c.gtk_widget_set_hexpand(title, 1);
     c.gtk_box_append(cast(*c.GtkBox, column), title);
 
-    if (e.page_count > 0) {
+    if (progress) |p| {
         var buf: [48]u8 = undefined;
-        const page = @min(e.position.page + 1, e.page_count);
-        const text = std.fmt.bufPrintSentinel(&buf, "Page {d} of {d}", .{ page, e.page_count }, 0) catch "";
+        const text = std.fmt.bufPrintSentinel(&buf, "Page {d} of {d}", .{ p.page, e.page_count }, 0) catch "";
         const sub = c.gtk_label_new(text.ptr);
         c.gtk_widget_add_css_class(sub, "caption");
         c.gtk_widget_add_css_class(sub, "dim-label");
@@ -256,13 +248,6 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
     c.g_object_set_data_full(cast(*c.GObject, child), PATH_KEY, c.g_strdup(e.path.ptr), &c.g_free);
     if (cover.cover) |cv| c.g_object_set_data(cast(*c.GObject, child), COVER_KEY, cv);
     c.gtk_flow_box_append(self.grid, child);
-}
-
-fn loadPicture(path: []const u8, kind: recents.Picture) ?*c.GdkTexture {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const file = recents.picturePath(&buf, path, kind) orelse return null;
-    if (c.g_file_test(file.ptr, c.G_FILE_TEST_EXISTS) == 0) return null;
-    return c.gdk_texture_new_from_filename(file.ptr, null);
 }
 
 /// Open while the pointer is over the cover itself, not the box around it
@@ -280,21 +265,18 @@ fn onCoverLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(
 }
 
 /// The cover drawn of `e`, over the page where reading stopped, else a placeholder; either
-/// one is sized to stand at the bottom of the cover box
+/// one sized to fit the cover box
 fn coverWidget(self: *StartPage, e: recents.Entry) struct { widget: *c.GtkWidget, width: c_int, cover: ?*Cover } {
-    const texture = loadPicture(e.path, .cover);
+    const texture = recents.loadPicture(e.path, .cover);
     defer if (texture) |t| c.g_object_unref(t);
-    const page = if (e.position.page > 0) loadPicture(e.path, .page) else null;
+    const page = if (e.position.page > 0) recents.loadPicture(e.path, .page) else null;
     defer if (page) |t| c.g_object_unref(t);
     if (texture) |t| {
-        const tw: f64 = @floatFromInt(c.gdk_texture_get_width(t));
-        const th: f64 = @floatFromInt(c.gdk_texture_get_height(t));
-        const scale = @min(cover_size.w / tw, cover_size.h / th);
-        const width: c_int = @intFromFloat(@round(tw * scale));
-        const height: c_int = @intFromFloat(@round(th * scale));
+        const size = Cover.fit(t, cover_size.w, cover_size.h).size;
+        const width: c_int = @intFromFloat(@round(size.width));
+        const height: c_int = @intFromFloat(@round(size.height));
         if (Cover.create(self.window().allocator, t, page, width, height)) |cover| {
             c.gtk_widget_set_halign(cover.widget, c.GTK_ALIGN_CENTER);
-            c.gtk_widget_set_valign(cover.widget, c.GTK_ALIGN_END);
             return .{ .widget = cover.widget, .width = width, .cover = cover };
         }
     }
@@ -304,12 +286,11 @@ fn coverWidget(self: *StartPage, e: recents.Entry) struct { widget: *c.GtkWidget
     c.gtk_widget_set_size_request(icon, cover_size.w, cover_size.h);
     c.gtk_widget_add_css_class(icon, "tpz-cover");
     c.gtk_widget_set_halign(icon, c.GTK_ALIGN_CENTER);
-    c.gtk_widget_set_valign(icon, c.GTK_ALIGN_END);
     return .{ .widget = icon, .width = cover_size.w, .cover = null };
 }
 
 /// NUL-terminated within `path`, which is
-fn basename(path: [:0]const u8) [:0]const u8 {
+pub fn basename(path: [:0]const u8) [:0]const u8 {
     const name = std.fs.path.basename(path);
     return path[path.len - name.len ..];
 }
@@ -345,10 +326,7 @@ pub fn shownOn(self: *StartPage, path: []const u8, relative_to: *c.GtkWidget) ?C
 /// Open the card of `path` on the page where reading stopped, for that page closing into
 /// it; false when it has none but its cover
 pub fn openCover(self: *StartPage, path: []const u8) bool {
-    const cover = self.coverOf(path) orelse return false;
-    if (cover.page == null) return false;
-    cover.setOpen();
-    return true;
+    return (self.coverOf(path) orelse return false).setOpen();
 }
 
 /// Close the card of `path` on its cover, as a book

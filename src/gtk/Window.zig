@@ -78,7 +78,6 @@ page_total_label: *c.GtkLabel,
 main_menu_btn: *c.GtkMenuButton,
 /// The same menu in the start page's sidebar
 start_menu_btn: *c.GtkMenuButton,
-sidebar_btn: *c.GtkWidget,
 zoom_button: *c.GtkButton,
 /// Zoom buttons and annotation toolbar over the page; fade in when the pointer nears
 floating: *c.GtkWidget,
@@ -331,7 +330,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .page_total_label = page_total_label,
         .main_menu_btn = cast(*c.GtkMenuButton, main_menu_btn),
         .start_menu_btn = start_menu_btn,
-        .sidebar_btn = sidebar_btn,
         .zoom_button = zoom_button,
         .floating = cast(*c.GtkWidget, floating),
         .annot_bar = annot_bar,
@@ -370,11 +368,9 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(organize_done, "clicked", &onOrganizeDone, self);
     connect(page_entry, "activate", &onPageEntryActivate, self);
     connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
-    // Setting the initial state may not notify: tell the sidebar directly
     // Shown or hidden before the first layout, the split view allocates it a negative width
-    const sidebar_shown = settings.current.show_sidebar;
-    c.adw_overlay_split_view_set_show_sidebar(split_view, @intFromBool(sidebar_shown));
-    sidebar.setVisible(sidebar_shown);
+    c.adw_overlay_split_view_set_show_sidebar(split_view, @intFromBool(settings.current.show_sidebar));
+    // Tells the sidebar, as setting the initial state may not notify
     self.showStartChrome(true);
     connect(overlay_motion, "motion", &onOverlayMotion, self);
     connect(overlay_motion, "leave", &onOverlayLeave, self);
@@ -597,8 +593,7 @@ fn showStartChrome(self: *Window, start: bool) void {
     c.gtk_stack_set_visible_child_name(self.sidebar_stack, if (start) "start" else "document");
     c.gtk_widget_set_visible(self.page_slot, @intFromBool(!start));
     c.gtk_widget_set_visible(self.doc_menu_btn, @intFromBool(!start));
-    const listing = start and self.start_page.listing();
-    if (start) c.adw_window_title_set_title(self.window_title, if (listing) "Recent Documents" else "");
+    if (start) self.syncStartTitle();
     self.sidebar.setVisible(!start and c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0);
 }
 
@@ -821,7 +816,6 @@ fn applyZoom(self: *Window, new_mode: ZoomMode, manual_zoom: f64, anchor_x: f64,
     self.relayout(new_pos.x, new_pos.y);
 }
 
-/// Cache key for page `page_index` as currently displayed (rotation, dark mode).
 /// Whether the view has page `page_index` drawn as on screen, every visible tile of it
 pub fn pageDrawn(self: *Window, page_index: usize) bool {
     const size = self.layout.pagePixelSize(page_index, self.surface_scale);
@@ -835,6 +829,7 @@ pub fn pageDrawn(self: *Window, page_index: usize) bool {
     return true;
 }
 
+/// Cache key for page `page_index` as currently displayed (rotation, dark mode).
 fn viewKey(self: *const Window, page_index: usize, scale_key: u32) CacheKey {
     return .{
         .page_index = page_index,
@@ -909,7 +904,12 @@ pub fn refreshRecents() void {
 
 fn refreshStartPage(self: *Window) void {
     self.start_page.refresh();
-    self.showStartChrome(true);
+    self.syncStartTitle();
+}
+
+/// "Recent Documents" over the cards, none over the prompt to open one
+fn syncStartTitle(self: *Window) void {
+    c.adw_window_title_set_title(self.window_title, if (self.start_page.listing()) "Recent Documents" else "");
 }
 
 /// Where reading is in every window, for when the app quits without closing them
@@ -2364,7 +2364,6 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.annot_bar.destroy();
     self.annotator.deinit(self.allocator);
     self.sidebar.deinit();
-    self.start_page.deinit();
     self.page_grid.deinit();
     self.history.deinit();
     self.find.deinit();

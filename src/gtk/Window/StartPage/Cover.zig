@@ -21,8 +21,8 @@ const radius = 6.0;
 allocator: std.mem.Allocator,
 widget: *c.GtkWidget,
 cover: *c.GdkTexture,
-/// The cover's, premultiplied RGBA, for turning it
-pixels: Pixels,
+/// The cover's, premultiplied RGBA, for turning it; none without a page to turn onto
+pixels: ?Pixels,
 page: ?*c.GdkTexture,
 /// The cover as last turned, and where it shows
 turned: ?*c.GdkTexture = null,
@@ -36,20 +36,20 @@ animation: ?*c.AdwAnimation = null,
 /// stopped, if anywhere past the cover
 pub fn create(allocator: std.mem.Allocator, cover: *c.GdkTexture, page: ?*c.GdkTexture, width: c_int, height: c_int) ?*Cover {
     const pixels = Pixels.rounded(allocator, cover, width) orelse return null;
+    // Kept only to turn onto the page
+    const kept: ?Pixels = if (page != null) pixels else null;
+    defer if (kept == null) allocator.free(pixels.data);
     const texture = pixels.texture() orelse {
-        allocator.free(pixels.data);
+        if (kept) |k| allocator.free(k.data);
         return null;
     };
     const self = allocator.create(Cover) catch {
-        allocator.free(pixels.data);
+        if (kept) |k| allocator.free(k.data);
         c.g_object_unref(texture);
         return null;
     };
     const cb: Canvas.Callbacks = .{
         .on_snapshot = onSnapshot,
-        .on_resize = ignoreResize,
-        .on_scroll = ignoreScroll,
-        .on_scale_changed = ignoreScale,
     };
     const widget = Canvas.create(cb, self);
     // The cover swinging out of its box toward the viewer grows past it
@@ -64,7 +64,7 @@ pub fn create(allocator: std.mem.Allocator, cover: *c.GdkTexture, page: ?*c.GdkT
         .allocator = allocator,
         .widget = widget,
         .cover = texture,
-        .pixels = pixels,
+        .pixels = kept,
         .page = if (page) |p| cast(*c.GdkTexture, c.g_object_ref(p)) else null,
     };
     ui.connect(widget, "destroy", &onDestroy, self);
@@ -75,18 +75,19 @@ fn onDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Cover = cast(*Cover, userdata orelse return);
     self.stopSwing();
     c.g_object_unref(self.cover);
-    self.allocator.free(self.pixels.data);
+    if (self.pixels) |px| self.allocator.free(px.data);
     if (self.turned) |t| c.g_object_unref(t);
     if (self.page) |p| c.g_object_unref(p);
     self.allocator.destroy(self);
 }
 
-/// Open at once, for the page closing into it
-pub fn setOpen(self: *Cover) void {
-    if (self.page == null) return;
+/// Open at once, for the page closing into it; false when it has no page to open on
+pub fn setOpen(self: *Cover) bool {
+    if (self.page == null) return false;
     self.stopSwing();
     self.angle = open_angle;
     c.gtk_widget_queue_draw(self.widget);
+    return true;
 }
 
 /// Swing open or shut, from wherever it is
@@ -94,11 +95,11 @@ pub fn swing(self: *Cover, open: bool, easing: c.AdwEasing) void {
     if (self.page == null) return;
     const to: f64 = if (open) open_angle else 0.0;
     // There or on its way, as the pointer moves over it
-    if (self.animation) |a| {
-        if (c.adw_animation_get_state(a) == c.ADW_ANIMATION_PLAYING) {
-            if (c.adw_timed_animation_get_value_to(cast(*c.AdwTimedAnimation, a)) == to) return;
-        } else if (self.angle == to) return;
-    } else if (self.angle == to) return;
+    const heading = if (self.animation) |a|
+        if (c.adw_animation_get_state(a) == c.ADW_ANIMATION_PLAYING) c.adw_timed_animation_get_value_to(cast(*c.AdwTimedAnimation, a)) else self.angle
+    else
+        self.angle;
+    if (heading == to) return;
     self.stopSwing();
     const span = @abs(to - self.angle);
     if (span < 0.5) {
@@ -148,7 +149,7 @@ pub fn shown(self: *Cover, relative_to: *c.GtkWidget) ?Shown {
 }
 
 /// Where `texture` shows in a box `w` by `h`: as large as fits, standing on its bottom edge
-fn fit(texture: *c.GdkTexture, w: f32, h: f32) c.graphene_rect_t {
+pub fn fit(texture: *c.GdkTexture, w: f32, h: f32) c.graphene_rect_t {
     const tw: f32 = @floatFromInt(c.gdk_texture_get_width(texture));
     const th: f32 = @floatFromInt(c.gdk_texture_get_height(texture));
     const scale = @min(w / tw, h / th);
@@ -246,7 +247,7 @@ const Pixels = struct {
 /// draws a 3D transform in pieces as only part of the window redraws, seams showing
 /// between them
 fn turn(self: *Cover, degrees: f32, w: f32, h: f32) ?struct { texture: *c.GdkTexture, rect: c.graphene_rect_t } {
-    const px = self.pixels;
+    const px = self.pixels orelse return null;
     // Its pixels per box unit, kept as it turns
     const scale = @as(f32, @floatFromInt(px.width)) / w;
     const v_scale = @as(f32, @floatFromInt(px.height)) / h;
@@ -314,7 +315,13 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int, heig
     const h: f32 = @floatFromInt(height);
     const whole: c.graphene_rect_t = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = w, .height = h } };
     const page = self.page orelse return picture(snapshot, self.cover, whole);
-    if (self.angle <= 0.0) return picture(snapshot, self.cover, whole);
+    if (self.angle <= 0.0) {
+        // Shut: the last frame turned is not needed until it opens again
+        if (self.turned) |t| c.g_object_unref(t);
+        self.turned = null;
+        self.turned_angle = -1.0;
+        return picture(snapshot, self.cover, whole);
+    }
     roundedPicture(snapshot, page, fit(page, w, h));
 
     if (self.turned_angle != self.angle) {
@@ -328,7 +335,3 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int, heig
     }
     if (self.turned) |t| picture(snapshot, t, self.turned_rect);
 }
-
-fn ignoreResize(_: ?*anyopaque, _: c_int, _: c_int) void {}
-fn ignoreScroll(_: ?*anyopaque, _: f64, _: f64) void {}
-fn ignoreScale(_: ?*anyopaque, _: f64) void {}

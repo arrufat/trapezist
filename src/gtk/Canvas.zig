@@ -29,9 +29,13 @@ overlay_userdata: ?*anyopaque = null,
 
 pub const Callbacks = struct {
     on_snapshot: *const fn (?*anyopaque, draw.Snapshot, width: c_int, height: c_int) void,
-    on_resize: *const fn (?*anyopaque, width: c_int, height: c_int) void,
-    on_scroll: *const fn (?*anyopaque, x: f64, y: f64) void,
-    on_scale_changed: *const fn (?*anyopaque, scale: f64) void,
+    on_resize: *const fn (?*anyopaque, width: c_int, height: c_int) void = ignoreResize,
+    on_scroll: *const fn (?*anyopaque, x: f64, y: f64) void = ignoreScroll,
+    on_scale_changed: *const fn (?*anyopaque, scale: f64) void = ignoreScale,
+
+    fn ignoreResize(_: ?*anyopaque, _: c_int, _: c_int) void {}
+    fn ignoreScroll(_: ?*anyopaque, _: f64, _: f64) void {}
+    fn ignoreScale(_: ?*anyopaque, _: f64) void {}
 };
 
 /// Gives the overlay child its allocation with gtk_widget_size_allocate.

@@ -33,8 +33,6 @@ read_row: *c.AdwActionRow,
 open_btn: *c.GtkWidget,
 folder_btn: *c.GtkWidget,
 remove_btn: *c.GtkWidget,
-/// The document shown
-path: ?[:0]u8 = null,
 
 fn startPage(self: *Details) *StartPage {
     return @alignCast(@fieldParentPtr("details", self));
@@ -149,11 +147,6 @@ pub fn connect(self: *Details) void {
     ui.connect(self.remove_btn, "clicked", &onRemoveClicked, self);
 }
 
-pub fn deinit(self: *Details, allocator: std.mem.Allocator) void {
-    if (self.path) |p| allocator.free(p);
-    self.path = null;
-}
-
 fn wrapCentered(label: *c.GtkLabel) void {
     c.gtk_label_set_wrap(label, 1);
     c.gtk_label_set_wrap_mode(label, c.PANGO_WRAP_WORD_CHAR);
@@ -180,25 +173,17 @@ fn setRow(row: *c.AdwActionRow, value: ?[*:0]const u8) void {
 }
 
 /// Nothing listed, so nothing to show
-pub fn clear(self: *Details, allocator: std.mem.Allocator) void {
-    if (self.path) |p| allocator.free(p);
-    self.path = null;
+pub fn clear(self: *Details) void {
     c.gtk_picture_set_paintable(self.picture, null);
     c.gtk_stack_set_visible_child_name(self.content, "none");
 }
 
 /// Show `e`, as listed now
-pub fn show(self: *Details, allocator: std.mem.Allocator, e: recents.Entry) void {
+pub fn show(self: *Details, e: recents.Entry) void {
     c.gtk_stack_set_visible_child_name(self.content, "details");
-    if (self.path) |p| allocator.free(p);
-    self.path = allocator.dupeSentinel(u8, e.path, 0) catch null;
 
     // Cover
-    var pic_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const texture: ?*c.GdkTexture = if (recents.picturePath(&pic_buf, e.path, .cover)) |file|
-        if (c.g_file_test(file.ptr, c.G_FILE_TEST_EXISTS) != 0) c.gdk_texture_new_from_filename(file.ptr, null) else null
-    else
-        null;
+    const texture = recents.loadPicture(e.path, .cover);
     defer if (texture) |t| c.g_object_unref(t);
     c.gtk_picture_set_paintable(self.picture, if (texture) |t| cast(*c.GdkPaintable, t) else null);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.picture), @intFromBool(texture != null));
@@ -208,26 +193,23 @@ pub fn show(self: *Details, allocator: std.mem.Allocator, e: recents.Entry) void
         c.gtk_widget_set_size_request(cast(*c.GtkWidget, self.picture), cover_w, @intFromFloat(@round(cover_w * th / tw)));
     }
 
-    const name = std.fs.path.basename(e.path);
-    var name_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const name_z = std.fmt.bufPrintSentinel(&name_buf, "{s}", .{name}, 0) catch "";
-    c.gtk_label_set_text(self.title, if (e.title) |t| t.ptr else name_z.ptr);
+    const name = StartPage.basename(e.path);
+    c.gtk_label_set_text(self.title, if (e.title) |t| t.ptr else name.ptr);
     c.gtk_label_set_text(self.author, if (e.author) |a| a.ptr else "");
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.author), @intFromBool(e.author != null));
 
     // Progress
-    if (e.page_count > 0) {
-        const page = @min(e.position.page + 1, e.page_count);
-        const fraction = @as(f64, @floatFromInt(page)) / @as(f64, @floatFromInt(e.page_count));
-        c.gtk_progress_bar_set_fraction(self.progress, fraction);
+    const progress = e.progress();
+    if (progress) |p| {
+        c.gtk_progress_bar_set_fraction(self.progress, p.fraction);
         var buf: [64]u8 = undefined;
-        const text = std.fmt.bufPrintSentinel(&buf, "Page {d} of {d} · {d}%", .{ page, e.page_count, @as(u32, @intFromFloat(@round(fraction * 100))) }, 0) catch "";
+        const text = std.fmt.bufPrintSentinel(&buf, "Page {d} of {d} · {d}%", .{ p.page, e.page_count, @as(u32, @intFromFloat(@round(p.fraction * 100))) }, 0) catch "";
         c.gtk_label_set_text(self.progress_label, text.ptr);
     }
-    c.gtk_widget_set_visible(c.gtk_widget_get_parent(cast(*c.GtkWidget, self.progress)), @intFromBool(e.page_count > 0));
+    c.gtk_widget_set_visible(c.gtk_widget_get_parent(cast(*c.GtkWidget, self.progress)), @intFromBool(progress != null));
 
     // File
-    setRow(self.file_row, name_z.ptr);
+    setRow(self.file_row, name.ptr);
     var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
     const dir = if (std.fs.path.dirname(e.path)) |d| (std.fmt.bufPrintSentinel(&dir_buf, "{s}", .{d}, 0) catch null) else null;
     setRow(self.folder_row, if (dir) |d| d.ptr else null);
@@ -302,13 +284,9 @@ fn onOpenClicked(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
 
 fn onFolderClicked(button: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Details = cast(*Details, userdata orelse return);
-    const path = self.path orelse return;
-    const file = c.g_file_new_for_path(path.ptr);
-    defer c.g_object_unref(file);
-    const launcher = c.gtk_file_launcher_new(file);
-    defer c.g_object_unref(launcher);
+    const path = self.startPage().selectedPath() orelse return;
     const root = c.gtk_widget_get_root(button);
-    c.gtk_file_launcher_open_containing_folder(launcher, if (root) |r| cast(*c.GtkWindow, r) else null, null, null, null);
+    ui.showInFolder(if (root) |r| cast(*c.GtkWindow, r) else null, path.ptr);
 }
 
 fn onRemoveClicked(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {

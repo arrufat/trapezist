@@ -38,9 +38,6 @@ fn window(self: *PageZoom) *Window {
 pub fn create(owner: *Window) PageZoom {
     const cb: Canvas.Callbacks = .{
         .on_snapshot = onSnapshot,
-        .on_resize = ignoreResize,
-        .on_scroll = ignoreScroll,
-        .on_scale_changed = ignoreScale,
     };
     const widget = Canvas.create(cb, owner);
     c.gtk_widget_set_can_target(widget, 0);
@@ -61,7 +58,7 @@ pub fn open(self: *PageZoom, texture: *c.GdkTexture, from: c.graphene_rect_t) vo
     if (self.texture == null) self.texture = cast(*c.GdkTexture, c.g_object_ref(texture));
     self.from = from;
     self.direction = .opening;
-    self.play(zoom_ms, c.ADW_EASE_OUT_CUBIC);
+    self.play();
 }
 
 /// Shrink `texture`, the page at `from` of the document at `path` about to close, into its
@@ -77,20 +74,16 @@ pub fn close(self: *PageZoom, texture: *c.GdkTexture, from: c.graphene_rect_t, p
     self.from = from;
     self.turning = turning;
     self.direction = .closing;
-    self.play(zoom_ms, c.ADW_EASE_OUT_CUBIC);
+    self.play();
 }
 
-fn play(self: *PageZoom, duration_ms: c.guint, easing: c.AdwEasing) void {
-    if (self.animation) |a| {
-        self.animation = null;
-        _ = c.g_signal_handlers_disconnect_matched(a, c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
-        c.g_object_unref(a);
-    }
+/// After `stop`, which let go of any animation before
+fn play(self: *PageZoom) void {
     self.progress = 0.0;
     c.gtk_widget_set_visible(self.widget, 1);
     const animation_target = c.adw_callback_animation_target_new(&onValue, self, null);
-    const animation = c.adw_timed_animation_new(self.widget, 0.0, 1.0, duration_ms, animation_target);
-    c.adw_timed_animation_set_easing(cast(*c.AdwTimedAnimation, animation), easing);
+    const animation = c.adw_timed_animation_new(self.widget, 0.0, 1.0, zoom_ms, animation_target);
+    c.adw_timed_animation_set_easing(cast(*c.AdwTimedAnimation, animation), c.ADW_EASE_OUT_CUBIC);
     ui.connect(animation, "done", &onDone, self);
     self.animation = animation;
     c.adw_animation_play(animation);
@@ -224,7 +217,3 @@ fn darkCopy(texture: *c.GdkTexture) ?*c.GdkTexture {
     while (i < len) : (i += 4) dark.pixel(buf[i..][0..3]);
     return draw.textureFromRgba(buf, len, @intCast(width), @intCast(height), @intCast(stride), false, &c.g_free);
 }
-
-fn ignoreResize(_: ?*anyopaque, _: c_int, _: c_int) void {}
-fn ignoreScroll(_: ?*anyopaque, _: f64, _: f64) void {}
-fn ignoreScale(_: ?*anyopaque, _: f64) void {}
