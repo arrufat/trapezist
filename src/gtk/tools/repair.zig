@@ -40,7 +40,7 @@ pub fn show(
     const status = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
     c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, status), if (broken) tr("File Is Damaged") else tr("No Damage Found"));
     c.adw_action_row_set_subtitle(status, if (broken) tr("The repaired copy opens in other apps too") else tr("The file is intact"));
-    const icon = c.gtk_image_new_from_icon_name(if (broken) "dialog-warning-symbolic" else "emblem-ok-symbolic");
+    const icon = c.gtk_image_new_from_icon_name(if (broken) "dialog-warning-symbolic" else "object-select-symbolic");
     c.gtk_widget_add_css_class(icon, if (broken) "warning" else "success");
     c.adw_action_row_add_prefix(status, icon);
     c.adw_preferences_group_add(d.group(null, null), ui.cast(*c.GtkWidget, status));
