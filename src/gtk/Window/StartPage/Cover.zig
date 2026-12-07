@@ -74,8 +74,14 @@ pub fn setOpen(self: *Cover) void {
 /// Swing open or shut, from wherever it is
 pub fn swing(self: *Cover, open: bool, easing: c.AdwEasing) void {
     if (self.page == null) return;
-    self.stopSwing();
     const to: f64 = if (open) open_angle else 0.0;
+    // There or on its way, as the pointer moves over it
+    if (self.animation) |a| {
+        if (c.adw_animation_get_state(a) == c.ADW_ANIMATION_PLAYING) {
+            if (c.adw_timed_animation_get_value_to(cast(*c.AdwTimedAnimation, a)) == to) return;
+        } else if (self.angle == to) return;
+    } else if (self.angle == to) return;
+    self.stopSwing();
     const span = @abs(to - self.angle);
     if (span < 0.5) {
         self.angle = to;
@@ -93,9 +99,11 @@ pub fn swing(self: *Cover, open: bool, easing: c.AdwEasing) void {
 fn stopSwing(self: *Cover) void {
     const a = self.animation orelse return;
     self.animation = null;
-    // Its target calls back into this
+    // Its target calls back into this, resetting to where it started: stays where it is
+    const angle = self.angle;
     c.adw_animation_reset(a);
     c.g_object_unref(a);
+    self.angle = angle;
 }
 
 fn onValue(value: f64, userdata: ?*anyopaque) callconv(.c) void {

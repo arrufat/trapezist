@@ -119,9 +119,10 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
     const cover = self.coverWidget(e);
     if (cover.cover) |opens| if (opens.page != null) {
         const motion = c.gtk_event_controller_motion_new().?;
-        ui.connect(motion, "enter", &onCardEnter, opens);
-        ui.connect(motion, "leave", &onCardLeave, opens);
-        c.gtk_widget_add_controller(card, motion);
+        ui.connect(motion, "enter", &onCoverMotion, opens);
+        ui.connect(motion, "motion", &onCoverMotion, opens);
+        ui.connect(motion, "leave", &onCoverLeave, opens);
+        c.gtk_widget_add_controller(cover_box, motion);
     };
     c.gtk_overlay_set_child(cast(*c.GtkOverlay, cover_box), cover.widget);
     if (e.page_count > 0) {
@@ -182,11 +183,17 @@ fn loadPicture(path: []const u8, kind: recents.Picture) ?*c.GdkTexture {
     return c.gdk_texture_new_from_filename(file.ptr, null);
 }
 
-fn onCardEnter(_: *c.GtkEventControllerMotion, _: f64, _: f64, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Cover, userdata orelse return).swing(true, c.ADW_EASE_OUT_CUBIC);
+/// Open while the pointer is over the cover itself, not the box around it
+fn onCoverMotion(motion: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
+    const cover: *Cover = cast(*Cover, userdata orelse return);
+    const box = c.gtk_event_controller_get_widget(cast(*c.GtkEventController, motion)) orelse return;
+    var bounds: c.graphene_rect_t = undefined;
+    if (c.gtk_widget_compute_bounds(cover.widget, box, &bounds) == 0) return;
+    const point: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
+    cover.swing(c.graphene_rect_contains_point(&bounds, &point), c.ADW_EASE_OUT_CUBIC);
 }
 
-fn onCardLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
+fn onCoverLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Cover, userdata orelse return).swing(false, c.ADW_EASE_OUT_CUBIC);
 }
 
