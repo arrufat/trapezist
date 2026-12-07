@@ -111,16 +111,29 @@ pub fn loadPicture(path: []const u8, picture: Picture) ?*c.GdkTexture {
     return c.gdk_texture_new_from_filename(file.ptr, null);
 }
 
-/// When the picture of `path` was kept, in microseconds since the epoch; null if it wasn't
-pub fn pictureModified(path: []const u8, picture: Picture) ?i64 {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const file = c.g_file_new_for_path((picturePath(&buf, path, picture) orelse return null).ptr);
+/// In microseconds since the epoch; null if there is no such file
+fn modified(file_path: [:0]const u8) ?i64 {
+    const file = c.g_file_new_for_path(file_path.ptr);
     defer c.g_object_unref(file);
     const info = c.g_file_query_info(file, "time::modified,time::modified-usec", c.G_FILE_QUERY_INFO_NONE, null, null) orelse return null;
     defer c.g_object_unref(info);
     const time = c.g_file_info_get_modification_date_time(info) orelse return null;
     defer c.g_date_time_unref(time);
     return c.g_date_time_to_unix(time) * std.time.us_per_s + c.g_date_time_get_microsecond(time);
+}
+
+/// When the list was last written, by whichever process
+pub fn listVersion() i64 {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    return modified(filePath(&buf) orelse return 0) orelse 0;
+}
+
+/// When any picture was last kept or deleted, by whichever process: they are renamed into
+/// their folder, changing its time
+pub fn picturesVersion() i64 {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = std.fmt.bufPrintSentinel(&buf, "{s}/trapezist/covers", .{std.mem.span(c.g_get_user_state_dir())}, 0) catch return 0;
+    return modified(dir) orelse 0;
 }
 
 /// Keep `texture` as a picture of `path`
@@ -130,7 +143,11 @@ pub fn savePicture(path: []const u8, picture: Picture, texture: *c.GdkTexture) v
     var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
     const dir = std.fmt.bufPrintSentinel(&dir_buf, "{s}", .{std.fs.path.dirname(file) orelse return}, 0) catch return;
     if (c.g_mkdir_with_parents(dir.ptr, 0o700) != 0) return;
-    _ = c.gdk_texture_save_to_png(texture, file.ptr);
+    // Renamed into place, so that no half-written picture is read, and the folder's time
+    // tells of it
+    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}.tmp", .{file}, 0) catch return;
+    if (c.gdk_texture_save_to_png(texture, tmp.ptr) == 0 or c.g_rename(tmp.ptr, file.ptr) != 0) _ = c.g_remove(tmp.ptr);
 }
 
 pub fn deletePicture(path: []const u8, picture: Picture) void {

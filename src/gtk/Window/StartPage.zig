@@ -63,6 +63,8 @@ batch: BatchTools = .{},
 listed: ?recents.List = null,
 /// What the cards show of `listed`, to leave them be while it stays the same
 listed_stamp: u64 = 0,
+/// Of the files `listed` came from, and which listed documents were on disk
+files_stamp: u64 = 0,
 has_listable: bool = false,
 filter: Filter = .all,
 sort: Sort = .recent,
@@ -474,9 +476,14 @@ pub fn deinit(self: *StartPage) void {
 /// List the documents still on disk
 pub fn refresh(self: *StartPage) void {
     const w = self.window();
+    // As on most refreshes, the window coming to the front, no file changed
+    const list_version = recents.listVersion();
+    const pictures_version = recents.picturesVersion();
+    if (self.listed) |l| if (filesStamp(list_version, pictures_version, l) == self.files_stamp) return self.showSelected();
     var list = recents.load(w.allocator);
-    // As on most refreshes, the window coming to the front, nothing shown changed
-    const stamp = shownStamp(list);
+    self.files_stamp = filesStamp(list_version, pictures_version, list);
+    // Nor, if one did, anything shown
+    const stamp = shownStamp(list, pictures_version);
     if (self.listed != null and stamp == self.listed_stamp) {
         list.deinit();
         // The file's size and times, and "Today" turning to "Yesterday", may have
@@ -591,8 +598,8 @@ fn listable(e: recents.Entry) bool {
     return c.g_file_test(e.path.ptr, c.G_FILE_TEST_EXISTS) != 0;
 }
 
-/// Of all that the cards and their details show of `list`, pictures included
-fn shownStamp(list: recents.List) u64 {
+/// Of all that the cards and their details show of `list`, pictures as `pictures_version`
+fn shownStamp(list: recents.List, pictures_version: i64) u64 {
     var h: std.hash.Wyhash = .init(0);
     for (list.items.items) |e| {
         if (!listable(e)) continue;
@@ -608,11 +615,17 @@ fn shownStamp(list: recents.List) u64 {
             h.update(std.mem.asBytes(&t.len));
             h.update(t);
         }
-        for ([_]recents.Picture{ .cover, .page }) |picture| {
-            const modified = recents.pictureModified(e.path, picture) orelse 0;
-            h.update(std.mem.asBytes(&modified));
-        }
     }
+    h.update(std.mem.asBytes(&pictures_version));
+    return h.final();
+}
+
+/// Of the files `list` came from, and which of its documents are on disk
+fn filesStamp(list_version: i64, pictures_version: i64, list: recents.List) u64 {
+    var h: std.hash.Wyhash = .init(0);
+    h.update(std.mem.asBytes(&list_version));
+    h.update(std.mem.asBytes(&pictures_version));
+    for (list.items.items) |e| h.update(&.{@intFromBool(listable(e))});
     return h.final();
 }
 
