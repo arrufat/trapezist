@@ -436,7 +436,7 @@ fn onJobDone(data: ?*anyopaque) callconv(.c) void {
 }
 
 /// Toast how much compression shrank the file
-fn showSizes(w: *Window, before: ?u64, after_size: ?u64) void {
+pub fn showSizes(w: *Window, before: ?u64, after_size: ?u64) void {
     const after = after_size orelse return w.showToast("Compressed PDF");
     const after_text = c.g_format_size(after);
     defer c.g_free(after_text);

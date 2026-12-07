@@ -364,6 +364,8 @@ const Job = struct {
     sources: [][:0]u8,
     dest: [:0]u8,
     password: tools.password.Secret = .{},
+    /// The one source's size, before it may be written over
+    before: ?u64 = null,
     toast: *c.AdwToast,
     succeeded: usize = 0,
     failed: usize = 0,
@@ -592,6 +594,7 @@ fn startJob(self: *BatchTools, task: Task, dest: [:0]const u8) !void {
         .sources = sources_copy,
         .dest = dest_copy,
         .password = self.unlock_password,
+        .before = if (sources_copy.len == 1) ui.fileSize(sources_copy[0]) else null,
         .toast = toast,
     };
     job.thread = try std.Thread.spawn(.{}, Job.run, .{job});
@@ -634,6 +637,12 @@ fn onJobDone(data: ?*anyopaque) callconv(.c) void {
                 break :blk std.fmt.bufPrint(&msg_buf, "Created {d} PDFs in {s}", .{ job.created, std.Io.Dir.path.basename(job.dest) }) catch "Split PDF";
             },
             .rewrite => |rw| {
+                if (job.sources.len == 1 and rw.kind == .compress) {
+                    const before = job.before;
+                    const after = ui.fileSize(job.dest);
+                    self.endJob(job);
+                    return Tools.showSizes(w, before, after);
+                }
                 if (job.sources.len == 1) {
                     break :blk std.fmt.bufPrint(&msg_buf, "{s} {s}", .{ doneVerb(rw.kind), std.Io.Dir.path.basename(job.dest) }) catch "Done";
                 }
