@@ -68,7 +68,7 @@ pub fn show(
 
     const labels = [_:null]?[*:0]const u8{
         "Extract Page Range",
-        "Split Every N Pages",
+        "Split Every Few Pages",
         "One PDF per Page",
     };
     const mode_row = rows.comboRow(group, "Method", &labels, @backingInt(last_mode));
