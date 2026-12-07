@@ -1,5 +1,5 @@
 //! The start page sidebar's Details tab: the recent document selected and what is known
-//! of it, to open, find among its files, or forget
+//! of it, to open or find among its files
 const Details = @This();
 
 const std = @import("std");
@@ -8,7 +8,6 @@ const c = @import("c");
 const StartPage = @import("../StartPage.zig");
 const recents = @import("../../recents.zig");
 const properties = @import("../../properties.zig");
-const menus = @import("../../menus.zig");
 const keymap = @import("../../keymap.zig");
 const ui = @import("../../ui.zig");
 const cast = ui.cast;
@@ -27,7 +26,6 @@ props_box: *c.GtkBox,
 shown_path: [std.fs.max_path_bytes]u8 = undefined,
 shown_path_len: usize = 0,
 open_btn: *c.GtkWidget,
-remove_btn: *c.GtkWidget,
 // Multi-select batch actions page
 multi_title: *c.GtkLabel,
 multi_subtitle: *c.GtkLabel,
@@ -78,22 +76,6 @@ pub fn create() Details {
     const props_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 18));
     c.gtk_widget_set_margin_top(cast(*c.GtkWidget, props_box), 6);
     c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, props_box));
-
-    // Under the details, over the sidebar's tabs
-    const actions = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
-    c.gtk_widget_add_css_class(actions, "toolbar");
-    const tools_menu = menus.toolsMenu();
-    defer c.g_object_unref(tools_menu);
-    const tools_btn = menus.menuButton(tools_menu, "applications-utilities-symbolic", "Tools");
-    c.gtk_menu_button_set_direction(cast(*c.GtkMenuButton, tools_btn), c.GTK_ARROW_UP);
-    c.gtk_widget_add_css_class(tools_btn, "flat");
-    c.gtk_box_append(cast(*c.GtkBox, actions), tools_btn);
-    const spacer = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
-    c.gtk_widget_set_hexpand(spacer, 1);
-    c.gtk_box_append(cast(*c.GtkBox, actions), spacer);
-    const remove_btn = ui.iconButton("list-remove-symbolic", "Remove From Recent", &.{"flat"});
-    c.gtk_widget_set_visible(remove_btn, 0);
-    c.gtk_box_append(cast(*c.GtkBox, actions), remove_btn);
 
     const scrolled = c.gtk_scrolled_window_new();
     c.gtk_scrolled_window_set_policy(cast(*c.GtkScrolledWindow, scrolled), c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
@@ -168,13 +150,9 @@ pub fn create() Details {
     _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, none), "none");
     c.gtk_stack_set_visible_child_name(content, "none");
     c.gtk_widget_set_vexpand(cast(*c.GtkWidget, content), 1);
-    const root = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
-    c.gtk_box_append(cast(*c.GtkBox, root), cast(*c.GtkWidget, content));
-    c.gtk_box_append(cast(*c.GtkBox, root), c.gtk_separator_new(c.GTK_ORIENTATION_HORIZONTAL));
-    c.gtk_box_append(cast(*c.GtkBox, root), actions);
 
     return .{
-        .root = root,
+        .root = cast(*c.GtkWidget, content),
         .content = content,
         .details_scrolled = cast(*c.GtkScrolledWindow, scrolled),
         .title = title,
@@ -183,7 +161,6 @@ pub fn create() Details {
         .progress_label = progress_label,
         .props_box = props_box,
         .open_btn = open_btn,
-        .remove_btn = remove_btn,
         .multi_title = multi_title,
         .multi_subtitle = multi_subtitle,
         .select_all_btn = select_all_btn,
@@ -199,7 +176,6 @@ pub fn create() Details {
 
 pub fn connect(self: *Details) void {
     ui.connect(self.open_btn, "clicked", &onOpenClicked, self);
-    ui.connect(self.remove_btn, "clicked", &onRemoveClicked, self);
     ui.connect(self.select_all_btn, "clicked", &onSelectAllClicked, self);
     ui.connect(self.clear_sel_btn, "clicked", &onClearSelClicked, self);
 }
@@ -237,14 +213,11 @@ pub fn showNone(self: *Details, listed: bool) void {
     self.shown_path_len = 0;
     clearBox(self.props_box);
     c.gtk_stack_set_visible_child_name(self.content, if (listed) "unselected" else "none");
-    c.gtk_widget_set_visible(self.remove_btn, 0);
 }
 
 /// Show `e`, as listed now
 pub fn show(self: *Details, e: recents.Entry) void {
     c.gtk_stack_set_visible_child_name(self.content, "details");
-    c.gtk_widget_set_visible(self.remove_btn, 1);
-    c.gtk_widget_set_sensitive(self.remove_btn, 1);
 
     const name = ui.basename(e.path);
     c.gtk_label_set_text(self.title, if (e.title) |t| t.ptr else name.ptr);
@@ -293,8 +266,6 @@ pub fn show(self: *Details, e: recents.Entry) void {
 /// Batch actions for the `total` (two or more) documents selected
 pub fn showMulti(self: *Details, total: usize, pdf_count: usize) void {
     c.gtk_stack_set_visible_child_name(self.content, "multi");
-    c.gtk_widget_set_visible(self.remove_btn, 1);
-    c.gtk_widget_set_sensitive(self.remove_btn, 1);
 
     var title_buf: [64]u8 = undefined;
     const title_z = std.fmt.bufPrintSentinel(&title_buf, "{d} Documents Selected", .{total}, 0) catch "Selected";
@@ -362,11 +333,6 @@ fn midnight(time: *c.GDateTime) ?*c.GDateTime {
 fn onOpenClicked(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Details = cast(*Details, userdata orelse return);
     self.startPage().openSelected();
-}
-
-fn onRemoveClicked(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *Details = cast(*Details, userdata orelse return);
-    self.startPage().removeSelected();
 }
 
 fn onSelectAllClicked(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
