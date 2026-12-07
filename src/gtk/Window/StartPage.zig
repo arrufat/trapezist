@@ -392,7 +392,7 @@ pub fn splitFromTools(self: *StartPage) void {
     const a = self.window().allocator;
     var pdfs = self.selectedPaths(a, true);
     defer pdfs.deinit(a);
-    self.batch.split(if (pdfs.items.len == 1) pdfs.items[0] else null);
+    self.batch.split(if (pdfs.items.len == 1) pdfs.items[0] else null, null);
 }
 
 /// Rewrites the selected PDFs, or asks for some

@@ -142,9 +142,11 @@ fn onMergeDest(self: *BatchTools, dest: [:0]const u8) void {
 
 // ---- Split ----
 
-pub fn split(self: *BatchTools, path: ?[:0]const u8) void {
+/// `password` opens `path`, as the open document's does
+pub fn split(self: *BatchTools, path: ?[:0]const u8, password: ?[:0]const u8) void {
     if (!self.ready()) return;
     self.clearPending();
+    if (password) |pw| self.unlock_password.set(pw);
     if (path) |p| {
         self.openSplitDialog(p);
     } else {
@@ -155,7 +157,8 @@ pub fn split(self: *BatchTools, path: ?[:0]const u8) void {
 fn openSplitDialog(self: *BatchTools, path: [:0]const u8) void {
     const ctx = Document.newContext() orelse return self.window().showToast("Couldn't open the PDF");
     defer Document.freeContext(ctx);
-    const count = Document.pageCountOfFile(ctx, path, null) catch {
+    const pw: ?[:0]const u8 = if (self.unlock_password.len > 0) self.unlock_password.slice() else null;
+    const count = Document.pageCountOfFile(ctx, path, pw) catch {
         self.clearPending();
         return self.window().showToast("Couldn't read the PDF (it may be password-protected)");
     };
@@ -434,6 +437,7 @@ const Job = struct {
 
     fn runSplit(job: *Job, opts: tools.split.Options, page_count: usize) void {
         const src = job.sources[0];
+        const pw: ?[:0]const u8 = if (job.password.len > 0) job.password.slice() else null;
         switch (opts.mode) {
             .range => {
                 const pages = (page_ranges.parse(job.allocator, opts.rangeText(), page_count) catch null) orelse {
@@ -443,7 +447,7 @@ const Job = struct {
                 defer job.allocator.free(pages);
                 const tmp = job.tmpFor(job.dest) orelse return job.tally(false);
                 defer job.allocator.free(tmp);
-                job.tally(job.commit(tmp, job.dest, Document.extractPagesFromFile(job.allocator, job.ctx, src, null, pages, tmp)));
+                job.tally(job.commit(tmp, job.dest, Document.extractPagesFromFile(job.allocator, job.ctx, src, pw, pages, tmp)));
             },
             .every_n, .each_page => {
                 const step: usize = if (opts.mode == .each_page) 1 else @max(opts.every_n, 1);
@@ -470,7 +474,7 @@ const Job = struct {
                         job.failed += 1;
                         continue;
                     };
-                    Document.extractPagesFromFile(job.allocator, job.ctx, src, null, pages, out_path) catch {
+                    Document.extractPagesFromFile(job.allocator, job.ctx, src, pw, pages, out_path) catch {
                         job.failed += 1;
                         job.setError();
                         continue;

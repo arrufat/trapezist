@@ -1376,7 +1376,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
             self.start_page.batch.merge(&.{});
         } else self.start_page.mergeFromTools(),
         .split_document => if (self.doc != null) {
-            if (self.hasPdf()) if (self.session.path) |p| self.start_page.batch.split(p);
+            if (self.hasPdf()) if (self.session.path) |p| self.start_page.batch.split(p, self.session.password);
         } else self.start_page.splitFromTools(),
         .compress_document => if (self.doc != null) self.tools.compress() else self.start_page.rewriteFromTools(.compress),
         .flatten_document => if (self.doc != null) self.tools.flatten() else self.start_page.rewriteFromTools(.flatten),
