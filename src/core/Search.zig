@@ -55,7 +55,7 @@ pub fn isRunning(self: *const Search) bool {
     return self.next_pending < self.pending.items.len;
 }
 
-fn queryText(self: *const Search) [:0]const u8 {
+pub fn queryText(self: *const Search) [:0]const u8 {
     if (self.query.items.len == 0) return "";
     return self.query.items[0 .. self.query.items.len - 1 :0];
 }

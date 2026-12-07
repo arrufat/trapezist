@@ -362,6 +362,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(start_page.open_button, "clicked", actionSignal(.open_file), self);
     connect(start_page.open_header_btn, "clicked", actionSignal(.open_file), self);
     self.start_page.connect();
+    self.preview.connect();
     self.start_page.refresh();
     // Other instances change the list too
     connect(win, "notify::is-active", &onActiveChanged, self);

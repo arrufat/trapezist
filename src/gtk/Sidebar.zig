@@ -230,8 +230,6 @@ pub fn create(
     if (details) |w| {
         const page = c.gtk_stack_add_titled(stack, w, "details", "Details");
         c.gtk_stack_page_set_icon_name(page, "document-properties-symbolic");
-        // Not searched yet: the start page has its own search
-        c.gtk_widget_set_visible(search_toggle_w, 0);
     }
 
     // Thumbnails
@@ -654,6 +652,7 @@ pub fn refreshPageAnnotations(self: *Sidebar, page_index: usize) void {
 /// its Details
 pub fn showDocumentTabs(self: *Sidebar, shown: bool) void {
     c.gtk_widget_set_visible(self.switcher, @intFromBool(shown));
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.search_toggle), @intFromBool(shown));
     if (!shown) c.gtk_stack_set_visible_child_name(self.stack, "details");
 }
 
@@ -1065,6 +1064,20 @@ pub fn searchOptions(self: *const Sidebar) Search.Options {
         .ignore_accents = self.searchOption("ignore-accents"),
         .regex = self.searchOption("regex"),
     };
+}
+
+/// Set the search options, as another sidebar had them
+pub fn setSearchOptions(self: *Sidebar, options: Search.Options) void {
+    const values = [_]struct { [*:0]const u8, bool }{
+        .{ "case-sensitive", options.case_sensitive },
+        .{ "whole-words", options.whole_words },
+        .{ "ignore-accents", options.ignore_accents },
+        .{ "regex", options.regex },
+    };
+    for (values) |v| {
+        const act = c.g_action_map_lookup_action(self.search_options, v[0]) orelse continue;
+        c.g_action_change_state(act, c.g_variant_new_boolean(@intFromBool(v[1])));
+    }
 }
 
 fn searchOption(self: *const Sidebar, name: [*:0]const u8) bool {

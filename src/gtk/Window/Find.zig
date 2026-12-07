@@ -17,6 +17,8 @@ const SLICE_US: i64 = 8_000;
 
 search: Search,
 idle: c.guint = 0,
+/// Selects `search.current` once the sidebar has laid its results out
+select_idle: c.guint = 0,
 /// The sidebar shows the entry and matches; the page highlights them
 active: bool = false,
 /// Sidebar was open when searching began; closed again after if not
@@ -27,6 +29,7 @@ pub fn init(allocator: Allocator) Find {
 }
 
 pub fn deinit(self: *Find) void {
+    if (self.select_idle != 0) _ = c.g_source_remove(self.select_idle);
     self.stopScan();
     self.search.deinit();
 }
@@ -110,9 +113,12 @@ fn updateLabel(self: *Find) void {
 /// Scan from the current page onward; the first match found is selected
 pub fn perform(self: *Find) void {
     const w = self.window();
+    const query = std.mem.span(c.gtk_editable_get_text(self.entry()));
+    // Unchanged, as when the entry is given the text of a search handed over
+    if (query.len > 0 and std.mem.eql(u8, query, self.search.queryText()) and
+        std.meta.eql(w.sidebar.searchOptions(), self.search.options)) return;
     self.stopScan();
     defer Canvas.queueDraw(w.canvas);
-    const query = std.mem.span(c.gtk_editable_get_text(self.entry()));
     const doc = w.doc orelse return self.clear(true);
     if (query.len == 0) return self.clear(true);
 
@@ -127,6 +133,37 @@ pub fn perform(self: *Find) void {
     }
     self.updateLabel();
     self.idle = c.g_idle_add(&onIdle, self);
+}
+
+/// Carry on `other`, a search of this document begun in the start page's preview with
+/// `options`, showing its match `index`; `other` is left cleared
+pub fn adopt(self: *Find, other: *Search, index: usize, options: Search.Options) void {
+    const w = self.window();
+    // Searching nothing yet, these don't restart it
+    w.sidebar.setSearchOptions(options);
+    if (!self.active) {
+        self.active = true;
+        self.sidebar_shown_before = c.adw_overlay_split_view_get_show_sidebar(w.split_view) != 0;
+        w.sidebar.setSearchMode(true);
+    }
+    c.adw_overlay_split_view_set_show_sidebar(w.split_view, 1);
+    self.clear(true);
+    std.mem.swap(Search, &self.search, other);
+    other.clear();
+    // Taken for the search it is, by `perform`
+    c.gtk_editable_set_text(self.entry(), self.search.queryText().ptr);
+    w.sidebar.searchInserted(0, self.search.matches.items.len);
+    if (self.search.isRunning()) self.idle = c.g_idle_add(&onIdle, self);
+    // The results just listed have no size yet to scroll to one
+    self.search.current = index;
+    if (self.select_idle == 0) self.select_idle = c.g_idle_add(&onSelectIdle, self);
+}
+
+fn onSelectIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Find = cast(*Find, userdata orelse return c.G_SOURCE_REMOVE);
+    self.select_idle = 0;
+    if (self.search.current) |index| self.select(index);
+    return c.G_SOURCE_REMOVE;
 }
 
 fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
