@@ -386,6 +386,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(organize_done, "clicked", &onOrganizeDone, self);
     connect(page_entry, "activate", &onPageEntryActivate, self);
     connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
+    connect(split_view, "notify::collapsed", &onSplitViewCollapsedNotify, self);
     // Set once: shown and hidden again before the first layout, the split view allocates it
     // a negative width
     c.adw_overlay_split_view_set_show_sidebar(split_view, @intFromBool(settings.current.show_sidebar));
@@ -1839,6 +1840,12 @@ fn onSplitViewShowSidebarNotify(sv: *c.AdwOverlaySplitView, _: ?*c.GParamSpec, u
     const shown = c.adw_overlay_split_view_get_show_sidebar(sv) != 0;
     self.sidebar.setVisible(shown and self.doc != null);
     self.preview.setVisible(shown and self.doc == null);
+}
+
+/// Docking again shows the sidebar; keep it hidden if the user hid it
+fn onSplitViewCollapsedNotify(sv: *c.AdwOverlaySplitView, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
+    if (c.adw_overlay_split_view_get_collapsed(sv) != 0) return;
+    c.adw_overlay_split_view_set_show_sidebar(sv, @intFromBool(settings.current.show_sidebar));
 }
 
 fn popupMenuWhenShown(widget: [*c]c.GtkWidget, _: ?*c.GdkFrameClock, _: ?*anyopaque) callconv(.c) c.gboolean {
