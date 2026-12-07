@@ -251,7 +251,9 @@ pub fn connect(self: *StartPage) void {
     ui.connect(self.filter_action, "change-state", &onFilterChanged, self);
     ui.connect(self.sort_action, "change-state", &onSortChanged, self);
     c.gtk_drawing_area_set_draw_func(cast(*c.GtkDrawingArea, self.band_canvas), &onBandDraw, self, null);
-    _ = ui.onDrag(self.scrolled, 1, &onBandBegin, &onBandUpdate, &onBandEnd, self);
+    // Before the flow box, whose own gestures take the drag otherwise
+    const band = ui.onDrag(self.scrolled, 1, &onBandBegin, &onBandUpdate, &onBandEnd, self);
+    c.gtk_event_controller_set_propagation_phase(cast(*c.GtkEventController, band), c.GTK_PHASE_CAPTURE);
     const keys = c.gtk_event_controller_key_new().?;
     ui.connect(keys, "key-pressed", &onGridKey, self);
     c.gtk_widget_add_controller(cast(*c.GtkWidget, self.grid), keys);
@@ -260,10 +262,14 @@ pub fn connect(self: *StartPage) void {
 
 fn onBandBegin(gesture: *c.GtkGestureDrag, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *StartPage = cast(*StartPage, userdata orelse return);
-    // Only rubberband when starting on empty space, not on a document card
+    // Only rubberband when starting on empty space; a card keeps its clicks and drags
     if (c.gtk_widget_pick(self.scrolled, x, y, c.GTK_PICK_DEFAULT)) |hit| {
-        if (c.gtk_widget_get_ancestor(hit, c.gtk_flow_box_child_get_type()) != null) return;
+        if (c.gtk_widget_get_ancestor(hit, c.gtk_flow_box_child_get_type()) != null) {
+            _ = c.gtk_gesture_set_state(cast(*c.GtkGesture, gesture), c.GTK_EVENT_SEQUENCE_DENIED);
+            return;
+        }
     }
+    _ = c.gtk_gesture_set_state(cast(*c.GtkGesture, gesture), c.GTK_EVENT_SEQUENCE_CLAIMED);
     const state = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
     const ctrl = (state & c.GDK_CONTROL_MASK) != 0;
     self.band_base = .empty;
