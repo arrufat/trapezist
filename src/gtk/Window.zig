@@ -546,7 +546,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
 
 /// Close the document for the start page, where it is now first
 pub fn backToStart(self: *Window) void {
-    const doc = self.doc orelse return;
+    if (self.doc == null) return;
     // Drawn while the document is open, to shrink into its card
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const path: ?[]const u8 = if (self.session.path) |p| blk: {
@@ -554,7 +554,7 @@ pub fn backToStart(self: *Window) void {
         break :blk path_buf[0..p.len];
     } else null;
     const zoom_from = self.page_zoom.pageInView();
-    const zoom_texture = if (zoom_from != null and path != null) self.drawPageInView(doc, zoom_from.?) else null;
+    const zoom_texture = if (zoom_from != null and path != null) self.pageInViewTexture() else null;
     self.closeDocument(true);
     c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 0);
@@ -575,16 +575,15 @@ pub fn backToStart(self: *Window) void {
     }
 }
 
-/// The page at the top of the view, as large as it is on screen; null when rotated, as
-/// it is drawn upright
-fn drawPageInView(self: *Window, doc: *Document, rect: c.graphene_rect_t) ?*c.GdkTexture {
+/// The page at the top of the view as the view has it drawn, whole, or at the scale nearest
+/// when drawn in tiles; a reference of the caller's. Null when rotated, as its card is
+/// upright, or not drawn whole at any scale
+fn pageInViewTexture(self: *Window) ?*c.GdkTexture {
     if (self.layout.rotation_deg != 0) return null;
     const pos = self.readingPosition() orelse return null;
-    const scale: f32 = @floatCast(self.surface_scale);
-    const w: u31 = @intFromFloat(@min(4096, @max(1, rect.size.width * scale)));
-    const h: u31 = @intFromFloat(@min(4096, @max(1, rect.size.height * scale)));
-    const pix = doc.renderPageTransient(doc.root_ctx, pos.page, w, h, self.dark_mode) orelse return null;
-    return draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, true, &Document.freeSamples);
+    const key = self.viewKey(pos.page, self.layout.scaleKey(self.surface_scale));
+    const texture = self.cache.get(key) orelse (self.cache.getBestFallback(key) orelse return null).handle;
+    return cast(*c.GdkTexture, c.g_object_ref(texture));
 }
 
 /// The start page has no page indicator or document menu, and its sidebar shows the
