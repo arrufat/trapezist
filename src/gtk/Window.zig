@@ -277,6 +277,10 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     _ = c.gtk_stack_add_named(sidebar_stack, start_page.details.root, "start");
     // The main menu in the start page's sidebar, as in the document's
     c.adw_header_bar_pack_end(start_page.details.header, cast(*c.GtkWidget, start_menu_btn));
+    // Start page header controls (shown only when listing recent documents)
+    c.adw_header_bar_pack_start(header_bar, start_page.open_header_btn);
+    c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, start_page.filter_btn));
+    c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, start_page.search_btn));
 
     const cb: Canvas.Callbacks = .{
         .on_snapshot = onCanvasSnapshot,
@@ -351,6 +355,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     self.layout.fit_width_padding = 0;
 
     connect(start_page.open_button, "clicked", actionSignal(.open_file), self);
+    connect(start_page.open_header_btn, "clicked", actionSignal(.open_file), self);
     self.start_page.connect();
     self.start_page.refresh();
     // Other instances change the list too
@@ -592,7 +597,14 @@ fn showStartChrome(self: *Window, start: bool) void {
     c.gtk_stack_set_visible_child_name(self.sidebar_stack, if (start) "start" else "document");
     c.gtk_widget_set_visible(self.page_slot, @intFromBool(!start));
     c.gtk_widget_set_visible(self.doc_menu_btn, @intFromBool(!start));
-    if (start) self.syncStartTitle();
+    if (start) {
+        self.syncStartTitle();
+    } else {
+        self.start_page.toggleSearch(false);
+        c.gtk_widget_set_visible(self.start_page.open_header_btn, 0);
+        c.gtk_widget_set_visible(cast(*c.GtkWidget, self.start_page.search_btn), 0);
+        c.gtk_widget_set_visible(cast(*c.GtkWidget, self.start_page.filter_btn), 0);
+    }
     self.sidebar.setVisible(!start and c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0);
 }
 
@@ -913,7 +925,11 @@ fn refreshStartPage(self: *Window) void {
 
 /// "Recent Documents" over the cards, none over the prompt to open one
 fn syncStartTitle(self: *Window) void {
-    c.adw_window_title_set_title(self.window_title, if (self.start_page.listing()) "Recent Documents" else "");
+    const has_items = self.start_page.listing();
+    c.adw_window_title_set_title(self.window_title, if (has_items) "Recent Documents" else "");
+    c.gtk_widget_set_visible(self.start_page.open_header_btn, @intFromBool(has_items));
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.start_page.search_btn), @intFromBool(has_items));
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.start_page.filter_btn), @intFromBool(has_items));
 }
 
 /// Where reading is in every window, for when the app quits without closing them
@@ -1374,7 +1390,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         },
         .undo => self.annotator.undo(),
         .redo => self.annotator.redo(),
-        .open_search => self.find.enter(),
+        .open_search => if (self.doc != null) self.find.enter() else self.start_page.toggleSearch(true),
         .search_next => self.find.step(1),
         .search_prev => self.find.step(-1),
         // The selected text, else the selected annotation
@@ -1937,6 +1953,12 @@ fn onKeyPressed(
             }
             if (keyval == keymap.Key.Return and (state & keymap.Mod.SHIFT) != 0) {
                 self.find.step(-1);
+                return 1;
+            }
+            if ((state & keymap.Mod.CONTROL) == 0) return 0;
+        } else if (c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.start_page.search_entry)) != 0) {
+            if (keyval == keymap.Key.Escape) {
+                self.start_page.toggleSearch(false);
                 return 1;
             }
             if ((state & keymap.Mod.CONTROL) == 0) return 0;

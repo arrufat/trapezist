@@ -20,10 +20,36 @@ const COVER_KEY = "tpz-cover";
 const cover_size = .{ .w = 184, .h = 260 };
 const shown_max = 24;
 
+pub const Filter = enum {
+    all,
+    pdf,
+    books,
+    annotated,
+    in_progress,
+};
+
+pub const Sort = enum {
+    recent,
+    name,
+    modified,
+    size,
+};
+
 /// Switches between "none" and "recents"
 root: *c.GtkStack,
+/// Switches between "grid" and "no-matches" inside "recents"
+recents_stack: *c.GtkStack,
+search_bar: *c.GtkSearchBar,
+search_entry: *c.GtkSearchEntry,
+/// Start page header controls (packed into the window's header bar)
+open_header_btn: *c.GtkWidget,
+search_btn: *c.GtkToggleButton,
+filter_btn: *c.GtkMenuButton,
+reset_filter_btn: *c.GtkWidget,
+filter_action: *c.GSimpleAction,
+sort_action: *c.GSimpleAction,
 grid: *c.GtkFlowBox,
-/// Runs Open Document, nothing listed; once some are, the main menu has it
+/// Runs Open Document, nothing listed; once some are, the header bar and main menu have it
 open_button: *c.GtkWidget,
 /// The selected card's, in the window's sidebar
 details: Details,
@@ -31,6 +57,9 @@ details: Details,
 listed: ?recents.List = null,
 /// What the cards show of `listed`, to leave them be while it stays the same
 listed_stamp: u64 = 0,
+has_listable: bool = false,
+filter: Filter = .all,
+sort: Sort = .recent,
 
 fn window(self: *StartPage) *Window {
     return @alignCast(@fieldParentPtr("start_page", self));
@@ -68,10 +97,104 @@ pub fn create() StartPage {
     const scrolled = c.gtk_scrolled_window_new();
     c.gtk_scrolled_window_set_policy(cast(*c.GtkScrolledWindow, scrolled), c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
     c.gtk_scrolled_window_set_child(cast(*c.GtkScrolledWindow, scrolled), clamp);
-    _ = c.gtk_stack_add_named(root, scrolled, "recents");
+    c.gtk_widget_set_vexpand(scrolled, 1);
+
+    const no_matches: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
+    c.adw_status_page_set_icon_name(no_matches, "edit-find-symbolic");
+    c.adw_status_page_set_title(no_matches, "No Matching Documents");
+    c.adw_status_page_set_description(no_matches, "Try a different search or filter");
+    const reset_filter_btn = c.gtk_button_new_with_mnemonic("_Reset Filters");
+    c.gtk_widget_add_css_class(reset_filter_btn, "pill");
+    c.gtk_widget_set_halign(reset_filter_btn, c.GTK_ALIGN_CENTER);
+    c.adw_status_page_set_child(no_matches, reset_filter_btn);
+
+    const recents_stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
+    c.gtk_widget_set_vexpand(cast(*c.GtkWidget, recents_stack), 1);
+    _ = c.gtk_stack_add_named(recents_stack, scrolled, "grid");
+    _ = c.gtk_stack_add_named(recents_stack, cast(*c.GtkWidget, no_matches), "no-matches");
+    c.gtk_stack_set_visible_child_name(recents_stack, "grid");
+
+    const search_bar: *c.GtkSearchBar = cast(*c.GtkSearchBar, c.gtk_search_bar_new());
+    const search_entry: *c.GtkSearchEntry = cast(*c.GtkSearchEntry, c.gtk_search_entry_new());
+    c.gtk_search_entry_set_placeholder_text(search_entry, "Search recent documents…");
+    c.gtk_widget_set_hexpand(cast(*c.GtkWidget, search_entry), 1);
+    const search_clamp = c.adw_clamp_new();
+    c.adw_clamp_set_maximum_size(cast(*c.AdwClamp, search_clamp), 420);
+    c.adw_clamp_set_child(cast(*c.AdwClamp, search_clamp), cast(*c.GtkWidget, search_entry));
+    c.gtk_search_bar_set_child(search_bar, search_clamp);
+    c.gtk_search_bar_connect_entry(search_bar, cast(*c.GtkEditable, search_entry));
+
+    const recents_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
+    c.gtk_box_append(cast(*c.GtkBox, recents_box), cast(*c.GtkWidget, search_bar));
+    c.gtk_box_append(cast(*c.GtkBox, recents_box), cast(*c.GtkWidget, recents_stack));
+    _ = c.gtk_stack_add_named(root, recents_box, "recents");
+
+    // Header bar controls for the start page
+    const open_header_btn = ui.iconButton("document-open-symbolic", "Open Document…", &.{});
+    const search_btn: *c.GtkToggleButton = cast(*c.GtkToggleButton, c.gtk_toggle_button_new());
+    c.gtk_button_set_icon_name(cast(*c.GtkButton, search_btn), "edit-find-symbolic");
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, search_btn), "Search Recent Documents");
+
+    const filter_menu = createFilterMenu();
+    defer c.g_object_unref(filter_menu);
+    const filter_btn: *c.GtkMenuButton = cast(*c.GtkMenuButton, c.gtk_menu_button_new());
+    c.gtk_menu_button_set_icon_name(filter_btn, "view-sort-descending-symbolic");
+    c.gtk_menu_button_set_menu_model(filter_btn, cast(*c.GMenuModel, filter_menu));
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, filter_btn), "Filter & Sort");
+
+    const group = c.g_simple_action_group_new().?;
+    defer c.g_object_unref(group);
+    const str_type = c.g_variant_type_new("s");
+    defer c.g_variant_type_free(str_type);
+    const filter_action = c.g_simple_action_new_stateful("filter", str_type, c.g_variant_new_string("all")).?;
+    const sort_action = c.g_simple_action_new_stateful("sort", str_type, c.g_variant_new_string("recent")).?;
+    c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, filter_action));
+    c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, sort_action));
+    c.gtk_widget_insert_action_group(cast(*c.GtkWidget, filter_btn), "start", cast(*c.GActionGroup, group));
+    c.g_object_unref(filter_action);
+    c.g_object_unref(sort_action);
 
     c.gtk_stack_set_visible_child_name(root, "none");
-    return .{ .root = root, .grid = grid, .open_button = none_open, .details = Details.create() };
+    return .{
+        .root = root,
+        .recents_stack = recents_stack,
+        .search_bar = search_bar,
+        .search_entry = search_entry,
+        .open_header_btn = open_header_btn,
+        .search_btn = search_btn,
+        .filter_btn = filter_btn,
+        .reset_filter_btn = reset_filter_btn,
+        .filter_action = filter_action,
+        .sort_action = sort_action,
+        .grid = grid,
+        .open_button = none_open,
+        .details = Details.create(),
+    };
+}
+
+fn createFilterMenu() *c.GMenu {
+    const root = c.g_menu_new().?;
+    const filter_sec = c.g_menu_new().?;
+    defer c.g_object_unref(filter_sec);
+    for ([_][2][*:0]const u8{
+        .{ "All Documents", "start.filter::all" },
+        .{ "PDFs", "start.filter::pdf" },
+        .{ "Books & Comics", "start.filter::books" },
+        .{ "Annotated", "start.filter::annotated" },
+        .{ "In Progress", "start.filter::in_progress" },
+    }) |item| c.g_menu_append(filter_sec, item[0], item[1]);
+    c.g_menu_append_section(root, "Filter", cast(*c.GMenuModel, filter_sec));
+
+    const sort_sec = c.g_menu_new().?;
+    defer c.g_object_unref(sort_sec);
+    for ([_][2][*:0]const u8{
+        .{ "Last Opened", "start.sort::recent" },
+        .{ "Name", "start.sort::name" },
+        .{ "Recently Modified", "start.sort::modified" },
+        .{ "File Size", "start.sort::size" },
+    }) |item| c.g_menu_append(sort_sec, item[0], item[1]);
+    c.g_menu_append_section(root, "Sort By", cast(*c.GMenuModel, sort_sec));
+    return root;
 }
 
 fn openButton() *c.GtkWidget {
@@ -86,10 +209,85 @@ fn openButton() *c.GtkWidget {
 pub fn connect(self: *StartPage) void {
     ui.connect(self.grid, "child-activated", &onCardActivated, self);
     ui.connect(self.grid, "selected-children-changed", &onSelectionChanged, self);
+    ui.connect(self.search_btn, "toggled", &onSearchBtnToggled, self);
+    ui.connect(self.search_bar, "notify::search-mode-enabled", &onSearchModeChanged, self);
+    ui.connect(self.search_entry, "search-changed", &onSearchChanged, self);
+    ui.connect(self.search_entry, "stop-search", &onStopSearch, self);
+    ui.connect(self.reset_filter_btn, "clicked", &onResetFilters, self);
+    ui.connect(self.filter_action, "change-state", &onFilterChanged, self);
+    ui.connect(self.sort_action, "change-state", &onSortChanged, self);
     const keys = c.gtk_event_controller_key_new().?;
     ui.connect(keys, "key-pressed", &onGridKey, self);
     c.gtk_widget_add_controller(cast(*c.GtkWidget, self.grid), keys);
     self.details.connect();
+}
+
+pub fn toggleSearch(self: *StartPage, active: bool) void {
+    if (active and !self.has_listable) return;
+    c.gtk_search_bar_set_search_mode(self.search_bar, @intFromBool(active));
+    if (active) _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.search_entry));
+}
+
+fn onSearchBtnToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    const active = c.gtk_toggle_button_get_active(btn) != 0;
+    if ((c.gtk_search_bar_get_search_mode(self.search_bar) != 0) != active) {
+        c.gtk_search_bar_set_search_mode(self.search_bar, @intFromBool(active));
+    }
+    if (active) _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.search_entry));
+}
+
+fn onSearchModeChanged(_: *c.GObject, _: *c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    const active = c.gtk_search_bar_get_search_mode(self.search_bar) != 0;
+    if ((c.gtk_toggle_button_get_active(self.search_btn) != 0) != active) {
+        c.gtk_toggle_button_set_active(self.search_btn, @intFromBool(active));
+    }
+    if (!active) {
+        const text = std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry)));
+        if (text.len > 0) c.gtk_editable_set_text(cast(*c.GtkEditable, self.search_entry), "");
+    }
+}
+
+fn onSearchChanged(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*StartPage, userdata orelse return).rebuildGrid();
+}
+
+fn onStopSearch(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*StartPage, userdata orelse return).toggleSearch(false);
+}
+
+fn onResetFilters(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    self.filter = .all;
+    c.g_simple_action_set_state(self.filter_action, c.g_variant_new_string("all"));
+    c.gtk_widget_remove_css_class(cast(*c.GtkWidget, self.filter_btn), "accent");
+    c.gtk_editable_set_text(cast(*c.GtkEditable, self.search_entry), "");
+    self.toggleSearch(false);
+    self.rebuildGrid();
+}
+
+fn onFilterChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    const v = value orelse return;
+    const name = std.mem.span(c.g_variant_get_string(v, null));
+    self.filter = std.meta.stringToEnum(Filter, name) orelse .all;
+    c.g_simple_action_set_state(action, v);
+    if (self.filter != .all) {
+        c.gtk_widget_add_css_class(cast(*c.GtkWidget, self.filter_btn), "accent");
+    } else {
+        c.gtk_widget_remove_css_class(cast(*c.GtkWidget, self.filter_btn), "accent");
+    }
+    self.rebuildGrid();
+}
+
+fn onSortChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    const v = value orelse return;
+    const name = std.mem.span(c.g_variant_get_string(v, null));
+    self.sort = std.meta.stringToEnum(Sort, name) orelse .recent;
+    c.g_simple_action_set_state(action, v);
+    self.rebuildGrid();
 }
 
 pub fn deinit(self: *StartPage) void {
@@ -109,6 +307,13 @@ pub fn refresh(self: *StartPage) void {
         return self.showSelected();
     }
     self.listed_stamp = stamp;
+    if (self.listed) |*l| l.deinit();
+    self.listed = list;
+    self.rebuildGrid();
+}
+
+fn rebuildGrid(self: *StartPage) void {
+    const list = self.listed orelse return;
     // Selected again once listed, else the newest
     var selected_buf: [std.fs.max_path_bytes]u8 = undefined;
     const selected: ?[]const u8 = if (self.selectedCard()) |card| blk: {
@@ -116,21 +321,114 @@ pub fn refresh(self: *StartPage) void {
         @memcpy(selected_buf[0..p.len], p);
         break :blk selected_buf[0..p.len];
     } else null;
-    c.gtk_flow_box_remove_all(self.grid);
-    if (self.listed) |*l| l.deinit();
-    self.listed = list;
-    var shown: usize = 0;
-    for (list.items.items) |e| {
-        if (shown == shown_max) break;
+
+    const query = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry))), " \t\r\n");
+    const filtering = query.len > 0 or self.filter != .all or self.sort != .recent;
+
+    const Candidate = struct {
+        index: usize,
+        size: u64 = 0,
+        modified: i64 = 0,
+    };
+    var candidates: [recents.max]Candidate = undefined;
+    var count: usize = 0;
+    var any_listable = false;
+
+    for (list.items.items, 0..) |e, i| {
         if (!listable(e)) continue;
-        self.addCard(e);
-        shown += 1;
+        any_listable = true;
+        if (!matchesFilter(e, self.filter)) continue;
+        if (query.len > 0 and !matchesQuery(e, query)) continue;
+        var cand: Candidate = .{ .index = i };
+        if (self.sort == .size) cand.size = ui.fileSize(e.path) orelse 0;
+        if (self.sort == .modified) cand.modified = fileModified(e.path);
+        candidates[count] = cand;
+        count += 1;
+        if (count == candidates.len) break;
     }
-    c.gtk_stack_set_visible_child_name(self.root, if (shown > 0) "recents" else "none");
-    if (shown == 0) self.details.clear();
+
+    self.has_listable = any_listable;
+    const slice = candidates[0..count];
+    switch (self.sort) {
+        .recent => {},
+        .name => std.mem.sort(Candidate, slice, list.items.items, struct {
+            fn lessThan(items: []const recents.Entry, a: Candidate, b: Candidate) bool {
+                return std.ascii.orderIgnoreCase(basename(items[a.index].path), basename(items[b.index].path)) == .lt;
+            }
+        }.lessThan),
+        .modified => std.mem.sort(Candidate, slice, {}, struct {
+            fn lessThan(_: void, a: Candidate, b: Candidate) bool {
+                return a.modified > b.modified;
+            }
+        }.lessThan),
+        .size => std.mem.sort(Candidate, slice, {}, struct {
+            fn lessThan(_: void, a: Candidate, b: Candidate) bool {
+                return a.size > b.size;
+            }
+        }.lessThan),
+    }
+
+    c.gtk_flow_box_remove_all(self.grid);
+    const limit = if (filtering) slice.len else @min(slice.len, shown_max);
+    for (slice[0..limit]) |cand| self.addCard(list.items.items[cand.index]);
+
+    c.gtk_stack_set_visible_child_name(self.root, if (any_listable) "recents" else "none");
+    if (!any_listable) {
+        self.toggleSearch(false);
+        self.details.clear();
+        return;
+    }
+    c.gtk_stack_set_visible_child_name(self.recents_stack, if (limit > 0) "grid" else "no-matches");
+    if (limit == 0) {
+        self.details.clear();
+        return;
+    }
     const card = (if (selected) |p| self.cardOf(p) else null) orelse
         cast(*c.GtkWidget, c.gtk_flow_box_get_child_at_index(self.grid, 0) orelse return);
     c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
+}
+
+pub fn isPdfEntry(e: recents.Entry) bool {
+    if (e.format) |f| return std.ascii.startsWithIgnoreCase(f, "PDF");
+    return std.ascii.endsWithIgnoreCase(e.path, ".pdf");
+}
+
+fn matchesFilter(e: recents.Entry, filter: Filter) bool {
+    return switch (filter) {
+        .all => true,
+        .pdf => isPdfEntry(e),
+        .books => !isPdfEntry(e),
+        .annotated => (e.annotations orelse 0) > 0,
+        .in_progress => if (e.progress()) |p| p.page > 1 and p.page < e.page_count else false,
+    };
+}
+
+fn matchesQuery(e: recents.Entry, query: []const u8) bool {
+    if (containsIgnoreCase(basename(e.path), query)) return true;
+    if (e.title) |t| if (containsIgnoreCase(t, query)) return true;
+    if (e.author) |a| if (containsIgnoreCase(a, query)) return true;
+    if (std.fs.path.dirname(e.path)) |d| if (containsIgnoreCase(d, query)) return true;
+    return false;
+}
+
+fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
+    if (needle.len == 0) return true;
+    if (needle.len > haystack.len) return false;
+    var i: usize = 0;
+    while (i + needle.len <= haystack.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(haystack[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
+fn fileModified(path: [:0]const u8) i64 {
+    const file = c.g_file_new_for_path(path.ptr);
+    defer c.g_object_unref(file);
+    const info = c.g_file_query_info(file, "time::modified", c.G_FILE_QUERY_INFO_NONE, null, null) orelse return 0;
+    defer c.g_object_unref(info);
+    const dt = c.g_file_info_get_modification_date_time(info) orelse return 0;
+    defer c.g_date_time_unref(dt);
+    return c.g_date_time_to_unix(dt);
 }
 
 fn listable(e: recents.Entry) bool {
@@ -140,11 +438,8 @@ fn listable(e: recents.Entry) bool {
 /// Of all that the cards and their details show of `list`, pictures included
 fn shownStamp(list: recents.List) u64 {
     var h: std.hash.Wyhash = .init(0);
-    var shown: usize = 0;
     for (list.items.items) |e| {
-        if (shown == shown_max) break;
         if (!listable(e)) continue;
-        shown += 1;
         h.update(e.path);
         h.update(std.mem.asBytes(&e.page_count));
         h.update(std.mem.asBytes(&e.position.page));
@@ -167,7 +462,7 @@ fn shownStamp(list: recents.List) u64 {
 
 /// Listing some, under the window's title "Recent Documents"
 pub fn listing(self: *StartPage) bool {
-    return c.gtk_flow_box_get_child_at_index(self.grid, 0) != null;
+    return self.has_listable;
 }
 
 /// Select the card of `path`, if listed
