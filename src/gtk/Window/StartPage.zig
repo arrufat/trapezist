@@ -290,15 +290,15 @@ pub fn connect(self: *StartPage) void {
     ui.connect(self.grid, "child-activated", &onCardActivated, self);
     ui.connect(self.grid, "selected-children-changed", &onSelectionChanged, self);
     ui.connect(w.preview.sidebar.search_toggle, "toggled", &onTextSearchToggled, self);
-    self.search_entry = w.sidebar.search_entry;
+    self.search_entry = w.header_search.entry;
     // Atop the search options
-    c.gtk_box_prepend(w.sidebar.search_options_box, self.scope_box);
+    c.gtk_box_prepend(w.header_search.options_box, self.scope_box);
     ui.connect(self.scope_content, "toggled", &onScopeToggled, self);
     ui.connect(self.search_entry, "search-changed", &onSearchChanged, self);
     ui.connect(self.search_entry, "activate", &onSearchActivate, self);
     ui.connect(self.search_entry, "stop-search", &onSearchStop, self);
     // Shared by the document's search and the preview's
-    ui.connect(w.sidebar.search_options, "action-state-changed", &onSearchOptionChanged, self);
+    ui.connect(w.header_search.options, "action-state-changed", &onSearchOptionChanged, self);
     ui.connect(self.reset_filter_btn, "clicked", &onResetFilters, self);
     ui.connect(self.search_content_btn, "clicked", &onSearchContent, self);
     ui.connect(self.filter_action, "change-state", &onFilterChanged, self);
@@ -486,7 +486,7 @@ fn setSearchScope(self: *StartPage, mode: SearchMode) void {
     self.last_mode = mode;
     self.syncSearchButtons();
     const w = self.window();
-    w.sidebar.setSearchStatus("");
+    w.header_search.setStatus("");
     c.gtk_search_entry_set_placeholder_text(self.search_entry, if (mode == .text) tr("Search document content…") else tr("Search document names…"));
     w.showHeaderSearch(true);
     if (changed) self.searchChanged();
@@ -534,7 +534,7 @@ fn syncSearchButtons(self: *StartPage) void {
     const w = self.window();
     c.gtk_widget_set_visible(self.scope_box, @intFromBool(self.search_mode != null));
     // The options are for the content
-    c.gtk_widget_set_sensitive(w.sidebar.search_option_checks, @intFromBool(self.search_mode != .name));
+    c.gtk_widget_set_sensitive(w.header_search.option_checks, @intFromBool(self.search_mode != .name));
     if (self.search_mode) |mode| c.gtk_check_button_set_active(self.scope_content, @intFromBool(mode == .text));
     c.gtk_toggle_button_set_active(self.window().preview.sidebar.search_toggle, @intFromBool(self.search_mode == .text));
 }
@@ -597,7 +597,7 @@ fn updateFullText(self: *StartPage) void {
     const w = self.window();
     const query = self.fullTextQuery() orelse {
         self.full_text.clear();
-        w.preview.setQuery(null);
+        w.preview.setQuery(null, .{});
         self.updateSearchStatus();
         return;
     };
@@ -609,8 +609,9 @@ fn updateFullText(self: *StartPage) void {
         paths[n] = e.path;
         n += 1;
     }
-    self.full_text.start(paths[0..n], query, w.preview.sidebar.searchOptions()) catch self.full_text.clear();
-    w.preview.setQuery(query);
+    const options = w.header_search.searchOptions();
+    self.full_text.start(paths[0..n], query, options) catch self.full_text.clear();
+    w.preview.setQuery(query, options);
     self.updateSearchStatus();
 }
 

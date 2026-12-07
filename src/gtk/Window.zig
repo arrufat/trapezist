@@ -24,6 +24,7 @@ const Cropping = @import("Window/Cropping.zig");
 const Progress = @import("Window/Progress.zig");
 const Bookmarks = @import("Window/Bookmarks.zig");
 const Find = @import("Window/Find.zig");
+const HeaderSearch = @import("Window/HeaderSearch.zig");
 const TextSelection = @import("Window/TextSelection.zig");
 const StartPage = @import("Window/StartPage.zig");
 const Preview = @import("Window/Preview.zig");
@@ -74,8 +75,10 @@ split_view: *c.AdwOverlaySplitView,
 sidebar_stack: *c.GtkStack,
 toolbar_view: *c.AdwToolbarView,
 window_title: *c.AdwWindowTitle,
-/// Shows `window_title`, or the search entry while searching
+/// Shows `window_title`, or `header_search` while searching
 title_stack: *c.GtkStack,
+/// The document's search, or the start page's
+header_search: HeaderSearch,
 stack: *c.GtkStack,
 canvas: *c.GtkWidget,
 page_entry: *c.GtkEntry,
@@ -204,9 +207,11 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     // or, searching, the search entry: the document's, or the recent documents'
     const title_stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
     _ = c.gtk_stack_add_named(title_stack, cast(*c.GtkWidget, window_title), "title");
+    var header_search: HeaderSearch = .create();
+    errdefer header_search.deinit();
     const search_clamp = c.adw_clamp_new();
     c.adw_clamp_set_maximum_size(cast(*c.AdwClamp, search_clamp), 400);
-    c.adw_clamp_set_child(cast(*c.AdwClamp, search_clamp), sidebar.search_bar);
+    c.adw_clamp_set_child(cast(*c.AdwClamp, search_clamp), header_search.root);
     _ = c.gtk_stack_add_named(title_stack, search_clamp, "search");
     c.gtk_stack_set_visible_child_name(title_stack, "title");
     c.adw_header_bar_set_title_widget(header_bar, cast(*c.GtkWidget, title_stack));
@@ -294,8 +299,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, start_page.root), "empty");
     const preview_sidebar = try Sidebar.create(allocator, &self.preview.thumbs, start_page.details.root, &Preview.onSidebarEvent, &self.preview);
     _ = c.gtk_stack_add_named(sidebar_stack, preview_sidebar.root, "start");
-    // Searching as the document does
-    preview_sidebar.shareSearchOptions(sidebar);
     // The main menu in the start page's sidebar, as in the document's
     c.adw_header_bar_pack_end(preview_sidebar.header, cast(*c.GtkWidget, start_menu_btn));
     // Start page header controls (shown only when listing recent documents)
@@ -362,6 +365,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .doc_menu_btn = doc_menu_btn,
         .page_slot = page_slot,
         .organize_done = organize_done,
+        .header_search = header_search,
         .start_page = start_page,
         .preview = .init(allocator, preview_sidebar),
         .page_zoom = page_zoom,
@@ -2027,7 +2031,7 @@ fn onKeyPressed(
                 return 1;
             }
             if ((state & keymap.Mod.CONTROL) == 0) return 0;
-        } else if (self.find.active and c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.sidebar.search_entry)) != 0) {
+        } else if (self.find.active and c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.header_search.entry)) != 0) {
             if (keyval == keymap.Key.Escape) {
                 self.find.leave(true);
                 return 1;
@@ -2103,7 +2107,6 @@ fn onSidebarEvent(userdata: ?*anyopaque, event: Sidebar.Event) void {
             .delete => self.bookmarks.edit(e.index, .remove),
         },
         .search_result => |index| self.find.select(index),
-        .search_options => if (self.find.active) self.find.perform(),
         .tab_shown => {},
     }
 }
@@ -2454,6 +2457,7 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.annot_bar.destroy();
     self.annotator.deinit(self.allocator);
     self.sidebar.deinit();
+    self.header_search.deinit();
     self.preview.deinit();
     self.start_page.deinit();
     self.page_grid.deinit();

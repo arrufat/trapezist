@@ -43,8 +43,10 @@ settle_timer: c.guint = 0,
 /// A place chosen in the preview, to open the document at: a page, or a search match
 jump: ?union(enum) { page: struct { index: usize, y_pt: f32 }, match: usize } = null,
 jump_idle: c.guint = 0,
-/// The start page's full-text query, owned, searched for in each document previewed
+/// The start page's full-text query, owned, searched for in each document previewed with
+/// `search_options`
 query: ?[:0]u8 = null,
+search_options: Search.Options = .{},
 search: Search,
 search_idle: c.guint = 0,
 
@@ -229,7 +231,6 @@ pub fn onSidebarEvent(userdata: ?*anyopaque, event: Sidebar.Event) void {
         .jump => |e| self.openAt(.{ .page = .{ .index = e.page, .y_pt = e.y_pt } }),
         .select_annot => |e| self.openAt(.{ .page = .{ .index = e.page, .y_pt = e.y_pt } }),
         .search_result => |index| self.openAt(.{ .match = index }),
-        .search_options => self.performSearch(),
         else => {},
     }
 }
@@ -254,7 +255,7 @@ fn onJumpIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     var search: Search = .init(w.allocator);
     defer search.deinit();
     std.mem.swap(Search, &search, &self.search);
-    const options = self.sidebar.searchOptions();
+    const options = self.search_options;
     self.stopSearchScan();
     w.session.open(path_z);
     if (w.doc == null) return c.G_SOURCE_REMOVE;
@@ -268,7 +269,7 @@ fn onJumpIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
 // ---------------- Search ----------------
 
 /// Search each document previewed for `query`, or stop with null
-pub fn setQuery(self: *Preview, query: ?[]const u8) void {
+pub fn setQuery(self: *Preview, query: ?[]const u8, options: Search.Options) void {
     const allocator = self.window().allocator;
     const q = query orelse {
         if (self.query == null) return;
@@ -278,7 +279,8 @@ pub fn setQuery(self: *Preview, query: ?[]const u8) void {
         self.clearSearch();
         return;
     };
-    if (self.query) |old| if (std.mem.eql(u8, old, q)) return;
+    if (self.query) |old| if (std.mem.eql(u8, old, q) and std.meta.eql(self.search_options, options)) return;
+    self.search_options = options;
     const copy = allocator.dupeSentinel(u8, q, 0) catch return;
     if (self.query) |old| allocator.free(old);
     self.query = copy;
@@ -317,7 +319,7 @@ fn performSearch(self: *Preview) void {
     self.stopSearchScan();
     const query = self.query orelse return self.clearSearch();
     const doc = self.doc orelse return self.clearSearch();
-    const options = self.sidebar.searchOptions();
+    const options = self.search_options;
     self.search.start(doc.pageCount(), query, 0, options) catch return self.clearSearch();
     self.sidebar.searchCleared();
     if (!doc.searchNeedleValid(self.search.needleText(), options)) {

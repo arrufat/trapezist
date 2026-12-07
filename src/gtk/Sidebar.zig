@@ -24,14 +24,6 @@ const i18n = @import("i18n.zig");
 const tr = i18n.tr;
 const Sidebar = @This();
 
-/// Search options menu: label (marked with `i18n.mark`) and action name in the "search" group
-const search_option_items = [_]struct { [*:0]const u8, [:0]const u8 }{
-    .{ i18n.mark("_Case Sensitive"), "case-sensitive" },
-    .{ i18n.mark("_Whole Words Only"), "whole-words" },
-    .{ i18n.mark("Ignore _Accents"), "ignore-accents" },
-    .{ i18n.mark("_Regular Expression"), "regex" },
-};
-
 const THUMB_PREFETCH: usize = 4;
 const THUMB_PRIORITY_BASE: u32 = 1000;
 /// Room under each thumbnail for its page label, and the space before the next one
@@ -59,8 +51,6 @@ pub const Event = union(enum) {
     bookmark_key: struct { index: usize, key: OutlineKey },
     /// Search result `index` was chosen
     search_result: usize,
-    /// A search option changed; search again
-    search_options,
     /// Another tab was shown
     tab_shown,
 };
@@ -70,18 +60,9 @@ root: *c.GtkWidget,
 /// The window adds its main menu button here
 header: *c.AdwHeaderBar,
 toolbar_view: *c.AdwToolbarView,
-/// Search toggle and entry; results replace the views. The window drives the search, and
-/// puts the document sidebar's entry, count and options in its header bar
+/// Search toggle; results replace the views. The window drives the search, from the
+/// entry in its header bar
 search_toggle: *c.GtkToggleButton,
-search_entry: *c.GtkSearchEntry,
-search_bar: *c.GtkWidget,
-search_count: *c.GtkLabel,
-/// The options popover's content, where the start page adds what it searches, and its
-/// check buttons for the options
-search_options_box: *c.GtkBox,
-search_option_checks: *c.GtkWidget,
-/// The search options, as stateful boolean actions in the "search" group
-search_options: *c.GActionMap,
 /// The views (pages, outline, annotations) or the search results
 content: *c.GtkStack,
 /// Along the bottom, switching the views
@@ -179,29 +160,6 @@ pub fn create(
     const search_toggle_w = ui.iconToggle("system-search-symbolic", if (details == null) tr("Search Document") else tr("Search Text in Documents"));
     c.adw_header_bar_pack_start(header, search_toggle_w);
 
-    // The search entry, its count and options, for the window's header bar
-    const search_bar: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6));
-    const search_bar_w = cast(*c.GtkWidget, c.g_object_ref_sink(search_bar));
-    c.gtk_widget_set_valign(search_bar_w, c.GTK_ALIGN_CENTER);
-    const search_entry: *c.GtkSearchEntry = cast(*c.GtkSearchEntry, c.gtk_search_entry_new());
-    c.gtk_widget_set_hexpand(cast(*c.GtkWidget, search_entry), 1);
-    c.gtk_editable_set_width_chars(cast(*c.GtkEditable, search_entry), 6);
-    c.gtk_box_append(search_bar, cast(*c.GtkWidget, search_entry));
-    const search_count: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
-    c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_count), "dim-label");
-    c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_count), "numeric");
-    c.gtk_box_append(search_bar, cast(*c.GtkWidget, search_count));
-    const options_group = c.g_simple_action_group_new().?;
-    for (search_option_items) |item| {
-        const act = c.g_simple_action_new_stateful(item[1], null, c.g_variant_new_boolean(0));
-        defer c.g_object_unref(act);
-        c.g_action_map_add_action(cast(*c.GActionMap, options_group), cast(*c.GAction, act));
-    }
-    const options = searchOptionsButton();
-    c.gtk_box_append(search_bar, options.button);
-    c.gtk_widget_insert_action_group(search_bar_w, "search", cast(*c.GActionGroup, options_group));
-    c.g_object_unref(options_group);
-
     const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
     c.gtk_widget_set_vexpand(cast(*c.GtkWidget, stack), 1);
 
@@ -289,12 +247,6 @@ pub fn create(
         .header = header,
         .toolbar_view = toolbar_view,
         .search_toggle = cast(*c.GtkToggleButton, search_toggle_w),
-        .search_entry = search_entry,
-        .search_bar = search_bar_w,
-        .search_count = search_count,
-        .search_options_box = options.box,
-        .search_option_checks = options.checks,
-        .search_options = cast(*c.GActionMap, options_group),
         .content = content,
         .switcher = switcher_w,
         .preview = details != null,
@@ -328,10 +280,6 @@ pub fn create(
     connect(factory, "bind", &onResultBind, self);
     connect(results_selection, "notify::selected", &onResultSelected, self);
     connect(stack, "notify::visible-child", &onStackVisibleChildNotify, self);
-    for (search_option_items) |item| {
-        const act = c.g_action_map_lookup_action(self.search_options, item[1].ptr).?;
-        connect(act, "notify::state", &onSearchOptionChanged, self);
-    }
     connect(annot_tab.list, "row-activated", &onAnnotRowActivated, self);
 
     _ = ui.onClick(annot_tab.list, 3, &onAnnotListRightClick, self);
@@ -347,7 +295,6 @@ pub fn create(
 }
 
 pub fn deinit(self: *Sidebar) void {
-    c.g_object_unref(self.search_bar);
     if (self.outline_scroll != 0) _ = c.g_source_remove(self.outline_scroll);
     self.thumb_labels.deinit();
     self.layers.deinit();
@@ -1050,78 +997,6 @@ pub fn setSearchMode(self: *Sidebar, on: bool) void {
     if ((c.gtk_toggle_button_get_active(self.search_toggle) != 0) != on) {
         c.gtk_toggle_button_set_active(self.search_toggle, @intFromBool(on));
     }
-}
-
-/// A button for the search options, as actions in a "search" group above it
-fn searchOptionsButton() struct { button: *c.GtkWidget, box: *c.GtkBox, checks: *c.GtkWidget } {
-    // Check buttons rather than a menu model keep the popover open while toggling
-    const box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6));
-    const options_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0));
-    c.gtk_box_append(box, cast(*c.GtkWidget, options_box));
-    for (search_option_items) |item| {
-        var detailed: [64]u8 = undefined;
-        const name = std.fmt.bufPrintSentinel(&detailed, "search.{s}", .{item[1]}, 0) catch unreachable;
-        const check = c.gtk_check_button_new_with_mnemonic(tr(item[0]));
-        c.gtk_actionable_set_action_name(cast(*c.GtkActionable, check), name.ptr);
-        c.gtk_box_append(options_box, check);
-    }
-    const options_popover = c.gtk_popover_new();
-    c.gtk_popover_set_child(cast(*c.GtkPopover, options_popover), cast(*c.GtkWidget, box));
-    const options_btn = c.gtk_menu_button_new();
-    c.gtk_menu_button_set_icon_name(cast(*c.GtkMenuButton, options_btn), "view-more-symbolic");
-    c.gtk_menu_button_set_popover(cast(*c.GtkMenuButton, options_btn), options_popover);
-    c.gtk_widget_add_css_class(options_btn, "flat");
-    c.gtk_widget_set_tooltip_text(options_btn, tr("Search Options"));
-    c.gtk_widget_set_valign(options_btn, c.GTK_ALIGN_CENTER);
-    return .{ .button = options_btn, .box = box, .checks = cast(*c.GtkWidget, options_box) };
-}
-
-pub fn searchOptions(self: *const Sidebar) Search.Options {
-    return .{
-        .case_sensitive = self.searchOption("case-sensitive"),
-        .whole_words = self.searchOption("whole-words"),
-        .ignore_accents = self.searchOption("ignore-accents"),
-        .regex = self.searchOption("regex"),
-    };
-}
-
-/// Use `other`'s search options, for both to search alike
-pub fn shareSearchOptions(self: *Sidebar, other: *const Sidebar) void {
-    self.search_options = other.search_options;
-    for (search_option_items) |item| {
-        const act = c.g_action_map_lookup_action(self.search_options, item[1].ptr).?;
-        connect(act, "notify::state", &onSearchOptionChanged, self);
-    }
-}
-
-/// Set the search options, as another sidebar had them
-pub fn setSearchOptions(self: *Sidebar, options: Search.Options) void {
-    const values = [_]struct { [*:0]const u8, bool }{
-        .{ "case-sensitive", options.case_sensitive },
-        .{ "whole-words", options.whole_words },
-        .{ "ignore-accents", options.ignore_accents },
-        .{ "regex", options.regex },
-    };
-    for (values) |v| {
-        const act = c.g_action_map_lookup_action(self.search_options, v[0]) orelse continue;
-        c.g_action_change_state(act, c.g_variant_new_boolean(@intFromBool(v[1])));
-    }
-}
-
-fn searchOption(self: *const Sidebar, name: [*:0]const u8) bool {
-    const act = c.g_action_map_lookup_action(self.search_options, name) orelse return false;
-    const state = c.g_action_get_state(act) orelse return false;
-    defer c.g_variant_unref(state);
-    return c.g_variant_get_boolean(state) != 0;
-}
-
-fn onSearchOptionChanged(_: *c.GObject, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *Sidebar = cast(*Sidebar, userdata orelse return);
-    self.emit(.search_options);
-}
-
-pub fn setSearchStatus(self: *Sidebar, text: [*:0]const u8) void {
-    c.gtk_label_set_text(self.search_count, text);
 }
 
 /// `n` matches were inserted into `search.matches` at `pos`

@@ -39,16 +39,18 @@ fn window(self: *Find) *Window {
 }
 
 fn entry(self: *Find) *c.GtkEditable {
-    return cast(*c.GtkEditable, self.window().sidebar.search_entry);
+    return cast(*c.GtkEditable, self.window().header_search.entry);
 }
 
 pub fn connect(self: *Find) void {
-    const sidebar = self.window().sidebar;
-    sidebar.search = &self.search;
-    ui.connect(sidebar.search_toggle, "toggled", &onToggled, self);
-    ui.connect(sidebar.search_entry, "search-changed", &onChanged, self);
-    ui.connect(sidebar.search_entry, "activate", &onActivate, self);
-    ui.connect(sidebar.search_entry, "stop-search", &onStop, self);
+    const w = self.window();
+    w.sidebar.search = &self.search;
+    ui.connect(w.sidebar.search_toggle, "toggled", &onToggled, self);
+    const search_entry = w.header_search.entry;
+    ui.connect(search_entry, "search-changed", &onChanged, self);
+    ui.connect(search_entry, "activate", &onActivate, self);
+    ui.connect(search_entry, "stop-search", &onStop, self);
+    ui.connect(w.header_search.options, "action-state-changed", &onOptionChanged, self);
 }
 
 /// Focus the search entry, in the header bar; the sidebar stays as it is
@@ -64,7 +66,7 @@ fn activate(self: *Find) void {
     if (self.active) return;
     const w = self.window();
     self.active = true;
-    c.gtk_search_entry_set_placeholder_text(w.sidebar.search_entry, tr("Search document…"));
+    c.gtk_search_entry_set_placeholder_text(w.header_search.entry, tr("Search document…"));
     w.sidebar.setSearchMode(true);
     w.showHeaderSearch(true);
 }
@@ -91,19 +93,19 @@ pub fn clear(self: *Find, update_ui: bool) void {
     self.stopScan();
     self.search.clear();
     if (update_ui) {
-        const sidebar = self.window().sidebar;
-        sidebar.searchCleared();
-        sidebar.setSearchStatus("");
+        const w = self.window();
+        w.sidebar.searchCleared();
+        w.header_search.setStatus("");
     }
 }
 
 fn updateLabel(self: *Find) void {
-    const sidebar = self.window().sidebar;
+    const header_search = &self.window().header_search;
     const n = self.search.matches.items.len;
     const running = self.search.isRunning();
     if (n == 0) {
         const q = std.mem.span(c.gtk_editable_get_text(self.entry()));
-        sidebar.setSearchStatus(if (q.len == 0) "" else if (running) tr("Searching…") else tr("No matches"));
+        header_search.setStatus(if (q.len == 0) "" else if (running) tr("Searching…") else tr("No matches"));
         return;
     }
     var buf: [64]u8 = undefined;
@@ -111,7 +113,7 @@ fn updateLabel(self: *Find) void {
     // Translators: the match shown and how many; "+" while more are being searched for
     const format = if (running) tr("%d of %d+") else tr("%d of %d");
     const txt = i18n.print(&buf, format, .{ @as(c_int, @intCast(idx)), @as(c_int, @intCast(n)) });
-    sidebar.setSearchStatus(txt.ptr);
+    header_search.setStatus(txt.ptr);
 }
 
 /// Scan from the current page onward; the first match found is selected
@@ -120,19 +122,19 @@ pub fn perform(self: *Find) void {
     const query = std.mem.span(c.gtk_editable_get_text(self.entry()));
     // Unchanged, as when the entry is given the text of a search handed over
     if (query.len > 0 and std.mem.eql(u8, query, self.search.queryText()) and
-        std.meta.eql(w.sidebar.searchOptions(), self.search.options)) return;
+        std.meta.eql(w.header_search.searchOptions(), self.search.options)) return;
     self.stopScan();
     defer Canvas.queueDraw(w.canvas);
     const doc = w.doc orelse return self.clear(true);
     if (query.len == 0) return self.clear(true);
 
-    const options = w.sidebar.searchOptions();
+    const options = w.header_search.searchOptions();
     self.search.start(doc.pageCount(), query, w.currentPage(), options) catch return self.clear(true);
     w.sidebar.searchCleared();
     // A regexp being typed, like "a(", doesn't compile yet
     if (!doc.searchNeedleValid(self.search.needleText(), options)) {
         self.clear(true);
-        w.sidebar.setSearchStatus(tr("Invalid pattern"));
+        w.header_search.setStatus(tr("Invalid pattern"));
 
         return;
     }
@@ -145,7 +147,7 @@ pub fn perform(self: *Find) void {
 pub fn adopt(self: *Find, other: *Search, index: usize, options: Search.Options) void {
     const w = self.window();
     // Searching nothing yet, these don't restart it
-    w.sidebar.setSearchOptions(options);
+    w.header_search.setSearchOptions(options);
     self.activate();
     self.clear(true);
     std.mem.swap(Search, &self.search, other);
@@ -244,4 +246,9 @@ fn onActivate(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
 
 fn onStop(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Find, userdata orelse return).leave(true);
+}
+
+fn onOptionChanged(_: *c.GActionGroup, _: [*:0]const u8, _: *c.GVariant, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Find = cast(*Find, userdata orelse return);
+    if (self.active) self.perform();
 }
