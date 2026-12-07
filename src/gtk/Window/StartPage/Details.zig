@@ -1,5 +1,5 @@
-//! The start page's sidebar: the recent document selected and what is known of it, to
-//! open, find among its files, or forget
+//! The start page sidebar's Details tab: the recent document selected and what is known
+//! of it, to open, find among its files, or forget
 const Details = @This();
 
 const std = @import("std");
@@ -13,10 +13,8 @@ const keymap = @import("../../keymap.zig");
 const ui = @import("../../ui.zig");
 const cast = ui.cast;
 
-/// Into the window's split view
+/// The start page sidebar's Details tab
 root: *c.GtkWidget,
-/// Holds the main menu
-header: *c.AdwHeaderBar,
 /// Switches between "details", "multi", and "none"
 content: *c.GtkStack,
 details_scrolled: *c.GtkScrolledWindow,
@@ -81,7 +79,7 @@ pub fn create() Details {
     c.gtk_widget_set_margin_top(cast(*c.GtkWidget, props_box), 6);
     c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, props_box));
 
-    // Along the bottom, as the document's sidebar has its views
+    // Under the details, over the sidebar's tabs
     const actions = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
     c.gtk_widget_add_css_class(actions, "toolbar");
     const tools_menu = menus.toolsMenu();
@@ -151,10 +149,6 @@ pub fn create() Details {
     }
     c.gtk_widget_set_vexpand(multi_scrolled, 1);
 
-    const toolbar_view: *c.AdwToolbarView = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
-    const header: *c.AdwHeaderBar = cast(*c.AdwHeaderBar, c.adw_header_bar_new());
-    c.adw_header_bar_set_title_widget(header, c.adw_window_title_new("Trapezist", ""));
-    c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header));
     // Nothing listed
     const none: *c.AdwStatusPage = cast(*c.AdwStatusPage, c.adw_status_page_new());
     c.adw_status_page_set_icon_name(none, "io.arrufat.trapezist");
@@ -173,13 +167,14 @@ pub fn create() Details {
     _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, unselected), "unselected");
     _ = c.gtk_stack_add_named(content, cast(*c.GtkWidget, none), "none");
     c.gtk_stack_set_visible_child_name(content, "none");
-    c.adw_toolbar_view_set_content(toolbar_view, cast(*c.GtkWidget, content));
-    c.adw_toolbar_view_add_bottom_bar(toolbar_view, actions);
-    c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
+    c.gtk_widget_set_vexpand(cast(*c.GtkWidget, content), 1);
+    const root = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
+    c.gtk_box_append(cast(*c.GtkBox, root), cast(*c.GtkWidget, content));
+    c.gtk_box_append(cast(*c.GtkBox, root), c.gtk_separator_new(c.GTK_ORIENTATION_HORIZONTAL));
+    c.gtk_box_append(cast(*c.GtkBox, root), actions);
 
     return .{
-        .root = cast(*c.GtkWidget, toolbar_view),
-        .header = header,
+        .root = root,
         .content = content,
         .details_scrolled = cast(*c.GtkScrolledWindow, scrolled),
         .title = title,

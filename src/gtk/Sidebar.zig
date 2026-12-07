@@ -1,5 +1,6 @@
 //! The sidebar: its own header bar, with page thumbnails, outline and annotations
-//! switched at the bottom
+//! switched at the bottom. The start page has one too, previewing the selected recent
+//! document under a Details tab of its own
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -58,6 +59,8 @@ pub const Event = union(enum) {
     search_result: usize,
     /// A search option changed; search again
     search_options,
+    /// Another tab was shown
+    tab_shown,
 };
 
 allocator: Allocator,
@@ -74,6 +77,10 @@ search_count: *c.GtkLabel,
 search_options: *c.GActionMap,
 /// The views (pages, outline, annotations) or the search results
 content: *c.GtkStack,
+/// Along the bottom, switching the views
+switcher: *c.GtkWidget,
+/// Previews a document on the start page, under its Details tab
+preview: bool,
 /// One item per match in `search.matches`, kept in step; rows read the matches
 results_model: *c.GtkStringList,
 results_selection: *c.GtkSingleSelection,
@@ -145,9 +152,11 @@ fn emit(self: *Sidebar, event: Event) void {
     self.on_event(self.userdata, event);
 }
 
+/// `details`, if any, is the first tab, for a start page sidebar
 pub fn create(
     allocator: Allocator,
     thumbs: *ui.TextureCache,
+    details: ?*c.GtkWidget,
     on_event: *const fn (userdata: ?*anyopaque, event: Event) void,
     userdata: ?*anyopaque,
 ) !*Sidebar {
@@ -217,6 +226,13 @@ pub fn create(
     c.gtk_widget_set_margin_bottom(switcher_w, 6);
     c.adw_toolbar_view_add_bottom_bar(toolbar_view, switcher_w);
     c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
+
+    if (details) |w| {
+        const page = c.gtk_stack_add_titled(stack, w, "details", "Details");
+        c.gtk_stack_page_set_icon_name(page, "document-properties-symbolic");
+        // Not searched yet: the start page has its own search
+        c.gtk_widget_set_visible(search_toggle_w, 0);
+    }
 
     // Thumbnails
     const cb: Canvas.Callbacks = .{
@@ -290,6 +306,8 @@ pub fn create(
         .search_count = search_count,
         .search_options = cast(*c.GActionMap, options_group),
         .content = content,
+        .switcher = switcher_w,
+        .preview = details != null,
         .results_model = results_model,
         .results_selection = results_selection,
         .results_view = results_view,
@@ -386,7 +404,9 @@ pub fn loadDocument(self: *Sidebar, doc: *Document, renderer: *Renderer, surface
     Canvas.setScroll(self.thumb_canvas, 0.0, 0.0);
 
     self.layers.load(doc);
-    c.gtk_stack_set_visible_child_name(self.stack, if (self.showOutline(doc)) "outline" else "pages");
+    const has_outline = self.showOutline(doc);
+    // A preview keeps the tab chosen, as documents come and go under it
+    if (!self.preview) c.gtk_stack_set_visible_child_name(self.stack, if (has_outline) "outline" else "pages");
 
     // Built lazily, when its tab is first shown
     self.refreshAnnotations();
@@ -497,7 +517,7 @@ fn showOutline(self: *Sidebar, doc: *Document) bool {
     const outline = doc.getOutline();
     self.populateOutline(outline);
     c.gtk_stack_set_visible_child_name(self.outline_stack, if (outline.len > 0) "list" else "empty");
-    c.gtk_widget_set_visible(self.add_bookmark, @intFromBool(doc.isPdf()));
+    c.gtk_widget_set_visible(self.add_bookmark, @intFromBool(doc.isPdf() and !self.preview));
     return outline.len > 0;
 }
 
@@ -628,6 +648,20 @@ pub fn refreshPageAnnotations(self: *Sidebar, page_index: usize) void {
 
     self.insertPageRows(doc, page_index, start);
     self.updateAnnotEmptyState();
+}
+
+/// A preview's tabs other than Details, there for a single document: hidden, it shows only
+/// its Details
+pub fn showDocumentTabs(self: *Sidebar, shown: bool) void {
+    c.gtk_widget_set_visible(self.switcher, @intFromBool(shown));
+    if (!shown) c.gtk_stack_set_visible_child_name(self.stack, "details");
+}
+
+/// One of the document's tabs is shown, not a preview's Details
+pub fn documentTabShown(self: *const Sidebar) bool {
+    if (!self.visible) return false;
+    const name = c.gtk_stack_get_visible_child_name(self.stack) orelse return false;
+    return !std.mem.eql(u8, std.mem.span(name), "details");
 }
 
 fn tabShown(self: *const Sidebar, tab: []const u8) bool {
@@ -1145,6 +1179,7 @@ fn onStackVisibleChildNotify(_: *c.GtkStack, _: ?*c.GParamSpec, userdata: ?*anyo
     self.rebuildOutlineIfShown();
     self.rebuildAnnotationsIfShown();
     self.followPage();
+    self.emit(.tab_shown);
 }
 
 fn onOutlineRowActivated(_: *c.GtkListBox, row: *c.GtkListBoxRow, userdata: ?*anyopaque) callconv(.c) void {

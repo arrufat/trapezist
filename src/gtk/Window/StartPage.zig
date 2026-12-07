@@ -661,6 +661,8 @@ fn onSelectionChanged(_: *c.GtkFlowBox, userdata: ?*anyopaque) callconv(.c) void
 
 /// The selected card's details, or batch actions when multiple cards are selected
 fn showSelected(self: *StartPage) void {
+    var one: ?recents.Entry = null;
+    defer if (one) |e| self.window().preview.want(e.path, e.position.page) else self.window().preview.want(null, 0);
     const list = self.listed orelse return self.details.showNone(false);
     const sel = c.gtk_flow_box_get_selected_children(self.grid) orelse {
         self.details.showNone(self.has_listable);
@@ -688,6 +690,7 @@ fn showSelected(self: *StartPage) void {
     }
     if (total == 1) {
         if (first_entry) |e| self.details.show(e) else self.details.showNone(true);
+        one = first_entry;
         return;
     }
     self.details.showMulti(total, pdfs);

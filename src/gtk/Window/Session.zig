@@ -86,12 +86,9 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
     const prev = if (reloading) Canvas.getScroll(w.canvas) else geometry.ScrollPos{ .x = 0.0, .y = 0.0 };
 
     var err_buf: [256]u8 = @splat(0);
-    const book: Document.BookLayout = .{
-        .em = @floatFromInt(settings.current.ebook_font_size),
-        .document_css = settings.current.ebook_publisher_styles,
-        .css = settings.current.ebook_font_family.css(),
-    };
-    const doc = Document.openWithLayout(w.allocator, w.io, path_z, password_z, book, Document.default_store, &err_buf) catch |err| {
+    // Already open if the start page was previewing it
+    const previewed = if (reloading or password_z != null) null else w.preview.take(path_z);
+    const doc = if (previewed) |d| d else Document.openWithLayout(w.allocator, w.io, path_z, password_z, bookLayout(), Document.default_store, &err_buf) catch |err| {
         if (err == Document.OpenError.NeedsPassword and !reloading) {
             if (self.pending_pw_path) |old| w.allocator.free(old);
             self.pending_pw_path = w.allocator.dupeSentinel(u8, path_z, 0) catch return;
@@ -113,6 +110,15 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
     self.watch(path_z);
     w.showDocument(doc, if (reloading) prev else null);
     if (!reloading) self.remember(true);
+}
+
+/// How books are laid out, as set in Preferences
+pub fn bookLayout() Document.BookLayout {
+    return .{
+        .em = @floatFromInt(settings.current.ebook_font_size),
+        .document_css = settings.current.ebook_publisher_styles,
+        .css = settings.current.ebook_font_family.css(),
+    };
 }
 
 /// Put the document first in the recent ones, and maybe go back to where reading stopped

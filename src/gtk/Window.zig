@@ -25,6 +25,7 @@ const Bookmarks = @import("Window/Bookmarks.zig");
 const Find = @import("Window/Find.zig");
 const TextSelection = @import("Window/TextSelection.zig");
 const StartPage = @import("Window/StartPage.zig");
+const Preview = @import("Window/Preview.zig");
 const PageZoom = @import("Window/PageZoom.zig");
 const recents = @import("recents.zig");
 const keymap = @import("keymap.zig");
@@ -92,6 +93,8 @@ page_slot: *c.GtkWidget,
 organize_done: *c.GtkWidget,
 /// Shown without a document
 start_page: StartPage,
+/// The selected recent document, in the start page's sidebar
+preview: Preview,
 /// Between a card on the start page and its page in the view
 page_zoom: PageZoom,
 sidebar: *Sidebar,
@@ -181,7 +184,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const toast_overlay: *c.AdwToastOverlay = cast(*c.AdwToastOverlay, c.adw_toast_overlay_new());
     const split_view: *c.AdwOverlaySplitView = cast(*c.AdwOverlaySplitView, c.adw_overlay_split_view_new());
 
-    const sidebar = try Sidebar.create(allocator, &self.thumbs, &onSidebarEvent, self);
+    const sidebar = try Sidebar.create(allocator, &self.thumbs, null, &onSidebarEvent, self);
     errdefer sidebar.deinit();
     const sidebar_stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
     _ = c.gtk_stack_add_named(sidebar_stack, sidebar.root, "document");
@@ -274,9 +277,10 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     const start_page = StartPage.create();
     _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, start_page.root), "empty");
-    _ = c.gtk_stack_add_named(sidebar_stack, start_page.details.root, "start");
+    const preview_sidebar = try Sidebar.create(allocator, &self.preview.thumbs, start_page.details.root, &Preview.onSidebarEvent, &self.preview);
+    _ = c.gtk_stack_add_named(sidebar_stack, preview_sidebar.root, "start");
     // The main menu in the start page's sidebar, as in the document's
-    c.adw_header_bar_pack_end(start_page.details.header, cast(*c.GtkWidget, start_menu_btn));
+    c.adw_header_bar_pack_end(preview_sidebar.header, cast(*c.GtkWidget, start_menu_btn));
     // Start page header controls (shown only when listing recent documents)
     c.adw_header_bar_pack_start(header_bar, start_page.open_header_btn);
     c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, start_page.filter_btn));
@@ -341,6 +345,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .page_slot = page_slot,
         .organize_done = organize_done,
         .start_page = start_page,
+        .preview = .init(allocator, preview_sidebar),
         .page_zoom = page_zoom,
         .sidebar = sidebar,
         .page_grid = page_grid,
@@ -602,8 +607,11 @@ fn showStartChrome(self: *Window, start: bool) void {
         menus.enableForFiles(self.window);
     } else {
         self.start_page.showHeaderButtons(false);
+        self.preview.release();
     }
-    self.sidebar.setVisible(!start and c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0);
+    const shown = c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0;
+    self.sidebar.setVisible(!start and shown);
+    self.preview.setVisible(start and shown);
 }
 
 /// EPUB, XPS and comic books are read only
@@ -879,6 +887,12 @@ fn scheduleVisibleRenders(self: *Window) void {
         var tiles = self.layout.visibleTiles(p, size, sx, sy);
         while (tiles.next()) |t| q.page(p, key.tile(t.x, t.y), eff_scale, .{ .x = t.clip_x, .y = t.clip_y, .w = t.clip_w, .h = t.clip_h });
     }
+}
+
+/// Show `page_index` from `y_pt` down, as a sidebar click does
+pub fn jumpTo(self: *Window, page_index: usize, y_pt: f32) void {
+    self.jumpToLocation(page_index, y_pt, false);
+    _ = c.gtk_widget_grab_focus(self.canvas);
 }
 
 fn jumpToLocation(self: *Window, page_index: usize, y_pt: f32, record_history: bool) void {
@@ -1799,6 +1813,7 @@ fn onSplitViewShowSidebarNotify(sv: *c.AdwOverlaySplitView, _: ?*c.GParamSpec, u
     const self: *Window = cast(*Window, userdata orelse return);
     const shown = c.adw_overlay_split_view_get_show_sidebar(sv) != 0;
     self.sidebar.setVisible(shown and self.doc != null);
+    self.preview.setVisible(shown and self.doc == null);
 }
 
 fn popupMenuWhenShown(widget: [*c]c.GtkWidget, _: ?*c.GdkFrameClock, _: ?*anyopaque) callconv(.c) c.gboolean {
@@ -2026,6 +2041,7 @@ fn onSidebarEvent(userdata: ?*anyopaque, event: Sidebar.Event) void {
         },
         .search_result => |index| self.find.select(index),
         .search_options => self.find.perform(),
+        .tab_shown => {},
     }
 }
 
@@ -2374,6 +2390,7 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.annot_bar.destroy();
     self.annotator.deinit(self.allocator);
     self.sidebar.deinit();
+    self.preview.deinit();
     self.start_page.deinit();
     self.page_grid.deinit();
     self.history.deinit();
