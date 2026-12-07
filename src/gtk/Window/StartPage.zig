@@ -243,10 +243,10 @@ fn openButton() *c.GtkWidget {
 pub fn connect(self: *StartPage) void {
     ui.connect(self.grid, "child-activated", &onCardActivated, self);
     ui.connect(self.grid, "selected-children-changed", &onSelectionChanged, self);
-    ui.connect(self.search_btn, "toggled", &onSearchBtnToggled, self);
-    ui.connect(self.search_bar, "notify::search-mode-enabled", &onSearchModeChanged, self);
+    // The bar, its entry connected, focuses it as it opens, empties it as it closes, and
+    // closes on Escape
+    _ = c.g_object_bind_property(self.search_btn, "active", self.search_bar, "search-mode-enabled", c.G_BINDING_BIDIRECTIONAL | c.G_BINDING_SYNC_CREATE);
     ui.connect(self.search_entry, "search-changed", &onSearchChanged, self);
-    ui.connect(self.search_entry, "stop-search", &onStopSearch, self);
     ui.connect(self.reset_filter_btn, "clicked", &onResetFilters, self);
     ui.connect(self.filter_action, "change-state", &onFilterChanged, self);
     ui.connect(self.sort_action, "change-state", &onSortChanged, self);
@@ -415,36 +415,12 @@ pub fn showHeaderButtons(self: *StartPage, shown: bool) void {
 pub fn toggleSearch(self: *StartPage, active: bool) void {
     if (active and !self.has_listable) return;
     c.gtk_search_bar_set_search_mode(self.search_bar, @intFromBool(active));
+    // Already open, the bar wouldn't
     if (active) _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.search_entry));
-}
-
-fn onSearchBtnToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *StartPage = cast(*StartPage, userdata orelse return);
-    const active = c.gtk_toggle_button_get_active(btn) != 0;
-    if ((c.gtk_search_bar_get_search_mode(self.search_bar) != 0) != active) {
-        c.gtk_search_bar_set_search_mode(self.search_bar, @intFromBool(active));
-    }
-    if (active) _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.search_entry));
-}
-
-fn onSearchModeChanged(_: *c.GObject, _: *c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *StartPage = cast(*StartPage, userdata orelse return);
-    const active = c.gtk_search_bar_get_search_mode(self.search_bar) != 0;
-    if ((c.gtk_toggle_button_get_active(self.search_btn) != 0) != active) {
-        c.gtk_toggle_button_set_active(self.search_btn, @intFromBool(active));
-    }
-    if (!active) {
-        const text = std.mem.span(c.gtk_editable_get_text(cast(*c.GtkEditable, self.search_entry)));
-        if (text.len > 0) c.gtk_editable_set_text(cast(*c.GtkEditable, self.search_entry), "");
-    }
 }
 
 fn onSearchChanged(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
     cast(*StartPage, userdata orelse return).rebuildGrid();
-}
-
-fn onStopSearch(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*StartPage, userdata orelse return).toggleSearch(false);
 }
 
 fn onResetFilters(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
