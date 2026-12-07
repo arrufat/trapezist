@@ -259,7 +259,6 @@ pub fn save(self: *Session) void {
         };
         self.setDirty(false);
         self.updateCardSoon();
-        w.showToast("PDF saved");
         return;
     }
 
@@ -273,7 +272,6 @@ pub fn save(self: *Session) void {
     self.setDirty(false);
     self.reload();
     self.updateCardSoon();
-    w.showToast("PDF saved");
 }
 
 pub fn saveAs(self: *Session) void {
@@ -304,7 +302,6 @@ fn onSaveAsChosen(self: *Session, dest: [:0]const u8) void {
     self.watch(self.path);
     self.setDirty(false);
     self.remember(false);
-    w.showToast("PDF saved");
 }
 
 pub fn showOpenDialog(self: *Session) void {
