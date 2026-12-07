@@ -134,12 +134,14 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     defer c.g_object_unref(slot);
     appendOrganize(slot);
     c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, slot));
+    appendButtons(root, &.{
+        .{ "Zoom Out", "win.zoom-out", "zoom-out-symbolic" },
+        .{ "Actual Size", "win.zoom-reset", "zoom-original-symbolic" },
+        .{ "Zoom In", "win.zoom-in", "zoom-in-symbolic" },
+    });
     appendSection(root, &.{
-        .{ "Zoom _In", "win.zoom-in" },
-        .{ "Zoom _Out", "win.zoom-out" },
         .{ "Fit _Width", "win.fit-width" },
         .{ "Fit _Page", "win.fit-page" },
-        .{ "_Actual Size", "win.zoom-reset" },
     });
     appendSection(root, &.{
         .{ "_Continuous", "win.continuous" },
@@ -150,8 +152,10 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     appendSection(root, &.{
         .{ "Dark _Reading Mode", "win.dark-mode" },
         .{ "Highlight _Links", "win.highlight-links" },
-        .{ "Rotate _Right", "win.rotate-cw" },
-        .{ "Rotate _Left", "win.rotate-ccw" },
+    });
+    appendButtons(root, &.{
+        .{ "Rotate Left", "win.rotate-ccw", "object-rotate-left-symbolic" },
+        .{ "Rotate Right", "win.rotate-cw", "object-rotate-right-symbolic" },
     });
     appendSection(root, &.{
         .{ "Hide _Header Bar", "win.toggle-chrome" },
@@ -351,22 +355,10 @@ fn popupMenuFrom(list: *c.GtkWidget, anchor: *c.GtkWidget, root: *c.GMenu, x: f6
 /// `can_delete` is false for the only page
 pub fn showThumbContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x: f64, y: f64, can_delete: bool) void {
     const root = c.g_menu_new().?;
-    // Icon buttons, whose labels become tooltips
-    const turns = c.g_menu_new().?;
-    defer c.g_object_unref(turns);
-    for ([_][3][*:0]const u8{
+    appendButtons(root, &.{
         .{ "Rotate Left", "win.page-rotate-ccw", "object-rotate-left-symbolic" },
         .{ "Rotate Right", "win.page-rotate-cw", "object-rotate-right-symbolic" },
-    }) |t| {
-        const item = c.g_menu_item_new(t[0], t[1]);
-        defer c.g_object_unref(item);
-        c.g_menu_item_set_attribute_value(item, "verb-icon", c.g_variant_new_string(t[2]));
-        c.g_menu_append_item(turns, item);
-    }
-    const section = c.g_menu_item_new_section(null, ui.cast(*c.GMenuModel, turns));
-    defer c.g_object_unref(section);
-    c.g_menu_item_set_attribute_value(section, "display-hint", c.g_variant_new_string("horizontal-buttons"));
-    c.g_menu_append_item(root, section);
+    });
     setEnabled(window, "page-delete", can_delete);
     appendSection(root, &.{.{ "_Delete Page", "win.page-delete" }});
     appendSection(root, &.{.{ "Crop _Margins…", "win.page-crop" }});
@@ -376,6 +368,22 @@ pub fn showThumbContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidge
     });
     appendSection(root, &.{.{ "Or_ganize Pages", "win.organize-at" }});
     _ = popupMenuAt(canvas, root, x, y);
+}
+
+/// A section of icon buttons in a row, whose labels become tooltips: label, action, icon
+fn appendButtons(root: *c.GMenu, buttons: []const [3][*:0]const u8) void {
+    const row = c.g_menu_new().?;
+    defer c.g_object_unref(row);
+    for (buttons) |b| {
+        const item = c.g_menu_item_new(b[0], b[1]);
+        defer c.g_object_unref(item);
+        c.g_menu_item_set_attribute_value(item, "verb-icon", c.g_variant_new_string(b[2]));
+        c.g_menu_append_item(row, item);
+    }
+    const section = c.g_menu_item_new_section(null, ui.cast(*c.GMenuModel, row));
+    defer c.g_object_unref(section);
+    c.g_menu_item_set_attribute_value(section, "display-hint", c.g_variant_new_string("horizontal-buttons"));
+    c.g_menu_append_item(root, section);
 }
 
 fn setEnabled(window: *c.AdwApplicationWindow, name: [*:0]const u8, enabled: bool) void {
