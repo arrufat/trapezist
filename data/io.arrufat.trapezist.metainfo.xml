@@ -13,7 +13,7 @@
   <description>
     <p>
       Trapezist is a fast viewer for PDF, EPUB, MOBI, FB2, XPS and CBZ files, built on MuPDF.
-      Besides reading and annotating, it edits PDFs in ways usually found only in paid apps:
+      Besides reading and annotating, it edits PDFs:
     </p>
     <ul>
       <li>Redaction that deletes the text, images and drawings under a mark</li>
