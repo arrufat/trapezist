@@ -112,8 +112,7 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
     c.gtk_widget_add_css_class(card, "tpz-recent");
     c.gtk_widget_set_tooltip_text(card, e.path.ptr);
 
-    // The cover, opening on hover onto the page where reading stopped, with the reading
-    // progress over its foot and a remove button
+    // The cover, opening on hover onto the page where reading stopped, with a remove button
     const cover_box = c.gtk_overlay_new();
     c.gtk_widget_set_size_request(cover_box, cover_size.w, cover_size.h);
     const cover = self.coverWidget(e);
@@ -125,19 +124,6 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
         c.gtk_widget_add_controller(cover_box, motion);
     };
     c.gtk_overlay_set_child(cast(*c.GtkOverlay, cover_box), cover.widget);
-    if (e.page_count > 0) {
-        const bar = c.gtk_progress_bar_new();
-        const page: f64 = @floatFromInt(@min(e.position.page + 1, e.page_count));
-        c.gtk_progress_bar_set_fraction(cast(*c.GtkProgressBar, bar), page / @as(f64, @floatFromInt(e.page_count)));
-        c.gtk_widget_add_css_class(bar, "osd");
-        c.gtk_widget_set_valign(bar, c.GTK_ALIGN_END);
-        // Inside the cover's edges
-        c.gtk_widget_set_halign(bar, c.GTK_ALIGN_CENTER);
-        c.gtk_widget_set_margin_bottom(bar, 6);
-        c.gtk_widget_set_size_request(bar, @max(cover.width - 12, 0), -1);
-        c.gtk_widget_set_can_target(bar, 0);
-        c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, cover_box), bar);
-    }
     const remove_btn = ui.iconButton("window-close-symbolic", "Remove From Recent Documents", &.{ "circular", "osd", "tpz-recent-remove" });
     c.gtk_widget_set_halign(remove_btn, c.GTK_ALIGN_END);
     c.gtk_widget_set_valign(remove_btn, c.GTK_ALIGN_START);
@@ -146,6 +132,20 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
     c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, cover_box), remove_btn);
     ui.connect(remove_btn, "clicked", &onRemoveClicked, self);
     c.gtk_box_append(cast(*c.GtkBox, card), cover_box);
+
+    // The reading progress, under the cover as wide as it; holding its place unknown, for
+    // the titles to line up
+    const bar = c.gtk_progress_bar_new();
+    if (e.page_count > 0) {
+        const page: f64 = @floatFromInt(@min(e.position.page + 1, e.page_count));
+        c.gtk_progress_bar_set_fraction(cast(*c.GtkProgressBar, bar), page / @as(f64, @floatFromInt(e.page_count)));
+    } else {
+        c.gtk_widget_set_opacity(bar, 0);
+    }
+    c.gtk_widget_set_halign(bar, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_size_request(bar, cover.width, -1);
+    c.gtk_widget_set_can_target(bar, 0);
+    c.gtk_box_append(cast(*c.GtkBox, card), bar);
 
     const title = c.gtk_label_new(basename(e.path).ptr);
     const title_label = cast(*c.GtkLabel, title);
