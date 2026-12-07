@@ -9,6 +9,7 @@ const StartPage = @import("../StartPage.zig");
 const recents = @import("../../recents.zig");
 const properties = @import("../../properties.zig");
 const menus = @import("../../menus.zig");
+const keymap = @import("../../keymap.zig");
 const ui = @import("../../ui.zig");
 const cast = ui.cast;
 
@@ -134,12 +135,12 @@ pub fn create() Details {
     const batch_list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
     c.gtk_list_box_set_selection_mode(batch_list, c.GTK_SELECTION_NONE);
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, batch_list), "boxed-list");
-    const batch_export_row = toolRow(batch_list, "Export All…");
-    const batch_merge_row = toolRow(batch_list, "Merge PDFs…");
-    const batch_compress_row = toolRow(batch_list, "Compress All…");
-    const batch_flatten_row = toolRow(batch_list, "Flatten All…");
-    const batch_protect_row = toolRow(batch_list, "Protect All…");
-    const batch_repair_row = toolRow(batch_list, "Repair All…");
+    const batch_export_row = toolRow(batch_list, "Export All…", .export_document);
+    const batch_merge_row = toolRow(batch_list, "Merge PDFs…", .merge_documents);
+    const batch_compress_row = toolRow(batch_list, "Compress All…", .compress_document);
+    const batch_flatten_row = toolRow(batch_list, "Flatten All…", .flatten_document);
+    const batch_protect_row = toolRow(batch_list, "Protect All…", .protect_document);
+    const batch_repair_row = toolRow(batch_list, "Repair All…", .repair_document);
     c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, batch_list));
 
     const multi_scrolled = c.gtk_scrolled_window_new();
@@ -206,15 +207,10 @@ pub fn connect(self: *Details) void {
     ui.connect(self.remove_btn, "clicked", &onRemoveClicked, self);
     ui.connect(self.select_all_btn, "clicked", &onSelectAllClicked, self);
     ui.connect(self.clear_sel_btn, "clicked", &onClearSelClicked, self);
-    ui.connect(self.batch_export_row, "activated", &onBatchExport, self);
-    ui.connect(self.batch_merge_row, "activated", &onBatchMerge, self);
-    ui.connect(self.batch_compress_row, "activated", &onBatchCompress, self);
-    ui.connect(self.batch_flatten_row, "activated", &onBatchFlatten, self);
-    ui.connect(self.batch_protect_row, "activated", &onBatchProtect, self);
-    ui.connect(self.batch_repair_row, "activated", &onBatchRepair, self);
 }
 
-fn toolRow(list: *c.GtkListBox, title: [*:0]const u8) *c.AdwActionRow {
+/// Runs the window's `action` on the selected files, as its menu item does
+fn toolRow(list: *c.GtkListBox, title: [*:0]const u8, comptime action: keymap.Action) *c.AdwActionRow {
     const row: *c.AdwActionRow = cast(*c.AdwActionRow, c.adw_action_row_new());
     c.adw_preferences_row_set_title(cast(*c.AdwPreferencesRow, row), title);
     c.gtk_list_box_row_set_activatable(cast(*c.GtkListBoxRow, row), 1);
@@ -222,6 +218,8 @@ fn toolRow(list: *c.GtkListBox, title: [*:0]const u8) *c.AdwActionRow {
     c.gtk_widget_add_css_class(arrow, "dim-label");
     c.adw_action_row_add_suffix(row, arrow);
     c.gtk_list_box_append(list, cast(*c.GtkWidget, row));
+    const name: [:0]const u8 = "win." ++ comptime action.info().menu.?;
+    ui.connect(row, "activated", &onToolRow, @constCast(name.ptr));
     return row;
 }
 
@@ -384,26 +382,6 @@ fn onClearSelClicked(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Details, userdata orelse return).startPage().clearSelection();
 }
 
-fn onBatchExport(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Details, userdata orelse return).startPage().exportFromTools();
-}
-
-fn onBatchMerge(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Details, userdata orelse return).startPage().mergeFromTools();
-}
-
-fn onBatchCompress(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Details, userdata orelse return).startPage().rewriteFromTools(.compress);
-}
-
-fn onBatchFlatten(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Details, userdata orelse return).startPage().rewriteFromTools(.flatten);
-}
-
-fn onBatchProtect(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Details, userdata orelse return).startPage().rewriteFromTools(.protect);
-}
-
-fn onBatchRepair(_: *c.AdwActionRow, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Details, userdata orelse return).startPage().rewriteFromTools(.repair);
+fn onToolRow(row: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
+    _ = c.gtk_widget_activate_action(row, cast([*:0]const u8, userdata orelse return), null);
 }
