@@ -74,7 +74,7 @@ pub const Dialog = struct {
         _ = c.adw_dialog_close(self.dialog);
     }
 
-    pub fn group(self: Dialog, title: [*:0]const u8, description: ?[*:0]const u8) *c.AdwPreferencesGroup {
+    pub fn group(self: Dialog, title: ?[*:0]const u8, description: ?[*:0]const u8) *c.AdwPreferencesGroup {
         return rows.group(self.page, title, description);
     }
 };

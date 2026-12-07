@@ -32,7 +32,7 @@ pub fn show(
 ) void {
     const state = allocator.create(State) catch return;
     const d = tools.Dialog.create("Flatten PDF", "_Flatten…", unsaved);
-    const g = d.group("Merge into the Pages", "They look the same but can no longer be edited");
+    const g = d.group(null, "Flattened items look the same but can't be edited");
     state.* = .{
         .allocator = allocator,
         .dialog = d,
