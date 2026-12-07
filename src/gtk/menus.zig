@@ -133,7 +133,7 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     });
     appendSection(root, &.{
         .{ "_Continuous", "win.continuous" },
-        .{ "_Dual", "win.dual-page" },
+        .{ "_Dual Page", "win.dual-page" },
         .{ "_Odd Pages Left", "win.odd-left" },
         .{ "Right _to Left", "win.rtl" },
     });
