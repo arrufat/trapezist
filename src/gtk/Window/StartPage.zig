@@ -29,6 +29,8 @@ open_button: *c.GtkWidget,
 details: Details,
 /// As last read, for the cards' details
 listed: ?recents.List = null,
+/// What the cards show of `listed`, to leave them be while it stays the same
+listed_stamp: u64 = 0,
 
 fn window(self: *StartPage) *Window {
     return @alignCast(@fieldParentPtr("start_page", self));
@@ -98,6 +100,15 @@ pub fn deinit(self: *StartPage) void {
 /// List the documents still on disk
 pub fn refresh(self: *StartPage) void {
     const w = self.window();
+    var list = recents.load(w.allocator);
+    // As on most refreshes, the window coming to the front, nothing shown changed
+    const stamp = shownStamp(list);
+    if (self.listed != null and stamp == self.listed_stamp) {
+        list.deinit();
+        // The file's size and times, and "Today" turning to "Yesterday", may have
+        return self.showSelected();
+    }
+    self.listed_stamp = stamp;
     // Selected again once listed, else the newest
     var selected_buf: [std.fs.max_path_bytes]u8 = undefined;
     const selected: ?[]const u8 = if (self.selectedCard()) |card| blk: {
@@ -107,11 +118,11 @@ pub fn refresh(self: *StartPage) void {
     } else null;
     c.gtk_flow_box_remove_all(self.grid);
     if (self.listed) |*l| l.deinit();
-    self.listed = recents.load(w.allocator);
+    self.listed = list;
     var shown: usize = 0;
-    for (self.listed.?.items.items) |e| {
+    for (list.items.items) |e| {
         if (shown == shown_max) break;
-        if (c.g_file_test(e.path.ptr, c.G_FILE_TEST_EXISTS) == 0) continue;
+        if (!listable(e)) continue;
         self.addCard(e);
         shown += 1;
     }
@@ -120,6 +131,36 @@ pub fn refresh(self: *StartPage) void {
     const card = (if (selected) |p| self.cardOf(p) else null) orelse
         cast(*c.GtkWidget, c.gtk_flow_box_get_child_at_index(self.grid, 0) orelse return);
     c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));
+}
+
+fn listable(e: recents.Entry) bool {
+    return c.g_file_test(e.path.ptr, c.G_FILE_TEST_EXISTS) != 0;
+}
+
+/// Of all that the cards and their details show of `list`, pictures included
+fn shownStamp(list: recents.List) u64 {
+    var h: std.hash.Wyhash = .init(0);
+    var shown: usize = 0;
+    for (list.items.items) |e| {
+        if (shown == shown_max) break;
+        if (!listable(e)) continue;
+        shown += 1;
+        h.update(e.path);
+        h.update(std.mem.asBytes(&e.page_count));
+        h.update(std.mem.asBytes(&e.position.page));
+        h.update(std.mem.asBytes(&e.opened));
+        for ([_]?[:0]u8{ e.title, e.author, e.format }) |text| {
+            // Its length first, so that no text runs into the next
+            const t = text orelse "";
+            h.update(std.mem.asBytes(&t.len));
+            h.update(t);
+        }
+        for ([_]recents.Picture{ .cover, .page }) |picture| {
+            const modified = recents.pictureModified(e.path, picture) orelse 0;
+            h.update(std.mem.asBytes(&modified));
+        }
+    }
+    return h.final();
 }
 
 /// Listing some, under the window's title "Recent Documents"
@@ -145,9 +186,13 @@ fn selectedCard(self: *StartPage) ?*c.GtkWidget {
 }
 
 fn onSelectionChanged(_: *c.GtkFlowBox, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    cast(*StartPage, userdata orelse return).showSelected();
+}
+
+/// The selected card's details, in the sidebar
+fn showSelected(self: *StartPage) void {
     const card = self.selectedCard() orelse return;
-    const list = &(self.listed orelse return);
+    const list = self.listed orelse return;
     const i = list.find(childPath(card) orelse return) orelse return;
     self.details.show(list.items.items[i], if (coverOfCard(card)) |cover| cover.cover else null);
 }
