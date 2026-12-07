@@ -30,7 +30,8 @@ pub fn tr(msgid: [*:0]const u8) [*:0]const u8 {
 
 /// The translation for `n`, which picks between `one` and `many` in English
 pub fn trn(one: [*:0]const u8, many: [*:0]const u8, n: usize) [*:0]const u8 {
-    return c.g_dngettext(domain, one, many, n);
+    // gulong is 32 bits on Windows; past that, any large count picks the plural
+    return c.g_dngettext(domain, one, many, std.math.lossyCast(c.gulong, n));
 }
 
 /// Marks a string for translation where it can't be translated yet, as in a table
@@ -41,7 +42,7 @@ pub fn mark(comptime msgid: [:0]const u8) [:0]const u8 {
 /// printf into `buf`, cut short to fit; `args` are C values, strings null-terminated
 pub fn print(buf: []u8, format: [*:0]const u8, args: anytype) [:0]const u8 {
     std.debug.assert(buf.len > 0);
-    const n = @call(.auto, c.g_snprintf, .{ buf.ptr, @as(c.gulong, buf.len), format } ++ args);
+    const n = @call(.auto, c.g_snprintf, .{ buf.ptr, @as(c.gulong, @intCast(buf.len)), format } ++ args);
     const len = @min(@as(usize, @intCast(@max(n, 0))), buf.len - 1);
     return buf[0..len :0];
 }
