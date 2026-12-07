@@ -23,7 +23,7 @@ const shown_max = 24;
 /// Switches between "none" and "recents"
 root: *c.GtkStack,
 grid: *c.GtkFlowBox,
-/// Runs Open Document, nothing listed; once some are, the header bar's does
+/// Runs Open Document, nothing listed; once some are, the main menu has it
 open_button: *c.GtkWidget,
 /// The selected card's, in the window's sidebar
 details: Details,

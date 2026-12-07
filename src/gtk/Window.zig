@@ -89,8 +89,6 @@ annot_bar: *Annotator.Bar,
 doc_menu_btn: *c.GtkWidget,
 /// Holds the page indicator, hidden without a document; narrow windows hide the indicator
 page_slot: *c.GtkWidget,
-/// Open Document in the header bar, on a start page listing recent ones
-start_open_btn: *c.GtkWidget,
 /// Leaves Organize Pages
 organize_done: *c.GtkWidget,
 /// Shown without a document
@@ -200,9 +198,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     // Left header controls (Open is in the main menu)
     const sidebar_btn = ui.iconButton("sidebar-show-symbolic", "Toggle Sidebar (Ctrl+B / Tab)", &.{});
     c.adw_header_bar_pack_start(header_bar, sidebar_btn);
-    const start_open_btn = ui.iconButton("document-open-symbolic", "Open Document (Ctrl+O)", &.{});
-    c.gtk_widget_set_visible(start_open_btn, 0);
-    c.adw_header_bar_pack_start(header_bar, start_open_btn);
 
     // Page indicator: [ entry ] / N
     const page_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 4));
@@ -342,7 +337,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .annot_bar = annot_bar,
         .doc_menu_btn = doc_menu_btn,
         .page_slot = page_slot,
-        .start_open_btn = start_open_btn,
         .organize_done = organize_done,
         .start_page = start_page,
         .page_zoom = page_zoom,
@@ -359,7 +353,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     self.layout.fit_width_padding = 0;
 
     connect(start_page.open_button, "clicked", actionSignal(.open_file), self);
-    connect(start_open_btn, "clicked", actionSignal(.open_file), self);
     self.start_page.connect();
     self.start_page.refresh();
     // Other instances change the list too
@@ -605,7 +598,6 @@ fn showStartChrome(self: *Window, start: bool) void {
     c.gtk_widget_set_visible(self.page_slot, @intFromBool(!start));
     c.gtk_widget_set_visible(self.doc_menu_btn, @intFromBool(!start));
     const listing = start and self.start_page.listing();
-    c.gtk_widget_set_visible(self.start_open_btn, @intFromBool(listing));
     if (start) c.adw_window_title_set_title(self.window_title, if (listing) "Recent Documents" else "");
     self.sidebar.setVisible(!start and c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0);
 }
