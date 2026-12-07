@@ -233,6 +233,8 @@ const wasm_sjlj_flags = [_][]const u8{
 
 /// The calls trapezist.h declares, by the last word before each declaration's parenthesis
 fn cApiNames(b: *std.Build) []const []const u8 {
+    // Read while configuring, which is cached: a call added to the header must configure again
+    b.dependOnFileContents(b.path("src/capi/trapezist.h"));
     const header = b.root.root_dir.handle.readFileAlloc(b.graph.io, "src/capi/trapezist.h", b.allocator, .unlimited) catch |err|
         std.debug.panic("Reading trapezist.h: {t}", .{err});
     var names: std.ArrayList([]const u8) = .empty;
