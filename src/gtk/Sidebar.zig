@@ -77,6 +77,10 @@ search_entry: *c.GtkSearchEntry,
 search_bar: *c.GtkWidget,
 search_count: *c.GtkLabel,
 search_options_btn: *c.GtkWidget,
+/// The options popover's content, where the start page adds what it searches, and its
+/// check buttons for the options
+search_options_box: *c.GtkBox,
+search_option_checks: *c.GtkWidget,
 /// The search options, as stateful boolean actions in the "search" group
 search_options: *c.GActionMap,
 /// The views (pages, outline, annotations) or the search results
@@ -195,7 +199,8 @@ pub fn create(
         defer c.g_object_unref(act);
         c.g_action_map_add_action(cast(*c.GActionMap, options_group), cast(*c.GAction, act));
     }
-    const options_btn = searchOptionsButton();
+    const options = searchOptionsButton();
+    const options_btn = options.button;
     c.gtk_box_append(search_bar, options_btn);
     c.gtk_widget_insert_action_group(search_bar_w, "search", cast(*c.GActionGroup, options_group));
     c.g_object_unref(options_group);
@@ -291,6 +296,8 @@ pub fn create(
         .search_bar = search_bar_w,
         .search_count = search_count,
         .search_options_btn = options_btn,
+        .search_options_box = options.box,
+        .search_option_checks = options.checks,
         .search_options = cast(*c.GActionMap, options_group),
         .content = content,
         .switcher = switcher_w,
@@ -1050,9 +1057,11 @@ pub fn setSearchMode(self: *Sidebar, on: bool) void {
 }
 
 /// A button for the search options, as actions in a "search" group above it
-pub fn searchOptionsButton() *c.GtkWidget {
+fn searchOptionsButton() struct { button: *c.GtkWidget, box: *c.GtkBox, checks: *c.GtkWidget } {
     // Check buttons rather than a menu model keep the popover open while toggling
+    const box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6));
     const options_box: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0));
+    c.gtk_box_append(box, cast(*c.GtkWidget, options_box));
     for (search_option_items) |item| {
         var detailed: [64]u8 = undefined;
         const name = std.fmt.bufPrintSentinel(&detailed, "search.{s}", .{item[1]}, 0) catch unreachable;
@@ -1061,14 +1070,14 @@ pub fn searchOptionsButton() *c.GtkWidget {
         c.gtk_box_append(options_box, check);
     }
     const options_popover = c.gtk_popover_new();
-    c.gtk_popover_set_child(cast(*c.GtkPopover, options_popover), cast(*c.GtkWidget, options_box));
+    c.gtk_popover_set_child(cast(*c.GtkPopover, options_popover), cast(*c.GtkWidget, box));
     const options_btn = c.gtk_menu_button_new();
     c.gtk_menu_button_set_icon_name(cast(*c.GtkMenuButton, options_btn), "view-more-symbolic");
     c.gtk_menu_button_set_popover(cast(*c.GtkMenuButton, options_btn), options_popover);
     c.gtk_widget_add_css_class(options_btn, "flat");
     c.gtk_widget_set_tooltip_text(options_btn, tr("Search Options"));
     c.gtk_widget_set_valign(options_btn, c.GTK_ALIGN_CENTER);
-    return options_btn;
+    return .{ .button = options_btn, .box = box, .checks = cast(*c.GtkWidget, options_box) };
 }
 
 pub fn searchOptions(self: *const Sidebar) Search.Options {
