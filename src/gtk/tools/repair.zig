@@ -34,10 +34,14 @@ pub fn show(
     const state = allocator.create(State) catch return;
     const d = tools.Dialog.create("Repair PDF", "_Repair…", unsaved);
 
-    _ = if (broken)
-        d.group("Damaged File", "The repaired copy opens in other apps too")
-    else
-        d.group("No Damage Found", "The file is intact");
+    // What was found, as a row of its own, not as a group's title
+    const status = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
+    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, status), if (broken) "File Is Damaged" else "No Damage Found");
+    c.adw_action_row_set_subtitle(status, if (broken) "The repaired copy opens in other apps too" else "The file is intact");
+    const icon = c.gtk_image_new_from_icon_name(if (broken) "dialog-warning-symbolic" else "emblem-ok-symbolic");
+    c.gtk_widget_add_css_class(icon, if (broken) "warning" else "success");
+    c.adw_action_row_add_prefix(status, icon);
+    c.adw_preferences_group_add(d.group(null, null), ui.cast(*c.GtkWidget, status));
 
     const forms = d.group("Forms", null);
     const redraw = rows.switchRow(forms, "Redraw Form Fields", "For apps that show fields blank", last.redraw_fields);
