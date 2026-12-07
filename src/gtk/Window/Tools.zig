@@ -379,7 +379,7 @@ fn showSplit(self: *Tools) void {
     const pw: ?[:0]const u8 = if (self.password.len > 0) self.password.slice() else null;
     const count = Document.pageCountOfFile(ctx, path, pw) catch {
         self.forget();
-        return w.showToast("Couldn't read the PDF (it may be password-protected)");
+        return w.showToast("Couldn't read the PDF. It may be password protected.");
     };
     if (count == 0) {
         self.forget();
