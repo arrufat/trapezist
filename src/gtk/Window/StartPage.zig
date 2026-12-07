@@ -55,12 +55,9 @@ pub const Sort = enum {
 root: *c.GtkStack,
 /// Switches between "grid" and "no-matches" inside "recents"
 recents_stack: *c.GtkStack,
-/// The search entry, and the options of a full-text search, in place of the window's title
-search_box: *c.GtkWidget,
-search_entry: *c.GtkSearchEntry,
-options_btn: *c.GtkWidget,
-/// Shows the window's title, or `search_box` while searching; the window sets it
-title_stack: *c.GtkStack = undefined,
+/// The window's search entry, in its header bar, shared with the document's search; set
+/// in `connect`
+search_entry: *c.GtkSearchEntry = undefined,
 /// How the full-text search goes, over the grid
 search_status: *c.GtkLabel,
 /// Null while not searching
@@ -172,19 +169,6 @@ pub fn create() StartPage {
     _ = c.gtk_stack_add_named(recents_stack, cast(*c.GtkWidget, no_matches), "no-matches");
     c.gtk_stack_set_visible_child_name(recents_stack, "grid");
 
-    const search_entry: *c.GtkSearchEntry = cast(*c.GtkSearchEntry, c.gtk_search_entry_new());
-    c.gtk_search_entry_set_placeholder_text(search_entry, tr("Search recent documents…"));
-    c.gtk_widget_set_hexpand(cast(*c.GtkWidget, search_entry), 1);
-    c.gtk_widget_set_valign(cast(*c.GtkWidget, search_entry), c.GTK_ALIGN_CENTER);
-    const options_btn = Sidebar.searchOptionsButton();
-    c.gtk_widget_set_visible(options_btn, 0);
-    const search_row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
-    c.gtk_box_append(cast(*c.GtkBox, search_row), cast(*c.GtkWidget, search_entry));
-    c.gtk_box_append(cast(*c.GtkBox, search_row), options_btn);
-    const search_box = c.adw_clamp_new();
-    c.adw_clamp_set_maximum_size(cast(*c.AdwClamp, search_box), 400);
-    c.adw_clamp_set_child(cast(*c.AdwClamp, search_box), search_row);
-
     const search_status = cast(*c.GtkLabel, c.gtk_label_new(""));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_status), "caption");
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_status), "dim-label");
@@ -226,9 +210,6 @@ pub fn create() StartPage {
     return .{
         .root = root,
         .recents_stack = recents_stack,
-        .search_box = search_box,
-        .search_entry = search_entry,
-        .options_btn = options_btn,
         .search_status = search_status,
         .open_header_btn = open_header_btn,
         .search_btn = search_btn,
@@ -285,13 +266,12 @@ pub fn connect(self: *StartPage) void {
     ui.connect(self.grid, "selected-children-changed", &onSelectionChanged, self);
     ui.connect(self.search_btn, "toggled", &onNameSearchToggled, self);
     ui.connect(w.preview.sidebar.search_toggle, "toggled", &onTextSearchToggled, self);
+    self.search_entry = w.sidebar.search_entry;
     ui.connect(self.search_entry, "search-changed", &onSearchChanged, self);
     ui.connect(self.search_entry, "activate", &onSearchActivate, self);
     ui.connect(self.search_entry, "stop-search", &onSearchStop, self);
-    // The preview's options, as the preview searches the same
-    const options = cast(*c.GActionGroup, w.preview.sidebar.search_options);
-    c.gtk_widget_insert_action_group(self.options_btn, "search", options);
-    ui.connect(options, "action-state-changed", &onSearchOptionChanged, self);
+    // Shared by the document's search and the preview's
+    ui.connect(w.sidebar.search_options, "action-state-changed", &onSearchOptionChanged, self);
     ui.connect(self.reset_filter_btn, "clicked", &onResetFilters, self);
     ui.connect(self.filter_action, "change-state", &onFilterChanged, self);
     ui.connect(self.sort_action, "change-state", &onSortChanged, self);
@@ -472,9 +452,11 @@ pub fn openSearch(self: *StartPage, mode: SearchMode) void {
     self.search_mode = mode;
     self.syncSearchButtons();
     const text = mode == .text;
-    c.gtk_widget_set_visible(self.options_btn, @intFromBool(text));
+    const w = self.window();
+    c.gtk_widget_set_visible(w.sidebar.search_options_btn, @intFromBool(text));
+    w.sidebar.setSearchStatus("");
     c.gtk_search_entry_set_placeholder_text(self.search_entry, if (text) tr("Search text in recent documents…") else tr("Search recent documents…"));
-    c.gtk_stack_set_visible_child(self.title_stack, self.search_box);
+    w.showHeaderSearch(true);
     _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.search_entry));
     if (changed) self.searchChanged();
 }
@@ -483,7 +465,7 @@ pub fn closeSearch(self: *StartPage) void {
     if (self.search_mode == null) return;
     self.search_mode = null;
     self.syncSearchButtons();
-    c.gtk_stack_set_visible_child_name(self.title_stack, "title");
+    self.window().showHeaderSearch(false);
     // Its change searches again, as for nothing
     c.gtk_editable_set_text(cast(*c.GtkEditable, self.search_entry), "");
     self.searchChanged();
@@ -515,8 +497,10 @@ fn onSearchStop(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
     cast(*StartPage, userdata orelse return).closeSearch();
 }
 
+/// The document's search shares the entry; it's this page's while searching
 fn onSearchChanged(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*StartPage, userdata orelse return).searchChanged();
+    const self: *StartPage = cast(*StartPage, userdata orelse return);
+    if (self.search_mode != null) self.searchChanged();
 }
 
 fn onSearchOptionChanged(_: *c.GActionGroup, _: [*:0]const u8, _: *c.GVariant, userdata: ?*anyopaque) callconv(.c) void {
@@ -527,7 +511,7 @@ fn onSearchOptionChanged(_: *c.GActionGroup, _: [*:0]const u8, _: *c.GVariant, u
 /// Enter opens the selected document, at its first match for a full-text search
 fn onSearchActivate(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
     const self: *StartPage = cast(*StartPage, userdata orelse return);
-    if (self.selectedCount() != 1) return;
+    if (self.search_mode == null or self.selectedCount() != 1) return;
     self.openSelected();
 }
 

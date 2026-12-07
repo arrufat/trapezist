@@ -70,11 +70,13 @@ root: *c.GtkWidget,
 /// The window adds its main menu button here
 header: *c.AdwHeaderBar,
 toolbar_view: *c.AdwToolbarView,
-/// Search toggle and entry; results replace the views. The window drives the search
+/// Search toggle and entry; results replace the views. The window drives the search, and
+/// puts the document sidebar's entry, count and options in its header bar
 search_toggle: *c.GtkToggleButton,
 search_entry: *c.GtkSearchEntry,
 search_bar: *c.GtkWidget,
 search_count: *c.GtkLabel,
+search_options_btn: *c.GtkWidget,
 /// The search options, as stateful boolean actions in the "search" group
 search_options: *c.GActionMap,
 /// The views (pages, outline, annotations) or the search results
@@ -174,15 +176,14 @@ pub fn create(
     const search_toggle_w = ui.iconToggle("system-search-symbolic", if (details == null) tr("Search Document") else tr("Search Text in Documents"));
     c.adw_header_bar_pack_start(header, search_toggle_w);
 
-    // The search entry, under the header while searching
+    // The search entry, its count and options, for the window's header bar
     const search_bar: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6));
-    const search_bar_w = cast(*c.GtkWidget, search_bar);
-    c.gtk_widget_set_margin_start(search_bar_w, 6);
-    c.gtk_widget_set_margin_end(search_bar_w, 6);
-    c.gtk_widget_set_margin_bottom(search_bar_w, 6);
+    const search_bar_w = cast(*c.GtkWidget, c.g_object_ref_sink(search_bar));
+    c.gtk_widget_set_valign(search_bar_w, c.GTK_ALIGN_CENTER);
     const search_entry: *c.GtkSearchEntry = cast(*c.GtkSearchEntry, c.gtk_search_entry_new());
     c.gtk_widget_set_hexpand(cast(*c.GtkWidget, search_entry), 1);
     c.gtk_editable_set_width_chars(cast(*c.GtkEditable, search_entry), 6);
+    c.gtk_search_entry_set_placeholder_text(search_entry, tr("Search document…"));
     c.gtk_box_append(search_bar, cast(*c.GtkWidget, search_entry));
     const search_count: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(""));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, search_count), "dim-label");
@@ -196,10 +197,8 @@ pub fn create(
     }
     const options_btn = searchOptionsButton();
     c.gtk_box_append(search_bar, options_btn);
-    c.gtk_widget_insert_action_group(cast(*c.GtkWidget, toolbar_view), "search", cast(*c.GActionGroup, options_group));
+    c.gtk_widget_insert_action_group(search_bar_w, "search", cast(*c.GActionGroup, options_group));
     c.g_object_unref(options_group);
-    c.gtk_widget_set_visible(search_bar_w, 0);
-    c.adw_toolbar_view_add_top_bar(toolbar_view, search_bar_w);
 
     const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
     c.gtk_widget_set_vexpand(cast(*c.GtkWidget, stack), 1);
@@ -291,6 +290,7 @@ pub fn create(
         .search_entry = search_entry,
         .search_bar = search_bar_w,
         .search_count = search_count,
+        .search_options_btn = options_btn,
         .search_options = cast(*c.GActionMap, options_group),
         .content = content,
         .switcher = switcher_w,
@@ -344,6 +344,7 @@ pub fn create(
 }
 
 pub fn deinit(self: *Sidebar) void {
+    c.g_object_unref(self.search_bar);
     if (self.outline_scroll != 0) _ = c.g_source_remove(self.outline_scroll);
     self.thumb_labels.deinit();
     self.layers.deinit();
@@ -1037,10 +1038,9 @@ fn onOutlineArrowClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void
 
 // ---------------- Search results ----------------
 
-/// Show the search entry and results in place of the views, or go back to them; a preview
-/// shows only the results, of the start page's search, which drives its toggle
+/// Show the search results in place of the views, or go back to them; a preview's toggle
+/// is the start page's to set
 pub fn setSearchMode(self: *Sidebar, on: bool) void {
-    c.gtk_widget_set_visible(self.search_bar, @intFromBool(on and !self.preview));
     c.gtk_stack_set_visible_child_name(self.content, if (on) "search" else "views");
     c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, @intFromBool(!on));
     if (self.preview) return;
@@ -1078,6 +1078,15 @@ pub fn searchOptions(self: *const Sidebar) Search.Options {
         .ignore_accents = self.searchOption("ignore-accents"),
         .regex = self.searchOption("regex"),
     };
+}
+
+/// Use `other`'s search options, for both to search alike
+pub fn shareSearchOptions(self: *Sidebar, other: *const Sidebar) void {
+    self.search_options = other.search_options;
+    for (search_option_items) |item| {
+        const act = c.g_action_map_lookup_action(self.search_options, item[1].ptr).?;
+        connect(act, "notify::state", &onSearchOptionChanged, self);
+    }
 }
 
 /// Set the search options, as another sidebar had them

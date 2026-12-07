@@ -74,6 +74,8 @@ split_view: *c.AdwOverlaySplitView,
 sidebar_stack: *c.GtkStack,
 toolbar_view: *c.AdwToolbarView,
 window_title: *c.AdwWindowTitle,
+/// Shows `window_title`, or the search entry while searching
+title_stack: *c.GtkStack,
 stack: *c.GtkStack,
 canvas: *c.GtkWidget,
 page_entry: *c.GtkEntry,
@@ -199,9 +201,14 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const header_bar: *c.AdwHeaderBar = cast(*c.AdwHeaderBar, c.adw_header_bar_new());
     // The document's title, or "Recent Documents"; the sidebar has the app's name
     const window_title: *c.AdwWindowTitle = cast(*c.AdwWindowTitle, c.adw_window_title_new("", ""));
-    // or, searching the recent documents, the search entry
+    // or, searching, the search entry: the document's, or the recent documents'
     const title_stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
     _ = c.gtk_stack_add_named(title_stack, cast(*c.GtkWidget, window_title), "title");
+    const search_clamp = c.adw_clamp_new();
+    c.adw_clamp_set_maximum_size(cast(*c.AdwClamp, search_clamp), 400);
+    c.adw_clamp_set_child(cast(*c.AdwClamp, search_clamp), sidebar.search_bar);
+    _ = c.gtk_stack_add_named(title_stack, search_clamp, "search");
+    c.gtk_stack_set_visible_child_name(title_stack, "title");
     c.adw_header_bar_set_title_widget(header_bar, cast(*c.GtkWidget, title_stack));
 
     // Left header controls (Open is in the main menu)
@@ -283,13 +290,12 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     const stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
 
-    var start_page = StartPage.create();
-    _ = c.gtk_stack_add_named(title_stack, start_page.search_box, "search");
-    c.gtk_stack_set_visible_child_name(title_stack, "title");
-    start_page.title_stack = title_stack;
+    const start_page = StartPage.create();
     _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, start_page.root), "empty");
     const preview_sidebar = try Sidebar.create(allocator, &self.preview.thumbs, start_page.details.root, &Preview.onSidebarEvent, &self.preview);
     _ = c.gtk_stack_add_named(sidebar_stack, preview_sidebar.root, "start");
+    // Searching as the document does
+    preview_sidebar.shareSearchOptions(sidebar);
     // The main menu in the start page's sidebar, as in the document's
     c.adw_header_bar_pack_end(preview_sidebar.header, cast(*c.GtkWidget, start_menu_btn));
     // Start page header controls (shown only when listing recent documents)
@@ -343,6 +349,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .sidebar_stack = sidebar_stack,
         .toolbar_view = toolbar_view,
         .window_title = window_title,
+        .title_stack = title_stack,
         .stack = stack,
         .canvas = canvas,
         .page_entry = page_entry,
@@ -968,6 +975,11 @@ fn refreshStartPage(self: *Window) void {
 }
 
 /// "Recent Documents" over the cards, none over the prompt to open one
+/// The search entry in place of the title, or the title again
+pub fn showHeaderSearch(self: *Window, on: bool) void {
+    c.gtk_stack_set_visible_child_name(self.title_stack, if (on) "search" else "title");
+}
+
 fn syncStartTitle(self: *Window) void {
     const has_items = self.start_page.listing();
     c.adw_window_title_set_title(self.window_title, if (has_items) tr("Recent Documents") else "");
@@ -2003,7 +2015,7 @@ fn onKeyPressed(
                 return 1;
             }
             if ((state & keymap.Mod.CONTROL) == 0) return 0;
-        } else if (c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.sidebar.search_entry)) != 0) {
+        } else if (self.find.active and c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.sidebar.search_entry)) != 0) {
             if (keyval == keymap.Key.Escape) {
                 self.find.leave(true);
                 return 1;
@@ -2079,7 +2091,7 @@ fn onSidebarEvent(userdata: ?*anyopaque, event: Sidebar.Event) void {
             .delete => self.bookmarks.edit(e.index, .remove),
         },
         .search_result => |index| self.find.select(index),
-        .search_options => self.find.perform(),
+        .search_options => if (self.find.active) self.find.perform(),
         .tab_shown => {},
     }
 }

@@ -1,5 +1,5 @@
-//! Document search from the sidebar, scanned in idle-time slices, matches stepped
-//! through on the page
+//! Document search, from the entry in the header bar, scanned in idle-time slices; the
+//! matches are listed in the sidebar and stepped through on the page
 const Find = @This();
 
 const std = @import("std");
@@ -21,10 +21,8 @@ search: Search,
 idle: c.guint = 0,
 /// Selects `search.current` once the sidebar has laid its results out
 select_idle: c.guint = 0,
-/// The sidebar shows the entry and matches; the page highlights them
+/// The header bar shows the entry, the sidebar the matches; the page highlights them
 active: bool = false,
-/// Sidebar was open when searching began; closed again after if not
-sidebar_shown_before: bool = false,
 
 pub fn init(allocator: Allocator) Find {
     return .{ .search = .init(allocator) };
@@ -53,30 +51,34 @@ pub fn connect(self: *Find) void {
     ui.connect(sidebar.search_entry, "stop-search", &onStop, self);
 }
 
-/// Open the sidebar if needed and focus the search entry
+/// Focus the search entry, in the header bar; the sidebar stays as it is
 pub fn enter(self: *Find) void {
     const w = self.window();
     w.setChromeVisible(true);
-    const shown = c.adw_overlay_split_view_get_show_sidebar(w.split_view) != 0;
-    if (!self.active) {
-        self.active = true;
-        self.sidebar_shown_before = shown;
-        w.sidebar.setSearchMode(true);
-    }
-    if (!shown) c.adw_overlay_split_view_set_show_sidebar(w.split_view, 1);
+    self.activate();
     _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, self.entry()));
     c.gtk_editable_select_region(self.entry(), 0, -1);
 }
 
-/// Restore the sidebar's views, or close it if it opened for search
+fn activate(self: *Find) void {
+    if (self.active) return;
+    const w = self.window();
+    self.active = true;
+    c.gtk_widget_set_visible(w.sidebar.search_options_btn, 1);
+    c.gtk_search_entry_set_placeholder_text(w.sidebar.search_entry, tr("Search document…"));
+    w.sidebar.setSearchMode(true);
+    w.showHeaderSearch(true);
+}
+
+/// Back to the title, and the sidebar's views
 pub fn leave(self: *Find, focus_canvas: bool) void {
     if (!self.active) return;
     const w = self.window();
     self.active = false;
     w.sidebar.setSearchMode(false);
+    w.showHeaderSearch(false);
     c.gtk_editable_set_text(self.entry(), "");
     self.clear(true);
-    if (!self.sidebar_shown_before) c.adw_overlay_split_view_set_show_sidebar(w.split_view, 0);
     Canvas.queueDraw(w.canvas);
     if (focus_canvas) _ = c.gtk_widget_grab_focus(w.canvas);
 }
@@ -145,12 +147,7 @@ pub fn adopt(self: *Find, other: *Search, index: usize, options: Search.Options)
     const w = self.window();
     // Searching nothing yet, these don't restart it
     w.sidebar.setSearchOptions(options);
-    if (!self.active) {
-        self.active = true;
-        self.sidebar_shown_before = c.adw_overlay_split_view_get_show_sidebar(w.split_view) != 0;
-        w.sidebar.setSearchMode(true);
-    }
-    c.adw_overlay_split_view_set_show_sidebar(w.split_view, 1);
+    self.activate();
     self.clear(true);
     std.mem.swap(Search, &self.search, other);
     other.clear();
@@ -235,12 +232,15 @@ fn onToggled(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
 }
 
 /// Sidebar callbacks carry the window
+/// The start page shares the entry; it's this search's while active
 fn onChanged(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Find, userdata orelse return).perform();
+    const self: *Find = cast(*Find, userdata orelse return);
+    if (self.active) self.perform();
 }
 
 fn onActivate(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Find, userdata orelse return).step(1);
+    const self: *Find = cast(*Find, userdata orelse return);
+    if (self.active) self.step(1);
 }
 
 fn onStop(_: *c.GtkSearchEntry, userdata: ?*anyopaque) callconv(.c) void {
