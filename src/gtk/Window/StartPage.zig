@@ -409,6 +409,15 @@ pub fn rewriteFromTools(self: *StartPage, kind: BatchTools.RewriteKind) void {
     self.batch.rewrite(kind, pdfs.items);
 }
 
+/// Its buttons in the window's header bar, while it shows and lists some
+pub fn showHeaderButtons(self: *StartPage, shown: bool) void {
+    if (!shown) self.toggleSearch(false);
+    const visible = @intFromBool(shown and self.listing());
+    c.gtk_widget_set_visible(self.open_header_btn, visible);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.search_btn), visible);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.filter_btn), visible);
+}
+
 pub fn toggleSearch(self: *StartPage, active: bool) void {
     if (active and !self.has_listable) return;
     c.gtk_search_bar_set_search_mode(self.search_bar, @intFromBool(active));

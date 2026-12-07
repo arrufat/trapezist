@@ -601,10 +601,7 @@ fn showStartChrome(self: *Window, start: bool) void {
         self.syncStartTitle();
         menus.enableForFiles(self.window);
     } else {
-        self.start_page.toggleSearch(false);
-        c.gtk_widget_set_visible(self.start_page.open_header_btn, 0);
-        c.gtk_widget_set_visible(cast(*c.GtkWidget, self.start_page.search_btn), 0);
-        c.gtk_widget_set_visible(cast(*c.GtkWidget, self.start_page.filter_btn), 0);
+        self.start_page.showHeaderButtons(false);
     }
     self.sidebar.setVisible(!start and c.adw_overlay_split_view_get_show_sidebar(self.split_view) != 0);
 }
@@ -928,9 +925,7 @@ fn refreshStartPage(self: *Window) void {
 fn syncStartTitle(self: *Window) void {
     const has_items = self.start_page.listing();
     c.adw_window_title_set_title(self.window_title, if (has_items) "Recent Documents" else "");
-    c.gtk_widget_set_visible(self.start_page.open_header_btn, @intFromBool(has_items));
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.start_page.search_btn), @intFromBool(has_items));
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, self.start_page.filter_btn), @intFromBool(has_items));
+    self.start_page.showHeaderButtons(true);
 }
 
 /// Where reading is in every window, for when the app quits without closing them
