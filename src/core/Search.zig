@@ -141,6 +141,20 @@ pub fn stepPage(self: *Search, doc: *Document) ?usize {
     return pos;
 }
 
+/// Take on `other`, a search of the same document, as far as it got
+pub fn copyFrom(self: *Search, other: *const Search) !void {
+    self.clear();
+    errdefer self.clear();
+    self.options = other.options;
+    try self.query.appendSlice(self.allocator, other.query.items);
+    if (other.needle) |n| self.needle = try self.allocator.dupeSentinel(u8, n, 0);
+    try self.pending.appendSlice(self.allocator, other.pending.items);
+    self.next_pending = other.next_pending;
+    try self.matches.ensureTotalCapacity(self.allocator, other.matches.items.len);
+    for (other.matches.items) |m| self.matches.appendAssumeCapacity(try m.clone(self.allocator));
+    self.current = other.current;
+}
+
 /// The index in `matches` of the first match on page `page_index` or after it
 pub fn firstOnOrAfter(self: *const Search, page_index: usize) usize {
     return std.sort.partitionPoint(SearchMatch, self.matches.items, page_index, struct {
@@ -225,6 +239,17 @@ test "search scans from the anchor, keeps matches sorted, and refines" {
     try std.testing.expectEqual(@as(usize, 3), search.pending.items.len);
     while (search.isRunning()) _ = search.stepPage(doc);
     try std.testing.expectEqual(@as(usize, 3), search.matches.items.len);
+
+    // A copy owns its matches, and refines as the search it came from would
+    var copy = Search.init(alloc);
+    defer copy.deinit();
+    try copy.copyFrom(&search);
+    search.clear();
+    try std.testing.expectEqualStrings("alpha", copy.queryText());
+    try std.testing.expectEqual(@as(usize, 3), copy.matches.items.len);
+    try std.testing.expectEqualStrings("gamma alpha beta", copy.matches.items[2].context.?);
+    try copy.start(doc.pageCount(), "alpha b", 0, .{ .case_sensitive = true });
+    try std.testing.expectEqualSlices(usize, &.{ 0, 1, 2 }, copy.pending.items);
 }
 
 test "whole words, regexps and accents" {

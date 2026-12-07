@@ -312,6 +312,15 @@ pub const SearchMatch = struct {
     match_start: usize = 0,
     match_len: usize = 0,
 
+    /// A copy owning its own `more` and `context`
+    pub fn clone(self: SearchMatch, allocator: Allocator) !SearchMatch {
+        var copy = self;
+        copy.more = try allocator.dupe(SelectionRect, self.more);
+        errdefer allocator.free(copy.more);
+        copy.context = if (self.context) |cx| try allocator.dupeSentinel(u8, cx, 0) else null;
+        return copy;
+    }
+
     /// Frees `more` and `context`
     pub fn deinit(self: SearchMatch, allocator: Allocator) void {
         allocator.free(self.more);

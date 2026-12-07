@@ -130,6 +130,16 @@ pub fn count(self: *const FullText, path: []const u8) ?usize {
     return null;
 }
 
+/// The finished search of the document at `path` for `query` with `options`, if it has one
+pub fn finished(self: *const FullText, path: []const u8, query: []const u8, options: Search.Options) ?*const Search {
+    const q = self.query orelse return null;
+    if (self.invalid or !std.mem.eql(u8, q, query) or !std.meta.eql(self.options, options)) return null;
+    for (self.entries.items) |*e| if (std.mem.eql(u8, e.path, path)) {
+        return if (e.done and !e.failed) &e.search else null;
+    };
+    return null;
+}
+
 pub const Progress = struct { searched: usize, total: usize, failed: usize };
 
 pub fn progress(self: *const FullText) Progress {

@@ -320,6 +320,13 @@ fn performSearch(self: *Preview) void {
     const query = self.query orelse return self.clearSearch();
     const doc = self.doc orelse return self.clearSearch();
     const options = self.search_options;
+    // The start page's search may have been through it already
+    if (self.window().start_page.full_text.finished(self.path.?, query, options)) |found| {
+        self.search.copyFrom(found) catch return self.clearSearch();
+        self.sidebar.searchCleared();
+        self.sidebar.searchInserted(0, self.search.matches.items.len);
+        return;
+    }
     self.search.start(doc.pageCount(), query, 0, options) catch return self.clearSearch();
     self.sidebar.searchCleared();
     if (!doc.searchNeedleValid(self.search.needleText(), options)) {
