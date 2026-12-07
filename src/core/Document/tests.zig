@@ -1140,6 +1140,38 @@ test "pages are extracted to a new PDF, leaving the document as it was" {
     try std.testing.expect(out.textAt(1, 80, 85));
 }
 
+test "mergeFiles and extractPagesFromFile operate on PDFs on disk" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const src_a = tmpPath("trapezist_merge_a.pdf");
+    const src_b = tmpPath("trapezist_merge_b.pdf");
+    const merged = tmpPath("trapezist_merged.pdf");
+    const split = tmpPath("trapezist_split.pdf");
+    try writePagesPdf(io, src_a);
+    defer std.Io.Dir.deleteFileAbsolute(io, src_a) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, src_b) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, merged) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, split) catch {};
+
+    const ctx = Document.newContext().?;
+    defer Document.freeContext(ctx);
+
+    try std.testing.expectEqual(@as(usize, 4), try Document.pageCountOfFile(ctx, src_a, null));
+    try Document.extractPagesFromFile(alloc, ctx, src_a, null, &.{ 0, 3 }, src_b);
+    try Document.mergeFiles(ctx, &.{ src_b.ptr, src_a.ptr }, merged);
+
+    const out = try Document.open(alloc, io, merged, null, &err_buf);
+    defer out.deinit();
+    try expectWidths(out, &.{ 100, 400, 100, 200, 300, 400 });
+
+    try Document.extractPagesFromFile(alloc, ctx, merged, null, &.{ 1, 2 }, split);
+    const split_doc = try Document.open(alloc, io, split, null, &err_buf);
+    defer split_doc.deinit();
+    try expectWidths(split_doc, &.{ 400, 100 });
+}
+
 test "a search matches over lines and soft hyphens, but not pages, which wordsFrom follows" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

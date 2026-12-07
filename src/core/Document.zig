@@ -2595,6 +2595,33 @@ pub fn rewriteFile(
     Write.rewrite(mupdf.context(ctx), src_path_z.ptr, pw, dest_path_z.ptr, rw, &w) catch return error.RewriteFailed;
 }
 
+/// Merge all pages of `sources`, in order, into a new PDF at `dest_path_z`; on any thread
+pub fn mergeFiles(ctx: *mupdf.Ctx, sources: []const [*:0]const u8, dest_path_z: [:0]const u8) !void {
+    Write.mergeFiles(mupdf.context(ctx), sources, dest_path_z.ptr) catch return error.MergeFailed;
+}
+
+/// Extract 0-based `pages` from `src_path_z` into a new PDF at `dest_path_z`; on any thread
+pub fn extractPagesFromFile(
+    allocator: Allocator,
+    ctx: *mupdf.Ctx,
+    src_path_z: [:0]const u8,
+    password_z: ?[:0]const u8,
+    pages: []const usize,
+    dest_path_z: [:0]const u8,
+) !void {
+    const idx = try allocator.alloc(c_int, pages.len);
+    defer allocator.free(idx);
+    for (pages, idx) |p, *i| i.* = @intCast(p);
+    const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
+    Write.extractPagesFromFile(mupdf.context(ctx), src_path_z.ptr, pw, idx, dest_path_z.ptr) catch return error.ExtractFailed;
+}
+
+/// Page count of the PDF at `src_path_z`; on any thread
+pub fn pageCountOfFile(ctx: *mupdf.Ctx, src_path_z: [:0]const u8, password_z: ?[:0]const u8) !usize {
+    const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
+    return Write.pageCountOfFile(mupdf.context(ctx), src_path_z.ptr, pw) catch return error.OpenFailed;
+}
+
 pub const Export = *Write.Export;
 
 /// `format` is "png", "text", "docx", "odt" or "pdf"; for images, %d in the path is the

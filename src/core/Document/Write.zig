@@ -43,6 +43,38 @@ pub fn extractPages(fz: *Context, pdf: *Pdf, pages: []const c_int, path: [*:0]co
     try mupdf.call(fz, .pdf_save_document, .{ dst, path, &opts });
 }
 
+/// Write a new PDF at `dest` holding copies of `pages` of the PDF at `src`
+pub fn extractPagesFromFile(fz: *Context, src: [*:0]const u8, password: ?[*:0]const u8, pages: []const c_int, dest: [*:0]const u8) mupdf.Error!void {
+    const doc = try openUnlocked(fz, src, password);
+    defer mc.pdf_drop_document(fz, doc);
+    try extractPages(fz, doc, pages, dest);
+}
+
+/// Merge all pages of `sources`, in order, into a new PDF at `dest`
+pub fn mergeFiles(fz: *Context, sources: []const [*:0]const u8, dest: [*:0]const u8) mupdf.Error!void {
+    const dst = try mupdf.call(fz, .pdf_create_document, .{}) orelse return mupdf.fail(fz, "Out of memory");
+    defer mc.pdf_drop_document(fz, dst);
+    for (sources) |src_path| {
+        const src = try openUnlocked(fz, src_path, null);
+        defer mc.pdf_drop_document(fz, src);
+        const map = try mupdf.call(fz, .pdf_new_graft_map, .{dst});
+        defer mc.pdf_drop_graft_map(fz, map);
+        const count = try mupdf.call(fz, .pdf_count_pages, .{src});
+        for (0..@intCast(count)) |p| {
+            try mupdf.call(fz, .pdf_graft_mapped_page, .{ map, @as(c_int, -1), src, @as(c_int, @intCast(p)) });
+        }
+    }
+    const opts = wholeFile();
+    try mupdf.call(fz, .pdf_save_document, .{ dst, dest, &opts });
+}
+
+/// Page count of the PDF at `src`
+pub fn pageCountOfFile(fz: *Context, src: [*:0]const u8, password: ?[*:0]const u8) mupdf.Error!usize {
+    const doc = try openUnlocked(fz, src, password);
+    defer mc.pdf_drop_document(fz, doc);
+    return @intCast(try mupdf.call(fz, .pdf_count_pages, .{doc}));
+}
+
 /// Caller drops the result
 fn openUnlocked(fz: *Context, path: [*:0]const u8, password: ?[*:0]const u8) mupdf.Error!*Pdf {
     const doc = try mupdf.call(fz, .pdf_open_document, .{path}) orelse return mupdf.fail(fz, "Couldn't open the document");
