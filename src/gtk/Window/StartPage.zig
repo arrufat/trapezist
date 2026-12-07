@@ -66,6 +66,14 @@ listed_stamp: u64 = 0,
 /// Of the files `listed` came from, and which listed documents were on disk
 files_stamp: u64 = 0,
 has_listable: bool = false,
+/// Per entry of `listed`, whether its document was there as listed
+present: [recents.max]bool = @splat(false),
+/// Per entry of `listed`, its card as first shown, owned; kept while searching, filtering
+/// and sorting, which only show others
+cards: [recents.max]?*c.GtkWidget = @splat(null),
+/// Per entry of `listed`, its file's size and time, as first sorted by them
+sizes: [recents.max]?u64 = @splat(null),
+times: [recents.max]?i64 = @splat(null),
 filter: Filter = .all,
 sort: Sort = .recent,
 /// Rubberband drag on empty space (same style as Organize Pages)
@@ -469,8 +477,19 @@ fn onSortChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyo
 
 pub fn deinit(self: *StartPage) void {
     self.batch.deinit();
+    self.forgetCards();
     if (self.listed) |*l| l.deinit();
     self.listed = null;
+}
+
+/// As `listed` changes
+fn forgetCards(self: *StartPage) void {
+    for (&self.cards) |*card| if (card.*) |w| {
+        c.g_object_unref(w);
+        card.* = null;
+    };
+    self.sizes = @splat(null);
+    self.times = @splat(null);
 }
 
 /// List the documents still on disk
@@ -490,8 +509,11 @@ pub fn refresh(self: *StartPage) void {
         return self.showSelected();
     }
     self.listed_stamp = stamp;
+    // Out of the grid as it is built again
+    self.forgetCards();
     if (self.listed) |*l| l.deinit();
     self.listed = list;
+    for (list.items.items, 0..) |e, i| self.present[i] = listable(e);
     self.rebuildGrid();
 }
 
@@ -518,13 +540,19 @@ fn rebuildGrid(self: *StartPage) void {
     var any_listable = false;
 
     for (list.items.items, 0..) |e, i| {
-        if (!listable(e)) continue;
+        if (!self.present[i]) continue;
         any_listable = true;
         if (!matchesFilter(e, self.filter)) continue;
         if (query.len > 0 and !matchesQuery(e, query)) continue;
         var cand: Candidate = .{ .index = i };
-        if (self.sort == .size) cand.size = ui.fileSize(e.path) orelse 0;
-        if (self.sort == .modified) cand.modified = ui.fileModified(e.path) orelse 0;
+        if (self.sort == .size) {
+            if (self.sizes[i] == null) self.sizes[i] = ui.fileSize(e.path) orelse 0;
+            cand.size = self.sizes[i].?;
+        }
+        if (self.sort == .modified) {
+            if (self.times[i] == null) self.times[i] = ui.fileModified(e.path) orelse 0;
+            cand.modified = self.times[i].?;
+        }
         candidates[count] = cand;
         count += 1;
         if (count == candidates.len) break;
@@ -551,9 +579,14 @@ fn rebuildGrid(self: *StartPage) void {
         }.lessThan),
     }
 
+    // Unselected first: cards kept would come back thinking they still are
+    c.gtk_flow_box_unselect_all(self.grid);
     c.gtk_flow_box_remove_all(self.grid);
     const limit = if (filtering) slice.len else @min(slice.len, shown_max);
-    for (slice[0..limit]) |cand| self.addCard(list.items.items[cand.index]);
+    for (slice[0..limit]) |cand| {
+        if (self.cards[cand.index] == null) self.cards[cand.index] = self.newCard(list.items.items[cand.index]);
+        c.gtk_flow_box_append(self.grid, self.cards[cand.index].?);
+    }
 
     c.gtk_stack_set_visible_child_name(self.root, if (any_listable) "recents" else "none");
     if (!any_listable) {
@@ -740,7 +773,8 @@ pub fn removeSelected(self: *StartPage) void {
     if (self.selectedCard()) |selected| _ = c.gtk_widget_grab_focus(selected);
 }
 
-fn addCard(self: *StartPage, e: recents.Entry) void {
+/// Owned
+fn newCard(self: *StartPage, e: recents.Entry) *c.GtkWidget {
     // Over the rest of the card, the cover, which grows past it turning toward the viewer
     const card = c.gtk_overlay_new();
     c.gtk_widget_add_css_class(card, "tpz-recent");
@@ -805,7 +839,7 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
     c.gtk_flow_box_child_set_child(cast(*c.GtkFlowBoxChild, child), card);
     c.g_object_set_data_full(cast(*c.GObject, child), PATH_KEY, c.g_strdup(e.path.ptr), &c.g_free);
     if (cover.cover) |cv| c.g_object_set_data(cast(*c.GObject, child), COVER_KEY, cv);
-    c.gtk_flow_box_append(self.grid, child);
+    return cast(*c.GtkWidget, c.g_object_ref_sink(child));
 }
 
 /// Open while the pointer is over the cover itself, not the box around it
