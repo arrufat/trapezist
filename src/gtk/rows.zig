@@ -1,5 +1,6 @@
 //! Preference rows; `parent` is a preferences group or an expander row
 
+const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
 
@@ -50,6 +51,42 @@ pub fn spinRow(parent: anytype, title: [*:0]const u8, subtitle: ?[*:0]const u8, 
     c.adw_spin_row_set_value(row, value);
     add(parent, row, title, subtitle);
     return row;
+}
+
+/// Shows the value followed by `unit`, as "12 mm", and still reads a bare number
+pub fn setUnit(row: *c.AdwSpinRow, comptime unit: [:0]const u8) void {
+    const Unit = struct {
+        fn output(spin: *c.GtkSpinButton, _: ?*anyopaque) callconv(.c) c.gboolean {
+            var buf: [32]u8 = undefined;
+            const text = std.fmt.bufPrintSentinel(&buf, "{d} " ++ unit, .{c.gtk_spin_button_get_value(spin)}, 0) catch return 0;
+            c.gtk_editable_set_text(ui.cast(*c.GtkEditable, spin), text.ptr);
+            return 1;
+        }
+
+        fn input(spin: *c.GtkSpinButton, value: *f64, _: ?*anyopaque) callconv(.c) c_int {
+            const text = std.mem.trim(u8, std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, spin))), " ");
+            const number = std.mem.trimEnd(u8, if (std.mem.endsWith(u8, text, unit)) text[0 .. text.len - unit.len] else text, " ");
+            value.* = std.fmt.parseFloat(f64, number) catch return c.GTK_INPUT_ERROR;
+            return 1;
+        }
+    };
+    // The row's own text doesn't reach its spin button
+    const spin = findSpinButton(ui.cast(*c.GtkWidget, row)) orelse return;
+    // Numeric spin buttons refuse the unit
+    c.adw_spin_row_set_numeric(row, 0);
+    c.gtk_editable_set_width_chars(ui.cast(*c.GtkEditable, spin), 3 + unit.len);
+    ui.connect(spin, "output", &Unit.output, null);
+    ui.connect(spin, "input", &Unit.input, null);
+    c.gtk_spin_button_update(spin);
+}
+
+fn findSpinButton(widget: *c.GtkWidget) ?*c.GtkSpinButton {
+    if (c.g_type_check_instance_is_a(@ptrCast(widget), c.gtk_spin_button_get_type()) != 0) return ui.cast(*c.GtkSpinButton, widget);
+    var child = c.gtk_widget_get_first_child(widget);
+    while (child) |ch| : (child = c.gtk_widget_get_next_sibling(ch)) {
+        if (findSpinButton(ch)) |spin| return spin;
+    }
+    return null;
 }
 
 pub fn comboRow(parent: anytype, title: [*:0]const u8, labels: [*:null]const ?[*:0]const u8, selected: usize) *c.AdwComboRow {

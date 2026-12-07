@@ -57,6 +57,7 @@ pub fn show(
     const g = d.group("", null);
     const to_content = rows.switchRow(g, "Crop to Content", null, !last.crop.full);
     const margin = rows.spinRow(g, "Margin", null, 0, 50, margins[@intFromBool(!last.crop.full)]);
+    rows.setUnit(margin, "mm");
 
     const pg = d.group("", null);
     const pages = PagePicker.add(pg, last.pages, page_count);
@@ -111,9 +112,9 @@ fn update(state: *State) void {
     else
         "Crop in from the edges of each whole page");
     c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.margin), if (to_content)
-        "Millimeters around the content"
+        "Around the content"
     else
-        "Millimeters off each edge");
+        "Off each edge");
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(pages_ok and !nothing_to_restore));
 }
 
