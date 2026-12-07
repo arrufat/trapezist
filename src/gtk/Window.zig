@@ -484,11 +484,10 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     if (!pdf) c.gtk_toggle_button_set_active(self.annot_bar.toggle, 0);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.annot_bar.toggle), 1);
     c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.annot_bar.toggle), @intFromBool(pdf));
-    menus.enablePdfOnly(self.window, pdf);
+    self.syncToolActions();
     menus.showBookFont(self.doc_menu_btn, new_doc.isReflowable());
     self.showStartChrome(false);
     menus.setToggle(self.window, "organize-pages", false, pdf);
-    ui.setActionEnabled(cast(*c.GActionMap, self.window), "remove-password", pdf and new_doc.isEncrypted());
     self.showPageTotal(new_doc.pageCount());
 
     // Fade in from the start page
@@ -605,6 +604,20 @@ fn pageInViewTexture(self: *Window) ?*c.GdkTexture {
     return cast(*c.GdkTexture, c.g_object_ref(texture));
 }
 
+/// The actions needing a PDF follow the document open, or with none, run on files; the
+/// tools writing files are off while one runs
+pub fn syncToolActions(self: *Window) void {
+    if (self.doc) |d| {
+        const pdf = d.isPdf();
+        menus.enablePdfOnly(self.window, pdf);
+        ui.setActionEnabled(cast(*c.GActionMap, self.window), "remove-password", pdf and d.isEncrypted());
+    } else {
+        menus.enableForFiles(self.window);
+    }
+    if (self.tools.job != null) return menus.disableFileTools(self.window);
+    menus.enableFileTools(self.window);
+}
+
 /// The start page has no page indicator or document menu, and its sidebar shows the
 /// selected document's details, with the main menu as the document's does
 fn showStartChrome(self: *Window, start: bool) void {
@@ -613,7 +626,7 @@ fn showStartChrome(self: *Window, start: bool) void {
     c.gtk_widget_set_visible(self.doc_menu_btn, @intFromBool(!start));
     if (start) {
         self.syncStartTitle();
-        menus.enableForFiles(self.window);
+        self.syncToolActions();
     } else {
         self.start_page.showHeaderButtons(false);
         self.preview.release();

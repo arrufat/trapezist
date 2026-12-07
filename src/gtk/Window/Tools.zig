@@ -138,10 +138,8 @@ fn parentWindow(self: *Tools) *c.GtkWindow {
 
 /// No copy being written; forgets the last tool's choices
 fn ready(self: *Tools) bool {
-    if (self.job != null) {
-        self.window().showToast("Wait for the current task to finish");
-        return false;
-    }
+    // Its actions are off meanwhile, but keys still come
+    if (self.job != null) return false;
     self.forget();
     return true;
 }
@@ -595,6 +593,7 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
     errdefer job.password.clear();
     job.thread = try std.Thread.spawn(.{}, Job.run, .{job});
     self.job = job;
+    w.syncToolActions();
     w.progress.show(job, title.ptr, null);
     // Not reloading the open file as it is written over
     if (self.from_doc) w.session.watch(null);
@@ -630,6 +629,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
     const self = job.owner;
     const w = self.window();
     job.thread.join();
+    defer w.syncToolActions();
     defer self.endJob(job);
 
     // Written from the open file: watched again, and reopened as a copy of it

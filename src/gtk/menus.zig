@@ -33,6 +33,16 @@ pub fn enableForFiles(window: *c.AdwApplicationWindow) void {
     inline for (win_actions) |a| if (comptime a.info().pdf) setEnabled(window, a.info().menu.?, a.info().files);
 }
 
+/// While a tool writes its files, the others wait
+pub fn disableFileTools(window: *c.AdwApplicationWindow) void {
+    inline for (win_actions) |a| if (comptime a.info().files) setEnabled(window, a.info().menu.?, false);
+}
+
+/// The tools that run on files and need no PDF
+pub fn enableFileTools(window: *c.AdwApplicationWindow) void {
+    inline for (win_actions) |a| if (comptime a.info().files and !a.info().pdf) setEnabled(window, a.info().menu.?, true);
+}
+
 /// Display only; the keymap handles the keys
 const accels = blk: {
     @setEvalBranchQuota(100_000);
