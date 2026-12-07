@@ -184,7 +184,7 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     ui.connect(author_row, "apply", &onAuthorApplied, null);
 
     const images = rows.group(page, "Images", null);
-    const drag_row = rows.switchRow(images, "Drag Images as Image Data", "For apps that don't accept files", current.drag_image_data);
+    const drag_row = rows.switchRow(images, "Drag Image Data", "For apps that don't accept files", current.drag_image_data);
     ui.connect(drag_row, "notify::active", &onDragImageDataChanged, null);
 
     c.adw_dialog_present(ui.pageDialog("Preferences", &.{c.adw_header_bar_new()}, page, 560), parent);
