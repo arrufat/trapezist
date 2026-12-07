@@ -21,8 +21,8 @@ const radius = 6.0;
 allocator: std.mem.Allocator,
 widget: *c.GtkWidget,
 cover: *c.GdkTexture,
-/// The cover's, premultiplied RGBA, for turning it; none without a page to turn onto
-pixels: ?Pixels,
+/// The cover's, premultiplied RGBA, while it turns
+pixels: ?Pixels = null,
 page: ?*c.GdkTexture,
 /// The cover as last turned, and where it shows, turned how far and drawn for what scale
 turned: ?*c.GdkTexture = null,
@@ -36,16 +36,8 @@ animation: ?*c.AdwAnimation = null,
 /// Drawn `width` by `height`; takes a reference to the textures, `page` from where reading
 /// stopped, if anywhere past the cover
 pub fn create(allocator: std.mem.Allocator, cover: *c.GdkTexture, page: ?*c.GdkTexture, width: c_int, height: c_int) ?*Cover {
-    const pixels = Pixels.rounded(allocator, cover, width) orelse return null;
-    // Kept only to turn onto the page
-    const kept: ?Pixels = if (page != null) pixels else null;
-    defer if (kept == null) allocator.free(pixels.data);
-    const texture = pixels.texture() orelse {
-        if (kept) |k| allocator.free(k.data);
-        return null;
-    };
+    const texture = roundedCopy(cover, width) orelse return null;
     const self = allocator.create(Cover) catch {
-        if (kept) |k| allocator.free(k.data);
         c.g_object_unref(texture);
         return null;
     };
@@ -65,7 +57,6 @@ pub fn create(allocator: std.mem.Allocator, cover: *c.GdkTexture, page: ?*c.GdkT
         .allocator = allocator,
         .widget = widget,
         .cover = texture,
-        .pixels = kept,
         .page = if (page) |p| cast(*c.GdkTexture, c.g_object_ref(p)) else null,
     };
     ui.connect(widget, "destroy", &onDestroy, self);
@@ -177,51 +168,59 @@ fn roundedPicture(snapshot: draw.Snapshot, texture: *c.GdkTexture, r: c.graphene
     picture(snapshot, texture, r);
 }
 
+/// Premultiplied RGBA of `source`, rows packed, into `data`
+fn download(source: *c.GdkTexture, data: [*]u8) void {
+    const downloader = c.gdk_texture_downloader_new(source).?;
+    defer c.gdk_texture_downloader_free(downloader);
+    c.gdk_texture_downloader_set_format(downloader, c.GDK_MEMORY_R8G8B8A8_PREMULTIPLIED);
+    c.gdk_texture_downloader_download_into(downloader, data, @as(usize, @intCast(c.gdk_texture_get_width(source))) * 4);
+}
+
+/// `source` with its corners rounded as the cover shows `shown_width` wide
+fn roundedCopy(source: *c.GdkTexture, shown_width: c_int) ?*c.GdkTexture {
+    const tw: usize = @intCast(c.gdk_texture_get_width(source));
+    const th: usize = @intCast(c.gdk_texture_get_height(source));
+    if (shown_width <= 0 or tw == 0 or th == 0) return null;
+    const stride = tw * 4;
+    const len = stride * th;
+    const data: [*]u8 = @ptrCast(c.g_malloc(len) orelse return null);
+    download(source, data);
+    const r: f32 = radius * @as(f32, @floatFromInt(tw)) / @as(f32, @floatFromInt(shown_width));
+    const span: usize = @min(@as(usize, @intFromFloat(@ceil(r))), @min(tw, th) / 2);
+    const fw: f32 = @floatFromInt(tw);
+    const fh: f32 = @floatFromInt(th);
+    for (0..th) |y| {
+        if (y >= span and y < th - span) continue;
+        for (0..tw) |x| {
+            if (x >= span and x < tw - span) continue;
+            // Distance past the corner's circle, from the pixel's centre
+            const px = @as(f32, @floatFromInt(x)) + 0.5;
+            const py = @as(f32, @floatFromInt(y)) + 0.5;
+            const cx = std.math.clamp(px, r, fw - r);
+            const cy = std.math.clamp(py, r, fh - r);
+            const past = std.math.hypot(px - cx, py - cy) - r;
+            const coverage = std.math.clamp(0.5 - past, 0.0, 1.0);
+            if (coverage >= 1.0) continue;
+            for (data[y * stride + x * 4 ..][0..4]) |*channel| {
+                channel.* = @intFromFloat(@round(@as(f32, @floatFromInt(channel.*)) * coverage));
+            }
+        }
+    }
+    return draw.textureFromRgba(data, len, @intCast(tw), @intCast(th), @intCast(stride), true, &c.g_free);
+}
+
 /// Premultiplied RGBA, rows packed
 const Pixels = struct {
     data: []u8,
     width: usize,
     height: usize,
 
-    /// `texture`'s, with its corners rounded as the cover shows `shown_width` wide
-    fn rounded(allocator: std.mem.Allocator, source: *c.GdkTexture, shown_width: c_int) ?Pixels {
+    fn of(allocator: std.mem.Allocator, source: *c.GdkTexture) ?Pixels {
         const tw: usize = @intCast(c.gdk_texture_get_width(source));
         const th: usize = @intCast(c.gdk_texture_get_height(source));
-        if (shown_width <= 0 or tw == 0 or th == 0) return null;
-        const stride = tw * 4;
-        const data = allocator.alloc(u8, stride * th) catch return null;
-        const downloader = c.gdk_texture_downloader_new(source).?;
-        defer c.gdk_texture_downloader_free(downloader);
-        c.gdk_texture_downloader_set_format(downloader, c.GDK_MEMORY_R8G8B8A8_PREMULTIPLIED);
-        c.gdk_texture_downloader_download_into(downloader, data.ptr, stride);
-        const r: f32 = radius * @as(f32, @floatFromInt(tw)) / @as(f32, @floatFromInt(shown_width));
-        const span: usize = @min(@as(usize, @intFromFloat(@ceil(r))), @min(tw, th) / 2);
-        const fw: f32 = @floatFromInt(tw);
-        const fh: f32 = @floatFromInt(th);
-        for (0..th) |y| {
-            if (y >= span and y < th - span) continue;
-            for (0..tw) |x| {
-                if (x >= span and x < tw - span) continue;
-                // Distance past the corner's circle, from the pixel's centre
-                const px = @as(f32, @floatFromInt(x)) + 0.5;
-                const py = @as(f32, @floatFromInt(y)) + 0.5;
-                const cx = std.math.clamp(px, r, fw - r);
-                const cy = std.math.clamp(py, r, fh - r);
-                const past = std.math.hypot(px - cx, py - cy) - r;
-                const coverage = std.math.clamp(0.5 - past, 0.0, 1.0);
-                if (coverage >= 1.0) continue;
-                for (data[y * stride + x * 4 ..][0..4]) |*channel| {
-                    channel.* = @intFromFloat(@round(@as(f32, @floatFromInt(channel.*)) * coverage));
-                }
-            }
-        }
+        const data = allocator.alloc(u8, tw * 4 * th) catch return null;
+        download(source, data.ptr);
         return .{ .data = data, .width = tw, .height = th };
-    }
-
-    fn texture(self: Pixels) ?*c.GdkTexture {
-        const copy: [*]u8 = @ptrCast(c.g_malloc(self.data.len) orelse return null);
-        @memcpy(copy[0..self.data.len], self.data);
-        return draw.textureFromRgba(copy, self.data.len, @intCast(self.width), @intCast(self.height), @intCast(self.width * 4), true, &c.g_free);
     }
 
     /// Bilinear, transparent outside
@@ -253,6 +252,8 @@ const Pixels = struct {
 /// draws a 3D transform in pieces as only part of the window redraws, seams showing
 /// between them. Drawn `out_scale` pixels per box unit
 fn turn(self: *Cover, degrees: f32, w: f32, h: f32, out_scale: f32) ?struct { texture: *c.GdkTexture, rect: c.graphene_rect_t } {
+    // Downloaded as it starts turning
+    if (self.pixels == null) self.pixels = Pixels.of(self.allocator, self.cover);
     const px = self.pixels orelse return null;
     // The cover's pixels per box unit
     const scale = @as(f32, @floatFromInt(px.width)) / w;
@@ -328,8 +329,8 @@ extern "c" fn graphene_matrix_free(m: *GrapheneMatrix) void;
 extern "c" fn graphene_vec4_zero() *const GrapheneVec4;
 extern "c" fn gtk_snapshot_push_color_matrix(snapshot: *c.GtkSnapshot, color_matrix: *const GrapheneMatrix, color_offset: *const GrapheneVec4) void;
 
-/// Opt in to GSK's 3D transform with `TRAPEZIST_GPU_TURN=1`, to re-test on newer GTK releases
-/// Read once, as it is asked on every frame
+/// Opt in to GSK's 3D transform with `TRAPEZIST_GPU_TURN=1`, to re-test on newer GTK releases;
+/// read once, as it is asked on every frame
 fn useGpuTurn() bool {
     const S = struct {
         var gpu: ?bool = null;
@@ -374,10 +375,12 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int, heig
     const whole: c.graphene_rect_t = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = w, .height = h } };
     const page = self.page orelse return picture(snapshot, self.cover, whole);
     if (self.angle <= 0.0) {
-        // Shut: the last frame turned is not needed until it opens again
+        // Shut: neither its pixels nor the last frame turned are needed until it opens again
         if (self.turned) |t| c.g_object_unref(t);
         self.turned = null;
         self.turned_angle = -1.0;
+        if (self.pixels) |px| self.allocator.free(px.data);
+        self.pixels = null;
         return picture(snapshot, self.cover, whole);
     }
     roundedPicture(snapshot, page, fit(page, w, h));
