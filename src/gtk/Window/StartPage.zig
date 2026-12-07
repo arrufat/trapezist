@@ -253,7 +253,7 @@ fn addCard(self: *StartPage, e: recents.Entry) void {
     c.gtk_widget_set_valign(cover.widget, c.GTK_ALIGN_START);
     c.gtk_widget_set_margin_top(cover.widget, @max(cover_size.h - cover_h, 0));
     c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, card), cover.widget);
-    const remove_btn = ui.iconButton("window-close-symbolic", "Remove From Recent Documents", &.{ "circular", "osd", "tpz-recent-remove" });
+    const remove_btn = ui.iconButton("window-close-symbolic", "Remove From Recent", &.{ "circular", "osd", "tpz-recent-remove" });
     c.gtk_widget_set_halign(remove_btn, c.GTK_ALIGN_END);
     c.gtk_widget_set_valign(remove_btn, c.GTK_ALIGN_START);
     c.gtk_widget_set_margin_top(remove_btn, 6);
