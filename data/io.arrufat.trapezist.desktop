@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=Trapezist
 GenericName=Document Viewer
-Comment=Fast PDF, EPUB, XPS and comic book viewer powered by MuPDF
+Comment=Read and edit PDFs and ebooks
 Exec=tpz %U
 Icon=io.arrufat.trapezist
 Terminal=false
