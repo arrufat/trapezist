@@ -73,6 +73,8 @@ internal class WebDocument private constructor(
     /** One worker draws for every renderer: thumbnails queue behind pages */
     override suspend fun renderer(name: String): Renderer = WebRenderer(js)
 
+    override suspend fun metadata(key: String): String? = (js.invoke("metadata", key.toJsString()) as JsString?)?.toString()
+
     override suspend fun readOutline(): List<OutlineItem> = list(js.invoke("outline")) {
         val item = it as JsOutlineItem
         OutlineItem(item.title, item.page, item.y.toFloat(), item.depth)

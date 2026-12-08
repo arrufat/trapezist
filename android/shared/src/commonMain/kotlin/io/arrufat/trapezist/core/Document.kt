@@ -228,6 +228,9 @@ abstract class Document : AutoCloseable {
     /** How many went in */
     protected abstract suspend fun insertCopy(at: Int, copy: Copy): Int
 
+    /** MuPDF's metadata for [key], as `format` or `info:Title`; null if absent */
+    abstract suspend fun metadata(key: String): String?
+
     protected abstract suspend fun readOutline(): List<OutlineItem>
 
     protected abstract suspend fun readPageLabels(): List<String?>?

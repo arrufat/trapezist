@@ -184,4 +184,18 @@
     <string name="sort_name">Name</string>
     <string name="search_recents">Search recent documents</string>
     <string name="no_matches_recent">No recent document is called that</string>
+    <string name="properties">Properties</string>
+    <string name="title">Title</string>
+    <string name="subject">Subject</string>
+    <string name="keywords">Keywords</string>
+    <string name="producer">Producer</string>
+    <string name="creator">Creator</string>
+    <string name="created">Created</string>
+    <string name="modified">Modified</string>
+    <string name="format">Format</string>
+    <string name="encryption">Encryption</string>
+    <string name="page_size">Page size</string>
+    <string name="size_mm">%1$d × %2$d mm</string>
+    <string name="file_name">Name</string>
+    <string name="file_size">Size</string>
 </resources>

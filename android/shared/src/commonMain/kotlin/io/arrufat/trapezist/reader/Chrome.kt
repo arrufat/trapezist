@@ -244,6 +244,7 @@ internal fun TabletTopBar(
     onOpen: () -> Unit,
     onSaveCopy: (() -> Unit)?,
     onOrganize: (() -> Unit)?,
+    onProperties: () -> Unit,
 ) {
     TopAppBar(
         windowInsets = WindowInsets.statusBarsAlways,
@@ -287,16 +288,18 @@ internal fun TabletTopBar(
                     Icon(painterResource(Res.drawable.ic_draw), contentDescription = stringResource(Res.string.annotate))
                 }
             }
-            MoreMenu(onOpen, onSaveCopy, onOrganize)
+            MoreMenu(onOpen, onSaveCopy, onOrganize, onProperties)
         },
     )
 }
 
-/** What there's no room for in a bar: opening another document, saving a copy, organizing */
+/**
+ * What there's no room for in a bar: opening another document, saving a copy, organizing, and
+ * the document's properties
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun MoreMenu(onOpen: (() -> Unit)?, onSaveCopy: (() -> Unit)?, onOrganize: (() -> Unit)?) {
-    if (onOpen == null && onSaveCopy == null && onOrganize == null) return
+private fun MoreMenu(onOpen: (() -> Unit)?, onSaveCopy: (() -> Unit)?, onOrganize: (() -> Unit)?, onProperties: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
@@ -333,6 +336,14 @@ private fun MoreMenu(onOpen: (() -> Unit)?, onSaveCopy: (() -> Unit)?, onOrganiz
                     },
                 )
             }
+            DropdownMenuItem(
+                text = { Text(stringResource(Res.string.properties)) },
+                leadingIcon = { Icon(painterResource(Res.drawable.ic_description), contentDescription = null) },
+                onClick = {
+                    menu = false
+                    onProperties()
+                },
+            )
         }
     }
 }
@@ -352,6 +363,7 @@ internal fun Toolbar(
     onOrganize: (() -> Unit)?,
     onOpen: () -> Unit,
     onAnnotate: (() -> Unit)?,
+    onProperties: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     HorizontalFloatingToolbar(
@@ -393,7 +405,7 @@ internal fun Toolbar(
             Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.display_options))
         }
         // Open moves to the menu when the button is annotating's
-        MoreMenu(onOpen.takeIf { onAnnotate != null }, onSaveCopy, onOrganize)
+        MoreMenu(onOpen.takeIf { onAnnotate != null }, onSaveCopy, onOrganize, onProperties)
     }
 }
 

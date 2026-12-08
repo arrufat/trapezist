@@ -382,6 +382,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
                         onOrganize = state.organize,
                         onOpen = onOpen,
                         onAnnotate = if (document.isPdf) ({ state.annotating = true }) else null,
+                        onProperties = { state.properties = true },
                         modifier = toolbarModifier,
                     )
                 }
@@ -465,6 +466,7 @@ private fun TabletBar(
                     onOpen = onOpen,
                     onSaveCopy = if (document.isPdf) onSaveCopy else null,
                     onOrganize = state.organize,
+                    onProperties = { state.properties = true },
                 )
             }
         }
@@ -616,6 +618,7 @@ private fun ReaderDialogs(
             onDismiss = { state.display = false },
         )
     }
+    if (state.properties) PropertiesSheet(state.opened, onDismiss = { state.properties = false })
     if (state.goTo) {
         GoToPage(
             document.pageCount,

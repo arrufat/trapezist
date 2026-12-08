@@ -210,6 +210,8 @@ internal class ReaderState(
             else -> ChromeMode.Reading
         }
 
+    var properties by mutableStateOf(false)
+
     /** The bars stay whatever happens, as on tablets */
     var keepsChrome by mutableStateOf(false)
 

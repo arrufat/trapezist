@@ -65,6 +65,8 @@ internal class JniDocument private constructor(
     /** Runs [block] on the document's thread, where every call but rendering belongs */
     private suspend fun <T> onThread(block: () -> T): T = withContext(thread) { block() }
 
+    override suspend fun metadata(key: String) = onThread { Native.metadata(handle, key) }
+
     override suspend fun readOutline() = onThread { Native.outline(handle).asList() }
 
     override suspend fun readPageLabels() = onThread { Native.pageLabels(handle)?.asList() }
