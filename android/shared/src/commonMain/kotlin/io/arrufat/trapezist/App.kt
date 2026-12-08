@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -131,7 +132,7 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                         // Gone as soon as it isn't the one open, not when it has faded: its document is
                         // being closed or opened again, and nothing may draw from it meanwhile
                         is Organizing -> if ((model.viewing as? Viewing.Open)?.opened === target.opened) {
-                            model.organizing?.let { page -> OrganizePages(target.opened, page, onDone = model::doneOrganizing) }
+                            model.organizing?.let { page -> OrganizePages(target.opened, page, dark = model.settings.dark ?: isSystemInDarkTheme(), onDone = model::doneOrganizing) }
                         }
                         is Opened -> {
                             val open = (model.viewing as? Viewing.Open)?.opened === target && model.organizing == null

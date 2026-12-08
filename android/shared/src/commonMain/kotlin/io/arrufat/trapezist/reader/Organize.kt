@@ -105,7 +105,7 @@ private val ToolbarRoom = 88.dp
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun OrganizePages(opened: Opened, page: Int, onDone: (Int) -> Unit) {
+fun OrganizePages(opened: Opened, page: Int, dark: Boolean, onDone: (Int) -> Unit) {
     val document = opened.document
     val edits = opened.edits
     val platform = LocalPlatform.current
@@ -366,7 +366,7 @@ fun OrganizePages(opened: Opened, page: Int, onDone: (Int) -> Unit) {
                                 },
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            PageThumb(opened, item, index, isSelected, dragging, thumbs, generation.takeIf { !busy }) { generation }
+                            PageThumb(opened, item, index, isSelected, dragging, dark, thumbs, generation.takeIf { !busy }) { generation }
                             Text(
                                 "${index + 1}",
                                 style = MaterialTheme.typography.labelMedium,
@@ -475,6 +475,8 @@ private fun PageThumb(
     index: Int,
     selected: Boolean,
     dragging: Boolean,
+    /** Drawn as the reader shows pages */
+    dark: Boolean,
     thumbs: ThumbCache,
     /** Null while the pages change, when nothing is drawn */
     generation: Int?,
@@ -492,7 +494,7 @@ private fun PageThumb(
         }
         if (index < 0 || generation == null) return@produceState
         try {
-            val drawn = opened.thumbs.thumbnail(index, Thumbnails.Width, Thumbnails.Height)
+            val drawn = opened.thumbs.thumbnail(index, Thumbnails.Width, Thumbnails.Height, dark)
             if (current() != generation) return@produceState
             thumbs.put(key, drawn)
             value = drawn
@@ -509,7 +511,7 @@ private fun PageThumb(
             .aspectRatio(item.size.width / item.size.height)
             .shadow(elevation, shape)
             .clip(shape)
-            .background(Color.White)
+            .background(if (dark) DarkPaper else Color.White)
             .border(if (selected) 3.dp else 1.dp, if (selected) colors.primary else colors.outlineVariant, shape),
     ) {
         image?.let {
