@@ -207,7 +207,7 @@ pub fn rewrite(fz: *Context, src: Source, password: ?[*:0]const u8, dest: Dest, 
     const doc = try openSourceUnlocked(fz, src, password);
     defer mc.pdf_drop_document(fz, doc);
     if (write.do_encrypt != mc.PDF_ENCRYPT_KEEP and !unrestricted(fz, doc))
-        return mupdf.fail(fz, "Changing the password needs the owner password");
+        return mupdf.fail(fz, "Changing the password needs the permissions password");
 
     if (rw.redraw_widgets) try redrawWidgets(fz, doc);
     if (rw.bake_annots or rw.bake_widgets) try mupdf.call(fz, .pdf_bake_document, .{ doc, @as(c_int, @intFromBool(rw.bake_annots)), @as(c_int, @intFromBool(rw.bake_widgets)) });

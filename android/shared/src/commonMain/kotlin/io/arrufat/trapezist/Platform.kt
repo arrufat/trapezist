@@ -43,6 +43,9 @@ interface Documents {
     @Throws(IOException::class)
     suspend fun write(copy: Copy, place: Place)
 
+    /** Removes [place], made for a copy that then failed; quietly, if it can't */
+    suspend fun discard(place: Place)
+
     /**
      * Opens [copy], which the document then owns; on failure it stays the caller's.
      * @throws io.arrufat.trapezist.core.PasswordException if [password] is needed, or wrong

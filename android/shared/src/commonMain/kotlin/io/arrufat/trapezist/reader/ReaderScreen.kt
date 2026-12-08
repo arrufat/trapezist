@@ -28,6 +28,7 @@ import io.arrufat.trapezist.statusBarsAlways
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -106,6 +107,11 @@ fun Reader(
      * annotating on with the tool given
      */
     onPagesChanged: (Position, Tool?) -> Unit,
+    /** The last tool run's, shown in the tools sheet */
+    toolProgress: ToolProgress? = null,
+    /** Writes a copy with a tool, asking where; null where there are none */
+    onRunTool: ((ToolRun) -> Unit)? = null,
+    onToolsClosed: () -> Unit = {},
 ) {
     val document = opened.document
     val density = LocalDensity.current
@@ -256,9 +262,14 @@ fun Reader(
             }
         }
     }
+    SideEffect { state.canRunTools = onRunTool != null }
     ReaderDialogs(state, settings, panel, window, sheetPanel = !wide && state.panel, onUpdateSettings) { change ->
         onBookLayout(change, positionOf(list, rows) ?: Position())
     }
+    if (state.tools && onRunTool != null) ToolsSheet(state.opened, toolProgress, onRunTool, onDismiss = {
+        state.tools = false
+        onToolsClosed()
+    })
 }
 
 /** The bars over the pages, and what floats with them: the note sheet, the back pill */
@@ -400,6 +411,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
                         onOpen = onOpen,
                         onAnnotate = if (document.isPdf) ({ state.annotating = true }) else null,
                         onPrint = rememberPrint()?.let { print -> { print(document) } },
+                        onTools = if (document.isPdf && state.canRunTools) ({ state.tools = true }) else null,
                         onProperties = { state.properties = true },
                         modifier = toolbarModifier,
                     )
@@ -518,6 +530,7 @@ private fun TabletBar(
                     onSaveCopy = if (document.isPdf) onSaveCopy else null,
                     onOrganize = state.organize,
                     onPrint = rememberPrint()?.let { print -> { print(document) } },
+                    onTools = if (document.isPdf && state.canRunTools) ({ state.tools = true }) else null,
                     onProperties = { state.properties = true },
                 )
             }

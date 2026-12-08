@@ -139,6 +139,9 @@ private object WebDocuments : Documents {
         download((copy as MemoryCopy).bytes, place.key.removePrefix(DOWNLOAD))
     }
 
+    /** A download starts only once written */
+    override suspend fun discard(place: Place) {}
+
     override suspend fun open(copy: Copy, password: String?, options: Document.Options): Document =
         WebDocument.open(copy as MemoryCopy, password, options)
 

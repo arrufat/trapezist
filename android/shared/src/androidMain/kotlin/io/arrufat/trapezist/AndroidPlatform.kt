@@ -11,6 +11,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Process
 import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.text.format.DateUtils
 import android.util.AtomicFile
@@ -226,6 +227,15 @@ private class AndroidDocuments(private val context: Context) : Documents {
         } catch (e: SecurityException) {
             throw IOException(e.message, e)
         }
+    }
+
+    override suspend fun discard(place: Place) = withContext(Dispatchers.IO) {
+        try {
+            DocumentsContract.deleteDocument(context.contentResolver, place.key.toUri())
+        } catch (_: Exception) {
+            // Not a document provider's, or not to be deleted: it stays, empty
+        }
+        Unit
     }
 
     override suspend fun open(copy: Copy, password: String?, options: Document.Options): Document =

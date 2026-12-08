@@ -19,6 +19,8 @@ import io.arrufat.trapezist.reader.Edits
 import io.arrufat.trapezist.reader.Thumbnails
 import io.arrufat.trapezist.resources.*
 import io.arrufat.trapezist.reader.Tool
+import io.arrufat.trapezist.reader.ToolProgress
+import io.arrufat.trapezist.reader.ToolRun
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -286,6 +288,40 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         afterSave = null
     }
 
+    /** What became of the last tool run on the document; null once seen */
+    var toolProgress by mutableStateOf<ToolProgress?>(null)
+        private set
+
+    /**
+     * Writes a copy of the document at [to] as [run] says, saving its changes first, then opens
+     * the copy; where a copy is a download, only says so
+     */
+    fun runTool(run: ToolRun, to: Place, name: String) {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (opened.edits.saving || toolProgress == ToolProgress.Running) return
+        if (opened.edits.unsaved) {
+            save(then = { runTool(run, to, name) })
+            return
+        }
+        toolProgress = ToolProgress.Running
+        viewModelScope.launch {
+            try {
+                withContext(NonCancellable) {
+                    opened.document.rewrite(run.rewrite, run.password).use { documents.write(it, to) }
+                }
+                toolProgress = null
+                if (platform.savesByDownload) platform.notify(getString(Res.string.tool_wrote, name)) else open(to)
+            } catch (e: IOException) {
+                withContext(NonCancellable) { documents.discard(to) }
+                toolProgress = ToolProgress.Failed(e.message)
+            }
+        }
+    }
+
+    fun dismissTool() {
+        if (toolProgress != ToolProgress.Running) toolProgress = null
+    }
+
     /** While a place for a copy is chosen; what was to follow the save still does */
     fun beginCopy() {
         saveProblem = null
@@ -303,6 +339,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         afterSave = null
         opened.edits.saving = true
         viewModelScope.launch {
+            var saved = false
             try {
                 val target = to ?: opened.place
                 if (to == null) {
@@ -339,7 +376,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
                 recoveryJob?.cancel()
                 recoveryStore.update { null }
                 platform.notify(getString(Res.string.saved))
-                then?.invoke()
+                saved = true
             } catch (e: Exception) {
                 if (e !is IOException) throw e
                 // Saved, but not opened again
@@ -347,6 +384,8 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
             } finally {
                 opened.edits.saving = false
             }
+            // Once no longer saving, so it may save or write again
+            if (saved) then?.invoke()
         }
     }
 

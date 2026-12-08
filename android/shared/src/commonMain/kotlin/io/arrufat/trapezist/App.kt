@@ -43,6 +43,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.produceState
@@ -70,12 +71,20 @@ import io.arrufat.trapezist.reader.LeaveDialog
 import io.arrufat.trapezist.reader.OrganizePages
 import io.arrufat.trapezist.reader.Reader
 import io.arrufat.trapezist.reader.SaveProblemDialog
+import io.arrufat.trapezist.reader.ToolRun
 
 @Composable
 fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides model.platform) {
     val pick = rememberOpenDocument { model.open(it) }
     val copier = rememberSaveCopy { target ->
         if (target != null) model.save(to = target) else model.dismissSaveProblem()
+    }
+    // A tool's run while a place for its copy is chosen
+    var toolRun by remember { mutableStateOf<Pair<ToolRun, String>?>(null) }
+    val toolCopier = rememberSaveCopy { target ->
+        val (run, name) = toolRun ?: return@rememberSaveCopy
+        toolRun = null
+        if (target != null) model.runTool(run, target, name)
     }
     // Null until read from storage, so the prompt doesn't flash before them
     val recents by model.recentItems.collectAsStateWithLifecycle(initialValue = null)
@@ -163,6 +172,13 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                                     onBookLayout = model::changeBookLayout,
                                     onOrganize = model::organize,
                                     onPagesChanged = { at, tool -> model.pagesChanged(target, at, tool) },
+                                    toolProgress = model.toolProgress,
+                                    onRunTool = { run ->
+                                        val name = "${target.document.name}-${run.tool.suffix}.pdf"
+                                        toolRun = run to name
+                                        toolCopier(name)
+                                    },
+                                    onToolsClosed = model::dismissTool,
                                 )
                             }
                         }

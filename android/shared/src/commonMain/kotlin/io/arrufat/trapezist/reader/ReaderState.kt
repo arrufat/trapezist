@@ -264,6 +264,12 @@ internal class ReaderState(
 
     var properties by mutableStateOf(false)
 
+    /** The PDF tools sheet */
+    var tools by mutableStateOf(false)
+
+    /** Whether this reader offers the PDF tools */
+    var canRunTools by mutableStateOf(false)
+
     /** Turns the view clockwise by as many degrees, a multiple of 90; the pages stay as they are */
     var rotateBy: (Int) -> Unit = {}
 
