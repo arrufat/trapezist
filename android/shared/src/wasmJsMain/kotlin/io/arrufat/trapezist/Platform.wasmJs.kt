@@ -66,3 +66,7 @@ actual val canKeepScreenOn: Boolean = false
 
 @Composable
 actual fun KeepScreenOn() {}
+
+/** A browser prints the page, not a document in a canvas: none here */
+@Composable
+actual fun rememberPrint(): ((io.arrufat.trapezist.core.Document) -> Unit)? = null

@@ -157,6 +157,10 @@ expect val WindowInsets.Companion.statusBarsAlways: WindowInsets
 expect val WindowInsets.Companion.navigationBarsAlways: WindowInsets
     @Composable get
 
+/** Hands a document to the system's printing; null where there's none */
+@Composable
+expect fun rememberPrint(): ((io.arrufat.trapezist.core.Document) -> Unit)?
+
 /** Whether [KeepScreenOn] can */
 expect val canKeepScreenOn: Boolean
 

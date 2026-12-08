@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.ImmersiveBars
 import io.arrufat.trapezist.KeepScreenOn
+import io.arrufat.trapezist.rememberPrint
 import io.arrufat.trapezist.Opened
 import io.arrufat.trapezist.WindowLayout
 import io.arrufat.trapezist.rememberWindowLayout
@@ -382,6 +383,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
                         onOrganize = state.organize,
                         onOpen = onOpen,
                         onAnnotate = if (document.isPdf) ({ state.annotating = true }) else null,
+                        onPrint = rememberPrint()?.let { print -> { print(document) } },
                         onProperties = { state.properties = true },
                         modifier = toolbarModifier,
                     )
@@ -466,6 +468,7 @@ private fun TabletBar(
                     onOpen = onOpen,
                     onSaveCopy = if (document.isPdf) onSaveCopy else null,
                     onOrganize = state.organize,
+                    onPrint = rememberPrint()?.let { print -> { print(document) } },
                     onProperties = { state.properties = true },
                 )
             }
