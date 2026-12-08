@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -55,11 +57,12 @@ internal class PagePoint(val page: Int, val x: Float, val y: Float, val pointsPe
 /** The page point under [at], in the pages' box; null between pages */
 internal fun pagePointAt(rows: Rows, list: LazyListState, zoom: ZoomState, at: Offset): PagePoint? {
     val info = list.layoutInfo
+    val along = if (zoom.paged) at.x else at.y
     val item = info.visibleItemsInfo.firstOrNull {
-        val top = it.offset - info.viewportStartOffset
-        at.y >= top && at.y < top + it.size
+        val start = info.startOf(it)
+        along >= start && along < start + it.size
     } ?: return null
-    val page = rows.pageAt(item.index, at.x, zoom) ?: return null
+    val page = rows.pageAt(item.index, if (zoom.paged) at.x - info.startOf(item) else at.x, zoom) ?: return null
     val placement = placementOf(rows, list, zoom, page) ?: return null
     val pt = placement.toPoints(at)
     return PagePoint(page, pt.x, pt.y, 1f / placement.scale)
@@ -76,7 +79,21 @@ internal class Placement(val left: Float, val top: Float, val scale: Float) {
 internal fun placementOf(rows: Rows, list: LazyListState, zoom: ZoomState, page: Int): Placement? {
     val info = list.layoutInfo
     val item = info.visibleItemsInfo.firstOrNull { it.index == rows.rowOf(page) } ?: return null
-    return Placement(rows.left(page, zoom).toFloat(), (item.offset - info.viewportStartOffset).toFloat(), rows.scale(page, zoom))
+    val start = info.startOf(item).toFloat()
+    return if (zoom.paged) {
+        Placement(start + rows.left(page, zoom), rows.top(item.index, zoom).toFloat(), rows.scale(page, zoom))
+    } else {
+        Placement(rows.left(page, zoom).toFloat(), start, rows.scale(page, zoom))
+    }
+}
+
+/**
+ * Where [item] starts in the pages' box, along the list: from the right edge when the list runs
+ * right to left
+ */
+internal fun LazyListLayoutInfo.startOf(item: LazyListItemInfo): Int {
+    val start = item.offset - viewportStartOffset
+    return if (reverseLayout) viewportSize.width - start - item.size else start
 }
 
 internal fun DrawScope.drawSelection(rects: FloatArray, scale: Float, color: Color) {

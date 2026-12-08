@@ -83,6 +83,9 @@ internal class Rows(private val sizes: List<Size>, dual: Boolean, coverAlone: Bo
     /** The tallest row's height for its width */
     val tallest: Float = if (count == 0) 1f else (0 until rowCount).maxOf { height(it, Unit) / Unit.toFloat() }
 
+    /** From the top of its item: 0 scrolled, else wherever the screen it has shows it */
+    fun top(row: Int, zoom: ZoomState): Int = if (zoom.paged) zoom.topOf(height(row, zoom.fitWidth)) else 0
+
     /** Its tallest page's height in a row [rowWidth] wide */
     fun height(row: Int, rowWidth: Int): Int = pages(row).maxOf { (widthIn(it, rowWidth) * sizes[it].height / sizes[it].width).toInt() }
 

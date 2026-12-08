@@ -101,6 +101,10 @@ internal fun BoxScope.FieldEditor(field: Listed, placement: Placement, dark: Boo
 
 /** Scrolls [field] up to the top quarter of the screen if it's well below, where the keyboard won't cover it */
 internal suspend fun revealField(list: LazyListState, rows: Rows, zoom: ZoomState, field: Listed) {
+    if (zoom.paged) {
+        panTo(zoom, rows, field.page, field.annot.x0, field.annot.x1, field.annot.y0)
+        return
+    }
     val placement = placementOf(rows, list, zoom, field.page) ?: return
     val top = placement.y(field.annot.y0)
     val target = list.layoutInfo.viewportSize.height / 4f

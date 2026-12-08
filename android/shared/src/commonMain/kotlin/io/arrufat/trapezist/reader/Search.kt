@@ -191,6 +191,11 @@ internal class SearchState(active: Boolean = false, query: String = "", options:
  * [bottom]; pans to it too when zoomed
  */
 internal suspend fun reveal(list: LazyListState, zoom: ZoomState, rows: Rows, match: SearchMatch, top: Int, bottom: Int) {
+    if (zoom.paged) {
+        turnTo(list, zoom, rows.rowOf(match.page))
+        panTo(zoom, rows, match.page, match.rects[0], match.rects[2], match.top)
+        return
+    }
     val scale = rows.scale(match.page, zoom)
     val left = rows.left(match.page, zoom)
     val x0 = match.rects[0] * scale + left

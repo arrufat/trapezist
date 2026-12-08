@@ -1,5 +1,6 @@
 package io.arrufat.trapezist.reader
 
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
@@ -32,7 +33,7 @@ internal fun Remembering(list: LazyListState, rows: Rows, anchor: () -> Position
         val anchor = anchor()
         val row = rows.rowOf(anchor.page)
         if (list.firstVisibleItemIndex != row) list.scrollToItem(row)
-        if (anchor.offset > 0f) {
+        if (anchor.offset > 0f && list.layoutInfo.orientation == Orientation.Vertical) {
             val item = snapshotFlow { list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == row } }.filterNotNull().first()
             list.scrollToItem(row, (item.size * anchor.offset).roundToInt())
         }
@@ -54,16 +55,20 @@ internal val PositionSaver = listSaver<Position, Float>(
 internal fun positionOf(list: LazyListState, rows: Rows): Position? {
     val first = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex } ?: return null
     if (first.size <= 0) return null
+    // Paged, a row is wholly in view or being swiped away
+    if (list.layoutInfo.orientation == Orientation.Horizontal) return Position(rows.first(centerRow(list)))
     return Position(rows.first(first.index), (list.firstVisibleItemScrollOffset.toFloat() / first.size).coerceIn(0f, 1f))
 }
 
 /** The first page of the row under the middle of the viewport */
-internal fun centerPage(list: LazyListState, rows: Rows): Int {
+internal fun centerPage(list: LazyListState, rows: Rows): Int = rows.first(centerRow(list))
+
+/** The row under the middle of the viewport */
+internal fun centerRow(list: LazyListState): Int {
     val info = list.layoutInfo
     val middle = (info.viewportStartOffset + info.viewportEndOffset) / 2
-    val row = info.visibleItemsInfo.firstOrNull { it.offset <= middle && it.offset + it.size > middle }?.index
+    return info.visibleItemsInfo.firstOrNull { it.offset <= middle && it.offset + it.size > middle }?.index
         ?: list.firstVisibleItemIndex
-    return rows.first(row)
 }
 
 internal fun List<String?>?.pageLabel(page: Int): String = this?.getOrNull(page) ?: (page + 1).toString()
@@ -76,4 +81,29 @@ internal suspend fun LazyListState.scrollToUpperThird(index: Int) {
 internal suspend fun LazyGridState.scrollToUpperThird(index: Int) {
     val height = snapshotFlow { layoutInfo.viewportSize.height }.first { it > 0 }
     scrollToItem(index, -height / 3)
+}
+
+/** Paged, shows [row]'s screen, from its top */
+internal suspend fun turnTo(list: LazyListState, zoom: ZoomState, row: Int) {
+    if (centerRow(list) == row && list.firstVisibleItemScrollOffset == 0) return
+    zoom.toTop()
+    list.scrollToItem(row)
+}
+
+/**
+ * Paged, pans [page]'s row, when zoomed, so [x0] to [x1] and [y], in points, are a third of the way
+ * down the screen
+ */
+internal fun panTo(zoom: ZoomState, rows: Rows, page: Int, x0: Float, x1: Float, y: Float) {
+    val scale = rows.scale(page, zoom)
+    val left = rows.left(page, zoom)
+    val a = x0 * scale + left
+    val b = x1 * scale + left
+    if (a < 0 || b > zoom.viewport) zoom.panBy(zoom.viewport / 2f - (a + b) / 2f)
+    val row = rows.rowOf(page)
+    val height = rows.height(row, zoom.fitWidth)
+    if (zoom.canPanDown(height)) {
+        val at = rows.top(row, zoom) + y * scale
+        zoom.panDownBy(zoom.areaTop + zoom.area / 3f - at, height)
+    }
 }

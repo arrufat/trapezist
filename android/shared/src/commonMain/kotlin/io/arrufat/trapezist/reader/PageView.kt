@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -19,6 +20,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -39,6 +42,9 @@ private const val DoubleTapZoom = 2.5f
 private val Whitespace = Regex("\\s+")
 private val PageGap = 12.dp
 
+/** How fast a fling must be to turn a page, rather than settle on the one mostly in view */
+private val FlingToTurn = 400.dp
+
 /**
  * The pages, scrolled, zoomed and drawn on, with what floats over them: the fast scroller, the
  * selection and what's being placed or filled. [over] draws above all of it, as the bars.
@@ -48,6 +54,9 @@ internal fun PageView(
     state: ReaderState,
     top: Dp,
     bottom: Dp,
+    /** Paged, what the system bars take, for the pages to show whole between them */
+    barsTop: Dp,
+    barsBottom: Dp,
     modifier: Modifier = Modifier,
     over: @Composable BoxScope.() -> Unit,
 ) {
@@ -59,10 +68,15 @@ internal fun PageView(
     val focusManager = LocalFocusManager.current
     val scope = state.scope
     val zoomSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val paged = state.paged
+    zoom.paged = paged
     val canPan by remember { derivedStateOf { zoom.canPan } }
+    val canPanDown by remember(rows) { derivedStateOf { zoom.paged && zoom.canPanDown(rows.height(list.firstVisibleItemIndex, zoom.fitWidth)) } }
+    val panDown = rememberScrollableState { zoom.panDownBy(it, rows.height(list.firstVisibleItemIndex, zoom.fitWidth)) }
+    val pagedPan = remember(list, zoom) { PagedPan(list, zoom) }
     BoxWithConstraints(
         modifier
-            .pinchToZoom(onPinch = { factor, from, to -> zoom.zoomBy(factor, from, to, list) }, onEnd = zoom::settle)
+            .pinchToZoom(onPinch = { factor, from, to -> zoom.zoomBy(factor, from, to, list, rows) }, onEnd = zoom::settle)
             .drawing(
                 document to rows,
                 enabled = state.annotating && state.placing == null,
@@ -72,7 +86,9 @@ internal fun PageView(
                 onCancel = state::cancelDrawing,
                 onErase = { state.erasing.trySend(it) },
             )
-            .scrollable(rememberScrollableState(zoom::panBy), Orientation.Horizontal, enabled = canPan)
+            .scrollable(rememberScrollableState(zoom::panBy), Orientation.Horizontal, enabled = canPan && !paged)
+            .scrollable(panDown, Orientation.Vertical, enabled = canPanDown)
+            .nestedScroll(pagedPan)
             .pointerInput(rows) {
                 detectTapGestures(
                     onTap = { at ->
@@ -84,7 +100,7 @@ internal fun PageView(
                         scope.launch {
                             val target = if (zoom.zoom > 1.01f) 1f else DoubleTapZoom
                             animate(zoom.zoom, target, animationSpec = zoomSpec) { value, _ ->
-                                zoom.zoomBy(value / zoom.zoom, at, at, list)
+                                zoom.zoomBy(value / zoom.zoom, at, at, list, rows)
                             }
                             zoom.settle()
                         }
@@ -95,51 +111,84 @@ internal fun PageView(
         // Fitting the width, but a comfortable reading width on tablets and in landscape; or
         // whole pages between the bars
         val fitWidth = with(density) {
-            val width = minOf(maxWidth - PageGap * 2, if (rows.isDual) ReadingWidth * 2 else ReadingWidth).roundToPx()
-            if (state.fitsPage) minOf(width, ((maxHeight - top - bottom).toPx() / rows.tallest).roundToInt()) else width
+            if (paged) {
+                // Whole, a screen each, between the system bars
+                // In whole pixels from the same margin the zoom pans by, so fitted they can't pan
+                val area = maxHeight - barsTop - barsBottom - PageGap * 2
+                minOf(constraints.maxWidth - PageGap.roundToPx() * 2, (area.toPx() / rows.tallest).roundToInt())
+            } else {
+                // Fitting the width, but a comfortable reading width on tablets and in
+                // landscape; or whole pages between the bars
+                val width = minOf(maxWidth - PageGap * 2, if (rows.isDual) ReadingWidth * 2 else ReadingWidth).roundToPx()
+                if (state.fitsPage) minOf(width, ((maxHeight - top - bottom).toPx() / rows.tallest).roundToInt()) else width
+            }
         }
         zoom.fitWidth = fitWidth
         zoom.margin = with(density) { PageGap.roundToPx() }
         zoom.viewport = constraints.maxWidth
+        with(density) {
+            zoom.areaTop = barsTop.roundToPx()
+            zoom.area = constraints.maxHeight - zoom.areaTop - barsBottom.roundToPx()
+        }
         val viewport = IntSize(constraints.maxWidth, constraints.maxHeight)
-        LazyColumn(
-            state = list,
-            contentPadding = PaddingValues(top = top, bottom = bottom),
-            verticalArrangement = Arrangement.spacedBy(PageGap),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            items(rows.rowCount, key = { rows.first(it) }) { row ->
-                val pages = rows.pages(row)
-                // As wide as the zoom makes them, and panned: read at layout, so a pinch only
-                // relays out
-                Layout(
-                    content = {
-                        for (index in pages) {
-                            Page(
-                                state.opened,
-                                index,
-                                rows.widthIn(index, fitWidth),
-                                zoom.settled,
-                                state.dark,
-                                viewport,
-                                matches = state.search.byPage[index],
-                                current = state.search.currentMatch?.takeIf { it.page == index },
-                                selected = state.selection?.takeIf { it.page == index }?.rects,
-                                sketches = sketchesForPage(state.sketch, state.added, index),
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { measurables, constraints ->
-                    val placeables = measurables.mapIndexed { i, it -> it.measure(Constraints.fixedWidth(rows.width(pages.first + i, zoom))) }
-                    layout(constraints.maxWidth, placeables.maxOf { it.height }) {
-                        placeables.forEachIndexed { i, it -> it.place(rows.left(pages.first + i, zoom), 0) }
+        // As wide as the zoom makes them, and panned: read at layout, so a pinch only relays out
+        val row: @Composable (Int, Modifier) -> Unit = { row, rowModifier ->
+            val pages = rows.pages(row)
+            Layout(
+                content = {
+                    for (index in pages) {
+                        Page(
+                            state.opened,
+                            index,
+                            rows.widthIn(index, fitWidth),
+                            zoom.settled,
+                            state.dark,
+                            viewport,
+                            matches = state.search.byPage[index],
+                            current = state.search.currentMatch?.takeIf { it.page == index },
+                            selected = state.selection?.takeIf { it.page == index }?.rects,
+                            sketches = sketchesForPage(state.sketch, state.added, index),
+                        )
                     }
+                },
+                modifier = rowModifier,
+            ) { measurables, constraints ->
+                val placeables = measurables.mapIndexed { i, it -> it.measure(Constraints.fixedWidth(rows.width(pages.first + i, zoom))) }
+                val height = if (paged) constraints.maxHeight else placeables.maxOf { it.height }
+                val top = rows.top(row, zoom)
+                layout(constraints.maxWidth, height) {
+                    placeables.forEachIndexed { i, it -> it.place(rows.left(pages.first + i, zoom), top) }
+                }
+            }
+        }
+        if (paged) {
+            val spec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+            val threshold = with(density) { FlingToTurn.toPx() }
+            val fling = remember(list, spec, threshold) { PageFling(list, spec, threshold) }
+            LazyRow(
+                state = list,
+                flingBehavior = fling,
+                reverseLayout = state.rightToLeft,
+                horizontalArrangement = Arrangement.spacedBy(PageGap),
+            ) {
+                items(rows.rowCount, key = { rows.first(it) }) { index ->
+                    row(index, Modifier.fillParentMaxSize().clipToBounds())
+                }
+            }
+        } else {
+            LazyColumn(
+                state = list,
+                contentPadding = PaddingValues(top = top, bottom = bottom),
+                verticalArrangement = Arrangement.spacedBy(PageGap),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                items(rows.rowCount, key = { rows.first(it) }) { index ->
+                    row(index, Modifier.fillMaxWidth())
                 }
             }
         }
 
-        if (document.pageCount > 3) {
+        if (!paged && document.pageCount > 3) {
             val map = remember(fitWidth, zoom.settled, rows) {
                 ScrollMap(rows, (fitWidth * zoom.settled).roundToInt(), with(density) { PageGap.roundToPx() })
             }

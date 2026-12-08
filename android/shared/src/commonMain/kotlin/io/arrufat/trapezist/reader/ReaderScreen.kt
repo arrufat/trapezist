@@ -44,6 +44,9 @@ import io.arrufat.trapezist.Opened
 import io.arrufat.trapezist.WindowLayout
 import io.arrufat.trapezist.rememberWindowLayout
 import io.arrufat.trapezist.data.Fit
+import io.arrufat.trapezist.data.Flow
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.drop
 import io.arrufat.trapezist.data.Position
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.data.Spreads
@@ -110,6 +113,22 @@ fun Reader(
     val state = rememberReaderState(opened, settings, rows, actions)
     // As the desktop app: fitting the width of mostly landscape pages fits them whole
     state.fitsPage = settings.fit == Fit.Page || !portrait
+    val paged = flowOf(settings, document.isReflowable, window) == Flow.Paged
+    state.paged = paged
+    state.rightToLeft = rightToLeft
+    // The same row, from its start, when the pages start or stop being swiped
+    var wasPaged by rememberSaveable { mutableStateOf(paged) }
+    LaunchedEffect(paged) {
+        if (wasPaged != paged) {
+            state.zoom.toTop()
+            state.list.scrollToItem(rows.rowOf(state.anchor.page))
+        }
+        wasPaged = paged
+    }
+    // Each page turned to shows from its top
+    LaunchedEffect(state.list, paged) {
+        if (paged) snapshotFlow { state.list.firstVisibleItemIndex }.drop(1).collect { state.zoom.toTop() }
+    }
     val list = state.list
     val search = state.search
     Remembering(list, rows, { state.anchor }, onAnchor = { state.anchor = it }, onMoved)
@@ -175,6 +194,8 @@ fun Reader(
             state,
             top = clearTop,
             bottom = listBottom,
+            barsTop = bars.calculateTopPadding(),
+            barsBottom = navBottom,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
@@ -393,6 +414,8 @@ private fun ReaderDialogs(
             dark = state.dark,
             window = window,
             dual = state.rows.isDual,
+            flow = flowOf(settings, document.isReflowable, window),
+            onFlow = { flow -> onSettings { if (document.isReflowable) it.copy(bookFlow = flow) else it.copy(pdfFlow = flow) } },
             onSettings = onSettings,
             onBookLayout = if (document.isReflowable) {
                 { change ->
@@ -417,3 +440,7 @@ private fun ReaderDialogs(
         )
     }
 }
+
+/** PDFs scroll unless asked; books turn page by page on phones */
+internal fun flowOf(settings: Settings, reflowable: Boolean, window: WindowLayout): Flow =
+    if (reflowable) settings.bookFlow ?: if (window.isPhone) Flow.Paged else Flow.Continuous else settings.pdfFlow

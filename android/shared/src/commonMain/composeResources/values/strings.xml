@@ -121,6 +121,9 @@
     <string name="pages_auto_short">Auto</string>
     <string name="pages_single_short">Single</string>
     <string name="pages_pairs_short">Pairs</string>
+    <string name="scrolling">Scrolling</string>
+    <string name="flow_continuous">Continuous</string>
+    <string name="flow_paged">Page by page</string>
     <string name="cover_alone">Cover alone</string>
     <string name="cover_alone_detail">The first page on its own, as a book’s cover</string>
     <string name="right_to_left">Right to left</string>

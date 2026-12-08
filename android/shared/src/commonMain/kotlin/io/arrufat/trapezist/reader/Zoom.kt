@@ -24,11 +24,12 @@ import kotlin.math.roundToInt
 private const val MaxZoom = 6f
 
 /**
- * How far pages are zoomed from fitting the width, and panned sideways. Set [fitWidth], [margin]
- * and [viewport] from the layout first; all in pixels.
+ * How far pages are zoomed from fitting the width, and panned sideways; and when [paged], down
+ * too, within the screen a row has to itself. Set [fitWidth], [margin], [viewport] and, paged,
+ * [area] from the layout first; all in pixels.
  */
 @Stable
-class ZoomState(zoom: Float = 1f, pan: Float = 0f) {
+class ZoomState(zoom: Float = 1f, pan: Float = 0f, panDown: Float = 0f) {
     /** Live, following the fingers */
     var zoom by mutableFloatStateOf(zoom)
         private set
@@ -40,10 +41,18 @@ class ZoomState(zoom: Float = 1f, pan: Float = 0f) {
         private set
 
     private var pan by mutableFloatStateOf(pan)
+    private var panDown by mutableFloatStateOf(panDown)
 
     var fitWidth = 0
     var margin = 0
     var viewport = 0
+
+    /** A row a screen, swiped across, rather than rows scrolled down */
+    var paged = false
+
+    /** Paged, the top and height of where a row shows whole, clear of the system bars */
+    var areaTop = 0
+    var area = 0
 
     val pageWidth: Int get() = widthAt(zoom)
 
@@ -61,6 +70,32 @@ class ZoomState(zoom: Float = 1f, pan: Float = 0f) {
         return if (max == 0) (viewport - widthAt(zoom)) / 2 else margin - pan.coerceIn(0f, max.toFloat()).roundToInt()
     }
 
+    /** Paged, a row [height] pixels tall at its fit can be panned down */
+    fun canPanDown(height: Int): Boolean = maxPanDownAt(zoom, height) > 0
+
+    private fun maxPanDownAt(zoom: Float, height: Int) = maxOf(0, (height * zoom).roundToInt() + margin * 2 - area)
+
+    private fun topAt(zoom: Float, panDown: Float, height: Int): Int {
+        val max = maxPanDownAt(zoom, height)
+        return areaTop + if (max == 0) (area - (height * zoom).roundToInt()) / 2 else margin - panDown.coerceIn(0f, max.toFloat()).roundToInt()
+    }
+
+    /** Paged, the top of a row [height] pixels tall at its fit: centered if it fits, else panned */
+    fun topOf(height: Int): Int = topAt(zoom, panDown, height)
+
+    /** Paged, by [delta] pixels, positive downwards; returns how much it took */
+    fun panDownBy(delta: Float, height: Int): Float {
+        val max = maxPanDownAt(zoom, height).toFloat()
+        val old = panDown.coerceIn(0f, max)
+        panDown = (old - delta).coerceIn(0f, max)
+        return old - panDown
+    }
+
+    /** Paged, back to the top of the next row shown */
+    fun toTop() {
+        panDown = 0f
+    }
+
     /** By [delta] pixels, positive to the right; returns how much it took */
     fun panBy(delta: Float): Float {
         val old = pan.coerceIn(0f, maxPanAt(zoom).toFloat())
@@ -71,13 +106,22 @@ class ZoomState(zoom: Float = 1f, pan: Float = 0f) {
     /**
      * Keeps what was under [from] under [to], in the list's pixels, so the pages follow the fingers
      */
-    fun zoomBy(factor: Float, from: Offset, to: Offset, list: LazyListState) {
+    internal fun zoomBy(factor: Float, from: Offset, to: Offset, list: LazyListState, rows: Rows) {
         val target = (zoom * factor).coerceIn(1f, MaxZoom)
         val ratio = target / zoom
-        // Across: the point under `from` ends up under `to`
-        val left = leftAt(zoom, pan)
+        // Across: the point under `from` ends up under `to`, from the row's own left paged
+        val start = if (paged) list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }?.let { it.offset - list.layoutInfo.viewportStartOffset } ?: 0 else 0
+        val left = start + leftAt(zoom, pan)
         val newLeft = to.x - (from.x - left) * ratio
-        pan = (margin - newLeft).coerceIn(0f, maxPanAt(target).toFloat())
+        pan = (margin - (newLeft - start)).coerceIn(0f, maxPanAt(target).toFloat())
+        if (paged) {
+            // Down, the same within the row's screen
+            val height = rows.height(list.firstVisibleItemIndex, fitWidth)
+            val newTop = to.y - (from.y - topAt(zoom, panDown, height)) * ratio
+            panDown = (areaTop + margin - newTop).coerceIn(0f, maxPanDownAt(target, height).toFloat())
+            zoom = target
+            return
+        }
         // Down: the same for the item under `from`, through the list's scroll
         val info = list.layoutInfo
         val before = info.beforeContentPadding
@@ -106,8 +150,8 @@ class ZoomState(zoom: Float = 1f, pan: Float = 0f) {
 
     companion object {
         val Saver: Saver<ZoomState, *> = listSaver(
-            save = { listOf(it.zoom, it.pan) },
-            restore = { ZoomState(it[0], it[1]) },
+            save = { listOf(it.zoom, it.pan, it.panDown) },
+            restore = { ZoomState(it[0], it[1], it[2]) },
         )
     }
 }

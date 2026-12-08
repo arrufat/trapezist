@@ -141,19 +141,22 @@ internal class ReaderState(
     /** One edit at a time, so each sees the ids the last one left */
     private val editing = Mutex()
 
-    // Given on each composition
+    // Given on each composition; state, so what reads them follows them
     var rows by mutableStateOf(Rows(emptyList(), dual = false, coverAlone = true))
-    var settings = Settings()
+    var settings by mutableStateOf(Settings())
     var actions: ReaderActions? = null
     var density = 1f
-    var dark = false
+    var dark by mutableStateOf(false)
     /** Pages fit whole, not just their width */
-    var fitsPage = false
+    var fitsPage by mutableStateOf(false)
+    /** A row a screen, swiped across */
+    var paged by mutableStateOf(false)
+    var rightToLeft by mutableStateOf(false)
     lateinit var haptics: HapticFeedback
     lateinit var cantEdit: String
     lateinit var noApp: String
-    var outline: List<OutlineItem>? = null
-    var labels: List<String?>? = null
+    var outline by mutableStateOf<List<OutlineItem>?>(null)
+    var labels by mutableStateOf<List<String?>?>(null)
     /** Pixels the bars cover at the top and bottom, to show what's found clear of them */
     var clearTop = 0
     var clearBottom = 0
@@ -339,7 +342,13 @@ internal class ReaderState(
             if (history.size > HistoryDepth) history.removeAt(0)
         }
         scope.launch {
-            list.scrollToItem(rows.rowOf(target), (y * rows.scale(target, zoom)).roundToInt())
+            if (zoom.paged) {
+                turnTo(list, zoom, rows.rowOf(target))
+                val size = document.pageSizes[target]
+                panTo(zoom, rows, target, 0f, size.width, y)
+            } else {
+                list.scrollToItem(rows.rowOf(target), (y * rows.scale(target, zoom)).roundToInt())
+            }
         }
     }
 
@@ -347,7 +356,11 @@ internal class ReaderState(
         val to = history.removeLastOrNull() ?: return
         scope.launch {
             val row = rows.rowOf(to.page)
-            list.scrollToItem(row, (to.offset * rows.height(row, zoom.pageWidth)).roundToInt())
+            if (zoom.paged) {
+                turnTo(list, zoom, row)
+            } else {
+                list.scrollToItem(row, (to.offset * rows.height(row, zoom.pageWidth)).roundToInt())
+            }
         }
     }
 
@@ -373,7 +386,7 @@ internal class ReaderState(
     private suspend fun handleTap(at: Offset) {
         val point = pagePointAt(rows, list, zoom, at)
         if (point == null) {
-            chrome = !chrome
+            if (!turnAt(at)) chrome = !chrome
             return
         }
         val annots = if (document.isPdf) document.annots(point.page) else emptyList()
@@ -413,12 +426,34 @@ internal class ReaderState(
         }
         val hit = if (document.isPdf) annotAt(annots, point, density) else null
         when {
-            hit == null -> chrome = !chrome
+            hit == null -> if (!turnAt(at)) chrome = !chrome
             hit.annot.type == Annot.NOTE -> noting = hit.annot.noting(hit.page)
             hit.annot.type == Annot.STAMP -> hit.annot.let {
                 placing = Placing(hit.page, it.id, null, it.rect, (it.x1 - it.x0) / (it.y1 - it.y0), document.pageSizes[hit.page])
             }
             else -> picked = hit.annot.picked(hit.page)
+        }
+    }
+
+    /** Paged, a tap on the screen's outer thirds turns the page that way */
+    private fun turnAt(at: Offset): Boolean {
+        if (!paged) return false
+        val width = list.layoutInfo.viewportSize.width
+        val forward = when {
+            at.x < width / 3f -> rightToLeft
+            at.x > width * 2 / 3f -> !rightToLeft
+            else -> return false
+        }
+        turn(if (forward) 1 else -1)
+        return true
+    }
+
+    /** Paged, to the next row [by] 1 or the previous one by -1 */
+    fun turn(by: Int) {
+        val row = (centerRow(list) + by).coerceIn(0, rows.rowCount - 1)
+        scope.launch {
+            zoom.toTop()
+            list.animateScrollToItem(row)
         }
     }
 

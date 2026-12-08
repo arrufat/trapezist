@@ -39,6 +39,7 @@ import io.arrufat.trapezist.WindowLayout
 import io.arrufat.trapezist.data.BookFont
 import io.arrufat.trapezist.data.DefaultTextSize
 import io.arrufat.trapezist.data.Fit
+import io.arrufat.trapezist.data.Flow
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.data.Spreads
 import io.arrufat.trapezist.data.TextSizes
@@ -62,6 +63,11 @@ private val TabletSpreads = listOf(
 private val PhoneSpreads = listOf(
     Choice(Spreads.Auto, Res.string.pages_single_short, Res.string.pages_single),
     Choice(Spreads.Pairs, Res.string.pages_pairs_short, Res.string.pages_pairs),
+)
+
+private val Flows = listOf(
+    Choice(Flow.Continuous, Res.string.flow_continuous),
+    Choice(Flow.Paged, Res.string.flow_paged),
 )
 
 private val Fits = listOf(
@@ -89,6 +95,8 @@ internal fun DisplaySheet(
     window: WindowLayout,
     /** Two pages side by side now */
     dual: Boolean,
+    flow: Flow,
+    onFlow: (Flow) -> Unit,
     onSettings: ((Settings) -> Settings) -> Unit,
     /** Null for documents with fixed pages; else lays the book out again */
     onBookLayout: (((Settings) -> Settings) -> Unit)?,
@@ -96,6 +104,10 @@ internal fun DisplaySheet(
 ) {
     ReaderSheet(stringResource(Res.string.display_options), onDismiss, Modifier.verticalScroll(rememberScrollState())) { close ->
         SwitchRow(Res.string.dark_pages, checked = dark, icon = Res.drawable.ic_contrast) { on -> onSettings { it.copy(dark = on) } }
+
+        Section(Res.string.scrolling) {
+            ConnectedChoices(Flows, flow, onFlow)
+        }
 
         if (window.isMediumWidth) {
             val spreads = if (window.isTablet) TabletSpreads else PhoneSpreads
