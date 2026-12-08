@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -83,10 +85,37 @@ private fun byline(author: String?, modified: Long): String? {
     return listOfNotNull(author?.takeIf { it.isNotBlank() }, date).joinToString(" · ").ifEmpty { null }
 }
 
+/** What answers annotation [id], replies to replies too, oldest first, as a thread reads */
+internal fun threadOf(annots: List<Annot>, id: Int): List<Annot> {
+    if (id == 0) return emptyList()
+    val ids = hashSetOf(id)
+    val thread = ArrayList<Annot>()
+    // Replies come after what they answer, but needn't: until no more are found
+    do {
+        val found = annots.filter { it.inReplyTo in ids && it.id !in ids }
+        for (reply in found) ids += reply.id
+        thread += found
+    } while (found.isNotEmpty())
+    return thread.sortedWith(compareBy({ it.modified }, { it.id }))
+}
+
+/**
+ * A note or comment, and its thread: [replies] under it, and a field to answer it, which
+ * anyone can, as in a shared review. [onSave] gets the text changed, and the reply, each null
+ * if there's none.
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun NoteSheet(noting: Noting, onSave: (String) -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
+internal fun NoteSheet(
+    noting: Noting,
+    replies: List<Annot>,
+    onSave: (text: String?, reply: String?) -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     var text by rememberSaveable(noting.page, noting.id) { mutableStateOf(noting.text) }
+    var reply by rememberSaveable(noting.page, noting.id) { mutableStateOf("") }
+    val canReply = noting.id != 0
     val focus = remember { FocusRequester() }
     val title = stringResource(
         when {
@@ -95,7 +124,7 @@ internal fun NoteSheet(noting: Noting, onSave: (String) -> Unit, onDelete: () ->
             else -> Res.string.comment
         },
     )
-    ReaderSheet(title, onDismiss, Modifier.imePadding()) { close ->
+    ReaderSheet(title, onDismiss, Modifier.imePadding().verticalScroll(rememberScrollState())) { close ->
         byline(noting.author, noting.modified)?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -109,6 +138,19 @@ internal fun NoteSheet(noting: Noting, onSave: (String) -> Unit, onDelete: () ->
                 .fillMaxWidth()
                 .focusRequester(focus),
         )
+        for (answer in replies) Reply(answer)
+        if (canReply) {
+            OutlinedTextField(
+                value = reply,
+                onValueChange = { reply = it },
+                placeholder = { Text(stringResource(Res.string.reply)) },
+                minLines = 1,
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        val changed = noting.editable && text != noting.text && (text.isNotBlank() || noting.id != 0)
+        val replying = reply.isNotBlank()
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (noting.id != 0 && noting.editable && noting.isNote) {
                 TextButton(
@@ -118,13 +160,13 @@ internal fun NoteSheet(noting: Noting, onSave: (String) -> Unit, onDelete: () ->
                 ) { Text(stringResource(Res.string.delete)) }
             }
             Spacer(Modifier.weight(1f))
-            if (noting.editable) {
+            if (noting.editable || canReply) {
                 TextButton(onClick = { close(onDismiss) }, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.cancel)) }
                 Button(
-                    onClick = { close { onSave(text) } },
-                    enabled = text != noting.text && (text.isNotBlank() || noting.id != 0),
+                    onClick = { close { onSave(text.takeIf { changed }, reply.trim().takeIf { replying }) } },
+                    enabled = changed || replying,
                     shapes = ButtonDefaults.shapes(),
-                ) { Text(stringResource(Res.string.save)) }
+                ) { Text(stringResource(if (replying && !changed) Res.string.reply else Res.string.save)) }
             } else {
                 TextButton(onClick = { close(onDismiss) }, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.close)) }
             }
@@ -132,6 +174,24 @@ internal fun NoteSheet(noting: Noting, onSave: (String) -> Unit, onDelete: () ->
     }
     // A new note, or nothing written yet, is for writing
     LaunchedEffect(Unit) { if (noting.editable && noting.text.isEmpty()) focus.requestFocus() }
+}
+
+/** One answer in a thread: who and when, then what they said */
+@Composable
+private fun Reply(annot: Annot) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        byline(annot.author, annot.modified)?.let {
+            Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(annot.contents.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+    }
 }
 
 internal class Listed(val page: Int, val annot: Annot)

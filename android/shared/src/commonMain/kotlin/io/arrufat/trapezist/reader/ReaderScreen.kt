@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,6 +56,7 @@ import io.arrufat.trapezist.ImmersiveBars
 import io.arrufat.trapezist.KeepScreenOn
 import io.arrufat.trapezist.rememberPrint
 import io.arrufat.trapezist.Opened
+import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.WindowLayout
 import io.arrufat.trapezist.rememberWindowLayout
 import io.arrufat.trapezist.data.Fit
@@ -408,16 +410,24 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
 private fun Noting(state: ReaderState) {
     val document = state.document
     val note = state.noting ?: return
+    val revision = state.opened.edits.revision(note.page)
+    val replies by produceState(emptyList<Annot>(), note.page, note.id, revision) {
+        value = threadOf(document.annots(note.page), note.id)
+    }
     NoteSheet(
         note,
-        onSave = { text ->
+        replies,
+        onSave = { text, reply ->
             state.noting = null
             state.editPage(note.page) {
-                if (note.id == 0) {
-                    document.addNote(note.page, note.x, note.y, NoteColor, text)
-                } else {
-                    document.setContents(note.page, note.id, text)
+                if (text != null) {
+                    if (note.id == 0) {
+                        document.addNote(note.page, note.x, note.y, NoteColor, text)
+                    } else {
+                        document.setContents(note.page, note.id, text)
+                    }
                 }
+                if (reply != null) document.addReply(note.page, note.id, reply)
             }
         },
         onDelete = {

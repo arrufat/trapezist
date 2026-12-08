@@ -73,6 +73,8 @@ internal fun annotAt(annots: List<Annot>, point: PagePoint, density: Float): Lis
     val slop = 8 * density * point.pointsPerPixel
     val annot = annots.lastOrNull {
         when {
+            // Hidden, shown in what they answer
+            it.inReplyTo != 0 -> false
             it.markup != null || it.type == Annot.STAMP -> it.contains(point.x, point.y)
             it.type == Annot.INK || it.type == Annot.NOTE -> it.contains(point.x, point.y, slop)
             else -> false
