@@ -16,7 +16,11 @@ internal class JsonSerializer<T>(
     private val serializer: KSerializer<T>,
     override val defaultValue: T,
 ) : Serializer<T> {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        // An enum value the app no longer has reads as the default
+        coerceInputValues = true
+    }
 
     override suspend fun readFrom(input: InputStream): T = try {
         json.decodeFromStream(serializer, input)

@@ -39,9 +39,11 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Opened
+import io.arrufat.trapezist.WindowLayout
+import io.arrufat.trapezist.rememberWindowLayout
+import io.arrufat.trapezist.data.Fit
 import io.arrufat.trapezist.data.Position
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.data.Spreads
@@ -70,8 +72,8 @@ fun Reader(
     onSave: () -> Unit,
     onSaveCopy: () -> Unit,
     onMoved: (Position) -> Unit,
-    onTextSize: (Float, Position) -> Unit,
-    onSpreads: (Spreads) -> Unit,
+    /** Lays a book out again with its text changed so, from where reading is */
+    onBookLayout: ((Settings) -> Settings, Position) -> Unit,
     onOrganize: (page: Int) -> Unit,
     /**
      * The pages themselves changed, as an undo of organizing them: read them anew from there,
@@ -81,16 +83,20 @@ fun Reader(
 ) {
     val document = opened.document
     val density = LocalDensity.current
-    val window = LocalWindowInfo.current.containerSize
-    val wide = with(density) { window.width.toDp() } >= ReadingWidth
+    val window = rememberWindowLayout()
+    // A pane beside the pages on a tablet wide enough, else a sheet over them
+    val wide = window.isTablet && window.isExpanded
     val portrait = remember(document) { Rows.mostlyPortrait(document.pageSizes) }
-    val spreads = settings.spreads
-    val dual = when (spreads) {
-        Spreads.Auto -> portrait && window.width > window.height && wide
+    // Two pages side by side when asked and there's the room; automatically only on a tablet
+    // in landscape, as a book open on a desk
+    val dual = when (settings.spreads) {
+        Spreads.Auto -> window.isTablet && window.isLandscape && portrait
         Spreads.Single -> false
-        Spreads.Pairs, Spreads.Cover -> true
+        Spreads.Pairs -> window.isMediumWidth
     }
-    val rows = remember(document, dual, spreads) { Rows(document.pageSizes, dual, coverAlone = spreads != Spreads.Pairs) }
+    val coverAlone = settings.coverAlone
+    val rightToLeft = settings.rightToLeft
+    val rows = remember(document, dual, coverAlone, rightToLeft) { Rows(document.pageSizes, dual, coverAlone, rightToLeft) }
     val pagesChanged by rememberUpdatedState(onPagesChanged)
     val organizeAt by rememberUpdatedState(onOrganize)
     val updateSettings by rememberUpdatedState(onUpdateSettings)
@@ -102,6 +108,8 @@ fun Reader(
         )
     }
     val state = rememberReaderState(opened, settings, rows, actions)
+    // As the desktop app: fitting the width of mostly landscape pages fits them whole
+    state.fitsPage = settings.fit == Fit.Page || !portrait
     val list = state.list
     val search = state.search
     Remembering(list, rows, { state.anchor }, onAnchor = { state.anchor = it }, onMoved)
@@ -175,8 +183,8 @@ fun Reader(
             PhoneChrome(state, opened, settings, bottomInset, bars.calculateTopPadding(), onBack, onOpen, onSave, onSaveCopy, onUpdateSettings)
         }
     }
-    ReaderDialogs(state, settings, panel, sheetPanel = !wide && state.panel, onSpreads) { size ->
-        onTextSize(size, positionOf(list, rows) ?: Position())
+    ReaderDialogs(state, settings, panel, window, sheetPanel = !wide && state.panel, onUpdateSettings) { change ->
+        onBookLayout(change, positionOf(list, rows) ?: Position())
     }
 }
 
@@ -324,9 +332,10 @@ private fun ReaderDialogs(
     state: ReaderState,
     settings: Settings,
     panel: PanelContent,
+    window: WindowLayout,
     sheetPanel: Boolean,
-    onSpreads: (Spreads) -> Unit,
-    onTextSize: (Float) -> Unit,
+    onSettings: ((Settings) -> Settings) -> Unit,
+    onBookLayout: ((Settings) -> Settings) -> Unit,
 ) {
     val document = state.document
     val signatures = state.platform.signatures
@@ -380,15 +389,15 @@ private fun ReaderDialogs(
     }
     if (state.display) {
         DisplaySheet(
+            settings,
             dark = state.dark,
-            onDarkChange = { state.darkChoice = it },
-            spreads = settings.spreads,
-            onSpreads = onSpreads,
-            textSize = if (document.isReflowable) settings.textSize else null,
-            onTextSize = if (document.isReflowable) {
-                { size ->
+            window = window,
+            dual = state.rows.isDual,
+            onSettings = onSettings,
+            onBookLayout = if (document.isReflowable) {
+                { change ->
                     state.display = false
-                    onTextSize(size)
+                    onBookLayout(change)
                 }
             } else {
                 null

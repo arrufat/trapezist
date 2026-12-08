@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -25,137 +27,228 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import org.jetbrains.compose.resources.painterResource
-import org.jetbrains.compose.resources.stringResource
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.arrufat.trapezist.resources.*
+import io.arrufat.trapezist.WindowLayout
+import io.arrufat.trapezist.data.BookFont
 import io.arrufat.trapezist.data.DefaultTextSize
+import io.arrufat.trapezist.data.Fit
+import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.data.Spreads
 import io.arrufat.trapezist.data.TextSizes
+import io.arrufat.trapezist.resources.*
 import kotlin.math.roundToInt
+import org.jetbrains.compose.resources.DrawableResource
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
 
-private val SpreadChoices = listOf(
-    Triple(Spreads.Auto, Res.string.pages_auto_short, Res.string.pages_auto),
-    Triple(Spreads.Single, Res.string.pages_single_short, Res.string.pages_single),
-    Triple(Spreads.Pairs, Res.string.pages_pairs_short, Res.string.pages_pairs),
-    Triple(Spreads.Cover, Res.string.pages_cover_short, Res.string.pages_cover),
+/** A choice in a row of connected buttons: its value, its label, and what it reads as when short */
+private class Choice<T>(val value: T, val label: StringResource, val description: StringResource = label)
+
+private val TabletSpreads = listOf(
+    Choice(Spreads.Auto, Res.string.pages_auto_short, Res.string.pages_auto),
+    Choice(Spreads.Single, Res.string.pages_single_short, Res.string.pages_single),
+    Choice(Spreads.Pairs, Res.string.pages_pairs_short, Res.string.pages_pairs),
+)
+
+/** A phone pairs pages only when asked: automatic is one page */
+private val PhoneSpreads = listOf(
+    Choice(Spreads.Auto, Res.string.pages_single_short, Res.string.pages_single),
+    Choice(Spreads.Pairs, Res.string.pages_pairs_short, Res.string.pages_pairs),
+)
+
+private val Fits = listOf(
+    Choice(Fit.Width, Res.string.fit_width_short, Res.string.fit_width),
+    Choice(Fit.Page, Res.string.fit_page_short, Res.string.fit_page),
+)
+
+private val BookFonts = listOf(
+    Choice(BookFont.Original, Res.string.font_original),
+    Choice(BookFont.Serif, Res.string.font_serif),
+    Choice(BookFont.Sans, Res.string.font_sans),
+    Choice(BookFont.Mono, Res.string.font_mono),
 )
 
 /**
- * Reading display options: dark pages, page layout spreads, and text size for reflowable books.
- * A text size closes the sheet first: the book is laid out again, which takes a moment
+ * How pages show: dark, side by side, fitted, and for books their text. A tablet has every choice
+ * the desktop app has; a phone reads one page at a time unless it has the room for two. A change to
+ * a book's text closes the sheet first: the book is laid out again, which takes a moment.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DisplaySheet(
+    settings: Settings,
     dark: Boolean,
-    onDarkChange: (Boolean) -> Unit,
-    spreads: Spreads,
-    onSpreads: (Spreads) -> Unit,
-    textSize: Float?,
-    onTextSize: ((Float) -> Unit)?,
+    window: WindowLayout,
+    /** Two pages side by side now */
+    dual: Boolean,
+    onSettings: ((Settings) -> Settings) -> Unit,
+    /** Null for documents with fixed pages; else lays the book out again */
+    onBookLayout: (((Settings) -> Settings) -> Unit)?,
     onDismiss: () -> Unit,
 ) {
-    ReaderSheet(stringResource(Res.string.display_options), onDismiss) { close ->
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .clip(MaterialTheme.shapes.large)
-                .toggleable(value = dark, role = Role.Switch, onValueChange = onDarkChange)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(painterResource(Res.drawable.ic_contrast), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(stringResource(Res.string.dark_pages), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Switch(checked = dark, onCheckedChange = null)
+    ReaderSheet(stringResource(Res.string.display_options), onDismiss, Modifier.verticalScroll(rememberScrollState())) { close ->
+        SwitchRow(Res.string.dark_pages, checked = dark, icon = Res.drawable.ic_contrast) { on -> onSettings { it.copy(dark = on) } }
+
+        if (window.isMediumWidth) {
+            val spreads = if (window.isTablet) TabletSpreads else PhoneSpreads
+            val chosen = if (window.isTablet) settings.spreads else settings.spreads.takeIf { it == Spreads.Pairs } ?: Spreads.Auto
+            Section(Res.string.page_layout) {
+                ConnectedChoices(spreads, chosen) { choice -> onSettings { it.copy(spreads = choice) } }
+            }
+            if (dual) {
+                SwitchRow(Res.string.cover_alone, Res.string.cover_alone_detail, settings.coverAlone) { on -> onSettings { it.copy(coverAlone = on) } }
+                SwitchRow(Res.string.right_to_left, Res.string.right_to_left_detail, settings.rightToLeft) { on -> onSettings { it.copy(rightToLeft = on) } }
+            }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (window.isTablet) {
+            Section(Res.string.fit) {
+                ConnectedChoices(Fits, settings.fit) { choice -> onSettings { it.copy(fit = choice) } }
+            }
+        }
+
+        if (onBookLayout != null) {
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            val relayout: ((Settings) -> Settings) -> Unit = { change -> close { onBookLayout(change) } }
+            TextSize(settings.textSize) { size -> relayout { it.copy(textSize = size) } }
+            Section(Res.string.typeface) {
+                ConnectedChoices(BookFonts, settings.bookFont) { choice -> relayout { it.copy(bookFont = choice) } }
+            }
+            SwitchRow(Res.string.publisher_styles, Res.string.publisher_styles_detail, settings.publisherStyles) { on ->
+                relayout { it.copy(publisherStyles = on) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Section(title: StringResource, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            stringResource(title),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        content()
+    }
+}
+
+/** A row that's a switch as a whole, with a line under its label to say what it does */
+@Composable
+private fun SwitchRow(
+    label: StringResource,
+    detail: StringResource? = null,
+    checked: Boolean,
+    icon: DrawableResource? = null,
+    onChange: (Boolean) -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(MaterialTheme.shapes.large)
+            .toggleable(value = checked, role = Role.Switch) {
+                haptics.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+                onChange(it)
+            }
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (icon != null) Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
+            if (detail != null) {
+                Text(stringResource(detail), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun <T> ConnectedChoices(choices: List<Choice<T>>, chosen: T, onChoice: (T) -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+    ) {
+        choices.forEachIndexed { index, choice ->
+            val description = stringResource(choice.description)
+            ToggleButton(
+                checked = choice.value == chosen,
+                onCheckedChange = {
+                    if (it) {
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        onChoice(choice.value)
+                    }
+                },
+                shapes = connectedChoiceShapes(index, choices.lastIndex),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { contentDescription = description },
+            ) {
+                Text(stringResource(choice.label), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** A slider in whole points, applied when the finger lifts */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun TextSize(size: Float, onSize: (Float) -> Unit) {
+    val sliderState = rememberSliderState(
+        size,
+        (TextSizes.endInclusive - TextSizes.start).roundToInt() - 1,
+        TextSizes,
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                stringResource(Res.string.page_layout),
+                stringResource(Res.string.text_size),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+            Text(
+                stringResource(Res.string.points, sliderState.value.roundToInt()),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 8.dp).weight(1f),
+            )
+            TextButton(
+                onClick = {
+                    sliderState.value = DefaultTextSize
+                    onSize(DefaultTextSize)
+                },
+                enabled = sliderState.value != DefaultTextSize,
+                shapes = ButtonDefaults.shapes(),
             ) {
-                SpreadChoices.forEachIndexed { index, (choice, shortLabel, fullLabel) ->
-                    val description = stringResource(fullLabel)
-                    ToggleButton(
-                        checked = choice == spreads,
-                        onCheckedChange = { if (it) onSpreads(choice) },
-                        shapes = when (index) {
-                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                            SpreadChoices.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .semantics { contentDescription = description },
-                    ) {
-                        Text(
-                            stringResource(shortLabel),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                Text(stringResource(Res.string.default_size))
             }
         }
-
-        if (textSize != null && onTextSize != null) {
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            val sliderState = rememberSliderState(
-                textSize,
-                (TextSizes.endInclusive - TextSizes.start).roundToInt() - 1,
-                TextSizes,
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val smaller = stringResource(Res.string.smaller)
+            val larger = stringResource(Res.string.larger)
+            Text("A", fontSize = 14.sp, modifier = Modifier.semantics { contentDescription = smaller })
+            Slider(
+                state = sliderState,
+                onValueChange = { sliderState.value = it },
+                onValueChangeFinished = { onSize(sliderState.value) },
+                modifier = Modifier.weight(1f),
             )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        stringResource(Res.string.text_size),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        stringResource(Res.string.points, sliderState.value.roundToInt()),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 8.dp).weight(1f),
-                    )
-                    TextButton(
-                        onClick = {
-                            sliderState.value = DefaultTextSize
-                            close { onTextSize(DefaultTextSize) }
-                        },
-                        enabled = sliderState.value != DefaultTextSize,
-                        shapes = ButtonDefaults.shapes(),
-                    ) {
-                        Text(stringResource(Res.string.default_size))
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val smaller = stringResource(Res.string.smaller)
-                    val larger = stringResource(Res.string.larger)
-                    Text("A", fontSize = 14.sp, modifier = Modifier.semantics { contentDescription = smaller })
-                    Slider(
-                        state = sliderState,
-                        onValueChange = { sliderState.value = it },
-                        onValueChangeFinished = { close { onTextSize(sliderState.value) } },
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text("A", fontSize = 24.sp, modifier = Modifier.semantics { contentDescription = larger })
-                }
-            }
+            Text("A", fontSize = 24.sp, modifier = Modifier.semantics { contentDescription = larger })
         }
     }
 }

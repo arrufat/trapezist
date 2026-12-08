@@ -92,8 +92,12 @@ internal fun PageView(
                 )
             },
     ) {
-        // Fitting the width, but a comfortable reading width on tablets and in landscape
-        val fitWidth = with(density) { minOf(maxWidth - PageGap * 2, if (rows.isDual) ReadingWidth * 2 else ReadingWidth).roundToPx() }
+        // Fitting the width, but a comfortable reading width on tablets and in landscape; or
+        // whole pages between the bars
+        val fitWidth = with(density) {
+            val width = minOf(maxWidth - PageGap * 2, if (rows.isDual) ReadingWidth * 2 else ReadingWidth).roundToPx()
+            if (state.fitsPage) minOf(width, ((maxHeight - top - bottom).toPx() / rows.tallest).roundToInt()) else width
+        }
         zoom.fitWidth = fitWidth
         zoom.margin = with(density) { PageGap.roundToPx() }
         zoom.viewport = constraints.maxWidth

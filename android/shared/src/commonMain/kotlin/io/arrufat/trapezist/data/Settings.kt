@@ -3,19 +3,40 @@ package io.arrufat.trapezist.data
 import io.arrufat.trapezist.core.Markup
 import kotlinx.serialization.Serializable
 
-/** MuPDF's own text size for books, in points */
-const val DefaultTextSize = 12f
+/** Books' text size in points, as the desktop app's; MuPDF's own suits its A5 pages */
+const val DefaultTextSize = 11f
 
-val TextSizes = 8f..32f
+val TextSizes = 6f..48f
 
 enum class Spreads {
-    /** Two in landscape on a wide screen when most pages are portrait. */
+    /** Two side by side on a tablet in landscape, when most pages are portrait. */
     Auto,
     Single,
     Pairs,
+}
 
-    /** First page alone as a cover, then pairs. */
-    Cover,
+/** How the pages follow each other */
+enum class Flow {
+    /** One under the other, scrolled */
+    Continuous,
+
+    /** One screen at a time, swiped */
+    Paged,
+}
+
+/** What a page fits at its smallest */
+enum class Fit {
+    /** The width, up to a comfortable reading width; whole pages when most are landscape */
+    Width,
+    Page,
+}
+
+/** Books' typeface, over their own */
+enum class BookFont(val css: String?) {
+    Original(null),
+    Serif("* { font-family: serif !important; }"),
+    Sans("* { font-family: sans-serif !important; }"),
+    Mono("* { font-family: monospace !important; }"),
 }
 
 val MarkupColors = listOf(0xFFF5D42E, 0xFFF57800, 0xFFE01C24, 0xFFBF61D9, 0xFF3685E3, 0xFF33D17A).map { it.toInt() }
@@ -27,7 +48,20 @@ val PenWidths = listOf(1f, 2f, 4f, 8f)
 @Serializable
 data class Settings(
     val textSize: Float = DefaultTextSize,
+    val bookFont: BookFont = BookFont.Original,
+    /** Books' own stylesheets */
+    val publisherStyles: Boolean = true,
     val spreads: Spreads = Spreads.Auto,
+    /** In spreads, the first page alone, as a book's cover */
+    val coverAlone: Boolean = true,
+    /** In spreads, the first page of each on the right; paged, swiping right goes on */
+    val rightToLeft: Boolean = false,
+    val pdfFlow: Flow = Flow.Continuous,
+    /** Null for the device's default: paged on phones, continuous on tablets */
+    val bookFlow: Flow? = null,
+    val fit: Fit = Fit.Width,
+    /** Dark pages; null follows the system's theme */
+    val dark: Boolean? = null,
     val markKind: Markup = Markup.Highlight,
     val markColor: Int = MarkupColors[0],
     val penWidth: Float = PenWidths[1],

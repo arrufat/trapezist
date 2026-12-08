@@ -158,7 +158,11 @@ private class MemoryJson<T>(initial: T) : JsonStore<T> {
 
 /** Kept in localStorage under [key] */
 private class LocalStorageJson<T>(private val key: String, private val serializer: KSerializer<T>, default: T) : JsonStore<T> {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        // An enum value the app no longer has reads as the default
+        coerceInputValues = true
+    }
 
     private val state = MutableStateFlow(
         localStorage.getItem(key)?.let { runCatching { json.decodeFromString(serializer, it) }.getOrNull() } ?: default,

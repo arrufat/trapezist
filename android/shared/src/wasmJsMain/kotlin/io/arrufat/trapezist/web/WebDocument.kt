@@ -205,7 +205,7 @@ internal class WebDocument private constructor(
         /** Opens a copy of [copy]'s bytes in the worker */
         suspend fun open(copy: MemoryCopy, password: String?, options: Options): Document {
             val bridge = Bridge.get()
-            val opened = call { bridge.open(sliceOf(copy.bytes), copy.fileName, openOptions(password, options.em.toDouble(), options.publisherStyles, options.maxStore.toDouble())) }
+            val opened = call { bridge.open(sliceOf(copy.bytes), copy.fileName, openOptions(password, options.em.toDouble(), options.publisherStyles, options.css, options.maxStore.toDouble())) }
             return WebDocument(opened, copy, password)
         }
     }
@@ -333,8 +333,8 @@ private fun changed(value: JsAny?): IntArray {
 
 private fun sliceOf(bytes: JsAny): JsAny = js("bytes.slice()")
 
-private fun openOptions(password: String?, em: Double, publisherStyles: Boolean, maxStore: Double): JsAny =
-    js("({ password, em, publisherStyles, maxStore })")
+private fun openOptions(password: String?, em: Double, publisherStyles: Boolean, css: String?, maxStore: Double): JsAny =
+    js("({ password, em, publisherStyles, css, maxStore })")
 
 private fun renderOptions(scale: Double, dark: Boolean): JsAny = js("({ scale, dark })")
 

@@ -141,7 +141,7 @@ internal fun InkChoices(width: Float, color: Int, onWidth: (Float) -> Unit, onCo
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun connectedChoiceShapes(index: Int, lastIndex: Int) = when (index) {
+internal fun connectedChoiceShapes(index: Int, lastIndex: Int) = when (index) {
     0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
     lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
     else -> ButtonGroupDefaults.connectedMiddleButtonShapes()

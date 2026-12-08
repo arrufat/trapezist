@@ -90,7 +90,6 @@ internal class ReaderState(
     val search: SearchState,
     val history: History,
     chrome: MutableState<Boolean>,
-    darkChoice: MutableState<Boolean?>,
     anchor: MutableState<Position>,
     panel: MutableState<Boolean>,
     tab: MutableState<PanelTab>,
@@ -106,8 +105,6 @@ internal class ReaderState(
     val document get() = opened.document
 
     var chrome by chrome
-    /** Null follows the system's theme */
-    var darkChoice by darkChoice
     /** Where reading is, as a page, so it's kept when the rows change */
     var anchor by anchor
     var panel by panel
@@ -150,6 +147,8 @@ internal class ReaderState(
     var actions: ReaderActions? = null
     var density = 1f
     var dark = false
+    /** Pages fit whole, not just their width */
+    var fitsPage = false
     lateinit var haptics: HapticFeedback
     lateinit var cantEdit: String
     lateinit var noApp: String
@@ -554,7 +553,6 @@ internal fun rememberReaderState(opened: Opened, settings: Settings, rows: Rows,
     val history = rememberSaveable(saver = HistorySaver) { mutableStateListOf() }
     val anchor = rememberSaveable(stateSaver = PositionSaver) { mutableStateOf(opened.start) }
     val chrome = rememberSaveable { mutableStateOf(true) }
-    val darkChoice = rememberSaveable { mutableStateOf<Boolean?>(null) }
     val panel = rememberSaveable { mutableStateOf(false) }
     val tab = rememberSaveable { mutableStateOf(PanelTab.Contents) }
     val goTo = rememberSaveable { mutableStateOf(false) }
@@ -569,7 +567,7 @@ internal fun rememberReaderState(opened: Opened, settings: Settings, rows: Rows,
         ReaderState(
             opened, scope, platform,
             list = LazyListState(rows.rowOf(anchor.value.page)),
-            zoom, search, history, chrome, darkChoice, anchor, panel, tab, goTo, display, confirming,
+            zoom, search, history, chrome, anchor, panel, tab, goTo, display, confirming,
             annotating, tool, signing, signingPad, stylusSeen,
         )
     }
@@ -577,7 +575,7 @@ internal fun rememberReaderState(opened: Opened, settings: Settings, rows: Rows,
     state.settings = settings
     state.actions = actions
     state.density = LocalDensity.current.density
-    state.dark = state.darkChoice ?: isSystemInDarkTheme()
+    state.dark = settings.dark ?: isSystemInDarkTheme()
     state.haptics = LocalHapticFeedback.current
     state.cantEdit = stringResource(Res.string.cant_edit)
     state.noApp = stringResource(Res.string.no_app_for_link)

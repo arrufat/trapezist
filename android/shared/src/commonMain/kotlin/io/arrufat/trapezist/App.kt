@@ -117,8 +117,7 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                         onSave = { model.save() },
                         onSaveCopy = saveCopy,
                         onMoved = { model.moved(target, it) },
-                        onTextSize = model::changeTextSize,
-                        onSpreads = model::changeSpreads,
+                        onBookLayout = model::changeBookLayout,
                         onOrganize = model::organize,
                         onPagesChanged = { at, tool -> model.pagesChanged(target, at, tool) },
                     )

@@ -7,11 +7,11 @@ import kotlin.math.roundToInt
 private const val Gap = 0.012f
 
 /**
- * Pages in rows, one each, or two in [dual] rows with the first alone if [coverAlone]. Each row is
- * a list item. In dual rows every page is scaled alike, so a lone page keeps its column, as the
- * desktop app lays them out.
+ * Pages in rows, one each, or two in [dual] rows with the first alone if [coverAlone]; the first
+ * of two on the right if [rightToLeft]. Each row is a list item. In dual rows every page is scaled
+ * alike, so a lone page keeps its column, as the desktop app lays them out.
  */
-internal class Rows(private val sizes: List<Size>, dual: Boolean, coverAlone: Boolean) {
+internal class Rows(private val sizes: List<Size>, dual: Boolean, coverAlone: Boolean, rightToLeft: Boolean = false) {
     private val count = sizes.size
 
     /** The first page of each row, and past the last, the page count */
@@ -44,10 +44,12 @@ internal class Rows(private val sizes: List<Size>, dual: Boolean, coverAlone: Bo
                 val a = pages.first
                 if (pages.last > a) {
                     val b = a + 1
-                    start[a] = (1f - share[a] - Gap - share[b]) / 2
-                    start[b] = start[a] + share[a] + Gap
-                } else if (a == 0 && coverAlone) {
-                    // A cover is a right-hand page
+                    val (left, right) = if (rightToLeft) b to a else a to b
+                    start[left] = (1f - share[left] - Gap - share[right]) / 2
+                    start[right] = start[left] + share[left] + Gap
+                } else if ((a == 0 && coverAlone) != rightToLeft) {
+                    // A cover is a right-hand page, a lone last one a left-hand one; the other way
+                    // around right to left
                     start[a] = 0.5f + Gap / 2
                 } else {
                     start[a] = 0.5f - Gap / 2 - share[a]
@@ -78,6 +80,9 @@ internal class Rows(private val sizes: List<Size>, dual: Boolean, coverAlone: Bo
     /** Pixels per point of [page], as drawn now */
     fun scale(page: Int, zoom: ZoomState): Float = width(page, zoom) / sizes[page].width
 
+    /** The tallest row's height for its width */
+    val tallest: Float = if (count == 0) 1f else (0 until rowCount).maxOf { height(it, Unit) / Unit.toFloat() }
+
     /** Its tallest page's height in a row [rowWidth] wide */
     fun height(row: Int, rowWidth: Int): Int = pages(row).maxOf { (widthIn(it, rowWidth) * sizes[it].height / sizes[it].width).toInt() }
 
@@ -88,6 +93,9 @@ internal class Rows(private val sizes: List<Size>, dual: Boolean, coverAlone: Bo
     }
 
     companion object {
+        /** A row width to measure shapes at */
+        private const val Unit = 10_000
+
         fun mostlyPortrait(sizes: List<Size>): Boolean = sizes.count { it.height > it.width } * 2 > sizes.size
     }
 }

@@ -14,6 +14,7 @@ kotlinxBrowser = "0.6.1"
 kotlinxIo = "0.9.3"
 lifecycleMultiplatform = "2.11.0"
 reorderable = "3.1.0"
+adaptive = "1.3.0"
 # libtrapezist is built against these headers: MuPDF refuses any other library version
 mupdf = "1.28.5"
 ndk = "30.0.16248370"
@@ -41,6 +42,7 @@ compose-ui-backhandler = { group = "org.jetbrains.compose.ui", name = "ui-backha
 kotlinx-io-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-io-core", version.ref = "kotlinxIo" }
 kotlinx-browser = { group = "org.jetbrains.kotlinx", name = "kotlinx-browser", version.ref = "kotlinxBrowser" }
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
+compose-material3-adaptive = { group = "org.jetbrains.compose.material3.adaptive", name = "adaptive", version.ref = "adaptive" }
 reorderable = { group = "sh.calvin.reorderable", name = "reorderable", version.ref = "reorderable" }
 mupdf-fitz = { group = "com.artifex.mupdf", name = "fitz", version.ref = "mupdf" }
 mupdf-source = { group = "com.artifex.mupdf.source", name = "mupdf", version.ref = "mupdf" }

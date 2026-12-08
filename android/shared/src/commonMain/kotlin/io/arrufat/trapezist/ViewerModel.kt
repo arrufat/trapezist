@@ -15,7 +15,6 @@ import io.arrufat.trapezist.data.Recent
 import io.arrufat.trapezist.data.Recents
 import io.arrufat.trapezist.data.Recovery
 import io.arrufat.trapezist.data.Settings
-import io.arrufat.trapezist.data.Spreads
 import io.arrufat.trapezist.reader.Edits
 import io.arrufat.trapezist.reader.Thumbnails
 import io.arrufat.trapezist.resources.*
@@ -182,8 +181,6 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         settings = transform(settings)
         background.launch { settingsStore.update(transform) }
     }
-
-    fun changeSpreads(choice: Spreads) = updateSettings { it.copy(spreads = choice) }
 
     /**
      * [quiet] for a place the user didn't just choose (restored after process death, or a task's old
@@ -389,10 +386,14 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         copy to Stamp(entry.size, entry.modified)
     }
 
-    /** Lays the open book out again at [size] points, keeping the words at [at] in view */
-    fun changeTextSize(size: Float, at: Position) {
-        if (size == settings.textSize) return
-        updateSettings { it.copy(textSize = size) }
+    /**
+     * Changes how books are laid out, their text size, typeface or styles, and lays the open one out
+     * again, keeping the words at [at] in view
+     */
+    fun changeBookLayout(transform: (Settings) -> Settings, at: Position) {
+        val was = settings
+        updateSettings(transform)
+        if (was.textSize == settings.textSize && was.bookFont == settings.bookFont && was.publisherStyles == settings.publisherStyles) return
         val opened = (viewing as? Viewing.Open)?.opened ?: return
         if (!opened.document.isReflowable) return
         viewing = Viewing.Opening
@@ -513,7 +514,12 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
             settings = settingsStore.data.first()
             settingsLoaded = true
         }
-        return Document.Options(em = settings.textSize, maxStore = documents.maxStore)
+        return Document.Options(
+            em = settings.textSize,
+            publisherStyles = settings.publisherStyles,
+            css = settings.bookFont.css,
+            maxStore = documents.maxStore,
+        )
     }
 
     private fun close() {

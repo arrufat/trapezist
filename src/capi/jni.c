@@ -216,7 +216,8 @@ static void throw_doc(JNIEnv *env, tpz_status st, jlong doc, const char *fallbac
 
 /* password may be null; em 0 keeps MuPDF's text size; max_store 0 its default cache */
 JNIEXPORT jlong JNICALL Java_io_arrufat_trapezist_core_Native_open(JNIEnv *env, jclass cls, jstring path, jstring password,
-                                                                   jfloat em, jboolean publisher_styles, jlong max_store) {
+                                                                   jfloat em, jboolean publisher_styles, jstring css,
+                                                                   jlong max_store) {
     char *p = jstring_to_utf8(env, path);
     if (!p) return 0;
     char *pw = jstring_to_utf8(env, password);
@@ -224,16 +225,27 @@ JNIEXPORT jlong JNICALL Java_io_arrufat_trapezist_core_Native_open(JNIEnv *env, 
         free(p);
         return 0;
     }
+    char *style = jstring_to_utf8(env, css);
+    if (css && !style) {
+        free(p);
+        if (pw) {
+            memset(pw, 0, strlen(pw));
+            free(pw);
+        }
+        return 0;
+    }
     tpz_open_options options = {
         .password = pw,
         .em = em,
         .publisher_styles = publisher_styles,
+        .css = style,
         .max_store = max_store > 0 ? (size_t)max_store : 0,
     };
     char err[256] = "";
     tpz_document *doc = NULL;
     tpz_status st = tpz_open_with_options(p, &options, &doc, err, sizeof err);
     free(p);
+    free(style);
     if (pw) {
         // Not left lying around in the heap
         memset(pw, 0, strlen(pw));
