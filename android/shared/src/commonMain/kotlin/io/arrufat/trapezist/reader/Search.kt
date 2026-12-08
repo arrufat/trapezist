@@ -198,8 +198,10 @@ internal suspend fun reveal(list: LazyListState, zoom: ZoomState, rows: Rows, ma
     }
     val scale = rows.scale(match.page, zoom)
     val left = rows.left(match.page, zoom)
-    val x0 = match.rects[0] * scale + left
-    val x1 = match.rects[2] * scale + left
+    // As the page shows, turned
+    val shown = rows.turn(match.page, match.rects[0], match.top, match.rects[2], match.bottom)
+    val x0 = shown.left * scale + left
+    val x1 = shown.right * scale + left
     if (x0 < 0 || x1 > zoom.viewport) zoom.panBy(zoom.viewport / 2f - (x0 + x1) / 2f)
     val info = list.layoutInfo
     val height = info.viewportSize.height
@@ -207,9 +209,9 @@ internal suspend fun reveal(list: LazyListState, zoom: ZoomState, rows: Rows, ma
     val item = info.visibleItemsInfo.firstOrNull { it.index == row }
     if (item != null) {
         val pageTop = item.offset - info.viewportStartOffset
-        if (pageTop + match.top * scale >= top && pageTop + match.bottom * scale <= height - bottom) return
+        if (pageTop + shown.top * scale >= top && pageTop + shown.bottom * scale <= height - bottom) return
     }
-    list.scrollToItem(row, (match.top * scale - height / 3f + info.beforeContentPadding).roundToInt())
+    list.scrollToItem(row, (shown.top * scale - height / 3f + info.beforeContentPadding).roundToInt())
 }
 
 /** Amber for matches and orange for the current one, legible on light and dark pages */

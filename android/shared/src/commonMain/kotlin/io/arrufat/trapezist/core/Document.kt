@@ -287,7 +287,7 @@ abstract class Document : AutoCloseable {
 /** Draws a document's pages, beside its other calls where the platform can */
 interface Renderer : AutoCloseable {
     /** At [scale] pixels per point, or only [tile] of it, in those pixels */
-    suspend fun render(page: Int, scale: Float, dark: Boolean, tile: IntRect? = null): ImageBitmap
+    suspend fun render(page: Int, scale: Float, dark: Boolean, tile: IntRect? = null, rotation: Int = 0): ImageBitmap
 
     /** Fitted into [width] by [height] pixels */
     suspend fun thumbnail(page: Int, width: Int, height: Int, dark: Boolean = false): ImageBitmap

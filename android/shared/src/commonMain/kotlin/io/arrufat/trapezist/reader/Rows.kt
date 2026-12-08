@@ -11,8 +11,27 @@ private const val Gap = 0.012f
  * of two on the right if [rightToLeft]. Each row is a list item. In dual rows every page is scaled
  * alike, so a lone page keeps its column, as the desktop app lays them out.
  */
-internal class Rows(private val sizes: List<Size>, dual: Boolean, coverAlone: Boolean, rightToLeft: Boolean = false) {
+internal class Rows(
+    /** As the pages are, unturned */
+    private val pageSizes: List<Size>,
+    dual: Boolean,
+    coverAlone: Boolean,
+    rightToLeft: Boolean = false,
+    /** Every page turned clockwise by as much, a multiple of 90 */
+    val rotation: Int = 0,
+) {
+    /** As the pages show, turned */
+    private val sizes = if (rotation % 180 == 0) pageSizes else pageSizes.map { it.turned(rotation) }
     private val count = sizes.size
+
+    /** As [page] is, unturned */
+    fun pageSize(page: Int): Size = pageSizes[page]
+
+    /** Where ([x], [y]) on [page] shows, in its turned points */
+    fun turn(page: Int, x: Float, y: Float) = turnPoint(x, y, pageSizes[page], rotation)
+
+    /** Where a rectangle on [page] shows, in its turned points */
+    fun turn(page: Int, x0: Float, y0: Float, x1: Float, y1: Float) = turnRect(x0, y0, x1, y1, pageSizes[page], rotation)
 
     /** The first page of each row, and past the last, the page count */
     private val firsts: IntArray

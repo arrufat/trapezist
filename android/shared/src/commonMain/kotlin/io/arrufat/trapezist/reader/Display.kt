@@ -15,6 +15,7 @@ import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -103,11 +104,14 @@ internal fun DisplaySheet(
     /** Whether links show; null for books, which say what's a link themselves */
     showLinks: Boolean?,
     onShowLinks: (Boolean) -> Unit,
+    /** Turns the view by so many degrees; null for books, laid out to the screen */
+    onRotate: ((Int) -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     ReaderSheet(stringResource(Res.string.display_options), onDismiss, Modifier.verticalScroll(rememberScrollState())) { close ->
         SwitchRow(Res.string.dark_pages, checked = dark, icon = Res.drawable.ic_contrast) { on -> onSettings { it.copy(dark = on) } }
         if (showLinks != null) SwitchRow(Res.string.highlight_links, checked = showLinks, icon = Res.drawable.ic_link, onChange = onShowLinks)
+        if (onRotate != null) RotateRow(onRotate)
 
         Section(Res.string.scrolling) {
             ConnectedChoices(Flows, flow, onFlow)
@@ -188,6 +192,30 @@ internal fun SwitchRow(
             }
         }
         Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+/** Turning the view a quarter either way, as the desktop's Rotate Left and Right */
+@Composable
+private fun RotateRow(onRotate: (Int) -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(stringResource(Res.string.rotate_view), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        for ((by, icon, label) in listOf(
+            Triple(-90, Res.drawable.ic_rotate_left, Res.string.rotate_left),
+            Triple(90, Res.drawable.ic_rotate_right, Res.string.rotate_right),
+        )) {
+            FilledTonalIconButton(onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onRotate(by)
+            }) {
+                Icon(painterResource(icon), contentDescription = stringResource(label))
+            }
+        }
     }
 }
 

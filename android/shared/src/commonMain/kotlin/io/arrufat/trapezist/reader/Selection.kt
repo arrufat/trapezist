@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -68,11 +69,27 @@ internal fun pagePointAt(rows: Rows, list: LazyListState, zoom: ZoomState, at: O
     return PagePoint(page, pt.x, pt.y, 1f / placement.scale)
 }
 
-/** Where a page is in the pages' box: its corner, and pixels per point */
-internal class Placement(val left: Float, val top: Float, val scale: Float) {
-    fun x(points: Float) = left + points * scale
-    fun y(points: Float) = top + points * scale
-    fun toPoints(at: Offset) = Offset((at.x - left) / scale, (at.y - top) / scale)
+/**
+ * Where a page is in the pages' box: its corner and pixels per point as it shows, turned by
+ * [rotation] from its unturned [page] size
+ */
+internal class Placement(val left: Float, val top: Float, val scale: Float, val page: io.arrufat.trapezist.core.Size, val rotation: Int = 0) {
+    /** Where the page's point ([x], [y]) is in the box */
+    fun at(x: Float, y: Float): Offset {
+        val shown = turnPoint(x, y, page, rotation)
+        return Offset(left + shown.x * scale, top + shown.y * scale)
+    }
+
+    /** Where the page's rectangle ([x0], [y0]) to ([x1], [y1]) is in the box */
+    fun rect(x0: Float, y0: Float, x1: Float, y1: Float): Rect {
+        val shown = turnRect(x0, y0, x1, y1, page, rotation)
+        return Rect(left + shown.left * scale, top + shown.top * scale, left + shown.right * scale, top + shown.bottom * scale)
+    }
+
+    fun toPoints(at: Offset) = unturnPoint((at.x - left) / scale, (at.y - top) / scale, page, rotation)
+
+    /** A move by [by] in the box, in the page's points */
+    fun toPointsBy(by: Offset): Offset = toPoints(Offset(left, top) + by) - toPoints(Offset(left, top))
 }
 
 /** Null when [page] is off screen */
@@ -81,9 +98,9 @@ internal fun placementOf(rows: Rows, list: LazyListState, zoom: ZoomState, page:
     val item = info.visibleItemsInfo.firstOrNull { it.index == rows.rowOf(page) } ?: return null
     val start = info.startOf(item).toFloat()
     return if (zoom.paged) {
-        Placement(start + rows.left(page, zoom), rows.top(item.index, zoom).toFloat(), rows.scale(page, zoom))
+        Placement(start + rows.left(page, zoom), rows.top(item.index, zoom).toFloat(), rows.scale(page, zoom), rows.pageSize(page), rows.rotation)
     } else {
-        Placement(rows.left(page, zoom).toFloat(), start, rows.scale(page, zoom))
+        Placement(rows.left(page, zoom).toFloat(), start, rows.scale(page, zoom), rows.pageSize(page), rows.rotation)
     }
 }
 
@@ -128,10 +145,10 @@ internal fun BoxScope.SelectionOverlay(
     if (r.isEmpty()) return
     val last = r.size - 4
     // Where the handles hang, and the middle of the line each one moves
-    val start = Offset(placement.x(r[0]), placement.y(r[3]))
-    val end = Offset(placement.x(r[last + 2]), placement.y(r[last + 3]))
-    val startLine = Offset(placement.x(r[0]), placement.y((r[1] + r[3]) / 2))
-    val endLine = Offset(placement.x(r[last + 2]), placement.y((r[last + 1] + r[last + 3]) / 2))
+    val start = placement.at(r[0], r[3])
+    val end = placement.at(r[last + 2], r[last + 3])
+    val startLine = placement.at(r[0], (r[1] + r[3]) / 2)
+    val endLine = placement.at(r[last + 2], (r[last + 1] + r[last + 3]) / 2)
     Handle(start, end = false, line = startLine, placement, onDrag, onDragging)
     Handle(end, end = true, line = endLine, placement, onDrag, onDragging)
     if (!dragging) {
@@ -192,9 +209,10 @@ private fun Modifier.floatBeside(placement: Placement, rects: FloatArray, clearT
         if (rects[i + 2] > maxX) maxX = rects[i + 2]
         if (rects[i + 3] > maxY) maxY = rects[i + 3]
     }
-    val above = placement.y(minY) - gap
-    val under = placement.y(maxY) + gap + with(density) { below.toPx() }
-    val middle = (placement.x(minX) + placement.x(maxX)) / 2
+    val box = placement.rect(minX, minY, maxX, maxY)
+    val above = box.top - gap
+    val under = box.bottom + gap + with(density) { below.toPx() }
+    val middle = box.center.x
     val minTop = with(density) { clearTop.toPx() }
     return layout { measurable, constraints ->
         val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))

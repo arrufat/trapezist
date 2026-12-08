@@ -272,12 +272,14 @@ internal fun BoxScope.SignaturePlacer(placing: Placing, placement: Placement, da
     val box = placing.box
     val picture = placing.signature?.let { pictureOf(it) }
     val primary = MaterialTheme.colorScheme.primary
+    // On screen, turned with the page
+    val area = placement.rect(box[0], box[1], box[2], box[3])
     with(density) {
         Box(
             Modifier
-                .offset { IntOffset((placement.x(box[0]) - handle).roundToInt(), (placement.y(box[1]) - handle).roundToInt()) }
-                .size(((box[2] - box[0]) * placement.scale + 2 * handle).toDp(), ((box[3] - box[1]) * placement.scale + 2 * handle).toDp())
-                .pointerInput(placing, placement.scale) {
+                .offset { IntOffset((area.left - handle).roundToInt(), (area.top - handle).roundToInt()) }
+                .size((area.width + 2 * handle).toDp(), (area.height + 2 * handle).toDp())
+                .pointerInput(placing, placement.scale, placement.rotation) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         down.consume()
@@ -285,8 +287,7 @@ internal fun BoxScope.SignaturePlacer(placing: Placing, placement: Placement, da
                         val sizing = down.position.x > size.width - 3 * handle && down.position.y > size.height - 3 * handle
                         drag(down.id) { change ->
                             change.consume()
-                            val dx = (change.position.x - change.previousPosition.x) / placement.scale
-                            val dy = (change.position.y - change.previousPosition.y) / placement.scale
+                            val (dx, dy) = placement.toPointsBy(change.position - change.previousPosition)
                             if (sizing) placing.widen(maxOf(dx, dy * placing.aspect)) else placing.move(dx, dy)
                         }
                     }

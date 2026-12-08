@@ -71,6 +71,7 @@ internal fun ReaderState.onKey(event: KeyEvent, onOpen: () -> Unit, onSave: () -
                 Key.K -> line(-1f)
                 Key.L -> if (shift) showLinks = !showLinks else across(1f)
                 Key.H -> across(-1f)
+                Key.R -> if (document.isReflowable) return false else rotateBy(if (shift) -90 else 90)
                 Key.N -> turn(1)
                 Key.P -> turn(-1)
                 Key.G -> toRow(if (shift) rows.rowCount - 1 else 0)

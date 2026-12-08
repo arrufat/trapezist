@@ -215,11 +215,11 @@ internal class WebDocument private constructor(
 
 /** Draws in the worker, beside every other call */
 private class WebRenderer(private val js: JsDocument) : Renderer {
-    override suspend fun render(page: Int, scale: Float, dark: Boolean, tile: IntRect?): ImageBitmap {
+    override suspend fun render(page: Int, scale: Float, dark: Boolean, tile: IntRect?, rotation: Int): ImageBitmap {
         val options = if (tile == null) {
-            renderOptions(scale.toDouble(), dark)
+            renderOptions(scale.toDouble(), rotation, dark)
         } else {
-            tileOptions(scale.toDouble(), dark, tile.left, tile.top, tile.width, tile.height)
+            tileOptions(scale.toDouble(), rotation, dark, tile.left, tile.top, tile.width, tile.height)
         }
         return image(js.invoke("renderPage", page.toJsNumber(), options, abortable = true))
     }
@@ -338,7 +338,7 @@ private fun sliceOf(bytes: JsAny): JsAny = js("bytes.slice()")
 private fun openOptions(password: String?, em: Double, publisherStyles: Boolean, css: String?, maxStore: Double): JsAny =
     js("({ password, em, publisherStyles, css, maxStore })")
 
-private fun renderOptions(scale: Double, dark: Boolean): JsAny = js("({ scale, dark })")
+private fun renderOptions(scale: Double, rotation: Int, dark: Boolean): JsAny = js("({ scale, rotation, dark })")
 
-private fun tileOptions(scale: Double, dark: Boolean, x: Int, y: Int, w: Int, h: Int): JsAny =
-    js("({ scale, dark, clip: { x, y, w, h } })")
+private fun tileOptions(scale: Double, rotation: Int, dark: Boolean, x: Int, y: Int, w: Int, h: Int): JsAny =
+    js("({ scale, rotation, dark, clip: { x, y, w, h } })")

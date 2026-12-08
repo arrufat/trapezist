@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -119,7 +120,9 @@ fun Reader(
     }
     val coverAlone = settings.coverAlone
     val rightToLeft = settings.rightToLeft
-    val rows = remember(document, dual, coverAlone, rightToLeft) { Rows(document.pageSizes, dual, coverAlone, rightToLeft) }
+    // The view turned, as the desktop's Rotate: for this reading only, the document unchanged
+    var rotation by rememberSaveable(document) { mutableIntStateOf(0) }
+    val rows = remember(document, dual, coverAlone, rightToLeft, rotation) { Rows(document.pageSizes, dual, coverAlone, rightToLeft, rotation) }
     val pagesChanged by rememberUpdatedState(onPagesChanged)
     val organizeAt by rememberUpdatedState(onOrganize)
     val updateSettings by rememberUpdatedState(onUpdateSettings)
@@ -132,6 +135,7 @@ fun Reader(
     }
     val state = rememberReaderState(opened, settings, rows, actions)
     // As the desktop app: fitting the width of mostly landscape pages fits them whole
+    state.rotateBy = { by -> rotation = quarterTurns(rotation + by) }
     state.fitsPage = settings.fit == Fit.Page || !portrait
     val paged = flowOf(settings, document.isReflowable, window) == Flow.Paged
     state.paged = paged
@@ -618,6 +622,7 @@ private fun ReaderDialogs(
             onSettings = onSettings,
             showLinks = state.showLinks.takeUnless { document.isReflowable },
             onShowLinks = { state.showLinks = it },
+            onRotate = if (document.isReflowable) null else state.rotateBy,
             onBookLayout = if (document.isReflowable) {
                 { change ->
                     state.display = false

@@ -68,17 +68,21 @@ internal fun Page(
     sketches: List<Sketch> = emptyList(),
     /** Every link's area drawn */
     showLinks: Boolean = false,
+    /** The view turned clockwise, in degrees */
+    rotation: Int = 0,
 ) {
     val points = remember(index) { opened.document.pageSizes[index] }
+    // As it shows, turned
+    val shown = points.turned(rotation)
     val links by produceState<List<Link>>(emptyList(), index, showLinks) {
         value = if (showLinks) opened.document.links(index) else emptyList()
     }
     val baseWidth = (fitWidth * minOf(zoom, BaseZoom)).roundToInt()
     // Drawn again when an edit changes it, the page as it was showing meanwhile
     val revision = opened.edits.revision(index)
-    val base by produceState<ImageBitmap?>(null, index, baseWidth, dark, revision) {
+    val base by produceState<ImageBitmap?>(null, index, baseWidth, dark, revision, rotation) {
         value = try {
-            opened.renderer.render(index, baseWidth / points.width, dark)
+            opened.renderer.render(index, baseWidth / shown.width, dark, rotation = rotation)
         } catch (_: IOException) {
             value
         }
@@ -86,7 +90,7 @@ internal fun Page(
     // Where the page is on screen, in pixels; read only in produceState, so scrolling doesn't
     // recompose
     var placed by remember { mutableStateOf<IntRect?>(null) }
-    val tile by produceState<Tile?>(null, index, fitWidth, zoom, dark, viewport, revision) {
+    val tile by produceState<Tile?>(null, index, fitWidth, zoom, dark, viewport, revision, rotation) {
         if (zoom <= BaseZoom) {
             placed = null
             value = null
@@ -111,7 +115,7 @@ internal fun Page(
                     )
                     val rect = margin.intersect(IntRect(0, 0, width, placed!!.height))
                     value = try {
-                        Tile(opened.renderer.render(index, width / points.width, dark, rect), rect, width, revision)
+                        Tile(opened.renderer.render(index, width / shown.width, dark, rect, rotation), rect, width, revision)
                     } catch (_: IOException) {
                         null
                     }
@@ -132,7 +136,7 @@ internal fun Page(
     }
     Box(
         modifier
-            .aspectRatio(points.width / points.height)
+            .aspectRatio(shown.width / shown.height)
             .then(trackPosition)
             .shadow(2.dp, shape)
             .clip(shape)
@@ -159,22 +163,26 @@ internal fun Page(
         }
         if (links.isNotEmpty()) {
             Canvas(Modifier.fillMaxSize()) {
-                val scale = size.width / points.width
-                for (link in links) {
-                    val topLeft = Offset(link.x0 * scale, link.y0 * scale)
-                    val area = Size((link.x1 - link.x0) * scale, (link.y1 - link.y0) * scale)
-                    drawRect(LinkColor.copy(alpha = 0.12f), topLeft, area)
-                    drawRect(LinkColor.copy(alpha = 0.7f), topLeft, area, style = Stroke(1.dp.toPx()))
+                val scale = size.width / shown.width
+                turned(rotation, points, scale) {
+                    for (link in links) {
+                        val topLeft = Offset(link.x0 * scale, link.y0 * scale)
+                        val area = Size((link.x1 - link.x0) * scale, (link.y1 - link.y0) * scale)
+                        drawRect(LinkColor.copy(alpha = 0.12f), topLeft, area)
+                        drawRect(LinkColor.copy(alpha = 0.7f), topLeft, area, style = Stroke(1.dp.toPx()))
+                    }
                 }
             }
         }
         if (matches != null || selected != null || sketches.isNotEmpty()) {
             val selectionColor = if (selected != null) LocalTextSelectionColors.current.backgroundColor else Color.Unspecified
             Canvas(Modifier.fillMaxSize()) {
-                val scale = size.width / points.width
-                if (matches != null) drawMatches(matches, current, scale)
-                if (selected != null) drawSelection(selected, scale, selectionColor)
-                for (sketch in sketches) drawSketch(sketch, scale, dark)
+                val scale = size.width / shown.width
+                turned(rotation, points, scale) {
+                    if (matches != null) drawMatches(matches, current, scale)
+                    if (selected != null) drawSelection(selected, scale, selectionColor)
+                    for (sketch in sketches) drawSketch(sketch, scale, dark)
+                }
             }
         }
     }

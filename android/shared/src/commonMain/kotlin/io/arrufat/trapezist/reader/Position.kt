@@ -97,13 +97,15 @@ internal suspend fun turnTo(list: LazyListState, zoom: ZoomState, row: Int) {
 internal fun panTo(zoom: ZoomState, rows: Rows, page: Int, x0: Float, x1: Float, y: Float) {
     val scale = rows.scale(page, zoom)
     val left = rows.left(page, zoom)
-    val a = x0 * scale + left
-    val b = x1 * scale + left
+    // As the page shows, turned
+    val shown = rows.turn(page, x0, y, x1, y)
+    val a = shown.left * scale + left
+    val b = shown.right * scale + left
     if (a < 0 || b > zoom.viewport) zoom.panBy(zoom.viewport / 2f - (a + b) / 2f)
     val row = rows.rowOf(page)
     val height = rows.height(row, zoom.fitWidth)
     if (zoom.canPanDown(height)) {
-        val at = rows.top(row, zoom) + y * scale
+        val at = rows.top(row, zoom) + shown.top * scale
         zoom.panDownBy(zoom.areaTop + zoom.area / 3f - at, height)
     }
 }

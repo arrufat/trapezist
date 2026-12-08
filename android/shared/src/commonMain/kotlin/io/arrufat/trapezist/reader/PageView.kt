@@ -153,6 +153,7 @@ internal fun PageView(
                             selected = state.selection?.takeIf { it.page == index }?.rects,
                             sketches = sketchesForPage(state.sketch, state.added, index),
                             showLinks = state.showLinks,
+                            rotation = rows.rotation,
                         )
                     }
                 },

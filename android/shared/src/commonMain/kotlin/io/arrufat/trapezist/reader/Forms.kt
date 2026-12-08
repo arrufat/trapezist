@@ -66,7 +66,8 @@ internal fun BoxScope.FieldEditor(field: Listed, placement: Placement, dark: Boo
     }
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
-    val height = (annot.y1 - annot.y0) * placement.scale
+    // On screen, turned with the page
+    val area = placement.rect(annot.x0, annot.y0, annot.x1, annot.y1)
     val multiline = annot.y1 - annot.y0 > OneLine
     // The field's own size, else most of its height
     val fontPoints = if (annot.fontSize > 0) annot.fontSize else minOf(annot.y1 - annot.y0, OneLine) * 0.65f
@@ -81,8 +82,8 @@ internal fun BoxScope.FieldEditor(field: Listed, placement: Placement, dark: Boo
             keyboardOptions = KeyboardOptions(imeAction = if (multiline) ImeAction.Default else ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { onDone(value.text) }),
             modifier = Modifier
-                .offset { IntOffset(placement.x(annot.x0).roundToInt(), placement.y(annot.y0).roundToInt()) }
-                .size(((annot.x1 - annot.x0) * placement.scale).toDp(), height.toDp())
+                .offset { IntOffset(area.left.roundToInt(), area.top.roundToInt()) }
+                .size(area.width.toDp(), area.height.toDp())
                 .background(if (dark) FieldDarkBackground else FieldLightBackground)
                 .border(2.dp, MaterialTheme.colorScheme.primary)
                 .padding(horizontal = 4.dp)
@@ -106,7 +107,7 @@ internal suspend fun revealField(list: LazyListState, rows: Rows, zoom: ZoomStat
         return
     }
     val placement = placementOf(rows, list, zoom, field.page) ?: return
-    val top = placement.y(field.annot.y0)
+    val top = placement.rect(field.annot.x0, field.annot.y0, field.annot.x1, field.annot.y1).top
     val target = list.layoutInfo.viewportSize.height / 4f
     if (top > target * 1.5f) list.animateScrollBy(top - target)
 }

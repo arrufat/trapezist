@@ -322,11 +322,11 @@ static jobject pixmap_to_bitmap(JNIEnv *env, const tpz_pixmap *pix) {
 
 /* The page, or with a positive clip_w only that tile, at `scale` pixels per point */
 JNIEXPORT jobject JNICALL Java_io_arrufat_trapezist_core_Native_renderPage(JNIEnv *env, jclass cls, jlong doc, jlong ctx,
-                                                                           jint page, jfloat scale, jboolean dark,
-                                                                           jint clip_x, jint clip_y, jint clip_w, jint clip_h) {
+                                                                           jint page, jfloat scale, jint rotation,
+                                                                           jboolean dark, jint clip_x, jint clip_y, jint clip_w, jint clip_h) {
     tpz_clip clip = {clip_x, clip_y, clip_w, clip_h};
     tpz_pixmap pix;
-    tpz_status st = tpz_render_page(DOC(doc), CTX(ctx), page, scale, 0, dark, clip_w > 0 ? &clip : NULL, &pix);
+    tpz_status st = tpz_render_page(DOC(doc), CTX(ctx), page, scale, rotation, dark, clip_w > 0 ? &clip : NULL, &pix);
     if (st != TPZ_OK) {
         // The render context's own message: the document's belongs to its thread
         throw_status(env, st, st == TPZ_RENDER_FAILED ? tpz_render_error(CTX(ctx)) : NULL, "Can't draw this page");

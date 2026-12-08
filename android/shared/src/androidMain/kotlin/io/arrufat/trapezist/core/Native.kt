@@ -132,6 +132,8 @@ internal object Native {
         ctx: Long,
         page: Int,
         scale: Float,
+        /** Clockwise, a multiple of 90 */
+        rotation: Int,
         dark: Boolean,
         clipX: Int,
         clipY: Int,

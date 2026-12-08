@@ -21,11 +21,11 @@ internal class JniRenderer private constructor(
 ) : Renderer {
     private val closed = AtomicBoolean(false)
 
-    override suspend fun render(page: Int, scale: Float, dark: Boolean, tile: IntRect?): ImageBitmap = withContext(dispatcher) {
+    override suspend fun render(page: Int, scale: Float, dark: Boolean, tile: IntRect?, rotation: Int): ImageBitmap = withContext(dispatcher) {
         if (tile == null) {
-            Native.renderPage(document.handle, ctx, page, scale, dark, 0, 0, 0, 0)
+            Native.renderPage(document.handle, ctx, page, scale, rotation, dark, 0, 0, 0, 0)
         } else {
-            Native.renderPage(document.handle, ctx, page, scale, dark, tile.left, tile.top, tile.width, tile.height)
+            Native.renderPage(document.handle, ctx, page, scale, rotation, dark, tile.left, tile.top, tile.width, tile.height)
         }.asImageBitmap()
     }
 

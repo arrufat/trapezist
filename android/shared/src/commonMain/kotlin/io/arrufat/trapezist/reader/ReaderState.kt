@@ -212,6 +212,9 @@ internal class ReaderState(
 
     var properties by mutableStateOf(false)
 
+    /** Turns the view clockwise by as many degrees, a multiple of 90; the pages stay as they are */
+    var rotateBy: (Int) -> Unit = {}
+
     /** Every link's area shows, as the desktop's Highlight Links */
     var showLinks by mutableStateOf(false)
 
@@ -395,7 +398,7 @@ internal class ReaderState(
                 val size = document.pageSizes[target]
                 panTo(zoom, rows, target, 0f, size.width, y)
             } else {
-                list.scrollToItem(rows.rowOf(target), (y * rows.scale(target, zoom)).roundToInt())
+                list.scrollToItem(rows.rowOf(target), (rows.turn(target, 0f, y).y * rows.scale(target, zoom)).roundToInt())
             }
         }
     }
