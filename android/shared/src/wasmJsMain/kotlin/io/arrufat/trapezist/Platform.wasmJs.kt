@@ -2,6 +2,9 @@
 
 package io.arrufat.trapezist
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -47,3 +50,13 @@ private fun pickFileJs(onPick: (JsAny) -> Unit) {
     }""",
     )
 }
+
+/** A browser tab has no system bars to hide */
+@Composable
+actual fun ImmersiveBars(hidden: Boolean) {}
+
+actual val WindowInsets.Companion.statusBarsAlways: WindowInsets
+    @Composable get() = statusBars
+
+actual val WindowInsets.Companion.navigationBarsAlways: WindowInsets
+    @Composable get() = navigationBars

@@ -1,6 +1,7 @@
 package io.arrufat.trapezist
 
 import androidx.compose.material3.ColorScheme
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
@@ -137,6 +138,21 @@ expect fun rememberOpenDocument(onPick: (Place) -> Unit): () -> Unit
 /** Asks where to save a copy, suggesting a name; [onPick] gets the place, or null if none was chosen */
 @Composable
 expect fun rememberSaveCopy(onPick: (Place?) -> Unit): (name: String) -> Unit
+
+/**
+ * Hides the status and navigation bars while [hidden], for reading undisturbed; a swipe in from
+ * an edge shows them a moment. Nothing where there are no such bars.
+ */
+@Composable
+expect fun ImmersiveBars(hidden: Boolean)
+
+/** Where the status bar is, shown or hidden: the room kept for it so nothing jumps as it comes and goes */
+expect val WindowInsets.Companion.statusBarsAlways: WindowInsets
+    @Composable get
+
+/** Where the navigation bar is, shown or hidden */
+expect val WindowInsets.Companion.navigationBarsAlways: WindowInsets
+    @Composable get
 
 /** A dialog over the whole window, edge to edge where the platform draws behind its bars */
 expect fun fullScreenDialog(): DialogProperties

@@ -3,12 +3,17 @@ package io.arrufat.trapezist.reader
 import io.arrufat.trapezist.resources.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.DrawableResource
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -20,7 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
+import io.arrufat.trapezist.statusBarsAlways
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
@@ -39,6 +44,7 @@ import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -52,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -84,24 +91,70 @@ internal fun BoxScope.Chrome(visible: Boolean, title: @Composable () -> Unit, to
     }
 }
 
-/** Keeps the status bar's icons legible over pages of any color */
+/** Keeps the status bar's icons legible over pages of any color, while the bar is [shown] */
 @Composable
-internal fun StatusBarScrim(height: Dp) {
+internal fun StatusBarScrim(height: Dp, shown: Boolean) {
     val ground = MaterialTheme.colorScheme.surfaceContainer
+    val alpha by animateFloatAsState(if (shown) 1f else 0f, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "scrim")
     Box(
         Modifier
             .fillMaxWidth()
             .height(height + 16.dp)
+            .graphicsLayer { this.alpha = alpha }
             .background(Brush.verticalGradient(0.6f to ground, 1f to ground.copy(alpha = 0f))),
     )
 }
 
+/** The page being read, as the toolbar's counter shows it: a label that says more first */
+@Composable
+internal fun pageText(page: Int, label: String?, pageCount: Int): String =
+    if (label != null && label != (page + 1).toString()) {
+        stringResource(Res.string.label_page_of, label, page + 1, pageCount)
+    } else {
+        stringResource(Res.string.page_of, page + 1, pageCount)
+    }
+
+/** [text] in a small pill above the bottom edge, popping up while [visible]; a tap does [onClick] */
+@Composable
+internal fun BoxScope.PagePill(text: String, visible: Boolean, bottom: Dp, onClick: () -> Unit) {
+    val motion = MaterialTheme.motionScheme
+    AnimatedVisibility(
+        visible = visible,
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottom),
+        enter = scaleIn(motion.fastSpatialSpec(), initialScale = 0.8f) + fadeIn(motion.fastEffectsSpec()),
+        exit = scaleOut(motion.fastSpatialSpec(), targetScale = 0.8f) + fadeOut(motion.fastEffectsSpec()),
+    ) {
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.85f),
+            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        ) {
+            Text(
+                text,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun ReaderTopBar(title: String, edits: Edits, onBack: () -> Unit, onSave: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ReaderTopBar(
+    title: String,
+    chapter: String?,
+    edits: Edits,
+    onBack: () -> Unit,
+    onSave: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val motion = MaterialTheme.motionScheme
     TopAppBar(
         modifier = modifier,
-        windowInsets = WindowInsets.statusBars,
+        // Where the status bar is, shown or not, so the bar doesn't jump as it comes back
+        windowInsets = WindowInsets.statusBarsAlways,
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         navigationIcon = {
             IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
@@ -123,10 +176,22 @@ internal fun ReaderTopBar(title: String, edits: Edits, onBack: () -> Unit, onSav
                 }
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.MiddleEllipsis,
                 )
+            }
+        },
+        // The chapter being read, changing as the pages go by
+        subtitle = {
+            AnimatedContent(
+                targetState = chapter,
+                transitionSpec = {
+                    (fadeIn(motion.defaultEffectsSpec()) + slideInVertically(motion.defaultSpatialSpec()) { it / 2 }) togetherWith
+                        fadeOut(motion.fastEffectsSpec())
+                },
+                label = "chapter",
+            ) { shown ->
+                if (shown != null) Text(shown, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         },
         actions = {
@@ -194,12 +259,7 @@ internal fun Toolbar(
             modifier = Modifier.widthIn(max = 128.dp),
         ) {
             Text(
-                // A label that says more than the number, as "iv", comes first
-                if (label != null && label != (page + 1).toString()) {
-                    stringResource(Res.string.label_page_of, label, page + 1, pageCount)
-                } else {
-                    stringResource(Res.string.page_of, page + 1, pageCount)
-                },
+                pageText(page, label, pageCount),
                 style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

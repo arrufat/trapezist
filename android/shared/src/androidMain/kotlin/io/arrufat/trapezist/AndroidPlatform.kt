@@ -15,18 +15,27 @@ import android.provider.OpenableColumns
 import android.text.format.DateUtils
 import android.util.AtomicFile
 import android.widget.Toast
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.FileCopy
@@ -305,6 +314,24 @@ actual fun rememberSaveCopy(onPick: (Place?) -> Unit): (name: String) -> Unit {
         onPick(target?.let { Place(it.toString()) })
     }
     return { name -> copier.launch(name) }
+}
+
+actual val WindowInsets.Companion.statusBarsAlways: WindowInsets
+    @Composable get() = statusBarsIgnoringVisibility
+
+actual val WindowInsets.Companion.navigationBarsAlways: WindowInsets
+    @Composable get() = navigationBarsIgnoringVisibility
+
+@Composable
+actual fun ImmersiveBars(hidden: Boolean) {
+    val window = LocalActivity.current?.window ?: return
+    val view = LocalView.current
+    DisposableEffect(window, view, hidden) {
+        val bars = WindowCompat.getInsetsController(window, view)
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (hidden) bars.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose { if (hidden) bars.show(WindowInsetsCompat.Type.systemBars()) }
+    }
 }
 
 actual fun fullScreenDialog(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)

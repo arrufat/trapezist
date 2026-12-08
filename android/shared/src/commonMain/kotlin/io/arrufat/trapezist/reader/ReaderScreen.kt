@@ -16,9 +16,9 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
+import io.arrufat.trapezist.navigationBarsAlways
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
+import io.arrufat.trapezist.statusBarsAlways
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -40,12 +40,14 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.ImmersiveBars
 import io.arrufat.trapezist.Opened
 import io.arrufat.trapezist.WindowLayout
 import io.arrufat.trapezist.rememberWindowLayout
 import io.arrufat.trapezist.data.Fit
 import io.arrufat.trapezist.data.Flow
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import io.arrufat.trapezist.data.Position
 import io.arrufat.trapezist.data.Settings
@@ -57,6 +59,9 @@ import org.jetbrains.compose.resources.stringResource
 
 /** Room the floating toolbar takes, so the last page can scroll clear of it */
 private val ToolbarRoom = 96.dp
+
+/** How long the page shows after a turn, the bars away */
+private const val PillTime = 1500L
 
 /** How far up the back pill goes to clear the floating toolbar */
 private val ToolbarClearance = 80.dp
@@ -147,8 +152,11 @@ fun Reader(
         wasWide = wide
     }
 
-    val bars = WindowInsets.statusBars.asPaddingValues()
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // On phones the system bars go with the reader's own; the pages keep their room all the same,
+    // so nothing jumps as they come and go
+    ImmersiveBars(hidden = window.isPhone && !state.chromeVisible)
+    val bars = WindowInsets.statusBarsAlways.asPaddingValues()
+    val navBottom = WindowInsets.navigationBarsAlways.asPaddingValues().calculateBottomPadding()
     // The keyboard while searching, else the navigation bar
     val bottomInset = maxOf(navBottom, WindowInsets.ime.asPaddingValues().calculateBottomPadding())
     val clearTop = bars.calculateTopPadding() + 64.dp
@@ -247,9 +255,9 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
         )
     }
 
-    StatusBarScrim(statusBar)
-
     val chromeVisible = state.chromeVisible
+    StatusBarScrim(statusBar, chromeVisible)
+
     val backPillBottom by animateDpAsState(
         bottomInset + FloatingToolbarDefaults.ScreenOffset + if (chromeVisible) ToolbarClearance else 0.dp,
         MaterialTheme.motionScheme.defaultSpatialSpec(),
@@ -261,6 +269,23 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
         bottom = backPillBottom,
         onBack = state::back,
         onForget = { state.history.clear() },
+    )
+
+    // The page a moment after each turn while the bars are away
+    var pill by remember { mutableStateOf(false) }
+    LaunchedEffect(state) {
+        snapshotFlow { state.currentPage.value }.drop(1).collectLatest {
+            pill = true
+            delay(PillTime)
+            pill = false
+        }
+    }
+    val pillPage = state.currentPage.value
+    PagePill(
+        text = pageText(pillPage, labels?.getOrNull(pillPage), document.pageCount),
+        visible = pill && !chromeVisible,
+        bottom = bottomInset + 16.dp,
+        onClick = { state.goTo = true },
     )
 
     val toolbarModifier = Modifier.padding(bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset)
@@ -286,7 +311,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
                         onRedo = { state.undoOrRedo(true) },
                         onSave = onSave,
                     )
-                    ChromeMode.Reading -> ReaderTopBar(document.name, opened.edits, onBack, onSave)
+                    ChromeMode.Reading -> ReaderTopBar(document.name, state.chapter.value, opened.edits, onBack, onSave)
                 }
             }
         },

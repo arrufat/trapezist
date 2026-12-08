@@ -163,6 +163,42 @@ internal class ReaderState(
 
     val currentPage: State<Int> = derivedStateOf { centerPage(list, rows) }
 
+    /** The outline's headings in reading order */
+    private val marks by derivedStateOf { outline?.sortedWith(compareBy({ it.page }, { it.y })) }
+
+    /**
+     * The outline's last heading reached, as the desktop's subtitle: on the pages turned to, or
+     * above the line a third down the view while scrolling
+     */
+    val chapter: State<String?> = derivedStateOf {
+        val marks = marks
+        if (marks.isNullOrEmpty()) return@derivedStateOf null
+        val page: Int
+        val y: Float
+        if (paged) {
+            page = rows.pages(centerRow(list).coerceIn(0, maxOf(rows.rowCount - 1, 0))).last
+            y = Float.MAX_VALUE
+        } else {
+            val info = list.layoutInfo
+            val line = info.viewportSize.height / 3f
+            val item = info.visibleItemsInfo.firstOrNull {
+                val start = info.startOf(it)
+                line >= start && line < start + it.size
+            }
+            page = item?.let { rows.first(it.index) } ?: currentPage.value
+            y = placementOf(rows, list, zoom, page)?.toPoints(Offset(0f, line))?.y ?: 0f
+        }
+        // The first heading past the line, and the one before it reached
+        var lo = 0
+        var hi = marks.size
+        while (lo < hi) {
+            val mid = (lo + hi) / 2
+            val m = marks[mid]
+            if (m.page < page || (m.page == page && m.y <= y)) lo = mid + 1 else hi = mid
+        }
+        marks.getOrNull(lo - 1)?.title?.takeIf { it.isNotBlank() }
+    }
+
     val chromeMode: ChromeMode
         get() = when {
             search.active -> ChromeMode.Searching
