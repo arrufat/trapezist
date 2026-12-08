@@ -7,6 +7,25 @@ const PageCache = @import("core").cache.PageCache;
 const CacheKey = @import("core").cache.CacheKey;
 const Document = @import("core").Document;
 
+/// A turn of main-thread work in an idle callback, which yields to the UI once `over`
+pub const Slice = struct {
+    deadline: i64,
+
+    /// For work the UI waits on as it's typed, as a search
+    pub fn short() Slice {
+        return .{ .deadline = c.g_get_monotonic_time() + 8_000 };
+    }
+
+    /// For work behind a progress banner, as an export
+    pub fn long() Slice {
+        return .{ .deadline = c.g_get_monotonic_time() + 30_000 };
+    }
+
+    pub fn over(self: Slice) bool {
+        return c.g_get_monotonic_time() >= self.deadline;
+    }
+};
+
 pub fn cast(comptime T: type, ptr: anytype) T {
     return @ptrCast(@alignCast(ptr));
 }

@@ -12,9 +12,6 @@ const i18n = @import("../../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
 
-/// Max main-loop time per writing turn
-const SLICE_US = 30_000;
-
 window: ?*Window = null,
 doc: ?*Document = null,
 handle: ?Document.Export = null,
@@ -95,12 +92,12 @@ fn onIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
     const doc = self.doc.?;
     const handle = self.handle orelse return c.G_SOURCE_REMOVE;
 
-    const deadline = c.g_get_monotonic_time() + SLICE_US;
+    const slice: ui.Slice = .long();
     const count = self.pages.len;
     while (self.next < count) {
         doc.exportPage(handle, self.pages[self.next]) catch return self.fail();
         self.next += 1;
-        if (c.g_get_monotonic_time() >= deadline) break;
+        if (slice.over()) break;
     }
     if (self.next < count) {
         var buf: [128]u8 = undefined;

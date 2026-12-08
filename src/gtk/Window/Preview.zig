@@ -24,8 +24,6 @@ const log = std.log.scoped(.preview);
 
 /// How long the selection stays on a card before its document opens
 const SETTLE_MS = 200;
-/// Main-thread time spent searching per idle callback before yielding to the UI
-const SEARCH_SLICE_US: i64 = 8_000;
 const THUMB_CACHE_BYTES = 64 * 1024 * 1024;
 
 sidebar: *Sidebar,
@@ -342,11 +340,11 @@ fn onSearchIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
         self.search_idle = 0;
         return c.G_SOURCE_REMOVE;
     };
-    const deadline = c.g_get_monotonic_time() + SEARCH_SLICE_US;
+    const slice: ui.Slice = .short();
     while (self.search.isRunning()) {
         const before = self.search.matches.items.len;
         if (self.search.stepPage(doc)) |idx| self.sidebar.searchInserted(idx, self.search.matches.items.len - before);
-        if (c.g_get_monotonic_time() >= deadline) break;
+        if (slice.over()) break;
     }
     const running = self.search.isRunning();
     if (!running) self.search_idle = 0;

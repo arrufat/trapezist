@@ -13,9 +13,6 @@ const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
 
-/// Max main-loop time per measuring turn
-const SLICE_US = 30_000;
-
 window: ?*Window = null,
 /// Pages to crop (owned), their measured content, and how many are measured
 pages: []usize = &.{},
@@ -81,7 +78,7 @@ fn measure(self: *Cropping) bool {
         self.finish();
         return false;
     };
-    const deadline = c.g_get_monotonic_time() + SLICE_US;
+    const slice: ui.Slice = .long();
     while (self.next < self.pages.len) {
         self.boxes[self.next] = doc.contentBox(self.pages[self.next]) catch {
             self.finish();
@@ -89,7 +86,7 @@ fn measure(self: *Cropping) bool {
             return false;
         };
         self.next += 1;
-        if (c.g_get_monotonic_time() >= deadline) break;
+        if (slice.over()) break;
     }
     if (self.next < self.pages.len) {
         var buf: [128]u8 = undefined;

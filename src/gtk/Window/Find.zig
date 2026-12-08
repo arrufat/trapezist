@@ -14,9 +14,6 @@ const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
 
-/// Main-thread time spent searching per idle callback before yielding to the UI
-const SLICE_US: i64 = 8_000;
-
 search: Search,
 idle: c.guint = 0,
 /// Selects `search.current` once the sidebar has laid its results out
@@ -176,7 +173,7 @@ fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
         return c.G_SOURCE_REMOVE;
     };
 
-    const deadline = c.g_get_monotonic_time() + SLICE_US;
+    const slice: ui.Slice = .short();
     var found = false;
     while (self.search.isRunning()) {
         const before = self.search.matches.items.len;
@@ -185,7 +182,7 @@ fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
             w.sidebar.searchInserted(idx, self.search.matches.items.len - before);
             if (self.search.current == null) self.select(idx);
         }
-        if (c.g_get_monotonic_time() >= deadline) break;
+        if (slice.over()) break;
     }
 
     const running = self.search.isRunning();

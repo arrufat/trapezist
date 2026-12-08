@@ -10,11 +10,9 @@ const c = @import("c");
 const Document = @import("core").Document;
 const Search = @import("core").Search;
 const Session = @import("../Session.zig");
+const ui = @import("../../ui.zig");
 
 const log = std.log.scoped(.full_text);
-
-/// Main-thread time spent per idle callback before yielding to the UI
-const SLICE_US: i64 = 8_000;
 /// What MuPDF may keep per document: only text is read
 const STORE_BYTES = 8 * 1024 * 1024;
 
@@ -164,13 +162,13 @@ pub fn progress(self: *const FullText) Progress {
 
 fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *FullText = @ptrCast(@alignCast(userdata orelse return c.G_SOURCE_REMOVE));
-    const deadline = c.g_get_monotonic_time() + SLICE_US;
+    const slice: ui.Slice = .short();
     const query = self.query orelse "";
     // Told once a slice, however many documents it got done
     var updated = false;
     defer if (updated) self.on_update(self.userdata);
     while (self.next < self.entries.items.len) : (self.next += 1) {
-        if (c.g_get_monotonic_time() >= deadline) return @intFromBool(c.G_SOURCE_CONTINUE);
+        if (slice.over()) return @intFromBool(c.G_SOURCE_CONTINUE);
         const e = &self.entries.items[self.next];
         if (e.done) continue;
         const doc = e.doc orelse {
@@ -202,7 +200,7 @@ fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
         }
         while (e.search.isRunning()) {
             _ = e.search.stepPage(doc);
-            if (c.g_get_monotonic_time() >= deadline) return @intFromBool(c.G_SOURCE_CONTINUE);
+            if (slice.over()) return @intFromBool(c.G_SOURCE_CONTINUE);
         }
         e.done = true;
         updated = true;
