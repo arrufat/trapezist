@@ -162,6 +162,33 @@ test('signs from an image\'s bytes, undoes, redoes and keeps it saved', () => {
     }
 });
 
+test('writes text on a page, restyles it, and replies to it', () => {
+    const doc = core.open(samplePdf(), 'sample.pdf');
+    try {
+        const id = core.addFreeText(doc.handle, 0, 100, 200, 'Two\nlines', 2, 12, [0, 0, 1]);
+        const text = () => core.pageAnnots(doc.handle, 0).find((a) => a.id === id);
+        assert.equal(text().type, 2);
+        assert.equal(text().font, 2);
+        assert.equal(text().contents, 'Two\nlines');
+        assert.ok(text().hasColor && text().blue > 0.99);
+        assert.equal(text().x0, 100);
+        const height = text().y1 - text().y0;
+        core.updateFreeText(doc.handle, 0, id, 'Two\nlines', 0, 24, [1, 0, 0]);
+        assert.equal(text().font, 0);
+        assert.equal(text().x0, 100);
+        assert.ok(text().y1 - text().y0 > height);
+        assert.throws(() => core.addFreeText(doc.handle, 0, 100, 200, 'Hi', 7, 12, [0, 0, 0]),
+            (e) => e instanceof TrapezistError && e.status === 'invalid_argument');
+
+        const reply = core.addReply(doc.handle, 0, id, 'Agreed');
+        const answer = core.pageAnnots(doc.handle, 0).find((a) => a.id === reply);
+        assert.equal(answer.inReplyTo, id);
+        assert.equal(answer.contents, 'Agreed');
+    } finally {
+        core.close(doc.handle);
+    }
+});
+
 test('deletes, moves, rotates, inserts and extracts pages, from and to memory', () => {
     const doc = core.open(samplePdf(), 'sample.pdf');
     const sizes = () => Array.from(core.pageSizes(doc.handle));
