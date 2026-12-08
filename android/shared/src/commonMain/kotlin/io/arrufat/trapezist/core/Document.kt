@@ -90,6 +90,28 @@ abstract class Document : AutoCloseable {
         Changed(null, pages = true)
     }
 
+    /**
+     * Crops [pages] to their content, [margin] points around it, blank pages left alone, with
+     * [sameSize] one box for all; without [toContent], [margin] points in from the edges, 0 showing
+     * the full pages again
+     */
+    suspend fun cropPages(pages: IntArray, margin: Float, toContent: Boolean, sameSize: Boolean): Changed = pageEdit {
+        crop(pages, margin, toContent, sameSize)
+        Changed(null, pages = true)
+    }
+
+    /** For each page, whether it's cropped */
+    abstract suspend fun croppedPages(): BooleanArray
+
+    /** A PDF's layers as its layer list shows them; empty for none */
+    abstract suspend fun layers(): List<Layer>
+
+    /** As tapping its check box: every page draws anew, the file unchanged */
+    abstract suspend fun toggleLayer(index: Int)
+
+    /** A PDF's "info:Title" and the like; empty removes it. Not undone; saving writes it. */
+    abstract suspend fun setMetadata(key: String, value: String)
+
     /** Every page of the PDF in [copy], which stays open, before page [at]; how many went in */
     @Throws(IOException::class)
     suspend fun insertPages(at: Int, copy: Copy): Int = pageEdit { insertCopy(at, copy) }
@@ -255,6 +277,8 @@ abstract class Document : AutoCloseable {
     protected abstract suspend fun reorderPages(pages: IntArray, before: Int)
 
     protected abstract suspend fun turnPages(pages: IntArray, degrees: Int)
+
+    protected abstract suspend fun crop(pages: IntArray, margin: Float, toContent: Boolean, sameSize: Boolean)
 
     /** How many went in */
     protected abstract suspend fun insertCopy(at: Int, copy: Copy): Int

@@ -866,6 +866,91 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_rotatePages(JNIEnv 
     edit_pages(env, doc, pages, tpz_rotate_pages, degrees, "Can't turn the pages");
 }
 
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_cropPages(JNIEnv *env, jclass cls, jlong doc,
+                                                                       jintArray pages, jfloat margin, jboolean to_content,
+                                                                       jboolean same_size) {
+    jsize n = pages ? (*env)->GetArrayLength(env, pages) : 0;
+    jint *list = pages ? (*env)->GetIntArrayElements(env, pages, NULL) : NULL;
+    if (pages && !list) return;
+    tpz_status st = tpz_crop_pages(DOC(doc), (const int32_t *)list, n, margin, to_content, same_size);
+    if (list) (*env)->ReleaseIntArrayElements(env, pages, list, JNI_ABORT);
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't crop the pages");
+}
+
+JNIEXPORT jbooleanArray JNICALL Java_io_arrufat_trapezist_core_Native_croppedPages(JNIEnv *env, jclass cls, jlong doc) {
+    bool *cropped;
+    tpz_status st = tpz_cropped_pages(DOC(doc), &cropped);
+    if (st != TPZ_OK) {
+        throw_doc(env, st, doc, "Can't read the crops");
+        return NULL;
+    }
+    jsize n = tpz_page_count(DOC(doc));
+    jbooleanArray array = (*env)->NewBooleanArray(env, n);
+    if (array) {
+        for (jsize i = 0; i < n; i++) {
+            jboolean b = cropped[i];
+            (*env)->SetBooleanArrayRegion(env, array, i, 1, &b);
+        }
+    }
+    tpz_free(cropped);
+    return array;
+}
+
+/* Each layer's text; layerFlags gives the rest */
+JNIEXPORT jobjectArray JNICALL Java_io_arrufat_trapezist_core_Native_layers(JNIEnv *env, jclass cls, jlong doc) {
+    tpz_layer *items;
+    int32_t n;
+    tpz_status st = tpz_layers(DOC(doc), &items, &n);
+    if (st != TPZ_OK) {
+        throw_doc(env, st, doc, "Can't read the layers");
+        return NULL;
+    }
+    jobjectArray texts = (*env)->NewObjectArray(env, n, J.string, NULL);
+    for (int32_t i = 0; texts && i < n; i++) {
+        jstring text = cstr_to_jstring(env, items[i].text);
+        if (!text) { texts = NULL; break; }
+        (*env)->SetObjectArrayElement(env, texts, i, text);
+        (*env)->DeleteLocalRef(env, text);
+    }
+    tpz_free(items);
+    return texts;
+}
+
+/* Each layer's depth, kind, whether it's shown and whether it's locked: four ints a layer */
+JNIEXPORT jintArray JNICALL Java_io_arrufat_trapezist_core_Native_layerFlags(JNIEnv *env, jclass cls, jlong doc) {
+    tpz_layer *items;
+    int32_t n;
+    tpz_status st = tpz_layers(DOC(doc), &items, &n);
+    if (st != TPZ_OK) {
+        throw_doc(env, st, doc, "Can't read the layers");
+        return NULL;
+    }
+    jintArray flags = (*env)->NewIntArray(env, n * 4);
+    for (int32_t i = 0; flags && i < n; i++) {
+        jint f[4] = {items[i].depth, items[i].kind, items[i].shown, items[i].locked};
+        (*env)->SetIntArrayRegion(env, flags, i * 4, 4, f);
+    }
+    tpz_free(items);
+    return flags;
+}
+
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_toggleLayer(JNIEnv *env, jclass cls, jlong doc, jint index) {
+    tpz_status st = tpz_toggle_layer(DOC(doc), index);
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't show or hide the layer");
+}
+
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_setMetadata(JNIEnv *env, jclass cls, jlong doc, jstring key,
+                                                                         jstring value) {
+    char *k = jstring_to_utf8(env, key);
+    char *v = jstring_to_utf8(env, value);
+    if (k && v) {
+        tpz_status st = tpz_set_metadata(DOC(doc), k, v);
+        if (st != TPZ_OK) throw_doc(env, st, doc, "Can't change the properties");
+    }
+    free(k);
+    free(v);
+}
+
 /* Returns how many pages went in */
 JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_insertFile(JNIEnv *env, jclass cls, jlong doc, jint at,
                                                                         jstring path) {

@@ -162,6 +162,24 @@ test('signs from an image\'s bytes, undoes, redoes and keeps it saved', () => {
     }
 });
 
+test('crops a page in from its edges and back, writes metadata, and lists no layers', () => {
+    const doc = core.open(samplePdf(), 'sample.pdf');
+    try {
+        const [w, h] = core.pageSizes(doc.handle).slice(2, 4);
+        core.cropPages(doc.handle, [1], 10, false, false);
+        const [cw, ch] = core.pageSizes(doc.handle).slice(2, 4);
+        assert.ok(Math.abs(cw - (w - 20)) < 0.01 && Math.abs(ch - (h - 20)) < 0.01);
+        assert.deepEqual(core.croppedPages(doc.handle), [false, true]);
+        core.cropPages(doc.handle, [1], 0, false, false);
+        assert.deepEqual(core.croppedPages(doc.handle), [false, false]);
+        core.setMetadata(doc.handle, 'info:Title', 'Crops');
+        assert.equal(core.metadata(doc.handle, 'info:Title'), 'Crops');
+        assert.deepEqual(core.layers(doc.handle), []);
+    } finally {
+        core.close(doc.handle);
+    }
+});
+
 test('draws shapes, stamps a picture, and marks and applies a redaction', () => {
     const doc = core.open(samplePdf(), 'sample.pdf');
     try {

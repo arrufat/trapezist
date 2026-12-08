@@ -153,6 +153,12 @@ enum class Markup(val type: Int) {
 /** What an edit changed: [page], else every page; the pages themselves; or only the outline */
 class Changed(val page: Int?, val pages: Boolean = false, val outline: Boolean = false)
 
+/** What a layer list entry is, in the C API's order */
+enum class LayerKind { Label, Checkbox, Radio }
+
+/** An entry in a PDF's layer list, [depth] deep */
+class Layer(val text: String, val depth: Int, val kind: LayerKind, val shown: Boolean, val locked: Boolean)
+
 /** Shapes to draw, in the C API's order */
 enum class Shape { Arrow, Rectangle, Ellipse }
 

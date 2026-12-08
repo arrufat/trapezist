@@ -26,6 +26,19 @@ internal object Native {
     /** Depth first */
     @JvmStatic external fun outline(doc: Long): Array<OutlineItem>
 
+    @JvmStatic external fun cropPages(doc: Long, pages: IntArray, margin: Float, toContent: Boolean, sameSize: Boolean)
+
+    @JvmStatic external fun croppedPages(doc: Long): BooleanArray
+
+    @JvmStatic external fun layers(doc: Long): Array<String>
+
+    /** Depth, kind, shown and locked, four a layer */
+    @JvmStatic external fun layerFlags(doc: Long): IntArray
+
+    @JvmStatic external fun toggleLayer(doc: Long, index: Int)
+
+    @JvmStatic external fun setMetadata(doc: Long, key: String, value: String)
+
     @JvmStatic external fun addImage(doc: Long, page: Int, image: ByteArray, x: Float, y: Float, maxW: Float, maxH: Float): Int
 
     @JvmStatic external fun addShape(doc: Long, page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float): Int

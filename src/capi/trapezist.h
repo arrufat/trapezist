@@ -98,6 +98,32 @@ bool tpz_is_reflowable(const tpz_document *doc);
 /* key as MuPDF's: "format", "encryption", "info:Title", "info:Author"... Writes the value to
  * buf, NUL-terminated and cut to fit; false, with buf empty, if absent */
 bool tpz_metadata(tpz_document *doc, const char *key, char *buf, size_t len);
+/* A PDF's "info:Title", "info:Author", "info:Subject", "info:Keywords", "info:Creator",
+ * "info:Producer", or a date such as "info:CreationDate" as a PDF date, "D:20261209120000Z";
+ * empty removes it. Not an undo step; saving writes it. */
+tpz_status tpz_set_metadata(tpz_document *doc, const char *key, const char *value);
+
+/* ---- Layers ----
+ * A PDF's optional content as its layer list shows it, to show or hide; only rendering
+ * changes, not the file. */
+enum {
+    TPZ_LAYER_LABEL = 0,    /* a heading, not a layer */
+    TPZ_LAYER_CHECKBOX = 1,
+    TPZ_LAYER_RADIO = 2,    /* one of a group, showing one at a time */
+};
+
+typedef struct {
+    const char *text;
+    int32_t depth;
+    int32_t kind; /* TPZ_LAYER_* */
+    bool shown;
+    bool locked;  /* can't be changed */
+} tpz_layer;
+
+/* *out is one block for tpz_free, NULL when there are none */
+tpz_status tpz_layers(tpz_document *doc, tpz_layer **out, int32_t *count);
+/* As tapping its check box; every page draws anew */
+tpz_status tpz_toggle_layer(tpz_document *doc, int32_t index);
 
 /* In points, as displayed (page rotation applied) */
 tpz_status tpz_page_size(const tpz_document *doc, int32_t page, float *width, float *height);
@@ -427,6 +453,13 @@ tpz_status tpz_delete_pages(tpz_document *doc, const int32_t *pages, int32_t cou
 tpz_status tpz_move_pages(tpz_document *doc, const int32_t *pages, int32_t count, int32_t before);
 /* degrees clockwise, a multiple of 90 */
 tpz_status tpz_rotate_pages(tpz_document *doc, const int32_t *pages, int32_t count, int32_t degrees);
+/* Crops pages to their content, margin points around it, blank pages left alone; with
+ * same_size, one box for them all. Without to_content, margin points in from the pages'
+ * edges, and 0 shows the full pages again. */
+tpz_status tpz_crop_pages(tpz_document *doc, const int32_t *pages, int32_t count, float margin, bool to_content,
+                          bool same_size);
+/* For each of the page_count pages, whether it's cropped; *out for tpz_free */
+tpz_status tpz_cropped_pages(tpz_document *doc, bool **out);
 /* Every page of the PDF at path before page `at`, which may be the page count; *inserted is
  * how many */
 tpz_status tpz_insert_file(tpz_document *doc, int32_t at, const char *path, int32_t *inserted);

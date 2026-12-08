@@ -541,6 +541,51 @@ export class Core {
         this.#withInts(pages, (p) => this.#check(this.#x.tpz_rotate_pages(handle, p, pages.length, degrees), handle));
     }
 
+    /**
+     * Crops pages to their content, margin points around it; without toContent, margin points in
+     * from the edges, 0 showing the full pages again
+     */
+    cropPages(handle, pages, margin, toContent, sameSize) {
+        this.#withInts(pages, (p) => this.#check(this.#x.tpz_crop_pages(handle, p, pages.length, margin, toContent, sameSize), handle));
+    }
+
+    /** For each page, whether it's cropped */
+    croppedPages(handle) {
+        this.#check(this.#x.tpz_cropped_pages(handle, this.#scratch), handle);
+        const ptr = this.#view().getUint32(this.#scratch, true);
+        const n = this.#x.tpz_page_count(handle);
+        const cropped = Array.from(this.#bytes().subarray(ptr, ptr + n), (b) => b !== 0);
+        this.#x.tpz_free(ptr);
+        return cropped;
+    }
+
+    /** A PDF's layer list: { text, depth, kind (as TPZ_LAYER_*), shown, locked } */
+    layers(handle) {
+        return this.#list(handle, (out, count) => this.#x.tpz_layers(handle, out, count), 16, (v, p) => ({
+            text: this.#string(v.getUint32(p, true)),
+            depth: v.getInt32(p + 4, true),
+            kind: v.getInt32(p + 8, true),
+            shown: v.getUint8(p + 12) !== 0,
+            locked: v.getUint8(p + 13) !== 0,
+        }));
+    }
+
+    toggleLayer(handle, index) {
+        this.#check(this.#x.tpz_toggle_layer(handle, index), handle);
+    }
+
+    /** "info:Title" and the like; empty removes it */
+    setMetadata(handle, key, value) {
+        const k = this.#cString(key);
+        const v = this.#cString(value);
+        try {
+            this.#check(this.#x.tpz_set_metadata(handle, k, v), handle);
+        } finally {
+            this.#x.free(k);
+            this.#x.free(v);
+        }
+    }
+
     /** Every page of the PDF file in bytes before page at; how many went in */
     insertPages(handle, at, bytes) {
         const data = this.#malloc(bytes.length);

@@ -39,6 +39,21 @@ internal class JniDocument private constructor(
 
     override suspend fun turnPages(pages: IntArray, degrees: Int) = onThread { Native.rotatePages(handle, pages, degrees) }
 
+    override suspend fun crop(pages: IntArray, margin: Float, toContent: Boolean, sameSize: Boolean) =
+        onThread { Native.cropPages(handle, pages, margin, toContent, sameSize) }
+
+    override suspend fun croppedPages(): BooleanArray = onThread { Native.croppedPages(handle) }
+
+    override suspend fun layers(): List<Layer> = onThread {
+        val texts = Native.layers(handle)
+        val flags = Native.layerFlags(handle)
+        List(texts.size) { i -> Layer(texts[i], flags[4 * i], LayerKind.entries[flags[4 * i + 1]], flags[4 * i + 2] != 0, flags[4 * i + 3] != 0) }
+    }
+
+    override suspend fun toggleLayer(index: Int) = onThread { Native.toggleLayer(handle, index) }
+
+    override suspend fun setMetadata(key: String, value: String) = onThread { Native.setMetadata(handle, key, value) }
+
     override suspend fun insertCopy(at: Int, copy: Copy) = onThread { Native.insertFile(handle, at, (copy as FileCopy).file.path) }
 
     /** Beside the copy, in the app's files, until written where the user chose */

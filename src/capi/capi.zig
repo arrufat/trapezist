@@ -1025,6 +1025,74 @@ export fn tpz_rotate_pages(doc: *Document, pages: ?[*]const i32, count: i32, deg
     return .ok;
 }
 
+export fn tpz_crop_pages(doc: *Document, pages: ?[*]const i32, count: i32, margin: f32, to_content: bool, same_size: bool) Status {
+    const list = switch (pageList(doc, pages, count)) {
+        .list => |l| l,
+        .status => |st| return st,
+    };
+    defer allocator.free(list);
+    if (!(margin >= 0)) return .invalid_argument;
+    doc.cropPages(list, .{ .margin = margin, .same_size = same_size, .full = !to_content }) catch return .edit_failed;
+    return .ok;
+}
+
+export fn tpz_cropped_pages(doc: *Document, out: *?[*]bool) Status {
+    out.* = null;
+    if (!doc.isPdf()) return .not_pdf;
+    const cropped = doc.croppedPages(allocator) catch return .read_failed;
+    out.* = cropped.ptr;
+    return .ok;
+}
+
+/// Mirrors `tpz_layer`
+pub const Layer = extern struct {
+    text: [*:0]const u8,
+    depth: i32,
+    kind: i32,
+    shown: bool,
+    locked: bool,
+};
+
+export fn tpz_layers(doc: *Document, out: *?[*]Layer, count: *i32) Status {
+    out.* = null;
+    count.* = 0;
+    if (!doc.isPdf()) return .ok;
+    const items = doc.layers(allocator) catch |e| return if (e == error.OutOfMemory) .out_of_memory else .read_failed;
+    defer Document.freeLayers(allocator, items);
+    if (items.len == 0) return .ok;
+    var strings: usize = 0;
+    for (items) |item| strings += item.text.len + 1;
+    var block = Block(Layer).alloc(items.len, strings) orelse return .out_of_memory;
+    for (items, block.items) |item, *dst| dst.* = .{
+        .text = block.string(item.text),
+        .depth = @intCast(item.depth),
+        .kind = switch (item.kind) {
+            .label => 0,
+            .checkbox => 1,
+            .radio => 2,
+        },
+        .shown = item.shown,
+        .locked = item.locked,
+    };
+    out.* = block.items.ptr;
+    count.* = @intCast(items.len);
+    return .ok;
+}
+
+export fn tpz_toggle_layer(doc: *Document, index: i32) Status {
+    if (!doc.isPdf()) return .not_pdf;
+    if (index < 0) return .out_of_range;
+    doc.toggleLayer(@intCast(index)) catch return .edit_failed;
+    return .ok;
+}
+
+export fn tpz_set_metadata(doc: *Document, key: [*:0]const u8, value: [*:0]const u8) Status {
+    if (!doc.isPdf()) return .not_pdf;
+    if (!std.mem.startsWith(u8, std.mem.span(key), "info:")) return .invalid_argument;
+    doc.setMetadata(key, std.mem.span(value)) catch return .edit_failed;
+    return .ok;
+}
+
 /// Every page of the PDF at `path` before page `at`, which may be the page count
 export fn tpz_insert_file(doc: *Document, at: i32, path: [*:0]const u8, inserted: *i32) Status {
     inserted.* = 0;
@@ -2195,4 +2263,45 @@ test "C API draws shapes, stamps a picture, and marks, applies and redacts at on
     try std.testing.expectEqual(@as(i32, 1), pages);
     try std.testing.expect(!tpz_has_redactions(d));
     try std.testing.expectEqual(Status.ok, tpz_redact(d, 0, &[_]Rect{box}, 1));
+}
+
+test "C API crops pages in from the edges and back, writes metadata, and lists no layers" {
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_crop.pdf");
+    try tests.writeBlankPdf(io(), path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, null, 0));
+    defer tpz_close(doc);
+    const d = doc.?;
+
+    var w: f32 = 0;
+    var h: f32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_page_size(d, 1, &w, &h));
+    const page = [_]i32{1};
+    try std.testing.expectEqual(Status.invalid_argument, tpz_crop_pages(d, &page, 1, -1, false, false));
+    try std.testing.expectEqual(Status.ok, tpz_crop_pages(d, &page, 1, 10, false, false));
+    var cw: f32 = 0;
+    var ch: f32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_page_size(d, 1, &cw, &ch));
+    try std.testing.expectApproxEqAbs(w - 20, cw, 0.01);
+    try std.testing.expectApproxEqAbs(h - 20, ch, 0.01);
+    var cropped: ?[*]bool = null;
+    try std.testing.expectEqual(Status.ok, tpz_cropped_pages(d, &cropped));
+    try std.testing.expect(!cropped.?[0] and cropped.?[1]);
+    tpz_free(cropped);
+    try std.testing.expectEqual(Status.ok, tpz_crop_pages(d, &page, 1, 0, false, false));
+    try std.testing.expectEqual(Status.ok, tpz_page_size(d, 1, &cw, &ch));
+    try std.testing.expectApproxEqAbs(w, cw, 0.01);
+
+    try std.testing.expectEqual(Status.invalid_argument, tpz_set_metadata(d, "format", "x"));
+    try std.testing.expectEqual(Status.ok, tpz_set_metadata(d, "info:Title", "Crops"));
+    var buf: [64]u8 = undefined;
+    try std.testing.expect(tpz_metadata(d, "info:Title", &buf, buf.len));
+    try std.testing.expectEqualStrings("Crops", std.mem.sliceTo(&buf, 0));
+
+    var layers: ?[*]Layer = null;
+    var n: i32 = -1;
+    try std.testing.expectEqual(Status.ok, tpz_layers(d, &layers, &n));
+    try std.testing.expectEqual(@as(i32, 0), n);
 }

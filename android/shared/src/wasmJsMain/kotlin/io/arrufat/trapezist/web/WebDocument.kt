@@ -7,6 +7,8 @@ import androidx.compose.ui.unit.IntRect
 import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.BookmarkEdit
 import io.arrufat.trapezist.core.Rewrite
+import io.arrufat.trapezist.core.LayerKind
+import io.arrufat.trapezist.core.Layer
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Link
@@ -58,6 +60,31 @@ internal class WebDocument private constructor(
 
     override suspend fun reorderPages(pages: IntArray, before: Int) {
         js.invoke("movePages", ints(pages), before.toJsNumber())
+    }
+
+    override suspend fun crop(pages: IntArray, margin: Float, toContent: Boolean, sameSize: Boolean) {
+        js.invoke("cropPages", ints(pages), margin.js, toContent.toJsBoolean(), sameSize.toJsBoolean())
+    }
+
+    override suspend fun croppedPages(): BooleanArray {
+        val array = js.invoke("croppedPages") as JsArray<*>
+        return BooleanArray(array.length) { (array[it] as JsBoolean).toBoolean() }
+    }
+
+    override suspend fun layers(): List<Layer> {
+        val array = js.invoke("layers") as JsArray<*>
+        return List(array.length) { i ->
+            val layer = array[i]!!
+            Layer(layerText(layer), layerInt(layer, "depth"), LayerKind.entries[layerInt(layer, "kind")], layerFlag(layer, "shown"), layerFlag(layer, "locked"))
+        }
+    }
+
+    override suspend fun toggleLayer(index: Int) {
+        js.invoke("toggleLayer", index.toJsNumber())
+    }
+
+    override suspend fun setMetadata(key: String, value: String) {
+        js.invoke("setMetadata", key.toJsString(), value.toJsString())
     }
 
     override suspend fun turnPages(pages: IntArray, degrees: Int) {
@@ -388,6 +415,12 @@ private fun sliceOf(bytes: JsAny): JsAny = js("bytes.slice()")
 
 private fun openOptions(password: String?, em: Double, publisherStyles: Boolean, css: String?, maxStore: Double): JsAny =
     js("({ password, em, publisherStyles, css, maxStore })")
+
+private fun layerText(layer: JsAny): String = js("layer.text")
+
+private fun layerInt(layer: JsAny, key: String): Int = js("layer[key]")
+
+private fun layerFlag(layer: JsAny, key: String): Boolean = js("layer[key]")
 
 private fun rewriteOptions(
     compress: Int,
