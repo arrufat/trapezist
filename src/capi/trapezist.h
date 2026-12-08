@@ -130,6 +130,24 @@ typedef struct {
 /* The table of contents, depth first: an item's children follow it, one deeper. *out is
  * one block for tpz_free, NULL when there are none. */
 tpz_status tpz_outline(tpz_document *doc, tpz_outline_item **out, int32_t *count);
+/* Bookmarks: the outline of a PDF edited, each change one undo step, whose undo or redo
+ * comes back as TPZ_CHANGED_OUTLINE. Items are numbered as tpz_outline lists them. */
+enum {
+    TPZ_BOOKMARK_MOVE_UP = 0,   /* before its previous sibling, children and all */
+    TPZ_BOOKMARK_MOVE_DOWN = 1,
+    TPZ_BOOKMARK_INDENT = 2,    /* the previous sibling's last child */
+    TPZ_BOOKMARK_OUTDENT = 3,   /* after its parent, adopting its following siblings */
+    TPZ_BOOKMARK_REMOVE = 4,    /* its children too */
+    TPZ_BOOKMARK_RENAME = 5,
+};
+/* A bookmark to y points down page, in reading order beside the item before it; *index is
+ * where it went */
+tpz_status tpz_add_bookmark(tpz_document *doc, const char *title, int32_t page, float y, int32_t *index);
+/* Whether the edit (TPZ_BOOKMARK_*) can be made to item index, as moving the first up can't */
+bool tpz_can_edit_bookmark(tpz_document *doc, int32_t index, int32_t edit);
+/* Edits item index; title only for TPZ_BOOKMARK_RENAME. *index is where it went, or where
+ * the next one is when removed. TPZ_INVALID_ARGUMENT if the edit can't be made. */
+tpz_status tpz_edit_bookmark(tpz_document *doc, int32_t index, int32_t edit, const char *title, int32_t *at);
 /* Each page's label, as "iv" or "A-3", NULL for a page without one; *out is one block for
  * tpz_free, NULL when the document labels no pages */
 tpz_status tpz_page_labels(tpz_document *doc, const char ***out, int32_t *count);

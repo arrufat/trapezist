@@ -154,6 +154,31 @@ export class Core {
         }));
     }
 
+    /** A bookmark to y points down page, where its page comes; its index in the outline */
+    addBookmark(handle, title, page, y) {
+        const t = this.#cString(title);
+        try {
+            return this.#id(handle, (index) => this.#x.tpz_add_bookmark(handle, t, page, y, index));
+        } finally {
+            this.#x.free(t);
+        }
+    }
+
+    /** Whether edit, as TPZ_BOOKMARK_*, can be made to outline item index */
+    canEditBookmark(handle, index, edit) {
+        return !!this.#x.tpz_can_edit_bookmark(handle, index, edit);
+    }
+
+    /** Edits outline item index, title only to rename; where it went */
+    editBookmark(handle, index, edit, title) {
+        const t = title == null ? 0 : this.#cString(title);
+        try {
+            return this.#id(handle, (at) => this.#x.tpz_edit_bookmark(handle, index, edit, t, at));
+        } finally {
+            if (t) this.#x.free(t);
+        }
+    }
+
     /** Each page's label, null for a page without one; null if the document has none */
     pageLabels(handle) {
         const labels = this.#list(handle, (out, count) => this.#x.tpz_page_labels(handle, out, count), 4, (v, p) => {

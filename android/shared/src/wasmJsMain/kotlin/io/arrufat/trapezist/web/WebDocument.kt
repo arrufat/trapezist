@@ -5,6 +5,7 @@ package io.arrufat.trapezist.web
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntRect
 import io.arrufat.trapezist.core.Annot
+import io.arrufat.trapezist.core.BookmarkEdit
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Link
@@ -74,6 +75,15 @@ internal class WebDocument private constructor(
     override suspend fun renderer(name: String): Renderer = WebRenderer(js)
 
     override suspend fun metadata(key: String): String? = (js.invoke("metadata", key.toJsString()) as JsString?)?.toString()
+
+    override suspend fun insertBookmark(title: String, page: Int, y: Float): Int =
+        int(js.invoke("addBookmark", title.toJsString(), page.toJsNumber(), y.js))
+
+    override suspend fun canEditBookmark(index: Int, edit: BookmarkEdit): Boolean =
+        (js.invoke("canEditBookmark", index.toJsNumber(), edit.ordinal.toJsNumber()) as JsBoolean).toBoolean()
+
+    override suspend fun changeBookmark(index: Int, edit: BookmarkEdit, title: String?): Int =
+        int(js.invoke("editBookmark", index.toJsNumber(), edit.ordinal.toJsNumber(), title?.toJsString()))
 
     override suspend fun readOutline(): List<OutlineItem> = list(js.invoke("outline")) {
         val item = it as JsOutlineItem

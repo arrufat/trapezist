@@ -710,7 +710,7 @@ internal fun rememberReaderState(opened: Opened, settings: Settings, rows: Rows,
     state.cantEdit = stringResource(Res.string.cant_edit)
     state.noApp = stringResource(Res.string.no_app_for_link)
     val document = opened.document
-    state.outline = produceState<List<OutlineItem>?>(null, document) { value = document.outline() }.value
+    state.outline = produceState<List<OutlineItem>?>(null, document, opened.edits.outlineChanges) { value = document.outline() }.value
     state.labels = produceState<List<String?>?>(null, document) { value = document.pageLabels() }.value
     LaunchedEffect(state, rows) { state.follow() }
     return state

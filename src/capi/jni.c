@@ -374,6 +374,35 @@ JNIEXPORT jobjectArray JNICALL Java_io_arrufat_trapezist_core_Native_outline(JNI
     return array;
 }
 
+/* Returns where the bookmark went in the outline */
+JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addBookmark(JNIEnv *env, jclass cls, jlong doc, jstring title,
+                                                                         jint page, jfloat y) {
+    char *t = jstring_to_utf8(env, title);
+    if (!t) return -1;
+    int32_t index;
+    tpz_status st = tpz_add_bookmark(DOC(doc), t, page, y, &index);
+    free(t);
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't add the bookmark");
+    return index;
+}
+
+JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_canEditBookmark(JNIEnv *env, jclass cls, jlong doc,
+                                                                                 jint index, jint edit) {
+    return tpz_can_edit_bookmark(DOC(doc), index, edit);
+}
+
+/* Returns where the bookmark went; title only renames */
+JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_editBookmark(JNIEnv *env, jclass cls, jlong doc, jint index,
+                                                                          jint edit, jstring title) {
+    char *t = NULL;
+    if (title && !(t = jstring_to_utf8(env, title))) return -1;
+    int32_t at;
+    tpz_status st = tpz_edit_bookmark(DOC(doc), index, edit, t, &at);
+    free(t);
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't change the bookmark");
+    return at;
+}
+
 /* Null when the document labels no pages */
 JNIEXPORT jobjectArray JNICALL Java_io_arrufat_trapezist_core_Native_pageLabels(JNIEnv *env, jclass cls, jlong doc) {
     const char **labels;

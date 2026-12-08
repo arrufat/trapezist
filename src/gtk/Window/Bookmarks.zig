@@ -59,10 +59,7 @@ fn onAddNamed(self: *Bookmarks, title: [:0]const u8) void {
     const w = self.window();
     const new = bookmarks.insert(w.allocator, items, .{ .title = title, .page = at.page, .y_pt = at.y_pt, .depth = 0 }) catch return;
     defer w.allocator.free(new);
-    const index = for (new, 0..) |it, i| {
-        if (it.obj == 0) break i;
-    } else 0;
-    self.write(new, index);
+    self.write(new, bookmarks.inserted(new));
 }
 
 /// Ask a new name for bookmark `index`
@@ -84,28 +81,7 @@ pub fn edit(self: *Bookmarks, index: usize, e: bookmarks.Edit) void {
     const w = self.window();
     const new = (bookmarks.apply(w.allocator, items, index, e) catch return) orelse return;
     defer w.allocator.free(new);
-    const at = switch (e) {
-        // Where the previous one starts
-        .move_up => prevStart(items, index),
-        // Past the next one, children and all
-        .move_down => blk: {
-            const next = bookmarks.subtreeEnd(items, index);
-            break :blk index + bookmarks.subtreeEnd(items, next) - next;
-        },
-        .remove => @min(index, new.len -| 1),
-        .indent, .outdent, .rename => index,
-    };
-    self.write(new, at);
-}
-
-/// Start of the item before `index` at its depth or shallower
-fn prevStart(items: []const Document.OutlineItem, index: usize) usize {
-    var j = index;
-    while (j > 0) {
-        j -= 1;
-        if (items[j].depth <= items[index].depth) return j;
-    }
-    return index;
+    self.write(new, bookmarks.indexAfter(items, index, e, new.len));
 }
 
 fn write(self: *Bookmarks, items: []const Document.OutlineItem, select: usize) void {

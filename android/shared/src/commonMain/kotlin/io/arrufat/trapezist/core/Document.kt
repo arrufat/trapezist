@@ -205,7 +205,9 @@ abstract class Document : AutoCloseable {
     private suspend fun changed(kindAndPage: IntArray): Changed {
         val pages = kindAndPage[0] == CHANGED_PAGES
         if (pages) withContext(NonCancellable) { pagesChanged() }
-        return Changed(kindAndPage[1].takeIf { kindAndPage[0] == CHANGED_PAGE }, pages)
+        val outline = kindAndPage[0] == CHANGED_OUTLINE
+        if (outline) outlineRead = null
+        return Changed(kindAndPage[1].takeIf { kindAndPage[0] == CHANGED_PAGE }, pages, outline)
     }
 
     /**
@@ -238,6 +240,27 @@ abstract class Document : AutoCloseable {
 
     /** How many went in */
     protected abstract suspend fun insertCopy(at: Int, copy: Copy): Int
+
+    /** A bookmark to [y] points down [page], where its page comes in the outline; its index there */
+    suspend fun addBookmark(title: String, page: Int, y: Float): Int = try {
+        insertBookmark(title, page, y)
+    } finally {
+        outlineRead = null
+    }
+
+    /** Whether [edit] can be made to outline item [index], as moving the first up can't */
+    abstract suspend fun canEditBookmark(index: Int, edit: BookmarkEdit): Boolean
+
+    /** Edits outline item [index]; [title] only to rename. Where it went, or the next one if removed */
+    suspend fun editBookmark(index: Int, edit: BookmarkEdit, title: String? = null): Int = try {
+        changeBookmark(index, edit, title)
+    } finally {
+        outlineRead = null
+    }
+
+    protected abstract suspend fun insertBookmark(title: String, page: Int, y: Float): Int
+
+    protected abstract suspend fun changeBookmark(index: Int, edit: BookmarkEdit, title: String?): Int
 
     /** MuPDF's metadata for [key], as `format` or `info:Title`; null if absent */
     abstract suspend fun metadata(key: String): String?
@@ -296,6 +319,7 @@ abstract class Document : AutoCloseable {
         const val SNAP_WORD = 1
         const val CHANGED_PAGE = 0
         const val CHANGED_PAGES = 2
+        const val CHANGED_OUTLINE = 3
     }
 }
 

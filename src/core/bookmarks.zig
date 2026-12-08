@@ -88,6 +88,38 @@ pub fn apply(allocator: std.mem.Allocator, items: []const Item, i: usize, edit: 
     return try out.toOwnedSlice(allocator);
 }
 
+/// Where item `i` is after `edit` made a list `new_len` long, to keep it chosen
+pub fn indexAfter(items: []const Item, i: usize, edit: Edit, new_len: usize) usize {
+    return switch (edit) {
+        // Where the previous one starts
+        .move_up => prevStart(items, i),
+        // Past the next one, children and all
+        .move_down => blk: {
+            const next = subtreeEnd(items, i);
+            break :blk i + subtreeEnd(items, next) - next;
+        },
+        .remove => @min(i, new_len -| 1),
+        .indent, .outdent, .rename => i,
+    };
+}
+
+/// Start of the item before `i` at its depth or shallower
+fn prevStart(items: []const Item, i: usize) usize {
+    var j = i;
+    while (j > 0) {
+        j -= 1;
+        if (items[j].depth <= items[i].depth) return j;
+    }
+    return i;
+}
+
+/// Where `insert` put its new item
+pub fn inserted(items: []const Item) usize {
+    return for (items, 0..) |it, i| {
+        if (it.obj == 0) break i;
+    } else 0;
+}
+
 /// Owned; `new` goes in reading order, as a sibling of the item before it
 pub fn insert(allocator: std.mem.Allocator, items: []const Item, new: Item) ![]Item {
     var after: ?usize = null;
@@ -164,6 +196,20 @@ test "removing takes the children too; renaming only the title" {
     const renamed = (try apply(a, &items, 1, .{ .rename = "First" })).?;
     defer a.free(renamed);
     try expectOutline(&.{ .{ "A", 0 }, .{ "First", 1 }, .{ "B", 0 } }, renamed);
+}
+
+test "an edited bookmark is found where it went" {
+    const a = std.testing.allocator;
+    const items = testItems(&.{ .{ "A", 0 }, .{ "A1", 1 }, .{ "B", 0 }, .{ "B1", 1 }, .{ "C", 0 } });
+    const down = (try apply(a, &items, 0, .move_down)).?;
+    defer a.free(down);
+    try std.testing.expectEqualStrings("A", down[indexAfter(&items, 0, .move_down, down.len)].title);
+    const up = (try apply(a, &items, 4, .move_up)).?;
+    defer a.free(up);
+    try std.testing.expectEqualStrings("C", up[indexAfter(&items, 4, .move_up, up.len)].title);
+    const gone = (try apply(a, &items, 4, .remove)).?;
+    defer a.free(gone);
+    try std.testing.expectEqual(@as(usize, 3), indexAfter(&items, 4, .remove, gone.len));
 }
 
 test "a new bookmark goes where its page comes, beside the item before it" {

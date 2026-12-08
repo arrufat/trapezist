@@ -26,6 +26,15 @@ internal object Native {
     /** Depth first */
     @JvmStatic external fun outline(doc: Long): Array<OutlineItem>
 
+    /** Where it went in [outline] */
+    @JvmStatic external fun addBookmark(doc: Long, title: String, page: Int, y: Float): Int
+
+    /** [edit] as [io.arrufat.trapezist.core.BookmarkEdit]'s ordinal */
+    @JvmStatic external fun canEditBookmark(doc: Long, index: Int, edit: Int): Boolean
+
+    /** Where it went in [outline]; [title] only to rename */
+    @JvmStatic external fun editBookmark(doc: Long, index: Int, edit: Int, title: String?): Int
+
     /** Each page's label, null for one without; null if the document labels no pages */
     @JvmStatic external fun pageLabels(doc: Long): Array<String?>?
 

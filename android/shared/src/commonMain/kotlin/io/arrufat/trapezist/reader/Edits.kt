@@ -27,6 +27,10 @@ class Edits(private val document: Document, private val thumbnails: Thumbnails) 
     var changes by mutableIntStateOf(0)
         private set
 
+    /** Bumped by every change to the outline, to read it again */
+    var outlineChanges by mutableIntStateOf(0)
+        private set
+
     /** The page the last change was on; null if it was on several */
     var lastChangedPage by mutableStateOf<Int?>(null)
         private set
@@ -49,11 +53,15 @@ class Edits(private val document: Document, private val thumbnails: Thumbnails) 
     fun revision(page: Int): Long = all.toLong() shl 32 or (pages[page] ?: 0).toLong()
 
     suspend fun apply(changed: Changed) {
-        val page = changed.page
-        if (page == null) all++ else pages[page] = (pages[page] ?: 0) + 1
-        lastChangedPage = page
-        thumbnails.forget(page)
-        changes++
+        if (changed.outline) {
+            outlineChanges++
+        } else {
+            val page = changed.page
+            if (page == null) all++ else pages[page] = (pages[page] ?: 0) + 1
+            lastChangedPage = page
+            thumbnails.forget(page)
+            changes++
+        }
         unsaved = true
         val (undo, redo) = document.undoable()
         canUndo = undo

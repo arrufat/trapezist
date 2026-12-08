@@ -69,6 +69,13 @@ internal class JniDocument private constructor(
 
     override suspend fun readOutline() = onThread { Native.outline(handle).asList() }
 
+    override suspend fun insertBookmark(title: String, page: Int, y: Float) = onThread { Native.addBookmark(handle, title, page, y) }
+
+    override suspend fun canEditBookmark(index: Int, edit: BookmarkEdit) = onThread { Native.canEditBookmark(handle, index, edit.ordinal) }
+
+    override suspend fun changeBookmark(index: Int, edit: BookmarkEdit, title: String?) =
+        onThread { Native.editBookmark(handle, index, edit.ordinal, title) }
+
     override suspend fun readPageLabels() = onThread { Native.pageLabels(handle)?.asList() }
 
     override suspend fun readLinks(page: Int) = onThread { Native.pageLinks(handle, page).asList() }

@@ -189,6 +189,28 @@ test('writes text on a page, restyles it, and replies to it', () => {
     }
 });
 
+test('adds a bookmark, renames and moves it, and undoes', () => {
+    const doc = core.open(samplePdf(), 'sample.pdf');
+    try {
+        const titles = () => core.outline(doc.handle).map((item) => item.title);
+        assert.deepEqual(titles(), ['Second page']);
+        // Before the item on the second page
+        assert.equal(core.addBookmark(doc.handle, 'First', 0, 100), 0);
+        assert.deepEqual(titles(), ['First', 'Second page']);
+        assert.ok(!core.canEditBookmark(doc.handle, 0, 0));
+        assert.ok(core.canEditBookmark(doc.handle, 1, 0));
+        assert.equal(core.editBookmark(doc.handle, 0, 5, 'Opening'), 0);
+        assert.equal(core.editBookmark(doc.handle, 0, 1, null), 1);
+        assert.deepEqual(titles(), ['Second page', 'Opening']);
+        assert.throws(() => core.editBookmark(doc.handle, 0, 0, null),
+            (e) => e instanceof TrapezistError && e.status === 'invalid_argument');
+        assert.equal(core.undo(doc.handle).kind, 3);
+        assert.deepEqual(titles(), ['Opening', 'Second page']);
+    } finally {
+        core.close(doc.handle);
+    }
+});
+
 test('deletes, moves, rotates, inserts and extracts pages, from and to memory', () => {
     const doc = core.open(samplePdf(), 'sample.pdf');
     const sizes = () => Array.from(core.pageSizes(doc.handle));

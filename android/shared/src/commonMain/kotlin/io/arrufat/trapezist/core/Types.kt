@@ -144,7 +144,11 @@ enum class Markup(val type: Int) {
  * What an edit, an undo or a redo changed: [page], or any page when it's null; with [pages], the
  * pages themselves, their count, order or sizes, which everything read by page number must follow
  */
-class Changed(val page: Int?, val pages: Boolean = false)
+/** What an edit changed: [page], else every page; the pages themselves; or only the outline */
+class Changed(val page: Int?, val pages: Boolean = false, val outline: Boolean = false)
+
+/** Bookmark edits, in the C API's order */
+enum class BookmarkEdit { MoveUp, MoveDown, Indent, Outdent, Remove, Rename }
 
 /** Free text's fonts, in the C API's order */
 enum class TextFont { Sans, Serif, Mono }

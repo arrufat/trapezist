@@ -293,6 +293,53 @@ export fn tpz_outline(doc: *Document, out: *?[*]OutlineItem, count: *i32) Status
     return .ok;
 }
 
+const bookmarks = @import("core").bookmarks;
+
+fn bookmarkEdit(edit: i32, title: ?[*:0]const u8) ?bookmarks.Edit {
+    return switch (edit) {
+        0 => .move_up,
+        1 => .move_down,
+        2 => .indent,
+        3 => .outdent,
+        4 => .remove,
+        5 => .{ .rename = std.mem.span(title orelse return null) },
+        else => null,
+    };
+}
+
+export fn tpz_add_bookmark(doc: *Document, title: [*:0]const u8, page: i32, y: f32, index: *i32) Status {
+    index.* = -1;
+    if (!doc.isPdf()) return .not_pdf;
+    const p = pageIndex(doc, page) orelse return .out_of_range;
+    const new = bookmarks.insert(allocator, doc.getOutline(), .{ .title = std.mem.span(title), .page = p, .y_pt = y, .depth = 0 }) catch return .out_of_memory;
+    defer allocator.free(new);
+    doc.setOutline(new) catch return .edit_failed;
+    index.* = @intCast(bookmarks.inserted(new));
+    return .ok;
+}
+
+export fn tpz_can_edit_bookmark(doc: *Document, index: i32, edit: i32) bool {
+    if (!doc.isPdf() or index < 0) return false;
+    // Any title will do to ask
+    const e = bookmarkEdit(edit, "") orelse return false;
+    return bookmarks.can(doc.getOutline(), @intCast(index), e);
+}
+
+export fn tpz_edit_bookmark(doc: *Document, index: i32, edit: i32, title: ?[*:0]const u8, at: *i32) Status {
+    at.* = -1;
+    if (!doc.isPdf()) return .not_pdf;
+    if (index < 0) return .invalid_argument;
+    const e = bookmarkEdit(edit, title) orelse return .invalid_argument;
+    const items = doc.getOutline();
+    const i: usize = @intCast(index);
+    const new = (bookmarks.apply(allocator, items, i, e) catch return .out_of_memory) orelse return .invalid_argument;
+    defer allocator.free(new);
+    const after = bookmarks.indexAfter(items, i, e, new.len);
+    doc.setOutline(new) catch return .edit_failed;
+    at.* = @intCast(after);
+    return .ok;
+}
+
 /// Each page's label, as "iv" or "A-3", NULL for a page without one; `out` is one block for
 /// `tpz_free`, NULL when the document labels no pages
 export fn tpz_page_labels(doc: *Document, out: *?[*]?[*:0]const u8, count: *i32) Status {
@@ -1219,6 +1266,32 @@ test "C API reads the outline and page labels into one block each" {
     try std.testing.expectEqualStrings("i", std.mem.span(labels.?[0].?));
     try std.testing.expectEqualStrings("ii", std.mem.span(labels.?[1].?));
     try std.testing.expectEqualStrings("1", std.mem.span(labels.?[2].?));
+
+    // Bookmarks: one added where its page comes, renamed, moved, then undone
+    var at: i32 = undefined;
+    try std.testing.expectEqual(Status.out_of_range, tpz_add_bookmark(d, "Nowhere", 7, 0, &at));
+    try std.testing.expectEqual(Status.ok, tpz_add_bookmark(d, "Late", 1, 400, &at));
+    // After the child on that page, beside it
+    try std.testing.expectEqual(@as(i32, 2), at);
+    try std.testing.expect(!tpz_can_edit_bookmark(d, 0, 0));
+    try std.testing.expect(tpz_can_edit_bookmark(d, 2, 0));
+    try std.testing.expectEqual(Status.invalid_argument, tpz_edit_bookmark(d, 0, 0, null, &at));
+    try std.testing.expectEqual(Status.invalid_argument, tpz_edit_bookmark(d, 2, 5, null, &at));
+    try std.testing.expectEqual(Status.ok, tpz_edit_bookmark(d, 2, 5, "Later", &at));
+    try std.testing.expectEqual(Status.ok, tpz_edit_bookmark(d, 2, 0, null, &at));
+    try std.testing.expectEqual(@as(i32, 1), at);
+    {
+        var edited: ?[*]OutlineItem = undefined;
+        try std.testing.expectEqual(Status.ok, tpz_outline(d, &edited, &n));
+        defer tpz_free(edited);
+        try std.testing.expectEqual(4, n);
+        try std.testing.expectEqualStrings("Later", std.mem.span(edited.?[1].title));
+        try std.testing.expectEqual(1, edited.?[1].depth);
+        try std.testing.expectEqual(1, edited.?[1].page);
+    }
+    var what: Changed = undefined;
+    try std.testing.expectEqual(Status.ok, tpz_undo(d, &what));
+    try std.testing.expectEqual(@as(i32, 3), what.kind);
 
     // A document without either
     const blank = tests.tmpPath("trapezist_capi_no_outline.pdf");
