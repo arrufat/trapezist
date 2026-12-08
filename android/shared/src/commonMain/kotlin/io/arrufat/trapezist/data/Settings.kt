@@ -25,6 +25,9 @@ enum class Flow {
 }
 
 /** What a page fits at its smallest */
+/** How the recent documents are ordered */
+enum class HomeSort { Recent, Name }
+
 enum class Fit {
     /** The width, up to a comfortable reading width; whole pages when most are landscape */
     Width,
@@ -62,6 +65,11 @@ data class Settings(
     val fit: Fit = Fit.Width,
     /** Dark pages; null follows the system's theme */
     val dark: Boolean? = null,
+    /** Put on the annotations added, for other readers to show; blank for none */
+    val author: String = "",
+    /** The screen stays on while reading, where the platform lets it */
+    val keepScreenOn: Boolean = false,
+    val homeSort: HomeSort = HomeSort.Recent,
     val markKind: Markup = Markup.Highlight,
     val markColor: Int = MarkupColors[0],
     val penWidth: Float = PenWidths[1],

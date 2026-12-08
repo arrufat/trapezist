@@ -51,7 +51,7 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /** A choice in a row of connected buttons: its value, its label, and what it reads as when short */
-private class Choice<T>(val value: T, val label: StringResource, val description: StringResource = label)
+internal class Choice<T>(val value: T, val label: StringResource, val description: StringResource = label)
 
 private val TabletSpreads = listOf(
     Choice(Spreads.Auto, Res.string.pages_auto_short, Res.string.pages_auto),
@@ -65,7 +65,7 @@ private val PhoneSpreads = listOf(
     Choice(Spreads.Pairs, Res.string.pages_pairs_short, Res.string.pages_pairs),
 )
 
-private val Flows = listOf(
+internal val Flows = listOf(
     Choice(Flow.Continuous, Res.string.flow_continuous),
     Choice(Flow.Paged, Res.string.flow_paged),
 )
@@ -75,7 +75,7 @@ private val Fits = listOf(
     Choice(Fit.Page, Res.string.fit_page_short, Res.string.fit_page),
 )
 
-private val BookFonts = listOf(
+internal val BookFonts = listOf(
     Choice(BookFont.Original, Res.string.font_original),
     Choice(BookFont.Serif, Res.string.font_serif),
     Choice(BookFont.Sans, Res.string.font_sans),
@@ -142,7 +142,7 @@ internal fun DisplaySheet(
 }
 
 @Composable
-private fun Section(title: StringResource, content: @Composable () -> Unit) {
+internal fun Section(title: StringResource, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             stringResource(title),
@@ -155,7 +155,7 @@ private fun Section(title: StringResource, content: @Composable () -> Unit) {
 
 /** A row that's a switch as a whole, with a line under its label to say what it does */
 @Composable
-private fun SwitchRow(
+internal fun SwitchRow(
     label: StringResource,
     detail: StringResource? = null,
     checked: Boolean,
@@ -189,7 +189,7 @@ private fun SwitchRow(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun <T> ConnectedChoices(choices: List<Choice<T>>, chosen: T, onChoice: (T) -> Unit) {
+internal fun <T> ConnectedChoices(choices: List<Choice<T>>, chosen: T, onChoice: (T) -> Unit) {
     val haptics = LocalHapticFeedback.current
     Row(
         Modifier.fillMaxWidth(),
@@ -220,7 +220,7 @@ private fun <T> ConnectedChoices(choices: List<Choice<T>>, chosen: T, onChoice: 
 /** A slider in whole points, applied when the finger lifts */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun TextSize(size: Float, onSize: (Float) -> Unit) {
+internal fun TextSize(size: Float, onSize: (Float) -> Unit) {
     val sliderState = rememberSliderState(
         size,
         (TextSizes.endInclusive - TextSizes.start).roundToInt() - 1,

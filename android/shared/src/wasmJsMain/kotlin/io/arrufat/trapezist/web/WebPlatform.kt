@@ -103,6 +103,11 @@ private const val DOWNLOAD = "download:"
 private const val URL = "url:"
 
 private object WebDocuments : Documents {
+    override suspend fun setAnnotAuthor(name: String?) {
+        val bridge = Bridge.get()
+        call { bridge.call("setAnnotAuthor", jsArrayOf(name?.toJsString())) }
+    }
+
     override suspend fun fetch(place: Place): Copy {
         val fileName: String
         val bytes: JsAny = when {

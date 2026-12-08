@@ -19,6 +19,8 @@ class WindowLayout(
     /** At least Material's medium width, where two pages side by side are still legible */
     val isMediumWidth: Boolean,
     val isLandscape: Boolean,
+    /** Under Material's medium height, as a phone on its side */
+    val isCompactHeight: Boolean = false,
 ) {
     val isPhone: Boolean get() = !isTablet
 }
@@ -34,5 +36,6 @@ fun rememberWindowLayout(): WindowLayout {
         isExpanded = size.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND),
         isMediumWidth = medium,
         isLandscape = window.width > window.height,
+        isCompactHeight = !tallEnough,
     )
 }

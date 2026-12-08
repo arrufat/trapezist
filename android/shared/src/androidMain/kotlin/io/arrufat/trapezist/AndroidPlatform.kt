@@ -37,6 +37,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import io.arrufat.trapezist.core.Copy
+import io.arrufat.trapezist.core.Native
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.FileCopy
 import io.arrufat.trapezist.core.JniDocument
@@ -182,6 +183,8 @@ internal fun writeAtomically(file: File, write: (OutputStream) -> Boolean): Bool
 
 /** Content URIs, copied into the app's files for MuPDF to open */
 private class AndroidDocuments(private val context: Context) : Documents {
+    override suspend fun setAnnotAuthor(name: String?) = Native.setAnnotAuthor(name)
+
     /** In the app's files, which Android doesn't clear as it may a cache, for copies to outlive the process */
     private val copies = File(context.filesDir, "open")
 
@@ -321,6 +324,17 @@ actual val WindowInsets.Companion.statusBarsAlways: WindowInsets
 
 actual val WindowInsets.Companion.navigationBarsAlways: WindowInsets
     @Composable get() = navigationBarsIgnoringVisibility
+
+actual val canKeepScreenOn: Boolean = true
+
+@Composable
+actual fun KeepScreenOn() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
+}
 
 @Composable
 actual fun ImmersiveBars(hidden: Boolean) {

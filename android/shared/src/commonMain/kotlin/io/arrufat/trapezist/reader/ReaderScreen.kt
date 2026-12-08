@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.ImmersiveBars
+import io.arrufat.trapezist.KeepScreenOn
 import io.arrufat.trapezist.Opened
 import io.arrufat.trapezist.WindowLayout
 import io.arrufat.trapezist.rememberWindowLayout
@@ -168,6 +169,7 @@ fun Reader(
     // On phones the system bars go with the reader's own; the pages keep their room all the same,
     // so nothing jumps as they come and go
     ImmersiveBars(hidden = window.isPhone && !state.chromeVisible)
+    if (settings.keepScreenOn) KeepScreenOn()
     val bars = WindowInsets.statusBarsAlways.asPaddingValues()
     val navBottom = WindowInsets.navigationBarsAlways.asPaddingValues().calculateBottomPadding()
     // The keyboard while searching, else the navigation bar

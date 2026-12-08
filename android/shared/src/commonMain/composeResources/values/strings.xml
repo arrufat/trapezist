@@ -163,4 +163,25 @@
     <string name="insert_pages">Insert pages from a PDF</string>
     <string name="move_earlier">Move earlier</string>
     <string name="move_later">Move later</string>
+    <string name="preferences">Preferences</string>
+    <string name="reading">Reading</string>
+    <string name="books">Books</string>
+    <string name="annotations_heading">Annotations</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="pdfs_scroll">PDFs and comics</string>
+    <string name="books_scroll">Books</string>
+    <string name="flow_automatic">Automatic</string>
+    <string name="flow_automatic_detail">Page by page on phones, else continuous</string>
+    <string name="keep_screen_on">Keep the screen on</string>
+    <string name="keep_screen_on_detail">While reading</string>
+    <string name="author">Author</string>
+    <string name="author_detail">Shown on the annotations you add, in any reader</string>
+    <string name="book_defaults">How books are laid out, here and in the display options while reading one</string>
+    <string name="sort_by">Sort by</string>
+    <string name="sort_recent">Last opened</string>
+    <string name="sort_name">Name</string>
+    <string name="search_recents">Search recent documents</string>
+    <string name="no_matches_recent">No recent document is called that</string>
 </resources>

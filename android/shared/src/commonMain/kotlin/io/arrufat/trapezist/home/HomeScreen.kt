@@ -49,6 +49,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -58,26 +59,50 @@ import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Viewing
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.backhandler.BackHandler
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import io.arrufat.trapezist.data.HomeSort
+import io.arrufat.trapezist.data.Settings
+import io.arrufat.trapezist.rememberWindowLayout
 import io.arrufat.trapezist.data.Recent
 
 /**
- * The recent documents as covers, newest first, each with how far it's been read; [failure], if
- * any, in a snackbar
+ * The recent documents as covers, newest first or by name, each with how far it's been read, and
+ * found by name; [failure], if any, in a snackbar. The preferences are in its menu.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun Home(
     recents: List<Recent>,
     failure: Viewing.Failed?,
+    settings: Settings,
+    onSettings: ((Settings) -> Settings) -> Unit,
     onOpen: () -> Unit,
     onPick: (Recent) -> Unit,
     onForget: (Recent) -> Unit,
     onDismissFailure: () -> Unit,
 ) {
+    // A phone on its side has no height to spare for a large title, nor for tall covers
+    val short = rememberWindowLayout().isCompactHeight
     val bar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val grid = rememberLazyGridState()
     val atTop by remember { derivedStateOf { !grid.canScrollBackward } }
     val snackbar = remember { SnackbarHostState() }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var preferences by rememberSaveable { mutableStateOf(false) }
     if (failure != null) {
         val message = stringResource(failure.message)
         LaunchedEffect(failure) {
@@ -85,19 +110,45 @@ fun Home(
             onDismissFailure()
         }
     }
+    val shown = remember(recents, settings.homeSort, query) {
+        val found = if (query.isBlank()) recents else recents.filter { it.name.contains(query.trim(), ignoreCase = true) }
+        when (settings.homeSort) {
+            HomeSort.Recent -> found
+            HomeSort.Name -> found.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        }
+    }
+    BackHandler(enabled = searching) {
+        searching = false
+        query = ""
+    }
+    val title: @Composable () -> Unit = { Text(stringResource(Res.string.app_name)) }
+    val subtitle: @Composable () -> Unit = { Text(stringResource(Res.string.recent)) }
+    val actions: @Composable RowScope.() -> Unit = {
+        IconButton(onClick = { searching = true }, shapes = IconButtonDefaults.shapes()) {
+            Icon(painterResource(Res.drawable.ic_search), contentDescription = stringResource(Res.string.search_recents))
+        }
+        HomeMenu(settings.homeSort, onSort = { sort -> onSettings { it.copy(homeSort = sort) } }, onPreferences = { preferences = true })
+    }
+    val colors = TopAppBarDefaults.topAppBarColors(
+        containerColor = MaterialTheme.colorScheme.surface,
+        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+    )
     Scaffold(
         modifier = Modifier.nestedScroll(bar.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(stringResource(Res.string.app_name)) },
-                subtitle = { Text(stringResource(Res.string.recent)) },
-                scrollBehavior = bar,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
-            )
+            when {
+                searching -> RecentSearch(
+                    query,
+                    onQuery = { query = it },
+                    onClose = {
+                        searching = false
+                        query = ""
+                    },
+                )
+                short -> TopAppBar(title = title, subtitle = subtitle, actions = actions, scrollBehavior = bar, colors = colors)
+                else -> LargeFlexibleTopAppBar(title = title, subtitle = subtitle, actions = actions, scrollBehavior = bar, colors = colors)
+            }
         },
         floatingActionButton = {
             SmallExtendedFloatingActionButton(
@@ -109,9 +160,18 @@ fun Home(
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
+        if (shown.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                Text(
+                    stringResource(Res.string.no_matches_recent),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         LazyVerticalGrid(
             state = grid,
-            columns = GridCells.Adaptive(160.dp),
+            columns = GridCells.Adaptive(if (short) 120.dp else 160.dp),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
@@ -123,9 +183,80 @@ fun Home(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            items(recents, key = { it.uri }) { recent ->
+            items(shown, key = { it.uri }) { recent ->
                 RecentCard(recent, onClick = { onPick(recent) }, onForget = { onForget(recent) }, Modifier.animateItem())
             }
+        }
+    }
+    if (preferences) Preferences(settings, onSettings, onDismiss = { preferences = false })
+}
+
+/** How the recents are sorted, and the preferences */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun HomeMenu(sort: HomeSort, onSort: (HomeSort) -> Unit, onPreferences: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
+            Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            Text(
+                stringResource(Res.string.sort_by),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            for ((value, label) in listOf(HomeSort.Recent to Res.string.sort_recent, HomeSort.Name to Res.string.sort_name)) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(label)) },
+                    leadingIcon = { RadioButton(selected = sort == value, onClick = null) },
+                    onClick = {
+                        menu = false
+                        onSort(value)
+                    },
+                )
+            }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(stringResource(Res.string.preferences)) },
+                leadingIcon = { Icon(painterResource(Res.drawable.ic_tune), contentDescription = null) },
+                onClick = {
+                    menu = false
+                    onPreferences()
+                },
+            )
+        }
+    }
+}
+
+/** In the top bar's place: the name being looked for, and a way out */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun RecentSearch(query: String, onQuery: (String) -> Unit, onClose: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.statusBarsPadding().fillMaxWidth().heightIn(min = 64.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onClose, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
+                Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.close_search))
+            }
+            TextField(
+                value = query,
+                onValueChange = onQuery,
+                placeholder = { Text(stringResource(Res.string.search_recents)) },
+                singleLine = true,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                ),
+                modifier = Modifier.weight(1f).focusRequester(focus),
+            )
         }
     }
 }

@@ -60,3 +60,9 @@ actual val WindowInsets.Companion.statusBarsAlways: WindowInsets
 
 actual val WindowInsets.Companion.navigationBarsAlways: WindowInsets
     @Composable get() = navigationBars
+
+/** A browser's Wake Lock asks for a secure context and a visible tab: not worth a promise here */
+actual val canKeepScreenOn: Boolean = false
+
+@Composable
+actual fun KeepScreenOn() {}

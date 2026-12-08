@@ -29,6 +29,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -173,6 +176,13 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         }
         background.launch {
             documents.sweepCopies(recoveryStore.data.first()?.path)
+        }
+        // Annotations added say who added them; told only once there's someone to tell, so a
+        // browser doesn't start its worker for nothing
+        background.launch {
+            settingsStore.data.map { it.author.trim() }.distinctUntilChanged().dropWhile { it.isEmpty() }.collect {
+                documents.setAnnotAuthor(it.ifEmpty { null })
+            }
         }
         saved.get<String>(PLACE)?.let { open(Place(it), quiet = true) }
     }

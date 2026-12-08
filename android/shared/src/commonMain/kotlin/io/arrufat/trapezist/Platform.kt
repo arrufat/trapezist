@@ -58,6 +58,9 @@ interface Documents {
 
     /** The bytes MuPDF may cache */
     val maxStore: Long
+
+    /** The author new annotations get, as other readers show them; null for none */
+    suspend fun setAnnotAuthor(name: String?)
 }
 
 /** Pictures of signatures, kept to sign with again */
@@ -153,6 +156,13 @@ expect val WindowInsets.Companion.statusBarsAlways: WindowInsets
 /** Where the navigation bar is, shown or hidden */
 expect val WindowInsets.Companion.navigationBarsAlways: WindowInsets
     @Composable get
+
+/** Whether [KeepScreenOn] can */
+expect val canKeepScreenOn: Boolean
+
+/** Keeps the screen from going to sleep while in composition */
+@Composable
+expect fun KeepScreenOn()
 
 /** A dialog over the whole window, edge to edge where the platform draws behind its bars */
 expect fun fullScreenDialog(): DialogProperties

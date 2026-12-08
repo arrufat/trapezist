@@ -106,6 +106,8 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                 else -> Home(
                     recents = list,
                     failure = failure,
+                    settings = model.settings,
+                    onSettings = model::updateSettings,
                     onOpen = pick,
                     onPick = { model.open(it.place) },
                     onForget = model::forget,
