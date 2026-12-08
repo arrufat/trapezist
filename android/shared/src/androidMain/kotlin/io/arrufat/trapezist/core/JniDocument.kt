@@ -42,6 +42,21 @@ internal class JniDocument private constructor(
     override suspend fun insertCopy(at: Int, copy: Copy) = onThread { Native.insertFile(handle, at, (copy as FileCopy).file.path) }
 
     /** Beside the copy, in the app's files, until written where the user chose */
+    /** On its own thread, beside the document's */
+    override suspend fun rewrite(rewrite: Rewrite, password: String?): Copy = withContext(Dispatchers.IO) {
+        val file = File.createTempFile("rewritten", ".pdf", copy.file.parentFile)
+        try {
+            Native.rewrite(
+                copy.file.path, password ?: this@JniDocument.password, file.path,
+                rewrite.compression.ordinal, rewrite.flags, rewrite.password.ordinal, rewrite.userPassword, rewrite.ownerPassword,
+            )
+        } catch (e: Exception) {
+            file.delete()
+            throw e
+        }
+        FileCopy(file, "rewritten")
+    }
+
     override suspend fun extractPages(pages: IntArray): Copy = onThread {
         val file = File.createTempFile("pages", ".pdf", copy.file.parentFile)
         try {

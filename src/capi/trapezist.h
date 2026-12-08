@@ -343,6 +343,49 @@ tpz_status tpz_transform_annot(tpz_document *doc, int32_t page, int32_t id, cons
 tpz_status tpz_toggle_widget(tpz_document *doc, int32_t page, int32_t id);
 tpz_status tpz_set_text_widget_value(tpz_document *doc, int32_t page, int32_t id, const char *text);
 
+/* ---- Tools ----
+ * A new PDF from a PDF file, as the desktop's tools write them: mended, compressed,
+ * flattened, protected or unprotected. The open document isn't involved: save it first for
+ * its changes to count. Any thread; each call makes its own context. */
+
+/* How much to compress, each level smaller than the one before */
+enum {
+    TPZ_COMPRESS_NONE = 0,     /* only what any rewrite does: unused objects dropped */
+    TPZ_COMPRESS_LOSSLESS = 1, /* pages look the same */
+    TPZ_COMPRESS_BALANCED = 2, /* images at 150 dpi */
+    TPZ_COMPRESS_SMALLEST = 3, /* images at 100 dpi, in lower quality */
+};
+
+/* What becomes of the password */
+enum {
+    TPZ_PASSWORD_KEEP = 0,
+    TPZ_PASSWORD_REMOVE = 1,
+    TPZ_PASSWORD_SET = 2, /* AES-256, with user_password, owner_password and the deny_ flags */
+};
+
+/* All zero keeps the PDF as it is, rewritten, which mends what MuPDF can */
+typedef struct {
+    int32_t compress;    /* TPZ_COMPRESS_* */
+    bool flatten_annots; /* annotations become page content, no longer editable */
+    bool flatten_fields; /* form fields too */
+    bool redraw_fields;  /* form fields' looks made anew from their values */
+    int32_t password;    /* TPZ_PASSWORD_*; changing it needs the owner's password to open */
+    const char *user_password;  /* needed to open; NULL or empty for none */
+    const char *owner_password; /* lifts restrictions; NULL or empty: the user password */
+    bool deny_print;     /* advisory, as readers that cooperate keep it */
+    bool deny_copy;
+    bool deny_edit;      /* annotating, filling forms and changing pages */
+} tpz_rewrite_options;
+
+/* From the PDF at src, opened with password (NULL for none), to dst, which may be src:
+ * written beside it, then moved over it. On failure, MuPDF's message in err. */
+tpz_status tpz_rewrite(const char *src, const char *password, const char *dst, const tpz_rewrite_options *opts,
+                       char *err, size_t err_len);
+/* The same from a PDF file's len bytes at data, which stay the caller's, to *out, *out_len
+ * bytes for tpz_free */
+tpz_status tpz_rewrite_memory(const uint8_t *data, size_t len, const char *password, const tpz_rewrite_options *opts,
+                              uint8_t **out, size_t *out_len, char *err, size_t err_len);
+
 /* ---- Pages ----
  * PDFs only. Each edit is one undo step, whose undo or redo comes back as TPZ_CHANGED_PAGES.
  * Lists of pages hold each page once, at most. */

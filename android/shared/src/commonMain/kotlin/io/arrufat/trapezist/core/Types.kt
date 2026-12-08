@@ -147,6 +147,30 @@ enum class Markup(val type: Int) {
 /** What an edit changed: [page], else every page; the pages themselves; or only the outline */
 class Changed(val page: Int?, val pages: Boolean = false, val outline: Boolean = false)
 
+/** How much a rewrite compresses, in the C API's order, each smaller than the one before */
+enum class Compression { None, Lossless, Balanced, Smallest }
+
+/** What a rewrite does to the password, in the C API's order */
+enum class PasswordChange { Keep, Remove, Set }
+
+/** A PDF written anew, as the desktop's tools write them; all defaults mend what MuPDF can */
+class Rewrite(
+    val compression: Compression = Compression.None,
+    val flattenAnnots: Boolean = false,
+    val flattenFields: Boolean = false,
+    val redrawFields: Boolean = false,
+    val password: PasswordChange = PasswordChange.Keep,
+    val userPassword: String? = null,
+    val ownerPassword: String? = null,
+    val denyPrint: Boolean = false,
+    val denyCopy: Boolean = false,
+    val denyEdit: Boolean = false,
+) {
+    /** As the JNI call takes them */
+    val flags: Int get() = listOf(flattenAnnots, flattenFields, redrawFields, denyPrint, denyCopy, denyEdit)
+        .foldIndexed(0) { i, all, on -> if (on) all or (1 shl i) else all }
+}
+
 /** Bookmark edits, in the C API's order */
 enum class BookmarkEdit { MoveUp, MoveDown, Indent, Outdent, Remove, Rename }
 

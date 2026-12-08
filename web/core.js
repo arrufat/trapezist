@@ -179,6 +179,49 @@ export class Core {
         }
     }
 
+    /**
+     * A new PDF from a PDF file's bytes, as tpz_rewrite_memory: options { compress (as
+     * TPZ_COMPRESS_*), flattenAnnots, flattenFields, redrawFields, password (as
+     * TPZ_PASSWORD_*), userPassword, ownerPassword, denyPrint, denyCopy, denyEdit }
+     */
+    rewriteMemory(bytes, password, options = {}) {
+        const data = this.#malloc(bytes.length);
+        const strings = [password, options.userPassword, options.ownerPassword].map((s) => (s ? this.#cString(s) : 0));
+        // tpz_rewrite_options, then the output's pointer and length, then the error
+        const opts = this.#malloc(24 + 8 + 256);
+        try {
+            this.#bytes().set(bytes, data);
+            const v = this.#view();
+            v.setInt32(opts, options.compress ?? 0, true);
+            v.setUint8(opts + 4, options.flattenAnnots ? 1 : 0);
+            v.setUint8(opts + 5, options.flattenFields ? 1 : 0);
+            v.setUint8(opts + 6, options.redrawFields ? 1 : 0);
+            v.setInt32(opts + 8, options.password ?? 0, true);
+            v.setUint32(opts + 12, strings[1], true);
+            v.setUint32(opts + 16, strings[2], true);
+            v.setUint8(opts + 20, options.denyPrint ? 1 : 0);
+            v.setUint8(opts + 21, options.denyCopy ? 1 : 0);
+            v.setUint8(opts + 22, options.denyEdit ? 1 : 0);
+            const out = opts + 24;
+            const err = opts + 32;
+            const status = this.#x.tpz_rewrite_memory(data, bytes.length, strings[0], opts, out, out + 4, err, 256);
+            if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
+            const ptr = this.#view().getUint32(out, true);
+            const len = this.#view().getUint32(out + 4, true);
+            const copy = this.#bytes().slice(ptr, ptr + len);
+            this.#x.tpz_free(ptr);
+            return copy;
+        } finally {
+            // Passwords wiped before they're freed
+            for (const s of strings) if (s) {
+                this.#bytes().fill(0, s, this.#bytes().indexOf(0, s));
+                this.#x.free(s);
+            }
+            this.#x.free(opts);
+            this.#x.free(data);
+        }
+    }
+
     /** Each page's label, null for a page without one; null if the document has none */
     pageLabels(handle) {
         const labels = this.#list(handle, (out, count) => this.#x.tpz_page_labels(handle, out, count), 4, (v, p) => {

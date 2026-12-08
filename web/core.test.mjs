@@ -211,6 +211,22 @@ test('adds a bookmark, renames and moves it, and undoes', () => {
     }
 });
 
+test('rewrites a PDF from memory: protected with a restriction, then unprotected with the owner\'s password', () => {
+    const locked = core.rewriteMemory(samplePdf(), null, { compress: 2, password: 2, userPassword: 'open', ownerPassword: 'own', denyCopy: true });
+    assert.throws(() => core.open(locked, 'locked.pdf'), (e) => e instanceof TrapezistError && e.status === 'needs_password');
+    assert.throws(() => core.rewriteMemory(locked, 'open', { password: 1 }),
+        (e) => e instanceof TrapezistError && e.status === 'save_failed' && e.message.length > 0);
+    const open = core.rewriteMemory(locked, 'own', { password: 1 });
+    const doc = core.open(open, 'open.pdf');
+    try {
+        assert.equal(doc.pageCount, 2);
+    } finally {
+        core.close(doc.handle);
+    }
+    assert.throws(() => core.rewriteMemory(samplePdf(), null, { compress: 9 }),
+        (e) => e instanceof TrapezistError && e.status === 'invalid_argument');
+});
+
 test('deletes, moves, rotates, inserts and extracts pages, from and to memory', () => {
     const doc = core.open(samplePdf(), 'sample.pdf');
     const sizes = () => Array.from(core.pageSizes(doc.handle));

@@ -117,9 +117,33 @@ pub fn pageCountOfFile(fz: *Context, src: [*:0]const u8, password: ?[*:0]const u
     return @intCast(try mupdf.call(fz, .pdf_count_pages, .{doc}));
 }
 
+/// A PDF to read: a file, or a file's bytes, which stay the caller's
+pub const Source = union(enum) {
+    path: [*:0]const u8,
+    bytes: []const u8,
+};
+
+/// Where to write a PDF: a file, or bytes from malloc for the caller
+pub const Dest = union(enum) {
+    path: [*:0]const u8,
+    bytes: *[]u8,
+};
+
 /// Caller drops the result
 fn openUnlocked(fz: *Context, path: [*:0]const u8, password: ?[*:0]const u8) mupdf.Error!*Pdf {
-    const doc = try mupdf.call(fz, .pdf_open_document, .{path}) orelse return mupdf.fail(fz, "Couldn't open the document");
+    return openSourceUnlocked(fz, .{ .path = path }, password);
+}
+
+/// Caller drops the result
+fn openSourceUnlocked(fz: *Context, src: Source, password: ?[*:0]const u8) mupdf.Error!*Pdf {
+    const doc = switch (src) {
+        .path => |path| try mupdf.call(fz, .pdf_open_document, .{path}),
+        .bytes => |bytes| doc: {
+            const stream = try mupdf.call(fz, .fz_open_memory, .{ bytes.ptr, bytes.len }) orelse return mupdf.fail(fz, "Out of memory");
+            defer mc.fz_drop_stream(fz, stream);
+            break :doc try mupdf.call(fz, .pdf_open_document_with_stream, .{stream});
+        },
+    } orelse return mupdf.fail(fz, "Couldn't open the document");
     errdefer mc.pdf_drop_document(fz, doc);
     // pdf_needs_password authenticates with an empty password, so the given one goes
     // last to keep owner rights
@@ -179,8 +203,8 @@ pub const Rewrite = struct {
 /// Write a copy of `src` changed by `rw` to `dest`. Changing encryption requires the
 /// owner password. Works on its own copy, never an open document, since it rewrites
 /// objects in place.
-pub fn rewrite(fz: *Context, src: [*:0]const u8, password: ?[*:0]const u8, dest: [*:0]const u8, rw: Rewrite, write: *const mc.pdf_write_options) mupdf.Error!void {
-    const doc = try openUnlocked(fz, src, password);
+pub fn rewrite(fz: *Context, src: Source, password: ?[*:0]const u8, dest: Dest, rw: Rewrite, write: *const mc.pdf_write_options) mupdf.Error!void {
+    const doc = try openSourceUnlocked(fz, src, password);
     defer mc.pdf_drop_document(fz, doc);
     if (write.do_encrypt != mc.PDF_ENCRYPT_KEEP and !unrestricted(fz, doc))
         return mupdf.fail(fz, "Changing the password needs the owner password");
@@ -196,7 +220,23 @@ pub fn rewrite(fz: *Context, src: [*:0]const u8, password: ?[*:0]const u8, dest:
     }
     if (rw.images) |images| try mupdf.call(fz, .pdf_rewrite_images, .{ doc, images });
     if (rw.subset_fonts) try mupdf.call(fz, .pdf_subset_fonts, .{ doc, @as(c_int, 0), null });
-    try mupdf.call(fz, .pdf_save_document, .{ doc, dest, write });
+    switch (dest) {
+        .path => |path| try mupdf.call(fz, .pdf_save_document, .{ doc, path, write }),
+        .bytes => |out| try writeWith(fz, doc, write, out),
+    }
+}
+
+/// `pdf` written with `opts` to bytes from malloc
+fn writeWith(fz: *Context, pdf: *Pdf, opts: *const mc.pdf_write_options, out: *[]u8) mupdf.Error!void {
+    const buf = try mupdf.call(fz, .fz_new_buffer, .{@as(usize, 64 * 1024)}) orelse return mupdf.fail(fz, "Out of memory");
+    defer mc.fz_drop_buffer(fz, buf);
+    const output = try mupdf.call(fz, .fz_new_output_with_buffer, .{buf}) orelse return mupdf.fail(fz, "Out of memory");
+    defer mc.fz_drop_output(fz, output);
+    try mupdf.call(fz, .pdf_write_document, .{ pdf, output, opts });
+    try mupdf.call(fz, .fz_close_output, .{output});
+    var data: [*c]u8 = null;
+    const len = mc.fz_buffer_extract(fz, buf, &data);
+    out.* = if (data) |d| d[0..len] else &.{};
 }
 
 /// Some programs set a field's value without updating its appearance, which then shows

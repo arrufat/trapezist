@@ -835,6 +835,48 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_extractPages(JNIEnv
     if (st != TPZ_OK) throw_doc(env, st, doc, "Can't write the pages");
 }
 
+/* A secret's copy, wiped before it's freed */
+static void free_secret(char *s) {
+    if (!s) return;
+    volatile char *p = s;
+    while (*p) *p++ = 0;
+    free(s);
+}
+
+/* flags: 1 flatten annotations, 2 flatten fields, 4 redraw fields, 8 deny printing,
+ * 16 deny copying, 32 deny editing. Throws with MuPDF's message on failure. */
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_rewrite(JNIEnv *env, jclass cls, jstring src, jstring password,
+                                                                     jstring dst, jint compress, jint flags, jint mode,
+                                                                     jstring user, jstring owner) {
+    char *s = jstring_to_utf8(env, src);
+    char *d = jstring_to_utf8(env, dst);
+    char *pw = jstring_to_utf8(env, password);
+    char *u = jstring_to_utf8(env, user);
+    char *o = jstring_to_utf8(env, owner);
+    if (s && d && !(*env)->ExceptionCheck(env)) {
+        tpz_rewrite_options opts = {
+            .compress = compress,
+            .flatten_annots = flags & 1,
+            .flatten_fields = flags & 2,
+            .redraw_fields = flags & 4,
+            .password = mode,
+            .user_password = u,
+            .owner_password = o,
+            .deny_print = flags & 8,
+            .deny_copy = flags & 16,
+            .deny_edit = flags & 32,
+        };
+        char err[256];
+        tpz_status st = tpz_rewrite(s, pw, d, &opts, err, sizeof err);
+        if (st != TPZ_OK) throw_status(env, st, err, "Can't write the PDF");
+    }
+    free(s);
+    free(d);
+    free_secret(pw);
+    free_secret(u);
+    free_secret(o);
+}
+
 JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_canUndo(JNIEnv *env, jclass cls, jlong doc) {
     return tpz_can_undo(DOC(doc));
 }

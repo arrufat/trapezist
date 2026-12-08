@@ -262,6 +262,13 @@ abstract class Document : AutoCloseable {
 
     protected abstract suspend fun changeBookmark(index: Int, edit: BookmarkEdit, title: String?): Int
 
+    /**
+     * A new PDF from this one as last saved, as [rewrite] says, opened with [password], else
+     * the one it was opened with; changing its password needs the owner's
+     */
+    @Throws(IOException::class)
+    abstract suspend fun rewrite(rewrite: Rewrite, password: String? = null): Copy
+
     /** MuPDF's metadata for [key], as `format` or `info:Title`; null if absent */
     abstract suspend fun metadata(key: String): String?
 

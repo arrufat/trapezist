@@ -2616,6 +2616,24 @@ pub const CompressOptions = struct {
     grayscale: bool = false,
 };
 
+/// Levels of compression, each smaller than the one before
+pub const CompressLevel = enum {
+    /// Pages look the same
+    lossless,
+    /// Images at 150 dpi
+    balanced,
+    /// Images at 100 dpi, in lower quality
+    smallest,
+
+    pub fn options(level: CompressLevel) CompressOptions {
+        return switch (level) {
+            .lossless => .{},
+            .balanced => .{ .clean_content = true, .image_dpi = 150, .jpeg_quality = 75 },
+            .smallest => .{ .garbage = 4, .max_effort = true, .clean_content = true, .sanitize = true, .image_dpi = 100, .jpeg_quality = 50 },
+        };
+    }
+};
+
 /// Defaults only drop unused objects and compress streams
 pub const RewriteOptions = struct {
     compress: CompressOptions = .{ .garbage = 1, .object_streams = false },
@@ -2684,6 +2702,22 @@ pub fn rewriteFile(
     password_z: ?[:0]const u8,
     opts: RewriteOptions,
 ) !void {
+    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp = try besideDest(&tmp_buf, dest_path_z);
+    errdefer Io.Dir.deleteFileAbsolute(io, tmp) catch {};
+    try rewriteWith(ctx, .{ .path = src_path_z.ptr }, password_z, .{ .path = tmp.ptr }, opts);
+    Io.Dir.renameAbsolute(tmp, dest_path_z, io) catch return error.RewriteFailed;
+}
+
+/// As `rewriteFile`, from a PDF file's bytes to new ones from malloc, for the caller; on any
+/// thread
+pub fn rewriteMemory(ctx: *mupdf.Ctx, src: []const u8, password_z: ?[:0]const u8, opts: RewriteOptions) ![]u8 {
+    var out: []u8 = &.{};
+    try rewriteWith(ctx, .{ .bytes = src }, password_z, .{ .bytes = &out }, opts);
+    return out;
+}
+
+fn rewriteWith(ctx: *mupdf.Ctx, src: Write.Source, password_z: ?[:0]const u8, dest: Write.Dest, opts: RewriteOptions) !void {
     const co = opts.compress;
     var w = mc.pdf_default_write_options;
     defer std.crypto.secureZero(u8, std.mem.asBytes(&w));
@@ -2741,11 +2775,7 @@ pub fn rewriteFile(
         .redraw_widgets = opts.redraw_fields,
     };
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
-    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const tmp = try besideDest(&tmp_buf, dest_path_z);
-    errdefer Io.Dir.deleteFileAbsolute(io, tmp) catch {};
-    Write.rewrite(mupdf.context(ctx), src_path_z.ptr, pw, tmp.ptr, rw, &w) catch return error.RewriteFailed;
-    Io.Dir.renameAbsolute(tmp, dest_path_z, io) catch return error.RewriteFailed;
+    Write.rewrite(mupdf.context(ctx), src, pw, dest, rw, &w) catch return error.RewriteFailed;
 }
 
 /// Merge all pages of `sources`, in order, into a new PDF at `dest_path_z`, written beside

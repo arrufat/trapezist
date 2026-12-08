@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntRect
 import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.BookmarkEdit
+import io.arrufat.trapezist.core.Rewrite
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Link
@@ -65,6 +66,17 @@ internal class WebDocument private constructor(
 
     /** The worker gets a copy of the bytes */
     override suspend fun insertCopy(at: Int, copy: Copy): Int = int(js.invoke("insertPages", at.toJsNumber(), (copy as MemoryCopy).bytes))
+
+    /** In the worker, from the bytes last saved */
+    override suspend fun rewrite(rewrite: Rewrite, password: String?): Copy {
+        val options = rewriteOptions(
+            rewrite.compression.ordinal, rewrite.flattenAnnots, rewrite.flattenFields, rewrite.redrawFields,
+            rewrite.password.ordinal, rewrite.userPassword, rewrite.ownerPassword, rewrite.denyPrint, rewrite.denyCopy, rewrite.denyEdit,
+        )
+        val bridge = Bridge.get()
+        val bytes = call { bridge.call("rewriteMemory", jsArrayOf(copy.bytes, (password ?: this.password)?.toJsString(), options)) }
+        return MemoryCopy(checkNotNull(bytes), copy.fileName, "rewritten")
+    }
 
     override suspend fun extractPages(pages: IntArray): Copy =
         MemoryCopy(checkNotNull(js.invoke("extractPages", ints(pages))), "pages.pdf", "pages")
@@ -358,6 +370,19 @@ private fun sliceOf(bytes: JsAny): JsAny = js("bytes.slice()")
 
 private fun openOptions(password: String?, em: Double, publisherStyles: Boolean, css: String?, maxStore: Double): JsAny =
     js("({ password, em, publisherStyles, css, maxStore })")
+
+private fun rewriteOptions(
+    compress: Int,
+    flattenAnnots: Boolean,
+    flattenFields: Boolean,
+    redrawFields: Boolean,
+    password: Int,
+    userPassword: String?,
+    ownerPassword: String?,
+    denyPrint: Boolean,
+    denyCopy: Boolean,
+    denyEdit: Boolean,
+): JsAny = js("({ compress, flattenAnnots, flattenFields, redrawFields, password, userPassword, ownerPassword, denyPrint, denyCopy, denyEdit })")
 
 private fun renderOptions(scale: Double, rotation: Int, dark: Boolean): JsAny = js("({ scale, rotation, dark })")
 

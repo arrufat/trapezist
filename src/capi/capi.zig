@@ -981,6 +981,100 @@ export fn tpz_extract_pages(doc: *Document, pages: ?[*]const i32, count: i32, pa
     return .ok;
 }
 
+/// Mirrors `tpz_rewrite_options`
+pub const RewriteOptions = extern struct {
+    compress: i32 = 0,
+    flatten_annots: bool = false,
+    flatten_fields: bool = false,
+    redraw_fields: bool = false,
+    password: i32 = 0,
+    user_password: ?[*:0]const u8 = null,
+    owner_password: ?[*:0]const u8 = null,
+    deny_print: bool = false,
+    deny_copy: bool = false,
+    deny_edit: bool = false,
+};
+
+fn rewriteOptions(o: RewriteOptions) ?Document.RewriteOptions {
+    var opts: Document.RewriteOptions = .{
+        .bake_annots = o.flatten_annots,
+        .bake_widgets = o.flatten_fields,
+        .redraw_fields = o.redraw_fields,
+    };
+    switch (o.compress) {
+        0 => {},
+        1 => opts.compress = Document.CompressLevel.lossless.options(),
+        2 => opts.compress = Document.CompressLevel.balanced.options(),
+        3 => opts.compress = Document.CompressLevel.smallest.options(),
+        else => return null,
+    }
+    opts.encryption = switch (o.password) {
+        0 => .keep,
+        1 => .remove,
+        2 => .{ .protect = .{
+            .user_password = if (o.user_password) |p| std.mem.span(p) else "",
+            .owner_password = if (o.owner_password) |p| std.mem.span(p) else "",
+            .allow = .{ .print = !o.deny_print, .copy = !o.deny_copy, .edit = !o.deny_edit },
+        } },
+        else => return null,
+    };
+    return opts;
+}
+
+/// MuPDF's message, or what failed, in `err`
+fn rewriteFailed(ctx: *mupdf.Ctx, e: anyerror, err: ?[*]u8, err_len: usize) Status {
+    const b = err orelse return .save_failed;
+    if (err_len == 0) return .save_failed;
+    const msg: []const u8 = switch (e) {
+        error.PasswordTooLong => "The password is too long",
+        error.RewriteFailed => mupdf.caughtMessage(ctx),
+        error.OutOfMemory => return .out_of_memory,
+        else => @errorName(e),
+    };
+    const n = @min(msg.len, err_len - 1);
+    @memcpy(b[0..n], msg[0..n]);
+    b[n] = 0;
+    return .save_failed;
+}
+
+export fn tpz_rewrite(src: [*:0]const u8, password: ?[*:0]const u8, dst: [*:0]const u8, options: ?*const RewriteOptions, err: ?[*]u8, err_len: usize) Status {
+    if (err) |b| if (err_len > 0) {
+        b[0] = 0;
+    };
+    const opts = rewriteOptions(if (options) |o| o.* else .{}) orelse return .invalid_argument;
+    const ctx = Document.newContext() orelse return .out_of_memory;
+    defer ctx.deinit();
+    const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
+    Document.rewriteFile(io(), ctx, std.mem.span(src), std.mem.span(dst), pw, opts) catch |e| return rewriteFailed(ctx, e, err, err_len);
+    return .ok;
+}
+
+export fn tpz_rewrite_memory(
+    data: ?[*]const u8,
+    len: usize,
+    password: ?[*:0]const u8,
+    options: ?*const RewriteOptions,
+    out: *?[*]u8,
+    out_len: *usize,
+    err: ?[*]u8,
+    err_len: usize,
+) Status {
+    out.* = null;
+    out_len.* = 0;
+    if (err) |b| if (err_len > 0) {
+        b[0] = 0;
+    };
+    const d = data orelse return .invalid_argument;
+    const opts = rewriteOptions(if (options) |o| o.* else .{}) orelse return .invalid_argument;
+    const ctx = Document.newContext() orelse return .out_of_memory;
+    defer ctx.deinit();
+    const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
+    const bytes = Document.rewriteMemory(ctx, d[0..len], pw, opts) catch |e| return rewriteFailed(ctx, e, err, err_len);
+    out.* = bytes.ptr;
+    out_len.* = bytes.len;
+    return .ok;
+}
+
 /// Mirrors `tpz_changed`
 pub const Changed = extern struct { kind: i32, page: i32 };
 
@@ -1919,4 +2013,43 @@ test "C API saves incrementally twice without losing the first save" {
         try std.testing.expectEqual(Status.ok, tpz_page_size(again.?, @intCast(i), &w, &h));
         try std.testing.expectEqual(@as(f32, 500), w);
     }
+}
+
+test "C API rewrites a PDF: protected, unprotected, and compressed in memory" {
+    const tests = @import("core").testing;
+    const src = tests.tmpPath("trapezist_capi_rewrite_src.pdf");
+    const locked = tests.tmpPath("trapezist_capi_rewrite_locked.pdf");
+    const open_again = tests.tmpPath("trapezist_capi_rewrite_open.pdf");
+    try tests.writeBlankPdf(io(), src, 2);
+    defer std.Io.Dir.deleteFileAbsolute(io(), src) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io(), locked) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io(), open_again) catch {};
+    var err: [256]u8 = undefined;
+
+    try std.testing.expectEqual(Status.invalid_argument, tpz_rewrite(src.ptr, null, locked.ptr, &.{ .compress = 9 }, &err, err.len));
+    const protect: RewriteOptions = .{ .password = 2, .user_password = "open", .owner_password = "own", .deny_copy = true };
+    try std.testing.expectEqual(Status.ok, tpz_rewrite(src.ptr, null, locked.ptr, &protect, &err, err.len));
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.needs_password, tpz_open(locked.ptr, null, &doc, null, 0));
+    try std.testing.expectEqual(Status.ok, tpz_open(locked.ptr, "open", &doc, null, 0));
+    tpz_close(doc);
+
+    // Changing it takes the owner's password; the user's only reads
+    try std.testing.expectEqual(Status.save_failed, tpz_rewrite(locked.ptr, "open", open_again.ptr, &.{ .password = 1 }, &err, err.len));
+    try std.testing.expect(std.mem.sliceTo(&err, 0).len > 0);
+    try std.testing.expectEqual(Status.ok, tpz_rewrite(locked.ptr, "own", open_again.ptr, &.{ .password = 1 }, &err, err.len));
+    try std.testing.expectEqual(Status.ok, tpz_open(open_again.ptr, null, &doc, null, 0));
+    try std.testing.expectEqual(@as(i32, 2), tpz_page_count(doc.?));
+    tpz_close(doc);
+
+    // From and to memory, opened from what came back
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io(), src, std.testing.allocator, .unlimited);
+    defer std.testing.allocator.free(bytes);
+    var out: ?[*]u8 = null;
+    var out_len: usize = 0;
+    try std.testing.expectEqual(Status.ok, tpz_rewrite_memory(bytes.ptr, bytes.len, null, &.{ .compress = 3, .flatten_annots = true }, &out, &out_len, &err, err.len));
+    try std.testing.expect(out_len > 0);
+    try std.testing.expectEqual(Status.ok, tpz_open_memory(out, out_len, "application/pdf", null, &doc, null, 0));
+    defer tpz_close(doc);
+    try std.testing.expectEqual(@as(i32, 2), tpz_page_count(doc.?));
 }

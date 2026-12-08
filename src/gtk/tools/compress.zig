@@ -20,8 +20,8 @@ const garbage_levels = [_][*:0]const u8{
     i18n.mark("Also merge duplicate streams, slowest"),
 };
 
-const DEFAULT_DPI = 150;
-const DEFAULT_QUALITY = 75;
+const DEFAULT_DPI = Document.CompressLevel.balanced.options().image_dpi.?;
+const DEFAULT_QUALITY = Document.CompressLevel.balanced.options().jpeg_quality.?;
 
 const Level = enum(u2) {
     lossless,
@@ -43,9 +43,9 @@ const Level = enum(u2) {
     /// Null for custom
     fn options(self: Level) ?Options {
         return switch (self) {
-            .lossless => .{},
-            .balanced => .{ .clean_content = true, .image_dpi = DEFAULT_DPI, .jpeg_quality = DEFAULT_QUALITY },
-            .smallest => .{ .garbage = 4, .max_effort = true, .clean_content = true, .sanitize = true, .image_dpi = 100, .jpeg_quality = 50 },
+            .lossless => Document.CompressLevel.lossless.options(),
+            .balanced => Document.CompressLevel.balanced.options(),
+            .smallest => Document.CompressLevel.smallest.options(),
             .custom => null,
         };
     }

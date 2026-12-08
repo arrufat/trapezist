@@ -26,6 +26,9 @@ internal object Native {
     /** Depth first */
     @JvmStatic external fun outline(doc: Long): Array<OutlineItem>
 
+    /** A new PDF at [dst] from the one at [src], as [io.arrufat.trapezist.core.Rewrite] says; flags as [Rewrite.flags] */
+    @JvmStatic external fun rewrite(src: String, password: String?, dst: String, compress: Int, flags: Int, mode: Int, user: String?, owner: String?)
+
     /** Where it went in [outline] */
     @JvmStatic external fun addBookmark(doc: Long, title: String, page: Int, y: Float): Int
 
