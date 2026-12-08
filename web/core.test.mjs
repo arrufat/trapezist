@@ -162,6 +162,33 @@ test('signs from an image\'s bytes, undoes, redoes and keeps it saved', () => {
     }
 });
 
+test('draws shapes, stamps a picture, and marks and applies a redaction', () => {
+    const doc = core.open(samplePdf(), 'sample.pdf');
+    try {
+        const arrow = core.addShape(doc.handle, 0, 0, 10, 10, 100, 100, [1, 0, 0], 2);
+        const ellipse = core.addShape(doc.handle, 0, 2, 120, 120, 200, 180, [0, 0, 1], 3);
+        const types = new Map(core.pageAnnots(doc.handle, 0).map((a) => [a.id, a.type]));
+        assert.equal(types.get(arrow), 3);
+        assert.equal(types.get(ellipse), 5);
+        assert.throws(() => core.addShape(doc.handle, 0, 9, 0, 0, 1, 1, [0, 0, 0], 2),
+            (e) => e instanceof TrapezistError && e.status === 'invalid_argument');
+
+        // A 1×1 PNG
+        const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+        const stamp = core.addImage(doc.handle, 1, png, 20, 20, 100, 100);
+        assert.equal(core.pageAnnots(doc.handle, 1).find((a) => a.id === stamp).type, 13);
+
+        assert.equal(core.hasRedactions(doc.handle), false);
+        core.addRedaction(doc.handle, 1, [10, 10, 60, 40]);
+        assert.equal(core.hasRedactions(doc.handle), true);
+        assert.equal(core.applyRedactions(doc.handle), 1);
+        assert.equal(core.hasRedactions(doc.handle), false);
+        core.redact(doc.handle, 0, [10, 10, 60, 40]);
+    } finally {
+        core.close(doc.handle);
+    }
+});
+
 test('writes text on a page, restyles it, and replies to it', () => {
     const doc = core.open(samplePdf(), 'sample.pdf');
     try {

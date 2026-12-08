@@ -190,6 +190,24 @@ internal class WebDocument private constructor(
         return int(js.invoke("addSignature", page.toJsNumber(), bytes, x.js, y.js, width.js, height.js))
     }
 
+    override suspend fun addImage(page: Int, image: ByteArray, x: Float, y: Float, maxWidth: Float, maxHeight: Float): Int {
+        val bytes = Uint8Array(image.size).also { array -> image.forEachIndexed { i, b -> array[i] = b } }
+        return int(js.invoke("addImage", page.toJsNumber(), bytes, x.js, y.js, maxWidth.js, maxHeight.js))
+    }
+
+    override suspend fun addShape(page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float): Int =
+        int(js.invoke("addShape", page.toJsNumber(), shape.toJsNumber(), ax.js, ay.js, bx.js, by.js, floats(rgb), width.js))
+
+    override suspend fun addRedaction(page: Int, rects: FloatArray): Int = int(js.invoke("addRedaction", page.toJsNumber(), floats(rects)))
+
+    override suspend fun redact(page: Int, rects: FloatArray) {
+        js.invoke("redact", page.toJsNumber(), floats(rects))
+    }
+
+    override suspend fun hasRedactions(): Boolean = (js.invoke("hasRedactions") as JsBoolean).toBoolean()
+
+    override suspend fun applyRedactions(): Int = int(js.invoke("applyRedactions"))
+
     override suspend fun transformAnnot(page: Int, id: Int, matrix: FloatArray, borderScale: Float) {
         js.invoke("transformAnnot", page.toJsNumber(), id.toJsNumber(), floats(matrix), borderScale.js)
     }

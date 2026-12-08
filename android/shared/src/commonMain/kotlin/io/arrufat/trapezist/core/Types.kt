@@ -147,6 +147,9 @@ enum class Markup(val type: Int) {
 /** What an edit changed: [page], else every page; the pages themselves; or only the outline */
 class Changed(val page: Int?, val pages: Boolean = false, val outline: Boolean = false)
 
+/** Shapes to draw, in the C API's order */
+enum class Shape { Arrow, Rectangle, Ellipse }
+
 /** How much a rewrite compresses, in the C API's order, each smaller than the one before */
 enum class Compression { None, Lossless, Balanced, Smallest }
 

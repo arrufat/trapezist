@@ -772,6 +772,65 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_transformAnnot(JNIE
     if (st != TPZ_OK) throw_doc(env, st, doc, "Can't move the annotation");
 }
 
+JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addImage(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                      jbyteArray image, jfloat x, jfloat y, jfloat max_w,
+                                                                      jfloat max_h) {
+    jsize len = image ? (*env)->GetArrayLength(env, image) : 0;
+    jbyte *bytes = len ? (*env)->GetByteArrayElements(env, image, NULL) : NULL;
+    if (len && !bytes) return 0;
+    int32_t id = 0;
+    tpz_status st = bytes ? tpz_add_image_stamp_memory(DOC(doc), page, (const uint8_t *)bytes, (size_t)len, x, y, max_w, max_h, &id)
+                          : TPZ_INVALID_ARGUMENT;
+    if (bytes) (*env)->ReleaseByteArrayElements(env, image, bytes, JNI_ABORT);
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't add the picture");
+    return id;
+}
+
+JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addShape(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                      jint shape, jfloat ax, jfloat ay, jfloat bx, jfloat by,
+                                                                      jfloatArray rgb, jfloat width) {
+    float color[3];
+    if (!read_rgb(env, rgb, color)) return 0;
+    int32_t id;
+    tpz_status st = tpz_add_shape(DOC(doc), page, shape, ax, ay, bx, by, color, width, &id);
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't draw the shape");
+    return id;
+}
+
+/* rects: x0, y0, x1, y1 each; marks them, or with now redacts at once */
+static jint redaction(JNIEnv *env, jlong doc, jint page, jfloatArray rects, bool now) {
+    jsize len = rects ? (*env)->GetArrayLength(env, rects) : 0;
+    jfloat *r = len ? (*env)->GetFloatArrayElements(env, rects, NULL) : NULL;
+    if (len && !r) return 0;
+    int32_t id = 0;
+    tpz_status st = now ? tpz_redact(DOC(doc), page, (const tpz_rect *)r, len / 4)
+                        : tpz_add_redaction(DOC(doc), page, (const tpz_rect *)r, len / 4, &id);
+    if (r) (*env)->ReleaseFloatArrayElements(env, rects, r, JNI_ABORT);
+    if (st != TPZ_OK) throw_doc(env, st, doc, now ? "Can't redact" : "Can't mark for redaction");
+    return id;
+}
+
+JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addRedaction(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                          jfloatArray rects) {
+    return redaction(env, doc, page, rects, false);
+}
+
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_redact(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                    jfloatArray rects) {
+    redaction(env, doc, page, rects, true);
+}
+
+JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_hasRedactions(JNIEnv *env, jclass cls, jlong doc) {
+    return tpz_has_redactions(DOC(doc));
+}
+
+JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_applyRedactions(JNIEnv *env, jclass cls, jlong doc) {
+    int32_t pages = 0;
+    tpz_status st = tpz_apply_redactions(DOC(doc), &pages);
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't apply the redactions");
+    return pages;
+}
+
 /* ---- Pages ---- */
 
 typedef tpz_status (*pages_edit)(tpz_document *doc, const int32_t *pages, int32_t count, int32_t arg);

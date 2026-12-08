@@ -26,6 +26,18 @@ internal object Native {
     /** Depth first */
     @JvmStatic external fun outline(doc: Long): Array<OutlineItem>
 
+    @JvmStatic external fun addImage(doc: Long, page: Int, image: ByteArray, x: Float, y: Float, maxW: Float, maxH: Float): Int
+
+    @JvmStatic external fun addShape(doc: Long, page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float): Int
+
+    @JvmStatic external fun addRedaction(doc: Long, page: Int, rects: FloatArray): Int
+
+    @JvmStatic external fun redact(doc: Long, page: Int, rects: FloatArray)
+
+    @JvmStatic external fun hasRedactions(doc: Long): Boolean
+
+    @JvmStatic external fun applyRedactions(doc: Long): Int
+
     /** A new PDF at [dst] from the one at [src], as [io.arrufat.trapezist.core.Rewrite] says; flags as [Rewrite.flags] */
     @JvmStatic external fun rewrite(src: String, password: String?, dst: String, compress: Int, flags: Int, mode: Int, user: String?, owner: String?)
 

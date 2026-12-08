@@ -182,6 +182,24 @@ abstract class Document : AutoCloseable {
     /** [signature]'s picture, fitted in the box at ([x], [y]), [width] by [height] points */
     abstract suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float): Int
 
+    /** A picture from an image file's bytes, PNG or JPEG, fitted in the box at ([x], [y]); its id */
+    abstract suspend fun addImage(page: Int, image: ByteArray, x: Float, y: Float, maxWidth: Float, maxHeight: Float): Int
+
+    /** An arrow from a to b, or a rectangle or ellipse in their box, lines [width] points wide; its id */
+    suspend fun addShape(page: Int, shape: Shape, ax: Float, ay: Float, bx: Float, by: Float, color: Int, width: Float): Int =
+        addShape(page, shape.ordinal, ax, ay, bx, by, channels(color), width)
+
+    /** Marks [rects], x0, y0, x1, y1 each, for redaction once applied; its id */
+    abstract suspend fun addRedaction(page: Int, rects: FloatArray): Int
+
+    /** Removes what's under [rects] at once */
+    abstract suspend fun redact(page: Int, rects: FloatArray)
+
+    abstract suspend fun hasRedactions(): Boolean
+
+    /** Every redaction mark, as one undo step; how many pages changed */
+    abstract suspend fun applyRedactions(): Int
+
     /**
      * Moves and scales an annotation so the box [from] goes to [to], as x0, y0, x1, y1 in points
      */
@@ -306,6 +324,8 @@ abstract class Document : AutoCloseable {
     protected abstract suspend fun addFreeText(page: Int, x: Float, y: Float, text: String, font: Int, size: Float, rgb: FloatArray): Int
 
     protected abstract suspend fun updateFreeText(page: Int, id: Int, text: String, font: Int, size: Float, rgb: FloatArray)
+
+    protected abstract suspend fun addShape(page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float): Int
 
     protected abstract suspend fun transformAnnot(page: Int, id: Int, matrix: FloatArray, borderScale: Float)
 

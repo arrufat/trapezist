@@ -332,6 +332,36 @@ tpz_status tpz_add_signature(tpz_document *doc, int32_t page, const char *path, 
 /* The same from an image file's len bytes at data, PNG or JPEG, which stay the caller's */
 tpz_status tpz_add_signature_memory(tpz_document *doc, int32_t page, const uint8_t *data, size_t len,
                                     float x, float y, float max_w, float max_h, int32_t *id);
+/* A picture from the image file at path, PNG or JPEG, fitted in the box at (x, y), max_w by
+ * max_h, keeping its proportions */
+tpz_status tpz_add_image_stamp(tpz_document *doc, int32_t page, const char *path, float x, float y,
+                               float max_w, float max_h, int32_t *id);
+/* The same from an image file's len bytes at data, which stay the caller's */
+tpz_status tpz_add_image_stamp_memory(tpz_document *doc, int32_t page, const uint8_t *data, size_t len,
+                                      float x, float y, float max_w, float max_h, int32_t *id);
+
+/* Shapes, drawn with lines width points wide */
+enum {
+    TPZ_SHAPE_ARROW = 0,     /* from (ax, ay) to (bx, by) */
+    TPZ_SHAPE_RECTANGLE = 1, /* in the box with those corners */
+    TPZ_SHAPE_ELLIPSE = 2,   /* in that box */
+};
+tpz_status tpz_add_shape(tpz_document *doc, int32_t page, int32_t shape, float ax, float ay, float bx, float by,
+                         const float rgb[3], float width, int32_t *id);
+/* A closed polygon through count points, x, y pairs; at least 3 */
+tpz_status tpz_add_polygon(tpz_document *doc, int32_t page, const float *points, int32_t count,
+                           const float rgb[3], float width, int32_t *id);
+
+/* Redaction. A mark shows what will go, and only goes when applied; tpz_redact removes at
+ * once. Text, images and drawing under the rects go, as tpz_selection_rects gives them or
+ * any boxes. */
+tpz_status tpz_add_redaction(tpz_document *doc, int32_t page, const tpz_rect *rects, int32_t count, int32_t *id);
+tpz_status tpz_redact(tpz_document *doc, int32_t page, const tpz_rect *rects, int32_t count);
+bool tpz_has_redactions(tpz_document *doc);
+/* Every mark, on every page, as one undo step; *pages is how many changed. Saving then
+ * writes the whole file, so nothing removed stays in it. */
+tpz_status tpz_apply_redactions(tpz_document *doc, int32_t *pages);
+
 /* Moves, scales or turns an annotation by the matrix m = {a, b, c, d, e, f}, which takes a
  * point (x, y) to (a x + c y + e, b x + d y + f) in page points; a drawing's lines get
  * border_scale times as wide */

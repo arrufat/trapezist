@@ -7,6 +7,7 @@
 const std = @import("std");
 const mupdf = @import("core").mupdf;
 const Document = @import("core").Document;
+const geometry = @import("core").geometry;
 
 const allocator = std.heap.c_allocator;
 
@@ -838,6 +839,96 @@ export fn tpz_add_signature_memory(doc: *Document, page: i32, data: [*]const u8,
     };
     if (!(max_w > 0 and max_h > 0) or len == 0) return .invalid_argument;
     id.* = doc.addSignatureData(i, data[0..len], x, y, max_w, max_h) catch return .edit_failed;
+    return .ok;
+}
+
+export fn tpz_add_image_stamp(doc: *Document, page: i32, path: [*:0]const u8, x: f32, y: f32, max_w: f32, max_h: f32, id: *i32) Status {
+    id.* = 0;
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    if (!(max_w > 0 and max_h > 0)) return .invalid_argument;
+    id.* = doc.addImageStamp(i, std.mem.span(path), x, y, max_w, max_h) catch return .edit_failed;
+    return .ok;
+}
+
+export fn tpz_add_image_stamp_memory(doc: *Document, page: i32, data: [*]const u8, len: usize, x: f32, y: f32, max_w: f32, max_h: f32, id: *i32) Status {
+    id.* = 0;
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    if (!(max_w > 0 and max_h > 0) or len == 0) return .invalid_argument;
+    id.* = doc.addImageStampData(i, data[0..len], x, y, max_w, max_h) catch return .edit_failed;
+    return .ok;
+}
+
+export fn tpz_add_shape(doc: *Document, page: i32, shape: i32, ax: f32, ay: f32, bx: f32, by: f32, rgb: *const [3]f32, width: f32, id: *i32) Status {
+    id.* = 0;
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    const kind: Document.Shape = switch (shape) {
+        0 => .arrow,
+        1 => .rectangle,
+        2 => .ellipse,
+        else => return .invalid_argument,
+    };
+    if (!(width > 0)) return .invalid_argument;
+    id.* = doc.addShape(i, kind, .{ .x = ax, .y = ay }, .{ .x = bx, .y = by }, rgb.*, width) catch return .edit_failed;
+    return .ok;
+}
+
+export fn tpz_add_polygon(doc: *Document, page: i32, points: ?[*]const f32, count: i32, rgb: *const [3]f32, width: f32, id: *i32) Status {
+    id.* = 0;
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    const p = points orelse return .invalid_argument;
+    if (count < 3 or !(width > 0)) return .invalid_argument;
+    const corners: []const geometry.PointPt = @ptrCast(p[0 .. 2 * @as(usize, @intCast(count))]);
+    id.* = doc.addPolygon(i, corners, rgb.*, width) catch return .edit_failed;
+    return .ok;
+}
+
+fn rectList(rects: ?[*]const Rect, count: i32) ?[]const Document.SelectionRect {
+    const r = rects orelse return null;
+    if (count <= 0) return null;
+    return @ptrCast(r[0..@intCast(count)]);
+}
+
+export fn tpz_add_redaction(doc: *Document, page: i32, rects: ?[*]const Rect, count: i32, id: *i32) Status {
+    id.* = 0;
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    const many = rectList(rects, count) orelse return .invalid_argument;
+    id.* = doc.addRedaction(i, many) catch return .edit_failed;
+    return .ok;
+}
+
+export fn tpz_redact(doc: *Document, page: i32, rects: ?[*]const Rect, count: i32) Status {
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    const many = rectList(rects, count) orelse return .invalid_argument;
+    doc.redact(i, many) catch return .edit_failed;
+    return .ok;
+}
+
+export fn tpz_has_redactions(doc: *Document) bool {
+    return doc.isPdf() and doc.hasRedactions();
+}
+
+export fn tpz_apply_redactions(doc: *Document, pages: *i32) Status {
+    pages.* = 0;
+    if (!doc.isPdf()) return .not_pdf;
+    pages.* = @intCast(doc.applyRedactions() catch return .edit_failed);
     return .ok;
 }
 
@@ -2052,4 +2143,56 @@ test "C API rewrites a PDF: protected, unprotected, and compressed in memory" {
     try std.testing.expectEqual(Status.ok, tpz_open_memory(out, out_len, "application/pdf", null, &doc, null, 0));
     defer tpz_close(doc);
     try std.testing.expectEqual(@as(i32, 2), tpz_page_count(doc.?));
+}
+
+test "C API draws shapes, stamps a picture, and marks, applies and redacts at once" {
+    const tests = @import("core").testing;
+    const path = tests.tmpPath("trapezist_capi_shapes.pdf");
+    try tests.writeBlankPdf(io(), path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(io(), path) catch {};
+    var doc: ?*Document = null;
+    try std.testing.expectEqual(Status.ok, tpz_open(path.ptr, null, &doc, null, 0));
+    defer tpz_close(doc);
+    const d = doc.?;
+    const red: [3]f32 = .{ 1, 0, 0 };
+    var id: i32 = 0;
+
+    try std.testing.expectEqual(Status.ok, tpz_add_shape(d, 0, 0, 10, 10, 100, 100, &red, 2, &id));
+    try std.testing.expect(id > 0);
+    try std.testing.expectEqual(Status.ok, tpz_add_shape(d, 0, 2, 120, 120, 200, 180, &red, 3, &id));
+    try std.testing.expectEqual(Status.invalid_argument, tpz_add_shape(d, 0, 7, 0, 0, 1, 1, &red, 2, &id));
+    try std.testing.expectEqual(Status.invalid_argument, tpz_add_shape(d, 0, 1, 0, 0, 1, 1, &red, 0, &id));
+    const tri = [_]f32{ 50, 300, 150, 300, 100, 380 };
+    try std.testing.expectEqual(Status.ok, tpz_add_polygon(d, 0, &tri, 3, &red, 2, &id));
+    try std.testing.expectEqual(Status.invalid_argument, tpz_add_polygon(d, 0, &tri, 2, &red, 2, &id));
+    var list: ?[*]Annot = null;
+    var n: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 0, &list, &n));
+    defer tpz_free(list);
+    try std.testing.expectEqual(@as(i32, 3), n);
+    try std.testing.expectEqual(@as(i32, 3), list.?[0].type);
+    try std.testing.expectEqual(@as(i32, 5), list.?[1].type);
+    try std.testing.expectEqual(@as(i32, 6), list.?[2].type);
+
+    // A 1×1 PNG
+    const png = [_]u8{
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+        0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+        0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+        0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    };
+    try std.testing.expectEqual(Status.ok, tpz_add_image_stamp_memory(d, 1, &png, png.len, 20, 20, 100, 100, &id));
+    try std.testing.expect(id > 0);
+
+    const box: Rect = .{ .x0 = 10, .y0 = 10, .x1 = 60, .y1 = 40 };
+    try std.testing.expect(!tpz_has_redactions(d));
+    try std.testing.expectEqual(Status.invalid_argument, tpz_add_redaction(d, 1, &[_]Rect{box}, 0, &id));
+    try std.testing.expectEqual(Status.ok, tpz_add_redaction(d, 1, &[_]Rect{box}, 1, &id));
+    try std.testing.expect(tpz_has_redactions(d));
+    var pages: i32 = 0;
+    try std.testing.expectEqual(Status.ok, tpz_apply_redactions(d, &pages));
+    try std.testing.expectEqual(@as(i32, 1), pages);
+    try std.testing.expect(!tpz_has_redactions(d));
+    try std.testing.expectEqual(Status.ok, tpz_redact(d, 0, &[_]Rect{box}, 1));
 }

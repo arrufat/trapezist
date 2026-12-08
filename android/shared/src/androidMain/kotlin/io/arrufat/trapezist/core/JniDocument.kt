@@ -142,6 +142,20 @@ internal class JniDocument private constructor(
     override suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float) =
         onThread { Native.addSignature(handle, page, signature.key, x, y, width, height) }
 
+    override suspend fun addImage(page: Int, image: ByteArray, x: Float, y: Float, maxWidth: Float, maxHeight: Float) =
+        onThread { Native.addImage(handle, page, image, x, y, maxWidth, maxHeight) }
+
+    override suspend fun addShape(page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float) =
+        onThread { Native.addShape(handle, page, shape, ax, ay, bx, by, rgb, width) }
+
+    override suspend fun addRedaction(page: Int, rects: FloatArray) = onThread { Native.addRedaction(handle, page, rects) }
+
+    override suspend fun redact(page: Int, rects: FloatArray) = onThread { Native.redact(handle, page, rects) }
+
+    override suspend fun hasRedactions() = onThread { Native.hasRedactions(handle) }
+
+    override suspend fun applyRedactions() = onThread { Native.applyRedactions(handle) }
+
     override suspend fun transformAnnot(page: Int, id: Int, matrix: FloatArray, borderScale: Float) = onThread { Native.transformAnnot(handle, page, id, matrix, borderScale) }
 
     override suspend fun setAnnotStyle(page: Int, id: Int, rgb: FloatArray?, width: Float) = onThread { Native.setAnnotStyle(handle, page, id, rgb, width) }

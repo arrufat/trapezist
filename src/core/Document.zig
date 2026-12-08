@@ -2132,6 +2132,11 @@ pub fn addSignatureData(self: *Document, page_index: usize, data: []const u8, x_
     return self.addStamp(page_index, .{ .data = data }, x_pt, y_pt, max_w, max_h, true);
 }
 
+/// As `addImageStamp`, from the image file's bytes, where there are no files
+pub fn addImageStampData(self: *Document, page_index: usize, data: []const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32) !i32 {
+    return self.addStamp(page_index, .{ .data = data }, x_pt, y_pt, max_w, max_h, false);
+}
+
 const StampImage = union(enum) { path: [:0]const u8, data: []const u8 };
 
 fn addStamp(self: *Document, page_index: usize, image: StampImage, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32, signature: bool) !i32 {

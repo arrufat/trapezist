@@ -413,6 +413,42 @@ export class Core {
         }
     }
 
+    /** A picture from an image file's bytes, PNG or JPEG, fitted in the box at (x, y); its id */
+    addImage(handle, page, image, x, y, maxW, maxH) {
+        const data = this.#malloc(image.length);
+        try {
+            this.#bytes().set(image, data);
+            return this.#id(handle, (id) => this.#x.tpz_add_image_stamp_memory(handle, page, data, image.length, x, y, maxW, maxH, id));
+        } finally {
+            this.#x.free(data);
+        }
+    }
+
+    /** An arrow from a to b, or a rectangle or ellipse in their box, as TPZ_SHAPE_*; its id */
+    addShape(handle, page, shape, ax, ay, bx, by, rgb, width) {
+        return this.#withFloats([rgb], ([c]) => this.#id(handle, (id) => this.#x.tpz_add_shape(handle, page, shape, ax, ay, bx, by, c, width, id)));
+    }
+
+    /** Marks rects, a flat [x0, y0, x1, y1, ...], for redaction; its id */
+    addRedaction(handle, page, rects) {
+        return this.#withFloats([rects], ([r]) => this.#id(handle, (id) => this.#x.tpz_add_redaction(handle, page, r, rects.length / 4, id)));
+    }
+
+    /** Removes what's under rects at once */
+    redact(handle, page, rects) {
+        this.#withFloats([rects], ([r]) => this.#check(this.#x.tpz_redact(handle, page, r, rects.length / 4), handle));
+    }
+
+    hasRedactions(handle) {
+        return this.#x.tpz_has_redactions(handle) !== 0;
+    }
+
+    /** Every mark, as one undo step; how many pages changed */
+    applyRedactions(handle) {
+        this.#check(this.#x.tpz_apply_redactions(handle, this.#scratch), handle);
+        return this.#view().getInt32(this.#scratch, true);
+    }
+
     /** A reply to annotation parent, threaded under it; its id */
     addReply(handle, page, parent, text) {
         const t = this.#cString(text);
