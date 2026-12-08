@@ -98,8 +98,8 @@ internal fun BoxScope.BackPill(label: String?, bottom: Dp, onBack: () -> Unit, o
     AnimatedVisibility(
         visible = label != null,
         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottom),
-        enter = fadeIn() + scaleIn(MaterialTheme.motionScheme.fastSpatialSpec()),
-        exit = fadeOut() + scaleOut(),
+        enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleIn(MaterialTheme.motionScheme.fastSpatialSpec()),
+        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleOut(MaterialTheme.motionScheme.fastSpatialSpec()),
     ) {
         Surface(
             shape = CircleShape,

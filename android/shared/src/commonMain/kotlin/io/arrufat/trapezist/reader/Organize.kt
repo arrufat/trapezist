@@ -501,7 +501,7 @@ private fun PageThumb(
         } catch (_: IndexOutOfBoundsException) {
         }
     }
-    val elevation by animateDpAsState(if (dragging) 8.dp else 0.dp, label = "lift")
+    val elevation by animateDpAsState(if (dragging) 8.dp else 0.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "lift")
     val shape = MaterialTheme.shapes.small
     Box(
         Modifier

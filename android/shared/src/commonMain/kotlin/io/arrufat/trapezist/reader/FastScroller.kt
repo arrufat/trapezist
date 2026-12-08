@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -76,8 +75,8 @@ internal fun BoxScope.FastScroller(list: LazyListState, map: ScrollMap, top: Dp,
     AnimatedVisibility(
         visible = shown,
         modifier = Modifier.matchParentSize().padding(top = top, bottom = bottom),
-        enter = fadeIn() + slideInHorizontally { it / 8 },
-        exit = fadeOut() + slideOutHorizontally { it / 8 },
+        enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + slideInHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) { it / 8 },
+        exit = fadeOut(MaterialTheme.motionScheme.slowEffectsSpec()) + slideOutHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 8 },
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val thumb = with(LocalDensity.current) { ThumbHeight.toPx() }
@@ -131,7 +130,7 @@ internal fun BoxScope.FastScroller(list: LazyListState, map: ScrollMap, top: Dp,
 @Composable
 private fun Bubble(text: String) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.primaryContainer,
         shadowElevation = 3.dp,
         modifier = Modifier.padding(end = 4.dp).widthIn(max = 280.dp).animateContentSize(),
