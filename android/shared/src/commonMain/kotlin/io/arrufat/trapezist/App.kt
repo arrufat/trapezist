@@ -37,7 +37,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.backhandler.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.navigationevent.NavigationEvent
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.NavigationEventTransitionState
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -71,6 +83,23 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
             Viewing.Opening -> 1
             is Viewing.Open -> if (model.organizing != null) Organizing(viewing.opened) else viewing.opened
         }
+        // What there is when nothing's open: the recent documents, else an invitation to open one
+        val home: @Composable () -> Unit = {
+            val failure = model.viewing as? Viewing.Failed
+            val list = recents
+            when {
+                list == null -> {}
+                list.isEmpty() -> Prompt(onOpen = pick, failure = failure)
+                else -> Home(
+                    recents = list,
+                    failure = failure,
+                    onOpen = pick,
+                    onPick = { model.open(it.place) },
+                    onForget = model::forget,
+                    onDismissFailure = model::dismissFailure,
+                )
+            }
+        }
         AnimatedContent(
             targetState = screenKey,
             transitionSpec = {
@@ -79,22 +108,7 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
             label = "viewer",
         ) { target ->
             when (target) {
-                0 -> {
-                    val failure = model.viewing as? Viewing.Failed
-                    val list = recents
-                    when {
-                        list == null -> {}
-                        list.isEmpty() -> Prompt(onOpen = pick, failure = failure)
-                        else -> Home(
-                            recents = list,
-                            failure = failure,
-                            onOpen = pick,
-                            onPick = { model.open(it.place) },
-                            onForget = model::forget,
-                            onDismissFailure = model::dismissFailure,
-                        )
-                    }
-                }
+                0 -> home()
                 1 -> Opening()
                 // Gone as soon as it isn't the one open, not when it has faded: its document is
                 // being closed or opened again, and nothing may draw from it meanwhile
@@ -107,20 +121,28 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                         copier("${target.document.name}.pdf")
                     }
                     val leave = { model.leave(model::closeDocument) }
-                    BackHandler(enabled = model.platform.backLeavesDocument, onBack = leave)
-                    Reader(
-                        target,
-                        settings = model.settings,
-                        onUpdateSettings = model::updateSettings,
-                        onBack = leave,
-                        onOpen = { model.leave(pick) },
-                        onSave = { model.save() },
-                        onSaveCopy = saveCopy,
-                        onMoved = { model.moved(target, it) },
-                        onBookLayout = model::changeBookLayout,
-                        onOrganize = model::organize,
-                        onPagesChanged = { at, tool -> model.pagesChanged(target, at, tool) },
-                    )
+                    LeavingByGesture(
+                        enabled = model.platform.backLeavesDocument,
+                        onLeave = {
+                            leave()
+                            model.leaving == null
+                        },
+                        behind = home,
+                    ) {
+                        Reader(
+                            target,
+                            settings = model.settings,
+                            onUpdateSettings = model::updateSettings,
+                            onBack = leave,
+                            onOpen = { model.leave(pick) },
+                            onSave = { model.save() },
+                            onSaveCopy = saveCopy,
+                            onMoved = { model.moved(target, it) },
+                            onBookLayout = model::changeBookLayout,
+                            onOrganize = model::organize,
+                            onPagesChanged = { at, tool -> model.pagesChanged(target, at, tool) },
+                        )
+                    }
                 }
             }
         }
@@ -141,6 +163,57 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                 SaveProblemDialog(problem, onOverwrite = { model.save(overwrite = true) }, onSaveCopy = saveCopy, onDismiss = model::dismissSaveProblem)
             }
         }
+    }
+}
+
+/**
+ * The back gesture leaving [content], as Android's predictive back: it shrinks with the swipe over
+ * what's gone back to, its corners rounding, away from the edge swiped from; let go, [onLeave] says if it's gone, else (as
+ * to ask about changes first) it springs back, as when the swipe is given up
+ */
+@Composable
+private fun LeavingByGesture(
+    enabled: Boolean,
+    onLeave: () -> Boolean,
+    /** What's gone back to, shown behind while swiping */
+    behind: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val back = rememberNavigationEventState(NavigationEventInfo.None)
+    // Where the swipe was let go, held while the content fades away
+    var held by remember { mutableFloatStateOf(0f) }
+    val last = remember { floatArrayOf(0f, 0f) }
+    NavigationBackHandler(back, isBackEnabled = enabled) {
+        held = last[0]
+        if (!onLeave()) held = 0f
+    }
+    val live = (back.transitionState as? NavigationEventTransitionState.InProgress)?.latestEvent
+    if (live != null) {
+        last[0] = live.progress
+        last[1] = if (live.swipeEdge == NavigationEvent.EDGE_RIGHT) -1f else 1f
+    }
+    val progress by animateFloatAsState(
+        live?.progress ?: held,
+        if (live != null) snap() else MaterialTheme.motionScheme.defaultSpatialSpec<Float>(),
+        label = "leaving",
+    )
+    val density = LocalDensity.current
+    val corner = with(density) { 32.dp.toPx() }
+    val shift = with(density) { 8.dp.toPx() }
+    if (progress > 0f) behind()
+    Box(
+        Modifier.graphicsLayer {
+            val scale = 1f - 0.1f * progress
+            scaleX = scale
+            scaleY = scale
+            // Away from the edge swiped from, as far as Material's predictive back goes
+            translationX = last[1] * (size.width / 20f - shift) * progress
+            shape = RoundedCornerShape(corner * progress)
+            clip = progress > 0f
+        }
+            .background(MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        content()
     }
 }
 
