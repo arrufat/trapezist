@@ -261,4 +261,21 @@
     <string name="redraw_fields">Redraw form fields</string>
     <string name="redraw_fields_detail">For apps that show fields blank</string>
     <string name="tool_wrote">Saved %1$s</string>
+    <string name="more_tools">More tools</string>
+    <string name="shapes">Shapes</string>
+    <string name="arrow">Arrow</string>
+    <string name="rectangle">Rectangle</string>
+    <string name="ellipse">Ellipse</string>
+    <string name="redact">Redact</string>
+    <string name="picture">Picture</string>
+    <string name="apply">Apply</string>
+    <string name="apply_redactions">Apply redactions</string>
+    <string name="apply_redactions_title">Apply redactions?</string>
+    <string name="apply_redactions_body">Everything under the marks is removed. Once saved, it can’t be recovered.</string>
+    <string name="nothing_to_redact">Nothing is marked for redaction</string>
+    <plurals name="redacted_pages">
+        <item quantity="one">Redacted %1$d page</item>
+        <item quantity="other">Redacted %1$d pages</item>
+    </plurals>
+    <string name="cant_read_picture">Can’t read this picture</string>
 </resources>

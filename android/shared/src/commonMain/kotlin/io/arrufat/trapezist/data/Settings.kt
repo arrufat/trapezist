@@ -2,6 +2,7 @@ package io.arrufat.trapezist.data
 
 import io.arrufat.trapezist.core.TextFont
 import io.arrufat.trapezist.core.Markup
+import io.arrufat.trapezist.core.Shape
 import kotlinx.serialization.Serializable
 
 /** Books' text size in points, as the desktop app's; MuPDF's own suits its A5 pages */
@@ -79,4 +80,8 @@ data class Settings(
     val freeTextFont: TextFont = TextFont.Sans,
     val freeTextSize: Float = 12f,
     val freeTextColor: Int = PenColors[0],
+    /** Shapes drawn, as last drawn */
+    val shapeKind: Shape = Shape.Arrow,
+    val shapeWidth: Float = PenWidths[1],
+    val shapeColor: Int = PenColors[1],
 )

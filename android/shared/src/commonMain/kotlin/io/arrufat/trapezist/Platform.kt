@@ -146,6 +146,13 @@ expect fun rememberOpenDocument(onPick: (Place) -> Unit): () -> Unit
 expect fun rememberSaveCopy(onPick: (Place?) -> Unit): (name: String) -> Unit
 
 /**
+ * Asks for a picture; [onPick] gets it as a PNG or JPEG file's bytes, or null if it can't be read.
+ * Nothing if the person changes their mind.
+ */
+@Composable
+expect fun rememberPickImage(onPick: (ByteArray?) -> Unit): () -> Unit
+
+/**
  * Hides the status and navigation bars while [hidden], for reading undisturbed; a swipe in from
  * an edge shows them a moment. Nothing where there are no such bars.
  */

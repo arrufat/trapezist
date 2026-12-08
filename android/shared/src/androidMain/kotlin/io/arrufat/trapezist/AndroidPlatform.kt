@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Process
 import android.os.SystemClock
@@ -18,6 +19,7 @@ import android.util.AtomicFile
 import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
@@ -27,6 +29,8 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -57,6 +61,7 @@ import java.io.OutputStream
 import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.nullable
 
@@ -327,6 +332,43 @@ actual fun rememberSaveCopy(onPick: (Place?) -> Unit): (name: String) -> Unit {
         onPick(target?.let { Place(it.toString()) })
     }
     return { name -> copier.launch(name) }
+}
+
+/** Pictures this many pixels across at most: a page shows no more */
+private const val MaxPicture = 2400
+
+@Composable
+actual fun rememberPickImage(onPick: (ByteArray?) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val current = rememberUpdatedState(onPick)
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { picked ->
+        if (picked != null) scope.launch { current.value(withContext(Dispatchers.IO) { pictureBytes(context, picked) }) }
+    }
+    return { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+}
+
+/**
+ * The picture at [uri] as PNG if it has transparency, else JPEG, whatever it was (HEIC, WebP…),
+ * and no bigger than a page shows; null if it can't be read
+ */
+private fun pictureBytes(context: Context, uri: Uri): ByteArray? = try {
+    val source = ImageDecoder.createSource(context.contentResolver, uri)
+    val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        val longest = maxOf(info.size.width, info.size.height)
+        if (longest > MaxPicture) {
+            val scale = MaxPicture.toFloat() / longest
+            decoder.setTargetSize((info.size.width * scale).toInt().coerceAtLeast(1), (info.size.height * scale).toInt().coerceAtLeast(1))
+        }
+    }
+    java.io.ByteArrayOutputStream().use { out ->
+        if (bitmap.hasAlpha()) bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) else bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        bitmap.recycle()
+        out.toByteArray()
+    }
+} catch (e: Exception) {
+    null
 }
 
 actual val WindowInsets.Companion.statusBarsAlways: WindowInsets

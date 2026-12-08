@@ -49,6 +49,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.IOException
+import org.jetbrains.compose.resources.getPluralString
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 /** A note's icon's size in points, as the core makes it */
@@ -181,6 +183,15 @@ internal class ReaderState(
     }
     var filling by mutableStateOf<Listed?>(null)
     var placing by mutableStateOf<Placing?>(null)
+
+    /** A shape or redaction box being dragged out */
+    var draft by mutableStateOf<Draft?>(null)
+
+    /** Asks for a picture to put on the page in view */
+    var pickPicture: () -> Unit = {}
+
+    /** Asking whether to apply the redaction marks */
+    var confirmingRedactions by mutableStateOf(false)
 
     /** Strokes since the pen last rested */
     var sketch by mutableStateOf<Sketch?>(null)
@@ -318,6 +329,8 @@ internal class ReaderState(
     fun restyle(kind: Markup?, color: Int, width: Float) {
         if (kind != null) {
             actions?.onUpdateSettings { it.copy(markKind = kind, markColor = color) }
+        } else if (picked?.shape == true) {
+            actions?.onUpdateSettings { it.copy(shapeColor = color, shapeWidth = width) }
         } else {
             actions?.onUpdateSettings { it.copy(penColor = color, penWidth = width) }
         }
@@ -332,7 +345,7 @@ internal class ReaderState(
                 else -> return@edit
             }
             opened.edits.apply(Changed(was.page))
-            picked = Picked(was.page, id, kind, color, width, was.rects)
+            picked = Picked(was.page, id, kind, color, width, was.rects, was.comment, was.styled, was.shape)
         }
     }
 
@@ -412,6 +425,48 @@ internal class ReaderState(
         settle()
         annotating = false
         picked = null
+    }
+
+    /** Asks before applying the redaction marks, if there are any */
+    fun askToApplyRedactions() {
+        settle()
+        scope.launch {
+            editing.withLock {}
+            if (document.hasRedactions()) confirmingRedactions = true else platform.notify(getString(Res.string.nothing_to_redact))
+        }
+    }
+
+    fun applyRedactions() {
+        confirmingRedactions = false
+        edit {
+            val pages = document.applyRedactions()
+            if (pages > 0) {
+                opened.edits.apply(Changed(null))
+                platform.notify(getPluralString(Res.plurals.redacted_pages, pages, pages))
+            }
+        }
+    }
+
+    /**
+     * A picture from an image file's bytes in the middle of the page in view, half its width at
+     * most, then moved and sized as a signature is placed
+     */
+    fun placePicture(image: ByteArray) {
+        settle()
+        val viewport = list.layoutInfo.viewportSize
+        val center = pagePointAt(rows, list, zoom, Offset(viewport.width / 2f, viewport.height / 2f))
+        val on = center?.page ?: currentPage.value
+        val size = document.pageSizes[on]
+        val width = size.width / 2
+        val height = size.height / 3
+        val x = ((center?.x ?: (size.width / 2)) - width / 2).coerceIn(0f, size.width - width)
+        val y = ((center?.y ?: (size.height / 2)) - height / 2).coerceIn(0f, size.height - height)
+        editPage(on) {
+            val id = document.addImage(on, image, x, y, width, height)
+            val added = document.annots(on).firstOrNull { it.id == id } ?: return@editPage
+            val aspect = (added.x1 - added.x0) / (added.y1 - added.y0)
+            if (aspect > 0) placing = Placing(on, id, null, added.rect, aspect, size)
+        }
     }
 
     /** A kept signature in the middle of the page in view, a third of its width at most */
@@ -619,8 +674,24 @@ internal class ReaderState(
         }
     }
 
-    /** A pen or marker stroke moved from [from] to [to], in pixels on screen */
+    /** A pen or marker stroke, or a shape or box dragged, moved from [from] to [to], in pixels on screen */
     fun drawTo(from: Offset, to: Offset) {
+        if (tool == Tool.Shape || tool == Tool.Redact) {
+            var on = drawSession.strokeOn
+            var active = draft
+            if (on == null || active == null) {
+                val start = pagePointAt(rows, list, zoom, from) ?: return
+                on = placementOf(rows, list, zoom, start.page) ?: return
+                drawSession.strokeOn = on
+                val shape = settings.shapeKind.takeIf { tool == Tool.Shape }
+                active = Draft(start.page, shape, settings.shapeColor, settings.shapeWidth, on.toPoints(from))
+                draft = active
+            }
+            val size = document.pageSizes[active.page]
+            val point = on.toPoints(to)
+            active.to = Offset(point.x.coerceIn(0f, size.width), point.y.coerceIn(0f, size.height))
+            return
+        }
         if (tool == Tool.Pen) {
             var on = drawSession.strokeOn
             if (on == null) {
@@ -643,6 +714,22 @@ internal class ReaderState(
     }
 
     fun endDrawing() {
+        val drafted = draft
+        if (drafted != null) {
+            draft = null
+            drawSession.strokeOn = null
+            if (!drafted.big) return
+            editPage(drafted.page) {
+                val shape = drafted.shape
+                if (shape == null) {
+                    document.addRedaction(drafted.page, drafted.box)
+                } else {
+                    val (a, b) = drafted.from to drafted.to
+                    document.addShape(drafted.page, shape, a.x, a.y, b.x, b.y, drafted.color, drafted.width)
+                }
+            }
+            return
+        }
         if (tool == Tool.Pen) {
             drawSession.strokeOn = null
             sketch?.lift()
@@ -662,6 +749,7 @@ internal class ReaderState(
     }
 
     fun cancelDrawing() {
+        draft = null
         drawSession.strokeOn = null
         sketch?.let {
             it.stroke.clear()
@@ -674,7 +762,8 @@ internal class ReaderState(
     /** Whether a pointer of [stylus] or not draws with the tool chosen */
     fun draws(stylus: Boolean): Boolean {
         if (stylus) stylusSeen = true
-        return (tool == Tool.Marker || tool == Tool.Pen) && (stylus || !stylusSeen)
+        val drags = tool == Tool.Marker || tool == Tool.Pen || tool == Tool.Shape || tool == Tool.Redact
+        return drags && (stylus || !stylusSeen)
     }
 
     fun panelContent(): PanelContent = PanelContent(

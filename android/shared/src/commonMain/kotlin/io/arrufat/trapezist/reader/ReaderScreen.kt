@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.ImmersiveBars
 import io.arrufat.trapezist.KeepScreenOn
+import io.arrufat.trapezist.rememberPickImage
 import io.arrufat.trapezist.rememberPrint
 import io.arrufat.trapezist.Opened
 import io.arrufat.trapezist.core.Annot
@@ -262,7 +263,13 @@ fun Reader(
             }
         }
     }
-    SideEffect { state.canRunTools = onRunTool != null }
+    val cantReadPicture = stringResource(Res.string.cant_read_picture)
+    val pickPicture = rememberPickImage { image -> if (image != null) state.placePicture(image) else state.platform.notify(cantReadPicture) }
+    SideEffect {
+        state.canRunTools = onRunTool != null
+        state.pickPicture = pickPicture
+    }
+    if (state.confirmingRedactions) ApplyRedactionsDialog(onApply = state::applyRedactions, onDismiss = { state.confirmingRedactions = false })
     ReaderDialogs(state, settings, panel, window, sheetPanel = !wide && state.panel, onUpdateSettings) { change ->
         onBookLayout(change, positionOf(list, rows) ?: Position())
     }
@@ -392,6 +399,8 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
                         state.settle()
                         state.signing = true
                     }.takeIf { state.platform.signatures != null },
+                    onPicture = state.pickPicture,
+                    onApplyRedactions = state::askToApplyRedactions,
                     onDone = state::stopAnnotating,
                     modifier = toolbarModifier,
                 )
@@ -599,6 +608,8 @@ private fun androidx.compose.foundation.layout.BoxScope.TabletOverlays(
                 state.settle()
                 state.signing = true
             }.takeIf { state.platform.signatures != null },
+            onPicture = state.pickPicture,
+            onApplyRedactions = state::askToApplyRedactions,
             onDone = state::stopAnnotating,
             modifier = Modifier.padding(end = FloatingToolbarDefaults.ScreenOffset),
             vertical = true,

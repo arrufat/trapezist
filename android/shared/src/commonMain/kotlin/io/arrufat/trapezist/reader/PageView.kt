@@ -152,6 +152,7 @@ internal fun PageView(
                             current = state.search.currentMatch?.takeIf { it.page == index },
                             selected = state.selection?.takeIf { it.page == index }?.rects,
                             sketches = sketchesForPage(state.sketch, state.added, index),
+                            draft = state.draft?.takeIf { it.page == index },
                             showLinks = state.showLinks,
                             rotation = rows.rotation,
                         )

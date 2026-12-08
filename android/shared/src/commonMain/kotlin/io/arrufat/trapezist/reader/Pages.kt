@@ -66,6 +66,7 @@ internal fun Page(
     current: SearchMatch? = null,
     selected: FloatArray? = null,
     sketches: List<Sketch> = emptyList(),
+    draft: Draft? = null,
     /** Every link's area drawn */
     showLinks: Boolean = false,
     /** The view turned clockwise, in degrees */
@@ -174,7 +175,7 @@ internal fun Page(
                 }
             }
         }
-        if (matches != null || selected != null || sketches.isNotEmpty()) {
+        if (matches != null || selected != null || sketches.isNotEmpty() || draft != null) {
             val selectionColor = if (selected != null) LocalTextSelectionColors.current.backgroundColor else Color.Unspecified
             Canvas(Modifier.fillMaxSize()) {
                 val scale = size.width / shown.width
@@ -182,6 +183,7 @@ internal fun Page(
                     if (matches != null) drawMatches(matches, current, scale)
                     if (selected != null) drawSelection(selected, scale, selectionColor)
                     for (sketch in sketches) drawSketch(sketch, scale, dark)
+                    if (draft != null) drawDraft(draft, scale, dark)
                 }
             }
         }

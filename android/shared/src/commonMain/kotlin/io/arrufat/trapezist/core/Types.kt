@@ -117,10 +117,16 @@ class Annot(
         const val NOTE = 0
         const val LINK = 1
         const val FREE_TEXT = 2
+        const val LINE = 3
+        const val SQUARE = 4
+        const val CIRCLE = 5
+        const val POLYGON = 6
+        const val POLYLINE = 7
         const val HIGHLIGHT = 8
         const val UNDERLINE = 9
         const val SQUIGGLY = 10
         const val STRIKE_OUT = 11
+        const val REDACT = 12
         const val STAMP = 13
         const val INK = 15
         const val POPUP = 16

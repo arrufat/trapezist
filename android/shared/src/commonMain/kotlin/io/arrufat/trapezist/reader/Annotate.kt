@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -51,6 +52,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import org.jetbrains.compose.resources.DrawableResource
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -61,7 +64,7 @@ import io.arrufat.trapezist.core.Selection
 import io.arrufat.trapezist.data.Settings
 
 /** What a finger does on the pages while annotating; [Hand] scrolls, as when reading */
-enum class Tool { Hand, Marker, Pen, Note, Text }
+enum class Tool { Hand, Marker, Pen, Note, Text, Shape, Redact }
 
 /** Top app bar while annotating: active tool state, undo/redo, and save when modified */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -84,6 +87,8 @@ internal fun AnnotateTopBar(
             Tool.Pen -> Res.string.pen
             Tool.Note -> Res.string.note
             Tool.Text -> Res.string.text_tool
+            Tool.Shape -> settings.shapeKind.label
+            Tool.Redact -> Res.string.redact
         },
     )
     TopAppBar(
@@ -124,8 +129,9 @@ internal fun AnnotateTopBar(
 }
 
 /**
- * The tools, the chosen one tapped again to scroll; signatures, and the marker's or pen's style
- * when either is active; its button ends annotating
+ * The tools, the chosen one tapped again to scroll, shapes and redaction among more tools with
+ * pictures and signatures; the marker's, pen's or shape's style when one is active, or applying
+ * redactions; its button ends annotating
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -136,12 +142,14 @@ internal fun AnnotateToolbar(
     onUpdateSettings: ((Settings) -> Settings) -> Unit,
     /** Null where signatures can't be put on pages */
     onSign: (() -> Unit)?,
+    onPicture: () -> Unit,
+    onApplyRedactions: () -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
     /** Down the end edge, as on tablets, rather than across the bottom */
     vertical: Boolean = false,
 ) {
-    val styled = tool == Tool.Marker || tool == Tool.Pen
+    val styled = tool == Tool.Marker || tool == Tool.Pen || tool == Tool.Shape
     // Closed again whenever the style button goes away
     var choosing by remember(styled) { mutableStateOf(false) }
     val done: @Composable () -> Unit = {
@@ -156,9 +164,16 @@ internal fun AnnotateToolbar(
         VibrantToggleButton(tool == Tool.Pen, { onTool(if (it) Tool.Pen else Tool.Hand) }, Res.drawable.ic_stylus, Res.string.pen)
         VibrantToggleButton(tool == Tool.Note, { onTool(if (it) Tool.Note else Tool.Hand) }, Res.drawable.ic_sticky_note_2, Res.string.note)
         VibrantToggleButton(tool == Tool.Text, { onTool(if (it) Tool.Text else Tool.Hand) }, Res.drawable.ic_title, Res.string.text_tool)
-        if (onSign != null) {
-            IconButton(onClick = onSign, shapes = IconButtonDefaults.shapes()) {
-                Icon(painterResource(Res.drawable.ic_signature), contentDescription = stringResource(Res.string.signature))
+        MoreTools(tool, settings, onTool, onSign, onPicture)
+        AnimatedVisibility(
+            visible = tool == Tool.Redact,
+            enter = (if (vertical) expandVertically(motion.fastSpatialSpec()) else expandHorizontally(motion.fastSpatialSpec())) +
+                fadeIn(motion.fastEffectsSpec()),
+            exit = (if (vertical) shrinkVertically(motion.fastSpatialSpec()) else shrinkHorizontally(motion.fastSpatialSpec())) +
+                fadeOut(motion.fastEffectsSpec()),
+        ) {
+            IconButton(onClick = onApplyRedactions, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_check_all), contentDescription = stringResource(Res.string.apply_redactions))
             }
         }
         AnimatedVisibility(
@@ -169,7 +184,11 @@ internal fun AnnotateToolbar(
                 fadeOut(motion.fastEffectsSpec()),
         ) {
             val pen = tool == Tool.Pen
-            val color = if (pen) settings.penColor else settings.markColor
+            val color = when (tool) {
+                Tool.Pen -> settings.penColor
+                Tool.Shape -> settings.shapeColor
+                else -> settings.markColor
+            }
             val styleLabel = stringResource(Res.string.style)
             Box {
                 IconButton(
@@ -188,7 +207,20 @@ internal fun AnnotateToolbar(
                     )
                 }
                 DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
-                    if (pen) {
+                    if (tool == Tool.Shape) {
+                        ShapeChoices(
+                            settings.shapeKind,
+                            settings.shapeWidth,
+                            color,
+                            onShape = { shape -> onUpdateSettings { it.copy(shapeKind = shape) } },
+                            onWidth = { width -> onUpdateSettings { it.copy(shapeWidth = width) } },
+                            onColor = { chosen ->
+                                onUpdateSettings { it.copy(shapeColor = chosen) }
+                                choosing = false
+                            },
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                    } else if (pen) {
                         InkChoices(
                             settings.penWidth,
                             color,
@@ -223,6 +255,46 @@ internal fun AnnotateToolbar(
         VerticalFloatingToolbar(expanded = true, floatingActionButton = done, modifier = modifier, colors = colors) { tools() }
     } else {
         HorizontalFloatingToolbar(expanded = true, floatingActionButton = done, modifier = modifier, colors = colors) { tools() }
+    }
+}
+
+/**
+ * Shapes and redaction, toggled as the tools before them, showing the one chosen; and what goes on
+ * a page once: a picture, a signature
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun MoreTools(tool: Tool, settings: Settings, onTool: (Tool) -> Unit, onSign: (() -> Unit)?, onPicture: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val chosen = tool == Tool.Shape || tool == Tool.Redact
+    Box {
+        VibrantToggleButton(
+            chosen,
+            { open = true },
+            when (tool) {
+                Tool.Shape -> settings.shapeKind.icon
+                Tool.Redact -> Res.drawable.ic_redact
+                else -> Res.drawable.ic_shapes
+            },
+            Res.string.more_tools,
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            val item = @Composable { label: StringResource, icon: DrawableResource, checked: Boolean, onClick: () -> Unit ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(label)) },
+                    leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
+                    trailingIcon = if (checked) ({ Icon(painterResource(Res.drawable.ic_check), contentDescription = null) }) else null,
+                    onClick = {
+                        open = false
+                        onClick()
+                    },
+                )
+            }
+            item(Res.string.shapes, settings.shapeKind.icon, tool == Tool.Shape) { onTool(if (tool == Tool.Shape) Tool.Hand else Tool.Shape) }
+            item(Res.string.redact, Res.drawable.ic_redact, tool == Tool.Redact) { onTool(if (tool == Tool.Redact) Tool.Hand else Tool.Redact) }
+            item(Res.string.picture, Res.drawable.ic_add_photo_alternate, false, onPicture)
+            if (onSign != null) item(Res.string.signature, Res.drawable.ic_signature, false, onSign)
+        }
     }
 }
 

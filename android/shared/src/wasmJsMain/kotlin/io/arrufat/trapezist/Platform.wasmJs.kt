@@ -10,10 +10,16 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.window.DialogProperties
 import io.arrufat.trapezist.web.downloadPlace
 import io.arrufat.trapezist.web.placeOf
+import kotlin.js.Promise
+import kotlinx.coroutines.await
+import kotlinx.coroutines.launch
+import org.khronos.webgl.Uint8Array
+import org.khronos.webgl.get
 
 /** No wallpaper to take colors from: Material's own */
 @Composable
@@ -30,6 +36,45 @@ actual fun rememberOpenDocument(onPick: (Place) -> Unit): () -> Unit {
 actual fun rememberSaveCopy(onPick: (Place?) -> Unit): (name: String) -> Unit {
     val current = rememberUpdatedState(onPick)
     return remember { { name -> current.value(downloadPlace(name)) } }
+}
+
+@Composable
+actual fun rememberPickImage(onPick: (ByteArray?) -> Unit): () -> Unit {
+    val scope = rememberCoroutineScope()
+    val current = rememberUpdatedState(onPick)
+    return remember {
+        {
+            pickImageJs { file ->
+                scope.launch {
+                    val bytes = try {
+                        bytesOf(readImage(file).await())
+                    } catch (e: Throwable) {
+                        null
+                    }
+                    current.value(bytes)
+                }
+            }
+        }
+    }
+}
+
+private fun pickImageJs(onPick: (JsAny) -> Unit) {
+    js(
+        """{
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/png,image/jpeg';
+        input.onchange = () => { if (input.files[0]) onPick(input.files[0]); };
+        input.click();
+    }""",
+    )
+}
+
+private fun readImage(file: JsAny): Promise<JsAny> = js("file.arrayBuffer().then((b) => new Uint8Array(b))")
+
+private fun bytesOf(array: JsAny): ByteArray {
+    val bytes = array as Uint8Array
+    return ByteArray(bytes.length) { bytes[it] }
 }
 
 actual fun fullScreenDialog(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false)

@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Markup
+import io.arrufat.trapezist.core.rectContains
 import io.arrufat.trapezist.data.MarkupColors
 import io.arrufat.trapezist.data.PenColors
 import io.arrufat.trapezist.data.PenWidths
@@ -65,7 +66,19 @@ internal val Markup.label: StringResource
  * Markup or a drawing chosen to change: [kind] null for a drawing; [rects] the lines it was made
  * over, or its box
  */
-internal class Picked(val page: Int, val id: Int, val kind: Markup?, val color: Int, val width: Float, val rects: FloatArray, val comment: String = "")
+internal class Picked(
+    val page: Int,
+    val id: Int,
+    val kind: Markup?,
+    val color: Int,
+    val width: Float,
+    val rects: FloatArray,
+    val comment: String = "",
+    /** Its color and width can change: not a redaction mark's */
+    val styled: Boolean = true,
+    /** A shape, whose style new shapes then take, not the pen's */
+    val shape: Boolean = false,
+)
 
 /** The markup, drawing, note or picture under [point], topmost first; null if none */
 internal fun annotAt(annots: List<Annot>, point: PagePoint, density: Float): Listed? {
@@ -78,6 +91,8 @@ internal fun annotAt(annots: List<Annot>, point: PagePoint, density: Float): Lis
             it.markup != null || it.type == Annot.STAMP -> it.contains(point.x, point.y)
             it.type == Annot.INK || it.type == Annot.NOTE -> it.contains(point.x, point.y, slop)
             it.type == Annot.FREE_TEXT -> it.contains(point.x, point.y, slop)
+            it.type == Annot.REDACT -> it.contains(point.x, point.y)
+            it.type in Shapes -> it.outlineNear(point.x, point.y, slop + it.borderWidth)
             else -> false
         }
     } ?: return null
@@ -91,8 +106,42 @@ internal suspend fun annotAt(document: Document, rows: Rows, list: LazyListState
 }
 
 internal fun Annot.picked(page: Int): Picked {
-    val fallback = if (type == Annot.INK) PenColors[0] else MarkupColors[0]
-    return Picked(page, id, markup, color ?: fallback, borderWidth, rect, contents.orEmpty())
+    val fallback = if (type == Annot.INK || type in Shapes) PenColors[0] else MarkupColors[0]
+    return Picked(page, id, markup, color ?: fallback, borderWidth, rect, contents.orEmpty(), styled = type != Annot.REDACT, shape = type in Shapes)
+}
+
+private val Shapes = setOf(Annot.LINE, Annot.SQUARE, Annot.CIRCLE, Annot.POLYGON, Annot.POLYLINE)
+
+/**
+ * Whether ([x], [y]) is within [slop] of a shape's outline, not anywhere in its box: text inside a
+ * rectangle stays to select. An arrow's ends aren't known, so either diagonal of its box counts.
+ */
+private fun Annot.outlineNear(x: Float, y: Float, slop: Float): Boolean {
+    if (!contains(x, y, slop)) return false
+    return when (type) {
+        Annot.LINE -> nearSegment(x, y, x0, y0, x1, y1, slop) || nearSegment(x, y, x0, y1, x1, y0, slop)
+        Annot.CIRCLE -> {
+            val rx = (x1 - x0) / 2
+            val ry = (y1 - y0) / 2
+            if (rx <= 0f || ry <= 0f) return true
+            val dx = (x - (x0 + rx)) / rx
+            val dy = (y - (y0 + ry)) / ry
+            // Distance from the ellipse, roughly, in points
+            kotlin.math.abs(kotlin.math.sqrt(dx * dx + dy * dy) - 1f) * minOf(rx, ry) <= slop
+        }
+        // Rectangles, and polygons' boxes
+        else -> !rectContains(x0 + slop, y0 + slop, x1 - slop, y1 - slop, x, y, 0f)
+    }
+}
+
+private fun nearSegment(x: Float, y: Float, ax: Float, ay: Float, bx: Float, by: Float, slop: Float): Boolean {
+    val dx = bx - ax
+    val dy = by - ay
+    val length = dx * dx + dy * dy
+    val t = if (length > 0f) (((x - ax) * dx + (y - ay) * dy) / length).coerceIn(0f, 1f) else 0f
+    val px = ax + t * dx - x
+    val py = ay + t * dy - y
+    return px * px + py * py <= slop * slop
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -190,7 +239,7 @@ internal fun BoxScope.MarkupPicker(
     FloatingBar(placement, picked.rects, clearTop, padding = PaddingValues(8.dp)) {
         if (picked.kind != null) {
             MarkupChoices(picked.kind, picked.color, onKind, onColor)
-        } else {
+        } else if (picked.styled) {
             InkChoices(picked.width, picked.color, onWidth, onColor)
         }
         Column(Modifier.padding(start = 4.dp)) {
