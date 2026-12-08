@@ -212,6 +212,9 @@ internal class ReaderState(
 
     var properties by mutableStateOf(false)
 
+    /** Every link's area shows, as the desktop's Highlight Links */
+    var showLinks by mutableStateOf(false)
+
     /** The bars stay whatever happens, as on tablets */
     var keepsChrome by mutableStateOf(false)
 

@@ -300,10 +300,16 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
         }
     }
     val pillPage = state.currentPage.value
+    // Above the way back, when there's one
+    val pillBottom by animateDpAsState(
+        if (state.history.isEmpty()) bottomInset + 16.dp else backPillBottom + ToolbarClearance,
+        MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "pagePillBottom",
+    )
     PagePill(
         text = pageText(pillPage, labels?.getOrNull(pillPage), document.pageCount),
         visible = pill && !chromeVisible,
-        bottom = bottomInset + 16.dp,
+        bottom = pillBottom,
         onClick = { state.goTo = true },
     )
 
@@ -610,6 +616,8 @@ private fun ReaderDialogs(
             flow = flowOf(settings, document.isReflowable, window),
             onFlow = { flow -> onSettings { if (document.isReflowable) it.copy(bookFlow = flow) else it.copy(pdfFlow = flow) } },
             onSettings = onSettings,
+            showLinks = state.showLinks.takeUnless { document.isReflowable },
+            onShowLinks = { state.showLinks = it },
             onBookLayout = if (document.isReflowable) {
                 { change ->
                     state.display = false

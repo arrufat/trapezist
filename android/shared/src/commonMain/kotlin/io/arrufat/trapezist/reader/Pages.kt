@@ -31,7 +31,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.Opened
+import io.arrufat.trapezist.core.Link
 import io.arrufat.trapezist.core.SearchMatch
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -62,8 +66,13 @@ internal fun Page(
     current: SearchMatch? = null,
     selected: FloatArray? = null,
     sketches: List<Sketch> = emptyList(),
+    /** Every link's area drawn */
+    showLinks: Boolean = false,
 ) {
     val points = remember(index) { opened.document.pageSizes[index] }
+    val links by produceState<List<Link>>(emptyList(), index, showLinks) {
+        value = if (showLinks) opened.document.links(index) else emptyList()
+    }
     val baseWidth = (fitWidth * minOf(zoom, BaseZoom)).roundToInt()
     // Drawn again when an edit changes it, the page as it was showing meanwhile
     val revision = opened.edits.revision(index)
@@ -148,6 +157,17 @@ internal fun Page(
                 )
             }
         }
+        if (links.isNotEmpty()) {
+            Canvas(Modifier.fillMaxSize()) {
+                val scale = size.width / points.width
+                for (link in links) {
+                    val topLeft = Offset(link.x0 * scale, link.y0 * scale)
+                    val area = Size((link.x1 - link.x0) * scale, (link.y1 - link.y0) * scale)
+                    drawRect(LinkColor.copy(alpha = 0.12f), topLeft, area)
+                    drawRect(LinkColor.copy(alpha = 0.7f), topLeft, area, style = Stroke(1.dp.toPx()))
+                }
+            }
+        }
         if (matches != null || selected != null || sketches.isNotEmpty()) {
             val selectionColor = if (selected != null) LocalTextSelectionColors.current.backgroundColor else Color.Unspecified
             Canvas(Modifier.fillMaxSize()) {
@@ -159,6 +179,9 @@ internal fun Page(
         }
     }
 }
+
+/** The desktop's green for links */
+private val LinkColor = Color(0.15f, 0.64f, 0.41f)
 
 private fun onScreen(placed: IntRect, viewport: IntSize): IntRect? {
     val screen = IntRect(0, 0, viewport.width, viewport.height)

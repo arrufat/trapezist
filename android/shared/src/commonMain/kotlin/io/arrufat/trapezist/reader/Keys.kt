@@ -69,7 +69,7 @@ internal fun ReaderState.onKey(event: KeyEvent, onOpen: () -> Unit, onSave: () -
                 Key.U -> screen(-0.5f)
                 Key.J -> line(1f)
                 Key.K -> line(-1f)
-                Key.L -> across(1f)
+                Key.L -> if (shift) showLinks = !showLinks else across(1f)
                 Key.H -> across(-1f)
                 Key.N -> turn(1)
                 Key.P -> turn(-1)

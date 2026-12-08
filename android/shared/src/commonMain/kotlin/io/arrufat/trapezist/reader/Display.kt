@@ -100,10 +100,14 @@ internal fun DisplaySheet(
     onSettings: ((Settings) -> Settings) -> Unit,
     /** Null for documents with fixed pages; else lays the book out again */
     onBookLayout: (((Settings) -> Settings) -> Unit)?,
+    /** Whether links show; null for books, which say what's a link themselves */
+    showLinks: Boolean?,
+    onShowLinks: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ReaderSheet(stringResource(Res.string.display_options), onDismiss, Modifier.verticalScroll(rememberScrollState())) { close ->
         SwitchRow(Res.string.dark_pages, checked = dark, icon = Res.drawable.ic_contrast) { on -> onSettings { it.copy(dark = on) } }
+        if (showLinks != null) SwitchRow(Res.string.highlight_links, checked = showLinks, icon = Res.drawable.ic_link, onChange = onShowLinks)
 
         Section(Res.string.scrolling) {
             ConnectedChoices(Flows, flow, onFlow)
