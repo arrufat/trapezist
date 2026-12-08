@@ -1,7 +1,8 @@
 //! The start page's full-text search: the text searched for in each recent document, a
 //! slice at a time on the main thread. Each document opens as its turn comes, on a thread
 //! of its own as a book may take long to lay out, and stays open with its matches until
-//! the search ends, so a longer query looks again only where the shorter one matched.
+//! the search ends, so a longer query looks again only where the shorter one matched, and
+//! a shorter one typed before, as on backspace, is found again at once.
 const FullText = @This();
 
 const std = @import("std");
@@ -15,6 +16,8 @@ const ui = @import("../../ui.zig");
 const log = std.log.scoped(.full_text);
 /// What MuPDF may keep per document: only text is read
 const STORE_BYTES = 8 * 1024 * 1024;
+/// Finished searches kept per document, for the queries typed before
+const PAST_MAX = 16;
 
 const Entry = struct {
     path: [:0]u8,
@@ -27,8 +30,12 @@ const Entry = struct {
     done: bool = false,
     /// What the search before found, told until this one is done
     last_count: ?usize = null,
+    /// Finished searches for queries the current one begins with, oldest first
+    past: std.ArrayList(Search) = .empty,
 
     fn deinit(self: *Entry, allocator: std.mem.Allocator) void {
+        for (self.past.items) |*s| s.deinit();
+        self.past.deinit(allocator);
         self.search.deinit();
         if (self.doc) |d| d.deinit();
         allocator.free(self.path);
@@ -112,9 +119,12 @@ pub fn start(self: *FullText, paths: []const [:0]const u8, query: []const u8, op
     const same = if (self.query) |q| std.mem.eql(u8, q, query) and std.meta.eql(self.options, options) else false;
     for (self.entries.items) |*e| {
         if (same and e.done) continue;
-        if (e.done and !e.failed) e.last_count = e.search.matches.items.len;
+        if (e.failed) continue;
+        const done = e.done;
+        if (done) e.last_count = e.search.matches.items.len;
         e.started = false;
-        e.done = e.failed;
+        e.done = false;
+        self.recall(e, done, query, options);
     }
     if (self.query) |q| self.allocator.free(q);
     self.query = copy;
@@ -122,6 +132,49 @@ pub fn start(self: *FullText, paths: []const [:0]const u8, query: []const u8, op
     self.invalid = false;
     self.next = 0;
     self.idle = c.g_idle_add(&onIdle, self);
+}
+
+/// Keep `e`'s search, `done` or not, for queries that begin with its own, and take up its
+/// finished search for `query` with `options` if it has one
+fn recall(self: *FullText, e: *Entry, done: bool, query: []const u8, options: Search.Options) void {
+    // Only those `query` begins with may be typed back to
+    var i: usize = 0;
+    while (i < e.past.items.len) {
+        if (std.mem.startsWith(u8, query, e.past.items[i].queryText())) {
+            i += 1;
+            continue;
+        }
+        var gone = e.past.orderedRemove(i);
+        gone.deinit();
+    }
+    const prev = e.search.queryText();
+    const keep = done and prev.len > 0 and std.mem.startsWith(u8, query, prev);
+    const found = for (e.past.items, 0..) |*s, j| {
+        if (std.mem.eql(u8, s.queryText(), query) and std.meta.eql(s.options, options)) break j;
+    } else null;
+    if (found) |j| {
+        var search = e.past.orderedRemove(j);
+        std.mem.swap(Search, &e.search, &search);
+        e.started = true;
+        e.done = true;
+        if (keep) return self.remember(e, search);
+        search.deinit();
+    } else if (keep) {
+        // A copy, as the search goes on from it, looking again where it matched
+        var copy: Search = .init(self.allocator);
+        copy.copyFrom(&e.search) catch return copy.deinit();
+        self.remember(e, copy);
+    }
+}
+
+/// Add `search` to `e`'s past ones, which own it
+fn remember(self: *FullText, e: *Entry, search: Search) void {
+    var s = search;
+    if (e.past.items.len == PAST_MAX) {
+        var oldest = e.past.orderedRemove(0);
+        oldest.deinit();
+    }
+    e.past.append(self.allocator, s) catch s.deinit();
 }
 
 pub fn running(self: *const FullText) bool {
