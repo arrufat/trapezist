@@ -204,4 +204,13 @@
     <string name="reply">Reply</string>
     <string name="text_tool">Text</string>
     <string name="new_text">New text</string>
+    <string name="add_bookmark">Add bookmark</string>
+    <string name="rename_bookmark">Rename bookmark</string>
+    <string name="add">Add</string>
+    <string name="rename">Rename</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
+    <string name="indent">Indent</string>
+    <string name="outdent">Outdent</string>
+    <string name="page_named">Page %1$s</string>
 </resources>

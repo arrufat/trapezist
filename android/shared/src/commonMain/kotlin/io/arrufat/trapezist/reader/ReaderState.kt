@@ -28,6 +28,7 @@ import io.arrufat.trapezist.LocalPlatform
 import io.arrufat.trapezist.Opened
 import io.arrufat.trapezist.Platform
 import io.arrufat.trapezist.core.Annot
+import io.arrufat.trapezist.core.BookmarkEdit
 import io.arrufat.trapezist.core.Changed
 import io.arrufat.trapezist.core.Markup
 import io.arrufat.trapezist.core.OutlineItem
@@ -130,6 +131,54 @@ internal class ReaderState(
 
     /** Text being written on a page, or changed */
     var writing by mutableStateOf<Writing?>(null)
+
+    /** A bookmark being named */
+    var naming by mutableStateOf<Naming?>(null)
+
+    /** A PDF's bookmarks, as its contents edit them */
+    val bookmarks: BookmarkActions? = if (!opened.document.isPdf) null else BookmarkActions(
+        add = ::addBookmark,
+        can = { index, edit -> opened.document.canEditBookmark(index, edit) },
+        edit = { index, edit ->
+            if (edit == BookmarkEdit.Rename) {
+                outline?.getOrNull(index)?.let { naming = Naming(index, it.title) }
+            } else {
+                editOutline { opened.document.editBookmark(index, edit) }
+            }
+        },
+        last = { lastBookmark },
+    )
+
+    /** Where the last bookmark added or edited went */
+    private var lastBookmark by mutableStateOf<Int?>(null)
+
+    /** Asks the name of a bookmark at the line atop the view, or its page's top if that's above it */
+    fun addBookmark() {
+        if (!document.isPdf) return
+        val page = currentPage.value
+        val top = placementOf(rows, list, zoom, page)?.toPoints(Offset(0f, clearTop.toFloat()))?.y ?: 0f
+        val label = labels?.getOrNull(page) ?: (page + 1).toString()
+        naming = Naming(-1, bookmarkName(label), page, top.coerceIn(0f, document.pageSizes[page].height))
+    }
+
+    /** "Page 12", as a new bookmark's name */
+    var bookmarkName: (String) -> String = { it }
+
+    fun nameBookmark(naming: Naming, title: String) {
+        this.naming = null
+        editOutline {
+            if (naming.index < 0) {
+                document.addBookmark(title, naming.page, naming.y)
+            } else {
+                document.editBookmark(naming.index, BookmarkEdit.Rename, title)
+            }
+        }
+    }
+
+    private fun editOutline(block: suspend () -> Int) = edit {
+        lastBookmark = block()
+        opened.edits.apply(Changed(null, outline = true))
+    }
     var filling by mutableStateOf<Listed?>(null)
     var placing by mutableStateOf<Placing?>(null)
 
@@ -633,6 +682,7 @@ internal class ReaderState(
         search.takeIf { it.active },
         document::annots.takeIf { document.isPdf },
         organize,
+        bookmarks,
     )
 
     /** Follows the marker, erasers and handles, each with the latest of their own */
@@ -709,6 +759,8 @@ internal fun rememberReaderState(opened: Opened, settings: Settings, rows: Rows,
     state.haptics = LocalHapticFeedback.current
     state.cantEdit = stringResource(Res.string.cant_edit)
     state.noApp = stringResource(Res.string.no_app_for_link)
+    val pageName = stringResource(Res.string.page_named, "%s")
+    state.bookmarkName = { label -> pageName.replace("%s", label) }
     val document = opened.document
     state.outline = produceState<List<OutlineItem>?>(null, document, opened.edits.outlineChanges) { value = document.outline() }.value
     state.labels = produceState<List<String?>?>(null, document) { value = document.pageLabels() }.value

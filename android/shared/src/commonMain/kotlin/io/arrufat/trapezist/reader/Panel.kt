@@ -13,6 +13,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -101,6 +104,8 @@ internal class PanelContent(
     val annots: (suspend (Int) -> List<Annot>)?,
     /** PDFs' pages can be organized */
     val onOrganize: (() -> Unit)?,
+    /** PDFs' bookmarks can be edited */
+    val bookmarks: BookmarkActions? = null,
 ) {
     fun label(page: Int): String = labels.pageLabel(page)
 }
@@ -315,20 +320,28 @@ private fun Contents(content: PanelContent, onJump: (OutlineItem) -> Unit, modif
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
         return
     }
+    val bookmarks = content.bookmarks
     if (items.isEmpty()) {
-        PanelEmptyState(Res.string.no_contents, modifier, icon = Res.drawable.ic_toc)
+        Column(modifier.fillMaxSize()) {
+            PanelEmptyState(Res.string.no_contents, Modifier.weight(1f), icon = Res.drawable.ic_toc)
+            if (bookmarks != null) AddBookmark(bookmarks, Modifier.align(Alignment.CenterHorizontally))
+        }
         return
     }
     val tree = remember(items) { Tree(items) }
     val current = remember(tree, content.page) { tree.current(content.page) }
-    // Indices of open branches, opened down to the current section at first
-    var open by rememberSaveable(items) { mutableStateOf(tree.ancestors(current)) }
+    // Where a bookmark just added or edited went, which stays in view
+    val edited = bookmarks?.last?.invoke()?.takeIf { it in items.indices }
+    // Indices of open branches, opened down to the current section at first, and to the
+    // bookmark edited
+    var open by rememberSaveable(items) { mutableStateOf((tree.ancestors(current) + edited?.let(tree::ancestors).orEmpty()).distinct()) }
     val openSet = remember(open) { open.toSet() }
     val rows = remember(tree, openSet) { tree.visible(openSet) }
     val list = rememberLazyListState()
     LaunchedEffect(tree) {
-        val row = rows.indexOf(current)
-        if (row >= 0) list.scrollToUpperThird(row)
+        val row = rows.indexOf(edited ?: current)
+        // Past the button to add one
+        if (row >= 0) list.scrollToUpperThird(row + if (bookmarks != null) 1 else 0)
     }
     LazyColumn(
         state = list,
@@ -336,6 +349,9 @@ private fun Contents(content: PanelContent, onJump: (OutlineItem) -> Unit, modif
         contentPadding = panelListPadding(),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        if (bookmarks != null) {
+            item(key = "add") { AddBookmark(bookmarks, Modifier.padding(bottom = 4.dp)) }
+        }
         items(rows, key = { it }) { i ->
             val item = items[i]
             val isOpen = i in openSet
@@ -348,6 +364,8 @@ private fun Contents(content: PanelContent, onJump: (OutlineItem) -> Unit, modif
                 current = i == current,
                 onToggle = toggle,
                 onClick = { if (item.page >= 0) onJump(item) else toggle() },
+                index = i,
+                bookmarks = bookmarks,
                 modifier = Modifier.animateItem(),
             )
         }
@@ -364,19 +382,33 @@ private fun Entry(
     current: Boolean,
     onToggle: () -> Unit,
     onClick: () -> Unit,
+    /** Its place in the outline, for [bookmarks] to edit it */
+    index: Int,
+    bookmarks: BookmarkActions?,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
+    var menu by remember { mutableStateOf(false) }
     Row(
         modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clip(CircleShape)
             .background(if (current) colors.secondaryContainer else Color.Transparent)
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = bookmarks?.let {
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menu = true
+                    }
+                },
+            )
             .padding(start = (item.depth.coerceAtMost(8) * 16).dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (bookmarks != null) Box { BookmarkMenu(index, bookmarks, menu, onDismiss = { menu = false }) }
         if (branch) {
             val turn = animateFloatAsState(if (isOpen) 90f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "chevron")
             IconButton(onClick = onToggle, shapes = IconButtonDefaults.shapes()) {
@@ -407,6 +439,16 @@ private fun Entry(
                 modifier = Modifier.padding(start = 12.dp),
             )
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun AddBookmark(bookmarks: BookmarkActions, modifier: Modifier = Modifier) {
+    FilledTonalButton(onClick = bookmarks.add, shapes = ButtonDefaults.shapes(), modifier = modifier) {
+        Icon(painterResource(Res.drawable.ic_bookmark_add), contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+        Text(stringResource(Res.string.add_bookmark))
     }
 }
 

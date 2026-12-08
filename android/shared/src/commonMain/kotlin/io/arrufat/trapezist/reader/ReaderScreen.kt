@@ -280,6 +280,9 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
     val focusManager = LocalFocusManager.current
     Noting(state)
     Writing(state)
+    state.naming?.let { naming ->
+        BookmarkNameDialog(naming, onDone = { state.nameBookmark(naming, it) }, onDismiss = { state.naming = null })
+    }
 
     val chromeVisible = state.chromeVisible
     StatusBarScrim(statusBar, chromeVisible)
@@ -537,6 +540,9 @@ private fun androidx.compose.foundation.layout.BoxScope.TabletOverlays(
     val motion = MaterialTheme.motionScheme
     Noting(state)
     Writing(state)
+    state.naming?.let { naming ->
+        BookmarkNameDialog(naming, onDone = { state.nameBookmark(naming, it) }, onDismiss = { state.naming = null })
+    }
     val labels = state.labels
     BackPill(
         label = state.history.lastOrNull()?.let { labels?.getOrNull(it.page) ?: stringResource(Res.string.page_short, it.page + 1) },
