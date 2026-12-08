@@ -77,6 +77,10 @@ internal fun PageView(
     BoxWithConstraints(
         modifier
             .pinchToZoom(onPinch = { factor, from, to -> zoom.zoomBy(factor, from, to, list, rows) }, onEnd = zoom::settle)
+            .wheelZoom { factor, at ->
+                zoom.zoomBy(factor, at, at, list, rows)
+                zoom.settle()
+            }
             .drawing(
                 document to rows,
                 enabled = state.annotating && state.placing == null,

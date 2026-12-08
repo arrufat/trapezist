@@ -1,5 +1,8 @@
 package io.arrufat.trapezist.reader
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
@@ -485,6 +488,29 @@ internal class ReaderState(
     }
 
     /** Paged, to the next row [by] 1 or the previous one by -1 */
+    private var zooming: Job? = null
+
+    /**
+     * Zooms by [factor], springing there, keeping what's at [at] where it is: by default the
+     * middle of what shows clear of the bars
+     */
+    fun zoomStep(factor: Float, at: Offset? = null) {
+        val size = list.layoutInfo.viewportSize
+        val center = at ?: Offset(size.width / 2f, (clearTop + size.height - clearBottom) / 2f)
+        zooming?.cancel()
+        zooming = scope.launch {
+            try {
+                var done = 1f
+                animate(1f, factor, animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)) { value, _ ->
+                    zoom.zoomBy(value / done, center, center, list, rows)
+                    done = value
+                }
+            } finally {
+                zoom.settle()
+            }
+        }
+    }
+
     fun turn(by: Int) {
         val row = (centerRow(list) + by).coerceIn(0, rows.rowCount - 1)
         scope.launch {

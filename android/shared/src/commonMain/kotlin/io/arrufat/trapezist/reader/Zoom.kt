@@ -16,8 +16,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** From fitting the width */
@@ -177,5 +181,25 @@ fun Modifier.pinchToZoom(onPinch: (factor: Float, from: Offset, to: Offset) -> U
                 }
             } while (event.changes.any { it.pressed })
             if (pinched) onEnd()
+        }
+    }
+
+/**
+ * The wheel with Ctrl (or Cmd) held zooms around the pointer, a step a notch, as a trackpad's pinch
+ * in a browser does; the list doesn't scroll for it
+ */
+fun Modifier.wheelZoom(onZoom: (factor: Float, at: Offset) -> Unit): Modifier =
+    pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type != PointerEventType.Scroll) continue
+                val keys = event.keyboardModifiers
+                if (!keys.isCtrlPressed && !keys.isMetaPressed) continue
+                val change = event.changes.firstOrNull() ?: continue
+                val notches = change.scrollDelta.y.coerceIn(-1f, 1f)
+                if (notches != 0f) onZoom(ZoomStep.pow(-notches), change.position)
+                event.changes.forEach { it.consume() }
+            }
         }
     }

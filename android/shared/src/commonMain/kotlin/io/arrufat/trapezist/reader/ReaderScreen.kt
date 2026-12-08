@@ -32,6 +32,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -181,8 +185,18 @@ fun Reader(
     BackHandler(enabled = state.placing != null) { state.endPlacing(false) }
     BackHandler(enabled = state.selection != null) { state.selection = null }
 
+    // Keys reach the reader through focus: kept on the pages whenever nothing's typed into
+    val keys = remember { FocusRequester() }
+    val typing = search.active || state.goTo || state.display || state.noting != null || state.signing || state.signingPad
+    LaunchedEffect(typing) { if (!typing) keys.requestFocus() }
     val panel = state.panelContent()
-    Row(Modifier.fillMaxSize()) {
+    Row(
+        Modifier
+            .fillMaxSize()
+            .focusRequester(keys)
+            .onKeyEvent { state.onKey(it, onOpen, onSave, onBack) }
+            .focusable(),
+    ) {
         AnimatedVisibility(
             visible = wide && state.panel,
             enter = expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
