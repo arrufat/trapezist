@@ -516,7 +516,13 @@ internal class ReaderState(
     }
 
     fun turn(by: Int) {
-        val row = (centerRow(list) + by).coerceIn(0, rows.rowCount - 1)
+        val from = centerRow(list)
+        val row = (from + by).coerceIn(0, rows.rowCount - 1)
+        // Nothing further to turn to: felt rather than nothing happening
+        if (row == from) {
+            haptics.performHapticFeedback(HapticFeedbackType.Reject)
+            return
+        }
         scope.launch {
             zoom.toTop()
             list.animateScrollToItem(row)
