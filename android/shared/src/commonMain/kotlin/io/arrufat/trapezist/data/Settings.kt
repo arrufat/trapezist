@@ -1,5 +1,6 @@
 package io.arrufat.trapezist.data
 
+import io.arrufat.trapezist.core.TextFont
 import io.arrufat.trapezist.core.Markup
 import kotlinx.serialization.Serializable
 
@@ -74,4 +75,8 @@ data class Settings(
     val markColor: Int = MarkupColors[0],
     val penWidth: Float = PenWidths[1],
     val penColor: Int = PenColors[0],
+    /** Text written on pages, as last written */
+    val freeTextFont: TextFont = TextFont.Sans,
+    val freeTextSize: Float = 12f,
+    val freeTextColor: Int = PenColors[0],
 )

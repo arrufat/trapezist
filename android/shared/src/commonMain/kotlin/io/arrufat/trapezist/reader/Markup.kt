@@ -77,6 +77,7 @@ internal fun annotAt(annots: List<Annot>, point: PagePoint, density: Float): Lis
             it.inReplyTo != 0 -> false
             it.markup != null || it.type == Annot.STAMP -> it.contains(point.x, point.y)
             it.type == Annot.INK || it.type == Annot.NOTE -> it.contains(point.x, point.y, slop)
+            it.type == Annot.FREE_TEXT -> it.contains(point.x, point.y, slop)
             else -> false
         }
     } ?: return null
@@ -150,7 +151,7 @@ internal fun connectedChoiceShapes(index: Int, lastIndex: Int) = when (index) {
 }
 
 @Composable
-private fun ColorChoices(colors: List<Int>, color: Int, onColor: (Int) -> Unit) {
+internal fun ColorChoices(colors: List<Int>, color: Int, onColor: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
         for (choice in colors) Swatch(choice, choice == color) { onColor(choice) }
     }

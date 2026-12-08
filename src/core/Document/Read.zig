@@ -156,7 +156,9 @@ fn pageAnnot(self: Read, allocator: Allocator, a: *mc.pdf_annot, kind: mc.enum_p
         var size: f32 = 0;
         try self.call(.pdf_annot_default_appearance, .{ a, &font, &size, &n, &color });
         if (size > 1) info.font_size = size;
+        // Its text's color: free text has no other
         info.color = try self.rgb(n, color);
+        info.has_color = n > 0;
     }
     const font_name = if (font != null and font[0] != 0) std.mem.span(font) else Document.default_font;
     const len = @min(font_name.len, info.font_name.len - 1);

@@ -279,6 +279,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
     val search = state.search
     val focusManager = LocalFocusManager.current
     Noting(state)
+    Writing(state)
 
     val chromeVisible = state.chromeVisible
     StatusBarScrim(statusBar, chromeVisible)
@@ -438,6 +439,31 @@ private fun Noting(state: ReaderState) {
     )
 }
 
+@Composable
+private fun Writing(state: ReaderState) {
+    val document = state.document
+    val writing = state.writing ?: return
+    TextSheet(
+        writing,
+        onSave = { text, font, size, color ->
+            state.writing = null
+            state.actions?.onUpdateSettings?.invoke { it.copy(freeTextFont = font, freeTextSize = size, freeTextColor = color) }
+            state.editPage(writing.page) {
+                when {
+                    writing.id == 0 -> document.addFreeText(writing.page, writing.x, writing.y, text, font, size, color)
+                    text.isBlank() -> document.deleteAnnot(writing.page, writing.id)
+                    else -> document.updateFreeText(writing.page, writing.id, text, font, size, color)
+                }
+            }
+        },
+        onDelete = {
+            state.writing = null
+            state.delete(writing.page, writing.id)
+        },
+        onDismiss = { state.writing = null },
+    )
+}
+
 /** A tablet's top bar: the desktop's header bar, or the search's or annotating's in its place */
 @Composable
 private fun TabletBar(
@@ -510,6 +536,7 @@ private fun androidx.compose.foundation.layout.BoxScope.TabletOverlays(
     val search = state.search
     val motion = MaterialTheme.motionScheme
     Noting(state)
+    Writing(state)
     val labels = state.labels
     BackPill(
         label = state.history.lastOrNull()?.let { labels?.getOrNull(it.page) ?: stringResource(Res.string.page_short, it.page + 1) },

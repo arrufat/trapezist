@@ -202,4 +202,6 @@
     <string name="highlight_links">Highlight links</string>
     <string name="rotate_view">Rotate view</string>
     <string name="reply">Reply</string>
+    <string name="text_tool">Text</string>
+    <string name="new_text">New text</string>
 </resources>

@@ -308,6 +308,7 @@ private val Annot.icon: DrawableResource
     get() = markup?.icon ?: when (type) {
         Annot.NOTE -> Res.drawable.ic_sticky_note_2
         Annot.INK -> Res.drawable.ic_stylus
+        Annot.FREE_TEXT -> Res.drawable.ic_title
         else -> Res.drawable.ic_draw
     }
 

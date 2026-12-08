@@ -127,6 +127,9 @@ internal class ReaderState(
     var dragging by mutableStateOf(false)
     var picked by mutableStateOf<Picked?>(null)
     var noting by mutableStateOf<Noting?>(null)
+
+    /** Text being written on a page, or changed */
+    var writing by mutableStateOf<Writing?>(null)
     var filling by mutableStateOf<Listed?>(null)
     var placing by mutableStateOf<Placing?>(null)
 
@@ -418,7 +421,10 @@ internal class ReaderState(
     fun openAnnot(listed: Listed) {
         // Clear of the title above it
         jump(listed.page, maxOf(0f, listed.annot.y0 - 72f))
-        if (listed.annot.type == Annot.NOTE) noting = listed.annot.noting(listed.page)
+        when (listed.annot.type) {
+            Annot.NOTE -> noting = listed.annot.noting(listed.page)
+            Annot.FREE_TEXT -> writing = listed.annot.writing(listed.page)
+        }
     }
 
     fun openLink(uri: String) = openUri(platform, uri, noApp)
@@ -458,6 +464,14 @@ internal class ReaderState(
             }
             return
         }
+        if (annotating && tool == Tool.Text) {
+            val hit = annotAt(annots, point, density)?.takeIf { it.annot.type == Annot.FREE_TEXT }
+            // Text changed, else new text with its first line where it's tapped
+            writing = hit?.annot?.writing(hit.page) ?: settings.let {
+                Writing(point.page, 0, point.x, point.y - it.freeTextSize * 0.6f, "", it.freeTextFont, it.freeTextSize, it.freeTextColor)
+            }
+            return
+        }
         if (annotating && tool == Tool.Note) {
             val hit = annotAt(annots, point, density)?.takeIf { it.annot.type == Annot.NOTE }
             // A note opened, else a new one centered where it's tapped
@@ -479,6 +493,7 @@ internal class ReaderState(
         when {
             hit == null -> if (!turnAt(at) && !keepsChrome) chrome = !chrome
             hit.annot.type == Annot.NOTE -> noting = hit.annot.noting(hit.page)
+            hit.annot.type == Annot.FREE_TEXT -> writing = hit.annot.writing(hit.page)
             hit.annot.type == Annot.STAMP -> hit.annot.let {
                 placing = Placing(hit.page, it.id, null, it.rect, (it.x1 - it.x0) / (it.y1 - it.y0), document.pageSizes[hit.page])
             }

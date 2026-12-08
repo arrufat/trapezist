@@ -61,7 +61,7 @@ import io.arrufat.trapezist.core.Selection
 import io.arrufat.trapezist.data.Settings
 
 /** What a finger does on the pages while annotating; [Hand] scrolls, as when reading */
-enum class Tool { Hand, Marker, Pen, Note }
+enum class Tool { Hand, Marker, Pen, Note, Text }
 
 /** Top app bar while annotating: active tool state, undo/redo, and save when modified */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -83,6 +83,7 @@ internal fun AnnotateTopBar(
             Tool.Marker -> settings.markKind.label
             Tool.Pen -> Res.string.pen
             Tool.Note -> Res.string.note
+            Tool.Text -> Res.string.text_tool
         },
     )
     TopAppBar(
@@ -154,6 +155,7 @@ internal fun AnnotateToolbar(
         VibrantToggleButton(tool == Tool.Marker, { onTool(if (it) Tool.Marker else Tool.Hand) }, settings.markKind.icon, settings.markKind.label)
         VibrantToggleButton(tool == Tool.Pen, { onTool(if (it) Tool.Pen else Tool.Hand) }, Res.drawable.ic_stylus, Res.string.pen)
         VibrantToggleButton(tool == Tool.Note, { onTool(if (it) Tool.Note else Tool.Hand) }, Res.drawable.ic_sticky_note_2, Res.string.note)
+        VibrantToggleButton(tool == Tool.Text, { onTool(if (it) Tool.Text else Tool.Hand) }, Res.drawable.ic_title, Res.string.text_tool)
         if (onSign != null) {
             IconButton(onClick = onSign, shapes = IconButtonDefaults.shapes()) {
                 Icon(painterResource(Res.drawable.ic_signature), contentDescription = stringResource(Res.string.signature))

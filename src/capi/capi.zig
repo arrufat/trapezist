@@ -1676,6 +1676,10 @@ test "C API marks text up, changes it, undoes, redoes, deletes and saves it" {
         try std.testing.expectEqual(@as(i32, 2), a.type);
         try std.testing.expectEqual(@as(i32, 1), a.font);
         try std.testing.expectApproxEqAbs(@as(f32, 12), a.font_size, 0.01);
+        // Its text's color
+        try std.testing.expect(a.has_color);
+        try std.testing.expectApproxEqAbs(@as(f32, 1), a.color[0], 0.01);
+        try std.testing.expectApproxEqAbs(@as(f32, 0), a.color[1], 0.01);
         try std.testing.expectApproxEqAbs(@as(f32, 40), a.rect.x0, 0.01);
         // Two lines of 1.2 em
         try std.testing.expect(a.rect.y1 - a.rect.y0 >= 2 * 12 * 1.2);
