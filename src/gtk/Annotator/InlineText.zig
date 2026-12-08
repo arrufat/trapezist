@@ -13,7 +13,7 @@ const InlineText = @This();
 
 /// MuPDF puts FreeText's first baseline 0.8 em below the rectangle top, lines 1.2 em apart
 pub const BASELINE_EM = 0.8;
-const LINE_HEIGHT_EM = 1.2;
+const LINE_HEIGHT_EM = Document.FREE_TEXT_LINE_EM;
 
 pub const Target = struct {
     page_index: usize,
@@ -34,17 +34,8 @@ pub const Target = struct {
     }
 };
 
-/// Rectangle for text of `width_pt` x `height_pt` at (x_pt, y_pt), with slack and even past
-/// the page edge: MuPDF wraps lines that don't fit, and the editor never wraps
-fn textRect(x_pt: f32, y_pt: f32, width_pt: f32, height_pt: f32, font_size: f32) RectPt {
-    const h = @max(height_pt, font_size * LINE_HEIGHT_EM);
-    return .{
-        .x0 = x_pt,
-        .y0 = y_pt,
-        .x1 = x_pt + width_pt + font_size * 0.5,
-        .y1 = y_pt + h + font_size * 0.2,
-    };
-}
+/// The editor never wraps, as MuPDF wraps only lines that don't fit
+const textRect = Document.freeTextRect;
 
 /// Rectangle committing `text` from the editor would give; measured by MuPDF in the font
 /// it draws with, so the two agree
@@ -56,9 +47,7 @@ pub fn fitTextRect(
     font_name: [:0]const u8,
     font_size: f32,
 ) RectPt {
-    const size = doc.freeTextSize(text, font_name);
-    const lines: f32 = @floatFromInt(size.lines);
-    return textRect(x_pt, y_pt, size.width_em * font_size, lines * font_size * LINE_HEIGHT_EM, font_size);
+    return doc.fitFreeText(text, x_pt, y_pt, font_name, font_size);
 }
 
 pub const Committed = struct {

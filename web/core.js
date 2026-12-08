@@ -244,8 +244,9 @@ export class Core {
 
     /**
      * [{ id, type, widget, readonly, hasColor, x0, y0, x1, y1, red, green, blue, borderWidth,
-     * fontSize, contents, author, modified, inReplyTo }] in drawing order: type as
-     * TPZ_ANNOT_*, widget as TPZ_WIDGET_*, color 0 to 1, modified in Unix seconds
+     * fontSize, contents, author, modified, inReplyTo, font }] in drawing order: type as
+     * TPZ_ANNOT_*, widget as TPZ_WIDGET_*, color 0 to 1, modified in Unix seconds, font as
+     * TPZ_FONT_*
      */
     pageAnnots(handle, page) {
         return this.#list(handle, (out, count) => this.#x.tpz_page_annots(handle, page, out, count), 80, (v, p) => {
@@ -267,6 +268,7 @@ export class Core {
                 author: author ? this.#string(author) : null,
                 modified: Number(v.getBigInt64(p + 64, true)),
                 inReplyTo: v.getInt32(p + 72, true),
+                font: v.getInt32(p + 76, true),
             };
         });
     }
@@ -340,6 +342,36 @@ export class Core {
             return this.#id(handle, (id) => this.#x.tpz_add_signature_memory(handle, page, data, image.length, x, y, maxW, maxH, id));
         } finally {
             this.#x.free(data);
+        }
+    }
+
+    /** A reply to annotation parent, threaded under it; its id */
+    addReply(handle, page, parent, text) {
+        const t = this.#cString(text);
+        try {
+            return this.#id(handle, (id) => this.#x.tpz_add_reply(handle, page, parent, t, id));
+        } finally {
+            this.#x.free(t);
+        }
+    }
+
+    /** Text with its box's corner at (x, y), sized to it; font as TPZ_FONT_*; its id */
+    addFreeText(handle, page, x, y, text, font, size, rgb) {
+        const t = this.#cString(text);
+        try {
+            return this.#withFloats([rgb], ([c]) => this.#id(handle, (id) => this.#x.tpz_add_free_text(handle, page, x, y, t, font, size, c, id)));
+        } finally {
+            this.#x.free(t);
+        }
+    }
+
+    /** Free text's text and style, its box sized anew from the same corner */
+    updateFreeText(handle, page, id, text, font, size, rgb) {
+        const t = this.#cString(text);
+        try {
+            this.#withFloats([rgb], ([c]) => this.#check(this.#x.tpz_update_free_text(handle, page, id, t, font, size, c), handle));
+        } finally {
+            this.#x.free(t);
         }
     }
 

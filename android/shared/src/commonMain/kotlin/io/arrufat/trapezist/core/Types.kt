@@ -99,7 +99,11 @@ class Annot(
     val modified: Long,
     /** The id of the annotation a reply answers; 0 if it's not one */
     val inReplyTo: Int,
+    /** Free text's, as [TextFont]'s ordinal */
+    val font: Int = 0,
 ) {
+    val textFont: TextFont get() = TextFont.entries.getOrElse(font) { TextFont.Sans }
+
     fun contains(x: Float, y: Float, slop: Float = 0f): Boolean = rectContains(x0, y0, x1, y1, x, y, slop)
 
     val markup: Markup? get() = Markup.entries.firstOrNull { it.type == type }
@@ -141,3 +145,6 @@ enum class Markup(val type: Int) {
  * pages themselves, their count, order or sizes, which everything read by page number must follow
  */
 class Changed(val page: Int?, val pages: Boolean = false)
+
+/** Free text's fonts, in the C API's order */
+enum class TextFont { Sans, Serif, Mono }

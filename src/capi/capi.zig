@@ -539,6 +539,7 @@ pub const Annot = extern struct {
     author: ?[*:0]const u8,
     modified: i64,
     in_reply_to: i32,
+    font: i32,
 };
 
 /// The annotations on `page`, in drawing order: one block for `tpz_free`, NULL when there
@@ -576,6 +577,7 @@ export fn tpz_page_annots(doc: *Document, page: i32, out: *?[*]Annot, count: *i3
             .author = if (a.author) |s| block.string(s) else null,
             .modified = a.modified,
             .in_reply_to = a.in_reply_to,
+            .font = @intFromEnum(Document.FreeTextFont.of(std.mem.sliceTo(&a.font_name, 0))),
         };
     }
     out.* = block.items.ptr;
@@ -695,6 +697,75 @@ export fn tpz_set_annot_contents(doc: *Document, page: i32, id: i32, text: [*:0]
         .status => |st| return st,
     };
     doc.setAnnotContents(i, id, std.mem.span(text), false) catch return .edit_failed;
+    return .ok;
+}
+
+export fn tpz_add_reply(doc: *Document, page: i32, parent: i32, text: [*:0]const u8, id: *i32) Status {
+    id.* = 0;
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    id.* = doc.addReply(i, parent, std.mem.span(text), false) catch return .edit_failed;
+    return .ok;
+}
+
+/// The font's PDF name; null if `font` is none of TPZ_FONT_*
+fn freeTextFont(font: i32) ?[:0]const u8 {
+    if (font < 0 or font > @intFromEnum(Document.FreeTextFont.mono)) return null;
+    const f: Document.FreeTextFont = @enumFromInt(font);
+    return f.pdfName();
+}
+
+fn validFontSize(size: f32) bool {
+    return size >= 1 and size <= 300;
+}
+
+export fn tpz_add_free_text(
+    doc: *Document,
+    page: i32,
+    x: f32,
+    y: f32,
+    text: [*:0]const u8,
+    font: i32,
+    font_size: f32,
+    rgb: *const [3]f32,
+    id: *i32,
+) Status {
+    id.* = 0;
+    const name = freeTextFont(font) orelse return .invalid_argument;
+    if (!validFontSize(font_size)) return .invalid_argument;
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    const t = std.mem.span(text);
+    const box = doc.fitFreeText(t, x, y, name, font_size).shiftedOnto(doc.page_sizes[i]);
+    id.* = doc.addFreeText(i, box, t, name, font_size, rgb.*) catch return .edit_failed;
+    return .ok;
+}
+
+export fn tpz_update_free_text(
+    doc: *Document,
+    page: i32,
+    id: i32,
+    text: [*:0]const u8,
+    font: i32,
+    font_size: f32,
+    rgb: *const [3]f32,
+) Status {
+    const name = freeTextFont(font) orelse return .invalid_argument;
+    if (!validFontSize(font_size)) return .invalid_argument;
+    const i = switch (editPage(doc, page)) {
+        .index => |i| i,
+        .status => |st| return st,
+    };
+    const corner = for (doc.getPageAnnots(i)) |a| {
+        if (a.obj_num == id) break a.rect;
+    } else return .edit_failed;
+    const t = std.mem.span(text);
+    const box = doc.fitFreeText(t, corner.x0, corner.y0, name, font_size).shiftedOnto(doc.page_sizes[i]);
+    doc.updateFreeText(i, id, box, t, name, font_size, rgb.*, false) catch return .edit_failed;
     return .ok;
 }
 
@@ -1576,6 +1647,51 @@ test "C API marks text up, changes it, undoes, redoes, deletes and saves it" {
     try std.testing.expectEqualStrings("Café ☕", std.mem.span(annots.?[@intCast(count - 1)].contents.?));
     tpz_free(annots);
     try std.testing.expectEqual(Status.ok, tpz_delete_annot(d, 1, note));
+
+    // A reply to the markup, threaded under it
+    var reply: i32 = 0;
+    try std.testing.expectEqual(Status.edit_failed, tpz_add_reply(d, 1, 99999, "Nobody", &reply));
+    try std.testing.expectEqual(Status.ok, tpz_add_reply(d, 1, changed_id, "Agreed", &reply));
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 1, &annots, &count));
+    {
+        defer tpz_free(annots);
+        const a = annots.?[@intCast(count - 1)];
+        try std.testing.expectEqual(reply, a.id);
+        try std.testing.expectEqual(changed_id, a.in_reply_to);
+        try std.testing.expectEqualStrings("Agreed", std.mem.span(a.contents.?));
+    }
+    try std.testing.expectEqual(Status.ok, tpz_delete_annot(d, 1, reply));
+
+    // Free text sized to its lines, then restyled: wider in a bigger size, from the same corner
+    var text: i32 = 0;
+    try std.testing.expectEqual(Status.invalid_argument, tpz_add_free_text(d, 1, 40, 50, "Hi", 3, 12, &red, &text));
+    try std.testing.expectEqual(Status.invalid_argument, tpz_add_free_text(d, 1, 40, 50, "Hi", 0, 0, &red, &text));
+    try std.testing.expectEqual(Status.ok, tpz_add_free_text(d, 1, 40, 50, "Two\nlines", 1, 12, &red, &text));
+    var first: Rect = undefined;
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 1, &annots, &count));
+    {
+        defer tpz_free(annots);
+        const a = annots.?[@intCast(count - 1)];
+        try std.testing.expectEqual(text, a.id);
+        try std.testing.expectEqual(@as(i32, 2), a.type);
+        try std.testing.expectEqual(@as(i32, 1), a.font);
+        try std.testing.expectApproxEqAbs(@as(f32, 12), a.font_size, 0.01);
+        try std.testing.expectApproxEqAbs(@as(f32, 40), a.rect.x0, 0.01);
+        // Two lines of 1.2 em
+        try std.testing.expect(a.rect.y1 - a.rect.y0 >= 2 * 12 * 1.2);
+        first = a.rect;
+    }
+    try std.testing.expectEqual(Status.ok, tpz_update_free_text(d, 1, text, "Two\nlines", 2, 24, &red));
+    try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 1, &annots, &count));
+    {
+        defer tpz_free(annots);
+        const a = annots.?[@intCast(count - 1)];
+        try std.testing.expectEqual(@as(i32, 2), a.font);
+        try std.testing.expectApproxEqAbs(first.x0, a.rect.x0, 0.01);
+        try std.testing.expectApproxEqAbs(first.y0, a.rect.y0, 0.01);
+        try std.testing.expect(a.rect.x1 - a.rect.x0 > first.x1 - first.x0);
+    }
+    try std.testing.expectEqual(Status.ok, tpz_delete_annot(d, 1, text));
 
     // Deleted and undone, so one is saved
     try std.testing.expectEqual(Status.ok, tpz_delete_annot(d, 1, changed_id));

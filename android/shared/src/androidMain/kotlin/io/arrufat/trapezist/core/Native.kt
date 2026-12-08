@@ -78,6 +78,13 @@ internal object Native {
 
     @JvmStatic external fun setAnnotContents(doc: Long, page: Int, id: Int, text: String)
 
+    @JvmStatic external fun addReply(doc: Long, page: Int, parent: Int, text: String): Int
+
+    /** [font] as [io.arrufat.trapezist.core.TextFont]'s ordinal, [size] in points */
+    @JvmStatic external fun addFreeText(doc: Long, page: Int, x: Float, y: Float, text: String, font: Int, size: Float, rgb: FloatArray): Int
+
+    @JvmStatic external fun updateFreeText(doc: Long, page: Int, id: Int, text: String, font: Int, size: Float, rgb: FloatArray)
+
     @JvmStatic external fun toggleWidget(doc: Long, page: Int, id: Int)
 
     @JvmStatic external fun setTextWidgetValue(doc: Long, page: Int, id: Int, text: String)

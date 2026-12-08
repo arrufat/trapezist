@@ -67,7 +67,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     J.outline_item_new = (*env)->GetMethodID(env, J.outline_item, "<init>", "(Ljava/lang/String;IFI)V");
     if (!J.outline_item_new) return JNI_ERR;
     J.annot_new = (*env)->GetMethodID(env, J.annot, "<init>",
-                                      "(IIIZZFFFFFFFFFLjava/lang/String;Ljava/lang/String;JI)V");
+                                      "(IIIZZFFFFFFFFFLjava/lang/String;Ljava/lang/String;JII)V");
     if (!J.annot_new) return JNI_ERR;
     J.bitmap_create = (*env)->GetStaticMethodID(env, J.bitmap, "createBitmap",
                                                 "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;");
@@ -563,7 +563,7 @@ JNIEXPORT jobjectArray JNICALL Java_io_arrufat_trapezist_core_Native_pageAnnots(
         jobject annot = (*env)->NewObject(env, J.annot, J.annot_new, a->id, a->type, a->widget, (jboolean)a->readonly,
                                           (jboolean)a->has_color, a->rect.x0, a->rect.y0, a->rect.x1, a->rect.y1,
                                           a->color[0], a->color[1], a->color[2], a->border_width, a->font_size,
-                                          contents, author, (jlong)a->modified, a->in_reply_to);
+                                          contents, author, (jlong)a->modified, a->in_reply_to, a->font);
         if (contents) (*env)->DeleteLocalRef(env, contents);
         if (author) (*env)->DeleteLocalRef(env, author);
         if (!annot) { array = NULL; break; }
@@ -666,6 +666,45 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_setAnnotContents(JN
     tpz_status st = tpz_set_annot_contents(DOC(doc), page, id, t);
     free(t);
     if (st != TPZ_OK) throw_doc(env, st, doc, "Can't change the note");
+}
+
+/* Returns the reply's id */
+JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addReply(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                      jint parent, jstring text) {
+    char *t = jstring_to_utf8(env, text);
+    if (!t) return 0;
+    int32_t id;
+    tpz_status st = tpz_add_reply(DOC(doc), page, parent, t, &id);
+    free(t);
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't add the reply");
+    return id;
+}
+
+/* Returns the new free text's id */
+JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addFreeText(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                         jfloat x, jfloat y, jstring text, jint font,
+                                                                         jfloat size, jfloatArray rgb) {
+    float color[3];
+    if (!read_rgb(env, rgb, color)) return 0;
+    char *t = jstring_to_utf8(env, text);
+    if (!t) return 0;
+    int32_t id;
+    tpz_status st = tpz_add_free_text(DOC(doc), page, x, y, t, font, size, color, &id);
+    free(t);
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't add the text");
+    return id;
+}
+
+JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_updateFreeText(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                            jint id, jstring text, jint font, jfloat size,
+                                                                            jfloatArray rgb) {
+    float color[3];
+    if (!read_rgb(env, rgb, color)) return;
+    char *t = jstring_to_utf8(env, text);
+    if (!t) return;
+    tpz_status st = tpz_update_free_text(DOC(doc), page, id, t, font, size, color);
+    free(t);
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't change the text");
 }
 
 JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_toggleWidget(JNIEnv *env, jclass cls, jlong doc, jint page,

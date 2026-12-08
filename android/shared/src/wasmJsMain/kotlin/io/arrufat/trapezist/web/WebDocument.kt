@@ -119,7 +119,7 @@ internal class WebDocument private constructor(
             a.id, a.type, a.widget, a.readonly, a.hasColor,
             a.x0.toFloat(), a.y0.toFloat(), a.x1.toFloat(), a.y1.toFloat(),
             a.red.toFloat(), a.green.toFloat(), a.blue.toFloat(),
-            a.borderWidth.toFloat(), a.fontSize.toFloat(), a.contents, a.author, a.modified.toLong(), a.inReplyTo,
+            a.borderWidth.toFloat(), a.fontSize.toFloat(), a.contents, a.author, a.modified.toLong(), a.inReplyTo, a.font,
         )
     }
 
@@ -138,6 +138,16 @@ internal class WebDocument private constructor(
 
     override suspend fun addNote(page: Int, x: Float, y: Float, rgb: FloatArray, text: String): Int =
         int(js.invoke("addNote", page.toJsNumber(), x.js, y.js, floats(rgb), text.toJsString()))
+
+    override suspend fun addReply(page: Int, parent: Int, text: String): Int =
+        int(js.invoke("addReply", page.toJsNumber(), parent.toJsNumber(), text.toJsString()))
+
+    override suspend fun addFreeText(page: Int, x: Float, y: Float, text: String, font: Int, size: Float, rgb: FloatArray): Int =
+        int(js.invoke("addFreeText", page.toJsNumber(), x.js, y.js, text.toJsString(), font.toJsNumber(), size.js, floats(rgb)))
+
+    override suspend fun updateFreeText(page: Int, id: Int, text: String, font: Int, size: Float, rgb: FloatArray) {
+        js.invoke("updateFreeText", page.toJsNumber(), id.toJsNumber(), text.toJsString(), font.toJsNumber(), size.js, floats(rgb))
+    }
 
     override suspend fun setContents(page: Int, id: Int, text: String) {
         js.invoke("setAnnotContents", page.toJsNumber(), id.toJsNumber(), text.toJsString())
@@ -284,6 +294,7 @@ private external interface JsAnnot : JsRect {
     val author: String?
     val modified: Double
     val inReplyTo: Int
+    val font: Int
 }
 
 private external interface JsChanged : JsAny {

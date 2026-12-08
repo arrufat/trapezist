@@ -2339,6 +2339,28 @@ pub fn addFreeText(
     return self.addAnnot(page_index, "Add Text", false, freeTextSpec(rect, text_z, font_name_z, font_size, rgb));
 }
 
+/// MuPDF puts FreeText's lines 1.2 em apart
+pub const FREE_TEXT_LINE_EM = 1.2;
+
+/// Rectangle for text of `width_pt` x `height_pt` at (x_pt, y_pt), with slack and even past
+/// the page edge: MuPDF wraps lines that don't fit
+pub fn freeTextRect(x_pt: f32, y_pt: f32, width_pt: f32, height_pt: f32, font_size: f32) SelectionRect {
+    const h = @max(height_pt, font_size * FREE_TEXT_LINE_EM);
+    return .{
+        .x0 = x_pt,
+        .y0 = y_pt,
+        .x1 = x_pt + width_pt + font_size * 0.5,
+        .y1 = y_pt + h + font_size * 0.2,
+    };
+}
+
+/// Rectangle `text` needs at (x_pt, y_pt), measured by MuPDF in the font it draws with
+pub fn fitFreeText(self: *Document, text: []const u8, x_pt: f32, y_pt: f32, font_name: [:0]const u8, font_size: f32) SelectionRect {
+    const size = self.freeTextSize(text, font_name);
+    const lines: f32 = @floatFromInt(size.lines);
+    return freeTextRect(x_pt, y_pt, size.width_em * font_size, lines * font_size * FREE_TEXT_LINE_EM, font_size);
+}
+
 /// Widest line in ems and line count, as MuPDF lays out unwrapped FreeText
 pub fn freeTextSize(self: *Document, text: []const u8, font_name: [:0]const u8) struct { width_em: f32, lines: usize } {
     var width: f32 = 0;

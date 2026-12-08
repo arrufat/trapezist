@@ -104,6 +104,14 @@ internal class JniDocument private constructor(
 
     override suspend fun setContents(page: Int, id: Int, text: String) = onThread { Native.setAnnotContents(handle, page, id, text) }
 
+    override suspend fun addReply(page: Int, parent: Int, text: String) = onThread { Native.addReply(handle, page, parent, text) }
+
+    override suspend fun addFreeText(page: Int, x: Float, y: Float, text: String, font: Int, size: Float, rgb: FloatArray) =
+        onThread { Native.addFreeText(handle, page, x, y, text, font, size, rgb) }
+
+    override suspend fun updateFreeText(page: Int, id: Int, text: String, font: Int, size: Float, rgb: FloatArray) =
+        onThread { Native.updateFreeText(handle, page, id, text, font, size, rgb) }
+
     override suspend fun toggle(page: Int, id: Int) = onThread { Native.toggleWidget(handle, page, id) }
 
     override suspend fun fill(page: Int, id: Int, text: String) = onThread { Native.setTextWidgetValue(handle, page, id, text) }

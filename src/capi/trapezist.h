@@ -235,6 +235,13 @@ enum {
     TPZ_WIDGET_OTHER = 4,
 };
 
+/* Free text's fonts, as tpz_annot.font gives them and tpz_add_free_text takes them */
+enum {
+    TPZ_FONT_SANS = 0,
+    TPZ_FONT_SERIF = 1,
+    TPZ_FONT_MONO = 2,
+};
+
 /* Text markup, as tpz_add_text_markup and tpz_remark take it */
 enum {
     TPZ_MARKUP_HIGHLIGHT = 0,
@@ -257,6 +264,7 @@ typedef struct {
     const char *author;   /* NULL for none */
     int64_t modified;     /* Unix seconds; 0 if unknown */
     int32_t in_reply_to;  /* the id a reply answers; 0 if it's not one */
+    int32_t font;         /* free text's TPZ_FONT_* */
 } tpz_annot;
 
 /* The annotations on page, in the order they're drawn; one block, NULL when there are none */
@@ -287,6 +295,17 @@ tpz_status tpz_add_note(tpz_document *doc, int32_t page, float x, float y, const
                         const char *text, int32_t *id);
 /* A note's text, or any annotation's comment */
 tpz_status tpz_set_annot_contents(tpz_document *doc, int32_t page, int32_t id, const char *text);
+/* A reply to annotation parent, answering its comment as other readers thread them: a
+ * hidden note at its corner */
+tpz_status tpz_add_reply(tpz_document *doc, int32_t page, int32_t parent, const char *text, int32_t *id);
+
+/* Text written on the page, its box's top-left corner at (x, y), sized to the text in font
+ * (TPZ_FONT_*) at font_size points, 1 to 300, and kept on the page; lines end at "\n" */
+tpz_status tpz_add_free_text(tpz_document *doc, int32_t page, float x, float y, const char *text,
+                             int32_t font, float font_size, const float rgb[3], int32_t *id);
+/* Free text's text and style, its box sized to them anew from the same corner */
+tpz_status tpz_update_free_text(tpz_document *doc, int32_t page, int32_t id, const char *text,
+                                int32_t font, float font_size, const float rgb[3]);
 
 /* A picture of a signature from the image file at path, fitted in the box at (x, y), max_w by
  * max_h, keeping its proportions */

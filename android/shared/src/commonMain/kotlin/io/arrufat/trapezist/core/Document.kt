@@ -160,6 +160,17 @@ abstract class Document : AutoCloseable {
     /** A note's text, or another annotation's comment */
     abstract suspend fun setContents(page: Int, id: Int, text: String)
 
+    /** A reply to annotation [parent], threaded under it as other readers show it; its id */
+    abstract suspend fun addReply(page: Int, parent: Int, text: String): Int
+
+    /** Text on the page, its box's top-left corner at ([x], [y]) and sized to it; its id */
+    suspend fun addFreeText(page: Int, x: Float, y: Float, text: String, font: TextFont, size: Float, color: Int): Int =
+        addFreeText(page, x, y, text, font.ordinal, size, channels(color))
+
+    /** Free text [id]'s text and style, its box sized anew from the same corner */
+    suspend fun updateFreeText(page: Int, id: Int, text: String, font: TextFont, size: Float, color: Int) =
+        updateFreeText(page, id, text, font.ordinal, size, channels(color))
+
     /**
      * Checks or unchecks a checkbox, or chooses a radio button, unchoosing others in its group on
      * any page
@@ -261,6 +272,10 @@ abstract class Document : AutoCloseable {
     protected abstract suspend fun addInk(page: Int, strokes: IntArray, points: FloatArray, width: Float, rgb: FloatArray, opacity: Float): Int
 
     protected abstract suspend fun addNote(page: Int, x: Float, y: Float, rgb: FloatArray, text: String): Int
+
+    protected abstract suspend fun addFreeText(page: Int, x: Float, y: Float, text: String, font: Int, size: Float, rgb: FloatArray): Int
+
+    protected abstract suspend fun updateFreeText(page: Int, id: Int, text: String, font: Int, size: Float, rgb: FloatArray)
 
     protected abstract suspend fun transformAnnot(page: Int, id: Int, matrix: FloatArray, borderScale: Float)
 
