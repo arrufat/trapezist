@@ -3,6 +3,9 @@ package io.arrufat.trapezist.reader
 import io.arrufat.trapezist.resources.*
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.material3.VerticalFloatingToolbar
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
@@ -16,7 +19,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
+import io.arrufat.trapezist.statusBarsAlways
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
@@ -84,7 +87,7 @@ internal fun AnnotateTopBar(
     )
     TopAppBar(
         modifier = modifier,
-        windowInsets = WindowInsets.statusBars,
+        windowInsets = WindowInsets.statusBarsAlways,
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         title = {
             Text(
@@ -134,20 +137,20 @@ internal fun AnnotateToolbar(
     onSign: (() -> Unit)?,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Down the end edge, as on tablets, rather than across the bottom */
+    vertical: Boolean = false,
 ) {
     val styled = tool == Tool.Marker || tool == Tool.Pen
     // Closed again whenever the style button goes away
     var choosing by remember(styled) { mutableStateOf(false) }
-    HorizontalFloatingToolbar(
-        expanded = true,
-        modifier = modifier,
-        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-        floatingActionButton = {
-            VibrantFloatingActionButton(onClick = onDone) {
-                Icon(painterResource(Res.drawable.ic_check), contentDescription = stringResource(Res.string.done))
-            }
-        },
-    ) {
+    val done: @Composable () -> Unit = {
+        VibrantFloatingActionButton(onClick = onDone) {
+            Icon(painterResource(Res.drawable.ic_check), contentDescription = stringResource(Res.string.done))
+        }
+    }
+    val colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()
+    val motion = MaterialTheme.motionScheme
+    val tools: @Composable () -> Unit = {
         VibrantToggleButton(tool == Tool.Marker, { onTool(if (it) Tool.Marker else Tool.Hand) }, settings.markKind.icon, settings.markKind.label)
         VibrantToggleButton(tool == Tool.Pen, { onTool(if (it) Tool.Pen else Tool.Hand) }, Res.drawable.ic_stylus, Res.string.pen)
         VibrantToggleButton(tool == Tool.Note, { onTool(if (it) Tool.Note else Tool.Hand) }, Res.drawable.ic_sticky_note_2, Res.string.note)
@@ -158,8 +161,10 @@ internal fun AnnotateToolbar(
         }
         AnimatedVisibility(
             visible = styled,
-            enter = expandHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-            exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            enter = (if (vertical) expandVertically(motion.fastSpatialSpec()) else expandHorizontally(motion.fastSpatialSpec())) +
+                fadeIn(motion.fastEffectsSpec()),
+            exit = (if (vertical) shrinkVertically(motion.fastSpatialSpec()) else shrinkHorizontally(motion.fastSpatialSpec())) +
+                fadeOut(motion.fastEffectsSpec()),
         ) {
             val pen = tool == Tool.Pen
             val color = if (pen) settings.penColor else settings.markColor
@@ -211,6 +216,11 @@ internal fun AnnotateToolbar(
                 }
             }
         }
+    }
+    if (vertical) {
+        VerticalFloatingToolbar(expanded = true, floatingActionButton = done, modifier = modifier, colors = colors) { tools() }
+    } else {
+        HorizontalFloatingToolbar(expanded = true, floatingActionButton = done, modifier = modifier, colors = colors) { tools() }
     }
 }
 

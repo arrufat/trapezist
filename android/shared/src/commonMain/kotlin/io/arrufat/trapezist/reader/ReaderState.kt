@@ -188,7 +188,8 @@ internal class ReaderState(
                 val start = info.startOf(it)
                 line >= start && line < start + it.size
             }
-            page = item?.let { rows.first(it.index) } ?: currentPage.value
+            // Side by side, the later page's headings count down to the line too
+            page = item?.let { rows.pages(it.index).last } ?: currentPage.value
             y = placementOf(rows, list, zoom, page)?.toPoints(Offset(0f, line))?.y ?: 0f
         }
         // The first heading past the line, and the one before it reached
@@ -209,8 +210,11 @@ internal class ReaderState(
             else -> ChromeMode.Reading
         }
 
+    /** The bars stay whatever happens, as on tablets */
+    var keepsChrome by mutableStateOf(false)
+
     /** Kept in view while searching or annotating */
-    val chromeVisible: Boolean get() = chrome || search.active || annotating
+    val chromeVisible: Boolean get() = chrome || keepsChrome || search.active || annotating
 
     val shownTab: PanelTab get() = if (tab == PanelTab.Results && !search.active) PanelTab.Contents else tab
 
@@ -425,7 +429,7 @@ internal class ReaderState(
     private suspend fun handleTap(at: Offset) {
         val point = pagePointAt(rows, list, zoom, at)
         if (point == null) {
-            if (!turnAt(at)) chrome = !chrome
+            if (!turnAt(at) && !keepsChrome) chrome = !chrome
             return
         }
         val annots = if (document.isPdf) document.annots(point.page) else emptyList()
@@ -465,7 +469,7 @@ internal class ReaderState(
         }
         val hit = if (document.isPdf) annotAt(annots, point, density) else null
         when {
-            hit == null -> if (!turnAt(at)) chrome = !chrome
+            hit == null -> if (!turnAt(at) && !keepsChrome) chrome = !chrome
             hit.annot.type == Annot.NOTE -> noting = hit.annot.noting(hit.page)
             hit.annot.type == Annot.STAMP -> hit.annot.let {
                 placing = Placing(hit.page, it.id, null, it.rect, (it.x1 - it.x0) / (it.y1 - it.y0), document.pageSizes[hit.page])

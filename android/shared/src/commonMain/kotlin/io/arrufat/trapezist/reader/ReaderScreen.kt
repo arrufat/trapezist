@@ -10,7 +10,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -66,6 +72,9 @@ private val ToolbarRoom = 96.dp
 
 /** How long the page shows after a turn, the bars away */
 private const val PillTime = 1500L
+
+/** Between a tablet's bars and the pages */
+private val TabletMargin = 16.dp
 
 /** How far up the back pill goes to clear the floating toolbar */
 private val ToolbarClearance = 80.dp
@@ -163,11 +172,15 @@ fun Reader(
     val navBottom = WindowInsets.navigationBarsAlways.asPaddingValues().calculateBottomPadding()
     // The keyboard while searching, else the navigation bar
     val bottomInset = maxOf(navBottom, WindowInsets.ime.asPaddingValues().calculateBottomPadding())
-    val clearTop = bars.calculateTopPadding() + 64.dp
-    val listBottom = navBottom + ToolbarRoom
+    // As on the desktop, a tablet's bars stay, its top bar above the pages; a phone's float over
+    // them, the pages starting and ending clear of them
+    val tablet = window.isTablet
+    state.keepsChrome = tablet
+    val clearTop = if (tablet) TabletMargin else bars.calculateTopPadding() + 64.dp
+    val listBottom = navBottom + if (tablet) TabletMargin else ToolbarRoom
     with(density) {
         state.clearTop = clearTop.roundToPx()
-        state.clearBottom = (bottomInset + ToolbarRoom).roundToPx()
+        state.clearBottom = (bottomInset + if (tablet && !search.active) TabletMargin else ToolbarRoom).roundToPx()
     }
     // Typing pauses before each search; the page being read is searched first
     LaunchedEffect(search.active, search.query, search.options) {
@@ -190,40 +203,48 @@ fun Reader(
     val typing = search.active || state.goTo || state.display || state.noting != null || state.signing || state.signingPad
     LaunchedEffect(typing) { if (!typing) keys.requestFocus() }
     val panel = state.panelContent()
-    Row(
+    Column(
         Modifier
             .fillMaxSize()
             .focusRequester(keys)
             .onKeyEvent { state.onKey(it, onOpen, onSave, onBack) }
             .focusable(),
     ) {
-        AnimatedVisibility(
-            visible = wide && state.panel,
-            enter = expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
-            exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
-        ) {
-            PanelPane(
-                panel,
-                state.shownTab,
-                onTab = { state.tab = it },
-                onJump = state.jump,
-                onResult = state::showResult,
-                onAnnot = state::openAnnot,
-                onClose = { state.panel = false },
-            )
-        }
-        PageView(
-            state,
-            top = clearTop,
-            bottom = listBottom,
-            barsTop = bars.calculateTopPadding(),
-            barsBottom = navBottom,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .nestedScroll(hideOnScroll),
-        ) {
-            PhoneChrome(state, opened, settings, bottomInset, bars.calculateTopPadding(), onBack, onOpen, onSave, onSaveCopy, onUpdateSettings)
+        if (tablet) TabletBar(state, opened, onBack, onOpen, onSave, onSaveCopy)
+        // The top bar took the status bar's room, so the pane doesn't again
+        Row(Modifier.weight(1f).consumeWindowInsets(if (tablet) WindowInsets.statusBarsAlways else WindowInsets(0))) {
+            AnimatedVisibility(
+                visible = wide && state.panel,
+                enter = expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
+                PanelPane(
+                    panel,
+                    state.shownTab,
+                    onTab = { state.tab = it },
+                    onJump = state.jump,
+                    onResult = state::showResult,
+                    onAnnot = state::openAnnot,
+                    onClose = { state.panel = false },
+                )
+            }
+            PageView(
+                state,
+                top = clearTop,
+                bottom = listBottom,
+                barsTop = if (tablet) 0.dp else bars.calculateTopPadding(),
+                barsBottom = navBottom,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .then(if (tablet) Modifier else Modifier.nestedScroll(hideOnScroll)),
+            ) {
+                if (tablet) {
+                    TabletOverlays(state, settings, bottomInset, onUpdateSettings)
+                } else {
+                    PhoneChrome(state, opened, settings, bottomInset, bars.calculateTopPadding(), onBack, onOpen, onSave, onSaveCopy, onUpdateSettings)
+                }
+            }
         }
     }
     ReaderDialogs(state, settings, panel, window, sheetPanel = !wide && state.panel, onUpdateSettings) { change ->
@@ -248,26 +269,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
     val document = opened.document
     val search = state.search
     val focusManager = LocalFocusManager.current
-    state.noting?.let { note ->
-        NoteSheet(
-            note,
-            onSave = { text ->
-                state.noting = null
-                state.editPage(note.page) {
-                    if (note.id == 0) {
-                        document.addNote(note.page, note.x, note.y, NoteColor, text)
-                    } else {
-                        document.setContents(note.page, note.id, text)
-                    }
-                }
-            },
-            onDelete = {
-                state.noting = null
-                state.delete(note.page, note.id)
-            },
-            onDismiss = { state.noting = null },
-        )
-    }
+    Noting(state)
 
     val chromeVisible = state.chromeVisible
     StatusBarScrim(statusBar, chromeVisible)
@@ -383,6 +385,151 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
                 }
             }
         }
+    }
+}
+
+/** A note being written, in a sheet */
+@Composable
+private fun Noting(state: ReaderState) {
+    val document = state.document
+    val note = state.noting ?: return
+    NoteSheet(
+        note,
+        onSave = { text ->
+            state.noting = null
+            state.editPage(note.page) {
+                if (note.id == 0) {
+                    document.addNote(note.page, note.x, note.y, NoteColor, text)
+                } else {
+                    document.setContents(note.page, note.id, text)
+                }
+            }
+        },
+        onDelete = {
+            state.noting = null
+            state.delete(note.page, note.id)
+        },
+        onDismiss = { state.noting = null },
+    )
+}
+
+/** A tablet's top bar: the desktop's header bar, or the search's or annotating's in its place */
+@Composable
+private fun TabletBar(
+    state: ReaderState,
+    opened: Opened,
+    onBack: () -> Unit,
+    onOpen: () -> Unit,
+    onSave: () -> Unit,
+    onSaveCopy: () -> Unit,
+) {
+    val document = opened.document
+    val search = state.search
+    val focusManager = LocalFocusManager.current
+    val motion = MaterialTheme.motionScheme
+    AnimatedContent(
+        targetState = state.chromeMode,
+        transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
+        label = "tabletBar",
+    ) { mode ->
+        when (mode) {
+            ChromeMode.Searching -> SearchTopBar(search, document.pageCount, onSubmit = { focusManager.clearFocus() })
+            ChromeMode.Annotating -> AnnotateTopBar(
+                tool = state.tool,
+                settings = state.settings,
+                edits = opened.edits,
+                canUndo = state.canUndo,
+                canRedo = state.canRedo,
+                onUndo = { state.undoOrRedo(false) },
+                onRedo = { state.undoOrRedo(true) },
+                onSave = onSave,
+            )
+            ChromeMode.Reading -> {
+                val page = state.currentPage.value
+                TabletTopBar(
+                    title = document.name,
+                    chapter = state.chapter.value,
+                    edits = opened.edits,
+                    page = pageText(page, state.labels?.getOrNull(page), document.pageCount),
+                    sidebar = state.panel,
+                    onSidebar = { state.panel = it },
+                    onBack = onBack,
+                    onSave = onSave,
+                    onCounter = { state.goTo = true },
+                    onZoom = { state.zoomStep(it) },
+                    onSearch = { search.active = true },
+                    onDisplay = { state.display = true },
+                    onAnnotate = if (document.isPdf) ({ state.annotating = true }) else null,
+                    onOpen = onOpen,
+                    onSaveCopy = if (document.isPdf) onSaveCopy else null,
+                    onOrganize = state.organize,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * What floats over a tablet's pages: the search's steps at the bottom, the annotating tools down
+ * the end edge, the back pill and the note sheet
+ */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.TabletOverlays(
+    state: ReaderState,
+    settings: Settings,
+    bottomInset: androidx.compose.ui.unit.Dp,
+    onUpdateSettings: ((Settings) -> Settings) -> Unit,
+) {
+    val search = state.search
+    val motion = MaterialTheme.motionScheme
+    Noting(state)
+    val labels = state.labels
+    BackPill(
+        label = state.history.lastOrNull()?.let { labels?.getOrNull(it.page) ?: stringResource(Res.string.page_short, it.page + 1) },
+        bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset + if (search.active) ToolbarClearance else 0.dp,
+        onBack = state::back,
+        onForget = { state.history.clear() },
+    )
+    AnimatedVisibility(
+        visible = search.active,
+        modifier = Modifier.align(Alignment.BottomCenter),
+        enter = slideInVertically(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()),
+        exit = slideOutVertically(motion.fastSpatialSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
+    ) {
+        SearchToolbar(
+            search,
+            results = state.panel && state.shownTab == PanelTab.Results,
+            onPrevious = { state.stepMatch(-1) },
+            onNext = { state.stepMatch(1) },
+            onResultsChange = {
+                if (it) state.tab = PanelTab.Results
+                state.panel = it
+            },
+            modifier = Modifier.padding(bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset),
+        )
+    }
+    AnimatedVisibility(
+        visible = state.annotating,
+        modifier = Modifier.align(Alignment.CenterEnd),
+        enter = slideInHorizontally(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()),
+        exit = slideOutHorizontally(motion.fastSpatialSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
+    ) {
+        AnnotateToolbar(
+            tool = state.tool,
+            onTool = {
+                state.settle()
+                state.tool = it
+            },
+            settings = settings,
+            onUpdateSettings = onUpdateSettings,
+            onSign = {
+                state.settle()
+                state.signing = true
+            }.takeIf { state.platform.signatures != null },
+            onDone = state::stopAnnotating,
+            modifier = Modifier.padding(end = FloatingToolbarDefaults.ScreenOffset),
+            vertical = true,
+        )
     }
 }
 

@@ -150,7 +150,6 @@ internal fun ReaderTopBar(
     onSave: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val motion = MaterialTheme.motionScheme
     TopAppBar(
         modifier = modifier,
         // Where the status bar is, shown or not, so the bar doesn't jump as it comes back
@@ -161,57 +160,181 @@ internal fun ReaderTopBar(
                 Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.back))
             }
         },
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.animateContentSize()) {
-                if (edits.unsaved) {
-                    val unsaved = stringResource(Res.string.unsaved)
-                    Box(
-                        Modifier
-                            .padding(end = 8.dp)
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                            .semantics { contentDescription = unsaved },
-                    )
+        title = { UnsavedTitle(title, edits) },
+        subtitle = { Chapter(chapter) },
+        actions = { SaveButton(edits, onSave) },
+    )
+}
+
+/** The document's name, after a dot while it has changes not saved */
+@Composable
+private fun UnsavedTitle(title: String, edits: Edits) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.animateContentSize()) {
+        if (edits.unsaved) {
+            val unsaved = stringResource(Res.string.unsaved)
+            Box(
+                Modifier
+                    .padding(end = 8.dp)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+                    .semantics { contentDescription = unsaved },
+            )
+        }
+        Text(title, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+    }
+}
+
+/** The chapter being read, changing as the pages go by */
+@Composable
+private fun Chapter(chapter: String?) {
+    val motion = MaterialTheme.motionScheme
+    AnimatedContent(
+        targetState = chapter,
+        transitionSpec = {
+            (fadeIn(motion.defaultEffectsSpec()) + slideInVertically(motion.defaultSpatialSpec()) { it / 2 }) togetherWith
+                fadeOut(motion.fastEffectsSpec())
+        },
+        label = "chapter",
+    ) { shown ->
+        if (shown != null) Text(shown, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** While there are changes not saved */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun SaveButton(edits: Edits, onSave: () -> Unit) {
+    if (!edits.unsaved) return
+    FilledTonalButton(
+        onClick = onSave,
+        enabled = !edits.saving,
+        shapes = ButtonDefaults.shapes(),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 40.dp),
+    ) {
+        if (edits.saving) {
+            LoadingIndicator(Modifier.size(24.dp))
+        } else {
+            Text(stringResource(Res.string.save))
+        }
+    }
+}
+
+/**
+ * As the desktop's header bar, always there: the sidebar, the document and its chapter, the page,
+ * zoom, search, display, annotating, saving and the rest in a menu
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun TabletTopBar(
+    title: String,
+    chapter: String?,
+    edits: Edits,
+    page: String,
+    sidebar: Boolean,
+    onSidebar: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    onSave: () -> Unit,
+    onCounter: () -> Unit,
+    onZoom: (Float) -> Unit,
+    onSearch: () -> Unit,
+    onDisplay: () -> Unit,
+    onAnnotate: (() -> Unit)?,
+    onOpen: () -> Unit,
+    onSaveCopy: (() -> Unit)?,
+    onOrganize: (() -> Unit)?,
+) {
+    TopAppBar(
+        windowInsets = WindowInsets.statusBarsAlways,
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        navigationIcon = {
+            Row {
+                IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.back))
                 }
-                Text(
-                    title,
-                    maxLines = 1,
-                    overflow = TextOverflow.MiddleEllipsis,
-                )
+                IconToggleButton(checked = sidebar, onCheckedChange = onSidebar, shapes = IconButtonDefaults.toggleableShapes()) {
+                    Icon(painterResource(Res.drawable.ic_toc), contentDescription = stringResource(Res.string.sidebar))
+                }
             }
         },
-        // The chapter being read, changing as the pages go by
-        subtitle = {
-            AnimatedContent(
-                targetState = chapter,
-                transitionSpec = {
-                    (fadeIn(motion.defaultEffectsSpec()) + slideInVertically(motion.defaultSpatialSpec()) { it / 2 }) togetherWith
-                        fadeOut(motion.fastEffectsSpec())
-                },
-                label = "chapter",
-            ) { shown ->
-                if (shown != null) Text(shown, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        },
+        title = { UnsavedTitle(title, edits) },
+        subtitle = { Chapter(chapter) },
         actions = {
-            if (edits.unsaved) {
-                FilledTonalButton(
-                    onClick = onSave,
-                    enabled = !edits.saving,
-                    shapes = ButtonDefaults.shapes(),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    modifier = Modifier.padding(end = 8.dp).heightIn(min = 40.dp),
-                ) {
-                    if (edits.saving) {
-                        LoadingIndicator(Modifier.size(24.dp))
-                    } else {
-                        Text(stringResource(Res.string.save))
-                    }
+            SaveButton(edits, onSave)
+            TextButton(
+                onClick = onCounter,
+                shapes = ButtonDefaults.shapes(),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                modifier = Modifier.widthIn(max = 160.dp),
+            ) {
+                Text(page, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = { onZoom(1 / ZoomStep) }, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_zoom_out), contentDescription = stringResource(Res.string.zoom_out))
+            }
+            IconButton(onClick = { onZoom(ZoomStep) }, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_zoom_in), contentDescription = stringResource(Res.string.zoom_in))
+            }
+            IconButton(onClick = onSearch, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_search), contentDescription = stringResource(Res.string.search))
+            }
+            IconButton(onClick = onDisplay, shapes = IconButtonDefaults.shapes()) {
+                Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.display_options))
+            }
+            if (onAnnotate != null) {
+                IconButton(onClick = onAnnotate, shapes = IconButtonDefaults.shapes()) {
+                    Icon(painterResource(Res.drawable.ic_draw), contentDescription = stringResource(Res.string.annotate))
                 }
             }
+            MoreMenu(onOpen, onSaveCopy, onOrganize)
         },
     )
+}
+
+/** What there's no room for in a bar: opening another document, saving a copy, organizing */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun MoreMenu(onOpen: (() -> Unit)?, onSaveCopy: (() -> Unit)?, onOrganize: (() -> Unit)?) {
+    if (onOpen == null && onSaveCopy == null && onOrganize == null) return
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
+            Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            if (onOpen != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(Res.string.open)) },
+                    leadingIcon = { Icon(painterResource(Res.drawable.ic_folder_open), contentDescription = null) },
+                    onClick = {
+                        menu = false
+                        onOpen()
+                    },
+                )
+            }
+            if (onSaveCopy != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(Res.string.save_copy)) },
+                    leadingIcon = { Icon(painterResource(Res.drawable.ic_save_as), contentDescription = null) },
+                    onClick = {
+                        menu = false
+                        onSaveCopy()
+                    },
+                )
+            }
+            if (onOrganize != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(Res.string.organize_pages)) },
+                    leadingIcon = { Icon(painterResource(Res.drawable.ic_edit_document), contentDescription = null) },
+                    onClick = {
+                        menu = false
+                        onOrganize()
+                    },
+                )
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -231,8 +354,6 @@ internal fun Toolbar(
     onAnnotate: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    var menu by remember { mutableStateOf(false) }
-    val hasMenu = onAnnotate != null || onSaveCopy != null || onOrganize != null
     HorizontalFloatingToolbar(
         expanded = true,
         modifier = modifier,
@@ -271,45 +392,8 @@ internal fun Toolbar(
         IconButton(onClick = onDisplay, shapes = IconButtonDefaults.shapes()) {
             Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.display_options))
         }
-        if (hasMenu) {
-            Box {
-                IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
-                    Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (onAnnotate != null) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(Res.string.open)) },
-                            leadingIcon = { Icon(painterResource(Res.drawable.ic_folder_open), contentDescription = null) },
-                            onClick = {
-                                menu = false
-                                onOpen()
-                            },
-                        )
-                    }
-                    if (onSaveCopy != null) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(Res.string.save_copy)) },
-                            leadingIcon = { Icon(painterResource(Res.drawable.ic_save_as), contentDescription = null) },
-                            onClick = {
-                                menu = false
-                                onSaveCopy()
-                            },
-                        )
-                    }
-                    if (onOrganize != null) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(Res.string.organize_pages)) },
-                            leadingIcon = { Icon(painterResource(Res.drawable.ic_edit_document), contentDescription = null) },
-                            onClick = {
-                                menu = false
-                                onOrganize()
-                            },
-                        )
-                    }
-                }
-            }
-        }
+        // Open moves to the menu when the button is annotating's
+        MoreMenu(onOpen.takeIf { onAnnotate != null }, onSaveCopy, onOrganize)
     }
 }
 
