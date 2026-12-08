@@ -1,5 +1,6 @@
 package io.arrufat.trapezist.home
 
+import io.arrufat.trapezist.documentBounds
 import io.arrufat.trapezist.LocalPlatform
 import io.arrufat.trapezist.Lru
 import io.arrufat.trapezist.resources.*
@@ -134,7 +135,8 @@ fun Home(
 private fun RecentCard(recent: Recent, onClick: () -> Unit, onForget: () -> Unit, modifier: Modifier = Modifier) {
     var menu by remember { mutableStateOf(false) }
     Card(
-        modifier = modifier,
+        // Grows into the document as it opens, and the document shrinks back into it
+        modifier = modifier.documentBounds(recent.place, MaterialTheme.shapes.large),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {

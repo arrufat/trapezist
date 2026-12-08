@@ -186,7 +186,12 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
      * [quiet] for a place the user didn't just choose (restored after process death, or a task's old
      * intent): a lost read grant then shows nothing rather than an error.
      */
+    /** The document last asked for, so its card can grow into it while it opens */
+    var opening by mutableStateOf<Place?>(null)
+        private set
+
     fun open(place: Place, quiet: Boolean = false) {
+        opening = place
         // Any previous document was already saved or discarded
         if (viewing is Viewing.Open) forgetRecovery()
         saved[PLACE] = place.key

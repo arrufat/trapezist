@@ -4,6 +4,7 @@ package io.arrufat.trapezist
 
 import io.arrufat.trapezist.resources.*
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -42,6 +43,8 @@ import androidx.compose.animation.core.snap
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -78,9 +81,19 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
     // A Surface, so text everywhere takes the theme's content color
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) {
         val motion = MaterialTheme.motionScheme
+        // A document that opens quickly goes straight from its card; one that takes a while
+        // shows it's opening
+        val opening = model.viewing == Viewing.Opening
+        val slowOpening by produceState(false, opening) {
+            value = false
+            if (opening) {
+                delay(SlowOpening)
+                value = true
+            }
+        }
         val screenKey: Any = when (val viewing = model.viewing) {
             Viewing.Nothing, is Viewing.Failed, is Viewing.NeedsPassword -> 0
-            Viewing.Opening -> 1
+            Viewing.Opening -> if (slowOpening) 1 else 0
             is Viewing.Open -> if (model.organizing != null) Organizing(viewing.opened) else viewing.opened
         }
         // What there is when nothing's open: the recent documents, else an invitation to open one
@@ -100,48 +113,56 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                 )
             }
         }
-        AnimatedContent(
-            targetState = screenKey,
-            transitionSpec = {
-                fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
-            },
-            label = "viewer",
-        ) { target ->
-            when (target) {
-                0 -> home()
-                1 -> Opening()
-                // Gone as soon as it isn't the one open, not when it has faded: its document is
-                // being closed or opened again, and nothing may draw from it meanwhile
-                is Organizing -> if ((model.viewing as? Viewing.Open)?.opened === target.opened) {
-                    model.organizing?.let { page -> OrganizePages(target.opened, page, onDone = model::doneOrganizing) }
-                }
-                is Opened -> if ((model.viewing as? Viewing.Open)?.opened === target && model.organizing == null) {
-                    val saveCopy = {
-                        model.beginCopy()
-                        copier("${target.document.name}.pdf")
-                    }
-                    val leave = { model.leave(model::closeDocument) }
-                    LeavingByGesture(
-                        enabled = model.platform.backLeavesDocument,
-                        onLeave = {
-                            leave()
-                            model.leaving == null
-                        },
-                        behind = home,
-                    ) {
-                        Reader(
-                            target,
-                            settings = model.settings,
-                            onUpdateSettings = model::updateSettings,
-                            onBack = leave,
-                            onOpen = { model.leave(pick) },
-                            onSave = { model.save() },
-                            onSaveCopy = saveCopy,
-                            onMoved = { model.moved(target, it) },
-                            onBookLayout = model::changeBookLayout,
-                            onOrganize = model::organize,
-                            onPagesChanged = { at, tool -> model.pagesChanged(target, at, tool) },
-                        )
+        // A document's card and its screen share their bounds, one growing into the other
+        SharedTransitionLayout {
+            AnimatedContent(
+                targetState = screenKey,
+                transitionSpec = {
+                    fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
+                },
+                label = "viewer",
+            ) { target ->
+                CompositionLocalProvider(LocalScreenScopes provides ScreenScopes(this@SharedTransitionLayout, this)) {
+                    when (target) {
+                        0 -> home()
+                        1 -> Opening(model.opening)
+                        // Gone as soon as it isn't the one open, not when it has faded: its document is
+                        // being closed or opened again, and nothing may draw from it meanwhile
+                        is Organizing -> if ((model.viewing as? Viewing.Open)?.opened === target.opened) {
+                            model.organizing?.let { page -> OrganizePages(target.opened, page, onDone = model::doneOrganizing) }
+                        }
+                        is Opened -> {
+                            val open = (model.viewing as? Viewing.Open)?.opened === target && model.organizing == null
+                            val saveCopy = {
+                                model.beginCopy()
+                                copier("${target.document.name}.pdf")
+                            }
+                            val leave = { model.leave(model::closeDocument) }
+                            // Its bounds stay as it goes, shrinking back into its card
+                            LeavingByGesture(
+                                enabled = open && model.platform.backLeavesDocument,
+                                onLeave = {
+                                    leave()
+                                    model.leaving == null
+                                },
+                                behind = home,
+                                modifier = Modifier.documentBounds(target.place, MaterialTheme.shapes.large),
+                            ) {
+                                if (open) Reader(
+                                    target,
+                                    settings = model.settings,
+                                    onUpdateSettings = model::updateSettings,
+                                    onBack = leave,
+                                    onOpen = { model.leave(pick) },
+                                    onSave = { model.save() },
+                                    onSaveCopy = saveCopy,
+                                    onMoved = { model.moved(target, it) },
+                                    onBookLayout = model::changeBookLayout,
+                                    onOrganize = model::organize,
+                                    onPagesChanged = { at, tool -> model.pagesChanged(target, at, tool) },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -177,6 +198,7 @@ private fun LeavingByGesture(
     onLeave: () -> Boolean,
     /** What's gone back to, shown behind while swiping */
     behind: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val back = rememberNavigationEventState(NavigationEventInfo.None)
@@ -200,9 +222,10 @@ private fun LeavingByGesture(
     val density = LocalDensity.current
     val corner = with(density) { 32.dp.toPx() }
     val shift = with(density) { 8.dp.toPx() }
-    if (progress > 0f) behind()
+    // Not a screen of the transition between them: its cards mustn't pair with this
+    if (progress > 0f) CompositionLocalProvider(LocalScreenScopes provides null) { behind() }
     Box(
-        Modifier.graphicsLayer {
+        modifier.graphicsLayer {
             val scale = 1f - 0.1f * progress
             scaleX = scale
             scaleY = scale
@@ -217,10 +240,19 @@ private fun LeavingByGesture(
     }
 }
 
+/** How long opening goes on before it shows, in milliseconds */
+private const val SlowOpening = 400L
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Opening() {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+private fun Opening(place: Place?) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .documentBounds(place, MaterialTheme.shapes.large)
+            .background(MaterialTheme.colorScheme.surfaceContainer),
+        contentAlignment = Alignment.Center,
+    ) {
         LoadingIndicator(Modifier.size(96.dp))
     }
 }
