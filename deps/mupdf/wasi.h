@@ -1,4 +1,4 @@
-/* Included before each of MuPDF's sources on wasm32-wasi, by mupdf.zig */
+/* Included before each of MuPDF's sources on wasm32-wasi, by deps/mupdf/build.zig */
 
 #include <errno.h>
 

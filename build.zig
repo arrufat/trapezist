@@ -1,6 +1,5 @@
 const std = @import("std");
 const Translator = @import("translate_c").Translator;
-const mupdf_source = @import("mupdf.zig");
 
 const trapezist_version = std.SemanticVersion.parse(@import("build.zig.zon").version) catch unreachable;
 
@@ -52,7 +51,7 @@ pub fn build(b: *std.Build) void {
         mupdf_translator.defineCMacro("__ANDROID_MIN_SDK_VERSION__", level);
     }
     if (mupdf.prefix) |prefix| mupdf_translator.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "include" }) });
-    if (mupdf.lib) |lib| mupdf_translator.addIncludePath(lib.include);
+    if (mupdf.lib) |lib| mupdf_translator.addIncludePath(lib.getEmittedIncludeTree());
     if (!mupdf.recolor) mupdf_translator.defineCMacro("TPZ_NO_RECOLOR", null);
 
     const core: Core = .{ .mupdf = mupdf, .mupdf_c = mupdf_translator.mod, .target = target, .optimize = optimize };
@@ -307,23 +306,20 @@ const MuPdf = struct {
     prefix: ?[]const u8 = null,
     lib_name: []const u8 = "mupdf",
     recolor: bool = true,
-    /// Built from source, by mupdf.zig
-    lib: ?struct { artifact: *std.Build.Step.Compile, include: std.Build.LazyPath } = null,
+    /// Built from source, by deps/mupdf, with its headers
+    lib: ?*std.Build.Step.Compile = null,
 
     /// null until the build runner has fetched the source
     fn fromSource(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) ?MuPdf {
-        const dep = b.lazyDependency("mupdf", .{}) orelse return null;
-        const flags = wasm_sjlj_flags ++ .{ "-include", b.pathJoin(&.{ b.root.root_dir.path orelse ".", "src/capi/wasi_mupdf.h" }) };
-        const artifact = mupdf_source.build(b, dep, target, optimize, &flags);
-        return .{ .lib = .{ .artifact = artifact, .include = dep.path("include") } };
+        const dep = b.lazyDependency("mupdf", .{ .target = target, .optimize = optimize }) orelse return null;
+        return .{ .lib = dep.artifact("mupdf") };
     }
 
     /// The shim's C source, built against this MuPDF and linked with it
     fn addShim(m: MuPdf, b: *std.Build, mod: *std.Build.Module, flags: []const []const u8) void {
         if (m.lib) |lib| {
-            mod.addIncludePath(lib.include);
             mod.addCSourceFile(.{ .file = b.path("src/core/c/mupdf_shim.c"), .flags = flags });
-            mod.linkLibrary(lib.artifact);
+            mod.linkLibrary(lib);
             return;
         }
         if (m.prefix) |prefix| {

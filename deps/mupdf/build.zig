@@ -1,20 +1,22 @@
-//! MuPDF from source, for wasm32-wasi, where there is no system MuPDF to link. Options as
-//! MuPDF's own web build: no JavaScript, XPS, SVG, Brotli, barcodes or OCR; the base 14
-//! fonts and Droid's CJK fallback (TOFU, TOFU_CJK_EXT), no hyphenation. The source lists
-//! follow MuPDF's Makefile and Makethird, 1.28.7: check them when moving to a new version.
+//! MuPDF from source, as one static library named mupdf with its headers, for targets
+//! with no MuPDF to link, such as wasm32-wasi. Options as MuPDF's own web build: no
+//! JavaScript, XPS, SVG, Brotli, barcodes or OCR; the base 14 fonts and Droid's CJK
+//! fallback (TOFU, TOFU_CJK_EXT), no hyphenation. The source lists follow MuPDF's Makefile
+//! and Makethird, 1.28.7: check them when moving to a new version.
 
 const std = @import("std");
 
-/// libmupdf and its third-party libraries, as one static library; headers in
-/// `dep.path("include")`. c_flags go to every C and C++ file, such as wasm's setjmp flags
-/// or an `-include` for what the target's libc lacks.
-pub fn build(
-    b: *std.Build,
-    dep: *std.Build.Dependency,
-    target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
-    c_flags: []const []const u8,
-) *std.Build.Step.Compile {
+pub fn build(b: *std.Build) void {
+    const target = withWasmExceptions(b, b.standardTargetOptions(.{}));
+    const optimize = b.standardOptimizeOption(.{});
+    const dep = b.lazyDependency("mupdf", .{}) orelse return;
+
+    // wasi-libc lacks what wasi.h stands in for; fz_try needs setjmp, on wasm exceptions
+    const c_flags: []const []const u8 = if (target.result.os.tag == .wasi)
+        &.{ "-mllvm", "-wasm-enable-sjlj", "-mexception-handling", "-include", b.pathJoin(&.{ b.root.root_dir.path orelse ".", b.root.sub_path, "wasi.h" }) }
+    else
+        &.{};
+
     const mod = b.createModule(.{
         .root_source_file = fonts(b),
         .target = target,
@@ -37,8 +39,19 @@ pub fn build(
     });
 
     const groups = [_]struct { files: []const []const u8, flags: []const []const u8 }{
-        .{ .files = &cmarkgfm, .flags = &.{ "-Ithirdparty/cmark-gfm/src", "-Iscripts/cmark-gfm", "-Ithirdparty/cmark-gfm/extensions", "-DCMARK_GFM_STATIC_DEFINE" } },
-        .{ .files = &freetype, .flags = &.{ "-Ithirdparty/freetype/include", "-Iscripts/freetype", "-DFT_CONFIG_MODULES_H=\"slimftmodules.h\"", "-DFT_CONFIG_OPTIONS_H=\"slimftoptions.h\"", "-DFT2_BUILD_LIBRARY" } },
+        .{ .files = &cmarkgfm, .flags = &.{
+            "-Ithirdparty/cmark-gfm/src",
+            "-Iscripts/cmark-gfm",
+            "-Ithirdparty/cmark-gfm/extensions",
+            "-DCMARK_GFM_STATIC_DEFINE",
+        } },
+        .{ .files = &freetype, .flags = &.{
+            "-Ithirdparty/freetype/include",
+            "-Iscripts/freetype",
+            "-DFT_CONFIG_MODULES_H=\"slimftmodules.h\"",
+            "-DFT_CONFIG_OPTIONS_H=\"slimftoptions.h\"",
+            "-DFT2_BUILD_LIBRARY",
+        } },
         .{ .files = &gumbo, .flags = &.{ "-Ithirdparty/gumbo-parser/src", "-std=c99" } },
         .{ .files = &harfbuzz, .flags = &.{
             "-Ithirdparty/harfbuzz/src",       "-Iinclude/mupdf",               "-Ithirdparty/freetype/include",
@@ -50,10 +63,25 @@ pub fn build(
             "-fno-threadsafe-statics",         "-fvisibility-inlines-hidden",   "-std=gnu++11",
         } },
         .{ .files = &libjpeg, .flags = &.{ "-Ithirdparty/libjpeg", "-Iscripts/libjpeg" } },
-        .{ .files = &lcms2, .flags = &.{ "-Ithirdparty/lcms2/include", "-DHAVE_LCMS2MT", "-DLCMS2MT_PREFIX=lcms2mt_" } },
+        .{ .files = &lcms2, .flags = &.{
+            "-Ithirdparty/lcms2/include",
+            "-DHAVE_LCMS2MT",
+            "-DLCMS2MT_PREFIX=lcms2mt_",
+        } },
         .{ .files = &zlib, .flags = &.{ "-Ithirdparty/zlib", "-DHAVE_UNISTD_H", "-DHAVE_STDARG_H" } },
-        .{ .files = &jbig2dec, .flags = &.{ "-Ithirdparty/jbig2dec", "-Iinclude", "-DHAVE_STDINT_H", "-DJBIG_EXTERNAL_MEMENTO_H=\"mupdf/memento.h\"" } },
-        .{ .files = &openjpeg, .flags = &.{ "-Ithirdparty/openjpeg/src/lib/openjp2", "-DOPJ_STATIC", "-DOPJ_HAVE_INTTYPES_H", "-DOPJ_HAVE_STDINT_H", "-DMUTEX_pthread=0" } },
+        .{ .files = &jbig2dec, .flags = &.{
+            "-Ithirdparty/jbig2dec",
+            "-Iinclude",
+            "-DHAVE_STDINT_H",
+            "-DJBIG_EXTERNAL_MEMENTO_H=\"mupdf/memento.h\"",
+        } },
+        .{ .files = &openjpeg, .flags = &.{
+            "-Ithirdparty/openjpeg/src/lib/openjp2",
+            "-DOPJ_STATIC",
+            "-DOPJ_HAVE_INTTYPES_H",
+            "-DOPJ_HAVE_STDINT_H",
+            "-DMUTEX_pthread=0",
+        } },
     };
     for (groups) |g| addSources(mod, dep, g.files, concat(b, &.{ common, g.flags }));
 
@@ -64,7 +92,17 @@ pub fn build(
         listSources(b, dep, dir, &core);
     addSources(mod, dep, core.items, mupdf_flags);
     addSources(mod, dep, &.{"source/fitz/memento.c"}, concat(b, &.{ mupdf_flags, &.{"-DMEMENTO_MUPDF_HACKS"} }));
-    return lib;
+
+    lib.installHeadersDirectory(dep.path("include"), "", .{});
+    b.installArtifact(lib);
+}
+
+/// The target, with wasm exceptions on wasm32-wasi: setjmp needs them
+fn withWasmExceptions(b: *std.Build, target: std.Build.ResolvedTarget) std.Build.ResolvedTarget {
+    if (target.result.os.tag != .wasi) return target;
+    var query = target.query;
+    query.cpu_features_add.addFeature(@backingInt(std.Target.wasm.Feature.exception_handling));
+    return b.resolveTargetQuery(query);
 }
 
 /// As MuPDF's Makefile sets them
@@ -127,7 +165,7 @@ const embedded_fonts = [_][]const u8{
 /// A Zig file that embeds embedded_fonts and exports them under MuPDF's names
 fn fonts(b: *std.Build) std.Build.LazyPath {
     var src: std.ArrayList(u8) = .empty;
-    src.appendSlice(b.allocator, "// Generated by mupdf.zig: MuPDF's embedded fonts\n") catch @panic("OOM");
+    src.appendSlice(b.allocator, "// Generated by deps/mupdf/build.zig: MuPDF's embedded fonts\n") catch @panic("OOM");
     for (embedded_fonts) |path| {
         src.print(b.allocator,
             \\

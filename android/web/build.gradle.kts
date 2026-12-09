@@ -20,7 +20,7 @@ val bridge = tasks.register<Exec>("zigWeb") {
     inputs.dir(trapezistRoot.resolve("web"))
     inputs.file(trapezistRoot.resolve("build.zig"))
     inputs.file(trapezistRoot.resolve("build.zig.zon"))
-    inputs.file(trapezistRoot.resolve("mupdf.zig"))
+    inputs.dir(trapezistRoot.resolve("deps"))
     outputs.dir(out)
     workingDir = trapezistRoot
     executable = "zig"

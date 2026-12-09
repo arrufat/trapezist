@@ -1,0 +1,18 @@
+.{
+    .name = .mupdf,
+    .version = "1.28.7",
+    .fingerprint = 0xad016d194c84965,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .mupdf = .{
+            .url = "https://mupdf.com/downloads/archive/mupdf-1.28.7-source.tar.gz",
+            .hash = "N-V-__8AAGhL_grz6WTJ3ZUPB6gAq9vWsS0ioBLEOrVdax1D",
+            .lazy = true,
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "wasi.h",
+    },
+}
