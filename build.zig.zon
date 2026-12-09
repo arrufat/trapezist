@@ -1,6 +1,6 @@
 .{
     .name = .trapezist,
-    .version = "0.2.0",
+    .version = "0.3.0-dev",
     .fingerprint = 0xc2fc8d7084c09f72,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
