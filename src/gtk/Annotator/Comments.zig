@@ -6,7 +6,6 @@ const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const geometry = @import("core").geometry;
-const keymap = @import("../keymap.zig");
 const Document = @import("core").Document;
 const PageAnnot = Document.PageAnnot;
 const Comments = @This();
@@ -254,8 +253,8 @@ fn onReplyActivate(_: *c.GtkEntry, data: ?*anyopaque) callconv(.c) void {
 
 fn onKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, data: ?*anyopaque) callconv(.c) c.gboolean {
     const self = ui.cast(*Comments, data.?);
-    const enter = keyval == keymap.Key.Return or keyval == keymap.Key.KP_Enter;
-    if (enter and (state & keymap.Mod.CONTROL) != 0) {
+    const enter = keyval == c.GDK_KEY_Return or keyval == c.GDK_KEY_KP_Enter;
+    if (enter and (state & c.GDK_CONTROL_MASK) != 0) {
         self.finish();
         return 1;
     }

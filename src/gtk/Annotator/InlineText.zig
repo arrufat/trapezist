@@ -6,7 +6,6 @@ const c = @import("c");
 const ui = @import("../ui.zig");
 const Canvas = @import("../Canvas.zig");
 const Document = @import("core").Document;
-const keymap = @import("../keymap.zig");
 const geometry = @import("core").geometry;
 const RectPt = geometry.RectPt;
 const InlineText = @This();
@@ -317,8 +316,8 @@ fn onKeyPressed(
     userdata: ?*anyopaque,
 ) callconv(.c) c.gboolean {
     const self: *InlineText = ui.cast(*InlineText, userdata orelse return 0);
-    const enter = keyval == keymap.Key.Return or keyval == c.GDK_KEY_KP_Enter;
-    if (keyval == keymap.Key.Escape or (enter and (state & keymap.Mod.CONTROL) != 0)) {
+    const enter = keyval == c.GDK_KEY_Return or keyval == c.GDK_KEY_KP_Enter;
+    if (keyval == c.GDK_KEY_Escape or (enter and (state & c.GDK_CONTROL_MASK) != 0)) {
         if (self.on_finish) |f| f(self.owner);
         return 1;
     }

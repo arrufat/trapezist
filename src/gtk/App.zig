@@ -7,6 +7,7 @@ const ui = @import("ui.zig");
 const Window = @import("Window.zig");
 const settings = @import("settings.zig");
 const i18n = @import("i18n.zig");
+const shortcuts = @import("shortcuts.zig");
 const App = @This();
 
 allocator: Allocator,
@@ -42,7 +43,7 @@ pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
     return if (status == 0) 0 else 1;
 }
 
-fn ensureIcons(self: *App) void {
+fn ensureIcons(self: *App, gapp: *c.GApplication) void {
     if (self.icons_configured) return;
     self.icons_configured = true;
     if (c.gdk_display_get_default()) |display| {
@@ -52,11 +53,12 @@ fn ensureIcons(self: *App) void {
     }
     c.gtk_window_set_default_icon_name("io.arrufat.trapezist");
     settings.load();
+    shortcuts.setAppAccels(ui.cast(*c.GtkApplication, gapp));
 }
 
 fn onActivate(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
     const self: *App = ui.cast(*App, userdata orelse return);
-    self.ensureIcons();
+    self.ensureIcons(gapp);
     _ = Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
         std.log.err("Failed to create viewer window: {}", .{err});
     };
@@ -70,7 +72,7 @@ fn onOpen(
     userdata: ?*anyopaque,
 ) callconv(.c) void {
     const self: *App = ui.cast(*App, userdata orelse return);
-    self.ensureIcons();
+    self.ensureIcons(gapp);
     const count: usize = if (n_files > 0) @intCast(n_files) else 0;
     for (0..count) |i| {
         const win = Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {

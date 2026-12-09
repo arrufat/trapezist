@@ -7,7 +7,6 @@ const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const Canvas = @import("../Canvas.zig");
-const keymap = @import("../keymap.zig");
 const geometry = @import("core").geometry;
 const FieldEditor = @This();
 
@@ -227,7 +226,7 @@ fn onKeyPressed(
     userdata: ?*anyopaque,
 ) callconv(.c) c.gboolean {
     const self: *FieldEditor = ui.cast(*FieldEditor, userdata orelse return 0);
-    const shift = state & keymap.Mod.SHIFT != 0;
+    const shift = state & c.GDK_SHIFT_MASK != 0;
     const action: Action = switch (keyval) {
         c.GDK_KEY_Tab => if (shift) .previous else .next,
         c.GDK_KEY_ISO_Left_Tab => .previous,

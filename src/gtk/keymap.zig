@@ -1,81 +1,8 @@
+//! The `win.*` actions and their keys, as the shortcuts dialog lists them. `shortcuts.zig`
+//! hands the keys to GTK, each in its `Scope`
+
 const std = @import("std");
 const i18n = @import("i18n.zig");
-
-/// From gdkkeysyms.h
-pub const Key = struct {
-    pub const BackSpace: u32 = 0xff08;
-    pub const Tab: u32 = 0xff09;
-    pub const Return: u32 = 0xff0d;
-    pub const comma: u32 = 0x002c;
-    pub const Escape: u32 = 0xff1b;
-    pub const Home: u32 = 0xff50;
-    pub const Left: u32 = 0xff51;
-    pub const Up: u32 = 0xff52;
-    pub const Right: u32 = 0xff53;
-    pub const Down: u32 = 0xff54;
-    pub const Page_Up: u32 = 0xff55;
-    pub const Page_Down: u32 = 0xff56;
-    pub const End: u32 = 0xff57;
-    pub const KP_Enter: u32 = 0xff8d;
-    pub const Delete: u32 = 0xffff;
-    pub const F3: u32 = 0xffc0;
-    pub const F10: u32 = 0xffc7;
-    pub const F11: u32 = 0xffc8;
-
-    pub const space: u32 = 0x0020;
-    pub const plus: u32 = 0x002b;
-    pub const minus: u32 = 0x002d;
-    pub const slash: u32 = 0x002f;
-    pub const question: u32 = 0x003f;
-    const @"0": u32 = 0x0030;
-    const equal: u32 = 0x003d;
-    pub const bracketleft: u32 = 0x005b;
-    pub const bracketright: u32 = 0x005d;
-    const KP_Add: u32 = 0xffab;
-    const KP_Subtract: u32 = 0xffad;
-    const KP_0: u32 = 0xffb0;
-
-    pub const D: u32 = 0x0044;
-    pub const G: u32 = 0x0047;
-    pub const L: u32 = 0x004c;
-    pub const N: u32 = 0x004e;
-    pub const O: u32 = 0x004f;
-    pub const R: u32 = 0x0052;
-    pub const S: u32 = 0x0053;
-    pub const Z: u32 = 0x005a;
-    pub const a: u32 = 0x0061;
-    pub const b: u32 = 0x0062;
-    pub const c: u32 = 0x0063;
-    pub const d: u32 = 0x0064;
-    pub const e: u32 = 0x0065;
-    pub const f: u32 = 0x0066;
-    pub const g: u32 = 0x0067;
-    pub const h: u32 = 0x0068;
-    pub const i: u32 = 0x0069;
-    pub const j: u32 = 0x006a;
-    pub const k: u32 = 0x006b;
-    pub const l: u32 = 0x006c;
-    pub const n: u32 = 0x006e;
-    pub const o: u32 = 0x006f;
-    pub const p: u32 = 0x0070;
-    pub const q: u32 = 0x0071;
-    pub const r: u32 = 0x0072;
-    pub const s: u32 = 0x0073;
-    pub const u: u32 = 0x0075;
-    pub const v: u32 = 0x0076;
-    pub const V: u32 = 0x0056;
-    pub const w: u32 = 0x0077;
-    pub const x: u32 = 0x0078;
-    pub const y: u32 = 0x0079;
-    pub const z: u32 = 0x007a;
-};
-
-/// From gdkenums.h
-pub const Mod = struct {
-    pub const SHIFT: u32 = 1 << 0;
-    pub const CONTROL: u32 = 1 << 2;
-    pub const ALT: u32 = 1 << 3;
-};
 
 pub const Action = enum {
     none,
@@ -185,8 +112,8 @@ pub const Action = enum {
     delete_bookmark,
 
     pub const Info = struct {
-        /// `win.*` action name, for menus
-        menu: ?[:0]const u8 = null,
+        /// `win.*` action name, for menus and shortcuts; only `none` has none
+        name: ?[:0]const u8 = null,
         /// Shows a check mark, set with `menus.setToggle`
         toggle: bool = false,
         /// Needs a PDF
@@ -200,151 +127,101 @@ pub const Action = enum {
     pub fn info(a: Action) Info {
         return switch (a) {
             .none => .{},
-            .scroll_down => .{},
-            .scroll_up => .{},
-            .scroll_left => .{},
-            .scroll_right => .{},
-            .half_page_down => .{},
-            .half_page_up => .{},
-            .page_down => .{},
-            .page_up => .{},
-            .next_page => .{},
-            .prev_page => .{},
-            .first_page => .{},
-            .last_page => .{},
-            .zoom_in => .{ .menu = "zoom-in", .organize = true },
-            .zoom_out => .{ .menu = "zoom-out", .organize = true },
-            .zoom_reset => .{ .menu = "zoom-reset", .organize = true },
-            .zoom_fit_width => .{ .menu = "fit-width", .organize = true },
-            .zoom_fit_page => .{ .menu = "fit-page", .organize = true },
-            .open_file => .{ .menu = "open", .organize = true },
-            .organize_pages => .{ .menu = "organize-pages", .toggle = true, .pdf = true, .organize = true },
-            .organize_at => .{ .menu = "organize-at", .pdf = true, .organize = true },
-            .page_rotate_cw => .{ .menu = "page-rotate-cw", .pdf = true, .organize = true },
-            .page_rotate_ccw => .{ .menu = "page-rotate-ccw", .pdf = true, .organize = true },
-            .page_delete => .{ .menu = "page-delete", .pdf = true, .organize = true },
-            .page_extract => .{ .menu = "page-extract", .pdf = true, .organize = true },
-            .page_insert_file => .{ .menu = "page-insert-file", .pdf = true, .organize = true },
-            .page_crop => .{ .menu = "page-crop", .pdf = true, .organize = true },
-            .crop_pages => .{ .menu = "crop-pages", .pdf = true },
-            .save_file => .{ .menu = "save", .organize = true },
-            .save_file_as => .{ .menu = "save-as", .organize = true },
-            .merge_documents => .{ .menu = "merge", .pdf = true, .organize = true, .files = true },
-            .split_document => .{ .menu = "split", .pdf = true, .organize = true, .files = true },
-            .compress_document => .{ .menu = "compress", .pdf = true, .organize = true, .files = true },
-            .flatten_document => .{ .menu = "flatten", .pdf = true, .organize = true, .files = true },
-            .export_document => .{ .menu = "export", .organize = true, .files = true },
-            .repair_document => .{ .menu = "repair", .pdf = true, .organize = true, .files = true },
-            .protect_document => .{ .menu = "protect", .pdf = true, .organize = true, .files = true },
-            .unprotect_document => .{ .menu = "remove-password", .pdf = true, .organize = true, .files = true },
-            .print_document => .{ .menu = "print", .organize = true },
-            .toggle_annotate => .{ .menu = "toggle-annotate", .pdf = true },
-            .undo => .{ .menu = "undo", .organize = true },
-            .redo => .{ .menu = "redo", .organize = true },
-            .open_search => .{ .menu = "search" },
-            .search_text => .{ .menu = "search-text" },
-            .search_next => .{},
-            .search_prev => .{},
-            .copy_selection => .{ .menu = "copy" },
-            .cut => .{ .pdf = true },
-            .paste => .{ .menu = "paste", .pdf = true },
-            .paste_in_place => .{ .pdf = true },
-            .focus_page_entry => .{ .organize = true },
-            .toggle_fullscreen => .{ .menu = "fullscreen", .organize = true },
-            .toggle_chrome => .{ .menu = "toggle-chrome", .organize = true },
-            .toggle_sidebar => .{ .organize = true },
-            .toggle_dark_mode => .{ .menu = "dark-mode", .toggle = true, .organize = true },
-            .toggle_link_highlights => .{ .menu = "highlight-links", .toggle = true },
-            .toggle_dual_page => .{ .menu = "dual-page", .toggle = true },
-            .toggle_continuous => .{ .menu = "continuous", .toggle = true },
-            .toggle_odd_left => .{ .menu = "odd-left", .toggle = true },
-            .toggle_rtl => .{ .menu = "rtl", .toggle = true },
-            .rotate_cw => .{ .menu = "rotate-cw", .organize = true },
-            .rotate_ccw => .{ .menu = "rotate-ccw", .organize = true },
-            .history_back => .{ .menu = "history-back" },
-            .history_forward => .{ .menu = "history-forward" },
-            .close_document => .{ .menu = "close-document", .organize = true },
-            .quit => .{ .organize = true },
-            .show_shortcuts => .{ .menu = "shortcuts", .organize = true },
-            .show_properties => .{ .menu = "properties", .organize = true },
-            .show_preferences => .{ .menu = "preferences", .organize = true },
-            .open_main_menu => .{ .organize = true },
-            .highlight_selection => .{ .menu = "highlight-selection", .pdf = true },
-            .redact_selection => .{ .menu = "redact-selection", .pdf = true },
-            .copy_annot => .{ .menu = "copy-annot", .pdf = true },
-            .cut_annot => .{ .menu = "cut-annot", .pdf = true },
-            .change_image => .{ .menu = "change-image", .pdf = true },
-            .add_note => .{ .menu = "add-note", .pdf = true },
-            .manage_signatures => .{ .menu = "manage-signatures" },
-            .reply_annot => .{ .menu = "reply-annot", .pdf = true },
-            .edit_annot => .{ .menu = "edit-annot", .pdf = true },
-            .delete_annot => .{ .menu = "delete-annot", .pdf = true },
-            .open_context_link => .{ .menu = "open-context-link" },
-            .copy_context_link => .{ .menu = "copy-context-link" },
-            .copy_image => .{ .menu = "copy-image" },
-            .save_image => .{ .menu = "save-image" },
-            .about => .{ .menu = "about", .organize = true },
-            .add_bookmark => .{ .menu = "add-bookmark", .pdf = true },
-            .add_bookmark_here => .{ .menu = "add-bookmark-here", .pdf = true },
-            .rename_bookmark => .{ .menu = "rename-bookmark" },
-            .move_bookmark_up => .{ .menu = "move-bookmark-up" },
-            .move_bookmark_down => .{ .menu = "move-bookmark-down" },
-            .indent_bookmark => .{ .menu = "indent-bookmark" },
-            .outdent_bookmark => .{ .menu = "outdent-bookmark" },
-            .delete_bookmark => .{ .menu = "delete-bookmark" },
+            .scroll_down => .{ .name = "scroll-down" },
+            .scroll_up => .{ .name = "scroll-up" },
+            .scroll_left => .{ .name = "scroll-left" },
+            .scroll_right => .{ .name = "scroll-right" },
+            .half_page_down => .{ .name = "half-page-down" },
+            .half_page_up => .{ .name = "half-page-up" },
+            .page_down => .{ .name = "page-down" },
+            .page_up => .{ .name = "page-up" },
+            .next_page => .{ .name = "next-page" },
+            .prev_page => .{ .name = "prev-page" },
+            .first_page => .{ .name = "first-page" },
+            .last_page => .{ .name = "last-page" },
+            .zoom_in => .{ .name = "zoom-in", .organize = true },
+            .zoom_out => .{ .name = "zoom-out", .organize = true },
+            .zoom_reset => .{ .name = "zoom-reset", .organize = true },
+            .zoom_fit_width => .{ .name = "fit-width", .organize = true },
+            .zoom_fit_page => .{ .name = "fit-page", .organize = true },
+            .open_file => .{ .name = "open", .organize = true },
+            .organize_pages => .{ .name = "organize-pages", .toggle = true, .pdf = true, .organize = true },
+            .organize_at => .{ .name = "organize-at", .pdf = true, .organize = true },
+            .page_rotate_cw => .{ .name = "page-rotate-cw", .pdf = true, .organize = true },
+            .page_rotate_ccw => .{ .name = "page-rotate-ccw", .pdf = true, .organize = true },
+            .page_delete => .{ .name = "page-delete", .pdf = true, .organize = true },
+            .page_extract => .{ .name = "page-extract", .pdf = true, .organize = true },
+            .page_insert_file => .{ .name = "page-insert-file", .pdf = true, .organize = true },
+            .page_crop => .{ .name = "page-crop", .pdf = true, .organize = true },
+            .crop_pages => .{ .name = "crop-pages", .pdf = true },
+            .save_file => .{ .name = "save", .organize = true },
+            .save_file_as => .{ .name = "save-as", .organize = true },
+            .merge_documents => .{ .name = "merge", .pdf = true, .organize = true, .files = true },
+            .split_document => .{ .name = "split", .pdf = true, .organize = true, .files = true },
+            .compress_document => .{ .name = "compress", .pdf = true, .organize = true, .files = true },
+            .flatten_document => .{ .name = "flatten", .pdf = true, .organize = true, .files = true },
+            .export_document => .{ .name = "export", .organize = true, .files = true },
+            .repair_document => .{ .name = "repair", .pdf = true, .organize = true, .files = true },
+            .protect_document => .{ .name = "protect", .pdf = true, .organize = true, .files = true },
+            .unprotect_document => .{ .name = "remove-password", .pdf = true, .organize = true, .files = true },
+            .print_document => .{ .name = "print", .organize = true },
+            .toggle_annotate => .{ .name = "toggle-annotate", .pdf = true },
+            .undo => .{ .name = "undo", .organize = true },
+            .redo => .{ .name = "redo", .organize = true },
+            .open_search => .{ .name = "search" },
+            .search_text => .{ .name = "search-text" },
+            .search_next => .{ .name = "search-next" },
+            .search_prev => .{ .name = "search-prev" },
+            .copy_selection => .{ .name = "copy" },
+            .cut => .{ .name = "cut", .pdf = true },
+            .paste => .{ .name = "paste", .pdf = true },
+            .paste_in_place => .{ .name = "paste-in-place", .pdf = true },
+            .focus_page_entry => .{ .name = "focus-page-entry", .organize = true },
+            .toggle_fullscreen => .{ .name = "fullscreen", .organize = true },
+            .toggle_chrome => .{ .name = "toggle-chrome", .organize = true },
+            .toggle_sidebar => .{ .name = "toggle-sidebar", .organize = true },
+            .toggle_dark_mode => .{ .name = "dark-mode", .toggle = true, .organize = true },
+            .toggle_link_highlights => .{ .name = "highlight-links", .toggle = true },
+            .toggle_dual_page => .{ .name = "dual-page", .toggle = true },
+            .toggle_continuous => .{ .name = "continuous", .toggle = true },
+            .toggle_odd_left => .{ .name = "odd-left", .toggle = true },
+            .toggle_rtl => .{ .name = "rtl", .toggle = true },
+            .rotate_cw => .{ .name = "rotate-cw", .organize = true },
+            .rotate_ccw => .{ .name = "rotate-ccw", .organize = true },
+            .history_back => .{ .name = "history-back" },
+            .history_forward => .{ .name = "history-forward" },
+            .close_document => .{ .name = "close-document", .organize = true },
+            .quit => .{ .name = "quit", .organize = true },
+            .show_shortcuts => .{ .name = "shortcuts", .organize = true },
+            .show_properties => .{ .name = "properties", .organize = true },
+            .show_preferences => .{ .name = "preferences", .organize = true },
+            .open_main_menu => .{ .name = "open-main-menu", .organize = true },
+            .highlight_selection => .{ .name = "highlight-selection", .pdf = true },
+            .redact_selection => .{ .name = "redact-selection", .pdf = true },
+            .copy_annot => .{ .name = "copy-annot", .pdf = true },
+            .cut_annot => .{ .name = "cut-annot", .pdf = true },
+            .change_image => .{ .name = "change-image", .pdf = true },
+            .add_note => .{ .name = "add-note", .pdf = true },
+            .manage_signatures => .{ .name = "manage-signatures" },
+            .reply_annot => .{ .name = "reply-annot", .pdf = true },
+            .edit_annot => .{ .name = "edit-annot", .pdf = true },
+            .delete_annot => .{ .name = "delete-annot", .pdf = true },
+            .open_context_link => .{ .name = "open-context-link" },
+            .copy_context_link => .{ .name = "copy-context-link" },
+            .copy_image => .{ .name = "copy-image" },
+            .save_image => .{ .name = "save-image" },
+            .about => .{ .name = "about", .organize = true },
+            .add_bookmark => .{ .name = "add-bookmark", .pdf = true },
+            .add_bookmark_here => .{ .name = "add-bookmark-here", .pdf = true },
+            .rename_bookmark => .{ .name = "rename-bookmark" },
+            .move_bookmark_up => .{ .name = "move-bookmark-up" },
+            .move_bookmark_down => .{ .name = "move-bookmark-down" },
+            .indent_bookmark => .{ .name = "indent-bookmark" },
+            .outdent_bookmark => .{ .name = "outdent-bookmark" },
+            .delete_bookmark => .{ .name = "delete-bookmark" },
         };
     }
 };
-
-/// Matches exact modifiers, else without Shift, which symbols and Ctrl+letter may add
-pub fn mapKey(keyval: u32, mods: u32) Action {
-    var key = keyval;
-    var held = mods & (Mod.CONTROL | Mod.SHIFT | Mod.ALT);
-    // Ctrl+Alt+X acts as Alt+X
-    if (held & Mod.ALT != 0) held &= ~Mod.CONTROL;
-    const capital = key >= 'A' and key <= 'Z';
-    if (capital) key += 'a' - 'A';
-    const letter = key >= 'a' and key <= 'z';
-    // Without Ctrl, a letter's case already says Shift, Caps Lock or not
-    if (letter and held & Mod.CONTROL == 0) held &= ~Mod.SHIFT;
-    if (capital) held |= Mod.SHIFT;
-    for ([_]u32{ held, held & ~Mod.SHIFT }, 0..) |m, i| {
-        if (i == 1 and letter and (capital or held & Mod.CONTROL == 0)) break;
-        for (bindings) |b| if (b.keyval == key and b.mods == m) return b.action;
-    }
-    return .none;
-}
-
-const Binding = struct { keyval: u32, mods: u32, action: Action };
-
-const bindings = blk: {
-    @setEvalBranchQuota(200_000);
-    var list: []const Binding = &.{};
-    for (shortcut_sections) |sec| for (sec[1]) |sc| if (sc.action != .none and sc.bound) {
-        list = list ++ parseAccels(sc.accel, sc.action);
-    };
-    for (unlisted) |u| list = list ++ parseAccels(u[0], u[1]);
-    const out = list[0..list.len].*;
-    break :blk out;
-};
-
-/// `accels` is space-separated, in gtk_accelerator_parse() format
-fn parseAccels(comptime accels: []const u8, comptime action: Action) []const Binding {
-    var list: []const Binding = &.{};
-    var it = std.mem.tokenizeScalar(u8, accels, ' ');
-    while (it.next()) |accel| {
-        var rest = accel;
-        var mods: u32 = 0;
-        while (rest.len > 0 and rest[0] == '<') {
-            const end = std.mem.findScalar(u8, rest, '>').?;
-            const name = rest[1..end];
-            mods |= if (std.mem.eql(u8, name, "Control")) Mod.CONTROL else if (std.mem.eql(u8, name, "Shift")) Mod.SHIFT else if (std.mem.eql(u8, name, "Alt")) Mod.ALT else @compileError("modifier " ++ name);
-            rest = rest[end + 1 ..];
-        }
-        list = list ++ .{Binding{ .keyval = @field(Key, rest), .mods = mods, .action = action }};
-    }
-    return list;
-}
 
 /// Bindings the shortcuts dialog doesn't list: alternate spellings, and keys shared by
 /// several listed actions
@@ -371,8 +248,8 @@ pub const Shortcut = struct {
     bound: bool = true,
 };
 
-/// As the shortcuts dialog lists them, marked for translation; `mapKey` binds those with
-/// an action
+/// As the shortcuts dialog lists them, marked for translation; those with an action are
+/// bound
 pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
     .{ i18n.mark("Document"), &.{
         .{ .title = i18n.mark("Open"), .accel = "<Control>o", .action = .open_file },
@@ -450,35 +327,83 @@ pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
     } },
 };
 
+
+/// Where a key works
+pub const Scope = enum {
+    /// Anywhere in the window, before the focused widget sees it: with Ctrl or Alt, or a
+    /// function key. Menus show these by themselves
+    app,
+    /// Unless the focused widget takes it, as a text entry takes Ctrl+C
+    editing,
+    /// While the page view or the page grid has focus, as typing goes elsewhere
+    view,
+};
+
+pub fn scopeOf(comptime accel: []const u8) Scope {
+    const ctrl = std.mem.find(u8, accel, "<Control>") != null;
+    const alt = std.mem.find(u8, accel, "<Alt>") != null;
+    const key = accel[if (std.mem.findScalarLast(u8, accel, '>')) |i| i + 1 else 0..];
+    if (ctrl and !alt and key.len == 1 and std.mem.findScalar(u8, "acvxyz", key[0]) != null) return .editing;
+    const function_key = key.len >= 2 and key[0] == 'F' and std.ascii.isDigit(key[1]);
+    return if (ctrl or alt or function_key) .app else .view;
+}
+
+pub const Binding = struct { accel: [:0]const u8, action: Action, scope: Scope };
+
+/// Every key bound to an action
+pub const bindings: []const Binding = blk: {
+    @setEvalBranchQuota(200_000);
+    var list: []const Binding = &.{};
+    for (shortcut_sections) |sec| for (sec[1]) |sc| if (sc.action != .none and sc.bound) {
+        list = list ++ split(sc.accel, sc.action);
+    };
+    for (unlisted) |u| list = list ++ split(u[0], u[1]);
+    const out = list[0..list.len].*;
+    break :blk &out;
+};
+
+fn split(comptime accels: []const u8, comptime action: Action) []const Binding {
+    var list: []const Binding = &.{};
+    var it = std.mem.tokenizeScalar(u8, accels, ' ');
+    while (it.next()) |accel| list = list ++ .{Binding{ .accel = accel ++ "", .action = action, .scope = scopeOf(accel) }};
+    return list;
+}
+
+/// Menus show the first, unless GTK shows it
+pub fn shownAccel(comptime action: Action) ?[:0]const u8 {
+    for (bindings) |b| if (b.action == action) return if (b.scope == .app) null else b.accel;
+    return null;
+}
+
 // ---------------- Unit Tests ----------------
 
-test "keymap vim and desktop bindings" {
-    try std.testing.expectEqual(Action.show_shortcuts, mapKey(Key.question, Mod.CONTROL | Mod.SHIFT));
-    try std.testing.expectEqual(Action.show_shortcuts, mapKey(Key.slash, Mod.CONTROL | Mod.SHIFT));
-    try std.testing.expectEqual(Action.open_main_menu, mapKey(Key.F10, 0));
-    try std.testing.expectEqual(Action.toggle_continuous, mapKey(Key.c, 0));
-    try std.testing.expectEqual(Action.show_properties, mapKey(Key.Return, Mod.ALT));
-    try std.testing.expectEqual(Action.show_preferences, mapKey(Key.comma, Mod.CONTROL));
-    try std.testing.expectEqual(Action.copy_selection, mapKey(Key.c, Mod.CONTROL));
-    try std.testing.expectEqual(Action.scroll_down, mapKey(Key.j, 0));
-    try std.testing.expectEqual(Action.scroll_up, mapKey(Key.Up, 0));
-    try std.testing.expectEqual(Action.page_down, mapKey(Key.space, 0));
-    try std.testing.expectEqual(Action.page_up, mapKey(Key.space, Mod.SHIFT));
-    try std.testing.expectEqual(Action.first_page, mapKey(Key.g, 0));
-    try std.testing.expectEqual(Action.last_page, mapKey(Key.G, Mod.SHIFT));
-    try std.testing.expectEqual(Action.zoom_fit_width, mapKey(Key.s, 0));
-    try std.testing.expectEqual(Action.zoom_fit_page, mapKey(Key.a, 0));
-    try std.testing.expectEqual(Action.open_file, mapKey(Key.o, Mod.CONTROL));
-    try std.testing.expectEqual(Action.organize_pages, mapKey(Key.O, Mod.CONTROL | Mod.SHIFT));
-    try std.testing.expectEqual(Action.save_file, mapKey(Key.s, Mod.CONTROL));
-    try std.testing.expectEqual(Action.save_file_as, mapKey(Key.s, Mod.CONTROL | Mod.SHIFT));
-    try std.testing.expectEqual(Action.save_file_as, mapKey(Key.S, Mod.CONTROL | Mod.SHIFT));
-    try std.testing.expectEqual(Action.toggle_annotate, mapKey(Key.e, 0));
-    try std.testing.expectEqual(Action.undo, mapKey(Key.z, Mod.CONTROL));
-    try std.testing.expectEqual(Action.redo, mapKey(Key.z, Mod.CONTROL | Mod.SHIFT));
-    try std.testing.expectEqual(Action.redo, mapKey(Key.Z, Mod.CONTROL | Mod.SHIFT));
-    try std.testing.expectEqual(Action.redo, mapKey(Key.y, Mod.CONTROL));
-    try std.testing.expectEqual(Action.toggle_chrome, mapKey(Key.h, Mod.CONTROL));
-    try std.testing.expectEqual(Action.quit, mapKey(Key.q, 0));
-    try std.testing.expectEqual(Action.close_document, mapKey(Key.w, Mod.CONTROL));
+test "keymap scopes" {
+    try std.testing.expectEqual(Scope.app, scopeOf("<Control>o"));
+    try std.testing.expectEqual(Scope.app, scopeOf("<Alt>Left"));
+    try std.testing.expectEqual(Scope.app, scopeOf("F11"));
+    try std.testing.expectEqual(Scope.app, scopeOf("<Shift>F3"));
+    try std.testing.expectEqual(Scope.app, scopeOf("<Control><Shift>f"));
+    try std.testing.expectEqual(Scope.editing, scopeOf("<Control>c"));
+    try std.testing.expectEqual(Scope.editing, scopeOf("<Control><Shift>z"));
+    try std.testing.expectEqual(Scope.editing, scopeOf("<Control><Shift>v"));
+    try std.testing.expectEqual(Scope.view, scopeOf("f"));
+    try std.testing.expectEqual(Scope.view, scopeOf("<Shift>g"));
+    try std.testing.expectEqual(Scope.view, scopeOf("Page_Down"));
+    try std.testing.expectEqual(Scope.view, scopeOf("<Shift>space"));
+}
+
+test "keymap binds each key once, and names each action" {
+    for (bindings, 0..) |a, i| {
+        for (bindings[i + 1 ..]) |b| if (std.mem.eql(u8, a.accel, b.accel)) {
+            std.debug.print("{s} is bound twice\n", .{a.accel});
+            return error.TestUnexpectedResult;
+        };
+    }
+    for (std.enums.values(Action)) |a| try std.testing.expect((a.info().name == null) == (a == .none));
+}
+
+test "keymap shows in menus only what GTK doesn't" {
+    try std.testing.expectEqual(null, shownAccel(.open_file));
+    try std.testing.expectEqualStrings("<Control>c", shownAccel(.copy_selection).?);
+    try std.testing.expectEqualStrings("c", shownAccel(.toggle_continuous).?);
 }

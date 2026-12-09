@@ -14,7 +14,7 @@ pub const Entry = struct { [*:0]const u8, [*:0]const u8 };
 
 const win_actions = blk: {
     var list: []const keymap.Action = &.{};
-    for (std.enums.values(keymap.Action)) |a| if (a.info().menu != null) {
+    for (std.enums.values(keymap.Action)) |a| if (a.info().name != null) {
         list = list ++ .{a};
     };
     break :blk list;
@@ -28,31 +28,31 @@ pub fn setToggle(window: *c.AdwApplicationWindow, name: [*:0]const u8, on: bool,
 }
 
 pub fn enablePdfOnly(window: *c.AdwApplicationWindow, enabled: bool) void {
-    inline for (win_actions) |a| if (comptime a.info().pdf) setEnabled(window, a.info().menu.?, enabled);
+    inline for (win_actions) |a| if (comptime a.info().pdf) setEnabled(window, a.info().name.?, enabled);
 }
 
 /// With no document open: of the actions needing a PDF, those that run on files
 pub fn enableForFiles(window: *c.AdwApplicationWindow) void {
-    inline for (win_actions) |a| if (comptime a.info().pdf) setEnabled(window, a.info().menu.?, a.info().files);
+    inline for (win_actions) |a| if (comptime a.info().pdf) setEnabled(window, a.info().name.?, a.info().files);
 }
 
 /// While a tool writes its files, the others wait
 pub fn disableFileTools(window: *c.AdwApplicationWindow) void {
-    inline for (win_actions) |a| if (comptime a.info().files) setEnabled(window, a.info().menu.?, false);
+    inline for (win_actions) |a| if (comptime a.info().files) setEnabled(window, a.info().name.?, false);
 }
 
 /// The tools that run on files and need no PDF
 pub fn enableFileTools(window: *c.AdwApplicationWindow) void {
-    inline for (win_actions) |a| if (comptime a.info().files and !a.info().pdf) setEnabled(window, a.info().menu.?, true);
+    inline for (win_actions) |a| if (comptime a.info().files and !a.info().pdf) setEnabled(window, a.info().name.?, true);
 }
 
-/// Display only; the keymap handles the keys
+/// What menus show of the keys GTK doesn't show by itself, as only the application's
+/// accelerators are its own
 const accels = blk: {
     @setEvalBranchQuota(100_000);
     var list: []const struct { []const u8, [:0]const u8 } = &.{};
-    for (win_actions) |a| for (keymap.shortcut_sections) |sec| for (sec[1]) |s| if (s.action == a) {
-        const first = s.accel[0 .. std.mem.findScalar(u8, s.accel, ' ') orelse s.accel.len];
-        list = list ++ .{.{ "win." ++ a.info().menu.?, std.fmt.comptimePrint("{s}", .{first}) }};
+    for (win_actions) |a| if (keymap.shownAccel(a)) |accel| {
+        list = list ++ .{.{ "win." ++ a.info().name.?, accel }};
     };
     break :blk list;
 };
@@ -92,7 +92,7 @@ pub fn primaryMenuButton(
                 onAction(ui.cast(*T, data.?), a);
             }
         };
-        const name = comptime a.info().menu.?;
+        const name = comptime a.info().name.?;
         const act = if (comptime a.info().toggle)
             c.g_simple_action_new_stateful(name, null, c.g_variant_new_boolean(0))
         else

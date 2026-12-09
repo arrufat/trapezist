@@ -191,7 +191,7 @@ fn toolRow(list: *c.GtkListBox, title: [*:0]const u8, comptime action: keymap.Ac
     c.gtk_widget_add_css_class(arrow, "dim-label");
     c.adw_action_row_add_suffix(row, arrow);
     c.gtk_list_box_append(list, cast(*c.GtkWidget, row));
-    const name: [:0]const u8 = "win." ++ comptime action.info().menu.?;
+    const name: [:0]const u8 = "win." ++ comptime action.info().name.?;
     ui.connect(row, "activated", &onToolRow, @constCast(name.ptr));
     return row;
 }

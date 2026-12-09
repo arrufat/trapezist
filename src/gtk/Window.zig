@@ -31,6 +31,7 @@ const Preview = @import("Window/Preview.zig");
 const PageZoom = @import("Window/PageZoom.zig");
 const recents = @import("recents.zig");
 const keymap = @import("keymap.zig");
+const shortcuts = @import("shortcuts.zig");
 const ui = @import("ui.zig");
 const i18n = @import("i18n.zig");
 const tr = i18n.tr;
@@ -420,6 +421,9 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     // Single-key shortcuts are skipped when an editable entry has focus
     ui.onKey(win, false, &onKeyPressed, self);
+    c.gtk_widget_add_controller(cast(*c.GtkWidget, win), shortcuts.editingController());
+    ui.onKey(canvas, true, &onCanvasKey, self);
+    c.gtk_widget_add_controller(canvas, shortcuts.viewController());
 
     // The pointer position anchors Ctrl+Scroll zoom
     const motion_ctrl: *c.GtkEventController = c.gtk_event_controller_motion_new().?;
@@ -2049,6 +2053,7 @@ fn onCloseSaveSize(win: *c.GtkWindow, _: ?*anyopaque) callconv(.c) c.gboolean {
     return 0;
 }
 
+/// Keys for the start page and the header bar's entries; shortcuts are in `shortcuts.zig`
 fn onKeyPressed(
     keys: *c.GtkEventControllerKey,
     keyval: c.guint,
@@ -2057,67 +2062,54 @@ fn onKeyPressed(
     userdata: ?*anyopaque,
 ) callconv(.c) c.gboolean {
     const self: *Window = cast(*Window, userdata orelse return 0);
+    const focused = c.gtk_window_get_focus(cast(*c.GtkWindow, self.window));
 
     // Typing on the start page searches, as in Files
     if (self.doc == null and c.gtk_widget_get_visible(cast(*c.GtkWidget, self.start_page.root)) != 0) {
-        const focused = c.gtk_window_get_focus(cast(*c.GtkWindow, self.window));
         const typing = if (focused) |f| !isTextInput(f) else true;
         if (typing and self.start_page.typeToSearch(keys, keyval, state)) return 1;
     }
 
-    // If a text entry, text view, or spin button is focused, let text input pass through
-    if (c.gtk_window_get_focus(cast(*c.GtkWindow, self.window))) |focused| {
-        // Its own cut, copy, paste and select all too
-        if ((state & keymap.Mod.CONTROL) != 0 and isTextInput(focused)) switch (keyval) {
-            keymap.Key.c, keymap.Key.x, keymap.Key.v, keymap.Key.V, keymap.Key.a => return 0,
-            else => {},
-        };
-        if (c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.page_entry)) != 0) {
-            if (keyval == keymap.Key.Escape) {
-                _ = c.gtk_widget_grab_focus(self.canvas);
-                return 1;
-            }
-            if ((state & keymap.Mod.CONTROL) == 0) return 0;
-        } else if (self.find.active and c.gtk_widget_is_ancestor(focused, cast(*c.GtkWidget, self.header_search.entry)) != 0) {
-            if (keyval == keymap.Key.Escape) {
-                self.find.leave(true);
-                return 1;
-            }
-            if (keyval == keymap.Key.Return and (state & keymap.Mod.SHIFT) != 0) {
-                self.find.step(-1);
-                return 1;
-            }
-            if ((state & keymap.Mod.CONTROL) == 0) return 0;
-        } else if ((focused != self.canvas and focused != self.page_grid.canvas) or c.gtk_widget_is_ancestor(focused, self.annot_bar.widget()) != 0) {
-            if ((state & keymap.Mod.CONTROL) == 0) return 0;
+    const f = focused orelse return 0;
+    if (c.gtk_widget_is_ancestor(f, cast(*c.GtkWidget, self.page_entry)) != 0) {
+        if (keyval != c.GDK_KEY_Escape) return 0;
+        _ = c.gtk_widget_grab_focus(self.canvas);
+        return 1;
+    }
+    if (self.find.active and c.gtk_widget_is_ancestor(f, cast(*c.GtkWidget, self.header_search.entry)) != 0) {
+        if (keyval == c.GDK_KEY_Escape) {
+            self.find.leave(true);
+            return 1;
+        }
+        if (keyval == c.GDK_KEY_Return and (state & c.GDK_SHIFT_MASK) != 0) {
+            self.find.step(-1);
+            return 1;
         }
     }
+    return 0;
+}
 
-    if (self.organizing()) {
-        if (self.page_grid.onKey(keyval, state)) return 1;
-    } else {
-        if (self.annotator.onKey(keyval, state)) return 1;
-        if (keyval == keymap.Key.Escape) {
-            if (!self.selection.isEmpty()) {
-                self.selection.clear(self.allocator);
-                Canvas.queueDraw(self.canvas);
-                return 1;
-            }
-            if (self.find.active) {
-                self.find.leave(false);
-                return 1;
-            }
-            if (self.annotator.tool != .select) {
-                self.annotator.setTool(.select);
-                return 1;
-            }
-        }
+/// The page view's own keys, before its shortcuts: the annotation tools', and Escape
+/// letting go of what is going on. Not while a child, as the text being typed, has focus
+fn onCanvasKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Window = cast(*Window, userdata orelse return 0);
+    if (c.gtk_widget_has_focus(self.canvas) == 0 or self.organizing()) return 0;
+    if (self.annotator.onKey(keyval, state)) return 1;
+    if (keyval != c.GDK_KEY_Escape) return 0;
+    if (!self.selection.isEmpty()) {
+        self.selection.clear(self.allocator);
+        Canvas.queueDraw(self.canvas);
+        return 1;
     }
-
-    const action = keymap.mapKey(keyval, state);
-    if (action == .none) return 0;
-    self.executeAction(action);
-    return 1;
+    if (self.find.active) {
+        self.find.leave(false);
+        return 1;
+    }
+    if (self.annotator.tool != .select) {
+        self.annotator.setTool(.select);
+        return 1;
+    }
+    return 0;
 }
 
 fn onSidebarEvent(userdata: ?*anyopaque, event: Sidebar.Event) void {
@@ -2365,7 +2357,7 @@ fn onCtrlScroll(
 ) callconv(.c) c.gboolean {
     const self: *Window = cast(*Window, userdata orelse return 0);
     const mods = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, ctrl));
-    if ((mods & keymap.Mod.CONTROL) == 0) return 0;
+    if ((mods & c.GDK_CONTROL_MASK) == 0) return 0;
 
     // Smooth zoom factor for both discrete wheel ticks and smooth touchpad scroll
     const factor = std.math.pow(f64, 1.12, -dy);
@@ -2438,7 +2430,7 @@ fn onSelectDragBegin(gesture: *c.GtkGestureDrag, start_x: f64, start_y: f64, use
     const hit = self.hitTestViewport(start_x, start_y);
     // Alt+drag selects the text in a box, wherever it starts: a column, or part of a table
     const mods = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
-    if (mods & keymap.Mod.ALT != 0) if (hit) |at| {
+    if (mods & c.GDK_ALT_MASK != 0) if (hit) |at| {
         _ = c.gtk_gesture_set_state(claim, c.GTK_EVENT_SEQUENCE_CLAIMED);
         self.selection.begin(at.page_index, .{ .x = at.x_pt, .y = at.y_pt }, .block);
         return;
@@ -2469,7 +2461,7 @@ pub fn viewportToPagePt(self: *const Window, page: usize, vx: f64, vy: f64) Poin
 fn onSelectDragUpdate(gesture: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     const mods = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
-    if (self.annotator.dragUpdate(self.press_x, self.press_y, offset_x, offset_y, (mods & keymap.Mod.SHIFT) != 0)) return;
+    if (self.annotator.dragUpdate(self.press_x, self.press_y, offset_x, offset_y, (mods & c.GDK_SHIFT_MASK) != 0)) return;
     const doc = self.doc orelse return;
     const page = self.selection.page orelse return;
     if (!self.selection.dragging and @abs(offset_x) < 4.0 and @abs(offset_y) < 4.0) return;

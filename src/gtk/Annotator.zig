@@ -28,7 +28,6 @@ const Canvas = @import("Canvas.zig");
 const dark = @import("core").dark;
 const dialogs = @import("dialogs.zig");
 const draw = @import("draw.zig");
-const keymap = @import("keymap.zig");
 const settings = @import("settings.zig");
 const ui = @import("ui.zig");
 const cast = ui.cast;
@@ -600,19 +599,19 @@ pub fn delete(self: *Annotator, ref: AnnotRef) void {
 
 /// Keys for the drawing or polygon in progress, or the selection; returns whether handled
 pub fn onKey(self: *Annotator, keyval: c.guint, state: c.GdkModifierType) bool {
-    if ((keyval == keymap.Key.Return or keyval == keymap.Key.Escape) and self.ink.hasPoints()) {
+    if ((keyval == c.GDK_KEY_Return or keyval == c.GDK_KEY_Escape) and self.ink.hasPoints()) {
         self.commitInk();
         return true;
     }
     // Placing a polygon: Enter closes it, Backspace takes back a corner, Esc drops it
     if (self.polygon) |*p| {
         switch (keyval) {
-            keymap.Key.Return, keymap.Key.KP_Enter => self.finishPolygon(),
-            keymap.Key.BackSpace => {
+            c.GDK_KEY_Return, c.GDK_KEY_KP_Enter => self.finishPolygon(),
+            c.GDK_KEY_BackSpace => {
                 p.n -|= 1;
                 if (p.n == 0) self.polygon = null;
             },
-            keymap.Key.Escape => self.polygon = null,
+            c.GDK_KEY_Escape => self.polygon = null,
             else => return false,
         }
         Canvas.queueDraw(self.window().canvas);
@@ -623,26 +622,26 @@ pub fn onKey(self: *Annotator, keyval: c.guint, state: c.GdkModifierType) bool {
         self.selected = null;
         return false;
     };
-    const ctrl = (state & keymap.Mod.CONTROL) != 0;
-    const alt = (state & keymap.Mod.ALT) != 0;
+    const ctrl = (state & c.GDK_CONTROL_MASK) != 0;
+    const alt = (state & c.GDK_ALT_MASK) != 0;
     // Arrows move 1 pt, or 1 px with Ctrl/Alt; Shift for 10x. Other Ctrl/Alt shortcuts pass through
     const unit: f32 = if (ctrl or alt) @floatCast(1.0 / self.window().layout.pxPerPt()) else 1.0;
-    const step: f32 = unit * @as(f32, if ((state & keymap.Mod.SHIFT) != 0) 10.0 else 1.0);
+    const step: f32 = unit * @as(f32, if ((state & c.GDK_SHIFT_MASK) != 0) 10.0 else 1.0);
     const arrow = switch (keyval) {
-        keymap.Key.Left, keymap.Key.Right, keymap.Key.Up, keymap.Key.Down => true,
+        c.GDK_KEY_Left, c.GDK_KEY_Right, c.GDK_KEY_Up, c.GDK_KEY_Down => true,
         else => false,
     };
     if ((ctrl or alt) and !arrow) return false;
     switch (keyval) {
-        keymap.Key.Escape => self.select(null),
-        keymap.Key.Delete, keymap.Key.BackSpace => self.delete(sel.ref()),
-        keymap.Key.Return, keymap.Key.KP_Enter => return self.activate(sel),
-        keymap.Key.Left, keymap.Key.Right, keymap.Key.Up, keymap.Key.Down => {
+        c.GDK_KEY_Escape => self.select(null),
+        c.GDK_KEY_Delete, c.GDK_KEY_BackSpace => self.delete(sel.ref()),
+        c.GDK_KEY_Return, c.GDK_KEY_KP_Enter => return self.activate(sel),
+        c.GDK_KEY_Left, c.GDK_KEY_Right, c.GDK_KEY_Up, c.GDK_KEY_Down => {
             if (!sel.annot.annot_type.can(.move)) return false;
             switch (keyval) {
-                keymap.Key.Left => self.nudgeSelected(-step, 0.0),
-                keymap.Key.Right => self.nudgeSelected(step, 0.0),
-                keymap.Key.Up => self.nudgeSelected(0.0, -step),
+                c.GDK_KEY_Left => self.nudgeSelected(-step, 0.0),
+                c.GDK_KEY_Right => self.nudgeSelected(step, 0.0),
+                c.GDK_KEY_Up => self.nudgeSelected(0.0, -step),
                 else => self.nudgeSelected(0.0, step),
             }
         },

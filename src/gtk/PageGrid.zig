@@ -9,7 +9,7 @@ const Document = @import("core").Document;
 const Window = @import("Window.zig");
 const CacheKey = @import("core").cache.CacheKey;
 const Layout = @import("PageGrid/Layout.zig");
-const keymap = @import("keymap.zig");
+const shortcuts = @import("shortcuts.zig");
 const menus = @import("menus.zig");
 const dialogs = @import("dialogs.zig");
 const ui = @import("ui.zig");
@@ -167,6 +167,9 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     connect(c.adw_style_manager_get_default(), "notify::accent-color-rgba", &onAccentChanged, self);
 
     connect(ui.onClick(canvas, 0, &onPressed, self), "released", &onReleased, self);
+    // Its own keys first, then the shortcuts it shares with the page view
+    ui.onKey(canvas, true, &onCanvasKey, self);
+    c.gtk_widget_add_controller(canvas, shortcuts.viewController());
     // Right clicks are `onPressed`'s
     ui.onContextMenu(canvas, PageGrid, self, .{ .show = contextMenuAt, .keyboardPoint = contextMenuPoint, .right_click = false });
     _ = ui.onDrag(canvas, 1, &onDragBegin, &onDragUpdate, &onDragEnd, self);
@@ -543,22 +546,28 @@ fn insertFileList(self: *PageGrid, at: usize, files: *c.GListModel) void {
 // ---------------- Keys ----------------
 
 /// Handle a key the grid knows; false lets the window have it
-pub fn onKey(self: *PageGrid, keyval: c.guint, state: c.GdkModifierType) bool {
-    const K = keymap.Key;
-    const ctrl = (state & keymap.Mod.CONTROL) != 0;
-    const shift = (state & keymap.Mod.SHIFT) != 0;
+/// Not while a child has focus
+fn onCanvasKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *PageGrid = cast(*PageGrid, userdata orelse return 0);
+    if (c.gtk_widget_has_focus(self.canvas) == 0) return 0;
+    return @intFromBool(self.onKey(keyval, state));
+}
+
+fn onKey(self: *PageGrid, keyval: c.guint, state: c.GdkModifierType) bool {
+    const ctrl = (state & c.GDK_CONTROL_MASK) != 0;
+    const shift = (state & c.GDK_SHIFT_MASK) != 0;
     const n = self.pageCount();
     if (n == 0) return false;
     const cols = self.layout.columns;
     const target: ?usize = switch (keyval) {
-        K.Left, K.h => self.focus -| 1,
-        K.Right, K.l => @min(n - 1, self.focus + 1),
-        K.Up, K.k => if (self.focus >= cols) self.focus - cols else self.focus,
-        K.Down, K.j => if (self.focus + cols < n) self.focus + cols else self.focus,
-        K.Home, K.g => 0,
-        K.End, K.G => n - 1,
-        K.Page_Up => self.focus -| cols * self.rowsPerPage(),
-        K.Page_Down => @min(n - 1, self.focus + cols * self.rowsPerPage()),
+        c.GDK_KEY_Left, c.GDK_KEY_h => self.focus -| 1,
+        c.GDK_KEY_Right, c.GDK_KEY_l => @min(n - 1, self.focus + 1),
+        c.GDK_KEY_Up, c.GDK_KEY_k => if (self.focus >= cols) self.focus - cols else self.focus,
+        c.GDK_KEY_Down, c.GDK_KEY_j => if (self.focus + cols < n) self.focus + cols else self.focus,
+        c.GDK_KEY_Home, c.GDK_KEY_g => 0,
+        c.GDK_KEY_End, c.GDK_KEY_G => n - 1,
+        c.GDK_KEY_Page_Up => self.focus -| cols * self.rowsPerPage(),
+        c.GDK_KEY_Page_Down => @min(n - 1, self.focus + cols * self.rowsPerPage()),
         else => null,
     };
     if (target) |t| {
@@ -568,23 +577,23 @@ pub fn onKey(self: *PageGrid, keyval: c.guint, state: c.GdkModifierType) bool {
         return true;
     }
     switch (keyval) {
-        K.a => if (ctrl) {
+        c.GDK_KEY_a => if (ctrl) {
             self.selectAll();
             return true;
         },
-        K.space => if (!ctrl) {
+        c.GDK_KEY_space => if (!ctrl) {
             self.toggle(self.focus);
             return true;
         },
-        K.Delete, K.BackSpace => if (!ctrl) {
+        c.GDK_KEY_Delete, c.GDK_KEY_BackSpace => if (!ctrl) {
             self.deleteSelection();
             return true;
         },
-        K.Return, K.KP_Enter => {
+        c.GDK_KEY_Return, c.GDK_KEY_KP_Enter => {
             self.window.leaveOrganize(self.focus);
             return true;
         },
-        K.Escape => {
+        c.GDK_KEY_Escape => {
             if (self.drag_mode == .pages) {
                 self.endDrag();
                 return true;
@@ -621,7 +630,7 @@ fn onPressed(gesture: *c.GtkGestureClick, n_press: c_int, x: f64, y: f64, userda
     if (button == 3) return self.contextMenuAt(x, y);
     if (button != 1) return;
     const page = hit orelse {
-        if ((state & (keymap.Mod.CONTROL | keymap.Mod.SHIFT)) == 0) {
+        if ((state & (c.GDK_CONTROL_MASK | c.GDK_SHIFT_MASK)) == 0) {
             self.selected.unsetAll();
             self.selectionChanged();
         }
@@ -631,9 +640,9 @@ fn onPressed(gesture: *c.GtkGestureClick, n_press: c_int, x: f64, y: f64, userda
         self.window.leaveOrganize(page);
         return;
     }
-    if ((state & keymap.Mod.SHIFT) != 0) {
-        self.selectRange(page, (state & keymap.Mod.CONTROL) != 0);
-    } else if ((state & keymap.Mod.CONTROL) != 0) {
+    if ((state & c.GDK_SHIFT_MASK) != 0) {
+        self.selectRange(page, (state & c.GDK_CONTROL_MASK) != 0);
+    } else if ((state & c.GDK_CONTROL_MASK) != 0) {
         self.toggle(page);
     } else if (self.selected.isSet(page)) {
         self.narrow_on_release = page;
@@ -688,7 +697,7 @@ fn onDragBegin(gesture: *c.GtkGestureDrag, x: f64, y: f64, userdata: ?*anyopaque
         const state = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
         self.band_base.resize(self.allocator, self.pageCount(), false) catch return;
         self.band_base.unsetAll();
-        if ((state & keymap.Mod.CONTROL) != 0) self.band_base.setUnion(self.selected);
+        if ((state & c.GDK_CONTROL_MASK) != 0) self.band_base.setUnion(self.selected);
     }
 }
 
@@ -802,7 +811,7 @@ fn stopAutoscroll(self: *PageGrid) void {
 fn onCtrlScroll(ctrl: *c.GtkEventControllerScroll, _: f64, dy: f64, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *PageGrid = cast(*PageGrid, userdata orelse return 0);
     const state = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, ctrl));
-    if ((state & keymap.Mod.CONTROL) == 0 or dy == 0.0) return 0;
+    if ((state & c.GDK_CONTROL_MASK) == 0 or dy == 0.0) return 0;
     self.zoom(if (dy < 0.0) ZOOM_STEP else 1.0 / ZOOM_STEP);
     return 1;
 }
