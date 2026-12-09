@@ -2581,6 +2581,53 @@ test "watermarks and Bates numbers are drawn into pages as shown, undoably" {
     try std.testing.expect(try Find.first(doc, alloc, &hits, 0, "Own text") != null);
 }
 
+test "a rewritten copy gets Bates numbers on every page, and tells its page count" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const src = tmpPath("trapezist_marks_src.pdf");
+    const dst = tmpPath("trapezist_marks_dst.pdf");
+    try writePdf(io, src, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, src) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, dst) catch {};
+
+    var marks: Document.Marks = .{ .mark = .{ .size = 12, .place = .bottom_right }, .bates = .{ .start = 7, .digits = 4 } };
+    marks.setText("X-");
+    var count: usize = 0;
+    const ctx = Document.newContext().?;
+    defer Document.freeContext(ctx);
+    try Document.rewriteFile(io, ctx, src, dst, null, .{ .marks = marks, .page_count = &count });
+    try std.testing.expectEqual(2, count);
+
+    const doc = try Document.open(alloc, io, dst, null, &err_buf);
+    defer doc.deinit();
+    var hits: std.ArrayList(SearchMatch) = .empty;
+    defer {
+        for (hits.items) |hit| hit.deinit(alloc);
+        hits.deinit(alloc);
+    }
+    for ([_][:0]const u8{ "X-0007", "X-0008" }, 0..) |want, p| {
+        for (hits.items) |hit| hit.deinit(alloc);
+        hits.clearRetainingCapacity();
+        try doc.searchPage(alloc, p, want, .{}, &hits);
+        try std.testing.expectEqual(1, hits.items.len);
+    }
+
+    // The source stays as it was
+    const before = try Document.open(alloc, io, src, null, &err_buf);
+    defer before.deinit();
+    for (hits.items) |hit| hit.deinit(alloc);
+    hits.clearRetainingCapacity();
+    try before.searchPage(alloc, 0, "X-0007", .{}, &hits);
+    try std.testing.expectEqual(0, hits.items.len);
+}
+
 test "Bates numbers are padded to the digits asked for, never cut" {
     const alloc = std.testing.allocator;
     for ([_]struct { []const u8, u64, u8, []const u8 }{

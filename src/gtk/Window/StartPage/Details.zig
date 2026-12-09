@@ -8,7 +8,7 @@ const c = @import("c");
 const StartPage = @import("../StartPage.zig");
 const recents = @import("../../recents.zig");
 const properties = @import("../../properties.zig");
-const keymap = @import("../../keymap.zig");
+const menus = @import("../../menus.zig");
 const ui = @import("../../ui.zig");
 const i18n = @import("../../i18n.zig");
 const tr = i18n.tr;
@@ -33,12 +33,16 @@ multi_title: *c.GtkLabel,
 multi_subtitle: *c.GtkLabel,
 select_all_btn: *c.GtkWidget,
 clear_sel_btn: *c.GtkWidget,
-batch_export_row: *c.AdwActionRow,
-batch_merge_row: *c.AdwActionRow,
-batch_compress_row: *c.AdwActionRow,
-batch_flatten_row: *c.AdwActionRow,
-batch_protect_row: *c.AdwActionRow,
-batch_repair_row: *c.AdwActionRow,
+/// A row per tool with a `batch` label in `menus.tool_sections`, in order
+batch_rows: [batch_count]*c.AdwActionRow,
+
+const batch_count = blk: {
+    var n: usize = 0;
+    for (menus.tool_sections) |section| {
+        for (section) |tool| n += @intFromBool(tool.batch != null);
+    }
+    break :blk n;
+};
 
 fn startPage(self: *Details) *StartPage {
     return @alignCast(@fieldParentPtr("details", self));
@@ -117,12 +121,14 @@ pub fn create() Details {
     const batch_list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
     c.gtk_list_box_set_selection_mode(batch_list, c.GTK_SELECTION_NONE);
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, batch_list), "boxed-list");
-    const batch_export_row = toolRow(batch_list, tr("Export All…"), .export_document);
-    const batch_merge_row = toolRow(batch_list, tr("Merge PDFs…"), .merge_documents);
-    const batch_compress_row = toolRow(batch_list, tr("Compress All…"), .compress_document);
-    const batch_flatten_row = toolRow(batch_list, tr("Flatten All…"), .flatten_document);
-    const batch_protect_row = toolRow(batch_list, tr("Protect All…"), .protect_document);
-    const batch_repair_row = toolRow(batch_list, tr("Repair All…"), .repair_document);
+    var batch_rows: [batch_count]*c.AdwActionRow = undefined;
+    var n: usize = 0;
+    inline for (menus.tool_sections) |section| {
+        inline for (section) |tool| if (tool.batch) |label| {
+            batch_rows[n] = toolRow(batch_list, tr(label), tool.document.?);
+            n += 1;
+        };
+    }
     c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, batch_list));
 
     const multi_scrolled = c.gtk_scrolled_window_new();
@@ -167,12 +173,7 @@ pub fn create() Details {
         .multi_subtitle = multi_subtitle,
         .select_all_btn = select_all_btn,
         .clear_sel_btn = clear_sel_btn,
-        .batch_export_row = batch_export_row,
-        .batch_merge_row = batch_merge_row,
-        .batch_compress_row = batch_compress_row,
-        .batch_flatten_row = batch_flatten_row,
-        .batch_protect_row = batch_protect_row,
-        .batch_repair_row = batch_repair_row,
+        .batch_rows = batch_rows,
     };
 }
 
@@ -183,7 +184,8 @@ pub fn connect(self: *Details) void {
 }
 
 /// Runs the window's `action` on the selected files, as its menu item does
-fn toolRow(list: *c.GtkListBox, title: [*:0]const u8, comptime action: keymap.Action) *c.AdwActionRow {
+/// Runs `action`, as "win.compress"
+fn toolRow(list: *c.GtkListBox, title: [*:0]const u8, action: [*:0]const u8) *c.AdwActionRow {
     const row: *c.AdwActionRow = cast(*c.AdwActionRow, c.adw_action_row_new());
     c.adw_preferences_row_set_title(cast(*c.AdwPreferencesRow, row), title);
     c.gtk_list_box_row_set_activatable(cast(*c.GtkListBoxRow, row), 1);
@@ -191,8 +193,7 @@ fn toolRow(list: *c.GtkListBox, title: [*:0]const u8, comptime action: keymap.Ac
     c.gtk_widget_add_css_class(arrow, "dim-label");
     c.adw_action_row_add_suffix(row, arrow);
     c.gtk_list_box_append(list, cast(*c.GtkWidget, row));
-    const name: [:0]const u8 = "win." ++ comptime action.info().name.?;
-    ui.connect(row, "activated", &onToolRow, @constCast(name.ptr));
+    ui.connect(row, "activated", &onToolRow, @constCast(action));
     return row;
 }
 
@@ -286,13 +287,13 @@ pub fn showMulti(self: *Details, total: usize, pdf_count: usize) void {
         i18n.print(&sub_buf, i18n.trn("%d PDF · %d other", "%d PDFs · %d other", pdf_count), .{ pdfs_c, @as(c_int, @intCast(total - pdf_count)) });
     c.gtk_label_set_text(self.multi_subtitle, sub_z.ptr);
 
-    c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_export_row), @intFromBool(total >= 1));
-    c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_merge_row), @intFromBool(pdf_count >= 2));
-    const has_pdf = @intFromBool(pdf_count >= 1);
-    c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_compress_row), has_pdf);
-    c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_flatten_row), has_pdf);
-    c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_protect_row), has_pdf);
-    c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_repair_row), has_pdf);
+    var n: usize = 0;
+    inline for (menus.tool_sections) |section| {
+        inline for (section) |tool| if (tool.batch != null) {
+            c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_rows[n]), @intFromBool(tool.files.?.suits(total, pdf_count)));
+            n += 1;
+        };
+    }
 }
 
 /// "Today, 14:05", "Yesterday, 09:30", else the date

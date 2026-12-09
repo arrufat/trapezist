@@ -74,11 +74,13 @@ const State = struct {
     size: *c.AdwSpinRow,
     color: *c.AdwComboRow,
     opacity: *c.AdwSpinRow,
-    pages: PagePicker,
+    /// None for files not open, which are marked on every page
+    pages: ?PagePicker,
     current: usize,
     page_count: usize,
-    doc: *Document,
-    preview: Preview,
+    /// None for files not open, which have no preview
+    doc: ?*Document,
+    preview: ?Preview,
     /// Which of the chosen pages the preview shows
     preview_index: usize = 0,
     /// The page drawn under the preview's mark, as rendered for `shown_page` at `shown_px` wide
@@ -99,12 +101,13 @@ fn dropShown(state: *State) void {
     state.shown = null;
 }
 
-/// About page `current` of `doc`; Add closes it and calls `onChosen`, which owns the options
+/// About page `current` of `doc`, or with no `doc` for files on disk, every page of them;
+/// Add closes it and calls `onChosen`, which owns the options
 pub fn show(
     allocator: std.mem.Allocator,
     parent: *c.GtkWidget,
     kind: Kind,
-    doc: *Document,
+    doc: ?*Document,
     current: usize,
     comptime T: type,
     target: *T,
@@ -117,8 +120,8 @@ pub fn show(
         .bates => tools.Dialog.create(tr("Add Bates Numbers"), tr("_Number"), false),
     };
 
-    const page_count = doc.pageCount();
-    const preview = besidePreview(d);
+    const page_count = if (doc) |dd| dd.pageCount() else 0;
+    const preview: ?Preview = if (doc != null) besidePreview(d) else null;
 
     const g = d.group("", null);
     var text_buf: [65]u8 = undefined;
@@ -142,8 +145,7 @@ pub fn show(
     const opacity = rows.spinRow(lg, tr("Opacity"), null, 5, 100, l.opacity);
     rows.setUnit(opacity, "%");
 
-    const pg = d.group("", null);
-    const pages = PagePicker.add(pg, l.pages, page_count);
+    const pages: ?PagePicker = if (doc != null) PagePicker.add(d.group("", null), l.pages, page_count) else null;
 
     state.* = .{
         .allocator = allocator,
@@ -163,13 +165,15 @@ pub fn show(
         .doc = doc,
         .preview = preview,
     };
-    ui.connect(preview.prev, "clicked", &onPrev, state);
-    ui.connect(preview.next, "clicked", &onNext, state);
-    c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, preview.area), &onDraw, state, null);
+    if (preview) |pv| {
+        ui.connect(pv.prev, "clicked", &onPrev, state);
+        ui.connect(pv.next, "clicked", &onNext, state);
+        c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, pv.area), &onDraw, state, null);
+    }
     ui.connect(text, "changed", &onTextChanged, state);
     if (start) |s| ui.connect(s, "notify::value", &onChanged, state);
     if (digits) |s| ui.connect(s, "notify::value", &onChanged, state);
-    pages.connect(&onChanged, state);
+    if (pages) |pp| pp.connect(&onChanged, state);
     ui.connect(place, "notify::selected", &onChanged, state);
     ui.connect(color, "notify::selected", &onChanged, state);
     ui.connect(size, "notify::value", &onChanged, state);
@@ -253,21 +257,24 @@ fn spin(row: ?*c.AdwSpinRow) u64 {
 /// A watermark needs text; Bates numbers show the first and last of the range
 fn update(state: *State) void {
     updatePreview(state);
-    const pages_ok = state.pages.update(state.allocator);
+    const pages_ok = if (state.pages) |pp| pp.update(state.allocator) else true;
     const text_ok = state.kind == .bates or std.mem.trim(u8, textOf(state), " ").len > 0;
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(pages_ok and text_ok));
     if (state.kind != .bates) return;
     const row = ui.cast(*c.AdwActionRow, state.start.?);
-    const chosen = state.pages.choice().pages(state.allocator, state.current, state.page_count) orelse
-        return c.adw_action_row_set_subtitle(row, "");
-    defer state.allocator.free(chosen);
     const prefix = textOf(state);
     const digits: u8 = @intCast(spin(state.digits));
     const first = Document.batesNumber(state.allocator, prefix, spin(state.start), digits) catch return;
     defer state.allocator.free(first);
+    var buf: [160]u8 = undefined;
+    const picker = state.pages orelse return c.adw_action_row_set_subtitle(row,
+        // Translators: the first Bates number, e.g. "ABC000001", numbering files one after another
+        i18n.print(&buf, tr("%s on, through the files in turn"), .{first.ptr}).ptr);
+    const chosen = picker.choice().pages(state.allocator, state.current, state.page_count) orelse
+        return c.adw_action_row_set_subtitle(row, "");
+    defer state.allocator.free(chosen);
     const final = Document.batesNumber(state.allocator, prefix, spin(state.start) + chosen.len -| 1, digits) catch return;
     defer state.allocator.free(final);
-    var buf: [160]u8 = undefined;
     c.adw_action_row_set_subtitle(row, if (chosen.len == 1)
         first.ptr
     else
@@ -289,7 +296,7 @@ fn onAdd(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const text = std.mem.trim(u8, textOf(state), " ");
     l.text_len = @min(text.len, l.text.len);
     @memcpy(l.text[0..l.text_len], text[0..l.text_len]);
-    l.pages = state.pages.choice();
+    if (state.pages) |pp| l.pages = pp.choice();
     l.start = spin(state.start);
     l.digits = @intCast(@max(1, spin(state.digits)));
     l.place = c.adw_combo_row_get_selected(state.place);
@@ -327,7 +334,8 @@ const Shown = struct { page: usize, index: usize, count: usize };
 /// The chosen page the preview is at, else the current one
 fn shownPage(state: *State) Shown {
     const alone: Shown = .{ .page = state.current, .index = 0, .count = 1 };
-    const chosen = state.pages.choice().pages(state.allocator, state.current, state.page_count) orelse return alone;
+    const picker = state.pages orelse return alone;
+    const chosen = picker.choice().pages(state.allocator, state.current, state.page_count) orelse return alone;
     defer state.allocator.free(chosen);
     if (chosen.len == 0) return alone;
     const i = @min(state.preview_index, chosen.len - 1);
@@ -335,12 +343,13 @@ fn shownPage(state: *State) Shown {
 }
 
 fn updatePreview(state: *State) void {
+    const pv = state.preview orelse return;
     const at = shownPage(state);
     var buf: [64]u8 = undefined;
-    c.gtk_label_set_text(ui.cast(*c.GtkLabel, state.preview.label), i18n.print(&buf, tr("Page %d"), .{@as(c_int, @intCast(at.page + 1))}).ptr);
-    c.gtk_widget_set_sensitive(state.preview.prev, @intFromBool(at.index > 0));
-    c.gtk_widget_set_sensitive(state.preview.next, @intFromBool(at.index + 1 < at.count));
-    c.gtk_widget_queue_draw(state.preview.area);
+    c.gtk_label_set_text(ui.cast(*c.GtkLabel, pv.label), i18n.print(&buf, tr("Page %d"), .{@as(c_int, @intCast(at.page + 1))}).ptr);
+    c.gtk_widget_set_sensitive(pv.prev, @intFromBool(at.index > 0));
+    c.gtk_widget_set_sensitive(pv.next, @intFromBool(at.index + 1 < at.count));
+    c.gtk_widget_queue_draw(pv.area);
 }
 
 fn step(state: *State, forward: bool) void {
@@ -374,8 +383,9 @@ fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c
     const cr = cr_opt orelse return;
     const at = shownPage(state);
     const page = at.page;
-    if (page >= state.doc.pageCount()) return;
-    const size = state.doc.page_sizes[page];
+    const doc = state.doc orelse return;
+    if (page >= doc.pageCount()) return;
+    const size = doc.page_sizes[page];
     const pad = 8.0;
     const w: f64 = @floatFromInt(width);
     const h: f64 = @floatFromInt(height);
@@ -392,7 +402,7 @@ fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c
         dropShown(state);
         state.shown_page = page;
         state.shown_px = px;
-        if (state.doc.renderPageForPrint(page, @floatCast(fit * sf), 0)) |pix| {
+        if (doc.renderPageForPrint(page, @floatCast(fit * sf), 0)) |pix| {
             state.shown = pix;
             if (pix.stride == c.cairo_format_stride_for_width(c.CAIRO_FORMAT_RGB24, pix.width))
                 state.surface = c.cairo_image_surface_create_for_data(pix.samples, c.CAIRO_FORMAT_RGB24, pix.width, pix.height, pix.stride);
@@ -418,7 +428,7 @@ fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c
     const text = previewText(state, at.index) orelse return;
     defer state.allocator.free(text);
     const mark = markOf(state);
-    const p = state.doc.markPlace(page, text, mark) orelse return;
+    const p = doc.markPlace(page, text, mark) orelse return;
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
     c.cairo_rectangle(cr, ox, oy, pw, ph);

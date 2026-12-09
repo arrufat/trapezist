@@ -2966,7 +2966,13 @@ pub const RewriteOptions = struct {
     /// Regenerate field appearances, for viewers that show stale ones blank
     redraw_fields: bool = false,
     encryption: Encryption = .keep,
+    /// Draw a watermark or Bates numbers into every page
+    marks: ?Marks = null,
+    /// Set to the source's page count, as for Bates numbers to go on in the next file
+    page_count: ?*usize = null,
 };
+
+pub const Marks = Write.Marks;
 
 pub const Encryption = union(enum) {
     keep,
@@ -3096,6 +3102,8 @@ fn rewriteWith(ctx: *mupdf.Ctx, src: Write.Source, password_z: ?[:0]const u8, de
         .bake_annots = opts.bake_annots,
         .bake_widgets = opts.bake_widgets,
         .redraw_widgets = opts.redraw_fields,
+        .marks = opts.marks,
+        .page_count = opts.page_count,
     };
     const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
     Write.rewrite(mupdf.context(ctx), src, pw, dest, rw, &w) catch return error.RewriteFailed;

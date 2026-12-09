@@ -5,6 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const mc = @import("mupdf_c");
 const mupdf = @import("../mupdf.zig");
+const Edit = @import("Edit.zig");
 
 const Context = mc.fz_context;
 const Pdf = mc.pdf_document;
@@ -186,7 +187,56 @@ pub const Rewrite = struct {
     bake_widgets: bool = false,
     /// Regenerate form field appearances from their values
     redraw_widgets: bool = false,
+    /// Draw one into every page
+    marks: ?Marks = null,
+    /// Set to the source's page count
+    page_count: ?*usize = null,
 };
+
+/// A watermark, or Bates numbers, for every page
+pub const Marks = struct {
+    mark: Edit.TextMark,
+    /// The watermark, or the numbers' prefix
+    text_buf: [128]u8 = undefined,
+    text_len: u8 = 0,
+    /// Bates numbers from `start`, zero-padded to `digits`; null for a watermark
+    bates: ?struct { start: u64, digits: u8 } = null,
+
+    /// Cut to the buffer, at a character's start
+    pub fn setText(self: *Marks, value: []const u8) void {
+        var n = @min(value.len, self.text_buf.len);
+        while (n < value.len and n > 0 and value[n] & 0xC0 == 0x80) n -= 1;
+        @memcpy(self.text_buf[0..n], value[0..n]);
+        self.text_len = @intCast(n);
+    }
+
+    pub fn text(self: *const Marks) []const u8 {
+        return self.text_buf[0..self.text_len];
+    }
+};
+
+/// Draw `marks` into every page of `doc`
+fn markAll(fz: *Context, doc: *Pdf, marks: *const Marks, count: usize) Error!void {
+    const allocator = std.heap.c_allocator;
+    const pages = try allocator.alloc(usize, count);
+    defer allocator.free(pages);
+    const texts = try allocator.alloc([:0]const u8, count);
+    var made: usize = 0;
+    defer {
+        for (texts[0..made]) |t| allocator.free(t);
+        allocator.free(texts);
+    }
+    for (pages, texts, 0..) |*p, *t, i| {
+        p.* = i;
+        t.* = if (marks.bates) |b|
+            try @import("../Document.zig").batesNumber(allocator, marks.text(), b.start + i, b.digits)
+        else
+            try allocator.dupeSentinel(u8, marks.text(), 0);
+        made += 1;
+    }
+    const edit: Edit = .{ .fz = fz, .pdf = doc, .allocator = allocator, .now = 0, .author = "" };
+    try edit.markPages(pages, texts, marks.mark);
+}
 
 /// Write a copy of `src` changed by `rw` to `dest`. Changing encryption requires the
 /// owner password. Works on its own copy, never an open document, since it rewrites
@@ -199,6 +249,12 @@ pub fn rewrite(fz: *Context, src: Source, password: ?[*:0]const u8, dest: Dest, 
 
     if (rw.redraw_widgets) try redrawWidgets(fz, doc);
     if (rw.bake_annots or rw.bake_widgets) try mupdf.call(fz, .pdf_bake_document, .{ doc, @as(c_int, @intFromBool(rw.bake_annots)), @as(c_int, @intFromBool(rw.bake_widgets)) });
+    const count: usize = @intCast(try mupdf.call(fz, .pdf_count_pages, .{doc}));
+    if (rw.page_count) |out| out.* = count;
+    if (rw.marks) |*m| markAll(fz, doc, m, count) catch |e| return switch (e) {
+        error.OutOfMemory => mupdf.fail(fz, "Out of memory"),
+        else => |err| err,
+    };
     if (rw.grayscale) {
         if (comptime !mupdf.can_recolor) return mupdf.fail(fz, "This build of MuPDF can't convert colors to gray");
         const gray: mc.pdf_recolor_options = .{ .num_comp = 1 };

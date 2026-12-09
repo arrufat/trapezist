@@ -12,6 +12,7 @@ const Job = @import("Tools/Job.zig");
 const Window = @import("../Window.zig");
 const dialogs = @import("../dialogs.zig");
 const tools = @import("../tools.zig");
+const watermarks = @import("../watermarks.zig");
 const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
@@ -24,6 +25,8 @@ pub const Kind = enum {
     repair,
     protect,
     unprotect,
+    watermark,
+    bates,
 
     /// Suffix for the copy's name
     pub fn suffix(kind: Kind) []const u8 {
@@ -33,6 +36,8 @@ pub const Kind = enum {
             .repair => "repaired",
             .protect => "protected",
             .unprotect => "unlocked",
+            .watermark => "watermarked",
+            .bates => "numbered",
         };
     }
 
@@ -44,6 +49,8 @@ pub const Kind = enum {
             .repair => tr("Repairing…"),
             .protect => tr("Protecting…"),
             .unprotect => tr("Removing the password…"),
+            .watermark => tr("Adding the watermark…"),
+            .bates => tr("Adding Bates numbers…"),
         };
     }
 
@@ -55,6 +62,8 @@ pub const Kind = enum {
             .repair => tr("Repaired PDF"),
             .protect => tr("Protected PDF"),
             .unprotect => tr("Removed the password"),
+            .watermark => tr("Added the watermark"),
+            .bates => tr("Added Bates numbers"),
         };
     }
 
@@ -66,6 +75,8 @@ pub const Kind = enum {
             .repair => i18n.trn("Repairing %d PDF…", "Repairing %d PDFs…", n),
             .protect => i18n.trn("Protecting %d PDF…", "Protecting %d PDFs…", n),
             .unprotect => i18n.trn("Removing the password from %d PDF…", "Removing the password from %d PDFs…", n),
+            .watermark => i18n.trn("Adding the watermark to %d PDF…", "Adding the watermark to %d PDFs…", n),
+            .bates => i18n.trn("Numbering %d PDF…", "Numbering %d PDFs…", n),
         };
     }
 
@@ -77,6 +88,8 @@ pub const Kind = enum {
             .repair => i18n.trn("Repaired %d of %d PDF", "Repaired %d of %d PDFs", n),
             .protect => i18n.trn("Protected %d of %d PDF", "Protected %d of %d PDFs", n),
             .unprotect => i18n.trn("Unlocked %d of %d PDF", "Unlocked %d of %d PDFs", n),
+            .watermark => i18n.trn("Watermarked %d of %d PDF", "Watermarked %d of %d PDFs", n),
+            .bates => i18n.trn("Numbered %d of %d PDF", "Numbered %d of %d PDFs", n),
         };
     }
 
@@ -88,6 +101,8 @@ pub const Kind = enum {
             .repair => i18n.trn("Repaired %d PDF in %s", "Repaired %d PDFs in %s", n),
             .protect => i18n.trn("Protected %d PDF in %s", "Protected %d PDFs in %s", n),
             .unprotect => i18n.trn("Unlocked %d PDF in %s", "Unlocked %d PDFs in %s", n),
+            .watermark => i18n.trn("Watermarked %d PDF in %s", "Watermarked %d PDFs in %s", n),
+            .bates => i18n.trn("Numbered %d PDF in %s", "Numbered %d PDFs in %s", n),
         };
     }
 
@@ -98,6 +113,8 @@ pub const Kind = enum {
             .repair => tr("Save Repaired PDF"),
             .protect => tr("Save Protected PDF"),
             .unprotect => tr("Save PDF Without Password"),
+            .watermark => tr("Save Watermarked PDF"),
+            .bates => tr("Save Numbered PDF"),
         };
     }
 };
@@ -244,7 +261,19 @@ fn showRewrite(self: *Tools, kind: Kind) void {
             tools.repair.show(a, self.parent(), dirty_doc, broken, Tools, self, onRepairChosen);
         },
         .protect, .unprotect => self.unlock(),
+        .watermark, .bates => watermarks.show(a, self.parent(), if (kind == .bates) .bates else .watermark, null, 0, Tools, self, onMarksChosen),
     }
+}
+
+/// Bates numbers run on from one file to the next, in the order given
+fn onMarksChosen(self: *Tools, opts: watermarks.Options) void {
+    defer opts.deinit(self.window().allocator);
+    var marks: Document.Marks = .{
+        .mark = opts.mark,
+        .bates = if (opts.kind == .bates) .{ .start = opts.start, .digits = opts.digits } else null,
+    };
+    marks.setText(opts.text);
+    self.chooseRewriteDest(.{ .marks = marks });
 }
 
 fn onCompressChosen(self: *Tools, opts: tools.compress.Options) void {

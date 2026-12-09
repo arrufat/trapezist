@@ -202,7 +202,7 @@ pub fn showBookFont(button: *c.GtkWidget, show: bool) void {
 }
 
 /// A tool and the action it runs in each menu that has it
-const Tool = struct {
+pub const Tool = struct {
     label: [*:0]const u8,
     /// The open document's Tools
     document: ?[*:0]const u8 = null,
@@ -211,10 +211,12 @@ const Tool = struct {
     /// A recent document's menu on the start page, about the files picked: the same
     /// action as `document`, when the picked files suit the tool
     files: ?Picked = null,
+    /// Its row on the start page's sidebar while several files are picked, if it has one
+    batch: ?[*:0]const u8 = null,
 };
 
 /// The files a tool takes from the start page
-const Picked = enum {
+pub const Picked = enum {
     any,
     /// At least one PDF
     pdfs,
@@ -222,7 +224,7 @@ const Picked = enum {
     /// Just one file, a PDF
     one_pdf,
 
-    fn suits(self: Picked, total: usize, pdfs: usize) bool {
+    pub fn suits(self: Picked, total: usize, pdfs: usize) bool {
         return switch (self) {
             .any => total >= 1,
             .pdfs => pdfs >= 1,
@@ -233,25 +235,25 @@ const Picked = enum {
 };
 
 /// Every tool, in sections, for every menu that lists them
-const tool_sections = [_][]const Tool{
-    &.{.{ .label = i18n.mark("_Export…"), .document = "win.export", .files = .any }},
+pub const tool_sections = [_][]const Tool{
+    &.{.{ .label = i18n.mark("_Export…"), .document = "win.export", .files = .any, .batch = i18n.mark("Export All…") }},
     &.{
-        .{ .label = i18n.mark("_Merge PDFs…"), .document = "win.merge", .files = .two_pdfs },
+        .{ .label = i18n.mark("_Merge PDFs…"), .document = "win.merge", .files = .two_pdfs, .batch = i18n.mark("Merge PDFs…") },
         .{ .label = i18n.mark("_Split PDF…"), .document = "win.split", .files = .one_pdf },
     },
     &.{
-        .{ .label = i18n.mark("Co_mpress…"), .document = "win.compress", .files = .pdfs },
-        .{ .label = i18n.mark("_Flatten…"), .document = "win.flatten", .files = .pdfs },
-        .{ .label = i18n.mark("_Repair…"), .document = "win.repair", .files = .pdfs },
+        .{ .label = i18n.mark("Co_mpress…"), .document = "win.compress", .files = .pdfs, .batch = i18n.mark("Compress All…") },
+        .{ .label = i18n.mark("_Flatten…"), .document = "win.flatten", .files = .pdfs, .batch = i18n.mark("Flatten All…") },
+        .{ .label = i18n.mark("_Repair…"), .document = "win.repair", .files = .pdfs, .batch = i18n.mark("Repair All…") },
     },
     &.{
         .{ .label = i18n.mark("Crop _Margins…"), .document = "win.crop-pages", .page = "win.page-crop" },
         .{ .label = i18n.mark("_Number Pages…"), .page = "win.page-numbering" },
-        .{ .label = i18n.mark("Add _Watermark…"), .document = "win.add-watermark", .page = "win.page-watermark" },
-        .{ .label = i18n.mark("Add _Bates Numbers…"), .document = "win.add-bates-numbers", .page = "win.page-bates-numbers" },
+        .{ .label = i18n.mark("Add _Watermark…"), .document = "win.add-watermark", .page = "win.page-watermark", .files = .pdfs, .batch = i18n.mark("Watermark All…") },
+        .{ .label = i18n.mark("Add _Bates Numbers…"), .document = "win.add-bates-numbers", .page = "win.page-bates-numbers", .files = .pdfs, .batch = i18n.mark("Add Bates Numbers…") },
     },
     &.{
-        .{ .label = i18n.mark("_Protect with Password…"), .document = "win.protect", .files = .pdfs },
+        .{ .label = i18n.mark("_Protect with Password…"), .document = "win.protect", .files = .pdfs, .batch = i18n.mark("Protect All…") },
         .{ .label = i18n.mark("_Remove Password…"), .document = "win.remove-password" },
     },
 };

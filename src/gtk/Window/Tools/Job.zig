@@ -82,14 +82,24 @@ fn wrote(job: *Job, written: anyerror!void) void {
     job.created += 1;
 }
 
-fn runRewrite(job: *Job, kind: Tools.Kind, opts: Document.RewriteOptions) void {
+fn runRewrite(job: *Job, kind: Tools.Kind, given: Document.RewriteOptions) void {
+    var opts = given;
     for (job.sources) |src| {
         var out_buf: [std.fs.max_path_bytes]u8 = undefined;
         const out_path = if (job.sources.len == 1) job.dest else std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}-{s}.pdf", .{ job.dest, std.Io.Dir.path.stem(src), kind.suffix() }, 0) catch {
             job.failed += 1;
             continue;
         };
-        job.wrote(Document.rewriteFile(job.io, job.ctx, src, out_path, job.pw(), opts));
+        var count: usize = 0;
+        opts.page_count = &count;
+        const written = Document.rewriteFile(job.io, job.ctx, src, out_path, job.pw(), opts);
+        // The next file's Bates numbers follow on from this one's
+        if (written) |_| {
+            if (opts.marks) |*m| if (m.bates) |*b| {
+                b.start += count;
+            };
+        } else |_| {}
+        job.wrote(written);
     }
 }
 
