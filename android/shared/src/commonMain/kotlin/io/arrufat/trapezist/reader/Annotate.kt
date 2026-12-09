@@ -59,12 +59,37 @@ import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Selection
 import io.arrufat.trapezist.data.Settings
 
-/** What a finger does on the pages while annotating; [Hand] scrolls, as when reading */
-enum class Tool { Hand, Marker, Pen, Note, Text, Shape, Redact }
+/** What dragging on the pages does with a tool */
+enum class Drag {
+    /** Marks the text dragged over */
+    Text,
+
+    /** Draws a stroke, joined with the next ones into one drawing */
+    Stroke,
+
+    /** Drags out a box, from corner to corner */
+    Box,
+}
+
+/**
+ * What a finger does on the pages while annotating; [Hand] scrolls, as when reading. A tool that
+ * [drags] draws so; one that [opens] an annotation type opens one of those where tapped, or starts
+ * a new one.
+ */
+enum class Tool(val drags: Drag? = null, val opens: Int? = null) {
+    Hand,
+    Marker(drags = Drag.Text),
+    Pen(drags = Drag.Stroke),
+    Note(opens = Annot.NOTE),
+    Text(opens = Annot.FREE_TEXT),
+    Shape(drags = Drag.Box),
+    Redact(drags = Drag.Box),
+}
 
 /** Top app bar while annotating: active tool state, undo/redo, and save when modified */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -266,7 +291,7 @@ internal fun AnnotateToolbar(
 @Composable
 private fun MoreTools(tool: Tool, settings: Settings, onTool: (Tool) -> Unit, onSign: (() -> Unit)?, onPicture: () -> Unit) {
     var open by remember { mutableStateOf(false) }
-    val chosen = tool == Tool.Shape || tool == Tool.Redact
+    val chosen = tool.drags == Drag.Box
     Box {
         VibrantToggleButton(
             chosen,

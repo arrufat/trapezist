@@ -607,19 +607,19 @@ internal class ReaderState(
             }
             return
         }
-        if (annotating && tool == Tool.Text) {
-            val hit = annotAt(annots, point, density)?.takeIf { it.annot.type == Annot.FREE_TEXT }
-            // Text changed, else new text with its first line where it's tapped
-            writing = hit?.annot?.writing(hit.page) ?: settings.let {
-                Writing(point.page, 0, point.x, point.y - it.freeTextSize * 0.6f, "", it.freeTextFont, it.freeTextSize, it.freeTextColor)
+        val opens = tool.opens
+        if (annotating && opens != null) {
+            val hit = annotAt(annots, point, density)?.takeIf { it.annot.type == opens }
+            if (opens == Annot.FREE_TEXT) {
+                // Text changed, else new text with its first line where it's tapped
+                writing = hit?.annot?.writing(hit.page) ?: settings.let {
+                    Writing(point.page, 0, point.x, point.y - it.freeTextSize * 0.6f, "", it.freeTextFont, it.freeTextSize, it.freeTextColor)
+                }
+            } else {
+                // A note opened, else a new one centered where it's tapped
+                noting = hit?.annot?.noting(hit.page)
+                    ?: Noting(point.page, 0, "", point.x - NoteIcon / 2, point.y - NoteIcon / 2)
             }
-            return
-        }
-        if (annotating && tool == Tool.Note) {
-            val hit = annotAt(annots, point, density)?.takeIf { it.annot.type == Annot.NOTE }
-            // A note opened, else a new one centered where it's tapped
-            noting = hit?.annot?.noting(hit.page)
-                ?: Noting(point.page, 0, "", point.x - NoteIcon / 2, point.y - NoteIcon / 2)
             return
         }
         val link = linkAt(document, point)
@@ -709,7 +709,7 @@ internal class ReaderState(
 
     /** A pen or marker stroke, or a shape or box dragged, moved from [from] to [to], in pixels on screen */
     fun drawTo(from: Offset, to: Offset) {
-        if (tool == Tool.Shape || tool == Tool.Redact) {
+        if (tool.drags == Drag.Box) {
             var on = drawSession.strokeOn
             var active = draft
             if (on == null || active == null) {
@@ -725,7 +725,7 @@ internal class ReaderState(
             active.to = Offset(point.x.coerceIn(0f, size.width), point.y.coerceIn(0f, size.height))
             return
         }
-        if (tool == Tool.Pen) {
+        if (tool.drags == Drag.Stroke) {
             var on = drawSession.strokeOn
             if (on == null) {
                 val start = pagePointAt(rows, list, zoom, from) ?: return
@@ -763,7 +763,7 @@ internal class ReaderState(
             }
             return
         }
-        if (tool == Tool.Pen) {
+        if (tool.drags == Drag.Stroke) {
             drawSession.strokeOn = null
             sketch?.lift()
             drawSession.resting = scope.launch {
@@ -795,8 +795,7 @@ internal class ReaderState(
     /** Whether a pointer of [stylus] or not draws with the tool chosen */
     fun draws(stylus: Boolean): Boolean {
         if (stylus) stylusSeen = true
-        val drags = tool == Tool.Marker || tool == Tool.Pen || tool == Tool.Shape || tool == Tool.Redact
-        return drags && (stylus || !stylusSeen)
+        return tool.drags != null && (stylus || !stylusSeen)
     }
 
     fun panelContent(): PanelContent = PanelContent(
