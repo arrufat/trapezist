@@ -1329,16 +1329,19 @@ test "a line in an embedded subset is retyped in it, with only missing letters f
 
     // MuPDF embeds the font it draws watermarks in; the copy keeps only the glyphs used
     const src_path = tmpPath("trapezist_retype_subset_src.pdf");
+    const marked_path = tmpPath("trapezist_retype_subset_marked.pdf");
     const path = tmpPath("trapezist_retype_subset.pdf");
     try writeBlankPdf(io, src_path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, marked_path) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
     {
         const doc = try Document.open(alloc, io, src_path, null, &err_buf);
         defer doc.deinit();
         try doc.addWatermark(&.{0}, "Thursday", .{ .size = 40, .rgb = .{ 0, 0, 0 }, .opacity = 1, .place = .center });
-        try doc.save(src_path, false);
-        try doc.rewrite(src_path, path, null, .{ .compress = .{ .garbage = 4, .object_streams = false, .subset_fonts = true } });
+        // Not over the file it has open, which Windows doesn't allow
+        try doc.save(marked_path, false);
+        try doc.rewrite(marked_path, path, null, .{ .compress = .{ .garbage = 4, .object_streams = false, .subset_fonts = true } });
     }
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
