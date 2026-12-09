@@ -80,6 +80,8 @@ const State = struct {
     preview: ?Preview,
     /// Which of the chosen pages the preview shows
     preview_index: usize = 0,
+    /// Set while the slider follows the preview, so it doesn't move it back
+    sliding: bool = false,
     /// The page drawn under the preview's mark, as rendered for `shown_page` at `shown_px` wide
     shown: ?Document.RenderedPixmap = null,
     surface: ?*c.cairo_surface_t = null,
@@ -165,6 +167,7 @@ pub fn show(
     if (preview) |pv| {
         ui.connect(pv.prev, "clicked", &onPrev, state);
         ui.connect(pv.next, "clicked", &onNext, state);
+        ui.connect(pv.slider, "value-changed", &onSlide, state);
         c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, pv.area), &onDraw, state, null);
     }
     ui.connect(text, "changed", &onTextChanged, state);
@@ -180,10 +183,13 @@ pub fn show(
     d.present(parent, State, state);
 }
 
-const Preview = struct { area: *c.GtkWidget, prev: *c.GtkWidget, next: *c.GtkWidget, label: *c.GtkWidget };
+const Preview = struct { area: *c.GtkWidget, slider: *c.GtkWidget, prev: *c.GtkWidget, next: *c.GtkWidget, label: *c.GtkWidget };
+
+/// Fewer chosen pages than this step through with the buttons alone
+const SLIDER_MIN_PAGES = 10;
 
 /// A chosen page as it will look, left of the settings; above them in a narrow window.
-/// Back and forward step through the chosen pages.
+/// Back and forward step through the chosen pages, and a slider moves through many.
 fn besidePreview(d: tools.Dialog) Preview {
     const toolbar = ui.cast(*c.AdwToolbarView, c.adw_dialog_get_child(d.dialog));
     const page = ui.cast(*c.GtkWidget, d.page);
@@ -196,6 +202,12 @@ fn besidePreview(d: tools.Dialog) Preview {
     c.gtk_drawing_area_set_content_width(area, 300);
     c.gtk_drawing_area_set_content_height(area, 220);
     c.gtk_widget_set_vexpand(preview, 1);
+
+    // Through the chosen pages, by their place among them
+    const slider = c.gtk_scale_new_with_range(c.GTK_ORIENTATION_HORIZONTAL, 0, 1, 1);
+    c.gtk_scale_set_draw_value(ui.cast(*c.GtkScale, slider), 0);
+    c.gtk_range_set_round_digits(ui.cast(*c.GtkRange, slider), 0);
+    c.gtk_widget_set_tooltip_text(slider, tr("Previewed Page"));
 
     const nav = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
     c.gtk_widget_set_halign(nav, c.GTK_ALIGN_CENTER);
@@ -213,6 +225,7 @@ fn besidePreview(d: tools.Dialog) Preview {
     c.gtk_widget_set_margin_top(column, 12);
     c.gtk_widget_set_margin_bottom(column, 12);
     c.gtk_box_append(ui.cast(*c.GtkBox, column), preview);
+    c.gtk_box_append(ui.cast(*c.GtkBox, column), slider);
     c.gtk_box_append(ui.cast(*c.GtkBox, column), nav);
 
     const box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
@@ -240,7 +253,7 @@ fn besidePreview(d: tools.Dialog) Preview {
     c.g_value_set_int(&margin, 12);
     c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, column), "margin-end", &margin);
     c.adw_dialog_add_breakpoint(d.dialog, bp);
-    return .{ .area = preview, .prev = prev, .next = next, .label = label };
+    return .{ .area = preview, .slider = slider, .prev = prev, .next = next, .label = label };
 }
 
 fn textOf(state: *State) []const u8 {
@@ -346,12 +359,25 @@ fn updatePreview(state: *State) void {
     c.gtk_label_set_text(ui.cast(*c.GtkLabel, pv.label), i18n.print(&buf, tr("Page %d"), .{@as(c_int, @intCast(at.page + 1))}).ptr);
     c.gtk_widget_set_sensitive(pv.prev, @intFromBool(at.index > 0));
     c.gtk_widget_set_sensitive(pv.next, @intFromBool(at.index + 1 < at.count));
+    c.gtk_widget_set_visible(pv.slider, @intFromBool(at.count >= SLIDER_MIN_PAGES));
+    state.sliding = true;
+    defer state.sliding = false;
+    const range = ui.cast(*c.GtkRange, pv.slider);
+    c.gtk_range_set_range(range, 0, @floatFromInt(@max(at.count, 2) - 1));
+    c.gtk_range_set_value(range, @floatFromInt(at.index));
     c.gtk_widget_queue_draw(pv.area);
 }
 
 fn step(state: *State, forward: bool) void {
     const at = shownPage(state);
     state.preview_index = if (forward) @min(at.index + 1, at.count - 1) else at.index -| 1;
+    updatePreview(state);
+}
+
+fn onSlide(range: *c.GtkRange, data: ?*anyopaque) callconv(.c) void {
+    const state = ui.cast(*State, data.?);
+    if (state.sliding) return;
+    state.preview_index = @intFromFloat(@max(0, @round(c.gtk_range_get_value(range))));
     updatePreview(state);
 }
 
