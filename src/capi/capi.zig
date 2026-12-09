@@ -1294,7 +1294,7 @@ test "C API opens, measures, renders and saves a PDF" {
     defer tpz_pixmap_free(&thumb);
     try std.testing.expectEqual(@as(i32, 100), thumb.height);
     try std.testing.expect(thumb.width >= 77 and thumb.width <= 78);
-    try std.testing.expectEqual(@as(usize, 0), d.dl_cache.items.len);
+    try std.testing.expectEqual(@as(usize, 0), d.display_lists.entries.items.len);
     var none: Pixmap = undefined;
     try std.testing.expectEqual(Status.out_of_range, tpz_render_thumbnail(d, ctx, 2, 100, 100, false, &none));
     try std.testing.expectEqual(Status.invalid_argument, tpz_render_thumbnail(d, ctx, 0, 0, 100, false, &none));

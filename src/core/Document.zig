@@ -10,13 +10,12 @@ const dark = @import("dark.zig");
 const bookmarks = @import("bookmarks.zig");
 const epub = @import("Document/epub.zig");
 pub const Files = @import("Document/Files.zig");
+const DisplayLists = @import("Document/DisplayLists.zig");
 const Edit = @import("Document/Edit.zig");
 const Read = @import("Document/Read.zig");
 const Write = @import("Document/Write.zig");
 const Tables = @import("Document/Tables.zig");
 const Document = @This();
-
-const MAX_CACHED_DISPLAY_LISTS: usize = 32;
 
 const StextEntry = struct { page_index: usize, stext: *mc.fz_stext_page, last_used: u64 };
 
@@ -472,12 +471,6 @@ pub fn freePageAnnots(allocator: Allocator, annots: []PageAnnot) void {
     if (annots.len > 0) allocator.free(annots);
 }
 
-const DisplayListEntry = struct {
-    page_index: usize,
-    dl: *mc.fz_display_list,
-    last_used: u64,
-};
-
 allocator: Allocator,
 io: Io,
 root_ctx: *mupdf.Ctx,
@@ -498,15 +491,7 @@ is_pdf: bool,
 /// EPUB, MOBI, FB2…; pages depend on the text size
 is_reflowable: bool,
 
-dl_mutex: Io.Mutex = .init,
-dl_cache: std.ArrayList(DisplayListEntry) = .empty,
-dl_tick: u64 = 0,
-/// Pages with a display list being built (requires dl_mutex)
-dl_building: std.ArrayList(usize) = .empty,
-/// Signalled when a build finishes
-dl_built: Io.Condition = .init,
-/// Bumped on invalidation; builds started under an older epoch are not cached
-dl_epoch: u64 = 0,
+display_lists: DisplayLists,
 /// Hidden from rendering while edited in place
 hidden_annot: ?AnnotRef = null,
 /// Page of the hidden annotation, kept loaded so MuPDF's later loads return it with the
@@ -772,6 +757,7 @@ pub fn openSource(
         .io = io,
         .root_ctx = root_ctx,
         .doc = .{ .fz = info.doc },
+        .display_lists = .{ .allocator = allocator, .io = io },
         .page_sizes = tables.sizes,
         .page_links = tables.links,
         .page_annots = tables.annots,
@@ -927,11 +913,7 @@ pub fn deinit(self: *Document) void {
         if (cached) |annots| freePageAnnots(self.allocator, annots);
     }
     self.allocator.free(self.page_annots);
-    for (self.dl_cache.items) |entry| {
-        mupdf.dropDisplayList(self.root_ctx, entry.dl);
-    }
-    self.dl_cache.deinit(self.allocator);
-    self.dl_building.deinit(self.allocator);
+    self.display_lists.deinit(self.root_ctx);
     self.allocator.free(self.page_sizes);
     if (self.epub_title) |t| self.allocator.free(t);
     self.unhideAnnot();
@@ -1473,10 +1455,7 @@ pub fn cachedContentAt(self: *Document, page_index: usize, x_pt: f32, y_pt: f32)
 /// whether the text is cached
 pub fn readTextIfDrawn(self: *Document, page_index: usize) bool {
     if (self.cachedStext(page_index) != null) return true;
-    self.dl_mutex.lockUncancelable(self.io);
-    const drawn = self.findCachedDisplayList(page_index) != null;
-    self.dl_mutex.unlock(self.io);
-    return drawn and self.stextFor(page_index) != null;
+    return self.display_lists.has(page_index) and self.stextFor(page_index) != null;
 }
 
 pub const SnapMode = mupdf.SelectMode;
@@ -1775,7 +1754,7 @@ fn cachedStext(self: *Document, page_index: usize) ?*mc.fz_stext_page {
 /// reuses a cached one or reads the text without images.
 fn newStext(self: *Document, page_index: usize, cache_dl: bool) ?*mc.fz_stext_page {
     if (page_index >= self.pageCount()) return null;
-    const dl = if (cache_dl) self.acquireDisplayList(self.root_ctx, page_index) else self.cachedDisplayList(self.root_ctx, page_index) orelse
+    const dl = if (cache_dl) self.acquireDisplayList(self.root_ctx, page_index) else self.display_lists.get(self.root_ctx, page_index) orelse
         return self.read(self.root_ctx, Read.pageText, .{page_index}) catch null;
     defer if (dl) |d| mupdf.dropDisplayList(self.root_ctx, d);
     const opts: mc.fz_stext_options = .{ .flags = mc.FZ_STEXT_PRESERVE_IMAGES };
@@ -1806,18 +1785,7 @@ fn dropLinks(self: *Document, page_index: usize) void {
 /// Evict the display list and the text recorded from it
 fn dropDrawing(self: *Document, page_index: usize) void {
     self.dropStext(page_index);
-
-    self.dl_mutex.lockUncancelable(self.io);
-    defer self.dl_mutex.unlock(self.io);
-    self.dl_epoch += 1;
-
-    for (self.dl_cache.items, 0..) |entry, i| {
-        if (entry.page_index == page_index) {
-            const removed = self.dl_cache.swapRemove(i);
-            mupdf.dropDisplayList(self.root_ctx, removed.dl);
-            break;
-        }
-    }
+    self.display_lists.drop(self.root_ctx, page_index);
 }
 
 /// Hide `annot` from rendering (null for none); affected pages need re-rendering
@@ -1840,15 +1808,7 @@ fn invalidateAllPages(self: *Document) void {
     for (0..self.page_annots.len) |i| self.dropCachedAnnots(i);
     for (0..self.page_links.len) |i| self.dropLinks(i);
     self.dropStext(null);
-
-    self.dl_mutex.lockUncancelable(self.io);
-    defer self.dl_mutex.unlock(self.io);
-    self.dl_epoch += 1;
-
-    for (self.dl_cache.items) |entry| {
-        mupdf.dropDisplayList(self.root_ctx, entry.dl);
-    }
-    self.dl_cache.clearRetainingCapacity();
+    self.display_lists.drop(self.root_ctx, null);
 }
 
 pub fn canUndo(self: *Document) bool {
@@ -2076,41 +2036,33 @@ fn refreshPages(self: *Document, map: ?[]?usize, turned: []const usize) Allocato
 /// Move cached display lists, text and annotations (into `annots`) per `render_map`;
 /// drop the rest
 fn remapCaches(self: *Document, annots: []?[]PageAnnot) void {
-    const map = self.render_map orelse return self.invalidateAllPages();
-    const to = struct {
-        fn page(m: []const ?usize, from: usize, count: usize) ?usize {
-            const p = (if (from < m.len) m[from] else null) orelse return null;
-            return if (p < count) p else null;
-        }
-    }.page;
+    const map: PageMap = .{ .map = self.render_map orelse return self.invalidateAllPages(), .count = annots.len };
 
     for (self.page_annots, 0..) |cached, from| if (cached) |list| {
-        if (to(map, from, annots.len)) |p| annots[p] = list else freePageAnnots(self.allocator, list);
+        if (map.to(from)) |p| annots[p] = list else freePageAnnots(self.allocator, list);
     };
     @memset(self.page_annots, null);
 
     for (&self.stext_cache) |*e| if (e.*) |*entry| {
-        if (to(map, entry.page_index, annots.len)) |p| entry.page_index = p else {
+        if (map.to(entry.page_index)) |p| entry.page_index = p else {
             mupdf.dropStext(self.root_ctx, entry.stext);
             e.* = null;
         }
     };
-
-    self.dl_mutex.lockUncancelable(self.io);
-    defer self.dl_mutex.unlock(self.io);
-    // Don't cache builds started for the old pages
-    self.dl_epoch += 1;
-    var i: usize = 0;
-    while (i < self.dl_cache.items.len) {
-        const entry = &self.dl_cache.items[i];
-        if (to(map, entry.page_index, annots.len)) |p| {
-            entry.page_index = p;
-            i += 1;
-        } else {
-            mupdf.dropDisplayList(self.root_ctx, self.dl_cache.swapRemove(i).dl);
-        }
-    }
+    // Builds started for the old pages are not kept
+    self.display_lists.remap(self.root_ctx, map);
 }
+
+/// Where `render_map` moves a page, if still among `count`
+const PageMap = struct {
+    map: []const ?usize,
+    count: usize,
+
+    pub fn to(m: PageMap, from: usize) ?usize {
+        const p = (if (from < m.map.len) m.map[from] else null) orelse return null;
+        return if (p < m.count) p else null;
+    }
+};
 
 fn dropLabelsAndOutline(self: *Document) void {
     self.dropLabels();
@@ -3088,91 +3040,28 @@ pub fn freeContext(ctx: *mupdf.Ctx) void {
     ctx.deinit();
 }
 
-/// The cached display list, if any; caller drops it. Thread-safe
-fn cachedDisplayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize) ?*mc.fz_display_list {
-    self.dl_mutex.lockUncancelable(self.io);
-    defer self.dl_mutex.unlock(self.io);
-    const entry = self.findCachedDisplayList(page_index) orelse return null;
-    return mupdf.keepDisplayList(worker_ctx, entry.dl);
-}
-
 /// As `acquireDisplayList` with `keep`; without, a page not drawn already stays out of
 /// the cache, which holds the pages being read
 fn displayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize, keep: bool) ?*mc.fz_display_list {
     if (keep) return self.acquireDisplayList(worker_ctx, page_index);
     if (page_index >= self.page_sizes.len) return null;
-    return self.cachedDisplayList(worker_ctx, page_index) orelse self.read(worker_ctx, Read.displayList, .{page_index}) catch null;
+    return self.display_lists.get(worker_ctx, page_index) orelse self.newDisplayList(worker_ctx, page_index);
 }
 
-/// Thread-safe; caller drops with `mupdf.dropDisplayList(worker_ctx, dl)`. Concurrent
-/// requests for one uncached page share a single build.
-fn acquireDisplayList(
-    self: *Document,
-    worker_ctx: *mupdf.Ctx,
-    page_index: usize,
-) ?*mc.fz_display_list {
+/// Thread-safe; caller drops with `mupdf.dropDisplayList(worker_ctx, dl)`
+fn acquireDisplayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize) ?*mc.fz_display_list {
     if (page_index >= self.page_sizes.len) return null;
-
-    self.dl_mutex.lockUncancelable(self.io);
-    while (true) {
-        if (self.findCachedDisplayList(page_index)) |entry| {
-            const kept = mupdf.keepDisplayList(worker_ctx, entry.dl);
-            self.dl_mutex.unlock(self.io);
-            return kept;
+    return self.display_lists.acquire(worker_ctx, page_index, struct {
+        doc: *Document,
+        pub fn build(b: @This(), ctx: *mupdf.Ctx, page: usize) ?*mc.fz_display_list {
+            return b.doc.newDisplayList(ctx, page);
         }
-        if (std.mem.findScalar(usize, self.dl_building.items, page_index) == null) break;
-        self.dl_built.waitUncancelable(self.io, &self.dl_mutex);
-    }
-    const claimed = if (self.dl_building.append(self.allocator, page_index)) true else |_| false;
-    const epoch = self.dl_epoch;
-    self.dl_mutex.unlock(self.io);
-
-    const created = self.read(worker_ctx, Read.displayList, .{page_index}) catch null;
-
-    // Not cached if invalidated meanwhile
-    self.dl_mutex.lockUncancelable(self.io);
-    defer self.dl_mutex.unlock(self.io);
-    if (claimed) {
-        if (std.mem.findScalar(usize, self.dl_building.items, page_index)) |i| _ = self.dl_building.swapRemove(i);
-        self.dl_built.broadcast(self.io);
-    }
-    const dl = created orelse return null;
-    if (epoch == self.dl_epoch and self.findCachedDisplayList(page_index) == null) {
-        self.cacheDisplayList(worker_ctx, page_index, dl);
-    }
-    return dl;
+    }{ .doc = self });
 }
 
-/// Marks it most recently used. Requires dl_mutex.
-fn findCachedDisplayList(self: *Document, page_index: usize) ?*DisplayListEntry {
-    for (self.dl_cache.items) |*entry| {
-        if (entry.page_index == page_index) {
-            self.dl_tick += 1;
-            entry.last_used = self.dl_tick;
-            return entry;
-        }
-    }
-    return null;
-}
-
-/// Adds a new reference, evicting the oldest if full. Requires dl_mutex.
-fn cacheDisplayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize, dl: *mc.fz_display_list) void {
-    if (self.dl_cache.items.len >= MAX_CACHED_DISPLAY_LISTS) {
-        const oldest = std.sort.argMin(DisplayListEntry, self.dl_cache.items, {}, struct {
-            fn lessThan(_: void, a: DisplayListEntry, b: DisplayListEntry) bool {
-                return a.last_used < b.last_used;
-            }
-        }.lessThan).?;
-        mupdf.dropDisplayList(worker_ctx, self.dl_cache.swapRemove(oldest).dl);
-    }
-
-    const cached_ref = mupdf.keepDisplayList(worker_ctx, dl) orelse return;
-    self.dl_tick += 1;
-    self.dl_cache.append(self.allocator, .{
-        .page_index = page_index,
-        .dl = cached_ref,
-        .last_used = self.dl_tick,
-    }) catch mupdf.dropDisplayList(worker_ctx, cached_ref);
+/// Uncached
+fn newDisplayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize) ?*mc.fz_display_list {
+    return self.read(worker_ctx, Read.displayList, .{page_index}) catch null;
 }
 
 /// Opaque BGRA (Cairo RGB24) for printing; bypasses the display list cache
