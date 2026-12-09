@@ -187,7 +187,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     const win_widget = c.adw_application_window_new(cast(*c.GtkApplication, app));
     const win: *c.AdwApplicationWindow = cast(*c.AdwApplicationWindow, win_widget);
-    c.gtk_window_set_default_size(cast(*c.GtkWindow, win), 1100, 820);
+    c.gtk_window_set_default_size(cast(*c.GtkWindow, win), settings.current.window_width, settings.current.window_height);
+    if (settings.current.window_maximized) c.gtk_window_maximize(cast(*c.GtkWindow, win));
     c.gtk_window_set_title(cast(*c.GtkWindow, win), "Trapezist");
 
     const toast_overlay: *c.AdwToastOverlay = cast(*c.AdwToastOverlay, c.adw_toast_overlay_new());
@@ -410,6 +411,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     self.showStartChrome(true);
     connect(overlay_motion, "motion", &onOverlayMotion, self);
     connect(overlay_motion, "leave", &onOverlayLeave, self);
+    // First, as the session's handler may stop the close to ask about unsaved changes
+    connect(win, "close-request", &onCloseSaveSize, null);
     connect(win, "close-request", &Session.onCloseRequest, &self.session);
     connect(win, "destroy", &onWindowDestroy, self);
 
@@ -2020,6 +2023,24 @@ fn isTextInput(widget: *c.GtkWidget) bool {
     const instance: *c.GTypeInstance = @ptrCast(widget);
     return c.g_type_check_instance_is_a(instance, c.gtk_editable_get_type()) != 0 or
         c.g_type_check_instance_is_a(instance, c.gtk_text_view_get_type()) != 0;
+}
+
+/// New windows open as the last one closed
+fn onCloseSaveSize(win: *c.GtkWindow, _: ?*anyopaque) callconv(.c) c.gboolean {
+    // The size it had before maximizing or going fullscreen
+    var width: c_int = 0;
+    var height: c_int = 0;
+    c.gtk_window_get_default_size(win, &width, &height);
+    const maximized = c.gtk_window_is_maximized(win) != 0;
+    const s = &settings.current;
+    if (width == s.window_width and height == s.window_height and maximized == s.window_maximized) return 0;
+    if (width > 0 and height > 0) {
+        s.window_width = width;
+        s.window_height = height;
+    }
+    s.window_maximized = maximized;
+    settings.save();
+    return 0;
 }
 
 fn onKeyPressed(

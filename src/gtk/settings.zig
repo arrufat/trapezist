@@ -17,6 +17,10 @@ pub const Settings = struct {
     server_decorations: ?bool = null,
     /// For new windows; hiding it in a wide window clears this
     show_sidebar: bool = true,
+    /// For new windows: the last one closed's, unmaximized
+    window_width: c_int = 1100,
+    window_height: c_int = 820,
+    window_maximized: bool = false,
     /// Points; MuPDF's default for its A5 pages
     ebook_font_size: u8 = 11,
     ebook_font_family: BookFont = .original,
@@ -97,6 +101,16 @@ fn readBool(kf: *c.GKeyFile, key: [*:0]const u8) ?bool {
     return v != 0;
 }
 
+fn readInt(kf: *c.GKeyFile, key: [*:0]const u8) ?c_int {
+    var err: ?*c.GError = null;
+    const v = c.g_key_file_get_integer(kf, GROUP, key, &err);
+    if (err) |e| {
+        c.g_error_free(e);
+        return null;
+    }
+    return v;
+}
+
 /// Missing keys or file keep the defaults
 pub fn load() void {
     defer Document.setAnnotAuthor(annotAuthor());
@@ -108,6 +122,13 @@ pub fn load() void {
     if (readBool(kf, "drag-image-data")) |v| current.drag_image_data = v;
     if (readBool(kf, "server-decorations")) |v| current.server_decorations = v;
     if (readBool(kf, "show-sidebar")) |v| current.show_sidebar = v;
+    if (readInt(kf, "window-width")) |v| if (v > 0) {
+        current.window_width = v;
+    };
+    if (readInt(kf, "window-height")) |v| if (v > 0) {
+        current.window_height = v;
+    };
+    if (readBool(kf, "window-maximized")) |v| current.window_maximized = v;
     var err: ?*c.GError = null;
     const size = c.g_key_file_get_integer(kf, GROUP, "ebook-font-size", &err);
     if (err) |e| c.g_error_free(e) else current.ebook_font_size = @intCast(std.math.clamp(size, ebook_font_sizes.min, ebook_font_sizes.max));
@@ -142,6 +163,9 @@ pub fn save() void {
     else
         _ = c.g_key_file_remove_key(kf, GROUP, "server-decorations", null);
     c.g_key_file_set_boolean(kf, GROUP, "show-sidebar", @intFromBool(current.show_sidebar));
+    c.g_key_file_set_integer(kf, GROUP, "window-width", current.window_width);
+    c.g_key_file_set_integer(kf, GROUP, "window-height", current.window_height);
+    c.g_key_file_set_boolean(kf, GROUP, "window-maximized", @intFromBool(current.window_maximized));
     c.g_key_file_set_integer(kf, GROUP, "ebook-font-size", current.ebook_font_size);
     c.g_key_file_set_string(kf, GROUP, "ebook-font-family", @tagName(current.ebook_font_family));
     c.g_key_file_set_boolean(kf, GROUP, "ebook-publisher-styles", @intFromBool(current.ebook_publisher_styles));
