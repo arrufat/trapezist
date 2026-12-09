@@ -38,6 +38,8 @@ pub const Action = enum {
     page_crop,
     page_numbering,
     crop_pages,
+    add_watermark,
+    add_bates_numbers,
     save_file,
     save_file_as,
     /// Menu only, like the tools below
@@ -159,6 +161,8 @@ pub const Action = enum {
             .page_crop => .{ .name = "page-crop", .pdf = true, .organize = true },
             .page_numbering => .{ .name = "page-numbering", .pdf = true, .organize = true },
             .crop_pages => .{ .name = "crop-pages", .pdf = true },
+            .add_watermark => .{ .name = "add-watermark", .pdf = true },
+            .add_bates_numbers => .{ .name = "add-bates-numbers", .pdf = true },
             .save_file => .{ .name = "save", .organize = true },
             .save_file_as => .{ .name = "save-as", .organize = true },
             .merge_documents => .{ .name = "merge", .pdf = true, .organize = true, .files = true },
@@ -334,7 +338,6 @@ pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
         .{ .title = i18n.mark("Back to the Document"), .accel = "Escape" },
     } },
 };
-
 
 /// Where a key works
 pub const Scope = enum {

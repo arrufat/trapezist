@@ -48,6 +48,7 @@ const menus = @import("menus.zig");
 const print = @import("print.zig");
 const PageGrid = @import("PageGrid.zig");
 const numbering = @import("numbering.zig");
+const watermarks = @import("watermarks.zig");
 const cast = ui.cast;
 const connect = ui.connect;
 
@@ -148,7 +149,7 @@ context_point: ?struct { page: usize, at: PointPt } = null,
 bookmark_point: ?struct { page: usize, y_pt: f32 } = null,
 /// The page whose thumbnail the sidebar's menu was opened on
 context_page: usize = 0,
-/// The page Crop Margins was asked about
+/// The page Crop Margins, Add Watermark or Add Bates Numbers was asked about
 crop_page: usize = 0,
 /// Open Properties dialog (weak), closed with its document
 properties_dialog: ?*c.GtkWindow = null,
@@ -1437,6 +1438,8 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .page_crop => self.showCrop(self.context_page),
         .page_numbering => numbering.show(self, self.context_page),
         .crop_pages => self.showCrop(self.currentPage()),
+        .add_watermark => self.showMarks(.watermark),
+        .add_bates_numbers => self.showMarks(.bates),
         .organize_at => if (self.organizing()) self.page_grid.showPage(self.context_page) else self.enterOrganize(self.context_page),
         .scroll_down => self.scrollVertically(SCROLL_STEP_PX),
         .scroll_up => self.scrollVertically(-SCROLL_STEP_PX),
@@ -2179,6 +2182,28 @@ fn onCropChosen(self: *Window, opts: crop.Options) void {
         return;
     };
     self.cropping.start(self, pages, opts.crop);
+}
+
+/// Add Watermark or Add Bates Numbers, about the current page
+fn showMarks(self: *Window, kind: watermarks.Kind) void {
+    const doc = self.doc orelse return;
+    self.annotator.finishPending();
+    self.crop_page = self.currentPage();
+    watermarks.show(self.allocator, cast(*c.GtkWidget, self.window), kind, self.crop_page, doc.pageCount(), Window, self, onMarksChosen);
+}
+
+fn onMarksChosen(self: *Window, opts: watermarks.Options) void {
+    defer opts.deinit(self.allocator);
+    const doc = self.doc orelse return;
+    const pages = opts.pages.pages(self.allocator, self.crop_page, doc.pageCount()) orelse {
+        self.showToast(tr("Pages no longer exist"));
+        return;
+    };
+    defer self.allocator.free(pages);
+    switch (opts.kind) {
+        .watermark => doc.addWatermark(pages, opts.text, opts.mark) catch return self.showDocError(tr("Couldn't add the watermark")),
+        .bates => doc.addBatesNumbers(pages, opts.text, opts.start, opts.digits, opts.mark) catch return self.showDocError(tr("Couldn't number the pages")),
+    }
 }
 
 fn rotateContextPage(self: *Window, degrees: i32) void {

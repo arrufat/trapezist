@@ -865,6 +865,118 @@ fn writeAttachmentEntries(self: Edit, e: *Entries) Error!void {
     try self.call(.pdf_dict_put_drop, .{ tree, name("Names"), arr });
 }
 
+// ---- Text marks: watermarks and Bates numbers ----
+
+/// Where a mark sits on the page as shown, turned or cropped as it is
+pub const Placement = enum(u8) { diagonal, center, top_left, top_center, top_right, bottom_left, bottom_center, bottom_right };
+
+pub const TextMark = struct {
+    size: f32 = 72,
+    rgb: [3]f32 = .{ 0.5, 0.5, 0.5 },
+    opacity: f32 = 0.3,
+    place: Placement = .diagonal,
+    /// From the page's edges, but for `diagonal` and `center`
+    margin: f32 = 36,
+};
+
+/// Draw `texts[i]` into the content of page `pages[i]`, over what is there, in Helvetica
+pub fn markPages(self: Edit, pages: []const usize, texts: []const [:0]const u8, mark: TextMark) Error!void {
+    const font = try self.call(.fz_new_base14_font, .{"Helvetica"}) orelse return self.fail("No font");
+    defer mc.fz_drop_font(self.fz, font);
+    for (pages, texts) |p, t| try self.markPage(p, t, font, mark);
+}
+
+fn markPage(self: Edit, index: usize, text: [:0]const u8, font: *mc.fz_font, mark: TextMark) Error!void {
+    const fz = self.fz;
+    const page_obj = try self.call(.pdf_lookup_page_obj, .{ self.pdf, @as(c_int, @intCast(index)) }) orelse return self.fail("No such page");
+    var box: Rect = undefined;
+    var ctm: Matrix = undefined;
+    try self.call(.pdf_page_obj_transform, .{ page_obj, &box, &ctm });
+    // The page as shown, with y down
+    const view = mc.fz_transform_rect(box, ctm);
+    const w = view.x1 - view.x0;
+    const h = view.y1 - view.y0;
+
+    const tx = try self.call(.fz_new_text, .{}) orelse return self.fail("No text");
+    defer mc.fz_drop_text(fz, tx);
+    const end = try self.call(.fz_show_string, .{ tx, font, Matrix{ .a = mark.size, .b = 0, .c = 0, .d = -mark.size, .e = 0, .f = 0 }, text.ptr, @as(c_int, 0), @as(c_int, 0), @as(mc.fz_bidi_direction, mc.FZ_BIDI_LTR), @as(mc.fz_text_language, mc.FZ_LANG_UNSET) });
+    const width = end.e;
+    // Helvetica's capitals stand about 0.72 em tall
+    const cap = mark.size * 0.72;
+    const at: Matrix = switch (mark.place) {
+        .diagonal, .center => blk: {
+            const centered = mc.fz_translate(-width / 2, cap / 2);
+            const turn = if (mark.place == .diagonal) std.math.radiansToDegrees(std.math.atan2(-h, w)) else 0;
+            break :blk mc.fz_concat(mc.fz_concat(centered, mc.fz_rotate(turn)), mc.fz_translate(w / 2, h / 2));
+        },
+        else => blk: {
+            const tag = @tagName(mark.place);
+            const x = if (std.mem.endsWith(u8, tag, "left")) mark.margin else if (std.mem.endsWith(u8, tag, "right")) w - mark.margin - width else (w - width) / 2;
+            const y = if (std.mem.startsWith(u8, tag, "top")) mark.margin + cap else h - mark.margin;
+            break :blk mc.fz_translate(x, y);
+        },
+    };
+
+    var res: ?*mupdf.Obj = null;
+    var buf: ?*mc.fz_buffer = null;
+    const dev = try self.call(.pdf_page_write, .{ self.pdf, makeRect(0, 0, w, h), &res, &buf }) orelse return self.fail("No device");
+    defer {
+        mc.fz_drop_device(fz, dev);
+        mc.pdf_drop_obj(fz, res);
+        mc.fz_drop_buffer(fz, buf);
+    }
+    try self.call(.fz_fill_text, .{ dev, tx, at, mc.fz_device_rgb(fz), &mark.rgb, mark.opacity, mc.fz_default_color_params });
+    try self.call(.fz_close_device, .{dev});
+
+    // A form drawn as the page is shown: unflip, then back to the page's own space
+    const xobj = try self.call(.pdf_new_dict, .{ self.pdf, @as(c_int, 5) }) orelse return self.fail("No object");
+    defer mc.pdf_drop_obj(fz, xobj);
+    try self.call(.pdf_dict_put, .{ xobj, name("Type"), name("XObject") });
+    try self.call(.pdf_dict_put, .{ xobj, name("Subtype"), name("Form") });
+    try self.call(.pdf_dict_put_rect, .{ xobj, name("BBox"), makeRect(0, 0, w, h) });
+    const unflip: Matrix = .{ .a = 1, .b = 0, .c = 0, .d = -1, .e = view.x0, .f = view.y0 + h };
+    try self.call(.pdf_dict_put_matrix, .{ xobj, name("Matrix"), mc.fz_concat(unflip, mc.fz_invert_matrix(ctm)) });
+    if (res) |r| try self.call(.pdf_dict_put, .{ xobj, name("Resources"), r });
+    const form = try self.call(.pdf_add_stream, .{ self.pdf, buf, xobj, @as(c_int, 0) }) orelse return self.fail("No stream");
+    defer mc.pdf_drop_obj(fz, form);
+
+    // Copies, as resources may be inherited or shared with other pages
+    const old_res = try self.call(.pdf_dict_get_inheritable, .{ page_obj, name("Resources") });
+    const new_res = (if (old_res != null) try self.call(.pdf_copy_dict, .{old_res}) else try self.call(.pdf_new_dict, .{ self.pdf, @as(c_int, 1) })) orelse return self.fail("No object");
+    try self.call(.pdf_dict_put_drop, .{ page_obj, name("Resources"), new_res });
+    const old_xo = try mupdf.get(fz, new_res, "XObject");
+    const new_xo = (if (old_xo != null) try self.call(.pdf_copy_dict, .{old_xo}) else try self.call(.pdf_new_dict, .{ self.pdf, @as(c_int, 1) })) orelse return self.fail("No object");
+    try self.call(.pdf_dict_put_drop, .{ new_res, name("XObject"), new_xo });
+    var key_buf: [32]u8 = undefined;
+    var n: usize = 1;
+    const key = while (true) : (n += 1) {
+        const k = std.fmt.bufPrintSentinel(&key_buf, "TpzMark{d}", .{n}, 0) catch unreachable;
+        if (try self.call(.pdf_dict_gets, .{ new_xo, k.ptr }) == null) break k;
+    };
+    try self.call(.pdf_dict_puts, .{ new_xo, key.ptr, form });
+
+    // What was there, in its own graphics state, then the mark
+    var end_buf: [64]u8 = undefined;
+    const tail = std.fmt.bufPrint(&end_buf, "Q\nq /{s} Do Q\n", .{key}) catch unreachable;
+    const contents = try self.call(.pdf_new_array, .{ self.pdf, @as(c_int, 3) }) orelse return self.fail("No array");
+    defer mc.pdf_drop_obj(fz, contents);
+    try self.pushStream(contents, "q\n");
+    const old = try mupdf.get(fz, page_obj, "Contents");
+    if (try self.call(.pdf_is_array, .{old}) != 0) {
+        for (0..try mupdf.arrayLen(fz, old)) |i| try self.call(.pdf_array_push, .{ contents, try mupdf.arrayGet(fz, old, i) });
+    } else if (old != null) try self.call(.pdf_array_push, .{ contents, old });
+    try self.pushStream(contents, tail);
+    try self.call(.pdf_dict_put, .{ page_obj, name("Contents"), contents });
+}
+
+fn pushStream(self: Edit, array: *mupdf.Obj, ops: []const u8) Error!void {
+    const buf = try self.call(.fz_new_buffer_from_copied_data, .{ ops.ptr, ops.len });
+    defer mc.fz_drop_buffer(self.fz, buf);
+    const s = try self.call(.pdf_add_stream, .{ self.pdf, buf, null, @as(c_int, 0) }) orelse return self.fail("No stream");
+    defer mc.pdf_drop_obj(self.fz, s);
+    try self.call(.pdf_array_push, .{ array, s });
+}
+
 /// Number pages from `index` on in `style`, after `prefix`, counting from `start`
 pub fn setPageNumbering(self: Edit, index: usize, style: Document.NumberStyle, prefix: [:0]const u8, start: u32) Error!void {
     try self.call(.pdf_set_page_labels, .{ self.pdf, @as(c_int, @intCast(index)), @as(mc.pdf_page_label_style, @intCast(@backingInt(style))), prefix.ptr, @as(c_int, @intCast(start)) });

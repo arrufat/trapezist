@@ -214,7 +214,11 @@ fn toolsMenu() *c.GMenu {
         .{ i18n.mark("_Flatten…"), "win.flatten" },
         .{ i18n.mark("_Repair…"), "win.repair" },
     });
-    appendSection(tools, &.{.{ i18n.mark("Crop _Margins…"), "win.crop-pages" }});
+    appendSection(tools, &.{
+        .{ i18n.mark("Crop _Margins…"), "win.crop-pages" },
+        .{ i18n.mark("Add _Watermark…"), "win.add-watermark" },
+        .{ i18n.mark("Add _Bates Numbers…"), "win.add-bates-numbers" },
+    });
     appendSection(tools, &.{
         .{ i18n.mark("_Protect with Password…"), "win.protect" },
         .{ i18n.mark("_Remove Password…"), "win.remove-password" },

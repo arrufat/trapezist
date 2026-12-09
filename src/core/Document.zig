@@ -1139,6 +1139,53 @@ pub fn attachments(self: *Document, allocator: Allocator) ![]Attachment {
 }
 
 pub const NewFile = Edit.NewFile;
+pub const TextMark = Edit.TextMark;
+pub const Placement = Edit.Placement;
+
+/// Draw `text` into each of `pages`, over what is there; one undo step
+pub fn addWatermark(self: *Document, pages: []const usize, text: [:0]const u8, mark: TextMark) !void {
+    const texts = try self.allocator.alloc([:0]const u8, pages.len);
+    defer self.allocator.free(texts);
+    @memset(texts, text);
+    try self.markPages("Add Watermark", pages, texts, mark);
+}
+
+/// Number `pages` in order from `start`, as `prefix` and the number padded to `digits`,
+/// drawn into each; one undo step
+pub fn addBatesNumbers(self: *Document, pages: []const usize, prefix: []const u8, start: u64, digits: u8, mark: TextMark) !void {
+    const texts = try self.allocator.alloc([:0]const u8, pages.len);
+    var made: usize = 0;
+    defer {
+        for (texts[0..made]) |t| self.allocator.free(t);
+        self.allocator.free(texts);
+    }
+    for (texts, 0..) |*t, i| {
+        t.* = try batesNumber(self.allocator, prefix, start + i, digits);
+        made += 1;
+    }
+    try self.markPages("Add Bates Numbers", pages, texts, mark);
+}
+
+/// "ABC000042"; caller frees
+pub fn batesNumber(allocator: Allocator, prefix: []const u8, n: u64, digits: u8) ![:0]u8 {
+    var num_buf: [24]u8 = undefined;
+    const num = std.fmt.bufPrint(&num_buf, "{d}", .{n}) catch unreachable;
+    const pad = digits -| num.len;
+    const out = try allocator.allocSentinel(u8, prefix.len + pad + num.len, 0);
+    @memcpy(out[0..prefix.len], prefix);
+    @memset(out[prefix.len..][0..pad], '0');
+    @memcpy(out[prefix.len + pad ..], num);
+    return out;
+}
+
+fn markPages(self: *Document, step: [*:0]const u8, pages: []const usize, texts: []const [:0]const u8, mark: TextMark) !void {
+    if (pages.len == 0) return error.InvalidArgument;
+    for (pages) |p| if (p >= self.pageCount()) return error.InvalidArgument;
+    try self.editStep(step, false, error.MarkFailed, Edit.markPages, .{ pages, texts, mark });
+    for (pages) |p| self.invalidatePage(p);
+    self.noteStep(.any, null, &.{});
+    self.notify(.all_pages);
+}
 
 /// Attach `data` to the document as `name`, numbered if taken; one undo step
 pub fn addAttachment(self: *Document, name: [:0]const u8, mime: ?[*:0]const u8, data: []const u8) !void {

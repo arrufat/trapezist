@@ -2521,6 +2521,79 @@ test "files are attached to the document or a page, numbered apart, and removed,
     try std.testing.expectEqual(@as(usize, 0), none.len);
 }
 
+test "watermarks and Bates numbers are drawn into pages as shown, undoably" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_marks_test.pdf");
+    const own = "BT /F1 24 Tf 72 700 Td (Own text) Tj ET";
+    // Resources inherited from the page tree; the second page is turned
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /Resources << /Font << /F1 6 0 R >> >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate 90 /Contents 5 0 R >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ own.len, own }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    var hits: std.ArrayList(SearchMatch) = .empty;
+    defer hits.deinit(alloc);
+    const Find = struct {
+        fn first(d: *Document, a: std.mem.Allocator, list: *std.ArrayList(SearchMatch), page: usize, needle: [:0]const u8) !?SelectionRect {
+            for (list.items) |hit| hit.deinit(a);
+            list.clearRetainingCapacity();
+            try d.searchPage(a, page, needle, .{}, list);
+            return if (list.items.len > 0) list.items[0].rect else null;
+        }
+    };
+    defer for (hits.items) |hit| hit.deinit(alloc);
+
+    try doc.addWatermark(&.{ 0, 1 }, "DRAFT", .{});
+    try doc.addBatesNumbers(&.{ 0, 1 }, "ABC", 41, 6, .{ .size = 10, .rgb = .{ 0, 0, 0 }, .opacity = 1, .place = .bottom_right });
+
+    for (0..2) |p| {
+        const size = doc.page_sizes[p];
+        // Pages keep what they had
+        try std.testing.expect(try Find.first(doc, alloc, &hits, p, "Own text") != null);
+        const draft = (try Find.first(doc, alloc, &hits, p, "DRAFT")).?;
+        // Across the middle of the page as shown
+        try std.testing.expect(@abs((draft.x0 + draft.x1) / 2 - size.width / 2) < size.width / 8);
+        try std.testing.expect(@abs((draft.y0 + draft.y1) / 2 - size.height / 2) < size.height / 8);
+        const number = (try Find.first(doc, alloc, &hits, p, if (p == 0) "ABC000041" else "ABC000042")).?;
+        // Bottom right, upright, on the turned page too
+        try std.testing.expect(number.x1 > size.width - 60 and number.x1 <= size.width - 30);
+        try std.testing.expect(number.y1 > size.height - 60 and number.y1 <= size.height - 30);
+        try std.testing.expect(number.x1 - number.x0 > number.y1 - number.y0);
+    }
+    // The second page is shown landscape
+    try std.testing.expect(doc.page_sizes[1].width > doc.page_sizes[1].height);
+
+    _ = try doc.undo();
+    try std.testing.expect(try Find.first(doc, alloc, &hits, 1, "ABC000042") == null);
+    try std.testing.expect(try Find.first(doc, alloc, &hits, 1, "DRAFT") != null);
+    _ = try doc.undo();
+    try std.testing.expect(try Find.first(doc, alloc, &hits, 0, "DRAFT") == null);
+    try std.testing.expect(try Find.first(doc, alloc, &hits, 0, "Own text") != null);
+}
+
+test "Bates numbers are padded to the digits asked for, never cut" {
+    const alloc = std.testing.allocator;
+    for ([_]struct { []const u8, u64, u8, []const u8 }{
+        .{ "ABC", 42, 6, "ABC000042" },
+        .{ "", 7, 1, "7" },
+        .{ "X-", 1234567, 3, "X-1234567" },
+    }) |case| {
+        const s = try Document.batesNumber(alloc, case[0], case[1], case[2]);
+        defer alloc.free(s);
+        try std.testing.expectEqualStrings(case[3], s);
+    }
+}
+
 test "a PDF's layers are listed, and hiding one leaves its text out" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;

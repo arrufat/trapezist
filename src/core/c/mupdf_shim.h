@@ -83,6 +83,15 @@ extern "C" {
     DO(pdf_dict_put_name, (fz_context *fz, pdf_obj *obj, pdf_obj *key, const char *x), (fz, obj, key, x)) \
     DO(pdf_dict_put_date, (fz_context *fz, pdf_obj *obj, pdf_obj *key, int64_t t), (fz, obj, key, t)) \
     DO(pdf_update_stream, (fz_context *fz, pdf_document *doc, pdf_obj *ref, fz_buffer *buf, int compressed), (fz, doc, ref, buf, compressed)) \
+    DO(fz_fill_text, (fz_context *fz, fz_device *dev, const fz_text *text, fz_matrix ctm, fz_colorspace *cs, const float *color, float alpha, fz_color_params params), (fz, dev, text, ctm, cs, color, alpha, params)) \
+    DO(pdf_dict_put_matrix, (fz_context *fz, pdf_obj *obj, pdf_obj *key, fz_matrix m), (fz, obj, key, m)) \
+    DO(pdf_dict_puts, (fz_context *fz, pdf_obj *obj, const char *key, pdf_obj *val), (fz, obj, key, val)) \
+    GET(fz_device *, pdf_page_write, (fz_context *fz, pdf_document *doc, fz_rect mediabox, pdf_obj **res, fz_buffer **contents), (fz, doc, mediabox, res, contents)) \
+    GET(fz_text *, fz_new_text, (fz_context *fz), (fz)) \
+    GET(fz_matrix, fz_show_string, (fz_context *fz, fz_text *text, fz_font *font, fz_matrix trm, const char *s, int wmode, int bidi, fz_bidi_direction dir, fz_text_language lang), (fz, text, font, trm, s, wmode, bidi, dir, lang)) \
+    GET(pdf_obj *, pdf_add_stream, (fz_context *fz, pdf_document *doc, fz_buffer *buf, pdf_obj *obj, int compressed), (fz, doc, buf, obj, compressed)) \
+    GET(pdf_obj *, pdf_copy_dict, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
+    GET(int, pdf_is_array, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     DO(pdf_array_push_text_string, (fz_context *fz, pdf_obj *array, const char *x), (fz, array, x)) \
     DO(pdf_set_annot_filespec, (fz_context *fz, pdf_annot *annot, pdf_obj *fs), (fz, annot, fs)) \
     DO(pdf_array_push_real, (fz_context *fz, pdf_obj *array, double x), (fz, array, x)) \
