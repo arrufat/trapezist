@@ -20,8 +20,8 @@ such as Adobe Acrobat Pro:
 
 - **Redaction that removes content**: the text, image pixels and drawings under a mark are
   deleted from the file, not hidden under a black box.
-- **Page organization**: reorder, rotate, delete and extract pages, or insert pages from
-  another document.
+- **Page organization**: reorder, rotate, delete and extract pages, insert pages from
+  another document, merge PDFs into one or split one into several.
 - **Cropping**: to the content, with a margin around it, page by page or one size for all;
   a margin off the page edges; or the removal of crops made earlier, by any app.
 - **Compression**: rewrite a PDF smaller, removing unused and duplicate objects.
@@ -29,6 +29,10 @@ such as Adobe Acrobat Pro:
   removal.
 - **Flattening**: draw annotations and form fields into the page, so a signed form can no
   longer be changed.
+- **Watermarks and Bates numbers**: text across the page or in a corner or margin, placed
+  anywhere by dragging it in a preview, with numbers running on from one file to the next.
+- **Pages per sheet**: 2 to 16 pages scaled onto each sheet, for handouts or saving paper.
+- **Table extraction**: copy a table into a spreadsheet, or save it as CSV.
 - **Repair** of damaged files.
 - **Bookmark editing**: add, rename, move, indent and delete.
 - **Export** to Word (DOCX), OpenDocument (ODT), HTML, plain text, PNG images or a comic
