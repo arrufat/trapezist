@@ -129,6 +129,12 @@ fn modified(file_path: [:0]const u8) ?i64 {
     return c.g_date_time_to_unix(time) * std.time.us_per_s + c.g_date_time_get_microsecond(time);
 }
 
+/// When `path`'s `picture` was last kept; 0 if there is none
+pub fn pictureVersion(path: []const u8, picture: Picture) i64 {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    return modified(picturePath(&buf, path, picture) orelse return 0) orelse 0;
+}
+
 /// When the list was last written, by whichever process
 pub fn listVersion() i64 {
     var buf: [std.fs.max_path_bytes]u8 = undefined;

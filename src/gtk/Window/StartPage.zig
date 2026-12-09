@@ -96,14 +96,8 @@ listed_stamp: u64 = 0,
 /// Of the files `listed` came from, and which listed documents were on disk
 files_stamp: u64 = 0,
 has_listable: bool = false,
-/// Per entry of `listed`, whether its document was there as listed
-present: [recents.max]bool = @splat(false),
-/// Per entry of `listed`, its card as first shown, owned; kept while searching, filtering
-/// and sorting, which only show others
-cards: [recents.max]?*c.GtkWidget = @splat(null),
-/// Per entry of `listed`, its file's size and time, as first sorted by them
-sizes: [recents.max]?u64 = @splat(null),
-times: [recents.max]?i64 = @splat(null),
+/// Per entry of `listed`
+slots: [recents.max]Slot = @splat(.{}),
 filter: Filter = .all,
 sort: Sort = .recent,
 /// Rubberband drag on empty space (same style as Organize Pages)
@@ -114,6 +108,24 @@ band_cur_x: f64 = 0,
 band_cur_y: f64 = 0,
 /// Selected as the drag began with Ctrl, staying so
 band_base: std.StaticBitSet(recents.max) = .empty,
+
+const Slot = struct {
+    /// Its document was there as listed
+    present: bool = false,
+    /// Of all its card and details show
+    stamp: u64 = 0,
+    /// As first shown, owned; kept while searching, filtering and sorting, which only show
+    /// others, and while the entry stays as it was
+    card: ?*c.GtkWidget = null,
+    /// Its file's size and time, as first sorted by them
+    size: ?u64 = null,
+    time: ?i64 = null,
+
+    fn deinit(slot: *Slot) void {
+        if (slot.card) |w| c.g_object_unref(w);
+        slot.* = .{};
+    }
+};
 
 pub fn window(self: *StartPage) *Window {
     return @alignCast(@fieldParentPtr("start_page", self));
@@ -577,7 +589,7 @@ fn updateFullText(self: *StartPage) void {
     var paths: [recents.max][:0]const u8 = undefined;
     var n: usize = 0;
     for (list.items.items, 0..) |e, i| {
-        if (!self.present[i] or !matchesFilter(e, self.filter)) continue;
+        if (!self.slots[i].present or !matchesFilter(e, self.filter)) continue;
         paths[n] = e.path;
         n += 1;
     }
@@ -647,19 +659,9 @@ fn onSortChanged(action: *c.GSimpleAction, value: ?*c.GVariant, userdata: ?*anyo
 
 pub fn deinit(self: *StartPage) void {
     self.full_text.deinit();
-    self.forgetCards();
+    for (&self.slots) |*slot| slot.deinit();
     if (self.listed) |*l| l.deinit();
     self.listed = null;
-}
-
-/// As `listed` changes
-fn forgetCards(self: *StartPage) void {
-    for (&self.cards) |*card| if (card.*) |w| {
-        c.g_object_unref(w);
-        card.* = null;
-    };
-    self.sizes = @splat(null);
-    self.times = @splat(null);
 }
 
 /// List the documents still on disk
@@ -668,22 +670,42 @@ pub fn refresh(self: *StartPage) void {
     // As on most refreshes, the window coming to the front, no file changed
     const list_version = recents.listVersion();
     const pictures_version = recents.picturesVersion();
-    if (self.listed) |l| if (filesStamp(list_version, pictures_version, l) == self.files_stamp) return self.showSelected();
+    if (self.listed) |l| {
+        var present: [recents.max]bool = undefined;
+        for (l.items.items, 0..) |e, i| present[i] = listable(e);
+        if (filesStamp(list_version, pictures_version, present[0..l.items.items.len]) == self.files_stamp) return self.showSelected();
+    }
     var list = recents.load(w.allocator);
-    self.files_stamp = filesStamp(list_version, pictures_version, list);
+    var slots: [recents.max]Slot = @splat(.{});
+    for (list.items.items, 0..) |e, i| {
+        slots[i].present = listable(e);
+        if (slots[i].present) slots[i].stamp = entryStamp(e);
+    }
+    var present: [recents.max]bool = undefined;
+    for (slots[0..list.items.items.len], 0..) |slot, i| present[i] = slot.present;
+    self.files_stamp = filesStamp(list_version, pictures_version, present[0..list.items.items.len]);
     // Nor, if one did, anything shown
-    const stamp = shownStamp(list, pictures_version);
+    const stamp = shownStamp(slots[0..list.items.items.len]);
     if (self.listed != null and stamp == self.listed_stamp) {
         list.deinit();
         // The file's size and times, and "Today" turning to "Yesterday", may have
         return self.showSelected();
     }
     self.listed_stamp = stamp;
-    // Out of the grid as it is built again
-    self.forgetCards();
-    if (self.listed) |*l| l.deinit();
+    // Cards of entries as they were are kept; others are made again
+    if (self.listed) |*old| {
+        for (old.items.items, self.slots[0..old.items.items.len]) |e, *slot| {
+            const i = list.find(e.path) orelse continue;
+            if (slots[i].present and slots[i].stamp == slot.stamp) {
+                slots[i].card = slot.card;
+                slot.card = null;
+            }
+        }
+        old.deinit();
+    }
+    for (&self.slots) |*slot| slot.deinit();
+    self.slots = slots;
     self.listed = list;
-    for (list.items.items, 0..) |e, i| self.present[i] = listable(e);
     self.searchChanged();
 }
 
@@ -716,7 +738,7 @@ fn rebuildGrid(self: *StartPage) void {
     var any_listable = false;
 
     for (list.items.items, 0..) |e, i| {
-        if (!self.present[i]) continue;
+        if (!self.slots[i].present) continue;
         any_listable = true;
         if (!matchesFilter(e, self.filter)) continue;
         if (query.len > 0 and !matchesQuery(e, query)) continue;
@@ -727,12 +749,12 @@ fn rebuildGrid(self: *StartPage) void {
             cand.matches = n;
         }
         if (self.sort == .size) {
-            if (self.sizes[i] == null) self.sizes[i] = ui.fileSize(e.path) orelse 0;
-            cand.size = self.sizes[i].?;
+            if (self.slots[i].size == null) self.slots[i].size = ui.fileSize(e.path) orelse 0;
+            cand.size = self.slots[i].size.?;
         }
         if (self.sort == .modified) {
-            if (self.times[i] == null) self.times[i] = ui.fileModified(e.path) orelse 0;
-            cand.modified = self.times[i].?;
+            if (self.slots[i].time == null) self.slots[i].time = ui.fileModified(e.path) orelse 0;
+            cand.modified = self.slots[i].time.?;
         }
         candidates[count] = cand;
         count += 1;
@@ -772,8 +794,9 @@ fn rebuildGrid(self: *StartPage) void {
     const limit = if (filtering) slice.len else @min(slice.len, shown_max);
     var reselected = false;
     for (slice[0..limit]) |cand| {
-        if (self.cards[cand.index] == null) self.cards[cand.index] = self.newCard(list.items.items[cand.index]);
-        const card = self.cards[cand.index].?;
+        const slot = &self.slots[cand.index];
+        if (slot.card == null) slot.card = self.newCard(list.items.items[cand.index]);
+        const card = slot.card.?;
         showMatches(card, cand.matches);
         c.gtk_flow_box_append(self.grid, card);
         if (was_selected.isSet(cand.index)) {
@@ -837,34 +860,38 @@ fn listable(e: recents.Entry) bool {
     return c.g_file_test(e.path.ptr, c.G_FILE_TEST_EXISTS) != 0;
 }
 
-/// Of all that the cards and their details show of `list`, pictures as `pictures_version`
-fn shownStamp(list: recents.List, pictures_version: i64) u64 {
+/// Of all that `e`'s card and details show
+fn entryStamp(e: recents.Entry) u64 {
     var h: std.hash.Wyhash = .init(0);
-    for (list.items.items) |e| {
-        if (!listable(e)) continue;
-        h.update(e.path);
-        h.update(std.mem.asBytes(&e.page_count));
-        h.update(std.mem.asBytes(&e.position.page));
-        h.update(std.mem.asBytes(&e.opened));
-        const annotations: u64 = e.annotations orelse std.math.maxInt(u64);
-        h.update(std.mem.asBytes(&annotations));
-        for ([_]?[:0]u8{ e.title, e.author, e.format }) |text| {
-            // Its length first, so that no text runs into the next
-            const t = text orelse "";
-            h.update(std.mem.asBytes(&t.len));
-            h.update(t);
-        }
+    h.update(e.path);
+    h.update(std.mem.asBytes(&e.page_count));
+    h.update(std.mem.asBytes(&e.position.page));
+    h.update(std.mem.asBytes(&e.opened));
+    const annotations: u64 = e.annotations orelse std.math.maxInt(u64);
+    h.update(std.mem.asBytes(&annotations));
+    for ([_]?[:0]u8{ e.title, e.author, e.format }) |text| {
+        // Its length first, so that no text runs into the next
+        const t = text orelse "";
+        h.update(std.mem.asBytes(&t.len));
+        h.update(t);
     }
-    h.update(std.mem.asBytes(&pictures_version));
+    for ([_]recents.Picture{ .cover, .page }) |picture| h.update(std.mem.asBytes(&recents.pictureVersion(e.path, picture)));
     return h.final();
 }
 
-/// Of the files `list` came from, and which of its documents are on disk
-fn filesStamp(list_version: i64, pictures_version: i64, list: recents.List) u64 {
+/// Of all that the cards and their details show
+fn shownStamp(slots: []const Slot) u64 {
+    var h: std.hash.Wyhash = .init(0);
+    for (slots) |slot| if (slot.present) h.update(std.mem.asBytes(&slot.stamp));
+    return h.final();
+}
+
+/// Of the files the list came from, and which of its documents are on disk
+fn filesStamp(list_version: i64, pictures_version: i64, present: []const bool) u64 {
     var h: std.hash.Wyhash = .init(0);
     h.update(std.mem.asBytes(&list_version));
     h.update(std.mem.asBytes(&pictures_version));
-    for (list.items.items) |e| h.update(&.{@intFromBool(listable(e))});
+    h.update(std.mem.sliceAsBytes(present));
     return h.final();
 }
 
