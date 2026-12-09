@@ -379,7 +379,7 @@ pub const AnnotType = enum(c_int) {
     /// polygons when turned
     pub fn can(self: AnnotType, drag: Drag) bool {
         const most: Drag = switch (self) {
-            .note, .caret => .move,
+            .note, .caret, .file_attachment => .move,
             .free_text => .resize,
             .circle => .stretch,
             .stamp, .ink, .line, .square, .polygon, .polyline => .turn,

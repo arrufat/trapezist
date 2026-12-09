@@ -2443,6 +2443,18 @@ test "attached files are listed, from the document and its pages, and read back"
     defer alloc.free(table);
     try std.testing.expectEqualStrings("a,b\n", table);
 
+    // Its icon moves like a note's, keeping its file
+    try std.testing.expect(Document.AnnotType.file_attachment.can(.move));
+    try std.testing.expect(!Document.AnnotType.file_attachment.can(.resize));
+    const before = doc.getPageAnnots(0)[0].rect;
+    try doc.transformAnnot(0, 6, mupdf.translate(100, 50), 1, false);
+    const after = doc.getPageAnnots(0)[0].rect;
+    try std.testing.expectApproxEqAbs(before.x0 + 100, after.x0, 0.01);
+    try std.testing.expectApproxEqAbs(before.y0 + 50, after.y0, 0.01);
+    const moved = try doc.attachmentData(alloc, files[1].place);
+    defer alloc.free(moved);
+    try std.testing.expectEqualStrings("a,b\n", moved);
+
     // A blank PDF has none
     const blank_path = tmpPath("trapezist_attachments_test_blank.pdf");
     try writeBlankPdf(io, blank_path, 1);
