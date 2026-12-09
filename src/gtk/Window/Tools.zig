@@ -268,6 +268,8 @@ fn showRewrite(self: *Tools, kind: Kind) void {
 /// Bates numbers run on from one file to the next, in the order given
 fn onMarksChosen(self: *Tools, opts: watermarks.Options) void {
     defer opts.deinit(self.window().allocator);
+    // As the dialog left them: some added, removed or moved
+    if (opts.paths.len > 0 and !self.setSources(opts.paths)) return self.forget();
     var marks: Document.Marks = .{
         .mark = opts.mark,
         .bates = if (opts.kind == .bates) .{ .start = opts.start, .digits = opts.digits } else null,

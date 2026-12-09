@@ -10,6 +10,7 @@ const rows = @import("rows.zig");
 const tools = @import("tools.zig");
 const Document = @import("core").Document;
 const PagePicker = @import("PagePicker.zig");
+const FileList = @import("tools/FileList.zig");
 
 pub const Kind = enum { watermark, bates };
 
@@ -17,12 +18,13 @@ pub const Kind = enum { watermark, bates };
 pub const Source = union(enum) {
     /// The open document, from its page `current`
     doc: struct { doc: *Document, current: usize },
-    /// Files on disk, every page of each, in turn
-    files: struct { io: std.Io, paths: []const [:0]u8 },
+    /// Files on disk, every page of each, in turn; more can be added, and the order changed
+    files: struct { io: std.Io, paths: []const [:0]const u8 },
 };
 
-/// A file on disk the preview can show, and how many pages it has
-const File = struct { path: [:0]u8, pages: usize };
+/// A file on disk, and how many pages it has: null if it won't open, as one needing a
+/// password
+const File = struct { path: [:0]u8, pages: ?usize };
 
 /// Owned text, freed by `deinit`
 pub const Options = struct {
@@ -30,6 +32,9 @@ pub const Options = struct {
     pages: PagePicker.Choice,
     /// The watermark, or the Bates prefix
     text: [:0]u8,
+    /// For files, in the order to mark them, which Bates numbers run through; borrowed,
+    /// valid during the callback
+    paths: []const [:0]const u8 = &.{},
     start: u64,
     digits: u8,
     mark: Document.TextMark,
@@ -88,8 +93,10 @@ const State = struct {
     page_count: usize,
     /// None for files not open
     doc: ?*Document,
-    /// Files not open, the preview's for each in turn up to the first that won't open, as
-    /// one needing a password: the numbers shown on later ones would be wrong. Owned
+    /// Files not open, and the list they are chosen in
+    file_list: ?*FileList = null,
+    /// `file_list`'s files, as the preview knows them; it shows each in turn up to the
+    /// first that won't open, as the numbers shown on later ones would be wrong. Owned
     files: []File = &.{},
     io: ?std.Io = null,
     /// The one of `files` open for the preview, `file_open`
@@ -110,30 +117,54 @@ const State = struct {
     pub fn deinit(self: *State) void {
         dropShown(self);
         if (self.file_doc) |d| d.deinit();
-        for (self.files) |f| self.allocator.free(f.path);
-        self.allocator.free(self.files);
+        freeFiles(self.allocator, self.files);
+        if (self.file_list) |f| f.destroy();
     }
 };
 
-/// The files of `paths` that open, up to the first that doesn't, with their page counts
-fn previewFiles(allocator: std.mem.Allocator, io: std.Io, paths: []const [:0]u8) []File {
-    var files: std.ArrayList(File) = .empty;
+fn freeFiles(allocator: std.mem.Allocator, files: []File) void {
+    for (files) |f| allocator.free(f.path);
+    allocator.free(files);
+}
+
+/// The pages of `path`, opened for the count; null if it won't open
+fn countPages(allocator: std.mem.Allocator, io: std.Io, path: [:0]const u8) ?usize {
+    var err_buf: [256]u8 = undefined;
+    const doc = Document.open(allocator, io, path, null, &err_buf) catch return null;
+    defer doc.deinit();
+    return doc.pageCount();
+}
+
+/// Follow `file_list`: files known keep their counts, and only new ones are opened
+fn onFilesChanged(data: ?*anyopaque) void {
+    const state = ui.cast(*State, data.?);
+    // During `FileList.create`, not yet set
+    const list = state.file_list orelse return;
+    const paths = list.items();
+    const files = state.allocator.alloc(File, paths.len) catch return;
+    var done: usize = 0;
     for (paths) |path| {
-        var err_buf: [256]u8 = undefined;
-        const doc = Document.open(allocator, io, path, null, &err_buf) catch break;
-        const pages = doc.pageCount();
-        doc.deinit();
-        const copy = allocator.dupeSentinel(u8, path, 0) catch break;
-        files.append(allocator, .{ .path = copy, .pages = pages }) catch {
-            allocator.free(copy);
-            break;
-        };
+        const known = for (state.files) |f| {
+            if (std.mem.eql(u8, f.path, path)) break f.pages;
+        } else countPages(state.allocator, state.io.?, path);
+        const copy = state.allocator.dupeSentinel(u8, path, 0) catch break;
+        files[done] = .{ .path = copy, .pages = known };
+        done += 1;
     }
-    return files.toOwnedSlice(allocator) catch {
-        for (files.items) |f| allocator.free(f.path);
-        files.deinit(allocator);
-        return &.{};
-    };
+    freeFiles(state.allocator, state.files);
+    state.files = files[0..done];
+    // Its place in the list may have changed
+    dropShown(state);
+    if (state.file_doc) |d| d.deinit();
+    state.file_doc = null;
+    update(state);
+}
+
+/// Pages in the files the preview shows, and whether that's all of them
+fn previewedPages(state: *const State) struct { pages: usize, all: bool } {
+    var total: usize = 0;
+    for (state.files) |f| total += f.pages orelse return .{ .pages = total, .all = false };
+    return .{ .pages = total, .all = true };
 }
 
 /// The document to draw `file` from: the open one, else that file, opened in place of
@@ -180,12 +211,8 @@ pub fn show(
         .doc => |s| .{ s.doc, s.current },
         .files => .{ null, 0 },
     };
-    const files: []File = switch (source) {
-        .doc => &.{},
-        .files => |s| previewFiles(allocator, s.io, s.paths),
-    };
     const page_count = if (doc) |dd| dd.pageCount() else 0;
-    const preview: ?Preview = if (doc != null or files.len > 0) besidePreview(d) else null;
+    const preview: ?Preview = besidePreview(d);
 
     const g = d.group("", null);
     var text_buf: [65]u8 = undefined;
@@ -227,7 +254,6 @@ pub fn show(
         .current = current,
         .page_count = page_count,
         .doc = doc,
-        .files = files,
         .io = switch (source) {
             .doc => null,
             .files => |s| s.io,
@@ -249,6 +275,14 @@ pub fn show(
     ui.connect(size, "notify::value", &onChanged, state);
     ui.connect(opacity, "notify::value", &onChanged, state);
     ui.connect(d.ok, "clicked", &onAdd, state);
+    switch (source) {
+        .doc => {},
+        .files => |s| {
+            const group = d.group(tr("Documents"), if (kind == .bates) tr("Numbered in the order shown below, running on from one to the next") else null);
+            state.file_list = FileList.create(allocator, parent, group, tr("_Add PDFs…"), tr("Add PDFs"), tr("Add PDFs to mark"), s.paths, &onFilesChanged, state) catch null;
+            onFilesChanged(state);
+        },
+    }
     update(state);
     d.present(parent, State, state);
 }
@@ -351,7 +385,9 @@ fn spin(row: ?*c.AdwSpinRow) u64 {
 /// A watermark needs text; Bates numbers show the first and last of the range
 fn update(state: *State) void {
     updatePreview(state);
-    const pages_ok = if (state.pages) |pp| pp.update(state.allocator) else true;
+    const pages_ok = if (state.pages) |pp|
+        pp.update(state.allocator)
+    else if (state.file_list) |fl| fl.items().len > 0 else true;
     const text_ok = state.kind == .bates or std.mem.trim(u8, textOf(state), " ").len > 0;
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(pages_ok and text_ok));
     if (state.kind != .bates) return;
@@ -361,15 +397,22 @@ fn update(state: *State) void {
     const first = Document.batesNumber(state.allocator, prefix, spin(state.start), digits) catch return;
     defer state.allocator.free(first);
     var buf: [160]u8 = undefined;
-    const picker = state.pages orelse return c.adw_action_row_set_subtitle(row,
-        // Translators: the first Bates number, e.g. "ABC000001", numbering files one after another
-        i18n.print(&buf, tr("%s on, through the files in turn"), .{first.ptr}).ptr);
-    const chosen = picker.choice().pages(state.allocator, state.current, state.page_count) orelse
-        return c.adw_action_row_set_subtitle(row, "");
-    defer state.allocator.free(chosen);
-    const final = Document.batesNumber(state.allocator, prefix, spin(state.start) + chosen.len -| 1, digits) catch return;
+    // How many pages get a number, if known: not past a file that won't open
+    const count: usize = if (state.pages) |picker| count: {
+        const chosen = picker.choice().pages(state.allocator, state.current, state.page_count) orelse
+            return c.adw_action_row_set_subtitle(row, "");
+        defer state.allocator.free(chosen);
+        break :count chosen.len;
+    } else count: {
+        const known = previewedPages(state);
+        if (!known.all or known.pages == 0) return c.adw_action_row_set_subtitle(row,
+            // Translators: the first Bates number, e.g. "ABC000001", numbering files one after another
+            i18n.print(&buf, tr("%s on, through the files in turn"), .{first.ptr}).ptr);
+        break :count known.pages;
+    };
+    const final = Document.batesNumber(state.allocator, prefix, spin(state.start) + count -| 1, digits) catch return;
     defer state.allocator.free(final);
-    c.adw_action_row_set_subtitle(row, if (chosen.len == 1)
+    c.adw_action_row_set_subtitle(row, if (count == 1)
         first.ptr
     else
         // Translators: the first and last Bates numbers, e.g. "ABC000001 to ABC000012"
@@ -398,15 +441,21 @@ fn onAdd(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     l.color = rows.colorOf(state.color);
     l.opacity = c.adw_spin_row_get_value(state.opacity);
 
+    const files: []const [:0]u8 = if (state.file_list) |fl| fl.items() else &.{};
+    const paths = state.allocator.alloc([:0]const u8, files.len) catch return;
+    defer state.allocator.free(paths);
+    for (files, paths) |f, *p| p.* = f;
     const opts: Options = .{
         .kind = state.kind,
         .pages = l.pages,
         .text = state.allocator.dupeSentinel(u8, text, 0) catch return,
+        .paths = paths,
         .start = l.start,
         .digits = l.digits,
         .mark = markOf(state),
     };
     const chosen = state.chosen;
+    // Destroyed later, so `paths` stay valid through the callback
     state.dialog.close();
     chosen.run(opts);
 }
@@ -430,15 +479,15 @@ const Shown = struct { file: usize = 0, page: usize, index: usize, count: usize 
 /// all, counted on from one to the next
 fn shownPage(state: *State) Shown {
     const alone: Shown = .{ .page = state.current, .index = 0, .count = 1 };
-    if (state.files.len > 0) {
-        var total: usize = 0;
-        for (state.files) |f| total += f.pages;
+    if (state.file_list != null) {
+        const total = previewedPages(state).pages;
         if (total == 0) return alone;
         const i = @min(state.preview_index, total - 1);
         var rest = i;
         for (state.files, 0..) |f, n| {
-            if (rest < f.pages) return .{ .file = n, .page = rest, .index = i, .count = total };
-            rest -= f.pages;
+            const pages = f.pages orelse break;
+            if (rest < pages) return .{ .file = n, .page = rest, .index = i, .count = total };
+            rest -= pages;
         }
         return alone;
     }
