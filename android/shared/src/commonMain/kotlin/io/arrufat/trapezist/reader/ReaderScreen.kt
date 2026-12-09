@@ -335,7 +335,6 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
             pill = false
         }
     }
-    val pillPage = state.currentPage.value
     // Above the way back, when there's one
     val pillBottom by animateDpAsState(
         if (state.history.isEmpty()) bottomInset + 16.dp else backPillBottom + ToolbarClearance,
@@ -343,8 +342,11 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
         label = "pagePillBottom",
     )
     PagePill(
-        text = pageText(pillPage, labels?.getOrNull(pillPage), document.pageCount),
-        visible = pill && !chromeVisible,
+        text = {
+            val page = state.currentPage.value
+            pageText(page, labels?.getOrNull(page), document.pageCount)
+        },
+        visible = { pill && !chromeVisible },
         bottom = pillBottom,
         onClick = { state.goTo = true },
     )

@@ -114,12 +114,15 @@ internal fun pageText(page: Int, label: String?, pageCount: Int): String =
         stringResource(Res.string.page_of, page + 1, pageCount)
     }
 
-/** [text] in a small pill above the bottom edge, popping up while [visible]; a tap does [onClick] */
+/**
+ * [text] in a small pill above the bottom edge, popping up while [visible]; a tap does [onClick].
+ * Both are read here, so only the pill follows the pages turning.
+ */
 @Composable
-internal fun BoxScope.PagePill(text: String, visible: Boolean, bottom: Dp, onClick: () -> Unit) {
+internal fun BoxScope.PagePill(text: @Composable () -> String, visible: () -> Boolean, bottom: Dp, onClick: () -> Unit) {
     val motion = MaterialTheme.motionScheme
     AnimatedVisibility(
-        visible = visible,
+        visible = visible(),
         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottom),
         enter = scaleIn(motion.fastSpatialSpec(), initialScale = 0.8f) + fadeIn(motion.fastEffectsSpec()),
         exit = scaleOut(motion.fastSpatialSpec(), targetScale = 0.8f) + fadeOut(motion.fastEffectsSpec()),
@@ -131,7 +134,7 @@ internal fun BoxScope.PagePill(text: String, visible: Boolean, bottom: Dp, onCli
             contentColor = MaterialTheme.colorScheme.inverseOnSurface,
         ) {
             Text(
-                text,
+                text(),
                 style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
