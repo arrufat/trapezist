@@ -49,6 +49,17 @@ class Edits(private val document: Document, private val thumbnails: Thumbnails) 
         unsaved = before.unsaved
     }
 
+    /** Every page drawn again, as when a layer shows or hides, with nothing to save */
+    fun redrawAll() {
+        all++
+        thumbnails.forget(null)
+    }
+
+    /** A change no page shows, as the document's properties, still to save */
+    fun touched() {
+        unsaved = true
+    }
+
     /** Bumped whenever [page] changes, to draw it again */
     fun revision(page: Int): Long = all.toLong() shl 32 or (pages[page] ?: 0).toLong()
 

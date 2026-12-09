@@ -269,6 +269,7 @@ fun Reader(
         state.canRunTools = onRunTool != null
         state.pickPicture = pickPicture
     }
+    if (state.cropSheet) CropSheet(document, state.currentPage.value, state.cropBusy, onCrop = state::crop, onDismiss = { if (!state.cropBusy) state.cropSheet = false })
     if (state.confirmingRedactions) ApplyRedactionsDialog(onApply = state::applyRedactions, onDismiss = { state.confirmingRedactions = false })
     ReaderDialogs(state, settings, panel, window, sheetPanel = !wide && state.panel, onUpdateSettings) { change ->
         onBookLayout(change, positionOf(list, rows) ?: Position())
@@ -421,6 +422,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
                         onAnnotate = if (document.isPdf) ({ state.annotating = true }) else null,
                         onPrint = rememberPrint()?.let { print -> { print(document) } },
                         onTools = if (document.isPdf && state.canRunTools) ({ state.tools = true }) else null,
+                        onCrop = if (document.isPdf) ({ state.cropSheet = true }) else null,
                         onProperties = { state.properties = true },
                         modifier = toolbarModifier,
                     )
@@ -540,6 +542,7 @@ private fun TabletBar(
                     onOrganize = state.organize,
                     onPrint = rememberPrint()?.let { print -> { print(document) } },
                     onTools = if (document.isPdf && state.canRunTools) ({ state.tools = true }) else null,
+                    onCrop = if (document.isPdf) ({ state.cropSheet = true }) else null,
                     onProperties = { state.properties = true },
                 )
             }
@@ -701,7 +704,9 @@ private fun ReaderDialogs(
             onDismiss = { state.display = false },
         )
     }
-    if (state.properties) PropertiesSheet(state.opened, onDismiss = { state.properties = false })
+    if (state.properties) {
+        PropertiesSheet(state.opened, onSave = state::setProperties.takeIf { document.isPdf }, onDismiss = { state.properties = false })
+    }
     if (state.goTo) {
         GoToPage(
             document.pageCount,

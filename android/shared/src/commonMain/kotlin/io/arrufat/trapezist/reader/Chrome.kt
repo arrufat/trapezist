@@ -244,6 +244,7 @@ internal fun TabletTopBar(
     onOpen: () -> Unit,
     onSaveCopy: (() -> Unit)?,
     onOrganize: (() -> Unit)?,
+    onCrop: (() -> Unit)?,
     onPrint: (() -> Unit)?,
     onTools: (() -> Unit)?,
     onProperties: () -> Unit,
@@ -290,7 +291,7 @@ internal fun TabletTopBar(
                     Icon(painterResource(Res.drawable.ic_draw), contentDescription = stringResource(Res.string.annotate))
                 }
             }
-            MoreMenu(onOpen, onSaveCopy, onOrganize, onPrint, onTools, onProperties)
+            MoreMenu(onOpen, onSaveCopy, onOrganize, onCrop, onPrint, onTools, onProperties)
         },
     )
 }
@@ -305,6 +306,7 @@ private fun MoreMenu(
     onOpen: (() -> Unit)?,
     onSaveCopy: (() -> Unit)?,
     onOrganize: (() -> Unit)?,
+    onCrop: (() -> Unit)?,
     onPrint: (() -> Unit)?,
     onTools: (() -> Unit)?,
     onProperties: () -> Unit,
@@ -342,6 +344,16 @@ private fun MoreMenu(
                     onClick = {
                         menu = false
                         onOrganize()
+                    },
+                )
+            }
+            if (onCrop != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(Res.string.crop_margins)) },
+                    leadingIcon = { Icon(painterResource(Res.drawable.ic_crop), contentDescription = null) },
+                    onClick = {
+                        menu = false
+                        onCrop()
                     },
                 )
             }
@@ -392,6 +404,7 @@ internal fun Toolbar(
     onOrganize: (() -> Unit)?,
     onOpen: () -> Unit,
     onAnnotate: (() -> Unit)?,
+    onCrop: (() -> Unit)?,
     onPrint: (() -> Unit)?,
     onTools: (() -> Unit)?,
     onProperties: () -> Unit,
@@ -436,7 +449,7 @@ internal fun Toolbar(
             Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.display_options))
         }
         // Open moves to the menu when the button is annotating's
-        MoreMenu(onOpen.takeIf { onAnnotate != null }, onSaveCopy, onOrganize, onPrint, onTools, onProperties)
+        MoreMenu(onOpen.takeIf { onAnnotate != null }, onSaveCopy, onOrganize, onCrop, onPrint, onTools, onProperties)
     }
 }
 

@@ -1,6 +1,21 @@
 package io.arrufat.trapezist.reader
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -38,15 +53,41 @@ private val DateFields = listOf(
 
 private const val PointsPerMm = 72f / 25.4f
 
-/** Read only: the document's own metadata, its format, pages and file, each value selectable */
+/**
+ * The document's own metadata, its format, pages and file, each value selectable; a PDF's text
+ * fields can be edited, [onSave] getting those changed by their keys
+ */
 @Composable
-internal fun PropertiesSheet(opened: Opened, onDismiss: () -> Unit) {
+internal fun PropertiesSheet(opened: Opened, onSave: (suspend (Map<String, String>) -> Unit)?, onDismiss: () -> Unit) {
     val document = opened.document
     val platform = LocalPlatform.current
-    val read by produceState<List<Pair<StringResource, String>>?>(null, document) {
+    var version by remember { mutableIntStateOf(0) }
+    val read by produceState<List<Pair<StringResource, String>>?>(null, document, version) {
         value = readProperties(document) { platform.formatDateTime(it) }
     }
+    // Each text field as it is, empty ones too, while editing
+    var editing by remember { mutableStateOf<Map<String, TextFieldState>?>(null) }
+    var was by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    val scope = rememberCoroutineScope()
     ReaderSheet(stringResource(Res.string.properties), onDismiss, Modifier.verticalScroll(rememberScrollState())) {
+        val fields = editing
+        if (fields != null) {
+            for ((label, key) in TextFields) {
+                OutlinedTextField(fields.getValue(key), Modifier.fillMaxWidth(), label = { Text(stringResource(label)) }, lineLimits = TextFieldLineLimits.SingleLine)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                TextButton(onClick = { editing = null }) { Text(stringResource(Res.string.cancel)) }
+                Button(onClick = {
+                    val changed = fields.mapValues { it.value.text.toString().trim() }.filter { (key, value) -> value != was[key] }
+                    editing = null
+                    if (changed.isNotEmpty() && onSave != null) scope.launch {
+                        onSave(changed)
+                        version++
+                    }
+                }) { Text(stringResource(Res.string.save)) }
+            }
+            return@ReaderSheet
+        }
         read.orEmpty().forEach { (label, value) -> Property(stringResource(label), value) }
         Property(stringResource(Res.string.pages), document.pageCount.toString())
         document.pageSizes.firstOrNull()?.takeUnless { document.isReflowable }?.let { size ->
@@ -56,6 +97,17 @@ internal fun PropertiesSheet(opened: Opened, onDismiss: () -> Unit) {
         }
         Property(stringResource(Res.string.file_name), document.name)
         opened.stamp.size?.let { Property(stringResource(Res.string.file_size), byteSize(it)) }
+        if (onSave != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                FilledTonalButton(onClick = {
+                    scope.launch {
+                        val now = TextFields.associate { (_, key) -> key to document.metadata(key)?.trim().orEmpty() }
+                        was = now
+                        editing = now.mapValues { TextFieldState(it.value) }
+                    }
+                }) { Text(stringResource(Res.string.edit)) }
+            }
+        }
     }
 }
 

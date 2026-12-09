@@ -13,6 +13,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -32,6 +33,7 @@ import io.arrufat.trapezist.core.BookmarkEdit
 import io.arrufat.trapezist.core.Changed
 import io.arrufat.trapezist.core.Markup
 import io.arrufat.trapezist.core.OutlineItem
+import io.arrufat.trapezist.core.Layer
 import io.arrufat.trapezist.core.SearchMatch
 import io.arrufat.trapezist.core.Selection
 import io.arrufat.trapezist.core.Signature
@@ -778,7 +780,58 @@ internal class ReaderState(
         document::annots.takeIf { document.isPdf },
         organize,
         bookmarks,
+        layers,
+        ::toggleLayer,
     )
+
+    /** A PDF's metadata changed, by key; saved with the document */
+    suspend fun setProperties(changed: Map<String, String>) {
+        try {
+            editing.withLock { for ((key, value) in changed) document.setMetadata(key, value) }
+            opened.edits.touched()
+        } catch (e: IOException) {
+            platform.notify(e.message ?: cantEdit)
+        }
+    }
+
+    /** The Crop margins sheet, and whether it's cropping */
+    var cropSheet by mutableStateOf(false)
+    var cropBusy by mutableStateOf(false)
+
+    fun crop(choice: CropChoice) {
+        settle()
+        cropBusy = true
+        scope.launch {
+            try {
+                editing.withLock {
+                    val changed = document.cropPages(choice.pages, choice.margin, choice.toContent, choice.sameSize)
+                    opened.edits.apply(changed)
+                }
+                cropSheet = false
+                actions?.onPagesChanged(positionOf(list, rows) ?: Position(), tool.takeIf { annotating })
+            } catch (e: IOException) {
+                platform.notify(e.message ?: cantEdit)
+            } finally {
+                cropBusy = false
+            }
+        }
+    }
+
+    /** A PDF's layers; read again as one shows or hides */
+    var layers by mutableStateOf<List<Layer>>(emptyList())
+    var layerChanges by mutableIntStateOf(0)
+
+    fun toggleLayer(index: Int) {
+        scope.launch {
+            try {
+                editing.withLock { document.toggleLayer(index) }
+                layerChanges++
+                opened.edits.redrawAll()
+            } catch (e: IOException) {
+                platform.notify(e.message ?: cantEdit)
+            }
+        }
+    }
 
     /** Follows the marker, erasers and handles, each with the latest of their own */
     suspend fun follow() = kotlinx.coroutines.coroutineScope {
@@ -858,6 +911,13 @@ internal fun rememberReaderState(opened: Opened, settings: Settings, rows: Rows,
     state.bookmarkName = { label -> pageName.replace("%s", label) }
     val document = opened.document
     state.outline = produceState<List<OutlineItem>?>(null, document, opened.edits.outlineChanges) { value = document.outline() }.value
+    state.layers = produceState(emptyList(), document, state.layerChanges) {
+        value = if (!document.isPdf) emptyList() else try {
+            document.layers()
+        } catch (e: IOException) {
+            emptyList()
+        }
+    }.value
     state.labels = produceState<List<String?>?>(null, document) { value = document.pageLabels() }.value
     LaunchedEffect(state, rows) { state.follow() }
     return state

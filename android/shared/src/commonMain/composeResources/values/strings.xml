@@ -278,4 +278,24 @@
         <item quantity="other">Redacted %1$d pages</item>
     </plurals>
     <string name="cant_read_picture">Can’t read this picture</string>
+    <string name="layers">Layers</string>
+    <string name="crop_margins">Crop margins</string>
+    <string name="crop_to_content">Crop to content</string>
+    <string name="crop_to_content_detail">Trim to the visible content</string>
+    <string name="crop_edges_detail">Trim from the edges of each page</string>
+    <string name="restore_full_pages">Show the full pages again</string>
+    <string name="no_crops">This PDF has no crops</string>
+    <string name="pages_not_cropped">These pages aren’t cropped</string>
+    <string name="page_not_cropped">This page isn’t cropped</string>
+    <string name="margin">Margin</string>
+    <string name="margin_around_content">Around the content</string>
+    <string name="margin_off_edges">Off each edge</string>
+    <string name="size_mm_one">%1$d mm</string>
+    <string name="this_page">This page</string>
+    <string name="all_pages">All pages</string>
+    <string name="same_size">Same size</string>
+    <string name="same_size_detail">One crop for all pages</string>
+    <string name="restore">Restore</string>
+    <string name="crop">Crop</string>
+    <string name="edit">Edit</string>
 </resources>

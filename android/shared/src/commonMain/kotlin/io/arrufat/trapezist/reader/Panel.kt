@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.OutlineItem
+import io.arrufat.trapezist.core.Layer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -106,15 +107,19 @@ internal class PanelContent(
     val onOrganize: (() -> Unit)?,
     /** PDFs' bookmarks can be edited */
     val bookmarks: BookmarkActions? = null,
+    /** A PDF's layers, to show or hide; empty for none */
+    val layers: List<Layer> = emptyList(),
+    val onToggleLayer: (Int) -> Unit = {},
 ) {
     fun label(page: Int): String = labels.pageLabel(page)
 }
 
-internal enum class PanelTab { Contents, Pages, Annotations, Results }
+internal enum class PanelTab { Contents, Pages, Annotations, Layers, Results }
 
-/** Annotations only in PDFs, Results only while searching */
-private fun PanelContent.tabs(): List<PanelTab> =
-    PanelTab.entries.filter { (it != PanelTab.Results || search != null) && (it != PanelTab.Annotations || annots != null) }
+/** Annotations only in PDFs, Layers only in those that have them, Results only while searching */
+private fun PanelContent.tabs(): List<PanelTab> = PanelTab.entries.filter {
+    (it != PanelTab.Results || search != null) && (it != PanelTab.Annotations || annots != null) && (it != PanelTab.Layers || layers.isNotEmpty())
+}
 
 /** A page, and a point down it in points */
 internal typealias Jump = (page: Int, y: Float) -> Unit
@@ -203,6 +208,7 @@ private fun Tabs(content: PanelContent, tab: PanelTab, onTab: (PanelTab) -> Unit
                                 PanelTab.Contents -> Res.string.contents
                                 PanelTab.Pages -> Res.string.pages
                                 PanelTab.Annotations -> Res.string.annotations
+                                PanelTab.Layers -> Res.string.layers
                                 PanelTab.Results -> Res.string.results
                             },
                         ),
@@ -227,6 +233,7 @@ private fun Body(content: PanelContent, tab: PanelTab, onJump: Jump, onResult: (
     when {
         tab == PanelTab.Annotations && annots != null -> AnnotationList(content, annots, onAnnot, modifier)
         tab == PanelTab.Pages -> PageGrid(content, onJump = { onJump(it, 0f) }, modifier)
+        tab == PanelTab.Layers && content.layers.isNotEmpty() -> LayerList(content.layers, content.onToggleLayer, modifier)
         tab == PanelTab.Results && search != null -> Results(search, content::label, onResult, modifier)
         else -> Contents(content, onJump = { onJump(it.page, it.y) }, modifier)
     }
