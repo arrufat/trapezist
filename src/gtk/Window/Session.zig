@@ -138,6 +138,11 @@ fn remember(self: *Session, restore: bool) void {
         .format = doc.metadata("format", &format_buf),
     });
     if (restore) if (pos) |p| w.showReadingPosition(p);
+    // The desktop's too, for Files' Recent and other apps' file choosers
+    if (c.g_filename_to_uri(path.ptr, null, null)) |uri| {
+        defer c.g_free(uri);
+        _ = c.gtk_recent_manager_add_item(c.gtk_recent_manager_get_default(), uri);
+    }
     // Start pages show it first once its cover is drawn
     self.updateCardSoon();
 }
