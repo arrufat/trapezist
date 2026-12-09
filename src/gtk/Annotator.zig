@@ -156,6 +156,8 @@ colors: std.EnumArray(Tool, [3]f32) = .initDefault(MarkupPicker.colors[0], .{
     .caret = ACCENT,
     .shape = .{ 0.88, 0.11, 0.14 },
     .ink = .{ 0.10, 0.17, 0.36 },
+    // What covers a redacted area
+    .redact = .{ 0, 0, 0 },
 }),
 /// Markup last chosen from the selected-text menu
 markup_kind: Document.Markup = .highlight,
@@ -345,7 +347,7 @@ pub fn syncBar(self: *Annotator) void {
 /// Tool whose colour `tool` uses; uncoloured tools share Highlight's, as does the selected-text menu
 fn colorTool(tool: Tool) Tool {
     return switch (tool) {
-        .select, .redact, .edit_text, .image => .highlight,
+        .select, .edit_text, .image => .highlight,
         else => tool,
     };
 }
@@ -966,7 +968,7 @@ pub fn markSelection(self: *Annotator) void {
 fn markRedaction(self: *Annotator) void {
     const w = self.window();
     const page = self.redactablePage() orelse return;
-    const obj = w.doc.?.addRedaction(page, w.selection.rects) catch {
+    const obj = w.doc.?.addRedaction(page, w.selection.rects, self.colors.get(.redact)) catch {
         w.showDocError(tr("Couldn't mark the text for redaction"));
         return;
     };
@@ -978,7 +980,7 @@ fn markRedaction(self: *Annotator) void {
 pub fn redactSelection(self: *Annotator) void {
     const w = self.window();
     const page = self.redactablePage() orelse return;
-    w.doc.?.redact(page, w.selection.rects) catch {
+    w.doc.?.redact(page, w.selection.rects, self.colors.get(.redact)) catch {
         w.showDocError(tr("Couldn't redact the text"));
         return;
     };
@@ -1043,7 +1045,7 @@ fn commitRedactArea(self: *Annotator) void {
     const doc = w.doc orelse return;
     const rect: SelectionRect = .spanning(area.start, area.end);
     if (rect.x1 - rect.x0 < MIN_REDACT_PT or rect.y1 - rect.y0 < MIN_REDACT_PT) return;
-    const obj = doc.addRedaction(area.page, &.{rect}) catch {
+    const obj = doc.addRedaction(area.page, &.{rect}, self.colors.get(.redact)) catch {
         w.showDocError(tr("Couldn't mark the area for redaction"));
         return;
     };

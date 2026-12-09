@@ -917,7 +917,7 @@ export fn tpz_add_redaction(doc: *Document, page: i32, rects: ?[*]const Rect, co
         .status => |st| return st,
     };
     const many = rectList(rects, count) orelse return .invalid_argument;
-    id.* = doc.addRedaction(i, many) catch return .edit_failed;
+    id.* = doc.addRedaction(i, many, null) catch return .edit_failed;
     return .ok;
 }
 
@@ -927,7 +927,7 @@ export fn tpz_redact(doc: *Document, page: i32, rects: ?[*]const Rect, count: i3
         .status => |st| return st,
     };
     const many = rectList(rects, count) orelse return .invalid_argument;
-    doc.redact(i, many) catch return .edit_failed;
+    doc.redact(i, many, null) catch return .edit_failed;
     return .ok;
 }
 

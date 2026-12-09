@@ -278,7 +278,8 @@ pub fn setTool(self: *Bar, tool: Tool) void {
 
 /// Show the options for `kind` without changing the tool, e.g. for a selected annotation
 pub fn showOptions(self: *Bar, kind: Tool) void {
-    c.gtk_widget_set_visible(self.color_btn, @intFromBool(kind != .select and kind != .redact and kind != .edit_text and kind != .image));
+    c.gtk_widget_set_visible(self.color_btn, @intFromBool(kind != .select and kind != .edit_text and kind != .image));
+    c.gtk_widget_set_tooltip_text(self.color_btn, if (kind == .redact) tr("Redaction Color") else tr("Annotation Color"));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.markup_group), @intFromBool(kind == .highlight));
     // Shape choice is only for the Shapes tool, not a selected shape
     const shapes_tool = c.adw_toggle_group_get_active(self.tools) == @backingInt(Tool.shape);

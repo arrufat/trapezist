@@ -105,6 +105,7 @@ extern "C" {
     DO(fz_run_display_list, (fz_context *fz, fz_display_list *list, fz_device *dev, fz_matrix ctm, fz_rect scissor, fz_cookie *cookie), (fz, list, dev, ctm, scissor, cookie)) \
     DO(fz_close_device, (fz_context *fz, fz_device *dev), (fz, dev)) \
     DO(pdf_annot_color, (fz_context *fz, pdf_annot *annot, int *n, float *color), (fz, annot, n, color)) \
+    GET(float, pdf_to_real, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     DO(pdf_annot_default_appearance, (fz_context *fz, pdf_annot *annot, const char **font, float *size, int *n, float *color), (fz, annot, font, size, n, color)) \
     DO(fz_convert_color, (fz_context *fz, fz_colorspace *ss, const float *sv, fz_colorspace *ds, float *dv, fz_colorspace *is, fz_color_params params), (fz, ss, sv, ds, dv, is, params)) \
     DO(pdf_run_annot, (fz_context *fz, pdf_annot *annot, fz_device *dev, fz_matrix ctm, fz_cookie *cookie), (fz, annot, dev, ctm, cookie)) \

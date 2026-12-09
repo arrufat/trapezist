@@ -872,7 +872,7 @@ test "redaction marks remove what lies under them once applied, undoably, and sa
         try std.testing.expect(doc.textAt(0, 320, 85));
 
         // Marked, the text is still there
-        const mark = try doc.addRedaction(0, &.{secret});
+        const mark = try doc.addRedaction(0, &.{secret}, null);
         try std.testing.expect(mark > 0);
         const annots = doc.getPageAnnots(0);
         try std.testing.expectEqual(@as(usize, 1), annots.len);
@@ -897,9 +897,24 @@ test "redaction marks remove what lies under them once applied, undoably, and sa
         // Nothing left to apply
         try std.testing.expectEqual(@as(usize, 0), try doc.applyRedactions());
 
+        // A mark keeps its fill, which covers the area once applied in place of black
+        const red_box: SelectionRect = .{ .x0 = 200, .y0 = 200, .x1 = 260, .y1 = 240 };
+        _ = try doc.addRedaction(0, &.{red_box}, .{ 1, 0, 0 });
+        try std.testing.expectEqual([3]f32{ 1, 0, 0 }, doc.getPageAnnots(0)[0].color);
+        try std.testing.expectEqual(@as(usize, 1), try doc.applyRedactions());
+        {
+            const pix = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null).?;
+            defer pix.deinit();
+            const px = pix.samples[220 * @as(usize, @intCast(pix.stride)) + 230 * 4 ..][0..3];
+            // Red, in either byte order
+            try std.testing.expect(px[1] < 30 and @max(px[0], px[2]) > 220 and @min(px[0], px[2]) < 30);
+        }
+        _ = try doc.undo();
+        _ = try doc.undo();
+
         // Immediate redaction removes "Public" as one undo step, with no mark left
         const public: SelectionRect = .{ .x0 = 298, .y0 = 70, .x1 = 380, .y1 = 100 };
-        try doc.redact(0, &.{public});
+        try doc.redact(0, &.{public}, null);
         try std.testing.expect(!doc.textAt(0, 320, 85));
         try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(0).len);
         try std.testing.expectEqual(Changed{ .page = 0 }, try doc.undo());
@@ -952,7 +967,7 @@ test "a line of page text is found, and replaced alone, as one undo step" {
     try std.testing.expectEqual(.serif, last.family);
 
     // A pending redaction mark elsewhere on the page is left alone
-    _ = try doc.addRedaction(0, &.{.{ .x0 = 400, .y0 = 400, .x1 = 450, .y1 = 450 }});
+    _ = try doc.addRedaction(0, &.{.{ .x0 = 400, .y0 = 400, .x1 = 450, .y1 = 450 }}, null);
 
     const rect: SelectionRect = .{ .x0 = 72, .y0 = 96.4, .x1 = 250, .y1 = 112 };
     const obj = try doc.replaceText(0, line.band(), rect, "Meeting on Friday.", "Helv", 12, line.color);

@@ -2570,8 +2570,9 @@ pub fn remark(self: *Document, page_index: usize, obj_num: i32, kind: Markup, rg
 }
 
 /// One Redact annotation over all `rects`
-pub fn addRedaction(self: *Document, page_index: usize, rects: []const SelectionRect) !i32 {
-    return self.addMarkup(page_index, mc.PDF_ANNOT_REDACT, "Mark for Redaction", rects, null, null);
+/// `fill` covers the area once applied; null for black
+pub fn addRedaction(self: *Document, page_index: usize, rects: []const SelectionRect, fill: ?[3]f32) !i32 {
+    return self.addMarkup(page_index, mc.PDF_ANNOT_REDACT, "Mark for Redaction", rects, fill, null);
 }
 
 fn addMarkup(self: *Document, page_index: usize, annot_type: Edit.AnnotType, step: [*:0]const u8, rects: []const SelectionRect, rgb: ?[3]f32, opacity: ?f32) !i32 {
@@ -2607,10 +2608,11 @@ fn freeTextSpec(rect: SelectionRect, text: [:0]const u8, font_name: [:0]const u8
     };
 }
 
-/// Redact immediately as one undo step, leaving other marks alone
-pub fn redact(self: *Document, page_index: usize, rects: []const SelectionRect) !void {
+/// Redact immediately as one undo step, leaving other marks alone; `fill` covers the area,
+/// null for black
+pub fn redact(self: *Document, page_index: usize, rects: []const SelectionRect, fill: ?[3]f32) !void {
     if (rects.len == 0) return error.RedactFailed;
-    try self.editStep("Redact", false, error.RedactFailed, Edit.redactNow, .{ page_index, Edit.AnnotSpec{ .type = mc.PDF_ANNOT_REDACT, .quads = @ptrCast(rects) } });
+    try self.editStep("Redact", false, error.RedactFailed, Edit.redactNow, .{ page_index, Edit.AnnotSpec{ .type = mc.PDF_ANNOT_REDACT, .quads = @ptrCast(rects), .rgb = fill } });
     self.edited(page_index);
 }
 

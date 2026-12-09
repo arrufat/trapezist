@@ -154,9 +154,15 @@ fn pageAnnot(self: Read, allocator: Allocator, a: *mc.pdf_annot, kind: mc.enum_p
     };
     var n: c_int = 0;
     var color: [4]f32 = @splat(0);
-    try self.call(.pdf_annot_color, .{ a, &n, &color });
-    info.color = try self.rgb(n, color);
-    info.has_color = n > 0;
+    // A Redact mark's is what fills it once applied, black by default
+    if (kind == mc.PDF_ANNOT_REDACT) {
+        info.color = try mupdf.redactFill(self.fz, a) orelse @splat(0);
+        info.has_color = true;
+    } else {
+        try self.call(.pdf_annot_color, .{ a, &n, &color });
+        info.color = try self.rgb(n, color);
+        info.has_color = n > 0;
+    }
 
     var font: [*c]const u8 = null;
     if (kind == mc.PDF_ANNOT_FREE_TEXT and try self.call(.pdf_annot_has_default_appearance, .{a}) != 0) {

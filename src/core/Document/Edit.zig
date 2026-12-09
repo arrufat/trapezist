@@ -211,7 +211,7 @@ pub fn addAnnot(self: Edit, page_index: usize, spec: AnnotSpec) Error!i32 {
         try self.call(.pdf_set_annot_color, .{ annot, @as(c_int, 0), &[1]f32{0} });
         try self.call(.pdf_set_annot_default_appearance, .{ annot, font.name, font.size, @as(c_int, 3), &spec.rgb.? });
     } else if (spec.rgb) |*rgb| {
-        try self.call(.pdf_set_annot_color, .{ annot, @as(c_int, 3), rgb });
+        try self.setColor(annot, rgb);
     }
     if (spec.border_width) |w| try self.call(.pdf_set_annot_border_width, .{ annot, w });
     if (spec.opacity) |o| try self.call(.pdf_set_annot_opacity, .{ annot, o });
@@ -246,7 +246,7 @@ pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, sp
     if (fields.font) try self.call(.pdf_set_annot_default_appearance, .{ annot, spec.font.?.name, spec.font.?.size, @as(c_int, 3), &spec.rgb.? });
     if (fields.contents) try self.call(.pdf_set_annot_contents, .{ annot, spec.contents });
     if (fields.date) self.date(annot, false);
-    if (fields.color) try self.call(.pdf_set_annot_color, .{ annot, @as(c_int, 3), &spec.rgb.? });
+    if (fields.color) try self.setColor(annot, &spec.rgb.?);
     if (fields.border and isStroked(try self.annotType(annot))) try self.call(.pdf_set_annot_border_width, .{ annot, spec.border_width.? });
     if (fields.toggle) try self.call(.pdf_toggle_widget, .{annot});
     if (fields.value) try self.call(.pdf_set_annot_field_value, .{ self.pdf, annot, spec.contents, @as(c_int, 1) });
@@ -257,6 +257,50 @@ pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, sp
         // pdf_update_annot redraws turned pictures upright
         try self.drawTurnedStamp(annot);
     }
+}
+
+/// A Redact mark's color fills its area once applied; others' is their stroke or text
+fn setColor(self: Edit, annot: *Annot, rgb: *const [3]f32) Error!void {
+    if (try self.annotType(annot) == mc.PDF_ANNOT_REDACT) {
+        const ic = (try self.call(.pdf_new_array, .{ self.pdf, @as(c_int, 3) })).?;
+        try self.call(.pdf_dict_put_drop, .{ mc.pdf_annot_obj(self.fz, annot), name("IC"), ic });
+        for (rgb) |x| try self.call(.pdf_array_push_real, .{ ic, x });
+        return;
+    }
+    try self.call(.pdf_set_annot_color, .{ annot, @as(c_int, 3), rgb });
+}
+
+/// MuPDF fills applied redactions black, but draws a mark's overlay (/RO) in its place:
+/// one filling its area with its color, if it has one
+fn fillOverlay(self: Edit, annot: *Annot) Error!void {
+    if (try self.annotType(annot) != mc.PDF_ANNOT_REDACT) return;
+    const fz = self.fz;
+    const rgb = try mupdf.redactFill(fz, annot) orelse return;
+    const obj = mc.pdf_annot_obj(fz, annot);
+    var ops: std.Io.Writer.Allocating = .init(self.allocator);
+    defer ops.deinit();
+    const w = &ops.writer;
+    w.print("{d} {d} {d} rg\n", .{ rgb[0], rgb[1], rgb[2] }) catch return error.OutOfMemory;
+    // As MuPDF fills them, in the page's own space
+    const qp = try mupdf.get(fz, obj, "QuadPoints");
+    const len = try mupdf.arrayLen(fz, qp);
+    if (len >= 8) {
+        var i: usize = 0;
+        while (i + 8 <= len) : (i += 8) {
+            var v: [8]f32 = undefined;
+            for (&v, 0..) |*x, k| x.* = try self.call(.pdf_to_real, .{try mupdf.arrayGet(fz, qp, i + k)});
+            // Upper left, upper right, lower left, lower right
+            w.print("{d} {d} m {d} {d} l {d} {d} l {d} {d} l f\n", .{ v[4], v[5], v[6], v[7], v[2], v[3], v[0], v[1] }) catch return error.OutOfMemory;
+        }
+    } else {
+        const r = try self.call(.pdf_dict_get_rect, .{ obj, name("Rect") });
+        w.print("{d} {d} {d} {d} re f\n", .{ r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0 }) catch return error.OutOfMemory;
+    }
+    const buf = try self.call(.fz_new_buffer_from_copied_data, .{ ops.written().ptr, ops.written().len });
+    defer mc.fz_drop_buffer(fz, buf);
+    const stream = try self.call(.pdf_add_stream, .{ self.pdf, buf, null, @as(c_int, 0) }) orelse return self.fail("No stream");
+    defer mc.pdf_drop_obj(fz, stream);
+    try self.call(.pdf_dict_put, .{ obj, name("RO"), stream });
 }
 
 /// Removes text touching the mark, covered image pixels and covered vector graphics
@@ -283,12 +327,14 @@ pub fn eraseText(self: Edit, page_index: usize, area: Rect) Error!void {
     try self.call(.pdf_apply_redaction, .{ mark, &opts });
 }
 
-/// Apply a Redact annotation, painting it black
+/// Apply a Redact annotation, filling it with its color, else black
 pub fn redact(self: Edit, page_index: usize, obj_num: i32) Error!void {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
     var opts = redactOptions();
-    try self.call(.pdf_apply_redaction, .{ try self.findAnnot(page, obj_num), &opts });
+    const mark = try self.findAnnot(page, obj_num);
+    try self.fillOverlay(mark);
+    try self.call(.pdf_apply_redaction, .{ mark, &opts });
 }
 
 /// Returns the number of pages changed
@@ -298,6 +344,8 @@ pub fn applyRedactions(self: Edit) Error!usize {
     for (0..@intCast(try self.call(.pdf_count_pages, .{self.pdf}))) |i| {
         const page = try self.loadPage(self.pdf, i);
         defer self.dropPage(page);
+        var a = mc.pdf_first_annot(self.fz, page);
+        while (a) |annot| : (a = mc.pdf_next_annot(self.fz, annot)) try self.fillOverlay(annot);
         if (try self.call(.pdf_redact_page, .{ self.pdf, page, &opts }) != 0) changed += 1;
     }
     return changed;

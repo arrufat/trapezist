@@ -168,6 +168,21 @@ pub fn arrayGet(fz: *Context, obj: ?*Obj, i: usize) Error!?*Obj {
     return call(fz, .pdf_array_get, .{ obj, @as(c_int, @intCast(i)) });
 }
 
+/// A Redact mark's fill once applied (its /IC, which MuPDF's interior-color calls refuse
+/// for Redact), null for none
+pub fn redactFill(fz: *Context, annot: *c.pdf_annot) Error!?[3]f32 {
+    const ic = try get(fz, c.pdf_annot_obj(fz, annot), "IC");
+    var v: [3]f32 = undefined;
+    switch (try arrayLen(fz, ic)) {
+        1 => v = @splat(try call(fz, .pdf_to_real, .{try arrayGet(fz, ic, 0)})),
+        3 => for (&v, 0..) |*x, i| {
+            x.* = try call(fz, .pdf_to_real, .{try arrayGet(fz, ic, i)});
+        },
+        else => return null,
+    }
+    return v;
+}
+
 /// Annotation or form widget `obj_num` of `page` (MuPDF lists them apart); never throws
 pub fn findAnnot(fz: *Context, page: *c.pdf_page, obj_num: i32) ?*c.pdf_annot {
     var a = c.pdf_first_annot(fz, page);
