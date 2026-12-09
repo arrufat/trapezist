@@ -100,6 +100,8 @@ fun Reader(
     onOpen: () -> Unit,
     onSave: () -> Unit,
     onSaveCopy: () -> Unit,
+    /** Sends the document to another app; null where it can't */
+    onShare: (() -> Unit)?,
     onMoved: (Position) -> Unit,
     /** Lays a book out again with its text changed so, from where reading is */
     onBookLayout: ((Settings) -> Settings, Position) -> Unit,
@@ -274,6 +276,7 @@ fun Reader(
     val pickPicture = rememberPickImage { image -> if (image != null) state.placePicture(image) else state.platform.notify(cantReadPicture) }
     SideEffect {
         state.canRunTools = onRunTool != null
+        state.share = onShare
         state.pickPicture = pickPicture
     }
     if (state.cropSheet) CropSheet(document, state.currentPage.value, state.cropBusy, onCrop = state::crop, onDismiss = { if (!state.cropBusy) state.cropSheet = false })
@@ -725,6 +728,7 @@ private fun menuActions(state: ReaderState, onOpen: () -> Unit, onSaveCopy: () -
     return MenuActions(
         open = onOpen,
         saveCopy = onSaveCopy.takeIf { pdf },
+        share = state.share,
         organize = state.organize,
         crop = if (pdf) ({ state.cropSheet = true }) else null,
         print = rememberPrint()?.let { print -> { print(document) } },

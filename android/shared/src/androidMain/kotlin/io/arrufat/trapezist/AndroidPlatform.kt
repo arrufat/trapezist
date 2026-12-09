@@ -16,6 +16,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.text.format.DateUtils
 import android.util.AtomicFile
+import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -37,6 +38,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -141,6 +143,36 @@ class AndroidPlatform private constructor(private val context: Context) : Platfo
     override fun shareText(text: String) {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    override val sharesDocuments = true
+
+    /**
+     * Shared copies, each in a folder of its own to keep its name. An app may read one well after
+     * it was sent, as a mail drafted then, so only those a day old go as the next is shared.
+     */
+    private val shared = File(context.cacheDir, "shared")
+
+    override suspend fun shareDocument(copy: Copy) {
+        val source = (copy as FileCopy).file
+        val file = withContext(io) {
+            val dayAgo = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+            shared.listFiles()?.forEach { if (it.lastModified() < dayAgo) it.deleteRecursively() }
+            val dir = File(shared, System.currentTimeMillis().toString())
+            if (!dir.mkdirs()) throw IOException("Can't make $dir")
+            // As the receiving app names the file
+            val name = copy.name.replace('/', '_').ifBlank { "document" }
+            File(dir, if (source.extension.isEmpty()) name else "$name.${source.extension}").also { source.copyTo(it) }
+        }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.shared", file)
+        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
+        val send = Intent(Intent.ACTION_SEND)
+            .setType(type)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(READ)
+        // The chooser shows the file, and passes the right to read it on, from its clip
+        send.clipData = ClipData.newRawUri(copy.name, uri)
+        context.startActivity(Intent.createChooser(send, copy.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     override fun openUri(uri: String): Boolean = try {

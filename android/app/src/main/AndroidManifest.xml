@@ -28,6 +28,16 @@
                 <data android:mimeType="application/x-cbz" />
             </intent-filter>
         </activity>
+        <!-- Documents shared with other apps -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.shared"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_paths" />
+        </provider>
     </application>
 
 </manifest>

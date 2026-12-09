@@ -297,6 +297,7 @@ internal fun TabletTopBar(
 internal class MenuActions(
     val open: () -> Unit,
     val saveCopy: (() -> Unit)?,
+    val share: (() -> Unit)?,
     val organize: (() -> Unit)?,
     val crop: (() -> Unit)?,
     val print: (() -> Unit)?,
@@ -306,7 +307,7 @@ internal class MenuActions(
 
 /**
  * What there's no room for in a bar: opening another document unless [withOpen] is false, saving
- * a copy, organizing, and the document's properties
+ * a copy, sharing, organizing, and the document's properties
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -315,6 +316,7 @@ private fun MoreMenu(actions: MenuActions, withOpen: Boolean = true) {
     val items = listOf(
         Triple(Res.string.open, Res.drawable.ic_folder_open, actions.open.takeIf { withOpen }),
         Triple(Res.string.save_copy, Res.drawable.ic_save_as, actions.saveCopy),
+        Triple(Res.string.share, Res.drawable.ic_share, actions.share),
         Triple(Res.string.organize_pages, Res.drawable.ic_edit_document, actions.organize),
         Triple(Res.string.crop_margins, Res.drawable.ic_crop, actions.crop),
         Triple(Res.string.print, Res.drawable.ic_print, actions.print),

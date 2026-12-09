@@ -199,6 +199,7 @@
     <string name="file_name">Name</string>
     <string name="file_size">Size</string>
     <string name="print">Print</string>
+    <string name="cant_share">Couldn’t share the document</string>
     <string name="highlight_links">Highlight links</string>
     <string name="rotate_view">Rotate view</string>
     <string name="reply">Reply</string>

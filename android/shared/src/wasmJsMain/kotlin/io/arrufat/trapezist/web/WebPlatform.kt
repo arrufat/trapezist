@@ -74,6 +74,11 @@ object WebPlatform : Platform {
 
     override fun shareText(text: String) = shareOrCopy(text)
 
+    /** Saving downloads the file, to send from there */
+    override val sharesDocuments = false
+
+    override suspend fun shareDocument(copy: Copy) = Unit
+
     override fun openUri(uri: String): Boolean {
         openWindow(uri)
         return true

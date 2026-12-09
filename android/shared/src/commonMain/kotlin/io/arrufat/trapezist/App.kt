@@ -171,6 +171,7 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                                     onOpen = { model.leave(pick) },
                                     onSave = { model.save() },
                                     onSaveCopy = saveCopy,
+                                    onShare = model::share.takeIf { model.platform.sharesDocuments },
                                     onMoved = { model.moved(target, it) },
                                     onBookLayout = model::changeBookLayout,
                                     onOrganize = model::organize,

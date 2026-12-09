@@ -283,6 +283,9 @@ internal class ReaderState(
     /** Whether this reader offers the PDF tools */
     var canRunTools by mutableStateOf(false)
 
+    /** Sends the document to another app; null where it can't */
+    var share by mutableStateOf<(() -> Unit)?>(null)
+
     /** Turns the view clockwise by as many degrees, a multiple of 90; the pages stay as they are */
     var rotateBy: (Int) -> Unit = {}
 

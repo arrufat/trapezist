@@ -360,6 +360,23 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         if (toolProgress != ToolProgress.Running) toolProgress = null
     }
 
+    /** Sends the document on as it's saved, saving its changes first */
+    fun share() {
+        val opened = (viewing as? Viewing.Open)?.opened ?: return
+        if (opened.edits.saving) return
+        if (opened.edits.unsaved) {
+            save(then = ::share)
+            return
+        }
+        viewModelScope.launch {
+            try {
+                platform.shareDocument(opened.document.copy)
+            } catch (e: IOException) {
+                platform.notify(getString(Res.string.cant_share))
+            }
+        }
+    }
+
     /** While a place for a copy is chosen; what was to follow the save still does */
     fun beginCopy() {
         saveProblem = null

@@ -119,6 +119,13 @@ interface Platform {
 
     fun shareText(text: String)
 
+    /** Whether [shareDocument] can */
+    val sharesDocuments: Boolean
+
+    /** Offers [copy], under the document's name, to other apps to send it on */
+    @Throws(IOException::class)
+    suspend fun shareDocument(copy: Copy)
+
     /** False if nothing can open it */
     fun openUri(uri: String): Boolean
 
