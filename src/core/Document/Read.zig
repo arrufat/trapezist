@@ -27,6 +27,13 @@ fn needPdf(self: Read) mupdf.Error!*mc.pdf_document {
 
 pub const Recording = enum { display_list, text };
 
+/// The width of `text` in Helvetica at `size` points, as marks are drawn
+pub fn markWidth(self: Read, text: [:0]const u8, size: f32) mupdf.Error!f32 {
+    const font = try self.call(.fz_new_base14_font, .{"Helvetica"}) orelse return error.MuPdf;
+    defer mc.fz_drop_font(self.fz, font);
+    return @import("Edit.zig").textWidth(self.fz, font, text, size);
+}
+
 fn Recorded(comptime kind: Recording) type {
     return switch (kind) {
         .display_list => *mc.fz_display_list,

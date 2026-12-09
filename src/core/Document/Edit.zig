@@ -879,6 +879,40 @@ pub const TextMark = struct {
     margin: f32 = 36,
 };
 
+/// Where a mark goes on a page shown `w` by `h` points, y down: the text's baseline starts
+/// at (`dx`, `dy`), turned by `angle` degrees about the origin, then moved to (`x`, `y`)
+pub const MarkPlace = struct { x: f32, y: f32, angle: f32, dx: f32 = 0, dy: f32 = 0, width: f32 };
+
+/// For text `width` points wide
+pub fn placeMark(w: f32, h: f32, width: f32, mark: TextMark) MarkPlace {
+    // Helvetica's capitals stand about 0.72 em tall
+    const cap = mark.size * 0.72;
+    return switch (mark.place) {
+        .diagonal, .center => .{
+            .x = w / 2,
+            .y = h / 2,
+            .angle = if (mark.place == .diagonal) std.math.radiansToDegrees(std.math.atan2(-h, w)) else 0,
+            .dx = -width / 2,
+            .dy = cap / 2,
+            .width = width,
+        },
+        else => blk: {
+            const tag = @tagName(mark.place);
+            const x = if (std.mem.endsWith(u8, tag, "left")) mark.margin else if (std.mem.endsWith(u8, tag, "right")) w - mark.margin - width else (w - width) / 2;
+            const y = if (std.mem.startsWith(u8, tag, "top")) mark.margin + cap else h - mark.margin;
+            break :blk .{ .x = x, .y = y, .angle = 0, .width = width };
+        },
+    };
+}
+
+/// The advance of `text` in `font` at `size` points
+pub fn textWidth(fz: *mc.fz_context, font: *mc.fz_font, text: [:0]const u8, size: f32) mupdf.Error!f32 {
+    const tx = try mupdf.call(fz, .fz_new_text, .{}) orelse return error.MuPdf;
+    defer mc.fz_drop_text(fz, tx);
+    const end = try mupdf.call(fz, .fz_show_string, .{ tx, font, Matrix{ .a = size, .b = 0, .c = 0, .d = -size, .e = 0, .f = 0 }, text.ptr, @as(c_int, 0), @as(c_int, 0), @as(mc.fz_bidi_direction, mc.FZ_BIDI_LTR), @as(mc.fz_text_language, mc.FZ_LANG_UNSET) });
+    return end.e;
+}
+
 /// Draw `texts[i]` into the content of page `pages[i]`, over what is there, in Helvetica
 pub fn markPages(self: Edit, pages: []const usize, texts: []const [:0]const u8, mark: TextMark) Error!void {
     const font = try self.call(.fz_new_base14_font, .{"Helvetica"}) orelse return self.fail("No font");
@@ -900,22 +934,8 @@ fn markPage(self: Edit, index: usize, text: [:0]const u8, font: *mc.fz_font, mar
     const tx = try self.call(.fz_new_text, .{}) orelse return self.fail("No text");
     defer mc.fz_drop_text(fz, tx);
     const end = try self.call(.fz_show_string, .{ tx, font, Matrix{ .a = mark.size, .b = 0, .c = 0, .d = -mark.size, .e = 0, .f = 0 }, text.ptr, @as(c_int, 0), @as(c_int, 0), @as(mc.fz_bidi_direction, mc.FZ_BIDI_LTR), @as(mc.fz_text_language, mc.FZ_LANG_UNSET) });
-    const width = end.e;
-    // Helvetica's capitals stand about 0.72 em tall
-    const cap = mark.size * 0.72;
-    const at: Matrix = switch (mark.place) {
-        .diagonal, .center => blk: {
-            const centered = mc.fz_translate(-width / 2, cap / 2);
-            const turn = if (mark.place == .diagonal) std.math.radiansToDegrees(std.math.atan2(-h, w)) else 0;
-            break :blk mc.fz_concat(mc.fz_concat(centered, mc.fz_rotate(turn)), mc.fz_translate(w / 2, h / 2));
-        },
-        else => blk: {
-            const tag = @tagName(mark.place);
-            const x = if (std.mem.endsWith(u8, tag, "left")) mark.margin else if (std.mem.endsWith(u8, tag, "right")) w - mark.margin - width else (w - width) / 2;
-            const y = if (std.mem.startsWith(u8, tag, "top")) mark.margin + cap else h - mark.margin;
-            break :blk mc.fz_translate(x, y);
-        },
-    };
+    const p = placeMark(w, h, end.e, mark);
+    const at = mc.fz_concat(mc.fz_concat(mc.fz_translate(p.dx, p.dy), mc.fz_rotate(p.angle)), mc.fz_translate(p.x, p.y));
 
     var res: ?*mupdf.Obj = null;
     var buf: ?*mc.fz_buffer = null;

@@ -2189,7 +2189,7 @@ fn showMarks(self: *Window, kind: watermarks.Kind) void {
     const doc = self.doc orelse return;
     self.annotator.finishPending();
     self.crop_page = self.currentPage();
-    watermarks.show(self.allocator, cast(*c.GtkWidget, self.window), kind, self.crop_page, doc.pageCount(), Window, self, onMarksChosen);
+    watermarks.show(self.allocator, cast(*c.GtkWidget, self.window), kind, doc, self.crop_page, Window, self, onMarksChosen);
 }
 
 fn onMarksChosen(self: *Window, opts: watermarks.Options) void {

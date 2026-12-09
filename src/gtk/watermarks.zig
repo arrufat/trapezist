@@ -77,15 +77,33 @@ const State = struct {
     pages: PagePicker,
     current: usize,
     page_count: usize,
+    doc: *Document,
+    preview: *c.GtkWidget,
+    /// The page drawn under the preview's mark, as rendered for `shown_page` at `shown_px` wide
+    shown: ?Document.RenderedPixmap = null,
+    surface: ?*c.cairo_surface_t = null,
+    shown_page: usize = 0,
+    shown_px: c_int = 0,
+
+    pub fn deinit(self: *State) void {
+        dropShown(self);
+    }
 };
 
-/// About page `current`; Add closes it and calls `onChosen`, which owns the options
+fn dropShown(state: *State) void {
+    if (state.surface) |s| c.cairo_surface_destroy(s);
+    if (state.shown) |p| p.deinit();
+    state.surface = null;
+    state.shown = null;
+}
+
+/// About page `current` of `doc`; Add closes it and calls `onChosen`, which owns the options
 pub fn show(
     allocator: std.mem.Allocator,
     parent: *c.GtkWidget,
     kind: Kind,
+    doc: *Document,
     current: usize,
-    page_count: usize,
     comptime T: type,
     target: *T,
     comptime onChosen: fn (*T, Options) void,
@@ -97,10 +115,17 @@ pub fn show(
         .bates => tools.Dialog.create(tr("Add Bates Numbers"), tr("_Number"), false),
     };
 
-    const g = d.group("", switch (kind) {
+    const page_count = doc.pageCount();
+    // The first page chosen, as it will look
+    const pv = d.group("", switch (kind) {
         .watermark => tr("Drawn into the pages, over what is there"),
         .bates => tr("A running number on each page, for legal filing"),
     });
+    const preview = c.gtk_drawing_area_new();
+    c.gtk_drawing_area_set_content_height(ui.cast(*c.GtkDrawingArea, preview), 220);
+    c.adw_preferences_group_add(pv, preview);
+
+    const g = d.group("", null);
     var text_buf: [65]u8 = undefined;
     const initial: [:0]const u8 = if (l.text_len > 0)
         std.fmt.bufPrintSentinel(&text_buf, "{s}", .{l.text[0..l.text_len]}, 0) catch ""
@@ -140,11 +165,18 @@ pub fn show(
         .pages = pages,
         .current = current,
         .page_count = page_count,
+        .doc = doc,
+        .preview = preview,
     };
+    c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, preview), &onDraw, state, null);
     ui.connect(text, "changed", &onTextChanged, state);
     if (start) |s| ui.connect(s, "notify::value", &onChanged, state);
     if (digits) |s| ui.connect(s, "notify::value", &onChanged, state);
     pages.connect(&onChanged, state);
+    ui.connect(place, "notify::selected", &onChanged, state);
+    ui.connect(color, "notify::selected", &onChanged, state);
+    ui.connect(size, "notify::value", &onChanged, state);
+    ui.connect(opacity, "notify::value", &onChanged, state);
     ui.connect(d.ok, "clicked", &onAdd, state);
     update(state);
     d.present(parent, State, state);
@@ -160,6 +192,7 @@ fn spin(row: ?*c.AdwSpinRow) u64 {
 
 /// A watermark needs text; Bates numbers show the first and last of the range
 fn update(state: *State) void {
+    c.gtk_widget_queue_draw(state.preview);
     const pages_ok = state.pages.update(state.allocator);
     const text_ok = state.kind == .bates or std.mem.trim(u8, textOf(state), " ").len > 0;
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(pages_ok and text_ok));
@@ -204,21 +237,113 @@ fn onAdd(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     l.color = @min(c.adw_combo_row_get_selected(state.color), colors.len - 1);
     l.opacity = c.adw_spin_row_get_value(state.opacity);
 
-    const offset: usize = if (state.kind == .bates) margin_places else 0;
     const opts: Options = .{
         .kind = state.kind,
         .pages = l.pages,
         .text = state.allocator.dupeSentinel(u8, text, 0) catch return,
         .start = l.start,
         .digits = l.digits,
-        .mark = .{
-            .size = @floatCast(l.size),
-            .rgb = colors[l.color],
-            .opacity = @floatCast(l.opacity / 100),
-            .place = places[@min(l.place + offset, places.len - 1)],
-        },
+        .mark = markOf(state),
     };
     const chosen = state.chosen;
     state.dialog.close();
     chosen.run(opts);
+}
+
+/// The mark as the rows now set it
+fn markOf(state: *State) Document.TextMark {
+    const offset: usize = if (state.kind == .bates) margin_places else 0;
+    const place: usize = c.adw_combo_row_get_selected(state.place);
+    return .{
+        .size = @floatCast(c.adw_spin_row_get_value(state.size)),
+        .rgb = colors[@min(c.adw_combo_row_get_selected(state.color), colors.len - 1)],
+        .opacity = @floatCast(c.adw_spin_row_get_value(state.opacity) / 100),
+        .place = places[@min(place + offset, places.len - 1)],
+    };
+}
+
+/// The first page chosen, else the current one
+fn previewPage(state: *State) usize {
+    const chosen = state.pages.choice().pages(state.allocator, state.current, state.page_count) orelse return state.current;
+    defer state.allocator.free(chosen);
+    return if (chosen.len > 0) chosen[0] else state.current;
+}
+
+/// What the preview's page gets: the watermark, or its Bates number; caller frees
+fn previewText(state: *State) ?[:0]u8 {
+    const text = std.mem.trim(u8, textOf(state), " ");
+    return switch (state.kind) {
+        .watermark => if (text.len == 0) null else state.allocator.dupeSentinel(u8, text, 0) catch null,
+        .bates => Document.batesNumber(state.allocator, textOf(state), spin(state.start), @intCast(@max(1, spin(state.digits)))) catch null,
+    };
+}
+
+/// The page fitted in, and the mark drawn over it where the document will get it; the
+/// text is stretched to MuPDF's measure, as the font here may be a stand-in for Helvetica
+fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c_int, data: ?*anyopaque) callconv(.c) void {
+    const state = ui.cast(*State, data.?);
+    const cr = cr_opt orelse return;
+    const page = previewPage(state);
+    if (page >= state.doc.pageCount()) return;
+    const size = state.doc.page_sizes[page];
+    const pad = 8.0;
+    const w: f64 = @floatFromInt(width);
+    const h: f64 = @floatFromInt(height);
+    const fit = @min((w - 2 * pad) / size.width, (h - 2 * pad) / size.height);
+    if (fit <= 0) return;
+    const pw = size.width * fit;
+    const ph = size.height * fit;
+    const ox = @round((w - pw) / 2);
+    const oy = @round((h - ph) / 2);
+
+    const sf: f64 = @floatFromInt(@max(1, c.gtk_widget_get_scale_factor(ui.cast(*c.GtkWidget, area.?))));
+    const px: c_int = @intFromFloat(@round(pw * sf));
+    if (state.surface == null or state.shown_page != page or state.shown_px != px) {
+        dropShown(state);
+        state.shown_page = page;
+        state.shown_px = px;
+        if (state.doc.renderPageForPrint(page, @floatCast(fit * sf), 0)) |pix| {
+            state.shown = pix;
+            if (pix.stride == c.cairo_format_stride_for_width(c.CAIRO_FORMAT_RGB24, pix.width))
+                state.surface = c.cairo_image_surface_create_for_data(pix.samples, c.CAIRO_FORMAT_RGB24, pix.width, pix.height, pix.stride);
+        }
+    }
+
+    // The sheet, with an edge against the dialog
+    c.cairo_rectangle(cr, ox - 1, oy - 1, pw + 2, ph + 2);
+    c.cairo_set_source_rgba(cr, 0, 0, 0, 0.2);
+    c.cairo_fill(cr);
+    c.cairo_rectangle(cr, ox, oy, pw, ph);
+    c.cairo_set_source_rgb(cr, 1, 1, 1);
+    c.cairo_fill(cr);
+    if (state.surface) |s| {
+        c.cairo_save(cr);
+        c.cairo_translate(cr, ox, oy);
+        c.cairo_scale(cr, 1 / sf, 1 / sf);
+        c.cairo_set_source_surface(cr, s, 0, 0);
+        c.cairo_paint(cr);
+        c.cairo_restore(cr);
+    }
+
+    const text = previewText(state) orelse return;
+    defer state.allocator.free(text);
+    const mark = markOf(state);
+    const p = state.doc.markPlace(page, text, mark) orelse return;
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    c.cairo_rectangle(cr, ox, oy, pw, ph);
+    c.cairo_clip(cr);
+    c.cairo_translate(cr, ox, oy);
+    c.cairo_scale(cr, fit, fit);
+    c.cairo_translate(cr, p.x, p.y);
+    c.cairo_rotate(cr, std.math.degreesToRadians(@as(f64, p.angle)));
+    c.cairo_translate(cr, p.dx, p.dy);
+    c.cairo_select_font_face(cr, "Helvetica", c.CAIRO_FONT_SLANT_NORMAL, c.CAIRO_FONT_WEIGHT_NORMAL);
+    c.cairo_set_font_size(cr, mark.size);
+    var ext: c.cairo_text_extents_t = undefined;
+    c.cairo_text_extents(cr, text.ptr, &ext);
+    if (ext.x_advance > 0) c.cairo_scale(cr, p.width / ext.x_advance, 1);
+    c.cairo_set_source_rgba(cr, mark.rgb[0], mark.rgb[1], mark.rgb[2], mark.opacity);
+    c.cairo_move_to(cr, 0, 0);
+    c.cairo_show_text(cr, text.ptr);
 }

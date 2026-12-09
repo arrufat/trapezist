@@ -1141,6 +1141,16 @@ pub fn attachments(self: *Document, allocator: Allocator) ![]Attachment {
 pub const NewFile = Edit.NewFile;
 pub const TextMark = Edit.TextMark;
 pub const Placement = Edit.Placement;
+pub const MarkPlace = Edit.MarkPlace;
+
+/// Where `text` would be drawn on page `page` as shown, in points with y down, as
+/// `addWatermark` and `addBatesNumbers` place it; null if it can't be measured
+pub fn markPlace(self: *Document, page: usize, text: [:0]const u8, mark: TextMark) ?MarkPlace {
+    if (page >= self.pageCount()) return null;
+    const width = self.read(self.root_ctx, Read.markWidth, .{ text, mark.size }) catch return null;
+    const size = self.page_sizes[page];
+    return Edit.placeMark(size.width, size.height, width, mark);
+}
 
 /// Draw `text` into each of `pages`, over what is there; one undo step
 pub fn addWatermark(self: *Document, pages: []const usize, text: [:0]const u8, mark: TextMark) !void {
