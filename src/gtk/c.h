@@ -9,6 +9,11 @@
 #include <gio/gsettingsbackend.h>
 /* Installed fonts, to borrow glyphs that PDFs' subsets lack */
 #include <fontconfig/fontconfig.h>
+#ifndef _WIN32
+/* The on-page editor's own font map, with PDFs' fonts in it */
+#include <pango/pangocairo.h>
+#include <pango/pangofc-fontmap.h>
+#endif
 #include <libintl.h>
 #include <locale.h>
 

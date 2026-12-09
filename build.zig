@@ -78,6 +78,7 @@ pub fn build(b: *std.Build) void {
 
     root_mod.linkSystemLibrary("adwaita-1", .{});
     root_mod.linkSystemLibrary("fontconfig", .{});
+    if (target.result.os.tag != .windows) root_mod.linkSystemLibrary("pangoft2-1.0", .{});
     // gettext; glibc has it elsewhere
     if (target.result.os.tag == .windows) root_mod.linkSystemLibrary("intl", .{});
 

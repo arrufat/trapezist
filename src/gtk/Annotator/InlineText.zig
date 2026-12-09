@@ -4,6 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = @import("c");
 const ui = @import("../ui.zig");
+const fonts = @import("../fonts.zig");
 const Canvas = @import("../Canvas.zig");
 const Document = @import("core").Document;
 const geometry = @import("core").geometry;
@@ -79,14 +80,19 @@ pub const Committed = struct {
     }
 };
 
-/// Installed families metric-compatible with the font MuPDF draws `font` in
-fn cssFamily(font: Document.FreeTextFont) [:0]const u8 {
-    return switch (font) {
-        .sans => "Liberation Sans, Arimo, Nimbus Sans, Helvetica, Arial, sans-serif",
-        .serif => "Liberation Serif, Tinos, Nimbus Roman, Times New Roman, serif",
-        .mono => "Liberation Mono, Cousine, Nimbus Mono PS, Courier New, monospace",
-    };
-}
+/// A run of a retyped line's text in one font and size
+pub const Run = struct {
+    /// Its first character's index in the initial text, counted in characters
+    start: usize,
+    /// Pango families, in fallback order
+    families: [:0]const u8,
+    bold: bool,
+    italic: bool,
+    /// Capitals shown as small capitals
+    small_caps: bool,
+    /// Its size over the line's
+    scale: f32,
+};
 
 canvas: ?*c.GtkWidget = null,
 /// GtkTextView while editing; owned reference
@@ -94,6 +100,10 @@ view: ?*c.GtkWidget = null,
 css: ?*c.GtkCssProvider = null,
 target: Target = undefined,
 family: [:0]const u8 = undefined,
+/// The first run's families, owned with GLib, when retyping a line in its own fonts
+run_family: ?[*:0]u8 = null,
+/// Runs' tags in effect: until the line is restyled, which retypes it in one font
+runs_on: bool = false,
 rgb: [3]u8 = .{ 0, 0, 0 },
 /// Font size the CSS was built for, its ascent, and line spacing (CSS px)
 font_px: f64 = 0.0,
@@ -116,8 +126,13 @@ pub fn setStyle(self: *InlineText, font: Document.FreeTextFont, font_size: f32, 
     self.target.font = font;
     self.target.font_size = font_size;
     self.target.color = color;
-    self.family = cssFamily(font);
     self.rgb = .{ toByte(display_rgb[0]), toByte(display_rgb[1]), toByte(display_rgb[2]) };
+    if (self.run_family) |run_family| {
+        const r = self.target.replaces.?;
+        self.setRunsOn(font == r.family and font_size == r.shown_size);
+        // A new size keeps the line's first font, a new family doesn't
+        self.family = if (font == r.family) std.mem.span(run_family) else fonts.standardFamilies(font);
+    } else self.family = fonts.standardFamilies(font);
     // Rebuild the style at the next placement, triggered by the redraw below
     self.font_px = 0.0;
     c.gtk_text_buffer_set_modified(c.gtk_text_view_get_buffer(ui.cast(*c.GtkTextView, view)), 1);
@@ -131,6 +146,8 @@ pub fn begin(
     canvas: *c.GtkWidget,
     target: Target,
     initial_text: []const u8,
+    /// The initial text's fonts, to retype a line in; empty for the target's
+    runs: []const Run,
     display_rgb: [3]f32,
     place: Canvas.PlaceFn,
     on_finish: *const fn (?*anyopaque) void,
@@ -150,6 +167,13 @@ pub fn begin(
 
     const buffer = c.gtk_text_view_get_buffer(tv);
     c.gtk_text_buffer_set_text(buffer, initial_text.ptr, @intCast(initial_text.len));
+    const font_map = if (runs.len > 0) fonts.editorFontMap() else null;
+    if (font_map) |map| {
+        c.gtk_widget_set_font_map(view, map);
+        tagRuns(buffer, runs);
+        // Typed text takes the style of the text before it
+        _ = c.g_signal_connect_data(buffer, "insert-text", @ptrCast(&onInsertText), null, null, c.G_CONNECT_AFTER);
+    }
     c.gtk_text_buffer_set_modified(buffer, 0);
     var end: c.GtkTextIter = undefined;
     c.gtk_text_buffer_get_end_iter(buffer, &end);
@@ -171,14 +195,84 @@ pub fn begin(
         .view = view,
         .css = css,
         .target = target,
-        .family = cssFamily(target.font),
+        .family = fonts.standardFamilies(target.font),
+        .run_family = if (font_map != null) c.g_strdup(runs[0].families.ptr) else null,
+        .runs_on = font_map != null,
         .rgb = .{ toByte(display_rgb[0]), toByte(display_rgb[1]), toByte(display_rgb[2]) },
         .on_finish = on_finish,
         .owner = owner,
     };
 
+    if (self.run_family) |f| self.family = std.mem.span(f);
+
     Canvas.setOverlay(canvas, view, place, owner);
     _ = c.gtk_widget_grab_focus(view);
+}
+
+/// Tag each run of `buffer`'s text with its font
+fn tagRuns(buffer: *c.GtkTextBuffer, runs: []const Run) void {
+    const chars = c.gtk_text_buffer_get_char_count(buffer);
+    for (runs, 0..) |run, i| {
+        const start: c_int = @intCast(@min(run.start, @as(usize, @intCast(chars))));
+        const end: c_int = if (i + 1 < runs.len) @intCast(@min(runs[i + 1].start, @as(usize, @intCast(chars)))) else chars;
+        if (end <= start) continue;
+        const tag = c.gtk_text_buffer_create_tag(
+            buffer,
+            null,
+            "family",
+            run.families.ptr,
+            "weight",
+            @as(c_int, if (run.bold) c.PANGO_WEIGHT_BOLD else c.PANGO_WEIGHT_NORMAL),
+            "style",
+            @as(c_int, if (run.italic) c.PANGO_STYLE_ITALIC else c.PANGO_STYLE_NORMAL),
+            "scale",
+            @as(f64, run.scale),
+            "font-features",
+            @as([*:0]const u8, if (run.small_caps) "c2sc" else ""),
+            @as(?*anyopaque, null),
+        );
+        var a: c.GtkTextIter = undefined;
+        var b: c.GtkTextIter = undefined;
+        c.gtk_text_buffer_get_iter_at_offset(buffer, &a, start);
+        c.gtk_text_buffer_get_iter_at_offset(buffer, &b, end);
+        c.gtk_text_buffer_apply_tag(buffer, tag, &a, &b);
+    }
+}
+
+fn onInsertText(buffer: *c.GtkTextBuffer, location: *c.GtkTextIter, text: [*c]const u8, len: c_int, _: ?*anyopaque) callconv(.c) void {
+    const inserted: c_int = @intCast(c.g_utf8_strlen(text, len));
+    const end = c.gtk_text_iter_get_offset(location);
+    const start = end - inserted;
+    // The character before, else the one after
+    var from: c.GtkTextIter = undefined;
+    c.gtk_text_buffer_get_iter_at_offset(buffer, &from, if (start > 0) start - 1 else end);
+    const tags = c.gtk_text_iter_get_tags(&from);
+    defer c.g_slist_free(tags);
+    var a: c.GtkTextIter = undefined;
+    var b: c.GtkTextIter = undefined;
+    c.gtk_text_buffer_get_iter_at_offset(buffer, &a, start);
+    c.gtk_text_buffer_get_iter_at_offset(buffer, &b, end);
+    c.gtk_text_buffer_remove_all_tags(buffer, &a, &b);
+    var node = tags;
+    while (node) |n| : (node = n.*.next) {
+        c.gtk_text_buffer_apply_tag(buffer, @ptrCast(@alignCast(n.*.data)), &a, &b);
+    }
+    // Tagging invalidates iterators; later handlers expect it at the inserted text's end
+    c.gtk_text_buffer_get_iter_at_offset(buffer, location, end);
+}
+
+/// Show the runs' fonts and sizes, or not
+fn setRunsOn(self: *InlineText, on: bool) void {
+    if (self.runs_on == on) return;
+    self.runs_on = on;
+    const view = self.view orelse return;
+    const table = c.gtk_text_buffer_get_tag_table(c.gtk_text_view_get_buffer(ui.cast(*c.GtkTextView, view)));
+    c.gtk_text_tag_table_foreach(table, &setTagOn, @constCast(&on));
+}
+
+fn setTagOn(tag: ?*c.GtkTextTag, data: ?*anyopaque) callconv(.c) void {
+    const on: c.gboolean = @intFromBool(@as(*const bool, @ptrCast(data.?)).*);
+    c.g_object_set(tag, "family-set", on, "weight-set", on, "style-set", on, "scale-set", on, "font-features-set", on, @as(?*anyopaque, null));
 }
 
 /// Place the text's top-left at widget (x, y), rotated clockwise by `rotation_deg` with the page
@@ -247,6 +341,7 @@ pub fn finish(self: *InlineText, allocator: Allocator) ?Committed {
 /// Pass `detach` false when the canvas is being destroyed
 pub fn cancel(self: *InlineText, detach: bool) void {
     const view = self.view orelse return;
+    if (self.run_family) |f| c.g_free(f);
     if (self.css) |css| {
         c.gtk_style_context_remove_provider_for_display(c.gdk_display_get_default(), ui.cast(*c.GtkStyleProvider, css));
         c.g_object_unref(css);
@@ -318,11 +413,61 @@ fn textSize(self: *const InlineText) struct { w: f64, h: f64 } {
     defer c.pango_font_description_free(desc);
     c.pango_layout_set_font_description(pl, desc);
     c.pango_layout_set_text(pl, text, -1);
+    if (self.runs_on) {
+        const attrs = runAttributes(buf);
+        defer c.pango_attr_list_unref(attrs);
+        c.pango_layout_set_attributes(pl, attrs);
+    }
     var w: c_int = 0;
     var h: c_int = 0;
     c.pango_layout_get_pixel_size(pl, &w, &h);
     const lines: f64 = @floatFromInt(@max(1, c.pango_layout_get_line_count(pl)));
     return .{ .w = @floatFromInt(w), .h = lines * self.line_px };
+}
+
+/// The runs' tags as Pango attributes, over the buffer's whole text
+fn runAttributes(buf: *c.GtkTextBuffer) ?*c.PangoAttrList {
+    const attrs = c.pango_attr_list_new();
+    var it: c.GtkTextIter = undefined;
+    c.gtk_text_buffer_get_start_iter(buf, &it);
+    var byte: c_uint = 0;
+    while (c.gtk_text_iter_is_end(&it) == 0) {
+        var next = it;
+        _ = c.gtk_text_iter_forward_to_tag_toggle(&next, null);
+        const seg = c.gtk_text_iter_get_text(&it, &next);
+        const len: c_uint = @intCast(std.mem.len(seg));
+        c.g_free(seg);
+        const tags = c.gtk_text_iter_get_tags(&it);
+        defer c.g_slist_free(tags);
+        var node = tags;
+        while (node) |n| : (node = n.*.next) {
+            var desc: ?*c.PangoFontDescription = null;
+            var scale: f64 = 1.0;
+            var features: [*c]u8 = null;
+            c.g_object_get(n.*.data, "font-desc", &desc, "scale", &scale, "font-features", &features, @as(?*anyopaque, null));
+            if (features) |f| {
+                defer c.g_free(f);
+                const a: *c.PangoAttribute = c.pango_attr_font_features_new(f);
+                a.start_index = byte;
+                a.end_index = byte + len;
+                c.pango_attr_list_insert(attrs, a);
+            }
+            if (desc) |d| {
+                defer c.pango_font_description_free(d);
+                const a: *c.PangoAttribute = c.pango_attr_font_desc_new(d);
+                a.start_index = byte;
+                a.end_index = byte + len;
+                c.pango_attr_list_insert(attrs, a);
+            }
+            const s: *c.PangoAttribute = c.pango_attr_scale_new(scale);
+            s.start_index = byte;
+            s.end_index = byte + len;
+            c.pango_attr_list_insert(attrs, s);
+        }
+        byte += len;
+        it = next;
+    }
+    return attrs;
 }
 
 fn onBufferChanged(_: *c.GtkTextBuffer, userdata: ?*anyopaque) callconv(.c) void {

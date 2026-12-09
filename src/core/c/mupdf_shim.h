@@ -312,6 +312,9 @@ typedef struct tpz_glyph {
  * `count`. 0 on success, -1 if it threw. Fonts aren't kept. */
 int tpz_glyphs_in(fz_context *fz, fz_display_list *dl, fz_rect area, tpz_glyph *out, int max, int *count);
 
+/* The program `font` was loaded from, which its bitfields hide from Zig; not a reference */
+fz_buffer *tpz_font_buffer(fz_font *font);
+
 /* Fail with `msg`, as if MuPDF threw it; returns -1 */
 int tpz_fail(fz_context *fz, const char *msg);
 

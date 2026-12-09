@@ -1542,14 +1542,97 @@ pub fn lineAt(self: *Document, allocator: Allocator, page_index: usize, x_pt: f3
             @as(f32, @floatFromInt((first.argb >> 8) & 0xff)) / 255.0,
             @as(f32, @floatFromInt(first.argb & 0xff)) / 255.0,
         },
-        .family = if (mupdf.fontIsMonospaced(ctx, first.font) != 0)
-            .mono
-        else if (mupdf.fontIsSerif(ctx, first.font) != 0)
-            .serif
-        else
-            .sans,
+        .family = @enumFromInt(@intFromEnum(mupdf.Base14.Style.of(ctx, first.font, null).family)),
         .text = allocator.dupeSentinel(u8, std.mem.trimEnd(u8, text, " \t"), 0) catch return null,
     };
+}
+
+/// A run of a page line in one font, size and case
+pub const LineFont = struct {
+    /// Its first character's index in `TextLine.text`, counted in characters
+    start: usize,
+    /// The font's PostScript name, without a subset's prefix
+    name: [:0]u8,
+    /// Its embedded program, if TrueType or OpenType, which text layout can use
+    file: ?[]u8,
+    /// Its size over the line's first character's
+    scale: f32,
+    family: FreeTextFont,
+    bold: bool,
+    italic: bool,
+    /// Capitals drawn as small capitals
+    small_caps: bool,
+
+    pub fn deinitAll(runs: []const LineFont, allocator: Allocator) void {
+        for (runs) |r| {
+            allocator.free(r.name);
+            if (r.file) |f| allocator.free(f);
+        }
+        allocator.free(runs);
+    }
+};
+
+/// The runs of the line whose first baseline starts at `origin`, each in one font, size
+/// and case; free with `LineFont.deinitAll`
+pub fn lineFonts(self: *Document, allocator: Allocator, page_index: usize, origin: geometry.PointPt) ?[]LineFont {
+    const fz = mupdf.context(self.root_ctx);
+    var chars: std.ArrayList(Edit.LineChar) = .empty;
+    defer {
+        for (chars.items) |ch| mc.fz_drop_font(fz, ch.font);
+        chars.deinit(self.allocator);
+    }
+    self.lineChars(page_index, origin, &chars) catch return null;
+    return lineRuns(fz, allocator, chars.items) catch null;
+}
+
+fn lineRuns(fz: *mupdf.Context, allocator: Allocator, chars: []const Edit.LineChar) Allocator.Error![]LineFont {
+    var runs: std.ArrayList(LineFont) = .empty;
+    errdefer {
+        for (runs.items) |r| {
+            allocator.free(r.name);
+            if (r.file) |f| allocator.free(f);
+        }
+        runs.deinit(allocator);
+    }
+    if (chars.len == 0) return &.{};
+    for (chars, 0..) |ch, i| {
+        // Drawn with another glyph than the font's own for it: small capitals, as a rule
+        const plain = mupdf.call(fz, .fz_encode_character, .{ ch.font, @as(c_int, ch.char) }) catch 0;
+        const small_caps = ch.gid > 0 and plain > 0 and plain != ch.gid and std.ascii.isUpper(std.math.cast(u8, ch.char) orelse 0);
+        if (runs.items.len > 0) {
+            const last = runs.items[runs.items.len - 1];
+            if (chars[last.start].font == ch.font and chars[last.start].size == ch.size and last.small_caps == small_caps) continue;
+        }
+        const style: mupdf.Base14.Style = .of(fz, ch.font, null);
+        try runs.ensureUnusedCapacity(allocator, 1);
+        const name = try allocator.dupeSentinel(u8, mupdf.withoutSubsetPrefix(std.mem.span(mc.fz_font_name(fz, ch.font))), 0);
+        errdefer allocator.free(name);
+        const file = if (fontProgram(fz, ch.font)) |f| try allocator.dupe(u8, f) else null;
+        runs.appendAssumeCapacity(.{
+            .start = i,
+            .name = name,
+            .file = file,
+            .scale = if (chars[0].size > 0) ch.size / chars[0].size else 1,
+            .family = @enumFromInt(@intFromEnum(style.family)),
+            .bold = style.bold,
+            .italic = style.italic,
+            .small_caps = small_caps,
+        });
+    }
+    return runs.toOwnedSlice(allocator);
+}
+
+/// `font`'s program if it's TrueType or OpenType; not Type 1 or bare CFF, which text
+/// layout can't read
+fn fontProgram(fz: *mupdf.Context, font: *mc.fz_font) ?[]const u8 {
+    const buffer = mc.tpz_font_buffer(font) orelse return null;
+    var data: [*c]u8 = null;
+    const len = mc.fz_buffer_storage(fz, buffer, &data);
+    if (len < 12 or data == null) return null;
+    const bytes = data[0..len];
+    const magic = bytes[0..4];
+    const known = std.mem.eql(u8, magic, "\x00\x01\x00\x00") or std.mem.eql(u8, magic, "true") or std.mem.eql(u8, magic, "OTTO");
+    return if (known) bytes else null;
 }
 
 pub fn pageCount(self: *const Document) usize {

@@ -56,6 +56,10 @@ static void glyphs_clip_stroke_text(fz_context *fz, fz_device *dev, const fz_tex
     collect_glyphs(fz, dev, text, ctm);
 }
 
+fz_buffer *tpz_font_buffer(fz_font *font) {
+    return font->buffer;
+}
+
 int tpz_glyphs_in(fz_context *fz, fz_display_list *dl, fz_rect area, tpz_glyph *out, int max, int *count) {
     glyph_device *dev = NULL;
     *count = 0;

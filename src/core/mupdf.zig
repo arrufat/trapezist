@@ -14,8 +14,6 @@ pub const StextLine = c.fz_stext_line;
 pub const StextChar = c.fz_stext_char;
 pub const Image = c.fz_image;
 
-pub const fontIsSerif = c.fz_font_is_serif;
-pub const fontIsMonospaced = c.fz_font_is_monospaced;
 
 pub const Matrix = c.fz_matrix;
 pub const IRect = c.fz_irect;
@@ -112,31 +110,45 @@ pub const Base14 = enum {
         };
     }
 
-    /// The standard font closest in style to `font`: serif, monospaced or neither, bold,
-    /// italic. By its name first, as MuPDF takes fonts without a family class, such as
-    /// subsets, for serif ones; then by `pdf_flags`, its PDF font descriptor's, if known.
+    /// The standard font closest in style to `font`
     pub fn like(fz: *Context, font: *c.fz_font, pdf_flags: ?c_int) [*:0]const u8 {
         const names: [3][4][*:0]const u8 = .{
             .{ "Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique" },
             .{ "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic" },
             .{ "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique" },
         };
-        const font_name = std.mem.span(c.fz_font_name(fz, font));
-        const family: usize = if (c.fz_font_is_monospaced(fz, font) != 0 or hasAny(font_name, &.{ "mono", "courier", "code", "consol", "typewriter" }))
-            2
-        else if (hasAny(font_name, &.{ "sans", "helvet", "arial", "gothic", "grotesk" }))
-            0
-        else if (hasAny(font_name, &.{ "serif", "times", "roman", "slab", "garamond", "georgia", "minion", "palatino", "cambria" }))
-            1
-        else if (pdf_flags) |flags|
-            // Serif, in PDF font descriptor flags
-            @intFromBool(flags & 2 != 0)
-        else
-            0;
-        const bold: usize = @intFromBool(c.fz_font_is_bold(fz, font) != 0 or hasAny(font_name, &.{ "bold", "black", "heavy", "semibold", "demi" }));
-        const italic: usize = @intFromBool(c.fz_font_is_italic(fz, font) != 0 or hasAny(font_name, &.{ "italic", "oblique" }));
-        return names[family][bold + 2 * italic];
+        const style: Style = .of(fz, font, pdf_flags);
+        return names[@intFromEnum(style.family)][@as(usize, @intFromBool(style.bold)) + 2 * @as(usize, @intFromBool(style.italic))];
     }
+
+    /// A font's style, as far as the standard fonts tell apart
+    pub const Style = struct {
+        family: enum { sans, serif, mono },
+        bold: bool,
+        italic: bool,
+
+        /// By `font`'s name first, as MuPDF takes fonts without a family class, such as
+        /// subsets, for serif ones; then by `pdf_flags`, its PDF font descriptor's, if
+        /// known; else sans
+        pub fn of(fz: *Context, font: *c.fz_font, pdf_flags: ?c_int) Style {
+            const font_name = std.mem.span(c.fz_font_name(fz, font));
+            return .{
+                .family = if (c.fz_font_is_monospaced(fz, font) != 0 or hasAny(font_name, &.{ "mono", "courier", "code", "consol", "typewriter" }))
+                    .mono
+                else if (hasAny(font_name, &.{ "sans", "helvet", "arial", "gothic", "grotesk" }))
+                    .sans
+                else if (hasAny(font_name, &.{ "serif", "times", "roman", "slab", "garamond", "georgia", "minion", "palatino", "cambria" }))
+                    .serif
+                else if (pdf_flags) |flags|
+                    // Serif, in PDF font descriptor flags
+                    if (flags & 2 != 0) .serif else .sans
+                else
+                    .sans,
+                .bold = c.fz_font_is_bold(fz, font) != 0 or hasAny(font_name, &.{ "bold", "black", "heavy", "semibold", "demi" }),
+                .italic = c.fz_font_is_italic(fz, font) != 0 or hasAny(font_name, &.{ "italic", "oblique" }),
+            };
+        }
+    };
 
     fn hasAny(text: []const u8, words: []const []const u8) bool {
         for (words) |w| if (std.ascii.findIgnoreCase(text, w) != null) return true;

@@ -7,6 +7,7 @@ const Allocator = std.mem.Allocator;
 const c = @import("c");
 
 const Document = @import("core").Document;
+const fonts = @import("fonts.zig");
 const mupdf = @import("core").mupdf;
 const PageAnnot = Document.PageAnnot;
 const AnnotType = Document.AnnotType;
@@ -1318,7 +1319,7 @@ pub fn click(self: *Annotator, n_press: c_int, x: f64, y: f64) bool {
                 .font = self.freetext_font,
                 .font_size = self.freetext_font_size,
                 .color = self.colors.get(.freetext),
-            }, "");
+            }, "", &.{});
             return true;
         },
         .shape => {
@@ -1913,7 +1914,7 @@ fn restyleInlineText(self: *Annotator, font: Document.FreeTextFont, font_size: f
 
 /// Type new text at `target`, or edit FreeText `target.obj_num`, hidden meanwhile so its
 /// text doesn't show twice
-fn beginInlineText(self: *Annotator, target: InlineText.Target, initial_text: []const u8) void {
+fn beginInlineText(self: *Annotator, target: InlineText.Target, initial_text: []const u8, runs: []const InlineText.Run) void {
     const w = self.window();
     // May point into the annotation cache, which the steps below invalidate
     const text = w.allocator.dupe(u8, initial_text) catch return;
@@ -1928,12 +1929,12 @@ fn beginInlineText(self: *Annotator, target: InlineText.Target, initial_text: []
     // Colour as the page will draw it
     var rgb = target.color;
     if (w.dark_mode) rgb = dark.color(target.color);
-    self.inline_text.begin(w.canvas, target, text, rgb, &onPlaceInlineText, &onInlineTextDone, self);
+    self.inline_text.begin(w.canvas, target, text, runs, rgb, &onPlaceInlineText, &onInlineTextDone, self);
     self.syncBar();
 }
 
-/// Retype the page line at (x, y), shown in the closest standard font, size and colour
-/// while typing; false if there is none
+/// Retype the page line at (x, y), shown in its own fonts, sizes and colour while typing
+/// where they can be; false if there is none
 fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
     const w = self.window();
     const doc = w.doc orelse return false;
@@ -1941,6 +1942,21 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
     const line = doc.lineAt(w.allocator, hit.page_index, hit.x_pt, hit.y_pt) orelse return false;
     defer line.deinit(w.allocator);
     const size = std.math.clamp(@round(line.size * 2.0) / 2.0, MIN_FONT_PT, MAX_FONT_PT);
+    // Its fonts, as the editor can show them
+    const line_fonts = doc.lineFonts(w.allocator, hit.page_index, line.origin) orelse &.{};
+    defer Document.LineFont.deinitAll(line_fonts, w.allocator);
+    var runs: std.ArrayList(InlineText.Run) = .empty;
+    defer {
+        for (runs.items) |r| w.allocator.free(r.families);
+        runs.deinit(w.allocator);
+    }
+    for (line_fonts) |f| {
+        const families = fonts.editorFamilies(w.allocator, f) orelse break;
+        runs.append(w.allocator, .{ .start = f.start, .families = families, .bold = f.bold, .italic = f.italic, .small_caps = f.small_caps, .scale = f.scale }) catch {
+            w.allocator.free(families);
+            break;
+        };
+    }
     self.beginInlineText(.{
         .page_index = hit.page_index,
         .x_pt = line.origin.x,
@@ -1950,7 +1966,7 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
         .font_size = size,
         .color = line.color,
         .replaces = .{ .bbox = line.rect, .band = line.band(), .origin = line.origin, .size = line.size, .shown_size = size, .family = line.family, .color = line.color },
-    }, line.text);
+    }, line.text, runs.items);
     Canvas.queueDraw(w.canvas);
     return true;
 }
@@ -2070,7 +2086,7 @@ fn beginFreeTextEdit(self: *Annotator, page_index: usize, a: PageAnnot) void {
         .font_size = a.font_size,
         .color = a.color,
         .obj_num = a.obj_num,
-    }, if (a.contents) |s| s else "");
+    }, if (a.contents) |s| s else "", &.{});
 }
 
 // ---------------- Form fields ----------------

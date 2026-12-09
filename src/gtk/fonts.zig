@@ -1,9 +1,13 @@
-//! Installed fonts, found by fontconfig, for the core to borrow glyphs from
+//! Installed fonts, found by fontconfig, for the core to borrow glyphs from, and the fonts
+//! the on-page editor shows a page line in
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const c = @import("c");
-const mupdf = @import("core").mupdf;
+const core = @import("core");
+const mupdf = core.mupdf;
+const Document = core.Document;
 
 /// The installed font of PostScript name `name`, exactly; the caller frees `path`
 pub fn find(allocator: Allocator, name: []const u8) ?mupdf.SystemFont {
@@ -27,4 +31,110 @@ pub fn find(allocator: Allocator, name: []const u8) ?mupdf.SystemFont {
     _ = c.FcPatternGetInteger(match, c.FC_INDEX, 0, &index);
     const path = allocator.dupeSentinel(u8, std.mem.span(file), 0) catch return null;
     return .{ .path = path, .index = index };
+}
+
+/// Installed families metric-compatible with the standard font MuPDF draws `font` in
+pub fn standardFamilies(font: Document.FreeTextFont) [:0]const u8 {
+    return switch (font) {
+        .sans => "Liberation Sans, Arimo, Nimbus Sans, Helvetica, Arial, sans-serif",
+        .serif => "Liberation Serif, Tinos, Nimbus Roman, Times New Roman, serif",
+        .mono => "Liberation Mono, Cousine, Nimbus Mono PS, Courier New, monospace",
+    };
+}
+
+/// For app-long state
+const gpa = std.heap.c_allocator;
+
+/// The editor's font map: the system's fonts, and those `register` adds under family names
+/// of their own, so they shadow no installed family. Null until needed, and where Pango
+/// doesn't use fontconfig.
+var editor_map: ?*c.PangoFontMap = null;
+var editor_config: ?*c.FcConfig = null;
+/// "path#index" to the family it was registered as
+var registered: std.StringHashMapUnmanaged([:0]u8) = .empty;
+
+pub fn editorFontMap() ?*c.PangoFontMap {
+    if (builtin.os.tag == .windows) return null;
+    if (editor_map) |map| return map;
+    const map = c.pango_cairo_font_map_new() orelse return null;
+    if (c.g_type_check_instance_is_a(@ptrCast(map), c.pango_fc_font_map_get_type()) == 0) {
+        c.g_object_unref(map);
+        return null;
+    }
+    const config = c.FcInitLoadConfigAndFonts() orelse {
+        c.g_object_unref(map);
+        return null;
+    };
+    c.pango_fc_font_map_set_config(@ptrCast(map), config);
+    editor_config = config;
+    editor_map = map;
+    return map;
+}
+
+/// Add face `index` of font file `path` to the editor's font map; its family there
+fn register(path: [:0]const u8, index: c_int) ?[:0]const u8 {
+    if (builtin.os.tag == .windows) return null;
+    const map = editorFontMap() orelse return null;
+    const config = editor_config.?;
+    var key_buf: [4096]u8 = undefined;
+    const key = std.fmt.bufPrint(&key_buf, "{s}#{d}", .{ path, index }) catch return null;
+    if (registered.get(key)) |family| return family;
+
+    if (c.FcConfigAppFontAddFile(config, path.ptr) == 0) return null;
+    const set = c.FcConfigGetFonts(config, c.FcSetApplication) orelse return null;
+    const family = std.fmt.allocPrintSentinel(gpa, "Tpz Page Font {d}", .{registered.count() + 1}, 0) catch return null;
+    var renamed = false;
+    for (set.*.fonts[0..@intCast(set.*.nfont)]) |pattern| {
+        var file: [*c]c.FcChar8 = null;
+        if (c.FcPatternGetString(pattern, c.FC_FILE, 0, &file) != c.FcResultMatch) continue;
+        if (!std.mem.eql(u8, std.mem.span(file), path)) continue;
+        var face: c_int = 0;
+        _ = c.FcPatternGetInteger(pattern, c.FC_INDEX, 0, &face);
+        if (face != index) continue;
+        _ = c.FcPatternDel(pattern, c.FC_FAMILY);
+        _ = c.FcPatternDel(pattern, c.FC_FAMILYLANG);
+        _ = c.FcPatternAddString(pattern, c.FC_FAMILY, family.ptr);
+        renamed = true;
+    }
+    if (!renamed) {
+        gpa.free(family);
+        return null;
+    }
+    c.pango_fc_font_map_config_changed(@ptrCast(map));
+    const owned_key = gpa.dupe(u8, key) catch return family;
+    registered.put(gpa, owned_key, family) catch gpa.free(owned_key);
+    return family;
+}
+
+/// `bytes`, a font program, in a file of its own under the user's runtime folder
+fn writeFont(bytes: []const u8) ?[:0]u8 {
+    const dir = c.g_build_filename(c.g_get_user_runtime_dir(), "trapezist-fonts", @as(?*anyopaque, null)) orelse return null;
+    defer c.g_free(dir);
+    if (c.g_mkdir_with_parents(dir, 0o700) != 0) return null;
+    var name_buf: [32]u8 = undefined;
+    const name = std.fmt.bufPrintSentinel(&name_buf, "{x:0>16}.ttf", .{std.hash.Wyhash.hash(0, bytes)}, 0) catch return null;
+    const path = c.g_build_filename(dir, name.ptr, @as(?*anyopaque, null)) orelse return null;
+    defer c.g_free(path);
+    if (c.g_file_test(path, c.G_FILE_TEST_EXISTS) == 0 and
+        c.g_file_set_contents(path, bytes.ptr, @intCast(bytes.len), null) == 0) return null;
+    return gpa.dupeSentinel(u8, std.mem.span(path), 0) catch null;
+}
+
+/// The families to show `run` in: the same font installed, else its embedded program,
+/// which as a subset may lack even the spaces it claims; then the closest standard font,
+/// as retyping draws what neither has; null if out of memory
+pub fn editorFamilies(allocator: Allocator, run: Document.LineFont) ?[:0]u8 {
+    var list: std.ArrayList(u8) = .empty;
+    defer list.deinit(allocator);
+    const own = if (find(gpa, run.name)) |installed| own: {
+        defer gpa.free(installed.path);
+        break :own register(installed.path, installed.index);
+    } else if (run.file) |bytes| own: {
+        const path = writeFont(bytes) orelse break :own null;
+        defer gpa.free(path);
+        break :own register(path, 0);
+    } else null;
+    if (own) |family| list.print(allocator, "{s}, ", .{family}) catch return null;
+    list.appendSlice(allocator, standardFamilies(run.family)) catch return null;
+    return list.toOwnedSliceSentinel(allocator, 0) catch null;
 }
