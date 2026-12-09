@@ -205,12 +205,16 @@ private class AndroidDocuments(private val context: Context) : Documents {
         }
     }
 
+    /** [uri]'s file name, as its provider gives it */
+    private fun displayName(uri: Uri): String =
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty()
+
     /** The copy keeps the name's extension, by which MuPDF tells formats */
     private fun copy(uri: Uri): Copy {
         val resolver = context.contentResolver
-        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
-        }?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty()
+        val name = displayName(uri)
         val extension = name.substringAfterLast('.', "pdf").lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.ifEmpty { "pdf" }
         copies.mkdirs()
         val file = File.createTempFile("doc", ".$extension", copies)
@@ -234,6 +238,12 @@ private class AndroidDocuments(private val context: Context) : Documents {
         } catch (e: SecurityException) {
             throw IOException(e.message, e)
         }
+    }
+
+    override suspend fun writeAsCopy(copy: Copy, place: Place): Copy {
+        write(copy, place)
+        val name = withContext(Dispatchers.IO) { displayName(place.key.toUri()) }
+        return FileCopy((copy as FileCopy).file, name.substringBeforeLast('.').ifBlank { name })
     }
 
     override suspend fun discard(place: Place) = withContext(Dispatchers.IO) {

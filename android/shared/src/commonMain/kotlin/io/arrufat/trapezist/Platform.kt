@@ -43,6 +43,13 @@ interface Documents {
     @Throws(IOException::class)
     suspend fun write(copy: Copy, place: Place)
 
+    /**
+     * Writes [copy], new, over [place], then gives it back as [place]'s own copy, named as [place]
+     * is, to open without fetching it again; [copy] goes with it
+     */
+    @Throws(IOException::class)
+    suspend fun writeAsCopy(copy: Copy, place: Place): Copy
+
     /** Removes [place], made for a copy that then failed; quietly, if it can't */
     suspend fun discard(place: Place)
 

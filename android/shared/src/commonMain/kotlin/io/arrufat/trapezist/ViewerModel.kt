@@ -225,7 +225,8 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         searchOnOpen = null
     }
 
-    fun open(place: Place, quiet: Boolean = false, at: Position? = null, search: SearchOnOpen? = null) {
+    /** Opens [place], from [copy] if it's already been copied, as a tool's result is */
+    fun open(place: Place, quiet: Boolean = false, at: Position? = null, search: SearchOnOpen? = null, copy: Copy? = null) {
         fullText.release()
         openAt = at
         searchOnOpen = search
@@ -233,7 +234,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         // Any previous document was already saved or discarded
         if (viewing is Viewing.Open) forgetRecovery()
         saved[PLACE] = place.key
-        start(Viewing.Opening) { load(place, quiet) }
+        start(Viewing.Opening) { load(place, quiet, copy) }
     }
 
     fun closeDocument() {
@@ -332,11 +333,22 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         toolProgress = ToolProgress.Running
         viewModelScope.launch {
             try {
-                withContext(NonCancellable) {
-                    opened.document.rewrite(run.rewrite, run.password).use { documents.write(it, to) }
+                val written = withContext(NonCancellable) {
+                    val copy = opened.document.rewrite(run.rewrite, run.password)
+                    try {
+                        documents.writeAsCopy(copy, to)
+                    } catch (e: IOException) {
+                        copy.close()
+                        throw e
+                    }
                 }
                 toolProgress = null
-                if (platform.savesByDownload) platform.notify(getString(Res.string.tool_wrote, name)) else open(to)
+                if (platform.savesByDownload) {
+                    written.close()
+                    platform.notify(getString(Res.string.tool_wrote, name))
+                } else {
+                    open(to, copy = written)
+                }
             } catch (e: IOException) {
                 withContext(NonCancellable) { documents.discard(to) }
                 toolProgress = ToolProgress.Failed(e.message)
@@ -520,12 +532,20 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         }
     }
 
-    private suspend fun load(place: Place, quiet: Boolean): Viewing = try {
+    private suspend fun load(place: Place, quiet: Boolean, written: Copy? = null): Viewing = try {
         val kept = withContext(platform.io) {
             recents.keepGrant(place)
-            recovered(place)
+            if (written == null) recovered(place) else null
         }
-        if (kept != null) {
+        if (written != null) {
+            val stamp = try {
+                documents.stamp(place)
+            } catch (e: Exception) {
+                written.close()
+                throw e
+            }
+            attempt(place, written, null, stamp, recovered = false)
+        } else if (kept != null) {
             attempt(place, kept.first, null, kept.second, recovered = true)
         } else {
             var copied: Copy? = null
