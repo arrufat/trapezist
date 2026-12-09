@@ -28,6 +28,14 @@ pub fn isEmpty(self: TextSelection) bool {
     return self.rects.len == 0;
 }
 
+/// The Alt+drag or Select Area box, kept once dragged, with text in it or none
+pub fn box(self: TextSelection) ?SelectionRect {
+    if (self.shape != .block or self.page == null) return null;
+    const r: SelectionRect = .spanning(self.anchor, self.to);
+    if (r.x1 - r.x0 < 1 or r.y1 - r.y0 < 1) return null;
+    return r;
+}
+
 pub fn isOn(self: TextSelection, page: usize) bool {
     return self.page == page and !self.isEmpty();
 }

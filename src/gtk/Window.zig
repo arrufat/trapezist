@@ -1395,7 +1395,7 @@ pub fn updateCanvasCursor(self: *Window) void {
         .freetext => if (self.hover == .clickable) "pointer" else "text",
         .edit_text => if (self.hover == .text) "text" else null,
         .highlight, .caret => "text",
-        .ink, .image, .note, .shape => "crosshair",
+        .ink, .image, .note, .shape, .select_area => "crosshair",
         // Text is marked as it is selected, anything else with a box
         .redact => if (self.hover == .text) "text" else "crosshair",
     };
@@ -1588,6 +1588,8 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .save_image => self.images.saveContext(),
         .copy_table => self.tables.copyContext(),
         .save_table => self.tables.saveContext(),
+        .copy_area => self.images.copyArea(),
+        .save_area => self.images.saveArea(),
         .copy_context_link => if (self.context_link_uri) |uri| {
             ui.setClipboardText(self.canvas, uri.ptr);
             self.showToast(tr("Link copied"));
@@ -1726,15 +1728,13 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
             }
             c.gtk_snapshot_pop(snapshot);
         }
-        // Alt+drag selection box, while dragging
-        if (self.selection.shape == .block and self.selection.dragging and self.selection.page == p) {
-            const a = self.selection.anchor;
-            const b = self.selection.to;
-            const box: SelectionRect = .spanning(a, b);
+        // Alt+drag or Select Area box, kept once dragged
+        if (self.selection.page == p) if (self.selection.box()) |box| {
             const r = self.layout.pageRectToScreen(p, rx, ry, box, 0.0);
             const color = self.annotator.selectionColor();
+            draw.rect(snapshot, r.x, r.y, r.w, r.h, .{ color[0], color[1], color[2], color[3] * 0.4 });
             draw.rectOutline(snapshot, r.x, r.y, r.w, r.h, 1.0, .{ color[0], color[1], color[2], 0.9 });
-        }
+        };
 
         self.annotator.drawPage(snapshot, p, rx, ry);
     }
@@ -2121,7 +2121,7 @@ fn onCanvasKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: 
     if (c.gtk_widget_has_focus(self.canvas) == 0 or self.organizing()) return 0;
     if (self.annotator.onKey(keyval, state)) return 1;
     if (keyval != c.GDK_KEY_Escape) return 0;
-    if (!self.selection.isEmpty()) {
+    if (!self.selection.isEmpty() or self.selection.box() != null) {
         self.selection.clear(self.allocator);
         Canvas.queueDraw(self.canvas);
         return 1;
@@ -2382,11 +2382,16 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
     // An image under the pointer can be copied or saved, at its own size
     self.images.context = self.imageAtViewport(x, y);
 
-    // A table under the pointer, or in the Alt+drag box there
+    // The selected box under the pointer can be copied as an image; a table under the
+    // pointer, or in the box, as a table
     self.tables.clear();
+    self.images.area = null;
     if (annot_kind == null) if (self.doc) |doc| if (self.hitTestViewport(x, y)) |hit| {
         const sel = self.selection;
-        const box: ?SelectionRect = if (sel.shape == .block and sel.isOn(hit.page_index)) SelectionRect.spanning(sel.from, sel.to) else null;
+        const box: ?SelectionRect = if (sel.page == hit.page_index) sel.box() else null;
+        if (box) |b| if (hit.x_pt >= b.x0 and hit.x_pt <= b.x1 and hit.y_pt >= b.y0 and hit.y_pt <= b.y1) {
+            self.images.area = .{ .page = hit.page_index, .box = b };
+        };
         self.tables.find(doc, hit.page_index, .{ .x = hit.x_pt, .y = hit.y_pt }, box);
     };
 
@@ -2400,6 +2405,7 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
         .signature_picker = if (self.context_point != null) Annotator.SignaturePicker.create(self.allocator, &self.annotator) else null,
         .has_image = self.images.context != null,
         .has_table = self.tables.context != null,
+        .has_area = self.images.area != null,
         .can_paste = pdf and self.annotator.canPaste(),
         .can_go_back = self.history.canGoBack(),
         .can_go_forward = self.history.canGoForward(),
@@ -2485,9 +2491,10 @@ fn onSelectDragBegin(gesture: *c.GtkGestureDrag, start_x: f64, start_y: f64, use
 
     const claim = cast(*c.GtkGesture, gesture);
     const hit = self.hitTestViewport(start_x, start_y);
-    // Alt+drag selects the text in a box, wherever it starts: a column, or part of a table
+    // Alt+drag, or a drag with Select Area, selects a box, wherever it starts: a column, part
+    // of a table, or a figure to copy as an image
     const mods = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
-    if (mods & c.GDK_ALT_MASK != 0) if (hit) |at| {
+    if (mods & c.GDK_ALT_MASK != 0 or self.annotator.tool == .select_area) if (hit) |at| {
         _ = c.gtk_gesture_set_state(claim, c.GTK_EVENT_SEQUENCE_CLAIMED);
         self.selection.begin(at.page_index, .{ .x = at.x_pt, .y = at.y_pt }, .block);
         return;

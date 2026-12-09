@@ -1326,7 +1326,7 @@ pub fn click(self: *Annotator, n_press: c_int, x: f64, y: f64) bool {
         self.select(null);
     }
     switch (self.tool) {
-        .select => {},
+        .select, .select_area => {},
         .freetext => {
             const hit = w.hitTestViewport(x, y) orelse return true;
             self.beginInlineText(.{

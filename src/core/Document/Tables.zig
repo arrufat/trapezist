@@ -13,6 +13,9 @@ pub const Table = struct {
     cells: [][:0]u8,
     /// On the page as shown, in points
     bounds: geometry.RectPt,
+    /// Text in neighbouring cells of a row closer than half a line: words of prose split at
+    /// a space rather than columns
+    tight: bool = false,
 
     pub fn deinit(self: Table, allocator: Allocator) void {
         for (self.cells) |text| allocator.free(text);
@@ -149,7 +152,8 @@ fn freeRows(allocator: Allocator, rows: *Rows) void {
 fn readTable(allocator: Allocator, block: *mc.fz_stext_block, s: *mc.fz_stext_struct) Allocator.Error!Table {
     var rows: Rows = .empty;
     defer freeRows(allocator, &rows);
-    try readRows(allocator, s.first_block, &rows);
+    var tight = false;
+    try readRows(allocator, s.first_block, &rows, &tight);
     var cols: usize = 0;
     for (rows.items) |row| cols = @max(cols, row.items.len);
     const cells = try allocator.alloc([:0]u8, rows.items.len * cols);
@@ -166,11 +170,11 @@ fn readTable(allocator: Allocator, block: *mc.fz_stext_block, s: *mc.fz_stext_st
         }
         row.clearRetainingCapacity();
     }
-    return .{ .rows = rows.items.len, .cols = cols, .cells = cells, .bounds = .{ .x0 = block.bbox.x0, .y0 = block.bbox.y0, .x1 = block.bbox.x1, .y1 = block.bbox.y1 } };
+    return .{ .rows = rows.items.len, .cols = cols, .cells = cells, .bounds = .{ .x0 = block.bbox.x0, .y0 = block.bbox.y0, .x1 = block.bbox.x1, .y1 = block.bbox.y1 }, .tight = tight };
 }
 
 /// TR rows, also inside THead, TBody and TFoot
-fn readRows(allocator: Allocator, first: ?*mc.fz_stext_block, rows: *Rows) Allocator.Error!void {
+fn readRows(allocator: Allocator, first: ?*mc.fz_stext_block, rows: *Rows, tight: *bool) Allocator.Error!void {
     var block: ?*mc.fz_stext_block = first;
     while (block) |b| : (block = b.next) {
         const s = structOf(b) orelse continue;
@@ -178,10 +182,17 @@ fn readRows(allocator: Allocator, first: ?*mc.fz_stext_block, rows: *Rows) Alloc
             mc.FZ_STRUCTURE_TR => {
                 try rows.append(allocator, .empty);
                 const row = &rows.items[rows.items.len - 1];
+                var left: ?Extent = null;
                 var td: ?*mc.fz_stext_block = s.first_block;
                 while (td) |cb| : (td = cb.next) {
                     const cs = structOf(cb) orelse continue;
                     if (cs.standard != mc.FZ_STRUCTURE_TD and cs.standard != mc.FZ_STRUCTURE_TH) continue;
+                    if (textExtent(cs.first_block)) |right| {
+                        if (left) |l| if (right.x0 - l.x1 < 0.5 * @max(l.height, right.height)) {
+                            tight.* = true;
+                        };
+                        left = right;
+                    }
                     const text = try cellText(allocator, cs.first_block);
                     row.append(allocator, text) catch |e| {
                         allocator.free(text);
@@ -189,10 +200,36 @@ fn readRows(allocator: Allocator, first: ?*mc.fz_stext_block, rows: *Rows) Alloc
                     };
                 }
             },
-            mc.FZ_STRUCTURE_THEAD, mc.FZ_STRUCTURE_TBODY, mc.FZ_STRUCTURE_TFOOT => try readRows(allocator, s.first_block, rows),
+            mc.FZ_STRUCTURE_THEAD, mc.FZ_STRUCTURE_TBODY, mc.FZ_STRUCTURE_TFOOT => try readRows(allocator, s.first_block, rows, tight),
             else => {},
         }
     }
+}
+
+const Extent = struct { x0: f32, x1: f32, height: f32 };
+
+/// How far across a cell's text reaches, and its tallest line; null if it has none
+fn textExtent(first: ?*mc.fz_stext_block) ?Extent {
+    var out: ?Extent = null;
+    var block: ?*mc.fz_stext_block = first;
+    while (block) |b| : (block = b.next) {
+        if (structOf(b)) |s| {
+            if (textExtent(s.first_block)) |e| out = merge(out, e);
+            continue;
+        }
+        if (b.type != mc.FZ_STEXT_BLOCK_TEXT) continue;
+        var line: ?*mc.fz_stext_line = b.u.t.first_line;
+        while (line) |l| : (line = l.next) {
+            if (l.first_char == null) continue;
+            out = merge(out, .{ .x0 = l.bbox.x0, .x1 = l.bbox.x1, .height = l.bbox.y1 - l.bbox.y0 });
+        }
+    }
+    return out;
+}
+
+fn merge(a: ?Extent, b: Extent) Extent {
+    const e = a orelse return b;
+    return .{ .x0 = @min(e.x0, b.x0), .x1 = @max(e.x1, b.x1), .height = @max(e.height, b.height) };
 }
 
 /// The text in a cell's blocks, its lines joined by single spaces

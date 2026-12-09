@@ -343,6 +343,8 @@ pub const ContextMenu = struct {
     can_add_bookmark: bool = false,
     has_image: bool,
     has_table: bool = false,
+    /// A selected box, to copy as an image
+    has_area: bool = false,
     can_paste: bool,
     can_go_back: bool,
     can_go_forward: bool,
@@ -361,6 +363,10 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
             });
         }
     }
+    if (m.has_area) appendSection(root, &.{
+        .{ i18n.mark("Copy _Area as Image"), "win.copy-area" },
+        .{ i18n.mark("Sav_e Area as Image…"), "win.save-area" },
+    });
     if (m.has_table) appendSection(root, &.{
         .{ i18n.mark("Copy _Table"), "win.copy-table" },
         .{ i18n.mark("Save Table as CS_V…"), "win.save-table" },

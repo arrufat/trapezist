@@ -1530,7 +1530,8 @@ pub fn tablesOn(self: *Document, allocator: Allocator, page_index: usize) Alloca
     return Tables.collect(allocator, stext.*.first_block);
 }
 
-/// The table in `area`, ruled or not, as an Alt+drag box spans it; null if MuPDF finds none
+/// The table in `area`, ruled or not, as an Alt+drag box spans it; null if MuPDF finds none,
+/// or only prose split at its spaces
 pub fn tableIn(self: *Document, allocator: Allocator, page_index: usize, area: SelectionRect) Allocator.Error!?Table {
     const stext = self.tableText(page_index, false) orelse return null;
     defer mupdf.dropStext(self.root_ctx, stext);
@@ -1544,6 +1545,7 @@ pub fn tableIn(self: *Document, allocator: Allocator, page_index: usize, area: S
     var best: ?usize = null;
     var best_overlap: f32 = 0;
     for (tables, 0..) |t, i| {
+        if (t.tight) continue;
         const b = t.bounds;
         const overlap = @max(0, @min(b.x1, area.x1) - @max(b.x0, area.x0)) * @max(0, @min(b.y1, area.y1) - @max(b.y0, area.y0));
         if (overlap > best_overlap) {
@@ -3527,6 +3529,19 @@ pub fn renderPageForPrint(self: *Document, page_index: usize, scale: f32, rotati
     defer mupdf.dropDisplayList(self.root_ctx, dl);
     const at = placePage(self.root_ctx, dl, scale, rotation_deg, null) orelse return null;
     return .draw(self.root_ctx, dl, at.ctm, at.bbox, .{ .bgr = true });
+}
+
+/// RGBA over white of `area` of the page as shown, at `scale` pixels a point, annotations
+/// included; null if the area is off the page or empty
+pub fn renderArea(self: *Document, page_index: usize, area: SelectionRect, scale: f32) ?RenderedPixmap {
+    const dl = self.acquireDisplayList(self.root_ctx, page_index) orelse return null;
+    defer mupdf.dropDisplayList(self.root_ctx, dl);
+    if (scale <= 0) return null;
+    const ctm = pageTransform(scale, 0);
+    const page = mupdf.roundRect(mupdf.transformRect(mupdf.boundDisplayList(self.root_ctx, dl), ctm));
+    const bbox = mupdf.intersectIRect(mupdf.roundRect(mupdf.transformRect(as(mupdf.Rect, area), ctm)), page);
+    if (mupdf.isEmptyIRect(bbox) != 0) return null;
+    return .draw(self.root_ctx, dl, ctm, bbox, .{});
 }
 
 /// As `renderPage`, of the whole page fitted into `width` by `height` pixels, but a page not

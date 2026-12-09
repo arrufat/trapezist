@@ -1,4 +1,4 @@
-//! Copy, save or drag out document images
+//! Copy, save or drag out document images, or an area of a page as one
 const ImageActions = @This();
 
 const std = @import("std");
@@ -10,6 +10,7 @@ const Layout = @import("core").Layout;
 const Window = @import("../Window.zig");
 const dialogs = @import("../dialogs.zig");
 const settings = @import("../settings.zig");
+const draw = @import("../draw.zig");
 const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
@@ -22,6 +23,13 @@ const DRAG_ICON_PX: f32 = 160.0;
 context: ?Layout.HitResult = null,
 /// Extracted for Save Image As, until saved or dropped
 pending: ?ExtractedImage = null,
+/// The selected box under the last right-click, in page points
+area: ?struct { page: usize, box: Document.SelectionRect } = null,
+
+/// Areas are copied as sharp as shown, but no less than this
+const AREA_MIN_DPI: f64 = 150;
+/// Nor larger than this on their longest side, in px
+const AREA_MAX_PX: f64 = 6000;
 
 fn window(self: *ImageActions) *Window {
     return @fieldParentPtr("images", self);
@@ -30,7 +38,48 @@ fn window(self: *ImageActions) *Window {
 /// Forget the right-clicked image and any pending save
 pub fn clear(self: *ImageActions) void {
     self.context = null;
+    self.area = null;
     self.dropPending();
+}
+
+/// The right-clicked area as drawn, annotations and all
+fn renderArea(self: *ImageActions) ?draw.Texture {
+    const w = self.window();
+    const doc = w.doc orelse return null;
+    const area = self.area orelse return null;
+    const b = area.box;
+    const sf: f64 = @floatFromInt(@max(1, c.gtk_widget_get_scale_factor(w.canvas)));
+    const longest: f64 = @max(b.x1 - b.x0, b.y1 - b.y0);
+    const scale = @min(@max(w.layout.pxPerPt() * sf, AREA_MIN_DPI / 72), AREA_MAX_PX / longest);
+    const pix = doc.renderArea(area.page, b, @floatCast(scale)) orelse return null;
+    // The texture's bytes free the samples, even if it fails
+    return draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, false, &Document.freeSamples);
+}
+
+pub fn copyArea(self: *ImageActions) void {
+    const w = self.window();
+    const texture = self.renderArea() orelse return w.showToast(tr("Couldn't copy the area"));
+    defer draw.unref(texture);
+    c.gdk_clipboard_set_texture(c.gtk_widget_get_clipboard(w.canvas), texture);
+    w.showToast(tr("Image copied"));
+}
+
+/// Ask where to save the right-clicked area as PNG, named after document and page
+pub fn saveArea(self: *ImageActions) void {
+    const w = self.window();
+    const area = self.area orelse return;
+    var name_buf: [320]u8 = undefined;
+    const stem = std.Io.Dir.path.stem(w.session.path orelse "document.pdf");
+    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-page-{d}-area.png", .{ stem, area.page + 1 }, 0) catch "area.png";
+    dialogs.showSaveDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog(tr("Save Area as Image"), .png), name.ptr, ImageActions, self, onSaveAreaChosen);
+}
+
+fn onSaveAreaChosen(self: *ImageActions, dest: [:0]const u8) void {
+    const w = self.window();
+    const texture = self.renderArea() orelse return w.showToast(tr("Couldn't save the area"));
+    defer draw.unref(texture);
+    if (c.gdk_texture_save_to_png(texture, dest.ptr) == 0) return w.showToast(tr("Couldn't save the area"));
+    w.showToast(tr("Image saved"));
 }
 
 fn extractContext(self: *ImageActions) ?ExtractedImage {

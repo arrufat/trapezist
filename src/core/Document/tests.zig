@@ -845,6 +845,65 @@ test "every change is told to on_change, once" {
     try std.testing.expectEqualSlices(usize, &.{ 1, 2 }, heard.pages[0..2]);
 }
 
+test "an area of a page renders alone, at the scale asked, cut to the page" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_area_test.pdf");
+    // A red square 100 to 200 across and 100 to 200 down the page as shown
+    const content = "1 0 0 rg 100 592 100 100 re f";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    // Half red, half white, at twice the size
+    const pix = doc.renderArea(0, .{ .x0 = 150, .y0 = 120, .x1 = 250, .y1 = 170 }, 2).?;
+    defer pix.deinit();
+    try std.testing.expectEqual(200, pix.width);
+    try std.testing.expectEqual(100, pix.height);
+    const stride: usize = @intCast(pix.stride);
+    const left = pix.samples[50 * stride + 40 * 4 ..][0..4];
+    const right = pix.samples[50 * stride + 160 * 4 ..][0..4];
+    try std.testing.expectEqualSlices(u8, &.{ 255, 0, 0, 255 }, left);
+    try std.testing.expectEqualSlices(u8, &.{ 255, 255, 255, 255 }, right);
+
+    // Past the page's edge: only what is on it
+    const edge = doc.renderArea(0, .{ .x0 = 562, .y0 = 0, .x1 = 700, .y1 = 10 }, 1).?;
+    defer edge.deinit();
+    try std.testing.expectEqual(50, edge.width);
+    try std.testing.expectEqual(null, doc.renderArea(0, .{ .x0 = 700, .y0 = 0, .x1 = 800, .y1 = 10 }, 1));
+}
+
+test "a box over prose holds no table" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_prose_box_test.pdf");
+    const content = "BT /F1 14 Tf 72 740 Td (Figure 1: a red square and a blue circle, no text inside.) Tj ET " ++
+        "1 0 0 rg 100 450 200 200 re f " ++
+        "BT /F1 14 Tf 0 0 0 rg 72 400 Td (Some text below the figure.) Tj ET";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    try std.testing.expectEqual(null, try doc.tableIn(alloc, 0, .{ .x0 = 60, .y0 = 40, .x1 = 340, .y1 = 400 }));
+}
+
 test "tables on a page come out cell by cell, as CSV, tab-separated text and HTML" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();

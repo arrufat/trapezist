@@ -10,7 +10,7 @@ const MarkupPicker = @import("MarkupPicker.zig");
 const FreeTextFont = @import("core").Document.FreeTextFont;
 const Bar = @This();
 
-pub const Tool = enum(u8) { select, highlight, freetext, note, caret, edit_text, ink, shape, image, redact };
+pub const Tool = enum(u8) { select, select_area, highlight, freetext, note, caret, edit_text, ink, shape, image, redact };
 
 /// In FreeTextFont's order
 const font_families = [_][*:0]const u8{ i18n.mark("Sans"), i18n.mark("Serif"), i18n.mark("Mono") };
@@ -79,6 +79,7 @@ const ToggleSpec = struct { [*:0]const u8, [*:0]const u8 };
 /// Icon, tooltip (marked) and name
 const tool_specs = [_]struct { [*:0]const u8, [*:0]const u8, [*:0]const u8 }{
     .{ "pointer-symbolic", i18n.mark("Select"), "select" },
+    .{ "select-area-symbolic", i18n.mark("Select Area"), "select-area" },
     .{ "marker-symbolic", i18n.mark("Highlight"), "highlight" },
     .{ "insert-text-symbolic", i18n.mark("Add Text"), "text" },
     .{ "sticky-note-symbolic", i18n.mark("Add Note"), "note" },
@@ -298,7 +299,7 @@ pub fn setTool(self: *Bar, tool: Tool) void {
 
 /// Show the options for `kind` without changing the tool, e.g. for a selected annotation
 pub fn showOptions(self: *Bar, kind: Tool) void {
-    c.gtk_widget_set_visible(self.color_btn, @intFromBool(kind != .select and kind != .edit_text and kind != .image));
+    c.gtk_widget_set_visible(self.color_btn, @intFromBool(kind != .select and kind != .select_area and kind != .edit_text and kind != .image));
     c.gtk_widget_set_tooltip_text(self.color_btn, if (kind == .redact) tr("Redaction Color") else tr("Annotation Color"));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.markup_group), @intFromBool(kind == .highlight));
     // Shape choice is only for the Shapes tool, not a selected shape
@@ -310,7 +311,7 @@ pub fn showOptions(self: *Bar, kind: Tool) void {
     c.gtk_widget_set_visible(self.overlay_entry, @intFromBool(kind == .redact));
     c.gtk_widget_set_visible(self.repeat_btn, @intFromBool(kind == .redact));
     c.gtk_widget_set_visible(self.change_image_btn, 0);
-    self.has_options = kind != .select and kind != .edit_text and kind != .image;
+    self.has_options = kind != .select and kind != .select_area and kind != .edit_text and kind != .image;
     self.syncOptionsRow();
 }
 
