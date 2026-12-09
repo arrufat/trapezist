@@ -309,7 +309,8 @@ pub fn connect(self: *StartPage) void {
     // Before the flow box, whose own gestures take the drag otherwise
     const band = ui.onDrag(self.scrolled, 1, &onBandBegin, &onBandUpdate, &onBandEnd, self);
     c.gtk_event_controller_set_propagation_phase(cast(*c.GtkEventController, band), c.GTK_PHASE_CAPTURE);
-    _ = ui.onClick(self.grid, c.GDK_BUTTON_SECONDARY, &onGridRightClick, self);
+    // Its keys are the grid's own
+    ui.onContextMenu(cast(*c.GtkWidget, self.grid), StartPage, self, .{ .show = cardMenuAt });
     self.addCardActions();
     const keys = c.gtk_event_controller_key_new().?;
     ui.connect(keys, "key-pressed", &onGridKey, self);
@@ -997,11 +998,9 @@ fn openSelectedLocation(self: *StartPage) void {
 }
 
 /// A card right-clicked joins the selection if it's in it, else is selected alone, as in Files
-fn onGridRightClick(gesture: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *StartPage = cast(*StartPage, userdata orelse return);
+fn cardMenuAt(self: *StartPage, x: f64, y: f64) void {
     const hit = c.gtk_widget_pick(cast(*c.GtkWidget, self.grid), x, y, c.GTK_PICK_DEFAULT) orelse return;
     const card = c.gtk_widget_get_ancestor(hit, c.gtk_flow_box_child_get_type()) orelse return;
-    _ = c.gtk_gesture_set_state(cast(*c.GtkGesture, gesture), c.GTK_EVENT_SEQUENCE_CLAIMED);
     if (c.gtk_flow_box_child_is_selected(cast(*c.GtkFlowBoxChild, card)) == 0) {
         c.gtk_flow_box_unselect_all(self.grid);
         c.gtk_flow_box_select_child(self.grid, cast(*c.GtkFlowBoxChild, card));

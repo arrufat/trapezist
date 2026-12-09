@@ -282,14 +282,14 @@ pub fn create(
     connect(stack, "notify::visible-child", &onStackVisibleChildNotify, self);
     connect(annot_tab.list, "row-activated", &onAnnotRowActivated, self);
 
-    _ = ui.onClick(annot_tab.list, 3, &onAnnotListRightClick, self);
-    _ = ui.onClick(outline_tab.list, 3, &onOutlineRightClick, self);
+    ui.onContextMenu(cast(*c.GtkWidget, annot_tab.list), Sidebar, self, .{ .show = annotMenuAt, .keyboardPoint = annotMenuPoint });
+    ui.onContextMenu(cast(*c.GtkWidget, outline_tab.list), Sidebar, self, .{ .show = outlineMenuAt, .keyboardPoint = outlineMenuPoint });
     ui.onKey(outline_tab.list, false, &onOutlineKey, self);
 
     _ = ui.onClick(thumb_canvas, 1, &onThumbClick, self);
 
-    // Right-click on a thumbnail opens its page menu
-    _ = ui.onClick(thumb_canvas, 3, &onThumbRightClick, self);
+    // A thumbnail's page menu
+    ui.onContextMenu(thumb_canvas, Sidebar, self, .{ .show = thumbMenuAt });
 
     return self;
 }
@@ -1107,8 +1107,17 @@ fn onOutlineRowActivated(_: *c.GtkListBox, row: *c.GtkListBoxRow, userdata: ?*an
     }
 }
 
-fn onOutlineRightClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *Sidebar = cast(*Sidebar, userdata orelse return);
+/// The selected row's middle, for the Menu key
+fn selectedRowCenter(list: *c.GtkListBox) ?[2]f64 {
+    const row = c.gtk_list_box_get_selected_row(list) orelse return null;
+    return ui.centerIn(cast(*c.GtkWidget, row), cast(*c.GtkWidget, list));
+}
+
+fn outlineMenuPoint(self: *Sidebar) ?[2]f64 {
+    return selectedRowCenter(self.outline_list);
+}
+
+fn outlineMenuAt(self: *Sidebar, x: f64, y: f64) void {
     const doc = self.doc orelse return;
     if (!doc.isPdf()) return;
     const row = c.gtk_list_box_get_row_at_y(self.outline_list, @intFromFloat(y)) orelse return;
@@ -1155,8 +1164,11 @@ fn onAnnotRowActivated(_: *c.GtkListBox, row: *c.GtkListBoxRow, userdata: ?*anyo
     self.emit(.{ .select_annot = .{ .page = target.page, .y_pt = target.y_pt, .obj_num = target.obj_num } });
 }
 
-fn onAnnotListRightClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *Sidebar = cast(*Sidebar, userdata orelse return);
+fn annotMenuPoint(self: *Sidebar) ?[2]f64 {
+    return selectedRowCenter(self.annot_list);
+}
+
+fn annotMenuAt(self: *Sidebar, x: f64, y: f64) void {
     const row = c.gtk_list_box_get_row_at_y(self.annot_list, @intFromFloat(y)) orelse return;
     const idx = rowIndex(row, self.annot_targets.items.len) orelse return;
     c.gtk_list_box_select_row(self.annot_list, row);
@@ -1242,8 +1254,7 @@ fn onThumbClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*any
     self.emit(.{ .jump = .{ .page = page, .y_pt = 0.0 } });
 }
 
-fn onThumbRightClick(_: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *Sidebar = cast(*Sidebar, userdata orelse return);
+fn thumbMenuAt(self: *Sidebar, x: f64, y: f64) void {
     const page = self.thumbAt(x, y) orelse return;
     self.emit(.{ .page_menu = .{ .page = page, .widget = self.thumb_canvas, .x = x, .y = y } });
 }

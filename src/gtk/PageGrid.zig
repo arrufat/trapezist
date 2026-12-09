@@ -167,6 +167,8 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
     connect(c.adw_style_manager_get_default(), "notify::accent-color-rgba", &onAccentChanged, self);
 
     connect(ui.onClick(canvas, 0, &onPressed, self), "released", &onReleased, self);
+    // Right clicks are `onPressed`'s
+    ui.onContextMenu(canvas, PageGrid, self, .{ .show = contextMenuAt, .keyboardPoint = contextMenuPoint, .right_click = false });
     _ = ui.onDrag(canvas, 1, &onDragBegin, &onDragUpdate, &onDragEnd, self);
 
     // Ctrl+scroll sizes the thumbnails
@@ -616,12 +618,7 @@ fn onPressed(gesture: *c.GtkGestureClick, n_press: c_int, x: f64, y: f64, userda
     const hit = self.layout.hitTest(pt.x, pt.y);
     self.narrow_on_release = null;
 
-    if (button == 3) {
-        // A page not yet selected becomes the selection, as in file managers
-        if (hit) |p| if (!self.selected.isSet(p)) self.selectOnly(p);
-        self.showContextMenu(x, y);
-        return;
-    }
+    if (button == 3) return self.contextMenuAt(x, y);
     if (button != 1) return;
     const page = hit orelse {
         if ((state & (keymap.Mod.CONTROL | keymap.Mod.SHIFT)) == 0) {
@@ -650,6 +647,22 @@ fn onReleased(_: *c.GtkGestureClick, _: c_int, _: f64, _: f64, userdata: ?*anyop
     const self: *PageGrid = cast(*PageGrid, userdata orelse return);
     if (self.narrow_on_release) |p| if (self.drag_mode != .pages) self.selectOnly(p);
     self.narrow_on_release = null;
+}
+
+/// A page not yet selected becomes the selection, as in file managers
+fn contextMenuAt(self: *PageGrid, x: f64, y: f64) void {
+    const pt = self.contentPoint(x, y);
+    if (self.layout.hitTest(pt.x, pt.y)) |p| if (!self.selected.isSet(p)) self.selectOnly(p);
+    self.showContextMenu(x, y);
+}
+
+/// Over the focused page, for the Menu key
+fn contextMenuPoint(self: *PageGrid) ?[2]f64 {
+    if (self.pageCount() == 0) return null;
+    self.revealFocus(false);
+    const r = self.layout.cellRect(self.focus);
+    const scroll = Canvas.getScroll(self.canvas);
+    return .{ r.x + r.width / 2.0 - scroll.x, r.y + r.height / 2.0 - scroll.y };
 }
 
 fn showContextMenu(self: *PageGrid, x: f64, y: f64) void {

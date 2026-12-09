@@ -61,6 +61,57 @@ pub fn onDrag(widget: anytype, button: c.guint, on_begin: anytype, on_update: an
     return gesture;
 }
 
+/// A context menu's ways in: a right click (unless the widget's own click gesture handles
+/// it), a long press on a touchscreen, and the Menu key or Shift+F10 while the widget has
+/// focus, shown where `keyboardPoint` says, if anywhere. Coordinates are the widget's.
+pub fn onContextMenu(
+    widget: *c.GtkWidget,
+    comptime T: type,
+    data: *T,
+    comptime opts: struct {
+        show: fn (*T, f64, f64) void,
+        keyboardPoint: ?fn (*T) ?[2]f64 = null,
+        right_click: bool = true,
+    },
+) void {
+    const S = struct {
+        fn onRightClick(gesture: *c.GtkGestureClick, _: c_int, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
+            _ = c.gtk_gesture_set_state(cast(*c.GtkGesture, gesture), c.GTK_EVENT_SEQUENCE_CLAIMED);
+            opts.show(cast(*T, userdata.?), x, y);
+        }
+        fn onLongPress(gesture: *c.GtkGestureLongPress, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
+            _ = c.gtk_gesture_set_state(cast(*c.GtkGesture, gesture), c.GTK_EVENT_SEQUENCE_CLAIMED);
+            opts.show(cast(*T, userdata.?), x, y);
+        }
+        fn onKey(_: ?*c.GtkWidget, _: ?*c.GVariant, userdata: ?*anyopaque) callconv(.c) c.gboolean {
+            const self = cast(*T, userdata.?);
+            const at = opts.keyboardPoint.?(self) orelse return 0;
+            opts.show(self, at[0], at[1]);
+            return 1;
+        }
+    };
+    if (opts.right_click) _ = onClick(widget, c.GDK_BUTTON_SECONDARY, &S.onRightClick, data);
+
+    const press: *c.GtkGesture = c.gtk_gesture_long_press_new().?;
+    c.gtk_gesture_single_set_touch_only(cast(*c.GtkGestureSingle, press), 1);
+    connect(press, "pressed", &S.onLongPress, data);
+    c.gtk_widget_add_controller(widget, cast(*c.GtkEventController, press));
+
+    if (opts.keyboardPoint == null) return;
+    const shortcuts = c.gtk_shortcut_controller_new().?;
+    const trigger = c.gtk_shortcut_trigger_parse_string("Menu|<Shift>F10");
+    const action = c.gtk_callback_action_new(&S.onKey, data, null);
+    c.gtk_shortcut_controller_add_shortcut(cast(*c.GtkShortcutController, shortcuts), c.gtk_shortcut_new(trigger, action));
+    c.gtk_widget_add_controller(widget, shortcuts);
+}
+
+/// The middle of `child`, in `widget`'s coordinates
+pub fn centerIn(child: *c.GtkWidget, widget: *c.GtkWidget) ?[2]f64 {
+    var box: c.graphene_rect_t = undefined;
+    if (c.gtk_widget_compute_bounds(child, widget, &box) == 0) return null;
+    return .{ box.origin.x + box.size.width / 2.0, box.origin.y + box.size.height / 2.0 };
+}
+
 /// With `capture`, runs before the children
 pub fn onKey(widget: anytype, capture: bool, on_pressed: anytype, data: ?*anyopaque) void {
     const keys: *c.GtkEventController = c.gtk_event_controller_key_new().?;

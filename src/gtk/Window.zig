@@ -173,6 +173,8 @@ chapter_marks: std.ArrayList(ChapterMark) = .empty,
 chapter_marks_gen: ?u32 = null,
 
 // Gesture & pointer tracking
+/// The pointer is over the canvas
+pointer_inside: bool = false,
 pointer_x: f64 = 0.0,
 pointer_y: f64 = 0.0,
 pinch_start_zoom: f64 = 1.0,
@@ -422,6 +424,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     // The pointer position anchors Ctrl+Scroll zoom
     const motion_ctrl: *c.GtkEventController = c.gtk_event_controller_motion_new().?;
     connect(motion_ctrl, "motion", &onPointerMotion, self);
+    connect(motion_ctrl, "enter", &onPointerMotion, self);
+    connect(motion_ctrl, "leave", &onPointerLeave, self);
     c.gtk_widget_add_controller(canvas, motion_ctrl);
 
     // Capture phase, to take Ctrl+Scroll for zooming
@@ -449,6 +453,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     // Any button: 1 follows links and focuses the canvas, 8 and 9 go back and forward
     const click_gesture = ui.onClick(canvas, 0, &onCanvasClick, self);
+    // Right clicks are `onCanvasClick`'s, after the annotation tools have seen them
+    ui.onContextMenu(canvas, Window, self, .{ .show = showContextMenu, .keyboardPoint = contextMenuPoint, .right_click = false });
 
     // Primary-button drag for text selection
     const select_drag = ui.onDrag(canvas, 1, &onSelectDragBegin, &onSelectDragUpdate, &onSelectDragEnd, self);
@@ -2197,8 +2203,14 @@ fn deleteContextPage(self: *Window) void {
     }
 }
 
+fn onPointerLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *Window = cast(*Window, userdata orelse return);
+    self.pointer_inside = false;
+}
+
 fn onPointerMotion(_: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
+    self.pointer_inside = true;
     self.pointer_x = x;
     self.pointer_y = y;
 
@@ -2290,6 +2302,13 @@ fn onCanvasClick(gesture: *c.GtkGestureClick, n_press: c_int, x: f64, y: f64, us
             .external => |uri| ui.launchUri(cast(*c.GtkWindow, self.window), uri.ptr),
         }
     }
+}
+
+/// Where the pointer is over the pages, else their middle, for the Menu key
+fn contextMenuPoint(self: *Window) ?[2]f64 {
+    if (self.doc == null) return null;
+    if (self.pointer_inside) return .{ self.pointer_x, self.pointer_y };
+    return .{ self.layout.viewport_width * 0.5, self.layout.viewport_height * 0.5 };
 }
 
 /// Context menu for what is under (x, y): link, annotation, image or selected text
