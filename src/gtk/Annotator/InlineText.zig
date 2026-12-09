@@ -18,19 +18,13 @@ pub const Target = struct {
     page_index: usize,
     x_pt: f32,
     y_pt: f32,
-    /// PDF base-14 short name (Helv, TiBo, CoOb...), NUL-terminated
-    font_name: [16]u8,
+    font: Document.FreeTextFont,
     font_size: f32,
     color: [3]f32,
     /// FreeText annotation being edited, or 0 for a new one
     obj_num: i32 = 0,
     /// Page line being retyped: covered while editing; text overlapping `band` is removed on commit
     replaces: ?struct { bbox: RectPt, band: RectPt } = null,
-
-    pub fn fontName(t: *const Target) [:0]const u8 {
-        const len = std.mem.findScalar(u8, &t.font_name, 0) orelse 0;
-        return t.font_name[0..len :0];
-    }
 };
 
 pub const Committed = struct {
@@ -54,10 +48,9 @@ pub const Committed = struct {
     }
 };
 
-/// Installed families metric-compatible with the font MuPDF draws `name` in. MuPDF knows
-/// only Helv, TiRo and Cour; any other name (bold and italic included) draws as Helvetica.
-fn familyForBase14(name: []const u8) [:0]const u8 {
-    return switch (Document.FreeTextFont.of(name)) {
+/// Installed families metric-compatible with the font MuPDF draws `font` in
+fn cssFamily(font: Document.FreeTextFont) [:0]const u8 {
+    return switch (font) {
         .sans => "Liberation Sans, Arimo, Nimbus Sans, Helvetica, Arial, sans-serif",
         .serif => "Liberation Serif, Tinos, Nimbus Roman, Times New Roman, serif",
         .mono => "Liberation Mono, Cousine, Nimbus Mono PS, Courier New, monospace",
@@ -87,13 +80,12 @@ pub fn grabFocus(self: *InlineText) void {
 }
 
 /// Restyle the text, shown in `display_rgb`; counts as a modification
-pub fn setStyle(self: *InlineText, font_name: [16]u8, font_size: f32, color: [3]f32, display_rgb: [3]f32) void {
+pub fn setStyle(self: *InlineText, font: Document.FreeTextFont, font_size: f32, color: [3]f32, display_rgb: [3]f32) void {
     const view = self.view orelse return;
-    self.target.font_name = font_name;
+    self.target.font = font;
     self.target.font_size = font_size;
     self.target.color = color;
-    const name_len = std.mem.findScalar(u8, &font_name, 0) orelse font_name.len;
-    self.family = familyForBase14(font_name[0..name_len]);
+    self.family = cssFamily(font);
     self.rgb = .{ toByte(display_rgb[0]), toByte(display_rgb[1]), toByte(display_rgb[2]) };
     // Rebuild the style at the next placement, triggered by the redraw below
     self.font_px = 0.0;
@@ -143,13 +135,12 @@ pub fn begin(
         c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
 
-    const name_len = std.mem.findScalar(u8, &target.font_name, 0) orelse target.font_name.len;
     self.* = .{
         .canvas = canvas,
         .view = view,
         .css = css,
         .target = target,
-        .family = familyForBase14(target.font_name[0..name_len]),
+        .family = cssFamily(target.font),
         .rgb = .{ toByte(display_rgb[0]), toByte(display_rgb[1]), toByte(display_rgb[2]) },
         .on_finish = on_finish,
         .owner = owner,

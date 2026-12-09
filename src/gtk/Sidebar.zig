@@ -37,6 +37,9 @@ const THUMB_FOLLOW_PAUSE_US: i64 = 3 * std.time.us_per_s;
 /// Key request for the selected bookmark
 pub const OutlineKey = enum { rename, delete };
 
+/// The stack's pages, by name; Layers names its own
+const Tab = enum { details, pages, outline, annots };
+
 /// A sidebar click or key request for the window; menus go on the sidebar's root at
 /// (x, y) in `widget`
 pub const Event = union(enum) {
@@ -176,7 +179,7 @@ pub fn create(
     c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
 
     if (details) |w| {
-        const page = c.gtk_stack_add_titled(stack, w, "details", tr("Details"));
+        const page = c.gtk_stack_add_titled(stack, w, @tagName(Tab.details), tr("Details"));
         c.gtk_stack_page_set_icon_name(page, "document-properties-symbolic");
     }
 
@@ -194,13 +197,13 @@ pub fn create(
     c.gtk_scrolled_window_set_policy(thumb_scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
     c.gtk_scrolled_window_set_kinetic_scrolling(thumb_scrolled, 1);
     c.gtk_scrolled_window_set_child(thumb_scrolled, thumb_canvas);
-    const pages_page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, thumb_scrolled), "pages", tr("Pages"));
+    const pages_page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, thumb_scrolled), @tagName(Tab.pages), tr("Pages"));
     c.gtk_stack_page_set_icon_name(pages_page, "view-grid-symbolic");
 
     // Outline
     const outline_tab = createListTab(
         stack,
-        "outline",
+        .outline,
         tr("Outline"),
         "view-list-symbolic",
         tr("No Outline"),
@@ -215,7 +218,7 @@ pub fn create(
     // Annotations
     const annot_tab = createListTab(
         stack,
-        "annots",
+        .annots,
         tr("Annotations"),
         "document-edit-symbolic",
         tr("No Annotations"),
@@ -345,7 +348,7 @@ pub fn loadDocument(self: *Sidebar, doc: *Document, renderer: *Renderer, surface
     self.layers.load(doc);
     const has_outline = self.showOutline(doc);
     // A preview keeps the tab chosen, as documents come and go under it
-    if (!self.preview) c.gtk_stack_set_visible_child_name(self.stack, if (has_outline) "outline" else "pages");
+    if (!self.preview) self.showTab(if (has_outline) .outline else .pages);
 
     // Built lazily, when its tab is first shown
     self.refreshAnnotations();
@@ -377,7 +380,7 @@ pub fn outlineChanged(self: *Sidebar) void {
 }
 
 fn rebuildOutlineIfShown(self: *Sidebar) void {
-    if (!self.tabShown("outline")) return;
+    if (!self.tabShown(.outline)) return;
     if (self.outline_stale) if (self.doc) |doc| {
         self.outline_stale = false;
         _ = self.showOutline(doc);
@@ -390,7 +393,7 @@ pub fn followChapter(self: *Sidebar, index: ?usize) void {
     if (index == self.outline_current and !self.outline_behind) return;
     self.outline_current = index;
     self.outline_behind = true;
-    if (self.tabShown("outline") and !self.outline_stale) self.showChapter();
+    if (self.tabShown(.outline) and !self.outline_stale) self.showChapter();
 }
 
 /// Unfold the items holding the chapter's bookmark, refold those auto-unfolded for the
@@ -462,7 +465,7 @@ fn showOutline(self: *Sidebar, doc: *Document) bool {
 
 /// Select bookmark `index` and show its row; no-op unless the outline tab is shown
 pub fn selectOutline(self: *Sidebar, index: usize) void {
-    if (!self.tabShown("outline") or index >= self.outline_targets.items.len) return;
+    if (!self.tabShown(.outline) or index >= self.outline_targets.items.len) return;
     var at = index;
     var refilter = false;
     while (self.outline_targets.items[at].parent) |p| : (at = p) refilter = self.markOutlineExpanded(p, true) or refilter;
@@ -514,7 +517,7 @@ pub fn setActivePage(self: *Sidebar, page_index: usize) void {
 
 /// Keep the current page's thumbnail in view, unless just scrolled by hand
 fn followPage(self: *Sidebar) void {
-    if (!self.tabShown("pages")) return;
+    if (!self.tabShown(.pages)) return;
     if (c.g_get_monotonic_time() - self.thumb_scrolled_at < THUMB_FOLLOW_PAUSE_US) return;
     const rects = self.thumb_layout.page_rects;
     if (self.active_page >= rects.len) return;
@@ -554,8 +557,7 @@ pub fn scheduleVisibleThumbnails(self: *Sidebar) void {
     for (range.start..range.end) |p| q.page(p, .{ .page_index = p, .scale_key = s_key }, eff_scale, null);
 }
 
-/// Mark the annotations list out of date (document load, undo/redo). It is rebuilt
-/// now if the Annotations tab is showing, otherwise the first time it is shown.
+/// Mark the annotations list out of date; rebuilt when its tab shows
 pub fn refreshAnnotations(self: *Sidebar) void {
     self.annots_stale = true;
     self.rebuildAnnotationsIfShown();
@@ -565,7 +567,7 @@ pub fn refreshAnnotations(self: *Sidebar) void {
 pub fn refreshPageAnnotations(self: *Sidebar, page_index: usize) void {
     // A pending full rebuild will pick this page up as well
     if (self.annots_stale) return;
-    if (!self.tabShown("annots")) {
+    if (!self.tabShown(.annots)) {
         self.annots_stale = true;
         return;
     }
@@ -595,24 +597,28 @@ pub fn showDocumentTabs(self: *Sidebar, shown: bool) void {
     c.gtk_widget_set_visible(self.switcher, @intFromBool(shown));
     // A preview's searches every document, there for none or several
     c.gtk_widget_set_visible(cast(*c.GtkWidget, self.search_toggle), @intFromBool(shown or self.preview));
-    if (!shown) c.gtk_stack_set_visible_child_name(self.stack, "details");
+    if (!shown) self.showTab(.details);
 }
 
 /// One of the document's tabs is shown, not a preview's Details
 pub fn documentTabShown(self: *const Sidebar) bool {
     if (!self.visible) return false;
     const name = c.gtk_stack_get_visible_child_name(self.stack) orelse return false;
-    return !std.mem.eql(u8, std.mem.span(name), "details");
+    return !std.mem.eql(u8, std.mem.span(name), @tagName(Tab.details));
 }
 
-fn tabShown(self: *const Sidebar, tab: []const u8) bool {
+fn tabShown(self: *const Sidebar, tab: Tab) bool {
     if (!self.visible) return false;
     const name = c.gtk_stack_get_visible_child_name(self.stack) orelse return false;
-    return std.mem.eql(u8, std.mem.span(name), tab);
+    return std.mem.eql(u8, std.mem.span(name), @tagName(tab));
+}
+
+fn showTab(self: *Sidebar, tab: Tab) void {
+    c.gtk_stack_set_visible_child_name(self.stack, @tagName(tab));
 }
 
 fn rebuildAnnotationsIfShown(self: *Sidebar) void {
-    if (!self.annots_stale or !self.tabShown("annots")) return;
+    if (!self.annots_stale or !self.tabShown(.annots)) return;
     const doc = self.doc orelse return;
     self.annots_stale = false;
 
@@ -833,7 +839,7 @@ const ListTab = struct {
 
 fn createListTab(
     parent_stack: *c.GtkStack,
-    name: [*:0]const u8,
+    tab: Tab,
     title: [*:0]const u8,
     icon_name: [*:0]const u8,
     empty_title: [*:0]const u8,
@@ -856,7 +862,7 @@ fn createListTab(
     _ = c.gtk_stack_add_named(inner_stack, cast(*c.GtkWidget, scrolled), "list");
     c.gtk_stack_set_visible_child_name(inner_stack, "empty");
 
-    const page = c.gtk_stack_add_titled(parent_stack, cast(*c.GtkWidget, inner_stack), name, title);
+    const page = c.gtk_stack_add_titled(parent_stack, cast(*c.GtkWidget, inner_stack), @tagName(tab), title);
     c.gtk_stack_page_set_icon_name(page, icon_name);
     return .{ .stack = inner_stack, .list = list };
 }

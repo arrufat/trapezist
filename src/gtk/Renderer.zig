@@ -269,7 +269,7 @@ fn workerMain(self: *Renderer) void {
 
         // Outside the lock
         const ck = job.key.cache_key;
-        const maybe_pix = self.doc.renderPage(worker_ctx, ck.page_index, job.effective_scale, ck.rotation_deg, ck.dark, job.clip);
+        const maybe_pix = self.doc.renderPage(worker_ctx, ck.page_index, job.effective_scale, ck.rotation_deg, ck.dark, job.clip, job.key.target == .view);
 
         var should_notify = false;
         {

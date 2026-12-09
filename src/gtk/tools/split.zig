@@ -7,7 +7,7 @@ const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
-const page_ranges = @import("core").page_ranges;
+const PagePicker = @import("../PagePicker.zig");
 
 pub const Mode = enum {
     range,
@@ -17,15 +17,10 @@ pub const Mode = enum {
 
 pub const Options = struct {
     mode: Mode = .range,
-    /// 1-based range text when mode == .range, e.g. "1-3, 7"
-    range: [256]u8 = @splat(0),
-    range_len: usize = 0,
+    /// When mode == .range
+    range: PagePicker.Choice = .{ .which = .range },
     /// Pages per file when mode == .every_n
     every_n: usize = 1,
-
-    pub fn rangeText(self: *const Options) []const u8 {
-        return self.range[0..self.range_len];
-    }
 };
 
 var last_mode: Mode = .range;
@@ -111,17 +106,26 @@ fn update(state: *State) void {
 
     var valid = state.page_count > 0;
     if (m == .range) {
-        const text = std.mem.span(c.gtk_editable_get_text(state.range_row));
-        const parsed = page_ranges.parse(state.allocator, text, state.page_count) catch null;
+        const parsed = if (rangeOf(state)) |r| r.pages(state.allocator, 0, state.page_count) else null;
         defer if (parsed) |p| state.allocator.free(p);
-        valid = parsed != null and text.len <= (Options{}).range.len;
-        if (valid or text.len == 0) {
+        valid = parsed != null;
+        if (valid or c.gtk_editable_get_text(state.range_row)[0] == 0) {
             c.gtk_widget_remove_css_class(range_w, "error");
         } else {
             c.gtk_widget_add_css_class(range_w, "error");
         }
     }
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(valid));
+}
+
+/// The range typed; null if too long to keep
+fn rangeOf(state: *State) ?PagePicker.Choice {
+    const text = std.mem.span(c.gtk_editable_get_text(state.range_row));
+    var range: PagePicker.Choice = .{ .which = .range };
+    if (text.len > range.range.len) return null;
+    range.range_len = text.len;
+    @memcpy(range.range[0..text.len], text);
+    return range;
 }
 
 fn onChanged(_: *c.GObject, _: *c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
@@ -131,15 +135,11 @@ fn onChanged(_: *c.GObject, _: *c.GParamSpec, data: ?*anyopaque) callconv(.c) vo
 fn onSplit(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     const m = state.mode();
-    var opts: Options = .{
+    const opts: Options = .{
         .mode = m,
+        .range = if (m == .range) rangeOf(state) orelse return else .{ .which = .range },
         .every_n = @max(@as(usize, @intFromFloat(c.adw_spin_row_get_value(state.every_row))), 1),
     };
-    if (m == .range) {
-        const text = std.mem.span(c.gtk_editable_get_text(state.range_row));
-        opts.range_len = @min(text.len, opts.range.len);
-        @memcpy(opts.range[0..opts.range_len], text[0..opts.range_len]);
-    }
     last_mode = m;
     last_every_n = opts.every_n;
     state.dialog.close();

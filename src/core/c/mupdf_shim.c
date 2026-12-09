@@ -9,14 +9,6 @@ int tpz_fail(fz_context *fz, const char *msg) {
     return -1;
 }
 
-void tpz_forget_added_resources(fz_context *fz, pdf_document *doc) {
-    /* Frees the tables but leaves the pointers; the next addition makes new ones */
-    pdf_drop_resource_tables(fz, doc);
-    doc->resources.fonts = NULL;
-    doc->resources.colorspaces = NULL;
-    doc->resources.images = NULL;
-}
-
 #define TPZ_DEFINE_DO(f, params, args) \
     int tpz_##f params { \
         fz_try(fz) f args; \

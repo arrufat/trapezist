@@ -49,14 +49,14 @@ pub const version = c.FZ_VERSION;
 pub const can_recolor = @hasDecl(c, "tpz_pdf_recolor_page");
 
 /// A PDF date ("D:20250520123456+02'00'"…) as seconds since 1970, or null
-pub fn parseDate(ctx: *Ctx, text: [*:0]const u8) ?i64 {
-    const t = c.pdf_parse_date(context(ctx), text);
+pub fn parseDate(fz: *Context, text: [*:0]const u8) ?i64 {
+    const t = c.pdf_parse_date(fz, text);
     return if (t > 0) t else null;
 }
 
 /// `time`, seconds since 1970, as a PDF date in UTC
-pub fn formatDate(ctx: *Ctx, time: i64, buf: []u8) ?[:0]const u8 {
-    const text = c.pdf_format_date(context(ctx), time, buf.ptr, buf.len) orelse return null;
+pub fn formatDate(fz: *Context, time: i64, buf: []u8) ?[:0]const u8 {
+    const text = c.pdf_format_date(fz, time, buf.ptr, buf.len) orelse return null;
     return std.mem.span(text);
 }
 
@@ -79,18 +79,36 @@ pub fn imageSize(image: *Image) Point {
     return .{ .x = w * 72 / @as(f32, @floatFromInt(if (xres > 0) xres else 96)), .y = h * 72 / @as(f32, @floatFromInt(if (yres > 0) yres else 96)) };
 }
 
+/// The standard fonts MuPDF draws a /DA's font in
+pub const Base14 = enum {
+    helvetica,
+    times,
+    courier,
+    symbol,
+    dingbats,
+
+    pub fn name(f: Base14) [*:0]const u8 {
+        return switch (f) {
+            .helvetica => "Helvetica",
+            .times => "Times-Roman",
+            .courier => "Courier",
+            .symbol => "Symbol",
+            .dingbats => "ZapfDingbats",
+        };
+    }
+
+    /// Names from pdf-appearance.c; others are drawn in Helvetica
+    pub fn fromDa(abbr: []const u8) Base14 {
+        const names = [_]struct { []const u8, Base14 }{ .{ "TiRo", .times }, .{ "Cour", .courier }, .{ "Symb", .symbol }, .{ "ZaDb", .dingbats } };
+        for (names) |n| if (std.mem.eql(u8, abbr, n[0])) return n[1];
+        return .helvetica;
+    }
+};
+
 /// Width in ems of one line of UTF-8 `text` in a FreeText appearance, in standard font
 /// `font_name` ("Helv", "TiRo"…)
 pub fn freeTextWidth(fz: *Context, font_name: []const u8, text: []const u8) Error!f32 {
-    // Names from pdf-appearance.c's FreeText; others are drawn in Helvetica
-    const fonts = [_][2][:0]const u8{
-        .{ "Cour", "Courier" }, .{ "TiRo", "Times-Roman" }, .{ "Symb", "Symbol" }, .{ "ZaDb", "ZapfDingbats" },
-    };
-    var name: [:0]const u8 = "Helvetica";
-    for (fonts) |f| if (std.mem.eql(u8, font_name, f[0])) {
-        name = f[1];
-    };
-    const font = try call(fz, .fz_new_base14_font, .{name.ptr}) orelse return fail(fz, "no such font");
+    const font = try call(fz, .fz_new_base14_font, .{Base14.fromDa(font_name).name()}) orelse return fail(fz, "no such font");
     defer c.fz_drop_font(fz, font);
     var width: f32 = 0;
     var i: usize = 0;
@@ -102,6 +120,29 @@ pub fn freeTextWidth(fz: *Context, font_name: []const u8, text: []const u8) Erro
         width += if (gid != 0) try call(fz, .fz_advance_glyph, .{ font, gid, @as(c_int, 0) }) else 1;
     }
     return width;
+}
+
+/// `color` with `n` components, 0 (none), 1 (gray), 3 (RGB) or 4 (CMYK), as RGB
+pub fn toRgb(fz: *Context, n: c_int, color: [4]f32) Error![3]f32 {
+    var out: [3]f32 = @splat(0);
+    switch (n) {
+        3 => out = color[0..3].*,
+        1, 4 => {
+            const cs = if (n == 1) c.fz_device_gray(fz) else c.fz_device_cmyk(fz);
+            try call(fz, .fz_convert_color, .{ cs, &color, c.fz_device_rgb(fz), &out, null, c.fz_default_color_params });
+        },
+        else => {},
+    }
+    return out;
+}
+
+/// Forget which objects hold the fonts, colorspaces and images added so far, for undo, redo
+/// and abandoned operations, which free those objects and let others take their numbers.
+/// MuPDF's tables would still point there: text then shows in another font
+pub fn forgetAddedResources(fz: *Context, pdf: *c.pdf_document) void {
+    // Frees the tables but leaves the pointers; the next addition makes new ones
+    c.pdf_drop_resource_tables(fz, pdf);
+    pdf.resources = .{};
 }
 
 /// A MuPDF call failed; see `caughtMessage`
@@ -361,16 +402,16 @@ pub fn dropStext(ctx: *Ctx, st: *c.fz_stext_page) void {
 }
 
 /// A copy of `buf`'s bytes; drops `buf`
-pub fn takeBuffer(ctx: *Ctx, allocator: Allocator, buf: *c.fz_buffer) Allocator.Error![]u8 {
-    defer c.fz_drop_buffer(context(ctx), buf);
+pub fn takeBuffer(fz: *Context, allocator: Allocator, buf: *c.fz_buffer) Allocator.Error![]u8 {
+    defer c.fz_drop_buffer(fz, buf);
     var data: [*c]u8 = undefined;
-    const len = c.fz_buffer_storage(context(ctx), buf, &data);
+    const len = c.fz_buffer_storage(fz, buf, &data);
     return allocator.dupe(u8, data[0..len]);
 }
 
 /// A copy of `text`, freeing `text`; null if empty
-pub fn takeString(ctx: *Ctx, allocator: Allocator, text: [*:0]u8) Allocator.Error!?[:0]u8 {
-    defer c.fz_free(context(ctx), text);
+pub fn takeString(fz: *Context, allocator: Allocator, text: [*:0]u8) Allocator.Error!?[:0]u8 {
+    defer c.fz_free(fz, text);
     const s = std.mem.span(text);
     return if (s.len == 0) null else try allocator.dupeSentinel(u8, s, 0);
 }

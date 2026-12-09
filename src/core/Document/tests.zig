@@ -148,13 +148,13 @@ test "mupdf annotations create, update, move, delete, save and reload" {
         try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
 
         // Appearance streams rasterize
-        const pix = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null).?;
+        const pix = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null, true).?;
         defer pix.deinit();
         try std.testing.expect(pix.width > 0 and pix.height > 0);
 
         // At 1200% a tile is only 512x512 and has content (FreeText at x=72..280,
         // y=100..130 -> 864..3360, 1200..1560)
-        const tile = doc.renderPage(doc.root_ctx, 0, 12.0, 0, false, .{ .x = 1024, .y = 1024, .w = 512, .h = 512 }).?;
+        const tile = doc.renderPage(doc.root_ctx, 0, 12.0, 0, false, .{ .x = 1024, .y = 1024, .w = 512, .h = 512 }, true).?;
         defer tile.deinit();
         try std.testing.expectEqual(@as(i32, 512), tile.width);
         try std.testing.expectEqual(@as(i32, 512), tile.height);
@@ -707,9 +707,9 @@ test "dark mode recolours pages as UI colours are" {
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
 
-    const light = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null).?;
+    const light = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null, true).?;
     defer light.deinit();
-    const night = doc.renderPage(doc.root_ctx, 0, 1.0, 0, true, null).?;
+    const night = doc.renderPage(doc.root_ctx, 0, 1.0, 0, true, null, true).?;
     defer night.deinit();
 
     for ([_][2]usize{ .{ 25, 75 }, .{ 75, 75 }, .{ 25, 25 }, .{ 75, 25 } }) |xy| {
@@ -740,7 +740,7 @@ test "an annotation hidden for editing is left out of rendering" {
     const Ink = struct {
         /// Dark pixels on the rendered page
         fn amount(d: *Document) usize {
-            const pix = d.renderPage(d.root_ctx, 0, 0.5, 0, false, null).?;
+            const pix = d.renderPage(d.root_ctx, 0, 0.5, 0, false, null, true).?;
             defer pix.deinit();
             var n: usize = 0;
             for (pix.samples[0..pix.len]) |v| n += @intFromBool(v < 128);
@@ -996,7 +996,7 @@ test "a redaction mark from another tool gets its overlay text as its /DA and /Q
     try std.testing.expect(!doc.textAt(0, 110, 172));
 
     // Blue on the black fill, not white
-    const pix = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null).?;
+    const pix = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null, true).?;
     defer pix.deinit();
     const stride: usize = @intCast(pix.stride);
     var blue = false;
@@ -1136,7 +1136,7 @@ test "redaction marks remove what lies under them once applied, undoably, and sa
         try std.testing.expectEqual([3]f32{ 1, 0, 0 }, doc.getPageAnnots(0)[0].color);
         try std.testing.expectEqual(@as(usize, 1), try doc.applyRedactions());
         {
-            const pix = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null).?;
+            const pix = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null, true).?;
             defer pix.deinit();
             // A corner, clear of the text
             const px = pix.samples[203 * @as(usize, @intCast(pix.stride)) + 203 * 4 ..][0..3];

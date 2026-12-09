@@ -5,6 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const mc = @import("mupdf_c");
 const mupdf = @import("../mupdf.zig");
+const geometry = @import("../geometry.zig");
 const name = mupdf.pdfName;
 const Document = @import("../Document.zig");
 const Edit = @This();
@@ -64,14 +65,6 @@ fn isEmpty(r: Rect) bool {
 
 fn turns(m: Matrix) bool {
     return m.b != 0 or m.c != 0;
-}
-
-/// Whether `t` has its own border width
-fn isStroked(t: AnnotType) bool {
-    return switch (t) {
-        mc.PDF_ANNOT_INK, mc.PDF_ANNOT_LINE, mc.PDF_ANNOT_SQUARE, mc.PDF_ANNOT_CIRCLE, mc.PDF_ANNOT_POLYGON, mc.PDF_ANNOT_POLY_LINE => true,
-        else => false,
-    };
 }
 
 // ---- Annotations ----
@@ -267,7 +260,7 @@ pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, sp
         if (try self.annotType(annot) != mc.PDF_ANNOT_REDACT) return self.fail("Not a redaction mark");
         try self.setOverlayRepeat(annot, spec.overlay_repeat);
     }
-    if (fields.border and isStroked(try self.annotType(annot))) try self.call(.pdf_set_annot_border_width, .{ annot, spec.border_width.? });
+    if (fields.border and Document.AnnotType.stroked(try self.annotType(annot))) try self.call(.pdf_set_annot_border_width, .{ annot, spec.border_width.? });
     if (fields.toggle) try self.call(.pdf_toggle_widget, .{annot});
     if (fields.value) try self.call(.pdf_set_annot_field_value, .{ self.pdf, annot, spec.contents, @as(c_int, 1) });
     if (fields.toggle or fields.value) {
@@ -376,7 +369,7 @@ const OverlayText = struct {
     box: Rect,
     text: [:0]u8,
     /// From the mark's /DA, as Trapezist writes it when there is none
-    font: OverlayFont = .helvetica,
+    font: mupdf.Base14 = .helvetica,
     /// 0 to fit the box
     size: f32 = 0,
     ink: [3]f32,
@@ -388,31 +381,6 @@ const OverlayText = struct {
 
 /// Repeated overlay text with no size of its own is this size, or smaller to fit
 const REPEAT_SIZE = 12;
-
-/// The standard fonts MuPDF reads a /DA's font as
-const OverlayFont = enum {
-    helvetica,
-    times,
-    courier,
-    symbol,
-    dingbats,
-
-    fn base14(f: OverlayFont) [*:0]const u8 {
-        return switch (f) {
-            .helvetica => "Helvetica",
-            .times => "Times-Roman",
-            .courier => "Courier",
-            .symbol => "Symbol",
-            .dingbats => "ZapfDingbats",
-        };
-    }
-
-    fn fromDa(abbr: []const u8) OverlayFont {
-        const names = [_]struct { []const u8, OverlayFont }{ .{ "TiRo", .times }, .{ "Cour", .courier }, .{ "Symb", .symbol }, .{ "ZaDb", .dingbats } };
-        for (names) |n| if (std.mem.eql(u8, abbr, n[0])) return n[1];
-        return .helvetica;
-    }
-};
 
 fn freeOverlayTexts(alloc: std.mem.Allocator, texts: *std.ArrayList(OverlayText)) void {
     for (texts.items) |t| alloc.free(t.text);
@@ -435,12 +403,7 @@ fn overlayTexts(self: Edit, annot: *Annot, texts: *std.ArrayList(OverlayText)) E
         var color: [4]f32 = @splat(0);
         try self.call(.pdf_parse_default_appearance, .{ da.ptr, &font, &style.size, &n, &color });
         style.font = .fromDa(std.mem.span(font));
-        switch (n) {
-            1 => style.ink = @splat(color[0]),
-            3 => style.ink = color[0..3].*,
-            4 => try self.call(.fz_convert_color, .{ mc.fz_device_cmyk(self.fz), &color, mc.fz_device_rgb(self.fz), &style.ink, null, mc.fz_default_color_params }),
-            else => {},
-        }
+        if (n != 0) style.ink = try mupdf.toRgb(self.fz, n, color);
     }
     style.repeat = try self.call(.pdf_to_bool, .{try self.call(.pdf_dict_gets, .{ obj, "Repeat" })}) != 0;
     style.alignment = switch (try self.call(.pdf_to_int, .{try mupdf.get(self.fz, obj, "Q")})) {
@@ -467,7 +430,7 @@ fn overlayTexts(self: Edit, annot: *Annot, texts: *std.ArrayList(OverlayText)) E
 fn drawOverlayTexts(self: Edit, index: usize, texts: []const OverlayText) Error!void {
     if (texts.len == 0) return;
     const fz = self.fz;
-    var fonts: std.EnumArray(OverlayFont, ?*mc.fz_font) = .initFill(null);
+    var fonts: std.EnumArray(mupdf.Base14, ?*mc.fz_font) = .initFill(null);
     defer for (fonts.values) |f| if (f) |font| mc.fz_drop_font(fz, font);
     const pv = try self.pageView(index);
     var res: ?*mupdf.Obj = null;
@@ -483,7 +446,7 @@ fn drawOverlayTexts(self: Edit, index: usize, texts: []const OverlayText) Error!
         const bw = b.x1 - b.x0;
         const bh = b.y1 - b.y0;
         const font = fonts.get(t.font) orelse loaded: {
-            const f = try self.call(.fz_new_base14_font, .{t.font.base14()}) orelse return self.fail("No font");
+            const f = try self.call(.fz_new_base14_font, .{t.font.name()}) orelse return self.fail("No font");
             fonts.set(t.font, f);
             break :loaded f;
         };
@@ -690,7 +653,7 @@ fn transform(self: Edit, annot: *Annot, m: Matrix, border_scale: f32) Error!void
         try self.call(.pdf_set_annot_rect, .{ annot, mc.fz_transform_rect(try self.call(.pdf_annot_rect, .{annot}), m) });
     }
     const now_type = try self.annotType(annot);
-    if (border_scale != 1 and now_type != mc.PDF_ANNOT_INK and isStroked(now_type)) try self.scaleBorder(annot, border_scale);
+    if (border_scale != 1 and now_type != mc.PDF_ANNOT_INK and Document.AnnotType.stroked(now_type)) try self.scaleBorder(annot, border_scale);
     try self.call(.pdf_update_annot, .{annot});
     try self.drawTurnedStamp(annot);
 }
@@ -894,10 +857,14 @@ pub fn rotatePages(self: Edit, pages: []const c_int, degrees: i32) Error!void {
 
 /// Crop to `boxes` from `contentIn` (null for blank pages, left alone), or with
 /// `crop.full` to the page less the margin; zero margin removes the crop
-pub fn cropPages(self: Edit, pages: []const c_int, boxes: []const ?Rect, crop: Document.Crop) Error!void {
+fn fzRect(r: geometry.RectPt) Rect {
+    return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
+}
+
+pub fn cropPages(self: Edit, pages: []const c_int, boxes: []const ?geometry.RectPt, crop: Document.Crop) Error!void {
     var all = mc.fz_empty_rect;
     if (!crop.full) for (boxes) |box| {
-        if (box) |b| all = mc.fz_union_rect(all, mc.fz_expand_rect(b, crop.margin));
+        if (box) |b| all = mc.fz_union_rect(all, mc.fz_expand_rect(fzRect(b), crop.margin));
     };
     for (pages, 0..) |p, i| {
         const page = try self.call(.pdf_lookup_page_obj, .{ self.pdf, p });
@@ -910,7 +877,7 @@ pub fn cropPages(self: Edit, pages: []const c_int, boxes: []const ?Rect, crop: D
             if (crop.margin == 0 and !try self.isCropped(@intCast(p))) continue;
             try self.call(.pdf_dict_put_rect, .{ page, name("CropBox"), if (isEmpty(inset)) media else inset });
         } else if (boxes[i]) |b| {
-            const cropped = mc.fz_intersect_rect(if (crop.same_size) all else mc.fz_expand_rect(b, crop.margin), media);
+            const cropped = mc.fz_intersect_rect(if (crop.same_size) all else mc.fz_expand_rect(fzRect(b), crop.margin), media);
             if (!isEmpty(cropped)) try self.call(.pdf_dict_put_rect, .{ page, name("CropBox"), cropped });
         }
     }
@@ -1255,15 +1222,9 @@ fn stampForm(self: Edit, pv: PageView, res: ?*mupdf.Obj, buf: ?*mc.fz_buffer) Er
     const h = pv.h;
 
     // A form drawn as the page is shown: unflip, then back to the page's own space
-    const xobj = try self.call(.pdf_new_dict, .{ self.pdf, @as(c_int, 5) }) orelse return self.fail("No object");
-    defer mc.pdf_drop_obj(fz, xobj);
-    try self.call(.pdf_dict_put, .{ xobj, name("Type"), name("XObject") });
-    try self.call(.pdf_dict_put, .{ xobj, name("Subtype"), name("Form") });
-    try self.call(.pdf_dict_put_rect, .{ xobj, name("BBox"), makeRect(0, 0, w, h) });
     const unflip: Matrix = .{ .a = 1, .b = 0, .c = 0, .d = -1, .e = view.x0, .f = view.y0 + h };
-    try self.call(.pdf_dict_put_matrix, .{ xobj, name("Matrix"), mc.fz_concat(unflip, mc.fz_invert_matrix(ctm)) });
-    if (res) |r| try self.call(.pdf_dict_put, .{ xobj, name("Resources"), r });
-    const form = try self.call(.pdf_add_stream, .{ self.pdf, buf, xobj, @as(c_int, 0) }) orelse return self.fail("No stream");
+    const matrix = mc.fz_concat(unflip, mc.fz_invert_matrix(ctm));
+    const form = try self.call(.pdf_new_xobject, .{ self.pdf, makeRect(0, 0, w, h), matrix, res, buf }) orelse return self.fail("No stream");
     defer mc.pdf_drop_obj(fz, form);
 
     // Copies, as resources may be inherited or shared with other pages
@@ -1399,21 +1360,12 @@ fn outlineObject(self: Edit, item: Document.OutlineItem, outlines: ?*Obj, taken:
     return obj;
 }
 
-/// XYZ destination at `y` points down page `page`
+/// XYZ destination at `y` points down page `page` as shown
 fn newDest(self: Edit, page: usize, y: f32) mupdf.Error!*Obj {
-    const page_obj = try self.call(.pdf_lookup_page_obj, .{ self.pdf, @as(c_int, @intCast(page)) });
-    var box: Rect = undefined;
-    var ctm: Matrix = undefined;
-    try self.call(.pdf_page_obj_transform, .{ page_obj, &box, &ctm });
-    const top = mc.fz_transform_point_xy(0, y, mc.fz_invert_matrix(ctm));
-    const dest: *Obj = (try self.call(.pdf_new_array, .{ self.pdf, @as(c_int, 5) })).?;
-    errdefer mc.pdf_drop_obj(self.fz, dest);
-    try self.call(.pdf_array_push, .{ dest, page_obj });
-    try self.call(.pdf_array_push, .{ dest, name("XYZ") });
-    try self.call(.pdf_array_push, .{ dest, null });
-    try self.call(.pdf_array_push_real, .{ dest, @as(f64, top.y) });
-    try self.call(.pdf_array_push, .{ dest, null });
-    return dest;
+    const nan = std.math.nan(f32);
+    const uri = try self.call(.fz_format_link_uri, .{ &self.pdf.super, mc.fz_make_link_dest_xyz(0, @intCast(page), nan, y, nan) });
+    defer mc.fz_free(self.fz, uri);
+    return (try self.call(.pdf_new_dest_from_link, .{ self.pdf, uri, @as(c_int, 0) })).?;
 }
 
 // ---- Text ----

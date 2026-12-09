@@ -58,17 +58,9 @@ pub const Format = enum {
         return f == .png or f == .svg;
     }
 
+    /// MuPDF's name for the writer
     pub fn writer(f: Format) [*:0]const u8 {
-        return switch (f) {
-            .pdf => "pdf",
-            .png => "png",
-            .svg => "svg",
-            .cbz => "cbz",
-            .text => "text",
-            .html => "html",
-            .docx => "docx",
-            .odt => "odt",
-        };
+        return @tagName(f);
     }
 
     pub fn extension(f: Format) []const u8 {
@@ -80,15 +72,15 @@ pub const Format = enum {
 
     pub fn files(f: Format) dialogs.Files {
         return switch (f) {
-            .pdf => .pdf,
-            .png => .png,
-            .svg => .svg,
-            .cbz => .cbz,
-            .text => .text,
-            .html => .html,
-            .docx => .docx,
-            .odt => .odt,
+            inline else => |t| @field(dialogs.Files, @tagName(t)),
         };
+    }
+
+    /// Images in `folder`, named after `stem` and the page number, zero-padded to sort
+    /// among `page_count`: a printf format MuPDF fills in
+    pub fn pagePath(f: Format, buf: []u8, folder: []const u8, stem: []const u8, page_count: usize) ![:0]u8 {
+        const digits = std.math.log10_int(@max(page_count, 1)) + 1;
+        return std.fmt.bufPrintSentinel(buf, "{s}/{s}-%0{d}d.{s}", .{ folder, stem, digits, f.extension() }, 0);
     }
 };
 
@@ -117,7 +109,6 @@ const State = struct {
     allocator: std.mem.Allocator,
     dialog: tools.Dialog,
     chosen: tools.Callback(Options),
-    page_count: usize,
     /// Null if Export can't write the document's format
     own: ?Format,
     combo: *c.AdwComboRow,
@@ -130,8 +121,8 @@ const State = struct {
     }
 };
 
-/// The document's own format copies its pages
-const formats = [_]Format{ .pdf, .png, .svg, .cbz, .text, .html, .docx, .odt };
+/// In the Format row's order
+const formats = std.enums.values(Format);
 
 /// Starts from the last choices or `preset`; Export closes it and calls `onChosen`
 pub fn show(
@@ -157,7 +148,7 @@ pub fn show(
     const fg = d.group("", null);
     var labels: [formats.len:null]?[*:0]const u8 = @splat(null);
     for (formats, 0..) |f, i| labels[i] = f.label();
-    const combo = rows.comboRow(fg, tr("Format"), &labels, std.mem.findScalar(Format, &formats, start.format) orelse 0);
+    const combo = rows.comboRow(fg, tr("Format"), &labels, std.mem.findScalar(Format, formats, start.format) orelse 0);
     const dpi_row = rows.spinRow(fg, tr("Resolution"), tr("Dots per inch"), 36, 600, @floatFromInt(start.dpi));
 
     const pages = PagePicker.add(d.group("", null), start.pages, page_count);
@@ -166,7 +157,6 @@ pub fn show(
         .allocator = allocator,
         .dialog = d,
         .chosen = .init(T, target, onChosen),
-        .page_count = page_count,
         .own = own,
         .combo = combo,
         .dpi = ui.cast(*c.AdwSpinRow, dpi_row),

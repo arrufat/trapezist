@@ -4,9 +4,10 @@ const Cropping = @This();
 
 const std = @import("std");
 const c = @import("c");
-const mc = @import("mupdf_c");
 
-const Document = @import("core").Document;
+const core = @import("core");
+const Document = core.Document;
+const RectPt = core.geometry.RectPt;
 const Window = @import("../Window.zig");
 const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
@@ -16,7 +17,7 @@ const cast = ui.cast;
 window: ?*Window = null,
 /// Pages to crop (owned), their measured content, and how many are measured
 pages: []usize = &.{},
-boxes: []?mc.fz_rect = &.{},
+boxes: []?RectPt = &.{},
 next: usize = 0,
 crop: Document.Crop = .{},
 /// The document's `content_changes` when measuring began
@@ -35,7 +36,7 @@ pub fn start(self: *Cropping, w: *Window, pages: []usize, crop: Document.Crop) v
         defer w.allocator.free(pages);
         return doc.cropPagesTo(pages, &.{}, crop) catch w.showDocError(tr("Couldn't crop the pages"));
     }
-    const boxes = w.allocator.alloc(?mc.fz_rect, pages.len) catch {
+    const boxes = w.allocator.alloc(?RectPt, pages.len) catch {
         w.allocator.free(pages);
         return w.showToast(tr("Couldn't crop the pages"));
     };

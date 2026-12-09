@@ -64,9 +64,7 @@ fn onMergeClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     const paths = state.files.?.items();
     if (paths.len < 2) return;
-    const slices = state.allocator.alloc([:0]const u8, paths.len) catch return;
-    defer state.allocator.free(slices);
-    for (paths, slices) |p, *s| s.* = p;
+    // Destroyed later, so `paths` stay valid through the callback
     state.dialog.close();
-    state.chosen.run(.{ .paths = slices });
+    state.chosen.run(.{ .paths = paths });
 }

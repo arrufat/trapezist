@@ -6,13 +6,13 @@ const std = @import("std");
 const c = @import("c");
 
 const Document = @import("core").Document;
+const Tools = @import("../Tools.zig");
 const Window = @import("../../Window.zig");
 const ui = @import("../../ui.zig");
 const i18n = @import("../../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
 
-window: ?*Window = null,
 doc: ?*Document = null,
 handle: ?Document.Export = null,
 /// Pages to write (owned) and how many are written
@@ -25,11 +25,15 @@ file: ?[:0]u8 = null,
 done: [256]u8 = undefined,
 done_len: usize = 0,
 
+fn window(self: *Export) *Window {
+    const tools: *Tools = @alignCast(@fieldParentPtr("exporting", self));
+    return tools.window();
+}
+
 /// Write `pages` (owned, taken even on failure) of `doc` to `path`; `file` is false
 /// for images
 pub fn start(
     self: *Export,
-    w: *Window,
     doc: *Document,
     pages: []usize,
     path: [:0]const u8,
@@ -38,13 +42,13 @@ pub fn start(
     file: bool,
     done: []const u8,
 ) void {
+    const w = self.window();
     self.stop(false);
     const handle = doc.exportBegin(path, format, options) catch {
         w.allocator.free(pages);
         return w.showDocError(tr("Couldn't export"));
     };
     self.* = .{
-        .window = w,
         .doc = doc,
         .handle = handle,
         .pages = pages,
@@ -64,18 +68,18 @@ pub fn stop(self: *Export, told: bool) void {
     const handle = self.handle orelse return;
     self.doc.?.exportAbandon(handle);
     self.discard();
-    if (told) self.window.?.showToast(tr("Stopped exporting"));
+    if (told) self.window().showToast(tr("Stopped exporting"));
 }
 
 /// Remove the partial file; its writer is already gone
 fn discard(self: *Export) void {
     self.handle = null;
-    if (self.file) |f| std.Io.Dir.deleteFileAbsolute(self.window.?.io, f) catch {};
+    if (self.file) |f| std.Io.Dir.deleteFileAbsolute(self.window().io, f) catch {};
     self.finish();
 }
 
 fn finish(self: *Export) void {
-    const w = self.window.?;
+    const w = self.window();
     if (self.idle != 0) _ = c.g_source_remove(self.idle);
     self.idle = 0;
     w.progress.hide(self);
@@ -88,7 +92,7 @@ fn finish(self: *Export) void {
 
 fn onIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
     const self = cast(*Export, data.?);
-    const w = self.window.?;
+    const w = self.window();
     const doc = self.doc.?;
     const handle = self.handle orelse return c.G_SOURCE_REMOVE;
 
@@ -120,7 +124,7 @@ fn fail(self: *Export) c.gboolean {
     self.idle = 0;
     if (self.handle) |h| self.doc.?.exportAbandon(h);
     self.discard();
-    self.window.?.showDocError(tr("Couldn't export"));
+    self.window().showDocError(tr("Couldn't export"));
     return c.G_SOURCE_REMOVE;
 }
 

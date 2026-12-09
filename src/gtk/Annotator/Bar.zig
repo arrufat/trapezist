@@ -7,7 +7,8 @@ const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const MarkupPicker = @import("MarkupPicker.zig");
-const FreeTextFont = @import("core").Document.FreeTextFont;
+const Document = @import("core").Document;
+const FreeTextFont = Document.FreeTextFont;
 const Bar = @This();
 
 pub const Tool = enum(u8) { select, select_area, highlight, freetext, note, caret, edit_text, ink, shape, image, redact };
@@ -22,10 +23,8 @@ comptime {
 pub const Event = union(enum) {
     tool: Tool,
     color: [3]f32,
-    /// Index into `markup_specs`
-    markup: u8,
-    /// Index into `shape_specs`
-    shape: u8,
+    markup: Document.Markup,
+    shape: Document.Shape,
     font: struct { family: FreeTextFont, size: f32 },
     stroke_width: f32,
     /// Valid during the call only
@@ -76,19 +75,19 @@ userdata: ?*anyopaque,
 /// Icon and tooltip, marked with `i18n.mark`
 const ToggleSpec = struct { [*:0]const u8, [*:0]const u8 };
 
-/// Icon, tooltip (marked) and name
-const tool_specs = [_]struct { [*:0]const u8, [*:0]const u8, [*:0]const u8 }{
-    .{ "pointer-symbolic", i18n.mark("Select"), "select" },
-    .{ "select-area-symbolic", i18n.mark("Select Area"), "select-area" },
-    .{ "marker-symbolic", i18n.mark("Highlight"), "highlight" },
-    .{ "insert-text-symbolic", i18n.mark("Add Text"), "text" },
-    .{ "sticky-note-symbolic", i18n.mark("Add Note"), "note" },
-    .{ "insert-caret-symbolic", i18n.mark("Insertion Mark"), "caret" },
-    .{ "text-editor-symbolic", i18n.mark("Edit Text"), "edit-text" },
-    .{ "document-edit-symbolic", i18n.mark("Draw"), "draw" },
-    .{ "shapes-symbolic", i18n.mark("Draw Shapes"), "shapes" },
-    .{ "image-x-generic-symbolic", i18n.mark("Add Image"), "image" },
-    .{ "redact-symbolic", i18n.mark("Redact"), "redact" },
+/// In `Tool` order
+const tool_specs = [_]ToggleSpec{
+    .{ "pointer-symbolic", i18n.mark("Select") },
+    .{ "select-area-symbolic", i18n.mark("Select Area") },
+    .{ "marker-symbolic", i18n.mark("Highlight") },
+    .{ "insert-text-symbolic", i18n.mark("Add Text") },
+    .{ "sticky-note-symbolic", i18n.mark("Add Note") },
+    .{ "insert-caret-symbolic", i18n.mark("Insertion Mark") },
+    .{ "text-editor-symbolic", i18n.mark("Edit Text") },
+    .{ "document-edit-symbolic", i18n.mark("Draw") },
+    .{ "shapes-symbolic", i18n.mark("Draw Shapes") },
+    .{ "image-x-generic-symbolic", i18n.mark("Add Image") },
+    .{ "redact-symbolic", i18n.mark("Redact") },
 };
 
 /// In `Document.Shape` order
@@ -347,18 +346,16 @@ pub fn setColor(self: *Bar, rgb: [3]f32) void {
     c.gtk_color_dialog_button_set_rgba(ui.cast(*c.GtkColorDialogButton, self.color_btn), &rgba);
 }
 
-/// `index` into `shape_specs`
-pub fn setShape(self: *Bar, index: u8) void {
+pub fn setShape(self: *Bar, shape: Document.Shape) void {
     self.updating = true;
     defer self.updating = false;
-    c.adw_toggle_group_set_active(self.shape_group, index);
+    c.adw_toggle_group_set_active(self.shape_group, @backingInt(shape));
 }
 
-/// `index` into `markup_specs`
-pub fn setMarkup(self: *Bar, index: u8) void {
+pub fn setMarkup(self: *Bar, markup: Document.Markup) void {
     self.updating = true;
     defer self.updating = false;
-    c.adw_toggle_group_set_active(self.markup_group, index);
+    c.adw_toggle_group_set_active(self.markup_group, @backingInt(markup));
 }
 
 pub fn setFont(self: *Bar, family: FreeTextFont, size_pt: f32) void {
@@ -431,13 +428,13 @@ fn onRepeatToggled(btn: *c.GtkToggleButton, data: ?*anyopaque) callconv(.c) void
 fn onMarkupNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
     const index = c.adw_toggle_group_get_active(group);
     if (index >= markup_specs.len) return;
-    ui.cast(*Bar, data.?).emit(.{ .markup = @intCast(index) });
+    ui.cast(*Bar, data.?).emit(.{ .markup = @fromBackingInt(@as(u8, @intCast(index))) });
 }
 
 fn onShapeNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
     const index = c.adw_toggle_group_get_active(group);
     if (index >= shape_specs.len) return;
-    ui.cast(*Bar, data.?).emit(.{ .shape = @intCast(index) });
+    ui.cast(*Bar, data.?).emit(.{ .shape = @fromBackingInt(@as(u8, @intCast(index))) });
 }
 
 fn onFontNotify(_: *c.GtkDropDown, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
@@ -453,14 +450,13 @@ fn onStrokeWidthChanged(spin: *c.GtkSpinButton, data: ?*anyopaque) callconv(.c) 
     ui.cast(*Bar, data.?).emit(.{ .stroke_width = @floatCast(c.gtk_spin_button_get_value(spin)) });
 }
 
-/// Toggle group of ToggleSpecs or tool specs, the first active
-fn toggleGroup(specs: anytype) *c.AdwToggleGroup {
+/// The first active
+fn toggleGroup(specs: []const ToggleSpec) *c.AdwToggleGroup {
     const group = ui.cast(*c.AdwToggleGroup, c.adw_toggle_group_new());
     for (specs) |spec| {
         const t = c.adw_toggle_new();
         c.adw_toggle_set_icon_name(t, spec[0]);
         c.adw_toggle_set_tooltip(t, tr(spec[1]));
-        if (spec.len > 2) c.adw_toggle_set_name(t, spec[2]);
         c.adw_toggle_group_add(group, t);
     }
     c.adw_toggle_group_set_active(group, 0);

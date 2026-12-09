@@ -16,7 +16,7 @@ allocator: std.mem.Allocator,
 parent: *c.GtkWidget,
 list: *c.GtkListBox,
 /// Owned, in order
-paths: std.ArrayList([:0]u8) = .empty,
+paths: std.ArrayList([:0]const u8) = .empty,
 /// Shown when there are none
 empty_text: [*:0]const u8,
 /// The file chooser's title
@@ -68,7 +68,7 @@ pub fn destroy(self: *FileList) void {
 }
 
 /// The files, in order; valid until the next change
-pub fn items(self: *const FileList) []const [:0]u8 {
+pub fn items(self: *const FileList) []const [:0]const u8 {
     return self.paths.items;
 }
 
@@ -154,7 +154,7 @@ fn onMoveUp(btn: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*FileList, data.?);
     const i = buttonIndex(btn) orelse return;
     if (i == 0 or i >= self.paths.items.len) return;
-    std.mem.swap([:0]u8, &self.paths.items[i - 1], &self.paths.items[i]);
+    std.mem.swap([:0]const u8, &self.paths.items[i - 1], &self.paths.items[i]);
     self.changed();
 }
 
@@ -162,7 +162,7 @@ fn onMoveDown(btn: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*FileList, data.?);
     const i = buttonIndex(btn) orelse return;
     if (i + 1 >= self.paths.items.len) return;
-    std.mem.swap([:0]u8, &self.paths.items[i], &self.paths.items[i + 1]);
+    std.mem.swap([:0]const u8, &self.paths.items[i], &self.paths.items[i + 1]);
     self.changed();
 }
 

@@ -127,10 +127,9 @@ pub const Kind = enum {
     }
 };
 
-/// The chosen tool, kept while the destination is chosen
-kind: Kind = .compress,
-opts: Document.RewriteOptions = .{},
-/// New passwords while protecting; `opts` points into them
+/// The chosen tool's task, filled in while its options and destination are chosen
+pending: Job.Task = .merge,
+/// New passwords while protecting; `pending` points into them
 secrets: tools.password.Options = .{},
 /// Files the chosen tool runs on, owned: the open document's for its own tools
 sources: std.ArrayList([:0]u8) = .empty,
@@ -142,17 +141,15 @@ password: tools.password.Secret = .{},
 /// Owner password, needed to change protection on a PDF with restrictions; empty when
 /// the file's own password suffices
 owner: tools.password.Secret = .{},
-split_opts: tools.split.Options = .{},
-/// Of the one file split or exported
-page_count: usize = 0,
+/// Export of the open document: its choices while the destination is chosen
 convert: tools.convert.Options = .{},
-/// Export of the open document in progress, or its request while the destination is chosen
+/// Export of the open document in progress
 exporting: Export = .{},
 /// Page shown when Export was requested
 export_page: usize = 0,
 job: ?*Job = null,
 
-fn window(self: *Tools) *Window {
+pub fn window(self: *Tools) *Window {
     return @alignCast(@fieldParentPtr("tools", self));
 }
 
@@ -174,21 +171,24 @@ fn ready(self: *Tools) bool {
 
 /// Wipe held passwords and files
 fn forget(self: *Tools) void {
-    const a = self.window().allocator;
-    for (self.sources.items) |p| a.free(p);
-    self.sources.clearRetainingCapacity();
+    self.dropSources();
     self.from_doc = false;
     self.secrets.clear();
     self.owner.clear();
     self.password.clear();
-    self.opts = .{};
+    self.pending = .merge;
+}
+
+fn dropSources(self: *Tools) void {
+    const a = self.window().allocator;
+    for (self.sources.items) |p| a.free(p);
+    self.sources.clearRetainingCapacity();
 }
 
 /// Run on `paths`, copied, instead
 fn setSources(self: *Tools, paths: []const [:0]const u8) bool {
     const a = self.window().allocator;
-    for (self.sources.items) |p| a.free(p);
-    self.sources.clearRetainingCapacity();
+    self.dropSources();
     for (paths) |p| {
         const dup = a.dupeSentinel(u8, p, 0) catch return false;
         self.sources.append(a, dup) catch {
@@ -211,9 +211,19 @@ fn useDocument(self: *Tools) bool {
     return true;
 }
 
-/// The one file's name without its extension
-fn stem(self: *Tools) []const u8 {
-    return std.Io.Dir.path.stem(if (self.sources.items.len > 0) self.sources.items[0] else "document");
+/// Run on the documents selected on the start page, PDFs only if `pdf_only`; false if
+/// none are, or a copy is being written
+fn useSelected(self: *Tools, pdf_only: bool) bool {
+    const w = self.window();
+    var paths = w.start_page.selectedPaths(w.allocator, pdf_only);
+    defer paths.deinit(w.allocator);
+    if (paths.items.len == 0 or !self.ready()) return false;
+    return self.setSources(paths.items);
+}
+
+/// The file's name without its extension
+fn stem(path: ?[]const u8) []const u8 {
+    return std.Io.Dir.path.stem(path orelse "document");
 }
 
 /// Copies of the open document are made from its file, warning of unsaved changes
@@ -221,51 +231,46 @@ fn dirty(self: *Tools) bool {
     return self.from_doc and self.window().session.dirty;
 }
 
-// ---- Compress, Flatten, Repair, Protect, Remove Password ----
-
-pub fn compress(self: *Tools) void {
-    if (self.useDocument()) self.showRewrite(.compress);
+/// Ask where to write: a folder for `many` files, else a file first named `name`
+fn askDest(self: *Tools, title: [*:0]const u8, many: bool, name: [:0]const u8) void {
+    if (many) return dialogs.showFolderDialog(self.parentWindow(), tr("Choose Output Folder"), Tools, self, onDest);
+    const files: dialogs.Files = switch (self.pending) {
+        .export_files => |ex| ex.opts.format.files(),
+        else => .pdf,
+    };
+    dialogs.showSaveDialog(self.parentWindow(), dialogs.fileDialog(title, files), name.ptr, Tools, self, onDest);
 }
 
-pub fn flatten(self: *Tools) void {
-    if (self.useDocument()) self.showRewrite(.flatten);
+fn onDest(self: *Tools, dest: [:0]const u8) void {
+    if (dest.len == 0) return self.forget();
+    if (self.pending == .rewrite and self.dirty()) {
+        const session = &self.window().session;
+        session.save();
+        if (session.dirty) return self.forget();
+    }
+    self.start(self.pending, dest);
 }
 
-/// MuPDF repairs a broken file on load, so any rewrite writes it whole
-pub fn repair(self: *Tools) void {
-    if (self.useDocument()) self.showRewrite(.repair);
-}
+// ---- Compress, Flatten, Repair, Pages per Sheet, Protect, Remove Password, Marks ----
 
-/// Several pages to a sheet
-pub fn nUp(self: *Tools) void {
-    if (self.useDocument()) self.showRewrite(.n_up);
-}
-
-pub fn protect(self: *Tools) void {
-    if (self.useDocument()) self.showRewrite(.protect);
-}
-
-pub fn removePassword(self: *Tools) void {
-    const doc = self.window().doc orelse return;
-    if (!doc.isEncrypted()) return;
-    if (self.useDocument()) self.showRewrite(.unprotect);
-}
-
-/// `kind` on `paths`, the documents selected on the start page
-pub fn rewriteFiles(self: *Tools, kind: Kind, paths: []const [:0]const u8) void {
-    if (paths.len == 0 or !self.ready()) return;
-    self.kind = kind;
-    if (self.setSources(paths)) self.showRewrite(kind);
+/// `kind` on the open document, else on the PDFs selected on the start page
+pub fn rewrite(self: *Tools, kind: Kind) void {
+    const w = self.window();
+    if (w.doc) |doc| {
+        if (kind == .unprotect and !doc.isEncrypted()) return;
+        if (self.useDocument()) self.showRewrite(kind);
+    } else if (self.useSelected(true)) self.showRewrite(kind);
 }
 
 fn showRewrite(self: *Tools, kind: Kind) void {
     const w = self.window();
-    self.kind = kind;
+    self.pending = .{ .rewrite = .{ .kind = kind, .opts = .{} } };
     const a = w.allocator;
     const dirty_doc = self.dirty();
     switch (kind) {
         .compress => tools.compress.show(a, self.parent(), dirty_doc, Tools, self, onCompressChosen),
         .flatten => tools.flatten.show(a, self.parent(), dirty_doc, Tools, self, onFlattenChosen),
+        // MuPDF repairs a broken file on load, so any rewrite writes it whole
         .repair => {
             const broken = if (self.from_doc) blk: {
                 const doc = w.doc orelse return;
@@ -273,7 +278,7 @@ fn showRewrite(self: *Tools, kind: Kind) void {
             } else false;
             tools.repair.show(a, self.parent(), dirty_doc, broken, Tools, self, onRepairChosen);
         },
-        .protect, .unprotect => self.unlock(),
+        .protect, .unprotect => self.unlock(kind),
         .n_up => tools.n_up.show(a, w.io, self.parent(), self.sources.items, if (self.password.len > 0) self.password.slice() else null, dirty_doc, Tools, self, onNUpChosen),
         .watermark, .bates => watermarks.show(a, self.parent(), if (kind == .bates) .bates else .watermark, .{ .files = .{ .io = w.io, .paths = self.sources.items } }, Tools, self, onMarksChosen),
     }
@@ -289,28 +294,28 @@ fn onMarksChosen(self: *Tools, opts: watermarks.Options) void {
         .bates = if (opts.kind == .bates) .{ .start = opts.start, .digits = opts.digits } else null,
     };
     marks.setText(opts.text);
-    self.chooseRewriteDest(.{ .marks = marks });
+    self.rewriteTo(.{ .marks = marks });
 }
 
 fn onNUpChosen(self: *Tools, opts: tools.n_up.Options) void {
-    self.chooseRewriteDest(.{ .n_up = opts });
+    self.rewriteTo(.{ .n_up = opts });
 }
 
 fn onCompressChosen(self: *Tools, opts: tools.compress.Options) void {
-    self.chooseRewriteDest(.{ .compress = opts });
+    self.rewriteTo(.{ .compress = opts });
 }
 
 fn onFlattenChosen(self: *Tools, opts: tools.flatten.Options) void {
-    self.chooseRewriteDest(.{ .bake_annots = opts.annotations, .bake_widgets = opts.form_fields });
+    self.rewriteTo(.{ .bake_annots = opts.annotations, .bake_widgets = opts.form_fields });
 }
 
 fn onRepairChosen(self: *Tools, opts: tools.repair.Options) void {
-    self.chooseRewriteDest(.{ .redraw_fields = opts.redraw_fields });
+    self.rewriteTo(.{ .redraw_fields = opts.redraw_fields });
 }
 
 /// Ask for the owner password if the open PDF has restrictions, or for the password of a
 /// protected file to unlock, then go on
-fn unlock(self: *Tools) void {
+fn unlock(self: *Tools, kind: Kind) void {
     const w = self.window();
     const path = self.sources.items[0];
     if (self.from_doc) {
@@ -318,7 +323,7 @@ fn unlock(self: *Tools) void {
         if (doc.isUnrestricted(path, w.session.password) catch false) return self.unlocked();
         return dialogs.promptPassword(self.parent(), tr("Enter the permissions password to change the protection."), Tools, self, onOwnerPassword);
     }
-    if (self.kind == .unprotect and self.sources.items.len == 1) if (Document.newContext()) |ctx| {
+    if (kind == .unprotect and self.sources.items.len == 1) if (Document.newContext()) |ctx| {
         defer Document.freeContext(ctx);
         if (Document.inspectFile(ctx, path)) |info| if (info.needs_password)
             return dialogs.promptPassword(self.parent(), tr("Enter the password to remove protection."), Tools, self, onFilePassword);
@@ -340,16 +345,17 @@ fn onFilePassword(self: *Tools, pw: [:0]const u8) void {
 }
 
 fn unlocked(self: *Tools) void {
-    switch (self.kind) {
+    if (self.pending != .rewrite) return;
+    switch (self.pending.rewrite.kind) {
         .protect => tools.password.show(self.window().allocator, self.parent(), self.dirty(), Tools, self, onProtectChosen),
-        .unprotect => self.chooseRewriteDest(.{ .encryption = .remove }),
+        .unprotect => self.rewriteTo(.{ .encryption = .remove }),
         else => {},
     }
 }
 
 fn onProtectChosen(self: *Tools, opts: tools.password.Options) void {
     self.secrets = opts;
-    self.chooseRewriteDest(.{ .encryption = .{ .protect = .{
+    self.rewriteTo(.{ .encryption = .{ .protect = .{
         .user_password = self.secrets.user.slice(),
         .owner_password = self.secrets.owner.slice(),
         .allow = self.secrets.allow,
@@ -357,58 +363,46 @@ fn onProtectChosen(self: *Tools, opts: tools.password.Options) void {
 }
 
 /// Ask where to write the copy, named after the file, or the copies
-fn chooseRewriteDest(self: *Tools, opts: Document.RewriteOptions) void {
-    self.opts = opts;
-    if (self.sources.items.len > 1) return dialogs.showFolderDialog(self.parentWindow(), tr("Choose Output Folder"), Tools, self, onRewriteDest);
+fn rewriteTo(self: *Tools, opts: Document.RewriteOptions) void {
+    if (self.pending != .rewrite) return;
+    const rw = &self.pending.rewrite;
+    rw.opts = opts;
     var name_buf: [256]u8 = undefined;
-    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-{s}.pdf", .{ self.stem(), self.kind.suffix() }, 0) catch "document.pdf";
-    dialogs.showSaveDialog(self.parentWindow(), dialogs.fileDialog(self.kind.title(), .pdf), name.ptr, Tools, self, onRewriteDest);
-}
-
-fn onRewriteDest(self: *Tools, dest: [:0]const u8) void {
-    if (dest.len == 0) return self.forget();
-    if (self.dirty()) {
-        const session = &self.window().session;
-        session.save();
-        if (session.dirty) return self.forget();
-    }
-    self.start(.{ .rewrite = .{ .kind = self.kind, .opts = self.opts } }, dest);
+    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-{s}.pdf", .{ stem(self.sources.items[0]), rw.kind.suffix() }, 0) catch "document.pdf";
+    self.askDest(rw.kind.title(), self.sources.items.len > 1, name);
 }
 
 // ---- Merge, Split ----
 
-/// Merge PDFs, starting with `paths`
-pub fn merge(self: *Tools, paths: []const [:0]const u8) void {
-    if (!self.ready()) return;
-    tools.merge.show(self.window().allocator, self.parent(), paths, Tools, self, onMergeChosen);
-}
-
-/// Merge PDFs, starting with the open one, opened with its password
-pub fn mergeDocument(self: *Tools) void {
-    if (!self.useDocument()) return;
-    tools.merge.show(self.window().allocator, self.parent(), &.{self.sources.items[0]}, Tools, self, onMergeChosen);
+/// Merge PDFs, starting with the open one, opened with its password, else with those
+/// selected on the start page
+pub fn merge(self: *Tools) void {
+    const w = self.window();
+    if (w.doc) |doc| {
+        if (doc.isPdf() and self.useDocument()) tools.merge.show(w.allocator, self.parent(), &.{self.sources.items[0]}, Tools, self, onMergeChosen);
+        return;
+    }
+    var paths = w.start_page.selectedPaths(w.allocator, true);
+    defer paths.deinit(w.allocator);
+    if (self.ready()) tools.merge.show(w.allocator, self.parent(), paths.items, Tools, self, onMergeChosen);
 }
 
 fn onMergeChosen(self: *Tools, opts: tools.merge.Options) void {
     if (opts.paths.len < 2 or !self.setSources(opts.paths)) return self.forget();
-    dialogs.showSaveDialog(self.parentWindow(), dialogs.fileDialog(tr("Save Merged PDF"), .pdf), "merged.pdf", Tools, self, onMergeDest);
+    self.pending = .merge;
+    self.askDest(tr("Save Merged PDF"), false, "merged.pdf");
 }
 
-fn onMergeDest(self: *Tools, dest: [:0]const u8) void {
-    if (dest.len == 0) return self.forget();
-    self.start(.merge, dest);
-}
-
-/// Split the open PDF
-pub fn splitDocument(self: *Tools) void {
-    if (!self.useDocument()) return;
-    self.showSplit();
-}
-
-/// Split `path`, the PDF selected on the start page
-pub fn splitFile(self: *Tools, path: [:0]const u8) void {
-    if (!self.ready()) return;
-    if (self.setSources(&.{path})) self.showSplit();
+/// Split the open PDF, else the one selected on the start page
+pub fn split(self: *Tools) void {
+    const w = self.window();
+    if (w.doc) |doc| {
+        if (doc.isPdf() and self.useDocument()) self.showSplit();
+        return;
+    }
+    var paths = w.start_page.selectedPaths(w.allocator, true);
+    defer paths.deinit(w.allocator);
+    if (paths.items.len == 1 and self.ready() and self.setSources(paths.items)) self.showSplit();
 }
 
 fn showSplit(self: *Tools) void {
@@ -425,71 +419,53 @@ fn showSplit(self: *Tools) void {
         self.forget();
         return w.showToast(tr("The PDF has no pages"));
     }
-    self.page_count = count;
+    self.pending = .{ .split = .{ .opts = .{}, .page_count = count } };
     tools.split.show(w.allocator, self.parent(), ui.basename(path).ptr, count, Tools, self, onSplitChosen);
 }
 
 fn onSplitChosen(self: *Tools, opts: tools.split.Options) void {
-    self.split_opts = opts;
-    if (opts.mode != .range) return dialogs.showFolderDialog(self.parentWindow(), tr("Choose Output Folder"), Tools, self, onSplitDest);
+    if (self.pending != .split) return;
+    self.pending.split.opts = opts;
     var name_buf: [256]u8 = undefined;
-    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-pages.pdf", .{self.stem()}, 0) catch "pages.pdf";
-    dialogs.showSaveDialog(self.parentWindow(), dialogs.fileDialog(tr("Save Extracted Pages"), .pdf), name.ptr, Tools, self, onSplitDest);
-}
-
-fn onSplitDest(self: *Tools, dest: [:0]const u8) void {
-    if (dest.len == 0) return self.forget();
-    self.start(.{ .split = .{ .opts = self.split_opts, .page_count = self.page_count } }, dest);
+    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-pages.pdf", .{stem(self.sources.items[0])}, 0) catch "pages.pdf";
+    self.askDest(tr("Save Extracted Pages"), opts.mode != .range, name);
 }
 
 // ---- Export ----
 
-/// Write the open document's pages in another format as shown, unsaved changes included
-pub fn exportDocument(self: *Tools) void {
-    self.showExport(null);
-}
-
-/// Extract Pages: export `pages` (0-based, in order) of the open document, as PDF
-pub fn extractPages(self: *Tools, pages: []const usize) void {
-    if (pages.len == 0) return;
-    self.showExport(.{ .format = .pdf, .pages = pages });
-}
-
-/// Export `paths`, the documents selected on the start page
-pub fn exportFiles(self: *Tools, paths: []const [:0]const u8) void {
-    if (paths.len == 0 or !self.ready()) return;
-    self.onExportFilesChosen(paths);
-}
-
-fn onExportFilesChosen(self: *Tools, paths: []const [:0]const u8) void {
-    if (!self.setSources(paths)) return;
+/// Write the open document's pages in another format as shown, unsaved changes included,
+/// else the documents selected on the start page
+pub fn exportDocuments(self: *Tools) void {
+    if (self.window().doc != null) return self.showExport(null);
+    if (!self.useSelected(false)) return;
     var own: ?tools.convert.Format = null;
-    self.page_count = 1;
+    var page_count: usize = 1;
     // Pages to pick from, and the format kept, as for an open document
     if (self.sources.items.len == 1) if (Document.newContext()) |ctx| {
         defer Document.freeContext(ctx);
         if (Document.inspectFile(ctx, self.sources.items[0])) |info| {
             if (info.is_pdf) own = .pdf;
             if (info.page_count) |n| if (n > 0) {
-                self.page_count = n;
+                page_count = n;
             };
         }
     };
-    tools.convert.show(self.window().allocator, self.parent(), own, self.page_count, null, Tools, self, onExportFilesOptions);
+    self.pending = .{ .export_files = .{ .opts = .{}, .page_count = page_count } };
+    tools.convert.show(self.window().allocator, self.parent(), own, page_count, null, Tools, self, onExportFilesChosen);
 }
 
-fn onExportFilesOptions(self: *Tools, opts: tools.convert.Options) void {
-    self.convert = opts;
-    if (opts.format.perPage() or self.sources.items.len > 1)
-        return dialogs.showFolderDialog(self.parentWindow(), tr("Choose Output Folder"), Tools, self, onExportFilesDest);
+fn onExportFilesChosen(self: *Tools, opts: tools.convert.Options) void {
+    if (self.pending != .export_files) return;
+    self.pending.export_files.opts = opts;
     var name_buf: [256]u8 = undefined;
-    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}.{s}", .{ self.stem(), opts.format.extension() }, 0) catch "document";
-    dialogs.showSaveDialog(self.parentWindow(), dialogs.fileDialog(tr("Export"), opts.format.files()), name.ptr, Tools, self, onExportFilesDest);
+    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}.{s}", .{ stem(self.sources.items[0]), opts.format.extension() }, 0) catch "document";
+    self.askDest(tr("Export"), opts.format.perPage() or self.sources.items.len > 1, name);
 }
 
-fn onExportFilesDest(self: *Tools, dest: [:0]const u8) void {
-    if (dest.len == 0) return self.forget();
-    self.start(.{ .export_files = .{ .opts = self.convert, .page_count = self.page_count } }, dest);
+/// Extract Pages: export `pages` (0-based, in order) of the open document, as PDF
+pub fn extractPages(self: *Tools, pages: []const usize) void {
+    if (pages.len == 0) return;
+    self.showExport(.{ .format = .pdf, .pages = pages });
 }
 
 fn showExport(self: *Tools, preset: ?tools.convert.Preset) void {
@@ -501,11 +477,6 @@ fn showExport(self: *Tools, preset: ?tools.convert.Preset) void {
     tools.convert.show(w.allocator, self.parent(), own, doc.pageCount(), preset, Tools, self, onConvertChosen);
 }
 
-/// The open document's file name without its extension
-fn docStem(self: *Tools) []const u8 {
-    return std.Io.Dir.path.stem(self.window().session.path orelse return "document");
-}
-
 fn onConvertChosen(self: *Tools, opts: tools.convert.Options) void {
     const w = self.window();
     self.convert = opts;
@@ -513,17 +484,18 @@ fn onConvertChosen(self: *Tools, opts: tools.convert.Options) void {
         return dialogs.showFolderDialog(self.parentWindow(), null, Tools, self, onExportFolder);
     var name_buf: [256]u8 = undefined;
     const doc = w.doc orelse return;
+    const doc_stem = stem(w.session.path);
     // Copied PDF pages are named apart, as the open file can't be overwritten
     if (opts.format == .pdf and doc.isPdf()) {
         const pages = self.exportPages(doc) orelse return;
         defer w.allocator.free(pages);
         const name = if (pages.len == 1)
-            std.fmt.bufPrintSentinel(&name_buf, "{s} (page {d}).pdf", .{ self.docStem(), pages[0] + 1 }, 0) catch "page.pdf"
+            std.fmt.bufPrintSentinel(&name_buf, "{s} (page {d}).pdf", .{ doc_stem, pages[0] + 1 }, 0) catch "page.pdf"
         else
-            std.fmt.bufPrintSentinel(&name_buf, "{s} (pages).pdf", .{self.docStem()}, 0) catch "pages.pdf";
+            std.fmt.bufPrintSentinel(&name_buf, "{s} (pages).pdf", .{doc_stem}, 0) catch "pages.pdf";
         return dialogs.showSaveDialog(self.parentWindow(), dialogs.fileDialog(tr("Export"), .pdf), name.ptr, Tools, self, onExtractFile);
     }
-    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}.{s}", .{ self.docStem(), opts.format.extension() }, 0) catch "document";
+    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}.{s}", .{ doc_stem, opts.format.extension() }, 0) catch "document";
     dialogs.showSaveDialog(self.parentWindow(), dialogs.fileDialog(tr("Export"), opts.format.files()), name.ptr, Tools, self, onExportFile);
 }
 
@@ -560,17 +532,15 @@ fn onExportFile(self: *Tools, dest: [:0]const u8) void {
     var opt_buf: [32]u8 = undefined;
     var done_buf: [300]u8 = undefined;
     const done = i18n.print(&done_buf, tr("Exported %s"), .{ui.basename(dest).ptr});
-    self.exporting.start(w, doc, pages, dest, self.convert.format.writer(), self.convert.writerOptions(&opt_buf), true, done);
+    self.exporting.start(doc, pages, dest, self.convert.format.writer(), self.convert.writerOptions(&opt_buf), true, done);
 }
 
-/// Images are named after the file and page number, zero-padded to sort
 fn onExportFolder(self: *Tools, folder: [:0]const u8) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    const digits = std.math.log10_int(@max(doc.pageCount(), 1)) + 1;
     var path_buf: [4096]u8 = undefined;
     const format = self.convert.format;
-    const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}-%0{d}d.{s}", .{ folder, self.docStem(), digits, format.extension() }, 0) catch {
+    const path = format.pagePath(&path_buf, folder, stem(w.session.path), doc.pageCount()) catch {
         std.log.warn("export path too long in {s}", .{folder});
         w.showToast(tr("Couldn't export"));
         return;
@@ -580,7 +550,7 @@ fn onExportFolder(self: *Tools, folder: [:0]const u8) void {
     var done_buf: [300]u8 = undefined;
     const n = pages.len;
     const done = i18n.print(&done_buf, i18n.trn("Exported %d image to %s", "Exported %d images to %s", n), .{ @as(c_int, @intCast(n)), ui.basename(folder).ptr });
-    self.exporting.start(w, doc, pages, path, format.writer(), self.convert.writerOptions(&opt_buf), false, done);
+    self.exporting.start(doc, pages, path, format.writer(), self.convert.writerOptions(&opt_buf), false, done);
 }
 
 // ---- Background job ----
@@ -714,7 +684,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
         .split => |sp| w.showToast(if (sp.opts.mode == .range)
             i18n.print(&buf, tr("Saved %s"), .{name})
         else
-            i18n.print(&buf, i18n.trn("Created %d PDF in %s", "Created %d PDFs in %s", job.created), .{ @as(c_int, @intCast(job.created)), name })),
+            i18n.print(&buf, i18n.trn("Created %d PDF in %s", "Created %d PDFs in %s", job.succeeded), .{ ok_c, name })),
         .export_files => |ex| w.showToast(if (n == 1 and !ex.opts.format.perPage())
             i18n.print(&buf, tr("Exported %s"), .{name})
         else if (job.failed > 0)

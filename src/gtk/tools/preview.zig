@@ -6,6 +6,7 @@ const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const tools = @import("../tools.zig");
+const Document = @import("core").Document;
 
 /// Most of the window, for a larger preview; narrow windows stack it, as `besideSettings` sets
 pub fn fitToWindow(d: tools.Dialog, parent: *c.GtkWidget) void {
@@ -24,6 +25,123 @@ pub const Preview = struct {
     prev: *c.GtkWidget,
     next: *c.GtkWidget,
     label: *c.GtkWidget,
+    /// Shown by `show`, which back and forward step from
+    index: usize = 0,
+    count: usize = 1,
+    /// Set while the slider follows the preview, so it doesn't move it back
+    sliding: bool = false,
+
+    /// Fewer than this step through with the buttons alone
+    const SLIDER_MIN = 10;
+
+    /// `S` has this as its `preview` field; the buttons and slider call `goTo` with an
+    /// index, which then calls `show`, and `draw` draws the area
+    pub fn connect(
+        self: *Preview,
+        comptime S: type,
+        state: *S,
+        comptime goTo: fn (*S, usize) void,
+        draw: c.GtkDrawingAreaDrawFunc,
+    ) void {
+        const Nav = struct {
+            fn onPrev(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+                const s = ui.cast(*S, data.?);
+                goTo(s, s.preview.index -| 1);
+            }
+            fn onNext(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+                const s = ui.cast(*S, data.?);
+                goTo(s, @min(s.preview.index + 1, s.preview.count -| 1));
+            }
+            fn onSlide(range: *c.GtkRange, data: ?*anyopaque) callconv(.c) void {
+                const s = ui.cast(*S, data.?);
+                if (s.preview.sliding) return;
+                goTo(s, @intFromFloat(@max(0, @round(c.gtk_range_get_value(range)))));
+            }
+        };
+        ui.connect(self.prev, "clicked", &Nav.onPrev, state);
+        ui.connect(self.next, "clicked", &Nav.onNext, state);
+        ui.connect(self.slider, "value-changed", &Nav.onSlide, state);
+        c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, self.area), draw, state, null);
+    }
+
+    /// At `index` of `count`, labelled `label`, and drawn again
+    pub fn show(self: *Preview, label: [*:0]const u8, index: usize, count: usize) void {
+        self.index = index;
+        self.count = count;
+        c.gtk_label_set_text(ui.cast(*c.GtkLabel, self.label), label);
+        c.gtk_widget_set_sensitive(self.prev, @intFromBool(index > 0));
+        c.gtk_widget_set_sensitive(self.next, @intFromBool(index + 1 < count));
+        c.gtk_widget_set_visible(self.slider, @intFromBool(count >= SLIDER_MIN));
+        self.sliding = true;
+        defer self.sliding = false;
+        const range = ui.cast(*c.GtkRange, self.slider);
+        c.gtk_range_set_range(range, 0, @floatFromInt(@max(count, 2) - 1));
+        c.gtk_range_set_value(range, @floatFromInt(index));
+        c.gtk_widget_queue_draw(self.area);
+    }
+};
+
+/// A sheet `width` by `height` fitted in the area, in its pixels; `fit` scales to them
+pub const Sheet = struct { x: f64, y: f64, w: f64, h: f64, fit: f64 };
+
+/// Fit a sheet in the `width` by `height` area and draw it blank, with an edge against
+/// the dialog; null if there is no room
+pub fn drawSheet(cr: *c.cairo_t, width: c_int, height: c_int, sheet_w: f64, sheet_h: f64) ?Sheet {
+    const pad = 8.0;
+    const w: f64 = @floatFromInt(width);
+    const h: f64 = @floatFromInt(height);
+    const fit = @min((w - 2 * pad) / sheet_w, (h - 2 * pad) / sheet_h);
+    if (fit <= 0) return null;
+    const sw = sheet_w * fit;
+    const sh = sheet_h * fit;
+    const s: Sheet = .{ .x = @round((w - sw) / 2), .y = @round((h - sh) / 2), .w = sw, .h = sh, .fit = fit };
+    c.cairo_rectangle(cr, s.x - 1, s.y - 1, sw + 2, sh + 2);
+    c.cairo_set_source_rgba(cr, 0, 0, 0, 0.2);
+    c.cairo_fill(cr);
+    c.cairo_rectangle(cr, s.x, s.y, sw, sh);
+    c.cairo_set_source_rgb(cr, 1, 1, 1);
+    c.cairo_fill(cr);
+    return s;
+}
+
+/// Device pixels per area pixel
+pub fn scaleFactor(area: ?*c.GtkDrawingArea) f64 {
+    return @floatFromInt(@max(1, c.gtk_widget_get_scale_factor(ui.cast(*c.GtkWidget, area.?))));
+}
+
+/// A page rendered for the preview, kept while it is shown
+pub const Page = struct {
+    pix: Document.RenderedPixmap,
+    surface: *c.cairo_surface_t,
+
+    /// `page` at `scale`, in device pixels; null if cairo can't take MuPDF's rows as they are
+    pub fn render(doc: *Document, page: usize, scale: f64) ?Page {
+        const pix = doc.renderPageForPrint(page, @floatCast(scale), 0) orelse return null;
+        if (pix.stride != c.cairo_format_stride_for_width(c.CAIRO_FORMAT_RGB24, pix.width)) {
+            pix.deinit();
+            return null;
+        }
+        const surface = c.cairo_image_surface_create_for_data(pix.samples, c.CAIRO_FORMAT_RGB24, pix.width, pix.height, pix.stride) orelse {
+            pix.deinit();
+            return null;
+        };
+        return .{ .pix = pix, .surface = surface };
+    }
+
+    pub fn deinit(self: Page) void {
+        c.cairo_surface_destroy(self.surface);
+        self.pix.deinit();
+    }
+
+    /// At (`x`, `y`), in an area of `sf` device pixels per pixel
+    pub fn paint(self: Page, cr: *c.cairo_t, x: f64, y: f64, sf: f64) void {
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
+        c.cairo_translate(cr, x, y);
+        c.cairo_scale(cr, 1 / sf, 1 / sf);
+        c.cairo_set_source_surface(cr, self.surface, 0, 0);
+        c.cairo_paint(cr);
+    }
 };
 
 /// A page as it will look, left of the settings; above them in a narrow window. Back and

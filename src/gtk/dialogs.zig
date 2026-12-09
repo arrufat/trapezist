@@ -419,7 +419,7 @@ pub fn showOpenMultipleDialog(
             defer c.g_object_unref(list);
             const n = c.g_list_model_get_n_items(list);
             if (n == 0) return;
-            var paths: std.ArrayList([:0]u8) = .empty;
+            var paths: std.ArrayList([:0]const u8) = .empty;
             defer {
                 for (paths.items) |p| gpa.free(p);
                 paths.deinit(gpa);
@@ -436,10 +436,7 @@ pub fn showOpenMultipleDialog(
                 };
             }
             if (paths.items.len == 0) return;
-            const slices = gpa.alloc([:0]const u8, paths.items.len) catch return;
-            defer gpa.free(slices);
-            for (paths.items, slices) |p, *s| s.* = p;
-            onChosen(ui.cast(*T, data.?), slices);
+            onChosen(ui.cast(*T, data.?), paths.items);
         }
     };
     defer c.g_object_unref(dialog);

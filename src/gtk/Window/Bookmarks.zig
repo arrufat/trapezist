@@ -24,10 +24,13 @@ fn window(self: *Bookmarks) *Window {
 }
 
 /// The outline, only when editable (PDFs)
-fn outline(self: *Bookmarks) ?[]const Document.OutlineItem {
+fn pdf(self: *Bookmarks) ?*Document {
     const doc = self.window().doc orelse return null;
-    if (!doc.isPdf()) return null;
-    return doc.getOutline();
+    return if (doc.isPdf()) doc else null;
+}
+
+fn outline(self: *Bookmarks) ?[]const Document.OutlineItem {
+    return (self.pdf() orelse return null).getOutline();
 }
 
 /// Ask the name of a bookmark at `y_pt` on `page`
@@ -55,11 +58,10 @@ pub fn addAtView(self: *Bookmarks) void {
 fn onAddNamed(self: *Bookmarks, title: [:0]const u8) void {
     const at = self.adding orelse return;
     self.adding = null;
-    const items = self.outline() orelse return;
+    const doc = self.pdf() orelse return;
     const w = self.window();
-    const new = bookmarks.insert(w.allocator, items, .{ .title = title, .page = at.page, .y_pt = at.y_pt, .depth = 0 }) catch return;
-    defer w.allocator.free(new);
-    self.write(new, bookmarks.inserted(new));
+    const i = doc.addBookmark(title, at.page, at.y_pt) catch return w.showDocError(tr("Couldn't edit the bookmarks"));
+    w.sidebar.selectOutline(i);
 }
 
 /// Ask a new name for bookmark `index`
@@ -77,18 +79,10 @@ fn onRenamed(self: *Bookmarks, title: [:0]const u8) void {
 
 /// Apply `e` to bookmark `index`, keeping it selected
 pub fn edit(self: *Bookmarks, index: usize, e: bookmarks.Edit) void {
-    const items = self.outline() orelse return;
+    const doc = self.pdf() orelse return;
     const w = self.window();
-    const new = (bookmarks.apply(w.allocator, items, index, e) catch return) orelse return;
-    defer w.allocator.free(new);
-    self.write(new, bookmarks.indexAfter(items, index, e, new.len));
-}
-
-fn write(self: *Bookmarks, items: []const Document.OutlineItem, select: usize) void {
-    const w = self.window();
-    const doc = w.doc orelse return;
-    doc.setOutline(items) catch return w.showDocError(tr("Couldn't edit the bookmarks"));
-    if (items.len > 0) w.sidebar.selectOutline(select);
+    const i = doc.editBookmark(index, e) catch return w.showDocError(tr("Couldn't edit the bookmarks"));
+    w.sidebar.selectOutline(i orelse return);
 }
 
 /// Run `action` on the bookmark the outline's menu was opened on

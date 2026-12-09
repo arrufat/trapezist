@@ -93,29 +93,22 @@ const State = struct {
     size: *c.AdwSpinRow,
     color: *c.GtkColorDialogButton,
     opacity: *c.AdwSpinRow,
+    source: Source,
     /// None for files not open, which are marked on every page
     pages: ?PagePicker,
-    current: usize,
-    page_count: usize,
-    /// None for files not open
-    doc: ?*Document,
     /// Files not open, and the list they are chosen in
     file_list: ?*FileList = null,
     /// `file_list`'s files, as the preview knows them; it shows each in turn up to the
     /// first that won't open, as the numbers shown on later ones would be wrong. Owned
     files: []File = &.{},
-    io: ?std.Io = null,
     /// The one of `files` open for the preview, `file_open`
     file_doc: ?*Document = null,
     file_open: usize = 0,
-    preview: ?Preview,
+    preview: Preview,
     /// Which of the chosen pages the preview shows
     preview_index: usize = 0,
-    /// Set while the slider follows the preview, so it doesn't move it back
-    sliding: bool = false,
     /// The page drawn under the preview's mark, as rendered for `shown_page` at `shown_px` wide
-    shown: ?Document.RenderedPixmap = null,
-    surface: ?*c.cairo_surface_t = null,
+    shown: ?preview_pane.Page = null,
     shown_page: usize = 0,
     shown_file: usize = 0,
     shown_px: c_int = 0,
@@ -124,7 +117,7 @@ const State = struct {
     /// The Position chosen before, to start a custom spot where the mark was
     last_place: usize = 0,
     /// The page as last drawn in the preview, in its own pixels, for dragging the mark
-    sheet: ?struct { x: f64, y: f64, w: f64, h: f64 } = null,
+    sheet: ?preview_pane.Sheet = null,
     /// Where a drag in the preview began
     drag_from: [2]f64 = .{ 0, 0 },
 
@@ -133,6 +126,14 @@ const State = struct {
         if (self.file_doc) |d| d.deinit();
         freeFiles(self.allocator, self.files);
         if (self.file_list) |f| f.destroy();
+    }
+
+    /// The open document's page the dialog was asked from
+    fn current(self: *const State) usize {
+        return switch (self.source) {
+            .doc => |s| s.current,
+            .files => 0,
+        };
     }
 };
 
@@ -160,7 +161,7 @@ fn onFilesChanged(data: ?*anyopaque) void {
     for (paths) |path| {
         const known = for (state.files) |f| {
             if (std.mem.eql(u8, f.path, path)) break f.pages;
-        } else countPages(state.allocator, state.io.?, path);
+        } else countPages(state.allocator, state.source.files.io, path);
         const copy = state.allocator.dupeSentinel(u8, path, 0) catch break;
         files[done] = .{ .path = copy, .pages = known };
         done += 1;
@@ -184,23 +185,24 @@ fn previewedPages(state: *const State) struct { pages: usize, all: bool } {
 /// The document to draw `file` from: the open one, else that file, opened in place of
 /// the last
 fn previewDoc(state: *State, file: usize) ?*Document {
-    if (state.doc) |d| return d;
+    const io = switch (state.source) {
+        .doc => |s| return s.doc,
+        .files => |s| s.io,
+    };
     if (state.file_doc) |d| if (state.file_open == file) return d;
     if (file >= state.files.len) return null;
     dropShown(state);
     if (state.file_doc) |d| d.deinit();
     state.file_doc = null;
     var err_buf: [256]u8 = undefined;
-    const d = Document.open(state.allocator, state.io.?, state.files[file].path, null, &err_buf) catch return null;
+    const d = Document.open(state.allocator, io, state.files[file].path, null, &err_buf) catch return null;
     state.file_doc = d;
     state.file_open = file;
     return d;
 }
 
 fn dropShown(state: *State) void {
-    if (state.surface) |s| c.cairo_surface_destroy(s);
     if (state.shown) |p| p.deinit();
-    state.surface = null;
     state.shown = null;
 }
 
@@ -221,12 +223,11 @@ pub fn show(
         .bates => tools.Dialog.create(tr("Add Bates Numbers"), tr("_Number"), false),
     };
 
-    const doc: ?*Document, const current: usize = switch (source) {
-        .doc => |s| .{ s.doc, s.current },
-        .files => .{ null, 0 },
+    const doc: ?*Document = switch (source) {
+        .doc => |s| s.doc,
+        .files => null,
     };
-    const page_count = if (doc) |dd| dd.pageCount() else 0;
-    const preview: ?Preview = preview_pane.besideSettings(d);
+    const preview = preview_pane.besideSettings(d);
 
     const g = d.group("", null);
     var text_buf: [65]u8 = undefined;
@@ -250,7 +251,7 @@ pub fn show(
     const opacity = rows.spinRow(lg, tr("Opacity"), null, 5, 100, l.opacity);
     rows.setUnit(opacity, "%");
 
-    const pages: ?PagePicker = if (doc != null) PagePicker.add(d.group("", null), l.pages, page_count) else null;
+    const pages: ?PagePicker = if (doc) |dd| PagePicker.add(d.group("", null), l.pages, dd.pageCount()) else null;
 
     state.* = .{
         .allocator = allocator,
@@ -264,29 +265,18 @@ pub fn show(
         .size = size,
         .color = color,
         .opacity = opacity,
+        .source = source,
         .pages = pages,
-        .current = current,
-        .page_count = page_count,
-        .doc = doc,
-        .io = switch (source) {
-            .doc => null,
-            .files => |s| s.io,
-        },
         .preview = preview,
     };
-    if (preview) |pv| {
-        ui.connect(pv.prev, "clicked", &onPrev, state);
-        ui.connect(pv.next, "clicked", &onNext, state);
-        ui.connect(pv.slider, "value-changed", &onSlide, state);
-        c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, pv.area), &onDraw, state, null);
-        // Dragging on the page puts the mark there
-        const drag = c.gtk_gesture_drag_new();
-        c.gtk_widget_add_controller(pv.area, ui.cast(*c.GtkEventController, drag));
-        ui.connect(drag, "drag-begin", &onDragBegin, state);
-        ui.connect(drag, "drag-update", &onDragUpdate, state);
-        c.gtk_widget_set_cursor_from_name(pv.area, "move");
-        c.gtk_widget_set_tooltip_text(pv.area, tr("Drag to Place the Mark"));
-    }
+    state.preview.connect(State, state, goTo, &onDraw);
+    // Dragging on the page puts the mark there
+    const drag = c.gtk_gesture_drag_new();
+    c.gtk_widget_add_controller(preview.area, ui.cast(*c.GtkEventController, drag));
+    ui.connect(drag, "drag-begin", &onDragBegin, state);
+    ui.connect(drag, "drag-update", &onDragUpdate, state);
+    c.gtk_widget_set_cursor_from_name(preview.area, "move");
+    c.gtk_widget_set_tooltip_text(preview.area, tr("Drag to Place the Mark"));
     ui.connect(text, "changed", &onTextChanged, state);
     if (start) |s| ui.connect(s, "notify::value", &onChanged, state);
     if (digits) |s| ui.connect(s, "notify::value", &onChanged, state);
@@ -310,9 +300,6 @@ pub fn show(
     update(state);
     d.present(parent, State, state);
 }
-
-/// Fewer chosen pages than this step through with the buttons alone
-const SLIDER_MIN_PAGES = 10;
 
 fn textOf(state: *State) []const u8 {
     return std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, state.text)));
@@ -339,7 +326,7 @@ fn update(state: *State) void {
     var buf: [160]u8 = undefined;
     // How many pages get a number, if known: not past a file that won't open
     const count: usize = if (state.pages) |picker| count: {
-        const chosen = picker.choice().pages(state.allocator, state.current, state.page_count) orelse
+        const chosen = picker.choice().pages(state.allocator, state.current(), state.source.doc.doc.pageCount()) orelse
             return c.adw_action_row_set_subtitle(row, "");
         defer state.allocator.free(chosen);
         break :count chosen.len;
@@ -382,10 +369,7 @@ fn onAdd(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     l.opacity = c.adw_spin_row_get_value(state.opacity);
     l.at = state.at;
 
-    const files: []const [:0]u8 = if (state.file_list) |fl| fl.items() else &.{};
-    const paths = state.allocator.alloc([:0]const u8, files.len) catch return;
-    defer state.allocator.free(paths);
-    for (files, paths) |f, *p| p.* = f;
+    const paths: []const [:0]const u8 = if (state.file_list) |fl| fl.items() else &.{};
     const opts: Options = .{
         .kind = state.kind,
         .pages = l.pages,
@@ -478,7 +462,7 @@ const Shown = struct { file: usize = 0, page: usize, index: usize, count: usize 
 /// The chosen page the preview is at, else the current one; for files, a page of them
 /// all, counted on from one to the next
 fn shownPage(state: *State) Shown {
-    const alone: Shown = .{ .page = state.current, .index = 0, .count = 1 };
+    const alone: Shown = .{ .page = state.current(), .index = 0, .count = 1 };
     if (state.file_list != null) {
         const total = previewedPages(state).pages;
         if (total == 0) return alone;
@@ -492,7 +476,7 @@ fn shownPage(state: *State) Shown {
         return alone;
     }
     const picker = state.pages orelse return alone;
-    const chosen = picker.choice().pages(state.allocator, state.current, state.page_count) orelse return alone;
+    const chosen = picker.choice().pages(state.allocator, state.current(), state.source.doc.doc.pageCount()) orelse return alone;
     defer state.allocator.free(chosen);
     if (chosen.len == 0) return alone;
     const i = @min(state.preview_index, chosen.len - 1);
@@ -500,10 +484,8 @@ fn shownPage(state: *State) Shown {
 }
 
 fn updatePreview(state: *State) void {
-    const pv = state.preview orelse return;
+    const pv = &state.preview;
     const at = shownPage(state);
-    var buf: [64]u8 = undefined;
-    c.gtk_label_set_text(ui.cast(*c.GtkLabel, pv.label), i18n.print(&buf, tr("Page %d"), .{@as(c_int, @intCast(at.page + 1))}).ptr);
     c.gtk_widget_set_visible(pv.name, @intFromBool(state.files.len > 1));
     if (state.files.len > 1) {
         // The end of the path, so ended as it is
@@ -511,36 +493,13 @@ fn updatePreview(state: *State) void {
         const name = std.fs.path.basename(path);
         c.gtk_label_set_text(ui.cast(*c.GtkLabel, pv.name), path[path.len - name.len ..].ptr);
     }
-    c.gtk_widget_set_sensitive(pv.prev, @intFromBool(at.index > 0));
-    c.gtk_widget_set_sensitive(pv.next, @intFromBool(at.index + 1 < at.count));
-    c.gtk_widget_set_visible(pv.slider, @intFromBool(at.count >= SLIDER_MIN_PAGES));
-    state.sliding = true;
-    defer state.sliding = false;
-    const range = ui.cast(*c.GtkRange, pv.slider);
-    c.gtk_range_set_range(range, 0, @floatFromInt(@max(at.count, 2) - 1));
-    c.gtk_range_set_value(range, @floatFromInt(at.index));
-    c.gtk_widget_queue_draw(pv.area);
+    var buf: [64]u8 = undefined;
+    pv.show(i18n.print(&buf, tr("Page %d"), .{@as(c_int, @intCast(at.page + 1))}).ptr, at.index, at.count);
 }
 
-fn step(state: *State, forward: bool) void {
-    const at = shownPage(state);
-    state.preview_index = if (forward) @min(at.index + 1, at.count - 1) else at.index -| 1;
+fn goTo(state: *State, index: usize) void {
+    state.preview_index = index;
     updatePreview(state);
-}
-
-fn onSlide(range: *c.GtkRange, data: ?*anyopaque) callconv(.c) void {
-    const state = ui.cast(*State, data.?);
-    if (state.sliding) return;
-    state.preview_index = @intFromFloat(@max(0, @round(c.gtk_range_get_value(range))));
-    updatePreview(state);
-}
-
-fn onPrev(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
-    step(ui.cast(*State, data.?), false);
-}
-
-fn onNext(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
-    step(ui.cast(*State, data.?), true);
 }
 
 /// What the preview's page gets: the watermark, or its Bates number, `index` pages into
@@ -563,46 +522,24 @@ fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c
     const doc = previewDoc(state, at.file) orelse return;
     if (page >= doc.pageCount()) return;
     const size = doc.page_sizes[page];
-    const pad = 8.0;
-    const w: f64 = @floatFromInt(width);
-    const h: f64 = @floatFromInt(height);
-    const fit = @min((w - 2 * pad) / size.width, (h - 2 * pad) / size.height);
-    if (fit <= 0) return;
-    const pw = size.width * fit;
-    const ph = size.height * fit;
-    const ox = @round((w - pw) / 2);
-    const oy = @round((h - ph) / 2);
-    state.sheet = .{ .x = ox, .y = oy, .w = pw, .h = ph };
+    const sheet = preview_pane.drawSheet(cr, width, height, size.width, size.height) orelse return;
+    state.sheet = sheet;
+    const fit = sheet.fit;
+    const ox = sheet.x;
+    const oy = sheet.y;
+    const pw = sheet.w;
+    const ph = sheet.h;
 
-    const sf: f64 = @floatFromInt(@max(1, c.gtk_widget_get_scale_factor(ui.cast(*c.GtkWidget, area.?))));
+    const sf = preview_pane.scaleFactor(area);
     const px: c_int = @intFromFloat(@round(pw * sf));
-    if (state.surface == null or state.shown_page != page or state.shown_file != at.file or state.shown_px != px) {
+    if (state.shown == null or state.shown_page != page or state.shown_file != at.file or state.shown_px != px) {
         dropShown(state);
         state.shown_page = page;
         state.shown_file = at.file;
         state.shown_px = px;
-        if (doc.renderPageForPrint(page, @floatCast(fit * sf), 0)) |pix| {
-            state.shown = pix;
-            if (pix.stride == c.cairo_format_stride_for_width(c.CAIRO_FORMAT_RGB24, pix.width))
-                state.surface = c.cairo_image_surface_create_for_data(pix.samples, c.CAIRO_FORMAT_RGB24, pix.width, pix.height, pix.stride);
-        }
+        state.shown = preview_pane.Page.render(doc, page, fit * sf);
     }
-
-    // The sheet, with an edge against the dialog
-    c.cairo_rectangle(cr, ox - 1, oy - 1, pw + 2, ph + 2);
-    c.cairo_set_source_rgba(cr, 0, 0, 0, 0.2);
-    c.cairo_fill(cr);
-    c.cairo_rectangle(cr, ox, oy, pw, ph);
-    c.cairo_set_source_rgb(cr, 1, 1, 1);
-    c.cairo_fill(cr);
-    if (state.surface) |s| {
-        c.cairo_save(cr);
-        c.cairo_translate(cr, ox, oy);
-        c.cairo_scale(cr, 1 / sf, 1 / sf);
-        c.cairo_set_source_surface(cr, s, 0, 0);
-        c.cairo_paint(cr);
-        c.cairo_restore(cr);
-    }
+    if (state.shown) |shown| shown.paint(cr, ox, oy, sf);
 
     const text = previewText(state, at.index) orelse return;
     defer state.allocator.free(text);

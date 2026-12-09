@@ -86,30 +86,40 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
 
 /* ---- Strings ---- */
 
-/* A Java string from UTF-8, decoded to UTF-16 by hand; invalid bytes become U+FFFD */
+/* The code point that UTF-8 starts at *p, moving *p past it; invalid bytes become U+FFFD.
+ * One decoder for strings and offsets, so search matches land where they are. */
+static uint32_t next_cp(const unsigned char **p, const unsigned char *end) {
+    const unsigned char *s = *p;
+    uint32_t c = *s++;
+    int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+    if (c >= 0x80 && extra == 0) c = 0xFFFD;
+    else if (extra) {
+        c &= 0x3F >> extra;
+        for (int i = 0; i < extra; i++) {
+            if (s >= end || (*s & 0xC0) != 0x80) { c = 0xFFFD; break; }
+            c = (c << 6) | (*s++ & 0x3F);
+        }
+    }
+    *p = s;
+    return c > 0x10FFFF ? 0xFFFD : c;
+}
+
+/* A Java string from UTF-8, decoded to UTF-16 by hand */
 static jstring utf8_to_jstring(JNIEnv *env, const char *s, size_t len) {
+    /* Never more units than bytes: only 4-byte sequences take two */
     jchar stack[256];
     jchar *out = len <= 256 ? stack : malloc(len * sizeof(jchar));
     if (!out) return NULL;
     size_t n = 0;
     const unsigned char *p = (const unsigned char *)s, *end = p + len;
     while (p < end) {
-        uint32_t c = *p++;
-        int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
-        if (c >= 0x80 && extra == 0) c = 0xFFFD;
-        else if (extra) {
-            c &= 0x3F >> extra;
-            for (int i = 0; i < extra; i++) {
-                if (p >= end || (*p & 0xC0) != 0x80) { c = 0xFFFD; break; }
-                c = (c << 6) | (*p++ & 0x3F);
-            }
-        }
-        if (c >= 0x10000 && c <= 0x10FFFF) {
+        uint32_t c = next_cp(&p, end);
+        if (c >= 0x10000) {
             c -= 0x10000;
             out[n++] = (jchar)(0xD800 + (c >> 10));
             out[n++] = (jchar)(0xDC00 + (c & 0x3FF));
         } else {
-            out[n++] = (jchar)(c > 0x10FFFF ? 0xFFFD : c);
+            out[n++] = (jchar)c;
         }
     }
     jstring str = (*env)->NewString(env, out, (jsize)n);
@@ -117,17 +127,11 @@ static jstring utf8_to_jstring(JNIEnv *env, const char *s, size_t len) {
     return str;
 }
 
-/* How many UTF-16 units len bytes of UTF-8 make, as utf8_to_jstring decodes them */
+/* How many UTF-16 units len bytes of UTF-8 make in utf8_to_jstring */
 static jint utf16_length(const char *s, size_t len) {
     jint n = 0;
     const unsigned char *p = (const unsigned char *)s, *end = p + len;
-    while (p < end) {
-        uint32_t c = *p++;
-        int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
-        int i = 0;
-        while (i < extra && p < end && (*p & 0xC0) == 0x80) { p++; i++; }
-        n += extra == 3 && i == 3 ? 2 : 1;
-    }
+    while (p < end) n += next_cp(&p, end) >= 0x10000 ? 2 : 1;
     return n;
 }
 
@@ -330,6 +334,18 @@ static jobject pixmap_to_bitmap(JNIEnv *env, const tpz_pixmap *pix) {
     return bitmap;
 }
 
+/* A render's bitmap, freeing `pix`; null with an exception thrown if it failed */
+static jobject rendered(JNIEnv *env, jlong ctx, tpz_status st, tpz_pixmap *pix) {
+    if (st != TPZ_OK) {
+        // The render context's own message: the document's belongs to its thread
+        throw_status(env, st, st == TPZ_RENDER_FAILED ? tpz_render_error(CTX(ctx)) : NULL, "Can't draw this page");
+        return NULL;
+    }
+    jobject bitmap = pixmap_to_bitmap(env, pix);
+    tpz_pixmap_free(pix);
+    return bitmap;
+}
+
 /* The page, or with a positive clip_w only that tile, at `scale` pixels per point */
 JNIEXPORT jobject JNICALL Java_io_arrufat_trapezist_core_Native_renderPage(JNIEnv *env, jclass cls, jlong doc, jlong ctx,
                                                                            jint page, jfloat scale, jint rotation,
@@ -337,14 +353,7 @@ JNIEXPORT jobject JNICALL Java_io_arrufat_trapezist_core_Native_renderPage(JNIEn
     tpz_clip clip = {clip_x, clip_y, clip_w, clip_h};
     tpz_pixmap pix;
     tpz_status st = tpz_render_page(DOC(doc), CTX(ctx), page, scale, rotation, dark, clip_w > 0 ? &clip : NULL, &pix);
-    if (st != TPZ_OK) {
-        // The render context's own message: the document's belongs to its thread
-        throw_status(env, st, st == TPZ_RENDER_FAILED ? tpz_render_error(CTX(ctx)) : NULL, "Can't draw this page");
-        return NULL;
-    }
-    jobject bitmap = pixmap_to_bitmap(env, &pix);
-    tpz_pixmap_free(&pix);
-    return bitmap;
+    return rendered(env, ctx, st, &pix);
 }
 
 JNIEXPORT jobject JNICALL Java_io_arrufat_trapezist_core_Native_renderThumbnail(JNIEnv *env, jclass cls, jlong doc, jlong ctx,
@@ -352,13 +361,7 @@ JNIEXPORT jobject JNICALL Java_io_arrufat_trapezist_core_Native_renderThumbnail(
                                                                                 jboolean dark) {
     tpz_pixmap pix;
     tpz_status st = tpz_render_thumbnail(DOC(doc), CTX(ctx), page, width, height, dark, &pix);
-    if (st != TPZ_OK) {
-        throw_status(env, st, st == TPZ_RENDER_FAILED ? tpz_render_error(CTX(ctx)) : NULL, "Can't draw this page");
-        return NULL;
-    }
-    jobject bitmap = pixmap_to_bitmap(env, &pix);
-    tpz_pixmap_free(&pix);
-    return bitmap;
+    return rendered(env, ctx, st, &pix);
 }
 
 JNIEXPORT jobjectArray JNICALL Java_io_arrufat_trapezist_core_Native_outline(JNIEnv *env, jclass cls, jlong doc) {

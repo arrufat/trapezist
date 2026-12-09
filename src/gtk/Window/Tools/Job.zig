@@ -7,7 +7,6 @@ const c = @import("c");
 
 const Document = @import("core").Document;
 const mupdf = @import("core").mupdf;
-const page_ranges = @import("core").page_ranges;
 const Tools = @import("../Tools.zig");
 const tools = @import("../../tools.zig");
 
@@ -36,10 +35,9 @@ dest: [:0]u8,
 password: tools.password.Secret = .{},
 /// The one source's size, before it may be written over
 before: ?u64 = null,
-/// Set on the thread: sources done and not, and files written
+/// Set on the thread: sources, or parts of one, done and not
 succeeded: usize = 0,
 failed: usize = 0,
-created: usize = 0,
 message: [256]u8 = @splat(0),
 /// The idle that finishes the job, set once the thread queued it
 idle: std.atomic.Value(c_uint) = .init(0),
@@ -79,7 +77,6 @@ fn wrote(job: *Job, written: anyerror!void) void {
         return;
     };
     job.succeeded += 1;
-    job.created += 1;
 }
 
 fn runRewrite(job: *Job, kind: Tools.Kind, given: Document.RewriteOptions) void {
@@ -117,14 +114,13 @@ fn runMerge(job: *Job) void {
         return;
     };
     job.succeeded = job.sources.len;
-    job.created = 1;
 }
 
 fn runSplit(job: *Job, opts: tools.split.Options, page_count: usize) void {
     const src = job.sources[0];
     switch (opts.mode) {
         .range => {
-            const pages = (page_ranges.parse(job.allocator, opts.rangeText(), page_count) catch null) orelse {
+            const pages = opts.range.pages(job.allocator, 0, page_count) orelse {
                 job.failed = 1;
                 return;
             };
@@ -176,9 +172,8 @@ fn runExport(job: *Job, opts: tools.convert.Options, page_count: usize) void {
     for (job.sources) |src| {
         const stem = std.Io.Dir.path.stem(src);
         var out_buf: [std.fs.max_path_bytes]u8 = undefined;
-        // Images are named after the file and page number, zero-padded to sort
         const out_path = (if (opts.format.perPage())
-            std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}-%0{d}d.{s}", .{ job.dest, stem, std.math.log10_int(@max(page_count, 1)) + 1, opts.format.extension() }, 0)
+            opts.format.pagePath(&out_buf, job.dest, stem, page_count)
         else if (single)
             job.dest
         else

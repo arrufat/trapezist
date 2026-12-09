@@ -1444,8 +1444,8 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .page_watermark => self.showMarks(.watermark, self.context_page),
         .page_bates_numbers => self.showMarks(.bates, self.context_page),
         .crop_pages => self.showCrop(self.currentPage()),
-        .add_watermark => if (self.doc != null) self.showMarks(.watermark, self.currentPage()) else self.start_page.rewriteFromTools(.watermark),
-        .add_bates_numbers => if (self.doc != null) self.showMarks(.bates, self.currentPage()) else self.start_page.rewriteFromTools(.bates),
+        .add_watermark => if (self.doc != null) self.showMarks(.watermark, self.currentPage()) else self.tools.rewrite(.watermark),
+        .add_bates_numbers => if (self.doc != null) self.showMarks(.bates, self.currentPage()) else self.tools.rewrite(.bates),
         .organize_at => if (self.organizing()) self.page_grid.showPage(self.context_page) else self.enterOrganize(self.context_page),
         .scroll_down => self.scrollVertically(SCROLL_STEP_PX),
         .scroll_up => self.scrollVertically(-SCROLL_STEP_PX),
@@ -1477,19 +1477,15 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .open_file => self.session.showOpenDialog(),
         .save_file => self.session.save(),
         .save_file_as => self.session.saveAs(),
-        .merge_documents => if (self.doc != null) {
-            if (self.hasPdf()) self.tools.mergeDocument();
-        } else self.start_page.mergeFromTools(),
-        .split_document => if (self.doc != null) {
-            if (self.hasPdf()) self.tools.splitDocument();
-        } else self.start_page.splitFromTools(),
-        .compress_document => if (self.doc != null) self.tools.compress() else self.start_page.rewriteFromTools(.compress),
-        .flatten_document => if (self.doc != null) self.tools.flatten() else self.start_page.rewriteFromTools(.flatten),
-        .n_up_document => if (self.doc != null) self.tools.nUp() else self.start_page.rewriteFromTools(.n_up),
-        .repair_document => if (self.doc != null) self.tools.repair() else self.start_page.rewriteFromTools(.repair),
-        .export_document => if (self.doc != null) self.tools.exportDocument() else self.start_page.exportFromTools(),
-        .protect_document => if (self.doc != null) self.tools.protect() else self.start_page.rewriteFromTools(.protect),
-        .unprotect_document => if (self.doc != null) self.tools.removePassword() else self.start_page.rewriteFromTools(.unprotect),
+        .merge_documents => self.tools.merge(),
+        .split_document => self.tools.split(),
+        .compress_document => self.tools.rewrite(.compress),
+        .flatten_document => self.tools.rewrite(.flatten),
+        .n_up_document => self.tools.rewrite(.n_up),
+        .repair_document => self.tools.rewrite(.repair),
+        .export_document => self.tools.exportDocuments(),
+        .protect_document => self.tools.rewrite(.protect),
+        .unprotect_document => self.tools.rewrite(.unprotect),
         .print_document => self.printDocument(),
         .toggle_annotate => {
             self.setChromeVisible(true);
@@ -2030,8 +2026,8 @@ fn onAnnotBarEvent(userdata: ?*anyopaque, event: Annotator.Bar.Event) void {
             _ = c.gtk_widget_grab_focus(self.canvas);
         },
         .color => |rgb| self.annotator.setColor(rgb),
-        .markup => |i| self.annotator.setMarkupKind(@fromBackingInt(i)),
-        .shape => |i| self.annotator.setShapeKind(@fromBackingInt(i)),
+        .markup => |m| self.annotator.setMarkupKind(m),
+        .shape => |s| self.annotator.setShapeKind(s),
         .font => |f| self.annotator.setFont(f.family, f.size),
         .stroke_width => |w| self.annotator.setStrokeWidth(w),
         .overlay_text => |t| self.annotator.setOverlayText(t),

@@ -7,6 +7,7 @@ const mc = @import("mupdf_c");
 const mupdf = @import("mupdf.zig");
 const geometry = @import("geometry.zig");
 const dark = @import("dark.zig");
+const bookmarks = @import("bookmarks.zig");
 const epub = @import("Document/epub.zig");
 const Edit = @import("Document/Edit.zig");
 const Read = @import("Document/Read.zig");
@@ -357,6 +358,12 @@ pub const AnnotType = enum(c_int) {
 
     /// Groups of types edited alike
     pub const Kind = enum { other, markup, free_text, ink, widget, redact, stamp, note, caret, shape, attachment };
+
+    /// Whether `t` has its own border width
+    pub fn stroked(t: c_int) bool {
+        const k = @as(AnnotType, @fromBackingInt(@intCast(t))).kind();
+        return k == .shape or k == .ink;
+    }
 
     pub fn kind(self: AnnotType) Kind {
         return switch (self) {
@@ -774,7 +781,7 @@ pub fn openSource(
     var format_buf: [16]u8 = undefined;
     const format = self.metadata("format", &format_buf) orelse "";
     // From memory, MuPDF's title stands
-    if (std.mem.startsWith(u8, format, "EPUB") and source == .path) self.epub_title = epub.title(allocator, io, source.path);
+    if (std.mem.startsWith(u8, format, "EPUB") and source == .path) self.epub_title = epub.title(allocator, root_ctx.fz, source.path);
     return self;
 }
 
@@ -805,7 +812,7 @@ fn editStep(self: *Document, name: [*:0]const u8, merge: bool, err: anytype, com
         // Copy before abandoning the operation overwrites it
         copyZ(&self.last_error, if (e == error.OutOfMemory) "Out of memory" else mupdf.caughtMessage(self.root_ctx));
         mupdf.call(fz, .pdf_abandon_operation, .{pdf}) catch {};
-        mc.tpz_forget_added_resources(fz, pdf);
+        mupdf.forgetAddedResources(fz, pdf);
         return err;
     };
     mupdf.call(fz, .pdf_end_operation, .{pdf}) catch return self.fail(err);
@@ -953,13 +960,13 @@ pub fn date(self: *Document, key: [*:0]const u8) ?i64 {
     var buf: [64]u8 = undefined;
     const text = self.metadata(key, &buf) orelse return null;
     // Trimmed, but still NUL-terminated within buf
-    return mupdf.parseDate(self.root_ctx, @ptrCast(text.ptr));
+    return mupdf.parseDate(self.root_ctx.fz, @ptrCast(text.ptr));
 }
 
 /// `seconds` is Unix time
 pub fn setDate(self: *Document, key: [*:0]const u8, seconds: i64) !void {
     var buf: [32]u8 = undefined;
-    const text = mupdf.formatDate(self.root_ctx, seconds, &buf) orelse return error.MetadataFailed;
+    const text = mupdf.formatDate(self.root_ctx.fz, seconds, &buf) orelse return error.MetadataFailed;
     try self.setMetadata(key, text);
 }
 
@@ -1411,7 +1418,7 @@ pub fn extractImage(self: *Document, allocator: Allocator, page_index: usize, x_
     const image = mupdf.imageAt(stext, .{ .x = x_pt, .y = y_pt }) orelse return error.NoImage;
     if (mupdf.embeddedJpeg(self.root_ctx, image)) |jpeg| return .{ .bytes = try allocator.dupe(u8, jpeg), .format = .jpeg };
     const png = (mupdf.call(mupdf.context(self.root_ctx), .fz_new_buffer_from_image_as_png, .{ image, mc.fz_default_color_params }) catch null) orelse return error.NoImage;
-    return .{ .bytes = try mupdf.takeBuffer(self.root_ctx, allocator, png), .format = .png };
+    return .{ .bytes = try mupdf.takeBuffer(self.root_ctx.fz, allocator, png), .format = .png };
 }
 
 /// Deduplicated, since subsets of one font often share it; empty if not a PDF. Caller
@@ -1518,7 +1525,7 @@ pub fn copySelection(
         .flow => mupdf.call(fz, .fz_copy_selection, .{ stext, mupdf.Point{ .x = ax, .y = ay }, mupdf.Point{ .x = bx, .y = by }, @as(c_int, 0) }),
         .block => mupdf.call(fz, .fz_copy_rectangle, .{ stext, as(mupdf.Rect, SelectionRect.spanning(.{ .x = ax, .y = ay }, .{ .x = bx, .y = by })), @as(c_int, 0) }),
     } catch return error.OutOfMemory;
-    return mupdf.takeString(self.root_ctx, allocator, text);
+    return mupdf.takeString(self.root_ctx.fz, allocator, text);
 }
 
 pub const Table = Tables.Table;
@@ -1767,13 +1774,8 @@ fn cachedStext(self: *Document, page_index: usize) ?*mc.fz_stext_page {
 /// reuses a cached one or reads the text without images.
 fn newStext(self: *Document, page_index: usize, cache_dl: bool) ?*mc.fz_stext_page {
     if (page_index >= self.pageCount()) return null;
-    const dl = if (cache_dl) self.acquireDisplayList(self.root_ctx, page_index) else blk: {
-        self.dl_mutex.lockUncancelable(self.io);
-        const cached = self.findCachedDisplayList(page_index);
-        const kept = if (cached) |entry| mupdf.keepDisplayList(self.root_ctx, entry.dl) else null;
-        self.dl_mutex.unlock(self.io);
-        break :blk kept orelse return self.read(self.root_ctx, Read.pageText, .{page_index}) catch null;
-    };
+    const dl = if (cache_dl) self.acquireDisplayList(self.root_ctx, page_index) else self.cachedDisplayList(self.root_ctx, page_index) orelse
+        return self.read(self.root_ctx, Read.pageText, .{page_index}) catch null;
     defer if (dl) |d| mupdf.dropDisplayList(self.root_ctx, d);
     const opts: mc.fz_stext_options = .{ .flags = mc.FZ_STEXT_PRESERVE_IMAGES };
     return mupdf.call(mupdf.context(self.root_ctx), .fz_new_stext_page_from_display_list, .{ dl orelse return null, &opts }) catch null;
@@ -1905,21 +1907,19 @@ pub fn undo(self: *Document) !Changed {
     const step = self.stepAt(self.undoState().current - 1);
     // Inverse of the step's map
     const map: ?[]?usize = if (step.changed == .pages) invertPageMap(self.allocator, step.page_map, self.pageCount()) else null;
-    self.withPdf(error.UndoFailed, undoStep, .{false}) catch |e| {
-        if (map) |m| self.allocator.free(m);
-        return e;
-    };
-    self.undo_pos = self.undoState().current;
-    try self.invalidate(step.changed, map, step.turned);
-    self.notifyStep(step.changed);
-    return step.changed;
+    return self.replay(step, map, false);
 }
 
 /// See `undo`
 pub fn redo(self: *Document) !Changed {
     const step = self.stepAt(self.undoState().current);
     const map: ?[]?usize = if (step.page_map) |m| self.allocator.dupe(?usize, m) catch null else null;
-    self.withPdf(error.RedoFailed, undoStep, .{true}) catch |e| {
+    return self.replay(step, map, true);
+}
+
+/// Takes `map`
+fn replay(self: *Document, step: Step, map: ?[]?usize, redo_it: bool) !Changed {
+    self.withPdf(if (redo_it) error.RedoFailed else error.UndoFailed, undoStep, .{redo_it}) catch |e| {
         if (map) |m| self.allocator.free(m);
         return e;
     };
@@ -1937,7 +1937,7 @@ fn undoStep(fz: *mc.fz_context, pdf: *mc.pdf_document, redo_it: bool) mupdf.Erro
         if (mc.pdf_can_undo(fz, pdf) == 0) return mupdf.fail(fz, "Nothing to undo");
         try mupdf.call(fz, .pdf_undo, .{pdf});
     }
-    mc.tpz_forget_added_resources(fz, pdf);
+    mupdf.forgetAddedResources(fz, pdf);
 }
 
 fn recountPages(self: *Document) mupdf.Error!usize {
@@ -2187,6 +2187,24 @@ pub fn setOutline(self: *Document, items: []const OutlineItem) !void {
     self.notify(.outline);
 }
 
+/// A bookmark at `y_pt` on `page`, placed by `bookmarks.insert`; returns its index
+pub fn addBookmark(self: *Document, name: [:0]const u8, page: usize, y_pt: f32) !usize {
+    const new = try bookmarks.insert(self.allocator, self.getOutline(), .{ .title = name, .page = page, .y_pt = y_pt, .depth = 0 });
+    defer self.allocator.free(new);
+    try self.setOutline(new);
+    return bookmarks.inserted(new);
+}
+
+/// Bookmark `index` changed by `edit`; returns where it is now, null if `edit` can't apply
+pub fn editBookmark(self: *Document, index: usize, edit: bookmarks.Edit) !?usize {
+    const items = self.getOutline();
+    const new = try bookmarks.apply(self.allocator, items, index, edit) orelse return null;
+    defer self.allocator.free(new);
+    const after = bookmarks.indexAfter(items, index, edit, new.len);
+    try self.setOutline(new);
+    return after;
+}
+
 /// Takes `map`
 fn pagesChanged(self: *Document, map: ?[]?usize, turned: []const usize) Allocator.Error!void {
     const copy: ?[]?usize = if (map) |m| self.allocator.dupe(?usize, m) catch null else null;
@@ -2291,14 +2309,14 @@ pub const Crop = struct {
 
 /// Crop to content as one undo step; blank pages are left alone
 pub fn cropPages(self: *Document, pages: []const usize, crop: Crop) !void {
-    const boxes = try self.allocator.alloc(?mc.fz_rect, if (crop.full) 0 else pages.len);
+    const boxes = try self.allocator.alloc(?geometry.RectPt, if (crop.full) 0 else pages.len);
     defer self.allocator.free(boxes);
     for (boxes, pages[0..boxes.len]) |*box, p| box.* = try self.contentBox(p);
     try self.cropPagesTo(pages, boxes, crop);
 }
 
 /// `boxes` from `contentBox`, empty with `crop.full`. One undo step.
-pub fn cropPagesTo(self: *Document, pages: []const usize, boxes: []const ?mc.fz_rect, crop: Crop) !void {
+pub fn cropPagesTo(self: *Document, pages: []const usize, boxes: []const ?geometry.RectPt, crop: Crop) !void {
     const idx = try self.pageIndices(pages);
     defer self.allocator.free(idx);
     try self.pagesStep(if (crop.full and crop.margin == 0) "Restore Full Pages" else "Crop Pages", error.PagesFailed, Edit.cropPages, .{ idx, boxes, crop });
@@ -2318,7 +2336,7 @@ pub fn croppedPages(self: *Document, allocator: std.mem.Allocator) ![]bool {
 }
 
 /// Content bounds in PDF space, ignoring crops; null if blank. Caches the display list.
-pub fn contentBox(self: *Document, page: usize) !?mc.fz_rect {
+pub fn contentBox(self: *Document, page: usize) !?geometry.RectPt {
     if (page >= self.pageCount()) return error.NoSuchPage;
     const fz = mupdf.context(self.root_ctx);
     const area = blk: {
@@ -2326,9 +2344,10 @@ pub fn contentBox(self: *Document, page: usize) !?mc.fz_rect {
         defer self.doc.unlock();
         break :blk self.editor().pageArea(page) catch return self.fail(error.PagesFailed);
     };
-    const dl = self.acquireDisplayList(self.root_ctx, page) orelse return self.fail(error.PagesFailed);
+    const dl = self.displayList(self.root_ctx, page, false) orelse return self.fail(error.PagesFailed);
     defer mupdf.dropDisplayList(self.root_ctx, dl);
-    return Edit.contentIn(fz, dl, area) catch self.fail(error.PagesFailed);
+    const box = Edit.contentIn(fz, dl, area) catch return self.fail(error.PagesFailed);
+    return if (box) |b| as(geometry.RectPt, b) else null;
 }
 
 /// `at` may be the page count. One undo step.
@@ -3304,100 +3323,25 @@ fn exportTo(
     ex.end(allocator, fz) catch return error.ExportFailed;
 }
 
-/// Lightweight document properties read directly from a file on disk without laying out pages
+/// What a file is, read without laying out its pages
 pub const FileProperties = struct {
-    pub const Value = struct {
-        buf: [512]u8 = undefined,
-        len: usize = 0,
-
-        pub fn slice(self: *const Value) ?[]const u8 {
-            return if (self.len > 0) self.buf[0..self.len] else null;
-        }
-
-        fn set(self: *Value, text: []const u8) void {
-            const trimmed = std.mem.trim(u8, text, " \t\r\n");
-            const n = @min(trimmed.len, self.buf.len - 1);
-            @memcpy(self.buf[0..n], trimmed[0..n]);
-            self.buf[n] = 0;
-            self.len = n;
-        }
-    };
-
     is_pdf: bool = false,
     needs_password: bool = false,
+    /// PDFs only, once unlocked
     page_count: ?usize = null,
-    linearized: bool = false,
-    has_js: bool = false,
-    paper_size: ?geometry.PageSizePt = null,
-    format: Value = .{},
-    encryption: Value = .{},
-    /// Matches properties.zig `text_fields` order: Title, Subject, Author, Keywords, Producer, Creator
-    texts: [6]Value = @splat(.{}),
-    /// Matches properties.zig `date_fields` order: CreationDate, ModDate
-    dates: [2]?i64 = .{ null, null },
-    date_raw: [2]Value = @splat(.{}),
 };
 
-const inspect_text_keys = [6][*:0]const u8{
-    "info:Title",
-    "info:Subject",
-    "info:Author",
-    "info:Keywords",
-    "info:Producer",
-    "info:Creator",
-};
-const inspect_date_keys = [2][*:0]const u8{
-    "info:CreationDate",
-    "info:ModDate",
-};
-
-/// Read metadata and format info of `path_z` without loading/laying out the whole document
 pub fn inspectFile(ctx: *mupdf.Ctx, path_z: [:0]const u8) ?FileProperties {
-    const fz = mupdf.context(ctx);
+    const fz = ctx.fz;
     const doc = mupdf.call(fz, .fz_open_document, .{path_z.ptr}) catch return null orelse return null;
     defer mc.fz_drop_document(fz, doc);
-
     const pdf = mc.pdf_specifics(fz, doc);
-    const r: Read = .{ .fz = fz, .doc = doc, .pdf = pdf };
     var out: FileProperties = .{
         .is_pdf = pdf != null,
         .needs_password = (mupdf.call(fz, .fz_needs_password, .{doc}) catch 0) != 0,
     };
-
-    var buf: [512]u8 = undefined;
-    if (r.metadata("format", &buf) catch null) |v| out.format.set(v);
-    if (r.metadata("encryption", &buf) catch null) |v| out.encryption.set(v);
-
-    if (!out.needs_password) {
-        for (inspect_text_keys, 0..) |key, i| {
-            if (r.metadata(key, &buf) catch null) |v| out.texts[i].set(v);
-        }
-        for (inspect_date_keys, 0..) |key, i| {
-            if (r.metadata(key, &buf) catch null) |v| {
-                out.date_raw[i].set(v);
-                if (out.date_raw[i].len > 0) {
-                    out.dates[i] = mupdf.parseDate(ctx, @ptrCast(&out.date_raw[i].buf));
-                }
-            }
-        }
-        if (pdf) |p| {
-            const count = mupdf.call(fz, .pdf_count_pages, .{p}) catch 0;
-            if (count >= 0) {
-                out.page_count = @intCast(count);
-                if (count > 0) {
-                    var box: mc.fz_rect = undefined;
-                    var ctm: mc.fz_matrix = undefined;
-                    if (mupdf.call(fz, .pdf_lookup_page_obj, .{ p, @as(c_int, 0) }) catch null) |page_obj| {
-                        if (mupdf.call(fz, .pdf_page_obj_transform, .{ page_obj, &box, &ctm })) |_| {
-                            const rect = mc.fz_transform_rect(box, ctm);
-                            out.paper_size = .{ .width = rect.x1 - rect.x0, .height = rect.y1 - rect.y0 };
-                        } else |_| {}
-                    }
-                }
-            }
-            out.linearized = mc.pdf_doc_was_linearized(fz, p) != 0;
-            out.has_js = r.hasJavaScript() catch false;
-        }
+    if (pdf != null and !out.needs_password) {
+        if (mupdf.call(fz, .pdf_count_pages, .{pdf}) catch null) |n| out.page_count = @intCast(@max(n, 0));
     }
     return out;
 }
@@ -3450,6 +3394,22 @@ pub fn cloneContext(self: *Document) ?*mupdf.Ctx {
 
 pub fn freeContext(ctx: *mupdf.Ctx) void {
     ctx.deinit();
+}
+
+/// The cached display list, if any; caller drops it. Thread-safe
+fn cachedDisplayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize) ?*mc.fz_display_list {
+    self.dl_mutex.lockUncancelable(self.io);
+    defer self.dl_mutex.unlock(self.io);
+    const entry = self.findCachedDisplayList(page_index) orelse return null;
+    return mupdf.keepDisplayList(worker_ctx, entry.dl);
+}
+
+/// As `acquireDisplayList` with `keep`; without, a page not drawn already stays out of
+/// the cache, which holds the pages being read
+fn displayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize, keep: bool) ?*mc.fz_display_list {
+    if (keep) return self.acquireDisplayList(worker_ctx, page_index);
+    if (page_index >= self.page_sizes.len) return null;
+    return self.cachedDisplayList(worker_ctx, page_index) orelse self.read(worker_ctx, Read.displayList, .{page_index}) catch null;
 }
 
 /// Thread-safe; caller drops with `mupdf.dropDisplayList(worker_ctx, dl)`. Concurrent
@@ -3549,14 +3509,7 @@ pub fn renderArea(self: *Document, page_index: usize, area: SelectionRect, scale
 /// thumbnails and covers. Measured by its display list, not `page_sizes`, which page edits
 /// replace meanwhile. Thread-safe.
 pub fn renderPageTransient(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize, width: u31, height: u31, recolor_dark: bool) ?RenderedPixmap {
-    if (page_index >= self.page_sizes.len) return null;
-    const cached = blk: {
-        self.dl_mutex.lockUncancelable(self.io);
-        defer self.dl_mutex.unlock(self.io);
-        const entry = self.findCachedDisplayList(page_index) orelse break :blk null;
-        break :blk mupdf.keepDisplayList(worker_ctx, entry.dl);
-    };
-    const dl = cached orelse self.read(worker_ctx, Read.displayList, .{page_index}) catch return null;
+    const dl = self.displayList(worker_ctx, page_index, false) orelse return null;
     defer mupdf.dropDisplayList(worker_ctx, dl);
 
     const bounds = mupdf.boundDisplayList(worker_ctx, dl);
@@ -3568,7 +3521,8 @@ pub fn renderPageTransient(self: *Document, worker_ctx: *mupdf.Ctx, page_index: 
     return .draw(worker_ctx, dl, at.ctm, at.bbox, .{ .dark = recolor_dark });
 }
 
-/// RGBA8888, of the whole page or one physical-pixel `clip` tile. Thread-safe.
+/// RGBA8888, of the whole page or one physical-pixel `clip` tile. Thread-safe. `keep`
+/// caches the display list: false for thumbnails, which would evict the pages being read
 pub fn renderPage(
     self: *Document,
     worker_ctx: *mupdf.Ctx,
@@ -3577,8 +3531,9 @@ pub fn renderPage(
     rotation_deg: i32,
     recolor_dark: bool,
     clip: ?Clip,
+    keep: bool,
 ) ?RenderedPixmap {
-    const dl = self.acquireDisplayList(worker_ctx, page_index) orelse return null;
+    const dl = self.displayList(worker_ctx, page_index, keep) orelse return null;
     defer mupdf.dropDisplayList(worker_ctx, dl);
 
     const at = placePage(worker_ctx, dl, scale, rotation_deg, clip) orelse return null;

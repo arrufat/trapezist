@@ -183,7 +183,6 @@ pub fn connect(self: *Details) void {
     ui.connect(self.clear_sel_btn, "clicked", &onClearSelClicked, self);
 }
 
-/// Runs the window's `action` on the selected files, as its menu item does
 /// Runs `action`, as "win.compress"
 fn toolRow(list: *c.GtkListBox, title: [*:0]const u8, action: [*:0]const u8) *c.AdwActionRow {
     const row: *c.AdwActionRow = cast(*c.AdwActionRow, c.adw_action_row_new());

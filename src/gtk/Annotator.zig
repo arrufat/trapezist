@@ -53,8 +53,6 @@ const INK_GROUP_PROXIMITY_PT: f32 = 80.0;
 /// The pointer must move this far (px) before a press becomes a drag
 const DRAG_THRESHOLD_PX = 4.0;
 
-const TransformKind = enum { move, resize, rotate };
-
 /// Corners clockwise on screen from the top-left, side midpoints clockwise from the top
 pub const SelectionHandle = union(enum) { corner: u2, edge: u2, rotate, delete };
 
@@ -94,45 +92,42 @@ const Transform = struct {
     /// Destination page of a move; other kinds stay on `ref`'s page
     page: usize,
     annot_type: AnnotType,
-    kind: TransformKind,
+    op: Op,
     /// Rectangle and font size when the drag began
     rect: SelectionRect,
     font_size: f32,
     /// Pointer at the start: page points to move or resize, widget pixels to rotate
     start: PointPt,
-    /// Resize: fixed and dragged corners (page pt), and the axes that scale
-    anchor: PointPt = .{ .x = 0.0, .y = 0.0 },
-    corner: PointPt = .{ .x = 0.0, .y = 0.0 },
-    axes: enum { both, x, y } = .both,
-    dx: f32 = 0.0,
-    dy: f32 = 0.0,
-    sx: f32 = 1.0,
-    sy: f32 = 1.0,
-    /// Clockwise on screen
-    angle: f32 = 0.0,
     /// Set once the pointer moved past the drag threshold
     active: bool = false,
-    /// Drawn until the page shows the result
+    /// Drawn until the page shows the result; till then, being dragged
     applied: bool = false,
     texture: ?draw.Texture = null,
 
+    const Op = union(enum) {
+        move: struct { dx: f32 = 0.0, dy: f32 = 0.0 },
+        resize: struct {
+            /// Fixed and dragged corners (page pt), and the axes that scale
+            anchor: PointPt,
+            corner: PointPt,
+            axes: enum { both, x, y } = .both,
+            sx: f32 = 1.0,
+            sy: f32 = 1.0,
+        },
+        /// Clockwise on screen
+        rotate: struct { angle: f32 = 0.0 },
+    };
+
     /// Current rectangle (pt on `page`), before rotation
     fn currentRect(t: Transform) SelectionRect {
-        return switch (t.kind) {
-            .move => t.rect.offset(t.dx, t.dy),
-            .resize => blk: {
-                const a = t.anchor;
-                break :blk .spanning(
-                    .{ .x = a.x + (t.rect.x0 - a.x) * t.sx, .y = a.y + (t.rect.y0 - a.y) * t.sy },
-                    .{ .x = a.x + (t.rect.x1 - a.x) * t.sx, .y = a.y + (t.rect.y1 - a.y) * t.sy },
-                );
-            },
+        return switch (t.op) {
+            .move => |m| t.rect.offset(m.dx, m.dy),
+            .resize => |s| .spanning(
+                .{ .x = s.anchor.x + (t.rect.x0 - s.anchor.x) * s.sx, .y = s.anchor.y + (t.rect.y0 - s.anchor.y) * s.sy },
+                .{ .x = s.anchor.x + (t.rect.x1 - s.anchor.x) * s.sx, .y = s.anchor.y + (t.rect.y1 - s.anchor.y) * s.sy },
+            ),
             .rotate => t.rect,
         };
-    }
-
-    fn dragging(t: Transform) bool {
-        return !t.applied;
     }
 };
 
@@ -165,14 +160,10 @@ redact_text: [4 * Bar.OVERLAY_MAX_CHARS:0]u8 = @splat(0),
 redact_repeat: bool = false,
 /// Markup last chosen from the selected-text menu
 markup_kind: Document.Markup = .highlight,
-/// Where the Image tool was clicked, pending the file choice
-image_target: ?struct { page: usize, at: PointPt } = null,
-/// Picture whose image is being replaced
-image_change: ?AnnotRef = null,
+/// What the file being chosen is for
+pending_file: ?PendingFile = null,
 /// Markup made from the selected-text menu while open; further choices change it
 menu_markup: ?AnnotRef = null,
-/// Where a file being chosen is to be attached
-attach_at: ?struct { page: usize, at: PointPt } = null,
 /// Selected text awaiting where its link goes; owned
 linking: ?struct { page: usize, rects: []SelectionRect } = null,
 /// What the Shapes tool draws, and how
@@ -184,7 +175,7 @@ area: ?AreaDraft = null,
 polygon: ?PolygonDraft = null,
 /// Comments popover of an annotation
 comments: Comments = .{},
-freetext_font_name: [16]u8 = fontNameBuf(.sans),
+freetext_font: Document.FreeTextFont = .sans,
 freetext_font_size: f32 = 12.0,
 ink_stroke_width: f32 = 2.0,
 /// Form field being filled in on the page
@@ -206,6 +197,11 @@ paste_target: struct { page: usize, at: ?PointPt } = .{ .page = 0, .at = null },
 selected: ?AnnotRef = null,
 /// Latest edit of the selected annotation, for merging undo steps
 last_edit: ?struct { kind: EditKind, annot: AnnotRef, undo: Document.UndoState, time_us: i64 } = null,
+
+/// A point on a page
+const Spot = struct { page: usize, at: PointPt };
+
+const PendingFile = union(enum) { image: Spot, change_image: AnnotRef, attach: Spot };
 
 const AreaDraft = struct { kind: enum { shape, redact }, page: usize, start: PointPt, end: PointPt };
 
@@ -232,19 +228,11 @@ pub fn reset(self: *Annotator, update_ui: bool) void {
     self.selected = null;
     self.last_edit = null;
     self.menu_markup = null;
-    self.image_target = null;
-    self.image_change = null;
+    self.pending_file = null;
 }
 
-fn fontFamily(font_name: *const [16]u8) Document.FreeTextFont {
-    return .of(std.mem.sliceTo(font_name, 0));
-}
-
-fn fontNameBuf(family: Document.FreeTextFont) [16]u8 {
-    const name = family.pdfName();
-    var buf: [16]u8 = @splat(0);
-    @memcpy(buf[0..name.len], name);
-    return buf;
+fn fontOf(a: PageAnnot) Document.FreeTextFont {
+    return .of(std.mem.sliceTo(&a.font_name, 0));
 }
 
 // ---------------- Tools, undo ----------------
@@ -318,7 +306,7 @@ pub fn syncBar(self: *Annotator) void {
     if (self.inline_text.isActive()) {
         const t = self.inline_text.target;
         bar.showOptions(.freetext);
-        bar.setFont(fontFamily(&t.font_name), t.font_size);
+        bar.setFont(t.font, t.font_size);
         bar.setColor(t.color);
         return;
     }
@@ -330,8 +318,8 @@ pub fn syncBar(self: *Annotator) void {
             bar.showOptions(kind);
             if (a.annot_type == .stamp) bar.showChangeImage();
             bar.setColor(a.color);
-            if (markup) |m| bar.setMarkup(@backingInt(m));
-            if (kind == .freetext) bar.setFont(fontFamily(&a.font_name), a.font_size);
+            if (markup) |m| bar.setMarkup(m);
+            if (kind == .freetext) bar.setFont(fontOf(a), a.font_size);
             if ((kind == .ink or kind == .shape) and a.border_width > 0.0) bar.setStrokeWidth(a.border_width);
             if (kind == .redact) {
                 var buf: [@sizeOf(@TypeOf(self.redact_text))]u8 = undefined;
@@ -345,9 +333,9 @@ pub fn syncBar(self: *Annotator) void {
     }
     bar.showOptions(self.tool);
     bar.setColor(self.colors.get(colorTool(self.tool)));
-    bar.setMarkup(@backingInt(self.markup_kind));
-    bar.setFont(fontFamily(&self.freetext_font_name), self.freetext_font_size);
-    bar.setShape(@backingInt(self.shape_kind));
+    bar.setMarkup(self.markup_kind);
+    bar.setFont(self.freetext_font, self.freetext_font_size);
+    bar.setShape(self.shape_kind);
     bar.setStrokeWidth(if (self.tool == .shape) self.shape_width else self.ink_stroke_width);
     bar.setOverlayText(std.mem.sliceTo(&self.redact_text, 0));
     bar.setOverlayRepeat(self.redact_repeat);
@@ -397,27 +385,26 @@ pub fn setColor(self: *Annotator, rgb: [3]f32) void {
     defer self.refocusAfterToolbar();
     if (self.inline_text.isActive()) {
         const t = self.inline_text.target;
-        return self.restyleInlineText(t.font_name, t.font_size, rgb);
+        return self.restyleInlineText(t.font, t.font_size, rgb);
     }
     if (self.stylesNext()) self.colors.set(colorTool(self.tool), rgb);
     const sel = self.selectedAnnot() orelse return;
     const a = sel.annot;
-    if (a.annot_type == .free_text) return self.restyleFreeText(sel, a.font_name, a.font_size, rgb);
+    if (a.annot_type == .free_text) return self.restyleFreeText(sel, fontOf(a), a.font_size, rgb);
     self.restyle(sel, rgb, null);
 }
 
 pub fn setFont(self: *Annotator, family: Document.FreeTextFont, size_pt: f32) void {
     defer self.refocusAfterToolbar();
-    const name = fontNameBuf(family);
     if (self.inline_text.isActive()) {
-        return self.restyleInlineText(name, size_pt, self.inline_text.target.color);
+        return self.restyleInlineText(family, size_pt, self.inline_text.target.color);
     }
     if (self.stylesNext()) {
-        self.freetext_font_name = name;
+        self.freetext_font = family;
         self.freetext_font_size = size_pt;
     }
     const sel = self.selectedAnnot() orelse return;
-    if (sel.annot.annot_type == .free_text) self.restyleFreeText(sel, name, size_pt, sel.annot.color);
+    if (sel.annot.annot_type == .free_text) self.restyleFreeText(sel, family, size_pt, sel.annot.color);
 }
 
 /// Set the Highlight tool's markup kind, and change the selected markup's
@@ -427,16 +414,12 @@ pub fn setMarkupKind(self: *Annotator, kind: Document.Markup) void {
     const sel = self.selectedAnnot() orelse return;
     const old = Document.Markup.of(sel.annot.annot_type) orelse return;
     if (old == kind) return;
-    const w = self.window();
-    const doc = w.doc orelse return;
     const ref = sel.ref();
-    const obj = doc.remark(ref.page_index, ref.obj_num, kind, sel.annot.color, self.joinsLastEdit(.restyle, ref)) catch {
-        return w.showDocError(tr("Couldn't change the markup"));
-    };
-    // Remarking replaces the annotation; keep the new one selected
+    const obj = self.editSelected(.restyle, ref, Document.remark, .{ kind, sel.annot.color }, tr("Couldn't change the markup")) orelse return;
+    // Remarking replaces the annotation; keep the new one selected, its edit too
     const now: AnnotRef = .{ .page_index = ref.page_index, .obj_num = obj };
     self.selected = now;
-    self.noteEdit(.restyle, now);
+    self.last_edit.?.annot = now;
     self.syncBar();
 }
 
@@ -459,13 +442,7 @@ pub fn setOverlayText(self: *Annotator, text: [:0]const u8) void {
     }
     const sel = self.selectedAnnot() orelse return;
     if (sel.annot.annot_type != .redact) return;
-    const w = self.window();
-    const doc = w.doc orelse return;
-    const ref = sel.ref();
-    doc.setOverlayText(ref.page_index, ref.obj_num, text, self.joinsLastEdit(.restyle, ref)) catch {
-        return w.showDocError(tr("Couldn't change the overlay text"));
-    };
-    self.noteEdit(.restyle, ref);
+    _ = self.editSelected(.restyle, sel.ref(), Document.setOverlayText, .{text}, tr("Couldn't change the overlay text"));
 }
 
 /// Set whether the Redact tool's marks repeat their text, and the selected mark's
@@ -474,13 +451,7 @@ pub fn setOverlayRepeat(self: *Annotator, repeat: bool) void {
     if (self.stylesNext()) self.redact_repeat = repeat;
     const sel = self.selectedAnnot() orelse return;
     if (sel.annot.annot_type != .redact) return;
-    const w = self.window();
-    const doc = w.doc orelse return;
-    const ref = sel.ref();
-    doc.setOverlayRepeat(ref.page_index, ref.obj_num, repeat, false) catch {
-        return w.showDocError(tr("Couldn't change the overlay text"));
-    };
-    self.noteEdit(.restyle, ref);
+    _ = self.editSelected(.restyle, sel.ref(), Document.setOverlayRepeat, .{repeat}, tr("Couldn't change the overlay text"));
 }
 
 pub fn setShapeKind(self: *Annotator, kind: Document.Shape) void {
@@ -580,22 +551,41 @@ fn noteEdit(self: *Annotator, kind: EditKind, annot: AnnotRef) void {
     self.last_edit = .{ .kind = kind, .annot = annot, .undo = doc.undoState(), .time_us = c.g_get_monotonic_time() };
 }
 
+/// Call `edit(doc, page, obj_num, args..., merge)` on annotation `ref`, joining a like
+/// edit's undo step; null on failure, reported
+fn editSelected(
+    self: *Annotator,
+    kind: EditKind,
+    ref: AnnotRef,
+    comptime edit: anytype,
+    args: anytype,
+    failed: [*:0]const u8,
+) ?@typeInfo(@typeInfo(@TypeOf(edit)).@"fn".return_type.?).error_union.payload {
+    const w = self.window();
+    const doc = w.doc orelse return null;
+    const result = @call(.auto, edit, .{ doc, ref.page_index, ref.obj_num } ++ args ++ .{self.joinsLastEdit(kind, ref)}) catch {
+        w.showDocError(failed);
+        return null;
+    };
+    self.noteEdit(kind, ref);
+    return result;
+}
+
 /// Restyle text annotation `sel`; refits its rectangle when the font changes
-fn restyleFreeText(self: *Annotator, sel: AnnotHit, font_name: [16]u8, font_size: f32, color: [3]f32) void {
-    self.restyleFreeTextAt(sel, font_name, font_size, color, .{ .x = sel.annot.rect.x0, .y = sel.annot.rect.y0 }, true);
+fn restyleFreeText(self: *Annotator, sel: AnnotHit, font: Document.FreeTextFont, font_size: f32, color: [3]f32) void {
+    self.restyleFreeTextAt(sel, font, font_size, color, .{ .x = sel.annot.rect.x0, .y = sel.annot.rect.y0 }, true);
 }
 
 /// Same, with the top-left at `origin`; `join` allows merging into the previous undo step
-fn restyleFreeTextAt(self: *Annotator, sel: AnnotHit, font_name: [16]u8, font_size: f32, color: [3]f32, origin: PointPt, join: bool) void {
+fn restyleFreeTextAt(self: *Annotator, sel: AnnotHit, font: Document.FreeTextFont, font_size: f32, color: [3]f32, origin: PointPt, join: bool) void {
     const w = self.window();
     const doc = w.doc orelse return;
     const a = sel.annot;
     const page = sel.page_index;
     if (page >= w.layout.page_sizes_pt.len) return;
     const text: [:0]const u8 = a.contents orelse "";
-    const name_len = std.mem.findScalar(u8, &font_name, 0) orelse return;
-    const name_z: [:0]const u8 = font_name[0..name_len :0];
-    const same_font = std.mem.eql(u8, std.mem.sliceTo(&a.font_name, 0), name_z) and a.font_size == font_size;
+    const name_z = font.pdfName();
+    const same_font = fontOf(a) == font and a.font_size == font_size;
     const rect = if (same_font and origin.x == a.rect.x0 and origin.y == a.rect.y0)
         a.rect
     else
@@ -612,21 +602,13 @@ fn restyleFreeTextAt(self: *Annotator, sel: AnnotHit, font_name: [16]u8, font_si
 
 /// Recolour annotation `sel`, or set its stroke width
 fn restyle(self: *Annotator, sel: AnnotHit, rgb: ?[3]f32, border_width: ?f32) void {
-    const w = self.window();
-    const doc = w.doc orelse return;
-    const ref = sel.ref();
-    doc.setAnnotStyle(ref.page_index, ref.obj_num, rgb, border_width, self.joinsLastEdit(.restyle, ref)) catch {
-        w.showDocError(tr("Couldn't restyle the annotation"));
-        return;
-    };
-    self.noteEdit(.restyle, ref);
+    _ = self.editSelected(.restyle, sel.ref(), Document.setAnnotStyle, .{ rgb, border_width }, tr("Couldn't restyle the annotation"));
 }
 
 /// Move the selection by screen-aligned (dx, dy) pt, keeping it on its page
 fn nudgeSelected(self: *Annotator, dx_view: f32, dy_view: f32) void {
     const w = self.window();
     const sel = self.selectedAnnot() orelse return;
-    const doc = w.doc orelse return;
     const page = sel.page_index;
     if (page >= w.layout.page_sizes_pt.len) return;
     // Screen directions to page directions, whatever the rotation
@@ -637,12 +619,7 @@ fn nudgeSelected(self: *Annotator, dx_view: f32, dy_view: f32) void {
     const dx = std.math.clamp(d.x - o.x, @min(0.0, -r.x0), @max(0.0, size.width - r.x1));
     const dy = std.math.clamp(d.y - o.y, @min(0.0, -r.y0), @max(0.0, size.height - r.y1));
     if (dx == 0.0 and dy == 0.0) return;
-    const ref = sel.ref();
-    doc.transformAnnot(page, ref.obj_num, mupdf.translate(dx, dy), 1.0, self.joinsLastEdit(.move, ref)) catch {
-        w.showDocError(tr("Couldn't move the annotation"));
-        return;
-    };
-    self.noteEdit(.move, ref);
+    _ = self.editSelected(.move, sel.ref(), Document.transformAnnot, .{ mupdf.translate(dx, dy), 1.0 }, tr("Couldn't move the annotation"));
 }
 
 pub fn delete(self: *Annotator, ref: AnnotRef) void {
@@ -750,49 +727,59 @@ fn addMarkup(self: *Annotator, kind: Document.Markup, rgb: [3]f32) ?AnnotRef {
 
 // ---------------- Images ----------------
 
-/// Place the chosen image where clicked, at most half the page, and select it
-fn onImageChosen(self: *Annotator, path: [:0]const u8) void {
-    const w = self.window();
-    const target = self.image_target orelse return;
-    self.image_target = null;
-    const doc = w.doc orelse return;
-    if (target.page >= w.layout.page_sizes_pt.len) return;
-    const size = w.layout.page_sizes_pt[target.page];
-    const obj = doc.addImageStamp(target.page, path, target.at.x, target.at.y, size.width / 2.0, size.height / 2.0) catch {
-        return w.showDocError(tr("Couldn't add the image"));
-    };
-    self.keepAdded(.{ .page_index = target.page, .obj_num = obj });
-    _ = c.gtk_widget_grab_focus(w.canvas);
+/// Ask for a file for `pending`
+fn chooseFile(self: *Annotator, pending: PendingFile, dialog: *c.GtkFileDialog) void {
+    self.pending_file = pending;
+    dialogs.showOpenDialog(cast(*c.GtkWindow, self.window().window), dialog, Annotator, self, onFileChosen);
 }
 
-/// Place signature `path` where the context menu opened, at most a third of the page wide, and select it
+fn onFileChosen(self: *Annotator, path: [:0]const u8) void {
+    const pending = self.pending_file orelse return;
+    self.pending_file = null;
+    switch (pending) {
+        .image => |spot| _ = self.placeStamp(spot, path, false),
+        .change_image => |ref| self.replaceImage(ref, path),
+        .attach => |spot| self.attach(spot, path),
+    }
+}
+
+/// Place image `path` at `spot`, at most half the page, or signature `path` at most a third
+/// of its width, and select it; false if it couldn't be
+fn placeStamp(self: *Annotator, spot: Spot, path: [:0]const u8, signature: bool) bool {
+    const w = self.window();
+    const doc = w.doc orelse return false;
+    if (spot.page >= w.layout.page_sizes_pt.len) return false;
+    const size = w.layout.page_sizes_pt[spot.page];
+    const added = if (signature)
+        doc.addSignature(spot.page, path, spot.at.x, spot.at.y, size.width / 3.0, size.height / 6.0)
+    else
+        doc.addImageStamp(spot.page, path, spot.at.x, spot.at.y, size.width / 2.0, size.height / 2.0);
+    const obj = added catch {
+        w.showDocError(if (signature) tr("Couldn't add the signature") else tr("Couldn't add the image"));
+        return false;
+    };
+    self.keepAdded(.{ .page_index = spot.page, .obj_num = obj });
+    _ = c.gtk_widget_grab_focus(w.canvas);
+    return true;
+}
+
+/// Place signature `path` where the context menu opened
 pub fn addSignatureAtContext(self: *Annotator, path: [:0]const u8) void {
     const w = self.window();
-    const doc = w.doc orelse return;
     const p = w.context_point orelse return;
-    if (p.page >= w.layout.page_sizes_pt.len) return;
-    const size = w.layout.page_sizes_pt[p.page];
-    const obj = doc.addSignature(p.page, path, p.at.x, p.at.y, size.width / 3.0, size.height / 6.0) catch {
-        return w.showDocError(tr("Couldn't add the signature"));
-    };
-    self.keepAdded(.{ .page_index = p.page, .obj_num = obj });
+    if (!self.placeStamp(.{ .page = p.page, .at = p.at }, path, true)) return;
     var label_buf: [16]u8 = undefined;
     var buf: [96]u8 = undefined;
-    w.showToast(i18n.print(&buf, tr("Signature added to page %s"), .{ui.pageLabel(doc, p.page, &label_buf).ptr}).ptr);
-    _ = c.gtk_widget_grab_focus(w.canvas);
+    w.showToast(i18n.print(&buf, tr("Signature added to page %s"), .{ui.pageLabel(w.doc.?, p.page, &label_buf).ptr}).ptr);
 }
 
 /// Choose a new image for picture `ref`
 pub fn changeImage(self: *Annotator, ref: AnnotRef) void {
-    const w = self.window();
-    self.image_change = ref;
-    dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog(tr("Change Image"), .images), Annotator, self, onImageReplaced);
+    self.chooseFile(.{ .change_image = ref }, dialogs.fileDialog(tr("Change Image"), .images));
 }
 
-fn onImageReplaced(self: *Annotator, path: [:0]const u8) void {
+fn replaceImage(self: *Annotator, ref: AnnotRef, path: [:0]const u8) void {
     const w = self.window();
-    const ref = self.image_change orelse return;
-    self.image_change = null;
     const doc = w.doc orelse return;
     doc.setStampImage(ref.page_index, ref.obj_num, path) catch {
         return w.showDocError(tr("Couldn't change the image"));
@@ -815,15 +802,11 @@ pub fn addNote(self: *Annotator, page: usize, at: PointPt) void {
 
 /// Ask for a file, then attach it in an icon at `at`
 pub fn attachFile(self: *Annotator, page: usize, at: PointPt) void {
-    const w = self.window();
-    self.attach_at = .{ .page = page, .at = at };
-    dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), attachments.chooser(), Annotator, self, onAttachChosen);
+    self.chooseFile(.{ .attach = .{ .page = page, .at = at } }, attachments.chooser());
 }
 
-fn onAttachChosen(self: *Annotator, path: [:0]const u8) void {
+fn attach(self: *Annotator, p: Spot, path: [:0]const u8) void {
     const w = self.window();
-    const p = self.attach_at orelse return;
-    self.attach_at = null;
     const doc = w.doc orelse return;
     const file = attachments.Picked.load(path) orelse return w.showToast(tr("Couldn't read the file"));
     defer file.deinit();
@@ -1294,7 +1277,7 @@ pub fn preClick(self: *Annotator, button: c.guint, x: f64, y: f64) bool {
             if (h == .delete) if (self.selected) |ref| self.delete(ref);
             return true;
         }
-        if (self.xform) |t| if (t.dragging() and t.kind != .move) return true;
+        if (self.xform) |t| if (!t.applied and t.op != .move) return true;
     }
     // Text and Edit Text tools edit existing text annotations in place
     const typing_tool = self.tool == .freetext or self.tool == .edit_text;
@@ -1333,7 +1316,7 @@ pub fn click(self: *Annotator, n_press: c_int, x: f64, y: f64) bool {
                 .page_index = hit.page_index,
                 .x_pt = hit.x_pt,
                 .y_pt = hit.y_pt,
-                .font_name = self.freetext_font_name,
+                .font = self.freetext_font,
                 .font_size = self.freetext_font_size,
                 .color = self.colors.get(.freetext),
             }, "");
@@ -1351,8 +1334,7 @@ pub fn click(self: *Annotator, n_press: c_int, x: f64, y: f64) bool {
         },
         .image => {
             const hit = w.hitTestViewport(x, y) orelse return true;
-            self.image_target = .{ .page = hit.page_index, .at = .{ .x = hit.x_pt, .y = hit.y_pt } };
-            dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog(tr("Add Image"), .images), Annotator, self, onImageChosen);
+            self.chooseFile(.{ .image = .{ .page = hit.page_index, .at = .{ .x = hit.x_pt, .y = hit.y_pt } } }, dialogs.fileDialog(tr("Add Image"), .images));
             return true;
         },
         .redact => {
@@ -1493,7 +1475,7 @@ pub fn dragBegin(self: *Annotator, x: f64, y: f64, hit: ?Layout.HitResult) bool 
 /// The drag from (x0, y0) moved by (dx, dy); true if consumed
 pub fn dragUpdate(self: *Annotator, x0: f64, y0: f64, dx: f64, dy: f64, shift: bool) bool {
     const w = self.window();
-    if (self.xform) |*t| if (t.dragging()) {
+    if (self.xform) |*t| if (!t.applied) {
         if (!t.active) {
             if (@abs(dx) < DRAG_THRESHOLD_PX and @abs(dy) < DRAG_THRESHOLD_PX) return true;
             self.activateTransform(t);
@@ -1534,7 +1516,7 @@ pub fn dragEnd(self: *Annotator) bool {
         Canvas.queueDraw(w.canvas);
         return true;
     }
-    if (self.xform) |*t| if (t.dragging()) {
+    if (self.xform) |*t| if (!t.applied) {
         if (t.active) self.applyTransform(t) else self.dropTransform();
         Canvas.queueDraw(w.canvas);
         return true;
@@ -1547,7 +1529,7 @@ pub fn pointerMoved(self: *Annotator, x: f64, y: f64) enum { dragging, idle } {
     const w = self.window();
     // The polygon's next side follows the pointer
     if (self.polygon != null) Canvas.queueDraw(w.canvas);
-    const dragging = if (self.xform) |t| t.dragging() else false;
+    const dragging = if (self.xform) |t| !t.applied else false;
     const handle = if (dragging) self.hover_handle else self.handleAt(x, y);
     if (!std.meta.eql(handle, self.hover_handle)) {
         // The delete button turns red under the pointer
@@ -1611,8 +1593,9 @@ pub fn drawSelection(self: *Annotator, snapshot: draw.Snapshot) void {
     const w = self.window();
     if (self.xform) |t| if (t.active or t.applied) {
         const r = w.screenRect(t.page, t.currentRect(), 0.0) orelse return;
-        const turned = t.kind == .rotate and t.angle != 0.0;
-        if (turned) draw.pushRotation(snapshot, r.x + r.w / 2.0, r.y + r.h / 2.0, std.math.radiansToDegrees(t.angle));
+        const angle = if (t.op == .rotate) t.op.rotate.angle else 0.0;
+        const turned = angle != 0.0;
+        if (turned) draw.pushRotation(snapshot, r.x + r.w / 2.0, r.y + r.h / 2.0, std.math.radiansToDegrees(angle));
         defer if (turned) draw.restore(snapshot);
         if (t.texture) |tex| draw.texture(snapshot, tex, r.x, r.y, r.w, r.h, true);
         if (!t.applied) {
@@ -1708,7 +1691,7 @@ fn rotateKnob(r: geometry.ViewRect) [2]f32 {
 /// Selection handle at widget point (x, y)
 fn handleAt(self: *Annotator, x: f64, y: f64) ?SelectionHandle {
     if (!self.inEditMode()) return null;
-    if (self.xform) |t| if (t.dragging()) return null;
+    if (self.xform) |t| if (!t.applied) return null;
     const f = self.selectionFrame() orelse return null;
     const px: f32 = @floatCast(x);
     const py: f32 = @floatCast(y);
@@ -1736,35 +1719,37 @@ fn handleAt(self: *Annotator, x: f64, y: f64) ?SelectionHandle {
 // ---------------- Moving, resizing and turning ----------------
 
 /// Start dragging annotation `hit` from widget point (x, y)
-fn beginTransform(self: *Annotator, hit: AnnotHit, kind: TransformKind, from_side: bool, x: f64, y: f64) void {
+fn beginTransform(self: *Annotator, hit: AnnotHit, kind: std.meta.Tag(Transform.Op), from_side: bool, x: f64, y: f64) void {
     const w = self.window();
     self.dropTransform();
     const page = hit.page_index;
     const pt = w.viewportToPagePt(page, x, y);
-    var t: Transform = .{
+    const r = hit.annot.rect;
+    self.xform = .{
         .ref = hit.ref(),
         .page = page,
         .annot_type = hit.annot.annot_type,
-        .kind = kind,
-        .rect = hit.annot.rect,
+        .op = switch (kind) {
+            .move => .{ .move = .{} },
+            .rotate => .{ .rotate = .{} },
+            .resize => blk: {
+                // Drag the corner nearest the press; the opposite one stays
+                const left = @abs(pt.x - r.x0) < @abs(pt.x - r.x1);
+                const top = @abs(pt.y - r.y0) < @abs(pt.y - r.y1);
+                // A side scales the axis across the nearer edge
+                const dx = @min(@abs(pt.x - r.x0), @abs(pt.x - r.x1));
+                const dy = @min(@abs(pt.y - r.y0), @abs(pt.y - r.y1));
+                break :blk .{ .resize = .{
+                    .corner = .{ .x = if (left) r.x0 else r.x1, .y = if (top) r.y0 else r.y1 },
+                    .anchor = .{ .x = if (left) r.x1 else r.x0, .y = if (top) r.y1 else r.y0 },
+                    .axes = if (!from_side) .both else if (dx < dy) .x else .y,
+                } };
+            },
+        },
+        .rect = r,
         .font_size = hit.annot.font_size,
         .start = if (kind == .rotate) .{ .x = @floatCast(x), .y = @floatCast(y) } else pt,
     };
-    if (kind == .resize) {
-        // Drag the corner nearest the press; the opposite one stays
-        const r = hit.annot.rect;
-        const left = @abs(pt.x - r.x0) < @abs(pt.x - r.x1);
-        const top = @abs(pt.y - r.y0) < @abs(pt.y - r.y1);
-        t.corner = .{ .x = if (left) r.x0 else r.x1, .y = if (top) r.y0 else r.y1 };
-        t.anchor = .{ .x = if (left) r.x1 else r.x0, .y = if (top) r.y1 else r.y0 };
-        if (from_side) {
-            // A side scales the axis across the nearer edge
-            const dx = @min(@abs(pt.x - r.x0), @abs(pt.x - r.x1));
-            const dy = @min(@abs(pt.y - r.y0), @abs(pt.y - r.y1));
-            t.axes = if (dx < dy) .x else .y;
-        }
-    }
-    self.xform = t;
 }
 
 /// Past the drag threshold: render the annotation to a texture and hide it from the page
@@ -1782,27 +1767,27 @@ fn activateTransform(self: *Annotator, t: *Transform) void {
 fn updateTransform(self: *Annotator, t: *Transform, x: f64, y: f64, shift: bool) void {
     const w = self.window();
     const page = t.ref.page_index;
-    switch (t.kind) {
-        .move => {
+    switch (t.op) {
+        .move => |*m| {
             // Page under the pointer; between pages, keep the last
             if (w.hitTestViewport(x, y)) |hit| t.page = hit.page_index;
             // Keep the grabbed point under the pointer, within the page
             const pt = w.viewportToPagePt(t.page, x, y);
             const moved = t.rect.offset(pt.x - t.start.x, pt.y - t.start.y).shiftedOnto(w.layout.page_sizes_pt[t.page]);
-            t.dx = moved.x0 - t.rect.x0;
-            t.dy = moved.y0 - t.rect.y0;
+            m.dx = moved.x0 - t.rect.x0;
+            m.dy = moved.y0 - t.rect.y0;
         },
-        .resize => {
+        .resize => |*s| {
             const pt = w.viewportToPagePt(page, x, y);
-            const a = t.anchor;
-            const width = t.corner.x - a.x;
-            const height = t.corner.y - a.y;
+            const a = s.anchor;
+            const width = s.corner.x - a.x;
+            const height = s.corner.y - a.y;
             if (width == 0.0 or height == 0.0) return;
             // Never flip, nor shrink below a few points
             var sx = @max((pt.x - a.x) / width, 4.0 / @abs(width));
             var sy = @max((pt.y - a.y) / height, 4.0 / @abs(height));
             // Text scales its font; others keep proportions unless Shift is held
-            switch (t.axes) {
+            switch (s.axes) {
                 .x => sy = 1.0,
                 .y => sx = 1.0,
                 .both => if (t.annot_type == .free_text or !shift) {
@@ -1815,10 +1800,10 @@ fn updateTransform(self: *Annotator, t: *Transform, x: f64, y: f64, shift: bool)
                 sx = size / t.font_size;
                 sy = sx;
             }
-            t.sx = sx;
-            t.sy = sy;
+            s.sx = sx;
+            s.sy = sy;
         },
-        .rotate => {
+        .rotate => |*o| {
             const r = w.screenRect(page, t.rect, 0.0) orelse return;
             const cx = r.x + r.w / 2.0;
             const cy = r.y + r.h / 2.0;
@@ -1829,7 +1814,7 @@ fn updateTransform(self: *Annotator, t: *Transform, x: f64, y: f64, shift: bool)
                 const step = std.math.degreesToRadians(15.0);
                 angle = @round(angle / step) * step;
             }
-            t.angle = angle;
+            o.angle = angle;
         },
     }
     Canvas.queueDraw(w.canvas);
@@ -1842,28 +1827,28 @@ fn applyTransform(self: *Annotator, t: *Transform) void {
     const doc = w.doc orelse return;
     doc.setHiddenAnnot(null);
     const page = t.ref.page_index;
-    const changed = switch (t.kind) {
-        .move => @abs(t.dx) >= 0.5 or @abs(t.dy) >= 0.5,
-        .resize => @abs(t.sx - 1.0) > 0.001 or @abs(t.sy - 1.0) > 0.001,
-        .rotate => @abs(t.angle) > 0.001,
-    };
-    if (!changed and t.page == page) return;
-    if (t.kind == .move and t.page != page) return self.moveToPage(t);
-
-    if (t.kind == .resize and t.annot_type == .free_text) {
-        // Text resizes through its font size, from its new top-left
-        const hit = self.findAnnot(t.ref) orelse return w.invalidateAndRerenderPage(page);
-        const r = t.currentRect();
-        self.restyleFreeTextAt(hit, hit.annot.font_name, t.font_size * t.sx, hit.annot.color, .{ .x = r.x0, .y = r.y0 }, false);
-        return;
-    }
+    if (t.op == .move and t.page != page) return self.moveToPage(t);
     const r = t.rect;
-    const m: Matrix = switch (t.kind) {
-        .move => mupdf.translate(t.dx, t.dy),
-        .resize => mupdf.scaleAbout(t.sx, t.sy, t.anchor.x, t.anchor.y),
-        .rotate => mupdf.rotateAbout(std.math.radiansToDegrees(t.angle), (r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0),
+    const m: Matrix, const border_scale: f32 = switch (t.op) {
+        .move => |o| blk: {
+            if (@abs(o.dx) < 0.5 and @abs(o.dy) < 0.5) return;
+            break :blk .{ mupdf.translate(o.dx, o.dy), 1.0 };
+        },
+        .resize => |o| blk: {
+            if (@abs(o.sx - 1.0) <= 0.001 and @abs(o.sy - 1.0) <= 0.001) return;
+            if (t.annot_type == .free_text) {
+                // Text resizes through its font size, from its new top-left
+                const hit = self.findAnnot(t.ref) orelse return w.invalidateAndRerenderPage(page);
+                const now = t.currentRect();
+                return self.restyleFreeTextAt(hit, fontOf(hit.annot), t.font_size * o.sx, hit.annot.color, .{ .x = now.x0, .y = now.y0 }, false);
+            }
+            break :blk .{ mupdf.scaleAbout(o.sx, o.sy, o.anchor.x, o.anchor.y), @sqrt(o.sx * o.sy) };
+        },
+        .rotate => |o| blk: {
+            if (@abs(o.angle) <= 0.001) return;
+            break :blk .{ mupdf.rotateAbout(std.math.radiansToDegrees(o.angle), (r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0), 1.0 };
+        },
     };
-    const border_scale = if (t.kind == .resize) @sqrt(t.sx * t.sy) else 1.0;
     doc.transformAnnot(page, t.ref.obj_num, m, border_scale, false) catch {
         w.showDocError(tr("Couldn't change the annotation"));
         return w.invalidateAndRerenderPage(page);
@@ -1875,7 +1860,7 @@ fn moveToPage(self: *Annotator, t: *Transform) void {
     const doc = w.doc orelse return;
     const from = t.ref.page_index;
     const was_selected = if (self.selected) |s| s.eql(t.ref) else false;
-    const moved = doc.moveAnnotToPage(from, t.ref.obj_num, t.page, mupdf.translate(t.dx, t.dy)) catch {
+    const moved = doc.moveAnnotToPage(from, t.ref.obj_num, t.page, mupdf.translate(t.op.move.dx, t.op.move.dy)) catch {
         w.showDocError(tr("Couldn't move the annotation"));
         return w.invalidateAndRerenderPage(from);
     };
@@ -1916,12 +1901,12 @@ fn commitInk(self: *Annotator) void {
 // ---------------- Text typed on the page ----------------
 
 /// Restyle the text being typed; for new text, also the Text tool's style
-fn restyleInlineText(self: *Annotator, font_name: [16]u8, font_size: f32, color: [3]f32) void {
+fn restyleInlineText(self: *Annotator, font: Document.FreeTextFont, font_size: f32, color: [3]f32) void {
     var display = color;
     if (self.window().dark_mode) display = dark.color(color);
-    self.inline_text.setStyle(font_name, font_size, color, display);
+    self.inline_text.setStyle(font, font_size, color, display);
     if (self.inline_text.target.obj_num == 0) {
-        self.freetext_font_name = font_name;
+        self.freetext_font = font;
         self.freetext_font_size = font_size;
         self.colors.set(.freetext, color);
     }
@@ -1962,7 +1947,7 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
         .x_pt = line.origin.x,
         // Align the editor's first baseline with the line's
         .y_pt = line.origin.y - size * InlineText.BASELINE_EM,
-        .font_name = fontNameBuf(line.family),
+        .font = line.family,
         .font_size = size,
         .color = line.color,
         .replaces = .{ .bbox = line.rect, .band = line.band() },
@@ -2040,7 +2025,7 @@ fn commitInlineText(self: *Annotator) ?AnnotRef {
         return null;
     }
 
-    const font_z = t.fontName();
+    const font_z = t.font.pdfName();
     // Where it was typed, even if off the page
     const rect = done.annotRect();
     const result = if (editing)
@@ -2064,7 +2049,7 @@ fn commitLineEdit(self: *Annotator, done: InlineText.Committed) ?AnnotRef {
     if (!done.modified) return null;
     const doc = w.doc orelse return null;
     const text: [:0]const u8 = if (done.isBlank()) "" else done.text;
-    const obj = doc.replaceText(t.page_index, t.replaces.?.band, done.annotRect(), text, t.fontName(), t.font_size, t.color) catch {
+    const obj = doc.replaceText(t.page_index, t.replaces.?.band, done.annotRect(), text, t.font.pdfName(), t.font_size, t.color) catch {
         w.showDocError(tr("Couldn't edit the text"));
         return null;
     };
@@ -2086,7 +2071,7 @@ fn beginFreeTextEdit(self: *Annotator, page_index: usize, a: PageAnnot) void {
         .page_index = page_index,
         .x_pt = a.rect.x0,
         .y_pt = a.rect.y0,
-        .font_name = a.font_name,
+        .font = fontOf(a),
         .font_size = a.font_size,
         .color = a.color,
         .obj_num = a.obj_num,

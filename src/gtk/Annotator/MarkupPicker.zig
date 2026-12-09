@@ -26,16 +26,37 @@ pub const kinds = std.enums.EnumArray(Document.Markup, struct { name: [*:0]const
     .squiggly = .{ .name = i18n.mark("Squiggly Underline"), .icon = "tools-check-spelling-symbolic", .sample = "<span underline='error'>Aa</span>" },
 });
 
-const INDEX_KEY = "tpz-index";
+/// The rows' buttons, freed with the box
+const Rows = struct {
+    annotator: *Annotator,
+    kinds: [kinds.values.len]*c.GtkWidget = undefined,
+    swatches: [colors.len]*c.GtkWidget = undefined,
 
-pub fn create(annotator: *Annotator) *c.GtkWidget {
+    fn destroy(data: ?*anyopaque) callconv(.c) void {
+        std.heap.c_allocator.destroy(ui.cast(*Rows, data.?));
+    }
+
+    /// Mark the text and update both rows
+    fn mark(self: *Rows, kind: Document.Markup, rgb: [3]f32) void {
+        self.annotator.markSelectionAs(kind, rgb);
+        for (self.kinds, 0..) |k, i| {
+            c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, k), @intFromBool(i == @backingInt(self.annotator.markup_kind)));
+        }
+        for (self.swatches) |s| c.gtk_widget_queue_draw(s);
+    }
+};
+
+pub fn create(annotator: *Annotator) ?*c.GtkWidget {
+    const rows = std.heap.c_allocator.create(Rows) catch return null;
+    rows.* = .{ .annotator = annotator };
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
+    c.g_object_set_data_full(ui.cast(*c.GObject, box), "tpz-markup-rows", rows, &Rows.destroy);
     c.gtk_widget_set_margin_top(box, 2);
     c.gtk_widget_set_margin_bottom(box, 2);
 
     const kind_row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_box_set_homogeneous(ui.cast(*c.GtkBox, kind_row), 1);
-    for (kinds.values, 0..) |kind, i| {
+    for (kinds.values, &rows.kinds, 0..) |kind, *slot, i| {
         const label = c.gtk_label_new(null);
         c.gtk_label_set_markup(ui.cast(*c.GtkLabel, label), kind.sample);
         const btn = c.gtk_toggle_button_new();
@@ -43,26 +64,25 @@ pub fn create(annotator: *Annotator) *c.GtkWidget {
         c.gtk_widget_add_css_class(btn, "flat");
         c.gtk_widget_set_tooltip_text(btn, tr(kind.name));
         c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, btn), @intFromBool(@backingInt(annotator.markup_kind) == i));
-        c.g_object_set_data(ui.cast(*c.GObject, btn), INDEX_KEY, @ptrFromInt(i + 1));
-        ui.connect(btn, "clicked", &onKindClicked, annotator);
+        ui.connect(btn, "clicked", &onKindClicked, rows);
         c.gtk_box_append(ui.cast(*c.GtkBox, kind_row), btn);
+        slot.* = btn;
     }
     c.gtk_box_append(ui.cast(*c.GtkBox, box), kind_row);
 
     const swatches = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_box_set_homogeneous(ui.cast(*c.GtkBox, swatches), 1);
-    for (0..colors.len) |i| {
+    for (&rows.swatches) |*slot| {
         const dot = c.gtk_drawing_area_new();
         c.gtk_widget_set_size_request(dot, 24, 24);
-        c.g_object_set_data(ui.cast(*c.GObject, dot), INDEX_KEY, @ptrFromInt(i + 1));
-        c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, dot), &drawSwatch, annotator, null);
+        c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, dot), &drawSwatch, rows, null);
         const btn = c.gtk_button_new();
         c.gtk_button_set_child(ui.cast(*c.GtkButton, btn), dot);
         c.gtk_widget_add_css_class(btn, "flat");
         c.gtk_widget_add_css_class(btn, "circular");
-        c.g_object_set_data(ui.cast(*c.GObject, btn), INDEX_KEY, @ptrFromInt(i + 1));
-        ui.connect(btn, "clicked", &onColorClicked, annotator);
+        ui.connect(btn, "clicked", &onColorClicked, rows);
         c.gtk_box_append(ui.cast(*c.GtkBox, swatches), btn);
+        slot.* = dot;
     }
     c.gtk_box_append(ui.cast(*c.GtkBox, box), swatches);
     // Once closed, the next menu adds a new markup
@@ -74,48 +94,29 @@ fn onUnmap(_: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
     ui.cast(*Annotator, data.?).endMenuMarkup();
 }
 
-fn indexOf(widget: anytype) usize {
-    return @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, widget), INDEX_KEY)) - 1;
-}
-
-/// Mark the text and update both rows
-fn mark(btn: *c.GtkButton, annotator: *Annotator, kind: Document.Markup, rgb: [3]f32) void {
-    annotator.markSelectionAs(kind, rgb);
-    const row = c.gtk_widget_get_parent(ui.cast(*c.GtkWidget, btn)) orelse return;
-    const rows = c.gtk_widget_get_parent(row) orelse return;
-    const kind_row = c.gtk_widget_get_first_child(rows) orelse return;
-    var child = c.gtk_widget_get_first_child(kind_row);
-    while (child) |k| : (child = c.gtk_widget_get_next_sibling(k)) {
-        c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, k), @intFromBool(indexOf(k) == @backingInt(annotator.markup_kind)));
-    }
-    const swatches = c.gtk_widget_get_next_sibling(kind_row) orelse return;
-    child = c.gtk_widget_get_first_child(swatches);
-    while (child) |s| : (child = c.gtk_widget_get_next_sibling(s)) {
-        if (c.gtk_button_get_child(ui.cast(*c.GtkButton, s))) |dot| c.gtk_widget_queue_draw(dot);
-    }
-}
-
 fn onKindClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
-    const annotator = ui.cast(*Annotator, data.?);
-    const kind: Document.Markup = @fromBackingInt(@intCast(indexOf(btn)));
-    mark(btn, annotator, kind, annotator.highlightColor());
+    const rows = ui.cast(*Rows, data.?);
+    const i = std.mem.findScalar(*c.GtkWidget, &rows.kinds, ui.cast(*c.GtkWidget, btn)) orelse return;
+    rows.mark(@fromBackingInt(@intCast(i)), rows.annotator.highlightColor());
 }
 
 fn onColorClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
-    const annotator = ui.cast(*Annotator, data.?);
-    mark(btn, annotator, annotator.markup_kind, colors[indexOf(btn)]);
+    const rows = ui.cast(*Rows, data.?);
+    const dot = c.gtk_button_get_child(btn) orelse return;
+    const i = std.mem.findScalar(*c.GtkWidget, &rows.swatches, dot) orelse return;
+    rows.mark(rows.annotator.markup_kind, colors[i]);
 }
 
 fn drawSwatch(area: ?*c.GtkDrawingArea, cr: ?*c.cairo_t, w: c_int, h: c_int, data: ?*anyopaque) callconv(.c) void {
-    const annotator = ui.cast(*Annotator, data.?);
-    const dot = ui.cast(*c.GtkWidget, area.?);
-    const color = colors[indexOf(dot)];
+    const rows = ui.cast(*Rows, data.?);
+    const i = std.mem.findScalar(*c.GtkWidget, &rows.swatches, ui.cast(*c.GtkWidget, area.?)) orelse return;
+    const color = colors[i];
     const cx = @as(f64, @floatFromInt(w)) / 2.0;
     const cy = @as(f64, @floatFromInt(h)) / 2.0;
     const r = @min(cx, cy);
     c.cairo_set_source_rgb(cr, color[0], color[1], color[2]);
     // Ring the current colour, as in Papers
-    const current = std.meta.eql(color, annotator.highlightColor());
+    const current = std.meta.eql(color, rows.annotator.highlightColor());
     c.cairo_arc(cr, cx, cy, if (current) r - 5.0 else r - 1.0, 0, 2 * std.math.pi);
     c.cairo_fill(cr);
     if (current) {

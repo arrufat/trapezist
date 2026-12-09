@@ -92,6 +92,13 @@ extern "C" {
     GET(fz_matrix, fz_show_string, (fz_context *fz, fz_text *text, fz_font *font, fz_matrix trm, const char *s, int wmode, int bidi, fz_bidi_direction dir, fz_text_language lang), (fz, text, font, trm, s, wmode, bidi, dir, lang)) \
     GET(pdf_obj *, pdf_new_xobject, (fz_context *fz, pdf_document *doc, fz_rect bbox, fz_matrix matrix, pdf_obj *res, fz_buffer *contents), (fz, doc, bbox, matrix, res, contents)) \
     GET(fz_buffer *, pdf_load_stream, (fz_context *fz, pdf_obj *ref), (fz, ref)) \
+    GET(fz_archive *, fz_open_archive, (fz_context *fz, const char *path), (fz, path)) \
+    GET(fz_buffer *, fz_read_archive_entry, (fz_context *fz, fz_archive *arch, const char *name), (fz, arch, name)) \
+    GET(fz_xml *, fz_parse_xml, (fz_context *fz, fz_buffer *buf, int preserve_white), (fz, buf, preserve_white)) \
+    GET(char *, fz_format_link_uri, (fz_context *fz, fz_document *doc, fz_link_dest dest), (fz, doc, dest)) \
+    GET(pdf_obj *, pdf_new_dest_from_link, (fz_context *fz, pdf_document *doc, const char *uri, int is_remote), (fz, doc, uri, is_remote)) \
+    GET(fz_stream *, pdf_open_contents_stream, (fz_context *fz, pdf_document *doc, pdf_obj *obj), (fz, doc, obj)) \
+    GET(fz_buffer *, fz_read_all, (fz_context *fz, fz_stream *stm, size_t initial), (fz, stm, initial)) \
     DO(fz_append_data, (fz_context *fz, fz_buffer *buf, const void *data, size_t len), (fz, buf, data, len)) \
     GET(pdf_obj *, pdf_add_stream, (fz_context *fz, pdf_document *doc, fz_buffer *buf, pdf_obj *obj, int compressed), (fz, doc, buf, obj, compressed)) \
     GET(pdf_obj *, pdf_copy_dict, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
@@ -283,11 +290,6 @@ TPZ_CALLS(TPZ_DECLARE_DO, TPZ_DECLARE_GET)
 
 /* Fail with `msg`, as if MuPDF threw it; returns -1 */
 int tpz_fail(fz_context *fz, const char *msg);
-
-/* Forget which objects hold the fonts, colorspaces and images added so far, for undo, redo
- * and abandoned operations, which free those objects and let others take their numbers.
- * MuPDF's tables would still point there: text then shows in another font */
-void tpz_forget_added_resources(fz_context *fz, pdf_document *doc);
 
 #ifdef __cplusplus
 }

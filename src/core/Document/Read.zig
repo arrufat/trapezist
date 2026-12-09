@@ -160,7 +160,7 @@ fn pageAnnot(self: Read, allocator: Allocator, a: *mc.pdf_annot, kind: mc.enum_p
         info.has_color = true;
     } else {
         try self.call(.pdf_annot_color, .{ a, &n, &color });
-        info.color = try self.rgb(n, color);
+        info.color = try mupdf.toRgb(self.fz, n, color);
         info.has_color = n > 0;
     }
 
@@ -170,19 +170,14 @@ fn pageAnnot(self: Read, allocator: Allocator, a: *mc.pdf_annot, kind: mc.enum_p
         try self.call(.pdf_annot_default_appearance, .{ a, &font, &size, &n, &color });
         if (size > 1) info.font_size = size;
         // Its text's color: free text has no other
-        info.color = try self.rgb(n, color);
+        info.color = try mupdf.toRgb(self.fz, n, color);
         info.has_color = n > 0;
     }
     const font_name = if (font != null and font[0] != 0) std.mem.span(font) else Document.default_font;
     const len = @min(font_name.len, info.font_name.len - 1);
     @memcpy(info.font_name[0..len], font_name[0..len]);
 
-    switch (kind) {
-        mc.PDF_ANNOT_INK, mc.PDF_ANNOT_LINE, mc.PDF_ANNOT_SQUARE, mc.PDF_ANNOT_CIRCLE, mc.PDF_ANNOT_POLYGON, mc.PDF_ANNOT_POLY_LINE => {
-            info.border_width = try self.call(.pdf_annot_border_width, .{a});
-        },
-        else => {},
-    }
+    if (Document.AnnotType.stroked(kind)) info.border_width = try self.call(.pdf_annot_border_width, .{a});
 
     if (widget) {
         info.widget_type = switch (try self.call(.pdf_widget_type, .{a})) {
@@ -239,20 +234,6 @@ pub fn choiceOptions(self: Read, allocator: Allocator, index: usize, obj_num: i3
         list.appendAssumeCapacity(.{ .label = l, .value = v });
     }
     return list.toOwnedSlice(allocator);
-}
-
-/// `n` is 0 (none), 1 (gray), 3 (RGB) or 4 (CMYK)
-fn rgb(self: Read, n: c_int, color: [4]f32) mupdf.Error![3]f32 {
-    var out: [3]f32 = @splat(0);
-    switch (n) {
-        3 => out = color[0..3].*,
-        1, 4 => {
-            const cs = if (n == 1) mc.fz_device_gray(self.fz) else mc.fz_device_cmyk(self.fz);
-            try self.call(.fz_convert_color, .{ cs, &color, mc.fz_device_rgb(self.fz), &out, null, mc.fz_default_color_params });
-        },
-        else => {},
-    }
-    return out;
 }
 
 fn dupeNonEmpty(allocator: Allocator, s: [*c]const u8) Allocator.Error!?[:0]u8 {
@@ -588,10 +569,7 @@ pub fn attachmentData(self: Read, allocator: Allocator, place: Document.Attachme
             return mupdf.fail(fz, "No such attachment");
         },
     };
-    var data: [*c]u8 = undefined;
-    defer mc.fz_drop_buffer(fz, buf);
-    const len = mc.fz_buffer_storage(fz, buf, &data);
-    return allocator.dupe(u8, data[0..len]);
+    return mupdf.takeBuffer(fz, allocator, buf);
 }
 
 fn embeddedFile(self: Read, fs: ?*mupdf.Obj) mupdf.Error!*mc.fz_buffer {
@@ -636,8 +614,7 @@ fn appendSignatures(self: Read, allocator: Allocator, list: *std.ArrayList(Docum
     sig.signer = try dupeNonEmpty(allocator, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("Name") }));
     sig.reason = try dupeNonEmpty(allocator, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("Reason") }));
     sig.location = try dupeNonEmpty(allocator, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("Location") }));
-    const date = mc.pdf_parse_date(fz, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("M") }));
-    sig.date = if (date > 0) date else null;
+    sig.date = mupdf.parseDate(fz, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("M") }));
     try list.append(allocator, sig);
 }
 

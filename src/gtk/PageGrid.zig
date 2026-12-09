@@ -65,8 +65,6 @@ status: *c.GtkLabel,
 actions: *c.GActionMap,
 layout: Layout,
 surface_scale: f64 = 1.0,
-/// The style's accent colour
-accent: c.GdkRGBA,
 shown: bool = false,
 /// Opened before the canvas had a size; centre the focused page once it has
 reveal_pending: bool = false,
@@ -165,9 +163,7 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
         .status = status,
         .actions = cast(*c.GActionMap, group),
         .layout = Layout.init(allocator),
-        .accent = ui.accentColor(),
     };
-    connect(c.adw_style_manager_get_default(), "notify::accent-color-rgba", &onAccentChanged, self);
 
     connect(ui.onClick(canvas, 0, &onPressed, self), "released", &onReleased, self);
     // Its own keys first, then the shortcuts it shares with the page view
@@ -194,7 +190,6 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
 }
 
 pub fn deinit(self: *PageGrid) void {
-    _ = c.g_signal_handlers_disconnect_matched(c.adw_style_manager_get_default(), c.G_SIGNAL_MATCH_DATA, 0, 0, null, null, self);
     self.stopAutoscroll();
     self.labels.deinit();
     c.g_object_unref(self.badge);
@@ -560,7 +555,6 @@ fn insertFileList(self: *PageGrid, at: usize, files: *c.GListModel) void {
 
 // ---------------- Keys ----------------
 
-/// Handle a key the grid knows; false lets the window have it
 /// Not while a child has focus
 fn onCanvasKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: c.GdkModifierType, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *PageGrid = cast(*PageGrid, userdata orelse return 0);
@@ -568,6 +562,7 @@ fn onCanvasKey(_: *c.GtkEventControllerKey, keyval: c.guint, _: c.guint, state: 
     return @intFromBool(self.onKey(keyval, state));
 }
 
+/// Handle a key the grid knows; false lets the window have it
 fn onKey(self: *PageGrid, keyval: c.guint, state: c.GdkModifierType) bool {
     const ctrl = (state & c.GDK_CONTROL_MASK) != 0;
     const shift = (state & c.GDK_SHIFT_MASK) != 0;
@@ -880,7 +875,7 @@ fn onSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, _: c_int, height: 
 
     var fg: c.GdkRGBA = undefined;
     c.gtk_widget_get_color(self.canvas, &fg);
-    const accent = self.accent;
+    const accent = ui.accentColor();
     const focused = c.gtk_widget_has_focus(self.canvas) != 0;
 
     for (vis.start..vis.end) |p| {
@@ -967,12 +962,6 @@ fn drawDrop(self: *PageGrid, snapshot: draw.Snapshot, accent: c.GdkRGBA) void {
         draw.roundedRect(snapshot, bx, by, bw, h, h * 0.5, draw.withAlpha(accent, 1.0));
         draw.layout(snapshot, self.badge, bx + (bw - w) * 0.5, by, .{ 1.0, 1.0, 1.0, 1.0 });
     }
-}
-
-fn onAccentChanged(_: *c.AdwStyleManager, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *PageGrid = cast(*PageGrid, userdata orelse return);
-    self.accent = ui.accentColor();
-    Canvas.queueDraw(self.canvas);
 }
 
 fn onResize(userdata: ?*anyopaque, width: c_int, _: c_int) void {

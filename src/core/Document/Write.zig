@@ -414,19 +414,10 @@ fn placePage(
     const shown = mc.fz_transform_rect(box, ctm);
 
     // The page's content streams, one after another, as one form
-    const body = try mupdf.call(fz, .fz_new_buffer, .{@as(usize, 1024)}) orelse return mupdf.fail(fz, "Out of memory");
+    const stm = try mupdf.call(fz, .pdf_open_contents_stream, .{ doc, try mupdf.get(fz, page.*.obj, "Contents") });
+    defer mc.fz_drop_stream(fz, stm);
+    const body = try mupdf.call(fz, .fz_read_all, .{ stm, @as(usize, 1024) });
     defer mc.fz_drop_buffer(fz, body);
-    const page_contents = try mupdf.get(fz, page.*.obj, "Contents");
-    const is_array = try mupdf.call(fz, .pdf_is_array, .{page_contents}) != 0;
-    const parts = if (is_array) try mupdf.arrayLen(fz, page_contents) else 1;
-    for (0..parts) |k| {
-        const part = if (is_array) try mupdf.arrayGet(fz, page_contents, k) else page_contents;
-        if (part == null) continue;
-        const data = try mupdf.call(fz, .pdf_load_stream, .{part});
-        defer mc.fz_drop_buffer(fz, data);
-        try mupdf.call(fz, .fz_append_data, .{ body, @as(?*const anyopaque, data.*.data), data.*.len });
-        try mupdf.call(fz, .fz_append_data, .{ body, @as(?*const anyopaque, "\n"), @as(usize, 1) });
-    }
     const page_res = try mupdf.call(fz, .pdf_dict_get_inheritable, .{ page.*.obj, mupdf.pdfName("Resources") });
     const res = if (page_res != null) try mupdf.call(fz, .pdf_graft_mapped_object, .{ map, page_res }) else null;
     defer mc.pdf_drop_obj(fz, res);

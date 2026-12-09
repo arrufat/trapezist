@@ -6,7 +6,6 @@ const std = @import("std");
 const c = @import("c");
 
 const Window = @import("../Window.zig");
-const Tools = @import("Tools.zig");
 const recents = @import("../recents.zig");
 const Cover = @import("StartPage/Cover.zig");
 const Details = @import("StartPage/Details.zig");
@@ -418,7 +417,7 @@ pub fn clearSelection(self: *StartPage) void {
 }
 
 /// Paths of the selected cards, borrowed from them; only PDFs if `pdf_only`
-fn selectedPaths(self: *StartPage, allocator: std.mem.Allocator, pdf_only: bool) std.ArrayList([:0]const u8) {
+pub fn selectedPaths(self: *StartPage, allocator: std.mem.Allocator, pdf_only: bool) std.ArrayList([:0]const u8) {
     var out: std.ArrayList([:0]const u8) = .empty;
     const list = self.listed orelse return out;
     const sel = c.gtk_flow_box_get_selected_children(self.grid) orelse return out;
@@ -433,38 +432,6 @@ fn selectedPaths(self: *StartPage, allocator: std.mem.Allocator, pdf_only: bool)
         out.append(allocator, path) catch break;
     }
     return out;
-}
-
-/// Exports the selected documents
-pub fn exportFromTools(self: *StartPage) void {
-    const a = self.window().allocator;
-    var paths = self.selectedPaths(a, false);
-    defer paths.deinit(a);
-    self.window().tools.exportFiles(paths.items);
-}
-
-/// Merges the selected PDFs, with more to add
-pub fn mergeFromTools(self: *StartPage) void {
-    const a = self.window().allocator;
-    var pdfs = self.selectedPaths(a, true);
-    defer pdfs.deinit(a);
-    self.window().tools.merge(pdfs.items);
-}
-
-/// Splits the selected PDF, if just one
-pub fn splitFromTools(self: *StartPage) void {
-    const a = self.window().allocator;
-    var pdfs = self.selectedPaths(a, true);
-    defer pdfs.deinit(a);
-    if (pdfs.items.len == 1) self.window().tools.splitFile(pdfs.items[0]);
-}
-
-/// Rewrites the selected PDFs
-pub fn rewriteFromTools(self: *StartPage, kind: Tools.Kind) void {
-    const a = self.window().allocator;
-    var pdfs = self.selectedPaths(a, true);
-    defer pdfs.deinit(a);
-    self.window().tools.rewriteFiles(kind, pdfs.items);
 }
 
 /// Its buttons in the window's header bar, while it shows and lists some
@@ -1184,7 +1151,6 @@ fn captionLabel(text: [*:0]const u8) *c.GtkWidget {
     return label;
 }
 
-/// Open while the pointer is over the cover itself, not the box around it
 /// The menu gone, its card's cover follows the pointer again
 fn onCardMenuClosed(_: *c.GtkPopover, userdata: ?*anyopaque) callconv(.c) void {
     const card: *c.GtkWidget = cast(*c.GtkWidget, userdata orelse return);
@@ -1216,6 +1182,7 @@ fn pointerOver(widget: *c.GtkWidget) bool {
     return c.gtk_widget_contains(widget, dst.x, dst.y) != 0;
 }
 
+/// Open while the pointer is over the cover itself, not the box around it
 fn onCoverMotion(motion: *c.GtkEventControllerMotion, x: f64, y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const cover: *Cover = cast(*Cover, userdata orelse return);
     if (cover.held) return;
