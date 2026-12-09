@@ -188,6 +188,7 @@ pub fn create(
         .on_scale_changed = onThumbScaleChanged,
     };
     const thumb_canvas = Canvas.create(cb, self);
+    ui.setAccessibleLabel(thumb_canvas, tr("Thumbnails"));
 
     const thumb_scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
     c.gtk_scrolled_window_set_policy(thumb_scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);

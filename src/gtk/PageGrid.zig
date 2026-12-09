@@ -109,6 +109,7 @@ pub fn create(allocator: Allocator, window: *Window) !*PageGrid {
         .on_scale_changed = onScaleChanged,
     };
     const canvas = Canvas.create(cb, self);
+    ui.setAccessibleLabel(canvas, tr("Organize Pages"));
     const scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
     c.gtk_scrolled_window_set_policy(scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
     c.gtk_scrolled_window_set_child(scrolled, canvas);
@@ -574,6 +575,7 @@ fn onKey(self: *PageGrid, keyval: c.guint, state: c.GdkModifierType) bool {
         if (ctrl) return false;
         if (shift) self.selectRange(t, false) else self.selectOnly(t);
         self.revealFocus(false);
+        self.announceFocus();
         return true;
     }
     switch (keyval) {
@@ -656,6 +658,13 @@ fn onReleased(_: *c.GtkGestureClick, _: c_int, _: f64, _: f64, userdata: ?*anyop
     const self: *PageGrid = cast(*PageGrid, userdata orelse return);
     if (self.narrow_on_release) |p| if (self.drag_mode != .pages) self.selectOnly(p);
     self.narrow_on_release = null;
+}
+
+/// Screen readers say which page the keys moved to, as the grid draws its pages itself
+fn announceFocus(self: *PageGrid) void {
+    var buf: [64]u8 = undefined;
+    const text = i18n.print(&buf, tr("Page %d of %d"), .{ @as(c_int, @intCast(self.focus + 1)), @as(c_int, @intCast(self.pageCount())) });
+    c.gtk_accessible_announce(cast(*c.GtkAccessible, self.canvas), text.ptr, c.GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
 }
 
 /// A page not yet selected becomes the selection, as in file managers

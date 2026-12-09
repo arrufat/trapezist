@@ -316,6 +316,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .on_scale_changed = onCanvasScaleChanged,
     };
     const canvas = Canvas.create(cb, self);
+    ui.setAccessibleLabel(canvas, tr("Pages"));
 
     const scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
     c.gtk_scrolled_window_set_policy(scrolled, c.GTK_POLICY_AUTOMATIC, c.GTK_POLICY_AUTOMATIC);

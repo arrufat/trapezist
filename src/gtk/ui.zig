@@ -105,6 +105,11 @@ pub fn onContextMenu(
     c.gtk_widget_add_controller(widget, shortcuts);
 }
 
+/// What a screen reader calls a widget that draws its own content; `label` is translated
+pub fn setAccessibleLabel(widget: *c.GtkWidget, label: [*:0]const u8) void {
+    c.gtk_accessible_update_property(cast(*c.GtkAccessible, widget), c.GTK_ACCESSIBLE_PROPERTY_LABEL, label, @as(c_int, -1));
+}
+
 /// The middle of `child`, in `widget`'s coordinates
 pub fn centerIn(child: *c.GtkWidget, widget: *c.GtkWidget) ?[2]f64 {
     var box: c.graphene_rect_t = undefined;
