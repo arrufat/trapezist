@@ -79,4 +79,7 @@ data class Settings(
     val shapeKind: Shape = Shape.Arrow,
     val shapeWidth: Float = PenWidths[1],
     val shapeColor: Int = PenColors[1],
-)
+) {
+    /** What lays books out: their pages are laid out again when it changes */
+    val bookLayout: Triple<Float, BookFont, Boolean> get() = Triple(textSize, bookFont, publisherStyles)
+}

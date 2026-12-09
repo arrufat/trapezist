@@ -485,7 +485,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
     fun changeBookLayout(transform: (Settings) -> Settings, at: Position) {
         val was = settings
         updateSettings(transform)
-        if (was.textSize == settings.textSize && was.bookFont == settings.bookFont && was.publisherStyles == settings.publisherStyles) return
+        if (was.bookLayout == settings.bookLayout) return
         val opened = (viewing as? Viewing.Open)?.opened ?: return
         if (!opened.document.isReflowable) return
         viewing = Viewing.Opening
