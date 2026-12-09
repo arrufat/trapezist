@@ -155,8 +155,8 @@ internal class JniDocument private constructor(
     override suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float) =
         onThread { Native.addSignature(handle, page, signature.key, x, y, width, height) }
 
-    override suspend fun addImage(page: Int, image: ByteArray, x: Float, y: Float, maxWidth: Float, maxHeight: Float) =
-        onThread { Native.addImage(handle, page, image, x, y, maxWidth, maxHeight) }
+    override suspend fun addImage(page: Int, image: Picture, x: Float, y: Float, maxWidth: Float, maxHeight: Float) =
+        onThread { Native.addImage(handle, page, (image as BytePicture).bytes, x, y, maxWidth, maxHeight) }
 
     override suspend fun addShape(page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float) =
         onThread { Native.addShape(handle, page, shape, ax, ay, bx, by, rgb, width) }

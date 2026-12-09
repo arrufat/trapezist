@@ -47,6 +47,8 @@ import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.FileCopy
 import io.arrufat.trapezist.core.JniDocument
 import io.arrufat.trapezist.core.Signature
+import io.arrufat.trapezist.core.BytePicture
+import io.arrufat.trapezist.core.Picture
 import io.arrufat.trapezist.data.DataStoreJson
 import io.arrufat.trapezist.data.JsonStore
 import io.arrufat.trapezist.data.LegacyRecoveryMigration
@@ -338,12 +340,12 @@ actual fun rememberSaveCopy(onPick: (Place?) -> Unit): (name: String) -> Unit {
 private const val MaxPicture = 2400
 
 @Composable
-actual fun rememberPickImage(onPick: (ByteArray?) -> Unit): () -> Unit {
+actual fun rememberPickImage(onPick: (Picture?) -> Unit): () -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val current = rememberUpdatedState(onPick)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { picked ->
-        if (picked != null) scope.launch { current.value(withContext(Dispatchers.IO) { pictureBytes(context, picked) }) }
+        if (picked != null) scope.launch { current.value(withContext(Dispatchers.IO) { pictureBytes(context, picked)?.let(::BytePicture) }) }
     }
     return { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 }

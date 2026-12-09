@@ -204,8 +204,8 @@ abstract class Document : AutoCloseable {
     /** [signature]'s picture, fitted in the box at ([x], [y]), [width] by [height] points */
     abstract suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float): Int
 
-    /** A picture from an image file's bytes, PNG or JPEG, fitted in the box at ([x], [y]); its id */
-    abstract suspend fun addImage(page: Int, image: ByteArray, x: Float, y: Float, maxWidth: Float, maxHeight: Float): Int
+    /** [image] fitted in the box at ([x], [y]); its id */
+    abstract suspend fun addImage(page: Int, image: Picture, x: Float, y: Float, maxWidth: Float, maxHeight: Float): Int
 
     /** An arrow from a to b, or a rectangle or ellipse in their box, lines [width] points wide; its id */
     suspend fun addShape(page: Int, shape: Shape, ax: Float, ay: Float, bx: Float, by: Float, color: Int, width: Float): Int =

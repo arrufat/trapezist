@@ -14,13 +14,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.window.DialogProperties
 import io.arrufat.trapezist.web.downloadPlace
+import io.arrufat.trapezist.core.Picture
+import io.arrufat.trapezist.web.JsPicture
 import io.arrufat.trapezist.web.placeOf
 import io.arrufat.trapezist.web.readFile
 import kotlin.js.Promise
 import kotlinx.coroutines.await
 import kotlinx.coroutines.launch
-import org.khronos.webgl.Uint8Array
-import org.khronos.webgl.get
 
 /** No wallpaper to take colors from: Material's own */
 @Composable
@@ -40,7 +40,7 @@ actual fun rememberSaveCopy(onPick: (Place?) -> Unit): (name: String) -> Unit {
 }
 
 @Composable
-actual fun rememberPickImage(onPick: (ByteArray?) -> Unit): () -> Unit {
+actual fun rememberPickImage(onPick: (Picture?) -> Unit): () -> Unit {
     val scope = rememberCoroutineScope()
     val current = rememberUpdatedState(onPick)
     return remember {
@@ -48,7 +48,7 @@ actual fun rememberPickImage(onPick: (ByteArray?) -> Unit): () -> Unit {
             pickFileJs(ImageTypes) { file ->
                 scope.launch {
                     val bytes = try {
-                        bytesOf(readFile(file).await())
+                        JsPicture(readFile(file).await())
                     } catch (e: Throwable) {
                         null
                     }
@@ -64,11 +64,6 @@ private const val ImageTypes = "image/png,image/jpeg"
 
 /** What picking a document accepts */
 private const val DocumentTypes = ".pdf,.epub,.cbz,.cbr,.fb2,.mobi,.xps,.oxps,application/pdf,application/epub+zip"
-
-private fun bytesOf(array: JsAny): ByteArray {
-    val bytes = array as Uint8Array
-    return ByteArray(bytes.length) { bytes[it] }
-}
 
 actual fun fullScreenDialog(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false)
 

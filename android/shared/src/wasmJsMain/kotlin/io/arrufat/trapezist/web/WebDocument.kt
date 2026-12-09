@@ -8,6 +8,7 @@ import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.BookmarkEdit
 import io.arrufat.trapezist.core.Rewrite
 import io.arrufat.trapezist.core.Layer
+import io.arrufat.trapezist.core.Picture
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.Link
@@ -214,8 +215,8 @@ internal class WebDocument private constructor(
         return int(js.invoke("addSignature", page.toJsNumber(), bytes(png), x.js, y.js, width.js, height.js))
     }
 
-    override suspend fun addImage(page: Int, image: ByteArray, x: Float, y: Float, maxWidth: Float, maxHeight: Float): Int {
-        return int(js.invoke("addImage", page.toJsNumber(), bytes(image), x.js, y.js, maxWidth.js, maxHeight.js))
+    override suspend fun addImage(page: Int, image: Picture, x: Float, y: Float, maxWidth: Float, maxHeight: Float): Int {
+        return int(js.invoke("addImage", page.toJsNumber(), (image as JsPicture).bytes, x.js, y.js, maxWidth.js, maxHeight.js))
     }
 
     override suspend fun addShape(page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float): Int =
@@ -438,3 +439,6 @@ private fun renderOptions(scale: Double, rotation: Int, dark: Boolean): JsAny = 
 
 private fun tileOptions(scale: Double, rotation: Int, dark: Boolean, x: Int, y: Int, w: Int, h: Int): JsAny =
     js("({ scale, rotation, dark, clip: { x, y, w, h } })")
+
+/** A picture's file bytes as a JS Uint8Array, handed to the worker as they are */
+class JsPicture(val bytes: JsAny) : Picture

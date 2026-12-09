@@ -146,11 +146,11 @@ expect fun rememberOpenDocument(onPick: (Place) -> Unit): () -> Unit
 expect fun rememberSaveCopy(onPick: (Place?) -> Unit): (name: String) -> Unit
 
 /**
- * Asks for a picture; [onPick] gets it as a PNG or JPEG file's bytes, or null if it can't be read.
- * Nothing if the person changes their mind.
+ * Asks for a picture; [onPick] gets it, or null if it can't be read. Nothing if the person changes
+ * their mind.
  */
 @Composable
-expect fun rememberPickImage(onPick: (ByteArray?) -> Unit): () -> Unit
+expect fun rememberPickImage(onPick: (io.arrufat.trapezist.core.Picture?) -> Unit): () -> Unit
 
 /**
  * Hides the status and navigation bars while [hidden], for reading undisturbed; a swipe in from

@@ -33,6 +33,7 @@ import io.arrufat.trapezist.core.BookmarkEdit
 import io.arrufat.trapezist.core.Changed
 import io.arrufat.trapezist.core.Markup
 import io.arrufat.trapezist.core.OutlineItem
+import io.arrufat.trapezist.core.Picture
 import io.arrufat.trapezist.core.Layer
 import io.arrufat.trapezist.core.SearchMatch
 import io.arrufat.trapezist.core.Selection
@@ -472,10 +473,10 @@ internal class ReaderState(
     }
 
     /**
-     * A picture from an image file's bytes in the middle of the page in view, half its width at
-     * most, then moved and sized as a signature is placed
+     * A picture in the middle of the page in view, half its width at most, then moved and sized as
+     * a signature is placed
      */
-    fun placePicture(image: ByteArray) {
+    fun placePicture(image: Picture) {
         settle()
         val (on, size, box) = boxInView { Size(it.width / 2, it.height / 3) }
         val (x, y, width, height) = box

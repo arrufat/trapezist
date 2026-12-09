@@ -163,6 +163,12 @@ class Layer(val text: String, val depth: Int, val kind: LayerKind, val shown: Bo
         this(text, depth, LayerKind.entries[kind], shown, locked)
 }
 
+/**
+ * A PNG or JPEG file's bytes as the platform holds them: a ByteArray on Android, a JS Uint8Array on
+ * the web, passed on to the core without copying them across
+ */
+interface Picture
+
 /** Shapes to draw, in the C API's order */
 enum class Shape { Arrow, Rectangle, Ellipse }
 
