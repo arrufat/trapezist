@@ -568,7 +568,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     }
     self.context_annot = null;
     self.images.clear();
-    self.tables.clear();
+    self.tables.forget();
     self.annotator.reset(update_ui);
     if (update_ui) {
         self.chapter = null;
@@ -1308,7 +1308,7 @@ fn pagesChanged(self: *Window) void {
     self.annotator.reset(true);
     self.context_annot = null;
     self.images.clear();
-    self.tables.clear();
+    self.tables.forget();
     self.selection.clear(self.allocator);
     self.find.clear(true);
     self.history.clear();

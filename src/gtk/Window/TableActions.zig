@@ -14,38 +14,59 @@ const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const cast = ui.cast;
 
-/// Found at the last right-click, owned
-context: ?Document.Table = null,
+/// Found at the last right-click: `boxed`, or one of `ruled`
+context: ?*const Document.Table = null,
 /// Its page
 page: usize = 0,
+/// Found in an Alt+drag box, owned
+boxed: ?Document.Table = null,
+/// The ruled tables on one page, owned, kept for right-clicks there until the content changes
+ruled: []Document.Table = &.{},
+ruled_on: ?struct { page: usize, changes: u64 } = null,
 
 fn window(self: *TableActions) *Window {
     return @fieldParentPtr("tables", self);
 }
 
+/// Forget the table found
 pub fn clear(self: *TableActions) void {
-    if (self.context) |t| t.deinit(self.window().allocator);
+    if (self.boxed) |t| t.deinit(self.window().allocator);
+    self.boxed = null;
     self.context = null;
+}
+
+/// Also forget the tables found on a page, as the document or its pages changed
+pub fn forget(self: *TableActions) void {
+    self.clear();
+    Document.Table.freeAll(self.window().allocator, self.ruled);
+    self.ruled = &.{};
+    self.ruled_on = null;
+}
+
+fn ruledOn(self: *TableActions, doc: *Document, page: usize) []const Document.Table {
+    if (self.ruled_on) |on| if (on.page == page and on.changes == doc.content_changes) return self.ruled;
+    self.forget();
+    self.ruled = doc.tablesOn(self.window().allocator, page) catch return &.{};
+    self.ruled_on = .{ .page = page, .changes = doc.content_changes };
+    return self.ruled;
 }
 
 /// The table at `at` on `page`: in `box`, the Alt+drag box there, if it holds `at`, else a
 /// ruled one around it
 pub fn find(self: *TableActions, doc: *Document, page: usize, at: PointPt, box: ?Document.SelectionRect) void {
     self.clear();
-    const a = self.window().allocator;
-    if (box) |b| if (at.x >= b.x0 and at.x <= b.x1 and at.y >= b.y0 and at.y <= b.y1) {
-        self.context = doc.tableIn(a, page, b) catch null;
-        self.page = page;
-        if (self.context != null) return;
-    };
-    const tables = doc.tablesOn(a, page) catch return;
-    defer a.free(tables);
-    for (tables) |t| {
-        if (self.context == null and t.contains(at.x, at.y)) {
+    self.page = page;
+    if (box) |b| if (b.contains(at.x, at.y, 0)) {
+        self.boxed = doc.tableIn(self.window().allocator, page, b) catch null;
+        if (self.boxed) |*t| {
             self.context = t;
-            self.page = page;
-        } else t.deinit(a);
-    }
+            return;
+        }
+    };
+    for (self.ruledOn(doc, page)) |*t| if (t.contains(at.x, at.y)) {
+        self.context = t;
+        return;
+    };
 }
 
 /// As tab-separated text and as HTML, which spreadsheets and word processors paste as a
