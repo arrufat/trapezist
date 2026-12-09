@@ -75,6 +75,7 @@ extern "C" {
     DO(pdf_dict_put, (fz_context *fz, pdf_obj *obj, pdf_obj *key, pdf_obj *val), (fz, obj, key, val)) \
     DO(pdf_dict_put_drop, (fz_context *fz, pdf_obj *obj, pdf_obj *key, pdf_obj *val), (fz, obj, key, val)) \
     DO(pdf_dict_del, (fz_context *fz, pdf_obj *obj, pdf_obj *key), (fz, obj, key)) \
+    DO(pdf_dict_dels, (fz_context *fz, pdf_obj *obj, const char *key), (fz, obj, key)) \
     DO(pdf_dict_put_int, (fz_context *fz, pdf_obj *obj, pdf_obj *key, int64_t x), (fz, obj, key, x)) \
     DO(pdf_dict_put_real, (fz_context *fz, pdf_obj *obj, pdf_obj *key, double x), (fz, obj, key, x)) \
     DO(pdf_dict_put_rect, (fz_context *fz, pdf_obj *obj, pdf_obj *key, fz_rect x), (fz, obj, key, x)) \

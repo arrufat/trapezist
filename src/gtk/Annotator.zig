@@ -159,6 +159,8 @@ colors: std.EnumArray(Tool, [3]f32) = .initDefault(MarkupPicker.colors[0], .{
     // What covers a redacted area
     .redact = .{ 0, 0, 0 },
 }),
+/// What the Redact tool's marks show once applied; UTF-8, up to the bar's limit
+redact_text: [4 * Bar.OVERLAY_MAX_CHARS:0]u8 = @splat(0),
 /// Markup last chosen from the selected-text menu
 markup_kind: Document.Markup = .highlight,
 /// Where the Image tool was clicked, pending the file choice
@@ -329,6 +331,10 @@ pub fn syncBar(self: *Annotator) void {
             if (markup) |m| bar.setMarkup(@backingInt(m));
             if (kind == .freetext) bar.setFont(fontFamily(&a.font_name), a.font_size);
             if ((kind == .ink or kind == .shape) and a.border_width > 0.0) bar.setStrokeWidth(a.border_width);
+            if (kind == .redact) {
+                var buf: [@sizeOf(@TypeOf(self.redact_text))]u8 = undefined;
+                bar.setOverlayText(self.window().doc.?.overlayText(sel.page_index, a.obj_num, &buf) orelse "");
+            }
             return;
         }
         // Deleted, or undone
@@ -340,6 +346,7 @@ pub fn syncBar(self: *Annotator) void {
     bar.setFont(fontFamily(&self.freetext_font_name), self.freetext_font_size);
     bar.setShape(@backingInt(self.shape_kind));
     bar.setStrokeWidth(if (self.tool == .shape) self.shape_width else self.ink_stroke_width);
+    bar.setOverlayText(std.mem.sliceTo(&self.redact_text, 0));
 }
 
 // ---------------- Toolbar changes ----------------
@@ -354,7 +361,7 @@ fn colorTool(tool: Tool) Tool {
 
 /// How the Redact tool's marks look once applied
 fn redaction(self: *Annotator) Document.Redaction {
-    return .{ .fill = self.colors.get(.redact), .text = self.window().annot_bar.overlayText() };
+    return .{ .fill = self.colors.get(.redact), .text = std.mem.sliceTo(&self.redact_text, 0) };
 }
 
 pub fn highlightColor(self: *const Annotator) [3]f32 {
@@ -436,6 +443,25 @@ pub fn setStrokeWidth(self: *Annotator, width_pt: f32) void {
     }
     const sel = self.selectedAnnot() orelse return;
     if (sel.annot.annot_type == .ink or sel.annot.annot_type.kind() == .shape) self.restyle(sel, null, width_pt);
+}
+
+/// Set the Redact tool's overlay text, and change the selected mark's. Keeps the
+/// focus in the bar's entry, being typed in
+pub fn setOverlayText(self: *Annotator, text: [:0]const u8) void {
+    if (self.stylesNext()) {
+        const n = @min(text.len, self.redact_text.len);
+        @memcpy(self.redact_text[0..n], text[0..n]);
+        self.redact_text[n] = 0;
+    }
+    const sel = self.selectedAnnot() orelse return;
+    if (sel.annot.annot_type != .redact) return;
+    const w = self.window();
+    const doc = w.doc orelse return;
+    const ref = sel.ref();
+    doc.setOverlayText(ref.page_index, ref.obj_num, text, self.joinsLastEdit(.restyle, ref)) catch {
+        return w.showDocError(tr("Couldn't change the overlay text"));
+    };
+    self.noteEdit(.restyle, ref);
 }
 
 pub fn setShapeKind(self: *Annotator, kind: Document.Shape) void {

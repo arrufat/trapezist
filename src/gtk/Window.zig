@@ -2027,6 +2027,7 @@ fn onAnnotBarEvent(userdata: ?*anyopaque, event: Annotator.Bar.Event) void {
         .shape => |i| self.annotator.setShapeKind(@fromBackingInt(i)),
         .font => |f| self.annotator.setFont(f.family, f.size),
         .stroke_width => |w| self.annotator.setStrokeWidth(w),
+        .overlay_text => |t| self.annotator.setOverlayText(t),
         .change_image => if (self.annotator.selected) |ref| self.annotator.changeImage(ref),
         .apply_redactions => self.annotator.applyRedactions(),
         .undo => self.executeAction(.undo),

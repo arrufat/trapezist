@@ -359,6 +359,24 @@ pub fn metadata(self: Read, key: [*:0]const u8, buf: []u8) mupdf.Error!?[:0]cons
     return buf[0..len :0];
 }
 
+/// Redaction mark `obj_num`'s /OverlayText, cut to fit `buf`; null for none
+pub fn overlayText(self: Read, index: usize, obj_num: i32, buf: []u8) mupdf.Error!?[:0]const u8 {
+    const fz = self.fz;
+    if (buf.len == 0) return null;
+    const page = try self.loadPage(index);
+    defer mc.pdf_drop_page(fz, page);
+    const annot = mupdf.findAnnot(fz, page, obj_num) orelse return null;
+    const obj = try self.call(.pdf_dict_gets, .{ mc.pdf_annot_obj(fz, annot), "OverlayText" }) orelse return null;
+    const text = std.mem.span(try self.call(.pdf_to_text_string, .{obj}));
+    if (text.len == 0) return null;
+    // Whole UTF-8 sequences only
+    var n = @min(text.len, buf.len - 1);
+    if (n < text.len) while (n > 0 and text[n] & 0xC0 == 0x80) : (n -= 1) {};
+    @memcpy(buf[0..n], text[0..n]);
+    buf[n] = 0;
+    return buf[0..n :0];
+}
+
 /// Fills at most as many entries of `out` as there are pages
 pub fn pageSizes(self: Read, out: []geometry.PageSizePt) mupdf.Error!void {
     const count: usize = @intCast(try self.call(.fz_count_pages, .{self.doc}));

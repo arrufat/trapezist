@@ -938,7 +938,16 @@ test "redaction marks remove what lies under them once applied, undoably, and sa
         // A mark keeps its fill, which covers the area once applied in place of black, and its
         // text, drawn on the fill
         const red_box: SelectionRect = .{ .x0 = 200, .y0 = 200, .x1 = 260, .y1 = 240 };
-        _ = try doc.addRedaction(0, &.{red_box}, .{ .fill = .{ 1, 0, 0 }, .text = "REDACTED" });
+        const red_mark = try doc.addRedaction(0, &.{red_box}, .{ .fill = .{ 1, 0, 0 }, .text = "Hidden" });
+        // Its text changes once placed, and back with undo
+        var text_buf: [64]u8 = undefined;
+        try std.testing.expectEqualStrings("Hidden", doc.overlayText(0, red_mark, &text_buf).?);
+        try doc.setOverlayText(0, red_mark, "", false);
+        try std.testing.expectEqual(null, doc.overlayText(0, red_mark, &text_buf));
+        _ = try doc.undo();
+        try std.testing.expectEqualStrings("Hidden", doc.overlayText(0, red_mark, &text_buf).?);
+        try doc.setOverlayText(0, red_mark, "REDACTED", false);
+        try std.testing.expectEqualStrings("REDACTED", doc.overlayText(0, red_mark, &text_buf).?);
         try std.testing.expect(!doc.textAt(0, 230, 220));
         try std.testing.expectEqual([3]f32{ 1, 0, 0 }, doc.getPageAnnots(0)[0].color);
         try std.testing.expectEqual(@as(usize, 1), try doc.applyRedactions());
@@ -951,6 +960,7 @@ test "redaction marks remove what lies under them once applied, undoably, and sa
             try std.testing.expect(px[1] < 30 and @max(px[0], px[2]) > 220 and @min(px[0], px[2]) < 30);
         }
         try std.testing.expect(doc.textAt(0, 230, 220));
+        _ = try doc.undo();
         _ = try doc.undo();
         _ = try doc.undo();
 

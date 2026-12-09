@@ -28,6 +28,8 @@ pub const Event = union(enum) {
     shape: u8,
     font: struct { family: FreeTextFont, size: f32 },
     stroke_width: f32,
+    /// Valid during the call only
+    overlay_text: [:0]const u8,
     change_image,
     apply_redactions,
     undo,
@@ -161,6 +163,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_entry_set_placeholder_text(ui.cast(*c.GtkEntry, overlay_entry), tr("Overlay Text"));
     c.gtk_widget_set_tooltip_text(overlay_entry, tr("Text Shown on Redacted Areas"));
     c.gtk_editable_set_width_chars(ui.cast(*c.GtkEditable, overlay_entry), 12);
+    c.gtk_entry_set_max_length(ui.cast(*c.GtkEntry, overlay_entry), OVERLAY_MAX_CHARS);
     c.gtk_box_append(options, overlay_entry);
 
     const apply_btn = c.gtk_button_new_with_label(tr("Apply"));
@@ -232,6 +235,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     ui.connect(font_family, "notify::selected", &onFontNotify, self);
     ui.connect(font_size, "value-changed", &onFontSizeChanged, self);
     ui.connect(width_spin, "value-changed", &onStrokeWidthChanged, self);
+    ui.connect(overlay_entry, "changed", &onOverlayChanged, self);
     ui.connect(apply_btn, "clicked", &buttonHandler(.apply_redactions), self);
     ui.connect(change_image_btn, "clicked", &buttonHandler(.change_image), self);
     ui.connect(undo_btn, "clicked", &buttonHandler(.undo), self);
@@ -309,9 +313,16 @@ pub fn showChangeImage(self: *Bar) void {
     self.syncOptionsRow();
 }
 
-/// What new redaction marks show once applied; valid until the entry changes
-pub fn overlayText(self: *Bar) [:0]const u8 {
-    return std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, self.overlay_entry)));
+/// Longest overlay text the entry takes
+pub const OVERLAY_MAX_CHARS = 120;
+
+/// Leaves the entry, and where its cursor is, alone when it already shows `text`
+pub fn setOverlayText(self: *Bar, text: [:0]const u8) void {
+    const editable = ui.cast(*c.GtkEditable, self.overlay_entry);
+    if (std.mem.eql(u8, std.mem.span(c.gtk_editable_get_text(editable)), text)) return;
+    self.updating = true;
+    defer self.updating = false;
+    c.gtk_editable_set_text(editable, text.ptr);
 }
 
 pub fn setColor(self: *Bar, rgb: [3]f32) void {
@@ -392,6 +403,10 @@ fn onToolNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque) 
 fn onColorNotify(btn: *c.GtkColorDialogButton, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
     const rgba = c.gtk_color_dialog_button_get_rgba(btn) orelse return;
     ui.cast(*Bar, data.?).emit(.{ .color = .{ rgba.*.red, rgba.*.green, rgba.*.blue } });
+}
+
+fn onOverlayChanged(editable: *c.GtkEditable, data: ?*anyopaque) callconv(.c) void {
+    ui.cast(*Bar, data.?).emit(.{ .overlay_text = std.mem.span(c.gtk_editable_get_text(editable)) });
 }
 
 fn onMarkupNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {

@@ -2826,6 +2826,16 @@ pub fn renderAnnot(self: *Document, page_index: usize, obj_num: i32, scale: f32,
     return pix;
 }
 
+/// What redaction mark `obj_num` draws on its area once applied; empty for nothing
+pub fn setOverlayText(self: *Document, page_index: usize, obj_num: i32, text: [:0]const u8, merge: bool) !void {
+    try self.editAnnot(page_index, obj_num, "Change Overlay Text", merge, .{ .overlay_text = true }, .{ .overlay_text = text });
+}
+
+/// Redaction mark `obj_num`'s overlay text, cut to fit `buf`; null for none
+pub fn overlayText(self: *Document, page_index: usize, obj_num: i32, buf: []u8) ?[:0]const u8 {
+    return self.read(self.root_ctx, Read.overlayText, .{ page_index, obj_num, buf }) catch null;
+}
+
 /// Null leaves colour or width unchanged; width applies to stroked annotations only
 pub fn setAnnotStyle(
     self: *Document,

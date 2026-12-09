@@ -133,6 +133,8 @@ pub const Fields = packed struct {
     toggle: bool = false,
     /// Text field value, from `contents`
     value: bool = false,
+    /// Redact only, from `overlay_text`
+    overlay_text: bool = false,
 };
 
 /// MuPDF sets neither date itself
@@ -218,14 +220,7 @@ pub fn addAnnot(self: Edit, page_index: usize, spec: AnnotSpec) Error!i32 {
     if (spec.border_width) |w| try self.call(.pdf_set_annot_border_width, .{ annot, w });
     if (spec.opacity) |o| try self.call(.pdf_set_annot_opacity, .{ annot, o });
     if (spec.icon) |icon| try self.call(.pdf_set_annot_icon_name, .{ annot, icon });
-    const overlay = spec.overlay_text orelse "";
-    if (spec.type == mc.PDF_ANNOT_REDACT and overlay[0] != 0) {
-        // Not among MuPDF's names
-        const s = try self.call(.pdf_new_text_string, .{overlay});
-        defer mc.pdf_drop_obj(self.fz, s);
-        try self.call(.pdf_dict_puts, .{ mc.pdf_annot_obj(self.fz, annot), "OverlayText", s });
-        try self.overlayStyle(annot);
-    }
+    if (spec.type == mc.PDF_ANNOT_REDACT) try self.setOverlayText(annot, spec.overlay_text orelse "");
     if (spec.file) |f| {
         const fs = try self.embed(f);
         defer mc.pdf_drop_obj(self.fz, fs);
@@ -257,6 +252,10 @@ pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, sp
     if (fields.contents) try self.call(.pdf_set_annot_contents, .{ annot, spec.contents });
     if (fields.date) self.date(annot, false);
     if (fields.color) try self.setColor(annot, &spec.rgb.?);
+    if (fields.overlay_text) {
+        if (try self.annotType(annot) != mc.PDF_ANNOT_REDACT) return self.fail("Not a redaction mark");
+        try self.setOverlayText(annot, spec.overlay_text orelse "");
+    }
     if (fields.border and isStroked(try self.annotType(annot))) try self.call(.pdf_set_annot_border_width, .{ annot, spec.border_width.? });
     if (fields.toggle) try self.call(.pdf_toggle_widget, .{annot});
     if (fields.value) try self.call(.pdf_set_annot_field_value, .{ self.pdf, annot, spec.contents, @as(c_int, 1) });
@@ -278,6 +277,20 @@ fn setColor(self: Edit, annot: *Annot, rgb: *const [3]f32) Error!void {
         return self.overlayStyle(annot);
     }
     try self.call(.pdf_set_annot_color, .{ annot, @as(c_int, 3), rgb });
+}
+
+/// A Redact mark's /OverlayText, with how to draw it; none, and no style, when empty
+fn setOverlayText(self: Edit, annot: *Annot, text: [*:0]const u8) Error!void {
+    const obj = mc.pdf_annot_obj(self.fz, annot);
+    if (text[0] == 0) {
+        for ([_][*:0]const u8{ "OverlayText", "DA", "Q" }) |key| try self.call(.pdf_dict_dels, .{ obj, key });
+        return;
+    }
+    // Not among MuPDF's names
+    const s = try self.call(.pdf_new_text_string, .{text});
+    defer mc.pdf_drop_obj(self.fz, s);
+    try self.call(.pdf_dict_puts, .{ obj, "OverlayText", s });
+    try self.overlayStyle(annot);
 }
 
 /// White on dark fills, else black
