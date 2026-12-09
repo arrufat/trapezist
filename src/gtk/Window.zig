@@ -1280,6 +1280,8 @@ fn onDocChanged(context: *anyopaque, change: Document.Change) void {
         .metadata => self.updateWindowTitle(),
         .outline => self.outlineChanged(),
         .labels => self.labelsChanged(),
+        // Shown only in Properties, which rereads them
+        .attachments => {},
     }
     self.session.setDirty(doc.hasUnsavedChanges());
     self.annotator.syncBar();
@@ -1556,6 +1558,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .link_selection => self.annotator.linkSelection(),
         .edit_annot => if (self.context_annot) |ref| self.annotator.editAnnot(ref),
         .add_note => if (self.context_point) |p| self.annotator.addNote(p.page, p.at),
+        .attach_file => if (self.context_point) |p| self.annotator.attachFile(p.page, p.at),
         .add_bookmark => self.bookmarks.addAtView(),
         .add_bookmark_here => if (self.bookmark_point) |p| self.bookmarks.add(p.page, p.y_pt),
         .rename_bookmark, .move_bookmark_up, .move_bookmark_down, .indent_bookmark, .outdent_bookmark, .delete_bookmark => self.bookmarks.run(action),

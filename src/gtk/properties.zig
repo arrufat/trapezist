@@ -8,6 +8,7 @@ const i18n = @import("i18n.zig");
 const tr = i18n.tr;
 const decorations = @import("decorations.zig");
 const attachments = @import("attachments.zig");
+const dialogs = @import("dialogs.zig");
 const Document = @import("core").Document;
 
 const PT_PER_MM = @import("core").geometry.PT_PER_MM;
@@ -51,6 +52,9 @@ const State = struct {
     fonts_page: ?*c.AdwPreferencesPage = null,
     /// Listed on the Attachments page; owned
     attachments: []Document.Attachment = &.{},
+    files_page: ?*c.AdwPreferencesPage = null,
+    /// Rebuilt as attachments come and go
+    files_group: ?*c.AdwPreferencesGroup = null,
 
     const reload = stateReload;
     const apply = stateApply;
@@ -222,12 +226,12 @@ pub fn show(
         state.fonts_page = fonts_page;
         _ = c.adw_view_stack_add_titled_with_icon(stack, ui.cast(*c.GtkWidget, fonts_page), "fonts", tr("Fonts"), "font-x-generic-symbolic");
         state.attachments = doc.attachments(allocator) catch &.{};
-        if (state.attachments.len > 0) {
-            const files_page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
-            widen(files_page);
-            fillAttachments(files_page, state);
-            _ = c.adw_view_stack_add_titled_with_icon(stack, ui.cast(*c.GtkWidget, files_page), "attachments", tr("Attachments"), "mail-attachment-symbolic");
-        }
+        const files_page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
+        c.adw_preferences_page_set_description(files_page, tr("Files carried in this document"));
+        state.files_page = files_page;
+        fillAttachments(state);
+        widen(files_page);
+        _ = c.adw_view_stack_add_titled_with_icon(stack, ui.cast(*c.GtkWidget, files_page), "attachments", tr("Attachments"), "mail-attachment-symbolic");
         ui.connect(stack, "notify::visible-child", &onPageChanged, state);
 
         const switcher = c.adw_view_switcher_new();
@@ -367,10 +371,17 @@ fn appendLine(text: *std.ArrayList(u8), allocator: std.mem.Allocator, line: []co
     text.appendSlice(allocator, line) catch {};
 }
 
-/// A row for each attached file, with a button to save it
-fn fillAttachments(page: *c.AdwPreferencesPage, state: *State) void {
-    c.adw_preferences_page_set_description(page, tr("Files carried in this document"));
-    const g = rows.group(page, null, null);
+/// A row for each attached file, with buttons to save and remove it, under a button
+/// to attach another
+fn fillAttachments(state: *State) void {
+    const page = state.files_page orelse return;
+    if (state.files_group) |g| c.adw_preferences_page_remove(page, g);
+    const g = rows.group(page, null, if (state.attachments.len == 0) tr("No files are attached") else null);
+    state.files_group = g;
+    const add = c.gtk_button_new_with_mnemonic(tr("_Attach File…"));
+    c.gtk_widget_add_css_class(add, "flat");
+    ui.connect(add, "clicked", &onAttachFile, state);
+    c.adw_preferences_group_set_header_suffix(g, add);
     for (state.attachments, 0..) |a, i| {
         const row = c.adw_action_row_new();
         const pref = ui.cast(*c.AdwPreferencesRow, row);
@@ -389,22 +400,75 @@ fn fillAttachments(page: *c.AdwPreferencesPage, state: *State) void {
                 i18n.print(&buf, tr("Page %s"), .{ui.pageLabel(state.doc, ref.page_index, &label_buf).ptr}).ptr,
         };
         if (subtitle) |sub| c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, row), sub);
-        const btn = ui.iconButton("document-save-as-symbolic", tr("Save As…"), &.{"flat"});
-        c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
-        c.g_object_set_data(ui.cast(*c.GObject, btn), "tpz-index", @ptrFromInt(i + 1));
-        ui.connect(btn, "clicked", &onSaveAttachment, state);
-        c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), btn);
-        c.adw_action_row_set_activatable_widget(ui.cast(*c.AdwActionRow, row), btn);
+        const save = rowButton(row, i, "document-save-as-symbolic", tr("Save As…"), state, &onSaveAttachment);
+        _ = rowButton(row, i, "user-trash-symbolic", tr("Remove"), state, &onRemoveAttachment);
+        c.adw_action_row_set_activatable_widget(ui.cast(*c.AdwActionRow, row), save);
         c.adw_preferences_group_add(g, row);
     }
 }
 
+fn rowButton(row: *c.GtkWidget, index: usize, icon: [*:0]const u8, tooltip: [*:0]const u8, state: *State, cb: *const fn (*c.GtkButton, ?*anyopaque) callconv(.c) void) *c.GtkWidget {
+    const btn = ui.iconButton(icon, tooltip, &.{"flat"});
+    c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
+    c.g_object_set_data(ui.cast(*c.GObject, btn), "tpz-index", @ptrFromInt(index + 1));
+    ui.connect(btn, "clicked", cb, state);
+    c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), btn);
+    return btn;
+}
+
+fn chosenAttachment(btn: *c.GtkButton, state: *State) ?Document.Attachment {
+    const i = @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, btn), "tpz-index")) -% 1;
+    return if (i < state.attachments.len) state.attachments[i] else null;
+}
+
 fn onSaveAttachment(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
-    const i = @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, btn), "tpz-index")) -% 1;
-    if (i >= state.attachments.len) return;
-    const a = state.attachments[i];
+    const a = chosenAttachment(btn, state) orelse return;
     attachments.save(rootWindow(btn) orelse return, state.toasts, state.doc, a.place, a.name);
+}
+
+fn onRemoveAttachment(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    const state = ui.cast(*State, data.?);
+    const a = chosenAttachment(btn, state) orelse return;
+    state.doc.removeAttachment(a.place) catch {
+        attachmentError(state, tr("Couldn't remove the attachment"));
+        return;
+    };
+    // Buttons go with their rows: leave this handler first
+    _ = c.g_idle_add(&rereadAttachments, state);
+}
+
+fn onAttachFile(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    const state = ui.cast(*State, data.?);
+    // Modal, so the dialog and its state outlive it
+    dialogs.showOpenDialog(rootWindow(btn) orelse return, attachments.chooser(), State, state, onAttachChosen);
+}
+
+fn onAttachChosen(state: *State, path: [:0]const u8) void {
+    const file = attachments.Picked.load(path) orelse return toast(state, tr("Couldn't read the file"));
+    defer file.deinit();
+    state.doc.addAttachment(file.name, file.mime, file.data) catch return attachmentError(state, tr("Couldn't attach the file"));
+    // Once the dialog has given focus back
+    _ = c.g_idle_add(&rereadAttachments, state);
+}
+
+fn attachmentError(state: *State, msg: [*:0]const u8) void {
+    const reason = state.doc.lastError();
+    if (reason.len > 0) std.log.warn("{s}: {s}", .{ msg, reason });
+    state.doc.clearError();
+    toast(state, msg);
+}
+
+fn toast(state: *State, msg: [*:0]const u8) void {
+    c.adw_toast_overlay_add_toast(state.toasts, c.adw_toast_new(msg));
+}
+
+fn rereadAttachments(data: ?*anyopaque) callconv(.c) c.gboolean {
+    const state = ui.cast(*State, data.?);
+    Document.freeAttachments(state.allocator, state.attachments);
+    state.attachments = state.doc.attachments(state.allocator) catch &.{};
+    fillAttachments(state);
+    return 0;
 }
 
 /// Half as wide as the document's window, within reason, and nearly as tall

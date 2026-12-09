@@ -165,6 +165,8 @@ image_target: ?struct { page: usize, at: PointPt } = null,
 image_change: ?AnnotRef = null,
 /// Markup made from the selected-text menu while open; further choices change it
 menu_markup: ?AnnotRef = null,
+/// Where a file being chosen is to be attached
+attach_at: ?struct { page: usize, at: PointPt } = null,
 /// Selected text awaiting where its link goes; owned
 linking: ?struct { page: usize, rects: []SelectionRect } = null,
 /// What the Shapes tool draws, and how
@@ -757,6 +759,26 @@ pub fn addNote(self: *Annotator, page: usize, at: PointPt) void {
         return w.showDocError(tr("Couldn't add the note"));
     };
     self.justAdded(.{ .page_index = page, .obj_num = obj });
+}
+
+/// Ask for a file, then attach it in an icon at `at`
+pub fn attachFile(self: *Annotator, page: usize, at: PointPt) void {
+    const w = self.window();
+    self.attach_at = .{ .page = page, .at = at };
+    dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), attachments.chooser(), Annotator, self, onAttachChosen);
+}
+
+fn onAttachChosen(self: *Annotator, path: [:0]const u8) void {
+    const w = self.window();
+    const p = self.attach_at orelse return;
+    self.attach_at = null;
+    const doc = w.doc orelse return;
+    const file = attachments.Picked.load(path) orelse return w.showToast(tr("Couldn't read the file"));
+    defer file.deinit();
+    const obj = doc.addAttachmentIcon(p.page, p.at.x, p.at.y, file.name, file.mime, file.data) catch {
+        return w.showDocError(tr("Couldn't attach the file"));
+    };
+    self.keepAdded(.{ .page_index = p.page, .obj_num = obj });
 }
 
 /// Add a selected insertion caret and open its comments; on a text line it sits under the

@@ -98,10 +98,20 @@ pub const AnnotSpec = struct {
     in_reply_to: ?i32 = null,
     /// FreeText only
     font: ?struct { name: [*:0]const u8, size: f32 } = null,
+    /// FileAttachment only: the file it carries
+    file: ?NewFile = null,
     /// Stamp only; the file name goes in its contents
     image_path: ?[*:0]const u8 = null,
     /// Stamp only, in place of `image_path`: an image file's bytes, as PNG or JPEG
     image_data: ?[]const u8 = null,
+};
+
+/// A file to embed, modified at `modified` (Unix seconds)
+pub const NewFile = struct {
+    name: [:0]const u8,
+    mime: ?[*:0]const u8 = null,
+    data: []const u8,
+    modified: i64,
 };
 
 /// Which parts of an AnnotSpec `editAnnot` sets
@@ -206,6 +216,11 @@ pub fn addAnnot(self: Edit, page_index: usize, spec: AnnotSpec) Error!i32 {
     if (spec.border_width) |w| try self.call(.pdf_set_annot_border_width, .{ annot, w });
     if (spec.opacity) |o| try self.call(.pdf_set_annot_opacity, .{ annot, o });
     if (spec.icon) |icon| try self.call(.pdf_set_annot_icon_name, .{ annot, icon });
+    if (spec.file) |f| {
+        const fs = try self.embed(f);
+        defer mc.pdf_drop_obj(self.fz, fs);
+        try self.call(.pdf_set_annot_filespec, .{ annot, fs });
+    }
     if (parent) |p| try self.call(.pdf_dict_put, .{ mc.pdf_annot_obj(self.fz, annot), name("IRT"), mc.pdf_annot_obj(self.fz, p) });
     if (spec.contents) |text| try self.call(.pdf_set_annot_contents, .{ annot, text });
     try self.call(.pdf_update_annot, .{annot});
@@ -731,6 +746,121 @@ pub fn addLinks(self: Edit, index: usize, rects: []const Document.SelectionRect,
         const link = try self.call(.pdf_create_link, .{ page, Rect{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 }, uri.ptr });
         mc.fz_drop_link(self.fz, link);
     }
+}
+
+/// An embedded file's file specification, owned. Built here, as
+/// `pdf_add_embedded_file` leaves its journal operation open.
+fn embed(self: Edit, f: NewFile) Error!*mupdf.Obj {
+    const buf = try self.call(.fz_new_buffer_from_copied_data, .{ f.data.ptr, f.data.len });
+    defer mc.fz_drop_buffer(self.fz, buf);
+    const file = try self.call(.pdf_add_new_dict, .{ self.pdf, @as(c_int, 3) }) orelse return self.fail("No object");
+    defer mc.pdf_drop_obj(self.fz, file);
+    try self.call(.pdf_dict_put, .{ file, name("Type"), name("EmbeddedFile") });
+    if (f.mime) |m| try self.call(.pdf_dict_put_name, .{ file, name("Subtype"), m });
+    try self.call(.pdf_update_stream, .{ self.pdf, file, buf, @as(c_int, 0) });
+    const params = try self.call(.pdf_dict_put_dict, .{ file, name("Params"), @as(c_int, 2) });
+    try self.call(.pdf_dict_put_int, .{ params, name("Size"), @as(i64, @intCast(f.data.len)) });
+    try self.call(.pdf_dict_put_date, .{ params, name("ModDate"), f.modified });
+
+    const fs = try self.call(.pdf_add_new_dict, .{ self.pdf, @as(c_int, 4) }) orelse return self.fail("No object");
+    errdefer mc.pdf_drop_obj(self.fz, fs);
+    try self.call(.pdf_dict_put, .{ fs, name("Type"), name("Filespec") });
+    try self.call(.pdf_dict_put_text_string, .{ fs, name("F"), f.name.ptr });
+    try self.call(.pdf_dict_put_text_string, .{ fs, name("UF"), f.name.ptr });
+    const ef = try self.call(.pdf_dict_put_dict, .{ fs, name("EF"), @as(c_int, 1) });
+    try self.call(.pdf_dict_put, .{ ef, name("F"), file });
+    return fs;
+}
+
+/// Attach `f` to the document, renamed "name (2).ext" and so on if the name is taken
+pub fn addAttachment(self: Edit, f: NewFile) Error!void {
+    var entries = try self.attachmentEntries();
+    defer entries.deinit(self);
+    var name_buf: [512]u8 = undefined;
+    var key: [:0]const u8 = f.name;
+    var n: usize = 2;
+    while (entries.find(key) != null) : (n += 1) {
+        const ext = std.Io.Dir.path.extension(f.name);
+        key = std.fmt.bufPrintSentinel(&name_buf, "{s} ({d}){s}", .{ f.name[0 .. f.name.len - ext.len], n, ext }, 0) catch return self.fail("Name too long");
+    }
+    var named = f;
+    named.name = key;
+    const fs = try self.embed(named);
+    defer mc.pdf_drop_obj(self.fz, fs);
+    try entries.list.append(self.allocator, .{ .key = try self.allocator.dupe(u8, key), .fs = fs });
+    try self.writeAttachmentEntries(&entries);
+}
+
+/// Remove the document's `index`th attachment, in `Read.attachments` order
+pub fn removeAttachment(self: Edit, index: usize) Error!void {
+    var entries = try self.attachmentEntries();
+    defer entries.deinit(self);
+    if (index >= entries.list.items.len) return self.fail("No such attachment");
+    self.allocator.free(entries.list.orderedRemove(index).key);
+    try self.writeAttachmentEntries(&entries);
+}
+
+const Entries = struct {
+    /// Keys owned; values borrowed
+    list: std.ArrayList(struct { key: []u8, fs: *mupdf.Obj }) = .empty,
+    /// Null when there were none
+    tree: ?*mupdf.Obj,
+
+    fn find(e: *const Entries, key: []const u8) ?usize {
+        for (e.list.items, 0..) |it, i| if (std.mem.eql(u8, it.key, key)) return i;
+        return null;
+    }
+
+    fn deinit(e: *Entries, edit: Edit) void {
+        for (e.list.items) |it| edit.allocator.free(it.key);
+        e.list.deinit(edit.allocator);
+        mc.pdf_drop_obj(edit.fz, e.tree);
+    }
+};
+
+/// The EmbeddedFiles name tree, flattened, in its order
+fn attachmentEntries(self: Edit) Error!Entries {
+    const tree = try self.call(.pdf_load_name_tree, .{ self.pdf, name("EmbeddedFiles") });
+    var e: Entries = .{ .tree = tree };
+    errdefer e.deinit(self);
+    const n: usize = @intCast(try self.call(.pdf_dict_len, .{tree}));
+    for (0..n) |i| {
+        const k = try self.call(.pdf_dict_get_key, .{ tree, @as(c_int, @intCast(i)) });
+        const v = try self.call(.pdf_dict_get_val, .{ tree, @as(c_int, @intCast(i)) }) orelse continue;
+        const key = try self.allocator.dupe(u8, std.mem.span(mc.pdf_to_name(self.fz, k)));
+        errdefer self.allocator.free(key);
+        try e.list.append(self.allocator, .{ .key = key, .fs = v });
+    }
+    return e;
+}
+
+/// Rewrite the tree flat and sorted, as a name tree must be; dropped when empty
+fn writeAttachmentEntries(self: Edit, e: *Entries) Error!void {
+    const Item = @TypeOf(e.list.items[0]);
+    std.mem.sort(Item, e.list.items, {}, struct {
+        fn lt(_: void, a: Item, b: Item) bool {
+            return std.mem.order(u8, a.key, b.key) == .lt;
+        }
+    }.lt);
+    const root = try mupdf.get(self.fz, try self.call(.pdf_trailer, .{self.pdf}), "Root");
+    var names = try mupdf.get(self.fz, root, "Names");
+    if (e.list.items.len == 0) {
+        if (names != null) try self.call(.pdf_dict_del, .{ names, name("EmbeddedFiles") });
+        return;
+    }
+    if (names == null) names = try self.call(.pdf_dict_put_dict, .{ root, name("Names"), @as(c_int, 1) });
+    const arr = try self.call(.pdf_new_array, .{ self.pdf, @as(c_int, @intCast(2 * e.list.items.len)) }) orelse return self.fail("No array");
+    var arr_owned = true;
+    defer if (arr_owned) mc.pdf_drop_obj(self.fz, arr);
+    var key_buf: [1024]u8 = undefined;
+    for (e.list.items) |it| {
+        const key = std.fmt.bufPrintSentinel(&key_buf, "{s}", .{it.key}, 0) catch return self.fail("Name too long");
+        try self.call(.pdf_array_push_text_string, .{ arr, key.ptr });
+        try self.call(.pdf_array_push, .{ arr, it.fs });
+    }
+    const tree = try self.call(.pdf_dict_put_dict, .{ names, name("EmbeddedFiles"), @as(c_int, 1) });
+    arr_owned = false;
+    try self.call(.pdf_dict_put_drop, .{ tree, name("Names"), arr });
 }
 
 /// Number pages from `index` on in `style`, after `prefix`, counting from `start`

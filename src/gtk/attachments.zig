@@ -1,4 +1,5 @@
-//! Save a file the document carries, attached to it or to one of its pages
+//! Save a file the document carries, attached to it or to one of its pages, and read
+//! one to attach
 const std = @import("std");
 const c = @import("c");
 const Document = @import("core").Document;
@@ -54,6 +55,49 @@ fn onChosen(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callc
         return toast(pending.toasts, tr("Couldn't save the attachment"));
     }
     toast(pending.toasts, tr("Attachment saved"));
+}
+
+/// A file read to attach; free with `deinit`
+pub const Picked = struct {
+    name: [:0]const u8,
+    mime: ?[*:0]const u8,
+    data: []const u8,
+
+    /// Null, logged, if it can't be read
+    pub fn load(path: [:0]const u8) ?Picked {
+        var contents: [*c]u8 = null;
+        var len: usize = 0;
+        var err: ?*c.GError = null;
+        if (c.g_file_get_contents(path.ptr, &contents, &len, &err) == 0) {
+            if (err) |e| {
+                std.log.warn("Couldn't read {s}: {s}", .{ path, e.message });
+                c.g_error_free(e);
+            }
+            return null;
+        }
+        const ctype = c.g_content_type_guess(path.ptr, contents, len, null);
+        defer c.g_free(ctype);
+        const base: [*:0]u8 = c.g_path_get_basename(path.ptr);
+        return .{
+            .name = std.mem.span(base),
+            .mime = if (ctype != null) c.g_content_type_get_mime_type(ctype) else null,
+            .data = contents[0..len],
+        };
+    }
+
+    pub fn deinit(p: Picked) void {
+        c.g_free(@constCast(p.name.ptr));
+        if (p.mime) |m| c.g_free(@constCast(m));
+        c.g_free(@constCast(p.data.ptr));
+    }
+};
+
+/// The open dialog for a file to attach; consumed by `dialogs.showOpenDialog`
+pub fn chooser() *c.GtkFileDialog {
+    const dialog = c.gtk_file_dialog_new().?;
+    c.gtk_file_dialog_set_title(dialog, tr("Attach File"));
+    c.gtk_file_dialog_set_accept_label(dialog, tr("_Attach"));
+    return dialog;
 }
 
 fn toast(toasts: *c.AdwToastOverlay, msg: [*:0]const u8) void {

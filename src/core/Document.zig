@@ -886,6 +886,8 @@ pub const Change = union(enum) {
     outline,
     /// `pageLabel` rereads them
     labels,
+    /// Files attached to the document, not to a page
+    attachments,
 };
 
 pub const ChangeListener = struct {
@@ -896,7 +898,7 @@ pub const ChangeListener = struct {
 fn notify(self: *Document, change: Change) void {
     switch (change) {
         .pages, .all_pages, .layout => self.content_changes +%= 1,
-        .drawing, .metadata, .outline, .labels => {},
+        .drawing, .metadata, .outline, .labels, .attachments => {},
     }
     if (self.on_change) |l| l.func(l.context, change);
 }
@@ -1134,6 +1136,45 @@ pub fn attachments(self: *Document, allocator: Allocator) ![]Attachment {
         error.OutOfMemory => e,
         error.MuPdf => self.fail(error.AttachmentsFailed),
     };
+}
+
+pub const NewFile = Edit.NewFile;
+
+/// Attach `data` to the document as `name`, numbered if taken; one undo step
+pub fn addAttachment(self: *Document, name: [:0]const u8, mime: ?[*:0]const u8, data: []const u8) !void {
+    const file: NewFile = .{ .name = name, .mime = mime, .data = data, .modified = Io.Clock.real.now(self.io).toSeconds() };
+    try self.editStep("Attach File", false, error.AttachmentFailed, Edit.addAttachment, .{file});
+    self.attachmentsChanged();
+}
+
+/// Attach `data` as `name` in an icon at the point; returns its object number
+pub fn addAttachmentIcon(self: *Document, page_index: usize, x_pt: f32, y_pt: f32, name: [:0]const u8, mime: ?[*:0]const u8, data: []const u8) !i32 {
+    if (page_index >= self.pageCount()) return error.AnnotFailed;
+    const size = self.page_sizes[page_index];
+    const x = @max(0, @min(x_pt, size.width - note_icon_pt));
+    const y = @max(0, @min(y_pt, size.height - note_icon_pt));
+    return self.addAnnot(page_index, "Attach File", false, .{
+        .type = mc.PDF_ANNOT_FILE_ATTACHMENT,
+        .rect = .{ .x0 = x, .y0 = y, .x1 = x + note_icon_pt, .y1 = y + note_icon_pt },
+        .contents = name.ptr,
+        .file = .{ .name = name, .mime = mime, .data = data, .modified = Io.Clock.real.now(self.io).toSeconds() },
+    });
+}
+
+/// Remove an attachment from `attachments`: from the document, or its icon from a page
+pub fn removeAttachment(self: *Document, place: Attachment.Place) !void {
+    switch (place) {
+        .document => |i| {
+            try self.editStep("Remove Attachment", false, error.AttachmentFailed, Edit.removeAttachment, .{i});
+            self.attachmentsChanged();
+        },
+        .annot => |ref| try self.deleteAnnot(ref.page_index, ref.obj_num, false),
+    }
+}
+
+fn attachmentsChanged(self: *Document) void {
+    self.noteStep(.attachments, null, &.{});
+    self.notify(.attachments);
 }
 
 pub fn freeAttachments(allocator: Allocator, items: []const Attachment) void {
@@ -1727,8 +1768,13 @@ pub const Changed = union(enum) {
     pages,
     outline,
     labels,
+    /// The document's attachments, apart from pages
+    attachments,
 
     fn join(a: Changed, b: Changed) Changed {
+        // Nothing to reread
+        if (a == .attachments) return b;
+        if (b == .attachments) return a;
         if (a == .outline and b == .outline) return .outline;
         if (a == .labels and b == .labels) return .labels;
         // Refreshing pages also rereads the outline and labels
@@ -1798,6 +1844,7 @@ fn notifyStep(self: *Document, changed: Changed) void {
         .pages => self.notify(.layout),
         .outline => self.notify(.outline),
         .labels => self.notify(.labels),
+        .attachments => self.notify(.attachments),
     }
 }
 
@@ -1825,6 +1872,7 @@ fn invalidate(self: *Document, changed: Changed, map: ?[]?usize, turned: []const
         .pages => return self.refreshPages(map, turned),
         .outline => self.dropOutline(),
         .labels => self.dropLabels(),
+        .attachments => {},
     }
     if (map) |m| self.allocator.free(m);
 }

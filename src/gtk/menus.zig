@@ -302,6 +302,7 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
         if (m.can_paste) appendItem(section, .{ i18n.mark("_Paste"), "win.paste" });
         if (m.can_add_note) {
             appendItem(section, .{ i18n.mark("Add _Note"), "win.add-note" });
+            appendItem(section, .{ i18n.mark("_Attach File…"), "win.attach-file" });
             const sigs = c.g_menu_new().?;
             defer c.g_object_unref(sigs);
             if (m.signature_picker != null) appendCustomSection(sigs, SIGNATURES_ID);

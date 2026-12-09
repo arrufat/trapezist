@@ -2466,6 +2466,61 @@ test "attached files are listed, from the document and its pages, and read back"
     try std.testing.expectEqual(@as(usize, 0), none.len);
 }
 
+test "files are attached to the document or a page, numbered apart, and removed, undoably" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_attach_edit_test.pdf");
+    try writeBlankPdf(io, path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    try doc.addAttachment("b.txt", "text/plain", "bee");
+    try doc.addAttachment("a.txt", null, "ay");
+    try doc.addAttachment("a.txt", null, "again");
+    const obj = try doc.addAttachmentIcon(1, 100, 100, "pin.csv", "text/csv", "x,y\n");
+
+    const files = try doc.attachments(alloc);
+    defer Document.freeAttachments(alloc, files);
+    try std.testing.expectEqual(@as(usize, 4), files.len);
+    // Sorted by name, as a name tree is; a taken name is numbered
+    try std.testing.expectEqualStrings("a (2).txt", files[0].name);
+    try std.testing.expectEqualStrings("a.txt", files[1].name);
+    try std.testing.expectEqualStrings("b.txt", files[2].name);
+    try std.testing.expectEqual(@as(?u64, 3), files[2].size);
+    try std.testing.expectEqualStrings("pin.csv", files[3].name);
+    try std.testing.expectEqual(Document.AnnotRef{ .page_index = 1, .obj_num = obj }, files[3].place.annot);
+    for ([_][]const u8{ "again", "ay", "bee", "x,y\n" }, files) |want, f| {
+        const data = try doc.attachmentData(alloc, f.place);
+        defer alloc.free(data);
+        try std.testing.expectEqualStrings(want, data);
+    }
+
+    try doc.removeAttachment(files[1].place);
+    try doc.removeAttachment(files[3].place);
+    {
+        const left = try doc.attachments(alloc);
+        defer Document.freeAttachments(alloc, left);
+        try std.testing.expectEqual(@as(usize, 2), left.len);
+        try std.testing.expectEqualStrings("a (2).txt", left[0].name);
+        try std.testing.expectEqualStrings("b.txt", left[1].name);
+    }
+
+    // Each was a step
+    for (0..2) |_| _ = try doc.undo();
+    {
+        const back = try doc.attachments(alloc);
+        defer Document.freeAttachments(alloc, back);
+        try std.testing.expectEqual(@as(usize, 4), back.len);
+    }
+    for (0..4) |_| _ = try doc.undo();
+    const none = try doc.attachments(alloc);
+    defer Document.freeAttachments(alloc, none);
+    try std.testing.expectEqual(@as(usize, 0), none.len);
+}
+
 test "a PDF's layers are listed, and hiding one leaves its text out" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;
