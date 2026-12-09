@@ -1085,6 +1085,43 @@ pub fn freeLayers(allocator: Allocator, items: []const Layer) void {
     allocator.free(items);
 }
 
+/// A file the PDF carries: attached to the document, or to a page as an annotation
+pub const Attachment = struct {
+    /// Without any folders
+    name: [:0]u8,
+    /// Bytes, if the file says
+    size: ?u64,
+    place: Place,
+
+    pub const Place = union(enum) {
+        /// Index among the document's embedded files
+        document: usize,
+        annot: AnnotRef,
+    };
+};
+
+/// Files attached to the document, then to its pages; empty if not a PDF. Free with
+/// `freeAttachments`.
+pub fn attachments(self: *Document, allocator: Allocator) ![]Attachment {
+    return self.read(self.root_ctx, Read.attachments, .{allocator}) catch |e| switch (e) {
+        error.OutOfMemory => e,
+        error.MuPdf => self.fail(error.AttachmentsFailed),
+    };
+}
+
+pub fn freeAttachments(allocator: Allocator, items: []const Attachment) void {
+    for (items) |it| allocator.free(it.name);
+    allocator.free(items);
+}
+
+/// The bytes of an attachment from `attachments`; caller frees
+pub fn attachmentData(self: *Document, allocator: Allocator, place: Attachment.Place) ![]u8 {
+    return self.read(self.root_ctx, Read.attachmentData, .{ allocator, place }) catch |e| switch (e) {
+        error.OutOfMemory => e,
+        error.MuPdf => self.fail(error.AttachmentFailed),
+    };
+}
+
 /// As clicking its check box; only rendering changes
 pub fn toggleLayer(self: *Document, index: usize) !void {
     {

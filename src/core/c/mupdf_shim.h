@@ -125,6 +125,10 @@ extern "C" {
     DO(pdf_page_label, (fz_context *fz, pdf_document *doc, int page, char *buf, size_t size), (fz, doc, page, buf, size)) \
     DO(fz_set_metadata, (fz_context *fz, fz_document *doc, const char *key, const char *value), (fz, doc, key, value)) \
     GET(int, fz_lookup_metadata, (fz_context *fz, fz_document *doc, const char *key, char *buf, size_t size), (fz, doc, key, buf, size)) \
+    GET(pdf_obj *, pdf_load_name_tree, (fz_context *fz, pdf_document *doc, pdf_obj *which), (fz, doc, which)) \
+    GET(int, pdf_is_embedded_file, (fz_context *fz, pdf_obj *fs), (fz, fs)) \
+    DO(pdf_get_filespec_params, (fz_context *fz, pdf_obj *fs, pdf_filespec_params *out), (fz, fs, out)) \
+    GET(fz_buffer *, pdf_load_embedded_file_contents, (fz_context *fz, pdf_obj *fs), (fz, fs)) \
     GET(int, pdf_count_layer_config_ui, (fz_context *fz, pdf_document *doc), (fz, doc)) \
     GET(fz_link *, fz_load_links, (fz_context *fz, fz_page *page), (fz, page)) \
     GET(pdf_mark_bits *, pdf_new_mark_bits, (fz_context *fz, pdf_document *doc), (fz, doc)) \

@@ -2248,6 +2248,55 @@ test "a book is laid out without its own stylesheets when asked" {
     try std.testing.expect(plain.pageCount() * 3 < styled.pageCount());
 }
 
+test "attached files are listed, from the document and its pages, and read back" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_attachments_test.pdf");
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(a) 4 0 R] >> >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [6 0 R] >>",
+        "<< /Type /Filespec /F (notes.txt) /UF (C:\\\\inbox\\\\notes.txt) /EF << /F 5 0 R >> >>",
+        "<< /Type /EmbeddedFile /Params << /Size 5 >> /Length 5 >> stream\nhello\nendstream",
+        "<< /Type /Annot /Subtype /FileAttachment /Rect [72 700 92 720] /FS 7 0 R >>",
+        "<< /Type /Filespec /F (data/table.csv) /EF << /F 8 0 R >> >>",
+        "<< /Type /EmbeddedFile /Length 4 >> stream\na,b\n\nendstream",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const files = try doc.attachments(alloc);
+    defer Document.freeAttachments(alloc, files);
+    try std.testing.expectEqual(@as(usize, 2), files.len);
+
+    try std.testing.expectEqualStrings("notes.txt", files[0].name);
+    try std.testing.expectEqual(@as(?u64, 5), files[0].size);
+    try std.testing.expectEqual(@as(usize, 0), files[0].place.document);
+    const notes = try doc.attachmentData(alloc, files[0].place);
+    defer alloc.free(notes);
+    try std.testing.expectEqualStrings("hello", notes);
+
+    try std.testing.expectEqualStrings("table.csv", files[1].name);
+    try std.testing.expectEqual(@as(?u64, null), files[1].size);
+    try std.testing.expectEqual(Document.AnnotRef{ .page_index = 0, .obj_num = 6 }, files[1].place.annot);
+    const table = try doc.attachmentData(alloc, files[1].place);
+    defer alloc.free(table);
+    try std.testing.expectEqualStrings("a,b\n", table);
+
+    // A blank PDF has none
+    const blank_path = tmpPath("trapezist_attachments_test_blank.pdf");
+    try writeBlankPdf(io, blank_path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, blank_path) catch {};
+    const blank = try Document.open(alloc, io, blank_path, null, &err_buf);
+    defer blank.deinit();
+    const none = try blank.attachments(alloc);
+    defer Document.freeAttachments(alloc, none);
+    try std.testing.expectEqual(@as(usize, 0), none.len);
+}
+
 test "a PDF's layers are listed, and hiding one leaves its text out" {
     const alloc = std.testing.allocator;
     const io = std.testing.io;

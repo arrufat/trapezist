@@ -7,6 +7,7 @@ const rows = @import("rows.zig");
 const i18n = @import("i18n.zig");
 const tr = i18n.tr;
 const decorations = @import("decorations.zig");
+const attachments = @import("attachments.zig");
 const Document = @import("core").Document;
 
 const PT_PER_MM = @import("core").geometry.PT_PER_MM;
@@ -48,6 +49,8 @@ const State = struct {
     edit_btn: ?*c.GtkWidget = null,
     /// Filled when first shown
     fonts_page: ?*c.AdwPreferencesPage = null,
+    /// Listed on the Attachments page; owned
+    attachments: []Document.Attachment = &.{},
 
     const reload = stateReload;
     const apply = stateApply;
@@ -217,6 +220,13 @@ pub fn show(
         widen(fonts_page);
         state.fonts_page = fonts_page;
         _ = c.adw_view_stack_add_titled_with_icon(stack, ui.cast(*c.GtkWidget, fonts_page), "fonts", tr("Fonts"), "font-x-generic-symbolic");
+        state.attachments = doc.attachments(allocator) catch &.{};
+        if (state.attachments.len > 0) {
+            const files_page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
+            widen(files_page);
+            fillAttachments(files_page, state);
+            _ = c.adw_view_stack_add_titled_with_icon(stack, ui.cast(*c.GtkWidget, files_page), "attachments", tr("Attachments"), "mail-attachment-symbolic");
+        }
         ui.connect(stack, "notify::visible-child", &onPageChanged, state);
 
         const switcher = c.adw_view_switcher_new();
@@ -257,7 +267,7 @@ fn onPageChanged(stack: *c.AdwViewStack, _: ?*c.GParamSpec, data: ?*anyopaque) c
     const state = ui.cast(*State, data.?);
     const name = std.mem.span(c.adw_view_stack_get_visible_child_name(stack) orelse return);
     const on_fonts = std.mem.eql(u8, name, "fonts");
-    if (state.edit_btn) |btn| c.gtk_widget_set_visible(btn, @intFromBool(!on_fonts));
+    if (state.edit_btn) |btn| c.gtk_widget_set_visible(btn, @intFromBool(std.mem.eql(u8, name, "document")));
     if (on_fonts) if (state.fonts_page) |page| {
         state.fonts_page = null;
         fillFonts(page, state.doc);
@@ -309,6 +319,46 @@ fn fillFonts(page: *c.AdwPreferencesPage, doc: *Document) void {
     }
 }
 
+/// A row for each attached file, with a button to save it
+fn fillAttachments(page: *c.AdwPreferencesPage, state: *State) void {
+    c.adw_preferences_page_set_description(page, tr("Files carried in this document"));
+    const g = rows.group(page, null, null);
+    for (state.attachments, 0..) |a, i| {
+        const row = c.adw_action_row_new();
+        const pref = ui.cast(*c.AdwPreferencesRow, row);
+        c.adw_preferences_row_set_use_markup(pref, 0);
+        c.adw_preferences_row_set_title(pref, a.name.ptr);
+        var buf: [128]u8 = undefined;
+        var label_buf: [24]u8 = undefined;
+        const size = if (a.size) |n| c.g_format_size(n) else null;
+        defer if (size) |sz| c.g_free(sz);
+        const subtitle: ?[*:0]const u8 = switch (a.place) {
+            .document => size,
+            .annot => |ref| if (size) |sz|
+                // Translators: an attached file's size, then the page it is on
+                i18n.print(&buf, tr("%s, page %s"), .{ sz, ui.pageLabel(state.doc, ref.page_index, &label_buf).ptr }).ptr
+            else
+                i18n.print(&buf, tr("Page %s"), .{ui.pageLabel(state.doc, ref.page_index, &label_buf).ptr}).ptr,
+        };
+        if (subtitle) |sub| c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, row), sub);
+        const btn = ui.iconButton("document-save-as-symbolic", tr("Save As…"), &.{"flat"});
+        c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
+        c.g_object_set_data(ui.cast(*c.GObject, btn), "tpz-index", @ptrFromInt(i + 1));
+        ui.connect(btn, "clicked", &onSaveAttachment, state);
+        c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), btn);
+        c.adw_action_row_set_activatable_widget(ui.cast(*c.AdwActionRow, row), btn);
+        c.adw_preferences_group_add(g, row);
+    }
+}
+
+fn onSaveAttachment(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    const state = ui.cast(*State, data.?);
+    const i = @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, btn), "tpz-index")) -% 1;
+    if (i >= state.attachments.len) return;
+    const a = state.attachments[i];
+    attachments.save(rootWindow(btn) orelse return, state.toasts, state.doc, a.place, a.name);
+}
+
 /// Half as wide as the document's window, within reason, and nearly as tall
 fn defaultSize(parent: *c.GtkWidget) struct { c_int, c_int } {
     const w = c.gtk_widget_get_width(parent);
@@ -342,6 +392,7 @@ fn onCloseRequest(_: *c.GtkWindow, data: ?*anyopaque) callconv(.c) c.gboolean {
 
 fn onDestroy(_: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
+    Document.freeAttachments(state.allocator, state.attachments);
     state.allocator.destroy(state);
 }
 

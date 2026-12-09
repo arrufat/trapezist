@@ -416,6 +416,90 @@ pub fn layers(self: Read, allocator: Allocator) Error![]Document.Layer {
     return list.toOwnedSlice(allocator);
 }
 
+// ---- Attachments ----
+
+/// Files embedded in the document, then those of file attachment annotations, page by
+/// page; empty if not a PDF. Free with `Document.freeAttachments`.
+pub fn attachments(self: Read, allocator: Allocator) Error![]Document.Attachment {
+    const fz = self.fz;
+    const pdf = self.pdf orelse return &.{};
+    var list: std.ArrayList(Document.Attachment) = .empty;
+    errdefer {
+        for (list.items) |it| allocator.free(it.name);
+        list.deinit(allocator);
+    }
+
+    const tree = try self.call(.pdf_load_name_tree, .{ pdf, mupdf.pdfName("EmbeddedFiles") });
+    defer mc.pdf_drop_obj(fz, tree);
+    const n: usize = @intCast(try self.call(.pdf_dict_len, .{tree}));
+    for (0..n) |i| {
+        const fs = try self.call(.pdf_dict_get_val, .{ tree, @as(c_int, @intCast(i)) });
+        try self.appendAttachment(allocator, &list, fs, .{ .document = i });
+    }
+
+    const pages: usize = @intCast(try self.call(.pdf_count_pages, .{pdf}));
+    for (0..pages) |p| {
+        const page = try self.call(.pdf_lookup_page_obj, .{ pdf, @as(c_int, @intCast(p)) });
+        const annots = try mupdf.get(fz, page, "Annots");
+        for (0..try mupdf.arrayLen(fz, annots)) |i| {
+            const annot = try mupdf.arrayGet(fz, annots, i);
+            if (!try mupdf.isName(fz, try mupdf.get(fz, annot, "Subtype"), "FileAttachment")) continue;
+            const place: Document.Attachment.Place = .{ .annot = .{ .page_index = p, .obj_num = mc.pdf_to_num(fz, annot) } };
+            try self.appendAttachment(allocator, &list, try mupdf.get(fz, annot, "FS"), place);
+        }
+    }
+    return list.toOwnedSlice(allocator);
+}
+
+/// Skips `fs` unless it holds an embedded file
+fn appendAttachment(self: Read, allocator: Allocator, list: *std.ArrayList(Document.Attachment), fs: ?*mupdf.Obj, place: Document.Attachment.Place) Error!void {
+    if (fs == null or try self.call(.pdf_is_embedded_file, .{fs}) == 0) return;
+    var params = std.mem.zeroes(mc.pdf_filespec_params);
+    try self.call(.pdf_get_filespec_params, .{ fs, &params });
+    const full: []const u8 = if (params.filename != null) std.mem.span(params.filename) else "";
+    // A name may carry a path, from either system
+    const base = full[if (std.mem.findLastAny(u8, full, "/\\")) |i| i + 1 else 0..];
+    try list.ensureUnusedCapacity(allocator, 1);
+    list.appendAssumeCapacity(.{
+        .name = try allocator.dupeSentinel(u8, if (base.len > 0) base else "attachment", 0),
+        // MuPDF gives 0 when /Params lacks /Size
+        .size = if (params.size > 0) @intCast(params.size) else null,
+        .place = place,
+    });
+}
+
+/// The bytes of the attachment at `place`, as listed by `attachments`
+pub fn attachmentData(self: Read, allocator: Allocator, place: Document.Attachment.Place) Error![]u8 {
+    const fz = self.fz;
+    const pdf = try self.needPdf();
+    const buf = switch (place) {
+        .document => |i| blk: {
+            const tree = try self.call(.pdf_load_name_tree, .{ pdf, mupdf.pdfName("EmbeddedFiles") });
+            defer mc.pdf_drop_obj(fz, tree);
+            if (i >= try self.call(.pdf_dict_len, .{tree})) return mupdf.fail(fz, "No such attachment");
+            break :blk try self.embeddedFile(try self.call(.pdf_dict_get_val, .{ tree, @as(c_int, @intCast(i)) }));
+        },
+        .annot => |ref| blk: {
+            const page = try self.call(.pdf_lookup_page_obj, .{ pdf, @as(c_int, @intCast(ref.page_index)) });
+            const annots = try mupdf.get(fz, page, "Annots");
+            for (0..try mupdf.arrayLen(fz, annots)) |i| {
+                const annot = try mupdf.arrayGet(fz, annots, i);
+                if (mc.pdf_to_num(fz, annot) == ref.obj_num) break :blk try self.embeddedFile(try mupdf.get(fz, annot, "FS"));
+            }
+            return mupdf.fail(fz, "No such attachment");
+        },
+    };
+    var data: [*c]u8 = undefined;
+    defer mc.fz_drop_buffer(fz, buf);
+    const len = mc.fz_buffer_storage(fz, buf, &data);
+    return allocator.dupe(u8, data[0..len]);
+}
+
+fn embeddedFile(self: Read, fs: ?*mupdf.Obj) mupdf.Error!*mc.fz_buffer {
+    if (fs == null or try self.call(.pdf_is_embedded_file, .{fs}) == 0) return mupdf.fail(self.fz, "No embedded file");
+    return try self.call(.pdf_load_embedded_file_contents, .{fs}) orelse mupdf.fail(self.fz, "No embedded file");
+}
+
 /// Checks document scripts, the open action, and field and annotation actions
 pub fn hasJavaScript(self: Read) mupdf.Error!bool {
     const fz = self.fz;

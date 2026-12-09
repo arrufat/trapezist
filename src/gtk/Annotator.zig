@@ -21,6 +21,7 @@ pub const Bar = @import("Annotator/Bar.zig");
 const Ink = @import("Annotator/Ink.zig");
 const InlineText = @import("Annotator/InlineText.zig");
 const FieldEditor = @import("Annotator/FieldEditor.zig");
+const attachments = @import("attachments.zig");
 const Comments = @import("Annotator/Comments.zig");
 pub const MarkupPicker = @import("Annotator/MarkupPicker.zig");
 pub const SignaturePicker = @import("Annotator/SignaturePicker.zig");
@@ -1283,9 +1284,25 @@ fn activate(self: *Annotator, hit: AnnotHit) bool {
             self.select(hit.ref());
             self.changeImage(hit.ref());
         },
+        .file_attachment => {
+            self.select(hit.ref());
+            self.saveAttachment(hit.ref());
+        },
         else => return false,
     }
     return true;
+}
+
+/// Ask where to save the file attached by annotation `ref`
+fn saveAttachment(self: *Annotator, ref: AnnotRef) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    const files = doc.attachments(w.allocator) catch return w.showDocError(tr("Couldn't read the attachment"));
+    defer Document.freeAttachments(w.allocator, files);
+    for (files) |f| if (f.place == .annot and f.place.annot.eql(ref)) {
+        return attachments.save(cast(*c.GtkWindow, w.window), w.toast_overlay, doc, f.place, f.name);
+    };
+    w.showToast(tr("This attachment has no file"));
 }
 
 /// A drag begins at (x, y), on page point `hit`; true if consumed
