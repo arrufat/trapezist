@@ -96,11 +96,18 @@ pub fn picturePath(buf: []u8, path: []const u8, picture: Picture) ?[:0]const u8 
     var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(path, &digest, .{});
     const hex = std.fmt.bytesToHex(digest[0..8], .lower);
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
     const suffix = switch (picture) {
         .cover => "",
         .page => "-page",
     };
-    return std.fmt.bufPrintSentinel(buf, "{s}/trapezist/covers/{s}{s}.png", .{ std.mem.span(c.g_get_user_state_dir()), hex, suffix }, 0) catch null;
+    return std.fmt.bufPrintSentinel(buf, "{s}/{s}{s}.png", .{ picturesDir(&dir_buf) orelse return null, hex, suffix }, 0) catch null;
+}
+
+/// In $XDG_CACHE_HOME, as they can be drawn again: a card whose picture is gone shows a
+/// placeholder until the document is next opened
+fn picturesDir(buf: []u8) ?[:0]const u8 {
+    return std.fmt.bufPrintSentinel(buf, "{s}/trapezist/covers", .{std.mem.span(c.g_get_user_cache_dir())}, 0) catch null;
 }
 
 /// The picture of `path` kept, if any; the caller owns it
@@ -132,8 +139,7 @@ pub fn listVersion() i64 {
 /// their folder, changing its time
 pub fn picturesVersion() i64 {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const dir = std.fmt.bufPrintSentinel(&buf, "{s}/trapezist/covers", .{std.mem.span(c.g_get_user_state_dir())}, 0) catch return 0;
-    return modified(dir) orelse 0;
+    return modified(picturesDir(&buf) orelse return 0) orelse 0;
 }
 
 /// Keep `texture` as a picture of `path`
