@@ -1,7 +1,7 @@
 # Maintainer: Adrià Arrufat <swiftscythe at gmail dot com>
 
 pkgname=trapezist-git
-pkgver=0.1.0.r256.gc12c677
+pkgver=0.2.0.r80.g7e92887
 pkgrel=1
 pkgdesc='Read and edit PDFs and ebooks'
 arch=('x86_64' 'aarch64')
@@ -19,7 +19,7 @@ _zig_build() {
     --system "$srcdir/trapezist/zig-pkg" \
     -Dcpu=baseline \
     -Dpie=true \
-    -Doptimize=ReleaseSafe \
+    -Doptimize=fast \
     "$@"
 }
 
