@@ -319,14 +319,17 @@ internal class ReaderState(
     /** A failed edit's message, or that it couldn't be made */
     private suspend fun notifyFailed(e: IOException) = platform.notify(e.message ?: getString(Res.string.cant_edit))
 
+    /** [block] alone with the document, saying why if it fails; whether it went through */
+    suspend fun tryEdit(block: suspend () -> Unit): Boolean = try {
+        editing.withLock { block() }
+        true
+    } catch (e: IOException) {
+        notifyFailed(e)
+        false
+    }
+
     fun edit(block: suspend () -> Unit) {
-        scope.launch {
-            try {
-                editing.withLock { block() }
-            } catch (e: IOException) {
-                notifyFailed(e)
-            }
-        }
+        scope.launch { tryEdit(block) }
     }
 
     fun editPage(page: Int, block: suspend () -> Unit) = edit {
@@ -813,11 +816,9 @@ internal class ReaderState(
 
     /** A PDF's metadata changed, by key; saved with the document */
     suspend fun setProperties(changed: Map<String, String>) {
-        try {
-            editing.withLock { for ((key, value) in changed) document.setMetadata(key, value) }
+        tryEdit {
+            for ((key, value) in changed) document.setMetadata(key, value)
             opened.edits.touched()
-        } catch (e: IOException) {
-            notifyFailed(e)
         }
     }
 
@@ -829,18 +830,11 @@ internal class ReaderState(
         settle()
         cropBusy = true
         scope.launch {
-            try {
-                editing.withLock {
-                    val changed = document.cropPages(choice.pages, choice.margin, choice.toContent, choice.sameSize)
-                    opened.edits.apply(changed)
-                }
-                cropSheet = false
-                actions?.onPagesChanged(positionOf(list, rows) ?: Position(), tool.takeIf { annotating })
-            } catch (e: IOException) {
-                notifyFailed(e)
-            } finally {
-                cropBusy = false
-            }
+            val cropped = tryEdit { opened.edits.apply(document.cropPages(choice.pages, choice.margin, choice.toContent, choice.sameSize)) }
+            cropBusy = false
+            if (!cropped) return@launch
+            cropSheet = false
+            actions?.onPagesChanged(positionOf(list, rows) ?: Position(), tool.takeIf { annotating })
         }
     }
 
