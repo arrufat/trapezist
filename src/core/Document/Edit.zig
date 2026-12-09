@@ -723,6 +723,16 @@ fn insertPdf(self: Edit, to: *usize, src: *mc.pdf_document) Error!void {
 
 // ---- Outline ----
 
+/// Number pages from `index` on in `style`, after `prefix`, counting from `start`
+pub fn setPageNumbering(self: Edit, index: usize, style: Document.NumberStyle, prefix: [:0]const u8, start: u32) Error!void {
+    try self.call(.pdf_set_page_labels, .{ self.pdf, @as(c_int, @intCast(index)), @as(mc.pdf_page_label_style, @intCast(@backingInt(style))), prefix.ptr, @as(c_int, @intCast(start)) });
+}
+
+/// Pages from `index` on number as the pages before them; from the first page, as 1, 2, 3
+pub fn removePageNumbering(self: Edit, index: usize) Error!void {
+    try self.call(.pdf_delete_page_labels, .{ self.pdf, @as(c_int, @intCast(index)) });
+}
+
 /// `items` are depth first. Existing items keep their action, color and style; new
 /// ones link to their page. Empty removes the outline.
 pub fn setOutline(self: Edit, items: []const Document.OutlineItem) Error!void {

@@ -883,6 +883,8 @@ pub const Change = union(enum) {
     metadata,
     /// `getOutline` rereads it
     outline,
+    /// `pageLabel` rereads them
+    labels,
 };
 
 pub const ChangeListener = struct {
@@ -893,7 +895,7 @@ pub const ChangeListener = struct {
 fn notify(self: *Document, change: Change) void {
     switch (change) {
         .pages, .all_pages, .layout => self.content_changes +%= 1,
-        .drawing, .metadata, .outline => {},
+        .drawing, .metadata, .outline, .labels => {},
     }
     if (self.on_change) |l| l.func(l.context, change);
 }
@@ -1702,11 +1704,13 @@ pub const Changed = union(enum) {
     any,
     pages,
     outline,
+    labels,
 
     fn join(a: Changed, b: Changed) Changed {
         if (a == .outline and b == .outline) return .outline;
-        // Refreshing pages also rereads the outline
-        if (a == .pages or b == .pages or a == .outline or b == .outline) return .pages;
+        if (a == .labels and b == .labels) return .labels;
+        // Refreshing pages also rereads the outline and labels
+        if (a == .pages or b == .pages or a == .outline or b == .outline or a == .labels or b == .labels) return .pages;
         if (a == .page and b == .page and a.page == b.page) return a;
         return .any;
     }
@@ -1771,6 +1775,7 @@ fn notifyStep(self: *Document, changed: Changed) void {
         .any => self.notify(.all_pages),
         .pages => self.notify(.layout),
         .outline => self.notify(.outline),
+        .labels => self.notify(.labels),
     }
 }
 
@@ -1797,6 +1802,7 @@ fn invalidate(self: *Document, changed: Changed, map: ?[]?usize, turned: []const
         .any => self.invalidateAllPages(),
         .pages => return self.refreshPages(map, turned),
         .outline => self.dropOutline(),
+        .labels => self.dropLabels(),
     }
     if (map) |m| self.allocator.free(m);
 }
@@ -1927,18 +1933,69 @@ fn remapCaches(self: *Document, annots: []?[]PageAnnot) void {
 }
 
 fn dropLabelsAndOutline(self: *Document) void {
-    if (self.page_labels) |labels| {
-        for (labels) |l| if (l) |s| self.allocator.free(s);
-        self.allocator.free(labels);
-    }
+    self.dropLabels();
+    self.dropOutline();
+}
+
+fn dropLabels(self: *Document) void {
+    if (self.page_labels) |labels| freePageLabels(self.allocator, labels);
     self.page_labels = null;
     self.page_labels_loaded = false;
-    self.dropOutline();
 }
 
 fn dropOutline(self: *Document) void {
     if (self.outline) |items| freeOutline(self.allocator, items);
     self.outline = null;
+}
+
+/// How page labels count: 1, 2, 3; i, ii, iii; and so on. `none` is the prefix alone.
+pub const NumberStyle = enum(u8) {
+    decimal = 'D',
+    roman_upper = 'R',
+    roman_lower = 'r',
+    letters_upper = 'A',
+    letters_lower = 'a',
+    none = 0,
+};
+
+/// A range of page labels, from `first_page` to the next range
+pub const PageNumbering = struct {
+    first_page: usize,
+    style: NumberStyle,
+    prefix: [:0]u8,
+    /// Number of `first_page`
+    start: u32,
+
+    pub fn deinit(self: PageNumbering, allocator: Allocator) void {
+        allocator.free(self.prefix);
+    }
+};
+
+/// The range of page labels that page `index` falls in; null if none, or unreadable.
+/// Free with `deinit`.
+pub fn pageNumbering(self: *Document, allocator: Allocator, index: usize) ?PageNumbering {
+    return self.read(self.root_ctx, Read.pageNumbering, .{ allocator, index }) catch null;
+}
+
+/// Label pages from `index` on as `prefix` and a number from `start` in `style`, until
+/// the next range; one undo step
+pub fn setPageNumbering(self: *Document, index: usize, style: NumberStyle, prefix: [:0]const u8, start: u32) !void {
+    if (!self.is_pdf) return error.NotPdf;
+    try self.editStep("Number Pages", false, error.LabelsFailed, Edit.setPageNumbering, .{ index, style, prefix, start });
+    self.labelsChanged();
+}
+
+/// End the range of page labels that starts at `index`; one undo step
+pub fn removePageNumbering(self: *Document, index: usize) !void {
+    if (!self.is_pdf) return error.NotPdf;
+    try self.editStep("Number Pages", false, error.LabelsFailed, Edit.removePageNumbering, .{index});
+    self.labelsChanged();
+}
+
+fn labelsChanged(self: *Document) void {
+    self.dropLabels();
+    self.noteStep(.labels, null, &.{});
+    self.notify(.labels);
 }
 
 /// One undo step; see `Edit.setOutline`. `items` may come from `getOutline`, which

@@ -364,7 +364,10 @@ pub fn showThumbContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidge
     });
     setEnabled(window, "page-delete", can_delete);
     appendSection(root, &.{.{ i18n.mark("_Delete Page"), "win.page-delete" }});
-    appendSection(root, &.{.{ i18n.mark("Crop _Margins…"), "win.page-crop" }});
+    appendSection(root, &.{
+        .{ i18n.mark("Crop _Margins…"), "win.page-crop" },
+        .{ i18n.mark("_Number Pages…"), "win.page-numbering" },
+    });
     appendSection(root, &.{
         .{ i18n.mark("_Extract Page…"), "win.page-extract" },
         .{ i18n.mark("_Insert Pages From File…"), "win.page-insert-file" },

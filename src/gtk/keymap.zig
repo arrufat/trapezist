@@ -36,6 +36,7 @@ pub const Action = enum {
     page_insert_file,
     /// From the sidebar menu's page, or the current one (menu only)
     page_crop,
+    page_numbering,
     crop_pages,
     save_file,
     save_file_as,
@@ -153,6 +154,7 @@ pub const Action = enum {
             .page_extract => .{ .name = "page-extract", .pdf = true, .organize = true },
             .page_insert_file => .{ .name = "page-insert-file", .pdf = true, .organize = true },
             .page_crop => .{ .name = "page-crop", .pdf = true, .organize = true },
+            .page_numbering => .{ .name = "page-numbering", .pdf = true, .organize = true },
             .crop_pages => .{ .name = "crop-pages", .pdf = true },
             .save_file => .{ .name = "save", .organize = true },
             .save_file_as => .{ .name = "save-as", .organize = true },

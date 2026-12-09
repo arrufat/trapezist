@@ -47,6 +47,7 @@ const BookFont = @import("Window/BookFont.zig");
 const menus = @import("menus.zig");
 const print = @import("print.zig");
 const PageGrid = @import("PageGrid.zig");
+const numbering = @import("numbering.zig");
 const cast = ui.cast;
 const connect = ui.connect;
 
@@ -805,6 +806,15 @@ fn chapterMarks(self: *Window) []const ChapterMark {
 }
 
 /// Relist bookmarks and the current chapter
+/// Page labels show in the page entry, thumbnails, page grid, outline and annotations
+fn labelsChanged(self: *Window) void {
+    self.sidebar.pagesChanged();
+    self.page_grid.labelsChanged();
+    if (self.doc) |doc| self.showPageTotal(doc.pageCount());
+    self.last_reported_page = std.math.maxInt(usize);
+    self.updatePageIndicator(self.scrollPos().y);
+}
+
 fn outlineChanged(self: *Window) void {
     self.sidebar.outlineChanged();
     self.chapter_marks_gen = null;
@@ -1269,6 +1279,7 @@ fn onDocChanged(context: *anyopaque, change: Document.Change) void {
         .layout => self.pagesChanged(),
         .metadata => self.updateWindowTitle(),
         .outline => self.outlineChanged(),
+        .labels => self.labelsChanged(),
     }
     self.session.setDirty(doc.hasUnsavedChanges());
     self.annotator.syncBar();
@@ -1422,6 +1433,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .page_extract => if (self.doc != null) self.tools.extractPages(&.{self.context_page}),
         .page_insert_file => if (self.doc != null) self.page_grid.chooseFileToInsert(self.context_page + 1),
         .page_crop => self.showCrop(self.context_page),
+        .page_numbering => numbering.show(self, self.context_page),
         .crop_pages => self.showCrop(self.currentPage()),
         .organize_at => if (self.organizing()) self.page_grid.showPage(self.context_page) else self.enterOrganize(self.context_page),
         .scroll_down => self.scrollVertically(SCROLL_STEP_PX),

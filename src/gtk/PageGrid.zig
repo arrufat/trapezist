@@ -18,6 +18,7 @@ const tr = i18n.tr;
 const draw = @import("draw.zig");
 const Canvas = @import("Canvas.zig");
 const PageLabels = @import("PageLabels.zig");
+const numbering = @import("numbering.zig");
 const cast = ui.cast;
 const connect = ui.connect;
 const PageGrid = @This();
@@ -39,6 +40,7 @@ const grid_actions = [_]struct { [*:0]const u8, *const fn (*PageGrid) void }{
     .{ "extract", extractSelection },
     .{ "delete", deleteSelection },
     .{ "select-all", selectAll },
+    .{ "number-pages", numberPages },
 };
 
 const DragMode = enum {
@@ -495,6 +497,18 @@ fn insertionPoint(self: *const PageGrid) usize {
     return if (last) |l| l + 1 else self.pageCount();
 }
 
+/// From the first selected page
+fn numberPages(self: *PageGrid) void {
+    const first = self.selected.findFirstSet() orelse return;
+    numbering.show(self.window, first);
+}
+
+/// Redraw with labels read anew
+pub fn labelsChanged(self: *PageGrid) void {
+    self.labels.clear();
+    if (self.shown) Canvas.queueDraw(self.canvas);
+}
+
 /// A blank page after the selection, as large as the page before it
 fn insertBlank(self: *PageGrid) void {
     const d = self.doc() orelse return;
@@ -688,6 +702,7 @@ fn showContextMenu(self: *PageGrid, x: f64, y: f64) void {
     menus.appendSection(root, &.{ .{ i18n.mark("Rotate _Left"), "grid.rotate-left" }, .{ i18n.mark("Rotate _Right"), "grid.rotate-right" } });
     menus.appendSection(root, &.{ .{ i18n.mark("_Extract Pages…"), "grid.extract" }, .{ i18n.mark("_Delete Pages"), "grid.delete" } });
     menus.appendSection(root, &.{ .{ i18n.mark("Insert _Blank Page"), "grid.insert-blank" }, .{ i18n.mark("_Insert Pages From File…"), "grid.insert-file" } });
+    menus.appendSection(root, &.{.{ i18n.mark("_Number Pages…"), "grid.number-pages" }});
     menus.appendSection(root, &.{.{ i18n.mark("Select _All"), "grid.select-all" }});
     // On the canvas, inside the action group's widget, so it finds the "grid" actions
     _ = menus.popupMenuAt(self.canvas, root, x, y);

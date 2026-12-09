@@ -122,6 +122,8 @@ extern "C" {
     GET(fz_device *, fz_begin_page, (fz_context *fz, fz_document_writer *wri, fz_rect mediabox), (fz, wri, mediabox)) \
     DO(pdf_layer_config_ui_info, (fz_context *fz, pdf_document *doc, int ui, pdf_layer_config_ui *info), (fz, doc, ui, info)) \
     DO(pdf_toggle_layer_config_ui, (fz_context *fz, pdf_document *doc, int ui), (fz, doc, ui)) \
+    DO(pdf_set_page_labels, (fz_context *fz, pdf_document *doc, int index, pdf_page_label_style style, const char *prefix, int start), (fz, doc, index, style, prefix, start)) \
+    DO(pdf_delete_page_labels, (fz_context *fz, pdf_document *doc, int index), (fz, doc, index)) \
     DO(pdf_page_label, (fz_context *fz, pdf_document *doc, int page, char *buf, size_t size), (fz, doc, page, buf, size)) \
     DO(fz_set_metadata, (fz_context *fz, fz_document *doc, const char *key, const char *value), (fz, doc, key, value)) \
     GET(int, fz_lookup_metadata, (fz_context *fz, fz_document *doc, const char *key, char *buf, size_t size), (fz, doc, key, buf, size)) \
@@ -132,6 +134,7 @@ extern "C" {
     GET(const char *, pdf_dict_get_text_string, (fz_context *fz, pdf_obj *dict, pdf_obj *key), (fz, dict, key)) \
     GET(int, pdf_signature_is_signed, (fz_context *fz, pdf_document *doc, pdf_obj *field), (fz, doc, field)) \
     GET(int, pdf_signature_incremental_change_since_signing, (fz_context *fz, pdf_document *doc, pdf_obj *signature), (fz, doc, signature)) \
+    GET(int64_t, pdf_to_int64, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     GET(int, pdf_count_layer_config_ui, (fz_context *fz, pdf_document *doc), (fz, doc)) \
     GET(fz_link *, fz_load_links, (fz_context *fz, fz_page *page), (fz, page)) \
     GET(pdf_mark_bits *, pdf_new_mark_bits, (fz_context *fz, pdf_document *doc), (fz, doc)) \

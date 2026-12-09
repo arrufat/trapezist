@@ -1252,6 +1252,8 @@ fn changed(c: Document.Changed) Changed {
         .any => .{ .kind = 1, .page = -1 },
         .pages => .{ .kind = 2, .page = -1 },
         .outline => .{ .kind = 3, .page = -1 },
+        // Pages, as Android rereads their labels with them
+        .labels => .{ .kind = 2, .page = -1 },
     };
 }
 

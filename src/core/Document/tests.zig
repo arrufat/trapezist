@@ -254,6 +254,42 @@ test "title and page labels come from the PDF, or are absent" {
     }
 }
 
+test "pages are numbered from a page on, undoably, and the range read back" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_numbering_test.pdf");
+    try writeBlankPdf(io, path, 5);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expectEqual(@as(?Document.PageNumbering, null), doc.pageNumbering(alloc, 2));
+
+    // Front matter i, ii, then the body from 1, then an appendix A-1, A-2
+    try doc.setPageNumbering(0, .roman_lower, "", 1);
+    try doc.setPageNumbering(2, .decimal, "", 1);
+    try doc.setPageNumbering(3, .decimal, "A-", 1);
+    const expected = [_][]const u8{ "i", "ii", "1", "A-1", "A-2" };
+    for (expected, 0..) |label, i| try std.testing.expectEqualStrings(label, doc.pageLabel(i) orelse "");
+    try std.testing.expectEqual(@as(?usize, 3), doc.findPageLabel("A-1"));
+
+    const appendix = doc.pageNumbering(alloc, 4).?;
+    defer appendix.deinit(alloc);
+    try std.testing.expectEqual(@as(usize, 3), appendix.first_page);
+    try std.testing.expectEqual(Document.NumberStyle.decimal, appendix.style);
+    try std.testing.expectEqualStrings("A-", appendix.prefix);
+    try std.testing.expectEqual(@as(u32, 1), appendix.start);
+
+    // The appendix's range ends: its pages go on from the body
+    try doc.removePageNumbering(3);
+    try std.testing.expectEqualStrings("3", doc.pageLabel(4) orelse "5");
+    _ = try doc.undo();
+    try std.testing.expectEqualStrings("A-2", doc.pageLabel(4).?);
+    _ = try doc.undo();
+    try std.testing.expectEqualStrings("3", doc.pageLabel(4) orelse "5");
+}
+
 test "paperName knows A4 and Letter either way round" {
     try std.testing.expectEqualStrings("A4", Document.paperName(595.28, 841.89).?);
     try std.testing.expectEqualStrings("Letter", Document.paperName(792, 612).?);

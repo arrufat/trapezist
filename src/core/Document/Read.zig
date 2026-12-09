@@ -389,6 +389,33 @@ pub fn pageLabels(self: Read, allocator: Allocator) Error!?[]?[:0]u8 {
     return if (any) labels else null;
 }
 
+/// How the pages from `index` on are numbered, by the range of /PageLabels that holds
+/// it; null if none does, or the labels are a tree MuPDF hasn't flattened
+pub fn pageNumbering(self: Read, allocator: Allocator, index: usize) Error!?Document.PageNumbering {
+    const fz = self.fz;
+    const pdf = self.pdf orelse return null;
+    const nums = try mupdf.getPath(fz, try self.call(.pdf_trailer, .{pdf}), "Root/PageLabels/Nums");
+    const n = try mupdf.arrayLen(fz, nums);
+    var found: ?usize = null;
+    var i: usize = 0;
+    while (i + 1 < n) : (i += 2) {
+        const from = try self.call(.pdf_to_int64, .{try mupdf.arrayGet(fz, nums, i)});
+        if (from < 0 or from > index) break;
+        found = i;
+    }
+    const at = found orelse return null;
+    const label = try mupdf.arrayGet(fz, nums, at + 1);
+    const style = try mupdf.toName(fz, try mupdf.get(fz, label, "S"));
+    const start = try self.call(.pdf_to_int64, .{try mupdf.get(fz, label, "St")});
+    const prefix = try self.call(.pdf_dict_get_text_string, .{ label, mupdf.pdfName("P") });
+    return .{
+        .first_page = @intCast(try self.call(.pdf_to_int64, .{try mupdf.arrayGet(fz, nums, at)})),
+        .style = if (style.len == 1) std.enums.fromInt(Document.NumberStyle, style[0]) orelse .none else .none,
+        .prefix = try allocator.dupeSentinel(u8, if (prefix != null) std.mem.span(prefix) else "", 0),
+        .start = if (start >= 1 and start <= std.math.maxInt(u32)) @intCast(start) else 1,
+    };
+}
+
 /// Free with `Document.freeLinks`
 pub fn pageLinks(self: Read, allocator: Allocator, index: usize) Error![]Document.PageLink {
     const fz = self.fz;
