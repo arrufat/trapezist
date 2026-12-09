@@ -37,14 +37,13 @@ pub fn start(
     doc: *Document,
     pages: []usize,
     path: [:0]const u8,
-    format: [*:0]const u8,
-    options: [*:0]const u8,
+    to: Document.Files.Conversion,
     file: bool,
     done: []const u8,
 ) void {
     const w = self.window();
     self.stop(false);
-    const handle = doc.exportBegin(path, format, options) catch {
+    const handle = doc.exportBegin(path, to) catch {
         w.allocator.free(pages);
         return w.showDocError(tr("Couldn't export"));
     };

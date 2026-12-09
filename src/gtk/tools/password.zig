@@ -11,12 +11,12 @@ const Document = @import("core").Document;
 
 /// Outlives the dialog's entries
 pub const Secret = struct {
-    buf: [Document.MAX_PASSWORD + 1]u8 = @splat(0),
+    buf: [Document.Files.MAX_PASSWORD + 1]u8 = @splat(0),
     len: usize = 0,
 
     pub fn set(self: *Secret, value: []const u8) void {
         self.clear();
-        self.len = @min(value.len, Document.MAX_PASSWORD);
+        self.len = @min(value.len, Document.Files.MAX_PASSWORD);
         @memcpy(self.buf[0..self.len], value[0..self.len]);
     }
 
@@ -35,7 +35,7 @@ pub const Options = struct {
     user: Secret = .{},
     /// Empty for no restrictions
     owner: Secret = .{},
-    allow: Document.Permissions = .{},
+    allow: Document.Files.Permissions = .{},
 
     pub fn clear(self: *Options) void {
         self.user.clear();
@@ -46,7 +46,7 @@ pub const Options = struct {
 const Last = struct {
     require: bool = true,
     restrict: bool = false,
-    allow: Document.Permissions = .{},
+    allow: Document.Files.Permissions = .{},
 };
 var last: Last = .{};
 
@@ -133,7 +133,7 @@ fn validate(state: *State) void {
     const pw = text(state.password);
     const confirm = text(state.confirm);
     const owner = text(state.owner);
-    const max = Document.MAX_PASSWORD;
+    const max = Document.Files.MAX_PASSWORD;
 
     const mismatch = confirm.len > 0 and !std.mem.eql(u8, pw, confirm);
     const same = require and owner.len > 0 and std.mem.eql(u8, pw, owner);

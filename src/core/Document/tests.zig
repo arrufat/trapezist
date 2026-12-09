@@ -1481,7 +1481,7 @@ test "pages are extracted to a new PDF, leaving the document as it was" {
     try std.testing.expect(out.textAt(1, 80, 85));
 }
 
-test "mergeFiles and extractPagesFromFile operate on PDFs on disk" {
+test "Files.merge and Files.extractPages operate on PDFs on disk" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
@@ -1496,24 +1496,24 @@ test "mergeFiles and extractPagesFromFile operate on PDFs on disk" {
     defer std.Io.Dir.deleteFileAbsolute(io, merged) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, split) catch {};
 
-    const ctx = Document.newContext().?;
+    const ctx = Document.Files.newContext().?;
     defer Document.freeContext(ctx);
 
-    try std.testing.expectEqual(@as(usize, 4), try Document.pageCountOfFile(ctx, src_a, null));
-    try Document.extractPagesFromFile(alloc, io, ctx, src_a, null, &.{ 0, 3 }, src_b);
-    try Document.mergeFiles(io, ctx, &.{ src_b.ptr, src_a.ptr }, null, merged);
+    try std.testing.expectEqual(@as(usize, 4), try Document.Files.pageCount(ctx, src_a, null));
+    try Document.Files.extractPages(alloc, io, ctx, src_a, null, &.{ 0, 3 }, src_b);
+    try Document.Files.merge(io, ctx, &.{ src_b.ptr, src_a.ptr }, null, merged);
 
     const out = try Document.open(alloc, io, merged, null, &err_buf);
     defer out.deinit();
     try expectWidths(out, &.{ 100, 400, 100, 200, 300, 400 });
 
-    try Document.extractPagesFromFile(alloc, io, ctx, merged, null, &.{ 1, 2 }, split);
+    try Document.Files.extractPages(alloc, io, ctx, merged, null, &.{ 1, 2 }, split);
     const split_doc = try Document.open(alloc, io, split, null, &err_buf);
     defer split_doc.deinit();
     try expectWidths(split_doc, &.{ 400, 100 });
 }
 
-test "mergeFiles opens protected PDFs with the password given" {
+test "Files.merge opens protected PDFs with the password given" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
@@ -1526,18 +1526,45 @@ test "mergeFiles opens protected PDFs with the password given" {
     defer std.Io.Dir.deleteFileAbsolute(io, locked) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, merged) catch {};
 
-    const ctx = Document.newContext().?;
+    const ctx = Document.Files.newContext().?;
     defer Document.freeContext(ctx);
-    try Document.rewriteFile(io, ctx, plain, locked, null, .{ .encryption = .{ .protect = .{ .user_password = "secret" } } });
+    try Document.Files.rewrite(io, ctx, plain, locked, null, .{ .encryption = .{ .protect = .{ .user_password = "secret" } } });
 
-    try std.testing.expectError(error.MergeFailed, Document.mergeFiles(io, ctx, &.{ locked.ptr, plain.ptr }, null, merged));
-    try Document.mergeFiles(io, ctx, &.{ locked.ptr, plain.ptr }, "secret", merged);
+    try std.testing.expectError(error.MergeFailed, Document.Files.merge(io, ctx, &.{ locked.ptr, plain.ptr }, null, merged));
+    try Document.Files.merge(io, ctx, &.{ locked.ptr, plain.ptr }, "secret", merged);
     const doc = try Document.open(alloc, io, merged, null, &err_buf);
     defer doc.deinit();
     try expectWidths(doc, &.{ 100, 200, 300, 400, 100, 200, 300, 400 });
 }
 
-test "rewriteFile writes over its own source, leaving nothing beside it" {
+test "Files.split writes parts named to sort into a folder" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const src = tmpPath("trapezist_split_src.pdf");
+    const folder = std.fs.path.dirname(src).?;
+    const first = tmpPath("trapezist_split_src-part-1.pdf");
+    const second = tmpPath("trapezist_split_src-part-2.pdf");
+    try writePagesPdf(io, src);
+    defer for ([_][:0]const u8{ src, first, second }) |f| std.Io.Dir.deleteFileAbsolute(io, f) catch {};
+
+    const ctx = Document.Files.newContext().?;
+    defer Document.freeContext(ctx);
+    const dest = try alloc.dupeSentinel(u8, folder, 0);
+    defer alloc.free(dest);
+    const out = Document.Files.split(alloc, io, ctx, src, null, 4, .{ .every = 3 }, dest);
+    try std.testing.expectEqual(Document.Files.Outcome{ .succeeded = 2 }, out);
+
+    const a = try Document.open(alloc, io, first, null, &err_buf);
+    defer a.deinit();
+    try expectWidths(a, &.{ 100, 200, 300 });
+    const b = try Document.open(alloc, io, second, null, &err_buf);
+    defer b.deinit();
+    try expectWidths(b, &.{400});
+}
+
+test "Files.rewrite writes over its own source, leaving nothing beside it" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
@@ -1546,9 +1573,9 @@ test "rewriteFile writes over its own source, leaving nothing beside it" {
     try writePagesPdf(io, path);
     defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
 
-    const ctx = Document.newContext().?;
+    const ctx = Document.Files.newContext().?;
     defer Document.freeContext(ctx);
-    try Document.rewriteFile(io, ctx, path, path, null, .{});
+    try Document.Files.rewrite(io, ctx, path, path, null, .{});
 
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
@@ -2368,13 +2395,13 @@ test "exporting writes each page as an image, and the text as text" {
 
     const doc = try Document.open(alloc, io, src_path, null, &err_buf);
     defer doc.deinit();
-    for ([_]struct { [:0]const u8, [*:0]const u8, [*:0]const u8 }{
-        .{ png_pattern, "png", "resolution=36" },
-        .{ svg_pattern, "svg", "" },
-        .{ text_path, "text", "" },
-        .{ docx_path, "docx", "" },
+    for ([_]struct { [:0]const u8, Document.Files.Conversion }{
+        .{ png_pattern, .{ .format = .png, .dpi = 36 } },
+        .{ svg_pattern, .{ .format = .svg } },
+        .{ text_path, .{ .format = .text } },
+        .{ docx_path, .{ .format = .docx } },
     }) |job| {
-        const ex = try doc.exportBegin(job[0], job[1], job[2]);
+        const ex = try doc.exportBegin(job[0], job[1]);
         for (0..doc.pageCount()) |i| doc.exportPage(ex, i) catch |err| {
             doc.exportAbandon(ex);
             return err;
@@ -2872,12 +2899,12 @@ test "a rewritten copy gets Bates numbers on every page, and tells its page coun
     defer std.Io.Dir.deleteFileAbsolute(io, src) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io, dst) catch {};
 
-    var marks: Document.Marks = .{ .mark = .{ .size = 12, .place = .bottom_right }, .bates = .{ .start = 7, .digits = 4 } };
+    var marks: Document.Files.Marks = .{ .mark = .{ .size = 12, .place = .bottom_right }, .bates = .{ .start = 7, .digits = 4 } };
     marks.setText("X-");
     var count: usize = 0;
-    const ctx = Document.newContext().?;
+    const ctx = Document.Files.newContext().?;
     defer Document.freeContext(ctx);
-    try Document.rewriteFile(io, ctx, src, dst, null, .{ .marks = marks, .page_count = &count });
+    try Document.Files.rewrite(io, ctx, src, dst, null, .{ .marks = marks, .page_count = &count });
     try std.testing.expectEqual(2, count);
 
     const doc = try Document.open(alloc, io, dst, null, &err_buf);
@@ -2923,11 +2950,11 @@ test "pages laid out four to a sheet land in rows from the top left, turned as s
     defer std.Io.Dir.deleteFileAbsolute(io, dst) catch {};
 
     // Numbers in each page's middle, to find them by
-    var marks: Document.Marks = .{ .mark = .{ .size = 40, .place = .center }, .bates = .{ .start = 1, .digits = 1 } };
+    var marks: Document.Files.Marks = .{ .mark = .{ .size = 40, .place = .center }, .bates = .{ .start = 1, .digits = 1 } };
     marks.setText("Number");
-    const ctx = Document.newContext().?;
+    const ctx = Document.Files.newContext().?;
     defer Document.freeContext(ctx);
-    try Document.rewriteFile(io, ctx, src, dst, null, .{ .marks = marks, .n_up = .{ .per_sheet = 4, .margin = 10, .borders = true } });
+    try Document.Files.rewrite(io, ctx, src, dst, null, .{ .marks = marks, .n_up = .{ .per_sheet = 4, .margin = 10, .borders = true } });
 
     const doc = try Document.open(alloc, io, dst, null, &err_buf);
     defer doc.deinit();
@@ -2963,16 +2990,16 @@ test "pages laid out four to a sheet land in rows from the top left, turned as s
 
 test "the layout for several pages to a sheet turns the sheet to fit them largest" {
     // Two portrait pages go side by side on a landscape sheet
-    const two = Document.NUpLayout.fit(.{ .per_sheet = 2, .sheet = .{ 595, 842 } }, 595, 842);
+    const two = Document.Files.NUpLayout.fit(.{ .per_sheet = 2, .sheet = .{ 595, 842 } }, 595, 842);
     try std.testing.expectEqual(842, two.width);
     try std.testing.expectEqual(2, two.cols);
     try std.testing.expectEqual(1, two.rows);
     // Four stay portrait, two by two
-    const four = Document.NUpLayout.fit(.{ .per_sheet = 4, .sheet = .{ 842, 595 } }, 595, 842);
+    const four = Document.Files.NUpLayout.fit(.{ .per_sheet = 4, .sheet = .{ 842, 595 } }, 595, 842);
     try std.testing.expectEqual(595, four.width);
     try std.testing.expectEqual(2, four.cols);
     // Landscape pages, six to a sheet: two across a portrait one
-    const six = Document.NUpLayout.fit(.{ .per_sheet = 6, .sheet = .{ 595, 842 } }, 842, 595);
+    const six = Document.Files.NUpLayout.fit(.{ .per_sheet = 6, .sheet = .{ 595, 842 } }, 842, 595);
     try std.testing.expectEqual(595, six.width);
     try std.testing.expectEqual(2, six.cols);
     try std.testing.expectEqual(3, six.rows);

@@ -12,7 +12,7 @@ const preview_pane = @import("preview.zig");
 const Document = @import("core").Document;
 const PT_PER_MM = @import("core").geometry.PT_PER_MM;
 
-pub const Options = Document.NUp;
+pub const Options = Document.Files.NUp;
 
 const counts = [_]u8{ 2, 4, 6, 9, 16 };
 const count_labels = [_:null]?[*:0]const u8{ "2", "4", "6", "9", "16" };
@@ -127,12 +127,12 @@ fn optionsOf(state: *State) Options {
 }
 
 /// Where the first file's pages go, and how many sheets they fill
-fn layoutOf(state: *State) ?struct { layout: Document.NUpLayout, per_sheet: usize, sheets: usize } {
+fn layoutOf(state: *State) ?struct { layout: Document.Files.NUpLayout, per_sheet: usize, sheets: usize } {
     const doc = state.doc orelse return null;
     const pages = doc.pageCount();
     if (pages == 0) return null;
     const first = doc.page_sizes[0];
-    const layout = Document.NUpLayout.fit(optionsOf(state), first.width, first.height);
+    const layout = Document.Files.NUpLayout.fit(optionsOf(state), first.width, first.height);
     const n = @as(usize, layout.cols) * layout.rows;
     return .{ .layout = layout, .per_sheet = n, .sheets = (pages + n - 1) / n };
 }

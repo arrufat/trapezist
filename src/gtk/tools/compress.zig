@@ -9,7 +9,7 @@ const tr = i18n.tr;
 const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
 const Document = @import("core").Document;
-pub const Options = Document.CompressOptions;
+pub const Options = Document.Files.CompressOptions;
 
 /// Each level adds to the one before; marked for translation
 const garbage_levels = [_][*:0]const u8{
@@ -20,8 +20,8 @@ const garbage_levels = [_][*:0]const u8{
     i18n.mark("Also merge duplicate streams, slowest"),
 };
 
-const DEFAULT_DPI = Document.CompressLevel.balanced.options().image_dpi.?;
-const DEFAULT_QUALITY = Document.CompressLevel.balanced.options().jpeg_quality.?;
+const DEFAULT_DPI = Document.Files.CompressLevel.balanced.options().image_dpi.?;
+const DEFAULT_QUALITY = Document.Files.CompressLevel.balanced.options().jpeg_quality.?;
 
 const Level = enum(u2) {
     lossless,
@@ -43,9 +43,9 @@ const Level = enum(u2) {
     /// Null for custom
     fn options(self: Level) ?Options {
         return switch (self) {
-            .lossless => Document.CompressLevel.lossless.options(),
-            .balanced => Document.CompressLevel.balanced.options(),
-            .smallest => Document.CompressLevel.smallest.options(),
+            .lossless => Document.Files.CompressLevel.lossless.options(),
+            .balanced => Document.Files.CompressLevel.balanced.options(),
+            .smallest => Document.Files.CompressLevel.smallest.options(),
             .custom => null,
         };
     }

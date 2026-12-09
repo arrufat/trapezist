@@ -2,6 +2,7 @@
 //! are extracted
 
 const std = @import("std");
+const Document = @import("core").Document;
 const c = @import("c");
 const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
@@ -11,78 +12,40 @@ const tools = @import("../tools.zig");
 const dialogs = @import("../dialogs.zig");
 const PagePicker = @import("../PagePicker.zig");
 
-pub const Format = enum {
-    pdf,
-    png,
-    svg,
-    cbz,
-    text,
-    html,
-    docx,
-    odt,
+pub const Format = Document.Files.Format;
 
-    /// Marked for translation, as `rows.comboRow` takes it
-    fn label(f: Format) [*:0]const u8 {
-        return switch (f) {
-            .pdf => "PDF",
-            .png => i18n.mark("Images (PNG)"),
-            .svg => i18n.mark("Vector Images (SVG)"),
-            .cbz => i18n.mark("Comic Book (CBZ)"),
-            .text => i18n.mark("Plain Text"),
-            .html => i18n.mark("Web Page (HTML)"),
-            .docx => i18n.mark("Word (DOCX)"),
-            .odt => i18n.mark("OpenDocument (ODT)"),
-        };
-    }
+/// Marked for translation, as `rows.comboRow` takes it
+fn label(f: Format) [*:0]const u8 {
+    return switch (f) {
+        .pdf => "PDF",
+        .png => i18n.mark("Images (PNG)"),
+        .svg => i18n.mark("Vector Images (SVG)"),
+        .cbz => i18n.mark("Comic Book (CBZ)"),
+        .text => i18n.mark("Plain Text"),
+        .html => i18n.mark("Web Page (HTML)"),
+        .docx => i18n.mark("Word (DOCX)"),
+        .odt => i18n.mark("OpenDocument (ODT)"),
+    };
+}
 
-    fn describe(f: Format, own: ?Format) [*:0]const u8 {
-        if (f == own) return tr("Pages as they are, with links, forms and annotations");
-        return switch (f) {
-            .pdf => tr("Pages as laid out now"),
-            .png => tr("One image per page, in a folder"),
-            .svg => tr("One scalable image per page, in a folder"),
-            .cbz => tr("Page images in one file, for comic readers"),
-            .text => tr("Text without the layout"),
-            .html => tr("Text and layout, for browsers"),
-            .docx, .odt => tr("Editable, with an approximate layout"),
-        };
-    }
+fn describe(f: Format, own: ?Format) [*:0]const u8 {
+    if (f == own) return tr("Pages as they are, with links, forms and annotations");
+    return switch (f) {
+        .pdf => tr("Pages as laid out now"),
+        .png => tr("One image per page, in a folder"),
+        .svg => tr("One scalable image per page, in a folder"),
+        .cbz => tr("Page images in one file, for comic readers"),
+        .text => tr("Text without the layout"),
+        .html => tr("Text and layout, for browsers"),
+        .docx, .odt => tr("Editable, with an approximate layout"),
+    };
+}
 
-    /// Pages are images, drawn at a resolution
-    pub fn drawn(f: Format) bool {
-        return f == .png or f == .cbz;
-    }
-
-    /// One file per page, in a folder
-    pub fn perPage(f: Format) bool {
-        return f == .png or f == .svg;
-    }
-
-    /// MuPDF's name for the writer
-    pub fn writer(f: Format) [*:0]const u8 {
-        return @tagName(f);
-    }
-
-    pub fn extension(f: Format) []const u8 {
-        return switch (f) {
-            .text => "txt",
-            else => @tagName(f),
-        };
-    }
-
-    pub fn files(f: Format) dialogs.Files {
-        return switch (f) {
-            inline else => |t| @field(dialogs.Files, @tagName(t)),
-        };
-    }
-
-    /// Images in `folder`, named after `stem` and the page number, zero-padded to sort
-    /// among `page_count`: a printf format MuPDF fills in
-    pub fn pagePath(f: Format, buf: []u8, folder: []const u8, stem: []const u8, page_count: usize) ![:0]u8 {
-        const digits = std.math.log10_int(@max(page_count, 1)) + 1;
-        return std.fmt.bufPrintSentinel(buf, "{s}/{s}-%0{d}d.{s}", .{ folder, stem, digits, f.extension() }, 0);
-    }
-};
+pub fn files(f: Format) dialogs.Files {
+    return switch (f) {
+        inline else => |t| @field(dialogs.Files, @tagName(t)),
+    };
+}
 
 pub const Options = struct {
     format: Format = .png,
@@ -90,10 +53,8 @@ pub const Options = struct {
     dpi: u16 = 150,
     pages: PagePicker.Choice = .{},
 
-    /// Image resolution, or PDF compression
-    pub fn writerOptions(opts: Options, buf: []u8) [:0]const u8 {
-        if (opts.format.drawn()) return std.fmt.bufPrintSentinel(buf, "resolution={d}", .{opts.dpi}, 0) catch "";
-        return if (opts.format == .pdf) "compress" else "";
+    pub fn conversion(opts: Options) Document.Files.Conversion {
+        return .{ .format = opts.format, .dpi = opts.dpi };
     }
 };
 
@@ -147,7 +108,7 @@ pub fn show(
 
     const fg = d.group("", null);
     var labels: [formats.len:null]?[*:0]const u8 = @splat(null);
-    for (formats, 0..) |f, i| labels[i] = f.label();
+    for (formats, 0..) |f, i| labels[i] = label(f);
     const combo = rows.comboRow(fg, tr("Format"), &labels, std.mem.findScalar(Format, formats, start.format) orelse 0);
     const dpi_row = rows.spinRow(fg, tr("Resolution"), tr("Dots per inch"), 36, 600, @floatFromInt(start.dpi));
 
@@ -171,7 +132,7 @@ pub fn show(
 
 fn update(state: *State) void {
     const f = state.format();
-    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.combo), f.describe(state.own));
+    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.combo), describe(f, state.own));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, state.dpi), @intFromBool(f.drawn()));
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(state.pages.update(state.allocator)));
 }

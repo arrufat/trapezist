@@ -9,6 +9,7 @@ const geometry = @import("geometry.zig");
 const dark = @import("dark.zig");
 const bookmarks = @import("bookmarks.zig");
 const epub = @import("Document/epub.zig");
+pub const Files = @import("Document/Files.zig");
 const Edit = @import("Document/Edit.zig");
 const Read = @import("Document/Read.zig");
 const Write = @import("Document/Write.zig");
@@ -752,7 +753,7 @@ pub fn openSource(
     errdefer root_ctx.deinit();
 
     var needs_password = false;
-    const info = openFile(root_ctx.fz, source, cPassword(password_z), book, &needs_password) catch {
+    const info = openFile(root_ctx.fz, source, Files.cPassword(password_z), book, &needs_password) catch {
         if (err_buf.len > 0) copyZ(err_buf, mupdf.caughtMessage(root_ctx));
         return if (needs_password) error.NeedsPassword else error.OpenFailed;
     };
@@ -2995,7 +2996,7 @@ pub fn save(
         try self.withPdf(error.SaveFailed, Write.save, .{ dest_path_z.ptr, true });
     } else {
         // Whole, beside it, as the document may be reading from it
-        var beside: Beside = try .init(dest_path_z);
+        var beside: Files.Beside = try .init(dest_path_z);
         errdefer beside.abandon(self.io);
         const tmp = beside.path();
         try self.withPdf(error.SaveFailed, Write.save, .{ tmp.ptr, false });
@@ -3022,119 +3023,6 @@ fn touchModDate(self: *Document) void {
     }
 }
 
-/// A file written beside `dest`, then moved over it, so that a failure leaves `dest` as it
-/// was, and the file written may be the one read
-const Beside = struct {
-    buf: [std.fs.max_path_bytes]u8 = undefined,
-    len: usize = 0,
-
-    fn init(dest: []const u8) error{NameTooLong}!Beside {
-        var b: Beside = .{};
-        b.len = (std.fmt.bufPrintSentinel(&b.buf, "{s}.tpz.tmp", .{dest}, 0) catch return error.NameTooLong).len;
-        return b;
-    }
-
-    fn path(b: *const Beside) [:0]const u8 {
-        return b.buf[0..b.len :0];
-    }
-
-    fn commit(b: *const Beside, io: Io, dest: [:0]const u8) !void {
-        try Io.Dir.renameAbsolute(b.path(), dest, io);
-    }
-
-    fn abandon(b: *const Beside, io: Io) void {
-        Io.Dir.deleteFileAbsolute(io, b.path()) catch {};
-    }
-};
-
-/// A password for MuPDF
-fn cPassword(password_z: ?[:0]const u8) ?[*:0]const u8 {
-    return if (password_z) |p| p.ptr else null;
-}
-
-/// Compress tool options, as `mutool clean`
-pub const CompressOptions = struct {
-    /// 0 to 4, cumulative: drop unused objects, renumber, merge duplicate objects, merge
-    /// duplicate streams
-    garbage: u3 = 3,
-    object_streams: bool = true,
-    max_effort: bool = false,
-    clean_content: bool = false,
-    sanitize: bool = false,
-    subset_fonts: bool = false,
-    /// Downsample images above 1.5 times this DPI to it
-    image_dpi: ?u16 = null,
-    /// Recompress colour and gray images as JPEG at this quality when smaller
-    jpeg_quality: ?u8 = null,
-    /// Convert all colours to gray
-    grayscale: bool = false,
-};
-
-/// Levels of compression, each smaller than the one before
-pub const CompressLevel = enum {
-    /// Pages look the same
-    lossless,
-    /// Images at 150 dpi
-    balanced,
-    /// Images at 100 dpi, in lower quality
-    smallest,
-
-    pub fn options(level: CompressLevel) CompressOptions {
-        return switch (level) {
-            .lossless => .{},
-            .balanced => .{ .clean_content = true, .image_dpi = 150, .jpeg_quality = 75 },
-            .smallest => .{ .garbage = 4, .max_effort = true, .clean_content = true, .sanitize = true, .image_dpi = 100, .jpeg_quality = 50 },
-        };
-    }
-};
-
-/// Defaults only drop unused objects and compress streams
-pub const RewriteOptions = struct {
-    compress: CompressOptions = .{ .garbage = 1, .object_streams = false },
-    /// Bake into page content, as `mutool bake`; they can no longer be edited
-    bake_annots: bool = false,
-    bake_widgets: bool = false,
-    /// Regenerate field appearances, for viewers that show stale ones blank
-    redraw_fields: bool = false,
-    encryption: Encryption = .keep,
-    /// Draw a watermark or Bates numbers into every page
-    marks: ?Marks = null,
-    /// Set to the source's page count, as for Bates numbers to go on in the next file
-    page_count: ?*usize = null,
-    /// Write several pages to a sheet, after the rest
-    n_up: ?NUp = null,
-};
-
-pub const Marks = Write.Marks;
-pub const NUp = Write.NUp;
-pub const NUpLayout = Write.Layout;
-
-pub const Encryption = union(enum) {
-    keep,
-    remove,
-    protect: Protection,
-};
-
-/// AES-256 encryption settings
-pub const Protection = struct {
-    /// Required to open; empty for none
-    user_password: []const u8 = "",
-    /// Lifts restrictions; empty means the user password
-    owner_password: []const u8 = "",
-    allow: Permissions = .{},
-};
-
-/// Advisory: enforced only by cooperating readers
-pub const Permissions = struct {
-    print: bool = true,
-    copy: bool = true,
-    /// Annotate, fill forms and change pages
-    edit: bool = true,
-};
-
-/// MuPDF's password limit, in bytes
-pub const MAX_PASSWORD = 127;
-
 /// Rewrite from the file on disk: unsaved changes are not included, and the open document
 /// is untouched
 pub fn rewrite(
@@ -3142,246 +3030,20 @@ pub fn rewrite(
     src_path_z: [:0]const u8,
     dest_path_z: [:0]const u8,
     password_z: ?[:0]const u8,
-    opts: RewriteOptions,
+    opts: Files.RewriteOptions,
 ) !void {
-    rewriteFile(self.io, self.root_ctx, src_path_z, dest_path_z, password_z, opts) catch |e| return switch (e) {
+    Files.rewrite(self.io, self.root_ctx, src_path_z, dest_path_z, password_z, opts) catch |e| return switch (e) {
         error.RewriteFailed => self.fail(e),
         else => e,
     };
 }
 
-/// Standalone context for document-independent work on another thread, such as
-/// `rewriteFile`; free with `freeContext`
-pub fn newContext() ?*mupdf.Ctx {
-    return mupdf.Ctx.init(0);
-}
-
-/// As `rewrite`, on any thread; read failures with `mupdf.caughtMessage`. Written beside
-/// `dest_path_z`, then moved over it, which may be the source
-pub fn rewriteFile(
-    io: Io,
-    ctx: *mupdf.Ctx,
-    src_path_z: [:0]const u8,
-    dest_path_z: [:0]const u8,
-    password_z: ?[:0]const u8,
-    opts: RewriteOptions,
-) !void {
-    var beside: Beside = try .init(dest_path_z);
-    errdefer beside.abandon(io);
-    const tmp = beside.path();
-    try rewriteWith(ctx, .{ .path = src_path_z.ptr }, password_z, .{ .path = tmp.ptr }, opts);
-    beside.commit(io, dest_path_z) catch return error.RewriteFailed;
-}
-
-/// As `rewriteFile`, from a PDF file's bytes to new ones from malloc, for the caller; on any
-/// thread
-pub fn rewriteMemory(ctx: *mupdf.Ctx, src: []const u8, password_z: ?[:0]const u8, opts: RewriteOptions) ![]u8 {
-    var out: []u8 = &.{};
-    try rewriteWith(ctx, .{ .bytes = src }, password_z, .{ .bytes = &out }, opts);
-    return out;
-}
-
-fn rewriteWith(ctx: *mupdf.Ctx, src: Write.Source, password_z: ?[:0]const u8, dest: Write.Dest, opts: RewriteOptions) !void {
-    const co = opts.compress;
-    var w = mc.pdf_default_write_options;
-    defer std.crypto.secureZero(u8, std.mem.asBytes(&w));
-    w.do_compress = 1;
-    w.do_compress_images = 1;
-    w.do_compress_fonts = 1;
-    w.do_garbage = @min(co.garbage, 4);
-    w.do_use_objstms = @intFromBool(co.object_streams);
-    w.compression_effort = if (co.max_effort) 100 else 0;
-    w.do_clean = @intFromBool(co.clean_content);
-    w.do_sanitize = @intFromBool(co.sanitize);
-    switch (opts.encryption) {
-        .keep => w.do_encrypt = mc.PDF_ENCRYPT_KEEP,
-        .remove => w.do_encrypt = mc.PDF_ENCRYPT_NONE,
-        .protect => |p| {
-            if (p.user_password.len > MAX_PASSWORD or p.owner_password.len > MAX_PASSWORD) return error.PasswordTooLong;
-            w.do_encrypt = mc.PDF_ENCRYPT_AES_256;
-            var perms: c_int = ~@as(c_int, 0);
-            if (!p.allow.print) perms &= ~@as(c_int, mc.PDF_PERM_PRINT | mc.PDF_PERM_PRINT_HQ);
-            if (!p.allow.copy) perms &= ~@as(c_int, mc.PDF_PERM_COPY);
-            if (!p.allow.edit) perms &= ~@as(c_int, mc.PDF_PERM_MODIFY | mc.PDF_PERM_ANNOTATE | mc.PDF_PERM_FORM | mc.PDF_PERM_ASSEMBLE);
-            w.permissions = perms;
-            const owner = if (p.owner_password.len > 0) p.owner_password else p.user_password;
-            @memcpy(w.upwd_utf8[0..p.user_password.len], p.user_password);
-            w.upwd_utf8[p.user_password.len] = 0;
-            @memcpy(w.opwd_utf8[0..owner.len], owner);
-            w.opwd_utf8[owner.len] = 0;
-        },
-    }
-
-    var quality_buf: [4]u8 = undefined;
-    var images: mc.pdf_image_rewriter_options = std.mem.zeroes(mc.pdf_image_rewriter_options);
-    images.recompress_when = mc.FZ_RECOMPRESS_WHEN_SMALLER;
-    if (co.image_dpi) |dpi| {
-        const to: c_int = dpi;
-        inline for (.{ "color_lossless", "color_lossy", "gray_lossless", "gray_lossy", "bitonal" }) |kind| {
-            @field(images, kind ++ "_image_subsample_method") = mc.FZ_SUBSAMPLE_BICUBIC;
-            @field(images, kind ++ "_image_subsample_threshold") = to + @divTrunc(to, 2);
-            @field(images, kind ++ "_image_subsample_to") = to;
-        }
-    }
-    if (co.jpeg_quality) |q| {
-        const quality = std.fmt.bufPrintSentinel(&quality_buf, "{d}", .{@min(q, 100)}, 0) catch unreachable;
-        inline for (.{ "color_lossless", "color_lossy", "gray_lossless", "gray_lossy" }) |kind| {
-            @field(images, kind ++ "_image_recompress_method") = mc.FZ_RECOMPRESS_JPEG;
-            @field(images, kind ++ "_image_recompress_quality") = quality.ptr;
-        }
-    }
-    const rw: Write.Rewrite = .{
-        .images = if (co.image_dpi != null or co.jpeg_quality != null) &images else null,
-        .subset_fonts = co.subset_fonts,
-        .grayscale = co.grayscale,
-        .bake_annots = opts.bake_annots,
-        .bake_widgets = opts.bake_widgets,
-        .redraw_widgets = opts.redraw_fields,
-        .marks = opts.marks,
-        .page_count = opts.page_count,
-        .n_up = opts.n_up,
-    };
-    const pw = cPassword(password_z);
-    Write.rewrite(mupdf.context(ctx), src, pw, dest, rw, &w) catch return error.RewriteFailed;
-}
-
-/// Merge all pages of `sources`, in order, into a new PDF at `dest_path_z`, written beside
-/// it, then moved over it; on any thread. Protected sources open with `password_z`
-pub fn mergeFiles(io: Io, ctx: *mupdf.Ctx, sources: []const [*:0]const u8, password_z: ?[:0]const u8, dest_path_z: [:0]const u8) !void {
-    const pw = cPassword(password_z);
-    var beside: Beside = try .init(dest_path_z);
-    errdefer beside.abandon(io);
-    const tmp = beside.path();
-    Write.mergeFiles(mupdf.context(ctx), sources, pw, tmp.ptr) catch return error.MergeFailed;
-    beside.commit(io, dest_path_z) catch return error.MergeFailed;
-}
-
-/// Extract 0-based `pages` from `src_path_z` into a new PDF at `dest_path_z`, written beside
-/// it, then moved over it; on any thread
-pub fn extractPagesFromFile(
-    allocator: Allocator,
-    io: Io,
-    ctx: *mupdf.Ctx,
-    src_path_z: [:0]const u8,
-    password_z: ?[:0]const u8,
-    pages: []const usize,
-    dest_path_z: [:0]const u8,
-) !void {
-    const idx = try allocator.alloc(c_int, pages.len);
-    defer allocator.free(idx);
-    for (pages, idx) |p, *i| i.* = @intCast(p);
-    const pw = cPassword(password_z);
-    var beside: Beside = try .init(dest_path_z);
-    errdefer beside.abandon(io);
-    const tmp = beside.path();
-    Write.extractPagesFromFile(mupdf.context(ctx), src_path_z.ptr, pw, idx, tmp.ptr) catch return error.ExtractFailed;
-    beside.commit(io, dest_path_z) catch return error.ExtractFailed;
-}
-
-/// Page count of the PDF at `src_path_z`; on any thread
-pub fn pageCountOfFile(ctx: *mupdf.Ctx, src_path_z: [:0]const u8, password_z: ?[:0]const u8) !usize {
-    const pw = cPassword(password_z);
-    return Write.pageCountOfFile(mupdf.context(ctx), src_path_z.ptr, pw) catch return error.OpenFailed;
-}
-
-/// Export `pages` (null = all pages) of `src_path_z` to `dest_path_z` in `format`; on any
-/// thread. A destination naming pages with `%d` is a file per page, each written in place;
-/// any other is written beside it, then moved over it
-pub fn exportFile(
-    allocator: Allocator,
-    io: Io,
-    ctx: *mupdf.Ctx,
-    src_path_z: [:0]const u8,
-    pages: ?[]const usize,
-    dest_path_z: [:0]const u8,
-    format: [*:0]const u8,
-    options: [*:0]const u8,
-) !void {
-    if (std.mem.findScalar(u8, dest_path_z, '%') != null) return exportTo(allocator, ctx, src_path_z, pages, dest_path_z, format, options);
-    var beside: Beside = try .init(dest_path_z);
-    errdefer beside.abandon(io);
-    const tmp = beside.path();
-    try exportTo(allocator, ctx, src_path_z, pages, tmp, format, options);
-    beside.commit(io, dest_path_z) catch return error.ExportFailed;
-}
-
-fn exportTo(
-    allocator: Allocator,
-    ctx: *mupdf.Ctx,
-    src_path_z: [:0]const u8,
-    pages: ?[]const usize,
-    dest_path_z: [:0]const u8,
-    format: [*:0]const u8,
-    options: [*:0]const u8,
-) !void {
-    const fz = mupdf.context(ctx);
-    const doc = (mupdf.call(fz, .fz_open_document, .{src_path_z.ptr}) catch return error.ExportFailed) orelse return error.ExportFailed;
-    defer mc.fz_drop_document(fz, doc);
-    if ((mupdf.call(fz, .fz_needs_password, .{doc}) catch 0) != 0) {
-        return mupdf.fail(fz, "Document requires a password") catch return error.ExportFailed;
-    }
-    if ((mupdf.call(fz, .fz_is_document_reflowable, .{doc}) catch 0) != 0) {
-        mupdf.call(fz, .fz_layout_document, .{ doc, @as(f32, 595), @as(f32, 842), @as(f32, 12) }) catch return error.ExportFailed;
-    }
-    const count: usize = @intCast(mupdf.call(fz, .fz_count_pages, .{doc}) catch return error.ExportFailed);
-    if (count == 0) return error.ExportFailed;
-
-    // PDF -> PDF copies pages whole, preserving links, forms and annotations
-    if (std.mem.eql(u8, std.mem.span(format), "pdf")) if (mc.pdf_specifics(fz, doc)) |pdf| {
-        const idx = try allocator.alloc(c_int, if (pages) |p| p.len else count);
-        defer allocator.free(idx);
-        if (pages) |p| {
-            for (p, idx) |pg, *dst| dst.* = @intCast(@min(pg, count - 1));
-        } else {
-            for (idx, 0..) |*dst, i| dst.* = @intCast(i);
-        }
-        Write.extractPages(fz, pdf, idx, dest_path_z.ptr) catch return error.ExportFailed;
-        return;
-    };
-
-    const ex = Write.Export.begin(allocator, fz, dest_path_z, format, options) catch return error.ExportFailed;
-    errdefer ex.abandon(allocator, fz);
-    if (pages) |p| {
-        for (p) |pg| {
-            if (pg < count) ex.page(fz, doc, pg) catch return error.ExportFailed;
-        }
-    } else {
-        for (0..count) |pg| {
-            ex.page(fz, doc, pg) catch return error.ExportFailed;
-        }
-    }
-    ex.end(allocator, fz) catch return error.ExportFailed;
-}
-
-/// What a file is, read without laying out its pages
-pub const FileProperties = struct {
-    is_pdf: bool = false,
-    needs_password: bool = false,
-    /// PDFs only, once unlocked
-    page_count: ?usize = null,
-};
-
-pub fn inspectFile(ctx: *mupdf.Ctx, path_z: [:0]const u8) ?FileProperties {
-    const fz = ctx.fz;
-    const doc = mupdf.call(fz, .fz_open_document, .{path_z.ptr}) catch return null orelse return null;
-    defer mc.fz_drop_document(fz, doc);
-    const pdf = mc.pdf_specifics(fz, doc);
-    var out: FileProperties = .{
-        .is_pdf = pdf != null,
-        .needs_password = (mupdf.call(fz, .fz_needs_password, .{doc}) catch 0) != 0,
-    };
-    if (pdf != null and !out.needs_password) {
-        if (mupdf.call(fz, .pdf_count_pages, .{pdf}) catch null) |n| out.page_count = @intCast(@max(n, 0));
-    }
-    return out;
-}
-
 pub const Export = *Write.Export;
 
-/// `format` is "png", "text", "docx", "odt" or "pdf"; for images, %d in the path is the
-/// page number
-pub fn exportBegin(self: *Document, path_z: [:0]const u8, format: [*:0]const u8, options: [*:0]const u8) !Export {
-    return Write.Export.begin(self.allocator, mupdf.context(self.root_ctx), path_z, format, options) catch |e| switch (e) {
+/// For a file per page, %d in the path is the page number
+pub fn exportBegin(self: *Document, path_z: [:0]const u8, to: Files.Conversion) !Export {
+    var options_buf: [32]u8 = undefined;
+    return Write.Export.begin(self.allocator, mupdf.context(self.root_ctx), path_z, to.writer(), to.options(&options_buf)) catch |e| switch (e) {
         error.OutOfMemory => e,
         error.MuPdf => self.fail(error.ExportFailed),
     };
@@ -3406,14 +3068,14 @@ pub fn exportAbandon(self: *Document, ex: Export) void {
 
 /// Whether MuPDF had to repair the file; `rewrite` then writes a fixed one
 pub fn needsRepair(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
-    const pw = cPassword(password_z);
+    const pw = Files.cPassword(password_z);
     return Write.needsRepair(mupdf.context(self.root_ctx), path_z.ptr, pw) catch self.fail(error.OpenFailed);
 }
 
 /// No restrictions, or the owner password given; required for `rewrite` to change the
 /// password
 pub fn isUnrestricted(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
-    const pw = cPassword(password_z);
+    const pw = Files.cPassword(password_z);
     return Write.isUnrestricted(mupdf.context(self.root_ctx), path_z.ptr, pw) catch self.fail(error.OpenFailed);
 }
 

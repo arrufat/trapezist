@@ -243,7 +243,7 @@ fn dirty(self: *Tools) bool {
 fn askDest(self: *Tools, title: [*:0]const u8, many: bool, name: [:0]const u8) void {
     if (many) return dialogs.showFolderDialog(self.parentWindow(), tr("Choose Output Folder"), Tools, self, onDest);
     const files: dialogs.Files = switch (self.pending) {
-        .export_files => |ex| ex.opts.format.files(),
+        .export_files => |ex| tools.convert.files(ex.opts.format),
         else => .pdf,
     };
     dialogs.showSaveDialog(self.parentWindow(), dialogs.fileDialog(title, files), name.ptr, Tools, self, onDest);
@@ -297,7 +297,7 @@ fn onMarksChosen(self: *Tools, opts: watermarks.Options) void {
     defer opts.deinit(self.window().allocator);
     // As the dialog left them: some added, removed or moved
     if (opts.paths.len > 0 and !self.setSources(opts.paths)) return self.forget();
-    var marks: Document.Marks = .{
+    var marks: Document.Files.Marks = .{
         .mark = opts.mark,
         .bates = if (opts.kind == .bates) .{ .start = opts.start, .digits = opts.digits } else null,
     };
@@ -331,9 +331,9 @@ fn unlock(self: *Tools, kind: Kind) void {
         if (doc.isUnrestricted(path, w.session.password) catch false) return self.unlocked();
         return dialogs.promptPassword(self.parent(), tr("Enter the permissions password to change the protection."), Tools, self, onOwnerPassword);
     }
-    if (kind == .unprotect and self.sources.items.len == 1) if (Document.newContext()) |ctx| {
+    if (kind == .unprotect and self.sources.items.len == 1) if (Document.Files.newContext()) |ctx| {
         defer Document.freeContext(ctx);
-        if (Document.inspectFile(ctx, path)) |info| if (info.needs_password)
+        if (Document.Files.inspect(ctx, path)) |info| if (info.needs_password)
             return dialogs.promptPassword(self.parent(), tr("Enter the password to remove protection."), Tools, self, onFilePassword);
     };
     self.unlocked();
@@ -371,7 +371,7 @@ fn onProtectChosen(self: *Tools, opts: tools.password.Options) void {
 }
 
 /// Ask where to write the copy, named after the file, or the copies
-fn rewriteTo(self: *Tools, opts: Document.RewriteOptions) void {
+fn rewriteTo(self: *Tools, opts: Document.Files.RewriteOptions) void {
     if (self.pending != .rewrite) return;
     const rw = &self.pending.rewrite;
     rw.opts = opts;
@@ -416,10 +416,10 @@ pub fn split(self: *Tools) void {
 fn showSplit(self: *Tools) void {
     const w = self.window();
     const path = self.sources.items[0];
-    const ctx = Document.newContext() orelse return w.showToast(tr("Couldn't open the PDF"));
+    const ctx = Document.Files.newContext() orelse return w.showToast(tr("Couldn't open the PDF"));
     defer Document.freeContext(ctx);
     const pw: ?[:0]const u8 = if (self.password.len > 0) self.password.slice() else null;
-    const count = Document.pageCountOfFile(ctx, path, pw) catch {
+    const count = Document.Files.pageCount(ctx, path, pw) catch {
         self.forget();
         return w.showToast(tr("Couldn't read the PDF. It may be password protected."));
     };
@@ -449,9 +449,9 @@ pub fn exportDocuments(self: *Tools) void {
     var own: ?tools.convert.Format = null;
     var page_count: usize = 1;
     // Pages to pick from, and the format kept, as for an open document
-    if (self.sources.items.len == 1) if (Document.newContext()) |ctx| {
+    if (self.sources.items.len == 1) if (Document.Files.newContext()) |ctx| {
         defer Document.freeContext(ctx);
-        if (Document.inspectFile(ctx, self.sources.items[0])) |info| {
+        if (Document.Files.inspect(ctx, self.sources.items[0])) |info| {
             if (info.is_pdf) own = .pdf;
             if (info.page_count) |n| if (n > 0) {
                 page_count = n;
@@ -504,7 +504,7 @@ fn onConvertChosen(self: *Tools, opts: tools.convert.Options) void {
         return dialogs.showSaveDialog(self.parentWindow(), dialogs.fileDialog(tr("Export"), .pdf), name.ptr, Tools, self, onExtractFile);
     }
     const name = std.fmt.bufPrintSentinel(&name_buf, "{s}.{s}", .{ doc_stem, opts.format.extension() }, 0) catch "document";
-    dialogs.showSaveDialog(self.parentWindow(), dialogs.fileDialog(tr("Export"), opts.format.files()), name.ptr, Tools, self, onExportFile);
+    dialogs.showSaveDialog(self.parentWindow(), dialogs.fileDialog(tr("Export"), tools.convert.files(opts.format)), name.ptr, Tools, self, onExportFile);
 }
 
 /// Copy whole pages into a new PDF, keeping links, forms and annotations
@@ -537,10 +537,9 @@ fn onExportFile(self: *Tools, dest: [:0]const u8) void {
     const w = self.window();
     const doc = w.doc orelse return;
     const pages = self.exportPages(doc) orelse return;
-    var opt_buf: [32]u8 = undefined;
     var done_buf: [300]u8 = undefined;
     const done = i18n.print(&done_buf, tr("Exported %s"), .{ui.basename(dest).ptr});
-    self.exporting.start(doc, pages, dest, self.convert.format.writer(), self.convert.writerOptions(&opt_buf), true, done);
+    self.exporting.start(doc, pages, dest, self.convert.conversion(), true, done);
 }
 
 fn onExportFolder(self: *Tools, folder: [:0]const u8) void {
@@ -554,11 +553,10 @@ fn onExportFolder(self: *Tools, folder: [:0]const u8) void {
         return;
     };
     const pages = self.exportPages(doc) orelse return;
-    var opt_buf: [32]u8 = undefined;
     var done_buf: [300]u8 = undefined;
     const n = pages.len;
     const done = i18n.print(&done_buf, i18n.trn("Exported %d image to %s", "Exported %d images to %s", n), .{ @as(c_int, @intCast(n)), ui.basename(folder).ptr });
-    self.exporting.start(doc, pages, path, format.writer(), self.convert.writerOptions(&opt_buf), false, done);
+    self.exporting.start(doc, pages, path, self.convert.conversion(), false, done);
 }
 
 // ---- Background job ----
@@ -574,7 +572,7 @@ fn start(self: *Tools, task: Job.Task, dest: [:0]const u8) void {
 fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
     const w = self.window();
     const a = w.allocator;
-    const ctx = Document.newContext() orelse return error.OutOfMemory;
+    const ctx = Document.Files.newContext() orelse return error.OutOfMemory;
     errdefer Document.freeContext(ctx);
     const job = try a.create(Job);
     errdefer a.destroy(job);

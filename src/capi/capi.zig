@@ -1084,17 +1084,17 @@ pub const RewriteOptions = extern struct {
     deny_edit: bool = false,
 };
 
-fn rewriteOptions(o: RewriteOptions) ?Document.RewriteOptions {
-    var opts: Document.RewriteOptions = .{
+fn rewriteOptions(o: RewriteOptions) ?Document.Files.RewriteOptions {
+    var opts: Document.Files.RewriteOptions = .{
         .bake_annots = o.flatten_annots,
         .bake_widgets = o.flatten_fields,
         .redraw_fields = o.redraw_fields,
     };
     switch (o.compress) {
         0 => {},
-        1 => opts.compress = Document.CompressLevel.lossless.options(),
-        2 => opts.compress = Document.CompressLevel.balanced.options(),
-        3 => opts.compress = Document.CompressLevel.smallest.options(),
+        1 => opts.compress = Document.Files.CompressLevel.lossless.options(),
+        2 => opts.compress = Document.Files.CompressLevel.balanced.options(),
+        3 => opts.compress = Document.Files.CompressLevel.smallest.options(),
         else => return null,
     }
     opts.encryption = switch (o.password) {
@@ -1132,10 +1132,10 @@ fn rewriteFailed(ctx: *mupdf.Ctx, e: anyerror, err: []u8) Status {
 export fn tpz_rewrite(src: [*:0]const u8, password: ?[*:0]const u8, dst: [*:0]const u8, options: ?*const RewriteOptions, err: ?[*]u8, err_len: usize) Status {
     const buf = errBuf(err, err_len);
     const opts = rewriteOptions(if (options) |o| o.* else .{}) orelse return .invalid_argument;
-    const ctx = Document.newContext() orelse return .out_of_memory;
+    const ctx = Document.Files.newContext() orelse return .out_of_memory;
     defer ctx.deinit();
     const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
-    Document.rewriteFile(io(), ctx, std.mem.span(src), std.mem.span(dst), pw, opts) catch |e| return rewriteFailed(ctx, e, buf);
+    Document.Files.rewrite(io(), ctx, std.mem.span(src), std.mem.span(dst), pw, opts) catch |e| return rewriteFailed(ctx, e, buf);
     return .ok;
 }
 
@@ -1154,10 +1154,10 @@ export fn tpz_rewrite_memory(
     const buf = errBuf(err, err_len);
     const d = data orelse return .invalid_argument;
     const opts = rewriteOptions(if (options) |o| o.* else .{}) orelse return .invalid_argument;
-    const ctx = Document.newContext() orelse return .out_of_memory;
+    const ctx = Document.Files.newContext() orelse return .out_of_memory;
     defer ctx.deinit();
     const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
-    const bytes = Document.rewriteMemory(ctx, d[0..len], pw, opts) catch |e| return rewriteFailed(ctx, e, buf);
+    const bytes = Document.Files.rewriteMemory(ctx, d[0..len], pw, opts) catch |e| return rewriteFailed(ctx, e, buf);
     out.* = bytes.ptr;
     out_len.* = bytes.len;
     return .ok;
@@ -1411,9 +1411,9 @@ test "C API opens a protected PDF only with its password" {
     try tests.writeBlankPdf(io(), plain, 1);
     defer std.Io.Dir.deleteFileAbsolute(io(), plain) catch {};
     defer std.Io.Dir.deleteFileAbsolute(io(), locked) catch {};
-    const ctx = Document.newContext() orelse return error.NoContext;
+    const ctx = Document.Files.newContext() orelse return error.NoContext;
     defer ctx.deinit();
-    try Document.rewriteFile(io(), ctx, plain, locked, null, .{ .encryption = .{ .protect = .{ .user_password = "s\u{e9}same" } } });
+    try Document.Files.rewrite(io(), ctx, plain, locked, null, .{ .encryption = .{ .protect = .{ .user_password = "s\u{e9}same" } } });
 
     var doc: ?*Document = null;
     try std.testing.expectEqual(Status.needs_password, tpz_open(locked.ptr, null, &doc, null, 0));

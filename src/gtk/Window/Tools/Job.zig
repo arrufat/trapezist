@@ -12,7 +12,7 @@ const tools = @import("../../tools.zig");
 
 pub const Task = union(enum) {
     /// Each source to a copy: `dest` for one, else into the folder `dest`
-    rewrite: struct { kind: Tools.Kind, opts: Document.RewriteOptions },
+    rewrite: struct { kind: Tools.Kind, opts: Document.Files.RewriteOptions },
     /// All sources, in order, to `dest`
     merge,
     /// The one source's pages to `dest`, or in parts into the folder `dest`
@@ -69,35 +69,14 @@ fn setError(job: *Job) void {
     @memcpy(job.message[0..n], msg[0..n]);
 }
 
-/// Counts one source, or part of it, written; `setError` on failure
-fn wrote(job: *Job, written: anyerror!void) void {
-    written catch {
-        job.failed += 1;
-        job.setError();
-        return;
-    };
-    job.succeeded += 1;
+fn tally(job: *Job, out: Document.Files.Outcome) void {
+    job.succeeded += out.succeeded;
+    job.failed += out.failed;
+    if (out.failed > 0) job.setError();
 }
 
-fn runRewrite(job: *Job, kind: Tools.Kind, given: Document.RewriteOptions) void {
-    var opts = given;
-    for (job.sources) |src| {
-        var out_buf: [std.fs.max_path_bytes]u8 = undefined;
-        const out_path = if (job.sources.len == 1) job.dest else std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}-{s}.pdf", .{ job.dest, std.Io.Dir.path.stem(src), kind.suffix() }, 0) catch {
-            job.failed += 1;
-            continue;
-        };
-        var count: usize = 0;
-        opts.page_count = &count;
-        const written = Document.rewriteFile(job.io, job.ctx, src, out_path, job.pw(), opts);
-        // The next file's Bates numbers follow on from this one's
-        if (written) |_| {
-            if (opts.marks) |*m| if (m.bates) |*b| {
-                b.start += count;
-            };
-        } else |_| {}
-        job.wrote(written);
-    }
+fn runRewrite(job: *Job, kind: Tools.Kind, opts: Document.Files.RewriteOptions) void {
+    job.tally(Document.Files.rewriteAll(job.io, job.ctx, job.sources, job.dest, kind.suffix(), job.pw(), opts));
 }
 
 fn runMerge(job: *Job) void {
@@ -108,7 +87,7 @@ fn runMerge(job: *Job) void {
     defer job.allocator.free(ptrs);
     for (job.sources, ptrs) |s, *p| p.* = s.ptr;
 
-    Document.mergeFiles(job.io, job.ctx, ptrs, job.pw(), job.dest) catch {
+    Document.Files.merge(job.io, job.ctx, ptrs, job.pw(), job.dest) catch {
         job.failed = 1;
         job.setError();
         return;
@@ -117,70 +96,24 @@ fn runMerge(job: *Job) void {
 }
 
 fn runSplit(job: *Job, opts: tools.split.Options, page_count: usize) void {
-    const src = job.sources[0];
-    switch (opts.mode) {
-        .range => {
-            const pages = opts.range.pages(job.allocator, 0, page_count) orelse {
-                job.failed = 1;
-                return;
-            };
-            defer job.allocator.free(pages);
-            job.wrote(Document.extractPagesFromFile(job.allocator, job.io, job.ctx, src, job.pw(), pages, job.dest));
-        },
-        .every_n, .each_page => {
-            const step: usize = if (opts.mode == .each_page) 1 else @max(opts.every_n, 1);
-            const stem = std.Io.Dir.path.stem(src);
-            const total_parts = (page_count + step - 1) / step;
-            const digits = std.math.log10_int(@max(total_parts, 1)) + 1;
-            const label = if (opts.mode == .each_page) "page" else "part";
-            var part: usize = 0;
-            var start: usize = 0;
-            while (start < page_count) : ({
-                start += step;
-                part += 1;
-            }) {
-                const end = @min(start + step, page_count);
-                const pages = job.allocator.alloc(usize, end - start) catch {
-                    job.failed += 1;
-                    continue;
-                };
-                defer job.allocator.free(pages);
-                for (pages, 0..) |*p, i| p.* = start + i;
-
-                var out_buf: [std.fs.max_path_bytes]u8 = undefined;
-                const out_path = std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}-{s}-{d:0>[4]}.pdf", .{ job.dest, stem, label, part + 1, digits }, 0) catch {
-                    job.failed += 1;
-                    continue;
-                };
-                job.wrote(Document.extractPagesFromFile(job.allocator, job.io, job.ctx, src, job.pw(), pages, out_path));
-            }
-        },
-    }
+    const range = if (opts.mode == .range) opts.range.pages(job.allocator, 0, page_count) orelse {
+        job.failed = 1;
+        return;
+    } else null;
+    defer if (range) |r| job.allocator.free(r);
+    const how: Document.Files.Split = switch (opts.mode) {
+        .range => .{ .pages = range.? },
+        .every_n => .{ .every = opts.every_n },
+        .each_page => .each_page,
+    };
+    job.tally(Document.Files.split(job.allocator, job.io, job.ctx, job.sources[0], job.pw(), page_count, how, job.dest));
 }
 
 fn runExport(job: *Job, opts: tools.convert.Options, page_count: usize) void {
-    var opt_buf: [32]u8 = undefined;
-    const w_opts = opts.writerOptions(&opt_buf);
-
-    const single = job.sources.len == 1;
-    const pages: ?[]usize = if (single and opts.pages.which != .all)
+    const pages: ?[]usize = if (job.sources.len == 1 and opts.pages.which != .all)
         opts.pages.pages(job.allocator, 0, page_count)
     else
         null;
     defer if (pages) |p| job.allocator.free(p);
-
-    for (job.sources) |src| {
-        const stem = std.Io.Dir.path.stem(src);
-        var out_buf: [std.fs.max_path_bytes]u8 = undefined;
-        const out_path = (if (opts.format.perPage())
-            opts.format.pagePath(&out_buf, job.dest, stem, page_count)
-        else if (single)
-            job.dest
-        else
-            std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}.{s}", .{ job.dest, stem, opts.format.extension() }, 0)) catch {
-            job.failed += 1;
-            continue;
-        };
-        job.wrote(Document.exportFile(job.allocator, job.io, job.ctx, src, pages, out_path, opts.format.writer(), w_opts.ptr));
-    }
+    job.tally(Document.Files.convertAll(job.allocator, job.io, job.ctx, job.sources, pages, page_count, job.dest, opts.conversion()));
 }
