@@ -118,10 +118,7 @@ pub fn show(
     const page_count = doc.pageCount();
     const preview = besidePreview(d);
 
-    const g = d.group("", switch (kind) {
-        .watermark => tr("Drawn into the pages, over what is there"),
-        .bates => tr("A running number on each page, for legal filing"),
-    });
+    const g = d.group("", null);
     var text_buf: [65]u8 = undefined;
     const initial: [:0]const u8 = if (l.text_len > 0)
         std.fmt.bufPrintSentinel(&text_buf, "{s}", .{l.text[0..l.text_len]}, 0) catch ""
