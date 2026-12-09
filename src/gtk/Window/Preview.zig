@@ -113,7 +113,6 @@ pub fn take(self: *Preview, path: []const u8) ?*Document {
     const doc = self.doc.?;
     self.doc = null;
     self.close(true);
-    log.info("handed over {s}", .{path});
     return doc;
 }
 
@@ -156,7 +155,6 @@ fn openIfShown(self: *Preview) void {
 fn open(self: *Preview, path: [:0]const u8) void {
     const w = self.window();
     var err_buf: [256]u8 = @splat(0);
-    const started = c.g_get_monotonic_time();
     const doc = Document.openWithLayout(w.allocator, w.io, path, null, Session.bookLayout(), Document.default_store, &err_buf) catch |err| {
         log.info("can't preview {s}: {s}", .{ path, @errorName(err) });
         return;
@@ -170,7 +168,6 @@ fn open(self: *Preview, path: [:0]const u8) void {
         doc.deinit();
         return;
     };
-    log.info("opened {s} in {d} ms", .{ path, @divTrunc(c.g_get_monotonic_time() - started, 1000) });
     self.doc = doc;
     self.renderer = renderer;
     self.path = copy;
