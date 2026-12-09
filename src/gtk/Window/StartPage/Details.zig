@@ -39,7 +39,7 @@ batch_rows: [batch_count]*c.AdwActionRow,
 const batch_count = blk: {
     var n: usize = 0;
     for (menus.tool_sections) |section| {
-        for (section) |tool| n += @intFromBool(tool.batch != null);
+        for (section) |tool| n += @intFromBool(tool.batch);
     }
     break :blk n;
 };
@@ -124,8 +124,8 @@ pub fn create() Details {
     var batch_rows: [batch_count]*c.AdwActionRow = undefined;
     var n: usize = 0;
     inline for (menus.tool_sections) |section| {
-        inline for (section) |tool| if (tool.batch) |label| {
-            batch_rows[n] = toolRow(batch_list, tr(label), tool.document.?);
+        inline for (section) |tool| if (tool.batch) {
+            batch_rows[n] = toolRow(batch_list, tr(tool.label), tool.document.?);
             n += 1;
         };
     }
@@ -188,6 +188,8 @@ pub fn connect(self: *Details) void {
 fn toolRow(list: *c.GtkListBox, title: [*:0]const u8, action: [*:0]const u8) *c.AdwActionRow {
     const row: *c.AdwActionRow = cast(*c.AdwActionRow, c.adw_action_row_new());
     c.adw_preferences_row_set_title(cast(*c.AdwPreferencesRow, row), title);
+    // The menus' labels, with their mnemonics
+    c.adw_preferences_row_set_use_underline(cast(*c.AdwPreferencesRow, row), 1);
     c.gtk_list_box_row_set_activatable(cast(*c.GtkListBoxRow, row), 1);
     const arrow = c.gtk_image_new_from_icon_name("go-next-symbolic");
     c.gtk_widget_add_css_class(arrow, "dim-label");
@@ -289,7 +291,7 @@ pub fn showMulti(self: *Details, total: usize, pdf_count: usize) void {
 
     var n: usize = 0;
     inline for (menus.tool_sections) |section| {
-        inline for (section) |tool| if (tool.batch != null) {
+        inline for (section) |tool| if (tool.batch) {
             c.gtk_widget_set_sensitive(cast(*c.GtkWidget, self.batch_rows[n]), @intFromBool(tool.files.?.suits(total, pdf_count)));
             n += 1;
         };
