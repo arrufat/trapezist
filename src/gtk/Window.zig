@@ -1511,8 +1511,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
             c.adw_overlay_split_view_set_show_sidebar(self.split_view, @intFromBool(!shown));
             // Remembered only when docked; a narrow window's sidebar overlays the page
             if (c.adw_overlay_split_view_get_collapsed(self.split_view) == 0) {
-                settings.current.show_sidebar = !shown;
-                settings.save();
+                settings.setShowSidebar(!shown);
             }
         },
         .toggle_dark_mode => {
@@ -2042,15 +2041,7 @@ fn onCloseSaveSize(win: *c.GtkWindow, _: ?*anyopaque) callconv(.c) c.gboolean {
     var width: c_int = 0;
     var height: c_int = 0;
     c.gtk_window_get_default_size(win, &width, &height);
-    const maximized = c.gtk_window_is_maximized(win) != 0;
-    const s = &settings.current;
-    if (width == s.window_width and height == s.window_height and maximized == s.window_maximized) return 0;
-    if (width > 0 and height > 0) {
-        s.window_width = width;
-        s.window_height = height;
-    }
-    s.window_maximized = maximized;
-    settings.save();
+    settings.setWindowState(width, height, c.gtk_window_is_maximized(win) != 0);
     return 0;
 }
 

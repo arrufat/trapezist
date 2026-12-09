@@ -16,7 +16,8 @@ icons_configured: bool = false,
 
 pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
     i18n.init(io);
-    // Windows GSettings uses the registry, which uninstalling leaves behind
+    // Windows GSettings uses the registry, which uninstalling leaves behind; ours are in a
+    // file, see `settings.load`
     if (builtin.os.tag == .windows) _ = c.g_setenv("GSETTINGS_BACKEND", "memory", 0);
     const adw_app = c.adw_application_new(
         "io.arrufat.trapezist",
@@ -52,7 +53,7 @@ fn ensureIcons(self: *App, gapp: *c.GApplication) void {
         c.gtk_icon_theme_add_search_path(theme, "zig-out/share/icons");
     }
     c.gtk_window_set_default_icon_name("io.arrufat.trapezist");
-    settings.load();
+    settings.load(self.io);
     shortcuts.setAppAccels(ui.cast(*c.GtkApplication, gapp));
 }
 

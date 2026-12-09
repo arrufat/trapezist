@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="trapezist">
+  <schema id="io.arrufat.trapezist" path="/io/arrufat/trapezist/">
+    <key name="drag-image-data" type="b">
+      <default>false</default>
+      <summary>Drag image data</summary>
+      <description>Image drags also offer the image data, for apps that don't accept files</description>
+    </key>
+    <key name="server-decorations" type="b">
+      <default>false</default>
+      <summary>System title bar</summary>
+      <description>Let the system draw the window frame; unset, only outside GNOME</description>
+    </key>
+    <key name="show-sidebar" type="b">
+      <default>true</default>
+      <summary>Show the sidebar in new windows</summary>
+    </key>
+    <key name="window-width" type="i">
+      <default>1100</default>
+      <summary>Width of new windows</summary>
+    </key>
+    <key name="window-height" type="i">
+      <default>820</default>
+      <summary>Height of new windows</summary>
+    </key>
+    <key name="window-maximized" type="b">
+      <default>false</default>
+      <summary>Maximize new windows</summary>
+    </key>
+    <key name="ebook-font-size" type="i">
+      <range min="6" max="48"/>
+      <default>11</default>
+      <summary>Book font size</summary>
+      <description>In points, for EPUB, MOBI and FB2 books</description>
+    </key>
+    <key name="ebook-font-family" type="s">
+      <choices>
+        <choice value="original"/>
+        <choice value="serif"/>
+        <choice value="sans"/>
+        <choice value="monospace"/>
+      </choices>
+      <default>"original"</default>
+      <summary>Book typeface</summary>
+    </key>
+    <key name="ebook-publisher-styles" type="b">
+      <default>true</default>
+      <summary>Use the books' own stylesheets</summary>
+    </key>
+    <key name="annotation-author" type="s">
+      <default>""</default>
+      <summary>Annotation author</summary>
+      <description>Empty for the user's full name</description>
+    </key>
+  </schema>
+</schemalist>

@@ -102,6 +102,18 @@ pub fn build(b: *std.Build) void {
         msgfmt.addFileArg(b.path(b.fmt("po/{s}.po", .{lang})));
         b.getInstallStep().dependOn(&b.addInstallFile(mo, b.fmt("share/locale/{s}/LC_MESSAGES/trapezist.mo", .{lang})).step);
     }
+    // The settings' schema, compiled where the app looks first, next to it in every build
+    // and bundle, as compiling it into GLib's folder is the system's job
+    const schemas = b.addSystemCommand(&.{ "glib-compile-schemas", "--strict", "--targetdir" });
+    const schemas_dir = schemas.addOutputDirectoryArg("schemas");
+    schemas.addDirectoryArg(b.path("data/schemas"));
+    schemas.addFileInput(b.path("data/schemas/io.arrufat.trapezist.gschema.xml"));
+    b.getInstallStep().dependOn(&b.addInstallDirectory(.{
+        .source_dir = schemas_dir,
+        .install_dir = .prefix,
+        .install_subdir = "share/trapezist",
+    }).step);
+
     const pot_step = b.step("pot", "Gather the strings to translate into po/trapezist.pot");
     const pot = b.addSystemCommand(&.{"sh"});
     pot.addFileArg(b.path("po/update-pot.sh"));
@@ -123,6 +135,8 @@ pub fn build(b: *std.Build) void {
     } else {
         installTranslated(b, linguas, "--desktop", "data/io.arrufat.trapezist.desktop", "share/applications/io.arrufat.trapezist.desktop");
         installTranslated(b, linguas, "--xml", "data/io.arrufat.trapezist.metainfo.xml", "share/metainfo/io.arrufat.trapezist.metainfo.xml");
+        // For gsettings and dconf-editor
+        b.installFile("data/schemas/io.arrufat.trapezist.gschema.xml", "share/glib-2.0/schemas/io.arrufat.trapezist.gschema.xml");
         b.installFile(
             "data/icons/hicolor/scalable/apps/io.arrufat.trapezist.svg",
             "share/icons/hicolor/scalable/apps/io.arrufat.trapezist.svg",

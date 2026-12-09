@@ -1,6 +1,8 @@
-//! User preferences in $XDG_CONFIG_HOME/trapezist/settings.ini, and the Preferences dialog
+//! User preferences in GSettings, and the Preferences dialog. `current` follows them as
+//! any instance changes them
 
 const std = @import("std");
+const builtin = @import("builtin");
 const c = @import("c");
 const ui = @import("ui.zig");
 const i18n = @import("i18n.zig");
@@ -47,13 +49,13 @@ fn defaultAuthor() [:0]const u8 {
 /// Saved unless it is the default
 fn setAnnotAuthor(name: []const u8) void {
     const trimmed = std.mem.trim(u8, name, " \t");
-    current.annot_author = @splat(0);
+    var buf: [128]u8 = @splat(0);
     if (!std.mem.eql(u8, trimmed, defaultAuthor())) {
-        const len = @min(trimmed.len, current.annot_author.len - 1);
-        @memcpy(current.annot_author[0..len], trimmed[0..len]);
+        const len = @min(trimmed.len, buf.len - 1);
+        @memcpy(buf[0..len], trimmed[0..len]);
     }
-    Document.setAnnotAuthor(annotAuthor());
-    save();
+    current.annot_author = buf;
+    write("annotation-author", c.g_variant_new_string(@ptrCast(&buf)));
 }
 
 pub const ebook_font_sizes = .{ .min = 6, .max = 48 };
@@ -62,18 +64,39 @@ pub const BookFont = @import("core").Document.BookFont;
 
 pub fn setBookFont(size: u8, family: BookFont) void {
     const s = std.math.clamp(size, ebook_font_sizes.min, ebook_font_sizes.max);
-    if (s == current.ebook_font_size and family == current.ebook_font_family) return;
-    current.ebook_font_size = s;
-    current.ebook_font_family = family;
-    save();
-    reflowSoon();
+    if (s != current.ebook_font_size) {
+        current.ebook_font_size = s;
+        write("ebook-font-size", c.g_variant_new_int32(s));
+    }
+    if (family != current.ebook_font_family) {
+        current.ebook_font_family = family;
+        write("ebook-font-family", c.g_variant_new_string(@tagName(family)));
+    }
 }
 
 pub fn setPublisherStyles(on: bool) void {
     if (on == current.ebook_publisher_styles) return;
     current.ebook_publisher_styles = on;
-    save();
-    reflowSoon();
+    write("ebook-publisher-styles", c.g_variant_new_boolean(@intFromBool(on)));
+}
+
+/// For new windows
+pub fn setShowSidebar(on: bool) void {
+    if (on == current.show_sidebar) return;
+    current.show_sidebar = on;
+    write("show-sidebar", c.g_variant_new_boolean(@intFromBool(on)));
+}
+
+/// For new windows: the size before maximizing, if any
+pub fn setWindowState(width: c_int, height: c_int, maximized: bool) void {
+    if (width > 0 and height > 0) {
+        if (width != current.window_width) write("window-width", c.g_variant_new_int32(width));
+        if (height != current.window_height) write("window-height", c.g_variant_new_int32(height));
+        current.window_width = width;
+        current.window_height = height;
+    }
+    if (maximized != current.window_maximized) write("window-maximized", c.g_variant_new_boolean(@intFromBool(maximized)));
+    current.window_maximized = maximized;
 }
 
 /// Reflow open books once changes settle, as each reflow is slow
@@ -82,98 +105,127 @@ fn reflowSoon() void {
     reflow_timeout = c.g_timeout_add(400, &onReflowTimeout, null);
 }
 
-/// Defaults until `load`
+/// As stored, also as other instances change them; defaults until `load`
 pub var current: Settings = .{};
 
-const GROUP = "General";
+/// Null without the schema, as in a build run from elsewhere: then the defaults hold,
+/// and changes last until the app quits
+var gsettings: ?*c.GSettings = null;
 
-fn filePath(buf: []u8) ?[:0]const u8 {
-    return std.fmt.bufPrintSentinel(buf, "{s}/trapezist/settings.ini", .{std.mem.span(c.g_get_user_config_dir())}, 0) catch null;
-}
+const schema_id = "io.arrufat.trapezist";
 
-fn readBool(kf: *c.GKeyFile, key: [*:0]const u8) ?bool {
-    var err: ?*c.GError = null;
-    const v = c.g_key_file_get_boolean(kf, GROUP, key, &err);
-    if (err) |e| {
-        c.g_error_free(e);
-        return null;
-    }
-    return v != 0;
-}
-
-fn readInt(kf: *c.GKeyFile, key: [*:0]const u8) ?c_int {
-    var err: ?*c.GError = null;
-    const v = c.g_key_file_get_integer(kf, GROUP, key, &err);
-    if (err) |e| {
-        c.g_error_free(e);
-        return null;
-    }
-    return v;
-}
-
-/// Missing keys or file keep the defaults
-pub fn load() void {
+/// Before any window
+pub fn load(io: std.Io) void {
     defer Document.setAnnotAuthor(annotAuthor());
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = filePath(&buf) orelse return;
-    const kf = c.g_key_file_new().?;
-    defer c.g_key_file_free(kf);
-    if (c.g_key_file_load_from_file(kf, path.ptr, c.G_KEY_FILE_NONE, null) == 0) return;
-    if (readBool(kf, "drag-image-data")) |v| current.drag_image_data = v;
-    if (readBool(kf, "server-decorations")) |v| current.server_decorations = v;
-    if (readBool(kf, "show-sidebar")) |v| current.show_sidebar = v;
-    if (readInt(kf, "window-width")) |v| if (v > 0) {
-        current.window_width = v;
+    const s = open(io) orelse return;
+    gsettings = s;
+    inline for (keys) |key| read(s, key);
+    ui.connect(s, "changed", &onChanged, null);
+}
+
+/// The schema compiled next to the app first, in ../share/trapezist from the executable
+/// as installed and bundled, then the system's
+fn open(io: std.Io) ?*c.GSettings {
+    const system = c.g_settings_schema_source_get_default();
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var path_buf: [std.fs.max_path_bytes + 32]u8 = undefined;
+    const own: ?*c.GSettingsSchemaSource = blk: {
+        const len = std.process.executableDirPath(io, &dir_buf) catch break :blk null;
+        const dir = std.fmt.bufPrintSentinel(&path_buf, "{s}/../share/trapezist", .{dir_buf[0..len]}, 0) catch break :blk null;
+        break :blk c.g_settings_schema_source_new_from_directory(dir.ptr, system, 0, null);
     };
-    if (readInt(kf, "window-height")) |v| if (v > 0) {
-        current.window_height = v;
-    };
-    if (readBool(kf, "window-maximized")) |v| current.window_maximized = v;
-    var err: ?*c.GError = null;
-    const size = c.g_key_file_get_integer(kf, GROUP, "ebook-font-size", &err);
-    if (err) |e| c.g_error_free(e) else current.ebook_font_size = @intCast(std.math.clamp(size, ebook_font_sizes.min, ebook_font_sizes.max));
-    if (c.g_key_file_get_string(kf, GROUP, "ebook-font-family", null)) |name| {
+    defer if (own) |o| c.g_settings_schema_source_unref(o);
+    const schema = c.g_settings_schema_source_lookup(own orelse system orelse return missing(), schema_id, 1) orelse return missing();
+    defer c.g_settings_schema_unref(schema);
+
+    // The registry keeps what uninstalling leaves behind, so a file as elsewhere
+    const backend: ?*c.GSettingsBackend = if (builtin.os.tag == .windows) blk: {
+        const dir = std.fmt.bufPrintSentinel(&path_buf, "{s}/trapezist", .{std.mem.span(c.g_get_user_config_dir())}, 0) catch return null;
+        _ = c.g_mkdir_with_parents(dir.ptr, 0o700);
+        const file = std.fmt.bufPrintSentinel(&dir_buf, "{s}/settings.ini", .{dir}, 0) catch return null;
+        break :blk c.g_keyfile_settings_backend_new(file.ptr, "/io/arrufat/trapezist/", "General");
+    } else null;
+    defer if (backend) |b| c.g_object_unref(b);
+    return c.g_settings_new_full(schema, backend, null);
+}
+
+fn missing() ?*c.GSettings {
+    std.log.warn("No settings schema {s}: preferences won't be kept", .{schema_id});
+    return null;
+}
+
+const keys = [_][:0]const u8{
+    "drag-image-data",
+    "server-decorations",
+    "show-sidebar",
+    "window-width",
+    "window-height",
+    "window-maximized",
+    "ebook-font-size",
+    "ebook-font-family",
+    "ebook-publisher-styles",
+    "annotation-author",
+};
+
+fn read(s: *c.GSettings, key: [:0]const u8) void {
+    const k = std.mem.span(key.ptr);
+    const eql = std.mem.eql;
+    if (eql(u8, k, "drag-image-data")) {
+        current.drag_image_data = c.g_settings_get_boolean(s, key.ptr) != 0;
+    } else if (eql(u8, k, "server-decorations")) {
+        // Unset follows the desktop
+        const set = c.g_settings_get_user_value(s, key.ptr);
+        defer if (set) |v| c.g_variant_unref(v);
+        current.server_decorations = if (set) |v| c.g_variant_get_boolean(v) != 0 else null;
+    } else if (eql(u8, k, "show-sidebar")) {
+        current.show_sidebar = c.g_settings_get_boolean(s, key.ptr) != 0;
+    } else if (eql(u8, k, "window-width")) {
+        current.window_width = c.g_settings_get_int(s, key.ptr);
+    } else if (eql(u8, k, "window-height")) {
+        current.window_height = c.g_settings_get_int(s, key.ptr);
+    } else if (eql(u8, k, "window-maximized")) {
+        current.window_maximized = c.g_settings_get_boolean(s, key.ptr) != 0;
+    } else if (eql(u8, k, "ebook-font-size")) {
+        current.ebook_font_size = @intCast(std.math.clamp(c.g_settings_get_int(s, key.ptr), ebook_font_sizes.min, ebook_font_sizes.max));
+    } else if (eql(u8, k, "ebook-font-family")) {
+        const name = c.g_settings_get_string(s, key.ptr);
         defer c.g_free(name);
-        if (std.meta.stringToEnum(BookFont, std.mem.span(name))) |f| current.ebook_font_family = f;
-    }
-    if (readBool(kf, "ebook-publisher-styles")) |v| current.ebook_publisher_styles = v;
-    if (c.g_key_file_get_string(kf, GROUP, "annotation-author", null)) |name| {
+        current.ebook_font_family = std.meta.stringToEnum(BookFont, std.mem.span(name)) orelse .original;
+    } else if (eql(u8, k, "ebook-publisher-styles")) {
+        current.ebook_publisher_styles = c.g_settings_get_boolean(s, key.ptr) != 0;
+    } else if (eql(u8, k, "annotation-author")) {
+        const name = c.g_settings_get_string(s, key.ptr);
         defer c.g_free(name);
         const span = std.mem.span(name);
+        current.annot_author = @splat(0);
         const len = @min(span.len, current.annot_author.len - 1);
         @memcpy(current.annot_author[0..len], span[0..len]);
     }
 }
 
-pub fn save() void {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = filePath(&buf) orelse return;
-    const dir = std.fs.path.dirname(path) orelse return;
-    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const dir_z = std.fmt.bufPrintSentinel(&dir_buf, "{s}", .{dir}, 0) catch return;
-    if (c.g_mkdir_with_parents(dir_z.ptr, 0o700) != 0) return;
+/// From this instance or another: what follows a change happens here for both
+fn onChanged(s: *c.GSettings, key: [*:0]const u8, _: ?*anyopaque) callconv(.c) void {
+    read(s, std.mem.span(key));
+    react(std.mem.span(key));
+}
 
-    const kf = c.g_key_file_new().?;
-    defer c.g_key_file_free(kf);
-    // Keep keys this version doesn't know
-    _ = c.g_key_file_load_from_file(kf, path.ptr, c.G_KEY_FILE_KEEP_COMMENTS, null);
-    c.g_key_file_set_boolean(kf, GROUP, "drag-image-data", @intFromBool(current.drag_image_data));
-    if (current.server_decorations) |ssd|
-        c.g_key_file_set_boolean(kf, GROUP, "server-decorations", @intFromBool(ssd))
-    else
-        _ = c.g_key_file_remove_key(kf, GROUP, "server-decorations", null);
-    c.g_key_file_set_boolean(kf, GROUP, "show-sidebar", @intFromBool(current.show_sidebar));
-    c.g_key_file_set_integer(kf, GROUP, "window-width", current.window_width);
-    c.g_key_file_set_integer(kf, GROUP, "window-height", current.window_height);
-    c.g_key_file_set_boolean(kf, GROUP, "window-maximized", @intFromBool(current.window_maximized));
-    c.g_key_file_set_integer(kf, GROUP, "ebook-font-size", current.ebook_font_size);
-    c.g_key_file_set_string(kf, GROUP, "ebook-font-family", @tagName(current.ebook_font_family));
-    c.g_key_file_set_boolean(kf, GROUP, "ebook-publisher-styles", @intFromBool(current.ebook_publisher_styles));
-    if (current.annot_author[0] != 0)
-        c.g_key_file_set_string(kf, GROUP, "annotation-author", @ptrCast(&current.annot_author))
-    else
-        _ = c.g_key_file_remove_key(kf, GROUP, "annotation-author", null);
-    _ = c.g_key_file_save_to_file(kf, path.ptr, null);
+fn react(key: []const u8) void {
+    if (std.mem.startsWith(u8, key, "ebook-")) {
+        reflowSoon();
+    } else if (std.mem.eql(u8, key, "server-decorations")) {
+        decorations.applyAll();
+    } else if (std.mem.eql(u8, key, "annotation-author")) {
+        Document.setAnnotAuthor(annotAuthor());
+    }
+}
+
+/// Without settings, this instance still follows its own changes
+fn write(key: [:0]const u8, value: ?*c.GVariant) void {
+    const s = gsettings orelse {
+        if (value) |v| c.g_variant_unref(c.g_variant_ref_sink(v));
+        return react(key);
+    };
+    _ = c.g_settings_set_value(s, key.ptr, value);
 }
 
 /// Changes apply and save at once
@@ -207,8 +259,10 @@ pub fn showDialog(parent: *c.GtkWidget) void {
 }
 
 fn onDragImageDataChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
-    current.drag_image_data = c.adw_switch_row_get_active(row) != 0;
-    save();
+    const on = c.adw_switch_row_get_active(row) != 0;
+    if (on == current.drag_image_data) return;
+    current.drag_image_data = on;
+    write("drag-image-data", c.g_variant_new_boolean(@intFromBool(on)));
 }
 
 fn onAuthorApplied(row: *c.AdwEntryRow, _: ?*anyopaque) callconv(.c) void {
@@ -221,8 +275,11 @@ fn onDecorationsChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque)
     // Back on the default, follow the desktop
     const active = c.adw_switch_row_get_active(row) != 0;
     current.server_decorations = if (active == decorations.serverSideByDefault()) null else active;
-    save();
-    decorations.applyAll();
+    const s = gsettings orelse return decorations.applyAll();
+    if (current.server_decorations) |ssd|
+        _ = c.g_settings_set_boolean(s, "server-decorations", @intFromBool(ssd))
+    else
+        c.g_settings_reset(s, "server-decorations");
 }
 
 var reflow_timeout: c.guint = 0;
