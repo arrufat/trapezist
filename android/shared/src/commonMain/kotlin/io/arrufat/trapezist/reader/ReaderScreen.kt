@@ -2,6 +2,7 @@
 
 package io.arrufat.trapezist.reader
 
+import io.arrufat.trapezist.SearchOnOpen
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -113,6 +114,9 @@ fun Reader(
     /** Writes a copy with a tool, asking where; null where there are none */
     onRunTool: ((ToolRun) -> Unit)? = null,
     onToolsClosed: () -> Unit = {},
+    /** Text to look for at once, found in the document from Home */
+    searchOnOpen: SearchOnOpen? = null,
+    onSearchStarted: () -> Unit = {},
 ) {
     val document = opened.document
     val density = LocalDensity.current
@@ -197,6 +201,13 @@ fun Reader(
     with(density) {
         state.clearTop = clearTop.roundToPx()
         state.clearBottom = (bottomInset + if (tablet && !search.active) TabletMargin else ToolbarRoom).roundToPx()
+    }
+    LaunchedEffect(searchOnOpen) {
+        val start = searchOnOpen ?: return@LaunchedEffect
+        search.options = start.options
+        search.query = start.query
+        search.active = true
+        onSearchStarted()
     }
     // Typing pauses before each search; the page being read is searched first
     LaunchedEffect(search.active, search.query, search.options) {

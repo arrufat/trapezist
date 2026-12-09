@@ -298,4 +298,13 @@
     <string name="restore">Restore</string>
     <string name="crop">Crop</string>
     <string name="edit">Edit</string>
+    <string name="search_recent_text">Search the text of recent documents</string>
+    <string name="by_name">Name</string>
+    <string name="by_text">Text</string>
+    <string name="no_recent_holds">No recent document holds that text</string>
+    <string name="searching_of">Searching %1$d of %2$d…</string>
+    <plurals name="cant_search_count">
+        <item quantity="one">%1$d document couldn’t be searched</item>
+        <item quantity="other">%1$d documents couldn’t be searched</item>
+    </plurals>
 </resources>

@@ -6,6 +6,9 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.arrufat.trapezist.core.SearchOptions
+import io.arrufat.trapezist.home.FullText
+import io.arrufat.trapezist.home.HomeSearch
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.core.PasswordException
@@ -202,7 +205,30 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
     var opening by mutableStateOf<Place?>(null)
         private set
 
-    fun open(place: Place, quiet: Boolean = false) {
+    /** Home's search of the recent documents' text */
+    val fullText = FullText(documents, background) { options() }
+    val homeSearch = HomeSearch()
+
+    /** What to look for in the document opening, found in it from Home; null once the reader has it */
+    var searchOnOpen by mutableStateOf<SearchOnOpen?>(null)
+        private set
+
+    /** Where the next document opens instead of where reading stopped */
+    private var openAt: Position? = null
+
+    /** Opens [place] searching for [query], at [page], where Home found it first */
+    fun openFound(place: Place, query: String, options: SearchOptions, page: Int) {
+        open(place, at = Position(page), search = SearchOnOpen(query, options))
+    }
+
+    fun searchStarted() {
+        searchOnOpen = null
+    }
+
+    fun open(place: Place, quiet: Boolean = false, at: Position? = null, search: SearchOnOpen? = null) {
+        fullText.release()
+        openAt = at
+        searchOnOpen = search
         opening = place
         // Any previous document was already saved or discarded
         if (viewing is Viewing.Open) forgetRecovery()
@@ -533,7 +559,9 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
     /** Opens [copy], which is closed unless it opens or waits for a password */
     private suspend fun attempt(place: Place, copy: Copy, password: String?, stamp: Stamp, recovered: Boolean): Viewing = try {
         val (start, document) = coroutineScope {
-            val recentDeferred = async { recents.find(place)?.position ?: Position() }
+            val at = openAt
+            openAt = null
+            val recentDeferred = async { at ?: recents.find(place)?.position ?: Position() }
             val docDeferred = async { documents.open(copy, password, options()) }
             recentDeferred.await() to docDeferred.await()
         }
@@ -593,6 +621,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
     }
 
     override fun onCleared() {
+        fullText.clear()
         job?.cancel()
         close()
     }
@@ -604,3 +633,6 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         const val CoverHeight = 480
     }
 }
+
+/** A search to start as a document opens: the text Home found in it */
+class SearchOnOpen(val query: String, val options: SearchOptions)

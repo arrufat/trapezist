@@ -63,6 +63,14 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.ToggleButton
+import androidx.compose.runtime.Stable
+import io.arrufat.trapezist.core.SearchOptions
+import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.pluralStringResource
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextField
@@ -80,7 +88,8 @@ import io.arrufat.trapezist.data.Recent
 
 /**
  * The recent documents as covers, newest first or by name, each with how far it's been read, and
- * found by name; [failure], if any, in a snackbar. The preferences are in its menu.
+ * found by name or by the text they hold; [failure], if any, in a snackbar. The preferences are in
+ * its menu.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalComposeUiApi::class)
 @Composable
@@ -93,6 +102,10 @@ fun Home(
     onPick: (Recent) -> Unit,
     onForget: (Recent) -> Unit,
     onDismissFailure: () -> Unit,
+    search: HomeSearch,
+    fullText: FullText,
+    /** Opens a document holding the text looked for, at the first page with it */
+    onPickFound: (Recent, String, SearchOptions, Int) -> Unit,
 ) {
     // A phone on its side has no height to spare for a large title, nor for tall covers
     val short = rememberWindowLayout().isCompactHeight
@@ -100,8 +113,13 @@ fun Home(
     val grid = rememberLazyGridState()
     val atTop by remember { derivedStateOf { !grid.canScrollBackward } }
     val snackbar = remember { SnackbarHostState() }
-    var searching by rememberSaveable { mutableStateOf(false) }
-    var query by rememberSaveable { mutableStateOf("") }
+    // Kept while a document found is read, to come back to
+    var searching by search::searching
+    var query by search::query
+    var inText by search::inText
+    var options by search::options
+    val flags = options.flags
+    val textQuery = query.trim().takeIf { searching && inText && it.isNotEmpty() }
     var preferences by rememberSaveable { mutableStateOf(false) }
     if (failure != null) {
         val message = stringResource(failure.message)
@@ -110,17 +128,29 @@ fun Home(
             onDismissFailure()
         }
     }
-    val shown = remember(recents, settings.homeSort, query) {
-        val found = if (query.isBlank()) recents else recents.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    val sorted = remember(recents, settings.homeSort) {
         when (settings.homeSort) {
-            HomeSort.Recent -> found
-            HomeSort.Name -> found.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            HomeSort.Recent -> recents
+            HomeSort.Name -> recents.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
         }
     }
-    BackHandler(enabled = searching) {
+    val shown = when {
+        textQuery != null -> sorted.filter { it.uri in fullText.found }
+        query.isBlank() || inText -> sorted
+        else -> sorted.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    }
+    // Typing pauses before each search, in the order shown
+    LaunchedEffect(textQuery, flags, sorted) {
+        if (textQuery == null) return@LaunchedEffect
+        delay(300)
+        fullText.search(sorted, textQuery, options)
+    }
+    val closeSearch = {
         searching = false
         query = ""
+        fullText.clear()
     }
+    BackHandler(enabled = searching, onBack = closeSearch)
     val title: @Composable () -> Unit = { Text(stringResource(Res.string.app_name)) }
     val subtitle: @Composable () -> Unit = { Text(stringResource(Res.string.recent)) }
     val actions: @Composable RowScope.() -> Unit = {
@@ -141,10 +171,15 @@ fun Home(
                 searching -> RecentSearch(
                     query,
                     onQuery = { query = it },
-                    onClose = {
-                        searching = false
-                        query = ""
+                    inText = inText,
+                    onInText = {
+                        inText = it
+                        if (!it) fullText.clear()
                     },
+                    options = options,
+                    onOptions = { options = it },
+                    status = if (textQuery != null) fullText else null,
+                    onClose = closeSearch,
                 )
                 short -> TopAppBar(title = title, subtitle = subtitle, actions = actions, scrollBehavior = bar, colors = colors)
                 else -> LargeFlexibleTopAppBar(title = title, subtitle = subtitle, actions = actions, scrollBehavior = bar, colors = colors)
@@ -160,10 +195,10 @@ fun Home(
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        if (shown.isEmpty()) {
+        if (shown.isEmpty() && !(textQuery != null && fullText.running)) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 Text(
-                    stringResource(Res.string.no_matches_recent),
+                    stringResource(if (textQuery != null) Res.string.no_recent_holds else Res.string.no_matches_recent),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -184,7 +219,16 @@ fun Home(
             modifier = Modifier.fillMaxSize(),
         ) {
             items(shown, key = { it.uri }) { recent ->
-                RecentCard(recent, onClick = { onPick(recent) }, onForget = { onForget(recent) }, Modifier.animateItem())
+                val found = if (textQuery != null) fullText.found[recent.uri] else null
+                RecentCard(
+                    recent,
+                    found,
+                    onClick = {
+                        if (found != null && textQuery != null) onPickFound(recent, textQuery, options, found.firstPage) else onPick(recent)
+                    },
+                    onForget = { onForget(recent) },
+                    Modifier.animateItem(),
+                )
             }
         }
     }
@@ -230,32 +274,112 @@ private fun HomeMenu(sort: HomeSort, onSort: (HomeSort) -> Unit, onPreferences: 
     }
 }
 
-/** In the top bar's place: the name being looked for, and a way out */
+/**
+ * In the top bar's place: the name or text being looked for, and a way out; where the search of the
+ * text has got to, from [status]
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun RecentSearch(query: String, onQuery: (String) -> Unit, onClose: () -> Unit) {
+private fun RecentSearch(
+    query: String,
+    onQuery: (String) -> Unit,
+    inText: Boolean,
+    onInText: (Boolean) -> Unit,
+    options: SearchOptions,
+    onOptions: (SearchOptions) -> Unit,
+    status: FullText?,
+    onClose: () -> Unit,
+) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    // Not over the results come back to
+    LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.statusBarsPadding().fillMaxWidth().heightIn(min = 64.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onClose, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
-                Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.close_search))
+        Column(Modifier.statusBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 64.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onClose, shapes = IconButtonDefaults.shapes(), modifier = Modifier.padding(start = 4.dp)) {
+                    Icon(painterResource(Res.drawable.ic_arrow_back), contentDescription = stringResource(Res.string.close_search))
+                }
+                TextField(
+                    value = query,
+                    onValueChange = onQuery,
+                    placeholder = { Text(stringResource(if (inText) Res.string.search_recent_text else Res.string.search_recents)) },
+                    singleLine = true,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                    modifier = Modifier.weight(1f).focusRequester(focus),
+                )
+                if (inText) SearchOptionsMenu(options, onOptions)
             }
-            TextField(
-                value = query,
-                onValueChange = onQuery,
-                placeholder = { Text(stringResource(Res.string.search_recents)) },
-                singleLine = true,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                ),
-                modifier = Modifier.weight(1f).focusRequester(focus),
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+            ) {
+                listOf(false to Res.string.by_name, true to Res.string.by_text).forEachIndexed { index, (value, label) ->
+                    ToggleButton(
+                        checked = inText == value,
+                        onCheckedChange = { onInText(value) },
+                        shapes = when (index) {
+                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                            else -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text(stringResource(label)) }
+                }
+            }
+            if (status != null) FullTextStatus(status)
+        }
+    }
+}
+
+/** Matching case, whole words, and ignoring accents, as in a document */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SearchOptionsMenu(options: SearchOptions, onOptions: (SearchOptions) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box(Modifier.padding(end = 4.dp)) {
+        IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
+            Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.search_options))
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            for ((label, checked, change) in listOf(
+                Triple(Res.string.match_case, options.matchCase) { it: Boolean -> options.copy(matchCase = it) },
+                Triple(Res.string.whole_words, options.wholeWords) { it: Boolean -> options.copy(wholeWords = it) },
+                Triple(Res.string.ignore_accents, options.ignoreAccents) { it: Boolean -> options.copy(ignoreAccents = it) },
+            )) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(label)) },
+                    trailingIcon = { Checkbox(checked = checked, onCheckedChange = null) },
+                    onClick = { onOptions(change(!checked)) },
+                )
+            }
+        }
+    }
+}
+
+/** Searching which of how many, with its progress; else those that couldn't be searched */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun FullTextStatus(fullText: FullText) {
+    val running = fullText.running && fullText.total > 0
+    val text = when {
+        running -> stringResource(Res.string.searching_of, minOf(fullText.searched + 1, fullText.total), fullText.total)
+        fullText.failed > 0 -> pluralStringResource(Res.plurals.cant_search_count, fullText.failed, fullText.failed)
+        else -> return
+    }
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+        Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (running) {
+            // Wavy: work going on
+            LinearWavyProgressIndicator(
+                progress = { fullText.searched.toFloat() / fullText.total },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
         }
     }
@@ -263,7 +387,7 @@ private fun RecentSearch(query: String, onQuery: (String) -> Unit, onClose: () -
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun RecentCard(recent: Recent, onClick: () -> Unit, onForget: () -> Unit, modifier: Modifier = Modifier) {
+private fun RecentCard(recent: Recent, found: Found?, onClick: () -> Unit, onForget: () -> Unit, modifier: Modifier = Modifier) {
     var menu by remember { mutableStateOf(false) }
     Card(
         // Grows into the document as it opens, and the document shrinks back into it
@@ -290,7 +414,11 @@ private fun RecentCard(recent: Recent, onClick: () -> Unit, onForget: () -> Unit
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        stringResource(Res.string.page_of_count, recent.position.page + 1, recent.pageCount),
+                        if (found != null) {
+                            pluralStringResource(Res.plurals.results_count, found.count, found.count)
+                        } else {
+                            stringResource(Res.string.page_of_count, recent.position.page + 1, recent.pageCount)
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
@@ -350,4 +478,15 @@ private fun Cover(recent: Recent, modifier: Modifier = Modifier) {
             )
         }
     }
+}
+
+/** What Home looks for among the recent documents: by name, or [inText] */
+@Stable
+class HomeSearch {
+    var searching by mutableStateOf(false)
+    var query by mutableStateOf("")
+    var inText by mutableStateOf(false)
+
+    /** As the reader's */
+    var options by mutableStateOf(SearchOptions())
 }

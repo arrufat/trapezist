@@ -120,6 +120,9 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                     onSettings = model::updateSettings,
                     onOpen = pick,
                     onPick = { model.open(it.place) },
+                    search = model.homeSearch,
+                    fullText = model.fullText,
+                    onPickFound = { recent, query, options, page -> model.openFound(recent.place, query, options, page) },
                     onForget = model::forget,
                     onDismissFailure = model::dismissFailure,
                 )
@@ -179,6 +182,8 @@ fun Viewer(model: ViewerModel) = CompositionLocalProvider(LocalPlatform provides
                                         toolCopier(name)
                                     },
                                     onToolsClosed = model::dismissTool,
+                                    searchOnOpen = model.searchOnOpen,
+                                    onSearchStarted = model::searchStarted,
                                 )
                             }
                         }
