@@ -88,6 +88,7 @@ pub const Action = enum {
     // Menu only
     highlight_selection,
     redact_selection,
+    link_selection,
     copy_annot,
     cut_annot,
     change_image,
@@ -200,6 +201,7 @@ pub const Action = enum {
             .open_main_menu => .{ .name = "open-main-menu", .organize = true },
             .highlight_selection => .{ .name = "highlight-selection", .pdf = true },
             .redact_selection => .{ .name = "redact-selection", .pdf = true },
+            .link_selection => .{ .name = "link-selection", .pdf = true },
             .copy_annot => .{ .name = "copy-annot", .pdf = true },
             .cut_annot => .{ .name = "cut-annot", .pdf = true },
             .change_image => .{ .name = "change-image", .pdf = true },

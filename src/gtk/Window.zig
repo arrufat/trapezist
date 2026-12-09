@@ -1553,6 +1553,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .quit => c.gtk_window_close(cast(*c.GtkWindow, self.window)),
         .highlight_selection => self.annotator.highlightSelection(),
         .redact_selection => self.annotator.redactSelection(),
+        .link_selection => self.annotator.linkSelection(),
         .edit_annot => if (self.context_annot) |ref| self.annotator.editAnnot(ref),
         .add_note => if (self.context_point) |p| self.annotator.addNote(p.page, p.at),
         .add_bookmark => self.bookmarks.addAtView(),

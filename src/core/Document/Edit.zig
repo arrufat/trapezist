@@ -723,6 +723,16 @@ fn insertPdf(self: Edit, to: *usize, src: *mc.pdf_document) Error!void {
 
 // ---- Outline ----
 
+/// A link over each of `rects` on page `index` to `uri`
+pub fn addLinks(self: Edit, index: usize, rects: []const Document.SelectionRect, uri: [:0]const u8) Error!void {
+    const page = try self.loadPage(self.pdf, index);
+    defer mc.pdf_drop_page(self.fz, page);
+    for (rects) |r| {
+        const link = try self.call(.pdf_create_link, .{ page, Rect{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 }, uri.ptr });
+        mc.fz_drop_link(self.fz, link);
+    }
+}
+
 /// Number pages from `index` on in `style`, after `prefix`, counting from `start`
 pub fn setPageNumbering(self: Edit, index: usize, style: Document.NumberStyle, prefix: [:0]const u8, start: u32) Error!void {
     try self.call(.pdf_set_page_labels, .{ self.pdf, @as(c_int, @intCast(index)), @as(mc.pdf_page_label_style, @intCast(@backingInt(style))), prefix.ptr, @as(c_int, @intCast(start)) });

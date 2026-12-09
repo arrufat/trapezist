@@ -1192,6 +1192,19 @@ pub fn toggleLayer(self: *Document, index: usize) !void {
     self.notify(.all_pages);
 }
 
+/// Link the text in `rects` on page `index` to `target`, one link over each; one undo
+/// step. An internal target goes to the top of its page.
+pub fn addLinks(self: *Document, page_index: usize, rects: []const SelectionRect, target: LinkTarget) !void {
+    if (rects.len == 0) return error.InvalidArgument;
+    var buf: [32]u8 = undefined;
+    const uri: [:0]const u8 = switch (target) {
+        .external => |u| u,
+        .internal => |t| try std.fmt.bufPrintSentinel(&buf, "#page={d}", .{t.page + 1}, 0),
+    };
+    try self.editStep("Add Link", false, error.LinkFailed, Edit.addLinks, .{ page_index, rects, uri });
+    self.edited(page_index);
+}
+
 pub fn freeLinks(allocator: Allocator, links: []const PageLink) void {
     for (links) |lnk| switch (lnk.target) {
         .external => |uri| allocator.free(uri),
@@ -1628,6 +1641,13 @@ fn dropStext(self: *Document, page_index: ?usize) void {
 pub fn invalidatePage(self: *Document, page_index: usize) void {
     self.dropCachedAnnots(page_index);
     self.dropDrawing(page_index);
+    self.dropLinks(page_index);
+}
+
+fn dropLinks(self: *Document, page_index: usize) void {
+    if (page_index >= self.page_links.len) return;
+    if (self.page_links[page_index]) |links| freeLinks(self.allocator, links);
+    self.page_links[page_index] = null;
 }
 
 /// Evict the display list and the text recorded from it
@@ -1665,6 +1685,7 @@ pub fn setHiddenAnnot(self: *Document, annot: ?AnnotRef) void {
 /// Evict all cached display lists, text and annotations
 fn invalidateAllPages(self: *Document) void {
     for (0..self.page_annots.len) |i| self.dropCachedAnnots(i);
+    for (0..self.page_links.len) |i| self.dropLinks(i);
     self.dropStext(null);
 
     self.dl_mutex.lockUncancelable(self.io);

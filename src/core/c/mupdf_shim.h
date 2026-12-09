@@ -136,6 +136,7 @@ extern "C" {
     GET(int, pdf_signature_incremental_change_since_signing, (fz_context *fz, pdf_document *doc, pdf_obj *signature), (fz, doc, signature)) \
     GET(int64_t, pdf_to_int64, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     GET(int, pdf_count_layer_config_ui, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    GET(fz_link *, pdf_create_link, (fz_context *fz, pdf_page *page, fz_rect bbox, const char *uri), (fz, page, bbox, uri)) \
     GET(fz_link *, fz_load_links, (fz_context *fz, fz_page *page), (fz, page)) \
     GET(pdf_mark_bits *, pdf_new_mark_bits, (fz_context *fz, pdf_document *doc), (fz, doc)) \
     GET(int, pdf_is_name, (fz_context *fz, pdf_obj *obj), (fz, obj)) \

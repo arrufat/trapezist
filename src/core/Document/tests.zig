@@ -290,6 +290,47 @@ test "pages are numbered from a page on, undoably, and the range read back" {
     try std.testing.expectEqualStrings("3", doc.pageLabel(4) orelse "5");
 }
 
+test "links are added over text, to a page or a web address, undoably" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_add_link_test.pdf");
+    try writeBlankPdf(io, path, 3);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expectEqual(@as(usize, 0), doc.getPageLinks(0).len);
+
+    const lines = [_]SelectionRect{
+        .{ .x0 = 72, .y0 = 100, .x1 = 300, .y1 = 114 },
+        .{ .x0 = 72, .y0 = 116, .x1 = 200, .y1 = 130 },
+    };
+    try doc.addLinks(0, &lines, .{ .internal = .{ .page = 2, .y_pt = 0 } });
+    var url = "https://example.org/".*;
+    try doc.addLinks(0, lines[0..1], .{ .external = url[0.. :0] });
+
+    const links = doc.getPageLinks(0);
+    try std.testing.expectEqual(@as(usize, 3), links.len);
+    var to_page: usize = 0;
+    for (links) |l| switch (l.target) {
+        .internal => |t| {
+            try std.testing.expectEqual(@as(usize, 2), t.page);
+            to_page += 1;
+        },
+        .external => |u| try std.testing.expectEqualStrings("https://example.org/", u),
+    };
+    try std.testing.expectEqual(@as(usize, 2), to_page);
+    try std.testing.expectApproxEqAbs(@as(f32, 116), links[1].rect.y0, 0.01);
+    // Links aren't annotations to edit
+    try std.testing.expectEqual(@as(usize, 0), doc.getPageAnnots(0).len);
+
+    _ = try doc.undo();
+    try std.testing.expectEqual(@as(usize, 2), doc.getPageLinks(0).len);
+    _ = try doc.undo();
+    try std.testing.expectEqual(@as(usize, 0), doc.getPageLinks(0).len);
+}
+
 test "paperName knows A4 and Letter either way round" {
     try std.testing.expectEqualStrings("A4", Document.paperName(595.28, 841.89).?);
     try std.testing.expectEqualStrings("Letter", Document.paperName(792, 612).?);

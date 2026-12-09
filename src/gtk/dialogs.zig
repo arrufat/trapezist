@@ -100,6 +100,19 @@ pub fn promptText(
     prompt(parent, .{ .heading = heading, .accept = accept, .text = text }, T, target, onSubmit);
 }
 
+/// As `promptText`, with `body` under the heading
+pub fn promptTextAbout(
+    parent: *c.GtkWidget,
+    heading: [*:0]const u8,
+    body: [*:0]const u8,
+    accept: [*:0]const u8,
+    comptime T: type,
+    target: *T,
+    comptime onSubmit: fn (*T, [:0]const u8) void,
+) void {
+    prompt(parent, .{ .heading = heading, .body = body, .accept = accept }, T, target, onSubmit);
+}
+
 const Prompt = struct {
     heading: [*:0]const u8,
     body: ?[*:0]const u8 = null,

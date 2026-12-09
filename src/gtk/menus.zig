@@ -285,7 +285,10 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
         appendSection(root, &.{.{ i18n.mark("_Copy"), "win.copy" }});
         if (m.markup_picker != null) {
             appendCustomSection(root, MARKUP_ID);
-            appendSection(root, &.{.{ i18n.mark("_Redact Selection"), "win.redact-selection" }});
+            appendSection(root, &.{
+                .{ i18n.mark("Add _Link…"), "win.link-selection" },
+                .{ i18n.mark("_Redact Selection"), "win.redact-selection" },
+            });
         }
     }
     if (m.has_image) appendSection(root, &.{

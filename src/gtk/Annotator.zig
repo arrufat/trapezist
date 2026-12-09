@@ -165,6 +165,8 @@ image_target: ?struct { page: usize, at: PointPt } = null,
 image_change: ?AnnotRef = null,
 /// Markup made from the selected-text menu while open; further choices change it
 menu_markup: ?AnnotRef = null,
+/// Selected text awaiting where its link goes; owned
+linking: ?struct { page: usize, rects: []SelectionRect } = null,
 /// What the Shapes tool draws, and how
 shape_kind: Document.Shape = .arrow,
 shape_width: f32 = 2.0,
@@ -205,6 +207,7 @@ fn window(self: *Annotator) *Window {
 
 pub fn deinit(self: *Annotator, allocator: Allocator) void {
     self.cancelPaste();
+    if (self.linking) |l| allocator.free(l.rects);
     self.ink.deinit(allocator);
     self.ink_screen_scratch.deinit(allocator);
 }
@@ -958,6 +961,49 @@ pub fn redactSelection(self: *Annotator) void {
         return;
     };
     w.selection.clear(w.allocator);
+}
+
+/// Ask where the selected text links to
+pub fn linkSelection(self: *Annotator) void {
+    const w = self.window();
+    const page = self.redactablePage() orelse return;
+    self.dropLinking();
+    const rects = w.allocator.dupe(SelectionRect, w.selection.rects) catch return;
+    self.linking = .{ .page = page, .rects = rects };
+    dialogs.promptTextAbout(cast(*c.GtkWidget, w.window), tr("Add Link"), tr("Enter a web address, or a page number"), tr("_Add"), Annotator, self, onLinkTarget);
+}
+
+fn onLinkTarget(self: *Annotator, text: [:0]const u8) void {
+    const w = self.window();
+    defer self.dropLinking();
+    const l = self.linking orelse return;
+    const doc = w.doc orelse return;
+    var buf: [2048]u8 = undefined;
+    const target = linkTarget(doc, std.mem.trim(u8, text, " \t\n"), &buf) orelse return w.showToast(tr("No such page"));
+    doc.addLinks(l.page, l.rects, target) catch return w.showDocError(tr("Couldn't add the link"));
+    w.selection.clear(w.allocator);
+}
+
+/// A page by its label or number, else a web or email address, given a scheme if it
+/// has none; null for a page number past the end
+fn linkTarget(doc: *Document, text: []const u8, buf: []u8) ?Document.LinkTarget {
+    if (doc.findPageLabel(text)) |p| return .{ .internal = .{ .page = p, .y_pt = 0 } };
+    if (std.fmt.parseInt(usize, text, 10)) |n| {
+        return if (n >= 1 and n <= doc.pageCount()) .{ .internal = .{ .page = n - 1, .y_pt = 0 } } else null;
+    } else |_| {}
+    const scheme: []const u8 = if (std.mem.find(u8, text, ":") != null)
+        ""
+    else if (std.mem.findScalar(u8, text, '@') != null and std.mem.findScalar(u8, text, '/') == null)
+        "mailto:"
+    else
+        "https://";
+    const uri = std.fmt.bufPrintSentinel(buf, "{s}{s}", .{ scheme, text }, 0) catch return null;
+    return .{ .external = uri };
+}
+
+fn dropLinking(self: *Annotator) void {
+    if (self.linking) |l| self.window().allocator.free(l.rects);
+    self.linking = null;
 }
 
 /// Page of the selected text, if redactable
