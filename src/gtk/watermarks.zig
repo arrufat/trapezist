@@ -78,7 +78,9 @@ const State = struct {
     current: usize,
     page_count: usize,
     doc: *Document,
-    preview: *c.GtkWidget,
+    preview: Preview,
+    /// Which of the chosen pages the preview shows
+    preview_index: usize = 0,
     /// The page drawn under the preview's mark, as rendered for `shown_page` at `shown_px` wide
     shown: ?Document.RenderedPixmap = null,
     surface: ?*c.cairo_surface_t = null,
@@ -161,7 +163,9 @@ pub fn show(
         .doc = doc,
         .preview = preview,
     };
-    c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, preview), &onDraw, state, null);
+    ui.connect(preview.prev, "clicked", &onPrev, state);
+    ui.connect(preview.next, "clicked", &onNext, state);
+    c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, preview.area), &onDraw, state, null);
     ui.connect(text, "changed", &onTextChanged, state);
     if (start) |s| ui.connect(s, "notify::value", &onChanged, state);
     if (digits) |s| ui.connect(s, "notify::value", &onChanged, state);
@@ -175,9 +179,11 @@ pub fn show(
     d.present(parent, State, state);
 }
 
-/// The first page chosen, as it will look, left of the settings; above them in a narrow
-/// window. Returns the drawing area.
-fn besidePreview(d: tools.Dialog) *c.GtkWidget {
+const Preview = struct { area: *c.GtkWidget, prev: *c.GtkWidget, next: *c.GtkWidget, label: *c.GtkWidget };
+
+/// A chosen page as it will look, left of the settings; above them in a narrow window.
+/// Back and forward step through the chosen pages.
+fn besidePreview(d: tools.Dialog) Preview {
     const toolbar = ui.cast(*c.AdwToolbarView, c.adw_dialog_get_child(d.dialog));
     const page = ui.cast(*c.GtkWidget, d.page);
     _ = c.g_object_ref(page);
@@ -189,12 +195,27 @@ fn besidePreview(d: tools.Dialog) *c.GtkWidget {
     c.gtk_drawing_area_set_content_width(area, 300);
     c.gtk_drawing_area_set_content_height(area, 220);
     c.gtk_widget_set_vexpand(preview, 1);
-    c.gtk_widget_set_margin_start(preview, 12);
-    c.gtk_widget_set_margin_top(preview, 12);
-    c.gtk_widget_set_margin_bottom(preview, 12);
+
+    const nav = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
+    c.gtk_widget_set_halign(nav, c.GTK_ALIGN_CENTER);
+    const prev = ui.iconButton("go-previous-symbolic", tr("Previous Page"), &.{ "flat", "circular" });
+    const label = c.gtk_label_new(null);
+    c.gtk_widget_add_css_class(label, "numeric");
+    c.gtk_widget_set_size_request(label, 80, -1);
+    const next = ui.iconButton("go-next-symbolic", tr("Next Page"), &.{ "flat", "circular" });
+    c.gtk_box_append(ui.cast(*c.GtkBox, nav), prev);
+    c.gtk_box_append(ui.cast(*c.GtkBox, nav), label);
+    c.gtk_box_append(ui.cast(*c.GtkBox, nav), next);
+
+    const column = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
+    c.gtk_widget_set_margin_start(column, 12);
+    c.gtk_widget_set_margin_top(column, 12);
+    c.gtk_widget_set_margin_bottom(column, 12);
+    c.gtk_box_append(ui.cast(*c.GtkBox, column), preview);
+    c.gtk_box_append(ui.cast(*c.GtkBox, column), nav);
 
     const box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
-    c.gtk_box_append(ui.cast(*c.GtkBox, box), preview);
+    c.gtk_box_append(ui.cast(*c.GtkBox, box), column);
     c.gtk_widget_set_hexpand(page, 1);
     c.gtk_box_append(ui.cast(*c.GtkBox, box), page);
     c.adw_toolbar_view_set_content(toolbar, box);
@@ -216,9 +237,9 @@ fn besidePreview(d: tools.Dialog) *c.GtkWidget {
     _ = c.g_value_init(&margin, c.G_TYPE_INT);
     defer c.g_value_unset(&margin);
     c.g_value_set_int(&margin, 12);
-    c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, preview), "margin-end", &margin);
+    c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, column), "margin-end", &margin);
     c.adw_dialog_add_breakpoint(d.dialog, bp);
-    return preview;
+    return .{ .area = preview, .prev = prev, .next = next, .label = label };
 }
 
 fn textOf(state: *State) []const u8 {
@@ -231,7 +252,7 @@ fn spin(row: ?*c.AdwSpinRow) u64 {
 
 /// A watermark needs text; Bates numbers show the first and last of the range
 fn update(state: *State) void {
-    c.gtk_widget_queue_draw(state.preview);
+    updatePreview(state);
     const pages_ok = state.pages.update(state.allocator);
     const text_ok = state.kind == .bates or std.mem.trim(u8, textOf(state), " ").len > 0;
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(pages_ok and text_ok));
@@ -301,19 +322,48 @@ fn markOf(state: *State) Document.TextMark {
     };
 }
 
-/// The first page chosen, else the current one
-fn previewPage(state: *State) usize {
-    const chosen = state.pages.choice().pages(state.allocator, state.current, state.page_count) orelse return state.current;
+const Shown = struct { page: usize, index: usize, count: usize };
+
+/// The chosen page the preview is at, else the current one
+fn shownPage(state: *State) Shown {
+    const alone: Shown = .{ .page = state.current, .index = 0, .count = 1 };
+    const chosen = state.pages.choice().pages(state.allocator, state.current, state.page_count) orelse return alone;
     defer state.allocator.free(chosen);
-    return if (chosen.len > 0) chosen[0] else state.current;
+    if (chosen.len == 0) return alone;
+    const i = @min(state.preview_index, chosen.len - 1);
+    return .{ .page = chosen[i], .index = i, .count = chosen.len };
 }
 
-/// What the preview's page gets: the watermark, or its Bates number; caller frees
-fn previewText(state: *State) ?[:0]u8 {
+fn updatePreview(state: *State) void {
+    const at = shownPage(state);
+    var buf: [64]u8 = undefined;
+    c.gtk_label_set_text(ui.cast(*c.GtkLabel, state.preview.label), i18n.print(&buf, tr("Page %d"), .{@as(c_int, @intCast(at.page + 1))}).ptr);
+    c.gtk_widget_set_sensitive(state.preview.prev, @intFromBool(at.index > 0));
+    c.gtk_widget_set_sensitive(state.preview.next, @intFromBool(at.index + 1 < at.count));
+    c.gtk_widget_queue_draw(state.preview.area);
+}
+
+fn step(state: *State, forward: bool) void {
+    const at = shownPage(state);
+    state.preview_index = if (forward) @min(at.index + 1, at.count - 1) else at.index -| 1;
+    updatePreview(state);
+}
+
+fn onPrev(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    step(ui.cast(*State, data.?), false);
+}
+
+fn onNext(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    step(ui.cast(*State, data.?), true);
+}
+
+/// What the preview's page gets: the watermark, or its Bates number, `index` pages into
+/// the chosen ones; caller frees
+fn previewText(state: *State, index: usize) ?[:0]u8 {
     const text = std.mem.trim(u8, textOf(state), " ");
     return switch (state.kind) {
         .watermark => if (text.len == 0) null else state.allocator.dupeSentinel(u8, text, 0) catch null,
-        .bates => Document.batesNumber(state.allocator, textOf(state), spin(state.start), @intCast(@max(1, spin(state.digits)))) catch null,
+        .bates => Document.batesNumber(state.allocator, textOf(state), spin(state.start) + index, @intCast(@max(1, spin(state.digits)))) catch null,
     };
 }
 
@@ -322,7 +372,8 @@ fn previewText(state: *State) ?[:0]u8 {
 fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c_int, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     const cr = cr_opt orelse return;
-    const page = previewPage(state);
+    const at = shownPage(state);
+    const page = at.page;
     if (page >= state.doc.pageCount()) return;
     const size = state.doc.page_sizes[page];
     const pad = 8.0;
@@ -364,7 +415,7 @@ fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c
         c.cairo_restore(cr);
     }
 
-    const text = previewText(state) orelse return;
+    const text = previewText(state, at.index) orelse return;
     defer state.allocator.free(text);
     const mark = markOf(state);
     const p = state.doc.markPlace(page, text, mark) orelse return;
