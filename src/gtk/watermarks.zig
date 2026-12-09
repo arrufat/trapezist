@@ -44,7 +44,7 @@ pub const Options = struct {
     }
 };
 
-const places = [_]Document.Placement{ .diagonal, .center, .top_left, .top_center, .top_right, .bottom_left, .bottom_center, .bottom_right };
+const places = [_]Document.Placement{ .diagonal, .center, .top_left, .top_center, .top_right, .bottom_left, .bottom_center, .bottom_right, .custom };
 const place_labels = [_:null]?[*:0]const u8{
     i18n.mark("Across the Page"),
     i18n.mark("Center"),
@@ -54,6 +54,8 @@ const place_labels = [_:null]?[*:0]const u8{
     i18n.mark("Bottom Left"),
     i18n.mark("Bottom Center"),
     i18n.mark("Bottom Right"),
+    // Translators: a position chosen by dragging the mark in the preview
+    i18n.mark("Custom"),
 };
 /// Bates numbers go in a margin: the places after the first two
 const margin_places = 2;
@@ -69,6 +71,8 @@ const Last = struct {
     size: f64,
     color: [3]f32,
     opacity: f64,
+    /// Where a custom mark goes, as `TextMark.at`
+    at: [2]f32 = .{ 0.5, 0.5 },
 };
 var last: [2]Last = .{
     .{ .place = 0, .size = 72, .color = .{ 0.5, 0.5, 0.5 }, .opacity = 30 },
@@ -113,6 +117,14 @@ const State = struct {
     shown_page: usize = 0,
     shown_file: usize = 0,
     shown_px: c_int = 0,
+    /// Where a custom mark goes, as `TextMark.at`
+    at: [2]f32 = .{ 0.5, 0.5 },
+    /// The Position chosen before, to start a custom spot where the mark was
+    last_place: usize = 0,
+    /// The page as last drawn in the preview, in its own pixels, for dragging the mark
+    sheet: ?struct { x: f64, y: f64, w: f64, h: f64 } = null,
+    /// Where a drag in the preview began
+    drag_from: [2]f64 = .{ 0, 0 },
 
     pub fn deinit(self: *State) void {
         dropShown(self);
@@ -265,16 +277,26 @@ pub fn show(
         ui.connect(pv.next, "clicked", &onNext, state);
         ui.connect(pv.slider, "value-changed", &onSlide, state);
         c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, pv.area), &onDraw, state, null);
+        // Dragging on the page puts the mark there
+        const drag = c.gtk_gesture_drag_new();
+        c.gtk_widget_add_controller(pv.area, ui.cast(*c.GtkEventController, drag));
+        ui.connect(drag, "drag-begin", &onDragBegin, state);
+        ui.connect(drag, "drag-update", &onDragUpdate, state);
+        c.gtk_widget_set_cursor_from_name(pv.area, "move");
+        c.gtk_widget_set_tooltip_text(pv.area, tr("Drag to Place the Mark"));
     }
     ui.connect(text, "changed", &onTextChanged, state);
     if (start) |s| ui.connect(s, "notify::value", &onChanged, state);
     if (digits) |s| ui.connect(s, "notify::value", &onChanged, state);
     if (pages) |pp| pp.connect(&onChanged, state);
-    ui.connect(place, "notify::selected", &onChanged, state);
+    state.at = l.at;
+    state.last_place = c.adw_combo_row_get_selected(place);
+    ui.connect(place, "notify::selected", &onPlaceChanged, state);
     ui.connect(color, "notify::rgba", &onChanged, state);
     ui.connect(size, "notify::value", &onChanged, state);
     ui.connect(opacity, "notify::value", &onChanged, state);
     ui.connect(d.ok, "clicked", &onAdd, state);
+    fitToWindow(d, parent);
     switch (source) {
         .doc => {},
         .files => |s| {
@@ -285,6 +307,15 @@ pub fn show(
     }
     update(state);
     d.present(parent, State, state);
+}
+
+/// Most of the window, for a larger preview; narrow windows stack it, as `besidePreview` sets
+fn fitToWindow(d: tools.Dialog, parent: *c.GtkWidget) void {
+    const w = c.gtk_widget_get_width(parent);
+    const h = c.gtk_widget_get_height(parent);
+    if (w <= 0 or h <= 0) return;
+    c.adw_dialog_set_content_width(d.dialog, std.math.clamp(@divTrunc(w * 85, 100), 360, 1400));
+    c.adw_dialog_set_content_height(d.dialog, std.math.clamp(@divTrunc(h * 85, 100), 400, 1100));
 }
 
 const Preview = struct {
@@ -346,7 +377,10 @@ fn besidePreview(d: tools.Dialog) Preview {
     c.gtk_box_append(ui.cast(*c.GtkBox, column), name);
     c.gtk_box_append(ui.cast(*c.GtkBox, column), nav);
 
+    // Halves, so the preview grows with the dialog
     const box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    c.gtk_box_set_homogeneous(ui.cast(*c.GtkBox, box), 1);
+    c.gtk_widget_set_hexpand(column, 1);
     c.gtk_box_append(ui.cast(*c.GtkBox, box), column);
     c.gtk_widget_set_hexpand(page, 1);
     c.gtk_box_append(ui.cast(*c.GtkBox, box), page);
@@ -355,6 +389,8 @@ fn besidePreview(d: tools.Dialog) Preview {
     // the breakpoint below can tell
     const wide: c_int = 800;
     c.gtk_widget_set_size_request(ui.cast(*c.GtkWidget, toolbar), 360, -1);
+    // The breakpoint below needs one
+    c.gtk_widget_set_size_request(ui.cast(*c.GtkWidget, d.dialog), 360, 400);
     c.adw_dialog_set_follows_content_size(d.dialog, 0);
     c.adw_dialog_set_content_width(d.dialog, wide);
 
@@ -440,6 +476,7 @@ fn onAdd(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     l.size = c.adw_spin_row_get_value(state.size);
     l.color = rows.colorOf(state.color);
     l.opacity = c.adw_spin_row_get_value(state.opacity);
+    l.at = state.at;
 
     const files: []const [:0]u8 = if (state.file_list) |fl| fl.items() else &.{};
     const paths = state.allocator.alloc([:0]const u8, files.len) catch return;
@@ -460,6 +497,64 @@ fn onAdd(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     chosen.run(opts);
 }
 
+/// The Position row's index of Custom
+fn customIndex(state: *const State) usize {
+    const offset: usize = if (state.kind == .bates) margin_places else 0;
+    return places.len - 1 - offset;
+}
+
+/// Chosen from the menu, Custom starts where the mark was
+fn onPlaceChanged(row: *c.AdwComboRow, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
+    const state = ui.cast(*State, data.?);
+    const now: usize = c.adw_combo_row_get_selected(row);
+    if (now == customIndex(state) and state.last_place != now) startCustom(state);
+    state.last_place = now;
+    update(state);
+}
+
+/// `at` where the mark is now drawn on the shown page, with the Position before
+fn startCustom(state: *State) void {
+    const at = shownPage(state);
+    const doc = previewDoc(state, at.file) orelse return;
+    const text = previewText(state, at.index) orelse return;
+    defer state.allocator.free(text);
+    var mark = markOf(state);
+    const offset: usize = if (state.kind == .bates) margin_places else 0;
+    mark.place = places[@min(state.last_place + offset, places.len - 1)];
+    const p = doc.markPlace(at.page, text, mark) orelse return;
+    const size = doc.page_sizes[at.page];
+    if (size.width <= 0 or size.height <= 0) return;
+    // Turned only across the page, about its middle
+    state.at = .{ (p.x + p.dx + p.width / 2) / size.width, (p.y + p.dy - mark.size * 0.72 / 2) / size.height };
+}
+
+/// The mark's middle to (`x`, `y`) in the preview, on the page; Position becomes Custom
+fn placeAt(state: *State, x: f64, y: f64) void {
+    const sheet = state.sheet orelse return;
+    if (sheet.w <= 0 or sheet.h <= 0) return;
+    state.at = .{
+        @floatCast(std.math.clamp((x - sheet.x) / sheet.w, 0, 1)),
+        @floatCast(std.math.clamp((y - sheet.y) / sheet.h, 0, 1)),
+    };
+    const custom = customIndex(state);
+    state.last_place = custom;
+    if (c.adw_combo_row_get_selected(state.place) != custom) {
+        // Its handler updates
+        c.adw_combo_row_set_selected(state.place, @intCast(custom));
+    } else update(state);
+}
+
+fn onDragBegin(_: *c.GtkGestureDrag, x: f64, y: f64, data: ?*anyopaque) callconv(.c) void {
+    const state = ui.cast(*State, data.?);
+    state.drag_from = .{ x, y };
+    placeAt(state, x, y);
+}
+
+fn onDragUpdate(_: *c.GtkGestureDrag, dx: f64, dy: f64, data: ?*anyopaque) callconv(.c) void {
+    const state = ui.cast(*State, data.?);
+    placeAt(state, state.drag_from[0] + dx, state.drag_from[1] + dy);
+}
+
 /// The mark as the rows now set it
 fn markOf(state: *State) Document.TextMark {
     const offset: usize = if (state.kind == .bates) margin_places else 0;
@@ -469,6 +564,7 @@ fn markOf(state: *State) Document.TextMark {
         .rgb = rows.colorOf(state.color),
         .opacity = @floatCast(c.adw_spin_row_get_value(state.opacity) / 100),
         .place = places[@min(place + offset, places.len - 1)],
+        .at = state.at,
     };
 }
 
@@ -572,6 +668,7 @@ fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c
     const ph = size.height * fit;
     const ox = @round((w - pw) / 2);
     const oy = @round((h - ph) / 2);
+    state.sheet = .{ .x = ox, .y = oy, .w = pw, .h = ph };
 
     const sf: f64 = @floatFromInt(@max(1, c.gtk_widget_get_scale_factor(ui.cast(*c.GtkWidget, area.?))));
     const px: c_int = @intFromFloat(@round(pw * sf));

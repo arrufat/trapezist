@@ -1106,15 +1106,18 @@ fn writeAttachmentEntries(self: Edit, e: *Entries) Error!void {
 // ---- Text marks: watermarks and Bates numbers ----
 
 /// Where a mark sits on the page as shown, turned or cropped as it is
-pub const Placement = enum(u8) { diagonal, center, top_left, top_center, top_right, bottom_left, bottom_center, bottom_right };
+pub const Placement = enum(u8) { diagonal, center, top_left, top_center, top_right, bottom_left, bottom_center, bottom_right, custom };
 
 pub const TextMark = struct {
     size: f32 = 72,
     rgb: [3]f32 = .{ 0.5, 0.5, 0.5 },
     opacity: f32 = 0.3,
     place: Placement = .diagonal,
-    /// From the page's edges, but for `diagonal` and `center`
+    /// From the page's edges, but for `diagonal`, `center` and `custom`
     margin: f32 = 36,
+    /// `custom` only: where the text's middle goes, as a fraction of the page's width and
+    /// height from its top left, so pages of other sizes get it in the same spot
+    at: [2]f32 = .{ 0.5, 0.5 },
 };
 
 /// Where a mark goes on a page shown `w` by `h` points, y down: the text's baseline starts
@@ -1126,9 +1129,9 @@ pub fn placeMark(w: f32, h: f32, width: f32, mark: TextMark) MarkPlace {
     // Helvetica's capitals stand about 0.72 em tall
     const cap = mark.size * 0.72;
     return switch (mark.place) {
-        .diagonal, .center => .{
-            .x = w / 2,
-            .y = h / 2,
+        .diagonal, .center, .custom => .{
+            .x = if (mark.place == .custom) mark.at[0] * w else w / 2,
+            .y = if (mark.place == .custom) mark.at[1] * h else h / 2,
             .angle = if (mark.place == .diagonal) std.math.radiansToDegrees(std.math.atan2(-h, w)) else 0,
             .dx = -width / 2,
             .dy = cap / 2,

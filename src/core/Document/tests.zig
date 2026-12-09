@@ -2653,6 +2653,17 @@ test "watermarks and Bates numbers are drawn into pages as shown, undoably" {
     // The second page is shown landscape
     try std.testing.expect(doc.page_sizes[1].width > doc.page_sizes[1].height);
 
+    // A spot of one's own, a quarter in from the left and three quarters down, whatever
+    // the page's size
+    try doc.addBatesNumbers(&.{ 0, 1 }, "XYZ", 1, 3, .{ .size = 10, .rgb = .{ 0, 0, 0 }, .opacity = 1, .place = .custom, .at = .{ 0.25, 0.75 } });
+    for (0..2) |p| {
+        const size = doc.page_sizes[p];
+        const number = (try Find.first(doc, alloc, &hits, p, if (p == 0) "XYZ001" else "XYZ002")).?;
+        try std.testing.expect(@abs((number.x0 + number.x1) / 2 - size.width / 4) < 2);
+        try std.testing.expect(@abs((number.y0 + number.y1) / 2 - size.height * 3 / 4) < 4);
+    }
+    _ = try doc.undo();
+
     _ = try doc.undo();
     try std.testing.expect(try Find.first(doc, alloc, &hits, 1, "ABC000042") == null);
     try std.testing.expect(try Find.first(doc, alloc, &hits, 1, "DRAFT") != null);
