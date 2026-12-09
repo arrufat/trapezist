@@ -2570,9 +2570,17 @@ pub fn remark(self: *Document, page_index: usize, obj_num: i32, kind: Markup, rg
 }
 
 /// One Redact annotation over all `rects`
-/// `fill` covers the area once applied; null for black
-pub fn addRedaction(self: *Document, page_index: usize, rects: []const SelectionRect, fill: ?[3]f32) !i32 {
-    return self.addMarkup(page_index, mc.PDF_ANNOT_REDACT, "Mark for Redaction", rects, fill, null);
+/// How a redacted area looks once applied
+pub const Redaction = struct {
+    /// What covers the area; null for black
+    fill: ?[3]f32 = null,
+    /// Drawn on the area, such as "REDACTED"; empty for none
+    text: [:0]const u8 = "",
+};
+
+pub fn addRedaction(self: *Document, page_index: usize, rects: []const SelectionRect, opts: Redaction) !i32 {
+    if (rects.len == 0) return error.InvalidArgument;
+    return self.addAnnot(page_index, "Mark for Redaction", false, .{ .type = mc.PDF_ANNOT_REDACT, .quads = @ptrCast(rects), .rgb = opts.fill, .overlay_text = opts.text });
 }
 
 fn addMarkup(self: *Document, page_index: usize, annot_type: Edit.AnnotType, step: [*:0]const u8, rects: []const SelectionRect, rgb: ?[3]f32, opacity: ?f32) !i32 {
@@ -2608,11 +2616,10 @@ fn freeTextSpec(rect: SelectionRect, text: [:0]const u8, font_name: [:0]const u8
     };
 }
 
-/// Redact immediately as one undo step, leaving other marks alone; `fill` covers the area,
-/// null for black
-pub fn redact(self: *Document, page_index: usize, rects: []const SelectionRect, fill: ?[3]f32) !void {
+/// Redact immediately as one undo step, leaving other marks alone
+pub fn redact(self: *Document, page_index: usize, rects: []const SelectionRect, opts: Redaction) !void {
     if (rects.len == 0) return error.RedactFailed;
-    try self.editStep("Redact", false, error.RedactFailed, Edit.redactNow, .{ page_index, Edit.AnnotSpec{ .type = mc.PDF_ANNOT_REDACT, .quads = @ptrCast(rects), .rgb = fill } });
+    try self.editStep("Redact", false, error.RedactFailed, Edit.redactNow, .{ page_index, Edit.AnnotSpec{ .type = mc.PDF_ANNOT_REDACT, .quads = @ptrCast(rects), .rgb = opts.fill, .overlay_text = opts.text } });
     self.edited(page_index);
 }
 

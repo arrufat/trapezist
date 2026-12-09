@@ -352,6 +352,11 @@ fn colorTool(tool: Tool) Tool {
     };
 }
 
+/// How the Redact tool's marks look once applied
+fn redaction(self: *Annotator) Document.Redaction {
+    return .{ .fill = self.colors.get(.redact), .text = self.window().annot_bar.overlayText() };
+}
+
 pub fn highlightColor(self: *const Annotator) [3]f32 {
     return self.colors.get(.highlight);
 }
@@ -968,7 +973,7 @@ pub fn markSelection(self: *Annotator) void {
 fn markRedaction(self: *Annotator) void {
     const w = self.window();
     const page = self.redactablePage() orelse return;
-    const obj = w.doc.?.addRedaction(page, w.selection.rects, self.colors.get(.redact)) catch {
+    const obj = w.doc.?.addRedaction(page, w.selection.rects, self.redaction()) catch {
         w.showDocError(tr("Couldn't mark the text for redaction"));
         return;
     };
@@ -980,7 +985,7 @@ fn markRedaction(self: *Annotator) void {
 pub fn redactSelection(self: *Annotator) void {
     const w = self.window();
     const page = self.redactablePage() orelse return;
-    w.doc.?.redact(page, w.selection.rects, self.colors.get(.redact)) catch {
+    w.doc.?.redact(page, w.selection.rects, self.redaction()) catch {
         w.showDocError(tr("Couldn't redact the text"));
         return;
     };
@@ -1045,7 +1050,7 @@ fn commitRedactArea(self: *Annotator) void {
     const doc = w.doc orelse return;
     const rect: SelectionRect = .spanning(area.start, area.end);
     if (rect.x1 - rect.x0 < MIN_REDACT_PT or rect.y1 - rect.y0 < MIN_REDACT_PT) return;
-    const obj = doc.addRedaction(area.page, &.{rect}, self.colors.get(.redact)) catch {
+    const obj = doc.addRedaction(area.page, &.{rect}, self.redaction()) catch {
         w.showDocError(tr("Couldn't mark the area for redaction"));
         return;
     };

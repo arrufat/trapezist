@@ -104,6 +104,8 @@ pub const AnnotSpec = struct {
     image_path: ?[*:0]const u8 = null,
     /// Stamp only, in place of `image_path`: an image file's bytes, as PNG or JPEG
     image_data: ?[]const u8 = null,
+    /// Redact only: text drawn on the area once applied
+    overlay_text: ?[*:0]const u8 = null,
 };
 
 /// A file to embed, modified at `modified` (Unix seconds)
@@ -216,6 +218,13 @@ pub fn addAnnot(self: Edit, page_index: usize, spec: AnnotSpec) Error!i32 {
     if (spec.border_width) |w| try self.call(.pdf_set_annot_border_width, .{ annot, w });
     if (spec.opacity) |o| try self.call(.pdf_set_annot_opacity, .{ annot, o });
     if (spec.icon) |icon| try self.call(.pdf_set_annot_icon_name, .{ annot, icon });
+    const overlay = spec.overlay_text orelse "";
+    if (spec.type == mc.PDF_ANNOT_REDACT and overlay[0] != 0) {
+        // Not among MuPDF's names
+        const s = try self.call(.pdf_new_text_string, .{overlay});
+        defer mc.pdf_drop_obj(self.fz, s);
+        try self.call(.pdf_dict_puts, .{ mc.pdf_annot_obj(self.fz, annot), "OverlayText", s });
+    }
     if (spec.file) |f| {
         const fs = try self.embed(f);
         defer mc.pdf_drop_obj(self.fz, fs);
@@ -303,6 +312,74 @@ fn fillOverlay(self: Edit, annot: *Annot) Error!void {
     try self.call(.pdf_dict_put, .{ obj, name("RO"), stream });
 }
 
+/// A Redact mark's /OverlayText, kept to draw once the mark is applied and gone
+const OverlayText = struct {
+    /// On the page as shown, y down, as MuPDF gives annotations' quads
+    box: Rect,
+    text: [:0]u8,
+    fill: [3]f32,
+};
+
+fn freeOverlayTexts(alloc: std.mem.Allocator, texts: *std.ArrayList(OverlayText)) void {
+    for (texts.items) |t| alloc.free(t.text);
+    texts.deinit(alloc);
+}
+
+/// One for each of the mark's areas, as MuPDF fills each
+fn overlayTexts(self: Edit, annot: *Annot, texts: *std.ArrayList(OverlayText)) Error!void {
+    if (try self.annotType(annot) != mc.PDF_ANNOT_REDACT) return;
+    const obj = mc.pdf_annot_obj(self.fz, annot);
+    const text = std.mem.span(try self.call(.pdf_to_text_string, .{try self.call(.pdf_dict_gets, .{ obj, "OverlayText" })}));
+    if (text.len == 0) return;
+    const fill = try mupdf.redactFill(self.fz, annot) orelse @as([3]f32, @splat(0));
+    const n: usize = @intCast(try self.call(.pdf_annot_quad_point_count, .{annot}));
+    for (0..@max(n, 1)) |i| {
+        const box = if (n == 0)
+            try self.call(.pdf_annot_rect, .{annot})
+        else
+            mc.fz_rect_from_quad(try self.call(.pdf_annot_quad_point, .{ annot, @as(c_int, @intCast(i)) }));
+        const copy = try self.allocator.dupeSentinel(u8, text, 0);
+        errdefer self.allocator.free(copy);
+        try texts.append(self.allocator, .{ .box = box, .text = copy, .fill = fill });
+    }
+}
+
+/// Each text centered in its box, as large as fits, in white on dark fills, else black
+fn drawOverlayTexts(self: Edit, index: usize, texts: []const OverlayText) Error!void {
+    if (texts.len == 0) return;
+    const fz = self.fz;
+    const font = try self.call(.fz_new_base14_font, .{"Helvetica"}) orelse return self.fail("No font");
+    defer mc.fz_drop_font(fz, font);
+    const pv = try self.pageView(index);
+    var res: ?*mupdf.Obj = null;
+    var buf: ?*mc.fz_buffer = null;
+    const dev = try self.call(.pdf_page_write, .{ self.pdf, makeRect(0, 0, pv.w, pv.h), &res, &buf }) orelse return self.fail("No device");
+    defer {
+        mc.fz_drop_device(fz, dev);
+        mc.pdf_drop_obj(fz, res);
+        mc.fz_drop_buffer(fz, buf);
+    }
+    for (texts) |t| {
+        const b = t.box;
+        const bw = b.x1 - b.x0;
+        const bh = b.y1 - b.y0;
+        const em = try textWidth(fz, font, t.text, 1);
+        if (em <= 0 or bw <= 0 or bh <= 0) continue;
+        const size = @min(bh * 0.7, bw * 0.9 / em);
+        const tx = try self.call(.fz_new_text, .{}) orelse return self.fail("No text");
+        defer mc.fz_drop_text(fz, tx);
+        _ = try self.call(.fz_show_string, .{ tx, font, Matrix{ .a = size, .b = 0, .c = 0, .d = -size, .e = 0, .f = 0 }, t.text.ptr, @as(c_int, 0), @as(c_int, 0), @as(mc.fz_bidi_direction, mc.FZ_BIDI_LTR), @as(mc.fz_text_language, mc.FZ_LANG_UNSET) });
+        // Helvetica's capitals stand about 0.72 em tall
+        const x = b.x0 - pv.view.x0 + (bw - em * size) / 2;
+        const y = b.y0 - pv.view.y0 + (bh + size * 0.72) / 2;
+        const luma = 0.299 * t.fill[0] + 0.587 * t.fill[1] + 0.114 * t.fill[2];
+        const ink: [3]f32 = if (luma < 0.5) @splat(1) else @splat(0);
+        try self.call(.fz_fill_text, .{ dev, tx, mc.fz_translate(x, y), mc.fz_device_rgb(fz), &ink, @as(f32, 1), mc.fz_default_color_params });
+    }
+    try self.call(.fz_close_device, .{dev});
+    try self.stampForm(pv, res, buf);
+}
+
 /// Removes text touching the mark, covered image pixels and covered vector graphics
 fn redactOptions() mc.pdf_redact_options {
     var opts = std.mem.zeroes(mc.pdf_redact_options);
@@ -333,8 +410,12 @@ pub fn redact(self: Edit, page_index: usize, obj_num: i32) Error!void {
     defer self.dropPage(page);
     var opts = redactOptions();
     const mark = try self.findAnnot(page, obj_num);
+    var texts: std.ArrayList(OverlayText) = .empty;
+    defer freeOverlayTexts(self.allocator, &texts);
+    try self.overlayTexts(mark, &texts);
     try self.fillOverlay(mark);
     try self.call(.pdf_apply_redaction, .{ mark, &opts });
+    try self.drawOverlayTexts(page_index, texts.items);
 }
 
 /// Returns the number of pages changed
@@ -344,9 +425,15 @@ pub fn applyRedactions(self: Edit) Error!usize {
     for (0..@intCast(try self.call(.pdf_count_pages, .{self.pdf}))) |i| {
         const page = try self.loadPage(self.pdf, i);
         defer self.dropPage(page);
+        var texts: std.ArrayList(OverlayText) = .empty;
+        defer freeOverlayTexts(self.allocator, &texts);
         var a = mc.pdf_first_annot(self.fz, page);
-        while (a) |annot| : (a = mc.pdf_next_annot(self.fz, annot)) try self.fillOverlay(annot);
+        while (a) |annot| : (a = mc.pdf_next_annot(self.fz, annot)) {
+            try self.overlayTexts(annot, &texts);
+            try self.fillOverlay(annot);
+        }
         if (try self.call(.pdf_redact_page, .{ self.pdf, page, &opts }) != 0) changed += 1;
+        try self.drawOverlayTexts(i, texts.items);
     }
     return changed;
 }
@@ -968,16 +1055,23 @@ pub fn markPages(self: Edit, pages: []const usize, texts: []const [:0]const u8, 
     for (pages, texts) |p, t| try self.markPage(p, t, font, mark);
 }
 
-fn markPage(self: Edit, index: usize, text: [:0]const u8, font: *mc.fz_font, mark: TextMark) Error!void {
-    const fz = self.fz;
+/// A page and how it is shown, turned or cropped as it is, with y down
+const PageView = struct { obj: *mupdf.Obj, ctm: Matrix, view: Rect, w: f32, h: f32 };
+
+fn pageView(self: Edit, index: usize) Error!PageView {
     const page_obj = try self.call(.pdf_lookup_page_obj, .{ self.pdf, @as(c_int, @intCast(index)) }) orelse return self.fail("No such page");
     var box: Rect = undefined;
     var ctm: Matrix = undefined;
     try self.call(.pdf_page_obj_transform, .{ page_obj, &box, &ctm });
-    // The page as shown, with y down
     const view = mc.fz_transform_rect(box, ctm);
-    const w = view.x1 - view.x0;
-    const h = view.y1 - view.y0;
+    return .{ .obj = page_obj, .ctm = ctm, .view = view, .w = view.x1 - view.x0, .h = view.y1 - view.y0 };
+}
+
+fn markPage(self: Edit, index: usize, text: [:0]const u8, font: *mc.fz_font, mark: TextMark) Error!void {
+    const fz = self.fz;
+    const pv = try self.pageView(index);
+    const w = pv.w;
+    const h = pv.h;
 
     const tx = try self.call(.fz_new_text, .{}) orelse return self.fail("No text");
     defer mc.fz_drop_text(fz, tx);
@@ -995,6 +1089,17 @@ fn markPage(self: Edit, index: usize, text: [:0]const u8, font: *mc.fz_font, mar
     }
     try self.call(.fz_fill_text, .{ dev, tx, at, mc.fz_device_rgb(fz), &mark.rgb, mark.opacity, mc.fz_default_color_params });
     try self.call(.fz_close_device, .{dev});
+    try self.stampForm(pv, res, buf);
+}
+
+/// Draw `buf`, written by `pdf_page_write` as the page is shown, over the page's content
+fn stampForm(self: Edit, pv: PageView, res: ?*mupdf.Obj, buf: ?*mc.fz_buffer) Error!void {
+    const fz = self.fz;
+    const page_obj = pv.obj;
+    const view = pv.view;
+    const ctm = pv.ctm;
+    const w = pv.w;
+    const h = pv.h;
 
     // A form drawn as the page is shown: unflip, then back to the page's own space
     const xobj = try self.call(.pdf_new_dict, .{ self.pdf, @as(c_int, 5) }) orelse return self.fail("No object");

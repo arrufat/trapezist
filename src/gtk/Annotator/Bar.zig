@@ -56,6 +56,8 @@ font_family: *c.GtkDropDown,
 font_size: *c.GtkSpinButton,
 width_spin: *c.GtkSpinButton,
 apply_btn: *c.GtkWidget,
+/// Redact only: text drawn on the areas once applied
+overlay_entry: *c.GtkWidget,
 /// For a selected picture
 change_image_btn: *c.GtkWidget,
 undo_btn: *c.GtkWidget,
@@ -155,6 +157,12 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_widget_set_tooltip_text(width_spin, tr("Line Width"));
     c.gtk_box_append(options, width_spin);
 
+    const overlay_entry = c.gtk_entry_new();
+    c.gtk_entry_set_placeholder_text(ui.cast(*c.GtkEntry, overlay_entry), tr("Overlay Text"));
+    c.gtk_widget_set_tooltip_text(overlay_entry, tr("Text Shown on Redacted Areas"));
+    c.gtk_editable_set_width_chars(ui.cast(*c.GtkEditable, overlay_entry), 12);
+    c.gtk_box_append(options, overlay_entry);
+
     const apply_btn = c.gtk_button_new_with_label(tr("Apply"));
     c.gtk_widget_add_css_class(apply_btn, "destructive-action");
     c.gtk_box_append(options, apply_btn);
@@ -206,6 +214,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
         .font_size = ui.cast(*c.GtkSpinButton, font_size),
         .width_spin = ui.cast(*c.GtkSpinButton, width_spin),
         .apply_btn = apply_btn,
+        .overlay_entry = overlay_entry,
         .change_image_btn = change_image_btn,
         .undo_btn = undo_btn,
         .redo_btn = redo_btn,
@@ -287,6 +296,7 @@ pub fn showOptions(self: *Bar, kind: Tool) void {
     c.gtk_widget_set_visible(self.font_box, @intFromBool(kind == .freetext));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.width_spin), @intFromBool(kind == .ink or kind == .shape));
     c.gtk_widget_set_visible(self.apply_btn, @intFromBool(kind == .redact));
+    c.gtk_widget_set_visible(self.overlay_entry, @intFromBool(kind == .redact));
     c.gtk_widget_set_visible(self.change_image_btn, 0);
     self.has_options = kind != .select and kind != .edit_text and kind != .image;
     self.syncOptionsRow();
@@ -297,6 +307,11 @@ pub fn showChangeImage(self: *Bar) void {
     c.gtk_widget_set_visible(self.change_image_btn, 1);
     self.has_options = true;
     self.syncOptionsRow();
+}
+
+/// What new redaction marks show once applied; valid until the entry changes
+pub fn overlayText(self: *Bar) [:0]const u8 {
+    return std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, self.overlay_entry)));
 }
 
 pub fn setColor(self: *Bar, rgb: [3]f32) void {
