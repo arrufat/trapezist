@@ -105,21 +105,19 @@ pub const Base14 = enum {
     }
 };
 
-/// Width in ems of one line of UTF-8 `text` in a FreeText appearance, in standard font
-/// `font_name` ("Helv", "TiRo"…)
-pub fn freeTextWidth(fz: *Context, font_name: []const u8, text: []const u8) Error!f32 {
-    const font = try call(fz, .fz_new_base14_font, .{Base14.fromDa(font_name).name()}) orelse return fail(fz, "no such font");
-    defer c.fz_drop_font(fz, font);
-    var width: f32 = 0;
-    var i: usize = 0;
-    while (i < text.len) {
-        var rune: c_int = undefined;
-        i += @intCast(c.fz_chartorunen(&rune, text[i..].ptr, text.len - i));
-        const gid = try call(fz, .fz_encode_character, .{ font, rune });
-        // MuPDF draws missing glyphs (mostly CJK) from fallback fonts, an em wide
-        width += if (gid != 0) try call(fz, .fz_advance_glyph, .{ font, gid, @as(c_int, 0) }) else 1;
-    }
-    return width;
+/// Add one line of UTF-8 `text` to `tx` at `size` points, flipped for a page drawn y down,
+/// as MuPDF lays out appearances: missing glyphs come from fallback fonts. Returns its width
+pub fn showString(fz: *Context, tx: *c.fz_text, font: *c.fz_font, text: [*:0]const u8, size: f32) Error!f32 {
+    const trm: Matrix = .{ .a = size, .b = 0, .c = 0, .d = -size, .e = 0, .f = 0 };
+    const end = try call(fz, .fz_show_string, .{ tx, font, trm, text, @as(c_int, 0), @as(c_int, 0), @as(c.fz_bidi_direction, c.FZ_BIDI_LTR), @as(c.fz_text_language, c.FZ_LANG_UNSET) });
+    return end.e;
+}
+
+/// Width of one line of UTF-8 `text` at `size` points
+pub fn textWidth(fz: *Context, font: *c.fz_font, text: [*:0]const u8, size: f32) Error!f32 {
+    const tx = try call(fz, .fz_new_text, .{}) orelse return fail(fz, "Out of memory");
+    defer c.fz_drop_text(fz, tx);
+    return showString(fz, tx, font, text, size);
 }
 
 /// `color` with `n` components, 0 (none), 1 (gray), 3 (RGB) or 4 (CMYK), as RGB

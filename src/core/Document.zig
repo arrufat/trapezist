@@ -2767,13 +2767,19 @@ pub fn refitFreeText(
 
 /// Widest line in ems and line count, as MuPDF lays out unwrapped FreeText
 pub fn freeTextSize(self: *Document, text: []const u8, font_name: [:0]const u8) struct { width_em: f32, lines: usize } {
+    const fz = self.root_ctx.fz;
+    const font = mupdf.call(fz, .fz_new_base14_font, .{mupdf.Base14.fromDa(font_name).name()}) catch null;
+    defer mc.fz_drop_font(fz, font);
     var width: f32 = 0;
     var lines: usize = 0;
     var rest = text;
     // Lines end at "\n", "\r" or "\r\n"
     while (rest.len > 0) : (lines += 1) {
         const end = std.mem.findAny(u8, rest, "\r\n") orelse rest.len;
-        width = @max(width, mupdf.freeTextWidth(mupdf.context(self.root_ctx), font_name, rest[0..end]) catch 0);
+        if (font) |f| if (self.allocator.dupeSentinel(u8, rest[0..end], 0)) |line| {
+            defer self.allocator.free(line);
+            width = @max(width, mupdf.textWidth(fz, f, line, 1) catch 0);
+        } else |_| {};
         const crlf = std.mem.startsWith(u8, rest[end..], "\r\n");
         rest = rest[@min(rest.len, end + @as(usize, if (crlf) 2 else 1))..];
     }

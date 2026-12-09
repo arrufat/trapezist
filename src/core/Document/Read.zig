@@ -64,7 +64,7 @@ pub const Recording = enum { display_list, text };
 pub fn markWidth(self: Read, text: [:0]const u8, size: f32) mupdf.Error!f32 {
     const font = try self.call(.fz_new_base14_font, .{"Helvetica"}) orelse return error.MuPdf;
     defer mc.fz_drop_font(self.fz, font);
-    return @import("Edit.zig").textWidth(self.fz, font, text, size);
+    return mupdf.textWidth(self.fz, font, text, size);
 }
 
 fn Recorded(comptime kind: Recording) type {
