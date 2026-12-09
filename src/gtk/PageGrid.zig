@@ -91,7 +91,10 @@ drag_y: f64 = 0.0,
 band_x: f64 = 0.0,
 band_y: f64 = 0.0,
 band_base: std.DynamicBitSetUnmanaged = .{},
-autoscroll_source: c.guint = 0,
+/// Tick callback on the canvas while autoscrolling
+autoscroll_tick: c.guint = 0,
+/// Frame time of the last autoscroll step, µs; 0 before the first
+autoscroll_frame_us: i64 = 0,
 /// Insertion point for PDFs chosen in the file dialog
 insert_at: usize = 0,
 
@@ -744,12 +747,15 @@ fn dropDrag(self: *PageGrid) void {
     self.stopAutoscroll();
 }
 
-/// Scroll while the pointer is near the top or bottom edge
+/// Scroll while the pointer is near the top or bottom edge, a step each frame
 fn updateAutoscroll(self: *PageGrid) void {
     if (self.autoscrollSpeed() == 0.0) return self.stopAutoscroll();
-    if (self.autoscroll_source == 0) self.autoscroll_source = c.g_timeout_add(16, &onAutoscroll, self);
+    if (self.autoscroll_tick != 0) return;
+    self.autoscroll_frame_us = 0;
+    self.autoscroll_tick = c.gtk_widget_add_tick_callback(self.canvas, &onAutoscroll, self, &onAutoscrollRemoved);
 }
 
+/// Canvas px per 60th of a second
 fn autoscrollSpeed(self: *const PageGrid) f64 {
     if (self.drag_mode == .none) return 0.0;
     const h: f64 = @floatFromInt(Canvas.getViewport(self.canvas).h);
@@ -758,21 +764,26 @@ fn autoscrollSpeed(self: *const PageGrid) f64 {
     return 0.0;
 }
 
-fn onAutoscroll(userdata: ?*anyopaque) callconv(.c) c.gboolean {
+fn onAutoscroll(_: ?*c.GtkWidget, clock: ?*c.GdkFrameClock, userdata: ?*anyopaque) callconv(.c) c.gboolean {
     const self: *PageGrid = cast(*PageGrid, userdata orelse return 0);
     const speed = self.autoscrollSpeed();
-    if (speed == 0.0) {
-        self.autoscroll_source = 0;
-        return 0;
-    }
-    Canvas.scrollBy(self.canvas, 0.0, speed);
+    if (speed == 0.0) return 0;
+    // The same speed at any refresh rate; a frame missed long ago doesn't jump
+    const now = c.gdk_frame_clock_get_frame_time(clock);
+    const frames: f64 = if (self.autoscroll_frame_us == 0) 1.0 else @min(@as(f64, @floatFromInt(now - self.autoscroll_frame_us)) / (1e6 / 60.0), 4.0);
+    self.autoscroll_frame_us = now;
+    Canvas.scrollBy(self.canvas, 0.0, speed * frames);
     if (self.drag_mode == .band) self.updateBand() else Canvas.queueDraw(self.canvas);
     return 1;
 }
 
+fn onAutoscrollRemoved(userdata: ?*anyopaque) callconv(.c) void {
+    const self: *PageGrid = cast(*PageGrid, userdata orelse return);
+    self.autoscroll_tick = 0;
+}
+
 fn stopAutoscroll(self: *PageGrid) void {
-    if (self.autoscroll_source != 0) _ = c.g_source_remove(self.autoscroll_source);
-    self.autoscroll_source = 0;
+    if (self.autoscroll_tick != 0) c.gtk_widget_remove_tick_callback(self.canvas, self.autoscroll_tick);
 }
 
 fn onCtrlScroll(ctrl: *c.GtkEventControllerScroll, _: f64, dy: f64, userdata: ?*anyopaque) callconv(.c) c.gboolean {
