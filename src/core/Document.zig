@@ -2300,10 +2300,6 @@ fn editAnnot(self: *Document, page_index: usize, obj_num: i32, step: [*:0]const 
     self.edited(page_index);
 }
 
-fn fontOrDefault(font_name: [:0]const u8) [*:0]const u8 {
-    return if (font_name.len > 0) font_name.ptr else default_font;
-}
-
 /// Natural size scaled down to fit `max_w` x `max_h` points, top-left at the point,
 /// kept on the page
 pub fn addImageStamp(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32) !i32 {
@@ -2492,22 +2488,22 @@ pub fn replaceText(
     remove: SelectionRect,
     rect: SelectionRect,
     text: [:0]const u8,
-    font_name: [:0]const u8,
+    font: FreeTextFont,
     font_size: f32,
     rgb: [3]f32,
 ) !?i32 {
-    const spec = freeTextSpec(rect, text, font_name, font_size, rgb);
+    const spec = freeTextSpec(rect, text, font, font_size, rgb);
     const obj = try self.editStep("Edit Text", false, error.AnnotFailed, Edit.replaceText, .{ page_index, as(mc.fz_rect, remove), spec });
     self.edited(page_index);
     return obj;
 }
 
-fn freeTextSpec(rect: SelectionRect, text: [:0]const u8, font_name: [:0]const u8, font_size: f32, rgb: [3]f32) Edit.AnnotSpec {
+fn freeTextSpec(rect: SelectionRect, text: [:0]const u8, font: FreeTextFont, font_size: f32, rgb: [3]f32) Edit.AnnotSpec {
     return .{
         .type = mc.PDF_ANNOT_FREE_TEXT,
         .rect = as(mc.fz_rect, rect),
         .contents = text.ptr,
-        .font = .{ .name = fontOrDefault(font_name), .size = if (font_size > 1) font_size else default_font_size },
+        .font = .{ .name = font.pdfName(), .size = if (font_size > 1) font_size else default_font_size },
         .rgb = rgb,
     };
 }
@@ -2536,11 +2532,11 @@ pub fn addFreeText(
     page_index: usize,
     rect: SelectionRect,
     text_z: [:0]const u8,
-    font_name_z: [:0]const u8,
+    font: FreeTextFont,
     font_size: f32,
     rgb: [3]f32,
 ) !i32 {
-    return self.addAnnot(page_index, "Add Text", false, freeTextSpec(rect, text_z, font_name_z, font_size, rgb));
+    return self.addAnnot(page_index, "Add Text", false, freeTextSpec(rect, text_z, font, font_size, rgb));
 }
 
 /// MuPDF puts FreeText's lines 1.2 em apart
@@ -2559,15 +2555,15 @@ pub fn freeTextRect(x_pt: f32, y_pt: f32, width_pt: f32, height_pt: f32, font_si
 }
 
 /// Rectangle `text` needs at (x_pt, y_pt), measured by MuPDF in the font it draws with
-pub fn fitFreeText(self: *Document, text: []const u8, x_pt: f32, y_pt: f32, font_name: [:0]const u8, font_size: f32) SelectionRect {
-    const size = self.freeTextSize(text, font_name);
+pub fn fitFreeText(self: *Document, text: []const u8, x_pt: f32, y_pt: f32, font: FreeTextFont, font_size: f32) SelectionRect {
+    const size = self.freeTextSize(text, font);
     const lines: f32 = @floatFromInt(size.lines);
     return freeTextRect(x_pt, y_pt, size.width_em * font_size, lines * font_size * FREE_TEXT_LINE_EM, font_size);
 }
 
 /// As `fitFreeText`, moved back onto page `page_index` if it runs off
-pub fn fitFreeTextOnPage(self: *Document, page_index: usize, text: []const u8, x_pt: f32, y_pt: f32, font_name: [:0]const u8, font_size: f32) SelectionRect {
-    return self.fitFreeText(text, x_pt, y_pt, font_name, font_size).shiftedOnto(self.page_sizes[page_index]);
+pub fn fitFreeTextOnPage(self: *Document, page_index: usize, text: []const u8, x_pt: f32, y_pt: f32, font: FreeTextFont, font_size: f32) SelectionRect {
+    return self.fitFreeText(text, x_pt, y_pt, font, font_size).shiftedOnto(self.page_sizes[page_index]);
 }
 
 /// Free text `obj_num`'s text and style, its box sized anew from the same corner and kept
@@ -2577,21 +2573,21 @@ pub fn refitFreeText(
     page_index: usize,
     obj_num: i32,
     text_z: [:0]const u8,
-    font_name_z: [:0]const u8,
+    font: FreeTextFont,
     font_size: f32,
     rgb: [3]f32,
 ) !void {
     const corner = for (self.getPageAnnots(page_index)) |a| {
         if (a.obj_num == obj_num) break a.rect;
     } else return error.AnnotFailed;
-    const box = self.fitFreeTextOnPage(page_index, text_z, corner.x0, corner.y0, font_name_z, font_size);
-    try self.updateFreeText(page_index, obj_num, box, text_z, font_name_z, font_size, rgb, false);
+    const box = self.fitFreeTextOnPage(page_index, text_z, corner.x0, corner.y0, font, font_size);
+    try self.updateFreeText(page_index, obj_num, box, text_z, font, font_size, rgb, false);
 }
 
 /// Widest line in ems and line count, as MuPDF lays out unwrapped FreeText
-pub fn freeTextSize(self: *Document, text: []const u8, font_name: [:0]const u8) struct { width_em: f32, lines: usize } {
+pub fn freeTextSize(self: *Document, text: []const u8, family: FreeTextFont) struct { width_em: f32, lines: usize } {
     const fz = self.root_ctx.fz;
-    const font = mupdf.call(fz, .fz_new_base14_font, .{mupdf.Base14.fromDa(font_name).name()}) catch null;
+    const font = mupdf.call(fz, .fz_new_base14_font, .{mupdf.Base14.fromDa(family.pdfName()).name()}) catch null;
     defer mc.fz_drop_font(fz, font);
     var width: f32 = 0;
     var lines: usize = 0;
@@ -2615,12 +2611,12 @@ pub fn updateFreeText(
     obj_num: i32,
     rect: SelectionRect,
     text_z: [:0]const u8,
-    font_name_z: [:0]const u8,
+    font: FreeTextFont,
     font_size: f32,
     rgb: [3]f32,
     merge: bool,
 ) !void {
-    try self.editAnnot(page_index, obj_num, "Edit Text", merge, .{ .rect = true, .font = true, .contents = true }, freeTextSpec(rect, text_z, font_name_z, font_size, rgb));
+    try self.editAnnot(page_index, obj_num, "Edit Text", merge, .{ .rect = true, .font = true, .contents = true }, freeTextSpec(rect, text_z, font, font_size, rgb));
 }
 
 /// Widths under 0.2 become 2 points; zero opacity becomes opaque

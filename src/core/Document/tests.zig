@@ -62,7 +62,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
             0,
             .{ .x0 = 72.0, .y0 = 100.0, .x1 = 260.0, .y1 = 130.0 },
             "Hello Trapezist",
-            "TiRo",
+            .serif,
             14.0,
             .{ 0.1, 0.1, 0.1 },
         );
@@ -96,7 +96,7 @@ test "mupdf annotations create, update, move, delete, save and reload" {
             ft_id,
             .{ .x0 = 72.0, .y0 = 100.0, .x1 = 280.0, .y1 = 130.0 },
             "Updated Text",
-            "Cour",
+            .mono,
             14.0,
             .{ 0.0, 0.0, 0.8 },
             false,
@@ -477,15 +477,13 @@ test "FreeText is measured in the standard font MuPDF draws it in" {
     defer doc.deinit();
 
     // Helvetica's H, e, l, l, o: 722 + 556 + 222 + 222 + 556 thousandths of an em
-    const hello = doc.freeTextSize("Hello", "Helv");
+    const hello = doc.freeTextSize("Hello", .sans);
     try std.testing.expectApproxEqAbs(@as(f32, 2.278), hello.width_em, 0.001);
     try std.testing.expectEqual(@as(usize, 1), hello.lines);
     // Courier is fixed-width; the widest line counts; a trailing line break adds no line
-    const lines = doc.freeTextSize("ab\r\nabcd\rx\n", "Cour");
+    const lines = doc.freeTextSize("ab\r\nabcd\rx\n", .mono);
     try std.testing.expectApproxEqAbs(@as(f32, 2.4), lines.width_em, 0.001);
     try std.testing.expectEqual(@as(usize, 3), lines.lines);
-    // Bold and italic names fall back to Helvetica
-    try std.testing.expectEqual(hello.width_em, doc.freeTextSize("Hello", "HeBo").width_em);
 }
 
 test "an EPUB's title is read whole, which MuPDF's isn't" {
@@ -766,7 +764,7 @@ test "text under the pointer follows edits and undo" {
     defer doc.deinit();
 
     try std.testing.expect(!doc.textAt(0, 120, 110));
-    _ = try doc.addFreeText(0, .{ .x0 = 100, .y0 = 100, .x1 = 400, .y1 = 130 }, "Some text", "Helv", 18, .{ 0, 0, 0 });
+    _ = try doc.addFreeText(0, .{ .x0 = 100, .y0 = 100, .x1 = 400, .y1 = 130 }, "Some text", .sans, 18, .{ 0, 0, 0 });
     try std.testing.expect(doc.textAt(0, 120, 115));
     _ = try doc.undo();
     try std.testing.expect(!doc.textAt(0, 120, 115));
@@ -784,8 +782,8 @@ test "undo and redo tell which page they changed" {
     defer doc.deinit();
 
     const rect: SelectionRect = .{ .x0 = 100, .y0 = 100, .x1 = 300, .y1 = 130 };
-    const first = try doc.addFreeText(0, rect, "one", "Helv", 12, .{ 0, 0, 0 });
-    _ = try doc.addFreeText(1, rect, "two", "Helv", 12, .{ 0, 0, 0 });
+    const first = try doc.addFreeText(0, rect, "one", .sans, 12, .{ 0, 0, 0 });
+    _ = try doc.addFreeText(1, rect, "two", .sans, 12, .{ 0, 0, 0 });
     // A merged move joins the step that made the annotation on page 0
     try doc.transformAnnot(0, first, mupdf.translate(5, 5), 1.0, false);
     try doc.transformAnnot(0, first, mupdf.translate(5, 5), 1.0, true);
@@ -794,7 +792,7 @@ test "undo and redo tell which page they changed" {
     try std.testing.expectEqual(Changed{ .page = 1 }, try doc.undo());
     try std.testing.expectEqual(Changed{ .page = 1 }, try doc.redo());
     // A new edit after undoing replaces the step that could have been redone
-    _ = try doc.addFreeText(1, rect, "three", "Helv", 12, .{ 0, 0, 0 });
+    _ = try doc.addFreeText(1, rect, "three", .sans, 12, .{ 0, 0, 0 });
     try std.testing.expectEqual(Changed{ .page = 1 }, try doc.undo());
     try std.testing.expectEqual(Changed{ .page = 1 }, try doc.undo());
     try std.testing.expectEqual(Changed{ .page = 0 }, try doc.undo());
@@ -830,7 +828,7 @@ test "every change is told to on_change, once" {
     doc.on_change = .{ .context = &heard, .func = Heard.onChange };
 
     const rect: SelectionRect = .{ .x0 = 100, .y0 = 100, .x1 = 300, .y1 = 130 };
-    const text = try doc.addFreeText(0, rect, "one", "Helv", 12, .{ 0, 0, 0 });
+    const text = try doc.addFreeText(0, rect, "one", .sans, 12, .{ 0, 0, 0 });
     _ = try doc.moveAnnotToPage(0, text, 1, mupdf.translate(0, 50));
     _ = try doc.undo();
     try doc.rotatePages(&.{1}, 90);
@@ -1219,7 +1217,7 @@ test "a line of page text is found, and replaced alone, as one undo step" {
     _ = try doc.addRedaction(0, &.{.{ .x0 = 400, .y0 = 400, .x1 = 450, .y1 = 450 }}, .{});
 
     const rect: SelectionRect = .{ .x0 = 72, .y0 = 96.4, .x1 = 250, .y1 = 112 };
-    const obj = try doc.replaceText(0, line.band(), rect, "Meeting on Friday.", "Helv", 12, line.color);
+    const obj = try doc.replaceText(0, line.band(), rect, "Meeting on Friday.", .sans, 12, line.color);
     try std.testing.expect(obj != null);
     const Text = struct {
         fn at(d: *Document, x: f32, y: f32) ![:0]u8 {
@@ -1251,7 +1249,7 @@ test "a line of page text is found, and replaced alone, as one undo step" {
     try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
 
     // Emptied, the line is only removed
-    try std.testing.expect(try doc.replaceText(0, line.band(), rect, "", "Helv", 12, line.color) == null);
+    try std.testing.expect(try doc.replaceText(0, line.band(), rect, "", .sans, 12, line.color) == null);
     try std.testing.expect(!doc.textAt(0, 80, 102));
 }
 
@@ -1269,7 +1267,7 @@ test "annotations move to another page, and are copied and pasted within and acr
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
 
-    const text = try doc.addFreeText(0, .{ .x0 = 100, .y0 = 100, .x1 = 200, .y1 = 120 }, "Moved", "Helv", 12, .{ 0, 0, 0 });
+    const text = try doc.addFreeText(0, .{ .x0 = 100, .y0 = 100, .x1 = 200, .y1 = 120 }, "Moved", .sans, 12, .{ 0, 0, 0 });
     const hl = try doc.addTextMarkup(0, .highlight, &.{.{ .x0 = 100, .y0 = 300, .x1 = 200, .y1 = 316 }}, .{ 1, 1, 0 });
     try std.testing.expectEqualStrings("", doc.lastError());
     // A failed edit says why, and leaves no undo step behind
@@ -2173,9 +2171,9 @@ test "compress writes a copy of the file and leaves the open document alone" {
     {
         const doc = try Document.open(alloc, io, src_path, null, &err_buf);
         defer doc.deinit();
-        _ = try doc.addFreeText(0, .{ .x0 = 72.0, .y0 = 100.0, .x1 = 260.0, .y1 = 130.0 }, "Kept", "Helv", 12.0, .{ 0, 0, 0 });
+        _ = try doc.addFreeText(0, .{ .x0 = 72.0, .y0 = 100.0, .x1 = 260.0, .y1 = 130.0 }, "Kept", .sans, 12.0, .{ 0, 0, 0 });
         try doc.save(src_path, true);
-        _ = try doc.addFreeText(0, .{ .x0 = 72.0, .y0 = 200.0, .x1 = 260.0, .y1 = 230.0 }, "Unsaved", "Helv", 12.0, .{ 0, 0, 0 });
+        _ = try doc.addFreeText(0, .{ .x0 = 72.0, .y0 = 200.0, .x1 = 260.0, .y1 = 230.0 }, "Unsaved", .sans, 12.0, .{ 0, 0, 0 });
         try doc.rewrite(src_path, dst_path, null, .{ .compress = .{
             .garbage = 4,
             .max_effort = true,
@@ -2568,7 +2566,7 @@ test "flattening draws the annotations into the page, where they are no longer a
     {
         const doc = try Document.open(alloc, io, src_path, null, &err_buf);
         defer doc.deinit();
-        _ = try doc.addFreeText(0, .{ .x0 = 72.0, .y0 = 100.0, .x1 = 260.0, .y1 = 130.0 }, "Flattened", "Helv", 12.0, .{ 0, 0, 0 });
+        _ = try doc.addFreeText(0, .{ .x0 = 72.0, .y0 = 100.0, .x1 = 260.0, .y1 = 130.0 }, "Flattened", .sans, 12.0, .{ 0, 0, 0 });
         try doc.save(src_path, true);
         try doc.rewrite(src_path, dst_path, null, .{ .bake_annots = true, .bake_widgets = true });
     }

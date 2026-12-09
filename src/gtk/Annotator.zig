@@ -584,15 +584,14 @@ fn restyleFreeTextAt(self: *Annotator, sel: AnnotHit, font: Document.FreeTextFon
     const page = sel.page_index;
     if (page >= w.layout.page_sizes_pt.len) return;
     const text: [:0]const u8 = a.contents orelse "";
-    const name_z = font.pdfName();
     const same_font = fontOf(a) == font and a.font_size == font_size;
     const rect = if (same_font and origin.x == a.rect.x0 and origin.y == a.rect.y0)
         a.rect
     else
         // Keep grown text on the page
-        doc.fitFreeTextOnPage(page, text, origin.x, origin.y, name_z, font_size);
+        doc.fitFreeTextOnPage(page, text, origin.x, origin.y, font, font_size);
     const ref = sel.ref();
-    doc.updateFreeText(page, a.obj_num, rect, text, name_z, font_size, color, join and self.joinsLastEdit(.restyle, ref)) catch {
+    doc.updateFreeText(page, a.obj_num, rect, text, font, font_size, color, join and self.joinsLastEdit(.restyle, ref)) catch {
         w.showDocError(tr("Couldn't restyle the text"));
         // Re-render in case it was hidden while resized
         return w.rerenderPages(&.{page});
@@ -2025,12 +2024,11 @@ fn commitInlineText(self: *Annotator) ?AnnotRef {
         return null;
     }
 
-    const font_z = t.font.pdfName();
     // Where it was typed, even if off the page
     const rect = done.annotRect();
     const result = if (editing)
-        doc.updateFreeText(t.page_index, t.obj_num, rect, done.text, font_z, t.font_size, t.color, false)
-    else if (doc.addFreeText(t.page_index, rect, done.text, font_z, t.font_size, t.color)) |obj_num| {
+        doc.updateFreeText(t.page_index, t.obj_num, rect, done.text, t.font, t.font_size, t.color, false)
+    else if (doc.addFreeText(t.page_index, rect, done.text, t.font, t.font_size, t.color)) |obj_num| {
         ref.obj_num = obj_num;
     } else |e| e;
     _ = result catch {
@@ -2049,7 +2047,7 @@ fn commitLineEdit(self: *Annotator, done: InlineText.Committed) ?AnnotRef {
     if (!done.modified) return null;
     const doc = w.doc orelse return null;
     const text: [:0]const u8 = if (done.isBlank()) "" else done.text;
-    const obj = doc.replaceText(t.page_index, t.replaces.?.band, done.annotRect(), text, t.font.pdfName(), t.font_size, t.color) catch {
+    const obj = doc.replaceText(t.page_index, t.replaces.?.band, done.annotRect(), text, t.font, t.font_size, t.color) catch {
         w.showDocError(tr("Couldn't edit the text"));
         return null;
     };

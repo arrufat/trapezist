@@ -778,9 +778,8 @@ pub export fn tpz_add_reply(doc: *Document, page: i32, parent: i32, text: [*:0]c
 }
 
 /// The font's PDF name; null if `font` is none of TPZ_FONT_*
-fn freeTextFont(font: i32) ?[:0]const u8 {
-    const f = std.enums.fromInt(Document.FreeTextFont, font) orelse return null;
-    return f.pdfName();
+fn freeTextFont(font: i32) ?Document.FreeTextFont {
+    return std.enums.fromInt(Document.FreeTextFont, font);
 }
 
 fn validFontSize(size: f32) bool {
