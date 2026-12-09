@@ -7,7 +7,7 @@ pkgdesc='Read and edit PDFs and ebooks'
 arch=('x86_64' 'aarch64')
 url='https://github.com/arrufat/trapezist'
 license=('AGPL-3.0-or-later')
-depends=('cairo' 'glib2' 'glibc' 'gtk4' 'hicolor-icon-theme' 'libadwaita' 'libmupdf' 'pango')
+depends=('cairo' 'glib2' 'glibc' 'graphene' 'gtk4' 'hicolor-icon-theme' 'libadwaita' 'libmupdf' 'pango')
 makedepends=('gettext' 'git' 'pkgconf' 'zig')
 # From the tag in git rather than a tarball; the checksum pins the tag's commit
 source=("git+$url.git#tag=v$pkgver")
