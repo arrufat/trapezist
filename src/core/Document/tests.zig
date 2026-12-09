@@ -845,6 +845,44 @@ test "every change is told to on_change, once" {
     try std.testing.expectEqualSlices(usize, &.{ 1, 2 }, heard.pages[0..2]);
 }
 
+test "a redaction mark from another tool gets its overlay text as its /DA and /Q ask" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_redact_da_test.pdf");
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+        // 100 to 300 across, 152 to 192 down the page as shown
+        "<< /Type /Annot /Subtype /Redact /Rect [100 600 300 640] /OverlayText (XXXX) /DA (/Cour 10 Tf 0 0 1 rg) /Q 2 >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expectEqual(@as(usize, 1), try doc.applyRedactions());
+
+    // Right-aligned at 10 pt, not centered nor stretched to fit
+    try std.testing.expect(doc.textAt(0, 290, 172));
+    try std.testing.expect(!doc.textAt(0, 200, 172));
+    try std.testing.expect(!doc.textAt(0, 110, 172));
+
+    // Blue on the black fill, not white
+    const pix = doc.renderPage(doc.root_ctx, 0, 1.0, 0, false, null).?;
+    defer pix.deinit();
+    const stride: usize = @intCast(pix.stride);
+    var blue = false;
+    var white = false;
+    for (165..180) |y| for (270..300) |x| {
+        const px = pix.samples[y * stride + x * 4 ..][0..3];
+        if (px[1] < 60 and @max(px[0], px[2]) > 150 and @min(px[0], px[2]) < 60) blue = true;
+        if (px[0] > 200 and px[1] > 200 and px[2] > 200) white = true;
+    };
+    try std.testing.expect(blue);
+    try std.testing.expect(!white);
+}
+
 test "redaction marks remove what lies under them once applied, undoably, and saving drops it" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();

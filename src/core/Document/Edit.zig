@@ -344,7 +344,38 @@ const OverlayText = struct {
     /// On the page as shown, y down, as MuPDF gives annotations' quads
     box: Rect,
     text: [:0]u8,
-    fill: [3]f32,
+    /// From the mark's /DA, as Trapezist writes it when there is none
+    font: OverlayFont = .helvetica,
+    /// 0 to fit the box
+    size: f32 = 0,
+    ink: [3]f32,
+    /// /Q
+    alignment: enum { left, center, right } = .center,
+};
+
+/// The standard fonts MuPDF reads a /DA's font as
+const OverlayFont = enum {
+    helvetica,
+    times,
+    courier,
+    symbol,
+    dingbats,
+
+    fn base14(f: OverlayFont) [*:0]const u8 {
+        return switch (f) {
+            .helvetica => "Helvetica",
+            .times => "Times-Roman",
+            .courier => "Courier",
+            .symbol => "Symbol",
+            .dingbats => "ZapfDingbats",
+        };
+    }
+
+    fn fromDa(abbr: []const u8) OverlayFont {
+        const names = [_]struct { []const u8, OverlayFont }{ .{ "TiRo", .times }, .{ "Cour", .courier }, .{ "Symb", .symbol }, .{ "ZaDb", .dingbats } };
+        for (names) |n| if (std.mem.eql(u8, abbr, n[0])) return n[1];
+        return .helvetica;
+    }
 };
 
 fn freeOverlayTexts(alloc: std.mem.Allocator, texts: *std.ArrayList(OverlayText)) void {
@@ -359,6 +390,27 @@ fn overlayTexts(self: Edit, annot: *Annot, texts: *std.ArrayList(OverlayText)) E
     const text = std.mem.span(try self.call(.pdf_to_text_string, .{try self.call(.pdf_dict_gets, .{ obj, "OverlayText" })}));
     if (text.len == 0) return;
     const fill = try mupdf.redactFill(self.fz, annot) orelse @as([3]f32, @splat(0));
+    var style: OverlayText = .{ .box = undefined, .text = undefined, .ink = @splat(overlayInk(fill)) };
+    // As another tool asks: the spec's alignment is left unless /Q says otherwise
+    const da = std.mem.span(try self.call(.pdf_dict_get_text_string, .{ obj, name("DA") }));
+    if (da.len > 0) {
+        var font: [*c]const u8 = null;
+        var n: c_int = 0;
+        var color: [4]f32 = @splat(0);
+        try self.call(.pdf_parse_default_appearance, .{ da.ptr, &font, &style.size, &n, &color });
+        style.font = .fromDa(std.mem.span(font));
+        switch (n) {
+            1 => style.ink = @splat(color[0]),
+            3 => style.ink = color[0..3].*,
+            4 => try self.call(.fz_convert_color, .{ mc.fz_device_cmyk(self.fz), &color, mc.fz_device_rgb(self.fz), &style.ink, null, mc.fz_default_color_params }),
+            else => {},
+        }
+    }
+    style.alignment = switch (try self.call(.pdf_to_int, .{try mupdf.get(self.fz, obj, "Q")})) {
+        1 => .center,
+        2 => .right,
+        else => .left,
+    };
     const n: usize = @intCast(try self.call(.pdf_annot_quad_point_count, .{annot}));
     for (0..@max(n, 1)) |i| {
         const box = if (n == 0)
@@ -367,16 +419,18 @@ fn overlayTexts(self: Edit, annot: *Annot, texts: *std.ArrayList(OverlayText)) E
             mc.fz_rect_from_quad(try self.call(.pdf_annot_quad_point, .{ annot, @as(c_int, @intCast(i)) }));
         const copy = try self.allocator.dupeSentinel(u8, text, 0);
         errdefer self.allocator.free(copy);
-        try texts.append(self.allocator, .{ .box = box, .text = copy, .fill = fill });
+        style.box = box;
+        style.text = copy;
+        try texts.append(self.allocator, style);
     }
 }
 
-/// Each text centered in its box, as large as fits, in white on dark fills, else black
+/// Each text in its box, centered upright, never larger than fits so as to stay inside it
 fn drawOverlayTexts(self: Edit, index: usize, texts: []const OverlayText) Error!void {
     if (texts.len == 0) return;
     const fz = self.fz;
-    const font = try self.call(.fz_new_base14_font, .{"Helvetica"}) orelse return self.fail("No font");
-    defer mc.fz_drop_font(fz, font);
+    var fonts: std.EnumArray(OverlayFont, ?*mc.fz_font) = .initFill(null);
+    defer for (fonts.values) |f| if (f) |font| mc.fz_drop_font(fz, font);
     const pv = try self.pageView(index);
     var res: ?*mupdf.Obj = null;
     var buf: ?*mc.fz_buffer = null;
@@ -390,17 +444,27 @@ fn drawOverlayTexts(self: Edit, index: usize, texts: []const OverlayText) Error!
         const b = t.box;
         const bw = b.x1 - b.x0;
         const bh = b.y1 - b.y0;
+        const font = fonts.get(t.font) orelse loaded: {
+            const f = try self.call(.fz_new_base14_font, .{t.font.base14()}) orelse return self.fail("No font");
+            fonts.set(t.font, f);
+            break :loaded f;
+        };
         const em = try textWidth(fz, font, t.text, 1);
         if (em <= 0 or bw <= 0 or bh <= 0) continue;
-        const size = @min(bh * 0.7, bw * 0.9 / em);
+        const pad = @min(2, bw * 0.05);
+        const fits = @min(bh * 0.7, (bw - 2 * pad) / em);
+        const size = if (t.size > 0) @min(t.size, fits) else fits;
         const tx = try self.call(.fz_new_text, .{}) orelse return self.fail("No text");
         defer mc.fz_drop_text(fz, tx);
         _ = try self.call(.fz_show_string, .{ tx, font, Matrix{ .a = size, .b = 0, .c = 0, .d = -size, .e = 0, .f = 0 }, t.text.ptr, @as(c_int, 0), @as(c_int, 0), @as(mc.fz_bidi_direction, mc.FZ_BIDI_LTR), @as(mc.fz_text_language, mc.FZ_LANG_UNSET) });
-        // Helvetica's capitals stand about 0.72 em tall
-        const x = b.x0 - pv.view.x0 + (bw - em * size) / 2;
+        const x = b.x0 - pv.view.x0 + switch (t.alignment) {
+            .left => pad,
+            .center => (bw - em * size) / 2,
+            .right => bw - pad - em * size,
+        };
+        // Capitals stand about 0.72 em tall in the standard fonts
         const y = b.y0 - pv.view.y0 + (bh + size * 0.72) / 2;
-        const ink: [3]f32 = @splat(overlayInk(t.fill));
-        try self.call(.fz_fill_text, .{ dev, tx, mc.fz_translate(x, y), mc.fz_device_rgb(fz), &ink, @as(f32, 1), mc.fz_default_color_params });
+        try self.call(.fz_fill_text, .{ dev, tx, mc.fz_translate(x, y), mc.fz_device_rgb(fz), &t.ink, @as(f32, 1), mc.fz_default_color_params });
     }
     try self.call(.fz_close_device, .{dev});
     try self.stampForm(pv, res, buf);

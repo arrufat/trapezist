@@ -146,6 +146,7 @@ extern "C" {
     GET(int, pdf_is_embedded_file, (fz_context *fz, pdf_obj *fs), (fz, fs)) \
     DO(pdf_get_filespec_params, (fz_context *fz, pdf_obj *fs, pdf_filespec_params *out), (fz, fs, out)) \
     GET(fz_buffer *, pdf_load_embedded_file_contents, (fz_context *fz, pdf_obj *fs), (fz, fs)) \
+    DO(pdf_parse_default_appearance, (fz_context *fz, const char *da, const char **font, float *size, int *n, float *color), (fz, da, font, size, n, color)) \
     GET(pdf_obj *, pdf_new_text_string, (fz_context *fz, const char *s), (fz, s)) \
     GET(const char *, pdf_to_text_string, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     GET(const char *, pdf_dict_get_text_string, (fz_context *fz, pdf_obj *dict, pdf_obj *key), (fz, dict, key)) \
