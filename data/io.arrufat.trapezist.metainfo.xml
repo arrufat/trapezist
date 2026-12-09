@@ -66,6 +66,20 @@
   </branding>
 
   <releases>
+    <release version="0.2.0" date="2026-12-09">
+      <description>
+        <p>A start page with your recent documents, and two new PDF tools.</p>
+        <ul>
+          <li>Recent documents as cards, reopened where you stopped reading</li>
+          <li>Search recent documents by name or by their text, filter and sort them</li>
+          <li>Merge PDFs, and split a PDF by range, every few pages or into single pages</li>
+          <li>Tools that work on several documents selected on the start page</li>
+          <li>Compression by level, reporting how much smaller the file got</li>
+          <li>Printing that sends a PDF's own pages rather than pictures of them</li>
+          <li>Interface text ready for translation</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-06">
       <description>
         <p>First release.</p>
