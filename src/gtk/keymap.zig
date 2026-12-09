@@ -37,6 +37,8 @@ pub const Action = enum {
     /// From the sidebar menu's page, or the current one (menu only)
     page_crop,
     page_numbering,
+    page_watermark,
+    page_bates_numbers,
     crop_pages,
     add_watermark,
     add_bates_numbers,
@@ -160,6 +162,8 @@ pub const Action = enum {
             .page_insert_file => .{ .name = "page-insert-file", .pdf = true, .organize = true },
             .page_crop => .{ .name = "page-crop", .pdf = true, .organize = true },
             .page_numbering => .{ .name = "page-numbering", .pdf = true, .organize = true },
+            .page_watermark => .{ .name = "page-watermark", .pdf = true, .organize = true },
+            .page_bates_numbers => .{ .name = "page-bates-numbers", .pdf = true, .organize = true },
             .crop_pages => .{ .name = "crop-pages", .pdf = true },
             .add_watermark => .{ .name = "add-watermark", .pdf = true },
             .add_bates_numbers => .{ .name = "add-bates-numbers", .pdf = true },

@@ -201,28 +201,90 @@ pub fn showBookFont(button: *c.GtkWidget, show: bool) void {
     if (c.gtk_popover_menu_add_child(popover, controls, BOOK_FONT_ID) == 0) std.log.err("book font controls not added", .{});
 }
 
+/// A tool and the action it runs in each menu that has it
+const Tool = struct {
+    label: [*:0]const u8,
+    /// The open document's Tools
+    document: ?[*:0]const u8 = null,
+    /// A page thumbnail's menu, about that page
+    page: ?[*:0]const u8 = null,
+    /// A recent document's menu on the start page, about the files picked: the same
+    /// action as `document`, when the picked files suit the tool
+    files: ?Picked = null,
+};
+
+/// The files a tool takes from the start page
+const Picked = enum {
+    any,
+    /// At least one PDF
+    pdfs,
+    two_pdfs,
+    /// Just one file, a PDF
+    one_pdf,
+
+    fn suits(self: Picked, total: usize, pdfs: usize) bool {
+        return switch (self) {
+            .any => total >= 1,
+            .pdfs => pdfs >= 1,
+            .two_pdfs => pdfs >= 2,
+            .one_pdf => pdfs == 1 and total == 1,
+        };
+    }
+};
+
+/// Every tool, in sections, for every menu that lists them
+const tool_sections = [_][]const Tool{
+    &.{.{ .label = i18n.mark("_Export…"), .document = "win.export", .files = .any }},
+    &.{
+        .{ .label = i18n.mark("_Merge PDFs…"), .document = "win.merge", .files = .two_pdfs },
+        .{ .label = i18n.mark("_Split PDF…"), .document = "win.split", .files = .one_pdf },
+    },
+    &.{
+        .{ .label = i18n.mark("Co_mpress…"), .document = "win.compress", .files = .pdfs },
+        .{ .label = i18n.mark("_Flatten…"), .document = "win.flatten", .files = .pdfs },
+        .{ .label = i18n.mark("_Repair…"), .document = "win.repair", .files = .pdfs },
+    },
+    &.{
+        .{ .label = i18n.mark("Crop _Margins…"), .document = "win.crop-pages", .page = "win.page-crop" },
+        .{ .label = i18n.mark("_Number Pages…"), .page = "win.page-numbering" },
+        .{ .label = i18n.mark("Add _Watermark…"), .document = "win.add-watermark", .page = "win.page-watermark" },
+        .{ .label = i18n.mark("Add _Bates Numbers…"), .document = "win.add-bates-numbers", .page = "win.page-bates-numbers" },
+    },
+    &.{
+        .{ .label = i18n.mark("_Protect with Password…"), .document = "win.protect", .files = .pdfs },
+        .{ .label = i18n.mark("_Remove Password…"), .document = "win.remove-password" },
+    },
+};
+
+/// Which menu: the start page's tells how many files are picked, and of them PDFs
+pub const ToolsFor = union(enum) {
+    document,
+    page,
+    files: struct { total: usize, pdfs: usize },
+};
+
+/// The tools that `menu` has, a section per group
+pub fn appendTools(root: *c.GMenu, menu: ToolsFor) void {
+    for (tool_sections) |section| {
+        var entries: [8]Entry = undefined;
+        var n: usize = 0;
+        for (section) |tool| {
+            const action = switch (menu) {
+                .document => tool.document,
+                .page => tool.page,
+                .files => |f| if (tool.files) |p| (if (p.suits(f.total, f.pdfs)) tool.document else null) else null,
+            } orelse continue;
+            entries[n] = .{ tool.label, action };
+            n += 1;
+        }
+        if (n > 0) appendSection(root, entries[0..n]);
+    }
+}
+
 /// The document menu's Tools; caller unrefs the returned GMenu
 fn toolsMenu() *c.GMenu {
     const tools = c.g_menu_new().?;
-    appendSection(tools, &.{.{ i18n.mark("_Export…"), "win.export" }});
-    appendSection(tools, &.{
-        .{ i18n.mark("_Merge PDFs…"), "win.merge" },
-        .{ i18n.mark("_Split PDF…"), "win.split" },
-    });
-    appendSection(tools, &.{
-        .{ i18n.mark("Co_mpress…"), "win.compress" },
-        .{ i18n.mark("_Flatten…"), "win.flatten" },
-        .{ i18n.mark("_Repair…"), "win.repair" },
-    });
-    appendSection(tools, &.{
-        .{ i18n.mark("Crop _Margins…"), "win.crop-pages" },
-        .{ i18n.mark("Add _Watermark…"), "win.add-watermark" },
-        .{ i18n.mark("Add _Bates Numbers…"), "win.add-bates-numbers" },
-    });
-    appendSection(tools, &.{
-        .{ i18n.mark("_Protect with Password…"), "win.protect" },
-        .{ i18n.mark("_Remove Password…"), "win.remove-password" },
-    });
+    appendTools(tools, .document);
     return tools;
 }
 
@@ -372,10 +434,7 @@ pub fn showThumbContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidge
     });
     setEnabled(window, "page-delete", can_delete);
     appendSection(root, &.{.{ i18n.mark("_Delete Page"), "win.page-delete" }});
-    appendSection(root, &.{
-        .{ i18n.mark("Crop _Margins…"), "win.page-crop" },
-        .{ i18n.mark("_Number Pages…"), "win.page-numbering" },
-    });
+    appendTools(root, .page);
     appendSection(root, &.{
         .{ i18n.mark("_Extract Page…"), "win.page-extract" },
         .{ i18n.mark("_Insert Pages From File…"), "win.page-insert-file" },

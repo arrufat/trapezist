@@ -1022,28 +1022,7 @@ fn showCardMenu(self: *StartPage, card: *c.GtkWidget, x: f64, y: f64) void {
     const root = c.g_menu_new().?;
     if (total == 1) menus.appendSection(root, &.{.{ i18n.mark("_Open"), "card.open" }});
 
-    var tools: [8]menus.Entry = undefined;
-    var n: usize = 0;
-    tools[n] = .{ i18n.mark("_Export…"), "win.export" };
-    n += 1;
-    if (pdf_count >= 2) {
-        tools[n] = .{ i18n.mark("_Merge PDFs…"), "win.merge" };
-        n += 1;
-    }
-    if (pdf_count == 1 and total == 1) {
-        tools[n] = .{ i18n.mark("_Split PDF…"), "win.split" };
-        n += 1;
-    }
-    if (pdf_count >= 1) for ([_]menus.Entry{
-        .{ i18n.mark("Co_mpress…"), "win.compress" },
-        .{ i18n.mark("_Flatten…"), "win.flatten" },
-        .{ i18n.mark("_Repair…"), "win.repair" },
-        .{ i18n.mark("_Protect with Password…"), "win.protect" },
-    }) |e| {
-        tools[n] = e;
-        n += 1;
-    };
-    menus.appendSection(root, tools[0..n]);
+    menus.appendTools(root, .{ .files = .{ .total = total, .pdfs = pdf_count } });
 
     if (total == 1) menus.appendSection(root, &.{.{ i18n.mark("Open File _Location"), "card.open-location" }});
     menus.appendSection(root, &.{.{ i18n.mark("_Remove from Recent Documents"), "card.remove" }});

@@ -1437,9 +1437,11 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .page_insert_file => if (self.doc != null) self.page_grid.chooseFileToInsert(self.context_page + 1),
         .page_crop => self.showCrop(self.context_page),
         .page_numbering => numbering.show(self, self.context_page),
+        .page_watermark => self.showMarks(.watermark, self.context_page),
+        .page_bates_numbers => self.showMarks(.bates, self.context_page),
         .crop_pages => self.showCrop(self.currentPage()),
-        .add_watermark => self.showMarks(.watermark),
-        .add_bates_numbers => self.showMarks(.bates),
+        .add_watermark => self.showMarks(.watermark, self.currentPage()),
+        .add_bates_numbers => self.showMarks(.bates, self.currentPage()),
         .organize_at => if (self.organizing()) self.page_grid.showPage(self.context_page) else self.enterOrganize(self.context_page),
         .scroll_down => self.scrollVertically(SCROLL_STEP_PX),
         .scroll_up => self.scrollVertically(-SCROLL_STEP_PX),
@@ -2184,11 +2186,12 @@ fn onCropChosen(self: *Window, opts: crop.Options) void {
     self.cropping.start(self, pages, opts.crop);
 }
 
-/// Add Watermark or Add Bates Numbers, about the current page
-fn showMarks(self: *Window, kind: watermarks.Kind) void {
+/// Add Watermark or Add Bates Numbers, about page `page`
+fn showMarks(self: *Window, kind: watermarks.Kind, page: usize) void {
     const doc = self.doc orelse return;
+    if (page >= doc.pageCount()) return;
     self.annotator.finishPending();
-    self.crop_page = self.currentPage();
+    self.crop_page = page;
     watermarks.show(self.allocator, cast(*c.GtkWidget, self.window), kind, doc, self.crop_page, Window, self, onMarksChosen);
 }
 
