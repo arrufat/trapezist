@@ -7,7 +7,6 @@
 const std = @import("std");
 const mupdf = @import("core").mupdf;
 const Document = @import("core").Document;
-const geometry = @import("core").geometry;
 
 const allocator = std.heap.c_allocator;
 
@@ -844,17 +843,6 @@ export fn tpz_add_signature_memory(doc: *Document, page: i32, data: [*]const u8,
     return .ok;
 }
 
-export fn tpz_add_image_stamp(doc: *Document, page: i32, path: [*:0]const u8, x: f32, y: f32, max_w: f32, max_h: f32, id: *i32) Status {
-    id.* = 0;
-    const i = switch (editPage(doc, page)) {
-        .index => |i| i,
-        .status => |st| return st,
-    };
-    if (!(max_w > 0 and max_h > 0)) return .invalid_argument;
-    id.* = doc.addImageStamp(i, std.mem.span(path), x, y, max_w, max_h) catch return .edit_failed;
-    return .ok;
-}
-
 export fn tpz_add_image_stamp_memory(doc: *Document, page: i32, data: [*]const u8, len: usize, x: f32, y: f32, max_w: f32, max_h: f32, id: *i32) Status {
     id.* = 0;
     const i = switch (editPage(doc, page)) {
@@ -876,19 +864,6 @@ export fn tpz_add_shape(doc: *Document, page: i32, shape: i32, ax: f32, ay: f32,
     if (kind == .polygon) return .invalid_argument;
     if (!(width > 0)) return .invalid_argument;
     id.* = doc.addShape(i, kind, .{ .x = ax, .y = ay }, .{ .x = bx, .y = by }, rgb.*, width) catch return .edit_failed;
-    return .ok;
-}
-
-export fn tpz_add_polygon(doc: *Document, page: i32, points: ?[*]const f32, count: i32, rgb: *const [3]f32, width: f32, id: *i32) Status {
-    id.* = 0;
-    const i = switch (editPage(doc, page)) {
-        .index => |i| i,
-        .status => |st| return st,
-    };
-    const p = points orelse return .invalid_argument;
-    if (count < 3 or !(width > 0)) return .invalid_argument;
-    const corners: []const geometry.PointPt = @ptrCast(p[0 .. 2 * @as(usize, @intCast(count))]);
-    id.* = doc.addPolygon(i, corners, rgb.*, width) catch return .edit_failed;
     return .ok;
 }
 
@@ -2227,17 +2202,13 @@ test "C API draws shapes, stamps a picture, and marks, applies and redacts at on
     try std.testing.expectEqual(Status.ok, tpz_add_shape(d, 0, 2, 120, 120, 200, 180, &red, 3, &id));
     try std.testing.expectEqual(Status.invalid_argument, tpz_add_shape(d, 0, 7, 0, 0, 1, 1, &red, 2, &id));
     try std.testing.expectEqual(Status.invalid_argument, tpz_add_shape(d, 0, 1, 0, 0, 1, 1, &red, 0, &id));
-    const tri = [_]f32{ 50, 300, 150, 300, 100, 380 };
-    try std.testing.expectEqual(Status.ok, tpz_add_polygon(d, 0, &tri, 3, &red, 2, &id));
-    try std.testing.expectEqual(Status.invalid_argument, tpz_add_polygon(d, 0, &tri, 2, &red, 2, &id));
     var list: ?[*]Annot = null;
     var n: i32 = 0;
     try std.testing.expectEqual(Status.ok, tpz_page_annots(d, 0, &list, &n));
     defer tpz_free(list);
-    try std.testing.expectEqual(@as(i32, 3), n);
+    try std.testing.expectEqual(@as(i32, 2), n);
     try std.testing.expectEqual(@as(i32, 3), list.?[0].type);
     try std.testing.expectEqual(@as(i32, 5), list.?[1].type);
-    try std.testing.expectEqual(@as(i32, 6), list.?[2].type);
 
     // A 1×1 PNG
     const png = [_]u8{

@@ -361,11 +361,8 @@ tpz_status tpz_add_signature(tpz_document *doc, int32_t page, const char *path, 
 /* The same from an image file's len bytes at data, PNG or JPEG, which stay the caller's */
 tpz_status tpz_add_signature_memory(tpz_document *doc, int32_t page, const uint8_t *data, size_t len,
                                     float x, float y, float max_w, float max_h, int32_t *id);
-/* A picture from the image file at path, PNG or JPEG, fitted in the box at (x, y), max_w by
- * max_h, keeping its proportions */
-tpz_status tpz_add_image_stamp(tpz_document *doc, int32_t page, const char *path, float x, float y,
-                               float max_w, float max_h, int32_t *id);
-/* The same from an image file's len bytes at data, which stay the caller's */
+/* A picture from an image file's len bytes at data, PNG or JPEG, which stay the caller's, fitted
+ * in the box at (x, y), max_w by max_h, keeping its proportions */
 tpz_status tpz_add_image_stamp_memory(tpz_document *doc, int32_t page, const uint8_t *data, size_t len,
                                       float x, float y, float max_w, float max_h, int32_t *id);
 
@@ -377,9 +374,6 @@ enum {
 };
 tpz_status tpz_add_shape(tpz_document *doc, int32_t page, int32_t shape, float ax, float ay, float bx, float by,
                          const float rgb[3], float width, int32_t *id);
-/* A closed polygon through count points, x, y pairs; at least 3 */
-tpz_status tpz_add_polygon(tpz_document *doc, int32_t page, const float *points, int32_t count,
-                           const float rgb[3], float width, int32_t *id);
 
 /* Redaction. A mark shows what will go, and only goes when applied; tpz_redact removes at
  * once. Text, images and drawing under the rects go, as tpz_selection_rects gives them or
