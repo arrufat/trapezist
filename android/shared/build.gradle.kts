@@ -10,7 +10,7 @@ plugins {
 // commonMain, the document core and the platform's files, settings and sharing in
 // androidMain and wasmJsMain
 kotlin {
-    jvmToolchain(21)
+    jvmToolchain(25)
 
     android {
         namespace = "io.arrufat.trapezist.shared"
