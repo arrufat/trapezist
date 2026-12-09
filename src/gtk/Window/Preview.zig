@@ -16,11 +16,7 @@ const Opener = @import("Opener.zig");
 const Search = @import("core").Search;
 const draw = @import("../draw.zig");
 const ui = @import("../ui.zig");
-const i18n = @import("../i18n.zig");
-const tr = i18n.tr;
 const cast = ui.cast;
-
-const log = std.log.scoped(.preview);
 
 /// How long the selection stays on a card before its document opens
 const SETTLE_MS = 200;

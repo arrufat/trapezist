@@ -7,7 +7,6 @@ const ui = @import("ui.zig");
 const keymap = @import("keymap.zig");
 const i18n = @import("i18n.zig");
 const tr = i18n.tr;
-const Document = @import("core").Document;
 
 const gpa = std.heap.c_allocator;
 

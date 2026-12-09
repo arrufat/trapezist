@@ -2,7 +2,6 @@
 //! document opens, and shrinking back into it as the document closes
 const PageZoom = @This();
 
-const std = @import("std");
 const c = @import("c");
 
 const Window = @import("../Window.zig");

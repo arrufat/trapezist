@@ -13,7 +13,6 @@ const Search = @import("core").Search;
 const Opener = @import("../Opener.zig");
 const ui = @import("../../ui.zig");
 
-const log = std.log.scoped(.full_text);
 /// What MuPDF may keep per document: only text is read
 const STORE_BYTES = 8 * 1024 * 1024;
 /// Finished searches kept per document, for the queries typed before

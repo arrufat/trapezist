@@ -10,7 +10,6 @@ const recents = @import("../recents.zig");
 const Cover = @import("StartPage/Cover.zig");
 const Details = @import("StartPage/Details.zig");
 const FullText = @import("StartPage/FullText.zig");
-const Sidebar = @import("../Sidebar.zig");
 const ui = @import("../ui.zig");
 const menus = @import("../menus.zig");
 const i18n = @import("../i18n.zig");

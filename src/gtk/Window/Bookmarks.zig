@@ -1,7 +1,6 @@
 //! Bookmark editing from the page and outline menus; each change is one undo step
 const Bookmarks = @This();
 
-const std = @import("std");
 const c = @import("c");
 
 const Document = @import("core").Document;

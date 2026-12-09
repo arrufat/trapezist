@@ -1,18 +1,17 @@
 //! Crop Margins in progress: pages measured in slices between frames with a progress
 //! banner and Stop button, then all cropped as one undo step
-const Cropping = @This();
-
-const std = @import("std");
 const c = @import("c");
-
 const core = @import("core");
 const Document = core.Document;
 const RectPt = core.geometry.RectPt;
-const Window = @import("../Window.zig");
-const ui = @import("../ui.zig");
+
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
+const ui = @import("../ui.zig");
 const cast = ui.cast;
+const Window = @import("../Window.zig");
+
+const Cropping = @This();
 
 window: ?*Window = null,
 /// Pages to crop (owned), their measured content, and how many are measured
