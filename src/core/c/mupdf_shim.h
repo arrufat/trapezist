@@ -279,6 +279,11 @@ TPZ_CALLS(TPZ_DECLARE_DO, TPZ_DECLARE_GET)
 /* Fail with `msg`, as if MuPDF threw it; returns -1 */
 int tpz_fail(fz_context *fz, const char *msg);
 
+/* Forget which objects hold the fonts, colorspaces and images added so far, for undo, redo
+ * and abandoned operations, which free those objects and let others take their numbers.
+ * MuPDF's tables would still point there: text then shows in another font */
+void tpz_forget_added_resources(fz_context *fz, pdf_document *doc);
+
 #ifdef __cplusplus
 }
 #endif

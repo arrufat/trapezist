@@ -804,6 +804,7 @@ fn editStep(self: *Document, name: [*:0]const u8, merge: bool, err: anytype, com
         // Copy before abandoning the operation overwrites it
         copyZ(&self.last_error, if (e == error.OutOfMemory) "Out of memory" else mupdf.caughtMessage(self.root_ctx));
         mupdf.call(fz, .pdf_abandon_operation, .{pdf}) catch {};
+        mc.tpz_forget_added_resources(fz, pdf);
         return err;
     };
     mupdf.call(fz, .pdf_end_operation, .{pdf}) catch return self.fail(err);
@@ -1886,6 +1887,7 @@ fn undoStep(fz: *mc.fz_context, pdf: *mc.pdf_document, redo_it: bool) mupdf.Erro
         if (mc.pdf_can_undo(fz, pdf) == 0) return mupdf.fail(fz, "Nothing to undo");
         try mupdf.call(fz, .pdf_undo, .{pdf});
     }
+    mc.tpz_forget_added_resources(fz, pdf);
 }
 
 fn recountPages(self: *Document) mupdf.Error!usize {

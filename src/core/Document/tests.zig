@@ -961,6 +961,19 @@ test "redaction marks remove what lies under them once applied, undoably, and sa
         }
         try std.testing.expect(doc.textAt(0, 230, 220));
         _ = try doc.undo();
+        // Applied again after undoing, its text still shows in its own font: undo freed the
+        // font's object, and MuPDF had kept that number for it
+        _ = try doc.applyRedactions();
+        {
+            var found: std.ArrayList(Document.SearchMatch) = .empty;
+            defer {
+                for (found.items) |m| m.deinit(alloc);
+                found.deinit(alloc);
+            }
+            try doc.searchPage(alloc, 0, "REDACTED", .{}, &found);
+            try std.testing.expectEqual(@as(usize, 1), found.items.len);
+        }
+        _ = try doc.undo();
         _ = try doc.undo();
         _ = try doc.undo();
 
