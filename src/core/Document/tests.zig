@@ -486,6 +486,24 @@ test "FreeText is measured in the standard font MuPDF draws it in" {
     try std.testing.expectEqual(@as(usize, 3), lines.lines);
 }
 
+test "PDF-only calls on another document fail with NotPdf" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_not_pdf_test.epub");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    try writeEpub(io, path, "<dc:title>Book</dc:title>", "<p>Hi</p>");
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    try std.testing.expectError(error.NotPdf, doc.rotatePages(&.{0}, 90));
+    try std.testing.expectError(error.NotPdf, doc.setOutline(&.{}));
+    try std.testing.expectError(error.NotPdf, doc.croppedPages(alloc));
+    try std.testing.expectError(error.NotPdf, doc.contentBox(0));
+    try std.testing.expectError(error.NotPdf, doc.saveToMemory(false));
+}
+
 test "an EPUB's title is read whole, which MuPDF's isn't" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();

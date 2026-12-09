@@ -659,13 +659,14 @@ fn fail(self: *Document, err: anytype) @TypeOf(err) {
 }
 
 /// Run `f` as undo step `name`, or merged into the last one; abandoned on failure
-fn editStep(self: *Document, name: [*:0]const u8, merge: bool, err: anytype, comptime f: anytype, args: anytype) @TypeOf(err)!EditResult(f) {
+fn editStep(self: *Document, name: [*:0]const u8, merge: bool, err: anytype, comptime f: anytype, args: anytype) (@TypeOf(err) || error{NotPdf})!EditResult(f) {
     self.doc.lock();
     defer self.doc.unlock();
     const fz = mupdf.context(self.root_ctx);
-    const pdf = self.needPdf() catch return self.fail(err);
+    const ed = try self.editor();
+    const pdf = ed.pdf;
     beginStep(fz, pdf, name, merge) catch return self.fail(err);
-    const result = @call(.auto, f, .{self.editor()} ++ args) catch |e| {
+    const result = @call(.auto, f, .{ed} ++ args) catch |e| {
         // Copy before abandoning the operation overwrites it
         copyZ(&self.last_error, if (e == error.OutOfMemory) "Out of memory" else mupdf.caughtMessage(self.root_ctx));
         mupdf.call(fz, .pdf_abandon_operation, .{pdf}) catch {};
@@ -685,21 +686,22 @@ fn beginStep(fz: *mc.fz_context, pdf: *mc.pdf_document, name: [*:0]const u8, mer
     }
 }
 
-fn needPdf(self: *Document) mupdf.Error!*mc.pdf_document {
-    return self.doc.pdf(self.root_ctx.fz) orelse mupdf.fail(mupdf.context(self.root_ctx), "Not a PDF");
+/// Requires the document lock
+fn needPdf(self: *Document) error{NotPdf}!*mc.pdf_document {
+    return self.doc.pdf(self.root_ctx.fz) orelse error.NotPdf;
 }
 
 /// `f(fz, pdf, args...)` under the document lock; on failure, keeps the message and
 /// returns `err`
-fn withPdf(self: *Document, err: anytype, comptime f: anytype, args: anytype) @TypeOf(err)!void {
+fn withPdf(self: *Document, err: anytype, comptime f: anytype, args: anytype) (@TypeOf(err) || error{NotPdf})!void {
     self.doc.lock();
     defer self.doc.unlock();
-    const pdf = self.needPdf() catch return self.fail(err);
+    const pdf = try self.needPdf();
     @call(.auto, f, .{ mupdf.context(self.root_ctx), pdf } ++ args) catch return self.fail(err);
 }
 
 /// `editStep` that first unhides the annotation being edited, since its page may go
-fn pagesStep(self: *Document, name: [*:0]const u8, err: anytype, comptime f: anytype, args: anytype) @TypeOf(err)!EditResult(f) {
+fn pagesStep(self: *Document, name: [*:0]const u8, err: anytype, comptime f: anytype, args: anytype) (@TypeOf(err) || error{NotPdf})!EditResult(f) {
     self.hideAnnot(null);
     return self.editStep(name, false, err, f, args);
 }
@@ -725,10 +727,11 @@ fn read(self: *Document, ctx: *mupdf.Ctx, comptime f: anytype, args: anytype) @t
 }
 
 /// Must be a PDF. Requires the document lock.
-fn editor(self: *Document) Edit {
+/// Requires the document lock
+fn editor(self: *Document) error{NotPdf}!Edit {
     return .{
         .fz = mupdf.context(self.root_ctx),
-        .pdf = self.doc.pdf(self.root_ctx.fz).?,
+        .pdf = try self.needPdf(),
         .allocator = self.allocator,
         .now = Io.Clock.real.now(self.io).toSeconds(),
         .author = std.mem.sliceTo(&annot_author, 0),
@@ -1146,7 +1149,7 @@ pub fn toggleLayer(self: *Document, index: usize) !void {
     {
         self.doc.lock();
         defer self.doc.unlock();
-        const pdf = self.needPdf() catch return error.LayerFailed;
+        const pdf = try self.needPdf();
         mupdf.call(mupdf.context(self.root_ctx), .pdf_toggle_layer_config_ui, .{ pdf, @as(c_int, @intCast(index)) }) catch return error.LayerFailed;
     }
     self.invalidateAllPages();
@@ -1982,14 +1985,12 @@ pub fn pageNumbering(self: *Document, allocator: Allocator, index: usize) ?PageN
 /// Label pages from `index` on as `prefix` and a number from `start` in `style`, until
 /// the next range; one undo step
 pub fn setPageNumbering(self: *Document, index: usize, style: NumberStyle, prefix: [:0]const u8, start: u32) !void {
-    if (!self.is_pdf) return error.NotPdf;
     try self.editStep("Number Pages", false, error.LabelsFailed, Edit.setPageNumbering, .{ index, style, prefix, start });
     self.labelsChanged();
 }
 
 /// End the range of page labels that starts at `index`; one undo step
 pub fn removePageNumbering(self: *Document, index: usize) !void {
-    if (!self.is_pdf) return error.NotPdf;
     try self.editStep("Number Pages", false, error.LabelsFailed, Edit.removePageNumbering, .{index});
     self.labelsChanged();
 }
@@ -2003,7 +2004,6 @@ fn labelsChanged(self: *Document) void {
 /// One undo step; see `Edit.setOutline`. `items` may come from `getOutline`, which
 /// this frees.
 pub fn setOutline(self: *Document, items: []const OutlineItem) !void {
-    if (!self.is_pdf) return error.NotPdf;
     try self.pagesStep("Edit Bookmarks", error.OutlineFailed, Edit.setOutline, .{items});
     self.dropOutline();
     self.noteStep(.outline, null, &.{});
@@ -2148,12 +2148,11 @@ pub fn cropPagesTo(self: *Document, pages: []const usize, boxes: []const ?geomet
 
 /// Owned
 pub fn croppedPages(self: *Document, allocator: std.mem.Allocator) ![]bool {
-    if (!self.is_pdf) return error.NotPdf;
-    const cropped = try allocator.alloc(bool, self.pageCount());
-    errdefer allocator.free(cropped);
     self.doc.lock();
     defer self.doc.unlock();
-    const ed = self.editor();
+    const ed = try self.editor();
+    const cropped = try allocator.alloc(bool, self.pageCount());
+    errdefer allocator.free(cropped);
     for (cropped, 0..) |*is, i| is.* = ed.isCropped(i) catch return self.fail(error.PagesFailed);
     return cropped;
 }
@@ -2165,7 +2164,7 @@ pub fn contentBox(self: *Document, page: usize) !?geometry.RectPt {
     const area = blk: {
         self.doc.lock();
         defer self.doc.unlock();
-        break :blk self.editor().pageArea(page) catch return self.fail(error.PagesFailed);
+        break :blk (try self.editor()).pageArea(page) catch return self.fail(error.PagesFailed);
     };
     const dl = self.displayList(self.root_ctx, page, false) orelse return self.fail(error.PagesFailed);
     defer mupdf.dropDisplayList(self.root_ctx, dl);
@@ -2668,10 +2667,9 @@ pub fn moveAnnotToPage(self: *Document, src_page: usize, obj_num: i32, dst_page:
 
 /// One-page PDF for the clipboard, pasteable into any document. Caller owns it.
 pub fn copyAnnot(self: *Document, allocator: Allocator, page_index: usize, obj_num: i32) ![]u8 {
-    if (!self.is_pdf) return error.CopyFailed;
     self.doc.lock();
     defer self.doc.unlock();
-    return self.editor().clipAnnot(allocator, page_index, obj_num) catch |e| switch (e) {
+    return (try self.editor()).clipAnnot(allocator, page_index, obj_num) catch |e| switch (e) {
         error.OutOfMemory => e,
         error.MuPdf => self.fail(error.CopyFailed),
     };
@@ -2825,7 +2823,7 @@ pub fn save(
 
 /// The document as PDF bytes, for `std.c.free`. `incremental` needs a document opened
 /// from memory, and gives the bytes it was opened from followed by its changes.
-pub fn saveToMemory(self: *Document, incremental: bool) error{SaveFailed}![]u8 {
+pub fn saveToMemory(self: *Document, incremental: bool) error{ SaveFailed, NotPdf }![]u8 {
     if (incremental and self.memory == null) return error.SaveFailed;
     self.touchModDate();
     var bytes: []u8 = &.{};

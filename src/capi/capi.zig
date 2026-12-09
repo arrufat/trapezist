@@ -261,7 +261,7 @@ pub export fn tpz_can_save_incrementally(doc: *Document) bool {
 /// Incremental saves append to the original file; `path` must then be the opened file
 pub export fn tpz_save(doc: *Document, path: ?[*:0]const u8, incremental: bool) Status {
     const p = path orelse return .invalid_argument;
-    doc.save(std.mem.span(p), incremental) catch return .save_failed;
+    doc.save(std.mem.span(p), incremental) catch |e| return failed(e, .save_failed);
     return .ok;
 }
 
@@ -269,7 +269,7 @@ pub export fn tpz_save(doc: *Document, path: ?[*:0]const u8, incremental: bool) 
 pub export fn tpz_save_memory(doc: *Document, incremental: bool, out: *?[*]u8, len: *usize) Status {
     out.* = null;
     len.* = 0;
-    const bytes = doc.saveToMemory(incremental) catch return .save_failed;
+    const bytes = doc.saveToMemory(incremental) catch |e| return failed(e, .save_failed);
     out.* = bytes.ptr;
     len.* = bytes.len;
     return .ok;
@@ -336,7 +336,6 @@ pub export fn tpz_can_edit_bookmark(doc: *Document, index: i32, edit: i32) bool 
 
 pub export fn tpz_edit_bookmark(doc: *Document, index: i32, edit: i32, title: ?[*:0]const u8, at: *i32) Status {
     at.* = -1;
-    if (!doc.isPdf()) return .not_pdf;
     if (index < 0) return .invalid_argument;
     const e = bookmarkEdit(edit, title) orelse return .invalid_argument;
     const after = (doc.editBookmark(@intCast(index), e) catch |err| return editFailed(err)) orelse return .invalid_argument;
@@ -704,9 +703,8 @@ fn markup(kind: i32) ?Document.Markup {
     };
 }
 
-/// The page an edit may change: a PDF's, in range
+/// The page an edit may change, in range
 fn editPage(doc: *Document, page: i32) StatusError!usize {
-    if (!doc.isPdf()) return error.NotPdf;
     return pageIndex(doc, page) orelse error.OutOfRange;
 }
 
@@ -715,20 +713,20 @@ pub export fn tpz_add_text_markup(doc: *Document, page: i32, kind: i32, rects: ?
     const i = editPage(doc, page) catch |e| return status(e);
     const k = markup(kind) orelse return .invalid_argument;
     const many = rectList(rects, count) orelse return .invalid_argument;
-    id.* = doc.addTextMarkup(i, k, many, rgb.*) catch return .edit_failed;
+    id.* = doc.addTextMarkup(i, k, many, rgb.*) catch |e| return editFailed(e);
     return .ok;
 }
 
 pub export fn tpz_remark(doc: *Document, page: i32, id: *i32, kind: i32, rgb: *const [3]f32) Status {
     const i = editPage(doc, page) catch |e| return status(e);
     const k = markup(kind) orelse return .invalid_argument;
-    id.* = doc.remark(i, id.*, k, rgb.*, false) catch return .edit_failed;
+    id.* = doc.remark(i, id.*, k, rgb.*, false) catch |e| return editFailed(e);
     return .ok;
 }
 
 pub export fn tpz_delete_annot(doc: *Document, page: i32, id: i32) Status {
     const i = editPage(doc, page) catch |e| return status(e);
-    doc.deleteAnnot(i, id, false) catch return .edit_failed;
+    doc.deleteAnnot(i, id, false) catch |e| return editFailed(e);
     return .ok;
 }
 
@@ -745,14 +743,14 @@ pub export fn tpz_add_ink(doc: *Document, page: i32, stroke_counts: ?[*]const i3
     }
     if (total != point_count) return .invalid_argument;
     const xy: [*]const Point = @ptrCast(points orelse return .invalid_argument);
-    id.* = doc.addInk(i, @ptrCast(counts), xy[0..@intCast(point_count)], width, rgb.*, opacity) catch return .edit_failed;
+    id.* = doc.addInk(i, @ptrCast(counts), xy[0..@intCast(point_count)], width, rgb.*, opacity) catch |e| return editFailed(e);
     return .ok;
 }
 
 pub export fn tpz_set_annot_style(doc: *Document, page: i32, id: i32, rgb: ?*const [3]f32, border_width: f32) Status {
     const i = editPage(doc, page) catch |e| return status(e);
     if (rgb == null and !(border_width > 0)) return .invalid_argument;
-    doc.setAnnotStyle(i, id, if (rgb) |c| c.* else null, if (border_width > 0) border_width else null, false) catch return .edit_failed;
+    doc.setAnnotStyle(i, id, if (rgb) |c| c.* else null, if (border_width > 0) border_width else null, false) catch |e| return editFailed(e);
     return .ok;
 }
 
@@ -760,20 +758,20 @@ pub export fn tpz_set_annot_style(doc: *Document, page: i32, id: i32, rgb: ?*con
 pub export fn tpz_add_note(doc: *Document, page: i32, x: f32, y: f32, rgb: *const [3]f32, text: [*:0]const u8, id: *i32) Status {
     id.* = 0;
     const i = editPage(doc, page) catch |e| return status(e);
-    id.* = doc.addNote(i, x, y, rgb.*, std.mem.span(text)) catch return .edit_failed;
+    id.* = doc.addNote(i, x, y, rgb.*, std.mem.span(text)) catch |e| return editFailed(e);
     return .ok;
 }
 
 pub export fn tpz_set_annot_contents(doc: *Document, page: i32, id: i32, text: [*:0]const u8) Status {
     const i = editPage(doc, page) catch |e| return status(e);
-    doc.setAnnotContents(i, id, std.mem.span(text), false) catch return .edit_failed;
+    doc.setAnnotContents(i, id, std.mem.span(text), false) catch |e| return editFailed(e);
     return .ok;
 }
 
 pub export fn tpz_add_reply(doc: *Document, page: i32, parent: i32, text: [*:0]const u8, id: *i32) Status {
     id.* = 0;
     const i = editPage(doc, page) catch |e| return status(e);
-    id.* = doc.addReply(i, parent, std.mem.span(text), false) catch return .edit_failed;
+    id.* = doc.addReply(i, parent, std.mem.span(text), false) catch |e| return editFailed(e);
     return .ok;
 }
 
@@ -803,7 +801,7 @@ pub export fn tpz_add_free_text(
     const i = editPage(doc, page) catch |e| return status(e);
     const t = std.mem.span(text);
     const box = doc.fitFreeTextOnPage(i, t, x, y, name, font_size);
-    id.* = doc.addFreeText(i, box, t, name, font_size, rgb.*) catch return .edit_failed;
+    id.* = doc.addFreeText(i, box, t, name, font_size, rgb.*) catch |e| return editFailed(e);
     return .ok;
 }
 
@@ -819,7 +817,7 @@ pub export fn tpz_update_free_text(
     const name = freeTextFont(font) orelse return .invalid_argument;
     if (!validFontSize(font_size)) return .invalid_argument;
     const i = editPage(doc, page) catch |e| return status(e);
-    doc.refitFreeText(i, id, std.mem.span(text), name, font_size, rgb.*) catch return .edit_failed;
+    doc.refitFreeText(i, id, std.mem.span(text), name, font_size, rgb.*) catch |e| return editFailed(e);
     return .ok;
 }
 
@@ -829,7 +827,7 @@ pub export fn tpz_add_signature(doc: *Document, page: i32, path: [*:0]const u8, 
     id.* = 0;
     const i = editPage(doc, page) catch |e| return status(e);
     if (!(max_w > 0 and max_h > 0)) return .invalid_argument;
-    id.* = doc.addSignature(i, std.mem.span(path), x, y, max_w, max_h) catch return .edit_failed;
+    id.* = doc.addSignature(i, std.mem.span(path), x, y, max_w, max_h) catch |e| return editFailed(e);
     return .ok;
 }
 
@@ -838,7 +836,7 @@ pub export fn tpz_add_signature_memory(doc: *Document, page: i32, data: [*]const
     id.* = 0;
     const i = editPage(doc, page) catch |e| return status(e);
     if (!(max_w > 0 and max_h > 0) or len == 0) return .invalid_argument;
-    id.* = doc.addSignatureData(i, data[0..len], x, y, max_w, max_h) catch return .edit_failed;
+    id.* = doc.addSignatureData(i, data[0..len], x, y, max_w, max_h) catch |e| return editFailed(e);
     return .ok;
 }
 
@@ -846,7 +844,7 @@ pub export fn tpz_add_image_stamp_memory(doc: *Document, page: i32, data: [*]con
     id.* = 0;
     const i = editPage(doc, page) catch |e| return status(e);
     if (!(max_w > 0 and max_h > 0) or len == 0) return .invalid_argument;
-    id.* = doc.addImageStampData(i, data[0..len], x, y, max_w, max_h) catch return .edit_failed;
+    id.* = doc.addImageStampData(i, data[0..len], x, y, max_w, max_h) catch |e| return editFailed(e);
     return .ok;
 }
 
@@ -856,7 +854,7 @@ pub export fn tpz_add_shape(doc: *Document, page: i32, shape: i32, ax: f32, ay: 
     const kind = std.enums.fromInt(Document.Shape, shape) orelse return .invalid_argument;
     if (kind == .polygon) return .invalid_argument;
     if (!(width > 0)) return .invalid_argument;
-    id.* = doc.addShape(i, kind, .{ .x = ax, .y = ay }, .{ .x = bx, .y = by }, rgb.*, width) catch return .edit_failed;
+    id.* = doc.addShape(i, kind, .{ .x = ax, .y = ay }, .{ .x = bx, .y = by }, rgb.*, width) catch |e| return editFailed(e);
     return .ok;
 }
 
@@ -875,14 +873,14 @@ pub export fn tpz_add_redaction(doc: *Document, page: i32, rects: ?[*]const Rect
     id.* = 0;
     const i = editPage(doc, page) catch |e| return status(e);
     const many = rectList(rects, count) orelse return .invalid_argument;
-    id.* = doc.addRedaction(i, many, redaction(rgb, text)) catch return .edit_failed;
+    id.* = doc.addRedaction(i, many, redaction(rgb, text)) catch |e| return editFailed(e);
     return .ok;
 }
 
 pub export fn tpz_redact(doc: *Document, page: i32, rects: ?[*]const Rect, count: i32, rgb: ?*const [3]f32, text: ?[*:0]const u8) Status {
     const i = editPage(doc, page) catch |e| return status(e);
     const many = rectList(rects, count) orelse return .invalid_argument;
-    doc.redact(i, many, redaction(rgb, text)) catch return .edit_failed;
+    doc.redact(i, many, redaction(rgb, text)) catch |e| return editFailed(e);
     return .ok;
 }
 
@@ -892,8 +890,7 @@ pub export fn tpz_has_redactions(doc: *Document) bool {
 
 pub export fn tpz_apply_redactions(doc: *Document, pages: *i32) Status {
     pages.* = 0;
-    if (!doc.isPdf()) return .not_pdf;
-    pages.* = @intCast(doc.applyRedactions() catch return .edit_failed);
+    pages.* = @intCast(doc.applyRedactions() catch |e| return editFailed(e));
     return .ok;
 }
 
@@ -903,7 +900,7 @@ pub export fn tpz_transform_annot(doc: *Document, page: i32, id: i32, m: *const 
     const i = editPage(doc, page) catch |e| return status(e);
     if (!(border_scale > 0)) return .invalid_argument;
     const matrix: mupdf.Matrix = .{ .a = m[0], .b = m[1], .c = m[2], .d = m[3], .e = m[4], .f = m[5] };
-    doc.transformAnnot(i, id, matrix, border_scale, false) catch return .edit_failed;
+    doc.transformAnnot(i, id, matrix, border_scale, false) catch |e| return editFailed(e);
     return .ok;
 }
 
@@ -911,19 +908,18 @@ pub export fn tpz_transform_annot(doc: *Document, page: i32, id: i32, m: *const 
 /// other pages
 pub export fn tpz_toggle_widget(doc: *Document, page: i32, id: i32) Status {
     const i = editPage(doc, page) catch |e| return status(e);
-    doc.toggleWidget(i, id) catch return .edit_failed;
+    doc.toggleWidget(i, id) catch |e| return editFailed(e);
     return .ok;
 }
 
 pub export fn tpz_set_text_widget_value(doc: *Document, page: i32, id: i32, text: [*:0]const u8) Status {
     const i = editPage(doc, page) catch |e| return status(e);
-    doc.setTextWidgetValue(i, id, std.mem.span(text)) catch return .edit_failed;
+    doc.setTextWidgetValue(i, id, std.mem.span(text)) catch |e| return editFailed(e);
     return .ok;
 }
 
-/// `count` distinct pages of a PDF, in range, as given; caller frees
+/// `count` distinct pages, in range, as given; caller frees
 fn pageList(doc: *Document, pages: ?[*]const i32, count: i32) StatusError![]usize {
-    if (!doc.isPdf()) return error.NotPdf;
     if (count <= 0) return error.InvalidArgument;
     const given = (pages orelse return error.InvalidArgument)[0..@intCast(count)];
     var seen = try std.DynamicBitSetUnmanaged.initEmpty(allocator, doc.pageCount());
@@ -944,7 +940,7 @@ pub export fn tpz_delete_pages(doc: *Document, pages: ?[*]const i32, count: i32)
     const list = pageList(doc, pages, count) catch |e| return status(e);
     defer allocator.free(list);
     if (list.len == doc.pageCount()) return .invalid_argument;
-    doc.deletePages(list) catch return .edit_failed;
+    doc.deletePages(list) catch |e| return editFailed(e);
     return .ok;
 }
 
@@ -954,7 +950,7 @@ pub export fn tpz_move_pages(doc: *Document, pages: ?[*]const i32, count: i32, b
     const list = pageList(doc, pages, count) catch |e| return status(e);
     defer allocator.free(list);
     if (before < 0 or before > doc.pageCount()) return .out_of_range;
-    doc.movePages(list, @intCast(before)) catch return .edit_failed;
+    doc.movePages(list, @intCast(before)) catch |e| return editFailed(e);
     return .ok;
 }
 
@@ -963,7 +959,7 @@ pub export fn tpz_rotate_pages(doc: *Document, pages: ?[*]const i32, count: i32,
     const list = pageList(doc, pages, count) catch |e| return status(e);
     defer allocator.free(list);
     if (@mod(degrees, 90) != 0) return .invalid_argument;
-    doc.rotatePages(list, degrees) catch return .edit_failed;
+    doc.rotatePages(list, degrees) catch |e| return editFailed(e);
     return .ok;
 }
 
@@ -971,14 +967,13 @@ pub export fn tpz_crop_pages(doc: *Document, pages: ?[*]const i32, count: i32, m
     const list = pageList(doc, pages, count) catch |e| return status(e);
     defer allocator.free(list);
     if (!(margin >= 0)) return .invalid_argument;
-    doc.cropPages(list, .{ .margin = margin, .same_size = same_size, .full = !to_content }) catch return .edit_failed;
+    doc.cropPages(list, .{ .margin = margin, .same_size = same_size, .full = !to_content }) catch |e| return editFailed(e);
     return .ok;
 }
 
 pub export fn tpz_cropped_pages(doc: *Document, out: *?[*]bool) Status {
     out.* = null;
-    if (!doc.isPdf()) return .not_pdf;
-    const cropped = doc.croppedPages(allocator) catch return .read_failed;
+    const cropped = doc.croppedPages(allocator) catch |e| return failed(e, .read_failed);
     out.* = cropped.ptr;
     return .ok;
 }
@@ -1019,25 +1014,23 @@ pub export fn tpz_layers(doc: *Document, out: *?[*]Layer, count: *i32) Status {
 }
 
 pub export fn tpz_toggle_layer(doc: *Document, index: i32) Status {
-    if (!doc.isPdf()) return .not_pdf;
     if (index < 0) return .out_of_range;
-    doc.toggleLayer(@intCast(index)) catch return .edit_failed;
+    doc.toggleLayer(@intCast(index)) catch |e| return editFailed(e);
     return .ok;
 }
 
 pub export fn tpz_set_metadata(doc: *Document, key: [*:0]const u8, value: [*:0]const u8) Status {
     if (!doc.isPdf()) return .not_pdf;
     if (!std.mem.startsWith(u8, std.mem.span(key), "info:")) return .invalid_argument;
-    doc.setMetadata(key, std.mem.span(value)) catch return .edit_failed;
+    doc.setMetadata(key, std.mem.span(value)) catch |e| return editFailed(e);
     return .ok;
 }
 
 /// Every page of the PDF at `path` before page `at`, which may be the page count
 pub export fn tpz_insert_file(doc: *Document, at: i32, path: [*:0]const u8, inserted: *i32) Status {
     inserted.* = 0;
-    if (!doc.isPdf()) return .not_pdf;
     if (at < 0 or at > doc.pageCount()) return .out_of_range;
-    const n = doc.insertFiles(@intCast(at), &.{path}) catch return .edit_failed;
+    const n = doc.insertFiles(@intCast(at), &.{path}) catch |e| return editFailed(e);
     inserted.* = @intCast(n);
     return .ok;
 }
@@ -1045,10 +1038,9 @@ pub export fn tpz_insert_file(doc: *Document, at: i32, path: [*:0]const u8, inse
 /// As `tpz_insert_file`, from a PDF file's `len` bytes at `data`, which stay the caller's
 pub export fn tpz_insert_memory(doc: *Document, at: i32, data: [*]const u8, len: usize, inserted: *i32) Status {
     inserted.* = 0;
-    if (!doc.isPdf()) return .not_pdf;
     if (at < 0 or at > doc.pageCount()) return .out_of_range;
     if (len == 0) return .invalid_argument;
-    const n = doc.insertData(@intCast(at), data[0..len]) catch return .edit_failed;
+    const n = doc.insertData(@intCast(at), data[0..len]) catch |e| return editFailed(e);
     inserted.* = @intCast(n);
     return .ok;
 }
@@ -1059,7 +1051,7 @@ pub export fn tpz_extract_pages_memory(doc: *Document, pages: ?[*]const i32, cou
     len.* = 0;
     const list = pageList(doc, pages, count) catch |e| return status(e);
     defer allocator.free(list);
-    const bytes = doc.extractPagesToMemory(list) catch return .save_failed;
+    const bytes = doc.extractPagesToMemory(list) catch |e| return failed(e, .save_failed);
     out.* = bytes.ptr;
     len.* = bytes.len;
     return .ok;
@@ -1069,7 +1061,7 @@ pub export fn tpz_extract_pages_memory(doc: *Document, pages: ?[*]const i32, cou
 pub export fn tpz_extract_pages(doc: *Document, pages: ?[*]const i32, count: i32, path: [*:0]const u8) Status {
     const list = pageList(doc, pages, count) catch |e| return status(e);
     defer allocator.free(list);
-    doc.extractPages(list, std.mem.span(path)) catch return .save_failed;
+    doc.extractPages(list, std.mem.span(path)) catch |e| return failed(e, .save_failed);
     return .ok;
 }
 
@@ -1193,14 +1185,14 @@ pub export fn tpz_can_redo(doc: *Document) bool {
 pub export fn tpz_undo(doc: *Document, out: *Changed) Status {
     out.* = .{ .kind = 1, .page = -1 };
     if (!doc.canUndo()) return .invalid_argument;
-    out.* = changed(doc.undo() catch return .edit_failed);
+    out.* = changed(doc.undo() catch |e| return editFailed(e));
     return .ok;
 }
 
 pub export fn tpz_redo(doc: *Document, out: *Changed) Status {
     out.* = .{ .kind = 1, .page = -1 };
     if (!doc.canRedo()) return .invalid_argument;
-    out.* = changed(doc.redo() catch return .edit_failed);
+    out.* = changed(doc.redo() catch |e| return editFailed(e));
     return .ok;
 }
 
@@ -1243,20 +1235,27 @@ fn Block(comptime T: type) type {
 }
 
 /// What helpers fail with, for exports to return as a Status
-const StatusError = error{ NotPdf, OutOfRange, InvalidArgument, OutOfMemory };
+const StatusError = error{ OutOfRange, InvalidArgument, OutOfMemory };
 
 fn status(e: StatusError) Status {
     return switch (e) {
-        error.NotPdf => .not_pdf,
         error.OutOfRange => .out_of_range,
         error.InvalidArgument => .invalid_argument,
         error.OutOfMemory => .out_of_memory,
     };
 }
 
-/// edit_failed, unless memory ran out
+/// `otherwise`, unless the document isn't a PDF or memory ran out
+fn failed(e: anyerror, otherwise: Status) Status {
+    return switch (e) {
+        error.NotPdf => .not_pdf,
+        error.OutOfMemory => .out_of_memory,
+        else => otherwise,
+    };
+}
+
 fn editFailed(e: anyerror) Status {
-    return if (e == error.OutOfMemory) .out_of_memory else .edit_failed;
+    return failed(e, .edit_failed);
 }
 
 fn pageIndex(doc: *const Document, page: i32) ?usize {
