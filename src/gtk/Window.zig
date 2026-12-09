@@ -1352,7 +1352,7 @@ pub fn updateCanvasCursor(self: *Window) void {
         .edge => |i| if (i % 2 == 0) "ns-resize" else "ew-resize",
         .rotate => "tpz-rotate",
         .delete => "pointer",
-    } else if (self.hover == .movable) "all-resize" else switch (self.annotator.tool) {
+    } else if (self.hover == .movable) "move" else switch (self.annotator.tool) {
         .select => switch (self.hover) {
             .clickable => "pointer",
             .text => "text",
@@ -2191,12 +2191,19 @@ fn hoverAt(self: *Window, at: Layout.HitResult) Hover {
     // A just-made annotation moves, as with Select
     const moves = if (annot) |a| a.annot.annot_type.can(.move) and self.annotator.isSelected(a.ref()) else false;
     return switch (self.annotator.tool) {
-        .select => if (annot) |hit|
-            (if (hit.annot.annot_type.can(.move)) .movable else .clickable)
-        else if (self.linkAt(at) != null) .clickable else switch (content) {
-            .text => .text,
-            .image => .image,
-            .none => .none,
+        .select => blk: {
+            // Form fields too, as a click fills them in
+            if (self.annotator.annotAt(at, true)) |hit| {
+                if (hit.annot.annot_type != .widget)
+                    break :blk if (hit.annot.annot_type.can(.move)) .movable else .clickable;
+                if (Annotator.isFillable(hit.annot))
+                    break :blk if (hit.annot.widget_type == .text) .text else .clickable;
+            }
+            break :blk if (self.linkAt(at) != null) .clickable else switch (content) {
+                .text => .text,
+                .image => .image,
+                .none => .none,
+            };
         },
         .freetext => if (free_text) .clickable else .none,
         // Text added earlier, and the document's own lines

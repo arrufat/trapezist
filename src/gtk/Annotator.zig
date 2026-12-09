@@ -1941,7 +1941,7 @@ fn beginFreeTextEdit(self: *Annotator, page_index: usize, a: PageAnnot) void {
 // ---------------- Form fields ----------------
 
 /// Whether form field `a` can be filled in or toggled
-fn isFillable(a: PageAnnot) bool {
+pub fn isFillable(a: PageAnnot) bool {
     if (a.annot_type != .widget or a.is_readonly) return false;
     return switch (a.widget_type) {
         .text, .checkbox, .radiobutton => true,
