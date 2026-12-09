@@ -211,8 +211,12 @@ abstract class Document : AutoCloseable {
     suspend fun addShape(page: Int, shape: Shape, ax: Float, ay: Float, bx: Float, by: Float, color: Int, width: Float): Int =
         addShape(page, shape.ordinal, ax, ay, bx, by, channels(color), width)
 
-    /** Marks [rects], x0, y0, x1, y1 each, for redaction once applied; its id */
-    abstract suspend fun addRedaction(page: Int, rects: FloatArray): Int
+    /**
+     * Marks [rects], x0, y0, x1, y1 each, for redaction once applied; its id. [fill] covers
+     * the area, null for black; [text] is drawn on it, empty for none
+     */
+    suspend fun addRedaction(page: Int, rects: FloatArray, fill: Int? = null, text: String = ""): Int =
+        addRedaction(page, rects, fill?.let(::channels), text)
 
     abstract suspend fun hasRedactions(): Boolean
 
@@ -358,6 +362,8 @@ abstract class Document : AutoCloseable {
     protected abstract suspend fun transformAnnot(page: Int, id: Int, matrix: FloatArray, borderScale: Float)
 
     protected abstract suspend fun setAnnotStyle(page: Int, id: Int, rgb: FloatArray?, width: Float)
+
+    protected abstract suspend fun addRedaction(page: Int, rects: FloatArray, rgb: FloatArray?, text: String): Int
 
     /** `[kind, page]` of what changed, kind as `TPZ_CHANGED_*` */
     protected abstract suspend fun undoEdit(): IntArray

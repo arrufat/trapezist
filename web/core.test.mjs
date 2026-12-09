@@ -205,6 +205,8 @@ test('draws shapes, stamps a picture, and marks and applies a redaction', () => 
         assert.equal(core.applyRedactions(doc.handle), 1);
         assert.equal(core.hasRedactions(doc.handle), false);
         core.redact(doc.handle, 0, [10, 10, 60, 40]);
+        core.addRedaction(doc.handle, 1, [10, 10, 60, 40], [1, 0, 0], 'REDACTED');
+        core.redact(doc.handle, 0, [10, 10, 60, 40], [1, 0, 0], '');
     } finally {
         core.close(doc.handle);
     }

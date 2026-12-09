@@ -46,7 +46,7 @@ internal object Native {
 
     @JvmStatic external fun addShape(doc: Long, page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float): Int
 
-    @JvmStatic external fun addRedaction(doc: Long, page: Int, rects: FloatArray): Int
+    @JvmStatic external fun addRedaction(doc: Long, page: Int, rects: FloatArray, rgb: FloatArray?, text: String): Int
 
     @JvmStatic external fun hasRedactions(doc: Long): Boolean
 

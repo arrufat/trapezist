@@ -406,14 +406,17 @@ export class Core {
         return this.#withFloats([rgb], ([c]) => this.#id(handle, (id) => this.#x.tpz_add_shape(handle, page, shape, ax, ay, bx, by, c, width, id)));
     }
 
-    /** Marks rects, a flat [x0, y0, x1, y1, ...], for redaction; its id */
-    addRedaction(handle, page, rects) {
-        return this.#withFloats([rects], ([r]) => this.#id(handle, (id) => this.#x.tpz_add_redaction(handle, page, r, rects.length / 4, id)));
+    /** Marks rects, a flat [x0, y0, x1, y1, ...], for redaction; its id. rgb covers the
+     * area, null for black; text is drawn on it, null or empty for none */
+    addRedaction(handle, page, rects, rgb = null, text = null) {
+        return this.#withString(text, (t) => this.#withFloats([rects, rgb ?? []], ([r, c]) =>
+            this.#id(handle, (id) => this.#x.tpz_add_redaction(handle, page, r, rects.length / 4, rgb ? c : 0, t, id))));
     }
 
-    /** Removes what's under rects at once */
-    redact(handle, page, rects) {
-        this.#withFloats([rects], ([r]) => this.#check(this.#x.tpz_redact(handle, page, r, rects.length / 4), handle));
+    /** Removes what's under rects at once, covered as addRedaction's rgb and text ask */
+    redact(handle, page, rects, rgb = null, text = null) {
+        this.#withString(text, (t) => this.#withFloats([rects, rgb ?? []], ([r, c]) =>
+            this.#check(this.#x.tpz_redact(handle, page, r, rects.length / 4, rgb ? c : 0, t), handle)));
     }
 
     hasRedactions(handle) {

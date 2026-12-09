@@ -166,7 +166,8 @@ internal class JniDocument private constructor(
     override suspend fun addShape(page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float) =
         onThread { Native.addShape(handle, page, shape, ax, ay, bx, by, rgb, width) }
 
-    override suspend fun addRedaction(page: Int, rects: FloatArray) = onThread { Native.addRedaction(handle, page, rects) }
+    override suspend fun addRedaction(page: Int, rects: FloatArray, rgb: FloatArray?, text: String) =
+        onThread { Native.addRedaction(handle, page, rects, rgb, text) }
 
 
     override suspend fun hasRedactions() = onThread { Native.hasRedactions(handle) }

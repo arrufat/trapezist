@@ -807,15 +807,24 @@ JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addShape(JNIEnv *en
     return id;
 }
 
-/* rects: x0, y0, x1, y1 each */
+/* rects: x0, y0, x1, y1 each; rgb null for black */
 JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addRedaction(JNIEnv *env, jclass cls, jlong doc, jint page,
-                                                                          jfloatArray rects) {
+                                                                          jfloatArray rects, jfloatArray rgb,
+                                                                          jstring text) {
+    float color[3];
+    if (rgb && !read_rgb(env, rgb, color)) return 0;
+    char *t = jstring_to_utf8(env, text);
+    if (!t) return 0;
     jsize len = rects ? (*env)->GetArrayLength(env, rects) : 0;
     jfloat *r = len ? (*env)->GetFloatArrayElements(env, rects, NULL) : NULL;
-    if (len && !r) return 0;
+    if (len && !r) {
+        free(t);
+        return 0;
+    }
     int32_t id = 0;
-    tpz_status st = tpz_add_redaction(DOC(doc), page, (const tpz_rect *)r, len / 4, &id);
+    tpz_status st = tpz_add_redaction(DOC(doc), page, (const tpz_rect *)r, len / 4, rgb ? color : NULL, t, &id);
     if (r) (*env)->ReleaseFloatArrayElements(env, rects, r, JNI_ABORT);
+    free(t);
     if (st != TPZ_OK) throw_doc(env, st, doc, "Can't mark for redaction");
     return id;
 }

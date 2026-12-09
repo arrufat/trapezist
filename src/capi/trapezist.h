@@ -389,9 +389,12 @@ tpz_status tpz_add_shape(tpz_document *doc, int32_t page, int32_t shape, float a
 
 /* Redaction. A mark shows what will go, and only goes when applied; tpz_redact removes at
  * once. Text, images and drawing under the rects go, as tpz_selection_rects gives them or
- * any boxes. */
-tpz_status tpz_add_redaction(tpz_document *doc, int32_t page, const tpz_rect *rects, int32_t count, int32_t *id);
-tpz_status tpz_redact(tpz_document *doc, int32_t page, const tpz_rect *rects, int32_t count);
+ * any boxes. rgb covers the area, NULL for black; text is drawn on it, such as "REDACTED",
+ * NULL or empty for none. */
+tpz_status tpz_add_redaction(tpz_document *doc, int32_t page, const tpz_rect *rects, int32_t count, const float rgb[3],
+                             const char *text, int32_t *id);
+tpz_status tpz_redact(tpz_document *doc, int32_t page, const tpz_rect *rects, int32_t count, const float rgb[3],
+                      const char *text);
 bool tpz_has_redactions(tpz_document *doc);
 /* Every mark, on every page, as one undo step; *pages is how many changed. Saving then
  * writes the whole file, so nothing removed stays in it. */

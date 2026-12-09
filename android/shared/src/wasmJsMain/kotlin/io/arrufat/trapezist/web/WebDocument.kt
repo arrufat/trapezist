@@ -229,7 +229,8 @@ internal class WebDocument private constructor(
     override suspend fun addShape(page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float): Int =
         int(js.invoke("addShape", page.toJsNumber(), shape.toJsNumber(), ax.js, ay.js, bx.js, by.js, floats(rgb), width.js))
 
-    override suspend fun addRedaction(page: Int, rects: FloatArray): Int = int(js.invoke("addRedaction", page.toJsNumber(), floats(rects)))
+    override suspend fun addRedaction(page: Int, rects: FloatArray, rgb: FloatArray?, text: String): Int =
+        int(js.invoke("addRedaction", page.toJsNumber(), floats(rects), rgb?.let(::floats), text.toJsString()))
 
     override suspend fun hasRedactions(): Boolean = (js.invoke("hasRedactions") as JsBoolean).toBoolean()
 

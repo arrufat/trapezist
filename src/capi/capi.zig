@@ -910,24 +910,29 @@ fn rectList(rects: ?[*]const Rect, count: i32) ?[]const Document.SelectionRect {
     return @ptrCast(r[0..@intCast(count)]);
 }
 
-export fn tpz_add_redaction(doc: *Document, page: i32, rects: ?[*]const Rect, count: i32, id: *i32) Status {
+/// `rgb` null for black, `text` null or empty for none
+fn redaction(rgb: ?*const [3]f32, text: ?[*:0]const u8) Document.Redaction {
+    return .{ .fill = if (rgb) |c| c.* else null, .text = if (text) |t| std.mem.span(t) else "" };
+}
+
+export fn tpz_add_redaction(doc: *Document, page: i32, rects: ?[*]const Rect, count: i32, rgb: ?*const [3]f32, text: ?[*:0]const u8, id: *i32) Status {
     id.* = 0;
     const i = switch (editPage(doc, page)) {
         .index => |i| i,
         .status => |st| return st,
     };
     const many = rectList(rects, count) orelse return .invalid_argument;
-    id.* = doc.addRedaction(i, many, .{}) catch return .edit_failed;
+    id.* = doc.addRedaction(i, many, redaction(rgb, text)) catch return .edit_failed;
     return .ok;
 }
 
-export fn tpz_redact(doc: *Document, page: i32, rects: ?[*]const Rect, count: i32) Status {
+export fn tpz_redact(doc: *Document, page: i32, rects: ?[*]const Rect, count: i32, rgb: ?*const [3]f32, text: ?[*:0]const u8) Status {
     const i = switch (editPage(doc, page)) {
         .index => |i| i,
         .status => |st| return st,
     };
     const many = rectList(rects, count) orelse return .invalid_argument;
-    doc.redact(i, many, .{}) catch return .edit_failed;
+    doc.redact(i, many, redaction(rgb, text)) catch return .edit_failed;
     return .ok;
 }
 
@@ -2272,14 +2277,16 @@ test "C API draws shapes, stamps a picture, and marks, applies and redacts at on
 
     const box: Rect = .{ .x0 = 10, .y0 = 10, .x1 = 60, .y1 = 40 };
     try std.testing.expect(!tpz_has_redactions(d));
-    try std.testing.expectEqual(Status.invalid_argument, tpz_add_redaction(d, 1, &[_]Rect{box}, 0, &id));
-    try std.testing.expectEqual(Status.ok, tpz_add_redaction(d, 1, &[_]Rect{box}, 1, &id));
+    try std.testing.expectEqual(Status.invalid_argument, tpz_add_redaction(d, 1, &[_]Rect{box}, 0, null, null, &id));
+    try std.testing.expectEqual(Status.ok, tpz_add_redaction(d, 1, &[_]Rect{box}, 1, null, null, &id));
     try std.testing.expect(tpz_has_redactions(d));
     var pages: i32 = 0;
     try std.testing.expectEqual(Status.ok, tpz_apply_redactions(d, &pages));
     try std.testing.expectEqual(@as(i32, 1), pages);
     try std.testing.expect(!tpz_has_redactions(d));
-    try std.testing.expectEqual(Status.ok, tpz_redact(d, 0, &[_]Rect{box}, 1));
+    try std.testing.expectEqual(Status.ok, tpz_redact(d, 0, &[_]Rect{box}, 1, null, null));
+    try std.testing.expectEqual(Status.ok, tpz_add_redaction(d, 1, &[_]Rect{box}, 1, &red, "REDACTED", &id));
+    try std.testing.expectEqual(Status.ok, tpz_redact(d, 0, &[_]Rect{box}, 1, &red, ""));
 }
 
 test "C API crops pages in from the edges and back, writes metadata, and lists no layers" {
