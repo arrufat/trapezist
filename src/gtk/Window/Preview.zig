@@ -12,7 +12,7 @@ const Window = @import("../Window.zig");
 const Sidebar = @import("../Sidebar.zig");
 const Renderer = @import("../Renderer.zig");
 const Canvas = @import("../Canvas.zig");
-const Session = @import("Session.zig");
+const Opener = @import("Opener.zig");
 const Search = @import("core").Search;
 const draw = @import("../draw.zig");
 const ui = @import("../ui.zig");
@@ -31,6 +31,8 @@ thumbs: ui.TextureCache,
 /// The card selected, to preview, and the page where reading stopped
 wanted: ?[:0]u8 = null,
 wanted_page: usize = 0,
+/// Opening on a thread, one at a time
+opening: ?*Opener = null,
 /// The document open, and its path
 doc: ?*Document = null,
 path: ?[:0]u8 = null,
@@ -64,6 +66,7 @@ pub fn deinit(self: *Preview) void {
     const allocator = self.window().allocator;
     // The window's widgets are gone by now
     self.cancelSettle();
+    if (self.opening) |op| op.cancel();
     self.close(false);
     if (self.wanted) |w| allocator.free(w);
     if (self.query) |q| allocator.free(q);
@@ -147,18 +150,26 @@ fn openIfShown(self: *Preview) void {
     if (!self.needsDocument()) return;
     const wanted = self.wanted orelse return;
     if (self.path != null) return;
-    // Still settling: its timer opens it
-    if (self.settle_timer != 0) return;
-    self.open(wanted);
+    // Still settling: its timer opens it. Once one opening is done, it looks again
+    if (self.settle_timer != 0 or self.opening != null) return;
+    const w = self.window();
+    self.opening = Opener.start(w.allocator, w.io, wanted, Document.default_store, onOpened, self) catch null;
 }
 
-fn open(self: *Preview, path: [:0]const u8) void {
+fn onOpened(userdata: ?*anyopaque, path: [:0]const u8, opened: ?*Document) void {
+    const self: *Preview = cast(*Preview, userdata.?);
+    self.opening = null;
+    const doc = opened orelse return;
+    const still = if (self.wanted) |w| std.mem.eql(u8, w, path) else false;
+    if (!still or self.path != null or !self.needsDocument()) {
+        doc.deinit();
+        return self.openIfShown();
+    }
+    self.show(doc, path);
+}
+
+fn show(self: *Preview, doc: *Document, path: [:0]const u8) void {
     const w = self.window();
-    var err_buf: [256]u8 = @splat(0);
-    const doc = Document.openWithLayout(w.allocator, w.io, path, null, Session.bookLayout(), Document.default_store, &err_buf) catch |err| {
-        log.info("can't preview {s}: {s}", .{ path, @errorName(err) });
-        return;
-    };
     const renderer = Renderer.init(w.allocator, w.io, doc, &onRenderedIdle, self) catch {
         doc.deinit();
         return;

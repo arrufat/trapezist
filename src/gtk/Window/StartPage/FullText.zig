@@ -10,7 +10,7 @@ const c = @import("c");
 
 const Document = @import("core").Document;
 const Search = @import("core").Search;
-const Session = @import("../Session.zig");
+const Opener = @import("../Opener.zig");
 const ui = @import("../../ui.zig");
 
 const log = std.log.scoped(.full_text);
@@ -66,12 +66,7 @@ pub fn init(allocator: std.mem.Allocator, io: std.Io, on_update: *const fn (?*an
 }
 
 pub fn deinit(self: *FullText) void {
-    if (self.opener) |op| {
-        defer op.deinit();
-        op.thread.join();
-        const idle = op.idle.load(.acquire);
-        if (idle != 0) _ = c.g_source_remove(idle);
-    }
+    if (self.opener) |op| op.cancel();
     self.clear();
     self.entries.deinit(self.allocator);
 }
@@ -265,66 +260,25 @@ fn onIdle(userdata: ?*anyopaque) callconv(.c) c.gboolean {
 
 /// Open the document at `path` on a thread, for `onOpened`
 fn open(self: *FullText, path: [:0]const u8) !void {
-    const op = try self.allocator.create(Opener);
-    errdefer self.allocator.destroy(op);
-    op.* = .{
-        .full_text = self,
-        .path = try self.allocator.dupeSentinel(u8, path, 0),
-        // Laid out as the preview does, for the same page numbers
-        .book = Session.bookLayout(),
-    };
-    errdefer self.allocator.free(op.path);
-    op.thread = try std.Thread.spawn(.{}, Opener.run, .{op});
-    self.opener = op;
+    self.opener = try .start(self.allocator, self.io, path, STORE_BYTES, onOpened, self);
 }
 
-fn onOpened(userdata: ?*anyopaque) callconv(.c) void {
-    const op: *Opener = @ptrCast(@alignCast(userdata orelse return));
-    const self = op.full_text;
-    op.thread.join();
+fn onOpened(userdata: ?*anyopaque, path: [:0]const u8, doc: ?*Document) void {
+    const self: *FullText = @ptrCast(@alignCast(userdata.?));
     self.opener = null;
-    defer op.deinit();
     // Still searched; else let go
-    for (self.entries.items) |*e| if (std.mem.eql(u8, e.path, op.path) and e.doc == null) {
-        if (op.doc) |d| {
+    const entry = for (self.entries.items) |*e| {
+        if (std.mem.eql(u8, e.path, path) and e.doc == null) break e;
+    } else null;
+    if (entry) |e| {
+        if (doc) |d| {
             e.doc = d;
-            op.doc = null;
         } else {
             e.failed = true;
             e.done = true;
         }
-        break;
-    };
+    } else if (doc) |d| d.deinit();
     if (!self.waiting) return;
     self.waiting = false;
     self.idle = c.g_idle_add(&onIdle, self);
 }
-
-const Opener = struct {
-    full_text: *FullText,
-    /// Owned
-    path: [:0]u8,
-    book: Document.BookLayout,
-    thread: std.Thread = undefined,
-    /// Set on the thread
-    doc: ?*Document = null,
-    /// The idle that hands `doc` over, set once the thread queued it
-    idle: std.atomic.Value(c_uint) = .init(0),
-
-    fn run(op: *Opener) void {
-        const self = op.full_text;
-        var err_buf: [256]u8 = @splat(0);
-        op.doc = Document.openWithLayout(self.allocator, self.io, op.path, null, op.book, STORE_BYTES, &err_buf) catch |err| blk: {
-            log.info("can't search {s}: {s}", .{ op.path, @errorName(err) });
-            break :blk null;
-        };
-        op.idle.store(c.g_idle_add_once(&onOpened, op), .release);
-    }
-
-    fn deinit(op: *Opener) void {
-        const allocator = op.full_text.allocator;
-        if (op.doc) |d| d.deinit();
-        allocator.free(op.path);
-        allocator.destroy(op);
-    }
-};
