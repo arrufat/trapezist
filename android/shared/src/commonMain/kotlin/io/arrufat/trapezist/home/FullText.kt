@@ -121,12 +121,7 @@ class FullText(
     /** Matches by page; null if it couldn't be opened */
     private suspend fun searchIn(entry: Entry, query: String, options: SearchOptions): Map<Int, Int>? {
         if (entry.failed) return null
-        // Only where a query this one begins with matched; not for whole words, as "foo" isn't
-        // one in "foob"
-        val shorter = if (options.wholeWords) null else entry.past.entries.lastOrNull { (k, _) ->
-            val (q, o) = k
-            o == options && query.startsWith(q, ignoreCase = !options.matchCase)
-        }?.value
+        val shorter = entry.past.entries.lastOrNull { (k, _) -> narrows(k.first, k.second, query, options) }?.value
         // Not opened to search no pages
         if (shorter?.isEmpty() == true) return emptyMap()
         val (document, kept) = documentOf(entry) ?: return null
@@ -209,5 +204,19 @@ class FullText(
 
     private fun dispose(document: Document) {
         closing.launch { document.close() }
+    }
+}
+
+/**
+ * Whether [query] can only match where [prev] did, so need look nowhere else: as the core's
+ * Search.start decides it, with the same options, beginning with it, ASCII letters in either
+ * case unless [SearchOptions.matchCase]. Not for whole words, as "foo" isn't one in "foob".
+ */
+internal fun narrows(prev: String, prevOptions: SearchOptions, query: String, options: SearchOptions): Boolean {
+    if (prevOptions != options || options.wholeWords || query.length < prev.length) return false
+    return prev.indices.all { i ->
+        val a = prev[i]
+        val b = query[i]
+        a == b || (!options.matchCase && a.code < 128 && b.code < 128 && a.lowercaseChar() == b.lowercaseChar())
     }
 }
