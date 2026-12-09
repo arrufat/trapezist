@@ -14,7 +14,10 @@ import io.arrufat.trapezist.core.SearchOptions
 import io.arrufat.trapezist.data.Recent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
@@ -23,8 +26,11 @@ import kotlin.coroutines.coroutineContext
 /** What MuPDF may keep per document searched: only text is read */
 private const val StoreBytes = 8L * 1024 * 1024
 
-/** Documents kept open between searches, the latest searched */
+/** Documents kept open between searches: the first searched, as each search goes in the same order */
 private const val OpenMax = 8
+
+/** Documents searched at once, each on its own thread on Android */
+private const val Parallel = 3
 
 /** Pages searched a call */
 private const val PagesPerCall = 32
@@ -59,7 +65,7 @@ class FullText(
 
     private val entries = mutableMapOf<String, Entry>()
 
-    /** The documents open, least lately searched first */
+    /** The documents kept open */
     private val open = ArrayDeque<Entry>()
 
     /** Bumped as the documents close, for one opening meanwhile to close too */
@@ -78,7 +84,7 @@ class FullText(
     var running by mutableStateOf(false)
         private set
 
-    /** Searches [recents], in that order, for [query]; cancelled by the next */
+    /** Searches [recents], a few at once in that order, for [query]; cancelled by the next */
     suspend fun search(recents: List<Recent>, query: String, options: SearchOptions) {
         val key = query to options
         found.clear()
@@ -87,23 +93,29 @@ class FullText(
         total = recents.size
         running = true
         try {
-            for (recent in recents) {
-                val entry = entries.getOrPut(recent.uri) { Entry(recent.place) }
-                val pages = entry.past[key] ?: searchIn(entry, query, options)
-                if (pages == null) {
-                    failed++
-                } else {
-                    // Most recent last, the oldest dropped
-                    entry.past.remove(key)
-                    entry.past[key] = pages
-                    if (entry.past.size > PastMax) entry.past.remove(entry.past.keys.first())
-                    if (pages.isNotEmpty()) found[recent.uri] = Found(pages.values.sum(), pages.keys.min())
-                }
-                searched++
+            val slots = Semaphore(Parallel)
+            coroutineScope {
+                for (recent in recents) launch { slots.withPermit { searchRecent(recent, key) } }
             }
         } finally {
             running = false
         }
+    }
+
+    /** [recent] searched for [key]'s query, or found again from before */
+    private suspend fun searchRecent(recent: Recent, key: Pair<String, SearchOptions>) {
+        val entry = entries.getOrPut(recent.uri) { Entry(recent.place) }
+        val pages = entry.past[key] ?: searchIn(entry, key.first, key.second)
+        if (pages == null) {
+            failed++
+        } else {
+            // Most recent last, the oldest dropped
+            entry.past.remove(key)
+            entry.past[key] = pages
+            if (entry.past.size > PastMax) entry.past.remove(entry.past.keys.first())
+            if (pages.isNotEmpty()) found[recent.uri] = Found(pages.values.sum(), pages.keys.min())
+        }
+        searched++
     }
 
     /** Matches by page; null if it couldn't be opened */
@@ -117,7 +129,15 @@ class FullText(
         }?.value
         // Not opened to search no pages
         if (shorter?.isEmpty() == true) return emptyMap()
-        val document = documentOf(entry) ?: return null
+        val (document, kept) = documentOf(entry) ?: return null
+        try {
+            return matchesIn(document, shorter, query, options)
+        } finally {
+            if (!kept) dispose(document)
+        }
+    }
+
+    private suspend fun matchesIn(document: Document, shorter: Map<Int, Int>?, query: String, options: SearchOptions): Map<Int, Int> {
         val pages = shorter?.keys?.sorted()?.toIntArray() ?: IntArray(document.pageCount) { it }
         val matches = mutableMapOf<Int, Int>()
         // A batch a call, the search stopping between them as the query changes
@@ -134,13 +154,12 @@ class FullText(
         return matches
     }
 
-    /** [entry]'s document, opened if it isn't, closing the one least lately searched past [OpenMax] */
-    private suspend fun documentOf(entry: Entry): Document? {
-        entry.document?.let {
-            open.remove(entry)
-            open.addLast(entry)
-            return it
-        }
+    /**
+     * [entry]'s document, opened if it isn't, and whether it's kept open: past [OpenMax], one opened
+     * is only for this search, as evicting others would close each just before its turn comes again
+     */
+    private suspend fun documentOf(entry: Entry): Pair<Document, Boolean>? {
+        entry.document?.let { return it to true }
         val was = generation
         // Not left half open when the search moves on
         val document = withContext(NonCancellable) {
@@ -162,14 +181,10 @@ class FullText(
             coroutineContext.ensureActive()
             return null
         }
+        if (open.size >= OpenMax) return document to false
         entry.document = document
         open.addLast(entry)
-        while (open.size > OpenMax) {
-            val oldest = open.removeFirst()
-            oldest.document?.let(::dispose)
-            oldest.document = null
-        }
-        return document
+        return document to true
     }
 
     /** Closes the documents, keeping what they held for the queries searched */
