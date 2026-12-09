@@ -161,6 +161,8 @@ colors: std.EnumArray(Tool, [3]f32) = .initDefault(MarkupPicker.colors[0], .{
 }),
 /// What the Redact tool's marks show once applied; UTF-8, up to the bar's limit
 redact_text: [4 * Bar.OVERLAY_MAX_CHARS:0]u8 = @splat(0),
+/// The Redact tool's marks repeat `redact_text` to fill their areas
+redact_repeat: bool = false,
 /// Markup last chosen from the selected-text menu
 markup_kind: Document.Markup = .highlight,
 /// Where the Image tool was clicked, pending the file choice
@@ -334,6 +336,7 @@ pub fn syncBar(self: *Annotator) void {
             if (kind == .redact) {
                 var buf: [@sizeOf(@TypeOf(self.redact_text))]u8 = undefined;
                 bar.setOverlayText(self.window().doc.?.overlayText(sel.page_index, a.obj_num, &buf) orelse "");
+                bar.setOverlayRepeat(self.window().doc.?.overlayRepeats(sel.page_index, a.obj_num));
             }
             return;
         }
@@ -347,6 +350,7 @@ pub fn syncBar(self: *Annotator) void {
     bar.setShape(@backingInt(self.shape_kind));
     bar.setStrokeWidth(if (self.tool == .shape) self.shape_width else self.ink_stroke_width);
     bar.setOverlayText(std.mem.sliceTo(&self.redact_text, 0));
+    bar.setOverlayRepeat(self.redact_repeat);
 }
 
 // ---------------- Toolbar changes ----------------
@@ -361,7 +365,7 @@ fn colorTool(tool: Tool) Tool {
 
 /// How the Redact tool's marks look once applied
 fn redaction(self: *Annotator) Document.Redaction {
-    return .{ .fill = self.colors.get(.redact), .text = std.mem.sliceTo(&self.redact_text, 0) };
+    return .{ .fill = self.colors.get(.redact), .text = std.mem.sliceTo(&self.redact_text, 0), .repeat = self.redact_repeat };
 }
 
 pub fn highlightColor(self: *const Annotator) [3]f32 {
@@ -459,6 +463,21 @@ pub fn setOverlayText(self: *Annotator, text: [:0]const u8) void {
     const doc = w.doc orelse return;
     const ref = sel.ref();
     doc.setOverlayText(ref.page_index, ref.obj_num, text, self.joinsLastEdit(.restyle, ref)) catch {
+        return w.showDocError(tr("Couldn't change the overlay text"));
+    };
+    self.noteEdit(.restyle, ref);
+}
+
+/// Set whether the Redact tool's marks repeat their text, and the selected mark's
+pub fn setOverlayRepeat(self: *Annotator, repeat: bool) void {
+    defer self.refocusAfterToolbar();
+    if (self.stylesNext()) self.redact_repeat = repeat;
+    const sel = self.selectedAnnot() orelse return;
+    if (sel.annot.annot_type != .redact) return;
+    const w = self.window();
+    const doc = w.doc orelse return;
+    const ref = sel.ref();
+    doc.setOverlayRepeat(ref.page_index, ref.obj_num, repeat, false) catch {
         return w.showDocError(tr("Couldn't change the overlay text"));
     };
     self.noteEdit(.restyle, ref);

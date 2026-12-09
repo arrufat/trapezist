@@ -2578,11 +2578,13 @@ pub const Redaction = struct {
     fill: ?[3]f32 = null,
     /// Drawn on the area, such as "REDACTED"; empty for none
     text: [:0]const u8 = "",
+    /// `text` repeated to fill the area
+    repeat: bool = false,
 };
 
 pub fn addRedaction(self: *Document, page_index: usize, rects: []const SelectionRect, opts: Redaction) !i32 {
     if (rects.len == 0) return error.InvalidArgument;
-    return self.addAnnot(page_index, "Mark for Redaction", false, .{ .type = mc.PDF_ANNOT_REDACT, .quads = @ptrCast(rects), .rgb = opts.fill, .overlay_text = opts.text });
+    return self.addAnnot(page_index, "Mark for Redaction", false, .{ .type = mc.PDF_ANNOT_REDACT, .quads = @ptrCast(rects), .rgb = opts.fill, .overlay_text = opts.text, .overlay_repeat = opts.repeat });
 }
 
 fn addMarkup(self: *Document, page_index: usize, annot_type: Edit.AnnotType, step: [*:0]const u8, rects: []const SelectionRect, rgb: ?[3]f32, opacity: ?f32) !i32 {
@@ -2621,7 +2623,7 @@ fn freeTextSpec(rect: SelectionRect, text: [:0]const u8, font_name: [:0]const u8
 /// Redact immediately as one undo step, leaving other marks alone
 pub fn redact(self: *Document, page_index: usize, rects: []const SelectionRect, opts: Redaction) !void {
     if (rects.len == 0) return error.RedactFailed;
-    try self.editStep("Redact", false, error.RedactFailed, Edit.redactNow, .{ page_index, Edit.AnnotSpec{ .type = mc.PDF_ANNOT_REDACT, .quads = @ptrCast(rects), .rgb = opts.fill, .overlay_text = opts.text } });
+    try self.editStep("Redact", false, error.RedactFailed, Edit.redactNow, .{ page_index, Edit.AnnotSpec{ .type = mc.PDF_ANNOT_REDACT, .quads = @ptrCast(rects), .rgb = opts.fill, .overlay_text = opts.text, .overlay_repeat = opts.repeat } });
     self.edited(page_index);
 }
 
@@ -2836,6 +2838,15 @@ pub fn setOverlayText(self: *Document, page_index: usize, obj_num: i32, text: [:
 /// Redaction mark `obj_num`'s overlay text, cut to fit `buf`; null for none
 pub fn overlayText(self: *Document, page_index: usize, obj_num: i32, buf: []u8) ?[:0]const u8 {
     return self.read(self.root_ctx, Read.overlayText, .{ page_index, obj_num, buf }) catch null;
+}
+
+/// Whether redaction mark `obj_num` repeats its overlay text to fill its area
+pub fn setOverlayRepeat(self: *Document, page_index: usize, obj_num: i32, repeat: bool, merge: bool) !void {
+    try self.editAnnot(page_index, obj_num, "Change Overlay Text", merge, .{ .overlay_repeat = true }, .{ .overlay_repeat = repeat });
+}
+
+pub fn overlayRepeats(self: *Document, page_index: usize, obj_num: i32) bool {
+    return self.read(self.root_ctx, Read.overlayRepeats, .{ page_index, obj_num }) catch false;
 }
 
 /// Null leaves colour or width unchanged; width applies to stroked annotations only

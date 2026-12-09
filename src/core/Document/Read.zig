@@ -359,6 +359,15 @@ pub fn metadata(self: Read, key: [*:0]const u8, buf: []u8) mupdf.Error!?[:0]cons
     return buf[0..len :0];
 }
 
+/// Redaction mark `obj_num`'s /Repeat
+pub fn overlayRepeats(self: Read, index: usize, obj_num: i32) mupdf.Error!bool {
+    const fz = self.fz;
+    const page = try self.loadPage(index);
+    defer mc.pdf_drop_page(fz, page);
+    const annot = mupdf.findAnnot(fz, page, obj_num) orelse return false;
+    return try self.call(.pdf_to_bool, .{try self.call(.pdf_dict_gets, .{ mc.pdf_annot_obj(fz, annot), "Repeat" })}) != 0;
+}
+
 /// Redaction mark `obj_num`'s /OverlayText, cut to fit `buf`; null for none
 pub fn overlayText(self: Read, index: usize, obj_num: i32, buf: []u8) mupdf.Error!?[:0]const u8 {
     const fz = self.fz;

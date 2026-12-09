@@ -883,6 +883,63 @@ test "a redaction mark from another tool gets its overlay text as its /DA and /Q
     try std.testing.expect(!white);
 }
 
+test "a redaction mark from another tool with /Repeat fills its area with copies of its text" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_redact_repeat_test.pdf");
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R 5 0 R] >>",
+        // 100 to 400 across, 92 to 192 down the page as shown
+        "<< /Type /Annot /Subtype /Redact /Rect [100 600 400 700] /OverlayText (SECRET) /Repeat true >>",
+        // Once, for comparison
+        "<< /Type /Annot /Subtype /Redact /Rect [100 300 400 400] /OverlayText (HIDDEN) >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expectEqual(@as(usize, 1), try doc.applyRedactions());
+
+    var hits: std.ArrayList(SearchMatch) = .empty;
+    defer {
+        for (hits.items) |hit| hit.deinit(alloc);
+        hits.deinit(alloc);
+    }
+    try doc.searchPage(alloc, 0, "SECRET", .{}, &hits);
+    // Several across, in several rows, all inside the mark
+    try std.testing.expect(hits.items.len >= 12);
+    var rows: usize = 0;
+    var last_y: f32 = -1;
+    for (hits.items) |hit| {
+        const r = hit.rect;
+        try std.testing.expect(r.x0 >= 100 and r.x1 <= 400 and r.y0 >= 90 and r.y1 <= 194);
+        if (@abs(r.y0 - last_y) > 1) rows += 1;
+        last_y = r.y0;
+    }
+    try std.testing.expect(rows >= 4);
+
+    for (hits.items) |hit| hit.deinit(alloc);
+    hits.clearRetainingCapacity();
+    try doc.searchPage(alloc, 0, "HIDDEN", .{}, &hits);
+    try std.testing.expectEqual(1, hits.items.len);
+
+    // Marks made here repeat theirs when asked, which changes, and back with undo
+    const mark = try doc.addRedaction(0, &.{.{ .x0 = 100, .y0 = 500, .x1 = 400, .y1 = 600 }}, .{ .text = "COPY", .repeat = true });
+    try std.testing.expect(doc.overlayRepeats(0, mark));
+    try doc.setOverlayRepeat(0, mark, false, false);
+    try std.testing.expect(!doc.overlayRepeats(0, mark));
+    _ = try doc.undo();
+    try std.testing.expect(doc.overlayRepeats(0, mark));
+    try std.testing.expectEqual(@as(usize, 1), try doc.applyRedactions());
+    for (hits.items) |hit| hit.deinit(alloc);
+    hits.clearRetainingCapacity();
+    try doc.searchPage(alloc, 0, "COPY", .{}, &hits);
+    try std.testing.expect(hits.items.len >= 12);
+}
+
 test "redaction marks remove what lies under them once applied, undoably, and saving drops it" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();

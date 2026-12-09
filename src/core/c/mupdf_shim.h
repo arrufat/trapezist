@@ -96,6 +96,7 @@ extern "C" {
     GET(pdf_obj *, pdf_add_stream, (fz_context *fz, pdf_document *doc, fz_buffer *buf, pdf_obj *obj, int compressed), (fz, doc, buf, obj, compressed)) \
     GET(pdf_obj *, pdf_copy_dict, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     GET(int, pdf_is_array, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
+    GET(int, pdf_to_bool, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     DO(pdf_array_push_text_string, (fz_context *fz, pdf_obj *array, const char *x), (fz, array, x)) \
     DO(pdf_set_annot_filespec, (fz_context *fz, pdf_annot *annot, pdf_obj *fs), (fz, annot, fs)) \
     DO(pdf_array_push_real, (fz_context *fz, pdf_obj *array, double x), (fz, array, x)) \

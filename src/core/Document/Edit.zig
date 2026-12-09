@@ -106,6 +106,8 @@ pub const AnnotSpec = struct {
     image_data: ?[]const u8 = null,
     /// Redact only: text drawn on the area once applied
     overlay_text: ?[*:0]const u8 = null,
+    /// Redact only: `overlay_text` repeated to fill the area
+    overlay_repeat: bool = false,
 };
 
 /// A file to embed, modified at `modified` (Unix seconds)
@@ -135,6 +137,8 @@ pub const Fields = packed struct {
     value: bool = false,
     /// Redact only, from `overlay_text`
     overlay_text: bool = false,
+    /// Redact only, from `overlay_repeat`
+    overlay_repeat: bool = false,
 };
 
 /// MuPDF sets neither date itself
@@ -220,7 +224,10 @@ pub fn addAnnot(self: Edit, page_index: usize, spec: AnnotSpec) Error!i32 {
     if (spec.border_width) |w| try self.call(.pdf_set_annot_border_width, .{ annot, w });
     if (spec.opacity) |o| try self.call(.pdf_set_annot_opacity, .{ annot, o });
     if (spec.icon) |icon| try self.call(.pdf_set_annot_icon_name, .{ annot, icon });
-    if (spec.type == mc.PDF_ANNOT_REDACT) try self.setOverlayText(annot, spec.overlay_text orelse "");
+    if (spec.type == mc.PDF_ANNOT_REDACT) {
+        try self.setOverlayText(annot, spec.overlay_text orelse "");
+        try self.setOverlayRepeat(annot, spec.overlay_repeat);
+    }
     if (spec.file) |f| {
         const fs = try self.embed(f);
         defer mc.pdf_drop_obj(self.fz, fs);
@@ -255,6 +262,10 @@ pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, sp
     if (fields.overlay_text) {
         if (try self.annotType(annot) != mc.PDF_ANNOT_REDACT) return self.fail("Not a redaction mark");
         try self.setOverlayText(annot, spec.overlay_text orelse "");
+    }
+    if (fields.overlay_repeat) {
+        if (try self.annotType(annot) != mc.PDF_ANNOT_REDACT) return self.fail("Not a redaction mark");
+        try self.setOverlayRepeat(annot, spec.overlay_repeat);
     }
     if (fields.border and isStroked(try self.annotType(annot))) try self.call(.pdf_set_annot_border_width, .{ annot, spec.border_width.? });
     if (fields.toggle) try self.call(.pdf_toggle_widget, .{annot});
@@ -291,6 +302,13 @@ fn setOverlayText(self: Edit, annot: *Annot, text: [*:0]const u8) Error!void {
     defer mc.pdf_drop_obj(self.fz, s);
     try self.call(.pdf_dict_puts, .{ obj, "OverlayText", s });
     try self.overlayStyle(annot);
+}
+
+/// A Redact mark's /Repeat, kept while its text is empty to be there once it has some
+fn setOverlayRepeat(self: Edit, annot: *Annot, repeat: bool) Error!void {
+    const obj = mc.pdf_annot_obj(self.fz, annot);
+    // Not among MuPDF's names
+    if (repeat) try self.call(.pdf_dict_puts, .{ obj, "Repeat", @as(*mc.pdf_obj, @ptrFromInt(mc.PDF_ENUM_TRUE)) }) else try self.call(.pdf_dict_dels, .{ obj, "Repeat" });
 }
 
 /// White on dark fills, else black
@@ -364,7 +382,12 @@ const OverlayText = struct {
     ink: [3]f32,
     /// /Q
     alignment: enum { left, center, right } = .center,
+    /// /Repeat: as many copies as fit, in rows filling the box
+    repeat: bool = false,
 };
+
+/// Repeated overlay text with no size of its own is this size, or smaller to fit
+const REPEAT_SIZE = 12;
 
 /// The standard fonts MuPDF reads a /DA's font as
 const OverlayFont = enum {
@@ -419,6 +442,7 @@ fn overlayTexts(self: Edit, annot: *Annot, texts: *std.ArrayList(OverlayText)) E
             else => {},
         }
     }
+    style.repeat = try self.call(.pdf_to_bool, .{try self.call(.pdf_dict_gets, .{ obj, "Repeat" })}) != 0;
     style.alignment = switch (try self.call(.pdf_to_int, .{try mupdf.get(self.fz, obj, "Q")})) {
         1 => .center,
         2 => .right,
@@ -438,7 +462,8 @@ fn overlayTexts(self: Edit, annot: *Annot, texts: *std.ArrayList(OverlayText)) E
     }
 }
 
-/// Each text in its box, centered upright, never larger than fits so as to stay inside it
+/// Each text in its box, upright, never larger than fits so as to stay inside it; repeated
+/// ones in as many whole copies as fit, in rows centered in it
 fn drawOverlayTexts(self: Edit, index: usize, texts: []const OverlayText) Error!void {
     if (texts.len == 0) return;
     const fz = self.fz;
@@ -466,18 +491,40 @@ fn drawOverlayTexts(self: Edit, index: usize, texts: []const OverlayText) Error!
         if (em <= 0 or bw <= 0 or bh <= 0) continue;
         const pad = @min(2, bw * 0.05);
         const fits = @min(bh * 0.7, (bw - 2 * pad) / em);
-        const size = if (t.size > 0) @min(t.size, fits) else fits;
+        const size = if (t.size > 0) @min(t.size, fits) else if (t.repeat) @min(REPEAT_SIZE, fits) else fits;
+        // Copies across, and rows down, a line apart
+        const line = size * 1.2;
+        var copies: usize = 1;
+        var rows: usize = 1;
+        if (t.repeat) {
+            const gap = try textWidth(fz, font, " ", size);
+            copies = @max(1, @as(usize, @intFromFloat((bw - 2 * pad + gap) / (em * size + gap))));
+            rows = @max(1, @as(usize, @intFromFloat((bh - size * 0.72) / line)) + 1);
+        }
+        var row_text: std.ArrayList(u8) = .empty;
+        defer row_text.deinit(self.allocator);
+        for (0..copies) |k| {
+            if (k > 0) try row_text.append(self.allocator, ' ');
+            try row_text.appendSlice(self.allocator, t.text);
+        }
+        try row_text.append(self.allocator, 0);
+        const row: [:0]const u8 = row_text.items[0 .. row_text.items.len - 1 :0];
+        const width = try textWidth(fz, font, row, size);
         const tx = try self.call(.fz_new_text, .{}) orelse return self.fail("No text");
         defer mc.fz_drop_text(fz, tx);
-        _ = try self.call(.fz_show_string, .{ tx, font, Matrix{ .a = size, .b = 0, .c = 0, .d = -size, .e = 0, .f = 0 }, t.text.ptr, @as(c_int, 0), @as(c_int, 0), @as(mc.fz_bidi_direction, mc.FZ_BIDI_LTR), @as(mc.fz_text_language, mc.FZ_LANG_UNSET) });
+        _ = try self.call(.fz_show_string, .{ tx, font, Matrix{ .a = size, .b = 0, .c = 0, .d = -size, .e = 0, .f = 0 }, row.ptr, @as(c_int, 0), @as(c_int, 0), @as(mc.fz_bidi_direction, mc.FZ_BIDI_LTR), @as(mc.fz_text_language, mc.FZ_LANG_UNSET) });
         const x = b.x0 - pv.view.x0 + switch (t.alignment) {
             .left => pad,
-            .center => (bw - em * size) / 2,
-            .right => bw - pad - em * size,
+            .center => (bw - width) / 2,
+            .right => bw - pad - width,
         };
         // Capitals stand about 0.72 em tall in the standard fonts
-        const y = b.y0 - pv.view.y0 + (bh + size * 0.72) / 2;
-        try self.call(.fz_fill_text, .{ dev, tx, mc.fz_translate(x, y), mc.fz_device_rgb(fz), &t.ink, @as(f32, 1), mc.fz_default_color_params });
+        const block = size * 0.72 + line * @as(f32, @floatFromInt(rows - 1));
+        const top = b.y0 - pv.view.y0 + (bh - block) / 2 + size * 0.72;
+        for (0..rows) |r| {
+            const y = top + line * @as(f32, @floatFromInt(r));
+            try self.call(.fz_fill_text, .{ dev, tx, mc.fz_translate(x, y), mc.fz_device_rgb(fz), &t.ink, @as(f32, 1), mc.fz_default_color_params });
+        }
     }
     try self.call(.fz_close_device, .{dev});
     try self.stampForm(pv, res, buf);
