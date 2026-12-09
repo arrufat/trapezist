@@ -63,10 +63,8 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearWavyProgressIndicator
-import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Stable
 import io.arrufat.trapezist.core.SearchOptions
 import kotlinx.coroutines.delay
@@ -85,7 +83,11 @@ import io.arrufat.trapezist.data.HomeSort
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.rememberWindowLayout
 import io.arrufat.trapezist.data.Recent
-import io.arrufat.trapezist.reader.connectedChoiceShapes
+import io.arrufat.trapezist.reader.Choice
+import io.arrufat.trapezist.reader.ConnectedChoices
+
+/** Searching the recents' names or their text */
+private val SearchIn = listOf(Choice(false, Res.string.by_name), Choice(true, Res.string.by_text))
 
 /**
  * The recent documents as covers, newest first or by name, each with how far it's been read, and
@@ -324,18 +326,8 @@ private fun RecentSearch(
                 )
                 if (inText) SearchOptionsMenu(options, onOptions)
             }
-            Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-            ) {
-                listOf(false to Res.string.by_name, true to Res.string.by_text).forEachIndexed { index, (value, label) ->
-                    ToggleButton(
-                        checked = inText == value,
-                        onCheckedChange = { onInText(value) },
-                        shapes = connectedChoiceShapes(index, 1),
-                        modifier = Modifier.weight(1f),
-                    ) { Text(stringResource(label)) }
-                }
+            Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                ConnectedChoices(SearchIn, inText, onInText)
             }
             if (status != null) FullTextStatus(status)
         }
