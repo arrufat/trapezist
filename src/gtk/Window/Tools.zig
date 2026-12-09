@@ -16,6 +16,8 @@ const watermarks = @import("../watermarks.zig");
 const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
+const mark = i18n.mark;
+const markn = i18n.markn;
 const cast = ui.cast;
 
 /// The tools writing a copy of each PDF
@@ -29,101 +31,107 @@ pub const Kind = enum {
     bates,
     n_up,
 
-    /// Suffix for the copy's name
+    /// Its texts, untranslated
+    const Texts = struct {
+        /// For the copy's name
+        suffix: []const u8,
+        /// While one copy is written
+        progress: [:0]const u8,
+        /// Once one copy is written, but for Compress, which tells the sizes
+        done: [:0]const u8,
+        /// Writing `n` copies: a printf format taking `n`
+        progress_many: i18n.Plural,
+        /// Some of `n` copies written: a printf format taking how many, then `n`
+        done_some: i18n.Plural,
+        /// All `n` copies written: a printf format taking `n`, then the folder's name
+        done_all: i18n.Plural,
+        /// Of the save dialog
+        title: [:0]const u8,
+    };
+
+    fn texts(kind: Kind) Texts {
+        return switch (kind) {
+            .compress => .{
+                .suffix = "compressed",
+                .progress = mark("Compressing…"),
+                .done = mark("Compressed PDF"),
+                .progress_many = markn("Compressing %d PDF…", "Compressing %d PDFs…"),
+                .done_some = markn("Compressed %d of %d PDF", "Compressed %d of %d PDFs"),
+                .done_all = markn("Compressed %d PDF in %s", "Compressed %d PDFs in %s"),
+                .title = mark("Save Compressed PDF"),
+            },
+            .flatten => .{
+                .suffix = "flattened",
+                .progress = mark("Flattening…"),
+                .done = mark("Flattened PDF"),
+                .progress_many = markn("Flattening %d PDF…", "Flattening %d PDFs…"),
+                .done_some = markn("Flattened %d of %d PDF", "Flattened %d of %d PDFs"),
+                .done_all = markn("Flattened %d PDF in %s", "Flattened %d PDFs in %s"),
+                .title = mark("Save Flattened PDF"),
+            },
+            .repair => .{
+                .suffix = "repaired",
+                .progress = mark("Repairing…"),
+                .done = mark("Repaired PDF"),
+                .progress_many = markn("Repairing %d PDF…", "Repairing %d PDFs…"),
+                .done_some = markn("Repaired %d of %d PDF", "Repaired %d of %d PDFs"),
+                .done_all = markn("Repaired %d PDF in %s", "Repaired %d PDFs in %s"),
+                .title = mark("Save Repaired PDF"),
+            },
+            .protect => .{
+                .suffix = "protected",
+                .progress = mark("Protecting…"),
+                .done = mark("Protected PDF"),
+                .progress_many = markn("Protecting %d PDF…", "Protecting %d PDFs…"),
+                .done_some = markn("Protected %d of %d PDF", "Protected %d of %d PDFs"),
+                .done_all = markn("Protected %d PDF in %s", "Protected %d PDFs in %s"),
+                .title = mark("Save Protected PDF"),
+            },
+            .unprotect => .{
+                .suffix = "unlocked",
+                .progress = mark("Removing the password…"),
+                .done = mark("Removed the password"),
+                .progress_many = markn("Removing the password from %d PDF…", "Removing the password from %d PDFs…"),
+                .done_some = markn("Unlocked %d of %d PDF", "Unlocked %d of %d PDFs"),
+                .done_all = markn("Unlocked %d PDF in %s", "Unlocked %d PDFs in %s"),
+                .title = mark("Save PDF Without Password"),
+            },
+            .watermark => .{
+                .suffix = "watermarked",
+                .progress = mark("Adding the watermark…"),
+                .done = mark("Added the watermark"),
+                .progress_many = markn("Adding the watermark to %d PDF…", "Adding the watermark to %d PDFs…"),
+                .done_some = markn("Watermarked %d of %d PDF", "Watermarked %d of %d PDFs"),
+                .done_all = markn("Watermarked %d PDF in %s", "Watermarked %d PDFs in %s"),
+                .title = mark("Save Watermarked PDF"),
+            },
+            .bates => .{
+                .suffix = "numbered",
+                .progress = mark("Adding Bates numbers…"),
+                .done = mark("Added Bates numbers"),
+                .progress_many = markn("Numbering %d PDF…", "Numbering %d PDFs…"),
+                .done_some = markn("Numbered %d of %d PDF", "Numbered %d of %d PDFs"),
+                .done_all = markn("Numbered %d PDF in %s", "Numbered %d PDFs in %s"),
+                .title = mark("Save Numbered PDF"),
+            },
+            .n_up => .{
+                .suffix = "n-up",
+                .progress = mark("Arranging the pages…"),
+                .done = mark("Arranged the pages"),
+                .progress_many = markn("Arranging %d PDF…", "Arranging %d PDFs…"),
+                .done_some = markn("Arranged %d of %d PDF", "Arranged %d of %d PDFs"),
+                .done_all = markn("Arranged %d PDF in %s", "Arranged %d PDFs in %s"),
+                .title = mark("Save Arranged PDF"),
+            },
+        };
+    }
+
     pub fn suffix(kind: Kind) []const u8 {
-        return switch (kind) {
-            .compress => "compressed",
-            .flatten => "flattened",
-            .repair => "repaired",
-            .protect => "protected",
-            .unprotect => "unlocked",
-            .watermark => "watermarked",
-            .bates => "numbered",
-            .n_up => "n-up",
-        };
-    }
-
-    /// Toast text while one copy is written
-    fn progress(kind: Kind) [*:0]const u8 {
-        return switch (kind) {
-            .compress => tr("Compressing…"),
-            .flatten => tr("Flattening…"),
-            .repair => tr("Repairing…"),
-            .protect => tr("Protecting…"),
-            .unprotect => tr("Removing the password…"),
-            .watermark => tr("Adding the watermark…"),
-            .bates => tr("Adding Bates numbers…"),
-            .n_up => tr("Arranging the pages…"),
-        };
-    }
-
-    /// Toast text once one copy is written, but for Compress, which tells the sizes
-    fn done(kind: Kind) [*:0]const u8 {
-        return switch (kind) {
-            .compress => tr("Compressed PDF"),
-            .flatten => tr("Flattened PDF"),
-            .repair => tr("Repaired PDF"),
-            .protect => tr("Protected PDF"),
-            .unprotect => tr("Removed the password"),
-            .watermark => tr("Added the watermark"),
-            .bates => tr("Added Bates numbers"),
-            .n_up => tr("Arranged the pages"),
-        };
-    }
-
-    /// Writing `n` copies: a printf format taking `n`
-    fn progressMany(kind: Kind, n: usize) [*:0]const u8 {
-        return switch (kind) {
-            .compress => i18n.trn("Compressing %d PDF…", "Compressing %d PDFs…", n),
-            .flatten => i18n.trn("Flattening %d PDF…", "Flattening %d PDFs…", n),
-            .repair => i18n.trn("Repairing %d PDF…", "Repairing %d PDFs…", n),
-            .protect => i18n.trn("Protecting %d PDF…", "Protecting %d PDFs…", n),
-            .unprotect => i18n.trn("Removing the password from %d PDF…", "Removing the password from %d PDFs…", n),
-            .watermark => i18n.trn("Adding the watermark to %d PDF…", "Adding the watermark to %d PDFs…", n),
-            .bates => i18n.trn("Numbering %d PDF…", "Numbering %d PDFs…", n),
-            .n_up => i18n.trn("Arranging %d PDF…", "Arranging %d PDFs…", n),
-        };
-    }
-
-    /// Some of `n` copies written: a printf format taking how many, then `n`
-    fn doneSome(kind: Kind, n: usize) [*:0]const u8 {
-        return switch (kind) {
-            .compress => i18n.trn("Compressed %d of %d PDF", "Compressed %d of %d PDFs", n),
-            .flatten => i18n.trn("Flattened %d of %d PDF", "Flattened %d of %d PDFs", n),
-            .repair => i18n.trn("Repaired %d of %d PDF", "Repaired %d of %d PDFs", n),
-            .protect => i18n.trn("Protected %d of %d PDF", "Protected %d of %d PDFs", n),
-            .unprotect => i18n.trn("Unlocked %d of %d PDF", "Unlocked %d of %d PDFs", n),
-            .watermark => i18n.trn("Watermarked %d of %d PDF", "Watermarked %d of %d PDFs", n),
-            .bates => i18n.trn("Numbered %d of %d PDF", "Numbered %d of %d PDFs", n),
-            .n_up => i18n.trn("Arranged %d of %d PDF", "Arranged %d of %d PDFs", n),
-        };
-    }
-
-    /// All `n` copies written: a printf format taking `n`, then the folder's name
-    fn doneAll(kind: Kind, n: usize) [*:0]const u8 {
-        return switch (kind) {
-            .compress => i18n.trn("Compressed %d PDF in %s", "Compressed %d PDFs in %s", n),
-            .flatten => i18n.trn("Flattened %d PDF in %s", "Flattened %d PDFs in %s", n),
-            .repair => i18n.trn("Repaired %d PDF in %s", "Repaired %d PDFs in %s", n),
-            .protect => i18n.trn("Protected %d PDF in %s", "Protected %d PDFs in %s", n),
-            .unprotect => i18n.trn("Unlocked %d PDF in %s", "Unlocked %d PDFs in %s", n),
-            .watermark => i18n.trn("Watermarked %d PDF in %s", "Watermarked %d PDFs in %s", n),
-            .bates => i18n.trn("Numbered %d PDF in %s", "Numbered %d PDFs in %s", n),
-            .n_up => i18n.trn("Arranged %d PDF in %s", "Arranged %d PDFs in %s", n),
-        };
+        return kind.texts().suffix;
     }
 
     pub fn title(kind: Kind) [*:0]const u8 {
-        return switch (kind) {
-            .compress => tr("Save Compressed PDF"),
-            .flatten => tr("Save Flattened PDF"),
-            .repair => tr("Save Repaired PDF"),
-            .protect => tr("Save Protected PDF"),
-            .unprotect => tr("Save PDF Without Password"),
-            .watermark => tr("Save Watermarked PDF"),
-            .bates => tr("Save Numbered PDF"),
-            .n_up => tr("Save Arranged PDF"),
-        };
+        return tr(kind.texts().title);
     }
 };
 
@@ -581,9 +589,9 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
     var title_buf: [128]u8 = undefined;
     const title: [*:0]const u8 = switch (task) {
         .rewrite => |rw| if (n == 1)
-            rw.kind.progress()
+            tr(rw.kind.texts().progress)
         else
-            i18n.print(&title_buf, rw.kind.progressMany(n), .{n_c}),
+            i18n.print(&title_buf, rw.kind.texts().progress_many.tr(n), .{n_c}),
         .merge => tr("Merging PDFs…"),
         .split => tr("Splitting PDF…"),
         .export_files => if (n == 1)
@@ -662,9 +670,9 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
     switch (job.task) {
         .rewrite => |rw| {
             if (n > 1) return w.showToast(if (job.failed > 0)
-                i18n.print(&buf, rw.kind.doneSome(n), .{ ok_c, n_c })
+                i18n.print(&buf, rw.kind.texts().done_some.tr(n), .{ ok_c, n_c })
             else
-                i18n.print(&buf, rw.kind.doneAll(job.succeeded), .{ ok_c, name }));
+                i18n.print(&buf, rw.kind.texts().done_all.tr(job.succeeded), .{ ok_c, name }));
             if (same) {
                 // Reopen with the new password, or the file's (kept by the rewrite); copied,
                 // as opening forgets the file's
@@ -678,7 +686,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
                 session.openUnlocked(job.dest, if (reopen.len > 0) reopen.slice() else null);
             }
             if (rw.kind == .compress) return showSizes(w, job.before, ui.fileSize(job.dest));
-            w.showToast(rw.kind.done());
+            w.showToast(tr(rw.kind.texts().done));
         },
         .merge => w.showToast(i18n.print(&buf, i18n.trn("Merged %d PDF into %s", "Merged %d PDFs into %s", job.succeeded), .{ ok_c, name })),
         .split => |sp| w.showToast(if (sp.opts.mode == .range)

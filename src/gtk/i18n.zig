@@ -1,5 +1,5 @@
 //! Translations with gettext. Strings to translate go through `tr`, or `trn` for those
-//! that change with a number; `mark` marks those in tables, translated with `tr` where
+//! that change with a number; `mark` and `markn` mark those in tables, translated where
 //! they are used. `zig build pot` gathers them into po/trapezist.pot.
 //!
 //! Strings with values use printf's `%s` and `%d`, as translators expect, through
@@ -37,6 +37,21 @@ pub fn trn(one: [*:0]const u8, many: [*:0]const u8, n: usize) [*:0]const u8 {
 /// Marks a string for translation where it can't be translated yet, as in a table
 pub fn mark(comptime msgid: [:0]const u8) [:0]const u8 {
     return msgid;
+}
+
+/// A string that changes with a number, from `markn`
+pub const Plural = struct {
+    one: [:0]const u8,
+    many: [:0]const u8,
+
+    pub fn tr(p: Plural, n: usize) [*:0]const u8 {
+        return trn(p.one, p.many, n);
+    }
+};
+
+/// As `mark`, for `trn`
+pub fn markn(comptime one: [:0]const u8, comptime many: [:0]const u8) Plural {
+    return .{ .one = one, .many = many };
 }
 
 /// printf into `buf`, cut short to fit; `args` are C values, strings null-terminated
