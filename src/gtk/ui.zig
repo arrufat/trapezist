@@ -184,14 +184,19 @@ pub fn setCursor(widget: *c.GtkWidget, name: ?[*:0]const u8) void {
     }
 }
 
-/// As tall as the page's rows, scrolling past the window's height. Not an
-/// AdwPreferencesDialog, which measures the page's height at the wrong width
-pub fn pageDialog(title: [*:0]const u8, bars: []const *c.GtkWidget, page: *c.AdwPreferencesPage, width: c_int) *c.AdwDialog {
-    // Otherwise the page's scrolled window requests no height
+/// Asks for the height of the page's rows: otherwise its scrolled window
+/// requests no height
+pub fn fitPage(page: *c.AdwPreferencesPage) void {
     if (c.gtk_widget_get_first_child(cast(*c.GtkWidget, page))) |child| {
         if (c.g_type_check_instance_is_a(@ptrCast(child), c.gtk_scrolled_window_get_type()) != 0)
             c.gtk_scrolled_window_set_propagate_natural_height(cast(*c.GtkScrolledWindow, child), 1);
     }
+}
+
+/// As tall as the page's rows, scrolling past the window's height. Not an
+/// AdwPreferencesDialog, which measures the page's height at the wrong width
+pub fn pageDialog(title: [*:0]const u8, bars: []const *c.GtkWidget, page: *c.AdwPreferencesPage, width: c_int) *c.AdwDialog {
+    fitPage(page);
     const toolbar = cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
     for (bars) |bar| c.adw_toolbar_view_add_top_bar(toolbar, bar);
     c.adw_toolbar_view_set_content(toolbar, cast(*c.GtkWidget, page));

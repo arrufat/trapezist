@@ -218,11 +218,13 @@ pub fn show(
     const view = ui.cast(*c.AdwToolbarView, c.adw_toolbar_view_new());
     c.adw_toolbar_view_add_top_bar(view, header);
     widen(page);
+    ui.fitPage(page);
     if (doc.isPdf()) {
         const stack = ui.cast(*c.AdwViewStack, c.adw_view_stack_new());
         _ = c.adw_view_stack_add_titled_with_icon(stack, ui.cast(*c.GtkWidget, page), "document", tr("Document"), "document-properties-symbolic");
         const fonts_page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
         widen(fonts_page);
+        ui.fitPage(fonts_page);
         state.fonts_page = fonts_page;
         _ = c.adw_view_stack_add_titled_with_icon(stack, ui.cast(*c.GtkWidget, fonts_page), "fonts", tr("Fonts"), "font-x-generic-symbolic");
         state.attachments = doc.attachments(allocator) catch &.{};
@@ -231,6 +233,7 @@ pub fn show(
         state.files_page = files_page;
         fillAttachments(state);
         widen(files_page);
+        ui.fitPage(files_page);
         _ = c.adw_view_stack_add_titled_with_icon(stack, ui.cast(*c.GtkWidget, files_page), "attachments", tr("Attachments"), "mail-attachment-symbolic");
         ui.connect(stack, "notify::visible-child", &onPageChanged, state);
 
@@ -247,13 +250,14 @@ pub fn show(
     // An AdwWindow rather than an AdwDialog, so it can be resized
     const win = ui.cast(*c.GtkWindow, c.adw_window_new());
     c.gtk_window_set_title(win, tr("Properties"));
-    const width, const height = defaultSize(parent);
-    c.gtk_window_set_default_size(win, width, height);
     c.gtk_window_set_transient_for(win, ui.cast(*c.GtkWindow, parent));
     c.gtk_window_set_modal(win, 1);
     c.gtk_window_set_destroy_with_parent(win, 1);
     c.adw_window_set_content(ui.cast(*c.AdwWindow, win), ui.cast(*c.GtkWidget, view));
     c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, win), "tpz-properties");
+    // Measured once in the window, so with its style
+    const width, const height = defaultSize(parent, ui.cast(*c.GtkWidget, view));
+    c.gtk_window_set_default_size(win, width, height);
     decorations.setup(win);
     const shortcuts = c.gtk_shortcut_controller_new();
     c.gtk_shortcut_controller_add_shortcut(
@@ -471,12 +475,19 @@ fn rereadAttachments(data: ?*anyopaque) callconv(.c) c.gboolean {
     return 0;
 }
 
-/// Half as wide as the document's window, within reason, and nearly as tall
-fn defaultSize(parent: *c.GtkWidget) struct { c_int, c_int } {
+/// Half as wide as the document's window, within reason, and as tall as
+/// `content`, up to nearly the window's height
+fn defaultSize(parent: *c.GtkWidget, content: *c.GtkWidget) struct { c_int, c_int } {
     const w = c.gtk_widget_get_width(parent);
     const h = c.gtk_widget_get_height(parent);
-    if (w <= 0 or h <= 0) return .{ 480, 640 };
-    return .{ std.math.clamp(@divTrunc(w, 2), 420, 720), @max(360, h - 120) };
+    const width, const max_height: c_int = if (w <= 0 or h <= 0)
+        .{ 480, 640 }
+    else
+        .{ std.math.clamp(@divTrunc(w, 2), 420, 720), @max(360, h - 120) };
+    var min: c_int = 0;
+    var nat: c_int = 0;
+    c.gtk_widget_measure(content, c.GTK_ORIENTATION_VERTICAL, width, &min, &nat, null, null);
+    return .{ width, std.math.clamp(nat, min, @max(min, max_height)) };
 }
 
 /// The page clamps its groups to 600 px; fill the window instead
