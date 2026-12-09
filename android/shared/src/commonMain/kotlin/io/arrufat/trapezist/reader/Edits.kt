@@ -31,6 +31,10 @@ class Edits(private val document: Document, private val thumbnails: Thumbnails) 
     var outlineChanges by mutableIntStateOf(0)
         private set
 
+    /** Bumped as a layer shows or hides, to read them again */
+    var layerChanges by mutableIntStateOf(0)
+        private set
+
     /** The page the last change was on; null if it was on several */
     var lastChangedPage by mutableStateOf<Int?>(null)
         private set
@@ -49,24 +53,20 @@ class Edits(private val document: Document, private val thumbnails: Thumbnails) 
         unsaved = before.unsaved
     }
 
-    /** Every page drawn again, as when a layer shows or hides, with nothing to save */
-    fun redrawAll() {
-        all++
-        thumbnails.forget(null)
-    }
-
-    /** A change no page shows, as the document's properties, still to save */
-    fun touched() {
-        unsaved = true
-    }
-
     /** Bumped whenever [page] changes, to draw it again */
     fun revision(page: Int): Long = all.toLong() shl 32 or (pages[page] ?: 0).toLong()
 
     suspend fun apply(changed: Changed) {
+        if (changed.layers) {
+            // Every page drawn again, with nothing to save
+            layerChanges++
+            all++
+            thumbnails.forget(null)
+            return
+        }
         if (changed.outline) {
             outlineChanges++
-        } else {
+        } else if (!changed.metadata) {
             val page = changed.page
             if (page == null) all++ else pages[page] = (pages[page] ?: 0) + 1
             lastChangedPage = page

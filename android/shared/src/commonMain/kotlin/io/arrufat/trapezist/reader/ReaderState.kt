@@ -13,7 +13,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -329,6 +328,12 @@ internal class ReaderState(
         false
     }
 
+    /** Shows what an edit [changed]; pages anew read the document again, from where it's read */
+    suspend fun apply(changed: Changed) {
+        opened.edits.apply(changed)
+        if (changed.pages) actions?.onPagesChanged(positionOf(list, rows) ?: Position(), tool.takeIf { annotating })
+    }
+
     fun edit(block: suspend () -> Unit) {
         scope.launch { tryEdit(block) }
     }
@@ -419,9 +424,7 @@ internal class ReaderState(
             if (drawn.isEmpty) sketch = null
         } else {
             edit {
-                val changed = if (redo) document.redo() else document.undo()
-                opened.edits.apply(changed)
-                if (changed.pages) actions?.onPagesChanged(positionOf(list, rows) ?: Position(), tool.takeIf { annotating })
+                apply(if (redo) document.redo() else document.undo())
             }
         }
     }
@@ -818,7 +821,7 @@ internal class ReaderState(
     suspend fun setProperties(changed: Map<String, String>) {
         tryEdit {
             for ((key, value) in changed) document.setMetadata(key, value)
-            opened.edits.touched()
+            apply(Changed(null, metadata = true))
         }
     }
 
@@ -830,22 +833,26 @@ internal class ReaderState(
         settle()
         cropBusy = true
         scope.launch {
-            val cropped = tryEdit { opened.edits.apply(document.cropPages(choice.pages, choice.margin, choice.toContent, choice.sameSize)) }
-            cropBusy = false
-            if (!cropped) return@launch
+            val changed = try {
+                editing.withLock { document.cropPages(choice.pages, choice.margin, choice.toContent, choice.sameSize) }
+            } catch (e: IOException) {
+                notifyFailed(e)
+                null
+            } finally {
+                cropBusy = false
+            }
+            if (changed == null) return@launch
             cropSheet = false
-            actions?.onPagesChanged(positionOf(list, rows) ?: Position(), tool.takeIf { annotating })
+            apply(changed)
         }
     }
 
     /** A PDF's layers; read again as one shows or hides */
     var layers by mutableStateOf<List<Layer>>(emptyList())
-    var layerChanges by mutableIntStateOf(0)
 
     fun toggleLayer(index: Int) = edit {
         document.toggleLayer(index)
-        layerChanges++
-        opened.edits.redrawAll()
+        opened.edits.apply(Changed(null, layers = true))
     }
 
     /** Follows the marker, erasers and handles, each with the latest of their own */
@@ -922,7 +929,7 @@ internal fun rememberReaderState(opened: Opened, settings: Settings, rows: Rows,
     state.haptics = LocalHapticFeedback.current
     val document = opened.document
     state.outline = produceState<List<OutlineItem>?>(null, document, opened.edits.outlineChanges) { value = document.outline() }.value
-    state.layers = produceState(emptyList(), document, state.layerChanges) {
+    state.layers = produceState(emptyList(), document, opened.edits.layerChanges) {
         value = if (!document.isPdf) emptyList() else try {
             document.layers()
         } catch (e: IOException) {

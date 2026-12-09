@@ -149,9 +149,16 @@ enum class Markup(val type: Int) {
 /**
  * What an edit, an undo or a redo changed: [page], or any page when it's null; with [pages], the
  * pages themselves, their count, order or sizes, which everything read by page number must follow;
- * with [outline], only the outline
+ * with [outline], only the outline; with [metadata], only the document's properties; with
+ * [layers], which layers show, nothing to save
  */
-class Changed(val page: Int?, val pages: Boolean = false, val outline: Boolean = false)
+class Changed(
+    val page: Int?,
+    val pages: Boolean = false,
+    val outline: Boolean = false,
+    val metadata: Boolean = false,
+    val layers: Boolean = false,
+)
 
 /** What a layer list entry is, in the C API's order */
 enum class LayerKind { Label, Checkbox, Radio }
