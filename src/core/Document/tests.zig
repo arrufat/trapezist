@@ -1370,6 +1370,48 @@ test "form fields are listed with the page's annotations, and filled in" {
     };
 }
 
+test "a choice field lists what it shows and what it stores, and takes a value" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_choice_test.pdf");
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] /DA (/Helv 0 Tf 0 g) >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R 5 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Ch /Ff 131072 /T (Country) /Rect [72 700 300 720] /P 3 0 R /F 4 /DA (/Helv 0 Tf 0 g) /Opt [[(fr) (France)] [(es) (Spain)]] /V (fr) >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Ch /T (Size) /Rect [72 600 300 680] /P 3 0 R /F 4 /DA (/Helv 0 Tf 0 g) /Opt [(Small) (Large)] >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const annots = doc.getPageAnnots(0);
+    try std.testing.expectEqual(@as(usize, 2), annots.len);
+    for (annots) |an| try std.testing.expectEqual(Document.WidgetType.choice, an.widget_type);
+    const combo = annots[0].obj_num;
+    const list = annots[1].obj_num;
+    try std.testing.expectEqualStrings("fr", annots[0].contents.?);
+    try std.testing.expectEqual(@as(?[:0]u8, null), annots[1].contents);
+
+    const countries = try doc.choiceOptions(alloc, 0, combo);
+    defer Document.freeChoiceOptions(alloc, countries);
+    try std.testing.expectEqual(@as(usize, 2), countries.len);
+    try std.testing.expectEqualStrings("Spain", countries[1].label);
+    try std.testing.expectEqualStrings("es", countries[1].value);
+    const sizes = try doc.choiceOptions(alloc, 0, list);
+    defer Document.freeChoiceOptions(alloc, sizes);
+    try std.testing.expectEqualStrings("Large", sizes[1].label);
+    try std.testing.expectEqualStrings("Large", sizes[1].value);
+
+    try doc.setTextWidgetValue(0, combo, countries[1].value);
+    try doc.setTextWidgetValue(0, list, sizes[1].value);
+    try std.testing.expectEqualStrings("es", doc.getPageAnnots(0)[0].contents.?);
+    try std.testing.expectEqualStrings("Large", doc.getPageAnnots(0)[1].contents.?);
+    try std.testing.expect(doc.canUndo());
+}
+
 test "a radio button refreshes the pages its group spans" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();

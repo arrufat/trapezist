@@ -1262,6 +1262,11 @@ pub fn click(self: *Annotator, n_press: c_int, x: f64, y: f64) bool {
                 self.beginFieldEdit(hit.page_index, hit.annot);
                 return true;
             },
+            .choice => {
+                self.beginFieldEdit(hit.page_index, hit.annot);
+                self.field_editor.popup();
+                return true;
+            },
             else => {},
         };
         self.select(null);
@@ -1960,25 +1965,34 @@ fn beginFreeTextEdit(self: *Annotator, page_index: usize, a: PageAnnot) void {
 pub fn isFillable(a: PageAnnot) bool {
     if (a.annot_type != .widget or a.is_readonly) return false;
     return switch (a.widget_type) {
-        .text, .checkbox, .radiobutton => true,
+        .text, .choice, .checkbox, .radiobutton => true,
         else => false,
     };
 }
 
-/// Fill in a text field, or focus a checkbox or radio button
+/// Fill in a text field, choose in a choice field, or focus a checkbox or radio button
 fn beginFieldEdit(self: *Annotator, page_index: usize, field: PageAnnot) void {
     const w = self.window();
+    const doc = w.doc orelse return;
+    const options: []Document.ChoiceOption = if (field.widget_type == .choice)
+        doc.choiceOptions(w.allocator, page_index, field.obj_num) catch return w.showDocError(tr("Couldn't read the field"))
+    else
+        &.{};
     // Points into the annotation cache, which finishing may invalidate
     const text = w.allocator.dupe(u8, if (field.contents) |s| s else "") catch return;
     defer w.allocator.free(text);
     self.finishPending();
     self.selected = null;
-    const kind: FieldEditor.Kind = if (field.widget_type == .text) .text else .toggle;
+    const kind: FieldEditor.Kind = switch (field.widget_type) {
+        .text => .text,
+        .choice => .choice,
+        else => .toggle,
+    };
     self.field_editor.begin(w.allocator, w.canvas, .{
         .page_index = page_index,
         .obj_num = field.obj_num,
         .kind = kind,
-    }, text, w.dark_mode, &onPlaceField, &onFieldAction, self);
+    }, text, options, w.dark_mode, &onPlaceField, &onFieldAction, self);
     Canvas.queueDraw(w.canvas);
 }
 

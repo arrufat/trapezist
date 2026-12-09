@@ -1720,7 +1720,7 @@ fn drawFillableFields(self: *Window, snapshot: draw.Snapshot, doc: *Document, pa
     for (annots) |a| {
         if (a.annot_type != .widget or a.is_readonly) continue;
         switch (a.widget_type) {
-            .text, .checkbox, .radiobutton => {},
+            .text, .choice, .checkbox, .radiobutton => {},
             else => continue,
         }
         const r = self.layout.pageRectToScreen(page, rx, ry, a.rect, 0.0);

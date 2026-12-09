@@ -1,5 +1,6 @@
-//! On-page form field editor: a text box over a text field, or a focus ring around a
-//! checkbox or radio button. Tab and Shift+Tab move between fields.
+//! On-page form field editor: a text box over a text field, a drop-down over a choice
+//! field, or a focus ring around a checkbox or radio button. Tab and Shift+Tab move
+//! between fields.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = @import("c");
@@ -8,9 +9,10 @@ const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const Canvas = @import("../Canvas.zig");
 const geometry = @import("core").geometry;
+const Document = @import("core").Document;
 const FieldEditor = @This();
 
-pub const Kind = enum { text, toggle };
+pub const Kind = enum { text, choice, toggle };
 
 pub const Field = struct {
     page_index: usize,
@@ -24,7 +26,7 @@ pub const Action = enum {
     next,
     /// Shift+Tab: keep the text, go to the previous field
     previous,
-    /// Enter: keep the text
+    /// Enter, or an entry chosen: keep the text
     done,
     /// Esc: drop the text
     cancel,
@@ -47,6 +49,12 @@ canvas: ?*c.GtkWidget = null,
 box: ?*c.GtkWidget = null,
 /// Text fields only
 entry: ?*c.GtkWidget = null,
+/// Choice fields only
+drop_down: ?*c.GtkWidget = null,
+/// A choice field's entries; owned
+options: []Document.ChoiceOption = &.{},
+/// A blank first entry stands for the field's value, which isn't among the options
+blank: bool = false,
 field: Field = undefined,
 /// Text when the editor opened; owned
 initial: ?[:0]u8 = null,
@@ -60,20 +68,25 @@ pub fn isActive(self: *const FieldEditor) bool {
 }
 
 /// Show an editor for `field`. The canvas calls `place` on every allocation, scroll and
-/// redraw, which must answer with `allocate` or `hide`.
+/// redraw, which must answer with `allocate` or `hide`. Takes `options`, a choice
+/// field's entries.
 pub fn begin(
     self: *FieldEditor,
     allocator: Allocator,
     canvas: *c.GtkWidget,
     field: Field,
     text: []const u8,
+    options: []Document.ChoiceOption,
     dark_page: bool,
     place: Canvas.PlaceFn,
     on_action: OnAction,
     owner: ?*anyopaque,
 ) void {
     self.cancel(allocator, true);
-    const initial = allocator.dupeSentinel(u8, text, 0) catch return;
+    const initial = allocator.dupeSentinel(u8, text, 0) catch {
+        Document.freeChoiceOptions(allocator, options);
+        return;
+    };
 
     const box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     _ = c.g_object_ref_sink(box);
@@ -81,6 +94,8 @@ pub fn begin(
     if (dark_page) c.gtk_widget_add_css_class(box, "tpz-dark-page");
 
     var entry: ?*c.GtkWidget = null;
+    var drop_down: ?*c.GtkWidget = null;
+    var blank = false;
     switch (field.kind) {
         .text => {
             const e = c.gtk_text_new();
@@ -110,6 +125,23 @@ pub fn begin(
             c.g_action_map_add_action(ui.cast(*c.GActionMap, group), ui.cast(*c.GAction, clear));
             c.gtk_widget_insert_action_group(box, "field", ui.cast(*c.GActionGroup, group));
         },
+        .choice => {
+            const labels = c.gtk_string_list_new(null).?;
+            const selected: c.guint = for (options, 0..) |o, i| {
+                if (std.mem.eql(u8, o.value, text)) break @intCast(i);
+            } else 0;
+            // A drop-down always shows an entry: blank, until one is chosen
+            blank = selected == 0 and (options.len == 0 or !std.mem.eql(u8, options[0].value, text));
+            if (blank) c.gtk_string_list_append(labels, "");
+            for (options) |o| c.gtk_string_list_append(labels, o.label.ptr);
+            // Takes the list
+            const d = c.gtk_drop_down_new(ui.cast(*c.GListModel, labels), null);
+            c.gtk_drop_down_set_selected(ui.cast(*c.GtkDropDown, d), selected);
+            c.gtk_widget_set_hexpand(d, 1);
+            c.gtk_box_append(ui.cast(*c.GtkBox, box), d);
+            ui.connect(d, "notify::selected", &onSelected, self);
+            drop_down = d;
+        },
         .toggle => {
             // A focus ring; the box is transparent
             c.gtk_widget_set_focusable(box, 1);
@@ -123,18 +155,35 @@ pub fn begin(
         .canvas = canvas,
         .box = box,
         .entry = entry,
+        .drop_down = drop_down,
+        .options = if (field.kind == .choice) options else &.{},
+        .blank = blank,
         .field = field,
         .initial = initial,
         .on_action = on_action,
         .owner = owner,
     };
+    if (field.kind != .choice) Document.freeChoiceOptions(allocator, options);
     Canvas.setOverlay(canvas, box, place, owner);
     self.grabFocus();
 }
 
 pub fn grabFocus(self: *FieldEditor) void {
-    const target = self.entry orelse self.box orelse return;
+    const target = self.entry orelse self.drop_down orelse self.box orelse return;
     _ = c.gtk_widget_grab_focus(target);
+}
+
+/// Show a choice field's entries, once the editor is laid out
+pub fn popup(self: *FieldEditor) void {
+    const d = self.drop_down orelse return;
+    _ = c.g_idle_add(&onPopupIdle, c.g_object_ref(d));
+}
+
+fn onPopupIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
+    const d = ui.cast(*c.GtkWidget, data.?);
+    defer c.g_object_unref(d);
+    if (c.gtk_widget_get_mapped(d) != 0) _ = c.gtk_widget_activate(d);
+    return 0;
 }
 
 /// Lay the editor over widget rectangle `r`
@@ -184,7 +233,13 @@ pub fn finish(self: *FieldEditor, allocator: Allocator) ?Committed {
     if (!self.isActive()) return null;
     const field = self.field;
     const initial = self.initial orelse "";
-    const now: [:0]const u8 = if (self.entry) |e| std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, e))) else initial;
+    const now: [:0]const u8 = if (self.entry) |e|
+        std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, e)))
+    else if (self.drop_down) |d| blk: {
+        const shown: usize = c.gtk_drop_down_get_selected(ui.cast(*c.GtkDropDown, d));
+        const i = if (self.blank) shown -% 1 else shown;
+        break :blk if (i < self.options.len) self.options[i].value else initial;
+    } else initial;
     const result: ?Committed = if (allocator.dupeSentinel(u8, now, 0)) |text| .{
         .field = field,
         .text = text,
@@ -198,6 +253,7 @@ pub fn finish(self: *FieldEditor, allocator: Allocator) ?Committed {
 pub fn cancel(self: *FieldEditor, allocator: Allocator, detach: bool) void {
     const box = self.box orelse return;
     if (self.initial) |s| allocator.free(s);
+    Document.freeChoiceOptions(allocator, self.options);
     if (detach) if (self.canvas) |canvas| {
         const root = c.gtk_widget_get_root(box);
         const focus = if (root) |r| c.gtk_root_get_focus(r) else null;
@@ -218,6 +274,11 @@ fn onClear(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c)
     self.grabFocus();
 }
 
+fn onSelected(_: *c.GtkDropDown, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
+    const self = ui.cast(*FieldEditor, data.?);
+    if (self.on_action) |f| f(self.owner, .done);
+}
+
 fn onKeyPressed(
     _: *c.GtkEventControllerKey,
     keyval: c.guint,
@@ -230,7 +291,8 @@ fn onKeyPressed(
     const action: Action = switch (keyval) {
         c.GDK_KEY_Tab => if (shift) .previous else .next,
         c.GDK_KEY_ISO_Left_Tab => .previous,
-        c.GDK_KEY_Return, c.GDK_KEY_KP_Enter => .done,
+        // Enter opens a drop-down
+        c.GDK_KEY_Return, c.GDK_KEY_KP_Enter => if (self.field.kind == .choice) return 0 else .done,
         c.GDK_KEY_Escape => .cancel,
         c.GDK_KEY_space => if (self.field.kind == .toggle) .toggle else return 0,
         else => return 0,

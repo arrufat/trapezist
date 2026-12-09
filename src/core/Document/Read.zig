@@ -176,6 +176,7 @@ fn pageAnnot(self: Read, allocator: Allocator, a: *mc.pdf_annot, kind: mc.enum_p
             mc.PDF_WIDGET_TYPE_TEXT => .text,
             mc.PDF_WIDGET_TYPE_CHECKBOX => .checkbox,
             mc.PDF_WIDGET_TYPE_RADIOBUTTON => .radiobutton,
+            mc.PDF_WIDGET_TYPE_COMBOBOX, mc.PDF_WIDGET_TYPE_LISTBOX => .choice,
             else => .other,
         };
         info.is_readonly = try self.call(.pdf_widget_is_readonly, .{a}) != 0;
@@ -194,6 +195,37 @@ fn pageAnnot(self: Read, allocator: Allocator, a: *mc.pdf_annot, kind: mc.enum_p
         info.author = try dupeNonEmpty(allocator, try self.call(.pdf_annot_author, .{a}));
     }
     return info;
+}
+
+/// What choice field `obj_num` offers, in order. Free with `Document.freeChoiceOptions`.
+pub fn choiceOptions(self: Read, allocator: Allocator, index: usize, obj_num: i32) Error![]Document.ChoiceOption {
+    const fz = self.fz;
+    const page = try self.loadPage(index);
+    defer mc.pdf_drop_page(fz, page);
+    const widget = mupdf.findAnnot(fz, page, obj_num) orelse return mupdf.fail(fz, "No such field");
+    const n: usize = @intCast(try self.call(.pdf_choice_widget_options, .{ widget, @as(c_int, 0), null }));
+    const labels = try allocator.alloc([*c]const u8, n);
+    defer allocator.free(labels);
+    const values = try allocator.alloc([*c]const u8, n);
+    defer allocator.free(values);
+    _ = try self.call(.pdf_choice_widget_options, .{ widget, @as(c_int, 0), labels.ptr });
+    _ = try self.call(.pdf_choice_widget_options, .{ widget, @as(c_int, 1), values.ptr });
+
+    var list: std.ArrayList(Document.ChoiceOption) = try .initCapacity(allocator, n);
+    errdefer {
+        for (list.items) |o| {
+            allocator.free(o.label);
+            allocator.free(o.value);
+        }
+        list.deinit(allocator);
+    }
+    for (labels, values) |label, value| {
+        const v = try allocator.dupeSentinel(u8, if (value != null) std.mem.span(value) else "", 0);
+        errdefer allocator.free(v);
+        const l = if (label != null and label[0] != 0) try allocator.dupeSentinel(u8, std.mem.span(label), 0) else try allocator.dupeSentinel(u8, v, 0);
+        list.appendAssumeCapacity(.{ .label = l, .value = v });
+    }
+    return list.toOwnedSlice(allocator);
 }
 
 /// `n` is 0 (none), 1 (gray), 3 (RGB) or 4 (CMYK)

@@ -160,6 +160,7 @@ extern "C" {
     GET(int, pdf_annot_has_default_appearance, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
     GET(const char *, pdf_annot_contents, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
     GET(enum pdf_widget_type, pdf_widget_type, (fz_context *fz, pdf_annot *widget), (fz, widget)) \
+    GET(int, pdf_choice_widget_options, (fz_context *fz, pdf_annot *widget, int exportval, const char *opts[]), (fz, widget, exportval, opts)) \
     GET(int, pdf_widget_is_readonly, (fz_context *fz, pdf_annot *widget), (fz, widget)) \
     GET(const char *, pdf_annot_field_value, (fz_context *fz, pdf_annot *widget), (fz, widget)) \
     GET(fz_display_list *, pdf_new_display_list_from_annot, (fz_context *fz, pdf_annot *annot), (fz, annot)) \

@@ -403,8 +403,32 @@ pub const WidgetType = enum {
     text,
     checkbox,
     radiobutton,
+    /// A drop-down or list box
+    choice,
     other,
 };
+
+/// An entry of a choice field: what it shows, and what choosing it stores
+pub const ChoiceOption = struct {
+    label: [:0]u8,
+    value: [:0]u8,
+};
+
+pub fn freeChoiceOptions(allocator: Allocator, options: []const ChoiceOption) void {
+    for (options) |o| {
+        allocator.free(o.label);
+        allocator.free(o.value);
+    }
+    allocator.free(options);
+}
+
+/// The entries of choice field `obj_num`, in order; free with `freeChoiceOptions`
+pub fn choiceOptions(self: *Document, allocator: Allocator, page_index: usize, obj_num: i32) ![]ChoiceOption {
+    return self.read(self.root_ctx, Read.choiceOptions, .{ allocator, page_index, obj_num }) catch |e| switch (e) {
+        error.OutOfMemory => e,
+        error.MuPdf => self.fail(error.FieldFailed),
+    };
+}
 
 pub const PageAnnot = struct {
     obj_num: i32,
@@ -2628,6 +2652,7 @@ pub fn toggleWidget(
     self.notify(.all_pages);
 }
 
+/// A text field's text, or the value of a choice field's entry
 pub fn setTextWidgetValue(
     self: *Document,
     page_index: usize,
