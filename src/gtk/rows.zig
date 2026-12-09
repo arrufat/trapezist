@@ -48,12 +48,25 @@ pub fn expanderRow(g: *c.AdwPreferencesGroup, title: [*:0]const u8, subtitle: [*
     return row;
 }
 
-/// Whole numbers
+/// Whole numbers; the wheel over the row steps them, as its buttons do
 pub fn spinRow(parent: anytype, title: [*:0]const u8, subtitle: ?[*:0]const u8, min: f64, max: f64, value: f64) *c.AdwSpinRow {
     const row = ui.cast(*c.AdwSpinRow, c.adw_spin_row_new_with_range(min, max, 1));
     c.adw_spin_row_set_value(row, value);
+    // Discrete: a touchpad's smooth scroll comes in whole steps
+    const scroll = c.gtk_event_controller_scroll_new(c.GTK_EVENT_CONTROLLER_SCROLL_VERTICAL | c.GTK_EVENT_CONTROLLER_SCROLL_DISCRETE).?;
+    ui.connect(scroll, "scroll", &onSpinScroll, row);
+    c.gtk_widget_add_controller(ui.cast(*c.GtkWidget, row), scroll);
     add(parent, row, title, subtitle);
     return row;
+}
+
+/// Up raises the value; taken, so the page around doesn't scroll as well
+fn onSpinScroll(_: *c.GtkEventControllerScroll, _: f64, dy: f64, data: ?*anyopaque) callconv(.c) c.gboolean {
+    const row = ui.cast(*c.AdwSpinRow, data.?);
+    const adj = c.adw_spin_row_get_adjustment(row);
+    const v = c.gtk_adjustment_get_value(adj) - dy * c.gtk_adjustment_get_step_increment(adj);
+    c.adw_spin_row_set_value(row, std.math.clamp(v, c.gtk_adjustment_get_lower(adj), c.gtk_adjustment_get_upper(adj)));
+    return 1;
 }
 
 /// Shows the value followed by `unit`, as "12 mm", and still reads a bare number
