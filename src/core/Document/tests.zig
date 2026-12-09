@@ -2719,6 +2719,81 @@ test "a rewritten copy gets Bates numbers on every page, and tells its page coun
     try std.testing.expectEqual(0, hits.items.len);
 }
 
+test "pages laid out four to a sheet land in rows from the top left, turned as shown" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const src = tmpPath("trapezist_nup_src.pdf");
+    const dst = tmpPath("trapezist_nup_dst.pdf");
+    try writePdf(io, src, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R 7 0 R] /Count 5 /MediaBox [0 0 612 792] >>",
+        "<< /Type /Page /Parent 2 0 R >>",
+        "<< /Type /Page /Parent 2 0 R /Rotate 90 >>",
+        "<< /Type /Page /Parent 2 0 R >>",
+        "<< /Type /Page /Parent 2 0 R >>",
+        "<< /Type /Page /Parent 2 0 R >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, src) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, dst) catch {};
+
+    // Numbers in each page's middle, to find them by
+    var marks: Document.Marks = .{ .mark = .{ .size = 40, .place = .center }, .bates = .{ .start = 1, .digits = 1 } };
+    marks.setText("Number");
+    const ctx = Document.newContext().?;
+    defer Document.freeContext(ctx);
+    try Document.rewriteFile(io, ctx, src, dst, null, .{ .marks = marks, .n_up = .{ .per_sheet = 4, .margin = 10, .borders = true } });
+
+    const doc = try Document.open(alloc, io, dst, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expectEqual(2, doc.pageCount());
+    try std.testing.expectApproxEqAbs(612, doc.page_sizes[0].width, 0.5);
+    try std.testing.expectApproxEqAbs(792, doc.page_sizes[0].height, 0.5);
+    var hits: std.ArrayList(SearchMatch) = .empty;
+    defer {
+        for (hits.items) |hit| hit.deinit(alloc);
+        hits.deinit(alloc);
+    }
+    // Sheet, then the cell's column and row
+    for ([_]struct { [:0]const u8, usize, f32, f32 }{
+        .{ "Number1", 0, 0, 0 },
+        .{ "Number2", 0, 1, 0 },
+        .{ "Number3", 0, 0, 1 },
+        .{ "Number4", 0, 1, 1 },
+        .{ "Number5", 1, 0, 0 },
+    }) |case| {
+        for (hits.items) |hit| hit.deinit(alloc);
+        hits.clearRetainingCapacity();
+        try doc.searchPage(alloc, case[1], case[0], .{}, &hits);
+        try std.testing.expectEqual(1, hits.items.len);
+        const r = hits.items[0].rect;
+        const mid_x = (r.x0 + r.x1) / 2;
+        const mid_y = (r.y0 + r.y1) / 2;
+        try std.testing.expectApproxEqAbs(612.0 / 4.0 + case[2] * 612.0 / 2.0, mid_x, 12);
+        try std.testing.expectApproxEqAbs(792.0 / 4.0 + case[3] * 792.0 / 2.0, mid_y, 12);
+        // Upright on the sheet, the turned page's too
+        try std.testing.expect(r.x1 - r.x0 > r.y1 - r.y0);
+    }
+}
+
+test "the layout for several pages to a sheet turns the sheet to fit them largest" {
+    // Two portrait pages go side by side on a landscape sheet
+    const two = Document.NUpLayout.fit(.{ .per_sheet = 2, .sheet = .{ 595, 842 } }, 595, 842);
+    try std.testing.expectEqual(842, two.width);
+    try std.testing.expectEqual(2, two.cols);
+    try std.testing.expectEqual(1, two.rows);
+    // Four stay portrait, two by two
+    const four = Document.NUpLayout.fit(.{ .per_sheet = 4, .sheet = .{ 842, 595 } }, 595, 842);
+    try std.testing.expectEqual(595, four.width);
+    try std.testing.expectEqual(2, four.cols);
+    // Landscape pages, six to a sheet: two across a portrait one
+    const six = Document.NUpLayout.fit(.{ .per_sheet = 6, .sheet = .{ 595, 842 } }, 842, 595);
+    try std.testing.expectEqual(595, six.width);
+    try std.testing.expectEqual(2, six.cols);
+    try std.testing.expectEqual(3, six.rows);
+}
+
 test "Bates numbers are padded to the digits asked for, never cut" {
     const alloc = std.testing.allocator;
     for ([_]struct { []const u8, u64, u8, []const u8 }{

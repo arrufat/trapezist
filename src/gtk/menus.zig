@@ -251,6 +251,7 @@ pub const tool_sections = [_][]const Tool{
         .{ .label = i18n.mark("_Number Pages…"), .page = "win.page-numbering" },
         .{ .label = i18n.mark("Add _Watermark…"), .document = "win.add-watermark", .page = "win.page-watermark", .files = .pdfs, .batch = true },
         .{ .label = i18n.mark("Add _Bates Numbers…"), .document = "win.add-bates-numbers", .page = "win.page-bates-numbers", .files = .pdfs, .batch = true },
+        .{ .label = i18n.mark("Pages per S_heet…"), .document = "win.n-up", .files = .pdfs, .batch = true },
     },
     &.{
         .{ .label = i18n.mark("_Protect with Password…"), .document = "win.protect", .files = .pdfs, .batch = true },

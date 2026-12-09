@@ -12,6 +12,7 @@ pub const repair = @import("tools/repair.zig");
 pub const convert = @import("tools/convert.zig");
 pub const merge = @import("tools/merge.zig");
 pub const split = @import("tools/split.zig");
+pub const n_up = @import("tools/n_up.zig");
 
 pub fn Callback(comptime Options: type) type {
     return struct {

@@ -27,6 +27,7 @@ pub const Kind = enum {
     unprotect,
     watermark,
     bates,
+    n_up,
 
     /// Suffix for the copy's name
     pub fn suffix(kind: Kind) []const u8 {
@@ -38,6 +39,7 @@ pub const Kind = enum {
             .unprotect => "unlocked",
             .watermark => "watermarked",
             .bates => "numbered",
+            .n_up => "n-up",
         };
     }
 
@@ -51,6 +53,7 @@ pub const Kind = enum {
             .unprotect => tr("Removing the password…"),
             .watermark => tr("Adding the watermark…"),
             .bates => tr("Adding Bates numbers…"),
+            .n_up => tr("Arranging the pages…"),
         };
     }
 
@@ -64,6 +67,7 @@ pub const Kind = enum {
             .unprotect => tr("Removed the password"),
             .watermark => tr("Added the watermark"),
             .bates => tr("Added Bates numbers"),
+            .n_up => tr("Arranged the pages"),
         };
     }
 
@@ -77,6 +81,7 @@ pub const Kind = enum {
             .unprotect => i18n.trn("Removing the password from %d PDF…", "Removing the password from %d PDFs…", n),
             .watermark => i18n.trn("Adding the watermark to %d PDF…", "Adding the watermark to %d PDFs…", n),
             .bates => i18n.trn("Numbering %d PDF…", "Numbering %d PDFs…", n),
+            .n_up => i18n.trn("Arranging %d PDF…", "Arranging %d PDFs…", n),
         };
     }
 
@@ -90,6 +95,7 @@ pub const Kind = enum {
             .unprotect => i18n.trn("Unlocked %d of %d PDF", "Unlocked %d of %d PDFs", n),
             .watermark => i18n.trn("Watermarked %d of %d PDF", "Watermarked %d of %d PDFs", n),
             .bates => i18n.trn("Numbered %d of %d PDF", "Numbered %d of %d PDFs", n),
+            .n_up => i18n.trn("Arranged %d of %d PDF", "Arranged %d of %d PDFs", n),
         };
     }
 
@@ -103,6 +109,7 @@ pub const Kind = enum {
             .unprotect => i18n.trn("Unlocked %d PDF in %s", "Unlocked %d PDFs in %s", n),
             .watermark => i18n.trn("Watermarked %d PDF in %s", "Watermarked %d PDFs in %s", n),
             .bates => i18n.trn("Numbered %d PDF in %s", "Numbered %d PDFs in %s", n),
+            .n_up => i18n.trn("Arranged %d PDF in %s", "Arranged %d PDFs in %s", n),
         };
     }
 
@@ -115,6 +122,7 @@ pub const Kind = enum {
             .unprotect => tr("Save PDF Without Password"),
             .watermark => tr("Save Watermarked PDF"),
             .bates => tr("Save Numbered PDF"),
+            .n_up => tr("Save Arranged PDF"),
         };
     }
 };
@@ -228,6 +236,11 @@ pub fn repair(self: *Tools) void {
     if (self.useDocument()) self.showRewrite(.repair);
 }
 
+/// Several pages to a sheet
+pub fn nUp(self: *Tools) void {
+    if (self.useDocument()) self.showRewrite(.n_up);
+}
+
 pub fn protect(self: *Tools) void {
     if (self.useDocument()) self.showRewrite(.protect);
 }
@@ -261,6 +274,7 @@ fn showRewrite(self: *Tools, kind: Kind) void {
             tools.repair.show(a, self.parent(), dirty_doc, broken, Tools, self, onRepairChosen);
         },
         .protect, .unprotect => self.unlock(),
+        .n_up => tools.n_up.show(a, w.io, self.parent(), self.sources.items, if (self.password.len > 0) self.password.slice() else null, dirty_doc, Tools, self, onNUpChosen),
         .watermark, .bates => watermarks.show(a, self.parent(), if (kind == .bates) .bates else .watermark, .{ .files = .{ .io = w.io, .paths = self.sources.items } }, Tools, self, onMarksChosen),
     }
 }
@@ -276,6 +290,10 @@ fn onMarksChosen(self: *Tools, opts: watermarks.Options) void {
     };
     marks.setText(opts.text);
     self.chooseRewriteDest(.{ .marks = marks });
+}
+
+fn onNUpChosen(self: *Tools, opts: tools.n_up.Options) void {
+    self.chooseRewriteDest(.{ .n_up = opts });
 }
 
 fn onCompressChosen(self: *Tools, opts: tools.compress.Options) void {

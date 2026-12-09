@@ -90,6 +90,9 @@ extern "C" {
     GET(fz_device *, pdf_page_write, (fz_context *fz, pdf_document *doc, fz_rect mediabox, pdf_obj **res, fz_buffer **contents), (fz, doc, mediabox, res, contents)) \
     GET(fz_text *, fz_new_text, (fz_context *fz), (fz)) \
     GET(fz_matrix, fz_show_string, (fz_context *fz, fz_text *text, fz_font *font, fz_matrix trm, const char *s, int wmode, int bidi, fz_bidi_direction dir, fz_text_language lang), (fz, text, font, trm, s, wmode, bidi, dir, lang)) \
+    GET(pdf_obj *, pdf_new_xobject, (fz_context *fz, pdf_document *doc, fz_rect bbox, fz_matrix matrix, pdf_obj *res, fz_buffer *contents), (fz, doc, bbox, matrix, res, contents)) \
+    GET(fz_buffer *, pdf_load_stream, (fz_context *fz, pdf_obj *ref), (fz, ref)) \
+    DO(fz_append_data, (fz_context *fz, fz_buffer *buf, const void *data, size_t len), (fz, buf, data, len)) \
     GET(pdf_obj *, pdf_add_stream, (fz_context *fz, pdf_document *doc, fz_buffer *buf, pdf_obj *obj, int compressed), (fz, doc, buf, obj, compressed)) \
     GET(pdf_obj *, pdf_copy_dict, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     GET(int, pdf_is_array, (fz_context *fz, pdf_obj *obj), (fz, obj)) \

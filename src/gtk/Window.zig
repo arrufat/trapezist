@@ -1481,6 +1481,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         } else self.start_page.splitFromTools(),
         .compress_document => if (self.doc != null) self.tools.compress() else self.start_page.rewriteFromTools(.compress),
         .flatten_document => if (self.doc != null) self.tools.flatten() else self.start_page.rewriteFromTools(.flatten),
+        .n_up_document => if (self.doc != null) self.tools.nUp() else self.start_page.rewriteFromTools(.n_up),
         .repair_document => if (self.doc != null) self.tools.repair() else self.start_page.rewriteFromTools(.repair),
         .export_document => if (self.doc != null) self.tools.exportDocument() else self.start_page.exportFromTools(),
         .protect_document => if (self.doc != null) self.tools.protect() else self.start_page.rewriteFromTools(.protect),
