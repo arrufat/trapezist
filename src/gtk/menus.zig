@@ -413,6 +413,7 @@ fn appendAnnotSection(root: *c.GMenu, kind: Document.AnnotType.Kind) void {
         .note => &.{ .{ i18n.mark("_Edit Note…"), "win.edit-annot" }, reply, delete },
         .caret => &.{ .{ i18n.mark("_Edit Insertion Mark…"), "win.edit-annot" }, reply, delete },
         .redact, .widget => &.{delete},
+        .attachment => &.{ .{ i18n.mark("_Save Attachment…"), "win.save-attachment" }, reply, delete },
         .markup, .ink, .shape, .other => &.{ reply, delete },
     });
 }

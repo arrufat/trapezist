@@ -59,7 +59,7 @@ pub fn isActive(self: *const Comments) bool {
 fn commentable(a: PageAnnot) bool {
     return switch (a.annot_type.kind()) {
         .free_text, .stamp, .redact, .widget => false,
-        .note, .caret, .markup, .ink, .shape, .other => true,
+        .note, .caret, .markup, .ink, .shape, .attachment, .other => true,
     };
 }
 

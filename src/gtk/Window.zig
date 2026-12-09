@@ -1562,6 +1562,7 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .manage_signatures => signatures.showManager(self.allocator, cast(*c.GtkWidget, self.window)),
         .reply_annot => if (self.context_annot) |ref| self.annotator.showComments(ref, false, true),
         .change_image => if (self.context_annot) |ref| self.annotator.changeImage(ref),
+        .save_attachment => if (self.context_annot) |ref| self.annotator.saveAttachment(ref),
         .delete_annot => {
             const ref = self.context_annot orelse return;
             self.context_annot = null;

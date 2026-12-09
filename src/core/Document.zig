@@ -355,7 +355,7 @@ pub const AnnotType = enum(c_int) {
     _,
 
     /// Groups of types edited alike
-    pub const Kind = enum { other, markup, free_text, ink, widget, redact, stamp, note, caret, shape };
+    pub const Kind = enum { other, markup, free_text, ink, widget, redact, stamp, note, caret, shape, attachment };
 
     pub fn kind(self: AnnotType) Kind {
         return switch (self) {
@@ -368,6 +368,7 @@ pub const AnnotType = enum(c_int) {
             .stamp => .stamp,
             .note => .note,
             .caret => .caret,
+            .file_attachment => .attachment,
             else => .other,
         };
     }

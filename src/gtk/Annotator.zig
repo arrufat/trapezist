@@ -1356,7 +1356,7 @@ pub fn inEditMode(self: *Annotator) bool {
 }
 
 /// Ask where to save the file attached by annotation `ref`
-fn saveAttachment(self: *Annotator, ref: AnnotRef) void {
+pub fn saveAttachment(self: *Annotator, ref: AnnotRef) void {
     const w = self.window();
     const doc = w.doc orelse return;
     const files = doc.attachments(w.allocator) catch return w.showDocError(tr("Couldn't read the attachment"));
