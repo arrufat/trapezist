@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gresources>
+  <!-- AdwApplication loads style.css from the resource base path -->
+  <gresource prefix="/io/arrufat/trapezist">
+    <file>style.css</file>
+  </gresource>
   <!-- GtkApplication adds <resource base path>/icons to the icon theme -->
   <gresource prefix="/io/arrufat/trapezist/icons/scalable/actions">
     <file alias="pointer-symbolic.svg">icons/scalable/actions/pointer-symbolic.svg</file>
