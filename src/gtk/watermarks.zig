@@ -116,16 +116,12 @@ pub fn show(
     };
 
     const page_count = doc.pageCount();
-    // The first page chosen, as it will look
-    const pv = d.group("", switch (kind) {
+    const preview = besidePreview(d);
+
+    const g = d.group("", switch (kind) {
         .watermark => tr("Drawn into the pages, over what is there"),
         .bates => tr("A running number on each page, for legal filing"),
     });
-    const preview = c.gtk_drawing_area_new();
-    c.gtk_drawing_area_set_content_height(ui.cast(*c.GtkDrawingArea, preview), 220);
-    c.adw_preferences_group_add(pv, preview);
-
-    const g = d.group("", null);
     var text_buf: [65]u8 = undefined;
     const initial: [:0]const u8 = if (l.text_len > 0)
         std.fmt.bufPrintSentinel(&text_buf, "{s}", .{l.text[0..l.text_len]}, 0) catch ""
@@ -180,6 +176,52 @@ pub fn show(
     ui.connect(d.ok, "clicked", &onAdd, state);
     update(state);
     d.present(parent, State, state);
+}
+
+/// The first page chosen, as it will look, left of the settings; above them in a narrow
+/// window. Returns the drawing area.
+fn besidePreview(d: tools.Dialog) *c.GtkWidget {
+    const toolbar = ui.cast(*c.AdwToolbarView, c.adw_dialog_get_child(d.dialog));
+    const page = ui.cast(*c.GtkWidget, d.page);
+    _ = c.g_object_ref(page);
+    defer c.g_object_unref(page);
+    c.adw_toolbar_view_set_content(toolbar, null);
+
+    const preview = c.gtk_drawing_area_new();
+    const area = ui.cast(*c.GtkDrawingArea, preview);
+    c.gtk_drawing_area_set_content_width(area, 300);
+    c.gtk_drawing_area_set_content_height(area, 220);
+    c.gtk_widget_set_vexpand(preview, 1);
+    c.gtk_widget_set_margin_start(preview, 12);
+    c.gtk_widget_set_margin_top(preview, 12);
+    c.gtk_widget_set_margin_bottom(preview, 12);
+
+    const box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    c.gtk_box_append(ui.cast(*c.GtkBox, box), preview);
+    c.gtk_widget_set_hexpand(page, 1);
+    c.gtk_box_append(ui.cast(*c.GtkBox, box), page);
+    c.adw_toolbar_view_set_content(toolbar, box);
+    // The dialog's own width, not its content's, so it narrows with the window and
+    // the breakpoint below can tell
+    const wide: c_int = 800;
+    c.gtk_widget_set_size_request(ui.cast(*c.GtkWidget, toolbar), 360, -1);
+    c.adw_dialog_set_follows_content_size(d.dialog, 0);
+    c.adw_dialog_set_content_width(d.dialog, wide);
+
+    // Narrow: stacked
+    const bp = c.adw_breakpoint_new(c.adw_breakpoint_condition_new_length(c.ADW_BREAKPOINT_CONDITION_MAX_WIDTH, 640, c.ADW_LENGTH_UNIT_SP));
+    var vertical = std.mem.zeroes(c.GValue);
+    _ = c.g_value_init(&vertical, c.gtk_orientation_get_type());
+    defer c.g_value_unset(&vertical);
+    c.g_value_set_enum(&vertical, c.GTK_ORIENTATION_VERTICAL);
+    c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, box), "orientation", &vertical);
+    var margin = std.mem.zeroes(c.GValue);
+    _ = c.g_value_init(&margin, c.G_TYPE_INT);
+    defer c.g_value_unset(&margin);
+    c.g_value_set_int(&margin, 12);
+    c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, preview), "margin-end", &margin);
+    c.adw_dialog_add_breakpoint(d.dialog, bp);
+    return preview;
 }
 
 fn textOf(state: *State) []const u8 {
