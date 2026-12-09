@@ -883,6 +883,29 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_cropPages(JNIEnv *e
     if (st != TPZ_OK) throw_doc(env, st, doc, "Can't crop the pages");
 }
 
+/* How many times query occurs on each of pages, as many counts */
+JNIEXPORT jintArray JNICALL Java_io_arrufat_trapezist_core_Native_countMatches(JNIEnv *env, jclass cls, jlong doc,
+                                                                            jstring query, jint flags, jintArray pages) {
+    char *q = jstring_to_utf8(env, query);
+    if (!q) return NULL;
+    jsize n = (*env)->GetArrayLength(env, pages);
+    jint *list = (*env)->GetIntArrayElements(env, pages, NULL);
+    jint *counts = n > 0 ? malloc(n * sizeof *counts) : NULL;
+    jintArray out = NULL;
+    if (list && (n == 0 || counts)) {
+        tpz_status st = tpz_count_matches(DOC(doc), q, (uint32_t)flags, (const int32_t *)list, n, (int32_t *)counts);
+        if (st != TPZ_OK) {
+            throw_doc(env, st, doc, "Can't search the pages");
+        } else if ((out = (*env)->NewIntArray(env, n)) && n > 0) {
+            (*env)->SetIntArrayRegion(env, out, 0, n, counts);
+        }
+    }
+    if (list) (*env)->ReleaseIntArrayElements(env, pages, list, JNI_ABORT);
+    free(counts);
+    free(q);
+    return out;
+}
+
 JNIEXPORT jbooleanArray JNICALL Java_io_arrufat_trapezist_core_Native_croppedPages(JNIEnv *env, jclass cls, jlong doc) {
     bool *cropped;
     tpz_status st = tpz_cropped_pages(DOC(doc), &cropped);

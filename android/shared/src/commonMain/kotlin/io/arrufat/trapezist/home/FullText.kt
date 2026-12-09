@@ -26,6 +26,9 @@ private const val StoreBytes = 8L * 1024 * 1024
 /** Documents kept open between searches, the latest searched */
 private const val OpenMax = 8
 
+/** Pages searched a call */
+private const val PagesPerCall = 32
+
 /** Finished searches kept per document, for the queries typed before */
 private const val PastMax = 16
 
@@ -115,16 +118,18 @@ class FullText(
         // Not opened to search no pages
         if (shorter?.isEmpty() == true) return emptyMap()
         val document = documentOf(entry) ?: return null
-        val pages = shorter?.keys?.sorted() ?: (0 until document.pageCount).toList()
+        val pages = shorter?.keys?.sorted()?.toIntArray() ?: IntArray(document.pageCount) { it }
         val matches = mutableMapOf<Int, Int>()
-        for (page in pages) {
+        // A batch a call, the search stopping between them as the query changes
+        for (from in pages.indices step PagesPerCall) {
             coroutineContext.ensureActive()
-            val n = try {
-                document.search(page, query, options).size
+            val batch = pages.copyOfRange(from, minOf(from + PagesPerCall, pages.size))
+            val counts = try {
+                document.countMatches(batch, query, options)
             } catch (_: IOException) {
-                0
+                continue
             }
-            if (n > 0) matches[page] = n
+            for (i in batch.indices) if (counts[i] > 0) matches[batch[i]] = counts[i]
         }
         return matches
     }

@@ -433,20 +433,57 @@ pub const SearchMatch = extern struct {
 /// Where `query` occurs on `page`, in reading order, in the page's points as displayed.
 /// `out` is one block for `tpz_free`, NULL when there are none; an empty query finds
 /// nothing, and a regexp that doesn't compile is an invalid argument.
-export fn tpz_search_page(doc: *Document, page: i32, query: ?[*:0]const u8, flags: u32, out: *?[*]SearchMatch, count: *i32) Status {
-    out.* = null;
-    count.* = 0;
-    const i = pageIndex(doc, page) orelse return .out_of_range;
-    const q = std.mem.span(query orelse return .invalid_argument);
+/// TPZ_SEARCH_* flags as options; null if any is unknown
+fn searchOptions(flags: u32) ?Document.SearchOptions {
     const f: SearchFlags = @bitCast(flags);
-    if (f._ != 0) return .invalid_argument;
-    if (q.len == 0) return .ok;
-    const options: Document.SearchOptions = .{
+    if (f._ != 0) return null;
+    return .{
         .case_sensitive = f.case_sensitive,
         .whole_words = f.whole_words,
         .ignore_accents = f.ignore_accents,
         .regex = f.regex,
     };
+}
+
+/// How many times `query` occurs on each of `pages`, `n` of them, into `counts`, in one
+/// call rather than one a page; a page that can't be searched counts 0
+export fn tpz_count_matches(doc: *Document, query: ?[*:0]const u8, flags: u32, pages: ?[*]const i32, n: i32, counts: ?[*]i32) Status {
+    if (n < 0) return .invalid_argument;
+    if (n == 0) return .ok;
+    const list = (pages orelse return .invalid_argument)[0..@intCast(n)];
+    const out = (counts orelse return .invalid_argument)[0..@intCast(n)];
+    @memset(out, 0);
+    for (list) |page| _ = pageIndex(doc, page) orelse return .out_of_range;
+    const q = std.mem.span(query orelse return .invalid_argument);
+    const options = searchOptions(flags) orelse return .invalid_argument;
+    if (q.len == 0) return .ok;
+    const needle = options.needle(allocator, q) catch return .out_of_memory;
+    defer allocator.free(needle);
+    if (options.usesRegex() and !doc.searchNeedleValid(needle, options)) return .invalid_argument;
+
+    var found: std.ArrayList(Document.SearchMatch) = .empty;
+    defer found.deinit(allocator);
+    for (list, out) |page, *count| {
+        defer {
+            for (found.items) |m| m.deinit(allocator);
+            found.clearRetainingCapacity();
+        }
+        doc.searchPage(allocator, @intCast(page), needle, options, &found) catch |e| switch (e) {
+            error.OutOfMemory => return .out_of_memory,
+            else => continue,
+        };
+        count.* = @intCast(found.items.len);
+    }
+    return .ok;
+}
+
+export fn tpz_search_page(doc: *Document, page: i32, query: ?[*:0]const u8, flags: u32, out: *?[*]SearchMatch, count: *i32) Status {
+    out.* = null;
+    count.* = 0;
+    const i = pageIndex(doc, page) orelse return .out_of_range;
+    const q = std.mem.span(query orelse return .invalid_argument);
+    const options = searchOptions(flags) orelse return .invalid_argument;
+    if (q.len == 0) return .ok;
     const needle = options.needle(allocator, q) catch return .out_of_memory;
     defer allocator.free(needle);
     if (options.usesRegex() and !doc.searchNeedleValid(needle, options)) return .invalid_argument;
@@ -1641,6 +1678,14 @@ test "C API searches a page, across lines, with flags" {
     try std.testing.expectEqual(null, none);
     try std.testing.expectEqual(Status.ok, tpz_search_page(d, 1, "alpha", 0, &none, &n));
     try std.testing.expectEqual(0, n);
+
+    const both = [_]i32{ 1, 0 };
+    var counts: [2]i32 = undefined;
+    try std.testing.expectEqual(Status.ok, tpz_count_matches(d, "beta", 0, &both, 2, &counts));
+    try std.testing.expectEqualSlices(i32, &.{ 0, 2 }, &counts);
+    const beyond = [_]i32{2};
+    try std.testing.expectEqual(Status.out_of_range, tpz_count_matches(d, "beta", 0, &beyond, 1, &counts));
+    try std.testing.expectEqual(Status.invalid_argument, tpz_count_matches(d, "al(", regex, &both, 2, &counts));
     try std.testing.expectEqual(Status.out_of_range, tpz_search_page(d, 2, "alpha", 0, &none, &n));
 }
 

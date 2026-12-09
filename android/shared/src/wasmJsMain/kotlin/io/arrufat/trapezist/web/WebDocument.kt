@@ -66,6 +66,11 @@ internal class WebDocument private constructor(
         js.invoke("cropPages", ints(pages), margin.js, toContent.toJsBoolean(), sameSize.toJsBoolean())
     }
 
+    override suspend fun countMatches(pages: IntArray, query: String, options: SearchOptions): IntArray {
+        val array = js.invoke("countMatches", ints(pages), query.toJsString(), options.flags.toJsNumber(), abortable = true) as JsArray<*>
+        return IntArray(array.length) { (array[it] as JsNumber).toInt() }
+    }
+
     override suspend fun croppedPages(): BooleanArray {
         val array = js.invoke("croppedPages") as JsArray<*>
         return BooleanArray(array.length) { (array[it] as JsBoolean).toBoolean() }

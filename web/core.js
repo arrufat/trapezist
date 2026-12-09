@@ -543,6 +543,20 @@ export class Core {
         return this.#withBytes(bytes, (data) => this.#id(handle, (out) => this.#x.tpz_insert_memory(handle, at, data, bytes.length, out)));
     }
 
+    /** How many times query occurs on each of pages, with TPZ_SEARCH_* flags */
+    countMatches(handle, pages, query, flags) {
+        return this.#withString(query, (q) =>
+            this.#withInts(pages, (p) => {
+                const counts = this.#malloc(Math.max(pages.length, 1) * 4);
+                try {
+                    this.#check(this.#x.tpz_count_matches(handle, q, flags, p, pages.length, counts), handle);
+                    return Array.from(new Int32Array(this.#x.memory.buffer, counts, pages.length));
+                } finally {
+                    this.#x.free(counts);
+                }
+            }));
+    }
+
     /** pages, in that order, as a new PDF file's bytes; the document stays as it is */
     extractPages(handle, pages) {
         const s = this.#scratch;

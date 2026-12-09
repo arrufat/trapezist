@@ -308,6 +308,10 @@ abstract class Document : AutoCloseable {
     @Throws(IOException::class)
     abstract suspend fun rewrite(rewrite: Rewrite, password: String? = null): Copy
 
+    /** How many times [query] occurs on each of [pages], in one call */
+    @Throws(IOException::class)
+    abstract suspend fun countMatches(pages: IntArray, query: String, options: SearchOptions): IntArray
+
     /** MuPDF's metadata for [key], as `format` or `info:Title`; null if absent */
     abstract suspend fun metadata(key: String): String?
 

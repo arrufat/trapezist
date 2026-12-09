@@ -42,6 +42,9 @@ internal class JniDocument private constructor(
     override suspend fun crop(pages: IntArray, margin: Float, toContent: Boolean, sameSize: Boolean) =
         onThread { Native.cropPages(handle, pages, margin, toContent, sameSize) }
 
+    override suspend fun countMatches(pages: IntArray, query: String, options: SearchOptions): IntArray =
+        onThread { Native.countMatches(handle, query, options.flags, pages) }
+
     override suspend fun croppedPages(): BooleanArray = onThread { Native.croppedPages(handle) }
 
     override suspend fun layers(): List<Layer> = onThread { Native.layers(handle).asList() }

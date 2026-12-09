@@ -217,6 +217,10 @@ typedef struct {
  * regular expression that doesn't compile is TPZ_INVALID_ARGUMENT. */
 tpz_status tpz_search_page(tpz_document *doc, int32_t page, const char *query, uint32_t flags,
                            tpz_search_match **out, int32_t *count);
+/* How many times query occurs on each of the n pages listed, into counts, in one call rather
+ * than one a page; a page that can't be searched counts 0 */
+tpz_status tpz_count_matches(tpz_document *doc, const char *query, uint32_t flags, const int32_t *pages, int32_t n,
+                             int32_t *counts);
 
 /* ---- Selection ---- */
 

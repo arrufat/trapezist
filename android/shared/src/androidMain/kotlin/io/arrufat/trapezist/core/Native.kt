@@ -33,6 +33,9 @@ internal object Native {
 
     @JvmStatic external fun croppedPages(doc: Long): BooleanArray
 
+    /** How many times [query] occurs on each of [pages] */
+    @JvmStatic external fun countMatches(doc: Long, query: String, flags: Int, pages: IntArray): IntArray
+
     @JvmStatic external fun layers(doc: Long): Array<Layer>
 
     @JvmStatic external fun toggleLayer(doc: Long, index: Int)

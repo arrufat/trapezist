@@ -247,6 +247,7 @@ test('adds a bookmark, renames and moves it, and undoes', () => {
         assert.deepEqual(titles(), ['First', 'Second page']);
         assert.ok(!core.canEditBookmark(doc.handle, 0, 0));
         assert.ok(core.canEditBookmark(doc.handle, 1, 0));
+        assert.deepEqual(core.countMatches(doc.handle, [0], 'zzz', 0), [0]);
         assert.equal(core.bookmarkEdits(doc.handle, 0, 1), 0);
         assert.equal(core.bookmarkEdits(doc.handle, 1, 1), 1);
         assert.equal(core.editBookmark(doc.handle, 0, 5, 'Opening'), 0);
