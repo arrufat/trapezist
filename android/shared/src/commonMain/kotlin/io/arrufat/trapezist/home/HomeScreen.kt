@@ -135,10 +135,16 @@ fun Home(
             HomeSort.Name -> recents.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
         }
     }
-    val shown = when {
-        textQuery != null -> sorted.filter { it.uri in fullText.found }
-        query.isBlank() || inText -> sorted
-        else -> sorted.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    // Worked out again only as what it reads changes, not on each document the search goes through
+    val shown by remember(sorted, search, fullText) {
+        derivedStateOf {
+            val typed = search.query.trim()
+            when {
+                search.searching && search.inText && typed.isNotEmpty() -> sorted.filter { it.uri in fullText.found }
+                typed.isEmpty() || search.inText -> sorted
+                else -> sorted.filter { it.name.contains(typed, ignoreCase = true) }
+            }
+        }
     }
     // Typing pauses before each search, in the order shown
     LaunchedEffect(textQuery, flags, sorted) {
