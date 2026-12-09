@@ -1943,6 +1943,8 @@ fn onAnnotToggleChanged(btn: *c.GtkToggleButton, userdata: ?*anyopaque) callconv
     if (active and !self.hasPdf()) return c.gtk_toggle_button_set_active(btn, 0);
     self.annot_bar.setRevealed(active);
     if (!active) self.annotator.setTool(.select);
+    // Handles come and go with editing
+    Canvas.queueDraw(self.canvas);
 }
 
 /// How long the floating controls stay after the pointer moves away from them
@@ -2244,7 +2246,7 @@ fn hoverAt(self: *Window, at: Layout.HitResult) Hover {
             // Form fields too, as a click fills them in
             if (self.annotator.annotAt(at, true)) |hit| {
                 if (hit.annot.annot_type != .widget)
-                    break :blk if (hit.annot.annot_type.can(.move)) .movable else .clickable;
+                    break :blk if (hit.annot.annot_type.can(.move) and self.annotator.inEditMode()) .movable else .clickable;
                 if (Annotator.isFillable(hit.annot))
                     break :blk if (hit.annot.widget_type == .text) .text else .clickable;
             }

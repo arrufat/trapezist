@@ -638,10 +638,10 @@ pub fn onKey(self: *Annotator, keyval: c.guint, state: c.GdkModifierType) bool {
     if ((ctrl or alt) and !arrow) return false;
     switch (keyval) {
         c.GDK_KEY_Escape => self.select(null),
-        c.GDK_KEY_Delete, c.GDK_KEY_BackSpace => self.delete(sel.ref()),
+        c.GDK_KEY_Delete, c.GDK_KEY_BackSpace => if (self.inEditMode()) self.delete(sel.ref()) else return false,
         c.GDK_KEY_Return, c.GDK_KEY_KP_Enter => return self.activate(sel),
         c.GDK_KEY_Left, c.GDK_KEY_Right, c.GDK_KEY_Up, c.GDK_KEY_Down => {
-            if (!sel.annot.annot_type.can(.move)) return false;
+            if (!self.inEditMode() or !sel.annot.annot_type.can(.move)) return false;
             switch (keyval) {
                 c.GDK_KEY_Left => self.nudgeSelected(-step, 0.0),
                 c.GDK_KEY_Right => self.nudgeSelected(step, 0.0),
@@ -1326,6 +1326,10 @@ pub fn click(self: *Annotator, n_press: c_int, x: f64, y: f64) bool {
 /// Open annotation `hit` (double click or Enter); false if it has nothing to open
 fn activate(self: *Annotator, hit: AnnotHit) bool {
     switch (hit.annot.annot_type) {
+        .free_text, .stamp => if (!self.inEditMode()) return false,
+        else => {},
+    }
+    switch (hit.annot.annot_type) {
         .free_text => self.beginFreeTextEdit(hit.page_index, hit.annot),
         .note, .caret => {
             self.select(hit.ref());
@@ -1342,6 +1346,13 @@ fn activate(self: *Annotator, hit: AnnotHit) bool {
         else => return false,
     }
     return true;
+}
+
+/// With the edit bar shown. Only then do gestures and keys move, resize, delete or
+/// rewrite annotations, so reading can't change the document by mistake; menu entries
+/// still do, as they are chosen on purpose
+pub fn inEditMode(self: *Annotator) bool {
+    return c.gtk_toggle_button_get_active(self.window().annot_bar.toggle) != 0;
 }
 
 /// Ask where to save the file attached by annotation `ref`
@@ -1395,6 +1406,7 @@ pub fn dragBegin(self: *Annotator, x: f64, y: f64, hit: ?Layout.HitResult) bool 
             self.area = .{ .kind = .redact, .page = at.page_index, .start = pt, .end = pt };
         },
         .select => {
+            if (!self.inEditMode()) return false;
             const a = self.annotAtViewport(x, y, false) orelse return false;
             if (!a.annot.annot_type.can(.move)) return false;
             self.beginTransform(a, .move, false, x, y);
@@ -1538,6 +1550,7 @@ pub fn drawSelection(self: *Annotator, snapshot: draw.Snapshot) void {
     const f = self.selectionFrame() orelse return;
     const r = f.outline;
     draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, draw.rgba3(ACCENT, 0.9));
+    if (!self.inEditMode()) return;
     // On top of the handles
     defer self.drawDeleteButton(snapshot, r);
     if (!f.hit.annot.annot_type.can(.resize)) return;
@@ -1620,6 +1633,7 @@ fn rotateKnob(r: geometry.ViewRect) [2]f32 {
 
 /// Selection handle at widget point (x, y)
 fn handleAt(self: *Annotator, x: f64, y: f64) ?SelectionHandle {
+    if (!self.inEditMode()) return null;
     if (self.xform) |t| if (t.dragging()) return null;
     const f = self.selectionFrame() orelse return null;
     const px: f32 = @floatCast(x);
