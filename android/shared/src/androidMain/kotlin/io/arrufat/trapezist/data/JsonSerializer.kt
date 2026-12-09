@@ -7,7 +7,6 @@ import java.io.OutputStream
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.encodeToStream
 
@@ -16,11 +15,7 @@ internal class JsonSerializer<T>(
     private val serializer: KSerializer<T>,
     override val defaultValue: T,
 ) : Serializer<T> {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        // An enum value the app no longer has reads as the default
-        coerceInputValues = true
-    }
+    private val json = StoreJson
 
     override suspend fun readFrom(input: InputStream): T = try {
         json.decodeFromStream(serializer, input)

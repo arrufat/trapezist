@@ -30,7 +30,8 @@ import kotlinx.io.IOException
 import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.stringResource
 
-private const val PointsPerMm = 72f / 25.4f
+/** Points in a millimetre, for sizes shown and asked in mm */
+internal const val PointsPerMm = 72f / 25.4f
 
 /** Margins in millimeters, as the desktop's: around the content, or off the edges */
 private const val ContentMargin = 5f

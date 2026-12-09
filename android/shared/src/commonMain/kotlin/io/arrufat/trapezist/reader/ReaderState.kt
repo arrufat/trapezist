@@ -37,6 +37,7 @@ import io.arrufat.trapezist.core.Layer
 import io.arrufat.trapezist.core.SearchMatch
 import io.arrufat.trapezist.core.Selection
 import io.arrufat.trapezist.core.Signature
+import io.arrufat.trapezist.core.Size
 import io.arrufat.trapezist.data.Position
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.resources.*
@@ -161,8 +162,7 @@ internal class ReaderState(
         if (!document.isPdf) return
         val page = currentPage.value
         val top = placementOf(rows, list, zoom, page)?.toPoints(Offset(0f, clearTop.toFloat()))?.y ?: 0f
-        val label = labels?.getOrNull(page) ?: (page + 1).toString()
-        naming = Naming(-1, bookmarkName(label), page, top.coerceIn(0f, document.pageSizes[page].height))
+        naming = Naming(-1, bookmarkName(labels.pageLabel(page)), page, top.coerceIn(0f, document.pageSizes[page].height))
     }
 
     /** "Page 12", as a new bookmark's name */
@@ -218,7 +218,11 @@ internal class ReaderState(
     /** Pages fit whole, not just their width */
     var fitsPage by mutableStateOf(false)
     /** A row a screen, swiped across */
-    var paged by mutableStateOf(false)
+    var paged: Boolean
+        get() = zoom.paged
+        set(value) {
+            zoom.paged = value
+        }
     var rightToLeft by mutableStateOf(false)
     lateinit var haptics: HapticFeedback
     lateinit var cantEdit: String
@@ -299,6 +303,22 @@ internal class ReaderState(
 
     val canUndo: Boolean get() = opened.edits.canUndo || sketch?.isEmpty == false
     val canRedo: Boolean get() = opened.edits.canRedo && sketch == null
+
+    /** Something's open that going back closes */
+    val canDismiss: Boolean get() = selection != null || placing != null || picked != null || search.active || annotating
+
+    /** The innermost of what's open closes, as going back would; false if nothing was */
+    fun dismiss(): Boolean {
+        when {
+            selection != null -> selection = null
+            placing != null -> endPlacing(false)
+            picked != null -> picked = null
+            search.active -> search.close()
+            annotating -> stopAnnotating()
+            else -> return false
+        }
+        return true
+    }
 
     fun edit(block: suspend () -> Unit) {
         scope.launch {
@@ -455,14 +475,8 @@ internal class ReaderState(
      */
     fun placePicture(image: ByteArray) {
         settle()
-        val viewport = list.layoutInfo.viewportSize
-        val center = pagePointAt(rows, list, zoom, Offset(viewport.width / 2f, viewport.height / 2f))
-        val on = center?.page ?: currentPage.value
-        val size = document.pageSizes[on]
-        val width = size.width / 2
-        val height = size.height / 3
-        val x = ((center?.x ?: (size.width / 2)) - width / 2).coerceIn(0f, size.width - width)
-        val y = ((center?.y ?: (size.height / 2)) - height / 2).coerceIn(0f, size.height - height)
+        val (on, size, box) = boxInView { Size(it.width / 2, it.height / 3) }
+        val (x, y, width, height) = box
         editPage(on) {
             val id = document.addImage(on, image, x, y, width, height)
             val added = document.annots(on).firstOrNull { it.id == id } ?: return@editPage
@@ -471,19 +485,31 @@ internal class ReaderState(
         }
     }
 
+    /**
+     * The page in the middle of the view, its size, and a box [sized] for it as x, y, width and
+     * height, centred there and kept on the page
+     */
+    private fun boxInView(sized: (Size) -> Size): Triple<Int, Size, FloatArray> {
+        val viewport = list.layoutInfo.viewportSize
+        val center = pagePointAt(rows, list, zoom, Offset(viewport.width / 2f, viewport.height / 2f))
+        val on = center?.page ?: currentPage.value
+        val size = document.pageSizes[on]
+        val box = sized(size)
+        val x = ((center?.x ?: (size.width / 2)) - box.width / 2).coerceIn(0f, size.width - box.width)
+        val y = ((center?.y ?: (size.height / 2)) - box.height / 2).coerceIn(0f, size.height - box.height)
+        return Triple(on, size, floatArrayOf(x, y, box.width, box.height))
+    }
+
     /** A kept signature in the middle of the page in view, a third of its width at most */
     fun placeSignature(signature: Signature) {
         val signatures = platform.signatures ?: return
         scope.launch {
             val aspect = aspectOf(signatures, signature).takeIf { it > 0 } ?: return@launch
-            val viewport = list.layoutInfo.viewportSize
-            val center = pagePointAt(rows, list, zoom, Offset(viewport.width / 2f, viewport.height / 2f))
-            val on = center?.page ?: currentPage.value
-            val size = document.pageSizes[on]
-            val width = minOf(size.width / 3, size.height / 6 * aspect)
-            val height = width / aspect
-            val x = ((center?.x ?: (size.width / 2)) - width / 2).coerceIn(0f, size.width - width)
-            val y = ((center?.y ?: (size.height / 2)) - height / 2).coerceIn(0f, size.height - height)
+            val (on, size, box) = boxInView {
+                val width = minOf(it.width / 3, it.height / 6 * aspect)
+                Size(width, width / aspect)
+            }
+            val (x, y, width, height) = box
             endPlacing(true)
             placing = Placing(on, 0, signature, floatArrayOf(x, y, x + width, y + height), aspect, size)
         }
@@ -508,7 +534,7 @@ internal class ReaderState(
             if (history.size > HistoryDepth) history.removeAt(0)
         }
         scope.launch {
-            if (zoom.paged) {
+            if (paged) {
                 turnTo(list, zoom, rows.rowOf(target))
                 val size = document.pageSizes[target]
                 panTo(zoom, rows, target, 0f, size.width, y)
@@ -522,7 +548,7 @@ internal class ReaderState(
         val to = history.removeLastOrNull() ?: return
         scope.launch {
             val row = rows.rowOf(to.page)
-            if (zoom.paged) {
+            if (paged) {
                 turnTo(list, zoom, row)
             } else {
                 list.scrollToItem(row, (to.offset * rows.height(row, zoom.pageWidth)).roundToInt())
@@ -626,7 +652,6 @@ internal class ReaderState(
         return true
     }
 
-    /** Paged, to the next row [by] 1 or the previous one by -1 */
     private var zooming: Job? = null
 
     /**
@@ -650,6 +675,7 @@ internal class ReaderState(
         }
     }
 
+    /** Paged, to the next row [by] 1 or the previous one by -1 */
     fun turn(by: Int) {
         val from = centerRow(list)
         val row = (from + by).coerceIn(0, rows.rowCount - 1)
@@ -821,16 +847,10 @@ internal class ReaderState(
     var layers by mutableStateOf<List<Layer>>(emptyList())
     var layerChanges by mutableIntStateOf(0)
 
-    fun toggleLayer(index: Int) {
-        scope.launch {
-            try {
-                editing.withLock { document.toggleLayer(index) }
-                layerChanges++
-                opened.edits.redrawAll()
-            } catch (e: IOException) {
-                platform.notify(e.message ?: cantEdit)
-            }
-        }
+    fun toggleLayer(index: Int) = edit {
+        document.toggleLayer(index)
+        layerChanges++
+        opened.edits.redrawAll()
     }
 
     /** Follows the marker, erasers and handles, each with the latest of their own */

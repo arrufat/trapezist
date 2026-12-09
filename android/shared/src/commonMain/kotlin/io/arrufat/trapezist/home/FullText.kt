@@ -50,8 +50,8 @@ class FullText(
         /** Couldn't be opened, as with a password */
         var failed = false
 
-        /** Matches by page, for each query searched, by [key] */
-        val past = LinkedHashMap<String, Map<Int, Int>>()
+        /** Matches by page, for each query searched, with its options */
+        val past = LinkedHashMap<Pair<String, SearchOptions>, Map<Int, Int>>()
     }
 
     private val entries = mutableMapOf<String, Entry>()
@@ -77,7 +77,7 @@ class FullText(
 
     /** Searches [recents], in that order, for [query]; cancelled by the next */
     suspend fun search(recents: List<Recent>, query: String, options: SearchOptions) {
-        val key = key(query, options)
+        val key = query to options
         found.clear()
         searched = 0
         failed = 0
@@ -106,13 +106,15 @@ class FullText(
     /** Matches by page; null if it couldn't be opened */
     private suspend fun searchIn(entry: Entry, query: String, options: SearchOptions): Map<Int, Int>? {
         if (entry.failed) return null
-        val document = documentOf(entry) ?: return null
         // Only where a query this one begins with matched; not for whole words, as "foo" isn't
         // one in "foob"
         val shorter = if (options.wholeWords) null else entry.past.entries.lastOrNull { (k, _) ->
-            val (q, o) = unkey(k)
+            val (q, o) = k
             o == options && query.startsWith(q, ignoreCase = !options.matchCase)
         }?.value
+        // Not opened to search no pages
+        if (shorter?.isEmpty() == true) return emptyMap()
+        val document = documentOf(entry) ?: return null
         val pages = shorter?.keys?.sorted() ?: (0 until document.pageCount).toList()
         val matches = mutableMapOf<Int, Int>()
         for (page in pages) {
@@ -187,12 +189,5 @@ class FullText(
 
     private fun dispose(document: Document) {
         closing.launch { document.close() }
-    }
-
-    private fun key(query: String, options: SearchOptions) = "${options.flags}:$query"
-
-    private fun unkey(key: String): Pair<String, SearchOptions> {
-        val flags = key.substringBefore(':').toInt()
-        return key.substringAfter(':') to SearchOptions(flags and 1 != 0, flags and 2 != 0, flags and 4 != 0)
     }
 }

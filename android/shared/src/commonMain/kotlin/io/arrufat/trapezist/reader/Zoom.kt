@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
@@ -52,7 +53,7 @@ class ZoomState(zoom: Float = 1f, pan: Float = 0f, panDown: Float = 0f) {
     var viewport = 0
 
     /** A row a screen, swiped across, rather than rows scrolled down */
-    var paged = false
+    var paged by mutableStateOf(false)
 
     /** Paged, the top and height of where a row shows whole, clear of the system bars */
     var areaTop = 0

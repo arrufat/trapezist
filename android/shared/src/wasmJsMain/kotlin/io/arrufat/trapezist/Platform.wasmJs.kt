@@ -15,6 +15,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.window.DialogProperties
 import io.arrufat.trapezist.web.downloadPlace
 import io.arrufat.trapezist.web.placeOf
+import io.arrufat.trapezist.web.readFile
 import kotlin.js.Promise
 import kotlinx.coroutines.await
 import kotlinx.coroutines.launch
@@ -44,10 +45,10 @@ actual fun rememberPickImage(onPick: (ByteArray?) -> Unit): () -> Unit {
     val current = rememberUpdatedState(onPick)
     return remember {
         {
-            pickImageJs { file ->
+            pickFileJs(ImageTypes) { file ->
                 scope.launch {
                     val bytes = try {
-                        bytesOf(readImage(file).await())
+                        bytesOf(readFile(file).await())
                     } catch (e: Throwable) {
                         null
                     }
@@ -58,19 +59,11 @@ actual fun rememberPickImage(onPick: (ByteArray?) -> Unit): () -> Unit {
     }
 }
 
-private fun pickImageJs(onPick: (JsAny) -> Unit) {
-    js(
-        """{
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.accept = 'image/png,image/jpeg';
-        input.onchange = () => { if (input.files[0]) onPick(input.files[0]); };
-        input.click();
-    }""",
-    )
-}
+/** What picking a picture accepts */
+private const val ImageTypes = "image/png,image/jpeg"
 
-private fun readImage(file: JsAny): Promise<JsAny> = js("file.arrayBuffer().then((b) => new Uint8Array(b))")
+/** What picking a document accepts */
+private const val DocumentTypes = ".pdf,.epub,.cbz,.cbr,.fb2,.mobi,.xps,.oxps,application/pdf,application/epub+zip"
 
 private fun bytesOf(array: JsAny): ByteArray {
     val bytes = array as Uint8Array
@@ -81,15 +74,15 @@ actual fun fullScreenDialog(): DialogProperties = DialogProperties(usePlatformDe
 
 /** The browser's file picker; [onPick] gets the File chosen. Call from a click, which it needs. */
 private fun pickFile(onPick: (JsAny) -> Unit) {
-    pickFileJs { onPick(it) }
+    pickFileJs(DocumentTypes) { onPick(it) }
 }
 
-private fun pickFileJs(onPick: (JsAny) -> Unit) {
+private fun pickFileJs(accept: String, onPick: (JsAny) -> Unit) {
     js(
         """{
         const input = document.createElement('input');
         input.type = 'file';
-        input.accept = '.pdf,.epub,.cbz,.cbr,.fb2,.mobi,.xps,.oxps,application/pdf,application/epub+zip';
+        input.accept = accept;
         input.onchange = () => { if (input.files[0]) onPick(input.files[0]); };
         input.click();
     }""",

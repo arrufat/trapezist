@@ -68,8 +68,7 @@ internal fun PageView(
     val focusManager = LocalFocusManager.current
     val scope = state.scope
     val zoomSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    val paged = state.paged
-    zoom.paged = paged
+    val paged = zoom.paged
     val canPan by remember { derivedStateOf { zoom.canPan } }
     val canPanDown by remember(rows) { derivedStateOf { zoom.paged && zoom.canPanDown(rows.height(list.firstVisibleItemIndex, zoom.fitWidth)) } }
     val panDown = rememberScrollableState { zoom.panDownBy(it, rows.height(list.firstVisibleItemIndex, zoom.fitWidth)) }

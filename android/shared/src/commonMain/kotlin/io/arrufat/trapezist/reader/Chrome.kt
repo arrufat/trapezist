@@ -241,13 +241,7 @@ internal fun TabletTopBar(
     onSearch: () -> Unit,
     onDisplay: () -> Unit,
     onAnnotate: (() -> Unit)?,
-    onOpen: () -> Unit,
-    onSaveCopy: (() -> Unit)?,
-    onOrganize: (() -> Unit)?,
-    onCrop: (() -> Unit)?,
-    onPrint: (() -> Unit)?,
-    onTools: (() -> Unit)?,
-    onProperties: () -> Unit,
+    menu: MenuActions,
 ) {
     TopAppBar(
         windowInsets = WindowInsets.statusBarsAlways,
@@ -291,100 +285,55 @@ internal fun TabletTopBar(
                     Icon(painterResource(Res.drawable.ic_draw), contentDescription = stringResource(Res.string.annotate))
                 }
             }
-            MoreMenu(onOpen, onSaveCopy, onOrganize, onCrop, onPrint, onTools, onProperties)
+            MoreMenu(menu)
         },
     )
 }
 
+/** What the more menu offers; null where the document can't */
+internal class MenuActions(
+    val open: () -> Unit,
+    val saveCopy: (() -> Unit)?,
+    val organize: (() -> Unit)?,
+    val crop: (() -> Unit)?,
+    val print: (() -> Unit)?,
+    val tools: (() -> Unit)?,
+    val properties: () -> Unit,
+)
+
 /**
- * What there's no room for in a bar: opening another document, saving a copy, organizing, and
- * the document's properties
+ * What there's no room for in a bar: opening another document unless [withOpen] is false, saving
+ * a copy, organizing, and the document's properties
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun MoreMenu(
-    onOpen: (() -> Unit)?,
-    onSaveCopy: (() -> Unit)?,
-    onOrganize: (() -> Unit)?,
-    onCrop: (() -> Unit)?,
-    onPrint: (() -> Unit)?,
-    onTools: (() -> Unit)?,
-    onProperties: () -> Unit,
-) {
+private fun MoreMenu(actions: MenuActions, withOpen: Boolean = true) {
     var menu by remember { mutableStateOf(false) }
+    val items = listOf(
+        Triple(Res.string.open, Res.drawable.ic_folder_open, actions.open.takeIf { withOpen }),
+        Triple(Res.string.save_copy, Res.drawable.ic_save_as, actions.saveCopy),
+        Triple(Res.string.organize_pages, Res.drawable.ic_edit_document, actions.organize),
+        Triple(Res.string.crop_margins, Res.drawable.ic_crop, actions.crop),
+        Triple(Res.string.print, Res.drawable.ic_print, actions.print),
+        Triple(Res.string.tools, Res.drawable.ic_build, actions.tools),
+        Triple(Res.string.properties, Res.drawable.ic_description, actions.properties),
+    )
     Box {
         IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) {
             Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = stringResource(Res.string.more_options))
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (onOpen != null) {
+            for ((text, icon, action) in items) {
+                if (action == null) continue
                 DropdownMenuItem(
-                    text = { Text(stringResource(Res.string.open)) },
-                    leadingIcon = { Icon(painterResource(Res.drawable.ic_folder_open), contentDescription = null) },
+                    text = { Text(stringResource(text)) },
+                    leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
                     onClick = {
                         menu = false
-                        onOpen()
+                        action()
                     },
                 )
             }
-            if (onSaveCopy != null) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(Res.string.save_copy)) },
-                    leadingIcon = { Icon(painterResource(Res.drawable.ic_save_as), contentDescription = null) },
-                    onClick = {
-                        menu = false
-                        onSaveCopy()
-                    },
-                )
-            }
-            if (onOrganize != null) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(Res.string.organize_pages)) },
-                    leadingIcon = { Icon(painterResource(Res.drawable.ic_edit_document), contentDescription = null) },
-                    onClick = {
-                        menu = false
-                        onOrganize()
-                    },
-                )
-            }
-            if (onCrop != null) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(Res.string.crop_margins)) },
-                    leadingIcon = { Icon(painterResource(Res.drawable.ic_crop), contentDescription = null) },
-                    onClick = {
-                        menu = false
-                        onCrop()
-                    },
-                )
-            }
-            if (onPrint != null) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(Res.string.print)) },
-                    leadingIcon = { Icon(painterResource(Res.drawable.ic_print), contentDescription = null) },
-                    onClick = {
-                        menu = false
-                        onPrint()
-                    },
-                )
-            }
-            if (onTools != null) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(Res.string.tools)) },
-                    leadingIcon = { Icon(painterResource(Res.drawable.ic_build), contentDescription = null) },
-                    onClick = {
-                        menu = false
-                        onTools()
-                    },
-                )
-            }
-            DropdownMenuItem(
-                text = { Text(stringResource(Res.string.properties)) },
-                leadingIcon = { Icon(painterResource(Res.drawable.ic_description), contentDescription = null) },
-                onClick = {
-                    menu = false
-                    onProperties()
-                },
-            )
         }
     }
 }
@@ -400,14 +349,8 @@ internal fun Toolbar(
     onCounter: () -> Unit,
     onSearch: () -> Unit,
     onDisplay: () -> Unit,
-    onSaveCopy: (() -> Unit)?,
-    onOrganize: (() -> Unit)?,
-    onOpen: () -> Unit,
     onAnnotate: (() -> Unit)?,
-    onCrop: (() -> Unit)?,
-    onPrint: (() -> Unit)?,
-    onTools: (() -> Unit)?,
-    onProperties: () -> Unit,
+    menu: MenuActions,
     modifier: Modifier = Modifier,
 ) {
     HorizontalFloatingToolbar(
@@ -421,7 +364,7 @@ internal fun Toolbar(
                     Icon(painterResource(Res.drawable.ic_draw), contentDescription = stringResource(Res.string.annotate))
                 }
             } else {
-                VibrantFloatingActionButton(onClick = onOpen) {
+                VibrantFloatingActionButton(onClick = menu.open) {
                     Icon(painterResource(Res.drawable.ic_folder_open), contentDescription = stringResource(Res.string.open))
                 }
             }
@@ -449,7 +392,7 @@ internal fun Toolbar(
             Icon(painterResource(Res.drawable.ic_tune), contentDescription = stringResource(Res.string.display_options))
         }
         // Open moves to the menu when the button is annotating's
-        MoreMenu(onOpen.takeIf { onAnnotate != null }, onSaveCopy, onOrganize, onCrop, onPrint, onTools, onProperties)
+        MoreMenu(menu, withOpen = onAnnotate != null)
     }
 }
 

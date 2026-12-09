@@ -12,6 +12,7 @@ import io.arrufat.trapezist.Stamp
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
 import io.arrufat.trapezist.data.JsonStore
+import io.arrufat.trapezist.data.StoreJson
 import io.arrufat.trapezist.data.RecentList
 import io.arrufat.trapezist.data.Recovery
 import io.arrufat.trapezist.data.Settings
@@ -24,7 +25,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.io.IOException
 import kotlinx.serialization.KSerializer
-import kotlinx.serialization.json.Json
 
 /**
  * The browser's side. Documents are files the page was given, held while it's open, or
@@ -166,11 +166,7 @@ private class MemoryJson<T>(initial: T) : JsonStore<T> {
 
 /** Kept in localStorage under [key] */
 private class LocalStorageJson<T>(private val key: String, private val serializer: KSerializer<T>, default: T) : JsonStore<T> {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        // An enum value the app no longer has reads as the default
-        coerceInputValues = true
-    }
+    private val json = StoreJson
 
     private val state = MutableStateFlow(
         localStorage.getItem(key)?.let { runCatching { json.decodeFromString(serializer, it) }.getOrNull() } ?: default,
@@ -200,7 +196,8 @@ private fun fileSize(file: JsAny): Double = js("file.size")
 
 private fun fileModified(file: JsAny): Double = js("file.lastModified")
 
-private fun readFile(file: JsAny): Promise<JsAny> = js("file.arrayBuffer().then((b) => new Uint8Array(b))")
+/** A File's bytes, as a Uint8Array */
+internal fun readFile(file: JsAny): Promise<JsAny> = js("file.arrayBuffer().then((b) => new Uint8Array(b))")
 
 private fun fetchBytes(url: String): Promise<JsAny> =
     js("fetch(url).then((r) => r.ok ? r.arrayBuffer() : Promise.reject(new Error(url + ': HTTP ' + r.status))).then((b) => new Uint8Array(b))")

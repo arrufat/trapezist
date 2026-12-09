@@ -218,12 +218,8 @@ fun Reader(
     }
 
     BackHandler(enabled = state.history.isNotEmpty()) { state.back() }
-    // Before going back: a selection clears, then a search closes, then annotating ends
-    BackHandler(enabled = state.annotating) { state.stopAnnotating() }
-    BackHandler(enabled = search.active) { search.close() }
-    BackHandler(enabled = state.picked != null) { state.picked = null }
-    BackHandler(enabled = state.placing != null) { state.endPlacing(false) }
-    BackHandler(enabled = state.selection != null) { state.selection = null }
+    // Before going back: what's open closes, innermost first
+    BackHandler(enabled = state.canDismiss) { state.dismiss() }
 
     // Keys reach the reader through focus: kept on the pages whenever nothing's typed into
     val keys = remember { FocusRequester() }
@@ -427,14 +423,8 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
                         onCounter = { state.goTo = true },
                         onSearch = { search.active = true },
                         onDisplay = { state.display = true },
-                        onSaveCopy = if (document.isPdf) onSaveCopy else null,
-                        onOrganize = state.organize,
-                        onOpen = onOpen,
                         onAnnotate = if (document.isPdf) ({ state.annotating = true }) else null,
-                        onPrint = rememberPrint()?.let { print -> { print(document) } },
-                        onTools = if (document.isPdf && state.canRunTools) ({ state.tools = true }) else null,
-                        onCrop = if (document.isPdf) ({ state.cropSheet = true }) else null,
-                        onProperties = { state.properties = true },
+                        menu = menuActions(state, onOpen, onSaveCopy),
                         modifier = toolbarModifier,
                     )
                 }
@@ -548,13 +538,7 @@ private fun TabletBar(
                     onSearch = { search.active = true },
                     onDisplay = { state.display = true },
                     onAnnotate = if (document.isPdf) ({ state.annotating = true }) else null,
-                    onOpen = onOpen,
-                    onSaveCopy = if (document.isPdf) onSaveCopy else null,
-                    onOrganize = state.organize,
-                    onPrint = rememberPrint()?.let { print -> { print(document) } },
-                    onTools = if (document.isPdf && state.canRunTools) ({ state.tools = true }) else null,
-                    onCrop = if (document.isPdf) ({ state.cropSheet = true }) else null,
-                    onProperties = { state.properties = true },
+                    menu = menuActions(state, onOpen, onSaveCopy),
                 )
             }
         }
@@ -729,6 +713,22 @@ private fun ReaderDialogs(
             onDismiss = { state.goTo = false },
         )
     }
+}
+
+/** The more menu's actions, as the document allows them */
+@Composable
+private fun menuActions(state: ReaderState, onOpen: () -> Unit, onSaveCopy: () -> Unit): MenuActions {
+    val document = state.document
+    val pdf = document.isPdf
+    return MenuActions(
+        open = onOpen,
+        saveCopy = onSaveCopy.takeIf { pdf },
+        organize = state.organize,
+        crop = if (pdf) ({ state.cropSheet = true }) else null,
+        print = rememberPrint()?.let { print -> { print(document) } },
+        tools = if (pdf && state.canRunTools) ({ state.tools = true }) else null,
+        properties = { state.properties = true },
+    )
 }
 
 /** PDFs scroll unless asked; books turn page by page on phones */

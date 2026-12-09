@@ -40,13 +40,12 @@ import io.arrufat.trapezist.canKeepScreenOn
 import io.arrufat.trapezist.data.Flow
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.fullScreenDialog
-import io.arrufat.trapezist.reader.BookFonts
+import io.arrufat.trapezist.reader.BookLayout
 import io.arrufat.trapezist.reader.Choice
 import io.arrufat.trapezist.reader.ConnectedChoices
 import io.arrufat.trapezist.reader.Flows
 import io.arrufat.trapezist.reader.Section
 import io.arrufat.trapezist.reader.SwitchRow
-import io.arrufat.trapezist.reader.TextSize
 import io.arrufat.trapezist.resources.*
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -131,13 +130,7 @@ internal fun Preferences(settings: Settings, onSettings: ((Settings) -> Settings
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    TextSize(settings.textSize) { size -> onSettings { it.copy(textSize = size) } }
-                    Section(Res.string.typeface) {
-                        ConnectedChoices(BookFonts, settings.bookFont) { font -> onSettings { it.copy(bookFont = font) } }
-                    }
-                    SwitchRow(Res.string.publisher_styles, Res.string.publisher_styles_detail, settings.publisherStyles) { on ->
-                        onSettings { it.copy(publisherStyles = on) }
-                    }
+                    BookLayout(settings, onSettings)
 
                     HorizontalDivider()
                     Heading(Res.string.annotations_heading)

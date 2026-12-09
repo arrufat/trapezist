@@ -93,7 +93,7 @@ internal fun ToolsSheet(opened: Opened, progress: ToolProgress?, onRun: (ToolRun
                     if (opened.edits.unsaved) {
                         Text(stringResource(Res.string.unsaved_saved_first), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    ToolOptions(tool, running, progress, onBack = { chosen = null }, onRun = onRun)
+                    ToolOptions(tool, progress, onBack = { chosen = null }, onRun = onRun)
                 }
             }
         }
@@ -117,7 +117,8 @@ private fun ToolRow(tool: PdfTool, onClick: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ToolOptions(tool: PdfTool, running: Boolean, progress: ToolProgress?, onBack: () -> Unit, onRun: (ToolRun) -> Unit) {
+private fun ToolOptions(tool: PdfTool, progress: ToolProgress?, onBack: () -> Unit, onRun: (ToolRun) -> Unit) {
+    val running = progress == ToolProgress.Running
     // Each tool's choices, as the desktop's dialogs offer them
     var level by remember { mutableStateOf(Compression.Balanced) }
     var annots by remember { mutableStateOf(true) }

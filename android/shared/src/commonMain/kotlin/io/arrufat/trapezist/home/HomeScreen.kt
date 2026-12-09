@@ -85,6 +85,7 @@ import io.arrufat.trapezist.data.HomeSort
 import io.arrufat.trapezist.data.Settings
 import io.arrufat.trapezist.rememberWindowLayout
 import io.arrufat.trapezist.data.Recent
+import io.arrufat.trapezist.reader.connectedChoiceShapes
 
 /**
  * The recent documents as covers, newest first or by name, each with how far it's been read, and
@@ -325,10 +326,7 @@ private fun RecentSearch(
                     ToggleButton(
                         checked = inText == value,
                         onCheckedChange = { onInText(value) },
-                        shapes = when (index) {
-                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                            else -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                        },
+                        shapes = connectedChoiceShapes(index, 1),
                         modifier = Modifier.weight(1f),
                     ) { Text(stringResource(label)) }
                 }

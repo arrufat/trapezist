@@ -51,8 +51,6 @@ private val DateFields = listOf(
     Res.string.modified to "info:ModDate",
 )
 
-private const val PointsPerMm = 72f / 25.4f
-
 /**
  * The document's own metadata, its format, pages and file, each value selectable; a PDF's text
  * fields can be edited, [onSave] getting those changed by their keys
@@ -125,41 +123,10 @@ private suspend fun readProperties(document: Document, formatDate: (Long) -> Str
     }
     for ((label, key) in DateFields) {
         val raw = document.metadata(key)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
-        add(label to (pdfDate(raw)?.let(formatDate) ?: raw))
+        add(label to (document.metadataDate(key)?.let(formatDate) ?: raw))
     }
     document.metadata("format")?.takeIf { it.isNotBlank() }?.let { add(Res.string.format to it) }
     document.metadata("encryption")?.takeIf { it.isNotBlank() && it != "None" }?.let { add(Res.string.encryption to it) }
-}
-
-/** A PDF date, "D:YYYYMMDDHHmmSS" then the zone as "+HH'mm'" or "Z", in seconds since 1970 */
-internal fun pdfDate(text: String): Long? {
-    val s = text.removePrefix("D:")
-    fun part(from: Int, length: Int, default: Int): Int? =
-        if (s.length < from + length) default else s.substring(from, from + length).toIntOrNull()
-    val year = part(0, 4, -1)?.takeIf { it > 0 } ?: return null
-    val month = part(4, 2, 1) ?: return null
-    val day = part(6, 2, 1) ?: return null
-    val hour = part(8, 2, 0) ?: return null
-    val minute = part(10, 2, 0) ?: return null
-    val second = part(12, 2, 0) ?: return null
-    var offset = 0
-    if (s.length > 14 && (s[14] == '+' || s[14] == '-')) {
-        val zone = s.substring(15).replace("'", "")
-        val hours = zone.take(2).toIntOrNull() ?: 0
-        val minutes = zone.drop(2).take(2).toIntOrNull() ?: 0
-        offset = (hours * 60 + minutes) * 60 * if (s[14] == '-') -1 else 1
-    }
-    return daysFromCivil(year, month, day) * 86_400L + hour * 3600L + minute * 60L + second - offset
-}
-
-/** Days since 1970-01-01 of a date in the proleptic Gregorian calendar, after Howard Hinnant */
-private fun daysFromCivil(year: Int, month: Int, day: Int): Long {
-    val y = if (month <= 2) year - 1 else year
-    val era = (if (y >= 0) y else y - 399) / 400
-    val yearOfEra = y - era * 400
-    val dayOfYear = (153 * (month + (if (month > 2) -3 else 9)) + 2) / 5 + day - 1
-    val dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
-    return era * 146_097L + dayOfEra - 719_468L
 }
 
 /** In kB or MB, as file managers show sizes */

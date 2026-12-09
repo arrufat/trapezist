@@ -137,14 +137,7 @@ internal fun DisplaySheet(
 
         if (onBookLayout != null) {
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            val relayout: ((Settings) -> Settings) -> Unit = { change -> close { onBookLayout(change) } }
-            TextSize(settings.textSize) { size -> relayout { it.copy(textSize = size) } }
-            Section(Res.string.typeface) {
-                ConnectedChoices(BookFonts, settings.bookFont) { choice -> relayout { it.copy(bookFont = choice) } }
-            }
-            SwitchRow(Res.string.publisher_styles, Res.string.publisher_styles_detail, settings.publisherStyles) { on ->
-                relayout { it.copy(publisherStyles = on) }
-            }
+            BookLayout(settings) { change -> close { onBookLayout(change) } }
         }
     }
 }
@@ -246,6 +239,18 @@ internal fun <T> ConnectedChoices(choices: List<Choice<T>>, chosen: T, onChoice:
                 Text(stringResource(choice.label), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+    }
+}
+
+/** A book's text size, typeface and whether its own styles apply, each changed through [onChange] */
+@Composable
+internal fun BookLayout(settings: Settings, onChange: ((Settings) -> Settings) -> Unit) {
+    TextSize(settings.textSize) { size -> onChange { it.copy(textSize = size) } }
+    Section(Res.string.typeface) {
+        ConnectedChoices(BookFonts, settings.bookFont) { font -> onChange { it.copy(bookFont = font) } }
+    }
+    SwitchRow(Res.string.publisher_styles, Res.string.publisher_styles_detail, settings.publisherStyles) { on ->
+        onChange { it.copy(publisherStyles = on) }
     }
 }
 

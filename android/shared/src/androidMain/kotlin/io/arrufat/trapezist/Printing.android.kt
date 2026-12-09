@@ -102,6 +102,8 @@ private class PagesAdapter(private val context: Context, private val document: D
                             sheet.canvas.drawColor(Color.WHITE)
                             sheet.canvas.drawBitmap(bitmap, null, Rect(left, top, left + width, top + height), Paint(Paint.FILTER_BITMAP_FLAG))
                             pdf.finishPage(sheet)
+                            // A page's worth of pixels at print resolution, not left to the collector
+                            bitmap.recycle()
                         }
                     }
                     FileOutputStream(destination.fileDescriptor).use { pdf.writeTo(it) }

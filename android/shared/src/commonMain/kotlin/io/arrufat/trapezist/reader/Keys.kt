@@ -95,19 +95,6 @@ private fun ReaderState.redo() {
     if (canRedo) undoOrRedo(true)
 }
 
-/** The innermost of what's open closes, as going back would; false if nothing was */
-private fun ReaderState.dismiss(): Boolean {
-    when {
-        selection != null -> selection = null
-        placing != null -> endPlacing(false)
-        picked != null -> picked = null
-        search.active -> search.close()
-        annotating -> stopAnnotating()
-        else -> return false
-    }
-    return true
-}
-
 /** By [screens] of what shows clear of the bars, or as many pages turned */
 private fun ReaderState.screen(screens: Float) {
     if (paged) {
@@ -138,8 +125,5 @@ private fun ReaderState.across(by: Float) {
 }
 
 private fun ReaderState.toRow(row: Int) {
-    scope.launch {
-        zoom.toTop()
-        list.scrollToItem(row.coerceAtLeast(0))
-    }
+    scope.launch { turnTo(list, zoom, row.coerceAtLeast(0)) }
 }
