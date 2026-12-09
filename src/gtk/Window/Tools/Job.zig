@@ -167,8 +167,8 @@ fn runExport(job: *Job, opts: tools.convert.Options, page_count: usize) void {
         const stem = std.Io.Dir.path.stem(src);
         var out_buf: [std.fs.max_path_bytes]u8 = undefined;
         // Images are named after the file and page number, zero-padded to sort
-        const out_path = (if (opts.format == .png)
-            std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}-%0{d}d.png", .{ job.dest, stem, std.math.log10_int(@max(page_count, 1)) + 1 }, 0)
+        const out_path = (if (opts.format.perPage())
+            std.fmt.bufPrintSentinel(&out_buf, "{s}/{s}-%0{d}d.{s}", .{ job.dest, stem, std.math.log10_int(@max(page_count, 1)) + 1, opts.format.extension() }, 0)
         else if (single)
             job.dest
         else

@@ -2089,6 +2089,8 @@ test "exporting writes each page as an image, and the text as text" {
     const docx_path = tmpPath("trapezist_export_test.docx");
     const png_pattern = tmpPath("trapezist_export_test-%d.png");
     const pngs = [_][]const u8{ tmpPath("trapezist_export_test-1.png"), tmpPath("trapezist_export_test-2.png") };
+    const svg_pattern = tmpPath("trapezist_export_test-%d.svg");
+    const svgs = [_][]const u8{ tmpPath("trapezist_export_test-1.svg"), tmpPath("trapezist_export_test-2.svg") };
     const hello = "BT /F1 24 Tf 72 700 Td (Hello export) Tj ET";
     try writePdf(io, src_path, &.{
         "<< /Type /Catalog /Pages 2 0 R >>",
@@ -2098,12 +2100,13 @@ test "exporting writes each page as an image, and the text as text" {
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
     });
-    defer for ([_][]const u8{ src_path, text_path, docx_path } ++ pngs) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    defer for ([_][]const u8{ src_path, text_path, docx_path } ++ pngs ++ svgs) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
 
     const doc = try Document.open(alloc, io, src_path, null, &err_buf);
     defer doc.deinit();
     for ([_]struct { [:0]const u8, [*:0]const u8, [*:0]const u8 }{
         .{ png_pattern, "png", "resolution=36" },
+        .{ svg_pattern, "svg", "" },
         .{ text_path, "text", "" },
         .{ docx_path, "docx", "" },
     }) |job| {
@@ -2119,6 +2122,11 @@ test "exporting writes each page as an image, and the text as text" {
         const png = try std.Io.Dir.cwd().readFileAlloc(io, p, alloc, .limited(1 << 20));
         defer alloc.free(png);
         try std.testing.expect(std.mem.startsWith(u8, png, "\x89PNG"));
+    }
+    for (svgs) |p| {
+        const svg = try std.Io.Dir.cwd().readFileAlloc(io, p, alloc, .limited(1 << 20));
+        defer alloc.free(svg);
+        try std.testing.expect(std.mem.find(u8, svg, "<svg") != null);
     }
     const text = try std.Io.Dir.cwd().readFileAlloc(io, text_path, alloc, .limited(1 << 20));
     defer alloc.free(text);

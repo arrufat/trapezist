@@ -431,7 +431,7 @@ fn onExportFilesChosen(self: *Tools, paths: []const [:0]const u8) void {
 
 fn onExportFilesOptions(self: *Tools, opts: tools.convert.Options) void {
     self.convert = opts;
-    if (opts.format == .png or self.sources.items.len > 1)
+    if (opts.format.perPage() or self.sources.items.len > 1)
         return dialogs.showFolderDialog(self.parentWindow(), tr("Choose Output Folder"), Tools, self, onExportFilesDest);
     var name_buf: [256]u8 = undefined;
     const name = std.fmt.bufPrintSentinel(&name_buf, "{s}.{s}", .{ self.stem(), opts.format.extension() }, 0) catch "document";
@@ -460,7 +460,7 @@ fn docStem(self: *Tools) []const u8 {
 fn onConvertChosen(self: *Tools, opts: tools.convert.Options) void {
     const w = self.window();
     self.convert = opts;
-    if (opts.format == .png)
+    if (opts.format.perPage())
         return dialogs.showFolderDialog(self.parentWindow(), null, Tools, self, onExportFolder);
     var name_buf: [256]u8 = undefined;
     const doc = w.doc orelse return;
@@ -520,7 +520,8 @@ fn onExportFolder(self: *Tools, folder: [:0]const u8) void {
     const doc = w.doc orelse return;
     const digits = std.math.log10_int(@max(doc.pageCount(), 1)) + 1;
     var path_buf: [4096]u8 = undefined;
-    const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}-%0{d}d.png", .{ folder, self.docStem(), digits }, 0) catch {
+    const format = self.convert.format;
+    const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}-%0{d}d.{s}", .{ folder, self.docStem(), digits, format.extension() }, 0) catch {
         std.log.warn("export path too long in {s}", .{folder});
         w.showToast(tr("Couldn't export"));
         return;
@@ -530,7 +531,7 @@ fn onExportFolder(self: *Tools, folder: [:0]const u8) void {
     var done_buf: [300]u8 = undefined;
     const n = pages.len;
     const done = i18n.print(&done_buf, i18n.trn("Exported %d image to %s", "Exported %d images to %s", n), .{ @as(c_int, @intCast(n)), ui.basename(folder).ptr });
-    self.exporting.start(w, doc, pages, path, "png", self.convert.writerOptions(&opt_buf), false, done);
+    self.exporting.start(w, doc, pages, path, format.writer(), self.convert.writerOptions(&opt_buf), false, done);
 }
 
 // ---- Background job ----
@@ -665,7 +666,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
             i18n.print(&buf, tr("Saved %s"), .{name})
         else
             i18n.print(&buf, i18n.trn("Created %d PDF in %s", "Created %d PDFs in %s", job.created), .{ @as(c_int, @intCast(job.created)), name })),
-        .export_files => |ex| w.showToast(if (n == 1 and ex.opts.format != .png)
+        .export_files => |ex| w.showToast(if (n == 1 and !ex.opts.format.perPage())
             i18n.print(&buf, tr("Exported %s"), .{name})
         else if (job.failed > 0)
             i18n.print(&buf, i18n.trn("Exported %d of %d document", "Exported %d of %d documents", n), .{ ok_c, n_c })

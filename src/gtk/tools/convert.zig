@@ -14,6 +14,7 @@ const PagePicker = @import("../PagePicker.zig");
 pub const Format = enum {
     pdf,
     png,
+    svg,
     cbz,
     text,
     html,
@@ -25,6 +26,7 @@ pub const Format = enum {
         return switch (f) {
             .pdf => "PDF",
             .png => i18n.mark("Images (PNG)"),
+            .svg => i18n.mark("Vector Images (SVG)"),
             .cbz => i18n.mark("Comic Book (CBZ)"),
             .text => i18n.mark("Plain Text"),
             .html => i18n.mark("Web Page (HTML)"),
@@ -38,6 +40,7 @@ pub const Format = enum {
         return switch (f) {
             .pdf => tr("Pages as laid out now"),
             .png => tr("One image per page, in a folder"),
+            .svg => tr("One scalable image per page, in a folder"),
             .cbz => tr("Page images in one file, for comic readers"),
             .text => tr("Text without the layout"),
             .html => tr("Text and layout, for browsers"),
@@ -50,10 +53,16 @@ pub const Format = enum {
         return f == .png or f == .cbz;
     }
 
+    /// One file per page, in a folder
+    pub fn perPage(f: Format) bool {
+        return f == .png or f == .svg;
+    }
+
     pub fn writer(f: Format) [*:0]const u8 {
         return switch (f) {
             .pdf => "pdf",
             .png => "png",
+            .svg => "svg",
             .cbz => "cbz",
             .text => "text",
             .html => "html",
@@ -73,6 +82,7 @@ pub const Format = enum {
         return switch (f) {
             .pdf => .pdf,
             .png => .png,
+            .svg => .svg,
             .cbz => .cbz,
             .text => .text,
             .html => .html,
@@ -121,7 +131,7 @@ const State = struct {
 };
 
 /// The document's own format copies its pages
-const formats = [_]Format{ .pdf, .png, .cbz, .text, .html, .docx, .odt };
+const formats = [_]Format{ .pdf, .png, .svg, .cbz, .text, .html, .docx, .odt };
 
 /// Starts from the last choices or `preset`; Export closes it and calls `onChosen`
 pub fn show(
