@@ -752,7 +752,7 @@ pub fn openSource(
     errdefer root_ctx.deinit();
 
     var needs_password = false;
-    const info = openFile(root_ctx.fz, source, if (password_z) |pw| pw.ptr else null, book, &needs_password) catch {
+    const info = openFile(root_ctx.fz, source, cPassword(password_z), book, &needs_password) catch {
         if (err_buf.len > 0) copyZ(err_buf, mupdf.caughtMessage(root_ctx));
         return if (needs_password) error.NeedsPassword else error.OpenFailed;
     };
@@ -2989,11 +2989,11 @@ pub fn save(
         try self.withPdf(error.SaveFailed, Write.save, .{ dest_path_z.ptr, true });
     } else {
         // Whole, beside it, as the document may be reading from it
-        var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
-        const tmp = try besideDest(&tmp_buf, dest_path_z);
-        errdefer Io.Dir.deleteFileAbsolute(self.io, tmp) catch {};
+        var beside: Beside = try .init(dest_path_z);
+        errdefer beside.abandon(self.io);
+        const tmp = beside.path();
         try self.withPdf(error.SaveFailed, Write.save, .{ tmp.ptr, false });
-        Io.Dir.renameAbsolute(tmp, dest_path_z, self.io) catch return error.SaveFailed;
+        beside.commit(self.io, dest_path_z) catch return error.SaveFailed;
     }
     self.mod_date_set = false;
 }
@@ -3016,10 +3016,34 @@ fn touchModDate(self: *Document) void {
     }
 }
 
-/// Where a file is written before it is moved over `dest`, so that a failure leaves `dest`
-/// as it was, and the file written may be the one read
-fn besideDest(buf: []u8, dest: []const u8) error{NameTooLong}![:0]const u8 {
-    return std.fmt.bufPrintSentinel(buf, "{s}.tpz.tmp", .{dest}, 0) catch error.NameTooLong;
+/// A file written beside `dest`, then moved over it, so that a failure leaves `dest` as it
+/// was, and the file written may be the one read
+const Beside = struct {
+    buf: [std.fs.max_path_bytes]u8 = undefined,
+    len: usize = 0,
+
+    fn init(dest: []const u8) error{NameTooLong}!Beside {
+        var b: Beside = .{};
+        b.len = (std.fmt.bufPrintSentinel(&b.buf, "{s}.tpz.tmp", .{dest}, 0) catch return error.NameTooLong).len;
+        return b;
+    }
+
+    fn path(b: *const Beside) [:0]const u8 {
+        return b.buf[0..b.len :0];
+    }
+
+    fn commit(b: *const Beside, io: Io, dest: [:0]const u8) !void {
+        try Io.Dir.renameAbsolute(b.path(), dest, io);
+    }
+
+    fn abandon(b: *const Beside, io: Io) void {
+        Io.Dir.deleteFileAbsolute(io, b.path()) catch {};
+    }
+};
+
+/// A password for MuPDF
+fn cPassword(password_z: ?[:0]const u8) ?[*:0]const u8 {
+    return if (password_z) |p| p.ptr else null;
 }
 
 /// Compress tool options, as `mutool clean`
@@ -3136,11 +3160,11 @@ pub fn rewriteFile(
     password_z: ?[:0]const u8,
     opts: RewriteOptions,
 ) !void {
-    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const tmp = try besideDest(&tmp_buf, dest_path_z);
-    errdefer Io.Dir.deleteFileAbsolute(io, tmp) catch {};
+    var beside: Beside = try .init(dest_path_z);
+    errdefer beside.abandon(io);
+    const tmp = beside.path();
     try rewriteWith(ctx, .{ .path = src_path_z.ptr }, password_z, .{ .path = tmp.ptr }, opts);
-    Io.Dir.renameAbsolute(tmp, dest_path_z, io) catch return error.RewriteFailed;
+    beside.commit(io, dest_path_z) catch return error.RewriteFailed;
 }
 
 /// As `rewriteFile`, from a PDF file's bytes to new ones from malloc, for the caller; on any
@@ -3211,19 +3235,19 @@ fn rewriteWith(ctx: *mupdf.Ctx, src: Write.Source, password_z: ?[:0]const u8, de
         .page_count = opts.page_count,
         .n_up = opts.n_up,
     };
-    const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
+    const pw = cPassword(password_z);
     Write.rewrite(mupdf.context(ctx), src, pw, dest, rw, &w) catch return error.RewriteFailed;
 }
 
 /// Merge all pages of `sources`, in order, into a new PDF at `dest_path_z`, written beside
 /// it, then moved over it; on any thread. Protected sources open with `password_z`
 pub fn mergeFiles(io: Io, ctx: *mupdf.Ctx, sources: []const [*:0]const u8, password_z: ?[:0]const u8, dest_path_z: [:0]const u8) !void {
-    const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
-    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const tmp = try besideDest(&tmp_buf, dest_path_z);
-    errdefer Io.Dir.deleteFileAbsolute(io, tmp) catch {};
+    const pw = cPassword(password_z);
+    var beside: Beside = try .init(dest_path_z);
+    errdefer beside.abandon(io);
+    const tmp = beside.path();
     Write.mergeFiles(mupdf.context(ctx), sources, pw, tmp.ptr) catch return error.MergeFailed;
-    Io.Dir.renameAbsolute(tmp, dest_path_z, io) catch return error.MergeFailed;
+    beside.commit(io, dest_path_z) catch return error.MergeFailed;
 }
 
 /// Extract 0-based `pages` from `src_path_z` into a new PDF at `dest_path_z`, written beside
@@ -3240,17 +3264,17 @@ pub fn extractPagesFromFile(
     const idx = try allocator.alloc(c_int, pages.len);
     defer allocator.free(idx);
     for (pages, idx) |p, *i| i.* = @intCast(p);
-    const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
-    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const tmp = try besideDest(&tmp_buf, dest_path_z);
-    errdefer Io.Dir.deleteFileAbsolute(io, tmp) catch {};
+    const pw = cPassword(password_z);
+    var beside: Beside = try .init(dest_path_z);
+    errdefer beside.abandon(io);
+    const tmp = beside.path();
     Write.extractPagesFromFile(mupdf.context(ctx), src_path_z.ptr, pw, idx, tmp.ptr) catch return error.ExtractFailed;
-    Io.Dir.renameAbsolute(tmp, dest_path_z, io) catch return error.ExtractFailed;
+    beside.commit(io, dest_path_z) catch return error.ExtractFailed;
 }
 
 /// Page count of the PDF at `src_path_z`; on any thread
 pub fn pageCountOfFile(ctx: *mupdf.Ctx, src_path_z: [:0]const u8, password_z: ?[:0]const u8) !usize {
-    const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
+    const pw = cPassword(password_z);
     return Write.pageCountOfFile(mupdf.context(ctx), src_path_z.ptr, pw) catch return error.OpenFailed;
 }
 
@@ -3268,11 +3292,11 @@ pub fn exportFile(
     options: [*:0]const u8,
 ) !void {
     if (std.mem.findScalar(u8, dest_path_z, '%') != null) return exportTo(allocator, ctx, src_path_z, pages, dest_path_z, format, options);
-    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const tmp = try besideDest(&tmp_buf, dest_path_z);
-    errdefer Io.Dir.deleteFileAbsolute(io, tmp) catch {};
+    var beside: Beside = try .init(dest_path_z);
+    errdefer beside.abandon(io);
+    const tmp = beside.path();
     try exportTo(allocator, ctx, src_path_z, pages, tmp, format, options);
-    Io.Dir.renameAbsolute(tmp, dest_path_z, io) catch return error.ExportFailed;
+    beside.commit(io, dest_path_z) catch return error.ExportFailed;
 }
 
 fn exportTo(
@@ -3376,14 +3400,14 @@ pub fn exportAbandon(self: *Document, ex: Export) void {
 
 /// Whether MuPDF had to repair the file; `rewrite` then writes a fixed one
 pub fn needsRepair(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
-    const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
+    const pw = cPassword(password_z);
     return Write.needsRepair(mupdf.context(self.root_ctx), path_z.ptr, pw) catch self.fail(error.OpenFailed);
 }
 
 /// No restrictions, or the owner password given; required for `rewrite` to change the
 /// password
 pub fn isUnrestricted(self: *Document, path_z: [:0]const u8, password_z: ?[:0]const u8) !bool {
-    const pw: ?[*:0]const u8 = if (password_z) |p| p.ptr else null;
+    const pw = cPassword(password_z);
     return Write.isUnrestricted(mupdf.context(self.root_ctx), path_z.ptr, pw) catch self.fail(error.OpenFailed);
 }
 
