@@ -148,16 +148,20 @@ enum class Markup(val type: Int) {
 
 /**
  * What an edit, an undo or a redo changed: [page], or any page when it's null; with [pages], the
- * pages themselves, their count, order or sizes, which everything read by page number must follow
+ * pages themselves, their count, order or sizes, which everything read by page number must follow;
+ * with [outline], only the outline
  */
-/** What an edit changed: [page], else every page; the pages themselves; or only the outline */
 class Changed(val page: Int?, val pages: Boolean = false, val outline: Boolean = false)
 
 /** What a layer list entry is, in the C API's order */
 enum class LayerKind { Label, Checkbox, Radio }
 
 /** An entry in a PDF's layer list, [depth] deep */
-class Layer(val text: String, val depth: Int, val kind: LayerKind, val shown: Boolean, val locked: Boolean)
+class Layer(val text: String, val depth: Int, val kind: LayerKind, val shown: Boolean, val locked: Boolean) {
+    /** As the C API gives it, [kind] in its order */
+    constructor(text: String, depth: Int, kind: Int, shown: Boolean, locked: Boolean) :
+        this(text, depth, LayerKind.entries[kind], shown, locked)
+}
 
 /** Shapes to draw, in the C API's order */
 enum class Shape { Arrow, Rectangle, Ellipse }

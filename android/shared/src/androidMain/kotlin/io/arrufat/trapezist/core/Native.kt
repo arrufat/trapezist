@@ -23,6 +23,9 @@ internal object Native {
     /** MuPDF's metadata for [key], such as `info:Title`; null if absent */
     @JvmStatic external fun metadata(doc: Long, key: String): String?
 
+    /** A date's metadata in seconds since 1970; [Long.MIN_VALUE] if absent or not a PDF date */
+    @JvmStatic external fun metadataDate(doc: Long, key: String): Long
+
     /** Depth first */
     @JvmStatic external fun outline(doc: Long): Array<OutlineItem>
 
@@ -30,10 +33,7 @@ internal object Native {
 
     @JvmStatic external fun croppedPages(doc: Long): BooleanArray
 
-    @JvmStatic external fun layers(doc: Long): Array<String>
-
-    /** Depth, kind, shown and locked, four a layer */
-    @JvmStatic external fun layerFlags(doc: Long): IntArray
+    @JvmStatic external fun layers(doc: Long): Array<Layer>
 
     @JvmStatic external fun toggleLayer(doc: Long, index: Int)
 
@@ -44,8 +44,6 @@ internal object Native {
     @JvmStatic external fun addShape(doc: Long, page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float): Int
 
     @JvmStatic external fun addRedaction(doc: Long, page: Int, rects: FloatArray): Int
-
-    @JvmStatic external fun redact(doc: Long, page: Int, rects: FloatArray)
 
     @JvmStatic external fun hasRedactions(doc: Long): Boolean
 

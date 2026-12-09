@@ -174,6 +174,9 @@ test('crops a page in from its edges and back, writes metadata, and lists no lay
         assert.deepEqual(core.croppedPages(doc.handle), [false, false]);
         core.setMetadata(doc.handle, 'info:Title', 'Crops');
         assert.equal(core.metadata(doc.handle, 'info:Title'), 'Crops');
+        assert.equal(core.metadataDate(doc.handle, 'info:ModDate'), null);
+        core.setMetadata(doc.handle, 'info:ModDate', 'D:20240102030405Z');
+        assert.equal(core.metadataDate(doc.handle, 'info:ModDate'), 1704164645);
         assert.deepEqual(core.layers(doc.handle), []);
     } finally {
         core.close(doc.handle);

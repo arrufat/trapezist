@@ -7,7 +7,6 @@ import androidx.compose.ui.unit.IntRect
 import io.arrufat.trapezist.core.Annot
 import io.arrufat.trapezist.core.BookmarkEdit
 import io.arrufat.trapezist.core.Rewrite
-import io.arrufat.trapezist.core.LayerKind
 import io.arrufat.trapezist.core.Layer
 import io.arrufat.trapezist.core.Copy
 import io.arrufat.trapezist.core.Document
@@ -71,12 +70,9 @@ internal class WebDocument private constructor(
         return BooleanArray(array.length) { (array[it] as JsBoolean).toBoolean() }
     }
 
-    override suspend fun layers(): List<Layer> {
-        val array = js.invoke("layers") as JsArray<*>
-        return List(array.length) { i ->
-            val layer = array[i]!!
-            Layer(layerText(layer), layerInt(layer, "depth"), LayerKind.entries[layerInt(layer, "kind")], layerFlag(layer, "shown"), layerFlag(layer, "locked"))
-        }
+    override suspend fun layers(): List<Layer> = list(js.invoke("layers")) {
+        val layer = it as JsLayer
+        Layer(layer.text, layer.depth, layer.kind, layer.shown, layer.locked)
     }
 
     override suspend fun toggleLayer(index: Int) {
@@ -114,6 +110,8 @@ internal class WebDocument private constructor(
     override suspend fun renderer(name: String): Renderer = WebRenderer(js)
 
     override suspend fun metadata(key: String): String? = (js.invoke("metadata", key.toJsString()) as JsString?)?.toString()
+
+    override suspend fun metadataDate(key: String): Long? = (js.invoke("metadataDate", key.toJsString()) as JsNumber?)?.toDouble()?.toLong()
 
     override suspend fun insertBookmark(title: String, page: Int, y: Float): Int =
         int(js.invoke("addBookmark", title.toJsString(), page.toJsNumber(), y.js))
@@ -213,23 +211,17 @@ internal class WebDocument private constructor(
     /** The web keeps no signatures yet: the core takes them from a file */
     override suspend fun addSignature(page: Int, signature: Signature, x: Float, y: Float, width: Float, height: Float): Int {
         val png = WebSignatures.png(signature) ?: throw IOException("The signature is gone")
-        val bytes = Uint8Array(png.size).also { array -> png.forEachIndexed { i, b -> array[i] = b } }
-        return int(js.invoke("addSignature", page.toJsNumber(), bytes, x.js, y.js, width.js, height.js))
+        return int(js.invoke("addSignature", page.toJsNumber(), bytes(png), x.js, y.js, width.js, height.js))
     }
 
     override suspend fun addImage(page: Int, image: ByteArray, x: Float, y: Float, maxWidth: Float, maxHeight: Float): Int {
-        val bytes = Uint8Array(image.size).also { array -> image.forEachIndexed { i, b -> array[i] = b } }
-        return int(js.invoke("addImage", page.toJsNumber(), bytes, x.js, y.js, maxWidth.js, maxHeight.js))
+        return int(js.invoke("addImage", page.toJsNumber(), bytes(image), x.js, y.js, maxWidth.js, maxHeight.js))
     }
 
     override suspend fun addShape(page: Int, shape: Int, ax: Float, ay: Float, bx: Float, by: Float, rgb: FloatArray, width: Float): Int =
         int(js.invoke("addShape", page.toJsNumber(), shape.toJsNumber(), ax.js, ay.js, bx.js, by.js, floats(rgb), width.js))
 
     override suspend fun addRedaction(page: Int, rects: FloatArray): Int = int(js.invoke("addRedaction", page.toJsNumber(), floats(rects)))
-
-    override suspend fun redact(page: Int, rects: FloatArray) {
-        js.invoke("redact", page.toJsNumber(), floats(rects))
-    }
 
     override suspend fun hasRedactions(): Boolean = (js.invoke("hasRedactions") as JsBoolean).toBoolean()
 
@@ -321,6 +313,14 @@ private external interface JsOutlineItem : JsAny {
     val depth: Int
 }
 
+private external interface JsLayer : JsAny {
+    val text: String
+    val depth: Int
+    val kind: Int
+    val shown: Boolean
+    val locked: Boolean
+}
+
 private external interface JsRect : JsAny {
     val x0: Double
     val y0: Double
@@ -406,6 +406,8 @@ private fun floats(values: FloatArray): Float32Array = Float32Array(values.size)
 
 private fun ints(values: IntArray): Int32Array = Int32Array(values.size).also { for (i in values.indices) it[i] = values[i] }
 
+private fun bytes(values: ByteArray): Uint8Array = Uint8Array(values.size).also { for (i in values.indices) it[i] = values[i] }
+
 private fun changed(value: JsAny?): IntArray {
     val changed = value as JsChanged
     return intArrayOf(changed.kind, changed.page)
@@ -416,11 +418,8 @@ private fun sliceOf(bytes: JsAny): JsAny = js("bytes.slice()")
 private fun openOptions(password: String?, em: Double, publisherStyles: Boolean, css: String?, maxStore: Double): JsAny =
     js("({ password, em, publisherStyles, css, maxStore })")
 
-private fun layerText(layer: JsAny): String = js("layer.text")
 
-private fun layerInt(layer: JsAny, key: String): Int = js("layer[key]")
 
-private fun layerFlag(layer: JsAny, key: String): Boolean = js("layer[key]")
 
 private fun rewriteOptions(
     compress: Int,

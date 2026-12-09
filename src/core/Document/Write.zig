@@ -40,23 +40,11 @@ pub fn saveToMemory(fz: *Context, pdf: *Pdf, original: ?*mc.fz_buffer, out: *[]u
 
 /// `pdf` as bytes from malloc: whole, or after `original` as its changes
 fn writeToMemory(fz: *Context, pdf: *Pdf, original: ?*mc.fz_buffer, out: *[]u8) mupdf.Error!void {
-    const buf = try mupdf.call(fz, .fz_new_buffer, .{@as(usize, 64 * 1024)}) orelse return mupdf.fail(fz, "Out of memory");
-    defer mc.fz_drop_buffer(fz, buf);
-    const output = try mupdf.call(fz, .fz_new_output_with_buffer, .{buf}) orelse return mupdf.fail(fz, "Out of memory");
-    defer mc.fz_drop_output(fz, output);
     var opts = if (original != null) mc.pdf_default_write_options else wholeFile();
-    if (original) |o| {
-        // As pdf_save_document appends to the file: the changes' offsets count from the
-        // original's start
-        opts.do_incremental = 1;
-        try mupdf.call(fz, .fz_write_buffer, .{ output, o });
-    }
-    try mupdf.call(fz, .pdf_write_document, .{ pdf, output, &opts });
-    try mupdf.call(fz, .fz_close_output, .{output});
-    // The buffer's storage, from MuPDF's allocator, which is malloc
-    var data: [*c]u8 = null;
-    const len = mc.fz_buffer_extract(fz, buf, &data);
-    out.* = if (data) |d| d[0..len] else &.{};
+    // As pdf_save_document appends to the file: the changes' offsets count from the
+    // original's start
+    if (original != null) opts.do_incremental = 1;
+    try writeWith(fz, pdf, original, &opts, out);
 }
 
 /// Write a new PDF at `path` holding copies of `pages` of `pdf`, in that order
@@ -222,18 +210,20 @@ pub fn rewrite(fz: *Context, src: Source, password: ?[*:0]const u8, dest: Dest, 
     if (rw.subset_fonts) try mupdf.call(fz, .pdf_subset_fonts, .{ doc, @as(c_int, 0), null });
     switch (dest) {
         .path => |path| try mupdf.call(fz, .pdf_save_document, .{ doc, path, write }),
-        .bytes => |out| try writeWith(fz, doc, write, out),
+        .bytes => |out| try writeWith(fz, doc, null, write, out),
     }
 }
 
-/// `pdf` written with `opts` to bytes from malloc
-fn writeWith(fz: *Context, pdf: *Pdf, opts: *const mc.pdf_write_options, out: *[]u8) mupdf.Error!void {
+/// `pdf` written with `opts` to bytes from malloc, after `prefix` if given
+fn writeWith(fz: *Context, pdf: *Pdf, prefix: ?*mc.fz_buffer, opts: *const mc.pdf_write_options, out: *[]u8) mupdf.Error!void {
     const buf = try mupdf.call(fz, .fz_new_buffer, .{@as(usize, 64 * 1024)}) orelse return mupdf.fail(fz, "Out of memory");
     defer mc.fz_drop_buffer(fz, buf);
     const output = try mupdf.call(fz, .fz_new_output_with_buffer, .{buf}) orelse return mupdf.fail(fz, "Out of memory");
     defer mc.fz_drop_output(fz, output);
+    if (prefix) |p| try mupdf.call(fz, .fz_write_buffer, .{ output, p });
     try mupdf.call(fz, .pdf_write_document, .{ pdf, output, opts });
     try mupdf.call(fz, .fz_close_output, .{output});
+    // The buffer's storage, from MuPDF's allocator, which is malloc
     var data: [*c]u8 = null;
     const len = mc.fz_buffer_extract(fz, buf, &data);
     out.* = if (data) |d| d[0..len] else &.{};

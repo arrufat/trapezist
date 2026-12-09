@@ -98,6 +98,9 @@ bool tpz_is_reflowable(const tpz_document *doc);
 /* key as MuPDF's: "format", "encryption", "info:Title", "info:Author"... Writes the value to
  * buf, NUL-terminated and cut to fit; false, with buf empty, if absent */
 bool tpz_metadata(tpz_document *doc, const char *key, char *buf, size_t len);
+/* A date's metadata, such as "info:CreationDate", in seconds since 1970; false if absent or not
+ * a PDF date */
+bool tpz_metadata_date(tpz_document *doc, const char *key, int64_t *seconds);
 /* A PDF's "info:Title", "info:Author", "info:Subject", "info:Keywords", "info:Creator",
  * "info:Producer", or a date such as "info:CreationDate" as a PDF date, "D:20261209120000Z";
  * empty removes it. Not an undo step; saving writes it. */

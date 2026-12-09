@@ -112,9 +112,7 @@ fn open(
     };
     out.* = null;
     const o: OpenOptions = if (options) |opts| opts.* else .{};
-    var scratch: [1]u8 = undefined;
-    const buf: []u8 = if (err_buf) |b| b[0..err_len] else scratch[0..0];
-    if (buf.len > 0) buf[0] = 0;
+    const buf = errBuf(err_buf, err_len);
     const pw: ?[:0]const u8 = if (o.password) |s| std.mem.span(s) else null;
     const book: Document.BookLayout = .{ .em = o.em, .document_css = o.publisher_styles, .css = o.css };
     const store = if (o.max_store == 0) Document.default_store else o.max_store;
@@ -165,6 +163,13 @@ export fn tpz_metadata(doc: *Document, key: ?[*:0]const u8, buf: ?[*]u8, len: us
     // metadata() may return a slice of its own buffer, trimmed, or of `out`
     std.mem.copyForwards(u8, out[0..value.len], value);
     out[value.len] = 0;
+    return true;
+}
+
+/// A date's metadata, such as "info:CreationDate", in seconds since 1970; false if absent
+/// or not a PDF date
+export fn tpz_metadata_date(doc: *Document, key: [*:0]const u8, seconds: *i64) bool {
+    seconds.* = doc.date(key) orelse return false;
     return true;
 }
 
@@ -625,7 +630,7 @@ export fn tpz_page_annots(doc: *Document, page: i32, out: *?[*]Annot, count: *i3
             .author = if (a.author) |s| block.string(s) else null,
             .modified = a.modified,
             .in_reply_to = a.in_reply_to,
-            .font = @intFromEnum(Document.FreeTextFont.of(std.mem.sliceTo(&a.font_name, 0))),
+            .font = @backingInt(Document.FreeTextFont.of(std.mem.sliceTo(&a.font_name, 0))),
         };
     }
     out.* = block.items.ptr;
@@ -672,9 +677,7 @@ export fn tpz_add_text_markup(doc: *Document, page: i32, kind: i32, rects: ?[*]c
         .status => |st| return st,
     };
     const k = markup(kind) orelse return .invalid_argument;
-    if (count <= 0) return .invalid_argument;
-    const r = rects orelse return .invalid_argument;
-    const many: []const Document.SelectionRect = @ptrCast(r[0..@intCast(count)]);
+    const many = rectList(rects, count) orelse return .invalid_argument;
     id.* = doc.addTextMarkup(i, k, many, rgb.*) catch return .edit_failed;
     return .ok;
 }
@@ -760,8 +763,7 @@ export fn tpz_add_reply(doc: *Document, page: i32, parent: i32, text: [*:0]const
 
 /// The font's PDF name; null if `font` is none of TPZ_FONT_*
 fn freeTextFont(font: i32) ?[:0]const u8 {
-    if (font < 0 or font > @intFromEnum(Document.FreeTextFont.mono)) return null;
-    const f: Document.FreeTextFont = @enumFromInt(font);
+    const f = std.enums.fromInt(Document.FreeTextFont, font) orelse return null;
     return f.pdfName();
 }
 
@@ -870,12 +872,8 @@ export fn tpz_add_shape(doc: *Document, page: i32, shape: i32, ax: f32, ay: f32,
         .index => |i| i,
         .status => |st| return st,
     };
-    const kind: Document.Shape = switch (shape) {
-        0 => .arrow,
-        1 => .rectangle,
-        2 => .ellipse,
-        else => return .invalid_argument,
-    };
+    const kind = std.enums.fromInt(Document.Shape, shape) orelse return .invalid_argument;
+    if (kind == .polygon) return .invalid_argument;
     if (!(width > 0)) return .invalid_argument;
     id.* = doc.addShape(i, kind, .{ .x = ax, .y = ay }, .{ .x = bx, .y = by }, rgb.*, width) catch return .edit_failed;
     return .ok;
@@ -1180,31 +1178,32 @@ fn rewriteOptions(o: RewriteOptions) ?Document.RewriteOptions {
     return opts;
 }
 
+/// The caller's buffer for an error message, emptied
+fn errBuf(err: ?[*]u8, err_len: usize) []u8 {
+    const b = (err orelse return &.{})[0..err_len];
+    if (b.len > 0) b[0] = 0;
+    return b;
+}
+
 /// MuPDF's message, or what failed, in `err`
-fn rewriteFailed(ctx: *mupdf.Ctx, e: anyerror, err: ?[*]u8, err_len: usize) Status {
-    const b = err orelse return .save_failed;
-    if (err_len == 0) return .save_failed;
+fn rewriteFailed(ctx: *mupdf.Ctx, e: anyerror, err: []u8) Status {
     const msg: []const u8 = switch (e) {
         error.PasswordTooLong => "The password is too long",
         error.RewriteFailed => mupdf.caughtMessage(ctx),
         error.OutOfMemory => return .out_of_memory,
         else => @errorName(e),
     };
-    const n = @min(msg.len, err_len - 1);
-    @memcpy(b[0..n], msg[0..n]);
-    b[n] = 0;
+    if (err.len > 0) Document.copyZ(err, msg);
     return .save_failed;
 }
 
 export fn tpz_rewrite(src: [*:0]const u8, password: ?[*:0]const u8, dst: [*:0]const u8, options: ?*const RewriteOptions, err: ?[*]u8, err_len: usize) Status {
-    if (err) |b| if (err_len > 0) {
-        b[0] = 0;
-    };
+    const buf = errBuf(err, err_len);
     const opts = rewriteOptions(if (options) |o| o.* else .{}) orelse return .invalid_argument;
     const ctx = Document.newContext() orelse return .out_of_memory;
     defer ctx.deinit();
     const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
-    Document.rewriteFile(io(), ctx, std.mem.span(src), std.mem.span(dst), pw, opts) catch |e| return rewriteFailed(ctx, e, err, err_len);
+    Document.rewriteFile(io(), ctx, std.mem.span(src), std.mem.span(dst), pw, opts) catch |e| return rewriteFailed(ctx, e, buf);
     return .ok;
 }
 
@@ -1220,15 +1219,13 @@ export fn tpz_rewrite_memory(
 ) Status {
     out.* = null;
     out_len.* = 0;
-    if (err) |b| if (err_len > 0) {
-        b[0] = 0;
-    };
+    const buf = errBuf(err, err_len);
     const d = data orelse return .invalid_argument;
     const opts = rewriteOptions(if (options) |o| o.* else .{}) orelse return .invalid_argument;
     const ctx = Document.newContext() orelse return .out_of_memory;
     defer ctx.deinit();
     const pw: ?[:0]const u8 = if (password) |p| std.mem.span(p) else null;
-    const bytes = Document.rewriteMemory(ctx, d[0..len], pw, opts) catch |e| return rewriteFailed(ctx, e, err, err_len);
+    const bytes = Document.rewriteMemory(ctx, d[0..len], pw, opts) catch |e| return rewriteFailed(ctx, e, buf);
     out.* = bytes.ptr;
     out_len.* = bytes.len;
     return .ok;
@@ -2299,6 +2296,11 @@ test "C API crops pages in from the edges and back, writes metadata, and lists n
     var buf: [64]u8 = undefined;
     try std.testing.expect(tpz_metadata(d, "info:Title", &buf, buf.len));
     try std.testing.expectEqualStrings("Crops", std.mem.sliceTo(&buf, 0));
+    var seconds: i64 = 0;
+    try std.testing.expect(!tpz_metadata_date(d, "info:ModDate", &seconds));
+    try std.testing.expectEqual(Status.ok, tpz_set_metadata(d, "info:ModDate", "D:20240102030405+01'00'"));
+    try std.testing.expect(tpz_metadata_date(d, "info:ModDate", &seconds));
+    try std.testing.expectEqual(@as(i64, 1704164645 - 3600), seconds);
 
     var layers: ?[*]Layer = null;
     var n: i32 = -1;

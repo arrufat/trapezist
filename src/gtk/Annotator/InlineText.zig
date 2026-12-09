@@ -34,22 +34,6 @@ pub const Target = struct {
     }
 };
 
-/// The editor never wraps, as MuPDF wraps only lines that don't fit
-const textRect = Document.freeTextRect;
-
-/// Rectangle committing `text` from the editor would give; measured by MuPDF in the font
-/// it draws with, so the two agree
-pub fn fitTextRect(
-    doc: *Document,
-    text: []const u8,
-    x_pt: f32,
-    y_pt: f32,
-    font_name: [:0]const u8,
-    font_size: f32,
-) RectPt {
-    return doc.fitFreeText(text, x_pt, y_pt, font_name, font_size);
-}
-
 pub const Committed = struct {
     target: Target,
     /// Allocated with the allocator given to `finish`
@@ -62,7 +46,8 @@ pub const Committed = struct {
 
     pub fn annotRect(self: Committed) RectPt {
         const t = self.target;
-        return textRect(t.x_pt, t.y_pt, self.width_pt, self.height_pt, t.font_size);
+        // The editor never wraps, as MuPDF wraps only lines that don't fit
+        return Document.freeTextRect(t.x_pt, t.y_pt, self.width_pt, self.height_pt, t.font_size);
     }
 
     pub fn isBlank(self: Committed) bool {

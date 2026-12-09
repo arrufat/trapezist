@@ -89,6 +89,12 @@ export class Core {
         this.#x.tpz_close(handle);
     }
 
+    /** As in tpz_metadata_date: seconds since 1970; null if absent or not a PDF date */
+    metadataDate(handle, key) {
+        return this.#withString(key, (k) =>
+            this.#x.tpz_metadata_date(handle, k, this.#scratch) ? Number(this.#view().getBigInt64(this.#scratch, true)) : null);
+    }
+
     /** As in tpz_metadata: "format", "info:Title"...; null if absent */
     metadata(handle, key) {
         const k = this.#cString(key);
@@ -156,12 +162,7 @@ export class Core {
 
     /** A bookmark to y points down page, where its page comes; its index in the outline */
     addBookmark(handle, title, page, y) {
-        const t = this.#cString(title);
-        try {
-            return this.#id(handle, (index) => this.#x.tpz_add_bookmark(handle, t, page, y, index));
-        } finally {
-            this.#x.free(t);
-        }
+        return this.#withString(title, (t) => this.#id(handle, (index) => this.#x.tpz_add_bookmark(handle, t, page, y, index)));
     }
 
     /** Whether edit, as TPZ_BOOKMARK_*, can be made to outline item index */
@@ -171,12 +172,7 @@ export class Core {
 
     /** Edits outline item index, title only to rename; where it went */
     editBookmark(handle, index, edit, title) {
-        const t = title == null ? 0 : this.#cString(title);
-        try {
-            return this.#id(handle, (at) => this.#x.tpz_edit_bookmark(handle, index, edit, t, at));
-        } finally {
-            if (t) this.#x.free(t);
-        }
+        return this.#withString(title, (t) => this.#id(handle, (at) => this.#x.tpz_edit_bookmark(handle, index, edit, t, at)));
     }
 
     /**
@@ -187,8 +183,8 @@ export class Core {
     rewriteMemory(bytes, password, options = {}) {
         const data = this.#malloc(bytes.length);
         const strings = [password, options.userPassword, options.ownerPassword].map((s) => (s ? this.#cString(s) : 0));
-        // tpz_rewrite_options, then the output's pointer and length, then the error
-        const opts = this.#malloc(24 + 8 + 256);
+        // tpz_rewrite_options, then the error
+        const opts = this.#malloc(24 + 256);
         try {
             this.#bytes().set(bytes, data);
             const v = this.#view();
@@ -202,19 +198,15 @@ export class Core {
             v.setUint8(opts + 20, options.denyPrint ? 1 : 0);
             v.setUint8(opts + 21, options.denyCopy ? 1 : 0);
             v.setUint8(opts + 22, options.denyEdit ? 1 : 0);
-            const out = opts + 24;
-            const err = opts + 32;
+            const err = opts + 24;
+            const out = this.#scratch;
             const status = this.#x.tpz_rewrite_memory(data, bytes.length, strings[0], opts, out, out + 4, err, 256);
             if (status !== 0) throw new TrapezistError(statuses[status] ?? String(status), this.#string(err));
-            const ptr = this.#view().getUint32(out, true);
-            const len = this.#view().getUint32(out + 4, true);
-            const copy = this.#bytes().slice(ptr, ptr + len);
-            this.#x.tpz_free(ptr);
-            return copy;
+            return this.#takeBytes();
         } finally {
             // Passwords wiped before they're freed
             for (const s of strings) if (s) {
-                this.#bytes().fill(0, s, this.#bytes().indexOf(0, s));
+                this.#cBytes(s).fill(0);
                 this.#x.free(s);
             }
             this.#x.free(opts);
@@ -343,12 +335,7 @@ export class Core {
 
     /** The author new annotations get, in every document; null for none */
     setAnnotAuthor(name) {
-        const n = name ? this.#cString(name) : 0;
-        try {
-            this.#x.tpz_set_annot_author(n);
-        } finally {
-            if (n) this.#x.free(n);
-        }
+        this.#withString(name || null, (n) => this.#x.tpz_set_annot_author(n));
     }
 
     /** One annotation of kind, as TPZ_MARKUP_*, over rects, a flat [x0, y0, x1, y1, ...]; its id */
@@ -393,35 +380,18 @@ export class Core {
 
     /** A note with its icon's corner at (x, y); its id */
     addNote(handle, page, x, y, rgb, text) {
-        const t = this.#cString(text);
-        try {
-            return this.#withFloats([rgb], ([c]) => this.#id(handle, (id) => this.#x.tpz_add_note(handle, page, x, y, c, t, id)));
-        } finally {
-            this.#x.free(t);
-        }
+        return this.#withString(text, (t) => this.#withFloats([rgb], ([c]) => this.#id(handle, (id) => this.#x.tpz_add_note(handle, page, x, y, c, t, id))));
     }
 
     /** A picture of a signature from an image file's bytes, PNG or JPEG, fitted in the box at
      * (x, y) maxW by maxH; its id */
     addSignature(handle, page, image, x, y, maxW, maxH) {
-        const data = this.#malloc(image.length);
-        try {
-            this.#bytes().set(image, data);
-            return this.#id(handle, (id) => this.#x.tpz_add_signature_memory(handle, page, data, image.length, x, y, maxW, maxH, id));
-        } finally {
-            this.#x.free(data);
-        }
+        return this.#withBytes(image, (data) => this.#id(handle, (id) => this.#x.tpz_add_signature_memory(handle, page, data, image.length, x, y, maxW, maxH, id)));
     }
 
     /** A picture from an image file's bytes, PNG or JPEG, fitted in the box at (x, y); its id */
     addImage(handle, page, image, x, y, maxW, maxH) {
-        const data = this.#malloc(image.length);
-        try {
-            this.#bytes().set(image, data);
-            return this.#id(handle, (id) => this.#x.tpz_add_image_stamp_memory(handle, page, data, image.length, x, y, maxW, maxH, id));
-        } finally {
-            this.#x.free(data);
-        }
+        return this.#withBytes(image, (data) => this.#id(handle, (id) => this.#x.tpz_add_image_stamp_memory(handle, page, data, image.length, x, y, maxW, maxH, id)));
     }
 
     /** An arrow from a to b, or a rectangle or ellipse in their box, as TPZ_SHAPE_*; its id */
@@ -451,41 +421,21 @@ export class Core {
 
     /** A reply to annotation parent, threaded under it; its id */
     addReply(handle, page, parent, text) {
-        const t = this.#cString(text);
-        try {
-            return this.#id(handle, (id) => this.#x.tpz_add_reply(handle, page, parent, t, id));
-        } finally {
-            this.#x.free(t);
-        }
+        return this.#withString(text, (t) => this.#id(handle, (id) => this.#x.tpz_add_reply(handle, page, parent, t, id)));
     }
 
     /** Text with its box's corner at (x, y), sized to it; font as TPZ_FONT_*; its id */
     addFreeText(handle, page, x, y, text, font, size, rgb) {
-        const t = this.#cString(text);
-        try {
-            return this.#withFloats([rgb], ([c]) => this.#id(handle, (id) => this.#x.tpz_add_free_text(handle, page, x, y, t, font, size, c, id)));
-        } finally {
-            this.#x.free(t);
-        }
+        return this.#withString(text, (t) => this.#withFloats([rgb], ([c]) => this.#id(handle, (id) => this.#x.tpz_add_free_text(handle, page, x, y, t, font, size, c, id))));
     }
 
     /** Free text's text and style, its box sized anew from the same corner */
     updateFreeText(handle, page, id, text, font, size, rgb) {
-        const t = this.#cString(text);
-        try {
-            this.#withFloats([rgb], ([c]) => this.#check(this.#x.tpz_update_free_text(handle, page, id, t, font, size, c), handle));
-        } finally {
-            this.#x.free(t);
-        }
+        this.#withString(text, (t) => this.#withFloats([rgb], ([c]) => this.#check(this.#x.tpz_update_free_text(handle, page, id, t, font, size, c), handle)));
     }
 
     setAnnotContents(handle, page, id, text) {
-        const t = this.#cString(text);
-        try {
-            this.#check(this.#x.tpz_set_annot_contents(handle, page, id, t), handle);
-        } finally {
-            this.#x.free(t);
-        }
+        this.#withString(text, (t) => this.#check(this.#x.tpz_set_annot_contents(handle, page, id, t), handle));
     }
 
     /** m: [a, b, c, d, e, f], taking (x, y) to (a x + c y + e, b x + d y + f) */
@@ -498,12 +448,7 @@ export class Core {
     }
 
     setTextWidgetValue(handle, page, id, text) {
-        const t = this.#cString(text);
-        try {
-            this.#check(this.#x.tpz_set_text_widget_value(handle, page, id, t), handle);
-        } finally {
-            this.#x.free(t);
-        }
+        this.#withString(text, (t) => this.#check(this.#x.tpz_set_text_widget_value(handle, page, id, t), handle));
     }
 
     canUndo(handle) {
@@ -588,13 +533,7 @@ export class Core {
 
     /** Every page of the PDF file in bytes before page at; how many went in */
     insertPages(handle, at, bytes) {
-        const data = this.#malloc(bytes.length);
-        try {
-            this.#bytes().set(bytes, data);
-            return this.#id(handle, (out) => this.#x.tpz_insert_memory(handle, at, data, bytes.length, out));
-        } finally {
-            this.#x.free(data);
-        }
+        return this.#withBytes(bytes, (data) => this.#id(handle, (out) => this.#x.tpz_insert_memory(handle, at, data, bytes.length, out)));
     }
 
     /** pages, in that order, as a new PDF file's bytes; the document stays as it is */
@@ -728,6 +667,27 @@ export class Core {
         const p = this.#malloc(ints.length * 4);
         try {
             new Int32Array(this.#x.memory.buffer, p, ints.length).set(ints);
+            return call(p);
+        } finally {
+            this.#x.free(p);
+        }
+    }
+
+    /** Calls call with s as a C string, or 0 for null, freed after */
+    #withString(s, call) {
+        const p = s == null ? 0 : this.#cString(s);
+        try {
+            return call(p);
+        } finally {
+            if (p) this.#x.free(p);
+        }
+    }
+
+    /** Calls call with a copy of bytes in memory, freed after */
+    #withBytes(bytes, call) {
+        const p = this.#malloc(bytes.length);
+        try {
+            this.#bytes().set(bytes, p);
             return call(p);
         } finally {
             this.#x.free(p);

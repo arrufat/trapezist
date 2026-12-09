@@ -543,7 +543,7 @@ fn restyleFreeTextAt(self: *Annotator, sel: AnnotHit, font_name: [16]u8, font_si
         a.rect
     else
         // Keep grown text on the page
-        InlineText.fitTextRect(doc, text, origin.x, origin.y, name_z, font_size).shiftedOnto(w.layout.page_sizes_pt[page]);
+        doc.fitFreeText(text, origin.x, origin.y, name_z, font_size).shiftedOnto(w.layout.page_sizes_pt[page]);
     const ref = sel.ref();
     doc.updateFreeText(page, a.obj_num, rect, text, name_z, font_size, color, join and self.joinsLastEdit(.restyle, ref)) catch {
         w.showDocError(tr("Couldn't restyle the text"));

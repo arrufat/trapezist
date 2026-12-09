@@ -44,11 +44,7 @@ internal class JniDocument private constructor(
 
     override suspend fun croppedPages(): BooleanArray = onThread { Native.croppedPages(handle) }
 
-    override suspend fun layers(): List<Layer> = onThread {
-        val texts = Native.layers(handle)
-        val flags = Native.layerFlags(handle)
-        List(texts.size) { i -> Layer(texts[i], flags[4 * i], LayerKind.entries[flags[4 * i + 1]], flags[4 * i + 2] != 0, flags[4 * i + 3] != 0) }
-    }
+    override suspend fun layers(): List<Layer> = onThread { Native.layers(handle).asList() }
 
     override suspend fun toggleLayer(index: Int) = onThread { Native.toggleLayer(handle, index) }
 
@@ -96,6 +92,8 @@ internal class JniDocument private constructor(
     private suspend fun <T> onThread(block: () -> T): T = withContext(thread) { block() }
 
     override suspend fun metadata(key: String) = onThread { Native.metadata(handle, key) }
+
+    override suspend fun metadataDate(key: String) = onThread { Native.metadataDate(handle, key).takeIf { it != Long.MIN_VALUE } }
 
     override suspend fun readOutline() = onThread { Native.outline(handle).asList() }
 
@@ -165,7 +163,6 @@ internal class JniDocument private constructor(
 
     override suspend fun addRedaction(page: Int, rects: FloatArray) = onThread { Native.addRedaction(handle, page, rects) }
 
-    override suspend fun redact(page: Int, rects: FloatArray) = onThread { Native.redact(handle, page, rects) }
 
     override suspend fun hasRedactions() = onThread { Native.hasRedactions(handle) }
 

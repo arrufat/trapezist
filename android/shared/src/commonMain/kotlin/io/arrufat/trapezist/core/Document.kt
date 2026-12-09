@@ -214,9 +214,6 @@ abstract class Document : AutoCloseable {
     /** Marks [rects], x0, y0, x1, y1 each, for redaction once applied; its id */
     abstract suspend fun addRedaction(page: Int, rects: FloatArray): Int
 
-    /** Removes what's under [rects] at once */
-    abstract suspend fun redact(page: Int, rects: FloatArray)
-
     abstract suspend fun hasRedactions(): Boolean
 
     /** Every redaction mark, as one undo step; how many pages changed */
@@ -313,6 +310,9 @@ abstract class Document : AutoCloseable {
 
     /** MuPDF's metadata for [key], as `format` or `info:Title`; null if absent */
     abstract suspend fun metadata(key: String): String?
+
+    /** A date's metadata, as `info:CreationDate`, in seconds since 1970; null if absent or unreadable */
+    abstract suspend fun metadataDate(key: String): Long?
 
     protected abstract suspend fun readOutline(): List<OutlineItem>
 

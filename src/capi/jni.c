@@ -34,6 +34,8 @@ static struct {
     jmethodID search_match_new;
     jclass annot;
     jmethodID annot_new;
+    jclass layer;
+    jmethodID layer_new;
     jobject argb_8888;
 } J;
 
@@ -58,7 +60,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
         !(J.outline_item = global_class(env, "io/arrufat/trapezist/core/OutlineItem")) ||
         !(J.link = global_class(env, "io/arrufat/trapezist/core/Link")) ||
         !(J.search_match = global_class(env, "io/arrufat/trapezist/core/SearchMatch")) ||
-        !(J.annot = global_class(env, "io/arrufat/trapezist/core/Annot")))
+        !(J.annot = global_class(env, "io/arrufat/trapezist/core/Annot")) ||
+        !(J.layer = global_class(env, "io/arrufat/trapezist/core/Layer")))
         return JNI_ERR;
     J.link_new = (*env)->GetMethodID(env, J.link, "<init>", "(FFFFIFLjava/lang/String;)V");
     if (!J.link_new) return JNI_ERR;
@@ -69,6 +72,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     J.annot_new = (*env)->GetMethodID(env, J.annot, "<init>",
                                       "(IIIZZFFFFFFFFFLjava/lang/String;Ljava/lang/String;JII)V");
     if (!J.annot_new) return JNI_ERR;
+    J.layer_new = (*env)->GetMethodID(env, J.layer, "<init>", "(Ljava/lang/String;IIZZ)V");
+    if (!J.layer_new) return JNI_ERR;
     J.bitmap_create = (*env)->GetStaticMethodID(env, J.bitmap, "createBitmap",
                                                 "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;");
     jclass config = (*env)->FindClass(env, "android/graphics/Bitmap$Config");
@@ -214,6 +219,14 @@ static void throw_doc(JNIEnv *env, tpz_status st, jlong doc, const char *fallbac
 
 /* ---- Documents ---- */
 
+/* A secret's copy, wiped before it's freed */
+static void free_secret(char *s) {
+    if (!s) return;
+    volatile char *p = s;
+    while (*p) *p++ = 0;
+    free(s);
+}
+
 /* password may be null; em 0 keeps MuPDF's text size; max_store 0 its default cache */
 JNIEXPORT jlong JNICALL Java_io_arrufat_trapezist_core_Native_open(JNIEnv *env, jclass cls, jstring path, jstring password,
                                                                    jfloat em, jboolean publisher_styles, jstring css,
@@ -228,10 +241,7 @@ JNIEXPORT jlong JNICALL Java_io_arrufat_trapezist_core_Native_open(JNIEnv *env, 
     char *style = jstring_to_utf8(env, css);
     if (css && !style) {
         free(p);
-        if (pw) {
-            memset(pw, 0, strlen(pw));
-            free(pw);
-        }
+        free_secret(pw);
         return 0;
     }
     tpz_open_options options = {
@@ -246,11 +256,7 @@ JNIEXPORT jlong JNICALL Java_io_arrufat_trapezist_core_Native_open(JNIEnv *env, 
     tpz_status st = tpz_open_with_options(p, &options, &doc, err, sizeof err);
     free(p);
     free(style);
-    if (pw) {
-        // Not left lying around in the heap
-        memset(pw, 0, strlen(pw));
-        free(pw);
-    }
+    free_secret(pw);
     if (st == TPZ_OK) return (jlong)(intptr_t)doc;
     throw_status(env, st, err, "Can't open this document");
     return 0;
@@ -276,6 +282,16 @@ JNIEXPORT jstring JNICALL Java_io_arrufat_trapezist_core_Native_metadata(JNIEnv 
     bool found = tpz_metadata(DOC(doc), k, value, sizeof value);
     free(k);
     return found ? cstr_to_jstring(env, value) : NULL;
+}
+
+/* A date's metadata in seconds since 1970; Long.MIN_VALUE if absent or not a PDF date */
+JNIEXPORT jlong JNICALL Java_io_arrufat_trapezist_core_Native_metadataDate(JNIEnv *env, jclass cls, jlong doc, jstring key) {
+    char *k = jstring_to_utf8(env, key);
+    if (!k) return INT64_MIN;
+    int64_t seconds;
+    bool found = tpz_metadata_date(DOC(doc), k, &seconds);
+    free(k);
+    return found ? seconds : INT64_MIN;
 }
 
 /* Each page's width and height in points, as [w0, h0, w1, h1, ...] */
@@ -797,27 +813,17 @@ JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addShape(JNIEnv *en
     return id;
 }
 
-/* rects: x0, y0, x1, y1 each; marks them, or with now redacts at once */
-static jint redaction(JNIEnv *env, jlong doc, jint page, jfloatArray rects, bool now) {
+/* rects: x0, y0, x1, y1 each */
+JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addRedaction(JNIEnv *env, jclass cls, jlong doc, jint page,
+                                                                          jfloatArray rects) {
     jsize len = rects ? (*env)->GetArrayLength(env, rects) : 0;
     jfloat *r = len ? (*env)->GetFloatArrayElements(env, rects, NULL) : NULL;
     if (len && !r) return 0;
     int32_t id = 0;
-    tpz_status st = now ? tpz_redact(DOC(doc), page, (const tpz_rect *)r, len / 4)
-                        : tpz_add_redaction(DOC(doc), page, (const tpz_rect *)r, len / 4, &id);
+    tpz_status st = tpz_add_redaction(DOC(doc), page, (const tpz_rect *)r, len / 4, &id);
     if (r) (*env)->ReleaseFloatArrayElements(env, rects, r, JNI_ABORT);
-    if (st != TPZ_OK) throw_doc(env, st, doc, now ? "Can't redact" : "Can't mark for redaction");
+    if (st != TPZ_OK) throw_doc(env, st, doc, "Can't mark for redaction");
     return id;
-}
-
-JNIEXPORT jint JNICALL Java_io_arrufat_trapezist_core_Native_addRedaction(JNIEnv *env, jclass cls, jlong doc, jint page,
-                                                                          jfloatArray rects) {
-    return redaction(env, doc, page, rects, false);
-}
-
-JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_redact(JNIEnv *env, jclass cls, jlong doc, jint page,
-                                                                    jfloatArray rects) {
-    redaction(env, doc, page, rects, true);
 }
 
 JNIEXPORT jboolean JNICALL Java_io_arrufat_trapezist_core_Native_hasRedactions(JNIEnv *env, jclass cls, jlong doc) {
@@ -886,17 +892,16 @@ JNIEXPORT jbooleanArray JNICALL Java_io_arrufat_trapezist_core_Native_croppedPag
     }
     jsize n = tpz_page_count(DOC(doc));
     jbooleanArray array = (*env)->NewBooleanArray(env, n);
-    if (array) {
-        for (jsize i = 0; i < n; i++) {
-            jboolean b = cropped[i];
-            (*env)->SetBooleanArrayRegion(env, array, i, 1, &b);
-        }
+    jboolean *flags = n > 0 ? malloc(n * sizeof *flags) : NULL;
+    if (array && flags) {
+        for (jsize i = 0; i < n; i++) flags[i] = cropped[i];
+        (*env)->SetBooleanArrayRegion(env, array, 0, n, flags);
     }
+    free(flags);
     tpz_free(cropped);
     return array;
 }
 
-/* Each layer's text; layerFlags gives the rest */
 JNIEXPORT jobjectArray JNICALL Java_io_arrufat_trapezist_core_Native_layers(JNIEnv *env, jclass cls, jlong doc) {
     tpz_layer *items;
     int32_t n;
@@ -905,33 +910,19 @@ JNIEXPORT jobjectArray JNICALL Java_io_arrufat_trapezist_core_Native_layers(JNIE
         throw_doc(env, st, doc, "Can't read the layers");
         return NULL;
     }
-    jobjectArray texts = (*env)->NewObjectArray(env, n, J.string, NULL);
-    for (int32_t i = 0; texts && i < n; i++) {
+    jobjectArray layers = (*env)->NewObjectArray(env, n, J.layer, NULL);
+    for (int32_t i = 0; layers && i < n; i++) {
         jstring text = cstr_to_jstring(env, items[i].text);
-        if (!text) { texts = NULL; break; }
-        (*env)->SetObjectArrayElement(env, texts, i, text);
-        (*env)->DeleteLocalRef(env, text);
+        jobject layer = text ? (*env)->NewObject(env, J.layer, J.layer_new, text, items[i].depth, items[i].kind,
+                                                 (jboolean)items[i].shown, (jboolean)items[i].locked)
+                             : NULL;
+        if (text) (*env)->DeleteLocalRef(env, text);
+        if (!layer) { layers = NULL; break; }
+        (*env)->SetObjectArrayElement(env, layers, i, layer);
+        (*env)->DeleteLocalRef(env, layer);
     }
     tpz_free(items);
-    return texts;
-}
-
-/* Each layer's depth, kind, whether it's shown and whether it's locked: four ints a layer */
-JNIEXPORT jintArray JNICALL Java_io_arrufat_trapezist_core_Native_layerFlags(JNIEnv *env, jclass cls, jlong doc) {
-    tpz_layer *items;
-    int32_t n;
-    tpz_status st = tpz_layers(DOC(doc), &items, &n);
-    if (st != TPZ_OK) {
-        throw_doc(env, st, doc, "Can't read the layers");
-        return NULL;
-    }
-    jintArray flags = (*env)->NewIntArray(env, n * 4);
-    for (int32_t i = 0; flags && i < n; i++) {
-        jint f[4] = {items[i].depth, items[i].kind, items[i].shown, items[i].locked};
-        (*env)->SetIntArrayRegion(env, flags, i * 4, 4, f);
-    }
-    tpz_free(items);
-    return flags;
+    return layers;
 }
 
 JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_toggleLayer(JNIEnv *env, jclass cls, jlong doc, jint index) {
@@ -977,14 +968,6 @@ JNIEXPORT void JNICALL Java_io_arrufat_trapezist_core_Native_extractPages(JNIEnv
     if (list) (*env)->ReleaseIntArrayElements(env, pages, list, JNI_ABORT);
     free(p);
     if (st != TPZ_OK) throw_doc(env, st, doc, "Can't write the pages");
-}
-
-/* A secret's copy, wiped before it's freed */
-static void free_secret(char *s) {
-    if (!s) return;
-    volatile char *p = s;
-    while (*p) *p++ = 0;
-    free(s);
 }
 
 /* flags: 1 flatten annotations, 2 flatten fields, 4 redraw fields, 8 deny printing,

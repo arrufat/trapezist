@@ -227,7 +227,7 @@ pub const FontInfo = struct {
 };
 
 /// Copy `s` into `buf`, truncated to fit a NUL terminator
-fn copyZ(buf: []u8, s: []const u8) void {
+pub fn copyZ(buf: []u8, s: []const u8) void {
     const n = @min(s.len, buf.len - 1);
     @memcpy(buf[0..n], s[0..n]);
     buf[n] = 0;
