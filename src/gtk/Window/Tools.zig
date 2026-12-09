@@ -261,7 +261,7 @@ fn showRewrite(self: *Tools, kind: Kind) void {
             tools.repair.show(a, self.parent(), dirty_doc, broken, Tools, self, onRepairChosen);
         },
         .protect, .unprotect => self.unlock(),
-        .watermark, .bates => watermarks.show(a, self.parent(), if (kind == .bates) .bates else .watermark, null, 0, Tools, self, onMarksChosen),
+        .watermark, .bates => watermarks.show(a, self.parent(), if (kind == .bates) .bates else .watermark, .{ .files = .{ .io = w.io, .paths = self.sources.items } }, Tools, self, onMarksChosen),
     }
 }
 

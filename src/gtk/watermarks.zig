@@ -13,6 +13,17 @@ const PagePicker = @import("PagePicker.zig");
 
 pub const Kind = enum { watermark, bates };
 
+/// What gets marked
+pub const Source = union(enum) {
+    /// The open document, from its page `current`
+    doc: struct { doc: *Document, current: usize },
+    /// Files on disk, every page of each, in turn
+    files: struct { io: std.Io, paths: []const [:0]u8 },
+};
+
+/// A file on disk the preview can show, and how many pages it has
+const File = struct { path: [:0]u8, pages: usize };
+
 /// Owned text, freed by `deinit`
 pub const Options = struct {
     kind: Kind,
@@ -75,8 +86,15 @@ const State = struct {
     pages: ?PagePicker,
     current: usize,
     page_count: usize,
-    /// None for files not open, which have no preview
+    /// None for files not open
     doc: ?*Document,
+    /// Files not open, the preview's for each in turn up to the first that won't open, as
+    /// one needing a password: the numbers shown on later ones would be wrong. Owned
+    files: []File = &.{},
+    io: ?std.Io = null,
+    /// The one of `files` open for the preview, `file_open`
+    file_doc: ?*Document = null,
+    file_open: usize = 0,
     preview: ?Preview,
     /// Which of the chosen pages the preview shows
     preview_index: usize = 0,
@@ -86,12 +104,53 @@ const State = struct {
     shown: ?Document.RenderedPixmap = null,
     surface: ?*c.cairo_surface_t = null,
     shown_page: usize = 0,
+    shown_file: usize = 0,
     shown_px: c_int = 0,
 
     pub fn deinit(self: *State) void {
         dropShown(self);
+        if (self.file_doc) |d| d.deinit();
+        for (self.files) |f| self.allocator.free(f.path);
+        self.allocator.free(self.files);
     }
 };
+
+/// The files of `paths` that open, up to the first that doesn't, with their page counts
+fn previewFiles(allocator: std.mem.Allocator, io: std.Io, paths: []const [:0]u8) []File {
+    var files: std.ArrayList(File) = .empty;
+    for (paths) |path| {
+        var err_buf: [256]u8 = undefined;
+        const doc = Document.open(allocator, io, path, null, &err_buf) catch break;
+        const pages = doc.pageCount();
+        doc.deinit();
+        const copy = allocator.dupeSentinel(u8, path, 0) catch break;
+        files.append(allocator, .{ .path = copy, .pages = pages }) catch {
+            allocator.free(copy);
+            break;
+        };
+    }
+    return files.toOwnedSlice(allocator) catch {
+        for (files.items) |f| allocator.free(f.path);
+        files.deinit(allocator);
+        return &.{};
+    };
+}
+
+/// The document to draw `file` from: the open one, else that file, opened in place of
+/// the last
+fn previewDoc(state: *State, file: usize) ?*Document {
+    if (state.doc) |d| return d;
+    if (state.file_doc) |d| if (state.file_open == file) return d;
+    if (file >= state.files.len) return null;
+    dropShown(state);
+    if (state.file_doc) |d| d.deinit();
+    state.file_doc = null;
+    var err_buf: [256]u8 = undefined;
+    const d = Document.open(state.allocator, state.io.?, state.files[file].path, null, &err_buf) catch return null;
+    state.file_doc = d;
+    state.file_open = file;
+    return d;
+}
 
 fn dropShown(state: *State) void {
     if (state.surface) |s| c.cairo_surface_destroy(s);
@@ -100,14 +159,12 @@ fn dropShown(state: *State) void {
     state.shown = null;
 }
 
-/// About page `current` of `doc`, or with no `doc` for files on disk, every page of them;
-/// Add closes it and calls `onChosen`, which owns the options
+/// About `source`; Add closes it and calls `onChosen`, which owns the options
 pub fn show(
     allocator: std.mem.Allocator,
     parent: *c.GtkWidget,
     kind: Kind,
-    doc: ?*Document,
-    current: usize,
+    source: Source,
     comptime T: type,
     target: *T,
     comptime onChosen: fn (*T, Options) void,
@@ -119,8 +176,16 @@ pub fn show(
         .bates => tools.Dialog.create(tr("Add Bates Numbers"), tr("_Number"), false),
     };
 
+    const doc: ?*Document, const current: usize = switch (source) {
+        .doc => |s| .{ s.doc, s.current },
+        .files => .{ null, 0 },
+    };
+    const files: []File = switch (source) {
+        .doc => &.{},
+        .files => |s| previewFiles(allocator, s.io, s.paths),
+    };
     const page_count = if (doc) |dd| dd.pageCount() else 0;
-    const preview: ?Preview = if (doc != null) besidePreview(d) else null;
+    const preview: ?Preview = if (doc != null or files.len > 0) besidePreview(d) else null;
 
     const g = d.group("", null);
     var text_buf: [65]u8 = undefined;
@@ -162,6 +227,11 @@ pub fn show(
         .current = current,
         .page_count = page_count,
         .doc = doc,
+        .files = files,
+        .io = switch (source) {
+            .doc => null,
+            .files => |s| s.io,
+        },
         .preview = preview,
     };
     if (preview) |pv| {
@@ -183,7 +253,15 @@ pub fn show(
     d.present(parent, State, state);
 }
 
-const Preview = struct { area: *c.GtkWidget, slider: *c.GtkWidget, prev: *c.GtkWidget, next: *c.GtkWidget, label: *c.GtkWidget };
+const Preview = struct {
+    area: *c.GtkWidget,
+    slider: *c.GtkWidget,
+    /// The shown page's file, when there are several
+    name: *c.GtkWidget,
+    prev: *c.GtkWidget,
+    next: *c.GtkWidget,
+    label: *c.GtkWidget,
+};
 
 /// Fewer chosen pages than this step through with the buttons alone
 const SLIDER_MIN_PAGES = 10;
@@ -209,6 +287,11 @@ fn besidePreview(d: tools.Dialog) Preview {
     c.gtk_range_set_round_digits(ui.cast(*c.GtkRange, slider), 0);
     c.gtk_widget_set_tooltip_text(slider, tr("Previewed Page"));
 
+    const name = c.gtk_label_new(null);
+    c.gtk_label_set_ellipsize(ui.cast(*c.GtkLabel, name), c.PANGO_ELLIPSIZE_MIDDLE);
+    c.gtk_widget_add_css_class(name, "dim-label");
+    c.gtk_widget_set_visible(name, 0);
+
     const nav = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
     c.gtk_widget_set_halign(nav, c.GTK_ALIGN_CENTER);
     const prev = ui.iconButton("go-previous-symbolic", tr("Previous Page"), &.{ "flat", "circular" });
@@ -226,6 +309,7 @@ fn besidePreview(d: tools.Dialog) Preview {
     c.gtk_widget_set_margin_bottom(column, 12);
     c.gtk_box_append(ui.cast(*c.GtkBox, column), preview);
     c.gtk_box_append(ui.cast(*c.GtkBox, column), slider);
+    c.gtk_box_append(ui.cast(*c.GtkBox, column), name);
     c.gtk_box_append(ui.cast(*c.GtkBox, column), nav);
 
     const box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
@@ -253,7 +337,7 @@ fn besidePreview(d: tools.Dialog) Preview {
     c.g_value_set_int(&margin, 12);
     c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, column), "margin-end", &margin);
     c.adw_dialog_add_breakpoint(d.dialog, bp);
-    return .{ .area = preview, .slider = slider, .prev = prev, .next = next, .label = label };
+    return .{ .area = preview, .slider = slider, .name = name, .prev = prev, .next = next, .label = label };
 }
 
 fn textOf(state: *State) []const u8 {
@@ -339,11 +423,25 @@ fn markOf(state: *State) Document.TextMark {
     };
 }
 
-const Shown = struct { page: usize, index: usize, count: usize };
+/// Page `page` of `file`, the one of `files` if any, `index` into the `count` marked
+const Shown = struct { file: usize = 0, page: usize, index: usize, count: usize };
 
-/// The chosen page the preview is at, else the current one
+/// The chosen page the preview is at, else the current one; for files, a page of them
+/// all, counted on from one to the next
 fn shownPage(state: *State) Shown {
     const alone: Shown = .{ .page = state.current, .index = 0, .count = 1 };
+    if (state.files.len > 0) {
+        var total: usize = 0;
+        for (state.files) |f| total += f.pages;
+        if (total == 0) return alone;
+        const i = @min(state.preview_index, total - 1);
+        var rest = i;
+        for (state.files, 0..) |f, n| {
+            if (rest < f.pages) return .{ .file = n, .page = rest, .index = i, .count = total };
+            rest -= f.pages;
+        }
+        return alone;
+    }
     const picker = state.pages orelse return alone;
     const chosen = picker.choice().pages(state.allocator, state.current, state.page_count) orelse return alone;
     defer state.allocator.free(chosen);
@@ -357,6 +455,13 @@ fn updatePreview(state: *State) void {
     const at = shownPage(state);
     var buf: [64]u8 = undefined;
     c.gtk_label_set_text(ui.cast(*c.GtkLabel, pv.label), i18n.print(&buf, tr("Page %d"), .{@as(c_int, @intCast(at.page + 1))}).ptr);
+    c.gtk_widget_set_visible(pv.name, @intFromBool(state.files.len > 1));
+    if (state.files.len > 1) {
+        // The end of the path, so ended as it is
+        const path = state.files[at.file].path;
+        const name = std.fs.path.basename(path);
+        c.gtk_label_set_text(ui.cast(*c.GtkLabel, pv.name), path[path.len - name.len ..].ptr);
+    }
     c.gtk_widget_set_sensitive(pv.prev, @intFromBool(at.index > 0));
     c.gtk_widget_set_sensitive(pv.next, @intFromBool(at.index + 1 < at.count));
     c.gtk_widget_set_visible(pv.slider, @intFromBool(at.count >= SLIDER_MIN_PAGES));
@@ -406,7 +511,7 @@ fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c
     const cr = cr_opt orelse return;
     const at = shownPage(state);
     const page = at.page;
-    const doc = state.doc orelse return;
+    const doc = previewDoc(state, at.file) orelse return;
     if (page >= doc.pageCount()) return;
     const size = doc.page_sizes[page];
     const pad = 8.0;
@@ -421,9 +526,10 @@ fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c
 
     const sf: f64 = @floatFromInt(@max(1, c.gtk_widget_get_scale_factor(ui.cast(*c.GtkWidget, area.?))));
     const px: c_int = @intFromFloat(@round(pw * sf));
-    if (state.surface == null or state.shown_page != page or state.shown_px != px) {
+    if (state.surface == null or state.shown_page != page or state.shown_file != at.file or state.shown_px != px) {
         dropShown(state);
         state.shown_page = page;
+        state.shown_file = at.file;
         state.shown_px = px;
         if (doc.renderPageForPrint(page, @floatCast(fit * sf), 0)) |pix| {
             state.shown = pix;
