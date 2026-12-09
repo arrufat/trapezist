@@ -55,6 +55,12 @@ const State = struct {
     files_page: ?*c.AdwPreferencesPage = null,
     /// Rebuilt as attachments come and go
     files_group: ?*c.AdwPreferencesGroup = null,
+    win: *c.GtkWindow = undefined,
+    /// Nearly the document window's height
+    max_height: c_int = 0,
+    /// The window's height before editing grew it
+    height_before_edit: ?c_int = null,
+    height_after_edit: c_int = 0,
 
     const reload = stateReload;
     const apply = stateApply;
@@ -256,8 +262,9 @@ pub fn show(
     c.adw_window_set_content(ui.cast(*c.AdwWindow, win), ui.cast(*c.GtkWidget, view));
     c.gtk_widget_add_css_class(ui.cast(*c.GtkWidget, win), "tpz-properties");
     // Measured once in the window, so with its style
-    const width, const height = defaultSize(parent, ui.cast(*c.GtkWidget, view));
-    c.gtk_window_set_default_size(win, width, height);
+    const width, state.max_height = defaultSize(parent);
+    c.gtk_window_set_default_size(win, width, fitHeight(state.max_height, ui.cast(*c.GtkWidget, view), width));
+    state.win = win;
     decorations.setup(win);
     const shortcuts = c.gtk_shortcut_controller_new();
     c.gtk_shortcut_controller_add_shortcut(
@@ -475,19 +482,41 @@ fn rereadAttachments(data: ?*anyopaque) callconv(.c) c.gboolean {
     return 0;
 }
 
-/// Half as wide as the document's window, within reason, and as tall as
-/// `content`, up to nearly the window's height
-fn defaultSize(parent: *c.GtkWidget, content: *c.GtkWidget) struct { c_int, c_int } {
+/// Half as wide as the document's window, within reason, and at most nearly as tall
+fn defaultSize(parent: *c.GtkWidget) struct { c_int, c_int } {
     const w = c.gtk_widget_get_width(parent);
     const h = c.gtk_widget_get_height(parent);
-    const width, const max_height: c_int = if (w <= 0 or h <= 0)
-        .{ 480, 640 }
-    else
-        .{ std.math.clamp(@divTrunc(w, 2), 420, 720), @max(360, h - 120) };
+    if (w <= 0 or h <= 0) return .{ 480, 640 };
+    return .{ std.math.clamp(@divTrunc(w, 2), 420, 720), @max(360, h - 120) };
+}
+
+/// As tall as `content` at `width`, up to `max_height`. Measured in the
+/// window, so with its style
+fn fitHeight(max_height: c_int, content: *c.GtkWidget, width: c_int) c_int {
     var min: c_int = 0;
     var nat: c_int = 0;
     c.gtk_widget_measure(content, c.GTK_ORIENTATION_VERTICAL, width, &min, &nat, null, null);
-    return .{ width, std.math.clamp(nat, min, @max(min, max_height)) };
+    return std.math.clamp(nat, min, @max(min, max_height));
+}
+
+/// Grows the window for the fields editing shows, and back once done, unless
+/// the window was resized in between
+fn fitEditing(state: *State) void {
+    var width: c_int = 0;
+    var height: c_int = 0;
+    c.gtk_window_get_default_size(state.win, &width, &height);
+    if (width <= 0 or height <= 0) return;
+    if (state.editing) {
+        const content = c.adw_window_get_content(ui.cast(*c.AdwWindow, state.win)) orelse return;
+        const fit = fitHeight(state.max_height, content, width);
+        if (fit <= height) return;
+        state.height_before_edit = height;
+        state.height_after_edit = fit;
+        c.gtk_window_set_default_size(state.win, width, fit);
+    } else if (state.height_before_edit) |before| {
+        state.height_before_edit = null;
+        if (height == state.height_after_edit) c.gtk_window_set_default_size(state.win, width, before);
+    }
 }
 
 /// The page clamps its groups to 600 px; fill the window instead
@@ -504,6 +533,7 @@ fn onEditToggled(btn: *c.GtkToggleButton, data: ?*anyopaque) callconv(.c) void {
     if (!on) state.apply();
     state.editing = on;
     state.reload();
+    fitEditing(state);
 }
 
 fn onCloseRequest(_: *c.GtkWindow, data: ?*anyopaque) callconv(.c) c.gboolean {
