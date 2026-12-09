@@ -23,6 +23,39 @@ fn needPdf(self: Read) mupdf.Error!*mc.pdf_document {
     return self.pdf orelse mupdf.fail(self.fz, "Not a PDF");
 }
 
+/// Each page's object and its /Annots, read without loading the pages
+const PageObjs = struct {
+    fz: *mc.fz_context,
+    pdf: *mc.pdf_document,
+    count: usize,
+    index: usize = 0,
+
+    const Page = struct {
+        fz: *mc.fz_context,
+        index: usize,
+        obj: ?*mupdf.Obj,
+        annots: ?*mupdf.Obj,
+        /// Of `annots`
+        len: usize,
+
+        fn annot(page: Page, i: usize) mupdf.Error!?*mupdf.Obj {
+            return mupdf.arrayGet(page.fz, page.annots, i);
+        }
+    };
+
+    fn init(fz: *mc.fz_context, pdf: *mc.pdf_document) mupdf.Error!PageObjs {
+        return .{ .fz = fz, .pdf = pdf, .count = @intCast(try mupdf.call(fz, .pdf_count_pages, .{pdf})) };
+    }
+
+    fn next(it: *PageObjs) mupdf.Error!?Page {
+        if (it.index == it.count) return null;
+        defer it.index += 1;
+        const obj = try mupdf.call(it.fz, .pdf_lookup_page_obj, .{ it.pdf, @as(c_int, @intCast(it.index)) });
+        const annots = try mupdf.get(it.fz, obj, "Annots");
+        return .{ .fz = it.fz, .index = it.index, .obj = obj, .annots = annots, .len = try mupdf.arrayLen(it.fz, annots) };
+    }
+};
+
 // ---- Drawing ----
 
 pub const Recording = enum { display_list, text };
@@ -296,14 +329,10 @@ pub fn markedTexts(self: Read, allocator: Allocator, index: usize) Error![]Docum
 pub fn hasRedactions(self: Read) mupdf.Error!bool {
     const fz = self.fz;
     const pdf = self.pdf orelse return false;
-    const pages: usize = @intCast(try self.call(.pdf_count_pages, .{pdf}));
-    for (0..pages) |p| {
-        const page = try self.call(.pdf_lookup_page_obj, .{ pdf, @as(c_int, @intCast(p)) });
-        const annots = try mupdf.get(fz, page, "Annots");
-        for (0..try mupdf.arrayLen(fz, annots)) |i| {
-            if (try mupdf.isName(fz, try mupdf.get(fz, try mupdf.arrayGet(fz, annots, i), "Subtype"), "Redact")) return true;
-        }
-    }
+    var pages: PageObjs = try .init(fz, pdf);
+    while (try pages.next()) |page| for (0..page.len) |i| {
+        if (try mupdf.isName(fz, try mupdf.get(fz, try page.annot(i), "Subtype"), "Redact")) return true;
+    };
     return false;
 }
 
@@ -313,19 +342,15 @@ pub fn hasRedactions(self: Read) mupdf.Error!bool {
 pub fn annotationCount(self: Read) mupdf.Error!u32 {
     const fz = self.fz;
     const pdf = self.pdf orelse return 0;
-    const pages: usize = @intCast(try self.call(.pdf_count_pages, .{pdf}));
     var count: u32 = 0;
-    for (0..pages) |p| {
-        const page = try self.call(.pdf_lookup_page_obj, .{ pdf, @as(c_int, @intCast(p)) });
-        const annots = try mupdf.get(fz, page, "Annots");
-        for (0..try mupdf.arrayLen(fz, annots)) |i| {
-            const annot = try mupdf.arrayGet(fz, annots, i);
-            const subtype = try mupdf.get(fz, annot, "Subtype");
-            if (try mupdf.isName(fz, subtype, "Widget") or try mupdf.isName(fz, subtype, "Link") or try mupdf.isName(fz, subtype, "Popup")) continue;
-            if (try mupdf.get(fz, annot, "IRT") != null) continue;
-            count += 1;
-        }
-    }
+    var pages: PageObjs = try .init(fz, pdf);
+    while (try pages.next()) |page| for (0..page.len) |i| {
+        const annot = try page.annot(i);
+        const subtype = try mupdf.get(fz, annot, "Subtype");
+        if (try mupdf.isName(fz, subtype, "Widget") or try mupdf.isName(fz, subtype, "Link") or try mupdf.isName(fz, subtype, "Popup")) continue;
+        if (try mupdf.get(fz, annot, "IRT") != null) continue;
+        count += 1;
+    };
     return count;
 }
 
@@ -517,17 +542,13 @@ pub fn attachments(self: Read, allocator: Allocator) Error![]Document.Attachment
         try self.appendAttachment(allocator, &list, fs, .{ .document = i });
     }
 
-    const pages: usize = @intCast(try self.call(.pdf_count_pages, .{pdf}));
-    for (0..pages) |p| {
-        const page = try self.call(.pdf_lookup_page_obj, .{ pdf, @as(c_int, @intCast(p)) });
-        const annots = try mupdf.get(fz, page, "Annots");
-        for (0..try mupdf.arrayLen(fz, annots)) |i| {
-            const annot = try mupdf.arrayGet(fz, annots, i);
-            if (!try mupdf.isName(fz, try mupdf.get(fz, annot, "Subtype"), "FileAttachment")) continue;
-            const place: Document.Attachment.Place = .{ .annot = .{ .page_index = p, .obj_num = mc.pdf_to_num(fz, annot) } };
-            try self.appendAttachment(allocator, &list, try mupdf.get(fz, annot, "FS"), place);
-        }
-    }
+    var pages: PageObjs = try .init(fz, pdf);
+    while (try pages.next()) |page| for (0..page.len) |i| {
+        const annot = try page.annot(i);
+        if (!try mupdf.isName(fz, try mupdf.get(fz, annot, "Subtype"), "FileAttachment")) continue;
+        const place: Document.Attachment.Place = .{ .annot = .{ .page_index = page.index, .obj_num = mc.pdf_to_num(fz, annot) } };
+        try self.appendAttachment(allocator, &list, try mupdf.get(fz, annot, "FS"), place);
+    };
     return list.toOwnedSlice(allocator);
 }
 
@@ -629,14 +650,10 @@ pub fn hasJavaScript(self: Read) mupdf.Error!bool {
     for (0..try mupdf.arrayLen(fz, fields)) |i| {
         if (try fieldHasJs(fz, try mupdf.arrayGet(fz, fields, i), 0)) return true;
     }
-    const pages: usize = @intCast(try self.call(.pdf_count_pages, .{pdf}));
-    for (0..pages) |p| {
-        const page = try self.call(.pdf_lookup_page_obj, .{ pdf, @as(c_int, @intCast(p)) });
-        if (try actionsHaveJs(fz, page)) return true;
-        const annots = try mupdf.get(fz, page, "Annots");
-        for (0..try mupdf.arrayLen(fz, annots)) |i| {
-            if (try actionsHaveJs(fz, try mupdf.arrayGet(fz, annots, i))) return true;
-        }
+    var pages: PageObjs = try .init(fz, pdf);
+    while (try pages.next()) |page| {
+        if (try actionsHaveJs(fz, page.obj)) return true;
+        for (0..page.len) |i| if (try actionsHaveJs(fz, try page.annot(i))) return true;
     }
     return false;
 }
@@ -699,13 +716,11 @@ pub fn fonts(self: Read, allocator: Allocator) Error![]Document.FontInfo {
     errdefer scan.list.deinit(allocator);
 
     const fz = self.fz;
-    const pages: usize = @intCast(try self.call(.pdf_count_pages, .{pdf}));
-    for (0..pages) |p| {
-        const page = try self.call(.pdf_lookup_page_obj, .{ pdf, @as(c_int, @intCast(p)) });
-        try scan.resources(try self.call(.pdf_dict_get_inheritable, .{ page, mupdf.pdfName("Resources") }), 0);
-        const annots = try mupdf.get(fz, page, "Annots");
-        for (0..try mupdf.arrayLen(fz, annots)) |a| {
-            const normal = try mupdf.getPath(fz, try mupdf.arrayGet(fz, annots, a), "AP/N");
+    var pages: PageObjs = try .init(fz, pdf);
+    while (try pages.next()) |page| {
+        try scan.resources(try self.call(.pdf_dict_get_inheritable, .{ page.obj, mupdf.pdfName("Resources") }), 0);
+        for (0..page.len) |a| {
+            const normal = try mupdf.getPath(fz, try page.annot(a), "AP/N");
             if (try self.call(.pdf_is_stream, .{normal}) != 0) {
                 try scan.form(normal, 0);
             } else {
