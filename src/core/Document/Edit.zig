@@ -224,6 +224,7 @@ pub fn addAnnot(self: Edit, page_index: usize, spec: AnnotSpec) Error!i32 {
         const s = try self.call(.pdf_new_text_string, .{overlay});
         defer mc.pdf_drop_obj(self.fz, s);
         try self.call(.pdf_dict_puts, .{ mc.pdf_annot_obj(self.fz, annot), "OverlayText", s });
+        try self.overlayStyle(annot);
     }
     if (spec.file) |f| {
         const fs = try self.embed(f);
@@ -274,9 +275,29 @@ fn setColor(self: Edit, annot: *Annot, rgb: *const [3]f32) Error!void {
         const ic = (try self.call(.pdf_new_array, .{ self.pdf, @as(c_int, 3) })).?;
         try self.call(.pdf_dict_put_drop, .{ mc.pdf_annot_obj(self.fz, annot), name("IC"), ic });
         for (rgb) |x| try self.call(.pdf_array_push_real, .{ ic, x });
-        return;
+        return self.overlayStyle(annot);
     }
     try self.call(.pdf_set_annot_color, .{ annot, @as(c_int, 3), rgb });
+}
+
+/// White on dark fills, else black
+fn overlayInk(fill: [3]f32) f32 {
+    return if (0.299 * fill[0] + 0.587 * fill[1] + 0.114 * fill[2] < 0.5) 1 else 0;
+}
+
+/// How other tools should draw a Redact mark's /OverlayText, as `drawOverlayTexts` does:
+/// Helvetica sized to fit (0), centered, in the ink for its fill
+fn overlayStyle(self: Edit, annot: *Annot) Error!void {
+    const fz = self.fz;
+    const obj = mc.pdf_annot_obj(fz, annot);
+    if (try self.call(.pdf_dict_gets, .{ obj, "OverlayText" }) == null) return;
+    const fill = try mupdf.redactFill(fz, annot) orelse @as([3]f32, @splat(0));
+    var buf: [32]u8 = undefined;
+    const da = std.fmt.bufPrintSentinel(&buf, "/Helv 0 Tf {d} g", .{overlayInk(fill)}, 0) catch unreachable;
+    const s = try self.call(.pdf_new_text_string, .{da.ptr});
+    defer mc.pdf_drop_obj(fz, s);
+    try self.call(.pdf_dict_put, .{ obj, name("DA"), s });
+    try self.call(.pdf_dict_put_int, .{ obj, name("Q"), @as(i64, 1) });
 }
 
 /// MuPDF fills applied redactions black, but draws a mark's overlay (/RO) in its place:
@@ -307,7 +328,13 @@ fn fillOverlay(self: Edit, annot: *Annot) Error!void {
     }
     const buf = try self.call(.fz_new_buffer_from_copied_data, .{ ops.written().ptr, ops.written().len });
     defer mc.fz_drop_buffer(fz, buf);
-    const stream = try self.call(.pdf_add_stream, .{ self.pdf, buf, null, @as(c_int, 0) }) orelse return self.fail("No stream");
+    // A form XObject, as the spec has /RO; MuPDF runs its content in the page's space
+    const form = try self.call(.pdf_new_dict, .{ self.pdf, @as(c_int, 3) }) orelse return self.fail("No object");
+    defer mc.pdf_drop_obj(fz, form);
+    try self.call(.pdf_dict_put, .{ form, name("Type"), name("XObject") });
+    try self.call(.pdf_dict_put, .{ form, name("Subtype"), name("Form") });
+    try self.call(.pdf_dict_put_rect, .{ form, name("BBox"), try self.call(.pdf_dict_get_rect, .{ obj, name("Rect") }) });
+    const stream = try self.call(.pdf_add_stream, .{ self.pdf, buf, form, @as(c_int, 0) }) orelse return self.fail("No stream");
     defer mc.pdf_drop_obj(fz, stream);
     try self.call(.pdf_dict_put, .{ obj, name("RO"), stream });
 }
@@ -372,8 +399,7 @@ fn drawOverlayTexts(self: Edit, index: usize, texts: []const OverlayText) Error!
         // Helvetica's capitals stand about 0.72 em tall
         const x = b.x0 - pv.view.x0 + (bw - em * size) / 2;
         const y = b.y0 - pv.view.y0 + (bh + size * 0.72) / 2;
-        const luma = 0.299 * t.fill[0] + 0.587 * t.fill[1] + 0.114 * t.fill[2];
-        const ink: [3]f32 = if (luma < 0.5) @splat(1) else @splat(0);
+        const ink: [3]f32 = @splat(overlayInk(t.fill));
         try self.call(.fz_fill_text, .{ dev, tx, mc.fz_translate(x, y), mc.fz_device_rgb(fz), &ink, @as(f32, 1), mc.fz_default_color_params });
     }
     try self.call(.fz_close_device, .{dev});
