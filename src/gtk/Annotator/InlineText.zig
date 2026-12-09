@@ -24,7 +24,22 @@ pub const Target = struct {
     /// FreeText annotation being edited, or 0 for a new one
     obj_num: i32 = 0,
     /// Page line being retyped: covered while editing; text overlapping `band` is removed on commit
-    replaces: ?struct { bbox: RectPt, band: RectPt } = null,
+    replaces: ?Replaced = null,
+};
+
+/// A page line as found, before any change
+pub const Replaced = struct {
+    bbox: RectPt,
+    band: RectPt,
+    /// Where its first baseline starts
+    origin: geometry.PointPt,
+    /// Its exact size, and as the editor shows it, rounded
+    size: f32,
+    shown_size: f32,
+    /// The family closest to its font
+    family: Document.FreeTextFont,
+    /// Its first character's colour
+    color: [3]f32,
 };
 
 pub const Committed = struct {
@@ -41,6 +56,22 @@ pub const Committed = struct {
         const t = self.target;
         // The editor never wraps, as MuPDF wraps only lines that don't fit
         return Document.freeTextRect(t.x_pt, t.y_pt, self.width_pt, self.height_pt, t.font_size);
+    }
+
+    /// The retyped line: in its own fonts, sizes, colours and place, unless the family,
+    /// size, colour or place was changed
+    pub fn retype(self: Committed) Document.Retype {
+        const t = self.target;
+        const r = t.replaces.?;
+        const same_size = t.font_size == r.shown_size;
+        const moved = t.x_pt != r.origin.x or t.y_pt != r.origin.y - r.shown_size * BASELINE_EM;
+        return .{
+            .text = if (self.isBlank()) "" else self.text,
+            .origin = if (same_size and !moved) r.origin else .{ .x = t.x_pt, .y = t.y_pt + t.font_size * BASELINE_EM },
+            .size = if (same_size) null else t.font_size,
+            .rgb = if (std.mem.eql(f32, &t.color, &r.color)) null else t.color,
+            .family = if (t.font == r.family) null else t.font,
+        };
     }
 
     pub fn isBlank(self: Committed) bool {

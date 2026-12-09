@@ -90,6 +90,17 @@ extern "C" {
     GET(fz_device *, pdf_page_write, (fz_context *fz, pdf_document *doc, fz_rect mediabox, pdf_obj **res, fz_buffer **contents), (fz, doc, mediabox, res, contents)) \
     GET(fz_text *, fz_new_text, (fz_context *fz), (fz)) \
     GET(fz_matrix, fz_show_string, (fz_context *fz, fz_text *text, fz_font *font, fz_matrix trm, const char *s, int wmode, int bidi, fz_bidi_direction dir, fz_text_language lang), (fz, text, font, trm, s, wmode, bidi, dir, lang)) \
+    DO(fz_show_glyph, (fz_context *fz, fz_text *text, fz_font *font, fz_matrix trm, int glyph, int unicode, int wmode, int bidi, fz_bidi_direction dir, fz_text_language lang), (fz, text, font, trm, glyph, unicode, wmode, bidi, dir, lang)) \
+    GET(int, fz_encode_character_with_fallback, (fz_context *fz, fz_font *font, int unicode, int script, int language, fz_font **found), (fz, font, unicode, script, language, found)) \
+    GET(fz_rect, fz_bound_glyph, (fz_context *fz, fz_font *font, int glyph, fz_matrix trm), (fz, font, glyph, trm)) \
+    GET(pdf_obj *, pdf_add_cid_font, (fz_context *fz, pdf_document *doc, fz_font *font), (fz, doc, font)) \
+    GET(fz_buffer *, fz_read_file, (fz_context *fz, const char *path), (fz, path)) \
+    GET(fz_font *, fz_new_font_from_buffer, (fz_context *fz, const char *name, fz_buffer *buffer, int index, int use_glyph_bbox), (fz, name, buffer, index, use_glyph_bbox)) \
+    GET(fz_buffer *, fz_subset_ttf_for_gids, (fz_context *fz, fz_buffer *orig, int *gids, int num_gids, int symbolic, int cidfont), (fz, orig, gids, num_gids, symbolic, cidfont)) \
+    DO(fz_font_digest, (fz_context *fz, fz_font *font, unsigned char *digest), (fz, font, digest)) \
+    GET(pdf_font_desc *, pdf_load_font, (fz_context *fz, pdf_document *doc, pdf_resource_stack *rdb, pdf_obj *obj), (fz, doc, rdb, obj)) \
+    GET(int, pdf_font_cid_to_gid, (fz_context *fz, pdf_font_desc *desc, int cid), (fz, desc, cid)) \
+    GET(pdf_hmtx, pdf_lookup_hmtx, (fz_context *fz, pdf_font_desc *desc, int cid), (fz, desc, cid)) \
     GET(pdf_obj *, pdf_new_xobject, (fz_context *fz, pdf_document *doc, fz_rect bbox, fz_matrix matrix, pdf_obj *res, fz_buffer *contents), (fz, doc, bbox, matrix, res, contents)) \
     GET(fz_buffer *, pdf_load_stream, (fz_context *fz, pdf_obj *ref), (fz, ref)) \
     GET(fz_archive *, fz_open_archive, (fz_context *fz, const char *path), (fz, path)) \
@@ -287,6 +298,19 @@ extern "C" {
 #define TPZ_DECLARE_DO(f, params, args) int tpz_##f params;
 #define TPZ_DECLARE_GET(T, f, params, args) int tpz_##f(TPZ_ARGS params, T *out);
 TPZ_CALLS(TPZ_DECLARE_DO, TPZ_DECLARE_GET)
+
+/* A glyph drawn on a page: its font, glyph (-1 for a character that continues the one
+ * before, as in a ligature) and character, and its origin */
+typedef struct tpz_glyph {
+    fz_font *font;
+    int gid;
+    int ucs;
+    fz_point origin;
+} tpz_glyph;
+
+/* The first `max` glyphs `dl` draws with their origin in `area`, in drawing order; sets
+ * `count`. 0 on success, -1 if it threw. Fonts aren't kept. */
+int tpz_glyphs_in(fz_context *fz, fz_display_list *dl, fz_rect area, tpz_glyph *out, int max, int *count);
 
 /* Fail with `msg`, as if MuPDF threw it; returns -1 */
 int tpz_fail(fz_context *fz, const char *msg);

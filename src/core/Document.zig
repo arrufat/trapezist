@@ -212,14 +212,9 @@ pub const FontInfo = struct {
         else if (otf) "OpenType" else if (file3) "Type 1C" else "Type 1";
         copyZ(&fi.type, kind);
 
-        var name: []const u8 = ff.name;
-        const prefixed = name.len > 6 and name[6] == '+' and for (name[0..6]) |ch| {
-            if (ch < 'A' or ch > 'Z') break false;
-        } else true;
-        if (prefixed) {
-            fi.subset = 1;
-            name = name[7..];
-        }
+        const name = mupdf.withoutSubsetPrefix(ff.name);
+        const prefixed = name.len < ff.name.len;
+        fi.subset = @intFromBool(prefixed);
         copyZ(&fi.name, if (name.len > 0) name else "Unnamed");
         fi.standard = @intFromBool(fi.embedded == 0 and mupdf.isBase14Font(fz, ff.name[if (prefixed) 7 else 0..].ptr));
 
@@ -2479,22 +2474,102 @@ fn addMarkup(self: *Document, page_index: usize, annot_type: Edit.AnnotType, ste
     return self.addAnnot(page_index, step, false, .{ .type = annot_type, .quads = @ptrCast(rects), .rgb = rgb, .opacity = opacity });
 }
 
-/// One undo step: erase text overlapping `remove`, keeping graphics, then add FreeText
-/// `text` at `rect` unless empty
-pub fn replaceText(
-    self: *Document,
-    page_index: usize,
-    remove: SelectionRect,
-    rect: SelectionRect,
+/// A page line typed anew
+pub const Retype = struct {
     text: [:0]const u8,
-    font: FreeTextFont,
-    font_size: f32,
-    rgb: [3]f32,
-) !?i32 {
-    const spec = freeTextSpec(rect, text, font, font_size, rgb);
-    const obj = try self.editStep("Edit Text", false, error.AnnotFailed, Edit.replaceText, .{ page_index, as(mc.fz_rect, remove), spec });
+    /// The line's first baseline starts here
+    origin: geometry.PointPt,
+    /// Null to keep each character's size, else this one for all
+    size: ?f32 = null,
+    /// Null to keep each character's colour, else this one for all
+    rgb: ?[3]f32 = null,
+    /// Null for the line's own fonts, else the standard font of this family for all
+    family: ?FreeTextFont = null,
+};
+
+/// One undo step: erase text overlapping `remove`, keeping graphics, then draw `line` in
+/// the page's content, unless empty. Characters kept from the line at `line.origin`
+/// keep its fonts, sizes, colours and places.
+pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, line: Retype) !void {
+    const fz = mupdf.context(self.root_ctx);
+    var was: std.ArrayList(Edit.LineChar) = .empty;
+    defer {
+        for (was.items) |ch| mc.fz_drop_font(fz, ch.font);
+        was.deinit(self.allocator);
+    }
+    try self.lineChars(page_index, line.origin, &was);
+    const font = if (line.family) |f|
+        mupdf.call(fz, .fz_new_base14_font, .{mupdf.Base14.fromDa(f.pdfName()).name()}) catch null orelse return error.AnnotFailed
+    else if (was.items.len > 0)
+        mc.fz_keep_font(fz, was.items[0].font)
+    else
+        mupdf.call(fz, .fz_new_base14_font, .{"Helvetica"}) catch null orelse return error.AnnotFailed;
+    defer mc.fz_drop_font(fz, font);
+    // Changed sizes or fonts apply to the whole line
+    const restyled = line.family != null or line.size != null;
+    try self.editStep("Edit Text", false, error.AnnotFailed, Edit.replaceText, .{ page_index, as(mc.fz_rect, remove), Edit.RetypedLine{
+        .text = line.text,
+        .origin = as(mc.fz_point, line.origin),
+        .was = if (restyled) &.{} else was.items,
+        .font = font,
+        .size = line.size orelse if (was.items.len > 0) was.items[0].size else default_font_size,
+        .rgb = line.rgb orelse if (restyled and was.items.len > 0) was.items[0].rgb else null,
+    } });
     self.edited(page_index);
-    return obj;
+}
+
+/// Glyphs of a line looked at to retype it
+const max_line_glyphs = 1024;
+
+/// The glyph of `glyphs` drawing `c`: in its font, for its character, at or (for a
+/// ligature's later characters) just after its origin; 0 if none
+fn glyphOf(glyphs: []const mc.tpz_glyph, used: []bool, c: *const mupdf.StextChar) c_int {
+    var best: ?usize = null;
+    var best_d: f32 = c.size * 0.6;
+    for (glyphs, 0..) |g, i| {
+        if (used[i] or g.font != c.font or g.ucs != c.c or @abs(g.origin.y - c.origin.y) > c.size * 0.2) continue;
+        const d = @abs(g.origin.x - c.origin.x);
+        if (d < best_d) {
+            best = i;
+            best_d = d;
+        }
+    }
+    const i = best orelse return 0;
+    used[i] = true;
+    return glyphs[i].gid;
+}
+
+/// The characters of the line whose first baseline starts at `origin`, their fonts kept
+fn lineChars(self: *Document, page_index: usize, origin: geometry.PointPt, out: *std.ArrayList(Edit.LineChar)) !void {
+    const stext = self.stextFor(page_index) orelse return;
+    const fz = mupdf.context(self.root_ctx);
+    // Just above the baseline, inside the first character
+    const line = mupdf.lineAt(stext, .{ .x = origin.x + 0.5, .y = origin.y - 1 }) orelse return;
+    // The glyphs drawing it, which the text doesn't tell
+    var glyphs: [max_line_glyphs]mc.tpz_glyph = undefined;
+    var count: c_int = 0;
+    if (self.acquireDisplayList(self.root_ctx, page_index)) |dl| {
+        defer mupdf.dropDisplayList(self.root_ctx, dl);
+        const area = mc.fz_expand_rect(line.bbox, 1);
+        if (mc.tpz_glyphs_in(fz, dl, area, &glyphs, glyphs.len, &count) != 0) count = 0;
+    }
+    var used: [max_line_glyphs]bool = @splat(false);
+    var ch: ?*const mupdf.StextChar = line.first_char;
+    while (ch) |c| : (ch = c.next) {
+        const font = c.font orelse continue;
+        try out.append(self.allocator, .{
+            .gid = glyphOf(glyphs[0..@intCast(count)], &used, c),
+            .char = std.math.cast(u21, c.c) orelse std.unicode.replacement_character,
+            .font = mc.fz_keep_font(fz, font).?,
+            .size = c.size,
+            .origin = c.origin,
+            .rgb = .{
+                @as(f32, @floatFromInt((c.argb >> 16) & 0xff)) / 255.0,
+                @as(f32, @floatFromInt((c.argb >> 8) & 0xff)) / 255.0,
+                @as(f32, @floatFromInt(c.argb & 0xff)) / 255.0,
+            },
+        });
+    }
 }
 
 fn freeTextSpec(rect: SelectionRect, text: [:0]const u8, font: FreeTextFont, font_size: f32, rgb: [3]f32) Edit.AnnotSpec {

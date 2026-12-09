@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const mupdf = @import("../mupdf.zig");
+const mc = @import("mupdf_c");
 const Document = @import("../Document.zig");
 const geometry = @import("../geometry.zig");
 const dark = @import("../dark.zig");
@@ -1234,9 +1235,7 @@ test "a line of page text is found, and replaced alone, as one undo step" {
     // A pending redaction mark elsewhere on the page is left alone
     _ = try doc.addRedaction(0, &.{.{ .x0 = 400, .y0 = 400, .x1 = 450, .y1 = 450 }}, .{});
 
-    const rect: SelectionRect = .{ .x0 = 72, .y0 = 96.4, .x1 = 250, .y1 = 112 };
-    const obj = try doc.replaceText(0, line.band(), rect, "Meeting on Friday.", .sans, 12, line.color);
-    try std.testing.expect(obj != null);
+    try doc.replaceText(0, line.band(), .{ .text = "Meeting on Friday.", .origin = line.origin });
     const Text = struct {
         fn at(d: *Document, x: f32, y: f32) ![:0]u8 {
             return (try d.copySelection(std.testing.allocator, 0, x, y, 400, y, .flow)) orelse try std.testing.allocator.dupeSentinel(u8, "", 0);
@@ -1253,11 +1252,14 @@ test "a line of page text is found, and replaced alone, as one undo step" {
         defer alloc.free(retyped);
         try std.testing.expectEqualStrings("Meeting on Friday.", std.mem.trim(u8, retyped, " \n"));
     }
-    var kinds: [2]AnnotType = undefined;
-    for (doc.getPageAnnots(0), 0..) |a, i| kinds[i] = a.annot_type;
-    try std.testing.expectEqual(@as(usize, 2), doc.getPageAnnots(0).len);
-    try std.testing.expectEqual(AnnotType.redact, kinds[0]);
-    try std.testing.expectEqual(AnnotType.free_text, kinds[1]);
+    // Page text again, not an annotation, in the line's own font object
+    try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
+    try std.testing.expectEqual(AnnotType.redact, doc.getPageAnnots(0)[0].annot_type);
+    try std.testing.expectEqual(@as(i32, 5), mc.pdf_to_num(mupdf.context(doc.root_ctx), try pageObj(doc, "Resources/XObject/TpzMark1/Resources/Font/TpzText0")));
+    const again = doc.lineAt(alloc, 0, 80, 102) orelse return error.TestUnexpectedResult;
+    defer again.deinit(alloc);
+    try std.testing.expectApproxEqAbs(line.origin.x, again.origin.x, 0.01);
+    try std.testing.expectApproxEqAbs(line.origin.y, again.origin.y, 0.01);
 
     // One step undoes both the removal and the new text
     _ = try doc.undo();
@@ -1267,8 +1269,107 @@ test "a line of page text is found, and replaced alone, as one undo step" {
     try std.testing.expectEqual(@as(usize, 1), doc.getPageAnnots(0).len);
 
     // Emptied, the line is only removed
-    try std.testing.expect(try doc.replaceText(0, line.band(), rect, "", .sans, 12, line.color) == null);
+    try doc.replaceText(0, line.band(), .{ .text = "", .origin = line.origin });
     try std.testing.expect(!doc.textAt(0, 80, 102));
+}
+
+test "a line in two fonts is retyped in both, a new word in the font of the one before" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_retype_fonts_test.pdf");
+    // No space between the words: a gap, as TeX leaves
+    const content = "BT /F1 12 Tf 72 700 Td (Hello) Tj ET BT /F2 12 Tf 104 700 Td (World) Tj ET";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const fz = mupdf.context(doc.root_ctx);
+
+    const line = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer line.deinit(alloc);
+    try std.testing.expectEqualStrings("Hello World", line.text);
+    try doc.replaceText(0, line.band(), .{ .text = "Hello there World", .origin = line.origin });
+
+    const text = (try doc.copySelection(alloc, 0, 72, 88, 400, 88, .flow)) orelse return error.TestUnexpectedResult;
+    defer alloc.free(text);
+    try std.testing.expectEqualStrings("Hello there World", std.mem.trim(u8, text, " \n"));
+    // Each word in its own font object: "there" in Helvetica's, after "Hello"
+    const fonts = try pageObj(doc, "Resources/XObject/TpzMark1/Resources/Font");
+    try std.testing.expectEqual(@as(c_int, 2), mc.pdf_dict_len(fz, fonts));
+    try std.testing.expectEqual(@as(c_int, 5), mc.pdf_to_num(fz, mc.pdf_dict_gets(fz, fonts, "TpzText0")));
+    try std.testing.expectEqual(@as(c_int, 6), mc.pdf_to_num(fz, mc.pdf_dict_gets(fz, fonts, "TpzText1")));
+    // Kept text stays where it was
+    const again = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer again.deinit(alloc);
+    try std.testing.expectApproxEqAbs(line.origin.x, again.origin.x, 0.01);
+    try std.testing.expectEqual(.sans, again.family);
+}
+
+/// The object at `path` from page 0's dictionary
+fn pageObj(doc: *Document, path: [*:0]const u8) !*mc.pdf_obj {
+    const fz = mupdf.context(doc.root_ctx);
+    const pdf = mc.pdf_specifics(fz, doc.doc.fz) orelse return error.NotPdf;
+    const page = try mupdf.call(fz, .pdf_lookup_page_obj, .{ pdf, @as(c_int, 0) });
+    return try mupdf.getPath(fz, page, path) orelse error.TestUnexpectedResult;
+}
+
+test "a line in an embedded subset is retyped in it, with only missing letters from another font" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    // MuPDF embeds the font it draws watermarks in; the copy keeps only the glyphs used
+    const src_path = tmpPath("trapezist_retype_subset_src.pdf");
+    const path = tmpPath("trapezist_retype_subset.pdf");
+    try writeBlankPdf(io, src_path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, src_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    {
+        const doc = try Document.open(alloc, io, src_path, null, &err_buf);
+        defer doc.deinit();
+        try doc.addWatermark(&.{0}, "Thursday", .{ .size = 40, .rgb = .{ 0, 0, 0 }, .opacity = 1, .place = .center });
+        try doc.save(src_path, false);
+        try doc.rewrite(src_path, path, null, .{ .compress = .{ .garbage = 4, .object_streams = false, .subset_fonts = true } });
+    }
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const fz = mupdf.context(doc.root_ctx);
+    const fonts = try pageObj(doc, "Resources/XObject/TpzMark1/Resources/Font");
+    try std.testing.expectEqual(@as(c_int, 1), mc.pdf_dict_len(fz, fonts));
+    const subset = mc.pdf_to_num(fz, mc.pdf_dict_get_val(fz, fonts, 0));
+    {
+        const found = try doc.fonts(alloc);
+        defer alloc.free(found);
+        try std.testing.expectEqual(@as(usize, 1), found.len);
+        try std.testing.expect(found[0].embedded != 0 and found[0].subset != 0);
+    }
+
+    // Baseline at 396 + 0.36 em
+    const line = doc.lineAt(alloc, 0, 306, 400) orelse return error.TestUnexpectedResult;
+    defer line.deinit(alloc);
+    try std.testing.expectEqualStrings("Thursday", line.text);
+    try doc.replaceText(0, line.band(), .{ .text = "hardy Q", .origin = line.origin });
+
+    const text = (try doc.copySelection(alloc, 0, 0, 400, 612, 400, .flow)) orelse return error.TestUnexpectedResult;
+    defer alloc.free(text);
+    try std.testing.expectEqualStrings("hardy Q", std.mem.trim(u8, text, " \n"));
+    // "hardy" through the subset's own codes; "Q", which it lacks, in a font of its own
+    // The erasure renames the watermark's form, which frees its name for the new text
+    const retyped = try pageObj(doc, "Resources/XObject/TpzMark1/Resources/Font");
+    try std.testing.expectEqual(@as(c_int, 2), mc.pdf_dict_len(fz, retyped));
+    try std.testing.expectEqual(subset, mc.pdf_to_num(fz, mc.pdf_dict_gets(fz, retyped, "TpzText0")));
+    const again = doc.lineAt(alloc, 0, 306, 400) orelse return error.TestUnexpectedResult;
+    defer again.deinit(alloc);
+    try std.testing.expectApproxEqAbs(line.origin.x, again.origin.x, 0.01);
 }
 
 test "annotations move to another page, and are copied and pasted within and across documents" {

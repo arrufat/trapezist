@@ -1932,8 +1932,8 @@ fn beginInlineText(self: *Annotator, target: InlineText.Target, initial_text: []
     self.syncBar();
 }
 
-/// Retype the page line at (x, y) in the closest standard font, size and colour; false if
-/// there is none
+/// Retype the page line at (x, y), shown in the closest standard font, size and colour
+/// while typing; false if there is none
 fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
     const w = self.window();
     const doc = w.doc orelse return false;
@@ -1949,7 +1949,7 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
         .font = line.family,
         .font_size = size,
         .color = line.color,
-        .replaces = .{ .bbox = line.rect, .band = line.band() },
+        .replaces = .{ .bbox = line.rect, .band = line.band(), .origin = line.origin, .size = line.size, .shown_size = size, .family = line.family, .color = line.color },
     }, line.text);
     Canvas.queueDraw(w.canvas);
     return true;
@@ -2039,19 +2039,16 @@ fn commitInlineText(self: *Annotator) ?AnnotRef {
     return ref;
 }
 
-/// Replace the retyped line's text, or remove it when emptied; no-op if unchanged
+/// Replace the retyped line's text in the page, or remove it when emptied; no-op if
+/// unchanged. Leaves nothing selected, as the line is page text again.
 fn commitLineEdit(self: *Annotator, done: InlineText.Committed) ?AnnotRef {
     const w = self.window();
     const t = done.target;
     Canvas.queueDraw(w.canvas);
     if (!done.modified) return null;
     const doc = w.doc orelse return null;
-    const text: [:0]const u8 = if (done.isBlank()) "" else done.text;
-    const obj = doc.replaceText(t.page_index, t.replaces.?.band, done.annotRect(), text, t.font, t.font_size, t.color) catch {
-        w.showDocError(tr("Couldn't edit the text"));
-        return null;
-    };
-    return if (obj) |o| .{ .page_index = t.page_index, .obj_num = o } else null;
+    doc.replaceText(t.page_index, t.replaces.?.band, done.retype()) catch w.showDocError(tr("Couldn't edit the text"));
+    return null;
 }
 
 /// Edit `ref`'s text: in place for FreeText, in a popover for a note

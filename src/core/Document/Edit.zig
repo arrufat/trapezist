@@ -8,6 +8,7 @@ const mupdf = @import("../mupdf.zig");
 const geometry = @import("../geometry.zig");
 const name = mupdf.pdfName;
 const Document = @import("../Document.zig");
+const FontMap = @import("FontMap.zig");
 const Edit = @This();
 
 const Rect = mc.fz_rect;
@@ -432,15 +433,9 @@ fn drawOverlayTexts(self: Edit, index: usize, texts: []const OverlayText) Error!
     const fz = self.fz;
     var fonts: std.EnumArray(mupdf.Base14, ?*mc.fz_font) = .initFill(null);
     defer for (fonts.values) |f| if (f) |font| mc.fz_drop_font(fz, font);
-    const pv = try self.pageView(index);
-    var res: ?*mupdf.Obj = null;
-    var buf: ?*mc.fz_buffer = null;
-    const dev = try self.call(.pdf_page_write, .{ self.pdf, makeRect(0, 0, pv.w, pv.h), &res, &buf }) orelse return self.fail("No device");
-    defer {
-        mc.fz_drop_device(fz, dev);
-        mc.pdf_drop_obj(fz, res);
-        mc.fz_drop_buffer(fz, buf);
-    }
+    var pw: PageWriter = try .begin(self, index);
+    defer pw.deinit(fz);
+    const pv = pw.pv;
     for (texts) |t| {
         const b = t.box;
         const bw = b.x1 - b.x0;
@@ -485,11 +480,10 @@ fn drawOverlayTexts(self: Edit, index: usize, texts: []const OverlayText) Error!
         const top = b.y0 - pv.view.y0 + (bh - block) / 2 + size * 0.72;
         for (0..rows) |r| {
             const y = top + line * @as(f32, @floatFromInt(r));
-            try self.call(.fz_fill_text, .{ dev, tx, mc.fz_translate(x, y), mc.fz_device_rgb(fz), &t.ink, @as(f32, 1), mc.fz_default_color_params });
+            try self.call(.fz_fill_text, .{ pw.dev, tx, mc.fz_translate(x, y), mc.fz_device_rgb(fz), &t.ink, @as(f32, 1), mc.fz_default_color_params });
         }
     }
-    try self.call(.fz_close_device, .{dev});
-    try self.stampForm(pv, res, buf);
+    try pw.finish(self);
 }
 
 /// Removes text touching the mark, covered image pixels and covered vector graphics
@@ -1180,27 +1174,49 @@ fn pageView(self: Edit, index: usize) Error!PageView {
 
 fn markPage(self: Edit, index: usize, text: [:0]const u8, font: *mc.fz_font, mark: TextMark) Error!void {
     const fz = self.fz;
-    const pv = try self.pageView(index);
-    const w = pv.w;
-    const h = pv.h;
+    var pw: PageWriter = try .begin(self, index);
+    defer pw.deinit(fz);
 
     const tx = try self.call(.fz_new_text, .{}) orelse return self.fail("No text");
     defer mc.fz_drop_text(fz, tx);
-    const p = placeMark(w, h, try mupdf.showString(fz, tx, font, text, mark.size), mark);
+    const p = placeMark(pw.pv.w, pw.pv.h, try mupdf.showString(fz, tx, font, text, mark.size), mark);
     const at = mc.fz_concat(mc.fz_concat(mc.fz_translate(p.dx, p.dy), mc.fz_rotate(p.angle)), mc.fz_translate(p.x, p.y));
-
-    var res: ?*mupdf.Obj = null;
-    var buf: ?*mc.fz_buffer = null;
-    const dev = try self.call(.pdf_page_write, .{ self.pdf, makeRect(0, 0, w, h), &res, &buf }) orelse return self.fail("No device");
-    defer {
-        mc.fz_drop_device(fz, dev);
-        mc.pdf_drop_obj(fz, res);
-        mc.fz_drop_buffer(fz, buf);
-    }
-    try self.call(.fz_fill_text, .{ dev, tx, at, mc.fz_device_rgb(fz), &mark.rgb, mark.opacity, mc.fz_default_color_params });
-    try self.call(.fz_close_device, .{dev});
-    try self.stampForm(pv, res, buf);
+    try self.call(.fz_fill_text, .{ pw.dev, tx, at, mc.fz_device_rgb(fz), &mark.rgb, mark.opacity, mc.fz_default_color_params });
+    try pw.finish(self);
 }
+
+/// Content drawn as page `index` is shown, y down from its top left, then put over the
+/// page's own by `finish`
+const PageWriter = struct {
+    pv: PageView,
+    dev: *mc.fz_device,
+    res: ?*mupdf.Obj,
+    buf: ?*mc.fz_buffer,
+
+    fn begin(edit: Edit, index: usize) Error!PageWriter {
+        const pv = try edit.pageView(index);
+        var res: ?*mupdf.Obj = null;
+        var buf: ?*mc.fz_buffer = null;
+        const dev = edit.call(.pdf_page_write, .{ edit.pdf, makeRect(0, 0, pv.w, pv.h), &res, &buf }) catch |e| {
+            mc.pdf_drop_obj(edit.fz, res);
+            mc.fz_drop_buffer(edit.fz, buf);
+            return e;
+        };
+        return .{ .pv = pv, .dev = dev orelse return edit.fail("No device"), .res = res, .buf = buf };
+    }
+
+    fn deinit(pw: *PageWriter, fz: *mc.fz_context) void {
+        mc.fz_drop_device(fz, pw.dev);
+        mc.pdf_drop_obj(fz, pw.res);
+        mc.fz_drop_buffer(fz, pw.buf);
+    }
+
+    /// Close the device and draw what it wrote over the page
+    fn finish(pw: *PageWriter, edit: Edit) Error!void {
+        try edit.call(.fz_close_device, .{pw.dev});
+        try edit.stampForm(pw.pv, pw.res, pw.buf);
+    }
+};
 
 /// Draw `buf`, written by `pdf_page_write` as the page is shown, over the page's content
 fn stampForm(self: Edit, pv: PageView, res: ?*mupdf.Obj, buf: ?*mc.fz_buffer) Error!void {
@@ -1361,11 +1377,486 @@ fn newDest(self: Edit, page: usize, y: f32) mupdf.Error!*Obj {
 // ---- Text ----
 
 /// `eraseText`, then add FreeText `spec` unless empty
-pub fn replaceText(self: Edit, page_index: usize, remove: Rect, spec: AnnotSpec) Error!?i32 {
+/// A character of the line being retyped, as the page shows it, y down
+pub const LineChar = struct {
+    char: u21,
+    /// The glyph drawing it, -1 for one drawn by the glyph before (a ligature's), 0 if
+    /// unknown
+    gid: c_int = 0,
+    font: *mc.fz_font,
+    size: f32,
+    origin: Point,
+    rgb: [3]f32,
+};
+
+/// Text to put in the page's content, in place of a line
+pub const RetypedLine = struct {
+    /// Lines end at "\n"
+    text: []const u8,
+    /// The first baseline's start, on the page as shown, y down
+    origin: Point,
+    /// The line as it was. Characters kept from it keep their font, size, colour and
+    /// place; new ones take those of the one before. Empty to draw all of `text` in
+    /// `font` at `size`.
+    was: []const LineChar = &.{},
+    /// For all characters, if `was` is empty or for those `was` doesn't style
+    font: *mc.fz_font,
+    size: f32,
+    /// Instead of the line's colours
+    rgb: ?[3]f32 = null,
+};
+
+/// Lines of a RetypedLine are this many ems apart
+pub const RETYPED_LINE_EM = 1.2;
+
+/// Lines longer than this, in characters, aren't compared with what they were
+const max_compared = 1024;
+
+/// Erase text overlapping `remove`, keeping graphics, then draw `line` in the page's
+/// content. Each character is shown through the PDF font's own codes where it has the
+/// glyph, else from the font itself, else from the standard font of its style or the
+/// fallbacks MuPDF finds from it.
+pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLine) Error!void {
+    const alloc = self.allocator;
+    const pv = try self.pageView(page_index);
+
+    var text: LineWriter = .{ .edit = self, .ops = .init(alloc) };
+    defer text.deinit();
+    // Before the erasure, which may leave the fonts out of the page's resources
+    try text.addStyle(pv.obj, line.font);
+    for (line.was) |ch| try text.addStyle(pv.obj, ch.font);
     try self.eraseText(page_index, remove);
-    if (std.mem.len(spec.contents.?) == 0) return null;
-    return try self.addAnnot(page_index, spec);
+    if (line.text.len == 0) return;
+
+    var chars: std.ArrayList(u21) = .empty;
+    defer chars.deinit(alloc);
+    var it = (std.unicode.Utf8View.init(line.text) catch return self.fail("Not UTF-8")).iterator();
+    while (it.nextCodepoint()) |char| if (char != '\r') try chars.append(alloc, char);
+    const was = if (chars.items.len <= max_compared and line.was.len <= max_compared) line.was else &.{};
+    const kept = try alloc.alloc(?usize, chars.items.len);
+    defer alloc.free(kept);
+    try matchChars(alloc, chars.items, was, kept);
+
+    // The line's own spaces, for new ones
+    var space: ?f32 = null;
+    for (was[0..@max(was.len, 1) - 1], 0..) |ch, i| {
+        if (FontMap.isSpace(ch.char) and was[i + 1].origin.y == ch.origin.y) space = (was[i + 1].origin.x - ch.origin.x) / ch.size;
+    }
+
+    const variants = text.variants(was);
+
+    // y down from the top left of the page as shown, as `stampForm` takes it
+    text.print("1 0 0 -1 0 {d} cm BT\n", .{pv.h}) catch return error.OutOfMemory;
+    const view: Point = .{ .x = pv.view.x0, .y = pv.view.y0 };
+    const moved: Point = if (was.len > 0) .{ .x = line.origin.x - was[0].origin.x, .y = line.origin.y - was[0].origin.y } else .{ .x = 0, .y = 0 };
+    var pen: Point = .{ .x = line.origin.x - view.x, .y = line.origin.y - view.y };
+    var row: usize = 0;
+    var style: ?usize = null;
+    for (chars.items, kept, 0..) |char, k, n| {
+        if (char == '\n') {
+            row += 1;
+            const size = if (style) |s| was[s].size else line.size;
+            pen = .{ .x = line.origin.x - view.x, .y = pen.y + size * RETYPED_LINE_EM };
+            continue;
+        }
+        // Kept characters keep their baseline, raised or lowered as they were
+        if (k) |i| {
+            if (row == 0) pen.y = was[i].origin.y + moved.y - view.y;
+            style = i;
+        } else if (style == null) style = for (kept[n..]) |later| (if (later) |l| break l) else if (was.len > 0) 0 else null;
+        const s: ?LineChar = if (style) |i| was[i] else null;
+        const font = if (s) |c| c.font else line.font;
+        const size = if (s) |c| c.size else line.size;
+        const rgb = line.rgb orelse if (s) |c| c.rgb else .{ 0, 0, 0 };
+        // Kept characters in their own glyphs, a ligature's only if all of it is kept;
+        // new ones in the same variant as the one before
+        var want: LineWriter.Want = .{};
+        if (k) |i| {
+            const next_kept = n + 1 < kept.len and kept[n + 1] == i + 1;
+            const ligature = i + 1 < was.len and was[i + 1].gid == -1;
+            if (was[i].gid > 0 and (!ligature or next_kept)) want.gid = was[i].gid;
+            // Drawn by the ligature before it
+            if (was[i].gid == -1 and n > 0 and i > 0 and kept[n - 1] == i - 1 and was[i - 1].gid > 0) want.drawn = true;
+        } else want.alternate = if (n > 0 and isWordChar(chars.items[n - 1])) variants.inner else variants.initial;
+        var advance = try text.show(font, char, want, size, rgb, pen);
+        // Kept characters move the pen as far as they did, spacing and kerning included
+        if (k) |i| if (i + 1 < was.len and was[i + 1].origin.y == was[i].origin.y and was[i + 1].origin.x > was[i].origin.x) {
+            advance = was[i + 1].origin.x - was[i].origin.x;
+        };
+        if (k == null and FontMap.isSpace(char)) if (space) |em| {
+            advance = em * size;
+        };
+        pen.x += advance;
+    }
+    try text.endRun();
+    text.writeAll("ET\n") catch return error.OutOfMemory;
+    try text.stamp(pv);
 }
+
+/// `char` in UTF-8, padded
+fn utf8Of(char: u21) [4]u8 {
+    var buf: [4]u8 = @splat(0);
+    _ = std.unicode.utf8Encode(char, &buf) catch {};
+    return buf;
+}
+
+/// Not a space or ASCII punctuation
+fn isWordChar(char: u21) bool {
+    return !FontMap.isSpace(char) and !(char < 128 and std.ascii.isPunctuation(@intCast(char))) and char > ' ';
+}
+
+/// For each of `chars`, the index of the character of `was` it is, by their longest common
+/// subsequence
+fn matchChars(alloc: Allocator, chars: []const u21, was: []const LineChar, kept: []?usize) Allocator.Error!void {
+    @memset(kept, null);
+    if (was.len == 0 or chars.len == 0) return;
+    const w = was.len + 1;
+    // Lengths of the longest common subsequences of the suffixes
+    const lcs = try alloc.alloc(u16, (chars.len + 1) * w);
+    defer alloc.free(lcs);
+    @memset(lcs, 0);
+    var a = chars.len;
+    while (a > 0) {
+        a -= 1;
+        var b = was.len;
+        while (b > 0) {
+            b -= 1;
+            lcs[a * w + b] = if (chars[a] == was[b].char) lcs[(a + 1) * w + b + 1] + 1 else @max(lcs[(a + 1) * w + b], lcs[a * w + b + 1]);
+        }
+    }
+    var i: usize = 0;
+    var j: usize = 0;
+    while (i < chars.len and j < was.len) {
+        if (chars[i] == was[j].char) {
+            kept[i] = j;
+            i += 1;
+            j += 1;
+        } else if (lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]) i += 1 else j += 1;
+    }
+}
+
+/// Text written as content operators in reading order, in runs of one font, size and
+/// colour, its fonts named TpzText0, TpzText1…
+const LineWriter = struct {
+    edit: Edit,
+    ops: std.Io.Writer.Allocating,
+    /// The fonts the text is styled in, with their PDF fonts where the page has them
+    styles: std.ArrayList(Style) = .empty,
+    /// Resources to name, in the order first used; null until `stamp` for installed fonts,
+    /// embedded with only the glyphs used
+    fonts: std.ArrayList(struct { obj: ?*Obj, font: *mc.fz_font }) = .empty,
+    run: ?Run = null,
+
+    /// How to show a character
+    const Want = struct {
+        /// This glyph of the font, if it has a code for it
+        gid: c_int = 0,
+        /// The font's alternate glyph for the character, if it has one
+        alternate: bool = false,
+        /// Already drawn, by a ligature: only move the pen
+        drawn: bool = false,
+    };
+
+    const Style = struct {
+        font: *mc.fz_font,
+        map: ?FontMap,
+        /// The installed font of its name, once looked for, if there is one
+        installed: ?Installed = null,
+        looked: bool = false,
+        /// The standard font of its style, once needed
+        standard: ?*mc.fz_font = null,
+    };
+
+    const Installed = struct {
+        font: *mc.fz_font,
+        file: *mc.fz_buffer,
+        name: [:0]u8,
+        /// Glyphs drawn from it, and the characters they stand for
+        gids: std.ArrayList(c_int) = .empty,
+        chars: std.ArrayList(u21) = .empty,
+    };
+
+    const Run = struct {
+        font: usize,
+        size: f32,
+        rgb: [3]f32,
+        y: f32,
+        /// Where the font's widths take the next glyph
+        next_x: f32,
+        /// A hex string is open
+        open: bool,
+    };
+
+    fn deinit(w: *LineWriter) void {
+        const fz = w.edit.fz;
+        for (w.styles.items) |*s| {
+            if (s.map) |*m| m.deinit(fz, w.edit.allocator);
+            if (s.installed) |*i| {
+                mc.fz_drop_font(fz, i.font);
+                mc.fz_drop_buffer(fz, i.file);
+                w.edit.allocator.free(i.name);
+                i.gids.deinit(w.edit.allocator);
+                i.chars.deinit(w.edit.allocator);
+            }
+            mc.fz_drop_font(fz, s.standard);
+        }
+        w.styles.deinit(w.edit.allocator);
+        for (w.fonts.items) |f| if (f.obj) |o| mc.pdf_drop_obj(fz, o);
+        w.fonts.deinit(w.edit.allocator);
+        w.ops.deinit();
+    }
+
+    fn print(w: *LineWriter, comptime fmt: []const u8, args: anytype) std.Io.Writer.Error!void {
+        try w.ops.writer.print(fmt, args);
+    }
+
+    fn writeAll(w: *LineWriter, bytes: []const u8) std.Io.Writer.Error!void {
+        try w.ops.writer.writeAll(bytes);
+    }
+
+    /// Look `font` up among those of page `page_obj` once
+    fn addStyle(w: *LineWriter, page_obj: *Obj, font: *mc.fz_font) Error!void {
+        for (w.styles.items) |s| if (s.font == font) return;
+        const edit = w.edit;
+        var map = try FontMap.find(edit.fz, edit.pdf, edit.allocator, page_obj, font);
+        errdefer if (map) |*m| m.deinit(edit.fz, edit.allocator);
+        try w.styles.append(edit.allocator, .{ .font = font, .map = map });
+    }
+
+    fn style(w: *LineWriter, font: *mc.fz_font) *Style {
+        for (w.styles.items) |*s| if (s.font == font) return s;
+        unreachable;
+    }
+
+    const Resource = union(enum) {
+        /// The page's own font object
+        obj: *Obj,
+        /// The font, embedded whole as a Type0 font
+        embed,
+        /// An installed font, embedded with only the glyphs used by `stamp`
+        installed,
+    };
+
+    /// The index of `font`'s resource, added as `res` the first time
+    fn fontIndex(w: *LineWriter, font: *mc.fz_font, res: Resource) Error!usize {
+        for (w.fonts.items, 0..) |f, i| if (f.font == font) return i;
+        const edit = w.edit;
+        const obj: ?*Obj = switch (res) {
+            .obj => |o| mc.pdf_keep_obj(edit.fz, o).?,
+            .embed => try edit.call(.pdf_add_cid_font, .{ edit.pdf, font }) orelse return edit.fail("No font"),
+            .installed => null,
+        };
+        errdefer if (obj) |o| mc.pdf_drop_obj(edit.fz, o);
+        try w.fonts.append(edit.allocator, .{ .obj = obj, .font = font });
+        return w.fonts.items.len - 1;
+    }
+
+    /// The installed font of `s`'s name, loaded the first time; null if the app can't look
+    /// fonts up, or it isn't installed
+    fn installed(w: *LineWriter, s: *Style) ?*Installed {
+        if (!s.looked) {
+            s.looked = true;
+            s.installed = w.loadInstalled(s.font) catch null;
+        }
+        return if (s.installed) |*i| i else null;
+    }
+
+    fn loadInstalled(w: *LineWriter, font: *mc.fz_font) Error!?Installed {
+        const edit = w.edit;
+        const find = mupdf.findSystemFont orelse return null;
+        const font_name = mupdf.withoutSubsetPrefix(std.mem.span(mc.fz_font_name(edit.fz, font)));
+        const found = find(edit.allocator, font_name) orelse return null;
+        defer edit.allocator.free(found.path);
+        // Subsetting takes a single font, not a collection's face
+        if (found.index != 0) return null;
+        const file = try edit.call(.fz_read_file, .{found.path.ptr}) orelse return null;
+        errdefer mc.fz_drop_buffer(edit.fz, file);
+        const name_z = try edit.allocator.dupeSentinel(u8, font_name, 0);
+        errdefer edit.allocator.free(name_z);
+        const loaded = try edit.call(.fz_new_font_from_buffer, .{ name_z.ptr, file, @as(c_int, 0), @as(c_int, 0) }) orelse return null;
+        return .{ .font = loaded, .file = file, .name = name_z };
+    }
+
+    /// Whether the line draws letters starting words, and those within them, in their
+    /// fonts' alternate glyphs (as small capitals) more often than not
+    fn variants(w: *LineWriter, was: []const LineChar) struct { initial: bool, inner: bool } {
+        var votes: [2][2]usize = @splat(@splat(0));
+        for (was, 0..) |ch, i| {
+            const map = w.style(ch.font).map orelse continue;
+            if (!isWordChar(ch.char) or map.alternates.get(ch.char) == null) continue;
+            const inner = i > 0 and isWordChar(was[i - 1].char);
+            votes[@intFromBool(inner)][@intFromBool(map.isAlternate(ch.char, ch.gid))] += 1;
+        }
+        return .{ .initial = votes[0][1] > votes[0][0], .inner = votes[1][1] > votes[1][0] };
+    }
+
+    /// Show `char` in `font`, or a font standing in for it, at `at`; returns how far the
+    /// font moves the pen
+    fn show(w: *LineWriter, font: *mc.fz_font, char: u21, want: Want, size: f32, rgb: [3]f32, at: Point) Error!f32 {
+        const edit = w.edit;
+        const fz = edit.fz;
+        const s = w.style(font);
+        if (want.drawn) return 0;
+        // The page's own codes for its font, where it has the glyph
+        const own = if (s.map) |m| (if (want.gid > 0) m.glyphs.get(want.gid) else null) orelse m.get(char, want.alternate) else null;
+        if (own) |code| {
+            try w.glyph(try w.fontIndex(font, .{ .obj = s.map.?.obj }), code.code, code.bytes, code.advance, size, rgb, at);
+            return code.advance * size;
+        }
+        // The font itself, re-embedded, else the standard font of its style or MuPDF's
+        // fallbacks from it
+        var found: ?*mc.fz_font = font;
+        var gid = try edit.call(.fz_encode_character, .{ font, @as(c_int, char) });
+        if (gid > 0 and !FontMap.isSpace(char) and !try mupdf.hasOutline(fz, font, gid)) gid = 0;
+        // Spaces subsets left without a width too
+        if (gid > 0 and FontMap.isSpace(char) and try edit.call(.fz_advance_glyph, .{ font, gid, @as(c_int, 0) }) < 0.1) gid = 0;
+        // The same font installed, as subsets often lack what's typed anew
+        if (gid <= 0) if (w.installed(s)) |inst| {
+            const g = try edit.call(.fz_encode_character, .{ inst.font, @as(c_int, char) });
+            if (g > 0 and (FontMap.isSpace(char) or try mupdf.hasOutline(fz, inst.font, g))) {
+                const advance = try edit.call(.fz_advance_glyph, .{ inst.font, g, @as(c_int, 0) });
+                if (FontMap.isSpace(char)) return advance * size;
+                if (std.mem.findScalar(c_int, inst.gids.items, g) == null) {
+                    try inst.gids.ensureUnusedCapacity(edit.allocator, 1);
+                    try inst.chars.append(edit.allocator, char);
+                    inst.gids.appendAssumeCapacity(g);
+                }
+                try w.glyph(try w.fontIndex(inst.font, .installed), @intCast(g), 2, advance, size, rgb, at);
+                return advance * size;
+            }
+        };
+        if (gid <= 0) {
+            if (s.standard == null) s.standard = try edit.call(.fz_new_base14_font, .{mupdf.Base14.like(fz, font, if (s.map) |m| m.flags else null)}) orelse return edit.fail("No font");
+            gid = try edit.call(.fz_encode_character_with_fallback, .{ s.standard, @as(c_int, char), @as(c_int, 0), @as(c_int, 0), &found });
+        }
+        const f = found orelse return 0;
+        const advance = try edit.call(.fz_advance_glyph, .{ f, gid, @as(c_int, 0) });
+        // Spaces only move the pen
+        if (gid <= 0 or FontMap.isSpace(char)) return advance * size;
+        // Identity-H: the code is the glyph
+        try w.glyph(try w.fontIndex(f, .embed), @intCast(gid), 2, advance, size, rgb, at);
+        return advance * size;
+    }
+
+    /// Show `code`, `bytes` long and `advance` ems wide, in font `index` at `at`
+    fn glyph(w: *LineWriter, index: usize, code: u32, bytes: u8, advance: f32, size: f32, rgb: [3]f32, at: Point) Error!void {
+        const same = if (w.run) |r| r.font == index and r.size == size and std.mem.eql(f32, &r.rgb, &rgb) and @abs(r.y - at.y) < 0.01 and @abs(at.x - r.next_x) < size * 4 else false;
+        if (!same) {
+            try w.endRun();
+            w.print("{d} {d} {d} rg /TpzText{d} {d} Tf 1 0 0 -1 {d} {d} Tm [", .{ rgb[0], rgb[1], rgb[2], index, size, at.x, at.y }) catch return error.OutOfMemory;
+            w.run = .{ .font = index, .size = size, .rgb = rgb, .y = at.y, .next_x = at.x, .open = false };
+        }
+        const r = &w.run.?;
+        // Moved from where the widths put it, in thousandths of an em, against the pen
+        const shift = (at.x - r.next_x) / size * 1000;
+        if (@abs(shift) > 0.5) {
+            if (r.open) w.writeAll(">") catch return error.OutOfMemory;
+            w.print(" {d:.1} ", .{-shift}) catch return error.OutOfMemory;
+            r.open = false;
+        }
+        if (!r.open) w.writeAll("<") catch return error.OutOfMemory;
+        r.open = true;
+        var b = bytes;
+        while (b > 0) {
+            b -= 1;
+            w.print("{x:0>2}", .{@as(u8, @truncate(code >> @intCast(b * 8)))}) catch return error.OutOfMemory;
+        }
+        r.next_x = at.x + advance * size;
+    }
+
+    fn endRun(w: *LineWriter) Error!void {
+        const r = w.run orelse return;
+        w.writeAll(if (r.open) "> ] TJ\n" else " ] TJ\n") catch return error.OutOfMemory;
+        w.run = null;
+    }
+
+    /// Installed font `font`, with only the glyphs drawn from it, as a Type0 font whose
+    /// codes are still its glyphs
+    fn embedInstalled(w: *LineWriter, font: *mc.fz_font) Error!*Obj {
+        const edit = w.edit;
+        const inst = for (w.styles.items) |*s| {
+            if (s.installed) |*i| if (i.font == font) break i;
+        } else unreachable;
+        const sub = try edit.call(.fz_subset_ttf_for_gids, .{ inst.file, inst.gids.items.ptr, @as(c_int, @intCast(inst.gids.items.len)), @as(c_int, 0), @as(c_int, 1) }) orelse return edit.fail("No font");
+        defer mc.fz_drop_buffer(edit.fz, sub);
+        const subset = try edit.call(.fz_new_font_from_buffer, .{ inst.name.ptr, sub, @as(c_int, 0), @as(c_int, 0) }) orelse return edit.fail("No font");
+        defer mc.fz_drop_font(edit.fz, subset);
+        const obj = try edit.call(.pdf_add_cid_font, .{ edit.pdf, subset }) orelse return edit.fail("No font");
+        errdefer mc.pdf_drop_obj(edit.fz, obj);
+        // The subset keeps glyph numbers but no cmap, which MuPDF reads characters from
+        try w.putToUnicode(obj, inst.gids.items, inst.chars.items);
+        return obj;
+    }
+
+    /// Give Type0 font `obj`, whose codes are glyphs, the characters `chars[i]` for glyphs
+    /// `gids[i]`
+    fn putToUnicode(w: *LineWriter, obj: *Obj, gids: []const c_int, chars: []const u21) Error!void {
+        const edit = w.edit;
+        var cmap: std.Io.Writer.Allocating = .init(edit.allocator);
+        defer cmap.deinit();
+        const out = &cmap.writer;
+        out.writeAll(
+            \\/CIDInit /ProcSet findresource begin
+            \\12 dict begin
+            \\begincmap
+            \\/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+            \\/CMapName /Adobe-Identity-UCS def
+            \\/CMapType 2 def
+            \\1 begincodespacerange
+            \\<0000> <FFFF>
+            \\endcodespacerange
+            \\
+        ) catch return error.OutOfMemory;
+        // At most 100 to a section
+        var i: usize = 0;
+        while (i < gids.len) {
+            const n = @min(100, gids.len - i);
+            out.print("{d} beginbfchar\n", .{n}) catch return error.OutOfMemory;
+            for (gids[i..][0..n], chars[i..][0..n]) |gid, char| {
+                out.print("<{x:0>4}> <", .{@as(u16, @intCast(gid))}) catch return error.OutOfMemory;
+                var units: [2]u16 = undefined;
+                const len = std.unicode.utf8ToUtf16Le(&units, std.mem.asBytes(&utf8Of(char))[0..std.unicode.utf8CodepointSequenceLength(char) catch 1]) catch 0;
+                for (units[0..len]) |u| out.print("{x:0>4}", .{std.mem.littleToNative(u16, u)}) catch return error.OutOfMemory;
+                out.writeAll(">\n") catch return error.OutOfMemory;
+            }
+            out.writeAll("endbfchar\n") catch return error.OutOfMemory;
+            i += n;
+        }
+        out.writeAll(
+            \\endcmap
+            \\CMapName currentdict /CMap defineresource pop
+            \\end
+            \\end
+            \\
+        ) catch return error.OutOfMemory;
+        const text = cmap.written();
+        const buf = try edit.call(.fz_new_buffer_from_copied_data, .{ text.ptr, text.len });
+        defer mc.fz_drop_buffer(edit.fz, buf);
+        const stream = try edit.call(.pdf_add_stream, .{ edit.pdf, buf, null, @as(c_int, 0) }) orelse return edit.fail("No stream");
+        defer mc.pdf_drop_obj(edit.fz, stream);
+        try edit.call(.pdf_dict_put, .{ obj, name("ToUnicode"), stream });
+    }
+
+    /// Draw it over the page
+    fn stamp(w: *LineWriter, pv: PageView) Error!void {
+        const edit = w.edit;
+        const fz = edit.fz;
+        const res = try edit.call(.pdf_new_dict, .{ edit.pdf, @as(c_int, 1) }) orelse return edit.fail("No object");
+        defer mc.pdf_drop_obj(fz, res);
+        const fonts = try edit.call(.pdf_new_dict, .{ edit.pdf, @as(c_int, @intCast(w.fonts.items.len)) }) orelse return edit.fail("No object");
+        try edit.call(.pdf_dict_put_drop, .{ res, name("Font"), fonts });
+        for (w.fonts.items, 0..) |*f, i| {
+            if (f.obj == null) f.obj = try w.embedInstalled(f.font);
+            var key_buf: [32]u8 = undefined;
+            const key = std.fmt.bufPrintSentinel(&key_buf, "TpzText{d}", .{i}, 0) catch unreachable;
+            try edit.call(.pdf_dict_puts, .{ fonts, key.ptr, f.obj.? });
+        }
+        const ops = w.ops.written();
+        const buf = try edit.call(.fz_new_buffer_from_copied_data, .{ ops.ptr, ops.len });
+        defer mc.fz_drop_buffer(fz, buf);
+        try edit.stampForm(pv, res, buf);
+    }
+};
 
 pub fn redactNow(self: Edit, page_index: usize, spec: AnnotSpec) Error!void {
     try self.redact(page_index, try self.addAnnot(page_index, spec));

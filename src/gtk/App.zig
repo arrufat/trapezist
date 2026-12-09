@@ -8,6 +8,8 @@ const Window = @import("Window.zig");
 const settings = @import("settings.zig");
 const i18n = @import("i18n.zig");
 const shortcuts = @import("shortcuts.zig");
+const fonts = @import("fonts.zig");
+const mupdf = @import("core").mupdf;
 const App = @This();
 
 allocator: Allocator,
@@ -16,6 +18,7 @@ icons_configured: bool = false,
 
 pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
     i18n.init(io);
+    mupdf.findSystemFont = &fonts.find;
     // Windows GSettings uses the registry, which uninstalling leaves behind; ours are in a
     // file, see `settings.load`
     if (builtin.os.tag == .windows) _ = c.g_setenv("GSETTINGS_BACKEND", "memory", 0);

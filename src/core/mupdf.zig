@@ -79,6 +79,21 @@ pub fn imageSize(image: *Image) Point {
     return .{ .x = w * 72 / @as(f32, @floatFromInt(if (xres > 0) xres else 96)), .y = h * 72 / @as(f32, @floatFromInt(if (yres > 0) yres else 96)) };
 }
 
+/// An installed font's file, and its face in it
+pub const SystemFont = struct { path: [:0]u8, index: c_int };
+
+/// Where the platform has the font of PostScript name `name` installed, if it does; the
+/// caller frees `path`. Set by the app, if it can look fonts up. Main thread only.
+pub var findSystemFont: ?*const fn (allocator: Allocator, name: []const u8) ?SystemFont = null;
+
+/// A font name without a subset's "ABCDEF+" prefix
+pub fn withoutSubsetPrefix(font_name: []const u8) []const u8 {
+    const prefixed = font_name.len > 6 and font_name[6] == '+' and for (font_name[0..6]) |ch| {
+        if (ch < 'A' or ch > 'Z') break false;
+    } else true;
+    return if (prefixed) font_name[7..] else font_name;
+}
+
 /// The standard fonts MuPDF draws a /DA's font in
 pub const Base14 = enum {
     helvetica,
@@ -97,6 +112,37 @@ pub const Base14 = enum {
         };
     }
 
+    /// The standard font closest in style to `font`: serif, monospaced or neither, bold,
+    /// italic. By its name first, as MuPDF takes fonts without a family class, such as
+    /// subsets, for serif ones; then by `pdf_flags`, its PDF font descriptor's, if known.
+    pub fn like(fz: *Context, font: *c.fz_font, pdf_flags: ?c_int) [*:0]const u8 {
+        const names: [3][4][*:0]const u8 = .{
+            .{ "Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique" },
+            .{ "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic" },
+            .{ "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique" },
+        };
+        const font_name = std.mem.span(c.fz_font_name(fz, font));
+        const family: usize = if (c.fz_font_is_monospaced(fz, font) != 0 or hasAny(font_name, &.{ "mono", "courier", "code", "consol", "typewriter" }))
+            2
+        else if (hasAny(font_name, &.{ "sans", "helvet", "arial", "gothic", "grotesk" }))
+            0
+        else if (hasAny(font_name, &.{ "serif", "times", "roman", "slab", "garamond", "georgia", "minion", "palatino", "cambria" }))
+            1
+        else if (pdf_flags) |flags|
+            // Serif, in PDF font descriptor flags
+            @intFromBool(flags & 2 != 0)
+        else
+            0;
+        const bold: usize = @intFromBool(c.fz_font_is_bold(fz, font) != 0 or hasAny(font_name, &.{ "bold", "black", "heavy", "semibold", "demi" }));
+        const italic: usize = @intFromBool(c.fz_font_is_italic(fz, font) != 0 or hasAny(font_name, &.{ "italic", "oblique" }));
+        return names[family][bold + 2 * italic];
+    }
+
+    fn hasAny(text: []const u8, words: []const []const u8) bool {
+        for (words) |w| if (std.ascii.findIgnoreCase(text, w) != null) return true;
+        return false;
+    }
+
     /// Names from pdf-appearance.c; others are drawn in Helvetica
     pub fn fromDa(abbr: []const u8) Base14 {
         const names = [_]struct { []const u8, Base14 }{ .{ "TiRo", .times }, .{ "Cour", .courier }, .{ "Symb", .symbol }, .{ "ZaDb", .dingbats } };
@@ -111,6 +157,13 @@ pub fn showString(fz: *Context, tx: *c.fz_text, font: *c.fz_font, text: [*:0]con
     const trm: Matrix = .{ .a = size, .b = 0, .c = 0, .d = -size, .e = 0, .f = 0 };
     const end = try call(fz, .fz_show_string, .{ tx, font, trm, text, @as(c_int, 0), @as(c_int, 0), @as(c.fz_bidi_direction, c.FZ_BIDI_LTR), @as(c.fz_text_language, c.FZ_LANG_UNSET) });
     return end.e;
+}
+
+/// Whether glyph `gid` of `font` draws anything: subsets keep slots for glyphs they leave
+/// out, empty, which MuPDF bounds by a tiny box
+pub fn hasOutline(fz: *Context, font: *c.fz_font, gid: c_int) Error!bool {
+    const box = try call(fz, .fz_bound_glyph, .{ font, gid, c.fz_identity });
+    return box.x1 - box.x0 > 1e-4 and box.y1 - box.y0 > 1e-4;
 }
 
 /// Width of one line of UTF-8 `text` at `size` points

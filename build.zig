@@ -77,6 +77,7 @@ pub fn build(b: *std.Build) void {
     root_mod.addCSourceFile(.{ .file = gresource_c, .flags = &.{"-std=c11"} });
 
     root_mod.linkSystemLibrary("adwaita-1", .{});
+    root_mod.linkSystemLibrary("fontconfig", .{});
     // gettext; glibc has it elsewhere
     if (target.result.os.tag == .windows) root_mod.linkSystemLibrary("intl", .{});
 

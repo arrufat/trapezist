@@ -7,6 +7,8 @@
 /* For the keyfile settings backend */
 #define G_SETTINGS_ENABLE_BACKEND
 #include <gio/gsettingsbackend.h>
+/* Installed fonts, to borrow glyphs that PDFs' subsets lack */
+#include <fontconfig/fontconfig.h>
 #include <libintl.h>
 #include <locale.h>
 
