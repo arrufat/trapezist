@@ -826,7 +826,7 @@ export fn tpz_add_free_text(
         .status => |st| return st,
     };
     const t = std.mem.span(text);
-    const box = doc.fitFreeText(t, x, y, name, font_size).shiftedOnto(doc.page_sizes[i]);
+    const box = doc.fitFreeTextOnPage(i, t, x, y, name, font_size);
     id.* = doc.addFreeText(i, box, t, name, font_size, rgb.*) catch return .edit_failed;
     return .ok;
 }
@@ -846,12 +846,7 @@ export fn tpz_update_free_text(
         .index => |i| i,
         .status => |st| return st,
     };
-    const corner = for (doc.getPageAnnots(i)) |a| {
-        if (a.obj_num == id) break a.rect;
-    } else return .edit_failed;
-    const t = std.mem.span(text);
-    const box = doc.fitFreeText(t, corner.x0, corner.y0, name, font_size).shiftedOnto(doc.page_sizes[i]);
-    doc.updateFreeText(i, id, box, t, name, font_size, rgb.*, false) catch return .edit_failed;
+    doc.refitFreeText(i, id, std.mem.span(text), name, font_size, rgb.*) catch return .edit_failed;
     return .ok;
 }
 

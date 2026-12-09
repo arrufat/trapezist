@@ -2366,6 +2366,29 @@ pub fn fitFreeText(self: *Document, text: []const u8, x_pt: f32, y_pt: f32, font
     return freeTextRect(x_pt, y_pt, size.width_em * font_size, lines * font_size * FREE_TEXT_LINE_EM, font_size);
 }
 
+/// As `fitFreeText`, moved back onto page `page_index` if it runs off
+pub fn fitFreeTextOnPage(self: *Document, page_index: usize, text: []const u8, x_pt: f32, y_pt: f32, font_name: [:0]const u8, font_size: f32) SelectionRect {
+    return self.fitFreeText(text, x_pt, y_pt, font_name, font_size).shiftedOnto(self.page_sizes[page_index]);
+}
+
+/// Free text `obj_num`'s text and style, its box sized anew from the same corner and kept
+/// on the page
+pub fn refitFreeText(
+    self: *Document,
+    page_index: usize,
+    obj_num: i32,
+    text_z: [:0]const u8,
+    font_name_z: [:0]const u8,
+    font_size: f32,
+    rgb: [3]f32,
+) !void {
+    const corner = for (self.getPageAnnots(page_index)) |a| {
+        if (a.obj_num == obj_num) break a.rect;
+    } else return error.AnnotFailed;
+    const box = self.fitFreeTextOnPage(page_index, text_z, corner.x0, corner.y0, font_name_z, font_size);
+    try self.updateFreeText(page_index, obj_num, box, text_z, font_name_z, font_size, rgb, false);
+}
+
 /// Widest line in ems and line count, as MuPDF lays out unwrapped FreeText
 pub fn freeTextSize(self: *Document, text: []const u8, font_name: [:0]const u8) struct { width_em: f32, lines: usize } {
     var width: f32 = 0;
