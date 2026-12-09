@@ -750,6 +750,8 @@ pub fn addLinks(self: Edit, index: usize, rects: []const Document.SelectionRect,
 
 /// An embedded file's file specification, owned. Built here, as
 /// `pdf_add_embedded_file` leaves its journal operation open.
+// TODO: on a MuPDF update past 1.28.7, check whether `pdf_add_embedded_file` ends its
+// operation on success (source/pdf/pdf-annot.c); if so, call it here instead.
 fn embed(self: Edit, f: NewFile) Error!*mupdf.Obj {
     const buf = try self.call(.fz_new_buffer_from_copied_data, .{ f.data.ptr, f.data.len });
     defer mc.fz_drop_buffer(self.fz, buf);
