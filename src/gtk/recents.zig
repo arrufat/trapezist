@@ -75,8 +75,7 @@ pub const List = struct {
     /// Its cover goes too
     fn removeAt(self: *List, i: usize) void {
         const e = self.items.orderedRemove(i);
-        deletePicture(e.path, .cover);
-        deletePicture(e.path, .page);
+        deletePictures(e.path);
         e.free(self.allocator);
     }
 };
@@ -168,6 +167,12 @@ pub fn deletePicture(path: []const u8, picture: Picture) void {
     _ = c.g_remove(file.ptr);
 }
 
+/// Both pictures of `path`
+fn deletePictures(path: []const u8) void {
+    deletePicture(path, .cover);
+    deletePicture(path, .page);
+}
+
 fn readInt(kf: *c.GKeyFile, group: [*:0]const u8, key: [*:0]const u8) ?c_int {
     var err: ?*c.GError = null;
     const v = c.g_key_file_get_integer(kf, group, key, &err);
@@ -208,6 +213,11 @@ pub fn load(allocator: Allocator) List {
         defer c.g_free(doc_path);
         const span = std.mem.span(doc_path);
         if (span.len == 0 or list.find(span) != null) continue;
+        // Past the cap, as an older version may have written; the next write drops it
+        if (list.items.items.len == max) {
+            deletePictures(span);
+            continue;
+        }
         const page = readInt(kf, group, "page") orelse 0;
         const pages = readInt(kf, group, "pages") orelse 0;
         var err: ?*c.GError = null;
@@ -233,7 +243,6 @@ pub fn load(allocator: Allocator) List {
             entry.free(allocator);
             break;
         };
-        if (list.items.items.len == max) break;
     }
     return list;
 }
