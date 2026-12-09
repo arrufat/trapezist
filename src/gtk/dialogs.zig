@@ -120,23 +120,41 @@ fn prompt(
         target: *T,
         /// Owned
         accepted: ?[:0]u8 = null,
+        /// Without animations, "closed" comes before "response"
+        is_closed: bool = false,
 
         fn response(_: *c.AdwAlertDialog, name: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
             const self = ui.cast(*@This(), data.?);
             if (self.accepted != null or std.mem.orderZ(u8, name, "accept") != .eq) return;
             const value = std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, self.entry)));
             if (value.len > 0) self.accepted = gpa.dupeSentinel(u8, value, 0) catch null;
+            if (self.is_closed) self.submit();
         }
 
         fn closed(_: *c.AdwDialog, data: ?*anyopaque) callconv(.c) void {
             const self = ui.cast(*@This(), data.?);
-            defer gpa.destroy(self);
+            self.is_closed = true;
+            self.submit();
+        }
+
+        fn submit(self: *@This()) void {
             const value = self.accepted orelse return;
+            self.accepted = null;
             defer {
                 std.crypto.secureZero(u8, value);
                 gpa.free(value);
             }
             onSubmit(self.target, value);
+        }
+
+        /// With the dialog, as either signal may come last
+        fn free(data: ?*anyopaque) callconv(.c) void {
+            const self = ui.cast(*@This(), data.?);
+            if (self.accepted) |value| {
+                std.crypto.secureZero(u8, value);
+                gpa.free(value);
+            }
+            gpa.destroy(self);
         }
 
         fn activate(_: *c.GtkWidget, data: ?*anyopaque) callconv(.c) void {
@@ -169,6 +187,7 @@ fn prompt(
     c.adw_alert_dialog_set_extra_child(alert, entry);
     state.* = .{ .entry = entry, .target = target };
 
+    c.g_object_set_data_full(ui.cast(*c.GObject, alert), "tpz-prompt", state, &State.free);
     ui.connect(alert, "response", &State.response, state);
     ui.connect(alert, "closed", &State.closed, state);
     ui.connect(entry, "activate", &State.activate, alert);
