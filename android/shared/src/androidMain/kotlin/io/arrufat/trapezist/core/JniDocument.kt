@@ -238,7 +238,7 @@ internal class JniDocument private constructor(
             val thread = Executors.newSingleThreadExecutor { Thread(it, "tpz-doc") }.asCoroutineDispatcher()
             return try {
                 withContext(thread) {
-                    val handle = Native.open(copy.file.path, password, options.em, options.publisherStyles, options.css, options.maxStore)
+                    val handle = Native.open(copy.file.path, password, options.em, options.publisherStyles, options.bookFont, options.maxStore)
                     JniDocument(handle, thread, copy, password)
                 }
             } catch (e: Exception) {

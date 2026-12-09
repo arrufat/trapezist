@@ -227,36 +227,30 @@ static void free_secret(char *s) {
     free(s);
 }
 
-/* password may be null; em 0 keeps MuPDF's text size; max_store 0 its default cache */
+/* password may be null; em 0 keeps MuPDF's text size; book_font as TPZ_BOOK_FONT_*; max_store 0 its
+ * default cache */
 JNIEXPORT jlong JNICALL Java_io_arrufat_trapezist_core_Native_open(JNIEnv *env, jclass cls, jstring path, jstring password,
-                                                                   jfloat em, jboolean publisher_styles, jstring css,
+                                                                   jfloat em, jboolean publisher_styles, jint book_font,
                                                                    jlong max_store) {
     char *p = jstring_to_utf8(env, path);
-    if (!p) return 0;
     char *pw = jstring_to_utf8(env, password);
-    if (password && !pw) {
-        free(p);
-        return 0;
-    }
-    char *style = jstring_to_utf8(env, css);
-    if (css && !style) {
-        free(p);
-        free_secret(pw);
-        return 0;
-    }
-    tpz_open_options options = {
-        .password = pw,
-        .em = em,
-        .publisher_styles = publisher_styles,
-        .css = style,
-        .max_store = max_store > 0 ? (size_t)max_store : 0,
-    };
-    char err[256] = "";
     tpz_document *doc = NULL;
-    tpz_status st = tpz_open_with_options(p, &options, &doc, err, sizeof err);
+    char err[256] = "";
+    tpz_status st = TPZ_OK;
+    if (p && (!password || pw)) {
+        tpz_open_options options = {
+            .password = pw,
+            .em = em,
+            .publisher_styles = publisher_styles,
+            .book_font = book_font,
+            .max_store = max_store > 0 ? (size_t)max_store : 0,
+        };
+        st = tpz_open_with_options(p, &options, &doc, err, sizeof err);
+    }
+    bool converted = p && (!password || pw);
     free(p);
-    free(style);
     free_secret(pw);
+    if (!converted) return 0;
     if (st == TPZ_OK) return (jlong)(intptr_t)doc;
     throw_status(env, st, err, "Can't open this document");
     return 0;

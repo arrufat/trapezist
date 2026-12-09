@@ -619,7 +619,7 @@ class ViewerModel(val platform: Platform, private val saved: SavedStateHandle) :
         return Document.Options(
             em = settings.textSize,
             publisherStyles = settings.publisherStyles,
-            css = settings.bookFont.css,
+            bookFont = settings.bookFont.ordinal,
             maxStore = documents.maxStore,
         )
     }

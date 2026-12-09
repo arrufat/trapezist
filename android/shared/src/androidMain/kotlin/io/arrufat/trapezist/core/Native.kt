@@ -12,7 +12,7 @@ internal object Native {
     }
 
     /** @throws PasswordException if [password] is needed, or wrong */
-    @JvmStatic external fun open(path: String, password: String?, em: Float, publisherStyles: Boolean, css: String?, maxStore: Long): Long
+    @JvmStatic external fun open(path: String, password: String?, em: Float, publisherStyles: Boolean, bookFont: Int, maxStore: Long): Long
 
     @JvmStatic external fun close(doc: Long)
 

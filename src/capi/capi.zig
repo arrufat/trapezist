@@ -54,7 +54,7 @@ pub const OpenOptions = extern struct {
     password: ?[*:0]const u8 = null,
     em: f32 = 0,
     publisher_styles: bool = true,
-    css: ?[*:0]const u8 = null,
+    book_font: i32 = 0,
     max_store: usize = 0,
 };
 
@@ -113,7 +113,11 @@ fn open(
     const o: OpenOptions = if (options) |opts| opts.* else .{};
     const buf = errBuf(err_buf, err_len);
     const pw: ?[:0]const u8 = if (o.password) |s| std.mem.span(s) else null;
-    const book: Document.BookLayout = .{ .em = o.em, .document_css = o.publisher_styles, .css = o.css };
+    const font = std.enums.fromInt(Document.BookFont, o.book_font) orelse {
+        if (source == .memory) std.c.free(source.memory.data);
+        return .invalid_argument;
+    };
+    const book: Document.BookLayout = .{ .em = o.em, .document_css = o.publisher_styles, .font = font };
     const store = if (o.max_store == 0) Document.default_store else o.max_store;
     out.* = Document.openSource(allocator, io(), source, pw, book, store, buf) catch |err| return switch (err) {
         error.NeedsPassword => .needs_password,

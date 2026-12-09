@@ -66,12 +66,20 @@ void tpz_free(void *p);
 tpz_status tpz_open(const char *path, const char *password, tpz_document **out_doc,
                     char *err_buf, size_t err_len);
 
+/* Books' typefaces */
+enum {
+    TPZ_BOOK_FONT_ORIGINAL = 0, /* the book's own */
+    TPZ_BOOK_FONT_SERIF = 1,
+    TPZ_BOOK_FONT_SANS = 2,
+    TPZ_BOOK_FONT_MONOSPACE = 3,
+};
+
 /* How to open; zero-initialize, then set what's needed */
 typedef struct {
     const char *password;  /* NULL for none */
     float em;              /* reflowable documents' text size in points; 0: MuPDF's default */
     bool publisher_styles; /* reflowable documents' own stylesheets */
-    const char *css;       /* applied over them; NULL for none */
+    int32_t book_font;     /* their typeface, over their own, as TPZ_BOOK_FONT_* */
     size_t max_store;      /* bytes MuPDF may cache; 0: 256 MB */
 } tpz_open_options;
 

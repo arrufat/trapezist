@@ -41,7 +41,7 @@ export class Core {
 
     /**
      * bytes: the file, a Uint8Array; name: its file name or MIME type, for the format.
-     * options: { password, em, publisherStyles, css, maxStore }, all optional.
+     * options: { password, em, publisherStyles, bookFont (as TPZ_BOOK_FONT_*), maxStore }, all optional.
      * Returns { handle, pageCount, isPdf, isReflowable, pageSizes }, pageSizes a
      * Float32Array of each page's width and height in points.
      */
@@ -61,7 +61,7 @@ export class Core {
             v.setUint32(opts, str(options.password), true);
             v.setFloat32(opts + 4, options.em ?? 0, true);
             v.setUint8(opts + 8, options.publisherStyles === false ? 0 : 1);
-            v.setUint32(opts + 12, str(options.css), true);
+            v.setInt32(opts + 12, options.bookFont ?? 0, true);
             v.setUint32(opts + 16, options.maxStore ?? 0, true);
             const magic = str(name);
             // Last, as tpz_open_memory takes it whatever happens

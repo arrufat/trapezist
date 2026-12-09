@@ -530,14 +530,31 @@ pub fn open(
 /// How much MuPDF may keep of fonts, images and display lists, unless told otherwise
 pub const default_store = 256 * 1024 * 1024;
 
+/// Books' typeface, over their own; in the C API's TPZ_BOOK_FONT_* order
+pub const BookFont = enum(u8) {
+    original,
+    serif,
+    sans,
+    monospace,
+
+    pub fn css(self: BookFont) ?[*:0]const u8 {
+        return switch (self) {
+            .original => null,
+            .serif => "* { font-family: serif !important; }",
+            .sans => "* { font-family: sans-serif !important; }",
+            .monospace => "* { font-family: monospace !important; }",
+        };
+    }
+};
+
 /// Layout for reflowable documents (EPUB, MOBI, FB2…)
 pub const BookLayout = struct {
     /// Text size, in points; 0 keeps MuPDF's default
     em: f32 = 0,
     /// Use the book's stylesheets; off uses MuPDF's only
     document_css: bool = true,
-    /// Applied over the book's stylesheets
-    css: ?[*:0]const u8 = null,
+    /// Over the book's stylesheets
+    font: BookFont = .original,
 };
 
 /// Per-page sizes, and links and annotations once read
@@ -642,7 +659,7 @@ fn openFile(fz: *mc.fz_context, source: Source, password: ?[*:0]const u8, book: 
     errdefer if (memory) |buf| mc.fz_drop_buffer(fz, buf);
     // Must be set before layout
     mc.fz_set_use_document_css(fz, @intFromBool(book.document_css));
-    if (book.css) |css| try mupdf.call(fz, .fz_set_user_css, .{css});
+    if (book.font.css()) |css| try mupdf.call(fz, .fz_set_user_css, .{css});
     const doc = switch (source) {
         .path => |path| try mupdf.call(fz, .fz_open_document, .{path.ptr}),
         .memory => |m| doc: {

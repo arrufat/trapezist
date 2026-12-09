@@ -368,7 +368,8 @@ abstract class Document : AutoCloseable {
      * How to open. [em] is a reflowable document's text size in points, 0 for MuPDF's; [css] a
      * stylesheet over its own; [maxStore] the bytes MuPDF may cache, 0 for its default.
      */
-    data class Options(val em: Float = 0f, val publisherStyles: Boolean = true, val css: String? = null, val maxStore: Long = 0)
+    /** [bookFont] in the C API's TPZ_BOOK_FONT_* order */
+    data class Options(val em: Float = 0f, val publisherStyles: Boolean = true, val bookFont: Int = 0, val maxStore: Long = 0)
 
     private companion object {
         const val SNAP_WORD = 1

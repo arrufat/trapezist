@@ -36,13 +36,8 @@ enum class Fit {
     Page,
 }
 
-/** Books' typeface, over their own */
-enum class BookFont(val css: String?) {
-    Original(null),
-    Serif("* { font-family: serif !important; }"),
-    Sans("* { font-family: sans-serif !important; }"),
-    Mono("* { font-family: monospace !important; }"),
-}
+/** Books' typeface, over their own, in the C API's TPZ_BOOK_FONT_* order; the core has their CSS */
+enum class BookFont { Original, Serif, Sans, Mono }
 
 val MarkupColors = listOf(0xFFF5D42E, 0xFFF57800, 0xFFE01C24, 0xFFBF61D9, 0xFF3685E3, 0xFF33D17A).map { it.toInt() }
 val PenColors = listOf(0xFF241F31, 0xFFE01C24, 0xFF3685E3, 0xFF33D17A, 0xFFF57800, 0xFFBF61D9).map { it.toInt() }

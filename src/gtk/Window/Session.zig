@@ -120,7 +120,7 @@ pub fn bookLayout() Document.BookLayout {
     return .{
         .em = @floatFromInt(settings.current.ebook_font_size),
         .document_css = settings.current.ebook_publisher_styles,
-        .css = settings.current.ebook_font_family.css(),
+        .font = settings.current.ebook_font_family,
     };
 }
 

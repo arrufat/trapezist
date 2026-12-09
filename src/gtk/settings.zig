@@ -54,21 +54,7 @@ fn setAnnotAuthor(name: []const u8) void {
 
 pub const ebook_font_sizes = .{ .min = 6, .max = 48 };
 
-pub const BookFont = enum {
-    original,
-    serif,
-    sans,
-    monospace,
-
-    pub fn css(self: BookFont) ?[*:0]const u8 {
-        return switch (self) {
-            .original => null,
-            .serif => "* { font-family: serif !important; }",
-            .sans => "* { font-family: sans-serif !important; }",
-            .monospace => "* { font-family: monospace !important; }",
-        };
-    }
-};
+pub const BookFont = @import("core").Document.BookFont;
 
 pub fn setBookFont(size: u8, family: BookFont) void {
     const s = std.math.clamp(size, ebook_font_sizes.min, ebook_font_sizes.max);
