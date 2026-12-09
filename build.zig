@@ -42,14 +42,7 @@ pub fn build(b: *std.Build) void {
     });
     mupdf_translator.addIncludePath(b.path("src/core/c"));
     mupdf_translator.defineCMacro("TPZ_TRANSLATE_C", null);
-    if (android) |a| {
-        // Clang defines these from a versioned triple, which translate-c doesn't pass;
-        // NDK r30's headers refuse to build without them. Aro defines them since 2acd4ac;
-        // drop these once translate_c pins an Aro that has it.
-        const level = b.fmt("{d}", .{a.api_level});
-        mupdf_translator.defineCMacro("__ANDROID_API__", level);
-        mupdf_translator.defineCMacro("__ANDROID_MIN_SDK_VERSION__", level);
-    }
+    if (android) |a| a.defineApiLevel(b, mupdf_translator);
     if (mupdf.prefix) |prefix| mupdf_translator.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "include" }) });
     if (mupdf.lib) |lib| mupdf_translator.addIncludePath(lib.getEmittedIncludeTree());
     if (!mupdf.recolor) mupdf_translator.defineCMacro("TPZ_NO_RECOLOR", null);
@@ -195,9 +188,16 @@ pub fn build(b: *std.Build) void {
     }
     if (android) |a| {
         lib.setLibCFile(a.libc_file);
-        // The Android app's JNI glue; it copies pages into Bitmaps
-        lib_mod.addCSourceFile(.{ .file = b.path("src/capi/jni.c"), .flags = c_flags });
-        lib_mod.addIncludePath(b.path("src/capi"));
+        // The Android app's JNI glue, jni.zig; it copies pages into Bitmaps
+        const jni_translator: Translator = .init(translate_c, .{
+            .c_source_file = b.path("src/capi/jni.h"),
+            .target = target,
+            .optimize = optimize,
+            .default_init = true,
+            .libc_file = a.libc_file,
+        });
+        a.defineApiLevel(b, jni_translator);
+        lib_mod.addImport("jni_c", jni_translator.mod);
         lib_mod.addLibraryPath(.{ .cwd_relative = a.lib_dir });
         lib_mod.linkSystemLibrary("jnigraphics", .{ .use_pkg_config = .no });
     }
@@ -353,6 +353,15 @@ const AndroidNdk = struct {
     /// The target API level's system libraries
     lib_dir: []const u8,
     api_level: u32,
+
+    /// Clang defines these from a versioned triple, which translate-c doesn't pass; NDK
+    /// r30's headers refuse to build without them. Aro defines them since 2acd4ac; drop
+    /// this once translate_c pins an Aro that has it.
+    fn defineApiLevel(a: AndroidNdk, b: *std.Build, t: Translator) void {
+        const level = b.fmt("{d}", .{a.api_level});
+        t.defineCMacro("__ANDROID_API__", level);
+        t.defineCMacro("__ANDROID_MIN_SDK_VERSION__", level);
+    }
 };
 
 /// The NDK's sysroot from -Dandroid-ndk, for the target's API level; null for other targets
