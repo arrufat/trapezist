@@ -59,7 +59,7 @@ const Last = struct {
 };
 var last: [2]Last = .{
     .{ .place = 0, .size = 72, .color = 0, .opacity = 30 },
-    .{ .place = 7 - margin_places, .size = 10, .color = 3, .opacity = 100 },
+    .{ .place = 7 - margin_places, .size = 12, .color = 3, .opacity = 100 },
 };
 
 const State = struct {
