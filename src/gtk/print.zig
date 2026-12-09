@@ -1,10 +1,13 @@
-//! Printing through GtkPrintOperation, with pages rendered as images.
+//! Printing: a PDF sent as itself through GtkPrintDialog, other documents through
+//! GtkPrintOperation with pages rendered as images.
 
 const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("c");
 const ui = @import("ui.zig");
 const RenderedPixmap = @import("core").Document.RenderedPixmap;
+
+const gpa = std.heap.c_allocator;
 
 const PRINT_DPI = 300.0;
 
@@ -59,4 +62,154 @@ pub fn printDocument(
     var err: ?*c.GError = null;
     _ = c.gtk_print_operation_run(op, c.GTK_PRINT_OPERATION_ACTION_PRINT_DIALOG, parent, &err);
     if (err) |e| c.g_error_free(e);
+}
+
+/// Where a PDF is printed as itself, so the printer gets its text and vectors rather than
+/// pictures of its pages; GtkPrintDialog can't send it on Windows
+pub const prints_pdf = builtin.os.tag != .windows;
+
+/// Settings chosen last, offered again the next time
+var last_settings: ?*c.GtkPrintSettings = null;
+
+/// Ask for a printer and pages through GtkPrintDialog (the print portal in a sandbox), then
+/// print the PDF `write(target, pages, path)` writes there; `write` says why when it can't,
+/// and `failed(target, reason)` is called when the printing fails. `target` lives as long
+/// as `parent`.
+pub fn printPdf(
+    parent: *c.GtkWindow,
+    page_count: usize,
+    current_page: usize,
+    comptime T: type,
+    target: *T,
+    comptime write: fn (*T, []const usize, [:0]const u8) bool,
+    comptime failed: fn (*T, [*:0]const u8) void,
+) void {
+    if (page_count == 0) return;
+    const Job = struct {
+        dialog: *c.GtkPrintDialog,
+        /// Cleared as the window goes, and `target` with it
+        parent: ?*c.GtkWindow,
+        target: *T,
+        page_count: usize,
+        current_page: usize,
+        /// The PDF sent to the printer, removed once sent
+        path: ?[*:0]u8 = null,
+
+        fn alive(job: *@This()) ?*T {
+            return if (job.parent != null) job.target else null;
+        }
+
+        fn deinit(job: *@This()) void {
+            if (job.path) |p| {
+                _ = c.g_remove(p);
+                c.g_free(p);
+            }
+            if (job.parent) |p| c.g_object_remove_weak_pointer(ui.cast(*c.GObject, p), @ptrCast(&job.parent));
+            c.g_object_unref(job.dialog);
+            gpa.destroy(job);
+        }
+
+        fn onSetup(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
+            const job: *@This() = ui.cast(*@This(), data.?);
+            var err: ?*c.GError = null;
+            const setup = c.gtk_print_dialog_setup_finish(ui.cast(*c.GtkPrintDialog, source.?), res, &err) orelse {
+                if (err) |e| {
+                    if (job.alive()) |t| if (!dismissed(e)) failed(t, e.message);
+                    c.g_error_free(e);
+                }
+                return job.deinit();
+            };
+            defer c.gtk_print_setup_unref(setup);
+            const t = job.alive() orelse return job.deinit();
+            const settings = c.gtk_print_setup_get_print_settings(setup);
+            if (settings) |s| remember(s);
+
+            const pages = chosenPages(settings, job.page_count, job.current_page) catch return job.deinit();
+            defer gpa.free(pages);
+            if (pages.len == 0) return job.deinit();
+
+            const fd = c.g_file_open_tmp("trapezist-print-XXXXXX.pdf", @ptrCast(&job.path), null);
+            if (fd < 0) {
+                failed(t, "Couldn't create a temporary file");
+                return job.deinit();
+            }
+            _ = c.g_close(fd, null);
+            if (!write(t, pages, std.mem.span(job.path.?))) return job.deinit();
+
+            const file = c.g_file_new_for_path(job.path.?);
+            defer c.g_object_unref(file);
+            c.gtk_print_dialog_print_file(job.dialog, job.parent, setup, file, null, &onPrinted, job);
+        }
+
+        fn onPrinted(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
+            const job: *@This() = ui.cast(*@This(), data.?);
+            defer job.deinit();
+            var err: ?*c.GError = null;
+            if (c.gtk_print_dialog_print_file_finish(ui.cast(*c.GtkPrintDialog, source.?), res, &err) != 0) return;
+            const e = err orelse return;
+            defer c.g_error_free(e);
+            if (job.alive()) |t| if (!dismissed(e)) failed(t, e.message);
+        }
+    };
+
+    const job = gpa.create(Job) catch return;
+    job.* = .{
+        .dialog = c.gtk_print_dialog_new().?,
+        .parent = parent,
+        .target = target,
+        .page_count = page_count,
+        .current_page = current_page,
+    };
+    c.g_object_add_weak_pointer(ui.cast(*c.GObject, parent), @ptrCast(&job.parent));
+    if (last_settings) |s| c.gtk_print_dialog_set_print_settings(job.dialog, s);
+    c.gtk_print_dialog_setup(job.dialog, parent, null, &Job.onSetup, job);
+}
+
+/// Keep `settings` for the next time, printing to a file as PDF, as that is what is sent
+fn remember(settings: *c.GtkPrintSettings) void {
+    const copy = c.gtk_print_settings_copy(settings) orelse return;
+    c.gtk_print_settings_set(copy, c.GTK_PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf");
+    if (last_settings) |s| c.g_object_unref(s);
+    last_settings = copy;
+}
+
+fn dismissed(e: *c.GError) bool {
+    return e.domain == c.gtk_dialog_error_quark() and
+        (e.code == c.GTK_DIALOG_ERROR_DISMISSED or e.code == c.GTK_DIALOG_ERROR_CANCELLED);
+}
+
+/// The pages the settings ask for, in their order and each once: the print job sends a
+/// file whole, whatever pages are chosen
+fn chosenPages(settings: ?*c.GtkPrintSettings, page_count: usize, current_page: usize) ![]usize {
+    const s = settings orelse return allPages(page_count);
+    switch (c.gtk_print_settings_get_print_pages(s)) {
+        c.GTK_PRINT_PAGES_CURRENT => return gpa.dupe(usize, &.{@min(current_page, page_count - 1)}),
+        c.GTK_PRINT_PAGES_RANGES => {},
+        else => return allPages(page_count),
+    }
+    var n: c_int = 0;
+    const ranges = c.gtk_print_settings_get_page_ranges(s, &n) orelse return allPages(page_count);
+    defer c.g_free(ranges);
+
+    const seen = try gpa.alloc(bool, page_count);
+    defer gpa.free(seen);
+    @memset(seen, false);
+    var pages: std.ArrayList(usize) = .empty;
+    errdefer pages.deinit(gpa);
+    for (ranges[0..@intCast(n)]) |r| {
+        if (r.start < 0 or r.end < r.start or r.start >= page_count) continue;
+        const last = @min(@as(usize, @intCast(r.end)), page_count - 1);
+        for (@as(usize, @intCast(r.start))..last + 1) |p| {
+            if (seen[p]) continue;
+            seen[p] = true;
+            try pages.append(gpa, p);
+        }
+    }
+    return pages.toOwnedSlice(gpa);
+}
+
+fn allPages(page_count: usize) ![]usize {
+    const pages = try gpa.alloc(usize, page_count);
+    for (pages, 0..) |*p, i| p.* = i;
+    return pages;
 }

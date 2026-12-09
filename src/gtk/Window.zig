@@ -1577,7 +1577,26 @@ fn printDocument(self: *Window) void {
     const doc = self.doc orelse return;
     const n = doc.pageCount();
     if (n == 0) return;
-    print.printDocument(cast(*c.GtkWindow, self.window), n, Window, self, renderPageForPrint);
+    const parent = cast(*c.GtkWindow, self.window);
+    if (print.prints_pdf and doc.isPdf()) return print.printPdf(parent, n, self.currentPage(), Window, self, writePagesForPrint, printFailed);
+    print.printDocument(parent, n, Window, self, renderPageForPrint);
+}
+
+/// The PDF's pages, with their annotations and unsaved changes
+fn writePagesForPrint(self: *Window, pages: []const usize, path: [:0]const u8) bool {
+    const doc = self.doc orelse return false;
+    if (!doc.isPdf()) return false;
+    doc.extractPages(pages, path) catch {
+        self.showDocError(tr("Couldn't print the document"));
+        return false;
+    };
+    return true;
+}
+
+/// `reason` goes to the log, as it may be technical and in English only
+fn printFailed(self: *Window, reason: [*:0]const u8) void {
+    self.showToast(tr("Couldn't print the document"));
+    std.log.warn("Printing: {s}", .{reason});
 }
 
 fn renderPageForPrint(self: *Window, page_index: usize, dpi: f32) ?RenderedPixmap {
