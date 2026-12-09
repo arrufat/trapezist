@@ -91,6 +91,7 @@ pub fn build(b: *std.Build) void {
         .name = "tpz",
         .root_module = root_mod,
     });
+    exe.pie = b.option(bool, "pie", "Build a position-independent executable, as distributions want");
     b.installArtifact(exe);
 
     // Translations, for the languages in po/LINGUAS
