@@ -3,6 +3,13 @@ package io.arrufat.trapezist.reader
 import kotlinx.io.IOException
 import io.arrufat.trapezist.resources.*
 import org.jetbrains.compose.resources.StringResource
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +62,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import org.jetbrains.compose.resources.painterResource
@@ -104,18 +112,22 @@ internal class SearchState(active: Boolean = false, query: String = "", options:
 
     val currentMatch: SearchMatch? get() = current?.let { matches.getOrNull(it) }
 
+    /** Whether its toolbar shows: once there's something to look for */
+    val showsToolbar: Boolean get() = active && query.isNotBlank()
+
     fun close() {
         active = false
         query = ""
         reset()
     }
 
-    fun reset() {
+    /** No matches; [pending] if a search is about to start, so nothing says there are none meanwhile */
+    fun reset(pending: Boolean = false) {
         matches.clear()
         _byPage.clear()
         current = null
         scanned = 0
-        scanning = false
+        scanning = pending
     }
 
     /**
@@ -124,8 +136,8 @@ internal class SearchState(active: Boolean = false, query: String = "", options:
      */
     suspend fun scan(document: Document, anchor: Int, onFirst: (SearchMatch) -> Unit) {
         val count = document.pageCount
+        scanning = count > 0
         if (count == 0) return
-        scanning = true
         try {
             for (k in 0 until count) {
                 val page = (anchor + k) % count
@@ -313,17 +325,56 @@ private fun Option(label: StringResource, checked: Boolean, onChange: (Boolean) 
     )
 }
 
+/**
+ * [SearchToolbar] while [SearchState.showsToolbar]: it springs up from the bottom edge as the first
+ * letter is typed and sinks away as the query is cleared. [toolbarModifier] is the toolbar's own.
+ */
+@Composable
+internal fun ShownSearchToolbar(
+    search: SearchState,
+    results: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onResultsChange: (Boolean) -> Unit,
+    toolbarModifier: Modifier,
+    modifier: Modifier = Modifier,
+) {
+    val motion = MaterialTheme.motionScheme
+    val origin = TransformOrigin(0.5f, 1f)
+    // Clearing the query drops the matches at once: leaving, it still says what it last did
+    val kept = remember { SearchStatus.Kept() }
+    val status = if (search.showsToolbar) SearchStatus(search.matches.size, search.current, search.scanning).also { kept.status = it } else kept.status
+    AnimatedVisibility(
+        visible = search.showsToolbar,
+        modifier = modifier,
+        enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.6f, transformOrigin = origin) +
+            slideInVertically(motion.defaultSpatialSpec()) { it / 2 } +
+            fadeIn(motion.defaultEffectsSpec()),
+        exit = scaleOut(motion.fastSpatialSpec(), targetScale = 0.6f, transformOrigin = origin) +
+            slideOutVertically(motion.fastSpatialSpec()) { it / 2 } +
+            fadeOut(motion.fastEffectsSpec()),
+    ) {
+        SearchToolbar(status, results, onPrevious, onNext, onResultsChange, toolbarModifier)
+    }
+}
+
+/** What the search toolbar says: how many matches, which is shown, and whether it's still looking */
+private data class SearchStatus(val count: Int = 0, val current: Int? = null, val scanning: Boolean = false) {
+    /** The last one shown, not to be read anew */
+    class Kept(var status: SearchStatus = SearchStatus())
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun SearchToolbar(
-    search: SearchState,
+private fun SearchToolbar(
+    status: SearchStatus,
     results: Boolean,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onResultsChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val count = search.matches.size
+    val count = status.count
     val any = count > 0
     HorizontalFloatingToolbar(expanded = true, modifier = modifier, colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()) {
         IconButton(onClick = onPrevious, enabled = any, shapes = IconButtonDefaults.shapes()) {
@@ -331,9 +382,8 @@ internal fun SearchToolbar(
         }
         Text(
             when {
-                any -> stringResource(Res.string.match_of, (search.current ?: 0) + 1, count)
-                search.scanning -> stringResource(Res.string.searching)
-                search.query.isBlank() -> ""
+                any -> stringResource(Res.string.match_of, (status.current ?: 0) + 1, count)
+                status.scanning -> stringResource(Res.string.searching)
                 else -> stringResource(Res.string.no_matches)
             },
             style = MaterialTheme.typography.labelLarge,

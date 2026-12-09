@@ -202,7 +202,7 @@ fun Reader(
     val listBottom = navBottom + if (tablet) TabletMargin else ToolbarRoom
     with(density) {
         state.clearTop = clearTop.roundToPx()
-        state.clearBottom = (bottomInset + if (tablet && !search.active) TabletMargin else ToolbarRoom).roundToPx()
+        state.clearBottom = (bottomInset + if (tablet && !search.showsToolbar) TabletMargin else ToolbarRoom).roundToPx()
     }
     LaunchedEffect(searchOnOpen) {
         val start = searchOnOpen ?: return@LaunchedEffect
@@ -213,7 +213,7 @@ fun Reader(
     }
     // Typing pauses before each search; the page being read is searched first
     LaunchedEffect(search.active, search.query, search.options) {
-        search.reset()
+        search.reset(pending = search.active && search.query.isNotBlank())
         if (!search.active || search.query.isBlank()) return@LaunchedEffect
         delay(300)
         search.scan(document, state.currentPage.value) { state.showMatch(it) }
@@ -315,9 +315,11 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
 
     val chromeVisible = state.chromeVisible
     StatusBarScrim(statusBar, chromeVisible)
+    // Searching shows none until there's something to look for
+    val bottomToolbar = chromeVisible && (state.chromeMode != ChromeMode.Searching || search.showsToolbar)
 
     val backPillBottom by animateDpAsState(
-        bottomInset + FloatingToolbarDefaults.ScreenOffset + if (chromeVisible) ToolbarClearance else 0.dp,
+        bottomInset + FloatingToolbarDefaults.ScreenOffset + if (bottomToolbar) ToolbarClearance else 0.dp,
         MaterialTheme.motionScheme.defaultSpatialSpec(),
         label = "backPillBottom",
     )
@@ -389,7 +391,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
             label = "bottomChrome",
         ) { mode ->
             when (mode) {
-                ChromeMode.Searching -> SearchToolbar(
+                ChromeMode.Searching -> ShownSearchToolbar(
                     search,
                     results = state.panel && state.shownTab == PanelTab.Results,
                     onPrevious = { state.stepMatch(-1) },
@@ -398,7 +400,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PhoneChrome(
                         if (it) state.tab = PanelTab.Results
                         state.panel = it
                     },
-                    modifier = toolbarModifier,
+                    toolbarModifier = toolbarModifier,
                 )
                 ChromeMode.Annotating -> AnnotateToolbar(
                     tool = state.tool,
@@ -571,28 +573,22 @@ private fun androidx.compose.foundation.layout.BoxScope.TabletOverlays(
     val labels = state.labels
     BackPill(
         label = state.history.lastOrNull()?.let { labels?.getOrNull(it.page) ?: stringResource(Res.string.page_short, it.page + 1) },
-        bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset + if (search.active) ToolbarClearance else 0.dp,
+        bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset + if (search.showsToolbar) ToolbarClearance else 0.dp,
         onBack = state::back,
         onForget = { state.history.clear() },
     )
-    AnimatedVisibility(
-        visible = search.active,
+    ShownSearchToolbar(
+        search,
+        results = state.panel && state.shownTab == PanelTab.Results,
+        onPrevious = { state.stepMatch(-1) },
+        onNext = { state.stepMatch(1) },
+        onResultsChange = {
+            if (it) state.tab = PanelTab.Results
+            state.panel = it
+        },
+        toolbarModifier = Modifier.padding(bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset),
         modifier = Modifier.align(Alignment.BottomCenter),
-        enter = slideInVertically(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()),
-        exit = slideOutVertically(motion.fastSpatialSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
-    ) {
-        SearchToolbar(
-            search,
-            results = state.panel && state.shownTab == PanelTab.Results,
-            onPrevious = { state.stepMatch(-1) },
-            onNext = { state.stepMatch(1) },
-            onResultsChange = {
-                if (it) state.tab = PanelTab.Results
-                state.panel = it
-            },
-            modifier = Modifier.padding(bottom = bottomInset + FloatingToolbarDefaults.ScreenOffset),
-        )
-    }
+    )
     AnimatedVisibility(
         visible = state.annotating,
         modifier = Modifier.align(Alignment.CenterEnd),
