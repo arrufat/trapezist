@@ -117,8 +117,10 @@ internal class WebDocument private constructor(
     override suspend fun insertBookmark(title: String, page: Int, y: Float): Int =
         int(js.invoke("addBookmark", title.toJsString(), page.toJsNumber(), y.js))
 
-    override suspend fun canEditBookmark(index: Int, edit: BookmarkEdit): Boolean =
-        (js.invoke("canEditBookmark", index.toJsNumber(), edit.ordinal.toJsNumber()) as JsBoolean).toBoolean()
+    override suspend fun bookmarkEdits(index: Int): Set<BookmarkEdit> {
+        val bits = int(js.invoke("bookmarkEdits", index.toJsNumber(), BookmarkEdit.entries.size.toJsNumber()))
+        return BookmarkEdit.entries.filterTo(mutableSetOf()) { bits and (1 shl it.ordinal) != 0 }
+    }
 
     override suspend fun changeBookmark(index: Int, edit: BookmarkEdit, title: String?): Int =
         int(js.invoke("editBookmark", index.toJsNumber(), edit.ordinal.toJsNumber(), title?.toJsString()))

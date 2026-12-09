@@ -99,7 +99,9 @@ internal class JniDocument private constructor(
 
     override suspend fun insertBookmark(title: String, page: Int, y: Float) = onThread { Native.addBookmark(handle, title, page, y) }
 
-    override suspend fun canEditBookmark(index: Int, edit: BookmarkEdit) = onThread { Native.canEditBookmark(handle, index, edit.ordinal) }
+    override suspend fun bookmarkEdits(index: Int): Set<BookmarkEdit> = onThread {
+        BookmarkEdit.entries.filterTo(mutableSetOf()) { Native.canEditBookmark(handle, index, it.ordinal) }
+    }
 
     override suspend fun changeBookmark(index: Int, edit: BookmarkEdit, title: String?) =
         onThread { Native.editBookmark(handle, index, edit.ordinal, title) }

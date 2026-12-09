@@ -32,7 +32,8 @@ import org.jetbrains.compose.resources.stringResource
 internal class BookmarkActions(
     /** A bookmark at the line being read, named first */
     val add: () -> Unit,
-    val can: suspend (index: Int, edit: BookmarkEdit) -> Boolean,
+    /** The edits bookmark index can take */
+    val can: suspend (index: Int) -> Set<BookmarkEdit>,
     /** Renaming asks the name first */
     val edit: (index: Int, edit: BookmarkEdit) -> Unit,
     /** Where the last one added or edited went, to keep it in view */
@@ -90,7 +91,7 @@ private val MenuEdits = listOf(
 internal fun BookmarkMenu(index: Int, actions: BookmarkActions, expanded: Boolean, onDismiss: () -> Unit) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         val possible by produceState(emptySet<BookmarkEdit>(), index, expanded) {
-            if (expanded) value = MenuEdits.map { it.first }.filter { actions.can(index, it) }.toSet()
+            if (expanded) value = actions.can(index)
         }
         for ((edit, label: StringResource) in MenuEdits) {
             DropdownMenuItem(

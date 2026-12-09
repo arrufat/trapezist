@@ -170,6 +170,13 @@ export class Core {
         return !!this.#x.tpz_can_edit_bookmark(handle, index, edit);
     }
 
+    /** The edits outline item index can take, as bits 1 << TPZ_BOOKMARK_*, in one call */
+    bookmarkEdits(handle, index, count) {
+        let bits = 0;
+        for (let edit = 0; edit < count; edit++) if (this.#x.tpz_can_edit_bookmark(handle, index, edit)) bits |= 1 << edit;
+        return bits;
+    }
+
     /** Edits outline item index, title only to rename; where it went */
     editBookmark(handle, index, edit, title) {
         return this.#withString(title, (t) => this.#id(handle, (at) => this.#x.tpz_edit_bookmark(handle, index, edit, t, at)));

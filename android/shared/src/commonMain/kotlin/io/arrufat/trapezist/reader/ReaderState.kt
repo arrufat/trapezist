@@ -143,7 +143,7 @@ internal class ReaderState(
     /** A PDF's bookmarks, as its contents edit them */
     val bookmarks: BookmarkActions? = if (!opened.document.isPdf) null else BookmarkActions(
         add = ::addBookmark,
-        can = { index, edit -> opened.document.canEditBookmark(index, edit) },
+        can = { index -> opened.document.bookmarkEdits(index) },
         edit = { index, edit ->
             if (edit == BookmarkEdit.Rename) {
                 outline?.getOrNull(index)?.let { naming = Naming(index, it.title) }

@@ -287,8 +287,8 @@ abstract class Document : AutoCloseable {
         outlineRead = null
     }
 
-    /** Whether [edit] can be made to outline item [index], as moving the first up can't */
-    abstract suspend fun canEditBookmark(index: Int, edit: BookmarkEdit): Boolean
+    /** The edits outline item [index] can take, as moving the first up can't */
+    abstract suspend fun bookmarkEdits(index: Int): Set<BookmarkEdit>
 
     /** Edits outline item [index]; [title] only to rename. Where it went, or the next one if removed */
     suspend fun editBookmark(index: Int, edit: BookmarkEdit, title: String? = null): Int = try {
