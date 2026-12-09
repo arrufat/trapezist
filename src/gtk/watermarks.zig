@@ -42,9 +42,6 @@ const place_labels = [_:null]?[*:0]const u8{
 /// Bates numbers go in a margin: the places after the first two
 const margin_places = 2;
 
-const colors = [_][3]f32{ .{ 0.5, 0.5, 0.5 }, .{ 0.8, 0.1, 0.1 }, .{ 0.1, 0.3, 0.8 }, .{ 0, 0, 0 } };
-const color_labels = [_:null]?[*:0]const u8{ i18n.mark("Gray"), i18n.mark("Red"), i18n.mark("Blue"), i18n.mark("Black") };
-
 /// The last choices of each kind, kept for the session
 const Last = struct {
     text: [64]u8 = undefined,
@@ -54,12 +51,12 @@ const Last = struct {
     digits: u8 = 6,
     place: usize,
     size: f64,
-    color: usize,
+    color: [3]f32,
     opacity: f64,
 };
 var last: [2]Last = .{
-    .{ .place = 0, .size = 72, .color = 0, .opacity = 30 },
-    .{ .place = 7 - margin_places, .size = 12, .color = 3, .opacity = 100 },
+    .{ .place = 0, .size = 72, .color = .{ 0.5, 0.5, 0.5 }, .opacity = 30 },
+    .{ .place = 7 - margin_places, .size = 12, .color = .{ 0, 0, 0 }, .opacity = 100 },
 };
 
 const State = struct {
@@ -72,7 +69,7 @@ const State = struct {
     digits: ?*c.AdwSpinRow = null,
     place: *c.AdwComboRow,
     size: *c.AdwSpinRow,
-    color: *c.AdwComboRow,
+    color: *c.GtkColorDialogButton,
     opacity: *c.AdwSpinRow,
     /// None for files not open, which are marked on every page
     pages: ?PagePicker,
@@ -141,7 +138,7 @@ pub fn show(
     const place = rows.comboRow(lg, tr("Position"), labels, l.place);
     const size = rows.spinRow(lg, tr("Size"), null, 4, 300, l.size);
     rows.setUnit(size, "pt");
-    const color = rows.comboRow(lg, tr("Color"), &color_labels, l.color);
+    const color = rows.colorRow(lg, tr("Color"), l.color);
     const opacity = rows.spinRow(lg, tr("Opacity"), null, 5, 100, l.opacity);
     rows.setUnit(opacity, "%");
 
@@ -175,7 +172,7 @@ pub fn show(
     if (digits) |s| ui.connect(s, "notify::value", &onChanged, state);
     if (pages) |pp| pp.connect(&onChanged, state);
     ui.connect(place, "notify::selected", &onChanged, state);
-    ui.connect(color, "notify::selected", &onChanged, state);
+    ui.connect(color, "notify::rgba", &onChanged, state);
     ui.connect(size, "notify::value", &onChanged, state);
     ui.connect(opacity, "notify::value", &onChanged, state);
     ui.connect(d.ok, "clicked", &onAdd, state);
@@ -301,7 +298,7 @@ fn onAdd(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     l.digits = @intCast(@max(1, spin(state.digits)));
     l.place = c.adw_combo_row_get_selected(state.place);
     l.size = c.adw_spin_row_get_value(state.size);
-    l.color = @min(c.adw_combo_row_get_selected(state.color), colors.len - 1);
+    l.color = rows.colorOf(state.color);
     l.opacity = c.adw_spin_row_get_value(state.opacity);
 
     const opts: Options = .{
@@ -323,7 +320,7 @@ fn markOf(state: *State) Document.TextMark {
     const place: usize = c.adw_combo_row_get_selected(state.place);
     return .{
         .size = @floatCast(c.adw_spin_row_get_value(state.size)),
-        .rgb = colors[@min(c.adw_combo_row_get_selected(state.color), colors.len - 1)],
+        .rgb = rows.colorOf(state.color),
         .opacity = @floatCast(c.adw_spin_row_get_value(state.opacity) / 100),
         .place = places[@min(place + offset, places.len - 1)],
     };

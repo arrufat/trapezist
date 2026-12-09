@@ -118,6 +118,27 @@ pub fn comboRow(parent: anytype, title: [*:0]const u8, labels: [*:null]const ?[*
     return row;
 }
 
+/// A color button at the row's end, without alpha
+pub fn colorRow(parent: anytype, title: [*:0]const u8, rgb: [3]f32) *c.GtkColorDialogButton {
+    const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
+    const dialog = c.gtk_color_dialog_new();
+    c.gtk_color_dialog_set_with_alpha(dialog, 0);
+    const button = c.gtk_color_dialog_button_new(dialog);
+    c.gtk_widget_set_valign(button, c.GTK_ALIGN_CENTER);
+    const color: c.GdkRGBA = .{ .red = rgb[0], .green = rgb[1], .blue = rgb[2], .alpha = 1 };
+    c.gtk_color_dialog_button_set_rgba(ui.cast(*c.GtkColorDialogButton, button), &color);
+    c.adw_action_row_add_suffix(row, button);
+    c.adw_action_row_set_activatable_widget(row, button);
+    add(parent, row, title, null);
+    return ui.cast(*c.GtkColorDialogButton, button);
+}
+
+/// The button's color, without alpha
+pub fn colorOf(button: *c.GtkColorDialogButton) [3]f32 {
+    const rgba = c.gtk_color_dialog_button_get_rgba(button) orelse return .{ 0, 0, 0 };
+    return .{ rgba.*.red, rgba.*.green, rgba.*.blue };
+}
+
 pub fn entryRow(parent: anytype, title: [*:0]const u8, text: [*:0]const u8) *c.AdwEntryRow {
     const row = ui.cast(*c.AdwEntryRow, c.adw_entry_row_new());
     c.gtk_editable_set_text(ui.cast(*c.GtkEditable, row), text);
