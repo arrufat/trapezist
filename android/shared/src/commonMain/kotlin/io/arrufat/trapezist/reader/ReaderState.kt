@@ -54,7 +54,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.io.IOException
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
-import org.jetbrains.compose.resources.stringResource
 
 /** A note's icon's size in points, as the core makes it */
 private const val NoteIcon = 20f
@@ -162,11 +161,10 @@ internal class ReaderState(
         if (!document.isPdf) return
         val page = currentPage.value
         val top = placementOf(rows, list, zoom, page)?.toPoints(Offset(0f, clearTop.toFloat()))?.y ?: 0f
-        naming = Naming(-1, bookmarkName(labels.pageLabel(page)), page, top.coerceIn(0f, document.pageSizes[page].height))
+        val label = labels.pageLabel(page)
+        val y = top.coerceIn(0f, document.pageSizes[page].height)
+        scope.launch { naming = Naming(-1, getString(Res.string.page_named, label), page, y) }
     }
-
-    /** "Page 12", as a new bookmark's name */
-    var bookmarkName: (String) -> String = { it }
 
     fun nameBookmark(naming: Naming, title: String) {
         this.naming = null
@@ -225,8 +223,6 @@ internal class ReaderState(
         }
     var rightToLeft by mutableStateOf(false)
     lateinit var haptics: HapticFeedback
-    lateinit var cantEdit: String
-    lateinit var noApp: String
     var outline by mutableStateOf<List<OutlineItem>?>(null)
     var labels by mutableStateOf<List<String?>?>(null)
     /** Pixels the bars cover at the top and bottom, to show what's found clear of them */
@@ -320,12 +316,15 @@ internal class ReaderState(
         return true
     }
 
+    /** A failed edit's message, or that it couldn't be made */
+    private suspend fun notifyFailed(e: IOException) = platform.notify(e.message ?: getString(Res.string.cant_edit))
+
     fun edit(block: suspend () -> Unit) {
         scope.launch {
             try {
                 editing.withLock { block() }
             } catch (e: IOException) {
-                platform.notify(e.message ?: cantEdit)
+                notifyFailed(e)
             }
         }
     }
@@ -565,7 +564,9 @@ internal class ReaderState(
         }
     }
 
-    fun openLink(uri: String) = openUri(platform, uri, noApp)
+    fun openLink(uri: String) {
+        if (!platform.openUri(uri)) scope.launch { platform.notify(getString(Res.string.no_app_for_link)) }
+    }
 
     /** A tap on the pages: a field being filled is done and a signature put where it was moved */
     fun tap(at: Offset) {
@@ -816,7 +817,7 @@ internal class ReaderState(
             editing.withLock { for ((key, value) in changed) document.setMetadata(key, value) }
             opened.edits.touched()
         } catch (e: IOException) {
-            platform.notify(e.message ?: cantEdit)
+            notifyFailed(e)
         }
     }
 
@@ -836,7 +837,7 @@ internal class ReaderState(
                 cropSheet = false
                 actions?.onPagesChanged(positionOf(list, rows) ?: Position(), tool.takeIf { annotating })
             } catch (e: IOException) {
-                platform.notify(e.message ?: cantEdit)
+                notifyFailed(e)
             } finally {
                 cropBusy = false
             }
@@ -866,7 +867,7 @@ internal class ReaderState(
                         document.deleteAnnot(hit.page, hit.annot.id)
                         opened.edits.apply(Changed(hit.page))
                     } catch (e: IOException) {
-                        platform.notify(e.message ?: cantEdit)
+                        notifyFailed(e)
                     }
                 }
             }
@@ -925,10 +926,6 @@ internal fun rememberReaderState(opened: Opened, settings: Settings, rows: Rows,
     state.density = LocalDensity.current.density
     state.dark = settings.dark ?: isSystemInDarkTheme()
     state.haptics = LocalHapticFeedback.current
-    state.cantEdit = stringResource(Res.string.cant_edit)
-    state.noApp = stringResource(Res.string.no_app_for_link)
-    val pageName = stringResource(Res.string.page_named, "%s")
-    state.bookmarkName = { label -> pageName.replace("%s", label) }
     val document = opened.document
     state.outline = produceState<List<OutlineItem>?>(null, document, opened.edits.outlineChanges) { value = document.outline() }.value
     state.layers = produceState(emptyList(), document, state.layerChanges) {

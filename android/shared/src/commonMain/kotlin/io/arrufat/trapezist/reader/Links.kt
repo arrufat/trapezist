@@ -1,6 +1,5 @@
 package io.arrufat.trapezist.reader
 
-import io.arrufat.trapezist.Platform
 import io.arrufat.trapezist.resources.*
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -67,11 +66,6 @@ internal suspend fun linkAt(document: Document, point: PagePoint): Link? {
 }
 
 internal fun isSafe(uri: String): Boolean = uri.substringBefore(':').lowercase() in SafeSchemes
-
-/** [noApp] says there is no app to open it in */
-internal fun openUri(platform: Platform, uri: String, noApp: String) {
-    if (!platform.openUri(uri)) platform.notify(noApp)
-}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
