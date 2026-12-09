@@ -97,6 +97,7 @@ extern "C" {
     GET(pdf_obj *, pdf_copy_dict, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     GET(int, pdf_is_array, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     GET(int, pdf_to_bool, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
+    GET(fz_stext_block *, fz_find_table_within_bounds, (fz_context *fz, fz_stext_page *page, fz_rect bounds, const fz_table_hunt_options *opts), (fz, page, bounds, opts)) \
     DO(pdf_array_push_text_string, (fz_context *fz, pdf_obj *array, const char *x), (fz, array, x)) \
     DO(pdf_set_annot_filespec, (fz_context *fz, pdf_annot *annot, pdf_obj *fs), (fz, annot, fs)) \
     DO(pdf_array_push_real, (fz_context *fz, pdf_obj *array, double x), (fz, array, x)) \

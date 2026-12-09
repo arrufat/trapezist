@@ -19,6 +19,7 @@ const Sidebar = @import("Sidebar.zig");
 const Annotator = @import("Annotator.zig");
 const Session = @import("Window/Session.zig");
 const ImageActions = @import("Window/ImageActions.zig");
+const TableActions = @import("Window/TableActions.zig");
 const Tools = @import("Window/Tools.zig");
 const Cropping = @import("Window/Cropping.zig");
 const Progress = @import("Window/Progress.zig");
@@ -119,6 +120,7 @@ session: Session = .{},
 annotator: Annotator = .{},
 selection: TextSelection = .{},
 images: ImageActions = .{},
+tables: TableActions = .{},
 /// The Tools menu's rewrites of the PDF
 tools: Tools = .{},
 cropping: Cropping = .{},
@@ -566,6 +568,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     }
     self.context_annot = null;
     self.images.clear();
+    self.tables.clear();
     self.annotator.reset(update_ui);
     if (update_ui) {
         self.chapter = null;
@@ -1305,6 +1308,7 @@ fn pagesChanged(self: *Window) void {
     self.annotator.reset(true);
     self.context_annot = null;
     self.images.clear();
+    self.tables.clear();
     self.selection.clear(self.allocator);
     self.find.clear(true);
     self.history.clear();
@@ -1582,6 +1586,8 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         },
         .copy_image => self.images.copyContext(),
         .save_image => self.images.saveContext(),
+        .copy_table => self.tables.copyContext(),
+        .save_table => self.tables.saveContext(),
         .copy_context_link => if (self.context_link_uri) |uri| {
             ui.setClipboardText(self.canvas, uri.ptr);
             self.showToast(tr("Link copied"));
@@ -2376,6 +2382,14 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
     // An image under the pointer can be copied or saved, at its own size
     self.images.context = self.imageAtViewport(x, y);
 
+    // A table under the pointer, or in the Alt+drag box there
+    self.tables.clear();
+    if (annot_kind == null) if (self.doc) |doc| if (self.hitTestViewport(x, y)) |hit| {
+        const sel = self.selection;
+        const box: ?SelectionRect = if (sel.shape == .block and sel.isOn(hit.page_index)) SelectionRect.spanning(sel.from, sel.to) else null;
+        self.tables.find(doc, hit.page_index, .{ .x = hit.x_pt, .y = hit.y_pt }, box);
+    };
+
     menus.showContextMenu(self.window, self.canvas, x, y, .{
         .has_selection = !self.selection.isEmpty(),
         .markup_picker = if (pdf and !self.selection.isEmpty()) Annotator.MarkupPicker.create(&self.annotator) else null,
@@ -2385,6 +2399,7 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
         .can_add_bookmark = self.bookmark_point != null,
         .signature_picker = if (self.context_point != null) Annotator.SignaturePicker.create(self.allocator, &self.annotator) else null,
         .has_image = self.images.context != null,
+        .has_table = self.tables.context != null,
         .can_paste = pdf and self.annotator.canPaste(),
         .can_go_back = self.history.canGoBack(),
         .can_go_forward = self.history.canGoForward(),

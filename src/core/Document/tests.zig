@@ -845,6 +845,74 @@ test "every change is told to on_change, once" {
     try std.testing.expectEqualSlices(usize, &.{ 1, 2 }, heard.pages[0..2]);
 }
 
+test "tables on a page come out cell by cell, as CSV, tab-separated text and HTML" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_tables_test.pdf");
+    // A ruled table on the first page, the same without lines on the second: a cell
+    // empty, one with a comma, one on two lines
+    const ruled = "BT /F1 12 Tf 72 740 Td (Some prose before the table.) Tj ET BT /F1 12 Tf 78 686 Td (Name) Tj ET BT /F1 12 Tf 228 686 Td (Qty) Tj ET BT /F1 12 Tf 308 686 Td (Price) Tj ET BT /F1 12 Tf 78 652 Td (Apples) Tj ET BT /F1 12 Tf 308 652 Td (1.20) Tj ET BT /F1 12 Tf 78 618 Td (Pears, green) Tj ET BT /F1 12 Tf 228 618 Td (10) Tj ET BT /F1 12 Tf 308 618 Td (0.95) Tj ET BT /F1 12 Tf 78 584 Td (Plums) Tj ET BT /F1 12 Tf 78 571 Td (dark) Tj ET BT /F1 12 Tf 228 584 Td (7) Tj ET BT /F1 12 Tf 308 584 Td (2.50) Tj ET 0.5 w 72 700 m 402 700 l S 72 666 m 402 666 l S 72 632 m 402 632 l S 72 598 m 402 598 l S 72 564 m 402 564 l S 72 700 m 72 564 l S 222 700 m 222 564 l S 302 700 m 302 564 l S 402 700 m 402 564 l S BT /F1 12 Tf 72 500 Td (And a paragraph after it.) Tj ET";
+    const plain = "BT /F1 12 Tf 72 740 Td (Some prose before the table.) Tj ET BT /F1 12 Tf 78 686 Td (Name) Tj ET BT /F1 12 Tf 228 686 Td (Qty) Tj ET BT /F1 12 Tf 308 686 Td (Price) Tj ET BT /F1 12 Tf 78 652 Td (Apples) Tj ET BT /F1 12 Tf 308 652 Td (1.20) Tj ET BT /F1 12 Tf 78 618 Td (Pears, green) Tj ET BT /F1 12 Tf 228 618 Td (10) Tj ET BT /F1 12 Tf 308 618 Td (0.95) Tj ET BT /F1 12 Tf 78 584 Td (Plums) Tj ET BT /F1 12 Tf 78 571 Td (dark) Tj ET BT /F1 12 Tf 228 584 Td (7) Tj ET BT /F1 12 Tf 308 584 Td (2.50) Tj ET BT /F1 12 Tf 72 500 Td (And a paragraph after it.) Tj ET";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 7 0 R >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ ruled.len, ruled }),
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ plain.len, plain }),
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const want = [_][3][]const u8{
+        .{ "Name", "Qty", "Price" },
+        .{ "Apples", "", "1.20" },
+        .{ "Pears, green", "10", "0.95" },
+        .{ "Plums dark", "7", "2.50" },
+    };
+    const Check = struct {
+        fn table(t: Document.Table) !void {
+            try std.testing.expectEqual(want.len, t.rows);
+            try std.testing.expectEqual(3, t.cols);
+            for (want, 0..) |row, r| for (row, 0..) |text, col| try std.testing.expectEqualStrings(text, t.cell(r, col));
+            // Around the table, not the prose
+            try std.testing.expect(t.contains(150, 150));
+            try std.testing.expect(!t.contains(150, 60));
+        }
+    };
+
+    // Ruled: found unasked
+    const found = try doc.tablesOn(alloc, 0);
+    defer Document.Table.freeAll(alloc, found);
+    try std.testing.expectEqual(1, found.len);
+    try Check.table(found[0]);
+
+    const csv = try found[0].csv(alloc);
+    defer alloc.free(csv);
+    try std.testing.expectEqualStrings("Name,Qty,Price\r\nApples,,1.20\r\n\"Pears, green\",10,0.95\r\nPlums dark,7,2.50\r\n", csv);
+    const tsv = try found[0].tsv(alloc);
+    defer alloc.free(tsv);
+    try std.testing.expectEqualStrings("Name\tQty\tPrice\nApples\t\t1.20\nPears, green\t10\t0.95\nPlums dark\t7\t2.50\n", tsv);
+    const html = try found[0].html(alloc);
+    defer alloc.free(html);
+    try std.testing.expect(std.mem.find(u8, html, "<tr><td>Apples</td><td></td><td>1.20</td></tr>") != null);
+
+    // Without lines: only in an area around it, whole, first column too
+    const none = try doc.tablesOn(alloc, 1);
+    defer Document.Table.freeAll(alloc, none);
+    try std.testing.expectEqual(0, none.len);
+    const boxed = (try doc.tableIn(alloc, 1, .{ .x0 = 70, .y0 = 85, .x1 = 410, .y1 = 232 })).?;
+    defer boxed.deinit(alloc);
+    try Check.table(boxed);
+
+    // An area with no table in it
+    try std.testing.expectEqual(null, try doc.tableIn(alloc, 1, .{ .x0 = 70, .y0 = 280, .x1 = 300, .y1 = 300 }));
+}
+
 test "a redaction mark from another tool gets its overlay text as its /DA and /Q ask" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();

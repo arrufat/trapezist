@@ -342,6 +342,7 @@ pub const ContextMenu = struct {
     signature_picker: ?*c.GtkWidget = null,
     can_add_bookmark: bool = false,
     has_image: bool,
+    has_table: bool = false,
     can_paste: bool,
     can_go_back: bool,
     can_go_forward: bool,
@@ -360,6 +361,10 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
             });
         }
     }
+    if (m.has_table) appendSection(root, &.{
+        .{ i18n.mark("Copy _Table"), "win.copy-table" },
+        .{ i18n.mark("Save Table as CS_V…"), "win.save-table" },
+    });
     if (m.has_image) appendSection(root, &.{
         .{ i18n.mark("Copy _Image"), "win.copy-image" },
         .{ i18n.mark("_Save Image As…"), "win.save-image" },

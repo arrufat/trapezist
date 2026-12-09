@@ -342,9 +342,10 @@ const export_types = [_]FileType{
     .{ "text/html", "html" },
     .{ "application/vnd.comicbook+zip", "cbz" },
     .{ "image/svg+xml", "svg" },
+    .{ "text/csv", "csv" },
 };
 
-pub const Files = enum { pdf, documents, images, png, jpeg, text, docx, odt, html, cbz, svg };
+pub const Files = enum { pdf, documents, images, png, jpeg, text, docx, odt, html, cbz, svg, csv };
 
 /// Caller owns the dialog
 pub fn fileDialog(title: [*:0]const u8, files: Files) *c.GtkFileDialog {
@@ -360,6 +361,7 @@ pub fn fileDialog(title: [*:0]const u8, files: Files) *c.GtkFileDialog {
         .html => .{ tr("Web Pages"), export_types[3..4] },
         .cbz => .{ tr("Comic Books"), export_types[4..5] },
         .svg => .{ tr("SVG Images"), export_types[5..6] },
+        .csv => .{ tr("CSV Files"), export_types[6..7] },
     };
     const filter = c.gtk_file_filter_new();
     defer c.g_object_unref(filter);

@@ -108,6 +108,8 @@ pub const Action = enum {
     copy_context_link,
     copy_image,
     save_image,
+    copy_table,
+    save_table,
     about,
     /// At the page menu's page, or the top of the view (menu only)
     add_bookmark,
@@ -228,6 +230,8 @@ pub const Action = enum {
             .copy_context_link => .{ .name = "copy-context-link" },
             .copy_image => .{ .name = "copy-image" },
             .save_image => .{ .name = "save-image" },
+            .copy_table => .{ .name = "copy-table" },
+            .save_table => .{ .name = "save-table" },
             .about => .{ .name = "about", .organize = true },
             .add_bookmark => .{ .name = "add-bookmark", .pdf = true },
             .add_bookmark_here => .{ .name = "add-bookmark-here", .pdf = true },

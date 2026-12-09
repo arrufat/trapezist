@@ -11,6 +11,7 @@ const epub = @import("Document/epub.zig");
 const Edit = @import("Document/Edit.zig");
 const Read = @import("Document/Read.zig");
 const Write = @import("Document/Write.zig");
+const Tables = @import("Document/Tables.zig");
 const Document = @This();
 
 const MAX_CACHED_DISPLAY_LISTS: usize = 32;
@@ -1518,6 +1519,53 @@ pub fn copySelection(
         .block => mupdf.call(fz, .fz_copy_rectangle, .{ stext, as(mupdf.Rect, SelectionRect.spanning(.{ .x = ax, .y = ay }, .{ .x = bx, .y = by })), @as(c_int, 0) }),
     } catch return error.OutOfMemory;
     return mupdf.takeString(self.root_ctx, allocator, text);
+}
+
+pub const Table = Tables.Table;
+
+/// Ruled tables on the page, as MuPDF finds them unasked; free with `Table.freeAll`
+pub fn tablesOn(self: *Document, allocator: Allocator, page_index: usize) Allocator.Error![]Table {
+    const stext = self.tableText(page_index, true) orelse return allocator.alloc(Table, 0);
+    defer mupdf.dropStext(self.root_ctx, stext);
+    return Tables.collect(allocator, stext.*.first_block);
+}
+
+/// The table in `area`, ruled or not, as an Alt+drag box spans it; null if MuPDF finds none
+pub fn tableIn(self: *Document, allocator: Allocator, page_index: usize, area: SelectionRect) Allocator.Error!?Table {
+    const stext = self.tableText(page_index, false) orelse return null;
+    defer mupdf.dropStext(self.root_ctx, stext);
+    const fz = mupdf.context(self.root_ctx);
+    var hunt: mc.fz_table_hunt_options = undefined;
+    mc.fz_init_table_hunt_options(fz, &hunt);
+    _ = mupdf.call(fz, .fz_find_table_within_bounds, .{ stext, as(mupdf.Rect, area), &hunt }) catch return null;
+    const tables = try Tables.collect(allocator, stext.*.first_block);
+    defer allocator.free(tables);
+    // The one most inside the area
+    var best: ?usize = null;
+    var best_overlap: f32 = 0;
+    for (tables, 0..) |t, i| {
+        const b = t.bounds;
+        const overlap = @max(0, @min(b.x1, area.x1) - @max(b.x0, area.x0)) * @max(0, @min(b.y1, area.y1) - @max(b.y0, area.y0));
+        if (overlap > best_overlap) {
+            best = i;
+            best_overlap = overlap;
+        }
+    }
+    for (tables, 0..) |t, i| if (i != best) t.deinit(allocator);
+    return if (best) |i| tables[i] else null;
+}
+
+/// Page text with its lines and boxes, which tables are found by; caller drops it
+fn tableText(self: *Document, page_index: usize, hunt: bool) ?*mc.fz_stext_page {
+    if (page_index >= self.pageCount()) return null;
+    const dl = self.acquireDisplayList(self.root_ctx, page_index) orelse return null;
+    defer mupdf.dropDisplayList(self.root_ctx, dl);
+    const fz = mupdf.context(self.root_ctx);
+    var opts: mc.fz_stext_options = undefined;
+    mc.fz_init_stext_options(fz, &opts);
+    opts.flags |= mc.FZ_STEXT_COLLECT_VECTORS;
+    if (hunt) opts.flags |= mc.FZ_STEXT_TABLE_HUNT;
+    return mupdf.call(fz, .fz_new_stext_page_from_display_list, .{ dl, &opts }) catch null;
 }
 
 /// Enough to be unique in a book
