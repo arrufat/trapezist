@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.asAndroidBitmap
 import io.arrufat.trapezist.core.Document
+import io.arrufat.trapezist.core.FileCopy
 import java.io.FileOutputStream
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -47,8 +48,8 @@ actual fun rememberPrint(): ((Document) -> Unit)? {
 }
 
 /**
- * The document's pages as drawn on screen, annotations and all, each fitted to the paper; any
- * format prints so, books as laid out now
+ * The document's pages: a PDF's as they are, any other format's as drawn on screen, each fitted to
+ * the paper, books as laid out now
  */
 private class PagesAdapter(private val context: Context, private val document: Document) : PrintDocumentAdapter() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -83,6 +84,7 @@ private class PagesAdapter(private val context: Context, private val document: D
         val attributes = attributes ?: return callback.onWriteFailed(null)
         val wanted = (0 until document.pageCount).filter { page -> ranges.any { it == PageRange.ALL_PAGES || page in it.start..it.end } }
         writing = scope.launch {
+            if (document.isPdf) return@launch writePdf(wanted, destination, ranges, callback)
             val pdf = PrintedPdfDocument(context, attributes)
             try {
                 withContext(Dispatchers.IO) {
@@ -108,7 +110,7 @@ private class PagesAdapter(private val context: Context, private val document: D
                     }
                     FileOutputStream(destination.fileDescriptor).use { pdf.writeTo(it) }
                 }
-                callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES).takeIf { wanted.size == document.pageCount } ?: ranges.toList().toTypedArray())
+                callback.onWriteFinished(writtenRanges(wanted, ranges))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 callback.onWriteCancelled()
             } catch (e: Exception) {
@@ -119,6 +121,30 @@ private class PagesAdapter(private val context: Context, private val document: D
         }
         cancel.setOnCancelListener { writing?.cancel() }
     }
+
+    /**
+     * A PDF's pages as they are, annotations and changes not yet saved included: the printer gets
+     * its text and drawings rather than pictures of them
+     */
+    private suspend fun writePdf(wanted: List<Int>, destination: ParcelFileDescriptor, ranges: Array<out PageRange>, callback: WriteResultCallback) {
+        try {
+            document.extractPages(wanted.toIntArray()).use { pages ->
+                withContext(Dispatchers.IO) {
+                    (pages as FileCopy).file.inputStream().use { from ->
+                        FileOutputStream(destination.fileDescriptor).use { from.copyTo(it) }
+                    }
+                }
+            }
+            callback.onWriteFinished(writtenRanges(wanted, ranges))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            callback.onWriteCancelled()
+        } catch (e: Exception) {
+            callback.onWriteFailed(e.message)
+        }
+    }
+
+    private fun writtenRanges(wanted: List<Int>, ranges: Array<out PageRange>): Array<PageRange> =
+        arrayOf(PageRange.ALL_PAGES).takeIf { wanted.size == document.pageCount } ?: ranges.toList().toTypedArray()
 
     override fun onFinish() {
         scope.cancel()
