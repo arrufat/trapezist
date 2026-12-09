@@ -24,6 +24,8 @@ password: ?[:0]u8 = null,
 pending_pw_path: ?[:0]u8 = null,
 monitor: ?*dialogs.FileMonitor = null,
 dirty: bool = false,
+/// Asks the session to hold off logging out while `dirty`
+inhibit_cookie: c.guint = 0,
 /// The user chose to close despite unsaved changes
 force_close: bool = false,
 /// What goes once unsaved changes are settled
@@ -52,6 +54,7 @@ pub fn forget(self: *Session) void {
     self.path = null;
     self.password = null;
     self.dirty = false;
+    self.syncInhibit();
 }
 
 pub fn open(self: *Session, path_z: [:0]const u8) void {
@@ -231,9 +234,23 @@ pub fn reflow(self: *Session) void {
 pub fn setDirty(self: *Session, dirty: bool) void {
     const w = self.window();
     self.dirty = dirty;
+    self.syncInhibit();
     w.updateWindowTitle();
     w.annot_bar.setDirty(dirty);
     w.annotator.updateUndoRedoState();
+}
+
+/// Logging out, the desktop names the window with unsaved changes and offers to go back
+/// to it; closing the window still asks about them
+fn syncInhibit(self: *Session) void {
+    const app = cast(*c.GtkApplication, c.g_application_get_default() orelse return);
+    if (self.dirty and self.inhibit_cookie == 0) {
+        const win = cast(*c.GtkWindow, self.window().window);
+        self.inhibit_cookie = c.gtk_application_inhibit(app, win, c.GTK_APPLICATION_INHIBIT_LOGOUT, tr("There are unsaved changes"));
+    } else if (!self.dirty and self.inhibit_cookie != 0) {
+        c.gtk_application_uninhibit(app, self.inhibit_cookie);
+        self.inhibit_cookie = 0;
+    }
 }
 
 /// Null unless a PDF is open; commits any text being typed or drawing first
