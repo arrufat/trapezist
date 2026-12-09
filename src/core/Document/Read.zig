@@ -532,6 +532,48 @@ fn embeddedFile(self: Read, fs: ?*mupdf.Obj) mupdf.Error!*mc.fz_buffer {
     return try self.call(.pdf_load_embedded_file_contents, .{fs}) orelse mupdf.fail(self.fz, "No embedded file");
 }
 
+// ---- Signatures ----
+
+/// The signed signature fields, in field order; empty if not a PDF. Free with
+/// `Document.freeSignatures`.
+pub fn signatures(self: Read, allocator: Allocator) Error![]Document.Signature {
+    const pdf = self.pdf orelse return &.{};
+    var list: std.ArrayList(Document.Signature) = .empty;
+    errdefer {
+        for (list.items) |s| s.deinit(allocator);
+        list.deinit(allocator);
+    }
+    const fields = try mupdf.getPath(self.fz, try self.call(.pdf_trailer, .{pdf}), "Root/AcroForm/Fields");
+    for (0..try mupdf.arrayLen(self.fz, fields)) |i| {
+        try self.appendSignatures(allocator, &list, pdf, try mupdf.arrayGet(self.fz, fields, i), 0);
+    }
+    return list.toOwnedSlice(allocator);
+}
+
+fn appendSignatures(self: Read, allocator: Allocator, list: *std.ArrayList(Document.Signature), pdf: *mc.pdf_document, field: ?*mupdf.Obj, depth: usize) Error!void {
+    const fz = self.fz;
+    if (field == null or depth > 32) return;
+    const kids = try mupdf.get(fz, field, "Kids");
+    for (0..try mupdf.arrayLen(fz, kids)) |i| {
+        try self.appendSignatures(allocator, list, pdf, try mupdf.arrayGet(fz, kids, i), depth + 1);
+    }
+    if (!try mupdf.isName(fz, try self.call(.pdf_dict_get_inheritable, .{ field, mupdf.pdfName("FT") }), "Sig")) return;
+    if (try self.call(.pdf_signature_is_signed, .{ pdf, field }) == 0) return;
+    const v = try mupdf.get(fz, field, "V");
+    var sig: Document.Signature = .{
+        // A file damaged after signing may not say
+        .changed = if (self.call(.pdf_signature_incremental_change_since_signing, .{ pdf, field })) |n| n != 0 else |_| null,
+    };
+    errdefer sig.deinit(allocator);
+    sig.field = try dupeNonEmpty(allocator, try self.call(.pdf_dict_get_text_string, .{ field, mupdf.pdfName("T") }));
+    sig.signer = try dupeNonEmpty(allocator, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("Name") }));
+    sig.reason = try dupeNonEmpty(allocator, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("Reason") }));
+    sig.location = try dupeNonEmpty(allocator, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("Location") }));
+    const date = mc.pdf_parse_date(fz, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("M") }));
+    sig.date = if (date > 0) date else null;
+    try list.append(allocator, sig);
+}
+
 /// Checks document scripts, the open action, and field and annotation actions
 pub fn hasJavaScript(self: Read) mupdf.Error!bool {
     const fz = self.fz;

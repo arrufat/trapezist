@@ -1146,6 +1146,38 @@ pub fn attachmentData(self: *Document, allocator: Allocator, place: Attachment.P
     };
 }
 
+/// What a signature says of itself. Its certificate and digest are not checked.
+pub const Signature = struct {
+    /// The signature field's name
+    field: ?[:0]u8 = null,
+    /// As the signer gave it
+    signer: ?[:0]u8 = null,
+    /// Unix seconds
+    date: ?i64 = null,
+    reason: ?[:0]u8 = null,
+    location: ?[:0]u8 = null,
+    /// The file was saved again after signing; null if that can't be told
+    changed: ?bool,
+
+    pub fn deinit(self: Signature, allocator: Allocator) void {
+        inline for (.{ self.field, self.signer, self.reason, self.location }) |s| if (s) |t| allocator.free(t);
+    }
+};
+
+/// The document's signed signatures; empty if none or not a PDF. Free with
+/// `freeSignatures`.
+pub fn signatures(self: *Document, allocator: Allocator) ![]Signature {
+    return self.read(self.root_ctx, Read.signatures, .{allocator}) catch |e| switch (e) {
+        error.OutOfMemory => e,
+        error.MuPdf => self.fail(error.SignaturesFailed),
+    };
+}
+
+pub fn freeSignatures(allocator: Allocator, items: []const Signature) void {
+    for (items) |s| s.deinit(allocator);
+    allocator.free(items);
+}
+
 /// As clicking its check box; only rendering changes
 pub fn toggleLayer(self: *Document, index: usize) !void {
     {

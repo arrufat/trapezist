@@ -1412,6 +1412,36 @@ test "a choice field lists what it shows and what it stores, and takes a value" 
     try std.testing.expect(doc.canUndo());
 }
 
+test "signatures say who signed, when and why, and whether the file grew since" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    // One signed over the first 10 bytes only, one never signed
+    const path = tmpPath("trapezist_signature_test.pdf");
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] /SigFlags 3 >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R 5 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Approval) /Rect [72 700 300 740] /P 3 0 R /F 4 /V 6 0 R >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Witness) /Rect [72 600 300 640] /P 3 0 R /F 4 >>",
+        "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 5 8 2] /Contents <00> /Name (Ada Lovelace) /M (D:20250520123456Z) /Reason (Approved) >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const sigs = try doc.signatures(alloc);
+    defer Document.freeSignatures(alloc, sigs);
+    try std.testing.expectEqual(@as(usize, 1), sigs.len);
+    try std.testing.expectEqualStrings("Approval", sigs[0].field.?);
+    try std.testing.expectEqualStrings("Ada Lovelace", sigs[0].signer.?);
+    try std.testing.expectEqualStrings("Approved", sigs[0].reason.?);
+    try std.testing.expectEqual(@as(?[:0]u8, null), sigs[0].location);
+    try std.testing.expectEqual(@as(?i64, 1747744496), sigs[0].date);
+    try std.testing.expectEqual(@as(?bool, true), sigs[0].changed);
+}
+
 test "a radio button refreshes the pages its group spans" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();
