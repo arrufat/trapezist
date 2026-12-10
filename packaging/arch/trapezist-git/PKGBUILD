@@ -42,4 +42,5 @@ build() {
 package() {
   cd trapezist
   DESTDIR="$pkgdir" _zig_build --prefix /usr
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
 }
