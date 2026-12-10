@@ -52,5 +52,10 @@
       <summary>Annotation author</summary>
       <description>Empty for the user's full name</description>
     </key>
+    <key name="ocr-language" type="s">
+      <default>""</default>
+      <summary>Text recognition language</summary>
+      <description>Tesseract's name for the language Recognize Text reads, as "eng"; empty for the user's</description>
+    </key>
   </schema>
 </schemalist>

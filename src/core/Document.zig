@@ -22,6 +22,7 @@ pub const freePageAnnots = annot_types.freePageAnnots;
 pub const AnnotRef = annot_types.AnnotRef;
 const Edit = @import("Document/Edit.zig");
 const Read = @import("Document/Read.zig");
+pub const ocr = @import("ocr.zig");
 const Write = @import("Document/Write.zig");
 const Tables = @import("Document/Tables.zig");
 const FontMap = @import("Document/FontMap.zig");
@@ -1047,6 +1048,38 @@ pub fn batesNumber(allocator: Allocator, prefix: []const u8, n: u64, digits: u8)
     @memset(out[prefix.len..][0..pad], '0');
     @memcpy(out[prefix.len + pad ..], num);
     return out;
+}
+
+/// Text read on a page, to lay over it
+pub const TextLayer = Edit.TextLayer;
+
+/// Lay each layer's text over its page, invisible but there to search, select and copy;
+/// one undo step
+pub fn addTextLayers(self: *Document, texts: []const TextLayer) !void {
+    if (texts.len == 0) return error.InvalidArgument;
+    for (texts) |l| if (l.page_index >= self.pageCount()) return error.InvalidArgument;
+    try self.editStep("Recognize Text", false, error.MarkFailed, Edit.addTextLayers, .{texts});
+    for (texts) |l| self.invalidatePage(l.page_index);
+    self.noteStep(.any, null, &.{});
+    self.notify(.all_pages);
+}
+
+/// Read the text page `page_index` shows, with Tesseract; thread-safe, on a worker's
+/// context, one page at a time in the whole process
+pub fn recognizePage(self: *Document, allocator: Allocator, worker_ctx: *mupdf.Ctx, page_index: usize, opts: ocr.Options) !ocr.Page {
+    const dl = self.acquireDisplayList(worker_ctx, page_index) orelse return error.RenderFailed;
+    defer mupdf.dropDisplayList(worker_ctx, dl);
+    return ocr.recognize(allocator, worker_ctx, dl, opts);
+}
+
+/// Whether page `page_index` has any text to search and select, seen or not;
+/// thread-safe, on a worker's context
+pub fn pageHasText(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize) bool {
+    const dl = self.acquireDisplayList(worker_ctx, page_index) orelse return false;
+    defer mupdf.dropDisplayList(worker_ctx, dl);
+    const stext = (mupdf.call(mupdf.context(worker_ctx), .fz_new_stext_page_from_display_list, .{ dl, null }) catch return false) orelse return false;
+    defer mupdf.dropStext(worker_ctx, stext);
+    return mupdf.hasText(stext);
 }
 
 fn markPages(self: *Document, step: [*:0]const u8, pages: []const usize, texts: []const [:0]const u8, mark: TextMark) !void {

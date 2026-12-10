@@ -9,6 +9,7 @@ url='https://github.com/arrufat/trapezist'
 license=('AGPL-3.0-or-later')
 depends=('cairo' 'glib2' 'glibc' 'graphene' 'gtk4' 'hicolor-icon-theme' 'libadwaita' 'libmupdf' 'pango')
 makedepends=('gettext' 'git' 'pkgconf' 'zig')
+optdepends=('tesseract-data-eng: Recognize Text in English scans (or another tesseract-data-* language)')
 provides=('trapezist')
 conflicts=('trapezist')
 source=("trapezist::git+$url.git")

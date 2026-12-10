@@ -9,6 +9,7 @@ const geometry = @import("../geometry.zig");
 const name = mupdf.pdfName;
 const Document = @import("../Document.zig");
 const FontMap = @import("FontMap.zig");
+const ocr = @import("../ocr.zig");
 const Edit = @This();
 
 const Rect = mc.fz_rect;
@@ -1158,6 +1159,183 @@ pub fn markPages(self: Edit, pages: []const usize, texts: []const [:0]const u8, 
     const font = try self.call(.fz_new_base14_font, .{"Helvetica"}) orelse return self.fail("No font");
     defer mc.fz_drop_font(self.fz, font);
     for (pages, texts) |p, t| try self.markPage(p, t, font, mark);
+}
+
+// ---- Recognized text ----
+
+/// Text read on a page, to lay over it
+pub const TextLayer = struct { page_index: usize, lines: []const ocr.Line };
+
+/// Lay each layer's text over its page, invisible but there to search, select and copy
+pub fn addTextLayers(self: Edit, layers: []const TextLayer) Error!void {
+    const font = try self.glyphlessFont();
+    defer mc.pdf_drop_obj(self.fz, font);
+    for (layers) |l| try self.addTextLayer(l.page_index, l.lines, font);
+}
+
+fn addTextLayer(self: Edit, index: usize, lines: []const ocr.Line, font: *Obj) Error!void {
+    if (lines.len == 0) return;
+    const fz = self.fz;
+    const pv = try self.pageView(index);
+    var ops: std.Io.Writer.Allocating = .init(self.allocator);
+    defer ops.deinit();
+    writeTextLayer(&ops.writer, pv.h, lines) catch return error.OutOfMemory;
+
+    const res = try self.call(.pdf_new_dict, .{ self.pdf, @as(c_int, 1) }) orelse return self.fail("No object");
+    defer mc.pdf_drop_obj(fz, res);
+    const fonts = try self.call(.pdf_dict_put_dict, .{ res, name("Font"), @as(c_int, 1) });
+    try self.call(.pdf_dict_puts, .{ fonts, "TpzOcr", font });
+    const written = ops.written();
+    const buf = try self.call(.fz_new_buffer_from_copied_data, .{ written.ptr, written.len });
+    defer mc.fz_drop_buffer(fz, buf);
+    try self.stampForm(pv, res, buf);
+}
+
+/// `lines` as invisible text in /TpzOcr, on a page `h` high, y down: each line on its
+/// foot and as high as it is, as the font's one glyph rises an em from the baseline;
+/// each word stretched over its box and the space after it, so it selects where it shows
+fn writeTextLayer(out: *std.Io.Writer, h: f32, lines: []const ocr.Line) std.Io.Writer.Error!void {
+    try out.print("1 0 0 -1 0 {d} cm BT 3 Tr\n", .{h});
+    for (lines) |line| {
+        const size = line.box.y1 - line.box.y0;
+        if (size <= 0) continue;
+        try out.print("/TpzOcr {d:.2} Tf\n", .{size});
+        for (line.words, 0..) |word, i| {
+            const last = i + 1 == line.words.len;
+            var codes: usize = @intFromBool(!last);
+            for (word.text) |char| codes += @intFromBool(isTextCode(char));
+            if (codes == 0) continue;
+            const width = if (last) word.box.x1 - word.box.x0 else line.words[i + 1].box.x0 - word.box.x0;
+            // The glyph is half an em wide
+            const natural = @as(f32, @floatFromInt(codes)) * 0.5 * size;
+            const stretch = 100 * @max(width, 0.01 * natural) / natural;
+            try out.print("{d:.2} Tz 1 0 0 -1 {d:.2} {d:.2} Tm <", .{ stretch, word.box.x0, line.box.y1 });
+            for (word.text) |char| if (isTextCode(char)) try out.print("{x:0>4}", .{char});
+            if (!last) try out.writeAll("0020");
+            try out.writeAll("> Tj\n");
+        }
+    }
+    try out.writeAll("ET\n");
+}
+
+/// Characters the glyphless font's codes stand for: the Basic Multilingual Plane's
+fn isTextCode(char: u21) bool {
+    return char <= 0xFFFF and !(char >= 0xD800 and char < 0xE000);
+}
+
+/// Tesseract's glyphless font (Apache-2.0, from its pdf.ttf): one blank glyph, half an
+/// em wide, rising an em from the baseline
+const glyphless = @embedFile("glyphless.ttf");
+
+/// A Type0 font over `glyphless` whose codes are UTF-16 code units, each drawn in its
+/// one glyph: text in any script, to be found but not seen, as Tesseract writes it
+fn glyphlessFont(self: Edit) Error!*Obj {
+    const fz = self.fz;
+    const program = try self.addStream(glyphless);
+    defer mc.pdf_drop_obj(fz, program);
+    try self.call(.pdf_dict_put_int, .{ program, name("Length1"), @as(i64, glyphless.len) });
+
+    const desc = try self.call(.pdf_add_new_dict, .{ self.pdf, @as(c_int, 10) }) orelse return self.fail("No object");
+    defer mc.pdf_drop_obj(fz, desc);
+    try self.call(.pdf_dict_put, .{ desc, name("Type"), name("FontDescriptor") });
+    try self.call(.pdf_dict_put_name, .{ desc, name("FontName"), "GlyphLessFont" });
+    try self.call(.pdf_dict_put_int, .{ desc, name("Flags"), @as(i64, 5) });
+    try self.call(.pdf_dict_put_rect, .{ desc, name("FontBBox"), makeRect(0, 0, 500, 1000) });
+    try self.call(.pdf_dict_put_int, .{ desc, name("ItalicAngle"), @as(i64, 0) });
+    try self.call(.pdf_dict_put_int, .{ desc, name("Ascent"), @as(i64, 1000) });
+    try self.call(.pdf_dict_put_int, .{ desc, name("Descent"), @as(i64, 0) });
+    try self.call(.pdf_dict_put_int, .{ desc, name("CapHeight"), @as(i64, 1000) });
+    try self.call(.pdf_dict_put_int, .{ desc, name("StemV"), @as(i64, 80) });
+    try self.call(.pdf_dict_put, .{ desc, name("FontFile2"), program });
+
+    // Every code to glyph 1
+    const map = try self.allocator.alloc(u8, 2 * 0x10000);
+    defer self.allocator.free(map);
+    for (0..0x10000) |i| map[2 * i ..][0..2].* = .{ 0, 1 };
+    const cid_to_gid = try self.addStream(map);
+    defer mc.pdf_drop_obj(fz, cid_to_gid);
+
+    const cid = try self.call(.pdf_add_new_dict, .{ self.pdf, @as(c_int, 7) }) orelse return self.fail("No object");
+    defer mc.pdf_drop_obj(fz, cid);
+    try self.call(.pdf_dict_put, .{ cid, name("Type"), name("Font") });
+    try self.call(.pdf_dict_put, .{ cid, name("Subtype"), name("CIDFontType2") });
+    try self.call(.pdf_dict_put_name, .{ cid, name("BaseFont"), "GlyphLessFont" });
+    const info = try self.call(.pdf_dict_put_dict, .{ cid, name("CIDSystemInfo"), @as(c_int, 3) });
+    try self.call(.pdf_dict_put_text_string, .{ info, name("Registry"), "Adobe" });
+    try self.call(.pdf_dict_put_text_string, .{ info, name("Ordering"), "Identity" });
+    try self.call(.pdf_dict_put_int, .{ info, name("Supplement"), @as(i64, 0) });
+    try self.call(.pdf_dict_put, .{ cid, name("FontDescriptor"), desc });
+    try self.call(.pdf_dict_put_int, .{ cid, name("DW"), @as(i64, 500) });
+    try self.call(.pdf_dict_put, .{ cid, name("CIDToGIDMap"), cid_to_gid });
+
+    const to_unicode = try self.identityToUnicode();
+    defer mc.pdf_drop_obj(fz, to_unicode);
+
+    const font = try self.call(.pdf_add_new_dict, .{ self.pdf, @as(c_int, 6) }) orelse return self.fail("No object");
+    errdefer mc.pdf_drop_obj(fz, font);
+    try self.call(.pdf_dict_put, .{ font, name("Type"), name("Font") });
+    try self.call(.pdf_dict_put, .{ font, name("Subtype"), name("Type0") });
+    try self.call(.pdf_dict_put_name, .{ font, name("BaseFont"), "GlyphLessFont" });
+    try self.call(.pdf_dict_put_name, .{ font, name("Encoding"), "Identity-H" });
+    const descendants = try self.call(.pdf_dict_put_array, .{ font, name("DescendantFonts"), @as(c_int, 1) });
+    try self.call(.pdf_array_push, .{ descendants, cid });
+    try self.call(.pdf_dict_put, .{ font, name("ToUnicode"), to_unicode });
+    return font;
+}
+
+/// A CMap reading each code as the UTF-16 code unit it is
+fn identityToUnicode(self: Edit) Error!*Obj {
+    var cmap: std.Io.Writer.Allocating = .init(self.allocator);
+    defer cmap.deinit();
+    writeIdentityCMap(&cmap.writer) catch return error.OutOfMemory;
+    return self.addStream(cmap.written());
+}
+
+fn writeIdentityCMap(out: *std.Io.Writer) std.Io.Writer.Error!void {
+    try out.writeAll(
+        \\/CIDInit /ProcSet findresource begin
+        \\12 dict begin
+        \\begincmap
+        \\/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+        \\/CMapName /Adobe-Identity-UCS def
+        \\/CMapType 2 def
+        \\1 begincodespacerange
+        \\<0000> <FFFF>
+        \\endcodespacerange
+        \\
+    );
+    // A range may only vary in its last byte, and holds at most 100 of them; surrogates
+    // aren't characters
+    var highs: [0x100 - 8]u8 = undefined;
+    var n: usize = 0;
+    for (0..0x100) |hi| if (hi < 0xD8 or hi > 0xDF) {
+        highs[n] = @intCast(hi);
+        n += 1;
+    };
+    var i: usize = 0;
+    while (i < highs.len) : (i += 100) {
+        const section = highs[i..@min(i + 100, highs.len)];
+        try out.print("{d} beginbfrange\n", .{section.len});
+        for (section) |hi| try out.print("<{x:0>2}00> <{x:0>2}ff> <{x:0>2}00>\n", .{ hi, hi, hi });
+        try out.writeAll("endbfrange\n");
+    }
+    try out.writeAll(
+        \\endcmap
+        \\CMapName currentdict /CMap defineresource pop
+        \\end
+        \\end
+        \\
+    );
+}
+
+/// A new stream object holding `data`; caller drops it
+fn addStream(self: Edit, data: []const u8) Error!*Obj {
+    const buf = try self.call(.fz_new_buffer_from_copied_data, .{ data.ptr, data.len });
+    defer mc.fz_drop_buffer(self.fz, buf);
+    const obj = try self.call(.pdf_add_new_dict, .{ self.pdf, @as(c_int, 1) }) orelse return self.fail("No object");
+    errdefer mc.pdf_drop_obj(self.fz, obj);
+    try self.call(.pdf_update_stream, .{ self.pdf, obj, buf, @as(c_int, 0) });
+    return obj;
 }
 
 /// A page and how it is shown, turned or cropped as it is, with y down

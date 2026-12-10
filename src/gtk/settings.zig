@@ -30,7 +30,23 @@ pub const Settings = struct {
     ebook_publisher_styles: bool = true,
     /// NUL-terminated; empty for the user's full name
     annot_author: [128]u8 = @splat(0),
+    /// Tesseract's name for the language Recognize Text reads, NUL-terminated; empty
+    /// for the user's
+    ocr_language: [32]u8 = @splat(0),
 };
+
+pub fn ocrLanguage() [:0]const u8 {
+    return std.mem.sliceTo(current.ocr_language[0 .. current.ocr_language.len - 1 :0], 0);
+}
+
+pub fn setOcrLanguage(code: []const u8) void {
+    var buf: [32]u8 = @splat(0);
+    if (code.len >= buf.len) return;
+    @memcpy(buf[0..code.len], code);
+    if (std.mem.eql(u8, &buf, &current.ocr_language)) return;
+    current.ocr_language = buf;
+    write("ocr-language", c.g_variant_new_string(@ptrCast(&buf)));
+}
 
 /// The one set, else the user's full name, else their user name
 pub fn annotAuthor() [:0]const u8 {
@@ -165,6 +181,7 @@ const keys = [_][:0]const u8{
     "ebook-font-family",
     "ebook-publisher-styles",
     "annotation-author",
+    "ocr-language",
 };
 
 fn read(s: *c.GSettings, key: [:0]const u8) void {
@@ -200,6 +217,12 @@ fn read(s: *c.GSettings, key: [:0]const u8) void {
         current.annot_author = @splat(0);
         const len = @min(span.len, current.annot_author.len - 1);
         @memcpy(current.annot_author[0..len], span[0..len]);
+    } else if (eql(u8, k, "ocr-language")) {
+        const code = c.g_settings_get_string(s, key.ptr);
+        defer c.g_free(code);
+        const span = std.mem.span(code);
+        current.ocr_language = @splat(0);
+        if (span.len < current.ocr_language.len) @memcpy(current.ocr_language[0..span.len], span);
     }
 }
 

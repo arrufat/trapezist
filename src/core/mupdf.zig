@@ -550,6 +550,23 @@ pub fn highlightArea(allocator: Allocator, page: *StextPage, area: Rect) Allocat
     return rects.toOwnedSlice(allocator);
 }
 
+/// Whether `page` has any character but spaces
+pub fn hasText(page: *StextPage) bool {
+    var blocks: Blocks = .init(page);
+    while (blocks.next()) |block| {
+        if (block.type != c.FZ_STEXT_BLOCK_TEXT) continue;
+        var line = block.u.t.first_line;
+        while (line != null) : (line = line.*.next) {
+            var ch = line.*.first_char;
+            while (ch != null) : (ch = ch.*.next) switch (ch.*.c) {
+                ' ', '\t', '\n', '\r', 0xA0 => {},
+                else => return true,
+            };
+        }
+    }
+    return false;
+}
+
 /// The line of text holding `p`
 pub fn lineAt(page: *StextPage, p: Point) ?*StextLine {
     return (textAt(page, p) orelse return null).line;

@@ -7,6 +7,7 @@ const ui = @import("ui.zig");
 const Document = @import("core").Document;
 const keymap = @import("keymap.zig");
 const i18n = @import("i18n.zig");
+const recognize = @import("recognize.zig");
 const tr = i18n.tr;
 
 /// Label, marked with `i18n.mark` and translated here, and action
@@ -213,6 +214,8 @@ pub const Tool = struct {
     files: ?Picked = null,
     /// Has a row, under `label`, on the start page's sidebar while several files are picked
     batch: bool = false,
+    /// Listed only if this build reads text
+    ocr: bool = false,
 };
 
 /// The files a tool takes from the start page
@@ -248,6 +251,7 @@ pub const tool_sections = [_][]const Tool{
     },
     &.{
         .{ .label = i18n.mark("Crop _Margins…"), .document = "win.crop-pages", .page = "win.page-crop" },
+        .{ .label = i18n.mark("Recognize Te_xt…"), .document = "win.recognize-text", .page = "win.page-recognize-text", .ocr = true },
         .{ .label = i18n.mark("_Number Pages…"), .page = "win.page-numbering" },
         .{ .label = i18n.mark("Add _Watermark…"), .document = "win.add-watermark", .page = "win.page-watermark", .files = .pdfs, .batch = true },
         .{ .label = i18n.mark("Add _Bates Numbers…"), .document = "win.add-bates-numbers", .page = "win.page-bates-numbers", .files = .pdfs, .batch = true },
@@ -274,6 +278,7 @@ pub fn appendTools(root: *c.GMenu, menu: ToolsFor) void {
         var entries: [8]Entry = undefined;
         var n: usize = 0;
         for (section) |tool| {
+            if (tool.ocr and !recognize.available()) continue;
             const action = switch (menu) {
                 .document => tool.document,
                 .page => tool.page,

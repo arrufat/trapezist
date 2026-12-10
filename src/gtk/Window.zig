@@ -22,6 +22,7 @@ const ImageActions = @import("Window/ImageActions.zig");
 const TableActions = @import("Window/TableActions.zig");
 const Tools = @import("Window/Tools.zig");
 const Cropping = @import("Window/Cropping.zig");
+const Recognizing = @import("Window/Recognizing.zig");
 const Progress = @import("Window/Progress.zig");
 const Bookmarks = @import("Window/Bookmarks.zig");
 const Find = @import("Window/Find.zig");
@@ -40,6 +41,7 @@ const draw = @import("draw.zig");
 const Canvas = @import("Canvas.zig");
 const dialogs = @import("dialogs.zig");
 const crop = @import("crop.zig");
+const recognize = @import("recognize.zig");
 const properties = @import("properties.zig");
 const settings = @import("settings.zig");
 const signatures = @import("signatures.zig");
@@ -124,6 +126,7 @@ tables: TableActions = .{},
 /// The Tools menu's rewrites of the PDF
 tools: Tools = .{},
 cropping: Cropping = .{},
+recognizing: Recognizing = .{},
 bookmarks: Bookmarks = .{},
 layout: Layout,
 cache: ui.TextureCache,
@@ -151,7 +154,8 @@ context_point: ?struct { page: usize, at: PointPt } = null,
 bookmark_point: ?struct { page: usize, y_pt: f32 } = null,
 /// The page whose thumbnail the sidebar's menu was opened on
 context_page: usize = 0,
-/// The page Crop Margins, Add Watermark or Add Bates Numbers was asked about
+/// The page Crop Margins, Recognize Text, Add Watermark or Add Bates Numbers was asked
+/// about
 crop_page: usize = 0,
 /// Open Properties dialog (weak), closed with its document
 properties_dialog: ?*c.GtkWindow = null,
@@ -555,6 +559,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     // They read this document's pages
     self.tools.exporting.stop(update_ui);
     self.cropping.stop(false);
+    self.recognizing.stop(false);
     // The Properties dialog edits this document, so close it first
     if (self.properties_dialog) |dialog| c.gtk_window_close(dialog);
     if (update_ui) self.leaveOrganize(null) else self.page_grid.close();
@@ -1443,7 +1448,9 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .page_numbering => numbering.show(self, self.context_page),
         .page_watermark => self.showMarks(.watermark, self.context_page),
         .page_bates_numbers => self.showMarks(.bates, self.context_page),
+        .page_recognize_text => self.showRecognize(self.context_page),
         .crop_pages => self.showCrop(self.currentPage()),
+        .recognize_text => self.showRecognize(self.currentPage()),
         .add_watermark => if (self.doc != null) self.showMarks(.watermark, self.currentPage()) else self.tools.rewrite(.watermark),
         .add_bates_numbers => if (self.doc != null) self.showMarks(.bates, self.currentPage()) else self.tools.rewrite(.bates),
         .organize_at => if (self.organizing()) self.page_grid.showPage(self.context_page) else self.enterOrganize(self.context_page),
@@ -2191,6 +2198,24 @@ fn onCropChosen(self: *Window, opts: crop.Options) void {
         return;
     };
     self.cropping.start(self, pages, opts.crop);
+}
+
+/// Recognize Text, about page `page`
+fn showRecognize(self: *Window, page: usize) void {
+    const doc = self.doc orelse return;
+    if (page >= doc.pageCount() or !recognize.available()) return;
+    self.annotator.finishPending();
+    self.crop_page = page;
+    recognize.show(self.allocator, cast(*c.GtkWidget, self.window), doc.pageCount(), Window, self, onRecognizeChosen);
+}
+
+fn onRecognizeChosen(self: *Window, opts: recognize.Options) void {
+    const doc = self.doc orelse return;
+    const pages = opts.pages.pages(self.allocator, self.crop_page, doc.pageCount()) orelse {
+        self.showToast(tr("Pages no longer exist"));
+        return;
+    };
+    self.recognizing.start(self, pages, opts);
 }
 
 /// Add Watermark or Add Bates Numbers, about page `page`

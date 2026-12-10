@@ -6,6 +6,7 @@ const c = @import("c");
 const ui = @import("ui.zig");
 const Window = @import("Window.zig");
 const settings = @import("settings.zig");
+const recognize = @import("recognize.zig");
 const i18n = @import("i18n.zig");
 const shortcuts = @import("shortcuts.zig");
 const fonts = @import("fonts.zig");
@@ -57,6 +58,7 @@ fn ensureIcons(self: *App, gapp: *c.GApplication) void {
     }
     c.gtk_window_set_default_icon_name("io.arrufat.trapezist");
     settings.load(self.io);
+    recognize.probe(self.io);
     shortcuts.setAppAccels(ui.cast(*c.GtkApplication, gapp));
 }
 

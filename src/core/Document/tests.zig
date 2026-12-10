@@ -369,8 +369,9 @@ pub fn writeBlankPdf(io: std.Io, path: []const u8, comptime pages: usize) !void 
 
 /// As `writePdf`, with `extra` entries in the trailer
 fn writePdfWithTrailer(io: std.Io, path: []const u8, objs: []const []const u8, extra: []const u8) !void {
-    var buf: [8192]u8 = undefined;
-    var w: std.Io.Writer = .fixed(&buf);
+    var out: std.Io.Writer.Allocating = .init(std.heap.page_allocator);
+    defer out.deinit();
+    const w = &out.writer;
     var offsets: [32]usize = undefined;
     try w.writeAll("%PDF-1.4\n");
     for (objs, 1..) |o, i| {
@@ -384,7 +385,7 @@ fn writePdfWithTrailer(io: std.Io, path: []const u8, objs: []const []const u8, e
 
     const file = try std.Io.Dir.createFileAbsolute(io, path, .{});
     defer file.close(io);
-    try file.writeStreamingAll(io, w.buffered());
+    try file.writeStreamingAll(io, out.written());
 }
 
 /// Uncompressed EPUB with `meta` in the package file and one chapter of `body`
@@ -3635,4 +3636,148 @@ test "a poster prints each part of the page on its own sheet, labelled" {
             return e;
         };
     }
+}
+
+/// The first match of `needle` on page `page`
+fn findFirst(doc: *Document, page: usize, needle: [:0]const u8) !?SelectionRect {
+    const alloc = std.testing.allocator;
+    var hits: std.ArrayList(SearchMatch) = .empty;
+    defer {
+        for (hits.items) |hit| hit.deinit(alloc);
+        hits.deinit(alloc);
+    }
+    try doc.searchPage(alloc, page, needle, .{}, &hits);
+    return if (hits.items.len > 0) hits.items[0].rect else null;
+}
+
+/// Whether every pixel of page `page` is white
+fn pageIsBlank(doc: *Document, page: usize) !bool {
+    const pix = doc.renderPageForPrint(page, 1, 0) orelse return error.RenderFailed;
+    defer pix.deinit();
+    for (pix.samples[0..pix.len]) |v| if (v != 255) return false;
+    return true;
+}
+
+test "recognized text is laid over the page unseen, found, selected and copied where it was read" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_text_layer_test.pdf");
+    try writeBlankPdf(io, path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const ctx = doc.cloneContext() orelse return error.OutOfMemory;
+    defer Document.freeContext(ctx);
+    try std.testing.expect(!doc.pageHasText(ctx, 0));
+
+    const hello = [_]u21{ 'H', 'e', 'l', 'l', 'o' };
+    const there = [_]u21{ 't', 'h', 'e', 'r', 'e' };
+    const words = [_]Document.ocr.Word{
+        .{ .box = .{ .x0 = 72, .y0 = 100, .x1 = 130, .y1 = 120 }, .text = &hello },
+        .{ .box = .{ .x0 = 140, .y0 = 102, .x1 = 200, .y1 = 120 }, .text = &there },
+    };
+    const lines = [_]Document.ocr.Line{.{ .box = .{ .x0 = 72, .y0 = 100, .x1 = 200, .y1 = 120 }, .words = &words }};
+    try doc.addTextLayers(&.{.{ .page_index = 0, .lines = &lines }});
+
+    try std.testing.expect(doc.pageHasText(ctx, 0));
+    try std.testing.expect(try pageIsBlank(doc, 0));
+    // Where the words were read, line high
+    const found = (try findFirst(doc, 0, "Hello there")) orelse return error.TestUnexpectedResult;
+    try std.testing.expectApproxEqAbs(72, found.x0, 1);
+    try std.testing.expectApproxEqAbs(200, found.x1, 1);
+    try std.testing.expectApproxEqAbs(100, found.y0, 1);
+    try std.testing.expectApproxEqAbs(120, found.y1, 1);
+    const there_at = (try findFirst(doc, 0, "there")) orelse return error.TestUnexpectedResult;
+    try std.testing.expectApproxEqAbs(140, there_at.x0, 1);
+    const copied = (try doc.copySelection(alloc, 0, 70, 110, 210, 110, .flow)) orelse return error.TestUnexpectedResult;
+    defer alloc.free(copied);
+    try std.testing.expectEqualStrings("Hello there", std.mem.trim(u8, copied, " \n"));
+
+    _ = try doc.undo();
+    try std.testing.expect(try findFirst(doc, 0, "Hello") == null);
+    try std.testing.expect(!doc.pageHasText(ctx, 0));
+}
+
+test "a scanned page is read, and its words found where they show" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    if (!Document.ocr.built_in) return error.SkipZigTest;
+    const data_dir = Document.ocr.dataDir(io) orelse return error.SkipZigTest;
+    {
+        const langs = try Document.ocr.languages(alloc, io, data_dir);
+        defer {
+            for (langs) |l| alloc.free(l);
+            alloc.free(langs);
+        }
+        for (langs) |l| {
+            if (std.mem.eql(u8, l, "eng")) break;
+        } else return error.SkipZigTest;
+    }
+
+    // Text drawn, then rendered into an image page
+    const text_path = tmpPath("trapezist_ocr_text_test.pdf");
+    const content = "BT /F1 28 Tf 20 40 Td (Trapezist reads scanned pages) Tj ET";
+    try writePdf(io, text_path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 100] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, text_path) catch {};
+    const text_doc = try Document.open(alloc, io, text_path, null, &err_buf);
+    const pix = text_doc.renderPageForPrint(0, 3, 0) orelse return error.RenderFailed;
+    text_doc.deinit();
+    defer pix.deinit();
+    const w: usize = @intCast(pix.width);
+    const h: usize = @intCast(pix.height);
+    const gray = try alloc.alloc(u8, w * h);
+    defer alloc.free(gray);
+    for (0..h) |y| for (0..w) |x| {
+        gray[y * w + x] = pix.samples[y * @as(usize, @intCast(pix.stride)) + x * 4 + 1];
+    };
+
+    const scan_path = tmpPath("trapezist_ocr_scan_test.pdf");
+    const scan_content = "q 480 0 0 100 0 0 cm /Im1 Do Q";
+    var bufs: [2][256]u8 = undefined;
+    const image_head = try std.fmt.bufPrint(&bufs[1], "<< /Type /XObject /Subtype /Image /Width {d} /Height {d} /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {d} >> stream\n", .{ w, h, gray.len });
+    const image = try std.mem.concat(alloc, u8, &.{ image_head, gray, "\nendstream" });
+    defer alloc.free(image);
+    try writePdf(io, scan_path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 100] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>",
+        try std.fmt.bufPrint(&bufs[0], "<< /Length {d} >> stream\n{s}\nendstream", .{ scan_content.len, scan_content }),
+        image,
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, scan_path) catch {};
+
+    const doc = try Document.open(alloc, io, scan_path, null, &err_buf);
+    defer doc.deinit();
+    const ctx = doc.cloneContext() orelse return error.OutOfMemory;
+    defer Document.freeContext(ctx);
+    try std.testing.expect(!doc.pageHasText(ctx, 0));
+
+    // Stopped before it starts, nothing is read
+    var cancel: std.atomic.Value(bool) = .init(true);
+    try std.testing.expectError(error.Canceled, doc.recognizePage(alloc, ctx, 0, .{ .language = "eng", .data_dir = data_dir, .cancel = &cancel }));
+
+    cancel.store(false, .monotonic);
+    var page = try doc.recognizePage(alloc, ctx, 0, .{ .language = "eng", .data_dir = data_dir, .cancel = &cancel });
+    defer page.deinit();
+    try std.testing.expectEqual(1, page.lines.len);
+    try std.testing.expectEqual(4, page.lines[0].words.len);
+    const box = page.lines[0].box;
+    // The line as drawn: from x 20, 28pt text on a baseline 60pt down, capitals to
+    // descenders
+    try std.testing.expect(box.x0 > 15 and box.x0 < 25);
+    try std.testing.expect(box.y0 > 35 and box.y0 < 45);
+    try std.testing.expect(box.y1 > 62 and box.y1 < 70);
+
+    try doc.addTextLayers(&.{.{ .page_index = 0, .lines = page.lines }});
+    const found = (try findFirst(doc, 0, "scanned")) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(found.y0 >= box.y0 - 1 and found.y1 <= box.y1 + 1);
+    try std.testing.expect(try findFirst(doc, 0, "Trapezist reads") != null);
 }
