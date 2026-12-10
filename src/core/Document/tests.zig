@@ -1362,6 +1362,75 @@ test "LaTeX's abbreviated serif font names are taken for serif" {
 }
 
 
+test "a letter typed within a ligature breaks it up, each letter as wide as its own glyph" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_retype_ligature_test.pdf");
+    // Helvetica 12 pt, its "A" standing for an "ff" ligature: "o", "ff", "i"
+    const cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Lig def 1 begincodespacerange <00> <FF> endcodespacerange " ++
+        "2 beginbfrange <20> <40> <0020> <42> <7E> <0042> endbfrange 1 beginbfchar <41> <00660066> endbfchar endcmap CMapName currentdict /CMap defineresource pop end end";
+    const content = "BT /F1 12 Tf 72 700 Td (oAi) Tj ET";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /ToUnicode 6 0 R >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ cmap.len, cmap }),
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const line = doc.lineAt(alloc, 0, 74, 88) orelse return error.TestUnexpectedResult;
+    defer line.deinit(alloc);
+    try std.testing.expectEqualStrings("offi", line.text);
+    try doc.replaceText(0, line.band(), .{ .text = "ofXfi", .origin = line.origin });
+    const again = doc.lineAt(alloc, 0, 74, 88) orelse return error.TestUnexpectedResult;
+    defer again.deinit(alloc);
+    try std.testing.expectEqualStrings("ofXfi", again.text);
+    // o, f, X, f and i in Helvetica's widths: 6.672 + 3.336 + 8.004 + 3.336 + 2.664,
+    // not the first "f" as wide as the ligature, Helvetica's "A"
+    try std.testing.expectApproxEqAbs(@as(f32, 72 + 24.012), again.rect.x1, 1);
+}
+
+
+test "a ligature of three letters, kept whole, is drawn once in its own glyph" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_retype_ffi_test.pdf");
+    // Helvetica 12 pt, its "A" standing for an "ffi" ligature: "co", "ffi", "ce"
+    const cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Lig def 1 begincodespacerange <00> <FF> endcodespacerange " ++
+        "2 beginbfrange <20> <40> <0020> <42> <7E> <0042> endbfrange 1 beginbfchar <41> <006600660069> endbfchar endcmap CMapName currentdict /CMap defineresource pop end end";
+    const content = "BT /F1 12 Tf 72 700 Td (coAce) Tj ET";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /ToUnicode 6 0 R >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ cmap.len, cmap }),
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const line = doc.lineAt(alloc, 0, 74, 88) orelse return error.TestUnexpectedResult;
+    defer line.deinit(alloc);
+    try std.testing.expectEqualStrings("coffice", line.text);
+    try doc.replaceText(0, line.band(), .{ .text = "Coffice", .origin = line.origin });
+    const again = doc.lineAt(alloc, 0, 74, 88) orelse return error.TestUnexpectedResult;
+    defer again.deinit(alloc);
+    try std.testing.expectEqualStrings("Coffice", again.text);
+    // C, o, the ligature as Helvetica's "A", c and e: 8.664 + 6.672 + 8.004 + 6 + 6.672
+    try std.testing.expectApproxEqAbs(@as(f32, 72 + 36.012), again.rect.x1, 1);
+}
+
+
 /// The object at `path` from page 0's dictionary
 fn pageObj(doc: *Document, path: [*:0]const u8) !*mc.pdf_obj {
     const fz = mupdf.context(doc.root_ctx);

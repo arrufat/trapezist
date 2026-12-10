@@ -24,6 +24,7 @@ const Edit = @import("Document/Edit.zig");
 const Read = @import("Document/Read.zig");
 const Write = @import("Document/Write.zig");
 const Tables = @import("Document/Tables.zig");
+const FontMap = @import("Document/FontMap.zig");
 const Document = @This();
 
 const StextEntry = struct { page_index: usize, stext: *mc.fz_stext_page, last_used: u64 };
@@ -2604,15 +2605,17 @@ pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, li
 /// Glyphs of a line looked at to retype it
 const max_line_glyphs = 1024;
 
-/// The glyph of `glyphs` drawing `c`: in its font, for its character, at or (for a
-/// ligature's later characters) just after its origin; 0 if none
+/// The glyph of `glyphs` drawing `c`: in its font, for its character, at its origin, or
+/// for a ligature's later characters (-1), which MuPDF puts within the ligature, before
+/// it; 0 if none
 fn glyphOf(glyphs: []const mc.tpz_glyph, used: []bool, c: *const mupdf.StextChar) c_int {
     var best: ?usize = null;
-    var best_d: f32 = c.size * 0.6;
+    var best_d: f32 = std.math.inf(f32);
     for (glyphs, 0..) |g, i| {
-        if (used[i] or g.font != c.font or g.ucs != c.c or @abs(g.origin.y - c.origin.y) > c.size * 0.2) continue;
+        if (used[i] or g.font != c.font or (g.ucs != c.c and ligatureHead(g.ucs) != c.c) or @abs(g.origin.y - c.origin.y) > c.size * 0.2) continue;
         const d = @abs(g.origin.x - c.origin.x);
-        if (d < best_d) {
+        const reach: f32 = if (g.gid == -1) c.size * 2 else c.size * 0.6;
+        if (d < reach and d < best_d) {
             best = i;
             best_d = d;
         }
@@ -2620,6 +2623,16 @@ fn glyphOf(glyphs: []const mc.tpz_glyph, used: []bool, c: *const mupdf.StextChar
     const i = best orelse return 0;
     used[i] = true;
     return glyphs[i].gid;
+}
+
+/// The first letter of presentation-form ligature `ucs` (ﬀ, ﬁ, ﬂ, ﬃ, ﬄ, ﬅ, ﬆ), which
+/// the text gives as its letters; 0 if not one
+fn ligatureHead(ucs: c_int) c_int {
+    return switch (ucs) {
+        0xFB00...0xFB04 => 'f',
+        0xFB05, 0xFB06 => 's',
+        else => 0,
+    };
 }
 
 /// The characters of the line whose first baseline starts at `origin`, their fonts kept
@@ -2640,9 +2653,13 @@ fn lineChars(self: *Document, page_index: usize, origin: geometry.PointPt, out: 
     var ch: ?*const mupdf.StextChar = line.first_char;
     while (ch) |c| : (ch = c.next) {
         const font = c.font orelse continue;
+        // No width of its own, after another: drawn by it, as a ligature's later
+        // letters are, before a glyph further on is taken for it
+        const char = std.math.cast(u21, c.c) orelse std.unicode.replacement_character;
+        const drawn = c != line.first_char and c.quad.ur.x - c.quad.ul.x < 0.01 and !FontMap.isSpace(char);
         try out.append(self.allocator, .{
-            .gid = glyphOf(glyphs[0..@intCast(count)], &used, c),
-            .char = std.math.cast(u21, c.c) orelse std.unicode.replacement_character,
+            .gid = if (drawn) -1 else glyphOf(glyphs[0..@intCast(count)], &used, c),
+            .char = char,
             .font = mc.fz_keep_font(fz, font).?,
             .size = c.size,
             .origin = c.origin,

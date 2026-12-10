@@ -1471,16 +1471,18 @@ pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLin
         // Kept characters in their own glyphs, a ligature's only if all of it is kept;
         // new ones in the same variant as the one before
         var want: LineWriter.Want = .{};
+        var broken = false;
         if (k) |i| {
-            const next_kept = n + 1 < kept.len and kept[n + 1] == i + 1;
-            const ligature = i + 1 < was.len and was[i + 1].gid == -1;
-            if (was[i].gid > 0 and (!ligature or next_kept)) want.gid = was[i].gid;
-            // Drawn by the ligature before it
-            if (was[i].gid == -1 and n > 0 and i > 0 and kept[n - 1] == i - 1 and was[i - 1].gid > 0) want.drawn = true;
+            const lig = ligatureOf(was, kept, n, i);
+            broken = lig.len > 1 and !lig.whole;
+            if (i == lig.head and was[i].gid > 0 and !broken) want.gid = was[i].gid;
+            // Drawn by the ligature it ends
+            if (i != lig.head and lig.whole) want.drawn = true;
         } else want.alternate = if (n > 0 and isWordChar(chars.items[n - 1])) variants.inner else variants.initial;
         var advance = try text.show(font, char, want, size, rgb, pen);
-        // Kept characters move the pen as far as they did, spacing and kerning included
-        if (k) |i| if (i + 1 < was.len and was[i + 1].origin.y == was[i].origin.y and was[i + 1].origin.x > was[i].origin.x) {
+        // Kept characters move the pen as far as they did, spacing and kerning included,
+        // unless their ligature is now broken up
+        if (k) |i| if (!broken and i + 1 < was.len and was[i + 1].origin.y == was[i].origin.y and was[i + 1].origin.x > was[i].origin.x) {
             advance = was[i + 1].origin.x - was[i].origin.x;
         };
         if (k == null and FontMap.isSpace(char)) if (space) |em| {
@@ -1491,6 +1493,23 @@ pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLin
     try text.endRun();
     text.writeAll("ET\n") catch return error.OutOfMemory;
     try text.stamp(pv);
+}
+
+/// The ligature character `was[i]`, kept as `chars[n]`, is part of: its first character,
+/// its length (1 for a glyph of its own), and whether all of it is kept, in order, and
+/// its glyph known
+fn ligatureOf(was: []const LineChar, kept: []const ?usize, n: usize, i: usize) struct { head: usize, len: usize, whole: bool } {
+    var head = i;
+    while (head > 0 and was[head].gid == -1) head -= 1;
+    var end = head + 1;
+    while (end < was.len and was[end].gid == -1) end += 1;
+    var whole = was[head].gid > 0;
+    for (head..end) |j| {
+        // Where `was[j]` would be in the new text, were all of it kept
+        const at = @as(isize, @intCast(n)) + @as(isize, @intCast(j)) - @as(isize, @intCast(i));
+        if (at < 0 or at >= kept.len or kept[@intCast(at)] != j) whole = false;
+    }
+    return .{ .head = head, .len = end - head, .whole = whole };
 }
 
 /// `char` in UTF-8, padded
