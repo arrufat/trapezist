@@ -10,6 +10,13 @@ button.tpz-floating { min-width: 38px; min-height: 38px; }
 button.tpz-floating:hover { background-image: image(alpha(currentColor, 0.07)); }
 button.tpz-floating:active { background-image: image(alpha(currentColor, 0.16)); }
 .tpz-options { border-radius: 12px; }
+/* The annotation tools beside the pages, coloured as the header bar and edged as a raised
+   toolbar view's top bar, turned sideways: light pages are as white as the bar */
+.tpz-tool-column {
+  background-color: @headerbar_bg_color;
+  color: @headerbar_fg_color;
+  box-shadow: -1px 0 alpha(@headerbar_shade_color, 0.5), -2px 0 4px alpha(@headerbar_shade_color, 0.5);
+}
 .tpz-autohide { transition: opacity 200ms ease-out; }
 .tpz-autohide.tpz-hidden { opacity: 0; }
 .tpz-properties row.entry .edit-icon { opacity: 0; -gtk-icon-size: 1px; min-width: 0; margin: 0; padding: 0; }

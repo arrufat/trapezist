@@ -257,10 +257,9 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
 
     const strip = c.gtk_revealer_new();
     c.gtk_revealer_set_transition_type(ui.cast(*c.GtkRevealer, strip), c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_LEFT);
-    const strip_row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
-    c.gtk_box_append(ui.cast(*c.GtkBox, strip_row), c.gtk_separator_new(c.GTK_ORIENTATION_VERTICAL));
-    c.gtk_box_append(ui.cast(*c.GtkBox, strip_row), strip_box_w);
-    c.gtk_revealer_set_child(ui.cast(*c.GtkRevealer, strip), strip_row);
+    // Coloured as the header bar, as the bottom bar it becomes when narrow is
+    c.gtk_widget_add_css_class(strip_box_w, "tpz-tool-column");
+    c.gtk_revealer_set_child(ui.cast(*c.GtkRevealer, strip), strip_box_w);
     for ([_]*c.GtkWidget{ undo_btn, redo_btn, save_btn }) |b| c.gtk_widget_set_sensitive(b, 0);
 
     const rows = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
