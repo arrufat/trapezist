@@ -270,8 +270,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.adw_header_bar_pack_end(header_bar, progress.widget());
 
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
-    // Annotation tools, shown while annotating
-    c.adw_toolbar_view_add_top_bar(toolbar_view, annot_bar.widget());
+    // Annotation tools while annotating in a narrow window; wide, they sit right of the pages
+    c.adw_toolbar_view_add_bottom_bar(toolbar_view, annot_bar.widget());
     c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
 
     const main_menu_btn = menus.primaryMenuButton(win, Window, self, executeAction);
@@ -773,19 +773,9 @@ pub fn setChromeVisible(self: *Window, visible: bool) void {
     self.annot_bar.setChrome(visible);
 }
 
-/// Put the annotation tools at the bottom of the window, or back right of the pages
-fn placeAnnotBar(self: *Window, bottom: bool) void {
-    const bar = self.annot_bar.widget();
-    _ = c.g_object_ref(bar);
-    defer c.g_object_unref(bar);
-    c.adw_toolbar_view_remove(self.toolbar_view, bar);
-    if (bottom) c.adw_toolbar_view_add_bottom_bar(self.toolbar_view, bar) else c.adw_toolbar_view_add_top_bar(self.toolbar_view, bar);
-    self.annot_bar.setNarrow(bottom);
-}
-
-/// Every breakpoint is a narrower tier
+/// Every breakpoint is a narrower tier, with the annotation tools at the bottom
 fn onBreakpointChanged(win: *c.AdwApplicationWindow, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Window, userdata orelse return).placeAnnotBar(c.adw_application_window_get_current_breakpoint(win) != null);
+    cast(*Window, userdata orelse return).annot_bar.setNarrow(c.adw_application_window_get_current_breakpoint(win) != null);
 }
 
 /// Retitle the zoom button after the layout pass: fitted zoom changes on resize, and

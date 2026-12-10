@@ -136,8 +136,7 @@ pub fn colorRow(parent: anytype, title: [*:0]const u8, rgb: [3]f32) *c.GtkColorD
     c.gtk_color_dialog_set_with_alpha(dialog, 0);
     const button = c.gtk_color_dialog_button_new(dialog);
     c.gtk_widget_set_valign(button, c.GTK_ALIGN_CENTER);
-    const color: c.GdkRGBA = .{ .red = rgb[0], .green = rgb[1], .blue = rgb[2], .alpha = 1 };
-    c.gtk_color_dialog_button_set_rgba(ui.cast(*c.GtkColorDialogButton, button), &color);
+    c.gtk_color_dialog_button_set_rgba(ui.cast(*c.GtkColorDialogButton, button), &ui.rgba(rgb));
     c.adw_action_row_add_suffix(row, button);
     c.adw_action_row_set_activatable_widget(row, button);
     add(parent, row, title, null);

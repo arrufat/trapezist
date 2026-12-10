@@ -73,13 +73,9 @@ pub fn create(annotator: *Annotator) ?*c.GtkWidget {
     const swatches = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     c.gtk_box_set_homogeneous(ui.cast(*c.GtkBox, swatches), 1);
     for (&rows.swatches) |*slot| {
-        const dot = c.gtk_drawing_area_new();
-        c.gtk_widget_set_size_request(dot, 24, 24);
+        const dot = swatch(24);
         c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, dot), &drawSwatch, rows, null);
-        const btn = c.gtk_button_new();
-        c.gtk_button_set_child(ui.cast(*c.GtkButton, btn), dot);
-        c.gtk_widget_add_css_class(btn, "flat");
-        c.gtk_widget_add_css_class(btn, "circular");
+        const btn = c.gtk_widget_get_parent(dot);
         ui.connect(btn, "clicked", &onColorClicked, rows);
         c.gtk_box_append(ui.cast(*c.GtkBox, swatches), btn);
         slot.* = dot;
@@ -110,16 +106,38 @@ fn onColorClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 fn drawSwatch(area: ?*c.GtkDrawingArea, cr: ?*c.cairo_t, w: c_int, h: c_int, data: ?*anyopaque) callconv(.c) void {
     const rows = ui.cast(*Rows, data.?);
     const i = std.mem.findScalar(*c.GtkWidget, &rows.swatches, ui.cast(*c.GtkWidget, area.?)) orelse return;
-    const color = colors[i];
+    drawDot(area.?, cr, w, h, colors[i], std.meta.eql(colors[i], rows.annotator.highlightColor()));
+}
+
+/// A round flat button around a `size` drawing area, which it returns for a draw func
+/// calling `drawDot`
+pub fn swatch(size: c_int) *c.GtkWidget {
+    const dot = c.gtk_drawing_area_new();
+    c.gtk_widget_set_size_request(dot, size, size);
+    const btn = c.gtk_button_new();
+    c.gtk_button_set_child(ui.cast(*c.GtkButton, btn), dot);
+    c.gtk_widget_add_css_class(btn, "flat");
+    c.gtk_widget_add_css_class(btn, "circular");
+    return dot;
+}
+
+/// A dot of `rgb` filling the area, ringed when it is the current colour, as in Papers
+pub fn drawDot(area: *c.GtkDrawingArea, cr: ?*c.cairo_t, w: c_int, h: c_int, rgb: [3]f32, current: bool) void {
     const cx = @as(f64, @floatFromInt(w)) / 2.0;
     const cy = @as(f64, @floatFromInt(h)) / 2.0;
     const r = @min(cx, cy);
-    c.cairo_set_source_rgb(cr, color[0], color[1], color[2]);
-    // Ring the current colour, as in Papers
-    const current = std.meta.eql(color, rows.annotator.highlightColor());
+    c.cairo_set_source_rgb(cr, rgb[0], rgb[1], rgb[2]);
     c.cairo_arc(cr, cx, cy, if (current) r - 5.0 else r - 1.0, 0, 2 * std.math.pi);
-    c.cairo_fill(cr);
+    c.cairo_fill_preserve(cr);
+    // Dark colours show on a dark background by their edge
+    c.cairo_set_source_rgba(cr, 0.5, 0.5, 0.5, 0.6);
+    c.cairo_set_line_width(cr, 1.0);
+    c.cairo_stroke(cr);
     if (current) {
+        // In the text colour, as the selection ring
+        var fg: c.GdkRGBA = undefined;
+        c.gtk_widget_get_color(ui.cast(*c.GtkWidget, area), &fg);
+        c.cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, fg.alpha);
         c.cairo_set_line_width(cr, 2.0);
         c.cairo_arc(cr, cx, cy, r - 1.5, 0, 2 * std.math.pi);
         c.cairo_stroke(cr);

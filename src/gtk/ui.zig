@@ -323,9 +323,14 @@ pub fn basename(path: [:0]const u8) [:0]const u8 {
     return path[path.len - name.len ..];
 }
 
+/// Opaque
+pub fn rgba(rgb: [3]f32) c.GdkRGBA {
+    return .{ .red = rgb[0], .green = rgb[1], .blue = rgb[2], .alpha = 1.0 };
+}
+
 /// The style's accent colour
 pub fn accentColor() c.GdkRGBA {
-    const rgba = c.adw_style_manager_get_accent_color_rgba(c.adw_style_manager_get_default());
-    defer c.gdk_rgba_free(rgba);
-    return rgba.*;
+    const accent = c.adw_style_manager_get_accent_color_rgba(c.adw_style_manager_get_default());
+    defer c.gdk_rgba_free(accent);
+    return accent.*;
 }
