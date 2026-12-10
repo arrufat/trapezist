@@ -1019,7 +1019,7 @@ fn showCardMenu(self: *StartPage, card: *c.GtkWidget, x: f64, y: f64) void {
     menus.appendToolsSubmenu(root, .{ .files = .{ .total = total, .pdfs = pdf_count } });
 
     if (total == 1) menus.appendSection(root, &.{.{ i18n.mark("Open File _Location"), "card.open-location" }});
-    menus.appendSection(root, &.{.{ i18n.mark("_Remove from Recent Documents"), "card.remove" }});
+    menus.appendSection(root, &.{.{ i18n.mark("_Remove From Recent"), "card.remove" }});
     const host = self.menuHost();
     const src: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
     var dst = src;
