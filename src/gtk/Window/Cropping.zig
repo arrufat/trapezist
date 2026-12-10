@@ -92,7 +92,7 @@ fn measure(self: *Cropping) bool {
         var buf: [128]u8 = undefined;
         const msg = i18n.print(&buf, tr("Cropping page %d of %d…"), .{ @as(c_int, @intCast(self.next + 1)), @as(c_int, @intCast(self.pages.len)) });
 
-        w.progress.update(self, msg.ptr);
+        w.progress.update(self, msg.ptr, .{ .done = self.next, .total = self.pages.len });
         return true;
     }
 

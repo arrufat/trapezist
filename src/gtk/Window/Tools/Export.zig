@@ -105,7 +105,7 @@ fn onIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
     if (self.next < count) {
         var buf: [128]u8 = undefined;
         const msg = i18n.print(&buf, tr("Exporting page %d of %d…"), .{ @as(c_int, @intCast(self.next + 1)), @as(c_int, @intCast(count)) });
-        w.progress.update(self, msg.ptr);
+        w.progress.update(self, msg.ptr, .{ .done = self.next, .total = count });
         return @intFromBool(true);
     }
 

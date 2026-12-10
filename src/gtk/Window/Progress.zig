@@ -1,5 +1,6 @@
 //! A banner under the header bar while work goes on, with a Stop button for work that
-//! can stop. One task shows at a time: the latest to start
+//! can stop, and a bar for how far it is once that is known. One task shows at a time:
+//! the latest to start
 const Progress = @This();
 
 const c = @import("c");
@@ -8,14 +9,21 @@ const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 
 banner: *c.AdwBanner,
+/// Under the banner, shown with a fraction done
+bar: *c.GtkProgressBar,
 /// The task shown, which alone can change or hide the banner
 owner: ?*anyopaque = null,
 on_stop: ?*const fn (*anyopaque) void = null,
 
 pub fn create(toolbar_view: *c.AdwToolbarView) Progress {
     const banner = ui.cast(*c.AdwBanner, c.adw_banner_new(""));
-    c.adw_toolbar_view_add_top_bar(toolbar_view, ui.cast(*c.GtkWidget, banner));
-    return .{ .banner = banner };
+    const bar = c.gtk_progress_bar_new();
+    c.gtk_widget_set_visible(bar, 0);
+    const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
+    c.gtk_box_append(ui.cast(*c.GtkBox, box), ui.cast(*c.GtkWidget, banner));
+    c.gtk_box_append(ui.cast(*c.GtkBox, box), bar);
+    c.adw_toolbar_view_add_top_bar(toolbar_view, box);
+    return .{ .banner = banner, .bar = ui.cast(*c.GtkProgressBar, bar) };
 }
 
 /// Once `self` is where it stays
@@ -30,10 +38,20 @@ pub fn show(self: *Progress, owner: *anyopaque, title: [*:0]const u8, on_stop: ?
     c.adw_banner_set_title(self.banner, title);
     c.adw_banner_set_button_label(self.banner, if (on_stop != null) tr("_Stop") else null);
     c.adw_banner_set_revealed(self.banner, 1);
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.bar), 0);
 }
 
-pub fn update(self: *Progress, owner: *anyopaque, title: [*:0]const u8) void {
-    if (self.owner == owner) c.adw_banner_set_title(self.banner, title);
+/// How far work is, in steps such as pages
+pub const Steps = struct { done: usize, total: usize };
+
+/// With `steps`, the bar shows how far it is
+pub fn update(self: *Progress, owner: *anyopaque, title: [*:0]const u8, steps: ?Steps) void {
+    if (self.owner != owner) return;
+    c.adw_banner_set_title(self.banner, title);
+    if (steps) |s| if (s.total > 0) {
+        c.gtk_progress_bar_set_fraction(self.bar, @as(f64, @floatFromInt(@min(s.done, s.total))) / @as(f64, @floatFromInt(s.total)));
+    };
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.bar), @intFromBool(steps != null));
 }
 
 pub fn hide(self: *Progress, owner: *anyopaque) void {
@@ -41,6 +59,7 @@ pub fn hide(self: *Progress, owner: *anyopaque) void {
     self.owner = null;
     self.on_stop = null;
     c.adw_banner_set_revealed(self.banner, 0);
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.bar), 0);
 }
 
 fn onStopClicked(_: *c.AdwBanner, data: ?*anyopaque) callconv(.c) void {
