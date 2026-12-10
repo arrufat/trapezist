@@ -280,13 +280,15 @@ pub fn setNarrow(self: *Bar, narrow: bool) void {
         c.gtk_box_remove(self.options_row, self.options);
         c.gtk_box_insert_child_after(self.main_row, self.options, self.separator);
     }
-    c.gtk_widget_set_visible(self.separator, @intFromBool(!narrow));
     c.gtk_widget_set_visible(self.save_btn, @intFromBool(!narrow));
     self.syncOptionsRow();
 }
 
+/// The options shown below the tools when narrow, else after the separator, which goes
+/// with them when there are none
 fn syncOptionsRow(self: *Bar) void {
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.options_row), @intFromBool(self.narrow and self.has_options));
+    c.gtk_widget_set_visible(self.separator, @intFromBool(!self.narrow and self.has_options));
 }
 
 pub fn setTool(self: *Bar, tool: Tool) void {
