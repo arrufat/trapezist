@@ -119,19 +119,20 @@ pub fn create() Details {
     c.gtk_box_append(cast(*c.GtkBox, sel_btns), clear_sel_btn);
     c.gtk_box_append(cast(*c.GtkBox, multi_box), sel_btns);
 
-    const batch_list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
-    c.gtk_list_box_set_selection_mode(batch_list, c.GTK_SELECTION_NONE);
-    c.gtk_widget_add_css_class(cast(*c.GtkWidget, batch_list), "boxed-list");
+    // A list per section of the menus, those with tools for several files
     var batch_rows: [batch_count]*c.AdwActionRow = undefined;
     var n: usize = 0;
-    inline for (menus.tool_sections) |section| {
+    inline for (menus.tool_sections) |section| if (comptime hasBatch(section)) {
+        const batch_list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
+        c.gtk_list_box_set_selection_mode(batch_list, c.GTK_SELECTION_NONE);
+        c.gtk_widget_add_css_class(cast(*c.GtkWidget, batch_list), "boxed-list");
         inline for (section) |tool| if (tool.batch) {
             batch_rows[n] = toolRow(batch_list, tr(tool.label), tool.document.?);
             if (tool.ocr) c.gtk_widget_set_visible(cast(*c.GtkWidget, batch_rows[n]), @intFromBool(recognize.available()));
             n += 1;
         };
-    }
-    c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, batch_list));
+        c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, batch_list));
+    };
 
     const multi_scrolled = c.gtk_scrolled_window_new();
     c.gtk_scrolled_window_set_policy(cast(*c.GtkScrolledWindow, multi_scrolled), c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
@@ -186,6 +187,11 @@ pub fn connect(self: *Details) void {
 }
 
 /// Runs `action`, as "win.compress"
+fn hasBatch(section: []const menus.Tool) bool {
+    for (section) |tool| if (tool.batch) return true;
+    return false;
+}
+
 fn toolRow(list: *c.GtkListBox, title: [*:0]const u8, action: [*:0]const u8) *c.AdwActionRow {
     const row: *c.AdwActionRow = cast(*c.AdwActionRow, c.adw_action_row_new());
     c.adw_preferences_row_set_title(cast(*c.AdwPreferencesRow, row), title);

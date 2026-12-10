@@ -132,12 +132,7 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
     defer c.g_object_unref(slot);
     appendOrganize(slot);
     c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, slot));
-    const tools = toolsMenu();
-    defer c.g_object_unref(tools);
-    const tools_section = c.g_menu_new().?;
-    defer c.g_object_unref(tools_section);
-    c.g_menu_append_submenu(tools_section, tr("_Tools"), ui.cast(*c.GMenuModel, tools));
-    c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, tools_section));
+    appendToolsSubmenu(root, .document);
     appendButtons(root, &.{
         .{ i18n.mark("Zoom Out"), "win.zoom-out", "zoom-out-symbolic" },
         .{ i18n.mark("Actual Size"), "win.zoom-reset", "zoom-original-symbolic" },
@@ -239,32 +234,40 @@ pub const Picked = enum {
     }
 };
 
-/// Every tool, in sections, for every menu that lists them
+/// Every tool, in sections by purpose, for every menu that lists them; mnemonics unique
+/// across them, as the document's Tools menu has them all
 pub const tool_sections = [_][]const Tool{
     &.{.{ .label = i18n.mark("_Export…"), .document = "win.export", .files = .any, .batch = true }},
     &.{
         .{ .label = i18n.mark("_Merge PDFs…"), .document = "win.merge", .files = .pdfs, .batch = true },
         .{ .label = i18n.mark("_Split PDF…"), .document = "win.split", .files = .one_pdf },
     },
+    // The pages' shape
     &.{
-        .{ .label = i18n.mark("Co_mpress…"), .document = "win.compress", .files = .pdfs, .batch = true },
-        .{ .label = i18n.mark("_Flatten…"), .document = "win.flatten", .files = .pdfs, .batch = true },
-        .{ .label = i18n.mark("_Repair…"), .document = "win.repair", .files = .pdfs, .batch = true },
-    },
-    &.{
-        .{ .label = i18n.mark("Crop _Margins…"), .document = "win.crop-pages", .page = "win.page-crop", .files = .one_pdf },
-        .{ .label = i18n.mark("Recognize Te_xt…"), .document = "win.recognize-text", .page = "win.page-recognize-text", .files = .pdfs, .batch = true, .ocr = true },
-        .{ .label = i18n.mark("Remove Reco_gnized Text"), .document = "win.remove-recognized-text", .page = "win.page-remove-recognized-text", .files = .pdfs, .batch = true },
-        .{ .label = i18n.mark("_Number Pages…"), .document = "win.number-pages", .page = "win.page-numbering", .files = .one_pdf },
-        .{ .label = i18n.mark("Add _Watermark…"), .document = "win.add-watermark", .page = "win.page-watermark", .files = .pdfs, .batch = true },
-        .{ .label = i18n.mark("Add _Bates Numbers…"), .document = "win.add-bates-numbers", .page = "win.page-bates-numbers", .files = .pdfs, .batch = true },
+        .{ .label = i18n.mark("_Crop Margins…"), .document = "win.crop-pages", .page = "win.page-crop", .files = .one_pdf },
         .{ .label = i18n.mark("Pages per S_heet…"), .document = "win.n-up", .files = .pdfs, .batch = true },
         .{ .label = i18n.mark("Cu_t Pages…"), .document = "win.cut-pages", .files = .pdfs, .batch = true },
         .{ .label = i18n.mark("P_oster…"), .document = "win.poster", .files = .pdfs, .batch = true },
     },
+    // Marks on them
+    &.{
+        .{ .label = i18n.mark("_Number Pages…"), .document = "win.number-pages", .page = "win.page-numbering", .files = .one_pdf },
+        .{ .label = i18n.mark("Add _Watermark…"), .document = "win.add-watermark", .page = "win.page-watermark", .files = .pdfs, .batch = true },
+        .{ .label = i18n.mark("Add _Bates Numbers…"), .document = "win.add-bates-numbers", .page = "win.page-bates-numbers", .files = .pdfs, .batch = true },
+    },
+    &.{
+        .{ .label = i18n.mark("Recognize Te_xt…"), .document = "win.recognize-text", .page = "win.page-recognize-text", .files = .pdfs, .batch = true, .ocr = true },
+        .{ .label = i18n.mark("Remove Reco_gnized Text"), .document = "win.remove-recognized-text", .page = "win.page-remove-recognized-text", .files = .pdfs, .batch = true },
+    },
+    // The file
+    &.{
+        .{ .label = i18n.mark("Comp_ress…"), .document = "win.compress", .files = .pdfs, .batch = true },
+        .{ .label = i18n.mark("_Flatten…"), .document = "win.flatten", .files = .pdfs, .batch = true },
+        .{ .label = i18n.mark("Rep_air…"), .document = "win.repair", .files = .pdfs, .batch = true },
+    },
     &.{
         .{ .label = i18n.mark("_Protect with Password…"), .document = "win.protect", .files = .pdfs, .batch = true },
-        .{ .label = i18n.mark("_Remove Password…"), .document = "win.remove-password", .files = .one_pdf },
+        .{ .label = i18n.mark("Remove Passwor_d…"), .document = "win.remove-password", .files = .one_pdf },
     },
 };
 
@@ -276,7 +279,7 @@ pub const ToolsFor = union(enum) {
 };
 
 /// The tools that `menu` has, a section per group
-pub fn appendTools(root: *c.GMenu, menu: ToolsFor) void {
+fn appendTools(root: *c.GMenu, menu: ToolsFor) void {
     for (tool_sections) |section| {
         var entries: [16]Entry = undefined;
         var n: usize = 0;
@@ -294,11 +297,15 @@ pub fn appendTools(root: *c.GMenu, menu: ToolsFor) void {
     }
 }
 
-/// The document menu's Tools; caller unrefs the returned GMenu
-fn toolsMenu() *c.GMenu {
+/// A section holding the Tools submenu, of the tools `menu` has
+pub fn appendToolsSubmenu(root: *c.GMenu, menu: ToolsFor) void {
     const tools = c.g_menu_new().?;
-    appendTools(tools, .document);
-    return tools;
+    defer c.g_object_unref(tools);
+    appendTools(tools, menu);
+    const section = c.g_menu_new().?;
+    defer c.g_object_unref(section);
+    c.g_menu_append_submenu(section, tr("_Tools"), ui.cast(*c.GMenuModel, tools));
+    c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, section));
 }
 
 /// `tooltip` is already translated
@@ -311,7 +318,8 @@ pub fn menuButton(menu: *c.GMenu, icon: [*:0]const u8, tooltip: [*:0]const u8) *
     return btn;
 }
 
-/// Items use the action groups of `parent`'s ancestors
+/// Items use the action groups of `parent`'s ancestors. `parent` presents the popover in
+/// its size_allocate, as layout managers do, so that it grows to a submenu sliding in
 pub fn popupMenuAt(parent: *c.GtkWidget, menu: *c.GMenu, x: f64, y: f64) *c.GtkPopoverMenu {
     defer c.g_object_unref(menu);
     const popover = c.gtk_popover_menu_new_from_model(ui.cast(*c.GMenuModel, menu));
@@ -458,7 +466,7 @@ pub fn showThumbContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidge
     });
     setEnabled(window, "page-delete", can_delete);
     appendSection(root, &.{.{ i18n.mark("_Delete Page"), "win.page-delete" }});
-    appendTools(root, .page);
+    appendToolsSubmenu(root, .page);
     appendSection(root, &.{
         .{ i18n.mark("_Extract Page…"), "win.page-extract" },
         .{ i18n.mark("_Insert Pages From File…"), "win.page-insert-file" },

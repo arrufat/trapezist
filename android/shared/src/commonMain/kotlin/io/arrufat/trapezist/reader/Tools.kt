@@ -48,13 +48,14 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** The desktop's tools on the open PDF, each writing a copy named with its [suffix] */
+/** The desktop's tools on the open PDF, each writing a copy named with its [suffix]; in
+ *  the desktop's order, the file's tools before its password's */
 enum class PdfTool(val title: StringResource, val detail: StringResource, val action: StringResource, val icon: DrawableResource, val suffix: String) {
     Compress(Res.string.compress_pdf, Res.string.compress_detail, Res.string.compress, Res.drawable.ic_compress, "compressed"),
-    Protect(Res.string.protect_pdf, Res.string.protect_detail, Res.string.protect, Res.drawable.ic_lock, "protected"),
-    Unprotect(Res.string.remove_password, Res.string.remove_password_detail, Res.string.remove, Res.drawable.ic_lock_open, "unlocked"),
     Flatten(Res.string.flatten_pdf, Res.string.flatten_detail, Res.string.flatten, Res.drawable.ic_layers, "flattened"),
     Repair(Res.string.repair_pdf, Res.string.repair_detail, Res.string.repair, Res.drawable.ic_healing, "repaired"),
+    Protect(Res.string.protect_pdf, Res.string.protect_detail, Res.string.protect, Res.drawable.ic_lock, "protected"),
+    Unprotect(Res.string.remove_password, Res.string.remove_password_detail, Res.string.remove, Res.drawable.ic_lock_open, "unlocked"),
 }
 
 /** A tool's run, as the sheet asked for it: [password] opens the PDF, null for the document's own */

@@ -982,7 +982,7 @@ fn addCardActions(self: *StartPage) void {
         c.g_action_map_add_action(cast(*c.GActionMap, group), cast(*c.GAction, act));
     }
     // Where the menu pops up from
-    c.gtk_widget_insert_action_group(self.scrolled, "card", cast(*c.GActionGroup, group));
+    c.gtk_widget_insert_action_group(self.menuHost(), "card", cast(*c.GActionGroup, group));
 }
 
 fn openSelectedLocation(self: *StartPage) void {
@@ -1016,16 +1016,15 @@ fn showCardMenu(self: *StartPage, card: *c.GtkWidget, x: f64, y: f64) void {
     const root = c.g_menu_new().?;
     if (total == 1) menus.appendSection(root, &.{.{ i18n.mark("_Open"), "card.open" }});
 
-    menus.appendTools(root, .{ .files = .{ .total = total, .pdfs = pdf_count } });
+    menus.appendToolsSubmenu(root, .{ .files = .{ .total = total, .pdfs = pdf_count } });
 
     if (total == 1) menus.appendSection(root, &.{.{ i18n.mark("Open File _Location"), "card.open-location" }});
     menus.appendSection(root, &.{.{ i18n.mark("_Remove from Recent Documents"), "card.remove" }});
-    // From the scrolled window: a popover in the flow box would be taken for a card as it
-    // refreshes
+    const host = self.menuHost();
     const src: c.graphene_point_t = .{ .x = @floatCast(x), .y = @floatCast(y) };
     var dst = src;
-    _ = c.gtk_widget_compute_point(cast(*c.GtkWidget, self.grid), self.scrolled, &src, &dst);
-    const popover = menus.popupMenuAt(self.scrolled, root, dst.x, dst.y);
+    _ = c.gtk_widget_compute_point(cast(*c.GtkWidget, self.grid), host, &src, &dst);
+    const popover = menus.popupMenuAt(host, root, dst.x, dst.y);
     // Its cover open while the menu is up, as the pointer leaves the card for the menu
     if (coverOfCard(card)) |cover| {
         cover.held = true;
@@ -1033,6 +1032,13 @@ fn showCardMenu(self: *StartPage, card: *c.GtkWidget, x: f64, y: f64) void {
         // Kept, should the card go while the menu is up
         ui.connect(popover, "closed", &onCardMenuClosed, c.g_object_ref(card));
     }
+}
+
+/// The cards' menu's parent: the overlay over the scrolled window, not the flow box, whose
+/// refreshes would take a popover in it for a card; and laid out by a layout manager, which
+/// presents the popover again as it changes size, as a submenu slides in
+fn menuHost(self: *StartPage) *c.GtkWidget {
+    return c.gtk_widget_get_parent(self.scrolled).?;
 }
 
 /// The menu from the keyboard, under the focused card
