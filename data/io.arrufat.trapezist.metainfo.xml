@@ -66,6 +66,24 @@
   </branding>
 
   <releases>
+    <release version="0.3.0" date="2026-12-10">
+      <description>
+        <p>Edit the text already on a page, and new tools for laying out, marking and redacting pages.</p>
+        <ul>
+          <li>Retype lines and whole paragraphs in their own fonts, re-wrapped as you type</li>
+          <li>Watermarks and Bates numbers, placed by dragging them in a preview, on one document or several from the start page</li>
+          <li>Several pages on each sheet, and pages cut into pieces to print as posters</li>
+          <li>Redactions in a color of your choice, with overlay text such as "REDACTED"</li>
+          <li>Copy tables from a page or save them as CSV, and copy or save any area as an image</li>
+          <li>Attach files to a PDF, and save the files it carries</li>
+          <li>Who signed a PDF, and whether it changed since, in Properties</li>
+          <li>Page numbering as i, ii, iii or with a prefix, links on selected text, and export as SVG</li>
+          <li>Drop-down and list form fields</li>
+          <li>Annotations move and change only in edit mode, so reading can't change a document by mistake</li>
+          <li>Context menus by long press, the Menu key or Shift+F10, and better screen reader support</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-09">
       <description>
         <p>A start page with your recent documents, and two new PDF tools.</p>
