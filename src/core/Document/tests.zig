@@ -1314,6 +1314,39 @@ test "a line in two fonts is retyped in both, a new word in the font of the one 
     try std.testing.expectEqual(.sans, again.family);
 }
 
+test "of two objects of one font, the one giving its letters widths is retyped in" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_retype_split_font_test.pdf");
+    // /F1 is Helvetica with widths for figures only, as pdfTeX splits a font; the line is
+    // in /F2, all of Helvetica
+    const content = "BT /F1 12 Tf 72 600 Td (2024) Tj ET BT /F2 12 Tf 72 700 Td (Hello there) Tj ET";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 122 /Widths [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 556 556 556 556 556 556 556 556 556 556 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const line = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer line.deinit(alloc);
+    try doc.replaceText(0, line.band(), .{ .text = "Hello over there", .origin = line.origin });
+    // Spaced by the font's widths, so read back without spaces between letters
+    const again = doc.lineAt(alloc, 0, 80, 88) orelse return error.TestUnexpectedResult;
+    defer again.deinit(alloc);
+    try std.testing.expectEqualStrings("Hello over there", again.text);
+    const fz = mupdf.context(doc.root_ctx);
+    try std.testing.expectEqual(@as(c_int, 6), mc.pdf_to_num(fz, try pageObj(doc, "Resources/XObject/TpzMark1/Resources/Font/TpzText0")));
+}
+
+
 /// The object at `path` from page 0's dictionary
 fn pageObj(doc: *Document, path: [*:0]const u8) !*mc.pdf_obj {
     const fz = mupdf.context(doc.root_ctx);

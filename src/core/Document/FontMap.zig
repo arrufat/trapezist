@@ -47,8 +47,11 @@ pub fn isAlternate(self: FontMap, char: u21, gid: c_int) bool {
 const max_resources = 256;
 
 /// The font of page `page_obj`'s resources, or of the Form XObjects it draws, that MuPDF
-/// loaded as `font`; null if none is
+/// loaded as `font`; null if none is. Of several, as pdfTeX writes for one font program
+/// with codes split between them, the one drawing the most characters.
 pub fn find(fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator, page_obj: *mc.pdf_obj, font: *mc.fz_font) Error!?FontMap {
+    var best: ?FontMap = null;
+    errdefer if (best) |*b| b.deinit(fz, allocator);
     var digest: ?[16]u8 = null;
     var queue: std.ArrayList(*mc.pdf_obj) = .empty;
     defer queue.deinit(allocator);
@@ -70,8 +73,16 @@ pub fn find(fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator, pag
             if (!try sameFont(fz, desc.*.font, font, &digest)) continue;
             var map: FontMap = .{ .obj = mc.pdf_keep_obj(fz, obj).?, .flags = desc.*.flags };
             errdefer map.deinit(fz, allocator);
-            try map.fill(fz, allocator, desc);
-            return map;
+            const simple = try mupdf.get(fz, obj, "Subtype") != name("Type0");
+            try map.fill(fz, allocator, desc, simple);
+            if (best) |*b| {
+                if (b.codes.count() >= map.codes.count()) {
+                    map.deinit(fz, allocator);
+                    continue;
+                }
+                b.deinit(fz, allocator);
+            }
+            best = map;
         }
         // Forms drawn by this one, each once
         const xobjects = try mupdf.get(fz, res, "XObject");
@@ -82,7 +93,7 @@ pub fn find(fz: *mc.fz_context, pdf: *mc.pdf_document, allocator: Allocator, pag
             if (try mupdf.get(fz, xo, "Resources")) |r| try queue.append(allocator, r);
         }
     }
-    return null;
+    return best;
 }
 
 fn dictLen(fz: *mc.fz_context, dict: ?*mc.pdf_obj) mupdf.Error!usize {
@@ -109,21 +120,21 @@ fn sameFont(fz: *mc.fz_context, a: ?*mc.fz_font, b: *mc.fz_font, b_digest: *?[16
 const max_code_bytes = 2;
 
 /// Each character the font's ToUnicode (or encoding) gives a drawn glyph, from its
-/// lowest code
-fn fill(self: *FontMap, fz: *mc.fz_context, allocator: Allocator, desc: *mc.pdf_font_desc) Error!void {
+/// lowest code; for a `simple` font, only codes its widths give a width
+fn fill(self: *FontMap, fz: *mc.fz_context, allocator: Allocator, desc: *mc.pdf_font_desc, simple: bool) Error!void {
     const encoding: *mc.pdf_cmap = desc.encoding orelse return;
     const n: usize = @intCast(@max(0, encoding.codespace_len));
     for (encoding.codespace[0..@min(n, encoding.codespace.len)]) |range| {
         if (range.n < 1 or range.n > max_code_bytes) continue;
         var code: u32 = range.low;
         while (code <= range.high) : (code += 1) {
-            try self.add(fz, allocator, desc, code, @intCast(range.n));
+            try self.add(fz, allocator, desc, code, @intCast(range.n), simple);
             if (code == std.math.maxInt(u32)) break;
         }
     }
 }
 
-fn add(self: *FontMap, fz: *mc.fz_context, allocator: Allocator, desc: *mc.pdf_font_desc, code: u32, bytes: u8) Error!void {
+fn add(self: *FontMap, fz: *mc.fz_context, allocator: Allocator, desc: *mc.pdf_font_desc, code: u32, bytes: u8, simple: bool) Error!void {
     const cid = mc.pdf_lookup_cmap(desc.encoding, code);
     if (cid < 0) return;
     const char = unicodeOf(desc, cid);
@@ -131,6 +142,9 @@ fn add(self: *FontMap, fz: *mc.fz_context, allocator: Allocator, desc: *mc.pdf_f
     // Subsets may keep a code whose outline is gone
     if (!(if (char) |ch| isSpace(ch) else false) and !try mupdf.hasOutline(fz, desc.font, gid)) return;
     const hmtx = try mupdf.call(fz, .pdf_lookup_hmtx, .{ desc, cid });
+    // A simple font's dictionary leaves codes it doesn't use without a width, though its
+    // program may draw them
+    if (simple and hmtx.w == 0 and !(if (char) |ch| isSpace(ch) else false)) return;
     const entry: Code = .{ .code = code, .bytes = bytes, .gid = gid, .advance = @as(f32, @floatFromInt(hmtx.w)) / 1000 };
     const by_glyph = try self.glyphs.getOrPut(allocator, gid);
     if (!by_glyph.found_existing) by_glyph.value_ptr.* = entry;
