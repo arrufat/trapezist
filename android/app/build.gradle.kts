@@ -10,6 +10,11 @@ val trapezistRoot: File = rootDir.parentFile
 val zigVersion: String = Regex("""\.version = "([^"]+)"""")
     .find(trapezistRoot.resolve("build.zig.zon").readText())!!.groupValues[1]
 
+/** MAJOR.MINOR.PATCH as one number that grows with every release, 0.3.0 being 300 */
+val zigVersionCode: Int = zigVersion.substringBefore('-').split('.')
+    .map(String::toInt)
+    .let { (major, minor, patch) -> major * 10_000 + minor * 100 + patch }
+
 /** Android ABI to Zig target; Zig's default API level, 29, is below minSdk */
 val zigTargets = mapOf(
     "arm64-v8a" to "aarch64-linux-android",
@@ -30,7 +35,7 @@ android {
         minSdk = 33
         targetSdk = 37
         versionName = zigVersion
-        versionCode = 1
+        versionCode = zigVersionCode
         // The MuPDF AAR also carries 32-bit libraries, which libtrapezist isn't built for
         ndk {
             abiFilters += zigTargets.keys
