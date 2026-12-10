@@ -1347,6 +1347,21 @@ test "of two objects of one font, the one giving its letters widths is retyped i
 }
 
 
+test "LaTeX's abbreviated serif font names are taken for serif" {
+    const fz = mc.fz_new_context(null, null, mc.FZ_STORE_UNLIMITED) orelse return error.OutOfMemory;
+    defer mc.fz_drop_context(fz);
+    var len: c_int = 0;
+    const data = mc.fz_lookup_base14_font(fz, "Helvetica", &len) orelse return error.TestUnexpectedResult;
+    const buf = mc.fz_new_buffer_from_shared_data(fz, data, @intCast(len));
+    defer mc.fz_drop_buffer(fz, buf);
+    for ([_][*:0]const u8{ "RVLTKO+NimbusRomNo9L-Regu", "ABCDEF+CMR10" }) |font_name| {
+        const font = mc.fz_new_font_from_buffer(fz, font_name, buf, 0, 0) orelse return error.TestUnexpectedResult;
+        defer mc.fz_drop_font(fz, font);
+        try std.testing.expectEqual(.serif, mupdf.Base14.Style.of(fz, font, null).family);
+    }
+}
+
+
 /// The object at `path` from page 0's dictionary
 fn pageObj(doc: *Document, path: [*:0]const u8) !*mc.pdf_obj {
     const fz = mupdf.context(doc.root_ctx);

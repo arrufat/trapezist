@@ -137,7 +137,9 @@ pub const Base14 = enum {
                     .mono
                 else if (hasAny(font_name, &.{ "sans", "helvet", "arial", "gothic", "grotesk" }))
                     .sans
-                else if (hasAny(font_name, &.{ "serif", "times", "roman", "slab", "garamond", "georgia", "minion", "palatino", "cambria" }))
+                else if (hasAny(font_name, &.{ "serif", "times", "roman", "slab", "garamond", "georgia", "minion", "palatino", "cambria" }) or
+                    // As LaTeX embeds them: URW's Nimbus Roman abbreviated, Computer Modern
+                    hasAny(font_name, &.{ "nimbusrom", "cmr", "charter", "utopia", "bookman", "schlbk", "schoolbook", "baskerville", "libertine" }))
                     .serif
                 else if (pdf_flags) |flags|
                     // Serif, in PDF font descriptor flags
