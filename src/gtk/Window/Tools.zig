@@ -307,9 +307,9 @@ fn showRewrite(self: *Tools, kind: Kind) void {
             tools.repair.show(a, self.parent(), dirty_doc, broken, Tools, self, onRepairChosen);
         },
         .protect, .unprotect => self.unlock(kind),
-        .n_up => tools.n_up.show(a, w.io, self.parent(), self.sources.items, if (self.password.len > 0) self.password.slice() else null, dirty_doc, Tools, self, onNUpChosen),
-        .cut => tools.cut.show(a, w.io, self.parent(), self.sources.items, if (self.password.len > 0) self.password.slice() else null, dirty_doc, Tools, self, onCutChosen),
-        .poster => tools.poster.show(a, w.io, self.parent(), self.sources.items, if (self.password.len > 0) self.password.slice() else null, dirty_doc, Tools, self, onPosterChosen),
+        .n_up => tools.n_up.show(a, w.io, self.parent(), self.sources.items, self.passwordOrNull(), dirty_doc, Tools, self, onNUpChosen),
+        .cut => tools.cut.show(a, w.io, self.parent(), self.sources.items, self.passwordOrNull(), dirty_doc, Tools, self, onCutChosen),
+        .poster => tools.poster.show(a, w.io, self.parent(), self.sources.items, self.passwordOrNull(), dirty_doc, Tools, self, onPosterChosen),
         .watermark, .bates => watermarks.show(a, self.parent(), if (kind == .bates) .bates else .watermark, .{ .files = .{ .io = w.io, .paths = self.sources.items } }, Tools, self, onMarksChosen),
     }
 }
@@ -327,8 +327,13 @@ fn onMarksChosen(self: *Tools, opts: watermarks.Options) void {
     self.rewriteTo(.{ .marks = marks });
 }
 
+/// The password the files were opened with, if any
+fn passwordOrNull(self: *Tools) ?[:0]const u8 {
+    return if (self.password.len > 0) self.password.slice() else null;
+}
+
 fn onNUpChosen(self: *Tools, opts: tools.n_up.Options) void {
-    self.rewriteTo(.{ .n_up = opts });
+    self.rewriteTo(.{ .impose = .{ .n_up = opts } });
 }
 
 fn onCutChosen(self: *Tools, opts: tools.cut.Options) void {
@@ -336,7 +341,7 @@ fn onCutChosen(self: *Tools, opts: tools.cut.Options) void {
 }
 
 fn onPosterChosen(self: *Tools, opts: tools.poster.Options) void {
-    self.rewriteTo(.{ .poster = opts });
+    self.rewriteTo(.{ .impose = .{ .poster = opts } });
 }
 
 fn onCompressChosen(self: *Tools, opts: tools.compress.Options) void {
@@ -448,7 +453,7 @@ fn showSplit(self: *Tools) void {
     const path = self.sources.items[0];
     const ctx = Document.Files.newContext() orelse return w.showToast(tr("Couldn't open the PDF"));
     defer Document.freeContext(ctx);
-    const pw: ?[:0]const u8 = if (self.password.len > 0) self.password.slice() else null;
+    const pw = self.passwordOrNull();
     const count = Document.Files.pageCount(ctx, path, pw) catch {
         self.forget();
         return w.showToast(tr("Couldn't read the PDF. It may be password protected."));

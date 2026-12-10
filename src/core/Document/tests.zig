@@ -3074,7 +3074,7 @@ test "pages laid out four to a sheet land in rows from the top left, turned as s
     marks.setText("Number");
     const ctx = Document.Files.newContext().?;
     defer Document.freeContext(ctx);
-    try Document.Files.rewrite(io, ctx, src, dst, null, .{ .marks = marks, .n_up = .{ .per_sheet = 4, .margin = 10, .borders = true } });
+    try Document.Files.rewrite(io, ctx, src, dst, null, .{ .marks = marks, .impose = .{ .n_up = .{ .per_sheet = 4, .margin = 10, .borders = true } } });
 
     const doc = try Document.open(alloc, io, dst, null, &err_buf);
     defer doc.deinit();
@@ -3386,7 +3386,7 @@ test "a poster prints each part of the page on its own sheet, labelled" {
 
     const ctx = Document.Files.newContext().?;
     defer Document.freeContext(ctx);
-    try Document.Files.rewrite(io, ctx, src, dst, null, .{ .poster = .{ .scale = 2, .margin = 28.35, .overlap = 28.35 } });
+    try Document.Files.rewrite(io, ctx, src, dst, null, .{ .impose = .{ .poster = .{ .scale = 2, .margin = 28.35, .overlap = 28.35 } } });
 
     const doc = try Document.open(alloc, io, dst, null, &err_buf);
     defer doc.deinit();

@@ -268,6 +268,7 @@ extern "C" {
     GET(pdf_obj *, pdf_dict_get, (fz_context *fz, pdf_obj *obj, pdf_obj *key), (fz, obj, key)) \
     GET(pdf_obj *, pdf_dict_get_inheritable, (fz_context *fz, pdf_obj *obj, pdf_obj *key), (fz, obj, key)) \
     GET(pdf_obj *, pdf_dict_put_dict, (fz_context *fz, pdf_obj *obj, pdf_obj *key, int capacity), (fz, obj, key, capacity)) \
+    GET(pdf_obj *, pdf_dict_put_array, (fz_context *fz, pdf_obj *obj, pdf_obj *key, int capacity), (fz, obj, key, capacity)) \
     GET(const char *, pdf_dict_get_name, (fz_context *fz, pdf_obj *obj, pdf_obj *key), (fz, obj, key)) \
     GET(float, pdf_dict_get_real, (fz_context *fz, pdf_obj *obj, pdf_obj *key), (fz, obj, key)) \
     GET(fz_rect, pdf_dict_get_rect, (fz_context *fz, pdf_obj *obj, pdf_obj *key), (fz, obj, key)) \

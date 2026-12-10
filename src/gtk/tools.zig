@@ -16,6 +16,17 @@ pub const n_up = @import("tools/n_up.zig");
 pub const cut = @import("tools/cut.zig");
 pub const poster = @import("tools/poster.zig");
 
+/// Paper sizes, width and height in points, portrait
+pub const papers = [_][2]f32{ .{ 595.28, 841.89 }, .{ 841.89, 1190.55 }, .{ 612, 792 }, .{ 612, 1008 } };
+pub const paper_labels = [_:null]?[*:0]const u8{
+    "A4",
+    "A3",
+    // Translators: US Letter paper
+    i18n.mark("Letter"),
+    // Translators: US Legal paper
+    i18n.mark("Legal"),
+};
+
 pub fn Callback(comptime Options: type) type {
     return struct {
         target: *anyopaque,

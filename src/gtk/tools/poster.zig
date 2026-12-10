@@ -8,7 +8,6 @@ const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
-const n_up = @import("n_up.zig");
 const preview_pane = @import("preview.zig");
 const Document = @import("core").Document;
 const PT_PER_MM = @import("core").geometry.PT_PER_MM;
@@ -68,7 +67,7 @@ pub fn show(
     const preview = preview_pane.besideSettings(d);
 
     const g = d.group(null, tr("Each page is printed larger, over as few sheets as fit, to trim and glue together"));
-    const paper = rows.comboRow(g, tr("Sheet Size"), &n_up.paper_labels, last.paper);
+    const paper = rows.comboRow(g, tr("Sheet Size"), &tools.paper_labels, last.paper);
     const size = rows.comboRow(g, tr("Size"), &size_labels, last.size);
     const scale = rows.spinRow(g, tr("Scale"), null, 100, 1000, last.scale);
     rows.setUnit(scale, "%");
@@ -78,12 +77,6 @@ pub fn show(
     const overlap = rows.spinRow(g, tr("Overlap"), tr("Printed on both neighboring sheets, to glue one over the other"), 0, 50, last.overlap_mm);
     rows.setUnit(overlap, "mm");
     const marks = rows.switchRow(g, tr("Cut Marks and Labels"), tr("Where to trim, and each sheet's place, in the margins"), last.marks);
-
-    var err_buf: [256]u8 = undefined;
-    const doc: ?*Document = if (paths.len > 0)
-        Document.open(allocator, io, paths[0], password, &err_buf) catch null
-    else
-        null;
 
     state.* = .{
         .allocator = allocator,
@@ -97,13 +90,10 @@ pub fn show(
         .overlap = overlap,
         .marks = marks,
         .preview = preview,
-        .doc = doc,
+        .doc = null,
     };
+    state.doc = state.preview.openFirst(allocator, io, paths, password);
     state.preview.connect(State, state, goTo, &onDraw);
-    if (paths.len > 1) {
-        c.gtk_label_set_text(ui.cast(*c.GtkLabel, preview.name), ui.basename(paths[0]).ptr);
-        c.gtk_widget_set_visible(preview.name, 1);
-    }
     for ([_]*c.GObject{ ui.cast(*c.GObject, paper), ui.cast(*c.GObject, size) }) |row|
         ui.connect(row, "notify::selected", &onChanged, state);
     for ([_]*c.GObject{ ui.cast(*c.GObject, scale), ui.cast(*c.GObject, sheets), ui.cast(*c.GObject, margin), ui.cast(*c.GObject, overlap) }) |row|
@@ -117,7 +107,7 @@ pub fn show(
 
 /// Null for by scale
 fn fitOf(state: *State) ?Options.Fit {
-    const n: u8 = @intFromFloat(std.math.clamp(@round(c.adw_spin_row_get_value(state.sheets)), 1, 20));
+    const n = rows.whole(u8, state.sheets, 1, 20);
     return switch (c.adw_combo_row_get_selected(state.size)) {
         1 => .{ .across = n },
         2 => .{ .down = n },
@@ -127,11 +117,11 @@ fn fitOf(state: *State) ?Options.Fit {
 
 fn optionsOf(state: *State) Options {
     return .{
-        .sheet = n_up.papers[@min(c.adw_combo_row_get_selected(state.paper), n_up.papers.len - 1)],
+        .sheet = tools.papers[@min(c.adw_combo_row_get_selected(state.paper), tools.papers.len - 1)],
         .scale = @floatCast(c.adw_spin_row_get_value(state.scale) / 100),
         .fit = fitOf(state),
-        .margin = @floatCast(c.adw_spin_row_get_value(state.margin) * PT_PER_MM),
-        .overlap = @floatCast(c.adw_spin_row_get_value(state.overlap) * PT_PER_MM),
+        .margin = rows.points(state.margin),
+        .overlap = rows.points(state.overlap),
         .marks = rows.isOn(state.marks),
     };
 }
@@ -145,10 +135,7 @@ fn sheetsOf(state: *State) ?Options.Sheets {
 }
 
 fn goTo(state: *State, index: usize) void {
-    const pages = if (state.doc) |doc| @max(1, doc.pageCount()) else 1;
-    const i = @min(index, pages - 1);
-    var buf: [64]u8 = undefined;
-    state.preview.show(i18n.print(&buf, tr("Page %d"), .{@as(c_int, @intCast(i + 1))}).ptr, i, pages);
+    _ = state.preview.showPage(state.doc, index);
     showSize(state);
 }
 
@@ -205,29 +192,21 @@ fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c
     const state = ui.cast(*State, data.?);
     const cr = cr_opt orelse return;
     const doc = state.doc orelse return;
+    const at = preview_pane.drawPage(cr, area, width, height, doc, state.preview.index, &state.drawn) orelse return;
     const l = sheetsOf(state) orelse return;
-    const page = @min(state.preview.index, doc.pageCount() - 1);
-    const size = doc.page_sizes[page];
-    const at = preview_pane.drawSheet(cr, width, height, size.width, size.height) orelse return;
-
-    const sf = preview_pane.scaleFactor(area);
-    const px: c_int = @intFromFloat(@round(at.w * sf));
-    if (state.drawn.get(doc, page, at.fit * sf, px)) |p| p.paint(cr, at.x, at.y, sf);
 
     // On the page, so in its points: the poster's over the scale
-    const s = l.poster_w / size.width;
+    const s = l.scale;
     var pieces: [144][4]f32 = undefined;
-    var label_bufs: [144][8:0]u8 = undefined;
+    var label_bufs: [144][8]u8 = undefined;
     var labels: [144][:0]const u8 = undefined;
-    var n: usize = 0;
-    for (0..l.rows) |row| for (0..l.cols) |col| {
-        if (n == pieces.len) break;
+    const n = @min(l.sheets(), pieces.len);
+    for (0..n) |k| {
+        const col = k % l.cols;
+        const row = k / l.cols;
         const part = l.part(col, row);
-        pieces[n] = .{ part[0] / s, part[1] / s, part[2] / s, part[3] / s };
-        const name = Options.label(label_bufs[n][0..7], col, row);
-        label_bufs[n][name.len] = 0;
-        labels[n] = label_bufs[n][0..name.len :0];
-        n += 1;
-    };
+        pieces[k] = .{ part[0] / s, part[1] / s, part[2] / s, part[3] / s };
+        labels[k] = Options.label(&label_bufs[k], col, row);
+    }
     preview_pane.drawPieces(cr, at, pieces[0..n], labels[0..n]);
 }

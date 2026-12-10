@@ -79,6 +79,27 @@ pub const Preview = struct {
         c.gtk_range_set_value(range, @floatFromInt(index));
         c.gtk_widget_queue_draw(self.area);
     }
+
+    /// Page `index` of `doc`, or its last, labelled "Page N"; the index shown
+    pub fn showPage(self: *Preview, doc: ?*Document, index: usize) usize {
+        const pages = if (doc) |d| @max(1, d.pageCount()) else 1;
+        const i = @min(index, pages - 1);
+        var buf: [64]u8 = undefined;
+        self.show(i18n.print(&buf, tr("Page %d"), .{@as(c_int, @intCast(i + 1))}).ptr, i, pages);
+        return i;
+    }
+
+    /// The first of `paths`, opened with `password` for the preview, null if it won't
+    /// open; its name shown when there are several
+    pub fn openFirst(self: *Preview, allocator: std.mem.Allocator, io: std.Io, paths: []const [:0]const u8, password: ?[:0]const u8) ?*Document {
+        if (paths.len == 0) return null;
+        if (paths.len > 1) {
+            c.gtk_label_set_text(ui.cast(*c.GtkLabel, self.name), ui.basename(paths[0]).ptr);
+            c.gtk_widget_set_visible(self.name, 1);
+        }
+        var err_buf: [256]u8 = undefined;
+        return Document.open(allocator, io, paths[0], password, &err_buf) catch null;
+    }
 };
 
 /// A sheet `width` by `height` fitted in the area, in its pixels; `fit` scales to them
@@ -245,9 +266,22 @@ pub const Cached = struct {
     }
 };
 
+/// Page `index` of `doc`, or its last, fitted in the area and drawn, rendered through
+/// `cached`; where, or null if there is no room or no page
+pub fn drawPage(cr: *c.cairo_t, area: ?*c.GtkDrawingArea, width: c_int, height: c_int, doc: *Document, index: usize, cached: *Cached) ?Sheet {
+    if (doc.pageCount() == 0) return null;
+    const page = @min(index, doc.pageCount() - 1);
+    const size = doc.page_sizes[page];
+    const at = drawSheet(cr, width, height, size.width, size.height) orelse return null;
+    const sf = scaleFactor(area);
+    if (cached.get(doc, page, at.fit * sf, @intFromFloat(@round(at.w * sf)))) |p| p.paint(cr, at.x, at.y, sf);
+    return at;
+}
+
 /// Pieces of a sheet drawn at `at`, each x0, y0, x1, y1 in its points from the top left:
-/// where they overlap shaded, their edges dashed, and each labelled in its middle
-pub fn drawPieces(cr: *c.cairo_t, at: Sheet, pieces: []const [4]f32, labels: []const [:0]const u8) void {
+/// where they overlap shaded, their edges dashed, and each labelled in its middle with
+/// `labels`, or numbered from 1
+pub fn drawPieces(cr: *c.cairo_t, at: Sheet, pieces: []const [4]f32, labels: ?[]const [:0]const u8) void {
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
     c.cairo_rectangle(cr, at.x, at.y, at.w, at.h);
@@ -288,7 +322,9 @@ pub fn drawPieces(cr: *c.cairo_t, at: Sheet, pieces: []const [4]f32, labels: []c
     c.cairo_set_dash(cr, null, 0, 0);
 
     c.cairo_select_font_face(cr, "sans-serif", c.CAIRO_FONT_SLANT_NORMAL, c.CAIRO_FONT_WEIGHT_BOLD);
-    for (pieces, labels) |p, label| {
+    for (pieces, 0..) |p, i| {
+        var buf: [16]u8 = undefined;
+        const label = if (labels) |l| l[i] else std.fmt.bufPrintSentinel(&buf, "{d}", .{i + 1}, 0) catch unreachable;
         const r = Px.rect(at, p);
         const radius = std.math.clamp(@min(r[2] - r[0], r[3] - r[1]) * 0.22, 6.0, 14.0);
         c.cairo_set_font_size(cr, radius * 1.1);

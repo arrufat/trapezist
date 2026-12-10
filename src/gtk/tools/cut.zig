@@ -10,7 +10,6 @@ const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
 const preview_pane = @import("preview.zig");
 const Document = @import("core").Document;
-const PT_PER_MM = @import("core").geometry.PT_PER_MM;
 
 pub const Options = Document.Files.Cut;
 
@@ -69,12 +68,6 @@ pub fn show(
     rows.setUnit(overlap, "mm");
     const rtl = rows.switchRow(g, tr("Right to Left"), tr("The right piece first, as for books read right to left"), last.rtl);
 
-    var err_buf: [256]u8 = undefined;
-    const doc: ?*Document = if (paths.len > 0)
-        Document.open(allocator, io, paths[0], password, &err_buf) catch null
-    else
-        null;
-
     state.* = .{
         .allocator = allocator,
         .dialog = d,
@@ -85,13 +78,10 @@ pub fn show(
         .overlap = overlap,
         .rtl = rtl,
         .preview = preview,
-        .doc = doc,
+        .doc = null,
     };
+    state.doc = state.preview.openFirst(allocator, io, paths, password);
     state.preview.connect(State, state, goTo, &onDraw);
-    if (paths.len > 1) {
-        c.gtk_label_set_text(ui.cast(*c.GtkLabel, preview.name), ui.basename(paths[0]).ptr);
-        c.gtk_widget_set_visible(preview.name, 1);
-    }
     ui.connect(how, "notify::selected", &onChanged, state);
     for ([_]*c.GObject{ ui.cast(*c.GObject, cols_row), ui.cast(*c.GObject, rows_row), ui.cast(*c.GObject, overlap) }) |row|
         ui.connect(row, "notify::value", &onChanged, state);
@@ -108,20 +98,14 @@ fn grid(state: *State) bool {
 
 fn optionsOf(state: *State) Options {
     return .{
-        .grid = if (grid(state)) .{
-            @intFromFloat(std.math.clamp(@round(c.adw_spin_row_get_value(state.cols)), 1, 10)),
-            @intFromFloat(std.math.clamp(@round(c.adw_spin_row_get_value(state.rows)), 1, 10)),
-        } else null,
-        .overlap = @floatCast(c.adw_spin_row_get_value(state.overlap) * PT_PER_MM),
+        .grid = if (grid(state)) .{ rows.whole(u8, state.cols, 1, 10), rows.whole(u8, state.rows, 1, 10) } else null,
+        .overlap = rows.points(state.overlap),
         .rtl = rows.isOn(state.rtl),
     };
 }
 
 fn goTo(state: *State, index: usize) void {
-    const pages = if (state.doc) |doc| @max(1, doc.pageCount()) else 1;
-    const i = @min(index, pages - 1);
-    var buf: [64]u8 = undefined;
-    state.preview.show(i18n.print(&buf, tr("Page %d"), .{@as(c_int, @intCast(i + 1))}).ptr, i, pages);
+    _ = state.preview.showPage(state.doc, index);
 }
 
 fn update(state: *State) void {
@@ -156,27 +140,13 @@ fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c
     const state = ui.cast(*State, data.?);
     const cr = cr_opt orelse return;
     const doc = state.doc orelse return;
-    if (doc.pageCount() == 0) return;
-    const page = @min(state.preview.index, doc.pageCount() - 1);
-    const size = doc.page_sizes[page];
-    const at = preview_pane.drawSheet(cr, width, height, size.width, size.height) orelse return;
-
-    const sf = preview_pane.scaleFactor(area);
-    const px: c_int = @intFromFloat(@round(at.w * sf));
-    if (state.drawn.get(doc, page, at.fit * sf, px)) |p| p.paint(cr, at.x, at.y, sf);
+    const at = preview_pane.drawPage(cr, area, width, height, doc, state.preview.index, &state.drawn) orelse return;
+    const size = doc.page_sizes[@min(state.preview.index, doc.pageCount() - 1)];
 
     const opts = optionsOf(state);
-    const g = opts.gridFor(size.width, size.height);
+    // Up to 10 by 10, as the rows allow
     var pieces: [100][4]f32 = undefined;
-    var label_bufs: [100][4:0]u8 = undefined;
-    var labels: [100][:0]const u8 = undefined;
-    var n: usize = 0;
-    for (0..g[1]) |row| for (0..g[0]) |ci| {
-        if (n == pieces.len) break;
-        const col = if (opts.rtl) g[0] - 1 - ci else ci;
-        pieces[n] = opts.piece(size.width, size.height, col, row);
-        labels[n] = std.fmt.bufPrintSentinel(&label_bufs[n], "{d}", .{n + 1}, 0) catch "";
-        n += 1;
-    };
-    if (n > 1) preview_pane.drawPieces(cr, at, pieces[0..n], labels[0..n]);
+    const n = opts.count(size.width, size.height);
+    for (pieces[0..n], 0..) |*p, k| p.* = opts.pieceAt(size.width, size.height, k);
+    if (n > 1) preview_pane.drawPieces(cr, at, pieces[0..n], null);
 }

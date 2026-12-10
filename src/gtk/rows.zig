@@ -6,6 +6,7 @@ const c = @import("c");
 const ui = @import("ui.zig");
 const i18n = @import("i18n.zig");
 const tr = i18n.tr;
+const PT_PER_MM = @import("core").geometry.PT_PER_MM;
 
 pub fn group(page: *c.AdwPreferencesPage, title: ?[*:0]const u8, description: ?[*:0]const u8) *c.AdwPreferencesGroup {
     const g = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
@@ -67,6 +68,16 @@ fn onSpinScroll(_: *c.GtkEventControllerScroll, _: f64, dy: f64, data: ?*anyopaq
     const v = c.gtk_adjustment_get_value(adj) - dy * c.gtk_adjustment_get_step_increment(adj);
     c.adw_spin_row_set_value(row, std.math.clamp(v, c.gtk_adjustment_get_lower(adj), c.gtk_adjustment_get_upper(adj)));
     return 1;
+}
+
+/// A spin row's value as a whole number, from `min` to `max`
+pub fn whole(comptime T: type, row: *c.AdwSpinRow, min: T, max: T) T {
+    return @intFromFloat(std.math.clamp(@round(c.adw_spin_row_get_value(row)), @as(f64, @floatFromInt(min)), @as(f64, @floatFromInt(max))));
+}
+
+/// A spin row's value in millimeters, in points
+pub fn points(row: *c.AdwSpinRow) f32 {
+    return @floatCast(c.adw_spin_row_get_value(row) * PT_PER_MM);
 }
 
 /// Shows the value followed by `unit`, as "12 mm", and still reads a bare number

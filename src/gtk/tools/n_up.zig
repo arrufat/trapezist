@@ -10,35 +10,16 @@ const rows = @import("../rows.zig");
 const tools = @import("../tools.zig");
 const preview_pane = @import("preview.zig");
 const Document = @import("core").Document;
-const PT_PER_MM = @import("core").geometry.PT_PER_MM;
 
 pub const Options = Document.Files.NUp;
 
 const counts = [_]u8{ 2, 4, 6, 9, 16 };
 const count_labels = [_:null]?[*:0]const u8{ "2", "4", "6", "9", "16" };
 
-/// Paper sizes, width and height in points, portrait
-pub const papers = [_][2]f32{ .{ 595.28, 841.89 }, .{ 841.89, 1190.55 }, .{ 612, 792 }, .{ 612, 1008 } };
-pub const paper_labels = [_:null]?[*:0]const u8{
-    "A4",
-    "A3",
-    // Translators: US Letter paper
-    i18n.mark("Letter"),
-    // Translators: US Legal paper
-    i18n.mark("Legal"),
-};
-
-/// Null keeps the first page's size
-const sheets = blk: {
-    var all: [papers.len + 1]?[2]f32 = undefined;
-    all[0] = null;
-    for (papers, all[1..]) |p, *s| s.* = p;
-    break :blk all;
-};
 const sheet_labels = [_:null]?[*:0]const u8{
     // Translators: the sheets are as large as the pages put on them
     i18n.mark("Same as the Pages"),
-} ++ paper_labels;
+} ++ tools.paper_labels;
 
 /// The last choices, kept for the session
 var last: struct { count: usize = 1, sheet: usize = 0, margin_mm: f64 = 5, borders: bool = false } = .{};
@@ -96,12 +77,6 @@ pub fn show(
     rows.setUnit(margin, "mm");
     const borders = rows.switchRow(g, tr("Borders"), tr("A thin line around each page"), last.borders);
 
-    var err_buf: [256]u8 = undefined;
-    const doc: ?*Document = if (paths.len > 0)
-        Document.open(allocator, io, paths[0], password, &err_buf) catch null
-    else
-        null;
-
     state.* = .{
         .allocator = allocator,
         .dialog = d,
@@ -111,13 +86,10 @@ pub fn show(
         .margin = margin,
         .borders = borders,
         .preview = preview,
-        .doc = doc,
+        .doc = null,
     };
+    state.doc = state.preview.openFirst(allocator, io, paths, password);
     state.preview.connect(State, state, goTo, &onDraw);
-    if (paths.len > 1) {
-        c.gtk_label_set_text(ui.cast(*c.GtkLabel, preview.name), ui.basename(paths[0]).ptr);
-        c.gtk_widget_set_visible(preview.name, 1);
-    }
     for ([_]*c.GObject{ ui.cast(*c.GObject, count), ui.cast(*c.GObject, sheet) }) |row| ui.connect(row, "notify::selected", &onChanged, state);
     ui.connect(margin, "notify::value", &onChanged, state);
     ui.connect(borders, "notify::active", &onChanged, state);
@@ -130,8 +102,12 @@ pub fn show(
 fn optionsOf(state: *State) Options {
     return .{
         .per_sheet = counts[@min(c.adw_combo_row_get_selected(state.count), counts.len - 1)],
-        .sheet = sheets[@min(c.adw_combo_row_get_selected(state.sheet), sheets.len - 1)],
-        .margin = @floatCast(c.adw_spin_row_get_value(state.margin) * PT_PER_MM),
+        // After Same as the Pages
+        .sheet = switch (c.adw_combo_row_get_selected(state.sheet)) {
+            0 => null,
+            else => |i| tools.papers[@min(i - 1, tools.papers.len - 1)],
+        },
+        .margin = rows.points(state.margin),
         .borders = rows.isOn(state.borders),
     };
 }

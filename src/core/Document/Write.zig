@@ -191,12 +191,18 @@ pub const Rewrite = struct {
     marks: ?Marks = null,
     /// Set to the source's page count
     page_count: ?*usize = null,
-    /// Write the pages several to a sheet instead
-    n_up: ?NUp = null,
     /// Cut each page into pieces, each a page of its own
     cut: ?Cut = null,
-    /// Print each page larger, over several sheets
-    poster: ?Poster = null,
+    /// Write the pages onto new sheets instead, after the rest
+    impose: ?Imposition = null,
+};
+
+/// The pages laid out on new sheets
+pub const Imposition = union(enum) {
+    /// Several to a sheet
+    n_up: NUp,
+    /// Each larger, over several sheets
+    poster: Poster,
 };
 
 /// Each page cut into pieces, each a page of its own, as `mutool poster`: for scanned
@@ -222,6 +228,20 @@ pub const Cut = struct {
         const x = span(w, g[0], opts.overlap, col);
         const y = span(h, g[1], opts.overlap, row);
         return .{ x[0], y[0], x[1], y[1] };
+    }
+
+    /// How many pieces a page shown `w` by `h` is cut into
+    pub fn count(opts: Cut, w: f32, h: f32) usize {
+        const g = opts.gridFor(w, h);
+        return g[0] * g[1];
+    }
+
+    /// Piece `k` in reading order, rows from the top and columns from the left, or from
+    /// the right for `rtl`, as `piece` has it
+    pub fn pieceAt(opts: Cut, w: f32, h: f32, k: usize) [4]f32 {
+        const cols = opts.gridFor(w, h)[0];
+        const col = k % cols;
+        return opts.piece(w, h, if (opts.rtl) cols - 1 - col else col, k / cols);
     }
 
     /// Part `i` of `n` along `len`, neighbors sharing `overlap`
@@ -264,6 +284,8 @@ pub const Poster = struct {
         /// The poster's size
         poster_w: f32,
         poster_h: f32,
+        /// Left blank around each sheet
+        margin: f32,
         /// What each sheet holds of it, inside the margins
         area_w: f32,
         area_h: f32,
@@ -312,6 +334,7 @@ pub const Poster = struct {
             .rows = count(ph, ah, ov),
             .poster_w = pw,
             .poster_h = ph,
+            .margin = margin,
             .area_w = aw,
             .area_h = ah,
             .overlap = ov,
@@ -325,7 +348,7 @@ pub const Poster = struct {
     }
 
     /// Sheet `col`, `row`'s label, "A1" for the top left, into `buf`
-    pub fn label(buf: []u8, col: usize, row: usize) []const u8 {
+    pub fn label(buf: []u8, col: usize, row: usize) [:0]const u8 {
         var letters: [8]u8 = undefined;
         var n = row + 1;
         var i: usize = letters.len;
@@ -335,7 +358,7 @@ pub const Poster = struct {
             letters[i] = 'A' + @as(u8, @intCast(n % 26));
             n /= 26;
         }
-        return std.fmt.bufPrint(buf, "{s}{d}", .{ letters[i..], col + 1 }) catch buf[0..0];
+        return std.fmt.bufPrintSentinel(buf, "{s}{d}", .{ letters[i..], col + 1 }, 0) catch "";
     }
 };
 
@@ -424,7 +447,10 @@ pub fn rewrite(fz: *Context, src: Source, password: ?[*:0]const u8, dest: Dest, 
     if (rw.images) |images| try mupdf.call(fz, .pdf_rewrite_images, .{ doc, images });
     if (rw.subset_fonts) try mupdf.call(fz, .pdf_subset_fonts, .{ doc, @as(c_int, 0), null });
     if (rw.cut) |cut| try cutPages(fz, doc, cut);
-    const out_doc = if (rw.n_up) |n| try nUp(fz, doc, n) else if (rw.poster) |p| try poster(fz, doc, p) else doc;
+    const out_doc = if (rw.impose) |impose| switch (impose) {
+        .n_up => |n| try nUp(fz, doc, n),
+        .poster => |p| try poster(fz, doc, p),
+    } else doc;
     defer if (out_doc != doc) mc.pdf_drop_document(fz, out_doc);
     switch (dest) {
         .path => |path| try mupdf.call(fz, .pdf_save_document, .{ out_doc, path, write }),
@@ -448,33 +474,37 @@ fn cutPages(fz: *Context, doc: *Pdf, opts: Cut) mupdf.Error!void {
     const allocator = std.heap.c_allocator;
     var boxes: std.ArrayList(mc.fz_rect) = .empty;
     defer boxes.deinit(allocator);
+    var owners: std.ArrayList(usize) = .empty;
+    defer owners.deinit(allocator);
     for (0..count) |p| {
         const page_obj = try mupdf.call(fz, .pdf_lookup_page_obj, .{ doc, @as(c_int, @intCast(p)) }) orelse return mupdf.fail(fz, "No such page");
         try mupdf.call(fz, .pdf_flatten_inheritable_page_items, .{page_obj});
-        const rot = try pageRotation(fz, page_obj);
-        var box = try mupdf.call(fz, .pdf_dict_get_rect, .{ page_obj, mupdf.pdfName("MediaBox") });
-        if (mc.fz_is_empty_rect(box) != 0) box = .{ .x0 = 0, .y0 = 0, .x1 = 612, .y1 = 792 };
-        const crop = try mupdf.call(fz, .pdf_dict_get_rect, .{ page_obj, mupdf.pdfName("CropBox") });
-        if (mc.fz_is_empty_rect(crop) == 0) box = mc.fz_intersect_rect(box, crop);
-        const unit = try mupdf.call(fz, .pdf_to_real, .{try mupdf.get(fz, page_obj, "UserUnit")});
-
-        // In the page's units, as shown
-        const turned = rot == 90 or rot == 270;
-        const w = if (turned) box.y1 - box.y0 else box.x1 - box.x0;
-        const h = if (turned) box.x1 - box.x0 else box.y1 - box.y0;
-        var in_units = opts;
-        if (unit > 0) in_units.overlap /= unit;
-        const g = opts.gridFor(w, h);
+        // Pieces are cut from the page as shown, in points, then turned back into its own space
+        var box: mc.fz_rect = undefined;
+        var ctm: mc.fz_matrix = undefined;
+        try mupdf.call(fz, .pdf_page_obj_transform, .{ page_obj, &box, &ctm });
+        const shown = mc.fz_transform_rect(box, ctm);
+        const w = shown.x1 - shown.x0;
+        const h = shown.y1 - shown.y0;
+        const to_page = mc.fz_concat(mc.fz_translate(shown.x0, shown.y0), mc.fz_invert_matrix(ctm));
 
         boxes.clearRetainingCapacity();
-        for (0..g[1]) |row| for (0..g[0]) |ci| {
-            const col = if (opts.rtl) g[0] - 1 - ci else ci;
-            boxes.append(allocator, unturn(box, rot, in_units.piece(w, h, col, row))) catch return mupdf.fail(fz, "Out of memory");
-        };
+        for (0..opts.count(w, h)) |k| {
+            const t = opts.pieceAt(w, h, k);
+            const r = mc.fz_transform_rect(.{ .x0 = t[0], .y0 = t[1], .x1 = t[2], .y1 = t[3] }, to_page);
+            boxes.append(allocator, r) catch return mupdf.fail(fz, "Out of memory");
+        }
 
+        // Each annotation goes on one piece, worked out once
         const annots = mc.pdf_keep_obj(fz, try mupdf.get(fz, page_obj, "Annots"));
         defer mc.pdf_drop_obj(fz, annots);
         const n_annots = try mupdf.arrayLen(fz, annots);
+        owners.clearRetainingCapacity();
+        for (0..n_annots) |i| {
+            const annot = try mupdf.arrayGet(fz, annots, i);
+            const owner = if (annot) |a| try pieceOf(fz, a, boxes.items) else boxes.items.len;
+            owners.append(allocator, owner) catch return mupdf.fail(fz, "Out of memory");
+        }
         for (boxes.items, 0..) |mb, k| {
             const piece = if (k == 0) mc.pdf_keep_obj(fz, page_obj) orelse return mupdf.fail(fz, "No such page") else blk: {
                 const copy = try mupdf.call(fz, .pdf_copy_dict, .{page_obj}) orelse return mupdf.fail(fz, "Out of memory");
@@ -498,19 +528,15 @@ fn cutPages(fz: *Context, doc: *Pdf, opts: Cut) mupdf.Error!void {
                 // The structure tree has the page's content once, under the first piece
                 try mupdf.call(fz, .pdf_dict_del, .{ piece, mupdf.pdfName("StructParents") });
             }
-            if (n_annots > 0) {
-                const mine = try mupdf.call(fz, .pdf_new_array, .{ doc, @as(c_int, @intCast(n_annots)) }) orelse return mupdf.fail(fz, "Out of memory");
-                defer mc.pdf_drop_obj(fz, mine);
-                for (0..n_annots) |i| {
-                    const annot = try mupdf.arrayGet(fz, annots, i) orelse continue;
-                    if (try pieceOf(fz, annot, boxes.items) != k) continue;
+            try mupdf.call(fz, .pdf_dict_del, .{ piece, mupdf.pdfName("Annots") });
+            if (std.mem.findScalar(usize, owners.items, k) != null) {
+                const mine = try mupdf.call(fz, .pdf_dict_put_array, .{ piece, mupdf.pdfName("Annots"), @as(c_int, @intCast(n_annots)) }) orelse return mupdf.fail(fz, "Out of memory");
+                for (owners.items, 0..) |owner, i| {
+                    if (owner != k) continue;
+                    const annot = try mupdf.arrayGet(fz, annots, i);
                     try mupdf.call(fz, .pdf_array_push, .{ mine, annot });
                     if (k > 0) try mupdf.call(fz, .pdf_dict_put, .{ annot, mupdf.pdfName("P"), piece });
                 }
-                if (try mupdf.arrayLen(fz, mine) > 0)
-                    try mupdf.call(fz, .pdf_dict_put, .{ piece, mupdf.pdfName("Annots"), mine })
-                else
-                    try mupdf.call(fz, .pdf_dict_del, .{ piece, mupdf.pdfName("Annots") });
             }
             try mupdf.call(fz, .pdf_array_push, .{ kids, piece });
         }
@@ -520,24 +546,6 @@ fn cutPages(fz: *Context, doc: *Pdf, opts: Cut) mupdf.Error!void {
     try mupdf.call(fz, .pdf_dict_put, .{ pages, mupdf.pdfName("Kids"), kids });
     // Labels go by page index, which the pieces shift
     try mupdf.call(fz, .pdf_dict_dels, .{ root, "PageLabels" });
-}
-
-/// The page's turn, as MuPDF shows it: 0, 90, 180 or 270
-fn pageRotation(fz: *Context, page_obj: *mc.pdf_obj) mupdf.Error!u16 {
-    const raw = try mupdf.call(fz, .pdf_to_int, .{try mupdf.call(fz, .pdf_dict_get_inheritable, .{ page_obj, mupdf.pdfName("Rotate") })});
-    const r: u16 = @intCast(90 * @divTrunc(@mod(raw, 360) + 45, 90));
-    return if (r >= 360) 0 else r;
-}
-
-/// Part `t` of the page as shown (x0, y0, x1, y1 from its top left, y down) as a box in
-/// the page's own space, where `box` shows turned by `rot`
-fn unturn(box: mc.fz_rect, rot: u16, t: [4]f32) mc.fz_rect {
-    return switch (rot) {
-        90 => .{ .x0 = box.x0 + t[1], .y0 = box.y0 + t[0], .x1 = box.x0 + t[3], .y1 = box.y0 + t[2] },
-        180 => .{ .x0 = box.x1 - t[2], .y0 = box.y0 + t[1], .x1 = box.x1 - t[0], .y1 = box.y0 + t[3] },
-        270 => .{ .x0 = box.x1 - t[3], .y0 = box.y1 - t[2], .x1 = box.x1 - t[1], .y1 = box.y1 - t[0] },
-        else => .{ .x0 = box.x0 + t[0], .y0 = box.y1 - t[3], .x1 = box.x0 + t[2], .y1 = box.y1 - t[1] },
-    };
 }
 
 /// Which of `pieces` holds the middle of `annot`, or of the one a popup belongs to; else
@@ -568,33 +576,37 @@ fn pieceOf(fz: *Context, annot: *mc.pdf_obj, pieces: []const mc.fz_rect) mupdf.E
 /// A new PDF with each page of `doc` printed larger over several sheets by `opts`,
 /// annotations and form fields drawn in; caller drops it. Bakes `doc`'s.
 fn poster(fz: *Context, doc: *Pdf, opts: Poster) mupdf.Error!*Pdf {
-    const count: usize = @intCast(try mupdf.call(fz, .pdf_count_pages, .{doc}));
-    if (count == 0) return mupdf.fail(fz, "The PDF has no pages");
-    try mupdf.call(fz, .pdf_bake_document, .{ doc, @as(c_int, 1), @as(c_int, 1) });
-    const dst = try mupdf.call(fz, .pdf_create_document, .{}) orelse return mupdf.fail(fz, "Out of memory");
-    errdefer mc.pdf_drop_document(fz, dst);
-    const map = try mupdf.call(fz, .pdf_new_graft_map, .{dst}) orelse return mupdf.fail(fz, "Out of memory");
-    defer mc.pdf_drop_graft_map(fz, map);
+    const sd = try SheetDoc.begin(fz, doc);
+    defer mc.pdf_drop_graft_map(fz, sd.map);
+    errdefer mc.pdf_drop_document(fz, sd.dst);
+    const dst = sd.dst;
 
     const helv = try mupdf.call(fz, .pdf_new_dict, .{ dst, @as(c_int, 3) }) orelse return mupdf.fail(fz, "Out of memory");
     defer mc.pdf_drop_obj(fz, helv);
     try mupdf.call(fz, .pdf_dict_put, .{ helv, mupdf.pdfName("Type"), mupdf.pdfName("Font") });
     try mupdf.call(fz, .pdf_dict_put, .{ helv, mupdf.pdfName("Subtype"), mupdf.pdfName("Type1") });
     try mupdf.call(fz, .pdf_dict_put_name, .{ helv, mupdf.pdfName("BaseFont"), "Helvetica" });
-    const font = try mupdf.call(fz, .pdf_add_object, .{ dst, helv }) orelse return mupdf.fail(fz, "Out of memory");
-    defer mc.pdf_drop_obj(fz, font);
+    const font_obj = try mupdf.call(fz, .pdf_add_object, .{ dst, helv }) orelse return mupdf.fail(fz, "Out of memory");
+    defer mc.pdf_drop_obj(fz, font_obj);
+    // To measure the labels
+    const font = try mupdf.call(fz, .fz_new_base14_font, .{"Helvetica"}) orelse return mupdf.fail(fz, "No font");
+    defer mc.fz_drop_font(fz, font);
 
-    for (0..count) |i| {
-        // One form for all its sheets
-        const pf = try pageForm(fz, doc, i, dst, map);
+    for (0..sd.count) |i| {
+        // One form, and resources holding it, for all its sheets
+        const pf = try pageForm(fz, doc, i, dst, sd.map);
         defer mc.pdf_drop_obj(fz, pf.form);
-        const form = pf.form;
+        const res_dict = try mupdf.call(fz, .pdf_new_dict, .{ dst, @as(c_int, 2) }) orelse return mupdf.fail(fz, "Out of memory");
+        defer mc.pdf_drop_obj(fz, res_dict);
+        try mupdf.call(fz, .pdf_dict_puts, .{ try mupdf.call(fz, .pdf_dict_put_dict, .{ res_dict, mupdf.pdfName("XObject"), @as(c_int, 1) }), "P", pf.form });
+        if (opts.marks) try mupdf.call(fz, .pdf_dict_puts, .{ try mupdf.call(fz, .pdf_dict_put_dict, .{ res_dict, mupdf.pdfName("Font"), @as(c_int, 1) }), "F", font_obj });
+        const res = try mupdf.call(fz, .pdf_add_object, .{ dst, res_dict }) orelse return mupdf.fail(fz, "Out of memory");
+        defer mc.pdf_drop_obj(fz, res);
+
         const shown = pf.shown;
         const l = opts.layout(shown.x1 - shown.x0, shown.y1 - shown.y0);
-        const mx = (l.width - l.area_w) / 2;
-        const my = (l.height - l.area_h) / 2;
+        const m = l.margin;
         const s = l.scale;
-
         for (0..l.rows) |row| for (0..l.cols) |col| {
             const part = l.part(col, row);
             const pw = part[2] - part[0];
@@ -603,43 +615,28 @@ fn poster(fz: *Context, doc: *Pdf, opts: Poster) mupdf.Error!*Pdf {
             defer mc.fz_drop_buffer(fz, contents);
 
             // From the page as shown, y down, to the sheet, y up, its part inside the margins
-            const to_sheet: mc.fz_matrix = .{ .a = s, .b = 0, .c = 0, .d = -s, .e = mx - part[0] - s * shown.x0, .f = l.height - my + part[1] + s * shown.y0 };
-            const m = mc.fz_concat(pf.ctm, to_sheet);
-            try appendf(fz, contents, "q {d:.3} {d:.3} {d:.3} {d:.3} re W n {d:.5} {d:.5} {d:.5} {d:.5} {d:.4} {d:.4} cm /P Do Q\n", .{ mx, l.height - my - ph, pw, ph, m.a, m.b, m.c, m.d, m.e, m.f });
-            if (opts.marks) try posterMarks(fz, contents, l, mx, my, pw, ph, col, row, i, count);
-
-            const res = try mupdf.call(fz, .pdf_new_dict, .{ dst, @as(c_int, 2) }) orelse return mupdf.fail(fz, "Out of memory");
-            defer mc.pdf_drop_obj(fz, res);
-            const xobjects = try mupdf.call(fz, .pdf_new_dict, .{ dst, @as(c_int, 1) }) orelse return mupdf.fail(fz, "Out of memory");
-            defer mc.pdf_drop_obj(fz, xobjects);
-            try mupdf.call(fz, .pdf_dict_puts, .{ xobjects, "P", form });
-            try mupdf.call(fz, .pdf_dict_puts, .{ res, "XObject", xobjects });
-            if (opts.marks) {
-                const fonts = try mupdf.call(fz, .pdf_new_dict, .{ dst, @as(c_int, 1) }) orelse return mupdf.fail(fz, "Out of memory");
-                defer mc.pdf_drop_obj(fz, fonts);
-                try mupdf.call(fz, .pdf_dict_puts, .{ fonts, "F", font });
-                try mupdf.call(fz, .pdf_dict_puts, .{ res, "Font", fonts });
-            }
-            const page = try mupdf.call(fz, .pdf_add_page, .{ dst, mc.fz_rect{ .x0 = 0, .y0 = 0, .x1 = l.width, .y1 = l.height }, @as(c_int, 0), res, contents });
-            defer mc.pdf_drop_obj(fz, page);
-            try mupdf.call(fz, .pdf_insert_page, .{ dst, @as(c_int, -1), page });
+            const to_sheet: mc.fz_matrix = .{ .a = s, .b = 0, .c = 0, .d = -s, .e = m - part[0] - s * shown.x0, .f = l.height - m + part[1] + s * shown.y0 };
+            const t = mc.fz_concat(pf.ctm, to_sheet);
+            try appendf(fz, contents, "q {d:.3} {d:.3} {d:.3} {d:.3} re W n {d:.5} {d:.5} {d:.5} {d:.5} {d:.4} {d:.4} cm /P Do Q\n", .{ m, l.height - m - ph, pw, ph, t.a, t.b, t.c, t.d, t.e, t.f });
+            if (opts.marks) try posterMarks(fz, contents, font, l, pw, ph, col, row, i, sd.count);
+            try sd.add(fz, l.width, l.height, res, contents);
         };
     }
     return dst;
 }
 
-/// Cut marks at the corners of the printed part, `pw` by `ph` at (`mx`, `my`) from the
-/// sheet's top left, ticks where the next sheet's edge goes over the overlap, and the
-/// sheet's label, all in the margins
-fn posterMarks(fz: *Context, out: *mc.fz_buffer, l: Poster.Sheets, mx: f32, my: f32, pw: f32, ph: f32, col: usize, row: usize, page: usize, pages: usize) mupdf.Error!void {
+/// Cut marks at the corners of the printed part, `pw` by `ph` inside the margins, ticks
+/// where the next sheet's edge goes over the overlap, and the sheet's label, all in the
+/// margins; `font` measures the label
+fn posterMarks(fz: *Context, out: *mc.fz_buffer, font: *mc.fz_font, l: Poster.Sheets, pw: f32, ph: f32, col: usize, row: usize, page: usize, pages: usize) mupdf.Error!void {
     const gap: f32 = 3;
-    const len = @min(@min(mx, my) - gap, 14);
+    const len = @min(l.margin - gap, 14);
     if (len < 3) return;
     // y up
-    const left = mx;
-    const right = mx + pw;
-    const top = l.height - my;
-    const bottom = l.height - my - ph;
+    const left = l.margin;
+    const right = l.margin + pw;
+    const top = l.height - l.margin;
+    const bottom = top - ph;
     try appendf(fz, out, "q 0.3 w 0 G\n", .{});
     for ([_]f32{ left, right }) |x| for ([_]f32{ top, bottom }) |y| {
         const sx: f32 = if (x == left) -1 else 1;
@@ -658,20 +655,44 @@ fn posterMarks(fz: *Context, out: *mc.fz_buffer, l: Poster.Sheets, mx: f32, my: 
     }
     try appendf(fz, out, "S Q\n", .{});
 
-    const size = @min(my * 0.45, 9);
+    const size = @min(l.margin * 0.45, 9);
     if (size < 4) return;
-    const baseline = (my - size * 0.72) / 2;
+    const baseline = (l.margin - size * 0.72) / 2;
     var buf: [24]u8 = undefined;
-    const name = Poster.label(&buf, col, row);
-    try appendf(fz, out, "BT /F {d:.2} Tf 0 g {d:.3} {d:.3} Td ({s}) Tj ET\n", .{ size, mx, baseline, name });
+    try appendf(fz, out, "BT /F {d:.2} Tf 0 g {d:.3} {d:.3} Td ({s}) Tj ET\n", .{ size, left, baseline, Poster.label(&buf, col, row) });
     if (pages > 1) {
         var nbuf: [32]u8 = undefined;
-        const n = std.fmt.bufPrint(&nbuf, "{d}/{d}", .{ page + 1, pages }) catch return;
-        // Helvetica's digits are 0.556 em wide, its slash 0.278
-        const width = (@as(f32, @floatFromInt(n.len - 1)) * 0.556 + 0.278) * size;
+        const n = std.fmt.bufPrintSentinel(&nbuf, "{d}/{d}", .{ page + 1, pages }, 0) catch return;
+        const width = try mupdf.textWidth(fz, font, n.ptr, size);
         try appendf(fz, out, "BT /F {d:.2} Tf 0 g {d:.3} {d:.3} Td ({s}) Tj ET\n", .{ size, right - width, baseline, n });
     }
 }
+
+/// A new PDF for sheets drawn from the pages of `doc`, baked first, and a map grafting
+/// their resources into it; the caller drops both
+const SheetDoc = struct {
+    dst: *Pdf,
+    map: *mc.pdf_graft_map,
+    /// Pages of `doc`
+    count: usize,
+
+    fn begin(fz: *Context, doc: *Pdf) mupdf.Error!SheetDoc {
+        const count: usize = @intCast(try mupdf.call(fz, .pdf_count_pages, .{doc}));
+        if (count == 0) return mupdf.fail(fz, "The PDF has no pages");
+        try mupdf.call(fz, .pdf_bake_document, .{ doc, @as(c_int, 1), @as(c_int, 1) });
+        const dst = try mupdf.call(fz, .pdf_create_document, .{}) orelse return mupdf.fail(fz, "Out of memory");
+        errdefer mc.pdf_drop_document(fz, dst);
+        const map = try mupdf.call(fz, .pdf_new_graft_map, .{dst}) orelse return mupdf.fail(fz, "Out of memory");
+        return .{ .dst = dst, .map = map, .count = count };
+    }
+
+    /// A `w` by `h` sheet at the end, drawn by `contents` with `res`
+    fn add(self: SheetDoc, fz: *Context, w: f32, h: f32, res: *mc.pdf_obj, contents: *mc.fz_buffer) mupdf.Error!void {
+        const page = try mupdf.call(fz, .pdf_add_page, .{ self.dst, mc.fz_rect{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, @as(c_int, 0), res, contents });
+        defer mc.pdf_drop_obj(fz, page);
+        try mupdf.call(fz, .pdf_insert_page, .{ self.dst, @as(c_int, -1), page });
+    }
+};
 
 fn appendf(fz: *Context, out: *mc.fz_buffer, comptime fmt: []const u8, args: anytype) mupdf.Error!void {
     var buf: [512]u8 = undefined;
@@ -745,13 +766,11 @@ pub const Layout = struct {
 /// A new PDF with the pages of `doc` laid out by `opts`, annotations and form fields drawn
 /// in; caller drops it. Bakes `doc`'s.
 fn nUp(fz: *Context, doc: *Pdf, opts: NUp) mupdf.Error!*Pdf {
-    const count: usize = @intCast(try mupdf.call(fz, .pdf_count_pages, .{doc}));
-    if (count == 0) return mupdf.fail(fz, "The PDF has no pages");
-    try mupdf.call(fz, .pdf_bake_document, .{ doc, @as(c_int, 1), @as(c_int, 1) });
-    const dst = try mupdf.call(fz, .pdf_create_document, .{}) orelse return mupdf.fail(fz, "Out of memory");
-    errdefer mc.pdf_drop_document(fz, dst);
-    const map = try mupdf.call(fz, .pdf_new_graft_map, .{dst}) orelse return mupdf.fail(fz, "Out of memory");
-    defer mc.pdf_drop_graft_map(fz, map);
+    const sd = try SheetDoc.begin(fz, doc);
+    defer mc.pdf_drop_graft_map(fz, sd.map);
+    errdefer mc.pdf_drop_document(fz, sd.dst);
+    const dst = sd.dst;
+    const count = sd.count;
 
     const first = try shownSize(fz, doc, 0);
     const layout = Layout.fit(opts, first[0], first[1]);
@@ -762,24 +781,22 @@ fn nUp(fz: *Context, doc: *Pdf, opts: NUp) mupdf.Error!*Pdf {
         defer mc.fz_drop_buffer(fz, contents);
         const xobjects = try mupdf.call(fz, .pdf_new_dict, .{ dst, @as(c_int, @intCast(n)) }) orelse return mupdf.fail(fz, "Out of memory");
         defer mc.pdf_drop_obj(fz, xobjects);
-        for (at..@min(at + n, count)) |i| try placePage(fz, doc, i, dst, map, layout, i - at, contents, xobjects, opts.borders);
-        const res = try mupdf.call(fz, .pdf_new_dict, .{ dst, @as(c_int, 1) });
+        for (at..@min(at + n, count)) |i| try placePage(fz, doc, i, dst, sd.map, layout, i - at, contents, xobjects, opts.borders);
+        const res = try mupdf.call(fz, .pdf_new_dict, .{ dst, @as(c_int, 1) }) orelse return mupdf.fail(fz, "Out of memory");
         defer mc.pdf_drop_obj(fz, res);
         try mupdf.call(fz, .pdf_dict_puts, .{ res, "XObject", xobjects });
-        const page = try mupdf.call(fz, .pdf_add_page, .{ dst, mc.fz_rect{ .x0 = 0, .y0 = 0, .x1 = layout.width, .y1 = layout.height }, @as(c_int, 0), res, contents });
-        defer mc.pdf_drop_obj(fz, page);
-        try mupdf.call(fz, .pdf_insert_page, .{ dst, @as(c_int, -1), page });
+        try sd.add(fz, layout.width, layout.height, res, contents);
     }
     return dst;
 }
 
 /// Page `i`'s width and height as shown, turned
 fn shownSize(fz: *Context, doc: *Pdf, i: usize) mupdf.Error![2]f32 {
-    const page = try mupdf.call(fz, .pdf_load_page, .{ doc, @as(c_int, @intCast(i)) });
-    defer mc.pdf_drop_page(fz, page);
+    // As pdf_bound_page, without loading the page
+    const page = try mupdf.call(fz, .pdf_lookup_page_obj, .{ doc, @as(c_int, @intCast(i)) });
     var box: mc.fz_rect = undefined;
     var ctm: mc.fz_matrix = undefined;
-    try mupdf.call(fz, .pdf_page_transform, .{ page, &box, &ctm });
+    try mupdf.call(fz, .pdf_page_obj_transform, .{ page, &box, &ctm });
     const r = mc.fz_transform_rect(box, ctm);
     return .{ r.x1 - r.x0, r.y1 - r.y0 };
 }
@@ -820,12 +837,10 @@ fn placePage(
 ) mupdf.Error!void {
     const pf = try pageForm(fz, doc, i, dst, map);
     defer mc.pdf_drop_obj(fz, pf.form);
-    const form = pf.form;
     const shown = pf.shown;
-    const ctm = pf.ctm;
     var name_buf: [16]u8 = undefined;
     const name = std.fmt.bufPrintSentinel(&name_buf, "P{d}", .{slot}, 0) catch unreachable;
-    try mupdf.call(fz, .pdf_dict_puts, .{ xobjects, name.ptr, form });
+    try mupdf.call(fz, .pdf_dict_puts, .{ xobjects, name.ptr, pf.form });
 
     // From the page as shown, y down, to its place on the sheet, y up
     const w = shown.x1 - shown.x0;
@@ -833,14 +848,9 @@ fn placePage(
     const at = layout.place(slot, w, h);
     const s = at[2] / w;
     const to_sheet: mc.fz_matrix = .{ .a = s, .b = 0, .c = 0, .d = -s, .e = at[0] - s * shown.x0, .f = layout.height - at[1] + s * shown.y0 };
-    const m = mc.fz_concat(ctm, to_sheet);
-    var line_buf: [256]u8 = undefined;
-    var line = std.fmt.bufPrint(&line_buf, "q {d:.4} {d:.4} {d:.4} {d:.4} {d:.4} {d:.4} cm /{s} Do Q\n", .{ m.a, m.b, m.c, m.d, m.e, m.f, name }) catch unreachable;
-    try mupdf.call(fz, .fz_append_data, .{ contents, @as(?*const anyopaque, line.ptr), line.len });
-    if (borders) {
-        line = std.fmt.bufPrint(&line_buf, "q 0.5 w 0 G {d:.3} {d:.3} {d:.3} {d:.3} re S Q\n", .{ at[0], layout.height - at[1] - at[3], at[2], at[3] }) catch unreachable;
-        try mupdf.call(fz, .fz_append_data, .{ contents, @as(?*const anyopaque, line.ptr), line.len });
-    }
+    const m = mc.fz_concat(pf.ctm, to_sheet);
+    try appendf(fz, contents, "q {d:.4} {d:.4} {d:.4} {d:.4} {d:.4} {d:.4} cm /{s} Do Q\n", .{ m.a, m.b, m.c, m.d, m.e, m.f, name });
+    if (borders) try appendf(fz, contents, "q 0.5 w 0 G {d:.3} {d:.3} {d:.3} {d:.3} re S Q\n", .{ at[0], layout.height - at[1] - at[3], at[2], at[3] });
 }
 
 /// `pdf` written with `opts` to bytes from malloc, after `prefix` if given
