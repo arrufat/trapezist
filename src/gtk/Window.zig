@@ -263,11 +263,12 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_widget_add_css_class(organize_done, "suggested-action");
     c.gtk_widget_set_visible(organize_done, 0);
     c.adw_header_bar_pack_end(header_bar, organize_done);
+    // Work going on, as Files shows copying
+    const progress = Progress.create();
+    c.adw_header_bar_pack_end(header_bar, progress.widget());
 
     c.adw_toolbar_view_add_top_bar(toolbar_view, cast(*c.GtkWidget, header_bar));
     // Annotation tools, shown while annotating
-    // Work going on, right under the header bar
-    const progress = Progress.create(toolbar_view);
     c.adw_toolbar_view_add_top_bar(toolbar_view, annot_bar.widget());
     c.adw_toolbar_view_set_bottom_bar_style(toolbar_view, c.ADW_TOOLBAR_RAISED);
 
