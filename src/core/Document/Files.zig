@@ -418,7 +418,7 @@ pub const Outcome = struct {
 };
 
 /// `dest` for a single source, else `name` from `fmt` in the folder `dest`
-fn destFor(buf: []u8, single: bool, dest: [:0]const u8, comptime fmt: []const u8, args: anytype) ?[:0]const u8 {
+pub fn destFor(buf: []u8, single: bool, dest: [:0]const u8, comptime fmt: []const u8, args: anytype) ?[:0]const u8 {
     if (single) return dest;
     return std.fmt.bufPrintSentinel(buf, "{s}/" ++ fmt, .{dest} ++ args, 0) catch null;
 }

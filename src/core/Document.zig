@@ -1072,6 +1072,89 @@ pub fn recognizePage(self: *Document, allocator: Allocator, worker_ctx: *mupdf.C
     return ocr.recognize(allocator, worker_ctx, dl, opts);
 }
 
+/// Take the text Recognize Text laid over `pages` off them; one undo step, if any had
+/// some. How many pages had
+pub fn removeTextLayers(self: *Document, pages: []const usize) !usize {
+    for (pages) |p| if (p >= self.pageCount()) return error.InvalidArgument;
+    if (!try self.hasTextLayers(pages)) return 0;
+    const n = try self.editStep("Remove Recognized Text", false, error.MarkFailed, Edit.removeTextLayers, .{pages});
+    for (pages) |p| self.invalidatePage(p);
+    self.noteStep(.any, null, &.{});
+    self.notify(.all_pages);
+    return n;
+}
+
+/// Whether Recognize Text laid text over any of `pages`
+pub fn hasTextLayers(self: *Document, pages: []const usize) !bool {
+    self.doc.lock();
+    defer self.doc.unlock();
+    const ed = try self.editor();
+    for (pages) |p| if (ed.hasTextLayer(p) catch return self.fail(error.PagesFailed)) return true;
+    return false;
+}
+
+/// The PDF `src_path_z` written to `dest_path_z` without the text Recognize Text laid
+/// over its pages; on any thread. How many pages had some
+pub fn removeTextLayersFile(
+    allocator: Allocator,
+    io: Io,
+    src_path_z: [:0]const u8,
+    dest_path_z: [:0]const u8,
+    password_z: ?[:0]const u8,
+) !usize {
+    var err_buf: [256]u8 = @splat(0);
+    const doc = try open(allocator, io, src_path_z, password_z, &err_buf);
+    defer doc.deinit();
+    if (!doc.isPdf()) return error.NotPdf;
+    const pages = try allocator.alloc(usize, doc.pageCount());
+    defer allocator.free(pages);
+    for (pages, 0..) |*p, i| p.* = i;
+    const n = try doc.removeTextLayers(pages);
+    try doc.save(dest_path_z, false);
+    return n;
+}
+
+pub const RecognizeFileOptions = struct {
+    ocr: ocr.Options,
+    /// Leave pages that have text already
+    skip_text: bool = true,
+};
+
+/// The PDF `src_path_z` written to `dest_path_z` with the text read on its pages laid over
+/// them; on any thread. How many pages got text
+pub fn recognizeFile(
+    allocator: Allocator,
+    io: Io,
+    src_path_z: [:0]const u8,
+    dest_path_z: [:0]const u8,
+    password_z: ?[:0]const u8,
+    opts: RecognizeFileOptions,
+) !usize {
+    var err_buf: [256]u8 = @splat(0);
+    const doc = try open(allocator, io, src_path_z, password_z, &err_buf);
+    defer doc.deinit();
+    if (!doc.isPdf()) return error.NotPdf;
+
+    var pages_read: std.ArrayList(ocr.Page) = .empty;
+    defer {
+        for (pages_read.items) |*p| p.deinit();
+        pages_read.deinit(allocator);
+    }
+    var text_layers: std.ArrayList(TextLayer) = .empty;
+    defer text_layers.deinit(allocator);
+    for (0..doc.pageCount()) |page| {
+        if (opts.ocr.cancel) |cancel| if (cancel.load(.monotonic)) return error.Canceled;
+        if (opts.skip_text and doc.pageHasText(doc.root_ctx, page)) continue;
+        try pages_read.ensureUnusedCapacity(allocator, 1);
+        pages_read.appendAssumeCapacity(try doc.recognizePage(allocator, doc.root_ctx, page, opts.ocr));
+        const lines = pages_read.items[pages_read.items.len - 1].lines;
+        if (lines.len > 0) try text_layers.append(allocator, .{ .page_index = page, .lines = lines });
+    }
+    if (text_layers.items.len > 0) try doc.addTextLayers(text_layers.items);
+    try doc.save(dest_path_z, false);
+    return text_layers.items.len;
+}
+
 /// Whether page `page_index` has any text to search and select, seen or not;
 /// thread-safe, on a worker's context
 pub fn pageHasText(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize) bool {

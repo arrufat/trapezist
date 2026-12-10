@@ -1175,6 +1175,8 @@ pub fn addTextLayers(self: Edit, layers: []const TextLayer) Error!void {
 
 fn addTextLayer(self: Edit, index: usize, lines: []const ocr.Line, font: *Obj) Error!void {
     if (lines.len == 0) return;
+    // Read again: the new text in place of the old, not over it
+    _ = try self.removeTextLayer(index);
     const fz = self.fz;
     const pv = try self.pageView(index);
     var ops: std.Io.Writer.Allocating = .init(self.allocator);
@@ -1189,6 +1191,74 @@ fn addTextLayer(self: Edit, index: usize, lines: []const ocr.Line, font: *Obj) E
     const buf = try self.call(.fz_new_buffer_from_copied_data, .{ written.ptr, written.len });
     defer mc.fz_drop_buffer(fz, buf);
     try self.stampForm(pv, res, buf);
+}
+
+/// Take what `addTextLayer` laid over `pages` off them; how many pages had any
+pub fn removeTextLayers(self: Edit, pages: []const usize) Error!usize {
+    var n: usize = 0;
+    for (pages) |p| n += @intFromBool(try self.removeTextLayer(p));
+    return n;
+}
+
+/// Whether page `index` has text `addTextLayer` laid over it
+pub fn hasTextLayer(self: Edit, index: usize) mupdf.Error!bool {
+    const xo = try self.pageXObjects(index) orelse return false;
+    const n: usize = @intCast(try self.call(.pdf_dict_len, .{xo}));
+    for (0..n) |i| if (try self.isTextLayer(try self.call(.pdf_dict_get_val, .{ xo, @as(c_int, @intCast(i)) }))) return true;
+    return false;
+}
+
+fn pageXObjects(self: Edit, index: usize) mupdf.Error!?*Obj {
+    const page = try self.call(.pdf_lookup_page_obj, .{ self.pdf, @as(c_int, @intCast(index)) });
+    const res = try self.call(.pdf_dict_get_inheritable, .{ page, name("Resources") });
+    return mupdf.get(self.fz, res, "XObject");
+}
+
+/// A form `addTextLayer` made: it alone uses /TpzOcr
+fn isTextLayer(self: Edit, form: ?*Obj) mupdf.Error!bool {
+    return try mupdf.getPath(self.fz, form, "Resources/Font/TpzOcr") != null;
+}
+
+/// Take each text layer off page `index`: its form, and the stream `stampForm` added to
+/// draw it, which still closes what the page drew; whether there was any
+fn removeTextLayer(self: Edit, index: usize) Error!bool {
+    const fz = self.fz;
+    const page = try self.call(.pdf_lookup_page_obj, .{ self.pdf, @as(c_int, @intCast(index)) });
+    const contents = try mupdf.get(fz, page, "Contents");
+    if (try self.call(.pdf_is_array, .{contents}) == 0) return false;
+    const xo = try self.pageXObjects(index) orelse return false;
+    var removed = false;
+    // Backwards, as deleting moves the entries after
+    var i: c_int = try self.call(.pdf_dict_len, .{xo});
+    while (i > 0) {
+        i -= 1;
+        if (!try self.isTextLayer(try self.call(.pdf_dict_get_val, .{ xo, i }))) continue;
+        const key = try self.call(.pdf_dict_get_key, .{ xo, i });
+        var tail_buf: [64]u8 = undefined;
+        const tail = std.fmt.bufPrint(&tail_buf, "Q\nq /{s} Do Q\n", .{try mupdf.toName(fz, key)}) catch continue;
+        const at = try self.findStream(contents.?, tail) orelse continue;
+        const closing = try self.newStream("Q\n");
+        defer mc.pdf_drop_obj(fz, closing);
+        try self.call(.pdf_array_put, .{ contents, @as(c_int, @intCast(at)), closing });
+        try self.call(.pdf_dict_del, .{ xo, key });
+        removed = true;
+    }
+    return removed;
+}
+
+/// Where in `array` a stream holds exactly `data`
+fn findStream(self: Edit, array: *Obj, data: []const u8) Error!?usize {
+    const fz = self.fz;
+    for (0..try mupdf.arrayLen(fz, array)) |j| {
+        const s = try mupdf.arrayGet(fz, array, j);
+        if (try self.call(.pdf_is_stream, .{s}) == 0) continue;
+        const buf = try self.call(.pdf_load_stream, .{s}) orelse continue;
+        defer mc.fz_drop_buffer(fz, buf);
+        var bytes: [*c]u8 = null;
+        const len = mc.fz_buffer_storage(fz, buf, &bytes);
+        if (len == data.len and std.mem.eql(u8, bytes[0..len], data)) return j;
+    }
+    return null;
 }
 
 /// `lines` as invisible text in /TpzOcr, on a page `h` high, y down: each line on its
@@ -1441,11 +1511,16 @@ fn stampForm(self: Edit, pv: PageView, res: ?*mupdf.Obj, buf: ?*mc.fz_buffer) Er
 }
 
 fn pushStream(self: Edit, array: *mupdf.Obj, ops: []const u8) Error!void {
-    const buf = try self.call(.fz_new_buffer_from_copied_data, .{ ops.ptr, ops.len });
-    defer mc.fz_drop_buffer(self.fz, buf);
-    const s = try self.call(.pdf_add_stream, .{ self.pdf, buf, null, @as(c_int, 0) }) orelse return self.fail("No stream");
+    const s = try self.newStream(ops);
     defer mc.pdf_drop_obj(self.fz, s);
     try self.call(.pdf_array_push, .{ array, s });
+}
+
+/// A content stream of `ops`, for the caller to drop
+fn newStream(self: Edit, ops: []const u8) Error!*Obj {
+    const buf = try self.call(.fz_new_buffer_from_copied_data, .{ ops.ptr, ops.len });
+    defer mc.fz_drop_buffer(self.fz, buf);
+    return try self.call(.pdf_add_stream, .{ self.pdf, buf, null, @as(c_int, 0) }) orelse self.fail("No stream");
 }
 
 /// Number pages from `index` on in `style`, after `prefix`, counting from `start`

@@ -9,6 +9,7 @@ const Document = @import("core").Document;
 const mupdf = @import("core").mupdf;
 const Tools = @import("../Tools.zig");
 const tools = @import("../../tools.zig");
+const recognize = @import("../../recognize.zig");
 
 pub const Task = union(enum) {
     /// Each source to a copy: `dest` for one, else into the folder `dest`
@@ -20,6 +21,11 @@ pub const Task = union(enum) {
     /// Each source in another format: `dest` for one, else into the folder `dest`; images
     /// always into the folder
     export_files: struct { opts: tools.convert.Options, page_count: usize },
+    /// Each source with its text read and laid over it: `dest` for one, else into the
+    /// folder `dest`
+    recognize: recognize.Options,
+    /// Each source without the text Recognize Text laid over it, likewise
+    remove_recognized,
 };
 
 owner: *Tools,
@@ -39,6 +45,11 @@ before: ?u64 = null,
 succeeded: usize = 0,
 failed: usize = 0,
 message: [256]u8 = @splat(0),
+/// Recognize Text: sources done, and pages that got text
+done: std.atomic.Value(usize) = .init(0),
+pages_read: usize = 0,
+/// Set to stop, from the main thread
+cancel: std.atomic.Value(bool) = .init(false),
 /// The idle that finishes the job, set once the thread queued it
 idle: std.atomic.Value(c_uint) = .init(0),
 
@@ -49,6 +60,8 @@ pub fn run(job: *Job) void {
         .merge => job.runMerge(),
         .split => |sp| job.runSplit(sp.opts, sp.page_count),
         .export_files => |ex| job.runExport(ex.opts, ex.page_count),
+        .recognize => |opts| job.runRecognize(opts),
+        .remove_recognized => job.runRemoveRecognized(),
     }
     job.idle.store(c.g_idle_add_once(&Tools.onJobDone, job), .release);
 }
@@ -77,6 +90,50 @@ fn tally(job: *Job, out: Document.Files.Outcome) void {
 
 fn runRewrite(job: *Job, kind: Tools.Kind, opts: Document.Files.RewriteOptions) void {
     job.tally(Document.Files.rewriteAll(job.io, job.ctx, job.sources, job.dest, kind.suffix(), job.pw(), opts));
+}
+
+pub fn canceled(job: *const Job) bool {
+    return job.cancel.load(.monotonic);
+}
+
+fn runRecognize(job: *Job, opts: recognize.Options) void {
+    for (job.sources, 0..) |src, i| {
+        if (job.canceled()) return;
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        const path = Document.Files.destFor(&buf, job.sources.len == 1, job.dest, "{s}-{s}.pdf", .{ std.Io.Dir.path.stem(src), Tools.ocr_suffix }) orelse {
+            job.failed += 1;
+            continue;
+        };
+        // Pages read are many and large: not the window's allocator, on this thread
+        const pages = Document.recognizeFile(std.heap.c_allocator, job.io, src, path, job.pw(), .{
+            .ocr = .{ .language = opts.language, .data_dir = recognize.dataDir(), .cancel = &job.cancel },
+            .skip_text = opts.skip_text,
+        }) catch |err| {
+            if (err == error.Canceled) return;
+            std.log.warn("couldn't recognize the text of {s}: {s}", .{ src, @errorName(err) });
+            job.failed += 1;
+            continue;
+        };
+        job.succeeded += 1;
+        job.pages_read += pages;
+        job.done.store(i + 1, .release);
+    }
+}
+
+fn runRemoveRecognized(job: *Job) void {
+    for (job.sources) |src| {
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        const path = Document.Files.destFor(&buf, job.sources.len == 1, job.dest, "{s}-{s}.pdf", .{ std.Io.Dir.path.stem(src), Tools.no_ocr_suffix }) orelse {
+            job.failed += 1;
+            continue;
+        };
+        _ = Document.removeTextLayersFile(std.heap.c_allocator, job.io, src, path, job.pw()) catch |err| {
+            std.log.warn("couldn't remove the recognized text of {s}: {s}", .{ src, @errorName(err) });
+            job.failed += 1;
+            continue;
+        };
+        job.succeeded += 1;
+    }
 }
 
 fn runMerge(job: *Job) void {

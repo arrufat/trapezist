@@ -12,6 +12,7 @@ const Job = @import("Tools/Job.zig");
 const Window = @import("../Window.zig");
 const dialogs = @import("../dialogs.zig");
 const tools = @import("../tools.zig");
+const recognize = @import("../recognize.zig");
 const watermarks = @import("../watermarks.zig");
 const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
@@ -176,6 +177,13 @@ exporting: Export = .{},
 /// Page shown when Export was requested
 export_page: usize = 0,
 job: ?*Job = null,
+/// Shows how far Recognize Text has got through its files
+job_timer: c.guint = 0,
+
+/// For the copies Recognize Text writes
+pub const ocr_suffix = "ocr";
+/// For the copies Remove Recognized Text writes
+pub const no_ocr_suffix = "no-ocr";
 
 pub fn window(self: *Tools) *Window {
     return @alignCast(@fieldParentPtr("tools", self));
@@ -415,6 +423,49 @@ fn rewriteTo(self: *Tools, opts: Document.Files.RewriteOptions) void {
     self.askDest(rw.kind.title(), self.sources.items.len > 1, name);
 }
 
+// ---- Recognize Text ----
+
+/// Recognize Text on the PDFs selected on the start page, writing copies
+pub fn recognizeFiles(self: *Tools) void {
+    if (!recognize.available() or !self.useSelected(true)) return;
+    recognize.show(self.window().allocator, self.parent(), null, Tools, self, onRecognizeChosen);
+}
+
+fn onRecognizeChosen(self: *Tools, opts: recognize.Options) void {
+    if (self.sources.items.len == 0) return self.forget();
+    self.pending = .{ .recognize = opts };
+    var name_buf: [256]u8 = undefined;
+    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-{s}.pdf", .{ stem(self.sources.items[0]), ocr_suffix }, 0) catch "document.pdf";
+    self.askDest(tr("Save Searchable PDF"), self.sources.items.len > 1, name);
+}
+
+/// Remove Recognized Text from the PDFs selected on the start page, writing copies
+pub fn removeRecognizedFiles(self: *Tools) void {
+    if (!self.useSelected(true)) return;
+    self.pending = .remove_recognized;
+    var name_buf: [256]u8 = undefined;
+    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-{s}.pdf", .{ stem(self.sources.items[0]), no_ocr_suffix }, 0) catch "document.pdf";
+    self.askDest(tr("Save PDF Without Recognized Text"), self.sources.items.len > 1, name);
+}
+
+fn onStopJob(data: *anyopaque) void {
+    cast(*Job, data).cancel.store(true, .monotonic);
+}
+
+fn onJobTick(data: ?*anyopaque) callconv(.c) c.gboolean {
+    const self = cast(*Tools, data.?);
+    const job = self.job orelse {
+        self.job_timer = 0;
+        return c.G_SOURCE_REMOVE;
+    };
+    const n = job.sources.len;
+    const done = job.done.load(.acquire);
+    var buf: [128]u8 = undefined;
+    const msg = i18n.print(&buf, tr("Recognizing text in PDF %d of %d…"), .{ @as(c_int, @intCast(@min(done + 1, n))), @as(c_int, @intCast(n)) });
+    self.window().progress.update(job, msg.ptr, .{ .done = done, .total = n });
+    return @intFromBool(true);
+}
+
 // ---- Merge, Split ----
 
 /// Merge PDFs, starting with the open one, opened with its password, else with those
@@ -627,6 +678,14 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
             i18n.print(&title_buf, rw.kind.texts().progress_many.tr(n), .{n_c}),
         .merge => tr("Merging PDFs…"),
         .split => tr("Splitting PDF…"),
+        .recognize => if (n == 1)
+            tr("Recognizing text…")
+        else
+            i18n.print(&title_buf, i18n.trn("Recognizing text in %d PDF…", "Recognizing text in %d PDFs…", n), .{n_c}),
+        .remove_recognized => if (n == 1)
+            tr("Removing recognized text…")
+        else
+            i18n.print(&title_buf, i18n.trn("Removing recognized text from %d PDF…", "Removing recognized text from %d PDFs…", n), .{n_c}),
         .export_files => if (n == 1)
             tr("Exporting…")
         else
@@ -648,7 +707,9 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
     job.thread = try std.Thread.spawn(.{}, Job.run, .{job});
     self.job = job;
     w.syncToolActions();
-    w.progress.show(job, title, null);
+    const recognizing = task == .recognize;
+    w.progress.show(job, title, if (recognizing) &onStopJob else null);
+    if (recognizing and n > 1) self.job_timer = c.g_timeout_add(300, &onJobTick, self);
     // Not reloading the open file as it is written over
     if (self.from_doc) w.session.watch(null);
 }
@@ -656,6 +717,7 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
 /// Wait for any task, without opening what it wrote
 pub fn deinit(self: *Tools) void {
     if (self.job) |job| {
+        job.cancel.store(true, .monotonic);
         job.thread.join();
         const idle = job.idle.load(.acquire);
         if (idle != 0) _ = c.g_source_remove(idle);
@@ -668,6 +730,8 @@ pub fn deinit(self: *Tools) void {
 fn endJob(self: *Tools, job: *Job) void {
     const a = job.allocator;
     self.job = null;
+    if (self.job_timer != 0) _ = c.g_source_remove(self.job_timer);
+    self.job_timer = 0;
     self.window().progress.hide(job);
     Document.freeContext(job.ctx);
     job.password.clear();
@@ -691,6 +755,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
     if (self.from_doc) session.watch(session.path);
     const same = self.from_doc and if (session.path) |p| std.mem.eql(u8, p, job.sources[0]) else false;
 
+    if (job.task == .recognize and job.canceled()) return w.showToast(tr("Stopped recognizing text"));
     if (job.succeeded == 0) {
         if (job.reason()) |r| std.log.warn("task failed: {s}", .{r});
         return w.showToast(tr("Couldn't write the file"));
@@ -726,6 +791,18 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
             i18n.print(&buf, tr("Saved %s"), .{name})
         else
             i18n.print(&buf, i18n.trn("Created %d PDF in %s", "Created %d PDFs in %s", job.succeeded), .{ ok_c, name })),
+        .recognize => w.showToast(if (job.failed > 0)
+            i18n.print(&buf, i18n.trn("Recognized text in %d of %d PDF", "Recognized text in %d of %d PDFs", n), .{ ok_c, n_c })
+        else if (n == 1)
+            i18n.print(&buf, tr("Saved %s"), .{name})
+        else
+            i18n.print(&buf, i18n.trn("Recognized text in %d PDF in %s", "Recognized text in %d PDFs in %s", job.succeeded), .{ ok_c, name })),
+        .remove_recognized => w.showToast(if (job.failed > 0)
+            i18n.print(&buf, i18n.trn("Removed recognized text from %d of %d PDF", "Removed recognized text from %d of %d PDFs", n), .{ ok_c, n_c })
+        else if (n == 1)
+            i18n.print(&buf, tr("Saved %s"), .{name})
+        else
+            i18n.print(&buf, i18n.trn("Removed recognized text from %d PDF in %s", "Removed recognized text from %d PDFs in %s", job.succeeded), .{ ok_c, name })),
         .export_files => |ex| w.showToast(if (n == 1 and !ex.opts.format.perPage())
             i18n.print(&buf, tr("Exported %s"), .{name})
         else if (job.failed > 0)

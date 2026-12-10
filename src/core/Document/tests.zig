@@ -3699,6 +3699,48 @@ test "recognized text is laid over the page unseen, found, selected and copied w
     try std.testing.expect(!doc.pageHasText(ctx, 0));
 }
 
+test "recognized text read again replaces the old, and can be taken off, saved too" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_text_layer_remove_test.pdf");
+    const out_path = tmpPath("trapezist_text_layer_removed_test.pdf");
+    try writeBlankPdf(io, path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, out_path) catch {};
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        const old = [_]u21{ 'o', 'l', 'd' };
+        const new = [_]u21{ 'n', 'e', 'w' };
+        const old_words = [_]Document.ocr.Word{.{ .box = .{ .x0 = 72, .y0 = 100, .x1 = 130, .y1 = 120 }, .text = &old }};
+        const new_words = [_]Document.ocr.Word{.{ .box = .{ .x0 = 72, .y0 = 100, .x1 = 130, .y1 = 120 }, .text = &new }};
+        const old_lines = [_]Document.ocr.Line{.{ .box = old_words[0].box, .words = &old_words }};
+        const new_lines = [_]Document.ocr.Line{.{ .box = new_words[0].box, .words = &new_words }};
+        try std.testing.expect(!try doc.hasTextLayers(&.{ 0, 1 }));
+        try std.testing.expectEqual(0, try doc.removeTextLayers(&.{ 0, 1 }));
+        try doc.addTextLayers(&.{.{ .page_index = 0, .lines = &old_lines }});
+        try doc.addTextLayers(&.{.{ .page_index = 0, .lines = &new_lines }});
+        try std.testing.expect(try findFirst(doc, 0, "old") == null);
+        try std.testing.expect(try findFirst(doc, 0, "new") != null);
+        try std.testing.expect(try doc.hasTextLayers(&.{0}));
+        try std.testing.expect(!try doc.hasTextLayers(&.{1}));
+
+        try std.testing.expectEqual(1, try doc.removeTextLayers(&.{ 0, 1 }));
+        try std.testing.expect(try findFirst(doc, 0, "new") == null);
+        try std.testing.expect(!try doc.hasTextLayers(&.{0}));
+        try std.testing.expect(try pageIsBlank(doc, 0));
+        _ = try doc.undo();
+        try std.testing.expect(try findFirst(doc, 0, "new") != null);
+        try doc.save(path, false);
+    }
+    try std.testing.expectEqual(1, try Document.removeTextLayersFile(alloc, io, path, out_path, null));
+    const done = try Document.open(alloc, io, out_path, null, &err_buf);
+    defer done.deinit();
+    try std.testing.expect(try findFirst(done, 0, "new") == null);
+    try std.testing.expect(!try done.hasTextLayers(&.{ 0, 1 }));
+}
+
 test "a scanned page is read, and its words found where they show" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();

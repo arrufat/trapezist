@@ -9,6 +9,7 @@ const StartPage = @import("../StartPage.zig");
 const recents = @import("../../recents.zig");
 const properties = @import("../../properties.zig");
 const menus = @import("../../menus.zig");
+const recognize = @import("../../recognize.zig");
 const ui = @import("../../ui.zig");
 const i18n = @import("../../i18n.zig");
 const tr = i18n.tr;
@@ -126,6 +127,7 @@ pub fn create() Details {
     inline for (menus.tool_sections) |section| {
         inline for (section) |tool| if (tool.batch) {
             batch_rows[n] = toolRow(batch_list, tr(tool.label), tool.document.?);
+            if (tool.ocr) c.gtk_widget_set_visible(cast(*c.GtkWidget, batch_rows[n]), @intFromBool(recognize.available()));
             n += 1;
         };
     }

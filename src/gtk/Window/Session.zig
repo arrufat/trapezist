@@ -8,6 +8,7 @@ const c = @import("c");
 const Document = @import("core").Document;
 const Window = @import("../Window.zig");
 const Canvas = @import("../Canvas.zig");
+const keymap = @import("../keymap.zig");
 const geometry = @import("core").geometry;
 const dialogs = @import("../dialogs.zig");
 const settings = @import("../settings.zig");
@@ -22,6 +23,9 @@ path: ?[:0]u8 = null,
 password: ?[:0]u8 = null,
 /// File awaiting its password
 pending_pw_path: ?[:0]u8 = null,
+/// Run once the file opening opens, through its password prompt: a start-page tool that
+/// works on the open document
+then: keymap.Action = .none,
 monitor: ?*dialogs.FileMonitor = null,
 dirty: bool = false,
 /// Asks the session to hold off logging out while `dirty`
@@ -58,11 +62,18 @@ pub fn forget(self: *Session) void {
 }
 
 pub fn open(self: *Session, path_z: [:0]const u8) void {
+    self.openThen(path_z, .none);
+}
+
+/// Open `path_z`, then run `action` on it, once its password is given if it asks for one
+pub fn openThen(self: *Session, path_z: [:0]const u8, action: keymap.Action) void {
+    self.then = action;
     self.load(path_z, null, false);
 }
 
 /// Open `path_z` with an already known password, e.g. a copy just protected
 pub fn openUnlocked(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8) void {
+    self.then = .none;
     self.load(path_z, password_z, false);
 }
 
@@ -106,7 +117,10 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
         }
         const reason = std.mem.sliceTo(&err_buf, 0);
         std.log.warn("couldn't open {s}: {s}", .{ path_z, if (reason.len > 0) reason else @errorName(err) });
-        if (!reloading) w.showToast(tr("Couldn't open the document"));
+        if (!reloading) {
+            self.then = .none;
+            w.showToast(tr("Couldn't open the document"));
+        }
         return;
     };
 
@@ -115,7 +129,11 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
     self.password = if (password_z) |pw| w.allocator.dupeSentinel(u8, pw, 0) catch null else null;
     self.watch(path_z);
     w.showDocument(doc, if (reloading) prev else null);
-    if (!reloading) self.remember(true);
+    if (reloading) return;
+    self.remember(true);
+    const then = self.then;
+    self.then = .none;
+    if (then != .none) w.executeAction(then);
 }
 
 /// How books are laid out, as set in Preferences

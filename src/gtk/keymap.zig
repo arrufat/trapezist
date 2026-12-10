@@ -40,8 +40,11 @@ pub const Action = enum {
     page_watermark,
     page_bates_numbers,
     page_recognize_text,
+    page_remove_recognized_text,
     crop_pages,
     recognize_text,
+    number_pages,
+    remove_recognized_text,
     add_watermark,
     add_bates_numbers,
     save_file,
@@ -139,6 +142,8 @@ pub const Action = enum {
         organize: bool = false,
         /// Also runs on files from the start page, with no document open
         files: bool = false,
+        /// From the start page, opens the PDF picked there first
+        opens: bool = false,
     };
 
     pub fn info(a: Action) Info {
@@ -174,8 +179,11 @@ pub const Action = enum {
             .page_watermark => .{ .name = "page-watermark", .pdf = true, .organize = true },
             .page_bates_numbers => .{ .name = "page-bates-numbers", .pdf = true, .organize = true },
             .page_recognize_text => .{ .name = "page-recognize-text", .pdf = true, .organize = true },
-            .crop_pages => .{ .name = "crop-pages", .pdf = true },
-            .recognize_text => .{ .name = "recognize-text", .pdf = true },
+            .page_remove_recognized_text => .{ .name = "page-remove-recognized-text", .pdf = true, .organize = true },
+            .crop_pages => .{ .name = "crop-pages", .pdf = true, .opens = true },
+            .recognize_text => .{ .name = "recognize-text", .pdf = true, .opens = true },
+            .number_pages => .{ .name = "number-pages", .pdf = true, .opens = true },
+            .remove_recognized_text => .{ .name = "remove-recognized-text", .pdf = true, .opens = true },
             .add_watermark => .{ .name = "add-watermark", .pdf = true, .files = true },
             .add_bates_numbers => .{ .name = "add-bates-numbers", .pdf = true, .files = true },
             .save_file => .{ .name = "save", .organize = true },

@@ -129,11 +129,12 @@ const State = struct {
     skip_text: *c.AdwSwitchRow,
 };
 
-/// Recognize closes it and calls `onChosen`; only while `available`
+/// Recognize closes it and calls `onChosen`; only while `available`. For files, with no
+/// `page_count`, all their pages are read
 pub fn show(
     allocator: std.mem.Allocator,
     parent: *c.GtkWidget,
-    page_count: usize,
+    page_count: ?usize,
     comptime T: type,
     target: *T,
     comptime onChosen: fn (*T, Options) void,
@@ -148,8 +149,10 @@ pub fn show(
     const language = rows.comboRow(g, tr("Language"), labels.ptr, defaultLanguage());
 
     const pg = d.group("", null);
-    const pages = PagePicker.add(pg, last.pages, page_count);
-    const skip_text = rows.switchRow(pg, tr("Skip Pages with Text"), tr("Leave pages that can be searched already"), last.skip_text);
+    const pages = PagePicker.add(pg, last.pages, page_count orelse 0);
+    // Its own group for files, as the pages' is hidden
+    const sg = if (page_count == null) d.group("", null) else pg;
+    const skip_text = rows.switchRow(sg, tr("Skip Pages with Text"), tr("Leave pages that can be searched already"), last.skip_text);
 
     state.* = .{
         .allocator = allocator,

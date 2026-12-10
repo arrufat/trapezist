@@ -89,6 +89,7 @@ extern "C" {
     DO(pdf_dict_put_rect, (fz_context *fz, pdf_obj *obj, pdf_obj *key, fz_rect x), (fz, obj, key, x)) \
     DO(pdf_dict_put_text_string, (fz_context *fz, pdf_obj *obj, pdf_obj *key, const char *x), (fz, obj, key, x)) \
     DO(pdf_array_push, (fz_context *fz, pdf_obj *array, pdf_obj *obj), (fz, array, obj)) \
+    DO(pdf_array_put, (fz_context *fz, pdf_obj *array, int i, pdf_obj *obj), (fz, array, i, obj)) \
     DO(pdf_dict_put_name, (fz_context *fz, pdf_obj *obj, pdf_obj *key, const char *x), (fz, obj, key, x)) \
     DO(pdf_dict_put_date, (fz_context *fz, pdf_obj *obj, pdf_obj *key, int64_t t), (fz, obj, key, t)) \
     DO(pdf_update_stream, (fz_context *fz, pdf_document *doc, pdf_obj *ref, fz_buffer *buf, int compressed), (fz, doc, ref, buf, compressed)) \

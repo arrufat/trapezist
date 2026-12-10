@@ -706,6 +706,14 @@ pub fn showToast(self: *Window, msg: [*:0]const u8) void {
     c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
 }
 
+/// `msg` with an Undo button, for a change with none in sight
+fn showUndoToast(self: *Window, msg: [*:0]const u8) void {
+    const toast = c.adw_toast_new(msg);
+    c.adw_toast_set_button_label(toast, tr("_Undo"));
+    c.adw_toast_set_action_name(toast, "win.undo");
+    c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
+}
+
 /// Toast `msg` for a failed document change; MuPDF's reason goes to the log, as it is
 /// technical and in English only
 pub fn showDocError(self: *Window, msg: [*:0]const u8) void {
@@ -1421,10 +1429,28 @@ fn snapToPixel(v: f32, scale: f32) f32 {
     return @round(v * scale) / scale;
 }
 
-fn executeAction(self: *Window, action: keymap.Action) void {
+/// Run `action`, a tool that works on the open document, from the start page: on the one
+/// PDF picked, opened first, or for recognized text on several, writing copies
+fn runOnPicked(self: *Window, action: keymap.Action) void {
+    var paths = self.start_page.selectedPaths(self.allocator, true);
+    defer paths.deinit(self.allocator);
+    if (paths.items.len > 1) switch (action) {
+        .recognize_text => return self.tools.recognizeFiles(),
+        .remove_recognized_text => return self.tools.removeRecognizedFiles(),
+        else => {},
+    };
+    if (paths.items.len != 1) return;
+    // The card goes as the grid refreshes
+    const path = self.allocator.dupeSentinel(u8, paths.items[0], 0) catch return;
+    defer self.allocator.free(path);
+    self.session.openThen(path, action);
+}
+
+pub fn executeAction(self: *Window, action: keymap.Action) void {
     const vh = self.layout.viewport_height;
 
-    if (action.info().pdf and !self.hasPdf() and !(self.doc == null and action.info().files)) return;
+    if (action.info().pdf and !self.hasPdf() and !(self.doc == null and (action.info().files or action.info().opens))) return;
+    if (self.doc == null and action.info().opens) return self.runOnPicked(action);
     // While organizing, page view actions go to the grid or nowhere
     if (self.organizing()) {
         if (!action.info().organize) return;
@@ -1452,6 +1478,9 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .page_recognize_text => self.showRecognize(self.context_page),
         .crop_pages => self.showCrop(self.currentPage()),
         .recognize_text => self.showRecognize(self.currentPage()),
+        .number_pages => numbering.show(self, self.currentPage()),
+        .remove_recognized_text => self.removeRecognized(null),
+        .page_remove_recognized_text => self.removeRecognized(self.context_page),
         .add_watermark => if (self.doc != null) self.showMarks(.watermark, self.currentPage()) else self.tools.rewrite(.watermark),
         .add_bates_numbers => if (self.doc != null) self.showMarks(.bates, self.currentPage()) else self.tools.rewrite(.bates),
         .organize_at => if (self.organizing()) self.page_grid.showPage(self.context_page) else self.enterOrganize(self.context_page),
@@ -2219,6 +2248,26 @@ fn onRecognizeChosen(self: *Window, opts: recognize.Options) void {
     self.recognizing.start(self, pages, opts);
 }
 
+/// Take the text Recognize Text laid over the page `page`, else over every page
+fn removeRecognized(self: *Window, page: ?usize) void {
+    const doc = self.doc orelse return;
+    self.annotator.finishPending();
+    const pages = if (page) |p| self.allocator.dupe(usize, &.{p}) catch return else allPages(self.allocator, doc.pageCount()) orelse return;
+    defer self.allocator.free(pages);
+    for (pages) |p| if (p >= doc.pageCount()) return;
+    const n = doc.removeTextLayers(pages) catch return self.showDocError(tr("Couldn't remove the text"));
+    if (n == 0) return self.showToast(if (page != null) tr("No recognized text on this page") else tr("No recognized text"));
+    var buf: [128]u8 = undefined;
+    self.showUndoToast(i18n.print(&buf, i18n.trn("Removed recognized text from %d page", "Removed recognized text from %d pages", n), .{@as(c_int, @intCast(n))}).ptr);
+}
+
+/// 0 to `count`, owned
+fn allPages(allocator: std.mem.Allocator, count: usize) ?[]usize {
+    const pages = allocator.alloc(usize, count) catch return null;
+    for (pages, 0..) |*p, i| p.* = i;
+    return pages;
+}
+
 /// Add Watermark or Add Bates Numbers, about page `page`
 fn showMarks(self: *Window, kind: watermarks.Kind, page: usize) void {
     const doc = self.doc orelse return;
@@ -2258,12 +2307,7 @@ fn deleteContextPage(self: *Window) void {
     const editing = c.gtk_toggle_button_get_active(self.annot_bar.toggle) != 0;
     if (!self.organizing() and !editing) {
         var buf: [64]u8 = undefined;
-        const msg = i18n.print(&buf, tr("Page %d deleted"), .{@as(c_int, @intCast(self.context_page + 1))});
-        const toast = c.adw_toast_new(msg.ptr);
-        c.adw_toast_set_button_label(toast, tr("_Undo"));
-
-        c.adw_toast_set_action_name(toast, "win.undo");
-        c.adw_toast_overlay_add_toast(self.toast_overlay, toast);
+        self.showUndoToast(i18n.print(&buf, tr("Page %d deleted"), .{@as(c_int, @intCast(self.context_page + 1))}).ptr);
     }
 }
 
