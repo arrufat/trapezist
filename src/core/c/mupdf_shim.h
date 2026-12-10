@@ -44,6 +44,14 @@ extern "C" {
     DO(pdf_remove_output_intents, (fz_context *fz, pdf_document *doc), (fz, doc))
 #endif
 
+/* Builds against MuPDF's Android AAR define TPZ_NO_OCR: it has no OCR device */
+#ifdef TPZ_NO_OCR
+#define TPZ_OCR_CALLS(DO, GET)
+#else
+#define TPZ_OCR_CALLS(DO, GET) \
+    GET(fz_device *, fz_new_ocr_device, (fz_context *fz, fz_device *target, fz_matrix ctm, fz_rect mediabox, int with_list, const char *language, const char *datadir, int (*progress)(fz_context *, void *, int), void *progress_arg), (fz, target, ctm, mediabox, with_list, language, datadir, progress, progress_arg))
+#endif
+
 #define TPZ_CALLS(DO, GET) \
     DO(pdf_set_annot_rect, (fz_context *fz, pdf_annot *annot, fz_rect rect), (fz, annot, rect)) \
     DO(pdf_set_annot_author, (fz_context *fz, pdf_annot *annot, const char *author), (fz, annot, author)) \
@@ -141,6 +149,8 @@ extern "C" {
     DO(fz_seek, (fz_context *fz, fz_stream *stm, int64_t offset, int whence), (fz, stm, offset, whence)) \
     DO(pdf_bake_document, (fz_context *fz, pdf_document *doc, int bake_annots, int bake_widgets), (fz, doc, bake_annots, bake_widgets)) \
     TPZ_RECOLOR_CALLS(DO, GET) \
+    TPZ_OCR_CALLS(DO, GET) \
+    GET(fz_device *, fz_new_device_of_size, (fz_context *fz, int size), (fz, size)) \
     DO(pdf_rewrite_images, (fz_context *fz, pdf_document *doc, pdf_image_rewriter_options *opts), (fz, doc, opts)) \
     DO(pdf_subset_fonts, (fz_context *fz, pdf_document *doc, int pages_len, const int *pages), (fz, doc, pages_len, pages)) \
     DO(pdf_enable_journal, (fz_context *fz, pdf_document *doc), (fz, doc)) \

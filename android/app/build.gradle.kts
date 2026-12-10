@@ -123,8 +123,9 @@ val zigLibs = zigTargets.map { (abi, target) ->
                 "-Dandroid-ndk=${ndkDirectory.get().asFile.path}",
                 "-Dmupdf-prefix=${prefix.get().asFile.path}",
                 "-Dmupdf-lib=mupdf_java",
-                // The AAR leaves out pdf_recolor_page
+                // The AAR leaves out pdf_recolor_page and the OCR device
                 "-Dmupdf-recolor=false",
+                "-Dmupdf-ocr=false",
                 "--prefix",
                 out.get().asFile.path,
             )

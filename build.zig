@@ -28,6 +28,7 @@ pub fn build(b: *std.Build) void {
         .prefix = b.option([]const u8, "mupdf-prefix", "MuPDF with include/ and lib/ here instead of the system's"),
         .lib_name = b.option([]const u8, "mupdf-lib", "MuPDF's library name (default: mupdf)") orelse "mupdf",
         .recolor = b.option(bool, "mupdf-recolor", "MuPDF has pdf_recolor_page, for grayscale compression (default: true)") orelse true,
+        .ocr = b.option(bool, "mupdf-ocr", "MuPDF has fz_new_ocr_device, for text recognition (default: true)") orelse true,
     };
     const android = androidNdk(b, target);
 
@@ -46,6 +47,7 @@ pub fn build(b: *std.Build) void {
     if (mupdf.prefix) |prefix| mupdf_translator.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "include" }) });
     if (mupdf.lib) |lib| mupdf_translator.addIncludePath(lib.getEmittedIncludeTree());
     if (!mupdf.recolor) mupdf_translator.defineCMacro("TPZ_NO_RECOLOR", null);
+    if (!mupdf.ocr) mupdf_translator.defineCMacro("TPZ_NO_OCR", null);
 
     const core: Core = .{ .mupdf = mupdf, .mupdf_c = mupdf_translator.mod, .target = target, .optimize = optimize };
 
@@ -325,6 +327,7 @@ const MuPdf = struct {
     prefix: ?[]const u8 = null,
     lib_name: []const u8 = "mupdf",
     recolor: bool = true,
+    ocr: bool = true,
     /// Built from source, by deps/mupdf, with its headers
     lib: ?*std.Build.Step.Compile = null,
 
@@ -345,7 +348,9 @@ const MuPdf = struct {
             mod.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "include" }) });
             mod.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "lib" }) });
         }
-        const all_flags = if (m.recolor) flags else std.mem.concat(b.allocator, []const u8, &.{ flags, &.{"-DTPZ_NO_RECOLOR"} }) catch @panic("OOM");
+        const recolor: []const []const u8 = if (m.recolor) &.{} else &.{"-DTPZ_NO_RECOLOR"};
+        const ocr: []const []const u8 = if (m.ocr) &.{} else &.{"-DTPZ_NO_OCR"};
+        const all_flags = std.mem.concat(b.allocator, []const u8, &.{ flags, recolor, ocr }) catch @panic("OOM");
         mod.addCSourceFile(.{ .file = b.path("src/core/c/mupdf_shim.c"), .flags = all_flags });
         mod.linkSystemLibrary(m.lib_name, .{ .use_pkg_config = if (m.prefix == null) .yes else .no });
     }
