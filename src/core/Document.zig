@@ -1093,6 +1093,16 @@ pub fn hasTextLayers(self: *Document, pages: []const usize) !bool {
     return false;
 }
 
+/// Whether any page has text Recognize Text laid over it
+pub fn hasAnyTextLayer(self: *Document) !bool {
+    if (!self.isPdf()) return false;
+    self.doc.lock();
+    defer self.doc.unlock();
+    const ed = try self.editor();
+    for (0..self.pageCount()) |p| if (ed.hasTextLayer(p) catch return self.fail(error.PagesFailed)) return true;
+    return false;
+}
+
 /// The PDF `src_path_z` written to `dest_path_z` without the text Recognize Text laid
 /// over its pages; on any thread. How many pages had some
 pub fn removeTextLayersFile(

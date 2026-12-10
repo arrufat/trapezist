@@ -650,11 +650,20 @@ fn pageInViewTexture(self: *Window) ?*c.GdkTexture {
 
 /// The actions needing a PDF follow the document open, or with none, run on files; the
 /// tools writing files are off while one runs
+/// Remove Recognized Text, only with some to remove: ours is a marked layer, cheap to find
+fn syncRecognized(self: *Window) void {
+    const doc = self.doc orelse return;
+    // Offered still should the pages not be read: it says so itself
+    const any = doc.hasAnyTextLayer() catch true;
+    ui.setActionEnabled(cast(*c.GActionMap, self.window), "remove-recognized-text", any);
+}
+
 pub fn syncToolActions(self: *Window) void {
     if (self.doc) |d| {
         const pdf = d.isPdf();
         menus.enablePdfOnly(self.window, pdf);
         ui.setActionEnabled(cast(*c.GActionMap, self.window), "remove-password", pdf and d.isEncrypted());
+        self.syncRecognized();
     } else {
         menus.enableForFiles(self.window);
     }
@@ -1300,6 +1309,10 @@ fn onDocChanged(context: *anyopaque, change: Document.Change) void {
         .labels => self.labelsChanged(),
         // Shown only in Properties, which rereads them
         .attachments => {},
+    }
+    switch (change) {
+        .pages, .all_pages, .layout => self.syncRecognized(),
+        else => {},
     }
     self.session.setDirty(doc.hasUnsavedChanges());
     self.annotator.syncBar();
@@ -2198,7 +2211,10 @@ fn onSidebarEvent(userdata: ?*anyopaque, event: Sidebar.Event) void {
             const doc = self.doc orelse return;
             if (!doc.isPdf()) return;
             self.context_page = e.page;
-            menus.showThumbContextMenu(self.window, e.widget, e.x, e.y, doc.pageCount() > 1);
+            menus.showThumbContextMenu(self.window, e.widget, e.x, e.y, .{
+                .can_delete = doc.pageCount() > 1,
+                .has_text_layer = doc.isPdf() and (doc.hasTextLayers(&.{e.page}) catch true),
+            });
         },
         .bookmark_menu => |e| self.bookmarks.showMenu(e.index, e.widget, e.x, e.y),
         .bookmark_key => |e| switch (e.key) {

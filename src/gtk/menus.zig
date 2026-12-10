@@ -458,13 +458,21 @@ fn popupMenuFrom(list: *c.GtkWidget, anchor: *c.GtkWidget, root: *c.GMenu, x: f6
 }
 
 /// `can_delete` is false for the only page
-pub fn showThumbContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x: f64, y: f64, can_delete: bool) void {
+/// What a page thumbnail's menu offers of what depends on the page
+pub const ThumbMenu = struct {
+    can_delete: bool,
+    /// Recognize Text laid text over the page, which Remove Recognized Text takes off
+    has_text_layer: bool,
+};
+
+pub fn showThumbContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x: f64, y: f64, m: ThumbMenu) void {
     const root = c.g_menu_new().?;
     appendButtons(root, &.{
         .{ i18n.mark("Rotate Left"), "win.page-rotate-ccw", "object-rotate-left-symbolic" },
         .{ i18n.mark("Rotate Right"), "win.page-rotate-cw", "object-rotate-right-symbolic" },
     });
-    setEnabled(window, "page-delete", can_delete);
+    setEnabled(window, "page-delete", m.can_delete);
+    setEnabled(window, "page-remove-recognized-text", m.has_text_layer);
     appendSection(root, &.{.{ i18n.mark("_Delete Page"), "win.page-delete" }});
     appendToolsSubmenu(root, .page);
     appendSection(root, &.{
