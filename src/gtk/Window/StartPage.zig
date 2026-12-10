@@ -868,6 +868,7 @@ fn entryStamp(e: recents.Entry) u64 {
     h.update(std.mem.asBytes(&e.opened));
     const annotations: u64 = e.annotations orelse std.math.maxInt(u64);
     h.update(std.mem.asBytes(&annotations));
+    h.update(std.mem.asBytes(&e.locked));
     for ([_]?[:0]u8{ e.title, e.author, e.format }) |text| {
         // Its length first, so that no text runs into the next
         const t = text orelse "";
@@ -1224,7 +1225,8 @@ fn onCoverLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(
     if (!cover.held) cover.swing(false, c.ADW_EASE_OUT_CUBIC);
 }
 
-/// The cover drawn of `e`, over the page where reading stopped, else a placeholder; either
+/// The cover drawn of `e`, over the page where reading stopped, else a placeholder, locked
+/// for a document that asks for a password; either
 /// one sized to fit the cover box
 fn coverWidget(self: *StartPage, e: recents.Entry) struct { widget: *c.GtkWidget, width: c_int, cover: ?*Cover } {
     const texture = recents.loadPicture(e.path, .cover);
@@ -1240,7 +1242,7 @@ fn coverWidget(self: *StartPage, e: recents.Entry) struct { widget: *c.GtkWidget
             return .{ .widget = cover.widget, .width = width, .cover = cover };
         }
     }
-    const icon = c.gtk_image_new_from_icon_name("x-office-document-symbolic");
+    const icon = c.gtk_image_new_from_icon_name(if (e.locked) "document-locked-symbolic" else "x-office-document-symbolic");
     c.gtk_image_set_pixel_size(cast(*c.GtkImage, icon), 48);
     c.gtk_widget_add_css_class(icon, "dim-label");
     c.gtk_widget_set_size_request(icon, cover_size.w, cover_size.h);

@@ -106,6 +106,8 @@ fn load(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8, reloadi
     const previewed = if (reloading or password_z != null) null else w.preview.take(path_z);
     const doc = if (previewed) |d| d else Document.openWithLayout(w.allocator, w.io, path_z, password_z, bookLayout(), Document.default_store, &err_buf) catch |err| {
         if (err == Document.OpenError.NeedsPassword and !reloading) {
+            // Its card shows it, should it never open
+            if (recents.needsPassword(w.allocator, path_z)) Window.refreshRecents();
             if (self.pending_pw_path) |old| w.allocator.free(old);
             self.pending_pw_path = w.allocator.dupeSentinel(u8, path_z, 0) catch return;
             const body: [*:0]const u8 = if (password_z != null)
@@ -157,6 +159,7 @@ fn remember(self: *Session, restore: bool) void {
         .title = doc.title(&title_buf),
         .author = doc.metadata("info:Author", &author_buf),
         .format = doc.metadata("format", &format_buf),
+        .locked = self.password != null,
     });
     if (restore) if (pos) |p| w.showReadingPosition(p);
     // The desktop's too, for Files' Recent and other apps' file choosers

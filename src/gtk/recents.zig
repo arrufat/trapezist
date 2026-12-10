@@ -21,6 +21,8 @@ pub const Info = struct {
     author: ?[]const u8 = null,
     /// "PDF 1.7", "EPUB"…
     format: ?[]const u8 = null,
+    /// Opened with a password
+    locked: bool = false,
 };
 
 pub const Entry = struct {
@@ -34,6 +36,8 @@ pub const Entry = struct {
     opened: i64 = 0,
     /// As last saved; null if unknown, or not a PDF
     annotations: ?u32 = null,
+    /// Asks for a password to open
+    locked: bool = false,
 
     pub const Progress = struct {
         /// From 1
@@ -238,6 +242,7 @@ pub fn load(allocator: Allocator) List {
             .format = readString(allocator, kf, group, "format"),
             .opened = if (err_opened == null) @max(opened_at, 0) else 0,
             .annotations = if (readInt(kf, group, "annotations")) |n| @intCast(@max(n, 0)) else null,
+            .locked = c.g_key_file_get_boolean(kf, group, "locked", null) != 0,
         };
         list.items.append(allocator, entry) catch {
             entry.free(allocator);
@@ -269,6 +274,7 @@ fn save(list: *const List) void {
         if (e.format) |f| c.g_key_file_set_string(kf, group.ptr, "format", f.ptr);
         if (e.opened > 0) c.g_key_file_set_int64(kf, group.ptr, "opened", e.opened);
         if (e.annotations) |n| c.g_key_file_set_integer(kf, group.ptr, "annotations", @intCast(n));
+        if (e.locked) c.g_key_file_set_boolean(kf, group.ptr, "locked", 1);
     }
     _ = c.g_key_file_save_to_file(kf, path.ptr, null);
 }
@@ -285,6 +291,7 @@ pub fn opened(allocator: Allocator, path: []const u8, page_count: usize, info: I
         .author = dupeZ(allocator, info.author),
         .format = dupeZ(allocator, info.format),
         .opened = @divTrunc(c.g_get_real_time(), std.time.us_per_s),
+        .locked = info.locked,
     };
     var found: ?Position = null;
     if (list.find(path)) |i| {
@@ -323,6 +330,18 @@ pub fn annotated(allocator: Allocator, path: []const u8, annotations: ?u32) void
     if (e.annotations == annotations) return;
     e.annotations = annotations;
     save(&list);
+}
+
+/// Remembers that `path` asks for a password, if it is listed; true if that changed it
+pub fn needsPassword(allocator: Allocator, path: []const u8) bool {
+    var list = load(allocator);
+    defer list.deinit();
+    const i = list.find(path) orelse return false;
+    const e = &list.items.items[i];
+    if (e.locked) return false;
+    e.locked = true;
+    save(&list);
+    return true;
 }
 
 pub fn remove(allocator: Allocator, path: []const u8) void {
