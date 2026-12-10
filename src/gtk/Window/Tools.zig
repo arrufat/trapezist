@@ -30,6 +30,8 @@ pub const Kind = enum {
     watermark,
     bates,
     n_up,
+    cut,
+    poster,
 
     /// Its texts, untranslated
     const Texts = struct {
@@ -122,6 +124,24 @@ pub const Kind = enum {
                 .done_some = markn("Arranged %d of %d PDF", "Arranged %d of %d PDFs"),
                 .done_all = markn("Arranged %d PDF in %s", "Arranged %d PDFs in %s"),
                 .title = mark("Save Arranged PDF"),
+            },
+            .cut => .{
+                .suffix = "cut",
+                .progress = mark("Cutting the pages…"),
+                .done = mark("Cut the pages"),
+                .progress_many = markn("Cutting %d PDF…", "Cutting %d PDFs…"),
+                .done_some = markn("Cut %d of %d PDF", "Cut %d of %d PDFs"),
+                .done_all = markn("Cut %d PDF in %s", "Cut %d PDFs in %s"),
+                .title = mark("Save Cut PDF"),
+            },
+            .poster => .{
+                .suffix = "poster",
+                .progress = mark("Making the poster…"),
+                .done = mark("Made the poster"),
+                .progress_many = markn("Making %d poster…", "Making %d posters…"),
+                .done_some = markn("Made %d of %d poster", "Made %d of %d posters"),
+                .done_all = markn("Made %d poster in %s", "Made %d posters in %s"),
+                .title = mark("Save Poster"),
             },
         };
     }
@@ -259,7 +279,7 @@ fn onDest(self: *Tools, dest: [:0]const u8) void {
     self.start(self.pending, dest);
 }
 
-// ---- Compress, Flatten, Repair, Pages per Sheet, Protect, Remove Password, Marks ----
+// ---- Compress, Flatten, Repair, Pages per Sheet, Cut Pages, Poster, Protect, Remove Password, Marks ----
 
 /// `kind` on the open document, else on the PDFs selected on the start page
 pub fn rewrite(self: *Tools, kind: Kind) void {
@@ -288,6 +308,8 @@ fn showRewrite(self: *Tools, kind: Kind) void {
         },
         .protect, .unprotect => self.unlock(kind),
         .n_up => tools.n_up.show(a, w.io, self.parent(), self.sources.items, if (self.password.len > 0) self.password.slice() else null, dirty_doc, Tools, self, onNUpChosen),
+        .cut => tools.cut.show(a, w.io, self.parent(), self.sources.items, if (self.password.len > 0) self.password.slice() else null, dirty_doc, Tools, self, onCutChosen),
+        .poster => tools.poster.show(a, w.io, self.parent(), self.sources.items, if (self.password.len > 0) self.password.slice() else null, dirty_doc, Tools, self, onPosterChosen),
         .watermark, .bates => watermarks.show(a, self.parent(), if (kind == .bates) .bates else .watermark, .{ .files = .{ .io = w.io, .paths = self.sources.items } }, Tools, self, onMarksChosen),
     }
 }
@@ -307,6 +329,14 @@ fn onMarksChosen(self: *Tools, opts: watermarks.Options) void {
 
 fn onNUpChosen(self: *Tools, opts: tools.n_up.Options) void {
     self.rewriteTo(.{ .n_up = opts });
+}
+
+fn onCutChosen(self: *Tools, opts: tools.cut.Options) void {
+    self.rewriteTo(.{ .cut = opts });
+}
+
+fn onPosterChosen(self: *Tools, opts: tools.poster.Options) void {
+    self.rewriteTo(.{ .poster = opts });
 }
 
 fn onCompressChosen(self: *Tools, opts: tools.compress.Options) void {

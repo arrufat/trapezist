@@ -90,11 +90,17 @@ pub const RewriteOptions = struct {
     page_count: ?*usize = null,
     /// Write several pages to a sheet, after the rest
     n_up: ?NUp = null,
+    /// Cut each page into pieces, each a page of its own
+    cut: ?Cut = null,
+    /// Print each page larger, over several sheets
+    poster: ?Poster = null,
 };
 
 pub const Marks = Write.Marks;
 pub const NUp = Write.NUp;
 pub const NUpLayout = Write.Layout;
+pub const Cut = Write.Cut;
+pub const Poster = Write.Poster;
 
 pub const Encryption = union(enum) {
     keep,
@@ -212,6 +218,8 @@ fn rewriteWith(ctx: *mupdf.Ctx, src: Write.Source, password_z: ?[:0]const u8, de
         .marks = opts.marks,
         .page_count = opts.page_count,
         .n_up = opts.n_up,
+        .cut = opts.cut,
+        .poster = opts.poster,
     };
     const pw = cPassword(password_z);
     Write.rewrite(mupdf.context(ctx), src, pw, dest, rw, &w) catch return error.RewriteFailed;

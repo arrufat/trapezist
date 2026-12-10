@@ -112,6 +112,8 @@ extern "C" {
     GET(fz_buffer *, fz_read_all, (fz_context *fz, fz_stream *stm, size_t initial), (fz, stm, initial)) \
     DO(fz_append_data, (fz_context *fz, fz_buffer *buf, const void *data, size_t len), (fz, buf, data, len)) \
     GET(pdf_obj *, pdf_add_stream, (fz_context *fz, pdf_document *doc, fz_buffer *buf, pdf_obj *obj, int compressed), (fz, doc, buf, obj, compressed)) \
+    GET(pdf_obj *, pdf_add_object, (fz_context *fz, pdf_document *doc, pdf_obj *obj), (fz, doc, obj)) \
+    DO(pdf_flatten_inheritable_page_items, (fz_context *fz, pdf_obj *page), (fz, page)) \
     GET(pdf_obj *, pdf_copy_dict, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     GET(int, pdf_is_array, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     GET(int, pdf_to_bool, (fz_context *fz, pdf_obj *obj), (fz, obj)) \

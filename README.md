@@ -32,6 +32,10 @@ such as Adobe Acrobat Pro:
 - **Watermarks and Bates numbers**: text across the page or in a corner or margin, placed
   anywhere by dragging it in a preview, with numbers running on from one file to the next.
 - **Pages per sheet**: 2 to 16 pages scaled onto each sheet, for handouts or saving paper.
+- **Cut pages**: split scanned spreads in half, or any page into a grid, keeping links,
+  bookmarks and annotations.
+- **Posters**: print a page larger over several A4 or Letter sheets, with overlap, cut marks
+  and labels for gluing them together.
 - **Table extraction**: copy a table into a spreadsheet, or save it as CSV.
 - **Area selection**: select a box anywhere on a page to copy or save it as an image, or
   copy the text in it, a column at a time.

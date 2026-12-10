@@ -252,6 +252,8 @@ pub const tool_sections = [_][]const Tool{
         .{ .label = i18n.mark("Add _Watermark…"), .document = "win.add-watermark", .page = "win.page-watermark", .files = .pdfs, .batch = true },
         .{ .label = i18n.mark("Add _Bates Numbers…"), .document = "win.add-bates-numbers", .page = "win.page-bates-numbers", .files = .pdfs, .batch = true },
         .{ .label = i18n.mark("Pages per S_heet…"), .document = "win.n-up", .files = .pdfs, .batch = true },
+        .{ .label = i18n.mark("Cu_t Pages…"), .document = "win.cut-pages", .files = .pdfs, .batch = true },
+        .{ .label = i18n.mark("P_oster…"), .document = "win.poster", .files = .pdfs, .batch = true },
     },
     &.{
         .{ .label = i18n.mark("_Protect with Password…"), .document = "win.protect", .files = .pdfs, .batch = true },

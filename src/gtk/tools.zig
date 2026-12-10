@@ -13,6 +13,8 @@ pub const convert = @import("tools/convert.zig");
 pub const merge = @import("tools/merge.zig");
 pub const split = @import("tools/split.zig");
 pub const n_up = @import("tools/n_up.zig");
+pub const cut = @import("tools/cut.zig");
+pub const poster = @import("tools/poster.zig");
 
 pub fn Callback(comptime Options: type) type {
     return struct {

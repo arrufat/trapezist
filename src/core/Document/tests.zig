@@ -3210,3 +3210,213 @@ test "a box selects one column of text, line by line" {
     defer alloc.free(flow);
     try std.testing.expect(std.mem.find(u8, flow, "Right one") != null);
 }
+
+test "cut pieces are all the same size, neighbors sharing the overlap" {
+    const grid: Document.Files.Cut = .{ .grid = .{ 3, 2 }, .overlap = 30 };
+    try std.testing.expectEqual([4]f32{ 0, 0, 220, 415 }, grid.piece(600, 800, 0, 0));
+    try std.testing.expectEqual([4]f32{ 190, 0, 410, 415 }, grid.piece(600, 800, 1, 0));
+    try std.testing.expectEqual([4]f32{ 380, 385, 600, 800 }, grid.piece(600, 800, 2, 1));
+    // In half: wide pages down the middle, tall ones across
+    const half: Document.Files.Cut = .{};
+    try std.testing.expectEqual([2]usize{ 2, 1 }, half.gridFor(800, 600));
+    try std.testing.expectEqual([2]usize{ 1, 2 }, half.gridFor(600, 800));
+    try std.testing.expectEqual([4]f32{ 0, 400, 600, 800 }, half.piece(600, 800, 0, 1));
+}
+
+test "a poster takes the fewest sheets, turned if that takes fewer" {
+    const p: Document.Files.Poster = .{ .scale = 2, .margin = 28.35, .overlap = 28.35 };
+    // 1200 by 1600: 3 by 3 upright A4, 2 by 4 turned
+    const l = p.layout(600, 800);
+    try std.testing.expectEqual(2, l.cols);
+    try std.testing.expectEqual(4, l.rows);
+    try std.testing.expectApproxEqAbs(841.89, l.width, 0.01);
+    // Each sheet takes up where the last left off, less the overlap; the last stops at the edge
+    const second = l.part(1, 0);
+    try std.testing.expectApproxEqAbs(l.area_w - 28.35, second[0], 0.01);
+    try std.testing.expectApproxEqAbs(1200, second[2], 0.01);
+    try std.testing.expectApproxEqAbs(1600, l.part(0, 3)[3], 0.01);
+    // Three sheets across: as large as fills them, upright since that takes fewer
+    const across = (Document.Files.Poster{ .fit = .{ .across = 3 }, .margin = 28.35, .overlap = 28.35 }).layout(600, 800);
+    try std.testing.expectEqual(3, across.cols);
+    try std.testing.expectApproxEqAbs(595.28, across.width, 0.01);
+    try std.testing.expectApproxEqAbs(across.area_w, across.part(2, 0)[2] - across.part(2, 0)[0], 0.01);
+    try std.testing.expectApproxEqAbs(across.poster_w / 600, across.scale, 0.0001);
+    // Two down, the last row filled
+    const down = (Document.Files.Poster{ .fit = .{ .down = 2 }, .margin = 28.35, .overlap = 28.35 }).layout(600, 800);
+    try std.testing.expectEqual(2, down.rows);
+    try std.testing.expectApproxEqAbs(down.area_h, down.part(0, 1)[3] - down.part(0, 1)[1], 0.01);
+    // Small enough, one sheet
+    try std.testing.expectEqual(1, (Document.Files.Poster{ .scale = 0.5 }).layout(600, 800).sheets());
+
+    var buf: [8]u8 = undefined;
+    try std.testing.expectEqualStrings("A1", Document.Files.Poster.label(&buf, 0, 0));
+    try std.testing.expectEqualStrings("C12", Document.Files.Poster.label(&buf, 11, 2));
+    try std.testing.expectEqualStrings("AB2", Document.Files.Poster.label(&buf, 1, 27));
+}
+
+test "cutting a PDF splits upright and rotated pages in order with overlap and RTL" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const src = tmpPath("trapezist_cut_src.pdf");
+    const dst = tmpPath("trapezist_cut_dst.pdf");
+    const dst_rtl = tmpPath("trapezist_cut_rtl.pdf");
+    // Four quadrant labels on a 600x800 page (origin bottom-left):
+    // (100,650) = top-left, (450,650) = top-right, (100,150) = bottom-left, (450,150) = bottom-right.
+    // When rotated 90 deg CW: (100,150) -> top-left, (100,650) -> top-right,
+    // (450,150) -> bottom-left, (450,650) -> bottom-right.
+    const content =
+        "BT /F1 18 Tf " ++
+        "1 0 0 1 100 650 Tm (Q_TL) Tj " ++
+        "1 0 0 1 450 650 Tm (Q_TR) Tj " ++
+        "1 0 0 1 100 150 Tm (Q_BL) Tj " ++
+        "1 0 0 1 450 150 Tm (Q_BR) Tj ET";
+    try writePdf(io, src, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 600 800] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>",
+        "<< /Type /Page /Parent 2 0 R /Rotate 90 /Contents 5 0 R >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, src) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, dst) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, dst_rtl) catch {};
+
+    const ctx = Document.Files.newContext().?;
+    defer Document.freeContext(ctx);
+    try Document.Files.rewrite(io, ctx, src, dst, null, .{
+        .cut = .{ .grid = .{ 2, 2 }, .overlap = 20 },
+    });
+
+    const doc = try Document.open(alloc, io, dst, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expectEqual(8, doc.pageCount());
+    // Upright tiles: 310x410; rotated 90 deg tiles: 410x310 as shown
+    try std.testing.expectApproxEqAbs(310, doc.page_sizes[0].width, 0.5);
+    try std.testing.expectApproxEqAbs(410, doc.page_sizes[0].height, 0.5);
+    try std.testing.expectApproxEqAbs(410, doc.page_sizes[4].width, 0.5);
+    try std.testing.expectApproxEqAbs(310, doc.page_sizes[4].height, 0.5);
+
+    const expected = [_][:0]const u8{
+        // Page 0 (Rotate 0): top-left, top-right, bottom-left, bottom-right
+        "Q_TL", "Q_TR", "Q_BL", "Q_BR",
+        // Page 1 (Rotate 90 CW): BL->TL, TL->TR, BR->BL, TR->BR
+        "Q_BL", "Q_TL", "Q_BR", "Q_TR",
+    };
+    var hits: std.ArrayList(SearchMatch) = .empty;
+    defer {
+        for (hits.items) |hit| hit.deinit(alloc);
+        hits.deinit(alloc);
+    }
+    for (expected, 0..) |needle, page| {
+        for (hits.items) |hit| hit.deinit(alloc);
+        hits.clearRetainingCapacity();
+        try doc.searchPage(alloc, page, needle, .{}, &hits);
+        try std.testing.expectEqual(1, hits.items.len);
+    }
+
+    // Right-to-left swaps columns within each row
+    try Document.Files.rewrite(io, ctx, src, dst_rtl, null, .{
+        .cut = .{ .grid = .{ 2, 2 }, .rtl = true },
+    });
+    const rtl_doc = try Document.open(alloc, io, dst_rtl, null, &err_buf);
+    defer rtl_doc.deinit();
+    try std.testing.expectEqual(8, rtl_doc.pageCount());
+    for ([_][:0]const u8{ "Q_TR", "Q_TL", "Q_BR", "Q_BL" }, 0..) |needle, page| {
+        for (hits.items) |hit| hit.deinit(alloc);
+        hits.clearRetainingCapacity();
+        try rtl_doc.searchPage(alloc, page, needle, .{}, &hits);
+        try std.testing.expectEqual(1, hits.items.len);
+    }
+}
+
+test "cut pages keep bookmarks leading to them, and annotations on their piece" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const src = tmpPath("trapezist_cut_links_src.pdf");
+    const dst = tmpPath("trapezist_cut_links_dst.pdf");
+    try writePdf(io, src, &.{
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 800 600] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots [7 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R >>",
+        "<< /Type /Outlines /First 6 0 R /Last 6 0 R /Count 1 >>",
+        "<< /Title (Second) /Parent 5 0 R /Dest [4 0 R /Fit] >>",
+        // On the right half of the first page
+        "<< /Type /Annot /Subtype /Square /Rect [500 200 600 300] /P 3 0 R /C [1 0 0] >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, src) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, dst) catch {};
+
+    const ctx = Document.Files.newContext().?;
+    defer Document.freeContext(ctx);
+    try Document.Files.rewrite(io, ctx, src, dst, null, .{ .cut = .{} });
+
+    const doc = try Document.open(alloc, io, dst, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expectEqual(4, doc.pageCount());
+    const outline = doc.getOutline();
+    try std.testing.expectEqual(1, outline.len);
+    try std.testing.expectEqual(2, outline[0].page.?);
+    try std.testing.expectEqual(0, doc.getPageAnnots(0).len);
+    try std.testing.expectEqual(1, doc.getPageAnnots(1).len);
+    try std.testing.expectEqual(0, doc.getPageAnnots(2).len);
+}
+
+test "a poster prints each part of the page on its own sheet, labelled" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const src = tmpPath("trapezist_poster_src.pdf");
+    const dst = tmpPath("trapezist_poster_dst.pdf");
+    const content =
+        "BT /F1 18 Tf " ++
+        "1 0 0 1 100 650 Tm (Q_TL) Tj " ++
+        "1 0 0 1 450 150 Tm (Q_BR) Tj ET";
+    try writePdf(io, src, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 4 0 R >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, src) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, dst) catch {};
+
+    const ctx = Document.Files.newContext().?;
+    defer Document.freeContext(ctx);
+    try Document.Files.rewrite(io, ctx, src, dst, null, .{ .poster = .{ .scale = 2, .margin = 28.35, .overlap = 28.35 } });
+
+    const doc = try Document.open(alloc, io, dst, null, &err_buf);
+    defer doc.deinit();
+    // 2 by 4 turned A4, as the layout test has it
+    try std.testing.expectEqual(8, doc.pageCount());
+    try std.testing.expectApproxEqAbs(841.89, doc.page_sizes[0].width, 0.5);
+    try std.testing.expectApproxEqAbs(595.28, doc.page_sizes[0].height, 0.5);
+
+    var hits: std.ArrayList(SearchMatch) = .empty;
+    defer {
+        for (hits.items) |hit| hit.deinit(alloc);
+        hits.deinit(alloc);
+    }
+    // Q_TL at 200, 300 on the poster: on A1, and off the others, which text search still
+    // finds past the clip; Q_BR at 900, 1300: C2
+    for ([_]struct { [:0]const u8, usize, bool }{
+        .{ "Q_TL", 0, true }, .{ "Q_TL", 1, false }, .{ "Q_BR", 5, true }, .{ "Q_BR", 0, false },
+        .{ "A1", 0, true },   .{ "C2", 5, true },    .{ "D2", 7, true },
+    }) |want| {
+        for (hits.items) |hit| hit.deinit(alloc);
+        hits.clearRetainingCapacity();
+        try doc.searchPage(alloc, want[1], want[0], .{}, &hits);
+        var shown = false;
+        for (hits.items) |hit| {
+            const r = hit.rect;
+            if (r.x0 >= 0 and r.y0 >= 0 and r.x1 <= doc.page_sizes[want[1]].width and r.y1 <= doc.page_sizes[want[1]].height) shown = true;
+        }
+        std.testing.expectEqual(want[2], shown) catch |e| {
+            std.debug.print("{s} on sheet {d}\n", .{ want[0], want[1] });
+            return e;
+        };
+    }
+}

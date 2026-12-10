@@ -1482,6 +1482,8 @@ fn executeAction(self: *Window, action: keymap.Action) void {
         .compress_document => self.tools.rewrite(.compress),
         .flatten_document => self.tools.rewrite(.flatten),
         .n_up_document => self.tools.rewrite(.n_up),
+        .cut_document => self.tools.rewrite(.cut),
+        .poster_document => self.tools.rewrite(.poster),
         .repair_document => self.tools.rewrite(.repair),
         .export_document => self.tools.exportDocuments(),
         .protect_document => self.tools.rewrite(.protect),

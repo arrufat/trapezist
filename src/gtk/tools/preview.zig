@@ -222,3 +222,90 @@ pub fn besideSettings(d: tools.Dialog) Preview {
     c.adw_dialog_add_breakpoint(d.dialog, bp);
     return .{ .area = preview, .slider = slider, .name = name, .prev = prev, .next = next, .label = label };
 }
+
+/// One page rendered for the preview, kept while it stays the one shown at that width
+pub const Cached = struct {
+    page: usize = 0,
+    px: c_int = 0,
+    rendered: ?Page = null,
+
+    /// `page` at `scale`, `px` device pixels wide, rendered again only if either changed
+    pub fn get(self: *Cached, doc: *Document, page: usize, scale: f64, px: c_int) ?Page {
+        if (self.rendered) |r| if (self.page == page and self.px == px) return r;
+        self.deinit();
+        self.rendered = Page.render(doc, page, scale) orelse return null;
+        self.page = page;
+        self.px = px;
+        return self.rendered;
+    }
+
+    pub fn deinit(self: *Cached) void {
+        if (self.rendered) |r| r.deinit();
+        self.rendered = null;
+    }
+};
+
+/// Pieces of a sheet drawn at `at`, each x0, y0, x1, y1 in its points from the top left:
+/// where they overlap shaded, their edges dashed, and each labelled in its middle
+pub fn drawPieces(cr: *c.cairo_t, at: Sheet, pieces: []const [4]f32, labels: []const [:0]const u8) void {
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    c.cairo_rectangle(cr, at.x, at.y, at.w, at.h);
+    c.cairo_clip(cr);
+    const Px = struct {
+        fn rect(s: Sheet, p: [4]f32) [4]f64 {
+            return .{ s.x + p[0] * s.fit, s.y + p[1] * s.fit, s.x + p[2] * s.fit, s.y + p[3] * s.fit };
+        }
+    };
+
+    // Overlaps, as one path so where several meet is no darker
+    c.cairo_set_fill_rule(cr, c.CAIRO_FILL_RULE_WINDING);
+    var shaded = false;
+    for (pieces, 0..) |a, i| for (pieces[i + 1 ..]) |b| {
+        const x0 = @max(a[0], b[0]);
+        const y0 = @max(a[1], b[1]);
+        const x1 = @min(a[2], b[2]);
+        const y1 = @min(a[3], b[3]);
+        if (x1 - x0 < 0.01 or y1 - y0 < 0.01) continue;
+        const r = Px.rect(at, .{ x0, y0, x1, y1 });
+        c.cairo_rectangle(cr, r[0], r[1], r[2] - r[0], r[3] - r[1]);
+        shaded = true;
+    };
+    if (shaded) {
+        c.cairo_set_source_rgba(cr, 0.21, 0.52, 0.89, 0.22);
+        c.cairo_fill(cr);
+    }
+
+    const dash = [_]f64{ 6, 4 };
+    c.cairo_set_dash(cr, &dash, dash.len, 0);
+    c.cairo_set_line_width(cr, 1.5);
+    c.cairo_set_source_rgba(cr, 0.11, 0.44, 0.85, 0.9);
+    for (pieces) |p| {
+        const r = Px.rect(at, p);
+        c.cairo_rectangle(cr, r[0], r[1], r[2] - r[0], r[3] - r[1]);
+    }
+    c.cairo_stroke(cr);
+    c.cairo_set_dash(cr, null, 0, 0);
+
+    c.cairo_select_font_face(cr, "sans-serif", c.CAIRO_FONT_SLANT_NORMAL, c.CAIRO_FONT_WEIGHT_BOLD);
+    for (pieces, labels) |p, label| {
+        const r = Px.rect(at, p);
+        const radius = std.math.clamp(@min(r[2] - r[0], r[3] - r[1]) * 0.22, 6.0, 14.0);
+        c.cairo_set_font_size(cr, radius * 1.1);
+        var ext: c.cairo_text_extents_t = undefined;
+        c.cairo_text_extents(cr, label.ptr, &ext);
+        const half = @max(radius, ext.width / 2 + radius * 0.6);
+        const cx = (r[0] + r[2]) / 2;
+        const cy = (r[1] + r[3]) / 2;
+        // A circle, or a pill for longer labels
+        c.cairo_new_sub_path(cr);
+        c.cairo_arc(cr, cx - half + radius, cy, radius, std.math.pi / 2.0, 3 * std.math.pi / 2.0);
+        c.cairo_arc(cr, cx + half - radius, cy, radius, -std.math.pi / 2.0, std.math.pi / 2.0);
+        c.cairo_close_path(cr);
+        c.cairo_set_source_rgba(cr, 0.11, 0.44, 0.85, 0.85);
+        c.cairo_fill(cr);
+        c.cairo_set_source_rgb(cr, 1, 1, 1);
+        c.cairo_move_to(cr, cx - ext.width / 2 - ext.x_bearing, cy - ext.height / 2 - ext.y_bearing);
+        c.cairo_show_text(cr, label.ptr);
+    }
+}

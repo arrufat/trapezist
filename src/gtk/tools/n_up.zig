@@ -17,11 +17,9 @@ pub const Options = Document.Files.NUp;
 const counts = [_]u8{ 2, 4, 6, 9, 16 };
 const count_labels = [_:null]?[*:0]const u8{ "2", "4", "6", "9", "16" };
 
-/// Width and height in points, portrait; null keeps the first page's
-const sheets = [_]?[2]f32{ null, .{ 595.28, 841.89 }, .{ 841.89, 1190.55 }, .{ 612, 792 }, .{ 612, 1008 } };
-const sheet_labels = [_:null]?[*:0]const u8{
-    // Translators: the sheets are as large as the pages put on them
-    i18n.mark("Same as the Pages"),
+/// Paper sizes, width and height in points, portrait
+pub const papers = [_][2]f32{ .{ 595.28, 841.89 }, .{ 841.89, 1190.55 }, .{ 612, 792 }, .{ 612, 1008 } };
+pub const paper_labels = [_:null]?[*:0]const u8{
     "A4",
     "A3",
     // Translators: US Letter paper
@@ -29,6 +27,18 @@ const sheet_labels = [_:null]?[*:0]const u8{
     // Translators: US Legal paper
     i18n.mark("Legal"),
 };
+
+/// Null keeps the first page's size
+const sheets = blk: {
+    var all: [papers.len + 1]?[2]f32 = undefined;
+    all[0] = null;
+    for (papers, all[1..]) |p, *s| s.* = p;
+    break :blk all;
+};
+const sheet_labels = [_:null]?[*:0]const u8{
+    // Translators: the sheets are as large as the pages put on them
+    i18n.mark("Same as the Pages"),
+} ++ paper_labels;
 
 /// The last choices, kept for the session
 var last: struct { count: usize = 1, sheet: usize = 0, margin_mm: f64 = 5, borders: bool = false } = .{};
