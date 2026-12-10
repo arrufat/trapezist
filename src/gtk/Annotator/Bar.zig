@@ -11,7 +11,20 @@ const Document = @import("core").Document;
 const FreeTextFont = Document.FreeTextFont;
 const Bar = @This();
 
-pub const Tool = enum(u8) { select, select_area, highlight, freetext, note, caret, edit_text, ink, shape, image, redact };
+/// In the bar's order, `tool_groups` long each
+pub const Tool = enum(u8) { select, select_area, highlight, note, caret, freetext, ink, shape, image, edit_text, redact };
+
+/// Selecting; commenting on the text; adding to the page; changing the page itself
+const tool_groups = [_]usize{ 2, 3, 4, 2 };
+
+comptime {
+    var n: usize = 0;
+    for (tool_groups) |g| n += g;
+    std.debug.assert(n == std.enums.values(Tool).len);
+}
+
+/// No toggle of a group active
+const NONE: c.guint = std.math.maxInt(c.guint);
 
 /// In FreeTextFont's order
 const font_families = [_][*:0]const u8{ i18n.mark("Sans"), i18n.mark("Serif"), i18n.mark("Mono") };
@@ -40,7 +53,8 @@ pub const Event = union(enum) {
 revealer: *c.GtkWidget,
 /// Annotate toggle for the header bar; the window listens to it
 toggle: *c.GtkToggleButton,
-tools: *c.AdwToggleGroup,
+/// One linked set per `tool_groups`, one tool active among all
+tools: [tool_groups.len]*c.AdwToggleGroup,
 /// Tools, and the options unless narrow
 main_row: *c.GtkBox,
 separator: *c.GtkWidget,
@@ -80,13 +94,13 @@ const tool_specs = [_]ToggleSpec{
     .{ "pointer-symbolic", i18n.mark("Select") },
     .{ "select-area-symbolic", i18n.mark("Select Area") },
     .{ "marker-symbolic", i18n.mark("Highlight") },
-    .{ "insert-text-symbolic", i18n.mark("Add Text") },
     .{ "sticky-note-symbolic", i18n.mark("Add Note") },
     .{ "insert-caret-symbolic", i18n.mark("Insertion Mark") },
-    .{ "text-editor-symbolic", i18n.mark("Edit Text") },
+    .{ "insert-text-symbolic", i18n.mark("Add Text") },
     .{ "document-edit-symbolic", i18n.mark("Draw") },
     .{ "shapes-symbolic", i18n.mark("Draw Shapes") },
     .{ "image-x-generic-symbolic", i18n.mark("Add Image") },
+    .{ "text-editor-symbolic", i18n.mark("Edit Text") },
     .{ "redact-symbolic", i18n.mark("Redact") },
 };
 
@@ -119,8 +133,14 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_widget_set_halign(options_row_w, c.GTK_ALIGN_CENTER);
     c.gtk_widget_set_visible(options_row_w, 0);
 
-    const tools = toggleGroup(&tool_specs);
-    c.gtk_box_append(box, ui.cast(*c.GtkWidget, tools));
+    var tools: [tool_groups.len]*c.AdwToggleGroup = undefined;
+    var start: usize = 0;
+    for (&tools, tool_groups, 0..) |*group, len, i| {
+        group.* = toggleGroup(tool_specs[start..][0..len]);
+        if (i > 0) c.adw_toggle_group_set_active(group.*, NONE);
+        c.gtk_box_append(box, ui.cast(*c.GtkWidget, group.*));
+        start += len;
+    }
     const separator = c.gtk_separator_new(c.GTK_ORIENTATION_VERTICAL);
     c.gtk_box_append(box, separator);
 
@@ -234,7 +254,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     self.showOptions(.select);
     self.setRevealed(false);
 
-    ui.connect(tools, "notify::active", &onToolNotify, self);
+    for (tools) |group| ui.connect(group, "notify::active", &onToolNotify, self);
     ui.connect(color_btn, "notify::rgba", &onColorNotify, self);
     ui.connect(markup_group, "notify::active", &onMarkupNotify, self);
     ui.connect(shape_group, "notify::active", &onShapeNotify, self);
@@ -294,7 +314,12 @@ fn syncOptionsRow(self: *Bar) void {
 pub fn setTool(self: *Bar, tool: Tool) void {
     self.updating = true;
     defer self.updating = false;
-    c.adw_toggle_group_set_active(self.tools, @backingInt(tool));
+    var start: usize = 0;
+    for (self.tools, tool_groups) |group, len| {
+        const i = @as(usize, @backingInt(tool)) -% start;
+        c.adw_toggle_group_set_active(group, if (i < len) @intCast(i) else NONE);
+        start += len;
+    }
     self.showOptions(tool);
 }
 
@@ -304,7 +329,7 @@ pub fn showOptions(self: *Bar, kind: Tool) void {
     c.gtk_widget_set_tooltip_text(self.color_btn, if (kind == .redact) tr("Redaction Color") else tr("Annotation Color"));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.markup_group), @intFromBool(kind == .highlight));
     // Shape choice is only for the Shapes tool, not a selected shape
-    const shapes_tool = c.adw_toggle_group_get_active(self.tools) == @backingInt(Tool.shape);
+    const shapes_tool = self.activeTool() == .shape;
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.shape_group), @intFromBool(kind == .shape and shapes_tool));
     c.gtk_widget_set_visible(self.font_box, @intFromBool(kind == .freetext));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.width_spin), @intFromBool(kind == .ink or kind == .shape));
@@ -406,13 +431,30 @@ fn updateFontSizeStep(spin: *c.GtkSpinButton) void {
     c.gtk_spin_button_set_increments(spin, step, step * 5.0);
 }
 
+/// The tool active in whichever group has one
+fn activeTool(self: *const Bar) Tool {
+    var start: usize = 0;
+    for (self.tools, tool_groups) |group, len| {
+        const i = c.adw_toggle_group_get_active(group);
+        if (i < len) return std.enums.fromInt(Tool, start + i) orelse .select;
+        start += len;
+    }
+    return .select;
+}
+
 fn onToolNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*Bar, data.?);
     if (self.updating) return;
-    const tool = std.enums.fromInt(Tool, c.adw_toggle_group_get_active(group)) orelse .select;
+    // Another group's tool taken: the one picked clears this group
+    if (c.adw_toggle_group_get_active(group) == NONE) return;
+    self.updating = true;
+    for (self.tools) |other| if (other != group) c.adw_toggle_group_set_active(other, NONE);
+    self.updating = false;
+    const tool = self.activeTool();
     self.showOptions(tool);
     self.emit(.{ .tool = tool });
 }
+
 
 fn onColorNotify(btn: *c.GtkColorDialogButton, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
     const rgba = c.gtk_color_dialog_button_get_rgba(btn) orelse return;
