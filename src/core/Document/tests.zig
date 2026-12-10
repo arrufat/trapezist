@@ -1431,6 +1431,105 @@ test "a ligature of three letters, kept whole, is drawn once in its own glyph" {
 }
 
 
+test "a paragraph is found with how it wraps, and retyped wrapping the same way" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_paragraph_test.pdf");
+    // A ragged 10 pt paragraph on baselines 12 pt apart, its last word hyphenated over a
+    // line, and another paragraph well below
+    const content =
+        "BT /F1 10 Tf 12 TL 72 700 Td (The quick brown fox jumps over) Tj T* (the lazy dog, and then it runs) Tj T* (away into the wood-) Tj T* (land.) Tj ET " ++
+        "BT /F1 10 Tf 72 620 Td (Another paragraph.) Tj ET";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    // Baselines at y = 92, 104, 116 and 128 in MuPDF page space; clicked on the second
+    const para = doc.paragraphAt(alloc, 0, 80, 102) orelse return error.TestUnexpectedResult;
+    defer para.deinit(alloc);
+    try std.testing.expectEqualStrings("The quick brown fox jumps over the lazy dog, and then it runs away into the woodland.", para.text);
+    try std.testing.expectApproxEqAbs(@as(f32, 92), para.origin.y, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 128), para.last_y, 0.5);
+    const wrap = para.wrap orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(Document.Wrap.Alignment.left, wrap.alignment);
+    try std.testing.expectApproxEqAbs(@as(f32, 12), wrap.pitch, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 72), wrap.left, 0.5);
+    // The runs' fonts index the joined text
+    const runs = doc.lineFonts(alloc, 0, para) orelse return error.TestUnexpectedResult;
+    defer Document.LineFont.deinitAll(runs, alloc);
+    try std.testing.expectEqual(@as(usize, 1), runs.len);
+    try std.testing.expectEqual(@as(usize, 0), runs[0].start);
+    // A line alone is still found alone
+    const line = doc.lineAt(alloc, 0, 80, 102) orelse return error.TestUnexpectedResult;
+    defer line.deinit(alloc);
+    try std.testing.expectEqualStrings("the lazy dog, and then it runs", line.text);
+
+    // Longer, it takes another line, each within the paragraph's width
+    const longer = "The quick brown fox jumps over the lazy dog, and then it runs far, far away, over the hills and through the fields, into the deep and dark woodland.";
+    try doc.replaceText(0, para.band(), .{ .text = longer, .origin = para.origin, .wrap = wrap });
+    const again = doc.paragraphAt(alloc, 0, 80, 92) orelse return error.TestUnexpectedResult;
+    defer again.deinit(alloc);
+    try std.testing.expectEqualStrings(longer, again.text);
+    try std.testing.expectApproxEqAbs(para.origin.x, again.origin.x, 0.01);
+    try std.testing.expectApproxEqAbs(para.origin.y, again.origin.y, 0.01);
+    try std.testing.expect(again.last_y > para.last_y + 6);
+    try std.testing.expect(again.rect.x1 <= wrap.right + 0.5);
+    const after = again.wrap orelse return error.TestUnexpectedResult;
+    try std.testing.expectApproxEqAbs(wrap.pitch, after.pitch, 0.01);
+    // The next paragraph is left alone
+    const next = doc.lineAt(alloc, 0, 80, 170) orelse return error.TestUnexpectedResult;
+    defer next.deinit(alloc);
+    try std.testing.expectEqualStrings("Another paragraph.", next.text);
+}
+
+
+test "a justified paragraph is retyped justified, its last line flush left" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_paragraph_justify_test.pdf");
+    // Courier 10 pt, 6 pt a character: lines from x 72 to 156, the last shorter
+    const content = "BT /F1 10 Tf 72 700 Td (aaaa bbbb cccc) Tj 0 -12 Td (dddd eeee ffff) Tj 0 -12 Td (gggg hhhh iiii) Tj 0 -12 Td (jj) Tj ET";
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ content.len, content }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+
+    const para = doc.paragraphAt(alloc, 0, 80, 90) orelse return error.TestUnexpectedResult;
+    defer para.deinit(alloc);
+    const wrap = para.wrap orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(Document.Wrap.Alignment.justify, wrap.alignment);
+    try std.testing.expectApproxEqAbs(@as(f32, 156), wrap.right, 0.5);
+
+    // Shorter by a word, each line but the last still reaches the right edge
+    const text = "aaaa cccc dddd eeee ffff gggg hhhh iiii jj";
+    try doc.replaceText(0, para.band(), .{ .text = text, .origin = para.origin, .wrap = wrap });
+    const again = doc.paragraphAt(alloc, 0, 80, 90) orelse return error.TestUnexpectedResult;
+    defer again.deinit(alloc);
+    try std.testing.expectEqualStrings(text, again.text);
+    const after = again.wrap orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(Document.Wrap.Alignment.justify, after.alignment);
+    try std.testing.expectApproxEqAbs(wrap.right, after.right, 0.5);
+    // "jj" moved up a line: three now
+    try std.testing.expectApproxEqAbs(para.origin.y + 2 * wrap.pitch, again.last_y, 0.5);
+}
+
 /// The object at `path` from page 0's dictionary
 fn pageObj(doc: *Document, path: [*:0]const u8) !*mc.pdf_obj {
     const fz = mupdf.context(doc.root_ctx);

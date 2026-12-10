@@ -552,12 +552,20 @@ pub fn highlightArea(allocator: Allocator, page: *StextPage, area: Rect) Allocat
 
 /// The line of text holding `p`
 pub fn lineAt(page: *StextPage, p: Point) ?*StextLine {
+    return (textAt(page, p) orelse return null).line;
+}
+
+/// A line of text and the block it is in
+pub const TextHit = struct { block: *c.fz_stext_block, line: *StextLine };
+
+/// The line of text holding `p`, and its block
+pub fn textAt(page: *StextPage, p: Point) ?TextHit {
     var blocks: Blocks = .init(page);
     while (blocks.next()) |block| {
         if (block.type != c.FZ_STEXT_BLOCK_TEXT or isPointInsideRect(p, block.bbox) == 0) continue;
         var line = block.u.t.first_line;
         while (line != null) : (line = line.*.next) {
-            if (isPointInsideRect(p, line.*.bbox) != 0) return line;
+            if (isPointInsideRect(p, line.*.bbox) != 0) return .{ .block = block, .line = line };
         }
     }
     return null;

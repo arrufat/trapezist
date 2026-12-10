@@ -41,6 +41,13 @@ pub const Replaced = struct {
     family: Document.FreeTextFont,
     /// Its first character's colour
     color: [3]f32,
+    /// How it wraps, if a paragraph
+    wrap: ?Document.Wrap = null,
+
+    /// Where the editor starts, at the left of a paragraph, else at the line
+    fn left(self: Replaced) f32 {
+        return if (self.wrap) |w| w.left else self.origin.x;
+    }
 };
 
 pub const Committed = struct {
@@ -65,13 +72,14 @@ pub const Committed = struct {
         const t = self.target;
         const r = t.replaces.?;
         const same_size = t.font_size == r.shown_size;
-        const moved = t.x_pt != r.origin.x or t.y_pt != r.origin.y - r.shown_size * BASELINE_EM;
+        const moved = t.x_pt != r.left() or t.y_pt != r.origin.y - r.shown_size * BASELINE_EM;
         return .{
             .text = if (self.isBlank()) "" else self.text,
             .origin = if (same_size and !moved) r.origin else .{ .x = t.x_pt, .y = t.y_pt + t.font_size * BASELINE_EM },
             .size = if (same_size) null else t.font_size,
             .rgb = if (std.mem.eql(f32, &t.color, &r.color)) null else t.color,
             .family = if (t.font == r.family) null else t.font,
+            .wrap = if (moved) null else r.wrap,
         };
     }
 
@@ -159,7 +167,15 @@ pub fn begin(
     _ = c.g_object_ref_sink(view);
     const tv = ui.cast(*c.GtkTextView, view);
     c.gtk_widget_add_css_class(view, "tpz-inline-text");
-    c.gtk_text_view_set_wrap_mode(tv, c.GTK_WRAP_NONE);
+    // A paragraph wraps within its width, as it will on the page
+    const wrap = if (target.replaces) |r| r.wrap else null;
+    c.gtk_text_view_set_wrap_mode(tv, if (wrap != null) c.GTK_WRAP_WORD else c.GTK_WRAP_NONE);
+    if (wrap) |wr| c.gtk_text_view_set_justification(tv, switch (wr.alignment) {
+        .left => c.GTK_JUSTIFY_LEFT,
+        .center => c.GTK_JUSTIFY_CENTER,
+        .right => c.GTK_JUSTIFY_RIGHT,
+        .justify => c.GTK_JUSTIFY_FILL,
+    });
     c.gtk_text_view_set_left_margin(tv, 0);
     c.gtk_text_view_set_right_margin(tv, 0);
     c.gtk_text_view_set_top_margin(tv, 0);
@@ -284,7 +300,7 @@ pub fn allocate(self: *InlineText, x: f64, y: f64, font_px: f64, rotation_deg: i
 
     const size = self.textSize();
     // Room for the caret, and a visible box while empty
-    const width: c_int = @intFromFloat(@ceil(@max(size.w + 2.0, font_px * 0.5)));
+    const width: c_int = @intFromFloat(@ceil(if (self.wrapPx()) |wp| wp.width else @max(size.w + 2.0, font_px * 0.5)));
     const height: c_int = @intFromFloat(@ceil(size.h));
     // Shift the view so its first baseline lands where MuPDF's will
     const baseline_shift: f32 = @floatCast(font_px * BASELINE_EM - self.ascent_px);
@@ -376,17 +392,38 @@ fn applyStyle(self: *InlineText, font_px: f64) void {
     }, 0) catch return;
     c.gtk_css_provider_load_from_string(css, rule.ptr);
 
-    // Pad lines to MuPDF's line height, and note the first baseline
+    // Pad lines to MuPDF's line height, or the paragraph's, and note the first baseline
+    const tv = ui.cast(*c.GtkTextView, view);
+    const wrap = self.wrapPx();
     const desc = self.fontDescription();
     defer c.pango_font_description_free(desc);
     const metrics = c.pango_context_get_metrics(c.gtk_widget_get_pango_context(view), desc, null);
     defer c.pango_font_metrics_unref(metrics);
     const ascent = @as(f64, @floatFromInt(c.pango_font_metrics_get_ascent(metrics))) / c.PANGO_SCALE;
     const descent = @as(f64, @floatFromInt(c.pango_font_metrics_get_descent(metrics))) / c.PANGO_SCALE;
-    const gap: c_int = @intFromFloat(@round(@max(0.0, font_px * LINE_HEIGHT_EM - (ascent + descent))));
-    c.gtk_text_view_set_pixels_below_lines(ui.cast(*c.GtkTextView, view), gap);
+    const line_height = if (wrap) |wp| wp.line else font_px * LINE_HEIGHT_EM;
+    const gap: c_int = @intFromFloat(@round(@max(0.0, line_height - (ascent + descent))));
+    c.gtk_text_view_set_pixels_below_lines(tv, gap);
+    c.gtk_text_view_set_pixels_inside_wrap(tv, gap);
+    c.gtk_text_view_set_indent(tv, if (wrap) |wp| @intFromFloat(@round(wp.indent)) else 0);
     self.ascent_px = ascent;
     self.line_px = ascent + descent + @as(f64, @floatFromInt(gap));
+}
+
+/// A paragraph's wrapping in CSS px: its width, first-line indent and line height; null
+/// for a line, or before the style is built
+fn wrapPx(self: *const InlineText) ?struct { width: f64, indent: f64, line: f64 } {
+    const r = self.target.replaces orelse return null;
+    const w = r.wrap orelse return null;
+    if (self.font_px <= 0.0 or self.target.font_size <= 0.0) return null;
+    const px_per_pt = self.font_px / self.target.font_size;
+    const indented = w.alignment == .left or w.alignment == .justify;
+    return .{
+        .width = (w.right - w.left) * px_per_pt,
+        .indent = if (indented) (r.origin.x - w.left) * px_per_pt else 0.0,
+        // Its spacing in ems, so a new size scales it as the page will
+        .line = w.pitch / r.size * self.font_px,
+    };
 }
 
 fn fontDescription(self: *const InlineText) ?*c.PangoFontDescription {
@@ -413,6 +450,11 @@ fn textSize(self: *const InlineText) struct { w: f64, h: f64 } {
     defer c.pango_font_description_free(desc);
     c.pango_layout_set_font_description(pl, desc);
     c.pango_layout_set_text(pl, text, -1);
+    if (self.wrapPx()) |wp| {
+        c.pango_layout_set_width(pl, @intFromFloat(wp.width * c.PANGO_SCALE));
+        c.pango_layout_set_wrap(pl, c.PANGO_WRAP_WORD);
+        c.pango_layout_set_indent(pl, @intFromFloat(wp.indent * c.PANGO_SCALE));
+    }
     if (self.runs_on) {
         const attrs = runAttributes(buf);
         defer c.pango_attr_list_unref(attrs);

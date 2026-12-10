@@ -1933,17 +1933,17 @@ fn beginInlineText(self: *Annotator, target: InlineText.Target, initial_text: []
     self.syncBar();
 }
 
-/// Retype the page line at (x, y), shown in its own fonts, sizes and colour while typing
-/// where they can be; false if there is none
+/// Retype the paragraph, or lone line, of page text at (x, y), shown in its own fonts,
+/// sizes and colour while typing where they can be; false if there is none
 fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
     const w = self.window();
     const doc = w.doc orelse return false;
     const hit = w.hitTestViewport(x, y) orelse return false;
-    const line = doc.lineAt(w.allocator, hit.page_index, hit.x_pt, hit.y_pt) orelse return false;
+    const line = doc.paragraphAt(w.allocator, hit.page_index, hit.x_pt, hit.y_pt) orelse return false;
     defer line.deinit(w.allocator);
     const size = std.math.clamp(@round(line.size * 2.0) / 2.0, MIN_FONT_PT, MAX_FONT_PT);
     // Its fonts, as the editor can show them
-    const line_fonts = doc.lineFonts(w.allocator, hit.page_index, line.origin) orelse &.{};
+    const line_fonts = doc.lineFonts(w.allocator, hit.page_index, line) orelse &.{};
     defer Document.LineFont.deinitAll(line_fonts, w.allocator);
     var runs: std.ArrayList(InlineText.Run) = .empty;
     defer {
@@ -1959,13 +1959,14 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
     }
     self.beginInlineText(.{
         .page_index = hit.page_index,
-        .x_pt = line.origin.x,
+        // A paragraph's editor spans its width, its first line indented as it is
+        .x_pt = if (line.wrap) |wrap| wrap.left else line.origin.x,
         // Align the editor's first baseline with the line's
         .y_pt = line.origin.y - size * InlineText.BASELINE_EM,
         .font = line.family,
         .font_size = size,
         .color = line.color,
-        .replaces = .{ .bbox = line.rect, .band = line.band(), .origin = line.origin, .size = line.size, .shown_size = size, .family = line.family, .color = line.color },
+        .replaces = .{ .bbox = line.rect, .band = line.band(), .origin = line.origin, .size = line.size, .shown_size = size, .family = line.family, .color = line.color, .wrap = line.wrap },
     }, line.text, runs.items);
     Canvas.queueDraw(w.canvas);
     return true;

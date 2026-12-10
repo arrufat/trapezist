@@ -1376,8 +1376,7 @@ fn newDest(self: Edit, page: usize, y: f32) mupdf.Error!*Obj {
 
 // ---- Text ----
 
-/// `eraseText`, then add FreeText `spec` unless empty
-/// A character of the line being retyped, as the page shows it, y down
+/// A character of the text being retyped, as the page shows it, y down
 pub const LineChar = struct {
     char: u21,
     /// The glyph drawing it, -1 for one drawn by the glyph before (a ligature's), 0 if
@@ -1387,30 +1386,36 @@ pub const LineChar = struct {
     size: f32,
     origin: Point,
     rgb: [3]f32,
+    /// Its line, counted from the paragraph's first, and that line's baseline
+    line: u32 = 0,
+    base: f32,
 };
 
-/// Text to put in the page's content, in place of a line
+/// Text to put in the page's content, in place of a line or paragraph
 pub const RetypedLine = struct {
     /// Lines end at "\n"
     text: []const u8,
     /// The first baseline's start, on the page as shown, y down
     origin: Point,
-    /// The line as it was. Characters kept from it keep their font, size, colour and
-    /// place; new ones take those of the one before. Empty to draw all of `text` in
+    /// The text as it was. Characters kept from it keep their font, size, colour and
+    /// rise; new ones take those of the one before. Empty to draw all of `text` in
     /// `font` at `size`.
     was: []const LineChar = &.{},
     /// For all characters, if `was` is empty or for those `was` doesn't style
     font: *mc.fz_font,
     size: f32,
-    /// Instead of the line's colours
+    /// Instead of the text's colours
     rgb: ?[3]f32 = null,
+    /// Lines wrapped within these bounds, else broken only at "\n" and started under
+    /// the origin
+    wrap: ?Document.Wrap = null,
 };
 
-/// Lines of a RetypedLine are this many ems apart
+/// Lines of a RetypedLine that doesn't wrap are this many ems apart
 pub const RETYPED_LINE_EM = 1.2;
 
-/// Lines longer than this, in characters, aren't compared with what they were
-const max_compared = 1024;
+/// Changed stretches longer than this, in characters, aren't compared with what they were
+const max_compared = 2048;
 
 /// Erase text overlapping `remove`, keeping graphics, then draw `line` in the page's
 /// content. Each character is shown through the PDF font's own codes where it has the
@@ -1432,42 +1437,41 @@ pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLin
     defer chars.deinit(alloc);
     var it = (std.unicode.Utf8View.init(line.text) catch return self.fail("Not UTF-8")).iterator();
     while (it.nextCodepoint()) |char| if (char != '\r') try chars.append(alloc, char);
-    const was = if (chars.items.len <= max_compared and line.was.len <= max_compared) line.was else &.{};
+    const was = line.was;
     const kept = try alloc.alloc(?usize, chars.items.len);
     defer alloc.free(kept);
     try matchChars(alloc, chars.items, was, kept);
 
-    // The line's own spaces, for new ones
+    // Justified spaces were stretched, so all take the font's width, to stretch anew
+    const justified = if (line.wrap) |w| w.alignment == .justify else false;
+    // The text's own spaces, for new ones
     var space: ?f32 = null;
-    for (was[0..@max(was.len, 1) - 1], 0..) |ch, i| {
-        if (FontMap.isSpace(ch.char) and was[i + 1].origin.y == ch.origin.y) space = (was[i + 1].origin.x - ch.origin.x) / ch.size;
-    }
+    if (!justified) for (was[0..@max(was.len, 1) - 1], 0..) |ch, i| {
+        if (FontMap.isSpace(ch.char) and was[i + 1].line == ch.line) space = (was[i + 1].origin.x - ch.origin.x) / ch.size;
+    };
 
     const variants = text.variants(was);
 
-    // y down from the top left of the page as shown, as `stampForm` takes it
-    text.print("1 0 0 -1 0 {d} cm BT\n", .{pv.h}) catch return error.OutOfMemory;
-    const view: Point = .{ .x = pv.view.x0, .y = pv.view.y0 };
-    const moved: Point = if (was.len > 0) .{ .x = line.origin.x - was[0].origin.x, .y = line.origin.y - was[0].origin.y } else .{ .x = 0, .y = 0 };
-    var pen: Point = .{ .x = line.origin.x - view.x, .y = line.origin.y - view.y };
-    var row: usize = 0;
+    // Each character styled and measured, before the lines are laid out
+    const glyphs = try alloc.alloc(Glyph, chars.items.len);
+    defer alloc.free(glyphs);
     var style: ?usize = null;
-    for (chars.items, kept, 0..) |char, k, n| {
+    var rise: f32 = 0;
+    for (chars.items, kept, glyphs, 0..) |char, k, *g, n| {
         if (char == '\n') {
-            row += 1;
-            const size = if (style) |s| was[s].size else line.size;
-            pen = .{ .x = line.origin.x - view.x, .y = pen.y + size * RETYPED_LINE_EM };
+            g.* = .{ .size = if (style) |i| was[i].size else line.size };
+            rise = 0;
             continue;
         }
-        // Kept characters keep their baseline, raised or lowered as they were
+        // Kept characters stay raised or lowered from their line as they were, and
+        // new ones after them too
         if (k) |i| {
-            if (row == 0) pen.y = was[i].origin.y + moved.y - view.y;
+            rise = was[i].origin.y - was[i].base;
             style = i;
         } else if (style == null) style = for (kept[n..]) |later| (if (later) |l| break l) else if (was.len > 0) 0 else null;
         const s: ?LineChar = if (style) |i| was[i] else null;
         const font = if (s) |c| c.font else line.font;
         const size = if (s) |c| c.size else line.size;
-        const rgb = line.rgb orelse if (s) |c| c.rgb else .{ 0, 0, 0 };
         // Kept characters in their own glyphs, a ligature's only if all of it is kept;
         // new ones in the same variant as the one before
         var want: LineWriter.Want = .{};
@@ -1479,16 +1483,40 @@ pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLin
             // Drawn by the ligature it ends
             if (i != lig.head and lig.whole) want.drawn = true;
         } else want.alternate = if (n > 0 and isWordChar(chars.items[n - 1])) variants.inner else variants.initial;
-        var advance = try text.show(font, char, want, size, rgb, pen);
+        const shown = try text.resolve(font, char, want);
+        var advance = shown.advance * size;
         // Kept characters move the pen as far as they did, spacing and kerning included,
         // unless their ligature is now broken up
-        if (k) |i| if (!broken and i + 1 < was.len and was[i + 1].origin.y == was[i].origin.y and was[i + 1].origin.x > was[i].origin.x) {
+        if (k) |i| if (!broken and !(justified and FontMap.isSpace(char)) and i + 1 < was.len and was[i + 1].line == was[i].line and was[i + 1].origin.x > was[i].origin.x) {
             advance = was[i + 1].origin.x - was[i].origin.x;
         };
         if (k == null and FontMap.isSpace(char)) if (space) |em| {
             advance = em * size;
         };
-        pen.x += advance;
+        g.* = .{
+            .shown = shown,
+            .advance = advance,
+            .size = size,
+            .rgb = line.rgb orelse if (s) |c| c.rgb else .{ 0, 0, 0 },
+            .rise = rise,
+        };
+    }
+
+    const rows = try layOut(alloc, chars.items, glyphs, line.origin, line.wrap);
+    defer alloc.free(rows);
+
+    // y down from the top left of the page as shown, as `stampForm` takes it
+    text.print("1 0 0 -1 0 {d} cm BT\n", .{pv.h}) catch return error.OutOfMemory;
+    for (rows) |row| {
+        var x = row.x;
+        // Spaces left hanging at the end aren't drawn
+        var end = row.end;
+        while (end > row.start and FontMap.isSpace(chars.items[end - 1])) end -= 1;
+        for (chars.items[row.start..end], glyphs[row.start..end]) |char, g| {
+            try text.draw(g.shown, g.size, g.rgb, .{ .x = x - pv.view.x0, .y = row.y + g.rise - pv.view.y0 });
+            x += g.advance;
+            if (FontMap.isSpace(char)) x += row.stretch;
+        }
     }
     try text.endRun();
     text.writeAll("ET\n") catch return error.OutOfMemory;
@@ -1512,6 +1540,91 @@ fn ligatureOf(was: []const LineChar, kept: []const ?usize, n: usize, i: usize) s
     return .{ .head = head, .len = end - head, .whole = whole };
 }
 
+/// A character of retyped text, styled and measured
+const Glyph = struct {
+    shown: LineWriter.Shown = .{ .advance = 0 },
+    /// How far it moves the pen, in points
+    advance: f32 = 0,
+    size: f32,
+    rgb: [3]f32 = .{ 0, 0, 0 },
+    /// Below its line's baseline, y down
+    rise: f32 = 0,
+};
+
+/// A line of retyped text: characters `start` to `end`, "\n" left out, from `x` on
+/// baseline `y`, each space widened by `stretch`
+const Row = struct { start: usize, end: usize, x: f32, y: f32, stretch: f32 = 0 };
+
+/// Break `chars` into lines at "\n", and within `wrap` if given, and place them
+fn layOut(alloc: Allocator, chars: []const u21, glyphs: []const Glyph, origin: Point, wrap: ?Document.Wrap) Allocator.Error![]Row {
+    var rows: std.ArrayList(Row) = .empty;
+    errdefer rows.deinit(alloc);
+    var y = origin.y;
+    var from: usize = 0;
+    while (true) {
+        const stop = std.mem.findScalarPos(u21, chars, from, '\n') orelse chars.len;
+        var start = from;
+        while (true) {
+            // Paragraphs start at the origin's x, indented or not as the first line was
+            const x = if (wrap == null or start == from) origin.x else wrap.?.left;
+            const end = if (wrap) |w| breakAt(chars, glyphs, start, stop, w.right - x) else stop;
+            var row: Row = .{ .start = start, .end = end, .x = x, .y = y };
+            if (wrap) |w| alignRow(&row, chars, glyphs, w, end == stop);
+            try rows.append(alloc, row);
+            if (end >= stop) break;
+            start = end;
+            y += wrap.?.pitch;
+        }
+        if (stop >= chars.len) break;
+        y += if (wrap) |w| w.pitch else glyphs[stop].size * RETYPED_LINE_EM;
+        from = stop + 1;
+    }
+    return rows.toOwnedSlice(alloc);
+}
+
+/// Where the line from `start` ends to fit `room`: after the last space or hyphen
+/// before it runs over, spaces left hanging; at `stop` if it fits or can't break
+fn breakAt(chars: []const u21, glyphs: []const Glyph, start: usize, stop: usize, room: f32) usize {
+    var width: f32 = 0;
+    var after: ?usize = null;
+    for (start..stop) |i| {
+        width += glyphs[i].advance;
+        if (FontMap.isSpace(chars[i])) {
+            after = i + 1;
+            continue;
+        }
+        if (width > room + 0.01) if (after) |a| {
+            var end = a;
+            while (end < stop and FontMap.isSpace(chars[end])) end += 1;
+            return end;
+        };
+        // Within a word, as in "well-known"
+        if (chars[i] == '-' and i > start and isWordChar(chars[i - 1]) and i + 1 < stop and isWordChar(chars[i + 1])) after = i + 1;
+    }
+    return stop;
+}
+
+/// Move `row` to `wrap`'s alignment, its trailing spaces not counted; a paragraph's
+/// `last` line justified is set flush left
+fn alignRow(row: *Row, chars: []const u21, glyphs: []const Glyph, wrap: Document.Wrap, last: bool) void {
+    var end = row.end;
+    while (end > row.start and FontMap.isSpace(chars[end - 1])) end -= 1;
+    var width: f32 = 0;
+    var spaces: usize = 0;
+    for (row.start..end) |i| {
+        width += glyphs[i].advance;
+        if (FontMap.isSpace(chars[i])) spaces += 1;
+    }
+    switch (wrap.alignment) {
+        .left => {},
+        .center => row.x = (wrap.left + wrap.right - width) / 2,
+        .right => row.x = wrap.right - width,
+        .justify => if (!last and spaces > 0) {
+            row.stretch = @max(0, (wrap.right - row.x - width) / @as(f32, @floatFromInt(spaces)));
+        },
+    }
+}
+
 /// `char` in UTF-8, padded
 fn utf8Of(char: u21) [4]u8 {
     var buf: [4]u8 = @splat(0);
@@ -1524,11 +1637,22 @@ fn isWordChar(char: u21) bool {
     return !FontMap.isSpace(char) and !(char < 128 and std.ascii.isPunctuation(@intCast(char))) and char > ' ';
 }
 
-/// For each of `chars`, the index of the character of `was` it is, by their longest common
-/// subsequence
-fn matchChars(alloc: Allocator, chars: []const u21, was: []const LineChar, kept: []?usize) Allocator.Error!void {
+/// For each of `chars`, the index of the character of `was` it is: the same at either end,
+/// and between, by their longest common subsequence
+fn matchChars(alloc: Allocator, all_chars: []const u21, all_was: []const LineChar, kept: []?usize) Allocator.Error!void {
     @memset(kept, null);
-    if (was.len == 0 or chars.len == 0) return;
+    // Edits are local, so most of a paragraph is the same at its ends
+    var pre: usize = 0;
+    while (pre < all_chars.len and pre < all_was.len and all_chars[pre] == all_was[pre].char) : (pre += 1) kept[pre] = pre;
+    var post: usize = 0;
+    while (post < all_chars.len - pre and post < all_was.len - pre and
+        all_chars[all_chars.len - 1 - post] == all_was[all_was.len - 1 - post].char) : (post += 1)
+    {
+        kept[all_chars.len - 1 - post] = all_was.len - 1 - post;
+    }
+    const chars = all_chars[pre .. all_chars.len - post];
+    const was = all_was[pre .. all_was.len - post];
+    if (was.len == 0 or chars.len == 0 or was.len > max_compared or chars.len > max_compared) return;
     const w = was.len + 1;
     // Lengths of the longest common subsequences of the suffixes
     const lcs = try alloc.alloc(u16, (chars.len + 1) * w);
@@ -1547,7 +1671,7 @@ fn matchChars(alloc: Allocator, chars: []const u21, was: []const LineChar, kept:
     var j: usize = 0;
     while (i < chars.len and j < was.len) {
         if (chars[i] == was[j].char) {
-            kept[i] = j;
+            kept[pre + i] = pre + j;
             i += 1;
             j += 1;
         } else if (lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]) i += 1 else j += 1;
@@ -1709,19 +1833,30 @@ const LineWriter = struct {
         return .{ .initial = votes[0][1] > votes[0][0], .inner = votes[1][1] > votes[1][0] };
     }
 
-    /// Show `char` in `font`, or a font standing in for it, at `at`; returns how far the
-    /// font moves the pen
-    fn show(w: *LineWriter, font: *mc.fz_font, char: u21, want: Want, size: f32, rgb: [3]f32, at: Point) Error!f32 {
+    /// How to draw a character, and how far its font moves the pen, in ems
+    const Shown = struct {
+        advance: f32,
+        draw: union(enum) {
+            /// Nothing: a space, or drawn by a ligature before it
+            none,
+            /// A code of the page's own font object
+            own: struct { font: *mc.fz_font, obj: *Obj, code: u32, bytes: u8 },
+            /// A glyph of an installed font
+            installed: struct { inst: *Installed, gid: c_int, char: u21 },
+            /// A glyph of a font embedded whole
+            embed: struct { font: *mc.fz_font, gid: c_int },
+        } = .none,
+    };
+
+    /// How to show `char` in `font`, or a font standing in for it
+    fn resolve(w: *LineWriter, font: *mc.fz_font, char: u21, want: Want) Error!Shown {
         const edit = w.edit;
         const fz = edit.fz;
         const s = w.style(font);
-        if (want.drawn) return 0;
+        if (want.drawn) return .{ .advance = 0 };
         // The page's own codes for its font, where it has the glyph
         const own = if (s.map) |m| (if (want.gid > 0) m.glyphs.get(want.gid) else null) orelse m.get(char, want.alternate) else null;
-        if (own) |code| {
-            try w.glyph(try w.fontIndex(font, .{ .obj = s.map.?.obj }), code.code, code.bytes, code.advance, size, rgb, at);
-            return code.advance * size;
-        }
+        if (own) |code| return .{ .advance = code.advance, .draw = .{ .own = .{ .font = font, .obj = s.map.?.obj, .code = code.code, .bytes = code.bytes } } };
         // The font itself, re-embedded, else the standard font of its style or MuPDF's
         // fallbacks from it
         var found: ?*mc.fz_font = font;
@@ -1734,27 +1869,38 @@ const LineWriter = struct {
             const g = try edit.call(.fz_encode_character, .{ inst.font, @as(c_int, char) });
             if (g > 0 and (FontMap.isSpace(char) or try mupdf.hasOutline(fz, inst.font, g))) {
                 const advance = try edit.call(.fz_advance_glyph, .{ inst.font, g, @as(c_int, 0) });
-                if (FontMap.isSpace(char)) return advance * size;
-                if (std.mem.findScalar(c_int, inst.gids.items, g) == null) {
-                    try inst.gids.ensureUnusedCapacity(edit.allocator, 1);
-                    try inst.chars.append(edit.allocator, char);
-                    inst.gids.appendAssumeCapacity(g);
-                }
-                try w.glyph(try w.fontIndex(inst.font, .installed), @intCast(g), 2, advance, size, rgb, at);
-                return advance * size;
+                if (FontMap.isSpace(char)) return .{ .advance = advance };
+                return .{ .advance = advance, .draw = .{ .installed = .{ .inst = inst, .gid = g, .char = char } } };
             }
         };
         if (gid <= 0) {
             if (s.standard == null) s.standard = try edit.call(.fz_new_base14_font, .{mupdf.Base14.like(fz, font, if (s.map) |m| m.flags else null)}) orelse return edit.fail("No font");
             gid = try edit.call(.fz_encode_character_with_fallback, .{ s.standard, @as(c_int, char), @as(c_int, 0), @as(c_int, 0), &found });
         }
-        const f = found orelse return 0;
+        const f = found orelse return .{ .advance = 0 };
         const advance = try edit.call(.fz_advance_glyph, .{ f, gid, @as(c_int, 0) });
         // Spaces only move the pen
-        if (gid <= 0 or FontMap.isSpace(char)) return advance * size;
-        // Identity-H: the code is the glyph
-        try w.glyph(try w.fontIndex(f, .embed), @intCast(gid), 2, advance, size, rgb, at);
-        return advance * size;
+        if (gid <= 0 or FontMap.isSpace(char)) return .{ .advance = advance };
+        return .{ .advance = advance, .draw = .{ .embed = .{ .font = f, .gid = gid } } };
+    }
+
+    /// Draw `shown` at `at`
+    fn draw(w: *LineWriter, shown: Shown, size: f32, rgb: [3]f32, at: Point) Error!void {
+        switch (shown.draw) {
+            .none => {},
+            .own => |o| try w.glyph(try w.fontIndex(o.font, .{ .obj = o.obj }), o.code, o.bytes, shown.advance, size, rgb, at),
+            .installed => |i| {
+                const inst = i.inst;
+                if (std.mem.findScalar(c_int, inst.gids.items, i.gid) == null) {
+                    try inst.gids.ensureUnusedCapacity(w.edit.allocator, 1);
+                    try inst.chars.append(w.edit.allocator, i.char);
+                    inst.gids.appendAssumeCapacity(i.gid);
+                }
+                // Identity-H: the code is the glyph
+                try w.glyph(try w.fontIndex(inst.font, .installed), @intCast(i.gid), 2, shown.advance, size, rgb, at);
+            },
+            .embed => |e| try w.glyph(try w.fontIndex(e.font, .embed), @intCast(e.gid), 2, shown.advance, size, rgb, at),
+        }
     }
 
     /// Show `code`, `bytes` long and `advance` ems wide, in font `index` at `at`

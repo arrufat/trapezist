@@ -1498,24 +1498,29 @@ pub fn findNear(self: *Document, allocator: Allocator, words: [:0]const u8, near
     return null;
 }
 
-/// Styled as its first character
+/// A line of page text, or a paragraph of them, styled as its first character
 pub const TextLine = struct {
     rect: SelectionRect,
     /// Baseline origin of the first character
     origin: geometry.PointPt,
+    /// The last line's baseline
+    last_y: f32,
     size: f32,
     color: [3]f32,
     family: FreeTextFont,
+    /// A paragraph's lines are joined with spaces, words hyphenated over them rejoined
     text: [:0]u8,
+    /// How a paragraph of more than one line wraps
+    wrap: ?Wrap = null,
 
-    /// Between baseline and x-height, which neighbouring lines don't reach, so erasing
-    /// text there removes only this line
+    /// From the first line's baseline to the last's x-height, which neighbouring lines
+    /// don't reach, so erasing text there removes only these lines
     pub fn band(self: TextLine) SelectionRect {
         return .{
             .x0 = self.rect.x0,
             .y0 = self.origin.y - self.size * 0.45,
             .x1 = self.rect.x1,
-            .y1 = self.origin.y - self.size * 0.15,
+            .y1 = self.last_y - self.size * 0.15,
         };
     }
 
@@ -1537,6 +1542,7 @@ pub fn lineAt(self: *Document, allocator: Allocator, page_index: usize, x_pt: f3
     return .{
         .rect = as(SelectionRect, line.bbox),
         .origin = as(geometry.PointPt, first.origin),
+        .last_y = first.origin.y,
         .size = first.size,
         .color = .{
             @as(f32, @floatFromInt((first.argb >> 16) & 0xff)) / 255.0,
@@ -1546,6 +1552,201 @@ pub fn lineAt(self: *Document, allocator: Allocator, page_index: usize, x_pt: f3
         .family = @enumFromInt(@intFromEnum(mupdf.Base14.Style.of(ctx, first.font, null).family)),
         .text = allocator.dupeSentinel(u8, std.mem.trimEnd(u8, text, " \t"), 0) catch return null,
     };
+}
+
+/// How a paragraph's lines wrap, on the page as shown, y down
+pub const Wrap = struct {
+    /// Where lines start, but for the first of each paragraph, which starts at the
+    /// origin, indented or not
+    left: f32,
+    /// Where lines end
+    right: f32,
+    /// From one baseline to the next
+    pitch: f32,
+    alignment: Alignment,
+
+    pub const Alignment = enum { left, center, right, justify };
+
+    /// How the horizontal lines of `block`, one under another, are set; null if fewer
+    /// than two, or not so
+    fn of(block: *const mc.fz_stext_block, size: f32) ?Wrap {
+        var first: ?Edges = null;
+        var last: Edges = undefined;
+        var n: usize = 0;
+        // Where lines after the first start, and where any starts and ends
+        var left = std.math.inf(f32);
+        var any_left = std.math.inf(f32);
+        var right = -std.math.inf(f32);
+        var rows: Rows = .{ .line = block.u.t.first_line, .size = size };
+        while (rows.next()) |row| {
+            const ln = row orelse return null;
+            if (n > 0 and ln.base < last.base + size * 0.5) return null;
+            if (first == null) first = ln else left = @min(left, ln.start);
+            any_left = @min(any_left, ln.start);
+            right = @max(right, ln.end);
+            last = ln;
+            n += 1;
+        }
+        if (n < 2) return null;
+        const f = first.?;
+        // Lines line up within a third of an em
+        const tol = @max(1, size * 0.3);
+        var flush_left = n >= 3 or @abs(f.start - left) <= tol;
+        var flush_right = true;
+        var full = true;
+        var centred = true;
+        const middle = (any_left + right) / 2;
+        rows = .{ .line = block.u.t.first_line, .size = size };
+        var i: usize = 0;
+        while (rows.next()) |row| : (i += 1) {
+            const ln = row.?;
+            if (i > 0 and @abs(ln.start - left) > tol) flush_left = false;
+            if (@abs(ln.end - right) > tol) {
+                flush_right = false;
+                if (i + 1 < n) full = false;
+            }
+            if (@abs((ln.start + ln.end) / 2 - middle) > tol) centred = false;
+        }
+        const alignment: Alignment = if (flush_left and full and n >= 3)
+            .justify
+        else if (flush_left)
+            .left
+        else if (flush_right)
+            .right
+        else if (centred)
+            .center
+        else
+            .left;
+        return .{
+            .left = if (alignment == .left or alignment == .justify) left else any_left,
+            .right = right,
+            .pitch = (last.base - f.base) / @as(f32, @floatFromInt(n - 1)),
+            .alignment = alignment,
+        };
+    }
+
+    /// Where a horizontal line starts and its last letter ends, and its baseline
+    const Edges = struct { start: f32, end: f32, base: f32 };
+
+    /// The lines as the page shows them: MuPDF splits a justified line's widely spaced
+    /// words into lines of their own, on the same baseline
+    const Rows = struct {
+        line: ?*const mc.fz_stext_line,
+        size: f32,
+
+        /// The next row's edges, null within if not horizontal
+        fn next(self: *Rows) ??Edges {
+            const l = self.line orelse return null;
+            var row = edges(l) orelse return @as(?Edges, null);
+            self.line = l.next;
+            while (self.line) |more| {
+                const e = edges(more) orelse break;
+                if (!sameRow(row.base, e.base, self.size)) break;
+                row.end = @max(row.end, e.end);
+                self.line = more.next;
+            }
+            return row;
+        }
+    };
+
+    fn edges(line: *const mc.fz_stext_line) ?Edges {
+        if (line.wmode != 0 or line.dir.x < 0.99) return null;
+        const first: *const mc.fz_stext_char = line.first_char orelse return null;
+        var end = first.origin.x;
+        var ch: ?*const mc.fz_stext_char = first;
+        while (ch) |c| : (ch = c.next) {
+            if (!FontMap.isSpace(std.math.cast(u21, c.c) orelse 0)) end = @max(end, mc.fz_rect_from_quad(c.quad).x1);
+        }
+        return .{ .start = first.origin.x, .end = end, .base = first.origin.y };
+    }
+};
+
+/// The paragraph at the point: the line there, with the lines of its text block if
+/// they are set one under another, which wrap as they did. Caller frees with `deinit`.
+pub fn paragraphAt(self: *Document, allocator: Allocator, page_index: usize, x_pt: f32, y_pt: f32) ?TextLine {
+    var line = self.lineAt(allocator, page_index, x_pt, y_pt) orelse return null;
+    const stext = self.stextFor(page_index) orelse return line;
+    const hit = mupdf.textAt(stext, .{ .x = x_pt, .y = y_pt }) orelse return line;
+    const wrap = Wrap.of(hit.block, line.size) orelse return line;
+    // From the first line on
+    const first = hit.block.u.t.first_line.*.first_char orelse return line;
+    var last_line: *const mc.fz_stext_line = hit.block.u.t.first_line;
+    while (last_line.next) |l| last_line = l;
+    const origin = as(geometry.PointPt, first.*.origin);
+    const fz = mupdf.context(self.root_ctx);
+    var chars: std.ArrayList(Edit.LineChar) = .empty;
+    defer {
+        for (chars.items) |ch| mc.fz_drop_font(fz, ch.font);
+        chars.deinit(self.allocator);
+    }
+    self.lineChars(page_index, origin, true, &chars) catch return line;
+    const joined = joinLines(allocator, chars.items) catch return line;
+    allocator.free(joined.at);
+    line.deinit(allocator);
+    const style = chars.items[0];
+    line = .{
+        .rect = as(SelectionRect, hit.block.bbox),
+        .origin = origin,
+        .last_y = last_line.first_char.*.origin.y,
+        .size = style.size,
+        .color = style.rgb,
+        .family = @enumFromInt(@intFromEnum(mupdf.Base14.Style.of(fz, style.font, null).family)),
+        .text = joined.text,
+        .wrap = wrap,
+    };
+    return line;
+}
+
+/// The text of `chars`, its lines joined with a space, or with none after a hyphen
+/// breaking a word, and trailing spaces left out; and where each character is in it,
+/// counted in characters, null for those left out
+fn joinLines(allocator: Allocator, chars: []const Edit.LineChar) Allocator.Error!struct { text: [:0]u8, at: []?usize } {
+    const at = try allocator.alloc(?usize, chars.len);
+    errdefer allocator.free(at);
+    @memset(at, null);
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
+    // Characters in the text, and the last of `chars` put there
+    var count: usize = 0;
+    var prev: ?usize = null;
+    for (chars, 0..) |ch, i| {
+        if (prev) |p| if (ch.line != chars[p].line) {
+            const c = chars[p].char;
+            const soft = c == 0xAD;
+            const hyphen = c == '-' and p > 0 and isLetter(chars[p - 1].char) and isLetter(ch.char) and !(ch.char < 128 and std.ascii.isUpper(@intCast(ch.char)));
+            if (soft or hyphen) {
+                text.items.len -= std.unicode.utf8CodepointSequenceLength(c) catch 1;
+                at[p] = null;
+                count -= 1;
+            } else if (!FontMap.isSpace(c)) {
+                try text.append(allocator, ' ');
+                count += 1;
+            }
+        };
+        var buf: [4]u8 = undefined;
+        const n = std.unicode.utf8Encode(ch.char, &buf) catch std.unicode.utf8Encode(std.unicode.replacement_character, &buf) catch unreachable;
+        try text.appendSlice(allocator, buf[0..n]);
+        at[i] = count;
+        count += 1;
+        prev = i;
+    }
+    // Trailing spaces
+    var i = chars.len;
+    while (i > 0 and at[i - 1] != null and FontMap.isSpace(chars[i - 1].char)) {
+        i -= 1;
+        at[i] = null;
+        text.items.len -= 1;
+    }
+    return .{ .text = try text.toOwnedSliceSentinel(allocator, 0), .at = at };
+}
+
+/// Whether baselines `a` and `b` of text `size` points are one line's
+fn sameRow(a: f32, b: f32, size: f32) bool {
+    return @abs(a - b) < size * 0.2;
+}
+
+fn isLetter(char: u21) bool {
+    return if (char < 128) std.ascii.isAlphabetic(@intCast(char)) else !FontMap.isSpace(char);
 }
 
 /// A run of a page line in one font, size and case
@@ -1573,20 +1774,24 @@ pub const LineFont = struct {
     }
 };
 
-/// The runs of the line whose first baseline starts at `origin`, each in one font, size
-/// and case; free with `LineFont.deinitAll`
-pub fn lineFonts(self: *Document, allocator: Allocator, page_index: usize, origin: geometry.PointPt) ?[]LineFont {
+/// The runs of `line`'s text, each in one font, size and case; free with
+/// `LineFont.deinitAll`
+pub fn lineFonts(self: *Document, allocator: Allocator, page_index: usize, line: TextLine) ?[]LineFont {
     const fz = mupdf.context(self.root_ctx);
     var chars: std.ArrayList(Edit.LineChar) = .empty;
     defer {
         for (chars.items) |ch| mc.fz_drop_font(fz, ch.font);
         chars.deinit(self.allocator);
     }
-    self.lineChars(page_index, origin, &chars) catch return null;
-    return lineRuns(fz, allocator, chars.items) catch null;
+    self.lineChars(page_index, line.origin, line.wrap != null, &chars) catch return null;
+    const joined = joinLines(self.allocator, chars.items) catch return null;
+    defer self.allocator.free(joined.text);
+    defer self.allocator.free(joined.at);
+    return lineRuns(fz, allocator, chars.items, joined.at) catch null;
 }
 
-fn lineRuns(fz: *mupdf.Context, allocator: Allocator, chars: []const Edit.LineChar) Allocator.Error![]LineFont {
+/// `at` gives where each of `chars` is in the text, null if left out
+fn lineRuns(fz: *mupdf.Context, allocator: Allocator, chars: []const Edit.LineChar, at: []const ?usize) Allocator.Error![]LineFont {
     var runs: std.ArrayList(LineFont) = .empty;
     errdefer {
         for (runs.items) |r| {
@@ -1596,21 +1801,25 @@ fn lineRuns(fz: *mupdf.Context, allocator: Allocator, chars: []const Edit.LineCh
         runs.deinit(allocator);
     }
     if (chars.len == 0) return &.{};
-    for (chars, 0..) |ch, i| {
+    // The run's first character, in `chars`
+    var first: usize = 0;
+    for (chars, at, 0..) |ch, where, i| {
+        const start = where orelse continue;
         // Drawn with another glyph than the font's own for it: small capitals, as a rule
         const plain = mupdf.call(fz, .fz_encode_character, .{ ch.font, @as(c_int, ch.char) }) catch 0;
         const small_caps = ch.gid > 0 and plain > 0 and plain != ch.gid and std.ascii.isUpper(std.math.cast(u8, ch.char) orelse 0);
         if (runs.items.len > 0) {
             const last = runs.items[runs.items.len - 1];
-            if (chars[last.start].font == ch.font and chars[last.start].size == ch.size and last.small_caps == small_caps) continue;
+            if (chars[first].font == ch.font and chars[first].size == ch.size and last.small_caps == small_caps) continue;
         }
+        first = i;
         const style: mupdf.Base14.Style = .of(fz, ch.font, null);
         try runs.ensureUnusedCapacity(allocator, 1);
         const name = try allocator.dupeSentinel(u8, mupdf.withoutSubsetPrefix(std.mem.span(mc.fz_font_name(fz, ch.font))), 0);
         errdefer allocator.free(name);
         const file = if (fontProgram(fz, ch.font)) |f| try allocator.dupe(u8, f) else null;
         runs.appendAssumeCapacity(.{
-            .start = i,
+            .start = start,
             .name = name,
             .file = file,
             .scale = if (chars[0].size > 0) ch.size / chars[0].size else 1,
@@ -2569,11 +2778,14 @@ pub const Retype = struct {
     rgb: ?[3]f32 = null,
     /// Null for the line's own fonts, else the standard font of this family for all
     family: ?FreeTextFont = null,
+    /// A paragraph's, as `paragraphAt` found it: its lines are retyped as one text
+    wrap: ?Wrap = null,
 };
 
 /// One undo step: erase text overlapping `remove`, keeping graphics, then draw `line` in
-/// the page's content, unless empty. Characters kept from the line at `line.origin`
-/// keep its fonts, sizes, colours and places.
+/// the page's content, unless empty. Characters kept from the line at `line.origin`, or
+/// its paragraph, keep its fonts, sizes, colours and places, as far as the text didn't
+/// change before them.
 pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, line: Retype) !void {
     const fz = mupdf.context(self.root_ctx);
     var was: std.ArrayList(Edit.LineChar) = .empty;
@@ -2581,7 +2793,7 @@ pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, li
         for (was.items) |ch| mc.fz_drop_font(fz, ch.font);
         was.deinit(self.allocator);
     }
-    try self.lineChars(page_index, line.origin, &was);
+    try self.lineChars(page_index, line.origin, line.wrap != null, &was);
     const font = if (line.family) |f|
         mupdf.call(fz, .fz_new_base14_font, .{mupdf.Base14.fromDa(f.pdfName()).name()}) catch null orelse return error.AnnotFailed
     else if (was.items.len > 0)
@@ -2589,8 +2801,12 @@ pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, li
     else
         mupdf.call(fz, .fz_new_base14_font, .{"Helvetica"}) catch null orelse return error.AnnotFailed;
     defer mc.fz_drop_font(fz, font);
-    // Changed sizes or fonts apply to the whole line
+    // Changed sizes or fonts apply to the whole line, its spacing scaled with the size
     const restyled = line.family != null or line.size != null;
+    var wrap = line.wrap;
+    if (wrap) |*w| if (line.size) |size| if (was.items.len > 0) {
+        w.pitch *= size / was.items[0].size;
+    };
     try self.editStep("Edit Text", false, error.AnnotFailed, Edit.replaceText, .{ page_index, as(mc.fz_rect, remove), Edit.RetypedLine{
         .text = line.text,
         .origin = as(mc.fz_point, line.origin),
@@ -2598,12 +2814,10 @@ pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, li
         .font = font,
         .size = line.size orelse if (was.items.len > 0) was.items[0].size else default_font_size,
         .rgb = line.rgb orelse if (restyled and was.items.len > 0) was.items[0].rgb else null,
+        .wrap = wrap,
     } });
     self.edited(page_index);
 }
-
-/// Glyphs of a line looked at to retype it
-const max_line_glyphs = 1024;
 
 /// The glyph of `glyphs` drawing `c`: in its font, for its character, at its origin, or
 /// for a ligature's later characters (-1), which MuPDF puts within the ligature, before
@@ -2635,40 +2849,71 @@ fn ligatureHead(ucs: c_int) c_int {
     };
 }
 
-/// The characters of the line whose first baseline starts at `origin`, their fonts kept
-fn lineChars(self: *Document, page_index: usize, origin: geometry.PointPt, out: *std.ArrayList(Edit.LineChar)) !void {
+/// The characters of the line whose first baseline starts at `origin`, or of all lines
+/// of its text block if `paragraph`, their fonts kept
+fn lineChars(self: *Document, page_index: usize, origin: geometry.PointPt, paragraph: bool, out: *std.ArrayList(Edit.LineChar)) !void {
     const stext = self.stextFor(page_index) orelse return;
     const fz = mupdf.context(self.root_ctx);
     // Just above the baseline, inside the first character
-    const line = mupdf.lineAt(stext, .{ .x = origin.x + 0.5, .y = origin.y - 1 }) orelse return;
-    // The glyphs drawing it, which the text doesn't tell
-    var glyphs: [max_line_glyphs]mc.tpz_glyph = undefined;
+    const hit = mupdf.textAt(stext, .{ .x = origin.x + 0.5, .y = origin.y - 1 }) orelse return;
+    const first: *const mupdf.StextLine = if (paragraph) hit.block.u.t.first_line else hit.line;
+    const last: ?*const mupdf.StextLine = if (paragraph) null else hit.line.next;
+    // The glyphs drawing them, which the text doesn't tell
+    var area = mc.fz_empty_rect;
+    var n_chars: usize = 0;
+    var line: ?*const mupdf.StextLine = first;
+    while (line != last) : (line = line.?.next) {
+        area = mc.fz_union_rect(area, line.?.bbox);
+        var ch: ?*const mupdf.StextChar = line.?.first_char;
+        while (ch) |c| : (ch = c.next) n_chars += 1;
+    }
+    // Room for other text drawn there too
+    const glyphs = try self.allocator.alloc(mc.tpz_glyph, n_chars * 2 + 64);
+    defer self.allocator.free(glyphs);
     var count: c_int = 0;
     if (self.acquireDisplayList(self.root_ctx, page_index)) |dl| {
         defer mupdf.dropDisplayList(self.root_ctx, dl);
-        const area = mc.fz_expand_rect(line.bbox, 1);
-        if (mc.tpz_glyphs_in(fz, dl, area, &glyphs, glyphs.len, &count) != 0) count = 0;
+        if (mc.tpz_glyphs_in(fz, dl, mc.fz_expand_rect(area, 1), glyphs.ptr, @intCast(glyphs.len), &count) != 0) count = 0;
     }
-    var used: [max_line_glyphs]bool = @splat(false);
-    var ch: ?*const mupdf.StextChar = line.first_char;
-    while (ch) |c| : (ch = c.next) {
-        const font = c.font orelse continue;
-        // No width of its own, after another: drawn by it, as a ligature's later
-        // letters are, before a glyph further on is taken for it
-        const char = std.math.cast(u21, c.c) orelse std.unicode.replacement_character;
-        const drawn = c != line.first_char and c.quad.ur.x - c.quad.ul.x < 0.01 and !FontMap.isSpace(char);
-        try out.append(self.allocator, .{
-            .gid = if (drawn) -1 else glyphOf(glyphs[0..@intCast(count)], &used, c),
-            .char = char,
-            .font = mc.fz_keep_font(fz, font).?,
-            .size = c.size,
-            .origin = c.origin,
-            .rgb = .{
-                @as(f32, @floatFromInt((c.argb >> 16) & 0xff)) / 255.0,
-                @as(f32, @floatFromInt((c.argb >> 8) & 0xff)) / 255.0,
-                @as(f32, @floatFromInt(c.argb & 0xff)) / 255.0,
-            },
-        });
+    const used = try self.allocator.alloc(bool, glyphs.len);
+    defer self.allocator.free(used);
+    @memset(used, false);
+    // Lines on one baseline are one, as `Wrap.Rows` takes them
+    var index: u32 = 0;
+    var base: ?f32 = null;
+    line = first;
+    while (line != last) : (line = line.?.next) {
+        const l = line.?;
+        const c0 = l.first_char orelse continue;
+        if (base) |b| {
+            if (!sameRow(b, c0.*.origin.y, c0.*.size)) {
+                index += 1;
+                base = c0.*.origin.y;
+            }
+        } else base = c0.*.origin.y;
+        var ch: ?*const mupdf.StextChar = l.first_char;
+        while (ch) |c| : (ch = c.next) {
+            const font = c.font orelse continue;
+            // No width of its own, after another: drawn by it, as a ligature's later
+            // letters are, before a glyph further on is taken for it
+            const char = std.math.cast(u21, c.c) orelse std.unicode.replacement_character;
+            const drawn = c != l.first_char and c.quad.ur.x - c.quad.ul.x < 0.01 and !FontMap.isSpace(char);
+            const gid = if (drawn) -1 else glyphOf(glyphs[0..@intCast(count)], used, c);
+            try out.append(self.allocator, .{
+                .gid = gid,
+                .char = char,
+                .font = mc.fz_keep_font(fz, font).?,
+                .size = c.size,
+                .origin = c.origin,
+                .rgb = .{
+                    @as(f32, @floatFromInt((c.argb >> 16) & 0xff)) / 255.0,
+                    @as(f32, @floatFromInt((c.argb >> 8) & 0xff)) / 255.0,
+                    @as(f32, @floatFromInt(c.argb & 0xff)) / 255.0,
+                },
+                .line = index,
+                .base = base.?,
+            });
+        }
     }
 }
 
