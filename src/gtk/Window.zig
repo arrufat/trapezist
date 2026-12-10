@@ -281,13 +281,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_menu_button_set_icon_name(start_menu_btn, "open-menu-symbolic");
     c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, start_menu_btn), tr("Main Menu"));
 
-    // Narrow windows drop controls also in menus or keys, to fit down to 360px
-    dialogs.setupAdaptiveLayout(win, split_view, &.{
-        // Docked sidebar (>= 260px) plus the full header (~370px)
-        .{ .max_width_sp = 680.0 },
-        .{ .max_width_sp = 500.0, .hide = &.{cast(*c.GtkWidget, page_box)} },
-    });
-
     // Floating zoom buttons, bottom right, styled in App.zig
     const zoom_col: *c.GtkBox = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 8));
     c.gtk_widget_set_halign(cast(*c.GtkWidget, zoom_col), c.GTK_ALIGN_END);
@@ -312,6 +305,15 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
 
     const start_page = StartPage.create();
     _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, start_page.root), "empty");
+
+    // Narrow windows drop controls also in menus or keys, to fit down to 360px
+    dialogs.setupAdaptiveLayout(win, split_view, &.{
+        // Docked sidebar (>= 260px) plus the full header (~370px)
+        .{ .max_width_sp = 680.0 },
+        .{ .max_width_sp = 500.0, .hide = &.{cast(*c.GtkWidget, page_box)} },
+        // A single column of recent documents sits in the middle
+        .{ .max_width_sp = StartPage.one_column_width, .center = &.{cast(*c.GtkWidget, start_page.grid)} },
+    });
     const preview_sidebar = try Sidebar.create(allocator, &self.preview.thumbs, start_page.details.root, &Preview.onSidebarEvent, &self.preview);
     _ = c.gtk_stack_add_named(sidebar_stack, preview_sidebar.root, "start");
     // The main menu in the start page's sidebar, as in the document's

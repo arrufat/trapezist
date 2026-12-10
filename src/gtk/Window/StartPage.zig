@@ -25,6 +25,13 @@ const PAGE_KEY = "tpz-page-label";
 const MATCHES_KEY = "tpz-matches-label";
 /// Cover box, in CSS px; covers fit in it, standing on its bottom edge
 const cover_size = .{ .w = 184, .h = 260 };
+const grid_margin = 24;
+const grid_spacing = 12;
+/// A card's padding each side, from flowboxchild in style.css
+const card_padding = 6;
+/// Widest window whose recent documents grid has a single column: up to two cards, the
+/// spacing and the margins, less a pixel
+pub const one_column_width = 2 * (cover_size.w + 2 * card_padding) + grid_spacing + 2 * grid_margin - 1;
 const shown_max = 24;
 
 pub const Filter = enum {
@@ -149,14 +156,14 @@ pub fn create() StartPage {
     c.gtk_flow_box_set_homogeneous(grid, 1);
     c.gtk_flow_box_set_min_children_per_line(grid, 1);
     c.gtk_flow_box_set_max_children_per_line(grid, 20);
-    c.gtk_flow_box_set_column_spacing(grid, 12);
+    c.gtk_flow_box_set_column_spacing(grid, grid_spacing);
     c.gtk_flow_box_set_row_spacing(grid, 24);
     c.gtk_widget_set_halign(cast(*c.GtkWidget, grid), c.GTK_ALIGN_START);
     c.gtk_widget_set_valign(cast(*c.GtkWidget, grid), c.GTK_ALIGN_START);
-    c.gtk_widget_set_margin_top(cast(*c.GtkWidget, grid), 24);
-    c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, grid), 24);
-    c.gtk_widget_set_margin_start(cast(*c.GtkWidget, grid), 24);
-    c.gtk_widget_set_margin_end(cast(*c.GtkWidget, grid), 24);
+    c.gtk_widget_set_margin_top(cast(*c.GtkWidget, grid), grid_margin);
+    c.gtk_widget_set_margin_bottom(cast(*c.GtkWidget, grid), grid_margin);
+    c.gtk_widget_set_margin_start(cast(*c.GtkWidget, grid), grid_margin);
+    c.gtk_widget_set_margin_end(cast(*c.GtkWidget, grid), grid_margin);
 
     const scrolled = c.gtk_scrolled_window_new();
     c.gtk_scrolled_window_set_policy(cast(*c.GtkScrolledWindow, scrolled), c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
