@@ -86,7 +86,9 @@ pub fn build(b: *std.Build) void {
         .name = "tpz",
         .root_module = root_mod,
     });
-    exe.pie = b.option(bool, "pie", "Build a position-independent executable, as distributions want");
+    // PIE on Linux, so the executable gets ASLR as the libraries do
+    exe.pie = b.option(bool, "pie", "Build a position-independent executable (default: true on Linux)") orelse
+        (target.result.os.tag == .linux);
     b.installArtifact(exe);
 
     // Translations, for the languages in po/LINGUAS

@@ -18,7 +18,6 @@ _zig_build() {
   ZIG_GLOBAL_CACHE_DIR="$srcdir/zig-global-cache" zig build \
     --system "$srcdir/trapezist/zig-pkg" \
     -Dcpu=baseline \
-    -Dpie=true \
     -Doptimize=fast \
     "$@"
 }
