@@ -475,9 +475,9 @@ pub const NarrowTier = struct {
     hide: []const *c.GtkWidget = &.{},
 };
 
-/// Overlay the sidebar and hide widgets per tier, `tiers` from wide to narrow. Returns
-/// the narrowest tier's breakpoint
-pub fn setupAdaptiveLayout(window: *c.AdwApplicationWindow, split_view: *c.AdwOverlaySplitView, tiers: []const NarrowTier) ?*c.AdwBreakpoint {
+/// Overlay the sidebar and hide widgets per tier, `tiers` from wide to narrow, each a
+/// breakpoint of `window`
+pub fn setupAdaptiveLayout(window: *c.AdwApplicationWindow, split_view: *c.AdwOverlaySplitView, tiers: []const NarrowTier) void {
     c.adw_overlay_split_view_set_collapsed(split_view, 0);
     c.adw_overlay_split_view_set_min_sidebar_width(split_view, 260.0);
     c.adw_overlay_split_view_set_max_sidebar_width(split_view, 340.0);
@@ -492,7 +492,6 @@ pub fn setupAdaptiveLayout(window: *c.AdwApplicationWindow, split_view: *c.AdwOv
     defer c.g_value_unset(&no);
 
     // Only the last matching breakpoint applies, so each carries the wider tiers' setters
-    var narrowest: ?*c.AdwBreakpoint = null;
     for (tiers, 0..) |tier, i| {
         const cond = c.adw_breakpoint_condition_new_length(c.ADW_BREAKPOINT_CONDITION_MAX_WIDTH, tier.max_width_sp, c.ADW_LENGTH_UNIT_SP);
         const bp = c.adw_breakpoint_new(cond);
@@ -501,9 +500,7 @@ pub fn setupAdaptiveLayout(window: *c.AdwApplicationWindow, split_view: *c.AdwOv
             for (wider.hide) |w| c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, w), "visible", &no);
         }
         c.adw_application_window_add_breakpoint(window, bp);
-        narrowest = bp;
     }
-    return narrowest;
 }
 
 pub fn showShortcuts(parent: *c.GtkWidget) void {

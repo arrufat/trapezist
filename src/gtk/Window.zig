@@ -280,7 +280,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, start_menu_btn), tr("Main Menu"));
 
     // Narrow windows drop controls also in menus or keys, to fit down to 360px
-    const narrow = dialogs.setupAdaptiveLayout(win, split_view, &.{
+    dialogs.setupAdaptiveLayout(win, split_view, &.{
         // Docked sidebar (>= 260px) plus the full header (~370px)
         .{ .max_width_sp = 680.0 },
         .{ .max_width_sp = 500.0, .hide = &.{cast(*c.GtkWidget, page_box)} },
@@ -335,9 +335,15 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_overlay_set_child(viewer_overlay, cast(*c.GtkWidget, scrolled));
     c.gtk_overlay_add_overlay(viewer_overlay, cast(*c.GtkWidget, floating));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, floating), "tpz-autohide");
+    // The annotation tools' options over the pages' top, the tools right of them
+    c.gtk_overlay_add_overlay(viewer_overlay, annot_bar.pill);
+    c.gtk_widget_set_hexpand(cast(*c.GtkWidget, viewer_overlay), 1);
+    const viewer_row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    c.gtk_box_append(cast(*c.GtkBox, viewer_row), cast(*c.GtkWidget, viewer_overlay));
+    c.gtk_box_append(cast(*c.GtkBox, viewer_row), annot_bar.strip);
     const overlay_motion: *c.GtkEventController = c.gtk_event_controller_motion_new().?;
     c.gtk_widget_add_controller(cast(*c.GtkWidget, viewer_overlay), overlay_motion);
-    _ = c.gtk_stack_add_named(stack, cast(*c.GtkWidget, viewer_overlay), "viewer");
+    _ = c.gtk_stack_add_named(stack, viewer_row, "viewer");
     const page_grid = try PageGrid.create(allocator, self);
     errdefer page_grid.deinit();
     _ = c.gtk_stack_add_named(stack, page_grid.root, "organize");
@@ -407,11 +413,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(zoom_in_btn, "clicked", actionSignal(.zoom_in), self);
     connect(zoom_out_btn, "clicked", actionSignal(.zoom_out), self);
     connect(zoom_button, "clicked", &onZoomCycleClicked, self);
-    // Narrow windows put the annotation tools at the bottom
-    if (narrow) |bp| {
-        connect(bp, "apply", &onNarrowApply, self);
-        connect(bp, "unapply", &onNarrowUnapply, self);
-    }
+    // Narrow windows, from the first tier on, put the annotation tools at the bottom
+    connect(win, "notify::current-breakpoint", &onBreakpointChanged, self);
     connect(annot_bar.toggle, "toggled", &onAnnotToggleChanged, self);
     connect(organize_done, "clicked", &onOrganizeDone, self);
     connect(page_entry, "activate", &onPageEntryActivate, self);
@@ -763,9 +766,10 @@ pub fn setChromeVisible(self: *Window, visible: bool) void {
     c.adw_toolbar_view_set_reveal_top_bars(self.toolbar_view, @intFromBool(visible));
     c.adw_toolbar_view_set_reveal_bottom_bars(self.toolbar_view, @intFromBool(visible));
     c.gtk_widget_set_visible(self.floating, @intFromBool(visible));
+    self.annot_bar.setChrome(visible);
 }
 
-/// Put the annotation tools at the bottom of the window, or back under the header bar
+/// Put the annotation tools at the bottom of the window, or back right of the pages
 fn placeAnnotBar(self: *Window, bottom: bool) void {
     const bar = self.annot_bar.widget();
     _ = c.g_object_ref(bar);
@@ -775,12 +779,9 @@ fn placeAnnotBar(self: *Window, bottom: bool) void {
     self.annot_bar.setNarrow(bottom);
 }
 
-fn onNarrowApply(_: *c.AdwBreakpoint, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Window, userdata orelse return).placeAnnotBar(true);
-}
-
-fn onNarrowUnapply(_: *c.AdwBreakpoint, userdata: ?*anyopaque) callconv(.c) void {
-    cast(*Window, userdata orelse return).placeAnnotBar(false);
+/// Every breakpoint is a narrower tier
+fn onBreakpointChanged(win: *c.AdwApplicationWindow, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Window, userdata orelse return).placeAnnotBar(c.adw_application_window_get_current_breakpoint(win) != null);
 }
 
 /// Retitle the zoom button after the layout pass: fitted zoom changes on resize, and

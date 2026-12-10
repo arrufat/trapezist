@@ -1,5 +1,8 @@
-//! Annotation toolbar: tools, the current tool's options, undo, redo and save. In a narrow
-//! window it sits at the bottom with options on their own row and no Save button.
+//! Annotation toolbar: tools, the current tool's options, undo, redo and save. In a wide
+//! window the tools, undo, redo and save make a column right of the pages, and the options
+//! float over the pages' top when the tool has any, so the pages keep their height. In a
+//! narrow one all sit at the bottom, options above the tools, in as many rows as they
+//! take, without Save.
 
 const std = @import("std");
 const c = @import("c");
@@ -50,21 +53,36 @@ pub const Event = union(enum) {
     save,
 };
 
+/// The bottom bar when narrow
 revealer: *c.GtkWidget,
+/// Right of the pages when wide
+strip: *c.GtkWidget,
+/// Holds the tools, undo, redo and save when wide
+strip_box: *c.GtkBox,
+/// Over the pages' top when wide, holding the options
+pill: *c.GtkWidget,
+undo_box: *c.GtkWidget,
+/// Annotating: the bar shows
+revealed: bool = false,
+/// Off in full screen, as the window's other controls
+chrome: bool = true,
 /// Annotate toggle for the header bar; the window listens to it
 toggle: *c.GtkToggleButton,
 /// One linked set per `tool_groups`, one tool active among all
 tools: [tool_groups.len]*c.AdwToggleGroup,
-/// Tools, and the options unless narrow
-main_row: *c.GtkBox,
-separator: *c.GtkWidget,
-/// In `main_row` after `separator`, or in `options_row` when narrow
+/// The tools, undo and redo when narrow
+main_row: *c.AdwWrapBox,
+/// In `options_row` when narrow, else in `pill`
 options: *c.GtkWidget,
 /// Holds the options above `main_row` when narrow
 options_row: *c.GtkBox,
 narrow: bool = false,
 has_options: bool = false,
 color_btn: *c.GtkWidget,
+/// The preset swatches and the colour button
+color_box: *c.GtkWidget,
+/// Drawing areas in their buttons, `swatch_colors` each
+swatches: [swatch_colors.len]*c.GtkWidget,
 markup_group: *c.AdwToggleGroup,
 shape_group: *c.AdwToggleGroup,
 font_box: *c.GtkWidget,
@@ -123,31 +141,40 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     const self = try std.heap.c_allocator.create(Bar);
 
     const revealer = c.gtk_revealer_new();
-    c.gtk_revealer_set_transition_type(ui.cast(*c.GtkRevealer, revealer), c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN);
+    c.gtk_revealer_set_transition_type(ui.cast(*c.GtkRevealer, revealer), c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP);
 
-    const box_w = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
-    const box = ui.cast(*c.GtkBox, box_w);
+    // Rows of the tools, as many as it takes
+    const box_w = wrapBox();
+    const box = ui.cast(*c.AdwWrapBox, box_w);
     c.gtk_widget_add_css_class(box_w, "toolbar");
     const options_row_w = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
     c.gtk_widget_add_css_class(options_row_w, "toolbar");
     c.gtk_widget_set_halign(options_row_w, c.GTK_ALIGN_CENTER);
     c.gtk_widget_set_visible(options_row_w, 0);
 
+    // Wide, as windows start
+    const strip_box_w = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
+    const strip_box = ui.cast(*c.GtkBox, strip_box_w);
+    c.gtk_widget_add_css_class(strip_box_w, "toolbar");
     var tools: [tool_groups.len]*c.AdwToggleGroup = undefined;
     var start: usize = 0;
     for (&tools, tool_groups, 0..) |*group, len, i| {
         group.* = toggleGroup(tool_specs[start..][0..len]);
         if (i > 0) c.adw_toggle_group_set_active(group.*, NONE);
-        c.gtk_box_append(box, ui.cast(*c.GtkWidget, group.*));
+        c.gtk_orientable_set_orientation(ui.cast(*c.GtkOrientable, group.*), c.GTK_ORIENTATION_VERTICAL);
+        c.gtk_box_append(strip_box, ui.cast(*c.GtkWidget, group.*));
         start += len;
     }
-    const separator = c.gtk_separator_new(c.GTK_ORIENTATION_VERTICAL);
-    c.gtk_box_append(box, separator);
 
     // Only this part of the bar changes with the tool
-    const options_w = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
-    const options = ui.cast(*c.GtkBox, options_w);
-    c.gtk_box_append(box, options_w);
+    const options_w = wrapBox();
+    const options = ui.cast(*c.AdwWrapBox, options_w);
+    const pill = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    for ([_][*:0]const u8{ "toolbar", "tpz-floating", "tpz-options" }) |class| c.gtk_widget_add_css_class(pill, class);
+    c.gtk_widget_set_halign(pill, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_valign(pill, c.GTK_ALIGN_START);
+    c.gtk_widget_set_margin_top(pill, 12);
+    c.gtk_box_append(ui.cast(*c.GtkBox, pill), options_w);
 
     const cdlg = c.gtk_color_dialog_new();
     c.gtk_color_dialog_set_with_alpha(cdlg, 0);
@@ -155,13 +182,29 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_widget_set_tooltip_text(color_btn, tr("Annotation Color"));
     const init_col: c.GdkRGBA = .{ .red = 1.0, .green = 0.92, .blue = 0.25, .alpha = 1.0 };
     c.gtk_color_dialog_button_set_rgba(ui.cast(*c.GtkColorDialogButton, color_btn), &init_col);
-    c.gtk_box_append(options, color_btn);
+    // Preset colours before it, when wide
+    const swatch_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    var swatches: [swatch_colors.len]*c.GtkWidget = undefined;
+    for (&swatches) |*slot| {
+        const dot = c.gtk_drawing_area_new();
+        c.gtk_widget_set_size_request(dot, 22, 22);
+        const btn = c.gtk_button_new();
+        c.gtk_button_set_child(ui.cast(*c.GtkButton, btn), dot);
+        c.gtk_widget_add_css_class(btn, "flat");
+        c.gtk_widget_add_css_class(btn, "circular");
+        c.gtk_box_append(ui.cast(*c.GtkBox, swatch_box), btn);
+        slot.* = dot;
+    }
+    const color_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
+    c.gtk_box_append(ui.cast(*c.GtkBox, color_box), swatch_box);
+    c.gtk_box_append(ui.cast(*c.GtkBox, color_box), color_btn);
+    c.adw_wrap_box_append(options, color_box);
 
     const markup_group = toggleGroup(&markup_specs);
-    c.gtk_box_append(options, ui.cast(*c.GtkWidget, markup_group));
+    c.adw_wrap_box_append(options, ui.cast(*c.GtkWidget, markup_group));
 
     const shape_group = toggleGroup(&shape_specs);
-    c.gtk_box_append(options, ui.cast(*c.GtkWidget, shape_group));
+    c.adw_wrap_box_append(options, ui.cast(*c.GtkWidget, shape_group));
 
     const font_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 4);
     var family_names: [font_families.len + 1]?[*:0]const u8 = undefined;
@@ -174,67 +217,73 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     c.gtk_spin_button_set_value(ui.cast(*c.GtkSpinButton, font_size), 12.0);
     c.gtk_widget_set_tooltip_text(font_size, tr("Font Size"));
     c.gtk_box_append(ui.cast(*c.GtkBox, font_box), font_size);
-    c.gtk_box_append(options, font_box);
+    c.adw_wrap_box_append(options, font_box);
 
     const width_spin = c.gtk_spin_button_new_with_range(0.5, 12.0, 0.5);
     c.gtk_spin_button_set_value(ui.cast(*c.GtkSpinButton, width_spin), 2.0);
     c.gtk_spin_button_set_digits(ui.cast(*c.GtkSpinButton, width_spin), 1);
     c.gtk_widget_set_tooltip_text(width_spin, tr("Line Width"));
-    c.gtk_box_append(options, width_spin);
+    c.adw_wrap_box_append(options, width_spin);
 
     const overlay_entry = c.gtk_entry_new();
     c.gtk_entry_set_placeholder_text(ui.cast(*c.GtkEntry, overlay_entry), tr("Overlay Text"));
     c.gtk_widget_set_tooltip_text(overlay_entry, tr("Text Shown on Redacted Areas"));
     c.gtk_editable_set_width_chars(ui.cast(*c.GtkEditable, overlay_entry), 12);
     c.gtk_entry_set_max_length(ui.cast(*c.GtkEntry, overlay_entry), OVERLAY_MAX_CHARS);
-    c.gtk_box_append(options, overlay_entry);
+    c.adw_wrap_box_append(options, overlay_entry);
     const repeat_btn = ui.iconToggle("media-playlist-repeat-symbolic", tr("Repeat Text to Fill the Area"));
-    c.gtk_box_append(options, repeat_btn);
+    c.adw_wrap_box_append(options, repeat_btn);
 
     const apply_btn = c.gtk_button_new_with_label(tr("Apply"));
     c.gtk_widget_add_css_class(apply_btn, "destructive-action");
-    c.gtk_box_append(options, apply_btn);
+    c.adw_wrap_box_append(options, apply_btn);
 
     const change_image_btn = c.gtk_button_new_with_label(tr("Change Image…"));
-    c.gtk_box_append(options, change_image_btn);
+    c.adw_wrap_box_append(options, change_image_btn);
 
-    const undo_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    const undo_box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
     c.gtk_widget_add_css_class(undo_box, "linked");
-    // Pushes Save to the right end
-    c.gtk_widget_set_hexpand(undo_box, 1);
-    c.gtk_widget_set_halign(undo_box, c.GTK_ALIGN_END);
+    // At the strip's foot
+    c.gtk_widget_set_vexpand(undo_box, 1);
+    c.gtk_widget_set_valign(undo_box, c.GTK_ALIGN_END);
     const undo_btn = ui.iconButton("edit-undo-symbolic", tr("Undo"), &.{});
     const redo_btn = ui.iconButton("edit-redo-symbolic", tr("Redo"), &.{});
     c.gtk_box_append(ui.cast(*c.GtkBox, undo_box), undo_btn);
     c.gtk_box_append(ui.cast(*c.GtkBox, undo_box), redo_btn);
-    c.gtk_box_append(box, undo_box);
+    c.gtk_box_append(strip_box, undo_box);
 
     const save_btn = ui.iconButton("document-save-symbolic", tr("Save PDF"), &.{});
-    c.gtk_box_append(box, save_btn);
+    c.gtk_box_append(strip_box, save_btn);
+
+    const strip = c.gtk_revealer_new();
+    c.gtk_revealer_set_transition_type(ui.cast(*c.GtkRevealer, strip), c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_LEFT);
+    const strip_row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
+    c.gtk_box_append(ui.cast(*c.GtkBox, strip_row), c.gtk_separator_new(c.GTK_ORIENTATION_VERTICAL));
+    c.gtk_box_append(ui.cast(*c.GtkBox, strip_row), strip_box_w);
+    c.gtk_revealer_set_child(ui.cast(*c.GtkRevealer, strip), strip_row);
     for ([_]*c.GtkWidget{ undo_btn, redo_btn, save_btn }) |b| c.gtk_widget_set_sensitive(b, 0);
 
-    // Scrolls sideways when the window is narrower than the toolbar
-    const scroller = c.gtk_scrolled_window_new();
-    const sw = ui.cast(*c.GtkScrolledWindow, scroller);
-    c.gtk_scrolled_window_set_policy(sw, c.GTK_POLICY_AUTOMATIC, c.GTK_POLICY_NEVER);
-    c.gtk_scrolled_window_set_propagate_natural_height(sw, 1);
     const rows = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
     c.gtk_box_append(ui.cast(*c.GtkBox, rows), options_row_w);
     c.gtk_box_append(ui.cast(*c.GtkBox, rows), box_w);
-    c.gtk_scrolled_window_set_child(sw, rows);
-    c.gtk_revealer_set_child(ui.cast(*c.GtkRevealer, revealer), scroller);
+    c.gtk_revealer_set_child(ui.cast(*c.GtkRevealer, revealer), rows);
 
     const toggle = ui.iconToggle("document-edit-symbolic", tr("Annotate"));
 
     self.* = .{
         .revealer = revealer,
+        .strip = strip,
+        .strip_box = strip_box,
+        .pill = pill,
+        .undo_box = undo_box,
         .toggle = ui.cast(*c.GtkToggleButton, toggle),
         .tools = tools,
         .main_row = box,
-        .separator = separator,
         .options = options_w,
         .options_row = ui.cast(*c.GtkBox, options_row_w),
         .color_btn = color_btn,
+        .color_box = color_box,
+        .swatches = swatches,
         .markup_group = markup_group,
         .shape_group = shape_group,
         .font_box = font_box,
@@ -252,10 +301,13 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
         .userdata = userdata,
     };
     self.showOptions(.select);
-    self.setRevealed(false);
 
     for (tools) |group| ui.connect(group, "notify::active", &onToolNotify, self);
     ui.connect(color_btn, "notify::rgba", &onColorNotify, self);
+    for (swatches) |dot| {
+        c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, dot), &drawSwatch, self, null);
+        ui.connect(c.gtk_widget_get_parent(dot).?, "clicked", &onSwatchClicked, self);
+    }
     ui.connect(markup_group, "notify::active", &onMarkupNotify, self);
     ui.connect(shape_group, "notify::active", &onShapeNotify, self);
     ui.connect(font_family, "notify::selected", &onFontNotify, self);
@@ -280,35 +332,67 @@ pub fn widget(self: *const Bar) *c.GtkWidget {
 }
 
 pub fn setRevealed(self: *Bar, revealed: bool) void {
-    c.gtk_revealer_set_reveal_child(ui.cast(*c.GtkRevealer, self.revealer), @intFromBool(revealed));
+    self.revealed = revealed;
+    self.sync();
 }
 
-/// Narrow: at the bottom, options on a row above the tools, no Save. Wide: one row at the top
+/// Full screen hides the column and the options with the window's other controls
+pub fn setChrome(self: *Bar, visible: bool) void {
+    self.chrome = visible;
+    self.sync();
+}
+
+/// Narrow: at the bottom, options above the tools, wrapping, no Save. Wide: a column right
+/// of the pages, the options over their top
 pub fn setNarrow(self: *Bar, narrow: bool) void {
-    c.gtk_revealer_set_transition_type(
-        ui.cast(*c.GtkRevealer, self.revealer),
-        if (narrow) c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP else c.GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN,
-    );
     if (narrow == self.narrow) return;
     self.narrow = narrow;
-    _ = c.g_object_ref(self.options);
-    defer c.g_object_unref(self.options);
-    if (narrow) {
-        c.gtk_box_remove(self.main_row, self.options);
-        c.gtk_box_append(self.options_row, self.options);
-    } else {
-        c.gtk_box_remove(self.options_row, self.options);
-        c.gtk_box_insert_child_after(self.main_row, self.options, self.separator);
-    }
+    const orientation: c.GtkOrientation = if (narrow) c.GTK_ORIENTATION_HORIZONTAL else c.GTK_ORIENTATION_VERTICAL;
+    const to: *c.GtkWidget = if (narrow) ui.cast(*c.GtkWidget, self.main_row) else ui.cast(*c.GtkWidget, self.strip_box);
+    for (self.tools) |group| moveTo(ui.cast(*c.GtkWidget, group), to);
+    for (self.tools) |group| c.gtk_orientable_set_orientation(ui.cast(*c.GtkOrientable, group), orientation);
+    moveTo(self.undo_box, to);
+    c.gtk_orientable_set_orientation(ui.cast(*c.GtkOrientable, self.undo_box), orientation);
+    // At the foot of the column; in rows, after the tools
+    c.gtk_widget_set_vexpand(self.undo_box, @intFromBool(!narrow));
+    c.gtk_widget_set_valign(self.undo_box, if (narrow) c.GTK_ALIGN_FILL else c.GTK_ALIGN_END);
+    moveTo(self.save_btn, to);
     c.gtk_widget_set_visible(self.save_btn, @intFromBool(!narrow));
-    self.syncOptionsRow();
+    moveTo(self.options, if (narrow) ui.cast(*c.GtkWidget, self.options_row) else self.pill);
+    self.sync();
 }
 
-/// The options shown below the tools when narrow, else after the separator, which goes
-/// with them when there are none
-fn syncOptionsRow(self: *Bar) void {
+/// Move `w` to the end of `to`, a box or a wrap box
+fn moveTo(w: *c.GtkWidget, to: *c.GtkWidget) void {
+    _ = c.g_object_ref(w);
+    defer c.g_object_unref(w);
+    if (c.gtk_widget_get_parent(w)) |from| {
+        if (isWrapBox(from)) c.adw_wrap_box_remove(ui.cast(*c.AdwWrapBox, from), w) else c.gtk_box_remove(ui.cast(*c.GtkBox, from), w);
+    }
+    if (isWrapBox(to)) c.adw_wrap_box_append(ui.cast(*c.AdwWrapBox, to), w) else c.gtk_box_append(ui.cast(*c.GtkBox, to), w);
+}
+
+fn isWrapBox(w: *c.GtkWidget) bool {
+    return c.g_type_check_instance_is_a(@ptrCast(w), c.adw_wrap_box_get_type()) != 0;
+}
+
+/// Children in rows, centered, each as wide as they are, wrapping when they don't fit
+fn wrapBox() *c.GtkWidget {
+    const w = c.adw_wrap_box_new();
+    const box = ui.cast(*c.AdwWrapBox, w);
+    c.adw_wrap_box_set_child_spacing(box, 6);
+    c.adw_wrap_box_set_line_spacing(box, 6);
+    c.adw_wrap_box_set_align(box, 0.5);
+    return w;
+}
+
+/// Show what the layout and the tool call for
+fn sync(self: *Bar) void {
+    const shown = self.revealed and self.chrome;
+    c.gtk_revealer_set_reveal_child(ui.cast(*c.GtkRevealer, self.revealer), @intFromBool(self.narrow and self.revealed));
+    c.gtk_revealer_set_reveal_child(ui.cast(*c.GtkRevealer, self.strip), @intFromBool(!self.narrow and shown));
+    c.gtk_widget_set_visible(self.pill, @intFromBool(!self.narrow and shown and self.has_options));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.options_row), @intFromBool(self.narrow and self.has_options));
-    c.gtk_widget_set_visible(self.separator, @intFromBool(!self.narrow and self.has_options));
 }
 
 pub fn setTool(self: *Bar, tool: Tool) void {
@@ -325,7 +409,7 @@ pub fn setTool(self: *Bar, tool: Tool) void {
 
 /// Show the options for `kind` without changing the tool, e.g. for a selected annotation
 pub fn showOptions(self: *Bar, kind: Tool) void {
-    c.gtk_widget_set_visible(self.color_btn, @intFromBool(kind != .select and kind != .select_area and kind != .edit_text and kind != .image));
+    c.gtk_widget_set_visible(self.color_box, @intFromBool(kind != .select and kind != .select_area and kind != .edit_text and kind != .image));
     c.gtk_widget_set_tooltip_text(self.color_btn, if (kind == .redact) tr("Redaction Color") else tr("Annotation Color"));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.markup_group), @intFromBool(kind == .highlight));
     // Shape choice is only for the Shapes tool, not a selected shape
@@ -338,14 +422,15 @@ pub fn showOptions(self: *Bar, kind: Tool) void {
     c.gtk_widget_set_visible(self.repeat_btn, @intFromBool(kind == .redact));
     c.gtk_widget_set_visible(self.change_image_btn, 0);
     self.has_options = kind != .select and kind != .select_area and kind != .edit_text and kind != .image;
-    self.syncOptionsRow();
+
+    self.sync();
 }
 
 /// Call after `showOptions`
 pub fn showChangeImage(self: *Bar) void {
     c.gtk_widget_set_visible(self.change_image_btn, 1);
     self.has_options = true;
-    self.syncOptionsRow();
+    self.sync();
 }
 
 /// Longest overlay text the entry takes
@@ -457,8 +542,51 @@ fn onToolNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque) 
 
 
 fn onColorNotify(btn: *c.GtkColorDialogButton, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
+    const self = ui.cast(*Bar, data.?);
+    // Ring the swatch of the colour, set here or picked
+    for (self.swatches) |dot| c.gtk_widget_queue_draw(dot);
     const rgba = c.gtk_color_dialog_button_get_rgba(btn) orelse return;
-    ui.cast(*Bar, data.?).emit(.{ .color = .{ rgba.*.red, rgba.*.green, rgba.*.blue } });
+    self.emit(.{ .color = .{ rgba.*.red, rgba.*.green, rgba.*.blue } });
+}
+
+/// Black, then the markup colours
+const swatch_colors = [_][3]f32{.{ 0, 0, 0 }} ++ MarkupPicker.colors;
+
+fn onSwatchClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    const self = ui.cast(*Bar, data.?);
+    const dot = c.gtk_button_get_child(btn) orelse return;
+    const i = std.mem.findScalar(*c.GtkWidget, &self.swatches, dot) orelse return;
+    const rgb = swatch_colors[i];
+    // Its notify emits the colour
+    const rgba: c.GdkRGBA = .{ .red = rgb[0], .green = rgb[1], .blue = rgb[2], .alpha = 1.0 };
+    c.gtk_color_dialog_button_set_rgba(ui.cast(*c.GtkColorDialogButton, self.color_btn), &rgba);
+}
+
+fn drawSwatch(area: ?*c.GtkDrawingArea, cr: ?*c.cairo_t, w: c_int, h: c_int, data: ?*anyopaque) callconv(.c) void {
+    const self = ui.cast(*Bar, data.?);
+    const i = std.mem.findScalar(*c.GtkWidget, &self.swatches, ui.cast(*c.GtkWidget, area.?)) orelse return;
+    const color = swatch_colors[i];
+    const cx = @as(f64, @floatFromInt(w)) / 2.0;
+    const cy = @as(f64, @floatFromInt(h)) / 2.0;
+    const r = @min(cx, cy);
+    const now = c.gtk_color_dialog_button_get_rgba(ui.cast(*c.GtkColorDialogButton, self.color_btn));
+    const current = if (now) |rgba| @abs(rgba.*.red - color[0]) < 0.01 and @abs(rgba.*.green - color[1]) < 0.01 and @abs(rgba.*.blue - color[2]) < 0.01 else false;
+    c.cairo_set_source_rgb(cr, color[0], color[1], color[2]);
+    c.cairo_arc(cr, cx, cy, if (current) r - 5.0 else r - 1.0, 0, 2 * std.math.pi);
+    c.cairo_fill_preserve(cr);
+    // Black shows on a dark bar by its edge
+    c.cairo_set_source_rgba(cr, 0.5, 0.5, 0.5, 0.6);
+    c.cairo_set_line_width(cr, 1.0);
+    c.cairo_stroke(cr);
+    if (current) {
+        // In the bar's own text colour, as the selection ring
+        var fg: c.GdkRGBA = undefined;
+        c.gtk_widget_get_color(ui.cast(*c.GtkWidget, area.?), &fg);
+        c.cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, fg.alpha);
+        c.cairo_set_line_width(cr, 2.0);
+        c.cairo_arc(cr, cx, cy, r - 1.5, 0, 2 * std.math.pi);
+        c.cairo_stroke(cr);
+    }
 }
 
 fn onOverlayChanged(editable: *c.GtkEditable, data: ?*anyopaque) callconv(.c) void {
