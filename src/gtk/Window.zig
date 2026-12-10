@@ -218,6 +218,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     const window_title: *c.AdwWindowTitle = cast(*c.AdwWindowTitle, c.adw_window_title_new("", ""));
     // or, searching, the search entry: the document's, or the recent documents'
     const title_stack: *c.GtkStack = cast(*c.GtkStack, c.gtk_stack_new());
+    // As wide as what it shows, so the title doesn't keep narrow windows as wide as the entry
+    c.gtk_stack_set_hhomogeneous(title_stack, 0);
     _ = c.gtk_stack_add_named(title_stack, cast(*c.GtkWidget, window_title), "title");
     var header_search: HeaderSearch = .create();
     errdefer header_search.deinit();

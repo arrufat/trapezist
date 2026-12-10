@@ -147,7 +147,7 @@ pub fn create() StartPage {
     c.gtk_flow_box_set_selection_mode(grid, c.GTK_SELECTION_MULTIPLE);
     c.gtk_flow_box_set_activate_on_single_click(grid, 0);
     c.gtk_flow_box_set_homogeneous(grid, 1);
-    c.gtk_flow_box_set_min_children_per_line(grid, 2);
+    c.gtk_flow_box_set_min_children_per_line(grid, 1);
     c.gtk_flow_box_set_max_children_per_line(grid, 20);
     c.gtk_flow_box_set_column_spacing(grid, 12);
     c.gtk_flow_box_set_row_spacing(grid, 24);
