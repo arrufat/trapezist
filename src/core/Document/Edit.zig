@@ -849,11 +849,12 @@ pub fn rotatePages(self: Edit, pages: []const c_int, degrees: i32) Error!void {
     }
 }
 
-/// Crop to `boxes` from `contentIn` (null for blank pages, left alone), or with
-/// `crop.full` to the page less the margin; zero margin removes the crop
 fn fzRect(r: geometry.RectPt) Rect {
     return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
 }
+
+/// Crop to `boxes` from `contentIn` (null for blank pages, left alone), or with
+/// `crop.full` to the page less the margin; zero margin removes the crop
 
 pub fn cropPages(self: Edit, pages: []const c_int, boxes: []const ?geometry.RectPt, crop: Document.Crop) Error!void {
     var all = mc.fz_empty_rect;
@@ -1164,13 +1165,221 @@ pub fn markPages(self: Edit, pages: []const usize, texts: []const [:0]const u8, 
 // ---- Recognized text ----
 
 /// Text read on a page, to lay over it
-pub const TextLayer = struct { page_index: usize, lines: []const ocr.Line };
+pub const TextLayer = struct {
+    page_index: usize,
+    lines: []const ocr.Line,
+    /// Read only inside this, in points on the page as shown: the page's text read before
+    /// stays outside it
+    area: ?geometry.RectPt = null,
+};
 
 /// Lay each layer's text over its page, invisible but there to search, select and copy
 pub fn addTextLayers(self: Edit, layers: []const TextLayer) Error!void {
     const font = try self.glyphlessFont();
     defer mc.pdf_drop_obj(self.fz, font);
-    for (layers) |l| try self.addTextLayer(l.page_index, l.lines, font);
+    for (layers) |l| {
+        if (l.area) |area| {
+            var arena: std.heap.ArenaAllocator = .init(self.allocator);
+            defer arena.deinit();
+            const a = arena.allocator();
+            const kept = try linesOutside(a, try self.readTextLayer(a, l.page_index), fzRect(area));
+            const lines = try a.alloc(ocr.Line, kept.len + l.lines.len);
+            @memcpy(lines[0..kept.len], kept);
+            @memcpy(lines[kept.len..], l.lines);
+            std.mem.sortUnstable(ocr.Line, lines, {}, readingOrder);
+            try self.addTextLayer(l.page_index, lines, font);
+        } else try self.addTextLayer(l.page_index, l.lines, font);
+    }
+}
+
+/// Top to bottom, then left to right
+fn readingOrder(_: void, a: ocr.Line, b: ocr.Line) bool {
+    if (a.box.y1 != b.box.y1) return a.box.y1 < b.box.y1;
+    return a.box.x0 < b.box.x0;
+}
+
+/// The page's text read before, but inside `area`, which is taken off; whether there was any
+pub fn removeTextLayerIn(self: Edit, index: usize, area_pt: geometry.RectPt) Error!bool {
+    const area = fzRect(area_pt);
+    var arena: std.heap.ArenaAllocator = .init(self.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const lines = try self.readTextLayer(a, index);
+    const kept = try linesOutside(a, lines, area);
+    if (wordCount(kept) == wordCount(lines)) return false;
+    if (kept.len == 0) return self.removeTextLayer(index);
+    const font = try self.glyphlessFont();
+    defer mc.pdf_drop_obj(self.fz, font);
+    try self.addTextLayer(index, kept, font);
+    return true;
+}
+
+/// Whether text read before shows inside `area` on page `index`
+pub fn hasTextLayerIn(self: Edit, index: usize, area_pt: geometry.RectPt) Error!bool {
+    const area = fzRect(area_pt);
+    var arena: std.heap.ArenaAllocator = .init(self.allocator);
+    defer arena.deinit();
+    for (try self.readTextLayer(arena.allocator(), index)) |line| {
+        for (line.words) |word| if (inside(word.box, area)) return true;
+    }
+    return false;
+}
+
+/// The words of the page's text read before that `band` touches, a line's band as
+/// `TextLine.band` gives it, typed anew as `text` (UTF-8) over the same stretch, unseen as
+/// they were; empty takes them off
+pub fn retypeTextLayer(self: Edit, index: usize, band_pt: geometry.RectPt, text: []const u8, origin: Point, size: f32) Error!void {
+    const band = fzRect(band_pt);
+    var arena: std.heap.ArenaAllocator = .init(self.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const lines = try self.readTextLayer(a, index);
+    // Where the old words were, else from the origin as wide as the font's glyphs
+    var was: ?Rect = null;
+    for (lines) |line| for (line.words) |word| if (overlaps(word.box, band)) {
+        was = if (was) |r| mc.fz_union_rect(r, word.box) else word.box;
+    };
+    const kept = try linesWithout(a, lines, band, overlaps);
+
+    var chars: std.ArrayList(u21) = .empty;
+    var it = (std.unicode.Utf8View.init(text) catch return self.fail("Not UTF-8")).iterator();
+    while (it.nextCodepoint()) |char| try chars.append(a, if (FontMap.isSpace(char) or char == '\n') ' ' else char);
+    const trimmed = std.mem.trim(u21, chars.items, &.{' '});
+    var all: std.ArrayList(ocr.Line) = .empty;
+    try all.appendSlice(a, kept);
+    if (trimmed.len > 0) {
+        const n: f32 = @floatFromInt(trimmed.len);
+        const box = was orelse Rect{ .x0 = origin.x, .y0 = origin.y - size, .x1 = origin.x + n * 0.5 * size, .y1 = origin.y };
+        const pitch = (box.x1 - box.x0) / n;
+        var words: std.ArrayList(ocr.Word) = .empty;
+        var start: usize = 0;
+        while (start < trimmed.len) {
+            const end = std.mem.findScalarPos(u21, trimmed, start, ' ') orelse trimmed.len;
+            if (end > start) try words.append(a, .{
+                .box = .{ .x0 = box.x0 + pitch * @as(f32, @floatFromInt(start)), .y0 = box.y0, .x1 = box.x0 + pitch * @as(f32, @floatFromInt(end)), .y1 = box.y1 },
+                .text = trimmed[start..end],
+            });
+            start = end + 1;
+        }
+        try all.append(a, lineOf(words.items));
+    }
+    if (all.items.len == 0) {
+        _ = try self.removeTextLayer(index);
+        return;
+    }
+    std.mem.sortUnstable(ocr.Line, all.items, {}, readingOrder);
+    const font = try self.glyphlessFont();
+    defer mc.pdf_drop_obj(self.fz, font);
+    try self.addTextLayer(index, all.items, font);
+}
+
+fn overlaps(box: Rect, area: Rect) bool {
+    return box.x0 < area.x1 and box.x1 > area.x0 and box.y0 < area.y1 and box.y1 > area.y0;
+}
+
+fn wordCount(lines: []const ocr.Line) usize {
+    var n: usize = 0;
+    for (lines) |l| n += l.words.len;
+    return n;
+}
+
+/// A word is in an area when its middle is
+fn inside(box: Rect, area: Rect) bool {
+    const x = (box.x0 + box.x1) / 2;
+    const y = (box.y0 + box.y1) / 2;
+    return x >= area.x0 and x <= area.x1 and y >= area.y0 and y <= area.y1;
+}
+
+/// `lines` without their words in `area`: a line it cuts through comes apart in two
+fn linesOutside(arena: Allocator, lines: []const ocr.Line, area: Rect) Allocator.Error![]const ocr.Line {
+    return linesWithout(arena, lines, area, inside);
+}
+
+/// `lines` without the words `in` says are in `area`, a line cut through coming apart
+fn linesWithout(arena: Allocator, lines: []const ocr.Line, area: Rect, comptime in: fn (Rect, Rect) bool) Allocator.Error![]const ocr.Line {
+    var out: std.ArrayList(ocr.Line) = .empty;
+    for (lines) |line| {
+        var start: usize = 0;
+        for (line.words, 0..) |word, i| {
+            if (!in(word.box, area)) continue;
+            if (i > start) try out.append(arena, lineOf(line.words[start..i]));
+            start = i + 1;
+        }
+        if (line.words.len > start) try out.append(arena, lineOf(line.words[start..]));
+    }
+    return out.items;
+}
+
+fn lineOf(words: []const ocr.Word) ocr.Line {
+    var box = words[0].box;
+    for (words[1..]) |w| box = mc.fz_union_rect(box, w.box);
+    return .{ .box = box, .words = words };
+}
+
+/// The text `addTextLayer` laid over page `index`, read back from what it wrote: each
+/// word as wide as it shows, without the space it stretches over to the next
+fn readTextLayer(self: Edit, arena: Allocator, index: usize) Error![]const ocr.Line {
+    const fz = self.fz;
+    const xo = try self.pageXObjects(index) orelse return &.{};
+    const n: usize = @intCast(try self.call(.pdf_dict_len, .{xo}));
+    const form = for (0..n) |i| {
+        const f = try self.call(.pdf_dict_get_val, .{ xo, @as(c_int, @intCast(i)) });
+        if (try self.isTextLayer(f)) break f;
+    } else return &.{};
+    const buf = try self.call(.pdf_load_stream, .{form}) orelse return &.{};
+    defer mc.fz_drop_buffer(fz, buf);
+    var bytes: [*c]u8 = null;
+    const len = mc.fz_buffer_storage(fz, buf, &bytes);
+    return parseTextLayer(arena, bytes[0..len]);
+}
+
+/// What `writeTextLayer` wrote, back as lines
+fn parseTextLayer(arena: Allocator, ops: []const u8) Allocator.Error![]const ocr.Line {
+    var lines: std.ArrayList(ocr.Line) = .empty;
+    var words: std.ArrayList(ocr.Word) = .empty;
+    var nums: [6]f32 = @splat(0);
+    var size: f32 = 0;
+    var stretch: f32 = 100;
+    var x: f32 = 0;
+    var y: f32 = 0;
+    var hex: []const u8 = "";
+    var it = std.mem.tokenizeAny(u8, ops, " \n\r\t");
+    while (it.next()) |tok| {
+        if (std.fmt.parseFloat(f32, tok)) |v| {
+            std.mem.copyForwards(f32, nums[0..5], nums[1..]);
+            nums[5] = v;
+        } else |_| if (tok[0] == '<') {
+            hex = std.mem.trim(u8, tok, "<>");
+        } else if (std.mem.eql(u8, tok, "Tf")) {
+            try endLine(arena, &lines, &words);
+            size = nums[5];
+        } else if (std.mem.eql(u8, tok, "Tz")) {
+            stretch = nums[5];
+        } else if (std.mem.eql(u8, tok, "Tm")) {
+            x = nums[4];
+            y = nums[5];
+        } else if (std.mem.eql(u8, tok, "Tj")) {
+            const codes = hex.len / 4;
+            if (codes == 0 or size <= 0) continue;
+            var text: std.ArrayList(u21) = .empty;
+            for (0..codes) |i| try text.append(arena, std.fmt.parseInt(u16, hex[4 * i ..][0..4], 16) catch '?');
+            const width = stretch / 100 * @as(f32, @floatFromInt(codes)) * 0.5 * size;
+            const spaced = text.items.len > 1 and text.items[text.items.len - 1] == ' ';
+            const shown: usize = codes - @intFromBool(spaced);
+            const w = width * @as(f32, @floatFromInt(shown)) / @as(f32, @floatFromInt(codes));
+            try words.append(arena, .{
+                .box = .{ .x0 = x, .y0 = y - size, .x1 = x + w, .y1 = y },
+                .text = text.items[0..shown],
+            });
+        }
+    }
+    try endLine(arena, &lines, &words);
+    return lines.items;
+}
+
+fn endLine(arena: Allocator, lines: *std.ArrayList(ocr.Line), words: *std.ArrayList(ocr.Word)) Allocator.Error!void {
+    if (words.items.len == 0) return;
+    try lines.append(arena, lineOf(try words.toOwnedSlice(arena)));
 }
 
 fn addTextLayer(self: Edit, index: usize, lines: []const ocr.Line, font: *Obj) Error!void {

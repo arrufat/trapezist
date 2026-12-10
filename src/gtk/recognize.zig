@@ -107,6 +107,11 @@ fn languageIndex(code: []const u8) ?usize {
     return null;
 }
 
+/// What Recognize Text reads in, unasked: the one chosen last, else the user's
+pub fn defaultLanguageCode() [:0]const u8 {
+    return languages[defaultLanguage()];
+}
+
 /// The one chosen last, else the user's, else English, else the first
 fn defaultLanguage() usize {
     if (languageIndex(settings.ocrLanguage())) |i| return i;

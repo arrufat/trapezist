@@ -1637,6 +1637,8 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .copy_table => self.tables.copyContext(),
         .save_table => self.tables.saveContext(),
         .copy_area => self.images.copyArea(),
+        .recognize_area => self.recognizeArea(),
+        .remove_recognized_area => self.removeRecognizedArea(),
         .save_area => self.images.saveArea(),
         .copy_context_link => if (self.context_link_uri) |uri| {
             ui.setClipboardText(self.canvas, uri.ptr);
@@ -2261,7 +2263,26 @@ fn onRecognizeChosen(self: *Window, opts: recognize.Options) void {
         self.showToast(tr("Pages no longer exist"));
         return;
     };
-    self.recognizing.start(self, pages, opts);
+    self.recognizing.start(self, pages, opts, null);
+}
+
+/// Recognize Text inside the right-clicked box, unasked, in the language read in last
+fn recognizeArea(self: *Window) void {
+    const area = self.images.area orelse return;
+    if (self.doc == null or !recognize.available()) return;
+    self.annotator.finishPending();
+    const pages = self.allocator.dupe(usize, &.{area.page}) catch return;
+    self.recognizing.start(self, pages, .{ .language = recognize.defaultLanguageCode(), .skip_text = false }, area.box);
+}
+
+/// Take the text Recognize Text laid inside the right-clicked box off it
+fn removeRecognizedArea(self: *Window) void {
+    const doc = self.doc orelse return;
+    const area = self.images.area orelse return;
+    self.annotator.finishPending();
+    const removed = doc.removeTextLayerIn(area.page, area.box) catch return self.showDocError(tr("Couldn't remove the text"));
+    if (!removed) return self.showToast(tr("No recognized text in the area"));
+    self.showUndoToast(tr("Removed recognized text from the area"));
 }
 
 /// Take the text Recognize Text laid over the page `page`, else over every page
@@ -2490,6 +2511,11 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
         .has_image = self.images.context != null,
         .has_table = self.tables.context != null,
         .has_area = self.images.area != null,
+        .area_text = if (pdf) if (self.images.area) |area| .{
+            .can_recognize = recognize.available(),
+            // Offered should the page not be read: it says so itself
+            .has_text = self.doc.?.hasTextLayerIn(area.page, area.box) catch true,
+        } else null else null,
         .can_paste = pdf and self.annotator.canPaste(),
         .can_go_back = self.history.canGoBack(),
         .can_go_forward = self.history.canGoForward(),

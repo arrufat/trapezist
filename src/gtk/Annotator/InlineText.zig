@@ -43,6 +43,8 @@ pub const Replaced = struct {
     color: [3]f32,
     /// How it wraps, if a paragraph
     wrap: ?Document.Wrap = null,
+    /// Recognized text, retyped unseen where it was
+    recognized: bool = false,
 
     /// Where the editor starts, at the left of a paragraph, else at the line
     fn left(self: Replaced) f32 {
@@ -80,6 +82,7 @@ pub const Committed = struct {
             .rgb = if (std.mem.eql(f32, &t.color, &r.color)) null else t.color,
             .family = if (t.font == r.family) null else t.font,
             .wrap = if (moved) null else r.wrap,
+            .recognized = r.recognized,
         };
     }
 

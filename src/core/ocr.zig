@@ -8,7 +8,7 @@ const mc = @import("mupdf_c");
 const mupdf = @import("mupdf.zig");
 const isSpace = @import("Document/FontMap.zig").isSpace;
 
-const Rect = mc.fz_rect;
+pub const Rect = mc.fz_rect;
 
 /// Whether this build of MuPDF links the OCR device at all
 pub const built_in = @hasDecl(mc, "tpz_fz_new_ocr_device");
@@ -47,6 +47,8 @@ pub const Options = struct {
     data_dir: [:0]const u8,
     /// Set from another thread to stop
     cancel: ?*const std.atomic.Value(bool) = null,
+    /// Only what shows inside, in points on the page as shown
+    area: ?Rect = null,
 };
 
 /// Whether MuPDF was built with Tesseract: without, it has the device but it fails
@@ -124,7 +126,9 @@ var one_at_a_time: mupdf.Mutex = .{};
 pub fn recognize(allocator: Allocator, ctx: *mupdf.Ctx, dl: *mc.fz_display_list, opts: Options) !Page {
     if (comptime !built_in) return error.Unsupported;
     const fz = mupdf.context(ctx);
-    const area = mupdf.boundDisplayList(ctx, dl);
+    const bound = mupdf.boundDisplayList(ctx, dl);
+    const area = if (opts.area) |a| mc.fz_intersect_rect(bound, a) else bound;
+    if (mc.fz_is_empty_rect(area) != 0) return .{ .arena = .init(allocator), .lines = &.{} };
     const side = @max(area.x1 - area.x0, area.y1 - area.y0);
     const s = @min(dpi / 72.0, max_side / @max(side, 1));
     const ctm = mc.fz_scale(s, s);
@@ -149,7 +153,7 @@ pub fn recognize(allocator: Allocator, ctx: *mupdf.Ctx, dl: *mc.fz_display_list,
     const dev = try mupdf.call(fz, .fz_new_ocr_device, .{ target, ctm, area, 0, opts.language.ptr, opts.data_dir.ptr, &progress, cancel });
     defer mc.fz_drop_device(fz, dev);
     one_at_a_time.lock();
-    const run = runDevice(fz, dl, dev, target, ctm);
+    const run = runDevice(fz, dl, dev, target, ctm, mc.fz_transform_rect(area, ctm));
     one_at_a_time.unlock();
     if (opts.cancel) |flag| if (flag.load(.monotonic)) return error.Canceled;
     try run;
@@ -158,8 +162,8 @@ pub fn recognize(allocator: Allocator, ctx: *mupdf.Ctx, dl: *mc.fz_display_list,
     return page;
 }
 
-fn runDevice(fz: *mupdf.Context, dl: *mc.fz_display_list, dev: *mc.fz_device, target: *mc.fz_device, ctm: mc.fz_matrix) !void {
-    try mupdf.call(fz, .fz_run_display_list, .{ dl, dev, ctm, mc.fz_infinite_rect, null });
+fn runDevice(fz: *mupdf.Context, dl: *mc.fz_display_list, dev: *mc.fz_device, target: *mc.fz_device, ctm: mc.fz_matrix, scissor: Rect) !void {
+    try mupdf.call(fz, .fz_run_display_list, .{ dl, dev, ctm, scissor, null });
     // Reads the page, then shows the words to `target`
     try mupdf.call(fz, .fz_close_device, .{dev});
     try mupdf.call(fz, .fz_close_device, .{target});

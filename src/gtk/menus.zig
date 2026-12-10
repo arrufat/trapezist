@@ -363,6 +363,8 @@ pub const ContextMenu = struct {
     has_table: bool = false,
     /// A selected box, to copy as an image
     has_area: bool = false,
+    /// PDF only: what of the box's text can be recognized or taken off
+    area_text: ?struct { can_recognize: bool, has_text: bool } = null,
     can_paste: bool,
     can_go_back: bool,
     can_go_forward: bool,
@@ -385,6 +387,14 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
         .{ i18n.mark("Copy _Area as Image"), "win.copy-area" },
         .{ i18n.mark("Sav_e Area as Image…"), "win.save-area" },
     });
+    if (m.area_text) |t| {
+        const section = c.g_menu_new().?;
+        defer c.g_object_unref(section);
+        if (t.can_recognize) appendItem(section, .{ i18n.mark("Rec_ognize Text in Area"), "win.recognize-area" });
+        setEnabled(window, "remove-recognized-area", t.has_text);
+        appendItem(section, .{ i18n.mark("Remove Recognized Te_xt in Area"), "win.remove-recognized-area" });
+        c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, section));
+    }
     if (m.has_table) appendSection(root, &.{
         .{ i18n.mark("Copy _Table"), "win.copy-table" },
         .{ i18n.mark("Save Table as CS_V…"), "win.save-table" },

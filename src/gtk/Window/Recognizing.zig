@@ -29,6 +29,8 @@ pages: []usize = &.{},
 /// Each page's text, null if not read; written by the thread, read once it is done
 read: []?ocr.Page = &.{},
 opts: recognize.Options = .{},
+/// Only inside this, on the one page, keeping the page's text read before outside it
+area: ?Document.SelectionRect = null,
 /// The document's `content_changes` when reading began
 changes: u64 = 0,
 /// Pages done, from the thread
@@ -43,8 +45,8 @@ pub fn running(self: *const Recognizing) bool {
     return self.thread != null;
 }
 
-/// Read `pages` (owned, taken even on failure) as `opts` says
-pub fn start(self: *Recognizing, w: *Window, pages: []usize, opts: recognize.Options) void {
+/// Read `pages` (owned, taken even on failure) as `opts` says, only inside `area` if set
+pub fn start(self: *Recognizing, w: *Window, pages: []usize, opts: recognize.Options, area: ?Document.SelectionRect) void {
     self.stop(false);
     const doc = w.doc orelse return w.allocator.free(pages);
     const ctx = doc.cloneContext() orelse return self.fail(w, pages);
@@ -60,6 +62,7 @@ pub fn start(self: *Recognizing, w: *Window, pages: []usize, opts: recognize.Opt
         .pages = pages,
         .read = read,
         .opts = opts,
+        .area = area,
         .changes = doc.content_changes,
     };
     self.thread = std.Thread.spawn(.{}, run, .{self}) catch {
@@ -111,6 +114,7 @@ fn run(self: *Recognizing) void {
                 .language = self.opts.language,
                 .data_dir = recognize.dataDir(),
                 .cancel = &self.cancel,
+                .area = if (self.area) |a| .{ .x0 = a.x0, .y0 = a.y0, .x1 = a.x1, .y1 = a.y1 } else null,
             }) catch |err| {
                 if (err != error.Canceled) {
                     std.log.warn("Couldn't recognize page {d}: {s} ({s})", .{ page + 1, @errorName(err), mupdf.caughtMessage(ctx) });
@@ -159,10 +163,11 @@ fn complete(self: *Recognizing) void {
         const p = read orelse continue;
         any_read = true;
         if (p.lines.len == 0) continue;
-        layers.append(w.allocator, .{ .page_index = page, .lines = p.lines }) catch return w.showToast(tr("Couldn't recognize the text"));
+        layers.append(w.allocator, .{ .page_index = page, .lines = p.lines, .area = self.area }) catch return w.showToast(tr("Couldn't recognize the text"));
     }
     if (layers.items.len == 0) return w.showToast(if (any_read) tr("No text found") else if (self.pages.len == 1) tr("This page has text already") else tr("These pages have text already"));
     doc.addTextLayers(layers.items) catch return w.showDocError(tr("Couldn't add the text"));
+    if (self.area != null) return w.showToast(tr("Text recognized in the area"));
     var buf: [128]u8 = undefined;
     const n = layers.items.len;
     w.showToast(i18n.print(&buf, i18n.trn("Text recognized on %d page", "Text recognized on %d pages", n), .{@as(c_int, @intCast(n))}).ptr);

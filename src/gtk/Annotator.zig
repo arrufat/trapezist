@@ -306,6 +306,8 @@ pub fn syncBar(self: *Annotator) void {
     const bar = self.window().annot_bar;
     if (self.inline_text.isActive()) {
         const t = self.inline_text.target;
+        // Recognized text stays unseen, so it has no look to change
+        if (t.replaces) |r| if (r.recognized) return bar.showOptions(.edit_text);
         bar.showOptions(.freetext);
         bar.setFont(t.font, t.font_size);
         bar.setColor(t.color);
@@ -1943,7 +1945,7 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
     defer line.deinit(w.allocator);
     const size = std.math.clamp(@round(line.size * 2.0) / 2.0, MIN_FONT_PT, MAX_FONT_PT);
     // Its fonts, as the editor can show them
-    const line_fonts = doc.lineFonts(w.allocator, hit.page_index, line) orelse &.{};
+    const line_fonts = (if (line.recognized) null else doc.lineFonts(w.allocator, hit.page_index, line)) orelse &.{};
     defer Document.LineFont.deinitAll(line_fonts, w.allocator);
     var runs: std.ArrayList(InlineText.Run) = .empty;
     defer {
@@ -1966,7 +1968,7 @@ fn beginLineEdit(self: *Annotator, x: f64, y: f64) bool {
         .font = line.family,
         .font_size = size,
         .color = line.color,
-        .replaces = .{ .bbox = line.rect, .band = line.band(), .origin = line.origin, .size = line.size, .shown_size = size, .family = line.family, .color = line.color, .wrap = line.wrap },
+        .replaces = .{ .bbox = line.rect, .band = line.band(), .origin = line.origin, .size = line.size, .shown_size = size, .family = line.family, .color = line.color, .wrap = line.wrap, .recognized = line.recognized },
     }, line.text, runs.items);
     Canvas.queueDraw(w.canvas);
     return true;

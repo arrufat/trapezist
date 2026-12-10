@@ -1093,6 +1093,27 @@ pub fn hasTextLayers(self: *Document, pages: []const usize) !bool {
     return false;
 }
 
+/// Take the text Recognize Text laid over page `page` off it inside `area`, in points as
+/// shown; one undo step, if there was any
+pub fn removeTextLayerIn(self: *Document, page: usize, area: SelectionRect) !bool {
+    if (page >= self.pageCount()) return error.InvalidArgument;
+    if (!try self.hasTextLayerIn(page, area)) return false;
+    _ = try self.editStep("Remove Recognized Text", false, error.MarkFailed, Edit.removeTextLayerIn, .{ page, area });
+    self.invalidatePage(page);
+    self.noteStep(.any, null, &.{});
+    self.notify(.all_pages);
+    return true;
+}
+
+/// Whether text Recognize Text laid over page `page` shows inside `area`
+pub fn hasTextLayerIn(self: *Document, page: usize, area: SelectionRect) !bool {
+    if (!self.isPdf() or page >= self.pageCount()) return false;
+    self.doc.lock();
+    defer self.doc.unlock();
+    const ed = try self.editor();
+    return ed.hasTextLayerIn(page, area) catch return self.fail(error.PagesFailed);
+}
+
 /// Whether any page has text Recognize Text laid over it
 pub fn hasAnyTextLayer(self: *Document) !bool {
     if (!self.isPdf()) return false;
@@ -1638,6 +1659,9 @@ pub const TextLine = struct {
     text: [:0]u8,
     /// How a paragraph of more than one line wraps
     wrap: ?Wrap = null,
+    /// Laid over the page unseen by Recognize Text: retyped there, unseen still, to put
+    /// right what it misread
+    recognized: bool = false,
 
     /// From the first line's baseline to the last's x-height, which neighbouring lines
     /// don't reach, so erasing text there removes only these lines
@@ -1655,13 +1679,17 @@ pub const TextLine = struct {
     }
 };
 
-/// Horizontal text line at the point. Caller frees with `deinit`.
+/// Horizontal text line at the point, unless unseen and not laid by Recognize Text: in
+/// its font, as other tools lay text over scans, it would show as boxes. Caller frees
+/// with `deinit`.
 pub fn lineAt(self: *Document, allocator: Allocator, page_index: usize, x_pt: f32, y_pt: f32) ?TextLine {
     const stext = self.stextFor(page_index) orelse return null;
     const line = mupdf.lineAt(stext, .{ .x = x_pt, .y = y_pt }) orelse return null;
     // Only horizontal left-to-right text can be retyped in place
     const first: *const mupdf.StextChar = line.first_char orelse return null;
     if (line.wmode != 0 or line.dir.x < 0.99) return null;
+    const recognized = first.flags & (mc.FZ_STEXT_FILLED | mc.FZ_STEXT_STROKED) == 0;
+    if (recognized and !(self.hasTextLayerIn(page_index, as(SelectionRect, line.bbox)) catch false)) return null;
     const text = mupdf.lineText(allocator, line) catch return null;
     defer allocator.free(text);
     const ctx = mupdf.context(self.root_ctx);
@@ -1675,8 +1703,10 @@ pub fn lineAt(self: *Document, allocator: Allocator, page_index: usize, x_pt: f3
             @as(f32, @floatFromInt((first.argb >> 8) & 0xff)) / 255.0,
             @as(f32, @floatFromInt(first.argb & 0xff)) / 255.0,
         },
-        .family = @enumFromInt(@intFromEnum(mupdf.Base14.Style.of(ctx, first.font, null).family)),
+        // Its font has no letters to show while typing
+        .family = if (recognized) .sans else @enumFromInt(@intFromEnum(mupdf.Base14.Style.of(ctx, first.font, null).family)),
         .text = allocator.dupeSentinel(u8, std.mem.trimEnd(u8, text, " \t"), 0) catch return null,
+        .recognized = recognized,
     };
 }
 
@@ -1791,6 +1821,8 @@ pub const Wrap = struct {
 /// they are set one under another, which wrap as they did. Caller frees with `deinit`.
 pub fn paragraphAt(self: *Document, allocator: Allocator, page_index: usize, x_pt: f32, y_pt: f32) ?TextLine {
     var line = self.lineAt(allocator, page_index, x_pt, y_pt) orelse return null;
+    // Recognized lines are retyped one at a time
+    if (line.recognized) return line;
     const stext = self.stextFor(page_index) orelse return line;
     const hit = mupdf.textAt(stext, .{ .x = x_pt, .y = y_pt }) orelse return line;
     const wrap = Wrap.of(hit.block, line.size) orelse return line;
@@ -2906,6 +2938,8 @@ pub const Retype = struct {
     family: ?FreeTextFont = null,
     /// A paragraph's, as `paragraphAt` found it: its lines are retyped as one text
     wrap: ?Wrap = null,
+    /// A recognized line's, retyped unseen in its place: style and place are ignored
+    recognized: bool = false,
 };
 
 /// One undo step: erase text overlapping `remove`, keeping graphics, then draw `line` in
@@ -2913,6 +2947,13 @@ pub const Retype = struct {
 /// its paragraph, keep its fonts, sizes, colours and places, as far as the text didn't
 /// change before them.
 pub fn replaceText(self: *Document, page_index: usize, remove: SelectionRect, line: Retype) !void {
+    if (line.recognized) {
+        try self.editStep("Edit Text", false, error.AnnotFailed, Edit.retypeTextLayer, .{ page_index, remove, line.text, as(mc.fz_point, line.origin), line.size orelse default_font_size });
+        self.invalidatePage(page_index);
+        self.noteStep(.any, null, &.{});
+        self.notify(.all_pages);
+        return;
+    }
     const fz = mupdf.context(self.root_ctx);
     var was: std.ArrayList(Edit.LineChar) = .empty;
     defer {

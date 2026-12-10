@@ -119,6 +119,8 @@ pub const Action = enum {
     save_table,
     copy_area,
     save_area,
+    recognize_area,
+    remove_recognized_area,
     about,
     /// At the page menu's page, or the top of the view (menu only)
     add_bookmark,
@@ -252,6 +254,8 @@ pub const Action = enum {
             .save_table => .{ .name = "save-table" },
             .copy_area => .{ .name = "copy-area" },
             .save_area => .{ .name = "save-area" },
+            .recognize_area => .{ .name = "recognize-area", .pdf = true },
+            .remove_recognized_area => .{ .name = "remove-recognized-area", .pdf = true },
             .about => .{ .name = "about", .organize = true },
             .add_bookmark => .{ .name = "add-bookmark", .pdf = true },
             .add_bookmark_here => .{ .name = "add-bookmark-here", .pdf = true },

@@ -3741,6 +3741,99 @@ test "recognized text read again replaces the old, and can be taken off, saved t
     try std.testing.expect(!try done.hasTextLayers(&.{ 0, 1 }));
 }
 
+test "recognized text in an area keeps the rest of the page's, and comes off alone" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_text_layer_area_test.pdf");
+    try writeBlankPdf(io, path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const ocr = Document.ocr;
+    const left = [_]u21{ 'l', 'e', 'f', 't' };
+    const right = [_]u21{ 'r', 'i', 'g', 'h', 't' };
+    const below = [_]u21{ 'b', 'e', 'l', 'o', 'w' };
+    const fresh = [_]u21{ 'f', 'r', 'e', 's', 'h' };
+    const words = [_]ocr.Word{
+        .{ .box = .{ .x0 = 72, .y0 = 100, .x1 = 130, .y1 = 120 }, .text = &left },
+        .{ .box = .{ .x0 = 300, .y0 = 100, .x1 = 370, .y1 = 120 }, .text = &right },
+    };
+    const below_words = [_]ocr.Word{.{ .box = .{ .x0 = 72, .y0 = 400, .x1 = 140, .y1 = 420 }, .text = &below }};
+    const lines = [_]ocr.Line{
+        .{ .box = .{ .x0 = 72, .y0 = 100, .x1 = 370, .y1 = 120 }, .words = &words },
+        .{ .box = below_words[0].box, .words = &below_words },
+    };
+    try doc.addTextLayers(&.{.{ .page_index = 0, .lines = &lines }});
+
+    // Around "right" only
+    const area: Document.SelectionRect = .{ .x0 = 250, .y0 = 80, .x1 = 450, .y1 = 140 };
+    const empty: Document.SelectionRect = .{ .x0 = 250, .y0 = 300, .x1 = 450, .y1 = 350 };
+    try std.testing.expect(try doc.hasTextLayerIn(0, area));
+    try std.testing.expect(!try doc.hasTextLayerIn(0, empty));
+    try std.testing.expect(!try doc.removeTextLayerIn(0, empty));
+
+    // Read again there: the rest stays
+    const fresh_words = [_]ocr.Word{.{ .box = .{ .x0 = 300, .y0 = 100, .x1 = 370, .y1 = 120 }, .text = &fresh }};
+    const fresh_lines = [_]ocr.Line{.{ .box = fresh_words[0].box, .words = &fresh_words }};
+    try doc.addTextLayers(&.{.{ .page_index = 0, .lines = &fresh_lines, .area = area }});
+    try std.testing.expect(try findFirst(doc, 0, "right") == null);
+    try std.testing.expect(try findFirst(doc, 0, "fresh") != null);
+    try std.testing.expect(try findFirst(doc, 0, "left") != null);
+    try std.testing.expect(try findFirst(doc, 0, "below") != null);
+
+    try std.testing.expect(try doc.removeTextLayerIn(0, area));
+    try std.testing.expect(try findFirst(doc, 0, "fresh") == null);
+    try std.testing.expect(try findFirst(doc, 0, "left") != null);
+    try std.testing.expect(!try doc.hasTextLayerIn(0, area));
+    _ = try doc.undo();
+    try std.testing.expect(try findFirst(doc, 0, "fresh") != null);
+
+    // Where all the text was: nothing left of the layer
+    const page: Document.SelectionRect = .{ .x0 = 0, .y0 = 0, .x1 = 1000, .y1 = 1000 };
+    try std.testing.expect(try doc.removeTextLayerIn(0, page));
+    try std.testing.expect(!try doc.hasTextLayers(&.{0}));
+}
+
+test "recognized text is retyped unseen in its layer, the rest of it kept" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_text_layer_retype_test.pdf");
+    try writeBlankPdf(io, path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const ocr = Document.ocr;
+    const misread = [_]u21{ 'h', 'e', '1', '1', 'o' };
+    const there = [_]u21{ 't', 'h', 'e', 'r', 'e' };
+    const below = [_]u21{ 'b', 'e', 'l', 'o', 'w' };
+    const words = [_]ocr.Word{
+        .{ .box = .{ .x0 = 72, .y0 = 100, .x1 = 130, .y1 = 120 }, .text = &misread },
+        .{ .box = .{ .x0 = 140, .y0 = 100, .x1 = 200, .y1 = 120 }, .text = &there },
+    };
+    const below_words = [_]ocr.Word{.{ .box = .{ .x0 = 72, .y0 = 130, .x1 = 140, .y1 = 150 }, .text = &below }};
+    const lines = [_]ocr.Line{
+        .{ .box = .{ .x0 = 72, .y0 = 100, .x1 = 200, .y1 = 120 }, .words = &words },
+        .{ .box = below_words[0].box, .words = &below_words },
+    };
+    try doc.addTextLayers(&.{.{ .page_index = 0, .lines = &lines }});
+
+    const line = doc.paragraphAt(alloc, 0, 90, 112) orelse return error.TestUnexpectedResult;
+    defer line.deinit(alloc);
+    try std.testing.expect(line.recognized);
+    try std.testing.expect(line.wrap == null);
+    try std.testing.expectEqualStrings("he11o there", line.text);
+    try doc.replaceText(0, line.band(), .{ .text = "hello there", .origin = line.origin, .recognized = true });
+    try std.testing.expect(try findFirst(doc, 0, "he11o") == null);
+    const hello = try findFirst(doc, 0, "hello there") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(hello.x0 >= 70 and hello.x1 <= 202);
+    try std.testing.expect(try findFirst(doc, 0, "below") != null);
+    try std.testing.expect(try pageIsBlank(doc, 0));
+    try std.testing.expectEqual(1, try doc.removeTextLayers(&.{0}));
+    try std.testing.expect(try findFirst(doc, 0, "hello") == null);
+}
+
 test "a scanned page is read, and its words found where they show" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();
