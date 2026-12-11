@@ -2400,6 +2400,32 @@ test "radio buttons are grouped, each with a value of its own, and chosen one at
     try std.testing.expectEqualStrings("Radio1", props.name);
 }
 
+test "a field on two pages shows its new value on both" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_shared_field_test.pdf");
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /DA (/Helv 0 Tf 0 g) >> >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [6 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [7 0 R] >>",
+        // One field, "name", shown at the top of both pages
+        "<< /FT /Tx /T (name) /DA (/Helv 0 Tf 0 g) /Kids [6 0 R 7 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [72 700 300 720] /P 3 0 R /F 4 >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [72 700 300 720] /P 4 0 R /F 4 >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    // Read, so each page's annotations are cached
+    for (0..2) |p| try std.testing.expectEqual(@as(?[:0]u8, null), doc.getPageAnnots(p)[0].contents);
+    try doc.setTextWidgetValue(0, doc.getPageAnnots(0)[0].obj_num, "Ada");
+    for (0..2) |p| try std.testing.expectEqualStrings("Ada", doc.getPageAnnots(p)[0].contents.?);
+}
+
 test "form data goes out as FDF and XFDF and fills the form back in" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();

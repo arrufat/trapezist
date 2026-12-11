@@ -3414,16 +3414,19 @@ fn withForm(self: *Document, comptime f: anytype, args: anytype) (error{ OutOfMe
     };
 }
 
-/// A radio button's group may have buttons on other pages, which change with it
 pub fn toggleWidget(
     self: *Document,
     page_index: usize,
     obj_num: i32,
 ) !void {
-    const radio = if (self.findAnnot(.{ .page_index = page_index, .obj_num = obj_num })) |a| a.widget_type == .radiobutton else false;
-    if (!radio) return self.editAnnot(page_index, obj_num, "Toggle Field", false, .{ .toggle = true }, .{});
-    try self.editStep("Toggle Field", false, error.AnnotFailed, Edit.editAnnot, .{ page_index, obj_num, Edit.Fields{ .toggle = true }, Edit.AnnotSpec{} });
-    self.editedAll();
+    try self.editFieldValue(page_index, obj_num, "Toggle Field", .{ .toggle = true }, .{});
+}
+
+/// A field with several widgets, a radio group or a field repeated on several pages,
+/// shows its value in each, so every page may change
+fn editFieldValue(self: *Document, page_index: usize, obj_num: i32, step: [*:0]const u8, fields: Edit.Fields, spec: Edit.AnnotSpec) !void {
+    const shared = try self.editStep(step, false, error.AnnotFailed, Edit.editFieldValue, .{ page_index, obj_num, fields, spec });
+    if (shared) self.editedAll() else self.edited(page_index);
 }
 
 /// A new form field of `kind` filling `rect` (points); a radio button joins the group of
@@ -3449,7 +3452,7 @@ pub fn setTextWidgetValue(
     obj_num: i32,
     text_z: [:0]const u8,
 ) !void {
-    try self.editAnnot(page_index, obj_num, "Edit Field", false, .{ .value = true }, .{ .contents = text_z.ptr });
+    try self.editFieldValue(page_index, obj_num, "Edit Field", .{ .value = true }, .{ .contents = text_z.ptr });
 }
 
 pub fn save(

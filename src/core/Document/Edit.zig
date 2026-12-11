@@ -235,6 +235,17 @@ pub fn addAnnot(self: Edit, page_index: usize, spec: AnnotSpec) Error!i32 {
     return self.objNum(annot);
 }
 
+/// Toggle or fill widget `obj_num`, as `fields` says; true if its field has other
+/// widgets, which show the same value and may be on other pages
+pub fn editFieldValue(self: Edit, page_index: usize, obj_num: i32, fields: Fields, spec: AnnotSpec) Error!bool {
+    try self.editAnnot(page_index, obj_num, fields, spec);
+    const page = try self.loadPage(self.pdf, page_index);
+    defer self.dropPage(page);
+    const obj = mc.pdf_annot_obj(self.fz, try self.findAnnot(page, obj_num)).?;
+    const field = try mupdf.fieldOf(self.fz, obj);
+    return try mupdf.arrayLen(self.fz, try mupdf.get(self.fz, field, "Kids")) > 1;
+}
+
 pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, spec: AnnotSpec) Error!void {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
@@ -267,7 +278,9 @@ pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, sp
     if (fields.toggle) try self.call(.pdf_toggle_widget, .{annot});
     if (fields.value) try self.call(.pdf_set_annot_field_value, .{ self.pdf, annot, spec.contents, @as(c_int, 1) });
     if (fields.toggle or fields.value) {
-        try self.call(.pdf_update_page, .{page});
+        // Its field's other widgets change with it, maybe on other pages; those not
+        // open are redrawn as they load
+        _ = try self.call(.pdf_update_open_pages, .{self.pdf});
     } else {
         try self.call(.pdf_update_annot, .{annot});
         // pdf_update_annot redraws turned pictures upright
