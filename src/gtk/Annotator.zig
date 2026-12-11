@@ -652,7 +652,7 @@ pub fn delete(self: *Annotator, ref: AnnotRef) void {
     const w = self.window();
     self.finishInlineText();
     // Text typed in the field being deleted goes with it
-    if (self.field_editor.isActive() and self.field_editor.field.page_index == ref.page_index and self.field_editor.field.obj_num == ref.obj_num) {
+    if (self.isEditingField(ref)) {
         self.field_editor.cancel(w.allocator, true);
     } else self.finishField();
     const doc = w.doc orelse return;
@@ -2355,6 +2355,21 @@ fn revealField(self: *Annotator, page_index: usize, annot: PageAnnot) void {
     }
     // Room above for its label
     w.showPageAt(page_index, @max(0.0, annot.rect.y0 - 48.0));
+}
+
+/// Whether field `ref` is open in the field editor
+fn isEditingField(self: *const Annotator, ref: AnnotRef) bool {
+    const f = self.field_editor.field;
+    return self.field_editor.isActive() and f.page_index == ref.page_index and f.obj_num == ref.obj_num;
+}
+
+/// Whether (x, y) is on the field editor, or on the field it covers: the editor is
+/// laid out on the next frame, after the press that opened it
+pub fn onFieldEditor(self: *Annotator, x: f64, y: f64) bool {
+    if (self.field_editor.contains(x, y)) return true;
+    if (!self.field_editor.isActive()) return false;
+    const hit = self.annotAtViewport(x, y, true) orelse return false;
+    return self.isEditingField(hit.ref());
 }
 
 /// Commit the text typed in the field, if any

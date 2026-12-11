@@ -2619,7 +2619,7 @@ fn onSelectDragBegin(gesture: *c.GtkGestureDrag, start_x: f64, start_y: f64, use
     const self: *Window = cast(*Window, userdata orelse return);
     const claim = cast(*c.GtkGesture, gesture);
     // The on-page editors select their own text
-    if (self.annotator.inline_text.contains(start_x, start_y) or self.annotator.field_editor.contains(start_x, start_y)) {
+    if (self.annotator.inline_text.contains(start_x, start_y) or self.annotator.onFieldEditor(start_x, start_y)) {
         _ = c.gtk_gesture_set_state(claim, c.GTK_EVENT_SEQUENCE_DENIED);
         return;
     }
