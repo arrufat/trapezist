@@ -1677,9 +1677,14 @@ test "a justified paragraph is retyped justified, its last line flush left" {
 
 /// The object at `path` from page 0's dictionary
 fn pageObj(doc: *Document, path: [*:0]const u8) !*mc.pdf_obj {
+    return pageObjAt(doc, 0, path);
+}
+
+/// The object at `path` from page `index`'s dictionary, without loading the page
+fn pageObjAt(doc: *Document, index: usize, path: [*:0]const u8) !*mc.pdf_obj {
     const fz = mupdf.context(doc.root_ctx);
     const pdf = mc.pdf_specifics(fz, doc.doc.fz) orelse return error.NotPdf;
-    const page = try mupdf.call(fz, .pdf_lookup_page_obj, .{ pdf, @as(c_int, 0) });
+    const page = try mupdf.call(fz, .pdf_lookup_page_obj, .{ pdf, @as(c_int, @intCast(index)) });
     return try mupdf.getPath(fz, page, path) orelse error.TestUnexpectedResult;
 }
 
@@ -2385,6 +2390,8 @@ test "radio buttons are grouped, each with a value of its own, and chosen one at
         try std.testing.expectEqualStrings("Choice1", got.value);
         try doc.toggleWidget(0, b);
         try std.testing.expectEqualStrings("Large", doc.findAnnot(.{ .page_index = 0, .obj_num = a }).?.contents.?);
+        // Off is the state of a button not chosen, so no button's value
+        try std.testing.expectError(error.AnnotFailed, doc.setFieldProps(0, a, .{ .name = "Size", .tooltip = "", .value = "Off" }, null));
 
         // Its last button gone, the group leaves the form
         try doc.deleteAnnot(0, a, false);
@@ -2526,6 +2533,216 @@ test "a field on two pages shows its new value on both" {
     for (0..2) |p| try std.testing.expectEqual(@as(?[:0]u8, null), doc.getPageAnnots(p)[0].contents);
     try doc.setTextWidgetValue(0, doc.getPageAnnots(0)[0].obj_num, "Ada");
     for (0..2) |p| try std.testing.expectEqualStrings("Ada", doc.getPageAnnots(p)[0].contents.?);
+}
+
+test "a field moved to another page stays in the form, and a radio button in its group" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_move_field_test.pdf");
+    try writeBlankPdf(io, path, 2);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const text = try doc.addField(0, .text, .{ .x0 = 72, .y0 = 72, .x1 = 222, .y1 = 92 }, null);
+    try doc.setTextWidgetValue(0, text, "Ada");
+    const a = try doc.addField(0, .radio, .{ .x0 = 72, .y0 = 120, .x1 = 84, .y1 = 132 }, null);
+    const b = try doc.addField(0, .radio, .{ .x0 = 72, .y0 = 140, .x1 = 84, .y1 = 152 }, a);
+
+    for ([_]i32{ text, b }) |obj| {
+        try std.testing.expectEqual(obj, try doc.moveAnnotToPage(0, obj, 1, mupdf.translate(0, 50)));
+        try std.testing.expect(doc.findAnnot(.{ .page_index = 0, .obj_num = obj }) == null);
+        try std.testing.expect(doc.findAnnot(.{ .page_index = 1, .obj_num = obj }) != null);
+    }
+    const data = try doc.exportFormData(alloc, .xfdf, "form.pdf");
+    defer alloc.free(data);
+    try std.testing.expect(std.mem.find(u8, data, "<field name=\"Text0\"><value>Ada</value>") != null);
+    // Choosing the moved button unchooses the one left behind
+    try doc.toggleWidget(0, a);
+    try doc.toggleWidget(1, b);
+    try std.testing.expectEqualStrings("Choice2", doc.findAnnot(.{ .page_index = 0, .obj_num = a }).?.contents.?);
+}
+
+test "a copied field keeps what it takes from its parent, though named itself" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_copy_inherited_field_test.pdf");
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DA (/Helv 0 Tf 0 g) >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R] >>",
+        // "Address.Street": a text field by its parent's /FT
+        "<< /T (Address) /FT /Tx /DA (/Helv 0 Tf 0 g) /TU (Where you live) /Kids [5 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /T (Street) /Rect [72 700 300 720] /P 3 0 R /F 4 /V (Main St) >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const clip = try doc.copyAnnot(alloc, 0, doc.getPageAnnots(0)[0].obj_num);
+    defer alloc.free(clip);
+    const obj = try doc.pasteAnnot(0, clip, .{ .x = 72, .y = 300 });
+    try std.testing.expectEqual(Document.WidgetType.text, doc.findAnnot(.{ .page_index = 0, .obj_num = obj }).?.widget_type);
+    const props = try doc.fieldProps(alloc, 0, obj);
+    defer Document.freeFieldProps(alloc, props);
+    try std.testing.expectEqualStrings("Street", props.name);
+    try std.testing.expectEqualStrings("Where you live", props.tooltip);
+}
+
+fn repeat(comptime s: []const u8, comptime n: usize) []const u8 {
+    comptime var out: []const u8 = "";
+    inline for (0..n) |_| out = out ++ s;
+    return out;
+}
+
+test "a pasted field's name counts up without overflowing or splitting a letter" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    // 104 bytes: "a", 'é' (2 bytes) 50 times, "bcd"; cut at 100 bytes it would split
+    // the last 'é', so it's cut before it
+    const long = "a" ++ comptime repeat("\xc3\xa9", 50) ++ "bcd";
+    const path = tmpPath("trapezist_paste_field_names_test.pdf");
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] /DA (/Helv 0 Tf 0 g) >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R 5 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Text18446744073709551615) /Rect [72 700 300 720] /P 3 0 R /F 4 /DA (/Helv 0 Tf 0 g) >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T <FEFF0061" ++ comptime repeat("00E9", 50) ++ "006200630064> /Rect [72 650 300 670] /P 3 0 R /F 4 /DA (/Helv 0 Tf 0 g) >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    // Pasting invalidates the page's annotations
+    const srcs = [_]i32{ doc.getPageAnnots(0)[0].obj_num, doc.getPageAnnots(0)[1].obj_num };
+    for (srcs, [_][]const u8{ "Text1", long[0..99] }) |src, want| {
+        const clip = try doc.copyAnnot(alloc, 0, src);
+        defer alloc.free(clip);
+        const obj = try doc.pasteAnnot(0, clip, .{ .x = 72, .y = 300 });
+        const props = try doc.fieldProps(alloc, 0, obj);
+        defer Document.freeFieldProps(alloc, props);
+        try std.testing.expectEqualStrings(want, props.name);
+    }
+}
+
+test "a choice field on two pages loses its value on both when no longer offered" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_shared_choice_test.pdf");
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /DA (/Helv 0 Tf 0 g) >> >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [6 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [7 0 R] >>",
+        "<< /FT /Ch /Ff 131072 /T (country) /DA (/Helv 0 Tf 0 g) /Opt [(France) (Spain)] /V (Spain) /Kids [6 0 R 7 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [72 700 300 720] /P 3 0 R /F 4 >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [72 700 300 720] /P 4 0 R /F 4 >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    for (0..2) |p| try std.testing.expectEqualStrings("Spain", doc.getPageAnnots(p)[0].contents.?);
+    const obj = doc.getPageAnnots(0)[0].obj_num;
+    const props = try doc.fieldProps(alloc, 0, obj);
+    defer Document.freeFieldProps(alloc, props);
+    try doc.setFieldProps(0, obj, props, &.{.{ .label = "France", .value = "France" }});
+    for (0..2) |p| {
+        const opts = try doc.choiceOptions(alloc, p, doc.getPageAnnots(p)[0].obj_num);
+        defer Document.freeChoiceOptions(alloc, opts);
+        try std.testing.expectEqual(@as(usize, 1), opts.len);
+        try std.testing.expect(doc.getPageAnnots(p)[0].contents == null);
+    }
+}
+
+test "form data with fields sharing a name goes out without them clashing" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_duplicate_field_names_test.pdf");
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R 6 0 R 7 0 R 8 0 R] /DA (/Helv 0 Tf 0 g) >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R 5 0 R 6 0 R 7 0 R 9 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [72 700 300 720] /P 3 0 R /F 4 /V (a) >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [72 650 300 670] /P 3 0 R /F 4 /V (b) >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [72 600 300 620] /P 3 0 R /F 4 >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [72 550 300 570] /P 3 0 R /F 4 >>",
+        "<< /T (name) /Kids [9 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /Parent 8 0 R /T (first) /Rect [72 500 300 520] /P 3 0 R /F 4 /V (c) >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const fdf = try doc.exportFormData(alloc, .fdf, "form.pdf");
+    defer alloc.free(fdf);
+    try std.testing.expect(std.mem.find(u8, fdf, "<< /T (name) /V (a) /Kids [\n<< /T (first) /V (c) >>\n] >>") != null);
+    try std.testing.expect(std.mem.find(u8, fdf, "(b)") == null);
+    const xfdf = try doc.exportFormData(alloc, .xfdf, "form.pdf");
+    defer alloc.free(xfdf);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, xfdf, "<field name=\"\">"));
+}
+
+test "imported form data is drawn on pages never shown, and saved so" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_import_unshown_test.pdf");
+    const saved = tmpPath("trapezist_import_unshown_saved_test.pdf");
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R] /DA (/Helv 0 Tf 0 g) >> >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [6 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [72 700 300 720] /P 4 0 R /F 4 /DA (/Helv 12 Tf 0 g) >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /Rect [72 650 84 662] /P 3 0 R /F 4 /V /Off /AS /Off /AP << /N << /Yes << >> /Off << >> >> >> >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, saved) catch {};
+
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        // A checkbox takes Off or its on state, an empty value as Off
+        const got = try doc.importFormData(
+            \\<?xml version="1.0" encoding="UTF-8"?>
+            \\<xfdf xmlns="http://ns.adobe.com/xfdf/"><fields>
+            \\<field name="name"><value>Ada</value></field>
+            \\<field name="agree"><value>Maybe</value></field>
+            \\</fields></xfdf>
+        );
+        try std.testing.expectEqual(@as(usize, 1), got.filled);
+        try std.testing.expectEqual(@as(usize, 1), got.skipped);
+        _ = try doc.importFormData(
+            \\<?xml version="1.0" encoding="UTF-8"?>
+            \\<xfdf xmlns="http://ns.adobe.com/xfdf/"><fields><field name="agree"><value></value></field></fields></xfdf>
+        );
+        const fdf = try doc.exportFormData(alloc, .fdf, "form.pdf");
+        defer alloc.free(fdf);
+        try std.testing.expect(std.mem.find(u8, fdf, "<< /T (agree) /V /Off >>") != null);
+        try doc.save(saved, false);
+    }
+    const doc = try Document.open(alloc, io, saved, null, &err_buf);
+    defer doc.deinit();
+    const fz = mupdf.context(doc.root_ctx);
+    const widget = try mupdf.arrayGet(fz, try pageObjAt(doc, 1, "Annots"), 0);
+    const ap = try mupdf.getPath(fz, widget, "AP/N") orelse return error.TestUnexpectedResult;
+    const buf = (try mupdf.call(fz, .pdf_load_stream, .{ap})).?;
+    defer mc.fz_drop_buffer(fz, buf);
+    var data: [*c]u8 = undefined;
+    const len = mc.fz_buffer_storage(fz, buf, &data);
+    try std.testing.expect(std.mem.find(u8, data[0..len], "(Ada)") != null);
 }
 
 test "form data goes out as FDF and XFDF and fills the form back in" {

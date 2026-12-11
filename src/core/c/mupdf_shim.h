@@ -197,6 +197,10 @@ extern "C" {
     GET(pdf_mark_bits *, pdf_new_mark_bits, (fz_context *fz, pdf_document *doc), (fz, doc)) \
     GET(int, pdf_is_name, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     GET(int, pdf_is_stream, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
+    GET(int, pdf_is_string, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
+    DO(pdf_dirty_obj, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
+    DO(pdf_sync_open_pages, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    GET(int, pdf_lookup_page_number, (fz_context *fz, pdf_document *doc, pdf_obj *pageobj), (fz, doc, pageobj)) \
     GET(pdf_obj *, pdf_dict_gets, (fz_context *fz, pdf_obj *obj, const char *key), (fz, obj, key)) \
     DO(fz_clear_pixmap, (fz_context *fz, fz_pixmap *pix), (fz, pix)) \
     DO(fz_invert_pixmap_luminance, (fz_context *fz, fz_pixmap *pix), (fz, pix)) \

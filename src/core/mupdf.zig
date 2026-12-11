@@ -314,8 +314,58 @@ fn findAnnotItem(fz: *Context, page: *c.pdf_page, obj_num: i32) ?AnnotsInOrder.I
 /// parent with a /T, as a radio button's group
 pub fn fieldOf(fz: *Context, obj: *Obj) Error!*Obj {
     var field = obj;
-    while (try get(fz, field, "T") == null) field = try get(fz, field, "Parent") orelse break;
+    // Deeper is taken for a loop
+    for (0..32) |_| {
+        if (try get(fz, field, "T") != null) break;
+        field = try get(fz, field, "Parent") orelse break;
+    }
     return field;
+}
+
+/// Mark `field` and the fields and widgets under it as changed, so MuPDF redraws them;
+/// a changed key alone doesn't. MuPDF's pdf_field_mark_dirty does this but is private.
+pub fn markFieldDirty(fz: *Context, field: ?*Obj, depth: usize) Error!void {
+    if (depth > 32) return;
+    try call(fz, .pdf_dirty_obj, .{field});
+    const kids = try get(fz, field, "Kids");
+    for (0..try arrayLen(fz, kids)) |i| try markFieldDirty(fz, try arrayGet(fz, kids, i), depth + 1);
+}
+
+/// Redraw the changed widgets of `field`, or of every field if null, on pages not open.
+/// MuPDF redraws a widget when its page next loads, but a document saved before then
+/// keeps the old look.
+pub fn redrawWidgets(fz: *Context, pdf: *c.pdf_document, field: ?*Obj) Error!void {
+    const count: usize = @intCast(try call(fz, .pdf_count_pages, .{pdf}));
+    var pages: [32]c_int = undefined;
+    var n: usize = 0;
+    const some = if (field) |f| try widgetPages(fz, pdf, f, &pages, &n, 0) else false;
+    for (0..if (some) n else count) |i| {
+        const index: c_int = if (some) pages[i] else @intCast(i);
+        const page = try call(fz, .pdf_load_page, .{ pdf, index }) orelse continue;
+        defer c.pdf_drop_page(fz, page);
+        try call(fz, .pdf_update_page, .{page});
+    }
+}
+
+/// Add the pages `field`'s widgets are on to `pages`; false if some page is unknown or
+/// they don't fit, so all must be redrawn
+fn widgetPages(fz: *Context, pdf: *c.pdf_document, field: *Obj, pages: []c_int, n: *usize, depth: usize) Error!bool {
+    if (depth > 32) return false;
+    if (try get(fz, field, "Kids")) |kids| {
+        for (0..try arrayLen(fz, kids)) |i| {
+            const kid = try arrayGet(fz, kids, i) orelse continue;
+            if (!try widgetPages(fz, pdf, kid, pages, n, depth + 1)) return false;
+        }
+        return true;
+    }
+    const page = try get(fz, field, "P") orelse return false;
+    const index = try call(fz, .pdf_lookup_page_number, .{ pdf, page });
+    if (index < 0) return false;
+    if (std.mem.findScalar(c_int, pages[0..n.*], index) != null) return true;
+    if (n.* == pages.len) return false;
+    pages[n.*] = index;
+    n.* += 1;
+    return true;
 }
 
 /// Annotation or form widget `obj_num` of `page` (MuPDF lists them apart); never throws

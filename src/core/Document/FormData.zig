@@ -185,9 +185,13 @@ const Writer = struct {
             var j = i + 1;
             while (j < entries.len and std.mem.eql(u8, partAt(entries[j].name, from), part)) j += 1;
             const group = entries[i..j];
-            // A field with this name, and fields under it
-            const leaf: ?Entry = if (group[0].name.len == from + part.len) group[0] else null;
-            const kids = if (leaf != null) group[1..] else group;
+            // A field with this name, and fields under it. Names sort before the names
+            // under them; of fields sharing a name, as a malformed form may have, the
+            // first is taken.
+            var leaves: usize = 0;
+            while (leaves < group.len and group[leaves].name.len == from + part.len) leaves += 1;
+            const leaf: ?Entry = if (leaves > 0) group[0] else null;
+            const kids = group[leaves..];
             const next = from + part.len + 1;
             switch (w.format) {
                 .fdf => {
@@ -306,12 +310,12 @@ fn parseFdfField(fz: *mc.fz_context, b: *Builder, field: ?*mupdf.Obj, depth: usi
     if (depth > MAX_DEPTH) return;
     const len = try b.enter(std.mem.span(try mupdf.call(fz, .pdf_dict_get_text_string, .{ field, mupdf.pdfName("T") })));
     defer b.leave(len);
-    // A name for a checkbox or radio button, else text; a list box's several entries
-    // are not kept
+    // A name for a checkbox or radio button, else text. A list box's several entries,
+    // and text in a stream, are left out rather than read as an empty value.
     if (try mupdf.get(fz, field, "V")) |v| {
-        if (mc.pdf_is_name(fz, v) != 0) {
+        if (try mupdf.call(fz, .pdf_is_name, .{v}) != 0) {
             try b.add(try mupdf.toName(fz, v), true);
-        } else {
+        } else if (try mupdf.call(fz, .pdf_is_string, .{v}) != 0) {
             try b.add(std.mem.span(try mupdf.call(fz, .pdf_to_text_string, .{v})), false);
         }
     }
@@ -364,22 +368,36 @@ pub fn fill(fz: *mc.fz_context, pdf: *mc.pdf_document, entries: []const Entry) m
     for (entries) |e| {
         if (try fillField(fz, pdf, fields, e)) result.filled += 1 else result.skipped += 1;
     }
-    // Pages not open yet are redrawn as they load
-    if (result.filled > 0) _ = try mupdf.call(fz, .pdf_update_open_pages, .{pdf});
+    if (result.filled > 0) try mupdf.redrawWidgets(fz, pdf, null);
     return result;
 }
 
 fn fillField(fz: *mc.fz_context, pdf: *mc.pdf_document, fields: ?*mupdf.Obj, e: Entry) mupdf.Error!bool {
     const field = try mupdf.call(fz, .pdf_lookup_field, .{ fields, e.name.ptr }) orelse return false;
     const button = holdsData(try mupdf.call(fz, .pdf_field_type, .{field})) orelse return false;
+    // A button takes "Off" or one of its on states; MuPDF turns any other value off yet
+    // stores it
+    const value: [:0]const u8 = if (button and e.value.len == 0) "Off" else e.value;
+    if (button and !std.mem.eql(u8, value, "Off") and !try hasOnState(fz, field, value, 0)) return false;
     // Scripts are not run
-    if (try mupdf.call(fz, .pdf_set_field_value, .{ pdf, field, e.value.ptr, @as(c_int, 1) }) == 0) return false;
+    if (try mupdf.call(fz, .pdf_set_field_value, .{ pdf, field, value.ptr, @as(c_int, 1) }) == 0) return false;
     // MuPDF stores a button's state as text (a TODO in update_field_value); PDF wants a
     // name
     if (button) {
-        const state = (try mupdf.call(fz, .pdf_new_name, .{e.value.ptr})).?;
+        const state = (try mupdf.call(fz, .pdf_new_name, .{value.ptr})).?;
         defer mc.pdf_drop_obj(fz, state);
         try mupdf.call(fz, .pdf_dict_put, .{ field, mupdf.pdfName("V"), state });
     }
     return true;
+}
+
+/// Whether one of button field `field`'s widgets has on state `value`
+fn hasOnState(fz: *mc.fz_context, field: ?*mupdf.Obj, value: [:0]const u8, depth: usize) mupdf.Error!bool {
+    if (depth > MAX_DEPTH) return false;
+    const kids = try mupdf.get(fz, field, "Kids") orelse
+        return std.mem.eql(u8, try mupdf.toName(fz, try mupdf.call(fz, .pdf_button_field_on_state, .{field})), value);
+    for (0..try mupdf.arrayLen(fz, kids)) |i| {
+        if (try hasOnState(fz, try mupdf.arrayGet(fz, kids, i), value, depth + 1)) return true;
+    }
+    return false;
 }

@@ -242,8 +242,14 @@ pub fn editFieldValue(self: Edit, page_index: usize, obj_num: i32, fields: Field
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
     const obj = mc.pdf_annot_obj(self.fz, try self.findAnnot(page, obj_num)).?;
-    const field = try mupdf.fieldOf(self.fz, obj);
-    return try mupdf.arrayLen(self.fz, try mupdf.get(self.fz, field, "Kids")) > 1;
+    return self.redrawShared(try mupdf.fieldOf(self.fz, obj));
+}
+
+/// Redraw `field`'s widgets on other pages if it has several; returns whether it has
+fn redrawShared(self: Edit, field: *Obj) Error!bool {
+    if (try mupdf.arrayLen(self.fz, try mupdf.get(self.fz, field, "Kids")) <= 1) return false;
+    try mupdf.redrawWidgets(self.fz, self.pdf, field);
+    return true;
 }
 
 pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, spec: AnnotSpec) Error!void {
@@ -278,8 +284,8 @@ pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, sp
     if (fields.toggle) try self.call(.pdf_toggle_widget, .{annot});
     if (fields.value) try self.call(.pdf_set_annot_field_value, .{ self.pdf, annot, spec.contents, @as(c_int, 1) });
     if (fields.toggle or fields.value) {
-        // Its field's other widgets change with it, maybe on other pages; those not
-        // open are redrawn as they load
+        // Its field's other widgets change with it, maybe on other pages; see
+        // editFieldValue for those not open
         _ = try self.call(.pdf_update_open_pages, .{self.pdf});
     } else {
         try self.call(.pdf_update_annot, .{annot});
@@ -328,14 +334,14 @@ pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: R
     const obj = mc.pdf_annot_obj(self.fz, annot);
 
     if (group == null) {
-        var buf: [32:0]u8 = @splat(0);
-        try self.call(.pdf_create_field_name, .{ self.pdf, @as([*:0]const u8, switch (kind) {
+        var buf: [128:0]u8 = @splat(0);
+        const field_name = try self.newFieldName(switch (kind) {
             .text => "Text",
             .checkbox => "Check",
             .radio => unreachable,
             .dropdown => "Choice",
-        }), &buf, buf.len });
-        try self.call(.pdf_dict_put_text_string, .{ obj, name("T"), &buf });
+        }, obj, &buf);
+        try self.call(.pdf_dict_put_text_string, .{ obj, name("T"), field_name.ptr });
         try self.call(.pdf_array_push, .{ try self.formFields(), obj });
     }
 
@@ -381,9 +387,18 @@ fn radioGroup(self: Edit, page: *Page, join: ?i32) Error!*Obj {
         const parent = try mupdf.get(self.fz, mc.pdf_annot_obj(self.fz, a), "Parent");
         if (parent) |p| if (try self.call(.pdf_field_flags, .{p}) & mupdf.ff_radio != 0) return mc.pdf_keep_obj(self.fz, p).?;
     };
-    var buf: [32:0]u8 = @splat(0);
-    try self.call(.pdf_create_field_name, .{ self.pdf, "Radio", &buf, buf.len });
-    return self.newRadioGroup(&buf);
+    var buf: [128:0]u8 = @splat(0);
+    return self.newRadioGroup(try self.newFieldName("Radio", null, &buf));
+}
+
+/// `prefix` numbered from 0 ("Text0", "Text1"…), the first no field has, in `buf`.
+/// Unlike pdf_create_field_name, which looks only in the form, it skips the names of
+/// fields on the pages the form leaves out. `skip` is the widget being named.
+fn newFieldName(self: Edit, prefix: []const u8, skip: ?*Obj, buf: *[128:0]u8) Error![:0]const u8 {
+    var taken = try self.fieldNames(skip);
+    defer freeFieldNames(self.allocator, &taken);
+    var first: [32]u8 = undefined;
+    return freeFieldName(&taken, std.fmt.bufPrint(&first, "{s}0", .{prefix}) catch unreachable, prefix, buf);
 }
 
 /// A radio group named `group_name`, in the form; owned
@@ -423,6 +438,9 @@ fn standaloneField(self: Edit, src: *Obj, dst: *Obj, map: ?*mc.pdf_graft_map) Er
     const field = try mupdf.fieldOf(self.fz, src);
     if (field != src) {
         if (try mupdf.get(self.fz, field, "T")) |t| try self.call(.pdf_dict_put_drop, .{ dst, name("T"), try self.call(.pdf_graft_mapped_object, .{ map, t }) });
+    }
+    // A widget with a name of its own may still take its type and flags from above
+    if (try mupdf.get(self.fz, src, "Parent") != null) {
         inline for (inherited_field_keys) |k| if (try mupdf.get(self.fz, dst, k) == null) {
             if (try self.call(.pdf_dict_get_inheritable, .{ src, name(k) })) |v| {
                 try self.call(.pdf_dict_put_drop, .{ dst, name(k), try self.call(.pdf_graft_mapped_object, .{ map, v }) });
@@ -447,6 +465,12 @@ fn adoptField(self: Edit, annot: *Annot) Error!void {
         const joins = same != null and try mupdf.get(self.fz, same, "Kids") != null and try self.call(.pdf_field_flags, .{same}) & mupdf.ff_radio != 0;
         const group = if (joins) mc.pdf_keep_obj(self.fz, same).? else try self.newRadioGroup(try freeFieldName(&taken, old, "Radio", &buf));
         defer mc.pdf_drop_obj(self.fz, group);
+        // A new group takes the copied one's tooltip and flags
+        if (!joins) {
+            if (try mupdf.get(self.fz, obj, "TU")) |tu| try self.call(.pdf_dict_put, .{ group, name("TU"), tu });
+            const kept = @as(i64, try self.call(.pdf_field_flags, .{obj})) & (mupdf.ff_read_only | mupdf.ff_required);
+            try self.call(.pdf_dict_put_int, .{ group, name("Ff"), mupdf.ff_radio | mupdf.ff_no_toggle_to_off | kept });
+        }
         // The group's now
         inline for (.{ "T", "FT", "Ff", "TU" }) |k| try self.call(.pdf_dict_del, .{ obj, name(k) });
         return self.joinRadioGroup(annot, group);
@@ -461,7 +485,7 @@ const FieldNames = std.StringHashMapUnmanaged(void);
 
 /// The full names of the form's fields and of the fields on the pages, as some files
 /// leave fields out of the form; widget `skip`'s left out. Keys owned.
-fn fieldNames(self: Edit, skip: *Obj) Error!FieldNames {
+fn fieldNames(self: Edit, skip: ?*Obj) Error!FieldNames {
     var names: FieldNames = .empty;
     errdefer freeFieldNames(self.allocator, &names);
     const fields = try self.formFields();
@@ -478,8 +502,9 @@ fn fieldNames(self: Edit, skip: *Obj) Error!FieldNames {
 }
 
 /// `field`'s full name and those of the fields under it
-fn addFieldNames(self: Edit, names: *FieldNames, field: ?*Obj, skip: *Obj, depth: usize) Error!void {
-    if (field == null or depth > 32 or mc.pdf_to_num(self.fz, field) == mc.pdf_to_num(self.fz, skip)) return;
+fn addFieldNames(self: Edit, names: *FieldNames, field: ?*Obj, skip: ?*Obj, depth: usize) Error!void {
+    if (field == null or depth > 32) return;
+    if (skip) |s| if (mc.pdf_to_num(self.fz, field) == mc.pdf_to_num(self.fz, s)) return;
     const full = try self.call(.pdf_load_field_name, .{field});
     defer mc.fz_free(self.fz, full);
     const key = std.mem.span(full);
@@ -501,10 +526,13 @@ fn freeFieldNames(allocator: Allocator, names: *FieldNames) void {
 /// `wanted` if no field has that name, else it with its number counted up, or a number
 /// added ("Text3" gives "Text4", "Email" "Email2"); `fallback` if empty
 fn freeFieldName(taken: *const FieldNames, wanted: []const u8, fallback: []const u8, buf: *[128:0]u8) Error![:0]const u8 {
-    const base = if (wanted.len > 0) wanted[0..@min(wanted.len, 100)] else fallback;
+    // Cut to fit, not inside a UTF-8 sequence
+    var end = @min(wanted.len, 100);
+    while (end < wanted.len and end > 0 and wanted[end] & 0xC0 == 0x80) end -= 1;
+    const base = if (wanted.len > 0) wanted[0..end] else fallback;
     var digits = base.len;
     while (digits > 0 and std.ascii.isDigit(base[digits - 1])) digits -= 1;
-    var n: u64 = if (digits < base.len) (std.fmt.parseInt(u64, base[digits..], 10) catch 0) + 1 else 2;
+    var n: u64 = if (digits < base.len) std.math.add(u64, std.fmt.parseInt(u64, base[digits..], 10) catch 0, 1) catch 1 else 2;
     var candidate = std.fmt.bufPrintSentinel(buf, "{s}", .{base}, 0) catch unreachable;
     while (taken.contains(candidate)) : (n += 1) {
         candidate = std.fmt.bufPrintSentinel(buf, "{s}{d}", .{ base[0..digits], n }, 0) catch unreachable;
@@ -542,8 +570,9 @@ fn setOnState(self: Edit, annot: *Annot, value: [:0]const u8, chosen: bool) Erro
 
 /// Sets field `obj_num`'s name, tooltip and flags, and a choice field's entries unless
 /// `options` is null. Multiline applies to text fields only. A radio button's name,
-/// tooltip and flags are its group's.
-pub fn setFieldProps(self: Edit, page_index: usize, obj_num: i32, props: Document.FieldProps, options: ?[]const Document.ChoiceOption) Error!void {
+/// tooltip and flags are its group's. Returns whether the field has other widgets, which
+/// may be on other pages.
+pub fn setFieldProps(self: Edit, page_index: usize, obj_num: i32, props: Document.FieldProps, options: ?[]const Document.ChoiceOption) Error!bool {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
     const annot = try self.findAnnot(page, obj_num);
@@ -565,12 +594,19 @@ pub fn setFieldProps(self: Edit, page_index: usize, obj_num: i32, props: Documen
     if (props.multiline and widget_type == mc.PDF_WIDGET_TYPE_TEXT) ff |= mupdf.ff_multiline;
     try self.call(.pdf_dict_put_int, .{ field, name("Ff"), ff });
     if (widget_type == mc.PDF_WIDGET_TYPE_RADIOBUTTON and props.value.len > 0) try self.setRadioValue(annot, field, props.value);
-    if (options) |opts| try self.setChoiceOptions(annot, opts);
-    try self.call(.pdf_update_annot, .{annot});
+    if (options) |opts| try self.setChoiceOptions(field, widget_type, opts);
+    // Keys set by hand don't make MuPDF redraw: multiline lays text out anew, and a
+    // cleared choice shows empty
+    try mupdf.markFieldDirty(self.fz, field, 0);
+    mc.pdf_annot_request_resynthesis(self.fz, annot);
+    _ = try self.call(.pdf_update_open_pages, .{self.pdf});
+    return self.redrawShared(field);
 }
 
 /// Radio button `annot` of group `field` stores `value` when chosen
 fn setRadioValue(self: Edit, annot: *Annot, field: *Obj, value: [:0]const u8) Error!void {
+    // Off is the state of a button not chosen (PDF 32000 12.7.4.2.3)
+    if (std.mem.eql(u8, value, "Off")) return self.fail("A radio button's value can't be Off");
     const obj = mc.pdf_annot_obj(self.fz, annot);
     const old = try self.call(.pdf_button_field_on_state, .{obj});
     if (std.mem.eql(u8, try mupdf.toName(self.fz, old), value)) return;
@@ -585,14 +621,12 @@ pub fn fillForm(self: Edit, entries: []const FormData.Entry) mupdf.Error!FormDat
     return FormData.fill(self.fz, self.pdf, entries);
 }
 
-/// A choice field's /Opt: plain text where an entry stores what it shows, else
+/// Choice field `field`'s /Opt: plain text where an entry stores what it shows, else
 /// [value label]. A value no longer offered is cleared. By hand, as MuPDF only reads
 /// entries (pdf_choice_widget_options); see above.
-fn setChoiceOptions(self: Edit, annot: *Annot, options: []const Document.ChoiceOption) Error!void {
-    const t = try self.call(.pdf_widget_type, .{annot});
-    if (t != mc.PDF_WIDGET_TYPE_COMBOBOX and t != mc.PDF_WIDGET_TYPE_LISTBOX) return self.fail("Not a choice field");
-    const obj = mc.pdf_annot_obj(self.fz, annot);
-    const opt = (try self.call(.pdf_dict_put_array, .{ obj, name("Opt"), @as(c_int, @intCast(options.len)) })).?;
+fn setChoiceOptions(self: Edit, field: *Obj, widget_type: c_uint, options: []const Document.ChoiceOption) Error!void {
+    if (widget_type != mc.PDF_WIDGET_TYPE_COMBOBOX and widget_type != mc.PDF_WIDGET_TYPE_LISTBOX) return self.fail("Not a choice field");
+    const opt = (try self.call(.pdf_dict_put_array, .{ field, name("Opt"), @as(c_int, @intCast(options.len)) })).?;
     for (options) |o| {
         if (std.mem.eql(u8, o.value, o.label)) {
             try self.call(.pdf_array_push_text_string, .{ opt, o.label.ptr });
@@ -604,10 +638,10 @@ fn setChoiceOptions(self: Edit, annot: *Annot, options: []const Document.ChoiceO
         try self.call(.pdf_array_push_text_string, .{ pair, o.label.ptr });
         try self.call(.pdf_array_push, .{ opt, pair });
     }
-    const value = std.mem.span(try self.call(.pdf_dict_get_text_string, .{ obj, name("V") }));
+    const value = std.mem.span(try self.call(.pdf_dict_get_text_string, .{ field, name("V") }));
     for (options) |o| {
         if (std.mem.eql(u8, o.value, value)) break;
-    } else try self.call(.pdf_dict_del, .{ obj, name("V") });
+    } else try self.call(.pdf_dict_del, .{ field, name("V") });
 }
 
 /// A Redact mark's color fills its area once applied; others' is their stroke or text
@@ -926,6 +960,8 @@ fn deleteAnnot(self: Edit, page: *Page, annot: *Annot) Error!void {
     defer if (parent) |p| mc.pdf_drop_obj(self.fz, p);
     try self.call(.pdf_delete_annot, .{ page, annot });
     const group = parent orelse return;
+    // A group is found in the form by its object number, which a direct one lacks
+    if (mc.pdf_to_num(self.fz, group) == 0) return;
     if (try mupdf.arrayLen(self.fz, try mupdf.get(self.fz, group, "Kids")) > 0) return;
     // MuPDF takes the button out of the form, but not a group left empty. By hand; see
     // "Form fields".
@@ -1112,6 +1148,7 @@ fn copyAnnot(self: Edit, src: ?*Obj, page: *Page, map: ?*mc.pdf_graft_map) mupdf
 
 /// Returns the moved annotation's object number
 pub fn moveAnnot(self: Edit, src_page: usize, obj_num: i32, dst_page: usize, m: Matrix) Error!i32 {
+    if (try self.isWidget(src_page, obj_num)) return self.moveWidget(src_page, obj_num, dst_page, m);
     const src = try self.loadPage(self.pdf, src_page);
     defer self.dropPage(src);
     const annot = try self.findAnnot(src, obj_num);
@@ -1124,6 +1161,38 @@ pub fn moveAnnot(self: Edit, src_page: usize, obj_num: i32, dst_page: usize, m: 
     try self.call(.pdf_update_page, .{src});
     try self.call(.pdf_update_page, .{dst});
     return self.objNum(copy);
+}
+
+fn isWidget(self: Edit, page_index: usize, obj_num: i32) Error!bool {
+    const page = try self.loadPage(self.pdf, page_index);
+    defer self.dropPage(page);
+    return try self.annotType(try self.findAnnot(page, obj_num)) == mc.PDF_ANNOT_WIDGET;
+}
+
+/// Move form widget `obj_num` itself, not a copy as other annotations, so it stays in
+/// its field and the form. By hand, as MuPDF has no call to move an annotation.
+fn moveWidget(self: Edit, src_page: usize, obj_num: i32, dst_page: usize, m: Matrix) Error!i32 {
+    const from = try self.call(.pdf_lookup_page_obj, .{ self.pdf, @as(c_int, @intCast(src_page)) });
+    const to = try self.call(.pdf_lookup_page_obj, .{ self.pdf, @as(c_int, @intCast(dst_page)) });
+    const src_annots = try mupdf.get(self.fz, from, "Annots");
+    const widget = for (0..try mupdf.arrayLen(self.fz, src_annots)) |i| {
+        const a = try mupdf.arrayGet(self.fz, src_annots, i);
+        if (mc.pdf_to_num(self.fz, a) != obj_num) continue;
+        const kept = mc.pdf_keep_obj(self.fz, a).?;
+        errdefer mc.pdf_drop_obj(self.fz, kept);
+        try self.call(.pdf_array_delete, .{ src_annots, @as(c_int, @intCast(i)) });
+        break kept;
+    } else return self.fail("No such annotation");
+    defer mc.pdf_drop_obj(self.fz, widget);
+    const dst_annots = try mupdf.get(self.fz, to, "Annots") orelse (try self.call(.pdf_dict_put_array, .{ to, name("Annots"), @as(c_int, 1) })).?;
+    try self.call(.pdf_array_push, .{ dst_annots, widget });
+    try self.call(.pdf_dict_put, .{ widget, name("P"), to });
+    try self.call(.pdf_sync_open_pages, .{self.pdf});
+    const page = try self.loadPage(self.pdf, dst_page);
+    defer self.dropPage(page);
+    try self.transform(try self.findAnnot(page, obj_num), m, 1);
+    try self.call(.pdf_update_page, .{page});
+    return obj_num;
 }
 
 /// One-page PDF holding a copy of the annotation, for the clipboard; caller owns it
