@@ -1137,7 +1137,7 @@ fn drawRedactArea(self: *Annotator, snapshot: draw.Snapshot, page_index: usize, 
 /// Size (pt) of a field placed with a click
 fn defaultFieldSize(kind: Document.FieldKind) PointPt {
     return switch (kind) {
-        .text => .{ .x = 150, .y = 20 },
+        .text, .dropdown => .{ .x = 150, .y = 20 },
         .checkbox => .{ .x = 12, .y = 12 },
     };
 }
@@ -1149,6 +1149,23 @@ const MIN_FIELD_PT = 6.0;
 fn fieldAtViewport(self: *Annotator, x: f64, y: f64) ?AnnotHit {
     const hit = self.annotAtViewport(x, y, true) orelse return null;
     return if (hit.annot.annot_type == .widget) hit else null;
+}
+
+/// What pointing at a form field shows: its tooltip, as readers show it, or with the
+/// Form Field tool its name and then its tooltip. Null over no field, or none to show;
+/// else owned.
+pub fn fieldTooltip(self: *Annotator, allocator: Allocator, x: f64, y: f64) ?[:0]u8 {
+    if (self.area != null or self.xform != null) return null;
+    const f = self.fieldAtViewport(x, y) orelse return null;
+    const doc = self.window().doc orelse return null;
+    const props = doc.fieldProps(allocator, f.page_index, f.annot.obj_num) catch return null;
+    defer Document.freeFieldProps(allocator, props);
+    if (self.tool == .form_field and self.inEditMode()) {
+        if (props.tooltip.len == 0) return allocator.dupeSentinel(u8, props.name, 0) catch null;
+        return std.fmt.allocPrintSentinel(allocator, "{s}\n{s}", .{ props.name, props.tooltip }, 0) catch null;
+    }
+    if (props.tooltip.len == 0) return null;
+    return allocator.dupeSentinel(u8, props.tooltip, 0) catch null;
 }
 
 /// Add the dragged-out field; a click, or a slip, places one of the default size there
@@ -1425,26 +1442,13 @@ pub fn click(self: *Annotator, n_press: c_int, x: f64, y: f64) bool {
         return false;
     };
     if (hit.annot.annot_type == .widget) {
-        if (!hit.annot.is_readonly) switch (hit.annot.widget_type) {
-            .checkbox, .radiobutton => {
-                const doc = w.doc orelse return true;
-                doc.toggleWidget(hit.page_index, hit.annot.obj_num) catch {
-                    w.showDocError(tr("Couldn't change the field"));
-                    return true;
-                };
-                return true;
-            },
-            .text => {
-                self.beginFieldEdit(hit.page_index, hit.annot);
-                return true;
-            },
-            .choice => {
-                self.beginFieldEdit(hit.page_index, hit.annot);
-                self.field_editor.popup();
-                return true;
-            },
-            else => {},
-        };
+        // While editing, a field is picked up like any annotation, and filled in with a
+        // double click
+        if (self.inEditMode() and n_press == 1) {
+            self.select(hit.ref());
+            return true;
+        }
+        if (self.fillField(hit)) return true;
         self.select(null);
         return false;
     }
@@ -1473,11 +1477,31 @@ fn activate(self: *Annotator, hit: AnnotHit) bool {
             self.select(hit.ref());
             self.saveAttachment(hit.ref());
         },
-        // Filled in with the other tools
+        // The Form Field tool edits its properties; the others fill it in
         .widget => {
-            if (self.tool != .form_field or !self.inEditMode()) return false;
+            if (self.tool != .form_field) return self.fillField(hit);
+            if (!self.inEditMode()) return false;
             self.select(hit.ref());
             FieldProperties.show(self.window(), hit.ref());
+        },
+        else => return false,
+    }
+    return true;
+}
+
+/// Toggle field `hit`, or open an editor over it; false if it can't be filled in
+fn fillField(self: *Annotator, hit: AnnotHit) bool {
+    if (hit.annot.is_readonly) return false;
+    switch (hit.annot.widget_type) {
+        .checkbox, .radiobutton => {
+            const w = self.window();
+            const doc = w.doc orelse return true;
+            doc.toggleWidget(hit.page_index, hit.annot.obj_num) catch w.showDocError(tr("Couldn't change the field"));
+        },
+        .text => self.beginFieldEdit(hit.page_index, hit.annot),
+        .choice => {
+            self.beginFieldEdit(hit.page_index, hit.annot);
+            self.field_editor.popup();
         },
         else => return false,
     }
@@ -1551,7 +1575,7 @@ pub fn dragBegin(self: *Annotator, x: f64, y: f64, hit: ?Layout.HitResult) bool 
         },
         .select => {
             if (!self.inEditMode()) return false;
-            const a = self.annotAtViewport(x, y, false) orelse return false;
+            const a = self.annotAtViewport(x, y, true) orelse return false;
             if (!a.annot.annot_type.can(.move)) return false;
             self.beginTransform(a, .move, false, x, y);
         },
@@ -2164,6 +2188,7 @@ pub fn editAnnot(self: *Annotator, ref: AnnotRef) void {
     switch (hit.annot.annot_type) {
         .free_text => self.beginFreeTextEdit(ref.page_index, hit.annot),
         .note, .caret => self.showComments(ref, false, false),
+        .widget => FieldProperties.show(self.window(), ref),
         else => {},
     }
 }
@@ -2213,6 +2238,7 @@ fn beginFieldEdit(self: *Annotator, page_index: usize, field: PageAnnot) void {
         .page_index = page_index,
         .obj_num = field.obj_num,
         .kind = kind,
+        .font_pt = field.font_size,
     }, text, options, w.dark_mode, &onPlaceField, &onFieldAction, self);
     Canvas.queueDraw(w.canvas);
 }
@@ -2223,7 +2249,8 @@ fn onPlaceField(userdata: ?*anyopaque, _: *c.GtkWidget) void {
     const doc = self.window().doc orelse return self.field_editor.hide();
     const annot = doc.findAnnot(.{ .page_index = f.page_index, .obj_num = f.obj_num }) orelse return self.field_editor.hide();
     const r = self.window().screenRect(f.page_index, annot.rect, 0.0) orelse return self.field_editor.hide();
-    self.field_editor.allocate(r);
+    const h_pt = annot.rect.y1 - annot.rect.y0;
+    self.field_editor.allocate(r, if (h_pt > 0) r.h / h_pt else 1.0);
 }
 
 fn onFieldAction(userdata: ?*anyopaque, action: FieldEditor.Action) void {

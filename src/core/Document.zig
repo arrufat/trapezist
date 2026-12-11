@@ -3402,9 +3402,10 @@ pub fn addField(self: *Document, page_index: usize, kind: FieldKind, rect: geome
     return obj;
 }
 
-/// Field `obj_num`'s name, tooltip and flags
-pub fn setFieldProps(self: *Document, page_index: usize, obj_num: i32, props: FieldProps) !void {
-    try self.editStep("Edit Field Properties", false, error.AnnotFailed, Edit.setFieldProps, .{ page_index, obj_num, props });
+/// Field `obj_num`'s name, tooltip and flags, and a choice field's entries unless
+/// `options` is null, in one step
+pub fn setFieldProps(self: *Document, page_index: usize, obj_num: i32, props: FieldProps, options: ?[]const ChoiceOption) !void {
+    try self.editStep("Edit Field Properties", false, error.AnnotFailed, Edit.setFieldProps, .{ page_index, obj_num, props, options });
     self.edited(page_index);
 }
 

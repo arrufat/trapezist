@@ -447,6 +447,10 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(motion_ctrl, "leave", &onPointerLeave, self);
     c.gtk_widget_add_controller(canvas, motion_ctrl);
 
+    // What form fields say of themselves, under the pointer
+    c.gtk_widget_set_has_tooltip(canvas, 1);
+    connect(canvas, "query-tooltip", &onCanvasTooltip, self);
+
     // Capture phase, to take Ctrl+Scroll for zooming
     const scroll_ctrl: *c.GtkEventController = c.gtk_event_controller_scroll_new(
         c.GTK_EVENT_CONTROLLER_SCROLL_VERTICAL,
@@ -1797,6 +1801,8 @@ fn drawFillableFields(self: *Window, snapshot: draw.Snapshot, doc: *Document, pa
     const annots = doc.cachedPageAnnots(page) orelse return self.listPageInfoLater();
     for (annots) |a| {
         if (a.annot_type != .widget or a.is_readonly) continue;
+        // Nor the one being moved, drawn where it goes instead
+        if (doc.hidden_annot) |h| if (h.page_index == page and h.obj_num == a.obj_num) continue;
         switch (a.widget_type) {
             .text, .choice, .checkbox, .radiobutton => {},
             else => continue,
@@ -2347,6 +2353,15 @@ fn deleteContextPage(self: *Window) void {
     }
 }
 
+fn onCanvasTooltip(_: *c.GtkWidget, x: c_int, y: c_int, keyboard: c.gboolean, tooltip: *c.GtkTooltip, userdata: ?*anyopaque) callconv(.c) c.gboolean {
+    const self: *Window = cast(*Window, userdata orelse return 0);
+    if (keyboard != 0) return 0;
+    const text = self.annotator.fieldTooltip(self.allocator, @floatFromInt(x), @floatFromInt(y)) orelse return 0;
+    defer self.allocator.free(text);
+    c.gtk_tooltip_set_text(tooltip, text.ptr);
+    return 1;
+}
+
 fn onPointerLeave(_: *c.GtkEventControllerMotion, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     self.pointer_inside = false;
@@ -2390,7 +2405,8 @@ fn hoverAt(self: *Window, at: Layout.HitResult) Hover {
         .select => blk: {
             // Form fields too, as a click fills them in
             if (self.annotator.annotAt(at, true)) |hit| {
-                if (hit.annot.annot_type != .widget)
+                // Fields too, while editing
+                if (hit.annot.annot_type != .widget or self.annotator.inEditMode())
                     break :blk if (hit.annot.annot_type.can(.move) and self.annotator.inEditMode()) .movable else .clickable;
                 if (Annotator.isFillable(hit.annot))
                     break :blk if (hit.annot.widget_type == .text) .text else .clickable;
@@ -2470,7 +2486,8 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
 
     self.context_annot = null;
     var annot_kind: ?Document.AnnotType.Kind = null;
-    if (self.annotator.annotAtViewport(x, y, false)) |hit| {
+    // A form field's entries change the form, so they come from a menu chosen on purpose
+    if (self.annotator.annotAtViewport(x, y, false) orelse self.annotator.annotAtViewport(x, y, true)) |hit| {
         self.context_annot = hit.ref();
         annot_kind = hit.annot.annot_type.kind();
     }

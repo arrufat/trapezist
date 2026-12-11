@@ -517,6 +517,11 @@ fn setEnabled(window: *c.AdwApplicationWindow, name: [*:0]const u8, enabled: boo
 }
 
 fn appendAnnotSection(root: *c.GMenu, kind: Document.AnnotType.Kind) void {
+    // Form fields aren't copied
+    if (kind == .widget) return appendSection(root, &.{
+        .{ i18n.mark("Field _Properties…"), "win.edit-annot" },
+        .{ i18n.mark("_Delete"), "win.delete-annot" },
+    });
     appendSection(root, &.{
         .{ i18n.mark("Cu_t"), "win.cut-annot" },
         .{ i18n.mark("_Copy"), "win.copy-annot" },
@@ -528,7 +533,8 @@ fn appendAnnotSection(root: *c.GMenu, kind: Document.AnnotType.Kind) void {
         .stamp => &.{ .{ i18n.mark("Change _Image…"), "win.change-image" }, reply, delete },
         .note => &.{ .{ i18n.mark("_Edit Note…"), "win.edit-annot" }, reply, delete },
         .caret => &.{ .{ i18n.mark("_Edit Insertion Mark…"), "win.edit-annot" }, reply, delete },
-        .redact, .widget => &.{delete},
+        .redact => &.{delete},
+        .widget => unreachable,
         .attachment => &.{ .{ i18n.mark("_Save Attachment…"), "win.save-attachment" }, reply, delete },
         .markup, .ink, .shape, .other => &.{ reply, delete },
     });

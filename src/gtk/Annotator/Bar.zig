@@ -137,6 +137,7 @@ const shape_specs = [_]ToggleSpec{
 const field_specs = [_]ToggleSpec{
     .{ "field-text-symbolic", i18n.mark("Text Field") },
     .{ "checkbox-checked-symbolic", i18n.mark("Checkbox") },
+    .{ "field-dropdown-symbolic", i18n.mark("Drop-Down List") },
 };
 
 /// In `Document.Markup` order
@@ -413,7 +414,12 @@ pub fn setTool(self: *Bar, tool: Tool) void {
 
 /// Show the options for `kind` without changing the tool, e.g. for a selected annotation
 pub fn showOptions(self: *Bar, kind: Tool) void {
-    self.has_options = kind != .select and kind != .select_area and kind != .edit_text and kind != .image;
+    self.has_options = switch (kind) {
+        .select, .select_area, .edit_text, .image => false,
+        // Only the kind of field to add; a selected field has no options here
+        .form_field => self.activeTool() == .form_field,
+        else => true,
+    };
     // Every tool with options takes a colour, but fields, drawn as readers draw them
     c.gtk_widget_set_visible(self.color_box, @intFromBool(self.has_options and kind != .form_field));
     c.gtk_widget_set_tooltip_text(self.color_btn, if (kind == .redact) tr("Redaction Color") else tr("Annotation Color"));

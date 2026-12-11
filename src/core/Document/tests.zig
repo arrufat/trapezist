@@ -2255,10 +2255,10 @@ test "form fields are added, named, filled, given properties, undone and saved" 
 
         try doc.setTextWidgetValue(0, text, "Ada");
         try doc.toggleWidget(0, check);
-        try doc.setFieldProps(0, text, .{ .name = "Full name", .tooltip = "As on your passport", .required = true, .multiline = true });
+        try doc.setFieldProps(0, text, .{ .name = "Full name", .tooltip = "As on your passport", .required = true, .multiline = true }, null);
         // Multiline is for text fields only
-        try doc.setFieldProps(0, check, .{ .name = "Agree", .tooltip = "", .read_only = true, .multiline = true });
-        try std.testing.expectError(error.AnnotFailed, doc.setFieldProps(0, check, .{ .name = "", .tooltip = "" }));
+        try doc.setFieldProps(0, check, .{ .name = "Agree", .tooltip = "", .read_only = true, .multiline = true }, null);
+        try std.testing.expectError(error.AnnotFailed, doc.setFieldProps(0, check, .{ .name = "", .tooltip = "" }, null));
 
         _ = try doc.undo();
         const undone = try doc.fieldProps(alloc, 0, check);
@@ -2290,6 +2290,57 @@ test "form fields are added, named, filled, given properties, undone and saved" 
             try std.testing.expect(an.is_readonly);
         }
     }
+}
+
+test "a drop-down is added, given entries, filled, and loses a value no longer offered" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_add_dropdown_test.pdf");
+    try writeBlankPdf(io, path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const choice = try doc.addField(0, .dropdown, .{ .x0 = 72, .y0 = 72, .x1 = 222, .y1 = 92 });
+    const text = try doc.addField(0, .text, .{ .x0 = 72, .y0 = 120, .x1 = 222, .y1 = 140 });
+    try std.testing.expectEqual(Document.WidgetType.choice, doc.findAnnot(.{ .page_index = 0, .obj_num = choice }).?.widget_type);
+    // A line of text sized for a 20 pt box, not MuPDF's fit-the-box size
+    try std.testing.expectEqual(@as(f32, 12), doc.findAnnot(.{ .page_index = 0, .obj_num = choice }).?.font_size);
+    const none = try doc.choiceOptions(alloc, 0, choice);
+    defer Document.freeChoiceOptions(alloc, none);
+    try std.testing.expectEqual(@as(usize, 0), none.len);
+
+    const props = try doc.fieldProps(alloc, 0, choice);
+    defer Document.freeFieldProps(alloc, props);
+    const entries = [_]Document.ChoiceOption{
+        .{ .label = "France", .value = "France" },
+        .{ .label = "Spain", .value = "es" },
+    };
+    try doc.setFieldProps(0, choice, props, &entries);
+    const got = try doc.choiceOptions(alloc, 0, choice);
+    defer Document.freeChoiceOptions(alloc, got);
+    try std.testing.expectEqual(@as(usize, 2), got.len);
+    for (entries, got) |want, o| {
+        try std.testing.expectEqualStrings(want.label, o.label);
+        try std.testing.expectEqualStrings(want.value, o.value);
+    }
+
+    try doc.setTextWidgetValue(0, choice, "es");
+    try std.testing.expectEqualStrings("es", doc.findAnnot(.{ .page_index = 0, .obj_num = choice }).?.contents.?);
+    // None, as the drop-down offers it, clears it
+    try doc.setTextWidgetValue(0, choice, "");
+    const cleared = doc.findAnnot(.{ .page_index = 0, .obj_num = choice }).?.contents;
+    try std.testing.expect(cleared == null or cleared.?.len == 0);
+    try doc.setTextWidgetValue(0, choice, "es");
+    // Spain is no longer offered: nothing is chosen
+    try doc.setFieldProps(0, choice, props, entries[0..1]);
+    try std.testing.expect(doc.findAnnot(.{ .page_index = 0, .obj_num = choice }).?.contents == null);
+
+    const text_props = try doc.fieldProps(alloc, 0, text);
+    defer Document.freeFieldProps(alloc, text_props);
+    try std.testing.expectError(error.AnnotFailed, doc.setFieldProps(0, text, text_props, &entries));
 }
 
 test "a choice field lists what it shows and what it stores, and takes a value" {

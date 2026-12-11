@@ -20,6 +20,7 @@
     <file alias="shape-polygon-symbolic.svg">icons/scalable/actions/shape-polygon-symbolic.svg</file>
     <file alias="form-fields-symbolic.svg">icons/scalable/actions/form-fields-symbolic.svg</file>
     <file alias="field-text-symbolic.svg">icons/scalable/actions/field-text-symbolic.svg</file>
+    <file alias="field-dropdown-symbolic.svg">icons/scalable/actions/field-dropdown-symbolic.svg</file>
     <file alias="document-locked-symbolic.svg">icons/scalable/actions/document-locked-symbolic.svg</file>
   </gresource>
   <!-- The app icon, for the empty window, the About dialog, and the window icon where

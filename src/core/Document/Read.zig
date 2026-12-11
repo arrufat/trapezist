@@ -205,6 +205,11 @@ fn pageAnnot(self: Read, allocator: Allocator, a: *mc.pdf_annot, kind: mc.enum_p
         // Its text's color: free text has no other
         info.color = try mupdf.toRgb(self.fz, n, color);
         info.has_color = n > 0;
+    } else if (kind == mc.PDF_ANNOT_WIDGET and try self.call(.pdf_annot_has_default_appearance, .{a}) != 0) {
+        // 0 for text sized to fit
+        var size: f32 = 0;
+        try self.call(.pdf_annot_default_appearance, .{ a, &font, &size, &n, &color });
+        info.font_size = size;
     }
     const font_name = if (font != null and font[0] != 0) std.mem.span(font) else Document.default_font;
     const len = @min(font_name.len, info.font_name.len - 1);

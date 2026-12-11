@@ -93,7 +93,7 @@ pub const WidgetType = enum {
 };
 
 /// The kinds of form field that can be added
-pub const FieldKind = enum(u8) { text, checkbox };
+pub const FieldKind = enum(u8) { text, checkbox, dropdown };
 
 /// What a form field says of itself, beyond its value. `name` and `tooltip` are owned
 /// by whoever read them; free with `freeFieldProps`.
@@ -114,8 +114,8 @@ pub fn freeFieldProps(allocator: Allocator, props: FieldProps) void {
 
 /// An entry of a choice field: what it shows, and what choosing it stores
 pub const ChoiceOption = struct {
-    label: [:0]u8,
-    value: [:0]u8,
+    label: [:0]const u8,
+    value: [:0]const u8,
 };
 
 pub fn freeChoiceOptions(allocator: Allocator, options: []const ChoiceOption) void {
@@ -133,6 +133,7 @@ pub const PageAnnot = struct {
     is_readonly: bool,
     rect: SelectionRect,
     color: [3]f32,
+    /// Free text's text size, or a form field's (0 when sized to fit)
     font_size: f32,
     font_name: [16]u8 = @splat(0),
     /// Ink or shape stroke width, in points

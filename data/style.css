@@ -29,6 +29,8 @@ window.tpz-ssd { border-radius: 0; box-shadow: none; outline: none; }
 .tpz-field-editor > text { background: none; color: inherit; padding: 0 2px; }
 .tpz-field-editor > menubutton > button { min-width: 0; min-height: 0; padding: 0 2px; margin: 0; border-radius: 0; background: none; box-shadow: none; color: inherit; opacity: 0.55; -gtk-icon-size: 14px; }
 .tpz-field-editor > menubutton > button:hover { opacity: 1; }
+.tpz-field-editor > dropdown > button { min-height: 0; padding: 0 2px; border-radius: 0; background: none; box-shadow: none; color: inherit; font-weight: normal; }
+.tpz-field-editor > dropdown > button label { font-weight: normal; }
 .tpz-signature { background-color: white; border-radius: 6px; padding: 4px; }
 .tpz-signature-pad { background-color: white; border-radius: 12px; }
 .tpz-cover { border-radius: 6px; box-shadow: 0 1px 3px alpha(black, 0.3); }

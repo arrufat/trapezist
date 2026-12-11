@@ -275,11 +275,17 @@ pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, sp
 }
 
 // ---- Form fields ----
+//
+// MuPDF draws and fills form fields, but has no call to create one but a signature
+// field (pdf_create_signature_widget), nor to set a field's flags, name or entries: so
+// these write the field dictionaries by hand, as pdf_create_signature_widget does. If
+// MuPDF ever offers such calls, drop this code for them.
 
 /// /Ff bits (PDF 32000 tables 221 and 228)
 const ff_read_only: i64 = 1 << 0;
 const ff_required: i64 = 1 << 1;
 const ff_multiline: i64 = 1 << 12;
+const ff_combo: i64 = 1 << 17;
 
 /// The document's AcroForm field list, made if missing
 fn formFields(self: Edit) mupdf.Error!*Obj {
@@ -294,8 +300,14 @@ fn putGray(self: Edit, dict: *Obj, comptime key: []const u8, level: f32) mupdf.E
     try self.call(.pdf_array_push_real, .{ a, level });
 }
 
+/// Font size, in whole points up to 12, for a line of text in a field `height` points tall
+pub fn fieldFontSize(height: f32) f32 {
+    return std.math.clamp(@floor((height - 2.0) * 0.7), 4.0, 12.0);
+}
+
 /// A new field of `kind` filling `rect`, named after its kind ("Text0", "Check1"…),
-/// with a thin black border on white. Returns its object number.
+/// with a thin black border on white. Returns its object number. By hand, as MuPDF
+/// has no call for it; see above.
 pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: Rect) Error!i32 {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
@@ -308,13 +320,20 @@ pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: R
     try self.call(.pdf_create_field_name, .{ self.pdf, @as([*:0]const u8, switch (kind) {
         .text => "Text",
         .checkbox => "Check",
+        .dropdown => "Choice",
     }), &buf, buf.len });
     try self.call(.pdf_dict_put_text_string, .{ obj, name("T"), &buf });
     try self.call(.pdf_array_push, .{ try self.formFields(), obj });
 
     try self.call(.pdf_set_annot_rect, .{ annot, rect });
-    // Size 0: the text fits the box
-    try self.call(.pdf_dict_put_text_string, .{ obj, name("DA"), "/Helv 0 Tf 0 g" });
+    // A size fitting the box's height, not 0: MuPDF's auto size makes a line of text
+    // as tall as the box. A checkbox's mark fits its box whatever the size.
+    var da: [32:0]u8 = @splat(0);
+    _ = std.fmt.bufPrint(&da, "/Helv {d} Tf 0 g", .{switch (kind) {
+        .checkbox => 0,
+        .text, .dropdown => fieldFontSize(rect.y1 - rect.y0),
+    }}) catch unreachable;
+    try self.call(.pdf_dict_put_text_string, .{ obj, name("DA"), &da });
     const mk = (try self.call(.pdf_dict_put_dict, .{ obj, name("MK"), @as(c_int, 2) })).?;
     try self.putGray(mk, "BC", 0);
     try self.putGray(mk, "BG", 1);
@@ -328,13 +347,20 @@ pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: R
             try self.call(.pdf_dict_put, .{ obj, name("V"), name("Off") });
             try self.call(.pdf_dict_put, .{ obj, name("AS"), name("Off") });
         },
+        // Entries are added from its properties
+        .dropdown => {
+            try self.call(.pdf_dict_put, .{ obj, name("FT"), name("Ch") });
+            try self.call(.pdf_dict_put_int, .{ obj, name("Ff"), ff_combo });
+            _ = try self.call(.pdf_dict_put_array, .{ obj, name("Opt"), @as(c_int, 0) });
+        },
     }
     try self.call(.pdf_update_annot, .{annot});
     return self.objNum(annot);
 }
 
-/// Sets field `obj_num`'s name, tooltip and flags. Multiline applies to text fields only.
-pub fn setFieldProps(self: Edit, page_index: usize, obj_num: i32, props: Document.FieldProps) Error!void {
+/// Sets field `obj_num`'s name, tooltip and flags, and a choice field's entries unless
+/// `options` is null. Multiline applies to text fields only.
+pub fn setFieldProps(self: Edit, page_index: usize, obj_num: i32, props: Document.FieldProps, options: ?[]const Document.ChoiceOption) Error!void {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
     const annot = try self.findAnnot(page, obj_num);
@@ -354,7 +380,33 @@ pub fn setFieldProps(self: Edit, page_index: usize, obj_num: i32, props: Documen
     if (props.required) ff |= ff_required;
     if (props.multiline and text) ff |= ff_multiline;
     try self.call(.pdf_dict_put_int, .{ obj, name("Ff"), ff });
+    if (options) |opts| try self.setChoiceOptions(annot, opts);
     try self.call(.pdf_update_annot, .{annot});
+}
+
+/// A choice field's /Opt: plain text where an entry stores what it shows, else
+/// [value label]. A value no longer offered is cleared. By hand, as MuPDF only reads
+/// entries (pdf_choice_widget_options); see above.
+fn setChoiceOptions(self: Edit, annot: *Annot, options: []const Document.ChoiceOption) Error!void {
+    const t = try self.call(.pdf_widget_type, .{annot});
+    if (t != mc.PDF_WIDGET_TYPE_COMBOBOX and t != mc.PDF_WIDGET_TYPE_LISTBOX) return self.fail("Not a choice field");
+    const obj = mc.pdf_annot_obj(self.fz, annot);
+    const opt = (try self.call(.pdf_dict_put_array, .{ obj, name("Opt"), @as(c_int, @intCast(options.len)) })).?;
+    for (options) |o| {
+        if (std.mem.eql(u8, o.value, o.label)) {
+            try self.call(.pdf_array_push_text_string, .{ opt, o.label.ptr });
+            continue;
+        }
+        const pair = (try self.call(.pdf_new_array, .{ self.pdf, @as(c_int, 2) })).?;
+        defer mc.pdf_drop_obj(self.fz, pair);
+        try self.call(.pdf_array_push_text_string, .{ pair, o.value.ptr });
+        try self.call(.pdf_array_push_text_string, .{ pair, o.label.ptr });
+        try self.call(.pdf_array_push, .{ opt, pair });
+    }
+    const value = std.mem.span(try self.call(.pdf_dict_get_text_string, .{ obj, name("V") }));
+    for (options) |o| {
+        if (std.mem.eql(u8, o.value, value)) break;
+    } else try self.call(.pdf_dict_del, .{ obj, name("V") });
 }
 
 /// A Redact mark's color fills its area once applied; others' is their stroke or text

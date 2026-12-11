@@ -18,6 +18,8 @@ pub const Field = struct {
     page_index: usize,
     obj_num: i32,
     kind: Kind,
+    /// Its text's size in points; 0 for sized to fit
+    font_pt: f32 = 0,
 };
 
 /// Key actions reported to the owner
@@ -53,12 +55,14 @@ entry: ?*c.GtkWidget = null,
 drop_down: ?*c.GtkWidget = null,
 /// A choice field's entries; owned
 options: []Document.ChoiceOption = &.{},
-/// A blank first entry stands for the field's value, which isn't among the options
-blank: bool = false,
+/// The entry shown when the editor opened; entry 0 is None, then the options
+start_entry: c.guint = 0,
 field: Field = undefined,
 /// Text when the editor opened; owned
 initial: ?[:0]u8 = null,
-/// Entry font size, CSS px
+/// The text's size as the page shows it; owned
+css: ?*c.GtkCssProvider = null,
+/// Text size, CSS px
 font_px: f64 = 0.0,
 on_action: ?OnAction = null,
 owner: ?*anyopaque = null,
@@ -92,10 +96,19 @@ pub fn begin(
     _ = c.g_object_ref_sink(box);
     c.gtk_widget_add_css_class(box, "tpz-field-editor");
     if (dark_page) c.gtk_widget_add_css_class(box, "tpz-dark-page");
+    var class: [32:0]u8 = @splat(0);
+    _ = std.fmt.bufPrint(&class, "tpz-field-{x}", .{@intFromPtr(self)}) catch unreachable;
+    c.gtk_widget_add_css_class(box, &class);
+    const css = c.gtk_css_provider_new().?;
+    c.gtk_style_context_add_provider_for_display(
+        c.gtk_widget_get_display(canvas),
+        ui.cast(*c.GtkStyleProvider, css),
+        c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
 
     var entry: ?*c.GtkWidget = null;
     var drop_down: ?*c.GtkWidget = null;
-    var blank = false;
+    var start_entry: c.guint = 0;
     switch (field.kind) {
         .text => {
             const e = c.gtk_text_new();
@@ -127,16 +140,16 @@ pub fn begin(
         },
         .choice => {
             const labels = c.gtk_string_list_new(null).?;
-            const selected: c.guint = for (options, 0..) |o, i| {
+            // A drop-down always shows an entry, and GTK picks the first should none be
+            // chosen: so first None, which also clears the field
+            c.gtk_string_list_append(labels, tr("None"));
+            for (options) |o| c.gtk_string_list_append(labels, o.label.ptr);
+            start_entry = for (options, 1..) |o, i| {
                 if (std.mem.eql(u8, o.value, text)) break @intCast(i);
             } else 0;
-            // A drop-down always shows an entry: blank, until one is chosen
-            blank = selected == 0 and (options.len == 0 or !std.mem.eql(u8, options[0].value, text));
-            if (blank) c.gtk_string_list_append(labels, "");
-            for (options) |o| c.gtk_string_list_append(labels, o.label.ptr);
             // Takes the list
             const d = c.gtk_drop_down_new(ui.cast(*c.GListModel, labels), null);
-            c.gtk_drop_down_set_selected(ui.cast(*c.GtkDropDown, d), selected);
+            c.gtk_drop_down_set_selected(ui.cast(*c.GtkDropDown, d), start_entry);
             c.gtk_widget_set_hexpand(d, 1);
             c.gtk_box_append(ui.cast(*c.GtkBox, box), d);
             ui.connect(d, "notify::selected", &onSelected, self);
@@ -157,9 +170,10 @@ pub fn begin(
         .entry = entry,
         .drop_down = drop_down,
         .options = if (field.kind == .choice) options else &.{},
-        .blank = blank,
+        .start_entry = start_entry,
         .field = field,
         .initial = initial,
+        .css = css,
         .on_action = on_action,
         .owner = owner,
     };
@@ -186,22 +200,22 @@ fn onPopupIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
     return 0;
 }
 
-/// Lay the editor over widget rectangle `r`
-pub fn allocate(self: *FieldEditor, r: geometry.ViewRect) void {
+/// Lay the editor over widget rectangle `r`, on a page shown at `px_per_pt`
+pub fn allocate(self: *FieldEditor, r: geometry.ViewRect, px_per_pt: f32) void {
     const box = self.box orelse return;
     if (r.w <= 0 or r.h <= 0) return self.hide();
     c.gtk_widget_set_child_visible(box, 1);
-    if (self.entry) |entry| {
-        // Matches MuPDF's "auto" font size
-        const font_px = @max(6.0, @as(f64, r.h) * 0.62);
-        if (@abs(font_px - self.font_px) > 0.01) {
-            self.font_px = font_px;
-            const attrs = c.pango_attr_list_new();
-            defer c.pango_attr_list_unref(attrs);
-            c.pango_attr_list_insert(attrs, c.pango_attr_size_new_absolute(@intFromFloat(font_px * c.PANGO_SCALE)));
-            c.gtk_text_set_attributes(ui.cast(*c.GtkText, entry), attrs);
-        }
-    }
+    // The field's own size, or near MuPDF's for text sized to fit
+    const font_px: f64 = if (self.field.font_pt > 0)
+        @max(6.0, self.field.font_pt * px_per_pt)
+    else
+        @max(6.0, @as(f64, r.h) * 0.62);
+    if (@abs(font_px - self.font_px) > 0.01) if (self.css) |css| {
+        self.font_px = font_px;
+        var rule: [96:0]u8 = @splat(0);
+        _ = std.fmt.bufPrint(&rule, ".tpz-field-{x} {{ font-size: {d:.3}px; }}", .{ @intFromPtr(self), font_px }) catch unreachable;
+        c.gtk_css_provider_load_from_string(css, &rule);
+    };
     // Never below the box's minimum size, or GTK warns; it may spill past a small field
     var min_w: c_int = 0;
     var min_h: c_int = 0;
@@ -236,8 +250,11 @@ pub fn finish(self: *FieldEditor, allocator: Allocator) ?Committed {
     const now: [:0]const u8 = if (self.entry) |e|
         std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, e)))
     else if (self.drop_down) |d| blk: {
-        const shown: usize = c.gtk_drop_down_get_selected(ui.cast(*c.GtkDropDown, d));
-        const i = if (self.blank) shown -% 1 else shown;
+        const shown = c.gtk_drop_down_get_selected(ui.cast(*c.GtkDropDown, d));
+        // A value not among the entries stays until another is chosen
+        if (shown == self.start_entry) break :blk initial;
+        if (shown == 0) break :blk "";
+        const i: usize = shown - 1;
         break :blk if (i < self.options.len) self.options[i].value else initial;
     } else initial;
     const result: ?Committed = if (allocator.dupeSentinel(u8, now, 0)) |text| .{
@@ -254,6 +271,10 @@ pub fn cancel(self: *FieldEditor, allocator: Allocator, detach: bool) void {
     const box = self.box orelse return;
     if (self.initial) |s| allocator.free(s);
     Document.freeChoiceOptions(allocator, self.options);
+    if (self.css) |css| {
+        c.gtk_style_context_remove_provider_for_display(c.gtk_widget_get_display(box), ui.cast(*c.GtkStyleProvider, css));
+        c.g_object_unref(css);
+    }
     if (detach) if (self.canvas) |canvas| {
         const root = c.gtk_widget_get_root(box);
         const focus = if (root) |r| c.gtk_root_get_focus(r) else null;
