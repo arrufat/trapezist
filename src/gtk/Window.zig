@@ -1538,6 +1538,7 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .import_form_data => FormDataActions.importData(self),
         .merge_documents => self.tools.merge(),
         .split_document => self.tools.split(),
+        .compare_documents => self.tools.compare(),
         .compress_document => self.tools.rewrite(.compress),
         .flatten_document => self.tools.rewrite(.flatten),
         .n_up_document => self.tools.rewrite(.n_up),

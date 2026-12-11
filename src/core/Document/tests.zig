@@ -4648,3 +4648,137 @@ test "a scanned page is read, and its words found where they show" {
     try std.testing.expect(found.y0 >= box.y0 - 1 and found.y1 <= box.y1 + 1);
     try std.testing.expect(try findFirst(doc, 0, "Trapezist reads") != null);
 }
+
+test "Files.compare marks replacements, insertions, and removed pages with annotations and outline" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const old_path = tmpPath("trapezist_compare_old.pdf");
+    const new_path = tmpPath("trapezist_compare_new.pdf");
+    const out_path = tmpPath("trapezist_compare_out.pdf");
+    const empty_path = tmpPath("trapezist_compare_empty.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io, old_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, new_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, out_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, empty_path) catch {};
+
+    const old_p1 = "BT /F1 12 Tf 50 700 Td (The quick brown fox jumps over the lazy dog and payment is due net 30 days from invoice date.) Tj 0 -30 Td (Closing terms remain completely unchanged here.) Tj ET";
+    const old_p2 = "BT /F1 12 Tf 50 700 Td (This entire second page will be removed in the new version.) Tj ET";
+    try writePdf(io, old_path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 7 0 R >> >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ old_p1.len, old_p1 }),
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ old_p2.len, old_p2 }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    });
+
+    const new_p1 = "BT /F1 12 Tf 50 700 Td (The quick brown fox jumps over the lazy dog and payment is due net 45 days from invoice date.) Tj 0 -30 Td (Added a brand new paragraph right here in the middle.) Tj 0 -30 Td (Closing terms remain completely unchanged here.) Tj ET";
+    try writePdf(io, new_path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ new_p1.len, new_p1 }),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    });
+
+    try writePdf(io, empty_path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+    });
+
+    const ctx = Document.Files.newContext() orelse return error.OutOfMemory;
+    defer Document.freeContext(ctx);
+
+    try std.testing.expectError(error.OpenFailed, Document.Files.compare(io, ctx, tmpPath("trapezist_does_not_exist.pdf"), null, new_path, null, out_path, .{}, null));
+    try std.testing.expectError(error.NoText, Document.Files.compare(io, ctx, empty_path, null, new_path, null, out_path, .{}, null));
+
+    const summary = try Document.Files.compare(io, ctx, old_path, null, new_path, null, out_path, .{}, null);
+    try std.testing.expectEqual(@as(usize, 1), summary.replaced);
+    try std.testing.expectEqual(@as(usize, 1), summary.inserted);
+    try std.testing.expectEqual(@as(usize, 1), summary.deleted);
+    try std.testing.expectEqual(@as(usize, 1), summary.pages_removed);
+    try std.testing.expectEqual(@as(usize, 0), summary.pages_added);
+
+    const report = try Document.open(alloc, io, out_path, null, &err_buf);
+    defer report.deinit();
+    try std.testing.expectEqual(@as(usize, 2), report.pageCount());
+
+    // Struck out on the old half, highlighted on the new
+    const annots0 = report.getPageAnnots(0);
+    const sheet_w = report.page_sizes[0].width;
+    var strikes0: usize = 0;
+    var highlights0: usize = 0;
+    for (annots0) |a| {
+        if (a.annot_type == .strike_out) {
+            strikes0 += 1;
+            try std.testing.expect(a.rect.x1 < sheet_w / 2);
+        } else if (a.annot_type == .highlight) {
+            highlights0 += 1;
+            try std.testing.expect(a.rect.x0 > sheet_w / 2);
+        }
+    }
+    try std.testing.expect(strikes0 >= 1);
+    try std.testing.expect(highlights0 >= 1);
+
+    // Sheet headings over their changes
+    const outline = report.getOutline();
+    try std.testing.expect(outline.len >= 3);
+    try std.testing.expectEqual(@as(u32, 0), outline[0].depth);
+    try std.testing.expect(std.mem.find(u8, outline[0].title, "Page 1") != null);
+    try std.testing.expectEqual(@as(u32, 1), outline[1].depth);
+    try std.testing.expect(std.mem.find(u8, outline[1].title, "30") != null);
+}
+
+test "Files.compare joins hyphenated words across line breaks and honors custom Labels" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const hyph_path = tmpPath("trapezist_compare_hyph.pdf");
+    const flat_path = tmpPath("trapezist_compare_flat.pdf");
+    const diff_path = tmpPath("trapezist_compare_diff.pdf");
+    const out_path = tmpPath("trapezist_compare_hyph_out.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io, hyph_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, flat_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, diff_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, out_path) catch {};
+
+    const hyph_p1 = "BT /F1 12 Tf 50 700 Td (The agreement docu-) Tj 0 -16 Td (ment is ready for review.) Tj ET";
+    const flat_p1 = "BT /F1 12 Tf 50 700 Td (The agreement document is ready for review.) Tj ET";
+    const diff_p1 = "BT /F1 12 Tf 50 700 Td (The agreement contract is ready for review.) Tj ET";
+
+    inline for (.{ .{ hyph_path, hyph_p1 }, .{ flat_path, flat_p1 }, .{ diff_path, diff_p1 } }) |pair| {
+        try writePdf(io, pair[0], &.{
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ pair[1].len, pair[1] }),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        });
+    }
+
+    const ctx = Document.Files.newContext() orelse return error.OutOfMemory;
+    defer Document.freeContext(ctx);
+
+    const same = try Document.Files.compare(io, ctx, hyph_path, null, flat_path, null, out_path, .{}, null);
+    try std.testing.expectEqual(@as(usize, 0), same.totalChanges());
+
+    // Reordered labels
+    const labels: Document.Files.CompareLabels = .{
+        .replaced = "New %2$s (was %1$s)",
+        .page_pair = "S %d/%d",
+    };
+    const changed = try Document.Files.compare(io, ctx, hyph_path, null, diff_path, null, out_path, labels, null);
+    try std.testing.expectEqual(@as(usize, 1), changed.replaced);
+
+    const report = try Document.open(alloc, io, out_path, null, &err_buf);
+    defer report.deinit();
+    const outline = report.getOutline();
+    try std.testing.expectEqual(@as(usize, 2), outline.len);
+    try std.testing.expectEqualStrings("S 1/1", outline[0].title);
+    try std.testing.expectEqualStrings("New contract (was document)", outline[1].title);
+}

@@ -54,6 +54,7 @@ pub const Action = enum {
     /// Menu only, like the tools below
     merge_documents,
     split_document,
+    compare_documents,
     compress_document,
     flatten_document,
     n_up_document,
@@ -196,6 +197,7 @@ pub const Action = enum {
             .import_form_data => .{ .name = "import-form-data", .pdf = true, .organize = true },
             .merge_documents => .{ .name = "merge", .pdf = true, .organize = true, .files = true },
             .split_document => .{ .name = "split", .pdf = true, .organize = true, .files = true },
+            .compare_documents => .{ .name = "compare", .pdf = true, .organize = true, .files = true },
             .compress_document => .{ .name = "compress", .pdf = true, .organize = true, .files = true },
             .flatten_document => .{ .name = "flatten", .pdf = true, .organize = true, .files = true },
             .n_up_document => .{ .name = "n-up", .pdf = true, .organize = true, .files = true },

@@ -119,7 +119,7 @@ pub const Dest = union(enum) {
 };
 
 /// Caller drops the result
-fn openUnlocked(fz: *Context, path: [*:0]const u8, password: ?[*:0]const u8) mupdf.Error!*Pdf {
+pub fn openUnlocked(fz: *Context, path: [*:0]const u8, password: ?[*:0]const u8) mupdf.Error!*Pdf {
     return openSourceUnlocked(fz, .{ .path = path }, password);
 }
 
@@ -688,9 +688,55 @@ const SheetDoc = struct {
 
     /// A `w` by `h` sheet at the end, drawn by `contents` with `res`
     fn add(self: SheetDoc, fz: *Context, w: f32, h: f32, res: *mc.pdf_obj, contents: *mc.fz_buffer) mupdf.Error!void {
-        const page = try mupdf.call(fz, .pdf_add_page, .{ self.dst, mc.fz_rect{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, @as(c_int, 0), res, contents });
-        defer mc.pdf_drop_obj(fz, page);
-        try mupdf.call(fz, .pdf_insert_page, .{ self.dst, @as(c_int, -1), page });
+        return addPage(fz, self.dst, w, h, res, contents);
+    }
+};
+
+/// A `w` by `h` sheet at the end of `dst`, drawn by `contents` with `res`
+fn addPage(fz: *Context, dst: *Pdf, w: f32, h: f32, res: *mc.pdf_obj, contents: *mc.fz_buffer) mupdf.Error!void {
+    const page = try mupdf.call(fz, .pdf_add_page, .{ dst, mc.fz_rect{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, @as(c_int, 0), res, contents });
+    defer mc.pdf_drop_obj(fz, page);
+    try mupdf.call(fz, .pdf_insert_page, .{ dst, @as(c_int, -1), page });
+}
+
+/// A sheet of `dst` laid out by `layout`, added at the end by `finish`; `deinit` after
+pub const Sheet = struct {
+    dst: *Pdf,
+    layout: Layout,
+    contents: *mc.fz_buffer,
+    xobjects: *mc.pdf_obj,
+
+    pub fn begin(fz: *Context, dst: *Pdf, layout: Layout) mupdf.Error!Sheet {
+        const contents = try mupdf.call(fz, .fz_new_buffer, .{@as(usize, 256)}) orelse return mupdf.fail(fz, "Out of memory");
+        errdefer mc.fz_drop_buffer(fz, contents);
+        const cells: c_int = @as(c_int, layout.cols) * layout.rows;
+        const xobjects = try mupdf.call(fz, .pdf_new_dict, .{ dst, cells }) orelse return mupdf.fail(fz, "Out of memory");
+        return .{ .dst = dst, .layout = layout, .contents = contents, .xobjects = xobjects };
+    }
+
+    pub fn deinit(self: Sheet, fz: *Context) void {
+        mc.pdf_drop_obj(fz, self.xobjects);
+        mc.fz_drop_buffer(fz, self.contents);
+    }
+
+    /// Page `i` of `doc`, its resources grafted by `map`, into cell `slot`
+    pub fn place(self: Sheet, fz: *Context, doc: *Pdf, i: usize, map: *mc.pdf_graft_map, slot: usize, borders: bool) mupdf.Error!Placement {
+        return placePage(fz, doc, i, self.dst, map, self.layout, slot, self.contents, self.xobjects, borders);
+    }
+
+    /// A dashed outline where cell `slot` has no page
+    pub fn markEmpty(self: Sheet, fz: *Context, slot: usize) mupdf.Error!void {
+        const l = self.layout;
+        const cl = l.cell();
+        const at = l.place(slot, cl[0], cl[1]);
+        try appendf(fz, self.contents, "q 0.5 w 0.75 G [4 4] 0 d {d:.3} {d:.3} {d:.3} {d:.3} re S Q\n", .{ at[0], l.height - at[1] - at[3], at[2], at[3] });
+    }
+
+    pub fn finish(self: Sheet, fz: *Context) mupdf.Error!void {
+        const res = try mupdf.call(fz, .pdf_new_dict, .{ self.dst, @as(c_int, 1) }) orelse return mupdf.fail(fz, "Out of memory");
+        defer mc.pdf_drop_obj(fz, res);
+        try mupdf.call(fz, .pdf_dict_puts, .{ res, "XObject", self.xobjects });
+        try addPage(fz, self.dst, self.layout.width, self.layout.height, res, self.contents);
     }
 };
 
@@ -777,21 +823,16 @@ fn nUp(fz: *Context, doc: *Pdf, opts: NUp) mupdf.Error!*Pdf {
     const n: usize = @as(usize, layout.cols) * layout.rows;
     var at: usize = 0;
     while (at < count) : (at += n) {
-        const contents = try mupdf.call(fz, .fz_new_buffer, .{@as(usize, 256)}) orelse return mupdf.fail(fz, "Out of memory");
-        defer mc.fz_drop_buffer(fz, contents);
-        const xobjects = try mupdf.call(fz, .pdf_new_dict, .{ dst, @as(c_int, @intCast(n)) }) orelse return mupdf.fail(fz, "Out of memory");
-        defer mc.pdf_drop_obj(fz, xobjects);
-        for (at..@min(at + n, count)) |i| try placePage(fz, doc, i, dst, sd.map, layout, i - at, contents, xobjects, opts.borders);
-        const res = try mupdf.call(fz, .pdf_new_dict, .{ dst, @as(c_int, 1) }) orelse return mupdf.fail(fz, "Out of memory");
-        defer mc.pdf_drop_obj(fz, res);
-        try mupdf.call(fz, .pdf_dict_puts, .{ res, "XObject", xobjects });
-        try sd.add(fz, layout.width, layout.height, res, contents);
+        const sheet = try Sheet.begin(fz, dst, layout);
+        defer sheet.deinit(fz);
+        for (at..@min(at + n, count)) |i| _ = try sheet.place(fz, doc, i, sd.map, i - at, opts.borders);
+        try sheet.finish(fz);
     }
     return dst;
 }
 
 /// Page `i`'s width and height as shown, turned
-fn shownSize(fz: *Context, doc: *Pdf, i: usize) mupdf.Error![2]f32 {
+pub fn shownSize(fz: *Context, doc: *Pdf, i: usize) mupdf.Error![2]f32 {
     // As pdf_bound_page, without loading the page
     const page = try mupdf.call(fz, .pdf_lookup_page_obj, .{ doc, @as(c_int, @intCast(i)) });
     var box: mc.fz_rect = undefined;
@@ -800,6 +841,23 @@ fn shownSize(fz: *Context, doc: *Pdf, i: usize) mupdf.Error![2]f32 {
     const r = mc.fz_transform_rect(box, ctm);
     return .{ r.x1 - r.x0, r.y1 - r.y0 };
 }
+
+/// Where a page shows on its sheet, to map from the page as shown onto the sheet, y down
+pub const Placement = struct {
+    x: f32,
+    y: f32,
+    scale: f32,
+    shown: mc.fz_rect,
+
+    pub fn mapRect(self: Placement, r: mc.fz_rect) mc.fz_rect {
+        return .{
+            .x0 = self.x + self.scale * (r.x0 - self.shown.x0),
+            .y0 = self.y + self.scale * (r.y0 - self.shown.y0),
+            .x1 = self.x + self.scale * (r.x1 - self.shown.x0),
+            .y1 = self.y + self.scale * (r.y1 - self.shown.y0),
+        };
+    }
+};
 
 /// Page `i` of `doc` as a form in `dst`, its content streams one after another; how
 /// the page is shown, turned, and where; caller drops the form
@@ -834,7 +892,7 @@ fn placePage(
     contents: *mc.fz_buffer,
     xobjects: *mc.pdf_obj,
     borders: bool,
-) mupdf.Error!void {
+) mupdf.Error!Placement {
     const pf = try pageForm(fz, doc, i, dst, map);
     defer mc.pdf_drop_obj(fz, pf.form);
     const shown = pf.shown;
@@ -851,6 +909,7 @@ fn placePage(
     const m = mc.fz_concat(pf.ctm, to_sheet);
     try appendf(fz, contents, "q {d:.4} {d:.4} {d:.4} {d:.4} {d:.4} {d:.4} cm /{s} Do Q\n", .{ m.a, m.b, m.c, m.d, m.e, m.f, name });
     if (borders) try appendf(fz, contents, "q 0.5 w 0 G {d:.3} {d:.3} {d:.3} {d:.3} re S Q\n", .{ at[0], layout.height - at[1] - at[3], at[2], at[3] });
+    return .{ .x = at[0], .y = at[1], .scale = s, .shown = shown };
 }
 
 /// `pdf` written with `opts` to bytes from malloc, after `prefix` if given

@@ -155,6 +155,17 @@ pub fn comboRow(parent: anytype, title: [*:0]const u8, labels: [*:null]const ?[*
     return row;
 }
 
+/// A button labelled `label` at the row's end
+pub fn buttonRow(parent: anytype, title: [*:0]const u8, label: [*:0]const u8) struct { row: *c.AdwActionRow, button: *c.GtkWidget } {
+    const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
+    const button = c.gtk_button_new_with_label(label);
+    c.gtk_widget_set_valign(button, c.GTK_ALIGN_CENTER);
+    c.adw_action_row_add_suffix(row, button);
+    c.adw_action_row_set_activatable_widget(row, button);
+    add(parent, row, title, null);
+    return .{ .row = row, .button = button };
+}
+
 /// A color button at the row's end, without alpha
 pub fn colorRow(parent: anytype, title: [*:0]const u8, rgb: [3]f32) *c.GtkColorDialogButton {
     const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());

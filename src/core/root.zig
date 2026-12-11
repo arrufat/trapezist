@@ -5,6 +5,7 @@ pub const Document = @import("Document.zig");
 pub const mupdf = @import("mupdf.zig");
 pub const geometry = @import("geometry.zig");
 pub const dark = @import("dark.zig");
+pub const diff = @import("diff.zig");
 pub const bookmarks = @import("bookmarks.zig");
 pub const Search = @import("Search.zig");
 pub const Layout = @import("Layout.zig");

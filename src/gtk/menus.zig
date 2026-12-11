@@ -250,12 +250,15 @@ pub const Picked = enum {
     pdfs,
     /// Just one file, a PDF
     one_pdf,
+    /// One or two files, PDFs
+    one_or_two_pdfs,
 
     pub fn suits(self: Picked, total: usize, pdfs: usize) bool {
         return switch (self) {
             .any => total >= 1,
             .pdfs => pdfs >= 1,
             .one_pdf => pdfs == 1 and total == 1,
+            .one_or_two_pdfs => pdfs >= 1 and pdfs <= 2 and total == pdfs,
         };
     }
 };
@@ -267,6 +270,7 @@ pub const tool_sections = [_][]const Tool{
     &.{
         .{ .label = i18n.mark("_Merge PDFs…"), .document = "win.merge", .files = .pdfs, .batch = true },
         .{ .label = i18n.mark("_Split PDF…"), .document = "win.split", .files = .one_pdf },
+        .{ .label = i18n.mark("Compare F_iles…"), .document = "win.compare", .files = .one_or_two_pdfs, .batch = true },
     },
     // The pages' shape
     &.{

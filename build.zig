@@ -220,6 +220,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "geometry-tests", .path = "src/core/geometry.zig" },
         .{ .name = "cache-tests", .path = "src/core/cache.zig" },
         .{ .name = "dark-tests", .path = "src/core/dark.zig" },
+        .{ .name = "diff-tests", .path = "src/core/diff.zig" },
         .{ .name = "page-ranges-tests", .path = "src/core/page_ranges.zig" },
         .{ .name = "page-grid-tests", .path = "src/gtk/PageGrid.zig" },
         .{ .name = "keymap-tests", .path = "src/gtk/keymap.zig" },

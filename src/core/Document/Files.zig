@@ -8,6 +8,7 @@ const Io = std.Io;
 const mc = @import("mupdf_c");
 const mupdf = @import("../mupdf.zig");
 const Write = @import("Write.zig");
+const Compare = @import("Compare.zig");
 
 /// A file written beside `dest`, then moved over it, so that a failure leaves `dest` as it
 /// was, and the file written may be the one read
@@ -100,6 +101,12 @@ pub const Imposition = Write.Imposition;
 pub const NUpLayout = Write.Layout;
 pub const Cut = Write.Cut;
 pub const Poster = Write.Poster;
+pub const CompareSummary = Compare.Summary;
+pub const CompareLabels = Compare.Labels;
+pub const CompareError = Compare.Error;
+
+/// Two PDFs compared by their words, in a report at `dest_path_z`
+pub const compare = Compare.compare;
 
 pub const Encryption = union(enum) {
     keep,

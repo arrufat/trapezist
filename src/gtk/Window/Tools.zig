@@ -165,8 +165,12 @@ sources: std.ArrayList([:0]u8) = .empty,
 /// `sources` is the open document's file
 from_doc: bool = false,
 /// Opens a file chosen on the start page, as entered to unlock it, or the open document,
-/// as it was opened
+/// as it was opened; for Compare, the old version
 password: tools.password.Secret = .{},
+/// For Compare: opens the new version
+password2: tools.password.Secret = .{},
+/// For Compare: the source whose password is being asked
+unlocking: usize = 0,
 /// Owner password, needed to change protection on a PDF with restrictions; empty when
 /// the file's own password suffices
 owner: tools.password.Secret = .{},
@@ -213,6 +217,7 @@ fn forget(self: *Tools) void {
     self.secrets.clear();
     self.owner.clear();
     self.password.clear();
+    self.password2.clear();
     self.pending = .merge;
 }
 
@@ -278,15 +283,16 @@ fn askDest(self: *Tools, title: [*:0]const u8, many: bool, name: [:0]const u8) v
     dialogs.showSaveDialog(self.parentWindow(), dialogs.fileDialog(title, files), name.ptr, Tools, self, onDest);
 }
 
-/// Ask where to write a PDF copy named after the first source with `suffix`, or copies
+/// Ask where to write a PDF named after the last source with `suffix`, or copies
 fn askPdfDest(self: *Tools, title: [*:0]const u8, suffix: []const u8, many: bool) void {
     var name_buf: [256]u8 = undefined;
-    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-{s}.pdf", .{ stem(self.sources.items[0]), suffix }, 0) catch "document.pdf";
+    const last = self.sources.items[self.sources.items.len - 1];
+    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-{s}.pdf", .{ stem(last), suffix }, 0) catch "document.pdf";
     self.askDest(title, many, name);
 }
 
 fn onDest(self: *Tools, dest: [:0]const u8) void {
-    if (self.pending == .rewrite and self.dirty()) {
+    if (self.pending.readsDocument() and self.dirty()) {
         const session = &self.window().session;
         session.save();
         if (session.dirty) return self.forget();
@@ -532,6 +538,101 @@ fn onSplitChosen(self: *Tools, opts: tools.split.Options) void {
     self.askPdfDest(tr("Save Extracted Pages"), "pages", opts.mode != .range);
 }
 
+/// Compare the open PDF as the new version, or the PDFs selected on the start page,
+/// the older first
+pub fn compare(self: *Tools) void {
+    const w = self.window();
+    if (w.doc) |doc| {
+        if (doc.isPdf() and self.useDocument()) {
+            tools.compare.show(w.allocator, self.parent(), null, self.sources.items[0], self.dirty(), Tools, self, onCompareChosen);
+        }
+        return;
+    }
+    var paths = w.start_page.selectedPaths(w.allocator, true);
+    defer paths.deinit(w.allocator);
+    if (!self.ready()) return;
+    var chosen: [2]?[:0]const u8 = .{ null, null };
+    if (paths.items.len >= 2) {
+        chosen = .{ paths.items[0], paths.items[1] };
+        if ((ui.fileModified(paths.items[0]) orelse 0) > (ui.fileModified(paths.items[1]) orelse 0)) std.mem.swap(?[:0]const u8, &chosen[0], &chosen[1]);
+    } else if (paths.items.len == 1) {
+        chosen[1] = paths.items[0];
+    }
+    tools.compare.show(w.allocator, self.parent(), chosen[0], chosen[1], false, Tools, self, onCompareChosen);
+}
+
+fn onCompareChosen(self: *Tools, opts: tools.compare.Options) void {
+    const w = self.window();
+    var open_pw: tools.password.Secret = .{};
+    defer open_pw.clear();
+    if (self.from_doc) open_pw = self.password;
+    self.password.clear();
+    self.password2.clear();
+
+    const open_path = if (self.from_doc) w.session.path else null;
+    const old_is_open = if (open_path) |p| std.mem.eql(u8, p, opts.old) else false;
+    const new_is_open = if (open_path) |p| std.mem.eql(u8, p, opts.new) else false;
+    self.from_doc = old_is_open or new_is_open;
+    if (old_is_open) self.password = open_pw;
+    if (new_is_open) self.password2 = open_pw;
+
+    if (!self.setSources(&.{ opts.old, opts.new })) return self.forget();
+    self.pending = .{ .compare = compareLabels() };
+    self.unlockCompare(0);
+}
+
+fn compareLabels() Document.Files.CompareLabels {
+    return .{
+        // Translators: %s is words quoted from the document
+        .deleted = std.mem.span(tr("Deleted: \"%s\"")),
+        // Translators: %s is words quoted from the document
+        .inserted = std.mem.span(tr("Inserted: \"%s\"")),
+        // Translators: the old words, then the new
+        .replaced = std.mem.span(tr("Replaced \"%s\" with \"%s\"")),
+        // Translators: the old page's number, then the new one's
+        .page_pair = std.mem.span(tr("Page %d → %d")),
+        // Translators: a page of the old version, missing from the new
+        .page_removed = std.mem.span(tr("Page %d (removed)")),
+        // Translators: a page of the new version, not in the old
+        .page_added = std.mem.span(tr("Page %d (added)")),
+        // Translators: the comparison's title; the old file's name, then the new one's
+        .title = std.mem.span(tr("Comparison of %s and %s")),
+    };
+}
+
+/// Opens source `index` of a comparison
+fn compareSecret(self: *Tools, index: usize) *tools.password.Secret {
+    return if (index == 0) &self.password else &self.password2;
+}
+
+/// Ask for the password of each locked source from `index` on, then where to write
+fn unlockCompare(self: *Tools, index: usize) void {
+    if (index >= self.sources.items.len) return self.askPdfDest(tr("Save Comparison"), "compared", false);
+    const path = self.sources.items[index];
+    if (self.compareSecret(index).len == 0) if (Document.Files.newContext()) |ctx| {
+        defer Document.freeContext(ctx);
+        if (Document.Files.inspect(ctx, path)) |info| if (info.needs_password) {
+            self.unlocking = index;
+            var buf: [256]u8 = undefined;
+            const body = i18n.print(&buf, tr("Enter the password to open %s."), .{ui.basename(path).ptr});
+            return dialogs.promptPassword(self.parent(), body.ptr, Tools, self, onComparePassword);
+        };
+    };
+    self.unlockCompare(index + 1);
+}
+
+fn onComparePassword(self: *Tools, pw: [:0]const u8) void {
+    const index = self.unlocking;
+    const ctx = Document.Files.newContext() orelse return self.forget();
+    defer Document.freeContext(ctx);
+    _ = Document.Files.pageCount(ctx, self.sources.items[index], pw) catch {
+        self.forget();
+        return self.window().showToast(tr("Incorrect password"));
+    };
+    self.compareSecret(index).set(pw);
+    self.unlockCompare(index + 1);
+}
+
 // ---- Export ----
 
 /// Write the open document's pages in another format as shown, unsaved changes included,
@@ -685,6 +786,7 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
             i18n.print(&title_buf, rw.kind.texts().progress_many.tr(n), .{n_c}),
         .merge => tr("Merging PDFs…"),
         .split => tr("Splitting PDF…"),
+        .compare => tr("Comparing PDFs…"),
         .recognize => if (n == 1)
             tr("Recognizing text…")
         else
@@ -708,14 +810,18 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
         .sources = sources,
         .dest = dest_copy,
         .password = if (self.owner.len > 0) self.owner else self.password,
+        .password2 = self.password2,
         .before = if (n == 1) ui.fileSize(sources[0]) else null,
     };
-    errdefer job.password.clear();
+    errdefer {
+        job.password.clear();
+        job.password2.clear();
+    }
     job.thread = try std.Thread.spawn(.{}, Job.run, .{job});
     self.job = job;
     w.syncToolActions();
     const recognizing = task == .recognize;
-    w.progress.show(job, title, if (recognizing) &onStopJob else null);
+    w.progress.show(job, title, if (task.cancelable()) &onStopJob else null);
     self.job_done = null;
     if (recognizing and n > 1) self.job_timer = c.g_timeout_add(300, &onJobTick, self);
     // Not reloading the open file as it is written over
@@ -744,6 +850,7 @@ fn endJob(self: *Tools, job: *Job) void {
     self.window().progress.hide(job);
     Document.freeContext(job.ctx);
     job.password.clear();
+    job.password2.clear();
     for (job.sources) |s| a.free(s);
     a.free(job.sources);
     a.free(job.dest);
@@ -765,8 +872,17 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
     const same = self.from_doc and if (session.path) |p| std.mem.eql(u8, p, job.sources[0]) else false;
 
     if (job.task == .recognize and job.canceled()) return w.showToast(tr("Stopped recognizing text"));
+    if (job.task == .compare and (job.canceled() or (if (job.compare_err) |e| e == error.Canceled else false))) return w.showToast(tr("Stopped comparing"));
     if (job.succeeded == 0) {
         if (job.reason()) |r| std.log.warn("task failed: {s}", .{r});
+        if (job.task == .compare) {
+            if (job.compare_err) |err| switch (err) {
+                error.OpenFailed => return w.showToast(tr("Couldn't open the PDF")),
+                error.NoText => return w.showToast(tr("One of the PDFs has no text to compare. Recognize Text first.")),
+                error.TooDifferent => return w.showToast(tr("These PDFs are too different to compare")),
+                else => {},
+            };
+        }
         return w.showToast(tr("Couldn't write the file"));
     }
     var buf: [512]u8 = undefined;
@@ -800,6 +916,19 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
             i18n.print(&buf, tr("Saved %s"), .{name})
         else
             i18n.print(&buf, i18n.trn("Created %d PDF in %s", "Created %d PDFs in %s", job.succeeded), .{ ok_c, name })),
+        .compare => {
+            const target = if (w.doc != null)
+                Window.create(w.allocator, w.io, cast(*c.AdwApplication, c.gtk_window_get_application(self.parentWindow()))) catch w
+            else
+                w;
+            target.session.open(job.dest);
+            const total = job.compare_summary.totalChanges();
+            if (total == 0) {
+                target.showToast(tr("No differences in the text"));
+            } else {
+                target.showToast(i18n.print(&buf, i18n.trn("Found %d change", "Found %d changes", total), .{@as(c_int, @intCast(total))}));
+            }
+        },
         .recognize => w.showToast(if (job.failed > 0)
             i18n.print(&buf, i18n.trn("Recognized text in %d of %d PDF", "Recognized text in %d of %d PDFs", n), .{ ok_c, n_c })
         else if (n == 1)

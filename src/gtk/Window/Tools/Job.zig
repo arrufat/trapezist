@@ -18,6 +18,8 @@ pub const Task = union(enum) {
     merge,
     /// The one source's pages to `dest`, or in parts into the folder `dest`
     split: struct { opts: tools.split.Options, page_count: usize },
+    /// The old and new versions compared in a report at `dest`
+    compare: Document.Files.CompareLabels,
     /// Each source in another format: `dest` for one, else into the folder `dest`; images
     /// always into the folder
     export_files: struct { opts: tools.convert.Options, page_count: usize },
@@ -26,6 +28,16 @@ pub const Task = union(enum) {
     recognize: recognize.Options,
     /// Each source without the text Recognize Text laid over it, likewise
     remove_recognized,
+
+    /// Reads the open document's file, so its unsaved changes are saved first
+    pub fn readsDocument(task: Task) bool {
+        return task == .rewrite or task == .compare;
+    }
+
+    /// Has a Stop button while running
+    pub fn cancelable(task: Task) bool {
+        return task == .recognize or task == .compare;
+    }
 };
 
 owner: *Tools,
@@ -37,13 +49,17 @@ task: Task,
 /// Owned
 sources: [][:0]u8,
 dest: [:0]u8,
-/// Opens the sources
+/// Opens the sources; for Compare, the old version
 password: tools.password.Secret = .{},
+/// For Compare: opens the new version
+password2: tools.password.Secret = .{},
 /// The one source's size, before it may be written over
 before: ?u64 = null,
 /// Set on the thread: sources, or parts of one, done and not
 succeeded: usize = 0,
 failed: usize = 0,
+compare_summary: Document.Files.CompareSummary = .{},
+compare_err: ?Document.Files.CompareError = null,
 message: [256]u8 = @splat(0),
 /// Recognize Text: sources done
 done: std.atomic.Value(usize) = .init(0),
@@ -58,6 +74,7 @@ pub fn run(job: *Job) void {
         .rewrite => |rw| job.runRewrite(rw.kind, rw.opts),
         .merge => job.runMerge(),
         .split => |sp| job.runSplit(sp.opts, sp.page_count),
+        .compare => |labels| job.runCompare(labels),
         .export_files => |ex| job.runExport(ex.opts, ex.page_count),
         .recognize => |opts| job.runRecognize(opts),
         .remove_recognized => job.runRemoveRecognized(),
@@ -163,6 +180,27 @@ fn runSplit(job: *Job, opts: tools.split.Options, page_count: usize) void {
         .each_page => .each_page,
     };
     job.tally(Document.Files.split(job.allocator, job.io, job.ctx, job.sources[0], job.password.nonEmpty(), page_count, how, job.dest));
+}
+
+fn runCompare(job: *Job, labels: Document.Files.CompareLabels) void {
+    const summary = Document.Files.compare(
+        job.io,
+        job.ctx,
+        job.sources[0],
+        job.password.nonEmpty(),
+        job.sources[1],
+        job.password2.nonEmpty(),
+        job.dest,
+        labels,
+        &job.cancel,
+    ) catch |err| {
+        job.compare_err = err;
+        job.failed = 1;
+        job.setError();
+        return;
+    };
+    job.compare_summary = summary;
+    job.succeeded = 1;
 }
 
 fn runExport(job: *Job, opts: tools.convert.Options, page_count: usize) void {

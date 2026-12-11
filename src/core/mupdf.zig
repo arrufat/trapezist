@@ -570,7 +570,7 @@ pub fn embeddedJpeg(ctx: *Ctx, image: *Image) ?[]const u8 {
 }
 
 /// Each text or image block of a page, inside structure blocks too, in reading order
-const Blocks = struct {
+pub const Blocks = struct {
     it: c.fz_stext_page_block_iterator,
 
     pub fn init(page: *StextPage) Blocks {
@@ -636,6 +636,11 @@ pub fn isSpace(char: u21) bool {
     };
 }
 
+/// Spaces, tabs and line breaks
+pub fn isBlank(char: u21) bool {
+    return char == '\t' or char == '\n' or char == '\r' or isSpace(char);
+}
+
 /// Whether `page` has any character but spaces
 pub fn hasText(page: *StextPage) bool {
     var blocks: Blocks = .init(page);
@@ -646,7 +651,7 @@ pub fn hasText(page: *StextPage) bool {
             var ch = line.*.first_char;
             while (ch != null) : (ch = ch.*.next) {
                 const u = std.math.cast(u21, ch.*.c) orelse return true;
-                if (u != '\t' and u != '\n' and u != '\r' and !isSpace(u)) return true;
+                if (!isBlank(u)) return true;
             }
         }
     }
@@ -719,7 +724,7 @@ pub fn lineText(allocator: Allocator, line: *const StextLine) Allocator.Error![:
     return text.toOwnedSliceSentinel(allocator, 0);
 }
 
-fn appendRune(allocator: Allocator, text: *std.ArrayList(u8), rune: c_int) Allocator.Error!void {
+pub fn appendRune(allocator: Allocator, text: *std.ArrayList(u8), rune: c_int) Allocator.Error!void {
     const replacement = std.unicode.replacement_character;
     var buf: [4]u8 = undefined;
     const n = std.unicode.utf8Encode(std.math.cast(u21, rune) orelse replacement, &buf) catch
