@@ -91,6 +91,8 @@ stack: *c.GtkStack,
 canvas: *c.GtkWidget,
 /// The old version's pane left of the pages while comparing
 compare_split: *c.GtkPaned,
+/// Over both versions while comparing, so their pages start level
+compare_bar: *c.GtkBox,
 page_entry: *c.GtkEntry,
 page_total_label: *c.GtkLabel,
 /// In the sidebar's header
@@ -350,8 +352,15 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_paned_set_shrink_start_child(compare_split, 0);
     c.gtk_paned_set_shrink_end_child(compare_split, 0);
     c.gtk_widget_set_hexpand(cast(*c.GtkWidget, compare_split), 1);
+    const compare_bar = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0));
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, compare_bar), 0);
+    const compare_column = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
+    c.gtk_widget_set_hexpand(compare_column, 1);
+    c.gtk_widget_set_vexpand(cast(*c.GtkWidget, compare_split), 1);
+    c.gtk_box_append(cast(*c.GtkBox, compare_column), cast(*c.GtkWidget, compare_bar));
+    c.gtk_box_append(cast(*c.GtkBox, compare_column), cast(*c.GtkWidget, compare_split));
     const viewer_row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
-    c.gtk_box_append(cast(*c.GtkBox, viewer_row), cast(*c.GtkWidget, compare_split));
+    c.gtk_box_append(cast(*c.GtkBox, viewer_row), compare_column);
     c.gtk_box_append(cast(*c.GtkBox, viewer_row), annot_bar.strip);
     const overlay_motion: *c.GtkEventController = c.gtk_event_controller_motion_new().?;
     c.gtk_widget_add_controller(cast(*c.GtkWidget, viewer_overlay), overlay_motion);
@@ -379,6 +388,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .io = io,
         .window = win,
         .compare_split = compare_split,
+        .compare_bar = compare_bar,
         .toast_overlay = toast_overlay,
         .split_view = split_view,
         .sidebar_stack = sidebar_stack,

@@ -56,8 +56,8 @@ err: ?anyerror = null,
 comparison: ?Files.Comparison = null,
 old_doc: ?*Document = null,
 pane: ?*PagePane = null,
-/// The pane with its bar, in the window's split
-box: ?*c.GtkWidget = null,
+/// In the window's compare bar
+bar: ?*c.GtkWidget = null,
 link: ?*c.GtkToggleButton = null,
 /// Each version's marks, by page
 marks: [2]std.ArrayList(Placed) = .{ .empty, .empty },
@@ -264,7 +264,11 @@ pub fn stop(self: *Comparing) void {
     self.join();
     if (self.found) |*f| f.deinit();
     if (self.opened) |d| d.deinit();
-    if (self.box != null) c.gtk_paned_set_start_child(w.compare_split, null);
+    if (self.pane != null) c.gtk_paned_set_start_child(w.compare_split, null);
+    if (self.bar) |bar| {
+        c.gtk_box_remove(w.compare_bar, bar);
+        c.gtk_widget_set_visible(cast(*c.GtkWidget, w.compare_bar), 0);
+    }
     if (self.tab) |t| w.sidebar.removeView(t);
     if (self.old_monitor) |m| m.destroy();
     if (self.pane) |p| p.destroy();
@@ -277,7 +281,6 @@ pub fn stop(self: *Comparing) void {
     for ([_]?[:0]u8{ self.old_path, self.new_path, self.expected }) |p| if (p) |s| w.allocator.free(s);
     self.old_password.clear();
     self.new_password.clear();
-    if (self.box) |box| c.g_object_unref(box);
     self.* = .{};
     Window.queueCanvasDraw(w);
 }
@@ -355,13 +358,10 @@ fn show(self: *Comparing, w: *Window) !void {
     connect(done, "clicked", &onDone, self);
     c.gtk_box_append(cast(*c.GtkBox, bar), done);
 
-    const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
-    c.gtk_box_append(cast(*c.GtkBox, box), bar);
-    c.gtk_widget_set_vexpand(pane.root, 1);
-    c.gtk_box_append(cast(*c.GtkBox, box), pane.root);
-    _ = c.g_object_ref_sink(box);
-    self.box = box;
-    c.gtk_paned_set_start_child(w.compare_split, box);
+    self.bar = bar;
+    c.gtk_box_append(w.compare_bar, bar);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, w.compare_bar), 1);
+    c.gtk_paned_set_start_child(w.compare_split, pane.root);
     const width = c.gtk_widget_get_width(cast(*c.GtkWidget, w.compare_split));
     c.gtk_paned_set_position(w.compare_split, @divTrunc(width * 9, 20));
     self.makeTab(w);
