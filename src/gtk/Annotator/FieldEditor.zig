@@ -1,5 +1,5 @@
-//! On-page form field editor: a text box over a text field, a drop-down over a choice
-//! field, or a focus ring around a checkbox or radio button. Tab and Shift+Tab move
+//! On-page form field editor: a text box over a text field, a menu of its entries over a
+//! choice field, or a focus ring around a checkbox or radio button. Tab and Shift+Tab move
 //! between fields.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -51,12 +51,12 @@ canvas: ?*c.GtkWidget = null,
 box: ?*c.GtkWidget = null,
 /// Text fields only
 entry: ?*c.GtkWidget = null,
-/// Choice fields only
-drop_down: ?*c.GtkWidget = null,
+/// Choice fields only: the button opening the entries
+choice_btn: ?*c.GtkWidget = null,
+/// Choice fields only: its state is the chosen value, "" for none; owned
+choose: ?*c.GSimpleAction = null,
 /// A choice field's entries; owned
 options: []Document.ChoiceOption = &.{},
-/// The entry shown when the editor opened; entry 0 is None, then the options
-start_entry: c.guint = 0,
 field: Field = undefined,
 /// Text when the editor opened; owned
 initial: ?[:0]u8 = null,
@@ -107,8 +107,8 @@ pub fn begin(
     );
 
     var entry: ?*c.GtkWidget = null;
-    var drop_down: ?*c.GtkWidget = null;
-    var start_entry: c.guint = 0;
+    var choice_btn: ?*c.GtkWidget = null;
+    var choose: ?*c.GSimpleAction = null;
     switch (field.kind) {
         .text => {
             const e = c.gtk_text_new();
@@ -139,21 +139,56 @@ pub fn begin(
             c.gtk_widget_insert_action_group(box, "field", ui.cast(*c.GActionGroup, group));
         },
         .choice => {
-            const labels = c.gtk_string_list_new(null).?;
-            // A drop-down always shows an entry, and GTK picks the first should none be
-            // chosen: so first None, which also clears the field
-            c.gtk_string_list_append(labels, tr("None"));
-            for (options) |o| c.gtk_string_list_append(labels, o.label.ptr);
-            start_entry = for (options, 1..) |o, i| {
-                if (std.mem.eql(u8, o.value, text)) break @intCast(i);
-            } else 0;
-            // Takes the list
-            const d = c.gtk_drop_down_new(ui.cast(*c.GListModel, labels), null);
-            c.gtk_drop_down_set_selected(ui.cast(*c.GtkDropDown, d), start_entry);
-            c.gtk_widget_set_hexpand(d, 1);
-            c.gtk_box_append(ui.cast(*c.GtkBox, box), d);
-            ui.connect(d, "notify::selected", &onSelected, self);
-            drop_down = d;
+            // A menu rather than a GtkDropDown, which always shows an entry: so no
+            // entry is checked until one is chosen, and Clear empties the field
+            const menu = c.g_menu_new().?;
+            defer c.g_object_unref(menu);
+            const entries = c.g_menu_new().?;
+            defer c.g_object_unref(entries);
+            var label_text: [*:0]const u8 = "";
+            for (options) |o| {
+                // An empty value would look chosen while none is
+                if (o.value.len == 0) continue;
+                const item = c.g_menu_item_new(o.label.ptr, null).?;
+                defer c.g_object_unref(item);
+                c.g_menu_item_set_action_and_target_value(item, "field.choose", c.g_variant_new_string(o.value.ptr));
+                c.g_menu_append_item(entries, item);
+                if (std.mem.eql(u8, o.value, text)) label_text = o.label.ptr;
+            }
+            c.g_menu_append_section(menu, null, ui.cast(*c.GMenuModel, entries));
+            if (text.len > 0) {
+                const clear = c.g_menu_new().?;
+                defer c.g_object_unref(clear);
+                c.g_menu_append(clear, tr("_Clear"), "field.clear");
+                c.g_menu_append_section(menu, null, ui.cast(*c.GMenuModel, clear));
+            }
+
+            const label = c.gtk_label_new(label_text);
+            c.gtk_label_set_xalign(ui.cast(*c.GtkLabel, label), 0);
+            c.gtk_label_set_ellipsize(ui.cast(*c.GtkLabel, label), c.PANGO_ELLIPSIZE_END);
+            c.gtk_widget_set_hexpand(label, 1);
+            const content = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 4);
+            c.gtk_box_append(ui.cast(*c.GtkBox, content), label);
+            c.gtk_box_append(ui.cast(*c.GtkBox, content), c.gtk_image_new_from_icon_name("pan-down-symbolic"));
+            const btn = c.gtk_menu_button_new();
+            c.gtk_menu_button_set_child(ui.cast(*c.GtkMenuButton, btn), content);
+            c.gtk_menu_button_set_menu_model(ui.cast(*c.GtkMenuButton, btn), ui.cast(*c.GMenuModel, menu));
+            c.gtk_widget_add_css_class(btn, "tpz-field-choice");
+            c.gtk_widget_set_hexpand(btn, 1);
+            c.gtk_box_append(ui.cast(*c.GtkBox, box), btn);
+            choice_btn = btn;
+
+            const group = c.g_simple_action_group_new();
+            defer c.g_object_unref(group);
+            const value = c.g_variant_new_string(initial.ptr);
+            choose = c.g_simple_action_new_stateful("choose", c.g_variant_get_type(value), value);
+            ui.connect(choose.?, "activate", &onChoose, self);
+            c.g_action_map_add_action(ui.cast(*c.GActionMap, group), ui.cast(*c.GAction, choose.?));
+            const clear = c.g_simple_action_new("clear", null);
+            defer c.g_object_unref(clear);
+            ui.connect(clear, "activate", &onClear, self);
+            c.g_action_map_add_action(ui.cast(*c.GActionMap, group), ui.cast(*c.GAction, clear));
+            c.gtk_widget_insert_action_group(box, "field", ui.cast(*c.GActionGroup, group));
         },
         .toggle => {
             // A focus ring; the box is transparent
@@ -168,9 +203,9 @@ pub fn begin(
         .canvas = canvas,
         .box = box,
         .entry = entry,
-        .drop_down = drop_down,
+        .choice_btn = choice_btn,
+        .choose = choose,
         .options = if (field.kind == .choice) options else &.{},
-        .start_entry = start_entry,
         .field = field,
         .initial = initial,
         .css = css,
@@ -183,20 +218,20 @@ pub fn begin(
 }
 
 pub fn grabFocus(self: *FieldEditor) void {
-    const target = self.entry orelse self.drop_down orelse self.box orelse return;
+    const target = self.entry orelse self.choice_btn orelse self.box orelse return;
     _ = c.gtk_widget_grab_focus(target);
 }
 
 /// Show a choice field's entries, once the editor is laid out
 pub fn popup(self: *FieldEditor) void {
-    const d = self.drop_down orelse return;
-    _ = c.g_idle_add(&onPopupIdle, c.g_object_ref(d));
+    const btn = self.choice_btn orelse return;
+    _ = c.g_idle_add(&onPopupIdle, c.g_object_ref(btn));
 }
 
 fn onPopupIdle(data: ?*anyopaque) callconv(.c) c.gboolean {
-    const d = ui.cast(*c.GtkWidget, data.?);
-    defer c.g_object_unref(d);
-    if (c.gtk_widget_get_mapped(d) != 0) _ = c.gtk_widget_activate(d);
+    const btn = ui.cast(*c.GtkWidget, data.?);
+    defer c.g_object_unref(btn);
+    if (c.gtk_widget_get_mapped(btn) != 0) c.gtk_menu_button_popup(ui.cast(*c.GtkMenuButton, btn));
     return 0;
 }
 
@@ -247,15 +282,13 @@ pub fn finish(self: *FieldEditor, allocator: Allocator) ?Committed {
     if (!self.isActive()) return null;
     const field = self.field;
     const initial = self.initial orelse "";
+    var state: ?*c.GVariant = null;
+    defer if (state) |v| c.g_variant_unref(v);
     const now: [:0]const u8 = if (self.entry) |e|
         std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, e)))
-    else if (self.drop_down) |d| blk: {
-        const shown = c.gtk_drop_down_get_selected(ui.cast(*c.GtkDropDown, d));
-        // A value not among the entries stays until another is chosen
-        if (shown == self.start_entry) break :blk initial;
-        if (shown == 0) break :blk "";
-        const i: usize = shown - 1;
-        break :blk if (i < self.options.len) self.options[i].value else initial;
+    else if (self.choose) |a| blk: {
+        state = c.g_action_get_state(ui.cast(*c.GAction, a));
+        break :blk std.mem.span(@as([*:0]const u8, c.g_variant_get_string(state, null)));
     } else initial;
     const result: ?Committed = if (allocator.dupeSentinel(u8, now, 0)) |text| .{
         .field = field,
@@ -271,6 +304,7 @@ pub fn cancel(self: *FieldEditor, allocator: Allocator, detach: bool) void {
     const box = self.box orelse return;
     if (self.initial) |s| allocator.free(s);
     Document.freeChoiceOptions(allocator, self.options);
+    if (self.choose) |a| c.g_object_unref(a);
     if (self.css) |css| {
         c.gtk_style_context_remove_provider_for_display(c.gtk_widget_get_display(box), ui.cast(*c.GtkStyleProvider, css));
         c.g_object_unref(css);
@@ -290,13 +324,20 @@ pub fn cancel(self: *FieldEditor, allocator: Allocator, detach: bool) void {
 
 fn onClear(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*FieldEditor, data.?);
+    if (self.choose) |a| return self.chooseValue(a, c.g_variant_new_string("").?);
     const entry = self.entry orelse return;
     c.gtk_editable_set_text(ui.cast(*c.GtkEditable, entry), "");
     self.grabFocus();
 }
 
-fn onSelected(_: *c.GtkDropDown, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
+fn onChoose(action: *c.GSimpleAction, value: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*FieldEditor, data.?);
+    self.chooseValue(action, value orelse return);
+}
+
+/// Keep `value` as the choice field's, and close
+fn chooseValue(self: *FieldEditor, action: *c.GSimpleAction, value: *c.GVariant) void {
+    c.g_simple_action_set_state(action, value);
     if (self.on_action) |f| f(self.owner, .done);
 }
 

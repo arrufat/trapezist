@@ -2329,7 +2329,7 @@ test "a drop-down is added, given entries, filled, and loses a value no longer o
 
     try doc.setTextWidgetValue(0, choice, "es");
     try std.testing.expectEqualStrings("es", doc.findAnnot(.{ .page_index = 0, .obj_num = choice }).?.contents.?);
-    // None, as the drop-down offers it, clears it
+    // Clear, as the drop-down offers it, empties it
     try doc.setTextWidgetValue(0, choice, "");
     const cleared = doc.findAnnot(.{ .page_index = 0, .obj_num = choice }).?.contents;
     try std.testing.expect(cleared == null or cleared.?.len == 0);
