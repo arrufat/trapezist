@@ -48,7 +48,7 @@ pub fn show(
     comptime onChosen: fn (*T, Options) void,
 ) void {
     const state = allocator.create(State) catch return;
-    const d = tools.Dialog.create(tr("Compare Files"), tr("_Compare…"), unsaved);
+    const d = tools.Dialog.create(tr("Compare Files"), tr("_Compare"), unsaved);
     d.setWidth(520);
     const group = d.group(tr("Documents"), tr("Deletions appear on the left, insertions on the right"));
     const swap = c.gtk_button_new_with_mnemonic(tr("_Swap"));

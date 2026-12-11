@@ -86,7 +86,7 @@ pub fn destroy(self: *PagePane) void {
     c.g_object_unref(self.root);
     self.cache.deinit();
     self.layout.deinit();
-    for (self.completed.items) |item| item.pixmap.deinit();
+    // Their samples went to textures
     self.completed.deinit(self.allocator);
     self.allocator.destroy(self);
 }

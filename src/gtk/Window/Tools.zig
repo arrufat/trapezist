@@ -626,7 +626,33 @@ fn onCompareChosen(self: *Tools, opts: tools.compare.Options) void {
     self.from_doc = if (open_path) |p| std.mem.eql(u8, p, opts.old) or std.mem.eql(u8, p, opts.new) else false;
     if (!self.setSources(&.{ opts.old, opts.new })) return self.forget();
     self.pending = .{ .compare = compareLabels() };
-    self.unlockSources(askCompareDest);
+    self.unlockSources(review);
+}
+
+/// Review the new version in a window, the old one beside it
+fn review(self: *Tools) void {
+    const w = self.window();
+    defer self.forget();
+    const old = self.sources.items[0];
+    const new = self.sources.items[1];
+    if (w.doc != null) if (w.session.path) |open_path| if (std.mem.eql(u8, open_path, new)) {
+        return w.comparing.start(w, old, self.passwordOf(0));
+    };
+    const target = if (w.doc == null) w else Window.create(w.allocator, w.io, cast(*c.AdwApplication, c.gtk_window_get_application(self.parentWindow()))) catch {
+        return w.showToast(tr("Couldn't open the PDF"));
+    };
+    target.comparing.expect(target, old, self.passwordOf(0), new);
+    target.session.openUnlocked(new, self.passwordOf(1));
+}
+
+/// Write the report of comparing `old` with `new`, the open document
+pub fn saveComparisonReport(self: *Tools, old: [:0]const u8, old_password: ?[:0]const u8, new: [:0]const u8, new_password: ?[:0]const u8) void {
+    if (!self.ready() or !self.setSources(&.{ old, new })) return self.forget();
+    if (old_password) |pw| self.passwords.items[0].set(pw);
+    if (new_password) |pw| self.passwords.items[1].set(pw);
+    self.from_doc = true;
+    self.pending = .{ .compare = compareLabels() };
+    self.askCompareDest();
 }
 
 fn askCompareDest(self: *Tools) void {
@@ -935,6 +961,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
         else
             i18n.print(&buf, i18n.trn("Created %d PDF in %s", "Created %d PDFs in %s", job.succeeded), .{ ok_c, name })),
         .compare => {
+            if (w.comparing.active()) return w.showToast(i18n.print(&buf, tr("Saved %s"), .{name}));
             if (job.compare_summary.identical()) {
                 const names = .{ ui.basename(job.sources[0]).ptr, ui.basename(job.sources[1]).ptr };
                 // Translators: the old file's name, then the new one's

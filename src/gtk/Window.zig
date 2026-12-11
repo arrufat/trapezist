@@ -23,6 +23,7 @@ const TableActions = @import("Window/TableActions.zig");
 const FormDataActions = @import("Window/FormDataActions.zig");
 const Tools = @import("Window/Tools.zig");
 const Cropping = @import("Window/Cropping.zig");
+const Comparing = @import("Window/Comparing.zig");
 const Recognizing = @import("Window/Recognizing.zig");
 const Progress = @import("Window/Progress.zig");
 const Bookmarks = @import("Window/Bookmarks.zig");
@@ -88,6 +89,8 @@ title_stack: *c.GtkStack,
 header_search: HeaderSearch,
 stack: *c.GtkStack,
 canvas: *c.GtkWidget,
+/// The old version's pane left of the pages while comparing
+compare_split: *c.GtkPaned,
 page_entry: *c.GtkEntry,
 page_total_label: *c.GtkLabel,
 /// In the sidebar's header
@@ -127,6 +130,7 @@ tables: TableActions = .{},
 /// The Tools menu's rewrites of the PDF
 tools: Tools = .{},
 cropping: Cropping = .{},
+comparing: Comparing = .{},
 recognizing: Recognizing = .{},
 bookmarks: Bookmarks = .{},
 layout: Layout,
@@ -341,8 +345,13 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     // The annotation tools' options over the pages' top, the tools right of them
     c.gtk_overlay_add_overlay(viewer_overlay, annot_bar.pill);
     c.gtk_widget_set_hexpand(cast(*c.GtkWidget, viewer_overlay), 1);
+    const compare_split = cast(*c.GtkPaned, c.gtk_paned_new(c.GTK_ORIENTATION_HORIZONTAL));
+    c.gtk_paned_set_end_child(compare_split, cast(*c.GtkWidget, viewer_overlay));
+    c.gtk_paned_set_shrink_start_child(compare_split, 0);
+    c.gtk_paned_set_shrink_end_child(compare_split, 0);
+    c.gtk_widget_set_hexpand(cast(*c.GtkWidget, compare_split), 1);
     const viewer_row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
-    c.gtk_box_append(cast(*c.GtkBox, viewer_row), cast(*c.GtkWidget, viewer_overlay));
+    c.gtk_box_append(cast(*c.GtkBox, viewer_row), cast(*c.GtkWidget, compare_split));
     c.gtk_box_append(cast(*c.GtkBox, viewer_row), annot_bar.strip);
     const overlay_motion: *c.GtkEventController = c.gtk_event_controller_motion_new().?;
     c.gtk_widget_add_controller(cast(*c.GtkWidget, viewer_overlay), overlay_motion);
@@ -369,6 +378,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .allocator = allocator,
         .io = io,
         .window = win,
+        .compare_split = compare_split,
         .toast_overlay = toast_overlay,
         .split_view = split_view,
         .sidebar_stack = sidebar_stack,
@@ -564,6 +574,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     if (keep == null) {
         _ = c.gtk_widget_grab_focus(self.canvas);
     }
+    self.comparing.documentShown(self);
 }
 
 pub fn closeDocument(self: *Window, update_ui: bool) void {
@@ -571,6 +582,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     self.tools.exporting.stop(update_ui);
     self.cropping.stop(false);
     self.recognizing.stop(false);
+    self.comparing.documentClosed();
     // The Properties dialog edits this document, so close it first
     if (self.properties_dialog) |dialog| {
         c.g_object_remove_weak_pointer(@ptrCast(dialog), @ptrCast(&self.properties_dialog));
@@ -1557,6 +1569,7 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
             // Dark mode is part of the cache key: toggling back reuses cached textures
             self.dark_mode = !self.dark_mode;
             menus.setToggle(self.window, "dark-mode", self.dark_mode, true);
+            self.comparing.setDark(self.dark_mode);
             self.restartRenders();
         },
         .toggle_link_highlights => {
@@ -1724,6 +1737,7 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
             draw.rectOutline(snapshot, r.x, r.y, r.w, r.h, 1.0, .{ color[0], color[1], color[2], 0.9 });
         };
 
+        self.comparing.drawPage(snapshot, .new, p, rx, ry, &self.layout);
         self.annotator.drawPage(snapshot, p, rx, ry);
     }
     self.annotator.drawSelection(snapshot);
@@ -1843,6 +1857,24 @@ fn onCanvasScroll(userdata: ?*anyopaque, _: f64, scroll_y: f64) void {
     self.updatePageIndicator(scroll_y);
     self.updateChapter(scroll_y);
     self.scheduleVisibleRenders();
+    self.comparing.follow(.new);
+}
+
+pub fn queueCanvasDraw(self: *Window) void {
+    Canvas.queueDraw(self.canvas);
+}
+
+/// The page and unrotated page y at `fraction` down the view
+pub fn spotAt(self: *const Window, fraction: f64) PagePane.Spot {
+    const s = self.layout.spotAtY(self.scrollPos().y + fraction * self.layout.viewport_height);
+    return .{ .page = s.page, .y_pt = s.y_pt };
+}
+
+/// Scroll so page y `y_pt` of `page` is `fraction` down the view
+pub fn scrollToSpot(self: *Window, page: usize, y_pt: f32, fraction: f64) void {
+    if (self.layout.pageCount() == 0) return;
+    const y = self.layout.yOfSpot(page, y_pt) - fraction * self.layout.viewport_height;
+    self.scrollToView(self.scrollPos().x, @max(0, y), @min(page, self.layout.pageCount() - 1));
 }
 
 fn onCanvasScaleChanged(userdata: ?*anyopaque, scale: f64) void {
@@ -2635,6 +2667,7 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     // Out of `refreshRecents` and `reflowAllBooks`
     c.g_object_set_data(cast(*c.GObject, self.window), WINDOW_KEY, null);
+    self.comparing.stop();
     self.page_zoom.deinit();
     if (self.zoom_label_idle != 0) _ = c.g_source_remove(self.zoom_label_idle);
     self.zoom_label_idle = 0;
