@@ -1,4 +1,5 @@
-//! Word diff of two documents, linear-space Myers, and the pairing of their pages
+//! Word diff of two documents, linear-space Myers held in place by the words found once
+//! in each, as in patience diff, and the pairing of their pages
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -15,7 +16,9 @@ pub const Run = struct {
 
 pub const max_edit_distance: usize = 50_000;
 
-/// Shorter equal runs between two changes join them, so a reworded sentence is one change
+/// Shorter equal runs between two changes join them, so a reworded sentence is one change;
+/// so do those at most half as long as the changes on either side: scattered words that
+/// happen to match within rewritten or added text, not a sentence left as it was
 const min_equal_bridge: usize = 3;
 
 pub const Error = error{ OutOfMemory, TooDifferent, Canceled };
@@ -59,7 +62,7 @@ pub fn diffWithLimit(allocator: Allocator, a: []const u64, b: []const u64, d_lim
         .cancel = cancel,
         .out = &raw,
     };
-    try ctx.diffRange(0, a.len, 0, b.len, d_limit);
+    try ctx.anchored(0, a.len, 0, b.len, d_limit, max_anchor_depth);
     return cleanup(allocator, raw.items);
 }
 
@@ -90,6 +93,64 @@ fn commonEnds(a: []const u64, b: []const u64, a0: usize, a1: usize, b0: usize, b
     return .{ .pre = pre, .suf = suf };
 }
 
+/// How many times a range is split again at the words found once in each of its parts
+const max_anchor_depth = 4;
+
+const Pair = struct { a: usize, b: usize };
+
+/// The words found once in `a` and once in `b`, as positions in each, keeping the longest
+/// run of them in the same order in both; caller frees
+fn uniquePairs(allocator: Allocator, a: []const u64, b: []const u64) Allocator.Error![]Pair {
+    const Seen = struct { in_a: u32 = 0, in_b: u32 = 0, a: usize = 0, b: usize = 0 };
+    var seen: std.AutoHashMapUnmanaged(u64, Seen) = .empty;
+    defer seen.deinit(allocator);
+    for (a, 0..) |h, i| {
+        const gop = try seen.getOrPut(allocator, h);
+        if (!gop.found_existing) gop.value_ptr.* = .{};
+        gop.value_ptr.in_a +|= 1;
+        gop.value_ptr.a = i;
+    }
+    for (b, 0..) |h, j| if (seen.getPtr(h)) |e| {
+        e.in_b +|= 1;
+        e.b = j;
+    };
+    var pairs: std.ArrayList(Pair) = .empty;
+    defer pairs.deinit(allocator);
+    // In `b`'s order, so the longest run with `a` increasing is the one kept
+    for (b) |h| if (seen.get(h)) |e| if (e.in_a == 1 and e.in_b == 1) try pairs.append(allocator, .{ .a = e.a, .b = e.b });
+    return longestIncreasing(allocator, pairs.items);
+}
+
+/// The longest run of `pairs`, sorted by `b`, whose `a` increases too, by patience
+/// sorting; caller frees
+fn longestIncreasing(allocator: Allocator, pairs: []const Pair) Allocator.Error![]Pair {
+    // tops[k]: the pair ending the best run of length k + 1 found so far
+    const tops = try allocator.alloc(usize, pairs.len);
+    defer allocator.free(tops);
+    const prev = try allocator.alloc(?usize, pairs.len);
+    defer allocator.free(prev);
+    var piles: usize = 0;
+    for (pairs, 0..) |p, i| {
+        var lo: usize = 0;
+        var hi = piles;
+        while (lo < hi) {
+            const mid = (lo + hi) / 2;
+            if (pairs[tops[mid]].a < p.a) lo = mid + 1 else hi = mid;
+        }
+        tops[lo] = i;
+        prev[i] = if (lo > 0) tops[lo - 1] else null;
+        if (lo == piles) piles += 1;
+    }
+    const out = try allocator.alloc(Pair, piles);
+    var at: ?usize = if (piles > 0) tops[piles - 1] else null;
+    var k = piles;
+    while (at) |i| : (at = prev[i]) {
+        k -= 1;
+        out[k] = pairs[i];
+    }
+    return out;
+}
+
 const Snake = struct {
     x0: usize,
     y0: usize,
@@ -118,6 +179,32 @@ const Myers = struct {
             }
         }
         try self.out.append(self.allocator, run);
+    }
+
+    /// Diff the ranges in the parts between the words found once in each, which stay
+    /// paired: in repetitive text the fewest edits can otherwise pair the wrong lines
+    fn anchored(self: *Myers, init_a0: usize, init_a1: usize, init_b0: usize, init_b1: usize, d_limit: usize, depth: usize) Error!void {
+        if (isCanceled(self.cancel)) return error.Canceled;
+        const ends = commonEnds(self.a, self.b, init_a0, init_a1, init_b0, init_b1);
+        const a0 = init_a0 + ends.pre;
+        const b0 = init_b0 + ends.pre;
+        const a1 = init_a1 - ends.suf;
+        const b1 = init_b1 - ends.suf;
+        const pairs: []const Pair = if (depth == 0 or a0 == a1 or b0 == b1) &.{} else try uniquePairs(self.allocator, self.a[a0..a1], self.b[b0..b1]);
+        defer self.allocator.free(pairs);
+        if (pairs.len == 0) return self.diffRange(init_a0, init_a1, init_b0, init_b1, d_limit);
+
+        try self.emit(.{ .op = .equal, .a = init_a0, .b = init_b0, .len = ends.pre });
+        var pa = a0;
+        var pb = b0;
+        for (pairs) |p| {
+            try self.anchored(pa, a0 + p.a, pb, b0 + p.b, d_limit, depth - 1);
+            try self.emit(.{ .op = .equal, .a = a0 + p.a, .b = b0 + p.b, .len = 1 });
+            pa = a0 + p.a + 1;
+            pb = b0 + p.b + 1;
+        }
+        try self.anchored(pa, a1, pb, b1, d_limit, depth - 1);
+        try self.emit(.{ .op = .equal, .a = a1, .b = b1, .len = ends.suf });
     }
 
     fn diffRange(self: *Myers, init_a0: usize, init_a1: usize, init_b0: usize, init_b1: usize, d_limit: usize) Error!void {
@@ -239,6 +326,18 @@ const Myers = struct {
 
 /// `runs` with short equal runs between changes joined into them, each change a
 /// deletion, an insertion, or a deletion then an insertion
+/// Words changed by the deletions and insertions `runs` starts with, the larger side
+fn changeSize(runs: []const Run) usize {
+    var deleted: usize = 0;
+    var inserted: usize = 0;
+    for (runs) |r| switch (r.op) {
+        .delete => deleted += r.len,
+        .insert => inserted += r.len,
+        .equal => break,
+    };
+    return @max(deleted, inserted);
+}
+
 fn cleanup(allocator: Allocator, runs: []const Run) Allocator.Error![]Run {
     var out: std.ArrayList(Run) = .empty;
     errdefer out.deinit(allocator);
@@ -268,7 +367,9 @@ fn cleanup(allocator: Allocator, runs: []const Run) Allocator.Error![]Run {
                     i += 1;
                 },
                 .equal => {
-                    if (r.len < min_equal_bridge and i + 1 < runs.len and runs[i + 1].op != .equal) {
+                    const changed = @max(a_end - a_start, b_end - b_start);
+                    const next = changeSize(runs[i + 1 ..]);
+                    if (next > 0 and (r.len < min_equal_bridge or (2 * r.len <= changed and 2 * r.len <= next))) {
                         a_end = r.a + r.len;
                         b_end = r.b + r.len;
                         i += 1;
@@ -502,6 +603,55 @@ test "short-equality cleanup absorbs <3-word bridge but keeps >=3-word bridge" {
     try verifyPatch(&a2, &b2, runs2);
     try std.testing.expectEqual(7, runs2.len);
     try std.testing.expectEqual(Run{ .op = .equal, .a = 4, .b = 4, .len = 3 }, runs2[3]);
+
+    // As is one at most half as long as the changes on both sides of it
+    const a3 = [_]u64{ 1, 2, 3, 100, 101, 102, 103, 104, 105, 10, 11, 12, 200, 201, 202, 203, 204, 205, 4, 5, 6 };
+    const b3 = [_]u64{ 1, 2, 3, 110, 111, 112, 113, 114, 115, 10, 11, 12, 210, 211, 212, 213, 214, 215, 4, 5, 6 };
+    const runs3 = try diff(std.testing.allocator, &a3, &b3, null);
+    defer std.testing.allocator.free(runs3);
+    try verifyPatch(&a3, &b3, runs3);
+    try std.testing.expectEqual(4, runs3.len);
+}
+
+test "words found once in each keep repetitive text paired as written" {
+    const allocator = std.testing.allocator;
+    // Numbered sections of lines drawn from the same few words; the new version inserts
+    // a section of them, and drops lines from the one after it
+    const vocab = "the parties agree that the supplier shall deliver the goods within thirty days of the order and the buyer shall pay the invoice within sixty days of delivery unless otherwise agreed in writing";
+    var words: std.ArrayList(u64) = .empty;
+    defer words.deinit(allocator);
+    var it = std.mem.tokenizeScalar(u8, vocab, ' ');
+    while (it.next()) |w| try words.append(allocator, std.hash.Wyhash.hash(0, w));
+    const Text = struct {
+        fn section(list: *std.ArrayList(u64), vocabulary: []const u64, heading: u64, seed: usize, lines: usize, skip: [2]usize) !void {
+            try list.appendSlice(std.testing.allocator, &.{ 1000, heading });
+            for (0..lines) |i| {
+                if (i >= skip[0] and i < skip[1]) continue;
+                for (0..9) |j| try list.append(std.testing.allocator, vocabulary[(seed + i * 3 + j) % vocabulary.len]);
+            }
+        }
+    };
+    var a: std.ArrayList(u64) = .empty;
+    defer a.deinit(allocator);
+    var b: std.ArrayList(u64) = .empty;
+    defer b.deinit(allocator);
+    for (0..4) |p| try Text.section(&a, words.items, 1 + p, p * 7, 40, .{ 0, 0 });
+    for (0..2) |p| try Text.section(&b, words.items, 1 + p, p * 7, 40, .{ 0, 0 });
+    try Text.section(&b, words.items, 99, 99, 30, .{ 0, 0 });
+    const third_b = b.items.len + 1;
+    try Text.section(&b, words.items, 3, 14, 40, .{ 20, 23 });
+    try Text.section(&b, words.items, 4, 21, 40, .{ 0, 0 });
+
+    const runs = try diff(allocator, a.items, b.items, null);
+    defer allocator.free(runs);
+    try verifyPatch(a.items, b.items, runs);
+    // The third heading's number stays paired with itself
+    const third_a = 2 * (2 + 40 * 9) + 1;
+    var paired = false;
+    for (runs) |r| if (r.op == .equal and r.a <= third_a and third_a < r.a + r.len) {
+        paired = r.b + (third_a - r.a) == third_b;
+    };
+    try std.testing.expect(paired);
 }
 
 test "edit distance cap returns TooDifferent" {
