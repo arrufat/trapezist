@@ -228,6 +228,7 @@ pub fn reset(self: *Annotator, update_ui: bool) void {
     self.cancelPaste();
     self.dropLinking();
     self.field_editor.cancel(self.window().allocator, update_ui);
+    self.radio_join = null;
     self.comments.cancel();
     self.inline_text.cancel(update_ui);
     self.ink.clear();
@@ -250,6 +251,7 @@ pub fn setTool(self: *Annotator, tool: Tool) void {
     const w = self.window();
     // Commit what the tool was making; it stays selected for the Select tool
     self.finishInlineText();
+    self.finishField();
     self.finishPolygon();
     if (tool != self.tool) self.commitInk();
     self.tool = tool;
@@ -287,6 +289,7 @@ pub fn updateUndoRedoState(self: *Annotator) void {
 pub fn undo(self: *Annotator) void {
     const w = self.window();
     self.finishInlineText();
+    self.finishField();
     // Mid-drawing, undo the last uncommitted stroke first
     if (self.ink.hasStrokes()) {
         self.ink.popStroke();
@@ -303,6 +306,7 @@ pub fn undo(self: *Annotator) void {
 pub fn redo(self: *Annotator) void {
     const w = self.window();
     self.finishInlineText();
+    self.finishField();
     if (self.ink.hasStrokes()) return;
     const doc = w.doc orelse return;
     if (!doc.canRedo()) return;
@@ -647,6 +651,10 @@ fn nudgeSelected(self: *Annotator, dx_view: f32, dy_view: f32) void {
 pub fn delete(self: *Annotator, ref: AnnotRef) void {
     const w = self.window();
     self.finishInlineText();
+    // Text typed in the field being deleted goes with it
+    if (self.field_editor.isActive() and self.field_editor.field.page_index == ref.page_index and self.field_editor.field.obj_num == ref.obj_num) {
+        self.field_editor.cancel(w.allocator, true);
+    } else self.finishField();
     const doc = w.doc orelse return;
     doc.deleteAnnot(ref.page_index, ref.obj_num, false) catch {
         w.showDocError(tr("Couldn't delete the annotation"));
@@ -2006,6 +2014,10 @@ fn moveToPage(self: *Annotator, t: *Transform) void {
     const ref: AnnotRef = .{ .page_index = t.page, .obj_num = moved };
     // The move dropped the selection; it has a new ref
     if (was_selected) self.selected = ref;
+    // A radio button keeps its group, which new buttons still join
+    if (self.radio_join) |j| if (j.eql(t.ref)) {
+        self.radio_join = ref;
+    };
     // Texture stays until the new page renders
     t.ref = ref;
     self.syncBar();
@@ -2250,7 +2262,10 @@ fn beginFieldEdit(self: *Annotator, page_index: usize, field: PageAnnot) void {
     else
         &.{};
     // Points into the annotation cache, which finishing may invalidate
-    const text = w.allocator.dupe(u8, if (field.contents) |s| s else "") catch return;
+    const text = w.allocator.dupe(u8, if (field.contents) |s| s else "") catch {
+        if (field.widget_type == .choice) Document.freeChoiceOptions(w.allocator, options);
+        return;
+    };
     defer w.allocator.free(text);
     self.finishPending();
     self.selected = null;

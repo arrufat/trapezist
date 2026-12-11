@@ -13,6 +13,8 @@ const cast = ui.cast;
 /// Ask where to save the form's data, named after the document; FDF, or XFDF when the
 /// name ends so
 pub fn exportData(w: *Window) void {
+    // With the text being typed in a field
+    w.annotator.finishPending();
     var name_buf: [320]u8 = undefined;
     const stem = std.Io.Dir.path.stem(w.session.path orelse "form.pdf");
     const name = std.fmt.bufPrintSentinel(&name_buf, "{s}.fdf", .{stem}, 0) catch "form.fdf";
@@ -30,6 +32,8 @@ fn onExportChosen(w: *Window, dest: [:0]const u8) void {
 }
 
 pub fn importData(w: *Window) void {
+    // Or the field being typed in would keep its text over the imported one
+    w.annotator.finishPending();
     dialogs.showOpenDialog(cast(*c.GtkWindow, w.window), dialogs.fileDialog(tr("Import Form Data"), .form_data), Window, w, onImportChosen);
 }
 

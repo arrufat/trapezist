@@ -137,7 +137,12 @@ pub fn begin(
             for (options) |o| {
                 // An empty value would look chosen while none is
                 if (o.value.len == 0) continue;
-                const item = c.g_menu_item_new(o.label.ptr, null).?;
+                // An underscore in a menu label marks a mnemonic; doubled it shows
+                const parts = c.g_strsplit(o.label.ptr, "_", -1);
+                defer c.g_strfreev(parts);
+                const escaped = c.g_strjoinv("__", parts);
+                defer c.g_free(escaped);
+                const item = c.g_menu_item_new(escaped, null).?;
                 defer c.g_object_unref(item);
                 c.g_menu_item_set_action_and_target_value(item, "field.choose", c.g_variant_new_string(o.value.ptr));
                 c.g_menu_append_item(entries, item);

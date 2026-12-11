@@ -111,6 +111,8 @@ pub fn show(window: *Window, ref: Document.AnnotRef) void {
     if (state.value) |v| {
         rows.onChange(.{ state.name, v }, State, state, onNameChanged);
     } else rows.onChange(.{state.name}, State, state, onNameChanged);
+    // A field read from a file may have no name to apply yet
+    onNameChanged(state);
     ui.connect(alert, "response", &onResponse, state);
     c.adw_dialog_present(ui.cast(*c.AdwDialog, alert), ui.cast(*c.GtkWidget, window.window));
 }

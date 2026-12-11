@@ -295,7 +295,6 @@ pub fn pageLabel(doc: ?*Document, index: usize, buf: []u8) [:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, "{d}", .{index + 1}, 0) catch "";
 }
 
-/// Bytes
 /// Write `bytes` to `path`, replacing it; false, logged, if it couldn't be
 pub fn writeFile(path: [*:0]const u8, bytes: []const u8) bool {
     var err: ?*c.GError = null;
@@ -307,6 +306,7 @@ pub fn writeFile(path: [*:0]const u8, bytes: []const u8) bool {
     return false;
 }
 
+/// Bytes
 pub fn fileSize(path: []const u8) ?u64 {
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const path_z = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0) catch return null;
