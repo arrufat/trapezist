@@ -512,7 +512,7 @@ fn makeTab(self: *Comparing, w: *Window) void {
     self.list = list;
     self.summary_label = summary;
     self.fillList();
-    w.sidebar.addView(box, "changes", tr("Changes"), "edit-find-replace-symbolic");
+    w.sidebar.addView(box, "changes", tr("Changes"), "compare-symbolic");
     c.adw_overlay_split_view_set_show_sidebar(w.split_view, 1);
 }
 
