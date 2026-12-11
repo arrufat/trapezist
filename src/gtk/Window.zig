@@ -589,6 +589,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
         self.chapter = null;
         c.adw_window_title_set_subtitle(self.window_title, "");
         self.annot_bar.setDirty(false);
+        ui.setActionEnabled(cast(*c.GActionMap, self.window), "save", false);
         self.annot_bar.setUndoRedo(false, false);
     }
     self.selection.clear(self.allocator);
@@ -676,6 +677,7 @@ pub fn syncToolActions(self: *Window) void {
     } else {
         menus.enableForFiles(self.window);
     }
+    ui.setActionEnabled(cast(*c.GActionMap, self.window), "save", self.session.dirty);
     if (self.tools.job != null) return menus.disableFileTools(self.window);
     menus.enableFileTools(self.window);
 }

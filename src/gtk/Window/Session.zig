@@ -258,6 +258,7 @@ pub fn setDirty(self: *Session, dirty: bool) void {
     self.syncInhibit();
     w.updateWindowTitle();
     w.annot_bar.setDirty(dirty);
+    ui.setActionEnabled(cast(*c.GActionMap, w.window), "save", dirty);
     w.annotator.updateUndoRedoState();
 }
 
@@ -289,6 +290,10 @@ pub fn prepareSave(self: *Session) ?*Document {
 pub fn save(self: *Session) void {
     const w = self.window();
     const doc = self.prepareSave() orelse return;
+    if (!doc.hasUnsavedChanges()) {
+        self.setDirty(false);
+        return;
+    }
     const path = self.path orelse return;
 
     // Unwatch during our own write to avoid auto-reload
