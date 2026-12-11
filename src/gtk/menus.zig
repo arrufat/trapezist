@@ -541,14 +541,13 @@ fn setEnabled(window: *c.AdwApplicationWindow, name: [*:0]const u8, enabled: boo
 }
 
 fn appendAnnotSection(root: *c.GMenu, kind: Document.AnnotType.Kind) void {
-    // Form fields aren't copied
-    if (kind == .widget) return appendSection(root, &.{
-        .{ i18n.mark("Field _Properties…"), "win.edit-annot" },
-        .{ i18n.mark("_Delete"), "win.delete-annot" },
-    });
     appendSection(root, &.{
         .{ i18n.mark("Cu_t"), "win.cut-annot" },
         .{ i18n.mark("_Copy"), "win.copy-annot" },
+    });
+    if (kind == .widget) return appendSection(root, &.{
+        .{ i18n.mark("Field _Properties…"), "win.edit-annot" },
+        .{ i18n.mark("_Delete"), "win.delete-annot" },
     });
     const reply: Entry = .{ i18n.mark("_Reply…"), "win.reply-annot" };
     const delete: Entry = .{ i18n.mark("_Delete"), "win.delete-annot" };

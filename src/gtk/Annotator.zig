@@ -898,12 +898,18 @@ pub fn canPaste(self: *Annotator) bool {
     return c.gdk_content_formats_contain_mime_type(formats, CLIP_MIME) != 0;
 }
 
-/// Copy annotation `ref`, plus its text as text/plain; false if not found
+/// Copy annotation `ref` and say so
+pub fn copyAndTell(self: *Annotator, ref: AnnotRef) void {
+    const field = if (self.findAnnot(ref)) |hit| hit.annot.annot_type == .widget else false;
+    if (self.copy(ref)) self.window().showToast(if (field) tr("Field copied") else tr("Annotation copied"));
+}
+
+/// Copy annotation `ref`, plus its text as text/plain; false if not found. A form field
+/// pastes as a field of its own, under the next free name.
 pub fn copy(self: *Annotator, ref: AnnotRef) bool {
     const w = self.window();
     const doc = w.doc orelse return false;
     const hit = self.findAnnot(ref) orelse return false;
-    if (hit.annot.annot_type == .widget) return false;
     const clip = doc.copyAnnot(w.allocator, ref.page_index, ref.obj_num) catch {
         w.showToast(tr("Couldn't copy the annotation"));
         return false;

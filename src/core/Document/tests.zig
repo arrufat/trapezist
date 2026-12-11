@@ -2400,6 +2400,80 @@ test "radio buttons are grouped, each with a value of its own, and chosen one at
     try std.testing.expectEqualStrings("Radio1", props.name);
 }
 
+test "a pasted field takes the next free name and starts empty" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_paste_field_test.pdf");
+    try writeBlankPdf(io, path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const other_path = tmpPath("trapezist_paste_field_other_test.pdf");
+    try writeBlankPdf(io, other_path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, other_path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const text = try doc.addField(0, .text, .{ .x0 = 72, .y0 = 72, .x1 = 222, .y1 = 92 }, null);
+    try doc.setTextWidgetValue(0, text, "Ada");
+    const check = try doc.addField(0, .checkbox, .{ .x0 = 72, .y0 = 100, .x1 = 84, .y1 = 112 }, null);
+    try doc.toggleWidget(0, check);
+    const a = try doc.addField(0, .radio, .{ .x0 = 72, .y0 = 120, .x1 = 84, .y1 = 132 }, null);
+    const b = try doc.addField(0, .radio, .{ .x0 = 72, .y0 = 140, .x1 = 84, .y1 = 152 }, a);
+
+    const Pasted = struct { i32, []const u8, []const u8 };
+    var pasted: [3]Pasted = undefined;
+    for ([_]i32{ text, check, b }, [_][]const u8{ "Text1", "Check1", "Radio0" }, [_][]const u8{ "", "", "Choice3" }, 0..) |src, want, value, i| {
+        const clip = try doc.copyAnnot(alloc, 0, src);
+        defer alloc.free(clip);
+        const obj = try doc.pasteAnnot(0, clip, .{ .x = 300, .y = 100 + 40 * @as(f32, @floatFromInt(i)) });
+        const props = try doc.fieldProps(alloc, 0, obj);
+        defer Document.freeFieldProps(alloc, props);
+        try std.testing.expectEqualStrings(want, props.name);
+        try std.testing.expectEqualStrings(value, props.value);
+        pasted[i] = .{ obj, want, value };
+    }
+    // The same size as the copied one
+    const r = doc.findAnnot(.{ .page_index = 0, .obj_num = pasted[0][0] }).?.rect;
+    try std.testing.expectApproxEqAbs(@as(f32, 150), r.x1 - r.x0, 0.01);
+    // Empty, unticked, unchosen; the copied ones as they were
+    const data = try doc.exportFormData(alloc, .xfdf, "form.pdf");
+    defer alloc.free(data);
+    for ([_][]const u8{
+        "<field name=\"Text0\"><value>Ada</value>",
+        "<field name=\"Text1\"><value></value>",
+        "<field name=\"Check0\"><value>Yes</value>",
+        "<field name=\"Check1\"><value>Off</value>",
+    }) |want| try std.testing.expect(std.mem.find(u8, data, want) != null);
+    // Choosing the pasted radio button unchooses the group's others
+    try doc.toggleWidget(0, b);
+    try doc.toggleWidget(0, pasted[2][0]);
+    try std.testing.expectEqualStrings("Choice3", doc.findAnnot(.{ .page_index = 0, .obj_num = a }).?.contents.?);
+
+    // Cut and pasted, a field keeps its name
+    const clip = try doc.copyAnnot(alloc, 0, text);
+    defer alloc.free(clip);
+    try doc.deleteAnnot(0, text, false);
+    const moved = try doc.pasteAnnot(0, clip, null);
+    const props = try doc.fieldProps(alloc, 0, moved);
+    defer Document.freeFieldProps(alloc, props);
+    try std.testing.expectEqualStrings("Text0", props.name);
+
+    // In another document, a radio button starts a group of its own
+    const radio_clip = try doc.copyAnnot(alloc, 0, b);
+    defer alloc.free(radio_clip);
+    const other = try Document.open(alloc, io, other_path, null, &err_buf);
+    defer other.deinit();
+    const obj = try other.pasteAnnot(0, radio_clip, null);
+    const got = try other.fieldProps(alloc, 0, obj);
+    defer Document.freeFieldProps(alloc, got);
+    try std.testing.expectEqualStrings("Radio0", got.name);
+    try std.testing.expectEqualStrings("Choice1", got.value);
+    try std.testing.expect(other.hasFormFields());
+    try other.toggleWidget(0, obj);
+    try std.testing.expectEqualStrings("Choice1", other.findAnnot(.{ .page_index = 0, .obj_num = obj }).?.contents.?);
+}
+
 test "a field on two pages shows its new value on both" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();

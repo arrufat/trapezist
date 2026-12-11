@@ -1564,14 +1564,12 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .copy_selection => if (!self.selection.isEmpty()) {
             self.copySelectionToClipboard();
         } else if (self.annotator.selected) |ref| {
-            if (self.annotator.copy(ref)) self.showToast(tr("Annotation copied"));
+            self.annotator.copyAndTell(ref);
         },
         .cut => if (self.annotator.selected) |ref| self.annotator.cut(ref),
         .paste => self.annotator.paste(.{ self.pointer_x, self.pointer_y }),
         .paste_in_place => self.annotator.paste(null),
-        .copy_annot => if (self.context_annot) |ref| {
-            if (self.annotator.copy(ref)) self.showToast(tr("Annotation copied"));
-        },
+        .copy_annot => if (self.context_annot) |ref| self.annotator.copyAndTell(ref),
         .cut_annot => if (self.context_annot) |ref| {
             self.context_annot = null;
             self.annotator.cut(ref);

@@ -327,12 +327,7 @@ pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: R
     defer mc.pdf_drop_annot(self.fz, annot);
     const obj = mc.pdf_annot_obj(self.fz, annot);
 
-    if (group) |g| {
-        // A button of its group's field, named by it
-        try self.call(.pdf_dict_put, .{ obj, name("Parent"), g });
-        const kids = try mupdf.get(self.fz, g, "Kids") orelse (try self.call(.pdf_dict_put_array, .{ g, name("Kids"), @as(c_int, 1) })).?;
-        try self.call(.pdf_array_push, .{ kids, obj });
-    } else {
+    if (group == null) {
         var buf: [32:0]u8 = @splat(0);
         try self.call(.pdf_create_field_name, .{ self.pdf, @as([*:0]const u8, switch (kind) {
             .text => "Text",
@@ -366,11 +361,9 @@ pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: R
             try self.call(.pdf_dict_put, .{ obj, name("V"), name("Off") });
             try self.call(.pdf_dict_put, .{ obj, name("AS"), name("Off") });
         },
-        // Each button needs an on state of its own, or choosing one would choose all
-        .radio => {
-            var value: [32:0]u8 = @splat(0);
-            try self.setOnState(annot, try self.newOnState(group.?, &value), false);
-        },
+        // A button of its group's field, named by it, with an on state of its own, or
+        // choosing one would choose all
+        .radio => try self.joinRadioGroup(annot, group.?),
         // Entries are added from its properties
         .dropdown => {
             try self.call(.pdf_dict_put, .{ obj, name("FT"), name("Ch") });
@@ -388,11 +381,16 @@ fn radioGroup(self: Edit, page: *Page, join: ?i32) Error!*Obj {
         const parent = try mupdf.get(self.fz, mc.pdf_annot_obj(self.fz, a), "Parent");
         if (parent) |p| if (try self.call(.pdf_field_flags, .{p}) & mupdf.ff_radio != 0) return mc.pdf_keep_obj(self.fz, p).?;
     };
-    const dict = (try self.call(.pdf_new_dict, .{ self.pdf, @as(c_int, 5) })).?;
-    defer mc.pdf_drop_obj(self.fz, dict);
     var buf: [32:0]u8 = @splat(0);
     try self.call(.pdf_create_field_name, .{ self.pdf, "Radio", &buf, buf.len });
-    try self.call(.pdf_dict_put_text_string, .{ dict, name("T"), &buf });
+    return self.newRadioGroup(&buf);
+}
+
+/// A radio group named `group_name`, in the form; owned
+fn newRadioGroup(self: Edit, group_name: [*:0]const u8) Error!*Obj {
+    const dict = (try self.call(.pdf_new_dict, .{ self.pdf, @as(c_int, 5) })).?;
+    defer mc.pdf_drop_obj(self.fz, dict);
+    try self.call(.pdf_dict_put_text_string, .{ dict, name("T"), group_name });
     try self.call(.pdf_dict_put, .{ dict, name("FT"), name("Btn") });
     // Choosing the chosen one keeps it, as readers expect of radio buttons
     try self.call(.pdf_dict_put_int, .{ dict, name("Ff"), mupdf.ff_radio | mupdf.ff_no_toggle_to_off });
@@ -402,6 +400,73 @@ fn radioGroup(self: Edit, page: *Page, join: ?i32) Error!*Obj {
     errdefer mc.pdf_drop_obj(self.fz, group);
     try self.call(.pdf_array_push, .{ try self.formFields(), group });
     return group;
+}
+
+/// Radio button `annot` added to `group`, with an on state of its own
+fn joinRadioGroup(self: Edit, annot: *Annot, group: *Obj) Error!void {
+    const obj = mc.pdf_annot_obj(self.fz, annot);
+    try self.call(.pdf_dict_put, .{ obj, name("Parent"), group });
+    const kids = try mupdf.get(self.fz, group, "Kids") orelse (try self.call(.pdf_dict_put_array, .{ group, name("Kids"), @as(c_int, 1) })).?;
+    try self.call(.pdf_array_push, .{ kids, obj });
+    var value: [32:0]u8 = @splat(0);
+    try self.setOnState(annot, try self.newOnState(group, &value), false);
+}
+
+/// Keys a field's widgets inherit from it, for a copy to stand alone (PDF 32000 table
+/// 220 and 222; /V is left behind)
+const inherited_field_keys = .{ "FT", "Ff", "DA", "Q", "Opt", "MaxLen", "TU" };
+
+/// Copied widget `dst` made a field of its own, as the clipboard holds no form: what it
+/// inherits from `src`'s field put on it, its value dropped. `map` grafts into the copy's
+/// document.
+fn standaloneField(self: Edit, src: *Obj, dst: *Obj, map: ?*mc.pdf_graft_map) Error!void {
+    const field = try mupdf.fieldOf(self.fz, src);
+    if (field != src) {
+        if (try mupdf.get(self.fz, field, "T")) |t| try self.call(.pdf_dict_put_drop, .{ dst, name("T"), try self.call(.pdf_graft_mapped_object, .{ map, t }) });
+        inline for (inherited_field_keys) |k| if (try mupdf.get(self.fz, dst, k) == null) {
+            if (try self.call(.pdf_dict_get_inheritable, .{ src, name(k) })) |v| {
+                try self.call(.pdf_dict_put_drop, .{ dst, name(k), try self.call(.pdf_graft_mapped_object, .{ map, v }) });
+            }
+        };
+    }
+    try self.call(.pdf_dict_del, .{ dst, name("V") });
+}
+
+/// Pasted widget `annot`, a field of its own, joins the form, empty. A radio button
+/// joins the group of its name if there is one, else starts one; any other field keeps
+/// its name if free, else takes the next ("Text4" after "Text3").
+fn adoptField(self: Edit, annot: *Annot) Error!void {
+    const obj = mc.pdf_annot_obj(self.fz, annot);
+    const fields = try self.formFields();
+    const old = std.mem.span(try self.call(.pdf_dict_get_text_string, .{ obj, name("T") }));
+    var buf: [128:0]u8 = @splat(0);
+    if (try self.call(.pdf_widget_type, .{annot}) == mc.PDF_WIDGET_TYPE_RADIOBUTTON) {
+        const same = try self.call(.pdf_lookup_field, .{ fields, if (old.len > 0) old.ptr else "Radio" });
+        const joins = same != null and try mupdf.get(self.fz, same, "Kids") != null and try self.call(.pdf_field_flags, .{same}) & mupdf.ff_radio != 0;
+        const group = if (joins) mc.pdf_keep_obj(self.fz, same).? else try self.newRadioGroup(try self.freeFieldName(fields, old, "Radio", &buf));
+        defer mc.pdf_drop_obj(self.fz, group);
+        // The group's now
+        inline for (.{ "T", "FT", "Ff", "TU" }) |k| try self.call(.pdf_dict_del, .{ obj, name(k) });
+        return self.joinRadioGroup(annot, group);
+    }
+    try self.call(.pdf_dict_put_text_string, .{ obj, name("T"), (try self.freeFieldName(fields, old, "Field", &buf)).ptr });
+    try self.call(.pdf_array_push, .{ fields, obj });
+    if (try self.call(.pdf_widget_type, .{annot}) == mc.PDF_WIDGET_TYPE_CHECKBOX) try self.call(.pdf_dict_put, .{ obj, name("AS"), name("Off") });
+    mc.pdf_annot_request_resynthesis(self.fz, annot);
+}
+
+/// `wanted` if no field of `fields` has that name, else it with its number counted up,
+/// or a number added ("Text3" gives "Text4", "Email" "Email2"); `fallback` if empty
+fn freeFieldName(self: Edit, fields: *Obj, wanted: []const u8, fallback: []const u8, buf: *[128:0]u8) Error![:0]const u8 {
+    const base = if (wanted.len > 0) wanted[0..@min(wanted.len, 100)] else fallback;
+    var digits = base.len;
+    while (digits > 0 and std.ascii.isDigit(base[digits - 1])) digits -= 1;
+    var n: u64 = if (digits < base.len) (std.fmt.parseInt(u64, base[digits..], 10) catch 0) + 1 else 2;
+    var candidate = std.fmt.bufPrintSentinel(buf, "{s}", .{base}, 0) catch unreachable;
+    while (try self.call(.pdf_lookup_field, .{ fields, candidate.ptr }) != null) : (n += 1) {
+        candidate = std.fmt.bufPrintSentinel(buf, "{s}{d}", .{ base[0..digits], n }, 0) catch unreachable;
+    }
+    return candidate;
 }
 
 /// An on state ("Choice1"…) none of `group`'s buttons has, in `buf`
@@ -1032,7 +1097,10 @@ pub fn clipAnnot(self: Edit, allocator: Allocator, page_index: usize, obj_num: i
     defer self.dropPage(clip_page);
     const map = try self.call(.pdf_new_graft_map, .{clip});
     defer mc.pdf_drop_graft_map(self.fz, map);
-    mc.pdf_drop_annot(self.fz, try self.copyAnnot(mc.pdf_annot_obj(self.fz, annot), clip_page, map));
+    const src = mc.pdf_annot_obj(self.fz, annot).?;
+    const copy = try self.copyAnnot(src, clip_page, map);
+    defer mc.pdf_drop_annot(self.fz, copy);
+    if (try self.annotType(annot) == mc.PDF_ANNOT_WIDGET) try self.standaloneField(src, mc.pdf_annot_obj(self.fz, copy).?, map);
 
     const buf: *mc.fz_buffer = (try self.call(.fz_new_buffer, .{@as(usize, 4096)})).?;
     defer mc.fz_drop_buffer(self.fz, buf);
@@ -1058,11 +1126,13 @@ pub fn pasteAnnot(self: Edit, page_index: usize, data: []const u8, at: ?Point) E
     defer mc.pdf_drop_document(self.fz, clip);
     const clip_page = try self.loadPage(clip, 0);
     defer self.dropPage(clip_page);
-    const src = mc.pdf_first_annot(self.fz, clip_page) orelse return self.fail("No annotation to paste");
+    // MuPDF lists form fields apart from other annotations
+    const src = mc.pdf_first_annot(self.fz, clip_page) orelse mc.pdf_first_widget(self.fz, clip_page) orelse return self.fail("No annotation to paste");
     const map = try self.call(.pdf_new_graft_map, .{self.pdf});
     defer mc.pdf_drop_graft_map(self.fz, map);
     const copy = try self.copyAnnot(mc.pdf_annot_obj(self.fz, src), page, map);
     defer mc.pdf_drop_annot(self.fz, copy);
+    if (try self.annotType(copy) == mc.PDF_ANNOT_WIDGET) try self.adoptField(copy);
     const r = try self.call(.pdf_bound_annot, .{copy});
     const bounds = try self.call(.pdf_bound_page, .{ page, mc.FZ_CROP_BOX });
     var dx = if (at) |p| p.x - r.x0 else 0;
