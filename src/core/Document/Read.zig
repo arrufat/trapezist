@@ -7,6 +7,7 @@ const mc = @import("mupdf_c");
 const mupdf = @import("../mupdf.zig");
 const Document = @import("../Document.zig");
 const geometry = @import("../geometry.zig");
+const FormData = @import("FormData.zig");
 const Read = @This();
 
 pub const Error = mupdf.Error || Allocator.Error;
@@ -262,9 +263,9 @@ pub fn fieldProps(self: Read, allocator: Allocator, index: usize, obj_num: i32) 
         .name = field_name,
         .tooltip = tooltip,
         .value = try allocator.dupeSentinel(u8, on, 0),
-        .read_only = ff & (1 << 0) != 0,
-        .required = ff & (1 << 1) != 0,
-        .multiline = ff & (1 << 12) != 0,
+        .read_only = ff & mupdf.ff_read_only != 0,
+        .required = ff & mupdf.ff_required != 0,
+        .multiline = ff & mupdf.ff_multiline != 0,
     };
 }
 
@@ -636,6 +637,24 @@ fn embeddedFile(self: Read, fs: ?*mupdf.Obj) mupdf.Error!*mc.fz_buffer {
 
 // ---- Signatures ----
 
+/// Whether the form has any fields
+pub fn hasFormFields(self: Read) Error!bool {
+    const pdf = self.pdf orelse return false;
+    return try mupdf.arrayLen(self.fz, try mupdf.formFields(self.fz, pdf)) > 0;
+}
+
+/// The form's data as `format`; owned by `allocator`
+pub fn formData(self: Read, allocator: Allocator, format: FormData.Format, pdf_name: []const u8) Error![]u8 {
+    const entries = try FormData.collect(self.fz, try self.needPdf(), allocator);
+    defer FormData.freeEntries(allocator, entries);
+    return FormData.write(self.fz, allocator, entries, format, pdf_name);
+}
+
+/// The values in FDF or XFDF `bytes`; free with `FormData.freeEntries`
+pub fn parseFormData(self: Read, allocator: Allocator, bytes: []const u8) Error![]FormData.Entry {
+    return FormData.parse(self.fz, allocator, bytes);
+}
+
 /// The signed signature fields, in field order; empty if not a PDF. Free with
 /// `Document.freeSignatures`.
 pub fn signatures(self: Read, allocator: Allocator) Error![]Document.Signature {
@@ -645,7 +664,7 @@ pub fn signatures(self: Read, allocator: Allocator) Error![]Document.Signature {
         for (list.items) |s| s.deinit(allocator);
         list.deinit(allocator);
     }
-    const fields = try mupdf.getPath(self.fz, try self.call(.pdf_trailer, .{pdf}), "Root/AcroForm/Fields");
+    const fields = try mupdf.formFields(self.fz, pdf);
     for (0..try mupdf.arrayLen(self.fz, fields)) |i| {
         try self.appendSignatures(allocator, &list, pdf, try mupdf.arrayGet(self.fz, fields, i), 0);
     }

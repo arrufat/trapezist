@@ -20,5 +20,4 @@ test {
     _ = bookmarks;
     _ = Search;
     _ = ocr;
-    _ = Document.FormData;
 }

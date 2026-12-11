@@ -2293,6 +2293,13 @@ fn setPageMap(self: *Document, map: ?[]?usize, turned: []const usize) void {
 }
 
 /// Invalidate the page, record it on the undo step and notify
+/// After an edit that may change any page
+fn editedAll(self: *Document) void {
+    self.invalidateAllPages();
+    self.noteStep(.any, null, &.{});
+    self.notify(.all_pages);
+}
+
 fn edited(self: *Document, page_index: usize) void {
     self.invalidatePage(page_index);
     self.noteStep(.{ .page = page_index }, null, &.{});
@@ -3122,9 +3129,7 @@ pub fn redact(self: *Document, page_index: usize, rects: []const SelectionRect, 
 pub fn applyRedactions(self: *Document) !usize {
     const pages = try self.editStep("Apply Redactions", false, error.RedactFailed, Edit.applyRedactions, .{});
     if (pages > 0) {
-        self.invalidateAllPages();
-        self.noteStep(.any, null, &.{});
-        self.notify(.all_pages);
+        self.editedAll();
     }
     return pages;
 }
@@ -3383,54 +3388,30 @@ pub fn deleteAnnot(
 
 /// Whether the document has form fields, whose data can be exported
 pub fn hasFormFields(self: *Document) bool {
-    if (!self.isPdf()) return false;
-    self.doc.lock();
-    defer self.doc.unlock();
-    const fz = mupdf.context(self.root_ctx);
-    const pdf = self.needPdf() catch return false;
-    const trailer = mupdf.call(fz, .pdf_trailer, .{pdf}) catch return false;
-    const fields = mupdf.getPath(fz, trailer, "Root/AcroForm/Fields") catch return false;
-    return (mupdf.arrayLen(fz, fields) catch 0) > 0;
+    return self.withForm(Read.hasFormFields, .{}) catch false;
 }
 
 /// The form's data as `format`, naming `pdf_name` as the document it belongs to;
 /// owned by `allocator`
 pub fn exportFormData(self: *Document, allocator: Allocator, format: FormData.Format, pdf_name: []const u8) ![]u8 {
-    const entries = blk: {
-        self.doc.lock();
-        defer self.doc.unlock();
-        const pdf = try self.needPdf();
-        break :blk FormData.collect(mupdf.context(self.root_ctx), pdf, allocator) catch |e| switch (e) {
-            error.OutOfMemory => return e,
-            error.MuPdf => return self.fail(error.FieldFailed),
-        };
-    };
-    defer FormData.freeEntries(allocator, entries);
-    return FormData.write(allocator, entries, format, pdf_name);
+    return self.withForm(Read.formData, .{ allocator, format, pdf_name });
 }
 
 /// Fill the form from FDF or XFDF `bytes`, as one undo step
 pub fn importFormData(self: *Document, bytes: []const u8) !FormData.Filled {
-    const entries = blk: {
-        self.doc.lock();
-        defer self.doc.unlock();
-        break :blk FormData.parse(mupdf.context(self.root_ctx), self.allocator, bytes) catch |e| switch (e) {
-            error.OutOfMemory => return e,
-            error.MuPdf => return self.fail(error.FieldFailed),
-        };
-    };
+    const entries = try self.withForm(Read.parseFormData, .{ self.allocator, bytes });
     defer FormData.freeEntries(self.allocator, entries);
-    const result = try self.editStep("Import Form Data", false, error.FieldFailed, fillForm, .{entries});
-    if (result.filled > 0) {
-        self.invalidateAllPages();
-        self.noteStep(.any, null, &.{});
-        self.notify(.all_pages);
-    }
+    const result = try self.editStep("Import Form Data", false, error.FieldFailed, Edit.fillForm, .{entries});
+    if (result.filled > 0) self.editedAll();
     return result;
 }
 
-fn fillForm(ed: Edit, entries: []const FormData.Entry) mupdf.Error!FormData.Filled {
-    return FormData.fill(ed.fz, ed.pdf, entries);
+/// Read `f` for a form, its MuPDF failures as FieldFailed
+fn withForm(self: *Document, comptime f: anytype, args: anytype) (error{ OutOfMemory, FieldFailed })!EditResult(f) {
+    return self.read(self.root_ctx, f, args) catch |e| switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.MuPdf => self.fail(error.FieldFailed),
+    };
 }
 
 /// A radio button's group may have buttons on other pages, which change with it
@@ -3442,9 +3423,7 @@ pub fn toggleWidget(
     const radio = if (self.findAnnot(.{ .page_index = page_index, .obj_num = obj_num })) |a| a.widget_type == .radiobutton else false;
     if (!radio) return self.editAnnot(page_index, obj_num, "Toggle Field", false, .{ .toggle = true }, .{});
     try self.editStep("Toggle Field", false, error.AnnotFailed, Edit.editAnnot, .{ page_index, obj_num, Edit.Fields{ .toggle = true }, Edit.AnnotSpec{} });
-    self.invalidateAllPages();
-    self.noteStep(.any, null, &.{});
-    self.notify(.all_pages);
+    self.editedAll();
 }
 
 /// A new form field of `kind` filling `rect` (points); a radio button joins the group of

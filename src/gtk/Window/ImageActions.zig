@@ -134,13 +134,7 @@ fn onSaveChosen(self: *ImageActions, dest: [:0]const u8) void {
     const w = self.window();
     const img = self.pending orelse return;
     defer self.dropPending();
-    var err: ?*c.GError = null;
-    if (c.g_file_set_contents(dest.ptr, img.bytes.ptr, @intCast(img.bytes.len), &err) == 0) {
-        if (err) |e| c.g_error_free(e);
-        w.showToast(tr("Couldn't save the image"));
-        return;
-    }
-    w.showToast(tr("Image saved"));
+    w.showToast(if (ui.writeFile(dest.ptr, img.bytes)) tr("Image saved") else tr("Couldn't save the image"));
 }
 
 fn dropPending(self: *ImageActions) void {

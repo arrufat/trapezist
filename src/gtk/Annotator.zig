@@ -473,6 +473,12 @@ pub fn setShapeKind(self: *Annotator, kind: Document.Shape) void {
     self.shape_kind = kind;
 }
 
+/// A new kind of field starts no radio group of the last
+pub fn setFieldKind(self: *Annotator, kind: Document.FieldKind) void {
+    self.field_kind = kind;
+    self.radio_join = null;
+}
+
 /// Return keyboard focus to the inline text or the selected annotation
 fn refocusAfterToolbar(self: *Annotator) void {
     if (self.inline_text.isActive()) {

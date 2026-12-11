@@ -77,7 +77,7 @@ fn appendHiddenSection(root: *c.GMenu, entries: []const Entry) void {
     const sec = c.g_menu_new().?;
     defer c.g_object_unref(sec);
     for (entries) |e| {
-        const item = c.g_menu_item_new(tr(e[0]), e[1]);
+        const item = newItem(e);
         defer c.g_object_unref(item);
         c.g_menu_item_set_attribute_value(item, "hidden-when", c.g_variant_new_string("action-disabled"));
         c.g_menu_append_item(sec, item);
@@ -86,10 +86,16 @@ fn appendHiddenSection(root: *c.GMenu, entries: []const Entry) void {
 }
 
 fn appendItem(menu: *c.GMenu, e: Entry) void {
-    const item = c.g_menu_item_new(tr(e[0]), e[1]);
+    const item = newItem(e);
     defer c.g_object_unref(item);
-    if (accelFor(e[1])) |accel| c.g_menu_item_set_attribute_value(item, "accel", c.g_variant_new_string(accel));
     c.g_menu_append_item(menu, item);
+}
+
+/// With its shortcut shown; the caller's reference
+fn newItem(e: Entry) *c.GMenuItem {
+    const item = c.g_menu_item_new(tr(e[0]), e[1]).?;
+    if (accelFor(e[1])) |accel| c.g_menu_item_set_attribute_value(item, "accel", c.g_variant_new_string(accel));
+    return item;
 }
 
 /// Also adds the `win.*` actions to `window`, each calling `onAction(target, action)`

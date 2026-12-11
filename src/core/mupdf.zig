@@ -270,6 +270,19 @@ pub fn arrayLen(fz: *Context, obj: ?*Obj) Error!usize {
     return @intCast(try call(fz, .pdf_array_len, .{obj}));
 }
 
+/// Form field flags, /Ff (PDF 32000 tables 221 and 228)
+pub const ff_read_only: i64 = 1 << 0;
+pub const ff_required: i64 = 1 << 1;
+pub const ff_multiline: i64 = 1 << 12;
+pub const ff_no_toggle_to_off: i64 = 1 << 14;
+pub const ff_radio: i64 = 1 << 15;
+pub const ff_combo: i64 = 1 << 17;
+
+/// The form's top-level fields, null if it has none
+pub fn formFields(fz: *Context, pdf: *c.pdf_document) Error!?*Obj {
+    return getPath(fz, try call(fz, .pdf_trailer, .{pdf}), "Root/AcroForm/Fields");
+}
+
 pub fn arrayGet(fz: *Context, obj: ?*Obj, i: usize) Error!?*Obj {
     return call(fz, .pdf_array_get, .{ obj, @as(c_int, @intCast(i)) });
 }

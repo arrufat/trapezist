@@ -296,6 +296,17 @@ pub fn pageLabel(doc: ?*Document, index: usize, buf: []u8) [:0]const u8 {
 }
 
 /// Bytes
+/// Write `bytes` to `path`, replacing it; false, logged, if it couldn't be
+pub fn writeFile(path: [*:0]const u8, bytes: []const u8) bool {
+    var err: ?*c.GError = null;
+    if (c.g_file_set_contents(path, bytes.ptr, @intCast(bytes.len), &err) != 0) return true;
+    if (err) |e| {
+        std.log.warn("Couldn't write {s}: {s}", .{ path, e.message });
+        c.g_error_free(e);
+    }
+    return false;
+}
+
 pub fn fileSize(path: []const u8) ?u64 {
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const path_z = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0) catch return null;

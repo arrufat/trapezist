@@ -2439,7 +2439,7 @@ test "form data goes out as FDF and XFDF and fills the form back in" {
     const other =
         \\<?xml version="1.0" encoding="UTF-8"?>
         \\<xfdf xmlns="http://ns.adobe.com/xfdf/"><fields>
-        \\<field name="person"><field name="name"><value>Grace &amp; co</value></field></field>
+        \\<field name="person"><field name="name"><value>Graçe &amp; co</value></field></field>
         \\<field name="agree"><value>Yes</value></field>
         \\<field name="country"><value>Spain</value></field>
         \\<field name="size"><value>L</value></field>
@@ -2452,7 +2452,6 @@ test "form data goes out as FDF and XFDF and fills the form back in" {
 
     const again = try doc.exportFormData(alloc, .fdf, "form.pdf");
     defer alloc.free(again);
-    try std.testing.expect(std.mem.find(u8, again, "<< /T (name) /V (Grace & co) >>") != null);
     try std.testing.expect(std.mem.find(u8, again, "<< /T (agree) /V /Yes >>") != null);
     try std.testing.expect(std.mem.find(u8, again, "<< /T (country) /V (Spain) >>") != null);
     try std.testing.expect(std.mem.find(u8, again, "<< /T (size) /V /L >>") != null);
@@ -2470,6 +2469,13 @@ test "form data goes out as FDF and XFDF and fills the form back in" {
     const undone = try doc.exportFormData(alloc, .fdf, "form.pdf");
     defer alloc.free(undone);
     try std.testing.expectEqualStrings(again, undone);
+
+    // Text MuPDF writes in FDF its own way comes back as it was
+    _ = try doc.importFormData(fdf);
+    _ = try doc.importFormData(again);
+    const round = try doc.exportFormData(alloc, .xfdf, "form.pdf");
+    defer alloc.free(round);
+    try std.testing.expect(std.mem.find(u8, round, "<field name=\"name\"><value>Graçe &amp; co</value></field>") != null);
 
     try std.testing.expectError(error.FieldFailed, doc.importFormData("hello"));
 }

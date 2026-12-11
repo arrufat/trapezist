@@ -55,13 +55,11 @@ entry: ?*c.GtkWidget = null,
 choice_btn: ?*c.GtkWidget = null,
 /// Choice fields only: its state is the chosen value, "" for none; owned
 choose: ?*c.GSimpleAction = null,
-/// A choice field's entries; owned
-options: []Document.ChoiceOption = &.{},
+/// Choice fields only: what is chosen
+label: ?*c.GtkWidget = null,
 field: Field = undefined,
 /// Text when the editor opened; owned
 initial: ?[:0]u8 = null,
-/// The text's size as the page shows it; owned
-css: ?*c.GtkCssProvider = null,
 /// Text size, CSS px
 font_px: f64 = 0.0,
 on_action: ?OnAction = null,
@@ -86,28 +84,18 @@ pub fn begin(
     on_action: OnAction,
     owner: ?*anyopaque,
 ) void {
+    defer Document.freeChoiceOptions(allocator, options);
     self.cancel(allocator, true);
-    const initial = allocator.dupeSentinel(u8, text, 0) catch {
-        Document.freeChoiceOptions(allocator, options);
-        return;
-    };
+    const initial = allocator.dupeSentinel(u8, text, 0) catch return;
 
     const box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
     _ = c.g_object_ref_sink(box);
     c.gtk_widget_add_css_class(box, "tpz-field-editor");
     if (dark_page) c.gtk_widget_add_css_class(box, "tpz-dark-page");
-    var class: [32:0]u8 = @splat(0);
-    _ = std.fmt.bufPrint(&class, "tpz-field-{x}", .{@intFromPtr(self)}) catch unreachable;
-    c.gtk_widget_add_css_class(box, &class);
-    const css = c.gtk_css_provider_new().?;
-    c.gtk_style_context_add_provider_for_display(
-        c.gtk_widget_get_display(canvas),
-        ui.cast(*c.GtkStyleProvider, css),
-        c.GTK_STYLE_PROVIDER_PRIORITY_APPLICATION,
-    );
 
     var entry: ?*c.GtkWidget = null;
     var choice_btn: ?*c.GtkWidget = null;
+    var choice_label: ?*c.GtkWidget = null;
     var choose: ?*c.GSimpleAction = null;
     switch (field.kind) {
         .text => {
@@ -177,6 +165,7 @@ pub fn begin(
             c.gtk_widget_set_hexpand(btn, 1);
             c.gtk_box_append(ui.cast(*c.GtkBox, box), btn);
             choice_btn = btn;
+            choice_label = label;
 
             const group = c.g_simple_action_group_new();
             defer c.g_object_unref(group);
@@ -205,14 +194,12 @@ pub fn begin(
         .entry = entry,
         .choice_btn = choice_btn,
         .choose = choose,
-        .options = if (field.kind == .choice) options else &.{},
+        .label = choice_label,
         .field = field,
         .initial = initial,
-        .css = css,
         .on_action = on_action,
         .owner = owner,
     };
-    if (field.kind != .choice) Document.freeChoiceOptions(allocator, options);
     Canvas.setOverlay(canvas, box, place, owner);
     self.grabFocus();
 }
@@ -245,12 +232,14 @@ pub fn allocate(self: *FieldEditor, r: geometry.ViewRect, px_per_pt: f32) void {
         @max(6.0, self.field.font_pt * px_per_pt)
     else
         @max(6.0, @as(f64, r.h) * 0.62);
-    if (@abs(font_px - self.font_px) > 0.01) if (self.css) |css| {
+    if (@abs(font_px - self.font_px) > 0.01) {
         self.font_px = font_px;
-        var rule: [96:0]u8 = @splat(0);
-        _ = std.fmt.bufPrint(&rule, ".tpz-field-{x} {{ font-size: {d:.3}px; }}", .{ @intFromPtr(self), font_px }) catch unreachable;
-        c.gtk_css_provider_load_from_string(css, &rule);
-    };
+        const attrs = c.pango_attr_list_new();
+        defer c.pango_attr_list_unref(attrs);
+        c.pango_attr_list_insert(attrs, c.pango_attr_size_new_absolute(@intFromFloat(font_px * c.PANGO_SCALE)));
+        if (self.entry) |e| c.gtk_text_set_attributes(ui.cast(*c.GtkText, e), attrs);
+        if (self.label) |l| c.gtk_label_set_attributes(ui.cast(*c.GtkLabel, l), attrs);
+    }
     // Never below the box's minimum size, or GTK warns; it may spill past a small field
     var min_w: c_int = 0;
     var min_h: c_int = 0;
@@ -303,12 +292,7 @@ pub fn finish(self: *FieldEditor, allocator: Allocator) ?Committed {
 pub fn cancel(self: *FieldEditor, allocator: Allocator, detach: bool) void {
     const box = self.box orelse return;
     if (self.initial) |s| allocator.free(s);
-    Document.freeChoiceOptions(allocator, self.options);
     if (self.choose) |a| c.g_object_unref(a);
-    if (self.css) |css| {
-        c.gtk_style_context_remove_provider_for_display(c.gtk_widget_get_display(box), ui.cast(*c.GtkStyleProvider, css));
-        c.g_object_unref(css);
-    }
     if (detach) if (self.canvas) |canvas| {
         const root = c.gtk_widget_get_root(box);
         const focus = if (root) |r| c.gtk_root_get_focus(r) else null;

@@ -107,10 +107,5 @@ fn onSaveChosen(self: *TableActions, dest: [:0]const u8) void {
     const table = self.context orelse return;
     const csv = table.csv(w.allocator) catch return w.showToast(tr("Couldn't save the table"));
     defer w.allocator.free(csv);
-    var err: ?*c.GError = null;
-    if (c.g_file_set_contents(dest.ptr, csv.ptr, @intCast(csv.len), &err) == 0) {
-        if (err) |e| c.g_error_free(e);
-        return w.showToast(tr("Couldn't save the table"));
-    }
-    w.showToast(tr("Table saved"));
+    w.showToast(if (ui.writeFile(dest.ptr, csv)) tr("Table saved") else tr("Couldn't save the table"));
 }

@@ -663,31 +663,26 @@ fn pageInViewTexture(self: *Window) ?*c.GdkTexture {
     return cast(*c.GdkTexture, c.g_object_ref(texture));
 }
 
+/// The actions offered only for what the pages hold: Remove Recognized Text with some to
+/// remove (ours is a marked layer, cheap to find), and form data for a form
+fn syncContentActions(self: *Window) void {
+    const doc = self.doc orelse return;
+    const map = cast(*c.GActionMap, self.window);
+    // Offered still should the pages not be read: it says so itself
+    ui.setActionEnabled(map, "remove-recognized-text", doc.hasAnyTextLayer() catch true);
+    const form = doc.hasFormFields();
+    ui.setActionEnabled(map, "export-form-data", form);
+    ui.setActionEnabled(map, "import-form-data", form);
+}
+
 /// The actions needing a PDF follow the document open, or with none, run on files; the
 /// tools writing files are off while one runs
-/// Remove Recognized Text, only with some to remove: ours is a marked layer, cheap to find
-fn syncRecognized(self: *Window) void {
-    const doc = self.doc orelse return;
-    // Offered still should the pages not be read: it says so itself
-    const any = doc.hasAnyTextLayer() catch true;
-    ui.setActionEnabled(cast(*c.GActionMap, self.window), "remove-recognized-text", any);
-}
-
-/// Export and Import Form Data, only for a form
-fn syncFormData(self: *Window) void {
-    const doc = self.doc orelse return;
-    const form = doc.hasFormFields();
-    ui.setActionEnabled(cast(*c.GActionMap, self.window), "export-form-data", form);
-    ui.setActionEnabled(cast(*c.GActionMap, self.window), "import-form-data", form);
-}
-
 pub fn syncToolActions(self: *Window) void {
     if (self.doc) |d| {
         const pdf = d.isPdf();
         menus.enablePdfOnly(self.window, pdf);
         ui.setActionEnabled(cast(*c.GActionMap, self.window), "remove-password", pdf and d.isEncrypted());
-        self.syncRecognized();
-        self.syncFormData();
+        self.syncContentActions();
     } else {
         menus.enableForFiles(self.window);
     }
@@ -1323,10 +1318,7 @@ fn onDocChanged(context: *anyopaque, change: Document.Change) void {
         .attachments => {},
     }
     switch (change) {
-        .pages, .all_pages, .layout => {
-            self.syncRecognized();
-            self.syncFormData();
-        },
+        .pages, .all_pages, .layout => self.syncContentActions(),
         else => {},
     }
     self.session.setDirty(doc.hasUnsavedChanges());
@@ -2101,10 +2093,7 @@ fn onAnnotBarEvent(userdata: ?*anyopaque, event: Annotator.Bar.Event) void {
         .color => |rgb| self.annotator.setColor(rgb),
         .markup => |m| self.annotator.setMarkupKind(m),
         .shape => |s| self.annotator.setShapeKind(s),
-        .field => |k| {
-            self.annotator.field_kind = k;
-            self.annotator.radio_join = null;
-        },
+        .field => |k| self.annotator.setFieldKind(k),
         .font => |f| self.annotator.setFont(f.family, f.size),
         .stroke_width => |w| self.annotator.setStrokeWidth(w),
         .overlay_text => |t| self.annotator.setOverlayText(t),

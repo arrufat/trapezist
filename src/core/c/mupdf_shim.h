@@ -218,6 +218,8 @@ extern "C" {
     GET(pdf_obj *, pdf_new_name, (fz_context *fz, const char *str), (fz, str)) \
     GET(pdf_obj *, pdf_button_field_on_state, (fz_context *fz, pdf_obj *field), (fz, field)) \
     GET(int, pdf_field_type, (fz_context *fz, pdf_obj *field), (fz, field)) \
+    GET(int, pdf_update_open_pages, (fz_context *fz, pdf_document *doc), (fz, doc)) \
+    GET(char *, pdf_sprint_obj, (fz_context *fz, char *buf, size_t cap, size_t *len, pdf_obj *obj, int tight, int ascii), (fz, buf, cap, len, obj, tight, ascii)) \
     GET(char *, pdf_load_field_name, (fz_context *fz, pdf_obj *field), (fz, field)) \
     GET(const char *, pdf_field_value, (fz_context *fz, pdf_obj *field), (fz, field)) \
     GET(pdf_obj *, pdf_lookup_field, (fz_context *fz, pdf_obj *form, const char *name), (fz, form, name)) \

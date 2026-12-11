@@ -82,7 +82,6 @@ pub fn show(window: *Window, ref: Document.AnnotRef) void {
         // Translators: what the form stores when this radio button is chosen
         state.value = rows.entryRow(button, tr("Value"), props.value.ptr);
         c.gtk_box_append(ui.cast(*c.GtkBox, box), ui.cast(*c.GtkWidget, button));
-        ui.connect(state.value.?, "changed", &onNameChanged, state);
     }
     // Freed with the dialog, as "closed" may come before "response"
     c.g_object_set_data_full(ui.cast(*c.GObject, alert), "tpz-state", state, &freeState);
@@ -109,7 +108,9 @@ pub fn show(window: *Window, ref: Document.AnnotRef) void {
     c.gtk_scrolled_window_set_child(ui.cast(*c.GtkScrolledWindow, scroller), box);
     c.adw_alert_dialog_set_extra_child(alert, scroller);
 
-    ui.connect(state.name, "changed", &onNameChanged, state);
+    if (state.value) |v| {
+        rows.onChange(.{ state.name, v }, State, state, onNameChanged);
+    } else rows.onChange(.{state.name}, State, state, onNameChanged);
     ui.connect(alert, "response", &onResponse, state);
     c.adw_dialog_present(ui.cast(*c.AdwDialog, alert), ui.cast(*c.GtkWidget, window.window));
 }
@@ -156,8 +157,7 @@ fn textOf(row: *c.AdwEntryRow) [:0]const u8 {
 }
 
 /// A field needs a name, and a radio button a value
-fn onNameChanged(_: *c.GtkEditable, data: ?*anyopaque) callconv(.c) void {
-    const state = ui.cast(*State, data.?);
+fn onNameChanged(state: *State) void {
     const named = std.mem.trim(u8, textOf(state.name), " ").len > 0;
     const valued = if (state.value) |v| std.mem.trim(u8, textOf(v), " ").len > 0 else true;
     c.adw_alert_dialog_set_response_enabled(state.alert, "apply", @intFromBool(named and valued));
