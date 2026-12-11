@@ -49,6 +49,8 @@ pub const Action = enum {
     add_bates_numbers,
     save_file,
     save_file_as,
+    export_form_data,
+    import_form_data,
     /// Menu only, like the tools below
     merge_documents,
     split_document,
@@ -190,6 +192,8 @@ pub const Action = enum {
             .add_bates_numbers => .{ .name = "add-bates-numbers", .pdf = true, .files = true },
             .save_file => .{ .name = "save", .organize = true },
             .save_file_as => .{ .name = "save-as", .organize = true },
+            .export_form_data => .{ .name = "export-form-data", .pdf = true },
+            .import_form_data => .{ .name = "import-form-data", .pdf = true },
             .merge_documents => .{ .name = "merge", .pdf = true, .organize = true, .files = true },
             .split_document => .{ .name = "split", .pdf = true, .organize = true, .files = true },
             .compress_document => .{ .name = "compress", .pdf = true, .organize = true, .files = true },

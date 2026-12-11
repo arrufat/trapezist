@@ -20,6 +20,7 @@ const Annotator = @import("Annotator.zig");
 const Session = @import("Window/Session.zig");
 const ImageActions = @import("Window/ImageActions.zig");
 const TableActions = @import("Window/TableActions.zig");
+const FormDataActions = @import("Window/FormDataActions.zig");
 const Tools = @import("Window/Tools.zig");
 const Cropping = @import("Window/Cropping.zig");
 const Recognizing = @import("Window/Recognizing.zig");
@@ -672,12 +673,21 @@ fn syncRecognized(self: *Window) void {
     ui.setActionEnabled(cast(*c.GActionMap, self.window), "remove-recognized-text", any);
 }
 
+/// Export and Import Form Data, only for a form
+fn syncFormData(self: *Window) void {
+    const doc = self.doc orelse return;
+    const form = doc.hasFormFields();
+    ui.setActionEnabled(cast(*c.GActionMap, self.window), "export-form-data", form);
+    ui.setActionEnabled(cast(*c.GActionMap, self.window), "import-form-data", form);
+}
+
 pub fn syncToolActions(self: *Window) void {
     if (self.doc) |d| {
         const pdf = d.isPdf();
         menus.enablePdfOnly(self.window, pdf);
         ui.setActionEnabled(cast(*c.GActionMap, self.window), "remove-password", pdf and d.isEncrypted());
         self.syncRecognized();
+        self.syncFormData();
     } else {
         menus.enableForFiles(self.window);
     }
@@ -1313,7 +1323,10 @@ fn onDocChanged(context: *anyopaque, change: Document.Change) void {
         .attachments => {},
     }
     switch (change) {
-        .pages, .all_pages, .layout => self.syncRecognized(),
+        .pages, .all_pages, .layout => {
+            self.syncRecognized();
+            self.syncFormData();
+        },
         else => {},
     }
     self.session.setDirty(doc.hasUnsavedChanges());
@@ -1529,6 +1542,8 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .open_file => self.session.showOpenDialog(),
         .save_file => self.session.save(),
         .save_file_as => self.session.saveAs(),
+        .export_form_data => FormDataActions.exportData(self),
+        .import_form_data => FormDataActions.importData(self),
         .merge_documents => self.tools.merge(),
         .split_document => self.tools.split(),
         .compress_document => self.tools.rewrite(.compress),

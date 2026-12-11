@@ -72,6 +72,19 @@ pub fn appendSection(root: *c.GMenu, entries: []const Entry) void {
     c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, sec));
 }
 
+/// A section whose entries hide while their actions are off
+fn appendHiddenSection(root: *c.GMenu, entries: []const Entry) void {
+    const sec = c.g_menu_new().?;
+    defer c.g_object_unref(sec);
+    for (entries) |e| {
+        const item = c.g_menu_item_new(tr(e[0]), e[1]);
+        defer c.g_object_unref(item);
+        c.g_menu_item_set_attribute_value(item, "hidden-when", c.g_variant_new_string("action-disabled"));
+        c.g_menu_append_item(sec, item);
+    }
+    c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, sec));
+}
+
 fn appendItem(menu: *c.GMenu, e: Entry) void {
     const item = c.g_menu_item_new(tr(e[0]), e[1]);
     defer c.g_object_unref(item);
@@ -126,6 +139,11 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
         .{ i18n.mark("Save _As…"), "win.save-as" },
         .{ i18n.mark("_Print…"), "win.print" },
         .{ i18n.mark("_Close"), "win.close-document" },
+    });
+    // Only for forms
+    appendHiddenSection(root, &.{
+        .{ i18n.mark("_Export Form Data…"), "win.export-form-data" },
+        .{ i18n.mark("_Import Form Data…"), "win.import-form-data" },
     });
     // Organize Pages for PDFs, or book text controls
     const slot = c.g_menu_new().?;

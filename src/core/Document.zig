@@ -30,6 +30,7 @@ pub const ocr = @import("ocr.zig");
 const Write = @import("Document/Write.zig");
 const Tables = @import("Document/Tables.zig");
 const FontMap = @import("Document/FontMap.zig");
+pub const FormData = @import("Document/FormData.zig");
 const Document = @This();
 
 const StextEntry = struct { page_index: usize, stext: *mc.fz_stext_page, last_used: u64 };
@@ -3378,6 +3379,58 @@ pub fn deleteAnnot(
     };
     try self.editStep("Delete Annotation", merge, error.AnnotFailed, Edit.deleteAnnots, .{ page_index, gone.items });
     self.edited(page_index);
+}
+
+/// Whether the document has form fields, whose data can be exported
+pub fn hasFormFields(self: *Document) bool {
+    if (!self.isPdf()) return false;
+    self.doc.lock();
+    defer self.doc.unlock();
+    const fz = mupdf.context(self.root_ctx);
+    const pdf = self.needPdf() catch return false;
+    const trailer = mupdf.call(fz, .pdf_trailer, .{pdf}) catch return false;
+    const fields = mupdf.getPath(fz, trailer, "Root/AcroForm/Fields") catch return false;
+    return (mupdf.arrayLen(fz, fields) catch 0) > 0;
+}
+
+/// The form's data as `format`, naming `pdf_name` as the document it belongs to;
+/// owned by `allocator`
+pub fn exportFormData(self: *Document, allocator: Allocator, format: FormData.Format, pdf_name: []const u8) ![]u8 {
+    const entries = blk: {
+        self.doc.lock();
+        defer self.doc.unlock();
+        const pdf = try self.needPdf();
+        break :blk FormData.collect(mupdf.context(self.root_ctx), pdf, allocator) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            error.MuPdf => return self.fail(error.FieldFailed),
+        };
+    };
+    defer FormData.freeEntries(allocator, entries);
+    return FormData.write(allocator, entries, format, pdf_name);
+}
+
+/// Fill the form from FDF or XFDF `bytes`, as one undo step
+pub fn importFormData(self: *Document, bytes: []const u8) !FormData.Filled {
+    const entries = blk: {
+        self.doc.lock();
+        defer self.doc.unlock();
+        break :blk FormData.parse(mupdf.context(self.root_ctx), self.allocator, bytes) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            error.MuPdf => return self.fail(error.FieldFailed),
+        };
+    };
+    defer FormData.freeEntries(self.allocator, entries);
+    const result = try self.editStep("Import Form Data", false, error.FieldFailed, fillForm, .{entries});
+    if (result.filled > 0) {
+        self.invalidateAllPages();
+        self.noteStep(.any, null, &.{});
+        self.notify(.all_pages);
+    }
+    return result;
+}
+
+fn fillForm(ed: Edit, entries: []const FormData.Entry) mupdf.Error!FormData.Filled {
+    return FormData.fill(ed.fz, ed.pdf, entries);
 }
 
 /// A radio button's group may have buttons on other pages, which change with it

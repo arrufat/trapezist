@@ -217,6 +217,11 @@ extern "C" {
     DO(pdf_array_delete, (fz_context *fz, pdf_obj *array, int i), (fz, array, i)) \
     GET(pdf_obj *, pdf_new_name, (fz_context *fz, const char *str), (fz, str)) \
     GET(pdf_obj *, pdf_button_field_on_state, (fz_context *fz, pdf_obj *field), (fz, field)) \
+    GET(int, pdf_field_type, (fz_context *fz, pdf_obj *field), (fz, field)) \
+    GET(char *, pdf_load_field_name, (fz_context *fz, pdf_obj *field), (fz, field)) \
+    GET(const char *, pdf_field_value, (fz_context *fz, pdf_obj *field), (fz, field)) \
+    GET(pdf_obj *, pdf_lookup_field, (fz_context *fz, pdf_obj *form, const char *name), (fz, form, name)) \
+    GET(int, pdf_set_field_value, (fz_context *fz, pdf_document *doc, pdf_obj *field, const char *text, int ignore_trigger_events), (fz, doc, field, text, ignore_trigger_events)) \
     GET(const char *, pdf_to_name, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     GET(pdf_obj *, pdf_dict_getp, (fz_context *fz, pdf_obj *obj, const char *path), (fz, obj, path)) \
     GET(int, pdf_annot_has_author, (fz_context *fz, pdf_annot *annot), (fz, annot)) \

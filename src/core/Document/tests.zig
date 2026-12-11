@@ -2400,6 +2400,80 @@ test "radio buttons are grouped, each with a value of its own, and chosen one at
     try std.testing.expectEqualStrings("Radio1", props.name);
 }
 
+test "form data goes out as FDF and XFDF and fills the form back in" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_form_data_test.pdf");
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R 6 0 R 7 0 R] /DA (/Helv 0 Tf 0 g) >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [8 0 R 5 0 R 6 0 R 9 0 R 10 0 R] >>",
+        // A parent field "person" with a text field "name" under it
+        "<< /T (person) /Kids [8 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /Rect [72 650 84 662] /P 3 0 R /F 4 /V /Off /AS /Off /AP << /N << /Yes << >> /Off << >> >> >> >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Ch /Ff 131072 /T (country) /Rect [72 600 300 620] /P 3 0 R /F 4 /DA (/Helv 0 Tf 0 g) /Opt [(France) (Spain)] >>",
+        "<< /FT /Btn /Ff 49152 /T (size) /V /Off /Kids [9 0 R 10 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /Parent 4 0 R /T (name) /Rect [72 700 300 720] /P 3 0 R /F 4 /DA (/Helv 0 Tf 0 g) /V (Ada \\(L\\)) >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 7 0 R /Rect [72 550 84 562] /P 3 0 R /F 4 /AS /Off /AP << /N << /S << >> /Off << >> >> >> >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 7 0 R /Rect [92 550 104 562] /P 3 0 R /F 4 /AS /Off /AP << /N << /L << >> /Off << >> >> >> >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expect(doc.hasFormFields());
+
+    const fdf = try doc.exportFormData(alloc, .fdf, "form.pdf");
+    defer alloc.free(fdf);
+    try std.testing.expect(std.mem.startsWith(u8, fdf, "%FDF-1.2"));
+    try std.testing.expect(std.mem.find(u8, fdf, "<< /T (agree) /V /Off >>") != null);
+    try std.testing.expect(std.mem.find(u8, fdf, "<< /T (country) /V () >>") != null);
+    try std.testing.expect(std.mem.find(u8, fdf, "<< /T (person) /Kids [\n<< /T (name) /V (Ada \\(L\\)) >>\n] >>") != null);
+    const xfdf = try doc.exportFormData(alloc, .xfdf, "form.pdf");
+    defer alloc.free(xfdf);
+    try std.testing.expect(std.mem.find(u8, xfdf, "<field name=\"person\">\n<field name=\"name\"><value>Ada (L)</value></field>\n</field>") != null);
+
+    // Filled in from another's data, by name; a field the form lacks is skipped
+    const other =
+        \\<?xml version="1.0" encoding="UTF-8"?>
+        \\<xfdf xmlns="http://ns.adobe.com/xfdf/"><fields>
+        \\<field name="person"><field name="name"><value>Grace &amp; co</value></field></field>
+        \\<field name="agree"><value>Yes</value></field>
+        \\<field name="country"><value>Spain</value></field>
+        \\<field name="size"><value>L</value></field>
+        \\<field name="missing"><value>x</value></field>
+        \\</fields></xfdf>
+    ;
+    const got = try doc.importFormData(other);
+    try std.testing.expectEqual(@as(usize, 4), got.filled);
+    try std.testing.expectEqual(@as(usize, 1), got.skipped);
+
+    const again = try doc.exportFormData(alloc, .fdf, "form.pdf");
+    defer alloc.free(again);
+    try std.testing.expect(std.mem.find(u8, again, "<< /T (name) /V (Grace & co) >>") != null);
+    try std.testing.expect(std.mem.find(u8, again, "<< /T (agree) /V /Yes >>") != null);
+    try std.testing.expect(std.mem.find(u8, again, "<< /T (country) /V (Spain) >>") != null);
+    try std.testing.expect(std.mem.find(u8, again, "<< /T (size) /V /L >>") != null);
+    for (doc.getPageAnnots(0)) |an| {
+        if (an.widget_type == .radiobutton) try std.testing.expectEqualStrings("L", an.contents.?);
+    }
+
+    // The FDF taken first puts it back, as one undo step
+    const back = try doc.importFormData(fdf);
+    try std.testing.expectEqual(@as(usize, 4), back.filled);
+    const restored = try doc.exportFormData(alloc, .fdf, "form.pdf");
+    defer alloc.free(restored);
+    try std.testing.expectEqualStrings(fdf, restored);
+    _ = try doc.undo();
+    const undone = try doc.exportFormData(alloc, .fdf, "form.pdf");
+    defer alloc.free(undone);
+    try std.testing.expectEqualStrings(again, undone);
+
+    try std.testing.expectError(error.FieldFailed, doc.importFormData("hello"));
+}
+
 test "a choice field lists what it shows and what it stores, and takes a value" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();
