@@ -292,7 +292,7 @@ pub fn show(
         .doc => {},
         .files => |s| {
             const group = d.group(tr("Documents"), if (kind == .bates) tr("Numbered in the order shown below, running on from one to the next") else null);
-            state.file_list = FileList.create(allocator, parent, group, tr("_Add PDFs…"), tr("Add PDFs"), tr("Add PDFs to mark"), s.paths, &onFilesChanged, state) catch null;
+            state.file_list = FileList.create(allocator, parent, group, tr("Add PDFs"), tr("Add PDFs to mark"), s.paths, &onFilesChanged, state) catch null;
             onFilesChanged(state);
         },
     }

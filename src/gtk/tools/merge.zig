@@ -43,7 +43,7 @@ pub fn show(
     };
 
     const group = d.group(tr("Documents"), tr("Merged in the order shown below"));
-    state.files = FileList.create(allocator, parent, group, tr("_Add PDFs…"), tr("Add PDFs to Merge"), tr("Add at least two PDFs to merge"), initial_paths, &onFilesChanged, state) catch {
+    state.files = FileList.create(allocator, parent, group, tr("Add PDFs to Merge"), tr("Add at least two PDFs to merge"), initial_paths, &onFilesChanged, state) catch {
         allocator.destroy(state);
         return;
     };

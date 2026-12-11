@@ -24,13 +24,13 @@ add_title: [*:0]const u8,
 on_change: *const fn (?*anyopaque) void,
 userdata: ?*anyopaque,
 
-/// In `group`, with an Add button in its header; `on_change` follows every change,
+/// In `group`, with an Add button in its header, `add_title` its tooltip and its file
+/// chooser's title; `on_change` follows every change,
 /// `initial` included. Free with `destroy` once the dialog is gone
 pub fn create(
     allocator: std.mem.Allocator,
     parent: *c.GtkWidget,
     group: *c.AdwPreferencesGroup,
-    add_label: [*:0]const u8,
     add_title: [*:0]const u8,
     empty_text: [*:0]const u8,
     initial: []const [:0]const u8,
@@ -38,8 +38,8 @@ pub fn create(
     userdata: ?*anyopaque,
 ) !*FileList {
     const self = try allocator.create(FileList);
-    const add_btn = c.gtk_button_new_with_mnemonic(add_label);
-    c.gtk_widget_add_css_class(add_btn, "flat");
+    const add_btn = ui.iconButton("list-add-symbolic", add_title, &.{"flat"});
+    c.gtk_widget_set_valign(add_btn, c.GTK_ALIGN_CENTER);
     c.adw_preferences_group_set_header_suffix(group, add_btn);
 
     const list = ui.cast(*c.GtkListBox, c.gtk_list_box_new());

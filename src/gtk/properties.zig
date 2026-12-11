@@ -389,8 +389,8 @@ fn fillAttachments(state: *State) void {
     if (state.files_group) |g| c.adw_preferences_page_remove(page, g);
     const g = rows.group(page, null, if (state.attachments.len == 0) tr("No files are attached") else null);
     state.files_group = g;
-    const add = c.gtk_button_new_with_mnemonic(tr("_Attach File…"));
-    c.gtk_widget_add_css_class(add, "flat");
+    const add = ui.iconButton("list-add-symbolic", tr("Attach File"), &.{"flat"});
+    c.gtk_widget_set_valign(add, c.GTK_ALIGN_CENTER);
     ui.connect(add, "clicked", &onAttachFile, state);
     c.adw_preferences_group_set_header_suffix(g, add);
     for (state.attachments, 0..) |a, i| {
