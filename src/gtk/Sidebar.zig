@@ -880,7 +880,7 @@ fn createListTab(
 }
 
 /// The page's printed label, as in the page entry, or its number if the PDF has none
-fn appendPageLabel(row_box: *c.GtkBox, doc: ?*Document, page_idx: usize) void {
+pub fn appendPageLabel(row_box: *c.GtkBox, doc: ?*Document, page_idx: usize) void {
     var pbuf: [24]u8 = undefined;
     const page_lbl: *c.GtkLabel = cast(*c.GtkLabel, c.gtk_label_new(ui.pageLabel(doc, page_idx, &pbuf).ptr));
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, page_lbl), "dim-label");

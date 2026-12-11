@@ -622,10 +622,7 @@ pub fn compare(self: *Tools) void {
 }
 
 fn onCompareChosen(self: *Tools, opts: tools.compare.Options) void {
-    const open_path = if (self.from_doc) self.window().session.path else null;
-    self.from_doc = if (open_path) |p| std.mem.eql(u8, p, opts.old) or std.mem.eql(u8, p, opts.new) else false;
     if (!self.setSources(&.{ opts.old, opts.new })) return self.forget();
-    self.pending = .{ .compare = compareLabels() };
     self.unlockSources(review);
 }
 
@@ -636,12 +633,12 @@ fn review(self: *Tools) void {
     const old = self.sources.items[0];
     const new = self.sources.items[1];
     if (w.doc != null) if (w.session.path) |open_path| if (std.mem.eql(u8, open_path, new)) {
-        return w.comparing.start(w, old, self.passwordOf(0));
+        return w.comparing.start(old, self.passwordOf(0));
     };
     const target = if (w.doc == null) w else Window.create(w.allocator, w.io, cast(*c.AdwApplication, c.gtk_window_get_application(self.parentWindow()))) catch {
         return w.showToast(tr("Couldn't open the PDF"));
     };
-    target.comparing.expect(target, old, self.passwordOf(0), new);
+    target.comparing.expect(old, self.passwordOf(0), new);
     target.session.openUnlocked(new, self.passwordOf(1));
 }
 
@@ -657,6 +654,15 @@ pub fn saveComparisonReport(self: *Tools, old: [:0]const u8, old_password: ?[:0]
 
 fn askCompareDest(self: *Tools) void {
     self.askPdfDest(tr("Save Comparison"), "compared", false);
+}
+
+pub fn compareErrorMessage(err: anyerror) ?[*:0]const u8 {
+    return switch (err) {
+        error.OpenFailed => tr("Couldn't open the PDF"),
+        error.NoText => tr("One of the PDFs has no text to compare. Recognize Text first."),
+        error.TooDifferent => tr("These PDFs are too different to compare"),
+        else => null,
+    };
 }
 
 pub fn compareLabels() Document.Files.CompareLabels {
@@ -920,12 +926,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
     if (job.succeeded == 0) {
         if (job.reason()) |r| std.log.warn("task failed: {s}", .{r});
         if (job.task == .compare) {
-            if (job.compare_err) |err| switch (err) {
-                error.OpenFailed => return w.showToast(tr("Couldn't open the PDF")),
-                error.NoText => return w.showToast(tr("One of the PDFs has no text to compare. Recognize Text first.")),
-                error.TooDifferent => return w.showToast(tr("These PDFs are too different to compare")),
-                else => {},
-            };
+            if (job.compare_err) |err| if (compareErrorMessage(err)) |msg| return w.showToast(msg);
         }
         return w.showToast(tr("Couldn't write the file"));
     }

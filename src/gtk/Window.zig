@@ -89,7 +89,6 @@ title_stack: *c.GtkStack,
 header_search: HeaderSearch,
 stack: *c.GtkStack,
 canvas: *c.GtkWidget,
-/// The old version's pane left of the pages while comparing
 /// The old version left of the pages while comparing, each half the width
 compare_split: *c.GtkBox,
 /// The pages, with what floats over them
@@ -281,9 +280,7 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_widget_add_css_class(compare_done, "suggested-action");
     c.gtk_widget_set_visible(compare_done, 0);
     c.adw_header_bar_pack_end(header_bar, compare_done);
-    const compare_sync = cast(*c.GtkToggleButton, c.gtk_toggle_button_new());
-    c.gtk_button_set_icon_name(cast(*c.GtkButton, compare_sync), "insert-link-symbolic");
-    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, compare_sync), tr("Sync Views"));
+    const compare_sync = cast(*c.GtkToggleButton, ui.iconToggle("insert-link-symbolic", tr("Sync Views")));
     c.gtk_toggle_button_set_active(compare_sync, 1);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, compare_sync), 0);
     c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, compare_sync));
@@ -596,7 +593,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
     if (keep == null) {
         _ = c.gtk_widget_grab_focus(self.canvas);
     }
-    self.comparing.documentShown(self);
+    self.comparing.documentShown();
 }
 
 pub fn closeDocument(self: *Window, update_ui: bool) void {
@@ -1735,11 +1732,9 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
 
     var p = vis.start;
     while (p < vis.end) : (p += 1) {
-        const rect = self.layout.page_rects[p];
-        const rx: f32 = @floatCast(rect.x - scroll.x);
-        const ry: f32 = @floatCast(rect.y - scroll.y);
-
-        _ = PagePane.drawPage(snapshot, &self.cache, &self.layout, PagePane.viewKey(&self.layout, p, s_key, self.dark_mode), self.surface_scale, scroll, self.dark_mode);
+        const at = PagePane.drawPage(snapshot, &self.cache, &self.layout, self.viewKey(p, s_key), self.surface_scale, scroll, self.dark_mode);
+        const rx = at.x;
+        const ry = at.y;
 
         // Highlight fillable form fields
         if (self.doc) |doc| if (doc.isPdf()) self.drawFillableFields(snapshot, doc, p, rx, ry);
@@ -1901,9 +1896,8 @@ pub fn queueCanvasDraw(self: *Window) void {
 }
 
 /// The page and unrotated page y at `fraction` down the view
-pub fn spotAt(self: *const Window, fraction: f64) PagePane.Spot {
-    const s = self.layout.spotAtY(self.scrollPos().y + fraction * self.layout.viewport_height);
-    return .{ .page = s.page, .y_pt = s.y_pt };
+pub fn spotAt(self: *const Window, fraction: f64) Layout.Spot {
+    return self.layout.spotAtY(self.scrollPos().y + fraction * self.layout.viewport_height);
 }
 
 /// Scroll so page y `y_pt` of `page` is `fraction` down the view

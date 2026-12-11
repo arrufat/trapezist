@@ -382,8 +382,11 @@ pub fn viewYScrollY(self: *const Layout, page_index: usize, view_y_pt: f32) f64 
     return @max(0.0, self.page_rects[idx].y + offset_css - OUTER_PADDING * 0.5);
 }
 
+/// A page and an unrotated y on it in points
+pub const Spot = struct { page: usize, y_pt: f32 };
+
 /// The page at view y `y` (CSS px), and the unrotated page y there along its middle
-pub fn spotAtY(self: *const Layout, y: f64) struct { page: usize, y_pt: f32 } {
+pub fn spotAtY(self: *const Layout, y: f64) Spot {
     if (self.page_rects.len == 0) return .{ .page = 0, .y_pt = 0 };
     const page = self.pageAtY(y);
     const rect = self.page_rects[page];

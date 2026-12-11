@@ -18,7 +18,7 @@ const cast = ui.cast;
 
 const CACHE_BYTES: usize = 128 * 1024 * 1024;
 /// Pages rendered beyond those on screen, each way
-pub const PREFETCH_PAGES: usize = 2;
+const PREFETCH_PAGES: usize = 2;
 
 allocator: std.mem.Allocator,
 /// Borrowed
@@ -31,11 +31,9 @@ canvas: *c.GtkWidget,
 root: *c.GtkWidget,
 surface_scale: f64 = 1.0,
 dark: bool = false,
+relayouting: bool = false,
 completed: std.ArrayList(Renderer.CompletedRender) = .empty,
 hooks: Hooks,
-
-/// A page, and an unrotated y on it in points
-pub const Spot = struct { page: usize, y_pt: f32 };
 
 pub const Hooks = struct {
     userdata: ?*anyopaque,
@@ -103,9 +101,8 @@ pub fn setDark(self: *PagePane, dark: bool) void {
 }
 
 /// The page and unrotated page y at `fraction` down the view
-pub fn spotAt(self: *const PagePane, fraction: f64) Spot {
-    const s = self.layout.spotAtY(Canvas.getScroll(self.canvas).y + fraction * self.layout.viewport_height);
-    return .{ .page = s.page, .y_pt = s.y_pt };
+pub fn spotAt(self: *const PagePane, fraction: f64) Layout.Spot {
+    return self.layout.spotAtY(Canvas.getScroll(self.canvas).y + fraction * self.layout.viewport_height);
 }
 
 /// Scroll so page y `y_pt` of `page` is `fraction` down the view
@@ -121,8 +118,12 @@ fn render(self: *PagePane) void {
 
 fn relayout(self: *PagePane, x: f64, y: f64) void {
     self.renderer.dropQueued();
-    Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
-    Canvas.setScroll(self.canvas, x, y);
+    {
+        self.relayouting = true;
+        defer self.relayouting = false;
+        Canvas.setVirtualSize(self.canvas, self.layout.total_width, self.layout.total_height);
+        Canvas.setScroll(self.canvas, x, y);
+    }
     self.render();
 }
 
@@ -148,6 +149,7 @@ fn onResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
 
 fn onScroll(userdata: ?*anyopaque, _: f64, _: f64) void {
     const self = cast(*PagePane, userdata orelse return);
+    if (self.relayouting) return;
     self.render();
     self.hooks.scrolled(self.hooks.userdata);
 }
@@ -217,11 +219,11 @@ pub fn drawPage(snapshot: draw.Snapshot, cache: *ui.TextureCache, layout: *const
     if (!tilesDrawn(cache, key, tiles)) {
         if (cache.getBestFallback(key)) |fb| draw.texture(snapshot, fb.handle, rx, ry, rw, rh, true);
     }
+    const ds: f32 = @floatCast(surface_scale);
     var it = tiles;
     while (it.next()) |t| {
         const tile_tex = cache.get(key.tile(t.x, t.y)) orelse continue;
         // Snapped to device pixels: antialiased edges of neighbouring tiles let the paper through
-        const ds: f32 = @floatCast(surface_scale);
         const dx0 = snapToPixel(rx + @as(f32, @floatCast(t.dest_x0)), ds);
         const dy0 = snapToPixel(ry + @as(f32, @floatCast(t.dest_y0)), ds);
         const dx1 = snapToPixel(rx + @as(f32, @floatCast(t.dest_x1)), ds);
@@ -232,7 +234,7 @@ pub fn drawPage(snapshot: draw.Snapshot, cache: *ui.TextureCache, layout: *const
 }
 
 /// Whether every one of `tiles` of the page of `key` is in `cache`
-pub fn tilesDrawn(cache: *ui.TextureCache, key: CacheKey, tiles: anytype) bool {
+pub fn tilesDrawn(cache: *ui.TextureCache, key: CacheKey, tiles: Layout.TileIterator) bool {
     var it = tiles;
     while (it.next()) |t| {
         if (cache.get(key.tile(t.x, t.y)) == null) return false;
@@ -261,6 +263,6 @@ pub fn queueVisible(renderer: *Renderer, cache: *const ui.TextureCache, layout: 
 }
 
 /// `v` (CSS px) moved to the nearest device-pixel boundary at `scale`
-pub fn snapToPixel(v: f32, scale: f32) f32 {
+fn snapToPixel(v: f32, scale: f32) f32 {
     return @round(v * scale) / scale;
 }

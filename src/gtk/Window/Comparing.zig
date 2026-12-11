@@ -21,18 +21,17 @@ const draw = @import("../draw.zig");
 const dialogs = @import("../dialogs.zig");
 const Window = @import("../Window.zig");
 const PagePane = @import("../PagePane.zig");
+const Sidebar = @import("../Sidebar.zig");
 const Secret = @import("../tools/password.zig").Secret;
 const Tools = @import("Tools.zig");
-const PointPt = core.geometry.PointPt;
 
-pub const Version = Files.CompareVersion;
+const Version = Files.CompareVersion;
 
 /// The thread's: the comparison is freed on the main thread
 const gpa = std.heap.c_allocator;
 /// The line kept level on both sides, as a fraction down the view
 const LEVEL = 0.3;
 
-window: ?*Window = null,
 /// The old version's file, owned, and its password
 old_path: ?[:0]u8 = null,
 old_password: Secret = .{},
@@ -43,14 +42,7 @@ new_password: Secret = .{},
 expected: ?[:0]u8 = null,
 
 /// Comparing on a thread
-thread: ?std.Thread = null,
-ctx: ?*mupdf.Ctx = null,
-cancel: std.atomic.Value(bool) = .init(false),
-idle: c.guint = 0,
-/// Set by the thread
-found: ?Files.Comparison = null,
-opened: ?*Document = null,
-err: ?anyerror = null,
+job: Job = .{},
 
 /// Shown
 comparison: ?Files.Comparison = null,
@@ -69,71 +61,94 @@ old_monitor: ?*dialogs.FileMonitor = null,
 
 /// Changes marked reviewed, by their words, kept when comparing anew
 reviewed: std.AutoHashMapUnmanaged(u64, void) = .empty,
-/// Each change's key, and whether it's reviewed
-keys: []u64 = &.{},
-done: []bool = &.{},
+/// Each change's key and whether it's reviewed
+changes: []ChangeState = &.{},
 /// The Changes tab in the sidebar
 tab: ?*c.GtkWidget = null,
 list: ?*c.GtkListBox = null,
 summary_label: ?*c.GtkLabel = null,
 filter: Filter = .all,
-/// Selecting a row from here, not by a click
-selecting: bool = false,
 
 const Filter = enum { all, insert, delete, replace, unreviewed };
 
 const Placed = struct { page: usize, rect: RectPt, change: usize, caret: bool };
 
+const ChangeState = struct { key: u64, done: bool };
+
+const Job = struct {
+    thread: ?std.Thread = null,
+    ctx: ?*mupdf.Ctx = null,
+    cancel: std.atomic.Value(bool) = .init(false),
+    idle: c.guint = 0,
+    /// Set by the thread
+    found: ?Files.Comparison = null,
+    opened: ?*Document = null,
+    err: ?anyerror = null,
+
+    fn join(self: *Job, owner: *Comparing, w: *Window) void {
+        const t = self.thread orelse return;
+        t.join();
+        self.thread = null;
+        if (self.idle != 0) _ = c.g_source_remove(self.idle);
+        self.idle = 0;
+        if (self.ctx) |ctx| Document.freeContext(ctx);
+        self.ctx = null;
+        w.progress.hide(owner);
+    }
+
+    fn cancelAndDrop(self: *Job, owner: *Comparing, w: *Window) void {
+        self.cancel.store(true, .monotonic);
+        self.join(owner, w);
+        if (self.found) |*f| f.deinit();
+        if (self.opened) |d| d.deinit();
+        self.* = .{};
+    }
+};
+
+fn window(self: *Comparing) *Window {
+    return @fieldParentPtr("comparing", self);
+}
+
 pub fn active(self: *const Comparing) bool {
     return self.comparison != null;
 }
 
-pub fn running(self: *const Comparing) bool {
-    return self.thread != null;
+fn prepare(self: *Comparing, old_path: [:0]const u8, old_password: ?[:0]const u8) bool {
+    const w = self.window();
+    self.stop();
+    self.old_path = w.allocator.dupeSentinel(u8, old_path, 0) catch return false;
+    if (old_password) |pw| self.old_password.set(pw);
+    return true;
 }
 
 /// Compare `old_path` with the window's document once `new_path` shows in it
-pub fn expect(self: *Comparing, w: *Window, old_path: [:0]const u8, old_password: ?[:0]const u8, new_path: [:0]const u8) void {
-    self.stop();
-    self.window = w;
-    self.old_path = w.allocator.dupeSentinel(u8, old_path, 0) catch return;
-    if (old_password) |pw| self.old_password.set(pw);
-    self.expected = w.allocator.dupeSentinel(u8, new_path, 0) catch return self.stop();
+pub fn expect(self: *Comparing, old_path: [:0]const u8, old_password: ?[:0]const u8, new_path: [:0]const u8) void {
+    if (!self.prepare(old_path, old_password)) return;
+    self.expected = self.window().allocator.dupeSentinel(u8, new_path, 0) catch return self.stop();
 }
 
 /// The window's document closed: wait for it to show again, as it does once reloaded;
 /// another document ends the review
 pub fn documentClosed(self: *Comparing) void {
-    const w = self.window orelse return;
-    if (self.expected != null) return;
+    if (self.old_path == null or self.expected != null) return;
     const path = self.new_path orelse return self.stop();
-    const copy = w.allocator.dupeSentinel(u8, path, 0) catch return self.stop();
+    const copy = self.window().allocator.dupeSentinel(u8, path, 0) catch return self.stop();
     self.again(copy);
 }
 
-/// Compare again, as the new version was saved
+/// Compare again, as the new version was saved, keeping the old document and pane
 pub fn refresh(self: *Comparing) void {
     if (self.new_path == null or self.expected != null) return;
-    self.again(null);
+    self.job.cancelAndDrop(self, self.window());
+    self.run();
 }
 
 /// Start over, keeping the old version and what was reviewed; once `expected` shows, if
 /// given, else now
 fn again(self: *Comparing, expected: ?[:0]u8) void {
-    const w = self.window.?;
-    const old_path = self.old_path.?;
-    var old_password = self.old_password;
-    defer old_password.clear();
-    const reviewed = self.reviewed;
-    self.old_path = null;
-    self.reviewed = .empty;
-    self.stop();
-    self.window = w;
-    self.old_path = old_path;
-    self.old_password.set(old_password.slice());
-    self.reviewed = reviewed;
+    self.resetView();
     self.expected = expected;
-    if (expected == null) self.run(w);
+    if (expected == null) self.run();
 }
 
 fn onOldChanged(data: ?*anyopaque) void {
@@ -143,50 +158,54 @@ fn onOldChanged(data: ?*anyopaque) void {
 
 /// The window shows a document: start if it's the one expected, else stop reviewing
 /// another
-pub fn documentShown(self: *Comparing, w: *Window) void {
+pub fn documentShown(self: *Comparing) void {
+    const w = self.window();
     const path = w.session.path orelse return self.stop();
     if (self.expected) |e| {
         const is = std.mem.eql(u8, e, path);
         w.allocator.free(e);
         self.expected = null;
-        if (is) return self.run(w);
+        if (is) return self.run();
     }
     if (self.new_path) |p| if (!std.mem.eql(u8, p, path)) self.stop();
 }
 
 /// Compare `old_path` with the window's document
-pub fn start(self: *Comparing, w: *Window, old_path: [:0]const u8, old_password: ?[:0]const u8) void {
-    self.stop();
-    self.window = w;
-    self.old_path = w.allocator.dupeSentinel(u8, old_path, 0) catch return;
-    if (old_password) |pw| self.old_password.set(pw);
-    self.run(w);
+pub fn start(self: *Comparing, old_path: [:0]const u8, old_password: ?[:0]const u8) void {
+    if (!self.prepare(old_path, old_password)) return;
+    self.run();
 }
 
-fn run(self: *Comparing, w: *Window) void {
+fn run(self: *Comparing) void {
+    const w = self.window();
     const path = w.session.path orelse return self.stop();
-    self.new_path = w.allocator.dupeSentinel(u8, path, 0) catch return self.stop();
+    if (self.new_path) |p| w.allocator.free(p);
+    self.new_path = w.allocator.dupeSentinel(u8, path, 0) catch {
+        self.new_path = null;
+        return self.stop();
+    };
+    self.new_password.clear();
     if (w.session.password) |pw| self.new_password.set(pw);
-    self.ctx = Files.newContext() orelse return self.failed(error.OutOfMemory);
-    self.cancel.store(false, .monotonic);
-    self.thread = std.Thread.spawn(.{}, work, .{self}) catch return self.failed(error.OutOfMemory);
+    self.job.ctx = Files.newContext() orelse return self.failed(error.OutOfMemory);
+    self.job.cancel.store(false, .monotonic);
+    self.job.thread = std.Thread.spawn(.{}, work, .{self}) catch return self.failed(error.OutOfMemory);
     w.progress.show(self, tr("Comparing…"), &onStop);
 }
 
 /// On the thread
 fn work(self: *Comparing) void {
-    defer self.idle = c.g_idle_add_once(&onWorked, self);
-    const w = self.window.?;
+    defer self.job.idle = c.g_idle_add_once(&onWorked, self);
+    const w = self.window();
     const old: Files.Source = .{ .path = self.old_path.?, .password = self.old_password.nonEmpty() };
     const new: Files.Source = .{ .path = self.new_path.?, .password = self.new_password.nonEmpty() };
-    self.found = Files.analyze(gpa, self.ctx.?, old, new, &self.cancel) catch |err| {
-        self.err = err;
+    self.job.found = Files.analyze(gpa, self.job.ctx.?, old, new, &self.job.cancel) catch |err| {
+        self.job.err = err;
         return;
     };
     if (self.old_doc == null) {
         var err_buf: [256]u8 = @splat(0);
-        self.opened = Document.open(w.allocator, w.io, old.path, old.password, &err_buf) catch |err| {
-            self.err = err;
+        self.job.opened = Document.open(w.allocator, w.io, old.path, old.password, &err_buf) catch |err| {
+            self.job.err = err;
             return;
         };
     }
@@ -198,25 +217,20 @@ fn onStop(data: *anyopaque) void {
 
 fn onWorked(data: ?*anyopaque) callconv(.c) void {
     const self = cast(*Comparing, data.?);
-    self.idle = 0;
-    const w = self.window.?;
-    self.join();
-    if (self.err) |err| {
-        self.err = null;
+    const w = self.window();
+    self.job.idle = 0;
+    self.job.join(self, w);
+    if (self.job.err) |err| {
+        self.job.err = null;
         if (err == error.Canceled) return;
         self.stop();
-        return w.showToast(switch (err) {
-            error.OpenFailed => tr("Couldn't open the PDF"),
-            error.NoText => tr("One of the PDFs has no text to compare. Recognize Text first."),
-            error.TooDifferent => tr("These PDFs are too different to compare"),
-            else => tr("Couldn't compare the PDFs"),
-        });
+        return w.showToast(Tools.compareErrorMessage(err) orelse tr("Couldn't compare the PDFs"));
     }
-    var found = self.found.?;
-    self.found = null;
-    if (self.opened) |d| {
+    var found = self.job.found.?;
+    self.job.found = null;
+    if (self.job.opened) |d| {
         self.old_doc = d;
-        self.opened = null;
+        self.job.opened = null;
     }
     if (found.summary().identical()) {
         found.deinit();
@@ -228,43 +242,22 @@ fn onWorked(data: ?*anyopaque) callconv(.c) void {
     }
     if (self.comparison) |*old| old.deinit();
     self.comparison = found;
-    self.placeMarks() catch {
-        self.stop();
-        return w.showToast(tr("Couldn't compare the PDFs"));
-    };
-    self.show(w) catch {
-        self.stop();
-        return w.showToast(tr("Couldn't compare the PDFs"));
-    };
+    self.placeMarks() catch |err| return self.failed(err);
+    self.show() catch |err| return self.failed(err);
     self.follow(.new);
 }
 
-/// Wait for the thread, keeping what it found
-fn join(self: *Comparing) void {
-    const t = self.thread orelse return;
-    t.join();
-    self.thread = null;
-    if (self.idle != 0) _ = c.g_source_remove(self.idle);
-    self.idle = 0;
-    if (self.ctx) |ctx| Document.freeContext(ctx);
-    self.ctx = null;
-    self.window.?.progress.hide(self);
-}
-
 fn failed(self: *Comparing, err: anyerror) void {
-    const w = self.window.?;
+    const w = self.window();
     self.stop();
     std.log.warn("couldn't compare: {s}", .{@errorName(err)});
     w.showToast(tr("Couldn't compare the PDFs"));
 }
 
-/// Stop comparing, and reviewing
-pub fn stop(self: *Comparing) void {
-    const w = self.window orelse return;
-    self.cancel.store(true, .monotonic);
-    self.join();
-    if (self.found) |*f| f.deinit();
-    if (self.opened) |d| d.deinit();
+/// Tear down the job, panes, and comparison, keeping `old_path`, `old_password`, and `reviewed`
+fn resetView(self: *Comparing) void {
+    const w = self.window();
+    self.job.cancelAndDrop(self, w);
     if (self.old_side) |side| {
         // The pane goes with it
         c.gtk_overlay_set_child(cast(*c.GtkOverlay, side), null);
@@ -278,24 +271,33 @@ pub fn stop(self: *Comparing) void {
     if (self.old_doc) |d| d.deinit();
     if (self.comparison) |*cmp| cmp.deinit();
     for (&self.marks) |*m| m.deinit(w.allocator);
-    self.reviewed.deinit(w.allocator);
-    w.allocator.free(self.keys);
-    w.allocator.free(self.done);
-    for ([_]?[:0]u8{ self.old_path, self.new_path, self.expected }) |p| if (p) |s| w.allocator.free(s);
-    self.old_password.clear();
+    w.allocator.free(self.changes);
+    for ([_]?[:0]u8{ self.new_path, self.expected }) |p| if (p) |s| w.allocator.free(s);
     self.new_password.clear();
-    self.* = .{};
+    self.* = .{ .old_path = self.old_path, .old_password = self.old_password, .reviewed = self.reviewed };
     Window.queueCanvasDraw(w);
+}
+
+/// Stop comparing, and reviewing
+pub fn stop(self: *Comparing) void {
+    if (self.old_path == null) return;
+    const w = self.window();
+    self.resetView();
+    if (self.old_path) |p| w.allocator.free(p);
+    self.old_password.clear();
+    self.reviewed.deinit(w.allocator);
+    self.* = .{};
 }
 
 /// Each change's words and carets, by page
 fn placeMarks(self: *Comparing) !void {
-    const w = self.window.?;
+    const w = self.window();
     const cmp = &self.comparison.?;
     var words: std.ArrayList(Files.CompareMark) = .empty;
     defer words.deinit(w.allocator);
     for (&self.marks, [2]Version{ .old, .new }) |*list, v| {
         list.clearRetainingCapacity();
+        try list.ensureTotalCapacity(w.allocator, cmp.count());
         for (0..cmp.count()) |i| {
             words.clearRetainingCapacity();
             try cmp.marks(w.allocator, v, i, &words);
@@ -308,26 +310,23 @@ fn placeMarks(self: *Comparing) !void {
             }
         }.byPage);
     }
-    w.allocator.free(self.keys);
-    w.allocator.free(self.done);
-    self.keys = &.{};
-    self.done = &.{};
-    self.keys = try w.allocator.alloc(u64, cmp.count());
-    self.done = try w.allocator.alloc(bool, cmp.count());
-    for (self.keys, self.done, 0..) |*k, *d, i| {
-        k.* = cmp.key(i);
-        d.* = self.reviewed.contains(k.*);
+    w.allocator.free(self.changes);
+    self.changes = &.{};
+    self.changes = try w.allocator.alloc(ChangeState, cmp.count());
+    for (self.changes, 0..) |*ch, i| {
+        const key = cmp.key(i);
+        ch.* = .{ .key = key, .done = self.reviewed.contains(key) };
     }
     self.selected = null;
 }
 
-/// The old version in a pane left of the window's pages, under a bar of its own
-fn show(self: *Comparing, w: *Window) !void {
+/// The old version in a pane left of the window's pages, with its label over them
+fn show(self: *Comparing) !void {
     if (self.pane != null) {
-        self.pane.?.queueDraw();
         self.fillList();
-        return Window.queueCanvasDraw(w);
+        return self.redraw();
     }
+    const w = self.window();
     const pane = try PagePane.create(w.allocator, w.io, self.old_doc.?, w.dark_mode, .{
         .userdata = self,
         .draw_page = drawOld,
@@ -349,7 +348,11 @@ fn show(self: *Comparing, w: *Window) !void {
     self.new_label = new_label;
     c.gtk_toggle_button_set_active(w.compare_sync, 1);
     showControls(w, true);
-    pane.setZoom(w.layout.zoom);
+    {
+        self.following = true;
+        defer self.following = false;
+        pane.setZoom(w.layout.zoom);
+    }
     self.makeTab(w);
     self.old_monitor = dialogs.FileMonitor.create(self.old_path.?.ptr, &onOldChanged, self);
     Window.queueCanvasDraw(w);
@@ -378,16 +381,19 @@ fn showControls(w: *Window, on: bool) void {
 }
 
 pub fn saveReport(self: *Comparing) void {
-    const w = self.window orelse return;
     const old = self.old_path orelse return;
     const new = self.new_path orelse return;
-    w.tools.saveComparisonReport(old, self.old_password.nonEmpty(), new, self.new_password.nonEmpty());
+    self.window().tools.saveComparisonReport(old, self.old_password.nonEmpty(), new, self.new_password.nonEmpty());
 }
 
 /// Show the old version at the new one's scale, so their text is the same size
 pub fn zoomChanged(self: *Comparing) void {
     const pane = self.pane orelse return;
-    pane.setZoom(self.window.?.layout.zoom);
+    {
+        self.following = true;
+        defer self.following = false;
+        pane.setZoom(self.window().layout.zoom);
+    }
     self.follow(.new);
 }
 
@@ -398,9 +404,9 @@ pub fn setDark(self: *Comparing, dark: bool) void {
 /// Scroll the other version level with `from`
 pub fn follow(self: *Comparing, from: Version) void {
     if (self.following) return;
-    const w = self.window orelse return;
     const cmp = &(self.comparison orelse return);
     const pane = self.pane orelse return;
+    const w = self.window();
     if (c.gtk_toggle_button_get_active(w.compare_sync) == 0) return;
     const at = switch (from) {
         .old => pane.spotAt(LEVEL),
@@ -427,7 +433,7 @@ fn drawOld(data: ?*anyopaque, snapshot: draw.Snapshot, page: usize, x: f32, y: f
 /// The changes on `page` of `version`, its top-left drawn at (x, y)
 pub fn drawPage(self: *const Comparing, snapshot: draw.Snapshot, version: Version, page: usize, x: f32, y: f32, layout: *const Layout) void {
     const cmp = &(self.comparison orelse return);
-    const list = self.marks[@intFromEnum(version)].items;
+    const list = self.marks[@backingInt(version)].items;
     var i = std.sort.partitionPoint(Placed, list, page, struct {
         fn before(p: usize, m: Placed) bool {
             return m.page < p;
@@ -441,14 +447,14 @@ pub fn drawPage(self: *const Comparing, snapshot: draw.Snapshot, version: Versio
             .insert => false,
             .replace => version == .old,
         };
-        const rgb: [3]f32 = if (self.done[m.change]) .{ 0.55, 0.55, 0.58 } else if (removed) .{ 0.88, 0.11, 0.14 } else .{ 0.18, 0.76, 0.49 };
+        const rgb: [3]f32 = if (self.changes[m.change].done) .{ 0.55, 0.55, 0.58 } else if (removed) .{ 0.88, 0.11, 0.14 } else .{ 0.18, 0.76, 0.49 };
         const selected = self.selected == m.change;
         if (m.caret) {
-            draw.rect(snapshot, r.x, r.y, @max(2, r.w), r.h, .{ rgb[0], rgb[1], rgb[2], 0.9 });
+            draw.rect(snapshot, r.x, r.y, @max(2, r.w), r.h, draw.rgba3(rgb, 0.9));
             continue;
         }
-        draw.rect(snapshot, r.x, r.y, r.w, r.h, .{ rgb[0], rgb[1], rgb[2], if (selected) 0.45 else 0.28 });
-        if (selected) draw.rectOutline(snapshot, r.x, r.y, r.w, r.h, 1.5, .{ rgb[0], rgb[1], rgb[2], 1 });
+        draw.rect(snapshot, r.x, r.y, r.w, r.h, draw.rgba3(rgb, if (selected) 0.45 else 0.28));
+        if (selected) draw.rectOutline(snapshot, r.x, r.y, r.w, r.h, 1.5, draw.rgba3(rgb, 1));
     }
 }
 
@@ -511,45 +517,44 @@ fn makeTab(self: *Comparing, w: *Window) void {
 fn fillList(self: *Comparing) void {
     const list = self.list orelse return;
     const cmp = &(self.comparison orelse return);
-    const w = self.window.?;
+    const w = self.window();
     c.gtk_list_box_remove_all(list);
     const labels = Tools.compareLabels();
     for (0..cmp.count()) |i| {
-        const box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 8);
-        c.gtk_widget_set_margin_top(box, 2);
-        c.gtk_widget_set_margin_bottom(box, 2);
-        const check = c.gtk_check_button_new();
-        c.gtk_widget_set_tooltip_text(check, tr("Reviewed"));
-        c.gtk_check_button_set_active(cast(*c.GtkCheckButton, check), @intFromBool(self.done[i]));
-        connect(check, "toggled", &onReviewedToggled, self);
-        c.gtk_box_append(cast(*c.GtkBox, box), check);
-        const text = cmp.label(w.allocator, labels, i) catch continue;
-        defer w.allocator.free(text);
-        const label = cast(*c.GtkLabel, c.gtk_label_new(text.ptr));
-        c.gtk_label_set_xalign(label, 0);
-        c.gtk_label_set_ellipsize(label, c.PANGO_ELLIPSIZE_END);
-        c.gtk_label_set_lines(label, 2);
-        c.gtk_label_set_wrap(label, 1);
-        c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, label), text.ptr);
-        c.gtk_widget_set_hexpand(cast(*c.GtkWidget, label), 1);
-        c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, label));
-        if (cmp.spot(.new, i)) |at| {
-            var buf: [24]u8 = undefined;
-            const page = cast(*c.GtkLabel, c.gtk_label_new(ui.pageLabel(w.doc, at.page, &buf).ptr));
-            c.gtk_widget_add_css_class(cast(*c.GtkWidget, page), "dim-label");
-            c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, page));
-        }
-        c.gtk_list_box_append(list, box);
+        const text = cmp.label(w.allocator, labels, i) catch null;
+        defer if (text) |t| w.allocator.free(t);
+        c.gtk_list_box_append(list, self.makeChangeRow(w, cmp, i, text orelse ""));
     }
     self.updateSummary();
+}
+
+fn makeChangeRow(self: *Comparing, w: *Window, cmp: *const Files.Comparison, i: usize, text: [:0]const u8) *c.GtkWidget {
+    const box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 8);
+    c.gtk_widget_set_margin_top(box, 2);
+    c.gtk_widget_set_margin_bottom(box, 2);
+    const check = c.gtk_check_button_new();
+    c.gtk_widget_set_tooltip_text(check, tr("Reviewed"));
+    c.gtk_check_button_set_active(cast(*c.GtkCheckButton, check), @intFromBool(self.changes[i].done));
+    connect(check, "toggled", &onReviewedToggled, self);
+    c.gtk_box_append(cast(*c.GtkBox, box), check);
+    const label = cast(*c.GtkLabel, c.gtk_label_new(text.ptr));
+    c.gtk_label_set_xalign(label, 0);
+    c.gtk_label_set_ellipsize(label, c.PANGO_ELLIPSIZE_END);
+    c.gtk_label_set_lines(label, 2);
+    c.gtk_label_set_wrap(label, 1);
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, label), text.ptr);
+    c.gtk_widget_set_hexpand(cast(*c.GtkWidget, label), 1);
+    c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, label));
+    if (cmp.spot(.new, i)) |at| Sidebar.appendPageLabel(cast(*c.GtkBox, box), w.doc, at.page);
+    return box;
 }
 
 fn updateSummary(self: *Comparing) void {
     const label = self.summary_label orelse return;
     var reviewed: usize = 0;
-    for (self.done) |d| reviewed += @intFromBool(d);
+    for (self.changes) |ch| reviewed += @intFromBool(ch.done);
     var buf: [128]u8 = undefined;
-    const n = self.done.len;
+    const n = self.changes.len;
     c.gtk_label_set_text(label, i18n.print(&buf, i18n.trn("%d change, %d reviewed", "%d changes, %d reviewed", n), .{ @as(c_int, @intCast(n)), @as(c_int, @intCast(reviewed)) }).ptr);
 }
 
@@ -560,14 +565,14 @@ fn shown(self: *const Comparing, i: usize) bool {
         .insert => cmp.kind(i) == .insert,
         .delete => cmp.kind(i) == .delete,
         .replace => cmp.kind(i) == .replace,
-        .unreviewed => !self.done[i],
+        .unreviewed => !self.changes[i].done,
     };
 }
 
 fn rowShown(row: ?*c.GtkListBoxRow, data: ?*anyopaque) callconv(.c) c.gboolean {
     const self = cast(*Comparing, data.?);
     const i = c.gtk_list_box_row_get_index(row);
-    if (i < 0 or @as(usize, @intCast(i)) >= self.done.len) return 0;
+    if (i < 0 or @as(usize, @intCast(i)) >= self.changes.len) return 0;
     return @intFromBool(self.shown(@intCast(i)));
 }
 
@@ -583,37 +588,34 @@ fn onRowActivated(_: *c.GtkListBox, row: *c.GtkListBoxRow, data: ?*anyopaque) ca
     if (i >= 0) self.select(@intCast(i));
 }
 
-fn rowOf(widget: *c.GtkWidget) ?usize {
-    const row = c.gtk_widget_get_ancestor(widget, c.gtk_list_box_row_get_type()) orelse return null;
-    const i = c.gtk_list_box_row_get_index(cast(*c.GtkListBoxRow, row));
-    return if (i < 0) null else @intCast(i);
-}
-
 fn onReviewedToggled(check: *c.GtkCheckButton, data: ?*anyopaque) callconv(.c) void {
     const self = cast(*Comparing, data.?);
-    const i = rowOf(cast(*c.GtkWidget, check)) orelse return;
-    if (i >= self.done.len) return;
+    const row = cast(*c.GtkListBoxRow, c.gtk_widget_get_ancestor(cast(*c.GtkWidget, check), c.gtk_list_box_row_get_type()) orelse return);
+    const idx = c.gtk_list_box_row_get_index(row);
+    if (idx < 0) return;
+    const i: usize = @intCast(idx);
+    if (i >= self.changes.len) return;
     const on = c.gtk_check_button_get_active(check) != 0;
-    self.done[i] = on;
-    const w = self.window.?;
+    self.changes[i].done = on;
+    const w = self.window();
     if (on) {
-        self.reviewed.put(w.allocator, self.keys[i], {}) catch {};
-    } else _ = self.reviewed.remove(self.keys[i]);
+        self.reviewed.put(w.allocator, self.changes[i].key, {}) catch {};
+    } else _ = self.reviewed.remove(self.changes[i].key);
     self.updateSummary();
-    if (self.filter == .unreviewed) if (self.list) |l| c.gtk_list_box_invalidate_filter(l);
+    if (self.filter == .unreviewed) c.gtk_list_box_row_changed(row);
     self.redraw();
 }
 
 fn redraw(self: *Comparing) void {
     if (self.pane) |p| p.queueDraw();
-    Window.queueCanvasDraw(self.window.?);
+    Window.queueCanvasDraw(self.window());
 }
 
 /// Show change `i` on both sides, and select it
 pub fn select(self: *Comparing, i: usize) void {
     const cmp = &(self.comparison orelse return);
     if (i >= cmp.count()) return;
-    const w = self.window.?;
+    const w = self.window();
     self.selected = i;
     {
         self.following = true;
@@ -622,8 +624,6 @@ pub fn select(self: *Comparing, i: usize) void {
         if (self.pane) |pane| if (cmp.spot(.old, i)) |at| pane.scrollToSpot(at.page, at.y, LEVEL);
     }
     if (self.list) |list| if (c.gtk_list_box_get_row_at_index(list, @intCast(i))) |row| {
-        self.selecting = true;
-        defer self.selecting = false;
         c.gtk_list_box_select_row(list, row);
         _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, row));
     };
@@ -650,13 +650,13 @@ pub fn reviewSelected(self: *Comparing) void {
     const row = c.gtk_list_box_get_row_at_index(list, @intCast(i)) orelse return;
     const box = c.gtk_list_box_row_get_child(row) orelse return;
     const check = cast(*c.GtkCheckButton, c.gtk_widget_get_first_child(box) orelse return);
-    c.gtk_check_button_set_active(check, @intFromBool(!self.done[i]));
-    if (self.done[i]) self.step(1);
+    c.gtk_check_button_set_active(check, @intFromBool(!self.changes[i].done));
+    if (self.changes[i].done) self.step(1);
 }
 
 fn onAddNote(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const self = cast(*Comparing, data.?);
-    const i = self.selected orelse return self.window.?.showToast(tr("Select a change first"));
+    const i = self.selected orelse return self.window().showToast(tr("Select a change first"));
     self.addNote(i);
 }
 
@@ -664,12 +664,12 @@ fn onAddNote(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 /// what changed
 fn addNote(self: *Comparing, i: usize) void {
     const cmp = &(self.comparison orelse return);
-    const w = self.window.?;
+    const w = self.window();
     var marks: std.ArrayList(Files.CompareMark) = .empty;
     defer marks.deinit(w.allocator);
     cmp.marks(w.allocator, .new, i, &marks) catch return;
     const at = if (marks.items.len > 0) marks.items[0] else cmp.caret(.new, i) orelse return;
     const text = cmp.label(w.allocator, Tools.compareLabels(), i) catch return;
     defer w.allocator.free(text);
-    w.annotator.addNoteWith(at.page, PointPt{ .x = at.rect.x1 + 2, .y = at.rect.y0 }, text);
+    w.annotator.addNoteWith(at.page, .{ .x = at.rect.x1 + 2, .y = at.rect.y0 }, text);
 }

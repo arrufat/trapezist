@@ -120,10 +120,6 @@ pub const Comparison = struct {
         return self.changes[i].kind();
     }
 
-    pub fn pageCount(self: *const Comparison, version: Version) usize {
-        return self.words[@intFromEnum(version)].page_count;
-    }
-
     /// Change `i` in words, as the report labels it; caller frees
     pub fn label(self: *const Comparison, allocator: Allocator, labels: Labels, i: usize) Allocator.Error![:0]u8 {
         return formatChangeLabel(allocator, labels, self.changes[i], &self.words[0], &self.words[1]);
@@ -144,7 +140,7 @@ pub const Comparison = struct {
 
     /// The words of change `i` in `version`, a rect per line, appended to `out`
     pub fn marks(self: *const Comparison, allocator: Allocator, version: Version, i: usize, out: *std.ArrayList(Mark)) Allocator.Error!void {
-        const list = &self.words[@intFromEnum(version)];
+        const list = &self.words[@backingInt(version)];
         const range = self.wordsOf(version, i);
         const first = out.items.len;
         for (range.start..range.start + range.len) |w| {
@@ -164,7 +160,7 @@ pub const Comparison = struct {
 
     /// Where change `i` would be in `version`, when it has no words there
     pub fn caret(self: *const Comparison, version: Version, i: usize) ?Mark {
-        const list = &self.words[@intFromEnum(version)];
+        const list = &self.words[@backingInt(version)];
         const range = self.wordsOf(version, i);
         if (range.len > 0 or list.words.items.len == 0) return null;
         const before = range.start == list.words.items.len;
@@ -177,13 +173,13 @@ pub const Comparison = struct {
 
     /// Where change `i` starts in `version`: its first word, or its caret
     pub fn spot(self: *const Comparison, version: Version, i: usize) ?Spot {
-        const list = &self.words[@intFromEnum(version)];
+        const list = &self.words[@backingInt(version)];
         const range = self.wordsOf(version, i);
         if (range.len == 0) {
             const m = self.caret(version, i) orelse return null;
             return .{ .page = m.page, .y = m.rect.y0 };
         }
-        return .{ .page = list.pages.items[range.start], .y = list.wordRects(range.start)[0].y0 };
+        return wordSpot(list, range.start);
     }
 
     fn wordsOf(self: *const Comparison, version: Version, i: usize) WordRange {
@@ -198,7 +194,7 @@ pub const Comparison = struct {
     pub fn follow(self: *const Comparison, from: Version, at: Spot) ?Spot {
         const anchors = self.anchors;
         if (anchors.len == 0) return null;
-        const f = @intFromEnum(from);
+        const f = @backingInt(from);
         const o = 1 - f;
         const tops = [2][]const f32{ self.words[0].page_tops.items, self.words[1].page_tops.items };
         const down = along(tops[f], at);
@@ -292,6 +288,8 @@ pub fn analyze(allocator: Allocator, ctx: *mupdf.Ctx, old: Files.Source, new: Fi
     if (old_words.words.items.len == 0 or new_words.words.items.len == 0) return error.NoText;
     const runs = try diff.diff(allocator, old_words.hashes.items, new_words.hashes.items, cancel);
     defer allocator.free(runs);
+    old_words.hashes.clearAndFree(allocator);
+    new_words.hashes.clearAndFree(allocator);
     const changes = try findChanges(allocator, runs);
     errdefer allocator.free(changes);
     const sheets = try diff.pairPages(allocator, runs, old_words.pages.items, new_words.pages.items, old_words.page_count, new_words.page_count);
@@ -423,38 +421,42 @@ const WordList = struct {
             var open: ?Open = null;
             var line = b.u.t.first_line;
             while (line) |l| : (line = l.*.next) {
-                const joined = (l.*.flags & mc.FZ_STEXT_LINE_FLAGS_JOINED) != 0;
-                var carried = false;
-                var ch = l.*.first_char;
-                while (ch) |c| : (ch = c.*.next) {
-                    const cp = std.math.cast(u21, c.*.c) orelse continue;
-                    const last = c.*.next == null;
-                    // A soft hyphen, or one MuPDF joined the line at, carries the word over
-                    if (cp == 0xAD or (joined and last and mc.fz_is_unicode_hyphen(c.*.c) != 0)) {
-                        if (last) if (open) |*w| {
-                            w.extend(c.*.quad);
-                            carried = true;
-                        };
-                        continue;
-                    }
-                    if (mupdf.isBlank(cp)) {
-                        try self.finish(allocator, &open, page);
-                        continue;
-                    }
-                    if (open == null) open = .{ .rect_start = self.rects.items.len, .text_start = self.text.items.len };
-                    const w = &open.?;
-                    w.extend(c.*.quad);
-                    const start = self.text.items.len;
-                    try mupdf.appendRune(allocator, &self.text, c.*.c);
-                    if (plainPunct(cp)) |p| w.hash.update(&.{p}) else w.hash.update(self.text.items[start..]);
-                }
-                if (open) |*w| {
-                    if (w.line) |r| try self.rects.append(allocator, r);
-                    w.line = null;
-                    if (!carried) try self.finish(allocator, &open, page);
-                }
+                try self.addLine(allocator, l, &open, page);
             }
             try self.finish(allocator, &open, page);
+        }
+    }
+
+    fn addLine(self: *WordList, allocator: Allocator, line: *mc.fz_stext_line, open: *?Open, page: u32) Allocator.Error!void {
+        const joined = (line.flags & mc.FZ_STEXT_LINE_FLAGS_JOINED) != 0;
+        var carried = false;
+        var ch = line.first_char;
+        while (ch) |c| : (ch = c.*.next) {
+            const cp = std.math.cast(u21, c.*.c) orelse continue;
+            const last = c.*.next == null;
+            // A soft hyphen, or one MuPDF joined the line at, carries the word over
+            if (cp == 0xAD or (joined and last and mc.fz_is_unicode_hyphen(c.*.c) != 0)) {
+                if (last) if (open.*) |*w| {
+                    w.extend(c.*.quad);
+                    carried = true;
+                };
+                continue;
+            }
+            if (mupdf.isBlank(cp)) {
+                try self.finish(allocator, open, page);
+                continue;
+            }
+            if (open.* == null) open.* = .{ .rect_start = self.rects.items.len, .text_start = self.text.items.len };
+            const w = &open.*.?;
+            w.extend(c.*.quad);
+            const start = self.text.items.len;
+            try mupdf.appendRune(allocator, &self.text, c.*.c);
+            if (plainPunct(cp)) |p| w.hash.update(&.{p}) else w.hash.update(self.text.items[start..]);
+        }
+        if (open.*) |*w| {
+            if (w.line) |r| try self.rects.append(allocator, r);
+            w.line = null;
+            if (!carried) try self.finish(allocator, open, page);
         }
     }
 
@@ -493,25 +495,25 @@ fn readWords(allocator: Allocator, fz: *Context, file: Files.Source, out: *WordL
     defer mc.pdf_drop_document(fz, doc);
     out.page_count = @intCast(mupdf.call(fz, .pdf_count_pages, .{doc}) catch return error.OpenFailed);
     var opts: mc.fz_stext_options = .{ .flags = mc.FZ_STEXT_DEHYPHENATE };
-    try out.page_tops.append(allocator, 0);
+    try out.page_tops.ensureTotalCapacity(allocator, out.page_count + 1);
+    out.page_tops.appendAssumeCapacity(0);
     for (0..out.page_count) |i| {
         if (diff.isCanceled(cancel)) return error.Canceled;
         const top = out.page_tops.items[i];
         const page = (mupdf.call(fz, .pdf_load_page, .{ doc, @as(c_int, @intCast(i)) }) catch return error.CompareFailed) orelse {
-            try out.page_tops.append(allocator, top);
+            out.page_tops.appendAssumeCapacity(top);
             continue;
         };
         defer mc.pdf_drop_page(fz, page);
         const bounds = mupdf.call(fz, .pdf_bound_page, .{ page, mc.FZ_CROP_BOX }) catch return error.CompareFailed;
-        try out.page_tops.append(allocator, top + (bounds.y1 - bounds.y0));
-        const stext = contentsText(fz, page, &opts) catch return error.CompareFailed;
+        out.page_tops.appendAssumeCapacity(top + (bounds.y1 - bounds.y0));
+        const stext = contentsText(fz, page, bounds, &opts) catch return error.CompareFailed;
         defer mc.fz_drop_stext_page(fz, stext);
         try out.addPage(allocator, stext, @intCast(i));
     }
 }
 
-fn contentsText(fz: *Context, page: *mc.pdf_page, opts: *const mc.fz_stext_options) mupdf.Error!*mc.fz_stext_page {
-    const bounds = try mupdf.call(fz, .pdf_bound_page, .{ page, mc.FZ_CROP_BOX });
+fn contentsText(fz: *Context, page: *mc.pdf_page, bounds: mc.fz_rect, opts: *const mc.fz_stext_options) mupdf.Error!*mc.fz_stext_page {
     const stext = try mupdf.call(fz, .fz_new_stext_page, .{bounds}) orelse return mupdf.fail(fz, "Out of memory");
     errdefer mc.fz_drop_stext_page(fz, stext);
     const dev = try mupdf.call(fz, .fz_new_stext_device, .{ stext, opts }) orelse return mupdf.fail(fz, "Out of memory");
@@ -771,40 +773,45 @@ fn formatTemplate(allocator: Allocator, tmpl: []const u8, args: []const Arg) All
     return out.toOwnedSliceSentinel(allocator, 0);
 }
 
-/// The words of `range`, cut with an ellipsis past `max_bytes`
-fn appendExcerpt(allocator: Allocator, out: *std.ArrayList(u8), list: *const WordList, range: WordRange, max_bytes: usize) Allocator.Error!void {
-    const start_len = out.items.len;
+/// The words of `range`, cut with an ellipsis past `max_bytes`, written into `buf`
+fn formatExcerpt(buf: []u8, list: *const WordList, range: WordRange, max_bytes: usize) []const u8 {
+    var len: usize = 0;
     for (range.start..range.start + range.len) |i| {
         const w = list.wordText(i);
-        const sep: usize = @intFromBool(out.items.len > start_len);
-        if (out.items.len - start_len + sep + w.len > max_bytes) {
-            if (out.items.len == start_len) {
+        const sep: usize = @intFromBool(len > 0);
+        if (len + sep + w.len > max_bytes) {
+            if (len == 0) {
                 // A single long word, cut where no UTF-8 sequence is split
                 var n = @min(w.len, max_bytes);
                 while (n > 0 and (w[n - 1] & 0xC0) == 0x80) n -= 1;
                 if (n > 0 and (w[n - 1] & 0x80) != 0) n -= 1;
-                try out.appendSlice(allocator, w[0..n]);
+                @memcpy(buf[0..n], w[0..n]);
+                len = n;
             }
-            try out.appendSlice(allocator, "…");
-            return;
+            const ellipsis = "…";
+            @memcpy(buf[len..][0..ellipsis.len], ellipsis);
+            return buf[0 .. len + ellipsis.len];
         }
-        if (sep > 0) try out.append(allocator, ' ');
-        try out.appendSlice(allocator, w);
+        if (sep > 0) {
+            buf[len] = ' ';
+            len += 1;
+        }
+        @memcpy(buf[len..][0..w.len], w);
+        len += w.len;
     }
+    return buf[0..len];
 }
 
 fn formatChangeLabel(allocator: Allocator, labels: Labels, ch: Change, old_words: *const WordList, new_words: *const WordList) Allocator.Error![:0]u8 {
     const limit: usize = if (ch.kind() == .replace) 34 else 72;
-    var old_text: std.ArrayList(u8) = .empty;
-    defer old_text.deinit(allocator);
-    var new_text: std.ArrayList(u8) = .empty;
-    defer new_text.deinit(allocator);
-    try appendExcerpt(allocator, &old_text, old_words, ch.old, limit);
-    try appendExcerpt(allocator, &new_text, new_words, ch.new, limit);
+    var old_buf: [80]u8 = undefined;
+    var new_buf: [80]u8 = undefined;
+    const old_text = formatExcerpt(&old_buf, old_words, ch.old, limit);
+    const new_text = formatExcerpt(&new_buf, new_words, ch.new, limit);
     return switch (ch.kind()) {
-        .delete => formatTemplate(allocator, labels.deleted, &.{.{ .str = old_text.items }}),
-        .insert => formatTemplate(allocator, labels.inserted, &.{.{ .str = new_text.items }}),
-        .replace => formatTemplate(allocator, labels.replaced, &.{ .{ .str = old_text.items }, .{ .str = new_text.items } }),
+        .delete => formatTemplate(allocator, labels.deleted, &.{.{ .str = old_text }}),
+        .insert => formatTemplate(allocator, labels.inserted, &.{.{ .str = new_text }}),
+        .replace => formatTemplate(allocator, labels.replaced, &.{ .{ .str = old_text }, .{ .str = new_text } }),
     };
 }
 

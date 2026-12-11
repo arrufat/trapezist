@@ -43,15 +43,25 @@ pub fn diffWithLimit(allocator: Allocator, a: []const u64, b: []const u64, d_lim
     const ends = commonEnds(a, b, 0, a.len, 0, b.len);
     const n = a.len - ends.pre - ends.suf;
     const m = b.len - ends.pre - ends.suf;
-    if (n > 0 and m > 0 and n + m - 2 * try sharedWords(allocator, a[ends.pre..][0..n], b[ends.pre..][0..m]) > d_limit) return error.TooDifferent;
+
+    var raw: std.ArrayList(Run) = .empty;
+    defer raw.deinit(allocator);
+    if (n == 0 or m == 0) {
+        if (ends.pre > 0) try raw.append(allocator, .{ .op = .equal, .a = 0, .b = 0, .len = ends.pre });
+        if (n > 0) try raw.append(allocator, .{ .op = .delete, .a = ends.pre, .b = ends.pre, .len = n });
+        if (m > 0) try raw.append(allocator, .{ .op = .insert, .a = ends.pre, .b = ends.pre, .len = m });
+        if (ends.suf > 0) try raw.append(allocator, .{ .op = .equal, .a = a.len - ends.suf, .b = b.len - ends.suf, .len = ends.suf });
+        return cleanup(allocator, raw.items);
+    }
+
+    const shared = try sharedWords(allocator, a[ends.pre..][0..n], b[ends.pre..][0..m]);
+    if (n + m - 2 * shared > d_limit) return error.TooDifferent;
     const max_d = @min((n + m + 1) / 2, (d_limit + 1) / 2);
     const vf = try allocator.alloc(isize, 2 * max_d + 3);
     defer allocator.free(vf);
     const vb = try allocator.alloc(isize, 2 * max_d + 3);
     defer allocator.free(vb);
 
-    var raw: std.ArrayList(Run) = .empty;
-    defer raw.deinit(allocator);
     var ctx: Myers = .{
         .allocator = allocator,
         .a = a,
@@ -62,7 +72,9 @@ pub fn diffWithLimit(allocator: Allocator, a: []const u64, b: []const u64, d_lim
         .cancel = cancel,
         .out = &raw,
     };
-    try ctx.anchored(0, a.len, 0, b.len, d_limit, max_anchor_depth);
+    try ctx.emit(.{ .op = .equal, .a = 0, .b = 0, .len = ends.pre });
+    try ctx.anchored(ends.pre, a.len - ends.suf, ends.pre, b.len - ends.suf, d_limit, max_anchor_depth);
+    try ctx.emit(.{ .op = .equal, .a = a.len - ends.suf, .b = b.len - ends.suf, .len = ends.suf });
     return cleanup(allocator, raw.items);
 }
 
@@ -104,8 +116,9 @@ fn uniquePairs(allocator: Allocator, a: []const u64, b: []const u64) Allocator.E
     const Seen = struct { in_a: u32 = 0, in_b: u32 = 0, a: usize = 0, b: usize = 0 };
     var seen: std.AutoHashMapUnmanaged(u64, Seen) = .empty;
     defer seen.deinit(allocator);
+    try seen.ensureTotalCapacity(allocator, @intCast(@min(a.len, std.math.maxInt(u32))));
     for (a, 0..) |h, i| {
-        const gop = try seen.getOrPut(allocator, h);
+        const gop = seen.getOrPutAssumeCapacity(h);
         if (!gop.found_existing) gop.value_ptr.* = .{};
         gop.value_ptr.in_a +|= 1;
         gop.value_ptr.a = i;
@@ -192,18 +205,20 @@ const Myers = struct {
         const b1 = init_b1 - ends.suf;
         const pairs: []const Pair = if (depth == 0 or a0 == a1 or b0 == b1) &.{} else try uniquePairs(self.allocator, self.a[a0..a1], self.b[b0..b1]);
         defer self.allocator.free(pairs);
-        if (pairs.len == 0) return self.diffRange(init_a0, init_a1, init_b0, init_b1, d_limit);
-
         try self.emit(.{ .op = .equal, .a = init_a0, .b = init_b0, .len = ends.pre });
-        var pa = a0;
-        var pb = b0;
-        for (pairs) |p| {
-            try self.anchored(pa, a0 + p.a, pb, b0 + p.b, d_limit, depth - 1);
-            try self.emit(.{ .op = .equal, .a = a0 + p.a, .b = b0 + p.b, .len = 1 });
-            pa = a0 + p.a + 1;
-            pb = b0 + p.b + 1;
+        if (pairs.len == 0) {
+            try self.diffRange(a0, a1, b0, b1, d_limit);
+        } else {
+            var pa = a0;
+            var pb = b0;
+            for (pairs) |p| {
+                try self.anchored(pa, a0 + p.a, pb, b0 + p.b, d_limit, depth - 1);
+                try self.emit(.{ .op = .equal, .a = a0 + p.a, .b = b0 + p.b, .len = 1 });
+                pa = a0 + p.a + 1;
+                pb = b0 + p.b + 1;
+            }
+            try self.anchored(pa, a1, pb, b1, d_limit, depth - 1);
         }
-        try self.anchored(pa, a1, pb, b1, d_limit, depth - 1);
         try self.emit(.{ .op = .equal, .a = a1, .b = b1, .len = ends.suf });
     }
 
@@ -211,31 +226,26 @@ const Myers = struct {
         if (isCanceled(self.cancel)) return error.Canceled;
 
         const ends = commonEnds(self.a, self.b, init_a0, init_a1, init_b0, init_b1);
-        const suf = ends.suf;
         try self.emit(.{ .op = .equal, .a = init_a0, .b = init_b0, .len = ends.pre });
         const a0 = init_a0 + ends.pre;
         const b0 = init_b0 + ends.pre;
-        const a1 = init_a1 - suf;
-        const b1 = init_b1 - suf;
+        const a1 = init_a1 - ends.suf;
+        const b1 = init_b1 - ends.suf;
 
         const n = a1 - a0;
         const m = b1 - b0;
         if (n == 0) {
-            if (m > 0) try self.emit(.{ .op = .insert, .a = a0, .b = b0, .len = m });
+            try self.emit(.{ .op = .insert, .a = a0, .b = b0, .len = m });
         } else if (m == 0) {
             try self.emit(.{ .op = .delete, .a = a0, .b = b0, .len = n });
         } else {
             const snake = try self.findMiddleSnake(a0, a1, b0, b1, d_limit);
-            const left_limit = (snake.d + 1) / 2;
-            const right_limit = snake.d / 2;
-            try self.diffRange(a0, a0 + snake.x0, b0, b0 + snake.y0, left_limit);
-            if (snake.x1 > snake.x0) {
-                try self.emit(.{ .op = .equal, .a = a0 + snake.x0, .b = b0 + snake.y0, .len = snake.x1 - snake.x0 });
-            }
-            try self.diffRange(a0 + snake.x1, a1, b0 + snake.y1, b1, right_limit);
+            try self.diffRange(a0, a0 + snake.x0, b0, b0 + snake.y0, (snake.d + 1) / 2);
+            try self.emit(.{ .op = .equal, .a = a0 + snake.x0, .b = b0 + snake.y0, .len = snake.x1 - snake.x0 });
+            try self.diffRange(a0 + snake.x1, a1, b0 + snake.y1, b1, snake.d / 2);
         }
 
-        if (suf > 0) try self.emit(.{ .op = .equal, .a = a1, .b = b1, .len = suf });
+        try self.emit(.{ .op = .equal, .a = a1, .b = b1, .len = ends.suf });
     }
 
     fn findMiddleSnake(self: *Myers, a0: usize, a1: usize, b0: usize, b1: usize, d_limit: usize) Error!Snake {
@@ -245,87 +255,75 @@ const Myers = struct {
         const odd = (@abs(delta) & 1) == 1;
         const max_d: isize = @intCast(@min((a1 - a0 + b1 - b0 + 1) / 2, (d_limit + 1) / 2));
 
-        const off = self.offset;
         var d: isize = 0;
         while (d <= max_d) : (d += 1) {
             if ((d & 63) == 0 and isCanceled(self.cancel)) return error.Canceled;
-
-            // Forward step
-            var k: isize = -d;
-            while (k <= d) : (k += 2) {
-                var x: isize = if (d == 0)
-                    0
-                else if (k == -d or (k != d and self.vf[@intCast(k - 1 + off)] < self.vf[@intCast(k + 1 + off)]))
-                    self.vf[@intCast(k + 1 + off)]
-                else
-                    self.vf[@intCast(k - 1 + off)] + 1;
-
-                var y: isize = x - k;
-                const x_start = x;
-                const y_start = y;
-                while (x < n and y < m and self.a[a0 + @as(usize, @intCast(x))] == self.b[b0 + @as(usize, @intCast(y))]) {
-                    x += 1;
-                    y += 1;
-                }
-                self.vf[@intCast(k + off)] = x;
-
-                if (odd and k >= delta - (d - 1) and k <= delta + (d - 1)) {
-                    const c = k - delta;
-                    if (x >= self.vb[@intCast(c + off)]) {
-                        const edit_d: usize = @intCast(2 * d - 1);
-                        if (edit_d > d_limit) return error.TooDifferent;
-                        return .{
-                            .x0 = @intCast(x_start),
-                            .y0 = @intCast(y_start),
-                            .x1 = @intCast(x),
-                            .y1 = @intCast(y),
-                            .d = edit_d,
-                        };
-                    }
-                }
-            }
-
-            // Backward step (indexed by c = k - delta)
-            var c: isize = -d;
-            while (c <= d) : (c += 2) {
-                var x: isize = if (d == 0)
-                    n
-                else if (c == -d or (c != d and self.vb[@intCast(c + 1 + off)] <= self.vb[@intCast(c - 1 + off)]))
-                    self.vb[@intCast(c + 1 + off)] - 1
-                else
-                    self.vb[@intCast(c - 1 + off)];
-
-                const bk = c + delta;
-                var y: isize = x - bk;
-                const x_end = x;
-                const y_end = y;
-                while (x > 0 and y > 0 and self.a[a0 + @as(usize, @intCast(x - 1))] == self.b[b0 + @as(usize, @intCast(y - 1))]) {
-                    x -= 1;
-                    y -= 1;
-                }
-                self.vb[@intCast(c + off)] = x;
-
-                if (!odd and bk >= -d and bk <= d) {
-                    if (self.vf[@intCast(bk + off)] >= x) {
-                        const edit_d: usize = @intCast(2 * d);
-                        if (edit_d > d_limit) return error.TooDifferent;
-                        return .{
-                            .x0 = @intCast(x),
-                            .y0 = @intCast(y),
-                            .x1 = @intCast(x_end),
-                            .y1 = @intCast(y_end),
-                            .d = edit_d,
-                        };
-                    }
-                }
-            }
+            if (try self.stepForward(a0, b0, n, m, delta, odd, d, d_limit)) |snake| return snake;
+            if (try self.stepBackward(a0, b0, n, delta, odd, d, d_limit)) |snake| return snake;
         }
         return error.TooDifferent;
     }
+
+    fn stepForward(self: *Myers, a0: usize, b0: usize, n: isize, m: isize, delta: isize, odd: bool, d: isize, d_limit: usize) Error!?Snake {
+        const off = self.offset;
+        var k: isize = -d;
+        while (k <= d) : (k += 2) {
+            var x: isize = if (d == 0)
+                0
+            else if (k == -d or (k != d and self.vf[@intCast(k - 1 + off)] < self.vf[@intCast(k + 1 + off)]))
+                self.vf[@intCast(k + 1 + off)]
+            else
+                self.vf[@intCast(k - 1 + off)] + 1;
+
+            var y: isize = x - k;
+            const x_start = x;
+            const y_start = y;
+            while (x < n and y < m and self.a[a0 + @as(usize, @intCast(x))] == self.b[b0 + @as(usize, @intCast(y))]) {
+                x += 1;
+                y += 1;
+            }
+            self.vf[@intCast(k + off)] = x;
+
+            if (!odd or k < delta - (d - 1) or k > delta + (d - 1)) continue;
+            if (x < self.vb[@intCast(k - delta + off)]) continue;
+            const edit_d: usize = @intCast(2 * d - 1);
+            if (edit_d > d_limit) return error.TooDifferent;
+            return .{ .x0 = @intCast(x_start), .y0 = @intCast(y_start), .x1 = @intCast(x), .y1 = @intCast(y), .d = edit_d };
+        }
+        return null;
+    }
+
+    fn stepBackward(self: *Myers, a0: usize, b0: usize, n: isize, delta: isize, odd: bool, d: isize, d_limit: usize) Error!?Snake {
+        const off = self.offset;
+        var c: isize = -d;
+        while (c <= d) : (c += 2) {
+            var x: isize = if (d == 0)
+                n
+            else if (c == -d or (c != d and self.vb[@intCast(c + 1 + off)] <= self.vb[@intCast(c - 1 + off)]))
+                self.vb[@intCast(c + 1 + off)] - 1
+            else
+                self.vb[@intCast(c - 1 + off)];
+
+            const bk = c + delta;
+            var y: isize = x - bk;
+            const x_end = x;
+            const y_end = y;
+            while (x > 0 and y > 0 and self.a[a0 + @as(usize, @intCast(x - 1))] == self.b[b0 + @as(usize, @intCast(y - 1))]) {
+                x -= 1;
+                y -= 1;
+            }
+            self.vb[@intCast(c + off)] = x;
+
+            if (odd or bk < -d or bk > d) continue;
+            if (self.vf[@intCast(bk + off)] < x) continue;
+            const edit_d: usize = @intCast(2 * d);
+            if (edit_d > d_limit) return error.TooDifferent;
+            return .{ .x0 = @intCast(x), .y0 = @intCast(y), .x1 = @intCast(x_end), .y1 = @intCast(y_end), .d = edit_d };
+        }
+        return null;
+    }
 };
 
-/// `runs` with short equal runs between changes joined into them, each change a
-/// deletion, an insertion, or a deletion then an insertion
 /// Words changed by the deletions and insertions `runs` starts with, the larger side
 fn changeSize(runs: []const Run) usize {
     var deleted: usize = 0;
@@ -338,6 +336,12 @@ fn changeSize(runs: []const Run) usize {
     return @max(deleted, inserted);
 }
 
+fn shouldBridgeEqual(eq_len: usize, prev_changed: usize, next_changed: usize) bool {
+    return next_changed > 0 and (eq_len < min_equal_bridge or 2 * eq_len <= @min(prev_changed, next_changed));
+}
+
+/// `runs` with short equal runs between changes joined into them, each change a
+/// deletion, an insertion, or a deletion then an insertion
 fn cleanup(allocator: Allocator, runs: []const Run) Allocator.Error![]Run {
     var out: std.ArrayList(Run) = .empty;
     errdefer out.deinit(allocator);
@@ -368,8 +372,7 @@ fn cleanup(allocator: Allocator, runs: []const Run) Allocator.Error![]Run {
                 },
                 .equal => {
                     const changed = @max(a_end - a_start, b_end - b_start);
-                    const next = changeSize(runs[i + 1 ..]);
-                    if (next > 0 and (r.len < min_equal_bridge or (2 * r.len <= changed and 2 * r.len <= next))) {
+                    if (shouldBridgeEqual(r.len, changed, changeSize(runs[i + 1 ..]))) {
                         a_end = r.a + r.len;
                         b_end = r.b + r.len;
                         i += 1;
