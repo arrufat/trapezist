@@ -40,6 +40,7 @@ const i18n = @import("i18n.zig");
 const tr = i18n.tr;
 const draw = @import("draw.zig");
 const Canvas = @import("Canvas.zig");
+const PagePane = @import("PagePane.zig");
 const dialogs = @import("dialogs.zig");
 const crop = @import("crop.zig");
 const recognize = @import("recognize.zig");
@@ -58,7 +59,6 @@ const connect = ui.connect;
 
 const DEFAULT_CACHE_BYTES: usize = 256 * 1024 * 1024;
 const THUMB_CACHE_BYTES: usize = 128 * 1024 * 1024;
-const PREFETCH_PAGES: usize = 2;
 const SCROLL_STEP_PX: f64 = 72.0;
 const ZOOM_STEP_FACTOR: f64 = 1.15;
 
@@ -941,54 +941,18 @@ pub fn pageDrawn(self: *Window, page_index: usize) bool {
     const key = self.viewKey(page_index, self.layout.scaleKey(self.surface_scale));
     if (!size.needsTiles()) return self.cache.get(key) != null;
     const scroll = self.scrollPos();
-    return self.tilesDrawn(key, self.layout.visibleTiles(page_index, size, scroll.x, scroll.y));
-}
-
-/// Whether every one of `tiles` of the page of `key` is in the cache
-fn tilesDrawn(self: *Window, key: CacheKey, tiles: anytype) bool {
-    var it = tiles;
-    while (it.next()) |t| {
-        if (self.cache.get(key.tile(t.x, t.y)) == null) return false;
-    }
-    return true;
+    return PagePane.tilesDrawn(&self.cache, key, self.layout.visibleTiles(page_index, size, scroll.x, scroll.y));
 }
 
 /// Cache key for page `page_index` as currently displayed (rotation, dark mode).
 fn viewKey(self: *const Window, page_index: usize, scale_key: u32) CacheKey {
-    return .{
-        .page_index = page_index,
-        .scale_key = scale_key,
-        .rotation_deg = @intCast(self.layout.rotation_deg),
-        .dark = self.dark_mode,
-    };
+    return PagePane.viewKey(&self.layout, page_index, scale_key, self.dark_mode);
 }
 
 fn scheduleVisibleRenders(self: *Window) void {
     const r = self.renderer orelse return;
-    if (self.layout.pageCount() == 0 or self.organizing()) return;
-
-    const scroll = self.scrollPos();
-    const sx = scroll.x;
-    const sy = scroll.y;
-
-    const eff_scale = self.layout.effectiveRenderScale(self.surface_scale);
-    const s_key = self.layout.scaleKey(self.surface_scale);
-    const range = self.layout.visibleRange(sy, self.layout.viewport_height, PREFETCH_PAGES);
-    const center_page = self.layout.currentPage(sy, self.layout.viewport_height);
-
-    const q = r.queue(.view, &self.cache, center_page, 0);
-    defer q.end();
-    for (range.start..range.end) |p| {
-        const size = self.layout.pagePixelSize(p, self.surface_scale);
-        const key = self.viewKey(p, s_key);
-        if (!size.needsTiles()) {
-            q.page(p, key, eff_scale, null);
-            continue;
-        }
-        // Deep zoom: render only viewport-visible tiles
-        var tiles = self.layout.visibleTiles(p, size, sx, sy);
-        while (tiles.next()) |t| q.page(p, key.tile(t.x, t.y), eff_scale, .{ .x = t.clip_x, .y = t.clip_y, .w = t.clip_w, .h = t.clip_h });
-    }
+    if (self.organizing()) return;
+    PagePane.queueVisible(r, &self.cache, &self.layout, self.surface_scale, self.scrollPos(), self.dark_mode);
 }
 
 /// Show `page_index` from `y_pt` down, as a sidebar click does
@@ -1444,11 +1408,6 @@ fn copySelectionToClipboard(self: *Window) void {
     self.showToast(tr("Text copied"));
 }
 
-/// `v` (CSS px) moved to the nearest device-pixel boundary at `scale`
-fn snapToPixel(v: f32, scale: f32) f32 {
-    return @round(v * scale) / scale;
-}
-
 /// Run `action`, a tool that works on the open document, from the start page: on the one
 /// PDF picked, opened first, or for recognized text on several, writing copies
 fn runOnPicked(self: *Window, action: keymap.Action) void {
@@ -1719,11 +1678,8 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
     if (self.layout.pageCount() == 0) return;
 
     const scroll = self.scrollPos();
-    const sx = scroll.x;
-    const sy = scroll.y;
-
     const s_key = self.layout.scaleKey(self.surface_scale);
-    const vis = self.layout.visibleRange(sy, @floatFromInt(height), 0);
+    const vis = self.layout.visibleRange(scroll.y, @floatFromInt(height), 0);
 
     const matches = self.find.search.matches.items;
     var match_cursor = self.find.search.firstOnOrAfter(vis.start);
@@ -1731,37 +1687,10 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
     var p = vis.start;
     while (p < vis.end) : (p += 1) {
         const rect = self.layout.page_rects[p];
-        const rx: f32 = @floatCast(rect.x - sx);
-        const ry: f32 = @floatCast(rect.y - sy);
-        const rw: f32 = @floatCast(rect.width);
-        const rh: f32 = @floatCast(rect.height);
+        const rx: f32 = @floatCast(rect.x - scroll.x);
+        const ry: f32 = @floatCast(rect.y - scroll.y);
 
-        draw.paper(snapshot, rx, ry, rw, rh, draw.paperColor(self.dark_mode));
-
-        const size = self.layout.pagePixelSize(p, self.surface_scale);
-        const key = self.viewKey(p, s_key);
-        if (!size.needsTiles()) {
-            ui.drawCached(snapshot, &self.cache, key, rx, ry, rw, rh, false);
-        } else {
-            const tiles = self.layout.visibleTiles(p, size, sx, sy);
-            // Draw a full-page fallback underneath only while some visible tile is still streaming in
-            if (!self.tilesDrawn(key, tiles)) {
-                if (self.cache.getBestFallback(key)) |fb| {
-                    draw.texture(snapshot, fb.handle, rx, ry, rw, rh, true);
-                }
-            }
-            var it = tiles;
-            while (it.next()) |t| {
-                const tile_tex = self.cache.get(key.tile(t.x, t.y)) orelse continue;
-                // Snap edges to device pixels: adjacent antialiased tile edges let the paper show through
-                const ds: f32 = @floatCast(self.surface_scale);
-                const dx0 = snapToPixel(rx + @as(f32, @floatCast(t.dest_x0)), ds);
-                const dy0 = snapToPixel(ry + @as(f32, @floatCast(t.dest_y0)), ds);
-                const dx1 = snapToPixel(rx + @as(f32, @floatCast(t.dest_x1)), ds);
-                const dy1 = snapToPixel(ry + @as(f32, @floatCast(t.dest_y1)), ds);
-                draw.texture(snapshot, tile_tex, dx0, dy0, dx1 - dx0, dy1 - dy0, false);
-            }
-        }
+        _ = PagePane.drawPage(snapshot, &self.cache, &self.layout, PagePane.viewKey(&self.layout, p, s_key, self.dark_mode), self.surface_scale, scroll, self.dark_mode);
 
         // Highlight fillable form fields
         if (self.doc) |doc| if (doc.isPdf()) self.drawFillableFields(snapshot, doc, p, rx, ry);

@@ -382,6 +382,24 @@ pub fn viewYScrollY(self: *const Layout, page_index: usize, view_y_pt: f32) f64 
     return @max(0.0, self.page_rects[idx].y + offset_css - OUTER_PADDING * 0.5);
 }
 
+/// The page at view y `y` (CSS px), and the unrotated page y there along its middle
+pub fn spotAtY(self: *const Layout, y: f64) struct { page: usize, y_pt: f32 } {
+    if (self.page_rects.len == 0) return .{ .page = 0, .y_pt = 0 };
+    const page = self.pageAtY(y);
+    const rect = self.page_rects[page];
+    const scale = self.pxPerPt();
+    const pt = self.viewPtToPagePt(page, @floatCast(rect.width / 2 / scale), @floatCast((y - rect.y) / scale));
+    return .{ .page = page, .y_pt = pt.y };
+}
+
+/// The view y (CSS px) of unrotated page y `y_pt` on `page`, along its middle
+pub fn yOfSpot(self: *const Layout, page: usize, y_pt: f32) f64 {
+    if (self.page_rects.len == 0) return 0;
+    const idx = @min(page, self.page_rects.len - 1);
+    const v = self.pagePtToViewPt(idx, self.page_sizes_pt[idx].width / 2, y_pt);
+    return self.page_rects[idx].y + @as(f64, v.y) * self.pxPerPt();
+}
+
 /// Axis-aligned view-space rectangle covering an unrotated page-space rectangle.
 pub fn pageRectToView(self: *const Layout, page_index: usize, r: RectPt) ViewRect {
     const p0 = self.pagePtToViewPt(page_index, r.x0, r.y0);
@@ -886,4 +904,20 @@ test "non-continuous rows each own a slot a viewport tall" {
     const band = layout.rowBand(1);
     try std.testing.expectApproxEqAbs(layout.page_rects[1].height + 2 * OUTER_PADDING, band.bottom - band.top, 1e-6);
     try std.testing.expectApproxEqAbs(band.top + OUTER_PADDING, layout.page_rects[1].y, 1e-6);
+}
+
+test "spotAtY and yOfSpot are inverse, rotated too" {
+    var layout = Layout.init(std.testing.allocator);
+    defer layout.deinit();
+    const pages = [_]PageSizePt{ .{ .width = 612, .height = 792 }, .{ .width = 612, .height = 792 } };
+    layout.setViewport(1000, 800);
+    try layout.setPages(&pages);
+    for ([_]i32{ 0, 180 }) |rotation| {
+        layout.rotation_deg = rotation;
+        layout.recompute();
+        const y = layout.yOfSpot(1, 300);
+        const spot = layout.spotAtY(y);
+        try std.testing.expectEqual(1, spot.page);
+        try std.testing.expectApproxEqAbs(@as(f32, 300), spot.y_pt, 0.01);
+    }
 }
