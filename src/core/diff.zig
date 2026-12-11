@@ -40,7 +40,7 @@ pub fn diffWithLimit(allocator: Allocator, a: []const u64, b: []const u64, d_lim
     const ends = commonEnds(a, b, 0, a.len, 0, b.len);
     const n = a.len - ends.pre - ends.suf;
     const m = b.len - ends.pre - ends.suf;
-    if (n > 0 and m > 0 and @max(n, m) - @min(n, m) > d_limit) return error.TooDifferent;
+    if (n > 0 and m > 0 and n + m - 2 * try sharedWords(allocator, a[ends.pre..][0..n], b[ends.pre..][0..m]) > d_limit) return error.TooDifferent;
     const max_d = @min((n + m + 1) / 2, (d_limit + 1) / 2);
     const vf = try allocator.alloc(isize, 2 * max_d + 3);
     defer allocator.free(vf);
@@ -61,6 +61,24 @@ pub fn diffWithLimit(allocator: Allocator, a: []const u64, b: []const u64, d_lim
     };
     try ctx.diffRange(0, a.len, 0, b.len, d_limit);
     return cleanup(allocator, raw.items);
+}
+
+/// How many words `a` and `b` have in common, repeats counted: at most their longest
+/// common subsequence, so `a.len + b.len` less twice this is at most the edit distance
+fn sharedWords(allocator: Allocator, a: []const u64, b: []const u64) Allocator.Error!usize {
+    var counts: std.AutoHashMapUnmanaged(u64, u32) = .empty;
+    defer counts.deinit(allocator);
+    try counts.ensureTotalCapacity(allocator, @intCast(@min(a.len, std.math.maxInt(u32))));
+    for (a) |h| {
+        const gop = counts.getOrPutAssumeCapacity(h);
+        gop.value_ptr.* = if (gop.found_existing) gop.value_ptr.* + 1 else 1;
+    }
+    var shared: usize = 0;
+    for (b) |h| if (counts.getPtr(h)) |n| if (n.* > 0) {
+        n.* -= 1;
+        shared += 1;
+    };
+    return shared;
 }
 
 /// Lengths of the common prefix and suffix of `a[a0..a1]` and `b[b0..b1]`, not overlapping
@@ -494,6 +512,21 @@ test "edit distance cap returns TooDifferent" {
         b[i] = i + 100;
     }
     try std.testing.expectError(error.TooDifferent, diffWithLimit(std.testing.allocator, &a, &b, 10, null));
+}
+
+test "unrelated input is rejected before diffing" {
+    // Same length, no word in common: the length difference alone wouldn't tell
+    var a: [20]u64 = undefined;
+    var b: [20]u64 = undefined;
+    for (&a, &b, 0..) |*x, *y, i| {
+        x.* = i;
+        y.* = i + 100;
+    }
+    try std.testing.expectEqual(0, try sharedWords(std.testing.allocator, &a, &b));
+    try std.testing.expectError(error.TooDifferent, diffWithLimit(std.testing.allocator, &a, &b, 39, null));
+    const runs = try diffWithLimit(std.testing.allocator, &a, &b, 40, null);
+    defer std.testing.allocator.free(runs);
+    try verifyPatch(&a, &b, runs);
 }
 
 test "cancellation returns Canceled" {

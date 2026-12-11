@@ -184,6 +184,12 @@ fn setStampImage(self: Edit, annot: *Annot, image: *mc.fz_image, path: ?[*:0]con
 pub fn addAnnot(self: Edit, page_index: usize, spec: AnnotSpec) Error!i32 {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
+    return self.addAnnotOn(page, spec);
+}
+
+/// As `addAnnot`, on a page the caller keeps loaded, for many annotations at once:
+/// loading a page loads all its annotations
+pub fn addAnnotOn(self: Edit, page: *Page, spec: AnnotSpec) Error!i32 {
     const parent = if (spec.in_reply_to) |obj| try self.findAnnot(page, obj) else null;
     const image = try self.newImage(spec);
     defer mc.fz_drop_image(self.fz, image);

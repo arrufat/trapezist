@@ -350,7 +350,7 @@ const Side = struct {
     place: []Write.Placement = &.{},
 
     /// Mark the words of `range`, one annotation per page; where the first one is
-    fn mark(s: *const Side, allocator: Allocator, edit: Edit, range: WordRange, label: [:0]const u8, quads: *std.ArrayList(mc.fz_rect)) Edit.Error!?Spot {
+    fn mark(s: *const Side, allocator: Allocator, sheets: *SheetPage, range: WordRange, label: [:0]const u8, quads: *std.ArrayList(mc.fz_rect)) Edit.Error!?Spot {
         var first: ?Spot = null;
         var i = range.start;
         const end = range.start + range.len;
@@ -362,13 +362,34 @@ const Side = struct {
             }
             if (quads.items.len == 0) continue;
             first = first orelse .{ .sheet = s.sheet[page], .y = quads.items[0].y0 };
-            _ = try edit.addAnnot(s.sheet[page], .{ .type = s.annot_type, .quads = quads.items, .rgb = s.rgb, .contents = label.ptr });
+            _ = try sheets.edit.addAnnotOn(try sheets.load(s.sheet[page]), .{ .type = s.annot_type, .quads = quads.items, .rgb = s.rgb, .contents = label.ptr });
         }
         return first;
     }
 };
 
 const Spot = struct { sheet: usize, y: f32 };
+
+/// The sheet being marked, kept loaded while marks go on it
+const SheetPage = struct {
+    edit: Edit,
+    index: usize = 0,
+    page: ?*mc.pdf_page = null,
+
+    fn load(self: *SheetPage, index: usize) mupdf.Error!*mc.pdf_page {
+        if (self.page) |p| if (self.index == index) return p;
+        self.deinit();
+        const page = try mupdf.call(self.edit.fz, .pdf_load_page, .{ self.edit.pdf, @as(c_int, @intCast(index)) }) orelse return mupdf.fail(self.edit.fz, "No page");
+        self.page = page;
+        self.index = index;
+        return page;
+    }
+
+    fn deinit(self: *SheetPage) void {
+        if (self.page) |p| mc.pdf_drop_page(self.edit.fz, p);
+        self.page = null;
+    }
+};
 
 /// `r` merged into the last quad when it continues it on the same line
 fn addToLine(allocator: Allocator, quads: *std.ArrayList(mc.fz_rect), r: mc.fz_rect) Allocator.Error!void {
@@ -422,6 +443,8 @@ fn writeReport(
     }
 
     const edit: Edit = .{ .fz = fz, .pdf = dst, .allocator = allocator, .now = 0, .author = "" };
+    var marking: SheetPage = .{ .edit = edit };
+    defer marking.deinit();
     const Bookmark = struct { at: Spot, title: [:0]u8 };
     var bookmarks: std.ArrayList(Bookmark) = .empty;
     defer {
@@ -437,7 +460,7 @@ fn writeReport(
         errdefer allocator.free(label);
         var first: ?Spot = null;
         for (sides, [2]WordRange{ ch.old, ch.new }) |*s, range| {
-            const at = try s.mark(allocator, edit, range, label, &quads);
+            const at = try s.mark(allocator, &marking, range, label, &quads);
             first = first orelse at;
         }
         if (first) |at| bookmarks.appendAssumeCapacity(.{ .at = at, .title = label }) else allocator.free(label);
