@@ -14,26 +14,17 @@ const Document = @import("core").Document;
 const FreeTextFont = Document.FreeTextFont;
 const Bar = @This();
 
-/// In the bar's order, `tool_groups` long each
+/// In the bar's order, in groups `tool_groups` long
 pub const Tool = enum(u8) { select, select_area, highlight, note, caret, freetext, ink, shape, image, edit_text, redact };
 
 /// Selecting; commenting on the text; adding to the page; changing the page itself
 const tool_groups = [_]usize{ 2, 3, 4, 2 };
 
-/// Where each of `tool_groups` starts in `Tool`
-const group_starts = blk: {
-    var starts: [tool_groups.len]usize = undefined;
+comptime {
     var n: usize = 0;
-    for (&starts, tool_groups) |*s, g| {
-        s.* = n;
-        n += g;
-    }
+    for (tool_groups) |g| n += g;
     std.debug.assert(n == std.enums.values(Tool).len);
-    break :blk starts;
-};
-
-/// No toggle of a group active
-const NONE: c.guint = std.math.maxInt(c.guint);
+}
 
 /// In FreeTextFont's order
 const font_families = [_][*:0]const u8{ i18n.mark("Sans"), i18n.mark("Serif"), i18n.mark("Mono") };
@@ -74,8 +65,10 @@ revealed: bool = false,
 chrome: bool = true,
 /// Annotate toggle for the header bar; the window listens to it
 toggle: *c.GtkToggleButton,
-/// One linked set per `tool_groups`, one tool active among all
-tools: [tool_groups.len]*c.AdwToggleGroup,
+/// One linked box per `tool_groups`
+tools: [tool_groups.len]*c.GtkWidget,
+/// In `Tool`'s order, one active among all
+tool_btns: [tool_specs.len]*c.GtkWidget,
 /// The tools, undo and redo when narrow
 main_row: *c.AdwWrapBox,
 /// In `options_row` when narrow, else in `pill`
@@ -162,11 +155,20 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     const strip_box_w = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 12);
     c.gtk_widget_add_css_class(strip_box_w, "toolbar");
     // Placed by `setNarrow`, as are undo, redo, save and the options
-    var tools: [tool_groups.len]*c.AdwToggleGroup = undefined;
-    for (&tools, tool_groups, group_starts, 0..) |*group, len, start, i| {
-        group.* = toggleGroup(tool_specs[start..][0..len]);
-        if (i > 0) c.adw_toggle_group_set_active(group.*, NONE);
+    var tools: [tool_groups.len]*c.GtkWidget = undefined;
+    var tool_btns: [tool_specs.len]*c.GtkWidget = undefined;
+    var next: usize = 0;
+    for (&tools, tool_groups) |*group, len| {
+        group.* = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
+        c.gtk_widget_add_css_class(group.*, "linked");
+        for (tool_btns[next..][0..len], tool_specs[next..][0..len]) |*btn, spec| {
+            btn.* = ui.iconToggle(spec[0], tr(spec[1]));
+            if (btn != &tool_btns[0]) c.gtk_toggle_button_set_group(ui.cast(*c.GtkToggleButton, btn.*), ui.cast(*c.GtkToggleButton, tool_btns[0]));
+            c.gtk_box_append(ui.cast(*c.GtkBox, group.*), btn.*);
+        }
+        next += len;
     }
+    c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, tool_btns[0]), 1);
 
     // Only this part of the bar changes with the tool
     const options_w = wrapBox();
@@ -267,6 +269,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
         .undo_box = undo_box,
         .toggle = ui.cast(*c.GtkToggleButton, toggle),
         .tools = tools,
+        .tool_btns = tool_btns,
         .main_row = box,
         .options = options_w,
         .options_row = ui.cast(*c.GtkBox, options_row_w),
@@ -292,7 +295,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     self.showOptions(.select);
     self.setNarrow(false);
 
-    for (tools) |group| ui.connect(group, "notify::active", &onToolNotify, self);
+    for (tool_btns) |btn| ui.connect(btn, "toggled", &onToolToggled, self);
     ui.connect(color_btn, "notify::rgba", &onColorNotify, self);
     for (swatches) |dot| {
         c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, dot), &drawSwatch, self, null);
@@ -338,7 +341,7 @@ pub fn setNarrow(self: *Bar, narrow: bool) void {
     if (narrow == self.narrow) return;
     self.narrow = narrow;
     const orientation: c.GtkOrientation = if (narrow) c.GTK_ORIENTATION_HORIZONTAL else c.GTK_ORIENTATION_VERTICAL;
-    for (self.tools) |group| self.placeTool(ui.cast(*c.GtkWidget, group));
+    for (self.tools) |group| self.placeTool(group);
     for (self.tools) |group| c.gtk_orientable_set_orientation(ui.cast(*c.GtkOrientable, group), orientation);
     self.placeTool(self.undo_box);
     c.gtk_orientable_set_orientation(ui.cast(*c.GtkOrientable, self.undo_box), orientation);
@@ -389,10 +392,7 @@ fn sync(self: *Bar) void {
 pub fn setTool(self: *Bar, tool: Tool) void {
     self.updating = true;
     defer self.updating = false;
-    const t: usize = @backingInt(tool);
-    for (self.tools, tool_groups, group_starts) |group, len, start| {
-        c.adw_toggle_group_set_active(group, if (t >= start and t < start + len) @intCast(t - start) else NONE);
-    }
+    c.gtk_toggle_button_set_active(ui.cast(*c.GtkToggleButton, self.tool_btns[@backingInt(tool)]), 1);
     self.showOptions(tool);
 }
 
@@ -504,23 +504,17 @@ fn updateFontSizeStep(spin: *c.GtkSpinButton) void {
     c.gtk_spin_button_set_increments(spin, step, step * 5.0);
 }
 
-/// The tool active in whichever group has one
 fn activeTool(self: *const Bar) Tool {
-    for (self.tools, group_starts) |group, start| {
-        const i = c.adw_toggle_group_get_active(group);
-        if (i != NONE) return std.enums.fromInt(Tool, start + i) orelse .select;
+    for (self.tool_btns, 0..) |btn, i| {
+        if (c.gtk_toggle_button_get_active(ui.cast(*c.GtkToggleButton, btn)) != 0) return @fromBackingInt(@intCast(i));
     }
     return .select;
 }
 
-fn onToolNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
+fn onToolToggled(btn: *c.GtkToggleButton, data: ?*anyopaque) callconv(.c) void {
     const self = ui.cast(*Bar, data.?);
-    if (self.updating) return;
-    // Another group's tool taken: the one picked clears this group
-    if (c.adw_toggle_group_get_active(group) == NONE) return;
-    self.updating = true;
-    for (self.tools) |other| if (other != group) c.adw_toggle_group_set_active(other, NONE);
-    self.updating = false;
+    // The tool left also toggles
+    if (self.updating or c.gtk_toggle_button_get_active(btn) == 0) return;
     const tool = self.activeTool();
     self.showOptions(tool);
     self.emit(.{ .tool = tool });
