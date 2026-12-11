@@ -4,6 +4,8 @@
 
 <h1 align="center">Trapezist</h1>
 
+<p align="center"><a href="https://trapezist.arrufat.io">trapezist.arrufat.io</a></p>
+
 A fast PDF, EPUB, XPS and comic book viewer, built on [MuPDF](https://mupdf.com),
 [GTK 4](https://gtk.org) and [libadwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/),
 and written in [Zig](https://ziglang.org).
