@@ -4813,6 +4813,17 @@ test "Files.analyze places changes, follows unchanged text across pages, and ign
     const back = cmp.follow(.new, .{ .page = 1, .y = 150 }).?;
     try std.testing.expectEqual(0, back.page);
     try std.testing.expectApproxEqAbs(@as(f32, 150), back.y, 2);
+    // Down the added cover and on, the old version only ever moves down, never back
+    var last: f32 = -1;
+    for (0..2) |page| {
+        var y: f32 = 0;
+        while (y < 792) : (y += 24) {
+            const to = cmp.follow(.new, .{ .page = page, .y = y }).?;
+            try std.testing.expectEqual(0, to.page);
+            try std.testing.expect(to.y >= last);
+            last = to.y;
+        }
+    }
 
     try std.testing.expect(cmp.key(1) != cmp.key(2));
 }
@@ -4868,3 +4879,4 @@ test "Files.compare joins hyphenated words across line breaks and honors custom 
     try std.testing.expectEqualStrings("S 1/1", outline[0].title);
     try std.testing.expectEqualStrings("New contract (was document)", outline[1].title);
 }
+

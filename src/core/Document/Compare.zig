@@ -200,31 +200,32 @@ pub const Comparison = struct {
         if (anchors.len == 0) return null;
         const f = @intFromEnum(from);
         const o = 1 - f;
+        const tops = [2][]const f32{ self.words[0].page_tops.items, self.words[1].page_tops.items };
+        const down = along(tops[f], at);
         const Ctx = struct {
+            tops: []const f32,
             f: usize,
-            at: Spot,
+            down: f32,
             fn notAfter(ctx: @This(), a: Anchor) bool {
-                return a[ctx.f].page < ctx.at.page or (a[ctx.f].page == ctx.at.page and a[ctx.f].y <= ctx.at.y);
+                return along(ctx.tops, a[ctx.f]) <= ctx.down;
             }
         };
-        const n = std.sort.partitionPoint(Anchor, anchors, Ctx{ .f = f, .at = at }, Ctx.notAfter);
-        const last_page = self.words[o].page_count -| 1;
-        // From the anchor after, when there's none before on the page
-        if (n == 0 or (anchors[n - 1][f].page != at.page and n < anchors.len and anchors[n][f].page == at.page)) {
+        const n = std.sort.partitionPoint(Anchor, anchors, Ctx{ .tops = tops[f], .f = f, .down = down }, Ctx.notAfter);
+        // Between two anchors, as far from each on the other side; before the first or
+        // past the last, as far from it
+        const to = if (n == 0)
+            along(tops[o], anchors[0][o]) - (along(tops[f], anchors[0][f]) - down)
+        else if (n == anchors.len)
+            along(tops[o], anchors[n - 1][o]) + (down - along(tops[f], anchors[n - 1][f]))
+        else blk: {
+            const a = anchors[n - 1];
             const b = anchors[n];
-            if (b[f].page == at.page) return .{ .page = b[o].page, .y = b[o].y - (b[f].y - at.y) };
-            return .{ .page = b[o].page -| (b[f].page - at.page), .y = at.y };
-        }
-        const a = anchors[n - 1];
-        if (a[f].page != at.page) return .{ .page = @min(a[o].page + (at.page - a[f].page), last_page), .y = at.y };
-        if (n < anchors.len) {
-            const b = anchors[n];
-            if (b[f].page == at.page and b[o].page == a[o].page and b[f].y > a[f].y) {
-                const t = (at.y - a[f].y) / (b[f].y - a[f].y);
-                return .{ .page = a[o].page, .y = a[o].y + t * (b[o].y - a[o].y) };
-            }
-        }
-        return .{ .page = a[o].page, .y = a[o].y + (at.y - a[f].y) };
+            const a_f = along(tops[f], a[f]);
+            const t = (down - a_f) / (along(tops[f], b[f]) - a_f);
+            const a_o = along(tops[o], a[o]);
+            break :blk a_o + t * (along(tops[o], b[o]) - a_o);
+        };
+        return spotAlong(tops[o], to);
     }
 
     /// A report of the comparison at `dest_path_z`, written beside it first
@@ -318,6 +319,25 @@ fn findAnchors(allocator: Allocator, runs: []const diff.Run, old: *const WordLis
     return anchors.toOwnedSlice(allocator);
 }
 
+/// How far down the whole document `spot` is, pages end to end
+fn along(tops: []const f32, spot: Spot) f32 {
+    return tops[@min(spot.page, tops.len - 1)] + spot.y;
+}
+
+/// The spot `down` points down the whole document, kept within it
+fn spotAlong(tops: []const f32, down: f32) Spot {
+    const end = tops[tops.len - 1];
+    const d = std.math.clamp(down, 0, end);
+    // The last page starting at or above `d`
+    var page = std.sort.partitionPoint(f32, tops[0 .. tops.len - 1], d, struct {
+        fn startsAbove(x: f32, top: f32) bool {
+            return top <= x;
+        }
+    }.startsAbove);
+    page -|= 1;
+    return .{ .page = page, .y = d - tops[page] };
+}
+
 fn wordSpot(list: *const WordList, w: usize) Spot {
     return .{ .page = list.pages.items[w], .y = list.wordRects(w)[0].y0 };
 }
@@ -361,8 +381,11 @@ const WordList = struct {
     rects: std.ArrayList(mc.fz_rect) = .empty,
     text: std.ArrayList(u8) = .empty,
     page_count: usize = 0,
+    /// Where each page starts down the whole document, in points, and then its end
+    page_tops: std.ArrayList(f32) = .empty,
 
     fn deinit(self: *WordList, allocator: Allocator) void {
+        self.page_tops.deinit(allocator);
         self.words.deinit(allocator);
         self.hashes.deinit(allocator);
         self.pages.deinit(allocator);
@@ -470,10 +493,17 @@ fn readWords(allocator: Allocator, fz: *Context, file: Files.Source, out: *WordL
     defer mc.pdf_drop_document(fz, doc);
     out.page_count = @intCast(mupdf.call(fz, .pdf_count_pages, .{doc}) catch return error.OpenFailed);
     var opts: mc.fz_stext_options = .{ .flags = mc.FZ_STEXT_DEHYPHENATE };
+    try out.page_tops.append(allocator, 0);
     for (0..out.page_count) |i| {
         if (diff.isCanceled(cancel)) return error.Canceled;
-        const page = (mupdf.call(fz, .pdf_load_page, .{ doc, @as(c_int, @intCast(i)) }) catch return error.CompareFailed) orelse continue;
+        const top = out.page_tops.items[i];
+        const page = (mupdf.call(fz, .pdf_load_page, .{ doc, @as(c_int, @intCast(i)) }) catch return error.CompareFailed) orelse {
+            try out.page_tops.append(allocator, top);
+            continue;
+        };
         defer mc.pdf_drop_page(fz, page);
+        const bounds = mupdf.call(fz, .pdf_bound_page, .{ page, mc.FZ_CROP_BOX }) catch return error.CompareFailed;
+        try out.page_tops.append(allocator, top + (bounds.y1 - bounds.y0));
         const stext = contentsText(fz, page, &opts) catch return error.CompareFailed;
         defer mc.fz_drop_stext_page(fz, stext);
         try out.addPage(allocator, stext, @intCast(i));
