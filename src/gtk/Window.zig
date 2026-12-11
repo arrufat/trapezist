@@ -636,6 +636,7 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
 /// Close the document for the start page, where it is now first
 pub fn backToStart(self: *Window) void {
     if (self.doc == null) return;
+    self.comparing.stop();
     // Drawn while the document is open, to shrink into its card
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const path: ?[]const u8 = if (self.session.path) |p| blk: {

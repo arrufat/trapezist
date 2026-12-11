@@ -308,6 +308,7 @@ pub fn save(self: *Session) void {
         };
         self.setDirty(false);
         self.updateCardSoon();
+        w.comparing.refresh();
         return;
     }
 

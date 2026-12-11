@@ -63,6 +63,8 @@ link: ?*c.GtkToggleButton = null,
 marks: [2]std.ArrayList(Placed) = .{ .empty, .empty },
 selected: ?usize = null,
 following: bool = false,
+/// Watches the old version, to compare again when it changes
+old_monitor: ?*dialogs.FileMonitor = null,
 
 /// Changes marked reviewed, by their words, kept when comparing anew
 reviewed: std.AutoHashMapUnmanaged(u64, void) = .empty,
@@ -98,9 +100,44 @@ pub fn expect(self: *Comparing, w: *Window, old_path: [:0]const u8, old_password
     self.expected = w.allocator.dupeSentinel(u8, new_path, 0) catch return self.stop();
 }
 
-/// The window's document closed: stop reviewing it, unless waiting for one to open
+/// The window's document closed: wait for it to show again, as it does once reloaded;
+/// another document ends the review
 pub fn documentClosed(self: *Comparing) void {
-    if (self.expected == null) self.stop();
+    const w = self.window orelse return;
+    if (self.expected != null) return;
+    const path = self.new_path orelse return self.stop();
+    const copy = w.allocator.dupeSentinel(u8, path, 0) catch return self.stop();
+    self.again(copy);
+}
+
+/// Compare again, as the new version was saved
+pub fn refresh(self: *Comparing) void {
+    if (self.new_path == null or self.expected != null) return;
+    self.again(null);
+}
+
+/// Start over, keeping the old version and what was reviewed; once `expected` shows, if
+/// given, else now
+fn again(self: *Comparing, expected: ?[:0]u8) void {
+    const w = self.window.?;
+    const old_path = self.old_path.?;
+    var old_password = self.old_password;
+    defer old_password.clear();
+    const reviewed = self.reviewed;
+    self.old_path = null;
+    self.reviewed = .empty;
+    self.stop();
+    self.window = w;
+    self.old_path = old_path;
+    self.old_password.set(old_password.slice());
+    self.reviewed = reviewed;
+    self.expected = expected;
+    if (expected == null) self.run(w);
+}
+
+fn onOldChanged(data: ?*anyopaque) void {
+    const self = cast(*Comparing, data.?);
+    if (self.expected == null) self.again(null);
 }
 
 /// The window shows a document: start if it's the one expected, else stop reviewing
@@ -229,6 +266,7 @@ pub fn stop(self: *Comparing) void {
     if (self.opened) |d| d.deinit();
     if (self.box != null) c.gtk_paned_set_start_child(w.compare_split, null);
     if (self.tab) |t| w.sidebar.removeView(t);
+    if (self.old_monitor) |m| m.destroy();
     if (self.pane) |p| p.destroy();
     if (self.old_doc) |d| d.deinit();
     if (self.comparison) |*cmp| cmp.deinit();
@@ -327,6 +365,7 @@ fn show(self: *Comparing, w: *Window) !void {
     const width = c.gtk_widget_get_width(cast(*c.GtkWidget, w.compare_split));
     c.gtk_paned_set_position(w.compare_split, @divTrunc(width * 9, 20));
     self.makeTab(w);
+    self.old_monitor = dialogs.FileMonitor.create(self.old_path.?.ptr, &onOldChanged, self);
     Window.queueCanvasDraw(w);
 }
 
