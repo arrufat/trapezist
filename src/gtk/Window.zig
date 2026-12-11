@@ -92,8 +92,11 @@ canvas: *c.GtkWidget,
 /// The old version's pane left of the pages while comparing
 /// The old version left of the pages while comparing, each half the width
 compare_split: *c.GtkBox,
-/// Over both versions while comparing, so their pages start level
-compare_bar: *c.GtkBox,
+/// The pages, with what floats over them
+viewer_overlay: *c.GtkOverlay,
+/// In the header while comparing
+compare_done: *c.GtkWidget,
+compare_sync: *c.GtkToggleButton,
 page_entry: *c.GtkEntry,
 page_total_label: *c.GtkLabel,
 /// In the sidebar's header
@@ -273,6 +276,17 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_widget_add_css_class(organize_done, "suggested-action");
     c.gtk_widget_set_visible(organize_done, 0);
     c.adw_header_bar_pack_end(header_bar, organize_done);
+    // Leaving a comparison, and scrolling its two versions together
+    const compare_done = c.gtk_button_new_with_mnemonic(tr("_Done"));
+    c.gtk_widget_add_css_class(compare_done, "suggested-action");
+    c.gtk_widget_set_visible(compare_done, 0);
+    c.adw_header_bar_pack_end(header_bar, compare_done);
+    const compare_sync = cast(*c.GtkToggleButton, c.gtk_toggle_button_new());
+    c.gtk_button_set_icon_name(cast(*c.GtkButton, compare_sync), "insert-link-symbolic");
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, compare_sync), tr("Sync Views"));
+    c.gtk_toggle_button_set_active(compare_sync, 1);
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, compare_sync), 0);
+    c.adw_header_bar_pack_end(header_bar, cast(*c.GtkWidget, compare_sync));
     // Work going on, as Files shows copying
     const progress = Progress.create();
     c.adw_header_bar_pack_end(header_bar, progress.widget());
@@ -352,15 +366,8 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     c.gtk_box_set_homogeneous(compare_split, 1);
     c.gtk_box_append(compare_split, cast(*c.GtkWidget, viewer_overlay));
     c.gtk_widget_set_hexpand(cast(*c.GtkWidget, compare_split), 1);
-    const compare_bar = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0));
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, compare_bar), 0);
-    const compare_column = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0);
-    c.gtk_widget_set_hexpand(compare_column, 1);
-    c.gtk_widget_set_vexpand(cast(*c.GtkWidget, compare_split), 1);
-    c.gtk_box_append(cast(*c.GtkBox, compare_column), cast(*c.GtkWidget, compare_bar));
-    c.gtk_box_append(cast(*c.GtkBox, compare_column), cast(*c.GtkWidget, compare_split));
     const viewer_row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0);
-    c.gtk_box_append(cast(*c.GtkBox, viewer_row), compare_column);
+    c.gtk_box_append(cast(*c.GtkBox, viewer_row), cast(*c.GtkWidget, compare_split));
     c.gtk_box_append(cast(*c.GtkBox, viewer_row), annot_bar.strip);
     const overlay_motion: *c.GtkEventController = c.gtk_event_controller_motion_new().?;
     c.gtk_widget_add_controller(cast(*c.GtkWidget, viewer_overlay), overlay_motion);
@@ -388,7 +395,9 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         .io = io,
         .window = win,
         .compare_split = compare_split,
-        .compare_bar = compare_bar,
+        .viewer_overlay = viewer_overlay,
+        .compare_done = compare_done,
+        .compare_sync = compare_sync,
         .toast_overlay = toast_overlay,
         .split_view = split_view,
         .sidebar_stack = sidebar_stack,
@@ -440,6 +449,9 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     connect(win, "notify::current-breakpoint", &onBreakpointChanged, self);
     connect(annot_bar.toggle, "toggled", &onAnnotToggleChanged, self);
     connect(organize_done, "clicked", &onOrganizeDone, self);
+    connect(compare_done, "clicked", &onCompareDone, self);
+    connect(compare_sync, "toggled", &onCompareSyncToggled, self);
+    ui.setActionEnabled(cast(*c.GActionMap, win), "save-comparison-report", false);
     connect(page_entry, "activate", &onPageEntryActivate, self);
     connect(split_view, "notify::show-sidebar", &onSplitViewShowSidebarNotify, self);
     connect(split_view, "notify::collapsed", &onSplitViewCollapsedNotify, self);
@@ -1387,6 +1399,14 @@ pub fn leaveOrganize(self: *Window, page: ?usize) void {
     _ = c.gtk_widget_grab_focus(self.canvas);
 }
 
+fn onCompareDone(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
+    cast(*Window, userdata.?).comparing.stop();
+}
+
+fn onCompareSyncToggled(button: *c.GtkToggleButton, userdata: ?*anyopaque) callconv(.c) void {
+    if (c.gtk_toggle_button_get_active(button) != 0) cast(*Window, userdata.?).comparing.follow(.new);
+}
+
 fn onOrganizeDone(_: *c.GtkButton, userdata: ?*anyopaque) callconv(.c) void {
     cast(*Window, userdata orelse return).leaveOrganize(null);
 }
@@ -1525,6 +1545,7 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .next_change => self.comparing.step(1),
         .prev_change => self.comparing.step(-1),
         .review_change => self.comparing.reviewSelected(),
+        .save_comparison_report => self.comparing.saveReport(),
         .compress_document => self.tools.rewrite(.compress),
         .flatten_document => self.tools.rewrite(.flatten),
         .n_up_document => self.tools.rewrite(.n_up),

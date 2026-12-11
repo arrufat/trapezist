@@ -51,8 +51,7 @@ pub fn show(
     const d = tools.Dialog.create(tr("Compare Files"), tr("_Compare"), unsaved);
     d.setWidth(520);
     const group = d.group(tr("Documents"), tr("Deletions appear on the left, insertions on the right"));
-    const swap = c.gtk_button_new_with_mnemonic(tr("_Swap"));
-    c.gtk_widget_add_css_class(swap, "flat");
+    const swap = ui.iconButton("object-flip-vertical-symbolic", tr("Swap Old and New"), &.{"flat"});
     c.gtk_widget_set_valign(swap, c.GTK_ALIGN_CENTER);
     c.adw_preferences_group_set_header_suffix(group, swap);
     const old = rows.buttonRow(group, tr("Old Version"), tr("Choose…"));

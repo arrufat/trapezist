@@ -56,9 +56,10 @@ err: ?anyerror = null,
 comparison: ?Files.Comparison = null,
 old_doc: ?*Document = null,
 pane: ?*PagePane = null,
-/// In the window's compare bar
-bar: ?*c.GtkWidget = null,
-link: ?*c.GtkToggleButton = null,
+/// The old version's pages with its label over them, left of the new version's
+old_side: ?*c.GtkWidget = null,
+/// Over the new version's pages
+new_label: ?*c.GtkWidget = null,
 /// Each version's marks, by page
 marks: [2]std.ArrayList(Placed) = .{ .empty, .empty },
 selected: ?usize = null,
@@ -264,11 +265,13 @@ pub fn stop(self: *Comparing) void {
     self.join();
     if (self.found) |*f| f.deinit();
     if (self.opened) |d| d.deinit();
-    if (self.pane) |p| c.gtk_box_remove(w.compare_split, p.root);
-    if (self.bar) |bar| {
-        c.gtk_box_remove(w.compare_bar, bar);
-        c.gtk_widget_set_visible(cast(*c.GtkWidget, w.compare_bar), 0);
+    if (self.old_side) |side| {
+        // The pane goes with it
+        c.gtk_overlay_set_child(cast(*c.GtkOverlay, side), null);
+        c.gtk_box_remove(w.compare_split, side);
     }
+    if (self.new_label) |label| c.gtk_overlay_remove_overlay(w.viewer_overlay, label);
+    showControls(w, false);
     if (self.tab) |t| w.sidebar.removeView(t);
     if (self.old_monitor) |m| m.destroy();
     if (self.pane) |p| p.destroy();
@@ -332,62 +335,53 @@ fn show(self: *Comparing, w: *Window) !void {
     });
     self.pane = pane;
 
-    const bar = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
-    c.gtk_widget_add_css_class(bar, "toolbar");
-    const title = c.gtk_label_new(ui.basename(self.old_path.?).ptr);
-    c.gtk_label_set_ellipsize(cast(*c.GtkLabel, title), c.PANGO_ELLIPSIZE_MIDDLE);
-    c.gtk_widget_set_hexpand(title, 1);
-    c.gtk_label_set_xalign(cast(*c.GtkLabel, title), 0);
-    c.gtk_widget_add_css_class(title, "heading");
-    c.gtk_widget_set_tooltip_text(title, tr("Old version"));
-    c.gtk_box_append(cast(*c.GtkBox, bar), title);
-
-    const link = cast(*c.GtkToggleButton, c.gtk_toggle_button_new_with_mnemonic(tr("_Sync Views")));
-    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, link), tr("Scroll both versions together"));
-    c.gtk_toggle_button_set_active(link, 1);
-    c.gtk_widget_add_css_class(cast(*c.GtkWidget, link), "flat");
-    connect(link, "toggled", &onLinkToggled, self);
-    c.gtk_box_append(cast(*c.GtkBox, bar), cast(*c.GtkWidget, link));
-    self.link = link;
-
-    const report = c.gtk_button_new_with_mnemonic(tr("Save _Report…"));
-    c.gtk_widget_add_css_class(report, "flat");
-    connect(report, "clicked", &onSaveReport, self);
-    c.gtk_box_append(cast(*c.GtkBox, bar), report);
-
-    const done = c.gtk_button_new_with_mnemonic(tr("_Done"));
-    connect(done, "clicked", &onDone, self);
-    c.gtk_box_append(cast(*c.GtkBox, bar), done);
-
-    self.bar = bar;
-    c.gtk_box_append(w.compare_bar, bar);
-    c.gtk_widget_set_visible(cast(*c.GtkWidget, w.compare_bar), 1);
-    c.gtk_widget_add_css_class(pane.root, "tpz-compare-old");
-    c.gtk_box_prepend(w.compare_split, pane.root);
+    const side = c.gtk_overlay_new();
+    c.gtk_overlay_set_child(cast(*c.GtkOverlay, side), pane.root);
+    c.gtk_widget_add_css_class(side, "tpz-compare-old");
+    var buf: [512]u8 = undefined;
+    // Translators: over the old version's pages while comparing; %s is its file name
+    c.gtk_overlay_add_overlay(cast(*c.GtkOverlay, side), sideLabel(i18n.print(&buf, tr("Old · %s"), .{ui.basename(self.old_path.?).ptr})));
+    self.old_side = side;
+    c.gtk_box_prepend(w.compare_split, side);
+    // Translators: over the new version's pages while comparing; %s is its file name
+    const new_label = sideLabel(i18n.print(&buf, tr("New · %s"), .{ui.basename(self.new_path.?).ptr}));
+    c.gtk_overlay_add_overlay(w.viewer_overlay, new_label);
+    self.new_label = new_label;
+    c.gtk_toggle_button_set_active(w.compare_sync, 1);
+    showControls(w, true);
     pane.setZoom(w.layout.zoom);
     self.makeTab(w);
     self.old_monitor = dialogs.FileMonitor.create(self.old_path.?.ptr, &onOldChanged, self);
     Window.queueCanvasDraw(w);
 }
 
-fn onLinkToggled(button: *c.GtkToggleButton, data: ?*anyopaque) callconv(.c) void {
-    const self = cast(*Comparing, data.?);
-    if (c.gtk_toggle_button_get_active(button) != 0) self.follow(.new);
+/// Names a version over its pages, as the page view's other floating controls do
+fn sideLabel(text: [:0]const u8) *c.GtkWidget {
+    const label = c.gtk_label_new(text.ptr);
+    c.gtk_label_set_ellipsize(cast(*c.GtkLabel, label), c.PANGO_ELLIPSIZE_MIDDLE);
+    c.gtk_label_set_max_width_chars(cast(*c.GtkLabel, label), 40);
+    c.gtk_widget_add_css_class(label, "osd");
+    c.gtk_widget_add_css_class(label, "tpz-compare-label");
+    c.gtk_widget_set_halign(label, c.GTK_ALIGN_START);
+    c.gtk_widget_set_valign(label, c.GTK_ALIGN_START);
+    c.gtk_widget_set_margin_start(label, 12);
+    c.gtk_widget_set_margin_top(label, 12);
+    c.gtk_widget_set_can_target(label, 0);
+    return label;
 }
 
-fn onSaveReport(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
-    const self = cast(*Comparing, data.?);
-    const w = self.window.?;
-    w.tools.saveComparisonReport(self.old_path.?, self.old_password.nonEmpty(), self.new_path.?, self.new_password.nonEmpty());
+/// The header's Done and Sync Views, and Save Comparison Report in the document menu
+fn showControls(w: *Window, on: bool) void {
+    c.gtk_widget_set_visible(w.compare_done, @intFromBool(on));
+    c.gtk_widget_set_visible(cast(*c.GtkWidget, w.compare_sync), @intFromBool(on));
+    ui.setActionEnabled(cast(*c.GActionMap, w.window), "save-comparison-report", on);
 }
 
-fn onDone(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
-    // Not from its own button's handler, which goes with the pane
-    _ = c.g_idle_add_once(&onDoneIdle, data);
-}
-
-fn onDoneIdle(data: ?*anyopaque) callconv(.c) void {
-    cast(*Comparing, data.?).stop();
+pub fn saveReport(self: *Comparing) void {
+    const w = self.window orelse return;
+    const old = self.old_path orelse return;
+    const new = self.new_path orelse return;
+    w.tools.saveComparisonReport(old, self.old_password.nonEmpty(), new, self.new_password.nonEmpty());
 }
 
 /// Show the old version at the new one's scale, so their text is the same size
@@ -404,11 +398,10 @@ pub fn setDark(self: *Comparing, dark: bool) void {
 /// Scroll the other version level with `from`
 pub fn follow(self: *Comparing, from: Version) void {
     if (self.following) return;
-    const link = self.link orelse return;
-    if (c.gtk_toggle_button_get_active(link) == 0) return;
+    const w = self.window orelse return;
     const cmp = &(self.comparison orelse return);
     const pane = self.pane orelse return;
-    const w = self.window.?;
+    if (c.gtk_toggle_button_get_active(w.compare_sync) == 0) return;
     const at = switch (from) {
         .old => pane.spotAt(LEVEL),
         .new => w.spotAt(LEVEL),
