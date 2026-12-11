@@ -155,8 +155,11 @@ fn openIfShown(self: *Preview) void {
 fn onOpened(userdata: ?*anyopaque, path: [:0]const u8, opened: ?*Document) void {
     const self: *Preview = cast(*Preview, userdata.?);
     self.opening = null;
-    const doc = opened orelse return;
     const still = if (self.wanted) |w| std.mem.eql(u8, w, path) else false;
+    const doc = opened orelse {
+        if (!still) self.openIfShown();
+        return;
+    };
     if (!still or self.path != null or !self.needsDocument()) {
         doc.deinit();
         return self.openIfShown();
@@ -215,10 +218,7 @@ fn onRenderedIdle(userdata: ?*anyopaque) callconv(.c) void {
             item.pixmap.stride,
             false,
             &Document.freeSamples,
-        ) orelse {
-            item.pixmap.deinit();
-            continue;
-        };
+        ) orelse continue;
         self.thumbs.put(item.key.cache_key, t, item.pixmap.len) catch draw.unref(t);
         rendered = true;
     }

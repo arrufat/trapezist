@@ -82,11 +82,11 @@ const State = struct {
             .clean_content = rows.isOn(self.clean_content),
             .sanitize = rows.isOn(self.sanitize),
             .subset_fonts = rows.isOn(self.subset_fonts),
-            .image_dpi = if (c.adw_expander_row_get_enable_expansion(self.downsample) != 0)
+            .image_dpi = if (rows.isEnabled(self.downsample))
                 @intFromFloat(c.adw_spin_row_get_value(self.dpi))
             else
                 null,
-            .jpeg_quality = if (c.adw_expander_row_get_enable_expansion(self.recompress) != 0)
+            .jpeg_quality = if (rows.isEnabled(self.recompress))
                 @intFromFloat(c.adw_spin_row_get_value(self.quality))
             else
                 null,
@@ -211,8 +211,5 @@ fn onCompress(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     last = state.options();
     last_level = level(state);
-    const chosen = state.chosen;
-    // Frees the state
-    state.dialog.close();
-    chosen.run(last);
+    state.dialog.submit(state.chosen, last);
 }

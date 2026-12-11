@@ -25,9 +25,10 @@ author: *c.GtkLabel,
 progress: *c.GtkProgressBar,
 progress_label: *c.GtkLabel,
 props_box: *c.GtkBox,
-/// Path currently rendered in `props_box`, to avoid tearing it down on focus refresh
+/// Path and metadata stamp currently rendered in `props_box`, to avoid tearing it down on focus refresh
 shown_path: [std.fs.max_path_bytes]u8 = undefined,
 shown_path_len: usize = 0,
+shown_stamp: u64 = 0,
 open_btn: *c.GtkWidget,
 // Multi-select batch actions page
 multi_title: *c.GtkLabel,
@@ -223,6 +224,7 @@ fn clearBox(box: *c.GtkBox) void {
 /// No document selected, of those `listed` if any
 pub fn showNone(self: *Details, listed: bool) void {
     self.shown_path_len = 0;
+    self.shown_stamp = 0;
     clearBox(self.props_box);
     c.gtk_stack_set_visible_child_name(self.content, if (listed) "unselected" else "none");
 }
@@ -248,13 +250,18 @@ pub fn show(self: *Details, e: recents.Entry) void {
     }
     c.gtk_widget_set_visible(c.gtk_widget_get_parent(cast(*c.GtkWidget, self.progress)), @intFromBool(progress != null));
 
-    // Keep existing property rows when refreshing the same document (e.g. popover/window focus)
-    if (self.shown_path_len == e.path.len and std.mem.eql(u8, self.shown_path[0..self.shown_path_len], e.path)) return;
-    const n = @min(e.path.len, self.shown_path.len);
-    @memcpy(self.shown_path[0..n], e.path[0..n]);
-    self.shown_path_len = n;
-    if (c.gtk_scrolled_window_get_vadjustment(self.details_scrolled)) |adj| {
-        c.gtk_adjustment_set_value(adj, 0);
+    // Keep existing property rows when refreshing the same document with unchanged metadata
+    const stamp = entryStamp(e);
+    const same_path = self.shown_path_len == e.path.len and std.mem.eql(u8, self.shown_path[0..self.shown_path_len], e.path);
+    if (same_path and self.shown_stamp == stamp) return;
+    self.shown_stamp = stamp;
+    if (!same_path) {
+        const n = @min(e.path.len, self.shown_path.len);
+        @memcpy(self.shown_path[0..n], e.path[0..n]);
+        self.shown_path_len = n;
+        if (c.gtk_scrolled_window_get_vadjustment(self.details_scrolled)) |adj| {
+            c.gtk_adjustment_set_value(adj, 0);
+        }
     }
 
     // File properties (reused from the Properties dialog)
@@ -303,6 +310,20 @@ pub fn showMulti(self: *Details, total: usize, pdf_count: usize) void {
             n += 1;
         };
     }
+}
+
+fn entryStamp(e: recents.Entry) u64 {
+    var h = std.hash.Wyhash.init(0);
+    h.update(e.path);
+    h.update(std.mem.asBytes(&e.opened));
+    const annots: u64 = e.annotations orelse std.math.maxInt(u64);
+    h.update(std.mem.asBytes(&annots));
+    const file_size: u64 = ui.fileSize(e.path) orelse std.math.maxInt(u64);
+    h.update(std.mem.asBytes(&file_size));
+    // Metadata edits can keep the size
+    const modified: i64 = ui.fileModified(e.path) orelse std.math.minInt(i64);
+    h.update(std.mem.asBytes(&modified));
+    return h.final();
 }
 
 /// "Today, 14:05", "Yesterday, 09:30", else the date

@@ -24,6 +24,10 @@ pub const Secret = struct {
         return self.buf[0..self.len :0];
     }
 
+    pub fn nonEmpty(self: *const Secret) ?[:0]const u8 {
+        return if (self.len > 0) self.slice() else null;
+    }
+
     pub fn clear(self: *Secret) void {
         std.crypto.secureZero(u8, &self.buf);
         self.len = 0;
@@ -86,10 +90,8 @@ pub fn show(
     const restrict = rows.expanderRow(limits, tr("Restrict Permissions"), tr("A password lifts them"), last.restrict);
     c.adw_expander_row_set_expanded(restrict, @intFromBool(last.restrict));
     const print = rows.switchRow(restrict, tr("Allow Printing"), null, last.allow.print);
-    const copy = rows.switchRow(restrict, tr("Allow Copying"), null, last.allow.copy);
-    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, copy), tr("Text and images"));
-    const edit = rows.switchRow(restrict, tr("Allow Editing"), null, last.allow.edit);
-    c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, edit), tr("Annotations, forms and pages"));
+    const copy = rows.switchRow(restrict, tr("Allow Copying"), tr("Text and images"), last.allow.copy);
+    const edit = rows.switchRow(restrict, tr("Allow Editing"), tr("Annotations, forms and pages"), last.allow.edit);
     const owner = rows.passwordRow(restrict, tr("Permissions Password"));
 
     state.* = .{
@@ -105,8 +107,7 @@ pub fn show(
         .edit = edit,
         .owner = owner,
     };
-    for ([_]*c.GtkEditable{ password, confirm, owner }) |e| ui.connect(e, "changed", &onChanged, state);
-    for ([_]*c.AdwExpanderRow{ require, restrict }) |r| ui.connect(r, "notify::enable-expansion", &onToggled, state);
+    rows.onChange(.{ password, confirm, owner, require, restrict }, State, state, validate);
     ui.connect(d.ok, "clicked", &onProtect, state);
     validate(state);
     d.present(parent, State, state);
@@ -114,10 +115,6 @@ pub fn show(
 
 fn text(e: *c.GtkEditable) []const u8 {
     return std.mem.span(c.gtk_editable_get_text(e));
-}
-
-fn isEnabled(row: *c.AdwExpanderRow) bool {
-    return c.adw_expander_row_get_enable_expansion(row) != 0;
 }
 
 fn markError(e: *c.GtkEditable, wrong: bool) void {
@@ -128,8 +125,8 @@ fn markError(e: *c.GtkEditable, wrong: bool) void {
 /// Needs a confirmed password, or restrictions with an owner password that differs from
 /// the user password, which would lift them too
 fn validate(state: *State) void {
-    const require = isEnabled(state.require);
-    const restrict = isEnabled(state.restrict);
+    const require = rows.isEnabled(state.require);
+    const restrict = rows.isEnabled(state.restrict);
     const pw = text(state.password);
     const confirm = text(state.confirm);
     const owner = text(state.owner);
@@ -147,27 +144,17 @@ fn validate(state: *State) void {
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(ok));
 }
 
-fn onChanged(_: *c.GtkEditable, data: ?*anyopaque) callconv(.c) void {
-    validate(ui.cast(*State, data.?));
-}
-
-fn onToggled(_: *c.AdwExpanderRow, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
-    validate(ui.cast(*State, data.?));
-}
-
 fn onProtect(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
-    const restrict = isEnabled(state.restrict);
+    const restrict = rows.isEnabled(state.restrict);
     last = .{
-        .require = isEnabled(state.require),
+        .require = rows.isEnabled(state.require),
         .restrict = restrict,
         .allow = .{ .print = rows.isOn(state.print), .copy = rows.isOn(state.copy), .edit = rows.isOn(state.edit) },
     };
     var opts: Options = .{ .allow = if (restrict) last.allow else .{} };
     if (last.require) opts.user.set(text(state.password));
     if (restrict) opts.owner.set(text(state.owner));
-    const chosen = state.chosen;
-    state.dialog.close();
-    chosen.run(opts);
+    state.dialog.submit(state.chosen, opts);
     opts.clear();
 }

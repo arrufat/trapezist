@@ -567,7 +567,11 @@ pub fn closeDocument(self: *Window, update_ui: bool) void {
     self.cropping.stop(false);
     self.recognizing.stop(false);
     // The Properties dialog edits this document, so close it first
-    if (self.properties_dialog) |dialog| c.gtk_window_close(dialog);
+    if (self.properties_dialog) |dialog| {
+        c.g_object_remove_weak_pointer(@ptrCast(dialog), @ptrCast(&self.properties_dialog));
+        self.properties_dialog = null;
+        c.gtk_window_close(dialog);
+    }
     if (update_ui) self.leaveOrganize(null) else self.page_grid.close();
     // The window is torn down by now without `update_ui`: its close request saved it
     if (update_ui) self.savePosition() else self.cancelSavePosition();
@@ -994,27 +998,32 @@ fn jumpToLocation(self: *Window, page_index: usize, y_pt: f32, record_history: b
     self.scrollToView(scroll.x, y, page_index);
 }
 
-/// Reflow books in every window to the settings' text size and typeface
-pub fn reflowAllBooks() void {
+fn forEachWindow(comptime f: fn (*Window) void) void {
     const list = c.gtk_window_list_toplevels();
     defer c.g_list_free(list);
     var node: ?*c.GList = list;
     while (node) |n| : (node = n.next) {
         const data = c.g_object_get_data(cast(*c.GObject, n.data), WINDOW_KEY) orelse continue;
-        cast(*Window, data).session.reflow();
+        f(cast(*Window, data));
     }
+}
+
+/// Reflow books in every window to the settings' text size and typeface
+pub fn reflowAllBooks() void {
+    forEachWindow(struct {
+        fn call(w: *Window) void {
+            w.session.reflow();
+        }
+    }.call);
 }
 
 /// List the recent documents again in every window
 pub fn refreshRecents() void {
-    const list = c.gtk_window_list_toplevels();
-    defer c.g_list_free(list);
-    var node: ?*c.GList = list;
-    while (node) |n| : (node = n.next) {
-        const data = c.g_object_get_data(cast(*c.GObject, n.data), WINDOW_KEY) orelse continue;
-        const w = cast(*Window, data);
-        if (w.doc == null) w.refreshStartPage();
-    }
+    forEachWindow(struct {
+        fn call(w: *Window) void {
+            if (w.doc == null) w.refreshStartPage();
+        }
+    }.call);
 }
 
 fn refreshStartPage(self: *Window) void {
@@ -1042,13 +1051,7 @@ fn syncStartTitle(self: *Window) void {
 
 /// Where reading is in every window, for when the app quits without closing them
 pub fn saveAllPositions() void {
-    const list = c.gtk_window_list_toplevels();
-    defer c.g_list_free(list);
-    var node: ?*c.GList = list;
-    while (node) |n| : (node = n.next) {
-        const data = c.g_object_get_data(cast(*c.GObject, n.data), WINDOW_KEY) orelse continue;
-        cast(*Window, data).savePosition();
-    }
+    forEachWindow(savePosition);
 }
 
 fn onActiveChanged(win: *c.GtkWindow, _: ?*c.GParamSpec, userdata: ?*anyopaque) callconv(.c) void {
@@ -1641,6 +1644,7 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .show_shortcuts => dialogs.showShortcuts(cast(*c.GtkWidget, self.window)),
         .show_preferences => settings.showDialog(cast(*c.GtkWidget, self.window)),
         .show_properties => {
+            if (self.properties_dialog) |dialog| return c.gtk_window_present(dialog);
             const doc = self.doc orelse return;
             const dialog = properties.show(
                 self.allocator,
@@ -1930,7 +1934,8 @@ fn onRenderCompletedIdle(userdata: ?*anyopaque) callconv(.c) void {
             &Document.freeSamples,
         );
         const k = item.key;
-        if (tex) |t| switch (k.target) {
+        const t = tex orelse continue;
+        switch (k.target) {
             .thumb, .grid => {
                 self.thumbs.put(k.cache_key, t, item.pixmap.len) catch draw.unref(t);
                 thumbs_rendered = true;
@@ -1942,8 +1947,6 @@ fn onRenderCompletedIdle(userdata: ?*anyopaque) callconv(.c) void {
                 self.annotator.pageRendered(page);
                 view_rendered = true;
             },
-        } else {
-            item.pixmap.deinit();
         }
     }
     if (redraw) Canvas.queueDraw(self.canvas);
@@ -2682,6 +2685,7 @@ fn onWindowDestroy(_: *c.GtkWidget, userdata: ?*anyopaque) callconv(.c) void {
     self.page_info_idle = 0;
     if (self.floating_hide_timer != 0) _ = c.g_source_remove(self.floating_hide_timer);
     self.floating_hide_timer = 0;
+    self.progress.deinit();
     self.tools.deinit();
     self.closeDocument(false);
     self.session.deinit();

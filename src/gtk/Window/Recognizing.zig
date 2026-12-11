@@ -35,6 +35,7 @@ area: ?Document.SelectionRect = null,
 changes: u64 = 0,
 /// Pages done, from the thread
 done: std.atomic.Value(usize) = .init(0),
+last_done: usize = std.math.maxInt(usize),
 finished: std.atomic.Value(bool) = .init(false),
 cancel: std.atomic.Value(bool) = .init(false),
 /// Set by the thread when a page couldn't be read
@@ -130,6 +131,14 @@ fn run(self: *Recognizing) void {
 fn onTick(data: ?*anyopaque) callconv(.c) c.gboolean {
     const self = cast(*Recognizing, data.?);
     if (!self.finished.load(.acquire)) {
+        const w = self.window.?;
+        if (w.doc == null or w.doc.? != self.doc or w.doc.?.content_changes != self.changes) {
+            self.timer = 0;
+            self.cancel.store(true, .monotonic);
+            self.finish();
+            w.showToast(tr("Pages changed. Recognize the text again."));
+            return c.G_SOURCE_REMOVE;
+        }
         self.showProgress();
         return @intFromBool(true);
     }
@@ -141,8 +150,10 @@ fn onTick(data: ?*anyopaque) callconv(.c) c.gboolean {
 
 fn showProgress(self: *Recognizing) void {
     if (self.pages.len < 2) return;
-    var buf: [128]u8 = undefined;
     const done = self.done.load(.acquire);
+    if (done == self.last_done) return;
+    self.last_done = done;
+    var buf: [128]u8 = undefined;
     const page = @min(done + 1, self.pages.len);
     const msg = i18n.print(&buf, tr("Recognizing page %d of %d…"), .{ @as(c_int, @intCast(page)), @as(c_int, @intCast(self.pages.len)) });
     self.window.?.progress.update(self, msg.ptr, .{ .done = done, .total = self.pages.len });

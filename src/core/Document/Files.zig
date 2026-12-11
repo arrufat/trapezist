@@ -327,7 +327,7 @@ pub fn convert(
     dest_path_z: [:0]const u8,
     to: Conversion,
 ) !void {
-    if (std.mem.findScalar(u8, dest_path_z, '%') != null) return convertTo(allocator, ctx, src_path_z, pages, dest_path_z, to);
+    if (to.format.perPage() and std.mem.findScalar(u8, dest_path_z, '%') != null) return convertTo(allocator, ctx, src_path_z, pages, dest_path_z, to);
     var beside: Beside = try .init(dest_path_z);
     errdefer beside.abandon(io);
     try convertTo(allocator, ctx, src_path_z, pages, beside.path(), to);

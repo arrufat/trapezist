@@ -65,6 +65,5 @@ fn onMergeClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const paths = state.files.?.items();
     if (paths.len < 2) return;
     // Destroyed later, so `paths` stay valid through the callback
-    state.dialog.close();
-    state.chosen.run(.{ .paths = paths });
+    state.dialog.submit(state.chosen, .{ .paths = paths });
 }

@@ -227,7 +227,7 @@ pub fn show(
         .doc => |s| s.doc,
         .files => null,
     };
-    const preview = preview_pane.besideSettings(d);
+    const preview = preview_pane.besideSettings(d, parent);
 
     const g = d.group("", null);
     var text_buf: [65]u8 = undefined;
@@ -288,7 +288,6 @@ pub fn show(
     ui.connect(size, "notify::value", &onChanged, state);
     ui.connect(opacity, "notify::value", &onChanged, state);
     ui.connect(d.ok, "clicked", &onAdd, state);
-    preview_pane.fitToWindow(d, parent);
     switch (source) {
         .doc => {},
         .files => |s| {

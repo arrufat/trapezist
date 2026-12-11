@@ -39,13 +39,11 @@ const State = struct {
     overlap: *c.AdwSpinRow,
     marks: *c.AdwSwitchRow,
     preview: preview_pane.Preview,
-    /// The first file, for the preview; null if it won't open
-    doc: ?*Document,
     drawn: preview_pane.Cached = .{},
 
     pub fn deinit(self: *State) void {
         self.drawn.deinit();
-        if (self.doc) |d| d.deinit();
+        self.preview.deinit();
     }
 };
 
@@ -64,7 +62,7 @@ pub fn show(
 ) void {
     const state = allocator.create(State) catch return;
     const d = tools.Dialog.create(tr("Poster"), tr("_Make…"), unsaved);
-    const preview = preview_pane.besideSettings(d);
+    const preview = preview_pane.besideSettings(d, parent);
 
     const g = d.group(null, tr("Each page is printed larger, over as few sheets as fit, to trim and glue together"));
     const paper = rows.comboRow(g, tr("Sheet Size"), &tools.paper_labels, last.paper);
@@ -90,17 +88,11 @@ pub fn show(
         .overlap = overlap,
         .marks = marks,
         .preview = preview,
-        .doc = null,
     };
-    state.doc = state.preview.openFirst(allocator, io, paths, password);
+    state.preview.openFirst(allocator, io, paths, password);
     state.preview.connect(State, state, goTo, &onDraw);
-    for ([_]*c.GObject{ ui.cast(*c.GObject, paper), ui.cast(*c.GObject, size) }) |row|
-        ui.connect(row, "notify::selected", &onChanged, state);
-    for ([_]*c.GObject{ ui.cast(*c.GObject, scale), ui.cast(*c.GObject, sheets), ui.cast(*c.GObject, margin), ui.cast(*c.GObject, overlap) }) |row|
-        ui.connect(row, "notify::value", &onChanged, state);
-    ui.connect(marks, "notify::active", &onChanged, state);
+    rows.onChange(.{ paper, size, scale, sheets, margin, overlap, marks }, State, state, update);
     ui.connect(d.ok, "clicked", &onMake, state);
-    preview_pane.fitToWindow(d, parent);
     update(state);
     d.present(parent, State, state);
 }
@@ -128,14 +120,14 @@ fn optionsOf(state: *State) Options {
 
 /// The sheets for the previewed page, if there is one
 fn sheetsOf(state: *State) ?Options.Sheets {
-    const doc = state.doc orelse return null;
+    const doc = state.preview.doc orelse return null;
     if (doc.pageCount() == 0) return null;
     const size = doc.page_sizes[@min(state.preview.index, doc.pageCount() - 1)];
     return optionsOf(state).layout(size.width, size.height);
 }
 
 fn goTo(state: *State, index: usize) void {
-    _ = state.preview.showPage(state.doc, index);
+    _ = state.preview.showPage(index);
     showSize(state);
 }
 
@@ -166,10 +158,6 @@ fn update(state: *State) void {
     goTo(state, state.preview.index);
 }
 
-fn onChanged(_: *c.GObject, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
-    update(ui.cast(*State, data.?));
-}
-
 fn onMake(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     last = .{
@@ -181,17 +169,14 @@ fn onMake(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
         .overlap_mm = c.adw_spin_row_get_value(state.overlap),
         .marks = rows.isOn(state.marks),
     };
-    const opts = optionsOf(state);
-    const chosen = state.chosen;
-    state.dialog.close();
-    chosen.run(opts);
+    state.dialog.submit(state.chosen, optionsOf(state));
 }
 
 /// The page fitted in, the part each sheet holds drawn over it with the sheet's label
 fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c_int, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     const cr = cr_opt orelse return;
-    const doc = state.doc orelse return;
+    const doc = state.preview.doc orelse return;
     const at = preview_pane.drawPage(cr, area, width, height, doc, state.preview.index, &state.drawn) orelse return;
     const l = sheetsOf(state) orelse return;
 

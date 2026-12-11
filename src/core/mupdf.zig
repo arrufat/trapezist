@@ -14,7 +14,6 @@ pub const StextLine = c.fz_stext_line;
 pub const StextChar = c.fz_stext_char;
 pub const Image = c.fz_image;
 
-
 pub const Matrix = c.fz_matrix;
 pub const IRect = c.fz_irect;
 pub const scale = c.fz_scale;
@@ -69,12 +68,13 @@ pub fn imageSize(image: *Image) Point {
     var xres: c_int = 96;
     var yres: c_int = 96;
     c.fz_image_resolution(image, &xres, &yres);
-    // fz_image is opaque to Zig due to its bitfields, which follow its size
-    const Head = extern struct { key_storable: c.fz_key_storable, w: c_int, h: c_int };
-    const head: *const Head = @ptrCast(@alignCast(image));
-    const w: f32 = @floatFromInt(head.w);
-    const h: f32 = @floatFromInt(head.h);
-    return .{ .x = w * 72 / @as(f32, @floatFromInt(if (xres > 0) xres else 96)), .y = h * 72 / @as(f32, @floatFromInt(if (yres > 0) yres else 96)) };
+    var w: c_int = 0;
+    var h: c_int = 0;
+    c.tpz_image_size(image, &w, &h);
+    return .{
+        .x = @as(f32, @floatFromInt(w)) * 72 / @as(f32, @floatFromInt(if (xres > 0) xres else 96)),
+        .y = @as(f32, @floatFromInt(h)) * 72 / @as(f32, @floatFromInt(if (yres > 0) yres else 96)),
+    };
 }
 
 /// An installed font's file, and its face in it
@@ -118,7 +118,7 @@ pub const Base14 = enum {
             .{ "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique" },
         };
         const style: Style = .of(fz, font, pdf_flags);
-        return names[@intFromEnum(style.family)][@as(usize, @intFromBool(style.bold)) + 2 * @as(usize, @intFromBool(style.italic))];
+        return names[@backingInt(style.family)][@as(usize, @intFromBool(style.bold)) + 2 * @as(usize, @intFromBool(style.italic))];
     }
 
     /// A font's style, as far as the standard fonts tell apart
@@ -278,28 +278,28 @@ pub fn arrayGet(fz: *Context, obj: ?*Obj, i: usize) Error!?*Obj {
 /// for Redact), null for none
 pub fn redactFill(fz: *Context, annot: *c.pdf_annot) Error!?[3]f32 {
     const ic = try get(fz, c.pdf_annot_obj(fz, annot), "IC");
-    var v: [3]f32 = undefined;
-    switch (try arrayLen(fz, ic)) {
-        1 => v = @splat(try call(fz, .pdf_to_real, .{try arrayGet(fz, ic, 0)})),
-        3 => for (&v, 0..) |*x, i| {
-            x.* = try call(fz, .pdf_to_real, .{try arrayGet(fz, ic, i)});
-        },
-        else => return null,
+    const n = try arrayLen(fz, ic);
+    if (n != 1 and n != 3 and n != 4) return null;
+    var color: [4]f32 = @splat(0);
+    for (0..n) |i| color[i] = try call(fz, .pdf_to_real, .{try arrayGet(fz, ic, i)});
+    return try toRgb(fz, @intCast(n), color);
+}
+
+fn findAnnotItem(fz: *Context, page: *c.pdf_page, obj_num: i32) ?AnnotsInOrder.Item {
+    var a = c.pdf_first_annot(fz, page);
+    while (a) |annot| : (a = c.pdf_next_annot(fz, annot)) {
+        if (c.pdf_to_num(fz, c.pdf_annot_obj(fz, annot)) == obj_num) return .{ .annot = annot, .is_widget = false };
     }
-    return v;
+    var w = c.pdf_first_widget(fz, page);
+    while (w) |widget| : (w = c.pdf_next_widget(fz, widget)) {
+        if (c.pdf_to_num(fz, c.pdf_annot_obj(fz, widget)) == obj_num) return .{ .annot = widget, .is_widget = true };
+    }
+    return null;
 }
 
 /// Annotation or form widget `obj_num` of `page` (MuPDF lists them apart); never throws
 pub fn findAnnot(fz: *Context, page: *c.pdf_page, obj_num: i32) ?*c.pdf_annot {
-    var a = c.pdf_first_annot(fz, page);
-    while (a) |annot| : (a = c.pdf_next_annot(fz, annot)) {
-        if (c.pdf_to_num(fz, c.pdf_annot_obj(fz, annot)) == obj_num) return annot;
-    }
-    var w = c.pdf_first_widget(fz, page);
-    while (w) |widget| : (w = c.pdf_next_widget(fz, widget)) {
-        if (c.pdf_to_num(fz, c.pdf_annot_obj(fz, widget)) == obj_num) return widget;
-    }
-    return null;
+    return if (findAnnotItem(fz, page, obj_num)) |item| item.annot else null;
 }
 
 /// A page's annotations and widgets bottom to top in /Annots order, as Acrobat draws
@@ -323,7 +323,13 @@ pub const AnnotsInOrder = struct {
         while (self.next_index < self.count) {
             const i = self.next_index;
             self.next_index += 1;
-            const obj = try call(fz, .pdf_resolve_indirect, .{try arrayGet(fz, self.annots, i)}) orelse continue;
+            const raw = try arrayGet(fz, self.annots, i) orelse continue;
+            const num = c.pdf_to_num(fz, raw);
+            if (num != 0) {
+                if (findAnnotItem(fz, self.page, num)) |item| return item;
+                continue;
+            }
+            const obj = try call(fz, .pdf_resolve_indirect, .{raw}) orelse continue;
             var a = c.pdf_first_annot(fz, self.page);
             while (a) |annot| : (a = c.pdf_next_annot(fz, annot)) {
                 if (try call(fz, .pdf_resolve_indirect, .{c.pdf_annot_obj(fz, annot)}) == obj) return .{ .annot = annot, .is_widget = false };
@@ -471,6 +477,7 @@ pub fn takeBuffer(fz: *Context, allocator: Allocator, buf: *c.fz_buffer) Allocat
     defer c.fz_drop_buffer(fz, buf);
     var data: [*c]u8 = undefined;
     const len = c.fz_buffer_storage(fz, buf, &data);
+    if (len == 0 or data == null) return allocator.alloc(u8, 0);
     return allocator.dupe(u8, data[0..len]);
 }
 
@@ -487,6 +494,7 @@ pub fn embeddedJpeg(ctx: *Ctx, image: *Image) ?[]const u8 {
     if (cbuf == null or cbuf.*.buffer == null or cbuf.*.params.type != c.FZ_IMAGE_JPEG) return null;
     var data: [*c]u8 = undefined;
     const len = c.fz_buffer_storage(context(ctx), cbuf.*.buffer, &data);
+    if (len == 0 or data == null) return null;
     return data[0..len];
 }
 
@@ -550,6 +558,13 @@ pub fn highlightArea(allocator: Allocator, page: *StextPage, area: Rect) Allocat
     return rects.toOwnedSlice(allocator);
 }
 
+pub fn isSpace(char: u21) bool {
+    return switch (char) {
+        ' ', 0xA0, 0x2000...0x200A, 0x202F, 0x205F, 0x3000 => true,
+        else => false,
+    };
+}
+
 /// Whether `page` has any character but spaces
 pub fn hasText(page: *StextPage) bool {
     var blocks: Blocks = .init(page);
@@ -558,10 +573,10 @@ pub fn hasText(page: *StextPage) bool {
         var line = block.u.t.first_line;
         while (line != null) : (line = line.*.next) {
             var ch = line.*.first_char;
-            while (ch != null) : (ch = ch.*.next) switch (ch.*.c) {
-                ' ', '\t', '\n', '\r', 0xA0 => {},
-                else => return true,
-            };
+            while (ch != null) : (ch = ch.*.next) {
+                const u = std.math.cast(u21, ch.*.c) orelse return true;
+                if (u != '\t' and u != '\n' and u != '\r' and !isSpace(u)) return true;
+            }
         }
     }
     return false;

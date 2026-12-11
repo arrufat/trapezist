@@ -15,7 +15,6 @@ const App = @This();
 
 allocator: Allocator,
 io: Io,
-icons_configured: bool = false,
 
 pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
     i18n.init(io);
@@ -37,6 +36,7 @@ pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
     // The main loop can end with windows still open
     defer Window.saveAllPositions();
 
+    ui.connect(adw_app, "startup", &onStartup, &app_state);
     ui.connect(adw_app, "activate", &onActivate, &app_state);
     ui.connect(adw_app, "open", &onOpen, &app_state);
 
@@ -48,9 +48,8 @@ pub fn run(allocator: Allocator, io: Io, argv: [][*:0]u8) u8 {
     return if (status == 0) 0 else 1;
 }
 
-fn ensureIcons(self: *App, gapp: *c.GApplication) void {
-    if (self.icons_configured) return;
-    self.icons_configured = true;
+fn onStartup(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *App = ui.cast(*App, userdata orelse return);
     if (c.gdk_display_get_default()) |display| {
         const theme = c.gtk_icon_theme_get_for_display(display);
         c.gtk_icon_theme_add_search_path(theme, "data/icons");
@@ -64,7 +63,6 @@ fn ensureIcons(self: *App, gapp: *c.GApplication) void {
 
 fn onActivate(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
     const self: *App = ui.cast(*App, userdata orelse return);
-    self.ensureIcons(gapp);
     _ = Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {
         std.log.err("Failed to create viewer window: {}", .{err});
     };
@@ -78,7 +76,6 @@ fn onOpen(
     userdata: ?*anyopaque,
 ) callconv(.c) void {
     const self: *App = ui.cast(*App, userdata orelse return);
-    self.ensureIcons(gapp);
     const count: usize = if (n_files > 0) @intCast(n_files) else 0;
     for (0..count) |i| {
         const win = Window.create(self.allocator, self.io, @ptrCast(gapp)) catch |err| {

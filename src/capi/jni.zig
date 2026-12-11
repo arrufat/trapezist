@@ -46,12 +46,14 @@ fn new(env: Env, class: Class, init: c.jmethodID, args: anytype) Object {
     return jni(env, "NewObjectA", .{ class, init, &v });
 }
 
+const Exception = struct { class: Class, init: c.jmethodID };
+
 /// Looked up once in JNI_OnLoad, so a missing class fails at load rather than mid-read
 var J: struct {
-    io_exception: Class,
-    password_exception: Class,
-    index_exception: Class,
-    argument_exception: Class,
+    io_exception: Exception,
+    password_exception: Exception,
+    index_exception: Exception,
+    argument_exception: Exception,
     out_of_memory: Class,
     bitmap: Class,
     bitmap_create: c.jmethodID,
@@ -79,6 +81,11 @@ fn method(env: Env, class: Class, name: [*:0]const u8, signature: [*:0]const u8)
     return jni(env, "GetMethodID", .{ class, name, signature }) orelse error.Missing;
 }
 
+fn exception(env: Env, name: [*:0]const u8) !Exception {
+    const class = try globalClass(env, name);
+    return .{ .class = class, .init = try method(env, class, "<init>", "(Ljava/lang/String;)V") };
+}
+
 fn onLoad(vm: [*c]c.JavaVM, _: ?*anyopaque) callconv(.c) c.jint {
     var env: Env = null;
     if (vm.*.*.GetEnv.?(vm, @ptrCast(&env), c.JNI_VERSION_1_6) != c.JNI_OK) return c.JNI_ERR;
@@ -88,10 +95,10 @@ fn onLoad(vm: [*c]c.JavaVM, _: ?*anyopaque) callconv(.c) c.jint {
 
 fn load(env: Env) !void {
     const core = "io/arrufat/trapezist/core/";
-    J.io_exception = try globalClass(env, "java/io/IOException");
-    J.password_exception = try globalClass(env, core ++ "PasswordException");
-    J.index_exception = try globalClass(env, "java/lang/IndexOutOfBoundsException");
-    J.argument_exception = try globalClass(env, "java/lang/IllegalArgumentException");
+    J.io_exception = try exception(env, "java/io/IOException");
+    J.password_exception = try exception(env, core ++ "PasswordException");
+    J.index_exception = try exception(env, "java/lang/IndexOutOfBoundsException");
+    J.argument_exception = try exception(env, "java/lang/IllegalArgumentException");
     J.out_of_memory = try globalClass(env, "java/lang/OutOfMemoryError");
     J.bitmap = try globalClass(env, "android/graphics/Bitmap");
     J.string = try globalClass(env, "java/lang/String");
@@ -108,8 +115,11 @@ fn load(env: Env) !void {
     J.bitmap_create = jni(env, "GetStaticMethodID", .{ J.bitmap, "createBitmap", "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;" }) orelse
         return error.Missing;
     const config = jni(env, "FindClass", .{"android/graphics/Bitmap$Config"}) orelse return error.Missing;
+    defer dropLocal(env, config);
     const argb = jni(env, "GetStaticFieldID", .{ config, "ARGB_8888", "Landroid/graphics/Bitmap$Config;" }) orelse return error.Missing;
-    J.argb_8888 = jni(env, "NewGlobalRef", .{jni(env, "GetStaticObjectField", .{ config, argb })});
+    const argb_local = jni(env, "GetStaticObjectField", .{ config, argb }) orelse return error.Missing;
+    defer dropLocal(env, argb_local);
+    J.argb_8888 = jni(env, "NewGlobalRef", .{argb_local}) orelse return error.Missing;
 }
 
 // ---- Strings ----
@@ -117,25 +127,33 @@ fn load(env: Env) !void {
 /// The code point UTF-8 starts at `s[i.*]`, moving `i` past it; invalid bytes become
 /// U+FFFD. One decoder for strings and offsets, so search matches land where they are
 fn nextCodePoint(s: []const u8, i: *usize) u21 {
-    const first = s[i.*];
-    i.* += 1;
-    const extra: u2 = if (first >= 0xF0) 3 else if (first >= 0xE0) 2 else if (first >= 0xC0) 1 else 0;
-    if (first >= 0x80 and extra == 0) return 0xFFFD;
-    if (extra == 0) return first;
-    var cp: u32 = first & (@as(u8, 0x3F) >> extra);
-    for (0..extra) |_| {
-        if (i.* >= s.len or s[i.*] & 0xC0 != 0x80) return 0xFFFD;
-        cp = cp << 6 | (s[i.*] & 0x3F);
-        i.* += 1;
+    const start = i.*;
+    const len = std.unicode.utf8ByteSequenceLength(s[start]) catch {
+        i.* = start + 1;
+        return 0xFFFD;
+    };
+    if (start + len <= s.len) {
+        if (std.unicode.utf8Decode(s[start .. start + len])) |cp| {
+            i.* = start + len;
+            return cp;
+        } else |_| {}
     }
-    return if (cp > 0x10FFFF) 0xFFFD else @intCast(cp);
+    i.* = start + 1;
+    return 0xFFFD;
+}
+
+fn allocOrThrow(env: Env, comptime T: type, n: usize) ?[]T {
+    return allocator.alloc(T, n) catch {
+        _ = jni(env, "ThrowNew", .{ J.out_of_memory, "Out of memory" });
+        return null;
+    };
 }
 
 /// A Java string from UTF-8, decoded to UTF-16 by hand
 fn javaString(env: Env, s: []const u8) String {
     // Never more units than bytes: only 4-byte sequences take two
     var stack: [256]c.jchar = undefined;
-    const out: []c.jchar = if (s.len <= stack.len) &stack else allocator.alloc(c.jchar, s.len) catch return null;
+    const out: []c.jchar = if (s.len <= stack.len) &stack else allocOrThrow(env, c.jchar, s.len) orelse return null;
     defer if (s.len > stack.len) allocator.free(out);
     var n: usize = 0;
     var i: usize = 0;
@@ -199,8 +217,12 @@ fn optUtf8(env: Env, str: String) error{OutOfMemory}!?[:0]u8 {
     return out;
 }
 
-/// Null for a null string, or on failure with an exception thrown
+/// UTF-8 for a required Java string; null with an exception thrown if null or out of memory
 fn utf8(env: Env, str: String) ?[:0]u8 {
+    if (str == null) {
+        throwMessage(env, J.argument_exception, "A string is required");
+        return null;
+    }
     return optUtf8(env, str) catch null;
 }
 
@@ -224,11 +246,18 @@ fn ptr(s: ?[:0]u8) ?[*:0]const u8 {
 
 // ---- Errors ----
 
-fn throwMessage(env: Env, class: Class, msg: [*:0]const u8) void {
+fn throwMessage(env: Env, ex: Exception, msg: [*:0]const u8) void {
     const text = cString(env, msg);
-    const init = jni(env, "GetMethodID", .{ class, "<init>", "(Ljava/lang/String;)V" });
-    const err = if (init != null and text != null) new(env, class, init, .{text}) else null;
-    _ = if (err != null) jni(env, "Throw", .{err}) else jni(env, "ThrowNew", .{ class, "" });
+    defer dropLocal(env, text);
+    if (text != null) {
+        const err = new(env, ex.class, ex.init, .{text});
+        defer dropLocal(env, err);
+        if (err != null) {
+            _ = jni(env, "Throw", .{err});
+            return;
+        }
+    }
+    if (jni(env, "ExceptionCheck", .{}) == 0) _ = jni(env, "ThrowNew", .{ ex.class, "" });
 }
 
 /// The exception for a failed status; `detail` is MuPDF's message, if any
@@ -256,7 +285,11 @@ fn read(env: Env, st: Status, fallback: [*:0]const u8) bool {
 /// core kept for it
 fn edited(env: Env, st: Status, doc: c.jlong, fallback: [*:0]const u8) bool {
     if (st == .ok) return true;
-    throwStatus(env, st, capi.tpz_last_error(handle(Document, doc)), fallback);
+    const detail = switch (st) {
+        .edit_failed, .save_failed, .read_failed => capi.tpz_last_error(handle(Document, doc)),
+        else => null,
+    };
+    throwStatus(env, st, detail, fallback);
     return false;
 }
 
@@ -275,14 +308,24 @@ fn rgb(env: Env, array: c.jfloatArray) ?[3]f32 {
     return floats(env, array, 3, "A color is three floats");
 }
 
-/// The elements of a primitive Java array, pinned until `release`; empty for a null array
-fn Elements(comptime T: type) type {
-    const name = switch (T) {
+fn optRgb(env: Env, array: c.jfloatArray) error{Invalid}!?[3]f32 {
+    if (array == null) return null;
+    return rgb(env, array) orelse error.Invalid;
+}
+
+fn jniTypeName(comptime T: type) []const u8 {
+    return switch (T) {
         c.jint => "Int",
         c.jfloat => "Float",
         c.jbyte => "Byte",
+        c.jboolean => "Boolean",
         else => @compileError("no such array"),
     };
+}
+
+/// The elements of a primitive Java array, pinned until `release`; empty for a null array
+fn Elements(comptime T: type) type {
+    const name = jniTypeName(T);
     return struct {
         array: c.jarray,
         items: []T,
@@ -309,6 +352,16 @@ fn Elements(comptime T: type) type {
     };
 }
 
+fn rectElements(env: Env, quads: c.jfloatArray) ?Elements(c.jfloat) {
+    const r = Elements(c.jfloat).get(env, quads) orelse return null;
+    if (r.items.len % 4 != 0) {
+        r.release(env);
+        throwMessage(env, J.argument_exception, "Rectangles are four floats each");
+        return null;
+    }
+    return r;
+}
+
 /// x0, y0, x1, y1 each
 fn rects(e: Elements(c.jfloat)) ?[*]const capi.Rect {
     return @ptrCast(e.ptr());
@@ -316,28 +369,29 @@ fn rects(e: Elements(c.jfloat)) ?[*]const capi.Rect {
 
 // ---- Arrays ----
 
-/// An array of `n` objects of `class`, each from `make(i)`: a local reference it deletes,
-/// or null to leave the entry null. Null with an exception thrown if any failed
-fn objects(env: Env, class: Class, n: i32, maker: anytype) c.jobjectArray {
-    const array = jni(env, "NewObjectArray", .{ n, class, null }) orelse return null;
-    for (0..@intCast(n)) |i| {
-        const item = maker.make(env, i) catch return null;
-        if (item == null) continue;
-        jni(env, "SetObjectArrayElement", .{ array, @as(c.jsize, @intCast(i)), item });
-        jni(env, "DeleteLocalRef", .{item});
+fn cSlice(p: anytype, n: i32) []const std.meta.Child(@typeInfo(@TypeOf(p)).optional.child) {
+    return if (p) |q| q[0..@intCast(n)] else &.{};
+}
+
+/// An array of objects of `class`, each from `maker` called with `(env, item)`: a local
+/// reference it deletes, or null to leave the entry null. Null with an exception thrown if
+/// any failed
+fn objects(env: Env, class: Class, items: anytype, maker: anytype) c.jobjectArray {
+    const array = jni(env, "NewObjectArray", .{ @as(c.jsize, @intCast(items.len)), class, null }) orelse return null;
+    for (items, 0..) |item, i| {
+        const obj = (if (@typeInfo(@TypeOf(maker)) == .@"struct") maker.make(env, item) else maker(env, item)) catch return null;
+        if (obj == null) continue;
+        jni(env, "SetObjectArrayElement", .{ array, @as(c.jsize, @intCast(i)), obj });
+        jni(env, "DeleteLocalRef", .{obj});
     }
     return array;
 }
 
-fn floatArray(env: Env, items: []const f32) c.jfloatArray {
-    const array = jni(env, "NewFloatArray", .{@as(c.jsize, @intCast(items.len))}) orelse return null;
-    if (items.len > 0) jni(env, "SetFloatArrayRegion", .{ array, 0, @as(c.jsize, @intCast(items.len)), items.ptr });
-    return array;
-}
-
-fn intArray(env: Env, items: []const i32) c.jintArray {
-    const array = jni(env, "NewIntArray", .{@as(c.jsize, @intCast(items.len))}) orelse return null;
-    if (items.len > 0) jni(env, "SetIntArrayRegion", .{ array, 0, @as(c.jsize, @intCast(items.len)), items.ptr });
+fn primitiveArray(env: Env, comptime T: type, items: []const T) Return("New" ++ jniTypeName(T) ++ "Array") {
+    const name = jniTypeName(T);
+    const n: c.jsize = @intCast(items.len);
+    const array = jni(env, "New" ++ name ++ "Array", .{n}) orelse return null;
+    if (n > 0) jni(env, "Set" ++ name ++ "ArrayRegion", .{ array, 0, n, items.ptr });
     return array;
 }
 
@@ -476,15 +530,13 @@ const Native = struct {
         var n: i32 = 0;
         if (!read(env, capi.tpz_outline(handle(Document, doc), &items, &n), "Can't read the contents")) return null;
         defer release(items);
-        return objects(env, J.outline_item, n, struct {
-            items: ?[*]capi.OutlineItem,
-            fn make(m: @This(), e: Env, i: usize) !Object {
-                const item = m.items.?[i];
+        return objects(env, J.outline_item, cSlice(items, n), struct {
+            fn make(e: Env, item: capi.OutlineItem) !Object {
                 const title = try stringOrFail(e, item.title);
                 defer dropLocal(e, title);
                 return new(e, J.outline_item, J.outline_item_new, .{ title, item.page, item.y, item.depth }) orelse error.Failed;
             }
-        }{ .items = items });
+        }.make);
     }
 
     /// Returns where the bookmark went in the outline
@@ -515,12 +567,7 @@ const Native = struct {
         var n: i32 = 0;
         if (!read(env, capi.tpz_page_labels(handle(Document, doc), &labels, &n), "Can't read the page labels")) return null;
         defer release(labels);
-        return objects(env, J.string, n, struct {
-            labels: [*]?[*:0]const u8,
-            fn make(m: @This(), e: Env, i: usize) !Object {
-                return stringOrFail(e, m.labels[i]);
-            }
-        }{ .labels = labels orelse return null });
+        return objects(env, J.string, (labels orelse return null)[0..@intCast(n)], stringOrFail);
     }
 
     pub fn pageLinks(env: Env, _: Class, doc: c.jlong, page: c.jint) callconv(.c) c.jobjectArray {
@@ -528,15 +575,13 @@ const Native = struct {
         var n: i32 = 0;
         if (!read(env, capi.tpz_page_links(handle(Document, doc), page, &links, &n), "Can't read the page's links")) return null;
         defer release(links);
-        return objects(env, J.link, n, struct {
-            links: ?[*]capi.Link,
-            fn make(m: @This(), e: Env, i: usize) !Object {
-                const l = m.links.?[i];
+        return objects(env, J.link, cSlice(links, n), struct {
+            fn make(e: Env, l: capi.Link) !Object {
                 const uri = try stringOrFail(e, l.uri);
                 defer dropLocal(e, uri);
                 return new(e, J.link, J.link_new, .{ l.x0, l.y0, l.x1, l.y1, l.page, l.y, uri }) orelse error.Failed;
             }
-        }{ .links = links });
+        }.make);
     }
 
     pub fn searchPage(env: Env, _: Class, doc: c.jlong, page: c.jint, query: String, flags: c.jint) callconv(.c) c.jobjectArray {
@@ -546,12 +591,10 @@ const Native = struct {
         var n: i32 = 0;
         if (!read(env, capi.tpz_search_page(handle(Document, doc), page, q.ptr, @bitCast(flags), &found, &n), "Can't search the page")) return null;
         defer release(found);
-        return objects(env, J.search_match, n, struct {
-            found: ?[*]capi.SearchMatch,
+        return objects(env, J.search_match, cSlice(found, n), struct {
             page: c.jint,
-            fn make(m: @This(), e: Env, i: usize) !Object {
-                const match = m.found.?[i];
-                const boxes = floatArray(e, @ptrCast(match.rects[0..@intCast(match.rect_count)])) orelse return error.Failed;
+            fn make(m: @This(), e: Env, match: capi.SearchMatch) !Object {
+                const boxes = primitiveArray(e, c.jfloat, @ptrCast(match.rects[0..@intCast(match.rect_count)])) orelse return error.Failed;
                 defer dropLocal(e, boxes);
                 const context = try stringOrFail(e, match.context);
                 defer dropLocal(e, context);
@@ -565,7 +608,7 @@ const Native = struct {
                 }
                 return new(e, J.search_match, J.search_match_new, .{ m.page, boxes, context, start, length }) orelse error.Failed;
             }
-        }{ .found = found, .page = page });
+        }{ .page = page });
     }
 
     /// How many times query occurs on each of pages, as many counts
@@ -574,11 +617,11 @@ const Native = struct {
         defer free(q);
         const list = Elements(c.jint).get(env, pages) orelse return null;
         defer list.release(env);
-        const counts = allocator.alloc(i32, list.items.len) catch return null;
+        const counts = allocOrThrow(env, i32, list.items.len) orelse return null;
         defer allocator.free(counts);
         const st = capi.tpz_count_matches(handle(Document, doc), q.ptr, @bitCast(flags), list.ptr(), list.len(), if (counts.len > 0) counts.ptr else null);
-        if (!edited(env, st, doc, "Can't search the pages")) return null;
-        return intArray(env, counts);
+        if (!read(env, st, "Can't search the pages")) return null;
+        return primitiveArray(env, c.jint, counts);
     }
 
     pub fn textAt(_: Env, _: Class, doc: c.jlong, page: c.jint, x: c.jfloat, y: c.jfloat) callconv(.c) c.jboolean {
@@ -597,8 +640,8 @@ const Native = struct {
         var n: i32 = 0;
         if (!read(env, capi.tpz_selection_rects(handle(Document, doc), page, ax, ay, bx, by, &boxes, &n), "Can't select there")) return null;
         defer release(boxes);
-        const items: []const f32 = if (boxes) |b| @ptrCast(b[0..@intCast(n)]) else &.{};
-        return floatArray(env, items);
+        const items: []const c.jfloat = @ptrCast(cSlice(boxes, n));
+        return primitiveArray(env, c.jfloat, items);
     }
 
     pub fn selectionText(env: Env, _: Class, doc: c.jlong, page: c.jint, ax: c.jfloat, ay: c.jfloat, bx: c.jfloat, by: c.jfloat) callconv(.c) String {
@@ -623,7 +666,7 @@ const Native = struct {
         var y: f32 = 0;
         if (!read(env, capi.tpz_find_near(handle(Document, doc), w.ptr, near, &page, &y), "Can't search the document")) return null;
         if (page < 0) return null;
-        return floatArray(env, &.{ @floatFromInt(page), y });
+        return primitiveArray(env, c.jfloat, &.{ @floatFromInt(page), y });
     }
 
     pub fn layers(env: Env, _: Class, doc: c.jlong) callconv(.c) c.jobjectArray {
@@ -631,15 +674,13 @@ const Native = struct {
         var n: i32 = 0;
         if (!edited(env, capi.tpz_layers(handle(Document, doc), &items, &n), doc, "Can't read the layers")) return null;
         defer release(items);
-        return objects(env, J.layer, n, struct {
-            items: ?[*]capi.Layer,
-            fn make(m: @This(), e: Env, i: usize) !Object {
-                const l = m.items.?[i];
+        return objects(env, J.layer, cSlice(items, n), struct {
+            fn make(e: Env, l: capi.Layer) !Object {
                 const text = try stringOrFail(e, l.text);
                 defer dropLocal(e, text);
                 return new(e, J.layer, J.layer_new, .{ text, l.depth, l.kind, jbool(l.shown), jbool(l.locked) }) orelse error.Failed;
             }
-        }{ .items = items });
+        }.make);
     }
 
     pub fn toggleLayer(env: Env, _: Class, doc: c.jlong, index: c.jint) callconv(.c) void {
@@ -653,10 +694,8 @@ const Native = struct {
         var n: i32 = 0;
         if (!read(env, capi.tpz_page_annots(handle(Document, doc), page, &annots, &n), "Can't read the page's annotations")) return null;
         defer release(annots);
-        return objects(env, J.annot, n, struct {
-            annots: ?[*]capi.Annot,
-            fn make(m: @This(), e: Env, i: usize) !Object {
-                const a = m.annots.?[i];
+        return objects(env, J.annot, cSlice(annots, n), struct {
+            fn make(e: Env, a: capi.Annot) !Object {
                 const contents = try stringOrFail(e, a.contents);
                 defer dropLocal(e, contents);
                 const author = try stringOrFail(e, a.author);
@@ -668,7 +707,7 @@ const Native = struct {
                     author,     a.modified, a.in_reply_to,  a.font,
                 }) orelse error.Failed;
             }
-        }{ .annots = annots });
+        }.make);
     }
 
     pub fn setAnnotAuthor(env: Env, _: Class, name: String) callconv(.c) void {
@@ -680,10 +719,10 @@ const Native = struct {
     /// rects as x0, y0, x1, y1 each; returns the new annotation's id
     pub fn addTextMarkup(env: Env, _: Class, doc: c.jlong, page: c.jint, kind: c.jint, quads: c.jfloatArray, color: c.jfloatArray) callconv(.c) c.jint {
         const col = rgb(env, color) orelse return 0;
-        const r = Elements(c.jfloat).get(env, quads) orelse return 0;
+        const r = rectElements(env, quads) orelse return 0;
         defer r.release(env);
         var id: i32 = 0;
-        _ = edited(env, capi.tpz_add_text_markup(handle(Document, doc), page, kind, rects(r), @divTrunc(r.len(), 4), &col, &id), doc, "Can't mark the text up");
+        _ = edited(env, capi.tpz_add_text_markup(handle(Document, doc), page, kind, rects(r), @divExact(r.len(), 4), &col, &id), doc, "Can't mark the text up");
         return id;
     }
 
@@ -706,16 +745,19 @@ const Native = struct {
         defer counts.release(env);
         const xy = Elements(c.jfloat).get(env, points) orelse return 0;
         defer xy.release(env);
+        if (xy.items.len % 2 != 0) {
+            throwMessage(env, J.argument_exception, "Points are x, y pairs");
+            return 0;
+        }
         var id: i32 = 0;
-        const st = capi.tpz_add_ink(handle(Document, doc), page, counts.ptr(), counts.len(), xy.ptr(), @divTrunc(xy.len(), 2), width, &col, opacity, &id);
+        const st = capi.tpz_add_ink(handle(Document, doc), page, counts.ptr(), counts.len(), xy.ptr(), @divExact(xy.len(), 2), width, &col, opacity, &id);
         _ = edited(env, st, doc, "Can't add the drawing");
         return id;
     }
 
     /// rgb null keeps the color, width 0 the stroke
     pub fn setAnnotStyle(env: Env, _: Class, doc: c.jlong, page: c.jint, id: c.jint, color: c.jfloatArray, width: c.jfloat) callconv(.c) void {
-        var col: ?[3]f32 = null;
-        if (color != null) col = rgb(env, color) orelse return;
+        const col = optRgb(env, color) catch return;
         _ = edited(env, capi.tpz_set_annot_style(handle(Document, doc), page, id, if (col) |*k| k else null, width), doc, "Can't change the annotation");
     }
 
@@ -802,14 +844,13 @@ const Native = struct {
 
     /// rects: x0, y0, x1, y1 each; rgb null for black
     pub fn addRedaction(env: Env, _: Class, doc: c.jlong, page: c.jint, quads: c.jfloatArray, color: c.jfloatArray, text: String) callconv(.c) c.jint {
-        var col: ?[3]f32 = null;
-        if (color != null) col = rgb(env, color) orelse return 0;
-        const t = utf8(env, text) orelse return 0;
+        const col = optRgb(env, color) catch return 0;
+        const t = optUtf8(env, text) catch return 0;
         defer free(t);
-        const r = Elements(c.jfloat).get(env, quads) orelse return 0;
+        const r = rectElements(env, quads) orelse return 0;
         defer r.release(env);
         var id: i32 = 0;
-        const st = capi.tpz_add_redaction(handle(Document, doc), page, rects(r), @divTrunc(r.len(), 4), if (col) |*k| k else null, t.ptr, &id);
+        const st = capi.tpz_add_redaction(handle(Document, doc), page, rects(r), @divExact(r.len(), 4), if (col) |*k| k else null, ptr(t), &id);
         _ = edited(env, st, doc, "Can't mark for redaction");
         return id;
     }
@@ -856,11 +897,9 @@ const Native = struct {
         var cropped: ?[*]bool = null;
         if (!edited(env, capi.tpz_cropped_pages(d, &cropped), doc, "Can't read the crops")) return null;
         defer release(cropped);
-        const n: c.jsize = capi.tpz_page_count(d);
-        const array = jni(env, "NewBooleanArray", .{n}) orelse return null;
         // bool and jboolean are both a byte of 0 or 1
-        if (n > 0) jni(env, "SetBooleanArrayRegion", .{ array, 0, n, @as([*]const c.jboolean, @ptrCast(cropped.?)) });
-        return array;
+        const items: []const c.jboolean = @ptrCast(cSlice(cropped, capi.tpz_page_count(d)));
+        return primitiveArray(env, c.jboolean, items);
     }
 
     /// Returns how many pages went in
@@ -923,13 +962,13 @@ const Native = struct {
     pub fn undo(env: Env, _: Class, doc: c.jlong) callconv(.c) c.jintArray {
         var changed: capi.Changed = undefined;
         if (!edited(env, capi.tpz_undo(handle(Document, doc), &changed), doc, "Can't undo")) return null;
-        return intArray(env, &.{ changed.kind, changed.page });
+        return primitiveArray(env, c.jint, &.{ changed.kind, changed.page });
     }
 
     pub fn redo(env: Env, _: Class, doc: c.jlong) callconv(.c) c.jintArray {
         var changed: capi.Changed = undefined;
         if (!edited(env, capi.tpz_redo(handle(Document, doc), &changed), doc, "Can't redo")) return null;
-        return intArray(env, &.{ changed.kind, changed.page });
+        return primitiveArray(env, c.jint, &.{ changed.kind, changed.page });
     }
 
     pub fn canSaveIncrementally(_: Env, _: Class, doc: c.jlong) callconv(.c) c.jboolean {
@@ -952,6 +991,7 @@ fn bitmapOf(env: Env, pix: *const capi.Pixmap) Object {
     if (c.AndroidBitmap_getInfo(env, bitmap, &info) != c.ANDROID_BITMAP_RESULT_SUCCESS or
         c.AndroidBitmap_lockPixels(env, bitmap, &pixels) != c.ANDROID_BITMAP_RESULT_SUCCESS)
     {
+        dropLocal(env, bitmap);
         throwStatus(env, .render_failed, null, "Can't fill the page's bitmap");
         return null;
     }

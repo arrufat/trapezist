@@ -14,7 +14,7 @@ pub fn withAlpha(color: c.GdkRGBA, alpha: f32) Color {
     return .{ color.red, color.green, color.blue, alpha };
 }
 
-/// `free_fn` releases `samples` once GTK is done with them
+/// `free_fn` releases `samples` once GTK is done with them (including when returning null)
 pub fn textureFromRgba(samples: [*]u8, len: usize, width: c_int, height: c_int, stride: c_int, premultiplied: bool, free_fn: *const fn (?*anyopaque) callconv(.c) void) ?Texture {
     const bytes = c.g_bytes_new_with_free_func(samples, len, free_fn, samples);
     defer c.g_bytes_unref(bytes);

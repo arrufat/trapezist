@@ -60,6 +60,15 @@ fz_buffer *tpz_font_buffer(fz_font *font) {
     return font->buffer;
 }
 
+void tpz_image_size(fz_image *image, int *w, int *h) {
+    *w = image->w;
+    *h = image->h;
+}
+
+tpz_text_span tpz_text_span_info(const fz_text_span *span) {
+    return (tpz_text_span){ span->trm, span->items, span->len, span->next };
+}
+
 int tpz_glyphs_in(fz_context *fz, fz_display_list *dl, fz_rect area, tpz_glyph *out, int max, int *count) {
     glyph_device *dev = NULL;
     *count = 0;
@@ -78,7 +87,7 @@ int tpz_glyphs_in(fz_context *fz, fz_display_list *dl, fz_rect area, tpz_glyph *
         fz_close_device(fz, &dev->super);
         *count = dev->count;
     }
-    fz_always(fz) fz_drop_device(fz, &dev->super);
+    fz_always(fz) if (dev) fz_drop_device(fz, &dev->super);
     fz_catch(fz) return -1;
     return 0;
 }

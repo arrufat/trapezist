@@ -90,8 +90,7 @@ pub fn show(
         .range_row = ui.cast(*c.GtkEditable, range_row),
         .every_row = every_row,
     };
-    ui.connect(mode_row, "notify::selected", &onChanged, state);
-    ui.connect(range_row, "notify::text", &onChanged, state);
+    rows.onChange(.{ mode_row, range_row }, State, state, update);
     ui.connect(d.ok, "clicked", &onSplit, state);
     update(state);
     d.present(parent, State, state);
@@ -128,10 +127,6 @@ fn rangeOf(state: *State) ?PagePicker.Choice {
     return range;
 }
 
-fn onChanged(_: *c.GObject, _: *c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
-    update(ui.cast(*State, data.?));
-}
-
 fn onSplit(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     const m = state.mode();
@@ -142,6 +137,5 @@ fn onSplit(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     };
     last_mode = m;
     last_every_n = opts.every_n;
-    state.dialog.close();
-    state.chosen.run(opts);
+    state.dialog.submit(state.chosen, opts);
 }

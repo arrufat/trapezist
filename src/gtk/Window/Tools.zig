@@ -179,6 +179,7 @@ export_page: usize = 0,
 job: ?*Job = null,
 /// Shows how far Recognize Text has got through its files
 job_timer: c.guint = 0,
+job_done: ?usize = null,
 
 /// For the copies Recognize Text writes
 pub const ocr_suffix = "ocr";
@@ -277,8 +278,14 @@ fn askDest(self: *Tools, title: [*:0]const u8, many: bool, name: [:0]const u8) v
     dialogs.showSaveDialog(self.parentWindow(), dialogs.fileDialog(title, files), name.ptr, Tools, self, onDest);
 }
 
+/// Ask where to write a PDF copy named after the first source with `suffix`, or copies
+fn askPdfDest(self: *Tools, title: [*:0]const u8, suffix: []const u8, many: bool) void {
+    var name_buf: [256]u8 = undefined;
+    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-{s}.pdf", .{ stem(self.sources.items[0]), suffix }, 0) catch "document.pdf";
+    self.askDest(title, many, name);
+}
+
 fn onDest(self: *Tools, dest: [:0]const u8) void {
-    if (dest.len == 0) return self.forget();
     if (self.pending == .rewrite and self.dirty()) {
         const session = &self.window().session;
         session.save();
@@ -308,16 +315,22 @@ fn showRewrite(self: *Tools, kind: Kind) void {
         .flatten => tools.flatten.show(a, self.parent(), dirty_doc, Tools, self, onFlattenChosen),
         // MuPDF repairs a broken file on load, so any rewrite writes it whole
         .repair => {
-            const broken = if (self.from_doc) blk: {
-                const doc = w.doc orelse return;
-                break :blk doc.needsRepair(self.sources.items[0], w.session.password) catch return w.showDocError(tr("Couldn't read the PDF"));
-            } else false;
+            const broken: ?bool = if (self.from_doc) blk: {
+                const doc = w.doc orelse {
+                    self.forget();
+                    return;
+                };
+                break :blk doc.needsRepair(self.sources.items[0], w.session.password) catch {
+                    self.forget();
+                    return w.showDocError(tr("Couldn't read the PDF"));
+                };
+            } else null;
             tools.repair.show(a, self.parent(), dirty_doc, broken, Tools, self, onRepairChosen);
         },
         .protect, .unprotect => self.unlock(kind),
-        .n_up => tools.n_up.show(a, w.io, self.parent(), self.sources.items, self.passwordOrNull(), dirty_doc, Tools, self, onNUpChosen),
-        .cut => tools.cut.show(a, w.io, self.parent(), self.sources.items, self.passwordOrNull(), dirty_doc, Tools, self, onCutChosen),
-        .poster => tools.poster.show(a, w.io, self.parent(), self.sources.items, self.passwordOrNull(), dirty_doc, Tools, self, onPosterChosen),
+        .n_up => tools.n_up.show(a, w.io, self.parent(), self.sources.items, self.password.nonEmpty(), dirty_doc, Tools, self, onNUpChosen),
+        .cut => tools.cut.show(a, w.io, self.parent(), self.sources.items, self.password.nonEmpty(), dirty_doc, Tools, self, onCutChosen),
+        .poster => tools.poster.show(a, w.io, self.parent(), self.sources.items, self.password.nonEmpty(), dirty_doc, Tools, self, onPosterChosen),
         .watermark, .bates => watermarks.show(a, self.parent(), if (kind == .bates) .bates else .watermark, .{ .files = .{ .io = w.io, .paths = self.sources.items } }, Tools, self, onMarksChosen),
     }
 }
@@ -333,11 +346,6 @@ fn onMarksChosen(self: *Tools, opts: watermarks.Options) void {
     };
     marks.setText(opts.text);
     self.rewriteTo(.{ .marks = marks });
-}
-
-/// The password the files were opened with, if any
-fn passwordOrNull(self: *Tools) ?[:0]const u8 {
-    return if (self.password.len > 0) self.password.slice() else null;
 }
 
 fn onNUpChosen(self: *Tools, opts: tools.n_up.Options) void {
@@ -385,7 +393,10 @@ fn unlock(self: *Tools, kind: Kind) void {
 fn onOwnerPassword(self: *Tools, pw: [:0]const u8) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    if (!(doc.isUnrestricted(self.sources.items[0], pw) catch false)) return w.showToast(tr("Incorrect permissions password"));
+    if (!(doc.isUnrestricted(self.sources.items[0], pw) catch false)) {
+        self.forget();
+        return w.showToast(tr("Incorrect permissions password"));
+    }
     self.owner.set(pw);
     self.unlocked();
 }
@@ -418,9 +429,7 @@ fn rewriteTo(self: *Tools, opts: Document.Files.RewriteOptions) void {
     if (self.pending != .rewrite) return;
     const rw = &self.pending.rewrite;
     rw.opts = opts;
-    var name_buf: [256]u8 = undefined;
-    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-{s}.pdf", .{ stem(self.sources.items[0]), rw.kind.suffix() }, 0) catch "document.pdf";
-    self.askDest(rw.kind.title(), self.sources.items.len > 1, name);
+    self.askPdfDest(rw.kind.title(), rw.kind.suffix(), self.sources.items.len > 1);
 }
 
 // ---- Recognize Text ----
@@ -434,18 +443,14 @@ pub fn recognizeFiles(self: *Tools) void {
 fn onRecognizeChosen(self: *Tools, opts: recognize.Options) void {
     if (self.sources.items.len == 0) return self.forget();
     self.pending = .{ .recognize = opts };
-    var name_buf: [256]u8 = undefined;
-    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-{s}.pdf", .{ stem(self.sources.items[0]), ocr_suffix }, 0) catch "document.pdf";
-    self.askDest(tr("Save Searchable PDF"), self.sources.items.len > 1, name);
+    self.askPdfDest(tr("Save Searchable PDF"), ocr_suffix, self.sources.items.len > 1);
 }
 
 /// Remove Recognized Text from the PDFs selected on the start page, writing copies
 pub fn removeRecognizedFiles(self: *Tools) void {
     if (!self.useSelected(true)) return;
     self.pending = .remove_recognized;
-    var name_buf: [256]u8 = undefined;
-    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-{s}.pdf", .{ stem(self.sources.items[0]), no_ocr_suffix }, 0) catch "document.pdf";
-    self.askDest(tr("Save PDF Without Recognized Text"), self.sources.items.len > 1, name);
+    self.askPdfDest(tr("Save PDF Without Recognized Text"), no_ocr_suffix, self.sources.items.len > 1);
 }
 
 fn onStopJob(data: *anyopaque) void {
@@ -460,6 +465,8 @@ fn onJobTick(data: ?*anyopaque) callconv(.c) c.gboolean {
     };
     const n = job.sources.len;
     const done = job.done.load(.acquire);
+    if (self.job_done == done) return @intFromBool(true);
+    self.job_done = done;
     var buf: [128]u8 = undefined;
     const msg = i18n.print(&buf, tr("Recognizing text in PDF %d of %d…"), .{ @as(c_int, @intCast(@min(done + 1, n))), @as(c_int, @intCast(n)) });
     self.window().progress.update(job, msg.ptr, .{ .done = done, .total = n });
@@ -502,10 +509,12 @@ pub fn split(self: *Tools) void {
 fn showSplit(self: *Tools) void {
     const w = self.window();
     const path = self.sources.items[0];
-    const ctx = Document.Files.newContext() orelse return w.showToast(tr("Couldn't open the PDF"));
+    const ctx = Document.Files.newContext() orelse {
+        self.forget();
+        return w.showToast(tr("Couldn't open the PDF"));
+    };
     defer Document.freeContext(ctx);
-    const pw = self.passwordOrNull();
-    const count = Document.Files.pageCount(ctx, path, pw) catch {
+    const count = Document.Files.pageCount(ctx, path, self.password.nonEmpty()) catch {
         self.forget();
         return w.showToast(tr("Couldn't read the PDF. It may be password protected."));
     };
@@ -520,9 +529,7 @@ fn showSplit(self: *Tools) void {
 fn onSplitChosen(self: *Tools, opts: tools.split.Options) void {
     if (self.pending != .split) return;
     self.pending.split.opts = opts;
-    var name_buf: [256]u8 = undefined;
-    const name = std.fmt.bufPrintSentinel(&name_buf, "{s}-pages.pdf", .{stem(self.sources.items[0])}, 0) catch "pages.pdf";
-    self.askDest(tr("Save Extracted Pages"), opts.mode != .range, name);
+    self.askPdfDest(tr("Save Extracted Pages"), "pages", opts.mode != .range);
 }
 
 // ---- Export ----
@@ -709,6 +716,7 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
     w.syncToolActions();
     const recognizing = task == .recognize;
     w.progress.show(job, title, if (recognizing) &onStopJob else null);
+    self.job_done = null;
     if (recognizing and n > 1) self.job_timer = c.g_timeout_add(300, &onJobTick, self);
     // Not reloading the open file as it is written over
     if (self.from_doc) w.session.watch(null);
@@ -732,6 +740,7 @@ fn endJob(self: *Tools, job: *Job) void {
     self.job = null;
     if (self.job_timer != 0) _ = c.g_source_remove(self.job_timer);
     self.job_timer = 0;
+    self.job_done = null;
     self.window().progress.hide(job);
     Document.freeContext(job.ctx);
     job.password.clear();
@@ -781,7 +790,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
                     .unprotect => {},
                     else => if (session.password) |pw| reopen.set(pw),
                 }
-                session.openUnlocked(job.dest, if (reopen.len > 0) reopen.slice() else null);
+                session.openUnlocked(job.dest, reopen.nonEmpty());
             }
             if (rw.kind == .compress) return showSizes(w, job.before, ui.fileSize(job.dest));
             w.showToast(tr(rw.kind.texts().done));

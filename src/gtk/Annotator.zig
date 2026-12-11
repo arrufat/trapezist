@@ -219,6 +219,8 @@ pub fn deinit(self: *Annotator, allocator: Allocator) void {
 
 /// Drop everything in progress when the document closes
 pub fn reset(self: *Annotator, update_ui: bool) void {
+    self.cancelPaste();
+    self.dropLinking();
     self.field_editor.cancel(self.window().allocator, update_ui);
     self.comments.cancel();
     self.inline_text.cancel(update_ui);
@@ -946,7 +948,10 @@ fn onClipboardRead(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque
     defer if (err) |e| c.g_error_free(e);
     if (cancelled(err)) return;
     const self = cast(*Annotator, data.?);
-    const input = stream orelse return self.window().showToast(tr("Couldn't read the clipboard"));
+    const input = stream orelse {
+        self.cancelPaste();
+        return self.window().showToast(tr("Couldn't read the clipboard"));
+    };
     defer c.g_object_unref(input);
     const out = c.g_memory_output_stream_new_resizable();
     c.g_output_stream_splice_async(

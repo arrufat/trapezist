@@ -120,8 +120,12 @@ rgb: [3]u8 = .{ 0, 0, 0 },
 font_px: f64 = 0.0,
 ascent_px: f64 = 0.0,
 line_px: f64 = 0.0,
+/// Cached `textSize()` for the current buffer text and style
+cached_size: ?Size = null,
 on_finish: ?*const fn (?*anyopaque) void = null,
 owner: ?*anyopaque = null,
+
+const Size = struct { w: f64, h: f64 };
 
 pub fn isActive(self: *const InlineText) bool {
     return self.view != null;
@@ -170,6 +174,10 @@ pub fn begin(
     _ = c.g_object_ref_sink(view);
     const tv = ui.cast(*c.GtkTextView, view);
     c.gtk_widget_add_css_class(view, "tpz-inline-text");
+    var class_buf: [32]u8 = undefined;
+    if (std.fmt.bufPrintSentinel(&class_buf, "tpz-inline-{x}", .{@intFromPtr(self)}, 0)) |class| {
+        c.gtk_widget_add_css_class(view, class.ptr);
+    } else |_| {}
     // A paragraph wraps within its width, as it will on the page
     const wrap = if (target.replaces) |r| r.wrap else null;
     c.gtk_text_view_set_wrap_mode(tv, if (wrap != null) c.GTK_WRAP_WORD else c.GTK_WRAP_NONE);
@@ -284,6 +292,7 @@ fn onInsertText(buffer: *c.GtkTextBuffer, location: *c.GtkTextIter, text: [*c]co
 fn setRunsOn(self: *InlineText, on: bool) void {
     if (self.runs_on == on) return;
     self.runs_on = on;
+    self.cached_size = null;
     const view = self.view orelse return;
     const table = c.gtk_text_buffer_get_tag_table(c.gtk_text_view_get_buffer(ui.cast(*c.GtkTextView, view)));
     c.gtk_text_tag_table_foreach(table, &setTagOn, @constCast(&on));
@@ -362,7 +371,8 @@ pub fn cancel(self: *InlineText, detach: bool) void {
     const view = self.view orelse return;
     if (self.run_family) |f| c.g_free(f);
     if (self.css) |css| {
-        c.gtk_style_context_remove_provider_for_display(c.gdk_display_get_default(), ui.cast(*c.GtkStyleProvider, css));
+        // The view is ours until `unrefLater`; the canvas may be freed already
+        c.gtk_style_context_remove_provider_for_display(c.gtk_widget_get_display(view), ui.cast(*c.GtkStyleProvider, css));
         c.g_object_unref(css);
     }
     if (detach) if (self.canvas) |canvas| {
@@ -378,15 +388,16 @@ fn applyStyle(self: *InlineText, font_px: f64) void {
     const view = self.view orelse return;
     const css = self.css orelse return;
     self.font_px = font_px;
+    self.cached_size = null;
 
     var buf: [512]u8 = undefined;
     const rule = std.fmt.bufPrintSentinel(&buf,
-        \\textview.tpz-inline-text, textview.tpz-inline-text > text {{
-        \\  background: none; color: rgb({0d},{1d},{2d}); caret-color: rgb({0d},{1d},{2d});
-        \\  font-family: {3s}; font-size: {4d:.3}px;
+        \\textview.tpz-inline-{0x}, textview.tpz-inline-{0x} > text {{
+        \\  color: rgb({1d},{2d},{3d}); caret-color: rgb({1d},{2d},{3d});
+        \\  font-family: {4s}; font-size: {5d:.3}px;
         \\}}
-        \\textview.tpz-inline-text {{ outline: 1px dashed alpha(@accent_color, 0.8); outline-offset: 3px; }}
     , .{
+        @intFromPtr(self),
         self.rgb[0],
         self.rgb[1],
         self.rgb[2],
@@ -437,9 +448,10 @@ fn fontDescription(self: *const InlineText) ?*c.PangoFontDescription {
 }
 
 /// Typed text size in CSS px: widest line, and line count at MuPDF's spacing
-fn textSize(self: *const InlineText) struct { w: f64, h: f64 } {
+fn textSize(self: *InlineText) Size {
     const view = self.view orelse return .{ .w = 0.0, .h = 0.0 };
     if (self.font_px <= 0.0) return .{ .w = 0.0, .h = 0.0 };
+    if (self.cached_size) |size| return size;
     const buf = c.gtk_text_view_get_buffer(ui.cast(*c.GtkTextView, view));
     var start: c.GtkTextIter = undefined;
     var end: c.GtkTextIter = undefined;
@@ -467,7 +479,9 @@ fn textSize(self: *const InlineText) struct { w: f64, h: f64 } {
     var h: c_int = 0;
     c.pango_layout_get_pixel_size(pl, &w, &h);
     const lines: f64 = @floatFromInt(@max(1, c.pango_layout_get_line_count(pl)));
-    return .{ .w = @floatFromInt(w), .h = lines * self.line_px };
+    const size: Size = .{ .w = @floatFromInt(w), .h = lines * self.line_px };
+    self.cached_size = size;
+    return size;
 }
 
 /// The runs' tags as Pango attributes, over the buffer's whole text
@@ -517,6 +531,7 @@ fn runAttributes(buf: *c.GtkTextBuffer) ?*c.PangoAttrList {
 
 fn onBufferChanged(_: *c.GtkTextBuffer, userdata: ?*anyopaque) callconv(.c) void {
     const self: *InlineText = ui.cast(*InlineText, userdata orelse return);
+    self.cached_size = null;
     if (self.canvas) |canvas| Canvas.queueDraw(canvas);
 }
 

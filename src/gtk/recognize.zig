@@ -98,7 +98,7 @@ const known = [_]Language{
 
 /// Its name, else Tesseract's code for it
 fn nameOf(code: [:0]const u8) [*:0]const u8 {
-    for (known) |l| if (std.mem.eql(u8, l.code, code)) return l.name;
+    for (known) |l| if (std.mem.eql(u8, l.code, code)) return tr(l.name);
     return code.ptr;
 }
 

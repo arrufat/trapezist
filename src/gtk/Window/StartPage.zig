@@ -143,6 +143,7 @@ pub fn create() StartPage {
 
     // Recent documents
     const grid: *c.GtkFlowBox = cast(*c.GtkFlowBox, c.gtk_flow_box_new());
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, grid), "tpz-recents");
     // Single click selects; Ctrl/Shift+click or rubberband drag selects multiple; double click or Enter opens
     c.gtk_flow_box_set_selection_mode(grid, c.GTK_SELECTION_MULTIPLE);
     c.gtk_flow_box_set_activate_on_single_click(grid, 0);

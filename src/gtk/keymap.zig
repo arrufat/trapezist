@@ -290,8 +290,6 @@ pub const Shortcut = struct {
     subtitle: ?[*:0]const u8 = null,
     /// .none when the focused view handles the keys
     action: Action = .none,
-    /// Else the focused view handles them
-    bound: bool = true,
 };
 
 /// As the shortcuts dialog lists them, marked for translation; those with an action are
@@ -357,7 +355,7 @@ pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
         .{ .title = i18n.mark("Move Selected Annotation"), .accel = "Up Down Left Right", .subtitle = i18n.mark("Shift moves faster, Ctrl or Alt by a pixel") },
         .{ .title = i18n.mark("Draw a Polygon"), .accel = "", .subtitle = i18n.mark("Click each corner, double-click to close") },
         .{ .title = i18n.mark("Edit Selected Text"), .accel = "Return" },
-        .{ .title = i18n.mark("Delete Selected Annotation"), .accel = "Delete BackSpace", .action = .delete_annot, .bound = false },
+        .{ .title = i18n.mark("Delete Selected Annotation"), .accel = "Delete BackSpace" },
         .{ .title = i18n.mark("Finish Typing or Drawing"), .accel = "Escape <Control>Return" },
     } },
     .{ i18n.mark("Organize Pages"), &.{
@@ -399,7 +397,7 @@ pub const Binding = struct { accel: [:0]const u8, action: Action, scope: Scope }
 pub const bindings: []const Binding = blk: {
     @setEvalBranchQuota(200_000);
     var list: []const Binding = &.{};
-    for (shortcut_sections) |sec| for (sec[1]) |sc| if (sc.action != .none and sc.bound) {
+    for (shortcut_sections) |sec| for (sec[1]) |sc| if (sc.action != .none) {
         list = list ++ split(sc.accel, sc.action);
     };
     for (unlisted) |u| list = list ++ split(u[0], u[1]);

@@ -42,20 +42,17 @@ pub fn show(
         .annotations = rows.switchRow(g, tr("Annotations"), tr("Highlights, notes, drawings, pictures and signatures"), last.annotations),
         .form_fields = rows.switchRow(g, tr("Form Fields"), tr("With their values"), last.form_fields),
     };
-    for ([_]*c.AdwSwitchRow{ state.annotations, state.form_fields }) |row| ui.connect(row, "notify::active", &onToggled, state);
+    rows.onChange(.{ state.annotations, state.form_fields }, State, state, validate);
     ui.connect(d.ok, "clicked", &onFlatten, state);
     d.present(parent, State, state);
 }
 
-fn onToggled(_: *c.AdwSwitchRow, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
-    const state = ui.cast(*State, data.?);
+fn validate(state: *State) void {
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(rows.isOn(state.annotations) or rows.isOn(state.form_fields)));
 }
 
 fn onFlatten(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     last = .{ .annotations = rows.isOn(state.annotations), .form_fields = rows.isOn(state.form_fields) };
-    const chosen = state.chosen;
-    state.dialog.close();
-    chosen.run(last);
+    state.dialog.submit(state.chosen, last);
 }

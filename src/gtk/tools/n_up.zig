@@ -24,9 +24,6 @@ const sheet_labels = [_:null]?[*:0]const u8{
 /// The last choices, kept for the session
 var last: struct { count: usize = 1, sheet: usize = 0, margin_mm: f64 = 5, borders: bool = false } = .{};
 
-/// A page drawn for the preview, at `px` wide
-const Drawn = struct { page: usize, px: c_int, rendered: preview_pane.Page };
-
 const State = struct {
     allocator: std.mem.Allocator,
     dialog: tools.Dialog,
@@ -36,22 +33,13 @@ const State = struct {
     margin: *c.AdwSpinRow,
     borders: *c.AdwSwitchRow,
     preview: preview_pane.Preview,
-    /// The first file, for the preview; null if it won't open
-    doc: ?*Document,
-    drawn: [16]?Drawn = @splat(null),
+    drawn: [16]preview_pane.Cached = @splat(.{}),
 
     pub fn deinit(self: *State) void {
-        dropDrawn(self);
-        if (self.doc) |d| d.deinit();
+        for (&self.drawn) |*d| d.deinit();
+        self.preview.deinit();
     }
 };
-
-fn dropDrawn(state: *State) void {
-    for (&state.drawn) |*slot| if (slot.*) |d| {
-        d.rendered.deinit();
-        slot.* = null;
-    };
-}
 
 /// For `paths`, the first previewed, opened with `password`; Arrange closes it and calls
 /// `onChosen`
@@ -68,7 +56,7 @@ pub fn show(
 ) void {
     const state = allocator.create(State) catch return;
     const d = tools.Dialog.create(tr("Pages per Sheet"), tr("_Arrange…"), unsaved);
-    const preview = preview_pane.besideSettings(d);
+    const preview = preview_pane.besideSettings(d, parent);
 
     const g = d.group(null, tr("Each page is scaled to fit, in rows from the top left"));
     const count = rows.comboRow(g, tr("Pages per Sheet"), &count_labels, last.count);
@@ -86,15 +74,11 @@ pub fn show(
         .margin = margin,
         .borders = borders,
         .preview = preview,
-        .doc = null,
     };
-    state.doc = state.preview.openFirst(allocator, io, paths, password);
+    state.preview.openFirst(allocator, io, paths, password);
     state.preview.connect(State, state, goTo, &onDraw);
-    for ([_]*c.GObject{ ui.cast(*c.GObject, count), ui.cast(*c.GObject, sheet) }) |row| ui.connect(row, "notify::selected", &onChanged, state);
-    ui.connect(margin, "notify::value", &onChanged, state);
-    ui.connect(borders, "notify::active", &onChanged, state);
+    rows.onChange(.{ count, sheet, margin, borders }, State, state, update);
     ui.connect(d.ok, "clicked", &onArrange, state);
-    preview_pane.fitToWindow(d, parent);
     update(state);
     d.present(parent, State, state);
 }
@@ -114,7 +98,7 @@ fn optionsOf(state: *State) Options {
 
 /// Where the first file's pages go, and how many sheets they fill
 fn layoutOf(state: *State) ?struct { layout: Document.Files.NUpLayout, per_sheet: usize, sheets: usize } {
-    const doc = state.doc orelse return null;
+    const doc = state.preview.doc orelse return null;
     const pages = doc.pageCount();
     if (pages == 0) return null;
     const first = doc.page_sizes[0];
@@ -135,10 +119,6 @@ fn update(state: *State) void {
     goTo(state, state.preview.index);
 }
 
-fn onChanged(_: *c.GObject, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
-    update(ui.cast(*State, data.?));
-}
-
 fn onArrange(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     last = .{
@@ -147,49 +127,26 @@ fn onArrange(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
         .margin_mm = c.adw_spin_row_get_value(state.margin),
         .borders = rows.isOn(state.borders),
     };
-    const opts = optionsOf(state);
-    const chosen = state.chosen;
-    state.dialog.close();
-    chosen.run(opts);
-}
-
-/// `page` rendered `px` wide, kept while it is shown
-fn drawnPage(state: *State, doc: *Document, page: usize, scale: f64, px: c_int) ?preview_pane.Page {
-    for (state.drawn) |slot| if (slot) |d| if (d.page == page and d.px == px) return d.rendered;
-    // Over a page not on this sheet, else the first
-    const free = for (state.drawn, 0..) |slot, i| {
-        if (slot == null) break i;
-    } else 0;
-    if (state.drawn[free]) |d| d.rendered.deinit();
-    state.drawn[free] = null;
-    const rendered = preview_pane.Page.render(doc, page, scale) orelse return null;
-    state.drawn[free] = .{ .page = page, .px = px, .rendered = rendered };
-    return rendered;
+    state.dialog.submit(state.chosen, optionsOf(state));
 }
 
 /// The sheet fitted in, its pages drawn where they go
 fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c_int, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     const cr = cr_opt orelse return;
-    const doc = state.doc orelse return;
+    const doc = state.preview.doc orelse return;
     const l = layoutOf(state) orelse return;
     const sheet = l.layout;
     const at = preview_pane.drawSheet(cr, width, height, sheet.width, sheet.height) orelse return;
     const fit = at.fit;
     const index = state.preview.index;
 
-    // Pages on other sheets make way
-    for (&state.drawn) |*slot| if (slot.*) |d| {
-        if (d.page / l.per_sheet != index) {
-            d.rendered.deinit();
-            slot.* = null;
-        }
-    };
-
     const sf = preview_pane.scaleFactor(area);
     const borders = rows.isOn(state.borders);
     const first = index * l.per_sheet;
-    for (first..@min(first + l.per_sheet, doc.pageCount())) |page| {
+    const end = @min(first + l.per_sheet, doc.pageCount());
+    for (state.drawn[end - first ..]) |*d| d.deinit();
+    for (first..end) |page| {
         const size = doc.page_sizes[page];
         const place = sheet.place(page - first, size.width, size.height);
         const x = at.x + place[0] * fit;
@@ -198,7 +155,7 @@ fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c
         const ph = place[3] * fit;
         const scale = pw / size.width;
         const px: c_int = @intFromFloat(@round(pw * sf));
-        if (drawnPage(state, doc, page, scale * sf, px)) |p| p.paint(cr, x, y, sf);
+        if (state.drawn[page - first].get(doc, page, scale * sf, px)) |p| p.paint(cr, x, y, sf);
         if (borders) {
             c.cairo_rectangle(cr, x, y, pw, ph);
             c.cairo_set_source_rgb(cr, 0, 0, 0);

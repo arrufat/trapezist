@@ -1347,7 +1347,6 @@ test "of two objects of one font, the one giving its letters widths is retyped i
     try std.testing.expectEqual(@as(c_int, 6), mc.pdf_to_num(fz, try pageObj(doc, "Resources/XObject/TpzMark1/Resources/Font/TpzText0")));
 }
 
-
 test "LaTeX's abbreviated serif font names are taken for serif" {
     const fz = mc.fz_new_context(null, null, mc.FZ_STORE_UNLIMITED) orelse return error.OutOfMemory;
     defer mc.fz_drop_context(fz);
@@ -1361,7 +1360,6 @@ test "LaTeX's abbreviated serif font names are taken for serif" {
         try std.testing.expectEqual(.serif, mupdf.Base14.Style.of(fz, font, null).family);
     }
 }
-
 
 test "a letter typed within a ligature breaks it up, each letter as wide as its own glyph" {
     const alloc = std.testing.allocator;
@@ -1397,7 +1395,6 @@ test "a letter typed within a ligature breaks it up, each letter as wide as its 
     try std.testing.expectApproxEqAbs(@as(f32, 72 + 24.012), again.rect.x1, 1);
 }
 
-
 test "a ligature of three letters, kept whole, is drawn once in its own glyph" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();
@@ -1430,7 +1427,6 @@ test "a ligature of three letters, kept whole, is drawn once in its own glyph" {
     // C, o, the ligature as Helvetica's "A", c and e: 8.664 + 6.672 + 8.004 + 6 + 6.672
     try std.testing.expectApproxEqAbs(@as(f32, 72 + 36.012), again.rect.x1, 1);
 }
-
 
 test "a paragraph is found with how it wraps, and retyped wrapping the same way" {
     const alloc = std.testing.allocator;
@@ -1491,7 +1487,6 @@ test "a paragraph is found with how it wraps, and retyped wrapping the same way"
     defer next.deinit(alloc);
     try std.testing.expectEqualStrings("Another paragraph.", next.text);
 }
-
 
 test "a justified paragraph is retyped justified, its last line flush left" {
     const alloc = std.testing.allocator;
@@ -2453,11 +2448,7 @@ test "an image is put on a page as a stamp, scaled down to fit and kept on the p
     try writeBlankPdf(io, pdf_path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, pdf_path) catch {};
     // 400 x 200 pixels of red
-    var ppm: std.ArrayList(u8) = .empty;
-    defer ppm.deinit(alloc);
-    try ppm.appendSlice(alloc, "P6\n400 200\n255\n");
-    for (0..400 * 200) |_| try ppm.appendSlice(alloc, &.{ 255, 0, 0 });
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = img_path, .data = ppm.items });
+    try writePpm(alloc, io, img_path, 400, 200, .{ 255, 0, 0 });
     defer std.Io.Dir.deleteFileAbsolute(io, img_path) catch {};
 
     const doc = try Document.open(alloc, io, pdf_path, null, &err_buf);
@@ -2479,10 +2470,7 @@ test "an image is put on a page as a stamp, scaled down to fit and kept on the p
 
     // A square image: same width and corner, height equal to width
     const square_path = tmpPath("trapezist_stamp_square.ppm");
-    ppm.clearRetainingCapacity();
-    try ppm.appendSlice(alloc, "P6\n10 10\n255\n");
-    for (0..10 * 10) |_| try ppm.appendSlice(alloc, &.{ 0, 0, 255 });
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = square_path, .data = ppm.items });
+    try writePpm(alloc, io, square_path, 10, 10, .{ 0, 0, 255 });
     defer std.Io.Dir.deleteFileAbsolute(io, square_path) catch {};
     const before = a.rect;
     try doc.setStampImage(0, obj, square_path);
@@ -2544,16 +2532,12 @@ test "a signature is put on a page as a stamp named Signature" {
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
 
-    const pdf_path = tmpPath("trapezist_signature_test.pdf");
+    const pdf_path = tmpPath("trapezist_signature_stamp_test.pdf");
     const img_path = tmpPath("trapezist_signature_test.ppm");
     try writeBlankPdf(io, pdf_path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, pdf_path) catch {};
     // 300 x 100 pixels of black
-    var ppm: std.ArrayList(u8) = .empty;
-    defer ppm.deinit(alloc);
-    try ppm.appendSlice(alloc, "P6\n300 100\n255\n");
-    for (0..300 * 100) |_| try ppm.appendSlice(alloc, &.{ 0, 0, 0 });
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = img_path, .data = ppm.items });
+    try writePpm(alloc, io, img_path, 300, 100, .{ 0, 0, 0 });
     defer std.Io.Dir.deleteFileAbsolute(io, img_path) catch {};
 
     const doc = try Document.open(alloc, io, pdf_path, null, &err_buf);
@@ -2577,11 +2561,7 @@ test "a picture turns about its centre, keeps its size when moved, and turns bac
     try writeBlankPdf(io, pdf_path, 1);
     defer std.Io.Dir.deleteFileAbsolute(io, pdf_path) catch {};
     // 200 x 100 pixels
-    var ppm: std.ArrayList(u8) = .empty;
-    defer ppm.deinit(alloc);
-    try ppm.appendSlice(alloc, "P6\n200 100\n255\n");
-    for (0..200 * 100) |_| try ppm.appendSlice(alloc, &.{ 0, 0, 0 });
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = img_path, .data = ppm.items });
+    try writePpm(alloc, io, img_path, 200, 100, .{ 0, 0, 0 });
     defer std.Io.Dir.deleteFileAbsolute(io, img_path) catch {};
 
     const doc = try Document.open(alloc, io, pdf_path, null, &err_buf);
@@ -3169,30 +3149,18 @@ test "watermarks and Bates numbers are drawn into pages as shown, undoably" {
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
 
-    var hits: std.ArrayList(SearchMatch) = .empty;
-    defer hits.deinit(alloc);
-    const Find = struct {
-        fn first(d: *Document, a: std.mem.Allocator, list: *std.ArrayList(SearchMatch), page: usize, needle: [:0]const u8) !?SelectionRect {
-            for (list.items) |hit| hit.deinit(a);
-            list.clearRetainingCapacity();
-            try d.searchPage(a, page, needle, .{}, list);
-            return if (list.items.len > 0) list.items[0].rect else null;
-        }
-    };
-    defer for (hits.items) |hit| hit.deinit(alloc);
-
     try doc.addWatermark(&.{ 0, 1 }, "DRAFT", .{});
     try doc.addBatesNumbers(&.{ 0, 1 }, "ABC", 41, 6, .{ .size = 10, .rgb = .{ 0, 0, 0 }, .opacity = 1, .place = .bottom_right });
 
     for (0..2) |p| {
         const size = doc.page_sizes[p];
         // Pages keep what they had
-        try std.testing.expect(try Find.first(doc, alloc, &hits, p, "Own text") != null);
-        const draft = (try Find.first(doc, alloc, &hits, p, "DRAFT")).?;
+        try std.testing.expect(try findFirst(doc, p, "Own text") != null);
+        const draft = (try findFirst(doc, p, "DRAFT")).?;
         // Across the middle of the page as shown
         try std.testing.expect(@abs((draft.x0 + draft.x1) / 2 - size.width / 2) < size.width / 8);
         try std.testing.expect(@abs((draft.y0 + draft.y1) / 2 - size.height / 2) < size.height / 8);
-        const number = (try Find.first(doc, alloc, &hits, p, if (p == 0) "ABC000041" else "ABC000042")).?;
+        const number = (try findFirst(doc, p, if (p == 0) "ABC000041" else "ABC000042")).?;
         // Bottom right, upright, on the turned page too
         try std.testing.expect(number.x1 > size.width - 60 and number.x1 <= size.width - 30);
         try std.testing.expect(number.y1 > size.height - 60 and number.y1 <= size.height - 30);
@@ -3206,18 +3174,18 @@ test "watermarks and Bates numbers are drawn into pages as shown, undoably" {
     try doc.addBatesNumbers(&.{ 0, 1 }, "XYZ", 1, 3, .{ .size = 10, .rgb = .{ 0, 0, 0 }, .opacity = 1, .place = .custom, .at = .{ 0.25, 0.75 } });
     for (0..2) |p| {
         const size = doc.page_sizes[p];
-        const number = (try Find.first(doc, alloc, &hits, p, if (p == 0) "XYZ001" else "XYZ002")).?;
+        const number = (try findFirst(doc, p, if (p == 0) "XYZ001" else "XYZ002")).?;
         try std.testing.expect(@abs((number.x0 + number.x1) / 2 - size.width / 4) < 2);
         try std.testing.expect(@abs((number.y0 + number.y1) / 2 - size.height * 3 / 4) < 4);
     }
     _ = try doc.undo();
 
     _ = try doc.undo();
-    try std.testing.expect(try Find.first(doc, alloc, &hits, 1, "ABC000042") == null);
-    try std.testing.expect(try Find.first(doc, alloc, &hits, 1, "DRAFT") != null);
+    try std.testing.expect(try findFirst(doc, 1, "ABC000042") == null);
+    try std.testing.expect(try findFirst(doc, 1, "DRAFT") != null);
     _ = try doc.undo();
-    try std.testing.expect(try Find.first(doc, alloc, &hits, 0, "DRAFT") == null);
-    try std.testing.expect(try Find.first(doc, alloc, &hits, 0, "Own text") != null);
+    try std.testing.expect(try findFirst(doc, 0, "DRAFT") == null);
+    try std.testing.expect(try findFirst(doc, 0, "Own text") != null);
 }
 
 test "a rewritten copy gets Bates numbers on every page, and tells its page count" {
@@ -3636,6 +3604,15 @@ test "a poster prints each part of the page on its own sheet, labelled" {
             return e;
         };
     }
+}
+
+/// Write a solid-color binary PPM image
+fn writePpm(alloc: std.mem.Allocator, io: std.Io, path: []const u8, w: usize, h: usize, rgb: [3]u8) !void {
+    var ppm: std.ArrayList(u8) = .empty;
+    defer ppm.deinit(alloc);
+    try ppm.print(alloc, "P6\n{d} {d}\n255\n", .{ w, h });
+    for (0..w * h) |_| try ppm.appendSlice(alloc, &rgb);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = ppm.items });
 }
 
 /// The first match of `needle` on page `page`

@@ -45,9 +45,8 @@ before: ?u64 = null,
 succeeded: usize = 0,
 failed: usize = 0,
 message: [256]u8 = @splat(0),
-/// Recognize Text: sources done, and pages that got text
+/// Recognize Text: sources done
 done: std.atomic.Value(usize) = .init(0),
-pages_read: usize = 0,
 /// Set to stop, from the main thread
 cancel: std.atomic.Value(bool) = .init(false),
 /// The idle that finishes the job, set once the thread queued it
@@ -72,10 +71,6 @@ pub fn reason(job: *const Job) ?[]const u8 {
     return if (msg.len > 0) msg else null;
 }
 
-fn pw(job: *const Job) ?[:0]const u8 {
-    return if (job.password.len > 0) job.password.slice() else null;
-}
-
 fn setError(job: *Job) void {
     const msg = mupdf.caughtMessage(job.ctx);
     const n = @min(msg.len, job.message.len - 1);
@@ -89,23 +84,27 @@ fn tally(job: *Job, out: Document.Files.Outcome) void {
 }
 
 fn runRewrite(job: *Job, kind: Tools.Kind, opts: Document.Files.RewriteOptions) void {
-    job.tally(Document.Files.rewriteAll(job.io, job.ctx, job.sources, job.dest, kind.suffix(), job.pw(), opts));
+    job.tally(Document.Files.rewriteAll(job.io, job.ctx, job.sources, job.dest, kind.suffix(), job.password.nonEmpty(), opts));
 }
 
 pub fn canceled(job: *const Job) bool {
     return job.cancel.load(.monotonic);
 }
 
+fn ocrDest(job: *const Job, buf: []u8, src: [:0]const u8, suffix: []const u8) ?[:0]const u8 {
+    return Document.Files.destFor(buf, job.sources.len == 1, job.dest, "{s}-{s}.pdf", .{ std.Io.Dir.path.stem(src), suffix });
+}
+
 fn runRecognize(job: *Job, opts: recognize.Options) void {
     for (job.sources, 0..) |src, i| {
         if (job.canceled()) return;
         var buf: [std.fs.max_path_bytes]u8 = undefined;
-        const path = Document.Files.destFor(&buf, job.sources.len == 1, job.dest, "{s}-{s}.pdf", .{ std.Io.Dir.path.stem(src), Tools.ocr_suffix }) orelse {
+        const path = job.ocrDest(&buf, src, Tools.ocr_suffix) orelse {
             job.failed += 1;
             continue;
         };
         // Pages read are many and large: not the window's allocator, on this thread
-        const pages = Document.recognizeFile(std.heap.c_allocator, job.io, src, path, job.pw(), .{
+        _ = Document.recognizeFile(std.heap.c_allocator, job.io, src, path, job.password.nonEmpty(), .{
             .ocr = .{ .language = opts.language, .data_dir = recognize.dataDir(), .cancel = &job.cancel },
             .skip_text = opts.skip_text,
         }) catch |err| {
@@ -115,19 +114,19 @@ fn runRecognize(job: *Job, opts: recognize.Options) void {
             continue;
         };
         job.succeeded += 1;
-        job.pages_read += pages;
         job.done.store(i + 1, .release);
     }
 }
 
 fn runRemoveRecognized(job: *Job) void {
     for (job.sources) |src| {
+        if (job.canceled()) return;
         var buf: [std.fs.max_path_bytes]u8 = undefined;
-        const path = Document.Files.destFor(&buf, job.sources.len == 1, job.dest, "{s}-{s}.pdf", .{ std.Io.Dir.path.stem(src), Tools.no_ocr_suffix }) orelse {
+        const path = job.ocrDest(&buf, src, Tools.no_ocr_suffix) orelse {
             job.failed += 1;
             continue;
         };
-        _ = Document.removeTextLayersFile(std.heap.c_allocator, job.io, src, path, job.pw()) catch |err| {
+        _ = Document.removeTextLayersFile(std.heap.c_allocator, job.io, src, path, job.password.nonEmpty()) catch |err| {
             std.log.warn("couldn't remove the recognized text of {s}: {s}", .{ src, @errorName(err) });
             job.failed += 1;
             continue;
@@ -144,7 +143,7 @@ fn runMerge(job: *Job) void {
     defer job.allocator.free(ptrs);
     for (job.sources, ptrs) |s, *p| p.* = s.ptr;
 
-    Document.Files.merge(job.io, job.ctx, ptrs, job.pw(), job.dest) catch {
+    Document.Files.merge(job.io, job.ctx, ptrs, job.password.nonEmpty(), job.dest) catch {
         job.failed = 1;
         job.setError();
         return;
@@ -163,7 +162,7 @@ fn runSplit(job: *Job, opts: tools.split.Options, page_count: usize) void {
         .every_n => .{ .every = opts.every_n },
         .each_page => .each_page,
     };
-    job.tally(Document.Files.split(job.allocator, job.io, job.ctx, job.sources[0], job.pw(), page_count, how, job.dest));
+    job.tally(Document.Files.split(job.allocator, job.io, job.ctx, job.sources[0], job.password.nonEmpty(), page_count, how, job.dest));
 }
 
 fn runExport(job: *Job, opts: tools.convert.Options, page_count: usize) void {

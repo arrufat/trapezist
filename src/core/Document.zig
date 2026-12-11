@@ -1704,7 +1704,7 @@ pub fn lineAt(self: *Document, allocator: Allocator, page_index: usize, x_pt: f3
             @as(f32, @floatFromInt(first.argb & 0xff)) / 255.0,
         },
         // Its font has no letters to show while typing
-        .family = if (recognized) .sans else @enumFromInt(@intFromEnum(mupdf.Base14.Style.of(ctx, first.font, null).family)),
+        .family = if (recognized) .sans else @fromBackingInt(@intCast(@backingInt(mupdf.Base14.Style.of(ctx, first.font, null).family))),
         .text = allocator.dupeSentinel(u8, std.mem.trimEnd(u8, text, " \t"), 0) catch return null,
         .recognized = recognized,
     };
@@ -1838,6 +1838,7 @@ pub fn paragraphAt(self: *Document, allocator: Allocator, page_index: usize, x_p
         chars.deinit(self.allocator);
     }
     self.lineChars(page_index, origin, true, &chars) catch return line;
+    if (chars.items.len == 0) return line;
     const joined = joinLines(allocator, chars.items) catch return line;
     allocator.free(joined.at);
     line.deinit(allocator);
@@ -1848,7 +1849,7 @@ pub fn paragraphAt(self: *Document, allocator: Allocator, page_index: usize, x_p
         .last_y = last_line.first_char.*.origin.y,
         .size = style.size,
         .color = style.rgb,
-        .family = @enumFromInt(@intFromEnum(mupdf.Base14.Style.of(fz, style.font, null).family)),
+        .family = @fromBackingInt(@intCast(@backingInt(mupdf.Base14.Style.of(fz, style.font, null).family))),
         .text = joined.text,
         .wrap = wrap,
     };
@@ -1893,7 +1894,7 @@ fn joinLines(allocator: Allocator, chars: []const Edit.LineChar) Allocator.Error
     while (i > 0 and at[i - 1] != null and FontMap.isSpace(chars[i - 1].char)) {
         i -= 1;
         at[i] = null;
-        text.items.len -= 1;
+        text.items.len -= std.unicode.utf8CodepointSequenceLength(chars[i].char) catch 1;
     }
     return .{ .text = try text.toOwnedSliceSentinel(allocator, 0), .at = at };
 }
@@ -1981,7 +1982,7 @@ fn lineRuns(fz: *mupdf.Context, allocator: Allocator, chars: []const Edit.LineCh
             .name = name,
             .file = file,
             .scale = if (chars[0].size > 0) ch.size / chars[0].size else 1,
-            .family = @enumFromInt(@intFromEnum(style.family)),
+            .family = @fromBackingInt(@intCast(@backingInt(style.family))),
             .bold = style.bold,
             .italic = style.italic,
             .small_caps = small_caps,
@@ -2038,6 +2039,7 @@ pub fn canSaveIncrementally(self: *Document) bool {
 }
 
 fn dropCachedAnnots(self: *Document, page_index: usize) void {
+    if (page_index >= self.page_annots.len) return;
     if (self.page_annots[page_index]) |annots| freePageAnnots(self.allocator, annots);
     self.page_annots[page_index] = null;
 }
@@ -2328,6 +2330,7 @@ fn refreshPages(self: *Document, map: ?[]?usize, turned: []const usize) Allocato
     // The hidden annotation is shown again
     if (self.hidden_annot) |h| self.dropDrawing(h.page_index);
     self.hidden_annot = null;
+    self.hideAnnot(null);
 
     const count: c_int = @intCast(self.recountPages() catch self.pageCount());
     const tables = blk: {
@@ -3495,13 +3498,11 @@ pub fn freeContext(ctx: *mupdf.Ctx) void {
 /// the cache, which holds the pages being read
 fn displayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize, keep: bool) ?*mc.fz_display_list {
     if (keep) return self.acquireDisplayList(worker_ctx, page_index);
-    if (page_index >= self.page_sizes.len) return null;
     return self.display_lists.get(worker_ctx, page_index) orelse self.newDisplayList(worker_ctx, page_index);
 }
 
 /// Thread-safe; caller drops with `mupdf.dropDisplayList(worker_ctx, dl)`
 fn acquireDisplayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize) ?*mc.fz_display_list {
-    if (page_index >= self.page_sizes.len) return null;
     return self.display_lists.acquire(worker_ctx, page_index, struct {
         doc: *Document,
         pub fn build(b: @This(), ctx: *mupdf.Ctx, page: usize) ?*mc.fz_display_list {
@@ -3512,6 +3513,7 @@ fn acquireDisplayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize
 
 /// Uncached
 fn newDisplayList(self: *Document, worker_ctx: *mupdf.Ctx, page_index: usize) ?*mc.fz_display_list {
+    if (page_index > std.math.maxInt(c_int)) return null;
     return self.read(worker_ctx, Read.displayList, .{page_index}) catch null;
 }
 

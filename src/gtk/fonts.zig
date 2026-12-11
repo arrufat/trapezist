@@ -52,6 +52,8 @@ var editor_map: ?*c.PangoFontMap = null;
 var editor_config: ?*c.FcConfig = null;
 /// "path#index" to the family it was registered as
 var registered: std.StringHashMapUnmanaged([:0]u8) = .empty;
+/// Font file paths already added via FcConfigAppFontAddFile
+var registered_files: std.StringHashMapUnmanaged(void) = .empty;
 
 pub fn editorFontMap() ?*c.PangoFontMap {
     if (builtin.os.tag == .windows) return null;
@@ -79,31 +81,41 @@ fn register(path: [:0]const u8, index: c_int) ?[:0]const u8 {
     var key_buf: [4096]u8 = undefined;
     const key = std.fmt.bufPrint(&key_buf, "{s}#{d}", .{ path, index }) catch return null;
     if (registered.get(key)) |family| return family;
+    if (registered_files.contains(path)) return null;
 
     if (c.FcConfigAppFontAddFile(config, path.ptr) == 0) return null;
+    const owned_path = gpa.dupe(u8, path) catch null;
+    if (owned_path) |p| registered_files.put(gpa, p, {}) catch gpa.free(p);
+
     const set = c.FcConfigGetFonts(config, c.FcSetApplication) orelse return null;
-    const family = std.fmt.allocPrintSentinel(gpa, "Tpz Page Font {d}", .{registered.count() + 1}, 0) catch return null;
     var renamed = false;
+    var face_key_buf: [4096]u8 = undefined;
     for (set.*.fonts[0..@intCast(set.*.nfont)]) |pattern| {
         var file: [*c]c.FcChar8 = null;
         if (c.FcPatternGetString(pattern, c.FC_FILE, 0, &file) != c.FcResultMatch) continue;
         if (!std.mem.eql(u8, std.mem.span(file), path)) continue;
         var face: c_int = 0;
         _ = c.FcPatternGetInteger(pattern, c.FC_INDEX, 0, &face);
-        if (face != index) continue;
+        const face_key = std.fmt.bufPrint(&face_key_buf, "{s}#{d}", .{ path, face }) catch continue;
+        if (registered.contains(face_key)) continue;
+        const family = std.fmt.allocPrintSentinel(gpa, "Tpz Page Font {d}", .{registered.count() + 1}, 0) catch continue;
         _ = c.FcPatternDel(pattern, c.FC_FAMILY);
         _ = c.FcPatternDel(pattern, c.FC_FAMILYLANG);
         _ = c.FcPatternAddString(pattern, c.FC_FAMILY, family.ptr);
+        const owned_key = gpa.dupe(u8, face_key) catch {
+            gpa.free(family);
+            continue;
+        };
+        registered.put(gpa, owned_key, family) catch {
+            gpa.free(owned_key);
+            gpa.free(family);
+            continue;
+        };
         renamed = true;
     }
-    if (!renamed) {
-        gpa.free(family);
-        return null;
-    }
+    if (!renamed) return null;
     c.pango_fc_font_map_config_changed(@ptrCast(map));
-    const owned_key = gpa.dupe(u8, key) catch return family;
-    registered.put(gpa, owned_key, family) catch gpa.free(owned_key);
-    return family;
+    return registered.get(key);
 }
 
 /// `bytes`, a font program, in a file of its own under the user's runtime folder

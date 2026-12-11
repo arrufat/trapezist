@@ -27,21 +27,22 @@ pub const paper_labels = [_:null]?[*:0]const u8{
     i18n.mark("Legal"),
 };
 
-pub fn Callback(comptime Options: type) type {
+pub fn Callback(comptime Opts: type) type {
     return struct {
+        pub const Options = Opts;
         target: *anyopaque,
-        call: *const fn (*anyopaque, Options) void,
+        call: *const fn (*anyopaque, Opts) void,
 
-        pub fn init(comptime T: type, target: *T, comptime f: fn (*T, Options) void) @This() {
+        pub fn init(comptime T: type, target: *T, comptime f: fn (*T, Opts) void) @This() {
             const Wrap = struct {
-                fn call(t: *anyopaque, opts: Options) void {
+                fn call(t: *anyopaque, opts: Opts) void {
                     f(ui.cast(*T, t), opts);
                 }
             };
             return .{ .target = target, .call = &Wrap.call };
         }
 
-        pub fn run(self: @This(), opts: Options) void {
+        pub fn run(self: @This(), opts: Opts) void {
             self.call(self.target, opts);
         }
     };
@@ -88,6 +89,14 @@ pub const Dialog = struct {
 
     pub fn close(self: Dialog) void {
         _ = c.adw_dialog_close(self.dialog);
+    }
+
+    /// Close the dialog and call `chosen` with `opts`; copies `chosen` first so `close`
+    /// can't free it out from under the call
+    pub fn submit(self: Dialog, chosen: anytype, opts: @TypeOf(chosen).Options) void {
+        const cb = chosen;
+        self.close();
+        cb.run(opts);
     }
 
     pub fn group(self: Dialog, title: ?[*:0]const u8, description: ?[*:0]const u8) *c.AdwPreferencesGroup {

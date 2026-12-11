@@ -91,7 +91,10 @@ fn stop(self: *FullText) void {
 pub fn start(self: *FullText, paths: []const [:0]const u8, query: []const u8, options: Search.Options) !void {
     self.stop();
     var kept: std.ArrayList(Entry) = try .initCapacity(self.allocator, paths.len);
-    errdefer kept.deinit(self.allocator);
+    errdefer {
+        for (kept.items) |*e| e.deinit(self.allocator);
+        kept.deinit(self.allocator);
+    }
     const copy = try self.allocator.dupeSentinel(u8, query, 0);
     errdefer self.allocator.free(copy);
     for (paths) |p| {

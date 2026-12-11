@@ -33,13 +33,11 @@ const State = struct {
     overlap: *c.AdwSpinRow,
     rtl: *c.AdwSwitchRow,
     preview: preview_pane.Preview,
-    /// The first file, for the preview; null if it won't open
-    doc: ?*Document,
     drawn: preview_pane.Cached = .{},
 
     pub fn deinit(self: *State) void {
         self.drawn.deinit();
-        if (self.doc) |d| d.deinit();
+        self.preview.deinit();
     }
 };
 
@@ -58,7 +56,7 @@ pub fn show(
 ) void {
     const state = allocator.create(State) catch return;
     const d = tools.Dialog.create(tr("Cut Pages"), tr("_Cut…"), unsaved);
-    const preview = preview_pane.besideSettings(d);
+    const preview = preview_pane.besideSettings(d, parent);
 
     const g = d.group(null, tr("Each piece becomes a page of its own. In half cuts wide pages down the middle and tall ones across."));
     const how = rows.comboRow(g, tr("Cut"), &how_labels, last.how);
@@ -78,16 +76,11 @@ pub fn show(
         .overlap = overlap,
         .rtl = rtl,
         .preview = preview,
-        .doc = null,
     };
-    state.doc = state.preview.openFirst(allocator, io, paths, password);
+    state.preview.openFirst(allocator, io, paths, password);
     state.preview.connect(State, state, goTo, &onDraw);
-    ui.connect(how, "notify::selected", &onChanged, state);
-    for ([_]*c.GObject{ ui.cast(*c.GObject, cols_row), ui.cast(*c.GObject, rows_row), ui.cast(*c.GObject, overlap) }) |row|
-        ui.connect(row, "notify::value", &onChanged, state);
-    ui.connect(rtl, "notify::active", &onChanged, state);
+    rows.onChange(.{ how, cols_row, rows_row, overlap, rtl }, State, state, update);
     ui.connect(d.ok, "clicked", &onCut, state);
-    preview_pane.fitToWindow(d, parent);
     update(state);
     d.present(parent, State, state);
 }
@@ -105,7 +98,7 @@ fn optionsOf(state: *State) Options {
 }
 
 fn goTo(state: *State, index: usize) void {
-    _ = state.preview.showPage(state.doc, index);
+    _ = state.preview.showPage(index);
 }
 
 fn update(state: *State) void {
@@ -114,10 +107,6 @@ fn update(state: *State) void {
     const g = opts.grid orelse .{ 2, 1 };
     c.gtk_widget_set_sensitive(state.dialog.ok, @intFromBool(g[0] > 1 or g[1] > 1));
     goTo(state, state.preview.index);
-}
-
-fn onChanged(_: *c.GObject, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
-    update(ui.cast(*State, data.?));
 }
 
 fn onCut(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
@@ -129,17 +118,14 @@ fn onCut(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
         .overlap_mm = c.adw_spin_row_get_value(state.overlap),
         .rtl = rows.isOn(state.rtl),
     };
-    const opts = optionsOf(state);
-    const chosen = state.chosen;
-    state.dialog.close();
-    chosen.run(opts);
+    state.dialog.submit(state.chosen, optionsOf(state));
 }
 
 /// The page fitted in, its pieces drawn over it, numbered in order
 fn onDraw(area: ?*c.GtkDrawingArea, cr_opt: ?*c.cairo_t, width: c_int, height: c_int, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     const cr = cr_opt orelse return;
-    const doc = state.doc orelse return;
+    const doc = state.preview.doc orelse return;
     const at = preview_pane.drawPage(cr, area, width, height, doc, state.preview.index, &state.drawn) orelse return;
     const size = doc.page_sizes[@min(state.preview.index, doc.pageCount() - 1)];
 

@@ -9,7 +9,7 @@ const tools = @import("../tools.zig");
 const Document = @import("core").Document;
 
 /// Most of the window, for a larger preview; narrow windows stack it, as `besideSettings` sets
-pub fn fitToWindow(d: tools.Dialog, parent: *c.GtkWidget) void {
+fn fitToWindow(d: tools.Dialog, parent: *c.GtkWidget) void {
     const w = c.gtk_widget_get_width(parent);
     const h = c.gtk_widget_get_height(parent);
     if (w <= 0 or h <= 0) return;
@@ -30,6 +30,13 @@ pub const Preview = struct {
     count: usize = 1,
     /// Set while the slider follows the preview, so it doesn't move it back
     sliding: bool = false,
+    /// The first file, opened by `openFirst`, owned
+    doc: ?*Document = null,
+
+    pub fn deinit(self: *Preview) void {
+        if (self.doc) |d| d.deinit();
+        self.doc = null;
+    }
 
     /// Fewer than this step through with the buttons alone
     const SLIDER_MIN = 10;
@@ -81,24 +88,24 @@ pub const Preview = struct {
     }
 
     /// Page `index` of `doc`, or its last, labelled "Page N"; the index shown
-    pub fn showPage(self: *Preview, doc: ?*Document, index: usize) usize {
-        const pages = if (doc) |d| @max(1, d.pageCount()) else 1;
+    pub fn showPage(self: *Preview, index: usize) usize {
+        const pages = if (self.doc) |d| @max(1, d.pageCount()) else 1;
         const i = @min(index, pages - 1);
         var buf: [64]u8 = undefined;
         self.show(i18n.print(&buf, tr("Page %d"), .{@as(c_int, @intCast(i + 1))}).ptr, i, pages);
         return i;
     }
 
-    /// The first of `paths`, opened with `password` for the preview, null if it won't
-    /// open; its name shown when there are several
-    pub fn openFirst(self: *Preview, allocator: std.mem.Allocator, io: std.Io, paths: []const [:0]const u8, password: ?[:0]const u8) ?*Document {
-        if (paths.len == 0) return null;
+    /// The first of `paths`, opened with `password` for the preview, kept in `doc`; its
+    /// name shown when there are several
+    pub fn openFirst(self: *Preview, allocator: std.mem.Allocator, io: std.Io, paths: []const [:0]const u8, password: ?[:0]const u8) void {
+        if (paths.len == 0) return;
         if (paths.len > 1) {
             c.gtk_label_set_text(ui.cast(*c.GtkLabel, self.name), ui.basename(paths[0]).ptr);
             c.gtk_widget_set_visible(self.name, 1);
         }
         var err_buf: [256]u8 = undefined;
-        return Document.open(allocator, io, paths[0], password, &err_buf) catch null;
+        self.doc = Document.open(allocator, io, paths[0], password, &err_buf) catch null;
     }
 };
 
@@ -167,7 +174,7 @@ pub const Page = struct {
 
 /// A page as it will look, left of the settings; above them in a narrow window. Back and
 /// forward step through the pages, and a slider, shown by the caller, moves through many.
-pub fn besideSettings(d: tools.Dialog) Preview {
+pub fn besideSettings(d: tools.Dialog, parent: *c.GtkWidget) Preview {
     const toolbar = ui.cast(*c.AdwToolbarView, c.adw_dialog_get_child(d.dialog));
     const page = ui.cast(*c.GtkWidget, d.page);
     _ = c.g_object_ref(page);
@@ -241,6 +248,7 @@ pub fn besideSettings(d: tools.Dialog) Preview {
     c.g_value_set_int(&margin, 12);
     c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, column), "margin-end", &margin);
     c.adw_dialog_add_breakpoint(d.dialog, bp);
+    fitToWindow(d, parent);
     return .{ .area = preview, .slider = slider, .name = name, .prev = prev, .next = next, .label = label };
 }
 

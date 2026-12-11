@@ -343,8 +343,8 @@ fn onSaveAsChosen(self: *Session, dest: [:0]const u8) void {
 
     if (self.path) |old| w.allocator.free(old);
     self.path = w.allocator.dupeSentinel(u8, dest, 0) catch null;
-    self.watch(self.path);
     self.setDirty(false);
+    self.reload();
     self.remember(false);
 }
 

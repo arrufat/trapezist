@@ -38,6 +38,32 @@ pub fn isOn(row: *c.AdwSwitchRow) bool {
     return c.adw_switch_row_get_active(row) != 0;
 }
 
+pub fn isEnabled(row: *c.AdwExpanderRow) bool {
+    return c.adw_expander_row_get_enable_expansion(row) != 0;
+}
+
+/// Call `changed` whenever any of `widgets` changes
+pub fn onChange(widgets: anytype, comptime S: type, state: *S, comptime changed: fn (*S) void) void {
+    const Wrap = struct {
+        fn onNotify(_: *c.GObject, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
+            changed(ui.cast(*S, data.?));
+        }
+        fn onEditable(_: *c.GtkEditable, data: ?*anyopaque) callconv(.c) void {
+            changed(ui.cast(*S, data.?));
+        }
+    };
+    inline for (widgets) |w| {
+        switch (@TypeOf(w)) {
+            *c.AdwComboRow => ui.connect(w, "notify::selected", &Wrap.onNotify, state),
+            *c.AdwSpinRow => ui.connect(w, "notify::value", &Wrap.onNotify, state),
+            *c.AdwSwitchRow => ui.connect(w, "notify::active", &Wrap.onNotify, state),
+            *c.AdwExpanderRow => ui.connect(w, "notify::enable-expansion", &Wrap.onNotify, state),
+            *c.GtkEditable, *c.AdwEntryRow => ui.connect(w, "changed", &Wrap.onEditable, state),
+            else => @compileError("unsupported row type: " ++ @typeName(@TypeOf(w))),
+        }
+    }
+}
+
 /// Opens when switched on
 pub fn expanderRow(g: *c.AdwPreferencesGroup, title: [*:0]const u8, subtitle: [*:0]const u8, enabled: bool) *c.AdwExpanderRow {
     const row = ui.cast(*c.AdwExpanderRow, c.adw_expander_row_new());

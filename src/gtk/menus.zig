@@ -188,12 +188,16 @@ pub fn showBookFont(button: *c.GtkWidget, show: bool) void {
     if (show == shown) return;
     c.g_object_set_data(obj, BOOK_FONT_SHOWN_KEY, if (show) @ptrCast(button) else null);
     const slot = ui.cast(*c.GMenu, c.g_object_get_data(obj, SLOT_KEY).?);
-    c.g_menu_remove_all(slot);
-    if (!show) return appendOrganize(slot);
-
-    appendCustom(slot, BOOK_FONT_ID);
     const popover = ui.cast(*c.GtkPopoverMenu, c.gtk_menu_button_get_popover(ui.cast(*c.GtkMenuButton, button)));
     const controls = ui.cast(*c.GtkWidget, c.g_object_get_data(obj, BOOK_FONT_KEY).?);
+    if (!show) {
+        _ = c.gtk_popover_menu_remove_child(popover, controls);
+        c.g_menu_remove_all(slot);
+        return appendOrganize(slot);
+    }
+
+    c.g_menu_remove_all(slot);
+    appendCustom(slot, BOOK_FONT_ID);
     if (c.gtk_popover_menu_add_child(popover, controls, BOOK_FONT_ID) == 0) std.log.err("book font controls not added", .{});
 }
 
@@ -220,7 +224,6 @@ pub const Picked = enum {
     any,
     /// At least one PDF
     pdfs,
-    two_pdfs,
     /// Just one file, a PDF
     one_pdf,
 
@@ -228,7 +231,6 @@ pub const Picked = enum {
         return switch (self) {
             .any => total >= 1,
             .pdfs => pdfs >= 1,
-            .two_pdfs => pdfs >= 2,
             .one_pdf => pdfs == 1 and total == 1,
         };
     }

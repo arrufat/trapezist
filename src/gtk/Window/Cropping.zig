@@ -78,6 +78,11 @@ fn measure(self: *Cropping) bool {
         self.finish();
         return false;
     };
+    if (doc.content_changes != self.changes) {
+        self.finish();
+        w.showToast(tr("Pages changed. Crop again."));
+        return false;
+    }
     const slice: ui.Slice = .long();
     while (self.next < self.pages.len) {
         self.boxes[self.next] = doc.contentBox(self.pages[self.next]) catch {

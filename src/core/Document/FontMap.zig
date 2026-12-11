@@ -139,12 +139,15 @@ fn add(self: *FontMap, fz: *mc.fz_context, allocator: Allocator, desc: *mc.pdf_f
     if (cid < 0) return;
     const char = unicodeOf(desc, cid);
     const gid = try mupdf.call(fz, .pdf_font_cid_to_gid, .{ desc, cid });
+    const space = if (char) |ch| isSpace(ch) else false;
+    // .notdef draws a box; a space needs no glyph, only its code and width
+    if (gid <= 0 and !space) return;
     // Subsets may keep a code whose outline is gone
-    if (!(if (char) |ch| isSpace(ch) else false) and !try mupdf.hasOutline(fz, desc.font, gid)) return;
+    if (!space and !try mupdf.hasOutline(fz, desc.font, gid)) return;
     const hmtx = try mupdf.call(fz, .pdf_lookup_hmtx, .{ desc, cid });
     // A simple font's dictionary leaves codes it doesn't use without a width, though its
     // program may draw them
-    if (simple and hmtx.w == 0 and !(if (char) |ch| isSpace(ch) else false)) return;
+    if (simple and hmtx.w == 0 and !space) return;
     const entry: Code = .{ .code = code, .bytes = bytes, .gid = gid, .advance = @as(f32, @floatFromInt(hmtx.w)) / 1000 };
     const by_glyph = try self.glyphs.getOrPut(allocator, gid);
     if (!by_glyph.found_existing) by_glyph.value_ptr.* = entry;
@@ -172,9 +175,4 @@ fn unicodeOf(desc: *mc.pdf_font_desc, cid: c_int) ?u21 {
     return char;
 }
 
-pub fn isSpace(char: u21) bool {
-    return switch (char) {
-        ' ', 0xA0, 0x2000...0x200A, 0x202F, 0x205F, 0x3000 => true,
-        else => false,
-    };
-}
+pub const isSpace = mupdf.isSpace;

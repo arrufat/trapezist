@@ -36,6 +36,7 @@ spinner: *c.GtkWidget,
 /// The tasks' rows, straight on the popover
 list: *c.GtkBox,
 tasks: [max_tasks]?Task = @splat(null),
+detached: bool = false,
 
 /// The button, hidden until work starts; for the header bar
 pub fn create() Progress {
@@ -70,8 +71,16 @@ pub fn connect(self: *Progress) void {
     c.gtk_drawing_area_set_draw_func(ui.cast(*c.GtkDrawingArea, self.pie), &drawPie, self, null);
 }
 
+/// Call before window teardown stops tasks, so `hide` doesn't touch disposed widgets.
+/// The widgets may be freed by then, so this touches none of them.
+pub fn deinit(self: *Progress) void {
+    self.detached = true;
+    self.tasks = @splat(null);
+}
+
 /// List a task; `on_stop` runs from its Stop button, which shows only with it
 pub fn show(self: *Progress, owner: *anyopaque, title: [*:0]const u8, on_stop: ?*const fn (*anyopaque) void) void {
+    if (self.detached) return;
     self.hide(owner);
     const slot = for (&self.tasks) |*t| {
         if (t.* == null) break t;
@@ -121,6 +130,7 @@ pub fn show(self: *Progress, owner: *anyopaque, title: [*:0]const u8, on_stop: ?
 
 /// With `steps`, the task's bar and the button's pie show how far it is
 pub fn update(self: *Progress, owner: *anyopaque, title: [*:0]const u8, steps: ?Steps) void {
+    if (self.detached) return;
     const task = self.find(owner) orelse return;
     c.gtk_label_set_text(task.title, title);
     task.done = if (steps) |s| (if (s.total > 0) @as(f64, @floatFromInt(@min(s.done, s.total))) / @as(f64, @floatFromInt(s.total)) else 0) else null;
@@ -132,6 +142,12 @@ pub fn update(self: *Progress, owner: *anyopaque, title: [*:0]const u8, steps: ?
 
 /// The task is over
 pub fn hide(self: *Progress, owner: *anyopaque) void {
+    if (self.detached) {
+        for (&self.tasks) |*t| if (t.*) |task| if (task.owner == owner) {
+            t.* = null;
+        };
+        return;
+    }
     for (&self.tasks) |*t| if (t.*) |task| if (task.owner == owner) {
         c.gtk_box_remove(self.list, task.row);
         t.* = null;

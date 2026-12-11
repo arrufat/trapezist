@@ -855,7 +855,6 @@ fn fzRect(r: geometry.RectPt) Rect {
 
 /// Crop to `boxes` from `contentIn` (null for blank pages, left alone), or with
 /// `crop.full` to the page less the margin; zero margin removes the crop
-
 pub fn cropPages(self: Edit, pages: []const c_int, boxes: []const ?geometry.RectPt, crop: Document.Crop) Error!void {
     var all = mc.fz_empty_rect;
     if (!crop.full) for (boxes) |box| {
@@ -1036,7 +1035,8 @@ pub fn addAttachment(self: Edit, f: NewFile) Error!void {
     named.name = key;
     const fs = try self.embed(named);
     defer mc.pdf_drop_obj(self.fz, fs);
-    try entries.list.append(self.allocator, .{ .key = try self.allocator.dupe(u8, key), .fs = fs });
+    try entries.list.ensureUnusedCapacity(self.allocator, 1);
+    entries.list.appendAssumeCapacity(.{ .key = try self.allocator.dupe(u8, key), .fs = fs });
     try self.writeAttachmentEntries(&entries);
 }
 
@@ -1510,7 +1510,7 @@ const glyphless = @embedFile("glyphless.ttf");
 /// one glyph: text in any script, to be found but not seen, as Tesseract writes it
 fn glyphlessFont(self: Edit) Error!*Obj {
     const fz = self.fz;
-    const program = try self.addStream(glyphless);
+    const program = try self.newStream(glyphless);
     defer mc.pdf_drop_obj(fz, program);
     try self.call(.pdf_dict_put_int, .{ program, name("Length1"), @as(i64, glyphless.len) });
 
@@ -1531,7 +1531,7 @@ fn glyphlessFont(self: Edit) Error!*Obj {
     const map = try self.allocator.alloc(u8, 2 * 0x10000);
     defer self.allocator.free(map);
     for (0..0x10000) |i| map[2 * i ..][0..2].* = .{ 0, 1 };
-    const cid_to_gid = try self.addStream(map);
+    const cid_to_gid = try self.newStream(map);
     defer mc.pdf_drop_obj(fz, cid_to_gid);
 
     const cid = try self.call(.pdf_add_new_dict, .{ self.pdf, @as(c_int, 7) }) orelse return self.fail("No object");
@@ -1562,27 +1562,37 @@ fn glyphlessFont(self: Edit) Error!*Obj {
     return font;
 }
 
+const cmap_header =
+    \\/CIDInit /ProcSet findresource begin
+    \\12 dict begin
+    \\begincmap
+    \\/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+    \\/CMapName /Adobe-Identity-UCS def
+    \\/CMapType 2 def
+    \\1 begincodespacerange
+    \\<0000> <FFFF>
+    \\endcodespacerange
+    \\
+;
+
+const cmap_footer =
+    \\endcmap
+    \\CMapName currentdict /CMap defineresource pop
+    \\end
+    \\end
+    \\
+;
+
 /// A CMap reading each code as the UTF-16 code unit it is
 fn identityToUnicode(self: Edit) Error!*Obj {
     var cmap: std.Io.Writer.Allocating = .init(self.allocator);
     defer cmap.deinit();
     writeIdentityCMap(&cmap.writer) catch return error.OutOfMemory;
-    return self.addStream(cmap.written());
+    return self.newStream(cmap.written());
 }
 
 fn writeIdentityCMap(out: *std.Io.Writer) std.Io.Writer.Error!void {
-    try out.writeAll(
-        \\/CIDInit /ProcSet findresource begin
-        \\12 dict begin
-        \\begincmap
-        \\/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
-        \\/CMapName /Adobe-Identity-UCS def
-        \\/CMapType 2 def
-        \\1 begincodespacerange
-        \\<0000> <FFFF>
-        \\endcodespacerange
-        \\
-    );
+    try out.writeAll(cmap_header);
     // A range may only vary in its last byte, and holds at most 100 of them; surrogates
     // aren't characters
     var highs: [0x100 - 8]u8 = undefined;
@@ -1598,23 +1608,7 @@ fn writeIdentityCMap(out: *std.Io.Writer) std.Io.Writer.Error!void {
         for (section) |hi| try out.print("<{x:0>2}00> <{x:0>2}ff> <{x:0>2}00>\n", .{ hi, hi, hi });
         try out.writeAll("endbfrange\n");
     }
-    try out.writeAll(
-        \\endcmap
-        \\CMapName currentdict /CMap defineresource pop
-        \\end
-        \\end
-        \\
-    );
-}
-
-/// A new stream object holding `data`; caller drops it
-fn addStream(self: Edit, data: []const u8) Error!*Obj {
-    const buf = try self.call(.fz_new_buffer_from_copied_data, .{ data.ptr, data.len });
-    defer mc.fz_drop_buffer(self.fz, buf);
-    const obj = try self.call(.pdf_add_new_dict, .{ self.pdf, @as(c_int, 1) }) orelse return self.fail("No object");
-    errdefer mc.pdf_drop_obj(self.fz, obj);
-    try self.call(.pdf_update_stream, .{ self.pdf, obj, buf, @as(c_int, 0) });
-    return obj;
+    try out.writeAll(cmap_footer);
 }
 
 /// A page and how it is shown, turned or cropped as it is, with y down
@@ -1654,12 +1648,10 @@ const PageWriter = struct {
         const pv = try edit.pageView(index);
         var res: ?*mupdf.Obj = null;
         var buf: ?*mc.fz_buffer = null;
-        const dev = edit.call(.pdf_page_write, .{ edit.pdf, makeRect(0, 0, pv.w, pv.h), &res, &buf }) catch |e| {
-            mc.pdf_drop_obj(edit.fz, res);
-            mc.fz_drop_buffer(edit.fz, buf);
-            return e;
-        };
-        return .{ .pv = pv, .dev = dev orelse return edit.fail("No device"), .res = res, .buf = buf };
+        errdefer mc.pdf_drop_obj(edit.fz, res);
+        errdefer mc.fz_drop_buffer(edit.fz, buf);
+        const dev = try edit.call(.pdf_page_write, .{ edit.pdf, makeRect(0, 0, pv.w, pv.h), &res, &buf }) orelse return edit.fail("No device");
+        return .{ .pv = pv, .dev = dev, .res = res, .buf = buf };
     }
 
     fn deinit(pw: *PageWriter, fz: *mc.fz_context) void {
@@ -1813,6 +1805,7 @@ fn outlineObject(self: Edit, item: Document.OutlineItem, outlines: ?*Obj, taken:
     var found: ?*Obj = null;
     if (item.obj > 0 and item.obj < mc.pdf_xref_len(self.fz, self.pdf)) {
         const obj = try self.call(.pdf_new_indirect, .{ self.pdf, @as(i64, item.obj), @as(c_int, 0) });
+        errdefer mc.pdf_drop_obj(self.fz, obj);
         const usable = try self.call(.pdf_is_dict, .{obj}) != 0 and try self.call(.pdf_objcmp, .{ obj, outlines }) != 0 and
             !(try taken.getOrPut(self.allocator, item.obj)).found_existing;
         if (usable) found = obj else mc.pdf_drop_obj(self.fz, obj);
@@ -1908,7 +1901,7 @@ pub fn replaceText(self: Edit, page_index: usize, remove: Rect, line: RetypedLin
     const justified = if (line.wrap) |w| w.alignment == .justify else false;
     // The text's own spaces, for new ones
     var space: ?f32 = null;
-    if (!justified) for (was[0..@max(was.len, 1) - 1], 0..) |ch, i| {
+    if (!justified) for (was[0 .. @max(was.len, 1) - 1], 0..) |ch, i| {
         if (FontMap.isSpace(ch.char) and was[i + 1].line == ch.line) space = (was[i + 1].origin.x - ch.origin.x) / ch.size;
     };
 
@@ -2085,13 +2078,6 @@ fn alignRow(row: *Row, chars: []const u21, glyphs: []const Glyph, wrap: Document
             row.stretch = @max(0, (wrap.right - row.x - width) / @as(f32, @floatFromInt(spaces)));
         },
     }
-}
-
-/// `char` in UTF-8, padded
-fn utf8Of(char: u21) [4]u8 {
-    var buf: [4]u8 = @splat(0);
-    _ = std.unicode.utf8Encode(char, &buf) catch {};
-    return buf;
 }
 
 /// Not a space or ASCII punctuation
@@ -2278,7 +2264,11 @@ const LineWriter = struct {
         errdefer mc.fz_drop_buffer(edit.fz, file);
         const name_z = try edit.allocator.dupeSentinel(u8, font_name, 0);
         errdefer edit.allocator.free(name_z);
-        const loaded = try edit.call(.fz_new_font_from_buffer, .{ name_z.ptr, file, @as(c_int, 0), @as(c_int, 0) }) orelse return null;
+        const loaded = try edit.call(.fz_new_font_from_buffer, .{ name_z.ptr, file, @as(c_int, 0), @as(c_int, 0) }) orelse {
+            edit.allocator.free(name_z);
+            mc.fz_drop_buffer(edit.fz, file);
+            return null;
+        };
         return .{ .font = loaded, .file = file, .name = name_z };
     }
 
@@ -2422,18 +2412,7 @@ const LineWriter = struct {
         var cmap: std.Io.Writer.Allocating = .init(edit.allocator);
         defer cmap.deinit();
         const out = &cmap.writer;
-        out.writeAll(
-            \\/CIDInit /ProcSet findresource begin
-            \\12 dict begin
-            \\begincmap
-            \\/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
-            \\/CMapName /Adobe-Identity-UCS def
-            \\/CMapType 2 def
-            \\1 begincodespacerange
-            \\<0000> <FFFF>
-            \\endcodespacerange
-            \\
-        ) catch return error.OutOfMemory;
+        out.writeAll(cmap_header) catch return error.OutOfMemory;
         // At most 100 to a section
         var i: usize = 0;
         while (i < gids.len) {
@@ -2441,25 +2420,19 @@ const LineWriter = struct {
             out.print("{d} beginbfchar\n", .{n}) catch return error.OutOfMemory;
             for (gids[i..][0..n], chars[i..][0..n]) |gid, char| {
                 out.print("<{x:0>4}> <", .{@as(u16, @intCast(gid))}) catch return error.OutOfMemory;
-                var units: [2]u16 = undefined;
-                const len = std.unicode.utf8ToUtf16Le(&units, std.mem.asBytes(&utf8Of(char))[0..std.unicode.utf8CodepointSequenceLength(char) catch 1]) catch 0;
-                for (units[0..len]) |u| out.print("{x:0>4}", .{std.mem.littleToNative(u16, u)}) catch return error.OutOfMemory;
+                if (char <= 0xFFFF) {
+                    out.print("{x:0>4}", .{@as(u16, @intCast(char))}) catch return error.OutOfMemory;
+                } else {
+                    const s = char - 0x10000;
+                    out.print("{x:0>4}{x:0>4}", .{ @as(u16, @intCast(0xD800 + (s >> 10))), @as(u16, @intCast(0xDC00 + (s & 0x3FF))) }) catch return error.OutOfMemory;
+                }
                 out.writeAll(">\n") catch return error.OutOfMemory;
             }
             out.writeAll("endbfchar\n") catch return error.OutOfMemory;
             i += n;
         }
-        out.writeAll(
-            \\endcmap
-            \\CMapName currentdict /CMap defineresource pop
-            \\end
-            \\end
-            \\
-        ) catch return error.OutOfMemory;
-        const text = cmap.written();
-        const buf = try edit.call(.fz_new_buffer_from_copied_data, .{ text.ptr, text.len });
-        defer mc.fz_drop_buffer(edit.fz, buf);
-        const stream = try edit.call(.pdf_add_stream, .{ edit.pdf, buf, null, @as(c_int, 0) }) orelse return edit.fail("No stream");
+        out.writeAll(cmap_footer) catch return error.OutOfMemory;
+        const stream = try edit.newStream(cmap.written());
         defer mc.pdf_drop_obj(edit.fz, stream);
         try edit.call(.pdf_dict_put, .{ obj, name("ToUnicode"), stream });
     }

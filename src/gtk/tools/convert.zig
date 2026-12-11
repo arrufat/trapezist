@@ -120,7 +120,7 @@ pub fn show(
         .chosen = .init(T, target, onChosen),
         .own = own,
         .combo = combo,
-        .dpi = ui.cast(*c.AdwSpinRow, dpi_row),
+        .dpi = dpi_row,
         .pages = pages,
     };
     ui.connect(combo, "notify::selected", &onNotify, state);
@@ -148,7 +148,5 @@ fn onExport(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
         .dpi = @intFromFloat(c.adw_spin_row_get_value(state.dpi)),
         .pages = state.pages.choice(),
     };
-    const chosen = state.chosen;
-    state.dialog.close();
-    chosen.run(last);
+    state.dialog.submit(state.chosen, last);
 }

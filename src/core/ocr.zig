@@ -6,7 +6,6 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const mc = @import("mupdf_c");
 const mupdf = @import("mupdf.zig");
-const isSpace = @import("Document/FontMap.zig").isSpace;
 
 pub const Rect = mc.fz_rect;
 
@@ -125,6 +124,7 @@ var one_at_a_time: mupdf.Mutex = .{};
 /// Read the text `dl` shows, on a worker's context; waits for any other page being read
 pub fn recognize(allocator: Allocator, ctx: *mupdf.Ctx, dl: *mc.fz_display_list, opts: Options) !Page {
     if (comptime !built_in) return error.Unsupported;
+    if (opts.cancel) |flag| if (flag.load(.monotonic)) return error.Canceled;
     const fz = mupdf.context(ctx);
     const bound = mupdf.boundDisplayList(ctx, dl);
     const area = if (opts.area) |a| mc.fz_intersect_rect(bound, a) else bound;
@@ -152,9 +152,12 @@ pub fn recognize(allocator: Allocator, ctx: *mupdf.Ctx, dl: *mc.fz_display_list,
     const cancel: ?*anyopaque = if (opts.cancel) |flag| @constCast(flag) else null;
     const dev = try mupdf.call(fz, .fz_new_ocr_device, .{ target, ctm, area, 0, opts.language.ptr, opts.data_dir.ptr, &progress, cancel });
     defer mc.fz_drop_device(fz, dev);
-    one_at_a_time.lock();
-    const run = runDevice(fz, dl, dev, target, ctm, mc.fz_transform_rect(area, ctm));
-    one_at_a_time.unlock();
+    const run = blk: {
+        one_at_a_time.lock();
+        defer one_at_a_time.unlock();
+        if (opts.cancel) |flag| if (flag.load(.monotonic)) return error.Canceled;
+        break :blk runDevice(fz, dl, dev, target, ctm, mc.fz_transform_rect(area, ctm));
+    };
     if (opts.cancel) |flag| if (flag.load(.monotonic)) return error.Canceled;
     try run;
     if (reader.failed) return error.OutOfMemory;
@@ -192,20 +195,26 @@ const WordReader = struct {
 
     fn fillText(_: [*c]mc.fz_context, dev: [*c]mc.fz_device, text: [*c]const mc.fz_text, _: mc.fz_matrix, _: [*c]mc.fz_colorspace, _: [*c]const f32, _: f32, _: mc.fz_color_params) callconv(.c) void {
         const r = @as(*Device, @ptrCast(@alignCast(dev))).reader;
-        r.add(@ptrCast(@alignCast(text.*.head))) catch {
+        r.add(text.*.head) catch {
             r.failed = true;
         };
     }
 
-    fn add(r: *WordReader, head: ?*const Span) Allocator.Error!void {
+    fn add(r: *WordReader, head: ?*const mc.fz_text_span) Allocator.Error!void {
         var count: usize = 0;
         var span = head;
-        while (span) |sp| : (span = sp.next) count += @intCast(@max(sp.len, 0));
+        while (span) |ptr| {
+            const sp = mc.tpz_text_span_info(ptr);
+            count += @intCast(@max(sp.len, 0));
+            span = sp.next;
+        }
         const text = try r.arena.alloc(u21, count);
         var n: usize = 0;
         var box = mc.fz_empty_rect;
         span = head;
-        while (span) |sp| : (span = sp.next) {
+        while (span) |ptr| {
+            const sp = mc.tpz_text_span_info(ptr);
+            span = sp.next;
             if (sp.len <= 0) continue;
             const items = sp.items[0..@intCast(sp.len)];
             const first = items[0];
@@ -218,7 +227,7 @@ const WordReader = struct {
             });
             for (items) |item| {
                 const ucs = std.math.cast(u21, item.ucs) orelse continue;
-                if (ucs == 0 or ucs == '\t' or isSpace(ucs)) continue;
+                if (ucs == 0 or ucs == '\t' or mupdf.isSpace(ucs)) continue;
                 text[n] = ucs;
                 n += 1;
             }
@@ -236,23 +245,11 @@ const WordReader = struct {
     }
 };
 
-/// fz_text_span, which translate-c leaves opaque for its bitfields; checked against
-/// MuPDF's in the tests
-pub const Span = extern struct {
-    font: ?*mc.fz_font,
-    trm: mc.fz_matrix,
-    /// wmode, bidi_level, markup_dir, language
-    bits: c_uint,
-    len: c_int,
-    cap: c_int,
-    items: [*]mc.fz_text_item,
-    next: ?*const Span,
-};
-
 /// Words in reading order, as Tesseract gives them, grouped into lines: a word goes on
 /// the line before if it is level with it and further right
 pub fn lineUp(allocator: Allocator, words: []const Word) Allocator.Error![]const Line {
     var lines: std.ArrayList(Line) = .empty;
+    errdefer lines.deinit(allocator);
     var start: usize = 0;
     var box: Rect = undefined;
     for (words, 0..) |w, i| {
@@ -291,7 +288,7 @@ test "words level with each other make a line, one further left starts the next"
     try std.testing.expectEqual(1, lines[2].words.len);
 }
 
-test "a span read through Span is the one MuPDF made" {
+test "a span read through tpz_text_span_info is the one MuPDF made" {
     const ctx = mupdf.Ctx.init(0) orelse return error.OutOfMemory;
     defer ctx.deinit();
     const fz = mupdf.context(ctx);
@@ -301,8 +298,7 @@ test "a span read through Span is the one MuPDF made" {
     defer mc.fz_drop_text(fz, text);
     const trm: mc.fz_matrix = .{ .a = 12, .b = 0, .c = 0, .d = 24, .e = 5, .f = 7 };
     try mupdf.call(fz, .fz_show_glyph, .{ text, font, trm, @as(c_int, 1), @as(c_int, 'H'), @as(c_int, 0), @as(c_int, 0), @as(c_uint, mc.FZ_BIDI_LTR), @as(c_uint, mc.FZ_LANG_UNSET) });
-    const span: *const Span = @ptrCast(@alignCast(text.*.head));
-    try std.testing.expect(span.font == font);
+    const span = mc.tpz_text_span_info(text.*.head);
     try std.testing.expectEqual(24, span.trm.d);
     try std.testing.expectEqual(1, span.len);
     try std.testing.expectEqual('H', span.items[0].ucs);

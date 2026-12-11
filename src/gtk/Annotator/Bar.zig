@@ -316,6 +316,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     return self;
 }
 
+/// From the window's destroy, when its widgets and their handlers are already gone
 pub fn destroy(self: *Bar) void {
     std.heap.c_allocator.destroy(self);
 }
@@ -491,8 +492,10 @@ fn emit(self: *Bar, event: Event) void {
 }
 
 fn emitFont(self: *Bar) void {
+    const selected = c.gtk_drop_down_get_selected(self.font_family);
+    if (selected >= font_families.len) return;
     self.emit(.{ .font = .{
-        .family = @fromBackingInt(@intCast(c.gtk_drop_down_get_selected(self.font_family))),
+        .family = @fromBackingInt(@intCast(selected)),
         .size = @floatCast(c.gtk_spin_button_get_value(self.font_size)),
     } });
 }

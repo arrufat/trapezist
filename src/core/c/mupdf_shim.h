@@ -329,6 +329,19 @@ int tpz_glyphs_in(fz_context *fz, fz_display_list *dl, fz_rect area, tpz_glyph *
 /* The program `font` was loaded from, which its bitfields hide from Zig; not a reference */
 fz_buffer *tpz_font_buffer(fz_font *font);
 
+/* Pixel dimensions of `image`, which its bitfields hide from Zig */
+void tpz_image_size(fz_image *image, int *w, int *h);
+
+/* Fields of fz_text_span hidden from Zig by its bitfields */
+typedef struct tpz_text_span {
+    fz_matrix trm;
+    const fz_text_item *items;
+    int len;
+    const fz_text_span *next;
+} tpz_text_span;
+
+tpz_text_span tpz_text_span_info(const fz_text_span *span);
+
 /* Fail with `msg`, as if MuPDF threw it; returns -1 */
 int tpz_fail(fz_context *fz, const char *msg);
 
