@@ -473,8 +473,6 @@ pub const NarrowTier = struct {
     max_width_sp: f64,
     /// Also hidden in narrower tiers
     hide: []const *c.GtkWidget = &.{},
-    /// Centered, also in narrower tiers
-    center: []const *c.GtkWidget = &.{},
 };
 
 /// Overlay the sidebar and hide widgets per tier, `tiers` from wide to narrow, each a
@@ -492,10 +490,6 @@ pub fn setupAdaptiveLayout(window: *c.AdwApplicationWindow, split_view: *c.AdwOv
     var no = std.mem.zeroes(c.GValue);
     _ = c.g_value_init(&no, c.G_TYPE_BOOLEAN);
     defer c.g_value_unset(&no);
-    var center = std.mem.zeroes(c.GValue);
-    _ = c.g_value_init(&center, c.gtk_align_get_type());
-    defer c.g_value_unset(&center);
-    c.g_value_set_enum(&center, c.GTK_ALIGN_CENTER);
 
     // Only the last matching breakpoint applies, so each carries the wider tiers' setters
     for (tiers, 0..) |tier, i| {
@@ -504,7 +498,6 @@ pub fn setupAdaptiveLayout(window: *c.AdwApplicationWindow, split_view: *c.AdwOv
         c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, split_view), "collapsed", &yes);
         for (tiers[0 .. i + 1]) |wider| {
             for (wider.hide) |w| c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, w), "visible", &no);
-            for (wider.center) |w| c.adw_breakpoint_add_setter(bp, ui.cast(*c.GObject, w), "halign", &center);
         }
         c.adw_application_window_add_breakpoint(window, bp);
     }

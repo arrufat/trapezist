@@ -311,8 +311,6 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
         // Docked sidebar (>= 260px) plus the full header (~370px)
         .{ .max_width_sp = 680.0 },
         .{ .max_width_sp = 500.0, .hide = &.{cast(*c.GtkWidget, page_box)} },
-        // A single column of recent documents sits in the middle
-        .{ .max_width_sp = StartPage.one_column_width, .center = &.{cast(*c.GtkWidget, start_page.grid)} },
     });
     const preview_sidebar = try Sidebar.create(allocator, &self.preview.thumbs, start_page.details.root, &Preview.onSidebarEvent, &self.preview);
     _ = c.gtk_stack_add_named(sidebar_stack, preview_sidebar.root, "start");
