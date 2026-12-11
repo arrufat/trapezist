@@ -529,7 +529,7 @@ fn freeFieldName(taken: *const FieldNames, wanted: []const u8, fallback: []const
     // Cut to fit, not inside a UTF-8 sequence
     var end = @min(wanted.len, 100);
     while (end < wanted.len and end > 0 and wanted[end] & 0xC0 == 0x80) end -= 1;
-    const base = if (wanted.len > 0) wanted[0..end] else fallback;
+    const base = if (end > 0) wanted[0..end] else fallback;
     var digits = base.len;
     while (digits > 0 and std.ascii.isDigit(base[digits - 1])) digits -= 1;
     var n: u64 = if (digits < base.len) std.math.add(u64, std.fmt.parseInt(u64, base[digits..], 10) catch 0, 1) catch 1 else 2;
