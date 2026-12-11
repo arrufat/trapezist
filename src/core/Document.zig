@@ -9,6 +9,7 @@ const geometry = @import("geometry.zig");
 const dark = @import("dark.zig");
 const bookmarks = @import("bookmarks.zig");
 const epub = @import("Document/epub.zig");
+const xmp = @import("Document/xmp.zig");
 pub const Files = @import("Document/Files.zig");
 const DisplayLists = @import("Document/DisplayLists.zig");
 const annot_types = @import("Document/annot.zig");
@@ -3422,11 +3423,25 @@ pub fn saveToMemory(self: *Document, incremental: bool) error{ SaveFailed, NotPd
     return bytes;
 }
 
-/// Update the modification date before a save, unless set by hand
+/// Update the modification dates before a save: Info's unless set by hand, then XMP's
+/// to match
 fn touchModDate(self: *Document) void {
-    if (self.hasUnsavedChanges() and !self.mod_date_set) {
-        self.setDate("info:ModDate", Io.Clock.real.now(self.io).toSeconds()) catch {};
-    }
+    if (!self.hasUnsavedChanges()) return;
+    const now = Io.Clock.real.now(self.io).toSeconds();
+    if (!self.mod_date_set) self.setDate("info:ModDate", now) catch {};
+    const modified = self.date("info:ModDate") orelse now;
+
+    self.doc.lock();
+    defer self.doc.unlock();
+    const fz = mupdf.context(self.root_ctx);
+    const pdf = self.needPdf() catch return;
+    // Folded into the last undo step, never one of its own, nor turning the journal on
+    mupdf.call(fz, .pdf_begin_implicit_operation, .{pdf}) catch return;
+    xmp.updateModDate(fz, pdf, self.allocator, modified, now) catch {
+        mupdf.call(fz, .pdf_abandon_operation, .{pdf}) catch {};
+        return;
+    };
+    mupdf.call(fz, .pdf_end_operation, .{pdf}) catch {};
 }
 
 /// Rewrite from the file on disk: unsaved changes are not included, and the open document

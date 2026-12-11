@@ -6,6 +6,7 @@ const mc = @import("mupdf_c");
 const Document = @import("../Document.zig");
 const geometry = @import("../geometry.zig");
 const dark = @import("../dark.zig");
+const xmp = @import("xmp.zig");
 const AnnotType = Document.AnnotType;
 const Change = Document.Change;
 const Changed = Document.Changed;
@@ -633,6 +634,154 @@ test "saving changes updates the modification date, unless it was set by hand" {
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
     try std.testing.expectEqualStrings("D:20200101000000+00'00'", doc.metadata("info:ModDate", &buf).?);
+}
+
+test "XMP dates are ISO 8601 in UTC" {
+    var buf: [20]u8 = undefined;
+    try std.testing.expectEqualStrings("2024-02-29T23:59:58Z", xmp.isoDate(1709251198, &buf));
+}
+
+test "xmp.updateDates rewrites element, attribute, custom prefix, and missing ModifyDate" {
+    const alloc = std.testing.allocator;
+    const now = "2026-06-15T12:34:56Z";
+
+    // Element syntax
+    {
+        const xml =
+            "<x:xmpmeta><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">" ++
+            "<rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">" ++
+            "<xmp:ModifyDate>2020-01-01T00:00:00Z</xmp:ModifyDate>" ++
+            "<xmp:MetadataDate>2020-01-01T00:00:00+02:00</xmp:MetadataDate>" ++
+            "</rdf:Description></rdf:RDF></x:xmpmeta>";
+        const updated = (try xmp.updateDates(alloc, xml, .{ now, now })).?;
+        defer alloc.free(updated);
+        try std.testing.expect(std.mem.find(u8, updated, "<xmp:ModifyDate>2026-06-15T12:34:56Z</xmp:ModifyDate>") != null);
+        try std.testing.expect(std.mem.find(u8, updated, "<xmp:MetadataDate>2026-06-15T12:34:56Z</xmp:MetadataDate>") != null);
+        // Unchanged returns null
+        try std.testing.expect((try xmp.updateDates(alloc, updated, .{ now, now })) == null);
+    }
+
+    // Attribute syntax + legacy xap prefix + custom prefix
+    {
+        const xml =
+            "<rdf:RDF><rdf:Description rdf:about=\"\" xmlns:ns0=\"http://ns.adobe.com/xap/1.0/\" " ++
+            "ns0:ModifyDate=\"2019-05-01T00:00:00Z\" xap:MetadataDate='2019-05-01T00:00:00Z'/></rdf:RDF>";
+        const updated = (try xmp.updateDates(alloc, xml, .{ now, now })).?;
+        defer alloc.free(updated);
+        try std.testing.expect(std.mem.find(u8, updated, "ns0:ModifyDate=\"2026-06-15T12:34:56Z\"") != null);
+        try std.testing.expect(std.mem.find(u8, updated, "xap:MetadataDate='2026-06-15T12:34:56Z'") != null);
+    }
+
+    // Missing ModifyDate inserts a new rdf:Description before </rdf:RDF>
+    {
+        const xml = "<rdf:RDF><rdf:Description rdf:about=\"\"/></rdf:RDF>";
+        const updated = (try xmp.updateDates(alloc, xml, .{ now, now })).?;
+        defer alloc.free(updated);
+        try std.testing.expect(std.mem.find(u8, updated, "<xmp:ModifyDate>2026-06-15T12:34:56Z</xmp:ModifyDate>") != null);
+        try std.testing.expect(std.mem.find(u8, updated, "<xmp:MetadataDate>2026-06-15T12:34:56Z</xmp:MetadataDate>") != null);
+        try std.testing.expect(std.mem.endsWith(u8, updated, "</rdf:RDF>"));
+    }
+
+    // Missing ModifyDate, present MetadataDate: each given once
+    {
+        const xml = "<rdf:RDF><rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">" ++
+            "<xmp:MetadataDate>2020-01-01T00:00:00Z</xmp:MetadataDate></rdf:Description></rdf:RDF>";
+        const updated = (try xmp.updateDates(alloc, xml, .{ now, now })).?;
+        defer alloc.free(updated);
+        try std.testing.expectEqual(1, std.mem.count(u8, updated, "<xmp:MetadataDate>"));
+        try std.testing.expectEqual(1, std.mem.count(u8, updated, "<xmp:ModifyDate>2026-06-15T12:34:56Z</xmp:ModifyDate>"));
+    }
+
+    // Self-closing elements, and the two dates apart
+    {
+        const xml = "<rdf:RDF><rdf:Description rdf:about=\"\"><xmp:ModifyDate/><xmp:MetadataDate /></rdf:Description></rdf:RDF>";
+        const updated = (try xmp.updateDates(alloc, xml, .{ "2020-01-01T00:00:00Z", now })).?;
+        defer alloc.free(updated);
+        try std.testing.expectEqualStrings("<rdf:RDF><rdf:Description rdf:about=\"\">" ++
+            "<xmp:ModifyDate>2020-01-01T00:00:00Z</xmp:ModifyDate>" ++
+            "<xmp:MetadataDate >2026-06-15T12:34:56Z</xmp:MetadataDate></rdf:Description></rdf:RDF>", updated);
+    }
+}
+
+test "saving updates XMP ModifyDate and MetadataDate in the same incremental save" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const old_xmp =
+        "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>" ++
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">" ++
+        "<rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">" ++
+        "<xmp:ModifyDate>2018-01-01T00:00:00Z</xmp:ModifyDate>" ++
+        "<xmp:MetadataDate>2018-01-01T00:00:00Z</xmp:MetadataDate>" ++
+        "</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>";
+
+    const path = tmpPath("trapezist_xmp_moddate_test.pdf");
+    var meta_obj_buf: [1024]u8 = undefined;
+    const meta_obj = try std.fmt.bufPrint(&meta_obj_buf, "<< /Type /Metadata /Subtype /XML /Length {d} >>\nstream\n{s}\nendstream", .{ old_xmp.len, old_xmp });
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /Metadata 4 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        meta_obj,
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const orig_bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, alloc, .limited(1024 * 1024));
+    defer alloc.free(orig_bytes);
+
+    const rect = [_]SelectionRect{.{ .x0 = 0, .y0 = 0, .x1 = 10, .y1 = 10 }};
+    var expected_iso_buf: [20]u8 = undefined;
+    var expected_iso: []const u8 = "";
+
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        _ = try doc.addTextMarkup(0, .highlight, &rect, .{ 1, 1, 0 });
+        try doc.save(path, true);
+        expected_iso = xmp.isoDate(doc.date("info:ModDate").?, &expected_iso_buf);
+    }
+
+    // Incremental save preserved original bytes and appended the updated XMP stream
+    const after_save = try std.Io.Dir.cwd().readFileAlloc(io, path, alloc, .limited(1024 * 1024));
+    defer alloc.free(after_save);
+    try std.testing.expect(after_save.len > orig_bytes.len);
+    try std.testing.expect(std.mem.startsWith(u8, after_save, orig_bytes));
+    const appended = after_save[orig_bytes.len..];
+    var needle_buf: [64]u8 = undefined;
+    const mod_needle = try std.fmt.bufPrint(&needle_buf, "<xmp:ModifyDate>{s}</xmp:ModifyDate>", .{expected_iso});
+    try std.testing.expect(std.mem.find(u8, appended, mod_needle) != null);
+    const meta_needle = try std.fmt.bufPrint(&needle_buf, "<xmp:MetadataDate>{s}</xmp:MetadataDate>", .{expected_iso});
+    try std.testing.expect(std.mem.find(u8, appended, meta_needle) != null);
+
+    // A ModDate set by hand goes to XMP too, and is kept by the save
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        try doc.setMetadata("info:ModDate", "D:20200101000000+00'00'");
+        _ = try doc.addTextMarkup(0, .highlight, &rect, .{ 1, 1, 0 });
+        try doc.save(path, true);
+    }
+    const after_manual = try std.Io.Dir.cwd().readFileAlloc(io, path, alloc, .limited(1024 * 1024));
+    defer alloc.free(after_manual);
+    try std.testing.expect(std.mem.find(u8, after_manual[after_save.len..], "<xmp:ModifyDate>2020-01-01T00:00:00Z</xmp:ModifyDate>") != null);
+    // MetadataDate says when the metadata changed: now, not the date set
+    try std.testing.expect(std.mem.find(u8, after_manual[after_save.len..], "<xmp:MetadataDate>2020-01-01T00:00:00Z</xmp:MetadataDate>") == null);
+
+    // Only a property edited: the save updates XMP without leaving anything to undo
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        try doc.setMetadata("info:Title", "Retitled");
+        const before = try std.Io.Dir.cwd().readFileAlloc(io, path, alloc, .limited(1024 * 1024));
+        defer alloc.free(before);
+        try doc.save(path, true);
+        try std.testing.expect(!doc.canUndo());
+        const after = try std.Io.Dir.cwd().readFileAlloc(io, path, alloc, .limited(1024 * 1024));
+        defer alloc.free(after);
+        try std.testing.expect(std.mem.find(u8, after[before.len..], "<xmp:MetadataDate>2020-01-01T00:00:00Z</xmp:MetadataDate>") == null);
+        try std.testing.expect(std.mem.find(u8, after[before.len..], "<xmp:ModifyDate>") != null);
+    }
 }
 
 test "fonts are listed from pages and their forms, once each" {
