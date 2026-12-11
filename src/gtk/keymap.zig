@@ -357,6 +357,7 @@ pub const shortcut_sections = [_]struct { [*:0]const u8, []const Shortcut }{
         .{ .title = i18n.mark("Paste Annotation"), .accel = "<Control>v", .subtitle = i18n.mark("At the pointer"), .action = .paste },
         .{ .title = i18n.mark("Paste Annotation in Place"), .accel = "<Control><Shift>v", .subtitle = i18n.mark("On the current page"), .action = .paste_in_place },
         .{ .title = i18n.mark("Move Selected Annotation"), .accel = "Up Down Left Right", .subtitle = i18n.mark("Shift moves faster, Ctrl or Alt by a pixel") },
+        .{ .title = i18n.mark("Move or Resize Without Snapping"), .accel = "", .subtitle = i18n.mark("Hold Ctrl while dragging") },
         .{ .title = i18n.mark("Draw a Polygon"), .accel = "", .subtitle = i18n.mark("Click each corner, double-click to close") },
         .{ .title = i18n.mark("Edit Selected Text"), .accel = "Return" },
         .{ .title = i18n.mark("Delete Selected Annotation"), .accel = "Delete BackSpace" },

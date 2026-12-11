@@ -88,3 +88,211 @@ pub const ViewRect = struct {
     w: f32,
     h: f32,
 };
+
+/// Result of snapping along one axis: offset to apply, matched line coordinate, and guide
+/// extent on the perpendicular axis (all in unrotated page points)
+pub const SnapAxis = struct { delta: f32, line: f32, from: f32, to: f32 };
+
+pub const Snap = struct { x: ?SnapAxis = null, y: ?SnapAxis = null };
+
+/// Which edges/centres of the moving rectangle participate in snapping
+pub const SnapEdges = struct {
+    left: bool = false,
+    center_x: bool = false,
+    right: bool = false,
+    top: bool = false,
+    center_y: bool = false,
+    bottom: bool = false,
+
+    pub const all: SnapEdges = .{
+        .left = true,
+        .center_x = true,
+        .right = true,
+        .top = true,
+        .center_y = true,
+        .bottom = true,
+    };
+};
+
+/// Offsets that bring `moving`'s edges or centre onto those of `targets` or `page`, within
+/// `tolerance` pt
+pub fn snapRect(moving: RectPt, targets: []const RectPt, page: PageSizePt, tolerance: f32, edges: SnapEdges) Snap {
+    if (tolerance < 0.0) return .{};
+
+    const best_x = bestAxisSnap(
+        axisLines(moving, .x),
+        .{ edges.left, edges.center_x, edges.right },
+        targets,
+        page.width,
+        tolerance,
+        .x,
+    );
+    const best_y = bestAxisSnap(
+        axisLines(moving, .y),
+        .{ edges.top, edges.center_y, edges.bottom },
+        targets,
+        page.height,
+        tolerance,
+        .y,
+    );
+
+    const dx = if (best_x) |b| b.delta else 0.0;
+    const dy = if (best_y) |b| b.delta else 0.0;
+    const snapped: RectPt = .{
+        .x0 = moving.x0 + if (edges.left) dx else 0.0,
+        .y0 = moving.y0 + if (edges.top) dy else 0.0,
+        .x1 = moving.x1 + if (edges.right) dx else 0.0,
+        .y1 = moving.y1 + if (edges.bottom) dy else 0.0,
+    };
+
+    return .{
+        .x = if (best_x) |b| finishGuide(b, snapped, targets, page, .x) else null,
+        .y = if (best_y) |b| finishGuide(b, snapped, targets, page, .y) else null,
+    };
+}
+
+const Axis = enum { x, y };
+const BestSnap = struct { delta: f32, line: f32 };
+const SNAP_LINE_EPS: f32 = 1e-3;
+
+fn axisLines(r: RectPt, comptime axis: Axis) [3]f32 {
+    return switch (axis) {
+        .x => .{ r.x0, (r.x0 + r.x1) * 0.5, r.x1 },
+        .y => .{ r.y0, (r.y0 + r.y1) * 0.5, r.y1 },
+    };
+}
+
+fn bestAxisSnap(
+    moving_lines: [3]f32,
+    enabled: [3]bool,
+    targets: []const RectPt,
+    page_extent: f32,
+    tolerance: f32,
+    comptime axis: Axis,
+) ?BestSnap {
+    var best: ?BestSnap = null;
+    var best_dist: f32 = tolerance;
+
+    const page_lines = [3]f32{ 0.0, page_extent * 0.5, page_extent };
+    for (moving_lines, enabled) |m, on| {
+        if (!on) continue;
+        for (page_lines) |tl| {
+            const d = tl - m;
+            const dist = @abs(d);
+            if (dist <= best_dist and (best == null or dist < best_dist)) {
+                best_dist = dist;
+                best = .{ .delta = d, .line = tl };
+            }
+        }
+        for (targets) |t| {
+            for (axisLines(t, axis)) |tl| {
+                const d = tl - m;
+                const dist = @abs(d);
+                if (dist <= best_dist and (best == null or dist < best_dist)) {
+                    best_dist = dist;
+                    best = .{ .delta = d, .line = tl };
+                }
+            }
+        }
+    }
+    return best;
+}
+
+fn finishGuide(best: BestSnap, snapped: RectPt, targets: []const RectPt, page: PageSizePt, comptime axis: Axis) SnapAxis {
+    const page_extent = if (axis == .x) page.width else page.height;
+    const other_extent = if (axis == .x) page.height else page.width;
+    const page_lines = [3]f32{ 0.0, page_extent * 0.5, page_extent };
+    for (page_lines) |pl| {
+        if (@abs(best.line - pl) <= SNAP_LINE_EPS) {
+            return .{ .delta = best.delta, .line = best.line, .from = 0.0, .to = other_extent };
+        }
+    }
+    var from = if (axis == .x) snapped.y0 else snapped.x0;
+    var to = if (axis == .x) snapped.y1 else snapped.x1;
+    for (targets) |t| {
+        for (axisLines(t, axis)) |tl| {
+            if (@abs(best.line - tl) <= SNAP_LINE_EPS) {
+                const t_from = if (axis == .x) t.y0 else t.x0;
+                const t_to = if (axis == .x) t.y1 else t.x1;
+                from = @min(from, t_from);
+                to = @max(to, t_to);
+                break;
+            }
+        }
+    }
+    return .{ .delta = best.delta, .line = best.line, .from = from, .to = to };
+}
+
+test "snapRect snaps to an edge and widens shared guides" {
+    const page: PageSizePt = .{ .width = 200.0, .height = 300.0 };
+    const targets = [_]RectPt{
+        .{ .x0 = 20.0, .y0 = 40.0, .x1 = 60.0, .y1 = 80.0 },
+        .{ .x0 = 20.0, .y0 = 200.0, .x1 = 50.0, .y1 = 230.0 },
+    };
+    const s = snapRect(.{ .x0 = 22.5, .y0 = 120.0, .x1 = 42.5, .y1 = 140.0 }, &targets, page, 4.0, .all);
+    try std.testing.expect(s.x != null);
+    try std.testing.expect(s.y == null);
+    try std.testing.expectApproxEqAbs(@as(f32, -2.5), s.x.?.delta, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 20.0), s.x.?.line, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 40.0), s.x.?.from, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 230.0), s.x.?.to, 1e-4);
+}
+
+test "snapRect snaps to a centre" {
+    const page: PageSizePt = .{ .width = 200.0, .height = 300.0 };
+    const targets = [_]RectPt{.{ .x0 = 20.0, .y0 = 40.0, .x1 = 60.0, .y1 = 80.0 }};
+    // Target centre y = 60; moving centre y = 61
+    const s = snapRect(.{ .x0 = 120.0, .y0 = 51.0, .x1 = 150.0, .y1 = 71.0 }, &targets, page, 4.0, .all);
+    try std.testing.expect(s.x == null);
+    try std.testing.expect(s.y != null);
+    try std.testing.expectApproxEqAbs(@as(f32, -1.0), s.y.?.delta, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 60.0), s.y.?.line, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 20.0), s.y.?.from, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 150.0), s.y.?.to, 1e-4);
+}
+
+test "snapRect ignores targets beyond tolerance" {
+    const page: PageSizePt = .{ .width = 200.0, .height = 300.0 };
+    const targets = [_]RectPt{.{ .x0 = 20.0, .y0 = 40.0, .x1 = 60.0, .y1 = 80.0 }};
+    const s = snapRect(.{ .x0 = 120.0, .y0 = 110.0, .x1 = 140.0, .y1 = 130.0 }, &targets, page, 4.0, .all);
+    try std.testing.expect(s.x == null);
+    try std.testing.expect(s.y == null);
+}
+
+test "snapRect picks the nearest target" {
+    const page: PageSizePt = .{ .width = 200.0, .height = 300.0 };
+    const targets = [_]RectPt{
+        .{ .x0 = 10.0, .y0 = 10.0, .x1 = 50.0, .y1 = 30.0 },
+        .{ .x0 = 10.0, .y0 = 10.0, .x1 = 55.0, .y1 = 30.0 },
+    };
+    // Left edge 53.5 snaps to 55, not 50
+    const s = snapRect(.{ .x0 = 53.5, .y0 = 100.0, .x1 = 73.5, .y1 = 120.0 }, &targets, page, 5.0, .all);
+    try std.testing.expect(s.x != null);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.5), s.x.?.delta, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 55.0), s.x.?.line, 1e-4);
+}
+
+test "snapRect snaps to the page centre spanning the full page" {
+    const page: PageSizePt = .{ .width = 200.0, .height = 300.0 };
+    const s = snapRect(.{ .x0 = 88.0, .y0 = 141.5, .x1 = 108.0, .y1 = 161.5 }, &.{}, page, 4.0, .all);
+    try std.testing.expect(s.x != null);
+    try std.testing.expect(s.y != null);
+    try std.testing.expectApproxEqAbs(@as(f32, 2.0), s.x.?.delta, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 100.0), s.x.?.line, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.0), s.x.?.from, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 300.0), s.x.?.to, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, -1.5), s.y.?.delta, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 150.0), s.y.?.line, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.0), s.y.?.from, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 200.0), s.y.?.to, 1e-4);
+}
+
+test "snapRect snaps only enabled edges when resizing" {
+    const page: PageSizePt = .{ .width = 200.0, .height = 300.0 };
+    const targets = [_]RectPt{.{ .x0 = 20.0, .y0 = 40.0, .x1 = 60.0, .y1 = 80.0 }};
+    const s = snapRect(.{ .x0 = 21.0, .y0 = 41.0, .x1 = 58.0, .y1 = 120.0 }, &targets, page, 4.0, .{ .right = true });
+    try std.testing.expect(s.x != null);
+    try std.testing.expect(s.y == null);
+    try std.testing.expectApproxEqAbs(@as(f32, 2.0), s.x.?.delta, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 60.0), s.x.?.line, 1e-4);
+}

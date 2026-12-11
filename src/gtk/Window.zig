@@ -2663,7 +2663,7 @@ pub fn viewportToPagePt(self: *const Window, page: usize, vx: f64, vy: f64) Poin
 fn onSelectDragUpdate(gesture: *c.GtkGestureDrag, offset_x: f64, offset_y: f64, userdata: ?*anyopaque) callconv(.c) void {
     const self: *Window = cast(*Window, userdata orelse return);
     const mods = c.gtk_event_controller_get_current_event_state(cast(*c.GtkEventController, gesture));
-    if (self.annotator.dragUpdate(self.press_x, self.press_y, offset_x, offset_y, (mods & c.GDK_SHIFT_MASK) != 0)) return;
+    if (self.annotator.dragUpdate(self.press_x, self.press_y, offset_x, offset_y, (mods & c.GDK_SHIFT_MASK) != 0, (mods & c.GDK_CONTROL_MASK) != 0)) return;
     const doc = self.doc orelse return;
     const page = self.selection.page orelse return;
     if (!self.selection.dragging and @abs(offset_x) < 4.0 and @abs(offset_y) < 4.0) return;

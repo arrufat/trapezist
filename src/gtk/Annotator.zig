@@ -67,8 +67,11 @@ const ROTATE_KNOB_GAP = 22.0;
 const SELECTION_PAD = 3.0;
 /// Delete button radius (px); replaces the outline's top-right corner handle
 const DELETE_RADIUS = 9.0;
+/// Snap distance in screen pixels, converted to page points at the current zoom
+const SNAP_THRESHOLD_PX: f64 = 6.0;
 
 const ACCENT = draw.accent;
+const SNAP_GUIDE: draw.Color = .{ 0.93, 0.15, 0.55, 0.9 };
 
 /// Colours of an area being marked for redaction
 const REDACT_FILL = [4]f32{ 0.0, 0.0, 0.0, 0.3 };
@@ -105,6 +108,8 @@ const Transform = struct {
     /// Drawn until the page shows the result; till then, being dragged
     applied: bool = false,
     texture: ?draw.Texture = null,
+    /// Active alignment guides while moving or resizing
+    snap: geometry.Snap = .{},
 
     const Op = union(enum) {
         move: struct { dx: f32 = 0.0, dy: f32 = 0.0 },
@@ -124,10 +129,7 @@ const Transform = struct {
     fn currentRect(t: Transform) SelectionRect {
         return switch (t.op) {
             .move => |m| t.rect.offset(m.dx, m.dy),
-            .resize => |s| .spanning(
-                .{ .x = s.anchor.x + (t.rect.x0 - s.anchor.x) * s.sx, .y = s.anchor.y + (t.rect.y0 - s.anchor.y) * s.sy },
-                .{ .x = s.anchor.x + (t.rect.x1 - s.anchor.x) * s.sx, .y = s.anchor.y + (t.rect.y1 - s.anchor.y) * s.sy },
-            ),
+            .resize => |s| scaledRect(t.rect, s.anchor, s.sx, s.sy),
             .rotate => t.rect,
         };
     }
@@ -192,6 +194,7 @@ inline_text: InlineText = .{},
 /// Proximity-grouped multi-stroke drawing
 ink: Ink = .{},
 ink_screen_scratch: std.ArrayList(f32) = .empty,
+snap_targets_scratch: std.ArrayList(geometry.RectPt) = .empty,
 /// Annotation being moved, resized or turned
 xform: ?Transform = null,
 /// Selection handle under the pointer, for the cursor
@@ -221,6 +224,7 @@ pub fn deinit(self: *Annotator, allocator: Allocator) void {
     if (self.linking) |l| allocator.free(l.rects);
     self.ink.deinit(allocator);
     self.ink_screen_scratch.deinit(allocator);
+    self.snap_targets_scratch.deinit(allocator);
 }
 
 /// Drop everything in progress when the document closes
@@ -1618,14 +1622,14 @@ pub fn dragBegin(self: *Annotator, x: f64, y: f64, hit: ?Layout.HitResult) bool 
 }
 
 /// The drag from (x0, y0) moved by (dx, dy); true if consumed
-pub fn dragUpdate(self: *Annotator, x0: f64, y0: f64, dx: f64, dy: f64, shift: bool) bool {
+pub fn dragUpdate(self: *Annotator, x0: f64, y0: f64, dx: f64, dy: f64, shift: bool, ctrl: bool) bool {
     const w = self.window();
     if (self.xform) |*t| if (!t.applied) {
         if (!t.active) {
             if (@abs(dx) < DRAG_THRESHOLD_PX and @abs(dy) < DRAG_THRESHOLD_PX) return true;
             self.activateTransform(t);
         }
-        self.updateTransform(t, x0 + dx, y0 + dy, shift);
+        self.updateTransform(t, x0 + dx, y0 + dy, shift, ctrl);
         return true;
     };
     if (self.area) |*area| {
@@ -1740,15 +1744,18 @@ pub fn drawSelection(self: *Annotator, snapshot: draw.Snapshot) void {
     const w = self.window();
     if (self.xform) |t| if (t.active or t.applied) {
         const r = w.screenRect(t.page, t.currentRect(), 0.0) orelse return;
-        const angle = if (t.op == .rotate) t.op.rotate.angle else 0.0;
-        const turned = angle != 0.0;
-        if (turned) draw.pushRotation(snapshot, r.x + r.w / 2.0, r.y + r.h / 2.0, std.math.radiansToDegrees(angle));
-        defer if (turned) draw.restore(snapshot);
-        if (t.texture) |tex| draw.texture(snapshot, tex, r.x, r.y, r.w, r.h, true);
-        if (!t.applied) {
-            const pad = SELECTION_PAD;
-            draw.border(snapshot, r.x - pad, r.y - pad, r.w + 2 * pad, r.h + 2 * pad, 1.5, draw.rgba3(ACCENT, 0.9));
+        {
+            const angle = if (t.op == .rotate) t.op.rotate.angle else 0.0;
+            const turned = angle != 0.0;
+            if (turned) draw.pushRotation(snapshot, r.x + r.w / 2.0, r.y + r.h / 2.0, std.math.radiansToDegrees(angle));
+            defer if (turned) draw.restore(snapshot);
+            if (t.texture) |tex| draw.texture(snapshot, tex, r.x, r.y, r.w, r.h, true);
+            if (!t.applied) {
+                const pad = SELECTION_PAD;
+                draw.border(snapshot, r.x - pad, r.y - pad, r.w + 2 * pad, r.h + 2 * pad, 1.5, draw.rgba3(ACCENT, 0.9));
+            }
         }
+        if (t.active and !t.applied) self.drawSnapGuides(snapshot, t.page, t.snap);
         return;
     };
     const f = self.selectionFrame() orelse return;
@@ -1911,7 +1918,57 @@ fn activateTransform(self: *Annotator, t: *Transform) void {
     doc.setHiddenAnnot(t.ref);
 }
 
-fn updateTransform(self: *Annotator, t: *Transform, x: f64, y: f64, shift: bool) void {
+/// Snap targets on `page`, skipping `skip`, replies, text markups, non-visual types and
+/// empty rectangles
+fn snapTargets(self: *Annotator, page: usize, skip: AnnotRef) []const geometry.RectPt {
+    const w = self.window();
+    self.snap_targets_scratch.clearRetainingCapacity();
+    const doc = w.doc orelse return &.{};
+    for (doc.getPageAnnots(page)) |a| {
+        if (page == skip.page_index and a.obj_num == skip.obj_num) continue;
+        if (a.in_reply_to != 0) continue;
+        const kind = a.annot_type.kind();
+        if (kind == .other or kind == .markup) continue;
+        if (a.rect.x1 <= a.rect.x0 or a.rect.y1 <= a.rect.y0) continue;
+        self.snap_targets_scratch.append(w.allocator, a.rect) catch break;
+    }
+    return self.snap_targets_scratch.items;
+}
+
+fn snapTolerancePt(self: *Annotator) f32 {
+    const px_per_pt = self.window().layout.pxPerPt();
+    if (px_per_pt <= 0.0) return 0.0;
+    return @floatCast(SNAP_THRESHOLD_PX / px_per_pt);
+}
+
+fn drawSnapGuides(self: *Annotator, snapshot: draw.Snapshot, page: usize, snap: geometry.Snap) void {
+    const w = self.window();
+    if (snap.x) |sx| {
+        const line: SelectionRect = .{ .x0 = sx.line, .y0 = sx.from, .x1 = sx.line, .y1 = sx.to };
+        if (w.screenRect(page, line, 0.0)) |g| drawGuideRect(snapshot, g);
+    }
+    if (snap.y) |sy| {
+        const line: SelectionRect = .{ .x0 = sy.from, .y0 = sy.line, .x1 = sy.to, .y1 = sy.line };
+        if (w.screenRect(page, line, 0.0)) |g| drawGuideRect(snapshot, g);
+    }
+}
+
+fn scaledRect(r: SelectionRect, anchor: PointPt, sx: f32, sy: f32) SelectionRect {
+    return .spanning(
+        .{ .x = anchor.x + (r.x0 - anchor.x) * sx, .y = anchor.y + (r.y0 - anchor.y) * sy },
+        .{ .x = anchor.x + (r.x1 - anchor.x) * sx, .y = anchor.y + (r.y1 - anchor.y) * sy },
+    );
+}
+
+fn drawGuideRect(snapshot: draw.Snapshot, g: geometry.ViewRect) void {
+    if (g.w < 1.0) {
+        draw.rect(snapshot, g.x - 0.5, g.y, 1.0, @max(1.0, g.h), SNAP_GUIDE);
+    } else {
+        draw.rect(snapshot, g.x, g.y - 0.5, @max(1.0, g.w), 1.0, SNAP_GUIDE);
+    }
+}
+
+fn updateTransform(self: *Annotator, t: *Transform, x: f64, y: f64, shift: bool, ctrl: bool) void {
     const w = self.window();
     const page = t.ref.page_index;
     switch (t.op) {
@@ -1920,7 +1977,24 @@ fn updateTransform(self: *Annotator, t: *Transform, x: f64, y: f64, shift: bool)
             if (w.hitTestViewport(x, y)) |hit| t.page = hit.page_index;
             // Keep the grabbed point under the pointer, within the page
             const pt = w.viewportToPagePt(t.page, x, y);
-            const moved = t.rect.offset(pt.x - t.start.x, pt.y - t.start.y).shiftedOnto(w.layout.page_sizes_pt[t.page]);
+            const page_size = w.layout.page_sizes_pt[t.page];
+            const raw = t.rect.offset(pt.x - t.start.x, pt.y - t.start.y);
+            const snap: geometry.Snap = if (ctrl) .{} else geometry.snapRect(
+                raw,
+                self.snapTargets(t.page, t.ref),
+                page_size,
+                self.snapTolerancePt(),
+                .all,
+            );
+            const snapped = raw.offset(
+                if (snap.x) |sx| sx.delta else 0.0,
+                if (snap.y) |sy| sy.delta else 0.0,
+            );
+            const moved = snapped.shiftedOnto(page_size);
+            t.snap = .{
+                .x = if (@abs(moved.x0 - snapped.x0) < 1e-3) snap.x else null,
+                .y = if (@abs(moved.y0 - snapped.y0) < 1e-3) snap.y else null,
+            };
             m.dx = moved.x0 - t.rect.x0;
             m.dy = moved.y0 - t.rect.y0;
         },
@@ -1931,13 +2005,16 @@ fn updateTransform(self: *Annotator, t: *Transform, x: f64, y: f64, shift: bool)
             const height = s.corner.y - a.y;
             if (width == 0.0 or height == 0.0) return;
             // Never flip, nor shrink below a few points
-            var sx = @max((pt.x - a.x) / width, 4.0 / @abs(width));
-            var sy = @max((pt.y - a.y) / height, 4.0 / @abs(height));
+            const min_sx = 4.0 / @abs(width);
+            const min_sy = 4.0 / @abs(height);
+            var sx = @max((pt.x - a.x) / width, min_sx);
+            var sy = @max((pt.y - a.y) / height, min_sy);
+            const locked = s.axes == .both and (t.annot_type == .free_text or !shift);
             // Text scales its font; others keep proportions unless Shift is held
             switch (s.axes) {
                 .x => sy = 1.0,
                 .y => sx = 1.0,
-                .both => if (t.annot_type == .free_text or !shift) {
+                .both => if (locked) {
                     sx = @max(sx, sy);
                     sy = sx;
                 },
@@ -1946,11 +2023,58 @@ fn updateTransform(self: *Annotator, t: *Transform, x: f64, y: f64, shift: bool)
                 const size = std.math.clamp(@round(t.font_size * sx * 2.0) / 2.0, MIN_FONT_PT, MAX_FONT_PT);
                 sx = size / t.font_size;
                 sy = sx;
+                t.snap = .{};
+            } else if (!ctrl) {
+                const targets = self.snapTargets(page, t.ref);
+                const page_size = w.layout.page_sizes_pt[page];
+                const cur = scaledRect(t.rect, a, sx, sy);
+                const drag_x = s.axes == .both or s.axes == .x;
+                const drag_y = s.axes == .both or s.axes == .y;
+                const edges: geometry.SnapEdges = .{
+                    .left = drag_x and width < 0.0,
+                    .right = drag_x and width > 0.0,
+                    .top = drag_y and height < 0.0,
+                    .bottom = drag_y and height > 0.0,
+                };
+                var snap = geometry.snapRect(cur, targets, page_size, self.snapTolerancePt(), edges);
+                if (locked) {
+                    const min_s = @max(min_sx, min_sy);
+                    const pick_x = if (snap.x) |gx|
+                        (if (snap.y) |gy| @abs(gx.delta) <= @abs(gy.delta) else true)
+                    else
+                        false;
+                    const picked: ?struct { scale: f32, edge: geometry.SnapEdges } = if (pick_x)
+                        .{ .scale = sx + snap.x.?.delta / width, .edge = .{ .left = edges.left, .right = edges.right } }
+                    else if (snap.y) |gy|
+                        .{ .scale = sy + gy.delta / height, .edge = .{ .top = edges.top, .bottom = edges.bottom } }
+                    else
+                        null;
+                    if (picked) |p| if (p.scale >= min_s) {
+                        sx = p.scale;
+                        sy = p.scale;
+                        snap = geometry.snapRect(scaledRect(t.rect, a, sx, sy), targets, page_size, 1e-2, p.edge);
+                    } else {
+                        snap = .{};
+                    };
+                } else {
+                    if (snap.x) |gx| {
+                        const cand = sx + gx.delta / width;
+                        if (cand >= min_sx) sx = cand else snap.x = null;
+                    }
+                    if (snap.y) |gy| {
+                        const cand = sy + gy.delta / height;
+                        if (cand >= min_sy) sy = cand else snap.y = null;
+                    }
+                }
+                t.snap = snap;
+            } else {
+                t.snap = .{};
             }
             s.sx = sx;
             s.sy = sy;
         },
         .rotate => |*o| {
+            t.snap = .{};
             const r = w.screenRect(page, t.rect, 0.0) orelse return;
             const cx = r.x + r.w / 2.0;
             const cy = r.y + r.h / 2.0;
@@ -1971,6 +2095,7 @@ fn updateTransform(self: *Annotator, t: *Transform, x: f64, y: f64, shift: bool)
 fn applyTransform(self: *Annotator, t: *Transform) void {
     const w = self.window();
     t.applied = true;
+    t.snap = .{};
     const doc = w.doc orelse return;
     doc.setHiddenAnnot(null);
     const page = t.ref.page_index;
