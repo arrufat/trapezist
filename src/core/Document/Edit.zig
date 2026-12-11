@@ -436,34 +436,77 @@ fn standaloneField(self: Edit, src: *Obj, dst: *Obj, map: ?*mc.pdf_graft_map) Er
 /// joins the group of its name if there is one, else starts one; any other field keeps
 /// its name if free, else takes the next ("Text4" after "Text3").
 fn adoptField(self: Edit, annot: *Annot) Error!void {
-    const obj = mc.pdf_annot_obj(self.fz, annot);
+    const obj = mc.pdf_annot_obj(self.fz, annot).?;
     const fields = try self.formFields();
     const old = std.mem.span(try self.call(.pdf_dict_get_text_string, .{ obj, name("T") }));
+    var taken = try self.fieldNames(obj);
+    defer freeFieldNames(self.allocator, &taken);
     var buf: [128:0]u8 = @splat(0);
     if (try self.call(.pdf_widget_type, .{annot}) == mc.PDF_WIDGET_TYPE_RADIOBUTTON) {
         const same = try self.call(.pdf_lookup_field, .{ fields, if (old.len > 0) old.ptr else "Radio" });
         const joins = same != null and try mupdf.get(self.fz, same, "Kids") != null and try self.call(.pdf_field_flags, .{same}) & mupdf.ff_radio != 0;
-        const group = if (joins) mc.pdf_keep_obj(self.fz, same).? else try self.newRadioGroup(try self.freeFieldName(fields, old, "Radio", &buf));
+        const group = if (joins) mc.pdf_keep_obj(self.fz, same).? else try self.newRadioGroup(try freeFieldName(&taken, old, "Radio", &buf));
         defer mc.pdf_drop_obj(self.fz, group);
         // The group's now
         inline for (.{ "T", "FT", "Ff", "TU" }) |k| try self.call(.pdf_dict_del, .{ obj, name(k) });
         return self.joinRadioGroup(annot, group);
     }
-    try self.call(.pdf_dict_put_text_string, .{ obj, name("T"), (try self.freeFieldName(fields, old, "Field", &buf)).ptr });
+    try self.call(.pdf_dict_put_text_string, .{ obj, name("T"), (try freeFieldName(&taken, old, "Field", &buf)).ptr });
     try self.call(.pdf_array_push, .{ fields, obj });
     if (try self.call(.pdf_widget_type, .{annot}) == mc.PDF_WIDGET_TYPE_CHECKBOX) try self.call(.pdf_dict_put, .{ obj, name("AS"), name("Off") });
     mc.pdf_annot_request_resynthesis(self.fz, annot);
 }
 
-/// `wanted` if no field of `fields` has that name, else it with its number counted up,
-/// or a number added ("Text3" gives "Text4", "Email" "Email2"); `fallback` if empty
-fn freeFieldName(self: Edit, fields: *Obj, wanted: []const u8, fallback: []const u8, buf: *[128:0]u8) Error![:0]const u8 {
+const FieldNames = std.StringHashMapUnmanaged(void);
+
+/// The full names of the form's fields and of the fields on the pages, as some files
+/// leave fields out of the form; widget `skip`'s left out. Keys owned.
+fn fieldNames(self: Edit, skip: *Obj) Error!FieldNames {
+    var names: FieldNames = .empty;
+    errdefer freeFieldNames(self.allocator, &names);
+    const fields = try self.formFields();
+    for (0..try mupdf.arrayLen(self.fz, fields)) |i| try self.addFieldNames(&names, try mupdf.arrayGet(self.fz, fields, i), skip, 0);
+    for (0..@intCast(try self.call(.pdf_count_pages, .{self.pdf}))) |p| {
+        const page = try self.call(.pdf_lookup_page_obj, .{ self.pdf, @as(c_int, @intCast(p)) });
+        const annots = try mupdf.get(self.fz, page, "Annots");
+        for (0..try mupdf.arrayLen(self.fz, annots)) |i| {
+            const a = try mupdf.arrayGet(self.fz, annots, i);
+            if (try mupdf.isName(self.fz, try mupdf.get(self.fz, a, "Subtype"), "Widget")) try self.addFieldNames(&names, a, skip, 0);
+        }
+    }
+    return names;
+}
+
+/// `field`'s full name and those of the fields under it
+fn addFieldNames(self: Edit, names: *FieldNames, field: ?*Obj, skip: *Obj, depth: usize) Error!void {
+    if (field == null or depth > 32 or mc.pdf_to_num(self.fz, field) == mc.pdf_to_num(self.fz, skip)) return;
+    const full = try self.call(.pdf_load_field_name, .{field});
+    defer mc.fz_free(self.fz, full);
+    const key = std.mem.span(full);
+    if (key.len > 0 and !names.contains(key)) {
+        const owned = try self.allocator.dupe(u8, key);
+        errdefer self.allocator.free(owned);
+        try names.put(self.allocator, owned, {});
+    }
+    const kids = try mupdf.get(self.fz, field, "Kids");
+    for (0..try mupdf.arrayLen(self.fz, kids)) |i| try self.addFieldNames(names, try mupdf.arrayGet(self.fz, kids, i), skip, depth + 1);
+}
+
+fn freeFieldNames(allocator: Allocator, names: *FieldNames) void {
+    var it = names.keyIterator();
+    while (it.next()) |k| allocator.free(k.*);
+    names.deinit(allocator);
+}
+
+/// `wanted` if no field has that name, else it with its number counted up, or a number
+/// added ("Text3" gives "Text4", "Email" "Email2"); `fallback` if empty
+fn freeFieldName(taken: *const FieldNames, wanted: []const u8, fallback: []const u8, buf: *[128:0]u8) Error![:0]const u8 {
     const base = if (wanted.len > 0) wanted[0..@min(wanted.len, 100)] else fallback;
     var digits = base.len;
     while (digits > 0 and std.ascii.isDigit(base[digits - 1])) digits -= 1;
     var n: u64 = if (digits < base.len) (std.fmt.parseInt(u64, base[digits..], 10) catch 0) + 1 else 2;
     var candidate = std.fmt.bufPrintSentinel(buf, "{s}", .{base}, 0) catch unreachable;
-    while (try self.call(.pdf_lookup_field, .{ fields, candidate.ptr }) != null) : (n += 1) {
+    while (taken.contains(candidate)) : (n += 1) {
         candidate = std.fmt.bufPrintSentinel(buf, "{s}{d}", .{ base[0..digits], n }, 0) catch unreachable;
     }
     return candidate;

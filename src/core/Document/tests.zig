@@ -2474,6 +2474,34 @@ test "a pasted field takes the next free name and starts empty" {
     try std.testing.expectEqualStrings("Choice1", other.findAnnot(.{ .page_index = 0, .obj_num = obj }).?.contents.?);
 }
 
+test "a pasted field's name is free among fields the form doesn't list" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    // As some programs write forms: fields on the pages, none in an AcroForm
+    const path = tmpPath("trapezist_unlisted_fields_test.pdf");
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R 5 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Textfield-1) /Rect [72 700 300 720] /P 3 0 R /F 4 /DA (/Helv 0 Tf 0 g) /V (x) >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Textfield-2) /Rect [72 650 300 670] /P 3 0 R /F 4 /DA (/Helv 0 Tf 0 g) >>",
+    });
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const clip = try doc.copyAnnot(alloc, 0, doc.getPageAnnots(0)[0].obj_num);
+    defer alloc.free(clip);
+    for ([_][]const u8{ "Textfield-3", "Textfield-4" }) |want| {
+        const obj = try doc.pasteAnnot(0, clip, .{ .x = 72, .y = 300 });
+        const props = try doc.fieldProps(alloc, 0, obj);
+        defer Document.freeFieldProps(alloc, props);
+        try std.testing.expectEqualStrings(want, props.name);
+    }
+}
+
 test "a field on two pages shows its new value on both" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();
