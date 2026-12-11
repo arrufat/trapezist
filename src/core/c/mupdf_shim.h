@@ -75,6 +75,7 @@ extern "C" {
     DO(pdf_annot_line, (fz_context *fz, pdf_annot *annot, fz_point *a, fz_point *b), (fz, annot, a, b)) \
     DO(pdf_update_annot, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
     DO(pdf_toggle_widget, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
+    DO(pdf_create_field_name, (fz_context *fz, pdf_document *doc, const char *prefix, char *buf, size_t len), (fz, doc, prefix, buf, len)) \
     DO(pdf_apply_redaction, (fz_context *fz, pdf_annot *annot, pdf_redact_options *opts), (fz, annot, opts)) \
     DO(pdf_delete_annot, (fz_context *fz, pdf_page *page, pdf_annot *annot), (fz, page, annot)) \
     DO(pdf_update_page, (fz_context *fz, pdf_page *page), (fz, page)) \
@@ -224,6 +225,7 @@ extern "C" {
     GET(enum pdf_widget_type, pdf_widget_type, (fz_context *fz, pdf_annot *widget), (fz, widget)) \
     GET(int, pdf_choice_widget_options, (fz_context *fz, pdf_annot *widget, int exportval, const char *opts[]), (fz, widget, exportval, opts)) \
     GET(int, pdf_widget_is_readonly, (fz_context *fz, pdf_annot *widget), (fz, widget)) \
+    GET(int, pdf_field_flags, (fz_context *fz, pdf_obj *field), (fz, field)) \
     GET(const char *, pdf_annot_field_value, (fz_context *fz, pdf_annot *widget), (fz, widget)) \
     GET(fz_display_list *, pdf_new_display_list_from_annot, (fz_context *fz, pdf_annot *annot), (fz, annot)) \
     GET(fz_page *, fz_load_page, (fz_context *fz, fz_document *doc, int number), (fz, doc, number)) \

@@ -65,7 +65,7 @@ pub const AnnotType = enum(c_int) {
         const most: Drag = switch (self) {
             .note, .caret, .file_attachment => .move,
             .free_text => .resize,
-            .circle => .stretch,
+            .circle, .widget => .stretch,
             .stamp, .ink, .line, .square, .polygon, .polyline => .turn,
             else => .none,
         };
@@ -91,6 +91,26 @@ pub const WidgetType = enum {
     choice,
     other,
 };
+
+/// The kinds of form field that can be added
+pub const FieldKind = enum(u8) { text, checkbox };
+
+/// What a form field says of itself, beyond its value. `name` and `tooltip` are owned
+/// by whoever read them; free with `freeFieldProps`.
+pub const FieldProps = struct {
+    name: [:0]const u8,
+    /// Shown by readers on hovering it; empty for none
+    tooltip: [:0]const u8,
+    read_only: bool = false,
+    required: bool = false,
+    /// Text fields only
+    multiline: bool = false,
+};
+
+pub fn freeFieldProps(allocator: Allocator, props: FieldProps) void {
+    allocator.free(props.name);
+    allocator.free(props.tooltip);
+}
 
 /// An entry of a choice field: what it shows, and what choosing it stores
 pub const ChoiceOption = struct {

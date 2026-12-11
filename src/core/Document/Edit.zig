@@ -274,6 +274,89 @@ pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, sp
     }
 }
 
+// ---- Form fields ----
+
+/// /Ff bits (PDF 32000 tables 221 and 228)
+const ff_read_only: i64 = 1 << 0;
+const ff_required: i64 = 1 << 1;
+const ff_multiline: i64 = 1 << 12;
+
+/// The document's AcroForm field list, made if missing
+fn formFields(self: Edit) mupdf.Error!*Obj {
+    const root = (try mupdf.get(self.fz, try self.call(.pdf_trailer, .{self.pdf}), "Root")) orelse return self.fail("No document catalog");
+    const form = try mupdf.get(self.fz, root, "AcroForm") orelse try self.call(.pdf_dict_put_dict, .{ root, name("AcroForm"), @as(c_int, 1) });
+    return try mupdf.get(self.fz, form, "Fields") orelse (try self.call(.pdf_dict_put_array, .{ form, name("Fields"), @as(c_int, 1) })).?;
+}
+
+/// A colour array of one grey level, put at `key` of `dict`
+fn putGray(self: Edit, dict: *Obj, comptime key: []const u8, level: f32) mupdf.Error!void {
+    const a = (try self.call(.pdf_dict_put_array, .{ dict, name(key), @as(c_int, 1) })).?;
+    try self.call(.pdf_array_push_real, .{ a, level });
+}
+
+/// A new field of `kind` filling `rect`, named after its kind ("Text0", "Check1"…),
+/// with a thin black border on white. Returns its object number.
+pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: Rect) Error!i32 {
+    const page = try self.loadPage(self.pdf, page_index);
+    defer self.dropPage(page);
+    // Not createAnnot: a widget's /T is its name, not its author
+    const annot: *Annot = (try self.call(.pdf_create_annot, .{ page, mc.PDF_ANNOT_WIDGET })).?;
+    defer mc.pdf_drop_annot(self.fz, annot);
+    const obj = mc.pdf_annot_obj(self.fz, annot);
+
+    var buf: [32:0]u8 = @splat(0);
+    try self.call(.pdf_create_field_name, .{ self.pdf, @as([*:0]const u8, switch (kind) {
+        .text => "Text",
+        .checkbox => "Check",
+    }), &buf, buf.len });
+    try self.call(.pdf_dict_put_text_string, .{ obj, name("T"), &buf });
+    try self.call(.pdf_array_push, .{ try self.formFields(), obj });
+
+    try self.call(.pdf_set_annot_rect, .{ annot, rect });
+    // Size 0: the text fits the box
+    try self.call(.pdf_dict_put_text_string, .{ obj, name("DA"), "/Helv 0 Tf 0 g" });
+    const mk = (try self.call(.pdf_dict_put_dict, .{ obj, name("MK"), @as(c_int, 2) })).?;
+    try self.putGray(mk, "BC", 0);
+    try self.putGray(mk, "BG", 1);
+    const bs = (try self.call(.pdf_dict_put_dict, .{ obj, name("BS"), @as(c_int, 2) })).?;
+    try self.call(.pdf_dict_put_int, .{ bs, name("W"), @as(i64, 1) });
+    try self.call(.pdf_dict_put, .{ bs, name("S"), name("S") });
+    switch (kind) {
+        .text => try self.call(.pdf_dict_put, .{ obj, name("FT"), name("Tx") }),
+        .checkbox => {
+            try self.call(.pdf_dict_put, .{ obj, name("FT"), name("Btn") });
+            try self.call(.pdf_dict_put, .{ obj, name("V"), name("Off") });
+            try self.call(.pdf_dict_put, .{ obj, name("AS"), name("Off") });
+        },
+    }
+    try self.call(.pdf_update_annot, .{annot});
+    return self.objNum(annot);
+}
+
+/// Sets field `obj_num`'s name, tooltip and flags. Multiline applies to text fields only.
+pub fn setFieldProps(self: Edit, page_index: usize, obj_num: i32, props: Document.FieldProps) Error!void {
+    const page = try self.loadPage(self.pdf, page_index);
+    defer self.dropPage(page);
+    const annot = try self.findAnnot(page, obj_num);
+    if (try self.annotType(annot) != mc.PDF_ANNOT_WIDGET) return self.fail("Not a form field");
+    const obj = mc.pdf_annot_obj(self.fz, annot);
+    if (props.name.len == 0) return self.fail("A field needs a name");
+    try self.call(.pdf_dict_put_text_string, .{ obj, name("T"), props.name.ptr });
+    if (props.tooltip.len > 0) {
+        try self.call(.pdf_dict_put_text_string, .{ obj, name("TU"), props.tooltip.ptr });
+    } else {
+        try self.call(.pdf_dict_del, .{ obj, name("TU") });
+    }
+    const text = try self.call(.pdf_widget_type, .{annot}) == mc.PDF_WIDGET_TYPE_TEXT;
+    var ff: i64 = try self.call(.pdf_field_flags, .{obj});
+    ff &= ~(ff_read_only | ff_required | ff_multiline);
+    if (props.read_only) ff |= ff_read_only;
+    if (props.required) ff |= ff_required;
+    if (props.multiline and text) ff |= ff_multiline;
+    try self.call(.pdf_dict_put_int, .{ obj, name("Ff"), ff });
+    try self.call(.pdf_update_annot, .{annot});
+}
+
 /// A Redact mark's color fills its area once applied; others' is their stroke or text
 fn setColor(self: Edit, annot: *Annot, rgb: *const [3]f32) Error!void {
     if (try self.annotType(annot) == mc.PDF_ANNOT_REDACT) {

@@ -2219,6 +2219,79 @@ test "form fields are listed with the page's annotations, and filled in" {
     };
 }
 
+test "form fields are added, named, filled, given properties, undone and saved" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_add_field_test.pdf");
+    try writeBlankPdf(io, path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    const saved = tmpPath("trapezist_add_field_test_saved.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io, saved) catch {};
+
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        try std.testing.expectError(error.AnnotFailed, doc.addField(0, .text, .{ .x0 = 10, .y0 = 10, .x1 = 10, .y1 = 30 }));
+        const text = try doc.addField(0, .text, .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 92 });
+        const check = try doc.addField(0, .checkbox, .{ .x0 = 72, .y0 = 120, .x1 = 84, .y1 = 132 });
+        const other = try doc.addField(0, .text, .{ .x0 = 72, .y0 = 150, .x1 = 272, .y1 = 170 });
+
+        const annots = doc.getPageAnnots(0);
+        try std.testing.expectEqual(@as(usize, 3), annots.len);
+        for (annots) |an| {
+            try std.testing.expectEqual(AnnotType.widget, an.annot_type);
+            try std.testing.expectEqual(@as(Document.WidgetType, if (an.obj_num == check) .checkbox else .text), an.widget_type);
+        }
+
+        // Names are unique
+        const a = try doc.fieldProps(alloc, 0, text);
+        defer Document.freeFieldProps(alloc, a);
+        const b = try doc.fieldProps(alloc, 0, other);
+        defer Document.freeFieldProps(alloc, b);
+        try std.testing.expect(!std.mem.eql(u8, a.name, b.name));
+        try std.testing.expectEqualStrings("", a.tooltip);
+
+        try doc.setTextWidgetValue(0, text, "Ada");
+        try doc.toggleWidget(0, check);
+        try doc.setFieldProps(0, text, .{ .name = "Full name", .tooltip = "As on your passport", .required = true, .multiline = true });
+        // Multiline is for text fields only
+        try doc.setFieldProps(0, check, .{ .name = "Agree", .tooltip = "", .read_only = true, .multiline = true });
+        try std.testing.expectError(error.AnnotFailed, doc.setFieldProps(0, check, .{ .name = "", .tooltip = "" }));
+
+        _ = try doc.undo();
+        const undone = try doc.fieldProps(alloc, 0, check);
+        defer Document.freeFieldProps(alloc, undone);
+        try std.testing.expect(!undone.read_only);
+        _ = try doc.redo();
+
+        try doc.deleteAnnot(0, other, false);
+        try doc.save(saved, false);
+    }
+
+    const doc = try Document.open(alloc, io, saved, null, &err_buf);
+    defer doc.deinit();
+    const annots = doc.getPageAnnots(0);
+    try std.testing.expectEqual(@as(usize, 2), annots.len);
+    for (annots) |an| {
+        const props = try doc.fieldProps(alloc, 0, an.obj_num);
+        defer Document.freeFieldProps(alloc, props);
+        if (an.widget_type == .text) {
+            try std.testing.expectEqualStrings("Ada", an.contents.?);
+            try std.testing.expectEqualStrings("Full name", props.name);
+            try std.testing.expectEqualStrings("As on your passport", props.tooltip);
+            try std.testing.expect(props.required and props.multiline and !props.read_only);
+        } else {
+            try std.testing.expectEqual(Document.WidgetType.checkbox, an.widget_type);
+            try std.testing.expectEqualStrings("Yes", an.contents.?);
+            try std.testing.expectEqualStrings("Agree", props.name);
+            try std.testing.expect(props.read_only and !props.required and !props.multiline);
+            try std.testing.expect(an.is_readonly);
+        }
+    }
+}
+
 test "a choice field lists what it shows and what it stores, and takes a value" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();

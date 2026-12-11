@@ -22,6 +22,7 @@ pub const Bar = @import("Annotator/Bar.zig");
 const Ink = @import("Annotator/Ink.zig");
 const InlineText = @import("Annotator/InlineText.zig");
 const FieldEditor = @import("Annotator/FieldEditor.zig");
+const FieldProperties = @import("Annotator/FieldProperties.zig");
 const attachments = @import("attachments.zig");
 const Comments = @import("Annotator/Comments.zig");
 pub const MarkupPicker = @import("Annotator/MarkupPicker.zig");
@@ -170,6 +171,8 @@ linking: ?struct { page: usize, rects: []SelectionRect } = null,
 /// What the Shapes tool draws, and how
 shape_kind: Document.Shape = .arrow,
 shape_width: f32 = 2.0,
+/// What the Form Field tool adds
+field_kind: Document.FieldKind = .text,
 /// A shape, or a box to redact, being dragged out between two page points
 area: ?AreaDraft = null,
 /// A polygon being placed corner by corner with the Shapes tool
@@ -204,7 +207,7 @@ const Spot = struct { page: usize, at: PointPt };
 
 const PendingFile = union(enum) { image: Spot, change_image: AnnotRef, attach: Spot };
 
-const AreaDraft = struct { kind: enum { shape, redact }, page: usize, start: PointPt, end: PointPt };
+const AreaDraft = struct { kind: enum { shape, redact, field }, page: usize, start: PointPt, end: PointPt };
 
 fn window(self: *Annotator) *Window {
     return @fieldParentPtr("annotator", self);
@@ -341,6 +344,7 @@ pub fn syncBar(self: *Annotator) void {
     bar.setMarkup(self.markup_kind);
     bar.setFont(self.freetext_font, self.freetext_font_size);
     bar.setShape(self.shape_kind);
+    bar.setField(self.field_kind);
     bar.setStrokeWidth(if (self.tool == .shape) self.shape_width else self.ink_stroke_width);
     bar.setOverlayText(std.mem.sliceTo(&self.redact_text, 0));
     bar.setOverlayRepeat(self.redact_repeat);
@@ -376,6 +380,7 @@ fn toolOf(t: AnnotType) Tool {
         .redact => .redact,
         .markup => .highlight,
         .stamp => .image,
+        .widget => .form_field,
         else => .select,
     };
 }
@@ -520,7 +525,7 @@ pub fn isSelected(self: *const Annotator, ref: AnnotRef) bool {
 
 /// The selected annotation, if (x, y) is on it
 fn selectionAt(self: *Annotator, x: f64, y: f64) ?AnnotHit {
-    const hit = self.annotAtViewport(x, y, false) orelse return null;
+    const hit = self.annotAtViewport(x, y, self.tool == .form_field) orelse return null;
     return if (self.isSelected(hit.ref())) hit else null;
 }
 
@@ -1127,6 +1132,60 @@ fn drawRedactArea(self: *Annotator, snapshot: draw.Snapshot, page_index: usize, 
     draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, REDACT_BORDER);
 }
 
+// ---------------- Form fields ----------------
+
+/// Size (pt) of a field placed with a click
+fn defaultFieldSize(kind: Document.FieldKind) PointPt {
+    return switch (kind) {
+        .text => .{ .x = 150, .y = 20 },
+        .checkbox => .{ .x = 12, .y = 12 },
+    };
+}
+
+/// Smaller fields (pt across) are taken for slips
+const MIN_FIELD_PT = 6.0;
+
+/// Top-most form field at (x, y)
+fn fieldAtViewport(self: *Annotator, x: f64, y: f64) ?AnnotHit {
+    const hit = self.annotAtViewport(x, y, true) orelse return null;
+    return if (hit.annot.annot_type == .widget) hit else null;
+}
+
+/// Add the dragged-out field; a click, or a slip, places one of the default size there
+fn commitFieldArea(self: *Annotator) void {
+    const area = self.area orelse return;
+    self.area = null;
+    var rect: SelectionRect = .spanning(area.start, area.end);
+    if (rect.x1 - rect.x0 < MIN_FIELD_PT or rect.y1 - rect.y0 < MIN_FIELD_PT) {
+        const size = defaultFieldSize(self.field_kind);
+        rect = .{ .x0 = area.start.x, .y0 = area.start.y, .x1 = area.start.x + size.x, .y1 = area.start.y + size.y };
+        return self.addField(area.page, rect.shiftedOnto(self.window().layout.page_sizes_pt[area.page]));
+    }
+    // Checkboxes are drawn square
+    if (self.field_kind == .checkbox) {
+        const side = @min(rect.x1 - rect.x0, rect.y1 - rect.y0);
+        rect.x1 = rect.x0 + side;
+        rect.y1 = rect.y0 + side;
+    }
+    self.addField(area.page, rect);
+}
+
+fn addField(self: *Annotator, page: usize, rect: SelectionRect) void {
+    const w = self.window();
+    const doc = w.doc orelse return;
+    const obj = doc.addField(page, self.field_kind, rect) catch return w.showDocError(tr("Couldn't add the field"));
+    self.keepAdded(.{ .page_index = page, .obj_num = obj });
+}
+
+/// Field being dragged out on page `page_index`, drawn at (rx, ry)
+fn drawFieldDraft(self: *Annotator, snapshot: draw.Snapshot, page_index: usize, rx: f32, ry: f32) void {
+    const area = self.area orelse return;
+    if (area.kind != .field or area.page != page_index) return;
+    const r = self.window().layout.pageRectToScreen(page_index, rx, ry, .spanning(area.start, area.end), 0.0);
+    draw.rect(snapshot, r.x, r.y, r.w, r.h, draw.rgba3(ACCENT, 0.15));
+    draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, draw.rgba3(ACCENT, 1.0));
+}
+
 // ---------------- Shapes ----------------
 
 /// Smaller shapes (pt across) are taken for slips
@@ -1312,7 +1371,10 @@ pub fn click(self: *Annotator, n_press: c_int, x: f64, y: f64) bool {
     const w = self.window();
     // Clicking what the tool just made keeps it; elsewhere, make another
     if (self.tool != .select) {
-        if (self.selectionAt(x, y) != null) return true;
+        if (self.selectionAt(x, y)) |sel| {
+            if (n_press == 2 and self.tool == .form_field) _ = self.activate(sel);
+            return true;
+        }
         self.select(null);
     }
     switch (self.tool) {
@@ -1348,6 +1410,11 @@ pub fn click(self: *Annotator, n_press: c_int, x: f64, y: f64) bool {
             // Select a mark, to delete it
             const hit = self.annotAtViewport(x, y, false);
             self.select(if (hit) |h| if (h.annot.annot_type == .redact) h.ref() else null else null);
+            return true;
+        },
+        // A new field is placed on release, as the press may begin a drag
+        .form_field => {
+            if (self.fieldAtViewport(x, y)) |f| self.select(f.ref());
             return true;
         },
         .highlight, .edit_text, .ink => return true,
@@ -1405,6 +1472,12 @@ fn activate(self: *Annotator, hit: AnnotHit) bool {
         .file_attachment => {
             self.select(hit.ref());
             self.saveAttachment(hit.ref());
+        },
+        // Filled in with the other tools
+        .widget => {
+            if (self.tool != .form_field or !self.inEditMode()) return false;
+            self.select(hit.ref());
+            FieldProperties.show(self.window(), hit.ref());
         },
         else => return false,
     }
@@ -1468,6 +1541,14 @@ pub fn dragBegin(self: *Annotator, x: f64, y: f64, hit: ?Layout.HitResult) bool 
             if (w.textAtViewport(x, y)) return false;
             self.area = .{ .kind = .redact, .page = at.page_index, .start = pt, .end = pt };
         },
+        // A field is moved; elsewhere, a new one dragged out
+        .form_field => if (self.fieldAtViewport(x, y)) |f| {
+            self.select(f.ref());
+            self.beginTransform(f, .move, false, x, y);
+        } else {
+            self.select(null);
+            self.area = .{ .kind = .field, .page = at.page_index, .start = pt, .end = pt };
+        },
         .select => {
             if (!self.inEditMode()) return false;
             const a = self.annotAtViewport(x, y, false) orelse return false;
@@ -1519,6 +1600,7 @@ pub fn dragEnd(self: *Annotator) bool {
         switch (area.kind) {
             .shape => self.commitShape(),
             .redact => self.commitRedactArea(),
+            .field => self.commitFieldArea(),
         }
         Canvas.queueDraw(w.canvas);
         return true;
@@ -1562,6 +1644,7 @@ pub fn drawPage(self: *Annotator, snapshot: draw.Snapshot, page_index: usize, rx
     self.drawRedactArea(snapshot, page_index, rx, ry);
     self.drawPolygonDraft(snapshot, page_index, rx, ry, px_per_pt);
     self.drawShapeDraft(snapshot, page_index, rx, ry, px_per_pt);
+    self.drawFieldDraft(snapshot, page_index, rx, ry);
     self.drawReplacedLine(snapshot, page_index, rx, ry);
 }
 

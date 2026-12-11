@@ -18,6 +18,9 @@ pub const Shape = annot_types.Shape;
 pub const WidgetType = annot_types.WidgetType;
 pub const ChoiceOption = annot_types.ChoiceOption;
 pub const freeChoiceOptions = annot_types.freeChoiceOptions;
+pub const FieldKind = annot_types.FieldKind;
+pub const FieldProps = annot_types.FieldProps;
+pub const freeFieldProps = annot_types.freeFieldProps;
 pub const PageAnnot = annot_types.PageAnnot;
 pub const freePageAnnots = annot_types.freePageAnnots;
 pub const AnnotRef = annot_types.AnnotRef;
@@ -340,6 +343,14 @@ pub const SearchMatch = struct {
 /// The entries of choice field `obj_num`, in order; free with `freeChoiceOptions`
 pub fn choiceOptions(self: *Document, allocator: Allocator, page_index: usize, obj_num: i32) ![]ChoiceOption {
     return self.read(self.root_ctx, Read.choiceOptions, .{ allocator, page_index, obj_num }) catch |e| switch (e) {
+        error.OutOfMemory => e,
+        error.MuPdf => self.fail(error.FieldFailed),
+    };
+}
+
+/// Field `obj_num`'s name, tooltip and flags; free with `freeFieldProps`
+pub fn fieldProps(self: *Document, allocator: Allocator, page_index: usize, obj_num: i32) !FieldProps {
+    return self.read(self.root_ctx, Read.fieldProps, .{ allocator, page_index, obj_num }) catch |e| switch (e) {
         error.OutOfMemory => e,
         error.MuPdf => self.fail(error.FieldFailed),
     };
@@ -3381,6 +3392,20 @@ pub fn toggleWidget(
     self.invalidateAllPages();
     self.noteStep(.any, null, &.{});
     self.notify(.all_pages);
+}
+
+/// A new form field of `kind` filling `rect` (points); returns its object number
+pub fn addField(self: *Document, page_index: usize, kind: FieldKind, rect: geometry.RectPt) !i32 {
+    if (!(rect.x1 > rect.x0 and rect.y1 > rect.y0)) return error.AnnotFailed;
+    const obj = try self.editStep("Add Field", false, error.AnnotFailed, Edit.addField, .{ page_index, kind, mc.fz_rect{ .x0 = rect.x0, .y0 = rect.y0, .x1 = rect.x1, .y1 = rect.y1 } });
+    self.edited(page_index);
+    return obj;
+}
+
+/// Field `obj_num`'s name, tooltip and flags
+pub fn setFieldProps(self: *Document, page_index: usize, obj_num: i32, props: FieldProps) !void {
+    try self.editStep("Edit Field Properties", false, error.AnnotFailed, Edit.setFieldProps, .{ page_index, obj_num, props });
+    self.edited(page_index);
 }
 
 /// A text field's text, or the value of a choice field's entry

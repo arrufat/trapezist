@@ -1420,7 +1420,7 @@ pub fn updateCanvasCursor(self: *Window) void {
         .freetext => if (self.hover == .clickable) "pointer" else "text",
         .edit_text => if (self.hover == .text) "text" else null,
         .highlight, .caret => "text",
-        .ink, .image, .note, .shape, .select_area => "crosshair",
+        .ink, .image, .note, .shape, .select_area, .form_field => "crosshair",
         // Text is marked as it is selected, anything else with a box
         .redact => if (self.hover == .text) "text" else "crosshair",
     };
@@ -2080,6 +2080,7 @@ fn onAnnotBarEvent(userdata: ?*anyopaque, event: Annotator.Bar.Event) void {
         .color => |rgb| self.annotator.setColor(rgb),
         .markup => |m| self.annotator.setMarkupKind(m),
         .shape => |s| self.annotator.setShapeKind(s),
+        .field => |k| self.annotator.field_kind = k,
         .font => |f| self.annotator.setFont(f.family, f.size),
         .stroke_width => |w| self.annotator.setStrokeWidth(w),
         .overlay_text => |t| self.annotator.setOverlayText(t),
@@ -2404,6 +2405,8 @@ fn hoverAt(self: *Window, at: Layout.HitResult) Hover {
         // Text added earlier, and the document's own lines
         .edit_text => if (free_text or content == .text) .text else .none,
         .redact => if (content == .text) .text else .none,
+        // Fields move and resize, rather than fill in
+        .form_field => if (self.annotator.annotAt(at, true)) |hit| if (hit.annot.annot_type == .widget) .movable else .none else .none,
         else => if (moves) .movable else .none,
     };
 }

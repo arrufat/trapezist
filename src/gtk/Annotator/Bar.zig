@@ -15,10 +15,10 @@ const FreeTextFont = Document.FreeTextFont;
 const Bar = @This();
 
 /// In the bar's order, in groups `tool_groups` long
-pub const Tool = enum(u8) { select, select_area, highlight, note, caret, freetext, ink, shape, image, edit_text, redact };
+pub const Tool = enum(u8) { select, select_area, highlight, note, caret, freetext, ink, shape, image, form_field, edit_text, redact };
 
 /// Selecting; commenting on the text; adding to the page; changing the page itself
-const tool_groups = [_]usize{ 2, 3, 4, 2 };
+const tool_groups = [_]usize{ 2, 3, 5, 2 };
 
 comptime {
     var n: usize = 0;
@@ -38,6 +38,7 @@ pub const Event = union(enum) {
     color: [3]f32,
     markup: Document.Markup,
     shape: Document.Shape,
+    field: Document.FieldKind,
     font: struct { family: FreeTextFont, size: f32 },
     stroke_width: f32,
     /// Valid during the call only
@@ -85,6 +86,7 @@ color_box: *c.GtkWidget,
 swatches: [swatch_colors.len]*c.GtkWidget,
 markup_group: *c.AdwToggleGroup,
 shape_group: *c.AdwToggleGroup,
+field_group: *c.AdwToggleGroup,
 font_box: *c.GtkWidget,
 font_family: *c.GtkDropDown,
 font_size: *c.GtkSpinButton,
@@ -118,6 +120,7 @@ const tool_specs = [_]ToggleSpec{
     .{ "document-edit-symbolic", i18n.mark("Draw") },
     .{ "shapes-symbolic", i18n.mark("Draw Shapes") },
     .{ "image-x-generic-symbolic", i18n.mark("Add Image") },
+    .{ "form-fields-symbolic", i18n.mark("Add Form Fields") },
     .{ "text-editor-symbolic", i18n.mark("Edit Text") },
     .{ "redact-symbolic", i18n.mark("Redact") },
 };
@@ -128,6 +131,12 @@ const shape_specs = [_]ToggleSpec{
     .{ "shape-rectangle-symbolic", i18n.mark("Rectangle") },
     .{ "shape-ellipse-symbolic", i18n.mark("Ellipse") },
     .{ "shape-polygon-symbolic", i18n.mark("Polygon") },
+};
+
+/// In `Document.FieldKind` order
+const field_specs = [_]ToggleSpec{
+    .{ "field-text-symbolic", i18n.mark("Text Field") },
+    .{ "checkbox-checked-symbolic", i18n.mark("Checkbox") },
 };
 
 /// In `Document.Markup` order
@@ -202,6 +211,9 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
 
     const shape_group = toggleGroup(&shape_specs);
     c.adw_wrap_box_append(options, ui.cast(*c.GtkWidget, shape_group));
+
+    const field_group = toggleGroup(&field_specs);
+    c.adw_wrap_box_append(options, ui.cast(*c.GtkWidget, field_group));
 
     const font_box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 4);
     var family_names: [font_families.len + 1]?[*:0]const u8 = undefined;
@@ -278,6 +290,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
         .swatches = swatches,
         .markup_group = markup_group,
         .shape_group = shape_group,
+        .field_group = field_group,
         .font_box = font_box,
         .font_family = ui.cast(*c.GtkDropDown, font_family),
         .font_size = ui.cast(*c.GtkSpinButton, font_size),
@@ -303,6 +316,7 @@ pub fn create(on_event: *const fn (?*anyopaque, Event) void, userdata: ?*anyopaq
     }
     ui.connect(markup_group, "notify::active", &onMarkupNotify, self);
     ui.connect(shape_group, "notify::active", &onShapeNotify, self);
+    ui.connect(field_group, "notify::active", &onFieldNotify, self);
     ui.connect(font_family, "notify::selected", &onFontNotify, self);
     ui.connect(font_size, "value-changed", &onFontSizeChanged, self);
     ui.connect(width_spin, "value-changed", &onStrokeWidthChanged, self);
@@ -400,13 +414,14 @@ pub fn setTool(self: *Bar, tool: Tool) void {
 /// Show the options for `kind` without changing the tool, e.g. for a selected annotation
 pub fn showOptions(self: *Bar, kind: Tool) void {
     self.has_options = kind != .select and kind != .select_area and kind != .edit_text and kind != .image;
-    // Every tool with options takes a colour
-    c.gtk_widget_set_visible(self.color_box, @intFromBool(self.has_options));
+    // Every tool with options takes a colour, but fields, drawn as readers draw them
+    c.gtk_widget_set_visible(self.color_box, @intFromBool(self.has_options and kind != .form_field));
     c.gtk_widget_set_tooltip_text(self.color_btn, if (kind == .redact) tr("Redaction Color") else tr("Annotation Color"));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.markup_group), @intFromBool(kind == .highlight));
     // Shape choice is only for the Shapes tool, not a selected shape
     const shapes_tool = self.activeTool() == .shape;
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.shape_group), @intFromBool(kind == .shape and shapes_tool));
+    c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.field_group), @intFromBool(kind == .form_field and self.activeTool() == .form_field));
     c.gtk_widget_set_visible(self.font_box, @intFromBool(kind == .freetext));
     c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, self.width_spin), @intFromBool(kind == .ink or kind == .shape));
     c.gtk_widget_set_visible(self.apply_btn, @intFromBool(kind == .redact));
@@ -451,6 +466,12 @@ pub fn setShape(self: *Bar, shape: Document.Shape) void {
     self.updating = true;
     defer self.updating = false;
     c.adw_toggle_group_set_active(self.shape_group, @backingInt(shape));
+}
+
+pub fn setField(self: *Bar, kind: Document.FieldKind) void {
+    self.updating = true;
+    defer self.updating = false;
+    c.adw_toggle_group_set_active(self.field_group, @backingInt(kind));
 }
 
 pub fn setMarkup(self: *Bar, markup: Document.Markup) void {
@@ -569,6 +590,12 @@ fn onShapeNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque)
     const index = c.adw_toggle_group_get_active(group);
     if (index >= shape_specs.len) return;
     ui.cast(*Bar, data.?).emit(.{ .shape = @fromBackingInt(@as(u8, @intCast(index))) });
+}
+
+fn onFieldNotify(group: *c.AdwToggleGroup, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
+    const index = c.adw_toggle_group_get_active(group);
+    if (index >= field_specs.len) return;
+    ui.cast(*Bar, data.?).emit(.{ .field = @fromBackingInt(@as(u8, @intCast(index))) });
 }
 
 fn onFontNotify(_: *c.GtkDropDown, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {

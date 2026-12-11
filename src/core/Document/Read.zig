@@ -238,6 +238,25 @@ fn pageAnnot(self: Read, allocator: Allocator, a: *mc.pdf_annot, kind: mc.enum_p
     return info;
 }
 
+/// Field `obj_num`'s name, tooltip and flags. Free with `Document.freeFieldProps`.
+pub fn fieldProps(self: Read, allocator: Allocator, index: usize, obj_num: i32) Error!Document.FieldProps {
+    const fz = self.fz;
+    const page = try self.loadPage(index);
+    defer mc.pdf_drop_page(fz, page);
+    const widget = mupdf.findAnnot(fz, page, obj_num) orelse return mupdf.fail(fz, "No such field");
+    const obj = mc.pdf_annot_obj(fz, widget);
+    const ff = try self.call(.pdf_field_flags, .{obj});
+    const field_name = try self.dupeText(allocator, obj, "T");
+    errdefer allocator.free(field_name);
+    return .{
+        .name = field_name,
+        .tooltip = try self.dupeText(allocator, obj, "TU"),
+        .read_only = ff & (1 << 0) != 0,
+        .required = ff & (1 << 1) != 0,
+        .multiline = ff & (1 << 12) != 0,
+    };
+}
+
 /// What choice field `obj_num` offers, in order. Free with `Document.freeChoiceOptions`.
 pub fn choiceOptions(self: Read, allocator: Allocator, index: usize, obj_num: i32) Error![]Document.ChoiceOption {
     const fz = self.fz;
@@ -267,6 +286,12 @@ pub fn choiceOptions(self: Read, allocator: Allocator, index: usize, obj_num: i3
         list.appendAssumeCapacity(.{ .label = l, .value = v });
     }
     return list.toOwnedSlice(allocator);
+}
+
+/// Text string `key` of `obj`, empty if absent
+fn dupeText(self: Read, allocator: Allocator, obj: ?*mc.pdf_obj, comptime key: []const u8) Error![:0]u8 {
+    const s = try self.call(.pdf_dict_get_text_string, .{ obj, mupdf.pdfName(key) });
+    return allocator.dupeSentinel(u8, if (s == null) "" else std.mem.span(s), 0);
 }
 
 fn dupeNonEmpty(allocator: Allocator, s: [*c]const u8) Allocator.Error!?[:0]u8 {
