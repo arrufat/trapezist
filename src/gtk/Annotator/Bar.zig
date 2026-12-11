@@ -338,32 +338,33 @@ pub fn setNarrow(self: *Bar, narrow: bool) void {
     if (narrow == self.narrow) return;
     self.narrow = narrow;
     const orientation: c.GtkOrientation = if (narrow) c.GTK_ORIENTATION_HORIZONTAL else c.GTK_ORIENTATION_VERTICAL;
-    const to: *c.GtkWidget = if (narrow) ui.cast(*c.GtkWidget, self.main_row) else ui.cast(*c.GtkWidget, self.strip_box);
-    for (self.tools) |group| moveTo(ui.cast(*c.GtkWidget, group), to);
+    for (self.tools) |group| self.placeTool(ui.cast(*c.GtkWidget, group));
     for (self.tools) |group| c.gtk_orientable_set_orientation(ui.cast(*c.GtkOrientable, group), orientation);
-    moveTo(self.undo_box, to);
+    self.placeTool(self.undo_box);
     c.gtk_orientable_set_orientation(ui.cast(*c.GtkOrientable, self.undo_box), orientation);
     // At the foot of the column; in rows, after the tools
     c.gtk_widget_set_vexpand(self.undo_box, @intFromBool(!narrow));
     c.gtk_widget_set_valign(self.undo_box, if (narrow) c.GTK_ALIGN_FILL else c.GTK_ALIGN_END);
-    moveTo(self.save_btn, to);
+    self.placeTool(self.save_btn);
     c.gtk_widget_set_visible(self.save_btn, @intFromBool(!narrow));
-    moveTo(self.options, if (narrow) ui.cast(*c.GtkWidget, self.options_row) else self.pill);
+    _ = c.g_object_ref(self.options);
+    defer c.g_object_unref(self.options);
+    unparent(self.options);
+    c.gtk_box_append(if (narrow) self.options_row else ui.cast(*c.GtkBox, self.pill), self.options);
     self.sync();
 }
 
-/// Move `w` to the end of `to`, a box or a wrap box
-fn moveTo(w: *c.GtkWidget, to: *c.GtkWidget) void {
+/// Move `w` to the end of the tools' rows when narrow, else of the column
+fn placeTool(self: *Bar, w: *c.GtkWidget) void {
     _ = c.g_object_ref(w);
     defer c.g_object_unref(w);
-    if (c.gtk_widget_get_parent(w)) |from| {
-        if (isWrapBox(from)) c.adw_wrap_box_remove(ui.cast(*c.AdwWrapBox, from), w) else c.gtk_box_remove(ui.cast(*c.GtkBox, from), w);
-    }
-    if (isWrapBox(to)) c.adw_wrap_box_append(ui.cast(*c.AdwWrapBox, to), w) else c.gtk_box_append(ui.cast(*c.GtkBox, to), w);
+    unparent(w);
+    if (self.narrow) c.adw_wrap_box_append(self.main_row, w) else c.gtk_box_append(self.strip_box, w);
 }
 
-fn isWrapBox(w: *c.GtkWidget) bool {
-    return c.g_type_check_instance_is_a(@ptrCast(w), c.adw_wrap_box_get_type()) != 0;
+/// All a box's or a wrap box's remove does
+fn unparent(w: *c.GtkWidget) void {
+    if (c.gtk_widget_get_parent(w) != null) c.gtk_widget_unparent(w);
 }
 
 /// Children in rows, centered, each as wide as they are, wrapping when they don't fit
