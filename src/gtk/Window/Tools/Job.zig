@@ -49,10 +49,8 @@ task: Task,
 /// Owned
 sources: [][:0]u8,
 dest: [:0]u8,
-/// Opens the sources; for Compare, the old version
-password: tools.password.Secret = .{},
-/// For Compare: opens the new version
-password2: tools.password.Secret = .{},
+/// Owned: open each of `sources`, empty for none
+passwords: []tools.password.Secret,
 /// The one source's size, before it may be written over
 before: ?u64 = null,
 /// Set on the thread: sources, or parts of one, done and not
@@ -100,8 +98,24 @@ fn tally(job: *Job, out: Document.Files.Outcome) void {
     if (out.failed > 0) job.setError();
 }
 
+fn password(job: *const Job, index: usize) ?[:0]const u8 {
+    return job.passwords[index].nonEmpty();
+}
+
+/// The sources with their passwords; caller frees
+fn withPasswords(job: *const Job) ?[]Document.Files.Source {
+    const list = job.allocator.alloc(Document.Files.Source, job.sources.len) catch return null;
+    for (list, job.sources, 0..) |*s, path, i| s.* = .{ .path = path, .password = job.password(i) };
+    return list;
+}
+
 fn runRewrite(job: *Job, kind: Tools.Kind, opts: Document.Files.RewriteOptions) void {
-    job.tally(Document.Files.rewriteAll(job.io, job.ctx, job.sources, job.dest, kind.suffix(), job.password.nonEmpty(), opts));
+    const sources = job.withPasswords() orelse {
+        job.failed = job.sources.len;
+        return;
+    };
+    defer job.allocator.free(sources);
+    job.tally(Document.Files.rewriteAll(job.io, job.ctx, sources, job.dest, kind.suffix(), opts));
 }
 
 pub fn canceled(job: *const Job) bool {
@@ -121,7 +135,7 @@ fn runRecognize(job: *Job, opts: recognize.Options) void {
             continue;
         };
         // Pages read are many and large: not the window's allocator, on this thread
-        _ = Document.recognizeFile(std.heap.c_allocator, job.io, src, path, job.password.nonEmpty(), .{
+        _ = Document.recognizeFile(std.heap.c_allocator, job.io, src, path, job.password(i), .{
             .ocr = .{ .language = opts.language, .data_dir = recognize.dataDir(), .cancel = &job.cancel },
             .skip_text = opts.skip_text,
         }) catch |err| {
@@ -136,14 +150,14 @@ fn runRecognize(job: *Job, opts: recognize.Options) void {
 }
 
 fn runRemoveRecognized(job: *Job) void {
-    for (job.sources) |src| {
+    for (job.sources, 0..) |src, i| {
         if (job.canceled()) return;
         var buf: [std.fs.max_path_bytes]u8 = undefined;
         const path = job.ocrDest(&buf, src, Tools.no_ocr_suffix) orelse {
             job.failed += 1;
             continue;
         };
-        _ = Document.removeTextLayersFile(std.heap.c_allocator, job.io, src, path, job.password.nonEmpty()) catch |err| {
+        _ = Document.removeTextLayersFile(std.heap.c_allocator, job.io, src, path, job.password(i)) catch |err| {
             std.log.warn("couldn't remove the recognized text of {s}: {s}", .{ src, @errorName(err) });
             job.failed += 1;
             continue;
@@ -153,14 +167,12 @@ fn runRemoveRecognized(job: *Job) void {
 }
 
 fn runMerge(job: *Job) void {
-    const ptrs = job.allocator.alloc([*:0]const u8, job.sources.len) catch {
+    const sources = job.withPasswords() orelse {
         job.failed = 1;
         return;
     };
-    defer job.allocator.free(ptrs);
-    for (job.sources, ptrs) |s, *p| p.* = s.ptr;
-
-    Document.Files.merge(job.io, job.ctx, ptrs, job.password.nonEmpty(), job.dest) catch {
+    defer job.allocator.free(sources);
+    Document.Files.merge(job.io, job.ctx, sources, job.dest) catch {
         job.failed = 1;
         job.setError();
         return;
@@ -179,17 +191,15 @@ fn runSplit(job: *Job, opts: tools.split.Options, page_count: usize) void {
         .every_n => .{ .every = opts.every_n },
         .each_page => .each_page,
     };
-    job.tally(Document.Files.split(job.allocator, job.io, job.ctx, job.sources[0], job.password.nonEmpty(), page_count, how, job.dest));
+    job.tally(Document.Files.split(job.allocator, job.io, job.ctx, job.sources[0], job.password(0), page_count, how, job.dest));
 }
 
 fn runCompare(job: *Job, labels: Document.Files.CompareLabels) void {
     const summary = Document.Files.compare(
         job.io,
         job.ctx,
-        job.sources[0],
-        job.password.nonEmpty(),
-        job.sources[1],
-        job.password2.nonEmpty(),
+        .{ .path = job.sources[0], .password = job.password(0) },
+        .{ .path = job.sources[1], .password = job.password(1) },
         job.dest,
         labels,
         &job.cancel,

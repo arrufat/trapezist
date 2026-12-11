@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 const mc = @import("mupdf_c");
 const mupdf = @import("../mupdf.zig");
 const Edit = @import("Edit.zig");
+const Files = @import("Files.zig");
 
 const Context = mc.fz_context;
 const Pdf = mc.pdf_document;
@@ -82,11 +83,11 @@ pub fn extractPagesFromFile(fz: *Context, src: [*:0]const u8, password: ?[*:0]co
 
 /// Merge all pages of `sources`, in order, into a new PDF at `dest`, opening any protected
 /// ones with `password`
-pub fn mergeFiles(fz: *Context, sources: []const [*:0]const u8, password: ?[*:0]const u8, dest: [*:0]const u8) mupdf.Error!void {
+pub fn mergeFiles(fz: *Context, sources: []const Files.Source, dest: [*:0]const u8) mupdf.Error!void {
     const dst = try mupdf.call(fz, .pdf_create_document, .{}) orelse return mupdf.fail(fz, "Out of memory");
     defer mc.pdf_drop_document(fz, dst);
-    for (sources) |src_path| {
-        const src = try openUnlocked(fz, src_path, password);
+    for (sources) |source| {
+        const src = try openUnlocked(fz, source.path.ptr, Files.cPassword(source.password));
         defer mc.pdf_drop_document(fz, src);
         const map = try mupdf.call(fz, .pdf_new_graft_map, .{dst});
         defer mc.pdf_drop_graft_map(fz, map);

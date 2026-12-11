@@ -1987,7 +1987,7 @@ test "Files.merge and Files.extractPages operate on PDFs on disk" {
 
     try std.testing.expectEqual(@as(usize, 4), try Document.Files.pageCount(ctx, src_a, null));
     try Document.Files.extractPages(alloc, io, ctx, src_a, null, &.{ 0, 3 }, src_b);
-    try Document.Files.merge(io, ctx, &.{ src_b.ptr, src_a.ptr }, null, merged);
+    try Document.Files.merge(io, ctx, &.{ .{ .path = src_b }, .{ .path = src_a } }, merged);
 
     const out = try Document.open(alloc, io, merged, null, &err_buf);
     defer out.deinit();
@@ -1999,7 +1999,7 @@ test "Files.merge and Files.extractPages operate on PDFs on disk" {
     try expectWidths(split_doc, &.{ 400, 100 });
 }
 
-test "Files.merge opens protected PDFs with the password given" {
+test "Files.merge opens each protected PDF with its own password" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();
     var err_buf: [256]u8 = @splat(0);
@@ -2016,8 +2016,20 @@ test "Files.merge opens protected PDFs with the password given" {
     defer Document.freeContext(ctx);
     try Document.Files.rewrite(io, ctx, plain, locked, null, .{ .encryption = .{ .protect = .{ .user_password = "secret" } } });
 
-    try std.testing.expectError(error.MergeFailed, Document.Files.merge(io, ctx, &.{ locked.ptr, plain.ptr }, null, merged));
-    try Document.Files.merge(io, ctx, &.{ locked.ptr, plain.ptr }, "secret", merged);
+    try std.testing.expectError(error.MergeFailed, Document.Files.merge(io, ctx, &.{ .{ .path = locked }, .{ .path = plain } }, merged));
+    try Document.Files.merge(io, ctx, &.{ .{ .path = locked, .password = "secret" }, .{ .path = plain } }, merged);
+    {
+        const doc = try Document.open(alloc, io, merged, null, &err_buf);
+        defer doc.deinit();
+        try expectWidths(doc, &.{ 100, 200, 300, 400, 100, 200, 300, 400 });
+    }
+
+    // Each with its own password
+    const other = tmpPath("trapezist_merge_other.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io, other) catch {};
+    try Document.Files.rewrite(io, ctx, plain, other, null, .{ .encryption = .{ .protect = .{ .user_password = "other" } } });
+    try std.testing.expectError(error.MergeFailed, Document.Files.merge(io, ctx, &.{ .{ .path = locked, .password = "secret" }, .{ .path = other, .password = "secret" } }, merged));
+    try Document.Files.merge(io, ctx, &.{ .{ .path = locked, .password = "secret" }, .{ .path = other, .password = "other" } }, merged);
     const doc = try Document.open(alloc, io, merged, null, &err_buf);
     defer doc.deinit();
     try expectWidths(doc, &.{ 100, 200, 300, 400, 100, 200, 300, 400 });
@@ -4693,10 +4705,10 @@ test "Files.compare marks replacements, insertions, and removed pages with annot
     const ctx = Document.Files.newContext() orelse return error.OutOfMemory;
     defer Document.freeContext(ctx);
 
-    try std.testing.expectError(error.OpenFailed, Document.Files.compare(io, ctx, tmpPath("trapezist_does_not_exist.pdf"), null, new_path, null, out_path, .{}, null));
-    try std.testing.expectError(error.NoText, Document.Files.compare(io, ctx, empty_path, null, new_path, null, out_path, .{}, null));
+    try std.testing.expectError(error.OpenFailed, Document.Files.compare(io, ctx, .{ .path = tmpPath("trapezist_does_not_exist.pdf") }, .{ .path = new_path }, out_path, .{}, null));
+    try std.testing.expectError(error.NoText, Document.Files.compare(io, ctx, .{ .path = empty_path }, .{ .path = new_path }, out_path, .{}, null));
 
-    const summary = try Document.Files.compare(io, ctx, old_path, null, new_path, null, out_path, .{}, null);
+    const summary = try Document.Files.compare(io, ctx, .{ .path = old_path }, .{ .path = new_path }, out_path, .{}, null);
     try std.testing.expectEqual(@as(usize, 1), summary.replaced);
     try std.testing.expectEqual(@as(usize, 1), summary.inserted);
     try std.testing.expectEqual(@as(usize, 1), summary.deleted);
@@ -4764,7 +4776,7 @@ test "Files.compare joins hyphenated words across line breaks and honors custom 
     const ctx = Document.Files.newContext() orelse return error.OutOfMemory;
     defer Document.freeContext(ctx);
 
-    const same = try Document.Files.compare(io, ctx, hyph_path, null, flat_path, null, out_path, .{}, null);
+    const same = try Document.Files.compare(io, ctx, .{ .path = hyph_path }, .{ .path = flat_path }, out_path, .{}, null);
     try std.testing.expectEqual(@as(usize, 0), same.totalChanges());
 
     // Reordered labels
@@ -4772,7 +4784,7 @@ test "Files.compare joins hyphenated words across line breaks and honors custom 
         .replaced = "New %2$s (was %1$s)",
         .page_pair = "S %d/%d",
     };
-    const changed = try Document.Files.compare(io, ctx, hyph_path, null, diff_path, null, out_path, labels, null);
+    const changed = try Document.Files.compare(io, ctx, .{ .path = hyph_path }, .{ .path = diff_path }, out_path, labels, null);
     try std.testing.expectEqual(@as(usize, 1), changed.replaced);
 
     const report = try Document.open(alloc, io, out_path, null, &err_buf);

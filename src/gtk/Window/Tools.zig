@@ -164,13 +164,13 @@ secrets: tools.password.Options = .{},
 sources: std.ArrayList([:0]u8) = .empty,
 /// `sources` is the open document's file
 from_doc: bool = false,
-/// Opens a file chosen on the start page, as entered to unlock it, or the open document,
-/// as it was opened; for Compare, the old version
-password: tools.password.Secret = .{},
-/// For Compare: opens the new version
-password2: tools.password.Secret = .{},
-/// For Compare: the source whose password is being asked
+/// Opens each of `sources`, as entered to unlock it or as the open document was opened;
+/// empty when it isn't protected
+passwords: std.ArrayList(tools.password.Secret) = .empty,
+/// The source whose password is being asked
 unlocking: usize = 0,
+/// Goes on once every source is unlocked
+after_unlock: *const fn (*Tools) void = forget,
 /// Owner password, needed to change protection on a PDF with restrictions; empty when
 /// the file's own password suffices
 owner: tools.password.Secret = .{},
@@ -216,8 +216,6 @@ fn forget(self: *Tools) void {
     self.from_doc = false;
     self.secrets.clear();
     self.owner.clear();
-    self.password.clear();
-    self.password2.clear();
     self.pending = .merge;
 }
 
@@ -225,12 +223,25 @@ fn dropSources(self: *Tools) void {
     const a = self.window().allocator;
     for (self.sources.items) |p| a.free(p);
     self.sources.clearRetainingCapacity();
+    for (self.passwords.items) |*s| s.clear();
+    self.passwords.clearRetainingCapacity();
 }
 
-/// Run on `paths`, copied, instead
+/// Run on `paths`, copied, instead, keeping the passwords of those already there
 fn setSources(self: *Tools, paths: []const [:0]const u8) bool {
     const a = self.window().allocator;
+    // Sized at once, as growing would leave passwords in the memory freed
+    var passwords: std.ArrayList(tools.password.Secret) = .empty;
+    passwords.ensureTotalCapacityPrecise(a, paths.len) catch return false;
+    for (paths) |p| {
+        const kept = for (self.sources.items, self.passwords.items) |old, pw| {
+            if (std.mem.eql(u8, old, p)) break pw;
+        } else tools.password.Secret{};
+        passwords.appendAssumeCapacity(kept);
+    }
     self.dropSources();
+    self.passwords.deinit(a);
+    self.passwords = passwords;
     for (paths) |p| {
         const dup = a.dupeSentinel(u8, p, 0) catch return false;
         self.sources.append(a, dup) catch {
@@ -249,7 +260,7 @@ fn useDocument(self: *Tools) bool {
     const path = w.session.path orelse return false;
     if (!self.setSources(&.{path})) return false;
     self.from_doc = true;
-    if (w.session.password) |pw| self.password.set(pw);
+    if (w.session.password) |pw| self.passwords.items[0].set(pw);
     return true;
 }
 
@@ -261,6 +272,46 @@ fn useSelected(self: *Tools, pdf_only: bool) bool {
     defer paths.deinit(w.allocator);
     if (paths.items.len == 0 or !self.ready()) return false;
     return self.setSources(paths.items);
+}
+
+fn passwordOf(self: *Tools, index: usize) ?[:0]const u8 {
+    return self.passwords.items[index].nonEmpty();
+}
+
+/// Ask for the password of each protected source not yet unlocked, then go on with `then`
+fn unlockSources(self: *Tools, then: *const fn (*Tools) void) void {
+    self.after_unlock = then;
+    self.unlockFrom(0);
+}
+
+fn unlockFrom(self: *Tools, index: usize) void {
+    for (self.sources.items[index..], self.passwords.items[index..], index..) |path, pw, i| {
+        if (pw.len > 0 or !needsPassword(path)) continue;
+        self.unlocking = i;
+        var buf: [256]u8 = undefined;
+        const body = i18n.print(&buf, tr("Enter the password to open %s."), .{ui.basename(path).ptr});
+        return dialogs.promptPassword(self.parent(), body.ptr, Tools, self, onSourcePassword);
+    }
+    self.after_unlock(self);
+}
+
+fn needsPassword(path: [:0]const u8) bool {
+    const ctx = Document.Files.newContext() orelse return false;
+    defer Document.freeContext(ctx);
+    const info = Document.Files.inspect(ctx, path) orelse return false;
+    return info.needs_password;
+}
+
+fn onSourcePassword(self: *Tools, pw: [:0]const u8) void {
+    const index = self.unlocking;
+    const ctx = Document.Files.newContext() orelse return self.forget();
+    defer Document.freeContext(ctx);
+    _ = Document.Files.pageCount(ctx, self.sources.items[index], pw) catch {
+        self.forget();
+        return self.window().showToast(tr("Incorrect password"));
+    };
+    self.passwords.items[index].set(pw);
+    self.unlockFrom(index + 1);
 }
 
 /// The file's name without its extension
@@ -307,13 +358,16 @@ pub fn rewrite(self: *Tools, kind: Kind) void {
     const w = self.window();
     if (w.doc) |doc| {
         if (kind == .unprotect and !doc.isEncrypted()) return;
-        if (self.useDocument()) self.showRewrite(kind);
-    } else if (self.useSelected(true)) self.showRewrite(kind);
+        if (!self.useDocument()) return;
+    } else if (!self.useSelected(true)) return;
+    self.pending = .{ .rewrite = .{ .kind = kind, .opts = .{} } };
+    self.unlockSources(showRewrite);
 }
 
-fn showRewrite(self: *Tools, kind: Kind) void {
+fn showRewrite(self: *Tools) void {
+    if (self.pending != .rewrite) return;
+    const kind = self.pending.rewrite.kind;
     const w = self.window();
-    self.pending = .{ .rewrite = .{ .kind = kind, .opts = .{} } };
     const a = w.allocator;
     const dirty_doc = self.dirty();
     switch (kind) {
@@ -333,10 +387,10 @@ fn showRewrite(self: *Tools, kind: Kind) void {
             } else null;
             tools.repair.show(a, self.parent(), dirty_doc, broken, Tools, self, onRepairChosen);
         },
-        .protect, .unprotect => self.unlock(kind),
-        .n_up => tools.n_up.show(a, w.io, self.parent(), self.sources.items, self.password.nonEmpty(), dirty_doc, Tools, self, onNUpChosen),
-        .cut => tools.cut.show(a, w.io, self.parent(), self.sources.items, self.password.nonEmpty(), dirty_doc, Tools, self, onCutChosen),
-        .poster => tools.poster.show(a, w.io, self.parent(), self.sources.items, self.password.nonEmpty(), dirty_doc, Tools, self, onPosterChosen),
+        .protect, .unprotect => self.unlockOwner(),
+        .n_up => tools.n_up.show(a, w.io, self.parent(), self.sources.items, self.passwordOf(0), dirty_doc, Tools, self, onNUpChosen),
+        .cut => tools.cut.show(a, w.io, self.parent(), self.sources.items, self.passwordOf(0), dirty_doc, Tools, self, onCutChosen),
+        .poster => tools.poster.show(a, w.io, self.parent(), self.sources.items, self.passwordOf(0), dirty_doc, Tools, self, onPosterChosen),
         .watermark, .bates => watermarks.show(a, self.parent(), if (kind == .bates) .bates else .watermark, .{ .files = .{ .io = w.io, .paths = self.sources.items } }, Tools, self, onMarksChosen),
     }
 }
@@ -351,7 +405,10 @@ fn onMarksChosen(self: *Tools, opts: watermarks.Options) void {
         .bates = if (opts.kind == .bates) .{ .start = opts.start, .digits = opts.digits } else null,
     };
     marks.setText(opts.text);
-    self.rewriteTo(.{ .marks = marks });
+    if (self.pending != .rewrite) return;
+    self.pending.rewrite.opts = .{ .marks = marks };
+    // Files added in the dialog may be protected
+    self.unlockSources(askRewriteDest);
 }
 
 fn onNUpChosen(self: *Tools, opts: tools.n_up.Options) void {
@@ -378,22 +435,13 @@ fn onRepairChosen(self: *Tools, opts: tools.repair.Options) void {
     self.rewriteTo(.{ .redraw_fields = opts.redraw_fields });
 }
 
-/// Ask for the owner password if the open PDF has restrictions, or for the password of a
-/// protected file to unlock, then go on
-fn unlock(self: *Tools, kind: Kind) void {
+/// Ask for the owner password if the open PDF has restrictions, then go on
+fn unlockOwner(self: *Tools) void {
+    if (!self.from_doc) return self.unlocked();
     const w = self.window();
-    const path = self.sources.items[0];
-    if (self.from_doc) {
-        const doc = w.doc orelse return;
-        if (doc.isUnrestricted(path, w.session.password) catch false) return self.unlocked();
-        return dialogs.promptPassword(self.parent(), tr("Enter the permissions password to change the protection."), Tools, self, onOwnerPassword);
-    }
-    if (kind == .unprotect and self.sources.items.len == 1) if (Document.Files.newContext()) |ctx| {
-        defer Document.freeContext(ctx);
-        if (Document.Files.inspect(ctx, path)) |info| if (info.needs_password)
-            return dialogs.promptPassword(self.parent(), tr("Enter the password to remove protection."), Tools, self, onFilePassword);
-    };
-    self.unlocked();
+    const doc = w.doc orelse return;
+    if (doc.isUnrestricted(self.sources.items[0], w.session.password) catch false) return self.unlocked();
+    dialogs.promptPassword(self.parent(), tr("Enter the permissions password to change the protection."), Tools, self, onOwnerPassword);
 }
 
 fn onOwnerPassword(self: *Tools, pw: [:0]const u8) void {
@@ -404,11 +452,6 @@ fn onOwnerPassword(self: *Tools, pw: [:0]const u8) void {
         return w.showToast(tr("Incorrect permissions password"));
     }
     self.owner.set(pw);
-    self.unlocked();
-}
-
-fn onFilePassword(self: *Tools, pw: [:0]const u8) void {
-    self.password.set(pw);
     self.unlocked();
 }
 
@@ -433,9 +476,14 @@ fn onProtectChosen(self: *Tools, opts: tools.password.Options) void {
 /// Ask where to write the copy, named after the file, or the copies
 fn rewriteTo(self: *Tools, opts: Document.Files.RewriteOptions) void {
     if (self.pending != .rewrite) return;
-    const rw = &self.pending.rewrite;
-    rw.opts = opts;
-    self.askPdfDest(rw.kind.title(), rw.kind.suffix(), self.sources.items.len > 1);
+    self.pending.rewrite.opts = opts;
+    self.askRewriteDest();
+}
+
+fn askRewriteDest(self: *Tools) void {
+    if (self.pending != .rewrite) return;
+    const kind = self.pending.rewrite.kind;
+    self.askPdfDest(kind.title(), kind.suffix(), self.sources.items.len > 1);
 }
 
 // ---- Recognize Text ----
@@ -443,6 +491,10 @@ fn rewriteTo(self: *Tools, opts: Document.Files.RewriteOptions) void {
 /// Recognize Text on the PDFs selected on the start page, writing copies
 pub fn recognizeFiles(self: *Tools) void {
     if (!recognize.available() or !self.useSelected(true)) return;
+    self.unlockSources(showRecognize);
+}
+
+fn showRecognize(self: *Tools) void {
     recognize.show(self.window().allocator, self.parent(), null, Tools, self, onRecognizeChosen);
 }
 
@@ -456,6 +508,10 @@ fn onRecognizeChosen(self: *Tools, opts: recognize.Options) void {
 pub fn removeRecognizedFiles(self: *Tools) void {
     if (!self.useSelected(true)) return;
     self.pending = .remove_recognized;
+    self.unlockSources(askRemoveRecognizedDest);
+}
+
+fn askRemoveRecognizedDest(self: *Tools) void {
     self.askPdfDest(tr("Save PDF Without Recognized Text"), no_ocr_suffix, self.sources.items.len > 1);
 }
 
@@ -497,6 +553,10 @@ pub fn merge(self: *Tools) void {
 fn onMergeChosen(self: *Tools, opts: tools.merge.Options) void {
     if (opts.paths.len < 2 or !self.setSources(opts.paths)) return self.forget();
     self.pending = .merge;
+    self.unlockSources(askMergeDest);
+}
+
+fn askMergeDest(self: *Tools) void {
     self.askDest(tr("Save Merged PDF"), false, "merged.pdf");
 }
 
@@ -509,7 +569,7 @@ pub fn split(self: *Tools) void {
     }
     var paths = w.start_page.selectedPaths(w.allocator, true);
     defer paths.deinit(w.allocator);
-    if (paths.items.len == 1 and self.ready() and self.setSources(paths.items)) self.showSplit();
+    if (paths.items.len == 1 and self.ready() and self.setSources(paths.items)) self.unlockSources(showSplit);
 }
 
 fn showSplit(self: *Tools) void {
@@ -520,7 +580,7 @@ fn showSplit(self: *Tools) void {
         return w.showToast(tr("Couldn't open the PDF"));
     };
     defer Document.freeContext(ctx);
-    const count = Document.Files.pageCount(ctx, path, self.password.nonEmpty()) catch {
+    const count = Document.Files.pageCount(ctx, path, self.passwordOf(0)) catch {
         self.forget();
         return w.showToast(tr("Couldn't read the PDF. It may be password protected."));
     };
@@ -562,23 +622,15 @@ pub fn compare(self: *Tools) void {
 }
 
 fn onCompareChosen(self: *Tools, opts: tools.compare.Options) void {
-    const w = self.window();
-    var open_pw: tools.password.Secret = .{};
-    defer open_pw.clear();
-    if (self.from_doc) open_pw = self.password;
-    self.password.clear();
-    self.password2.clear();
-
-    const open_path = if (self.from_doc) w.session.path else null;
-    const old_is_open = if (open_path) |p| std.mem.eql(u8, p, opts.old) else false;
-    const new_is_open = if (open_path) |p| std.mem.eql(u8, p, opts.new) else false;
-    self.from_doc = old_is_open or new_is_open;
-    if (old_is_open) self.password = open_pw;
-    if (new_is_open) self.password2 = open_pw;
-
+    const open_path = if (self.from_doc) self.window().session.path else null;
+    self.from_doc = if (open_path) |p| std.mem.eql(u8, p, opts.old) or std.mem.eql(u8, p, opts.new) else false;
     if (!self.setSources(&.{ opts.old, opts.new })) return self.forget();
     self.pending = .{ .compare = compareLabels() };
-    self.unlockCompare(0);
+    self.unlockSources(askCompareDest);
+}
+
+fn askCompareDest(self: *Tools) void {
+    self.askPdfDest(tr("Save Comparison"), "compared", false);
 }
 
 fn compareLabels() Document.Files.CompareLabels {
@@ -598,39 +650,6 @@ fn compareLabels() Document.Files.CompareLabels {
         // Translators: the comparison's title; the old file's name, then the new one's
         .title = std.mem.span(tr("Comparison of %s and %s")),
     };
-}
-
-/// Opens source `index` of a comparison
-fn compareSecret(self: *Tools, index: usize) *tools.password.Secret {
-    return if (index == 0) &self.password else &self.password2;
-}
-
-/// Ask for the password of each locked source from `index` on, then where to write
-fn unlockCompare(self: *Tools, index: usize) void {
-    if (index >= self.sources.items.len) return self.askPdfDest(tr("Save Comparison"), "compared", false);
-    const path = self.sources.items[index];
-    if (self.compareSecret(index).len == 0) if (Document.Files.newContext()) |ctx| {
-        defer Document.freeContext(ctx);
-        if (Document.Files.inspect(ctx, path)) |info| if (info.needs_password) {
-            self.unlocking = index;
-            var buf: [256]u8 = undefined;
-            const body = i18n.print(&buf, tr("Enter the password to open %s."), .{ui.basename(path).ptr});
-            return dialogs.promptPassword(self.parent(), body.ptr, Tools, self, onComparePassword);
-        };
-    };
-    self.unlockCompare(index + 1);
-}
-
-fn onComparePassword(self: *Tools, pw: [:0]const u8) void {
-    const index = self.unlocking;
-    const ctx = Document.Files.newContext() orelse return self.forget();
-    defer Document.freeContext(ctx);
-    _ = Document.Files.pageCount(ctx, self.sources.items[index], pw) catch {
-        self.forget();
-        return self.window().showToast(tr("Incorrect password"));
-    };
-    self.compareSecret(index).set(pw);
-    self.unlockCompare(index + 1);
 }
 
 // ---- Export ----
@@ -775,6 +794,9 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
     // Taken from the sources kept while choosing
     const sources = try self.sources.toOwnedSlice(a);
     errdefer self.sources = .fromOwnedSlice(sources);
+    const passwords = try self.passwords.toOwnedSlice(a);
+    errdefer self.passwords = .fromOwnedSlice(passwords);
+    if (self.owner.len > 0) passwords[0] = self.owner;
 
     const n = sources.len;
     const n_c: c_int = @intCast(n);
@@ -809,14 +831,9 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
         .task = task,
         .sources = sources,
         .dest = dest_copy,
-        .password = if (self.owner.len > 0) self.owner else self.password,
-        .password2 = self.password2,
+        .passwords = passwords,
         .before = if (n == 1) ui.fileSize(sources[0]) else null,
     };
-    errdefer {
-        job.password.clear();
-        job.password2.clear();
-    }
     job.thread = try std.Thread.spawn(.{}, Job.run, .{job});
     self.job = job;
     w.syncToolActions();
@@ -839,6 +856,7 @@ pub fn deinit(self: *Tools) void {
     }
     self.forget();
     self.sources.deinit(self.window().allocator);
+    self.passwords.deinit(self.window().allocator);
 }
 
 fn endJob(self: *Tools, job: *Job) void {
@@ -849,8 +867,8 @@ fn endJob(self: *Tools, job: *Job) void {
     self.job_done = null;
     self.window().progress.hide(job);
     Document.freeContext(job.ctx);
-    job.password.clear();
-    job.password2.clear();
+    for (job.passwords) |*s| s.clear();
+    a.free(job.passwords);
     for (job.sources) |s| a.free(s);
     a.free(job.sources);
     a.free(job.dest);

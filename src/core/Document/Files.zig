@@ -35,6 +35,12 @@ pub const Beside = struct {
     }
 };
 
+/// A PDF on disk, and the password that opens it if it's protected
+pub const Source = struct {
+    path: [:0]const u8,
+    password: ?[:0]const u8 = null,
+};
+
 /// A password for MuPDF
 pub fn cPassword(password_z: ?[:0]const u8) ?[*:0]const u8 {
     return if (password_z) |p| p.ptr else null;
@@ -231,13 +237,12 @@ fn rewriteWith(ctx: *mupdf.Ctx, src: Write.Source, password_z: ?[:0]const u8, de
 }
 
 /// Merge all pages of `sources`, in order, into a new PDF at `dest_path_z`, written beside
-/// it, then moved over it; on any thread. Protected sources open with `password_z`
-pub fn merge(io: Io, ctx: *mupdf.Ctx, sources: []const [*:0]const u8, password_z: ?[:0]const u8, dest_path_z: [:0]const u8) !void {
-    const pw = cPassword(password_z);
+/// it, then moved over it; on any thread
+pub fn merge(io: Io, ctx: *mupdf.Ctx, sources: []const Source, dest_path_z: [:0]const u8) !void {
     var beside: Beside = try .init(dest_path_z);
     errdefer beside.abandon(io);
     const tmp = beside.path();
-    Write.mergeFiles(mupdf.context(ctx), sources, pw, tmp.ptr) catch return error.MergeFailed;
+    Write.mergeFiles(mupdf.context(ctx), sources, tmp.ptr) catch return error.MergeFailed;
     beside.commit(io, dest_path_z) catch return error.MergeFailed;
 }
 
@@ -432,18 +437,18 @@ pub fn destFor(buf: []u8, single: bool, dest: [:0]const u8, comptime fmt: []cons
 
 /// Rewrite each of `sources`: to `dest` for one, else into the folder `dest`, named after
 /// each with `suffix`. Bates numbers go on from one file to the next
-pub fn rewriteAll(io: Io, ctx: *mupdf.Ctx, sources: []const [:0]const u8, dest: [:0]const u8, suffix: []const u8, password_z: ?[:0]const u8, given: RewriteOptions) Outcome {
+pub fn rewriteAll(io: Io, ctx: *mupdf.Ctx, sources: []const Source, dest: [:0]const u8, suffix: []const u8, given: RewriteOptions) Outcome {
     var opts = given;
     var out: Outcome = .{};
     for (sources) |src| {
         var buf: [std.fs.max_path_bytes]u8 = undefined;
-        const path = destFor(&buf, sources.len == 1, dest, "{s}-{s}.pdf", .{ Io.Dir.path.stem(src), suffix }) orelse {
+        const path = destFor(&buf, sources.len == 1, dest, "{s}-{s}.pdf", .{ Io.Dir.path.stem(src.path), suffix }) orelse {
             out.failed += 1;
             continue;
         };
         var count: usize = 0;
         opts.page_count = &count;
-        const written = rewrite(io, ctx, src, path, password_z, opts);
+        const written = rewrite(io, ctx, src.path, path, src.password, opts);
         if (written) |_| {
             if (opts.marks) |*m| if (m.bates) |*b| {
                 b.start += count;

@@ -59,10 +59,8 @@ pub const Error = error{
 pub fn compare(
     io: Io,
     ctx: *mupdf.Ctx,
-    old_path_z: [:0]const u8,
-    old_pw_z: ?[:0]const u8,
-    new_path_z: [:0]const u8,
-    new_pw_z: ?[:0]const u8,
+    old: Files.Source,
+    new: Files.Source,
     dest_path_z: [:0]const u8,
     labels: Labels,
     cancel: diff.Cancel,
@@ -72,8 +70,8 @@ pub fn compare(
     const summary = try compareTo(
         std.heap.c_allocator,
         ctx,
-        .{ .path = old_path_z, .password = Files.cPassword(old_pw_z) },
-        .{ .path = new_path_z, .password = Files.cPassword(new_pw_z) },
+        old,
+        new,
         beside.path(),
         labels,
         cancel,
@@ -82,9 +80,7 @@ pub fn compare(
     return summary;
 }
 
-const File = struct { path: [:0]const u8, password: ?[*:0]const u8 };
-
-fn compareTo(allocator: Allocator, ctx: *mupdf.Ctx, old: File, new: File, dest_path: [:0]const u8, labels: Labels, cancel: diff.Cancel) Error!Summary {
+fn compareTo(allocator: Allocator, ctx: *mupdf.Ctx, old: Files.Source, new: Files.Source, dest_path: [:0]const u8, labels: Labels, cancel: diff.Cancel) Error!Summary {
     const fz = mupdf.context(ctx);
     if (diff.isCanceled(cancel)) return error.Canceled;
 
@@ -111,7 +107,7 @@ fn compareTo(allocator: Allocator, ctx: *mupdf.Ctx, old: File, new: File, dest_p
     const sheets = try diff.pairPages(allocator, runs, old_words.pages.items, new_words.pages.items, old_words.page_count, new_words.page_count);
     defer allocator.free(sheets);
 
-    const new_doc = Write.openUnlocked(fz, new.path.ptr, new.password) catch return error.OpenFailed;
+    const new_doc = Write.openUnlocked(fz, new.path.ptr, Files.cPassword(new.password)) catch return error.OpenFailed;
     defer mc.pdf_drop_document(fz, new_doc);
     var sides = [2]Side{
         .{ .doc = old_doc, .words = &old_words, .annot_type = mc.PDF_ANNOT_STRIKE_OUT, .rgb = .{ 0.85, 0.15, 0.15 } },
@@ -139,7 +135,7 @@ fn compareTo(allocator: Allocator, ctx: *mupdf.Ctx, old: File, new: File, dest_p
 const Reader = struct {
     allocator: Allocator,
     ctx: *mupdf.Ctx,
-    file: File,
+    file: Files.Source,
     cancel: diff.Cancel,
     words: WordList = .{},
     err: ?Error = null,
@@ -275,8 +271,8 @@ fn plainPunct(cp: u21) ?u8 {
 }
 
 /// The words of `file` into `out`; the document stays open for the caller to drop
-fn readWords(allocator: Allocator, fz: *Context, file: File, out: *WordList, cancel: diff.Cancel) Error!*Pdf {
-    const doc = Write.openUnlocked(fz, file.path.ptr, file.password) catch return error.OpenFailed;
+fn readWords(allocator: Allocator, fz: *Context, file: Files.Source, out: *WordList, cancel: diff.Cancel) Error!*Pdf {
+    const doc = Write.openUnlocked(fz, file.path.ptr, Files.cPassword(file.password)) catch return error.OpenFailed;
     errdefer mc.pdf_drop_document(fz, doc);
     out.page_count = @intCast(mupdf.call(fz, .pdf_count_pages, .{doc}) catch return error.OpenFailed);
     var opts: mc.fz_stext_options = .{ .flags = mc.FZ_STEXT_DEHYPHENATE };
