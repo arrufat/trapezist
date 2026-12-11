@@ -4777,7 +4777,9 @@ test "Files.compare joins hyphenated words across line breaks and honors custom 
     defer Document.freeContext(ctx);
 
     const same = try Document.Files.compare(io, ctx, .{ .path = hyph_path }, .{ .path = flat_path }, out_path, .{}, null);
-    try std.testing.expectEqual(@as(usize, 0), same.totalChanges());
+    try std.testing.expect(same.identical());
+    // Nothing written for identical files
+    try std.testing.expectError(error.FileNotFound, std.Io.Dir.accessAbsolute(io, out_path, .{}));
 
     // Reordered labels
     const labels: Document.Files.CompareLabels = .{

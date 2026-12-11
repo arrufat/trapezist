@@ -935,6 +935,12 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
         else
             i18n.print(&buf, i18n.trn("Created %d PDF in %s", "Created %d PDFs in %s", job.succeeded), .{ ok_c, name })),
         .compare => {
+            if (job.compare_summary.identical()) {
+                const names = .{ ui.basename(job.sources[0]).ptr, ui.basename(job.sources[1]).ptr };
+                // Translators: the old file's name, then the new one's
+                const body = i18n.print(&buf, tr("The text of “%s” and “%s” is the same. No report was saved."), names);
+                return dialogs.showMessage(self.parent(), tr("No Differences"), body.ptr);
+            }
             const target = if (w.doc != null)
                 Window.create(w.allocator, w.io, cast(*c.AdwApplication, c.gtk_window_get_application(self.parentWindow()))) catch w
             else
@@ -942,6 +948,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
             target.session.open(job.dest);
             const total = job.compare_summary.totalChanges();
             if (total == 0) {
+                // Pages added or removed without text
                 target.showToast(tr("No differences in the text"));
             } else {
                 target.showToast(i18n.print(&buf, i18n.trn("Found %d change", "Found %d changes", total), .{@as(c_int, @intCast(total))}));

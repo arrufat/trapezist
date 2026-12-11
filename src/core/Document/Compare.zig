@@ -25,6 +25,11 @@ pub const Summary = struct {
     pub fn totalChanges(self: Summary) usize {
         return self.inserted + self.deleted + self.replaced;
     }
+
+    /// Same words on pages that pair up: no report is written
+    pub fn identical(self: Summary) bool {
+        return self.totalChanges() == 0 and self.pages_added == 0 and self.pages_removed == 0;
+    }
 };
 
 /// Texts of the bookmarks, notes and title, translated: printf formats taking `%s` and
@@ -54,8 +59,8 @@ pub const Error = error{
     OutOfMemory,
 };
 
-/// Compare `old_path_z` with `new_path_z` into a report at `dest_path_z`, written beside
-/// it first. On any thread, with its own `ctx`.
+/// Compare `old` with `new` into a report at `dest_path_z`, written beside it first,
+/// unless they're identical. On any thread, with its own `ctx`.
 pub fn compare(
     io: Io,
     ctx: *mupdf.Ctx,
@@ -76,6 +81,10 @@ pub fn compare(
         labels,
         cancel,
     );
+    if (summary.identical()) {
+        beside.abandon(io);
+        return summary;
+    }
     beside.commit(io, dest_path_z) catch return error.CompareFailed;
     return summary;
 }
@@ -106,6 +115,8 @@ fn compareTo(allocator: Allocator, ctx: *mupdf.Ctx, old: Files.Source, new: File
     defer allocator.free(changes);
     const sheets = try diff.pairPages(allocator, runs, old_words.pages.items, new_words.pages.items, old_words.page_count, new_words.page_count);
     defer allocator.free(sheets);
+    const summary = summarize(changes, sheets);
+    if (summary.identical()) return summary;
 
     const new_doc = Write.openUnlocked(fz, new.path.ptr, Files.cPassword(new.password)) catch return error.OpenFailed;
     defer mc.pdf_drop_document(fz, new_doc);
@@ -128,7 +139,7 @@ fn compareTo(allocator: Allocator, ctx: *mupdf.Ctx, old: Files.Source, new: File
         error.MuPdf => error.CompareFailed,
         error.Canceled, error.OutOfMemory => |other| other,
     };
-    return summarize(changes, sheets);
+    return summary;
 }
 
 /// Reads one version on a thread of its own
