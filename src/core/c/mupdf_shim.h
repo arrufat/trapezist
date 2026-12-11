@@ -214,6 +214,9 @@ extern "C" {
     GET(pdf_obj *, pdf_resolve_indirect, (fz_context *fz, pdf_obj *ref), (fz, ref)) \
     GET(int, pdf_array_len, (fz_context *fz, pdf_obj *array), (fz, array)) \
     GET(pdf_obj *, pdf_array_get, (fz_context *fz, pdf_obj *array, int i), (fz, array, i)) \
+    DO(pdf_array_delete, (fz_context *fz, pdf_obj *array, int i), (fz, array, i)) \
+    GET(pdf_obj *, pdf_new_name, (fz_context *fz, const char *str), (fz, str)) \
+    GET(pdf_obj *, pdf_button_field_on_state, (fz_context *fz, pdf_obj *field), (fz, field)) \
     GET(const char *, pdf_to_name, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     GET(pdf_obj *, pdf_dict_getp, (fz_context *fz, pdf_obj *obj, const char *path), (fz, obj, path)) \
     GET(int, pdf_annot_has_author, (fz_context *fz, pdf_annot *annot), (fz, annot)) \

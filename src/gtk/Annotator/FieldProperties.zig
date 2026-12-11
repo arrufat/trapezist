@@ -1,5 +1,6 @@
 //! Field Properties: a form field's name, tooltip, and whether it is required, read-only
-//! or, for text, multiline; a drop-down's entries too
+//! or, for text, multiline; a drop-down's entries too, and a radio button's value. A
+//! radio button's name, tooltip and flags are its group's.
 const std = @import("std");
 const c = @import("c");
 const Document = @import("core").Document;
@@ -31,6 +32,8 @@ const State = struct {
     read_only: *c.AdwSwitchRow,
     /// Text fields only
     multiline: ?*c.AdwSwitchRow,
+    /// Radio buttons only
+    value: ?*c.AdwEntryRow = null,
     /// Choice fields only
     entries_group: ?*c.AdwPreferencesGroup = null,
     entries: std.ArrayList(Entry) = .empty,
@@ -44,6 +47,7 @@ pub fn show(window: *Window, ref: Document.AnnotRef) void {
     const props = doc.fieldProps(gpa, ref.page_index, ref.obj_num) catch return window.showDocError(tr("Couldn't read the field"));
     defer Document.freeFieldProps(gpa, props);
     const choice = field.widget_type == .choice;
+    const radio = field.widget_type == .radiobutton;
     const options: []Document.ChoiceOption = if (choice)
         doc.choiceOptions(gpa, ref.page_index, ref.obj_num) catch return window.showDocError(tr("Couldn't read the field"))
     else
@@ -65,13 +69,21 @@ pub fn show(window: *Window, ref: Document.AnnotRef) void {
         .window = window,
         .ref = ref,
         .alert = alert,
-        .name = rows.entryRow(group, tr("Name"), props.name.ptr),
+        .name = rows.entryRow(group, if (radio) tr("Group Name") else tr("Name"), props.name.ptr),
         // Translators: text that readers show on pointing at the field
         .tooltip = rows.entryRow(group, tr("Tooltip"), props.tooltip.ptr),
         .required = rows.switchRow(group, tr("Required"), tr("Must be filled in before the form is sent"), props.required),
         .read_only = rows.switchRow(group, tr("Read Only"), tr("Can't be changed when filling in the form"), props.read_only),
         .multiline = if (field.widget_type == .text) rows.switchRow(group, tr("Multiline"), tr("Text wraps onto several lines"), props.multiline) else null,
     };
+    if (radio) {
+        const button = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
+        c.adw_preferences_group_set_title(button, tr("This Button"));
+        // Translators: what the form stores when this radio button is chosen
+        state.value = rows.entryRow(button, tr("Value"), props.value.ptr);
+        c.gtk_box_append(ui.cast(*c.GtkBox, box), ui.cast(*c.GtkWidget, button));
+        ui.connect(state.value.?, "changed", &onNameChanged, state);
+    }
     // Freed with the dialog, as "closed" may come before "response"
     c.g_object_set_data_full(ui.cast(*c.GObject, alert), "tpz-state", state, &freeState);
 
@@ -143,10 +155,12 @@ fn textOf(row: *c.AdwEntryRow) [:0]const u8 {
     return std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, row)));
 }
 
-/// A field needs a name
+/// A field needs a name, and a radio button a value
 fn onNameChanged(_: *c.GtkEditable, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
-    c.adw_alert_dialog_set_response_enabled(state.alert, "apply", @intFromBool(std.mem.trim(u8, textOf(state.name), " ").len > 0));
+    const named = std.mem.trim(u8, textOf(state.name), " ").len > 0;
+    const valued = if (state.value) |v| std.mem.trim(u8, textOf(v), " ").len > 0 else true;
+    c.adw_alert_dialog_set_response_enabled(state.alert, "apply", @intFromBool(named and valued));
 }
 
 fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) callconv(.c) void {
@@ -169,6 +183,7 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
         .required = rows.isOn(state.required),
         .read_only = rows.isOn(state.read_only),
         .multiline = if (state.multiline) |m| rows.isOn(m) else false,
+        .value = if (state.value) |v| textOf(v) else "",
     }, if (state.entries_group != null) options.items else null) catch w.showDocError(tr("Couldn't change the field"));
 }
 

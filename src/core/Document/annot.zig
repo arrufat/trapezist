@@ -93,7 +93,7 @@ pub const WidgetType = enum {
 };
 
 /// The kinds of form field that can be added
-pub const FieldKind = enum(u8) { text, checkbox, dropdown };
+pub const FieldKind = enum(u8) { text, checkbox, radio, dropdown };
 
 /// What a form field says of itself, beyond its value. `name` and `tooltip` are owned
 /// by whoever read them; free with `freeFieldProps`.
@@ -105,11 +105,14 @@ pub const FieldProps = struct {
     required: bool = false,
     /// Text fields only
     multiline: bool = false,
+    /// Radio buttons only: what its group stores when it is chosen
+    value: [:0]const u8 = "",
 };
 
 pub fn freeFieldProps(allocator: Allocator, props: FieldProps) void {
     allocator.free(props.name);
     allocator.free(props.tooltip);
+    allocator.free(props.value);
 }
 
 /// An entry of a choice field: what it shows, and what choosing it stores

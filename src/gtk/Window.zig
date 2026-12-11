@@ -2086,7 +2086,10 @@ fn onAnnotBarEvent(userdata: ?*anyopaque, event: Annotator.Bar.Event) void {
         .color => |rgb| self.annotator.setColor(rgb),
         .markup => |m| self.annotator.setMarkupKind(m),
         .shape => |s| self.annotator.setShapeKind(s),
-        .field => |k| self.annotator.field_kind = k,
+        .field => |k| {
+            self.annotator.field_kind = k;
+            self.annotator.radio_join = null;
+        },
         .font => |f| self.annotator.setFont(f.family, f.size),
         .stroke_width => |w| self.annotator.setStrokeWidth(w),
         .overlay_text => |t| self.annotator.setOverlayText(t),

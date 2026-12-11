@@ -137,6 +137,7 @@ const shape_specs = [_]ToggleSpec{
 const field_specs = [_]ToggleSpec{
     .{ "field-text-symbolic", i18n.mark("Text Field") },
     .{ "checkbox-checked-symbolic", i18n.mark("Checkbox") },
+    .{ "radio-checked-symbolic", i18n.mark("Radio Button") },
     .{ "field-dropdown-symbolic", i18n.mark("Drop-Down List") },
 };
 

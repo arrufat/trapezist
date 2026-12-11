@@ -250,12 +250,18 @@ pub fn fieldProps(self: Read, allocator: Allocator, index: usize, obj_num: i32) 
     defer mc.pdf_drop_page(fz, page);
     const widget = mupdf.findAnnot(fz, page, obj_num) orelse return mupdf.fail(fz, "No such field");
     const obj = mc.pdf_annot_obj(fz, widget);
+    const field = try mupdf.fieldOf(fz, obj.?);
     const ff = try self.call(.pdf_field_flags, .{obj});
-    const field_name = try self.dupeText(allocator, obj, "T");
+    const field_name = try self.dupeText(allocator, field, "T");
     errdefer allocator.free(field_name);
+    const tooltip = try self.dupeText(allocator, field, "TU");
+    errdefer allocator.free(tooltip);
+    const radio = try self.call(.pdf_widget_type, .{widget}) == mc.PDF_WIDGET_TYPE_RADIOBUTTON;
+    const on = if (radio) try mupdf.toName(fz, try self.call(.pdf_button_field_on_state, .{obj})) else "";
     return .{
         .name = field_name,
-        .tooltip = try self.dupeText(allocator, obj, "TU"),
+        .tooltip = tooltip,
+        .value = try allocator.dupeSentinel(u8, on, 0),
         .read_only = ff & (1 << 0) != 0,
         .required = ff & (1 << 1) != 0,
         .multiline = ff & (1 << 12) != 0,

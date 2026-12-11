@@ -3394,10 +3394,11 @@ pub fn toggleWidget(
     self.notify(.all_pages);
 }
 
-/// A new form field of `kind` filling `rect` (points); returns its object number
-pub fn addField(self: *Document, page_index: usize, kind: FieldKind, rect: geometry.RectPt) !i32 {
+/// A new form field of `kind` filling `rect` (points); a radio button joins the group of
+/// radio button `join` on the page. Returns its object number.
+pub fn addField(self: *Document, page_index: usize, kind: FieldKind, rect: geometry.RectPt, join: ?i32) !i32 {
     if (!(rect.x1 > rect.x0 and rect.y1 > rect.y0)) return error.AnnotFailed;
-    const obj = try self.editStep("Add Field", false, error.AnnotFailed, Edit.addField, .{ page_index, kind, mc.fz_rect{ .x0 = rect.x0, .y0 = rect.y0, .x1 = rect.x1, .y1 = rect.y1 } });
+    const obj = try self.editStep("Add Field", false, error.AnnotFailed, Edit.addField, .{ page_index, kind, mc.fz_rect{ .x0 = rect.x0, .y0 = rect.y0, .x1 = rect.x1, .y1 = rect.y1 }, join });
     self.edited(page_index);
     return obj;
 }

@@ -297,6 +297,14 @@ fn findAnnotItem(fz: *Context, page: *c.pdf_page, obj_num: i32) ?AnnotsInOrder.I
     return null;
 }
 
+/// The form field widget `obj` belongs to, which holds its name: itself, or the nearest
+/// parent with a /T, as a radio button's group
+pub fn fieldOf(fz: *Context, obj: *Obj) Error!*Obj {
+    var field = obj;
+    while (try get(fz, field, "T") == null) field = try get(fz, field, "Parent") orelse break;
+    return field;
+}
+
 /// Annotation or form widget `obj_num` of `page` (MuPDF lists them apart); never throws
 pub fn findAnnot(fz: *Context, page: *c.pdf_page, obj_num: i32) ?*c.pdf_annot {
     return if (findAnnotItem(fz, page, obj_num)) |item| item.annot else null;

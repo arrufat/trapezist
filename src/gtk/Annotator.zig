@@ -173,6 +173,9 @@ shape_kind: Document.Shape = .arrow,
 shape_width: f32 = 2.0,
 /// What the Form Field tool adds
 field_kind: Document.FieldKind = .text,
+/// The radio button selected last, whose group a new one joins; forgotten on Esc, on
+/// choosing a tool, or on clicking an empty place with Select
+radio_join: ?Document.AnnotRef = null,
 /// A shape, or a box to redact, being dragged out between two page points
 area: ?AreaDraft = null,
 /// A polygon being placed corner by corner with the Shapes tool
@@ -250,6 +253,7 @@ pub fn setTool(self: *Annotator, tool: Tool) void {
     self.finishPolygon();
     if (tool != self.tool) self.commitInk();
     self.tool = tool;
+    self.radio_join = null;
     if (tool != .select) self.selected = null;
     w.annot_bar.setTool(tool);
     self.syncBar();
@@ -539,6 +543,9 @@ pub fn select(self: *Annotator, ref: ?AnnotRef) void {
     const same = if (self.selected) |cur| if (ref) |r| cur.eql(r) else false else ref == null;
     if (same) return;
     self.selected = ref;
+    if (self.selectedAnnot()) |sel| if (sel.annot.widget_type == .radiobutton) {
+        self.radio_join = ref;
+    };
     self.syncBar();
     Canvas.queueDraw(self.window().canvas);
 }
@@ -677,7 +684,10 @@ pub fn onKey(self: *Annotator, keyval: c.guint, state: c.GdkModifierType) bool {
     };
     if ((ctrl or alt) and !arrow) return false;
     switch (keyval) {
-        c.GDK_KEY_Escape => self.select(null),
+        c.GDK_KEY_Escape => {
+            self.radio_join = null;
+            self.select(null);
+        },
         c.GDK_KEY_Delete, c.GDK_KEY_BackSpace => if (self.inEditMode()) self.delete(sel.ref()) else return false,
         c.GDK_KEY_Return, c.GDK_KEY_KP_Enter => return self.activate(sel),
         c.GDK_KEY_Left, c.GDK_KEY_Right, c.GDK_KEY_Up, c.GDK_KEY_Down => {
@@ -1138,7 +1148,7 @@ fn drawRedactArea(self: *Annotator, snapshot: draw.Snapshot, page_index: usize, 
 fn defaultFieldSize(kind: Document.FieldKind) PointPt {
     return switch (kind) {
         .text, .dropdown => .{ .x = 150, .y = 20 },
-        .checkbox => .{ .x = 12, .y = 12 },
+        .checkbox, .radio => .{ .x = 12, .y = 12 },
     };
 }
 
@@ -1178,8 +1188,8 @@ fn commitFieldArea(self: *Annotator) void {
         rect = .{ .x0 = area.start.x, .y0 = area.start.y, .x1 = area.start.x + size.x, .y1 = area.start.y + size.y };
         return self.addField(area.page, rect.shiftedOnto(self.window().layout.page_sizes_pt[area.page]));
     }
-    // Checkboxes are drawn square
-    if (self.field_kind == .checkbox) {
+    // Checkboxes and radio buttons are drawn square
+    if (self.field_kind == .checkbox or self.field_kind == .radio) {
         const side = @min(rect.x1 - rect.x0, rect.y1 - rect.y0);
         rect.x1 = rect.x0 + side;
         rect.y1 = rect.y0 + side;
@@ -1190,7 +1200,9 @@ fn commitFieldArea(self: *Annotator) void {
 fn addField(self: *Annotator, page: usize, rect: SelectionRect) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    const obj = doc.addField(page, self.field_kind, rect) catch return w.showDocError(tr("Couldn't add the field"));
+    // Clicking on builds a group; Esc first starts another
+    const join: ?i32 = if (self.radio_join) |r| if (r.page_index == page) r.obj_num else null else null;
+    const obj = doc.addField(page, self.field_kind, rect, join) catch return w.showDocError(tr("Couldn't add the field"));
     self.keepAdded(.{ .page_index = page, .obj_num = obj });
 }
 
@@ -1438,6 +1450,7 @@ pub fn click(self: *Annotator, n_press: c_int, x: f64, y: f64) bool {
     }
 
     const hit = self.annotAtViewport(x, y, true) orelse {
+        self.radio_join = null;
         self.select(null);
         return false;
     };

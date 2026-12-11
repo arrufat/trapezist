@@ -285,6 +285,8 @@ pub fn editAnnot(self: Edit, page_index: usize, obj_num: i32, fields: Fields, sp
 const ff_read_only: i64 = 1 << 0;
 const ff_required: i64 = 1 << 1;
 const ff_multiline: i64 = 1 << 12;
+const ff_no_toggle_to_off: i64 = 1 << 14;
+const ff_radio: i64 = 1 << 15;
 const ff_combo: i64 = 1 << 17;
 
 /// The document's AcroForm field list, made if missing
@@ -306,31 +308,42 @@ pub fn fieldFontSize(height: f32) f32 {
 }
 
 /// A new field of `kind` filling `rect`, named after its kind ("Text0", "Check1"…),
-/// with a thin black border on white. Returns its object number. By hand, as MuPDF
-/// has no call for it; see above.
-pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: Rect) Error!i32 {
+/// with a thin black border on white. A radio button joins the group of radio button
+/// `join` on the page, if given, else starts a group ("Radio0"…). Returns its object
+/// number. By hand, as MuPDF has no call for it; see above.
+pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: Rect, join: ?i32) Error!i32 {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
+    const group: ?*Obj = if (kind == .radio) try self.radioGroup(page, join) else null;
+    defer if (group) |g| mc.pdf_drop_obj(self.fz, g);
     // Not createAnnot: a widget's /T is its name, not its author
     const annot: *Annot = (try self.call(.pdf_create_annot, .{ page, mc.PDF_ANNOT_WIDGET })).?;
     defer mc.pdf_drop_annot(self.fz, annot);
     const obj = mc.pdf_annot_obj(self.fz, annot);
 
-    var buf: [32:0]u8 = @splat(0);
-    try self.call(.pdf_create_field_name, .{ self.pdf, @as([*:0]const u8, switch (kind) {
-        .text => "Text",
-        .checkbox => "Check",
-        .dropdown => "Choice",
-    }), &buf, buf.len });
-    try self.call(.pdf_dict_put_text_string, .{ obj, name("T"), &buf });
-    try self.call(.pdf_array_push, .{ try self.formFields(), obj });
+    if (group) |g| {
+        // A button of its group's field, named by it
+        try self.call(.pdf_dict_put, .{ obj, name("Parent"), g });
+        const kids = try mupdf.get(self.fz, g, "Kids") orelse (try self.call(.pdf_dict_put_array, .{ g, name("Kids"), @as(c_int, 1) })).?;
+        try self.call(.pdf_array_push, .{ kids, obj });
+    } else {
+        var buf: [32:0]u8 = @splat(0);
+        try self.call(.pdf_create_field_name, .{ self.pdf, @as([*:0]const u8, switch (kind) {
+            .text => "Text",
+            .checkbox => "Check",
+            .radio => unreachable,
+            .dropdown => "Choice",
+        }), &buf, buf.len });
+        try self.call(.pdf_dict_put_text_string, .{ obj, name("T"), &buf });
+        try self.call(.pdf_array_push, .{ try self.formFields(), obj });
+    }
 
     try self.call(.pdf_set_annot_rect, .{ annot, rect });
     // A size fitting the box's height, not 0: MuPDF's auto size makes a line of text
     // as tall as the box. A checkbox's mark fits its box whatever the size.
     var da: [32:0]u8 = @splat(0);
     _ = std.fmt.bufPrint(&da, "/Helv {d} Tf 0 g", .{switch (kind) {
-        .checkbox => 0,
+        .checkbox, .radio => 0,
         .text, .dropdown => fieldFontSize(rect.y1 - rect.y0),
     }}) catch unreachable;
     try self.call(.pdf_dict_put_text_string, .{ obj, name("DA"), &da });
@@ -347,6 +360,11 @@ pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: R
             try self.call(.pdf_dict_put, .{ obj, name("V"), name("Off") });
             try self.call(.pdf_dict_put, .{ obj, name("AS"), name("Off") });
         },
+        // Each button needs an on state of its own, or choosing one would choose all
+        .radio => {
+            var value: [32:0]u8 = @splat(0);
+            try self.setOnState(annot, try self.newOnState(group.?, &value), false);
+        },
         // Entries are added from its properties
         .dropdown => {
             try self.call(.pdf_dict_put, .{ obj, name("FT"), name("Ch") });
@@ -358,30 +376,94 @@ pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: R
     return self.objNum(annot);
 }
 
+/// The radio group of radio button `join` on `page`, else a new one in the form; owned
+fn radioGroup(self: Edit, page: *Page, join: ?i32) Error!*Obj {
+    if (join) |j| if (mupdf.findAnnot(self.fz, page, j)) |a| {
+        const parent = try mupdf.get(self.fz, mc.pdf_annot_obj(self.fz, a), "Parent");
+        if (parent) |p| if (try self.call(.pdf_field_flags, .{p}) & ff_radio != 0) return mc.pdf_keep_obj(self.fz, p).?;
+    };
+    const dict = (try self.call(.pdf_new_dict, .{ self.pdf, @as(c_int, 5) })).?;
+    defer mc.pdf_drop_obj(self.fz, dict);
+    var buf: [32:0]u8 = @splat(0);
+    try self.call(.pdf_create_field_name, .{ self.pdf, "Radio", &buf, buf.len });
+    try self.call(.pdf_dict_put_text_string, .{ dict, name("T"), &buf });
+    try self.call(.pdf_dict_put, .{ dict, name("FT"), name("Btn") });
+    // Choosing the chosen one keeps it, as readers expect of radio buttons
+    try self.call(.pdf_dict_put_int, .{ dict, name("Ff"), ff_radio | ff_no_toggle_to_off });
+    try self.call(.pdf_dict_put, .{ dict, name("V"), name("Off") });
+    _ = try self.call(.pdf_dict_put_array, .{ dict, name("Kids"), @as(c_int, 2) });
+    const group = (try self.call(.pdf_add_object, .{ self.pdf, dict })).?;
+    errdefer mc.pdf_drop_obj(self.fz, group);
+    try self.call(.pdf_array_push, .{ try self.formFields(), group });
+    return group;
+}
+
+/// An on state ("Choice1"…) none of `group`'s buttons has, in `buf`
+fn newOnState(self: Edit, group: *Obj, buf: *[32:0]u8) Error![:0]const u8 {
+    const kids = try mupdf.get(self.fz, group, "Kids");
+    const count = try mupdf.arrayLen(self.fz, kids);
+    var n = count;
+    while (true) : (n += 1) {
+        const value = std.fmt.bufPrintSentinel(buf, "Choice{d}", .{n}, 0) catch unreachable;
+        for (0..count) |i| {
+            const kid = try self.call(.pdf_array_get, .{ kids, @as(c_int, @intCast(i)) });
+            const on = try self.call(.pdf_button_field_on_state, .{kid});
+            if (std.mem.eql(u8, try mupdf.toName(self.fz, on), value)) break;
+        } else return value;
+    }
+}
+
+/// Button `annot`'s on state, named `value`, chosen or not. MuPDF takes the on state from
+/// the appearance's names, so a placeholder names it until MuPDF redraws the button.
+fn setOnState(self: Edit, annot: *Annot, value: [:0]const u8, chosen: bool) Error!void {
+    const obj = mc.pdf_annot_obj(self.fz, annot);
+    const on = (try self.call(.pdf_new_name, .{value.ptr})).?;
+    defer mc.pdf_drop_obj(self.fz, on);
+    const ap = (try self.call(.pdf_dict_put_dict, .{ obj, name("AP"), @as(c_int, 1) })).?;
+    const normal = (try self.call(.pdf_dict_put_dict, .{ ap, name("N"), @as(c_int, 2) })).?;
+    _ = try self.call(.pdf_dict_put_dict, .{ normal, on, @as(c_int, 0) });
+    try self.call(.pdf_dict_put, .{ obj, name("AS"), if (chosen) on else name("Off") });
+    mc.pdf_annot_request_resynthesis(self.fz, annot);
+}
+
 /// Sets field `obj_num`'s name, tooltip and flags, and a choice field's entries unless
-/// `options` is null. Multiline applies to text fields only.
+/// `options` is null. Multiline applies to text fields only. A radio button's name,
+/// tooltip and flags are its group's.
 pub fn setFieldProps(self: Edit, page_index: usize, obj_num: i32, props: Document.FieldProps, options: ?[]const Document.ChoiceOption) Error!void {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
     const annot = try self.findAnnot(page, obj_num);
     if (try self.annotType(annot) != mc.PDF_ANNOT_WIDGET) return self.fail("Not a form field");
     const obj = mc.pdf_annot_obj(self.fz, annot);
+    const field = try mupdf.fieldOf(self.fz, obj.?);
     if (props.name.len == 0) return self.fail("A field needs a name");
-    try self.call(.pdf_dict_put_text_string, .{ obj, name("T"), props.name.ptr });
+    try self.call(.pdf_dict_put_text_string, .{ field, name("T"), props.name.ptr });
     if (props.tooltip.len > 0) {
-        try self.call(.pdf_dict_put_text_string, .{ obj, name("TU"), props.tooltip.ptr });
+        try self.call(.pdf_dict_put_text_string, .{ field, name("TU"), props.tooltip.ptr });
     } else {
-        try self.call(.pdf_dict_del, .{ obj, name("TU") });
+        try self.call(.pdf_dict_del, .{ field, name("TU") });
     }
-    const text = try self.call(.pdf_widget_type, .{annot}) == mc.PDF_WIDGET_TYPE_TEXT;
+    const widget_type = try self.call(.pdf_widget_type, .{annot});
     var ff: i64 = try self.call(.pdf_field_flags, .{obj});
     ff &= ~(ff_read_only | ff_required | ff_multiline);
     if (props.read_only) ff |= ff_read_only;
     if (props.required) ff |= ff_required;
-    if (props.multiline and text) ff |= ff_multiline;
-    try self.call(.pdf_dict_put_int, .{ obj, name("Ff"), ff });
+    if (props.multiline and widget_type == mc.PDF_WIDGET_TYPE_TEXT) ff |= ff_multiline;
+    try self.call(.pdf_dict_put_int, .{ field, name("Ff"), ff });
+    if (widget_type == mc.PDF_WIDGET_TYPE_RADIOBUTTON and props.value.len > 0) try self.setRadioValue(annot, field, props.value);
     if (options) |opts| try self.setChoiceOptions(annot, opts);
     try self.call(.pdf_update_annot, .{annot});
+}
+
+/// Radio button `annot` of group `field` stores `value` when chosen
+fn setRadioValue(self: Edit, annot: *Annot, field: *Obj, value: [:0]const u8) Error!void {
+    const obj = mc.pdf_annot_obj(self.fz, annot);
+    const old = try self.call(.pdf_button_field_on_state, .{obj});
+    if (std.mem.eql(u8, try mupdf.toName(self.fz, old), value)) return;
+    const as = try mupdf.get(self.fz, obj, "AS");
+    const chosen = as != null and !try mupdf.isName(self.fz, as, "Off");
+    try self.setOnState(annot, value, chosen);
+    if (chosen) try self.call(.pdf_dict_put, .{ field, name("V"), try mupdf.get(self.fz, obj, "AS") });
 }
 
 /// A choice field's /Opt: plain text where an entry stores what it shows, else
@@ -712,11 +794,27 @@ pub fn remark(self: Edit, page_index: usize, obj_num: i32, t: AnnotType, rgb: [3
 pub fn deleteAnnots(self: Edit, page_index: usize, obj_nums: []const i32) Error!void {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
-    try self.call(.pdf_delete_annot, .{ page, try self.findAnnot(page, obj_nums[0]) });
+    try self.deleteAnnot(page, try self.findAnnot(page, obj_nums[0]));
     for (obj_nums[1..]) |obj| {
-        if (mupdf.findAnnot(self.fz, page, obj)) |annot| try self.call(.pdf_delete_annot, .{ page, annot });
+        if (mupdf.findAnnot(self.fz, page, obj)) |annot| try self.deleteAnnot(page, annot);
     }
     try self.call(.pdf_update_page, .{page});
+}
+
+/// Delete `annot`, and the radio group it was the last button of
+fn deleteAnnot(self: Edit, page: *Page, annot: *Annot) Error!void {
+    const parent = if (try mupdf.get(self.fz, mc.pdf_annot_obj(self.fz, annot), "Parent")) |p| mc.pdf_keep_obj(self.fz, p) else null;
+    defer if (parent) |p| mc.pdf_drop_obj(self.fz, p);
+    try self.call(.pdf_delete_annot, .{ page, annot });
+    const group = parent orelse return;
+    if (try mupdf.arrayLen(self.fz, try mupdf.get(self.fz, group, "Kids")) > 0) return;
+    // MuPDF takes the button out of the form, but not a group left empty. By hand; see
+    // "Form fields".
+    const fields = try self.formFields();
+    for (0..try mupdf.arrayLen(self.fz, fields)) |i| {
+        const f = try self.call(.pdf_array_get, .{ fields, @as(c_int, @intCast(i)) });
+        if (mc.pdf_to_num(self.fz, f) == mc.pdf_to_num(self.fz, group)) return self.call(.pdf_array_delete, .{ fields, @as(c_int, @intCast(i)) });
+    }
 }
 
 /// See `transform`

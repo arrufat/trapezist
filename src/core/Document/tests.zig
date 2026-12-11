@@ -2233,10 +2233,10 @@ test "form fields are added, named, filled, given properties, undone and saved" 
     {
         const doc = try Document.open(alloc, io, path, null, &err_buf);
         defer doc.deinit();
-        try std.testing.expectError(error.AnnotFailed, doc.addField(0, .text, .{ .x0 = 10, .y0 = 10, .x1 = 10, .y1 = 30 }));
-        const text = try doc.addField(0, .text, .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 92 });
-        const check = try doc.addField(0, .checkbox, .{ .x0 = 72, .y0 = 120, .x1 = 84, .y1 = 132 });
-        const other = try doc.addField(0, .text, .{ .x0 = 72, .y0 = 150, .x1 = 272, .y1 = 170 });
+        try std.testing.expectError(error.AnnotFailed, doc.addField(0, .text, .{ .x0 = 10, .y0 = 10, .x1 = 10, .y1 = 30 }, null));
+        const text = try doc.addField(0, .text, .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 92 }, null);
+        const check = try doc.addField(0, .checkbox, .{ .x0 = 72, .y0 = 120, .x1 = 84, .y1 = 132 }, null);
+        const other = try doc.addField(0, .text, .{ .x0 = 72, .y0 = 150, .x1 = 272, .y1 = 170 }, null);
 
         const annots = doc.getPageAnnots(0);
         try std.testing.expectEqual(@as(usize, 3), annots.len);
@@ -2303,8 +2303,8 @@ test "a drop-down is added, given entries, filled, and loses a value no longer o
 
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
-    const choice = try doc.addField(0, .dropdown, .{ .x0 = 72, .y0 = 72, .x1 = 222, .y1 = 92 });
-    const text = try doc.addField(0, .text, .{ .x0 = 72, .y0 = 120, .x1 = 222, .y1 = 140 });
+    const choice = try doc.addField(0, .dropdown, .{ .x0 = 72, .y0 = 72, .x1 = 222, .y1 = 92 }, null);
+    const text = try doc.addField(0, .text, .{ .x0 = 72, .y0 = 120, .x1 = 222, .y1 = 140 }, null);
     try std.testing.expectEqual(Document.WidgetType.choice, doc.findAnnot(.{ .page_index = 0, .obj_num = choice }).?.widget_type);
     // A line of text sized for a 20 pt box, not MuPDF's fit-the-box size
     try std.testing.expectEqual(@as(f32, 12), doc.findAnnot(.{ .page_index = 0, .obj_num = choice }).?.font_size);
@@ -2341,6 +2341,63 @@ test "a drop-down is added, given entries, filled, and loses a value no longer o
     const text_props = try doc.fieldProps(alloc, 0, text);
     defer Document.freeFieldProps(alloc, text_props);
     try std.testing.expectError(error.AnnotFailed, doc.setFieldProps(0, text, text_props, &entries));
+}
+
+test "radio buttons are grouped, each with a value of its own, and chosen one at a time" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+
+    const path = tmpPath("trapezist_add_radio_test.pdf");
+    try writeBlankPdf(io, path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        const a = try doc.addField(0, .radio, .{ .x0 = 72, .y0 = 72, .x1 = 84, .y1 = 84 }, null);
+        const b = try doc.addField(0, .radio, .{ .x0 = 72, .y0 = 92, .x1 = 84, .y1 = 104 }, a);
+        const other = try doc.addField(0, .radio, .{ .x0 = 72, .y0 = 112, .x1 = 84, .y1 = 124 }, null);
+        for ([_]i32{ a, b, other }) |r| try std.testing.expectEqual(Document.WidgetType.radiobutton, doc.findAnnot(.{ .page_index = 0, .obj_num = r }).?.widget_type);
+
+        const expected = [_]struct { i32, []const u8, []const u8 }{ .{ a, "Radio0", "Choice1" }, .{ b, "Radio0", "Choice2" }, .{ other, "Radio1", "Choice1" } };
+        for (expected) |e| {
+            const props = try doc.fieldProps(alloc, 0, e[0]);
+            defer Document.freeFieldProps(alloc, props);
+            try std.testing.expectEqualStrings(e[1], props.name);
+            try std.testing.expectEqualStrings(e[2], props.value);
+        }
+
+        // Its group stores the chosen button's value, and choosing it again keeps it
+        try doc.toggleWidget(0, b);
+        try std.testing.expectEqualStrings("Choice2", doc.findAnnot(.{ .page_index = 0, .obj_num = a }).?.contents.?);
+        try doc.toggleWidget(0, a);
+        try doc.toggleWidget(0, a);
+        try std.testing.expectEqualStrings("Choice1", doc.findAnnot(.{ .page_index = 0, .obj_num = b }).?.contents.?);
+
+        // The name is the group's; the value the button's
+        const props = try doc.fieldProps(alloc, 0, b);
+        defer Document.freeFieldProps(alloc, props);
+        try doc.setFieldProps(0, b, .{ .name = "Size", .tooltip = "", .value = "Large" }, null);
+        const got = try doc.fieldProps(alloc, 0, a);
+        defer Document.freeFieldProps(alloc, got);
+        try std.testing.expectEqualStrings("Size", got.name);
+        try std.testing.expectEqualStrings("Choice1", got.value);
+        try doc.toggleWidget(0, b);
+        try std.testing.expectEqualStrings("Large", doc.findAnnot(.{ .page_index = 0, .obj_num = a }).?.contents.?);
+
+        // Its last button gone, the group leaves the form
+        try doc.deleteAnnot(0, a, false);
+        try doc.deleteAnnot(0, b, false);
+        try doc.save(path, false);
+    }
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const annots = doc.getPageAnnots(0);
+    try std.testing.expectEqual(@as(usize, 1), annots.len);
+    const props = try doc.fieldProps(alloc, 0, annots[0].obj_num);
+    defer Document.freeFieldProps(alloc, props);
+    try std.testing.expectEqualStrings("Radio1", props.name);
 }
 
 test "a choice field lists what it shows and what it stores, and takes a value" {
