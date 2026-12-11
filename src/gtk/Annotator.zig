@@ -2359,8 +2359,10 @@ fn revealField(self: *Annotator, page_index: usize, annot: PageAnnot) void {
 
 /// Whether field `ref` is open in the field editor
 fn isEditingField(self: *const Annotator, ref: AnnotRef) bool {
+    // The field is undefined while the editor is closed
+    if (!self.field_editor.isActive()) return false;
     const f = self.field_editor.field;
-    return self.field_editor.isActive() and f.page_index == ref.page_index and f.obj_num == ref.obj_num;
+    return f.page_index == ref.page_index and f.obj_num == ref.obj_num;
 }
 
 /// Whether (x, y) is on the field editor, or on the field it covers: the editor is
