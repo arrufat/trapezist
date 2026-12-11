@@ -373,7 +373,7 @@ fn sideLabel(text: [:0]const u8) *c.GtkWidget {
     return label;
 }
 
-/// The header's Done and Sync Views, and Save Comparison Report in the document menu
+/// The header's Done and Sync Views, and saving the report from the Changes tab
 fn showControls(w: *Window, on: bool) void {
     c.gtk_widget_set_visible(w.compare_done, @intFromBool(on));
     c.gtk_widget_set_visible(cast(*c.GtkWidget, w.compare_sync), @intFromBool(on));
@@ -492,6 +492,9 @@ fn makeTab(self: *Comparing, w: *Window) void {
     c.gtk_widget_set_tooltip_text(note, tr("Comment on the selected change in this document"));
     connect(note, "clicked", &onAddNote, self);
     c.gtk_box_append(cast(*c.GtkBox, row), note);
+    const report = ui.iconButton("document-save-symbolic", tr("Save Comparison Report"), &.{"flat"});
+    c.gtk_actionable_set_action_name(cast(*c.GtkActionable, report), "win.save-comparison-report");
+    c.gtk_box_append(cast(*c.GtkBox, row), report);
     c.gtk_box_append(cast(*c.GtkBox, box), row);
 
     const list = cast(*c.GtkListBox, c.gtk_list_box_new());

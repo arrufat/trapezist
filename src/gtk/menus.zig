@@ -151,10 +151,6 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
         .{ i18n.mark("_Export Form Data…"), "win.export-form-data" },
         .{ i18n.mark("_Import Form Data…"), "win.import-form-data" },
     });
-    // Only while comparing
-    appendHiddenSection(root, &.{
-        .{ i18n.mark("Save Comparison _Report…"), "win.save-comparison-report" },
-    });
     // Organize Pages for PDFs, or book text controls
     const slot = c.g_menu_new().?;
     defer c.g_object_unref(slot);
