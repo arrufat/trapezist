@@ -659,7 +659,7 @@ fn askCompareDest(self: *Tools) void {
     self.askPdfDest(tr("Save Comparison"), "compared", false);
 }
 
-fn compareLabels() Document.Files.CompareLabels {
+pub fn compareLabels() Document.Files.CompareLabels {
     return .{
         // Translators: %s is words quoted from the document
         .deleted = std.mem.span(tr("Deleted: \"%s\"")),

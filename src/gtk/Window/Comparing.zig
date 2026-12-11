@@ -22,6 +22,8 @@ const dialogs = @import("../dialogs.zig");
 const Window = @import("../Window.zig");
 const PagePane = @import("../PagePane.zig");
 const Secret = @import("../tools/password.zig").Secret;
+const Tools = @import("Tools.zig");
+const PointPt = core.geometry.PointPt;
 
 pub const Version = Files.CompareVersion;
 
@@ -61,6 +63,21 @@ link: ?*c.GtkToggleButton = null,
 marks: [2]std.ArrayList(Placed) = .{ .empty, .empty },
 selected: ?usize = null,
 following: bool = false,
+
+/// Changes marked reviewed, by their words, kept when comparing anew
+reviewed: std.AutoHashMapUnmanaged(u64, void) = .empty,
+/// Each change's key, and whether it's reviewed
+keys: []u64 = &.{},
+done: []bool = &.{},
+/// The Changes tab in the sidebar
+tab: ?*c.GtkWidget = null,
+list: ?*c.GtkListBox = null,
+summary_label: ?*c.GtkLabel = null,
+filter: Filter = .all,
+/// Selecting a row from here, not by a click
+selecting: bool = false,
+
+const Filter = enum { all, insert, delete, replace, unreviewed };
 
 const Placed = struct { page: usize, rect: RectPt, change: usize, caret: bool };
 
@@ -211,10 +228,14 @@ pub fn stop(self: *Comparing) void {
     if (self.found) |*f| f.deinit();
     if (self.opened) |d| d.deinit();
     if (self.box != null) c.gtk_paned_set_start_child(w.compare_split, null);
+    if (self.tab) |t| w.sidebar.removeView(t);
     if (self.pane) |p| p.destroy();
     if (self.old_doc) |d| d.deinit();
     if (self.comparison) |*cmp| cmp.deinit();
     for (&self.marks) |*m| m.deinit(w.allocator);
+    self.reviewed.deinit(w.allocator);
+    w.allocator.free(self.keys);
+    w.allocator.free(self.done);
     for ([_]?[:0]u8{ self.old_path, self.new_path, self.expected }) |p| if (p) |s| w.allocator.free(s);
     self.old_password.clear();
     self.new_password.clear();
@@ -243,12 +264,24 @@ fn placeMarks(self: *Comparing) !void {
             }
         }.byPage);
     }
+    w.allocator.free(self.keys);
+    w.allocator.free(self.done);
+    self.keys = &.{};
+    self.done = &.{};
+    self.keys = try w.allocator.alloc(u64, cmp.count());
+    self.done = try w.allocator.alloc(bool, cmp.count());
+    for (self.keys, self.done, 0..) |*k, *d, i| {
+        k.* = cmp.key(i);
+        d.* = self.reviewed.contains(k.*);
+    }
+    self.selected = null;
 }
 
 /// The old version in a pane left of the window's pages, under a bar of its own
 fn show(self: *Comparing, w: *Window) !void {
     if (self.pane != null) {
         self.pane.?.queueDraw();
+        self.fillList();
         return Window.queueCanvasDraw(w);
     }
     const pane = try PagePane.create(w.allocator, w.io, self.old_doc.?, w.dark_mode, .{
@@ -293,6 +326,7 @@ fn show(self: *Comparing, w: *Window) !void {
     c.gtk_paned_set_start_child(w.compare_split, box);
     const width = c.gtk_widget_get_width(cast(*c.GtkWidget, w.compare_split));
     c.gtk_paned_set_position(w.compare_split, @divTrunc(width * 9, 20));
+    self.makeTab(w);
     Window.queueCanvasDraw(w);
 }
 
@@ -367,7 +401,7 @@ pub fn drawPage(self: *const Comparing, snapshot: draw.Snapshot, version: Versio
             .insert => false,
             .replace => version == .old,
         };
-        const rgb: [3]f32 = if (removed) .{ 0.88, 0.11, 0.14 } else .{ 0.18, 0.76, 0.49 };
+        const rgb: [3]f32 = if (self.done[m.change]) .{ 0.55, 0.55, 0.58 } else if (removed) .{ 0.88, 0.11, 0.14 } else .{ 0.18, 0.76, 0.49 };
         const selected = self.selected == m.change;
         if (m.caret) {
             draw.rect(snapshot, r.x, r.y, @max(2, r.w), r.h, .{ rgb[0], rgb[1], rgb[2], 0.9 });
@@ -376,4 +410,226 @@ pub fn drawPage(self: *const Comparing, snapshot: draw.Snapshot, version: Versio
         draw.rect(snapshot, r.x, r.y, r.w, r.h, .{ rgb[0], rgb[1], rgb[2], if (selected) 0.45 else 0.28 });
         if (selected) draw.rectOutline(snapshot, r.x, r.y, r.w, r.h, 1.5, .{ rgb[0], rgb[1], rgb[2], 1 });
     }
+}
+
+// ---- Changes tab ----
+
+fn makeTab(self: *Comparing, w: *Window) void {
+    const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
+
+    const top = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
+    c.gtk_widget_set_margin_start(top, 12);
+    c.gtk_widget_set_margin_end(top, 6);
+    c.gtk_widget_set_margin_top(top, 6);
+    const summary = cast(*c.GtkLabel, c.gtk_label_new(null));
+    c.gtk_label_set_xalign(summary, 0);
+    c.gtk_widget_set_hexpand(cast(*c.GtkWidget, summary), 1);
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, summary), "dim-label");
+    c.gtk_box_append(cast(*c.GtkBox, top), cast(*c.GtkWidget, summary));
+    const prev = ui.iconButton("go-up-symbolic", tr("Previous Change"), &.{"flat"});
+    c.gtk_actionable_set_action_name(cast(*c.GtkActionable, prev), "win.prev-change");
+    c.gtk_box_append(cast(*c.GtkBox, top), prev);
+    const next = ui.iconButton("go-down-symbolic", tr("Next Change"), &.{"flat"});
+    c.gtk_actionable_set_action_name(cast(*c.GtkActionable, next), "win.next-change");
+    c.gtk_box_append(cast(*c.GtkBox, top), next);
+    c.gtk_box_append(cast(*c.GtkBox, box), top);
+
+    const row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
+    c.gtk_widget_set_margin_start(row, 6);
+    c.gtk_widget_set_margin_end(row, 6);
+    const choices = [_:null]?[*:0]const u8{ tr("All Changes"), tr("Insertions"), tr("Deletions"), tr("Replacements"), tr("Not Reviewed") };
+    const filter = c.gtk_drop_down_new_from_strings(&choices);
+    c.gtk_widget_set_hexpand(filter, 1);
+    connect(filter, "notify::selected", &onFilterChanged, self);
+    c.gtk_box_append(cast(*c.GtkBox, row), filter);
+    const note = c.gtk_button_new_with_mnemonic(tr("Add _Note"));
+    c.gtk_widget_set_tooltip_text(note, tr("Comment on the selected change in this document"));
+    connect(note, "clicked", &onAddNote, self);
+    c.gtk_box_append(cast(*c.GtkBox, row), note);
+    c.gtk_box_append(cast(*c.GtkBox, box), row);
+
+    const list = cast(*c.GtkListBox, c.gtk_list_box_new());
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, list), "navigation-sidebar");
+    c.gtk_list_box_set_selection_mode(list, c.GTK_SELECTION_SINGLE);
+    c.gtk_list_box_set_filter_func(list, &rowShown, self, null);
+    connect(list, "row-activated", &onRowActivated, self);
+    const scrolled = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
+    c.gtk_scrolled_window_set_policy(scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
+    c.gtk_scrolled_window_set_child(scrolled, cast(*c.GtkWidget, list));
+    c.gtk_widget_set_vexpand(cast(*c.GtkWidget, scrolled), 1);
+    c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, scrolled));
+
+    self.tab = box;
+    self.list = list;
+    self.summary_label = summary;
+    self.fillList();
+    w.sidebar.addView(box, "changes", tr("Changes"), "edit-find-replace-symbolic");
+    c.adw_overlay_split_view_set_show_sidebar(w.split_view, 1);
+}
+
+/// A row per change: its words, its page in this document, and a check once reviewed
+fn fillList(self: *Comparing) void {
+    const list = self.list orelse return;
+    const cmp = &(self.comparison orelse return);
+    const w = self.window.?;
+    c.gtk_list_box_remove_all(list);
+    const labels = Tools.compareLabels();
+    for (0..cmp.count()) |i| {
+        const box = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 8);
+        c.gtk_widget_set_margin_top(box, 2);
+        c.gtk_widget_set_margin_bottom(box, 2);
+        const check = c.gtk_check_button_new();
+        c.gtk_widget_set_tooltip_text(check, tr("Reviewed"));
+        c.gtk_check_button_set_active(cast(*c.GtkCheckButton, check), @intFromBool(self.done[i]));
+        connect(check, "toggled", &onReviewedToggled, self);
+        c.gtk_box_append(cast(*c.GtkBox, box), check);
+        const text = cmp.label(w.allocator, labels, i) catch continue;
+        defer w.allocator.free(text);
+        const label = cast(*c.GtkLabel, c.gtk_label_new(text.ptr));
+        c.gtk_label_set_xalign(label, 0);
+        c.gtk_label_set_ellipsize(label, c.PANGO_ELLIPSIZE_END);
+        c.gtk_label_set_lines(label, 2);
+        c.gtk_label_set_wrap(label, 1);
+        c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, label), text.ptr);
+        c.gtk_widget_set_hexpand(cast(*c.GtkWidget, label), 1);
+        c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, label));
+        if (cmp.spot(.new, i)) |at| {
+            var buf: [24]u8 = undefined;
+            const page = cast(*c.GtkLabel, c.gtk_label_new(ui.pageLabel(w.doc, at.page, &buf).ptr));
+            c.gtk_widget_add_css_class(cast(*c.GtkWidget, page), "dim-label");
+            c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, page));
+        }
+        c.gtk_list_box_append(list, box);
+    }
+    self.updateSummary();
+}
+
+fn updateSummary(self: *Comparing) void {
+    const label = self.summary_label orelse return;
+    var reviewed: usize = 0;
+    for (self.done) |d| reviewed += @intFromBool(d);
+    var buf: [128]u8 = undefined;
+    const n = self.done.len;
+    c.gtk_label_set_text(label, i18n.print(&buf, i18n.trn("%d change, %d reviewed", "%d changes, %d reviewed", n), .{ @as(c_int, @intCast(n)), @as(c_int, @intCast(reviewed)) }).ptr);
+}
+
+fn shown(self: *const Comparing, i: usize) bool {
+    const cmp = &(self.comparison orelse return false);
+    return switch (self.filter) {
+        .all => true,
+        .insert => cmp.kind(i) == .insert,
+        .delete => cmp.kind(i) == .delete,
+        .replace => cmp.kind(i) == .replace,
+        .unreviewed => !self.done[i],
+    };
+}
+
+fn rowShown(row: ?*c.GtkListBoxRow, data: ?*anyopaque) callconv(.c) c.gboolean {
+    const self = cast(*Comparing, data.?);
+    const i = c.gtk_list_box_row_get_index(row);
+    if (i < 0 or @as(usize, @intCast(i)) >= self.done.len) return 0;
+    return @intFromBool(self.shown(@intCast(i)));
+}
+
+fn onFilterChanged(drop: *c.GtkDropDown, _: ?*c.GParamSpec, data: ?*anyopaque) callconv(.c) void {
+    const self = cast(*Comparing, data.?);
+    self.filter = std.enums.fromInt(Filter, c.gtk_drop_down_get_selected(drop)) orelse .all;
+    if (self.list) |l| c.gtk_list_box_invalidate_filter(l);
+}
+
+fn onRowActivated(_: *c.GtkListBox, row: *c.GtkListBoxRow, data: ?*anyopaque) callconv(.c) void {
+    const self = cast(*Comparing, data.?);
+    const i = c.gtk_list_box_row_get_index(row);
+    if (i >= 0) self.select(@intCast(i));
+}
+
+fn rowOf(widget: *c.GtkWidget) ?usize {
+    const row = c.gtk_widget_get_ancestor(widget, c.gtk_list_box_row_get_type()) orelse return null;
+    const i = c.gtk_list_box_row_get_index(cast(*c.GtkListBoxRow, row));
+    return if (i < 0) null else @intCast(i);
+}
+
+fn onReviewedToggled(check: *c.GtkCheckButton, data: ?*anyopaque) callconv(.c) void {
+    const self = cast(*Comparing, data.?);
+    const i = rowOf(cast(*c.GtkWidget, check)) orelse return;
+    if (i >= self.done.len) return;
+    const on = c.gtk_check_button_get_active(check) != 0;
+    self.done[i] = on;
+    const w = self.window.?;
+    if (on) {
+        self.reviewed.put(w.allocator, self.keys[i], {}) catch {};
+    } else _ = self.reviewed.remove(self.keys[i]);
+    self.updateSummary();
+    if (self.filter == .unreviewed) if (self.list) |l| c.gtk_list_box_invalidate_filter(l);
+    self.redraw();
+}
+
+fn redraw(self: *Comparing) void {
+    if (self.pane) |p| p.queueDraw();
+    Window.queueCanvasDraw(self.window.?);
+}
+
+/// Show change `i` on both sides, and select it
+pub fn select(self: *Comparing, i: usize) void {
+    const cmp = &(self.comparison orelse return);
+    if (i >= cmp.count()) return;
+    const w = self.window.?;
+    self.selected = i;
+    {
+        self.following = true;
+        defer self.following = false;
+        if (cmp.spot(.new, i)) |at| w.scrollToSpot(at.page, at.y, LEVEL);
+        if (self.pane) |pane| if (cmp.spot(.old, i)) |at| pane.scrollToSpot(at.page, at.y, LEVEL);
+    }
+    if (self.list) |list| if (c.gtk_list_box_get_row_at_index(list, @intCast(i))) |row| {
+        self.selecting = true;
+        defer self.selecting = false;
+        c.gtk_list_box_select_row(list, row);
+        _ = c.gtk_widget_grab_focus(cast(*c.GtkWidget, row));
+    };
+    self.redraw();
+}
+
+/// Select the next change shown, or the previous, going round
+pub fn step(self: *Comparing, delta: isize) void {
+    const cmp = &(self.comparison orelse return);
+    const n: isize = @intCast(cmp.count());
+    if (n == 0) return;
+    const from: isize = if (self.selected) |s| @intCast(s) else if (delta > 0) n - 1 else 0;
+    var k: isize = 1;
+    while (k <= n) : (k += 1) {
+        const j: usize = @intCast(@mod(from + delta * k, n));
+        if (self.shown(j)) return self.select(j);
+    }
+}
+
+/// Mark the selected change reviewed, or not, and go to the next
+pub fn reviewSelected(self: *Comparing) void {
+    const i = self.selected orelse return self.step(1);
+    const list = self.list orelse return;
+    const row = c.gtk_list_box_get_row_at_index(list, @intCast(i)) orelse return;
+    const box = c.gtk_list_box_row_get_child(row) orelse return;
+    const check = cast(*c.GtkCheckButton, c.gtk_widget_get_first_child(box) orelse return);
+    c.gtk_check_button_set_active(check, @intFromBool(!self.done[i]));
+    if (self.done[i]) self.step(1);
+}
+
+fn onAddNote(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    const self = cast(*Comparing, data.?);
+    const i = self.selected orelse return self.window.?.showToast(tr("Select a change first"));
+    self.addNote(i);
+}
+
+/// A note on change `i` in this document, after its first words or at its caret, holding
+/// what changed
+fn addNote(self: *Comparing, i: usize) void {
+    const cmp = &(self.comparison orelse return);
+    const w = self.window.?;
+    var marks: std.ArrayList(Files.CompareMark) = .empty;
+    defer marks.deinit(w.allocator);
+    cmp.marks(w.allocator, .new, i, &marks) catch return;
+    const at = if (marks.items.len > 0) marks.items[0] else cmp.caret(.new, i) orelse return;
+    const text = cmp.label(w.allocator, Tools.compareLabels(), i) catch return;
+    defer w.allocator.free(text);
+    w.annotator.addNoteWith(at.page, PointPt{ .x = at.rect.x1 + 2, .y = at.rect.y0 }, text);
 }

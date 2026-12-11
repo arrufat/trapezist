@@ -829,9 +829,14 @@ fn replaceImage(self: *Annotator, ref: AnnotRef, path: [:0]const u8) void {
 
 /// Add a selected note and open its comments
 pub fn addNote(self: *Annotator, page: usize, at: PointPt) void {
+    self.addNoteWith(page, at, "");
+}
+
+/// As `addNote`, the note starting with `text`
+pub fn addNoteWith(self: *Annotator, page: usize, at: PointPt, text: [:0]const u8) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    const obj = doc.addNote(page, at.x, at.y, self.colors.get(.note), "") catch {
+    const obj = doc.addNote(page, at.x, at.y, self.colors.get(.note), text) catch {
         return w.showDocError(tr("Couldn't add the note"));
     };
     self.justAdded(.{ .page_index = page, .obj_num = obj });

@@ -613,6 +613,18 @@ fn tabShown(self: *const Sidebar, tab: Tab) bool {
     return std.mem.eql(u8, std.mem.span(name), @tagName(tab));
 }
 
+/// A view of the window's own beside the document's, shown at once
+pub fn addView(self: *Sidebar, child: *c.GtkWidget, name: [*:0]const u8, title: [*:0]const u8, icon_name: [*:0]const u8) void {
+    const page = c.gtk_stack_add_titled(self.stack, child, name, title);
+    c.gtk_stack_page_set_icon_name(page, icon_name);
+    c.gtk_stack_set_visible_child(self.stack, child);
+}
+
+pub fn removeView(self: *Sidebar, child: *c.GtkWidget) void {
+    if (c.gtk_stack_get_visible_child(self.stack) == child) self.showTab(.pages);
+    c.gtk_stack_remove(self.stack, child);
+}
+
 fn showTab(self: *Sidebar, tab: Tab) void {
     c.gtk_stack_set_visible_child_name(self.stack, @tagName(tab));
 }
