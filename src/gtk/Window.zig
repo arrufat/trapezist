@@ -90,7 +90,8 @@ header_search: HeaderSearch,
 stack: *c.GtkStack,
 canvas: *c.GtkWidget,
 /// The old version's pane left of the pages while comparing
-compare_split: *c.GtkPaned,
+/// The old version left of the pages while comparing, each half the width
+compare_split: *c.GtkBox,
 /// Over both versions while comparing, so their pages start level
 compare_bar: *c.GtkBox,
 page_entry: *c.GtkEntry,
@@ -347,10 +348,9 @@ pub fn create(allocator: Allocator, io: Io, app: *c.AdwApplication) !*Window {
     // The annotation tools' options over the pages' top, the tools right of them
     c.gtk_overlay_add_overlay(viewer_overlay, annot_bar.pill);
     c.gtk_widget_set_hexpand(cast(*c.GtkWidget, viewer_overlay), 1);
-    const compare_split = cast(*c.GtkPaned, c.gtk_paned_new(c.GTK_ORIENTATION_HORIZONTAL));
-    c.gtk_paned_set_end_child(compare_split, cast(*c.GtkWidget, viewer_overlay));
-    c.gtk_paned_set_shrink_start_child(compare_split, 0);
-    c.gtk_paned_set_shrink_end_child(compare_split, 0);
+    const compare_split = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 0));
+    c.gtk_box_set_homogeneous(compare_split, 1);
+    c.gtk_box_append(compare_split, cast(*c.GtkWidget, viewer_overlay));
     c.gtk_widget_set_hexpand(cast(*c.GtkWidget, compare_split), 1);
     const compare_bar = cast(*c.GtkBox, c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 0));
     c.gtk_widget_set_visible(cast(*c.GtkWidget, compare_bar), 0);
@@ -1199,6 +1199,7 @@ fn relayout(self: *Window, scroll_x: f64, scroll_y: f64) void {
     Canvas.setScroll(self.canvas, scroll_x, scroll_y);
     self.updateZoomLabel();
     self.scheduleAllRenders();
+    self.comparing.zoomChanged();
 }
 
 /// Not continuous: keep scrolling within the shown row's slot

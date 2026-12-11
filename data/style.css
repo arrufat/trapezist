@@ -39,3 +39,5 @@ textview.tpz-inline-text { outline: 1px dashed alpha(@accent_color, 0.8); outlin
 .tpz-recents > flowboxchild { border-radius: 12px; padding: 6px; }
 .tpz-recents > flowboxchild:selected { background-color: alpha(@accent_bg_color, 0.28); }
 .tpz-recent progressbar > trough { min-width: 0; }
+/* The old version left of the new while comparing */
+.tpz-compare-old { border-right: 1px solid @borders; }

@@ -264,7 +264,7 @@ pub fn stop(self: *Comparing) void {
     self.join();
     if (self.found) |*f| f.deinit();
     if (self.opened) |d| d.deinit();
-    if (self.pane != null) c.gtk_paned_set_start_child(w.compare_split, null);
+    if (self.pane) |p| c.gtk_box_remove(w.compare_split, p.root);
     if (self.bar) |bar| {
         c.gtk_box_remove(w.compare_bar, bar);
         c.gtk_widget_set_visible(cast(*c.GtkWidget, w.compare_bar), 0);
@@ -342,7 +342,8 @@ fn show(self: *Comparing, w: *Window) !void {
     c.gtk_widget_set_tooltip_text(title, tr("Old version"));
     c.gtk_box_append(cast(*c.GtkBox, bar), title);
 
-    const link = cast(*c.GtkToggleButton, c.gtk_toggle_button_new_with_mnemonic(tr("Scroll _Together")));
+    const link = cast(*c.GtkToggleButton, c.gtk_toggle_button_new_with_mnemonic(tr("_Sync Views")));
+    c.gtk_widget_set_tooltip_text(cast(*c.GtkWidget, link), tr("Scroll both versions together"));
     c.gtk_toggle_button_set_active(link, 1);
     c.gtk_widget_add_css_class(cast(*c.GtkWidget, link), "flat");
     connect(link, "toggled", &onLinkToggled, self);
@@ -361,9 +362,9 @@ fn show(self: *Comparing, w: *Window) !void {
     self.bar = bar;
     c.gtk_box_append(w.compare_bar, bar);
     c.gtk_widget_set_visible(cast(*c.GtkWidget, w.compare_bar), 1);
-    c.gtk_paned_set_start_child(w.compare_split, pane.root);
-    const width = c.gtk_widget_get_width(cast(*c.GtkWidget, w.compare_split));
-    c.gtk_paned_set_position(w.compare_split, @divTrunc(width * 9, 20));
+    c.gtk_widget_add_css_class(pane.root, "tpz-compare-old");
+    c.gtk_box_prepend(w.compare_split, pane.root);
+    pane.setZoom(w.layout.zoom);
     self.makeTab(w);
     self.old_monitor = dialogs.FileMonitor.create(self.old_path.?.ptr, &onOldChanged, self);
     Window.queueCanvasDraw(w);
@@ -387,6 +388,13 @@ fn onDone(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
 
 fn onDoneIdle(data: ?*anyopaque) callconv(.c) void {
     cast(*Comparing, data.?).stop();
+}
+
+/// Show the old version at the new one's scale, so their text is the same size
+pub fn zoomChanged(self: *Comparing) void {
+    const pane = self.pane orelse return;
+    pane.setZoom(self.window.?.layout.zoom);
+    self.follow(.new);
 }
 
 pub fn setDark(self: *Comparing, dark: bool) void {

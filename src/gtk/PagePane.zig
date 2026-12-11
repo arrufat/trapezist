@@ -126,6 +126,14 @@ fn relayout(self: *PagePane, x: f64, y: f64) void {
     self.render();
 }
 
+/// Show the pages at `zoom`, keeping the line at the top in place
+pub fn setZoom(self: *PagePane, zoom: f64) void {
+    if (self.layout.zoom_mode == .manual and @abs(self.layout.zoom - zoom) < 1e-4) return;
+    const top = self.layout.spotAtY(Canvas.getScroll(self.canvas).y);
+    self.layout.setManualZoom(zoom);
+    self.relayout(0, self.layout.yOfSpot(top.page, top.y_pt));
+}
+
 fn onResize(userdata: ?*anyopaque, width: c_int, height: c_int) void {
     const self = cast(*PagePane, userdata orelse return);
     if (width < 1 or height < 1) return;
