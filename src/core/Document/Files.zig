@@ -110,6 +110,14 @@ pub const Poster = Write.Poster;
 pub const CompareSummary = Compare.Summary;
 pub const CompareLabels = Compare.Labels;
 pub const CompareError = Compare.Error;
+pub const Comparison = Compare.Comparison;
+pub const CompareVersion = Compare.Version;
+pub const CompareSpot = Compare.Spot;
+pub const CompareMark = Compare.Mark;
+pub const CompareKind = Compare.Kind;
+
+/// The words of two PDFs compared, to review; on any thread, with its own `ctx`
+pub const analyze = Compare.analyze;
 
 /// Two PDFs compared by their words, in a report at `dest_path_z`
 pub const compare = Compare.compare;

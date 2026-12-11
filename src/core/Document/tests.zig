@@ -4745,6 +4745,78 @@ test "Files.compare marks replacements, insertions, and removed pages with annot
     try std.testing.expect(std.mem.find(u8, outline[1].title, "30") != null);
 }
 
+test "Files.analyze places changes, follows unchanged text across pages, and ignores annotations" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+
+    const old_path = tmpPath("trapezist_analyze_old.pdf");
+    const new_path = tmpPath("trapezist_analyze_new.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io, old_path) catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, new_path) catch {};
+
+    const body = "BT /F1 12 Tf 50 700 Td (Alpha beta gamma delta) Tj 0 -100 Td (Epsilon zeta eta theta) Tj 0 -100 Td (Iota kappa lambda mu) Tj ET";
+    const edited = "BT /F1 12 Tf 50 700 Td (Alpha beta gamma delta) Tj 0 -100 Td (Epsilon zeta theta) Tj 0 -100 Td (Iota kappa lambda mu nu) Tj ET";
+    const cover = "BT /F1 12 Tf 50 700 Td (A cover page added in front) Tj ET";
+    const font = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+    try writePdf(io, old_path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ body.len, body }),
+        font,
+    });
+    // A note drawn over the edited page, with words of its own
+    const note = "BT /F1 10 Tf 2 4 Td (Reviewer note words) Tj ET";
+    try writePdf(io, new_path, &.{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ cover.len, cover }),
+        font,
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R /Resources << /Font << /F1 5 0 R >> >> /Annots [8 0 R] >>",
+        std.fmt.comptimePrint("<< /Length {d} >> stream\n{s}\nendstream", .{ edited.len, edited }),
+        "<< /Type /Annot /Subtype /FreeText /Rect [300 300 500 320] /Contents (Reviewer note words) /DA (/F1 10 Tf 0 g) /AP << /N 9 0 R >> >>",
+        std.fmt.comptimePrint("<< /Type /XObject /Subtype /Form /BBox [0 0 200 20] /Resources << /Font << /F1 5 0 R >> >> /Length {d} >> stream\n{s}\nendstream", .{ note.len, note }),
+    });
+
+    const ctx = Document.Files.newContext() orelse return error.OutOfMemory;
+    defer Document.freeContext(ctx);
+    var cmp = try Document.Files.analyze(alloc, ctx, .{ .path = old_path }, .{ .path = new_path }, null);
+    defer cmp.deinit();
+
+    // The cover, "eta" deleted, "nu" inserted; the note's words aren't a change
+    try std.testing.expectEqual(3, cmp.count());
+    try std.testing.expectEqual(.insert, cmp.kind(0));
+    try std.testing.expectEqual(.delete, cmp.kind(1));
+    try std.testing.expectEqual(.insert, cmp.kind(2));
+
+    var marks: std.ArrayList(Document.Files.CompareMark) = .empty;
+    defer marks.deinit(alloc);
+    try cmp.marks(alloc, .old, 1, &marks);
+    try std.testing.expectEqual(1, marks.items.len);
+    try std.testing.expectEqual(0, marks.items[0].page);
+    // y down from the top: the second line
+    try std.testing.expectApproxEqAbs(@as(f32, 792 - 600), marks.items[0].rect.y1, 4);
+    // No words of the deletion in the new version: a caret before "theta", on page 2
+    try std.testing.expect(cmp.caret(.old, 1) == null);
+    const caret = cmp.caret(.new, 1).?;
+    try std.testing.expectEqual(1, caret.page);
+    try std.testing.expectApproxEqAbs(caret.rect.y1, marks.items[0].rect.y1, 4);
+    // An insertion at the end has its caret after the last word
+    const end = cmp.caret(.old, 2).?;
+    try std.testing.expect(end.rect.x0 > 100);
+
+    // Level text, across the added cover
+    const third = cmp.follow(.old, .{ .page = 0, .y = 792 - 512 }).?;
+    try std.testing.expectEqual(1, third.page);
+    try std.testing.expectApproxEqAbs(@as(f32, 792 - 512), third.y, 2);
+    const back = cmp.follow(.new, .{ .page = 1, .y = 150 }).?;
+    try std.testing.expectEqual(0, back.page);
+    try std.testing.expectApproxEqAbs(@as(f32, 150), back.y, 2);
+
+    try std.testing.expect(cmp.key(1) != cmp.key(2));
+}
+
 test "Files.compare joins hyphenated words across line breaks and honors custom Labels" {
     const alloc = std.testing.allocator;
     const io = std.Io.Threaded.global_single_threaded.io();

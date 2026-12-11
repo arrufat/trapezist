@@ -1,5 +1,6 @@
-//! Two versions of a PDF compared by their words, in a report PDF: each old page beside
-//! its new one, deletions struck out, insertions highlighted, each change bookmarked
+//! Two versions of a PDF compared by their words: the changes, where they are in each,
+//! and a report PDF of them, each old page beside its new one, deletions struck out,
+//! insertions highlighted, each change bookmarked
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -11,6 +12,7 @@ const Document = @import("../Document.zig");
 const Edit = @import("Edit.zig");
 const Files = @import("Files.zig");
 const Write = @import("Write.zig");
+const geometry = @import("../geometry.zig");
 
 const Context = mc.fz_context;
 const Pdf = mc.pdf_document;
@@ -70,41 +72,219 @@ pub fn compare(
     labels: Labels,
     cancel: diff.Cancel,
 ) Error!Summary {
-    var beside: Files.Beside = try .init(dest_path_z);
-    errdefer beside.abandon(io);
-    const summary = try compareTo(
-        std.heap.c_allocator,
-        ctx,
-        old,
-        new,
-        beside.path(),
-        labels,
-        cancel,
-    );
-    if (summary.identical()) {
-        beside.abandon(io);
-        return summary;
-    }
-    beside.commit(io, dest_path_z) catch return error.CompareFailed;
+    var comparison = try analyze(std.heap.c_allocator, ctx, old, new, cancel);
+    defer comparison.deinit();
+    const summary = comparison.summary();
+    if (!summary.identical()) try comparison.writeReport(io, ctx, old, new, dest_path_z, labels, cancel);
     return summary;
 }
 
-fn compareTo(allocator: Allocator, ctx: *mupdf.Ctx, old: Files.Source, new: Files.Source, dest_path: [:0]const u8, labels: Labels, cancel: diff.Cancel) Error!Summary {
-    const fz = mupdf.context(ctx);
+pub const Version = enum { old, new };
+
+pub const Kind = enum { insert, delete, replace };
+
+/// A place on a page, `y` points down from its top as shown
+pub const Spot = struct { page: usize, y: f32 };
+
+/// Words of a change on a page, one line of them; or a caret where the change would be
+pub const Mark = struct { page: usize, rect: geometry.RectPt };
+
+/// The same word in the old and new versions
+const Anchor = [2]Spot;
+
+/// Two versions' words and what changed between them
+pub const Comparison = struct {
+    allocator: Allocator,
+    words: [2]WordList,
+    changes: []Change,
+    sheets: []diff.Sheet,
+    /// One per line of unchanged words, in order on both sides
+    anchors: []Anchor,
+
+    pub fn deinit(self: *Comparison) void {
+        for (&self.words) |*w| w.deinit(self.allocator);
+        self.allocator.free(self.changes);
+        self.allocator.free(self.sheets);
+        self.allocator.free(self.anchors);
+    }
+
+    pub fn summary(self: *const Comparison) Summary {
+        return summarize(self.changes, self.sheets);
+    }
+
+    pub fn count(self: *const Comparison) usize {
+        return self.changes.len;
+    }
+
+    pub fn kind(self: *const Comparison, i: usize) Kind {
+        return self.changes[i].kind();
+    }
+
+    pub fn pageCount(self: *const Comparison, version: Version) usize {
+        return self.words[@intFromEnum(version)].page_count;
+    }
+
+    /// Change `i` in words, as the report labels it; caller frees
+    pub fn label(self: *const Comparison, allocator: Allocator, labels: Labels, i: usize) Allocator.Error![:0]u8 {
+        return formatChangeLabel(allocator, labels, self.changes[i], &self.words[0], &self.words[1]);
+    }
+
+    /// Change `i` by its words, to know it again in a later comparison
+    pub fn key(self: *const Comparison, i: usize) u64 {
+        var h: std.hash.Wyhash = .init(0);
+        for (&self.words, [2]WordRange{ self.changes[i].old, self.changes[i].new }) |*list, range| {
+            for (range.start..range.start + range.len) |w| {
+                h.update(list.wordText(w));
+                h.update(&.{0});
+            }
+            h.update(&.{0xFF});
+        }
+        return h.final();
+    }
+
+    /// The words of change `i` in `version`, a rect per line, appended to `out`
+    pub fn marks(self: *const Comparison, allocator: Allocator, version: Version, i: usize, out: *std.ArrayList(Mark)) Allocator.Error!void {
+        const list = &self.words[@intFromEnum(version)];
+        const range = self.wordsOf(version, i);
+        const first = out.items.len;
+        for (range.start..range.start + range.len) |w| {
+            const page = list.pages.items[w];
+            for (list.wordRects(w)) |r| {
+                if (out.items.len > first) {
+                    const prev = &out.items[out.items.len - 1];
+                    if (prev.page == page and continuesLine(fzRect(prev.rect), r)) {
+                        prev.rect = rectPt(mc.fz_union_rect(fzRect(prev.rect), r));
+                        continue;
+                    }
+                }
+                try out.append(allocator, .{ .page = page, .rect = rectPt(r) });
+            }
+        }
+    }
+
+    /// Where change `i` would be in `version`, when it has no words there
+    pub fn caret(self: *const Comparison, version: Version, i: usize) ?Mark {
+        const list = &self.words[@intFromEnum(version)];
+        const range = self.wordsOf(version, i);
+        if (range.len > 0 or list.words.items.len == 0) return null;
+        const before = range.start == list.words.items.len;
+        const w = if (before) range.start - 1 else range.start;
+        const rects = list.wordRects(w);
+        const r = if (before) rects[rects.len - 1] else rects[0];
+        const x = if (before) r.x1 else r.x0;
+        return .{ .page = list.pages.items[w], .rect = .{ .x0 = x - 1, .y0 = r.y0, .x1 = x + 1, .y1 = r.y1 } };
+    }
+
+    /// Where change `i` starts in `version`: its first word, or its caret
+    pub fn spot(self: *const Comparison, version: Version, i: usize) ?Spot {
+        const list = &self.words[@intFromEnum(version)];
+        const range = self.wordsOf(version, i);
+        if (range.len == 0) {
+            const m = self.caret(version, i) orelse return null;
+            return .{ .page = m.page, .y = m.rect.y0 };
+        }
+        return .{ .page = list.pages.items[range.start], .y = list.wordRects(range.start)[0].y0 };
+    }
+
+    fn wordsOf(self: *const Comparison, version: Version, i: usize) WordRange {
+        return switch (version) {
+            .old => self.changes[i].old,
+            .new => self.changes[i].new,
+        };
+    }
+
+    /// The place in the other version level with `at` in `from`, by the unchanged words
+    /// around it
+    pub fn follow(self: *const Comparison, from: Version, at: Spot) ?Spot {
+        const anchors = self.anchors;
+        if (anchors.len == 0) return null;
+        const f = @intFromEnum(from);
+        const o = 1 - f;
+        const Ctx = struct {
+            f: usize,
+            at: Spot,
+            fn notAfter(ctx: @This(), a: Anchor) bool {
+                return a[ctx.f].page < ctx.at.page or (a[ctx.f].page == ctx.at.page and a[ctx.f].y <= ctx.at.y);
+            }
+        };
+        const n = std.sort.partitionPoint(Anchor, anchors, Ctx{ .f = f, .at = at }, Ctx.notAfter);
+        const last_page = self.words[o].page_count -| 1;
+        // From the anchor after, when there's none before on the page
+        if (n == 0 or (anchors[n - 1][f].page != at.page and n < anchors.len and anchors[n][f].page == at.page)) {
+            const b = anchors[n];
+            if (b[f].page == at.page) return .{ .page = b[o].page, .y = b[o].y - (b[f].y - at.y) };
+            return .{ .page = b[o].page -| (b[f].page - at.page), .y = at.y };
+        }
+        const a = anchors[n - 1];
+        if (a[f].page != at.page) return .{ .page = @min(a[o].page + (at.page - a[f].page), last_page), .y = at.y };
+        if (n < anchors.len) {
+            const b = anchors[n];
+            if (b[f].page == at.page and b[o].page == a[o].page and b[f].y > a[f].y) {
+                const t = (at.y - a[f].y) / (b[f].y - a[f].y);
+                return .{ .page = a[o].page, .y = a[o].y + t * (b[o].y - a[o].y) };
+            }
+        }
+        return .{ .page = a[o].page, .y = a[o].y + (at.y - a[f].y) };
+    }
+
+    /// A report of the comparison at `dest_path_z`, written beside it first
+    pub fn writeReport(self: *const Comparison, io: Io, ctx: *mupdf.Ctx, old: Files.Source, new: Files.Source, dest_path_z: [:0]const u8, labels: Labels, cancel: diff.Cancel) Error!void {
+        const allocator = self.allocator;
+        const fz = mupdf.context(ctx);
+        var beside: Files.Beside = try .init(dest_path_z);
+        errdefer beside.abandon(io);
+        var sides: [2]ReportSide = undefined;
+        var opened: usize = 0;
+        defer for (sides[0..opened]) |s| {
+            mc.pdf_drop_document(fz, s.doc);
+            allocator.free(s.sheet);
+            allocator.free(s.place);
+        };
+        for (&sides, [2]Files.Source{ old, new }, &self.words, 0..) |*s, file, *list, i| {
+            const doc = Write.openUnlocked(fz, file.path.ptr, Files.cPassword(file.password)) catch return error.OpenFailed;
+            s.* = .{
+                .doc = doc,
+                .words = list,
+                .annot_type = if (i == 0) mc.PDF_ANNOT_STRIKE_OUT else mc.PDF_ANNOT_HIGHLIGHT,
+                .rgb = if (i == 0) .{ 0.85, 0.15, 0.15 } else .{ 0.35, 0.85, 0.45 },
+            };
+            opened += 1;
+            s.sheet = try allocator.alloc(usize, list.page_count);
+            s.place = try allocator.alloc(Write.Placement, list.page_count);
+        }
+        const title = try formatTemplate(allocator, labels.title, &.{ .{ .str = Io.Dir.path.basename(old.path) }, .{ .str = Io.Dir.path.basename(new.path) } });
+        defer allocator.free(title);
+        writeSheets(allocator, fz, &sides, self.changes, self.sheets, labels, title, beside.path(), cancel) catch |e| return switch (e) {
+            error.MuPdf => error.CompareFailed,
+            error.Canceled, error.OutOfMemory => |other| other,
+        };
+        beside.commit(io, dest_path_z) catch return error.CompareFailed;
+    }
+};
+
+fn fzRect(r: geometry.RectPt) mc.fz_rect {
+    return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
+}
+
+fn rectPt(r: mc.fz_rect) geometry.RectPt {
+    return .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 };
+}
+
+/// Compare the words of `old` and `new`. On any thread, with its own `ctx`.
+pub fn analyze(allocator: Allocator, ctx: *mupdf.Ctx, old: Files.Source, new: Files.Source, cancel: diff.Cancel) Error!Comparison {
     if (diff.isCanceled(cancel)) return error.Canceled;
 
     // The new version is read on another thread meanwhile
     const worker = mupdf.Ctx.clone(ctx);
     defer if (worker) |w| w.deinit();
     var reader: Reader = .{ .allocator = allocator, .ctx = worker orelse ctx, .file = new, .cancel = cancel };
-    defer reader.words.deinit(allocator);
+    errdefer reader.words.deinit(allocator);
     const thread: ?std.Thread = if (worker != null) std.Thread.spawn(.{}, Reader.run, .{&reader}) catch null else null;
     var old_words: WordList = .{};
-    defer old_words.deinit(allocator);
-    const old_read = readWords(allocator, fz, old, &old_words, cancel);
+    errdefer old_words.deinit(allocator);
+    const old_read = readWords(allocator, mupdf.context(ctx), old, &old_words, cancel);
     if (thread) |t| t.join() else reader.run();
-    const old_doc = try old_read;
-    defer mc.pdf_drop_document(fz, old_doc);
+    try old_read;
     if (reader.err) |e| return e;
     const new_words = &reader.words;
 
@@ -112,34 +292,39 @@ fn compareTo(allocator: Allocator, ctx: *mupdf.Ctx, old: Files.Source, new: File
     const runs = try diff.diff(allocator, old_words.hashes.items, new_words.hashes.items, cancel);
     defer allocator.free(runs);
     const changes = try findChanges(allocator, runs);
-    defer allocator.free(changes);
+    errdefer allocator.free(changes);
     const sheets = try diff.pairPages(allocator, runs, old_words.pages.items, new_words.pages.items, old_words.page_count, new_words.page_count);
-    defer allocator.free(sheets);
-    const summary = summarize(changes, sheets);
-    if (summary.identical()) return summary;
+    errdefer allocator.free(sheets);
+    const anchors = try findAnchors(allocator, runs, &old_words, new_words);
+    return .{ .allocator = allocator, .words = .{ old_words, new_words.* }, .changes = changes, .sheets = sheets, .anchors = anchors };
+}
 
-    const new_doc = Write.openUnlocked(fz, new.path.ptr, Files.cPassword(new.password)) catch return error.OpenFailed;
-    defer mc.pdf_drop_document(fz, new_doc);
-    var sides = [2]Side{
-        .{ .doc = old_doc, .words = &old_words, .annot_type = mc.PDF_ANNOT_STRIKE_OUT, .rgb = .{ 0.85, 0.15, 0.15 } },
-        .{ .doc = new_doc, .words = new_words, .annot_type = mc.PDF_ANNOT_HIGHLIGHT, .rgb = .{ 0.35, 0.85, 0.45 } },
-    };
-    defer for (sides) |s| {
-        allocator.free(s.sheet);
-        allocator.free(s.place);
-    };
-    for (&sides) |*s| {
-        s.sheet = try allocator.alloc(usize, s.words.page_count);
-        s.place = try allocator.alloc(Write.Placement, s.words.page_count);
+/// The first word of each line of unchanged words, kept only when it's further on in both
+/// versions, so they go in order on both sides
+fn findAnchors(allocator: Allocator, runs: []const diff.Run, old: *const WordList, new: *const WordList) Allocator.Error![]Anchor {
+    var anchors: std.ArrayList(Anchor) = .empty;
+    errdefer anchors.deinit(allocator);
+    for (runs) |r| {
+        if (r.op != .equal) continue;
+        for (0..r.len) |k| {
+            const at: Anchor = .{ wordSpot(old, r.a + k), wordSpot(new, r.b + k) };
+            if (anchors.items.len > 0) {
+                const last = anchors.items[anchors.items.len - 1];
+                if (!further(last[0], at[0]) or !further(last[1], at[1])) continue;
+            }
+            try anchors.append(allocator, at);
+        }
     }
+    return anchors.toOwnedSlice(allocator);
+}
 
-    const title = try formatTemplate(allocator, labels.title, &.{ .{ .str = Io.Dir.path.basename(old.path) }, .{ .str = Io.Dir.path.basename(new.path) } });
-    defer allocator.free(title);
-    writeReport(allocator, fz, &sides, changes, sheets, labels, title, dest_path, cancel) catch |e| return switch (e) {
-        error.MuPdf => error.CompareFailed,
-        error.Canceled, error.OutOfMemory => |other| other,
-    };
-    return summary;
+fn wordSpot(list: *const WordList, w: usize) Spot {
+    return .{ .page = list.pages.items[w], .y = list.wordRects(w)[0].y0 };
+}
+
+/// On a later page, or a line or more further down
+fn further(before: Spot, after: Spot) bool {
+    return after.page > before.page or (after.page == before.page and after.y > before.y + 1);
 }
 
 /// Reads one version on a thread of its own
@@ -152,12 +337,9 @@ const Reader = struct {
     err: ?Error = null,
 
     fn run(r: *Reader) void {
-        const fz = mupdf.context(r.ctx);
-        const doc = readWords(r.allocator, fz, r.file, &r.words, r.cancel) catch |e| {
+        readWords(r.allocator, mupdf.context(r.ctx), r.file, &r.words, r.cancel) catch |e| {
             r.err = e;
-            return;
         };
-        mc.pdf_drop_document(fz, doc);
     }
 };
 
@@ -281,21 +463,32 @@ fn plainPunct(cp: u21) ?u8 {
     };
 }
 
-/// The words of `file` into `out`; the document stays open for the caller to drop
-fn readWords(allocator: Allocator, fz: *Context, file: Files.Source, out: *WordList, cancel: diff.Cancel) Error!*Pdf {
+/// The words of `file` into `out`, from the pages' contents: annotations and fields
+/// added in review aren't changes
+fn readWords(allocator: Allocator, fz: *Context, file: Files.Source, out: *WordList, cancel: diff.Cancel) Error!void {
     const doc = Write.openUnlocked(fz, file.path.ptr, Files.cPassword(file.password)) catch return error.OpenFailed;
-    errdefer mc.pdf_drop_document(fz, doc);
+    defer mc.pdf_drop_document(fz, doc);
     out.page_count = @intCast(mupdf.call(fz, .pdf_count_pages, .{doc}) catch return error.OpenFailed);
     var opts: mc.fz_stext_options = .{ .flags = mc.FZ_STEXT_DEHYPHENATE };
     for (0..out.page_count) |i| {
         if (diff.isCanceled(cancel)) return error.Canceled;
         const page = (mupdf.call(fz, .pdf_load_page, .{ doc, @as(c_int, @intCast(i)) }) catch return error.CompareFailed) orelse continue;
         defer mc.pdf_drop_page(fz, page);
-        const stext = (mupdf.call(fz, .fz_new_stext_page_from_page, .{ @as(*mc.fz_page, @ptrCast(page)), &opts }) catch return error.CompareFailed) orelse continue;
+        const stext = contentsText(fz, page, &opts) catch return error.CompareFailed;
         defer mc.fz_drop_stext_page(fz, stext);
         try out.addPage(allocator, stext, @intCast(i));
     }
-    return doc;
+}
+
+fn contentsText(fz: *Context, page: *mc.pdf_page, opts: *const mc.fz_stext_options) mupdf.Error!*mc.fz_stext_page {
+    const bounds = try mupdf.call(fz, .pdf_bound_page, .{ page, mc.FZ_CROP_BOX });
+    const stext = try mupdf.call(fz, .fz_new_stext_page, .{bounds}) orelse return mupdf.fail(fz, "Out of memory");
+    errdefer mc.fz_drop_stext_page(fz, stext);
+    const dev = try mupdf.call(fz, .fz_new_stext_device, .{ stext, opts }) orelse return mupdf.fail(fz, "Out of memory");
+    defer mc.fz_drop_device(fz, dev);
+    try mupdf.call(fz, .pdf_run_page_contents, .{ page, dev, mc.fz_identity, null });
+    try mupdf.call(fz, .fz_close_device, .{dev});
+    return stext;
 }
 
 // ---- Changes ----
@@ -307,7 +500,7 @@ const Change = struct {
     old: WordRange = .{},
     new: WordRange = .{},
 
-    fn kind(ch: Change) enum { insert, delete, replace } {
+    fn kind(ch: Change) Kind {
         if (ch.old.len == 0) return .insert;
         return if (ch.new.len == 0) .delete else .replace;
     }
@@ -319,12 +512,12 @@ fn findChanges(allocator: Allocator, runs: []const diff.Run) Allocator.Error![]C
     errdefer changes.deinit(allocator);
     for (runs, 0..) |r, i| switch (r.op) {
         .equal => {},
-        .delete => try changes.append(allocator, .{ .old = .{ .start = r.a, .len = r.len } }),
+        .delete => try changes.append(allocator, .{ .old = .{ .start = r.a, .len = r.len }, .new = .{ .start = r.b } }),
         .insert => {
             const new: WordRange = .{ .start = r.b, .len = r.len };
             if (i > 0 and runs[i - 1].op == .delete) {
                 changes.items[changes.items.len - 1].new = new;
-            } else try changes.append(allocator, .{ .new = new });
+            } else try changes.append(allocator, .{ .old = .{ .start = r.a }, .new = new });
         },
     };
     return changes.toOwnedSlice(allocator);
@@ -347,7 +540,7 @@ fn summarize(changes: []const Change, sheets: []const diff.Sheet) Summary {
 // ---- Report ----
 
 /// One version in the report, and how its words are marked
-const Side = struct {
+const ReportSide = struct {
     doc: *Pdf,
     words: *const WordList,
     annot_type: Edit.AnnotType,
@@ -357,8 +550,8 @@ const Side = struct {
     place: []Write.Placement = &.{},
 
     /// Mark the words of `range`, one annotation per page; where the first one is
-    fn mark(s: *const Side, allocator: Allocator, sheets: *SheetPage, range: WordRange, label: [:0]const u8, quads: *std.ArrayList(mc.fz_rect)) Edit.Error!?Spot {
-        var first: ?Spot = null;
+    fn mark(s: *const ReportSide, allocator: Allocator, sheets: *SheetPage, range: WordRange, label: [:0]const u8, quads: *std.ArrayList(mc.fz_rect)) Edit.Error!?SheetSpot {
+        var first: ?SheetSpot = null;
         var i = range.start;
         const end = range.start + range.len;
         while (i < end) {
@@ -375,7 +568,7 @@ const Side = struct {
     }
 };
 
-const Spot = struct { sheet: usize, y: f32 };
+const SheetSpot = struct { sheet: usize, y: f32 };
 
 /// The sheet being marked, kept loaded while marks go on it
 const SheetPage = struct {
@@ -402,9 +595,7 @@ const SheetPage = struct {
 fn addToLine(allocator: Allocator, quads: *std.ArrayList(mc.fz_rect), r: mc.fz_rect) Allocator.Error!void {
     if (quads.items.len > 0) {
         const prev = &quads.items[quads.items.len - 1];
-        const h = @max(prev.y1 - prev.y0, r.y1 - r.y0);
-        const same_line = @abs(prev.y0 - r.y0) <= h * 0.4 and @abs(prev.y1 - r.y1) <= h * 0.4;
-        if (same_line and r.x0 >= prev.x0 and r.x0 <= prev.x1 + h * 1.2) {
+        if (continuesLine(prev.*, r)) {
             prev.* = mc.fz_union_rect(prev.*, r);
             return;
         }
@@ -412,10 +603,17 @@ fn addToLine(allocator: Allocator, quads: *std.ArrayList(mc.fz_rect), r: mc.fz_r
     try quads.append(allocator, r);
 }
 
-fn writeReport(
+/// `r` goes on from `prev` on the same line
+fn continuesLine(prev: mc.fz_rect, r: mc.fz_rect) bool {
+    const h = @max(prev.y1 - prev.y0, r.y1 - r.y0);
+    const same_line = @abs(prev.y0 - r.y0) <= h * 0.4 and @abs(prev.y1 - r.y1) <= h * 0.4;
+    return same_line and r.x0 >= prev.x0 and r.x0 <= prev.x1 + h * 1.2;
+}
+
+fn writeSheets(
     allocator: Allocator,
     fz: *Context,
-    sides: *[2]Side,
+    sides: *[2]ReportSide,
     changes: []const Change,
     sheets: []const diff.Sheet,
     labels: Labels,
@@ -423,7 +621,7 @@ fn writeReport(
     dest_path: [:0]const u8,
     cancel: diff.Cancel,
 ) (Edit.Error || error{Canceled})!void {
-    // After reading the words: annotations and fields show, but don't count as text
+    // Annotations and fields show as drawn
     for (sides) |s| try mupdf.call(fz, .pdf_bake_document, .{ s.doc, @as(c_int, 1), @as(c_int, 1) });
     const dst = try mupdf.call(fz, .pdf_create_document, .{}) orelse return mupdf.fail(fz, "Out of memory");
     defer mc.pdf_drop_document(fz, dst);
@@ -452,7 +650,7 @@ fn writeReport(
     const edit: Edit = .{ .fz = fz, .pdf = dst, .allocator = allocator, .now = 0, .author = "" };
     var marking: SheetPage = .{ .edit = edit };
     defer marking.deinit();
-    const Bookmark = struct { at: Spot, title: [:0]u8 };
+    const Bookmark = struct { at: SheetSpot, title: [:0]u8 };
     var bookmarks: std.ArrayList(Bookmark) = .empty;
     defer {
         for (bookmarks.items) |b| allocator.free(b.title);
@@ -465,7 +663,7 @@ fn writeReport(
         try bookmarks.ensureUnusedCapacity(allocator, 1);
         const label = try formatChangeLabel(allocator, labels, ch, sides[0].words, sides[1].words);
         errdefer allocator.free(label);
-        var first: ?Spot = null;
+        var first: ?SheetSpot = null;
         for (sides, [2]WordRange{ ch.old, ch.new }) |*s, range| {
             const at = try s.mark(allocator, &marking, range, label, &quads);
             first = first orelse at;
