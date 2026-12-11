@@ -301,7 +301,7 @@ extern "C" {
     GET(fz_pixmap *, fz_new_pixmap_with_bbox, (fz_context *fz, fz_colorspace *cs, fz_irect bbox, fz_separations *seps, int alpha), (fz, cs, bbox, seps, alpha)) \
     DO(fz_register_document_handlers, (fz_context *fz), (fz)) \
     DO(fz_set_user_css, (fz_context *fz, const char *text), (fz, text)) \
-    GET(fz_document *, fz_open_document, (fz_context *fz, const char *filename), (fz, filename)) \
+    GET(fz_document *, open_document_sharing_delete, (fz_context *fz, const char *filename), (fz, filename)) \
     GET(fz_document *, fz_open_document_with_stream, (fz_context *fz, const char *magic, fz_stream *stream), (fz, magic, stream)) \
     GET(int, fz_needs_password, (fz_context *fz, fz_document *doc), (fz, doc)) \
     GET(int, fz_authenticate_password, (fz_context *fz, fz_document *doc, const char *password), (fz, doc, password)) \

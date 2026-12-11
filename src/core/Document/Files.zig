@@ -343,7 +343,7 @@ fn convertTo(
     to: Conversion,
 ) !void {
     const fz = mupdf.context(ctx);
-    const doc = (mupdf.call(fz, .fz_open_document, .{src_path_z.ptr}) catch return error.ExportFailed) orelse return error.ExportFailed;
+    const doc = (mupdf.call(fz, .open_document_sharing_delete, .{src_path_z.ptr}) catch return error.ExportFailed) orelse return error.ExportFailed;
     defer mc.fz_drop_document(fz, doc);
     if ((mupdf.call(fz, .fz_needs_password, .{doc}) catch 0) != 0) {
         return mupdf.fail(fz, "Document requires a password") catch return error.ExportFailed;
@@ -392,7 +392,7 @@ pub const Properties = struct {
 
 pub fn inspect(ctx: *mupdf.Ctx, path_z: [:0]const u8) ?Properties {
     const fz = ctx.fz;
-    const doc = mupdf.call(fz, .fz_open_document, .{path_z.ptr}) catch return null orelse return null;
+    const doc = mupdf.call(fz, .open_document_sharing_delete, .{path_z.ptr}) catch return null orelse return null;
     defer mc.fz_drop_document(fz, doc);
     const pdf = mc.pdf_specifics(fz, doc);
     var out: Properties = .{

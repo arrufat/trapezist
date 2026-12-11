@@ -547,7 +547,7 @@ fn openFile(fz: *mc.fz_context, source: Source, password: ?[*:0]const u8, book: 
     mc.fz_set_use_document_css(fz, @intFromBool(book.document_css));
     if (book.font.css()) |css| try mupdf.call(fz, .fz_set_user_css, .{css});
     const doc = switch (source) {
-        .path => |path| try mupdf.call(fz, .fz_open_document, .{path.ptr}),
+        .path => |path| try mupdf.call(fz, .open_document_sharing_delete, .{path.ptr}),
         .memory => |m| doc: {
             const stream = try mupdf.call(fz, .fz_open_buffer, .{memory.?}) orelse return mupdf.fail(fz, "Out of memory");
             defer mc.fz_drop_stream(fz, stream);
