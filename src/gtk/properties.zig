@@ -343,18 +343,28 @@ fn addSignatures(page: *c.AdwPreferencesPage, doc: *Document) void {
     };
     defer Document.freeSignatures(doc.allocator, sigs);
     if (sigs.len == 0) return;
-    const g = rows.group(page, tr("Signatures"), tr("Names are as each signature gives them; certificates aren't checked"));
+    const checked = for (sigs) |sig| {
+        if (sig.check != null) break true;
+    } else false;
+    const g = rows.group(page, tr("Signatures"), if (checked)
+        tr("Checked against the system's trusted authorities, but not for revocation")
+    else
+        tr("Names are as each signature gives them; certificates aren't checked"));
     for (sigs) |sig| {
         const row = c.adw_action_row_new();
         const pref = ui.cast(*c.AdwPreferencesRow, row);
         c.adw_preferences_row_set_use_markup(pref, 0);
-        const who: [*:0]const u8 = if (sig.signer) |s| s.ptr else if (sig.field) |f| f.ptr else tr("Unknown Signer");
+        // The certificate's name, which the signature proves, over the one it gives
+        const certified: ?[*:0]const u8 = if (sig.check) |ch| if (ch.signer) |s| if (s.display_name.len > 0) s.display_name.ptr else null else null else null;
+        const who: [*:0]const u8 = certified orelse if (sig.signer) |s| s.ptr else if (sig.field) |f| f.ptr else tr("Unknown Signer");
         c.adw_preferences_row_set_title(pref, who);
 
-        // One line each: when, why, where, and whether the file changed since
+        // One line each: whether it holds, when, why, where, and whether the file
+        // changed since
         var text: std.ArrayList(u8) = .empty;
         defer text.deinit(doc.allocator);
         var buf: [256]u8 = undefined;
+        if (sig.check) |ch| appendLine(&text, doc.allocator, checkLine(&buf, ch));
         var date_buf: [128]u8 = undefined;
         if (sig.date) |d| if (formatDate(d, date_buf[0 .. date_buf.len - 1])) |when| {
             date_buf[when.len] = 0;
@@ -362,7 +372,9 @@ fn addSignatures(page: *c.AdwPreferencesPage, doc: *Document) void {
         };
         if (sig.reason) |r| appendLine(&text, doc.allocator, i18n.print(&buf, tr("Reason: %s"), .{r.ptr}));
         if (sig.location) |l| appendLine(&text, doc.allocator, i18n.print(&buf, tr("Location: %s"), .{l.ptr}));
-        if (sig.changed) |changed| appendLine(&text, doc.allocator, std.mem.span(if (changed)
+        // Not saved again since, which next to a broken signature reads as untouched
+        const broken = if (sig.check) |ch| !ch.intact else false;
+        if (sig.changed) |changed| if (changed or !broken) appendLine(&text, doc.allocator, std.mem.span(if (changed)
             tr("The document was changed after this signature")
         else
             tr("The document is unchanged since this signature")));
@@ -370,11 +382,28 @@ fn addSignatures(page: *c.AdwPreferencesPage, doc: *Document) void {
             c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, row), @ptrCast(text.items.ptr));
         } else |_| {};
         c.adw_action_row_set_subtitle_selectable(ui.cast(*c.AdwActionRow, row), 1);
-        if (sig.changed orelse false) {
-            c.adw_action_row_add_prefix(ui.cast(*c.AdwActionRow, row), c.gtk_image_new_from_icon_name("dialog-warning-symbolic"));
-        }
+        const icon: ?[*:0]const u8 = if (sig.check) |ch|
+            if (!ch.intact) "dialog-error-symbolic" else if (ch.trust != .trusted or (sig.changed orelse false)) "dialog-warning-symbolic" else "object-select-symbolic"
+        else if (sig.changed orelse false) "dialog-warning-symbolic" else null;
+        if (icon) |name| c.adw_action_row_add_prefix(ui.cast(*c.AdwActionRow, row), c.gtk_image_new_from_icon_name(name));
         c.adw_preferences_group_add(g, row);
     }
+}
+
+/// Whether signature check `ch` holds, and how far its certificate is trusted
+fn checkLine(buf: []u8, ch: @import("core").signing.Check) []const u8 {
+    if (!ch.intact) return std.mem.span(tr("Broken: the signed content was altered"));
+    const issuer: [*:0]const u8 = if (ch.signer) |s| s.issuer.ptr else "";
+    return switch (ch.trust) {
+        // Translators: %s is who issued the signer's certificate, as "AC FNMT Usuarios"
+        .trusted => i18n.print(buf, tr("Valid, certified by %s"), .{issuer}),
+        // Translators: %s is who issued the signer's certificate, as "AC FNMT Usuarios"
+        .untrusted => i18n.print(buf, tr("Valid, but %s isn't a trusted authority"), .{issuer}),
+        .self_signed => std.mem.span(tr("Valid, but the certificate is self-signed")),
+        .expired => std.mem.span(tr("Valid, but the certificate has expired")),
+        .not_yet_valid => std.mem.span(tr("Valid, but the certificate isn't valid yet")),
+        .invalid => std.mem.span(tr("Valid, but the certificate can't be checked")),
+    };
 }
 
 fn appendLine(text: *std.ArrayList(u8), allocator: std.mem.Allocator, line: []const u8) void {

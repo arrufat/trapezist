@@ -3,6 +3,9 @@
 //! with the ESS signing-certificate-v2 attribute and no signing time, which PAdES keeps in
 //! the signature dictionary's /M. MuPDF's own OpenSSL signer, which most builds leave
 //! out, signs with SHA-1 and without the issuers, which validators now refuse.
+//!
+//! Checking a signature: whether the signed bytes are as signed, and whether its
+//! certificate leads to a root the system trusts.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -25,6 +28,8 @@ pub const Error = error{
     NoKey,
     NoCertificate,
     SigningFailed,
+    /// Bytes that aren't a CMS signature
+    NotSignature,
     OutOfMemory,
 };
 
@@ -98,24 +103,7 @@ pub const Certificate = struct {
     /// What the certificate says of its holder and itself
     pub fn info(self: Certificate, allocator: Allocator) Error!Info {
         if (comptime !available) return error.Unavailable;
-        const subject = ssl.X509_get_subject_name(self.leaf);
-        const issuer = ssl.X509_get_issuer_name(self.leaf);
-        const name = try nameEntry(allocator, subject, ssl.NID_commonName) orelse try allocator.dupeSentinel(u8, "", 0);
-        errdefer allocator.free(name);
-        const shown = try displayName(allocator, subject, name);
-        errdefer allocator.free(shown);
-        const issued_by = try nameEntry(allocator, issuer, ssl.NID_commonName) orelse
-            try nameEntry(allocator, issuer, ssl.NID_organizationName) orelse
-            try allocator.dupeSentinel(u8, "", 0);
-        const usage = ssl.X509_get_key_usage(self.leaf);
-        return .{
-            .name = name,
-            .display_name = shown,
-            .issuer = issued_by,
-            .not_before = epochSeconds(ssl.X509_get0_notBefore(self.leaf)),
-            .not_after = epochSeconds(ssl.X509_get0_notAfter(self.leaf)),
-            .for_signing = usage & (ssl.KU_DIGITAL_SIGNATURE | ssl.KU_NON_REPUDIATION) != 0,
-        };
+        return certInfo(allocator, self.leaf);
     }
 
     /// A signer for MuPDF's `pdf_sign_signature`, holding its own reference to the key and
@@ -134,6 +122,28 @@ pub const Certificate = struct {
         return &s.base;
     }
 };
+
+/// What certificate `leaf` says of its holder and itself
+fn certInfo(allocator: Allocator, leaf: *X509) Error!Info {
+    const subject = ssl.X509_get_subject_name(leaf);
+    const issuer = ssl.X509_get_issuer_name(leaf);
+    const name = try nameEntry(allocator, subject, ssl.NID_commonName) orelse try allocator.dupeSentinel(u8, "", 0);
+    errdefer allocator.free(name);
+    const shown = try displayName(allocator, subject, name);
+    errdefer allocator.free(shown);
+    const issued_by = try nameEntry(allocator, issuer, ssl.NID_commonName) orelse
+        try nameEntry(allocator, issuer, ssl.NID_organizationName) orelse
+        try allocator.dupeSentinel(u8, "", 0);
+    const usage = ssl.X509_get_key_usage(leaf);
+    return .{
+        .name = name,
+        .display_name = shown,
+        .issuer = issued_by,
+        .not_before = epochSeconds(ssl.X509_get0_notBefore(leaf)),
+        .not_after = epochSeconds(ssl.X509_get0_notAfter(leaf)),
+        .for_signing = usage & (ssl.KU_DIGITAL_SIGNATURE | ssl.KU_NON_REPUDIATION) != 0,
+    };
+}
 
 /// What a certificate says of its holder and itself
 pub const Info = struct {
@@ -168,6 +178,146 @@ pub fn verifyDetached(der: []const u8, data: []const u8) Error!bool {
     defer _ = ssl.BIO_free(bio);
     return ssl.CMS_verify(cms, null, null, bio, null, ssl.CMS_BINARY | ssl.CMS_NO_SIGNER_CERT_VERIFY) == 1;
 }
+
+/// How far a signature's certificate can be trusted, now
+pub const Trust = enum {
+    /// It leads to a root the system trusts
+    trusted,
+    /// It leads to no root the system trusts
+    untrusted,
+    /// It is its own issuer
+    self_signed,
+    expired,
+    not_yet_valid,
+    /// Its chain doesn't hold: a certificate in it is damaged or used for what it may not
+    invalid,
+};
+
+/// What checking a signature found
+pub const Check = struct {
+    /// The signed bytes are as they were signed
+    intact: bool,
+    trust: Trust,
+    /// The signer's certificate; null if the signature carries none
+    signer: ?Info,
+
+    pub fn deinit(self: Check, allocator: Allocator) void {
+        if (self.signer) |s| s.deinit(allocator);
+    }
+};
+
+/// Check `der`, a detached CMS signature, against what `in` reads: MuPDF's stream over a
+/// signature's byte range, read through, not into memory. Revocation isn't checked.
+pub fn check(allocator: Allocator, fz: *mc.fz_context, der: []const u8, in: *mc.fz_stream) Error!Check {
+    if (comptime !available) return error.Unavailable;
+    defer ssl.ERR_clear_error();
+    // Read up to its own length: the rest of the field is padding
+    var p: [*c]const u8 = der.ptr;
+    const cms = ssl.d2i_CMS_ContentInfo(null, &p, std.math.cast(c_long, der.len) orelse return error.NotSignature) orelse return error.NotSignature;
+    defer ssl.CMS_ContentInfo_free(cms);
+
+    var reader: StreamBio = .{ .fz = fz, .in = in };
+    const bio = try reader.open();
+    defer _ = ssl.BIO_free(bio);
+    const verified = ssl.CMS_verify(cms, null, null, bio, null, ssl.CMS_BINARY | ssl.CMS_NO_SIGNER_CERT_VERIFY) == 1;
+    const intact = verified and !reader.failed;
+
+    const certs = ssl.CMS_get1_certs(cms);
+    defer if (certs) |cs| stack.freeX509s(cs);
+    const leaf = signerCert(cms, certs) orelse return .{ .intact = intact, .trust = .invalid, .signer = null };
+    const info = try certInfo(allocator, leaf);
+    errdefer info.deinit(allocator);
+    return .{ .intact = intact, .trust = try trustOf(leaf, certs), .signer = info };
+}
+
+/// The certificate `cms`'s first signer signed with, among `certs`
+fn signerCert(cms: *ssl.CMS_ContentInfo, certs: ?*X509Stack) ?*X509 {
+    const infos = ssl.CMS_get0_SignerInfos(cms) orelse return null;
+    if (stack.num(infos) < 1) return null;
+    const si: *ssl.CMS_SignerInfo = @ptrCast(@alignCast(ssl.OPENSSL_sk_value(@ptrCast(infos), 0) orelse return null));
+    const cs = certs orelse return null;
+    for (0..@intCast(stack.num(cs))) |i| {
+        const x: *X509 = @ptrCast(@alignCast(ssl.OPENSSL_sk_value(@ptrCast(cs), @intCast(i)) orelse continue));
+        if (ssl.CMS_SignerInfo_cert_cmp(si, x) == 0) return x;
+    }
+    return null;
+}
+
+/// Whether `leaf` leads to a trusted root, through `certs`, and is in its time
+fn trustOf(leaf: *X509, certs: ?*X509Stack) Error!Trust {
+    const ctx = ssl.X509_STORE_CTX_new() orelse return error.OutOfMemory;
+    defer ssl.X509_STORE_CTX_free(ctx);
+    if (ssl.X509_STORE_CTX_init(ctx, try trustStore(), leaf, certs) != 1) return error.OutOfMemory;
+    if (ssl.X509_verify_cert(ctx) == 1) return .trusted;
+    return switch (ssl.X509_STORE_CTX_get_error(ctx)) {
+        ssl.X509_V_ERR_CERT_HAS_EXPIRED => .expired,
+        ssl.X509_V_ERR_CERT_NOT_YET_VALID => .not_yet_valid,
+        ssl.X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT => .self_signed,
+        ssl.X509_V_ERR_SELF_SIGNED_CERT_IN_CHAIN,
+        ssl.X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT,
+        ssl.X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY,
+        ssl.X509_V_ERR_UNABLE_TO_VERIFY_LEAF_SIGNATURE,
+        => .untrusted,
+        else => .invalid,
+    };
+}
+
+var trust_lock: mupdf.Mutex = .{};
+var trust_store: ?*ssl.X509_STORE = null;
+var stream_method: ?*ssl.BIO_METHOD = null;
+
+/// The roots signatures are trusted by: the system's, for any purpose, as OpenSSL finds
+/// them. Kept for the process's life.
+fn trustStore() Error!*ssl.X509_STORE {
+    trust_lock.lock();
+    defer trust_lock.unlock();
+    if (trust_store) |s| return s;
+    const s = ssl.X509_STORE_new() orelse return error.OutOfMemory;
+    // Without system roots nothing is trusted, which checking then says
+    _ = ssl.X509_STORE_set_default_paths(s);
+    trust_store = s;
+    return s;
+}
+
+/// Trust `x` as a root, beside the system's
+pub fn trustForTesting(x: *X509) Error!void {
+    if (ssl.X509_STORE_add_cert(try trustStore(), x) != 1) return error.OutOfMemory;
+}
+
+/// An OpenSSL source reading a MuPDF stream
+const StreamBio = struct {
+    fz: *mc.fz_context,
+    in: *mc.fz_stream,
+    /// MuPDF couldn't read all of it
+    failed: bool = false,
+
+    fn open(self: *StreamBio) Error!*ssl.BIO {
+        const bio = ssl.BIO_new(try method()) orelse return error.OutOfMemory;
+        ssl.BIO_set_data(bio, self);
+        ssl.BIO_set_init(bio, 1);
+        return bio;
+    }
+
+    fn method() Error!*ssl.BIO_METHOD {
+        trust_lock.lock();
+        defer trust_lock.unlock();
+        if (stream_method) |m| return m;
+        const m = ssl.BIO_meth_new(ssl.BIO_get_new_index() | ssl.BIO_TYPE_SOURCE_SINK, "fz_stream") orelse return error.OutOfMemory;
+        _ = ssl.BIO_meth_set_read_ex(m, read);
+        stream_method = m;
+        return m;
+    }
+
+    fn read(bio: ?*ssl.BIO, buf: [*c]u8, len: usize, got: [*c]usize) callconv(.c) c_int {
+        const self: *StreamBio = @ptrCast(@alignCast(ssl.BIO_get_data(bio)));
+        got.* = mupdf.call(self.fz, .fz_read, .{ self.in, buf, len }) catch {
+            self.failed = true;
+            got.* = 0;
+            return 0;
+        };
+        return @intFromBool(got.* > 0);
+    }
+};
 
 /// A detached CMS signature being made over data written to it in parts
 const Cms = struct {
@@ -384,6 +534,8 @@ fn loadLegacy() bool {
 
 /// Keys and certificates made up for tests
 pub const TestPki = struct {
+    var next_serial: std.atomic.Value(c_long) = .init(1);
+
     /// A PKCS#12 file of `leaf`'s key and certificate, with `issuers`, encrypted as
     /// `nid` says (0 for OpenSSL's default); free with std.testing.allocator. Without
     /// `with_key`, only the certificates
@@ -423,7 +575,9 @@ pub const TestPki = struct {
         const x = ssl.X509_new() orelse return error.OutOfMemory;
         errdefer ssl.X509_free(x);
         _ = ssl.X509_set_version(x, ssl.X509_VERSION_3);
-        _ = ssl.ASN1_INTEGER_set(ssl.X509_get_serialNumber(x), 1);
+        // Each its own: a signature names its signer by issuer and serial, and a root's
+        // are those of the certificates it issues but for the serial
+        _ = ssl.ASN1_INTEGER_set(ssl.X509_get_serialNumber(x), next_serial.fetchAdd(1, .monotonic));
         _ = ssl.X509_gmtime_adj(ssl.X509_getm_notBefore(x), 0);
         _ = ssl.X509_gmtime_adj(ssl.X509_getm_notAfter(x), std.time.s_per_day);
         _ = ssl.X509_set_pubkey(x, key);
@@ -438,6 +592,13 @@ pub const TestPki = struct {
         if (ca) try addExt(x, ssl.NID_basic_constraints, "critical,CA:TRUE");
         if (ssl.X509_sign(x, if (issuer) |i| i.key else key, ssl.EVP_sha256()) <= 0) return error.TestPkiFailed;
         return .{ .key = key, .cert = x };
+    }
+
+    /// Make `cert` a certificate that ran out yesterday, as `issuer` signs it again
+    pub fn expire(cert: Issued, issuer: Issued) !void {
+        _ = ssl.X509_gmtime_adj(ssl.X509_getm_notBefore(cert.cert), -2 * std.time.s_per_day);
+        _ = ssl.X509_gmtime_adj(ssl.X509_getm_notAfter(cert.cert), -std.time.s_per_day);
+        if (ssl.X509_sign(cert.cert, issuer.key, ssl.EVP_sha256()) <= 0) return error.TestPkiFailed;
     }
 
     fn addExt(x: *X509, nid: c_int, value: [*:0]const u8) !void {
@@ -544,6 +705,99 @@ test "an older PKCS#12 file, encrypted with RC2, opens through the legacy provid
     defer std.testing.allocator.free(file);
     const cert = try Certificate.open(file, "secret");
     cert.deinit();
+}
+
+/// Check `sig` against `data`, as MuPDF streams a signature's byte range
+fn checkOver(fz: *mc.fz_context, sig: []const u8, data: []const u8) !Check {
+    const stm = try mupdf.call(fz, .fz_open_memory, .{ data.ptr, data.len });
+    defer mc.fz_drop_stream(fz, stm);
+    return check(std.testing.allocator, fz, sig, stm);
+}
+
+/// A signature by `leaf`, issued by `issuers`, over `data`
+fn testSignature(fz: *mc.fz_context, leaf: TestPki.Issued, issuers: []const *X509, data: []const u8) ![]u8 {
+    const file = try TestPki.p12(leaf, issuers, "secret", 0, true);
+    defer std.testing.allocator.free(file);
+    const cert = try Certificate.open(file, "secret");
+    defer cert.deinit();
+    return signThroughMuPdf(fz, cert, data);
+}
+
+test "a signature checks intact over what it signed, and broken over anything else" {
+    if (comptime !available) return error.SkipZigTest;
+    const ctx = mupdf.Ctx.init(0) orelse return error.OutOfMemory;
+    defer ctx.deinit();
+    const fz = mupdf.context(ctx);
+    const root = try TestPki.issue("Test Root CA", null, "critical,keyCertSign,cRLSign", true);
+    defer root.deinit();
+    const leaf = try TestPki.issue("GARCÍA LÓPEZ MARÍA - 12345678Z", root, "critical,digitalSignature,nonRepudiation", false);
+    defer leaf.deinit();
+
+    // More than one read's worth
+    const data = try std.testing.allocator.alloc(u8, 200 * 1024);
+    defer std.testing.allocator.free(data);
+    for (data, 0..) |*b, i| b.* = @truncate(i *% 31);
+    const sig = try testSignature(fz, leaf, &.{root.cert}, data);
+    defer std.testing.allocator.free(sig);
+    // As a signature field holds it, padded with zeros
+    const padded = try std.testing.allocator.alloc(u8, sig.len + 4096);
+    defer std.testing.allocator.free(padded);
+    @memset(padded, 0);
+    @memcpy(padded[0..sig.len], sig);
+
+    {
+        const result = try checkOver(fz, padded, data);
+        defer result.deinit(std.testing.allocator);
+        try std.testing.expect(result.intact);
+        try std.testing.expectEqual(Trust.untrusted, result.trust);
+        try std.testing.expectEqualStrings("GARCÍA LÓPEZ MARÍA", result.signer.?.display_name);
+        try std.testing.expectEqualStrings("Test Root CA", result.signer.?.issuer);
+    }
+    data[150 * 1024] +%= 1;
+    {
+        const result = try checkOver(fz, padded, data);
+        defer result.deinit(std.testing.allocator);
+        try std.testing.expect(!result.intact);
+    }
+    try std.testing.expectError(error.NotSignature, checkOver(fz, "not a signature", data));
+}
+
+test "a signature's certificate is trusted through its issuers, while in its time" {
+    if (comptime !available) return error.SkipZigTest;
+    const ctx = mupdf.Ctx.init(0) orelse return error.OutOfMemory;
+    defer ctx.deinit();
+    const fz = mupdf.context(ctx);
+    const data = "The parties agree to the terms below.";
+
+    const own = try TestPki.issue("Test Signer", null, "critical,digitalSignature", false);
+    defer own.deinit();
+    const self_signed = try testSignature(fz, own, &.{}, data);
+    defer std.testing.allocator.free(self_signed);
+    const result = try checkOver(fz, self_signed, data);
+    defer result.deinit(std.testing.allocator);
+    try std.testing.expect(result.intact);
+    try std.testing.expectEqual(Trust.self_signed, result.trust);
+
+    const root = try TestPki.issue("Test Root CA", null, "critical,keyCertSign,cRLSign", true);
+    defer root.deinit();
+    const ca = try TestPki.issue("Test Issuing CA", root, "critical,keyCertSign,cRLSign", true);
+    defer ca.deinit();
+    const leaf = try TestPki.issue("Test Signer", ca, "critical,digitalSignature,nonRepudiation", false);
+    defer leaf.deinit();
+    const sig = try testSignature(fz, leaf, &.{ ca.cert, root.cert }, data);
+    defer std.testing.allocator.free(sig);
+    try trustForTesting(root.cert);
+    const trusted = try checkOver(fz, sig, data);
+    defer trusted.deinit(std.testing.allocator);
+    try std.testing.expectEqual(Trust.trusted, trusted.trust);
+
+    try TestPki.expire(leaf, ca);
+    const late = try testSignature(fz, leaf, &.{ ca.cert, root.cert }, data);
+    defer std.testing.allocator.free(late);
+    const expired = try checkOver(fz, late, data);
+    defer expired.deinit(std.testing.allocator);
+    try std.testing.expect(expired.intact);
+    try std.testing.expectEqual(Trust.expired, expired.trust);
 }
 
 test "MuPDF's signer signs what it reads, as PAdES, with the issuers" {

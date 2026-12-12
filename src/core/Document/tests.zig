@@ -5011,6 +5011,46 @@ test "signing with a certificate saves a PAdES signature over the file, and a se
     }
 }
 
+test "a signature is checked: intact until a byte it covers changes, and by whose certificate" {
+    if (comptime !signing.available) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_check_sig_test.pdf");
+    const signed = tmpPath("trapezist_check_sig_test_signed.pdf");
+    defer for ([_][:0]const u8{ path, signed }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    try writeBlankPdf(io, path, 1);
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        const cert = try testCertificate();
+        defer cert.deinit();
+        _ = try doc.signWithCertificate(0, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 122 } }, cert, .{}, signed);
+    }
+    {
+        const doc = try Document.open(alloc, io, signed, null, &err_buf);
+        defer doc.deinit();
+        const sigs = try doc.signatures(alloc);
+        defer Document.freeSignatures(alloc, sigs);
+        const check = sigs[0].check.?;
+        try std.testing.expect(check.intact);
+        try std.testing.expectEqual(signing.Trust.self_signed, check.trust);
+        try std.testing.expectEqualStrings("Test Signer", check.signer.?.name);
+    }
+
+    // A byte of the page's MediaBox, inside the first signed range
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, signed, alloc, .limited(16 * 1024 * 1024));
+    defer alloc.free(bytes);
+    const at = std.mem.find(u8, bytes, "612").?;
+    bytes[at] = '7';
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = signed, .data = bytes });
+    const doc = try Document.open(alloc, io, signed, null, &err_buf);
+    defer doc.deinit();
+    const sigs = try doc.signatures(alloc);
+    defer Document.freeSignatures(alloc, sigs);
+    try std.testing.expect(!sigs[0].check.?.intact);
+}
+
 test "signing fills a signature field the document has, once" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;

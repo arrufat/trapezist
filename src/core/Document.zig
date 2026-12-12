@@ -1281,13 +1281,17 @@ pub const Signature = struct {
     location: ?[:0]u8 = null,
     /// The file was saved again after signing; null if that can't be told
     changed: ?bool,
+    /// Whether it holds and whom it's by; null in builds that can't check, or if it isn't
+    /// a signature one can
+    check: ?signing.Check = null,
 
     pub fn deinit(self: Signature, allocator: Allocator) void {
         inline for (.{ self.field, self.signer, self.reason, self.location }) |s| if (s) |t| allocator.free(t);
+        if (self.check) |c| c.deinit(allocator);
     }
 };
 
-/// The document's signed signatures; empty if none or not a PDF. Free with
+/// The document's signed signatures, each checked; empty if none or not a PDF. Free with
 /// `freeSignatures`.
 pub fn signatures(self: *Document, allocator: Allocator) ![]Signature {
     return self.read(self.root_ctx, Read.signatures, .{allocator}) catch |e| switch (e) {

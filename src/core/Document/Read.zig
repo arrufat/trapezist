@@ -8,6 +8,7 @@ const mupdf = @import("../mupdf.zig");
 const Document = @import("../Document.zig");
 const geometry = @import("../geometry.zig");
 const FormData = @import("FormData.zig");
+const signing = @import("../signing.zig");
 const Read = @This();
 
 pub const Error = mupdf.Error || Allocator.Error;
@@ -692,7 +693,23 @@ fn appendSignatures(self: Read, allocator: Allocator, list: *std.ArrayList(Docum
     sig.reason = try dupeNonEmpty(allocator, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("Reason") }));
     sig.location = try dupeNonEmpty(allocator, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("Location") }));
     sig.date = mupdf.parseDate(fz, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("M") }));
+    sig.check = self.checkSignature(allocator, pdf, field.?) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        // Damaged, or of a kind not checked, as adbe.pkcs7.sha1's
+        else => null,
+    };
     try list.append(allocator, sig);
+}
+
+fn checkSignature(self: Read, allocator: Allocator, pdf: *mc.pdf_document, field: *mupdf.Obj) (Error || signing.Error)!?signing.Check {
+    if (comptime !signing.available) return null;
+    var contents: [*c]u8 = null;
+    const len = try self.call(.pdf_signature_contents, .{ pdf, field, &contents });
+    defer mc.fz_free(self.fz, contents);
+    if (contents == null) return null;
+    const in = (try self.call(.pdf_signature_hash_bytes, .{ pdf, field })) orelse return null;
+    defer mc.fz_drop_stream(self.fz, in);
+    return try signing.check(allocator, self.fz, @as([*]const u8, @ptrCast(contents))[0..len], in);
 }
 
 /// Checks document scripts, the open action, and field and annotation actions

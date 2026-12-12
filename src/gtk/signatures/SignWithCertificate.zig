@@ -192,7 +192,7 @@ fn unlock(state: *State, password: [:0]const u8, quietly: bool) void {
             error.NotPkcs12 => tr("Not a certificate file"),
             error.NoKey => tr("The file has no private key to sign with"),
             error.NoCertificate => tr("The file has no certificate"),
-            error.Unreadable, error.Unavailable, error.SigningFailed, error.OutOfMemory => tr("The certificate file can't be read"),
+            error.Unreadable, error.Unavailable, error.SigningFailed, error.NotSignature, error.OutOfMemory => tr("The certificate file can't be read"),
         }, null, true);
     };
     const info = cert.info(gpa) catch {
