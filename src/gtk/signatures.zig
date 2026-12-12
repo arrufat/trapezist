@@ -150,7 +150,7 @@ pub fn showManager(allocator: std.mem.Allocator, parent: *c.GtkWidget) void {
     // Text buttons would stretch to the title and description beside them
     const actions = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
     c.gtk_widget_set_valign(actions, c.GTK_ALIGN_CENTER);
-    const draw_btn = ui.iconButton("document-edit-symbolic", tr("Draw a Signature"), &.{"flat"});
+    const draw_btn = ui.iconButton("signature-symbolic", tr("Draw a Signature"), &.{"flat"});
     const import_btn = ui.iconButton("document-open-symbolic", tr("Import a Picture"), &.{"flat"});
     c.gtk_box_append(ui.cast(*c.GtkBox, actions), draw_btn);
     c.gtk_box_append(ui.cast(*c.GtkBox, actions), import_btn);

@@ -220,7 +220,7 @@ pub fn create(
         stack,
         .annots,
         tr("Annotations"),
-        "document-edit-symbolic",
+        "chat-bubble-text-symbolic",
         tr("No Annotations"),
         tr("Highlights, notes and drawings appear here"),
     );

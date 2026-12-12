@@ -12,6 +12,8 @@
     <file alias="marker-symbolic.svg">icons/scalable/actions/marker-symbolic.svg</file>
     <file alias="redact-symbolic.svg">icons/scalable/actions/redact-symbolic.svg</file>
     <file alias="sticky-note-symbolic.svg">icons/scalable/actions/sticky-note-symbolic.svg</file>
+    <file alias="chat-bubble-text-symbolic.svg">icons/scalable/actions/chat-bubble-text-symbolic.svg</file>
+    <file alias="signature-symbolic.svg">icons/scalable/actions/signature-symbolic.svg</file>
     <file alias="insert-caret-symbolic.svg">icons/scalable/actions/insert-caret-symbolic.svg</file>
     <file alias="layers-symbolic.svg">icons/scalable/actions/layers-symbolic.svg</file>
     <file alias="shapes-symbolic.svg">icons/scalable/actions/shapes-symbolic.svg</file>
