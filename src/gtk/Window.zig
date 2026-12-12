@@ -1470,6 +1470,7 @@ fn runOnPicked(self: *Window, action: keymap.Action) void {
 pub fn executeAction(self: *Window, action: keymap.Action) void {
     const vh = self.layout.viewport_height;
 
+    if (!action.available()) return;
     if (action.info().pdf and !self.hasPdf() and !(self.doc == null and (action.info().files or action.info().opens))) return;
     if (self.doc == null and action.info().opens) return self.runOnPicked(action);
     // While organizing, page view actions go to the grid or nowhere
@@ -2252,7 +2253,7 @@ fn onCropChosen(self: *Window, opts: crop.Options) void {
 /// Recognize Text, about page `page`
 fn showRecognize(self: *Window, page: usize) void {
     const doc = self.doc orelse return;
-    if (page >= doc.pageCount() or !recognize.available()) return;
+    if (page >= doc.pageCount()) return;
     self.annotator.finishPending();
     self.crop_page = page;
     recognize.show(self.allocator, cast(*c.GtkWidget, self.window), doc.pageCount(), Window, self, onRecognizeChosen);
@@ -2270,7 +2271,7 @@ fn onRecognizeChosen(self: *Window, opts: recognize.Options) void {
 /// Recognize Text inside the right-clicked box, unasked, in the language read in last
 fn recognizeArea(self: *Window) void {
     const area = self.images.area orelse return;
-    if (self.doc == null or !recognize.available()) return;
+    if (self.doc == null) return;
     self.annotator.finishPending();
     const pages = self.allocator.dupe(usize, &.{area.page}) catch return;
     self.recognizing.start(self, pages, .{ .language = recognize.defaultLanguageCode(), .skip_text = false }, area.box);
@@ -2526,7 +2527,6 @@ fn showContextMenu(self: *Window, x: f64, y: f64) void {
         .has_table = self.tables.context != null,
         .has_area = self.images.area != null,
         .area_text = if (pdf) if (self.images.area) |area| .{
-            .can_recognize = recognize.available(),
             // Offered should the page not be read: it says so itself
             .has_text = self.doc.?.hasTextLayerIn(area.page, area.box) catch true,
         } else null else null,

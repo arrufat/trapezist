@@ -3,6 +3,8 @@
 
 const std = @import("std");
 const i18n = @import("i18n.zig");
+const recognize = @import("recognize.zig");
+const signing = @import("core").signing;
 
 pub const Action = enum {
     none,
@@ -155,7 +157,39 @@ pub const Action = enum {
         files: bool = false,
         /// From the start page, opens the PDF picked there first
         opens: bool = false,
+        /// What this build or system may lack; without it the action isn't there at all
+        needs: ?Feature = null,
     };
+
+    pub const Feature = enum {
+        /// Tesseract with a language installed
+        ocr,
+        /// Certificate signing, which builds may leave out
+        signing,
+
+        pub fn available(f: Feature) bool {
+            return switch (f) {
+                .ocr => recognize.available(),
+                .signing => signing.available,
+            };
+        }
+    };
+
+    /// The action that `win.*` action `name` is, as menus name it
+    pub fn named(comptime name: []const u8) Action {
+        @setEvalBranchQuota(100_000);
+        const bare = if (std.mem.startsWith(u8, name, "win.")) name["win.".len..] else name;
+        for (std.enums.values(Action)) |a| {
+            if (a.info().name) |n| if (std.mem.eql(u8, n, bare)) return a;
+        }
+        @compileError("no action named " ++ name);
+    }
+
+    /// Not missing what it needs
+    pub fn available(a: Action) bool {
+        const needs = a.info().needs orelse return true;
+        return needs.available();
+    }
 
     pub fn info(a: Action) Info {
         return switch (a) {
@@ -189,10 +223,10 @@ pub const Action = enum {
             .page_numbering => .{ .name = "page-numbering", .pdf = true, .organize = true },
             .page_watermark => .{ .name = "page-watermark", .pdf = true, .organize = true },
             .page_bates_numbers => .{ .name = "page-bates-numbers", .pdf = true, .organize = true },
-            .page_recognize_text => .{ .name = "page-recognize-text", .pdf = true, .organize = true },
+            .page_recognize_text => .{ .name = "page-recognize-text", .pdf = true, .organize = true, .needs = .ocr },
             .page_remove_recognized_text => .{ .name = "page-remove-recognized-text", .pdf = true, .organize = true },
             .crop_pages => .{ .name = "crop-pages", .pdf = true, .opens = true },
-            .recognize_text => .{ .name = "recognize-text", .pdf = true, .opens = true },
+            .recognize_text => .{ .name = "recognize-text", .pdf = true, .opens = true, .needs = .ocr },
             .number_pages => .{ .name = "number-pages", .pdf = true, .opens = true },
             .remove_recognized_text => .{ .name = "remove-recognized-text", .pdf = true, .opens = true },
             .add_watermark => .{ .name = "add-watermark", .pdf = true, .files = true },
@@ -259,8 +293,8 @@ pub const Action = enum {
             .add_note => .{ .name = "add-note", .pdf = true },
             .attach_file => .{ .name = "attach-file", .pdf = true },
             .manage_signatures => .{ .name = "manage-signatures" },
-            .sign_with_certificate => .{ .name = "sign-with-certificate", .pdf = true },
-            .sign_document => .{ .name = "sign-document", .pdf = true, .files = true },
+            .sign_with_certificate => .{ .name = "sign-with-certificate", .pdf = true, .needs = .signing },
+            .sign_document => .{ .name = "sign-document", .pdf = true, .files = true, .needs = .signing },
             .reply_annot => .{ .name = "reply-annot", .pdf = true },
             .edit_annot => .{ .name = "edit-annot", .pdf = true },
             .delete_annot => .{ .name = "delete-annot", .pdf = true },
@@ -272,7 +306,7 @@ pub const Action = enum {
             .save_table => .{ .name = "save-table" },
             .copy_area => .{ .name = "copy-area" },
             .save_area => .{ .name = "save-area" },
-            .recognize_area => .{ .name = "recognize-area", .pdf = true },
+            .recognize_area => .{ .name = "recognize-area", .pdf = true, .needs = .ocr },
             .remove_recognized_area => .{ .name = "remove-recognized-area", .pdf = true },
             .about => .{ .name = "about", .organize = true },
             .add_bookmark => .{ .name = "add-bookmark", .pdf = true },

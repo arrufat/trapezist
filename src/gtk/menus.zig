@@ -5,7 +5,6 @@ const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
 const Document = @import("core").Document;
-const signing = @import("core").signing;
 const keymap = @import("keymap.zig");
 const i18n = @import("i18n.zig");
 const recognize = @import("recognize.zig");
@@ -95,6 +94,8 @@ fn appendItem(menu: *c.GMenu, e: Entry) void {
 /// With its shortcut shown; the caller's reference
 fn newItem(e: Entry) *c.GMenuItem {
     const item = c.g_menu_item_new(tr(e[0]), e[1]).?;
+    // Gone with its action, as for what this build or system lacks
+    c.g_menu_item_set_attribute_value(item, "hidden-when", c.g_variant_new_string("action-missing"));
     if (accelFor(e[1])) |accel| c.g_menu_item_set_attribute_value(item, "accel", c.g_variant_new_string(accel));
     return item;
 }
@@ -107,7 +108,7 @@ pub fn primaryMenuButton(
     comptime onAction: fn (*T, keymap.Action) void,
 ) *c.GtkWidget {
     const map = ui.cast(*c.GActionMap, window);
-    inline for (win_actions) |a| {
+    inline for (win_actions) |a| if (a.available()) {
         const Handler = struct {
             fn activate(_: *c.GSimpleAction, _: ?*c.GVariant, data: ?*anyopaque) callconv(.c) void {
                 onAction(ui.cast(*T, data.?), a);
@@ -121,7 +122,7 @@ pub fn primaryMenuButton(
         defer c.g_object_unref(act);
         ui.connect(act, "activate", &Handler.activate, target);
         c.g_action_map_add_action(map, ui.cast(*c.GAction, act));
-    }
+    };
 
     const root = c.g_menu_new().?;
     defer c.g_object_unref(root);
@@ -240,10 +241,6 @@ pub const Tool = struct {
     files: ?Picked = null,
     /// Has a row, under `label`, on the start page's sidebar while several files are picked
     batch: bool = false,
-    /// Listed only if this build reads text
-    ocr: bool = false,
-    /// Needs certificate signing, which builds may leave out
-    signing: bool = false,
 };
 
 /// The files a tool takes from the start page
@@ -289,7 +286,7 @@ pub const tool_sections = [_][]const Tool{
         .{ .label = i18n.mark("Add _Bates Numbers…"), .document = "win.add-bates-numbers", .page = "win.page-bates-numbers", .files = .pdfs, .batch = true },
     },
     &.{
-        .{ .label = i18n.mark("Recognize Te_xt…"), .document = "win.recognize-text", .page = "win.page-recognize-text", .files = .pdfs, .batch = true, .ocr = true },
+        .{ .label = i18n.mark("Recognize Te_xt…"), .document = "win.recognize-text", .page = "win.page-recognize-text", .files = .pdfs, .batch = true },
         .{ .label = i18n.mark("Remove Reco_gnized Text"), .document = "win.remove-recognized-text", .page = "win.page-remove-recognized-text", .files = .pdfs, .batch = true },
     },
     // The file
@@ -303,7 +300,7 @@ pub const tool_sections = [_][]const Tool{
         .{ .label = i18n.mark("Remove Passwor_d…"), .document = "win.remove-password", .files = .one_pdf },
         // Invisibly, into copies; the page's menu and signature fields sign where they are.
         // Every letter of it is another tool's mnemonic
-        .{ .label = i18n.mark("Sign with Certificate…"), .document = "win.sign-document", .files = .pdfs, .batch = true, .signing = true },
+        .{ .label = i18n.mark("Sign with Certificate…"), .document = "win.sign-document", .files = .pdfs, .batch = true },
     },
 };
 
@@ -320,8 +317,6 @@ fn appendTools(root: *c.GMenu, menu: ToolsFor) void {
         var entries: [16]Entry = undefined;
         var n: usize = 0;
         for (section) |tool| {
-            if (tool.ocr and !recognize.available()) continue;
-            if (tool.signing and !signing.available) continue;
             const action = switch (menu) {
                 .document => tool.document,
                 .page => tool.page,
@@ -401,7 +396,7 @@ pub const ContextMenu = struct {
     /// A selected box, to copy as an image
     has_area: bool = false,
     /// PDF only: what of the box's text can be recognized or taken off
-    area_text: ?struct { can_recognize: bool, has_text: bool } = null,
+    area_text: ?struct { has_text: bool } = null,
     can_paste: bool,
     can_go_back: bool,
     can_go_forward: bool,
@@ -427,7 +422,7 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
     if (m.area_text) |t| {
         const section = c.g_menu_new().?;
         defer c.g_object_unref(section);
-        if (t.can_recognize) appendItem(section, .{ i18n.mark("Rec_ognize Text in Area"), "win.recognize-area" });
+        appendItem(section, .{ i18n.mark("Rec_ognize Text in Area"), "win.recognize-area" });
         setEnabled(window, "remove-recognized-area", t.has_text);
         appendItem(section, .{ i18n.mark("Remove Recognized Te_xt in Area"), "win.remove-recognized-area" });
         c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, section));
@@ -452,7 +447,7 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
             defer c.g_object_unref(sigs);
             if (m.signature_picker != null) appendCustomSection(sigs, SIGNATURES_ID);
             appendSection(sigs, &.{.{ i18n.mark("_Manage Signatures…"), "win.manage-signatures" }});
-            if (signing.available) appendSection(sigs, &.{.{ i18n.mark("Sign with _Certificate…"), "win.sign-with-certificate" }});
+            appendSection(sigs, &.{.{ i18n.mark("Sign with _Certificate…"), "win.sign-with-certificate" }});
             c.g_menu_append_submenu(section, tr("Add _Signature"), ui.cast(*c.GMenuModel, sigs));
         }
         c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, section));

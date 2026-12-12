@@ -13,7 +13,6 @@ const Window = @import("../Window.zig");
 const dialogs = @import("../dialogs.zig");
 const tools = @import("../tools.zig");
 const recognize = @import("../recognize.zig");
-const signing = @import("core").signing;
 const SignWithCertificate = @import("../signatures/SignWithCertificate.zig");
 const watermarks = @import("../watermarks.zig");
 const ui = @import("../ui.zig");
@@ -495,7 +494,7 @@ fn askRewriteDest(self: *Tools) void {
 
 /// Recognize Text on the PDFs selected on the start page, writing copies
 pub fn recognizeFiles(self: *Tools) void {
-    if (!recognize.available() or !self.useSelected(true)) return;
+    if (!self.useSelected(true)) return;
     self.unlockSources(showRecognize);
 }
 
@@ -524,7 +523,6 @@ fn askRemoveRecognizedDest(self: *Tools) void {
 
 /// Sign the open document, else the PDFs selected on the start page, invisibly into copies
 pub fn sign(self: *Tools) void {
-    if (comptime !signing.available) return;
     const w = self.window();
     if (w.doc) |doc| {
         if (!doc.isPdf() or !self.useDocument()) return;

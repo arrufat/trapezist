@@ -9,7 +9,7 @@ const StartPage = @import("../StartPage.zig");
 const recents = @import("../../recents.zig");
 const properties = @import("../../properties.zig");
 const menus = @import("../../menus.zig");
-const recognize = @import("../../recognize.zig");
+const keymap = @import("../../keymap.zig");
 const ui = @import("../../ui.zig");
 const i18n = @import("../../i18n.zig");
 const tr = i18n.tr;
@@ -129,7 +129,8 @@ pub fn create() Details {
         c.gtk_widget_add_css_class(cast(*c.GtkWidget, batch_list), "boxed-list");
         inline for (section) |tool| if (tool.batch) {
             batch_rows[n] = toolRow(batch_list, tr(tool.label), tool.document.?);
-            if (tool.ocr) c.gtk_widget_set_visible(cast(*c.GtkWidget, batch_rows[n]), @intFromBool(recognize.available()));
+            // Gone with its action, as the menus' entries
+            c.gtk_widget_set_visible(cast(*c.GtkWidget, batch_rows[n]), @intFromBool((comptime keymap.Action.named(std.mem.span(tool.document.?))).available()));
             n += 1;
         };
         c.gtk_box_append(cast(*c.GtkBox, multi_box), cast(*c.GtkWidget, batch_list));
