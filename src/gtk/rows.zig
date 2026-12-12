@@ -175,6 +175,15 @@ pub fn suffixButton(
     c.adw_action_row_add_suffix(row, btn);
 }
 
+/// A row that opens more, with an arrow at its end; connect to its "activated"
+pub fn navigationRow(parent: anytype, title: [*:0]const u8, subtitle: ?[*:0]const u8) *c.AdwActionRow {
+    const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
+    c.adw_action_row_add_suffix(row, c.gtk_image_new_from_icon_name("go-next-symbolic"));
+    c.gtk_list_box_row_set_activatable(ui.cast(*c.GtkListBoxRow, row), 1);
+    add(parent, row, title, subtitle);
+    return row;
+}
+
 /// A button labelled `label` at the row's end
 pub fn buttonRow(parent: anytype, title: [*:0]const u8, label: [*:0]const u8) struct { row: *c.AdwActionRow, button: *c.GtkWidget } {
     const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());

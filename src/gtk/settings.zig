@@ -8,6 +8,7 @@ const ui = @import("ui.zig");
 const i18n = @import("i18n.zig");
 const tr = i18n.tr;
 const rows = @import("rows.zig");
+const signatures = @import("signatures.zig");
 const decorations = @import("decorations.zig");
 const Window = @import("Window.zig");
 const Document = @import("core").Document;
@@ -350,11 +351,19 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     c.adw_entry_row_set_show_apply_button(author_row, 1);
     ui.connect(author_row, "apply", &onAuthorApplied, null);
 
+    const sigs = rows.group(page, tr("Signatures"), null);
+    const manage_row = rows.navigationRow(sigs, tr("Handwritten Signatures"), tr("Draw, import and put them in order"));
+    ui.connect(manage_row, "activated", &onManageSignatures, null);
+
     const images = rows.group(page, tr("Images"), null);
     const drag_row = rows.switchRow(images, tr("Drag Image Data"), tr("For apps that don't accept files"), current.drag_image_data);
     ui.connect(drag_row, "notify::active", &onDragImageDataChanged, null);
 
     c.adw_dialog_present(ui.pageDialog(tr("Preferences"), &.{c.adw_header_bar_new()}, page, 560), parent);
+}
+
+fn onManageSignatures(row: *c.AdwActionRow, _: ?*anyopaque) callconv(.c) void {
+    _ = signatures.showManager(std.heap.c_allocator, ui.cast(*c.GtkWidget, row));
 }
 
 fn onDragImageDataChanged(row: *c.AdwSwitchRow, _: ?*c.GParamSpec, _: ?*anyopaque) callconv(.c) void {
