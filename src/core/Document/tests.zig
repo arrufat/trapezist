@@ -7,6 +7,7 @@ const Document = @import("../Document.zig");
 const geometry = @import("../geometry.zig");
 const dark = @import("../dark.zig");
 const xmp = @import("xmp.zig");
+const signing = @import("../signing.zig");
 const AnnotType = Document.AnnotType;
 const Change = Document.Change;
 const Changed = Document.Changed;
@@ -4880,3 +4881,222 @@ test "Files.compare joins hyphenated words across line breaks and honors custom 
     try std.testing.expectEqualStrings("New contract (was document)", outline[1].title);
 }
 
+// ---- Certificate signatures ----
+
+/// A self-signed certificate for "Test Signer", allowed to sign
+fn testCertificate() !signing.Certificate {
+    const leaf = try signing.TestPki.issue("Test Signer", null, "critical,digitalSignature,nonRepudiation", false);
+    defer leaf.deinit();
+    const file = try signing.TestPki.p12(leaf, &.{}, "secret", 0, true);
+    defer std.testing.allocator.free(file);
+    return signing.Certificate.open(file, "secret");
+}
+
+/// A signature in a saved file: its CMS, the bytes its /ByteRange covers, its /SubFilter
+const SignedPart = struct {
+    cms: []u8,
+    covered: []u8,
+    sub_filter: []u8,
+
+    fn deinit(self: SignedPart, alloc: std.mem.Allocator) void {
+        alloc.free(self.cms);
+        alloc.free(self.covered);
+        alloc.free(self.sub_filter);
+    }
+};
+
+/// The signatures of the top-level fields of the PDF at `path`, in field order
+fn signedParts(alloc: std.mem.Allocator, io: std.Io, path: [:0]const u8) ![]SignedPart {
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, alloc, .limited(16 * 1024 * 1024));
+    defer alloc.free(bytes);
+    const ctx = mupdf.Ctx.init(0) orelse return error.OutOfMemory;
+    defer ctx.deinit();
+    const fz = mupdf.context(ctx);
+    const pdf = (try mupdf.call(fz, .pdf_open_document, .{path.ptr})) orelse return error.TestUnexpectedResult;
+    defer mc.pdf_drop_document(fz, pdf);
+
+    var parts: std.ArrayList(SignedPart) = .empty;
+    errdefer {
+        for (parts.items) |part| part.deinit(alloc);
+        parts.deinit(alloc);
+    }
+    const fields = try mupdf.formFields(fz, pdf);
+    for (0..try mupdf.arrayLen(fz, fields)) |i| {
+        const v = try mupdf.get(fz, try mupdf.arrayGet(fz, fields, i), "V") orelse continue;
+        const range = try mupdf.get(fz, v, "ByteRange") orelse continue;
+        var covered: std.ArrayList(u8) = .empty;
+        errdefer covered.deinit(alloc);
+        var k: usize = 0;
+        while (k + 1 < try mupdf.arrayLen(fz, range)) : (k += 2) {
+            const at: usize = @intCast(try mupdf.call(fz, .pdf_to_int64, .{try mupdf.arrayGet(fz, range, k)}));
+            const len: usize = @intCast(try mupdf.call(fz, .pdf_to_int64, .{try mupdf.arrayGet(fz, range, k + 1)}));
+            try covered.appendSlice(alloc, bytes[at .. at + len]);
+        }
+        const contents = try mupdf.get(fz, v, "Contents");
+        const cms = try alloc.dupe(u8, mc.pdf_to_str_buf(fz, contents)[0..mc.pdf_to_str_len(fz, contents)]);
+        errdefer alloc.free(cms);
+        const sub_filter = try alloc.dupe(u8, try mupdf.toName(fz, try mupdf.get(fz, v, "SubFilter")));
+        errdefer alloc.free(sub_filter);
+        try parts.append(alloc, .{ .cms = cms, .covered = try covered.toOwnedSlice(alloc), .sub_filter = sub_filter });
+    }
+    return parts.toOwnedSlice(alloc);
+}
+
+fn freeSignedParts(alloc: std.mem.Allocator, parts: []SignedPart) void {
+    for (parts) |part| part.deinit(alloc);
+    alloc.free(parts);
+}
+
+test "signing with a certificate saves a PAdES signature over the file, and a second keeps the first" {
+    if (comptime !signing.available) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_sign_test.pdf");
+    const once = tmpPath("trapezist_sign_test_once.pdf");
+    const twice = tmpPath("trapezist_sign_test_twice.pdf");
+    defer for ([_][:0]const u8{ path, once, twice }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    try writeBlankPdf(io, path, 2);
+    const cert = try testCertificate();
+    defer cert.deinit();
+
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        try std.testing.expectError(error.SignFailed, doc.signWithCertificate(0, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 72, .y1 = 122 } }, cert, .{}, once));
+        _ = try doc.signWithCertificate(1, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 122 } }, cert, .{
+            .text = "Signed by Test Signer",
+            .reason = "Approval",
+            .location = "Barcelona",
+        }, once);
+    }
+    {
+        const parts = try signedParts(alloc, io, once);
+        defer freeSignedParts(alloc, parts);
+        try std.testing.expectEqual(1, parts.len);
+        try std.testing.expectEqualStrings("ETSI.CAdES.detached", parts[0].sub_filter);
+        try std.testing.expect(try signing.verifyDetached(parts[0].cms, parts[0].covered));
+    }
+    {
+        const doc = try Document.open(alloc, io, once, null, &err_buf);
+        defer doc.deinit();
+        const sigs = try doc.signatures(alloc);
+        defer Document.freeSignatures(alloc, sigs);
+        try std.testing.expectEqual(1, sigs.len);
+        try std.testing.expectEqualStrings("Signature0", sigs[0].field.?);
+        try std.testing.expectEqualStrings("Test Signer", sigs[0].signer.?);
+        try std.testing.expectEqualStrings("Approval", sigs[0].reason.?);
+        try std.testing.expectEqualStrings("Barcelona", sigs[0].location.?);
+        try std.testing.expectEqual(false, sigs[0].changed);
+        try std.testing.expect(sigs[0].date != null);
+
+        _ = try doc.signWithCertificate(0, .{ .rect = .{ .x0 = 72, .y0 = 200, .x1 = 272, .y1 = 250 } }, cert, .{}, twice);
+    }
+    {
+        const parts = try signedParts(alloc, io, twice);
+        defer freeSignedParts(alloc, parts);
+        try std.testing.expectEqual(2, parts.len);
+        for (parts) |part| try std.testing.expect(try signing.verifyDetached(part.cms, part.covered));
+        // The first covers the file as it was, the second all of it
+        try std.testing.expect(parts[0].covered.len < parts[1].covered.len);
+
+        const doc = try Document.open(alloc, io, twice, null, &err_buf);
+        defer doc.deinit();
+        const sigs = try doc.signatures(alloc);
+        defer Document.freeSignatures(alloc, sigs);
+        try std.testing.expectEqual(2, sigs.len);
+        try std.testing.expectEqual(true, sigs[0].changed);
+        try std.testing.expectEqual(false, sigs[1].changed);
+        try std.testing.expectEqualStrings("Signature1", sigs[1].field.?);
+    }
+}
+
+test "signing fills a signature field the document has, once" {
+    if (comptime !signing.available) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_sign_field_test.pdf");
+    const signed = tmpPath("trapezist_sign_field_test_signed.pdf");
+    const again = tmpPath("trapezist_sign_field_test_again.pdf");
+    defer for ([_][:0]const u8{ path, signed, again }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    try writePdf(io, path, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Employee) /Rect [72 72 272 122] /P 3 0 R /F 4 >>",
+    });
+    const cert = try testCertificate();
+    defer cert.deinit();
+
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        try std.testing.expectEqual(4, try doc.signWithCertificate(0, .{ .field = 4 }, cert, .{ .text = "Test Signer" }, signed));
+    }
+    const parts = try signedParts(alloc, io, signed);
+    defer freeSignedParts(alloc, parts);
+    try std.testing.expectEqual(1, parts.len);
+    try std.testing.expect(try signing.verifyDetached(parts[0].cms, parts[0].covered));
+
+    const doc = try Document.open(alloc, io, signed, null, &err_buf);
+    defer doc.deinit();
+    const sigs = try doc.signatures(alloc);
+    defer Document.freeSignatures(alloc, sigs);
+    try std.testing.expectEqualStrings("Employee", sigs[0].field.?);
+    try std.testing.expectError(error.SignFailed, doc.signWithCertificate(0, .{ .field = 4 }, cert, .{}, again));
+}
+
+test "signing a repaired document writes it whole, unless that would break its signatures" {
+    if (comptime !signing.available) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_sign_repair_test.pdf");
+    const signed = tmpPath("trapezist_sign_repair_test_signed.pdf");
+    const broken = tmpPath("trapezist_sign_repair_test_broken.pdf");
+    defer for ([_][:0]const u8{ path, signed, broken }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    // No xref table or startxref
+    {
+        const file = try std.Io.Dir.createFileAbsolute(io, path, .{});
+        defer file.close(io);
+        try file.writeStreamingAll(io,
+            \\%PDF-1.4
+            \\1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+            \\2 0 obj << /Type /Pages /Kids [ 3 0 R ] /Count 1 >> endobj
+            \\3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >> endobj
+            \\trailer << /Root 1 0 R >>
+            \\%%EOF
+            \\
+        );
+    }
+    const cert = try testCertificate();
+    defer cert.deinit();
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        try std.testing.expect(!doc.canSaveIncrementally());
+        _ = try doc.signWithCertificate(0, .{ .rect = .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 122 } }, cert, .{}, signed);
+    }
+    {
+        const parts = try signedParts(alloc, io, signed);
+        defer freeSignedParts(alloc, parts);
+        try std.testing.expectEqual(1, parts.len);
+        try std.testing.expect(try signing.verifyDetached(parts[0].cms, parts[0].covered));
+    }
+
+    // The signed file with its xref offset broken, so that it's repaired too
+    {
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(io, signed, alloc, .limited(16 * 1024 * 1024));
+        defer alloc.free(bytes);
+        const at = std.mem.findLast(u8, bytes, "startxref").?;
+        const file = try std.Io.Dir.createFileAbsolute(io, broken, .{});
+        defer file.close(io);
+        try file.writeStreamingAll(io, bytes[0..at]);
+        try file.writeStreamingAll(io, "startxref\n9\n%%EOF\n");
+    }
+    const doc = try Document.open(alloc, io, broken, null, &err_buf);
+    defer doc.deinit();
+    try std.testing.expect(!doc.canSaveIncrementally());
+    try std.testing.expectError(error.WouldBreakSignatures, doc.signWithCertificate(0, .{ .rect = .{ .x0 = 72, .y0 = 200, .x1 = 272, .y1 = 250 } }, cert, .{}, signed));
+}

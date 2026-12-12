@@ -387,6 +387,75 @@ pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: R
     return self.objNum(annot);
 }
 
+/// Where a certificate signature goes: an unsigned signature field, by its widget's
+/// object number, or a new one filling a rectangle
+pub const SignTarget = union(enum) { field: i32, rect: Rect };
+
+/// Sign `target` on page `page_index` with `signer`, as `holder`. The signature itself is
+/// made when saving; returns the field's object number.
+pub fn signField(self: Edit, page_index: usize, target: SignTarget, signer: *mc.pdf_pkcs7_signer, opts: Document.SignOptions, holder: [:0]const u8) Error!i32 {
+    const page = try self.loadPage(self.pdf, page_index);
+    defer self.dropPage(page);
+    const created = switch (target) {
+        .field => null,
+        .rect => |rect| try self.addSignatureField(page, rect, opts.lock_fields),
+    };
+    defer if (created) |a| mc.pdf_drop_annot(self.fz, a);
+    const annot = created orelse try self.findAnnot(page, target.field);
+    const obj = mc.pdf_annot_obj(self.fz, annot);
+    if (try self.call(.pdf_signature_is_signed, .{ self.pdf, obj }) != 0) return self.fail("The field is signed already");
+
+    const image = if (opts.image_path) |p| try self.call(.fz_new_image_from_file, .{p.ptr}) else null;
+    defer if (image) |i| mc.fz_drop_image(self.fz, i);
+    const rect = try self.call(.pdf_annot_rect, .{annot});
+    // None for a field without size, an invisible signature
+    const appearance = if (mc.fz_is_empty_rect(rect) != 0) null else try self.call(.pdf_signature_appearance_signed, .{
+        rect,
+        @as(mc.fz_text_language, mc.FZ_LANG_UNSET),
+        image,
+        if (image == null and opts.show_name) holder.ptr else null,
+        if (opts.text) |t| t.ptr else null,
+        @as(c_int, 0),
+    });
+    defer mc.fz_drop_display_list(self.fz, appearance);
+    try self.call(.pdf_sign_signature_with_appearance, .{ annot, signer, self.now, appearance });
+    // MuPDF starts a new increment for any change after signing (ensure_incremental_xref),
+    // which the signature wouldn't cover; these changes, and the dates saving updates, are
+    // the signature's own. Document clears this after saving. Drop it, but for the dates,
+    // once MuPDF lets the signer set the /SubFilter.
+    self.pdf.disallow_new_increments = 1;
+
+    const v = try mupdf.get(self.fz, obj, "V") orelse return self.fail("The signature has no value");
+    // MuPDF writes every signature as adbe.pkcs7.detached; ours are PAdES. Drop this once
+    // MuPDF lets the signer say.
+    try self.call(.pdf_dict_put_name, .{ v, name("SubFilter"), "ETSI.CAdES.detached" });
+    if (holder.len > 0) try self.call(.pdf_dict_put_text_string, .{ v, name("Name"), holder.ptr });
+    if (opts.reason) |r| if (r.len > 0) try self.call(.pdf_dict_put_text_string, .{ v, name("Reason"), r.ptr });
+    if (opts.location) |l| if (l.len > 0) try self.call(.pdf_dict_put_text_string, .{ v, name("Location"), l.ptr });
+    return self.objNum(annot);
+}
+
+/// A signature field filling `rect`, as pdf_create_signature_widget makes one, but named
+/// as other new fields ("Signature0"…) and locking the other fields only if `lock`.
+/// pdf_create_signature_widget always locks them, and on failure returns a deleted widget.
+fn addSignatureField(self: Edit, page: *Page, rect: Rect, lock: bool) Error!*Annot {
+    const annot: *Annot = (try self.call(.pdf_create_annot, .{ page, mc.PDF_ANNOT_WIDGET })).?;
+    errdefer mc.pdf_drop_annot(self.fz, annot);
+    const obj = mc.pdf_annot_obj(self.fz, annot);
+    var buf: [128:0]u8 = @splat(0);
+    try self.call(.pdf_dict_put_text_string, .{ obj, name("T"), (try self.newFieldName("Signature", obj, &buf)).ptr });
+    try self.call(.pdf_array_push, .{ try self.formFields(), obj });
+    try self.call(.pdf_set_annot_rect, .{ annot, rect });
+    try self.call(.pdf_dict_put, .{ obj, name("FT"), name("Sig") });
+    try self.call(.pdf_dict_put_int, .{ obj, name("F"), @as(i64, mc.PDF_ANNOT_IS_PRINT) });
+    try self.call(.pdf_dict_put_text_string, .{ obj, name("DA"), "/Helv 0 Tf 0 g" });
+    if (lock) {
+        const l = (try self.call(.pdf_dict_put_dict, .{ obj, name("Lock"), @as(c_int, 1) })).?;
+        try self.call(.pdf_dict_put, .{ l, name("Action"), name("All") });
+    }
+    return annot;
+}
+
 /// The radio group of radio button `join` on `page`, else a new one in the form; owned
 fn radioGroup(self: Edit, page: *Page, join: ?i32) Error!*Obj {
     if (join) |j| if (mupdf.findAnnot(self.fz, page, j)) |a| {

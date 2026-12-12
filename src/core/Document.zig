@@ -6,6 +6,7 @@ const Io = std.Io;
 const mc = @import("mupdf_c");
 const mupdf = @import("mupdf.zig");
 const geometry = @import("geometry.zig");
+const signing = @import("signing.zig");
 const dark = @import("dark.zig");
 const bookmarks = @import("bookmarks.zig");
 const epub = @import("Document/epub.zig");
@@ -3453,6 +3454,68 @@ pub fn setTextWidgetValue(
     text_z: [:0]const u8,
 ) !void {
     try self.editFieldValue(page_index, obj_num, "Edit Field", .{ .value = true }, .{ .contents = text_z.ptr });
+}
+
+/// Where a certificate signature goes: an unsigned signature field, by its widget's
+/// object number, or a new field filling a rectangle, in points
+pub const SignTarget = union(enum) { field: i32, rect: geometry.RectPt };
+
+/// How a certificate signature shows, and what it says of itself
+pub const SignOptions = struct {
+    /// On the left: a handwritten signature's image file, else with `show_name`, the
+    /// holder's name written large
+    image_path: ?[:0]const u8 = null,
+    show_name: bool = true,
+    /// On the right: lines of text, such as the holder and the date, in the reader's
+    /// language; MuPDF's own are in English
+    text: ?[:0]const u8 = null,
+    reason: ?[:0]const u8 = null,
+    location: ?[:0]const u8 = null,
+    /// Make the other form fields read-only, as Acrobat's "Lock document after signing"
+    lock_fields: bool = false,
+};
+
+pub const SignError = error{
+    SignFailed,
+    SaveFailed,
+    /// The document can only be written whole, which would break the signatures it has
+    WouldBreakSignatures,
+    NotPdf,
+    OutOfMemory,
+};
+
+/// Sign `target` on page `page_index` with `cert` and save the signed document at
+/// `dest_path_z`, which may be the document's own file. Earlier signatures stay valid:
+/// the document is saved incrementally where it can be, else whole if it has none.
+/// Afterwards, open `dest_path_z` for more changes; if saving failed, reopen the
+/// document, as it holds a signature that wasn't made. Returns the field's object number.
+pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, opts: SignOptions, dest_path_z: [:0]const u8) SignError!i32 {
+    const incremental = self.canSaveIncrementally();
+    if (!incremental) {
+        const sigs = self.signatures(self.allocator) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.SignFailed;
+        defer freeSignatures(self.allocator, sigs);
+        if (sigs.len > 0) return error.WouldBreakSignatures;
+    }
+    const info = cert.info(self.allocator) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.SignFailed;
+    defer info.deinit(self.allocator);
+    const signer = cert.signer() catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.SignFailed;
+    defer mc.pdf_drop_signer(mupdf.context(self.root_ctx), signer);
+
+    const edit_target: Edit.SignTarget = switch (target) {
+        .field => |obj| .{ .field = obj },
+        .rect => |r| .{ .rect = .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 } },
+    };
+    if (edit_target == .rect and !(edit_target.rect.x1 > edit_target.rect.x0 and edit_target.rect.y1 > edit_target.rect.y0)) return error.SignFailed;
+    const obj = try self.editStep("Sign", false, error.SignFailed, Edit.signField, .{ page_index, edit_target, signer, opts, info.name });
+    // The signature locks fields on other pages too
+    if (opts.lock_fields) self.editedAll() else self.edited(page_index);
+    defer {
+        self.doc.lock();
+        defer self.doc.unlock();
+        if (self.needPdf()) |pdf| pdf.disallow_new_increments = 0 else |_| {}
+    }
+    self.save(dest_path_z, incremental) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.SaveFailed;
+    return obj;
 }
 
 pub fn save(

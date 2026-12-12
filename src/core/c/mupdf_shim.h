@@ -191,6 +191,8 @@ extern "C" {
     GET(const char *, pdf_dict_get_text_string, (fz_context *fz, pdf_obj *dict, pdf_obj *key), (fz, dict, key)) \
     GET(int, pdf_signature_is_signed, (fz_context *fz, pdf_document *doc, pdf_obj *field), (fz, doc, field)) \
     GET(int, pdf_signature_incremental_change_since_signing, (fz_context *fz, pdf_document *doc, pdf_obj *signature), (fz, doc, signature)) \
+    GET(fz_display_list *, pdf_signature_appearance_signed, (fz_context *fz, fz_rect rect, fz_text_language lang, fz_image *img, const char *left_text, const char *right_text, int include_logo), (fz, rect, lang, img, left_text, right_text, include_logo)) \
+    DO(pdf_sign_signature_with_appearance, (fz_context *fz, pdf_annot *widget, pdf_pkcs7_signer *signer, int64_t date, fz_display_list *disp_list), (fz, widget, signer, date, disp_list)) \
     GET(int64_t, pdf_to_int64, (fz_context *fz, pdf_obj *obj), (fz, obj)) \
     GET(int, pdf_count_layer_config_ui, (fz_context *fz, pdf_document *doc), (fz, doc)) \
     GET(fz_link *, pdf_create_link, (fz_context *fz, pdf_page *page, fz_rect bbox, const char *uri), (fz, page, bbox, uri)) \

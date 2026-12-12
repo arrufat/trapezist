@@ -351,11 +351,11 @@ fn loadLegacy() bool {
 // ---- Tests ----
 
 /// Keys and certificates made up for tests
-const TestPki = struct {
+pub const TestPki = struct {
     /// A PKCS#12 file of `leaf`'s key and certificate, with `issuers`, encrypted as
     /// `nid` says (0 for OpenSSL's default); free with std.testing.allocator. Without
     /// `with_key`, only the certificates
-    fn p12(leaf: Issued, issuers: []const *X509, password: [:0]const u8, nid: c_int, with_key: bool) ![]u8 {
+    pub fn p12(leaf: Issued, issuers: []const *X509, password: [:0]const u8, nid: c_int, with_key: bool) ![]u8 {
         const ca: *X509Stack = @ptrCast(ssl.OPENSSL_sk_new_null() orelse return error.OutOfMemory);
         defer ssl.OPENSSL_sk_free(@ptrCast(ca));
         for (issuers) |x| _ = ssl.OPENSSL_sk_push(@ptrCast(ca), x);
@@ -368,11 +368,11 @@ const TestPki = struct {
         return std.testing.allocator.dupe(u8, out[0..@intCast(n)]);
     }
 
-    const Issued = struct {
+    pub const Issued = struct {
         key: *Key,
         cert: *X509,
 
-        fn deinit(self: Issued) void {
+        pub fn deinit(self: Issued) void {
             ssl.EVP_PKEY_free(self.key);
             ssl.X509_free(self.cert);
         }
@@ -380,7 +380,7 @@ const TestPki = struct {
 
     /// A certificate for `cn`, issued by `issuer` (self-signed without), with key usage
     /// `usage` as OpenSSL's config writes it
-    fn issue(cn: [*:0]const u8, issuer: ?Issued, usage: [*:0]const u8, ca: bool) !Issued {
+    pub fn issue(cn: [*:0]const u8, issuer: ?Issued, usage: [*:0]const u8, ca: bool) !Issued {
         const key = ssl.EVP_PKEY_Q_keygen(null, null, "EC", @as([*:0]const u8, "P-256")) orelse return error.TestPkiFailed;
         errdefer ssl.EVP_PKEY_free(key);
         const x = ssl.X509_new() orelse return error.OutOfMemory;
