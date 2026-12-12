@@ -5036,6 +5036,8 @@ test "a signature is checked: intact until a byte it covers changes, and by whos
         try std.testing.expect(check.intact);
         try std.testing.expectEqual(signing.Trust.self_signed, check.trust);
         try std.testing.expectEqualStrings("Test Signer", check.signer.?.name);
+        try std.testing.expectEqual(0, sigs[0].page.?);
+        try std.testing.expect(sigs[0].widget != null);
     }
 
     // A byte of the page's MediaBox, inside the first signed range
@@ -5049,6 +5051,39 @@ test "a signature is checked: intact until a byte it covers changes, and by whos
     const sigs = try doc.signatures(alloc);
     defer Document.freeSignatures(alloc, sigs);
     try std.testing.expect(!sigs[0].check.?.intact);
+}
+
+test "an invisible signature shows on no page and checks as any other" {
+    if (comptime !signing.available) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_invisible_sig_test.pdf");
+    const signed = tmpPath("trapezist_invisible_sig_test_signed.pdf");
+    defer for ([_][:0]const u8{ path, signed }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    try writeBlankPdf(io, path, 2);
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        const cert = try testCertificate();
+        defer cert.deinit();
+        _ = try doc.signWithCertificate(0, .invisible, cert, .{ .reason = "Approval" }, signed);
+    }
+    const parts = try signedParts(alloc, io, signed);
+    defer freeSignedParts(alloc, parts);
+    try std.testing.expect(try signing.verifyDetached(parts[0].cms, parts[0].covered));
+
+    const doc = try Document.open(alloc, io, signed, null, &err_buf);
+    defer doc.deinit();
+    const sigs = try doc.signatures(alloc);
+    defer Document.freeSignatures(alloc, sigs);
+    try std.testing.expectEqual(1, sigs.len);
+    try std.testing.expect(sigs[0].check.?.intact);
+    try std.testing.expectEqual(0, sigs[0].page.?);
+    const annots = doc.getPageAnnots(0);
+    try std.testing.expectEqual(1, annots.len);
+    try std.testing.expectEqual(Document.WidgetType.signed, annots[0].widget_type);
+    try std.testing.expectEqual(0, annots[0].rect.x1 - annots[0].rect.x0);
 }
 
 test "signing fills a signature field the document has, once" {
@@ -5084,6 +5119,9 @@ test "signing fills a signature field the document has, once" {
     const sigs = try doc.signatures(alloc);
     defer Document.freeSignatures(alloc, sigs);
     try std.testing.expectEqualStrings("Employee", sigs[0].field.?);
+    // The fixture's widget gives its page with /P
+    try std.testing.expectEqual(4, sigs[0].widget.?);
+    try std.testing.expectEqual(0, sigs[0].page.?);
     try std.testing.expectError(error.SignFailed, doc.signWithCertificate(0, .{ .field = 4 }, cert, .{}, again));
 }
 

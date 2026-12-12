@@ -147,6 +147,8 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
         .{ i18n.mark("_Print…"), "win.print" },
         .{ i18n.mark("_Close"), "win.close-document" },
     });
+    // Invisibly; the page's menu and signature fields sign where they are
+    if (signing.available) appendSection(root, &.{.{ i18n.mark("Sign with Cer_tificate…"), "win.sign-document" }});
     // Only for forms
     appendHiddenSection(root, &.{
         .{ i18n.mark("_Export Form Data…"), "win.export-form-data" },

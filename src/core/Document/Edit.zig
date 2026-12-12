@@ -397,8 +397,9 @@ pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: R
 }
 
 /// Where a certificate signature goes: an unsigned signature field, by its widget's
-/// object number, or a new one filling a rectangle
-pub const SignTarget = union(enum) { field: i32, rect: Rect };
+/// object number, a new one filling a rectangle, or a new one of no size, which shows
+/// nowhere, as Acrobat writes invisible signatures
+pub const SignTarget = union(enum) { field: i32, rect: Rect, invisible };
 
 /// Sign `target` on page `page_index` with `signer`, as `holder`, shown as `shown`. The
 /// signature itself is made when saving; returns the field's object number.
@@ -408,6 +409,7 @@ pub fn signField(self: Edit, page_index: usize, target: SignTarget, signer: *mc.
     const created = switch (target) {
         .field => null,
         .rect => |rect| try self.addSignatureField(page, rect, opts.lock_fields),
+        .invisible => try self.addSignatureField(page, .{ .x0 = 0, .y0 = 0, .x1 = 0, .y1 = 0 }, opts.lock_fields),
     };
     defer if (created) |a| mc.pdf_drop_annot(self.fz, a);
     const annot = created orelse try self.findAnnot(page, target.field);

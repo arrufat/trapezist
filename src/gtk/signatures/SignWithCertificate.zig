@@ -55,9 +55,9 @@ const State = struct {
     password: *c.GtkEditable,
     /// Whose the certificate is, or why it can't sign
     status: *c.AdwActionRow,
-    /// With saved signatures only: the newest, and whether to show it
-    image_path: ?[:0]u8 = null,
-    image: ?*c.AdwSwitchRow = null,
+    /// Saved handwritten signatures, newest first, and the one to show, if any
+    saved: [][:0]u8 = &.{},
+    chosen: ?usize = null,
     reason: *c.AdwEntryRow,
     location: *c.AdwEntryRow,
     /// With form fields only
@@ -93,14 +93,25 @@ pub fn showField(window: *Window, page: usize, obj_num: i32) void {
     present(window, page, .{ .field = obj_num });
 }
 
+/// Ask for a certificate to sign the document with, shown on no page
+pub fn showInvisible(window: *Window) void {
+    present(window, 0, .invisible);
+}
+
 fn present(window: *Window, page: usize, target: Document.SignTarget) void {
     if (comptime !signing.available) return;
     const doc = window.doc orelse return;
 
-    const body: [*:0]const u8 = if (doc.hasUnsavedChanges())
+    const saved: [*:0]const u8 = if (doc.hasUnsavedChanges())
         tr("The signed copy is saved as a new file, with the changes not yet saved here.")
     else
         tr("The signed copy is saved as a new file.");
+    var body_buf: [512]u8 = undefined;
+    const body: [*:0]const u8 = if (target == .invisible)
+        // Translators: two sentences, the second of which says how the signed copy is saved
+        i18n.print(&body_buf, tr("The signature shows on no page; apps list it with the document's signatures. %s"), .{saved}).ptr
+    else
+        saved;
     const alert = ui.cast(*c.AdwAlertDialog, c.adw_alert_dialog_new(tr("Sign with Certificate"), body));
     c.adw_alert_dialog_add_response(alert, "cancel", tr("_Cancel"));
     c.adw_alert_dialog_add_response(alert, "sign", tr("_Sign…"));
@@ -135,23 +146,19 @@ fn present(window: *Window, page: usize, target: Document.SignTarget) void {
     // Freed with the dialog, as "closed" may come before "response"
     c.g_object_set_data_full(ui.cast(*c.GObject, alert), "tpz-state", state, &freeState);
 
+    // Nothing shows of an invisible one
+    if (target != .invisible) state.saved = signatures.list(gpa);
+    if (state.saved.len > 0) c.gtk_box_append(ui.cast(*c.GtkBox, box), handwritten(state));
+
     const look = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
     c.adw_preferences_group_set_title(look, tr("Signature"));
     c.gtk_box_append(ui.cast(*c.GtkBox, box), ui.cast(*c.GtkWidget, look));
-    {
-        const saved = signatures.list(gpa);
-        defer signatures.freeList(gpa, saved);
-        if (saved.len > 0) {
-            state.image_path = gpa.dupeSentinel(u8, saved[0], 0) catch null;
-            if (state.image_path != null) state.image = rows.switchRow(look, tr("Handwritten Signature"), tr("Your latest saved signature, beside the details"), true);
-        }
-    }
     // Translators: why the document is signed, as "Approval"
     state.reason = rows.entryRow(look, tr("Reason"), "");
     // Translators: where the document is signed, as a city
     state.location = rows.entryRow(look, tr("Location"), "");
     // A field of the document's locks what it says itself
-    if (target == .rect and doc.hasFormFields()) state.lock = rows.switchRow(look, tr("Lock Form Fields"), tr("The fields can't be changed after signing"), false);
+    if (target != .field and doc.hasFormFields()) state.lock = rows.switchRow(look, tr("Lock Form Fields"), tr("The fields can't be changed after signing"), false);
 
     c.adw_alert_dialog_set_extra_child(alert, box);
     ui.connect(file.button, "clicked", &onChooseClicked, state);
@@ -288,9 +295,15 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
         gpa.free(reason);
         return;
     };
+    const image_path: ?[:0]u8 = if (state.chosen) |i| gpa.dupeSentinel(u8, state.saved[i], 0) catch {
+        gpa.free(reason);
+        gpa.free(location);
+        return;
+    } else null;
     const job = gpa.create(Job) catch {
         gpa.free(reason);
         gpa.free(location);
+        if (image_path) |ip| gpa.free(ip);
         return;
     };
     job.* = .{
@@ -300,7 +313,7 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
         .target = state.target,
         .cert = cert,
         .holder = holder,
-        .image_path = if (state.image) |row| if (rows.isOn(row)) state.image_path else null else null,
+        .image_path = image_path,
         .reason = reason,
         .location = location,
         .lock_fields = if (state.lock) |row| rows.isOn(row) else false,
@@ -308,7 +321,6 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
     // Now the job's
     state.cert = null;
     state.holder = null;
-    if (job.image_path != null) state.image_path = null;
 
     const w = state.window;
     var name_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -390,11 +402,54 @@ fn textOf(row: *c.AdwEntryRow) [:0]const u8 {
     return std.mem.span(c.gtk_editable_get_text(ui.cast(*c.GtkEditable, row)));
 }
 
+/// The saved handwritten signatures to choose from, as the page's menu shows them, after
+/// None; the newest is chosen
+fn handwritten(state: *State) *c.GtkWidget {
+    const group = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
+    c.adw_preferences_group_set_title(group, tr("Handwritten Signature"));
+    c.adw_preferences_group_set_description(group, tr("Shown beside the details"));
+    var first: ?*c.GtkCheckButton = null;
+    for (0..state.saved.len + 1) |i| {
+        const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());
+        const radio = c.gtk_check_button_new();
+        const check = ui.cast(*c.GtkCheckButton, radio);
+        c.gtk_widget_set_valign(radio, c.GTK_ALIGN_CENTER);
+        if (first) |f| c.gtk_check_button_set_group(check, f) else first = check;
+        // The first is None. Prefixes go in front of those added before.
+        if (i == 0) {
+            c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), tr("None"));
+        } else {
+            const thumb = signatures.thumbnail(state.saved[i - 1], 160, 44);
+            c.gtk_widget_set_margin_top(thumb, 4);
+            c.gtk_widget_set_margin_bottom(thumb, 4);
+            c.adw_action_row_add_prefix(row, thumb);
+        }
+        c.adw_action_row_add_prefix(row, radio);
+        c.adw_action_row_set_activatable_widget(row, radio);
+        c.g_object_set_data(ui.cast(*c.GObject, radio), INDEX_KEY, @ptrFromInt(i + 1));
+        c.gtk_check_button_set_active(check, @intFromBool(i == 1));
+        ui.connect(radio, "toggled", &onHandwrittenToggled, state);
+        c.adw_preferences_group_add(group, ui.cast(*c.GtkWidget, row));
+    }
+    state.chosen = 0;
+    return ui.cast(*c.GtkWidget, group);
+}
+
+const INDEX_KEY = "tpz-signature-index";
+
+fn onHandwrittenToggled(radio: *c.GtkCheckButton, data: ?*anyopaque) callconv(.c) void {
+    if (c.gtk_check_button_get_active(radio) == 0) return;
+    const state = ui.cast(*State, data.?);
+    // Stored one up, as null is none; and the first row is None
+    const index = @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, radio), INDEX_KEY)) -| 1;
+    state.chosen = if (index > 0) index - 1 else null;
+}
+
 fn freeState(data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     if (state.cert) |cert| cert.deinit();
     if (state.holder) |h| gpa.free(h);
     if (state.path) |p| gpa.free(p);
-    if (state.image_path) |p| gpa.free(p);
+    signatures.freeList(gpa, state.saved);
     gpa.destroy(state);
 }

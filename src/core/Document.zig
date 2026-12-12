@@ -1281,6 +1281,9 @@ pub const Signature = struct {
     location: ?[:0]u8 = null,
     /// The file was saved again after signing; null if that can't be told
     changed: ?bool,
+    /// Its field's widget, by object number, and the page that shows it; null if none
+    widget: ?i32 = null,
+    page: ?usize = null,
     /// Whether it holds and whom it's by; null in builds that can't check, or if it isn't
     /// a signature one can
     check: ?signing.Check = null,
@@ -3462,7 +3465,12 @@ pub fn setTextWidgetValue(
 
 /// Where a certificate signature goes: an unsigned signature field, by its widget's
 /// object number, or a new field filling a rectangle, in points
-pub const SignTarget = union(enum) { field: i32, rect: geometry.RectPt };
+pub const SignTarget = union(enum) {
+    field: i32,
+    rect: geometry.RectPt,
+    /// A new field of no size, shown on no page: viewers list it with the others
+    invisible,
+};
 
 /// How a certificate signature shows, and what it says of itself
 pub const SignOptions = struct {
@@ -3508,6 +3516,7 @@ pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarge
     const edit_target: Edit.SignTarget = switch (target) {
         .field => |obj| .{ .field = obj },
         .rect => |r| .{ .rect = .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 } },
+        .invisible => .invisible,
     };
     if (edit_target == .rect and !(edit_target.rect.x1 > edit_target.rect.x0 and edit_target.rect.y1 > edit_target.rect.y0)) return error.SignFailed;
     const obj = try self.editStep("Sign", false, error.SignFailed, Edit.signField, .{ page_index, edit_target, signer, opts, info.name, info.display_name });

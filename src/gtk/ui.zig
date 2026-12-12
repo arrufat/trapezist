@@ -345,3 +345,16 @@ pub fn accentColor() c.GdkRGBA {
     defer c.gdk_rgba_free(accent);
     return accent.*;
 }
+
+/// Unix `seconds` in the local time zone
+pub fn formatDate(seconds: i64, out: []u8) ?[]const u8 {
+    const local = c.g_date_time_new_from_unix_local(seconds) orelse return null;
+    defer c.g_date_time_unref(local);
+    // Translators: a date and time as g_date_time_format() takes it, here "20 May 2025, 13:02"
+    const text = c.g_date_time_format(local, tr("%-e %B %Y, %H:%M")) orelse return null;
+    defer c.g_free(text);
+    const span = std.mem.span(text);
+    if (span.len > out.len) return null;
+    @memcpy(out[0..span.len], span);
+    return out[0..span.len];
+}

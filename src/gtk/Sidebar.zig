@@ -1,6 +1,6 @@
-//! The sidebar: its own header bar, with page thumbnails, outline and annotations
-//! switched at the bottom. The start page has one too, previewing the selected recent
-//! document under a Details tab of its own
+//! The sidebar: its own header bar, with page thumbnails, outline, annotations, and
+//! layers and signatures where a document has them, switched at the bottom. The start
+//! page has one too, previewing the selected recent document under a Details tab of its own
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -18,6 +18,7 @@ const draw = @import("draw.zig");
 const Canvas = @import("Canvas.zig");
 const PageLabels = @import("PageLabels.zig");
 const Layers = @import("Sidebar/Layers.zig");
+const Signatures = @import("Sidebar/Signatures.zig");
 const cast = ui.cast;
 const connect = ui.connect;
 const i18n = @import("i18n.zig");
@@ -86,6 +87,8 @@ annot_stack: *c.GtkStack,
 annot_list: *c.GtkListBox,
 /// A PDF's layers, in their own tab
 layers: Layers,
+/// A signed PDF's signatures, in their own tab
+signatures: Signatures,
 thumb_canvas: *c.GtkWidget,
 thumb_labels: PageLabels,
 
@@ -227,6 +230,8 @@ pub fn create(
 
     // Layers, for documents that have them
     const layers: Layers = .create(allocator, stack);
+    // Signatures, for documents signed with certificates
+    const signatures: Signatures = .create(allocator, stack);
 
     // Search results: a list view, as there can be thousands
     const results_model = c.gtk_string_list_new(null).?;
@@ -263,6 +268,7 @@ pub fn create(
         .annot_stack = annot_tab.stack,
         .annot_list = annot_tab.list,
         .layers = layers,
+        .signatures = signatures,
         .thumb_canvas = thumb_canvas,
         .thumb_labels = .init(allocator, thumb_canvas),
         .on_event = on_event,
@@ -285,6 +291,7 @@ pub fn create(
     connect(results_selection, "notify::selected", &onResultSelected, self);
     connect(stack, "notify::visible-child", &onStackVisibleChildNotify, self);
     connect(annot_tab.list, "row-activated", &onAnnotRowActivated, self);
+    self.signatures.connect();
 
     ui.onContextMenu(cast(*c.GtkWidget, annot_tab.list), Sidebar, self, .{ .show = annotMenuAt, .keyboardPoint = annotMenuPoint });
     ui.onContextMenu(cast(*c.GtkWidget, outline_tab.list), Sidebar, self, .{ .show = outlineMenuAt, .keyboardPoint = outlineMenuPoint });
@@ -302,6 +309,7 @@ pub fn deinit(self: *Sidebar) void {
     if (self.outline_scroll != 0) _ = c.g_source_remove(self.outline_scroll);
     self.thumb_labels.deinit();
     self.layers.deinit();
+    self.signatures.deinit();
     self.outline_targets.deinit(self.allocator);
     self.annot_targets.deinit(self.allocator);
     self.thumb_layout.deinit();
@@ -325,6 +333,7 @@ pub fn clear(self: *Sidebar, update_ui: bool) void {
         c.gtk_list_box_remove_all(self.annot_list);
         c.gtk_stack_set_visible_child_name(self.annot_stack, "empty");
         self.layers.load(null);
+        self.signatures.load(null);
         // Back to the start page, no document replaces them
         Canvas.setVirtualSize(self.thumb_canvas, 0.0, 0.0);
         Canvas.queueDraw(self.thumb_canvas);
@@ -346,6 +355,7 @@ pub fn loadDocument(self: *Sidebar, doc: *Document, renderer: *Renderer, surface
     Canvas.setScroll(self.thumb_canvas, 0.0, 0.0);
 
     self.layers.load(doc);
+    self.signatures.load(doc);
     const has_outline = self.showOutline(doc);
     // A preview keeps the tab chosen, as documents come and go under it
     if (!self.preview) self.showTab(if (has_outline) .outline else .pages);
@@ -614,6 +624,16 @@ fn tabShown(self: *const Sidebar, tab: Tab) bool {
 }
 
 /// A view of the window's own beside the document's, shown at once
+/// Relist and check the signatures, as saving changes whether the file changed since
+pub fn refreshSignatures(self: *Sidebar) void {
+    self.signatures.load(self.doc);
+}
+
+/// Show `page` from `y_pt` down, as a click in a tab does
+pub fn jumpTo(self: *Sidebar, page: usize, y_pt: f32) void {
+    self.emit(.{ .jump = .{ .page = page, .y_pt = y_pt } });
+}
+
 pub fn addView(self: *Sidebar, child: *c.GtkWidget, name: [*:0]const u8, title: [*:0]const u8, icon_name: [*:0]const u8) void {
     const page = c.gtk_stack_add_titled(self.stack, child, name, title);
     c.gtk_stack_page_set_icon_name(page, icon_name);

@@ -693,12 +693,32 @@ fn appendSignatures(self: Read, allocator: Allocator, list: *std.ArrayList(Docum
     sig.reason = try dupeNonEmpty(allocator, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("Reason") }));
     sig.location = try dupeNonEmpty(allocator, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("Location") }));
     sig.date = mupdf.parseDate(fz, try self.call(.pdf_dict_get_text_string, .{ v, mupdf.pdfName("M") }));
+    // The field is its own widget, as most are, or its first kid is
+    const widget = if (try mupdf.get(fz, field, "Rect") != null) field else try mupdf.arrayGet(fz, kids, 0);
+    if (widget) |w| {
+        sig.widget = mc.pdf_to_num(fz, w);
+        sig.page = try self.widgetPage(pdf, w);
+    }
     sig.check = self.checkSignature(allocator, pdf, field.?) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         // Damaged, or of a kind not checked, as adbe.pkcs7.sha1's
         else => null,
     };
     try list.append(allocator, sig);
+}
+
+/// The page widget `w` is on: as its /P says, else the one listing it
+fn widgetPage(self: Read, pdf: *mc.pdf_document, w: *mupdf.Obj) mupdf.Error!?usize {
+    if (try mupdf.get(self.fz, w, "P")) |p| {
+        const n = try self.call(.pdf_lookup_page_number, .{ pdf, p });
+        if (n >= 0) return @intCast(n);
+    }
+    const num = mc.pdf_to_num(self.fz, w);
+    var pages: PageObjs = try .init(self.fz, pdf);
+    while (try pages.next()) |page| {
+        for (0..page.len) |i| if (mc.pdf_to_num(self.fz, try page.annot(i)) == num) return page.index;
+    }
+    return null;
 }
 
 fn checkSignature(self: Read, allocator: Allocator, pdf: *mc.pdf_document, field: *mupdf.Obj) (Error || signing.Error)!?signing.Check {

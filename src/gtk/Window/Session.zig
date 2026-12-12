@@ -310,6 +310,8 @@ pub fn save(self: *Session) void {
         self.setDirty(false);
         self.updateCardSoon();
         w.comparing.refresh();
+        // Signatures from before now cover less of the file
+        w.sidebar.refreshSignatures();
         return;
     }
 

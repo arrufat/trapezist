@@ -10,6 +10,7 @@ const decorations = @import("decorations.zig");
 const attachments = @import("attachments.zig");
 const dialogs = @import("dialogs.zig");
 const Document = @import("core").Document;
+const status = @import("signatures/status.zig");
 
 const PT_PER_MM = @import("core").geometry.PT_PER_MM;
 
@@ -354,56 +355,29 @@ fn addSignatures(page: *c.AdwPreferencesPage, doc: *Document) void {
         const row = c.adw_action_row_new();
         const pref = ui.cast(*c.AdwPreferencesRow, row);
         c.adw_preferences_row_set_use_markup(pref, 0);
-        // The certificate's name, which the signature proves, over the one it gives
-        const certified: ?[*:0]const u8 = if (sig.check) |ch| if (ch.signer) |s| if (s.display_name.len > 0) s.display_name.ptr else null else null else null;
-        const who: [*:0]const u8 = certified orelse if (sig.signer) |s| s.ptr else if (sig.field) |f| f.ptr else tr("Unknown Signer");
-        c.adw_preferences_row_set_title(pref, who);
+        c.adw_preferences_row_set_title(pref, status.signer(sig));
 
         // One line each: whether it holds, when, why, where, and whether the file
         // changed since
         var text: std.ArrayList(u8) = .empty;
         defer text.deinit(doc.allocator);
         var buf: [256]u8 = undefined;
-        if (sig.check) |ch| appendLine(&text, doc.allocator, checkLine(&buf, ch));
+        if (sig.check) |ch| appendLine(&text, doc.allocator, status.line(&buf, ch));
         var date_buf: [128]u8 = undefined;
-        if (sig.date) |d| if (formatDate(d, date_buf[0 .. date_buf.len - 1])) |when| {
+        if (sig.date) |d| if (ui.formatDate(d, date_buf[0 .. date_buf.len - 1])) |when| {
             date_buf[when.len] = 0;
             appendLine(&text, doc.allocator, i18n.print(&buf, tr("Signed %s"), .{@as([*:0]const u8, @ptrCast(when.ptr))}));
         };
         if (sig.reason) |r| appendLine(&text, doc.allocator, i18n.print(&buf, tr("Reason: %s"), .{r.ptr}));
         if (sig.location) |l| appendLine(&text, doc.allocator, i18n.print(&buf, tr("Location: %s"), .{l.ptr}));
-        // Not saved again since, which next to a broken signature reads as untouched
-        const broken = if (sig.check) |ch| !ch.intact else false;
-        if (sig.changed) |changed| if (changed or !broken) appendLine(&text, doc.allocator, std.mem.span(if (changed)
-            tr("The document was changed after this signature")
-        else
-            tr("The document is unchanged since this signature")));
+        if (status.changedLine(sig)) |l| appendLine(&text, doc.allocator, l);
         if (text.items.len > 0) if (text.append(doc.allocator, 0)) {
             c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, row), @ptrCast(text.items.ptr));
         } else |_| {};
         c.adw_action_row_set_subtitle_selectable(ui.cast(*c.AdwActionRow, row), 1);
-        const icon: ?[*:0]const u8 = if (sig.check) |ch|
-            if (!ch.intact) "dialog-error-symbolic" else if (ch.trust != .trusted or (sig.changed orelse false)) "dialog-warning-symbolic" else "object-select-symbolic"
-        else if (sig.changed orelse false) "dialog-warning-symbolic" else null;
-        if (icon) |name| c.adw_action_row_add_prefix(ui.cast(*c.AdwActionRow, row), c.gtk_image_new_from_icon_name(name));
+        if (status.icon(sig)) |name| c.adw_action_row_add_prefix(ui.cast(*c.AdwActionRow, row), c.gtk_image_new_from_icon_name(name));
         c.adw_preferences_group_add(g, row);
     }
-}
-
-/// Whether signature check `ch` holds, and how far its certificate is trusted
-fn checkLine(buf: []u8, ch: @import("core").signing.Check) []const u8 {
-    if (!ch.intact) return std.mem.span(tr("Broken: the signed content was altered"));
-    const issuer: [*:0]const u8 = if (ch.signer) |s| s.issuer.ptr else "";
-    return switch (ch.trust) {
-        // Translators: %s is who issued the signer's certificate, as "AC FNMT Usuarios"
-        .trusted => i18n.print(buf, tr("Valid, certified by %s"), .{issuer}),
-        // Translators: %s is who issued the signer's certificate, as "AC FNMT Usuarios"
-        .untrusted => i18n.print(buf, tr("Valid, but %s isn't a trusted authority"), .{issuer}),
-        .self_signed => std.mem.span(tr("Valid, but the certificate is self-signed")),
-        .expired => std.mem.span(tr("Valid, but the certificate has expired")),
-        .not_yet_valid => std.mem.span(tr("Valid, but the certificate isn't valid yet")),
-        .invalid => std.mem.span(tr("Valid, but the certificate can't be checked")),
-    };
 }
 
 fn appendLine(text: *std.ArrayList(u8), allocator: std.mem.Allocator, line: []const u8) void {
@@ -609,7 +583,7 @@ fn stateReload(state: *State) void {
     for (date_fields, 0..) |field, i| {
         const date = state.doc.date(field[1]);
         var date_buf: [128]u8 = undefined;
-        const shown = if (date) |d| formatDate(d, &date_buf) orelse "" else state.doc.metadata(field[1], &buf) orelse "";
+        const shown = if (date) |d| ui.formatDate(d, &date_buf) orelse "" else state.doc.metadata(field[1], &buf) orelse "";
         var shown_buf: [128]u8 = undefined;
         const shown_z = std.fmt.bufPrintSentinel(&shown_buf, "{s}", .{shown}, 0) catch "";
         c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.date_views[i]), shown_z.ptr);
@@ -836,19 +810,6 @@ const DateRow = struct {
         c.gtk_menu_button_popdown(self.button);
     }
 };
-
-/// Unix `seconds` in the local time zone
-fn formatDate(seconds: i64, out: []u8) ?[]const u8 {
-    const local = c.g_date_time_new_from_unix_local(seconds) orelse return null;
-    defer c.g_date_time_unref(local);
-    // Translators: a date and time as g_date_time_format() takes it, here "20 May 2025, 13:02"
-    const text = c.g_date_time_format(local, tr("%-e %B %Y, %H:%M")) orelse return null;
-    defer c.g_free(text);
-    const span = std.mem.span(text);
-    if (span.len > out.len) return null;
-    @memcpy(out[0..span.len], span);
-    return out[0..span.len];
-}
 
 /// "210 × 297 mm (A4, Portrait)" from a page size in points
 fn paperSize(w: f32, h: f32, out: []u8) []const u8 {
