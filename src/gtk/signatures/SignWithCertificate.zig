@@ -430,7 +430,6 @@ fn setStatus(state: *State, title: [*:0]const u8, subtitle: ?[*:0]const u8, fail
 fn onChooseClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
     const dialog = dialogs.fileDialog(tr("Choose Certificate"), .certificates);
-    defer c.g_object_unref(dialog);
     if (state.path) |p| {
         const f = c.g_file_new_for_path(p.ptr);
         defer c.g_object_unref(f);
@@ -439,17 +438,12 @@ fn onChooseClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     // The dialog, and the state with it, lives until the file is chosen or not
     _ = c.g_object_ref(state.alert);
     const parent = c.gtk_widget_get_root(ui.cast(*c.GtkWidget, state.alert));
-    c.gtk_file_dialog_open(dialog, ui.cast(*c.GtkWindow, parent), null, &onFileChosen, state);
+    dialogs.showOpenDialog(ui.cast(*c.GtkWindow, parent), dialog, State, state, onFileChosen);
 }
 
-fn onFileChosen(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
-    const state = ui.cast(*State, data.?);
+fn onFileChosen(state: *State, path: ?[:0]const u8) void {
     defer c.g_object_unref(state.alert);
-    const file = c.gtk_file_dialog_open_finish(ui.cast(*c.GtkFileDialog, source.?), res, null) orelse return;
-    defer c.g_object_unref(file);
-    const path = c.g_file_get_path(file) orelse return;
-    defer c.g_free(path);
-    setFile(state, std.mem.span(path));
+    setFile(state, path orelse return);
 }
 
 fn onPasswordApplied(_: *c.AdwEntryRow, data: ?*anyopaque) callconv(.c) void {
@@ -519,20 +513,12 @@ fn askWhereToSave(job: *Job) void {
     const stem = std.fmt.bufPrintSentinel(&stem_buf, "{s}", .{std.Io.Dir.path.stem(w.session.path orelse "document.pdf")}, 0) catch "document";
     // Translators: the signed copy's file name, from the document's
     const name = i18n.print(&name_buf, tr("%s-signed.pdf"), .{stem.ptr});
-    const dialog = dialogs.fileDialog(tr("Save Signed Copy"), .pdf);
-    defer c.g_object_unref(dialog);
-    c.gtk_file_dialog_set_initial_name(dialog, name.ptr);
-    c.gtk_file_dialog_save(dialog, ui.cast(*c.GtkWindow, w.window), null, &onSaveChosen, job);
+    dialogs.showSaveDialog(ui.cast(*c.GtkWindow, w.window), dialogs.fileDialog(tr("Save Signed Copy"), .pdf), name.ptr, Job, job, onSaveChosen);
 }
 
-fn onSaveChosen(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
-    const job = ui.cast(*Job, data.?);
+fn onSaveChosen(job: *Job, path: ?[:0]const u8) void {
     defer job.deinit();
-    const file = c.gtk_file_dialog_save_finish(ui.cast(*c.GtkFileDialog, source.?), res, null) orelse return;
-    defer c.g_object_unref(file);
-    const path = c.g_file_get_path(file) orelse return;
-    defer c.g_free(path);
-    sign(job, std.mem.span(path));
+    sign(job, path orelse return);
 }
 
 fn sign(job: *Job, dest: [:0]const u8) void {

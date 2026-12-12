@@ -391,15 +391,22 @@ pub fn fileDialog(title: [*:0]const u8, files: Files) *c.GtkFileDialog {
     return dialog;
 }
 
-/// File dialog callback; skips `onChosen` on cancel
-fn ChosenPath(comptime finish: anytype, comptime T: type, comptime onChosen: fn (*T, [:0]const u8) void) type {
+/// File dialog callback. `onChosen(target, path)` is skipped on cancel, unless its path
+/// is optional: then it is called with null, for a target to let go of
+fn ChosenPath(comptime finish: anytype, comptime T: type, comptime onChosen: anytype) type {
+    const always = @typeInfo(@TypeOf(onChosen)).@"fn".param_types[1].? == ?[:0]const u8;
     return struct {
         fn cb(source: ?*c.GObject, res: ?*c.GAsyncResult, data: ?*anyopaque) callconv(.c) void {
-            const file = finish(ui.cast(*c.GtkFileDialog, source.?), res, null) orelse return;
+            const target = ui.cast(*T, data.?);
+            const file = finish(ui.cast(*c.GtkFileDialog, source.?), res, null) orelse return none(target);
             defer c.g_object_unref(file);
-            const path = c.g_file_get_path(file) orelse return;
+            const path = c.g_file_get_path(file) orelse return none(target);
             defer c.g_free(path);
-            onChosen(ui.cast(*T, data.?), std.mem.span(path));
+            onChosen(target, std.mem.span(path));
+        }
+
+        fn none(target: *T) void {
+            if (always) onChosen(target, null);
         }
     };
 }
@@ -410,7 +417,8 @@ pub fn showOpenDialog(
     dialog: *c.GtkFileDialog,
     comptime T: type,
     target: *T,
-    comptime onChosen: fn (*T, [:0]const u8) void,
+    /// fn (*T, [:0]const u8) void, or with an optional path to hear of a cancel
+    comptime onChosen: anytype,
 ) void {
     defer c.g_object_unref(dialog);
     c.gtk_file_dialog_open(dialog, parent, null, &ChosenPath(c.gtk_file_dialog_open_finish, T, onChosen).cb, target);
@@ -461,7 +469,8 @@ pub fn showSaveDialog(
     initial_name: [*:0]const u8,
     comptime T: type,
     target: *T,
-    comptime onChosen: fn (*T, [:0]const u8) void,
+    /// As `showOpenDialog`'s
+    comptime onChosen: anytype,
 ) void {
     defer c.g_object_unref(dialog);
     if (initial_name[0] != 0) c.gtk_file_dialog_set_initial_name(dialog, initial_name);
