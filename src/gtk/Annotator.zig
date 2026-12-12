@@ -782,40 +782,42 @@ fn onFileChosen(self: *Annotator, path: [:0]const u8) void {
     const pending = self.pending_file orelse return;
     self.pending_file = null;
     switch (pending) {
-        .image => |spot| _ = self.placeStamp(spot, path, false),
+        .image => |spot| self.placeImage(spot, path),
         .change_image => |ref| self.replaceImage(ref, path),
         .attach => |spot| self.attach(spot, path),
     }
 }
 
-/// Place image `path` at `spot`, at most half the page, or signature `path` at most a third
-/// of its width, and select it; false if it couldn't be
-fn placeStamp(self: *Annotator, spot: Spot, path: [:0]const u8, signature: bool) bool {
+/// Place image `path` at `spot`, at most half the page, and select it
+fn placeImage(self: *Annotator, spot: Spot, path: [:0]const u8) void {
     const w = self.window();
-    const doc = w.doc orelse return false;
-    if (spot.page >= w.layout.page_sizes_pt.len) return false;
+    const doc = w.doc orelse return;
+    if (spot.page >= w.layout.page_sizes_pt.len) return;
     const size = w.layout.page_sizes_pt[spot.page];
-    const added = if (signature)
-        doc.addSignature(spot.page, path, spot.at.x, spot.at.y, size.width / 3.0, size.height / 6.0, settings.current.signature_ink)
-    else
-        doc.addImageStamp(spot.page, path, spot.at.x, spot.at.y, size.width / 2.0, size.height / 2.0);
-    const obj = added catch {
-        w.showDocError(if (signature) tr("Couldn't add the signature") else tr("Couldn't add the image"));
-        return false;
-    };
+    const obj = doc.addImageStamp(spot.page, path, spot.at.x, spot.at.y, size.width / 2.0, size.height / 2.0) catch
+        return w.showDocError(tr("Couldn't add the image"));
     self.keepAdded(.{ .page_index = spot.page, .obj_num = obj });
     _ = c.gtk_widget_grab_focus(w.canvas);
-    return true;
 }
 
-/// Place signature `path` where the context menu opened
+/// Place signature `path` where the context menu opened, in the ink chosen, once moved
+/// and sized
 pub fn addSignatureAtContext(self: *Annotator, path: [:0]const u8) void {
+    const p = self.window().context_point orelse return;
+    self.signature_placement.beginHandwritten(path, settings.current.signature_ink, p.page, p.at);
+}
+
+/// Add signature `path` in `ink`, filling `rect` on page `page`, and select it
+pub fn addSignatureIn(self: *Annotator, path: [:0]const u8, ink: ?[3]u8, page: usize, rect: SelectionRect) void {
     const w = self.window();
-    const p = w.context_point orelse return;
-    if (!self.placeStamp(.{ .page = p.page, .at = p.at }, path, true)) return;
+    const doc = w.doc orelse return;
+    const obj = doc.addSignature(page, path, rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0, ink) catch
+        return w.showDocError(tr("Couldn't add the signature"));
+    self.keepAdded(.{ .page_index = page, .obj_num = obj });
+    _ = c.gtk_widget_grab_focus(w.canvas);
     var label_buf: [16]u8 = undefined;
     var buf: [96]u8 = undefined;
-    w.showToast(i18n.print(&buf, tr("Signature added to page %s"), .{ui.pageLabel(w.doc.?, p.page, &label_buf).ptr}).ptr);
+    w.showToast(i18n.print(&buf, tr("Signature added to page %s"), .{ui.pageLabel(doc, page, &label_buf).ptr}).ptr);
 }
 
 /// Choose a new image for picture `ref`

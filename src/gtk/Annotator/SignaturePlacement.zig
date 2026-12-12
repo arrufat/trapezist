@@ -1,6 +1,6 @@
-//! A certificate signature being placed: drawn on the page as it will be signed, it is
-//! moved and resized until confirmed, then saved signed; nothing is added to the document
-//! before then
+//! A signature being placed: drawn on the page as it will be, it is moved and resized
+//! until confirmed, then added: a handwritten one as a picture, a certificate one saved
+//! signed. Nothing is added to the document before then
 const SignaturePlacement = @This();
 
 const std = @import("std");
@@ -22,11 +22,30 @@ const ACCENT = Annotator.ACCENT;
 const HANDLE_SIZE = 7.0;
 const HANDLE_REACH = 7.0;
 const BUTTON_RADIUS = 11.0;
-/// Smallest box, in points, that still holds a legible signature
+/// Smallest box, in points, that still holds a legible certificate signature
 const MIN_SIZE: PointPt = .{ .x = 60, .y = 20 };
+/// Smallest width of a handwritten one
+const MIN_WIDTH = 20.0;
 
-/// The signing waiting on a place; null when not placing
-job: ?*SignWithCertificate.Job = null,
+const gpa = std.heap.c_allocator;
+
+/// What is being placed
+pub const What = union(enum) {
+    /// The signing waiting on a place
+    certificate: *SignWithCertificate.Job,
+    /// A saved signature's picture, owned, in an ink or as drawn
+    handwritten: struct { path: [:0]u8, ink: ?[3]u8 },
+
+    fn deinit(what: What) void {
+        switch (what) {
+            .certificate => |job| job.deinit(),
+            .handwritten => |h| gpa.free(h.path),
+        }
+    }
+};
+
+/// Null when not placing
+what: ?What = null,
 page: usize = 0,
 rect: SelectionRect = .{ .x0 = 0, .y0 = 0, .x1 = 0, .y1 = 0 },
 /// The signature drawn at `rect`'s size, turned as the pages are
@@ -54,13 +73,36 @@ fn window(self: *SignaturePlacement) *Window {
 }
 
 pub fn active(self: *const SignaturePlacement) bool {
-    return self.job != null;
+    return self.what != null;
 }
 
 /// Place `job`'s signature, at first in `rect` on page `page`; the job is now ours
 pub fn begin(self: *SignaturePlacement, job: *SignWithCertificate.Job, page: usize, rect: SelectionRect) void {
+    self.start(.{ .certificate = job }, page, rect);
+}
+
+/// Place the signature at `path`, in `ink`, at first at most a third of the page's width
+/// and a sixth of its height, from `at`
+pub fn beginHandwritten(self: *SignaturePlacement, path: [:0]const u8, ink: ?[3]u8, page: usize, at: PointPt) void {
+    const w = self.window();
+    if (page >= w.layout.page_sizes_pt.len) return;
+    const texture = c.gdk_texture_new_from_filename(path.ptr, null) orelse
+        return w.showDocError(tr("Couldn't add the signature"));
+    const pw: f32 = @floatFromInt(c.gdk_texture_get_width(texture));
+    const ph: f32 = @floatFromInt(c.gdk_texture_get_height(texture));
+    c.g_object_unref(texture);
+    const page_size = w.layout.page_sizes_pt[page];
+    // As a picture is placed: scaled down to fit, never up
+    const fit = @min(1.0, page_size.width / 3.0 / pw, page_size.height / 6.0 / ph);
+    const rect = (SelectionRect{ .x0 = at.x, .y0 = at.y, .x1 = at.x + pw * fit, .y1 = at.y + ph * fit }).shiftedOnto(page_size);
+    const copy = gpa.dupeSentinel(u8, path, 0) catch return;
+    self.start(.{ .handwritten = .{ .path = copy, .ink = ink } }, page, rect);
+}
+
+/// `what` is now ours
+fn start(self: *SignaturePlacement, what: What, page: usize, rect: SelectionRect) void {
     self.cancel();
-    self.* = .{ .job = job, .page = page, .rect = rect };
+    self.* = .{ .what = what, .page = page, .rect = rect };
     self.render();
     const w = self.window();
     const hint = c.adw_toast_new(tr("Move the signature into place, then confirm it")).?;
@@ -80,27 +122,33 @@ fn focusCanvas(data: ?*anyopaque) callconv(.c) c.gboolean {
     return c.G_SOURCE_REMOVE;
 }
 
-/// Drop the signature, and with it the unlocked certificate
+/// Drop the signature, and with it any unlocked certificate
 pub fn cancel(self: *SignaturePlacement) void {
-    const job = self.job orelse return;
+    const what = self.what orelse return;
     self.clear();
-    job.deinit();
+    what.deinit();
 }
 
 /// Free what placing holds, without drawing, as the window goes
 pub fn release(self: *SignaturePlacement) void {
     if (self.texture) |t| draw.unref(t);
     if (self.hint) |h| c.g_object_unref(h);
-    if (self.job) |job| job.deinit();
+    if (self.what) |what| what.deinit();
     self.* = .{};
 }
 
 fn confirm(self: *SignaturePlacement) void {
-    const job = self.job orelse return;
+    const what = self.what orelse return;
     const page = self.page;
     const rect = self.rect;
     self.clear();
-    SignWithCertificate.save(job, page, rect);
+    switch (what) {
+        .certificate => |job| SignWithCertificate.save(job, page, rect),
+        .handwritten => |h| {
+            defer what.deinit();
+            self.annotator().addSignatureIn(h.path, h.ink, page, rect);
+        },
+    }
 }
 
 fn clear(self: *SignaturePlacement) void {
@@ -117,13 +165,17 @@ fn clear(self: *SignaturePlacement) void {
 
 /// Draw the signature again at the box's size, as text flows anew
 fn render(self: *SignaturePlacement) void {
-    const job = self.job orelse return;
+    const what = self.what orelse return;
     const w = self.window();
     const size: PointPt = .{ .x = self.rect.x1 - self.rect.x0, .y = self.rect.y1 - self.rect.y0 };
     // Sharp on a screen of twice the density
     const scale: f32 = @floatCast(@min(8.0, w.layout.pxPerPt() * 2.0));
     self.rotation_deg = w.layout.rotation_deg;
-    const pix = SignWithCertificate.preview(job, size, scale, self.rotation_deg) orelse return;
+    const pix = switch (what) {
+        .certificate => |job| SignWithCertificate.preview(job, size, scale, self.rotation_deg),
+        // The picture alone fills the box, as it keeps its shape
+        .handwritten => |h| if (w.doc) |doc| doc.signaturePreview(size, .{ .image_path = h.path, .ink = h.ink, .show_name = false }, "", scale, self.rotation_deg) else null,
+    } orelse return;
     const tex = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, false, &Document.freeSamples) orelse return;
     if (self.texture) |t| draw.unref(t);
     self.texture = tex;
@@ -163,12 +215,26 @@ pub fn dragUpdate(self: *SignaturePlacement, x: f64, y: f64) bool {
         },
         .resize => |anchor| {
             var r: SelectionRect = .spanning(anchor, pt);
-            // Grown from the anchor, whichever way the pointer went
-            if (r.x1 - r.x0 < MIN_SIZE.x) {
-                if (pt.x < anchor.x) r.x0 = anchor.x - MIN_SIZE.x else r.x1 = anchor.x + MIN_SIZE.x;
-            }
-            if (r.y1 - r.y0 < MIN_SIZE.y) {
-                if (pt.y < anchor.y) r.y0 = anchor.y - MIN_SIZE.y else r.y1 = anchor.y + MIN_SIZE.y;
+            if (self.what.? == .handwritten) {
+                // A picture keeps its shape: its corner follows the pointer along the
+                // diagonal, the pointer projected onto it
+                const w0 = d.start.x1 - d.start.x0;
+                const h0 = d.start.y1 - d.start.y0;
+                const along = (@abs(pt.x - anchor.x) * w0 + @abs(pt.y - anchor.y) * h0) / (w0 * w0 + h0 * h0);
+                const width = @max(MIN_WIDTH, along * w0);
+                const height = width * h0 / w0;
+                r.x0 = if (pt.x < anchor.x) anchor.x - width else anchor.x;
+                r.x1 = r.x0 + width;
+                r.y0 = if (pt.y < anchor.y) anchor.y - height else anchor.y;
+                r.y1 = r.y0 + height;
+            } else {
+                // Grown from the anchor, whichever way the pointer went
+                if (r.x1 - r.x0 < MIN_SIZE.x) {
+                    if (pt.x < anchor.x) r.x0 = anchor.x - MIN_SIZE.x else r.x1 = anchor.x + MIN_SIZE.x;
+                }
+                if (r.y1 - r.y0 < MIN_SIZE.y) {
+                    if (pt.y < anchor.y) r.y0 = anchor.y - MIN_SIZE.y else r.y1 = anchor.y + MIN_SIZE.y;
+                }
             }
             self.rect = r.shiftedOnto(page_size);
             self.render();
@@ -195,7 +261,7 @@ pub fn pointerMoved(self: *SignaturePlacement, x: f64, y: f64) void {
     Canvas.queueDraw(w.canvas);
 }
 
-/// Enter signs, Esc drops, and arrows move it 1 pt, or 1 px with Ctrl or Alt, 10 times
+/// Enter confirms, Esc drops, and arrows move it 1 pt, or 1 px with Ctrl or Alt, 10 times
 /// as far with Shift, as they move annotations; true if handled
 pub fn onKey(self: *SignaturePlacement, keyval: c.guint, state: c.GdkModifierType) bool {
     if (!self.active()) return false;
