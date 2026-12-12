@@ -35,7 +35,25 @@ pub const Settings = struct {
     ocr_language: [32]u8 = @splat(0),
     /// The PKCS#12 file last signed with, NUL-terminated; empty for none
     certificate_path: [std.fs.max_path_bytes]u8 = @splat(0),
+    /// What a certificate signature last showed
+    signature_appearance: SignatureAppearance = .full,
 };
+
+/// What a certificate signature shows on the page
+pub const SignatureAppearance = enum {
+    /// The handwritten signature, and beside it who signed, when and why
+    full,
+    handwritten,
+    details,
+    /// Nothing: listed with the document's signatures only
+    invisible,
+};
+
+pub fn setSignatureAppearance(a: SignatureAppearance) void {
+    if (a == current.signature_appearance) return;
+    current.signature_appearance = a;
+    write("signature-appearance", c.g_variant_new_string(@tagName(a)));
+}
 
 pub fn ocrLanguage() [:0]const u8 {
     return std.mem.sliceTo(current.ocr_language[0 .. current.ocr_language.len - 1 :0], 0);
@@ -199,6 +217,7 @@ const keys = [_][:0]const u8{
     "annotation-author",
     "ocr-language",
     "certificate-path",
+    "signature-appearance",
 };
 
 fn read(s: *c.GSettings, key: [:0]const u8) void {
@@ -246,6 +265,10 @@ fn read(s: *c.GSettings, key: [:0]const u8) void {
         const span = std.mem.span(path);
         current.certificate_path = @splat(0);
         if (span.len < current.certificate_path.len) @memcpy(current.certificate_path[0..span.len], span);
+    } else if (eql(u8, k, "signature-appearance")) {
+        const name = c.g_settings_get_string(s, key.ptr);
+        defer c.g_free(name);
+        current.signature_appearance = std.meta.stringToEnum(SignatureAppearance, std.mem.span(name)) orelse .full;
     }
 }
 

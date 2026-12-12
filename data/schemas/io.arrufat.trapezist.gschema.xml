@@ -62,5 +62,10 @@
       <summary>Signing certificate</summary>
       <description>The PKCS#12 file (.p12, .pfx) last signed with, offered first; never its password</description>
     </key>
+    <key name="signature-appearance" type="s">
+      <default>"full"</default>
+      <summary>Signature appearance</summary>
+      <description>What a certificate signature last showed on the page: "full" (handwritten signature and details), "handwritten", "details" or "invisible"</description>
+    </key>
   </schema>
 </schemalist>

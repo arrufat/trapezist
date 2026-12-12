@@ -5079,6 +5079,58 @@ test "a signature's preview is drawn at the size of its box" {
     try std.testing.expectEqual(220, turned.height);
 }
 
+test "a signature shows the handwritten signature, the details, or both, each alone filling the box" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    // A red square as the handwritten signature, taken from a PDF as a PNG
+    const pdf_path = tmpPath("trapezist_sig_modes_image.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io, pdf_path) catch {};
+    try writeImagePdf(io, pdf_path, "/Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8", "\xff\x00\x00\xff\x00\x00\xff\x00\x00\xff\x00\x00");
+    const png_path = tmpPath("trapezist_sig_modes_image.png");
+    defer std.Io.Dir.deleteFileAbsolute(io, png_path) catch {};
+    {
+        const src = try Document.open(alloc, io, pdf_path, null, &err_buf);
+        defer src.deinit();
+        const img = try src.extractImage(alloc, 0, 200, 200);
+        defer alloc.free(img.bytes);
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = png_path, .data = img.bytes });
+    }
+    const doc = try Document.open(alloc, io, pdf_path, null, &err_buf);
+    defer doc.deinit();
+
+    const size: geometry.PointPt = .{ .x = 220, .y = 70 };
+    const Probe = struct {
+        fn red(pix: Document.RenderedPixmap, x: usize, y: usize) bool {
+            const px = pix.samples[y * @as(usize, @intCast(pix.stride)) + x * 4 ..][0..4];
+            return px[0] > 200 and px[1] < 60 and px[2] < 60;
+        }
+        /// Any dark pixel in columns [x0, x1)
+        fn inked(pix: Document.RenderedPixmap, x0: usize, x1: usize) bool {
+            for (0..@intCast(pix.height)) |y| for (x0..x1) |x| {
+                const px = pix.samples[y * @as(usize, @intCast(pix.stride)) + x * 4 ..][0..4];
+                if (px[0] < 100 and px[1] < 100 and px[2] < 100) return true;
+            };
+            return false;
+        }
+    };
+    // Beside the details, the square keeps to the left half: 20 to 90 pt across
+    const full = doc.signaturePreview(size, .{ .image_path = png_path, .text = "Digitally signed by Test" }, "Test", 1, 0).?;
+    defer full.deinit();
+    try std.testing.expect(Probe.red(full, 55, 35));
+    try std.testing.expect(!Probe.red(full, 100, 35));
+    try std.testing.expect(Probe.inked(full, 115, 220));
+    // Alone, it is centred in the whole box: 75 to 145 pt
+    const alone = doc.signaturePreview(size, .{ .image_path = png_path }, "Test", 1, 0).?;
+    defer alone.deinit();
+    try std.testing.expect(Probe.red(alone, 110, 35));
+    try std.testing.expect(!Probe.red(alone, 55, 35));
+    // The details alone start at the left edge
+    const text = doc.signaturePreview(size, .{ .show_name = false, .text = "Digitally signed by Test" }, "Test", 1, 0).?;
+    defer text.deinit();
+    try std.testing.expect(Probe.inked(text, 0, 60));
+}
+
 test "an invisible signature shows on no page and checks as any other" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;

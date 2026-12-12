@@ -32,6 +32,7 @@ pub const Job = struct {
     cert: signing.Certificate,
     holder: [:0]u8,
     image_path: ?[:0]u8,
+    appearance: Appearance,
     reason: [:0]u8,
     location: [:0]u8,
     lock_fields: bool,
@@ -44,6 +45,28 @@ pub const Job = struct {
         gpa.free(job.location);
         gpa.destroy(job);
     }
+};
+
+const Appearance = settings.SignatureAppearance;
+
+/// What MuPDF draws for `appearance`: the handwritten signature at `image`, else the name
+/// written large, and `text` beside it; either alone takes the whole box
+fn signOptions(appearance: Appearance, image: ?[:0]const u8, text: [:0]const u8) Document.SignOptions {
+    return switch (appearance) {
+        .full => .{ .image_path = image, .text = text },
+        .handwritten => .{ .image_path = image },
+        .details => .{ .show_name = false, .text = text },
+        // Drawn by no one
+        .invisible => .{},
+    };
+}
+
+/// The Appearance row's entries, in its order
+const appearances = [_]struct { Appearance, [:0]const u8 }{
+    .{ .full, i18n.mark("Signature and Details") },
+    .{ .handwritten, i18n.mark("Signature Only") },
+    .{ .details, i18n.mark("Details Only") },
+    .{ .invisible, i18n.mark("Invisible") },
 };
 
 const State = struct {
@@ -60,6 +83,9 @@ const State = struct {
     /// for an invisible signature
     image: ?[:0]u8 = null,
     image_button: ?*c.GtkMenuButton = null,
+    image_row: ?*c.GtkWidget = null,
+    /// What shows on the page, but for an invisible signature
+    appearance: Appearance = .full,
     /// The newest saved signature when the manager opened
     newest_seen: ?[:0]u8 = null,
     /// How the signature will look, but for an invisible one
@@ -163,7 +189,10 @@ fn present(window: *Window, page: usize, target: Document.SignTarget) void {
     const look = ui.cast(*c.AdwPreferencesGroup, c.adw_preferences_group_new());
     c.adw_preferences_group_set_title(look, tr("Signature"));
     c.gtk_box_append(ui.cast(*c.GtkBox, box), ui.cast(*c.GtkWidget, look));
-    if (target != .invisible) handwrittenRow(state, look);
+    if (target != .invisible) {
+        appearanceRow(state, look);
+        handwrittenRow(state, look);
+    }
     // Translators: why the document is signed, as "Approval"
     state.reason = rows.entryRow(look, tr("Reason"), "");
     // Translators: where the document is signed, as a city
@@ -181,6 +210,40 @@ fn present(window: *Window, page: usize, target: Document.SignTarget) void {
 
     state.built = true;
     if (settings.certificatePath()) |last| setFile(state, last);
+    showAppearance(state);
+}
+
+/// Choosing what shows on the page; a field of the document's can't be invisible
+fn appearanceRow(state: *State, group: *c.AdwPreferencesGroup) void {
+    const count = if (state.target == .field) appearances.len - 1 else appearances.len;
+    const names = c.gtk_string_list_new(null);
+    defer c.g_object_unref(names);
+    for (appearances[0..count]) |a| c.gtk_string_list_append(names, tr(a[1].ptr));
+    const row = c.adw_combo_row_new();
+    const combo = ui.cast(*c.AdwComboRow, row);
+    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), tr("Appearance"));
+    c.adw_combo_row_set_model(combo, ui.cast(*c.GListModel, names));
+    var last = settings.current.signature_appearance;
+    if (state.target == .field and last == .invisible) last = .full;
+    state.appearance = last;
+    for (appearances, 0..) |a, i| if (a[0] == last) c.adw_combo_row_set_selected(combo, @intCast(i));
+    ui.connect(row, "notify::selected", &onAppearanceChosen, state);
+    c.adw_preferences_group_add(group, row);
+}
+
+fn onAppearanceChosen(row: *c.AdwComboRow, _: ?*anyopaque, data: ?*anyopaque) callconv(.c) void {
+    const state = ui.cast(*State, data.?);
+    const i = c.adw_combo_row_get_selected(row);
+    if (i >= appearances.len) return;
+    state.appearance = appearances[i][0];
+    settings.setSignatureAppearance(state.appearance);
+    showAppearance(state);
+}
+
+/// Show what the appearance uses: the handwritten signature, and the preview
+fn showAppearance(state: *State) void {
+    if (state.image_row) |r| c.gtk_widget_set_visible(r, @intFromBool(state.appearance == .full or state.appearance == .handwritten));
+    if (state.preview) |p| c.gtk_widget_set_visible(ui.cast(*c.GtkWidget, p), @intFromBool(state.appearance != .invisible));
     updatePreview(state);
 }
 
@@ -214,7 +277,7 @@ fn previewPicture(size: core.geometry.PointPt) *c.GtkPicture {
 /// Draw the signature again as signing would, with what the dialog says now
 fn updatePreview(state: *State) void {
     const picture = state.preview orelse return;
-    if (!state.built) return;
+    if (!state.built or state.appearance == .invisible) return;
     if (state.window.doc != state.doc) return;
     const size = boxSize(state);
     if (!(size.x > 0)) return;
@@ -223,7 +286,7 @@ fn updatePreview(state: *State) void {
     const text = details(holder, trimmed(state.reason), trimmed(state.location), &text_buf);
     // Sharp on a screen of twice the density
     const scale = 2.0 * preview_width / size.x;
-    const pix = state.doc.signaturePreview(size, .{ .image_path = state.image, .text = text }, holder, scale, 0) orelse return;
+    const pix = state.doc.signaturePreview(size, signOptions(state.appearance, state.image, text), holder, scale, 0) orelse return;
     const texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, false, &Document.freeSamples) orelse return;
     defer draw.unref(texture);
     c.gtk_picture_set_paintable(picture, ui.cast(*c.GdkPaintable, texture));
@@ -380,6 +443,7 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
         .cert = cert,
         .holder = holder,
         .image_path = image_path,
+        .appearance = state.appearance,
         .reason = reason,
         .location = location,
         .lock_fields = if (state.lock) |row| rows.isOn(row) else false,
@@ -388,6 +452,8 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
     state.cert = null;
     state.holder = null;
 
+    // Shown on no page after all
+    if (job.target == .rect and job.appearance == .invisible) job.target = .invisible;
     switch (job.target) {
         // Placed first, then saved
         .rect => |r| state.window.annotator.signature_placement.begin(job, job.page, r),
@@ -408,7 +474,7 @@ pub fn preview(job: *const Job, size: core.geometry.PointPt, scale: f32, rotatio
     if (job.window.doc != job.doc) return null;
     var text_buf: [1024]u8 = undefined;
     const text = details(job.holder, job.reason, job.location, &text_buf);
-    return job.doc.signaturePreview(size, .{ .image_path = job.image_path, .text = text }, job.holder, scale, rotation_deg);
+    return job.doc.signaturePreview(size, signOptions(job.appearance, job.image_path, text), job.holder, scale, rotation_deg);
 }
 
 fn askWhereToSave(job: *Job) void {
@@ -445,13 +511,11 @@ fn sign(job: *Job, dest: [:0]const u8) void {
     const text = details(job.holder, job.reason, job.location, &text_buf);
     // Writing its own file, it mustn't reload as if changed elsewhere
     if (own_file) session.watch(null);
-    _ = doc.signWithCertificate(job.page, job.target, job.cert, .{
-        .image_path = job.image_path,
-        .text = text,
-        .reason = job.reason,
-        .location = job.location,
-        .lock_fields = job.lock_fields,
-    }, dest) catch |err| {
+    var opts = signOptions(job.appearance, job.image_path, text);
+    opts.reason = job.reason;
+    opts.location = job.location;
+    opts.lock_fields = job.lock_fields;
+    _ = doc.signWithCertificate(job.page, job.target, job.cert, opts, dest) catch |err| {
         w.showDocError(switch (err) {
             error.WouldBreakSignatures => tr("This document can only be saved whole, which would break its signatures"),
             error.SaveFailed => tr("Couldn't save the signed copy"),
@@ -511,12 +575,13 @@ fn handwrittenRow(state: *State, group: *c.AdwPreferencesGroup) void {
     c.adw_action_row_set_activatable_widget(row, ui.cast(*c.GtkWidget, button));
     c.adw_preferences_group_add(group, ui.cast(*c.GtkWidget, row));
     state.image_button = button;
+    state.image_row = ui.cast(*c.GtkWidget, row);
     const saved = signatures.list(gpa);
     defer signatures.freeList(gpa, saved);
     setImage(state, if (saved.len > 0) saved[0] else null);
 }
 
-/// Show `path`'s signature, or none
+/// Show `path`'s signature, or with none saved, the name typed large
 fn setImage(state: *State, path: ?[:0]const u8) void {
     const copy: ?[:0]u8 = if (path) |p| gpa.dupeSentinel(u8, p, 0) catch return else null;
     if (state.image) |old| gpa.free(old);
@@ -524,7 +589,9 @@ fn setImage(state: *State, path: ?[:0]const u8) void {
     if (state.image_button) |button| c.gtk_menu_button_set_child(button, if (copy) |p|
         signatures.thumbnail(p, 96, 28)
     else
-        c.gtk_label_new(tr("None")));
+        // Translators: shown for the handwritten signature while none is saved, as the
+        // holder's name is then written in its place
+        c.gtk_label_new(tr("Typed Name")));
     updatePreview(state);
 }
 
@@ -535,16 +602,11 @@ fn createPopover(button: ?*c.GtkMenuButton, data: ?*anyopaque) callconv(.c) void
     const saved = signatures.list(gpa);
     defer signatures.freeList(gpa, saved);
     if (saved.len > 0) c.gtk_box_append(ui.cast(*c.GtkBox, box), signatures.pickerButtons(saved, &onPicked, state));
-    const none = c.gtk_button_new_with_mnemonic(tr("_None"));
     const manage = c.gtk_button_new_with_mnemonic(tr("_Manage Signatures…"));
-    for ([_]*c.GtkWidget{ none, manage }) |b| {
-        c.gtk_widget_add_css_class(b, "flat");
-        c.gtk_label_set_xalign(ui.cast(*c.GtkLabel, c.gtk_button_get_child(ui.cast(*c.GtkButton, b))), 0);
-    }
-    c.gtk_box_append(ui.cast(*c.GtkBox, box), none);
-    c.gtk_box_append(ui.cast(*c.GtkBox, box), c.gtk_separator_new(c.GTK_ORIENTATION_HORIZONTAL));
+    c.gtk_widget_add_css_class(manage, "flat");
+    c.gtk_label_set_xalign(ui.cast(*c.GtkLabel, c.gtk_button_get_child(ui.cast(*c.GtkButton, manage))), 0);
+    if (saved.len > 0) c.gtk_box_append(ui.cast(*c.GtkBox, box), c.gtk_separator_new(c.GTK_ORIENTATION_HORIZONTAL));
     c.gtk_box_append(ui.cast(*c.GtkBox, box), manage);
-    ui.connect(none, "clicked", &onNoneClicked, state);
     ui.connect(manage, "clicked", &onManageClicked, state);
     const popover = c.gtk_popover_new();
     c.gtk_popover_set_child(ui.cast(*c.GtkPopover, popover), box);
@@ -553,12 +615,6 @@ fn createPopover(button: ?*c.GtkMenuButton, data: ?*anyopaque) callconv(.c) void
 
 fn onPicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
     setImage(ui.cast(*State, data.?), signatures.pickedPath(btn) orelse return);
-}
-
-fn onNoneClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
-    const state = ui.cast(*State, data.?);
-    if (state.image_button) |b| c.gtk_menu_button_popdown(b);
-    setImage(state, null);
 }
 
 fn onManageClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
