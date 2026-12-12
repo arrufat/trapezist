@@ -800,24 +800,21 @@ fn placeImage(self: *Annotator, spot: Spot, path: [:0]const u8) void {
     _ = c.gtk_widget_grab_focus(w.canvas);
 }
 
-/// Place signature `path` where the context menu opened, in the ink chosen, once moved
-/// and sized
+/// Add signature `path` where the context menu opened, in the ink chosen, at most a third
+/// of the page's width, and select it while editing, to move and resize it at once; Undo
+/// and Delete are at hand there
 pub fn addSignatureAtContext(self: *Annotator, path: [:0]const u8) void {
-    const p = self.window().context_point orelse return;
-    self.signature_placement.beginHandwritten(path, settings.current.signature_ink, p.page, p.at);
-}
-
-/// Add signature `path` in `ink`, filling `rect` on page `page`, and select it
-pub fn addSignatureIn(self: *Annotator, path: [:0]const u8, ink: ?[3]u8, page: usize, rect: SelectionRect) void {
     const w = self.window();
     const doc = w.doc orelse return;
-    const obj = doc.addSignature(page, path, rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0, ink) catch
+    const p = w.context_point orelse return;
+    if (p.page >= w.layout.page_sizes_pt.len) return;
+    const size = w.layout.page_sizes_pt[p.page];
+    const obj = doc.addSignature(p.page, path, p.at.x, p.at.y, size.width / 3.0, size.height / 6.0, settings.current.signature_ink) catch
         return w.showDocError(tr("Couldn't add the signature"));
-    self.keepAdded(.{ .page_index = page, .obj_num = obj });
+    if (!self.inEditMode()) c.gtk_toggle_button_set_active(w.annot_bar.toggle, 1);
+    self.setTool(.select);
+    self.keepAdded(.{ .page_index = p.page, .obj_num = obj });
     _ = c.gtk_widget_grab_focus(w.canvas);
-    var label_buf: [16]u8 = undefined;
-    var buf: [96]u8 = undefined;
-    w.showToast(i18n.print(&buf, tr("Signature added to page %s"), .{ui.pageLabel(doc, page, &label_buf).ptr}).ptr);
 }
 
 /// Choose a new image for picture `ref`
@@ -2038,12 +2035,15 @@ fn updateTransform(self: *Annotator, t: *Transform, x: f64, y: f64, shift: bool,
             var sx = @max((pt.x - a.x) / width, min_sx);
             var sy = @max((pt.y - a.y) / height, min_sy);
             const locked = s.axes == .both and (t.annot_type == .free_text or !shift);
-            // Text scales its font; others keep proportions unless Shift is held
+            // Text scales its font; others keep proportions unless Shift is held, the
+            // corner following the pointer projected onto the diagonal, so it shrinks
+            // as readily as it grows
             switch (s.axes) {
                 .x => sy = 1.0,
                 .y => sx = 1.0,
                 .both => if (locked) {
-                    sx = @max(sx, sy);
+                    const along = ((pt.x - a.x) * width + (pt.y - a.y) * height) / (width * width + height * height);
+                    sx = @max(along, min_sx, min_sy);
                     sy = sx;
                 },
             }
