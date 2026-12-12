@@ -103,14 +103,23 @@ pub const Chosen = struct {
     }
 };
 
+/// What the dialog signs: the window's document, `target` on page `page`; or for the
+/// Tools, which have them, `files` PDFs, shown on no page
+const Subject = union(enum) {
+    document: struct { doc: *Document, page: usize, target: Document.SignTarget },
+    files: usize,
+
+    fn target(subject: Subject) Document.SignTarget {
+        return switch (subject) {
+            .document => |d| d.target,
+            .files => .invisible,
+        };
+    }
+};
+
 const State = struct {
     window: *Window,
-    /// Null when signing files from the start page
-    doc: ?*Document,
-    /// Files the Tools sign, invisibly, instead of the document here; 0 for the document
-    batch: usize = 0,
-    page: usize,
-    target: Document.SignTarget,
+    subject: Subject,
     alert: *c.AdwAlertDialog,
     file_row: *c.AdwActionRow,
     password: *c.GtkEditable,
@@ -153,37 +162,41 @@ const State = struct {
 /// Ask for a certificate to sign page `page` of the window's document with, at `at`
 pub fn show(window: *Window, page: usize, at: core.geometry.PointPt) void {
     if (page >= window.layout.page_sizes_pt.len) return;
-    present(window, page, .{ .rect = (Document.SelectionRect{
+    presentOn(window, page, .{ .rect = (Document.SelectionRect{
         .x0 = at.x,
         .y0 = at.y,
         .x1 = at.x + box_size.x1,
         .y1 = at.y + box_size.y1,
-    }).shiftedOnto(window.layout.page_sizes_pt[page]) }, 0);
+    }).shiftedOnto(window.layout.page_sizes_pt[page]) });
 }
 
 /// Ask for a certificate to sign signature field `obj_num` on page `page` with
 pub fn showField(window: *Window, page: usize, obj_num: i32) void {
-    present(window, page, .{ .field = obj_num }, 0);
+    presentOn(window, page, .{ .field = obj_num });
+}
+
+fn presentOn(window: *Window, page: usize, target: Document.SignTarget) void {
+    const doc = window.doc orelse return;
+    present(window, .{ .document = .{ .doc = doc, .page = page, .target = target } });
 }
 
 /// Ask for a certificate to sign `count` files with, for the window's Tools, which have
 /// them: shown on no page, each into a copy
 pub fn showBatch(window: *Window, count: usize) void {
-    present(window, 0, .invisible, count);
+    present(window, .{ .files = count });
 }
 
-fn present(window: *Window, page: usize, target: Document.SignTarget, batch: usize) void {
+fn present(window: *Window, subject: Subject) void {
     if (comptime !signing.available) return;
-    const doc = window.doc;
-    if (batch == 0 and doc == null) return;
-
-    // The Tools save the document first
-    const saved: [*:0]const u8 = if (batch > 1)
-        tr("The signed copies are saved as new files.")
-    else if (batch == 0 and doc.?.hasUnsavedChanges())
-        tr("The signed copy is saved as a new file, with the changes not yet saved here.")
-    else
-        tr("The signed copy is saved as a new file.");
+    const target = subject.target();
+    const saved: [*:0]const u8 = switch (subject) {
+        .document => |d| if (d.doc.hasUnsavedChanges())
+            tr("The signed copy is saved as a new file, with the changes not yet saved here.")
+        else
+            tr("The signed copy is saved as a new file."),
+        // The Tools save the document first
+        .files => |n| if (n > 1) tr("The signed copies are saved as new files.") else tr("The signed copy is saved as a new file."),
+    };
     var body_buf: [512]u8 = undefined;
     const body: [*:0]const u8 = if (target == .invisible)
         // Translators: two sentences, the second of which says how the signed copy is saved
@@ -211,10 +224,7 @@ fn present(window: *Window, page: usize, target: Document.SignTarget, batch: usi
     const state = gpa.create(State) catch return;
     state.* = .{
         .window = window,
-        .doc = doc,
-        .page = page,
-        .target = target,
-        .batch = batch,
+        .subject = subject,
         .alert = alert,
         .file_row = file.row,
         .password = password,
@@ -243,7 +253,7 @@ fn present(window: *Window, page: usize, target: Document.SignTarget, batch: usi
     // Translators: where the document is signed, as a city
     state.location = rows.entryRow(look, tr("Location"), "");
     // A field of the document's locks what it says itself
-    if (batch == 0 and target != .field and doc.?.hasFormFields()) state.lock = rows.switchRow(look, tr("Lock Form Fields"), tr("The fields can't be changed after signing"), false);
+    if (subject == .document and target != .field and subject.document.doc.hasFormFields()) state.lock = rows.switchRow(look, tr("Lock Form Fields"), tr("The fields can't be changed after signing"), false);
 
     c.adw_alert_dialog_set_extra_child(alert, box);
     ui.connect(file.button, "clicked", &onChooseClicked, state);
@@ -260,11 +270,12 @@ fn present(window: *Window, page: usize, target: Document.SignTarget, batch: usi
 
 /// Choosing what shows on the page; a field of the document's can't be invisible
 fn appearanceRow(state: *State, group: *c.AdwPreferencesGroup) void {
-    const count = if (state.target == .field) appearances.len - 1 else appearances.len;
+    const field = state.subject.target() == .field;
+    const count = if (field) appearances.len - 1 else appearances.len;
     var labels: [appearances.len + 1]?[*:0]const u8 = @splat(null);
     for (appearances[0..count], 0..) |a, i| labels[i] = a[1].ptr;
     var last = settings.current.signature_appearance;
-    if (state.target == .field and last == .invisible) last = .full;
+    if (field and last == .invisible) last = .full;
     state.appearance = last;
     const selected = for (appearances, 0..) |a, i| {
         if (a[0] == last) break i;
@@ -291,10 +302,11 @@ fn showAppearance(state: *State) void {
 
 /// The size of the box the signature fills, in points
 fn boxSize(state: *State) core.geometry.PointPt {
-    const r: core.geometry.RectPt = switch (state.target) {
+    const r: core.geometry.RectPt = switch (state.subject.target()) {
         .rect => |r| r,
         .field => |obj| field: {
-            const annots = state.doc.?.cachedPageAnnots(state.page) orelse break :field box_size;
+            const d = state.subject.document;
+            const annots = d.doc.cachedPageAnnots(d.page) orelse break :field box_size;
             for (annots) |a| if (a.obj_num == obj) break :field a.rect;
             break :field box_size;
         },
@@ -320,7 +332,8 @@ fn previewPicture(size: core.geometry.PointPt) *c.GtkPicture {
 fn updatePreview(state: *State) void {
     const picture = state.preview orelse return;
     if (!state.built or state.appearance == .invisible) return;
-    const doc = state.doc orelse return;
+    if (state.subject != .document) return;
+    const doc = state.subject.document.doc;
     if (state.window.doc != doc) return;
     const size = boxSize(state);
     if (!(size.x > 0)) return;
@@ -448,9 +461,11 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
     const state = ui.cast(*State, data.?);
     if (!std.mem.eql(u8, std.mem.span(response), "sign")) return;
     const cert = state.cert orelse return;
-    // Now the Tools'
-    if (state.batch > 0) return state.window.tools.signChosen(Chosen.take(state, cert) catch return);
-    const job = newJob(state, cert) catch return;
+    const job = switch (state.subject) {
+        // Now the Tools'
+        .files => return state.window.tools.signChosen(Chosen.take(state, cert) catch return),
+        .document => |d| newJob(state, d.doc, d.page, d.target, cert) catch return,
+    };
     // Shown on no page after all
     if (job.target == .rect and job.appearance == .invisible) job.target = .invisible;
     switch (job.target) {
@@ -461,8 +476,7 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
 }
 
 /// Signing the dialog's document as chosen, its certificate and holder taken from it
-fn newJob(state: *State, cert: signing.Certificate) error{ OutOfMemory, Closed }!*Job {
-    const doc = state.doc orelse return error.Closed;
+fn newJob(state: *State, doc: *Document, page: usize, target: Document.SignTarget, cert: signing.Certificate) error{ OutOfMemory, Closed }!*Job {
     const holder = state.holder orelse return error.Closed;
     const job = try gpa.create(Job);
     errdefer gpa.destroy(job);
@@ -471,8 +485,8 @@ fn newJob(state: *State, cert: signing.Certificate) error{ OutOfMemory, Closed }
     job.* = .{
         .window = state.window,
         .doc = doc,
-        .page = state.page,
-        .target = state.target,
+        .page = page,
+        .target = target,
         .chosen = try .take(state, cert),
         .holder = holder,
         .image_path = image_path,
