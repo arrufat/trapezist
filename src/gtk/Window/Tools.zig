@@ -220,8 +220,7 @@ fn forget(self: *Tools) void {
     self.from_doc = false;
     self.secrets.clear();
     self.owner.clear();
-    // The certificate chosen, unless a job has it
-    if (self.pending == .sign) self.pending.sign.deinit();
+    self.pending.deinit();
     self.pending = .merge;
 }
 
@@ -538,7 +537,7 @@ fn showSign(self: *Tools) void {
 }
 
 /// From the dialog: the certificate and what it says, now ours
-pub fn signChosen(self: *Tools, batch: SignWithCertificate.Batch) void {
+pub fn signChosen(self: *Tools, batch: SignWithCertificate.Chosen) void {
     if (self.sources.items.len == 0 or self.job != null) {
         batch.deinit();
         return;
@@ -905,7 +904,7 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
     job.thread = try std.Thread.spawn(.{}, Job.run, .{job});
     self.job = job;
     // Now the job's, freed as it ends
-    if (task == .sign) self.pending = .merge;
+    self.pending = .merge;
     w.syncToolActions();
     const recognizing = task == .recognize;
     w.progress.show(job, title, if (task.cancelable()) &onStopJob else null);
@@ -937,7 +936,7 @@ fn endJob(self: *Tools, job: *Job) void {
     self.job_done = null;
     self.window().progress.hide(job);
     Document.freeContext(job.ctx);
-    if (job.task == .sign) job.task.sign.deinit();
+    job.task.deinit();
     for (job.passwords) |*s| s.clear();
     a.free(job.passwords);
     for (job.sources) |s| a.free(s);
@@ -980,18 +979,17 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
                 i18n.print(&buf, rw.kind.texts().done_some.tr(n), .{ ok_c, n_c })
             else
                 i18n.print(&buf, rw.kind.texts().done_all.tr(job.succeeded), .{ ok_c, name }));
-            if (same) {
-                // Reopen with the new password, or the file's (kept by the rewrite); copied,
-                // as opening forgets the file's
-                var reopen: tools.password.Secret = .{};
-                defer reopen.clear();
-                switch (rw.kind) {
-                    .protect => reopen = self.secrets.user,
-                    .unprotect => {},
-                    else => if (session.password) |pw| reopen.set(pw),
-                }
-                session.openUnlocked(job.dest, reopen.nonEmpty());
-            }
+            // Reopen with the new password, copied as opening may forget it, or the
+            // file's (kept by the rewrite)
+            if (same) switch (rw.kind) {
+                .protect => {
+                    var new = self.secrets.user;
+                    defer new.clear();
+                    session.openUnlocked(job.dest, new.nonEmpty());
+                },
+                .unprotect => session.openUnlocked(job.dest, null),
+                else => session.openCopy(job.dest),
+            };
             if (rw.kind == .compress) return showSizes(w, job.before, ui.fileSize(job.dest));
             w.showToast(tr(rw.kind.texts().done));
         },
@@ -1037,12 +1035,7 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
             if (job.failed > 0) return w.showToast(i18n.print(&buf, i18n.trn("Signed %d of %d PDF", "Signed %d of %d PDFs", n), .{ ok_c, n_c }));
             if (n > 1) return w.showToast(i18n.print(&buf, i18n.trn("Signed %d PDF in %s", "Signed %d PDFs in %s", job.succeeded), .{ ok_c, name }));
             // The copy's signed state, as signing in the document does
-            if (same) {
-                var reopen: tools.password.Secret = .{};
-                defer reopen.clear();
-                if (session.password) |pw| reopen.set(pw);
-                session.openUnlocked(job.dest, reopen.nonEmpty());
-            }
+            if (same) session.openCopy(job.dest);
             w.showToast(if (same) tr("Document signed") else i18n.print(&buf, tr("Saved %s"), .{name}));
         },
         .export_files => |ex| w.showToast(if (n == 1 and !ex.opts.format.perPage())

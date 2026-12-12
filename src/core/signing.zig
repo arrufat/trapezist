@@ -72,17 +72,16 @@ pub const Certificate = struct {
             // Older exports encrypt with RC2 or single DES, which only the legacy provider has
             if (!loadLegacy() or ssl.PKCS12_parse(p12, pass, &key, &leaf, &chain) != 1) return error.Unreadable;
         }
-        if (key == null or leaf == null) {
-            if (key) |k| ssl.EVP_PKEY_free(k);
-            if (leaf) |l| ssl.X509_free(l);
-            freeChain(chain);
-            return if (key == null) error.NoKey else error.NoCertificate;
-        }
+        errdefer if (key) |k| ssl.EVP_PKEY_free(k);
+        errdefer if (leaf) |l| ssl.X509_free(l);
+        errdefer freeChain(chain);
+        const k = key orelse return error.NoKey;
+        const l = leaf orelse return error.NoCertificate;
         if (chain) |ch| if (stack.num(ch) == 0) {
             freeChain(ch);
             chain = null;
         };
-        return .{ .key = key.?, .leaf = leaf.?, .chain = chain };
+        return .{ .key = k, .leaf = l, .chain = chain };
     }
 
     pub fn deinit(self: Certificate) void {
@@ -409,17 +408,14 @@ const Signer = struct {
 
     fn sign(s: *Signer, fz: *mc.fz_context, in: *mc.fz_stream) (Error || mupdf.Error)![]u8 {
         var cms: Cms = try .begin(s.cert);
-        var buf: [64 * 1024]u8 = undefined;
-        while (true) {
-            const n = mupdf.call(fz, .fz_read, .{ in, &buf, buf.len }) catch |e| {
-                cms.abandon();
-                return e;
-            };
-            if (n == 0) break;
-            cms.write(buf[0..n]) catch |e| {
-                cms.abandon();
-                return e;
-            };
+        {
+            errdefer cms.abandon();
+            var buf: [64 * 1024]u8 = undefined;
+            while (true) {
+                const n = try mupdf.call(fz, .fz_read, .{ in, &buf, buf.len });
+                if (n == 0) break;
+                try cms.write(buf[0..n]);
+            }
         }
         return cms.finish(std.heap.c_allocator);
     }

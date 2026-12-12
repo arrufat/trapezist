@@ -176,9 +176,14 @@ fn newImage(self: Edit, spec: AnnotSpec) mupdf.Error!?*mc.fz_image {
         defer mc.fz_drop_buffer(self.fz, buffer);
         break :blk try self.call(.fz_new_image_from_buffer, .{buffer});
     };
-    const ink = spec.ink orelse return image;
-    defer mc.fz_drop_image(self.fz, image);
-    return try inked(self.fz, image.?, ink);
+    return inInk(self.fz, image.?, spec.ink);
+}
+
+/// Owned `image`, turned into `ink` if any
+fn inInk(fz: *mc.fz_context, image: *mc.fz_image, ink: ?[3]u8) mupdf.Error!*mc.fz_image {
+    const in = ink orelse return image;
+    defer mc.fz_drop_image(fz, image);
+    return inked(fz, image, in);
 }
 
 /// `image` with every pixel in `ink`, keeping its transparency; owned. One with no
@@ -194,7 +199,7 @@ pub fn inked(fz: *mc.fz_context, image: *mc.fz_image, ink: [3]u8) mupdf.Error!*m
     const stride: usize = @intCast(mc.fz_pixmap_stride(fz, rgb));
     const samples = mc.fz_pixmap_samples(fz, rgb);
     // MuPDF's pixmaps are premultiplied
-    Document.tintPremultiplied(samples[0 .. stride * h], w, h, stride, .{ 0, 1, 2 }, ink);
+    Document.tintPremultiplied(samples[0 .. stride * h], w, h, stride, ink);
     return (try mupdf.call(fz, .fz_new_image_from_pixmap, .{ rgb, null })).?;
 }
 
@@ -423,7 +428,14 @@ pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: R
 /// Where a certificate signature goes: an unsigned signature field, by its widget's
 /// object number, a new one filling a rectangle, or a new one of no size, which shows
 /// nowhere, as Acrobat writes invisible signatures
-pub const SignTarget = union(enum) { field: i32, rect: Rect, invisible };
+/// Where a certificate signature goes: an unsigned signature field, by its widget's
+/// object number, or a new field filling a rectangle, in points
+pub const SignTarget = union(enum) {
+    field: i32,
+    rect: geometry.RectPt,
+    /// A new field of no size, shown on no page: viewers list it with the others
+    invisible,
+};
 
 /// Sign `target` on page `page_index` with `signer`, as `holder`, shown as `shown`. The
 /// signature itself is made when saving; returns the field's object number.
@@ -432,7 +444,7 @@ pub fn signField(self: Edit, page_index: usize, target: SignTarget, signer: *mc.
     defer self.dropPage(page);
     const created = switch (target) {
         .field => null,
-        .rect => |rect| try self.addSignatureField(page, rect, opts.lock_fields),
+        .rect => |rect| try self.addSignatureField(page, fzRect(rect), opts.lock_fields),
         .invisible => try self.addSignatureField(page, .{ .x0 = 0, .y0 = 0, .x1 = 0, .y1 = 0 }, opts.lock_fields),
     };
     defer if (created) |a| mc.pdf_drop_annot(self.fz, a);
@@ -464,9 +476,7 @@ pub fn signField(self: Edit, page_index: usize, target: SignTarget, signer: *mc.
 /// How a signature by `shown` looks in `rect`: the handwritten signature `opts` gives, else
 /// the name if it says to, beside its text; owned
 pub fn signatureAppearance(fz: *mc.fz_context, rect: Rect, opts: Document.SignOptions, shown: [:0]const u8) mupdf.Error!*mc.fz_display_list {
-    const file = if (opts.image_path) |p| try mupdf.call(fz, .fz_new_image_from_file, .{p.ptr}) else null;
-    defer if (file) |i| mc.fz_drop_image(fz, i);
-    const image = if (file != null and opts.ink != null) try inked(fz, file.?, opts.ink.?) else if (file) |f| mc.fz_keep_image(fz, f) else null;
+    const image = if (opts.image_path) |p| try inInk(fz, (try mupdf.call(fz, .fz_new_image_from_file, .{p.ptr})).?, opts.ink) else null;
     defer if (image) |i| mc.fz_drop_image(fz, i);
     return (try mupdf.call(fz, .pdf_signature_appearance_signed, .{
         rect,

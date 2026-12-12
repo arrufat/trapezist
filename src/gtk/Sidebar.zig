@@ -623,7 +623,6 @@ fn tabShown(self: *const Sidebar, tab: Tab) bool {
     return std.mem.eql(u8, std.mem.span(name), @tagName(tab));
 }
 
-/// A view of the window's own beside the document's, shown at once
 /// Relist and check the signatures, as saving changes whether the file changed since
 pub fn refreshSignatures(self: *Sidebar) void {
     self.signatures.load(self.doc);
@@ -634,6 +633,21 @@ pub fn jumpTo(self: *Sidebar, page: usize, y_pt: f32) void {
     self.emit(.{ .jump = .{ .page = page, .y_pt = y_pt } });
 }
 
+/// A tab of a list in `stack`, hidden until shown, as layers and signatures have
+pub fn listTab(stack: *c.GtkStack, name: [*:0]const u8, title: [*:0]const u8, icon: [*:0]const u8, mode: c.GtkSelectionMode) struct { page: *c.GtkStackPage, list: *c.GtkListBox } {
+    const list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
+    c.gtk_widget_add_css_class(cast(*c.GtkWidget, list), "navigation-sidebar");
+    c.gtk_list_box_set_selection_mode(list, mode);
+    const scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
+    c.gtk_scrolled_window_set_policy(scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
+    c.gtk_scrolled_window_set_child(scrolled, cast(*c.GtkWidget, list));
+    const page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, scrolled), name, title).?;
+    c.gtk_stack_page_set_icon_name(page, icon);
+    c.gtk_stack_page_set_visible(page, 0);
+    return .{ .page = page, .list = list };
+}
+
+/// A view of the window's own beside the document's, shown at once
 pub fn addView(self: *Sidebar, child: *c.GtkWidget, name: [*:0]const u8, title: [*:0]const u8, icon_name: [*:0]const u8) void {
     const page = c.gtk_stack_add_titled(self.stack, child, name, title);
     c.gtk_stack_page_set_icon_name(page, icon_name);

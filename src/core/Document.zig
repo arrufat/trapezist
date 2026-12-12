@@ -2812,13 +2812,13 @@ pub fn addSignatureData(self: *Document, page_index: usize, data: []const u8, x_
 
 /// Every pixel of a premultiplied picture in `ink`, keeping its transparency; `order`
 /// says where red, green and blue are in each 4-byte pixel
-pub fn tintPremultiplied(pixels: []u8, width: usize, height: usize, stride: usize, order: [3]u8, ink: [3]u8) void {
+pub fn tintPremultiplied(pixels: []u8, width: usize, height: usize, stride: usize, ink: [3]u8) void {
     for (0..height) |y| {
         const row = pixels[y * stride ..][0 .. width * 4];
         for (0..width) |x| {
             const px = row[x * 4 ..][0..4];
             const a: u16 = px[3];
-            for (order, ink) |at, value| px[at] = @intCast(@as(u16, value) * a / 255);
+            for (px[0..3], ink) |*channel, value| channel.* = @intCast(@as(u16, value) * a / 255);
         }
     }
 }
@@ -3512,14 +3512,7 @@ pub fn signaturePreview(self: *Document, size: geometry.PointPt, opts: SignOptio
     return RenderedPixmap.draw(self.root_ctx, dl, ctm, bbox, .{});
 }
 
-/// Where a certificate signature goes: an unsigned signature field, by its widget's
-/// object number, or a new field filling a rectangle, in points
-pub const SignTarget = union(enum) {
-    field: i32,
-    rect: geometry.RectPt,
-    /// A new field of no size, shown on no page: viewers list it with the others
-    invisible,
-};
+pub const SignTarget = Edit.SignTarget;
 
 /// How a certificate signature shows, and what it says of itself
 pub const SignOptions = struct {
@@ -3554,23 +3547,14 @@ pub const SignError = error{
 /// document, as it holds a signature that wasn't made. Returns the field's object number.
 pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, opts: SignOptions, dest_path_z: [:0]const u8) SignError!i32 {
     const incremental = self.canSaveIncrementally();
-    if (!incremental) {
-        const sigs = self.signatures(self.allocator) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.SignFailed;
-        defer freeSignatures(self.allocator, sigs);
-        if (sigs.len > 0) return error.WouldBreakSignatures;
-    }
-    const info = cert.info(self.allocator) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.SignFailed;
+    if (!incremental and (self.read(self.root_ctx, Read.isSigned, .{}) catch return error.SignFailed)) return error.WouldBreakSignatures;
+    const info = cert.info(self.allocator) catch |e| return keepOom(e, error.SignFailed);
     defer info.deinit(self.allocator);
-    const signer = cert.signer() catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.SignFailed;
+    const signer = cert.signer() catch |e| return keepOom(e, error.SignFailed);
     defer mc.pdf_drop_signer(mupdf.context(self.root_ctx), signer);
 
-    const edit_target: Edit.SignTarget = switch (target) {
-        .field => |obj| .{ .field = obj },
-        .rect => |r| .{ .rect = .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 } },
-        .invisible => .invisible,
-    };
-    if (edit_target == .rect and !(edit_target.rect.x1 > edit_target.rect.x0 and edit_target.rect.y1 > edit_target.rect.y0)) return error.SignFailed;
-    const obj = try self.editStep("Sign", false, error.SignFailed, Edit.signField, .{ page_index, edit_target, signer, opts, info.name, info.display_name });
+    if (target == .rect and !(target.rect.x1 > target.rect.x0 and target.rect.y1 > target.rect.y0)) return error.SignFailed;
+    const obj = try self.editStep("Sign", false, error.SignFailed, Edit.signField, .{ page_index, target, signer, opts, info.name, info.display_name });
     // The signature locks fields on other pages too
     if (opts.lock_fields) self.editedAll() else self.edited(page_index);
     defer {
@@ -3578,8 +3562,13 @@ pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarge
         defer self.doc.unlock();
         if (self.needPdf()) |pdf| pdf.disallow_new_increments = 0 else |_| {}
     }
-    self.save(dest_path_z, incremental) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.SaveFailed;
+    self.save(dest_path_z, incremental) catch |e| return keepOom(e, error.SaveFailed);
     return obj;
+}
+
+/// `e`, if out of memory, else `other`
+fn keepOom(e: anyerror, other: SignError) SignError {
+    return if (e == error.OutOfMemory) error.OutOfMemory else other;
 }
 
 pub fn save(

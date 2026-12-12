@@ -73,7 +73,7 @@ const DELETE_RADIUS = 9.0;
 /// Snap distance in screen pixels, converted to page points at the current zoom
 const SNAP_THRESHOLD_PX: f64 = 6.0;
 
-pub const ACCENT = draw.accent;
+const ACCENT = draw.accent;
 const SNAP_GUIDE: draw.Color = .{ 0.93, 0.15, 0.55, 0.9 };
 
 /// Colours of an area being marked for redaction
@@ -701,13 +701,12 @@ pub fn onKey(self: *Annotator, keyval: c.guint, state: c.GdkModifierType) bool {
     };
     const ctrl = (state & c.GDK_CONTROL_MASK) != 0;
     const alt = (state & c.GDK_ALT_MASK) != 0;
-    // Arrows move 1 pt, or 1 px with Ctrl/Alt; Shift for 10x. Other Ctrl/Alt shortcuts pass through
-    const unit: f32 = if (ctrl or alt) @floatCast(1.0 / self.window().layout.pxPerPt()) else 1.0;
-    const step: f32 = unit * @as(f32, if ((state & c.GDK_SHIFT_MASK) != 0) 10.0 else 1.0);
+    const step = nudgeStep(self.window(), state);
     const arrow = switch (keyval) {
         c.GDK_KEY_Left, c.GDK_KEY_Right, c.GDK_KEY_Up, c.GDK_KEY_Down => true,
         else => false,
     };
+    // Other Ctrl/Alt shortcuts pass through
     if ((ctrl or alt) and !arrow) return false;
     switch (keyval) {
         c.GDK_KEY_Escape => {
@@ -1796,9 +1795,7 @@ pub fn drawSelection(self: *Annotator, snapshot: draw.Snapshot) void {
     for (0..sides) |side| for (0..4) |i| {
         // The top-right corner holds the delete button
         if (side == 0 and i == 1) continue;
-        const p = if (side == 0) cornerPoint(r, @intCast(i)) else edgePoint(r, @intCast(i));
-        draw.rect(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, .{ 1.0, 1.0, 1.0, 1.0 });
-        draw.border(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, 1.5, draw.rgba3(ACCENT, 1.0));
+        drawHandle(snapshot, if (side == 0) cornerPoint(r, @intCast(i)) else edgePoint(r, @intCast(i)));
     };
     if (f.hit.annot.annot_type.can(.turn)) {
         const k = rotateKnob(r);
@@ -1845,7 +1842,23 @@ fn selectionFrame(self: *Annotator) ?SelectionFrame {
     return .{ .hit = sel, .outline = .{ .x = r.x - pad, .y = r.y - pad, .w = r.w + 2 * pad, .h = r.h + 2 * pad } };
 }
 
-fn cornerPoint(r: geometry.ViewRect, i: u2) [2]f32 {
+/// How far, in points, an arrow key with modifiers `state` moves something: 1 pt, or 1 px
+/// with Ctrl or Alt; with Shift 10 times as far
+pub fn nudgeStep(w: *Window, state: c.GdkModifierType) f32 {
+    const fine = state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK) != 0;
+    const unit: f32 = if (fine) @floatCast(1.0 / w.layout.pxPerPt()) else 1.0;
+    return unit * @as(f32, if (state & c.GDK_SHIFT_MASK != 0) 10.0 else 1.0);
+}
+
+/// A square resize handle centred on `p`
+pub fn drawHandle(snapshot: draw.Snapshot, p: [2]f32) void {
+    const half = HANDLE_SIZE / 2.0;
+    draw.rect(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, .{ 1.0, 1.0, 1.0, 1.0 });
+    draw.border(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, 1.5, draw.rgba3(ACCENT, 1.0));
+}
+
+/// Corner `i` of `r`, clockwise from the top left
+pub fn cornerPoint(r: geometry.ViewRect, i: u2) [2]f32 {
     return switch (i) {
         0 => .{ r.x, r.y },
         1 => .{ r.x + r.w, r.y },
@@ -2404,6 +2417,11 @@ pub fn isFillable(a: PageAnnot) bool {
         .text, .choice, .checkbox, .radiobutton => true,
         else => false,
     };
+}
+
+/// Whether a click on form field `a` fills it in, toggles it or signs it
+pub fn isActionable(a: PageAnnot) bool {
+    return isFillable(a) or isSignable(a);
 }
 
 /// Whether `a` is a signature field that a click signs: not signed yet, and this build

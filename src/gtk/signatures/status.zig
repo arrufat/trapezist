@@ -4,6 +4,7 @@ const std = @import("std");
 const Document = @import("core").Document;
 const signing = @import("core").signing;
 const i18n = @import("../i18n.zig");
+const ui = @import("../ui.zig");
 const tr = i18n.tr;
 
 /// The certificate's name, which the signature proves, over the one it gives, then its
@@ -34,6 +35,18 @@ pub fn line(buf: []u8, ch: signing.Check) [:0]const u8 {
         .not_yet_valid => std.mem.span(tr("Valid, but the certificate isn't valid yet")),
         .invalid => std.mem.span(tr("Valid, but the certificate can't be checked")),
     };
+}
+
+/// Each line saying more of `sig`, to `emit(ctx, line, more)`: whether it holds, then, `more`,
+/// when, why, with `where` where, and whether the file changed since
+pub fn eachLine(sig: Document.Signature, where: bool, ctx: anytype, comptime emit: fn (@TypeOf(ctx), [:0]const u8, bool) void) void {
+    var buf: [256]u8 = undefined;
+    if (sig.check) |ch| emit(ctx, line(&buf, ch), false);
+    var date_buf: [128]u8 = undefined;
+    if (sig.date) |d| if (ui.formatDate(d, &date_buf)) |when| emit(ctx, i18n.print(&buf, tr("Signed %s"), .{when.ptr}), true);
+    if (sig.reason) |r| emit(ctx, i18n.print(&buf, tr("Reason: %s"), .{r.ptr}), true);
+    if (where) if (sig.location) |l| emit(ctx, i18n.print(&buf, tr("Location: %s"), .{l.ptr}), true);
+    if (changedLine(sig)) |l| emit(ctx, l, true);
 }
 
 /// Whether the file was saved again since, unless broken, where that reads as untouched

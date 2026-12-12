@@ -26,16 +26,8 @@ const Target = struct { page: ?usize, widget: ?i32 };
 
 /// Create the tab in `stack`, hidden until a signed document is shown
 pub fn create(allocator: std.mem.Allocator, stack: *c.GtkStack) Signatures {
-    const list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
-    c.gtk_widget_add_css_class(cast(*c.GtkWidget, list), "navigation-sidebar");
-    c.gtk_list_box_set_selection_mode(list, c.GTK_SELECTION_SINGLE);
-    const scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
-    c.gtk_scrolled_window_set_policy(scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
-    c.gtk_scrolled_window_set_child(scrolled, cast(*c.GtkWidget, list));
-    const page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, scrolled), "signatures", tr("Signatures")).?;
-    c.gtk_stack_page_set_icon_name(page, "signature-symbolic");
-    c.gtk_stack_page_set_visible(page, 0);
-    return .{ .allocator = allocator, .page = page, .list = list };
+    const tab = Sidebar.listTab(stack, "signatures", tr("Signatures"), "signature-symbolic", c.GTK_SELECTION_SINGLE);
+    return .{ .allocator = allocator, .page = tab.page, .list = tab.list };
 }
 
 /// Clicks on its rows; once the tab is in place in the sidebar
@@ -90,15 +82,7 @@ fn row(doc: *Document, sig: Document.Signature) *c.GtkWidget {
     }
     c.gtk_box_append(cast(*c.GtkBox, box), cast(*c.GtkWidget, header));
 
-    var buf: [256]u8 = undefined;
-    if (sig.check) |ch| appendLabel(box, status.line(&buf, ch), false);
-    var date_buf: [128]u8 = undefined;
-    if (sig.date) |d| if (ui.formatDate(d, date_buf[0 .. date_buf.len - 1])) |when| {
-        date_buf[when.len] = 0;
-        appendLabel(box, i18n.print(&buf, tr("Signed %s"), .{@as([*:0]const u8, @ptrCast(when.ptr))}), true);
-    };
-    if (sig.reason) |r| appendLabel(box, i18n.print(&buf, tr("Reason: %s"), .{r.ptr}), true);
-    if (status.changedLine(sig)) |l| appendLabel(box, l, true);
+    status.eachLine(sig, false, @as(*c.GtkWidget, box), appendLabel);
     return box;
 }
 

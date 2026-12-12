@@ -359,18 +359,10 @@ fn addSignatures(page: *c.AdwPreferencesPage, doc: *Document) void {
 
         // One line each: whether it holds, when, why, where, and whether the file
         // changed since
-        var text: std.ArrayList(u8) = .empty;
-        defer text.deinit(doc.allocator);
-        var buf: [256]u8 = undefined;
-        if (sig.check) |ch| appendLine(&text, doc.allocator, status.line(&buf, ch));
-        var date_buf: [128]u8 = undefined;
-        if (sig.date) |d| if (ui.formatDate(d, date_buf[0 .. date_buf.len - 1])) |when| {
-            date_buf[when.len] = 0;
-            appendLine(&text, doc.allocator, i18n.print(&buf, tr("Signed %s"), .{@as([*:0]const u8, @ptrCast(when.ptr))}));
-        };
-        if (sig.reason) |r| appendLine(&text, doc.allocator, i18n.print(&buf, tr("Reason: %s"), .{r.ptr}));
-        if (sig.location) |l| appendLine(&text, doc.allocator, i18n.print(&buf, tr("Location: %s"), .{l.ptr}));
-        if (status.changedLine(sig)) |l| appendLine(&text, doc.allocator, l);
+        var lines: Lines = .{ .allocator = doc.allocator };
+        defer lines.text.deinit(doc.allocator);
+        status.eachLine(sig, true, &lines, Lines.add);
+        const text = &lines.text;
         if (text.items.len > 0) if (text.append(doc.allocator, 0)) {
             c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, row), @ptrCast(text.items.ptr));
         } else |_| {};
@@ -380,10 +372,16 @@ fn addSignatures(page: *c.AdwPreferencesPage, doc: *Document) void {
     }
 }
 
-fn appendLine(text: *std.ArrayList(u8), allocator: std.mem.Allocator, line: []const u8) void {
-    if (text.items.len > 0) text.append(allocator, '\n') catch return;
-    text.appendSlice(allocator, line) catch {};
-}
+/// Lines joined, one under the other
+const Lines = struct {
+    allocator: std.mem.Allocator,
+    text: std.ArrayList(u8) = .empty,
+
+    fn add(self: *Lines, line: [:0]const u8, _: bool) void {
+        if (self.text.items.len > 0) self.text.append(self.allocator, '\n') catch return;
+        self.text.appendSlice(self.allocator, line) catch {};
+    }
+};
 
 /// A row for each attached file, with buttons to save and remove it, under a button
 /// to attach another
@@ -583,7 +581,7 @@ fn stateReload(state: *State) void {
     for (date_fields, 0..) |field, i| {
         const date = state.doc.date(field[1]);
         var date_buf: [128]u8 = undefined;
-        const shown = if (date) |d| ui.formatDate(d, &date_buf) orelse "" else state.doc.metadata(field[1], &buf) orelse "";
+        const shown: []const u8 = if (date) |d| ui.formatDate(d, &date_buf) orelse "" else state.doc.metadata(field[1], &buf) orelse "";
         var shown_buf: [128]u8 = undefined;
         const shown_z = std.fmt.bufPrintSentinel(&shown_buf, "{s}", .{shown}, 0) catch "";
         c.adw_action_row_set_subtitle(ui.cast(*c.AdwActionRow, state.date_views[i]), shown_z.ptr);

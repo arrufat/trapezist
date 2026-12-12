@@ -30,7 +30,15 @@ pub const Task = union(enum) {
     /// Each source without the text Recognize Text laid over it, likewise
     remove_recognized,
     /// Each source signed with a certificate, shown on no page, likewise; owned
-    sign: SignWithCertificate.Batch,
+    sign: SignWithCertificate.Chosen,
+
+    /// Free what the task owns
+    pub fn deinit(task: Task) void {
+        switch (task) {
+            .sign => |batch| batch.deinit(),
+            else => {},
+        }
+    }
 
     /// Reads the open document's file, so its unsaved changes are saved first
     pub fn readsDocument(task: Task) bool {
@@ -132,21 +140,19 @@ fn copyDest(job: *const Job, buf: []u8, src: [:0]const u8, suffix: []const u8) ?
     return Document.Files.destFor(buf, job.sources.len == 1, job.dest, "{s}-{s}.pdf", .{ std.Io.Dir.path.stem(src), suffix });
 }
 
-fn runRecognize(job: *Job, opts: recognize.Options) void {
+/// For each source, `write(ctx, src, dest, password)` a copy named with `suffix`,
+/// counting those done and failed, as `what` (for the log) says
+fn eachCopy(job: *Job, suffix: []const u8, what: []const u8, ctx: anytype, comptime write: anytype) void {
     for (job.sources, 0..) |src, i| {
         if (job.canceled()) return;
         var buf: [std.fs.max_path_bytes]u8 = undefined;
-        const path = job.copyDest(&buf, src, Tools.ocr_suffix) orelse {
+        const path = job.copyDest(&buf, src, suffix) orelse {
             job.failed += 1;
             continue;
         };
-        // Pages read are many and large: not the window's allocator, on this thread
-        _ = Document.recognizeFile(std.heap.c_allocator, job.io, src, path, job.password(i), .{
-            .ocr = .{ .language = opts.language, .data_dir = recognize.dataDir(), .cancel = &job.cancel },
-            .skip_text = opts.skip_text,
-        }) catch |err| {
+        write(ctx, job, src, path, job.password(i)) catch |err| {
             if (err == error.Canceled) return;
-            std.log.warn("couldn't recognize the text of {s}: {s}", .{ src, @errorName(err) });
+            std.log.warn("couldn't {s} {s}: {s}", .{ what, src, @errorName(err) });
             job.failed += 1;
             continue;
         };
@@ -155,38 +161,32 @@ fn runRecognize(job: *Job, opts: recognize.Options) void {
     }
 }
 
-fn runRemoveRecognized(job: *Job) void {
-    for (job.sources, 0..) |src, i| {
-        if (job.canceled()) return;
-        var buf: [std.fs.max_path_bytes]u8 = undefined;
-        const path = job.copyDest(&buf, src, Tools.no_ocr_suffix) orelse {
-            job.failed += 1;
-            continue;
-        };
-        _ = Document.removeTextLayersFile(std.heap.c_allocator, job.io, src, path, job.password(i)) catch |err| {
-            std.log.warn("couldn't remove the recognized text of {s}: {s}", .{ src, @errorName(err) });
-            job.failed += 1;
-            continue;
-        };
-        job.succeeded += 1;
-    }
+fn runRecognize(job: *Job, opts: recognize.Options) void {
+    job.eachCopy(Tools.ocr_suffix, "recognize the text of", opts, struct {
+        fn write(o: recognize.Options, j: *Job, src: [:0]const u8, dest: [:0]const u8, pw: ?[:0]const u8) !void {
+            // Pages read are many and large: not the window's allocator, on this thread
+            _ = try Document.recognizeFile(std.heap.c_allocator, j.io, src, dest, pw, .{
+                .ocr = .{ .language = o.language, .data_dir = recognize.dataDir(), .cancel = &j.cancel },
+                .skip_text = o.skip_text,
+            });
+        }
+    }.write);
 }
 
-fn runSign(job: *Job, batch: *const SignWithCertificate.Batch) void {
-    for (job.sources, 0..) |src, i| {
-        if (job.canceled()) return;
-        var buf: [std.fs.max_path_bytes]u8 = undefined;
-        const path = job.copyDest(&buf, src, Tools.signed_suffix) orelse {
-            job.failed += 1;
-            continue;
-        };
-        Document.signFile(std.heap.c_allocator, job.io, src, path, job.password(i), batch.cert, batch.options()) catch |err| {
-            std.log.warn("couldn't sign {s}: {s}", .{ src, @errorName(err) });
-            job.failed += 1;
-            continue;
-        };
-        job.succeeded += 1;
-    }
+fn runRemoveRecognized(job: *Job) void {
+    job.eachCopy(Tools.no_ocr_suffix, "remove the recognized text of", {}, struct {
+        fn write(_: void, j: *Job, src: [:0]const u8, dest: [:0]const u8, pw: ?[:0]const u8) !void {
+            _ = try Document.removeTextLayersFile(std.heap.c_allocator, j.io, src, dest, pw);
+        }
+    }.write);
+}
+
+fn runSign(job: *Job, batch: *const SignWithCertificate.Chosen) void {
+    job.eachCopy(Tools.signed_suffix, "sign", batch, struct {
+        fn write(b: *const SignWithCertificate.Chosen, j: *Job, src: [:0]const u8, dest: [:0]const u8, pw: ?[:0]const u8) !void {
+            try Document.signFile(std.heap.c_allocator, j.io, src, dest, pw, b.cert, b.options());
+        }
+    }.write);
 }
 
 fn runMerge(job: *Job) void {

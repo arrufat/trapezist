@@ -5134,7 +5134,7 @@ test "a signature shows the handwritten signature, the details, or both, each al
 test "a handwritten signature takes another ink and keeps its transparency" {
     // Premultiplied: half-covered black turns half-covered blue
     var two = [_]u8{ 0, 0, 0, 128, 9, 9, 9, 0 };
-    Document.tintPremultiplied(&two, 2, 1, 8, .{ 0, 1, 2 }, .{ 0x1a, 0x3c, 0x8c });
+    Document.tintPremultiplied(&two, 2, 1, 8, .{ 0x1a, 0x3c, 0x8c });
     try std.testing.expectEqualSlices(u8, &.{ 13, 30, 70, 128, 0, 0, 0, 0 }, &two);
 
     const alloc = std.testing.allocator;

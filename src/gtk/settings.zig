@@ -84,12 +84,7 @@ pub fn ocrLanguage() [:0]const u8 {
 }
 
 pub fn setOcrLanguage(code: []const u8) void {
-    var buf: [32]u8 = @splat(0);
-    if (code.len >= buf.len) return;
-    @memcpy(buf[0..code.len], code);
-    if (std.mem.eql(u8, &buf, &current.ocr_language)) return;
-    current.ocr_language = buf;
-    write("ocr-language", c.g_variant_new_string(@ptrCast(&buf)));
+    writeFixed("ocr-language", &current.ocr_language, code);
 }
 
 /// The PKCS#12 file last signed with, if any
@@ -99,11 +94,25 @@ pub fn certificatePath() ?[:0]const u8 {
 }
 
 pub fn setCertificatePath(path: []const u8) void {
-    if (path.len >= current.certificate_path.len) return;
-    if (std.mem.eql(u8, path, std.mem.sliceTo(&current.certificate_path, 0))) return;
-    current.certificate_path = @splat(0);
-    @memcpy(current.certificate_path[0..path.len], path);
-    write("certificate-path", c.g_variant_new_string(@ptrCast(&current.certificate_path)));
+    writeFixed("certificate-path", &current.certificate_path, path);
+}
+
+/// Keep string `value` in `buf`, zero-padded, unless it doesn't fit, and save it as `key`
+fn writeFixed(key: [:0]const u8, buf: []u8, value: []const u8) void {
+    if (value.len >= buf.len) return;
+    if (std.mem.eql(u8, value, std.mem.sliceTo(buf, 0))) return;
+    @memset(buf, 0);
+    @memcpy(buf[0..value.len], value);
+    write(key, c.g_variant_new_string(@ptrCast(buf.ptr)));
+}
+
+/// String setting `key` into `buf`, zero-padded; empty if it doesn't fit
+fn readFixed(s: *c.GSettings, key: [:0]const u8, buf: []u8) void {
+    const value = c.g_settings_get_string(s, key.ptr);
+    defer c.g_free(value);
+    const span = std.mem.span(value);
+    @memset(buf, 0);
+    if (span.len < buf.len) @memcpy(buf[0..span.len], span);
 }
 
 /// The one set, else the user's full name, else their user name
@@ -279,17 +288,9 @@ fn read(s: *c.GSettings, key: [:0]const u8) void {
         const len = @min(span.len, current.annot_author.len - 1);
         @memcpy(current.annot_author[0..len], span[0..len]);
     } else if (eql(u8, k, "ocr-language")) {
-        const code = c.g_settings_get_string(s, key.ptr);
-        defer c.g_free(code);
-        const span = std.mem.span(code);
-        current.ocr_language = @splat(0);
-        if (span.len < current.ocr_language.len) @memcpy(current.ocr_language[0..span.len], span);
+        readFixed(s, key, &current.ocr_language);
     } else if (eql(u8, k, "certificate-path")) {
-        const path = c.g_settings_get_string(s, key.ptr);
-        defer c.g_free(path);
-        const span = std.mem.span(path);
-        current.certificate_path = @splat(0);
-        if (span.len < current.certificate_path.len) @memcpy(current.certificate_path[0..span.len], span);
+        readFixed(s, key, &current.certificate_path);
     } else if (eql(u8, k, "signature-appearance")) {
         const name = c.g_settings_get_string(s, key.ptr);
         defer c.g_free(name);

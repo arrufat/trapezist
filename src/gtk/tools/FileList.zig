@@ -5,6 +5,7 @@ const FileList = @This();
 const std = @import("std");
 const c = @import("c");
 const ui = @import("../ui.zig");
+const rows = @import("../rows.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 const dialogs = @import("../dialogs.zig");
@@ -125,12 +126,7 @@ fn addButton(
     sensitive: bool,
     handler: *const fn (*c.GtkWidget, ?*anyopaque) callconv(.c) void,
 ) void {
-    const btn = ui.iconButton(icon, tip, &.{"flat"});
-    c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
-    c.gtk_widget_set_sensitive(btn, @intFromBool(sensitive));
-    c.g_object_set_data(ui.cast(*c.GObject, btn), ROW_INDEX_KEY, @ptrFromInt(index + 1));
-    ui.connect(btn, "clicked", handler, self);
-    c.adw_action_row_add_suffix(row, btn);
+    rows.suffixButton(row, icon, tip, sensitive, ROW_INDEX_KEY, index + 1, handler, self);
 }
 
 fn buttonIndex(btn: *c.GtkWidget) ?usize {

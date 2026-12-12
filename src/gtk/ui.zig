@@ -346,15 +346,17 @@ pub fn accentColor() c.GdkRGBA {
     return accent.*;
 }
 
-/// Unix `seconds` in the local time zone
-pub fn formatDate(seconds: i64, out: []u8) ?[]const u8 {
+/// Unix `seconds` in the local time zone, as a date and time
+pub fn formatDate(seconds: i64, out: []u8) ?[:0]const u8 {
+    // Translators: a date and time as g_date_time_format() takes it, here "20 May 2025, 13:02"
+    return formatDateAs(seconds, tr("%-e %B %Y, %H:%M"), out);
+}
+
+/// Unix `seconds` in the local time zone, written as g_date_time_format()'s `format` says
+pub fn formatDateAs(seconds: i64, format: [*:0]const u8, out: []u8) ?[:0]const u8 {
     const local = c.g_date_time_new_from_unix_local(seconds) orelse return null;
     defer c.g_date_time_unref(local);
-    // Translators: a date and time as g_date_time_format() takes it, here "20 May 2025, 13:02"
-    const text = c.g_date_time_format(local, tr("%-e %B %Y, %H:%M")) orelse return null;
+    const text = c.g_date_time_format(local, format) orelse return null;
     defer c.g_free(text);
-    const span = std.mem.span(text);
-    if (span.len > out.len) return null;
-    @memcpy(out[0..span.len], span);
-    return out[0..span.len];
+    return std.fmt.bufPrintSentinel(out, "{s}", .{std.mem.span(text)}, 0) catch null;
 }

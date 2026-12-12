@@ -29,22 +29,27 @@ pub const Job = struct {
     doc: *Document,
     page: usize,
     target: Document.SignTarget,
-    cert: signing.Certificate,
+    chosen: Chosen,
     holder: [:0]u8,
     image_path: ?[:0]u8,
     ink: ?[3]u8,
     appearance: Appearance,
-    reason: [:0]u8,
-    location: [:0]u8,
     lock_fields: bool,
 
     pub fn deinit(job: *Job) void {
-        job.cert.deinit();
+        job.chosen.deinit();
         gpa.free(job.holder);
         if (job.image_path) |p| gpa.free(p);
-        gpa.free(job.reason);
-        gpa.free(job.location);
         gpa.destroy(job);
+    }
+
+    /// How it signs and shows, its details written in `buf`
+    fn options(job: *const Job, buf: []u8) Document.SignOptions {
+        var opts = signOptions(job.appearance, job.image_path, job.ink, details(job.holder, job.chosen.reason, job.chosen.location, buf));
+        opts.reason = job.chosen.reason;
+        opts.location = job.chosen.location;
+        opts.lock_fields = job.lock_fields;
+        return opts;
     }
 };
 
@@ -70,21 +75,31 @@ const appearances = [_]struct { Appearance, [:0]const u8 }{
     .{ .invisible, i18n.mark("Invisible") },
 };
 
-/// What signing files needs, past the dialog, for Sign with Certificate in Tools; owned
-pub const Batch = struct {
+/// The certificate and what the signature says of itself, as chosen in the dialog; owned.
+/// All Sign with Certificate in Tools needs, as it signs on no page
+pub const Chosen = struct {
     cert: signing.Certificate,
     reason: [:0]u8,
     location: [:0]u8,
 
-    pub fn deinit(b: Batch) void {
-        b.cert.deinit();
-        gpa.free(b.reason);
-        gpa.free(b.location);
+    /// The dialog's, the certificate taken from it
+    fn take(state: *State, cert: signing.Certificate) error{OutOfMemory}!Chosen {
+        const reason = try gpa.dupeSentinel(u8, trimmed(state.reason), 0);
+        errdefer gpa.free(reason);
+        const location = try gpa.dupeSentinel(u8, trimmed(state.location), 0);
+        state.cert = null;
+        return .{ .cert = cert, .reason = reason, .location = location };
+    }
+
+    pub fn deinit(chosen: Chosen) void {
+        chosen.cert.deinit();
+        gpa.free(chosen.reason);
+        gpa.free(chosen.location);
     }
 
     /// Shown on no page, so only what the signature says of itself
-    pub fn options(b: *const Batch) Document.SignOptions {
-        return .{ .reason = b.reason, .location = b.location };
+    pub fn options(chosen: *const Chosen) Document.SignOptions {
+        return .{ .reason = chosen.reason, .location = chosen.location };
     }
 };
 
@@ -106,6 +121,8 @@ const State = struct {
     image: ?[:0]u8 = null,
     image_button: ?*c.GtkMenuButton = null,
     image_row: ?*c.GtkWidget = null,
+    /// The ink it was last shown in
+    image_ink: ?[3]u8 = null,
     /// What shows on the page, but for an invisible signature
     appearance: Appearance = .full,
     /// The newest saved signature when the manager opened
@@ -244,19 +261,16 @@ fn present(window: *Window, page: usize, target: Document.SignTarget, batch: usi
 /// Choosing what shows on the page; a field of the document's can't be invisible
 fn appearanceRow(state: *State, group: *c.AdwPreferencesGroup) void {
     const count = if (state.target == .field) appearances.len - 1 else appearances.len;
-    const names = c.gtk_string_list_new(null);
-    defer c.g_object_unref(names);
-    for (appearances[0..count]) |a| c.gtk_string_list_append(names, tr(a[1].ptr));
-    const row = c.adw_combo_row_new();
-    const combo = ui.cast(*c.AdwComboRow, row);
-    c.adw_preferences_row_set_title(ui.cast(*c.AdwPreferencesRow, row), tr("Appearance"));
-    c.adw_combo_row_set_model(combo, ui.cast(*c.GListModel, names));
+    var labels: [appearances.len + 1]?[*:0]const u8 = @splat(null);
+    for (appearances[0..count], 0..) |a, i| labels[i] = a[1].ptr;
     var last = settings.current.signature_appearance;
     if (state.target == .field and last == .invisible) last = .full;
     state.appearance = last;
-    for (appearances, 0..) |a, i| if (a[0] == last) c.adw_combo_row_set_selected(combo, @intCast(i));
+    const selected = for (appearances, 0..) |a, i| {
+        if (a[0] == last) break i;
+    } else 0;
+    const row = rows.comboRow(group, tr("Appearance"), labels[0..count :null].ptr, selected);
     ui.connect(row, "notify::selected", &onAppearanceChosen, state);
-    c.adw_preferences_group_add(group, row);
 }
 
 fn onAppearanceChosen(row: *c.AdwComboRow, _: ?*anyopaque, data: ?*anyopaque) callconv(.c) void {
@@ -360,14 +374,15 @@ fn unlock(state: *State, password: [:0]const u8, quietly: bool) void {
             error.Unreadable, error.Unavailable, error.SigningFailed, error.NotSignature, error.OutOfMemory => tr("The certificate file can't be read"),
         }, null, true);
     };
-    const info = cert.info(gpa) catch {
-        cert.deinit();
-        return setStatus(state, tr("The certificate file can't be read"), null, true);
-    };
+    // Kept only if fit to sign with
+    var kept = false;
+    defer if (!kept) cert.deinit();
+    const info = cert.info(gpa) catch return setStatus(state, tr("The certificate file can't be read"), null, true);
     defer info.deinit(gpa);
 
     var until_buf: [64]u8 = undefined;
-    const until = formatDate(info.not_after, &until_buf);
+    // As the user's locale writes dates
+    const until = ui.formatDateAs(info.not_after, "%x", &until_buf) orelse "";
     var buf: [512]u8 = undefined;
     const now = @divTrunc(c.g_get_real_time(), std.time.us_per_s);
     const problem: ?[*:0]const u8 = if (!info.for_signing)
@@ -378,16 +393,11 @@ fn unlock(state: *State, password: [:0]const u8, quietly: bool) void {
         tr("This certificate isn't valid yet")
     else
         null;
-    if (problem) |p| {
-        cert.deinit();
-        return setStatus(state, p, info.name.ptr, true);
-    }
+    if (problem) |p| return setStatus(state, p, info.name.ptr, true);
 
-    state.holder = gpa.dupeSentinel(u8, info.display_name, 0) catch {
-        cert.deinit();
-        return;
-    };
+    state.holder = gpa.dupeSentinel(u8, info.display_name, 0) catch return;
     state.cert = cert;
+    kept = true;
     settings.setCertificatePath(path);
     // Translators: the certificate's issuer, then the date it expires
     setStatus(state, info.name.ptr, i18n.print(&buf, tr("Issued by %s, valid until %s"), .{ info.issuer.ptr, until.ptr }).ptr, false);
@@ -402,15 +412,6 @@ fn setStatus(state: *State, title: [*:0]const u8, subtitle: ?[*:0]const u8, fail
     c.adw_action_row_set_subtitle(state.status, subtitle orelse "");
     if (failed) c.gtk_widget_add_css_class(row, "error") else c.gtk_widget_remove_css_class(row, "error");
     c.gtk_widget_set_visible(row, 1);
-}
-
-/// `time`, seconds since 1970, as the user's locale writes dates
-fn formatDate(time: i64, buf: []u8) [:0]const u8 {
-    const dt = c.g_date_time_new_from_unix_local(time) orelse return "";
-    defer c.g_date_time_unref(dt);
-    const text = c.g_date_time_format(dt, "%x") orelse return "";
-    defer c.g_free(text);
-    return std.fmt.bufPrintSentinel(buf, "{s}", .{std.mem.span(text)}, 0) catch "";
 }
 
 fn onChooseClicked(_: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
@@ -447,58 +448,44 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
     const state = ui.cast(*State, data.?);
     if (!std.mem.eql(u8, std.mem.span(response), "sign")) return;
     const cert = state.cert orelse return;
-    const holder = state.holder orelse return;
-    const reason = gpa.dupeSentinel(u8, trimmed(state.reason), 0) catch return;
-    const location = gpa.dupeSentinel(u8, trimmed(state.location), 0) catch {
-        gpa.free(reason);
-        return;
-    };
-    if (state.batch > 0) {
-        // Now the Tools'
-        state.cert = null;
-        return state.window.tools.signChosen(.{ .cert = cert, .reason = reason, .location = location });
-    }
-    const image_path: ?[:0]u8 = if (state.image) |i| gpa.dupeSentinel(u8, i, 0) catch {
-        gpa.free(reason);
-        gpa.free(location);
-        return;
-    } else null;
-    const job = gpa.create(Job) catch {
-        gpa.free(reason);
-        gpa.free(location);
-        if (image_path) |ip| gpa.free(ip);
-        return;
-    };
-    job.* = .{
-        .window = state.window,
-        .doc = state.doc orelse return,
-        .page = state.page,
-        .target = state.target,
-        .cert = cert,
-        .holder = holder,
-        .image_path = image_path,
-        .ink = settings.current.signature_ink,
-        .appearance = state.appearance,
-        .reason = reason,
-        .location = location,
-        .lock_fields = if (state.lock) |row| rows.isOn(row) else false,
-    };
-    // Now the job's
-    state.cert = null;
-    state.holder = null;
-
+    // Now the Tools'
+    if (state.batch > 0) return state.window.tools.signChosen(Chosen.take(state, cert) catch return);
+    const job = newJob(state, cert) catch return;
     // Shown on no page after all
     if (job.target == .rect and job.appearance == .invisible) job.target = .invisible;
     switch (job.target) {
         // Placed first, then saved
-        .rect => |r| state.window.annotator.signature_placement.begin(job, job.page, r),
+        .rect => |r| state.window.annotator.signature_placement.begin(job, r),
         .field, .invisible => askWhereToSave(job),
     }
 }
 
-/// Sign `job` in `rect` on page `page`, asking where to save; the job is now ours
-pub fn save(job: *Job, page: usize, rect: Document.SelectionRect) void {
-    job.page = page;
+/// Signing the dialog's document as chosen, its certificate and holder taken from it
+fn newJob(state: *State, cert: signing.Certificate) error{ OutOfMemory, Closed }!*Job {
+    const doc = state.doc orelse return error.Closed;
+    const holder = state.holder orelse return error.Closed;
+    const job = try gpa.create(Job);
+    errdefer gpa.destroy(job);
+    const image_path: ?[:0]u8 = if (state.image) |i| try gpa.dupeSentinel(u8, i, 0) else null;
+    errdefer if (image_path) |ip| gpa.free(ip);
+    job.* = .{
+        .window = state.window,
+        .doc = doc,
+        .page = state.page,
+        .target = state.target,
+        .chosen = try .take(state, cert),
+        .holder = holder,
+        .image_path = image_path,
+        .ink = settings.current.signature_ink,
+        .appearance = state.appearance,
+        .lock_fields = if (state.lock) |row| rows.isOn(row) else false,
+    };
+    state.holder = null;
+    return job;
+}
+
+/// Sign `job` in `rect`, asking where to save; the job is now ours
+pub fn save(job: *Job, rect: Document.SelectionRect) void {
     job.target = .{ .rect = rect };
     askWhereToSave(job);
 }
@@ -508,8 +495,7 @@ pub fn save(job: *Job, page: usize, rect: Document.SelectionRect) void {
 pub fn preview(job: *const Job, size: core.geometry.PointPt, scale: f32, rotation_deg: i32) ?Document.RenderedPixmap {
     if (job.window.doc != job.doc) return null;
     var text_buf: [1024]u8 = undefined;
-    const text = details(job.holder, job.reason, job.location, &text_buf);
-    return job.doc.signaturePreview(size, signOptions(job.appearance, job.image_path, job.ink, text), job.holder, scale, rotation_deg);
+    return job.doc.signaturePreview(size, job.options(&text_buf), job.holder, scale, rotation_deg);
 }
 
 fn askWhereToSave(job: *Job) void {
@@ -543,14 +529,9 @@ fn sign(job: *Job, dest: [:0]const u8) void {
     const own_file = if (session.path) |p| std.mem.eql(u8, p, dest) else false;
 
     var text_buf: [1024]u8 = undefined;
-    const text = details(job.holder, job.reason, job.location, &text_buf);
     // Writing its own file, it mustn't reload as if changed elsewhere
     if (own_file) session.watch(null);
-    var opts = signOptions(job.appearance, job.image_path, job.ink, text);
-    opts.reason = job.reason;
-    opts.location = job.location;
-    opts.lock_fields = job.lock_fields;
-    _ = doc.signWithCertificate(job.page, job.target, job.cert, opts, dest) catch |err| {
+    _ = doc.signWithCertificate(job.page, job.target, job.chosen.cert, job.options(&text_buf), dest) catch |err| {
         w.showDocError(switch (err) {
             error.WouldBreakSignatures => tr("This document can only be saved whole, which would break its signatures"),
             error.SaveFailed => tr("Couldn't save the signed copy"),
@@ -560,10 +541,8 @@ fn sign(job: *Job, dest: [:0]const u8) void {
         if (err == error.SaveFailed) session.reload() else if (own_file) session.watch(session.path);
         return;
     };
-    const password = if (session.password) |pw| gpa.dupeSentinel(u8, pw, 0) catch null else null;
-    defer if (password) |pw| gpa.free(pw);
     // The copy's signed state, not this one's: more changes would go after the signature
-    session.openUnlocked(dest, password);
+    session.openCopy(dest);
     w.showToast(tr("Document signed"));
 }
 
@@ -572,14 +551,10 @@ fn details(holder: [:0]const u8, reason: []const u8, location: []const u8, buf: 
     var w: std.Io.Writer = .fixed(buf[0 .. buf.len - 1]);
     var line: [512]u8 = undefined;
     w.writeAll(i18n.print(&line, tr("Digitally signed by %s"), .{holder.ptr})) catch {};
-    const now = c.g_date_time_new_now_local();
-    if (now) |dt| {
-        defer c.g_date_time_unref(dt);
-        if (c.g_date_time_format(dt, "%x %X")) |when| {
-            defer c.g_free(when);
-            // Translators: when the document was signed
-            w.print("\n{s}", .{i18n.print(&line, tr("Date: %s"), .{when})}) catch {};
-        }
+    var when_buf: [128]u8 = undefined;
+    if (ui.formatDateAs(@divTrunc(c.g_get_real_time(), std.time.us_per_s), "%x %X", &when_buf)) |when| {
+        // Translators: when the document was signed
+        w.print("\n{s}", .{i18n.print(&line, tr("Date: %s"), .{when.ptr})}) catch {};
     }
     var arg: [256]u8 = undefined;
     if (reason.len > 0) w.print("\n{s}", .{i18n.print(&line, tr("Reason: %s"), .{sentinel(&arg, reason)})}) catch {};
@@ -621,6 +596,7 @@ fn setImage(state: *State, path: ?[:0]const u8) void {
     const copy: ?[:0]u8 = if (path) |p| gpa.dupeSentinel(u8, p, 0) catch return else null;
     if (state.image) |old| gpa.free(old);
     state.image = copy;
+    state.image_ink = settings.current.signature_ink;
     if (state.image_button) |button| c.gtk_menu_button_set_child(button, if (copy) |p|
         signatures.thumbnail(p, 96, 28)
     else
@@ -652,7 +628,8 @@ fn createPopover(button: ?*c.GtkMenuButton, data: ?*anyopaque) callconv(.c) void
 
 fn onPopoverClosed(_: *c.GtkPopover, data: ?*anyopaque) callconv(.c) void {
     const state = ui.cast(*State, data.?);
-    setImage(state, state.image);
+    // Another ink may have been chosen in it
+    if (!std.meta.eql(state.image_ink, settings.current.signature_ink)) setImage(state, state.image);
 }
 
 fn onPicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {

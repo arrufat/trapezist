@@ -5,6 +5,7 @@ const Layers = @This();
 const std = @import("std");
 const c = @import("c");
 const Document = @import("core").Document;
+const Sidebar = @import("../Sidebar.zig");
 const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
@@ -30,16 +31,8 @@ const Entry = struct {
 
 /// Create the tab in `stack`, hidden until a document with layers is shown
 pub fn create(allocator: std.mem.Allocator, stack: *c.GtkStack) Layers {
-    const list: *c.GtkListBox = cast(*c.GtkListBox, c.gtk_list_box_new());
-    c.gtk_widget_add_css_class(cast(*c.GtkWidget, list), "navigation-sidebar");
-    c.gtk_list_box_set_selection_mode(list, c.GTK_SELECTION_NONE);
-    const scrolled: *c.GtkScrolledWindow = cast(*c.GtkScrolledWindow, c.gtk_scrolled_window_new());
-    c.gtk_scrolled_window_set_policy(scrolled, c.GTK_POLICY_NEVER, c.GTK_POLICY_AUTOMATIC);
-    c.gtk_scrolled_window_set_child(scrolled, cast(*c.GtkWidget, list));
-    const page = c.gtk_stack_add_titled(stack, cast(*c.GtkWidget, scrolled), "layers", tr("Layers")).?;
-    c.gtk_stack_page_set_icon_name(page, "layers-symbolic");
-    c.gtk_stack_page_set_visible(page, 0);
-    return .{ .allocator = allocator, .page = page, .list = list };
+    const tab = Sidebar.listTab(stack, "layers", tr("Layers"), "layers-symbolic", c.GTK_SELECTION_NONE);
+    return .{ .allocator = allocator, .page = tab.page, .list = tab.list };
 }
 
 pub fn deinit(self: *Layers) void {

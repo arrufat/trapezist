@@ -155,6 +155,26 @@ pub fn comboRow(parent: anytype, title: [*:0]const u8, labels: [*:null]const ?[*
     return row;
 }
 
+/// A flat icon button at `row`'s end, calling `handler` with `data`; it holds `value`,
+/// which must not be 0, under `key`
+pub fn suffixButton(
+    row: *c.AdwActionRow,
+    icon: [*:0]const u8,
+    tip: [*:0]const u8,
+    sensitive: bool,
+    key: [*:0]const u8,
+    value: usize,
+    handler: anytype,
+    data: ?*anyopaque,
+) void {
+    const btn = ui.iconButton(icon, tip, &.{"flat"});
+    c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_sensitive(btn, @intFromBool(sensitive));
+    c.g_object_set_data(ui.cast(*c.GObject, btn), key, @ptrFromInt(value));
+    ui.connect(btn, "clicked", handler, data);
+    c.adw_action_row_add_suffix(row, btn);
+}
+
 /// A button labelled `label` at the row's end
 pub fn buttonRow(parent: anytype, title: [*:0]const u8, label: [*:0]const u8) struct { row: *c.AdwActionRow, button: *c.GtkWidget } {
     const row = ui.cast(*c.AdwActionRow, c.adw_action_row_new());

@@ -673,6 +673,26 @@ pub fn signatures(self: Read, allocator: Allocator) Error![]Document.Signature {
     return list.toOwnedSlice(allocator);
 }
 
+/// Whether a field is signed, checking none of them
+pub fn isSigned(self: Read) Error!bool {
+    const pdf = self.pdf orelse return false;
+    const fields = try mupdf.formFields(self.fz, pdf);
+    for (0..try mupdf.arrayLen(self.fz, fields)) |i| {
+        if (try self.anySigned(pdf, try mupdf.arrayGet(self.fz, fields, i), 0)) return true;
+    }
+    return false;
+}
+
+fn anySigned(self: Read, pdf: *mc.pdf_document, field: ?*mupdf.Obj, depth: usize) Error!bool {
+    if (field == null or depth > 32) return false;
+    const kids = try mupdf.get(self.fz, field, "Kids");
+    for (0..try mupdf.arrayLen(self.fz, kids)) |i| {
+        if (try self.anySigned(pdf, try mupdf.arrayGet(self.fz, kids, i), depth + 1)) return true;
+    }
+    if (!try mupdf.isName(self.fz, try self.call(.pdf_dict_get_inheritable, .{ field, mupdf.pdfName("FT") }), "Sig")) return false;
+    return try self.call(.pdf_signature_is_signed, .{ pdf, field }) != 0;
+}
+
 fn appendSignatures(self: Read, allocator: Allocator, list: *std.ArrayList(Document.Signature), pdf: *mc.pdf_document, field: ?*mupdf.Obj, depth: usize) Error!void {
     const fz = self.fz;
     if (field == null or depth > 32) return;

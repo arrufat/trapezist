@@ -16,6 +16,7 @@ const recents = @import("../recents.zig");
 const draw = @import("../draw.zig");
 const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
+const Secret = @import("../tools.zig").password.Secret;
 const tr = i18n.tr;
 const cast = ui.cast;
 
@@ -75,6 +76,15 @@ pub fn openThen(self: *Session, path_z: [:0]const u8, action: keymap.Action) voi
 pub fn openUnlocked(self: *Session, path_z: [:0]const u8, password_z: ?[:0]const u8) void {
     self.then = .none;
     self.load(path_z, password_z, false);
+}
+
+/// Open `path_z`, a copy of the open file written elsewhere, with its password; copied,
+/// as opening forgets it
+pub fn openCopy(self: *Session, path_z: [:0]const u8) void {
+    var same: Secret = .{};
+    defer same.clear();
+    if (self.password) |pw| same.set(pw);
+    self.openUnlocked(path_z, same.nonEmpty());
 }
 
 /// Returns false if `file` has no local path

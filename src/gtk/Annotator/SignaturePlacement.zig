@@ -18,8 +18,7 @@ const draw = @import("../draw.zig");
 const i18n = @import("../i18n.zig");
 const tr = i18n.tr;
 
-const ACCENT = Annotator.ACCENT;
-const HANDLE_SIZE = 7.0;
+const ACCENT = draw.accent;
 const HANDLE_REACH = 7.0;
 const BUTTON_RADIUS = 11.0;
 /// Smallest box, in points, that still holds a legible signature
@@ -57,8 +56,9 @@ pub fn active(self: *const SignaturePlacement) bool {
     return self.job != null;
 }
 
-/// Place `job`'s signature, at first in `rect` on page `page`; the job is now ours
-pub fn begin(self: *SignaturePlacement, job: *SignWithCertificate.Job, page: usize, rect: SelectionRect) void {
+/// Place `job`'s signature, at first in `rect` on its page; the job is now ours
+pub fn begin(self: *SignaturePlacement, job: *SignWithCertificate.Job, rect: SelectionRect) void {
+    const page = job.page;
     self.cancel();
     self.* = .{ .job = job, .page = page, .rect = rect };
     self.render();
@@ -97,10 +97,9 @@ pub fn release(self: *SignaturePlacement) void {
 
 fn confirm(self: *SignaturePlacement) void {
     const job = self.job orelse return;
-    const page = self.page;
     const rect = self.rect;
     self.clear();
-    SignWithCertificate.save(job, page, rect);
+    SignWithCertificate.save(job, rect);
 }
 
 fn clear(self: *SignaturePlacement) void {
@@ -120,8 +119,8 @@ fn render(self: *SignaturePlacement) void {
     const job = self.job orelse return;
     const w = self.window();
     const size: PointPt = .{ .x = self.rect.x1 - self.rect.x0, .y = self.rect.y1 - self.rect.y0 };
-    // Sharp on a screen of twice the density
-    const scale: f32 = @floatCast(@min(8.0, w.layout.pxPerPt() * 2.0));
+    // Sharp at the screen's density
+    const scale: f32 = @floatCast(@min(8.0, w.layout.pxPerPt() * Canvas.getSurfaceScale(w.canvas)));
     self.rotation_deg = w.layout.rotation_deg;
     const pix = SignWithCertificate.preview(job, size, scale, self.rotation_deg) orelse return;
     const tex = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, false, &Document.freeSamples) orelse return;
@@ -142,7 +141,7 @@ pub fn dragBegin(self: *SignaturePlacement, x: f64, y: f64) bool {
         .body => self.drag = .{ .kind = .{ .move = w.viewportToPagePt(self.page, x, y) }, .start = self.rect },
         .corner => |i| {
             const r = self.outline() orelse return true;
-            const far = corner(r, i +% 2);
+            const far = Annotator.cornerPoint(r, i +% 2);
             self.drag = .{ .kind = .{ .resize = w.viewportToPagePt(self.page, far[0], far[1]) }, .start = self.rect };
         },
     }
@@ -159,7 +158,7 @@ pub fn dragUpdate(self: *SignaturePlacement, x: f64, y: f64) bool {
         .move => |from| {
             const dx = pt.x - from.x;
             const dy = pt.y - from.y;
-            self.rect = (SelectionRect{ .x0 = d.start.x0 + dx, .y0 = d.start.y0 + dy, .x1 = d.start.x1 + dx, .y1 = d.start.y1 + dy }).shiftedOnto(page_size);
+            self.rect = d.start.offset(dx, dy).shiftedOnto(page_size);
         },
         .resize => |anchor| {
             var r: SelectionRect = .spanning(anchor, pt);
@@ -200,7 +199,10 @@ pub fn pointerMoved(self: *SignaturePlacement, x: f64, y: f64) void {
 pub fn onKey(self: *SignaturePlacement, keyval: c.guint, state: c.GdkModifierType) bool {
     if (!self.active()) return false;
     const dir: [2]f64 = switch (keyval) {
-        c.GDK_KEY_Return, c.GDK_KEY_KP_Enter => return self.confirmed(),
+        c.GDK_KEY_Return, c.GDK_KEY_KP_Enter => {
+            self.confirm();
+            return true;
+        },
         c.GDK_KEY_Escape => {
             self.cancel();
             return true;
@@ -212,8 +214,7 @@ pub fn onKey(self: *SignaturePlacement, keyval: c.guint, state: c.GdkModifierTyp
         else => return false,
     };
     const w = self.window();
-    const fine = state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK) != 0;
-    const px: f64 = (if (fine) 1.0 else w.layout.pxPerPt()) * @as(f64, if (state & c.GDK_SHIFT_MASK != 0) 10.0 else 1.0);
+    const px: f64 = Annotator.nudgeStep(w, state) * w.layout.pxPerPt();
     // On screen, whichever way the page is turned
     const r = self.outline() orelse return true;
     const cx: f64 = r.x + r.w / 2.0;
@@ -222,14 +223,8 @@ pub fn onKey(self: *SignaturePlacement, keyval: c.guint, state: c.GdkModifierTyp
     const to = w.viewportToPagePt(self.page, cx + dir[0] * px, cy + dir[1] * px);
     const dx = to.x - from.x;
     const dy = to.y - from.y;
-    self.rect = (SelectionRect{ .x0 = self.rect.x0 + dx, .y0 = self.rect.y0 + dy, .x1 = self.rect.x1 + dx, .y1 = self.rect.y1 + dy })
-        .shiftedOnto(w.layout.page_sizes_pt[self.page]);
+    self.rect = self.rect.offset(dx, dy).shiftedOnto(w.layout.page_sizes_pt[self.page]);
     Canvas.queueDraw(w.canvas);
-    return true;
-}
-
-fn confirmed(self: *SignaturePlacement) bool {
-    self.confirm();
     return true;
 }
 
@@ -252,7 +247,7 @@ fn partAt(self: *SignaturePlacement, x: f64, y: f64) ?Part {
     if (std.math.hypot(px - b.confirm[0], py - b.confirm[1]) <= BUTTON_RADIUS + 2) return .confirm;
     if (std.math.hypot(px - b.cancel[0], py - b.cancel[1]) <= BUTTON_RADIUS + 2) return .cancel;
     for (corners) |i| {
-        const p = corner(r, i);
+        const p = Annotator.cornerPoint(r, i);
         if (@abs(p[0] - px) <= HANDLE_REACH and @abs(p[1] - py) <= HANDLE_REACH) return .{ .corner = i };
     }
     if (px >= r.x and px <= r.x + r.w and py >= r.y and py <= r.y + r.h) return .body;
@@ -268,15 +263,6 @@ fn outline(self: *SignaturePlacement) ?geometry.ViewRect {
     return self.window().screenRect(self.page, self.rect, 0.0);
 }
 
-fn corner(r: geometry.ViewRect, i: u2) [2]f32 {
-    return switch (i) {
-        0 => .{ r.x, r.y },
-        1 => .{ r.x + r.w, r.y },
-        2 => .{ r.x + r.w, r.y + r.h },
-        3 => .{ r.x, r.y + r.h },
-    };
-}
-
 /// Centres of the two buttons, on the top corners: cancel on the left, confirm on the
 /// right, the box's width apart so that one isn't hit for the other
 fn buttons(r: geometry.ViewRect) struct { confirm: [2]f32, cancel: [2]f32 } {
@@ -290,12 +276,7 @@ pub fn drawOver(self: *SignaturePlacement, snapshot: draw.Snapshot) void {
     const r = self.outline() orelse return;
     if (self.texture) |t| draw.texture(snapshot, t, r.x, r.y, r.w, r.h, true);
     draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, draw.rgba3(ACCENT, 0.9));
-    const half = HANDLE_SIZE / 2.0;
-    for (corners) |i| {
-        const p = corner(r, i);
-        draw.rect(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, .{ 1, 1, 1, 1 });
-        draw.border(snapshot, p[0] - half, p[1] - half, HANDLE_SIZE, HANDLE_SIZE, 1.5, draw.rgba3(ACCENT, 1.0));
-    }
+    for (corners) |i| Annotator.drawHandle(snapshot, Annotator.cornerPoint(r, i));
     const b = buttons(r);
     self.drawButton(snapshot, b.cancel, .cancel, draw.rgba3(.{ 0.36, 0.36, 0.40 }, 1.0));
     self.drawButton(snapshot, b.confirm, .confirm, draw.rgba3(ACCENT, 1.0));
