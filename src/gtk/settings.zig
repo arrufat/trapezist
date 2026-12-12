@@ -37,7 +37,31 @@ pub const Settings = struct {
     certificate_path: [std.fs.max_path_bytes]u8 = @splat(0),
     /// What a certificate signature last showed
     signature_appearance: SignatureAppearance = .full,
+    /// The colour handwritten signatures are put in; null for as drawn
+    signature_ink: ?[3]u8 = null,
 };
+
+pub fn setSignatureInk(ink: ?[3]u8) void {
+    if (std.meta.eql(ink, current.signature_ink)) return;
+    current.signature_ink = ink;
+    var buf: [8]u8 = undefined;
+    const text: [:0]const u8 = if (ink) |i| std.fmt.bufPrintSentinel(&buf, "#{x:0>2}{x:0>2}{x:0>2}", .{ i[0], i[1], i[2] }, 0) catch return else "";
+    write("signature-ink", c.g_variant_new_string(text.ptr));
+}
+
+/// "#rrggbb", or null
+fn parseInk(text: []const u8) ?[3]u8 {
+    if (text.len != 7 or text[0] != '#') return null;
+    var ink: [3]u8 = undefined;
+    for (&ink, 0..) |*v, i| v.* = std.fmt.parseInt(u8, text[1 + i * 2 ..][0..2], 16) catch return null;
+    return ink;
+}
+
+test parseInk {
+    try std.testing.expectEqual([3]u8{ 0x1a, 0x3c, 0x8c }, parseInk("#1a3c8c").?);
+    try std.testing.expectEqual(null, parseInk(""));
+    try std.testing.expectEqual(null, parseInk("#12345g"));
+}
 
 /// What a certificate signature shows on the page
 pub const SignatureAppearance = enum {
@@ -218,6 +242,7 @@ const keys = [_][:0]const u8{
     "ocr-language",
     "certificate-path",
     "signature-appearance",
+    "signature-ink",
 };
 
 fn read(s: *c.GSettings, key: [:0]const u8) void {
@@ -269,6 +294,10 @@ fn read(s: *c.GSettings, key: [:0]const u8) void {
         const name = c.g_settings_get_string(s, key.ptr);
         defer c.g_free(name);
         current.signature_appearance = std.meta.stringToEnum(SignatureAppearance, std.mem.span(name)) orelse .full;
+    } else if (eql(u8, k, "signature-ink")) {
+        const text = c.g_settings_get_string(s, key.ptr);
+        defer c.g_free(text);
+        current.signature_ink = parseInk(std.mem.span(text));
     }
 }
 

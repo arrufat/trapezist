@@ -3310,7 +3310,7 @@ test "a signature is put on a page as a stamp named Signature" {
 
     const doc = try Document.open(alloc, io, pdf_path, null, &err_buf);
     defer doc.deinit();
-    const obj = try doc.addSignature(0, img_path, 72, 72, 150, 100);
+    const obj = try doc.addSignature(0, img_path, 72, 72, 150, 100, null);
     const a = doc.getPageAnnots(0)[0];
     try std.testing.expectEqual(obj, a.obj_num);
     try std.testing.expectEqual(AnnotType.stamp, a.annot_type);
@@ -3334,7 +3334,7 @@ test "a picture turns about its centre, keeps its size when moved, and turns bac
 
     const doc = try Document.open(alloc, io, pdf_path, null, &err_buf);
     defer doc.deinit();
-    const obj = try doc.addSignature(0, img_path, 100, 100, 200, 100);
+    const obj = try doc.addSignature(0, img_path, 100, 100, 200, 100, null);
     const r0 = doc.getPageAnnots(0)[0].rect;
     try std.testing.expectApproxEqAbs(@as(f32, 200), r0.x1 - r0.x0, 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 100), r0.y1 - r0.y0, 0.5);
@@ -5129,6 +5129,57 @@ test "a signature shows the handwritten signature, the details, or both, each al
     const text = doc.signaturePreview(size, .{ .show_name = false, .text = "Digitally signed by Test" }, "Test", 1, 0).?;
     defer text.deinit();
     try std.testing.expect(Probe.inked(text, 0, 60));
+}
+
+test "a handwritten signature takes another ink and keeps its transparency" {
+    // Premultiplied: half-covered black turns half-covered blue
+    var two = [_]u8{ 0, 0, 0, 128, 9, 9, 9, 0 };
+    Document.tintPremultiplied(&two, 2, 1, 8, .{ 0, 1, 2 }, .{ 0x1a, 0x3c, 0x8c });
+    try std.testing.expectEqualSlices(u8, &.{ 13, 30, 70, 128, 0, 0, 0, 0 }, &two);
+
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const pdf_path = tmpPath("trapezist_ink_test.pdf");
+    try writeBlankPdf(io, pdf_path, 1);
+    defer std.Io.Dir.deleteFileAbsolute(io, pdf_path) catch {};
+    const doc = try Document.open(alloc, io, pdf_path, null, &err_buf);
+    defer doc.deinit();
+
+    // Black ink on the left half, nothing on the right
+    const png_path = tmpPath("trapezist_ink_test.png");
+    defer std.Io.Dir.deleteFileAbsolute(io, png_path) catch {};
+    {
+        const fz = mupdf.context(doc.root_ctx);
+        const pix = (try mupdf.call(fz, .fz_new_pixmap, .{ mc.fz_device_rgb(fz), @as(c_int, 40), @as(c_int, 20), null, @as(c_int, 1) })).?;
+        defer mc.fz_drop_pixmap(fz, pix);
+        const stride: usize = @intCast(mc.fz_pixmap_stride(fz, pix));
+        const samples = mc.fz_pixmap_samples(fz, pix);
+        for (0..20) |y| for (0..40) |x| {
+            samples[y * stride + x * 4 ..][0..4].* = if (x < 20) .{ 0, 0, 0, 255 } else .{ 0, 0, 0, 0 };
+        };
+        try mupdf.call(fz, .fz_save_pixmap_as_png, .{ pix, png_path.ptr });
+    }
+    // Alone, the 2:1 picture fills the 40x20 box
+    const size: geometry.PointPt = .{ .x = 40, .y = 20 };
+    const blue = doc.signaturePreview(size, .{ .image_path = png_path, .ink = .{ 0, 0, 255 } }, "Test", 1, 0).?;
+    defer blue.deinit();
+    const at = struct {
+        fn px(pix: Document.RenderedPixmap, x: usize, y: usize) [4]u8 {
+            return pix.samples[y * @as(usize, @intCast(pix.stride)) + x * 4 ..][0..4].*;
+        }
+    }.px;
+    const ink = at(blue, 10, 10);
+    try std.testing.expect(ink[0] < 40 and ink[1] < 40 and ink[2] > 200);
+    const paper = at(blue, 30, 10);
+    try std.testing.expect(paper[0] > 200 and paper[1] > 200 and paper[2] > 200);
+    // As drawn, it stays black
+    const black = doc.signaturePreview(size, .{ .image_path = png_path }, "Test", 1, 0).?;
+    defer black.deinit();
+    try std.testing.expect(at(black, 10, 10)[2] < 40);
+
+    // A stamp takes the ink too
+    _ = try doc.addSignature(0, png_path, 72, 72, 40, 20, .{ 0, 0, 255 });
 }
 
 test "an invisible signature shows on no page and checks as any other" {

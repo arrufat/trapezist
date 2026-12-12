@@ -7,6 +7,8 @@ const i18n = @import("i18n.zig");
 const tr = i18n.tr;
 const rows = @import("rows.zig");
 const dialogs = @import("dialogs.zig");
+const settings = @import("settings.zig");
+const Document = @import("core").Document;
 pub const Pad = @import("signatures/Pad.zig");
 
 /// Made if missing
@@ -354,10 +356,21 @@ fn refresh(m: *Manager) void {
 }
 
 /// Fitted to `w` x `h`, on light paper even in a dark theme, as on pages
-/// A button for each saved signature in `paths`, newest first, each calling `on_click`
-/// with `data`; `pickedPath` says which was clicked
+/// The inks offered beside As Drawn, those of common pens: forms often ask for blue
+const inks = [_]struct { [3]u8, [:0]const u8, [:0]const u8 }{
+    .{ .{ 0, 0, 0 }, i18n.mark("Black"), "tpz-ink-black" },
+    .{ .{ 0x1a, 0x3c, 0x8c }, i18n.mark("Blue"), "tpz-ink-blue" },
+    .{ .{ 0xa5, 0x1d, 0x2d }, i18n.mark("Red"), "tpz-ink-red" },
+    .{ .{ 0x1d, 0x5e, 0x36 }, i18n.mark("Dark Green"), "tpz-ink-green" },
+};
+
+/// The ink choices, then a button for each saved signature in `paths`, in order, each
+/// calling `on_click` with `data`; `pickedPath` says which was clicked
 pub fn pickerButtons(paths: []const [:0]u8, on_click: *const fn (*c.GtkButton, ?*anyopaque) callconv(.c) void, data: ?*anyopaque) *c.GtkWidget {
+    const outer = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 6);
     const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 2);
+    c.gtk_box_append(ui.cast(*c.GtkBox, outer), inkChooser(box));
+    c.gtk_box_append(ui.cast(*c.GtkBox, outer), box);
     for (paths) |path| {
         const btn = c.gtk_button_new();
         c.gtk_button_set_child(ui.cast(*c.GtkButton, btn), thumbnail(path, 180, 56));
@@ -366,7 +379,80 @@ pub fn pickerButtons(paths: []const [:0]u8, on_click: *const fn (*c.GtkButton, ?
         ui.connect(btn, "clicked", on_click, data);
         c.gtk_box_append(ui.cast(*c.GtkBox, box), btn);
     }
-    return box;
+    return outer;
+}
+
+const INK_KEY = "tpz-ink";
+
+/// Round swatches: As Drawn and the `inks`; choosing one keeps it in the settings and
+/// shows `thumbs`' signatures in it
+fn inkChooser(thumbs: *c.GtkWidget) *c.GtkWidget {
+    const row = c.gtk_box_new(c.GTK_ORIENTATION_HORIZONTAL, 6);
+    c.gtk_widget_set_halign(row, c.GTK_ALIGN_CENTER);
+    c.gtk_widget_set_margin_top(row, 4);
+    const current = settings.current.signature_ink;
+    var group: ?*c.GtkToggleButton = null;
+    for (0..inks.len + 1) |i| {
+        const btn = ui.cast(*c.GtkToggleButton, c.gtk_toggle_button_new());
+        const w = ui.cast(*c.GtkWidget, btn);
+        c.gtk_widget_add_css_class(w, "tpz-ink");
+        // Round, not stretched by the row
+        c.gtk_widget_set_valign(w, c.GTK_ALIGN_CENTER);
+        if (i == 0) {
+            c.gtk_widget_add_css_class(w, "tpz-ink-drawn");
+            c.gtk_button_set_icon_name(ui.cast(*c.GtkButton, btn), "signature-symbolic");
+            c.gtk_widget_set_tooltip_text(w, tr("As Drawn"));
+        } else {
+            const ink = inks[i - 1];
+            c.gtk_widget_add_css_class(w, ink[2].ptr);
+            c.gtk_widget_set_tooltip_text(w, tr(ink[1].ptr));
+            // The ink, plus one so as drawn is zero
+            c.g_object_set_data(ui.cast(*c.GObject, btn), INK_KEY, @ptrFromInt(@as(usize, std.mem.readInt(u24, &ink[0], .big)) + 1));
+        }
+        if (group) |g| c.gtk_toggle_button_set_group(btn, g) else group = btn;
+        const here = if (i == 0) current == null else if (current) |cur| std.mem.eql(u8, &cur, &inks[i - 1][0]) else false;
+        if (here) c.gtk_toggle_button_set_active(btn, 1);
+        ui.connect(btn, "toggled", &onInkToggled, thumbs);
+        c.gtk_box_append(ui.cast(*c.GtkBox, row), w);
+    }
+    return row;
+}
+
+fn onInkToggled(btn: *c.GtkToggleButton, data: ?*anyopaque) callconv(.c) void {
+    if (c.gtk_toggle_button_get_active(btn) == 0) return;
+    const value = @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, btn), INK_KEY));
+    var ink: [3]u8 = undefined;
+    if (value > 0) std.mem.writeInt(u24, &ink, @intCast(value - 1), .big);
+    settings.setSignatureInk(if (value > 0) ink else null);
+    retint(ui.cast(*c.GtkWidget, data.?));
+}
+
+/// Show the signatures of `pickerButtons`' list in the ink chosen now
+fn retint(thumbs: *c.GtkWidget) void {
+    var child = c.gtk_widget_get_first_child(thumbs);
+    while (child) |btn| : (child = c.gtk_widget_get_next_sibling(btn)) {
+        const ptr: [*:0]const u8 = @ptrCast(c.g_object_get_data(ui.cast(*c.GObject, btn), PATH_KEY) orelse continue);
+        c.gtk_button_set_child(ui.cast(*c.GtkButton, btn), thumbnail(std.mem.span(ptr), 180, 56));
+    }
+}
+
+/// The signature at `path` in `ink`; null if it can't be read
+fn inkedTexture(path: [:0]const u8, ink: [3]u8) ?*c.GdkTexture {
+    const texture = c.gdk_texture_new_from_filename(path.ptr, null) orelse return null;
+    defer c.g_object_unref(texture);
+    const downloader = c.gdk_texture_downloader_new(texture) orelse return null;
+    defer c.gdk_texture_downloader_free(downloader);
+    c.gdk_texture_downloader_set_format(downloader, c.GDK_MEMORY_R8G8B8A8_PREMULTIPLIED);
+    var stride: usize = 0;
+    const bytes = c.gdk_texture_downloader_download_bytes(downloader, &stride) orelse return null;
+    var len: usize = 0;
+    const data: [*]u8 = @ptrCast(c.g_bytes_unref_to_data(bytes, &len) orelse return null);
+    const w = c.gdk_texture_get_width(texture);
+    const h = c.gdk_texture_get_height(texture);
+    Document.tintPremultiplied(data[0..len], @intCast(w), @intCast(h), stride, .{ 0, 1, 2 }, ink);
+    const tinted = c.g_bytes_new_take(data, len);
+    defer c.g_bytes_unref(tinted);
+    return c.gdk_memory_texture_new(w, h, c.GDK_MEMORY_R8G8B8A8_PREMULTIPLIED, tinted, stride);
 }
 
 /// The signature a `pickerButtons` button stands for, after closing its popover
@@ -378,8 +464,12 @@ pub fn pickedPath(btn: *c.GtkButton) ?[:0]const u8 {
     return std.mem.span(ptr);
 }
 
+/// In the ink chosen in the settings
 pub fn thumbnail(path: [:0]const u8, w: c_int, h: c_int) *c.GtkWidget {
-    const pic = c.gtk_picture_new_for_filename(path.ptr);
+    const pic = if (settings.current.signature_ink) |ink| if (inkedTexture(path, ink)) |t| blk: {
+        defer c.g_object_unref(t);
+        break :blk c.gtk_picture_new_for_paintable(ui.cast(*c.GdkPaintable, t));
+    } else c.gtk_picture_new_for_filename(path.ptr) else c.gtk_picture_new_for_filename(path.ptr);
     c.gtk_picture_set_content_fit(ui.cast(*c.GtkPicture, pic), c.GTK_CONTENT_FIT_CONTAIN);
     c.gtk_picture_set_can_shrink(ui.cast(*c.GtkPicture, pic), 1);
     c.gtk_widget_set_size_request(pic, w, h);

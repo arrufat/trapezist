@@ -2779,27 +2779,44 @@ fn editAnnot(self: *Document, page_index: usize, obj_num: i32, step: [*:0]const 
 /// Natural size scaled down to fit `max_w` x `max_h` points, top-left at the point,
 /// kept on the page
 pub fn addImageStamp(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32) !i32 {
-    return self.addStamp(page_index, .{ .path = path }, x_pt, y_pt, max_w, max_h, false);
+    return self.addStamp(page_index, .{ .path = path }, x_pt, y_pt, max_w, max_h, null);
 }
 
-/// As `addImageStamp`, with contents "Signature"
-pub fn addSignature(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32) !i32 {
-    return self.addStamp(page_index, .{ .path = path }, x_pt, y_pt, max_w, max_h, true);
+/// As `addImageStamp`, with contents "Signature", in `ink` if given
+pub fn addSignature(self: *Document, page_index: usize, path: [:0]const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32, ink: ?[3]u8) !i32 {
+    return self.addStamp(page_index, .{ .path = path }, x_pt, y_pt, max_w, max_h, .{ .ink = ink });
 }
 
 /// As `addSignature`, from the image file's bytes, where there are no files
-pub fn addSignatureData(self: *Document, page_index: usize, data: []const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32) !i32 {
-    return self.addStamp(page_index, .{ .data = data }, x_pt, y_pt, max_w, max_h, true);
+pub fn addSignatureData(self: *Document, page_index: usize, data: []const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32, ink: ?[3]u8) !i32 {
+    return self.addStamp(page_index, .{ .data = data }, x_pt, y_pt, max_w, max_h, .{ .ink = ink });
+}
+
+/// Every pixel of a premultiplied picture in `ink`, keeping its transparency; `order`
+/// says where red, green and blue are in each 4-byte pixel
+pub fn tintPremultiplied(pixels: []u8, width: usize, height: usize, stride: usize, order: [3]u8, ink: [3]u8) void {
+    for (0..height) |y| {
+        const row = pixels[y * stride ..][0 .. width * 4];
+        for (0..width) |x| {
+            const px = row[x * 4 ..][0..4];
+            const a: u16 = px[3];
+            for (order, ink) |at, value| px[at] = @intCast(@as(u16, value) * a / 255);
+        }
+    }
 }
 
 /// As `addImageStamp`, from the image file's bytes, where there are no files
 pub fn addImageStampData(self: *Document, page_index: usize, data: []const u8, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32) !i32 {
-    return self.addStamp(page_index, .{ .data = data }, x_pt, y_pt, max_w, max_h, false);
+    return self.addStamp(page_index, .{ .data = data }, x_pt, y_pt, max_w, max_h, null);
 }
 
 const StampImage = union(enum) { path: [:0]const u8, data: []const u8 };
 
-fn addStamp(self: *Document, page_index: usize, image: StampImage, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32, signature: bool) !i32 {
+/// A handwritten signature, in its ink, or else a picture
+const Signed = ?struct { ink: ?[3]u8 };
+
+fn addStamp(self: *Document, page_index: usize, image: StampImage, x_pt: f32, y_pt: f32, max_w: f32, max_h: f32, signed: Signed) !i32 {
+    const signature = signed != null;
     if (!(max_w > 0 and max_h > 0)) return error.AnnotFailed;
     return self.addAnnot(page_index, if (signature) "Add Signature" else "Add Image", false, .{
         .type = mc.PDF_ANNOT_STAMP,
@@ -2813,6 +2830,7 @@ fn addStamp(self: *Document, page_index: usize, image: StampImage, x_pt: f32, y_
             .data => |d| d,
         },
         .contents = if (signature) "Signature" else null,
+        .ink = if (signed) |s| s.ink else null,
     });
 }
 
@@ -3491,6 +3509,8 @@ pub const SignOptions = struct {
     /// holder's name written large
     image_path: ?[:0]const u8 = null,
     show_name: bool = true,
+    /// The handwritten signature in this colour, keeping its transparency
+    ink: ?[3]u8 = null,
     /// On the right: lines of text, such as the holder and the date, in the reader's
     /// language; MuPDF's own are in English
     text: ?[:0]const u8 = null,

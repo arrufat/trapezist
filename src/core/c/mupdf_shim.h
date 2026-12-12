@@ -313,6 +313,10 @@ extern "C" {
     GET(pdf_obj *, pdf_graft_mapped_object, (fz_context *fz, pdf_graft_map *map, pdf_obj *obj), (fz, map, obj)) \
     GET(fz_image *, fz_new_image_from_file, (fz_context *fz, const char *path), (fz, path)) \
     GET(fz_image *, fz_new_image_from_buffer, (fz_context *fz, fz_buffer *buffer), (fz, buffer)) \
+    GET(fz_pixmap *, fz_get_pixmap_from_image, (fz_context *fz, fz_image *image, const fz_irect *subarea, fz_matrix *ctm, int *w, int *h), (fz, image, subarea, ctm, w, h)) \
+    GET(fz_pixmap *, fz_convert_pixmap, (fz_context *fz, const fz_pixmap *pix, fz_colorspace *cs, fz_colorspace *prf, fz_default_colorspaces *default_cs, fz_color_params params, int keep_alpha), (fz, pix, cs, prf, default_cs, params, keep_alpha)) \
+    GET(fz_image *, fz_new_image_from_pixmap, (fz_context *fz, fz_pixmap *pix, fz_image *mask), (fz, pix, mask)) \
+    GET(fz_pixmap *, fz_new_pixmap, (fz_context *fz, fz_colorspace *cs, int w, int h, fz_separations *seps, int alpha), (fz, cs, w, h, seps, alpha)) \
     GET(fz_stream *, fz_open_memory, (fz_context *fz, const unsigned char *data, size_t len), (fz, data, len)) \
     GET(fz_buffer *, fz_new_buffer, (fz_context *fz, size_t capacity), (fz, capacity)) \
     GET(fz_buffer *, fz_new_buffer_from_copied_data, (fz_context *fz, const unsigned char *data, size_t len), (fz, data, len)) \

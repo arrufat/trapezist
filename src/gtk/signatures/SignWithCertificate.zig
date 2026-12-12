@@ -32,6 +32,7 @@ pub const Job = struct {
     cert: signing.Certificate,
     holder: [:0]u8,
     image_path: ?[:0]u8,
+    ink: ?[3]u8,
     appearance: Appearance,
     reason: [:0]u8,
     location: [:0]u8,
@@ -51,10 +52,10 @@ const Appearance = settings.SignatureAppearance;
 
 /// What MuPDF draws for `appearance`: the handwritten signature at `image`, else the name
 /// written large, and `text` beside it; either alone takes the whole box
-fn signOptions(appearance: Appearance, image: ?[:0]const u8, text: [:0]const u8) Document.SignOptions {
+fn signOptions(appearance: Appearance, image: ?[:0]const u8, ink: ?[3]u8, text: [:0]const u8) Document.SignOptions {
     return switch (appearance) {
-        .full => .{ .image_path = image, .text = text },
-        .handwritten => .{ .image_path = image },
+        .full => .{ .image_path = image, .ink = ink, .text = text },
+        .handwritten => .{ .image_path = image, .ink = ink },
         .details => .{ .show_name = false, .text = text },
         // Drawn by no one
         .invisible => .{},
@@ -286,7 +287,7 @@ fn updatePreview(state: *State) void {
     const text = details(holder, trimmed(state.reason), trimmed(state.location), &text_buf);
     // Sharp on a screen of twice the density
     const scale = 2.0 * preview_width / size.x;
-    const pix = state.doc.signaturePreview(size, signOptions(state.appearance, state.image, text), holder, scale, 0) orelse return;
+    const pix = state.doc.signaturePreview(size, signOptions(state.appearance, state.image, settings.current.signature_ink, text), holder, scale, 0) orelse return;
     const texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, false, &Document.freeSamples) orelse return;
     defer draw.unref(texture);
     c.gtk_picture_set_paintable(picture, ui.cast(*c.GdkPaintable, texture));
@@ -443,6 +444,7 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
         .cert = cert,
         .holder = holder,
         .image_path = image_path,
+        .ink = settings.current.signature_ink,
         .appearance = state.appearance,
         .reason = reason,
         .location = location,
@@ -474,7 +476,7 @@ pub fn preview(job: *const Job, size: core.geometry.PointPt, scale: f32, rotatio
     if (job.window.doc != job.doc) return null;
     var text_buf: [1024]u8 = undefined;
     const text = details(job.holder, job.reason, job.location, &text_buf);
-    return job.doc.signaturePreview(size, signOptions(job.appearance, job.image_path, text), job.holder, scale, rotation_deg);
+    return job.doc.signaturePreview(size, signOptions(job.appearance, job.image_path, job.ink, text), job.holder, scale, rotation_deg);
 }
 
 fn askWhereToSave(job: *Job) void {
@@ -511,7 +513,7 @@ fn sign(job: *Job, dest: [:0]const u8) void {
     const text = details(job.holder, job.reason, job.location, &text_buf);
     // Writing its own file, it mustn't reload as if changed elsewhere
     if (own_file) session.watch(null);
-    var opts = signOptions(job.appearance, job.image_path, text);
+    var opts = signOptions(job.appearance, job.image_path, job.ink, text);
     opts.reason = job.reason;
     opts.location = job.location;
     opts.lock_fields = job.lock_fields;
@@ -611,6 +613,13 @@ fn createPopover(button: ?*c.GtkMenuButton, data: ?*anyopaque) callconv(.c) void
     const popover = c.gtk_popover_new();
     c.gtk_popover_set_child(ui.cast(*c.GtkPopover, popover), box);
     c.gtk_menu_button_set_popover(button, popover);
+    // The ink may have changed in it
+    ui.connect(popover, "closed", &onPopoverClosed, state);
+}
+
+fn onPopoverClosed(_: *c.GtkPopover, data: ?*anyopaque) callconv(.c) void {
+    const state = ui.cast(*State, data.?);
+    setImage(state, state.image);
 }
 
 fn onPicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {

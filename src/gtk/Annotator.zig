@@ -796,7 +796,7 @@ fn placeStamp(self: *Annotator, spot: Spot, path: [:0]const u8, signature: bool)
     if (spot.page >= w.layout.page_sizes_pt.len) return false;
     const size = w.layout.page_sizes_pt[spot.page];
     const added = if (signature)
-        doc.addSignature(spot.page, path, spot.at.x, spot.at.y, size.width / 3.0, size.height / 6.0)
+        doc.addSignature(spot.page, path, spot.at.x, spot.at.y, size.width / 3.0, size.height / 6.0, settings.current.signature_ink)
     else
         doc.addImageStamp(spot.page, path, spot.at.x, spot.at.y, size.width / 2.0, size.height / 2.0);
     const obj = added catch {

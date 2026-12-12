@@ -823,7 +823,7 @@ pub export fn tpz_add_signature(doc: *Document, page: i32, path: [*:0]const u8, 
     id.* = 0;
     const i = pageIndex(doc, page) orelse return .out_of_range;
     if (!(max_w > 0 and max_h > 0)) return .invalid_argument;
-    id.* = doc.addSignature(i, std.mem.span(path), x, y, max_w, max_h) catch |e| return editFailed(e);
+    id.* = doc.addSignature(i, std.mem.span(path), x, y, max_w, max_h, null) catch |e| return editFailed(e);
     return .ok;
 }
 
@@ -832,7 +832,7 @@ pub export fn tpz_add_signature_memory(doc: *Document, page: i32, data: [*]const
     id.* = 0;
     const i = pageIndex(doc, page) orelse return .out_of_range;
     if (!(max_w > 0 and max_h > 0) or len == 0) return .invalid_argument;
-    id.* = doc.addSignatureData(i, data[0..len], x, y, max_w, max_h) catch |e| return editFailed(e);
+    id.* = doc.addSignatureData(i, data[0..len], x, y, max_w, max_h, null) catch |e| return editFailed(e);
     return .ok;
 }
 

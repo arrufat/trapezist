@@ -100,6 +100,9 @@ pub const AnnotSpec = struct {
     image_path: ?[*:0]const u8 = null,
     /// Stamp only, in place of `image_path`: an image file's bytes, as PNG or JPEG
     image_data: ?[]const u8 = null,
+    /// Stamp only: the picture's every pixel in this colour, keeping its transparency, as
+    /// a handwritten signature in another ink
+    ink: ?[3]u8 = null,
     /// Redact only: text drawn on the area once applied
     overlay_text: ?[*:0]const u8 = null,
     /// Redact only: `overlay_text` repeated to fill the area
@@ -165,13 +168,34 @@ fn fitImage(self: Edit, page: *Page, image: *mc.fz_image, box: Rect) mupdf.Error
     return makeRect(x, y, x + w, y + h);
 }
 
-/// The stamp's picture, from its file or its bytes
+/// The stamp's picture, from its file or its bytes, in its ink
 fn newImage(self: Edit, spec: AnnotSpec) mupdf.Error!?*mc.fz_image {
-    if (spec.image_path) |path| return try self.call(.fz_new_image_from_file, .{path});
-    const data = spec.image_data orelse return null;
-    const buffer = try self.call(.fz_new_buffer_from_copied_data, .{ data.ptr, data.len });
-    defer mc.fz_drop_buffer(self.fz, buffer);
-    return try self.call(.fz_new_image_from_buffer, .{buffer});
+    const image = if (spec.image_path) |path| try self.call(.fz_new_image_from_file, .{path}) else blk: {
+        const data = spec.image_data orelse return null;
+        const buffer = try self.call(.fz_new_buffer_from_copied_data, .{ data.ptr, data.len });
+        defer mc.fz_drop_buffer(self.fz, buffer);
+        break :blk try self.call(.fz_new_image_from_buffer, .{buffer});
+    };
+    const ink = spec.ink orelse return image;
+    defer mc.fz_drop_image(self.fz, image);
+    return try inked(self.fz, image.?, ink);
+}
+
+/// `image` with every pixel in `ink`, keeping its transparency; owned. One with no
+/// transparency would turn a solid block, so it stays as it is
+pub fn inked(fz: *mc.fz_context, image: *mc.fz_image, ink: [3]u8) mupdf.Error!*mc.fz_image {
+    const pix = (try mupdf.call(fz, .fz_get_pixmap_from_image, .{ image, null, null, null, null })).?;
+    defer mc.fz_drop_pixmap(fz, pix);
+    if (mc.fz_pixmap_alpha(fz, pix) == 0) return mc.fz_keep_image(fz, image).?;
+    const rgb = (try mupdf.call(fz, .fz_convert_pixmap, .{ pix, mc.fz_device_rgb(fz), null, null, mc.fz_default_color_params, @as(c_int, 1) })).?;
+    defer mc.fz_drop_pixmap(fz, rgb);
+    const w: usize = @intCast(mc.fz_pixmap_width(fz, rgb));
+    const h: usize = @intCast(mc.fz_pixmap_height(fz, rgb));
+    const stride: usize = @intCast(mc.fz_pixmap_stride(fz, rgb));
+    const samples = mc.fz_pixmap_samples(fz, rgb);
+    // MuPDF's pixmaps are premultiplied
+    Document.tintPremultiplied(samples[0 .. stride * h], w, h, stride, .{ 0, 1, 2 }, ink);
+    return (try mupdf.call(fz, .fz_new_image_from_pixmap, .{ rgb, null })).?;
 }
 
 /// The file's name, if any, goes in the contents
@@ -440,7 +464,9 @@ pub fn signField(self: Edit, page_index: usize, target: SignTarget, signer: *mc.
 /// How a signature by `shown` looks in `rect`: the handwritten signature `opts` gives, else
 /// the name if it says to, beside its text; owned
 pub fn signatureAppearance(fz: *mc.fz_context, rect: Rect, opts: Document.SignOptions, shown: [:0]const u8) mupdf.Error!*mc.fz_display_list {
-    const image = if (opts.image_path) |p| try mupdf.call(fz, .fz_new_image_from_file, .{p.ptr}) else null;
+    const file = if (opts.image_path) |p| try mupdf.call(fz, .fz_new_image_from_file, .{p.ptr}) else null;
+    defer if (file) |i| mc.fz_drop_image(fz, i);
+    const image = if (file != null and opts.ink != null) try inked(fz, file.?, opts.ink.?) else if (file) |f| mc.fz_keep_image(fz, f) else null;
     defer if (image) |i| mc.fz_drop_image(fz, i);
     return (try mupdf.call(fz, .pdf_signature_appearance_signed, .{
         rect,
