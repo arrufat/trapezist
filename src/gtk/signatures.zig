@@ -23,7 +23,8 @@ pub fn newPath(buf: []u8) ?[:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, "{s}/{d}.png", .{ dir, c.g_get_real_time() }, 0) catch null;
 }
 
-/// Newest first; free with `freeList`
+/// In the order the user set, with any added since first, newest first; free with
+/// `freeList`
 pub fn list(allocator: std.mem.Allocator) [][:0]u8 {
     var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
     const dir_path = dirPath(&dir_buf) orelse return &.{};
@@ -40,8 +41,95 @@ pub fn list(allocator: std.mem.Allocator) [][:0]u8 {
         freeList(allocator, paths.items);
         return &.{};
     };
-    std.mem.sort([:0]u8, items, {}, newerFirst);
+    var order_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var text: [*c]u8 = null;
+    var len: usize = 0;
+    if (orderPath(&order_buf)) |order| _ = c.g_file_get_contents(order.ptr, &text, &len, null);
+    defer c.g_free(text);
+    std.mem.sort([:0]u8, items, Order{ .text = if (text) |t| t[0..len] else "" }, Order.lessThan);
     return items;
+}
+
+/// The file keeping the order, one signature's file name a line
+fn orderPath(buf: []u8) ?[:0]const u8 {
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = dirPath(&dir_buf) orelse return null;
+    return std.fmt.bufPrintSentinel(buf, "{s}/order", .{dir}, 0) catch null;
+}
+
+/// Keep `paths` in this order; names deleted since just drop out of it
+pub fn setOrder(paths: []const [:0]const u8) void {
+    var order_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const order = orderPath(&order_buf) orelse return;
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(std.heap.c_allocator);
+    for (paths) |p| {
+        text.appendSlice(std.heap.c_allocator, std.fs.path.basename(p)) catch return;
+        text.append(std.heap.c_allocator, '\n') catch return;
+    }
+    _ = c.g_file_set_contents(order.ptr, text.items.ptr, @intCast(text.items.len), null);
+}
+
+const Order = struct {
+    /// File names, a line each
+    text: []const u8,
+
+    /// Where `path` is in the order, or null for one added since
+    fn rank(o: Order, path: []const u8) ?usize {
+        const name = std.fs.path.basename(path);
+        var lines = std.mem.splitScalar(u8, o.text, '\n');
+        var i: usize = 0;
+        while (lines.next()) |line| : (i += 1) if (std.mem.eql(u8, line, name)) return i;
+        return null;
+    }
+
+    fn lessThan(o: Order, a: [:0]u8, b: [:0]u8) bool {
+        const ra = o.rank(a) orelse return if (o.rank(b) == null) newerFirst({}, a, b) else true;
+        const rb = o.rank(b) orelse return false;
+        return ra < rb;
+    }
+};
+
+test "signatures keep their order, with new ones first" {
+    var paths = [_][:0]u8{ @constCast("/s/100.png"), @constCast("/s/200.png"), @constCast("/s/300.png"), @constCast("/s/400.png") };
+    std.mem.sort([:0]u8, &paths, Order{ .text = "100.png\n300.png\n200.png\ngone.png\n" }, Order.lessThan);
+    try std.testing.expectEqualStrings("/s/400.png", paths[0]);
+    try std.testing.expectEqualStrings("/s/100.png", paths[1]);
+    try std.testing.expectEqualStrings("/s/300.png", paths[2]);
+    try std.testing.expectEqualStrings("/s/200.png", paths[3]);
+    // With no order yet, newest first
+    std.mem.sort([:0]u8, &paths, Order{ .text = "" }, Order.lessThan);
+    try std.testing.expectEqualStrings("/s/400.png", paths[0]);
+    try std.testing.expectEqualStrings("/s/100.png", paths[3]);
+}
+
+/// Where an item at `from` goes when dropped before, or else after, the one at `target`
+fn dropIndex(from: usize, target: usize, after: bool) usize {
+    const to = target + @intFromBool(after);
+    return if (from < to) to - 1 else to;
+}
+
+test "a dropped signature lands beside the one it is dropped on" {
+    try std.testing.expectEqual(@as(usize, 2), dropIndex(0, 2, false) + 1);
+    try std.testing.expectEqual(@as(usize, 2), dropIndex(0, 2, true));
+    try std.testing.expectEqual(@as(usize, 0), dropIndex(3, 0, false));
+    try std.testing.expectEqual(@as(usize, 1), dropIndex(3, 0, true));
+    try std.testing.expectEqual(@as(usize, 1), dropIndex(1, 1, false));
+}
+
+/// Move the signature at `from` in `list`'s order to `to`
+fn move(allocator: std.mem.Allocator, from: usize, to: usize) void {
+    const paths = list(allocator);
+    defer freeList(allocator, paths);
+    if (from >= paths.len or to >= paths.len or from == to) return;
+    const moving = paths[from];
+    if (from < to) {
+        std.mem.copyForwards([:0]u8, paths[from..to], paths[from + 1 .. to + 1]);
+    } else {
+        std.mem.copyBackwards([:0]u8, paths[to + 1 .. from + 1], paths[to..from]);
+    }
+    paths[to] = moving;
+    setOrder(paths);
 }
 
 fn newerFirst(_: void, a: [:0]u8, b: [:0]u8) bool {
@@ -142,6 +230,61 @@ const Manager = struct {
 };
 
 const PATH_KEY = "tpz-signature-path";
+const INDEX_KEY = "tpz-signature-index";
+
+/// Moving without dragging, as in the tools' file lists: up and down a place
+fn moveButton(m: *Manager, row: *c.AdwActionRow, from: usize, to: usize, icon: [*:0]const u8, tip: [*:0]const u8) void {
+    const btn = ui.iconButton(icon, tip, &.{"flat"});
+    c.gtk_widget_set_valign(btn, c.GTK_ALIGN_CENTER);
+    // The first can't go up, nor the last down
+    c.gtk_widget_set_sensitive(btn, @intFromBool(to != from));
+    // Both places, plus one, packed in the pointer
+    c.g_object_set_data(ui.cast(*c.GObject, btn), INDEX_KEY, @ptrFromInt((from + 1) << 16 | (to + 1)));
+    ui.connect(btn, "clicked", &onMoveClicked, m);
+    c.adw_action_row_add_suffix(row, btn);
+}
+
+fn onMoveClicked(btn: *c.GtkButton, data: ?*anyopaque) callconv(.c) void {
+    const m = ui.cast(*Manager, data.?);
+    const packed_places = @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, btn), INDEX_KEY));
+    move(m.allocator, (packed_places >> 16) - 1, (packed_places & 0xffff) - 1);
+    refresh(m);
+}
+
+fn refreshLater(data: ?*anyopaque) callconv(.c) void {
+    refresh(ui.cast(*Manager, data.?));
+}
+
+fn rowIndex(row: *anyopaque) usize {
+    return @intFromPtr(c.g_object_get_data(ui.cast(*c.GObject, row), INDEX_KEY)) - 1;
+}
+
+/// Dragging a row carries its place in the list
+fn onDragPrepare(_: *c.GtkDragSource, _: f64, _: f64, data: ?*anyopaque) callconv(.c) ?*c.GdkContentProvider {
+    var value = std.mem.zeroes(c.GValue);
+    _ = c.g_value_init(&value, c.G_TYPE_UINT);
+    defer c.g_value_unset(&value);
+    c.g_value_set_uint(&value, @intCast(rowIndex(data.?)));
+    return c.gdk_content_provider_new_for_value(&value);
+}
+
+/// The row itself follows the pointer
+fn onDragBegin(source: *c.GtkDragSource, _: *c.GdkDrag, data: ?*anyopaque) callconv(.c) void {
+    const row = ui.cast(*c.GtkWidget, data.?);
+    const paintable = c.gtk_widget_paintable_new(row);
+    defer c.g_object_unref(paintable);
+    c.gtk_drag_source_set_icon(source, ui.cast(*c.GdkPaintable, paintable), 0, 0);
+}
+
+fn onDrop(target: *c.GtkDropTarget, value: *const c.GValue, _: f64, y: f64, data: ?*anyopaque) callconv(.c) c.gboolean {
+    const m = ui.cast(*Manager, data.?);
+    const row = c.gtk_event_controller_get_widget(ui.cast(*c.GtkEventController, target)) orelse return 0;
+    const from: usize = c.g_value_get_uint(value);
+    const after = y > @as(f64, @floatFromInt(c.gtk_widget_get_height(row))) / 2;
+    move(m.allocator, from, dropIndex(from, rowIndex(row), after));
+    _ = c.g_idle_add_once(&refreshLater, m);
+    return 1;
+}
 
 pub fn showManager(allocator: std.mem.Allocator, parent: *c.GtkWidget) ?*c.AdwDialog {
     const m = allocator.create(Manager) catch return null;
@@ -173,17 +316,37 @@ fn refresh(m: *Manager) void {
     const paths = list(m.allocator);
     defer freeList(m.allocator, paths);
     c.adw_preferences_group_set_description(m.group, if (paths.len == 0) tr("Draw a signature or import a picture of one") else null);
-    for (paths) |path| {
+    for (paths, 0..) |path, i| {
         const row = c.adw_action_row_new();
+        // Its place in the list, plus one, for moving it
+        c.g_object_set_data(ui.cast(*c.GObject, row), INDEX_KEY, @ptrFromInt(i + 1));
+        if (paths.len > 1) {
+            const drag = c.gtk_drag_source_new().?;
+            c.gtk_drag_source_set_actions(drag, c.GDK_ACTION_MOVE);
+            ui.connect(drag, "prepare", &onDragPrepare, row);
+            ui.connect(drag, "drag-begin", &onDragBegin, row);
+            c.gtk_widget_add_controller(row, ui.cast(*c.GtkEventController, drag));
+            const drop = c.gtk_drop_target_new(c.G_TYPE_UINT, c.GDK_ACTION_MOVE).?;
+            ui.connect(drop, "drop", &onDrop, m);
+            c.gtk_widget_add_controller(row, ui.cast(*c.GtkEventController, drop));
+        }
         const pic = thumbnail(path, 240, 72);
         c.gtk_widget_set_hexpand(pic, 1);
         c.gtk_widget_set_margin_top(pic, 6);
         c.gtk_widget_set_margin_bottom(pic, 6);
         c.adw_action_row_add_prefix(ui.cast(*c.AdwActionRow, row), pic);
+        // Before the picture: each prefix goes first
+        const handle = c.gtk_image_new_from_icon_name("list-drag-handle-symbolic");
+        c.gtk_widget_add_css_class(handle, "dim-label");
+        c.adw_action_row_add_prefix(ui.cast(*c.AdwActionRow, row), handle);
         const del = ui.iconButton("user-trash-symbolic", tr("Delete Signature"), &.{"flat"});
         c.gtk_widget_set_valign(del, c.GTK_ALIGN_CENTER);
         c.g_object_set_data_full(ui.cast(*c.GObject, del), PATH_KEY, c.g_strdup(path.ptr), &c.g_free);
         ui.connect(del, "clicked", &onDelete, m);
+        if (paths.len > 1) {
+            moveButton(m, ui.cast(*c.AdwActionRow, row), i, i -| 1, "go-up-symbolic", tr("Move Up"));
+            moveButton(m, ui.cast(*c.AdwActionRow, row), i, @min(i + 1, paths.len - 1), "go-down-symbolic", tr("Move Down"));
+        }
         c.adw_action_row_add_suffix(ui.cast(*c.AdwActionRow, row), del);
         c.adw_preferences_group_add(m.group, row);
         m.rows.append(m.allocator, row) catch {};
