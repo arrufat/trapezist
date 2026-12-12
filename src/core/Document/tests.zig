@@ -5215,6 +5215,35 @@ test "an invisible signature shows on no page and checks as any other" {
     try std.testing.expectEqual(0, annots[0].rect.x1 - annots[0].rect.x0);
 }
 
+test "a file is signed into a copy, and signed again keeps the first signature" {
+    if (comptime !signing.available) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_sign_file_test.pdf");
+    const signed = tmpPath("trapezist_sign_file_test-signed.pdf");
+    const twice = tmpPath("trapezist_sign_file_test-signed-signed.pdf");
+    defer for ([_][:0]const u8{ path, signed, twice }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    try writeBlankPdf(io, path, 1);
+    const cert = try testCertificate();
+    defer cert.deinit();
+    try Document.signFile(alloc, io, path, signed, null, cert, .{ .reason = "Approval" });
+    try Document.signFile(alloc, io, signed, twice, null, cert, .{});
+
+    const doc = try Document.open(alloc, io, twice, null, &err_buf);
+    defer doc.deinit();
+    const sigs = try doc.signatures(alloc);
+    defer Document.freeSignatures(alloc, sigs);
+    try std.testing.expectEqual(2, sigs.len);
+    for (sigs) |s| try std.testing.expect(s.check.?.intact);
+    // The source is left as it was
+    const src = try Document.open(alloc, io, path, null, &err_buf);
+    defer src.deinit();
+    const none = try src.signatures(alloc);
+    defer Document.freeSignatures(alloc, none);
+    try std.testing.expectEqual(0, none.len);
+}
+
 test "signing fills a signature field the document has, once" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;

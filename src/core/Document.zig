@@ -1159,6 +1159,24 @@ pub fn removeTextLayersFile(
     return n;
 }
 
+/// The PDF `src_path_z`, opened with `password_z`, signed with `cert` and shown on no page,
+/// to `dest_path_z`; a document signed already keeps its signatures
+pub fn signFile(
+    allocator: Allocator,
+    io: Io,
+    src_path_z: [:0]const u8,
+    dest_path_z: [:0]const u8,
+    password_z: ?[:0]const u8,
+    cert: signing.Certificate,
+    opts: SignOptions,
+) !void {
+    var err_buf: [256]u8 = @splat(0);
+    const doc = try open(allocator, io, src_path_z, password_z, &err_buf);
+    defer doc.deinit();
+    if (!doc.isPdf()) return error.NotPdf;
+    _ = try doc.signWithCertificate(0, .invisible, cert, opts, dest_path_z);
+}
+
 pub const RecognizeFileOptions = struct {
     ocr: ocr.Options,
     /// Leave pages that have text already

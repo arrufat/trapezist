@@ -10,6 +10,7 @@ const mupdf = @import("core").mupdf;
 const Tools = @import("../Tools.zig");
 const tools = @import("../../tools.zig");
 const recognize = @import("../../recognize.zig");
+const SignWithCertificate = @import("../../signatures/SignWithCertificate.zig");
 
 pub const Task = union(enum) {
     /// Each source to a copy: `dest` for one, else into the folder `dest`
@@ -28,10 +29,12 @@ pub const Task = union(enum) {
     recognize: recognize.Options,
     /// Each source without the text Recognize Text laid over it, likewise
     remove_recognized,
+    /// Each source signed with a certificate, shown on no page, likewise; owned
+    sign: SignWithCertificate.Batch,
 
     /// Reads the open document's file, so its unsaved changes are saved first
     pub fn readsDocument(task: Task) bool {
-        return task == .rewrite or task == .compare;
+        return task == .rewrite or task == .compare or task == .sign;
     }
 
     /// Has a Stop button while running
@@ -76,6 +79,7 @@ pub fn run(job: *Job) void {
         .export_files => |ex| job.runExport(ex.opts, ex.page_count),
         .recognize => |opts| job.runRecognize(opts),
         .remove_recognized => job.runRemoveRecognized(),
+        .sign => |*batch| job.runSign(batch),
     }
     job.idle.store(c.g_idle_add_once(&Tools.onJobDone, job), .release);
 }
@@ -122,7 +126,9 @@ pub fn canceled(job: *const Job) bool {
     return job.cancel.load(.monotonic);
 }
 
-fn ocrDest(job: *const Job, buf: []u8, src: [:0]const u8, suffix: []const u8) ?[:0]const u8 {
+/// Where a copy of `src` goes: `dest` for one source, else in the folder `dest` named with
+/// `suffix`
+fn copyDest(job: *const Job, buf: []u8, src: [:0]const u8, suffix: []const u8) ?[:0]const u8 {
     return Document.Files.destFor(buf, job.sources.len == 1, job.dest, "{s}-{s}.pdf", .{ std.Io.Dir.path.stem(src), suffix });
 }
 
@@ -130,7 +136,7 @@ fn runRecognize(job: *Job, opts: recognize.Options) void {
     for (job.sources, 0..) |src, i| {
         if (job.canceled()) return;
         var buf: [std.fs.max_path_bytes]u8 = undefined;
-        const path = job.ocrDest(&buf, src, Tools.ocr_suffix) orelse {
+        const path = job.copyDest(&buf, src, Tools.ocr_suffix) orelse {
             job.failed += 1;
             continue;
         };
@@ -153,12 +159,29 @@ fn runRemoveRecognized(job: *Job) void {
     for (job.sources, 0..) |src, i| {
         if (job.canceled()) return;
         var buf: [std.fs.max_path_bytes]u8 = undefined;
-        const path = job.ocrDest(&buf, src, Tools.no_ocr_suffix) orelse {
+        const path = job.copyDest(&buf, src, Tools.no_ocr_suffix) orelse {
             job.failed += 1;
             continue;
         };
         _ = Document.removeTextLayersFile(std.heap.c_allocator, job.io, src, path, job.password(i)) catch |err| {
             std.log.warn("couldn't remove the recognized text of {s}: {s}", .{ src, @errorName(err) });
+            job.failed += 1;
+            continue;
+        };
+        job.succeeded += 1;
+    }
+}
+
+fn runSign(job: *Job, batch: *const SignWithCertificate.Batch) void {
+    for (job.sources, 0..) |src, i| {
+        if (job.canceled()) return;
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        const path = job.copyDest(&buf, src, Tools.signed_suffix) orelse {
+            job.failed += 1;
+            continue;
+        };
+        Document.signFile(std.heap.c_allocator, job.io, src, path, job.password(i), batch.cert, batch.options()) catch |err| {
+            std.log.warn("couldn't sign {s}: {s}", .{ src, @errorName(err) });
             job.failed += 1;
             continue;
         };

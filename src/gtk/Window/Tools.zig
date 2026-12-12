@@ -13,6 +13,8 @@ const Window = @import("../Window.zig");
 const dialogs = @import("../dialogs.zig");
 const tools = @import("../tools.zig");
 const recognize = @import("../recognize.zig");
+const signing = @import("core").signing;
+const SignWithCertificate = @import("../signatures/SignWithCertificate.zig");
 const watermarks = @import("../watermarks.zig");
 const ui = @import("../ui.zig");
 const i18n = @import("../i18n.zig");
@@ -189,6 +191,8 @@ job_done: ?usize = null,
 pub const ocr_suffix = "ocr";
 /// For the copies Remove Recognized Text writes
 pub const no_ocr_suffix = "no-ocr";
+/// For the copies Sign with Certificate writes
+pub const signed_suffix = "signed";
 
 pub fn window(self: *Tools) *Window {
     return @alignCast(@fieldParentPtr("tools", self));
@@ -216,6 +220,8 @@ fn forget(self: *Tools) void {
     self.from_doc = false;
     self.secrets.clear();
     self.owner.clear();
+    // The certificate chosen, unless a job has it
+    if (self.pending == .sign) self.pending.sign.deinit();
     self.pending = .merge;
 }
 
@@ -513,6 +519,32 @@ pub fn removeRecognizedFiles(self: *Tools) void {
 
 fn askRemoveRecognizedDest(self: *Tools) void {
     self.askPdfDest(tr("Save PDF Without Recognized Text"), no_ocr_suffix, self.sources.items.len > 1);
+}
+
+// ---- Sign with Certificate ----
+
+/// Sign the open document, else the PDFs selected on the start page, invisibly into copies
+pub fn sign(self: *Tools) void {
+    if (comptime !signing.available) return;
+    const w = self.window();
+    if (w.doc) |doc| {
+        if (!doc.isPdf() or !self.useDocument()) return;
+    } else if (!self.useSelected(true)) return;
+    self.unlockSources(showSign);
+}
+
+fn showSign(self: *Tools) void {
+    SignWithCertificate.showBatch(self.window(), self.sources.items.len);
+}
+
+/// From the dialog: the certificate and what it says, now ours
+pub fn signChosen(self: *Tools, batch: SignWithCertificate.Batch) void {
+    if (self.sources.items.len == 0 or self.job != null) {
+        batch.deinit();
+        return;
+    }
+    self.pending = .{ .sign = batch };
+    self.askPdfDest(tr("Save Signed Copy"), signed_suffix, self.sources.items.len > 1);
 }
 
 fn onStopJob(data: *anyopaque) void {
@@ -849,6 +881,10 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
             tr("Removing recognized text…")
         else
             i18n.print(&title_buf, i18n.trn("Removing recognized text from %d PDF…", "Removing recognized text from %d PDFs…", n), .{n_c}),
+        .sign => if (n == 1)
+            tr("Signing…")
+        else
+            i18n.print(&title_buf, i18n.trn("Signing %d PDF…", "Signing %d PDFs…", n), .{n_c}),
         .export_files => if (n == 1)
             tr("Exporting…")
         else
@@ -868,6 +904,8 @@ fn startJob(self: *Tools, task: Job.Task, dest: [:0]const u8) !void {
     };
     job.thread = try std.Thread.spawn(.{}, Job.run, .{job});
     self.job = job;
+    // Now the job's, freed as it ends
+    if (task == .sign) self.pending = .merge;
     w.syncToolActions();
     const recognizing = task == .recognize;
     w.progress.show(job, title, if (task.cancelable()) &onStopJob else null);
@@ -899,6 +937,7 @@ fn endJob(self: *Tools, job: *Job) void {
     self.job_done = null;
     self.window().progress.hide(job);
     Document.freeContext(job.ctx);
+    if (job.task == .sign) job.task.sign.deinit();
     for (job.passwords) |*s| s.clear();
     a.free(job.passwords);
     for (job.sources) |s| a.free(s);
@@ -994,6 +1033,18 @@ pub fn onJobDone(data: ?*anyopaque) callconv(.c) void {
             i18n.print(&buf, tr("Saved %s"), .{name})
         else
             i18n.print(&buf, i18n.trn("Removed recognized text from %d PDF in %s", "Removed recognized text from %d PDFs in %s", job.succeeded), .{ ok_c, name })),
+        .sign => {
+            if (job.failed > 0) return w.showToast(i18n.print(&buf, i18n.trn("Signed %d of %d PDF", "Signed %d of %d PDFs", n), .{ ok_c, n_c }));
+            if (n > 1) return w.showToast(i18n.print(&buf, i18n.trn("Signed %d PDF in %s", "Signed %d PDFs in %s", job.succeeded), .{ ok_c, name }));
+            // The copy's signed state, as signing in the document does
+            if (same) {
+                var reopen: tools.password.Secret = .{};
+                defer reopen.clear();
+                if (session.password) |pw| reopen.set(pw);
+                session.openUnlocked(job.dest, reopen.nonEmpty());
+            }
+            w.showToast(if (same) tr("Document signed") else i18n.print(&buf, tr("Saved %s"), .{name}));
+        },
         .export_files => |ex| w.showToast(if (n == 1 and !ex.opts.format.perPage())
             i18n.print(&buf, tr("Exported %s"), .{name})
         else if (job.failed > 0)

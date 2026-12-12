@@ -70,9 +70,30 @@ const appearances = [_]struct { Appearance, [:0]const u8 }{
     .{ .invisible, i18n.mark("Invisible") },
 };
 
+/// What signing files needs, past the dialog, for Sign with Certificate in Tools; owned
+pub const Batch = struct {
+    cert: signing.Certificate,
+    reason: [:0]u8,
+    location: [:0]u8,
+
+    pub fn deinit(b: Batch) void {
+        b.cert.deinit();
+        gpa.free(b.reason);
+        gpa.free(b.location);
+    }
+
+    /// Shown on no page, so only what the signature says of itself
+    pub fn options(b: *const Batch) Document.SignOptions {
+        return .{ .reason = b.reason, .location = b.location };
+    }
+};
+
 const State = struct {
     window: *Window,
-    doc: *Document,
+    /// Null when signing files from the start page
+    doc: ?*Document,
+    /// Files the Tools sign, invisibly, instead of the document here; 0 for the document
+    batch: usize = 0,
     page: usize,
     target: Document.SignTarget,
     alert: *c.AdwAlertDialog,
@@ -120,24 +141,29 @@ pub fn show(window: *Window, page: usize, at: core.geometry.PointPt) void {
         .y0 = at.y,
         .x1 = at.x + box_size.x1,
         .y1 = at.y + box_size.y1,
-    }).shiftedOnto(window.layout.page_sizes_pt[page]) });
+    }).shiftedOnto(window.layout.page_sizes_pt[page]) }, 0);
 }
 
 /// Ask for a certificate to sign signature field `obj_num` on page `page` with
 pub fn showField(window: *Window, page: usize, obj_num: i32) void {
-    present(window, page, .{ .field = obj_num });
+    present(window, page, .{ .field = obj_num }, 0);
 }
 
-/// Ask for a certificate to sign the document with, shown on no page
-pub fn showInvisible(window: *Window) void {
-    present(window, 0, .invisible);
+/// Ask for a certificate to sign `count` files with, for the window's Tools, which have
+/// them: shown on no page, each into a copy
+pub fn showBatch(window: *Window, count: usize) void {
+    present(window, 0, .invisible, count);
 }
 
-fn present(window: *Window, page: usize, target: Document.SignTarget) void {
+fn present(window: *Window, page: usize, target: Document.SignTarget, batch: usize) void {
     if (comptime !signing.available) return;
-    const doc = window.doc orelse return;
+    const doc = window.doc;
+    if (batch == 0 and doc == null) return;
 
-    const saved: [*:0]const u8 = if (doc.hasUnsavedChanges())
+    // The Tools save the document first
+    const saved: [*:0]const u8 = if (batch > 1)
+        tr("The signed copies are saved as new files.")
+    else if (batch == 0 and doc.?.hasUnsavedChanges())
         tr("The signed copy is saved as a new file, with the changes not yet saved here.")
     else
         tr("The signed copy is saved as a new file.");
@@ -171,6 +197,7 @@ fn present(window: *Window, page: usize, target: Document.SignTarget) void {
         .doc = doc,
         .page = page,
         .target = target,
+        .batch = batch,
         .alert = alert,
         .file_row = file.row,
         .password = password,
@@ -199,7 +226,7 @@ fn present(window: *Window, page: usize, target: Document.SignTarget) void {
     // Translators: where the document is signed, as a city
     state.location = rows.entryRow(look, tr("Location"), "");
     // A field of the document's locks what it says itself
-    if (target != .field and doc.hasFormFields()) state.lock = rows.switchRow(look, tr("Lock Form Fields"), tr("The fields can't be changed after signing"), false);
+    if (batch == 0 and target != .field and doc.?.hasFormFields()) state.lock = rows.switchRow(look, tr("Lock Form Fields"), tr("The fields can't be changed after signing"), false);
 
     c.adw_alert_dialog_set_extra_child(alert, box);
     ui.connect(file.button, "clicked", &onChooseClicked, state);
@@ -253,7 +280,7 @@ fn boxSize(state: *State) core.geometry.PointPt {
     const r: core.geometry.RectPt = switch (state.target) {
         .rect => |r| r,
         .field => |obj| field: {
-            const annots = state.doc.cachedPageAnnots(state.page) orelse break :field box_size;
+            const annots = state.doc.?.cachedPageAnnots(state.page) orelse break :field box_size;
             for (annots) |a| if (a.obj_num == obj) break :field a.rect;
             break :field box_size;
         },
@@ -279,7 +306,8 @@ fn previewPicture(size: core.geometry.PointPt) *c.GtkPicture {
 fn updatePreview(state: *State) void {
     const picture = state.preview orelse return;
     if (!state.built or state.appearance == .invisible) return;
-    if (state.window.doc != state.doc) return;
+    const doc = state.doc orelse return;
+    if (state.window.doc != doc) return;
     const size = boxSize(state);
     if (!(size.x > 0)) return;
     var text_buf: [1024]u8 = undefined;
@@ -287,7 +315,7 @@ fn updatePreview(state: *State) void {
     const text = details(holder, trimmed(state.reason), trimmed(state.location), &text_buf);
     // Sharp on a screen of twice the density
     const scale = 2.0 * preview_width / size.x;
-    const pix = state.doc.signaturePreview(size, signOptions(state.appearance, state.image, settings.current.signature_ink, text), holder, scale, 0) orelse return;
+    const pix = doc.signaturePreview(size, signOptions(state.appearance, state.image, settings.current.signature_ink, text), holder, scale, 0) orelse return;
     const texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, false, &Document.freeSamples) orelse return;
     defer draw.unref(texture);
     c.gtk_picture_set_paintable(picture, ui.cast(*c.GdkPaintable, texture));
@@ -425,6 +453,11 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
         gpa.free(reason);
         return;
     };
+    if (state.batch > 0) {
+        // Now the Tools'
+        state.cert = null;
+        return state.window.tools.signChosen(.{ .cert = cert, .reason = reason, .location = location });
+    }
     const image_path: ?[:0]u8 = if (state.image) |i| gpa.dupeSentinel(u8, i, 0) catch {
         gpa.free(reason);
         gpa.free(location);
@@ -438,7 +471,7 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
     };
     job.* = .{
         .window = state.window,
-        .doc = state.doc,
+        .doc = state.doc orelse return,
         .page = state.page,
         .target = state.target,
         .cert = cert,

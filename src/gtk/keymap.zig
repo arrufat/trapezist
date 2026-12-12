@@ -260,7 +260,7 @@ pub const Action = enum {
             .attach_file => .{ .name = "attach-file", .pdf = true },
             .manage_signatures => .{ .name = "manage-signatures" },
             .sign_with_certificate => .{ .name = "sign-with-certificate", .pdf = true },
-            .sign_document => .{ .name = "sign-document", .pdf = true },
+            .sign_document => .{ .name = "sign-document", .pdf = true, .files = true },
             .reply_annot => .{ .name = "reply-annot", .pdf = true },
             .edit_annot => .{ .name = "edit-annot", .pdf = true },
             .delete_annot => .{ .name = "delete-annot", .pdf = true },

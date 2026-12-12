@@ -147,8 +147,6 @@ pub fn documentMenuButton(book_font: *c.GtkWidget) *c.GtkWidget {
         .{ i18n.mark("_Print…"), "win.print" },
         .{ i18n.mark("_Close"), "win.close-document" },
     });
-    // Invisibly; the page's menu and signature fields sign where they are
-    if (signing.available) appendSection(root, &.{.{ i18n.mark("Sign with Cer_tificate…"), "win.sign-document" }});
     // Only for forms
     appendHiddenSection(root, &.{
         .{ i18n.mark("_Export Form Data…"), "win.export-form-data" },
@@ -244,6 +242,8 @@ pub const Tool = struct {
     batch: bool = false,
     /// Listed only if this build reads text
     ocr: bool = false,
+    /// Needs certificate signing, which builds may leave out
+    signing: bool = false,
 };
 
 /// The files a tool takes from the start page
@@ -301,6 +301,9 @@ pub const tool_sections = [_][]const Tool{
     &.{
         .{ .label = i18n.mark("_Protect with Password…"), .document = "win.protect", .files = .pdfs, .batch = true },
         .{ .label = i18n.mark("Remove Passwor_d…"), .document = "win.remove-password", .files = .one_pdf },
+        // Invisibly, into copies; the page's menu and signature fields sign where they are.
+        // Every letter of it is another tool's mnemonic
+        .{ .label = i18n.mark("Sign with Certificate…"), .document = "win.sign-document", .files = .pdfs, .batch = true, .signing = true },
     },
 };
 
@@ -318,6 +321,7 @@ fn appendTools(root: *c.GMenu, menu: ToolsFor) void {
         var n: usize = 0;
         for (section) |tool| {
             if (tool.ocr and !recognize.available()) continue;
+            if (tool.signing and !signing.available) continue;
             const action = switch (menu) {
                 .document => tool.document,
                 .page => tool.page,
