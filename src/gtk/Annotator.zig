@@ -675,7 +675,7 @@ pub fn delete(self: *Annotator, ref: AnnotRef) void {
 
 /// Keys for the drawing or polygon in progress, or the selection; returns whether handled
 pub fn onKey(self: *Annotator, keyval: c.guint, state: c.GdkModifierType) bool {
-    if (self.signature_placement.onKey(keyval)) return true;
+    if (self.signature_placement.onKey(keyval, state)) return true;
     if ((keyval == c.GDK_KEY_Return or keyval == c.GDK_KEY_Escape) and self.ink.hasPoints()) {
         self.commitInk();
         return true;

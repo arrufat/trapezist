@@ -223,7 +223,7 @@ fn updatePreview(state: *State) void {
     const text = details(holder, trimmed(state.reason), trimmed(state.location), &text_buf);
     // Sharp on a screen of twice the density
     const scale = 2.0 * preview_width / size.x;
-    const pix = state.doc.signaturePreview(size, .{ .image_path = state.image, .text = text }, holder, scale) orelse return;
+    const pix = state.doc.signaturePreview(size, .{ .image_path = state.image, .text = text }, holder, scale, 0) orelse return;
     const texture = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, false, &Document.freeSamples) orelse return;
     defer draw.unref(texture);
     c.gtk_picture_set_paintable(picture, ui.cast(*c.GdkPaintable, texture));
@@ -402,12 +402,13 @@ pub fn save(job: *Job, page: usize, rect: Document.SelectionRect) void {
     askWhereToSave(job);
 }
 
-/// How `job`'s signature will look in a box `size` points across, drawn at `scale`
-pub fn preview(job: *const Job, size: core.geometry.PointPt, scale: f32) ?Document.RenderedPixmap {
+/// How `job`'s signature will look in a box `size` points across, drawn at `scale` and
+/// turned `rotation_deg` clockwise
+pub fn preview(job: *const Job, size: core.geometry.PointPt, scale: f32, rotation_deg: i32) ?Document.RenderedPixmap {
     if (job.window.doc != job.doc) return null;
     var text_buf: [1024]u8 = undefined;
     const text = details(job.holder, job.reason, job.location, &text_buf);
-    return job.doc.signaturePreview(size, .{ .image_path = job.image_path, .text = text }, job.holder, scale);
+    return job.doc.signaturePreview(size, .{ .image_path = job.image_path, .text = text }, job.holder, scale, rotation_deg);
 }
 
 fn askWhereToSave(job: *Job) void {

@@ -29,8 +29,9 @@ const MIN_SIZE: PointPt = .{ .x = 60, .y = 20 };
 job: ?*SignWithCertificate.Job = null,
 page: usize = 0,
 rect: SelectionRect = .{ .x0 = 0, .y0 = 0, .x1 = 0, .y1 = 0 },
-/// The signature drawn at `rect`'s size
+/// The signature drawn at `rect`'s size, turned as the pages are
 texture: ?draw.Texture = null,
+rotation_deg: i32 = 0,
 drag: ?Drag = null,
 hover: ?Part = null,
 /// Saying what to do, until placing ends
@@ -121,7 +122,8 @@ fn render(self: *SignaturePlacement) void {
     const size: PointPt = .{ .x = self.rect.x1 - self.rect.x0, .y = self.rect.y1 - self.rect.y0 };
     // Sharp on a screen of twice the density
     const scale: f32 = @floatCast(@min(8.0, w.layout.pxPerPt() * 2.0));
-    const pix = SignWithCertificate.preview(job, size, scale) orelse return;
+    self.rotation_deg = w.layout.rotation_deg;
+    const pix = SignWithCertificate.preview(job, size, scale, self.rotation_deg) orelse return;
     const tex = draw.textureFromRgba(pix.samples, pix.len, pix.width, pix.height, pix.stride, false, &Document.freeSamples) orelse return;
     if (self.texture) |t| draw.unref(t);
     self.texture = tex;
@@ -193,14 +195,41 @@ pub fn pointerMoved(self: *SignaturePlacement, x: f64, y: f64) void {
     Canvas.queueDraw(w.canvas);
 }
 
-/// Enter signs, Esc drops; true if handled
-pub fn onKey(self: *SignaturePlacement, keyval: c.guint) bool {
+/// Enter signs, Esc drops, and arrows move it 1 pt, or 1 px with Ctrl or Alt, 10 times
+/// as far with Shift, as they move annotations; true if handled
+pub fn onKey(self: *SignaturePlacement, keyval: c.guint, state: c.GdkModifierType) bool {
     if (!self.active()) return false;
-    switch (keyval) {
-        c.GDK_KEY_Return, c.GDK_KEY_KP_Enter => self.confirm(),
-        c.GDK_KEY_Escape => self.cancel(),
+    const dir: [2]f64 = switch (keyval) {
+        c.GDK_KEY_Return, c.GDK_KEY_KP_Enter => return self.confirmed(),
+        c.GDK_KEY_Escape => {
+            self.cancel();
+            return true;
+        },
+        c.GDK_KEY_Left => .{ -1, 0 },
+        c.GDK_KEY_Right => .{ 1, 0 },
+        c.GDK_KEY_Up => .{ 0, -1 },
+        c.GDK_KEY_Down => .{ 0, 1 },
         else => return false,
-    }
+    };
+    const w = self.window();
+    const fine = state & (c.GDK_CONTROL_MASK | c.GDK_ALT_MASK) != 0;
+    const px: f64 = (if (fine) 1.0 else w.layout.pxPerPt()) * @as(f64, if (state & c.GDK_SHIFT_MASK != 0) 10.0 else 1.0);
+    // On screen, whichever way the page is turned
+    const r = self.outline() orelse return true;
+    const cx: f64 = r.x + r.w / 2.0;
+    const cy: f64 = r.y + r.h / 2.0;
+    const from = w.viewportToPagePt(self.page, cx, cy);
+    const to = w.viewportToPagePt(self.page, cx + dir[0] * px, cy + dir[1] * px);
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    self.rect = (SelectionRect{ .x0 = self.rect.x0 + dx, .y0 = self.rect.y0 + dy, .x1 = self.rect.x1 + dx, .y1 = self.rect.y1 + dy })
+        .shiftedOnto(w.layout.page_sizes_pt[self.page]);
+    Canvas.queueDraw(w.canvas);
+    return true;
+}
+
+fn confirmed(self: *SignaturePlacement) bool {
+    self.confirm();
     return true;
 }
 
@@ -232,8 +261,8 @@ fn partAt(self: *SignaturePlacement, x: f64, y: f64) ?Part {
 
 // ---------------- Drawing ----------------
 
-/// The top-right corner holds the buttons
-const corners = [_]u2{ 0, 2, 3 };
+/// The top corners hold the buttons
+const corners = [_]u2{ 2, 3 };
 
 fn outline(self: *SignaturePlacement) ?geometry.ViewRect {
     return self.window().screenRect(self.page, self.rect, 0.0);
@@ -248,15 +277,16 @@ fn corner(r: geometry.ViewRect, i: u2) [2]f32 {
     };
 }
 
-/// Centres of the two buttons, over the top-right corner: confirm outermost
+/// Centres of the two buttons, on the top corners: cancel on the left, confirm on the
+/// right, the box's width apart so that one isn't hit for the other
 fn buttons(r: geometry.ViewRect) struct { confirm: [2]f32, cancel: [2]f32 } {
-    const y = r.y;
-    const x = r.x + r.w;
-    return .{ .confirm = .{ x, y }, .cancel = .{ x - 2 * BUTTON_RADIUS - 6, y } };
+    return .{ .confirm = .{ r.x + r.w, r.y }, .cancel = .{ r.x, r.y } };
 }
 
 pub fn drawOver(self: *SignaturePlacement, snapshot: draw.Snapshot) void {
     if (!self.active()) return;
+    // The view turned since
+    if (self.rotation_deg != self.window().layout.rotation_deg) self.render();
     const r = self.outline() orelse return;
     if (self.texture) |t| draw.texture(snapshot, t, r.x, r.y, r.w, r.h, true);
     draw.border(snapshot, r.x, r.y, r.w, r.h, 1.5, draw.rgba3(ACCENT, 0.9));

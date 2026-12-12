@@ -5062,7 +5062,7 @@ test "a signature's preview is drawn at the size of its box" {
     try writeBlankPdf(io, path, 1);
     const doc = try Document.open(alloc, io, path, null, &err_buf);
     defer doc.deinit();
-    const pix = doc.signaturePreview(.{ .x = 220, .y = 70 }, .{ .text = "Digitally signed by Test Signer" }, "Test Signer", 2).?;
+    const pix = doc.signaturePreview(.{ .x = 220, .y = 70 }, .{ .text = "Digitally signed by Test Signer" }, "Test Signer", 2, 0).?;
     defer pix.deinit();
     try std.testing.expectEqual(440, pix.width);
     try std.testing.expectEqual(140, pix.height);
@@ -5071,7 +5071,12 @@ test "a signature's preview is drawn at the size of its box" {
         if (pix.samples[i * 4] < 128) break true;
     } else false;
     try std.testing.expect(inked);
-    try std.testing.expect(doc.signaturePreview(.{ .x = 0, .y = 70 }, .{}, "", 2) == null);
+    try std.testing.expect(doc.signaturePreview(.{ .x = 0, .y = 70 }, .{}, "", 2, 0) == null);
+    // Turned with the page
+    const turned = doc.signaturePreview(.{ .x = 220, .y = 70 }, .{}, "Test Signer", 1, 90).?;
+    defer turned.deinit();
+    try std.testing.expectEqual(70, turned.width);
+    try std.testing.expectEqual(220, turned.height);
 }
 
 test "an invisible signature shows on no page and checks as any other" {

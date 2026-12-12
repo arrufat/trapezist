@@ -3464,13 +3464,13 @@ pub fn setTextWidgetValue(
 }
 
 /// How a signature by `shown` will look in a box `size` points across, drawn at `scale`
-/// over white, as signing draws it
-pub fn signaturePreview(self: *Document, size: geometry.PointPt, opts: SignOptions, shown: [:0]const u8, scale: f32) ?RenderedPixmap {
+/// over white and turned `rotation_deg` clockwise, as the page is shown, as signing draws it
+pub fn signaturePreview(self: *Document, size: geometry.PointPt, opts: SignOptions, shown: [:0]const u8, scale: f32, rotation_deg: i32) ?RenderedPixmap {
     if (!(size.x > 0 and size.y > 0 and scale > 0)) return null;
     const fz = mupdf.context(self.root_ctx);
     const dl = Edit.signatureAppearance(fz, .{ .x0 = 0, .y0 = 0, .x1 = size.x, .y1 = size.y }, opts, shown) catch return null;
     defer mupdf.dropDisplayList(self.root_ctx, dl);
-    const ctm = mupdf.scale(scale, scale);
+    const ctm = pageTransform(scale, rotation_deg);
     const bbox = mupdf.roundRect(mupdf.transformRect(.{ .x0 = 0, .y0 = 0, .x1 = size.x, .y1 = size.y }, ctm));
     if (bbox.x1 - bbox.x0 > 4096 or bbox.y1 - bbox.y0 > 4096) return null;
     return RenderedPixmap.draw(self.root_ctx, dl, ctm, bbox, .{});
