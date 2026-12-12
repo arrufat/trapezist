@@ -85,7 +85,8 @@ pub fn openGFile(self: *Session, file: *c.GFile) bool {
     return true;
 }
 
-fn reload(self: *Session) void {
+/// Open the file again, for its saved state
+pub fn reload(self: *Session) void {
     const allocator = self.window().allocator;
     const path = self.path orelse return;
     const copy = allocator.dupeSentinel(u8, path, 0) catch return;

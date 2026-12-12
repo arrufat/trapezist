@@ -3506,7 +3506,7 @@ pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarge
         .rect => |r| .{ .rect = .{ .x0 = r.x0, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 } },
     };
     if (edit_target == .rect and !(edit_target.rect.x1 > edit_target.rect.x0 and edit_target.rect.y1 > edit_target.rect.y0)) return error.SignFailed;
-    const obj = try self.editStep("Sign", false, error.SignFailed, Edit.signField, .{ page_index, edit_target, signer, opts, info.name });
+    const obj = try self.editStep("Sign", false, error.SignFailed, Edit.signField, .{ page_index, edit_target, signer, opts, info.name, info.display_name });
     // The signature locks fields on other pages too
     if (opts.lock_fields) self.editedAll() else self.edited(page_index);
     defer {

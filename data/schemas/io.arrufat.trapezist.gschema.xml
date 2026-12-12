@@ -57,5 +57,10 @@
       <summary>Text recognition language</summary>
       <description>Tesseract's name for the language Recognize Text reads, as "eng"; empty for the user's</description>
     </key>
+    <key name="certificate-path" type="s">
+      <default>""</default>
+      <summary>Signing certificate</summary>
+      <description>The PKCS#12 file (.p12, .pfx) last signed with, offered first; never its password</description>
+    </key>
   </schema>
 </schemalist>

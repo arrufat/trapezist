@@ -102,12 +102,15 @@ pub const Certificate = struct {
         const issuer = ssl.X509_get_issuer_name(self.leaf);
         const name = try nameEntry(allocator, subject, ssl.NID_commonName) orelse try allocator.dupeSentinel(u8, "", 0);
         errdefer allocator.free(name);
+        const shown = try displayName(allocator, subject, name);
+        errdefer allocator.free(shown);
         const issued_by = try nameEntry(allocator, issuer, ssl.NID_commonName) orelse
             try nameEntry(allocator, issuer, ssl.NID_organizationName) orelse
             try allocator.dupeSentinel(u8, "", 0);
         const usage = ssl.X509_get_key_usage(self.leaf);
         return .{
             .name = name,
+            .display_name = shown,
             .issuer = issued_by,
             .not_before = epochSeconds(ssl.X509_get0_notBefore(self.leaf)),
             .not_after = epochSeconds(ssl.X509_get0_notAfter(self.leaf)),
@@ -136,6 +139,8 @@ pub const Certificate = struct {
 pub const Info = struct {
     /// The holder's common name; FNMT's, for one, as "SURNAMES NAME - ID NUMBER"
     name: [:0]u8,
+    /// The holder as a page shows them, without the ID number some common names carry
+    display_name: [:0]u8,
     /// The issuer's common name, else its organization
     issuer: [:0]u8,
     /// Valid from and until, seconds since 1970
@@ -146,6 +151,7 @@ pub const Info = struct {
 
     pub fn deinit(self: Info, allocator: Allocator) void {
         allocator.free(self.name);
+        allocator.free(self.display_name);
         allocator.free(self.issuer);
     }
 };
@@ -292,6 +298,32 @@ fn nameEntry(allocator: Allocator, name: ?*const ssl.X509_NAME, nid: c_int) Erro
     return try allocator.dupeSentinel(u8, utf8, 0);
 }
 
+/// The given name and surnames where the certificate has them apart, as national ones do,
+/// else common name `cn` without a trailing " - ID", which FNMT's end with
+fn displayName(allocator: Allocator, subject: ?*const ssl.X509_NAME, cn: []const u8) Error![:0]u8 {
+    const given = try nameEntry(allocator, subject, ssl.NID_givenName);
+    defer if (given) |g| allocator.free(g);
+    const surname = try nameEntry(allocator, subject, ssl.NID_surname);
+    defer if (surname) |s| allocator.free(s);
+    if (given) |g| if (surname) |s| if (g.len > 0 and s.len > 0) {
+        return std.fmt.allocPrintSentinel(allocator, "{s} {s}", .{ g, s }, 0);
+    };
+    return allocator.dupeSentinel(u8, withoutIdSuffix(cn), 0);
+}
+
+/// `cn` without a trailing " - " and an ID: letters and digits, some digits
+fn withoutIdSuffix(cn: []const u8) []const u8 {
+    const sep = std.mem.findLast(u8, cn, " - ") orelse return cn;
+    const id = cn[sep + 3 ..];
+    if (sep == 0 or id.len < 5 or id.len > 20) return cn;
+    var digits = false;
+    for (id) |ch| {
+        if (!std.ascii.isAlphanumeric(ch)) return cn;
+        if (std.ascii.isDigit(ch)) digits = true;
+    }
+    return if (digits) cn[0..sep] else cn;
+}
+
 /// As `nameEntry`, allocated by MuPDF, or null if out of memory
 fn fzNameEntry(fz: *mc.fz_context, name: ?*const ssl.X509_NAME, nid: c_int) [*c]u8 {
     const utf8 = entryUtf8(name, nid) orelse return null;
@@ -381,6 +413,11 @@ pub const TestPki = struct {
     /// A certificate for `cn`, issued by `issuer` (self-signed without), with key usage
     /// `usage` as OpenSSL's config writes it
     pub fn issue(cn: [*:0]const u8, issuer: ?Issued, usage: [*:0]const u8, ca: bool) !Issued {
+        return issueNamed(cn, &.{}, issuer, usage, ca);
+    }
+
+    /// As `issue`, with more subject entries, as .{ "GN", "MARÍA" }
+    pub fn issueNamed(cn: [*:0]const u8, entries: []const [2][*:0]const u8, issuer: ?Issued, usage: [*:0]const u8, ca: bool) !Issued {
         const key = ssl.EVP_PKEY_Q_keygen(null, null, "EC", @as([*:0]const u8, "P-256")) orelse return error.TestPkiFailed;
         errdefer ssl.EVP_PKEY_free(key);
         const x = ssl.X509_new() orelse return error.OutOfMemory;
@@ -394,6 +431,7 @@ pub const TestPki = struct {
         defer ssl.X509_NAME_free(name);
         _ = ssl.X509_NAME_add_entry_by_txt(name, "CN", ssl.MBSTRING_UTF8, cn, -1, -1, 0);
         _ = ssl.X509_NAME_add_entry_by_txt(name, "C", ssl.MBSTRING_UTF8, "ES", -1, -1, 0);
+        for (entries) |e| _ = ssl.X509_NAME_add_entry_by_txt(name, e[0], ssl.MBSTRING_UTF8, e[1], -1, -1, 0);
         _ = ssl.X509_set_subject_name(x, name);
         _ = ssl.X509_set_issuer_name(x, if (issuer) |i| ssl.X509_get_subject_name(i.cert) else name);
         try addExt(x, ssl.NID_key_usage, usage);
@@ -440,8 +478,29 @@ test "a PKCS#12 file opens with its password, and says whose it is" {
     defer info.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings("GARCÍA LÓPEZ MARÍA - 12345678Z", info.name);
     try std.testing.expectEqualStrings("GARCÍA LÓPEZ MARÍA - 12345678Z", info.issuer);
+    try std.testing.expectEqualStrings("GARCÍA LÓPEZ MARÍA", info.display_name);
     try std.testing.expect(info.for_signing);
     try std.testing.expectEqual(std.time.s_per_day, info.not_after - info.not_before);
+}
+
+test "a certificate with given name and surnames apart is shown by them" {
+    if (comptime !available) return error.SkipZigTest;
+    const leaf = try TestPki.issueNamed("GARCÍA LÓPEZ MARÍA - 12345678Z", &.{ .{ "GN", "MARÍA" }, .{ "SN", "GARCÍA LÓPEZ" } }, null, "digitalSignature", false);
+    defer leaf.deinit();
+    const file = try TestPki.p12(leaf, &.{}, "secret", 0, true);
+    defer std.testing.allocator.free(file);
+    const cert = try Certificate.open(file, "secret");
+    defer cert.deinit();
+    const info = try cert.info(std.testing.allocator);
+    defer info.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings("MARÍA GARCÍA LÓPEZ", info.display_name);
+}
+
+test "only an ID ending a common name is left out of what pages show" {
+    try std.testing.expectEqualStrings("GARCÍA LÓPEZ MARÍA", withoutIdSuffix("GARCÍA LÓPEZ MARÍA - 12345678Z"));
+    try std.testing.expectEqualStrings("Smith - Jones", withoutIdSuffix("Smith - Jones"));
+    try std.testing.expectEqualStrings("Acme - R&D 2024", withoutIdSuffix("Acme - R&D 2024"));
+    try std.testing.expectEqualStrings("Test Signer", withoutIdSuffix("Test Signer"));
 }
 
 test "a PKCS#12 file without a password opens with an empty one" {

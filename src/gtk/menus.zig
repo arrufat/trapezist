@@ -5,6 +5,7 @@ const std = @import("std");
 const c = @import("c");
 const ui = @import("ui.zig");
 const Document = @import("core").Document;
+const signing = @import("core").signing;
 const keymap = @import("keymap.zig");
 const i18n = @import("i18n.zig");
 const recognize = @import("recognize.zig");
@@ -445,6 +446,7 @@ pub fn showContextMenu(window: *c.AdwApplicationWindow, canvas: *c.GtkWidget, x:
             defer c.g_object_unref(sigs);
             if (m.signature_picker != null) appendCustomSection(sigs, SIGNATURES_ID);
             appendSection(sigs, &.{.{ i18n.mark("_Manage Signatures…"), "win.manage-signatures" }});
+            if (signing.available) appendSection(sigs, &.{.{ i18n.mark("Sign with _Certificate…"), "win.sign-with-certificate" }});
             c.g_menu_append_submenu(section, tr("Add _Signature"), ui.cast(*c.GMenuModel, sigs));
         }
         c.g_menu_append_section(root, null, ui.cast(*c.GMenuModel, section));

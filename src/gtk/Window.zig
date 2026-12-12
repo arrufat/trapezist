@@ -48,6 +48,7 @@ const recognize = @import("recognize.zig");
 const properties = @import("properties.zig");
 const settings = @import("settings.zig");
 const signatures = @import("signatures.zig");
+const SignWithCertificate = @import("signatures/SignWithCertificate.zig");
 const decorations = @import("decorations.zig");
 const BookFont = @import("Window/BookFont.zig");
 const menus = @import("menus.zig");
@@ -1634,6 +1635,7 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .add_bookmark_here => if (self.bookmark_point) |p| self.bookmarks.add(p.page, p.y_pt),
         .rename_bookmark, .move_bookmark_up, .move_bookmark_down, .indent_bookmark, .outdent_bookmark, .delete_bookmark => self.bookmarks.run(action),
         .manage_signatures => signatures.showManager(self.allocator, cast(*c.GtkWidget, self.window)),
+        .sign_with_certificate => if (self.context_point) |p| SignWithCertificate.show(self, p.page, p.at),
         .reply_annot => if (self.context_annot) |ref| self.annotator.showComments(ref, false, true),
         .change_image => if (self.context_annot) |ref| self.annotator.changeImage(ref),
         .save_attachment => if (self.context_annot) |ref| self.annotator.saveAttachment(ref),

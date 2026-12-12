@@ -33,6 +33,8 @@ pub const Settings = struct {
     /// Tesseract's name for the language Recognize Text reads, NUL-terminated; empty
     /// for the user's
     ocr_language: [32]u8 = @splat(0),
+    /// The PKCS#12 file last signed with, NUL-terminated; empty for none
+    certificate_path: [std.fs.max_path_bytes]u8 = @splat(0),
 };
 
 pub fn ocrLanguage() [:0]const u8 {
@@ -46,6 +48,20 @@ pub fn setOcrLanguage(code: []const u8) void {
     if (std.mem.eql(u8, &buf, &current.ocr_language)) return;
     current.ocr_language = buf;
     write("ocr-language", c.g_variant_new_string(@ptrCast(&buf)));
+}
+
+/// The PKCS#12 file last signed with, if any
+pub fn certificatePath() ?[:0]const u8 {
+    const path = std.mem.sliceTo(&current.certificate_path, 0);
+    return if (path.len > 0) current.certificate_path[0..path.len :0] else null;
+}
+
+pub fn setCertificatePath(path: []const u8) void {
+    if (path.len >= current.certificate_path.len) return;
+    if (std.mem.eql(u8, path, std.mem.sliceTo(&current.certificate_path, 0))) return;
+    current.certificate_path = @splat(0);
+    @memcpy(current.certificate_path[0..path.len], path);
+    write("certificate-path", c.g_variant_new_string(@ptrCast(&current.certificate_path)));
 }
 
 /// The one set, else the user's full name, else their user name
@@ -182,6 +198,7 @@ const keys = [_][:0]const u8{
     "ebook-publisher-styles",
     "annotation-author",
     "ocr-language",
+    "certificate-path",
 };
 
 fn read(s: *c.GSettings, key: [:0]const u8) void {
@@ -223,6 +240,12 @@ fn read(s: *c.GSettings, key: [:0]const u8) void {
         const span = std.mem.span(code);
         current.ocr_language = @splat(0);
         if (span.len < current.ocr_language.len) @memcpy(current.ocr_language[0..span.len], span);
+    } else if (eql(u8, k, "certificate-path")) {
+        const path = c.g_settings_get_string(s, key.ptr);
+        defer c.g_free(path);
+        const span = std.mem.span(path);
+        current.certificate_path = @splat(0);
+        if (span.len < current.certificate_path.len) @memcpy(current.certificate_path[0..span.len], span);
     }
 }
 

@@ -391,9 +391,9 @@ pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: R
 /// object number, or a new one filling a rectangle
 pub const SignTarget = union(enum) { field: i32, rect: Rect };
 
-/// Sign `target` on page `page_index` with `signer`, as `holder`. The signature itself is
-/// made when saving; returns the field's object number.
-pub fn signField(self: Edit, page_index: usize, target: SignTarget, signer: *mc.pdf_pkcs7_signer, opts: Document.SignOptions, holder: [:0]const u8) Error!i32 {
+/// Sign `target` on page `page_index` with `signer`, as `holder`, shown as `shown`. The
+/// signature itself is made when saving; returns the field's object number.
+pub fn signField(self: Edit, page_index: usize, target: SignTarget, signer: *mc.pdf_pkcs7_signer, opts: Document.SignOptions, holder: [:0]const u8, shown: [:0]const u8) Error!i32 {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
     const created = switch (target) {
@@ -413,7 +413,7 @@ pub fn signField(self: Edit, page_index: usize, target: SignTarget, signer: *mc.
         rect,
         @as(mc.fz_text_language, mc.FZ_LANG_UNSET),
         image,
-        if (image == null and opts.show_name) holder.ptr else null,
+        if (image == null and opts.show_name) shown.ptr else null,
         if (opts.text) |t| t.ptr else null,
         @as(c_int, 0),
     });
