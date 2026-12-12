@@ -400,6 +400,8 @@ mod_date_set: bool = false,
 epub_title: ?[]u8 = null,
 /// The bytes a document opened from memory reads, for incremental saves to memory
 memory: ?*mc.fz_buffer = null,
+/// The handwritten signature last previewed, read once while its box is resized
+previewed_image: ?struct { path: []u8, ink: ?[3]u8, image: *mc.fz_image } = null,
 /// MuPDF's message for the last failed edit, undo, save or page change. Main thread
 /// only; render workers record no errors.
 last_error: [256]u8 = @splat(0),
@@ -803,6 +805,7 @@ pub fn deinit(self: *Document) void {
     self.unhideAnnot();
     mc.fz_drop_document(self.root_ctx.fz, self.doc.fz);
     if (self.memory) |buf| mc.fz_drop_buffer(self.root_ctx.fz, buf);
+    self.dropPreviewedImage();
     self.root_ctx.deinit();
     self.allocator.destroy(self);
 }
@@ -3504,12 +3507,35 @@ pub fn setTextWidgetValue(
 pub fn signaturePreview(self: *Document, size: geometry.PointPt, opts: SignOptions, shown: [:0]const u8, scale: f32, rotation_deg: i32) ?RenderedPixmap {
     if (!(size.x > 0 and size.y > 0 and scale > 0)) return null;
     const fz = mupdf.context(self.root_ctx);
-    const dl = Edit.signatureAppearance(fz, .{ .x0 = 0, .y0 = 0, .x1 = size.x, .y1 = size.y }, opts, shown) catch return null;
+    const image = if (opts.image_path) |p| self.previewedImage(p, opts.ink) orelse return null else null;
+    const dl = Edit.appearanceWith(fz, .{ .x0 = 0, .y0 = 0, .x1 = size.x, .y1 = size.y }, image, opts, shown) catch return null;
     defer mupdf.dropDisplayList(self.root_ctx, dl);
     const ctm = pageTransform(scale, rotation_deg);
     const bbox = mupdf.roundRect(mupdf.transformRect(.{ .x0 = 0, .y0 = 0, .x1 = size.x, .y1 = size.y }, ctm));
     if (bbox.x1 - bbox.x0 > 4096 or bbox.y1 - bbox.y0 > 4096) return null;
     return RenderedPixmap.draw(self.root_ctx, dl, ctm, bbox, .{});
+}
+
+/// The handwritten signature at `path` in `ink`, kept for the next preview; null if it
+/// can't be read
+fn previewedImage(self: *Document, path: [:0]const u8, ink: ?[3]u8) ?*mc.fz_image {
+    if (self.previewed_image) |p| if (std.mem.eql(u8, p.path, path) and std.meta.eql(p.ink, ink)) return p.image;
+    self.dropPreviewedImage();
+    const fz = mupdf.context(self.root_ctx);
+    const image = Edit.signatureImage(fz, path, ink) catch return null;
+    const copy = self.allocator.dupe(u8, path) catch {
+        mc.fz_drop_image(fz, image);
+        return null;
+    };
+    self.previewed_image = .{ .path = copy, .ink = ink, .image = image };
+    return image;
+}
+
+fn dropPreviewedImage(self: *Document) void {
+    const p = self.previewed_image orelse return;
+    mc.fz_drop_image(mupdf.context(self.root_ctx), p.image);
+    self.allocator.free(p.path);
+    self.previewed_image = null;
 }
 
 pub const SignTarget = Edit.SignTarget;

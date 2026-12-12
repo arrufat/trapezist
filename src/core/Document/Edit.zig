@@ -476,8 +476,18 @@ pub fn signField(self: Edit, page_index: usize, target: SignTarget, signer: *mc.
 /// How a signature by `shown` looks in `rect`: the handwritten signature `opts` gives, else
 /// the name if it says to, beside its text; owned
 pub fn signatureAppearance(fz: *mc.fz_context, rect: Rect, opts: Document.SignOptions, shown: [:0]const u8) mupdf.Error!*mc.fz_display_list {
-    const image = if (opts.image_path) |p| try inInk(fz, (try mupdf.call(fz, .fz_new_image_from_file, .{p.ptr})).?, opts.ink) else null;
+    const image = if (opts.image_path) |p| try signatureImage(fz, p, opts.ink) else null;
     defer if (image) |i| mc.fz_drop_image(fz, i);
+    return appearanceWith(fz, rect, image, opts, shown);
+}
+
+/// The handwritten signature at `path`, in `ink` if any; owned
+pub fn signatureImage(fz: *mc.fz_context, path: [:0]const u8, ink: ?[3]u8) mupdf.Error!*mc.fz_image {
+    return inInk(fz, (try mupdf.call(fz, .fz_new_image_from_file, .{path.ptr})).?, ink);
+}
+
+/// As `signatureAppearance`, with the handwritten signature `image` already read
+pub fn appearanceWith(fz: *mc.fz_context, rect: Rect, image: ?*mc.fz_image, opts: Document.SignOptions, shown: [:0]const u8) mupdf.Error!*mc.fz_display_list {
     return (try mupdf.call(fz, .pdf_signature_appearance_signed, .{
         rect,
         @as(mc.fz_text_language, mc.FZ_LANG_UNSET),
