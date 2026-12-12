@@ -1316,12 +1316,31 @@ pub const Signature = struct {
 };
 
 /// The document's signed signatures, each checked; empty if none or not a PDF. Free with
-/// `freeSignatures`.
+/// `freeSignatures`. Checking reads all the file each covers: `listSignatures`, then
+/// `checkedSignaturesOf` on another thread, keep that off a UI's.
 pub fn signatures(self: *Document, allocator: Allocator) ![]Signature {
-    return self.read(self.root_ctx, Read.signatures, .{allocator}) catch |e| switch (e) {
+    return self.readSignatures(allocator, true);
+}
+
+/// As `signatures`, none checked
+pub fn listSignatures(self: *Document, allocator: Allocator) ![]Signature {
+    return self.readSignatures(allocator, false);
+}
+
+fn readSignatures(self: *Document, allocator: Allocator, checked: bool) ![]Signature {
+    return self.read(self.root_ctx, Read.signatures, .{ allocator, checked }) catch |e| switch (e) {
         error.OutOfMemory => e,
         error.MuPdf => self.fail(error.SignaturesFailed),
     };
+}
+
+/// The signatures of the file at `path_z`, opened with `password_z`, each checked, as
+/// `signatures`; on a thread of its own, the file opened apart from any other
+pub fn checkedSignaturesOf(allocator: Allocator, io: Io, path_z: [:0]const u8, password_z: ?[:0]const u8) ![]Signature {
+    var err_buf: [256]u8 = @splat(0);
+    const doc = try open(allocator, io, path_z, password_z, &err_buf);
+    defer doc.deinit();
+    return doc.signatures(allocator);
 }
 
 pub fn freeSignatures(allocator: Allocator, items: []const Signature) void {

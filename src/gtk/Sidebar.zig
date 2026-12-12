@@ -623,9 +623,11 @@ fn tabShown(self: *const Sidebar, tab: Tab) bool {
     return std.mem.eql(u8, std.mem.span(name), @tagName(tab));
 }
 
-/// Relist and check the signatures, as saving changes whether the file changed since
-pub fn refreshSignatures(self: *Sidebar) void {
+/// List the signatures again and check them against the file at `path`, opened with
+/// `password`, as saving changes whether the file changed since
+pub fn refreshSignatures(self: *Sidebar, io: std.Io, path: [:0]const u8, password: ?[:0]const u8) void {
     self.signatures.load(self.doc);
+    self.signatures.check(io, path, password);
 }
 
 /// Show `page` from `y_pt` down, as a click in a tab does

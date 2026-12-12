@@ -21,6 +21,10 @@ page: *c.GtkStackPage,
 list: *c.GtkListBox,
 /// Where each row's signature is, in order
 targets: std.ArrayList(Target) = .empty,
+/// The document listed, for its page labels
+doc: ?*Document = null,
+/// Checking its file's signatures, on a thread of its own
+checking: ?*Checking = null,
 
 const Target = struct { page: ?usize, widget: ?i32 };
 
@@ -36,25 +40,102 @@ pub fn connect(self: *Signatures) void {
 }
 
 pub fn deinit(self: *Signatures) void {
+    self.dropChecking();
     self.targets.deinit(self.allocator);
 }
 
 /// List and check the signatures of `doc`, showing the tab if any; null clears it
 pub fn load(self: *Signatures, doc: ?*Document) void {
-    self.targets.clearRetainingCapacity();
-    c.gtk_list_box_remove_all(self.list);
-    const sigs: []Document.Signature = if (doc) |d| d.signatures(self.allocator) catch blk: {
+    self.dropChecking();
+    self.doc = doc;
+    const sigs: []Document.Signature = if (doc) |d| d.listSignatures(self.allocator) catch blk: {
         d.clearError();
         break :blk &.{};
     } else &.{};
     defer if (sigs.len > 0) Document.freeSignatures(self.allocator, sigs);
+    self.show(sigs);
+}
+
+/// Check the signatures listed against the file at `path`, opened with `password`, and
+/// show them checked; the file is read on a thread of its own, as checking reads all of it
+pub fn check(self: *Signatures, io: std.Io, path: [:0]const u8, password: ?[:0]const u8) void {
+    self.dropChecking();
+    if (self.targets.items.len == 0) return;
+    const job = Checking.create(self, io, path, password) catch return;
+    const thread = std.Thread.spawn(.{}, Checking.run, .{job}) catch return job.destroy();
+    thread.detach();
+    self.checking = job;
+}
+
+/// No longer waiting on the check under way, which frees itself
+fn dropChecking(self: *Signatures) void {
+    const job = self.checking orelse return;
+    job.owner = null;
+    self.checking = null;
+}
+
+fn show(self: *Signatures, sigs: []const Document.Signature) void {
+    self.targets.clearRetainingCapacity();
+    c.gtk_list_box_remove_all(self.list);
+    const doc = self.doc orelse return c.gtk_stack_page_set_visible(self.page, 0);
     self.targets.ensureTotalCapacity(self.allocator, sigs.len) catch return c.gtk_stack_page_set_visible(self.page, 0);
     for (sigs) |sig| {
-        c.gtk_list_box_append(self.list, row(doc.?, sig));
+        c.gtk_list_box_append(self.list, row(doc, sig));
         self.targets.appendAssumeCapacity(.{ .page = sig.page, .widget = sig.widget });
     }
     c.gtk_stack_page_set_visible(self.page, @intFromBool(sigs.len > 0));
 }
+
+/// The signatures of a file, checked on a thread of its own, shown back on the main one
+/// unless no longer wanted
+const Checking = struct {
+    /// Main thread only; null once not wanted
+    owner: ?*Signatures,
+    io: std.Io,
+    path: [:0]u8,
+    password: ?[:0]u8,
+    result: []Document.Signature = &.{},
+
+    const gpa = std.heap.c_allocator;
+
+    fn create(owner: *Signatures, io: std.Io, path: [:0]const u8, password: ?[:0]const u8) !*Checking {
+        const job = try gpa.create(Checking);
+        errdefer gpa.destroy(job);
+        const path_copy = try gpa.dupeSentinel(u8, path, 0);
+        errdefer gpa.free(path_copy);
+        job.* = .{
+            .owner = owner,
+            .io = io,
+            .path = path_copy,
+            .password = if (password) |p| try gpa.dupeSentinel(u8, p, 0) else null,
+        };
+        return job;
+    }
+
+    fn destroy(job: *Checking) void {
+        Document.freeSignatures(gpa, job.result);
+        gpa.free(job.path);
+        if (job.password) |p| {
+            std.crypto.secureZero(u8, p);
+            gpa.free(p);
+        }
+        gpa.destroy(job);
+    }
+
+    fn run(job: *Checking) void {
+        job.result = Document.checkedSignaturesOf(gpa, job.io, job.path, job.password) catch &.{};
+        _ = c.g_idle_add_once(&done, job);
+    }
+
+    fn done(data: ?*anyopaque) callconv(.c) void {
+        const job = cast(*Checking, data.?);
+        defer job.destroy();
+        const owner = job.owner orelse return;
+        owner.checking = null;
+        // As listed but checked; the file read may hold none, as when it changed since
+        if (job.result.len == owner.targets.items.len) owner.show(job.result);
+    }
+};
 
 /// Signer and page, then whether it holds, then when, and whether the file changed since
 fn row(doc: *Document, sig: Document.Signature) *c.GtkWidget {

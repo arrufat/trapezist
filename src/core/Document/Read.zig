@@ -657,9 +657,9 @@ pub fn parseFormData(self: Read, allocator: Allocator, bytes: []const u8) Error!
     return FormData.parse(self.fz, allocator, bytes);
 }
 
-/// The signed signature fields, in field order; empty if not a PDF. Free with
-/// `Document.freeSignatures`.
-pub fn signatures(self: Read, allocator: Allocator) Error![]Document.Signature {
+/// The signed signature fields, in field order, with `checked` each checked; empty if not
+/// a PDF. Free with `Document.freeSignatures`.
+pub fn signatures(self: Read, allocator: Allocator, checked: bool) Error![]Document.Signature {
     const pdf = self.pdf orelse return &.{};
     var list: std.ArrayList(Document.Signature) = .empty;
     errdefer {
@@ -668,7 +668,7 @@ pub fn signatures(self: Read, allocator: Allocator) Error![]Document.Signature {
     }
     const fields = try mupdf.formFields(self.fz, pdf);
     for (0..try mupdf.arrayLen(self.fz, fields)) |i| {
-        try self.appendSignatures(allocator, &list, pdf, try mupdf.arrayGet(self.fz, fields, i), 0);
+        try self.appendSignatures(allocator, &list, pdf, try mupdf.arrayGet(self.fz, fields, i), 0, checked);
     }
     return list.toOwnedSlice(allocator);
 }
@@ -693,12 +693,12 @@ fn anySigned(self: Read, pdf: *mc.pdf_document, field: ?*mupdf.Obj, depth: usize
     return try self.call(.pdf_signature_is_signed, .{ pdf, field }) != 0;
 }
 
-fn appendSignatures(self: Read, allocator: Allocator, list: *std.ArrayList(Document.Signature), pdf: *mc.pdf_document, field: ?*mupdf.Obj, depth: usize) Error!void {
+fn appendSignatures(self: Read, allocator: Allocator, list: *std.ArrayList(Document.Signature), pdf: *mc.pdf_document, field: ?*mupdf.Obj, depth: usize, checked: bool) Error!void {
     const fz = self.fz;
     if (field == null or depth > 32) return;
     const kids = try mupdf.get(fz, field, "Kids");
     for (0..try mupdf.arrayLen(fz, kids)) |i| {
-        try self.appendSignatures(allocator, list, pdf, try mupdf.arrayGet(fz, kids, i), depth + 1);
+        try self.appendSignatures(allocator, list, pdf, try mupdf.arrayGet(fz, kids, i), depth + 1, checked);
     }
     if (!try mupdf.isName(fz, try self.call(.pdf_dict_get_inheritable, .{ field, mupdf.pdfName("FT") }), "Sig")) return;
     if (try self.call(.pdf_signature_is_signed, .{ pdf, field }) == 0) return;
@@ -719,7 +719,7 @@ fn appendSignatures(self: Read, allocator: Allocator, list: *std.ArrayList(Docum
         sig.widget = mc.pdf_to_num(fz, w);
         sig.page = try self.widgetPage(pdf, w);
     }
-    sig.check = self.checkSignature(allocator, pdf, field.?) catch |e| switch (e) {
+    if (checked) sig.check = self.checkSignature(allocator, pdf, field.?) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         // Damaged, or of a kind not checked, as adbe.pkcs7.sha1's
         else => null,

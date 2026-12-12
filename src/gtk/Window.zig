@@ -586,6 +586,7 @@ pub fn showDocument(self: *Window, new_doc: *Document, keep: ?geometry.ScrollPos
 
     self.last_reported_page = std.math.maxInt(usize);
     self.sidebar.loadDocument(new_doc, self.renderer.?, self.surface_scale);
+    if (self.session.path) |p| self.sidebar.signatures.check(self.io, p, self.session.password);
     self.updatePageIndicator(if (keep) |pos| pos.y else 0.0);
     self.updateChapter(if (keep) |pos| pos.y else 0.0);
     self.updateZoomLabel();

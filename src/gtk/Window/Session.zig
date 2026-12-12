@@ -321,7 +321,7 @@ pub fn save(self: *Session) void {
         self.updateCardSoon();
         w.comparing.refresh();
         // Signatures from before now cover less of the file
-        w.sidebar.refreshSignatures();
+        w.sidebar.refreshSignatures(w.io, path, self.password);
         return;
     }
 
