@@ -113,7 +113,7 @@ fn onRowActivated(_: *c.GtkListBox, r: *c.GtkListBoxRow, data: ?*anyopaque) call
 
 /// A little above the top of widget `obj_num` on `page`, in points; 0 if not found
 fn fieldTop(doc: *Document, page: usize, obj_num: i32) f32 {
-    const annots = doc.cachedPageAnnots(page) orelse return 0;
-    for (annots) |a| if (a.obj_num == obj_num) return @max(0.0, a.rect.y0 - ABOVE_PT);
-    return 0;
+    // Read if not yet, as for a page not shown since opening
+    const a = doc.findAnnot(.{ .page_index = page, .obj_num = obj_num }) orelse return 0;
+    return @max(0.0, a.rect.y0 - ABOVE_PT);
 }
