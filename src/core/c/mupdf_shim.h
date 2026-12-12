@@ -149,6 +149,7 @@ extern "C" {
     DO(fz_run_page, (fz_context *fz, fz_page *page, fz_device *dev, fz_matrix ctm, fz_cookie *cookie), (fz, page, dev, ctm, cookie)) \
     DO(pdf_save_document, (fz_context *fz, pdf_document *doc, const char *filename, const pdf_write_options *opts), (fz, doc, filename, opts)) \
     DO(fz_seek, (fz_context *fz, fz_stream *stm, int64_t offset, int whence), (fz, stm, offset, whence)) \
+    GET(size_t, fz_read, (fz_context *fz, fz_stream *stm, unsigned char *data, size_t len), (fz, stm, data, len)) \
     DO(pdf_bake_document, (fz_context *fz, pdf_document *doc, int bake_annots, int bake_widgets), (fz, doc, bake_annots, bake_widgets)) \
     TPZ_RECOLOR_CALLS(DO, GET) \
     TPZ_OCR_CALLS(DO, GET) \

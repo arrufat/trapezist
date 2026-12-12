@@ -40,6 +40,7 @@ jobs:
             gtk4:p
             libadwaita:p
             libmupdf:p
+            openssl:p
             pkgconf:p
             librsvg:p
             adwaita-icon-theme:p

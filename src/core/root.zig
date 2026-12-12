@@ -12,6 +12,7 @@ pub const Layout = @import("Layout.zig");
 pub const cache = @import("cache.zig");
 pub const page_ranges = @import("page_ranges.zig");
 pub const ocr = @import("ocr.zig");
+pub const signing = @import("signing.zig");
 
 /// Small PDFs written for tests, for the C API's too
 pub const testing = @import("Document/tests.zig");
@@ -21,4 +22,5 @@ test {
     _ = bookmarks;
     _ = Search;
     _ = ocr;
+    _ = signing;
 }

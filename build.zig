@@ -49,7 +49,19 @@ pub fn build(b: *std.Build) void {
     if (!mupdf.recolor) mupdf_translator.defineCMacro("TPZ_NO_RECOLOR", null);
     if (!mupdf.ocr) mupdf_translator.defineCMacro("TPZ_NO_OCR", null);
 
-    const core: Core = .{ .mupdf = mupdf, .mupdf_c = mupdf_translator.mod, .target = target, .optimize = optimize };
+    // OpenSSL, for certificate signatures; an empty module without, which src/core/signing.zig
+    // tells by its missing declarations
+    const signing = b.option(bool, "signing", "Sign PDFs with certificates, through OpenSSL's libcrypto (default: true but for wasm32-wasi and Android)") orelse
+        (!wasi and android == null);
+    const openssl_c = if (signing) Translator.init(translate_c, .{
+        .c_source_file = b.path("src/core/c/openssl.h"),
+        .target = target,
+        .optimize = optimize,
+        .default_init = true,
+        .link_system_libs = &.{.{ .name = "libcrypto" }},
+    }).mod else b.createModule(.{ .root_source_file = b.addWriteFiles().add("openssl_c.zig", "") });
+
+    const core: Core = .{ .mupdf = mupdf, .mupdf_c = mupdf_translator.mod, .openssl_c = openssl_c, .target = target, .optimize = optimize };
 
     // The desktop app, in GTK
     const root_mod = b.createModule(.{
@@ -304,6 +316,7 @@ fn withWasmExceptions(b: *std.Build, target: std.Build.ResolvedTarget) std.Build
 const Core = struct {
     mupdf: MuPdf,
     mupdf_c: *std.Build.Module,
+    openssl_c: *std.Build.Module,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
 
@@ -314,7 +327,10 @@ const Core = struct {
             .target = c.target,
             .optimize = c.optimize,
             .link_libc = true,
-            .imports = &.{.{ .name = "mupdf_c", .module = c.mupdf_c }},
+            .imports = &.{
+                .{ .name = "mupdf_c", .module = c.mupdf_c },
+                .{ .name = "openssl_c", .module = c.openssl_c },
+            },
         });
         mod.addIncludePath(b.path("src/core/c"));
         c.mupdf.addShim(b, mod, shim_flags);
