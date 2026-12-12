@@ -1,6 +1,6 @@
 //! Sign with Certificate: a key and certificate from a PKCS#12 file (.p12, .pfx) sign the
-//! document, in a box placed where the context menu opened or in a signature field the
-//! document has, and the signed copy is saved
+//! document, in a box placed on the page after the dialog (Annotator/SignaturePlacement),
+//! in a signature field the document has, or shown on no page, and the signed copy is saved
 //! as a new file, then opened. The password is never kept; the file's path is.
 const std = @import("std");
 const c = @import("c");
@@ -23,7 +23,7 @@ const gpa = std.heap.c_allocator;
 const box_size: Document.SelectionRect = .{ .x0 = 0, .y0 = 0, .x1 = 220, .y1 = 70 };
 
 /// What signing needs, past the dialog
-const Job = struct {
+pub const Job = struct {
     window: *Window,
     /// The document the dialog opened on, which may close meanwhile
     doc: *Document,
@@ -36,7 +36,7 @@ const Job = struct {
     location: [:0]u8,
     lock_fields: bool,
 
-    fn deinit(job: *Job) void {
+    pub fn deinit(job: *Job) void {
         job.cert.deinit();
         gpa.free(job.holder);
         if (job.image_path) |p| gpa.free(p);
@@ -388,7 +388,30 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
     state.cert = null;
     state.holder = null;
 
-    const w = state.window;
+    switch (job.target) {
+        // Placed first, then saved
+        .rect => |r| state.window.annotator.signature_placement.begin(job, job.page, r),
+        .field, .invisible => askWhereToSave(job),
+    }
+}
+
+/// Sign `job` in `rect` on page `page`, asking where to save; the job is now ours
+pub fn save(job: *Job, page: usize, rect: Document.SelectionRect) void {
+    job.page = page;
+    job.target = .{ .rect = rect };
+    askWhereToSave(job);
+}
+
+/// How `job`'s signature will look in a box `size` points across, drawn at `scale`
+pub fn preview(job: *const Job, size: core.geometry.PointPt, scale: f32) ?Document.RenderedPixmap {
+    if (job.window.doc != job.doc) return null;
+    var text_buf: [1024]u8 = undefined;
+    const text = details(job.holder, job.reason, job.location, &text_buf);
+    return job.doc.signaturePreview(size, .{ .image_path = job.image_path, .text = text }, job.holder, scale);
+}
+
+fn askWhereToSave(job: *Job) void {
+    const w = job.window;
     var name_buf: [std.fs.max_path_bytes]u8 = undefined;
     var stem_buf: [256]u8 = undefined;
     const stem = std.fmt.bufPrintSentinel(&stem_buf, "{s}", .{std.Io.Dir.path.stem(w.session.path orelse "document.pdf")}, 0) catch "document";

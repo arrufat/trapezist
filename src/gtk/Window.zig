@@ -1419,7 +1419,7 @@ fn invalidateAndRerenderAll(self: *Window) void {
 }
 
 pub fn updateCanvasCursor(self: *Window) void {
-    const cursor_name: ?[*:0]const u8 = if (self.panning) "grabbing" else if (self.annotator.hover_handle) |h| switch (h) {
+    const cursor_name: ?[*:0]const u8 = if (self.panning) "grabbing" else if (self.annotator.signature_placement.cursor()) |name| name else if (self.annotator.hover_handle) |h| switch (h) {
         .corner => |i| if (i % 2 == 0) "nwse-resize" else "nesw-resize",
         .edge => |i| if (i % 2 == 0) "ns-resize" else "ew-resize",
         .rotate => "tpz-rotate",

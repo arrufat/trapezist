@@ -29,6 +29,7 @@ const attachments = @import("attachments.zig");
 const Comments = @import("Annotator/Comments.zig");
 pub const MarkupPicker = @import("Annotator/MarkupPicker.zig");
 pub const SignaturePicker = @import("Annotator/SignaturePicker.zig");
+const SignaturePlacement = @import("Annotator/SignaturePlacement.zig");
 const Canvas = @import("Canvas.zig");
 const dark = @import("core").dark;
 const dialogs = @import("dialogs.zig");
@@ -72,7 +73,7 @@ const DELETE_RADIUS = 9.0;
 /// Snap distance in screen pixels, converted to page points at the current zoom
 const SNAP_THRESHOLD_PX: f64 = 6.0;
 
-const ACCENT = draw.accent;
+pub const ACCENT = draw.accent;
 const SNAP_GUIDE: draw.Color = .{ 0.93, 0.15, 0.55, 0.9 };
 
 /// Colours of an area being marked for redaction
@@ -182,6 +183,8 @@ field_kind: Document.FieldKind = .text,
 radio_join: ?Document.AnnotRef = null,
 /// A shape, or a box to redact, being dragged out between two page points
 area: ?AreaDraft = null,
+/// A certificate signature drawn on the page, waiting to be put in place and confirmed
+signature_placement: SignaturePlacement = .{},
 /// A polygon being placed corner by corner with the Shapes tool
 polygon: ?PolygonDraft = null,
 /// Comments popover of an annotation
@@ -217,12 +220,13 @@ const PendingFile = union(enum) { image: Spot, change_image: AnnotRef, attach: S
 
 const AreaDraft = struct { kind: enum { shape, redact, field }, page: usize, start: PointPt, end: PointPt };
 
-fn window(self: *Annotator) *Window {
+pub fn window(self: *Annotator) *Window {
     return @fieldParentPtr("annotator", self);
 }
 
 pub fn deinit(self: *Annotator, allocator: Allocator) void {
     self.cancelPaste();
+    self.signature_placement.release();
     if (self.linking) |l| allocator.free(l.rects);
     self.ink.deinit(allocator);
     self.ink_screen_scratch.deinit(allocator);
@@ -240,6 +244,7 @@ pub fn reset(self: *Annotator, update_ui: bool) void {
     self.ink.clear();
     self.dropTransform();
     self.area = null;
+    self.signature_placement.cancel();
     self.polygon = null;
     self.selected = null;
     self.last_edit = null;
@@ -670,6 +675,7 @@ pub fn delete(self: *Annotator, ref: AnnotRef) void {
 
 /// Keys for the drawing or polygon in progress, or the selection; returns whether handled
 pub fn onKey(self: *Annotator, keyval: c.guint, state: c.GdkModifierType) bool {
+    if (self.signature_placement.onKey(keyval)) return true;
     if ((keyval == c.GDK_KEY_Return or keyval == c.GDK_KEY_Escape) and self.ink.hasPoints()) {
         self.commitInk();
         return true;
@@ -1580,6 +1586,8 @@ pub fn saveAttachment(self: *Annotator, ref: AnnotRef) void {
 /// A drag begins at (x, y), on page point `hit`; true if consumed
 pub fn dragBegin(self: *Annotator, x: f64, y: f64, hit: ?Layout.HitResult) bool {
     const w = self.window();
+    // Placing a signature takes every drag, whatever the tool
+    if (self.signature_placement.dragBegin(x, y)) return true;
     // Handles work with any tool
     if (self.handleAt(x, y)) |h| {
         if (h == .delete) return true;
@@ -1637,6 +1645,7 @@ pub fn dragBegin(self: *Annotator, x: f64, y: f64, hit: ?Layout.HitResult) bool 
 /// The drag from (x0, y0) moved by (dx, dy); true if consumed
 pub fn dragUpdate(self: *Annotator, x0: f64, y0: f64, dx: f64, dy: f64, shift: bool, ctrl: bool) bool {
     const w = self.window();
+    if (self.signature_placement.dragUpdate(x0 + dx, y0 + dy)) return true;
     if (self.xform) |*t| if (!t.applied) {
         if (!t.active) {
             if (@abs(dx) < DRAG_THRESHOLD_PX and @abs(dy) < DRAG_THRESHOLD_PX) return true;
@@ -1664,6 +1673,7 @@ pub fn dragUpdate(self: *Annotator, x0: f64, y0: f64, dx: f64, dy: f64, shift: b
 /// True if consumed
 pub fn dragEnd(self: *Annotator) bool {
     const w = self.window();
+    if (self.signature_placement.dragEnd()) return true;
     if (self.tool == .ink and self.ink.dragging) {
         self.ink.endStroke(w.allocator);
         self.updateUndoRedoState();
@@ -1690,6 +1700,7 @@ pub fn dragEnd(self: *Annotator) bool {
 /// Update the hovered handle, unless mid-drag
 pub fn pointerMoved(self: *Annotator, x: f64, y: f64) enum { dragging, idle } {
     const w = self.window();
+    self.signature_placement.pointerMoved(x, y);
     // The polygon's next side follows the pointer
     if (self.polygon != null) Canvas.queueDraw(w.canvas);
     const dragging = if (self.xform) |t| !t.applied else false;
@@ -1755,6 +1766,8 @@ fn drawInk(self: *Annotator, snapshot: draw.Snapshot, page_index: usize, rx: f32
 /// The selection outline and handles, or the texture of a transform, over the pages
 pub fn drawSelection(self: *Annotator, snapshot: draw.Snapshot) void {
     const w = self.window();
+    // Over everything else
+    defer self.signature_placement.drawOver(snapshot);
     if (self.xform) |t| if (t.active or t.applied) {
         const r = w.screenRect(t.page, t.currentRect(), 0.0) orelse return;
         {
