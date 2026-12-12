@@ -66,6 +66,20 @@
   </branding>
 
   <releases>
+    <release version="0.4.0" date="2026-12-12">
+      <description>
+        <p>Compare PDFs, recognize text on scanned pages, and build and fill forms.</p>
+        <ul>
+          <li>Compare two versions of a PDF side by side, with a Changes tab and saved report</li>
+          <li>Recognize, edit and remove OCR text on scanned pages and selected areas</li>
+          <li>Create text fields, checkboxes, radio buttons and drop-downs, and copy/paste form fields</li>
+          <li>Export and import form data (FDF, XFDF)</li>
+          <li>Run every document tool from the start page on multiple files</li>
+          <li>Snap and align annotations while moving and resizing</li>
+          <li>Microsoft Store MSIX packaging for Windows</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-10">
       <description>
         <p>Edit the text already on a page, and new tools for laying out, marking and redacting pages.</p>
