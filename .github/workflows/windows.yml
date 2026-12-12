@@ -107,6 +107,35 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item trapezist-setup-x86_64.exe | Format-Table Name, Length
 
+      - name: MSIX icons
+        run: |
+          set -euo pipefail
+          rm -rf msix-stage
+          cp -r trapezist-windows-x86_64 msix-stage
+          mkdir -p msix-stage/Assets
+          svg=data/icons/hicolor/scalable/apps/io.arrufat.trapezist.svg
+          rsvg-convert -w 44  -h 44  "$svg" -o msix-stage/Assets/Square44x44Logo.png
+          rsvg-convert -w 50  -h 50  "$svg" -o msix-stage/Assets/StoreLogo.png
+          rsvg-convert -w 150 -h 150 "$svg" -o msix-stage/Assets/Square150x150Logo.png
+
+      - name: MSIX
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = (Get-Item msix-stage\bin\tpz.exe).VersionInfo.FileVersionRaw
+          $version = "$($ver.Major).$($ver.Minor).$($ver.Build).0"
+
+          $manifest = (Get-Content -Raw -Encoding utf8 data\windows\AppxManifest.xml.in) -replace '@VERSION@', $version
+          [System.IO.File]::WriteAllText("$PWD\msix-stage\AppxManifest.xml", $manifest, [System.Text.UTF8Encoding]::new($false))
+
+          $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $makeappx) { throw 'makeappx.exe not found in Windows Kits' }
+
+          & $makeappx pack /o /d msix-stage /p trapezist-x86_64.msix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item trapezist-x86_64.msix | Format-Table Name, Length
+
       - uses: actions/upload-artifact@v7
         with:
           name: trapezist-windows-x86_64
@@ -116,6 +145,13 @@ jobs:
         with:
           # Unzipped
           path: trapezist-setup-x86_64.exe
+          archive: false
+
+      - uses: actions/upload-artifact@v7
+        with:
+          # Unsigned; upload to Microsoft Partner Center, where Microsoft signs it
+          name: trapezist-x86_64.msix
+          path: trapezist-x86_64.msix
           archive: false
 
   # Asset names stay fixed so releases/latest/download/<name> works
