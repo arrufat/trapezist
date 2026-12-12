@@ -326,12 +326,19 @@ pub fn fieldFontSize(height: f32) f32 {
 }
 
 /// A new field of `kind` filling `rect`, named after its kind ("Text0", "Check1"…),
-/// with a thin black border on white. A radio button joins the group of radio button
+/// with a thin black border on white, but for a signature field, which shows how to
+/// sign it. A radio button joins the group of radio button
 /// `join` on the page, if given, else starts a group ("Radio0"…). Returns its object
 /// number. By hand, as MuPDF has no call for it; see above.
 pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: Rect, join: ?i32) Error!i32 {
     const page = try self.loadPage(self.pdf, page_index);
     defer self.dropPage(page);
+    if (kind == .signature) {
+        const annot = try self.addSignatureField(page, rect, false);
+        defer mc.pdf_drop_annot(self.fz, annot);
+        try self.call(.pdf_update_annot, .{annot});
+        return self.objNum(annot);
+    }
     const group: ?*Obj = if (kind == .radio) try self.radioGroup(page, join) else null;
     defer if (group) |g| mc.pdf_drop_obj(self.fz, g);
     // Not createAnnot: a widget's /T is its name, not its author
@@ -344,7 +351,7 @@ pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: R
         const field_name = try self.newFieldName(switch (kind) {
             .text => "Text",
             .checkbox => "Check",
-            .radio => unreachable,
+            .radio, .signature => unreachable,
             .dropdown => "Choice",
         }, obj, &buf);
         try self.call(.pdf_dict_put_text_string, .{ obj, name("T"), field_name.ptr });
@@ -358,6 +365,7 @@ pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: R
     _ = std.fmt.bufPrint(&da, "/Helv {d} Tf 0 g", .{switch (kind) {
         .checkbox, .radio => 0,
         .text, .dropdown => fieldFontSize(rect.y1 - rect.y0),
+        .signature => unreachable,
     }}) catch unreachable;
     try self.call(.pdf_dict_put_text_string, .{ obj, name("DA"), &da });
     const mk = (try self.call(.pdf_dict_put_dict, .{ obj, name("MK"), @as(c_int, 2) })).?;
@@ -382,6 +390,7 @@ pub fn addField(self: Edit, page_index: usize, kind: Document.FieldKind, rect: R
             try self.call(.pdf_dict_put_int, .{ obj, name("Ff"), mupdf.ff_combo });
             _ = try self.call(.pdf_dict_put_array, .{ obj, name("Opt"), @as(c_int, 0) });
         },
+        .signature => unreachable,
     }
     try self.call(.pdf_update_annot, .{annot});
     return self.objNum(annot);

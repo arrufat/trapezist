@@ -1,5 +1,6 @@
 //! Sign with Certificate: a key and certificate from a PKCS#12 file (.p12, .pfx) sign the
-//! document in a box placed where the context menu opened, and the signed copy is saved
+//! document, in a box placed where the context menu opened or in a signature field the
+//! document has, and the signed copy is saved
 //! as a new file, then opened. The password is never kept; the file's path is.
 const std = @import("std");
 const c = @import("c");
@@ -26,7 +27,7 @@ const Job = struct {
     /// The document the dialog opened on, which may close meanwhile
     doc: *Document,
     page: usize,
-    rect: Document.SelectionRect,
+    target: Document.SignTarget,
     cert: signing.Certificate,
     holder: [:0]u8,
     image_path: ?[:0]u8,
@@ -48,7 +49,7 @@ const State = struct {
     window: *Window,
     doc: *Document,
     page: usize,
-    rect: Document.SelectionRect,
+    target: Document.SignTarget,
     alert: *c.AdwAlertDialog,
     file_row: *c.AdwActionRow,
     password: *c.GtkEditable,
@@ -78,15 +79,23 @@ const State = struct {
 
 /// Ask for a certificate to sign page `page` of the window's document with, at `at`
 pub fn show(window: *Window, page: usize, at: core.geometry.PointPt) void {
-    if (comptime !signing.available) return;
-    const doc = window.doc orelse return;
     if (page >= window.layout.page_sizes_pt.len) return;
-    const rect = (Document.SelectionRect{
+    present(window, page, .{ .rect = (Document.SelectionRect{
         .x0 = at.x,
         .y0 = at.y,
         .x1 = at.x + box_size.x1,
         .y1 = at.y + box_size.y1,
-    }).shiftedOnto(window.layout.page_sizes_pt[page]);
+    }).shiftedOnto(window.layout.page_sizes_pt[page]) });
+}
+
+/// Ask for a certificate to sign signature field `obj_num` on page `page` with
+pub fn showField(window: *Window, page: usize, obj_num: i32) void {
+    present(window, page, .{ .field = obj_num });
+}
+
+fn present(window: *Window, page: usize, target: Document.SignTarget) void {
+    if (comptime !signing.available) return;
+    const doc = window.doc orelse return;
 
     const body: [*:0]const u8 = if (doc.hasUnsavedChanges())
         tr("The signed copy is saved as a new file, with the changes not yet saved here.")
@@ -115,7 +124,7 @@ pub fn show(window: *Window, page: usize, at: core.geometry.PointPt) void {
         .window = window,
         .doc = doc,
         .page = page,
-        .rect = rect,
+        .target = target,
         .alert = alert,
         .file_row = file.row,
         .password = password,
@@ -141,7 +150,8 @@ pub fn show(window: *Window, page: usize, at: core.geometry.PointPt) void {
     state.reason = rows.entryRow(look, tr("Reason"), "");
     // Translators: where the document is signed, as a city
     state.location = rows.entryRow(look, tr("Location"), "");
-    if (doc.hasFormFields()) state.lock = rows.switchRow(look, tr("Lock Form Fields"), tr("The fields can't be changed after signing"), false);
+    // A field of the document's locks what it says itself
+    if (target == .rect and doc.hasFormFields()) state.lock = rows.switchRow(look, tr("Lock Form Fields"), tr("The fields can't be changed after signing"), false);
 
     c.adw_alert_dialog_set_extra_child(alert, box);
     ui.connect(file.button, "clicked", &onChooseClicked, state);
@@ -287,7 +297,7 @@ fn onResponse(_: *c.AdwAlertDialog, response: [*:0]const u8, data: ?*anyopaque) 
         .window = state.window,
         .doc = state.doc,
         .page = state.page,
-        .rect = state.rect,
+        .target = state.target,
         .cert = cert,
         .holder = holder,
         .image_path = if (state.image) |row| if (rows.isOn(row)) state.image_path else null else null,
@@ -333,7 +343,7 @@ fn sign(job: *Job, dest: [:0]const u8) void {
     const text = details(job, &text_buf);
     // Writing its own file, it mustn't reload as if changed elsewhere
     if (own_file) session.watch(null);
-    _ = doc.signWithCertificate(job.page, .{ .rect = job.rect }, job.cert, .{
+    _ = doc.signWithCertificate(job.page, job.target, job.cert, .{
         .image_path = job.image_path,
         .text = text,
         .reason = job.reason,

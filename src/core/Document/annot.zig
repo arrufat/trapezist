@@ -89,11 +89,14 @@ pub const WidgetType = enum {
     radiobutton,
     /// A drop-down or list box
     choice,
+    /// A signature field not yet signed, and one signed
+    signature,
+    signed,
     other,
 };
 
 /// The kinds of form field that can be added
-pub const FieldKind = enum(u8) { text, checkbox, radio, dropdown };
+pub const FieldKind = enum(u8) { text, checkbox, radio, dropdown, signature };
 
 /// What a form field says of itself, beyond its value. `name` and `tooltip` are owned
 /// by whoever read them; free with `freeFieldProps`.

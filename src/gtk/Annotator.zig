@@ -23,6 +23,8 @@ const Ink = @import("Annotator/Ink.zig");
 const InlineText = @import("Annotator/InlineText.zig");
 const FieldEditor = @import("Annotator/FieldEditor.zig");
 const FieldProperties = @import("Annotator/FieldProperties.zig");
+const SignWithCertificate = @import("signatures/SignWithCertificate.zig");
+const signing = @import("core").signing;
 const attachments = @import("attachments.zig");
 const Comments = @import("Annotator/Comments.zig");
 pub const MarkupPicker = @import("Annotator/MarkupPicker.zig");
@@ -1178,6 +1180,8 @@ fn defaultFieldSize(kind: Document.FieldKind) PointPt {
     return switch (kind) {
         .text, .dropdown => .{ .x = 150, .y = 20 },
         .checkbox, .radio => .{ .x = 12, .y = 12 },
+        // Room for a name and a few lines of details
+        .signature => .{ .x = 200, .y = 50 },
     };
 }
 
@@ -1544,6 +1548,10 @@ fn fillField(self: *Annotator, hit: AnnotHit) bool {
         .choice => {
             self.beginFieldEdit(hit.page_index, hit.annot);
             self.field_editor.popup();
+        },
+        .signature => {
+            if (!isSignable(hit.annot)) return false;
+            SignWithCertificate.showField(self.window(), hit.page_index, hit.annot.obj_num);
         },
         else => return false,
     }
@@ -2381,6 +2389,12 @@ pub fn isFillable(a: PageAnnot) bool {
         .text, .choice, .checkbox, .radiobutton => true,
         else => false,
     };
+}
+
+/// Whether `a` is a signature field that a click signs: not signed yet, and this build
+/// signs with certificates
+pub fn isSignable(a: PageAnnot) bool {
+    return signing.available and a.annot_type == .widget and a.widget_type == .signature and !a.is_readonly;
 }
 
 /// Fill in a text field, choose in a choice field, or focus a checkbox or radio button

@@ -139,6 +139,7 @@ const field_specs = [_]ToggleSpec{
     .{ "checkbox-checked-symbolic", i18n.mark("Checkbox") },
     .{ "radio-checked-symbolic", i18n.mark("Radio Button") },
     .{ "field-dropdown-symbolic", i18n.mark("Drop-Down List") },
+    .{ "field-signature-symbolic", i18n.mark("Signature Field") },
 };
 
 /// In `Document.Markup` order

@@ -1776,19 +1776,15 @@ fn onCanvasSnapshot(userdata: ?*anyopaque, snapshot: draw.Snapshot, width: c_int
     self.annotator.drawSelection(snapshot);
 }
 
-/// Tint and outline the fillable form fields of `page` (drawn at rx, ry)
+/// Tint and outline the fillable form fields of `page`, and those to sign (drawn at rx, ry)
 fn drawFillableFields(self: *Window, snapshot: draw.Snapshot, doc: *Document, page: usize, rx: f32, ry: f32) void {
     const fill = draw.rgba3(draw.accent, 0.12);
     const edge = draw.rgba3(draw.accent, 0.55);
     const annots = doc.cachedPageAnnots(page) orelse return self.listPageInfoLater();
     for (annots) |a| {
-        if (a.annot_type != .widget or a.is_readonly) continue;
+        if (!Annotator.isFillable(a) and !Annotator.isSignable(a)) continue;
         // Nor the one being moved, drawn where it goes instead
         if (doc.hidden_annot) |h| if (h.page_index == page and h.obj_num == a.obj_num) continue;
-        switch (a.widget_type) {
-            .text, .choice, .checkbox, .radiobutton => {},
-            else => continue,
-        }
         const r = self.layout.pageRectToScreen(page, rx, ry, a.rect, 0.0);
         draw.rect(snapshot, r.x, r.y, r.w, r.h, fill);
         draw.border(snapshot, r.x, r.y, r.w, r.h, 1.0, edge);
@@ -2407,7 +2403,7 @@ fn hoverAt(self: *Window, at: Layout.HitResult) Hover {
                 // Fields too, while editing
                 if (hit.annot.annot_type != .widget or self.annotator.inEditMode())
                     break :blk if (hit.annot.annot_type.can(.move) and self.annotator.inEditMode()) .movable else .clickable;
-                if (Annotator.isFillable(hit.annot))
+                if (Annotator.isFillable(hit.annot) or Annotator.isSignable(hit.annot))
                     break :blk if (hit.annot.widget_type == .text) .text else .clickable;
             }
             break :blk if (self.linkAt(at) != null) .clickable else switch (content) {

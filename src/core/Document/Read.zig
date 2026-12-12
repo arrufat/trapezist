@@ -224,6 +224,7 @@ fn pageAnnot(self: Read, allocator: Allocator, a: *mc.pdf_annot, kind: mc.enum_p
             mc.PDF_WIDGET_TYPE_CHECKBOX => .checkbox,
             mc.PDF_WIDGET_TYPE_RADIOBUTTON => .radiobutton,
             mc.PDF_WIDGET_TYPE_COMBOBOX, mc.PDF_WIDGET_TYPE_LISTBOX => .choice,
+            mc.PDF_WIDGET_TYPE_SIGNATURE => if (try self.call(.pdf_signature_is_signed, .{ try self.needPdf(), mc.pdf_annot_obj(fz, a) }) != 0) .signed else .signature,
             else => .other,
         };
         info.is_readonly = try self.call(.pdf_widget_is_readonly, .{a}) != 0;

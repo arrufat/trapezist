@@ -5047,6 +5047,44 @@ test "signing fills a signature field the document has, once" {
     try std.testing.expectError(error.SignFailed, doc.signWithCertificate(0, .{ .field = 4 }, cert, .{}, again));
 }
 
+test "a signature field added for someone to sign reads as one, and as signed once signed" {
+    if (comptime !signing.available) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_add_sig_field_test.pdf");
+    const asked = tmpPath("trapezist_add_sig_field_test_asked.pdf");
+    const signed = tmpPath("trapezist_add_sig_field_test_signed.pdf");
+    defer for ([_][:0]const u8{ path, asked, signed }) |p| std.Io.Dir.deleteFileAbsolute(io, p) catch {};
+    try writeBlankPdf(io, path, 1);
+
+    {
+        const doc = try Document.open(alloc, io, path, null, &err_buf);
+        defer doc.deinit();
+        const field = try doc.addField(0, .signature, .{ .x0 = 72, .y0 = 72, .x1 = 272, .y1 = 122 }, null);
+        const props = try doc.fieldProps(alloc, 0, field);
+        defer Document.freeFieldProps(alloc, props);
+        try std.testing.expectEqualStrings("Signature0", props.name);
+        try doc.save(asked, false);
+    }
+    const field = blk: {
+        const doc = try Document.open(alloc, io, asked, null, &err_buf);
+        defer doc.deinit();
+        const annots = doc.getPageAnnots(0);
+        try std.testing.expectEqual(1, annots.len);
+        try std.testing.expectEqual(Document.WidgetType.signature, annots[0].widget_type);
+        const cert = try testCertificate();
+        defer cert.deinit();
+        break :blk try doc.signWithCertificate(0, .{ .field = annots[0].obj_num }, cert, .{}, signed);
+    };
+    const doc = try Document.open(alloc, io, signed, null, &err_buf);
+    defer doc.deinit();
+    const annots = doc.getPageAnnots(0);
+    try std.testing.expectEqual(1, annots.len);
+    try std.testing.expectEqual(field, annots[0].obj_num);
+    try std.testing.expectEqual(Document.WidgetType.signed, annots[0].widget_type);
+}
+
 test "signing a repaired document writes it whole, unless that would break its signatures" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;

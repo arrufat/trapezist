@@ -658,7 +658,7 @@ pub export fn tpz_page_annots(doc: *Document, page: i32, out: *?[*]Annot, count:
                 .checkbox => 2,
                 .radiobutton => 3,
                 // Not yet chosen from on Android
-                .choice, .other => 4,
+                .choice, .signature, .signed, .other => 4,
             },
             .readonly = a.is_readonly,
             .has_color = a.has_color,
