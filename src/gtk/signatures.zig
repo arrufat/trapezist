@@ -143,8 +143,8 @@ const Manager = struct {
 
 const PATH_KEY = "tpz-signature-path";
 
-pub fn showManager(allocator: std.mem.Allocator, parent: *c.GtkWidget) void {
-    const m = allocator.create(Manager) catch return;
+pub fn showManager(allocator: std.mem.Allocator, parent: *c.GtkWidget) ?*c.AdwDialog {
+    const m = allocator.create(Manager) catch return null;
     const page = ui.cast(*c.AdwPreferencesPage, c.adw_preferences_page_new());
     const group = rows.group(page, tr("Signatures"), null);
     // Text buttons would stretch to the title and description beside them
@@ -164,6 +164,7 @@ pub fn showManager(allocator: std.mem.Allocator, parent: *c.GtkWidget) void {
     ui.connect(import_btn, "clicked", &onImport, m);
     ui.connect(dialog, "closed", &onManagerClosed, m);
     c.adw_dialog_present(dialog, parent);
+    return dialog;
 }
 
 fn refresh(m: *Manager) void {
@@ -190,6 +191,30 @@ fn refresh(m: *Manager) void {
 }
 
 /// Fitted to `w` x `h`, on light paper even in a dark theme, as on pages
+/// A button for each saved signature in `paths`, newest first, each calling `on_click`
+/// with `data`; `pickedPath` says which was clicked
+pub fn pickerButtons(paths: []const [:0]u8, on_click: *const fn (*c.GtkButton, ?*anyopaque) callconv(.c) void, data: ?*anyopaque) *c.GtkWidget {
+    const box = c.gtk_box_new(c.GTK_ORIENTATION_VERTICAL, 2);
+    for (paths) |path| {
+        const btn = c.gtk_button_new();
+        c.gtk_button_set_child(ui.cast(*c.GtkButton, btn), thumbnail(path, 180, 56));
+        c.gtk_widget_add_css_class(btn, "flat");
+        c.g_object_set_data_full(ui.cast(*c.GObject, btn), PATH_KEY, c.g_strdup(path.ptr), &c.g_free);
+        ui.connect(btn, "clicked", on_click, data);
+        c.gtk_box_append(ui.cast(*c.GtkBox, box), btn);
+    }
+    return box;
+}
+
+/// The signature a `pickerButtons` button stands for, after closing its popover
+pub fn pickedPath(btn: *c.GtkButton) ?[:0]const u8 {
+    const ptr: [*:0]const u8 = @ptrCast(c.g_object_get_data(ui.cast(*c.GObject, btn), PATH_KEY) orelse return null);
+    if (c.gtk_widget_get_ancestor(ui.cast(*c.GtkWidget, btn), c.gtk_popover_get_type())) |popover| {
+        c.gtk_popover_popdown(ui.cast(*c.GtkPopover, popover));
+    }
+    return std.mem.span(ptr);
+}
+
 pub fn thumbnail(path: [:0]const u8, w: c_int, h: c_int) *c.GtkWidget {
     const pic = c.gtk_picture_new_for_filename(path.ptr);
     c.gtk_picture_set_content_fit(ui.cast(*c.GtkPicture, pic), c.GTK_CONTENT_FIT_CONTAIN);

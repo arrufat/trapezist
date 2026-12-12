@@ -5053,6 +5053,27 @@ test "a signature is checked: intact until a byte it covers changes, and by whos
     try std.testing.expect(!sigs[0].check.?.intact);
 }
 
+test "a signature's preview is drawn at the size of its box" {
+    const alloc = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var err_buf: [256]u8 = @splat(0);
+    const path = tmpPath("trapezist_sig_preview_test.pdf");
+    defer std.Io.Dir.deleteFileAbsolute(io, path) catch {};
+    try writeBlankPdf(io, path, 1);
+    const doc = try Document.open(alloc, io, path, null, &err_buf);
+    defer doc.deinit();
+    const pix = doc.signaturePreview(.{ .x = 220, .y = 70 }, .{ .text = "Digitally signed by Test Signer" }, "Test Signer", 2).?;
+    defer pix.deinit();
+    try std.testing.expectEqual(440, pix.width);
+    try std.testing.expectEqual(140, pix.height);
+    // Something is drawn on the white
+    const inked = for (0..pix.len / 4) |i| {
+        if (pix.samples[i * 4] < 128) break true;
+    } else false;
+    try std.testing.expect(inked);
+    try std.testing.expect(doc.signaturePreview(.{ .x = 0, .y = 70 }, .{}, "", 2) == null);
+}
+
 test "an invisible signature shows on no page and checks as any other" {
     if (comptime !signing.available) return error.SkipZigTest;
     const alloc = std.testing.allocator;

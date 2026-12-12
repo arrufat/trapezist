@@ -416,18 +416,9 @@ pub fn signField(self: Edit, page_index: usize, target: SignTarget, signer: *mc.
     const obj = mc.pdf_annot_obj(self.fz, annot);
     if (try self.call(.pdf_signature_is_signed, .{ self.pdf, obj }) != 0) return self.fail("The field is signed already");
 
-    const image = if (opts.image_path) |p| try self.call(.fz_new_image_from_file, .{p.ptr}) else null;
-    defer if (image) |i| mc.fz_drop_image(self.fz, i);
     const rect = try self.call(.pdf_annot_rect, .{annot});
     // None for a field without size, an invisible signature
-    const appearance = if (mc.fz_is_empty_rect(rect) != 0) null else try self.call(.pdf_signature_appearance_signed, .{
-        rect,
-        @as(mc.fz_text_language, mc.FZ_LANG_UNSET),
-        image,
-        if (image == null and opts.show_name) shown.ptr else null,
-        if (opts.text) |t| t.ptr else null,
-        @as(c_int, 0),
-    });
+    const appearance = if (mc.fz_is_empty_rect(rect) != 0) null else try signatureAppearance(self.fz, rect, opts, shown);
     defer mc.fz_drop_display_list(self.fz, appearance);
     try self.call(.pdf_sign_signature_with_appearance, .{ annot, signer, self.now, appearance });
     // MuPDF starts a new increment for any change after signing (ensure_incremental_xref),
@@ -444,6 +435,21 @@ pub fn signField(self: Edit, page_index: usize, target: SignTarget, signer: *mc.
     if (opts.reason) |r| if (r.len > 0) try self.call(.pdf_dict_put_text_string, .{ v, name("Reason"), r.ptr });
     if (opts.location) |l| if (l.len > 0) try self.call(.pdf_dict_put_text_string, .{ v, name("Location"), l.ptr });
     return self.objNum(annot);
+}
+
+/// How a signature by `shown` looks in `rect`: the handwritten signature `opts` gives, else
+/// the name if it says to, beside its text; owned
+pub fn signatureAppearance(fz: *mc.fz_context, rect: Rect, opts: Document.SignOptions, shown: [:0]const u8) mupdf.Error!*mc.fz_display_list {
+    const image = if (opts.image_path) |p| try mupdf.call(fz, .fz_new_image_from_file, .{p.ptr}) else null;
+    defer if (image) |i| mc.fz_drop_image(fz, i);
+    return (try mupdf.call(fz, .pdf_signature_appearance_signed, .{
+        rect,
+        @as(mc.fz_text_language, mc.FZ_LANG_UNSET),
+        image,
+        if (image == null and opts.show_name) shown.ptr else null,
+        if (opts.text) |t| t.ptr else null,
+        @as(c_int, 0),
+    })) orelse error.MuPdf;
 }
 
 /// A signature field filling `rect`, as pdf_create_signature_widget makes one, but named

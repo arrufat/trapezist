@@ -1634,7 +1634,7 @@ pub fn executeAction(self: *Window, action: keymap.Action) void {
         .add_bookmark => self.bookmarks.addAtView(),
         .add_bookmark_here => if (self.bookmark_point) |p| self.bookmarks.add(p.page, p.y_pt),
         .rename_bookmark, .move_bookmark_up, .move_bookmark_down, .indent_bookmark, .outdent_bookmark, .delete_bookmark => self.bookmarks.run(action),
-        .manage_signatures => signatures.showManager(self.allocator, cast(*c.GtkWidget, self.window)),
+        .manage_signatures => _ = signatures.showManager(self.allocator, cast(*c.GtkWidget, self.window)),
         .sign_with_certificate => if (self.context_point) |p| SignWithCertificate.show(self, p.page, p.at),
         .sign_document => SignWithCertificate.showInvisible(self),
         .reply_annot => if (self.context_annot) |ref| self.annotator.showComments(ref, false, true),

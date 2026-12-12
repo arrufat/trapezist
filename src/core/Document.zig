@@ -3463,6 +3463,19 @@ pub fn setTextWidgetValue(
     try self.editFieldValue(page_index, obj_num, "Edit Field", .{ .value = true }, .{ .contents = text_z.ptr });
 }
 
+/// How a signature by `shown` will look in a box `size` points across, drawn at `scale`
+/// over white, as signing draws it
+pub fn signaturePreview(self: *Document, size: geometry.PointPt, opts: SignOptions, shown: [:0]const u8, scale: f32) ?RenderedPixmap {
+    if (!(size.x > 0 and size.y > 0 and scale > 0)) return null;
+    const fz = mupdf.context(self.root_ctx);
+    const dl = Edit.signatureAppearance(fz, .{ .x0 = 0, .y0 = 0, .x1 = size.x, .y1 = size.y }, opts, shown) catch return null;
+    defer mupdf.dropDisplayList(self.root_ctx, dl);
+    const ctm = mupdf.scale(scale, scale);
+    const bbox = mupdf.roundRect(mupdf.transformRect(.{ .x0 = 0, .y0 = 0, .x1 = size.x, .y1 = size.y }, ctm));
+    if (bbox.x1 - bbox.x0 > 4096 or bbox.y1 - bbox.y0 > 4096) return null;
+    return RenderedPixmap.draw(self.root_ctx, dl, ctm, bbox, .{});
+}
+
 /// Where a certificate signature goes: an unsigned signature field, by its widget's
 /// object number, or a new field filling a rectangle, in points
 pub const SignTarget = union(enum) {
