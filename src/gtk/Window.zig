@@ -86,7 +86,7 @@ sidebar_stack: *c.GtkStack,
 toolbar_view: *c.AdwToolbarView,
 /// What a signed document's signatures say together, once checked on opening it
 signed_toast: ?*c.AdwToast = null,
-/// The document shown was just opened, so its signatures' check is toasted
+/// Toast the next signatures check: the document was just opened
 toast_signatures: bool = false,
 window_title: *c.AdwWindowTitle,
 /// Shows `window_title`, or `header_search` while searching

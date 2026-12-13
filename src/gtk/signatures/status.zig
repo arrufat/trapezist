@@ -69,22 +69,21 @@ pub fn icon(sig: Document.Signature) ?[*:0]const u8 {
     return "object-select-symbolic";
 }
 
-/// What a document's signatures say together, for a banner on opening it
+/// What a document's signatures say together
 pub const Summary = struct {
     verdict: Verdict,
     /// Signatures in all, and how many give the verdict
     total: usize,
     count: usize,
 
-    /// The worst first: broken outweighs untrusted, which outweighs changed since
+    /// Worst first
     pub const Verdict = enum { broken, unchecked, untrusted, changed, valid };
 
     pub fn of(sigs: []const Document.Signature) Summary {
         var broken_n: usize = 0;
         var unchecked_n: usize = 0;
         var untrusted_n: usize = 0;
-        // Each signature but the last is followed by a later one's save; the document
-        // changed after all of them only if none covers the whole file
+        // Changed after the last signature only if none covers the whole file
         var any_unchanged = false;
         for (sigs) |sig| {
             if (sig.check) |ch| {
