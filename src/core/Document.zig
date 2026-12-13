@@ -1163,7 +1163,8 @@ pub fn removeTextLayersFile(
 }
 
 /// The PDF `src_path_z`, opened with `password_z`, signed with `cert` and shown on no page,
-/// to `dest_path_z`; a document signed already keeps its signatures
+/// to `dest_path_z`; a document signed already keeps its signatures. Off a UI's thread,
+/// as `signWithCertificate`.
 pub fn signFile(
     allocator: Allocator,
     io: Io,
@@ -1172,12 +1173,12 @@ pub fn signFile(
     password_z: ?[:0]const u8,
     cert: signing.Certificate,
     opts: SignOptions,
-) !void {
+) !SignResult {
     var err_buf: [256]u8 = @splat(0);
     const doc = try open(allocator, io, src_path_z, password_z, &err_buf);
     defer doc.deinit();
     if (!doc.isPdf()) return error.NotPdf;
-    _ = try doc.signWithCertificate(0, .invisible, cert, opts, dest_path_z);
+    return doc.signWithCertificate(0, .invisible, cert, opts, dest_path_z);
 }
 
 pub const RecognizeFileOptions = struct {
@@ -3574,6 +3575,16 @@ pub const SignOptions = struct {
     location: ?[:0]const u8 = null,
     /// Make the other form fields read-only, as Acrobat's "Lock document after signing"
     lock_fields: bool = false,
+    /// The RFC 3161 server to timestamp the signature; none without
+    timestamp_url: ?[:0]const u8 = null,
+};
+
+/// A certificate signature made
+pub const SignResult = struct {
+    /// Its field's object number
+    obj: i32,
+    /// Made without the timestamp asked for, as the server failed
+    timestamp_failed: bool,
 };
 
 pub const SignError = error{
@@ -3589,13 +3600,15 @@ pub const SignError = error{
 /// `dest_path_z`, which may be the document's own file. Earlier signatures stay valid:
 /// the document is saved incrementally where it can be, else whole if it has none.
 /// Afterwards, open `dest_path_z` for more changes; if saving failed, reopen the
-/// document, as it holds a signature that wasn't made. Returns the field's object number.
-pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, opts: SignOptions, dest_path_z: [:0]const u8) SignError!i32 {
+/// document, as it holds a signature that wasn't made. Asking the timestamp server waits
+/// on the network, so keep this off a UI's thread.
+pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarget, cert: signing.Certificate, opts: SignOptions, dest_path_z: [:0]const u8) SignError!SignResult {
     const incremental = self.canSaveIncrementally();
     if (!incremental and (self.read(self.root_ctx, Read.isSigned, .{}) catch return error.SignFailed)) return error.WouldBreakSignatures;
     const info = cert.info(self.allocator) catch |e| return keepOom(e, error.SignFailed);
     defer info.deinit(self.allocator);
-    const signer = cert.signer() catch |e| return keepOom(e, error.SignFailed);
+    const tsa: ?signing.Tsa = if (opts.timestamp_url) |url| .{ .url = url, .io = self.io } else null;
+    const signer = cert.signer(tsa) catch |e| return keepOom(e, error.SignFailed);
     defer mc.pdf_drop_signer(mupdf.context(self.root_ctx), signer);
 
     if (target == .rect and !(target.rect.x1 > target.rect.x0 and target.rect.y1 > target.rect.y0)) return error.SignFailed;
@@ -3608,7 +3621,7 @@ pub fn signWithCertificate(self: *Document, page_index: usize, target: SignTarge
         if (self.needPdf()) |pdf| pdf.disallow_new_increments = 0 else |_| {}
     }
     self.save(dest_path_z, incremental) catch |e| return keepOom(e, error.SaveFailed);
-    return obj;
+    return .{ .obj = obj, .timestamp_failed = signing.timestampFailed(signer) };
 }
 
 /// `e`, if out of memory, else `other`

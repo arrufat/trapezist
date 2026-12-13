@@ -5060,7 +5060,7 @@ test "a signature on a page stored turned is drawn upright where it was put" {
         {
             const doc = try Document.open(alloc, io, path, null, &err_buf);
             defer doc.deinit();
-            obj = try doc.signWithCertificate(0, .{ .rect = rect }, cert, .{ .text = "Signed by Test Signer" }, signed);
+            obj = (try doc.signWithCertificate(0, .{ .rect = rect }, cert, .{ .text = "Signed by Test Signer" }, signed)).obj;
         }
         const doc = try Document.open(alloc, io, signed, null, &err_buf);
         defer doc.deinit();
@@ -5296,8 +5296,8 @@ test "a file is signed into a copy, and signed again keeps the first signature" 
     try writeBlankPdf(io, path, 1);
     const cert = try testCertificate();
     defer cert.deinit();
-    try Document.signFile(alloc, io, path, signed, null, cert, .{ .reason = "Approval" });
-    try Document.signFile(alloc, io, signed, twice, null, cert, .{});
+    _ = try Document.signFile(alloc, io, path, signed, null, cert, .{ .reason = "Approval" });
+    _ = try Document.signFile(alloc, io, signed, twice, null, cert, .{});
 
     const doc = try Document.open(alloc, io, twice, null, &err_buf);
     defer doc.deinit();
@@ -5334,7 +5334,7 @@ test "signing fills a signature field the document has, once" {
     {
         const doc = try Document.open(alloc, io, path, null, &err_buf);
         defer doc.deinit();
-        try std.testing.expectEqual(4, try doc.signWithCertificate(0, .{ .field = 4 }, cert, .{ .text = "Test Signer" }, signed));
+        try std.testing.expectEqual(4, (try doc.signWithCertificate(0, .{ .field = 4 }, cert, .{ .text = "Test Signer" }, signed)).obj);
     }
     const parts = try signedParts(alloc, io, signed);
     defer freeSignedParts(alloc, parts);
@@ -5380,7 +5380,7 @@ test "a signature field added for someone to sign reads as one, and as signed on
         try std.testing.expectEqual(Document.WidgetType.signature, annots[0].widget_type);
         const cert = try testCertificate();
         defer cert.deinit();
-        break :blk try doc.signWithCertificate(0, .{ .field = annots[0].obj_num }, cert, .{}, signed);
+        break :blk (try doc.signWithCertificate(0, .{ .field = annots[0].obj_num }, cert, .{}, signed)).obj;
     };
     const doc = try Document.open(alloc, io, signed, null, &err_buf);
     defer doc.deinit();
