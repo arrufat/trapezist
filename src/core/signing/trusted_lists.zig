@@ -1,0 +1,224 @@
+//! The EU Trusted Lists' qualified certificate authorities, mostly missing from systems'
+//! roots: a country's fetched when a signature's chain names it, and kept in a cache.
+//! The lists' XML signatures aren't checked: they come over HTTPS from the hosts the
+//! EU's list of lists names.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const mc = @import("mupdf_c");
+const mupdf = @import("../mupdf.zig");
+const Online = @import("../signing.zig").Online;
+
+pub const lotl_url = "https://ec.europa.eu/tools/lotl/eu-lotl.xml";
+const qc_ca = "http://uri.etsi.org/TrstSvc/Svctype/CA/QC";
+const granted = "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted";
+const tsl_mime = "application/vnd.etsi.tsl+xml";
+
+/// A kept list older than this is fetched again, and used still if that fails
+const max_age_s = 7 * std.time.s_per_day;
+
+/// The countries with a list, as the list of lists names them
+const territories = [_]*const [2]u8{
+    "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "EL", "ES", "FI", "FR", "HR", "HU", "IE",
+    "IS", "IT", "LI", "LT", "LU", "LV", "MT", "NL", "NO", "PL", "PT", "RO", "SE", "SI", "SK",
+};
+
+/// The territory of `country`, a certificate name's C, if it has a list
+pub fn territoryOf(country: []const u8) ?usize {
+    // ISO 3166's GR is EL in the EU's lists
+    const code = if (std.mem.eql(u8, country, "GR")) "EL" else country;
+    for (territories, 0..) |t, i| if (std.mem.eql(u8, t, code)) return i;
+    return null;
+}
+
+var lock: mupdf.Mutex = .{};
+/// Territories loaded, or tried, this process
+var tried: std.StaticBitSet(territories.len) = .empty;
+var dir_buf: [1024]u8 = undefined;
+var dir_len: usize = 0;
+
+/// Keep fetched lists in `dir`; none are kept until set
+pub fn setCacheDir(dir: []const u8) void {
+    lock.lock();
+    defer lock.unlock();
+    if (dir.len > dir_buf.len) return;
+    @memcpy(dir_buf[0..dir.len], dir);
+    dir_len = dir.len;
+}
+
+/// `territory`'s authorities, PEM-encoded: kept if fresh, else fetched and kept, else as
+/// kept before. Null if none, or once a process already; waits while another thread
+/// loads. Caller frees.
+pub fn load(allocator: Allocator, fz: *mc.fz_context, online: Online, territory: usize) error{OutOfMemory}!?[]u8 {
+    lock.lock();
+    defer lock.unlock();
+    if (tried.isSet(territory)) return null;
+    tried.set(territory);
+    const io = online.io;
+    var path_buf: [dir_buf.len + 16]u8 = undefined;
+    const path = if (dir_len > 0) std.fmt.bufPrint(&path_buf, "{s}/eu-{s}.pem", .{ dir_buf[0..dir_len], territories[territory] }) catch unreachable else null;
+    if (path) |p| if (fresh(io, p)) if (read(io, allocator, p)) |pem| return pem;
+    if (fetch(allocator, fz, online, territory)) |got| {
+        if (got) |pem| if (path) |p| keep(io, p, pem);
+        return got;
+    } else |e| if (e == error.OutOfMemory) return error.OutOfMemory;
+    return if (path) |p| read(io, allocator, p) else null;
+}
+
+fn fresh(io: std.Io, path: []const u8) bool {
+    const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch return false;
+    return stat.mtime.durationTo(.now(io, .real)).toSeconds() < max_age_s;
+}
+
+fn read(io: std.Io, allocator: Allocator, path: []const u8) ?[]u8 {
+    return std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(16 << 20)) catch null;
+}
+
+fn keep(io: std.Io, path: []const u8, pem: []const u8) void {
+    var file = std.Io.Dir.cwd().createFileAtomic(io, path, .{ .make_path = true, .replace = true }) catch return;
+    defer file.deinit(io);
+    file.file.writeStreamingAll(io, pem) catch return;
+    file.replace(io) catch {};
+}
+
+fn fetch(allocator: Allocator, fz: *mc.fz_context, online: Online, territory: usize) !?[]u8 {
+    const lotl = try online.fetch(online.io, allocator, lotl_url, null);
+    defer allocator.free(lotl);
+    const url = (try listUrl(allocator, fz, lotl, territories[territory])) orelse return null;
+    defer allocator.free(url);
+    const list = try online.fetch(online.io, allocator, url, null);
+    defer allocator.free(list);
+    return authorities(allocator, fz, list);
+}
+
+/// Where the list of lists `lotl` says `territory`'s list is; caller frees
+fn listUrl(allocator: Allocator, fz: *mc.fz_context, lotl: []const u8, territory: []const u8) !?[]u8 {
+    const xml = try parse(fz, lotl);
+    defer mc.fz_drop_xml(fz, xml);
+    var it = mc.fz_xml_find_dfs(mc.fz_xml_root(xml), "OtherTSLPointer", null, null);
+    while (it) |p| : (it = mc.fz_xml_find_next_dfs(p, "OtherTSLPointer", null, null)) {
+        if (!std.mem.eql(u8, textIn(p, "SchemeTerritory"), territory)) continue;
+        if (!std.mem.eql(u8, textIn(p, "MimeType"), tsl_mime)) continue;
+        const url = textIn(p, "TSLLocation");
+        if (url.len > 0) return try allocator.dupe(u8, url);
+    }
+    return null;
+}
+
+/// The certificates of the qualified authorities `list` grants, PEM-encoded; null if
+/// none. Caller frees.
+fn authorities(allocator: Allocator, fz: *mc.fz_context, list: []const u8) !?[]u8 {
+    const xml = try parse(fz, list);
+    defer mc.fz_drop_xml(fz, xml);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    var it = mc.fz_xml_find_dfs(mc.fz_xml_root(xml), "ServiceInformation", null, null);
+    while (it) |info| : (it = mc.fz_xml_find_next_dfs(info, "ServiceInformation", null, null)) {
+        if (!std.mem.eql(u8, text(mc.fz_xml_find_down(info, "ServiceTypeIdentifier")), qc_ca)) continue;
+        if (!std.mem.eql(u8, text(mc.fz_xml_find_down(info, "ServiceStatus")), granted)) continue;
+        const identity = mc.fz_xml_find_down(info, "ServiceDigitalIdentity") orelse continue;
+        var cert = mc.fz_xml_find_dfs_top(identity, "X509Certificate", null, null, identity);
+        while (cert) |x| : (cert = mc.fz_xml_find_next_dfs_top(x, "X509Certificate", null, null, identity)) {
+            try writePem(&out.writer, text(x));
+        }
+    }
+    if (out.written().len == 0) return null;
+    return try out.toOwnedSlice();
+}
+
+/// Base64 `b64`, as one PEM certificate, in lines of 64
+fn writePem(w: *std.Io.Writer, b64: []const u8) std.Io.Writer.Error!void {
+    try w.writeAll("-----BEGIN CERTIFICATE-----\n");
+    var col: usize = 0;
+    for (b64) |ch| {
+        if (std.ascii.isWhitespace(ch)) continue;
+        try w.writeByte(ch);
+        col += 1;
+        if (col == 64) {
+            try w.writeByte('\n');
+            col = 0;
+        }
+    }
+    if (col > 0) try w.writeByte('\n');
+    try w.writeAll("-----END CERTIFICATE-----\n");
+}
+
+fn parse(fz: *mc.fz_context, bytes: []const u8) !*mc.fz_xml {
+    const buf = (try mupdf.call(fz, .fz_new_buffer_from_copied_data, .{ bytes.ptr, bytes.len })).?;
+    defer mc.fz_drop_buffer(fz, buf);
+    return (try mupdf.call(fz, .fz_parse_xml, .{ buf, @as(c_int, 0) })).?;
+}
+
+/// The text of the first `tag` within `top`, trimmed
+fn textIn(top: *mc.fz_xml, tag: [*:0]const u8) []const u8 {
+    return text(mc.fz_xml_find_dfs_top(top, tag, null, null, top));
+}
+
+/// The text `element` holds, trimmed
+fn text(element: ?*mc.fz_xml) []const u8 {
+    const t = mc.fz_xml_text(mc.fz_xml_down(element)) orelse return "";
+    return std.mem.trim(u8, std.mem.span(t), &std.ascii.whitespace);
+}
+
+/// A list of lists naming `url` for LI, and LI's list granting `der`'s authority, for
+/// tests; caller frees
+pub fn testLists(allocator: Allocator, url: []const u8, b64: []const u8) !struct { lotl: []u8, list: []u8 } {
+    const lotl = try std.fmt.allocPrint(allocator,
+        \\<?xml version="1.0" encoding="UTF-8"?>
+        \\<tsl:TrustServiceStatusList xmlns:tsl="http://uri.etsi.org/02231/v2#" xmlns:ns3="http://uri.etsi.org/02231/v2/additionaltypes#">
+        \\<tsl:SchemeInformation><tsl:PointersToOtherTSL>
+        \\<tsl:OtherTSLPointer><tsl:TSLLocation>http://elsewhere.test/li.pdf</tsl:TSLLocation><tsl:AdditionalInformation>
+        \\<tsl:OtherInformation><tsl:SchemeTerritory>LI</tsl:SchemeTerritory></tsl:OtherInformation>
+        \\<tsl:OtherInformation><ns3:MimeType>application/pdf</ns3:MimeType></tsl:OtherInformation>
+        \\</tsl:AdditionalInformation></tsl:OtherTSLPointer>
+        \\<tsl:OtherTSLPointer><tsl:TSLLocation>{s}</tsl:TSLLocation><tsl:AdditionalInformation>
+        \\<tsl:OtherInformation><tsl:SchemeTerritory>LI</tsl:SchemeTerritory></tsl:OtherInformation>
+        \\<tsl:OtherInformation><ns3:MimeType>application/vnd.etsi.tsl+xml</ns3:MimeType></tsl:OtherInformation>
+        \\</tsl:AdditionalInformation></tsl:OtherTSLPointer>
+        \\</tsl:PointersToOtherTSL></tsl:SchemeInformation></tsl:TrustServiceStatusList>
+    , .{url});
+    errdefer allocator.free(lotl);
+    const list = try std.fmt.allocPrint(allocator,
+        \\<?xml version="1.0" encoding="UTF-8"?>
+        \\<TrustServiceStatusList xmlns="http://uri.etsi.org/02231/v2#"><TrustServiceProviderList><TrustServiceProvider><TSPServices>
+        \\<TSPService><ServiceInformation>
+        \\<ServiceTypeIdentifier>http://uri.etsi.org/TrstSvc/Svctype/CA/QC</ServiceTypeIdentifier>
+        \\<ServiceStatus>http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/withdrawn</ServiceStatus>
+        \\<ServiceDigitalIdentity><DigitalId><X509Certificate>bm90IGEgY2VydGlmaWNhdGU=</X509Certificate></DigitalId></ServiceDigitalIdentity>
+        \\</ServiceInformation></TSPService>
+        \\<TSPService><ServiceInformation>
+        \\<ServiceTypeIdentifier>http://uri.etsi.org/TrstSvc/Svctype/CA/QC</ServiceTypeIdentifier>
+        \\<ServiceStatus>http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted</ServiceStatus>
+        \\<ServiceDigitalIdentity><DigitalId><X509Certificate>
+        \\{s}
+        \\</X509Certificate></DigitalId></ServiceDigitalIdentity>
+        \\</ServiceInformation></TSPService>
+        \\</TSPServices></TrustServiceProvider></TrustServiceProviderList></TrustServiceStatusList>
+    , .{b64});
+    return .{ .lotl = lotl, .list = list };
+}
+
+test "a list's granted qualified authorities are read, each as PEM" {
+    const ctx = mupdf.Ctx.init(0) orelse return error.OutOfMemory;
+    defer ctx.deinit();
+    const fz = mupdf.context(ctx);
+    const b64 = "QUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJD";
+    const lists = try testLists(std.testing.allocator, "http://lists.test/li.xml", b64);
+    defer std.testing.allocator.free(lists.lotl);
+    defer std.testing.allocator.free(lists.list);
+
+    const url = (try listUrl(std.testing.allocator, fz, lists.lotl, "LI")).?;
+    defer std.testing.allocator.free(url);
+    try std.testing.expectEqualStrings("http://lists.test/li.xml", url);
+    try std.testing.expectEqual(null, try listUrl(std.testing.allocator, fz, lists.lotl, "ES"));
+
+    const got = (try authorities(std.testing.allocator, fz, lists.list)).?;
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualStrings("-----BEGIN CERTIFICATE-----\n" ++ b64[0..64] ++ "\n" ++ b64[64..] ++ "\n-----END CERTIFICATE-----\n", got);
+}
+
+test "Greece is EL, and countries without a list have none" {
+    try std.testing.expectEqualStrings("EL", territories[territoryOf("GR").?]);
+    try std.testing.expectEqualStrings("ES", territories[territoryOf("ES").?]);
+    try std.testing.expectEqual(null, territoryOf("US"));
+}

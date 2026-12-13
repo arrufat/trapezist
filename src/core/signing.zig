@@ -12,6 +12,7 @@ const Allocator = std.mem.Allocator;
 const mc = @import("mupdf_c");
 const ssl = @import("openssl_c");
 const mupdf = @import("mupdf.zig");
+pub const trusted_lists = @import("signing/trusted_lists.zig");
 
 /// Whether this build links OpenSSL; without, nothing here works
 pub const available = @hasDecl(ssl, "CMS_sign");
@@ -348,7 +349,10 @@ pub fn check(allocator: Allocator, fz: *mc.fz_context, der: []const u8, in: *mc.
     for (opts.stored.certs) |c| if (parseCert(c)) |x| {
         if (ssl.OPENSSL_sk_push(@ptrCast(untrusted), x) == 0) ssl.X509_free(x);
     };
-    const trust = try trustOf(leaf, untrusted, at);
+    var trust = try trustOf(leaf, untrusted, at);
+    if (trust == .untrusted) if (opts.online) |online| {
+        if (try trustListed(allocator, fz, online, leaf, untrusted)) trust = try trustOf(leaf, untrusted, at);
+    };
     // Asked only of chains to a trusted root
     const revocation: Revocation = if (trust == .trusted or trust == .expired) try revocationOf(allocator, si, leaf, untrusted, at, opts) else .{};
     return .{ .intact = intact, .trust = trust, .signer = info, .timestamp = stamp, .revocation = revocation };
@@ -401,6 +405,28 @@ fn trustOf(leaf: *X509, certs: ?*X509Stack, at: ?i64) Error!Trust {
         => .untrusted,
         else => .invalid,
     };
+}
+
+/// Trust the EU Trusted Lists' authorities of each country `leaf`'s chain names, fetched
+/// once a process; whether any has a list
+fn trustListed(allocator: Allocator, fz: *mc.fz_context, online: Online, leaf: *X509, untrusted: ?*X509Stack) Error!bool {
+    const chain = try chainOf(leaf, untrusted);
+    defer stack.freeX509s(chain);
+    var any = false;
+    for (0..@intCast(stack.num(chain))) |i| {
+        const name = ssl.X509_get_issuer_name(stack.x509(chain, i));
+        var pos: c_int = -1;
+        while (true) {
+            pos = ssl.X509_NAME_get_index_by_NID(name, ssl.NID_countryName, pos);
+            if (pos < 0) break;
+            const territory = trusted_lists.territoryOf(octets(ssl.X509_NAME_ENTRY_get_data(ssl.X509_NAME_get_entry(name, pos)))) orelse continue;
+            any = true;
+            const pem = try trusted_lists.load(allocator, fz, online, territory) orelse continue;
+            defer allocator.free(pem);
+            try addCerts(try trustStore(), pem);
+        }
+    }
+    return any;
 }
 
 // ---- Revocation: OCSP (RFC 6960) and CRLs, kept in the signature as Acrobat does ----
@@ -939,12 +965,9 @@ var trust_lock: mupdf.Mutex = .{};
 var trust_store: ?*ssl.X509_STORE = null;
 var stream_method: ?*ssl.BIO_METHOD = null;
 
-/// Authorities the EU Trusted Lists grant, missing from systems' roots; from
-/// signing/update-trusted.py
-const eu_trusted = @embedFile("signing/trusted.pem");
-
 /// What signatures are trusted by: the system's roots, for any purpose, as OpenSSL finds
-/// them, and `eu_trusted`, which are mostly not roots. Kept for the process's life.
+/// them, and the EU Trusted Lists' authorities fetched, which are mostly not roots. Kept
+/// for the process's life.
 fn trustStore() Error!*ssl.X509_STORE {
     trust_lock.lock();
     defer trust_lock.unlock();
@@ -953,8 +976,7 @@ fn trustStore() Error!*ssl.X509_STORE {
     errdefer ssl.X509_STORE_free(s);
     // Without system roots nothing is trusted, which checking then says
     _ = ssl.X509_STORE_set_default_paths(s);
-    try addCerts(s, eu_trusted);
-    // A chain may end at one of eu_trusted
+    // A chain may end at a listed authority
     _ = ssl.X509_STORE_set_flags(s, ssl.X509_V_FLAG_PARTIAL_CHAIN);
     trust_store = s;
     return s;
@@ -1523,11 +1545,17 @@ const TestNet = struct {
     var crl: ?[]const u8 = null;
     /// OCSP requests answered
     var asked: usize = 0;
+    /// The EU's list of lists, and the list it names at `list_url`
+    var lotl: ?[]const u8 = null;
+    var list: ?[]const u8 = null;
+    var lists_fetched: usize = 0;
+
+    const list_url = "http://lists.test/li.xml";
 
     const tsa_url = "http://tsa.test/";
 
     fn online() Online {
-        return .{ .io = undefined, .fetch = fetch };
+        return .{ .io = std.Io.Threaded.global_single_threaded.io(), .fetch = fetch };
     }
 
     /// Timestamped, the issuers asked
@@ -1543,12 +1571,20 @@ const TestNet = struct {
         revoked_ago = 0;
         crl = null;
         asked = 0;
+        lotl = null;
+        list = null;
+        lists_fetched = 0;
     }
 
     fn fetch(_: std.Io, allocator: Allocator, url: []const u8, post: ?Post) anyerror![]u8 {
         if (std.mem.eql(u8, url, tsa_url)) return timestamp(allocator, (post orelse return error.HttpFailed).body);
         if (std.mem.startsWith(u8, url, "http://ocsp.test/")) return ocsp(allocator, (post orelse return error.HttpFailed).body);
         if (std.mem.startsWith(u8, url, "http://crl.test/")) return allocator.dupe(u8, crl orelse return error.HttpFailed);
+        if (std.mem.eql(u8, url, trusted_lists.lotl_url)) return allocator.dupe(u8, lotl orelse return error.HttpFailed);
+        if (std.mem.eql(u8, url, list_url)) {
+            lists_fetched += 1;
+            return allocator.dupe(u8, list orelse return error.HttpFailed);
+        }
         return error.HttpFailed;
     }
 
@@ -1978,13 +2014,55 @@ test "a signature is trusted through an issuing authority trusted on its own, as
     try std.testing.expectEqual(Trust.trusted, result.trust);
 }
 
-test "the EU lists' authorities are read" {
+test "an authority its country's EU list grants is trusted once fetched, the list kept" {
     if (comptime !available) return error.SkipZigTest;
-    const store = ssl.X509_STORE_new() orelse return error.OutOfMemory;
-    defer ssl.X509_STORE_free(store);
-    try addCerts(store, eu_trusted);
-    const objs = ssl.X509_STORE_get0_objects(store);
-    try std.testing.expect(stack.num(objs) > 0);
+    const ctx = mupdf.Ctx.init(0) orelse return error.OutOfMemory;
+    defer ctx.deinit();
+    const fz = mupdf.context(ctx);
+    const data = "The parties agree to the terms below.";
+
+    const root = try TestPki.issue("Unlisted Root CA", null, "critical,keyCertSign,cRLSign", true);
+    defer root.deinit();
+    const ca = try TestPki.issueNamed("Listed Issuing CA", &.{.{ "C", "LI" }}, root, "critical,keyCertSign,cRLSign", true);
+    defer ca.deinit();
+    const leaf = try TestPki.issue("Test Signer", ca, "critical,digitalSignature,nonRepudiation", false);
+    defer leaf.deinit();
+    const sig = try testSignature(fz, leaf, &.{ca.cert}, data);
+    defer std.testing.allocator.free(sig);
+
+    var der: [*c]u8 = null;
+    const n = ssl.i2d_X509(ca.cert, &der);
+    defer ssl.CRYPTO_free(der, null, 0);
+    const b64 = try std.testing.allocator.alloc(u8, std.base64.standard.Encoder.calcSize(@intCast(n)));
+    defer std.testing.allocator.free(b64);
+    _ = std.base64.standard.Encoder.encode(b64, der[0..@intCast(n)]);
+    const lists = try trusted_lists.testLists(std.testing.allocator, TestNet.list_url, b64);
+    defer std.testing.allocator.free(lists.lotl);
+    defer std.testing.allocator.free(lists.list);
+    TestNet.reset();
+    defer TestNet.reset();
+    TestNet.lotl = lists.lotl;
+    TestNet.list = lists.list;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [256]u8 = undefined;
+    trusted_lists.setCacheDir(try std.fmt.bufPrint(&dir_buf, ".zig-cache/tmp/{s}/lists", .{tmp.sub_path}));
+    defer trusted_lists.setCacheDir("");
+
+    const offline = try checkOver(fz, sig, data);
+    defer offline.deinit(std.testing.allocator);
+    try std.testing.expectEqual(Trust.untrusted, offline.trust);
+    for (0..2) |_| {
+        const online = try checkOverWith(fz, sig, data, .{ .online = TestNet.online() });
+        defer online.deinit(std.testing.allocator);
+        try std.testing.expectEqual(Trust.trusted, online.trust);
+    }
+    try std.testing.expectEqual(1, TestNet.lists_fetched);
+    const io = std.testing.io;
+    const kept = try tmp.dir.readFileAlloc(io, "lists/eu-LI.pem", std.testing.allocator, .limited(1 << 20));
+    defer std.testing.allocator.free(kept);
+    try std.testing.expect(std.mem.startsWith(u8, kept, "-----BEGIN CERTIFICATE-----\n"));
 }
 
 test "MuPDF's signer signs what it reads, as PAdES, with the issuers" {

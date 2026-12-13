@@ -379,7 +379,7 @@ pub fn showDialog(parent: *c.GtkWidget) void {
     const tsa_row = rows.entryRow(certs, tr("Timestamp Server"), timestampServer() orelse "");
     c.adw_entry_row_set_show_apply_button(tsa_row, 1);
     ui.connect(tsa_row, "apply", &onTimestampServerApplied, null);
-    const revocation_row = rows.switchRow(certs, tr("Check Revocation Online"), tr("For signatures that don't keep their issuer's word; tells the issuer which certificate is checked"), current.check_revocation_online);
+    const revocation_row = rows.switchRow(certs, tr("Check Signatures Online"), tr("Asks the issuer whether the certificate was revoked, when the signature doesn't say, and fetches the EU's trusted authorities for its country"), current.check_revocation_online);
     ui.connect(revocation_row, "notify::active", &onCheckRevocationChanged, null);
 
     const images = rows.group(page, tr("Images"), null);

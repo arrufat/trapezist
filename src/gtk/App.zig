@@ -11,6 +11,7 @@ const i18n = @import("i18n.zig");
 const shortcuts = @import("shortcuts.zig");
 const fonts = @import("fonts.zig");
 const mupdf = @import("core").mupdf;
+const signing = @import("core").signing;
 const App = @This();
 
 allocator: Allocator,
@@ -58,6 +59,10 @@ fn onStartup(gapp: *c.GApplication, userdata: ?*anyopaque) callconv(.c) void {
     c.gtk_window_set_default_icon_name("io.arrufat.trapezist");
     settings.load(self.io);
     recognize.probe(self.io);
+    var lists_buf: [1024]u8 = undefined;
+    if (std.fmt.bufPrint(&lists_buf, "{s}/trapezist/trusted-lists", .{std.mem.span(c.g_get_user_cache_dir())})) |dir| {
+        signing.trusted_lists.setCacheDir(dir);
+    } else |_| {}
     shortcuts.setAppAccels(ui.cast(*c.GtkApplication, gapp));
 }
 
